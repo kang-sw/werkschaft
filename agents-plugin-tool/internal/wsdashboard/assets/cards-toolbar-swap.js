@@ -16,7 +16,18 @@
     var current = toolbar, face = toolbar.firstChild, row = face.firstChild;
     var ui = stateUI && stateUI.root.isConnected ? stateUI : null, active = doc.activeElement;
     var wasNarrow = !!(ui && ui.inline.hidden);
-    var inFilter = !!(ui && active && (ui.inline.contains(active) || active === ui.trigger || ui.pop.contains(active)));
+    function inStateFilter(el) {
+      return !!(ui && el && (ui.inline.contains(el) || el === ui.trigger || ui.pop.contains(el)));
+    }
+    function nodeVisible(el) {
+      return !!(el && el.isConnected !== false && !el.hidden && !(el.closest && el.closest("[hidden]")));
+    }
+    function focusLost(cur, activeNow, activeRendered) {
+      if (!cur || cur === doc.body || cur === doc.documentElement) return true;
+      if (!nodeVisible(cur)) return true;
+      return cur === activeNow && !activeRendered;
+    }
+    var inFilter = inStateFilter(active);
     var modes = ui ? toolbarFit.modes : ["", "compact", "tight"], index = 0;
     function measure() {
       if (seq !== toolbarFitSeq || toolbar !== current) return;
@@ -24,6 +35,11 @@
       var acts = row.querySelector(".board-acts"), actsRect = acts ? acts.getBoundingClientRect() : null, actsWidth = actsRect ? actsRect.width : 0;
       var fits = !width || index === modes.length - 1 || toolbarRowFits(face, row, actsRect);
       var sig = toolbarContentSig(), popApply = fits ? readStatePop() : null;
+      var activeNow = fits && ui ? doc.activeElement : null;
+      var activeRendered = !!(activeNow && activeNow !== doc.body && activeNow !== doc.documentElement && nodeVisible(activeNow) &&
+        (typeof activeNow.getClientRects !== "function" || activeNow.getClientRects().length > 0));
+      var activeTargetRendered = !!(fits && ui && inFilter && nodeVisible(active) &&
+        (active === activeNow ? activeRendered : (typeof active.getClientRects !== "function" || active.getClientRects().length > 0)));
       window.wsWritePhase(function () {
         if (seq !== toolbarFitSeq || toolbar !== current) return;
         if (!fits) {
@@ -37,10 +53,15 @@
         toolbarFit.contentSig = sig;
         if (ui) {
           var narrow = modes[index] === "dropdown" || modes[index] === "tight";
+          var cur = doc.activeElement, lost = focusLost(cur, activeNow, activeRendered);
           if (narrow !== wasNarrow) {
+            var keepFilterFocus = inFilter && (inStateFilter(cur) || lost);
             ui.close(false);
-            if (inFilter) (narrow ? ui.trigger : ui.inline.querySelector('[data-filter="' + stateFilter + '"]')).focus({ preventScroll: true });
-          } else if (inFilter && active && active.isConnected && doc.activeElement !== active) active.focus({ preventScroll: true });
+            if (keepFilterFocus) {
+              var nextFocus = narrow ? ui.trigger : ui.inline.querySelector('[data-filter="' + stateFilter + '"]');
+              if (nextFocus) nextFocus.focus({ preventScroll: true });
+            }
+          } else if (inFilter && nodeVisible(active) && activeTargetRendered && cur !== active && lost) active.focus({ preventScroll: true });
           if (popApply && !ui.pop.hidden) popApply();
         }
         if (toolbarFit.pending) pendingRefit();

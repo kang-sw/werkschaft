@@ -721,3 +721,190 @@ test('synchronous FOLLOW restore during boot retains phased reads and writes', (
   assert.equal(log.filter(x => x === 'write').length, 1);
   assert.ok(log.slice(log.indexOf('write')).every(x => x === 'write'));
 });
+
+function filterFocusWorld(initialMode = 'dropdown') {
+  const w = world(), c = w.ctx, toolbar = w.node('toolbar'), face = w.node('face'), row = w.node('row');
+  toolbar.firstChild = face; face.firstChild = row;
+  const focusLog = [];
+  function el(id, parent = null) {
+    const n = w.node(id);
+    n.parentNode = parent;
+    n.hidden = false;
+    n.rendered = true;
+    n.closest = sel => {
+      if (sel !== '[hidden]') return null;
+      for (let p = n; p; p = p.parentNode) if (p.hidden) return p;
+      return null;
+    };
+    n.getClientRects = () => (n.rendered && !n.closest('[hidden]') && n.isConnected ? [1] : []);
+    n.focus = opts => { focusLog.push({ id, opts }); c.doc.activeElement = n; };
+    return n;
+  }
+  const root = el('state-root'), inline = el('state-inline', root), trigger = el('state-trigger', root), pop = el('state-pop', root);
+  const outside = el('outside-btn');
+  const inlineRadios = {
+    discussing: el('inline-discussing', inline),
+    waiting: el('inline-waiting', inline),
+    implementing: el('inline-implementing', inline),
+  };
+  const popOptions = {
+    discussing: el('opt-discussing', pop),
+    waiting: el('opt-waiting', pop),
+    implementing: el('opt-implementing', pop),
+  };
+  inline.querySelector = sel => {
+    const m = sel.match(/^\[data-filter="([^"]+)"\]$/);
+    return m ? inlineRadios[m[1]] || null : null;
+  };
+  let targetMode = initialMode, closes = 0;
+  const stateUI = {
+    root, inline, trigger, pop,
+    close(back) {
+      closes++;
+      pop.hidden = true;
+      if (back) trigger.focus({ preventScroll: true });
+    },
+  };
+  function syncVisibility(mode) {
+    const narrow = mode === 'dropdown' || mode === 'tight';
+    inline.hidden = narrow;
+    trigger.hidden = !narrow;
+    // Simulate real browser blur when hiding an ancestor of activeElement.
+    const a = c.doc.activeElement;
+    if (a && a !== c.doc.body && a.closest && a.closest('[hidden]')) c.doc.activeElement = c.doc.body;
+  }
+  c.doc.activeElement = c.doc.body;
+  syncVisibility(initialMode);
+  if (initialMode) toolbar.setAttribute('data-toolbar-fit', initialMode);
+  Object.assign(c, {
+    toolbar, opt: {}, stateUI, stateFilter: 'discussing', toolbarFitSeq: 0, cardsPhasedLayout: false,
+    wsDashboardBooting: false,
+    toolbarFit: { probing: false, pending: false, pendingForce: false, modes: ['', 'compact', 'dropdown', 'tight'], width: 500, actsWidth: 0, contentSig: 'c|discussing' },
+    toolbarContentSig: () => (inline.hidden ? 'c|' + c.stateFilter : 'c'),
+    readStatePop: () => null, placeStatePop() {},
+    applyToolbarFit(mode) {
+      if (mode) toolbar.setAttribute('data-toolbar-fit', mode);
+      else toolbar.removeAttribute('data-toolbar-fit');
+      syncVisibility(mode);
+    },
+    toolbarRowFits() { return (toolbar.getAttribute('data-toolbar-fit') || '') === targetMode; },
+  });
+  for (const name of ['fitToolbar', 'fitToolbarPhased']) vm.runInContext(fn('cards-toolbar.js', name), c);
+  return {
+    w, c, toolbar, stateUI, inlineRadios, popOptions, outside, focusLog,
+    setTargetMode(m) { targetMode = m; },
+    get closes() { return closes; },
+    drain() { for (let i = 0; i < 12 && w.scheduler.frames.size > 0; i++) w.scheduler.tick(); },
+  };
+}
+
+test('fitToolbarPhased keeps focus on a newly focused option during a same-mode refit', () => {
+  const f = filterFocusWorld('dropdown');
+  f.stateUI.pop.hidden = false;
+  f.c.doc.activeElement = f.popOptions.discussing;
+  f.c.fitToolbarPhased(() => {});
+  // Move focus to the next option before the multi-frame probe finishes.
+  f.c.stateFilter = 'waiting';
+  f.c.doc.activeElement = f.popOptions.waiting;
+  f.drain();
+  assert.equal(f.c.doc.activeElement, f.popOptions.waiting);
+  assert.deepEqual(f.focusLog, [], 'same-mode refit must not steal focus back to discussing');
+});
+
+test('fitToolbarPhased restores focus in same-mode only when fitting lost it to body, disconnected, or unrendered', () => {
+  // 1. Trigger blurred to body during wide probe -> restored to trigger.
+  const f = filterFocusWorld('dropdown');
+  f.stateUI.pop.hidden = true;
+  f.c.doc.activeElement = f.stateUI.trigger;
+  f.c.fitToolbarPhased(() => {});
+  assert.equal(f.c.doc.activeElement, f.c.doc.body, 'wide probe hides trigger and blurs focus');
+  f.drain();
+  assert.equal(f.c.doc.activeElement, f.stateUI.trigger, 'same-mode refit restores lost trigger focus');
+  assert.equal(f.focusLog.length, 1);
+
+  // 2. Active element unrendered (0 client rects) -> counts as lost and restores trigger.
+  const f2 = filterFocusWorld('dropdown');
+  f2.stateUI.pop.hidden = true;
+  f2.c.doc.activeElement = f2.stateUI.trigger;
+  f2.c.fitToolbarPhased(() => {});
+  f2.outside.rendered = false;
+  f2.c.doc.activeElement = f2.outside;
+  f2.drain();
+  assert.equal(f2.c.doc.activeElement, f2.stateUI.trigger, 'unrendered activeElement counts as lost focus');
+
+  // 3. Popover closed during probe -> hidden earlier option must not be refocused.
+  const f3 = filterFocusWorld('dropdown');
+  f3.stateUI.pop.hidden = false;
+  f3.c.doc.activeElement = f3.popOptions.discussing;
+  f3.c.fitToolbarPhased(() => {});
+  f3.stateUI.pop.hidden = true;
+  f3.c.doc.activeElement = f3.c.doc.body;
+  f3.drain();
+  assert.equal(f3.c.doc.activeElement, f3.c.doc.body, 'hidden option is never refocused');
+  assert.deepEqual(f3.focusLog, []);
+});
+
+test('fitToolbarPhased transfers focus across mode switches when in filter or lost, and never steals outside focus', () => {
+  // Wide -> narrow with focus in inline radio (blurred to body when inline hides) -> transfers to trigger.
+  const w2n = filterFocusWorld('');
+  w2n.c.doc.activeElement = w2n.inlineRadios.discussing;
+  w2n.setTargetMode('dropdown');
+  w2n.c.fitToolbarPhased(() => {});
+  w2n.drain();
+  assert.equal(w2n.c.doc.activeElement, w2n.stateUI.trigger, 'wide-to-narrow transfers focus to trigger');
+
+  // Narrow -> wide with open popover option focused -> closes popover and transfers to checked inline radio.
+  const n2w = filterFocusWorld('dropdown');
+  n2w.stateUI.pop.hidden = false;
+  n2w.c.stateFilter = 'waiting';
+  n2w.c.doc.activeElement = n2w.popOptions.waiting;
+  n2w.setTargetMode('');
+  n2w.c.fitToolbarPhased(() => {});
+  n2w.drain();
+  assert.equal(n2w.stateUI.pop.hidden, true);
+  assert.equal(n2w.c.doc.activeElement, n2w.inlineRadios.waiting, 'narrow-to-wide transfers focus to checked inline radio');
+
+  // Narrow -> wide when focus moved outside filter during probe -> leaves outside element focused.
+  const stealN2W = filterFocusWorld('dropdown');
+  stealN2W.stateUI.pop.hidden = false;
+  stealN2W.c.doc.activeElement = stealN2W.popOptions.discussing;
+  stealN2W.setTargetMode('');
+  stealN2W.c.fitToolbarPhased(() => {});
+  stealN2W.c.doc.activeElement = stealN2W.outside;
+  stealN2W.drain();
+  assert.equal(stealN2W.stateUI.pop.hidden, true);
+  assert.equal(stealN2W.c.doc.activeElement, stealN2W.outside, 'narrow-to-wide must not steal focus moved outside filter');
+  assert.deepEqual(stealN2W.focusLog, []);
+
+  // Wide -> narrow when focus moved outside filter during probe -> leaves outside element focused.
+  const stealW2N = filterFocusWorld('');
+  stealW2N.c.doc.activeElement = stealW2N.inlineRadios.discussing;
+  stealW2N.setTargetMode('dropdown');
+  stealW2N.c.fitToolbarPhased(() => {});
+  stealW2N.c.doc.activeElement = stealW2N.outside;
+  stealW2N.drain();
+  assert.equal(stealW2N.c.doc.activeElement, stealW2N.outside, 'wide-to-narrow must not steal focus moved outside filter');
+  assert.deepEqual(stealW2N.focusLog, []);
+});
+
+test('pendingRefit replacing a probe never restores a stale earlier active option', () => {
+  const f = filterFocusWorld('dropdown');
+  f.stateUI.pop.hidden = false;
+  f.c.doc.activeElement = f.popOptions.discussing;
+  // First selectFilter triggers fitToolbar(false) before moving focus to waiting.
+  f.c.stateFilter = 'waiting';
+  f.c.fitToolbar(false);
+  f.c.doc.activeElement = f.popOptions.waiting;
+  // Frame 1: pendingRefit sees changed sig and launches fitToolbarPhased(() => {}).
+  f.w.scheduler.tick();
+  assert.equal(f.c.toolbarFit.probing, true);
+  // While that probe runs, a second ArrowDown moves to implementing and queues another refit.
+  f.c.stateFilter = 'implementing';
+  f.c.fitToolbar(false);
+  f.c.doc.activeElement = f.popOptions.implementing;
+  f.drain();
+  assert.equal(f.c.toolbarFit.probing, false);
+  assert.equal(f.c.toolbarFit.pending, false);
+  assert.equal(f.c.doc.activeElement, f.popOptions.implementing);
+  assert.deepEqual(f.focusLog, [], 'neither discussing nor waiting may be restored over implementing');
+});

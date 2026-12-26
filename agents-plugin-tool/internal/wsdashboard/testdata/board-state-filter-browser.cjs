@@ -310,6 +310,52 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         let shot = await capture(`${id}-${theme}-400-open`);
         await pair(`${id}-${theme}-400-open`, shot, refs[`v2-${theme}-1280`]);
         const current = () => page.locator('.board-state-option[aria-checked="true"]');
+        // Real keyboard events (page keyboard, not locator.press) must keep
+        // focus moving across the phased toolbar re-fit after each selection.
+        async function pressRealArrowAndWaitRefit(key) {
+          await page.evaluate(() => {
+            const tb = document.querySelector('.board-toolbar');
+            if (window.__wsTbFitObs) window.__wsTbFitObs.disconnect();
+            const st = { sawProbe: false, quiet: 0, done: false };
+            window.__wsTbFitState = st;
+            const fit = () => tb.getAttribute('data-toolbar-fit') || '';
+            const isNarrow = v => v === 'dropdown' || v === 'tight';
+            const obs = new MutationObserver(() => {
+              if (!isNarrow(fit())) st.sawProbe = true;
+              st.quiet = 0;
+            });
+            obs.observe(tb, { attributes: true, attributeFilter: ['data-toolbar-fit'] });
+            window.__wsTbFitObs = obs;
+            function check() {
+              if (st.done) return;
+              if (st.sawProbe && isNarrow(fit())) {
+                if (++st.quiet >= 3) { st.done = true; obs.disconnect(); return; }
+              } else st.quiet = 0;
+              requestAnimationFrame(check);
+            }
+            requestAnimationFrame(check);
+          });
+          try {
+            await tab.keyboard.press(key);
+            await until(() => page.evaluate(() => !!window.__wsTbFitState?.done), 'phased toolbar re-fit after real ' + key);
+          } finally {
+            await page.evaluate(() => {
+              if (window.__wsTbFitObs) { window.__wsTbFitObs.disconnect(); delete window.__wsTbFitObs; }
+              delete window.__wsTbFitState;
+            });
+          }
+        }
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'discussing', 'popover opens focused on discussing');
+        await pressRealArrowAndWaitRefit('ArrowDown');
+        assert.equal(await current().getAttribute('data-filter'), 'waiting', 'real ArrowDown 1 selects waiting');
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'waiting', 'real ArrowDown 1 keeps focus on waiting after phased re-fit');
+        await pressRealArrowAndWaitRefit('ArrowDown');
+        assert.equal(await current().getAttribute('data-filter'), 'implementing', 'real ArrowDown 2 selects implementing');
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'implementing', 'real ArrowDown 2 moves focus two options after phased re-fit');
+        await pressRealArrowAndWaitRefit('ArrowUp');
+        await pressRealArrowAndWaitRefit('ArrowUp');
+        assert.equal(await current().getAttribute('data-filter'), 'discussing');
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'discussing');
         for (const [key, value] of [['ArrowDown', 'waiting'], ['ArrowUp', 'discussing'], ['ArrowRight', 'waiting'], ['ArrowLeft', 'discussing'], ['ArrowUp', 'researching'], ['ArrowLeft', 'open'], ['ArrowLeft', 'asks'], ['ArrowLeft', 'all'], ['ArrowRight', 'asks'], ['ArrowRight', 'open'], ['ArrowRight', 'researching'], ['End', 'tickets'], ['ArrowUp', 'cards'], ['ArrowDown', 'tickets'], ['ArrowRight', 'all'], ['ArrowLeft', 'tickets'], ['Home', 'all'], ['ArrowUp', 'tickets'], ['ArrowDown', 'all']]) {
           await current().press(key);
           assert.equal(await current().getAttribute('data-filter'), value);
@@ -374,32 +420,39 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           expectFloat ? 'toolbar floats in document scroller' : 'toolbar stays non-floating in bounded snap-deck scroller');
         await geometry(`${id}-${theme}-floating`, true); await capture(`${id}-${theme}-floating`);
         await width(800); await select('implementing');
-        await page.locator('.board-overview').click();
-        await until(async () => await page.evaluate(() => document.activeElement.matches('section.topic[data-state="implementing"]:not([data-state-filtered])')), 'Overview roves an eligible topic');
         const eligibleNames = await page.locator('section.topic:not([data-state-filtered])').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
+        await page.locator('.board-overview').click();
+        // 6b161698de moved Overview roving from in-column section.topic rows to .d-ov-card overlay items.
+        await until(async () => await page.evaluate(names => document.activeElement?.matches('.d-ov-card[data-ov-topic]') && names.includes(document.activeElement.dataset.ovTopic), eligibleNames), 'Overview roves an eligible topic');
+        assert.deepEqual(await page.locator('.d-ov-card[data-ov-topic]').evaluateAll(nodes => nodes.map(n => n.dataset.ovTopic)), eligibleNames, 'Overview lists only eligible topics');
         await tab.keyboard.press('ArrowDown');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), eligibleNames[1], 'Overview ArrowDown traverses only eligible nodes');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), eligibleNames[1], 'Overview ArrowDown traverses only eligible nodes');
         await tab.keyboard.press('ArrowUp');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), eligibleNames[0], 'Overview ArrowUp traverses only eligible nodes');
-        const overview = await page.evaluate(() => ({ pressed: document.querySelector('.board-overview').getAttribute('aria-pressed'), hiddenFocus: !!document.activeElement.closest('[data-state-filtered]') }));
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), eligibleNames[0], 'Overview ArrowUp traverses only eligible nodes');
+        const overview = await page.evaluate(() => {
+          const topic = document.activeElement?.dataset.ovTopic;
+          const live = topic && document.querySelector(`section.topic[data-topic="${topic}"]`);
+          return { pressed: document.querySelector('.board-overview').getAttribute('aria-pressed'), hiddenFocus: !live || live.hasAttribute('data-state-filtered') };
+        });
         assert.equal(overview.pressed, 'true'); assert.equal(overview.hiddenFocus, false, 'Overview keyboard excludes hidden topics');
         await select('awaiting-confirmation');
         assert.equal(await page.locator('.board-overview').getAttribute('aria-pressed'), 'true', 'filter keeps Overview pressed');
-        assert.equal(await page.locator('html').evaluate(n => n.hasAttribute('data-overview')), true, 'filter keeps one-line view');
+        assert.equal(await page.locator('html').evaluate(n => n.hasAttribute('data-overview')), true, 'filter keeps Overview open');
         await eligible('awaiting-confirmation');
         assert.equal(await page.locator('.board-state-radio[data-filter="awaiting-confirmation"]').evaluate(n => document.activeElement === n), true, 'filter retains control focus');
         const filteredNames = await page.locator('section.topic:not([data-state-filtered])').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
-        const roved = page.locator('section.topic[tabindex="0"]');
-        assert.equal(await roved.count(), 1, 'one eligible roving target after filter');
-        assert.equal(await roved.getAttribute('data-topic'), filteredNames[0]);
+        const roved = page.locator('.d-ov-card[tabindex="0"]');
+        const lastFiltered = filteredNames[filteredNames.length - 1];
+        await until(async () => await roved.count() === 1 && await roved.getAttribute('data-ov-topic') === lastFiltered, 'one eligible roving target after filter (last-entry fallback)');
+        assert.deepEqual(await page.locator('.d-ov-card[data-ov-topic]').evaluateAll(nodes => nodes.map(n => n.dataset.ovTopic)), filteredNames, 'filtered Overview lists only eligible topics');
         await roved.focus();
-        await tab.keyboard.press('ArrowDown');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), filteredNames[1], 'filtered Overview ArrowDown skips hidden rows');
         await tab.keyboard.press('ArrowUp');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), filteredNames[0], 'filtered Overview ArrowUp skips hidden rows');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), filteredNames[0], 'filtered Overview ArrowUp skips hidden rows');
+        await tab.keyboard.press('ArrowDown');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), lastFiltered, 'filtered Overview ArrowDown skips hidden rows');
         await tab.keyboard.press('Enter');
-        assert.equal(await page.locator('.board-overview').getAttribute('aria-pressed'), 'false', 'topic selection still exits Overview');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), filteredNames[0], 'topic selection expands selected eligible row');
+        await until(async () => await page.locator('.board-overview').getAttribute('aria-pressed') === 'false', 'topic selection still exits Overview');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.topic), lastFiltered, 'topic selection expands selected eligible row');
         checks.push({ theme, id, matrix: '800 all ten filters; 700 inline; 539 pop keyboard; 360 pill; reload; stream transition/close; real closed paging; floating; Overview' });
       }
       // Real rendered open check/policy/ack, assumed check, answered check, and open-ticket markers.
