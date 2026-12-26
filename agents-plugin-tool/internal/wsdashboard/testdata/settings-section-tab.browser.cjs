@@ -1,6 +1,6 @@
 // The Settings section tab is written into the URL in place (no reload, no
-// history entry) and survives a layer switch; an unknown or unavailable
-// section falls back to the first visible tab. Run through TestSettingsSectionTabBrowser.
+// history entry) and survives a layer switch; an unknown section falls back to
+// the default account tab, which the URL does not name. Run through TestSettingsSectionTabBrowser.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, p1, w1, s1] = process.argv.slice(2);
@@ -62,15 +62,15 @@ const [base, p1, w1, s1] = process.argv.slice(2);
       await page.locator('.rwt').first().waitFor({ state: 'attached' });
       await ensureRailOpen();
       await page.locator('[data-scope-entry=global]:visible').first().click();
-      await frame().locator('[data-settings-section=tiers][aria-current=true]').waitFor();
+      await frame().locator('[data-settings-section=account][aria-current=true]').waitFor();
     };
     const histLen = () => page.evaluate(() => history.length);
 
     // 1. Selecting a tab rewrites ?section= in place: same document, same
     // history length, and the shell's own entry follows.
     await openGear();
-    await shows('global', 'tiers', 'default tab');
-    assert.equal((await frameUrl()).searchParams.get('section'), 'tiers', 'fallback tab names its section');
+    await shows('global', 'account', 'default tab');
+    assert.equal((await frameUrl()).searchParams.get('section'), null, 'default tab is not named');
     const len = await histLen();
     await (await frameHandle()).evaluate(() => { window.__sectionMark = 'same-document'; });
     for (const section of ['tiers', 'agents']) {
@@ -107,13 +107,13 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     // default tab, whatever tab the previous entry used.
     await closeDialog();
     await page.locator('[data-scope-entry=global]:visible').first().click();
-    await frame().locator('[data-settings-section=tiers][aria-current=true]').waitFor();
-    await shows('global', 'tiers', 'gear after close opens the default tab');
+    await frame().locator('[data-settings-section=account][aria-current=true]').waitFor();
+    await shows('global', 'account', 'gear after close opens the default tab');
     await tab('compaction').click();
     await shows('global', 'compaction', 'compaction tab');
     await closeDialog();
     await page.locator('[data-scope-entry=project][data-settings-target=' + JSON.stringify(p1) + ']:visible').first().click();
-    await shows('project', 'tiers', 'project gear is a fresh entry');
+    await shows('project', 'account', 'project gear is a fresh entry');
 
     // 4. Deep links: an explicit section opens that tab; a different explicit
     // section on the open layer switches to it; the page URL follows in place.
@@ -137,15 +137,22 @@ const [base, p1, w1, s1] = process.argv.slice(2);
       return u.searchParams.get('scope') + ' ' + u.searchParams.get('section');
     }, 'project tier_routing', 'page URL carries layer and tab');
 
-    // 5. An unknown or unavailable section falls back to the first visible tab without a
-    // blank panel, and the URL stops naming it.
-    for (const section of ['nonsense', 'voice']) {
+    // 5. An unknown section falls back to the default tab without a blank
+    // panel, and the URL stops naming it. Every section the real daemon
+    // offers is available, so voice opens as itself.
+    await closeDialog();
+    await page.goto(base + '/settings?scope=global&worktree=' + w1 + '&session=' + s1 + '&section=voice');
+    await tab('workflow').waitFor();
+    await shows('global', 'voice', 'deep link to voice');
+    assert((await frame().locator('[data-settings-content] > *').count()) > 0, 'panel not blank for voice');
+    assert.equal(new URL(page.url()).searchParams.get('section'), 'voice', 'page URL keeps voice');
+    for (const section of ['nonsense']) {
       await closeDialog();
       await page.goto(base + '/settings?scope=global&worktree=' + w1 + '&session=' + s1 + '&section=' + section);
       await tab('workflow').waitFor();
-      await shows('global', 'tiers', 'fallback for ' + section);
+      await shows('global', 'account', 'fallback for ' + section);
       assert((await frame().locator('[data-settings-content] > *').count()) > 0, 'panel not blank for ' + section);
-      await until(async () => new URL(page.url()).searchParams.get('section'), 'tiers', 'page URL replaces ' + section);
+      await until(async () => new URL(page.url()).searchParams.get('section'), null, 'page URL replaces ' + section);
       await tab('workflow').click();
       await scopeButton('project').click();
       await shows('project', 'workflow', 'switch after fallback for ' + section);

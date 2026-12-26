@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -32,8 +33,8 @@ func TestSettingsGearScopeBrowser(t *testing.T) {
 
 // TestSettingsSectionTabBrowser opens the same fixture's Settings in Chromium
 // and checks that the section tab is written into the URL in place and kept
-// across layer switches, with an unknown or unavailable section falling back
-// to workflow.
+// across layer switches, with an unknown section falling back to the default
+// account section.
 func TestSettingsSectionTabBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -95,6 +96,15 @@ func startSettingsGearScopeDaemon(t *testing.T) (*Daemon, string, string, string
 		},
 	}
 
+	// The real daemon always offers the Settings account section, which is the
+	// one Settings opens on; the slot registry is the cheapest service that
+	// enables it. Resolve PLAYWRIGHT_BROWSERS_PATH before isolating HOME so
+	// Chromium still launches when the caller did not export it.
+	ensurePlaywrightBrowsersPath(t)
+	t.Setenv("HOME", t.TempDir())
+	accountSlots := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(accountSlots.Close)
+
 	dir := filepath.Join(t.TempDir(), "dashboard")
 	src := newPageFake()
 	now := time.Now()
@@ -111,6 +121,8 @@ func startSettingsGearScopeDaemon(t *testing.T) (*Daemon, string, string, string
 	}
 	d := startIndexedDaemon(t, dir, src, time.Hour, withWorkspaces(t), func(o *DaemonOptions) {
 		o.Config, o.Worktrees, o.noGitBadge = backend, gitWorktreeSource{}, true
+		o.AccountSlots = accountSlots
+		seedPostCutoverFloor(t, o)
 	})
 	for _, path := range []string{root, second} {
 		if _, err := d.workspaces.add(path, false); err != nil {

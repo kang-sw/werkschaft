@@ -89,6 +89,8 @@ func startTicketMapBrowser(t *testing.T) *ticketMapEnv {
 		// Todo/Agenda/Notes there, the Git page the worktree pool): a holder
 		// host keeps the drawer, its handle, and the header's handle room present.
 		o.Holders = &stateFilterTerminalHost{newFakeHolders()}
+		// The command popup a bare / opens reads the daemon configuration.
+		o.Config, _ = workflowModeTestBackend(t)
 		pf := o.Sessions.(*pageFake)
 		p := pf.page("livesession")
 		p.Board = regions

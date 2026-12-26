@@ -45,6 +45,8 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 		c.Pack = "auto"
 		c.Preset = ""
 	})
+	// The dashboard page's rail reads the lock view.
+	bindBrowserShellServices(t, fx.d)
 	legacy := []byte(companionTestClipJSON("legacy_wave", false, ""))
 	manifest := []byte(fmt.Sprintf(`{"schema":"ws-companion-vrm/v1","id":%q,"name":"Workbench local","model":"model.vrm","autoMatch":{"harnesses":["claude"]},"actions":[%s]}`,
 		fx.vrm1ID, companionTestEntryJSON("legacy_wave", "clip", "Legacy wave", true, "")))

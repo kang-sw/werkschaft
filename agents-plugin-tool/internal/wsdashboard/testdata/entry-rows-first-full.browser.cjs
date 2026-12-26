@@ -31,10 +31,20 @@ assert(['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname) && address
     await page.goto(base + '/s/livesession');
     const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
     await frame.waitForFunction(() => window.firstEntryFull);
-    const result = await frame.evaluate(() => {
+    const result = await frame.evaluate(async () => {
       const { socket, message } = firstEntryFull, region = document.getElementById('r-entries');
       const full = message.data;
       const send = data => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ event: 'region', data }) }));
+      // Region applies wait for an animation frame and coalesce to the newest
+      // input, so each send must land before the next one is made.
+      const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const sendApplied = async data => {
+        send(data);
+        for (let frames = 0; region.getAttribute('data-h') !== data.hash; frames++) {
+          if (frames === 600) throw Error('entries region never applied ' + data.hash);
+          await nextFrame();
+        }
+      };
       const source = document.createElement('template'); source.innerHTML = full.html;
       const input = [...source.content.querySelector('.centries').children].find(n => n.textContent.includes('entry-row-mail-a'));
       if (!input) throw Error('fixture mail row missing');
@@ -47,17 +57,19 @@ assert(['127.0.0.1', 'localhost', '[::1]'].includes(address.hostname) && address
       // exactly the same key and mail-wake association. There was no earlier
       // entry full dispatch, so entryRendered is still null.
       const first = { name: 'entries', hash: 'fixture-first-full-different', html: full.html.replaceAll('entry-row-mail-a', 'first-full-current-mail') };
-      send(first);
+      await sendApplied(first);
       if (find() === original || !find().textContent.includes('first-full-current-mail')) throw Error('missing-baseline first full must replace stale same-key entry');
       if (!older.isConnected || box !== region.querySelector('.centries')) throw Error('first full lost reader-owned history/container');
       const current = find(), head = region.querySelector('.thead');
       send(first);
+      // An equal hash changes no attribute: give the queued apply its frame.
+      await nextFrame(); await nextFrame();
       if (find() !== current || region.querySelector('.thead') !== head) throw Error('equal-hash full must not remount');
       // A full that cannot be canonicalized clears entryRendered. Its next
       // valid differing full must not inherit a fictitious rendered baseline.
-      send({ name: 'entries', hash: 'fixture-unparseable-full', html: first.html + '<!--ws-entry-row-0-->' });
+      await sendApplied({ name: 'entries', hash: 'fixture-unparseable-full', html: first.html + '<!--ws-entry-row-0-->' });
       const beforeRecovery = find();
-      send({ name: 'entries', hash: 'fixture-recovered-full', html: first.html.replaceAll('first-full-current-mail', 'recovered-current-mail') });
+      await sendApplied({ name: 'entries', hash: 'fixture-recovered-full', html: first.html.replaceAll('first-full-current-mail', 'recovered-current-mail') });
       if (find() === beforeRecovery || !find().textContent.includes('recovered-current-mail')) throw Error('full after unparseable baseline must replace stale same-key entry');
       if (!older.isConnected || box !== region.querySelector('.centries')) throw Error('baseline recovery lost reader-owned history/container');
       return { initialMissingBaseline: 'replaced', unparseableBaseline: 'recovered', equalHash: 'no remount', olderHistory: 'retained' };

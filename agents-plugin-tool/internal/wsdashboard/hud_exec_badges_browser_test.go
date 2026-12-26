@@ -39,7 +39,7 @@ func TestHUDExecBadgesBrowser(t *testing.T) {
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_HUD_XK_SHOTS must be absolute")
 	}
-	f := startComposerFixture(t)
+	f := startComposerFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	now := time.Now().UnixMilli()
 
 	running := func(owner, id, tool, cmd string, age int64) *bgExecBrowserJob {

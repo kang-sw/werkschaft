@@ -53,6 +53,7 @@ async function waitFrame(tab) {
 }
 async function openShell(ctx, origin, rid) {
   const tab = await ctx.newPage(), errors = [];
+  tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
   tab.on('pageerror', e => errors.push('pageerror: ' + e.message));
   tab.on('console', m => { if (badConsole(m)) errors.push('console: ' + m.text() + ' ' + ((m.location && m.location().url) || '')); });
   await tab.goto(origin + '/s/' + encodeURIComponent(rid), { waitUntil: 'domcontentloaded' });
