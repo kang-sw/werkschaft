@@ -37,6 +37,78 @@ process.stdout.write(bad.join('\n'));
 `)
 }
 
+func TestBoardJumpHoldsFilteredTopicAcrossReveal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")), "boardJump", "topicKey")
+	runNode(t, "board jump reveal hold", `
+var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
+var bad=[],log=[],pending=[],held=0,fail=null,targets={};
+var doc={body:{classList:{contains:function(){return false;}}}},grid=null,tkApi=null;
+function check(label,got,want){if(JSON.stringify(got)!==JSON.stringify(want))bad.push(label+': '+JSON.stringify(got));}
+var topic={nodeType:1,tagName:'SECTION',classList:{contains:function(c){return c==='topic';}},
+  hasAttribute:function(k){return k==='data-topic'||k==='data-state-filtered';},getAttribute:function(){return 'dest';}};
+function entry(name){return {id:'e1',name:name,owned:true,isConnected:true,parentNode:null,
+  closest:function(s){return s==='section.topic[data-topic]'?topic:null;},
+  scrollIntoView:function(){log.push('scroll:'+name);}};}
+function $(id){return targets[id];}
+function inBoard(n){return !!n&&n.owned;}
+function boardBoxes(){return [];}
+function boardQ(){return [];}
+// Mirrors the real release: repeated calls are no-ops.
+function virtualHoldTarget(k){
+  held++;log.push('hold:'+k);var done=false;
+  return function(){if(done)return;done=true;held--;log.push('release:'+k);};
+}
+var window={WsCards:{revealTopic:function(n,after){if(fail)throw fail;log.push('reveal:'+n.name);pending.push(after);}},
+  WsBoardAnchor:{owner:function(){return {};},select:function(){log.push('select:held='+held);}}};
+`+src+`
+function start(){log=[];pending=[];targets.e1=entry('a');boardJump('e1');}
+
+start();
+check('hold precedes reveal and outlasts a deferred callback',[log,held],[['hold:dest','reveal:a'],1]);
+pending[0]();
+check('release follows navigation',[log.slice(2),held],[['select:held=1','scroll:a','release:dest'],0]);
+
+start();
+cancelBoardJump();
+check('cancel releases at once',[log,held],[['hold:dest','reveal:a','release:dest'],0]);
+pending[0]();
+check('cancelled callback is inert',[log.length,held],[3,0]);
+
+start();
+var stale=pending[0];
+targets.e1=entry('b');boardJump('e1');
+check('a new jump releases the old hold first',[log,held],[['hold:dest','reveal:a','release:dest','hold:dest','reveal:b'],1]);
+stale();
+check('stale callback leaves the new hold',[log.length,held],[5,1]);
+pending[1]();
+check('new jump lands and releases',[log.slice(5),held],[['select:held=1','scroll:b','release:dest'],0]);
+
+log=[];fail=new Error('boom');var thrown=null;
+try{boardJump('e1');}catch(e){thrown=e;}
+check('synchronous throw propagates and releases',[thrown===fail,log,held],[true,['hold:dest','release:dest'],0]);
+fail=null;
+
+start();
+targets.e1.isConnected=false;targets.e1=entry('b');
+pending[0]();
+check('detached target is looked up once more',[log,held],[['hold:dest','reveal:a','release:dest','hold:dest','reveal:b'],1]);
+pending[1]();
+check('retry lands on the connected target',[log.slice(5),held],[['select:held=1','scroll:b','release:dest'],0]);
+
+start();
+targets.e1.isConnected=false;targets.e1=entry('b');
+pending[0]();
+targets.e1.isConnected=false;
+pending[1]();
+check('a second detach ends the jump without recursion',[pending.length,log,held],[2,['hold:dest','reveal:a','release:dest','hold:dest','reveal:b','release:dest'],0]);
+process.stdout.write(bad.join('\\n'));
+`)
+}
+
 func TestWaitingOnTopicFragmentBridge(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

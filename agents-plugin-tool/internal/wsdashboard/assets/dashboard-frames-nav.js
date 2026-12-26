@@ -113,7 +113,33 @@
       var targetTopic = !isTopic && target.closest && target.closest("section.topic[data-topic]");
       if ((isTopic || (targetTopic && targetTopic.hasAttribute && targetTopic.hasAttribute("data-state-filtered"))) && window.WsCards && window.WsCards.revealTopic) {
         if (!isTopic) loaded = false;
-        window.WsCards.revealTopic(target, reveal);
+        // The reveal may re-filter and reconcile the viewport before it calls
+        // back: hold the topic mounted until reveal() has run.
+        var holdTopic = isTopic ? target : targetTopic;
+        var holdKey = typeof topicKey === "function" ? topicKey(holdTopic) : null;
+        if (attempt.releaseTarget) { attempt.releaseTarget(); attempt.releaseTarget = null; }
+        var release = holdKey !== null && typeof virtualHoldTarget === "function" ? virtualHoldTarget(holdKey) : null;
+        attempt.releaseTarget = release;
+        var dropHold = function () {
+          var fn = release;
+          if (!fn) return;
+          release = null;
+          if (attempt.releaseTarget === fn) attempt.releaseTarget = null;
+          fn();
+        };
+        try {
+          window.WsCards.revealTopic(target, function () {
+            try {
+              if (attempt.cancelled || boardJump.attempt !== attempt) return;
+              // A target replaced meanwhile is looked up again, once.
+              if (target.isConnected === false) {
+                if (!attempt.revealRetried) { attempt.revealRetried = true; boardJump(id, opts, attempt); }
+                return;
+              }
+              reveal();
+            } finally { dropHold(); }
+          });
+        } catch (err) { dropHold(); throw err; }
       } else reveal();
       return target;
     } finally { BoardViewport.commitUpdate(jumpBatch); }
@@ -123,6 +149,7 @@
     if (!attempt) return;
     attempt.cancelled = true;
     if (attempt.controller) attempt.controller.abort();
+    if (attempt.releaseTarget) { attempt.releaseTarget(); attempt.releaseTarget = null; }
     boardJump.attempt = null;
   }
   function captureBoardHistory() {
