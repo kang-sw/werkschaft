@@ -14,8 +14,10 @@
     var sentHandle = null, sentActive, sentPresentation = null;
     var reducedQuery = W && W.matchMedia ? W.matchMedia("(prefers-reduced-motion: reduce)") : null;
     var reduced = !!(reducedQuery && reducedQuery.matches), stopReduced = null;
-    var mountedGroundId = "meadow", feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
+    var DEFAULT_GROUND = "pasture", grounds = null, mountedGroundId = DEFAULT_GROUND, feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
     var packGeneration = 0, packKey, appliedPack = null, explicitNull = false, overlay = null, overlayHost = null;
+    // The renderer resolves unknown ids the same way; without a registry holding the default the id stays as requested.
+    function groundOf(id) { id = id || DEFAULT_GROUND; return !grounds || grounds.has(id) || !grounds.has(DEFAULT_GROUND) ? id : DEFAULT_GROUND; }
     function keyOf(entry) { return entry ? entry.id + ":" + entry.layer + ":" + entry.rev : null; }
     // Pack status overlay: a sibling of the aria-hidden background, never inside it.
     function ensureOverlay() {
@@ -215,7 +217,7 @@
     }
     function ensureMounted(opts) {
       if (dead) return Promise.resolve(null);
-      if (opts && opts.groundId && mountedPromise && opts.groundId !== (mountOptions.groundId || "meadow")) { var c = bg && bg.querySelector && bg.querySelector("canvas"); // a ground change remounts on a fresh canvas clone (a transferred canvas cannot be reused)
+      if (opts && opts.groundId && mountedPromise && groundOf(opts.groundId) !== groundOf(mountOptions.groundId)) { var c = bg && bg.querySelector && bg.querySelector("canvas"); // a ground change remounts on a fresh canvas clone (a transferred canvas cannot be reused)
         generation++; finishSpan(); stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; if (handle) handle.dispose();
         handle = null; mountedPromise = null; ready = lost = false; resetSent(); if (c) c.replaceWith(c.cloneNode(false)); }
       mountOptions = Object.assign({}, mountOptions, opts);
@@ -230,13 +232,16 @@
           if (dead || epoch !== generation) return null;
           if (!engaged()) { mountedPromise = null; return null; }
           if (!mod || typeof mod.mount !== "function") throw new Error("scenery-module-unavailable");
+          grounds = mod.defaultGroundRegistry || null;
+          var requested = options.groundId || DEFAULT_GROUND, resolved = groundOf(requested);
+          if (requested !== resolved && typeof console !== "undefined") console.warn("scenery: unknown ground id \"" + requested + "\", showing \"" + resolved + "\"");
           makeBackground();
           var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher", reason:options.reason || "launcher", contextCount:contextCreations + 1});
           mountCount++; contextCreations++;
           if (reducedQuery) reduced = !!reducedQuery.matches;
           else if (W && W.matchMedia) reduced = !!W.matchMedia("(prefers-reduced-motion: reduce)").matches;
           var mounted = mod.mount({host:bg, t:options.t, reduced:reduced,
-            groundId:options.groundId || "meadow",
+            groundId:requested,
             externalPresentation:true, asyncInit:true,
             onInitStage:function (stage, ms) {
               if (epoch !== generation || dead) return;
@@ -251,7 +256,7 @@
           if (!mounted) throw new Error("scenery-mount-failed");
           if (dead || epoch !== generation) { mounted.dispose(); return null; }
           handle = mounted;
-          mountedGroundId = options.groundId || "meadow";
+          mountedGroundId = resolved;
           if (!mounted.isReady || mounted.isReady()) ready = true;
           if (selected && Object.prototype.hasOwnProperty.call(selected, "weather")) handle.applyWeatherState(selected.weather);
           sync(); return handle;

@@ -8,7 +8,7 @@ import type { InitTasks, ParallelCompile } from './init-tasks.ts';
 import { GALLERY_DISPLAY } from './gallery-atmosphere.ts';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
 import { buildCamera, clamp, DEG, dampAngle } from './math-utils.ts';
-import { defaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
+import { defaultGroundRegistry, resolveGroundId } from './ground-registry.ts';
 import type { GroundRegistry } from './ground-registry.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import type { EvaluatedRuntimeBlend } from './runtime-blend.ts';
@@ -447,7 +447,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     const skyOptions = () => ({
       tier: initialTier(), display: GALLERY_DISPLAY,
     });
-    const registry = options.registry ?? defaultGroundRegistry, groundId = options.groundId ?? DEFAULT_GROUND_ID;
+    const registry = options.registry ?? defaultGroundRegistry, groundId = resolveGroundId(registry, options.groundId);
+    if (options.groundId !== undefined && options.groundId !== groundId) current.groundFallback = { requested: options.groundId, resolved: groundId };
     if (options.asyncInit) {
       // The first stage also yields: mount returns before any shader or mesh work.
       void (async () => {

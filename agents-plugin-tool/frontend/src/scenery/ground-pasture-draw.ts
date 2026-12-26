@@ -5,6 +5,9 @@
 // released by dispose(); after a context loss, forget() drops the handles.
 import { stageWeatherBinder } from '../companion-stage/sky-adapter.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
+import { withInitGeometry } from './init-tasks.ts';
+import type { InitTasks } from './init-tasks.ts';
+import { compileProgramSteps } from './math-utils.ts';
 import type { SkyBaseGroundView, SkyEnvironmentFrame } from './types.ts';
 
 export type PastureDraw = (frame: Frame) => void;
@@ -22,6 +25,12 @@ export interface PastureScene {
 
 export const FULL_TRIANGLE = new Float32Array([-1, -1, 3, -1, -1, 3]);
 export const QUAD = new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
+
+/** attributes, vertex count, instances, indices, mote camera, extra uniform binder. */
+export type PassGeometry = [attributes: Attribute[], count: number, instances?: number, indices?: Uint16Array | Uint32Array,
+  moteCamera?: MoteCamera, configure?: (p: WebGLProgram) => () => void];
+export const billboardGeometry = (pos: Float32Array, vars: Float32Array, count: number, camera?: MoteCamera): PassGeometry =>
+  [[[QUAD, [2]], [pos, [4], 1], [vars, [4], 1]], 6, count, undefined, camera];
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string) {
   const shader = gl.createShader(type);
@@ -71,10 +80,9 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
     return p;
   }
 
-  function pass(vertex: string, fragment: string, attributes: Attribute[], count: number,
+  function assemble(p: WebGLProgram, fragment: string, attributes: Attribute[], count: number,
     instances = 0, indices?: Uint16Array | Uint32Array, moteCamera?: MoteCamera,
     configure?: (p: WebGLProgram) => () => void): PastureDraw {
-    const p = program(vertex, fragment);
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('Pasture vertex array allocation failed');
     arrays.push(vao);
@@ -145,8 +153,20 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
     };
   }
 
+  function pass(vertex: string, fragment: string, ...rest: PassGeometry): PastureDraw {
+    return assemble(program(vertex, fragment), fragment, ...rest);
+  }
+  /** `pass` as init stages: `<label> compile`, `<label> wait`, `<label> uniforms`, `<label> buffers`. */
+  function* passSteps(label: string, tasks: InitTasks, vertex: string, fragment: string, ...rest: PassGeometry): Generator<string, PastureDraw, void> {
+    const { program: p } = yield* compileProgramSteps(gl, vertex, fragment, label, tasks.parallelCompile);
+    programs.push(p);
+    const draw = withInitGeometry(gl, !!tasks.signal, () => assemble(p, fragment, ...rest));
+    yield label + ' buffers';
+    return draw;
+  }
+
   const billboard = (vs: string, fs: string, pos: Float32Array, vars: Float32Array, count: number, camera?: MoteCamera) =>
-    pass(vs, fs, [[QUAD, [2]], [pos, [4], 1], [vars, [4], 1]], 6, count, undefined, camera);
+    pass(vs, fs, ...billboardGeometry(pos, vars, count, camera));
   const mesh = (vs: string, fs: string, data: Float32Array, widths: number[], idx: Uint16Array,
     count: number, ...instanceData: Float32Array[]) =>
     pass(vs, fs, [[data, widths], ...instanceData.map((a): Attribute => [a, [4], 1])], 0, count, idx);
@@ -195,6 +215,7 @@ export function createPastureDrawKit(gl: WebGL2RenderingContext, scene: PastureS
 
   return {
     pass,
+    passSteps,
     billboard,
     mesh,
     layered,

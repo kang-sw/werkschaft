@@ -422,12 +422,12 @@
 
   // Scenery ground picker. The first ground is the default; ids match the
   // gallery ground registry (frontend/src/scenery/ground-registry.ts).
-  var SCENERY_GROUNDS = ["meadow", "pasture", "gyeonghoeru", "alps", "thaw", "granada", "namsan", "alhambra", "gwangalli"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
+  var SCENERY_GROUNDS = ["pasture", "gyeonghoeru", "alps", "thaw", "granada", "namsan", "alhambra", "gwangalli"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
   // Temporary JS-local labels until these keys move to the wsi18n tables;
   // a real translation from t() always wins over this dictionary.
   var SCENERY_TEXT = {
-    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.meadow": "알프스 호수", "js.pins.launch.scenery.ground.pasture": "초원", "js.pins.launch.scenery.ground.gyeonghoeru": "경회루", "js.pins.launch.scenery.ground.alps": "알프스", "js.pins.launch.scenery.ground.thaw": "해빙", "js.pins.launch.scenery.ground.granada": "그라나다", "js.pins.launch.scenery.ground.namsan": "남산", "js.pins.launch.scenery.ground.alhambra": "알함브라", "js.pins.launch.scenery.ground.gwangalli": "광안리"},
-    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.meadow": "Alpine lake", "js.pins.launch.scenery.ground.pasture": "Pasture", "js.pins.launch.scenery.ground.gyeonghoeru": "Gyeonghoeru", "js.pins.launch.scenery.ground.alps": "Alps", "js.pins.launch.scenery.ground.thaw": "Thaw", "js.pins.launch.scenery.ground.granada": "Granada", "js.pins.launch.scenery.ground.namsan": "Namsan", "js.pins.launch.scenery.ground.alhambra": "Alhambra", "js.pins.launch.scenery.ground.gwangalli": "Gwangalli"}
+    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.pasture": "초원", "js.pins.launch.scenery.ground.gyeonghoeru": "경회루", "js.pins.launch.scenery.ground.alps": "알프스", "js.pins.launch.scenery.ground.thaw": "해빙", "js.pins.launch.scenery.ground.granada": "그라나다", "js.pins.launch.scenery.ground.namsan": "남산", "js.pins.launch.scenery.ground.alhambra": "알함브라", "js.pins.launch.scenery.ground.gwangalli": "광안리"},
+    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.pasture": "Pasture", "js.pins.launch.scenery.ground.gyeonghoeru": "Gyeonghoeru", "js.pins.launch.scenery.ground.alps": "Alps", "js.pins.launch.scenery.ground.thaw": "Thaw", "js.pins.launch.scenery.ground.granada": "Granada", "js.pins.launch.scenery.ground.namsan": "Namsan", "js.pins.launch.scenery.ground.alhambra": "Alhambra", "js.pins.launch.scenery.ground.gwangalli": "Gwangalli"}
   };
   function sceneryText(doc, t, key, extra) {
     var v = t ? t(key) : "";
@@ -442,7 +442,10 @@
       var store = typeof localStorage !== "undefined" && localStorage;
       if (value != null) { if (store) store.setItem(GROUND_KEY, String(value)); return value; }
       var v = store && store.getItem(GROUND_KEY);
-      return SCENERY_GROUNDS.indexOf(v) >= 0 ? v : SCENERY_GROUNDS[0];
+      if (SCENERY_GROUNDS.indexOf(v) >= 0) return v;
+      // The stored value stays; only what is shown changes.
+      if (v && typeof console !== "undefined") console.warn("scenery: unknown stored ground id \"" + v + "\", showing \"" + SCENERY_GROUNDS[0] + "\"");
+      return SCENERY_GROUNDS[0];
     } catch (_) { return value != null ? value : SCENERY_GROUNDS[0]; }
   }
   // Button-only menu: the shell portal mirror forwards button clicks, never native selects.

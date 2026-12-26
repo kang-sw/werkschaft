@@ -21,7 +21,9 @@ import { frameHeight, projection } from '../companion-stage/window-geometry.ts';
 import type { Frame } from '../companion-stage/renderer.ts';
 import { smoothstep } from './math-utils.ts';
 import * as pasture from './ground-pasture-shaders.ts';
-import { createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
+import { runInitAsync, runInitSync } from './init-tasks.ts';
+import type { InitTasks } from './init-tasks.ts';
+import { billboardGeometry, createPastureDrawKit, FULL_TRIANGLE } from './ground-pasture-draw.ts';
 import type { PastureDraw, PastureDrawKit, PastureScene } from './ground-pasture-draw.ts';
 import type {
   GroundAdapter, GroundCameraDefaults, GroundFrameInput, GroundRenderStats, QualityId,
@@ -45,29 +47,40 @@ interface PastureResources {
 
 type Scene = PastureScene & { spring: number };
 
-function buildScene(gl: WebGL2RenderingContext, scene: Scene): PastureResources {
+function* buildSceneSteps(gl: WebGL2RenderingContext, scene: Scene, tasks: InitTasks = {}): Generator<string, PastureResources, void> {
   const kit = createPastureDrawKit(gl, scene);
+  let complete = false;
   try {
     const d = geometry.generateMeadowInstances(), view = geometry.MEADOW_CAMERA;
     const grass = geometry.buildGrassBladeMesh(), flower = geometry.buildFlowerMesh(), cypress = geometry.buildCypressMesh();
+    yield 'pasture instances';
     const bindSpring = (program: WebGLProgram) => {
       const spring = gl.getUniformLocation(program, 'uSpring');
       return () => gl.uniform1f(spring, scene.spring);
     };
-    const plants = (vert: string, mesh: typeof grass, count: number, pos: Float32Array, vars: Float32Array) =>
-      kit.pass(vert, meadow.MEADOW_GRASS_FRAG, [[mesh.verts, [3]], [pos, [4], 1], [vars, [4], 1]], 0,
+    const plants = (label: string, vert: string, mesh: typeof grass, count: number, pos: Float32Array, vars: Float32Array) =>
+      kit.passSteps(label, tasks, vert, meadow.MEADOW_GRASS_FRAG, [[mesh.verts, [3]], [pos, [4], 1], [vars, [4], 1]], 0,
         count, mesh.idx, undefined, bindSpring);
-    const base = kit.pass(pasture.BASE_VERT, pasture.BASE_FRAG, [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, bindSpring);
-    const draw = kit.layered(base, [
-      plants(pasture.GRASS_VERT, grass, d.grassN, d.gPos, d.gVar),
-      plants(pasture.CYPRESS_VERT, cypress, d.treeN, d.tPos, d.tVar),
-      plants(pasture.FLOWER_VERT, flower, d.flowerN, d.fPos, d.fVar),
-    ], kit.billboard(meadow.MOTE_VERT, meadow.MOTE_FRAG, d.mPos, d.mVar, d.moteN, [0, view.eye, view.climb, view.pitch, view.far, view.tilt]),
-    kit.billboard(meadow.MEADOW_SHADOW_VERT, meadow.MEADOW_SHADOW_FRAG, d.tPos, d.tVar, d.treeN));
-    return { kit, draw, grassN: d.grassN };
-  } catch (error) {
-    kit.dispose();
-    throw error;
+    const base = yield* kit.passSteps('pasture-terrain', tasks, pasture.BASE_VERT, pasture.BASE_FRAG,
+      [[FULL_TRIANGLE, [2]]], 3, 0, undefined, undefined, bindSpring);
+    const solids = [
+      yield* plants('pasture-grass', pasture.GRASS_VERT, grass, d.grassN, d.gPos, d.gVar),
+      yield* plants('pasture-trees', pasture.CYPRESS_VERT, cypress, d.treeN, d.tPos, d.tVar),
+      yield* plants('pasture-flowers', pasture.FLOWER_VERT, flower, d.flowerN, d.fPos, d.fVar),
+    ];
+    const motes = yield* kit.passSteps('pasture-motes', tasks, meadow.MOTE_VERT, meadow.MOTE_FRAG,
+      ...billboardGeometry(d.mPos, d.mVar, d.moteN, [0, view.eye, view.climb, view.pitch, view.far, view.tilt]));
+    const shadows = yield* kit.passSteps('pasture-shadows', tasks, meadow.MEADOW_SHADOW_VERT, meadow.MEADOW_SHADOW_FRAG,
+      ...billboardGeometry(d.tPos, d.tVar, d.treeN));
+    const resources = { kit, draw: kit.layered(base, solids, motes, shadows), grassN: d.grassN };
+    complete = true;
+    return resources;
+  } finally {
+    // An aborted, failed or lost build owns every object created so far.
+    if (!complete) {
+      if (gl.isContextLost()) kit.forget();
+      else kit.dispose();
+    }
   }
 }
 
@@ -86,10 +99,22 @@ export function pastureFrame(width: number, height: number, time: number, out?: 
   return frame;
 }
 
+const newScene = (): Scene => ({ spring: 0, env: null, sky: null, lighting: null, parallax: [0, 0, 0, 0] });
+
 export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
+  const scene = newScene();
+  return pastureAdapter(gl, scene, runInitSync(buildSceneSteps(gl, scene)));
+}
+
+/** The same scene built in bounded init tasks: one program compile, link query or upload per task. */
+export async function createPastureGroundAsync(gl: WebGL2RenderingContext, tasks: InitTasks): Promise<GroundAdapter> {
+  const scene = newScene();
+  return pastureAdapter(gl, scene, await runInitAsync(buildSceneSteps(gl, scene, tasks), tasks));
+}
+
+function pastureAdapter(gl: WebGL2RenderingContext, scene: Scene, built: PastureResources): GroundAdapter {
   let context = gl;
-  const scene: Scene = { spring: 0, env: null, sky: null, lighting: null, parallax: [0, 0, 0, 0] };
-  let resources: PastureResources | null = buildScene(context, scene);
+  let resources: PastureResources | null = built;
   let precip: ReturnType<typeof createStagePrecip> | null = null;
   let disposed = false, lost = false;
   let width = 1, height = 1, elapsed = 0;
@@ -180,7 +205,7 @@ export function createPastureGround(gl: WebGL2RenderingContext): GroundAdapter {
       if (disposed) return;
       context = next;
       lost = false;
-      resources = buildScene(context, scene);
+      resources = runInitSync(buildSceneSteps(context, scene));
     },
     dispose,
   };
