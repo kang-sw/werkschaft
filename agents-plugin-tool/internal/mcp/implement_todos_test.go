@@ -307,8 +307,8 @@ func TestDeriveImplementTodoInstructionsBranchStop(t *testing.T) {
 	})
 	for _, key := range []string{"route", "edit", "review", "final-action-gate", "merge"} {
 		instruction := requireInstruction(t, todoByKey(t, got, key))
-		if instruction == requireInstruction(t, todoByKey(t, normal, key)) {
-			t.Fatalf("%s stop instruction equals the continue instruction: %q", key, instruction)
+		if strings.Contains(instruction, requireInstruction(t, todoByKey(t, normal, key))) {
+			t.Fatalf("%s stop instruction embeds the continue instruction: %q", key, instruction)
 		}
 		if !strings.Contains(instruction, "merge target required") {
 			t.Fatalf("%s stop instruction did not include blocker: %q", key, instruction)
