@@ -436,6 +436,9 @@
         }
       }
     },
+    "261226-bug-scenery-world-raised-rivers": {
+      "registered_at": "2026-12-26T12:10:45Z"
+    },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
