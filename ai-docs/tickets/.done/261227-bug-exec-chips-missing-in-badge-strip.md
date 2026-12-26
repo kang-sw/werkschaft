@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fa386a7238897600
 sage-review-completeness-reviewed: fa386a7238897600
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Exec chips do not appear in the badge strip
