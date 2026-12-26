@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: b6206fc461b1ba9d
 sage-review-design-reviewed: b6206fc461b1ba9d
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Move the release gate's mechanical checks out of lead-ship prose
