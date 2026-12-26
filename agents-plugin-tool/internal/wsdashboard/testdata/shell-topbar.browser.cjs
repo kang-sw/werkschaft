@@ -394,7 +394,7 @@ async function fallbackTitlebars(page, route, theme, report) {
       await page.goto(base + '/s/livesession');
       await page.waitForFunction(() => document.querySelector('.dwrap > .top').style.minHeight !== '');
       await page.frameLocator('.sframe.on').locator('#grid').waitFor();
-      await page.locator('.usage-number').first().waitFor();
+      await page.locator('.usage-meter').first().waitFor();
       await page.locator('#ah-btn').waitFor({ state: 'visible' });
       await page.waitForTimeout(300);
 
@@ -563,16 +563,16 @@ async function fallbackTitlebars(page, route, theme, report) {
       assert.ok(g.cc && Math.abs((g.cc.l + g.cc.r) / 2 - g.vw / 2) <= 2, `${theme}/1920: .top-center content box is centered at vw/2`);
       assert.ok(g.search && g.bell, `${theme}/1920: search pill and alarm-history bell show`);
       assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, `${theme}/1920: plan usage shows in full in bottom bar`);
-      // The badge mark and its stale clock stay clear of the columns inside the bottom bar.
+      // The badge mark and its stale clock stay clear of the meters inside the bottom bar.
       const marks = await page.evaluate(() => [...document.querySelectorAll('#shell-bottom .usage-harness')].map(h => {
-        const mark = h.querySelector('.usage-mark').getBoundingClientRect(), cols = h.querySelector('.usage-columns').getBoundingClientRect();
+        const mark = h.querySelector('.usage-mark').getBoundingClientRect(), meter = h.querySelector('.usage-meter').getBoundingClientRect();
         const clock = h.querySelector('.usage-clock'), badge = h.querySelector('.usage-mark .hb');
-        return { mark: mark.right, clock: clock ? clock.getBoundingClientRect().right : null, cols: cols.left, badge: [badge.offsetWidth, badge.offsetHeight] };
+        return { mark: mark.right, clock: clock ? clock.getBoundingClientRect().right : null, meter: meter.left, badge: [badge.offsetWidth, badge.offsetHeight] };
       }));
       assert.equal(marks.length, 2);
       for (const m of marks) {
         assert.deepEqual(m.badge, [19, 12], `${theme}: usage mark is the small badge`);
-        assert.ok(m.mark <= m.cols + 1 && (m.clock === null || m.clock <= m.cols + 1), `${theme}: usage mark overlaps its columns ${JSON.stringify(m)}`);
+        assert.ok(m.mark <= m.meter + 1 && (m.clock === null || m.clock <= m.meter + 1), `${theme}: usage mark overlaps its meters ${JSON.stringify(m)}`);
       }
       report.push({ theme, width: 1920, rail: g.rail, top: g.top, items: g.items.map(i => i.cls) });
       await shot(page, `${theme}-wide`);
@@ -647,7 +647,7 @@ async function fallbackTitlebars(page, route, theme, report) {
         });
         assert.equal(foot.retiredRfoot, 0, '.rfoot is retired from shell rail');
         assert.ok(foot.fits, 'bottom-left bar fits at 360px');
-        assert.deepEqual(foot.kids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle', 'bot-btn camera-toggle'], 'bottom-left bar is Home, memo, global settings, #gear, then the (Desktop-only) window camera');
+        assert.deepEqual(foot.kids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle', 'bot-btn up-toggle', 'bot-btn camera-toggle'], 'bottom-left bar is Home, memo, global settings, #gear, Updates, then the (Desktop-only) window camera');
         await page.keyboard.press('Escape');
         await page.waitForTimeout(300);
 
