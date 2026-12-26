@@ -677,6 +677,9 @@
         }
       }
     },
+    "261227-bug-reload-after-session-swap-spurious-leave-prompt": {
+      "registered_at": "2026-12-26T16:13:43Z"
+    },
     "261227-bug-window-resize-cancels-armed-capture": {
       "registered_at": "2026-12-26T16:13:34Z"
     },
