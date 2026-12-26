@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "Esegui",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Cambio della sorgente di sviluppo attiva",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "Consente di cambiare la sorgente di sviluppo durante l’esecuzione nelle versioni di rilascio. Le versioni di sviluppo lo consentono sempre. Solo globale; verificato a ogni richiesta. Il ripristino e il recupero EMS sono sempre disponibili.",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "Cerca aggiornamenti degli harness",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "Consente alla dashboard di interrogare le fonti pubbliche delle versioni per sapere se esistono build più recenti di Claude e Codex, al massimo una volta al giorno. Se disattivata, blocca ogni controllo remoto, anche manuale; la nuova scansione delle versioni installate su questo computer continua a funzionare. Si applica solo il valore globale.",
   "js.alert.command.pending": "Comando in attesa",
   "js.alert.command.running": "In esecuzione",
   "js.alert.command.succeeded": "Esecuzione riuscita",

@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "运行",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "切换实时开发源",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "允许在发布构建中运行时切换实时开发源。开发构建始终允许切换。仅全局设置生效，每次请求时检查。还原和 EMS 恢复始终可用。",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "检查 Harness 更新",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "允许仪表板每天最多一次向公开发布源查询是否有更新的 Claude 和 Codex 版本。关闭后会阻止所有远程检查（包括手动检查）；仍可重新扫描本机已安装的版本。仅全局设置生效。",
   "js.alert.command.pending": "命令待执行",
   "js.alert.command.running": "运行中",
   "js.alert.command.succeeded": "运行成功",

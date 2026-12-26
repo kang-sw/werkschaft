@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "実行",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "ライブ開発ソースの切り替え",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "リリースビルドで実行中のライブ開発ソースの切り替えを許可します。開発ビルドでは常に許可されます。グローバル設定のみが各リクエストに適用されます。元に戻す操作とEMS復旧は常に利用できます。",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "ハーネス更新の確認",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "ダッシュボードが公開リリース元に問い合わせ、ClaudeとCodexの新しいビルドがあるかを1日1回まで確認できるようにします。オフにすると手動を含むすべてのリモート確認が止まりますが、このマシンにインストール済みのバージョンの再スキャンは引き続き使えます。グローバル設定のみが適用されます。",
   "js.alert.command.pending": "コマンド待機中",
   "js.alert.command.running": "実行中",
   "js.alert.command.succeeded": "実行成功",

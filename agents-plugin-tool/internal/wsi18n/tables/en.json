@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "Run",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live dev-source swap",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "Allows runtime live dev-source swaps in release builds. Dev builds always allow swaps. Global only; applies on each request. Revert and EMS recovery are always available.",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "Check for harness updates",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "Lets the dashboard ask the public release sources whether newer Claude and Codex builds exist, at most once a day. Turning it off blocks every remote check, including a manual one; rescanning installed versions on this machine still works. Only the global value applies.",
   "js.alert.command.pending": "Command pending",
   "js.alert.command.running": "Running",
   "js.alert.command.succeeded": "Ran successfully",

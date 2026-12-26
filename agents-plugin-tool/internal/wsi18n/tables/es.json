@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "Ejecutar",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Cambiar la fuente de desarrollo activa",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "Permite cambiar la fuente de desarrollo en ejecución en versiones publicadas. Las versiones de desarrollo siempre lo permiten. Solo global; se comprueba en cada solicitud. La reversión y la recuperación EMS siempre están disponibles.",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "Buscar actualizaciones de arneses",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "Permite que el panel consulte las fuentes públicas de versiones para saber si hay compilaciones más nuevas de Claude y Codex, como máximo una vez al día. Si se desactiva, se bloquean todas las comprobaciones remotas, incluidas las manuales; volver a analizar las versiones instaladas en este equipo sigue funcionando. Solo se aplica el valor global.",
   "js.alert.command.pending": "Comando pendiente",
   "js.alert.command.running": "En ejecución",
   "js.alert.command.succeeded": "Ejecución correcta",

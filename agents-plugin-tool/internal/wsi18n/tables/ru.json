@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "Запуск",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Смена активного исходного кода разработки",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "Разрешает смену активного исходного кода разработки во время работы релизной сборки. В сборках для разработки смена разрешена всегда. Только глобально; проверяется при каждом запросе. Откат и восстановление EMS доступны всегда.",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "Проверка обновлений харнессов",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "Позволяет панели не чаще раза в сутки запрашивать у публичных источников релизов, есть ли более новые сборки Claude и Codex. Если выключено, блокируются все удалённые проверки, включая ручные; повторное сканирование версий, установленных на этом компьютере, по-прежнему работает. Действует только глобальное значение.",
   "js.alert.command.pending": "Команда ожидает",
   "js.alert.command.running": "Выполняется",
   "js.alert.command.succeeded": "Выполнено успешно",

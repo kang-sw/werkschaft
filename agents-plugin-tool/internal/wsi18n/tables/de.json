@@ -8434,6 +8434,8 @@
   "js.cq.ucmd.run": "Ausführen",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live-Entwicklungsquelle wechseln",
   "js.settings.key.dashboard.dev_source_swap_enabled.description": "Erlaubt den Wechsel der Live-Entwicklungsquelle im laufenden Release-Build. Entwicklungs-Builds erlauben dies immer. Nur global; gilt bei jeder Anfrage. Zurücksetzen und EMS-Wiederherstellung bleiben immer verfügbar.",
+  "js.settings.key.dashboard.harness_update_check_enabled.label": "Nach Harness-Updates suchen",
+  "js.settings.key.dashboard.harness_update_check_enabled.description": "Erlaubt dem Dashboard, höchstens einmal täglich bei den öffentlichen Release-Quellen nach neueren Claude- und Codex-Builds zu fragen. Wenn ausgeschaltet, sind alle Remote-Prüfungen blockiert, auch manuelle; das erneute Einlesen der auf diesem Rechner installierten Versionen funktioniert weiterhin. Es gilt nur der globale Wert.",
   "js.alert.command.pending": "Befehl ausstehend",
   "js.alert.command.running": "Wird ausgeführt",
   "js.alert.command.succeeded": "Erfolgreich ausgeführt",
