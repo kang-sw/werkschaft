@@ -60,10 +60,31 @@ const SEL = 'section.topic[data-topic="tall"]', FRAMES = SEL + ' .doc-frame[data
     // Load the older panels, one explicit page per click, so the row holds
     // every panel: all render open, and frames far from the view stay
     // placeholders.
-    for (let i = 0; await page.locator(SEL + ' .history-gap [data-load="up"]').count(); i++) {
+    // The gap sits at the top of the history, right under the topic head: a
+    // minimal scroll-into-view can leave it beneath the stuck head while
+    // frames above it still land, and bringing it into view can let the
+    // history fill it on its own (re-rendering or removing the button). Each
+    // poll re-locates the button, brings it clear of the head, and clicks it
+    // only when a hit test at its center reaches it, in the same task; a
+    // page the history filled by itself counts as loaded.
+    const GAP = SEL + ' .history-gap [data-load="up"]';
+    for (let i = 0; await page.locator(GAP).count(); i++) {
       assert(i < 20, 'history gap ends');
       const before = (await census()).panels.length;
-      await page.locator(SEL + ' .history-gap [data-load="up"]').first().click();
+      const how = await (await page.waitForFunction(([g, sel, n]) => {
+        if (document.querySelectorAll(sel + ' .entry-panel').length > n) return 'filled';
+        if (document.querySelector(sel + ' .history-gap[data-loading]')) return false;
+        const b = document.querySelector(g);
+        if (!b) return 'gone';
+        const head = b.closest('section.topic')?.querySelector(':scope > .tophead');
+        const r = b.getBoundingClientRect(), under = head ? head.getBoundingClientRect().bottom : 0;
+        if (r.top < under + 8 || r.bottom > innerHeight - 8) { b.scrollIntoView({ block: 'center' }); return false; }
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (!hit || !b.contains(hit)) return false;
+        hit.click();
+        return 'clicked';
+      }, [GAP, SEL, before])).jsonValue();
+      if (how === 'gone') continue;
       await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel + ' .entry-panel').length > n &&
         !document.querySelector(sel + ' .history-gap[data-loading]'), [SEL, before]);
     }
