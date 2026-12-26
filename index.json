@@ -404,7 +404,17 @@
       }
     },
     "261225-feat-scenery-world-land-use-transport": {
-      "registered_at": "2026-12-25T14:41:03Z"
+      "registered_at": "2026-12-25T14:41:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:06:45Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/barge-evade-print"
+        }
+      }
     },
     "261226-bug-claude-rejoin-live-auto-init-refusal": {
       "registered_at": "2026-12-26T02:48:36Z",
