@@ -114,6 +114,33 @@ class HostedLauncherTest(unittest.TestCase):
             self.assertTrue(proxy.call_args.args[0].hosted_package)
         self.assertFalse((staged / ".runtime").exists())
 
+    def test_hosted_stdio_serve_never_prints_the_standalone_deprecation_notice(self):
+        staged = self.root / "hosted"
+        (staged / "bin").mkdir(parents=True)
+        contract = json.loads((LAUNCHER.parent.parent / "runtime.json").read_bytes())
+        (staged / "runtime.json").write_text(json.dumps(contract), encoding="utf-8")
+        stream = io.BytesIO()
+        stderr = io.StringIO()
+        healthy = {"version": contract["plugin_version"]}
+        # The hosted env (WS_MCP_HOSTED_PACKAGE=1) is the only difference from a
+        # standalone serve; the staged manifest's own env still says NO_AGENT=1.
+        env = dict(self.env, WS_MCP_NO_AGENT="1", WS_MCP_NAMESPACE="wsflow")
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(self.m, "__file__", str(staged / "bin" / LAUNCHER.name)), \
+             mock.patch.object(sys, "argv", [str(LAUNCHER), "serve", "--stdio"]), \
+             mock.patch.object(sys, "stdin", mock.Mock(buffer=stream)), \
+             mock.patch.object(sys, "stdout", mock.Mock(buffer=stream)), \
+             mock.patch.object(sys, "stderr", stderr), \
+             mock.patch.object(self.m.DaemonLink, "probe", return_value=({}, healthy)), \
+             mock.patch.object(self.m, "detect_project_root"), \
+             mock.patch.object(self.m, "emit_standalone_deprecation_notice",
+                               side_effect=AssertionError("hosted launch printed the notice")), \
+             mock.patch.object(self.m, "proxy_serve", return_value=0) as proxy:
+            self.assertEqual(self.m.main(), 0)
+            proxy.assert_called_once()
+        self.assertNotIn("deprecated", stderr.getvalue())
+        self.assertEqual(stream.getvalue(), b"")
+
     def test_hosted_restart_refuses_retained_binary_below_minor_floor(self):
         self.record(b"older", "0.51.2")
         (self.dir / self.m.DAEMON_MINOR_FLOOR_FILE).write_text("0.52\n", encoding="utf-8")

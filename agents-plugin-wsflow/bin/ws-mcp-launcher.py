@@ -2446,6 +2446,26 @@ def proxy_mode(argv: list[str]) -> str:
     return "cli"
 
 
+STANDALONE_DEPRECATION_NOTICE = (
+    "ws-mcp-launcher: notice: the standalone wsflow plugin for Claude Code and Codex is deprecated "
+    "and may be removed in a future release; existing installs keep working for now. "
+    "Werkschaft Desktop and its dashboard are the recommended way to run wsflow: "
+    "https://kang-sw.github.io/werkschaft/\n"
+)
+
+
+def emit_standalone_deprecation_notice(stderr) -> None:
+    """Write the soft-deprecation notice once per standalone stdio serve.
+
+    Stderr only: stdout carries JSON-RPC frames. Fails open, so a closed or
+    broken stderr never changes the exit code or the stdio handshake."""
+    try:
+        stderr.write(STANDALONE_DEPRECATION_NOTICE)
+        stderr.flush()
+    except Exception:
+        pass
+
+
 def proxy_serve(link: DaemonLink, argv: list[str], stdin, stdout, stderr) -> int:
     hello = proxy_hello("mcp", argv, link.env, link.runtime_version)
     proxy = McpProxy(link, hello, stdin, stdout, stderr)
@@ -2653,6 +2673,11 @@ def main() -> int:
         apply_skills_root_env(plugin_dir, os.environ)
     clear_launch_breadcrumb()
     if mode == "mcp":
+        if not hosted:
+            # Standalone plugin manifests reach here; hosted launches set
+            # WS_MCP_HOSTED_PACKAGE and stay silent. cli, lifecycle and
+            # inspection modes run per call and never print the notice.
+            emit_standalone_deprecation_notice(sys.stderr)
         return proxy_serve(link, argv, sys.stdin.buffer, sys.stdout.buffer, sys.stderr)
     reads_stdin = argv[:2] == ["mailbox", "codex-stop-hook"] or argv[:2] == ["credential", "set"] or (
         argv[:2] == ["git", "commit"] and ("--description-file=-" in argv or "-description-file=-" in argv

@@ -40,6 +40,50 @@ class LauncherProxyMainTest(LauncherProxyBase):
         # The helper's default must not leak into explicit local-devenv cases.
         self.assertTrue(self.launcher.local_devenv_runtime_enabled(plugin_dir, self.launcher.host_os()))
 
+    def test_standalone_stdio_serve_prints_the_deprecation_notice_once_on_stderr_only(self):
+        daemon = self.daemon()
+        daemon.write_endpoint(self.daemon_dir)
+        payload = ('{"jsonrpc":"2.0","id":"first","method":"initialize"}\n'
+                   '{"jsonrpc":"2.0","id":"second","method":"tools/list"}\n')
+        code, stdout, stderr = self.run_main(["serve", "--stdio"], input_text=payload, forbid_install=True)
+        self.assertEqual(code, 0)
+        notice = self.launcher.STANDALONE_DEPRECATION_NOTICE.encode("utf-8")
+        self.assertEqual(stderr.count(notice), 1, stderr)
+        self.assertEqual(stderr.count(b"deprecated"), 1, stderr)
+        self.assertIn(b"https://kang-sw.github.io/werkschaft/", notice)
+        # stdout stays pure JSON-RPC: every line is one frame, none is the notice.
+        self.assertNotIn(b"deprecated", stdout)
+        frames = [json.loads(line) for line in stdout.decode("utf-8").splitlines()]
+        self.assertEqual([frame["id"] for frame in frames], ["first", "second"])
+
+    def test_cli_and_lifecycle_modes_never_print_the_deprecation_notice(self):
+        daemon = self.daemon(cli_exit_code=0)
+        daemon.write_endpoint(self.daemon_dir)
+        for argv in (["tools"], ["mailbox", "wait", "--session-key", "k"], ["daemon-start"]):
+            with self.subTest(argv=argv):
+                code, stdout, stderr = self.run_main(argv, forbid_install=True)
+                self.assertEqual(code, 0)
+                self.assertNotIn(b"deprecated", stderr)
+                self.assertNotIn(b"deprecated", stdout)
+
+    def test_broken_stderr_never_changes_the_stdio_handshake_or_exit_code(self):
+        daemon = self.daemon()
+        daemon.write_endpoint(self.daemon_dir)
+
+        class BrokenStderr(io.StringIO):
+            def write(self, _text):
+                raise BrokenPipeError("stderr closed")
+
+        closed = io.StringIO()
+        closed.close()
+        payload = '{"jsonrpc":"2.0","id":"handshake","method":"initialize"}\n'
+        for broken in (BrokenStderr(), closed, None):
+            with self.subTest(stderr=type(broken).__name__):
+                code, stdout, _ = self.run_main(["serve", "--stdio"], input_text=payload,
+                                                forbid_install=True, stderr_stream=broken)
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(stdout)["id"], "handshake")
+
     def test_main_never_restores_direct_bypass_or_catch_all_exec(self):
         daemon = self.daemon(cli_exit_code=0)
         daemon.write_endpoint(self.daemon_dir)
