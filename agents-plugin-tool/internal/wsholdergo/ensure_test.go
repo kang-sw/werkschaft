@@ -82,6 +82,9 @@ func TestMain(m *testing.M) {
 			os.Exit(3)
 		}
 		fmt.Fprintln(conn, os.Getpid())
+		if os.Getenv("HOLDER_STARTUP_STALL_GOTMP") != "" {
+			fmt.Fprintln(conn, strconv.Quote(os.Getenv("GOTMPDIR")))
+		}
 		if os.Getenv("HOLDER_STARTUP_STALL_READY") == "closed" {
 			os.Stdout.Close()
 		}
@@ -1197,4 +1200,88 @@ func TestExitedProcessIdentityBeforeWait(t *testing.T) {
 		_, err := queryProcessIdentity(cmd.Process.Pid)
 		return errors.Is(err, os.ErrNotExist), fmt.Sprintf("identity query=%v", err)
 	})
+}
+
+func TestHolderGoTmpScrubHelper(t *testing.T) {
+	want, ok := os.LookupEnv("HOLDER_GOTMP_HELPER")
+	if !ok {
+		return
+	}
+	ScrubServiceEnvironment()
+	if value, set := os.LookupEnv("GOTMPDIR"); value != want || set != (want != "") {
+		t.Fatalf("GOTMPDIR = %q, set %t, want %q", value, set, want)
+	}
+}
+
+func TestServiceEnvironmentDropsInheritedGoTmp(t *testing.T) {
+	const user = "/tmp/user-gotmp"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for inherited, want := range map[string]string{"/tmp/ws-gotmp-0123456789ab/exec_a": "", user: user} {
+		cmd := exec.CommandContext(testContext(t), exe, "-test.run=^TestHolderGoTmpScrubHelper$")
+		cmd.Env = append(os.Environ(), "GOTMPDIR="+inherited, "HOLDER_GOTMP_HELPER="+want)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("service scrub of %q: %v %s", inherited, err, output)
+		}
+	}
+}
+
+// launchCore hands the holder image its environment before that image runs any
+// scrub of its own; the stalled fixture reports what it received.
+func TestServiceEnvironmentLaunchDropsInheritedGoTmp(t *testing.T) {
+	const user = "/tmp/user-gotmp"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := HashExecutable(exe, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for inherited, want := range map[string]string{"/tmp/ws-gotmp-0123456789ab/exec_a": "", user: user} {
+		t.Run(filepath.Base(inherited), func(t *testing.T) {
+			// Temporary paths precede the synthetic GOTMPDIR.
+			dir := t.TempDir()
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			t.Setenv("HOLDER_STARTUP_STALL", listener.Addr().String())
+			t.Setenv("HOLDER_STARTUP_STALL_GOTMP", "1")
+			t.Setenv("GOTMPDIR", inherited)
+			ctx, cancel := context.WithCancel(integrationContext(t))
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = launchCore(ctx, dir, EnsureOptions{Executable: identity})
+			}()
+			defer func() {
+				cancel()
+				wstestutil.WaitSignal(t, "stalled bootstrap killed and joined", done)
+			}()
+			if tcp, ok := listener.(*net.TCPListener); ok {
+				_ = tcp.SetDeadline(wstestutil.Deadline(t, DefaultStartupTimeout))
+			}
+			conn, err := listener.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetReadDeadline(wstestutil.Deadline(t, DefaultStartupTimeout))
+			reader := bufio.NewReader(conn)
+			if _, err = reader.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+			got, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != strconv.Quote(want)+"\n" {
+				t.Fatalf("holder image GOTMPDIR = %s, want %q", strings.TrimSpace(got), want)
+			}
+		})
+	}
 }
