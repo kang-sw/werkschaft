@@ -57,8 +57,10 @@ const pointerOnly = fixtureMode === 'pointer-only';
     // clipping or horizontal overflow.
     async function assertFooterLabels(labels) {
       assert.equal(await page.locator('html').evaluate(e => e.hasAttribute('data-can-control')), true, 'fixture grants data-can-control');
+      // #upbtn unhides once the updates popover module has booted.
+      await page.locator('#upbtn').waitFor({ state: 'visible' });
       const buttons = page.locator('#slot-bot-left > .bot-btn:not([hidden])');
-      assert.equal(await buttons.count(), 4);
+      assert.equal(await buttons.count(), 5);
       assert.deepEqual(await buttons.locator('.bot-lbl').allTextContents(), labels);
       assert.deepEqual(await buttons.evaluateAll(els => els.map(e => e.getAttribute('aria-label'))), labels);
       assert.equal(await page.locator('#gear .bot-lbl').isVisible(), true, '#gear label is visible under data-can-control');
@@ -97,8 +99,8 @@ const pointerOnly = fixtureMode === 'pointer-only';
     }
     await page.goto(base + '/');
     await rootIsEmpty();
-    await page.locator('.usage-number').first().waitFor();
-    await assertFooterLabels(['Home', 'Memo', 'Werkschaft settings', 'UI settings']);
+    await page.locator('.usage-meter').first().waitFor();
+    await assertFooterLabels(['Home', 'Memo', 'Werkschaft settings', 'UI settings', 'Updates']);
     assert.equal(await gear.count(), 1);
     assert.equal(await current().locator('#gear, #gmenu, #p-settings').count(), 0);
     await gear.focus(); await page.keyboard.press('Enter');
@@ -269,7 +271,7 @@ const pointerOnly = fixtureMode === 'pointer-only';
     assert.equal(await page.locator('#gmenu .settings-page-link').count(), 1);
     assert.equal((await page.locator('#gmenu .settings-page-link').textContent()).trim(), 'Werkschaft 설정');
     await page.keyboard.press('Escape');
-    await assertFooterLabels(['홈', '메모', 'Werkschaft 설정', 'UI 설정']);
+    await assertFooterLabels(['홈', '메모', 'Werkschaft 설정', 'UI 설정', '업데이트']);
     await openSettings();
     assert.equal(await page.locator('#glang').inputValue(), 'ko');
     assert.equal(await page.locator('#gmenu [data-input="mod"]').getAttribute('aria-pressed'), 'true');
@@ -302,12 +304,12 @@ const pointerOnly = fixtureMode === 'pointer-only';
     await openSettings();
     assert.equal(await page.locator('.settings-version').count(), 1);
     assert.equal(await page.locator('.lanbox').count(), 0);
-    assert.equal(await page.locator('.usage-column').count(), 0);
+    assert.equal(await page.locator('.usage-meter, .usage-column').count(), 0);
     await page.keyboard.press('Escape');
     // Footer matrix: footer labels never clip at any width in any locale, and the
     // in-page .rfoot (unframed pages) wraps instead of truncating at 220-360px.
-    const L = { en: ['Home', 'Memo', 'Werkschaft settings', 'UI settings'], ko: ['홈', '메모', 'Werkschaft 설정', 'UI 설정'], de: ['Startseite', 'Notizen', 'Werkschaft-Einstellungen', 'UI-Einstellungen'] };
-    L.fr = ['Accueil', 'Mémo', 'Paramètres de Werkschaft', "Paramètres de l'UI"];
+    const L = { en: ['Home', 'Memo', 'Werkschaft settings', 'UI settings', 'Updates'], ko: ['홈', '메모', 'Werkschaft 설정', 'UI 설정', '업데이트'], de: ['Startseite', 'Notizen', 'Werkschaft-Einstellungen', 'UI-Einstellungen', 'Updates'] };
+    L.fr = ['Accueil', 'Mémo', 'Paramètres de Werkschaft', "Paramètres de l'UI", 'Mises à jour'];
     for (const lang of ['en', 'ko', 'de', 'fr']) {
       await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       const mp = await context.newPage();
@@ -315,10 +317,11 @@ const pointerOnly = fixtureMode === 'pointer-only';
       await mp.goto(base + '/');
       await mp.locator('#slot-bot-left .bot-lbl').first().waitFor({ state: 'attached' });
       // The real (wide) usage pill, not the empty placeholder, must be loaded.
-      await mp.locator('.usage-number').first().waitFor({ state: 'attached' });
+      await mp.locator('.usage-meter').first().waitFor({ state: 'attached' });
       assert.equal(await mp.locator('html').getAttribute('data-lang'), lang);
+      await mp.locator('#upbtn').waitFor({ state: 'visible' });
       const labels = await mp.locator('#slot-bot-left .bot-btn:not([hidden])').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
-      assert.equal(labels.length, 4);
+      assert.equal(labels.length, 5);
       assert.deepEqual(labels, L[lang]);
       for (const [talert, w] of [false, true].flatMap(t => [360, 560, 601, 640, 700, 900, 1100, 1700].filter(w => !(t && w === 360)).map(w => [t, w]))) {
         await mp.setViewportSize({ width: w, height: 800 });
@@ -331,8 +334,8 @@ const pointerOnly = fixtureMode === 'pointer-only';
         const m = await mp.evaluate(() => {
           const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
           const btns = [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
-            const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), lv = getComputedStyle(l).display !== 'none';
-            return { visible: lv, clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
+            const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), cs = getComputedStyle(l), lv = cs.display !== 'none' && cs.visibility === 'visible';
+            return { visible: lv, folded: b.id === 'upbtn' && bar.classList.contains('bu-upicon'), clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
           });
           const tog = document.querySelector('#shell-bottom .usage-toggle'), tr = tog && tog.getBoundingClientRect();
           const right = document.getElementById('slot-bot-right'), rr = right.getBoundingClientRect();
@@ -349,7 +352,10 @@ const pointerOnly = fixtureMode === 'pointer-only';
         for (const k of m.rightKids) assert.equal(k.ok, true, `${tag}: #slot-bot-right child ${k.cls} is not clipped`);
         for (const [i, b] of m.btns.entries()) {
           assert.equal(b.clipped, false, `${tag}: footer button ${i} is not clipped`);
-          assert.equal(b.visible, w > 600, `${tag}: footer button ${i} label ${w > 600 ? 'shows' : 'collapses to its icon'}`);
+          // The Updates label also folds where the bar measures short, never where everything fits.
+          const shows = w > 600 && !b.folded;
+          assert.equal(b.visible, shows, `${tag}: footer button ${i} label ${shows ? 'shows' : 'collapses to its icon'}`);
+          if (w === 1700 && !talert) assert.equal(b.folded, false, `${tag}: a bar with room folds no label`);
         }
       }
       await mp.setViewportSize({ width: 1700, height: 800 });

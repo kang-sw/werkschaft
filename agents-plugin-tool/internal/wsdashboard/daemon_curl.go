@@ -61,6 +61,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	SelfMetricsPath:            true,
 	ProxyPath:                  false,
 	"/session-hire/roster":     true,
+	httpAuthOAuthCallbackPath:  false,
 	SessionPeersPath:           false,
 	ProxyHTTPPath:              false,
 	"/shutdown":                false,
@@ -135,6 +136,10 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		// mutate account credentials.
 		return true
 	case lower == "/api/config" || strings.HasPrefix(lower, "/api/config/"):
+		return true
+	case lower == httpAuthRoutePrefix || strings.HasPrefix(lower, httpAuthRoutePrefix+"/"):
+		// HTTP auth slots, owner requests, registration nonces, and sign-in
+		// flows are owner-only for every method.
 		return true
 	case lower == updatesRoute || strings.HasPrefix(lower, updatesRoute+"/"),
 		lower == strings.TrimSuffix(harnessRoutePrefix, "/") || strings.HasPrefix(lower, harnessRoutePrefix):
@@ -323,6 +328,11 @@ func (d *Daemon) DaemonCurl(ctx context.Context, req DaemonCurlRequest) (DaemonC
 			Code:    "payload_too_large",
 			Message: fmt.Sprintf("request body exceeds %d bytes", daemonCurlMaxReqBytes),
 		}
+	}
+	// Slot grants are owner-only: refuse before the confirmation gate so no
+	// prior one-click approval for this method and path can admit them.
+	if err := daemonCurlSlotGrantRefusal(method, cleanPath, req.Body); err != nil {
+		return DaemonCurlResponse{}, err
 	}
 
 	// Server-side fail-closed classification: only GET and HEAD are immediate;
