@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c4ee7ac193f671fe
 sage-review-completeness-reviewed: c4ee7ac193f671fe
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Auto-Dismiss Clean sidecar-pre Cards in Router Stack
@@ -193,3 +194,27 @@ Required edge coverage:
 | server auto-dismiss of the newest card | no older card auto-expands; cards the user expanded stay expanded |
 | manual X on the newest card | next older card expands as before |
 | genuinely new card | expands as before |
+
+### Result (0e493ce1d9) - 2026-12-27
+
+Landed in `9d0872e19c..0e493ce1d9` across four commits:
+- `4fa2813f03` (`refactor(wsagent)`): extended `wsagent.BoardRouteExecution.Finish(TurnResult)` to return `(report string, clean bool)`.
+- `243e779eb3` (`feat(mcp)`): added `(*boardExecution).prepareWithClean` returning `clean = turn.Status == TurnDone && (r.Status == "completed" || r.Status == "noop")`, cached inside `sync.Once` in `(*boardRouteExecution).Finish`, with unit tests (`TestBoardRouteExecutionFinishClean`).
+- `1094540987` (`feat(wsagent)`): added `(*conv).dismissRouter(gen, id)` under `withRouter` (`p.gen == gen && e != nil && e.card.Status == TurnDone && !e.card.Dismissed`); wired `(*boardRoute).settle` to retain `checkpointErr` and `settled` and dismiss after `published == true` (before `signalInbox` and `u.notify`) only when `settled && b.card.Route == boardPre && result.Status == TurnDone && clean && checkpointErr == nil`. Added `TestRouterBoardPreAutoDismiss`, `TestDismissRouter`, updated legacy/fixture revision assertions, and expanded MCP `TestWhiteboardRouterPre` (`completed`, `noop`, `partial`, `refused`, `failed`, `interrupted`).
+- `0e493ce1d9` (`feat(dashboard)`): added Decision 5 guard in `frontend/src/router-stack.ts` `apply()` (`(update || !previousIDs.has(newest.id))`), 4 unit tests in `frontend/src/router-stack.test.ts`, and `autoDismiss` browser scenario in `internal/wsdashboard/testdata/router-stack.browser.cjs`.
+
+Verification (all pass on `0e493ce1d9`):
+- `go vet ./internal/wsagent ./internal/mcp ./internal/wsdashboard` (exit 0)
+- `go test -race -count=1 -run '^Test(RouterBoard|DismissRouter|RouterHistory)' ./internal/wsagent` on `wsl-build` (PASS, 4.1s)
+- `go test -race -count=1 -run '^Test(WhiteboardRouter|WhiteboardSidecarRouter|BoardRouteExecution)' ./internal/mcp` on `wsl-build` (PASS, 22.0s)
+- `npm run typecheck`, `npm test` (5491 total: 5488 pass, 0 fail, 3 skipped), `node build.mjs` (generated `.mjs` not tracked)
+- `go test -count=1 -run '^Test(RouterStack(Module|MentionScript)|FrontendSourceContract|JSTestwaitRatchet)$' ./internal/wsdashboard ./internal/frontendcontract` (PASS)
+- `go test -count=1 -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wstestutil` (PASS)
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -tags browser -count=1 -run '^TestRouterStackBrowser$' ./internal/wsdashboard` on `wsl-build` (PASS, 25.5s, did not skip)
+
+Review:
+- Completed `full` review (four fresh read-only `:large` lenses: `correctness`, `fit`, `test`, `performance`) over `9d0872e19c..0e493ce1d9` — all four clean (0 Critical, 0 Important; 5 optional Minor notes across fit/correctness/test). Receipts recorded.
+
+Decisions / Compatibility:
+- Preserved strict T0 posture vs `v0.56.2` (reuses `RouterCard.Dismissed`, no new wire/store field, no `release-compatibility.md` edit).
+
