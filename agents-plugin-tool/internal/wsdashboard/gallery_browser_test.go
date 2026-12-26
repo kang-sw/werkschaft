@@ -48,11 +48,7 @@ func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 Deep body frame.</wb:body><wb:add class="policy"><wb:title>Deep target policy</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	apply(`<wb:answer id="1" value="a">pick A</wb:answer>`)
 	for i := 0; i < 60; i++ {
-		kind := "log"
-		if i%3 == 2 {
-			kind = "reply"
-		}
-		apply(fmt.Sprintf(`<wb:topic name="deep"><wb:%s>deep %s %02d: a reasonably long line of text that gives the history real height</wb:%s></wb:topic>`, kind, kind, i, kind))
+		apply(fmt.Sprintf(`<wb:topic name="deep"><wb:reply>deep reply %02d: a reasonably long line of text that gives the history real height</wb:reply></wb:topic>`, i))
 	}
 	for _, name := range []string{"alpha", "beta", "gamma", "epsilon", "zeta"} {
 		apply(fmt.Sprintf(`<wb:topic name="%s" label="%s topic"><wb:body># %s body

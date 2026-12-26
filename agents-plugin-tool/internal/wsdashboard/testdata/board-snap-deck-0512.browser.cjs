@@ -277,6 +277,7 @@ function buildBootstrapScript(savedCards) {
       function wsT(k) { return window.wsT(k); }
       function toast() {}
       function desktopShell() { return false; }
+      function forceResyncBoard() {}
       function load(k) { return k === "ws.dashboard.cards.t0512" ? ${JSON.stringify(JSON.stringify(savedCards || { topics: [], cards: [] }))} : null; }
       function save() {}
       function post() { return Promise.resolve({}); }

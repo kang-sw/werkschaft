@@ -90,7 +90,7 @@ func newTestBoardDB(t *testing.T, cmds string) *wswhiteboard.BoardDB {
 	return b
 }
 
-func startHoldDaemonFixture(t *testing.T, boards map[string]*wswhiteboard.BoardDB) (*Daemon, string, string) {
+func startHoldDaemonFixture(t *testing.T, boards map[string]*wswhiteboard.BoardDB, opts ...func(*DaemonOptions)) (*Daemon, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	project := filepath.Join(t.TempDir(), "proj")
@@ -104,7 +104,7 @@ func startHoldDaemonFixture(t *testing.T, boards map[string]*wswhiteboard.BoardD
 	}
 	// Also register one session without a board.
 	register(t, dir, "noboardsess", project, now)
-	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) { o.noGitBadge = true })
+	d := startIndexedDaemon(t, dir, src, time.Hour, append([]func(*DaemonOptions){func(o *DaemonOptions) { o.noGitBadge = true }}, opts...)...)
 	base := endpointURL(d.Endpoint(), "")
 	for rid := range boards {
 		waitFor(t, "index to load "+rid, func() bool {

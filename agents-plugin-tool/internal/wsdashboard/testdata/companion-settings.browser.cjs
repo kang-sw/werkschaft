@@ -252,7 +252,7 @@ async function shot(page, name) {
     assert.equal(await panel.locator('[data-companion-avatar-only="1"]').count(), 1, 'the avatar-only badge shows');
     assert.equal(await panel.locator('[data-companion-body-controls]').getAttribute('data-dim'), '1', 'messenger dims the Body controls');
     assert.equal(await panel.locator('[data-companion-group="body"] [data-companion-switch-level="avatar"]').count(), 1, 'the Body card offers the 1-click switch');
-    assert.equal(await scene.evaluate(node => !!node.closest('[inert]')), true);
+    assert.equal(await bodySelect.evaluate(node => !!node.closest('[inert]')), true);
     await shot(page, 'companion-settings-messenger');
     assert.deepEqual(levelWrites(), ['global:off', 'global:messenger']);
 

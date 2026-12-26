@@ -251,6 +251,7 @@ function buildBootstrapScript(opts = {}) {
       function wsT(k) { return window.wsT(k); }
       function toast() {}
       function desktopShell() { return false; }
+      function forceResyncBoard() {}
       function load(k) { return k === "ws.dashboard.cards.p3test" ? ${JSON.stringify(JSON.stringify(savedCards))} : null; }
       function save() {}
       function post() { return Promise.resolve({}); }

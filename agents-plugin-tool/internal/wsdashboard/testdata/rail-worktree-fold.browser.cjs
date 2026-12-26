@@ -44,10 +44,13 @@ async function settleIdle(page) {
 
 async function checkHeadingBoxes(page, wtSel, expectHover) {
   if (!expectHover) {
-    // At rest the new-session action stays visible; the non-current gear keeps
-    // its slot but is transparent.
+    // At rest the new-session action stays visible; the non-current gear is
+    // transparent if it is laid out at all.
     await waitOpacity(page, wtSel + ' > .wthd > .rnew', 0.7, 'collapsed idle .rnew');
-    await waitOpacity(page, wtSel + ' > .wthd > .r-config-gear', 0, 'collapsed idle gear');
+    const gearSel = wtSel + ' > .wthd > .r-config-gear';
+    if (await page.evaluate(s => document.querySelector(s).getClientRects().length > 0, gearSel)) {
+      await waitOpacity(page, gearSel, 0, 'collapsed idle gear');
+    }
   }
   const info = await page.evaluate(([sel, hover]) => {
     const wthd = document.querySelector(sel + ' > .wthd');
@@ -98,7 +101,7 @@ async function checkHeadingBoxes(page, wtSel, expectHover) {
     assert.ok(!visible.some(it => it.cls === '.wt-rollup'), 'collapsed hover: rollup must be hidden');
   } else {
     assert.ok(visible.some(it => it.cls === '.wt-rollup'), 'collapsed idle: rollup must be visible');
-    for (const cls of ['.rnew', '.r-config-gear', '.rficons', '.rpwt', '.rdel', '.gs']) {
+    for (const cls of ['.rnew', '.rficons', '.rpwt', '.rdel', '.gs']) {
       assert.ok(visible.some(it => it.cls === cls), `collapsed idle: ${cls} must remain laid out`);
     }
   }

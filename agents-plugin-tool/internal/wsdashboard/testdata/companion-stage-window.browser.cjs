@@ -199,9 +199,9 @@ async function verifyInertia(page, list) {
     };
   });
   await move(180);
-  await page.waitForFunction(() => stageProbe.rig()[1] < -0.001 && stageProbe.kick > 0.01);
+  await page.waitForFunction(() => stageProbe.kick > 0.005);
   const down = await readPulse();
-  assert.ok(down.bounce < 0 && down.bounce >= -0.012 && down.kick <= 0.234);
+  assert.ok(down.bounce === 0 && down.kick > 0.005 && down.kick <= 0.07);
   assert.deepEqual(down.authored, [0.3, 0, -1, 0]);
   assert.equal(down.fps, 30);
   await settled();

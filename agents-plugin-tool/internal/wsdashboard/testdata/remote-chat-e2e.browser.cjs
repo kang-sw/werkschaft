@@ -254,16 +254,16 @@ async function backup(page) {
     console.log('PASS desktop: read-only stopped archive, context/more/Serve binding synchronization, immediate unbind, three-level DnD preserves local_only');
 
     await tab(pc, 'Serve');
-    assert.equal(await pc.locator('.rc-serve-advanced').evaluate(e => e.open), false);
-    await pc.locator('.rc-serve-advanced summary').click();
+    assert.equal(await pc.locator('.rc-serve-advanced:not(.rc-acct-join)').evaluate(e => e.open), false);
+    await pc.locator('.rc-serve-advanced:not(.rc-acct-join) summary').click();
     await pc.getByRole('textbox', { name: 'Worker URL', exact: true }).fill(cfg.relay);
     await pc.getByRole('textbox', { name: 'HOST_TOKEN', exact: true }).fill('acceptance-host-token');
     await pc.getByRole('textbox', { name: 'PC 이름 (선택)', exact: true }).fill('작업 PC');
     await pc.getByRole('button', { name: '연결 테스트', exact: true }).click();
-    await pc.locator('.rc-serve-advanced').getByText('200 OK', { exact: true }).waitFor();
+    await pc.locator('.rc-serve-advanced:not(.rc-acct-join)').getByText('200 OK', { exact: true }).waitFor();
     await pc.getByRole('button', { name: '저장', exact: true }).click();
     await until('bridge connected to real relay', async () => (await api(pc, 'GET', 'serve/status')).connection_state === 'connected');
-    await pc.locator('.rc-serve-advanced summary').click();
+    await pc.locator('.rc-serve-advanced:not(.rc-acct-join) summary').click();
     const firstPair = await issue(pc);
     console.log('PASS Serve: real health 200, saved credentials, connected relay, Go SVG/URI/countdown');
 

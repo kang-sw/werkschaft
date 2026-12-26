@@ -1075,7 +1075,7 @@ const nextFrames = target => target.evaluate(() => new Promise(resolve => reques
     await nextFrames(pop);
     await picker.click();
     const names = ['', ...tiers.map(t => t.name)];
-    assert.deepEqual(await pop.locator('.ns-tier .ns-cb-list li').evaluateAll(os => os.map(o => o.getAttribute('data-val'))), names);
+    assert.deepEqual(await pop.locator('.ns-tier .ns-cb-list li[role="option"]').evaluateAll(os => os.map(o => o.getAttribute('data-val'))), names);
     await page.keyboard.press('Escape');
     const pick = tiers.find(t => t.name === 'deep-design');
     await picker.click();
