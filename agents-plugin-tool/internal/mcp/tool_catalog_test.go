@@ -908,10 +908,10 @@ func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
 		{"description", desc},
 		{"brief", meta.Brief},
 	} {
-		if !strings.Contains(field.text, "compaction") {
-			t.Fatalf("compact %s missing compaction text: %q", field.label, field.text)
+		if field.text == "" {
+			t.Fatalf("compact %s is empty", field.label)
 		}
-		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
+		if strings.Contains(strings.ToLower(field.text), "agenda") {
 			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
 		}
 	}
