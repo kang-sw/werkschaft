@@ -850,7 +850,7 @@ func (c *conv) checkInterrupt() {
 		}
 		c.publishCompaction(false)
 		if !c.turn && !c.compacting {
-			c.armIdle()
+			c.armCompactionSettledIdle()
 			c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
 		}
 	}

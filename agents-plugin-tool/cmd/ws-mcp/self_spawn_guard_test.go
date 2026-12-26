@@ -1063,6 +1063,20 @@ func (m *guardModel) validateRoles(add func(string, ...any), allow func(ast.Node
 			allow(calls[0], "lock-remote-prune")
 		}
 	}
+	// The macOS launchd relay's only child is the dashboard daemon on its own
+	// image: exec.Command(os.Executable(), "dashboard", RelayFDFlag) + args.
+	if fn := m.fn("internal/wsdashboard/spawn_relay_main_darwin.go", "startRelayDaemon"); fn != nil {
+		calls := execCalls(fn.f, fn)
+		argvOK := anyNode(fn.decl.Body, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			return ok && len(as.Lhs) == 1 && exprText(as.Lhs[0]) == "cmd.Args" && exprText(as.Rhs[0]) == "append(cmd.Args, args)..."
+		})
+		if len(calls) != 1 || exprText(calls[0].Args[0]) != "self" || len(calls[0].Args) != 3 || !strIs(calls[0].Args[1], "dashboard") || exprText(calls[0].Args[2]) != "RelayFDFlag" || !argvOK || !hasPkgCall(fn.decl.Body, fn.f, "os", "Executable") {
+			add("%s: relay spawn must be exec.Command(os.Executable(), \"dashboard\", RelayFDFlag) with args appended", fn.f.rel)
+		} else {
+			allow(calls[0], "dashboard-relay")
+		}
+	}
 	if fn := m.fn("internal/wslockremote/sync_rsync.go", "pushRsync"); fn != nil {
 		calls := execCalls(fn.f, fn)
 		shell, shellOK := assignRHS(fn, "shell").(*ast.CallExpr)
@@ -1227,6 +1241,28 @@ func (m *guardModel) validateRoles(add func(string, ...any), allow func(ast.Node
 	}
 }
 
+// darwinOnlyCall reports whether every imp.name call in cc sits inside an
+// `if runtime.GOOS == "darwin"` body, and at least one exists.
+func darwinOnlyCall(cc *ast.CaseClause, f *guardFile, imp, name string) bool {
+	var ungated, gated int
+	ast.Inspect(cc, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && pkgCall(f, c, imp, name) {
+			ungated++
+		}
+		ifs, ok := n.(*ast.IfStmt)
+		if ok && exprText(ifs.Cond) == `runtime.GOOS=="darwin"` {
+			ast.Inspect(ifs.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok && pkgCall(f, c, imp, name) {
+					gated++
+				}
+				return true
+			})
+			return false
+		}
+		return true
+	})
+	return gated > 0 && ungated == 0
+}
 func (m *guardModel) inFunc(f *guardFile, name string, target ast.Node) bool {
 	for _, fn := range m.funcs {
 		if fn.f == f && fn.name == name && target.Pos() >= fn.decl.Body.Pos() && target.End() <= fn.decl.Body.End() {
@@ -1537,7 +1573,7 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 	if fn := m.fn("cmd/ws-mcp/main.go", "main"); fn != nil {
 		want := map[string]string{"lock-remote-prune": "lockRemotePruneMain", "lock-remote-telemetry": "lockRemoteTelemetryMain", "lock-remote-worker": "lockRemoteWorkerMain", "lock-remote-payload": "lockRemotePayloadMain", "lock-bridge": "lockBridgeMain", "lock": "lockMain", "holder": "holderMain", "dashboard": "dashboardCommand", "daemon-start": "daemonStart"}
 		found := map[string]bool{}
-		sup, splash := false, false
+		sup, splash, relay := false, false, false
 		ast.Inspect(fn.decl.Body, func(n ast.Node) bool {
 			cc, ok := n.(*ast.CaseClause)
 			if !ok {
@@ -1555,6 +1591,9 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 				if strings.HasSuffix(exprText(e), ".SubcommandName") && hasPkgCall(cc, fn.f, selfSpawnModule+"/internal/wssplash", "Main") {
 					splash = true
 				}
+				if exprText(e) == "wsproctree.DashboardRelayCommand" {
+					relay = darwinOnlyCall(cc, fn.f, selfSpawnModule+"/internal/wsdashboard", "DashboardRelayMain")
+				}
 			}
 			return true
 		})
@@ -1565,6 +1604,9 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 		}
 		if !sup || !splash {
 			add("cmd/ws-mcp/main.go: lock-supervisor and splash dispatch entry points must remain")
+		}
+		if !relay {
+			add("cmd/ws-mcp/main.go: wsproctree.DashboardRelayCommand must dispatch wsdashboard.DashboardRelayMain only under runtime.GOOS == \"darwin\"")
 		}
 	}
 	for _, s := range []struct {
@@ -1773,7 +1815,7 @@ var requiredFiles = []string{
 	"cmd/ws-mcp/dashboard.go", "cmd/ws-mcp/proxy.go", "cmd/ws-mcp/holder_lock.go", "cmd/ws-mcp/agent_mcp.go", "cmd/ws-mcp/hosted_cli.go", "cmd/ws-mcp/main.go",
 	"cmd/ws-mcp/lock_remote_worker.go", "cmd/ws-mcp/lock_remote_prune_worker.go", "cmd/ws-mcp/lock_remote_tunnel.go", "cmd/ws-mcp/lock_remote_telemetry_stream.go",
 	"internal/wsholdergo/bootstrap.go", "internal/wsholdergo/ensure.go", "internal/holderhub/hub.go", "internal/holderhub/shards.go",
-	"internal/wsdashboard/spawn_unix.go", "internal/wsdashboard/spawn_windows.go",
+	"internal/wsdashboard/spawn_unix.go", "internal/wsdashboard/spawn_windows.go", "internal/wsdashboard/spawn_relay_main_darwin.go",
 }
 var requiredFuncs = []string{
 	"cmd/ws-mcp/dashboard.go:newDashboardHolders", "cmd/ws-mcp/dashboard.go:newDashboardHoldersWithCore", "cmd/ws-mcp/dashboard.go:dashboardStarters",
@@ -1785,6 +1827,7 @@ var requiredFuncs = []string{
 	"internal/wsholdergo/ensure.go:ensureLockedResult", "internal/wsholdergo/ensure.go:ShardManagerFor",
 	"internal/holderhub/hub.go:New", "internal/holderhub/shards.go:LaunchShard",
 	"internal/wsdashboard/spawn_unix.go:startDetachedWithPipes", "internal/wsdashboard/spawn_windows.go:startDetachedWithEnvironment",
+	"internal/wsdashboard/spawn_relay_main_darwin.go:startRelayDaemon",
 	"internal/wsdashboard/ensure.go:DaemonArgs", "internal/execjob/hosted_lock.go:lockedArgv", "internal/execjob/hosted_probe.go:probeArgv",
 	"cmd/ws-mcp/lock_remote_worker.go:lockRemoteWorkerWithDeps", "cmd/ws-mcp/lock_remote_prune_worker.go:startRemotePruneWith",
 	"cmd/ws-mcp/lock_remote_tunnel.go:dialLockRemoteWorker", "cmd/ws-mcp/lock_remote_telemetry_stream.go:attemptRemoteTelemetry",
@@ -1916,6 +1959,31 @@ func TestSelfSpawnRoleFixtures(t *testing.T) {
 		reject("mutated prune", map[string]string{"cmd/ws-mcp/lock_remote_prune_worker.go": strings.Replace(prune, `"lock-remote-prune"`, `"other-subcommand"`, 1)})
 		reject("extra prune spawn", map[string]string{"cmd/ws-mcp/lock_remote_prune_worker.go": strings.Replace(prune, `_ = cmd`, `_ = exec.Command(self, "again")`, 1)})
 		reject("extra prune cmd literal", map[string]string{"cmd/ws-mcp/lock_remote_prune_worker.go": strings.Replace(prune, `_ = cmd`, `_ = cmd; extra := &exec.Cmd{Path: self, Args: []string{self, "dashboard"}}; _ = extra.Start()`, 1)})
+		relay := `package wsdashboard; import ("os"; "os/exec"); const RelayFDFlag = "--relay-fd"; func startRelayDaemon(args []string) *exec.Cmd { self, err := os.Executable(); if err != nil { return nil }; cmd := exec.Command(self, "dashboard", RelayFDFlag); cmd.Args = append(cmd.Args, args...); return cmd }`
+		const relayRel = "internal/wsdashboard/spawn_relay_main_darwin.go"
+		accept("dashboard relay", map[string]string{relayRel: relay})
+		reject("relay holder child", map[string]string{relayRel: strings.Replace(relay, `"dashboard"`, `"holder"`, 1)})
+		reject("relay without fd flag", map[string]string{relayRel: strings.Replace(relay, `RelayFDFlag)`, `"--port")`, 1)})
+		reject("relay argv rewrite", map[string]string{relayRel: strings.Replace(relay, `append(cmd.Args, args...)`, `append([]string{self, "holder"}, args...)`, 1)})
+		reject("extra relay spawn", map[string]string{relayRel: strings.Replace(relay, `return cmd }`, `_ = exec.Command(self, "lock"); return cmd }`, 1)})
+		mainGo := func(gate string) map[string]string {
+			return map[string]string{"cmd/ws-mcp/main.go": `package main; import ("os"; "runtime"; "github.com/kang-sw/devenv/internal/wsdashboard"; "github.com/kang-sw/devenv/internal/wsproctree"); func main() { switch os.Args[1] { case wsproctree.DashboardRelayCommand: if ` + gate + ` { _ = wsdashboard.DashboardRelayMain(os.Args[2:]) } } }`}
+		}
+		relayDispatch := func(gate string) bool {
+			m, err := parseGuard(mainGo(gate))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range guardModelViolations(m) {
+				if strings.Contains(v, "DashboardRelayCommand") {
+					return false
+				}
+			}
+			return true
+		}
+		if !relayDispatch(`runtime.GOOS == "darwin"`) || relayDispatch(`runtime.GOOS != "windows"`) || relayDispatch(`true`) {
+			t.Error("relay dispatch must be accepted only under runtime.GOOS == \"darwin\"")
+		}
 	})
 	t.Run("holder_lock_native_fallback_predicate", func(t *testing.T) {
 		good := `package main; import ("os"; "context"; "os/exec")

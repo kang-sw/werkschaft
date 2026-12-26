@@ -8,12 +8,16 @@ const {El, parse} = require("./conv-live-harness.cjs");
 const {readAssetSource} = require("./asset-source.cjs");
 const read = name => fs.readFileSync(path.join(__dirname, "../assets", name), "utf8");
 const delivery = readAssetSource("wsdashboard", "dashboard-composer-delivery.js"), status = readAssetSource("wsdashboard", "dashboard-composer-status.js");
+// Held entries expire by wall clock (outboxSync, OUTBOX_LINGER). Freeze it so
+// host load cannot expire an entry between its acknowledgement and the asserts.
+const NOW = Date.UTC(2026, 0, 1);
+class FrozenDate extends Date { static now() { return NOW; } }
 function fixture() {
   const root = new El("div");
   const el = parse('<div class="held" data-entry="A"><button data-steer="A"></button><button data-cancel="A"></button></div>')[0];
   root.appendChild(el);
-  const ctx = {outbox: [{acked:true, id:"A", el, pics:[], user:"u", at:Date.now()}],
-    imgs:[], imgTrash:{}, clearTimeout, release(){}, lastUserEntry:()=>"u", OUTBOX_LINGER:30000,
+  const ctx = {outbox: [{acked:true, id:"A", el, pics:[], user:"u", at:NOW}],
+    Date:FrozenDate, imgs:[], imgTrash:{}, clearTimeout, release(){}, lastUserEntry:()=>"u", OUTBOX_LINGER:30000,
     doc:{querySelector:()=>root, querySelectorAll:()=>root.querySelectorAll("[data-steer]")},
     $:()=>null, isMacPlatform:false, liveMode:true, wsT:k=>k, noteOk(){}, noteWarn(){},
     post(route, body, done){ctx.request={route, body, done};}
@@ -63,7 +67,7 @@ test("missing single-steer ID drops placeholder",()=>{
 for (const count of [0, 1]) test("old daemon fallback preserves later acknowledgement, count=" + count, () => {
   const {ctx, root} = fixture();
   const laterEl = parse('<div class="held" data-entry="C"><button data-steer="C"></button><button data-cancel="C"></button></div>')[0];
-  const later = {acked:false, id:"C", el:laterEl, pics:[], user:"u", at:Date.now()};
+  const later = {acked:false, id:"C", el:laterEl, pics:[], user:"u", at:NOW};
   ctx.outbox.push(later);
   ctx.steerAllHeld({});
   later.acked = true;
@@ -110,7 +114,7 @@ function patchHarness(initialOutbox, canSteer = true) {
   outbox.forEach(m => { if (m.el && !m.el.parentNode) cur.appendChild(m.el); });
   const ctx = {
     outbox, imgs: [], imgTrash: {}, clearTimeout, release() {}, lastUserEntry: () => "u", OUTBOX_LINGER: 30000,
-    Map, Set, Array, Date,
+    Map, Set, Array, Date: FrozenDate,
     doc: {
       createElement: tag => new El(tag),
       querySelector: sel => sel === "#r-convlive .clive" ? cur
@@ -153,7 +157,7 @@ function patchHarness(initialOutbox, canSteer = true) {
 for (const all of [false, true]) {
   test("SSE before HTTP steer drops A before inserting B (zero intermediate 2-bubble state), all=" + all, () => {
     const elA = parse('<div class="msg user held" data-entry="A"><div class="mh"><span class="heldtag">대기</span><button data-steer="A"></button><button data-cancel="A"></button></div><div class="bub"><div class="hpart">same text</div></div></div>')[0];
-    const h = patchHarness([{ acked: true, id: "A", el: elA, pics: [], user: "u", at: Date.now() }]);
+    const h = patchHarness([{ acked: true, id: "A", el: elA, pics: [], user: "u", at: NOW }]);
     const { ctx, cur, heldHistory } = h;
 
     if (all) ctx.steerAllHeld({});
@@ -179,8 +183,8 @@ test("distinct equal-text held entries A1 and A2 never falsely drop A2 when A1 i
   const el1 = parse('<div class="msg user held" data-entry="A1"><div class="mh"><span class="heldtag">대기</span><button data-steer="A1"></button><button data-cancel="A1"></button></div><div class="bub"><div class="hpart">hello</div></div></div>')[0];
   const el2 = parse('<div class="msg user held" data-entry="A2"><div class="mh"><span class="heldtag">대기</span><button data-steer="A2"></button><button data-cancel="A2"></button></div><div class="bub"><div class="hpart">hello</div></div></div>')[0];
   const h = patchHarness([
-    { acked: true, id: "A1", el: el1, pics: [], user: "u", at: Date.now() },
-    { acked: true, id: "A2", el: el2, pics: [], user: "u", at: Date.now() },
+    { acked: true, id: "A1", el: el1, pics: [], user: "u", at: NOW },
+    { acked: true, id: "A2", el: el2, pics: [], user: "u", at: NOW },
   ]);
   const { ctx, cur, heldHistory } = h;
 

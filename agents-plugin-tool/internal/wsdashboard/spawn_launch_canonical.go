@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
@@ -19,7 +18,7 @@ var errLaunchIdentity = errors.New("child executable identity was not verified")
 // startLaunchDetached runs only after Ensure arbitration selected this build.
 // Each attempt publishes the canonical path under the publisher lock and keeps
 // that lock until the child proves the expected image identity.
-func startLaunchDetached(ctx context.Context, exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
+func startLaunchDetached(ctx context.Context, exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*launchHandle, error) {
 	ctx, cancel := context.WithTimeout(ctx, DefaultStartWait)
 	defer cancel()
 	staged, sum, err := prepareLaunchCandidate(exe, dir)
@@ -49,7 +48,7 @@ func prepareLaunchCandidate(exe, dir string) (string, string, error) {
 	return stageExecutable(exe, filepath.Join(dir, stagedBinDir))
 }
 
-func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*exec.Cmd, error) {
+func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []string, dir string, stdin, stdout *os.File, mode detachMode) (*launchHandle, error) {
 	ctx, cancel := context.WithTimeout(ctx, DefaultStartWait)
 	defer cancel()
 	release, err := AcquirePublisher(ctx, filepath.Join(dir, stagedBinDir))
@@ -69,14 +68,17 @@ func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []
 	defer output.Close()
 	// Prepared starts need the remainder of this same pipe for the preflight
 	// byte. Relay it only after identity, outside the publisher lock.
-	cmd, err := startCanonicalDetached(path, sum, args, dir, stdin, output, mode)
+	cmd, err := launchCanonical(ctx, path, sum, args, dir, stdin, output, ready, mode)
 	output.Close()
 	if err != nil {
 		return nil, err
 	}
 	if err = wsexecidentity.Await(ctx, ready, sum); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		// Retry only once the unproven child's exit is proven, still under
+		// the publisher lock.
+		if aerr := abortLaunch(ctx, cmd); aerr != nil {
+			return nil, fmt.Errorf("child executable identity: %v: %w", err, aerr)
+		}
 		return nil, fmt.Errorf("%w: %v", errLaunchIdentity, err)
 	}
 	release()
@@ -86,12 +88,43 @@ func startLaunchDetachedAttempt(ctx context.Context, staged, sum string, args []
 		stop := context.AfterFunc(ctx, func() { ready.Close() })
 		defer stop()
 		if err := relayPreflight(ready, stdout); err != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return nil, err
+			return nil, errors.Join(err, abortLaunch(ctx, cmd))
 		}
 	}
 	return cmd, nil
+}
+
+// launchCanonical prefers the macOS launchd relay for non-strict launches
+// and otherwise starts the canonical image directly. A relay failure before
+// its descriptor handoff falls back to exactly one direct start; after the
+// handoff the relay outcome is final. identity is the read end of stdout,
+// which a failed relay handoff closes so a late daemon cannot finish its
+// identity handshake.
+func launchCanonical(ctx context.Context, path, sum string, args []string, dir string, stdin, stdout, identity *os.File, mode detachMode) (*launchHandle, error) {
+	if mode != detachStrict {
+		h, fallback, err := relayLaunch(ctx, path, sum, args, dir, stdin, stdout, identity)
+		if h != nil || err != nil {
+			return h, err
+		}
+		if fallback != "" {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			defer appendLaunchDiagnostic(dir, "dashboard relay unavailable, started directly: "+fallback)
+		}
+	}
+	return startCanonicalDetached(path, sum, args, dir, stdin, stdout, mode)
+}
+
+// appendLaunchDiagnostic appends one line to the current dashboard stderr
+// generation without rotating it.
+func appendLaunchDiagnostic(dir, msg string) {
+	f, err := os.OpenFile(filepath.Join(dir, "dashboard.stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintln(f, "ws-mcp: "+msg)
 }
 
 func relayPreflight(r *os.File, w *os.File) error {

@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ddf1acf7929dfcb1
 sage-review-completeness-reviewed: ddf1acf7929dfcb1
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Superseded Core Recycle: Holder-Scope Mismatches, Silent-Loss Fixes, and Alert-Only Max-Age Observability
@@ -158,3 +159,43 @@ Goals (per Decisions (9200)-(9206) and (9208)-(9214)):
      - The `unbound exec` case (`:295-297`) sets `exec.deferred` with `bound` false. With no row source the fail-closed fallback still reads the pre-bind sentinel, and `nonChildIdleGuard` (`:216`) runs before the `exec_unbound` check (`:246-248`), so it keeps expecting `live_exec` (9211). It still blocks.
 
 Verification boundary: targeted `go test -race -run '^(...)'` on the new and updated tests above, the existing `TestSupersededCore*` tests in `internal/wsagent`, and the existing `TestCoreShardSuperseded*`/`TestCoreShardHolderSuperseded` tests in `internal/holderhub` (`core_shard_supersede_test.go`; `holderhub` has no `TestSupersededCore*` tests). Guard coverage must still show that active turn, compaction, pending mail/steer/report, `awaitExec`, unbound exec (reported as `live_exec` through the fallback per (9211)), `heldExec`, and old-Core or unknown-holder `live_exec` block. `TestLeadIdleTimeoutWaitsForDaemonChild` (`wsagent/lead_idle_timeout_test.go:59`) stays green. `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass. No manual is edited. No unfiltered mega-package `-race` run.
+
+### Result (f07e6f00ed) - 2026-12-26
+
+Landed on `impl/develop/curly-dingo-idiom`, range `5ad9352a01..f07e6f00ed` (6 commits). Compatibility tier T0: the only new exported symbol is the memory-only `Hub.HolderCoreState`. There is no wire, store, RPC, config, stop-reason or `wsholdergo/` change, and no manual was edited.
+
+- **Holder-scoped guards (9200/9208/9210/9211)** (`c851b1356b`, `17685cdafb`):
+  - `Hub.HolderCoreState(id) (known, superseded)` was added, and `HolderSuperseded` now delegates to it with unchanged semantics.
+  - `conv.supersededExecPin` (`wsagent/exec_lifecycle.go`) pins on an owned running row whose holder is empty, unknown or superseded, and when the raw `RunningOwners` count is above the owned rows. It fails closed to `execLive` while jobs are unbound, when there is no source, or when either optional interface is missing.
+  - `supersededStopBlocker` computes the pin once with no lock held. `nonChildIdleGuard(execPin)` keeps the `live_exec` label.
+  - The `holding` case and the manual-stop safety (`safeStopSelfHoldingLocked`; `safeStopSelfLocked` delegates with `c.holding`, so its other callers are unchanged) read the new non-caching `supersededHolding` view. That view covers the cheap sources shared with `refreshHolding` through `cheapHoldingSourcesLocked`/`mailSignalHolds`, uses the scoped pin and the trailing mail peek, and does no child scan. It returns false for lead, closed or in-turn conversations.
+  - `idleNow`, ordinary `holding`/`holdingShell`/`holdingGenuine` and the active-time union are unchanged.
+- **Alert-only max age (9201/9206/9213)** (`1415bce4c3`, `ac38260218`):
+  - `firstSupersededAt`/`residentOn`/`alertedAt`/`alertedPin` are tracked in `supersededHolder`. They survive a turn-start disarm, and they clear when the holder is not superseded, when the holder id changes, or on a stop.
+  - The alert check runs before the loop guard on both the arm path and the fired path. The arm path computes the pin only when an alert is due, and calls `syncLoopBusy` first. The line format is `superseded_core: max_age_alert holder=<id> age=<d> pin=<guard|turn_cadence|loop_guard> exec_jobs=<n> [<ids>]`. `exec_jobs` is `0 []` unless `pin=live_exec`.
+  - It repeats every 10m, or sooner on a pin change in the fired path. It never stops anything and never changes the grace or the backoff.
+- **Silent-loss fixes (9202)**:
+  - The fired path logs one `no longer superseded` or `process gone` line, using the shared `hasHolderProcess` predicate.
+  - Disarm resets `loggedGuard`/`loggedAt`.
+  - `armCompactionSettledIdle` (`armIdle` plus the 30s recycle arm) replaces the post-compaction `armIdle` calls in `compaction_idle.go`, `pooled_compaction.go`, `compaction_cap_fence.go`, `runner_events.go` and the `checkInterrupt` cancelled-summary branch (`runner_events_process.go`).
+  - The background-tasks-reached-zero site (`runner_events.go`, the ticket's `:564`) also arms the recycle now, matching the background-grace-end sibling.
+- **holderhub parking log (9203/9214)** (`40dc15796a`, `f07e6f00ed`):
+  - `finalInventory`, `finalGenerationInventory`, `finalCoreShardInventory` and `coreShardReadyForShutdown` return an unexported `retirementPins` with live/unacked counts and pinning child and entry IDs (at most 16 shown per kind).
+  - The parking branch logs `superseded Core <gen> retirement parked: ...` once per pin-set change (`generation.parkedPins`, under `Hub.mu`; written after unlock). No extra RPC is made.
+  - Classification is unchanged: the first non-exited child decides reserved versus live, and tenant-drain errors still take `retryShardLocked`.
+  - Deviation: `coreShardReadyForShutdown` now checks every entry instead of breaking at the first non-durable one. As a result it retires every stale reserved entry in a clean-inventory pass, where the old code retired a map-order-dependent subset. Correctness review accepted this.
+- **Tests:**
+  - `TestSupersededCoreExecPinScopedToSupersededHolders`, `...ExecPinFailsClosed`, `...StopsNonLeadWithRunningChildAndWakesFresh` (including the `pending_settlement` and worktree-occupancy parity checks), the holding-view-only cases (DurableSteers, cutoverNudge/Instructing, compactCutResume), the max-age alert tests (live_exec, turn_cadence, loop_guard, compaction-end), disarm log reset, no-longer-superseded/process-gone, `...CompactionEndRearms` (native and CommandError), `...PooledRotationFailureRearms` and `...BackgroundDrainRearms`.
+  - `TestCoreShardRetirementParkingLogsPinSetChangesOnce`, `...ParkingClassification`, `...ParkingRetiresReservedEntries`, `TestCoreShardFinalInventoryMixedOrder` and `TestCoreShardHolderCoreState`.
+  - All use fake clocks and `wstestutil.Wait*`, with no raw sleeps. The repair leaf confirmed 8/8 mutations with `go test -overlay`.
+- **Verification:**
+  - gofmt, build and vet are clean, and `GOOS=windows go test -c` succeeds for both packages.
+  - Targeted `-race` on wsagent (`^(TestSupersededCore|TestLeadIdle|TestHoldingCompaction|TestCompaction|TestCapAbortFence|TestPooledSummary|TestDerivedHolding|...)`) passed: 206 tests, 0 failures.
+  - holderhub `^(TestCoreShard|TestRetire|TestShard|TestHub)` passed: 63 tests, 0 failures.
+  - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed.
+  - No unfiltered mega-package `-race` was run.
+  - One load flake: `TestCompactionHostedClaudeIgnoresLegacyAdvisory/global/true` failed once in a 16-prefix batch. It passed 3/3 when run alone and passed in the `^TestCompaction` `-race` batch on the same head.
+- **Review:** full four `:large` lenses over `5ad9352a01..40dc15796a`. Performance, fit and correctness were clean (with minors); test raised 1 Important (holding-view coverage). Round 2 (test and correctness `:large`) over `40dc15796a..f07e6f00ed` was clean. No escalation signal was emitted.
+  - Declined as a false premise: a parked report cannot reach a non-lead's holding view (`quota_hop.go:273-283`).
+  - Deferred: an alert-only timer for loop-guarded conversations, which alert at their next idle-entry hook instead.
+  - Not done: the optional `execOwnerID` extraction.

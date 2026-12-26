@@ -17,10 +17,10 @@
  *     poster       absolute https or './'-relative image URL, or null
  *     durationSec  positive number of seconds, or null when unknown
  *     tracks[]     caption tracks: { src, srclang, label, kind, default }
- *                  src is './'-relative (same-origin) or absolute https; a
- *                  cross-origin track only loads when its host sends CORS
- *                  headers, so prefer same-origin VTT files under site/.
- *                  kind is 'subtitles' or 'captions'.
+ *                  src MUST be a same-origin './captions/<file>.vtt' path: tour.js
+ *                  does not set `video.crossorigin`, and GitHub Release assets
+ *                  omit Access-Control-Allow-Origin, so a track hosted there
+ *                  never loads. kind is 'subtitles' or 'captions'.
  *
  * To publish: upload the MP4s to the release, then set each `src` to its
  * https://github.com/kang-sw/werkschaft/releases/download/<tag>/<file> URL.
@@ -30,10 +30,58 @@ window.WS_MEDIA = {
     fallbackUrl: 'https://github.com/kang-sw/werkschaft/releases/latest',
     defaultLang: 'en',
     languages: [
-      { key: 'en', label: 'English', htmlLang: 'en', src: null, type: 'video/mp4', poster: null, durationSec: null, tracks: [] },
-      { key: 'ko', label: '한국어', htmlLang: 'ko', src: null, type: 'video/mp4', poster: null, durationSec: null, tracks: [] },
-      { key: 'ja', label: '日本語', htmlLang: 'ja', src: null, type: 'video/mp4', poster: null, durationSec: null, tracks: [] },
-      { key: 'zh-Hans', label: '简体中文', htmlLang: 'zh-Hans', src: null, type: 'video/mp4', poster: null, durationSec: null, tracks: [] }
+      {
+        key: 'en',
+        label: 'English',
+        htmlLang: 'en',
+        src: null,
+        type: 'video/mp4',
+        poster: './posters/werkschaft-tour-en.jpg',
+        durationSec: 278,
+        tracks: [
+          { src: './captions/werkschaft-tour-en-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: true },
+          { src: './captions/werkschaft-tour-en-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: false }
+        ]
+      },
+      {
+        key: 'ko',
+        label: '한국어',
+        htmlLang: 'ko',
+        src: null,
+        type: 'video/mp4',
+        poster: './posters/werkschaft-tour-ko.jpg',
+        durationSec: 373,
+        tracks: [
+          { src: './captions/werkschaft-tour-ko-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: true },
+          { src: './captions/werkschaft-tour-ko-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }
+        ]
+      },
+      {
+        key: 'ja',
+        label: '日本語',
+        htmlLang: 'ja',
+        src: null,
+        type: 'video/mp4',
+        poster: './posters/werkschaft-tour-ja.jpg',
+        durationSec: 359,
+        tracks: [
+          { src: './captions/werkschaft-tour-ja-ja.vtt', srclang: 'ja', label: '日本語', kind: 'subtitles', default: true },
+          { src: './captions/werkschaft-tour-ja-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }
+        ]
+      },
+      {
+        key: 'zh-Hans',
+        label: '简体中文',
+        htmlLang: 'zh-Hans',
+        src: null,
+        type: 'video/mp4',
+        poster: './posters/werkschaft-tour-zh-Hans.jpg',
+        durationSec: 329,
+        tracks: [
+          { src: './captions/werkschaft-tour-zh-Hans-zh-Hans.vtt', srclang: 'zh-Hans', label: '简体中文', kind: 'subtitles', default: true },
+          { src: './captions/werkschaft-tour-zh-Hans-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }
+        ]
+      }
     ]
   }
 };
