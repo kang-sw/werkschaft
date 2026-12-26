@@ -7,6 +7,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 13b87fc6e9bca3c2
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # `git.commit` merge admission allocates two strings per tree entry for every staged path
@@ -129,3 +130,27 @@ iterations, load average above 40. Values are for one staged path:
   number of allocations must not grow with the number of tree entries (zero allocations).
 - The existing `TestCommitMerge*` tests pass, in particular
   `TestCommitMergeRenameAndFileDirectoryBoundaries` (`commit_merge_test.go#L285-L333`).
+
+### Result (8d33ab211c) - 2026-12-26
+
+- `commitFileDirectoryRelationship` compares in place in both directions. Signature, sole
+  caller, refusal order and error text are unchanged.
+- Added `TestCommitFileDirectoryRelationship` (boundary table, each case in all four trees)
+  and `TestCommitFileDirectoryRelationshipDoesNotAllocate`.
+- The table passed against the old helper before the change; the allocation test failed
+  there with 8000 allocations on a 1000-entry tree and reports zero after.
+- One staged path, this repository's HEAD tree (18,018 entries) in all four maps, Apple M3
+  Max, temporary benchmark (not committed), 60 iterations on a loaded host:
+
+  | Version | Allocated | Objects | Time |
+  |---|---|---|---|
+  | Before | 9,945,767 B | 143,865 | 4.6 ms |
+  | After | 32 B | 1 | 0.68 ms |
+
+  The one remaining object comes from the benchmark calling through a function value; the
+  direct call in the allocation test reports zero.
+- Verification: the new tests and all `TestCommitMerge*` pass; `go vet` and `gofmt` are
+  clean; `internal/wsgit` passes non-race on `wsl-build`.
+- Review: lite (`code-review-lite` and `code-review-performance`, medium) over
+  `be2556640c..8d33ab211c`, both clean.
+- This lowers allocation rate and GC work. It is not a fix for the daemon's memory steps.
