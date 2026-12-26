@@ -730,6 +730,36 @@ async function escalationBadges(f) {
   assert.deepEqual(f.errors, []);
 }
 
+// A finished sidecar-pre card is dismissed by the server. The collapsed card it
+// uncovers must not pop open.
+async function autoDismiss(f) {
+  const { frame } = f;
+  const at = minute => Date.UTC(2026, 11, 17, 4, minute);
+  const older = makeCard('auto-older', 'done', { sent_at: at(0), query: '이전 탐색 질문', answer: '이전 응답' });
+  const pre = makeCard('auto-pre', 'running', { sent_at: at(1), query: '사전 기록 질문',
+    agent: 'whiteboard-executor', route: 'sidecar-pre' });
+  const snap = { generation: 'auto-dismiss', revision: 1, cards: [older] };
+  await f.publish(snap);
+  await counts(frame, 1, 1);
+  snap.cards.push(pre);
+  snap.revision++;
+  await f.publish(snap);
+  await counts(frame, 2, 2, 1);
+  await density(frame, [pre.id, older.id], [pre.id]);
+
+  const writes = await frame.evaluate(() => window.routerFixture.writes.length);
+  Object.assign(pre, { status: 'done', answer: '기록 완료', dismissed: true });
+  snap.revision++;
+  await f.publish(snap);
+  await counts(frame, 1, 2, 1);
+  await density(frame, [older.id], []);
+  assert.equal(await frame.evaluate(() => window.routerFixture.writes.length), writes);
+
+  await f.publish({ generation: 'auto-dismiss-clean', revision: 0, cards: [] });
+  await counts(frame, 0, 0);
+  assert.deepEqual(f.errors, []);
+}
+
 async function installToastSpy(frame) {
   await frame.evaluate(() => {
     document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove());
@@ -1264,6 +1294,7 @@ async function diagnosticsBrowser(browser) {
       await require('./router-stack-capture.cjs')(browser, f, desktop, process.env.WS_ROUTER_CAPTURE_DIR);
     }
     await escalationBadges(f);
+    await autoDismiss(f);
     await failures(f);
     await switchAndRestart(f, { ...items.a, dismissed: false });
     assert.deepEqual(f.errors, []);

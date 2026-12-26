@@ -222,7 +222,18 @@ func (p *boardExecution) zeroCommitFailureLocked(turn wsagent.TurnResult) (reaso
 	return "", ""
 }
 
-// prepare runs on the runner's child loop. Seal writes before taking
+// prepare runs on the runner's child loop and returns the terminal turn.
+func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
+	turn, _ = p.prepareWithClean(turn)
+	return turn
+}
+
+// prepareWithClean is prepare plus a structured verdict: clean is true only
+// for a done turn whose overall status is completed or noop. A routed turn is
+// never promoted out of noop (zeroCommitFailureLocked), so failed or absent
+// board calls without a recorded refusal still count as clean.
+//
+// Seal writes before taking
 // the snapshot, but leave the reservation in place until checkpoint/settle.
 // Per-key and overall status derive solely from daemon-observed commits,
 // unrecovered refusals or storage errors, and the terminal turn status;
@@ -236,7 +247,7 @@ func (p *boardExecution) zeroCommitFailureLocked(turn wsagent.TurnResult) (reaso
 // under p.mu would invert that order. Touched topics are snapshotted
 // from committed effects under the lock; the detached read uses the
 // shared stores retained on the execution.
-func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
+func (p *boardExecution) prepareWithClean(turn wsagent.TurnResult) (wsagent.TurnResult, bool) {
 	p.mu.Lock()
 	p.sealLocked()
 	r := p.result("noop")
@@ -310,7 +321,8 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 		r.BoardIndex = p.boardIndexSnapshot(touched, cleanse)
 	}
 	turn.Message = p.clean(r.format(p.json))
-	return turn
+	clean := turn.Status == wsagent.TurnDone && (r.Status == "completed" || r.Status == "noop")
+	return turn, clean
 }
 
 // touchedTopicsLocked unions the canonical topics recorded from
