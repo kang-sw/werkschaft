@@ -62,6 +62,8 @@ var allowedCSSOverlaps = map[string]string{
 	"trecap dashboard,whiteboard":          "overview clamps the existing whiteboard recap, scoped to data-overview",
 	"tnote dashboard,whiteboard":           "overview hides existing whiteboard note fields without changing their state",
 	"tnote-toggle dashboard,whiteboard":    "overview fades existing whiteboard head actions, scoped to data-overview",
+	"overview-preview-stage dashboard,whiteboard": "whiteboard sticky-bar overflow excludes the dashboard-owned overview preview stage",
+	"wb-pg-bar dashboard,whiteboard":              "dashboard board containment excludes the whiteboard-owned sticky jump bar",
 	"achip dashboard,tracker":              "pre-existing dashboard and tracker overlap (host styles the tracker mount), grandfathered",
 	"ack tracker,whiteboard":               "pre-existing tracker and whiteboard overlap, grandfathered",
 	"wb-asks dashboard,whiteboard":         "dashboard only opts the whiteboard policy-question block out of content-visibility/contain (Safari paint loss)",
