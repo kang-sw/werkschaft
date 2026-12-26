@@ -26,15 +26,22 @@ func agyPromptTexts(h *leadHarness, holder string) []string {
 	return out
 }
 
+// ambientKeyStore answers every key with value, except the delegation posture,
+// which stays on. reads and postureReads count the two apart.
 type ambientKeyStore struct {
-	value string
-	reads atomic.Int32
+	value        string
+	reads        atomic.Int32
+	postureReads atomic.Int32
 }
 
 func (s *ambientKeyStore) Mint(string) (string, error) { return "key", nil }
 func (s *ambientKeyStore) Ensure(string, string) error { return nil }
 func (s *ambientKeyStore) Root(string) (string, bool)  { return "", false }
-func (s *ambientKeyStore) GetOverride(string, string) (string, bool) {
+func (s *ambientKeyStore) GetOverride(_, item string) (string, bool) {
+	if item == wsconfig.ItemWorkflowPreferSubagent {
+		s.postureReads.Add(1)
+		return delegationPostureOn, true
+	}
 	s.reads.Add(1)
 	return s.value, s.value != ""
 }
@@ -131,24 +138,24 @@ func TestAmbientCacheReadsOnlyOnRefresh(t *testing.T) {
 	store := &ambientKeyStore{value: "Korean"}
 	r := &Runner{opts: Options{Keys: store, Config: wsconfig.Options{}}, convs: map[string]*conv{}}
 	c := &conv{r: r, rec: Record{Lead: true, WSKey: "lead-key", Root: t.TempDir(), ReplyID: "lead"}}
-	c.refreshAmbient()
-	if got := store.reads.Load(); got != 1 {
-		t.Fatalf("initial config reads = %d, want 1", got)
+	checkReads := func(when string, want int32) {
+		t.Helper()
+		if lang, posture := store.reads.Load(), store.postureReads.Load(); lang != want || posture != want {
+			t.Fatalf("%s config reads = %d language, %d posture, want %d each", when, lang, posture, want)
+		}
 	}
+	c.refreshAmbient()
+	checkReads("initial", 1)
 	for range 5 {
 		got := c.turnInput("hello")
 		if strings.Count(got, "<"+ambientBlockName+">") != 1 {
 			t.Fatalf("ambient count = %d in %q", strings.Count(got, "<"+ambientBlockName+">"), got)
 		}
 	}
-	if got := store.reads.Load(); got != 1 {
-		t.Fatalf("steady-state config reads = %d, want 1", got)
-	}
+	checkReads("steady-state", 1)
 	store.value = "Japanese"
 	c.refreshAmbient()
-	if got := store.reads.Load(); got != 2 {
-		t.Fatalf("refresh config reads = %d, want 2", got)
-	}
+	checkReads("refresh", 2)
 	if got := c.turnInput("hello"); !strings.Contains(got, "Respond to the user in Japanese.") || strings.Count(got, "<"+ambientBlockName+">") != 1 {
 		t.Fatalf("refreshed input = %q", got)
 	}

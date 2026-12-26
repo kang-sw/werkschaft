@@ -269,9 +269,18 @@ func composeCompanionInstructionsWithBytes(dir string, rec Record) (string, int,
 // render failed, which is logged: the lead then starts with its key alone.
 // Mid-life callers (restore text) render for the record's validated
 // applied mode; a launch passes its captured target to
-// leadManualWithMode instead.
+// leadManualWithMode instead. The render replaces the manual the context holds,
+// so a known posture stamp moves with it; an unknown one stays unknown.
 func (c *conv) leadManual(rec Record) string {
-	return c.leadManualWithMode(rec, appliedWorkflowMode(rec))
+	posture := ""
+	if c.delegationPostureStamp != "" {
+		posture = c.manualDelegationPosture(rec)
+	}
+	manual := c.leadManualWithMode(rec, appliedWorkflowMode(rec))
+	if manual != "" && posture != "" {
+		c.delegationPosture, c.delegationPostureStamp = posture, posture
+	}
+	return manual
 }
 
 func (c *conv) leadManualWithMode(rec Record, mode wsflowmode.ModeID) string {

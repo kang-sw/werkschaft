@@ -22,6 +22,10 @@ type compactionAmbientState struct {
 	values                 map[string]bool
 	pending                map[string]bool
 	steers                 map[string]map[string]bool
+
+	// posture is the delegation posture delivered while the launch stamp is
+	// unknown (delegationPostureAmbient).
+	posture, pendingPosture string
 }
 
 func (c *conv) compactionAmbientSteerQueued(id string) {
@@ -139,6 +143,9 @@ func (c *conv) compactionAmbientBlockWithAddress(resolveAddress func() string) s
 	if c.compactionAmbient.compactions != epoch {
 		c.compactionAmbient = compactionAmbientState{compactions: epoch}
 	}
+	// Only appendAmbient stages a posture, after this call; a steer's receipt
+	// must not acknowledge one an unsent turn left behind.
+	c.compactionAmbient.pendingPosture = ""
 	address := resolveAddress()
 	if !c.rec.Lead {
 		// Ensure durable steer receipts retain address-only worker directives.
@@ -209,6 +216,9 @@ func (c *conv) compactionAmbientSettled(sent bool) {
 		if s.pendingAddress != "" {
 			s.address = s.pendingAddress
 		}
+		if s.pendingPosture != "" {
+			s.posture = s.pendingPosture
+		}
 		if s.values == nil {
 			s.values = make(map[string]bool)
 		}
@@ -222,5 +232,6 @@ func (c *conv) compactionAmbientSettled(sent bool) {
 	s.pending = nil
 	s.pendingSquad = squadDelivery{}
 	s.pendingAddress = ""
+	s.pendingPosture = ""
 	s.pendingMigrationNotice = false
 }

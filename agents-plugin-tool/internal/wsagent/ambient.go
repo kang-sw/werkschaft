@@ -16,6 +16,13 @@ const ambientBlockName = "ws-ambient"
 // worktree mode is active.
 const ParallelWorktreeDirective = "Parallel worktree mode is active for this worktree. Never check out another branch in this worktree; whenever work requires a branch checkout or isolated edits, acquire a pooled worktree via ws/worktree.acquire and release it via ws/worktree.release when finished. Treat worktree-based parallel mode as already active for /lead-run and delegated work."
 
+// The posture directives restate workflow.prefer_subagent for a lead whose
+// installed workflow manual was rendered under the other value.
+const (
+	delegationOnDirective  = "Delegation posture is now `workflow.prefer_subagent=on`, replacing the posture in your workflow manual: delegate multi-file searches, command runs, and bulk edits to subagents, and check known facts directly. Review, approval, and merge gates are unchanged."
+	delegationOffDirective = "Delegation posture is now `workflow.prefer_subagent=off`, replacing the posture in your workflow manual: you may explore, edit files, and run commands, builds, and tests directly, and delegation is optional. Independent review, approval, and merge gates still apply."
+)
+
 // WorkflowLanguageInstruction is the canonical workflow.lang instruction used
 // by both rendered workflow text and hosted-lead turn ambient.
 func WorkflowLanguageInstruction(lang string) string {
@@ -38,22 +45,22 @@ func ambientBlock(instruction string) string {
 // resolveAmbient resolves one conversation's ambient block outside its send
 // path. The key store is an optional session-layer reader; older/test stores
 // without that capability still resolve global, repo, and builtin values.
-func (c *conv) resolveAmbient() (block, lang string, parallel bool, err error) {
-	if !c.rec.Lead {
-		return "", "", false, nil
+func (c *conv) resolveAmbient() (block, lang, posture string, parallel bool, err error) {
+	rec := c.record()
+	if !rec.Lead {
+		return "", "", "", false, nil
 	}
-	cfg := c.r.opts.Config
-	cfg.RepoRoot = c.rec.Root
-	if roots, ok := c.r.opts.Keys.(interface{ Root(string) (string, bool) }); ok {
-		if root, found := roots.Root(c.rec.WSKey); found {
-			cfg.RepoRoot = root
-		}
-	}
+	cfg := c.r.workflowModeConfigOptions(rec)
 	reader, _ := c.r.opts.Keys.(wsconfig.SessionReader)
 	resolver := wsconfig.NewResolver(cfg, nil, reader, nil)
-	resolved, err := resolver.Get(c.rec.WSKey, wsconfig.ItemWorkflowLang)
+	resolved, err := resolver.Get(rec.WSKey, wsconfig.ItemWorkflowLang)
 	if err != nil {
-		return "", "", false, fmt.Errorf("resolve workflow.lang ambient: %w", err)
+		return "", "", "", false, fmt.Errorf("resolve workflow.lang ambient: %w", err)
+	}
+	if workflowModeProjected(rec) {
+		if posture, err = c.r.effectiveDelegationPosture(cfg, rec.WSKey); err != nil {
+			return "", "", "", false, err
+		}
 	}
 	var instructions []string
 	if li := WorkflowLanguageInstruction(resolved.Value); li != "" {
@@ -62,20 +69,21 @@ func (c *conv) resolveAmbient() (block, lang string, parallel bool, err error) {
 	if cfg.RepoRoot != "" && wsstate.NewManager(wsstate.Options{CacheHome: cfg.CacheHome, Env: cfg.Env}).ParallelWorktreeMode(cfg.RepoRoot) {
 		parallel = true
 	}
-	return ambientBlock(strings.Join(instructions, "\n")), strings.TrimSpace(resolved.Value), parallel, nil
+	return ambientBlock(strings.Join(instructions, "\n")), strings.TrimSpace(resolved.Value), posture, parallel, nil
 }
 
 // refreshAmbient replaces the loop-owned cache after creation/restoration or
 // a successful config.tune / RefreshAmbient. A failed refresh keeps the last
 // known-good block.
 func (c *conv) refreshAmbient() {
-	block, lang, parallel, err := c.resolveAmbient()
+	block, lang, posture, parallel, err := c.resolveAmbient()
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 		return
 	}
 	c.ambient = block
 	c.parallelWorktree = parallel
+	c.delegationPosture = posture
 	// The same resolution, kept for readers outside the loop (the language
 	// of a machine-facing notice; ExecStopNote).
 	c.ambientLang.Store(&lang)
@@ -111,6 +119,7 @@ func (c *conv) turnInput(text string) string {
 // folding in companion live context and the current board directive when applicable.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := ambientWithDirective(c.ambient, c.compactionAmbientBlock())
+	ambient = ambientWithDirective(ambient, c.delegationPostureAmbient())
 	ambient = ambientWithDirective(ambient, c.computerUseAmbient())
 	ambient = ambientWithDirective(ambient, c.curlAccessAmbient())
 	if c.rec.CompanionRole == companionRoleRigStudio && c.r.opts.CompanionStudioContext != nil {
@@ -131,6 +140,58 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 		return ambient
 	}
 	return text + "\n\n" + ambient
+}
+
+// delegationPostureAmbient is the posture line of the turn being composed. It
+// repeats on every turn while the current posture differs from the one the
+// harness's instructions were composed with, and is silent while they match.
+// When that is unknown, the current posture is delivered once per context and
+// then stands in for the stamp; compactionAmbientSettled commits it only with
+// an accepted turn. It reads memory alone.
+func (c *conv) delegationPostureAmbient() string {
+	s := &c.compactionAmbient
+	held := c.delegationPostureStamp
+	if held == "" {
+		held = s.posture
+	}
+	if c.delegationPosture == "" || c.delegationPosture == held {
+		return ""
+	}
+	if held == "" {
+		s.pendingPosture = c.delegationPosture
+	}
+	if c.delegationPosture == delegationPostureOn {
+		return delegationOnDirective
+	}
+	return delegationOffDirective
+}
+
+// manualDelegationPosture resolves the posture a manual about to be rendered
+// for rec carries, "" when rec has no workflow manual or the read failed. Read
+// it before rendering: a flip in between then shows as a mismatch, which the
+// next turn corrects, instead of a match that hides it.
+func (c *conv) manualDelegationPosture(rec Record) string {
+	if !workflowModeProjected(rec) {
+		return ""
+	}
+	posture, err := c.r.effectiveDelegationPosture(c.r.workflowModeConfigOptions(rec), rec.WSKey)
+	if err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: delegation posture unknown: %v\n", rec.ReplyID, err)
+		return ""
+	}
+	return posture
+}
+
+// stampLaunchPosture records the posture a started process was composed with,
+// "" when it is unknown. keepsPrior marks a resume whose backend may keep the
+// earlier instructions: only the current value moves then, not the stamp.
+func (c *conv) stampLaunchPosture(posture string, keepsPrior bool) {
+	if posture != "" {
+		c.delegationPosture = posture
+	}
+	if !keepsPrior {
+		c.delegationPostureStamp = posture
+	}
 }
 
 // whiteboardFirstDirective is what a message sent with the composer's
@@ -195,8 +256,9 @@ func (c *conv) directedSteer(text string, recs []wsinbox.Record, mark uint64) du
 }
 
 // RefreshAmbient synchronously republishes every open hosted lead's rendered
-// ambient block. config.tune calls it only after a successful workflow.lang
-// set/reset, so the next turn observes the new value without polling files.
+// ambient inputs. Config writers call it only after a successful workflow.lang
+// or workflow.prefer_subagent set/reset, so the next turn observes the new
+// value without polling files.
 func (r *Runner) RefreshAmbient() {
 	r.mu.Lock()
 	convs := make([]*conv, 0, len(r.convs))

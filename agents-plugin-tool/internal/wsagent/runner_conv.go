@@ -827,6 +827,12 @@ type conv struct {
 	// parallelWorktree mirrors per-worktree parallel worktree mode from
 	// resolveAmbient for steerWithDirective without touching disk on turns.
 	parallelWorktree bool
+	// delegationPosture is the effective workflow.prefer_subagent as of the
+	// last ambient refresh or lead launch, "" for a session without a workflow
+	// manual. delegationPostureStamp is the posture of the instructions the
+	// running harness holds, "" when unknown (a rejoined process). Loop-owned,
+	// in memory only (delegationPostureAmbient).
+	delegationPosture, delegationPostureStamp string
 	// ambientLang is the workflow.lang value ambient was rendered from,
 	// published with it for readers off the loop; nil before the first
 	// resolution.

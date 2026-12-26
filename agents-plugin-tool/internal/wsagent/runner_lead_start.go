@@ -80,7 +80,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	guidance := false
 	catalogHash := ""
 	var sections map[string][32]byte
+	// Settled when the instructions are composed, also without a rendered
+	// manual: the workflow_manual tool the prompt then names renders the same
+	// posture. Published once the start succeeds; a launch that composes no
+	// lead instructions leaves it unknown.
+	posture := ""
 	launchManual := func() string {
+		posture = c.manualDelegationPosture(rec)
 		manual := c.leadManualWithMode(rec, workflowMode)
 		guidance = permanentWhiteboardGuidance(manual)
 		catalogHash = wscompact.ExtractToolCatalogHash(manual)
@@ -543,6 +549,9 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 
 	installed = true
+	if !attach {
+		c.stampLaunchPosture(posture, resumedInstructions && !life.ResumeReappliesInstructions)
+	}
 	c.installedWhiteboardGuidance = !attach && guidance
 	c.events = proc.Events()
 	if durable {
