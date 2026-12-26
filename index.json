@@ -427,7 +427,14 @@
       "registered_at": "2026-12-26T10:41:50Z"
     },
     "261226-bug-git-commit-merge-admission-allocation": {
-      "registered_at": "2026-12-26T14:05:10Z"
+      "registered_at": "2026-12-26T14:05:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T14:07:01Z"
+      }
     },
     "261226-bug-holding-sources-drop-final-result-without-wake": {
       "registered_at": "2026-12-26T12:48:50Z"
