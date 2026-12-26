@@ -255,6 +255,9 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
+			// As kickInput's start failure: after the settlement, so the
+			// startup scan's kick does not start this attempt again.
+			c.markFailedStart()
 			return false
 		}
 		c.setStatus(func() { c.wakeRefused = false })

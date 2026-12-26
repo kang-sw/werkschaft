@@ -60,7 +60,18 @@ func spawnScanWindowWorker(t *testing.T, h *leadHarness, backend string) string 
 // reported, then lets the scan run to its end.
 func failStartInScanWindow(t *testing.T, backend string) (*leadHarness, *reports, string) {
 	t.Helper()
+	return failStartInScanWindowWith(t, backend, nil, nil)
+}
+
+// failStartInScanWindowWith is failStartInScanWindow with hooks: setup
+// runs before the runner starts, and inWindow on the failed worker after
+// its failure is reported, before the scan's reconcile pass runs.
+func failStartInScanWindowWith(t *testing.T, backend string, setup func(*leadHarness), inWindow func(*leadHarness, string)) (*leadHarness, *reports, string) {
+	t.Helper()
 	h, got := newWorkerRecoveryHarness(t, backend)
+	if setup != nil {
+		setup(h)
+	}
 	entered, release := h.gateScanned()
 	t.Cleanup(release)
 	h.holders.set(func() { h.holders.spawnErr = errors.New("fixture holder launch refused") })
@@ -73,10 +84,34 @@ func failStartInScanWindow(t *testing.T, backend string) (*leadHarness, *reports
 			fmt.Sprintf("error=%q reports=%d ops=%v", st.Error, len(got.list()), h.holders.opList())
 	})
 	h.quiesce(id)
+	if inWindow != nil {
+		inWindow(h, id)
+	}
 	release()
 	wait(t, "the startup scan", h.runner.rejoined)
 	h.quiesce(id)
 	return h, got, id
+}
+
+// failedStartStamp reads, on the conversation's loop, its failedStart (nil
+// when unset) and its current input stamp.
+func failedStartStamp(t *testing.T, h *leadHarness, id string) (*inputStamp, inputStamp) {
+	t.Helper()
+	c := h.runner.conv(id)
+	var failed *inputStamp
+	var current inputStamp
+	if c == nil || !c.do(func() {
+		c.mu.Lock()
+		if c.failedStart != nil {
+			stamp := *c.failedStart
+			failed = &stamp
+		}
+		current = c.inputStampLocked()
+		c.mu.Unlock()
+	}) {
+		t.Fatal("the conversation's loop is gone")
+	}
+	return failed, current
 }
 
 // TestHeldWorkerStartFailureInScanWindowStartsOnce: a start that fails
@@ -108,6 +143,9 @@ func TestHeldWorkerInputAfterScanWindowFailureStartsOnce(t *testing.T) {
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 		t.Run(backend, func(t *testing.T) {
 			h, _, id := failStartInScanWindow(t, backend)
+			if failed, current := failedStartStamp(t, h, id); failed == nil || *failed != current {
+				t.Fatalf("after the settled failure failedStart = %+v, want the input stamp %+v", failed, current)
+			}
 			h.holders.set(func() { h.holders.spawnErr = nil })
 			if _, err := h.runner.Deliver(id, Delivery{From: "senderreplyid", Text: "retry"}); err != nil {
 				t.Fatal(err)
@@ -117,7 +155,95 @@ func TestHeldWorkerInputAfterScanWindowFailureStartsOnce(t *testing.T) {
 			if h.holders.opCount("launch") != 2 || h.holders.opCount("spawn") != 2 {
 				t.Fatalf("new input must retry the start once: %v", h.holders.opList())
 			}
+			if failed, _ := failedStartStamp(t, h, id); failed != nil {
+				t.Fatalf("the installed retry left failedStart = %+v", failed)
+			}
 		})
+	}
+}
+
+// TestHeldWorkerInputDivergedInScanWindowRetriesOnce: input counted after a
+// start failure in the scan window, before the scan's kick, makes the
+// conversation's stamp differ from failedStart, so the scan's processless
+// kick retries the start, once.
+func TestHeldWorkerInputDivergedInScanWindowRetriesOnce(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		t.Run(backend, func(t *testing.T) {
+			h, got, id := failStartInScanWindowWith(t, backend, nil, func(h *leadHarness, id string) {
+				c := h.runner.conv(id)
+				var skip bool
+				// A Send's count, on the loop and without its wake: only the
+				// scan's kick can start the retry.
+				if !c.do(func() {
+					stampInput(c)
+					skip = c.scanSkipsFailedStart()
+				}) {
+					t.Fatal("the conversation's loop is gone")
+				}
+				if failed, current := failedStartStamp(t, h, id); skip || failed == nil || *failed == current {
+					t.Fatalf("diverged input: skip=%v failedStart=%+v stamp=%+v", skip, failed, current)
+				}
+				h.holders.set(func() { h.holders.spawnErr = nil })
+			})
+			h.holder(id)
+			h.quiesce(id)
+			if h.holders.opCount("launch") != 2 || h.holders.opCount("spawn") != 2 {
+				t.Fatalf("the scan must retry the diverged start once: %v", h.holders.opList())
+			}
+			if n := len(got.list()); n != 1 {
+				t.Fatalf("parent got %d failure reports for one failed start: %+v", n, got.list())
+			}
+		})
+	}
+}
+
+// TestHeldWorkerStartFailureBeforeShardPassStartsOnce: on a split holder
+// host the shard pass (startupScope shardStartup) asks only conversations
+// whose record names a gs- holder; its processless kick honors failedStart
+// as the non-shard pass does. The failed worker's record is bound to a gs-
+// holder ID in the window so the shard pass, not the non-shard pass, is the
+// one that reaches it.
+func TestHeldWorkerStartFailureBeforeShardPassStartsOnce(t *testing.T) {
+	t.Parallel()
+	var host *runnerScanHolders
+	h, got, id := failStartInScanWindowWith(t, BackendClaude, func(h *leadHarness) {
+		host = newRunnerScanHolders(h.holders)
+		h.opts.Holders = host
+		t.Cleanup(func() {
+			for _, gate := range []chan struct{}{host.complete, host.first} {
+				select {
+				case <-gate:
+				default:
+					close(gate)
+				}
+			}
+		})
+	}, func(h *leadHarness, id string) {
+		c := h.runner.conv(id)
+		if !c.do(func() { c.update(func(rec *Record) { rec.HolderID = "gs-shard1-1" }) }) {
+			t.Fatal("the conversation's loop is gone")
+		}
+	})
+	if h.holders.opCount("spawn") != 1 {
+		t.Fatalf("the non-shard pass started the shard conversation: %v", h.holders.opList())
+	}
+	h.runner.startupMu.Lock()
+	shardDone := h.runner.shardStartupDone
+	h.runner.startupMu.Unlock()
+	// A complete shard listing: an incomplete one returns before the kick.
+	close(host.complete)
+	close(host.first)
+	wait(t, "the shard pass", shardDone)
+	h.quiesce(id)
+	if h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 {
+		t.Fatalf("the shard pass started the failed spawn again: %v", h.holders.opList())
+	}
+	if n := len(got.list()); n != 1 {
+		t.Fatalf("parent got %d failure reports for one spawn: %+v", n, got.list())
+	}
+	if failed, current := failedStartStamp(t, h, id); failed == nil || *failed != current {
+		t.Fatalf("after the shard pass failedStart = %+v, want the input stamp %+v", failed, current)
 	}
 }
 
