@@ -637,7 +637,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T13:20:11Z"
+        "touched_at": "2026-12-26T13:21:28Z",
+        "impl": {
+          "branch": "impl/develop/apple-stark-elves"
+        }
       }
     },
     "261226-refactor-rationale-corpus-cache-idle-expiry-and-singleflight": {
