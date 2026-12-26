@@ -29,6 +29,7 @@ type site struct {
 	scope  *scope
 	symbol string
 }
+
 // Caller is one named function frame on the synchronous scroll path that
 // reached a scroll-listener-read site, outermost (listener) first.
 type Caller struct{ File, Symbol string }
@@ -623,6 +624,7 @@ func (m *model) visitSync(n ast.Node, visit func(ast.Node)) {
 		m.visitSync(child, visit)
 	}
 }
+
 // effect walks one synchronous body. via carries the named scroll-path frames
 // (scroll phase only) for caller-scoped scroll-listener-read allowances.
 func (m *model) effect(n ast.Node, c *context, phase string, active map[ast.Expression]bool, via []Caller) {
