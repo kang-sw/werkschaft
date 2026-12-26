@@ -7,6 +7,11 @@ import { join } from "node:path";
 
 const mode = process.argv[2];
 const shared = mode === "--mux" || mode === "--sdk-smoke";
+// The one JS copy of wsharnessenv.WorkerMarker. A Go test compares the two.
+const workerMarker = "WS_MCP_WORKER";
+// The shared host receives its shard role as an argument, because every
+// filter on the way here drops inherited WS_MCP_* variables.
+const role = mode === "--mux" ? process.argv[3] : undefined;
 const inherited = /^(?:WS_(?:HOSTED_|MCP_|MAILBOX|RSRC|SKILLS_ROOT|PI_)|CLAUDE|CODEX_|PI_|ORCA_)/i;
 // Go has already separated inherited values from explicit custom overrides
 // for a dedicated lead. Only drop reserved identities and private controls there.
@@ -15,6 +20,8 @@ for (const key of Object.keys(process.env)) {
   if (key === "PI_CODING_AGENT_DIR" || (mode === "--login" && key.startsWith("WS_PI_LOGIN_"))) continue;
   if ((mode === "--stdio" ? reserved : inherited).test(key)) delete process.env[key];
 }
+// Fail closed: only an explicit lead shard leaves the marker unset.
+if (mode === "--mux" && role !== "lead") process.env[workerMarker] = "1";
 Object.assign(process.env, { PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0" });
 
 const hostCwd = process.cwd();

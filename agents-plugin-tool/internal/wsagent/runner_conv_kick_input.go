@@ -48,6 +48,10 @@ func (c *conv) kickInput() {
 	if c.recycleStaleChild(released) {
 		return
 	}
+	// Nor on a shared host of a superseded Core.
+	if c.recycleSupersededSharedWorker(released) {
+		return
+	}
 	if released == "" && !c.quotaInjecting && c.sendCompactionNudge() {
 		return
 	}

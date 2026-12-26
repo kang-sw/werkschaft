@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
+	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
 // workerIdentityNames are the variables that make a nested ws-mcp a worker's.
@@ -191,23 +193,6 @@ func TestWorkerExecMarkerHeldLaunch(t *testing.T) {
 	})
 }
 
-// checkSharedHost checks that two conversations share one host whose launch
-// environment holds no worker identity, whatever the daemon inherited.
-func checkSharedHost(t *testing.T, host *shardFakeHolders, clean, inherited string) {
-	t.Helper()
-	cleanKey, ok := host.shardKeyFor(clean)
-	inheritedKey, ok2 := host.shardKeyFor(inherited)
-	if !ok || !ok2 || clean == inherited || cleanKey != inheritedKey {
-		t.Fatalf("conversations do not share a host: %v %v", ok, ok2)
-	}
-	cleanEnv, inheritedEnv := host.spawned(clean).Env, host.spawned(inherited).Env
-	checkWorkerIdentity(t, cleanEnv, false)
-	checkWorkerIdentity(t, inheritedEnv, false)
-	if !maps.Equal(cleanEnv, inheritedEnv) {
-		t.Error("an inherited worker identity changed the shared launch environment")
-	}
-}
-
 // environSwitch adds a worker identity to the daemon's environment once on is
 // set, so one runner launches both before and after.
 func environSwitch(opts *Options, on *atomic.Bool) {
@@ -220,30 +205,81 @@ func environSwitch(opts *Options, on *atomic.Bool) {
 	}
 }
 
-// TestWorkerExecSharedHostUnchanged: a shared host can serve a lead beside
-// its workers, so it is never marked and its shard key does not move.
-func TestWorkerExecSharedHostUnchanged(t *testing.T) {
+// checkRoleSplit checks two leads and two workers, the second of each launched
+// by a daemon carrying a worker identity: each role shares one shard key, the
+// roles never do, and the launch environment is the same within a role.
+func checkRoleSplit(t *testing.T, host *shardFakeHolders, leads, workers [2]string) {
+	t.Helper()
+	var keys []wsholder.ShardKey
+	for _, holders := range [][2]string{leads, workers} {
+		first, ok := host.shardKeyFor(holders[0])
+		second, ok2 := host.shardKeyFor(holders[1])
+		if !ok || !ok2 || holders[0] == holders[1] || first != second {
+			t.Fatalf("conversations of one role do not share a host: %v %v", ok, ok2)
+		}
+		if !maps.Equal(host.spawned(holders[0]).Env, host.spawned(holders[1]).Env) {
+			t.Error("an inherited worker identity changed a shared launch environment")
+		}
+		keys = append(keys, first)
+	}
+	if keys[0].Profile == keys[1].Profile {
+		t.Fatal("lead and worker share a shard pool")
+	}
+}
+
+// checkNoSessionCredential fails if env holds a session or capability token.
+func checkNoSessionCredential(t *testing.T, env map[string]string) {
+	t.Helper()
+	for _, name := range []string{EnvMCPSessionToken, EnvPiToken, EnvAgentSessionKey, wsharnessenv.WorkerToken} {
+		if _, set := env[name]; set {
+			t.Errorf("shared host environment holds %s", name)
+		}
+	}
+}
+
+// TestWorkerExecSharedHostRoleSplit: each shared host runs leads and workers
+// in separate shards, and only the worker shard is marked. Pi takes its role
+// as a host argument and sets the marker itself after its own scrub.
+func TestWorkerExecSharedHostRoleSplit(t *testing.T) {
 	t.Run(BackendCodex, func(t *testing.T) {
 		f := newCodexShardHarness(t)
 		f.runner.Close()
 		var on atomic.Bool
 		environSwitch(&f.opts, &on)
 		f.startRunner()
-		lead := f.startLead("slot-a")
-		on.Store(true)
-		worker := f.startWorker()
-		checkSharedHost(t, f.host, lead.HolderID, worker.HolderID)
+		var leads, workers [2]string
+		for i := range leads {
+			on.Store(i == 1)
+			leads[i] = f.startLead("slot-a").HolderID
+			workers[i] = f.startWorker().HolderID
+		}
+		checkRoleSplit(t, f.host, leads, workers)
+		for i := range leads {
+			checkWorkerIdentity(t, f.host.spawned(leads[i]).Env, false)
+			checkWorkerIdentity(t, f.host.spawned(workers[i]).Env, true)
+			checkNoSessionCredential(t, f.host.spawned(leads[i]).Env)
+			checkNoSessionCredential(t, f.host.spawned(workers[i]).Env)
+		}
 	})
 	t.Run(BackendAgy, func(t *testing.T) {
 		var on atomic.Bool
 		h, acp, host, _ := newAgyShardHarness(t, true, func(opts *Options) { environSwitch(opts, &on) })
-		lead := h.lead(BackendAgy, LeadOptions{}).ID
-		acp.replyID = lead
-		h.send(lead, "lead work")
-		leadHolder := h.holder(lead)
-		on.Store(true)
-		_, worker := spawnAgyShardWorker(t, h, leadParent.ReplyID)
-		checkSharedHost(t, host, leadHolder, worker)
+		var leads, workers [2]string
+		for i := range leads {
+			on.Store(i == 1)
+			lead := h.lead(BackendAgy, LeadOptions{}).ID
+			acp.replyID = lead
+			h.send(lead, "lead work")
+			leads[i] = h.holder(lead)
+			_, workers[i] = spawnAgyShardWorker(t, h, leadParent.ReplyID)
+		}
+		checkRoleSplit(t, host, leads, workers)
+		for i := range leads {
+			checkWorkerIdentity(t, host.spawned(leads[i]).Env, false)
+			checkWorkerIdentity(t, host.spawned(workers[i]).Env, true)
+			checkNoSessionCredential(t, host.spawned(leads[i]).Env)
+			checkNoSessionCredential(t, host.spawned(workers[i]).Env)
+		}
 	})
 	t.Run(BackendPiRPC, func(t *testing.T) {
 		var on atomic.Bool
@@ -251,11 +287,28 @@ func TestWorkerExecSharedHostUnchanged(t *testing.T) {
 		environSwitch(&h.opts, &on)
 		answerPiOpen(h, pi)
 		h.start()
-		lead := h.lead(BackendPiRPC, LeadOptions{}).ID
-		h.send(lead, "lead work")
-		leadHolder := h.holder(lead)
-		on.Store(true)
-		checkSharedHost(t, pi.shardFakeHolders, leadHolder, spawnIdentityWorker(t, h, BackendPiRPC))
+		var leads, workers [2]string
+		for i := range leads {
+			on.Store(i == 1)
+			lead := h.lead(BackendPiRPC, LeadOptions{}).ID
+			h.send(lead, "lead work")
+			leads[i] = h.holder(lead)
+			workers[i] = spawnIdentityWorker(t, h, BackendPiRPC)
+		}
+		checkRoleSplit(t, pi.shardFakeHolders, leads, workers)
+		for role, holders := range map[string][2]string{shardRoleLead: leads, shardRoleWorker: workers} {
+			for _, holder := range holders {
+				spec := pi.spawned(holder)
+				if i := slices.Index(spec.Argv, "--mux"); i < 0 || i+1 >= len(spec.Argv) || spec.Argv[i+1] != role {
+					t.Errorf("%s shard does not pass --mux %s", role, role)
+				}
+				for name := range spec.Env {
+					if strings.HasPrefix(strings.ToUpper(name), "WS_MCP_") {
+						t.Errorf("%s shard spawn environment holds %s", role, name)
+					}
+				}
+			}
+		}
 	})
 }
 
