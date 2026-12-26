@@ -517,6 +517,6 @@ func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi
 	}
 	// Last, so the views above keep keying on the un-enriched entries and the
 	// burn fields reach only this response copy (7322).
-	body["entries"] = d.planUsage.withDailyBurn(entries)
+	body["entries"] = d.planUsage.withBurnRates(entries)
 	return body
 }

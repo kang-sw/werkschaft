@@ -174,7 +174,7 @@ declare namespace ws {
      * A top-level lead or its executor can delegate broad searches of the board and cited files to a small read-only explorer. The English report includes a summary, exact lookup commands and gaps. Prefer direct reads for known IDs when available. Waits up to wait_sec, then returns async with agent_id and delivers the report by mail. Sync calls block ws/do. Call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Delegate read-only searches across the board and cited files.
+     * @brief Delegate read-only board and cited-file searches.
      */
     function explore(args: {
       /**
@@ -243,7 +243,7 @@ declare namespace ws {
     /**
      * Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.
      * @tier 2
-     * @brief Restore a board zip with backup. Inspect the result with whiteboard.query.
+     * @brief Restore a board zip with backup. Verify with whiteboard.query.
      */
     function load(args: {
       /**
@@ -263,7 +263,7 @@ declare namespace ws {
     /**
      * For a top-level lead, or a store's support conversation, whose writes go to its own store only. Read the `tracker` playbook (ws/playbook.read) before first use; it defines the commands.
      * @tier 2
-     * @brief Apply events as a top-level lead or as support for your own store only.
+     * @brief Apply events. Top-level leads or own-store support only.
      */
     function update(args: {
       /**
@@ -399,7 +399,7 @@ declare namespace ws {
      * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Recovery lists replaced tips. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
-     * @brief Search an authorized wiki or inspect page history. Top-level lead or store support only.
+     * @brief Search a wiki or its page history. Top-level leads or store support only.
      */
     function query(args: {
       /**
@@ -456,7 +456,7 @@ declare namespace ws {
      * Signed edits for top-level leads or store support. Conflicts since base return both texts and tip. Other edits merge and return the next base.
      * @returnShape { wiki: string; op: string; path: string; commit: string; merged: boolean; created: boolean; images: { oid: string; name?: string }[]; warnings: { ref: string; kind: string; detail: string }[] }
      * @tier 2
-     * @brief Write, rename, delete or restore pages as a top-level lead or support for your own store.
+     * @brief Write, rename, delete or restore pages. Top-level leads or own-store support.
      */
     function update(args: {
       /**

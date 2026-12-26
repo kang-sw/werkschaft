@@ -142,6 +142,8 @@ test('draft discovery fetches plugins, filters ids, aborts superseded reads, and
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const resolvers: Array<(value: Response) => void> = [];
   globalThis.fetch = ((url: string, init: RequestInit) => {
+    // The slot read rides along with every discovery; its own test covers it.
+    if (String(url) === '/api/http-auth/slots') return Promise.resolve(jsonResponse(200, { slots: [] }));
     requests.push({ url: String(url), init });
     return new Promise<Response>((resolve) => {
       resolvers.push(resolve);
@@ -572,4 +574,106 @@ test('draft validate refuses an explicit delegation without capability, separate
   const snap = draft.snapshot();
   assert.equal(draft.validate(snap, capable, [], '', undefined), '', 'validate accepts the draft snapshot');
   assert.equal(draft.validate(snap, harness({}), [], '', undefined), 'js.controls.changed', 'preflight loss refuses');
+});
+
+const draftSlots = [
+  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer' },
+  { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer', secret: 'never-kept' },
+];
+
+function slotFetch(answers: Array<() => Promise<Response>>) {
+  const urls: string[] = [];
+  globalThis.fetch = ((url: string) => {
+    urls.push(String(url));
+    if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(jsonResponse(200, { plugins: [] }));
+    const next = answers.shift();
+    return next ? next() : Promise.resolve(jsonResponse(404, {}));
+  }) as typeof fetch;
+  return urls;
+}
+
+test('draft curl slot grants follow one fresh slot read, curl access, and support', async () => {
+  const urls = slotFetch([() => Promise.resolve(jsonResponse(200, { slots: draftSlots }))]);
+  const draft = createDraft({ whiteboardOnly: false });
+  assert.deepEqual(draft.state.curlSlotGrants, [], 'a draft never seeds slot grants');
+  assert.equal(draft.state.curlSlotsStatus, 'idle');
+  const pending = draft.discover();
+  assert.equal(draft.state.curlSlotsStatus, 'loading');
+  assert.equal(await pending, true);
+  assert.ok(urls.includes('/api/http-auth/slots'));
+  assert.equal(draft.state.curlSlotsStatus, 'ready');
+  assert.deepEqual((draft.state.curlSlots ?? []).map(x => x.id), ['or', 'gh:ci']);
+  assert.equal('secret' in (draft.state.curlSlots?.[1] ?? {}), false, 'secret-like fields are never retained');
+
+  const modern = harness({ approval_capabilities: {}, curl_access: true });
+  draft.update(modern, false, false);
+  draft.change('curlSlotGrants', ['gh:ci']);
+  assert.deepEqual(draft.state.curlSlotGrants, [], 'no grant without curl access');
+  draft.change('curlAccess', true);
+  draft.change('curlSlotGrants', ['or']);
+  draft.change('curlSlotGrants', ['missing']);
+  assert.deepEqual(draft.state.curlSlotGrants, [], 'default-shared and unlisted slots are refused');
+  draft.change('curlSlotGrants', ['gh:ci', 'gh:ci']);
+  assert.deepEqual(draft.state.curlSlotGrants, ['gh:ci']);
+  assert.deepEqual([...draft.snapshot().curlSlotGrants], ['gh:ci']);
+  assert.ok(Object.isFrozen(draft.snapshot().curlSlotGrants));
+
+  const base = { whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, curlAccess: true, extChat: [], hiring: false };
+  assert.equal(draft.validate({ ...base, curlSlotGrants: ['gh:ci'] }, modern, [], '', undefined), '');
+  assert.equal(draft.validate({ ...base, curlSlotGrants: ['or'] }, modern, [], '', undefined), 'js.controls.changed');
+  assert.equal(draft.validate({ ...base, curlSlotGrants: ['gone'] }, modern, [], '', undefined), 'js.controls.changed');
+  assert.equal(draft.validate({ ...base, curlAccess: false, curlSlotGrants: ['gh:ci'] }, modern, [], '', undefined), 'js.controls.changed');
+
+  draft.change('curlAccess', false);
+  assert.deepEqual([...draft.snapshot().curlSlotGrants], [], 'a snapshot without curl access carries no grants');
+  draft.change('curlAccess', true);
+  draft.change('curlSlotGrants', ['gh:ci']);
+  draft.update(harness({ approval_capabilities: {}, curl_access: false }), false, false);
+  assert.equal(draft.state.curlAccess, false);
+  assert.deepEqual(draft.state.curlSlotGrants, [], 'confirmed curl support loss clears grants');
+  draft.destroy();
+});
+
+test('draft curl slot read failure offers nothing and refuses launch grants', async () => {
+  slotFetch([
+    () => Promise.resolve(jsonResponse(200, { slots: draftSlots })),
+    () => Promise.resolve(jsonResponse(500, {})),
+  ]);
+  const draft = createDraft({ whiteboardOnly: false });
+  const modern = harness({ approval_capabilities: {}, curl_access: true });
+  draft.update(modern, false, false);
+  await draft.discover();
+  draft.change('curlAccess', true);
+  draft.change('curlSlotGrants', ['gh:ci']);
+  assert.deepEqual(draft.state.curlSlotGrants, ['gh:ci']);
+  await draft.discover();
+  assert.equal(draft.state.curlSlotsStatus, 'error');
+  assert.deepEqual(draft.state.curlSlots, []);
+  const base = { whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, curlAccess: true, extChat: [], hiring: false };
+  assert.equal(draft.validate({ ...base, curlSlotGrants: ['gh:ci'] }, modern, [], '', undefined), 'js.controls.changed', 'a failed re-read cannot authorize a grant');
+  assert.equal(draft.validate({ ...base, curlSlotGrants: [] }, modern, [], '', undefined), '');
+  draft.change('curlSlotGrants', []);
+  assert.deepEqual(draft.state.curlSlotGrants, [], 'revoking stays allowed while the list is unavailable');
+  draft.destroy();
+});
+
+test('draft curl slot reads abort superseded answers and destroy drops late ones', async () => {
+  const resolvers: Array<(r: Response) => void> = [];
+  slotFetch([
+    () => new Promise<Response>(resolve => { resolvers.push(resolve); }),
+    () => Promise.resolve(jsonResponse(200, { slots: draftSlots.slice(0, 1) })),
+    () => new Promise<Response>(resolve => { resolvers.push(resolve); }),
+  ]);
+  const draft = createDraft({ whiteboardOnly: false });
+  const first = draft.discover();
+  const second = draft.discover();
+  assert.equal(await second, true);
+  resolvers[0]!(jsonResponse(200, { slots: draftSlots }));
+  assert.equal(await first, false, 'the superseded read reports no answer');
+  assert.deepEqual((draft.state.curlSlots ?? []).map(x => x.id), ['or'], 'the latest read wins');
+  const third = draft.discover();
+  draft.destroy();
+  resolvers[1]!(jsonResponse(200, { slots: draftSlots }));
+  assert.equal(await third, false);
+  assert.deepEqual((draft.state.curlSlots ?? []).map(x => x.id), ['or'], 'a late answer after destroy is ignored');
 });

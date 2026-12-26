@@ -259,6 +259,19 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 		return toolTextResponse(id, "", err)
 	}
 	ctx := context.Background()
+	// Resolve the candidate before any bootstrap write so an unresolvable
+	// candidate never creates a ledger.
+	candidateSHA := ""
+	if v, present := args["candidate"]; present && v != nil {
+		if _, ok := v.(string); !ok {
+			return toolTextResponse(id, "", fmt.Errorf("review.marker: candidate must be a revision string, got %T", v))
+		}
+	}
+	if raw, _ := args["candidate"].(string); strings.TrimSpace(raw) != "" {
+		if candidateSHA, err = resolveReviewMarkerCandidate(ctx, s.gitRunner(), root, strings.TrimSpace(raw)); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
 	created := false
 	if boolArgument(args["bootstrap"]) {
 		if _, created, err = wsreview.BootstrapWith(ctx, s.gitRunner(), root); err != nil {
@@ -276,10 +289,25 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	if foldErr != nil {
 		return toolTextResponse(id, "", fmt.Errorf("review ledger fold failed at HEAD: %w; frontier, open claims, and pending fix witnesses are unknown", foldErr))
 	}
+	var facts *reviewGateFacts
+	if candidateSHA != "" {
+		f, err := computeReviewGateFacts(ctx, s.gitRunner(), root, state, candidateSHA)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		facts = &f
+	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, reviewMarkerJSONValue(state), nil)
+		v := reviewMarkerJSONValue(state)
+		if facts != nil {
+			facts.applyJSON(&v)
+		}
+		return toolJSONResponse(id, v, nil)
 	}
 	claims := reviewMarkerClaimText(state)
+	if facts != nil {
+		claims += facts.text()
+	}
 	if !state.Found {
 		return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n"+claims, nil)
 	}
