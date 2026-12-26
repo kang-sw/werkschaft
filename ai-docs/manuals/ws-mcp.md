@@ -60,7 +60,12 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
   surfaced through alert-only max-age / retirement-parking logs, not forced
   stop.
 - Daemon replacement is not gated by running turns: holders outlive daemon
-  restarts, so held leads/workers continue while holder and child survive.
+  restarts, so held leads/workers continue while holder and child survive,
+  provided the holder's bounded buffer still retains the open turn's records.
+  If records from an open worker turn are evicted (or its replay binding or
+  evidence is missing), only Pi reconciles saved RPC messages; Codex, Claude,
+  and agy workers fail honestly with a logged recovery failure (Phase 2 Codex
+  reconciliation has not yet landed).
 - Exceptions and budget: [`performance.md`](performance.md) Rule 6,
   [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63;
   guards `TestSelfSpawnGuard` and `TestThreeProcessLiveGuard`
