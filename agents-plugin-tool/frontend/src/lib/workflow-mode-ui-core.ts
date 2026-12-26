@@ -283,18 +283,6 @@ export interface ActiveProjectInfo {
   session: string;
 }
 
-export interface WorkflowModeStateMessage {
-  wsShell: "workflow-mode-state";
-  target: string;
-  worktree: string;
-  session: string;
-  effectiveMode: string;
-  configuredMode: string;
-  sourceScope: string;
-  fallback: boolean;
-  fallbackReason: string;
-}
-
 export interface RenderWorkflowModeSummaryOptions {
   snapshot: WorkflowModeSnapshot | null | undefined;
   entry?: { value?: unknown; source_scope?: string } | null;
@@ -302,26 +290,6 @@ export interface RenderWorkflowModeSummaryOptions {
   scopeName?: (scope: string) => string;
   t: TranslateFn;
   doc?: Document;
-}
-
-export interface WorkspaceFallbackBadgeControllerOptions {
-  doc: Document;
-  getRailRoot: () => ParentNode | null;
-  getRoute: () => { pathname: string; rid: string };
-  getBaseWorkspace?: (doc: ParentNode) => Partial<ActiveProjectInfo> | null | undefined;
-  fetchSnapshot: (url: string) => Promise<WorkflowModeSnapshot | null>;
-  t: TranslateFn;
-  isHomeManaged?: (pathname: string, rid: string) => boolean;
-}
-
-export interface WorkspaceFallbackBadgeController {
-  sync: () => void;
-  onMessage: (msg: Partial<WorkflowModeStateMessage> | null | undefined, fromSettings?: boolean) => void;
-  onRouteChange: () => void;
-  onSettingsClosed: () => void;
-  onRailMutated: () => void;
-  invalidate: () => void;
-  dispose: () => void;
 }
 
 function readSectionTargetAndName(ws: Element | null): { target: string; name: string } {
@@ -351,14 +319,6 @@ function readWorktreeTarget(node: Element): string {
     ? (rwt.querySelector('[data-scope-entry="repo"][data-settings-target]') as HTMLElement | null)
     : null;
   return cleanStr(repo?.dataset?.settingsTarget);
-}
-
-export function activeWorkspaceKey(
-  info: { target?: string; worktree?: string; session?: string } | null | undefined,
-): string {
-  const target = cleanStr(info?.target);
-  if (!target) return "";
-  return `${target}|${cleanStr(info?.worktree)}|${cleanStr(info?.session)}`;
 }
 
 export function resolveActiveProjectInfo(
@@ -414,57 +374,6 @@ export function resolveActiveProjectInfo(
   return info;
 }
 
-export function resolveShellWorkspaceContext(
-  doc: ParentNode | null | undefined,
-  railRoot: ParentNode | null | undefined,
-  pathname: string,
-  rid: string,
-  base?: Partial<ActiveProjectInfo> | null,
-): ActiveProjectInfo {
-  const cleanPath = cleanStr(pathname) || "/";
-  const cleanRid = cleanStr(rid);
-  if (!railRoot || typeof railRoot.querySelector !== "function") {
-    return { target: "", name: "", worktree: "", session: "" };
-  }
-
-  if (cleanRid || cleanPath.startsWith("/s/")) {
-    let row: Element | null = null;
-    if (cleanRid) {
-      const safeRid = cleanRid.replace(/["\\]/g, "");
-      row = railRoot.querySelector(`.rws .rs[data-rid="${safeRid}"]`);
-    }
-    if (!row) {
-      row = railRoot.querySelector('.rws .rs.cur, .rws .rs[data-active="1"]');
-    }
-    if (!row) return { target: "", name: "", worktree: "", session: "" };
-    const ws = typeof row.closest === "function" ? row.closest(".rws") : null;
-    const wsMeta = readSectionTargetAndName(ws);
-    if (!wsMeta.target) return { target: "", name: "", worktree: "", session: "" };
-    const gear = readRowSessionGear(row);
-    const wt = cleanStr(gear?.dataset?.settingsWorktree);
-    const sess = cleanStr(gear?.dataset?.settingsTarget);
-    if (wt && sess) {
-      return { target: wsMeta.target, name: wsMeta.name, worktree: wt, session: sess };
-    }
-    return { target: wsMeta.target, name: wsMeta.name, worktree: readWorktreeTarget(row), session: "" };
-  }
-
-  if (cleanPath.startsWith("/w/")) {
-    const wtHead = railRoot.querySelector(".rws .wthd.worktree-selected");
-    if (!wtHead) return { target: "", name: "", worktree: "", session: "" };
-    const ws = typeof wtHead.closest === "function" ? wtHead.closest(".rws") : null;
-    const wsMeta = readSectionTargetAndName(ws);
-    if (!wsMeta.target) return { target: "", name: "", worktree: "", session: "" };
-    return { target: wsMeta.target, name: wsMeta.name, worktree: readWorktreeTarget(wtHead), session: "" };
-  }
-
-  if (cleanPath === "/") {
-    return resolveActiveProjectInfo(doc || railRoot, base);
-  }
-
-  return { target: "", name: "", worktree: "", session: "" };
-}
-
 export function mergeWorkflowModeSnapshot(
   primary: WorkflowModeSnapshot | null | undefined,
   projectSnap: WorkflowModeSnapshot | null | undefined,
@@ -478,56 +387,6 @@ export function mergeWorkflowModeSnapshot(
     workspace_workflow_mode: projectSnap.workspace_workflow_mode,
     modes: hasModeMetadata(primary) ? primary.modes : projectSnap.modes,
   };
-}
-
-export function workflowModeStatePayload(
-  info: { target?: string; worktree?: string; session?: string } | null | undefined,
-  snapshot: WorkflowModeSnapshot | null | undefined,
-): WorkflowModeStateMessage | null {
-  const target = cleanStr(info?.target);
-  const ws = snapshot?.workspace_workflow_mode;
-  if (!target || !ws) return null;
-  return {
-    wsShell: "workflow-mode-state",
-    target,
-    worktree: cleanStr(info?.worktree),
-    session: cleanStr(info?.session),
-    effectiveMode: cleanStr(ws.effective_mode) || effectiveMode(snapshot),
-    configuredMode: cleanStr(ws.configured_mode),
-    sourceScope: cleanStr(ws.source_scope),
-    fallback: ws.fallback === true,
-    fallbackReason: cleanStr(ws.fallback_reason),
-  };
-}
-
-export function snapshotFromStateMessage(
-  msg: Partial<WorkflowModeStateMessage> | null | undefined,
-): WorkflowModeSnapshot | null {
-  if (!msg || !cleanStr(msg.target)) return null;
-  return {
-    workspace_workflow_mode: {
-      configured_mode: cleanStr(msg.configuredMode),
-      effective_mode: cleanStr(msg.effectiveMode) || DEFAULT_MODE,
-      source_scope: cleanStr(msg.sourceScope) || "builtin",
-      fallback: msg.fallback === true,
-      fallback_reason: cleanStr(msg.fallbackReason),
-    },
-  };
-}
-
-export function postWorkflowModeState(
-  win: Window | null | undefined,
-  info: { target?: string; worktree?: string; session?: string } | null | undefined,
-  snapshot: WorkflowModeSnapshot | null | undefined,
-): boolean {
-  const payload = workflowModeStatePayload(info, snapshot);
-  if (!payload || !win || !win.parent || win.parent === win) return false;
-  try {
-    win.parent.postMessage(payload, win.location.origin);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function renderWorkflowModeSummary(

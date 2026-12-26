@@ -205,8 +205,8 @@ func startWorkflowModeDaemon(t *testing.T, sharedCache string, name string, with
 
 // TestWorkflowModeUIBrowser exercises Home Page 0 global mode selection,
 // Vanilla (5-chapter) vs wsflow (7-chapter) Tutorial Hub adaptation, returning
-// user entry rules, non-Git plain-folder fallback badges (rail, Home Hub, and
-// Settings), Settings workflow.mode 4-tier scope selection/save/reset/repo
+// user entry rules, non-Git plain-folder fallback badges (Home Hub and
+// Settings, with no rail header badge), Settings workflow.mode 4-tier scope selection/save/reset/repo
 // proposal with real persistence, and Tier Routing mode filter chips across
 // both shared surfaces (Tutorial Hub Ch. 4 and Settings tier_routing) including
 // role counts and hidden-override preservation on save.
@@ -247,7 +247,7 @@ func TestWorkflowModeUIBrowser(t *testing.T) {
 
 	// Secondary plain-folder-only fixture: onboarding completed with builtin
 	// global workflow.mode so Home opens directly into the plain-folder fallback
-	// Vanilla Hub (5 chapters + rail & Hub mode-bar fallback badges).
+	// Vanilla Hub (5 chapters + Hub mode-bar fallback badge; no rail header badge).
 	plainHomeSeed := `{"overrides":{"dashboard.onboarding_completed":"true"}}`
 	plainHome := startWorkflowModeDaemon(t, sharedCache, "plain-home", false, true, plainHomeSeed)
 

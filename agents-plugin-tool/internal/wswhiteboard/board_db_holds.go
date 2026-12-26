@@ -67,8 +67,9 @@ func (b *BoardDB) SnapshotWithHolds() (*State, uint64, []int) {
 
 // SetHold explicitly sets or clears the hold for one open item ID (policy,
 // check, or ack) and returns the board's current sorted held ID list. It
-// writes only item_holds in a single WAL transaction without rewriting
-// board_meta/topics or advancing Revision(), so agent nudges never fire.
+// writes only item_holds, and the item's topic activity in topic_hygiene, in a
+// single WAL transaction without rewriting board_meta/topics or advancing
+// Revision(), so agent nudges never fire. An unchanged hold writes nothing.
 func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -107,11 +108,17 @@ func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 		if _, err := tx.Exec(`INSERT INTO item_holds(item_id,loaded_at,item_changed) VALUES(?,?,?) ON CONFLICT(item_id) DO UPDATE SET loaded_at=excluded.loaded_at,item_changed=excluded.item_changed`, itemID, want.LoadedAt, want.Changed); err != nil {
 			return nil, err
 		}
+		stamp, err := b.stampTopicUserLocked(tx, b.topicDirs, []string{target.Topic}, b.nowLocked())
+		if err != nil {
+			return nil, err
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
 		b.holds[itemID] = want
 		b.holdRev++
+		b.hygieneRev++
+		stamp()
 		b.displayRead.Store(nil)
 		b.displayProjection = nil
 		b.armCheckpointLocked()
@@ -128,11 +135,17 @@ func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 	if _, err := tx.Exec(`DELETE FROM item_holds WHERE item_id=?`, itemID); err != nil {
 		return nil, err
 	}
+	stamp, err := b.stampTopicUserLocked(tx, b.topicDirs, []string{target.Topic}, b.nowLocked())
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	delete(b.holds, itemID)
 	b.holdRev++
+	b.hygieneRev++
+	stamp()
 	b.displayRead.Store(nil)
 	b.displayProjection = nil
 	b.armCheckpointLocked()
@@ -382,6 +395,14 @@ func (b *BoardDB) setHoldsLocked(itemIDs []int, held bool) (changedIDs []int, he
 			return nil, nil, err
 		}
 	}
+	topics := make([]string, 0, len(changedIDs))
+	for _, id := range changedIDs {
+		topics = append(topics, openByID[id].Topic)
+	}
+	stamp, err := b.stampTopicUserLocked(tx, b.topicDirs, topics, b.nowLocked())
+	if err != nil {
+		return nil, nil, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, nil, err
 	}
@@ -396,6 +417,8 @@ func (b *BoardDB) setHoldsLocked(itemIDs []int, held bool) (changedIDs []int, he
 		}
 	}
 	b.holdRev++
+	b.hygieneRev++
+	stamp()
 	b.displayRead.Store(nil)
 	b.displayProjection = nil
 	b.armCheckpointLocked()

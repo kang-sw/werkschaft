@@ -233,10 +233,15 @@
         listing.marksPending = false;
         listing.marksState = overlay.gitAllowed ? "ready" : "unavailable";
         var after = listing.entries.filter(function (e) { return showsEntry(e, view); }).map(function (e) { return e.name; }).join("\0");
+        // Patch now even when a repaint follows: a pane hidden before that
+        // frame skips it, and no row may be left waiting.
+        patchMarks(folder, listing);
         if ((overlay.deleted || []).length || before !== after || oldMore !== listing.more) reconcileMarks();
-        else patchMarks(folder, listing);
       }, function (err) {
-        if (err && (err.status === 404 || err.status === 405)) overlayUnsupported = true;
+        // Only a daemon without the route turns marks off for the explorer: it
+        // answers 405 or the router's own 404. The handler's 404 ("not found")
+        // refuses just this folder.
+        if (err && (err.status === 405 || (err.status === 404 && err.text === "404 page not found"))) overlayUnsupported = true;
         if (!current()) return;
         listing.marksPending = false;
         listing.marksState = "unavailable";

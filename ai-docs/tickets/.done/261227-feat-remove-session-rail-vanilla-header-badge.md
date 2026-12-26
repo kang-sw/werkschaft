@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: db835aeb200d5a3d
 sage-review-completeness-reviewed: db835aeb200d5a3d
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Remove Project-Header Vanilla Fallback Badge from Session Rail
@@ -189,3 +190,26 @@ Paths are under `agents-plugin-tool/`. Line numbers are verified at `5c2648c832`
   instead. Confirm a plain-folder project header is one line with no badge; the session-row chip, Home
   Hub, Settings, New Session, and conversation header surfaces still render; and a `/w/` page shows
   `.wthd.worktree-selected` on load.
+
+### Result (e209533c6d) - 2026-12-27
+
+- **Landed (`c7fe6f9e55..e209533c6d` on `impl/develop/cacti-tweet-pogo`):**
+  - `5f0c72453d`: Removed rail fallback badge DOM injection, controller, and `workflow-mode-state` message helpers/types from `agents-plugin-tool/frontend/src/workflow-mode-ui.ts`, `lib/workflow-mode-ui-core.ts`, and `workflow-mode-ui.test.ts` while retaining all shared helpers (`fallbackBadge`, `isPlainFolderFallback`, `NON_GIT_FALLBACK_REASON`, `renderModeBar`, `renderWorkflowModeSummary`, `resolveActiveProjectInfo`, `projectSnapshotUrl`, `mergeWorkflowModeSnapshot`).
+  - `05d6f25174`: Removed `shWorkflowMode*` controller/listener wiring in `dashboard-shell-controls.js` (preserving the `/w/` initial-load `railMarks()` microtask under the `data-sysopen` gate), `shWorkflowModeSync` call sites in `dashboard-shell-host.js` (40,754 bytes < 40,960 cap) and `dashboard-rail.js`, rail `.workflow-mode-fallback` CSS rules in `dashboard-rail.css`, `workflow-mode-state` from `shell.js` `KINDS`, `postWorkflowModeState` in `dashboard-onboarding.js`, and `publishWorkflowModeState`/`projectWorkflowInfo` in `dashboard-settings*.js`; updated `onboarding.test.cjs`, `settings-workflow-mode.test.cjs`, and `settings-transfer-hooks.test.cjs`.
+  - `7c981fed28`: Replaced rail-badge geometry assertions in `workflow-mode-ui.browser.cjs` with causal-barrier-gated badge-absence and single-line height checks, added the direct `/w/` initial-load `.wthd.worktree-selected` assertion per `(9621)`, retitled the fallback side-by-side comparison pair per `(9620)`, and updated comments in `workflow_mode_ui_browser_test.go`.
+  - `e209533c6d`: Removed leftover unused `posted` fixture arrays in `settings-transfer-hooks.test.cjs` and `settings-workflow-mode.test.cjs`.
+  - Preserved untouched: `(6988)=a` session-row override chip, Home Hub, Settings, New Session modal, conversation header override badge/banner, `WsShell.railActiveWorkspace`, and all `wsi18n` fallback keys. Zero remaining matches for all 23 retired symbols across `agents-plugin-tool/` and `agents-plugin-wsflow/`.
+- **Verification:**
+  - `node frontend/build.mjs`: pass (2 pre-existing bundle-size warnings on untouched `gallery-scenery.mjs` and `remote-chat.mjs`).
+  - `python3 scripts/generate-package-assets.py --check`: pass.
+  - `npm run --prefix frontend typecheck`: pass.
+  - `npm test --prefix frontend`: pass (5485 tests: 5482 pass, 0 fail, 3 skipped).
+  - `npm run --prefix frontend test:node`: pass (182 wsdashboard suites: 2632 tests / 2629 pass / 0 fail / 3 skipped; 5 wswhiteboard suites: 57/57 pass; 1 topic-status suite: 1/1 pass).
+  - `env -u GOTMPDIR go test -count=1 -run '^(TestFrontendSourceContract|TestJSTestwaitRatchet)$' ./internal/frontendcontract`: pass (8.33s).
+  - `env -u GOTMPDIR go test -count=1 -v ./internal/wsdashboard -run '^(TestWorkflowMode.*|TestRailRowWorkflowMode.*|TestSettingsPageCarriesWorkflowModeStrings)$'`: pass (15/15, 5.93s).
+  - `env -u GOTMPDIR go test -count=1 -v -tags browser ./internal/wsdashboard -run '^(TestWorkflowModeUIBrowser|TestHomeOnboardingContracts|TestHomeOnboardingTourContracts|TestOnboardingReleaseNotesClient|TestFrontendSettingsBundle|TestSettingsTransferHooks)$'` with `WS_WORKFLOW_MODE_SHOTS`: pass (6/6, 22.16s).
+  - Visual check (`pair-fallback-dark.png`, `pair-fallback-light.png`, `live-dark-settings.png` from isolated `TestWorkflowModeUIBrowser` capture; live-source swap not authorized): match — plain-folder rail header renders as a single line without badge while Home Hub and Settings fallback badges and 5-chapter Vanilla Hub remain intact.
+- **Review (lead-selected `lite` over `c7fe6f9e55..e209533c6d`):**
+  - `code-review-lite`: clean (receipt recorded, 0 Critical/Important; 1 optional Minor note on `onboarding.test.cjs:730` checking `target=ws-plain`).
+  - `code-review-performance:medium`: clean (receipt recorded, 0 findings).
+  - No `escalation:` signal emitted by either reviewer.

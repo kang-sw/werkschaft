@@ -421,9 +421,13 @@ class GenerationTests(unittest.TestCase):
         with mock.patch.object(launcher, 'source_runtime_metadata', return_value={}), \
              mock.patch.object(launcher.shutil, 'which', return_value='node'), \
              mock.patch.object(launcher.subprocess, 'run', side_effect=frontend_unavailable):
-            self.assertFalse(launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},
-                {'tool_dir': self.repo / 'agents-plugin-tool', 'go': self.repo / 'go'}, 'linux'))
-        self.assertEqual([item[1] for item in events[1:]], ['build'])
+            self.assertTrue(issubclass(launcher.FrontendBuildError, subprocess.SubprocessError))
+            with self.assertRaises(launcher.FrontendBuildError):
+                launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},
+                    {'tool_dir': self.repo / 'agents-plugin-tool', 'go': self.repo / 'go'}, 'linux')
+        # node raises before reaching the recorder: only the generator is left.
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0][1].endswith('generate-package-assets.py'))
         with mock.patch.object(launcher.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'generator')) as run:
             with self.assertRaises(subprocess.CalledProcessError):
                 launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},

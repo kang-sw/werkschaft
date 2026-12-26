@@ -91,7 +91,7 @@ func seedFilesGitMarksRoot(t *testing.T, root string) {
 	t.Helper()
 	const long = "a-very-long-modified-file-name-that-has-to-be-cut-off-in-narrow-views.txt"
 	const longDir = "changed-directory-with-a-very-long-name-that-has-to-be-cut-off"
-	for _, rel := range []string{"plain/file.txt", "plain/inner/x.txt", "plain/another-very-long-plain-file-name-that-has-to-be-cut-off-in-narrow-views.txt"} {
+	for _, rel := range []string{"plain/file.txt", "plain/inner/x.txt", "vanish/file.txt", "plain/another-very-long-plain-file-name-that-has-to-be-cut-off-in-narrow-views.txt"} {
 		writeFilesGitMarks(t, root, rel, "x")
 	}
 	commit := func(repo string, files ...string) {

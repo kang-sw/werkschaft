@@ -94,7 +94,8 @@ func (src *DashboardSessionSource) BoardArchive(reg wsdashboard.Registration) ([
 var _ wsdashboard.BoardHoldSource = (*DashboardSessionSource)(nil)
 
 // SetBoardHold sets or clears the user-side hold on one open item of reg's
-// board without advancing the board's generation or poking nudges.
+// board without advancing the board's generation, so no notice about the board
+// itself is re-armed; only the hygiene deadline is recomputed.
 func (src *DashboardSessionSource) SetBoardHold(reg wsdashboard.Registration, itemID int, held bool) ([]int, bool, error) {
 	if src.store.boards == nil {
 		return nil, false, errWhiteboardOwner

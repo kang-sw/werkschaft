@@ -319,6 +319,21 @@ func routerAnswer(answer string) string {
 	return answer
 }
 
+// dismissRouter hides a finished card of generation gen. It reports whether it
+// changed stack membership; the caller owns notification.
+func (c *conv) dismissRouter(gen uint64, id string) bool {
+	return c.withRouter(func(p *passiveInput) bool {
+		h := &p.router
+		e := h.entries[id]
+		if p.gen != gen || e == nil || e.card.Status != TurnDone || e.card.Dismissed {
+			return false
+		}
+		e.card.Dismissed = true
+		h.revision++
+		return true
+	})
+}
+
 func (c *conv) finishRouter(gen uint64, id, status, answer string, citations []string) bool {
 	return c.settleRouter(gen, id, status, answer, "", citations)
 }
