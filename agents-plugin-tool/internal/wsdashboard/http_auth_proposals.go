@@ -185,7 +185,9 @@ func (d *Daemon) canonicalHTTPAuthRecipe(recipe HTTPAuthRecipe) (HTTPAuthRecipe,
 		}
 		joined = append(joined, f.value)
 	}
-	if all := strings.Join(joined, "\n"); d.redactDaemonSecrets(all) != all {
+	// NUL cannot join fields into a whitespace-delimited bearer token, while
+	// retaining one dashboard-secret scan for the complete non-secret recipe.
+	if all := strings.Join(joined, "\x00"); d.redactDaemonSecrets(all) != all {
 		return HTTPAuthRecipe{}, "", errors.New("the request carries a dashboard credential; propose only non-secret metadata")
 	}
 	slot, err := wshttpauth.ValidateProposal(wshttpauth.Slot{

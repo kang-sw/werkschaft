@@ -99,6 +99,43 @@ func requestHTTPAuth(t *testing.T, d *Daemon, recipe HTTPAuthRecipe) string {
 	return res.RequestID
 }
 
+func TestHTTPAuthProposalBearerRecipeRedactionBoundaries(t *testing.T) {
+	f := startPageFixture(t)
+	valid := []struct {
+		name   string
+		mutate func(*HTTPAuthRecipe)
+	}{
+		{"explicit visibility", func(r *HTTPAuthRecipe) { r.Visibility = "explicit-grant" }},
+		{"default visibility", func(r *HTTPAuthRecipe) { r.Visibility = "default-shared" }},
+		{"reason first word", func(r *HTTPAuthRecipe) { r.Reason = "Summarize the API access needed for this task" }},
+	}
+	for i, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			recipe := httpAuthTestRecipe()
+			recipe.Slot += strings.Repeat("-x", i+1)
+			tc.mutate(&recipe)
+			proposal, err := f.d.RequestHTTPAuthSecret(httpAuthTestRequester, recipe)
+			if err != nil {
+				t.Fatalf("request: %v", err)
+			}
+			if proposal.Status != HTTPAuthProposalPending {
+				t.Fatalf("status = %q, want %q", proposal.Status, HTTPAuthProposalPending)
+			}
+		})
+	}
+
+	const bearerSecret = "superSecretBearerToken999"
+	recipe := httpAuthTestRecipe()
+	recipe.Reason = "use Bearer " + bearerSecret
+	_, err := f.d.RequestHTTPAuthSecret(httpAuthTestRequester, recipe)
+	if err == nil {
+		t.Fatal("credential-shaped bearer recipe was accepted")
+	}
+	if strings.Contains(err.Error(), bearerSecret) || strings.Contains(err.Error(), "Bearer") {
+		t.Fatal("refusal echoed credential-shaped bearer")
+	}
+}
+
 func TestHTTPAuthProposalRequestValidation(t *testing.T) {
 	f := startPageFixture(t)
 	now := time.Now()
