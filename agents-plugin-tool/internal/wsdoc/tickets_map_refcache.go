@@ -11,10 +11,12 @@ import (
 // Residency bounds of ticketRefCache: one process-global LRU across every map
 // root, bounded by entries, by estimated retained bytes, and by idle time.
 // ticketMapRootCap already bounds the roots, so no per-root cap exists: under
-// these global caps a per-root one could never bind.
+// these global caps a per-root one could never bind. A real closed ref
+// estimates near 95 KiB (its Terms map dominates), so the byte cap holds the
+// refs of a few worktree roots of one large board (~144 refs, ~13.6 MiB each).
 const (
 	ticketRefCacheMaxEntries = 512
-	ticketRefCacheMaxBytes   = 16 << 20
+	ticketRefCacheMaxBytes   = 48 << 20
 	ticketRefCacheIdleTTL    = 15 * time.Minute
 )
 

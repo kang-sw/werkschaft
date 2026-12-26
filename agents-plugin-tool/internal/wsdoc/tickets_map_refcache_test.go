@@ -147,14 +147,14 @@ func TestTicketRefCacheEntryCapEvictsLeastRecentlyUsed(t *testing.T) {
 
 func TestTicketRefCacheByteCapEvictsByEstimatedBytes(t *testing.T) {
 	useRefCacheClock(t)
-	big := strings.Repeat("x", 1<<20)
+	big := strings.Repeat("x", ticketRefCacheMaxBytes/16)
 	for i := 0; i < 20; i++ {
 		storeInNewBuild(refTestPath(i), refTestEntry(big))
 		checkRefCacheAccounting(t)
 	}
 	stats := ticketRefCache.stats()
 	if stats.Entries >= 16 || stats.Evictions[ticketRefEvictBytes] == 0 || stats.Evictions[ticketRefEvictEntries] != 0 {
-		t.Errorf("1 MiB entries x20: %d entries, %d byte evictions, %d entry evictions", stats.Entries, stats.Evictions[ticketRefEvictBytes], stats.Evictions[ticketRefEvictEntries])
+		t.Errorf("cap/16 entries x20: %d entries, %d byte evictions, %d entry evictions", stats.Entries, stats.Evictions[ticketRefEvictBytes], stats.Evictions[ticketRefEvictEntries])
 	}
 	if _, ok := ticketRefCache.lookup(refTestPath(19)); !ok {
 		t.Error("the newest entry was evicted by the byte cap")
@@ -516,5 +516,78 @@ func TestTicketMapRootEvictionKeepsRefCacheAccounting(t *testing.T) {
 	}
 	if _, refs := rootDocsCached(roots[0]); refs != 0 {
 		t.Fatalf("evicted root keeps %d refs", refs)
+	}
+}
+
+// refTermWord spells n in letters after a "zq" prefix, so each n is a distinct
+// map term (no digits, no stopword).
+func refTermWord(n int) string {
+	word := []byte("zq")
+	for {
+		word = append(word, byte('a'+n%26))
+		n /= 26
+		if n == 0 {
+			return string(word)
+		}
+	}
+}
+
+// writeTermRichRefBoard writes open tickets relating to refs closed tickets,
+// each closed ticket carrying terms distinct words, under root.
+func writeTermRichRefBoard(t *testing.T, root string, refs, terms int) {
+	t.Helper()
+	files := map[string]string{}
+	const perOpen = 12
+	for o := 0; o*perOpen < refs; o++ {
+		fm := []string{"related:"}
+		for k := o * perOpen; k < min(refs, (o+1)*perOpen); k++ {
+			fm = append(fm, fmt.Sprintf("  250101-feat-closed-%04d: note", k))
+		}
+		files[fmt.Sprintf("todo/260101-feat-open-%03d", o)] = mapTicket(fmt.Sprintf("Open %d", o), fm...)
+	}
+	writeMapBoard(t, root, files)
+	for c := 0; c < refs; c++ {
+		var body strings.Builder
+		for k := 0; k < terms; k++ {
+			body.WriteString(refTermWord(c*terms + k))
+			body.WriteByte(' ')
+			if k%16 == 15 {
+				body.WriteString("\n\n")
+			}
+		}
+		writeOldTicket(t, root, fmt.Sprintf("%s/.done/250101-feat-closed-%04d.md", TicketsDir, c),
+			"---\ntitle: Closed "+fmt.Sprint(c)+"\n---\n\n# Closed\n\n## Background\n\n"+body.String(), time.Hour)
+	}
+}
+
+// TestTicketMapRefCacheTwoRootWorkingSetStaysResident alternates map builds
+// of two worktree-sized roots (144 closed refs each at roughly the ~95 KiB
+// estimate a real closed ref carries): the combined working set exceeds the
+// former 16 MiB cap but fits the byte cap, so no build rereads a closed ref
+// and nothing is evicted (8324).
+func TestTicketMapRefCacheTwoRootWorkingSetStaysResident(t *testing.T) {
+	useRefCacheClock(t)
+	roots := []string{t.TempDir(), t.TempDir()}
+	for _, root := range roots {
+		writeTermRichRefBoard(t, root, 144, 900)
+		buildTicketMap(t, root)
+	}
+	stats := checkRefCacheAccounting(t)
+	if stats.Entries != 2*144 || stats.Bytes <= 16<<20 {
+		t.Fatalf("cold working set: %d entries, %d estimated bytes; want %d entries above 16 MiB", stats.Entries, stats.Bytes, 2*144)
+	}
+	touches := []*mapTouches{countMapTouches(t, roots[0]), countMapTouches(t, roots[1])}
+	for round := 0; round < 3; round++ {
+		for i, root := range roots {
+			if _, err := TicketMapJSON(root); err != nil {
+				t.Fatal(err)
+			}
+			if reads, _, _ := touches[i].take(); len(reads) != 0 {
+				t.Fatalf("round %d root %d reread %d files", round, i, len(reads))
+			}
+		}
+	}
+	if after := checkRefCacheAccounting(t); after.Evictions != ([ticketRefEvictCauses]uint64{}) || after.Entries != 2*144 {
+		t.Fatalf("alternating builds: %d entries, evictions %v; want all resident and none evicted", after.Entries, after.Evictions)
 	}
 }
