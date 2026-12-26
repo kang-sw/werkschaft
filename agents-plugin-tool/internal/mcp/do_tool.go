@@ -166,7 +166,11 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 				name == "playbook.render" && key == "tier_override" ||
 				name == "exec.locked" && key == "lane"
 			if schemaClosed(schema) && !allowed {
-				problems = append(problems, "unknown argument: "+key)
+				shown := key
+				if name == httpAuthRequestSecretTool {
+					shown = httpAuthRequestArgumentName(key)
+				}
+				problems = append(problems, "unknown argument: "+shown)
 			}
 			continue
 		}
@@ -674,7 +678,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	innerKey, _ := args["session_key"].(string)
 	preview := "curl: HTTP request"
-	if canonical != curlTool {
+	if s.targetsHTTPAuthRequest(canonical, args) {
+		preview = httpAuthRequestPreview
+	} else if canonical != curlTool {
 		input, _ := json.Marshal(args)
 		preview = doPreview(string(input), callerKey, innerKey)
 	}
@@ -801,7 +807,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); canonical == curlTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); canonical == curlTool || canonical == httpAuthRequestSecretTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}
