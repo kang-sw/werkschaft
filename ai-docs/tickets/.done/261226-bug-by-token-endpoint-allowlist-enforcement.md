@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 981c46f5e39b9c65
 sage-review-completeness-reviewed: 981c46f5e39b9c65
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Enforce the Worker Tool Allowlist on /agents/by-token
