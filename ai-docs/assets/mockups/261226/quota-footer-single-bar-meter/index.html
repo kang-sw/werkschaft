@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>사용량 하단 바 · 단일 막대 미터 시안 rev2 (261226)</title>
+<title>사용량 하단 바 · 단일 막대 미터 시안 rev3 (261226)</title>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <main class="pg">
   <header class="pg-hd">
     <div>
-      <h1>사용량 하단 바 — 단일 막대 미터 <span class="chip pri">rev2</span></h1>
-      <p>26px 상태 바 안의 20px 핸들에 공급자 배지 + 창 태그 + 5층 미터(▼ · 사용 막대 · 간격 · 우→좌 소모 바 · ▲)만 남기고, 수치는 툴팁·팝오버로 옮긴 시안. 모든 값은 작성된 예시 데이터입니다.</p>
+      <h1>사용량 하단 바 — 단일 막대 미터 <span class="chip pri">rev3</span></h1>
+      <p>rev3: 우→좌 소모 바를 별도 행 대신 <b>메인 바 내부 하단(기본 9px 중 3px = 1/3)</b>에 반투명 띠로 겹쳐 그리고, 띠가 사용 막대를 파고드는 <b>침식</b> 구간의 색 전환을 네 가지 방식으로 비교합니다. 세로는 ▼4 + 바 + ▲4의 세 층뿐. 모든 값은 작성된 예시 데이터입니다.</p>
     </div>
     <span class="pg-sp"></span>
     <div class="ctl"><span class="lbl">테마</span>
@@ -21,27 +21,41 @@
 
   <section class="sec" aria-labelledby="h-hero">
     <h2 id="h-hero">1:1 실제 26px 하단 바 비교</h2>
-    <p class="sec-sub">같은 데이터로 현재 표시와 개선안을 나란히 렌더링합니다. 오른쪽 셀이 넘치면 실제 rail.js botWatch처럼 단계적으로 압축됩니다.</p>
+    <p class="sec-sub">같은 데이터로 현재 표시 · 개선안 · 반대 레이어(비교)를 나란히 렌더링합니다. 오른쪽 셀이 넘치면 실제 rail.js botWatch처럼 단계적으로 압축됩니다.</p>
     <div class="ctl-row">
-      <div class="ctl"><span class="lbl">소모 바 방향</span>
-        <div class="seg" data-key="dir" role="group" aria-label="소모 바 방향"><button type="button" data-v="rtl">우측→좌측 (rev2 기본)</button><button type="button" data-v="ltr">used%→우측 (rev1 비교)</button></div>
+      <div class="ctl"><span class="lbl">소모 표시</span>
+        <div class="seg" data-key="layer" role="group" aria-label="소모 띠 레이어"><button type="button" data-v="embed">rev3 내부 하단 채움</button><button type="button" data-v="row">rev2 별도 행</button></div>
       </div>
-      <div class="ctl"><span class="lbl">▲ 권장 속도</span>
-        <div class="seg" data-key="rec" role="group" aria-label="권장 소모 속도 공식"><button type="button" data-v="safe">잔여 안전 한도 (추천, 기본)</button><button type="button" data-v="fixed">고정 균등 속도 (비교)</button></div>
+      <div class="ctl"><span class="lbl">침식 연출</span>
+        <div class="seg" data-key="mode" role="group" aria-label="침식 색 전환 방식"><button type="button" data-v="a">A 침식 구간만 빨강</button><button type="button" data-v="b">B 침식 시 전체 빨강</button><button type="button" data-v="c">C ▲ 초과 + 침식 강조</button><button type="button" data-v="d">D RPM 그래디언트</button></div>
+      </div>
+      <div class="ctl" id="rpm-sub" hidden><span class="lbl">RPM 임계 T</span>
+        <div class="seg sm" data-key="rpmT" role="group" aria-label="RPM 빨강 임계 기준"><button type="button" data-v="safe">▲ 임계점 기준</button><button type="button" data-v="main">메인 바 끝(침식) 기준</button></div>
+      </div>
+    </div>
+    <p class="mode-note" id="mode-note"></p>
+    <div class="ctl-row">
+      <div class="ctl dimctl" data-dim="barH"></div>
+      <div class="ctl dimctl" data-dim="bandH"></div>
+      <div class="ctl"><span class="lbl">반투명도</span>
+        <div class="seg sm" data-key="alpha" role="group" aria-label="하단 띠 반투명도"><button type="button" data-v="40">40%</button><button type="button" data-v="55">55% (기본)</button><button type="button" data-v="70">70%</button><button type="button" data-v="85">85%</button></div>
       </div>
     </div>
     <div class="ctl-row">
       <div class="ctl"><span class="lbl">푸터 폭</span>
-        <div class="seg" data-key="simw" role="group" aria-label="푸터 폭"><button type="button" data-v="1280">넓게 1280</button><button type="button" data-v="900">보통 900</button><button type="button" data-v="640">좁게 640</button></div>
+        <div class="seg sm" data-key="simw" role="group" aria-label="푸터 폭"><button type="button" data-v="1280">1280</button><button type="button" data-v="900">900</button><button type="button" data-v="640">640</button></div>
       </div>
       <div class="ctl"><span class="lbl">막대 폭</span>
-        <div class="seg" data-key="barw" role="group" aria-label="막대 폭"><button type="button" data-v="56">56px</button><button type="button" data-v="68">68px</button><button type="button" data-v="80">80px</button></div>
+        <div class="seg sm" data-key="barw" role="group" aria-label="막대 폭"><button type="button" data-v="56">56px</button><button type="button" data-v="68">68px</button><button type="button" data-v="80">80px</button></div>
       </div>
-      <div class="ctl"><span class="lbl">5h+주 막대</span>
-        <div class="seg" data-key="dual" role="group" aria-label="5h와 주간 동시 표시 시 막대 폭"><button type="button" data-v="same">동일 폭</button><button type="button" data-v="shrink">×0.7 축소</button></div>
+      <div class="ctl"><span class="lbl">5h+주</span>
+        <div class="seg sm" data-key="dual" role="group" aria-label="5h와 주간 동시 표시 시 막대 폭"><button type="button" data-v="same">동일 폭</button><button type="button" data-v="shrink">×0.7</button></div>
       </div>
-      <div class="ctl"><span class="lbl">사용 막대 두께</span>
-        <div class="seg" data-key="thick" role="group" aria-label="사용 막대 두께"><button type="button" data-v="7">7px (19px 스택)</button><button type="button" data-v="6">6px (18px 스택)</button></div>
+      <div class="ctl"><span class="lbl">사용 막대 색</span>
+        <div class="seg sm" data-key="fillc" role="group" aria-label="사용 막대 색"><button type="button" data-v="blue">파랑 (rev2)</button><button type="button" data-v="level">단계색 초록·호박·빨강</button></div>
+      </div>
+      <div class="ctl"><span class="lbl">여유 ▲ (≥100%)</span>
+        <div class="seg sm" data-key="upsafe" role="group" aria-label="여유 구간 ▲ 표시"><button type="button" data-v="show">표시</button><button type="button" data-v="hide">숨김</button></div>
       </div>
       <span class="sim-w" id="simw-lbl"></span>
     </div>
@@ -50,45 +64,63 @@
       <div class="cmp-h"><span class="cmp-t">현재 (Before)</span><span class="chip" id="w-before"></span><span class="chip" id="st-before"></span></div>
       <div class="simwrap"><div class="sim" id="sim-before"></div></div>
 
-      <div class="cmp-h"><span class="cmp-t">개선안 (After — 1:1 실제 26px 스케일)</span><span class="chip" id="w-after"></span><span class="chip" id="st-after"></span></div>
-      <div class="ctl"><span class="lbl">시나리오</span><div class="seg" id="presets" data-key="scn" role="group" aria-label="시나리오 프리셋"></div></div>
+      <div class="cmp-h"><span class="cmp-t" id="after-t">개선안</span><span class="chip" id="w-after"></span><span class="chip" id="st-after"></span></div>
+      <div class="ctl"><span class="lbl">시나리오</span><div class="seg sm" id="presets" data-key="scn" role="group" aria-label="시나리오 프리셋"></div></div>
       <div class="simwrap"><div class="sim" id="sim-after"></div></div>
-      <div class="cmp-h"><span class="lbl">세로 실측</span><span class="chip" id="st-stack"></span><span class="sim-w" id="stack-txt"></span></div>
+      <div class="cmp-h"><span class="lbl">세로 실측</span><span class="chip pri" id="st-formula"></span><span class="chip" id="st-stack"></span><span class="sim-w" id="stack-txt"></span></div>
+
+      <div class="cmp-h"><span class="cmp-t dim" id="alt-t"></span><span class="chip" id="st-alt"></span></div>
+      <div class="simwrap"><div class="sim" id="sim-alt"></div></div>
       <p class="hint">막대에 마우스를 올리면 해당 창의 수치 툴팁, 배지에 올리면 공급자 요약이 뜹니다. 공급자 pill을 클릭(또는 Enter)하면 상세 팝오버가 열립니다. 실측 y는 26px 푸터 상단 기준입니다.</p>
     </div>
 
     <div class="legend" aria-label="막대 레이어 범례">
-      <span><i class="lg-sw tri"></i><b>▼ 추세</b> 위 4px · 경과 비율(권장 선형 소모 위치), 0%에서 오른쪽으로</span>
-      <span><i class="lg-sw fill"></i><b>사용</b> 7px(또는 6px) · 0→사용%</span>
-      <span><i class="lg-sw hatch"></i><b>초과 해치</b> ▼ → 사용 구간만 (위 막대가 ▼ 오른쪽으로 넘음)</span>
-      <span><i class="lg-sw bg rtl"></i><i class="lg-sw br rtl"></i><b>소모 바</b> 1px 띄우고 3px · 100% 벽에서 왼쪽으로 소모%/단위만큼 · 두 막대 사이 빈칸 = +1시간/+1일 후 잔여</span>
-      <span><i class="lg-sw up"></i><b>▲ 권장</b> 아래 4px · 100%에서 왼쪽으로 권장 소모%/단위 · 소모 바가 ▲ 왼쪽으로 넘으면 빨강</span>
+      <span><i class="lg-sw tri"></i><b>▼ 추세</b> 위 4px · 경과 비율</span>
+      <span><i class="lg-sw fill"></i><b>사용</b> 0→사용% · 바 높이 H</span>
+      <span><i class="lg-sw hatch"></i><b>초과 해치</b> ▼ → 사용 구간</span>
+      <span><i class="lg-sw band"></i><b>하단 소모 띠</b> 바 아래 B px · 100% 벽에서 왼쪽으로 소모%/단위</span>
+      <span><i class="lg-sw bite"></i><b>침식 조각</b> 띠가 사용 막대를 파고든 [100−소모, 사용] · 위 1px 음각선(B ≥ 3)</span>
+      <span><i class="lg-sw rpm"></i><b>RPM 눈금</b> 트랙 좌표 고정 · T의 65%부터 노랑, T부터 빨강</span>
+      <span><i class="lg-sw up"></i><b>▲ 권장</b> 아래 4px · 100%에서 왼쪽으로 안전 한도</span>
     </div>
   </section>
 
   <section class="sec" aria-labelledby="h-gal">
     <h2 id="h-gal">상태 갤러리</h2>
-    <p class="sec-sub">각 상태의 1:1 pill과 2.5× 확대 해부도. 확대도는 1× 정수 픽셀 배치를 그대로 키운 것이라 실제 렌더링과 같은 반올림을 보여줍니다. 위의 방향·▲ 공식·폭·두께 토글이 그대로 적용됩니다.</p>
+    <p class="sec-sub">맨 위 ★ 카드는 침식 경계 사례를 모드 A·B·C·D로 동시에 보여줍니다. 나머지는 1:1 pill과 2.5× 해부도(1× 정수 픽셀 배치를 그대로 키움). 위의 레이어·모드·높이·폭 토글이 그대로 적용됩니다.</p>
     <div class="gal" id="gal"></div>
   </section>
 
   <section class="sec" aria-labelledby="h-sb">
     <h2 id="h-sb">인터랙티브 샌드박스</h2>
-    <p class="sec-sub">추세%에서 남은 시간을 역산하고(잔여 = (1 − 추세) × 창 길이), 소모×잔여 &gt; 100−사용(= 소모 &gt; 안전 한도)이면 빨강으로 판정합니다.</p>
+    <p class="sec-sub">사용량과 소모 속도를 끌어 띠가 오른쪽 벽에서 자라나 사용 끝에 맞닿고(used+소모 = 100) 파고드는 순간의 색 전환을 1:1과 ×6 픽셀 격자로 동시에 봅니다.</p>
     <div class="sb">
       <div class="sb-ctl">
-        <div class="ctl"><span class="lbl">창</span><div class="seg" id="sb-kind" role="group" aria-label="창"><button type="button" data-v="5h">5h</button><button type="button" data-v="7d" class="on">주</button></div></div>
-        <div class="ctl"><span class="lbl">방향</span><div class="seg" data-key="dir" role="group" aria-label="소모 바 방향 (샌드박스)"><button type="button" data-v="rtl">우→좌</button><button type="button" data-v="ltr">rev1</button></div></div>
-        <div class="ctl"><span class="lbl">▲ 공식</span><div class="seg" data-key="rec" role="group" aria-label="권장 소모 속도 공식 (샌드박스)"><button type="button" data-v="safe">잔여 안전 한도</button><button type="button" data-v="fixed">고정 균등</button></div></div>
-        <label class="sb-f"><span>사용</span><input id="sb-used" type="range" min="0" max="100" step="1" value="30"><output id="sb-used-o"></output></label>
-        <label class="sb-f"><span>추세 ▼</span><input id="sb-pace" type="range" min="0" max="100" step="0.1" value="28.6"><output id="sb-pace-o"></output></label>
-        <label class="sb-f"><span>소모율</span><input id="sb-burn" type="range" min="0" max="150" step="0.1" value="20"><output id="sb-burn-o"></output></label>
+        <div class="ctl"><span class="lbl">창</span><div class="seg sm" id="sb-kind" role="group" aria-label="창"><button type="button" data-v="5h">5h</button><button type="button" data-v="7d" class="on">주</button></div></div>
+        <div class="ctl"><span class="lbl">소모 표시</span><div class="seg sm" data-key="layer" role="group" aria-label="소모 띠 레이어 (샌드박스)"><button type="button" data-v="embed">rev3 내부 하단</button><button type="button" data-v="row">rev2 별도 행</button></div></div>
+        <div class="ctl ctl-wrap"><span class="lbl">침식 연출</span><div class="seg sm" data-key="mode" role="group" aria-label="침식 색 전환 방식 (샌드박스)"><button type="button" data-v="a">A 조각</button><button type="button" data-v="b">B 전체</button><button type="button" data-v="c">C ▲+침식</button><button type="button" data-v="d">D RPM</button></div></div>
+        <div class="ctl"><span class="lbl">RPM T</span><div class="seg sm" data-key="rpmT" role="group" aria-label="RPM 빨강 임계 기준 (샌드박스)"><button type="button" data-v="safe">▲ 임계점</button><button type="button" data-v="main">메인 바 끝</button></div></div>
+        <div class="ctl dimctl sb-dim" data-dim="barH"></div>
+        <div class="ctl dimctl sb-dim" data-dim="bandH"></div>
+        <label class="sb-f"><span>현재 사용량</span><input id="sb-used" type="range" min="0" max="100" step="1" value="60"><output id="sb-used-o"></output></label>
+        <label class="sb-f"><span>소모 속도</span><input id="sb-burn" type="range" min="0" max="150" step="0.1" value="35"><output id="sb-burn-o"></output></label>
+        <div class="ctl ctl-wrap"><span class="lbl">used+소모 =</span><div class="seg sm" id="sb-scrub" role="group" aria-label="침식 스크럽 프리셋"></div><button type="button" class="pill-btn" id="sb-auto">▶ 자동 스크럽</button></div>
+        <label class="sb-f"><span>추세 ▼</span><input id="sb-pace" type="range" min="0" max="100" step="0.1" value="57.1"><output id="sb-pace-o"></output></label>
         <label class="sb-chk"><input id="sb-noburn" type="checkbox">소모 데이터 없음 (표본 부족)</label>
         <label class="sb-f"><span>막대 폭</span><input id="sb-w" type="range" min="48" max="88" step="1" value="56"><output id="sb-w-o"></output></label>
+        <details class="sb-adv">
+          <summary>고급 비교</summary>
+          <div class="ctl"><span class="lbl">▲ 공식</span><div class="seg sm" data-key="rec" role="group" aria-label="권장 소모 속도 공식"><button type="button" data-v="safe">잔여 안전 한도 (기본)</button><button type="button" data-v="fixed">고정 균등</button></div></div>
+          <div class="ctl"><span class="lbl">여유 ▲</span><div class="seg sm" data-key="upsafe" role="group" aria-label="여유 구간 ▲ 표시 (샌드박스)"><button type="button" data-v="show">표시</button><button type="button" data-v="hide">숨김</button></div></div>
+          <div class="ctl"><span class="lbl">사용 색</span><div class="seg sm" data-key="fillc" role="group" aria-label="사용 막대 색 (샌드박스)"><button type="button" data-v="blue">파랑</button><button type="button" data-v="level">단계색</button></div></div>
+        </details>
         <div class="sb-meta" id="sb-meta"></div>
       </div>
       <div class="sb-out">
-        <div class="gcard-row"><span class="lbl">1:1</span><div class="sim flat" id="sb-pill"></div></div>
+        <div class="zrow">
+          <div class="gcard-row"><span class="lbl">1:1</span><div class="sim flat" id="sb-pill"></div></div>
+          <div class="zstrip" id="sb-zoom"></div>
+        </div>
         <div class="an-win" id="sb-an"></div>
       </div>
     </div>
