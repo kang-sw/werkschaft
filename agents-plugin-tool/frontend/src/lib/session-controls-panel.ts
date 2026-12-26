@@ -397,7 +397,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       show(group, visible);
       show(badge, visible && s.workflowPreferSubagent !== s.workflowPreferSubagentWorkspace);
       draw(toggle, s.workflowPreferSubagent === "on", disabled, description);
-      const value = tr(s.workflowPreferSubagentWorkspace === "on" ? "js.settings.on" : "js.settings.off");
+      const value = tr(s.workflowPreferSubagentWorkspace === "on" ? "js.dc.on" : "js.dc.off");
       const title = tr("js.lead.workflow_mode.default", value);
       text(reset, title);
       attr(reset, "title", title);

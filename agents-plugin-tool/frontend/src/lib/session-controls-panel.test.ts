@@ -748,7 +748,7 @@ for (const surface of ['composer', 'rail'] as const) {
     assert.equal(h.posture.hidden, false);
     assert.equal(h.toggle.getAttribute('role'), 'switch');
     assert.equal(h.toggle.getAttribute('aria-checked'), 'false');
-    assert.equal(h.postureReset.textContent, tr('js.lead.workflow_mode.default', 'js.settings.on'));
+    assert.equal(h.postureReset.textContent, tr('js.lead.workflow_mode.default', 'js.dc.on'));
     assert.equal(h.root.querySelector('.d-sc-reminder').hidden, true);
   });
 }
