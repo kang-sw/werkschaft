@@ -18,19 +18,7 @@ import (
 // its native-auto holder, which has written no output yet.
 func nativeAutoRejoinWorker(t *testing.T) (*leadHarness, string, string) {
 	t.Helper()
-	h := nativeAutoLeadHarness(t)
-	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
-	reg := h.opts.Backends[BackendClaude]
-	reg.WorkerCapable, reg.WorkerHTTPMCP, reg.WorkerAutoApprove = true, true, true
-	reg.WorkerProfile = AgentWorkerProfile(BackendClaude)
-	h.opts.Backends[BackendClaude] = reg
-	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
-		t.Fatal(err)
-	}
-	// Every daemon of the test serves the worker MCP at the same URL, so a
-	// rejoin keeps the worker's ws-mcp route instead of relaunching it.
-	h.endpoint = "http://127.0.0.1:1"
-	h.start()
+	h := heldClaudeWorkerHarness(t)
 	id, first := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 	if rec := h.record(id); rec.HolderID != first || rec.HolderNativeAutoID != "" {
 		t.Fatalf("manual launch bound native auto: holder=%q native=%q", rec.HolderID, rec.HolderNativeAutoID)
@@ -51,6 +39,26 @@ func nativeAutoRejoinWorker(t *testing.T) (*leadHarness, string, string) {
 		t.Fatalf("native-auto launch binding: holder=%q native=%q", rec.HolderID, rec.HolderNativeAutoID)
 	}
 	return h, id, holder
+}
+
+// heldClaudeWorkerHarness is a started harness whose Claude workers run
+// under the fake holder with an HTTP worker MCP.
+func heldClaudeWorkerHarness(t *testing.T) *leadHarness {
+	t.Helper()
+	h := nativeAutoLeadHarness(t)
+	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
+	reg := h.opts.Backends[BackendClaude]
+	reg.WorkerCapable, reg.WorkerHTTPMCP, reg.WorkerAutoApprove = true, true, true
+	reg.WorkerProfile = AgentWorkerProfile(BackendClaude)
+	h.opts.Backends[BackendClaude] = reg
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
+		t.Fatal(err)
+	}
+	// Every daemon of the test serves the worker MCP at the same URL, so a
+	// rejoin keeps the worker's ws-mcp route instead of relaunching it.
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
+	return h
 }
 
 // relaunchForStaleMCP relaunches the idle worker under parent (a fresh,
@@ -267,26 +275,14 @@ func TestApprovalStrategyHeldBindingIneligibleDeniesApprovals(t *testing.T) {
 			t.Error("read-only selection kept native-auto eligibility")
 		}
 	})
-	// The worker's claudeProcess exposes no approval answerer (its process
-	// controls are lead-only); capture the answer as the attach recovery
-	// test does.
-	var proc *rootFoldProc
-	c.do(func() {
-		proc = &rootFoldProc{Process: c.proc}
-		c.setStatus(func() { c.proc = proc })
-	})
+	// The worker's own claudeProcess writes the deny on its holder input.
 	h.holders.out(holder, childAutoControlFixture)
-	wstestutil.Wait(t, "the approval denied for relaunch", func() (bool, string) {
-		answers := proc.snapshot()
-		for _, a := range answers {
-			if a.request.ID == "classifier-1" && !a.allow && strings.Contains(string(a.wire), "requires a permission relaunch") {
-				return true, ""
-			}
-		}
-		return false, fmt.Sprintf("answers %+v ops %v lastError %q", answers, h.holders.opList(), c.lastError())
-	})
-	if n := len(proc.snapshot()); n != 1 || len(h.state(id).Approvals) != 0 {
-		t.Fatalf("ineligible held process escalated: answers=%d approvals=%+v", n, h.state(id).Approvals)
+	answers := waitClaudeWireAnswers(t, h, holder, 1)
+	if a := answers[0]; a.id != "classifier-1" || a.behavior != "deny" || !strings.Contains(a.message, "requires a permission relaunch") {
+		t.Fatalf("ineligible held process answer: %+v", a)
+	}
+	if n := h.holders.opCount("stop " + holder); n != 0 || len(h.state(id).Approvals) != 0 {
+		t.Fatalf("ineligible held process escalated or stopped: ops=%v approvals=%+v", h.holders.opList(), h.state(id).Approvals)
 	}
 	c.do(func() {
 		if !c.dirtyPermission {
@@ -295,5 +291,77 @@ func TestApprovalStrategyHeldBindingIneligibleDeniesApprovals(t *testing.T) {
 	})
 	if got := c.effectiveApprovalStrategy(); got != ApprovalStrategyNativeAuto {
 		t.Fatalf("held process lost native-auto protection: %s", got)
+	}
+}
+
+// A real held native-auto worker whose root is gone denies a live prompt on
+// its own input and keeps running. After a reload the replayed prompt is
+// parked and denied again on that input at the replay's end
+// (denyReattachedApprovals), and the rejoined worker still finishes its turn.
+func TestClaudeChildNativeAutoRealWorkerDeniesOnItsInput(t *testing.T) {
+	t.Parallel()
+	h, id, holder := nativeAutoRejoinWorker(t)
+	openNativeAutoTurn(t, h, id, holder, true)
+	h.holders.out(holder, childAutoControlFixture)
+	answers := waitClaudeWireAnswers(t, h, holder, 1)
+	if a := answers[0]; a.id != "classifier-1" || a.behavior != "deny" || a.message != "The root session is unavailable." {
+		t.Fatalf("live answer: %+v", a)
+	}
+	h.sync(id, holder)
+	if n := h.holders.opCount("stop " + holder); n != 0 || len(h.state(id).Approvals) != 0 {
+		t.Fatalf("live deny stopped or published: ops=%v approvals=%+v lastError=%q", h.holders.opList(), h.state(id).Approvals, h.runner.conv(id).lastError())
+	}
+	c := rejoinNativeAutoWorker(t, h, id, nil)
+	answers = waitClaudeWireAnswers(t, h, holder, 2)
+	if a := answers[1]; a.id != "classifier-1" || a.behavior != "deny" || a.message != "Approval denied automatically after daemon restart." {
+		t.Fatalf("reattached answer: %+v", a)
+	}
+	if f := heldNativeAutoFlags(c); f != (nativeAutoFlags{true, true, true}) {
+		t.Fatalf("after reattached deny: %+v lastError=%q", f, c.lastError())
+	}
+	liveAutoTurn(t, h, c, id, holder)
+}
+
+// A failed deny write on a real worker fails closed: the worker stops
+// rather than leaving its harness waiting on an answer nobody can write.
+func TestClaudeChildNativeAutoRealWorkerDenyWriteFailureStops(t *testing.T) {
+	t.Parallel()
+	h, id, holder := nativeAutoRejoinWorker(t)
+	openNativeAutoTurn(t, h, id, holder, true)
+	h.holders.failInputs("control_response", 1)
+	h.holders.out(holder, childAutoControlFixture)
+	c := h.runner.conv(id)
+	wstestutil.Wait(t, "the worker stopped on its failed deny", func() (bool, string) {
+		return h.holders.opCount("stop "+holder) == 1 && strings.Contains(c.lastError(), "broken pipe"),
+			fmt.Sprintf("ops %v lastError %q", h.holders.opList(), c.lastError())
+	})
+}
+
+// A Manual worker exposes the same answerer but launches with dontAsk and
+// no stdio prompt tool, so its harness asks nothing on its input: a turn
+// ends with no approval answer written and nothing published.
+func TestClaudeManualWorkerAnswererStaysUnused(t *testing.T) {
+	t.Parallel()
+	h := heldClaudeWorkerHarness(t)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+	h.holders.mu.Lock()
+	args := slices.Clone(h.holders.holders[holder].spec.Argv)
+	h.holders.mu.Unlock()
+	if got, _ := flagValue(args, "--permission-mode"); got != "dontAsk" || slices.Contains(args, "--permission-prompt-tool") {
+		t.Fatalf("manual launch args: %v", args)
+	}
+	c := h.runner.conv(id)
+	c.do(func() {
+		if ctl := controlsFor(c.proc); ctl.approval == nil || ctl.mode != nil {
+			t.Errorf("manual worker controls: approval=%v mode=%v", ctl.approval != nil, ctl.mode != nil)
+		}
+	})
+	completeRecoveryWorker(t, h, BackendClaude, holder)
+	h.idle(id)
+	if answers := claudeWireAnswers(h, holder); len(answers) != 0 {
+		t.Fatalf("manual worker answered approvals: %+v", answers)
+	}
+	if st := h.state(id); len(st.Approvals) != 0 {
+		t.Fatalf("manual worker published approvals: %+v", st.Approvals)
 	}
 }

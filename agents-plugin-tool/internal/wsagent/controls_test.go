@@ -18,7 +18,7 @@ func TestProcessControlsMatchTheLaunchedProcess(t *testing.T) {
 		proc Process
 		want []string
 	}{
-		{"claude worker", claudeProcess{}, []string{"mcp", "steer"}},
+		{"claude worker", claudeProcess{}, []string{"approval", "mcp", "steer"}},
 		{"claude ephemeral", claudeProcess{ephemeral: true}, []string{"steer"}},
 		{"claude research", claudeProcess{streamProcess: newStreamProcess(newClaudeMapper(StartSpec{WebResearchOnly: true}), claudeProtocol{})}, []string{"steer"}},
 		{"claude lead", claudeProcess{lead: true}, []string{"approval", "mode", "mcp", "steer"}},
