@@ -40,13 +40,29 @@ export interface ControlPlugin {
   status?: string;
 }
 
+export type WorkflowMode = "wsflow" | "vanilla";
+export type WorkflowPosture = "on" | "off";
+
+// Empty clears this session's override. Leave the other field untouched.
+export type WorkflowPatch =
+  | { workflow_mode: WorkflowMode | ""; workflow_prefer_subagent?: never }
+  | { workflow_prefer_subagent: WorkflowPosture | ""; workflow_mode?: never };
+
 export interface PanelState extends Selections {
   capable: boolean;
   sidecarSupported: boolean;
   sidecarBusy: boolean;
   preRouterSupported: boolean;
-  workflowModeSupported?: boolean;
   preRouterRevision?: number;
+  workflowModeSupported?: boolean;
+  workflowModeEffective?: WorkflowMode;
+  workflowModeWorkspace?: WorkflowMode;
+  workflowModePlainFolder?: boolean;
+  workflowModeSessionOverride?: boolean;
+  workflowPreferSubagentSupported?: boolean;
+  workflowPreferSubagent?: WorkflowPosture;
+  workflowPreferSubagentWorkspace?: WorkflowPosture;
+  workflowPreferSubagentSessionOverride?: boolean;
   dashboardSupported: boolean;
   computerSupported: boolean;
   curlSupported: boolean;
@@ -71,6 +87,7 @@ export interface PanelOptions {
   surface: "composer" | "rail" | "new";
   tr: (key: string, ...args: unknown[]) => string;
   change: (key: ControlKey, value: boolean | readonly string[]) => void;
+  workflow?: (patch: WorkflowPatch) => void;
   stop?: (key: RestartKey, held: boolean) => void;
   close: () => void;
   resize?: () => void;
