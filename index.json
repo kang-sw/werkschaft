@@ -426,7 +426,17 @@
       }
     },
     "261225-feat-scenery-world-hydrology-erosion": {
-      "registered_at": "2026-12-25T14:40:57Z"
+      "registered_at": "2026-12-25T14:40:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T02:51:57Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/sank-award-salon"
+        }
+      }
     },
     "261225-feat-scenery-world-land-use-transport": {
       "registered_at": "2026-12-25T14:41:03Z"
