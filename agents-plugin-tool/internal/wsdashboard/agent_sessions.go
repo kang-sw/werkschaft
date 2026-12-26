@@ -605,12 +605,12 @@ func (s agentSessions) LockBoardIncarnation(reg Registration, token string) (fun
 }
 
 // RecordDashboardAnswer forwards board-answer arrivals for lead sessions.
-func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now time.Time) error {
+func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now time.Time, items, topics []string) error {
 	if reg.Agent {
 		return nil
 	}
 	if source, ok := s.inner.(DashboardAnswerSource); ok {
-		return source.RecordDashboardAnswer(reg, id, now)
+		return source.RecordDashboardAnswer(reg, id, now, items, topics)
 	}
 	return nil
 }

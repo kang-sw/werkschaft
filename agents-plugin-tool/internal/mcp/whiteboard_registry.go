@@ -36,12 +36,15 @@ type WhiteboardStores struct {
 	once                sync.Once
 	err                 error
 
-	search        boardSearchCache
-	idle          time.Duration
-	options       wswhiteboard.BoardDBOptions
-	changed       func(root, key string)
-	onLoadArchive func(dir string)
-	records       *SessionRecordCaches
+	search  boardSearchCache
+	idle    time.Duration
+	options wswhiteboard.BoardDBOptions
+	changed func(root, key string)
+	// hygieneChanged reports a hold, snooze or dashboard-activity commit that
+	// left the board revision alone, so changed stays silent.
+	hygieneChanged func(replyID string)
+	onLoadArchive  func(dir string)
+	records        *SessionRecordCaches
 }
 
 type whiteboardSlot struct {
@@ -51,6 +54,8 @@ type whiteboardSlot struct {
 	// the end of every admitted use so Revision reads it without slot.mu or
 	// any I/O.
 	rev atomic.Uint64
+	// hygieneRev mirrors HygieneRevision the same way.
+	hygieneRev atomic.Uint64
 
 	// Guarded by mu. Exact JSON is retained for the persisted index fingerprint;
 	// unchanged reads only compare the resident board generation.
@@ -146,6 +151,12 @@ func (s *WhiteboardStores) sessionRecords() *SessionRecordCaches {
 // serving. The callback runs outside the board lock.
 func (s *WhiteboardStores) SetChanged(fn func(root, key string)) { s.changed = fn }
 
+// SetHygieneChanged installs the scheduler's notification for a commit that
+// advanced only HygieneRevision, before the daemon starts serving. It names the
+// board by reply ID because dashboard writes carry no session key. The callback
+// runs outside the board lock.
+func (s *WhiteboardStores) SetHygieneChanged(fn func(replyID string)) { s.hygieneChanged = fn }
+
 // SetOnLoadArchive installs a callback invoked after any board's LoadArchive
 // commits, used by the dashboard to evict cached mockup bundles for that board.
 func (s *WhiteboardStores) SetOnLoadArchive(fn func(dir string)) {
@@ -236,12 +247,15 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 	s.mu.Lock()
 	closed := s.closed
 	s.mu.Unlock()
-	var changed bool
+	var changed, hygieneOnly bool
 	defer func() {
 		s.release(dir, slot, activity || changed)
 		slot.mu.Unlock()
 		if changed && notify && s.changed != nil {
 			s.changed(root, key)
+		}
+		if hygieneOnly && s.hygieneChanged != nil {
+			s.hygieneChanged(filepath.Base(dir))
 		}
 	}()
 	if closed {
@@ -268,17 +282,13 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		slot.board = board
 		changed = fromLegacy && board != nil
 	}
-	var revision uint64
-	if slot.board != nil {
-		revision = slot.board.Revision()
-	}
+	revision, hygiene := slot.revisions()
 	slot.rev.Store(revision)
+	slot.hygieneRev.Store(hygiene)
 	err := fn(slot)
-	var after uint64
-	if slot.board != nil {
-		after = slot.board.Revision()
-	}
+	after, hygieneAfter := slot.revisions()
 	slot.rev.Store(after)
+	slot.hygieneRev.Store(hygieneAfter)
 	if slot.board != nil && (loaded || after != revision || slot.indexKey == "" && key != "") {
 		s.indexRelatedAgents(dir, root, key, slot.board)
 		if key != "" {
@@ -286,7 +296,16 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		}
 	}
 	changed = changed || slot.board != nil && after != revision
+	hygieneOnly = !changed && slot.board != nil && hygieneAfter != hygiene
 	return err
+}
+
+// revisions reads the held board's revision and hygiene revision, 0 for none.
+func (s *whiteboardSlot) revisions() (revision, hygiene uint64) {
+	if s.board == nil {
+		return 0, 0
+	}
+	return s.board.Revision(), s.board.HygieneRevision()
 }
 
 // Revision is the revision of the board root/key already holds in memory, 0
@@ -303,6 +322,18 @@ func (s *WhiteboardStores) Revision(root, key string) uint64 {
 		return 0
 	}
 	return slot.rev.Load()
+}
+
+// HygieneRevision is Revision for the held board's HygieneRevision.
+func (s *WhiteboardStores) HygieneRevision(root, key string) uint64 {
+	dir := s.boardDirForKey(key)
+	s.mu.Lock()
+	slot := s.slots[dir]
+	s.mu.Unlock()
+	if slot == nil {
+		return 0
+	}
+	return slot.hygieneRev.Load()
 }
 
 var (
@@ -377,6 +408,7 @@ func (s *whiteboardSlot) close() error {
 	s.rawBoard = nil
 	s.indexKey = ""
 	s.rev.Store(0)
+	s.hygieneRev.Store(0)
 	return err
 }
 

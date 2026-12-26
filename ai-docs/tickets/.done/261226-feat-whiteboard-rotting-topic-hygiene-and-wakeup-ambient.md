@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 08a94d227054c193
 sage-review-design-reviewed: 08a94d227054c193
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 # Whiteboard Rotting-Topic Hygiene: 6-Hour Detection, Wakeup Ambient Notice, and Executor Stale-Nudge Fix
 
@@ -231,6 +232,27 @@ The first entry is superseded for 6-hour hygiene repeats only, by `(7741)=a`; it
 - Rows with an old `loaded_at` are ignored after an archive load.
 - A board with only `discussing` or `researching` topics is evaluated without a full history load.
 
+### Result (7b08ebc85e) - 2026-12-26
+
+Phase 1 landed in `7405f9674a` (tables and contracts), `b710e566d4` (write-time notices), `90bfefced0` (records, activity, detector, dashboard stamping), `0a7ce92898` (`wb:snooze`) and `7b08ebc85e` (scheduler, compatibility row 114).
+
+**Verification**
+
+- The full `wswhiteboard` package ran on Linux after the detector and again after `wb:snooze`. The second run had three failures: one outdated command list in a test, since fixed, and two tests that need `node`, which that host lacks and which pass on macOS.
+- Targeted `-race` runs for the new tests pass in `wswhiteboard`, `mcp` and `wsdashboard`. The test-wait ratchet and the Windows static guards pass.
+- The integrated run over the final code follows Phase 2.
+
+**Decisions made while implementing**
+
+- The hygiene pass runs after the ordinary notice pass, with its own preflight and receipt, so a hygiene failure can only shorten the next deadline.
+- Until Phase 2 supplies the awake check, hosted leads get no hygiene mail and no hygiene deadline.
+- A mail whose receipt write failed is remembered in memory, and later passes write only the receipt. A daemon restart in between can still cause one repeat.
+- Setting a snooze or hold to the state it already has writes nothing.
+
+**Known limits**
+
+- A close request from the dashboard does not count as topic activity.
+
 ### Phase 2: Live delivery, wakeup ambient, and double-delivery guard
 
 Builds on the Phase 1 detector and receipt.
@@ -255,3 +277,30 @@ Builds on the Phase 1 detector and receipt.
 - A failed or slow due check does not block the turn, and the scheduler then delivers the notice.
 - A scheduler pass concurrent with a wakeup produces exactly one delivery, for a pass that starts before the process stopped and for one that starts after the turn is accepted.
 - Hourly, overdue and unblocked mail to a lead that is not awake is unchanged.
+
+### Result (16e77b0999) - 2026-12-27
+
+Phase 2 landed in `94c056088a` (the `leadWoken` flag and the wakeup notice in `wsagent`) and `16e77b0999` (delivery to awake hosted leads, the notice source in `mcp`, daemon wiring).
+
+**Verification** (code at `16e77b0999`)
+
+- `go vet` passes for the five changed packages on Linux, and for `wsagent`, `wswhiteboard`, `mcp` and `cmd/ws-mcp` with `GOOS=windows`.
+- Full packages: `wswhiteboard` passes on Linux except two tests that need `node`, which pass on macOS. `wstestutil` and `wsrsrc` pass on macOS.
+- Targeted board, dashboard and tool tests in `mcp` and `wsdashboard` pass. The full `mcp` suite was not run.
+- The new hygiene, wakeup, snooze and wiring tests pass with `-race`.
+- The full `wsagent` and `cmd/ws-mcp` packages had six failing tests on Linux. All six pass on macOS. Three of them also pass alone on Linux: `TestInProcessCoreHolderProbeUnreachableTrailer`, `TestThreeProcessLiveGuard` and `TestThreeProcessStandaloneSelectionRejected`.
+- The other three fail intermittently on Linux, with the same errors on the base commit `1950e69bad`. `TestRouterExploreDegenerationAckNeedsTerminal` and `TestRouterExploreDegenerationTransportFailure` together failed 12 of 120 runs on base and 18 of 120 here. `TestRemoteClaimAdapterDescendantInheritsFD3` failed 12 of 40 on base and 11 of 40 here.
+- `test_go_string_literals_downstream_neutral` fails on three lines of `scripts/grammarpack/runtime.go` that are unchanged since base.
+
+**Decisions made while implementing**
+
+- The wakeup check only reads. Its receipt is written after the turn is accepted, because a check that times out keeps running and its answer is dropped.
+- Topic labels are escaped in the finished ambient text, not in the mail. Whole `<wb:snooze for="..."/>` examples stay literal.
+- A late receipt for an earlier mail is not written while a newer window is open, so it cannot shorten a window that a wakeup opened.
+- A lead rejoined after a daemon restart is marked awake once its conversation is published, so the scheduler poke that follows already sees it.
+
+**Known limits**
+
+- If a mail's receipt write fails and the lead then stops and wakes, the wakeup repeats the notice once.
+- A durable turn that is committed but fails to submit counts as accepted. The lead then gets no hygiene mail until its next ordinary turn.
+- No single test runs a scheduler pass over a parked lead. Two tests cover the halves: a parked lead reads as not awake, and a lead that is not awake gets no mail or deadline.

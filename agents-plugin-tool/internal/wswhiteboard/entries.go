@@ -148,12 +148,16 @@ func (s *State) eventItem(topic string, id int, now time.Time, format string, ar
 	s.appendEntry(topic, Entry{Kind: EntrySystem, ItemID: id, Text: fmt.Sprintf(format, args...)}, now)
 }
 
+// topicReopenedText is the system event a reopen leaves in the topic's log; it
+// is stored text that activity detection matches, so it must not change.
+const topicReopenedText = "Topic reopened."
+
 // Only accepted activity reopens a topic. Appending a system event by itself
 // must not do so (notably close/withdrawal events).
 func (s *State) reopenWithEvent(topic string, now time.Time) {
 	if s.topicClosed(topic) {
 		s.reopenTopic(topic)
-		s.event(topic, now, "Topic reopened.")
+		s.event(topic, now, topicReopenedText)
 	}
 }
 

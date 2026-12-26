@@ -133,8 +133,14 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 		"js.onboarding.step.tier_routing_non_sw":  {},
 		"js.onboarding.toc.hidden_in_mode":        {},
 	}
+	// The Settings HTTP Auth Store panel reuses the session controls' wording
+	// on its "several usable slots for this scope" row pill.
+	const curlCollisionKey = "js.controls.curl_collision"
 	for _, lang := range wsi18n.Languages() {
 		table := settingsClientTable(t, a, lang.Code)
+		if got, want := table[curlCollisionKey], wsi18n.T(lang.Code, curlCollisionKey); got == "" || got == curlCollisionKey || got != want {
+			t.Errorf("%s: Settings page table has %q = %q, want the localized collision pill %q", lang.Code, curlCollisionKey, got, want)
+		}
 		got, want := table[key], wsi18n.T(lang.Code, key)
 		if got == "" || got == key || got != want || !strings.Contains(got, "Antigravity") {
 			t.Errorf("%s: Settings page table has %q = %q, want the localized notice %q", lang.Code, key, got, want)
@@ -154,7 +160,7 @@ func TestSettingsPageCarriesTheCompanionAgentsTermsNotice(t *testing.T) {
 			_, isSharedUsageKey := sharedUsageKeys[k]
 			_, isSharedWorkflowModeOnboardingKey := sharedWorkflowModeOnboardingKeys[k]
 			isSharedWorkflowModeOnboardingPrefix := strings.HasPrefix(k, "js.onboarding.page0.") || strings.HasPrefix(k, "js.onboarding.mode_bar.")
-			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
+			if !strings.HasPrefix(k, "js.settings.") && !strings.HasPrefix(k, "js.compaction_widget.") && !strings.HasPrefix(k, "js.computer_use.") && !strings.HasPrefix(k, "js.workflow.mode.") && !strings.HasPrefix(k, "js.cq.") && !strings.HasPrefix(k, "js.http_auth.") && !isSharedWorkflowModeOnboardingPrefix && !isSharedWorkflowModeOnboardingKey && k != key && k != curlCollisionKey && k != "js.hb.bundle.title" && k != "js.sup.default" && k != "js.lmenu.model.search" && k != "js.lead.ns.nomatch" && k != "js.lmenu.model.harness_default" && !isSharedUsageKey {
 				t.Errorf("%s: unexpected non-settings key %s in the Settings page table", lang.Code, k)
 			}
 		}

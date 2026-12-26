@@ -26,6 +26,9 @@ var (
 // QueryTopic is one topic of a query result.
 type QueryTopic struct {
 	HeldCount int `json:"held_count,omitempty"`
+	// Snooze is the topic's exception from the stale-topic check in force:
+	// "pinned", its RFC 3339 UTC expiry, or "".
+	Snooze string `json:"snooze,omitempty"`
 	// Name is the topic's key; Stem repeats it for a stemmed topic and is
 	// "" for a stemless one. Label is the name the topic shows.
 	Name, Stem, Label string
@@ -369,6 +372,13 @@ func topicLine(t QueryTopic, refs ReferenceLookup) string {
 	}
 	if t.LastChange != "" {
 		parts = append(parts, "changed: "+t.LastChange)
+	}
+	switch t.Snooze {
+	case "":
+	case hygienePinned:
+		parts = append(parts, "snooze: pinned")
+	default:
+		parts = append(parts, "snooze: until "+t.Snooze)
 	}
 	if len(t.Tickets) > 0 {
 		parts = append(parts, "tickets: "+strings.Join(t.Tickets, " "))

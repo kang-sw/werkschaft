@@ -201,7 +201,7 @@ func (r *Runner) withPlaybookCommands(rec Record, list []wslive.SlashCommand) []
 // other command, which runs as the harness's own.
 func (c *conv) playbookTurn(cmd wsinbox.Command) (text string, ok bool) {
 	rec := c.record()
-	if !rec.Lead || !slices.ContainsFunc(c.r.playbookCommands(rec.Backend), func(p wslive.SlashCommand) bool { return p.Name == cmd.Name }) {
+	if !c.expandsPlaybook(cmd) {
 		return "", false
 	}
 	body := ""

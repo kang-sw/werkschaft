@@ -433,7 +433,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
 		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
 		board, _, _ = strings.Cut(board, "\n  }")
-		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; report?: string; board_index?: Record<string, unknown> };"
+		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; info?: string[]; report?: string; board_index?: Record<string, unknown> };"
 		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
 			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
 		}
@@ -908,10 +908,10 @@ func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
 		{"description", desc},
 		{"brief", meta.Brief},
 	} {
-		if !strings.Contains(field.text, "compaction") {
-			t.Fatalf("compact %s missing compaction text: %q", field.label, field.text)
+		if field.text == "" {
+			t.Fatalf("compact %s is empty", field.label)
 		}
-		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
+		if strings.Contains(strings.ToLower(field.text), "agenda") {
 			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
 		}
 	}

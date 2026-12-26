@@ -3,6 +3,7 @@ package wsreview
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,6 +27,35 @@ func TestIsAncestorLocal(t *testing.T) {
 	}
 	sentinel := errors.New("inspection failed")
 	if _, err := IsAncestorLocal(context.Background(), ancestryFailureRunner{sentinel}, root, base, head); !errors.Is(err, sentinel) {
+		t.Fatalf("inspection failure lost: %v", err)
+	}
+}
+
+func TestCountCommitsLocal(t *testing.T) {
+	root, base := checkpointStatusSeed(t, "main")
+	mid := checkpointTestCommit(t, root, "mid")
+	head := checkpointTestCommit(t, root, "next")
+	all, err := CountCommitsLocal(context.Background(), wsgit.ExecRunner{}, root, "", head)
+	want, _ := strconv.Atoi(strings.TrimSpace(string(reviewTestRunGitOutput(t, root, "rev-list", "--count", head))))
+	if err != nil || all != want || all < 3 {
+		t.Fatalf("full count = %d, %v; want %d", all, err, want)
+	}
+	for _, tc := range []struct {
+		exclude, include string
+		want             int
+	}{{base, head, 2}, {mid, head, 1}, {head, head, 0}, {head, base, 0}} {
+		got, err := CountCommitsLocal(context.Background(), wsgit.ExecRunner{}, root, tc.exclude, tc.include)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s..%s = %d, %v; want %d", tc.exclude, tc.include, got, err, tc.want)
+		}
+	}
+	for _, tc := range [][2]string{{"", ""}, {"", "--all"}, {"-x", head}} {
+		if _, err := CountCommitsLocal(context.Background(), wsgit.ExecRunner{}, root, tc[0], tc[1]); err == nil {
+			t.Fatalf("invalid range %q..%q accepted", tc[0], tc[1])
+		}
+	}
+	sentinel := errors.New("inspection failed")
+	if _, err := CountCommitsLocal(context.Background(), ancestryFailureRunner{sentinel}, root, base, head); !errors.Is(err, sentinel) {
 		t.Fatalf("inspection failure lost: %v", err)
 	}
 }

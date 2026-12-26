@@ -20,7 +20,8 @@ const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir T
 // Format 8 makes a stored topic recap (<wb:topic recap>) win over the latest
 // log/panel summary as the topic's head text. The same unreleased format also
 // drops format 6's latest logs: every log folds ((8405)), so none is selected.
-const summaryFormat = 8
+// Format 9 adds each topic's entry-derived last activity time (ActivityAt).
+const summaryFormat = 9
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection

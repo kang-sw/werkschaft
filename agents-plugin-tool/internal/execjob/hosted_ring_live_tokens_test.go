@@ -184,9 +184,11 @@ func TestLiveTokenRingSplitByTheOtherStream(t *testing.T) {
 			wantLiveSlice(t, name+"read after", j.Read(StreamCombined, int64(at), 4000), at, len(body), want[at:])
 		}
 		wantLive(t, name+"tail lines", j.TailLines(StreamCombined, 1), want)
-		for _, line := range j.Search(StreamCombined, regexp.MustCompile("end"), -1, 0, 4000).Lines {
-			wantLive(t, name+"search", line.Text+"\n", want)
+		found := j.Search(StreamCombined, regexp.MustCompile("end"), -1, 0, 4000)
+		if len(found.Lines) != 1 || found.MatchesTotal != 1 || !found.Lines[0].Match {
+			t.Fatalf("%ssearch = %d lines, %d matches", name, len(found.Lines), found.MatchesTotal)
 		}
+		wantLive(t, name+"search", found.Lines[0].Text+"\n", want)
 		segments := j.ReadSegments(0, 4000, false).Segments
 		if len(segments) != 3 || segments[1].Stream != StreamStderr {
 			t.Fatalf("%ssegments = %d", name, len(segments))

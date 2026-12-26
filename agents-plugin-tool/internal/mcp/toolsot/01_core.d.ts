@@ -28,6 +28,8 @@ declare namespace ws {
 declare namespace ws {
   /**
    * Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob("KEY"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.
+   * Process large paged results one page at a time instead of joining them into one string before splitting or parsing.
+   * @wireDesc Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob("KEY"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.
    * @tier 0
    * @brief Run JS with ws tools. Trace on request, diagnostics or undefined return.
    * @additionalProperties false

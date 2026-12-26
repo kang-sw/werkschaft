@@ -8,6 +8,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5ce0f1801823461b
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # `split()` in ws/do allocates about 26 bytes per character on large non-ASCII strings
@@ -202,3 +203,58 @@ nothing else contributed. The step at 12:17Z has another, unknown cause.
   (`internal/mcp/do_tool_test.go`), `TestToolsGoldenParity`
   (`internal/mcp/tool_golden_test.go`), and `ws/doc` lookup for `do` returns the usage
   hint while the listed wire description stays unchanged.
+
+### Result (87934d5848) - 2026-12-26
+
+**Landed**
+
+- `379ab200dd`: Added the paging usage hint to `ws/doc` (`agents-plugin-tool/internal/mcp/toolsot/01_core.d.ts`, `function do_`) while preserving the existing listed wire description as `@wireDesc`, regenerated `agents-plugin-tool/internal/mcp/tools_generated.go`, and added `TestDoDocDescriptionAndWireDesc` in `agents-plugin-tool/internal/mcp/do_tool_test.go`.
+- `058e0459df`: Implemented native UTF-16 `splitGojaString` (single-unit scan + KMP multi-unit scan, `Substring` piece slicing preserving ASCII pieces as ASCII strings, `ecToUint32` for ECMAScript `ToUint32` numeric limits) and installed non-writable/non-configurable `String.prototype.split` via `hardeningScript` in `agents-plugin-tool/internal/wsdo/run.go` (forwarding non-primitive-string receivers/separators, empty separators, RegExp/`Symbol.split`, and non-number/non-`undefined` limits to `origSplit` unchanged), plus comparison, lone-surrogate, hardening, and allocation tests in `agents-plugin-tool/internal/wsdo/split_test.go`.
+- `980157388a`: Regenerated `agents-plugin-tool/internal/mcp/testdata/return-shapes/baseline.json` (only `do`'s `detail_json_sha256` and `detail_text_sha256` changed).
+- `87934d5848`: Integrated `develop` at `86d74e5a4dc0e2d3cb3d95349cc11c1136d7ddd2` and cleanly regenerated `tools_generated.go` and `testdata/return-shapes/baseline.json` (no hand-merge).
+
+**Nine-page benchmark (`wsl-build`, Linux)**
+
+Fixture: 9 pages, 30.90 MiB UTF-8, 28,549,954 UTF-16 code units (54.45 MiB UTF-16), 320,787 lines. Subprocess heap measurements ran in a fresh process holding 1,150 MiB of live data (3 rounds).
+
+| Case | Before (built-in `split()`) | After (native `split()`) |
+|---|---|---|
+| Isolated `+=` + `split()` (`TotalAlloc`) | 1,027.3–1,027.4 MiB | 431.8–431.9 MiB |
+| Isolated `+=` + `split()` (elapsed) | 306–421 ms | 125–192 ms |
+| 1 script, 1,150 MiB live (`HeapInuse` rise) | 1,028.5, 1,028.6, 1,028.5 MiB | 433.1, 433.0, 433.0 MiB |
+| 1 script, 1,150 MiB live (`HeapSys` rise) | 1,027.9, 1,027.9, 1,027.9 MiB | 435.9, 435.9, 435.9 MiB |
+| 4 concurrent, 1,150 MiB live (`TotalAlloc`) | 4,109.2 MiB | 1,727.4 MiB |
+| 4 concurrent, 1,150 MiB live (`HeapInuse` rise) | 1,844.2, 1,919.5, 2,087.8 MiB | 1,039.4, 1,039.1, 886.3 MiB |
+| 4 concurrent, 1,150 MiB live (`HeapSys` rise) | 3,079.7, 2,819.6, 2,639.6 MiB | 1,343.7, 1,043.8, 1,287.7 MiB |
+| `TestNativeSplitAllocation` (5.83 MiB UTF-16) | 75.7 MiB (12.98x) | 9.87 MiB (1.69x) |
+
+**Top five `alloc_space` inside `wsdo.Run` (after fix, 431.9 MiB = 442,257.35 kB total; fixture builder 31,688.85 kB excluded; rank 6 `Runtime.NewArray` 4.9 MiB)**
+
+| Rank | Site | Flat MiB (kB) | % of `wsdo.Run` | Cause |
+|---:|---|---:|---:|---|
+| 1 | `github.com/dop251/goja.unicodeString.Concat` | 272.6 (279,096.19) | 63.1% | Quadratic `+=` UTF-16 copies across pages 2..9 |
+| 2 | `github.com/dop251/goja.unicodeString.Substring` | 66.1 (67,665.80) | 15.3% | Per-piece UTF-16 copies for 320,787 non-ASCII lines |
+| 3 | `github.com/dop251/goja/unistring.Scan` | 54.5 (55,792.09) | 12.6% | First-time UTF-8 to UTF-16 scan of the 9 imported pages |
+| 4 | `github.com/kang-sw/devenv/internal/wsdo.splitGojaString.func1` | 27.1 (27,714.36) | 6.3% | `parts []any` append growth and interface boxing (320,787 pieces) |
+| 5 | `github.com/dop251/goja.asciiString.Concat` | 6.1 (6,200.02) | 1.4% | First `"" += page0` conversion copy |
+
+**`Array.prototype.join("")` measurement (`wsl-build`, no product change)**
+
+- Nine-page fixture (30.90 MiB UTF-8) at default `MaxStringBytes` (4 MiB): `buf.join("")` throws `RangeError: sandbox allocation limit exceeded` (`hardeningScript` guards `Array.prototype.join` at 4 MiB; 12.9 MiB allocated / 32 ms before throwing).
+- Nine-page fixture with `MaxStringBytes` raised to 64 MiB (measurement only): 359.1 MiB across 3 rounds (197–267 ms) vs 431.9 MiB (125–192 ms) for `+=`.
+- Smaller nine-page fixture (3.09 MiB UTF-8, fits under 4 MiB cap): `+=` 43.7 MiB (17 ms) vs `buf.join("")` 36.6 MiB (18 ms).
+- Decision: kept the `ws/doc` hint focused on processing large paged results one page at a time rather than recommending `Array.join("")`, since `join("")` throws `RangeError` above 4 MiB in `ws/do`.
+
+**Verification (post-integration HEAD `87934d5848`)**
+
+- `wsl-build` (`env -u GOTMPDIR -u WS_MCP_NAMESPACE`): `go vet ./internal/wsdo ./internal/mcp` (Linux and `GOOS=windows`) — PASS.
+- `wsl-build`: `go test -count=1 ./internal/wsdo` — PASS (3.870s).
+- `wsl-build`: `go test -race -count=1 -run '^(TestNativeSplit|TestRuntimeHarden)' ./internal/wsdo` — PASS (3.063s).
+- `wsl-build`: `go test -count=1 ./internal/mcp -run '^(TestToolsGeneratedFreshness|TestDoDeclarationSchemaSize|TestToolsGoldenParity|TestToolBriefByteCapRatchet|TestToolBriefDescriptionNonDuplicationRatchet|TestDoDocDescriptionAndWireDesc|TestDocReturnShapePreservesExistingSurfaces|TestDo|TestDoc)'` — PASS (40.438s).
+- Local: `go test -count=1 -short ./internal/wstestutil` — PASS (9.443s).
+
+**Review**
+
+- Round 1 FULL (`:large`, 4 lenses) over `be2556640c..980157388a`: clean across correctness (0 minor), fit (1 minor), test (4 minor), and performance (2 minor); no escalations.
+- Post-integration `code-review-fit:large` over `86d74e5a4d..87934d5848`: clean (1 minor carried over); receipt recorded on `87934d5848`; no escalations.
+- Minor notes (optional, unfixed per review phase): comment explaining object-literal method form at `run.go:1098`; `parts` slice growth/boxing (`run.go:948`) and `arguments` allocation in `origSplit.apply` (`run.go:1100`); additional test assertions in `split_test.go` (host-delivered text, cancel/limit test, ASCII-piece representation pin, built-in >6x assertion).
