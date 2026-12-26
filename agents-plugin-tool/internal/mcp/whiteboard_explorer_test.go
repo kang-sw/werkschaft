@@ -541,7 +541,7 @@ func TestWorkerNarrowAllowlistCodeMode(t *testing.T) {
 				}
 				for _, tool := range s.filteredTools() {
 					name := tool["name"].(string)
-					if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool {
+					if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool || name == sessionOpenCardTool {
 						t.Fatalf("worker leaked hosted lead tool %s", name)
 					}
 				}
@@ -562,7 +562,7 @@ func TestWorkerIdentityDoesNotGrantHostedTools(t *testing.T) {
 	s := newTestBoardOwner(t, f.root, "test")
 	for _, tool := range s.filteredTools() {
 		name := tool["name"].(string)
-		if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool || name == computerUseTool || isExtChatTool(name) || isConvTool(name) {
+		if isDaemonControlTool(name) || userCommandTool(name) || name == sessionCallUserTool || name == sessionOpenCardTool || name == computerUseTool || isExtChatTool(name) || isConvTool(name) {
 			t.Fatalf("worker identity granted hosted tool %s", name)
 		}
 	}

@@ -70,18 +70,51 @@
     return est > 0 ? auFmtCompactTok(est) : "";
   }
 
+  function auKnownNum(v) { return typeof v === "number" && isFinite(v) && v >= 0; }
+
+  function auHasCtx(s) {
+    return !!s && typeof s.ctx_before === "number" && typeof s.ctx_after === "number" &&
+      isFinite(s.ctx_before) && isFinite(s.ctx_after);
+  }
+
+  // "in X \u00b7 out Y" over the known sides only; "" when neither is known.
+  function auBytesSides(inB, outB, sep) {
+    var parts = [];
+    if (auKnownNum(inB)) parts.push("in " + auFmtBytes(inB));
+    if (auKnownNum(outB)) parts.push("out " + auFmtBytes(outB));
+    return parts.join(sep || " \u00b7 ");
+  }
+
+  // ws/do inner pre-preview sizes, from envelopes (meta) or summaries.
+  function auInnerSides(sources) {
+    var inB, outB;
+    sources.forEach(function (src) {
+      [src, src && src.meta].forEach(function (o) {
+        if (!o) return;
+        if (inB === undefined && auKnownNum(o.orig_in_bytes)) inB = o.orig_in_bytes;
+        if (outB === undefined && auKnownNum(o.orig_out_bytes)) outB = o.orig_out_bytes;
+      });
+    });
+    return auBytesSides(inB, outB);
+  }
+
+  function auInnerBadge(events) {
+    var sides = auInnerSides(events);
+    return sides ? '<span class="au-evmeta">' + auEsc(wsT("js.audit.bytes.inner", sides)) + "</span>" : "";
+  }
+
   function auEstContextTitle(inBytes, outBytes, summary) {
     var inB = typeof inBytes === "number" && isFinite(inBytes) && inBytes > 0 ? inBytes : 0;
     var outB = typeof outBytes === "number" && isFinite(outBytes) && outBytes > 0 ? outBytes : 0;
     var est = auEstContextTokens(inB, outB);
     var parts = [];
+    // Real usage is per request, so parallel calls share it.
+    if (auHasCtx(summary)) {
+      parts.push(wsT("js.audit.tok.ctx", auFmtCompactTok(summary.ctx_after - summary.ctx_before), summary.ctx_before, summary.ctx_after));
+    }
     if (est > 0) {
       var tok = auFmtCompactTok(est).replace(/^\+/, "");
-      parts.push("~" + tok + " tok (in " + auFmtBytes(inB) + " + out " + auFmtBytes(outB) + ")");
-    }
-    if (summary && typeof summary.ctx_before === "number" && typeof summary.ctx_after === "number" &&
-        isFinite(summary.ctx_before) && isFinite(summary.ctx_after)) {
-      parts.push(summary.ctx_before + " \u2192 " + summary.ctx_after);
+      parts.push(wsT("js.audit.tok.est.title", tok, auFmtBytes(inB), auFmtBytes(outB)));
     }
     return parts.join(" \u00b7 ");
   }
@@ -128,6 +161,104 @@
   function auRedChipHtml(rule, length, count) {
     var extra = count && count > 1 ? " \u00d7" + count : "";
     return '<span class="au-red" title="' + auEsc(wsT("js.audit.redacted.title", rule || "secret", length || 0)) + '">\ud83d\udd12 ' + auEsc(rule || "secret") + " \u00b7 " + auEsc(String(length || 0)) + "B" + auEsc(extra) + "</span>";
+  }
+
+  // Encoded payloads (data: URL bodies of 128+ chars, bare Base64 runs of
+  // 1024+) as UTF-16 ranges. One linear pass; keep in step with
+  // frontend/src/lib/ephemeral-audit-popup.ts (shared test vectors).
+  function auB64Code(c) {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 43 || c === 47 || c === 45 || c === 95;
+  }
+
+  // Where the payload starts when colon ends the "data" of a base64 data: URL.
+  function auDataPayload(s, colon) {
+    if (s.slice(Math.max(0, colon - 4), colon).toLowerCase() !== "data") return -1;
+    var head = s.slice(colon + 1, colon + 257), comma = head.indexOf(",");
+    head = head.slice(0, comma);
+    if (comma < 0 || /[\s"'`]/.test(head) || head.slice(-7).toLowerCase() !== ";base64") return -1;
+    var parts = head.slice(0, -7).split(";");
+    if (!/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(parts[0])) return -1;
+    for (var i = 1; i < parts.length; i++) if (parts[i].indexOf("=") < 1) return -1;
+    return colon + comma + 2;
+  }
+
+  function auEncodedRanges(s) {
+    var out = [], n = s.length, i = 0, url = false;
+    if (n < 128) return out;
+    while (i < n) {
+      var c = s.charCodeAt(i);
+      if (auB64Code(c)) {
+        var j = i, upper = 0, lower = 0, digit = 0, plus = 0, slash = 0, dash = 0, under = 0;
+        for (; j < n && auB64Code(c = s.charCodeAt(j)); j++) {
+          if (c >= 65 && c <= 90) upper++;
+          else if (c >= 97 && c <= 122) lower++;
+          else if (c <= 57 && c >= 48) digit++;
+          else if (c === 43) plus++;
+          else if (c === 47) slash++;
+          else if (c === 45) dash++;
+          else under++;
+        }
+        var end = j;
+        while (s.charCodeAt(end) === 61) end++;
+        // "=" followed by more payload characters is a separator, not padding.
+        var pad = auB64Code(s.charCodeAt(end)) ? 0 : Math.min(end - j, 2), len = j - i + pad;
+        if (!url && len >= 1024 && upper && lower && digit) {
+          var sep = dash + under;
+          // Paths and word-separated identifiers stay readable.
+          var path = (slash >= 4 && !plus && !pad) || (s.charAt(i) === "/" && /[.~]/.test(s.charAt(i - 1)));
+          var name = sep && (plus || slash || sep * 16 > len || ((!dash || !under) && sep * 32 > len));
+          if (!path && !name) out.push({ start: i, end: i + len, kind: "bare" });
+        }
+        i = end;
+        continue;
+      }
+      if (c === 58) {
+        var p = auDataPayload(s, i);
+        if (p >= 0) {
+          var q = p;
+          while (q < n && auB64Code(s.charCodeAt(q))) q++;
+          var stop = q;
+          while (stop < q + 2 && s.charCodeAt(stop) === 61) stop++;
+          if (stop - p >= 128) {
+            out.push({ start: p, end: stop, kind: "data" });
+            url = false;
+            i = stop;
+            continue;
+          }
+        }
+        if (s.charCodeAt(i + 1) === 47 && s.charCodeAt(i + 2) === 47) url = true;
+      } else if (c === 92 && /[nrt]/.test(s.charAt(i + 1))) {
+        url = false;
+        i += 2;
+        continue;
+      } else if (c <= 32 || "\"'`<>()[]{},|".indexOf(s.charAt(i)) >= 0) {
+        url = false;
+      }
+      i++;
+    }
+    return out;
+  }
+
+  function auB64Label(len, open) {
+    var key = open ? "js.audit.b64.hide" : "js.audit.b64.show", size = auFmtBytes(len);
+    var label = String(wsT(key, size));
+    return label.indexOf(key) === 0 ? "base64 \u00b7 " + size + " \u00b7 " + (open ? "hide" : "show") : label;
+  }
+
+  // Display only: render(a, b) draws a slice, isOpen(a, b) expands a run.
+  function auCollapseHtml(text, render, isOpen) {
+    render = typeof render === "function" ? render : function (a, b) { return auEsc(text.slice(a, b)); };
+    var runs = auEncodedRanges(text), html = "", at = 0;
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i], open = !!isOpen && isOpen(r.start, r.end);
+      html += render(at, r.start) +
+        '<span class="au-b64" data-au-b64="' + (open ? "expanded" : "collapsed") + '">' +
+        '<button type="button" class="au-red au-b64-chip" data-au-b64-toggle aria-expanded="' + open + '" data-au-b64-alt="' + auEsc(auB64Label(r.end - r.start, !open)) + '">' +
+        auEsc(auB64Label(r.end - r.start, open)) + "</button>" +
+        '<span class="au-b64-raw"' + (open ? "" : " hidden") + ">" + render(r.start, r.end) + "</span></span>";
+      at = r.end;
+    }
+    return html + render(at, text.length);
   }
 
   // The inspector's match marks are the server's spans (the event route's
@@ -186,27 +317,38 @@
       }
       if (last < seg.value.length) expanded.push({ type: "text", value: seg.value.slice(last), off: seg.off + last });
     }
-    var html = "", hitIdx = [], first = 0;
+    var html = "", hitIdx = [], first = 0, spIdx = 0;
+    function draw(from, to) {
+      var out = "", cursor = from;
+      if (lineSpans && matchState) {
+        while (first < lineSpans.length && lineSpans[first].end <= from) first++;
+        for (var k = first; k < lineSpans.length && lineSpans[k].start < to; k++) {
+          var a = Math.max(lineSpans[k].start, cursor), b = Math.min(lineSpans[k].end, to);
+          if (b <= a) continue;
+          if (hitIdx[k] == null) hitIdx[k] = matchState.total++;
+          var isCur = hitIdx[k] === matchState.activeIndex;
+          out += auEsc(text.slice(cursor, a)) +
+            '<mark class="au-hit' + (isCur ? " au-hit-cur" : "") + '" data-au-hit="' + hitIdx[k] + '">' + auEsc(text.slice(a, b)) + "</mark>";
+          cursor = b;
+        }
+      }
+      return out + auEsc(text.slice(cursor, to));
+    }
     for (var e = 0; e < expanded.length; e++) {
       var part = expanded[e];
       if (part.type === "red") {
         html += auRedChipHtml(part.rule, part.length, part.count);
         continue;
       }
-      var val = part.value, from = part.off, to = part.off + val.length, cursor = 0;
-      if (lineSpans && matchState) {
-        while (first < lineSpans.length && lineSpans[first].end <= from) first++;
-        for (var k = first; k < lineSpans.length && lineSpans[k].start < to; k++) {
-          var a = Math.max(lineSpans[k].start, from, from + cursor), b = Math.min(lineSpans[k].end, to);
-          if (b <= a) continue;
-          if (hitIdx[k] == null) hitIdx[k] = matchState.total++;
-          var isCur = hitIdx[k] === matchState.activeIndex;
-          html += auEsc(val.slice(cursor, a - from)) +
-            '<mark class="au-hit' + (isCur ? " au-hit-cur" : "") + '" data-au-hit="' + hitIdx[k] + '">' + auEsc(val.slice(a - from, b - from)) + "</mark>";
-          cursor = b - from;
-        }
-      }
-      html += auEsc(val.slice(cursor));
+      // A run holding a search hit starts expanded so the mark is visible.
+      html += auCollapseHtml(part.value,
+        function (a, b) { return draw(part.off + a, part.off + b); },
+        function (a, b) {
+          if (!lineSpans) return false;
+          // Runs ascend along the line, so one cursor walks the sorted spans.
+          while (spIdx < lineSpans.length && lineSpans[spIdx].end <= part.off + a) spIdx++;
+          return spIdx < lineSpans.length && lineSpans[spIdx].start < part.off + b;
+        });
     }
     return html;
   }
@@ -286,7 +428,10 @@
         if (length + value.length > 524288) throw new Error("JSON output budget");
         length += value.length;
         parts.push(value);
-        if (highlight) html.push(kind ? '<span class="au-json-' + kind + '">' + auEsc(value) + "</span>" : auEsc(value));
+        if (highlight) {
+          var shown = kind === "string" ? auCollapseHtml(value) : auEsc(value);
+          html.push(kind ? '<span class="au-json-' + kind + '">' + shown + "</span>" : shown);
+        }
       }
       function newline() { emit("\n" + "  ".repeat(depth)); }
       while (pos < text.length) {
@@ -423,7 +568,11 @@
       if (summary.duration_ms != null) push(wsT("js.audit.meta.duration"), summary.duration_ms + " ms");
       if (summary.request_id) push(wsT("js.audit.meta.request"), summary.request_id);
       if (summary.ctx_before != null || summary.ctx_after != null) {
-        push(wsT("js.audit.meta.ctx"), (summary.ctx_before != null ? summary.ctx_before : "\u2014") + " \u2192 " + (summary.ctx_after != null ? summary.ctx_after : "\u2014"));
+        var cb = summary.ctx_before != null ? summary.ctx_before : "\u2014";
+        var ca = summary.ctx_after != null ? summary.ctx_after : "\u2014";
+        push(wsT("js.audit.meta.ctx_real"), auHasCtx(summary)
+          ? wsT("js.audit.meta.ctx_delta", auFmtCompactTok(ca - cb), cb, ca)
+          : cb + " \u2192 " + ca);
       }
     }
     var mergedMeta = Object.create(null);
@@ -442,15 +591,51 @@
     var keys = Object.keys(mergedMeta).sort();
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
-      if (k === "signature_only" || k === "estimated") continue;
+      if (/^(signature_only|estimated|orig_in_bytes|orig_out_bytes|image_count|image_bytes)$/.test(k)) continue;
       var val = mergedMeta[k];
       push("meta." + k, typeof val === "object" ? JSON.stringify(val) : String(val));
     }
-    if (ev || resEv) {
-      var inBytes = ev ? (ev.in_bytes || 0) : 0;
-      var outBytes = resEv ? (resEv.out_bytes || 0) : (ev ? (ev.out_bytes || 0) : 0);
-      var rawBytes = ev ? (ev.raw_bytes || 0) : 0;
-      push(wsT("js.audit.meta.bytes"), "in " + inBytes + " \u00b7 out " + outBytes + " \u00b7 raw " + rawBytes);
+    var outerId = (ev && ev.call_id) || (summary && summary.call_id) || win.callId;
+    var resSummary = !win.inspectEventId && outerId
+      ? (win.linkedEvents || []).find(function (x) { return auIsResultSummary(x, outerId); }) || null
+      : null;
+    if (ev || resEv || resSummary) {
+      var inBytes = ev ? ev.in_bytes : undefined;
+      // A tool_call envelope's out_bytes is 0 until its result is known.
+      var outBytes = resEv ? resEv.out_bytes
+        : (resSummary ? resSummary.out_bytes : (ev && ev.kind !== "tool_call" ? ev.out_bytes : undefined));
+      var est = auEstContextTokens(inBytes, outBytes);
+      if (est > 0) {
+        push(wsT("js.audit.meta.tok_est"), wsT("js.audit.tok.est", auFmtCompactTok(est)) + " (" + auBytesSides(inBytes, outBytes, " + ") + ")");
+      }
+      var outer = auBytesSides(inBytes, outBytes);
+      if (ev && auKnownNum(ev.raw_bytes)) outer += (outer ? " \u00b7 " : "") + "raw " + auFmtBytes(ev.raw_bytes);
+      push(wsT("js.audit.meta.outer_bytes"), outer);
+    }
+    // Inner sizes are never added to the outer payload. An outer call shows
+    // only those of events that name it as parent, one row per inner call.
+    var own = auInnerSides([ev, resEv, summary, resSummary]);
+    if (own) push(wsT("js.audit.meta.inner_bytes"), own);
+    else if (!win.inspectEventId && outerId) {
+      var inner = new Map();
+      (win.linkedEvents || []).forEach(function (x) {
+        if (!x || x.parent_id !== outerId) return;
+        var key = x.call_id || x.id;
+        if (!inner.has(key)) inner.set(key, []);
+        inner.get(key).push(x);
+      });
+      inner.forEach(function (list, key) {
+        var sides = auInnerSides(list);
+        if (sides) push(wsT("js.audit.meta.inner_bytes"), (list[0].subkind || key) + ": " + sides);
+      });
+    }
+    var img = [ev && ev.meta, resEv && resEv.meta, summary, resSummary].find(function (o) {
+      return o && auKnownNum(o.image_count) && o.image_count > 0;
+    });
+    if (img) {
+      push(wsT("js.audit.meta.images"), auKnownNum(img.image_bytes)
+        ? wsT("js.audit.meta.images_bytes", img.image_count, auFmtBytes(img.image_bytes))
+        : img.image_count);
     }
     if (!rows.length) return '<div class="au-state">' + auEsc(wsT("js.audit.part.empty")) + "</div>";
     return '<div class="au-meta">' + rows.map(function (r) {
@@ -491,7 +676,7 @@
       return '<li><button type="button" class="au-evrow" data-au-ev="' + auEsc(ev.id) + '">' +
         '<span class="au-evkind">' + auEsc(ev.kind + (ev.subkind ? ":" + ev.subkind : "")) + "</span>" +
         '<span class="au-evtitle" title="' + auEsc(title) + '">' + auEsc(title) + "</span>" +
-        (meta ? '<span class="au-evmeta">' + auEsc(meta) + "</span>" : "") +
+        (meta ? '<span class="au-evmeta">' + auEsc(meta) + "</span>" : "") + auInnerBadge([ev]) +
         "</button></li>";
     }).join("") + "</ul>";
   }

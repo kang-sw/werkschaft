@@ -111,7 +111,7 @@ declare namespace ws {
     /**
      * Read the latest in-process debug events in chronological order, one JSON object per line.
      * @tier 2
-     * @brief Return recent in-process MCP debug events as JSONL.
+     * @brief Return recent MCP debug events as JSONL.
      */
     function debug_events(args: {
       /**
@@ -219,7 +219,7 @@ declare namespace ws {
     /**
      * Remove one session agenda blob or clear every blob. A missing key is a no-op.
      * @tier 1
-     * @brief Clear one key or all with all=true. Missing keys are no-ops.
+     * @brief Clear one key, or all with all=true.
      */
     function clear(args: {
       /**
@@ -439,7 +439,7 @@ declare namespace ws {
      * Return one step from the session's todo checklist as a full JSON payload, including nullable instruction.
      * @returnsGo mcp.todoReadPayload
      * @tier 2
-     * @brief Read one todo step as JSON, with nullable instruction.
+     * @brief Read one todo step as JSON.
      */
     function read(args: {
       /**

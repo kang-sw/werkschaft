@@ -62,7 +62,7 @@
         for (var p = 0; p < parts.length; p++) {
           if (p > 0) lines.push([]);
           if (!parts[p]) continue;
-          var esc = auEsc(parts[p]);
+          var esc = cls === "s" ? collapse(parts[p]) : auEsc(parts[p]);
           lines[lines.length - 1].push(cls ? '<span class="au-wd-' + cls + '"' + (attrs || "") + ">" + esc + "</span>" : esc);
         }
       }
@@ -143,8 +143,9 @@
       }
       return { lines: lines.map(function (l) { return l.join(""); }), refs: refs };
     }
+    function collapse(s) { return typeof auCollapseHtml === "function" ? auCollapseHtml(s) : auEsc(s); }
     function plainLines(text) {
-      return text.split("\n").map(function (l) { return auEsc(l); });
+      return text.split("\n").map(collapse);
     }
     function headLines(text, max) {
       var at = -1;
@@ -203,7 +204,7 @@
       }
       if (!lines) lines = plainLines(src);
       var more = Math.max(0, lineCount(text) - Math.min(lines.length, maxLines));
-      return { lines: lines.slice(0, maxLines), more: more, json: json, cut: src !== text, kind: kind, md: kind === "prose" && !!mdParser() };
+      return { lines: lines.slice(0, maxLines), more: more, json: json, cut: src !== text, kind: kind, md: kind === "prose" && !!mdParser() && !(typeof auEncodedRanges === "function" && auEncodedRanges(src).length) };
     }
 
     // --- safe Markdown DOM (prose BLOBs) ---

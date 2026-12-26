@@ -161,7 +161,7 @@ declare namespace ws {
      * };
      * @catalogReturn { address: string; state: string; label?: string }[] | { active: { address: string; state: string; label?: string }[]; recent_inactive: { address: string; label?: string }[] }
      * @tier 1
-     * @brief List active children and up to 10 recent inactive, counting the rest.
+     * @brief List active children and up to 10 recent inactive ones.
      */
     function list(args: {
       /**

@@ -339,6 +339,17 @@
     }
   }
 
+  // Both labels live on the button, so toggling needs no i18n lookup.
+  function auToggleB64(btn) {
+    var open = btn.getAttribute("aria-expanded") !== "true";
+    var other = btn.getAttribute("data-au-b64-alt");
+    btn.setAttribute("data-au-b64-alt", btn.textContent);
+    btn.textContent = other;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.parentNode.setAttribute("data-au-b64", open ? "expanded" : "collapsed");
+    btn.nextSibling.hidden = !open;
+  }
+
   function auAttachWindowEvents(win) {
     win.el.addEventListener("pointerdown", function () { auFocusWindow(win); });
     win.el.addEventListener("focusin", function () { auFocusWindow(win); });
@@ -346,6 +357,8 @@
       var groupCall = e.target && e.target.closest && e.target.closest("[data-au-group-call]");
       if (groupCall) { auLoadCallIntoWindow(win, groupCall.getAttribute("data-au-group-call"), null); return; }
       var t = e.target;
+      var b64 = t.closest("[data-au-b64-toggle]");
+      if (b64) { auToggleB64(b64); return; }
       if (t.closest(".au-close")) { auCloseWindow(win); return; }
       if (t.closest(".au-pin")) { auTogglePin(win); return; }
       if (t.closest(".au-prev")) { auStepCall(win, -1); return; }
