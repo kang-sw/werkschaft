@@ -24,16 +24,29 @@ type cardOpenFixture struct {
 
 func startCardOpenFixture(t *testing.T, options ...func(*DaemonOptions)) *cardOpenFixture {
 	t.Helper()
-	for _, key := range []string{"GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA"} {
-		t.Setenv(key, "")
-	}
-	f := &cardOpenFixture{log: &syncBuffer{}, away: wstestutil.CanonicalTempDir(t), host: &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{
+	clearCredentialEnv(t)
+	f := &cardOpenFixture{log: &syncBuffer{}, host: &stubAgentMetaHost{records: map[string]AgentRecordSnapshot{
 		"livesession":  {ReplyID: "livesession", Lead: true},
 		"boardsession": {ReplyID: "boardsession", Lead: true},
 	}}}
 	f.pageFixture = startPageFixture(t, append([]func(*DaemonOptions){func(o *DaemonOptions) {
 		o.Agents, o.Log = f.host, f.log
 	}}, options...)...)
+	f.seed(t)
+	return f
+}
+
+func clearCredentialEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA"} {
+		t.Setenv(key, "")
+	}
+}
+
+// seed makes the project the user's home and writes the test files.
+func (f *cardOpenFixture) seed(t *testing.T) {
+	t.Helper()
+	f.away = wstestutil.CanonicalTempDir(t)
 	root, err := filepath.EvalSymlinks(f.project)
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +59,14 @@ func startCardOpenFixture(t *testing.T, options ...func(*DaemonOptions)) *cardOp
 	}
 	writeFile(t, filepath.Join(f.away, "secret.txt"), "secret")
 	writeFile(t, filepath.Join(f.away, "dir", "secret.txt"), "secret")
+}
+
+// cardFiles is the fixture without a daemon, for checks that -short keeps.
+func cardFiles(t *testing.T, project string) *cardOpenFixture {
+	t.Helper()
+	clearCredentialEnv(t)
+	f := &cardOpenFixture{pageFixture: &pageFixture{project: project}}
+	f.seed(t)
 	return f
 }
 
@@ -168,6 +189,36 @@ var cardPathRefusals = []struct {
 		}},
 	{name: "NUL", kind: CardOpenPreview, path: "notes.md\x00", want: errCardPathDenied},
 	{name: "invalid UTF-8", kind: CardOpenPreview, path: "notes\xff.md", want: errCardPathDenied},
+}
+
+func TestCardOpenTargetRefusals(t *testing.T) {
+	for _, tc := range cardPathRefusals {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cardFiles(t, wstestutil.CanonicalTempDir(t))
+			if tc.setup != nil {
+				tc.setup(t, f)
+			}
+			if got, err := cardOpenTarget(f.project, tc.kind, strings.ReplaceAll(tc.path, "AWAY", f.away)); !errors.Is(err, tc.want) {
+				t.Fatalf("target = %q, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// A project registered through a symlink takes paths under either spelling of
+// its root and keeps the credential denial.
+func TestCardOpenTargetSymlinkedRoot(t *testing.T) {
+	link := filepath.Join(wstestutil.CanonicalTempDir(t), "project")
+	curlSymlink(t, wstestutil.CanonicalTempDir(t), link)
+	f := cardFiles(t, link)
+	for _, root := range []string{link, f.root} {
+		if got, err := cardOpenTarget(link, CardOpenPreview, filepath.Join(root, "sub", "a.txt")); err != nil || got != "sub/a.txt" {
+			t.Errorf("target under %s = %q, %v, want sub/a.txt", root, got, err)
+		}
+		if got, err := cardOpenTarget(link, CardOpenPreview, filepath.Join(root, ".codex", "auth.json")); !errors.Is(err, errCardPathDenied) {
+			t.Errorf("credential under %s = %q, %v, want %v", root, got, err, errCardPathDenied)
+		}
+	}
 }
 
 func TestCardOpenPathRefusedAtPublish(t *testing.T) {

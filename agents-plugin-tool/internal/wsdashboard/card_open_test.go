@@ -45,6 +45,7 @@ func TestCardOpenAuthority(t *testing.T) {
 		"companion":    func(r *AgentRecordSnapshot) { r.CompanionRole = "brain" },
 		"companion wk": func(r *AgentRecordSnapshot) { r.CompanionRole = "work" },
 		"closed":       func(r *AgentRecordSnapshot) { r.ClosedAt = "2026-01-02T03:04:05Z" },
+		"handed off":   func(r *AgentRecordSnapshot) { r.HandedOffAt = "2026-01-02T03:04:05Z" },
 		"mini":         func(r *AgentRecordSnapshot) { r.MiniOwnerReplyID = "boardsession" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -347,6 +348,21 @@ func TestCardOpenDetachHandsOver(t *testing.T) {
 	}
 	h.detach(b)
 	if got := hubPaths(drainHub(h, "lead")); !slices.Equal(got, []string{"only-a", "newer"}) {
+		t.Fatalf("queued again %q", got)
+	}
+}
+
+// A page about to reload is no heir: the items wait in the queue instead.
+func TestCardOpenDetachSkipsStalePage(t *testing.T) {
+	h := &cardOpenHub{}
+	stale, _ := h.attach("lead", &wsdevassets.Snapshot{})
+	a, _ := h.attach("lead", wsdevassets.Current())
+	publishCard(t, h, cardOpenItem{kind: CardOpenPreview, path: "a"})
+	h.detach(a)
+	if len(stale.box) != 0 {
+		t.Fatalf("the stale page holds %q", hubPaths(stale.box))
+	}
+	if got := hubPaths(drainHub(h, "lead")); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("queued again %q", got)
 	}
 }

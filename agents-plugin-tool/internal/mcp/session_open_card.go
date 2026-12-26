@@ -39,7 +39,7 @@ func (s *Server) openCardRefusal() string {
 }
 
 func openCardRecordAllowed(rec wsagent.Record) bool {
-	return rec.Lead && rec.Parent == nil && rec.ClosedAt == "" && rec.CompanionRole == "" && !isCompanionBodyRecord(rec)
+	return rec.Lead && rec.Parent == nil && rec.ClosedAt == "" && rec.HandedOffAt == "" && rec.CompanionRole == "" && !isCompanionBodyRecord(rec)
 }
 
 func (s *Server) openCardAccessRefusal(name string) string {

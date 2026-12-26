@@ -134,7 +134,7 @@ func (d *Daemon) OpenSessionCard(ctx context.Context, req CardOpenRequest) (Card
 // canonical path. The root is the one the page uses when a card names none.
 func (d *Daemon) checkCardOpen(replyID string, kind CardOpenKind, path string) (string, error) {
 	rec, ok := d.agentRecord(replyID)
-	if !ok || !rec.Lead || rec.Parent != nil || rec.ClosedAt != "" || rec.CompanionRole != "" || d.isMiniSession(replyID) {
+	if !ok || !rec.Lead || rec.Parent != nil || rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.CompanionRole != "" || d.isMiniSession(replyID) {
 		return "", errCardOpenNotLead
 	}
 	s, ok := d.index.Session(replyID)
@@ -144,8 +144,8 @@ func (d *Daemon) checkCardOpen(replyID string, kind CardOpenKind, path string) (
 	return cardOpenTarget(s.Project, kind, path)
 }
 
-// recheckCardOpen checks a waiting request again: the session can close and the
-// file system change meanwhile. A path that now resolves elsewhere is not the
+// recheckCardOpen checks a waiting request again: the session can close or
+// move to a terminal and the file system change meanwhile. A path that now resolves elsewhere is not the
 // one the agent asked for.
 func (d *Daemon) recheckCardOpen(replyID string, item *cardOpenItem) error {
 	path, err := d.checkCardOpen(replyID, item.kind, item.path)

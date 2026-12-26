@@ -155,6 +155,7 @@ func TestSessionOpenCardRefusedConnections(t *testing.T) {
 			r.Parent = &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: "parent"}
 		}),
 		"closed":                 edit(func(r *wsagent.Record) { r.ClosedAt = r.CreatedAt }),
+		"handed off":             edit(func(r *wsagent.Record) { r.HandedOffAt = r.CreatedAt }),
 		"companion body":         role(CompanionRoleBody),
 		"companion body profile": edit(func(r *wsagent.Record) { r.Profile = "companion-body-1" }),
 		"companion work":         role(CompanionRoleWork),
