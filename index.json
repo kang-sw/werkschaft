@@ -634,7 +634,14 @@
       }
     },
     "261227-chore-browser-test-stale-expectations-batch-2": {
-      "registered_at": "2026-12-26T18:35:39Z"
+      "registered_at": "2026-12-26T18:35:39Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T22:49:20Z"
+      }
     },
     "261227-chore-browser-test-stale-expectations-batch-3": {
       "registered_at": "2026-12-26T19:33:29Z"
