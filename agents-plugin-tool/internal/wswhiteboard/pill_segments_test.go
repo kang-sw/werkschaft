@@ -48,7 +48,10 @@ function item(id, top, state) { var e = new E("div"); e.attrs.id = id; e.attrs["
 var items = [item("a1", -300, ""), item("a2", -200, "note"), item("a3", -100, ""), item("b1", 900, "pick"), item("b2", 1000, "")];
 var host = new E("div"), html = new E("html");
 var document = { body: new E("body"), documentElement: html, title: "Board", getElementById: function (id) { return id === "bcol" ? host : null; },
-  querySelector: function () { return null; }, querySelectorAll: function () { return items; }, createElement: function (t) { return new E(t); } };
+  querySelector: function () { return null; },
+  // The fixture board holds pill items but no ask stacks: the jump bar
+  // (pill-pager.js, bundled with pill.js) must find none to bind.
+  querySelectorAll: function (sel) { return sel === ".wb-asks" ? [] : items; }, createElement: function (t) { return new E(t); } };
 var window = { WsBoardNotes: { has: function (key) { return !!notes[key]; }, subscribe: function () { return function () {}; } }, IntersectionObserver: IntersectionObserver, innerHeight: 800, addEventListener: function () {}, removeEventListener: function () {} };
 function pill(i) { return host.children[i].children[0]; }
 function shown(p) { return p.hidden ? null : p.querySelectorAll(".oq-seg").filter(function (b) { return !b.hidden; }).map(function (b) { return [b.getAttribute("data-k"), b.children[0].textContent, b.querySelector(".n").textContent]; }); }
