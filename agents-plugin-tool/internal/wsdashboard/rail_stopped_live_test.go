@@ -75,7 +75,7 @@ func assertStoppedLiveSurfaces(t *testing.T, html, replyID, lang string, live bo
 	row, hover := stoppedLiveSurfaces(t, html, replyID)
 	pill := stoppedLivePill(t, hover)
 	if live {
-		assertContains(t, replyID+" rrow", row, nil, []string{`class="rstate"`, `중단됨`})
+		assertContains(t, replyID+" rrow", row, nil, []string{`class="rstate"`, `중단됨`, `Stopped`})
 		assertContains(t, replyID+" hitip", row, nil, []string{`aria-label="pi · 중단됨"`, `aria-label="pi · Stopped"`})
 		assertContains(t, replyID+" rhc-pill", pill, []string{`<span class="rhc-pill wait">`}, []string{`class="rhc-pill end"`, `중단됨`, `중지됨`, `Stopped`})
 		return
@@ -102,12 +102,16 @@ func TestRailStoppedLive(t *testing.T) {
 }
 
 func railStoppedLiveOwnExecJobs(t *testing.T) {
-	s := stoppedLiveSession("own-exec", "child_exited", testNow)
+	aged := testNow.Add(-LiveWindow - time.Second)
+	s := stoppedLiveSession("own-exec", "child_exited", aged)
 	row := stoppedLiveRow(s, liveSnap(testNow, wslive.Lead{}), railInput{
 		OwnExecJobs:      1,
 		OwnAgentExecJobs: 1,
 	})
 	railSetBusy(&row)
+	if row.Live {
+		t.Fatalf("stopped own-exec row unexpectedly live: %+v", row)
+	}
 	if row.Lifecycle != SessionStopped || !row.Active || !row.Busy || !row.LiveWork() || row.StoppedLabel() {
 		t.Fatalf("stopped own-exec row = %+v", row)
 	}
@@ -119,7 +123,8 @@ func railStoppedLiveOwnExecJobs(t *testing.T) {
 }
 
 func railStoppedLiveFreshSnapshotAgents(t *testing.T) {
-	s := stoppedLiveSession("snapshot-agents", "child_exited", testNow)
+	aged := testNow.Add(-LiveWindow - time.Second)
+	s := stoppedLiveSession("snapshot-agents", "child_exited", aged)
 	snap := liveSnap(testNow, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool}},
 		wslive.Agent{ID: "level-one", Status: wslive.StatusRunning},
 		wslive.Agent{ID: "deep-grandchild", ParentID: "level-one", Status: wslive.StatusRunning},
@@ -127,6 +132,9 @@ func railStoppedLiveFreshSnapshotAgents(t *testing.T) {
 	snap.Host = &wslive.Host{Failure: &wslive.Notice{Kind: "login"}}
 	row := stoppedLiveRow(s, snap, railInput{})
 	railSetBusy(&row)
+	if row.Live {
+		t.Fatalf("fresh stopped snapshot row unexpectedly live: %+v", row)
+	}
 	if row.Working || row.Approval != nil || row.Failure != nil || row.Subagents != 1 || row.runningAgents != 2 || !row.Active {
 		t.Fatalf("fresh stopped snapshot row = %+v", row)
 	}
@@ -139,11 +147,14 @@ func railStoppedLiveFreshSnapshotAgents(t *testing.T) {
 		[]string{`class="sbn"`, `aria-label="서브에이전트 1개 실행 중"`, `×1`, `data-busy="1"`, `data-active="1"`},
 		[]string{`중단됨`})
 
-	background := stoppedLiveSession("snapshot-background", "child_exited", testNow)
+	background := stoppedLiveSession("snapshot-background", "child_exited", aged)
 	backgroundSnap := liveSnap(testNow, wslive.Lead{})
 	backgroundSnap.Usage = &wslive.Usage{Background: stoppedLiveInt(2)}
 	backgroundRow := stoppedLiveRow(background, backgroundSnap, railInput{})
 	railSetBusy(&backgroundRow)
+	if backgroundRow.Live {
+		t.Fatalf("fresh stopped background row unexpectedly live: %+v", backgroundRow)
+	}
 	if backgroundRow.BackgroundTasks != 2 || !backgroundRow.Active || !backgroundRow.Busy || backgroundRow.StoppedLabel() {
 		t.Fatalf("fresh stopped background row = %+v", backgroundRow)
 	}
@@ -157,9 +168,10 @@ func railStoppedLiveFreshSnapshotAgents(t *testing.T) {
 }
 
 func railStoppedLiveChildPropagation(t *testing.T) {
-	parent := stoppedLiveSession("stopped-parent", "child_exited", testNow)
+	aged := testNow.Add(-LiveWindow - time.Second)
+	parent := stoppedLiveSession("stopped-parent", "child_exited", aged)
 	workingChild := liveSession("working-child", "/project", testNow)
-	stoppedChild := stoppedLiveSession("stopped-child", "child_exited", testNow)
+	stoppedChild := stoppedLiveSession("stopped-child", "child_exited", aged)
 	subagentSnap := liveSnap(testNow, wslive.Lead{}, wslive.Agent{ID: "child-subagent", Status: wslive.StatusRunning})
 	sessions := []railInput{
 		{Session: parent, Snapshot: liveSnap(testNow, wslive.Lead{})},
@@ -177,6 +189,12 @@ func railStoppedLiveChildPropagation(t *testing.T) {
 	if parentRow.ReplyID != parent.Registration.ReplyID || len(parentRow.Children) != 2 {
 		t.Fatalf("ordered stopped parent = %+v", parentRow)
 	}
+	if parentRow.Live {
+		t.Fatalf("stopped parent unexpectedly live: %+v", parentRow)
+	}
+	if parentRow.Children[1].Live {
+		t.Fatalf("stopped child unexpectedly live: %+v", parentRow.Children[1])
+	}
 	if !parentRow.Active || !parentRow.Busy || !parentRow.LiveWork() || parentRow.StoppedLabel() || parentRow.KidBusy != 2 || parentRow.KidRunning != 2 || parentRow.KidSubagents != 3 {
 		t.Fatalf("stopped parent child rollup = %+v", parentRow)
 	}
@@ -191,13 +209,17 @@ func railStoppedLiveChildPropagation(t *testing.T) {
 }
 
 func railStoppedLiveStaleSnapshot(t *testing.T) {
-	s := stoppedLiveSession("stale-snapshot", "child_exited", testNow)
+	aged := testNow.Add(-LiveWindow - time.Second)
+	s := stoppedLiveSession("stale-snapshot", "child_exited", aged)
 	snap := liveSnap(testNow.Add(-time.Hour), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseTool}},
 		wslive.Agent{ID: "leftover", Status: wslive.StatusRunning},
 	)
 	snap.Usage = &wslive.Usage{Background: stoppedLiveInt(3)}
 	row := stoppedLiveRow(s, snap, railInput{})
 	railSetBusy(&row)
+	if row.Live {
+		t.Fatalf("stale stopped row unexpectedly live: %+v", row)
+	}
 	if !snap.Stale(testNow) || row.Subagents != 0 || row.runningAgents != 0 || row.BackgroundTasks != 0 || row.Active || row.Busy || row.LiveWork() || !row.StoppedLabel() {
 		t.Fatalf("stale stopped row = %+v", row)
 	}
@@ -235,9 +257,13 @@ func railStoppedLiveProjectExecJobs(t *testing.T) {
 }
 
 func railStoppedLiveRHCAndAsleep(t *testing.T) {
-	stopped := stoppedLiveSession("live-pill", "child_exited", testNow)
+	aged := testNow.Add(-LiveWindow - time.Second)
+	stopped := stoppedLiveSession("live-pill", "child_exited", aged)
 	row := stoppedLiveRow(stopped, liveSnap(testNow, wslive.Lead{}), railInput{OwnExecJobs: 1})
 	railSetBusy(&row)
+	if row.Live {
+		t.Fatalf("stopped live-pill row unexpectedly live: %+v", row)
+	}
 	for _, lang := range []string{"ko", "en"} {
 		html := renderStoppedLiveRail(t, row, lang)
 		assertStoppedLiveSurfaces(t, html, stopped.Registration.ReplyID, lang, true)
@@ -246,6 +272,7 @@ func railStoppedLiveRHCAndAsleep(t *testing.T) {
 	asleep := stoppedLiveSession("asleep-pill", "stop", testNow)
 	asleepSnap := liveSnap(testNow, wslive.Lead{}, wslive.Agent{ID: "asleep-agent", Status: wslive.StatusRunning})
 	asleepRow := stoppedLiveRow(asleep, asleepSnap, railInput{})
+	railSetBusy(&asleepRow)
 	if asleepRow.Lifecycle != SessionAsleep || asleepRow.Subagents != 0 || asleepRow.runningAgents != 0 || asleepRow.Active || asleepRow.Busy {
 		t.Fatalf("asleep snapshot row = %+v", asleepRow)
 	}
@@ -255,8 +282,13 @@ func railStoppedLiveRHCAndAsleep(t *testing.T) {
 }
 
 func railStoppedLiveDescendantExecJobs(t *testing.T) {
-	s := stoppedLiveSession("descendant-exec", "child_exited", testNow)
+	aged := testNow.Add(-LiveWindow - time.Second)
+	s := stoppedLiveSession("descendant-exec", "child_exited", aged)
 	row := stoppedLiveRow(s, liveSnap(testNow, wslive.Lead{}), railInput{DescendantExecJobs: 2})
+	railSetBusy(&row)
+	if row.Live {
+		t.Fatalf("descendant-only stopped row unexpectedly live: %+v", row)
+	}
 	if row.SubtreeExecJobs != 2 || !row.LiveWork() || row.StoppedLabel() || row.Active || row.Busy {
 		t.Fatalf("descendant-only stopped row = %+v", row)
 	}
