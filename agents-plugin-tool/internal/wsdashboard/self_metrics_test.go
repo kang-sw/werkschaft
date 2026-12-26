@@ -90,7 +90,7 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 	if cold.Current.TS != 0 || cold.Series == nil || len(cold.Series) != 0 || cold.Current.TopFileIOSites == nil {
 		t.Fatalf("cold=%+v", cold)
 	}
-	if c := cold.Current; c.HeapInuseBytes != 0 || c.HeapIdleBytes != 0 || c.HeapReleasedBytes != 0 || c.HeapStacksBytes != 0 || c.GCHeapGoalBytes != 0 || c.GCCyclesTotal != 0 {
+	if c := cold.Current; c.HeapInuseBytes != 0 || c.HeapIdleBytes != 0 || c.HeapReleasedBytes != 0 || c.HeapStacksBytes != 0 || c.GCHeapGoalBytes != 0 || c.GCCyclesTotal != 0 || c.RuntimeTotalBytes != 0 || c.HeapSysBytes != 0 || c.OtherSysBytes != 0 {
 		t.Fatalf("cold runtime=%+v", c)
 	}
 	// Add a counted site before sampling; the response must use the live map.
@@ -101,14 +101,14 @@ func TestSelfMetricsSchemaAndHead(t *testing.T) {
 	c.advance(wsostelemetry.RingBucket)
 	d.selfMetrics.sampler.Sample(c.now())
 	warm := selfMetricsAnswer(t, d, "").Current
-	if warm.HeapAllocBytes == 0 || warm.HeapInuseBytes < warm.HeapAllocBytes || warm.HeapStacksBytes == 0 || warm.GCHeapGoalBytes == 0 || warm.HeapIdleBytes < warm.HeapReleasedBytes {
+	if warm.HeapAllocBytes == 0 || warm.HeapInuseBytes < warm.HeapAllocBytes || warm.HeapStacksBytes == 0 || warm.GCHeapGoalBytes == 0 || warm.HeapIdleBytes < warm.HeapReleasedBytes || warm.HeapSysBytes != warm.HeapInuseBytes+warm.HeapIdleBytes || warm.RuntimeTotalBytes < warm.HeapSysBytes+warm.HeapStacksBytes || warm.OSStacksBytes+warm.MSpanInuseBytes+warm.MetadataOtherBytes == 0 {
 		t.Fatalf("warm runtime=%+v", warm)
 	}
 	w := selfMetricsRequest(d, "GET", "")
 	selfMetricsHeaders(t, w)
 	root := selfMetricsKeys(t, w.Body.Bytes(), "pid num_cpu started_at sample_interval_ms window capabilities current series")
 	selfMetricsKeys(t, root["capabilities"], "os_cpu os_io_ops os_io_other os_io_bytes io_bytes_kind rss audit")
-	current := selfMetricsKeys(t, root["current"], "ts_ms cpu_pct io_read_ops_s io_write_ops_s io_other_ops_s io_read_bytes_s io_write_bytes_s io_other_bytes_s rss_bytes heap_alloc_bytes heap_inuse_bytes heap_idle_bytes heap_released_bytes heap_stacks_bytes gc_heap_goal_bytes gc_cycles_total goroutines ws_file_io_ops_s audit_retention_passes audit_ring_reloads totals top_file_io_sites subsystems")
+	current := selfMetricsKeys(t, root["current"], "ts_ms cpu_pct io_read_ops_s io_write_ops_s io_other_ops_s io_read_bytes_s io_write_bytes_s io_other_bytes_s rss_bytes heap_alloc_bytes heap_inuse_bytes heap_idle_bytes heap_released_bytes heap_stacks_bytes gc_heap_goal_bytes gc_cycles_total goroutines runtime_total_bytes heap_sys_bytes mspan_inuse_bytes mspan_free_bytes mcache_inuse_bytes mcache_free_bytes metadata_other_bytes os_stacks_bytes profiling_buckets_bytes other_sys_bytes ws_file_io_ops_s audit_retention_passes audit_ring_reloads totals top_file_io_sites subsystems")
 	selfMetricsKeys(t, current["totals"], "file_io_total audit_retention_passes audit_ring_reloads audit_scan_errors audit_dropped")
 	subs := selfMetricsKeys(t, current["subsystems"], "streams sessions tracker")
 	for _, v := range subs {
