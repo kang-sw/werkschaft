@@ -679,6 +679,9 @@
         }
       }
     },
+    "261226-feat-ws-prepare-timeout-and-config-foundation": {
+      "registered_at": "2026-12-26T13:41:25Z"
+    },
     "261226-refactor-daemon-steady-ram-darwin-watcher-and-gogc": {
       "registered_at": "2026-12-26T12:59:28Z"
     },
