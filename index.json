@@ -620,19 +620,6 @@
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
       "registered_at": "2026-12-26T06:29:34Z"
     },
-    "261226-feat-whiteboard-rotting-topic-hygiene-and-wakeup-ambient": {
-      "registered_at": "2026-12-26T11:40:06Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T12:04:22Z",
-        "impl": {
-          "branch": "impl/develop/hut-wind-quirk"
-        }
-      }
-    },
     "261226-feat-ws-prepare-timeout-and-config-foundation": {
       "registered_at": "2026-12-26T13:41:25Z"
     },
@@ -656,6 +643,9 @@
     },
     "261227-bug-window-resize-cancels-armed-capture": {
       "registered_at": "2026-12-26T16:13:34Z"
+    },
+    "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
+      "registered_at": "2026-12-26T17:00:55Z"
     },
     "261227-chore-frontend-builder-rust-toolchain": {
       "registered_at": "2026-12-26T15:16:20Z"
