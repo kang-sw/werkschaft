@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: bf89d431d87a9b9e
 sage-review-completeness-reviewed: bf89d431d87a9b9e
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Whiteboard Open Questions Inline Expansion with a 36px Sticky Jump Bar
