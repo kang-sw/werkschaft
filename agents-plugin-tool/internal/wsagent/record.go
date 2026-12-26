@@ -105,13 +105,12 @@ type Record struct {
 	// plain folder), and the fields
 	// below apply.
 	Lead bool `json:"lead,omitempty"`
-	// WhiteboardOnly is the lead's sticky whiteboard-only state: set by a user
-	// message sent with the composer's whiteboard toggle, cleared by a user
-	// message sent without it, and left alone by every other wake (mail, child
-	// reports, exec notices, restores). While set, every turn carries the
-	// whiteboard-first directive. Additive top-level member (T0): an older
-	// daemon keeps it as an unknown member and its next whiteboard message
-	// sets it again.
+	// WhiteboardOnly is the lead's whiteboard-only mode: changed only by the
+	// explicit toggle (SetWhiteboardOnly) and lead creation; no message input
+	// or other wake (mail, child reports, exec notices, restores) changes it.
+	// While set, every turn carries the whiteboard-first directive. Additive
+	// top-level member (T0): an older daemon keeps it as an unknown member and
+	// does not change its mode from this field.
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
 	// UserMessagePreRouter opts this lead into classification independently of whiteboard mode.
 	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`

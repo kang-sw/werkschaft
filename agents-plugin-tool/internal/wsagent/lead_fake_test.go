@@ -1213,6 +1213,9 @@ func (b *logBuffer) String() string {
 // fake holder host: nothing is executed, and the test writes the harness's
 // output lines itself.
 type leadHarness struct {
+	// whiteboardDefault keeps the production default (new leads start in
+	// whiteboard-only mode) instead of the harness' mode-off default.
+	whiteboardDefault bool
 	endpoint string
 	// execJobs, when set, is bound as the hosted exec jobs of every runner
 	// the harness starts.
@@ -1393,6 +1396,13 @@ func (h *leadHarness) restart() {
 
 func (h *leadHarness) lead(backend string, opts LeadOptions) State {
 	h.t.Helper()
+	if opts.WhiteboardFirst == nil && !opts.WhiteboardSidecar && !h.whiteboardDefault {
+		// Whiteboard-only mode now changes only through the explicit toggle,
+		// so tests that expect plain turn input start with the mode off; those
+		// exercising the mode pass WhiteboardFirst explicitly.
+		off := false
+		opts.WhiteboardFirst = &off
+	}
 	st, err := h.runner.CreateLead(backend, h.root, opts)
 	if err != nil {
 		h.t.Fatalf("CreateLead(%s): %v", backend, err)
@@ -1612,7 +1622,11 @@ func (h *leadHarness) runLead(text string) (id, holder string) {
 	id = h.lead(BackendClaude, LeadOptions{}).ID
 	h.send(id, text)
 	holder = h.holder(id)
-	eventually(h.t, "the first message", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes(text)) })
+	want := h.envelopes(text)
+	if h.whiteboardDefault && len(want) == 1 {
+		want = []string{want[0] + "\n\n" + ambientBlock(whiteboardFirstDirective)}
+	}
+	eventually(h.t, "the first message", func() bool { return slices.Equal(h.userInputs(holder), want) })
 	return id, holder
 }
 

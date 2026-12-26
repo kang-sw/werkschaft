@@ -237,7 +237,7 @@ func (c *conv) steerCompanionLive() {
 	if text == "" {
 		return
 	}
-	if err := ctl.steer.Steer(c.steerWithDirective(ambientBlock(text), nil)); err != nil {
+	if err := ctl.steer.Steer(c.steerWithDirective(ambientBlock(text))); err != nil {
 		c.compactionAmbientSettled(false)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer live context: %v\n", c.rec.ReplyID, err)
 		return
