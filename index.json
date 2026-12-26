@@ -98,7 +98,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T08:29:53Z"
+        "touched_at": "2026-12-26T08:30:24Z",
+        "impl": {
+          "branch": "impl/develop/baton-broom-sedan"
+        }
       }
     },
     "261118-feat-ws-daemon-version-arbitration": {
