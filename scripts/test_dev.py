@@ -275,6 +275,21 @@ class SeedPackageTest(unittest.TestCase):
                 else:
                     self.assertEqual(env["GOTMPDIR"], value)
 
+    def test_daemon_start_drops_worker_identity(self):
+        worker = {
+            "WS_MCP_PI_TOKEN": "worker-exec",
+            "WS_MCP_PI_ENDPOINT": "http://127.0.0.1:1",
+            "WS_MCP_AGENT_SESSION_KEY": "synthetic",
+            "WS_MCP_WORKER": "1",
+        }
+        with mock.patch.dict(dev.os.environ, {**worker, "GOFLAGS": "-trimpath"}), \
+             mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+            dev.run_daemon_start(self.launcher, self.built, 123)
+            self.assertEqual({name: dev.os.environ.get(name) for name in worker}, worker)
+        env = run.call_args.kwargs["env"]
+        self.assertEqual([name for name in worker if name in env], [])
+        self.assertEqual(env["GOFLAGS"], "-trimpath")
+
     def test_daemon_start_gotmpdir_match_uses_normcase(self):
         # Windows normcase folds case and separators; simulate it on any host.
         import ntpath

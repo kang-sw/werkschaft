@@ -89,7 +89,7 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 		defer cancel()
 		result := runSummaryFold(foldCtx, summaryFold{
 			Pool: w.Pool, Input: werkFoldInput(req, span, state, rec.WSKey),
-			AttemptTimeout: responseStart + inference, Sleep: w.foldSleep(),
+			AttemptTimeout: responseStart + inference, Sleep: w.foldSleep(), LiveTokens: c.r.LiveTokens,
 			Request: EphemeralRequest{
 				Acquire: spec, ResponseSchema: w.Stage.Schema,
 				ResponseStartTimeout: responseStart, InferenceTimeout: inference,
@@ -141,7 +141,7 @@ func (r *Runner) werkSummarySpan(ctx context.Context, rec Record, ringDir string
 	var records []wslive.RingRecord
 	if ringDir != "" {
 		if page, err := wslive.ReadRingPage(filepath.Join(ringDir, "ring"), "", wslive.RingHistoryCap); err == nil {
-			records = page.Records
+			records = wscompact.MaskRing(page.Records, r.LiveTokens)
 		}
 	}
 	return wscompact.FlattenSpan(wscompact.FlattenInput{

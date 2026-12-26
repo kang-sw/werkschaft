@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -110,6 +111,9 @@ func (c *hostedCLI) serverOptions(root string) mcp.ServerOptions {
 		opts.RemotePeers, opts.RemoteClaims = c.host.remote, c.host.remote
 	}
 	if c.host.agents != nil {
+		if source, ok := c.host.agents.(wsdashboard.AgentLiveTokenHost); ok {
+			opts.LiveTokens = source.LiveTokens
+		}
 		if source, ok := c.host.agents.(mcp.AgentBackendRegistry); ok {
 			opts.AgentBackends = source
 		}
@@ -122,7 +126,9 @@ func (c *hostedCLI) serverOptions(root string) mcp.ServerOptions {
 		if reader, ok := c.host.agents.(mcp.AgentRecordReader); ok {
 			opts.RecordReader = reader
 		}
-		if strings.TrimSpace(c.getenv(wsagent.EnvPiToken)) == "" {
+		// A worker's exec job can reach this CLI without a usable token, so
+		// any worker identity withholds the lead runner handle.
+		if !wsharnessenv.IsWorker(c.env) {
 			opts.Agents = c.host.agents
 		}
 	}

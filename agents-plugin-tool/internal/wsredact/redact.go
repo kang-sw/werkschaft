@@ -7,6 +7,10 @@
 // and secret-named values, and a secret in any other shape passes through.
 // A false positive only hides a harmless value, so the rules lean toward
 // masking where a shape is distinctive.
+//
+// A live credential is bare hex, a shape it shares with every SHA-256 digest,
+// so no shape rule covers it. A caller that holds a LiveLookup masks those
+// values exactly instead and leaves other digests readable.
 package wsredact
 
 import (
@@ -312,9 +316,18 @@ type Match struct {
 // output order, with the rule name and the original length. It never
 // returns the masked text itself.
 func Redact(s string) (string, []Match) {
+	return redact(s, nil)
+}
+
+// redact applies live's exact values first, so a later rule that swallows
+// their Mask is the one reported, then the shape rules.
+func redact(s string, live *LiveTokens) (string, []Match) {
 	r := redaction{mask: Mask, pieces: []piece{{text: s, origLen: len(s)}}}
 	if s == "" {
 		r.pieces = nil
+	}
+	if live.enabled() {
+		r.apply(RuleLiveToken, func(s string) [][2]int { return liveSpans(live, s, live.now()) })
 	}
 	r.apply(RuleURLUserinfo, userinfoSpans)
 	r.apply(RuleURLQuery, querySpans)

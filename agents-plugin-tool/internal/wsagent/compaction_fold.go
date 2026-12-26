@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 const (
@@ -151,6 +152,9 @@ type summaryFold struct {
 	MaxPasses      int
 	AttemptTimeout time.Duration // Werk also bounds startup and queueing per attempt.
 	Log            func(step, class string)
+	// LiveTokens supplies the live credentials masked in every dispatched
+	// prompt. Nil masks nothing.
+	LiveTokens wsredact.LiveLookup
 	// Sleep waits out retry backoff and returns ctx.Err() if ctx ends first.
 	// Production folds use summaryFoldSleep; nil skips the wait.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -308,6 +312,8 @@ var errSummaryFoldBudget = errors.New("insufficient_budget")
 // The caller passes the two separately so dispatch never guesses whether a
 // prompt already carries a (variable-length) repair suffix: the base must fit
 // with the full reserve, and the actual suffix must fit within that reserve.
+// Live values are masked last, over the whole prompt. The mask is shorter than
+// a value, so the checked sizes still bound the request.
 func (f summaryFold) attempt(ctx context.Context, basePrompt, retrySuffix string) (string, error) {
 	req := f.Request
 	if len(retrySuffix) > foldRepairReserveBytes ||
@@ -315,7 +321,7 @@ func (f summaryFold) attempt(ctx context.Context, basePrompt, retrySuffix string
 		foldInputBytes(len(req.Acquire.SystemPrompt), len(req.ResponseSchema), len(basePrompt), len(retrySuffix)) > wscompact.MaxFoldInputBytes {
 		return "", errSummaryFoldBudget
 	}
-	req.Prompt = basePrompt + retrySuffix
+	req.Prompt = f.LiveTokens.Mask(basePrompt + retrySuffix)
 	req.ResponseSchema = append(json.RawMessage(nil), req.ResponseSchema...)
 	if f.AttemptTimeout <= 0 {
 		return f.Pool.Execute(ctx, req)
@@ -369,6 +375,7 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 		log(r.Class)
 		return r
 	}
+	f.Input.Delta = f.Input.Delta.WithLiveTokens(f.LiveTokens)
 	overhead := foldInputBytes(len(spec.SystemPrompt), len(f.Request.ResponseSchema))
 	f.Input.systemPrompt, f.Input.responseSchema = spec.SystemPrompt, string(f.Request.ResponseSchema)
 	if !f.Input.canFit(overhead) {

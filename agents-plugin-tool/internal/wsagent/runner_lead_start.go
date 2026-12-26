@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
@@ -209,6 +210,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 					env[name] = value
 				}
 				env[EnvAllowedTools], env[EnvPiToken], env[EnvPiEndpoint] = "", "", ""
+				env[wsharnessenv.WorkerMarker], env[EnvAgentSessionKey] = "", ""
 				for _, name := range mailboxIdentityEnv {
 					env[name] = ""
 				}

@@ -23,6 +23,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Backend starts one harness's headless process. A backend owns the
@@ -171,6 +172,7 @@ type StartSpec struct {
 	summarizeCompaction     compactionSummaryFunc
 	priorSummary            func(context.Context) *wscompact.LeadSummary
 	sessionSecret           string
+	liveTokens              wsredact.LiveLookup
 	modelContextWindow      func(string) int64
 	normalizeWerkEffort     func(model, effort string) (string, bool)
 	onWerkEffortUnsupported func(model, requested string, supported []string)

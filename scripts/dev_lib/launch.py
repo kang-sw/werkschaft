@@ -198,6 +198,7 @@ def run_daemon_start(dev, launcher, staged, build_time: int, plugin_dir,
         "WS_MCP_PI_TOKEN",
         "WS_MCP_PI_ENDPOINT",
         "WS_MCP_AGENT_SESSION_KEY",
+        "WS_MCP_WORKER",
     ):
         env.pop(name, None)
     # A restart from inside a job can inherit that job's per-job GOTMPDIR
