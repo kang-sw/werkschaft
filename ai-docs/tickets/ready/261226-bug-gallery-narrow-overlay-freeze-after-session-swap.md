@@ -292,7 +292,7 @@ Commits: bd61826bc7, 30e07c55a1, 08f046b971 over base 2e9abded6b.
   covers narrow to wide and wide to narrow. A one-time browser probe that resized
   the window during a held swap passed both ways; it is not committed.
 - `TestSwapForcedLayoutsBrowser` (limit 5) is red on base and head. Forced layouts
-  per swap over three runs: base 7-8 / 9-10 / 7, head 6-8 / 7-8 / 7.
+  per swap: base 7-8 / 9-10 / 7 (four runs), head 6-8 / 7-8 / 7 (three runs).
 
 **Also red on the base, not fixed here**
 
