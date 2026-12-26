@@ -257,8 +257,11 @@
     if (!f.wbFrameNear) { if (was === undefined) boardLandingRetire(f); return; }
     if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.defer(t, "topicBand:" + (t.getAttribute("data-topic") || ""), function () { topicProject(t); })) return;
     if (shHidden || (typeof shStaged !== "undefined" && shStaged)) return;
+    // One observer callback reports a whole batch of placeholders: queue
+    // each and arm the shared slice in its own task, so the batch shares
+    // the per-task budget instead of mounting every frame now.
     mountList.push(f);
-    if (!mountTask) mountSlice();
+    if (!mountTask) { mountTask = true; mountTimer = setTimeout(mountSlice, 0); }
   }
   // bandBoard puts the board's topic sections under root (root itself
   // included) under the bands, once each; frameNear bands a topic it meets
@@ -407,6 +410,9 @@
       t.wbBand.forEach(function (handle) { handle.unwatch(); });
       t.wbBand = null;
     });
+    // Placeholder bands go with their topics' (a removed placeholder's
+    // band leaves with the view kit's sweep or reset).
+    q("div.doc-frame[data-srcdoc]").forEach(frameUnband);
 
     // Clear the cap as a unit before retiring landing candidates. Releasing
     // the last landing lease must not schedule another eviction pass.
