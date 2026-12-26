@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/childenv"
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscodeindex"
@@ -610,7 +611,16 @@ func daemonStartResultMapDiagnostic(outcome wsdashboard.Outcome, ep wsdashboard.
 	return result, reason
 }
 
+// dropInheritedGoTmp runs at daemon start: a daemon started from inside an
+// exec job inherits that job's GOTMPDIR, whose directory ends with the job.
+func dropInheritedGoTmp(log io.Writer) {
+	if value, dropped := childenv.UnsetInheritedGoTmp(); dropped {
+		fmt.Fprintf(log, "ws-mcp: dropped inherited per-job GOTMPDIR %q\n", value)
+	}
+}
+
 func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error)) {
+	dropInheritedGoTmp(os.Stderr)
 	serveRequested := consumeDaemonServeEnvironment()
 	progressRequested := consumeDaemonStartProgressEnvironment()
 	// Consume the launcher's ownership marker before spawning a successor.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,6 +260,66 @@ func TestRecordHolderNativeAutoIDT0RoundTrip(t *testing.T) {
 	}
 	if lead := decode(t, `{`+base+`,"lead":true,"holder_id":"holder-1","holder_native_auto_id":"holder-1"}`); !lead.Lead || lead.heldNativeAuto() {
 		t.Fatalf("lead record: lead=%v held=%v", lead.Lead, lead.heldNativeAuto())
+	}
+}
+
+// TestRecordTurnStartBindingT0RoundTrip: the replay boundary's holder binding
+// and the Codex prompt marker are optional members an older writer keeps
+// unread, so a value it left stale must prove nothing.
+func TestRecordTurnStartBindingT0RoundTrip(t *testing.T) {
+	t.Parallel()
+	seed := Record{ReplyID: "r", Backend: BackendCodex, HolderID: "h1"}
+	if raw := string(mustJSON(t, seed)); strings.Contains(raw, "turn_start_holder_id") || strings.Contains(raw, "codex_prompt_seq") {
+		t.Fatalf("empty members were written: %s", raw)
+	}
+	seed.setTurnStartSeq(7)
+	seed.markCodexPrompt()
+	if seed.TurnStartHolderID != "h1" || !seed.codexStartPending() {
+		t.Fatalf("stamped record: bound=%q marker=%d", seed.TurnStartHolderID, seed.CodexPromptSeq)
+	}
+
+	olderWrite := func(edit func(*preSidecarRecord)) Record {
+		t.Helper()
+		var old preSidecarRecord
+		if err := json.Unmarshal(mustJSON(t, seed), &old); err != nil {
+			t.Fatal(err)
+		}
+		edit(&old)
+		var next Record
+		if err := json.Unmarshal(mustJSON(t, old), &next); err != nil {
+			t.Fatal(err)
+		}
+		if next.TurnStartHolderID != "h1" || next.CodexPromptSeq != 7 {
+			t.Fatalf("older rewrite dropped members: bound=%q marker=%d", next.TurnStartHolderID, next.CodexPromptSeq)
+		}
+		return next
+	}
+	if next := olderWrite(func(old *preSidecarRecord) { old.Label = "edited" }); !next.codexStartPending() {
+		t.Fatal("an unrelated older rewrite invalidated the marker")
+	}
+	if next := olderWrite(func(old *preSidecarRecord) { old.TurnStartSeq = 9 }); next.codexStartPending() {
+		t.Fatal("marker of an earlier boundary trusted")
+	}
+	if next := olderWrite(func(old *preSidecarRecord) { old.HolderID = "h2" }); next.codexStartPending() {
+		t.Fatal("marker of an earlier holder trusted")
+	}
+
+	// A new sequence, a new holder and the turn's end each clear the marker.
+	// TurnStartSeq stays: it is also the task's identity.
+	restamped, moved, ended := seed, seed, seed
+	restamped.setTurnStartSeq(7)
+	moved.resetHolder("h2", 2)
+	clearActiveTurn(&ended)
+	for name, rec := range map[string]Record{"new stamp": restamped, "new holder": moved, "turn end": ended} {
+		if rec.CodexPromptSeq != 0 || rec.codexStartPending() || rec.TurnStartSeq != 7 || rec.TurnStartHolderID != "h1" {
+			t.Errorf("%s: marker=%d boundary=%d bound=%q", name, rec.CodexPromptSeq, rec.TurnStartSeq, rec.TurnStartHolderID)
+		}
+	}
+	other := Record{Backend: BackendClaude, HolderID: "h1"}
+	other.setTurnStartSeq(7)
+	other.markCodexPrompt()
+	if other.CodexPromptSeq != 0 {
+		t.Fatal("another harness got a Codex marker")
 	}
 }
 

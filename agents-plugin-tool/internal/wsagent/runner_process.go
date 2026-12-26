@@ -44,8 +44,9 @@ func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) 
 	if reportable && startedAt > 0 {
 		rec.LastTurnStartedAt = startedAt
 	}
-	rec.TurnStartSeq = max(c.seq, c.lineOpen)
+	rec.setTurnStartSeq(max(c.seq, c.lineOpen))
 	if reportable {
+		rec.markCodexPrompt()
 		// The union segment starts with this turn (existing segments from
 		// an overlapping wait keep their earlier start).
 		openActivitySegment(rec, startedAt)
@@ -756,7 +757,8 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	recorded := false
 	recordHolder := func(id string, pid int) {
 		recorded = true
-		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
+		c.seq, c.lineOpen, c.seqDirty, c.live.ringDirty = 0, 0, false, false
+		c.resetCodexTurn()
 		c.update(func(rec *Record) {
 			rec.resetHolder(id, pid)
 			rec.HolderNativeAutoID = cutoverHolder(strategy == ApprovalStrategyNativeAuto, id)
@@ -841,7 +843,9 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		id, pid, held := hp.HolderInfo()
 		if held {
 			if attach {
+				c.clearReplay()
 				c.replaying, c.seq = true, rec.HolderSeq
+				c.resetCodexTurn()
 				// Hold runner events until ownership and downgrade reconciliation
 				// finish; Scan may already be delivering buffered output.
 				c.events = nil

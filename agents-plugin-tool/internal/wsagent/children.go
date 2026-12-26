@@ -574,6 +574,10 @@ type steeredReport struct {
 	// rejection or process exit requeues them verbatim into Record.Queued.
 	// Additive optional field (T0).
 	Queued []QueuedInput `json:"queued,omitempty"`
+	// Senders are the reply ids that sent this input, taken only from the
+	// mailbox or inbox delivery, never from its text. Empty when unknown.
+	// Additive optional field (T0).
+	Senders []string `json:"senders,omitempty"`
 	// AmbientID links an unconfirmed steer to its pending compactionAmbient
 	// delta (in-memory only).
 	AmbientID string `json:"-"`
@@ -646,7 +650,7 @@ func (c *conv) steerWorker() {
 	}
 	text := partsText(parts)
 	genuine := steeredGenuine(recs)
-	s := steeredReport{Text: text, Mark: covered, InboxClaims: names}
+	s := steeredReport{Text: text, Mark: covered, InboxClaims: names, Senders: c.claimSenders(names)}
 	if confirmed {
 		c.steerSeq++
 		s.Seq = c.steerSeq
@@ -843,25 +847,31 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 			}
 		}
 		if idx >= 0 {
-			s := c.steered[idx]
-			if s.Mark != 0 {
-				// Requeue creates a hole through every later candidate.
-				for j := idx + 1; j < len(c.steered); j++ {
-					c.steered[j].Mark = 0
-					c.steered[j].origin = nil
-				}
-			}
 			fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused a steered message (%s); it goes as a turn\n", c.rec.ReplyID, ans.Refusal)
-			c.steered = slices.Delete(c.steered, idx, idx+1)
-			delete(c.steerLive, s.Seq)
-			c.dropAmbientSteer(s.AmbientID)
-			c.requeueSteerEntries([]steeredReport{s})
+			c.requeueSteer(idx)
 		}
 	}
 	if !c.turn && !c.replaying {
 		c.unsteer(false)
 		c.kick()
 	}
+}
+
+// requeueSteer moves the one pending steer at i to its next-turn queue while
+// the others stay pending.
+func (c *conv) requeueSteer(i int) {
+	s := c.steered[i]
+	if s.Mark != 0 {
+		// Requeue creates a hole through every later candidate.
+		for j := i + 1; j < len(c.steered); j++ {
+			c.steered[j].Mark = 0
+			c.steered[j].origin = nil
+		}
+	}
+	c.steered = slices.Delete(c.steered, i, i+1)
+	delete(c.steerLive, s.Seq)
+	c.dropAmbientSteer(s.AmbientID)
+	c.requeueSteerEntries([]steeredReport{s})
 }
 
 // steerTaken drops a steered message the running turn took, advances that
@@ -1060,8 +1070,10 @@ func (c *conv) applySteeredRecord(rec *Record) {
 	if len(rec.SteerMarks) != 0 && rec.Drained < c.drained && !c.hasPublishedSteerAfter(rec.Drained) {
 		rec.Drained = c.drained
 	}
+	settled := rec.settledSteers()
 	rec.Steered = slices.Clone(c.steered)
 	rec.SteerSeq, rec.TurnMark = c.steerSeq, c.turnMark
+	rec.noteSettledSteers(settled)
 	rec.SteerMarks = nil
 	for i, s := range c.steered {
 		rec.Steered[i].origin = nil

@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/childenv"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 )
 
@@ -111,7 +113,7 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		// here: Start closes those on failure, invalidating a fallback.
 		cmd.Stdin = controlRead
 		cmd.Stdout = readyWrite
-		for _, e := range os.Environ() {
+		for _, e := range childenv.ScrubInheritedGoTmp(os.Environ(), runtime.GOOS == "windows") {
 			k, _, _ := strings.Cut(e, "=")
 			if strings.EqualFold(k, bootstrapEnvironment) || strings.EqualFold(k, bootstrapExpectedHash) || strings.EqualFold(k, bootstrapIdentityLine) || strings.EqualFold(k, wsexecidentity.ExpectedEnvironment) {
 				continue

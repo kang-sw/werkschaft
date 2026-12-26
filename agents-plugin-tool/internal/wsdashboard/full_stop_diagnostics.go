@@ -290,6 +290,7 @@ func knownFullStopError(s string) (string, bool) {
 		wsholder.ErrUnknownHolder.Error(),
 		wsholder.ErrUnknownHolderIncomplete.Error(),
 		wsholder.ErrStopping.Error(),
+		wsholder.ErrExitAckPending.Error(),
 		ErrUnknownDurableSession.Error(),
 		context.DeadlineExceeded.Error(),
 		context.Canceled.Error(),

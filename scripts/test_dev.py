@@ -254,6 +254,13 @@ class SeedPackageTest(unittest.TestCase):
             "/x/exec-exits/gotmp",
             "C:\\Users\\u\\ws\\exec-exits\\gotmp\\exec_b",
             "C:/Users/u/ws/exec-exits/gotmp/exec_c",
+            "/tmp/ws-gotmp-0123456789ab",
+            "/tmp/ws-gotmp-0123456789ab/",
+            "/tmp/ws-gotmp-0123456789ab/exec_d",
+            "/tmp//ws-gotmp-0123456789ab/./exec_d",
+            "/tmp/ws-gotmp-0123456789ab/a/../exec_d",
+            "/x/exec-exits/other/../gotmp/exec_a",
+            "C:\\Temp\\ws-gotmp-0123456789ab\\exec_e",
         )
         kept = (
             "/tmp/custom-gotmp",
@@ -261,6 +268,13 @@ class SeedPackageTest(unittest.TestCase):
             "/x/exec-exits-old/gotmp/exec_a",
             "/x/gotmp/exec-exits/exec_a",
             "/x/my-exec-exits/gotmp",
+            "/x/exec-exits/gotmp/exec_a/deeper",
+            "/tmp/ws-gotmp-0123456789ab/exec_a/deeper",
+            "/tmp/ws-gotmp-0123456789ab/..",
+            "/tmp/ws-gotmp-0123456789a",
+            "/tmp/ws-gotmp-0123456789abc",
+            "/tmp/ws-gotmp-0123456789ag",
+            "/tmp/my-ws-gotmp-0123456789ab",
         )
         for value, expect_drop in [*((v, True) for v in dropped), *((v, False) for v in kept)]:
             with self.subTest(value=value), \
@@ -293,17 +307,19 @@ class SeedPackageTest(unittest.TestCase):
     def test_daemon_start_gotmpdir_match_uses_normcase(self):
         # Windows normcase folds case and separators; simulate it on any host.
         import ntpath
-        value = "C:\\Users\\U\\WS\\Exec-Exits\\GoTmp\\exec_d"
-        with mock.patch.dict(dev.os.environ, {"GOTMPDIR": value}), \
-             mock.patch.object(dev.os.path, "normcase", ntpath.normcase), \
-             mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
-            dev.run_daemon_start(self.launcher, self.built, 123)
-        self.assertNotIn("GOTMPDIR", run.call_args.kwargs["env"])
-        with mock.patch.dict(dev.os.environ, {"GOTMPDIR": value}), \
-             mock.patch.object(dev.os.path, "normcase", lambda path: path), \
-             mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
-            dev.run_daemon_start(self.launcher, self.built, 123)
-        self.assertEqual(run.call_args.kwargs["env"]["GOTMPDIR"], value)
+        import posixpath
+        values = (
+            "C:\\Users\\U\\WS\\Exec-Exits\\GoTmp\\exec_d",
+            "C:\\Temp\\WS-GOTMP-0123456789AB\\exec_e",
+        )
+        for value in values:
+            for normcase, expect_drop in ((ntpath.normcase, True), (posixpath.normcase, False)):
+                with self.subTest(value=value, expect_drop=expect_drop), \
+                     mock.patch.dict(dev.os.environ, {"GOTMPDIR": value}), \
+                     mock.patch.object(dev.os.path, "normcase", normcase), \
+                     mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+                    dev.run_daemon_start(self.launcher, self.built, 123)
+                    self.assertEqual(run.call_args.kwargs["env"].get("GOTMPDIR"), None if expect_drop else value)
 
     def test_explicit_daemon_start_is_still_the_lifecycle_exception(self):
         with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
