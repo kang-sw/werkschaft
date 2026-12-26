@@ -197,7 +197,9 @@ func (c *conv) beginTurnWith(quiet, internalStart bool) {
 				}
 				rec.TurnOpen = true
 				openActivitySegment(rec, nowMs)
-				if !internalStart && !c.isInternalTurn() {
+				if internalStart || c.isInternalTurn() {
+					noteWSToolLossInternalTurnStart(rec)
+				} else {
 					noteWSToolLossTurnStart(rec)
 				}
 				c.pendingDuringTurn = false

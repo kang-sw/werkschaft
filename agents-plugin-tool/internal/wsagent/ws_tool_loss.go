@@ -346,6 +346,23 @@ func noteWSToolLossTurnStart(rec *Record) {
 	rec.WSToolLoss = wl
 }
 
+// noteWSToolLossInternalTurnStart keeps a pending entry matched to a record
+// whose turn identity moved for a daemon-internal turn (such as native
+// compaction), without superseding a held/attempted recovery or overwriting
+// wl.Turn (which wsToolLossReplaced uses to detect process replacement).
+func noteWSToolLossInternalTurnStart(rec *Record) {
+	wl := cloneWSToolLoss(rec.WSToolLoss)
+	if wl == nil {
+		return
+	}
+	switch wl.Stage {
+	case wsToolLossStageHeld, wsToolLossStageAttempted, wsToolLossStageContinuing:
+		ct := wsToolLossTurnIdentity(*rec)
+		wl.ContinuationTurn = &ct
+	}
+	rec.WSToolLoss = wl
+}
+
 // deliverSupersededWSToolLoss sends a mail noteWSToolLossTurnStart released,
 // before the new turn can settle.
 func (c *conv) deliverSupersededWSToolLoss() {

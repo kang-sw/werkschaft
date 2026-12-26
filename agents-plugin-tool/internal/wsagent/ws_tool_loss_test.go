@@ -1494,6 +1494,239 @@ func TestWSToolLossStopRetiredSummaryCancelsRecovery(t *testing.T) {
 	})
 }
 
+func setNativeCompactionModes(t *testing.T, h *leadHarness) {
+	t.Helper()
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	for _, key := range []string{
+		wsconfig.ItemCompactionLeadMode + "." + BackendClaude,
+		wsconfig.ItemCompactionWorkerMode + "." + BackendClaude,
+	} {
+		if err := resolver.Set(key, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	NotifyCompactionConfigChanged()
+}
+
+func countContinuationPrompts(h *leadHarness, worker bool) int {
+	want := wsToolLossContinuePrompt(worker)
+	count := 0
+	for _, op := range h.holders.opList() {
+		if holder, ok := strings.CutPrefix(op, "launch "); ok {
+			for _, input := range h.userInputs(holder) {
+				if input == want {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
+func TestWSToolLossNativeCompactReloadPreservesRecovery(t *testing.T) {
+	t.Parallel()
+	for _, after := range []bool{false, true} {
+		when := map[bool]string{false: "during_reload", true: "after_reload"}[after]
+		t.Run("worker/harness_compacting/"+when, func(t *testing.T) {
+			f := newLossFixture(t, "worker", true, func(h *leadHarness) {
+				setNativeCompactionModes(t, h)
+			})
+			c := f.holdOpen()
+			liveHolder := f.h.record(f.id).HolderID
+			f.h.holders.out(liveHolder, `{"type":"system","subtype":"status","status":"compacting"}`)
+			wstestutil.Wait(t, "worker harness compacting active", func() (bool, string) {
+				st := f.h.state(f.id)
+				return st.Status == StatusRunning && st.Compacting, fmt.Sprintf("status=%s compacting=%v", st.Status, st.Compacting)
+			})
+			if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageHeld || wl.ContinuationTurn == nil {
+				t.Fatalf("worker harness compacting entry = %+v, want held with ContinuationTurn", wl)
+			}
+			compactEnd := append([]string{
+				`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}}`,
+			}, endLines("", "")...)
+			if after {
+				f.h.holders.out(liveHolder, compactEnd...)
+				wstestutil.Wait(t, "worker harness compacting settled while held", func() (bool, string) {
+					st := f.h.state(f.id)
+					return !st.Compacting && st.Status != StatusRunning, fmt.Sprintf("status=%s compacting=%v", st.Status, st.Compacting)
+				})
+				f.requireMails()
+				f.reboot(nil)
+			} else {
+				_ = c
+				f.reboot(nil)
+				if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageHeld {
+					t.Fatalf("reload during worker harness compacting dropped entry: %+v", wl)
+				}
+				f.h.holders.out(liveHolder, compactEnd...)
+			}
+			var second string
+			wstestutil.Wait(t, "automatic continuation running after reload", func() (bool, string) {
+				rec := f.h.record(f.id)
+				second = rec.HolderID
+				return second != "" && second != f.holder && f.h.state(f.id).Status == StatusRunning &&
+						rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing,
+					fmt.Sprintf("holder=%q entry=%+v", second, rec.WSToolLoss)
+			})
+			f.requireMails()
+			f.h.holders.out(second, startLines("worker")...)
+			f.end(second, endLines("u2", "recovered after reload")...)
+			f.requireMails("recovered after reload")
+			f.requireDone()
+			if got := countContinuationPrompts(f.h, true); got != 1 {
+				t.Fatalf("automatic continuation count = %d, want 1", got)
+			}
+		})
+
+		forBothRoles(t, func(t *testing.T, role string) {
+			t.Run("typed_compact/"+when, func(t *testing.T) {
+				f := newLossFixture(t, role, role == "worker", func(h *leadHarness) {
+					setNativeCompactionModes(t, h)
+				})
+				c := f.holdOpen()
+				liveHolder := f.h.record(f.id).HolderID
+				if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: "compact"}}, f.h.opts.Now()); err != nil {
+					t.Fatal(err)
+				}
+				c.do(func() {
+					c.workflowModeStagedStamp = nil
+					c.kick()
+				})
+				wstestutil.Wait(t, "native /compact sent on held "+role, func() (bool, string) {
+					inputs := f.h.userInputs(liveHolder)
+					return len(inputs) >= 1 && inputs[len(inputs)-1] == "/compact", fmt.Sprintf("inputs=%q", inputs)
+				})
+				if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageHeld || wl.ContinuationTurn == nil {
+					t.Fatalf("native /compact entry = %+v, want held with ContinuationTurn", wl)
+				}
+				f.h.holders.out(liveHolder, `{"type":"system","subtype":"status","status":"compacting"}`)
+				wstestutil.Wait(t, "native /compact compacting active on "+role, func() (bool, string) {
+					st := f.h.state(f.id)
+					return st.Status == StatusRunning && st.Compacting, fmt.Sprintf("status=%s compacting=%v", st.Status, st.Compacting)
+				})
+				compactEnd := append([]string{
+					`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}`,
+				}, endLines("", "")...)
+				if after {
+					c.do(func() { c.workflowModeStagedStamp = &stagedWorkflowModeStamp{} })
+					f.h.holders.out(liveHolder, compactEnd...)
+					wstestutil.Wait(t, "native /compact finished while held", func() (bool, string) {
+						st := f.h.state(f.id)
+						return !st.Compacting && st.Status != StatusRunning, fmt.Sprintf("status=%s compacting=%v", st.Status, st.Compacting)
+					})
+					if role == "worker" {
+						f.requireMails()
+					}
+					f.reboot(nil)
+				} else {
+					f.reboot(nil)
+					if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageHeld {
+						t.Fatalf("reload during native /compact dropped entry: %+v", wl)
+					}
+					f.h.holders.out(liveHolder, compactEnd...)
+				}
+				var second string
+				wstestutil.Wait(t, "automatic continuation running after typed /compact reload", func() (bool, string) {
+					rec := f.h.record(f.id)
+					second = rec.HolderID
+					return second != "" && second != f.holder && f.h.state(f.id).Status == StatusRunning &&
+							rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing,
+						fmt.Sprintf("holder=%q entry=%+v", second, rec.WSToolLoss)
+				})
+				if role == "worker" {
+					f.requireMails()
+				}
+				f.h.holders.out(second, startLines(role)...)
+				f.end(second, endLines("u2", "recovered after reload")...)
+				if role == "worker" {
+					f.requireMails("recovered after reload")
+				}
+				f.requireDone()
+				if got := countContinuationPrompts(f.h, role == "worker"); got != 1 {
+					t.Fatalf("automatic continuation count = %d, want 1", got)
+				}
+			})
+		})
+	}
+}
+
+func TestWSToolLossContinuingInternalCompactionClearsOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("mid_turn_compacting_and_reload", func(t *testing.T) {
+		f := newLossFixture(t, "worker", true, func(h *leadHarness) {
+			setNativeCompactionModes(t, h)
+		})
+		second := f.loseAndEnd()
+		mailMark := f.h.record(f.id).WSToolLoss.Mail.Mark
+		f.h.holders.out(second, startLines("worker")...)
+		f.h.holders.out(second,
+			`{"type":"system","subtype":"status","status":"compacting"}`,
+			`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}}`,
+		)
+		f.h.sync(f.id, second)
+		f.reboot(nil)
+		if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageContinuing {
+			t.Fatalf("continuing entry lost across compaction reload: %+v", wl)
+		}
+		f.requireMails()
+		f.end(second, endLines("u2", "recovered report")...)
+		f.requireMails("recovered report")
+		f.requireDone()
+		if lt := f.h.record(f.id).LastTurn; lt == nil || lt.Mark < mailMark {
+			t.Fatalf("LastTurn = %+v, want Mark >= %d", lt, mailMark)
+		}
+		if got := countContinuationPrompts(f.h, true); got != 1 {
+			t.Fatalf("automatic continuation count = %d, want 1", got)
+		}
+	})
+	t.Run("internal_turn_start_then_older_daemon_settles", func(t *testing.T) {
+		f := newLossFixture(t, "worker", true, func(h *leadHarness) {
+			setNativeCompactionModes(t, h)
+		})
+		second := f.loseAndEnd()
+		c := f.conv()
+		var mailMark uint64
+		c.do(func() {
+			mailMark = c.rec.WSToolLoss.Mail.Mark
+			_ = c.update(func(rec *Record) {
+				rec.LastTurnStartedAt = f.h.opts.Now().UnixMilli()
+				rec.setTurnStartSeq(max(c.seq, c.lineOpen) + 1)
+				noteWSToolLossInternalTurnStart(rec)
+			})
+		})
+		if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageContinuing {
+			t.Fatalf("continuing entry after internal compaction = %+v", wl)
+		}
+		// Simulate an older daemon settling the continuation (LastTurn.Mark >= Mail.Mark)
+		// without knowing about ws_tool_loss; reopening must clear without a second mail.
+		f.reboot(func() {
+			f.h.editRecord(f.id, func(rec map[string]any) {
+				delete(rec, "turn_open")
+				rec["last_turn"] = map[string]any{"mark": mailMark, "result": map[string]any{"status": TurnDone}}
+			})
+		})
+		eventually(t, "settled continuation cleared after internal compaction", func() bool { return f.h.record(f.id).WSToolLoss == nil })
+		f.settled()
+		f.requireMails()
+		_ = second
+	})
+}
+
+func TestWSToolLossGenuineSteerPromotesInternalTurn(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "worker", true)
+	c := f.holdOpen()
+	c.do(func() {
+		c.compactInternalTurn = true
+		c.noteGenuineSteer()
+	})
+	f.settled()
+	f.requireMails(warned{"held result"})
+	if wl := f.h.record(f.id).WSToolLoss; wl != nil {
+		t.Fatalf("genuine steer promoting internal turn retained recovery: %+v", wl)
+	}
+}
+
 func TestClaudeMCPMissingToolAnswer(t *testing.T) {
 	t.Parallel()
 	const name = "mcp__ws__do"
