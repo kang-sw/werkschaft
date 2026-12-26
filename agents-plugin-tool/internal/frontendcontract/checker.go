@@ -73,6 +73,8 @@ type model struct {
 	writes           map[slot][]ast.Expression
 	tainted          map[slot]bool
 	kinds            map[slot]string
+	dynamicGlobals   bool
+	callers          map[ast.Node]Caller
 }
 type context struct {
 	scope  *scope
@@ -413,8 +415,11 @@ func (m *model) emit(rule string, n ast.Node) { m.emitVia(rule, n, nil) }
 // emitVia de-duplicates per node, rule and caller chain so a helper reached
 // from both an allowlisted and an unlisted caller reports both paths.
 func (m *model) emitVia(rule string, n ast.Node, via []Caller) {
-	v := Violation{Rule: rule, Callers: append([]Caller(nil), via...)}
-	dedup := rule + "\x00" + v.via("\x00")
+	v := Violation{Rule: rule, Callers: via}
+	dedup := rule
+	if len(via) > 0 {
+		dedup += "\x00" + v.via("\x00")
+	}
 	if m.emitted[n] == nil {
 		m.emitted[n] = map[string]bool{}
 	}
@@ -426,21 +431,24 @@ func (m *model) emitVia(rule string, n ast.Node, via []Caller) {
 	if path == "" {
 		return
 	}
+	v.Callers = append([]Caller(nil), via...)
 	v.File, v.Symbol, v.Line, v.Col = path, m.sites[n].symbol, line, col
-	key := fmt.Sprintf("%s:%d:%d\x00%s", v.Key(), line, col, v.via("\x00"))
+	key := fmt.Sprintf("%s:%d:%d\x00%s", v.Key(), line, col, dedup)
 	m.violations[key] = v
 }
 
 // frame appends f's named lexical frame; anonymous callbacks share their
 // owner's symbol, so consecutive duplicates collapse.
 func (m *model) frame(via []Caller, f *function) []Caller {
-	src := m.sources[f.node]
-	if src == nil {
-		return via
+	c, ok := m.callers[f.node]
+	if !ok {
+		if src := m.sources[f.node]; src != nil {
+			path, _, _ := src.Location(f.node.Idx0())
+			c = Caller{path, m.sites[f.node].symbol}
+		}
+		m.callers[f.node] = c
 	}
-	path, _, _ := src.Location(f.node.Idx0())
-	c := Caller{path, m.sites[f.node].symbol}
-	if path == "" || (len(via) > 0 && via[len(via)-1] == c) {
+	if c.File == "" || (len(via) > 0 && via[len(via)-1] == c) {
 		return via
 	}
 	return append(via[:len(via):len(via)], c)
@@ -477,7 +485,7 @@ func Analyze(p *Parsed) []Violation { return AnalyzeAll([]*Parsed{p}) }
 
 // AnalyzeAll links relative module helpers before checking any callback.
 func AnalyzeAll(parsed []*Parsed) []Violation {
-	m := &model{sites: map[ast.Node]site{}, funcs: map[ast.Expression]*function{}, violations: map[string]Violation{}, emitted: map[ast.Node]map[string]bool{}, parents: map[ast.Node]ast.Node{}, sources: map[ast.Node]*Parsed{}, modules: map[string]*scope{}, namespaces: map[ast.Expression]*scope{}, namespaceObjects: map[*scope]ast.Expression{}}
+	m := &model{sites: map[ast.Node]site{}, funcs: map[ast.Expression]*function{}, violations: map[string]Violation{}, emitted: map[ast.Node]map[string]bool{}, parents: map[ast.Node]ast.Node{}, sources: map[ast.Node]*Parsed{}, modules: map[string]*scope{}, namespaces: map[ast.Expression]*scope{}, namespaceObjects: map[*scope]ast.Expression{}, callers: map[ast.Node]Caller{}}
 	for _, p := range parsed {
 		m.parsed = p
 		mod := ""

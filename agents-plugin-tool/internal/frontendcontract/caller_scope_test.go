@@ -46,6 +46,26 @@ func TestFrontendSourceContractScrollReadCallerScope(t *testing.T) {
 			ceiling: 1,
 		},
 		{
+			name:    "outer-ancestor-row",
+			parts:   []string{"function measure(){ return el.getBoundingClientRect(); } function mid(){ return measure(); } function place(){ return mid(); } el.addEventListener('scroll', place);"},
+			allow:   registration + placeRow,
+			ceiling: 1,
+		},
+		{
+			// The nearest caller row is the one used; a redundant outer row goes stale.
+			name:    "nearest-caller-row",
+			parts:   []string{"function measure(){ return el.getBoundingClientRect(); } function mid(){ return measure(); } function place(){ return mid(); } el.addEventListener('scroll', place);"},
+			allow:   registration + placeRow + "scroll-listener-read\tfixture.js\tmid\tdebt\tlegacy mid\tmigrate mid\n",
+			ceiling: 2,
+			want:    []string{"stale allowlist row: scroll-listener-read\tfixture.js\tplace"},
+		},
+		{
+			name:    "recursive-helper",
+			parts:   []string{"function measure(){ if (a) place(); return el.scrollTop; } function place(){ if (b) place(); return measure(); } el.addEventListener('scroll', place);"},
+			allow:   registration + placeRow,
+			ceiling: 1,
+		},
+		{
 			name:    "new-unlisted-listener",
 			parts:   []string{"function measure(){ return el.getBoundingClientRect(); } function place(){ return measure(); } function other(){ return el.scrollTop; } el.addEventListener('scroll', place); el.addEventListener('scroll', other);"},
 			allow:   registration + placeRow,

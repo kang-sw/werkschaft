@@ -14,20 +14,14 @@ import (
 // catch, compound/update writes, function/class names, missing initializers,
 // and writes on window/globalThis/self taint the slot. Top-level bindings share
 // one global slot per name across every analyzed unit because classic scripts
-// share globals. Unknown receivers stay DOM mutations.
+// share globals. Block-nested let/const bindings taint their slot because
+// the model has function scopes only. Unknown receivers stay DOM mutations.
+// The method/constructor/global tables live in classification.go.
 
 type slot struct {
 	scope *scope
 	name  string
 }
-
-var nonDOMMethodKind = map[string]string{"add": "set", "replace": "string"}
-var setConstructors = words("Set WeakSet")
-var stringMethods = words(`
- replace replaceAll toLowerCase toUpperCase toLocaleLowerCase toLocaleUpperCase
- trim trimStart trimEnd padStart padEnd slice substring substr concat repeat normalize
-`)
-var globalObjects = words("window globalThis self")
 
 // indexWrites runs once after m.index so slots see every declaration.
 func (m *model) indexWrites() {
@@ -67,6 +61,24 @@ func (m *model) indexWrites() {
 			m.tainted[m.slotOf(s, n)] = true
 		}
 	}
+	// mentions taints every name a region that m.index never visits mentions
+	// (parameter lists, class heritage, computed method keys), so writes hidden
+	// there still fail closed.
+	var mentions func(s *scope, n ast.Node)
+	mentions = func(s *scope, n ast.Node) {
+		if n == nil {
+			return
+		}
+		if id, ok := n.(*ast.Identifier); ok {
+			taint(s, id.Name.String())
+		}
+		if p, ok := n.(*ast.PropertyShort); ok {
+			taint(s, p.Name.Name.String())
+		}
+		for _, c := range children(n) {
+			mentions(s, c)
+		}
+	}
 	for n, st := range m.sites {
 		s := st.scope
 		switch x := n.(type) {
@@ -82,8 +94,15 @@ func (m *model) indexWrites() {
 			if x.Name != nil {
 				taint(s, x.Name.Name.String())
 			}
+			if x.SuperClass != nil {
+				mentions(s, x.SuperClass)
+			}
+		case *ast.MethodDefinition:
+			if x.Computed {
+				mentions(s, x.Key)
+			}
 		case *ast.Binding:
-			if id, ok := x.Target.(*ast.Identifier); ok && x.Initializer != nil {
+			if id, ok := x.Target.(*ast.Identifier); ok && x.Initializer != nil && !m.blockLexical(x) {
 				sl := m.slotOf(s, id.Name.String())
 				m.writes[sl] = append(m.writes[sl], x.Initializer)
 			} else {
@@ -96,6 +115,14 @@ func (m *model) indexWrites() {
 			} else if dot, ok := x.Left.(*ast.DotExpression); ok {
 				if g, ok := dot.Left.(*ast.Identifier); ok && globalObjects[g.Name.String()] {
 					m.tainted[slot{nil, dot.Identifier.Name.String()}] = true
+				}
+			} else if br, ok := x.Left.(*ast.BracketExpression); ok {
+				if g, ok := br.Left.(*ast.Identifier); ok && globalObjects[g.Name.String()] {
+					if key, ok := br.Member.(*ast.StringLiteral); ok {
+						m.tainted[slot{nil, key.Value.String()}] = true
+					} else {
+						m.dynamicGlobals = true
+					}
 				}
 			} else {
 				taint(s, targetNames(x.Left)...)
@@ -122,23 +149,33 @@ func (m *model) indexWrites() {
 		case *ast.ArrowFunctionLiteral:
 			list = x.ParameterList
 		}
-		if list == nil {
-			continue
+		if list != nil {
+			mentions(f.scope, list)
 		}
-		var walk func(ast.Node)
-		walk = func(n ast.Node) {
-			if id, ok := n.(*ast.Identifier); ok {
-				taint(f.scope, id.Name.String())
-			}
-			if p, ok := n.(*ast.PropertyShort); ok {
-				taint(f.scope, p.Name.Name.String())
-			}
-			for _, c := range children(n) {
-				walk(c)
-			}
-		}
-		walk(list)
 	}
+}
+
+// blockLexical reports a let/const binding nested in a block, loop or switch
+// rather than a function body or program statement list. Such a binding is
+// declared at the enclosing function scope by this model, so uses outside its
+// block (which really see an outer binding) would otherwise share its slot.
+func (m *model) blockLexical(b *ast.Binding) bool {
+	switch decl := m.parents[b].(type) {
+	case *ast.ForLoopInitializerLexicalDecl:
+		return true
+	case *ast.LexicalDeclaration:
+		switch container := m.parents[decl].(type) {
+		case *ast.Program:
+			return false
+		case *ast.BlockStatement:
+			switch m.parents[container].(type) {
+			case *ast.FunctionLiteral, *ast.ArrowFunctionLiteral:
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // targetNames lists identifiers a binding or assignment target writes.
@@ -230,7 +267,7 @@ func (m *model) slotKind(sl slot, seen map[slot]bool) string {
 	seen[sl] = true
 	defer delete(seen, sl)
 	kind := ""
-	if !m.tainted[sl] {
+	if !m.tainted[sl] && (sl.scope != nil || !m.dynamicGlobals) {
 		for i, w := range m.writes[sl] {
 			k := m.valueKind(w, seen)
 			if k == "" || (i > 0 && k != kind) {
