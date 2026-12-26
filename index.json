@@ -327,7 +327,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T05:15:23Z"
+        "touched_at": "2026-12-26T05:15:46Z",
+        "impl": {
+          "branch": "impl/develop/carol-tank-thaw"
+        }
       }
     },
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
