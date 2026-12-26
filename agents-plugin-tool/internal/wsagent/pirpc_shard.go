@@ -82,10 +82,12 @@ func pirpcSlotHTTPDigest(home string) string {
 // The entry's absolute path includes the bundle digest. The final environment
 // includes the absolute account home. Neither the conversation cwd nor the
 // private open line belongs to the shared process or its fingerprint.
-func pirpcShardProfile(cmd *exec.Cmd, home string) string {
+func pirpcShardProfile(role string, cmd *exec.Cmd, home string) string {
 	env := slices.Clone(cmd.Env)
 	slices.Sort(env)
-	profile := strings.Join(cmd.Args, "\x00") + "\x00\x00" + strings.Join(env, "\x00")
+	// The role is an explicit digest input, so lead and worker shards stay
+	// apart even if their argv and environment were ever equal.
+	profile := normalizeShardRole(role) + "\x00\x00" + strings.Join(cmd.Args, "\x00") + "\x00\x00" + strings.Join(env, "\x00")
 	if digest := pirpcSlotHTTPDigest(home); digest != "" {
 		profile += "\x00\x00" + digest
 	}
@@ -93,27 +95,32 @@ func pirpcShardProfile(cmd *exec.Cmd, home string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func pirpcHostArgs(st wspiruntime.RuntimeStatus, mode string) []string {
+// The shared host takes its role as the argument after --mux.
+func pirpcHostArgs(st wspiruntime.RuntimeStatus, mode string, extra ...string) []string {
+	args := append([]string{mode}, extra...)
 	if st.EntryPath == "" { // A Go stand-in implements the host directly.
-		return []string{mode}
+		return args
 	}
-	return []string{st.EntryPath, mode}
+	return append([]string{st.EntryPath}, args...)
 }
 
 func (b PiRPCBackend) launchCommand(ctx context.Context, spec StartSpec, cwd string) (*exec.Cmd, error) {
 	shared := b.requiresShard(spec)
 	mode := "--stdio"
+	role := shardRole(spec)
+	var hostExtra []string
 	if shared {
 		if _, ok := spec.Holder.host.(wsholder.ShardHost); !ok {
 			return nil, errors.New("pi-rpc backend: shared sessions require a shard holder")
 		}
 		mode = "--mux"
+		hostExtra = []string{role}
 	}
 	st, err := b.resolveRuntime()
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(st.BinaryPath, pirpcHostArgs(st, mode)...)
+	cmd := exec.Command(st.BinaryPath, pirpcHostArgs(st, mode, hostExtra...)...)
 	cmd.Dir = cwd
 	cmd.Env = st.Env(pirpcEnv(spec))
 	if shared {
@@ -129,7 +136,7 @@ func (b PiRPCBackend) launchCommand(ctx context.Context, spec StartSpec, cwd str
 		spec.Holder.shardKey = &wsholder.ShardKey{
 			Harness: BackendPiRPC,
 			Slot:    wscred.NormalizeAccountSlotID(spec.AccountSlotID),
-			Profile: pirpcShardProfile(cmd, spec.AccountConfigDir),
+			Profile: pirpcShardProfile(role, cmd, spec.AccountConfigDir),
 			CredGen: spec.Holder.credGen,
 		}
 		spec.Holder.shardStartErr = ctx.Err

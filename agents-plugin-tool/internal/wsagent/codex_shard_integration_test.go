@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -157,9 +158,12 @@ func (f *codexShardHarness) checkThread(rec Record, method string) {
 		f.t.Fatalf("wrong host cwd, home or arguments on %s", holder)
 	}
 	for name := range spawn.Env {
-		if strings.HasPrefix(name, "WS_HOSTED_SESSION") || name == EnvMCPSessionToken || name == EnvAgentSessionKey {
+		if strings.HasPrefix(name, "WS_HOSTED_") || name == EnvMCPSessionToken || name == EnvAgentSessionKey || name == wsharnessenv.WorkerToken {
 			f.t.Fatalf("host inherited %s", name)
 		}
+	}
+	if marker, set := spawn.Env[wsharnessenv.WorkerMarker]; set == rec.Lead || set && marker != "1" {
+		f.t.Fatalf("wrong worker marker %q (set %v) on %s", marker, set, holder)
 	}
 	opens := f.host.acpInputs(holder, method)
 	if len(opens) != 1 || jsonAt(opens[0], "cwd") != rec.workDir() {
@@ -203,11 +207,16 @@ func (f *codexShardHarness) endTurn(rec Record, info string) {
 func TestCodexShardRunnerLeadWorker(t *testing.T) {
 	f := newCodexShardHarness(t)
 	lead, worker := f.startLead("slot-a"), f.startWorker()
-	f.checkThread(lead, "thread/start")
-	f.checkThread(worker, "thread/start")
+	lead2, worker2 := f.startLead("slot-a"), f.startWorker()
+	for _, rec := range []Record{lead, worker, lead2, worker2} {
+		f.checkThread(rec, "thread/start")
+	}
 	launches := f.host.launches()
-	if len(launches) != 2 || launches[0].key != launches[1].key || lead.HostPID != worker.HostPID || lead.HolderID == worker.HolderID {
-		t.Fatal("ordinary lead and worker did not share a shard through distinct holders")
+	if len(launches) != 4 || launches[0].key != launches[2].key || launches[1].key != launches[3].key || launches[0].key.Profile == launches[1].key.Profile {
+		t.Fatal("shard keys did not split by role alone")
+	}
+	if lead.HostPID == worker.HostPID || lead.HostPID != lead2.HostPID || worker.HostPID != worker2.HostPID || lead.HolderID == lead2.HolderID || worker.HolderID == worker2.HolderID {
+		t.Fatal("shards were not shared per role through distinct holders")
 	}
 	if lead.SessionID == worker.SessionID || lead.MCPToken == worker.MCPToken || lead.workDir() == worker.workDir() {
 		t.Fatal("lead and worker must have distinct threads, bearers and working directories")

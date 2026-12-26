@@ -337,7 +337,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if agyShardEligible(spec, rawEnv) {
 		args = agyShardLaunchArgs(pre, slotHome)
 		cmdDir = agyShardNeutralDir()
-		cmdEnv = agyScrubHostedSessionEnv(rawEnv)
+		cmdEnv = agyShardEnv(rawEnv, shardRole(spec))
 		resolvedArgv := append([]string{command}, args...)
 		slot := wscred.NormalizeAccountSlotID(spec.AccountSlotID)
 		releaseShardGate, err := agyAcquireShardSlot(ctx, slot)
