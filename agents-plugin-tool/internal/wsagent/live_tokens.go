@@ -23,6 +23,9 @@ const (
 	liveTokenRetention = 10 * time.Minute
 	// maxRetiredLiveTokens caps the revoked tokens kept; the oldest go first.
 	maxRetiredLiveTokens = 1024
+	// maxIdleTouchedTokens caps the touched buffer kept between publications,
+	// so a startup batch does not leave a large one behind.
+	maxIdleTouchedTokens = 64
 )
 
 type retiredLiveToken struct {
@@ -89,6 +92,9 @@ func (r *Runner) publishLiveTokensLocked() {
 	}
 	clear(s.touched)
 	s.touched = s.touched[:0]
+	if cap(s.touched) > maxIdleTouchedTokens {
+		s.touched = nil
+	}
 	if !changed {
 		return
 	}
@@ -97,6 +103,10 @@ func (r *Runner) publishLiveTokensLocked() {
 		drop++
 	}
 	s.retired = slices.Delete(s.retired, 0, drop)
+	if cap(s.retired) > 2*maxRetiredLiveTokens {
+		// A large batch was revoked at once; keep only what the cap allows.
+		s.retired = append(make([]retiredLiveToken, 0, len(s.retired)), s.retired...)
+	}
 	active := make([]string, 0, len(s.active))
 	for token := range s.active {
 		active = append(active, token)

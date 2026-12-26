@@ -640,32 +640,52 @@ func (r *Runner) mcpTokenEligibleForRecovery(rec Record) bool {
 	return true
 }
 
+// pendingMCPToken is one persisted token to register for startup recovery.
+type pendingMCPToken struct {
+	token    string
+	recovery *mcpPendingRecovery
+}
+
+// newPendingMCPToken prepares token's registration for conversation replyID.
+// It draws the attempt ID, so call it without r.mu.
+func newPendingMCPToken(replyID, token string) pendingMCPToken {
+	return pendingMCPToken{token, &mcpPendingRecovery{
+		replyID:   replyID,
+		attemptID: newRecoveryAttemptID(),
+		done:      make(chan struct{}),
+	}}
+}
+
 // registerPendingMCPRecovery registers token as pending startup recovery for
-// conversation replyID. Call synchronously during startup before conversation
-// loops or HTTP proxy requests can observe the runner.
+// conversation replyID.
 func (r *Runner) registerPendingMCPRecovery(replyID, token string) {
-	if replyID == "" || token == "" {
+	r.registerPendingMCPRecoveries([]pendingMCPToken{newPendingMCPToken(replyID, token)})
+}
+
+// registerPendingMCPRecoveries registers tokens in order and publishes them
+// once for redaction. Call synchronously during startup before conversation
+// loops or HTTP proxy requests can observe the runner.
+func (r *Runner) registerPendingMCPRecoveries(tokens []pendingMCPToken) {
+	if len(tokens) == 0 {
 		return
 	}
-	attemptID := newRecoveryAttemptID()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer r.publishLiveTokensLocked()
-	if r.mcpTokens[token] != nil {
-		return
+	for _, t := range tokens {
+		replyID := t.recovery.replyID
+		if replyID == "" || t.token == "" || r.mcpTokens[t.token] != nil {
+			continue
+		}
+		r.clearPendingMCPRecoveryLocked(replyID, t.token)
+		if r.mcpPending == nil {
+			r.mcpPending = map[string]*mcpPendingRecovery{}
+			r.mcpPendingByID = map[string]string{}
+		}
+		r.mcpPending[t.token] = t.recovery
+		r.mcpPendingByID[replyID] = t.token
+		r.touchLiveTokenLocked(t.token)
 	}
-	r.clearPendingMCPRecoveryLocked(replyID, token)
-	if r.mcpPending == nil {
-		r.mcpPending = map[string]*mcpPendingRecovery{}
-		r.mcpPendingByID = map[string]string{}
-	}
-	r.mcpPending[token] = &mcpPendingRecovery{
-		replyID:   replyID,
-		attemptID: attemptID,
-		done:      make(chan struct{}),
-	}
-	r.mcpPendingByID[replyID] = token
-	r.touchLiveTokenLocked(token)
 }
 
 // clearPendingMCPRecovery removes and signals any pending startup recovery
