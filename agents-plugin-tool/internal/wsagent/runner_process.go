@@ -478,6 +478,12 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		// An agent.spawn child delegates through agent.spawn only.
 		RemoveSubagents: RemovesSubagents(rec),
 	}
+	if attach && rec.heldNativeAuto() && c.r.supportsNativeClassification(rec.Backend) {
+		// The record binds native auto to this very holder, so its init may
+		// report auto even once replay no longer holds it. ApprovalStrategy
+		// stays Manual; the runner flags follow the ownership match.
+		spec.HeldNativeAuto = true
+	}
 	if c.silent != nil {
 		spec.silentReport = true
 		spec.RemoveSubagents = true
@@ -750,6 +756,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
 		c.update(func(rec *Record) {
 			rec.resetHolder(id, pid)
+			rec.HolderNativeAutoID = cutoverHolder(strategy == ApprovalStrategyNativeAuto, id)
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
 			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0

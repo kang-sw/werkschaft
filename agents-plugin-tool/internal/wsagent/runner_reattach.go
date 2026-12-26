@@ -319,6 +319,17 @@ func (c *conv) checkReattach() {
 					fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin permission admission (advisory; applies on next launch): %v\n", c.rec.ReplyID, err)
 				}
 				if !c.workerRejoined {
+					// A holder the record binds to a native-auto launch keeps its
+					// classifier without a replayed init (one the ring evicted).
+					// Set before replay so its lines see the flags.
+					if !rec.Lead && rec.heldNativeAuto() && c.r.supportsNativeClassification(rec.Backend) && c.proc != nil {
+						c.setStatus(func() { c.launchedNativeAuto = true; c.reattachedNativeAuto = true })
+						if c.r.escalations != nil {
+							c.r.escalations.SetChildGeneration(rec.ReplyID, c.procGen)
+						}
+					} else if rec.HolderNativeAutoID != "" && rec.HolderNativeAutoID != rec.HolderID {
+						fmt.Fprintf(c.r.opts.Log, "agent %s: held native-auto binding %s is stale for holder %s; live auto init stays refused\n", rec.ReplyID, rec.HolderNativeAutoID, rec.HolderID)
+					}
 					c.r.restoreToken(c.record())
 					c.restoreWorkerMCP()
 					c.events = c.proc.Events()
