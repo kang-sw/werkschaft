@@ -400,6 +400,9 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
+    "261226-bug-wsdoc-ticketrefcache-per-root-budget-and-pruning": {
+      "registered_at": "2026-12-26T07:54:16Z"
+    },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
     },
