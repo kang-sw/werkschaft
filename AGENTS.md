@@ -177,7 +177,7 @@ Keep unrelated untracked files out; never stage `.codex` unless asked.
   `ai-docs/ref/`; archive: `ai-docs/.old/`.
 - Caller-visible behavior is the test suite; the code is the structure; a
   non-derivable trap is a comment at the site that bites.
-- Process budget: 3 resident `ws-mcp` processes in steady state; draining superseded Core processes retained transiently across graceful reloads are outside that count and have no hard numeric ceiling, with prolonged residency surfaced via alert-only max-age / retirement-parking logs.
+- Process budget: 3 resident `ws-mcp` in steady state (draining superseded Core across graceful reload exempt, alert-only; `performance.md` Rule 6).
 
 ## Ticket System
 
