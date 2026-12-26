@@ -621,7 +621,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T23:14:28Z"
+        "touched_at": "2026-12-26T23:15:01Z",
+        "impl": {
+          "branch": "impl/develop/flop-roman-quilt"
+        }
       }
     },
     "261227-chore-browser-test-stale-expectations-batch-4": {
