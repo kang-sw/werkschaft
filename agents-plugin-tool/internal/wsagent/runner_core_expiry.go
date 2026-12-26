@@ -18,7 +18,7 @@ func historicalExpiryIdle(rec Record) bool {
 		rec.TurnOpen || rec.DurableTurn != nil || len(rec.DurableSteers) != 0 ||
 		len(rec.DurableInboxClaims) != 0 || rec.PendingCompaction != nil || rec.QuotaContinuation != nil ||
 		rec.BoardSidecarRequest != "" || rec.UnansweredInputs != nil || rec.CloseAfterReport ||
-		rec.DeadBindingClosure != nil ||
+		rec.DeadBindingClosure != nil || rec.WSToolLoss != nil ||
 		len(rec.Mail)+len(rec.Queued)+len(rec.Reports)+len(rec.Steered) != 0 {
 		return false
 	}

@@ -432,6 +432,14 @@ func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies, replayInit
 // absent keeps that connected status back: it would clear the broken
 // server before the forced check could see the evicted table.
 func (m *claudeMapper) initMCPEvents(init claudeInit, replayInit bool) []Event {
+	for _, tool := range init.Tools {
+		if claudeMCPServer(tool) == ReservedMCPServer {
+			if m.initWSToolsSeen == nil {
+				m.initWSToolsSeen = map[string]bool{}
+			}
+			m.initWSToolsSeen[tool] = true
+		}
+	}
 	state := m.initWSTools(init, replayInit)
 	out := claudeMCPEvents(init)
 	if state == initWSToolsMissing && len(out) > 0 {

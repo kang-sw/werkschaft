@@ -717,7 +717,7 @@ func (c *conv) finishedIdleChild() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	if rec.TurnOpen || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
+	if rec.TurnOpen || rec.WSToolLoss != nil || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
 		return false
 	}
 	// keepsAwakeLocked without its background count: idleNow above already

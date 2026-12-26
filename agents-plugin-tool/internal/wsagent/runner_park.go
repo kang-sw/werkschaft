@@ -50,7 +50,7 @@ func (r *Runner) canPark() bool {
 func (r *Runner) recordParkable(rec Record) bool {
 	if rec.CloseAfterReport || rec.Lead || rec.Parent == nil || rec.ClosedAt != "" || rec.handedOff() || rec.HolderID != "" ||
 		rec.ActivityStartedAt != 0 ||
-		rec.TurnOpen || rec.BoardSidecarRequest != "" || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil {
+		rec.TurnOpen || rec.BoardSidecarRequest != "" || rec.DurableTurn != nil || rec.PendingCompaction != nil || rec.QuotaContinuation != nil || rec.WSToolLoss != nil {
 		return false
 	}
 	if r.durableProcess(rec.Backend) {

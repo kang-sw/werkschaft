@@ -530,6 +530,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	}
 	c.setStatus(func() {
 		c.proc, c.activeMode, c.dashboardControlEffective = proc, activeMode, dashboardControlEffective
+		c.procGen++
 		c.failedStart = nil
 		c.startCredGen = startCredGen
 		c.installedCatalogHash = catalogHash
@@ -554,6 +555,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	if attach {
 		c.clearReplay()
 		c.replaying, c.seq = true, rec.HolderSeq
+		c.wsToolLoss = wsToolLossState{attachSeq: rec.HolderSeq}
 		return nil
 	}
 	c.authRefreshLaunched()

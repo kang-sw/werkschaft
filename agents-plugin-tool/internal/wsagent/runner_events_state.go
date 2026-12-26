@@ -244,6 +244,10 @@ func (c *conv) closeIfPermitted(done func() bool) (bool, error) {
 // that marks the conversation closed, and reports whether it closed. It
 // runs in the loop.
 func (c *conv) closeIf(done func() bool) bool {
+	if wl := c.rec.WSToolLoss; wl != nil && wl.Mail != nil {
+		// Before the new open generation, which would refuse the held report.
+		c.deliverHeldWSToolLossMail()
+	}
 	selection := c.r.permissionSlot(c.rec.ReplyID, c.dir)
 	selection.admission.Lock()
 	c.wmu.Lock()

@@ -110,11 +110,14 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 			out = append(out, m.batches.endCall(b.ToolUseID, b.IsError, len(resText), now)...)
 			if b.IsError && strings.HasPrefix(name, "mcp__") {
 				// A failed MCP tool call may be a server that went away.
-				refresh := ""
-				if strings.Contains(strings.ToLower(resText), "no such tool available") {
-					refresh = claudeMCPServer(name)
+				server, refresh := claudeMCPServer(name), ""
+				if server == ReservedMCPServer && !m.offeredWSTool(name) {
+					// The model named a tool this process never had.
+					server = ""
+				} else if strings.Contains(strings.ToLower(resText), "no such tool available") {
+					refresh = server
 				}
-				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh})
+				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh, MCPFailedServer: server})
 			}
 			if !b.IsError && strings.HasPrefix(name, "mcp__") && !strings.HasSuffix(name, claudeReconnectLever) {
 				out = append(out, Event{MCPToolsAvailable: claudeMCPServer(name)})
@@ -129,6 +132,36 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 		}
 	}
 	return out
+}
+
+// offeredWSTool reports whether this process was given ws tool name, as far
+// as its inits and its launch tell. With no evidence either way it was.
+func (m *claudeMapper) offeredWSTool(name string) bool {
+	if claudeMCPServer(name) != ReservedMCPServer {
+		return false
+	}
+	if m.initWSToolsSeen[name] {
+		return true
+	}
+	if m.lead() {
+		return len(m.initWSToolsSeen) == 0 && (m.spec.MCPSession != nil || m.spec.WSMCP != nil)
+	}
+	known := false
+	for _, rule := range claudeAllowedRules(m.spec) {
+		if claudeMCPServer(rule) == ReservedMCPServer {
+			if rule == name {
+				return true
+			}
+			known = true
+		}
+	}
+	if known {
+		return false
+	}
+	// A rejoined process has no launch rules, only its profile's list.
+	return len(m.spec.Profile.WSTools) == 0 || slices.ContainsFunc(m.spec.Profile.WSTools, func(tool string) bool {
+		return claudeMCPToolName(ReservedMCPServer, tool) == name
+	})
 }
 
 // resultTool is resultTool under the name the attached ws-mcp's server has

@@ -133,6 +133,7 @@ func (c *conv) beginTurn(quiet bool) {
 		return
 	}
 	c.prepareTurnGen()
+	c.resetWSToolLossTurn()
 	c.acpRecoveryRetried = false
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
@@ -188,8 +189,10 @@ func (c *conv) beginTurn(quiet bool) {
 				}
 				rec.TurnOpen = true
 				openActivitySegment(rec, nowMs)
+				noteWSToolLossTurnStart(rec)
 				c.pendingDuringTurn = false
 			})
+			c.deliverSupersededWSToolLoss()
 		}
 		c.started()
 	}
@@ -379,6 +382,9 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
+	// Read before the reason is dropped and the error rewritten below.
+	c.wsToolLoss.qualified = c.wsToolLossQualifies(turnErr, reason, wasCompactInternal || wasAlarmCheckOnly || compactCommand || wasCompacting)
+	clean := turnErr == "" && reason != wslive.TurnAborted
 	reportable := ran && !keepOpen && !c.replaying && !compactCommand && !wasCompactInternal && (c.rec.Parent == nil || c.rec.TurnOpen)
 	if !reportable || c.rec.Parent == nil {
 		reason = ""
@@ -415,6 +421,7 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 			}
 			return // durable journal recovery owns the next step
 		}
+		c.settleLeadWSToolLoss(c.wsToolLoss.flag, c.wsToolLoss.qualified, clean)
 		// A non-durable failure still needs the turn's cleanup below.
 		// Its kick stays queued behind the outstanding checkpoint.
 		if !wasCompacting && !wasAlarmCheckOnly {
