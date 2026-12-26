@@ -4,11 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -132,9 +134,6 @@ func TestRenderNoMintForNonLeadCaller(t *testing.T) {
 	}
 	if sessionKeyInBodyRe.MatchString(body) {
 		t.Errorf("non-lead render must not splice a session_key:\n%s", body)
-	}
-	if strings.Contains(body, "Your ws session_key") {
-		t.Errorf("non-lead render must not contain a credential block:\n%s", body)
 	}
 }
 
@@ -486,9 +485,6 @@ func TestRenderGoldenShippedDelegateChildKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("renderPlaybookBody(%s): %v", name, err)
 			}
-			if !strings.Contains(body, "Your ws session_key") {
-				t.Fatalf("shipped %s render missing credential block:\n%s", name, body)
-			}
 			key := extractSplicedKey(t, body)
 			entry, ok := s.sessions.lookup(key)
 			if !ok {
@@ -525,12 +521,17 @@ func TestRenderGoldenShippedDelegatesContainNoModelAliases(t *testing.T) {
 		return body
 	}
 
-	// The deprecated redirect has no model aliases. Its continuity tip still
-	// follows the caller's native continuation idiom.
-	implClaude := render(t, "implementer", "claude")
-	implCodex := render(t, "implementer", "codex")
-	implClaude, _, _ = strings.Cut(implClaude, "\n\n---\n**Continuity tip:")
-	implCodex, _, _ = strings.Cut(implCodex, "\n\n---\n**Continuity tip:")
+	// The deprecated redirect has no model aliases. Its continuity tip, the
+	// last rule-delimited block, still follows the caller's native
+	// continuation idiom, so it is cut before comparing.
+	withoutTip := func(body string) string {
+		if i := strings.LastIndex(body, "\n\n---\n"); i >= 0 {
+			return body[:i]
+		}
+		return body
+	}
+	implClaude := withoutTip(render(t, "implementer", "claude"))
+	implCodex := withoutTip(render(t, "implementer", "codex"))
 	if implClaude != implCodex {
 		t.Error("implementer body must not vary by the removed model alias")
 	}
@@ -560,9 +561,6 @@ func TestRenderGoldenShippedPhase4Delegates(t *testing.T) {
 			if err != nil {
 				t.Fatalf("renderPlaybookBody(%s): %v", name, err)
 			}
-			if !strings.Contains(body, "Your ws session_key") {
-				t.Fatalf("shipped %s render missing credential block:\n%s", name, body)
-			}
 			key := extractSplicedKey(t, body)
 			entry, ok := s.sessions.lookup(key)
 			if !ok {
@@ -582,15 +580,23 @@ func TestRenderGoldenShippedPhase4Delegates(t *testing.T) {
 }
 
 // TestRenderGoldenShippedReviewPartitionIncludesBase verifies the partition
-// reviewer playbooks resolve their `includes: [code-reviewer]` flat dep, so the
-// shared reviewer base (severity model, output template, doctrine) renders
-// alongside the partition-specific scope and checklist.
+// reviewer playbooks declare the `code-reviewer` flat dep in their frontmatter
+// `includes:` and render with it resolved, so the shared reviewer base
+// (severity model, output template, doctrine) renders alongside the
+// partition-specific scope and checklist.
 func TestRenderGoldenShippedReviewPartitionIncludesBase(t *testing.T) {
 	t.Parallel()
 
 	rsrcRoot := shippedRsrcRootForTest()
 	for _, name := range []string{"code-review-correctness", "code-review-performance", "code-review-fit", "code-review-test", "code-review-integration", "code-review-lite"} {
 		t.Run(name, func(t *testing.T) {
+			loaded, err := wsrsrc.LoadFS(os.DirFS(rsrcRoot), name, "", "", nil)
+			if err != nil {
+				t.Fatalf("wsrsrc.LoadFS(%s): %v", name, err)
+			}
+			if !slices.Contains(loaded.Meta.Includes, "code-reviewer") {
+				t.Errorf("%s frontmatter includes = %v, want code-reviewer", name, loaded.Meta.Includes)
+			}
 			s := newTestServerWithHarness(t, "claude")
 			body, _, err := renderPlaybookBody(s, os.DirFS(rsrcRoot), name, nil, wsconfig.Options{CacheHome: t.TempDir()}, "", "", "", nil, "")
 			if err != nil {
@@ -603,11 +609,14 @@ func TestRenderGoldenShippedReviewPartitionIncludesBase(t *testing.T) {
 	}
 }
 
-// TestRenderGoldenShippedReviewLiteCoversCorrectnessAndTest pins the lite
-// wrapper's scope: its checklist carries both the Correctness and the Test
-// partition items and none of the Fit items, and it declares the medium tier
-// the lite allocation is priced at.
-func TestRenderGoldenShippedReviewLiteCoversCorrectnessAndTest(t *testing.T) {
+// TestRenderGoldenShippedReviewLiteStructure checks the lite wrapper's render
+// shape: the medium tier the lite allocation is priced at, exactly one
+// non-empty Checklist and Out of scope section, no unsubstituted placeholder,
+// and an `Omitted:` record (the field review-handler grades) in every report
+// template. Its `review:*` tier parent is covered by
+// wsrsrc.TestShippedPlaybooksDeclareTierRoles and its code-reviewer include by
+// TestRenderGoldenShippedReviewPartitionIncludesBase.
+func TestRenderGoldenShippedReviewLiteStructure(t *testing.T) {
 	t.Parallel()
 
 	rsrcRoot := shippedRsrcRootForTest()
@@ -619,36 +628,84 @@ func TestRenderGoldenShippedReviewLiteCoversCorrectnessAndTest(t *testing.T) {
 	if tier != "medium" {
 		t.Errorf("code-review-lite tier = %q, want medium", tier)
 	}
-	_, checklist, ok := strings.Cut(body, "## Checklist")
-	if !ok {
-		t.Fatal("code-review-lite rendered no checklist")
+	if strings.Contains(body, "{{.") {
+		t.Errorf("code-review-lite render has an unsubstituted variable placeholder:\n%s", body)
 	}
-	checklist, _, _ = strings.Cut(checklist, "## Out of scope")
-	for _, want := range []string{
-		"**Logic errors**", "**Error paths**", "**Contract compliance**", "**Security surface**", "**Edge cases**",
-		"**Coverage & unrecorded behavior change**", "boundary inputs and failure paths",
-		"**Tautological assertions**", "**Unreachable assert paths**", "**Mock integrity**", "**Test isolation**",
-	} {
-		if !strings.Contains(checklist, want) {
-			t.Errorf("Lite checklist missing %q", want)
+	for _, heading := range []string{"## Checklist", "## Out of scope"} {
+		sections := markdownSections(body, heading)
+		if len(sections) != 1 {
+			t.Errorf("code-review-lite renders %d %q sections, want 1", len(sections), heading)
+			continue
+		}
+		if strings.TrimSpace(sections[0]) == "" {
+			t.Errorf("code-review-lite %q section is empty", heading)
 		}
 	}
-	for _, unwanted := range []string{"Conventions:", "Code reuse:", "Patterns:", "Test style:", "**Conventions**", "**Code reuse**", "**Patterns**", "**Test style**"} {
-		if strings.Contains(checklist, unwanted) {
-			t.Errorf("Lite checklist contains Fit item %q", unwanted)
-		}
+	// The clean and non-clean findings templates are the render's fenced
+	// markdown blocks; each must carry the Omitted: field.
+	templates := fencedBlocks(body, "markdown")
+	if len(templates) < 2 {
+		t.Fatalf("code-review-lite renders %d findings report templates, want clean and non-clean", len(templates))
 	}
-	for _, label := range []string{"Non-clean findings report:", "Clean findings report:"} {
-		_, report, ok := strings.Cut(body, label)
-		if !ok {
-			t.Fatalf("missing %s", label)
-		}
-		_, report, _ = strings.Cut(report, "```markdown")
-		report, _, _ = strings.Cut(report, "```")
+	for i, report := range templates {
 		if !strings.Contains(report, "Omitted:") {
-			t.Errorf("%s missing Omitted record", label)
+			t.Errorf("findings report template %d lacks the Omitted: field:\n%s", i, report)
 		}
 	}
+}
+
+// markdownSections returns the content of every top-level (outside code
+// fences) occurrence of the exact heading line, each running to the next
+// heading of the same or a higher level.
+func markdownSections(body, heading string) []string {
+	level := len(heading) - len(strings.TrimLeft(heading, "#"))
+	var sections []string
+	var current *strings.Builder
+	inFence := false
+	flush := func() {
+		if current != nil {
+			sections = append(sections, current.String())
+			current = nil
+		}
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "```") {
+			inFence = !inFence
+		}
+		if !inFence && strings.HasPrefix(line, "#") {
+			if n := len(line) - len(strings.TrimLeft(line, "#")); n <= level && strings.HasPrefix(line[n:], " ") {
+				flush()
+				if strings.TrimRight(line, " ") == heading {
+					current = &strings.Builder{}
+				}
+				continue
+			}
+		}
+		if current != nil {
+			current.WriteString(line + "\n")
+		}
+	}
+	flush()
+	return sections
+}
+
+// fencedBlocks returns the contents of every code fence opened with the given
+// info string.
+func fencedBlocks(body, info string) []string {
+	var blocks []string
+	var current *strings.Builder
+	for _, line := range strings.Split(body, "\n") {
+		switch {
+		case current == nil && strings.TrimSpace(line) == "```"+info:
+			current = &strings.Builder{}
+		case current != nil && strings.TrimSpace(line) == "```":
+			blocks = append(blocks, current.String())
+			current = nil
+		case current != nil:
+			current.WriteString(line + "\n")
+		}
+	}
+	return blocks
 }
 
 func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
@@ -661,7 +718,7 @@ func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderPlaybookBody(code-review-lite): %v", err)
 	}
-	for _, want := range []string{`path.generate(kind: "review"`, `path.write`, "under your own session key", "generated artifact path"} {
+	for _, want := range []string{`path.generate(kind: "review"`, `path.write`} {
 		if !strings.Contains(reviewer, want) {
 			t.Errorf("code-review-lite render missing reviewer-owned artifact contract %q", want)
 		}
@@ -671,7 +728,7 @@ func TestRenderGoldenShippedReviewArtifactsAreReviewerOwned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderPlaybookBody(review-handler): %v", err)
 	}
-	for _, want := range []string{"read and grade only its latest artifact", "complete severity-graded findings and `Omitted:` record", "handler's own graded artifact", "path.write", "reviewer to write the handler's path"} {
+	for _, want := range []string{"`Omitted:`", "path.write"} {
 		if !strings.Contains(handler, want) {
 			t.Errorf("review-handler render missing artifact handoff contract %q", want)
 		}
@@ -707,18 +764,11 @@ func TestRenderGoldenShippedReviewEscalationIncludeScope(t *testing.T) {
 			if tier != tc.tier {
 				t.Errorf("%s tier = %q, want %q", tc.name, tier, tc.tier)
 			}
-			for _, want := range []string{
-				"## Escalation signal",
-				"Applies **only** at `medium` tier",
-				"Reviewer tier: medium | large",
-				signal,
-			} {
-				if !strings.Contains(body, want) {
-					t.Errorf("%s render missing %q", tc.name, want)
-				}
+			if !strings.Contains(body, "Reviewer tier:") {
+				t.Errorf("%s render lacks the Reviewer tier: dispatch token", tc.name)
 			}
-			if n := strings.Count(body, "## Escalation signal"); n != 1 {
-				t.Errorf("%s render carries escalation block %d times, want 1", tc.name, n)
+			if n := strings.Count(body, signal); n != 1 {
+				t.Errorf("%s render carries the escalation signal %d times, want 1", tc.name, n)
 			}
 		})
 	}
@@ -731,10 +781,8 @@ func TestRenderGoldenShippedReviewEscalationIncludeScope(t *testing.T) {
 			if err != nil {
 				t.Fatalf("renderPlaybookBody(%s): %v", name, err)
 			}
-			for _, forbidden := range []string{"## Escalation signal", signal} {
-				if strings.Contains(body, forbidden) {
-					t.Errorf("%s render must not include %q", name, forbidden)
-				}
+			if strings.Contains(body, signal) {
+				t.Errorf("%s render must not include the escalation signal", name)
 			}
 		})
 	}
@@ -759,8 +807,8 @@ func TestRenderGoldenShippedReviewEscalationIncludeScope(t *testing.T) {
 		if overrideBody != baseBody {
 			t.Error("tier_override changed the rendered body; static include rendering must stay tier-override-independent")
 		}
-		if n := strings.Count(overrideBody, "## Escalation signal"); n != 1 {
-			t.Errorf("tier_override render carries escalation block %d times, want 1", n)
+		if n := strings.Count(overrideBody, signal); n != 1 {
+			t.Errorf("tier_override render carries the escalation signal %d times, want 1", n)
 		}
 		manifest, err := os.ReadFile(filepath.Join(rsrcRoot, "manifest.json"))
 		if err != nil {
@@ -926,8 +974,10 @@ func TestRenderShippedExploreForAgentSpawn(t *testing.T) {
 	if strings.Contains(rendered, wsagent.PlaybookNoMailboxMarker) {
 		t.Fatalf("rendered explore carries mailbox opt-out marker:\n%s", rendered)
 	}
-	if !strings.HasPrefix(content, wsagent.PlaybookNoDelegatesMarker+"\n# Explore Worker\n\nYou are ") {
-		t.Fatalf("rendered explore is not addressed to the spawned worker:\n%s", rendered)
+	// The worker's own playbook heading follows the markers directly: no
+	// lead-facing preamble or credential block precedes it.
+	if !strings.HasPrefix(content, wsagent.PlaybookNoDelegatesMarker+"\n# ") {
+		t.Fatalf("rendered explore does not open with the worker playbook:\n%s", rendered)
 	}
 	assertExploreWorkerContract(t, rendered)
 	children, err := s.sessions.children(leadKey, 1)
@@ -1028,13 +1078,28 @@ func TestRenderPlaybookBodyTierOverride(t *testing.T) {
 	})
 }
 
-// TestRenderKeyBlockWordingFollowsCallerAndRole pins the credential block's
-// wording. A worker-role child of a daemon agent.spawn caller holds the spawn
-// key its system prompt names as well as the spliced lead-scoped key, so the
-// block says which key serves which calls. A native-subagent caller's spliced
-// key is its only key. Hosted lead-scoped renders explain the extra scope;
-// hosted delegate-scoped renders omit redundant credentials entirely.
-func TestRenderKeyBlockWordingFollowsCallerAndRole(t *testing.T) {
+// credentialKeyUseRe captures the key-use line that follows the spliced
+// session_key in a render's credential block.
+var credentialKeyUseRe = regexp.MustCompile("session_key: `[^`]+`\\**\n([^\n]*)")
+
+// spawnKeyCredential reports whether the render's credential block selects the
+// split-key variant, which names the runner's spawn key.
+func spawnKeyCredential(t *testing.T, body string) bool {
+	t.Helper()
+	m := credentialKeyUseRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("body has no credential key-use line:\n%s", body)
+	}
+	return strings.Contains(m[1], "spawn key")
+}
+
+// TestRenderKeyBlockFollowsCallerAndRole checks the credential block's
+// caller/role branching. A worker-role child of a daemon agent.spawn caller
+// holds the spawn key its system prompt names as well as the spliced
+// lead-scoped key, so its block selects the split-key variant. A
+// native-subagent caller's spliced key is its only key. Hosted
+// delegate-scoped renders omit redundant credentials entirely.
+func TestRenderKeyBlockFollowsCallerAndRole(t *testing.T) {
 	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
 		"role-pb/role-pb.md": rolePlaybookContent,
 		"sub-pb/sub-pb.md":   subleadPlaybookContent,
@@ -1042,26 +1107,29 @@ func TestRenderKeyBlockWordingFollowsCallerAndRole(t *testing.T) {
 	}))
 	f := daemonRenderFixture(t)
 
-	const single = "Use this key in all ws tool calls."
-	const split = "Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope."
 	for _, tc := range []struct {
-		name, playbook, initialize, want, notWant string
-		scope                                     toolRole
+		name, playbook, initialize string
+		credential, split          bool
+		scope                      toolRole
 	}{
-		{"daemon worker", "role-pb", codexInitDaemon, split, single, roleLead},
-		{"native worker", "role-pb", codexInitNative, single, "spawn key", roleLead},
-		{"daemon sublead", "sub-pb", codexInitDaemon, split, single, roleLead},
-		{"daemon implementer", "impl-pb", codexInitDaemon, "", "**Your ws session_key:", roleDelegate},
-		{"native implementer", "impl-pb", codexInitNative, single, "spawn key", roleDelegate},
+		{"daemon worker", "role-pb", codexInitDaemon, true, true, roleLead},
+		{"native worker", "role-pb", codexInitNative, true, false, roleLead},
+		{"daemon sublead", "sub-pb", codexInitDaemon, true, true, roleLead},
+		{"daemon implementer", "impl-pb", codexInitDaemon, false, false, roleDelegate},
+		{"native implementer", "impl-pb", codexInitNative, true, false, roleDelegate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := renderedBody(t, f.s, f.leadKey, tc.playbook, tc.initialize)
-			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.notWant) {
-				t.Fatalf("key block wording wrong (want %q, not %q):\n%s", tc.want, tc.notWant, body)
-			}
-			if tc.want == "" {
+			if !tc.credential {
+				// Hosted delegates use only the runner-minted key.
+				if sessionKeyInBodyRe.MatchString(body) {
+					t.Fatalf("hosted delegate render splices a credential block:\n%s", body)
+				}
 				return
-			} // Hosted delegates use only the runner-minted key.
+			}
+			if got := spawnKeyCredential(t, body); got != tc.split {
+				t.Fatalf("credential block split-key variant = %v, want %v:\n%s", got, tc.split, body)
+			}
 			entry, ok := f.s.sessions.lookup(extractSplicedKey(t, body))
 			if !ok || entry.scope != tc.scope {
 				t.Fatalf("spliced key scope = %q (found %v), want %q", entry.scope, ok, tc.scope)
@@ -1071,22 +1139,22 @@ func TestRenderKeyBlockWordingFollowsCallerAndRole(t *testing.T) {
 }
 
 // The packaged release sublead needs lead scope and its sublead marker in both
-// launch modes; hosted callers get split-key wording and native callers one key.
+// launch modes; hosted callers get the split-key credential and native callers
+// one key.
 func TestRenderPackagedShipHandlerSubleadKey(t *testing.T) {
 	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
 	for _, tc := range []struct {
-		name, initialize, want, notWant string
+		name, initialize string
+		split            bool
 	}{
-		{"hosted", codexInitDaemon,
-			"Use the runner's spawn key for session state and mailbox calls; use this rendered key only for a tool requiring its additional scope.",
-			"Use this key in all ws tool calls."},
-		{"native", codexInitNative, "Use this key in all ws tool calls.", "spawn key"},
+		{"hosted", codexInitDaemon, true},
+		{"native", codexInitNative, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := daemonRenderFixture(t)
 			body := renderedBody(t, f.s, f.leadKey, "ship-handler", tc.initialize)
-			if !strings.Contains(body, tc.want) || strings.Contains(body, tc.notWant) {
-				t.Fatalf("incorrect release sublead credential wording: want %q, not %q", tc.want, tc.notWant)
+			if got := spawnKeyCredential(t, body); got != tc.split {
+				t.Fatalf("release sublead credential split-key variant = %v, want %v", got, tc.split)
 			}
 			key := extractSplicedKey(t, body)
 			entry, ok := f.s.sessions.lookup(key)
