@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f441ae8e9864d859
 sage-review-completeness-reviewed: f441ae8e9864d859
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Make Future Daemon Memory Steps Attributable via GC/Alloc History and Opt-In Heap Dumps
