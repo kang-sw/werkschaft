@@ -25,28 +25,39 @@ type modelLinkVerdict struct {
 	err  error
 }
 
+// modelVolumeQuery reads the serial number and file system flags of the
+// volume holding an open handle. Only the Windows walk consults it; nil is
+// the real query.
+type modelVolumeQuery func(file *os.File) (serial, flags uint32, err error)
+
 // checkLinked proves that a regular destination with another directory entry
 // is not also a file under a protected root. Only that rare case of a full
 // write, which truncates the shared file in place, pays for the walk; a
-// single-link destination or a scoped replacement never reaches it.
-func (g *modelCacheGuard) checkLinked(target os.FileInfo) error {
+// single-link destination or a scoped replacement never reaches it. file is
+// the destination as opened without following links, target its Stat.
+func (g *modelCacheGuard) checkLinked(file *os.File, target os.FileInfo, query modelVolumeQuery) error {
 	for _, verdict := range g.links {
 		if os.SameFile(verdict.info, target) {
 			return verdict.err
 		}
 	}
-	err := g.walkLinks(target)
+	err := g.walkLinks(file, target, query)
 	g.links = append(g.links, modelLinkVerdict{info: target, err: err})
 	return err
 }
 
-func (g *modelCacheGuard) walkLinks(target os.FileInfo) error {
+func (g *modelCacheGuard) walkLinks(file *os.File, target os.FileInfo, query modelVolumeQuery) error {
 	if err := g.load(); err != nil {
 		return err
 	}
 	w := modelLinkWalk{target: target, budget: g.walkBudget}
 	if w.budget <= 0 {
 		w.budget = modelLinkWalkBudget
+	}
+	// Directory entries must carry file identities the walk compares
+	// without opening each one.
+	if err := w.volume.prove(file, query); err != nil {
+		return err
 	}
 	// State directories first: one that is a link out of its cache is walked
 	// at its target, and the cache walks then skip it.
@@ -74,11 +85,13 @@ func (g *modelCacheGuard) walkLinks(target os.FileInfo) error {
 
 // modelLinkWalk visits only real directories below the protected roots:
 // symbolic links and reparse points are neither followed nor compared, and a
-// directory already walked, or the exempt scratch folder, is skipped.
+// directory already walked, or the exempt scratch folder, is skipped. A root
+// on another volume than the destination cannot hold a hard link to it.
 type modelLinkWalk struct {
 	target os.FileInfo
 	budget int
 	walked []os.FileInfo
+	volume modelLinkVolume
 }
 
 func (w *modelLinkWalk) dir(dir string, state bool, area string, depth int) error {
@@ -90,6 +103,15 @@ func (w *modelLinkWalk) dir(dir string, state bool, area string, depth int) erro
 		return modelLinkUnproven(err.Error())
 	}
 	defer directory.Close()
+	if depth == 0 {
+		same, err := w.volume.holds(directory)
+		if err != nil {
+			return err
+		}
+		if !same {
+			return nil
+		}
+	}
 	for {
 		entries, readErr := directory.ReadDir(128)
 		for _, entry := range entries {

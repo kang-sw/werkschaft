@@ -60,7 +60,10 @@ type modelFileWriteProtection struct {
 	// root and state directory; nil keeps the dashboard-only protection.
 	cache *modelCacheGuard
 	// scoped mutations replace the destination; see ScopedReplacement.
-	scoped      bool
+	scoped bool
+	// linkVolume replaces the Windows volume query of the link walk for
+	// this guard only; nil is the real query.
+	linkVolume  modelVolumeQuery
 	stateDir    string
 	stateRoot   *denySet
 	rootLoaded  bool
@@ -143,7 +146,7 @@ func (p *modelFileWriteProtection) CheckOpened(file *os.File, info os.FileInfo) 
 		return nil
 	}
 	if p.cache != nil && !p.scoped {
-		return p.cache.checkLinked(info)
+		return p.cache.checkLinked(file, info, p.linkVolume)
 	}
 	if !p.filesLoaded {
 		p.filesLoaded = true
