@@ -92,7 +92,14 @@
       "registered_at": "2026-11-17T10:17:08Z"
     },
     "261118-feat-ship-gate-facts": {
-      "registered_at": "2026-11-18T13:13:07Z"
+      "registered_at": "2026-11-18T13:13:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T08:29:53Z"
+      }
     },
     "261118-feat-ws-daemon-version-arbitration": {
       "registered_at": "2026-11-18T03:26:36Z"
@@ -389,16 +396,6 @@
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
-    },
-    "261226-chore-self-metrics-full-runtime-memory-classes": {
-      "registered_at": "2026-12-26T07:54:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T08:25:41Z"
-      }
     },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
