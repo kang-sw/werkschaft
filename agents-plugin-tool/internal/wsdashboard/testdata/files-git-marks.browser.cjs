@@ -313,6 +313,93 @@ function expect(cause, ok, what) { if (!ok) failures.push(`[${cause}] ${what}`);
       await settled(DIR_ROWS);
     }
 
+    // --- failed or late mark answers -------------------------------------------
+    const quiet = errors.length;
+    const asked = [];
+    let onMarks = null;
+    await context.route(u => new URL(u).pathname.endsWith('/fs/git-marks'), async route => {
+      const url = new URL(route.request().url());
+      asked.push(url.searchParams.get('dir') || '');
+      if (onMarks) await onMarks(route, url);
+      else await route.fallback();
+    });
+    const pendingCount = () => page.evaluate(() => document.querySelectorAll('.fdirectory [data-marks="pending"]').length);
+
+    // A folder deleted between its listing and its marks request is one
+    // listing's problem: it is not asked again, and other folders keep marks.
+    await mount({ dir: '', view: 'details' });
+    await entry('vanish').waitFor();
+    await settled(DIR_ROWS);
+    let answer = '';
+    onMarks = async (route, url) => {
+      if (url.searchParams.get('dir') !== 'vanish') return route.fallback();
+      const listed = await (await context.request.get(`${base}/s/livesession/fs/list?dir=vanish&marks=0`)).json();
+      fs.rmSync(listed.abs, { recursive: true });
+      const response = await route.fetch();
+      answer = `${response.status()} ${(await response.text()).trim()}`;
+      await route.fulfill({ response });
+    };
+    await page.evaluate(() => window.api.navigate('vanish'));
+    await entry('vanish/file.txt').waitFor();
+    await settled(DIR_ROWS);
+    assert.equal(answer, '404 not found', 'the deleted folder is refused by the handler');
+    for (const view of ['list', 'details']) await page.locator('.fview-modes button').nth(VIEWS.indexOf(view)).click();
+    await page.evaluate(() => window.api.navigate('repo'));
+    await entry('repo/mod.txt').waitFor();
+    await settled(DIR_ROWS);
+    sameMarks('gone', 'repository after a deleted folder', marksOf(await repoRows(), 'repo'), REPO_MARKS);
+    await page.evaluate(() => window.api.navigate('vanish'));
+    await entry('vanish/file.txt').waitFor();
+    await settled(DIR_ROWS);
+    expect('gone', asked.filter(d => d === 'vanish').length === 1, `the deleted folder was asked ${asked.filter(d => d === 'vanish').length} times`);
+
+    // A daemon without the route answers the router's own 404: ask once, then
+    // leave marks off for the whole explorer.
+    asked.length = 0;
+    onMarks = async (route, url) => {
+      url.pathname += '-absent';
+      const response = await route.fetch({ url: url.toString() });
+      await route.fulfill({ response });
+    };
+    await mount({ dir: '', view: 'details' });
+    await entry('repo').waitFor();
+    await settled(DIR_ROWS);
+    await page.evaluate(() => window.api.navigate('repo'));
+    await entry('repo/mod.txt').waitFor();
+    await settled(DIR_ROWS);
+    expect('old', asked.length === 1, `a missing route was asked ${asked.length} times: ${JSON.stringify(asked)}`);
+    expect('old', !(await repoRows()).some(r => r.gmk || r.marks !== 'unavailable'), 'rows without the route are unavailable and unmarked');
+    onMarks = null;
+
+    // The pane hides after the answer and before the repaint it scheduled: no
+    // row may still wait when the pane comes back without a refresh.
+    let release;
+    gate = new Promise(resolve => { release = resolve; });
+    await mount({ dir: 'repo-del', view: 'details' });
+    await entry('repo-del/mod.txt').waitFor();
+    assert(await pendingCount() > 0, 'rows are pending while the overlay is held');
+    await page.evaluate(() => {
+      window.__frames = [];
+      window.__raf = window.requestAnimationFrame;
+      window.requestAnimationFrame = fn => window.__frames.push(fn);
+    });
+    release();
+    gate = null;
+    // Timer polling: the default polls on the frame source replaced above.
+    await page.waitForFunction(() => window.__frames.some(fn => String(fn).includes('marksReconcile')), null, { polling: 20 });
+    await page.evaluate(() => {
+      window.api.hidden();
+      window.requestAnimationFrame = window.__raf;
+      window.__frames.forEach(fn => fn(performance.now()));
+      window.api.shown({ refresh: false });
+    });
+    const stale = await pendingCount();
+    expect('hidden', stale === 0, `${stale} rows still pending after the pane came back`);
+
+    // Chromium logs each refused request; nothing else may be new.
+    const unexpected = errors.splice(quiet).filter(e => !/status of 404/.test(e));
+    errors.push(...unexpected);
+
     assert.deepEqual(errors, [], 'no page or console errors');
     if (failures.length) {
       const byCause = {};
