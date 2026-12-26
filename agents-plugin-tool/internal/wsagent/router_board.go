@@ -232,7 +232,7 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 			return
 		}
 		if b.execution != nil {
-			b.execution.Finish(TurnResult{Status: TurnInterrupted, Error: "admission declined"})
+			_, _ = b.execution.Finish(TurnResult{Status: TurnInterrupted, Error: "admission declined"})
 			b.execution.Release()
 		}
 		c.cancelRouter(b.gen, id)
@@ -383,7 +383,7 @@ func (b *boardRoute) settle(result TurnResult) {
 	if direct && result.Status == TurnDone && strings.TrimSpace(result.Message) == "" {
 		result.Status, result.Error = TurnFailed, "whiteboard executor returned no answer"
 	}
-	report := b.execution.Finish(result)
+	report, _ := b.execution.Finish(result)
 	answer := report
 	if !direct {
 		if err := wsinbox.CheckpointRouterForward(c.inbox, id, report); err != nil {

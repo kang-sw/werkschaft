@@ -23,6 +23,7 @@ type boardRouterSpy struct {
 	request                      BoardRouteRequest
 	afterReserve                 func()
 	key, report                  string
+	clean                        bool
 	result                       TurnResult
 }
 
@@ -49,10 +50,10 @@ func (*boardRouterSpy) BoundBoardSidecar(string, string) bool { return false }
 func (s *boardRouterSpy) Bind(key string) error               { s.key = key; return nil }
 func (s *boardRouterSpy) Prompt() string                      { return "private request " + s.request.Input.ID() }
 
-func (s *boardRouterSpy) Finish(res TurnResult) string {
+func (s *boardRouterSpy) Finish(res TurnResult) (string, bool) {
 	s.finishes++
 	s.result = res
-	return s.report
+	return s.report, s.clean
 }
 
 func (s *boardRouterSpy) Release() {
@@ -68,7 +69,7 @@ type boardRunnerFixture struct {
 
 func newBoardRunner(t *testing.T) *boardRunnerFixture {
 	t.Helper()
-	f := &boardRunnerFixture{routerFixture: newRouterFixture(t), spy: &boardRouterSpy{report: "verified e17"}}
+	f := &boardRunnerFixture{routerFixture: newRouterFixture(t), spy: &boardRouterSpy{report: "verified e17", clean: true}}
 	f.runner.Close()
 	reg := f.config.Backends[BackendClaude]
 	reg.Backend = routerLeadBackend{f.backend}

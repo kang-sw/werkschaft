@@ -28,6 +28,7 @@ type boardRouteExecution struct {
 	checkpoint    func(string) error
 	finish        sync.Once
 	report        string
+	clean         bool
 }
 
 // Admission may hold the inbox and incarnation locks. Capture only the
@@ -170,9 +171,9 @@ func (r *boardRouteExecution) Prompt() string {
 	return instructions + "\n\n" + boardIntentPrompt(r.p.id, map[string]string{routerIntent: r.body})
 }
 
-func (r *boardRouteExecution) Finish(result wsagent.TurnResult) string {
+func (r *boardRouteExecution) Finish(result wsagent.TurnResult) (string, bool) {
 	r.finish.Do(func() { r.report = r.p.prepare(result).Message })
-	return r.report
+	return r.report, r.clean
 }
 
 func (r *boardRouteExecution) Release() { r.stores.releaseExecution(r.p) }
