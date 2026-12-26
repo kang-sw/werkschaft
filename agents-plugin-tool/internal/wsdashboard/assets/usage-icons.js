@@ -97,12 +97,11 @@
     function t(key) { return window.wsT.apply(null, [keys[key]].concat(Array.prototype.slice.call(arguments, 1))); }
     function locale() { return (window.wsI18n && window.wsI18n.lang) || "en"; }
     // Popover number cell title: rate over window, plus the sustainable budget when the reset is ahead.
-    function burnTitle(w, at) {
+    function burnTitle(w, now) {
       var v = burnValue(w);
       if (v === null) return "";
       var parts = [t("burnRate", burnText(v, w.kind), burnWindowText(burnWindowMs(w)))];
-      var restUnits = burnRestUnits(w, at);
-      if (restUnits > 0) parts.push(t("burnBudget", (Math.max(0, 100 - w.percent) / restUnits).toFixed(1) + burnUnitText(w.kind)));
+      if (burnRestUnits(w, now) > 0) parts.push(t("burnBudget", safeRate(w, now).toFixed(1) + burnUnitText(w.kind)));
       return parts.join("; ");
     }
     function windowLabel(kind) { return t(kind === "five_hour" ? "fiveHour" : "weekly"); }
@@ -278,17 +277,25 @@
       return qm;
     }
     // The window's usage as a number, for the bottom bar stage that has no room for the
-    // meter. It takes the meter's level colour: the burn forecast, else the pace hatch.
+    // meter. It takes the level colour of the compact meter it replaces: the burn forecast
+    // where that draws its strip, else the pace hatch. A zero burn draws no strip, so it
+    // must not turn a hatched bar into a calm number.
     // The meter's title already says all of it, so it stays out of the accessible name.
     function percentNode(fw) {
-      var percent = fw.noReading ? null : Math.round(fw.w.percent), m = fw.models[0], tone = "";
+      var percent = fw.noReading ? null : Math.round(fw.w.percent), m = fw.models[1], state = m.burnSpan ? m.state : "", tone = "";
       if (percent === null) tone = " none";
       else if (!fw.noRecent) {
-        tone = percent >= 100 || (!m.state && m.hatch) ? " over" : m.state ? " " + m.state : "";
+        tone = percent >= 100 || (!state && m.hatch) ? " over" : state ? " " + state : "";
       }
       var n = el("span", "usage-pct" + tone, percent === null ? "\u2013" : percent + "%");
       n.setAttribute("aria-hidden", "true");
       return n;
+    }
+    // The provider mark says what the bottom bar hides beside it when it runs short.
+    function nameMark(mark, title) {
+      mark.title = title;
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", title);
     }
     // Compact key + value text for non-quota entries (OpenRouter balance, local token totals).
     // The bottom bar hides it first when it runs short, so the provider mark carries the same title.
@@ -297,10 +304,9 @@
       cur.appendChild(el("span", "usage-key", keyText));
       cur.appendChild(el("span", "usage-number", value));
       col.appendChild(cur);
-      col.title = mark.title = title;
+      col.title = title;
       col.setAttribute("aria-label", title);
-      mark.setAttribute("role", "img");
-      mark.setAttribute("aria-label", title);
+      nameMark(mark, title);
       return col;
     }
     function drawFooter() {
@@ -337,6 +343,7 @@
           group.setAttribute("data-or-key", item.slot.id);
           group.appendChild(el("span", "usage-group-label", item.source));
           name += " · " + item.source;
+          nameMark(mark, name);
         }
         function add(node) { group.appendChild(node); shown++; }
         if (entry.harness === "openrouter" && (item.slot || entry.openrouter)) {

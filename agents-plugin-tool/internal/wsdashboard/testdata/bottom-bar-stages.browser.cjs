@@ -10,6 +10,11 @@ const meter = tag => `<span class="usage-meter"><span class="usage-wtag">${tag}<
 const quota = '<span class="usage-harness"><span class="usage-mark">C</span>' + meter('5h') + meter('wk') + '</span>';
 const text = '<span class="usage-harness"><span class="usage-mark">R</span><span class="usage-column">' +
   '<span class="usage-current"><span class="usage-key">Bal</span><span class="usage-number">$4.12</span></span></span></span>';
+// OpenRouter key slots: the source label is non-quota text, a status is not. The Antigravity label names a quota.
+const slot = part => '<span class="usage-harness" data-or-key="k"><span class="usage-mark">R</span><span class="usage-group-label">Werk + Pi · Default</span>' + part + '</span>';
+const slots = quota.replace('</span>', '</span><span class="usage-group-label">Claude/GPT</span>') + quota +
+  slot('<span class="usage-column"><span class="usage-current"><span class="usage-key">Bal</span><span class="usage-number">$4.12</span></span></span>') +
+  slot('<span class="usage-empty">Key rejected</span>');
 const markup = ({ handle = quota + quota + text, pad = 120, count = '', update = true, alert = '' }) =>
   '<!doctype html><div class="shell-bottom" id="shell-bottom">' +
   `<div class="bot-left" id="slot-bot-left"><span style="flex:none;width:${pad}px">Home</span>` +
@@ -66,6 +71,10 @@ function helpers() {
         if (stage === 3 && (p.left < tag.right || p.right > t.right)) out.push('percentage place');
       }
       for (const col of toggle.querySelectorAll('.usage-column')) if (hidden(col) !== stage >= 1) out.push('non-quota text');
+      for (const label of toggle.querySelectorAll('.usage-group-label')) {
+        if (hidden(label) !== stage >= (label.parentNode.hasAttribute('data-or-key') ? 1 : 4)) out.push('group label ' + label.textContent);
+      }
+      for (const status of toggle.querySelectorAll('.usage-empty')) if (hidden(status) !== stage >= 4) out.push('status text');
       if (up.title !== 'Updates' || up.getAttribute('aria-label') !== 'Updates') out.push('button name');
       if (!up.hidden) {
         const label = up.querySelector('.bot-lbl'), css = getComputedStyle(label).display === 'none';
@@ -98,6 +107,7 @@ const cases = [
   { name: 'base', stages: [0, 1, 2, 3, 4] },
   { name: 'count', count: '12', stages: [0, 1, 2, 3, 4] },
   { name: 'used up', handle: (quota + quota + text).replaceAll('46%', '100%'), stages: [0, 1, 2, 3, 4] },
+  { name: 'OpenRouter key slots', handle: slots, stages: [0, 1, 2, 3, 4] },
   // Percentages no narrower than the compact meter give nothing back: passed over.
   { name: 'percentages as wide as the meters', css: '.shell-bottom .usage-pct { width: 36px; }', stages: [0, 1, 2, 4] },
   { name: 'percentages wider than the meters', css: '.shell-bottom .usage-pct { font-size: 24px; }', stages: [0, 1, 2, 4] },

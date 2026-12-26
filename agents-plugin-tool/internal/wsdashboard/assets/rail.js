@@ -470,7 +470,7 @@
   // entry plus its CSS, which must keep hidden parts at their own width (out of
   // the flow and visibility: hidden, never display: none) so they stay measurable.
   var BOT_STAGES = [
-    { cls: "bu-compact", meter: ["--qm-w", "--qm-w-compact"], text: ".usage-column" },
+    { cls: "bu-compact", meter: ["--qm-w", "--qm-w-compact"], text: ".usage-column, .usage-harness[data-or-key] > .usage-group-label" },
     { cls: "bu-upicon", labels: "#upbtn" },
     { cls: "bu-percent", swap: ["--qm-w-compact", ".usage-pct"] },
     { cls: "bu" }
@@ -480,6 +480,8 @@
   // and a 4px gap between parts. The parts keep these widths while folded, so
   // the answer is the same in either state. It is 0 for a button that is hidden
   // or that CSS already shows without its label.
+  // It assumes that every folded button is 22px wide. A button that keeps a badge
+  // when folded (Memo) is wider, so its folded width must be supplied here first.
   function botLabelRoom(btn, widths) {
     var width = 12, parts = 0, labelled = false;
     Array.prototype.forEach.call(btn.children, function (el) {

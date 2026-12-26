@@ -236,7 +236,7 @@ test('7D excess clips follow each series pace while 5H keeps its normalized clip
   assert.deepEqual(clip(chart('seven_day'), 'codex'), [30, 186, 33.5, 186, 229.5, 14, 254, 14, 254, 0, 30, 0]);
 });
 
-test('usage ordering, expired windows, thresholds and ages', () => {
+test('usage ordering, expired windows and thresholds', () => {
   const u = environment().window.WsUsage;
   const entries = [
     { harness: 'agy', group: 'claude_gpt', windows: [{ percent: 95, resetsAt: 50 }] },
@@ -251,8 +251,6 @@ test('usage ordering, expired windows, thresholds and ages', () => {
   assert.equal(entries[0].harness, 'agy');
   assert.equal(u.active(entries[3], 10).length, 1);
   for (const [p, want] of [[79, 'normal'], [80, 'warning'], [94, 'warning'], [95, 'critical']]) assert.equal(u.level(p, 80, 95), want);
-  assert.equal(u.age(60000, 180000), 'value from 2 min ago');
-  assert.equal(u.age(0, 180000), 'usage unavailable');
 });
 
 test('footer and popover show detected harnesses, safe text, and retain last value on failure', async () => {
@@ -379,7 +377,8 @@ test('the percentage stands in for the meter with its level, once in the accessi
     const meter = env.button.querySelector('.usage-meter'), pct = meter.querySelector('.usage-pct');
     assert.equal(pct.attributes['aria-hidden'], 'true');
     assert.equal(meter.attributes['aria-label'], meter.title);
-    return { text: pct.textContent, cls: pct.className, title: meter.title, stale: meter.className.includes('usage-stale') };
+    return { text: pct.textContent, cls: pct.className, title: meter.title, stale: meter.className.includes('usage-stale'),
+      hatch: !!meter.querySelector('.qm-hatch'), strip: !!meter.querySelector('.qm-burn') };
   };
   const burn = dailyBurnPct => ({ dailyBurnPct, dailyBurnWindowMs: 6 * 3600000 });
   const calm = await show(burn(10)), hot = await show(burn(30)), plain = await show({}), ahead = await show({ percent: 64 }), spent = await show({ percent: 99.6 });
@@ -388,6 +387,10 @@ test('the percentage stands in for the meter with its level, once in the accessi
   assert.deepEqual([plain.text, plain.cls], ['40%', 'usage-pct']);
   assert.deepEqual([ahead.text, ahead.cls], ['64%', 'usage-pct over'], 'without a burn reading the pace decides');
   assert.deepEqual([spent.text, spent.cls], ['100%', 'usage-pct over']);
+  // A zero burn draws no strip, so it gives the number no level: the hatch alone decides.
+  const idleAhead = await show({ percent: 64, ...burn(0) }), idle = await show(burn(0));
+  assert.deepEqual([idleAhead.text, idleAhead.cls, idleAhead.hatch, idleAhead.strip], ['64%', 'usage-pct over', true, false], 'zero burn, hatched bar');
+  assert.deepEqual([idle.text, idle.cls, idle.hatch, idle.strip], ['40%', 'usage-pct', false, false], 'zero burn, plain bar');
   // The level is in words too: the value, the burn against the sustainable rate, and the pace.
   assert.match(hot.title, /: 40%; pace −10%; burn 30\.0%\/d over last 6h; sustainable 17\.1%\/d until reset; /);
   assert.match(ahead.title, /: 64%; pace \+14%; /);
@@ -431,7 +434,26 @@ test('non-quota text rides on the provider mark, so the compact bar can hide it'
   assert.ok(!quota.title && !quota.attributes['aria-label']);
   // Hidden text stays measurable: out of the flow, never display: none.
   const css = readAssetSource('wsdashboard', 'dashboard-ide-shell.css');
-  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.usage-column \{\s*position: absolute;\s*right: 0;\s*visibility: hidden;\s*\}/);
+  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.usage-column,\s*\.shell-bottom\.bu-compact \.usage-toggle \.usage-harness\[data-or-key\] > \.usage-group-label \{\s*position: absolute;\s*right: 0;\s*visibility: hidden;\s*\}/);
+});
+
+test('an OpenRouter key slot names its source on the provider mark, with a value or a status', async () => {
+  const env = environment();
+  env.set({ entries: [], openRouterSlots: [
+    { id: 'shared', shared: true, piSlots: ['default'], entry: { harness: 'openrouter', openrouter: { balance: 24 } } },
+    { id: 'other', piSlots: ['work'], activePiSlot: 'work', entry: { harness: 'openrouter', status: 'key rejected' } }
+  ] });
+  env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const [shared, rejected] = groups(env.button);
+  for (const [group, source] of [[shared, 'Werk'], [rejected, 'Pi · work']]) {
+    assert.equal(group.querySelector('.usage-group-label').textContent, source);
+    const mark = group.querySelector('.usage-mark');
+    assert.equal(mark.attributes.role, 'img');
+    assert.equal(mark.attributes['aria-label'], mark.title);
+    assert.ok(mark.title.includes(' · ' + source), mark.title);
+  }
+  assert.match(shared.querySelector('.usage-mark').title, /: \$24\.00$/);
+  assert.equal(rejected.querySelector('.usage-empty').textContent, env.window.wsT('js.usage.key_rejected'));
 });
 
 test('unchanged footer data keeps the same meter nodes; any pixel or tooltip input rebuilds', async () => {
@@ -884,6 +906,19 @@ test('popover 5H cell renders the hourly burn rate with state and safe rate in i
   // 12%/h over 2 rest hours is 24 < 60 remaining points, so under; budget is 60 / 2 = 30.0%/h.
   assert.equal(burn.className, 'up-nc-b under');
   assert.equal(burn.title, env.window.wsT('js.usage.burn_rate', '12.0%/h', '1h') + '; ' + env.window.wsT('js.usage.burn_budget', '30.0%/h'));
+});
+
+test('popover burn cell judges an older reading at the popover clock, like the footer', async () => {
+  // Half used, 22%/h, read 30 minutes ago, 2h to go: 44 < 50 remaining points now, but 55 at the reading.
+  const w = burnFiveHour({ percent: 50, hourlyBurnPct: 22, hourlyBurnWindowMs: 3600000, resetsAt: BURN_AT + 2.5 * 3600000 });
+  const { env, pop } = await burnPopover([w], BURN_AT + 30 * 60000);
+  const burn = nodes(pop.el, '.up-nc').find(c => c.attributes['data-kind'] === 'five_hour').querySelector('.up-nc-b');
+  assert.equal(burn.className, 'up-nc-b under');
+  const title = env.window.wsT('js.usage.burn_rate', '22.0%/h', '1h') + '; ' + env.window.wsT('js.usage.burn_budget', '25.0%/h');
+  assert.equal(burn.title, title);
+  const meter = env.button.querySelector('.usage-meter');
+  assert.ok(meter.querySelector('.qm-burn').className.includes('under'));
+  assert.ok(meter.title.includes('; ' + title + '; '), meter.title);
 });
 
 test('popover burn cell renders nothing for five_hour, missing-field and stale weekly windows', async () => {

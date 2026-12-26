@@ -86,6 +86,21 @@ function makeSpentPayload() {
   return payload;
 }
 
+// Keyed OpenRouter slots, one with a balance and one with a status, beside two
+// Antigravity groups: the bar labels both kinds of group.
+function makeSlotsPayload() {
+  const payload = makeProvidersPayload(), at = Date.now();
+  payload.entries = payload.entries.filter(entry => entry.harness !== 'openrouter').concat({
+    harness: 'agy', group: 'claude_gpt', label: 'Claude and GPT Models', source: 'fixture', asOf: at,
+    windows: [{ kind: 'seven_day', percent: 12, asOf: at, resetsAt: at + 5 * 86400000 }]
+  });
+  payload.openRouterSlots = [
+    { id: 'shared', shared: true, piSlots: ['default'], entry: { harness: 'openrouter', openrouter: { balance: 4.12 } } },
+    { id: 'team', piSlots: ['team'], activePiSlot: 'team', entry: { harness: 'openrouter', status: 'key rejected' } }
+  ];
+  return payload;
+}
+
 // A page context on the fixture daemon with canned usage and lock readings.
 // api.usage() is the /rail/usage payload; api.select(body) answers an account switch.
 async function fixtureContext(browser, theme, options, api) {
@@ -158,7 +173,7 @@ async function measureBar(page, width) {
     const labelW = upbtn.querySelector('.bot-lbl').getBoundingClientRect().width;
     const upNatural = folded && labelW ? 12 + upParts.reduce((sum, w) => sum + w, 0) + 4 * (upParts.length - 1) : upW;
     const labelFree = labelW ? upNatural - 22 : 0;
-    const texts = [...toggle.querySelectorAll('.usage-column')];
+    const texts = [...toggle.querySelectorAll('.usage-column, .usage-harness[data-or-key] > .usage-group-label')];
     const textW = texts.reduce((sum, el) => sum + el.getBoundingClientRect().width + 4, 0);
     const meters = toggle.querySelectorAll('.qm').length;
     const shrink = textW + meters * (parseFloat(ts.getPropertyValue('--qm-w')) - parseFloat(ts.getPropertyValue('--qm-w-compact')));
@@ -209,7 +224,18 @@ function assertStageOrder(label, m) {
   if (m.textW) assert.equal(m.textShown, m.stage < 1, `non-quota text hides with the compact handle; ${detail}`);
 }
 
-// Contrast of each level colour as percentage text on the handle as it is painted now.
+// Vertical extent of every meter part, in px from the bar's top edge.
+function meterStacks(page) {
+  return page.evaluate(() => {
+    const top = document.getElementById('shell-bottom').getBoundingClientRect().top;
+    return [...document.querySelectorAll('#slot-bot-right .usage-meter')].map(meter => {
+      const y = sel => { const r = meter.querySelector(sel).getBoundingClientRect(); return [r.top - top, r.bottom - top]; };
+      return { pace: y('.qm-tri'), bar: y('.qm-track'), burn: y('.qm-burn'), safe: y('.qm-up') };
+    });
+  });
+}
+
+// Each level's painted colour as percentage text, and its contrast on the handle as it is painted now.
 function levelContrast(page) {
   return page.evaluate(() => {
     const toggle = document.querySelector('#slot-bot-right .usage-toggle'), pct = toggle.querySelector('.usage-pct'), was = pct.className;
@@ -223,11 +249,12 @@ function levelContrast(page) {
       .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
     const back = [];
     for (let el = toggle; el; el = el.parentElement) back.unshift(getComputedStyle(el).backgroundColor);
-    const bg = lum(paint(back)), out = {};
+    const bg = lum(paint(back)), out = { ratios: {}, colours: {} };
     for (const level of ['', 'under', 'over', 'none']) {
       pct.className = 'usage-pct ' + level;
-      const fg = lum(paint([...back, getComputedStyle(pct).color]));
-      out[level || 'neutral'] = Math.round((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) * 100) / 100;
+      const colour = paint([...back, getComputedStyle(pct).color]), fg = lum(colour);
+      out.colours[level || 'neutral'] = colour.join();
+      out.ratios[level || 'neutral'] = Math.round((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) * 100) / 100;
     }
     pct.className = was;
     return out;
@@ -238,6 +265,7 @@ function levelContrast(page) {
 // for the meters even with the Updates label folded, so only the order is fixed.
 async function checkLocales(browser) {
   for (const theme of ['dark', 'light']) {
+    let percentCases = 0;
     for (const [locale, variant] of [['en-US', ''], ['ko-KR', ''], ['de-DE', ''], ['en-US', 'count'], ['en-US', 'spent'], ['ko-KR', 'spent'], ['de-DE', 'spent']]) {
       const counted = variant === 'count', payload = variant === 'spent' ? makeSpentPayload : makeProvidersPayload;
       const lang = locale.slice(0, 2), label = `1100px ${lang}${variant ? ' ' + variant : ''}`;
@@ -267,6 +295,7 @@ async function checkLocales(browser) {
       }
       await shot(page, `footer-1100-${lang}-${theme}${variant ? '-' + variant : ''}`, { clip: { x: 0, y: 774, width: 1100, height: 26 } });
       if (m.stage === 3) {
+        percentCases++;
         // Without meters and balance text, the titles and accessible names still say the level and the value.
         const names = await page.evaluate(() => {
           const read = el => ({ title: el.title, aria: el.getAttribute('aria-label'), shown: getComputedStyle(el).visibility === 'visible', pct: (el.querySelector('.usage-pct') || {}).textContent });
@@ -291,12 +320,14 @@ async function checkLocales(browser) {
         await page.waitForFunction(was => getComputedStyle(document.querySelector('#slot-bot-right .usage-toggle')).backgroundColor !== was, plain);
         const hover = await levelContrast(page);
         console.log(`percentage contrast, ${theme}:`, JSON.stringify({ rest, hover }));
-        for (const [state, ratios] of Object.entries({ rest, hover })) for (const [level, ratio] of Object.entries(ratios)) {
-          assert.ok(ratio >= 4.5, `${theme}/${state}: ${level} percentage contrast ${ratio}`);
+        for (const [state, { ratios, colours }] of Object.entries({ rest, hover })) {
+          for (const [level, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${theme}/${state}: ${level} percentage contrast ${ratio}`);
+          assert.equal(new Set([colours.over, colours.under, colours.neutral]).size, 3, `${theme}/${state}: each level has its own colour (${JSON.stringify(colours)})`);
         }
       }
       await context.close();
     }
+    assert.ok(percentCases > 0, `${theme}: no 1100px case reached the percentages, so their names went unchecked`);
   }
 }
 
@@ -561,7 +592,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         });
         await page.setViewportSize({ width: 1920, height: 1080 });
         await page.waitForTimeout(200);
-        assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, 'widening restores full usage toggle');
+        assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu-compact') || el.classList.contains('bu')), false, 'widening restores full usage toggle');
       }
 
       // 2b. The usage handle steps down against the measured right-cell budget at
@@ -605,6 +636,35 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assertStageOrder('1100px four-provider handle', real);
         assertBarFits('1100px four-provider handle', real);
         await shot(page, 'phase2-dark-1100-providers', { clip: { x: 0, y: 774, width: 1100, height: 26 } });
+
+        // The approved integer-px stack of a meter in the 26px bar.
+        assert.deepEqual(await meterStacks(page), Array(4).fill({ pace: [4, 8], bar: [8, 15], burn: [16, 19], safe: [19, 23] }), 'meter stack');
+
+        // Keyed OpenRouter slots: the source label goes with the balance and gives its width back.
+        await page.setViewportSize({ width: 1920, height: 800 });
+        await showUsage(makeSlotsPayload, 5);
+        const slotsWide = await measureBar(page, 1920);
+        assert.equal(slotsWide.stage, 0, `slots: the full handle fits at 1920px (${JSON.stringify(slotsWide)})`);
+        const slotsWidth = Math.round(1920 - slotsWide.budget + slotsWide.natural - slotsWide.shrink / 2);
+        await page.setViewportSize({ width: slotsWidth, height: 800 });
+        const slotsCompact = await measureBar(page, slotsWidth);
+        assert.equal(slotsCompact.stage, 1, `slots: compact handle at ${slotsWidth}px (${JSON.stringify(slotsCompact)})`);
+        assertStageOrder('slots', slotsCompact);
+        assertBarFits('slots', slotsCompact);
+        // The width computed from the full handle is the width the compact handle really has, and back.
+        assert.ok(Math.abs(slotsCompact.toggleW - slotsWide.compactW) <= 0.5, `slots: computed compact width ${slotsWide.compactW}, measured ${slotsCompact.toggleW}`);
+        assert.ok(Math.abs(slotsCompact.natural - slotsWide.toggleW) <= 0.5, `slots: computed full width ${slotsCompact.natural}, measured ${slotsWide.toggleW}`);
+        const slotParts = await page.evaluate(() => [...document.querySelectorAll('#slot-bot-right .usage-harness')].filter(el => el.querySelector('.usage-group-label')).map(el => {
+          const shown = sel => { const n = el.querySelector(sel); return n && getComputedStyle(n).visibility === 'visible'; };
+          const mark = el.querySelector('.usage-mark');
+          return { key: el.getAttribute('data-or-key'), label: shown('.usage-group-label'), text: shown('.usage-column'), status: shown('.usage-empty'), source: el.querySelector('.usage-group-label').textContent, title: mark.title, aria: mark.getAttribute('aria-label') };
+        }));
+        assert.deepEqual(slotParts.map(p => [p.key, p.source, p.label, p.text, p.status]), [
+          [null, 'Gemini', true, null, null], [null, 'Claude/GPT', true, null, null],
+          ['shared', 'Werk', false, false, null], ['team', 'Pi · team', false, null, true]
+        ], 'slots: only the OpenRouter source labels and values hide');
+        for (const p of slotParts.slice(2)) assert.ok(p.title.includes(p.source) && p.aria === p.title, `slots: the mark names its source (${JSON.stringify(p)})`);
+        await page.setViewportSize({ width: 1100, height: 800 });
 
         // Synthetic filler around the measured budget, on a handle that starts at stage 0.
         await showUsage(() => makeUsagePayload(activeCodex), 3);

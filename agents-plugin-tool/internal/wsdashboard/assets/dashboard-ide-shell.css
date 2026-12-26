@@ -186,7 +186,8 @@
 }
 /* Step-down stages (rail.js BOT_STAGES, cumulative, in this order):
    .bu-compact narrows the quota meters through the usage.css width tokens and
-   hides the non-quota text; .bu-upicon folds the Updates label; .bu-percent
+   hides the non-quota text with its OpenRouter key label (the Antigravity
+   group labels stay); .bu-upicon folds the Updates label; .bu-percent
    swaps each meter for its percentage (usage.css); .bu leaves the mini
    trigger. Whatever a stage hides leaves the flow but keeps its own width
    for ResizeObserver, clipped and right-aligned so it neither paints nor
@@ -196,7 +197,8 @@
   position: relative;
   overflow: clip;
 }
-.shell-bottom.bu-compact .usage-toggle .usage-column {
+.shell-bottom.bu-compact .usage-toggle .usage-column,
+.shell-bottom.bu-compact .usage-toggle .usage-harness[data-or-key] > .usage-group-label {
   position: absolute;
   right: 0;
   visibility: hidden;
