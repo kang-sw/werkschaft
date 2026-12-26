@@ -22,7 +22,7 @@ func TestSceneryPickerBrowser(t *testing.T) {
 	if f.d.weatherEnabled.Load() {
 		t.Fatal("the fixture must leave live weather off")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/scenery-picker.browser.cjs", f.base).CombinedOutput()
 	t.Log(string(out))

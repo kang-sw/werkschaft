@@ -39,18 +39,47 @@ async function open(browser, render, stored) {
   const page = await frameOf(tab);
   await page.waitForFunction(() => !!document.querySelector('#bgal .gal-dot.empty'));
   await page.locator('#bgal .gal-dot.empty').evaluate(el => el.click());
-  await settled(tab);
+  await shown(tab);
   return {context, tab, page, warnings, errors, portal:tab.locator('#ws-scenery-portal')};
 }
-// Ready, drawn and past every weather or tier transition.
-async function settled(tab) {
+// Ready and drawn. The sky keeps refining for about 150 low-rate frames after this.
+async function shown(tab) {
   await tab.waitForFunction(() => {
-    const s = document.querySelector('#ws-scenery-portal .gl-scenery-canvas')?.__wsSceneryStats;
-    return WsSceneryManager.getDiagnostics().active && s && s.frames > 0 && !s.transitioning && s.fpsMode === 0;
+    const d = WsSceneryManager.getDiagnostics(), s = document.querySelector('#ws-scenery-portal .gl-scenery-canvas')?.__wsSceneryStats;
+    return d.active && d.ready && s && s.frames > 0;
   });
 }
+// The renderer has taken the canvas size and is past every weather, sky or tier transition. The
+// refinement draws about 150 frames at 6 fps, longer than one wait budget in software rendering,
+// so each wait asks for the next frame only and the Go test bounds the whole run.
+async function still(tab) {
+  let at = {frames:0, still:false};
+  while (!at.still) {
+    const seen = at.frames;
+    await waitUntil('the scene settles or draws its next frame', async () => {
+      at = await tab.evaluate(() => {
+        const el = document.querySelector('#ws-scenery-portal .gl-scenery-canvas'), s = el?.__wsSceneryStats;
+        if (!WsSceneryManager.getDiagnostics().active || !s) return {frames:0, still:false};
+        const r = el.getBoundingClientRect(), sized = Math.abs(s.width - r.width) < 1 && Math.abs(s.height - r.height) < 1;
+        return {frames:s.frames, still:sized && s.frames > 0 && !s.transitioning && s.fpsMode === 0, sized, archetype:s.archetype};
+      });
+      return {ok:at.still || at.frames !== seen, detail:JSON.stringify(at)};
+    });
+  }
+  return at.frames;
+}
+// Two equal pictures in a row with no frame drawn between them. A long refinement ends before the
+// wait for them starts, so it cannot use up that wait's budget.
 async function picture(tab) {
-  return (await tab.locator('#ws-scenery-portal canvas').screenshot()).toString('base64');
+  let last;
+  await still(tab);
+  await waitUntil('the picture holds still', async () => {
+    const frames = await still(tab), data = (await tab.locator('#ws-scenery-portal canvas').screenshot()).toString('base64');
+    const held = last?.frames === frames && last.data === data;
+    last = {frames, data};
+    return {ok:held, detail:'frame '+frames};
+  });
+  return last.data;
 }
 // Mean absolute channel difference (0-255) of two pictures at 64x40.
 const difference = (tab, a, b) => tab.evaluate(async pair => {
@@ -65,10 +94,30 @@ const difference = (tab, a, b) => tab.evaluate(async pair => {
 async function changed(tab, before, label) {
   let now, delta = 0;
   await waitUntil(label+' changes the picture', async () => {
-    await settled(tab); now = await picture(tab); delta = await difference(tab, before, now);
+    now = await picture(tab); delta = await difference(tab, before, now);
     return {ok:delta >= 2, detail:'difference '+delta.toFixed(2)};
   });
   console.log('ok - '+label+' changed the picture by '+delta.toFixed(2));
+  return now;
+}
+// A window resize makes the shell drop its slots and ask the frame again; the choice must survive.
+// Another height recomposes the whole scene, so only pictures of the first size are compared.
+async function keptAfterResize(tab, before, label) {
+  const canvas = '#ws-scenery-portal .gl-scenery-canvas', height = await tab.locator(canvas).evaluate(el => el.getBoundingClientRect().height);
+  const size = tab.viewportSize();
+  for (const [lower, same] of [[20, false], [0, true]]) {
+    await tab.setViewportSize({width:size.width, height:size.height - lower});
+    await tab.waitForFunction(([sel, first, same]) => {
+      const el = document.querySelector(sel), h = el?.getBoundingClientRect().height, s = el?.__wsSceneryStats;
+      return h > 0 && (h === first) === same && s && Math.abs(s.height - h) < 1;
+    }, [canvas, height, same]);
+  }
+  let now, delta = 0;
+  await waitUntil(label+' stays after a window resize', async () => {
+    now = await picture(tab); delta = await difference(tab, before, now);
+    return {ok:delta < 2, detail:'difference '+delta.toFixed(2)};
+  });
+  console.log('ok - '+label+' stays after a window resize, difference '+delta.toFixed(2));
   return now;
 }
 async function choose(view, section, id) {
@@ -86,6 +135,13 @@ function dayAndNight(now) {
   }).sort((a, b) => b.day - a.day);
   return {day:depth[0].id, night:depth.at(-1).id};
 }
+// Three seasons in a row, starting opposite the city's own one, so every choice differs from the
+// picture before it on any date.
+function seasonsFrom(city, now) {
+  const south = wx.CITIES.find(c => c.id === city).lat < 0;
+  const own = Math.floor((now.getUTCMonth() + 10) % 12 / 3) + (south ? 2 : 0);
+  return [2, 3, 4].map(step => ['spring','summer','autumn','winter'][(own + step) % 4]);
+}
 async function pickers(browser, render) {
   const view = await open(browser, render), {tab, page, portal} = view;
   try {
@@ -96,7 +152,7 @@ async function pickers(browser, render) {
     assert.equal(cold.groundFallback, undefined);
     const {day, night} = dayAndNight(new Date());
     await choose(view, 'city', day);
-    await settled(tab);
+    await still(tab);
     const labels = await portal.locator('.gl-scenery-menu, .gl-scenery-citymenu').evaluateAll(menus =>
       menus.flatMap(m => [...m.querySelectorAll('button')].map(b => b.textContent)));
     assert.equal(labels.length, 8 + wx.CITY_IDS.length + wx.PRESET_IDS.length + wx.SEASON_IDS.length, 'every picker entry is offered');
@@ -108,12 +164,12 @@ async function pickers(browser, render) {
     }
     let last = await picture(tab); await shoot(tab, render+'-pasture-opening');
     await choose(view, 'weather', 'fog'); last = await changed(tab, last, render+' weather fog');
+    last = await keptAfterResize(tab, last, render+' weather fog');
     await choose(view, 'weather', 'clear'); last = await changed(tab, last, render+' weather clear');
-    // Automatic may already equal the first season, so only the later ones must change the picture.
-    await choose(view, 'season', 'winter'); await settled(tab); last = await picture(tab);
-    await shoot(tab, render+'-pasture-winter');
-    await choose(view, 'season', 'spring'); last = await changed(tab, last, render+' season spring');
-    await choose(view, 'season', 'summer'); last = await changed(tab, last, render+' season summer');
+    for (const season of seasonsFrom(day, new Date())) {
+      await choose(view, 'season', season); last = await changed(tab, last, render+' season '+season);
+      await shoot(tab, render+'-pasture-'+season);
+    }
     await choose(view, 'city', night); await changed(tab, last, render+' city '+day+' to '+night);
     await shoot(tab, render+'-pasture-night');
     assert.equal((await diag(tab)).mountCount, 1, 'city, weather and season choices never remount');
@@ -133,7 +189,7 @@ async function removedGround(browser, render) {
     // An id received by the shell takes the renderer and manager path instead of the picker's.
     await portal.locator('.gl-scenery-pick').click();
     await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="thaw"]').click();
-    await tab.waitForFunction(() => WsSceneryManager.getDiagnostics().mountCount === 2); await settled(tab);
+    await tab.waitForFunction(() => WsSceneryManager.getDiagnostics().mountCount === 2); await shown(tab);
     await tab.evaluate(() => { void WsSceneryManager.ensureMounted({groundId:'meadow'}); });
     await tab.waitForFunction(() => WsSceneryManager.getDiagnostics().initStats.groundFallback && WsSceneryManager.getDiagnostics().ready);
     assert.deepEqual((await diag(tab)).initStats.groundFallback, {requested:'meadow', resolved:'pasture'});
