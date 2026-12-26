@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace session {
     /**
-     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch.
+     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch. Attach one-shot or situational commands as command; standing, reusable ones belong to session.register_user_command.
      * @tier 2
      * @brief Summon the user. Top-level leads only.
      */
@@ -19,7 +19,7 @@ declare namespace ws {
       topic?: string;
       /** Alarm to disarm. */
       alarm_id?: string;
-      /** One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result. */
+      /** One inspectable one-shot bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result. */
       command?: { label: string; line: string; cwd?: string; description?: string };
       /** Compact text by default, JSON in Code Mode. Use lowercase text or json. */
       format?: "text" | "json";
@@ -96,9 +96,9 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Hosted leads only. Register a reusable dashboard command as a persistent bash card by stable id. The user approves each run in the worktree or cwd. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use "$WS_MCP_BIN" lock [run] [--lane <lane>] [--profile <name>] -- <cmd>. The -- separator is required. Inspect with session.list_user_commands.
+     * Hosted leads only. Register a persistent bash card by stable id, only for standing, reusable workflow commands; one-shot or situational ones go via session.call_user command. The user approves each run. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use "$WS_MCP_BIN" lock [run] [--lane <lane>] [--profile <name>] -- <cmd>. The -- separator is required.
      * @tier 2
-     * @brief Upsert a hosted lead's command card. Users approve each run.
+     * @brief Upsert a persistent command card; one-shots use call_user.
      */
     function register_user_command(args: {
       /**
@@ -106,7 +106,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Stable command id. Reuse to update.
+       * Long-lived command id. Reuse to update.
        */
       id: string;
       /**
