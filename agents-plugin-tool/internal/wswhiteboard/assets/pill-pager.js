@@ -348,12 +348,10 @@
     }
     if (moved) report();
   }
-  // Read phase only: the nearest ancestor that scrolls vertically.
+  // The board's scroller, found structurally (no layout read): the
+  // dashboard's board column, else the page viewport (the whiteboard page).
   function scrollRoot(el) {
-    for (var n = el.parentElement; n && n !== d.body && n !== d.documentElement; n = n.parentElement) {
-      if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
-    }
-    return null;
+    return (el.closest && el.closest("#bcol")) || null;
   }
   function edgeOf(root) {
     var key = root || d, e = st.edges.get(key);
