@@ -20,6 +20,9 @@ const (
 	// PurposeBridgeLookup keys the HMAC-SHA256 digest of bridge secrets that
 	// are looked up by value (LookupMAC only; it cannot seal).
 	PurposeBridgeLookup = "remote-bridge-lookup"
+	// PurposeHTTPAuth seals the auth/http-auth.json envelope (per-target
+	// HTTP credentials for ws/curl and daemon consumers).
+	PurposeHTTPAuth = "http-auth"
 )
 
 type purposeKind uint8
@@ -35,6 +38,7 @@ var purposes = map[string]purposeKind{
 	PurposeCredentials:  kindAEAD,
 	PurposeBridge:       kindAEAD,
 	PurposeBridgeLookup: kindMAC,
+	PurposeHTTPAuth:     kindAEAD,
 }
 
 const (

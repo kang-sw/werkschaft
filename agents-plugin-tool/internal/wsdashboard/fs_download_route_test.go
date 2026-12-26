@@ -122,7 +122,7 @@ func TestFSDownloadRefusesSensitivePaths(t *testing.T) {
 	home := filepath.Join(wstestutil.CanonicalTempDir(t), "home")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, key := range []string{"GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA"} {
+	for _, key := range []string{"GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA"} {
 		t.Setenv(key, "")
 	}
 	writeFile(t, filepath.Join(home, ".ssh", "id_rsa"), "PRIVATE-KEY")
@@ -176,6 +176,8 @@ func TestFSDownloadLANRefusesSecrets(t *testing.T) {
 	// The credential store and its keyring, by name wherever they sit.
 	secrets["auth/credentials.json"] = "CREDENTIAL-SECRET"
 	secrets["auth/secret-keyring.json"] = "KEYRING-SECRET"
+	secrets["auth/http-auth.json"] = "HTTP-AUTH-SECRET"
+	secrets["auth/http-auth.json.staged"] = "HTTP-AUTH-SECRET"
 	for p, body := range secrets {
 		writeFile(t, filepath.Join(f.project, filepath.FromSlash(p)), body)
 	}
