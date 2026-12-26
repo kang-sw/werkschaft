@@ -621,6 +621,9 @@
     "261226-feat-scenery-world-street-patterns": {
       "registered_at": "2026-12-26T12:36:15Z"
     },
+    "261226-feat-session-controls-compaction-hold-toggle": {
+      "registered_at": "2026-12-26T13:28:16Z"
+    },
     "261226-feat-session-controls-midsession-workflow-and-delegation": {
       "registered_at": "2026-12-26T04:45:35Z"
     },
