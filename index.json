@@ -664,7 +664,14 @@
       "registered_at": "2026-12-26T17:49:02Z"
     },
     "261227-chore-browser-test-stale-expectations-and-fixtures": {
-      "registered_at": "2026-12-26T17:42:43Z"
+      "registered_at": "2026-12-26T17:42:43Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T18:07:37Z"
+      }
     },
     "261227-chore-dogfood-small-hints-batch": {
       "registered_at": "2026-12-26T17:14:04Z"
