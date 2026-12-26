@@ -157,6 +157,15 @@ Two paths behave differently:
   only the lines it returns. Rejected: matching masked text, which would change
   the streaming matcher to hide a probe that is outside the threat boundary.
 
+- **(8508) [technical, lead-approved, 2026-12-26]** Mask the final summary
+  prompt in `summaryFold.attempt` after checking its byte budget. The prompt
+  goes to an external model. All three constructors supply the lookup, so
+  the same check covers every window, retry and repair. When a preview
+  cuts a value, mask the retained digits at the cut with same-length stars.
+  The source records and window budgets stay unchanged.
+  - Rejected: masking each prompt field separately. This duplicates work and
+    can miss a new input or a repair suffix.
+
 ## Constraints
 
 - **Phase 1 is one landing.** Scrubbing (A) without the CLI gate (B) turns a
