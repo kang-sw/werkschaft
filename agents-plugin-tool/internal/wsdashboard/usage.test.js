@@ -776,3 +776,161 @@ test('popover burn cell is absent for cached preview cells of inactive accounts'
   assert.equal(cached.querySelector('.up-nc-b'), null);
   assert.ok(sevenCell(pop.el, 'up-nc-live').querySelector('.up-nc-b'), 'the live cell keeps its burn');
 });
+
+// ---- meter derivation helpers (pure; no DOM) ----
+const METER_AT = Date.UTC(2026, 10, 15, 12, 0);
+const METER_DUR = { five_hour: 5 * 3600000, seven_day: 7 * 86400000 };
+function meterApi() {
+  const api = environment(METER_AT, 'en').window.WsUsage;
+  // The asset runs in a separate realm; normalise arrays/objects so deepEqual compares structure.
+  return { ...api, BURN_UNIT_MS: JSON.parse(JSON.stringify(api.BURN_UNIT_MS)), meterModel: (...a) => JSON.parse(JSON.stringify(api.meterModel(...a))) };
+}
+// Build a window from mockup-style elapsed% (`pace`); pace null => unknown reset.
+function meterWin(kind, percent, pace, burn, extra = {}) {
+  const w = { kind, percent, resetsAt: pace === null ? 0 : Math.round(METER_AT + (1 - pace / 100) * METER_DUR[kind]), ...extra };
+  if (burn !== undefined) w[kind === 'five_hour' ? 'hourlyBurnPct' : 'dailyBurnPct'] = burn;
+  return w;
+}
+
+test('meter geometry: overlapping green, high-usage red, wide gap but red (W=56 and W=36)', () => {
+  const api = meterApi();
+  let m = api.meterModel(meterWin('seven_day', 46, 92, 56), METER_AT, 56);
+  assert.deepEqual([m.ux, m.tcol, m.hatch, m.burnSpan, m.cap, m.ucol, m.state], [26, 52, null, [25, 56], false, 2, 'under']);
+  m = api.meterModel(meterWin('seven_day', 46, 92, 56), METER_AT, 36);
+  assert.deepEqual([m.ux, m.tcol, m.hatch, m.burnSpan, m.ucol, m.state], [17, 33, null, [16, 36], 1, 'under']);
+  m = api.meterModel(meterWin('seven_day', 85, 75, 60), METER_AT, 56);
+  assert.deepEqual([m.ux, m.tcol, m.hatch, m.burnSpan, m.ucol, m.state], [48, 42, [42, 48], [22, 56], 51, 'over']);
+  m = api.meterModel(meterWin('seven_day', 85, 75, 60), METER_AT, 36);
+  assert.deepEqual([m.ux, m.tcol, m.hatch, m.burnSpan, m.ucol, m.state], [31, 27, [27, 31], [14, 36], 33, 'over']);
+  m = api.meterModel(meterWin('seven_day', 30, 200 / 7, 20), METER_AT, 56);
+  assert.deepEqual([m.burnSpan, m.ucol, m.state], [[45, 56], 48, 'over']);
+});
+
+test('meter geometry: over-pace hatch, cap at left wall and 3px minimum strip', () => {
+  const api = meterApi();
+  let m = api.meterModel(meterWin('five_hour', 63, 40, 130), METER_AT, 56);
+  assert.deepEqual([m.ux, m.tcol, m.hatch, m.burnSpan, m.cap, m.ucol, m.state], [35, 22, [22, 35], [0, 56], true, 49, 'over']);
+  m = api.meterModel(meterWin('seven_day', 58, 40, 4), METER_AT, 56);
+  assert.deepEqual(m.burnSpan, [53, 56]);
+  m = api.meterModel(meterWin('seven_day', 20, 50, 0.1), METER_AT, 56);
+  assert.deepEqual(m.burnSpan, [53, 56]);
+  assert.equal(m.cap, false);
+  m = api.meterModel(meterWin('seven_day', 20, 50, 100), METER_AT, 56);
+  assert.deepEqual(m.burnSpan, [0, 56]);
+  assert.equal(m.cap, false);
+});
+
+test('meter: zero or unknown burn draws no strip; low burn pins the safe marker at column 0', () => {
+  const api = meterApi();
+  assert.equal(api.meterModel(meterWin('seven_day', 33, 45, 0), METER_AT, 56).burnSpan, null);
+  assert.equal(api.meterModel(meterWin('five_hour', 0, 2), METER_AT, 56).burnSpan, null);
+  const w = meterWin('five_hour', 5, 90, 1); // 0.5h left, safe = 190%/h
+  const m = api.meterModel(w, METER_AT, 56);
+  assert.ok(api.safeRate(w, METER_AT) >= 100);
+  assert.equal(m.upPos, 0);
+  assert.equal(m.ucol, 0);
+  assert.equal(m.state, 'under');
+});
+
+test('meter: exhausted window has no strip and pins the safe marker at W-1', () => {
+  const api = meterApi();
+  for (const W of [56, 36]) {
+    const m = api.meterModel(meterWin('seven_day', 100, 70, 18), METER_AT, W);
+    assert.equal(m.burnSpan, null);
+    assert.equal(m.safe, 0);
+    assert.equal(m.ucol, W - 1);
+    assert.equal(m.ux, W);
+    assert.equal(m.state, 'over');
+  }
+});
+
+test('meter: no reading yields an empty model', () => {
+  const api = meterApi();
+  for (const w of [null, undefined, { kind: 'seven_day', percent: NaN }, { kind: 'seven_day' }]) {
+    const m = api.meterModel(w, METER_AT, 56);
+    assert.deepEqual([m.empty, m.used, m.ux, m.tcol, m.hatch, m.burnSpan, m.cap, m.ucol, m.upPos, m.safe, m.state], [true, null, 0, null, null, null, false, null, null, null, '']);
+  }
+});
+
+test('meter: <1 unit remaining keeps a full-unit strip and colours from reset risk', () => {
+  const api = meterApi();
+  const m = api.meterModel(meterWin('seven_day', 84, 97.02, 12), METER_AT, 56);
+  assert.deepEqual(m.burnSpan, [49, 56]);
+  assert.ok(m.restUnits > 0 && m.restUnits < 1);
+  assert.equal(m.state, 'under');
+  assert.equal(m.ucol, 13);
+  const hot = api.meterModel(meterWin('seven_day', 84, 97.02, 90), METER_AT, 56);
+  assert.deepEqual(hot.burnSpan, [6, 56]);
+  assert.equal(hot.state, 'over');
+});
+
+test('meter: clamps keep cursor columns inside [0, W-1]', () => {
+  const api = meterApi();
+  for (const W of [56, 36]) {
+    const past = api.meterModel(meterWin('seven_day', 50, 100, 5), METER_AT, W);
+    assert.equal(past.tcol, W - 1);
+    assert.equal(past.elapsed, 100);
+    const early = api.meterModel({ kind: 'seven_day', percent: 10, resetsAt: METER_AT + 8 * 86400000 }, METER_AT, W);
+    assert.equal(early.tcol, 0);
+    assert.equal(early.elapsed, 0);
+    const over = api.meterModel(meterWin('seven_day', 120, 50, 5), METER_AT, W);
+    assert.equal(over.used, 100);
+    assert.equal(over.ux, W);
+    assert.equal(over.ucol, W - 1);
+  }
+});
+
+test('meter: unknown or past reset has no elapsed, no safe marker and empty state', () => {
+  const api = meterApi();
+  const unknown = api.meterModel(meterWin('seven_day', 40, null, 10), METER_AT, 56);
+  assert.deepEqual([unknown.elapsed, unknown.tcol, unknown.hatch, unknown.safe, unknown.ucol, unknown.state], [null, null, null, null, null, '']);
+  assert.deepEqual(unknown.burnSpan, [50, 56]);
+  const gone = api.meterModel({ kind: 'five_hour', percent: 40, resetsAt: METER_AT - 1000, hourlyBurnPct: 10 }, METER_AT, 56);
+  assert.deepEqual([gone.safe, gone.ucol, gone.state], [null, null, '']);
+});
+
+test('burn helpers: units and per-kind burn field selection', () => {
+  const api = meterApi();
+  assert.deepEqual(api.BURN_UNIT_MS, { five_hour: 3600000, seven_day: 86400000 });
+  assert.equal(api.burnUnitText('five_hour'), '%/h');
+  assert.equal(api.burnUnitText('seven_day'), '%/d');
+  assert.equal(api.burnText(1.25, 'five_hour'), '1.3%/h');
+  assert.equal(api.burnText(2.34, 'seven_day'), '2.3%/d');
+  assert.equal(api.burnText(2.34), '2.3%/d');
+  assert.equal(api.burnText(null, 'five_hour'), '');
+  assert.equal(api.burnValue({ kind: 'five_hour', hourlyBurnPct: 3, dailyBurnPct: 9 }), 3);
+  assert.equal(api.burnValue({ kind: 'five_hour', dailyBurnPct: 9 }), null);
+  assert.equal(api.burnValue({ kind: 'seven_day', hourlyBurnPct: 3, dailyBurnPct: 9 }), 9);
+  assert.equal(api.burnValue({ kind: 'seven_day', hourlyBurnPct: 3 }), null);
+  assert.equal(api.burnValue({ kind: 'seven_day', dailyBurnPct: -4 }), 0);
+  assert.equal(api.burnValue({ kind: 'seven_day', dailyBurnPct: Infinity }), null);
+  assert.equal(api.burnRestUnits(meterWin('five_hour', 1, 80), METER_AT), 1);
+  assert.equal(api.burnRestUnits({ kind: 'seven_day', percent: 1 }, METER_AT), 0);
+});
+
+test('meter: ▲ crossing agrees with colour state across a live grid', () => {
+  const api = meterApi();
+  for (const W of [56, 36]) {
+    for (const kind of ['five_hour', 'seven_day']) {
+      for (const used of [5, 30, 60, 85]) for (const pace of [10, 40, 75, 95]) for (const burn of [0.5, 3, 10, 25, 60, 99]) {
+        const w = meterWin(kind, used, pace, burn);
+        const m = api.meterModel(w, METER_AT, W);
+        const x0 = m.burnSpan[0], safe = api.safeRate(w, METER_AT);
+        if (safe >= 100) continue; // marker pinned at 0: no crossing possible
+        if (x0 < m.ucol && m.burnSpan[1] - x0 > 3) assert.equal(m.state, 'over', JSON.stringify({ W, kind, used, pace, burn }));
+        if (m.burnSpan[1] - x0 > 3 && Math.abs(burn - safe) * W / 100 > 2) assert.equal(x0 < m.ucol, m.state === 'over', JSON.stringify({ W, kind, used, pace, burn }));
+      }
+    }
+  }
+});
+
+test('meterSig changes with every pixel or colour input and is stable otherwise', () => {
+  const api = meterApi();
+  const base = api.meterModel(meterWin('seven_day', 85, 75, 60), METER_AT, 56);
+  assert.equal(api.meterSig(base), api.meterSig(api.meterModel(meterWin('seven_day', 85, 75, 60), METER_AT, 56)));
+  const variants = [meterWin('seven_day', 70, 75, 60), meterWin('seven_day', 85, 60, 60), meterWin('seven_day', 85, 75, 30), meterWin('seven_day', 85, 75, 130), meterWin('seven_day', 85, 75, 0), meterWin('seven_day', 85, 75, 60, { resetsAt: 0 })];
+  const sigs = new Set([api.meterSig(base)]);
+  for (const v of variants) sigs.add(api.meterSig(api.meterModel(v, METER_AT, 56)));
+  assert.equal(sigs.size, variants.length + 1);
+  assert.notEqual(api.meterSig(api.meterModel(null, METER_AT, 56)), api.meterSig(base));
+});

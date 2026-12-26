@@ -99,9 +99,9 @@
     function burnTitle(w, at) {
       var v = burnValue(w);
       if (v === null) return "";
-      var parts = [t("burnRate", burnText(v), burnWindowText(w.dailyBurnWindowMs))];
-      var restDays = burnRestDays(w, at);
-      if (restDays > 0) parts.push(t("burnBudget", (Math.max(0, 100 - w.percent) / restDays).toFixed(1) + "%/d"));
+      var parts = [t("burnRate", burnText(v, w.kind), burnWindowText(burnWindowMs(w)))];
+      var restUnits = burnRestUnits(w, at);
+      if (restUnits > 0) parts.push(t("burnBudget", (Math.max(0, 100 - w.percent) / restUnits).toFixed(1) + burnUnitText(w.kind)));
       return parts.join("; ");
     }
     function windowLabel(kind) { return t(kind === "five_hour" ? "fiveHour" : "weekly"); }

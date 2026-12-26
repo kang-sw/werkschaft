@@ -67,13 +67,61 @@
     var elapsed = Math.max(0, Math.min(1, (at - (w.resetsAt - duration)) / duration));
     return Math.round(w.percent - elapsed * 100);
   }
-  function burnValue(w) { return w && w.kind === "seven_day" && typeof w.dailyBurnPct === "number" && isFinite(w.dailyBurnPct) ? Math.max(0, w.dailyBurnPct) : null; }
-  function burnText(v) { return v === null ? "" : v.toFixed(1) + "%/d"; }
-  function burnRestDays(w, at) { return w.resetsAt ? (w.resetsAt - at) / 86400000 : 0; }
+  var BURN_UNIT_MS = { five_hour: 3600000, seven_day: 86400000 };
+  function burnValue(w) {
+    if (!w) return null;
+    var v = w.kind === "five_hour" ? w.hourlyBurnPct : w.kind === "seven_day" ? w.dailyBurnPct : null;
+    return typeof v === "number" && isFinite(v) ? Math.max(0, v) : null;
+  }
+  function burnUnitText(kind) { return kind === "five_hour" ? "%/h" : "%/d"; }
+  function burnText(v, kind) { return v === null ? "" : v.toFixed(1) + burnUnitText(kind || "seven_day"); }
+  function burnWindowMs(w) { return w.kind === "five_hour" ? w.hourlyBurnWindowMs : w.dailyBurnWindowMs; }
+  function burnRestUnits(w, at) { return w.resetsAt ? (w.resetsAt - at) / (BURN_UNIT_MS[w.kind] || BURN_UNIT_MS.seven_day) : 0; }
   function burnState(w, at) {
-    var v = burnValue(w), restDays = burnRestDays(w, at);
-    if (v === null || !(restDays > 0)) return "";
-    return v * restDays > Math.max(0, 100 - w.percent) ? "over" : "under";
+    var v = burnValue(w), rest = burnRestUnits(w, at);
+    if (v === null || !(rest > 0)) return "";
+    return v * rest > Math.max(0, 100 - w.percent) ? "over" : "under";
+  }
+  // Safe rate in %/unit: the burn that would exactly exhaust the window at reset.
+  function safeRate(w, at) {
+    var rest = burnRestUnits(w, at);
+    if (w.percent >= 100) return 0;
+    return rest > 0 ? (100 - Math.max(0, w.percent)) / rest : null;
+  }
+  function clampN(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  // Pure integer-px meter model. `at` is the single evaluation time for elapsed, rest, safe and state.
+  function meterModel(w, at, W) {
+    var m = { W: W, kind: w ? w.kind : null, empty: true, used: null, elapsed: null, restUnits: null, burn: null, state: "", safe: null, upPos: null, ux: 0, tcol: null, hatch: null, burnSpan: null, cap: false, ucol: null };
+    if (!w || typeof w.percent !== "number" || !isFinite(w.percent)) return m;
+    m.empty = false;
+    m.used = clampN(w.percent, 0, 100);
+    m.ux = Math.round(m.used * W / 100);
+    var duration = DUR[w.kind] || DUR.seven_day;
+    var pb = null;
+    if (w.resetsAt && at) {
+      m.elapsed = clampN((at - (w.resetsAt - duration)) / duration * 100, 0, 100);
+      pb = Math.round(m.elapsed * W / 100);
+      m.tcol = clampN(pb, 0, W - 1);
+    }
+    m.restUnits = burnRestUnits(w, at);
+    m.burn = burnValue(w);
+    m.state = burnState(w, at);
+    if (m.elapsed !== null && m.used > m.elapsed && m.ux > pb) m.hatch = [pb, m.ux];
+    if (m.burn !== null && m.burn > 0 && m.used < 100) {
+      var x0 = Math.round(Math.max(0, 100 - m.burn) * W / 100);
+      if (W - x0 < 3) x0 = W - 3;
+      m.burnSpan = [x0, W];
+      m.cap = m.burn > 100;
+    }
+    m.safe = safeRate(w, at);
+    if (m.safe !== null) {
+      m.upPos = 100 - Math.min(100, m.safe);
+      m.ucol = clampN(Math.round(m.upPos * W / 100), 0, W - 1);
+    }
+    return m;
+  }
+  function meterSig(m) {
+    return [m.empty ? 1 : 0, m.ux, m.tcol, m.hatch ? m.hatch.join("-") : "", m.burnSpan ? m.burnSpan.join("-") : "", m.cap ? 1 : 0, m.ucol, m.state].join(",");
   }
   function burnWindowText(ms) { return (ms / 3600000).toFixed(1).replace(/\.0$/, "") + "h"; }
   function signedDelta(n) { return (n > 0 ? "+" : n < 0 ? "\u2212" : "") + Math.abs(n) + "%"; }
@@ -315,7 +363,7 @@
     return hd;
   }
   var chartSerial = 0;
-  window.WsUsage = { sorted: sorted, level: level, age: age, active: active, trend: trend, weeklyAxis: weeklyAxis, sevenDayProgressAxis: sevenDayProgressAxis, mount: function (doc, host, opts) {
+  window.WsUsage = { burnValue: burnValue, burnText: burnText, burnUnitText: burnUnitText, burnState: burnState, burnRestUnits: burnRestUnits, safeRate: safeRate, meterModel: meterModel, meterSig: meterSig, BURN_UNIT_MS: BURN_UNIT_MS, sorted: sorted, level: level, age: age, active: active, trend: trend, weeklyAxis: weeklyAxis, sevenDayProgressAxis: sevenDayProgressAxis, mount: function (doc, host, opts) {
     var switcherOn = !!(opts && opts.accountSwitcher);
     var openSettings = opts && typeof opts.openSettings === "function" ? opts.openSettings : null;
     var data = { entries: [], warnPercent: 80, critPercent: 95 }, pending = null, forceQueued = false, popover = null, shown = false, place = function () {}, followUps = [], resetTimer = null;
