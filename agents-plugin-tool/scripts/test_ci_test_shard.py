@@ -17,7 +17,8 @@ def fixture_env(root):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("WS_TEST_", "WS_SHARD_", "GITHUB_", "CI_TEST_SHARD_"))
            and k not in ("RUNNER_TEMP", "WS_RUN_STARTED_AT", "WS_JOB_STARTED_AT",
-                         "WS_RETRY_INPUT", "WS_ALLOW_PLAYWRIGHT_SKIP", "CI", "PYTHON_BIN")}
+                         "WS_RETRY_INPUT", "WS_ALLOW_PLAYWRIGHT_SKIP", "CI", "PYTHON_BIN",
+                         "WS_REQUIRE_FRONTEND_BUILD", "WS_PLAYWRIGHT_MODULE", "NODE_PATH")}
     (root / "tmp").mkdir(exist_ok=True)
     env.update(TMPDIR=str(root / "tmp"), RUNNER_TEMP=str(root), WS_TEST_MAX_RETRIES="0")
     return env
@@ -1010,6 +1011,504 @@ func TestC(t *testing.T) {}
                     self.assertIn("batch 1 start", out.stderr)
                     # Exact indexed inventory is authoritative; no rediscovery.
                     self.assertFalse(list(logs.glob("*inventory*")))
+
+
+BROWSER_SOURCE = '''//go:build browser
+
+package wsagent
+
+import (
+	"os"
+	"testing"
+)
+
+func TestShort(t *testing.T) {
+	if testing.Short() { // a stray { in a comment
+		_ = "} not a brace"
+		t.Skip("heavy fixture") // site:short
+	}
+}
+
+func TestCompound(t *testing.T) {
+	if testing.Short() || func() bool { return os.Getenv("FIXTURE_SAMPLE") == "" }() {
+		t.Skip("needs a sample") // site:compound
+	}
+}
+
+func TestElse(t *testing.T) {
+	if testing.Short() {
+		t.Log("short")
+	} else {
+		t.Skip("else branch") // site:else
+	}
+}
+
+func TestAfter(t *testing.T) {
+	if testing.Short() {
+		_ = `if testing.Short() {`
+	}
+	t.Skip("after the guard") // site:after
+}
+
+func TestPlaywright(t *testing.T) {
+	t.Skip("Playwright unavailable (WS_ALLOW_PLAYWRIGHT_SKIP=1)") // site:playwright
+}
+
+func TestHelper(t *testing.T) { helperSkip(t) }
+
+func TestSubtest(t *testing.T) {
+	t.Run("child", func(t *testing.T) { t.Skip("only the child") })
+}
+
+func TestFlaky(t *testing.T) {
+	if os.Getenv("FIXTURE_FLAKY") == "" {
+		return
+	}
+	if _, err := os.Stat("marker"); os.IsNotExist(err) {
+		_ = os.WriteFile("marker", nil, 0600)
+		t.Fatal("first attempt")
+	}
+}
+'''
+PLAIN_SOURCE = '''package wsagent
+
+import "testing"
+
+func helperSkip(t *testing.T) {
+	t.Skip("helper without t.Helper") // site:helper
+}
+
+func TestPlain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("not a browser test") // site:plain
+	}
+}
+'''
+
+
+def site(source, mark):
+    """The 1-based line carrying a `// site:<mark>` comment."""
+    return next(number for number, line in enumerate(source.splitlines(), 1)
+                if line.endswith("// site:" + mark))
+
+
+def skip_text(test, file, line, message="skipped"):
+    return "=== RUN   %s\n    %s:%d: %s\n--- SKIP: %s (0.00s)\n" % (test, file, line, message, test)
+
+
+def load_skips():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ci_browser_skips", SCRIPT.with_name("ci_browser_skips.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class BrowserSkipFixture(unittest.TestCase):
+    """A small module with one browser-tagged and one plain test file."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.logs = self.root / "logs"
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "generate-package-assets.py").write_text("# no fixture assets\n")
+        for name in ("ci-test-shard.sh", "ci_go_retry.py", "ci_browser_skips.py", "ci_browser_preflight.cjs"):
+            shutil.copyfile(SCRIPT.with_name(name), scripts / name)
+        self.pkg = self.root / "internal/wsagent"
+        self.pkg.mkdir(parents=True)
+        (self.root / "go.mod").write_text("module example\n\ngo 1.23\n")
+        (self.pkg / "page_browser_test.go").write_text(BROWSER_SOURCE)
+        (self.pkg / "plain_test.go").write_text(PLAIN_SOURCE)
+        self.env = fixture_env(self.root)
+        self.env.update(PYTHON_BIN=sys.executable, CI_TEST_SHARD_PREPARED_ASSETS="",
+                        PYTHONDONTWRITEBYTECODE="1", FIXTURE_ROOT=str(self.root),
+                        WS_SHARD_LOG_DIR=str(self.logs))
+        self.env.pop("FIXTURE_FLAKY", None)
+        self.env.pop("FIXTURE_SAMPLE", None)
+
+    def fake(self, name, body):
+        path = self.root / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/bin/bash\n" + body)
+        path.chmod(0o755)
+        self.env["PATH"] = str(path.parent) + os.pathsep + os.environ["PATH"]
+
+    def shard(self, *args, **extra):
+        out = subprocess.run(["/bin/bash", str(self.root / "scripts/ci-test-shard.sh")] + list(args),
+                             cwd=self.root, env=dict(self.env, **extra), capture_output=True,
+                             text=True, timeout=180)
+        self.assertNotIn("browser skips:", out.stdout)
+        return out
+
+    def skips(self, out):
+        """The one summary line, also retained in shard.log."""
+        prefix = "[ci-test-shard] browser skips: "
+        lines = [line for line in out.stderr.splitlines() if "browser skips:" in line]
+        self.assertEqual(len(lines), 1, out.stdout + out.stderr)
+        self.assertTrue(lines[0].startswith(prefix), lines)
+        self.assertIn(lines[0], (self.logs / "shard.log").read_text().splitlines())
+        return lines[0][len(prefix):]
+
+    def assertCode(self, out, code):
+        self.assertEqual(out.returncode, code, out.stdout + out.stderr)
+
+
+class BrowserSkipCounterTest(BrowserSkipFixture):
+    """Classify hand-written logs without running a shard."""
+
+    def setUp(self):
+        super().setUp()
+        self.counter = load_skips()
+        self.logs.mkdir()
+
+    def count(self, text, events=None, **options):
+        log = self.logs / "packages.log"
+        log.write_text(text)
+        if events is not None:
+            (self.logs / "packages.events.log").write_text(events)
+        return self.counter.summarize([log], root=self.root, **options)
+
+    def test_build_constraints(self):
+        for expression, required in {
+            "browser": True, "browser && timing": True, "heavy && browser": True,
+            "(linux && browser) || (browser && darwin)": True, "browser || heavy": False,
+            "!browser": False, "heavy": False, "!(browser || heavy)": False,
+        }.items():
+            with self.subTest(expression):
+                text = "// Copyright\n\n//go:build %s\n\npackage x\n" % expression
+                self.assertEqual(self.counter.requires_browser(text), required)
+        self.assertFalse(self.counter.requires_browser("package x\n\n//go:build browser\n"))
+
+    def test_interleaved_packages_in_events(self):
+        import json
+        other = self.root / "internal/wswhiteboard"
+        other.mkdir()
+        (other / "page_browser_test.go").write_text(BROWSER_SOURCE.replace("wsagent", "wswhiteboard"))
+        line = site(BROWSER_SOURCE, "short")
+        rows = [("wsagent", "run", "TestShort", None), ("wswhiteboard", "run", "TestShort", None),
+                ("wswhiteboard", "output", "TestShort", "    page_browser_test.go:%d: x\n" % line),
+                ("wsagent", "output", "TestShort", "    page_browser_test.go:%d: x\n" % line),
+                ("wsagent", "skip", "TestShort", None), ("wswhiteboard", "skip", "TestShort", None),
+                ("wswhiteboard", "pass", None, None), ("wsagent", "pass", None, None)]
+        events = ""
+        for package, action, test, output in rows:
+            row = {"Action": action, "Package": "example/internal/" + package}
+            row.update({"Test": test} if test else {}, **({"Output": output} if output else {}))
+            events += json.dumps(row) + "\n"
+        self.assertEqual(self.count("", events, short=True), "total=2 short=2 playwright=0 other=0")
+
+    def test_event_stream_without_tests_is_a_real_zero(self):
+        done = '{"Action":"skip","Package":"example/internal/wsagent"}\n'
+        self.assertEqual(self.count("", done), "total=0 short=0 playwright=0 other=0")
+        failed = '{"Action":"fail","Package":"example/internal/wsagent"}\n'
+        self.assertTrue(self.count("", failed).startswith("unknown ("))
+
+    def test_text_logs_take_the_package_from_the_closing_line(self):
+        line = site(BROWSER_SOURCE, "after")
+        text = (skip_text("TestAfter", "page_browser_test.go", line) +
+                "PASS\nok  \texample/internal/wsagent\t0.1s\n")
+        self.assertEqual(self.count(text), "total=1 short=0 playwright=0 other=1")
+        self.assertEqual(self.count(text.replace("\n", "\r\n")), "total=1 short=0 playwright=0 other=1")
+        elsewhere = text.replace("internal/wsagent", "internal/absent")
+        self.assertTrue(self.count(elsewhere).startswith("unknown ("))
+
+    def test_full_paths_markers_and_parallel_output(self):
+        line = site(BROWSER_SOURCE, "short")
+        for path in ("/src/internal/wsagent/page_browser_test.go",
+                     r"C:\src\internal\wsagent\page_browser_test.go"):
+            with self.subTest(path):
+                text = ("\x16=== RUN   TestShort\n\x16=== PAUSE TestShort\n"
+                        "\x16=== RUN   TestAfter\n\x16=== CONT  TestShort\n"
+                        "    %s:%d: x\n\x16--- SKIP: TestShort (0.00s)\n"
+                        "\x16=== NAME  TestAfter\n\x16--- PASS: TestAfter (0.00s)\n\x16PASS\n" % (path, line))
+                self.assertEqual(self.count(text, package="./internal/wsagent", short=True),
+                                 "total=1 short=1 playwright=0 other=0")
+
+    def test_last_skip_call_wins_over_other_logged_sites(self):
+        short, after = site(BROWSER_SOURCE, "short"), site(BROWSER_SOURCE, "after")
+        text = ("=== RUN   TestShort\n    page_browser_test.go:%d: early\n"
+                "    page_browser_test.go:%d: skip\n    page_browser_test.go:%d: cleanup log\n"
+                "--- SKIP: TestShort (0.00s)\nPASS\n" % (after, short, short - 1))
+        self.assertEqual(self.count(text, package="./internal/wsagent", short=True),
+                         "total=1 short=1 playwright=0 other=0")
+
+    def test_unfinished_and_recordless_logs_are_partial(self):
+        line = site(BROWSER_SOURCE, "after")
+        done = skip_text("TestAfter", "page_browser_test.go", line)
+        counted = "total=1 short=0 playwright=0 other=1"
+        package = "./internal/wsagent"
+        self.assertEqual(self.count(done + "PASS\n", package=package), counted)
+        self.assertEqual(self.count(done + "=== RUN   TestShort\n", package=package), counted + " partial=true")
+        empty = self.logs / "batch-2.log"
+        empty.write_text("")
+        (self.logs / "packages.log").write_text(done + "PASS\n")
+        self.assertEqual(self.counter.summarize([self.logs / "packages.log", empty], package, root=self.root),
+                         counted + " partial=true")
+
+
+class BrowserSkipReportTest(BrowserSkipFixture):
+    """Drive the shard's exit paths with a fake Go tool."""
+
+    # Each batch prints the file named after its only test, then may hang.
+    BINARY = '''for last; do :; done
+name="${last#*^(}"; name="${name%)*}"
+cat "$FIXTURE_ROOT/$name.out"
+if [[ -e "$FIXTURE_ROOT/$name.hang" ]]; then exec sleep 120; fi
+'''
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "binary").write_text("#!/bin/bash\n" + self.BINARY)
+        self.go('exit 9')
+        for name, mark in (("TestAfter", "after"), ("TestShort", "short")):
+            (self.root / (name + ".out")).write_text(
+                skip_text(name, "page_browser_test.go", site(BROWSER_SOURCE, mark)) + "PASS\n")
+
+    def go(self, run):
+        self.fake("go", '''case "$*" in
+  list*) echo example/internal/wsagent; exit 0 ;;
+  "env GOEXE") exit 0 ;;
+  *"-list ."*) printf 'TestAfter\\nTestShort\\n'; exit 0 ;;
+  "test -c "*)
+    if [[ -n "${FAIL_COMPILE:-}" ]]; then echo "FAIL example [build failed]"; exit "$FAIL_COMPILE"; fi
+    cp "$FIXTURE_ROOT/binary" "$4"; chmod +x "$4"; exit 0 ;;
+esac
+''' + run + "\n")
+
+    def batches(self, *args, **extra):
+        return self.shard(*(args or ("lite", "wsagent", "0", "1")),
+                          **dict({"CI_TEST_SHARD_MAX_RUN_BYTES": "14"}, **extra))
+
+    def test_batches_without_retries_are_counted(self):
+        out = self.batches()
+        self.assertCode(out, 0)
+        self.assertIn("batch 2 start", out.stderr)
+        self.assertEqual(self.skips(out), "total=2 short=1 playwright=0 other=1")
+
+    def test_whole_package_without_records_is_unknown(self):
+        self.go("printf 'ok  \\texample/internal/wsagent\\t0.1s\\n'")
+        out = self.shard("lite", "all")
+        self.assertCode(out, 0)
+        self.assertTrue(self.skips(out).startswith("unknown ("))
+
+    def test_stale_logs_are_ignored(self):
+        self.logs.mkdir()
+        stale = ('{"Action":"run","Package":"example/internal/wsagent","Test":"TestAfter"}\n'
+                 '{"Action":"skip","Package":"example/internal/wsagent","Test":"TestAfter"}\n'
+                 '{"Action":"pass","Package":"example/internal/wsagent"}\n')
+        for name in ("packages.events.log", "packages.log", "batch-wsagent-9.log"):
+            (self.logs / name).write_text(stale)
+        self.go("printf 'ok  \\texample/internal/wsagent\\t0.1s\\n'")
+        self.assertTrue(self.skips(self.shard("lite", "all")).startswith("unknown ("))
+        (self.logs / "shard.log").unlink()
+        self.assertEqual(self.skips(self.batches()), "total=2 short=1 playwright=0 other=1")
+
+    def test_watchdog_keeps_status_and_marks_partial(self):
+        (self.root / "TestShort.hang").touch()
+        (self.root / "TestShort.out").write_text("=== RUN   TestShort\n")
+        out = self.batches(WS_SHARD_BATCH_TIMEOUT_SEC="2")
+        self.assertCode(out, 124)
+        self.assertEqual(self.skips(out), "total=1 short=0 playwright=0 other=1 partial=true")
+
+    def test_never_started_batch_is_partial(self):
+        (self.root / "TestAfter.hang").touch()
+        out = self.batches(WS_SHARD_BATCH_TIMEOUT_SEC="2")
+        self.assertCode(out, 124)
+        self.assertNotIn("batch 2 start", out.stderr)
+        self.assertEqual(self.skips(out), "total=1 short=0 playwright=0 other=1 partial=true")
+
+    def test_watchdog_reads_events_of_a_killed_driver(self):
+        self.go('''echo '{"Action":"run","Package":"example/internal/wsagent","Test":"TestHelper"}'
+echo '{"Action":"skip","Package":"example/internal/wsagent","Test":"TestHelper"}'
+exec sleep 120''')
+        out = self.shard("lite", "all", WS_TEST_MAX_RETRIES="1", WS_SHARD_DEADLINE_SEC="3")
+        self.assertCode(out, 124)
+        self.assertEqual(self.skips(out), "total=1 short=0 playwright=0 other=1 partial=true")
+
+    def test_failure_before_any_test_is_unknown(self):
+        for code in (1, 2):
+            with self.subTest(code=code):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                out = self.batches(FAIL_COMPILE=str(code))
+                self.assertCode(out, code)
+                self.assertTrue(self.skips(out).startswith("unknown ("))
+
+    def test_broken_counter_never_changes_the_result(self):
+        helper = self.root / "scripts/ci_browser_skips.py"
+        for label, body in (("crash", "raise SystemExit('leaked')"), ("shape", "print('total=0')"),
+                            ("missing", None)):
+            with self.subTest(label):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                helper.write_text(body) if body else helper.unlink()
+                out = self.batches()
+                self.assertCode(out, 0)
+                self.assertTrue(self.skips(out).startswith("unknown ("))
+                self.assertNotIn("leaked", out.stderr)
+
+    def test_probes_usage_errors_and_verify_stay_silent(self):
+        self.go("echo listed")
+        for args, code in ((("all", "-list", "."), 0), (("wsagent", "0", "1", "-list=."), 0),
+                           (("wsagent", "3", "2"), 2), (("unknown",), 2)):
+            with self.subTest(args):
+                out = self.shard(*args)
+                self.assertCode(out, code)
+                self.assertNotIn("browser skips:", out.stderr)
+        self.fake("go", '''case "$*" in
+  list*) printf 'example/%s\\n' cmd/ws-mcp internal/{mcp,wsagent,wsdashboard,wsdoc,wsfuture,wsindex,wsledger,wstrackerhost} ;;
+  *) printf 'Test%s\\n' 1 2 3 4 5 6 ;;
+esac
+''')
+        out = self.shard("verify")
+        self.assertCode(out, 0)
+        self.assertEqual(len(out.stdout.splitlines()), 2)
+        self.assertNotIn("browser skips:", out.stderr)
+
+
+@unittest.skipUnless(shutil.which("go"), "Go toolchain required")
+class RealGoBrowserSkipTest(BrowserSkipFixture):
+    """Count skips in genuine go test output."""
+
+    LITE = "total=5 short=2 playwright=1 other=2"
+    FULL = "total=5 short=0 playwright=1 other=4"
+
+    def test_passing_and_failing_lite_runs(self):
+        out = self.shard("lite", "all", WS_TEST_MAX_RETRIES="1")
+        self.assertCode(out, 0)
+        self.assertEqual(self.skips(out), self.LITE)
+        shutil.rmtree(self.logs)
+        # The retry logs beside the initial events must not count twice.
+        out = self.shard("lite", "all", WS_TEST_MAX_RETRIES="1", FIXTURE_FLAKY="1")
+        self.assertCode(out, 0)
+        self.assertIn("recovered flake", out.stdout)
+        self.assertEqual(self.skips(out), self.LITE)
+        shutil.rmtree(self.logs)
+        (self.pkg / "marker").unlink()
+        out = self.shard("lite", "all", "-v", FIXTURE_FLAKY="1")
+        self.assertCode(out, 1)
+        self.assertEqual(self.skips(out), self.LITE)
+
+    def test_full_lane_never_reports_short(self):
+        out = self.shard("all", WS_TEST_MAX_RETRIES="1")
+        self.assertCode(out, 0)
+        self.assertEqual(self.skips(out), self.FULL)
+
+    def test_batched_runs(self):
+        for retries in ("0", "1"):
+            with self.subTest(retries=retries):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                out = self.shard("lite", "wsagent", "0", "1", WS_TEST_MAX_RETRIES=retries,
+                                 CI_TEST_SHARD_MAX_RUN_BYTES="40")
+                self.assertCode(out, 0)
+                self.assertIn("batch 2 start", out.stderr)
+                self.assertEqual(self.skips(out), self.LITE)
+
+    def test_build_failure_is_unknown(self):
+        (self.pkg / "broken_test.go").write_text("package wsagent\n\nvar _ = undefined\n")
+        for retries in ("0", "1"):
+            with self.subTest(retries=retries):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                out = self.shard("lite", "all", WS_TEST_MAX_RETRIES=retries)
+                self.assertCode(out, 1)
+                self.assertTrue(self.skips(out).startswith("unknown ("))
+
+
+@unittest.skipUnless(shutil.which("node"), "Node required")
+class BrowserLaneTest(BrowserSkipFixture):
+    """Preflight and forced environment, with a stand-in Playwright module."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake("go", '''echo "$*" >>"$FIXTURE_ROOT/calls"
+case "$*" in
+  "test -tags=heavy,browser -list ."*)
+    printf 'Test%s\\n' Browser Plain CompositeAccumulationBudgetBrowser ;;
+  "test -tags=heavy -list ."*)
+    if [[ -n "${FAIL_HEAVY:-}" ]]; then exit 5; fi
+    echo TestPlain ;;
+  test*)
+    echo "skip=$WS_ALLOW_PLAYWRIGHT_SKIP build=$WS_REQUIRE_FRONTEND_BUILD module=$WS_PLAYWRIGHT_MODULE"
+    printf 'arg:%s\\n' "$@" ;;
+esac
+''')
+        self.module = self.root / "modules/playwright"
+        self.module.mkdir(parents=True)
+        self.install("async options => { record(options); return browser; }")
+
+    def install(self, launch):
+        (self.module / "index.js").write_text('''const fs = require('node:fs');
+const record = options => fs.writeFileSync(process.env.FIXTURE_ROOT + '/launch', JSON.stringify(options));
+const browser = { newPage: async () => ({ close: async () => {} }), close: async () => {} };
+exports.chromium = { launch: %s };
+''' % launch)
+
+    def calls(self):
+        path = self.root / "calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_forced_environment_reaches_the_tests(self):
+        import json
+        out = self.shard("browser", "wsagent", "-timeout", "30m", CI="true", WS_ALLOW_PLAYWRIGHT_SKIP="1",
+                         WS_REQUIRE_FRONTEND_BUILD="0", NODE_PATH=str(self.module.parent))
+        self.assertCode(out, 0)
+        self.assertIn("skip=0 build=1 module=%s" % self.module, out.stdout.splitlines())
+        self.assertIn("arg:^(TestBrowser)$", out.stdout.splitlines())
+        self.assertEqual((self.logs / "selected-tests.log").read_text(), "TestBrowser\n")
+        self.assertIn("excludes TestCompositeAccumulationBudgetBrowser", out.stderr)
+        launch = json.loads((self.root / "launch").read_text())
+        self.assertIs(launch["headless"], True)
+        self.assertIn("--use-mock-keychain", launch["args"])
+
+    def test_explicit_module_never_falls_back(self):
+        usable = {"NODE_PATH": str(self.module.parent)}
+        out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE=str(self.root / "absent"), **usable)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("WS_PLAYWRIGHT_MODULE", out.stderr)
+        self.assertEqual(self.calls(), [])
+        wrapper = self.root / "wrapper.cjs"
+        wrapper.write_text("module.exports = require('./modules/playwright');\n")
+        out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE=str(wrapper), **usable)
+        self.assertCode(out, 0)
+        self.assertIn("module=%s" % wrapper, out.stdout)
+
+    def test_unusable_playwright_stops_before_go(self):
+        out = self.shard("browser", "wsagent")
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("Playwright unavailable", out.stderr)
+        self.install("async () => { throw new Error('no chromium here'); }")
+        out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE=str(self.module))
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("no chromium here", out.stderr)
+        self.install("() => new Promise(() => setInterval(() => {}, 1000))")
+        out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE=str(self.module),
+                         WS_SHARD_PREFLIGHT_TIMEOUT_SEC="2")
+        self.assertCode(out, 124)
+        self.assertEqual(self.calls(), [])
+
+    def test_missing_node_stops_before_go(self):
+        # A PATH of links, because the system directories may hold a node.
+        tools = self.root / "bin"
+        for name in ("awk", "cat", "comm", "date", "dirname", "grep", "mkdir", "mktemp",
+                     "mv", "ps", "rm", "sed", "sleep", "sort", "tail", "tr"):
+            (tools / name).symlink_to(shutil.which(name))
+        out = self.shard("browser", "wsagent", PATH=str(tools), WS_PLAYWRIGHT_MODULE=str(self.module))
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("node is not installed", out.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_probe_skips_the_preflight(self):
+        out = self.shard("browser", "wsagent", "0", "1", "-list", ".")
+        self.assertCode(out, 0)
+        self.assertFalse((self.root / "launch").exists())
+        self.assertNotIn("browser skips:", out.stderr)
+
+    def test_failed_discovery_fails_the_lane(self):
+        out = self.shard("browser", "wsagent", WS_PLAYWRIGHT_MODULE=str(self.module), FAIL_HEAVY="1")
+        self.assertCode(out, 5)
+        self.assertTrue(all("-list" in call for call in self.calls()), self.calls())
+        self.assertFalse((self.logs / "selected-tests.log").exists())
 
 
 if __name__ == "__main__":

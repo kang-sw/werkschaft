@@ -101,10 +101,15 @@ if [[ "$1" == list ]]; then
     example/internal/wswhiteboard
 elif [[ "$1" == env ]]; then
   echo
+elif [[ "$2" == -tags=heavy && "$3" == -list ]]; then
+  # Without the browser tag: ExampleZ, TestB and TestD are browser-only.
+  if [[ "${FAIL_HEAVY_LIST:-}" == 1 ]]; then exit 42; fi
+  printf '%s\n' TestZZHeavy TestC TestA FuzzX
 elif [[ "$2" == -list || "${3:-}" == -list ]]; then
   printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX
   if [[ "$2" == -tags=heavy,browser ]]; then
     printf '%s\n' TestZZHeavy
+    if [[ "${WITH_COMPOSITE:-}" == 1 ]]; then echo TestCompositeAccumulationBudgetBrowser; fi
   fi
 elif [[ "$2" == -c ]]; then
   # A fake test binary: print where it runs and what it was passed.
@@ -153,6 +158,8 @@ fi
 				if !strings.Contains(call, " -tags=heavy,browser ") && !strings.Contains(call, " -tags=browser ") {
 					t.Fatalf("verify discovery lost browser tag: %s", call)
 				}
+			} else if args[0] == "browser" && strings.HasPrefix(call, "go <test -tags=heavy -list . ") {
+				continue // the inventory the browser lane subtracts
 			} else if !strings.Contains(call, " "+wantTag+" ") {
 				t.Fatalf("%v: discovery/execution requires %s: %s", args, wantTag, call)
 			}
@@ -197,6 +204,10 @@ fi
 			[]string{"wsdashboard"},
 			[]string{"./internal/wsdashboard"},
 		},
+		{
+			[]string{"wswhiteboard"},
+			[]string{"./internal/wswhiteboard"},
+		},
 	} {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
 			want := append([]string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-list", "."}, tt.want...)
@@ -212,6 +223,7 @@ fi
 		{"all"}, {"rest"}, {"rest", "0", "2"}, {"rest", "1", "2"}, {"mcp+wsagent+rest"},
 		{"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
 		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "0", "4"}, {"wsagent", "0", "5"}, {"wsdashboard", "1", "2"},
+		{"wswhiteboard"}, {"wswhiteboard", "1", "2"},
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
 		full := run(args...)
@@ -323,7 +335,78 @@ fi
 		}
 	}
 
+	t.Run("browser_lane", func(t *testing.T) {
+		selection := func(env []string, args ...string) string {
+			t.Helper()
+			got := runWithEnv(env, append(append([]string{"browser"}, args...), "-list", ".")...)
+			pkg := map[string]string{"ws-mcp": "./cmd/ws-mcp"}[args[0]]
+			if pkg == "" {
+				pkg = "./internal/" + args[0]
+			}
+			if len(got) != 10 {
+				t.Fatalf("browser %v = %q", args, got)
+			}
+			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", got[6], "-list", ".", pkg}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("browser %v = %q, want %q", args, got, want)
+			}
+			return got[6]
+		}
+		const all = "^(ExampleZ|TestB|TestD)$"
+		for _, pkg := range []string{"wsdashboard", "wswhiteboard", "ws-mcp", "mcp", "wsagent"} {
+			if got := selection(nil, pkg); got != all {
+				t.Errorf("browser %s selected %s, want %s", pkg, got, all)
+			}
+		}
+		if got := selection([]string{"WITH_COMPOSITE=1"}, "wsdashboard"); got != all {
+			t.Errorf("browser lane kept the composite gate: %s", got)
+		}
+		for _, n := range []int{2, 3} {
+			var union []string
+			for i := 0; i < n; i++ {
+				pattern := selection(nil, "wsdashboard", strconv.Itoa(i), strconv.Itoa(n))
+				union = append(union, strings.Split(strings.TrimSuffix(strings.TrimPrefix(pattern, "^("), ")$"), "|")...)
+			}
+			sort.Strings(union)
+			if want := []string{"ExampleZ", "TestB", "TestD"}; !reflect.DeepEqual(union, want) {
+				t.Errorf("browser wsdashboard /%d = %q, want each of %q once", n, union, want)
+			}
+		}
+
+		reject := func(env []string, code int, message string, args ...string) {
+			t.Helper()
+			if err := os.WriteFile(logPath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(bash, append([]string{path, "browser"}, args...)...)
+			cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.Env = append(cmd.Env, env...)
+			out, err := cmd.CombinedOutput()
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != code || !strings.Contains(string(out), message) {
+				t.Errorf("browser %v = %v, %s; want exit %d with %q", args, err, out, code, message)
+			}
+			calls, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(calls), " -run ") {
+				t.Errorf("browser %v reached a test run: %s", args, calls)
+			}
+		}
+		for _, args := range [][]string{
+			{}, {"all"}, {"rest"}, {"long"}, {"verify"}, {"lite"}, {"lite", "mcp"}, {"mcp+wsagent"}, {"wspiruntime"},
+		} {
+			reject(nil, 2, "invalid browser selector:", args...)
+		}
+		for _, flag := range []string{"-tags=browser", "-short", "-run=TestB", "--run", "-skip", "-test.skip=TestB"} {
+			reject(nil, 2, "", "wsdashboard", "0", "2", flag)
+		}
+		reject(nil, 1, "selected no tests", "wsdashboard", "3", "4", "-list", ".")
+		reject([]string{"FAIL_HEAVY_LIST=1"}, 42, "", "wsdashboard", "-list", ".")
+	})
+
 	for _, args := range [][]string{
+		{"wswhiteboard+rest"}, {"lite", "mcp+wswhiteboard"},
 		{"mcp+unknown"}, {"mcp+mcp"}, {"mcp+"}, {"+mcp"}, {"mcp++rest"}, {"mcp+rest", "0", "2"},
 		{"lite", "mcp+unknown"}, {"lite", "mcp+rest", "0", "2"},
 	} {
