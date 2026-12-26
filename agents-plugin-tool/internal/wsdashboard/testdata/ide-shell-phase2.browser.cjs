@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const updates = require('./updates-browser-fakes.cjs');
 
 const [base, wtRoute, shots, mockup] = process.argv.slice(2);
 
@@ -78,6 +79,34 @@ function makeProvidersPayload() {
   };
 }
 
+// A page context on the fixture daemon with canned usage and lock readings.
+// api.usage() is the /rail/usage payload; api.select(body) answers an account switch.
+async function fixtureContext(browser, theme, options, api) {
+  const context = await browser.newContext(Object.assign({ colorScheme: theme }, options));
+  // The dashboard's saved choice is cookie-driven; OS colorScheme
+  // does not select the served light theme.
+  await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base}]);
+  await context.addInitScript(() => {
+    if (self !== top) return;
+    const workers = navigator.serviceWorker;
+    if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
+  });
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) return route.abort();
+    if (url.pathname === '/rail/usage') return route.fulfill({ json: api.usage() });
+    // The locks capsule prints live host load; pin it so its width does not follow the test machine.
+    if (url.pathname === '/api/locks/metrics') {
+      return route.fulfill({ json: { collected_at: new Date().toISOString(), scope: 'pill', local: { status: 'ok', cpu_pct: 42, mem_used_bytes: 18.2 * 1024 ** 3, mem_total_bytes: 32 * 1024 ** 3, mem_pct: 57, disk_read_bps: 0, disk_write_bps: 0 } } });
+    }
+    if (api.select && url.pathname === '/api/accounts/select' && route.request().method() === 'POST') {
+      return route.fulfill({ json: api.select(route.request().postDataJSON()) });
+    }
+    return route.continue();
+  });
+  return context;
+}
+
 // Wait until the bottom bar's stage classes and boxes hold still for several
 // animation frames: botWatch applies a stage one frame after its observer fires.
 async function settleBar(page, width) {
@@ -98,7 +127,9 @@ async function settleBar(page, width) {
 }
 
 // Settle, then measure the bar: the usage handle's budget is what the live left
-// cell and the handle's right-cell siblings leave of the bar.
+// cell and the handle's right-cell siblings leave of the bar, with the Updates
+// label (budget) and with that button folded to its icon (budgetIcon). Stages:
+// 0 full, 1 .bu-compact, 2 .bu-upicon, 3 .bu.
 async function measureBar(page, width) {
   await settleBar(page, width);
   return page.evaluate(() => {
@@ -112,19 +143,32 @@ async function measureBar(page, width) {
     const siblings = [...right.children].filter(el => el !== toggle && shown(el));
     const siblingW = siblings.reduce((sum, el) => sum + el.getBoundingClientRect().width + gap, 0);
     const available = b.right - parseFloat(cs.paddingRight) - l.right - 2 * parseFloat(cs.columnGap);
-    const compact = bar.classList.contains('bu-compact'), mini = bar.classList.contains('bu');
+    const compact = bar.classList.contains('bu-compact'), folded = bar.classList.contains('bu-upicon'), mini = bar.classList.contains('bu');
+    // The label and the hidden text keep their own widths, so what a stage gives back is measurable in every stage.
+    const upbtn = document.getElementById('upbtn'), upW = upbtn.getBoundingClientRect().width;
+    const upParts = [...upbtn.children].map(el => el.getBoundingClientRect().width).filter(w => w > 0);
+    const labelW = upbtn.querySelector('.bot-lbl').getBoundingClientRect().width;
+    const upNatural = folded && labelW ? 12 + upParts.reduce((sum, w) => sum + w, 0) + 4 * (upParts.length - 1) : upW;
+    const labelFree = labelW ? upNatural - 22 : 0;
+    const texts = [...toggle.querySelectorAll('.usage-column')];
+    const textW = texts.reduce((sum, el) => sum + el.getBoundingClientRect().width + 4, 0);
     const meters = toggle.querySelectorAll('.qm').length;
-    const shrink = meters * (parseFloat(ts.getPropertyValue('--qm-w')) - parseFloat(ts.getPropertyValue('--qm-w-compact')));
+    const shrink = textW + meters * (parseFloat(ts.getPropertyValue('--qm-w')) - parseFloat(ts.getPropertyValue('--qm-w-compact')));
     // Under .bu the label parts keep their compact widths, so the handle is still measurable.
     const labels = [...toggle.children].filter(el => !el.classList.contains('usage-mini')).map(el => el.getBoundingClientRect().width);
     const pill = mini ? labels.reduce((sum, w) => sum + w, 0) + 4 * (labels.length - 1) + 14 : t.width;
     const natural = pill + (compact ? shrink : 0);
+    const budget = available - siblingW - (folded ? labelFree : 0), budgetIcon = budget + labelFree;
     return {
-      stage: mini ? 2 : compact ? 1 : 0, meters, shrink, natural, compactW: natural - shrink, labels, toggleW: t.width,
-      leftW: l.width, leftIds: [...left.children].filter(shown).map(el => el.id || el.className), upbtnW: document.getElementById('upbtn').getBoundingClientRect().width,
+      stage: mini ? 3 : folded ? 2 : compact ? 1 : 0, meters, textW, shrink, natural, compactW: natural - shrink, labels, toggleW: t.width,
+      leftW: l.width, leftIds: [...left.children].filter(shown).map(el => el.id || el.className), upbtnW: upW, labelFree,
+      labelShown: labelW > 0 && getComputedStyle(upbtn.querySelector('.bot-lbl')).visibility === 'visible',
+      upbtnName: [upbtn.title, upbtn.getAttribute('aria-label')], textShown: texts.some(el => getComputedStyle(el).visibility === 'visible'),
       available, roomW: bar.querySelector('.bot-usage-room').getBoundingClientRect().width,
       siblings: siblings.map(el => (el.id || el.className) + ':' + el.getBoundingClientRect().width), siblingW,
-      budget: available - siblingW,
+      budget, budgetIcon,
+      // The first stage these widths allow.
+      expected: [natural <= budget + 0.5, natural - shrink <= budget + 0.5, natural - shrink <= budgetIcon + 0.5, true].indexOf(true),
       meterW: [...toggle.querySelectorAll('.qm')].map(el => el.getBoundingClientRect().width),
       leftRight: l.right, centerRight: center.right, rightLeft: r.left, rightRight: r.right, toggleLeft: t.left, toggleRight: t.right,
       leftClipped: left.scrollWidth > left.clientWidth + 1,
@@ -139,6 +183,52 @@ function assertBarFits(label, m) {
   assert.equal(m.leftClipped, false, `bot-left is not clipped; ${detail}`);
   assert.ok(m.leftRight <= m.toggleLeft + 0.5, `bot-left does not collide with the usage handle; ${detail}`);
   assert.ok(m.toggleLeft >= m.rightLeft - 0.5 && m.toggleRight <= m.rightRight + 0.5, `usage handle stays inside the right cell; ${detail}`);
+}
+
+// The bar shows the first stage its measured widths allow, and each stage hides
+// only its own parts: the Updates label stays until the compact handle is too wide.
+function assertStageOrder(label, m) {
+  const detail = `${label}: ${JSON.stringify(m)}`;
+  assert.equal(m.stage, m.expected, `first stage that fits; ${detail}`);
+  assert.equal(m.labelShown, m.stage < 2, `Updates label folds after the compact handle and before the mini trigger; ${detail}`);
+  assert.ok(m.upbtnName.every(Boolean), `#upbtn keeps its title and accessible name; ${detail}`);
+  if (m.textW) assert.equal(m.textShown, m.stage < 1, `non-quota text hides with the compact handle; ${detail}`);
+}
+
+// The four-provider bar at 1100px per locale. Longer left labels may leave no room
+// for the meters even with the Updates label folded, so only the order is fixed.
+async function checkLocales(browser) {
+  for (const theme of ['dark', 'light']) {
+    for (const [locale, counted] of [['en-US', false], ['ko-KR', false], ['de-DE', false], ['en-US', true]]) {
+      const lang = locale.slice(0, 2), label = `1100px ${lang}${counted ? ' with a count' : ''}`;
+      const context = await fixtureContext(browser, theme, { viewport: { width: 1100, height: 800 }, locale, deviceScaleFactor: 2 }, { usage: makeProvidersPayload });
+      if (counted) await updates.fakeUpdatesApi(context, () => updates.samplePayload(Date.now()));
+      const page = await context.newPage();
+      await page.goto(base + '/s/sess00');
+      assert.equal(await page.evaluate(() => document.documentElement.lang), lang, `${label}: page language`);
+      await page.waitForFunction(() => document.querySelectorAll('#slot-bot-right .usage-meter').length === 4);
+      await page.locator('#locks-trigger .lk-tele').waitFor({ state: 'visible' });
+      await page.waitForFunction(want => {
+        const button = document.getElementById('upbtn'), count = document.getElementById('upcnt');
+        return !button.hidden && count.hidden !== want;
+      }, counted);
+      const m = await measureBar(page, 1100);
+      if (theme === 'dark') console.log(`${label}:`, JSON.stringify(m));
+      assertStageOrder(label, m);
+      assertBarFits(label, m);
+      if (counted) {
+        assert.equal(m.stage, 2, `${label}: the count takes the room of the Updates label (${JSON.stringify(m)})`);
+        const dot = await page.evaluate(() => {
+          const u = document.getElementById('upbtn').getBoundingClientRect(), count = document.getElementById('upcnt');
+          const c = count.getBoundingClientRect(), s = getComputedStyle(count, '::after');
+          return [s.visibility, s.width, Math.round(u.right - c.right), Math.round(c.top - u.top)];
+        });
+        assert.deepEqual(dot, ['visible', '5px', 3, 3], `${label}: the count shows as the corner dot`);
+      }
+      await shot(page, `7739-1100-${lang}-${theme}${counted ? '-count' : ''}`, { clip: { x: 0, y: 774, width: 1100, height: 26 } });
+      await context.close();
+    }
+  }
 }
 
 function assertInViewportUpward(label, pop, anchor, vw, vh) {
@@ -170,42 +260,21 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
       }
     }
 
+    await checkLocales(browser);
+
     for (const theme of ['dark', 'light']) {
       let activeCodex = 'personal';
       let switchPosts = [];
       let usageFetches = 0;
       let usagePayload = () => makeUsagePayload(activeCodex);
 
-      const context = await browser.newContext({
-        viewport: { width: 1920, height: 1080 },
-        colorScheme: theme
-      });
-      // The dashboard's saved choice is cookie-driven; OS colorScheme
-      // does not select the served light theme.
-      await context.addCookies([{name: 'ws_dashboard_theme', value: theme, url: base}]);
-      await context.addInitScript(() => {
-        if (self !== top) return;
-        const workers = navigator.serviceWorker;
-        if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
-      });
-      await context.route('**/*', route => {
-        const url = new URL(route.request().url());
-        if (url.origin !== base) return route.abort();
-        if (url.pathname === '/rail/usage') {
-          usageFetches++;
-          return route.fulfill({ json: usagePayload() });
-        }
-        // The locks capsule prints live host load; pin it so its width does not follow the test machine.
-        if (url.pathname === '/api/locks/metrics') {
-          return route.fulfill({ json: { collected_at: new Date().toISOString(), scope: 'pill', local: { status: 'ok', cpu_pct: 42, mem_used_bytes: 18.2 * 1024 ** 3, mem_total_bytes: 32 * 1024 ** 3, mem_pct: 57, disk_read_bps: 0, disk_write_bps: 0 } } });
-        }
-        if (url.pathname === '/api/accounts/select' && route.request().method() === 'POST') {
-          const body = route.request().postDataJSON();
+      const context = await fixtureContext(browser, theme, { viewport: { width: 1920, height: 1080 } }, {
+        usage() { usageFetches++; return usagePayload(); },
+        select(body) {
           switchPosts.push(body);
           if (body && body.harness === 'codex' && body.slot) activeCodex = body.slot;
-          return route.fulfill({ json: { ok: true, active: activeCodex, action: 'switched' } });
+          return { ok: true, active: activeCodex, action: 'switched' };
         }
-        return route.continue();
       });
 
       const page = await context.newPage();
@@ -427,7 +496,8 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
       }
 
       // 2b. The usage handle steps down against the measured right-cell budget at
-      //     1100px: full meters, then compact meters (.bu-compact), then the mini
+      //     1100px: full meters, then compact meters without the non-quota text
+      //     (.bu-compact), then the Updates label folds (.bu-upicon), then the mini
       //     trigger (.bu). Every sibling stays visible and every budget is measured.
       if (theme === 'dark') {
         const showUsage = async (payload, meters) => {
@@ -461,8 +531,9 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         for (const sel of ['#locks-trigger', '.d-ins-entry']) {
           assert.equal(await page.locator('#slot-bot-right ' + sel).isVisible(), true, `1100px: ${sel} is visible beside the usage handle`);
         }
-        assert.ok(real.stage <= 1, `1100px: the four-provider handle keeps its meters (${JSON.stringify(real)})`);
+        assert.ok(real.stage <= 2, `1100px: the four-provider handle keeps its meters (${JSON.stringify(real)})`);
         assert.equal(real.meters, 4);
+        assertStageOrder('1100px four-provider handle', real);
         assertBarFits('1100px four-provider handle', real);
         await shot(page, 'phase2-dark-1100-providers', { clip: { x: 0, y: 774, width: 1100, height: 26 } });
 
@@ -474,34 +545,39 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(base1100.shrink, 60, '1100px: three meters give back 20px each');
         await setPill(0);
         const start = await measureBar(page, 1100);
-        const budget = start.budget, shrink = start.shrink;
+        const { budget, shrink, labelFree } = start;
+        assert.ok(labelFree > 8, `1100px: the Updates label has something to give back (${JSON.stringify(start)})`);
         const fill = target => target - start.natural;
         assert.ok(fill(budget - 1) > 0, `1100px: filler has room (${JSON.stringify(start)})`);
 
         for (const [label, target, stage] of [
           ['1px under the natural budget', budget - 1, 0],
           ['past the natural budget, within the compact budget', budget + shrink / 2, 1],
-          ['24px past the compact budget', budget + shrink + 24, 2],
+          ['past the compact budget, within what the Updates label gives back', budget + shrink + labelFree / 2, 2],
+          ['24px past the last budget', budget + shrink + labelFree + 24, 3],
+          ['within the folded budget again', budget + shrink + labelFree / 2, 2],
+          ['within the compact budget again', budget + shrink / 2, 1],
           ['back under the natural budget', budget - 1, 0]
         ]) {
           await setPill(fill(target));
           const m = await measureBar(page, 1100);
           assert.equal(m.stage, stage, `1100px, ${label}: stage ${stage} (${JSON.stringify(m)})`);
-          if (stage < 2) assert.ok(Math.abs(m.natural - target) <= 0.5, `1100px, ${label}: handle has the intended natural width ${target} (${JSON.stringify(m)})`);
-          if (stage < 2) assert.deepEqual(m.meterW, m.meterW.map(() => stage ? 36 : 56), `1100px, ${label}: meter width`);
+          assertStageOrder(`1100px, ${label}`, m);
+          if (stage < 3) assert.ok(Math.abs(m.natural - target) <= 0.5, `1100px, ${label}: handle has the intended natural width ${target} (${JSON.stringify(m)})`);
+          if (stage < 3) assert.deepEqual(m.meterW, m.meterW.map(() => stage ? 36 : 56), `1100px, ${label}: meter width`);
           assertBarFits(`1100px, ${label}`, m);
         }
 
         await page.setViewportSize({ width: 520, height: 800 });
         const narrow = await measureBar(page, 520);
-        assert.equal(narrow.stage, 2, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
+        assert.equal(narrow.stage, 3, `520px: genuinely too narrow bar collapses to .bu (${JSON.stringify(narrow)})`);
         assertBarFits('520px', narrow);
 
         // A visible wide #talert takes the middle at 1100px: the pill cannot keep its meters.
         await page.setViewportSize({ width: 1100, height: 800 });
         await setAlert('Approval waiting for a long-running tool call needing attention');
         const withAlert = await measureBar(page, 1100);
-        assert.equal(withAlert.stage, 2, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
+        assert.equal(withAlert.stage, 3, `1100px + wide #talert: pill collapses instead of overlapping (${JSON.stringify(withAlert)})`);
         assert.ok(withAlert.centerRight <= withAlert.toggleLeft + 0.5, `1100px + #talert: alert does not overlap the collapsed handle (${JSON.stringify(withAlert)})`);
         assert.ok(withAlert.overflow <= 0, `1100px + #talert: 0px overflow (${JSON.stringify(withAlert)})`);
 

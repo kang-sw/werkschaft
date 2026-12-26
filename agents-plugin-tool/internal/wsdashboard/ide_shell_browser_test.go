@@ -12,7 +12,7 @@ import (
 )
 
 // TestIdeShellPhase2BottomBarJS verifies botFit, live botWatch resizing
-// (including the two-stage burn-span hiding before the .bu collapse) and
+// (every BOT_STAGES step from the full handle down to the .bu mini trigger) and
 // upward viewport-clamped popover placement for #shell-bottom anchors.
 func TestIdeShellPhase2BottomBarJS(t *testing.T) {
 	if testing.Short() {
@@ -66,38 +66,44 @@ var roundBar = makeBar(400, 401, { left: 1000, right: 1260, width: 260 }, { left
 check("botFit ignores 1px scroll/client rounding noise", [R.botFit(roundBar), roundBar.classList.contains("bu")], [0, false]);
 var overBar = makeBar(400, 402, { left: 1000, right: 1260, width: 260 }, { left: 860, right: 1260, width: 400 });
 check("botFit still collapses on a real 2px scroll overflow", [R.botFit(overBar), overBar.classList.contains("bu")], [1, true]);
-check("botFit collapse without meters applies .bu-compact with .bu", [tightBar.classList.contains("bu-compact"), wideBar.classList.contains("bu-compact")], [true, false]);
+var STAGES = ["bu-compact", "bu-upicon", "bu"];
+function stagesOf(bar) { return STAGES.filter(function (c) { return bar.classList.contains(c); }); }
+check("botFit collapse keeps the classes of every earlier stage", [stagesOf(tightBar), stagesOf(wideBar)], [STAGES, []]);
 
-// Quota meters: .bu-compact alone (return 0) when only the compact pill fits, then .bu (return 1).
-function makeMeterBar(fullW, compactW) {
+// The stages in order: compact pill, folded Updates label (more room in the
+// right cell), then .bu. Only .bu returns 1.
+function makeStageBar(fullW, compactW, labelW) {
   var classes = new Set(), rightW = 0;
   var btn = { getBoundingClientRect: function () {
     var w = classes.has("bu") ? 24 : classes.has("bu-compact") ? compactW : fullW;
     return { left: 1260 - w, right: 1260, width: w };
   } };
+  function room() { return rightW + (classes.has("bu-upicon") ? labelW : 0); }
   var right = {
-    getBoundingClientRect: function () { return { left: 1260 - rightW, right: 1260, width: rightW }; },
+    get clientWidth() { return room(); },
+    get scrollWidth() { return room(); },
+    getBoundingClientRect: function () { return { left: 1260 - room(), right: 1260, width: room() }; },
     querySelector: function (sel) { return sel === ".usage-toggle" ? btn : null; }
   };
   return {
-    resize: function (w) { rightW = right.clientWidth = right.scrollWidth = w; return this; },
+    resize: function (w) { rightW = w; return this; },
     classList: {
       add: function (c) { classes.add(c); },
       remove: function (c) { classes.delete(c); },
       contains: function (c) { return classes.has(c); }
     },
-    querySelector: function (sel) {
-      if (sel.indexOf("bot-right") >= 0) return right;
-      return sel === ".usage-meter" ? {} : null;
-    }
+    querySelector: function (sel) { return sel.indexOf("bot-right") >= 0 ? right : null; }
   };
 }
-function meterFit(bar) { return [R.botFit(bar), bar.classList.contains("bu-compact"), bar.classList.contains("bu")]; }
-var meterBar = makeMeterBar(300, 200);
-check("botFit keeps full meters when the full pill fits", meterFit(meterBar.resize(400)), [0, false, false]);
-check("botFit narrows meters only when the compact pill fits", meterFit(meterBar.resize(250)), [0, true, false]);
-check("botFit collapses to .bu with .bu-compact when the compact pill overflows", meterFit(meterBar.resize(150)), [1, true, true]);
-check("botFit restores the full pill after widening", meterFit(meterBar.resize(400)), [0, false, false]);
+function stageFit(bar) { return [R.botFit(bar), stagesOf(bar)]; }
+var stageBar = makeStageBar(300, 200, 40);
+check("botFit keeps the full pill when it fits", stageFit(stageBar.resize(300)), [0, []]);
+check("botFit compacts the pill first", stageFit(stageBar.resize(299)), [0, ["bu-compact"]]);
+check("botFit keeps the label while the compact pill fits", stageFit(stageBar.resize(200)), [0, ["bu-compact"]]);
+check("botFit folds the label next", stageFit(stageBar.resize(199)), [0, ["bu-compact", "bu-upicon"]]);
+check("botFit keeps the pill while the folded label makes room", stageFit(stageBar.resize(160)), [0, ["bu-compact", "bu-upicon"]]);
+check("botFit collapses to .bu last", stageFit(stageBar.resize(159)), [1, STAGES]);
+check("botFit restores the full pill after widening", stageFit(stageBar.resize(400)), [0, []]);
 
 // 2. Extract and run railPopPlace for bottom-bar anchors (upward clamped) vs non-bottom-bar anchors.
 var m = POP_JS.match(/function railPopPlace\(phased\) \{[\s\S]*?\n  \}/);
@@ -201,9 +207,16 @@ const {readAssetSource} = require('./testdata/asset-source.cjs');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 `)
 	})
+	t.Run("botWatchStages", func(t *testing.T) {
+		wstestutil.RequirePlaywright(t)
+		runNode(t, "bottom bar stage order and boundaries", `
+require('./testdata/bottom-bar-stages.browser.cjs').run()
+  .catch(error => { console.error(error); process.exitCode = 1; });
+`)
+	})
 	t.Run("botWatchCompact", func(t *testing.T) {
 		wstestutil.RequirePlaywright(t)
-		runNode(t, "bottom bar compact meter stage 1 before .bu", `
+		runNode(t, "bottom bar compact meters across redraws and resizes", `
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const {applyDefaultTimeouts} = require('../wstestutil/js/testwait.cjs');
 const {readAssetSource} = require('./testdata/asset-source.cjs');
@@ -258,7 +271,7 @@ const group = () => '<span class="usage-harness"><span class="usage-mark">C</spa
         await page.setViewportSize({width: Math.round(vw + target - room), height: 400});
       }
     };
-    // Stage 1 must not oscillate: count class flips across rendered frames
+    // The compact stage must not oscillate: count class flips across rendered frames
     // (a causal frame barrier, not a sleep).
     const steady = async label => {
       const flips = await page.evaluate(() => new Promise(resolve => {
@@ -310,7 +323,7 @@ const group = () => '<span class="usage-harness"><span class="usage-mark">C</spa
     await steady('stage 1 after redraw');
     await roomTo(need.compact - 30);
     await stage(true, true);
-    await steady('stage 2');
+    await steady('mini trigger');
     await roomTo(mid);
     await stage(true, false);
     await page.setViewportSize({width: 1400, height: 400});

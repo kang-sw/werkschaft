@@ -1,8 +1,8 @@
 /* The plan usage handle (header .tcen and relocated bottom bar .shell-bottom)
    and its unified 2-chart popover. Each quota window is a single-bar meter;
-   where the bottom bar runs short it first narrows the meters (.bu-compact),
-   and where the bar runs out (.tu / .bu) the handle collapses to its compact
-   trigger (.usage-mini). */
+   where the bottom bar runs short it first narrows the meters and hides the
+   non-quota text (.bu-compact), and where the bar runs out (.tu / .bu) the
+   handle collapses to its compact trigger (.usage-mini). */
 /* Meter widths: usage-icons.js QM_W / QM_WC mirror these, and rail.js botWatch
    reads them to size the handle at either width without a trial layout. */
 .usage-toggle {
@@ -32,7 +32,8 @@
 .dwrap > .top.tu .tcen > .usage-toggle > :not(.usage-mini) { display: none; }
 .dwrap > .top.tu .tcen > .usage-toggle > .usage-mini { display: inline-flex; }
 /* Relocated bottom-right global status bar usage handle (26px bar, single-line pill,
-   step-down via .shell-bottom.bu-compact then .bu, driven by rail.js botWatch). */
+   stepped down by rail.js botWatch: .shell-bottom.bu-compact, then .bu-upicon,
+   which folds the Updates label and leaves the handle alone, then .bu). */
 .shell-bottom .usage-toggle { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--wb-fg) 4%, transparent); color: var(--wb-fg); font-size: 11px; line-height: 1; white-space: nowrap; flex: none; }
 .shell-bottom .usage-toggle:hover, .shell-bottom .usage-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-fg) 10%, transparent); }
 .shell-bottom .usage-toggle[aria-expanded="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 38%, transparent); }

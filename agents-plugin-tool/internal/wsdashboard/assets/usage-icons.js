@@ -278,12 +278,16 @@
       return qm;
     }
     // Compact key + value text for non-quota entries (OpenRouter balance, local token totals).
-    function textColumn(keyText, value, title) {
+    // The bottom bar hides it first when it runs short, so the provider mark carries the same title.
+    function textColumn(mark, keyText, value, title) {
       var col = el("span", "usage-column"), cur = el("span", "usage-current");
       cur.appendChild(el("span", "usage-key", keyText));
       cur.appendChild(el("span", "usage-number", value));
       col.appendChild(cur);
-      col.title = title;
+      col.title = mark.title = title;
+      col.setAttribute("aria-label", title);
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", title);
       return col;
     }
     function drawFooter() {
@@ -336,9 +340,9 @@
             key = "keyTok"; desc = "colTokens"; value = formatTokens((or.totalInputTokens || 0) + (or.totalOutputTokens || 0));
           }
           if (key) {
-            var orCol = textColumn(t(key), value, name + " " + t(desc) + ": " + value);
-            if (key === "keyBal" && typeof or.usageDaily === "number") orCol.appendChild(el("span", "usage-pace", formatUsd(or.usageDaily)));
-            orCol.setAttribute("aria-label", orCol.title);
+            var daily = key === "keyBal" && typeof or.usageDaily === "number" ? formatUsd(or.usageDaily) : "";
+            var orCol = textColumn(mark, t(key), value, name + " " + t(desc) + ": " + value + (daily ? "; " + t("spendDaily") + ": " + daily : ""));
+            if (daily) orCol.appendChild(el("span", "usage-pace", daily));
             add(orCol);
           } else if (item.slot) {
             add(el("span", "usage-empty", openRouterStatus(entry)));
@@ -346,9 +350,8 @@
         } else if (entry.harness === "werk_openai" && !enabled.length && entry.werk) {
           var wk = entry.werk, wkTok = (wk.totalInputTokens || 0) + (wk.totalOutputTokens || 0);
           if (wkTok > 0 || wk.planPaused) {
-            var wkCol = textColumn(t("keyTok"), formatTokens(wkTok), name + ": " + formatTokens(wkTok) + (wk.planPaused ? " (" + t("planPaused") + ")" : ""));
+            var wkCol = textColumn(mark, t("keyTok"), formatTokens(wkTok), name + ": " + formatTokens(wkTok) + (wk.planPaused ? " (" + t("planPaused") + ")" : ""));
             if (wk.planPaused) wkCol.appendChild(el("span", "usage-pace over", t("planPaused")));
-            wkCol.setAttribute("aria-label", wkCol.title);
             add(wkCol);
           }
         } else {

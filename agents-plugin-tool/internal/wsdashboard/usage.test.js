@@ -369,6 +369,37 @@ test('footer meter widths mirror the usage.css tokens and the compact stage only
   for (const gone of ['.usage-burn', '.usage-percent', '.usage-columns', '.tcen .usage-number', '.tcen .usage-pace', 'bu-base']) assert.ok(!css.includes(gone), gone);
 });
 
+test('non-quota text rides on the provider mark, so the compact bar can hide it', async () => {
+  const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
+  env.set({ entries: [
+    { harness: 'claude', asOf: at, windows: [{ kind: 'seven_day', percent: 50, asOf: at, resetsAt: at + 3 * 86400000 }] },
+    { harness: 'openrouter', openrouter: { balance: 5, usageDaily: 1.25 } },
+    { harness: 'werk_openai', werk: { totalInputTokens: 1200, totalOutputTokens: 300, planPaused: true } }
+  ] });
+  env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const columns = nodes(env.button, '.usage-column');
+  assert.equal(columns.length, 2);
+  for (const col of columns) {
+    const mark = col.parentNode.querySelector('.usage-mark');
+    assert.equal(mark.title, col.title);
+    assert.equal(mark.attributes['aria-label'], col.title);
+    assert.equal(col.attributes['aria-label'], col.title);
+    assert.equal(mark.attributes.role, 'img');
+    // Everything the hidden column prints is in the title.
+    for (const part of nodes(col, '.usage-number').concat(nodes(col, '.usage-pace')))
+      assert.ok(col.title.includes(part.textContent), `${col.title} carries ${part.textContent}`);
+  }
+  const titles = columns.map(col => col.title).sort();
+  assert.match(titles[0], /^OpenRouter .*: \$5\.00; .*: \$1\.25$/);
+  assert.match(titles[1], /: 1\.5k \(.+\)$/i);
+  // A quota provider's meters carry their own names; its mark stays bare.
+  const quota = env.button.querySelector('.usage-meter').parentNode.querySelector('.usage-mark');
+  assert.ok(!quota.title && !quota.attributes['aria-label']);
+  // Hidden text stays measurable: out of the flow, never display: none.
+  const css = readAssetSource('wsdashboard', 'dashboard-ide-shell.css');
+  assert.match(css, /\.shell-bottom\.bu-compact \.usage-toggle \.usage-column \{\s*position: absolute;\s*right: 0;\s*visibility: hidden;\s*\}/);
+});
+
 test('unchanged footer data keeps the same meter nodes; any pixel or tooltip input rebuilds', async () => {
   const at = Date.UTC(2026, 10, 15, 12, 0), env = environment(at);
   const w = { kind: 'seven_day', percent: 40, asOf: at, resetsAt: at + 2 * 86400000, dailyBurnPct: 10, dailyBurnWindowMs: 3600000 };
