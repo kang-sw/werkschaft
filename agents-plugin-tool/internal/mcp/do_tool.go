@@ -20,10 +20,10 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsaudit"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 var doExecutionSeq atomic.Uint64
@@ -156,7 +156,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 			case "kind", "match_in":
 				hint = "retired argument; symbol search moved to code.symbols"
 			}
-			problems = append(problems, key+": "+hint)
+			problems = append(problems, key+" ("+hint+")")
 			continue
 		}
 		property, declared := properties[key]
@@ -182,7 +182,11 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 			validate = curlSchemaValueError
 		}
 		if reason := validate(args[key], catalogSchemaMap(property)); reason != "" {
-			problems = append(problems, key+": "+reason)
+			if strings.HasSuffix(strings.ToLower(key), "session_key") {
+				problems = append(problems, key+" ("+reason+")")
+			} else {
+				problems = append(problems, key+": "+reason)
+			}
 		}
 	}
 	requiredKeys := schemaStringList(schema["required"])
@@ -412,9 +416,19 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	// the response marker (never substring matching); a static refusal
 	// surfaces it verbatim at the response boundary below.
 	var splitStaticRefusal string
+	// sanitizeKeys holds the session keys this execution has seen, for the
+	// error and trace hook. Invoke calls are serialized, so no lock is needed.
+	const maxSanitizeKeys = 64
+	var sanitizeKeys []string
+	if callerKey != "" {
+		sanitizeKeys = append(sanitizeKeys, callerKey)
+	}
 	result := wsdo.Run(ctx, wsdo.RunOptions{
 		Trace: trace,
-		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
+		Sanitize: func(text string) string {
+			return s.maskDoSecrets(text, sanitizeKeys...)
+		},
+		Code: code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []wsdo.Diagnostic {
 			canonical := doPathCanonical(descriptor.aliases, underscore, site.Path)
 			static := map[string]any{}
@@ -464,6 +478,9 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			canonical := doPathCanonical(descriptor.aliases, underscore, req.Path)
 			inner := doArguments(canonical, req.Args, callerKey)
+			if innerKey, _ := inner["session_key"].(string); innerKey != "" && len(sanitizeKeys) < maxSanitizeKeys && !slices.Contains(sanitizeKeys, innerKey) {
+				sanitizeKeys = append(sanitizeKeys, innerKey)
+			}
 			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
 	})
@@ -659,8 +676,21 @@ func doPathCanonical(aliases *toolAliasTable, underscore map[string]string, path
 	return canonicalCodeModeToolName(aliases.canonical(path))
 }
 
+// maskDoSecrets masks secrets in model-facing ws/do text (session keys,
+// credentials, PEM private keys, and dotted JWTs) before payload elision
+// and truncation. Shared by doPreview and the wsdo error/trace hook.
+func maskDoSecrets(text string, keys ...string) string {
+	return wsredact.DoCredentials(wslive.ScrubSessionKeys(text, keys...))
+}
+
+// maskDoSecrets applies server-scoped secret masking for model-facing ws/do
+// text so previews and wsdo's error/trace hook share one pipeline.
+func (s *Server) maskDoSecrets(text string, keys ...string) string {
+	return maskDoSecrets(text, keys...)
+}
+
 func doPreview(text string, keys ...string) string {
-	text = wsdashboard.RedactCredentials(wslive.ScrubSessionKeys(text, keys...))
+	text = wsredact.ElideEncodedPayloads(maskDoSecrets(text, keys...))
 	if len(text) > 512 {
 		text = strings.ToValidUTF8(text[:509], "") + "..."
 	}
