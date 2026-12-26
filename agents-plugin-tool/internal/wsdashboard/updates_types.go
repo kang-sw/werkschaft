@@ -40,10 +40,3 @@ type harnessUpdate struct {
 	BinaryPath      string                 `json:"binary_path"`
 	Sessions        []HarnessUpdateSession `json:"sessions"`
 }
-
-// Only server-side resolution can populate Argv. Cmd is display text.
-type harnessInstall struct {
-	Channel string
-	Cmd     string
-	Argv    []string
-}
