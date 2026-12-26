@@ -9,6 +9,7 @@ related:
 sage-review-design-reviewed: 54ca2a0336e5125a
 sage-review-completeness-reviewed: 54ca2a0336e5125a
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Optimize syncHostMention DOM Traversal and Forced Layout
