@@ -1,5 +1,5 @@
 ---
-title: "작은 화면 결함 3건: 숨긴 탭의 컴패니언, 읽은 메일 이름 대비, 티켓 맵의 옛 단축키 표시"
+title: "작은 화면 결함 4건: 숨긴 탭의 컴패니언, 읽은 메일 이름 대비, 티켓 맵의 옛 단축키 표시, 지연 데스크톱 브리지의 카메라 버튼"
 related:
   261226-feat-browser-playwright-sweep-lane-and-skip-visibility: the lane that showed two of these; its allow-list needs this stem until the fix lands
   261206-feat-command-search-and-mini-assistant-chat: moved the slash key from the ticket map to the global command popup
@@ -7,12 +7,12 @@ related:
   261227-chore-browser-test-stale-expectations-and-fixtures: adapts TestTicketMapDockBrowser independently (test checks slash routing, not the visual hints)
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 4f3f66b4901ec574
-sage-review-completeness-reviewed: 4f3f66b4901ec574
+sage-review-design-reviewed: be0ced3e133da557
+sage-review-completeness-reviewed: be0ced3e133da557
 promoted: 2026-12-27
 ---
 
-# Three small visual faults found by the browser lane
+# Four small visual faults found by the browser lane
 
 ## Background
 
@@ -52,6 +52,29 @@ Verified against HEAD `5cc18185d409` (initial diagnosis in
    where `.d-tm-docked .d-tm-hc > .d-tm-kbd` at `:123` becomes dead once the hint is removed;
    no i18n key carries the literal `"/"`), even though `5fe702084a` moved bare `/` to the
    global command popup (`assets/dashboard-ticketmap-lifecycle.js:402-412`).
+4. **Camera button missing when the desktop host installs `window.werkschaftDesktop` late.**
+   `shCamBtn` initialization (`assets/dashboard-shell-controls.js:211-222`, `12,295 B`) runs
+   `shCamSync()` (`:51-62`) once at script evaluation and then listens only to
+   `doc.addEventListener("ws-shell-route", shCamSync)`. Source grounding against HEAD
+   `fcbe5ecaed` verified both late-install hosts:
+   - **Tauri 0.54 (`testdata/tauri-0.54/update-bridge.js:1-34`)**: does **not** expose
+     `capture.window.v1` or `window.wsWindowCamera` — it installs only
+     `window.werkschaftDesktop = Object.freeze({ update })` (`:32`) and dispatches
+     `window.dispatchEvent(new Event('werkschaft-update-ready'))` (`:33`) on `DOMContentLoaded`.
+     However, the older-Desktop contract in `assets/dashboard-shell-controls.js:5,19,53-62`
+     intentionally shows `#camera` disabled (`data-camera="unavailable"`, `hidden = false`)
+     whenever `window.WsDesktopCaps.present() || window.werkschaftDesktop` is truthy (and hides
+     it only in a plain browser). `TestRailNavigationBrowser`
+     (`rail_navigation_browser_test.go:92`, `testdata/rail-navigation.browser.cjs:38-44,71`)
+     runs `testdata/tauri-0.54/update-bridge.js` on `DOMContentLoaded` for desktop light and dark
+     and fails at `:71` because `#camera` stays `hidden = true` until a later route event.
+   - **Electron preload fallback (`agents-plugin-tool/desktop/electron/preload.cjs:11-16,210-211,626-639,710-731`)**:
+     when `decide()` runs on the `DOMContentLoaded` fallback (`:730`), it calls
+     `installWindowCamera(init)` (`:714`) and `installAll(init)` (`:721` -> `installCaps`,
+     `installDesktop` at `:210-211`, which dispatches `werkschaft-update-ready` on `window` when
+     `init.update` is set). Note that if `window.wsWindowCamera` was also installed late on that
+     fallback path, the one-time `window.wsWindowCamera.onEvent(...)` subscription at
+     `dashboard-shell-controls.js:214-220` also missed it unless attached on late sync.
 
 ## Decisions
 
@@ -78,6 +101,19 @@ Verified against HEAD `5cc18185d409` (initial diagnosis in
   allow-list entry to that follow-up ticket if `261226` has landed by then, and close Phase 1.
   Rejected: fixing any unrelated laptop-hit failure inside this ticket, because it would tie
   three small repairs to an unknown fault.
+- (8664) Camera button on late desktop bridge install: re-run `shCamSync()` when `window`
+  fires `werkschaft-update-ready` (matching `frontend/src/updates-popover.ts:309` and
+  `desktop/ui/recovery.js:416`) AND on a one-time `DOMContentLoaded` sync (covering Electron
+  hosts whose `init.update` is unset at `preload.cjs:211` and therefore do not emit
+  `werkschaft-update-ready`), using a bind-once guard so late-installed
+  `window.wsWindowCamera.onEvent` attaches at most once across initial evaluation,
+  `DOMContentLoaded`, `werkschaft-update-ready`, and `ws-shell-route`. Verified in source that
+  Tauri 0.54 (`testdata/tauri-0.54/update-bridge.js:32-33`) has no `capture.window.v1`
+  capability, yet still counts for showing `#camera` in its disabled `unavailable` state
+  (`dashboard-shell-controls.js:5,19`, `testdata/rail-navigation.browser.cjs:71`), and the
+  Electron fallback path (`desktop/electron/preload.cjs:11-16,210-211,710-731`) counts for both
+  availability and `wsWindowCamera` binding. Settled by the lead under standing low-risk
+  autonomy.
 - Compatibility tier: **T0** against `v0.56.2` (browser JS/CSS visual fixes only; cosmetic
   companion cap <= T1 respected; no MCP, HTTP, or store contract changes).
 
@@ -105,33 +141,44 @@ Verified against HEAD `5cc18185d409` (initial diagnosis in
 - 66cc86c1d7 (2026-12-22, commit): "complete stage visibility leases and wake contracts (keeps speech while hidden; companion-visibility-lifecycle.test.cjs)." — bearing: constrains
 - 4f427c8ab6 (2026-12-22, commit): "selected rooms/folders/mail rows use primary tint with readable normal ink." — bearing: supports
 - 5fe702084a (2026-12-07, commit): "consolidate global command shortcut ownership; route bare / in ticket map to global command popup." — bearing: supports
+- 5a399123e1 (2026-12-27, commit): "ready now carries a per-document docId; only a new or absent docId bumps. A repeat still calls shCamSync so the button recovers after a warm swap." — bearing: supports
 - c6d48ecd00 (2026-12-24, commit): "Wave 2 mechanical T0 split keeps companion stage/layout fragments <= 30,720 B and LF-only (same ceiling on 1eca686f2c ticketmap and 4811751c7d mail CSS)." — bearing: constrains
 
 ## Route Facts
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | assets/dashboard-companion-stage-layout.js, assets/dashboard-companion-stage.js, assets/ext-chat-drawer-mail.css, assets/dashboard-ticketmap-ui.js, optional dead CSS cleanup in assets/dashboard-ticketmap.css |
-| scope.surface | internal | browser dashboard JS/CSS visual and visibility-lifecycle fixes only; no MCP, HTTP, or store contract change |
-| scope.new_public_symbol | no | reuses existing abortVrmBreakout helper and existing CSS tokens |
+| scope.span | multi-file | assets/dashboard-companion-stage-layout.js, assets/dashboard-companion-stage.js, assets/ext-chat-drawer-mail.css, assets/dashboard-ticketmap-ui.js, optional dead CSS cleanup in assets/dashboard-ticketmap.css, assets/dashboard-shell-controls.js |
+| scope.surface | internal | browser dashboard JS/CSS visual and lifecycle fixes only; no MCP, HTTP, or store contract change |
+| scope.new_public_symbol | no | reuses existing abortVrmBreakout, shCamSync, and existing CSS tokens |
 | scope.new_type_contract | no | T0 browser UI/CSS fixes only |
-| scope.test_surface | existing | companion_vrm_phase3_browser_test.go, testdata/companion-vrm-phase3-motion.browser.cjs, testdata/companion-visibility-lifecycle.test.cjs, ext_chat_drawer_browser_test.go, testdata/ext-chat-docking.browser.cjs, ticketmap_browser_test.go |
-| complexity.reuse_points | confirmed | abortVrmBreakout dashboard-companion-stage-layout-helpers.js:169-188 via signals.abortVrmBreakout dashboard-companion-stage.js:35-44; --em-read-ink ext-chat-drawer-mail.css:1-6 |
-| complexity.side_effect_risk | low | three independent localized UI fixes; abortVrmBreakout leaves dialogue intact; --em-read-ink override scopes to selected/hovered read mail row sender and date cell; removing two / hints leaves .d-tm-hc (#tmqc), .d-tm-scope, and shortcut handler intact |
+| scope.test_surface | existing | companion_vrm_phase3_browser_test.go, testdata/companion-vrm-phase3-motion.browser.cjs, testdata/companion-visibility-lifecycle.test.cjs, ext_chat_drawer_browser_test.go, testdata/ext-chat-docking.browser.cjs, ticketmap_browser_test.go, rail_navigation_browser_test.go:92, testdata/rail-navigation.browser.cjs:38-44,71 |
+| complexity.reuse_points | confirmed | abortVrmBreakout dashboard-companion-stage-layout-helpers.js:169-188 via signals.abortVrmBreakout dashboard-companion-stage.js:35-44; --em-read-ink ext-chat-drawer-mail.css:1-6; shCamSync dashboard-shell-controls.js:51-62,211-222; werkschaft-update-ready window listener pattern updates-popover.ts:309 |
+| complexity.side_effect_risk | low | four independent localized UI fixes; abortVrmBreakout leaves dialogue intact; --em-read-ink override scopes to selected/hovered read mail row sender and date cell; removing two / hints leaves .d-tm-hc (#tmqc), .d-tm-scope, and shortcut handler intact; re-running shCamSync on werkschaft-update-ready is idempotent |
 | risk.correctness | low | each fix restores a documented contract verified by existing browser/unit tests |
-| risk.fit | low | zero coupling across the three fixes and no file or test conflict with 261227-chore-browser-test-stale-expectations-and-fixtures |
-| risk.test | low | covered by TestCompanionVrmPhase3MotionBrowser, companion-visibility-lifecycle.test.cjs, TestExtChatDockingBrowser, and an added DOM check for the removed ticketmap slash hints |
+| risk.fit | low | zero coupling across the four fixes; dashboard-shell-controls.js is 12,295 B <= 30,720 B; TestRailNavigationBrowser assertion at :71 is unchanged (261227-chore-browser-test-stale-expectations-and-fixtures repairs only :70) |
+| risk.test | low | covered by TestCompanionVrmPhase3MotionBrowser, companion-visibility-lifecycle.test.cjs, TestExtChatDockingBrowser, TestRailNavigationBrowser (desktop light and dark), and added DOM/unit checks for ticketmap slash hints and late desktop bridge sync |
 | risk.security_or_contract | low | T0; visual/UI-only fixes respecting cosmetic companion <= T1 cap |
 
 ## Phases
 
-### Phase 1: Repair the three faults
+### Phase 1: Repair the four faults
 
-Verification:
+- Apply `(8632)` (companion hidden-tab roam abort keeping speech), `(8633)` (mail selected read
+  row `--em-read-ink`), `(8634)` (remove ticketmap `/` hints), and `(8664)` (in
+  `assets/dashboard-shell-controls.js:211-222`, listen on `window` for `werkschaft-update-ready`
+  and add a one-time `DOMContentLoaded` sync when `doc.readyState === "loading"` to re-run
+  `shCamSync()` and bind late-installed `window.wsWindowCamera.onEvent` at most once).
 
-- Run targeted `go test -tags browser -run '^(TestCompanionVrmPhase3MotionBrowser|TestExtChatDockingBrowser)$' ./internal/wsdashboard`
+Verification (run Go commands from `agents-plugin-tool/`):
+
+- Run targeted `go test -tags browser -run '^(TestCompanionVrmPhase3MotionBrowser|TestExtChatDockingBrowser|TestRailNavigationBrowser)$' ./internal/wsdashboard`
   with Playwright enabled (`WS_PLAYWRIGHT_MODULE` and `PLAYWRIGHT_BROWSERS_PATH` set,
-  explicit `--- PASS`, no silent skips), plus `testdata/companion-visibility-lifecycle.test.cjs`
+  explicit `--- PASS`, no silent skips — note `TestRailNavigationBrowser` desktop light and dark
+  must pass `:71`, and if `261227-chore-browser-test-stale-expectations-and-fixtures`'s `:70`
+  `upbtn` order repair is not yet on base, verify `:71` or run on top of
+  `261227-chore-browser-test-stale-expectations-and-fixtures`), plus
+  `testdata/companion-visibility-lifecycle.test.cjs`
   (confirming speech is preserved while hidden). `TestExtChatDockingBrowser` verifies both
   `.em-cell-sender-name` and `.em-date-cell time` in light and dark themes on the hovered
   selected row (`.selected:hover`, the darker and stricter state; the CSS override covers
@@ -143,9 +190,15 @@ Verification:
   if green; do NOT place it in `TestTicketMapDockBrowser`, which is repaired in parallel
   by `261227-chore-browser-test-stale-expectations-and-fixtures`) confirming no `/` hint
   appears in `.d-tm-hc` (while `#tmqc` stays intact) or in `.d-tm-scope`, and confirm `/`
-  still opens the global command popup in the ticket map.
+  still opens the global command popup in the ticket map. Also add a pure-Node unit test
+  confirming: (a) `shCamSync` unhides `#camera` when `window.werkschaftDesktop` is installed
+  after script evaluation and `window` dispatches `werkschaft-update-ready` (and on
+  `DOMContentLoaded` when `init.update` is absent), and (b) late-installed
+  `window.wsWindowCamera.onEvent` binds at most once even when `DOMContentLoaded`,
+  `werkschaft-update-ready`, and `ws-shell-route` all fire.
 - Allow-list cleanup (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`
   decision `(9369)`): if the browser sweep lane allow-list has landed before this ticket
-  closes, remove entries for fixed tests (and move `TestCompanionVrmPhase3MotionBrowser`
-  to its follow-up ticket if left red for a different cause per `(8638)`; if the
-  allow-list has not landed yet, note that in the Result).
+  closes, remove entries for fixed tests (including `TestRailNavigationBrowser` if listed under
+  this stem, and move `TestCompanionVrmPhase3MotionBrowser` to its follow-up ticket if left red
+  for a different cause per `(8638)`; if the allow-list has not landed yet, note that in the
+  Result).
