@@ -30,9 +30,11 @@ type boardExecuteResult struct {
 	// FailureReason classifies a dispatched public execution whose
 	// uncommitted keys were promoted from noop to failed
 	// (zeroCommitFailureLocked); retryable stays false.
-	FailureReason string              `json:"failure_reason,omitempty"`
-	Report        string              `json:"report,omitempty"`
-	BoardIndex    *boardIndexSnapshot `json:"board_index,omitempty"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	// Info holds the board notices raised by this execution's writes.
+	Info       []string            `json:"info,omitempty"`
+	Report     string              `json:"report,omitempty"`
+	BoardIndex *boardIndexSnapshot `json:"board_index,omitempty"`
 }
 
 type boardIntentResult struct {
@@ -40,6 +42,9 @@ type boardIntentResult struct {
 	IDs     []int    `json:"ids,omitempty"`
 	Panels  []string `json:"panels,omitempty"`
 	Entries []string `json:"entries,omitempty"`
+	// Snoozes names each topic whose stale-check exception changed, with
+	// what it was last set to.
+	Snoozes []string `json:"snoozes,omitempty"`
 	Error   string   `json:"error,omitempty"`
 }
 
@@ -55,9 +60,13 @@ type boardIntentEvidence struct {
 	// topic move reports Topic=destination with Before=source, so both
 	// sides count as touched.
 	topics map[string]bool
+	// snoozed holds the topic of each Snoozes line.
+	snoozed []string
 }
 
 func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, problems []string, err error) {
+	// A snooze changes no board state, so it leaves neither effect nor ID.
+	changes := len(out.Effects) + len(out.IDs) + len(out.Snoozes)
 	switch {
 	case err != nil && !errors.Is(err, errWhiteboardRefused):
 		e.Error = "board commitment not confirmed"
@@ -68,12 +77,12 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 		e.refusal = truncateRunes(problems[0], 512)
 	case !committed:
 		e.Error = "board commitment not confirmed"
-	case len(out.Effects)+len(out.IDs) > 0:
+	case changes > 0:
 		// A clean correction for this key can resolve a refused batch.
 		// Storage uncertainty survives every later update.
 		e.refusal = ""
 	}
-	if !committed || len(out.Effects)+len(out.IDs) == 0 {
+	if !committed || changes == 0 {
 		return
 	}
 	if !e.changed {
@@ -86,12 +95,12 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 			e.ids[id] = true
 		}
 	}
+	if e.topics == nil {
+		e.topics = make(map[string]bool)
+	}
 	for _, effect := range out.Effects {
 		addID(effect.ID)
 		if effect.Topic != "" {
-			if e.topics == nil {
-				e.topics = make(map[string]bool)
-			}
 			e.topics[effect.Topic] = true
 			if effect.Kind == "item" && effect.Field == "topic" && effect.Before != "" {
 				e.topics[effect.Before] = true
@@ -108,6 +117,15 @@ func (e *boardIntentEvidence) observe(out wswhiteboard.Outcome, committed bool, 
 	}
 	for _, id := range out.IDs {
 		addID(id)
+	}
+	for _, snooze := range out.Snoozes {
+		e.topics[snooze.Topic] = true
+		if i := slices.Index(e.snoozed, snooze.Topic); i >= 0 {
+			e.Snoozes[i] = snooze.String()
+			continue
+		}
+		e.snoozed = append(e.snoozed, snooze.Topic)
+		e.Snoozes = append(e.Snoozes, snooze.String())
 	}
 }
 
@@ -168,6 +186,7 @@ func (p *boardExecution) result(status string) boardExecuteResult {
 func (p *boardExecution) interruptionLocked() string {
 	r := p.result("failed")
 	r.Error = "executor interrupted by restart"
+	r.Info = p.interruptionNudgesLocked()
 	r.Results = make(map[string]boardIntentResult, len(p.items))
 	limit := 1024 / len(p.items) // each of the three lists, within the runner's 96 KiB cap
 	truncated := false
@@ -178,7 +197,14 @@ func (p *boardExecution) interruptionLocked() string {
 			item.IDs = e.IDs[:min(limit, len(e.IDs))]
 			item.Panels = e.Panels[:min(limit, len(e.Panels))]
 			item.Entries = e.Entries[:min(limit, len(e.Entries))]
-			if max(len(e.IDs), len(e.Panels), len(e.Entries)) > limit {
+			// Snooze lines carry a topic name, so both their count and their
+			// length are bounded.
+			for _, line := range e.Snoozes {
+				if len(item.Snoozes) < max(1, limit/16) && len(line) <= 256 {
+					item.Snoozes = append(item.Snoozes, line)
+				}
+			}
+			if max(len(e.IDs), len(e.Panels), len(e.Entries)) > limit || len(item.Snoozes) < len(e.Snoozes) {
 				truncated = true
 			}
 		}
@@ -314,6 +340,7 @@ func (p *boardExecution) prepareWithClean(turn wsagent.TurnResult) (wsagent.Turn
 	if promoted {
 		r.Error, r.FailureReason = guidance, reason
 	}
+	r.Info = slices.Clone(p.leadNudges)
 	touched := p.touchedTopicsLocked()
 	cleanse := []string{p.boardKey, p.childKey}
 	p.mu.Unlock()
@@ -416,9 +443,15 @@ func (r boardExecuteResult) format(asJSON bool) string {
 		if len(item.Entries) > 0 {
 			fmt.Fprintf(&b, " entries=%s", strings.Join(item.Entries, ","))
 		}
+		if len(item.Snoozes) > 0 {
+			fmt.Fprintf(&b, " snoozes=%s", strings.Join(item.Snoozes, ","))
+		}
 		if item.Error != "" && item.Error != r.Error {
 			fmt.Fprintf(&b, " — %s", strings.Join(strings.Fields(item.Error), " "))
 		}
+	}
+	for _, line := range r.Info {
+		fmt.Fprintf(&b, "\ninfo: %s", line)
 	}
 	// The board_index section renders between the per-key lines and the
 	// final report section.

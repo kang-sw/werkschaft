@@ -137,6 +137,7 @@ type sessionRecord struct {
 	boardRevision        uint64
 	boardInstance        uint64
 	boardHeld            []int
+	boardSnoozes         map[string]string // full reads only
 	boardUnavailable     bool
 	boardMockups         map[string]string
 	pendingMockupBundles []wswhiteboard.MockupBundle

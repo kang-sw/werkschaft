@@ -292,5 +292,8 @@ func (b *BoardDB) loadMode(full bool) error {
 	b.noticePlans = nil
 	b.invalidateNoticeRevisionLocked()
 	b.resetDisplayCachesLocked()
-	return b.loadHoldsLocked()
+	if err := b.loadHoldsLocked(); err != nil {
+		return err
+	}
+	return b.loadHygieneLocked()
 }

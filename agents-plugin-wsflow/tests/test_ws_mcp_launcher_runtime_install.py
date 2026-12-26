@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -624,6 +625,143 @@ class RuntimeInstallAndDevenvTest(CapabilityTestCase):
                 )
 
             self.assertEqual(build_calls, [(runtime_dir, binary, {"plugin_version": "0.18.1"}, local_contract)])
+
+
+class LocalBuildFrontendStepTest(CapabilityTestCase):
+    """build_local_devenv_runtime with the source checkout's frontend step."""
+
+    CONTRACT = {"plugin_version": "0.18.1"}
+    IDENTITY = {"version": "0.18.1", "source_commit": "fixture"}
+
+    def setUp(self):
+        self.launcher = load_launcher()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.tool_dir = root / "source-tool"
+        self.tool_dir.mkdir()
+        self.frontend = self.tool_dir / "frontend" / "build.mjs"
+        self.runtime_dir = root / "runtime"
+        self.runtime_dir.mkdir()
+        self.binary = self.runtime_dir / "ws-mcp-0.18.1-test"
+        self.node = str(root / "node")
+        self.go = root / "go"
+        self.commands = []
+
+    def add_frontend(self):
+        self.frontend.parent.mkdir()
+        self.frontend.write_text("// fixture\n", encoding="utf-8")
+
+    def seed_binary(self):
+        self.binary.write_bytes(b"previous runtime")
+        self.launcher.write_runtime_metadata(self.binary, dict(self.IDENTITY))
+
+    def snapshot(self):
+        return {path.name: path.read_bytes() for path in self.runtime_dir.iterdir()}
+
+    def build(self, *, node, node_error=None):
+        def run(command, **kwargs):
+            self.commands.append((list(command), kwargs.get("cwd")))
+            if str(self.frontend) in command:
+                self.assertIs(kwargs.get("check"), True)
+                self.assertEqual(kwargs.get("timeout"), self.launcher.RUNTIME_BUILD_TIMEOUT)
+                self.assertEqual(kwargs.get("cwd"), self.tool_dir)
+                self.assertEqual(kwargs["env"].get("PATH"), "fixture-path")
+            if command[0] == node and node_error is not None:
+                raise node_error
+            if command[0] == str(self.go):
+                Path(command[command.index("-o") + 1]).write_bytes(b"new runtime")
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.dict(os.environ, {"PATH": "fixture-path"}), \
+             mock.patch.object(self.launcher, "host_os", return_value="linux"), \
+             mock.patch.object(self.launcher, "source_runtime_metadata", return_value=dict(self.IDENTITY)), \
+             mock.patch.object(self.launcher.shutil, "which", return_value=node) as which, \
+             mock.patch.object(self.launcher.subprocess, "run", side_effect=run):
+            try:
+                return self.launcher.build_local_devenv_runtime(
+                    self.runtime_dir, self.binary, self.CONTRACT,
+                    {"tool_dir": self.tool_dir, "go": self.go}, "linux",
+                )
+            finally:
+                if self.frontend.is_file():
+                    which.assert_called_once_with("node", path="fixture-path")
+
+    def assert_build_stopped(self, *, node, node_error=None):
+        self.add_frontend()
+        self.seed_binary()
+        before = self.snapshot()
+        with self.assertRaises(self.launcher.FrontendBuildError) as raised:
+            self.build(node=node, node_error=node_error)
+        self.assertIsInstance(raised.exception, subprocess.SubprocessError)
+        self.assertEqual(self.snapshot(), before, "existing runtime files changed or temps left behind")
+        self.assertNotIn(str(self.go), [command[0] for command, _ in self.commands])
+        self.assertTrue(self.commands[0][0][1].endswith("generate-package-assets.py"))
+        self.assertEqual(len(self.commands), 1 if node is None else 2)
+        message = str(raised.exception)
+        # A temp directory may itself be non-ASCII; only the launcher's text counts.
+        wording = message.replace(str(self.tool_dir), "<tool_dir>")
+        wording.encode("ascii")
+        for token in ("no new runtime", "unchanged"):
+            self.assertIn(token, message)
+        # The launcher ships downstream: no authoring-repo tooling in advice.
+        self.assertNotIn("scripts/dev.py", wording)
+        self.assertNotIn("rust", wording.lower())
+        return message
+
+    def assert_manual_recovery(self, message):
+        for token in ("node frontend/build.mjs --install", str(self.tool_dir), "start again"):
+            self.assertIn(token, message)
+
+    def test_frontend_nonzero_exit_stops_the_build(self):
+        error = subprocess.CalledProcessError(2, [self.node])
+        message = self.assert_build_stopped(node=self.node, node_error=error)
+        self.assertIn("exit 2", message)
+        self.assertIn("above", message)
+        self.assert_manual_recovery(message)
+
+    def test_frontend_timeout_stops_the_build(self):
+        error = subprocess.TimeoutExpired([self.node], 120)
+        message = self.assert_build_stopped(node=self.node, node_error=error)
+        self.assertIn("timed out", message)
+        self.assertIn("120s", message)
+        self.assertNotIn("above", message)
+        self.assert_manual_recovery(message)
+
+    def test_frontend_unstartable_node_stops_the_build(self):
+        message = self.assert_build_stopped(node=self.node, node_error=OSError("permission denied"))
+        self.assertIn("permission denied", message)
+        self.assertIn("start again", message)
+        self.assertNotIn("above", message)
+
+    def test_frontend_missing_node_stops_the_build(self):
+        message = self.assert_build_stopped(node=None)
+        self.assertIn("not found on PATH", message)
+        self.assertIn("start again", message)
+        self.assertNotIn("above", message)
+
+    def assert_new_runtime_installed(self):
+        self.assertEqual(self.binary.read_bytes(), b"new runtime")
+        metadata = self.launcher.read_runtime_metadata(self.binary)
+        self.assertIsNotNone(metadata)
+        self.assertEqual(metadata["version"], self.IDENTITY["version"])
+
+    def test_frontend_success_runs_before_go_build(self):
+        self.add_frontend()
+        self.seed_binary()
+        self.assertTrue(self.build(node=self.node))
+        self.assertEqual(len(self.commands), 3)
+        self.assertTrue(self.commands[0][0][1].endswith("generate-package-assets.py"))
+        self.assertEqual(self.commands[1], ([self.node, str(self.frontend), "--install"], self.tool_dir))
+        self.assertEqual(self.commands[2][0][:2], [str(self.go), "build"])
+        self.assert_new_runtime_installed()
+
+    def test_checkout_without_frontend_builds_without_node(self):
+        self.seed_binary()
+        self.assertTrue(self.build(node=None))
+        self.assertEqual(len(self.commands), 2)
+        self.assertEqual(self.commands[1][0][:2], [str(self.go), "build"])
+        self.assert_new_runtime_installed()
 
 
 if __name__ == "__main__":
