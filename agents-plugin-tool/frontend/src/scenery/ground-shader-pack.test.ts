@@ -53,7 +53,7 @@ test('optional source, resize, context forwarding, events and disposal drive the
   const f = fixture(); f.ground.dispose();
   const ground = createShaderPackGround(f.r.gl, f.sky, galleryPack());
   const events: string[] = []; const unsubscribe = ground.onShaderPackEvent(event => events.push(event.type));
-  assert.equal(ground.stats().id, 'meadow');
+  assert.equal(ground.stats().id, 'pasture');
   ground.resize!(200, 100); f.r.reset(); ground.render(f.camera, f.sky);
   assert.ok(f.r.calls.some(c => c.name === 'viewport' && c.args[2] === 200 && c.args[3] === 100));
   ground.onContextLost(); assert.equal(ground.stats().drawCalls, 1);

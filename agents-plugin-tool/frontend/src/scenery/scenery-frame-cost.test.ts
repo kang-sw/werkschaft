@@ -18,6 +18,6 @@ test('gallery canvas hook reaches renderFrame watchdog and clearQuarantine resum
     for (const time of [34, 68, 102]) f.frame(time);
     assert.ok(events.includes('quarantine')); assert.equal(h.getStats().pack, null);
     canvas.__wsShaderPackFrameCost(0); h.clearQuarantine(); f.frame(136);
-    assert.equal(h.getStats().pack?.id, 'meadow');
+    assert.equal(h.getStats().pack?.id, 'pasture');
   } finally { h.dispose(); mock.restoreAll(); }
 });
