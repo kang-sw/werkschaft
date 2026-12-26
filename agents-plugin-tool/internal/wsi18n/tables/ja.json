@@ -4767,7 +4767,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "ウォッチドッグ間隔",
   "js.settings.key.claude.status_band_enabled.description": "モデル、フォルダー、ブランチ、コンテキスト使用量、費用を表示します。",
   "js.settings.key.claude.status_band_enabled.label": "ターミナルの状態帯",
-  "js.settings.key.code_index.enabled.description": "fs.grep の kind と match_in が使う、マシン共有のシンボルインデックスを構築します。グローバル専用で、オフにすると通常のテキスト検索を使います。",
+  "js.settings.key.code_index.enabled.description": "code.symbols が検索する、マシン共有のシンボルインデックスを構築します。グローバル専用で、オフにすると通常のテキスト検索を使います。",
   "js.settings.key.code_index.enabled.label": "コードシンボルインデックス",
   "js.settings.key.code_index.grammar_local_dir.description": "このマシン上の文法ファイルの絶対ディレクトリ。埋め込みの SHA256SUMS で検証します。グローバル専用で、空欄なら管理キャッシュを使用します。",
   "js.settings.key.code_index.grammar_local_dir.label": "ローカル文法ディレクトリ",

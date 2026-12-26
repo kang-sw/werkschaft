@@ -82,7 +82,7 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 		return toolTextResponse(id, "", err)
 	}
 	raw, _ := args["path"].(string)
-	if name == "fs.glob" && raw == "" {
+	if (name == "fs.glob" || name == "code.symbols") && raw == "" {
 		raw = "."
 	}
 	if strings.TrimSpace(raw) == "" {
@@ -111,7 +111,7 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 	glob, _ := args["glob"].(string)
 	if glob != "" {
 		compile := func(g string) error {
-			if name == "fs.grep" {
+			if name == "fs.grep" || name == "code.symbols" {
 				_, err := compileFSGrepGlobMatcher(g)
 				return err
 			}
@@ -154,13 +154,10 @@ func (s *Server) callFS(ctx context.Context, id json.RawMessage, name string, ar
 			}
 			text, err = fsRead(lim, guard, path, intFromArgument(args["offset"], 0), intFromArgument(args["limit"], defaultLines))
 		}
+	case "code.symbols":
+		text, err = s.codeSymbols(ctx, entry, grepRoot, path, guard, lim, args)
 	case "fs.grep":
-		// A non-null kind selects symbol mode; raw mode below is unchanged.
-		if symbol, symErr := fsSymbolRequested(args); symErr != nil {
-			err = symErr
-			break
-		} else if symbol {
-			text, err = s.fsGrepSymbol(ctx, entry, grepRoot, path, guard, lim, args)
+		if err = fsGrepRetiredSymbolArgs(args); err != nil {
 			break
 		}
 		pattern, _ := args["pattern"].(string)

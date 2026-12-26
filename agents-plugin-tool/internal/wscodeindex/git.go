@@ -439,6 +439,15 @@ var vendorDirs = map[string]bool{
 	"vendor": true, "node_modules": true, "bower_components": true, "third_party": true, ".yarn": true,
 }
 
+// Indexable reports whether the index extracts definitions for the
+// root-relative slash path rel: its language has a definition extractor and
+// it is not a minified, bundled or vendored file. A caller gating the text
+// tier treats every other path as one the index does not serve.
+func Indexable(rel string) bool {
+	_, ok := indexablePath(rel)
+	return ok
+}
+
 // indexablePath returns the grammar for a '/'-separated worktree path, or
 // false for paths without a definition grammar, vendored copies, and
 // minified bundles. It never touches the file.

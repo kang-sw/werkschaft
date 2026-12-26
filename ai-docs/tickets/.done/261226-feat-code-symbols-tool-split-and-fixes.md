@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: cd15cd040e3c3b24
 sage-review-design-reviewed: cd15cd040e3c3b24
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Split Tree-sitter Symbol Search into ws/code.symbols and Fix Benchmark-7683 Defects
@@ -124,3 +125,33 @@ Anchors below were checked against HEAD `274c3c877e`; find code by the named sym
    - Tool, return-shape and harness-wording goldens; Rig Studio, credential, read-only and lead-delegation gate tests (`rig_studio_role_test.go`, `lead_delegation_gate_test.go`); `wsagent` allowlist tests (`child_safe_mcp_tools_test.go`, `rig_studio_launch_test.go`, `agy_router_test.go`); `playbook_audit_rules_test.go`, which requires `<ns>/fs.grep` in the code-reviewer render, so `code-reviewer.md` keeps a `fs.grep` lookup mention; `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` freshness.
 
 Done when every item above passes, `ws/fs.grep` is a pure text grep, and `ws/code.symbols` serves the split surface with the F1/F2/F3 fixes.
+
+### Result (83bc9fe739) - 2026-12-26
+
+Landed on `impl/develop/frame-vista-goes` (base 99023e33bb; develop ab75eab6ca merged at 329eb3e6ba; branch-own diff ab75eab6ca..83bc9fe739):
+- 90f8886ff9: spine (`toolsot/24_code.d.ts`; `fs.grep` narrowed to text; wscodeindex `Query.Scope`/`ScopeFile`/`SkipIndexed`; `Indexable`).
+- 0bf1b6c320: wscodeindex outline, SQL path scope, literal `git grep` pathspec, `SkipIndexed`, and F3 `qualifiedFinal`.
+- 42ff651ab5 + b9fb09677f: MCP split and wiring across dispatch, schemas, split-base, ws/do, the lead gate, the wsagent/werk allowlists, 11 wsi18n tables and Row 88; generated `tools_generated.go`, tool golden and return-shape baseline.
+- d6687ca1b9: `code.symbols` kept out of the cutover requirement sets.
+- e00857baa6: outline mode (default limit 100), F1 per-path tier-3 gating, F2 16 KiB direct-JSON whole-row cut with `next_offset`, and the warm outline timing gate.
+- 737c484e37: queue audit and reader/refresh/GC race test (test-only).
+- 2c86255fb5: explore, code-reviewer, subagent-rules and guide prose, plus regenerated harness-wording goldens and rsrc manifest.
+- 1937d9cb18: cmd/ws-mcp descriptor expectation.
+- 83bc9fe739: review repair. Tier 3 now narrows only for files the index serves: `Result.ServedAll()`, only when `respect_gitignore=true`, and files over 2 MiB are kept.
+
+Decisions and deviations:
+- (9120) wording: `code.symbols` is admitted wherever `fs.grep` was (ChildSafe, Codex read, router explore, werk parallel) but is not in `fsCutoverReplacement` or `cutoverReplacement`, which are requirement sets. Requiring it would break native-tool cutover for custom profiles.
+- Scope pathspec: a bare literal pathspec, because code-index git forces `GIT_LITERAL_PATHSPECS=1`, so `:(top,literal)` magic never parses. Consequently the `:(exclude)` of indexed extensions was not used.
+- (9123): a capped index (any `LowerBoundNote`), a parse-failure note, a non-empty Status, or `respect_gitignore=false` keeps the full text fallback. Indexed-language files over 2 MiB stay in the text tier.
+- Residual (accepted in review R2): a parse failure is noted only on the refresh that parsed it, so later healthy queries narrow past that file. The narrowed note names `fs.grep` as the recovery.
+- Per-clone queue unchanged: query is 76-99% of warm hold, and concurrent modernc sqlite reads scaled 0.40-0.95x in a restructured prototype.
+- Outline timing on 17,859 files: p50 3.98 ms, p95 19.08 ms, max 50.86 ms, against a 50 ms p95 gate (`WS_CODE_INDEX_TIMING_P95`).
+- Compatibility: T0-exempt (postdates v0.56.2); Row 88 updated in place, no new row.
+
+Verification:
+- `go build ./...` and `go vet` ok, including `-tags timing`.
+- Full suites ok: `internal/mcp` non-race on wsl-build (621.6s at 83bc9fe739), wsagent, werk, wsi18n, wsconfig, wscodeindex.
+- `cmd/ws-mcp` ok with `-skip '^TestDashboardHostedAudit$'`. That test panicked on a nil whiteboard store from develop code, fixed on develop at a469e5f3d3.
+- Targeted `-race` `TestManagerReadersRaceRefreshAndGC` ok (`-count=5`).
+- Python `test_skill_dispatch_contracts` and `test_ws_manifest_contract` ok; `generate-package-assets.py --check` exits 0.
+- Review FULL: four `:large` lenses over ab75eab6ca..1937d9cb18. Correctness found 1 Important, repaired in 83bc9fe739. R2 correctness re-review of 1937d9cb18..83bc9fe739 is clean with 1 accepted Minor. No escalation signals.

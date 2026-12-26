@@ -153,6 +153,8 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 				hint = "retired argument; use profile"
 			case "payload":
 				hint = "retired argument; use commands"
+			case "kind", "match_in":
+				hint = "retired argument; symbol search moved to code.symbols"
 			}
 			problems = append(problems, key+": "+hint)
 			continue
@@ -537,7 +539,7 @@ func doSplitBaseGuardArgs(canonical string, static map[string]any, site wsdo.Too
 // the unknown cwd.
 func doSplitBaseGuardKeys(canonical string, static map[string]any) []string {
 	switch canonical {
-	case "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.write", "fs.edit":
+	case "fs.read", "fs.list", "fs.grep", "fs.glob", "code.symbols", "fs.write", "fs.edit":
 		return []string{"path"}
 	case "exec.shell":
 		legacy, current := false, false

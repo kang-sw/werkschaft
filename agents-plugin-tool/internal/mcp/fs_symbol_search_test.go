@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,9 +80,9 @@ func fsSymbolCommit(t *testing.T, root string) {
 func fsSymbolCall(t *testing.T, fx *fsFixture, args map[string]any) fsSymbolJSONResult {
 	t.Helper()
 	args["format"] = "json"
-	text, failed := fx.call("fs.grep", args)
+	text, failed := fx.call("code.symbols", args)
 	if failed {
-		t.Fatalf("fs.grep %v failed: %s", args, text)
+		t.Fatalf("code.symbols %v failed: %s", args, text)
 	}
 	var out fsSymbolJSONResult
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
@@ -116,9 +117,10 @@ func TestFSSymbolArgumentValidationBeforeSideEffects(t *testing.T) {
 		{"empty kinds", map[string]any{"kind": []any{}}, "kind must be"},
 		{"bad match_in", map[string]any{"kind": "fn", "match_in": "body"}, "match_in must be"},
 		{"match_in without kind", map[string]any{"match_in": "body"}, "match_in must be"},
-		{"raw mode", map[string]any{"kind": "fn", "mode": "files"}, "raw text search only"},
-		{"raw context", map[string]any{"kind": "fn", "context_lines": 2}, "raw text search only"},
-		{"raw before", map[string]any{"kind": "fn", "before": 1}, "raw text search only"},
+		// fs.grep's raw-only arguments are not in the code.symbols schema.
+		{"raw mode", map[string]any{"kind": "fn", "mode": "content"}, "unknown arguments: mode"},
+		{"raw context", map[string]any{"kind": "fn", "context_lines": 0}, "unknown arguments: context_lines"},
+		{"raw before", map[string]any{"before": 1}, "unknown arguments: before"},
 		{"bad regex", map[string]any{"kind": "fn", "pattern": "("}, "bad pattern"},
 		{"bad bool", map[string]any{"kind": "fn", "literal": "yes"}, "literal must be a boolean"},
 		{"negative offset", map[string]any{"kind": "fn", "offset": -1}, "offset must not be negative"},
@@ -129,7 +131,7 @@ func TestFSSymbolArgumentValidationBeforeSideEffects(t *testing.T) {
 		for k, v := range tc.args {
 			args[k] = v
 		}
-		text, failed := fx.call("fs.grep", args)
+		text, failed := fx.call("code.symbols", args)
 		if !failed || !strings.Contains(text, tc.want) {
 			t.Errorf("%s: want error %q, got %v %s", tc.name, tc.want, failed, text)
 		}
@@ -137,13 +139,24 @@ func TestFSSymbolArgumentValidationBeforeSideEffects(t *testing.T) {
 	if fsSymbolManagerCreated(fx.s) {
 		t.Fatal("argument errors reached the code index manager")
 	}
-	// A valid match_in without kind is ignored and raw mode answers.
-	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "match_in": "all"})
+	// fs.grep is a pure text grep: a non-null kind or match_in (even valid)
+	// is refused with a pointer to code.symbols, and plain calls answer.
+	for _, extra := range []map[string]any{{"kind": "fn"}, {"match_in": "all"}, {"kind": "def", "mode": "files"}} {
+		args := map[string]any{"path": ".", "pattern": "Hello"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		text, failed := fx.call("fs.grep", args)
+		if !failed || !strings.HasPrefix(text, "fs.grep: ") || !strings.Contains(text, "code.symbols") || strings.Contains(text, "a.txt") {
+			t.Errorf("fs.grep %v: want a refusal naming code.symbols, got %v %s", extra, failed, text)
+		}
+	}
+	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello"})
 	if failed || !strings.Contains(text, "a.txt") {
-		t.Fatalf("raw grep with ignored match_in: %v %s", failed, text)
+		t.Fatalf("raw grep: %v %s", failed, text)
 	}
 	if fsSymbolManagerCreated(fx.s) {
-		t.Fatal("raw mode touched the code index")
+		t.Fatal("raw fs.grep touched the code index")
 	}
 }
 
@@ -155,8 +168,7 @@ func TestFSSymbolDefinitionsThenTextFallback(t *testing.T) {
 	mustWrite(t, fx.root, "notes.txt", "say Hello there\n")
 	fsSymbolCommit(t, fx.root)
 
-	// Explicit raw-mode defaults are accepted with kind ((45)).
-	out := fsSymbolCall(t, fx, map[string]any{"path": ".", "pattern": "Hello", "kind": "fn", "mode": "content", "context_lines": 0})
+	out := fsSymbolCall(t, fx, map[string]any{"path": ".", "pattern": "Hello", "kind": "fn"})
 	if out.IndexStatus != "" || out.Counts.Confirmed != 1 || !out.TextCounted || out.Counts.Text == nil || *out.Counts.Text < 1 {
 		t.Fatalf("counts: %+v", out)
 	}
@@ -174,7 +186,7 @@ func TestFSSymbolDefinitionsThenTextFallback(t *testing.T) {
 		t.Fatalf("text fallback: %+v", out)
 	}
 
-	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "kind": []any{"fn", "type"}})
+	text, failed := fx.call("code.symbols", map[string]any{"path": ".", "pattern": "Hello", "kind": []any{"fn", "type"}})
 	if failed || !strings.Contains(text, "a.go") || !strings.Contains(text, "notes.txt") {
 		t.Fatalf("text format: %v %s", failed, text)
 	}
@@ -265,10 +277,29 @@ func TestFSSymbolScopeRefusals(t *testing.T) {
 		{"vendored", "nested git repository"},
 		{".git", ".git"},
 	} {
-		text, failed := fx.call("fs.grep", map[string]any{"path": tc.path, "pattern": "Hello", "kind": "fn"})
-		if !failed || !strings.Contains(text, tc.want) {
+		text, failed := fx.call("code.symbols", map[string]any{"path": tc.path, "pattern": "Hello", "kind": "fn"})
+		// Each refusal points to fs.grep for raw text.
+		if !failed || !strings.Contains(text, tc.want) || !strings.HasPrefix(text, "code.symbols: ") || !strings.Contains(text, "fs.grep") {
 			t.Errorf("%s: want error %q, got %v %s", tc.path, tc.want, failed, text)
 		}
+	}
+}
+
+// code.symbols defaults path to the session root and kind to def.
+func TestCodeSymbolsDefaultsPathAndKind(t *testing.T) {
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
+	fsSymbolLocalGoGrammar(t, fx)
+	mustWrite(t, fx.root, "pkg/a.go", "package pkg\n\ntype Hello struct{}\n\nfunc HelloFn() {}\n")
+	fsSymbolCommit(t, fx.root)
+
+	defaulted := fsSymbolCall(t, fx, map[string]any{"pattern": "^Hello"})
+	explicit := fsSymbolCall(t, fx, map[string]any{"path": ".", "pattern": "^Hello", "kind": "def"})
+	if got, want := fsSymbolDefNames(defaulted), fsSymbolDefNames(explicit); !slices.Equal(got, want) || len(got) != 2 {
+		t.Fatalf("defaults = %v, explicit path . kind def = %v", got, want)
+	}
+	if defaulted.Counts.Confirmed != explicit.Counts.Confirmed || len(defaulted.Rows) != len(explicit.Rows) {
+		t.Fatalf("defaults %+v, explicit %+v", defaulted, explicit)
 	}
 }
 
@@ -318,7 +349,7 @@ func TestFSSymbolRefusesCredentialHardLink(t *testing.T) {
 	if err := os.Link(credential, filepath.Join(fx.root, "alias.txt")); err != nil {
 		t.Fatal(err)
 	}
-	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "hit", "kind": "fn", "format": "json"})
+	text, failed := fx.call("code.symbols", map[string]any{"path": ".", "pattern": "hit", "kind": "fn", "format": "json"})
 	if !failed || !strings.Contains(text, "extra hard link") || strings.Contains(text, "private-hit") {
 		t.Fatalf("credential alias: %v %s", failed, text)
 	}

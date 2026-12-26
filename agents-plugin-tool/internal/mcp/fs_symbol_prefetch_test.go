@@ -29,7 +29,7 @@ func fsSymbolBindWrites(t *testing.T, fx *fsFixture, level wsfs.Authority, scrat
 }
 
 // fsSymbolIndexKey resolves the code index manager's snapshot key for fx's
-// worktree as fs.grep does: the canonical worktree root and its clone's
+// worktree as code.symbols does: the canonical worktree root and its clone's
 // shared directory.
 func fsSymbolIndexKey(t *testing.T, fx *fsFixture) (root, sharedDir string) {
 	t.Helper()
@@ -68,7 +68,7 @@ func fsSymbolHelloDefs(t *testing.T, fx *fsFixture) []string {
 	return fsSymbolDefNames(fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn")))
 }
 
-// A same-manager fs.edit or fs.write followed at once by fs.grep shows the
+// A same-manager fs.edit or fs.write followed at once by code.symbols shows the
 // change, under both write authorities, and each write bumps the root's
 // hint generation, so the freshness comes from the hint rather than an
 // expired snapshot TTL.
@@ -263,7 +263,7 @@ func TestFSSymbolProtectedDirtyFileStaysOutAfterWriteHint(t *testing.T) {
 }
 
 // Prepared prefetch Options carry the snapshot's exact configuration, a
-// fresh guarded opener equivalent to fs.grep's, and an owned Env; the
+// fresh guarded opener equivalent to code.symbols', and an owned Env; the
 // watcher factory is detached from the request that built it.
 func TestFSSymbolPrefetchOptionsAreGuardedAndDetached(t *testing.T) {
 	// Not parallel: the credential deny set reads the process environment.
@@ -315,7 +315,7 @@ func TestFSSymbolPrefetchOptionsAreGuardedAndDetached(t *testing.T) {
 		t.Fatal("two prepared Options share one Env")
 	}
 
-	// The watcher factory, built from a request's scope and Env as fs.grep
+	// The watcher factory, built from a request's scope and Env as code.symbols
 	// builds it; a later change to the request's Env never reaches it.
 	guard := fx.s.newFSCacheGuard(fx.key)
 	sc, err := fx.s.newFSSymbolScope(fx.root, fx.root, true, "", newFSProtection(guard))

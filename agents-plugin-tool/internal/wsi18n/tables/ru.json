@@ -4767,7 +4767,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "Интервал наблюдения",
   "js.settings.key.claude.status_band_enabled.description": "Показывает модель, папку, ветку, объём контекста и стоимость.",
   "js.settings.key.claude.status_band_enabled.label": "Строка состояния терминала",
-  "js.settings.key.code_index.enabled.description": "Строит общий для компьютера индекс символов, который используют kind и match_in в fs.grep. Только глобально; выключите для обычного текстового поиска.",
+  "js.settings.key.code_index.enabled.description": "Строит общий для компьютера индекс символов, по которому ищет code.symbols. Только глобально; выключите для обычного текстового поиска.",
   "js.settings.key.code_index.enabled.label": "Индекс символов кода",
   "js.settings.key.code_index.grammar_local_dir.description": "Абсолютный каталог файлов грамматик на этом компьютере, проверяемых по встроенным SHA256SUMS. Только глобально; пустое значение использует управляемый кеш.",
   "js.settings.key.code_index.grammar_local_dir.label": "Локальный каталог грамматик",

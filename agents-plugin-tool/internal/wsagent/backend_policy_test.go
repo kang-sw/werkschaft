@@ -431,7 +431,7 @@ func TestResidualPolicyDrivesCommonCode(t *testing.T) {
 	if runner.internalPrompt(stamped) {
 		t.Error("an open turn is an internal prompt")
 	}
-	if got := cutoverReplacement(runner.lifecycle("fixture")); !slices.Equal(got, append([]string{"exec.shell"}, CodexReadWSTools...)) {
+	if got := cutoverReplacement(runner.lifecycle("fixture")); !slices.Equal(got, []string{"exec.shell", "fs.read", "fs.grep", "fs.list"}) {
 		t.Errorf("replacement = %v", got)
 	}
 	if got := cutoverReplacement(LifecyclePolicy{}); !slices.Equal(got, []string{"exec.shell"}) {

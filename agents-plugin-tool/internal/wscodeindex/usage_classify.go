@@ -105,7 +105,7 @@ func (u *usageRun) classify(it *usageItem) (err error) {
 			if loc[0] == loc[1] {
 				continue
 			}
-			h := c.classify(uint32(ln.off + loc[0]))
+			h := c.classify(uint32(ln.off + qualifiedFinal(text, loc[0], loc[1])))
 			if sig == "" {
 				sig = clipTextLine(bytes.TrimSpace(text))
 			}
@@ -136,6 +136,65 @@ func (u *usageRun) classify(it *usageItem) (err error) {
 		}
 	}
 	return nil
+}
+
+// qualifiedFinal returns where a match text[start:end] is classified: the
+// start of the final identifier of the qualified chain (a.b.c, a::b, a->b)
+// the match begins with when that final lies inside the match, so a dotted
+// pattern such as proc\.Close classifies the member, not its receiver. A
+// match starting at a separator (\.Close) classifies the identifier after
+// it. Any other match, including a single identifier, keeps its start.
+func qualifiedFinal(text []byte, start, end int) int {
+	i, final := start, start
+	if n := qualifiedSep(text, i); n > 0 && i+n < end && identByte(text[i+n]) {
+		i += n
+		final = i
+	} else if i >= end || !identByte(text[i]) {
+		return start
+	}
+	for {
+		for i < end && identByte(text[i]) {
+			i++
+		}
+		// Whitespace around a separator, as in "obj . method", stays inside
+		// the chain only when the match covers it.
+		j := i
+		for j < end && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		n := qualifiedSep(text, j)
+		if n == 0 {
+			return final
+		}
+		j += n
+		for j < end && (text[j] == ' ' || text[j] == '\t') {
+			j++
+		}
+		if j >= end || !identByte(text[j]) {
+			return final
+		}
+		i, final = j, j
+	}
+}
+
+// qualifiedSep returns the length of the member or scope separator at
+// text[i] (".", "::", "->"), or 0.
+func qualifiedSep(text []byte, i int) int {
+	switch {
+	case i >= len(text):
+		return 0
+	case text[i] == '.':
+		return 1
+	case i+1 < len(text) && (text[i] == ':' && text[i+1] == ':' || text[i] == '-' && text[i+1] == '>'):
+		return 2
+	}
+	return 0
+}
+
+// identByte reports whether b can be part of an identifier: an ASCII
+// letter, digit, '_' or '$', or any non-ASCII byte (a UTF-8 letter's).
+func identByte(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
 }
 
 // usageHit is one classified match: its Group B kind ("" for none) with the

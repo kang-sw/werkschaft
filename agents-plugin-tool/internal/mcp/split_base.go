@@ -82,14 +82,14 @@ func splitBaseShapeFor(tool string, args map[string]any) splitBaseShape {
 			return splitBaseShape{}
 		}
 		return splitBaseShape{candidate: true, retry: splitBaseRetryPath}
-	case "fs.glob":
+	case "fs.glob", "code.symbols":
 		value, state := splitBaseStringArg(args, "path")
 		if state == splitBaseArgMalformed || state == splitBaseArgUnknown {
 			// Unknown is not omitted: a dynamic script may supply an
 			// absolute path at runtime, where the same guard applies.
 			return splitBaseShape{}
 		}
-		// An omitted glob path defaults to "." at the handler, so omission
+		// An omitted glob or code.symbols path defaults to "." at the handler, so omission
 		// is itself a refused shape here.
 		if state == splitBaseArgOmitted || strings.TrimSpace(value) == "" || !filepath.IsAbs(value) {
 			return splitBaseShape{candidate: true, retry: splitBaseRetryPath}
@@ -142,7 +142,7 @@ func splitBaseExecShapeFor(tool string, args map[string]any) splitBaseShape {
 // splitBaseDirectGuardArguments returns a guard-only view of a direct or
 // ws/call-boundary call. The name-only precheck (tool_arguments.go) does not
 // validate types, and two handlers read an optional working-directory
-// argument with a comma-ok type assertion: a non-string fs.glob path becomes
+// argument with a comma-ok type assertion: a non-string fs.glob or code.symbols path becomes
 // "" and then "." (server_fs.go), and a non-string exec cwd/working_dir
 // becomes "" and defaults to the session root (server_exec_hosted.go). A
 // malformed value at one of those effective-omission keys must not bypass
@@ -161,7 +161,7 @@ func splitBaseDirectGuardArguments(tool string, args map[string]any) map[string]
 	}
 	key := ""
 	switch tool {
-	case "fs.glob":
+	case "fs.glob", "code.symbols":
 		key = "path"
 	case "exec.run", "exec.locked":
 		key = "cwd"
@@ -340,7 +340,7 @@ func (s *Server) splitBaseRefusalText(tool string, args map[string]any, callerKe
 		return ""
 	}
 	switch tool {
-	case "fs.read", "fs.list", "fs.grep", "fs.glob":
+	case "fs.read", "fs.list", "fs.grep", "fs.glob", "code.symbols":
 		// Rig Studio pack reads resolve against the single pack root.
 		if s.splitBaseRigStudioExcluded(callerKey, entry, found) {
 			return ""
