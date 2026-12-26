@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -110,11 +111,22 @@ func (s *supersededFakeHolders) supersedeAll() {
 // fires. leadIdleZero sets hosted.lead_idle_timeout_seconds to 0.
 func newSupersededHarness(t *testing.T, leadIdleZero bool) (*leadHarness, *supersededFakeHolders, *leverTimers) {
 	t.Helper()
+	return newSupersededHarnessAt(t, leadIdleZero, nil)
+}
+
+// newSupersededHarnessAt is newSupersededHarness whose Options.Now reads
+// clock, so a residency ages only as the test advances it; nil keeps the
+// wall clock.
+func newSupersededHarnessAt(t *testing.T, leadIdleZero bool, clock *testClock) (*leadHarness, *supersededFakeHolders, *leverTimers) {
+	t.Helper()
 	h, _ := configureHeldWorkerHarness(t)
 	host := &supersededFakeHolders{fakeHolders: h.holders, ids: map[string]bool{}, known: map[string]bool{}}
 	h.opts.Holders = host
 	timers := &leverTimers{}
 	h.opts.Timer = timers.start
+	if clock != nil {
+		h.opts.Now = clock.Now
+	}
 	if leadIdleZero {
 		resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
 		if err := resolver.Set(wsconfig.ItemHostedLeadIdleTimeoutSeconds, "0", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -702,4 +714,347 @@ func TestSupersededCoreStopsNonLeadWithRunningChildAndWakesFresh(t *testing.T) {
 		inputs := h.userInputs(fresh)
 		return len(inputs) > 0, fmt.Sprintf("inputs=%d", len(inputs))
 	})
+}
+
+// maxAgeAlerts returns id's max_age_alert lines, each from its holder= on.
+func maxAgeAlerts(h *leadHarness, id string) []string {
+	prefix := "agent " + id + ": " + supersededStopLabel + ": max_age_alert "
+	var out []string
+	for _, line := range strings.Split(h.log.String(), "\n") {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+func assertMaxAgeAlerts(t *testing.T, h *leadHarness, id, when string, want ...string) {
+	t.Helper()
+	if got := maxAgeAlerts(h, id); !slices.Equal(got, want) {
+		t.Fatalf("%s: max_age_alert lines = %q, want %q", when, got, want)
+	}
+}
+
+// supersededTurn runs one turn on holder from its send to its settled end.
+func supersededTurn(t *testing.T, h *leadHarness, id, holder, uuid string) {
+	t.Helper()
+	h.send(id, "next")
+	wstestutil.Wait(t, "turn running", func() (bool, string) {
+		st := h.state(id)
+		return st.Status == StatusRunning, fmt.Sprintf("status=%s", st.Status)
+	})
+	h.holders.out(holder, replyLine(uuid, "ok"), resultLine(), stateLine(HarnessIdle))
+	h.idle(id)
+}
+
+// TestSupersededCoreMaxAgeAlertLiveExec: a conversation an old-Core exec job
+// pins past 30m logs one max_age_alert naming live_exec and the job, repeats
+// it only after 10m or when the pin changes, and is otherwise untouched: the
+// process keeps running, the guard holds, and the backoff goes on.
+func TestSupersededCoreMaxAgeAlertLiveExec(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	h, host, timers := newSupersededHarnessAt(t, false, clock)
+	lead, leadHolder := h.settledLead()
+	jobs := newSupersededRowJobs()
+	h.runner.BindExecJobs(jobs)
+	const oldCore = "core-old-holder"
+	host.supersede(oldCore)
+	c := h.runner.conv(lead)
+	settleSpawnSignal(t, c)
+	jobs.setRows(lead, 1, execjob.HostedJobRow{ID: "exec_old", Owner: lead, HolderID: oldCore})
+	host.supersede(leadHolder)
+	h.runner.ExecJobsChanged()
+	settleSpawnSignal(t, c)
+
+	fire := func(want, wantNext time.Duration) {
+		t.Helper()
+		if d := fireSuperseded(t, c, timers); d != want {
+			t.Fatalf("fired delay = %v, want %v", d, want)
+		}
+		if _, d, ok := armedSuperseded(c, timers); !ok || d != wantNext {
+			t.Fatalf("next delay = %v armed=%v, want %v", d, ok, wantNext)
+		}
+	}
+	line := func(age, pin string) string {
+		jobs := "0 []"
+		if pin == "live_exec" {
+			jobs = "1 [exec_old]"
+		}
+		return "holder=" + leadHolder + " age=" + age + " pin=" + pin + " exec_jobs=" + jobs
+	}
+
+	clock.advance(supersededMaxAgeAlert - time.Second)
+	fire(supersededTurnGrace, supersededBackoffMin)
+	assertMaxAgeAlerts(t, h, lead, "before 30m")
+	clock.advance(time.Second)
+	fire(supersededBackoffMin, 2*supersededBackoffMin)
+	want := []string{line("30m0s", "live_exec")}
+	assertMaxAgeAlerts(t, h, lead, "at 30m", want...)
+	clock.advance(supersededMaxAgeAlertEvery - time.Second)
+	fire(2*supersededBackoffMin, 4*supersededBackoffMin)
+	assertMaxAgeAlerts(t, h, lead, "same pin within 10m", want...)
+	clock.advance(time.Second)
+	fire(4*supersededBackoffMin, 8*supersededBackoffMin)
+	want = append(want, line("40m0s", "live_exec"))
+	assertMaxAgeAlerts(t, h, lead, "after 10m", want...)
+
+	// The pin changes within 10m of the last line.
+	clock.advance(time.Minute)
+	jobs.setRows(lead, 0)
+	c.do(func() { c.workerRetiring = true })
+	fire(8*supersededBackoffMin, supersededBackoffMax)
+	want = append(want, line("41m0s", "retiring_holder"))
+	assertMaxAgeAlerts(t, h, lead, "pin change within 10m", want...)
+
+	jobs.setRows(lead, 1, execjob.HostedJobRow{ID: "exec_old", Owner: lead, HolderID: oldCore})
+	var guard string
+	c.do(func() { c.workerRetiring = false; guard = c.supersededStopBlocker() })
+	if guard != "live_exec" {
+		t.Fatalf("blocker past the max age = %q, want live_exec", guard)
+	}
+	if !h.state(lead).Process || strings.Contains(h.log.String(), "process stopped") {
+		t.Fatalf("the max-age alert stopped the process: %s", h.log.String())
+	}
+}
+
+// TestSupersededCoreMaxAgeAlertTurnCadence: turns that keep starting before
+// the grace fires never let an evaluation run, yet the residency ages across
+// them and the arm path logs one turn_cadence line past 30m, again only
+// after 10m. The grace itself does not change, and still stops the process.
+func TestSupersededCoreMaxAgeAlertTurnCadence(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	h, host, timers := newSupersededHarnessAt(t, false, clock)
+	lead, leadHolder := h.settledLead()
+	host.supersede(leadHolder)
+	c := h.runner.conv(lead)
+	line := func(age string) string {
+		return "holder=" + leadHolder + " age=" + age + " pin=turn_cadence exec_jobs=0 []"
+	}
+	var want []string
+	for i, step := range []struct {
+		advance time.Duration
+		alert   string
+	}{
+		{0, ""}, // the first turn end starts the age
+		{15 * time.Minute, ""},
+		{15*time.Minute - time.Second, ""},
+		{time.Second, "30m0s"},
+		{20 * time.Second, ""},
+		{supersededMaxAgeAlertEvery - 21*time.Second, ""},
+		{time.Second, "40m0s"},
+	} {
+		clock.advance(step.advance)
+		supersededTurn(t, h, lead, leadHolder, fmt.Sprintf("cadence-%d", i))
+		if step.alert != "" {
+			want = append(want, line(step.alert))
+		}
+		assertMaxAgeAlerts(t, h, lead, fmt.Sprintf("turn %d", i), want...)
+		if _, d, ok := armedSuperseded(c, timers); !ok || d != supersededTurnGrace {
+			t.Fatalf("turn %d: next delay = %v armed=%v, want %v", i, d, ok, supersededTurnGrace)
+		}
+	}
+	if !h.state(lead).Process {
+		t.Fatal("the max-age alert stopped the process")
+	}
+	fireSuperseded(t, c, timers)
+	waitProcessStopped(t, h, lead)
+	assertMaxAgeAlerts(t, h, lead, "after the stop", want...)
+	var cleared bool
+	c.do(func() {
+		s := &c.superseded
+		cleared = s.stoppedFrom == leadHolder && s.firstSupersededAt.IsZero() && s.residentOn == "" && s.alertedAt.IsZero() && s.alertedPin == ""
+	})
+	if !cleared {
+		t.Fatal("the stop kept the superseded residency")
+	}
+}
+
+// TestSupersededCoreMaxAgeAlertLoopGuard: a conversation the loop guard
+// leaves on a second superseded holder has no recycle timer, and still logs
+// one loop_guard line once resident there past 30m, counted from that
+// holder.
+func TestSupersededCoreMaxAgeAlertLoopGuard(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	h, host, timers := newSupersededHarnessAt(t, false, clock)
+	lead, leadHolder := h.settledLead()
+	host.supersedeAll()
+	c := h.runner.conv(lead)
+	supersededTurn(t, h, lead, leadHolder, "u2")
+	clock.advance(supersededMaxAgeAlert - time.Minute)
+	fireSuperseded(t, c, timers)
+	waitProcessStopped(t, h, lead)
+
+	h.send(lead, "wake")
+	var second string
+	wstestutil.Wait(t, "lead woken on a second holder", func() (bool, string) {
+		rec := h.record(lead)
+		second = rec.HolderID
+		return second != "" && second != leadHolder && rec.HostPID != 0, fmt.Sprintf("holder=%q pid=%d", rec.HolderID, rec.HostPID)
+	})
+	h.holders.out(second, stateLine(HarnessRunning), initLine("sess-1", "auto"), replyLine("u3", "ok"), resultLine(), stateLine(HarnessIdle))
+	h.idle(lead)
+	clock.advance(supersededMaxAgeAlert - time.Second)
+	supersededTurn(t, h, lead, second, "u4")
+	assertMaxAgeAlerts(t, h, lead, "before 30m on the second holder")
+	clock.advance(time.Second)
+	supersededTurn(t, h, lead, second, "u5")
+	want := "holder=" + second + " age=30m0s pin=loop_guard exec_jobs=0 []"
+	assertMaxAgeAlerts(t, h, lead, "at 30m on the second holder", want)
+	supersededTurn(t, h, lead, second, "u6")
+	assertMaxAgeAlerts(t, h, lead, "within 10m", want)
+	if _, _, armed := armedSuperseded(c, timers); armed {
+		t.Fatal("the alert armed a loop-guarded recycle")
+	}
+	if !h.state(lead).Process {
+		t.Fatal("the alert stopped a loop-guarded lead")
+	}
+}
+
+// TestSupersededCoreTurnResetsDeferredLogSuppression: the 5m suppression of
+// the blocked-evaluation line does not carry over a turn: the first blocked
+// evaluation after it logs again.
+func TestSupersededCoreTurnResetsDeferredLogSuppression(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	h, host, timers := newSupersededHarnessAt(t, false, clock)
+	lead, leadHolder := h.settledLead()
+	host.supersede(leadHolder)
+	c := h.runner.conv(lead)
+	deferred := func(when string, want int) {
+		t.Helper()
+		if n := strings.Count(h.log.String(), "stop deferred by retiring_holder"); n != want {
+			t.Fatalf("%s: deferred lines = %d, want %d: %s", when, n, want, h.log.String())
+		}
+	}
+	blockedFire := func() {
+		t.Helper()
+		c.do(func() { c.workerRetiring = true })
+		fireSuperseded(t, c, timers)
+		c.do(func() { c.workerRetiring = false })
+	}
+	supersededTurn(t, h, lead, leadHolder, "u2")
+	blockedFire()
+	deferred("first block", 1)
+	clock.advance(time.Minute)
+	blockedFire()
+	deferred("same guard within 5m", 1)
+	clock.advance(time.Minute)
+	supersededTurn(t, h, lead, leadHolder, "u3")
+	blockedFire()
+	deferred("first block after a turn within 5m", 2)
+}
+
+// TestSupersededCoreRecycleEndLogsOnce: a fired evaluation that finds the
+// same holder no longer superseded, or the process gone, ends the recycle
+// with one line instead of silently.
+func TestSupersededCoreRecycleEndLogsOnce(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+		gone       bool
+	}{
+		{"holder no longer superseded", " no longer superseded; recycle ends", false},
+		{"process gone", ": process gone; recycle ends", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, host, timers := newSupersededHarness(t, false)
+			lead, leadHolder := h.settledLead()
+			host.supersede(leadHolder)
+			c := h.runner.conv(lead)
+			supersededTurn(t, h, lead, leadHolder, "u2")
+			if tc.gone {
+				// Only the process is taken away: a real exit disarms first
+				// (processEnded), so this state is the fail-safe branch.
+				c.do(func() {
+					proc := c.proc
+					c.proc = nil
+					c.stopSupersededTimer()
+					c.supersededRecycleFired()
+					c.proc = proc
+				})
+			} else {
+				host.mu.Lock()
+				delete(host.ids, leadHolder)
+				host.mu.Unlock()
+				fireSuperseded(t, c, timers)
+			}
+			if n := strings.Count(h.log.String(), tc.want); n != 1 {
+				t.Fatalf("%q logged %d times, want 1: %s", tc.want, n, h.log.String())
+			}
+			if _, _, armed := armedSuperseded(c, timers); armed {
+				t.Fatal("the ended recycle re-armed")
+			}
+			if !h.state(lead).Process {
+				t.Fatal("the ended recycle stopped the process")
+			}
+		})
+	}
+}
+
+// TestSupersededCoreCompactionEndRearms: a turn that ends while a compaction
+// summary is pending arms no recycle; the compaction's end, by a native
+// compaction that supersedes the summary or by an interrupt, arms the grace,
+// and that evaluation stops the process. The lead compacts natively: a
+// ws-managed lead's compaction end rotates onto a new holder, which leaves
+// the superseded Core by itself.
+func TestSupersededCoreCompactionEndRearms(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		end  func(h *leadHarness, c *conv, id string)
+	}{
+		{"native compaction end", func(_ *leadHarness, c *conv, _ string) {
+			// Claude's compacting line opens a turn of its own, whose end
+			// arms anyway; these are the events of a backend that
+			// compacts outside any turn.
+			c.do(func() {
+				for _, phase := range []string{wslive.CompactStart, wslive.CompactEnd} {
+					c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: phase, Trigger: wslive.TriggerAuto}})
+				}
+			})
+		}},
+		{"interrupted summary", func(h *leadHarness, _ *conv, id string) {
+			if _, _, err := h.runner.Interrupt(id); err != nil {
+				h.t.Fatal(err)
+			}
+			h.quiesce(id)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h, host, timers := newSupersededHarness(t, false)
+			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+			if err := resolver.Set(wsconfig.ItemCompactionLeadMode, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+				t.Fatal(err)
+			}
+			lead, leadHolder := h.settledLead()
+			host.supersede(leadHolder)
+			c := h.runner.conv(lead)
+			h.send(lead, "next")
+			c.do(func() {
+				c.summaryPending = &pendingRotation{done: make(chan struct{}), cancel: func(error) {}}
+				c.compactCommand = true
+			})
+			h.holders.out(leadHolder, replyLine("u2", "ok"), resultLine(), stateLine(HarnessIdle))
+			h.sync(lead, leadHolder)
+			var turn, compacting bool
+			c.do(func() { turn, compacting = c.turn, c.compactCommand })
+			if turn || !compacting {
+				t.Fatalf("turn=%v compactCommand=%v, want the turn ended inside the compaction", turn, compacting)
+			}
+			if _, _, armed := armedSuperseded(c, timers); armed {
+				t.Fatal("a turn end inside a compaction armed the recycle")
+			}
+			tc.end(h, c, lead)
+			if d := fireSuperseded(t, c, timers); d != supersededTurnGrace {
+				t.Fatalf("post-compaction recycle delay = %v, want %v", d, supersededTurnGrace)
+			}
+			waitProcessStopped(t, h, lead)
+			assertIdleTimeoutReason(t, h, lead)
+		})
+	}
 }
