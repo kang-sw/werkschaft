@@ -438,7 +438,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T17:07:17Z",
         "impl": {
           "branch": "impl/develop/syrup-swell-hardy"
@@ -616,19 +616,6 @@
         }
       }
     },
-    "261227-bug-composer-enter-double-newline-modifier-send": {
-      "registered_at": "2026-12-26T17:20:27Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:52:47Z",
-        "impl": {
-          "branch": "impl/develop/motor-cadet-giver"
-        }
-      }
-    },
     "261227-bug-escape-in-article-does-not-restore-maximized-panel": {
       "registered_at": "2026-12-26T18:35:34Z"
     },
@@ -653,19 +640,6 @@
     },
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
-    },
-    "261227-bug-script-line-start-map-over-size-ceiling": {
-      "registered_at": "2026-12-26T17:35:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T17:59:02Z",
-        "impl": {
-          "branch": "impl/develop/power-grasp-movie"
-        }
-      }
     },
     "261227-bug-small-visual-faults-from-browser-lane": {
       "registered_at": "2026-12-26T17:42:37Z"
