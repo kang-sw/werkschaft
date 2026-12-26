@@ -363,7 +363,11 @@ async function checklist(page) {
       });
     });
     async function action(name,label) {
-      await page.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      // A playing simulator keeps the stage frame loop running, so only a
+      // stage without that driver has an idle state to wait for.
+      await page.waitForFunction(() => {
+        const d=window.WsRigStudio.getStageDebug(); return d.frameDriverActive || !d.rafActive;
+      });
       const count = await frame.evaluate(() => window.actionAcks.length);
       const button = chat.locator('span.wsact[data-ws-act="'+name+'"]').filter({hasText:label});
       await button.click();

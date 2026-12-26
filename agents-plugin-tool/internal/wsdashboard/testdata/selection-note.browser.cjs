@@ -59,6 +59,8 @@ async function select(page, start, end = start) {
       // Exercise the visible contenteditable with real pointer events. The
       // backing textarea is hidden, so a mousedown guard that checks it would
       // prevent both native caret placement and drag selection.
+      // The popup scales up as it enters; glyph boxes hold once that ends.
+      await pop.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
       const nativeText = await input.evaluate(el => {
         const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         const node = walker.nextNode();
@@ -83,7 +85,10 @@ async function select(page, start, end = start) {
       });
       assert(caret && caret.offset > 0 && caret.offset < nativeText.text.length, 'mouse click moves the native caret');
       const dragStart = nativeText.chars[1], dragEnd = nativeText.chars[7];
-      await tab.mouse.move(dragStart.left + 1, dragStart.y);
+      // A tenth into the glyph stays clear of its midpoint, where the caret
+      // would land after it, however narrow the glyph is.
+      console.log(`drag start glyph edges: left=${dragStart.left} right=${dragStart.right}`);
+      await tab.mouse.move(dragStart.left + (dragStart.right - dragStart.left) * 0.1, dragStart.y);
       await tab.mouse.down();
       await tab.mouse.move(dragEnd.right - 1, dragEnd.y, { steps: 6 });
       await tab.mouse.up();
@@ -226,6 +231,8 @@ async function select(page, start, end = start) {
       await boardVisible();
       await select(page, '#quote-first'); await memo();
       await goSession('boardsession'); await goSession('livesession');
+      // The draft restores after the editor attaches.
+      await bundles.nth(3).waitFor({ state: 'attached' });
       assert.equal(await bundles.count(), 4, 'untouched departure adds no capsule');
       await boardVisible();
       // Substitute only the microphone transcript boundary, retaining attachField
