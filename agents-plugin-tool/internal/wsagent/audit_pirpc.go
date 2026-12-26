@@ -439,6 +439,8 @@ func (a *pirpcAudit) toolEnd(ev pirpcEnvelope, at time.Time) []auditEvent {
 	}
 	e := a.env(wsaudit.KindToolResult, at)
 	e.Subkind, e.CallID = ev.ToolName, ev.ToolCallID
+	// Counted on the raw result: the text extraction below drops image blocks.
+	attachAuditImageMeta(&e, countAuditImages(ev.Result))
 	text := extractPiRPCToolResultText(ev.Result)
 	if text == "" && len(ev.Result) > 0 && string(ev.Result) != "null" && string(ev.Result) != "{}" {
 		text = compactJSON(ev.Result)

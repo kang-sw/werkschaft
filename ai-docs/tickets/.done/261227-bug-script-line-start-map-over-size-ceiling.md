@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 16c93dcad0f58c6f
 sage-review-completeness-reviewed: 16c93dcad0f58c6f
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Dashboard script line-start map exceeds its size ceiling
@@ -202,3 +203,22 @@ Verification:
 - Go tests (`go test -run '^Test(AssembleDashboardScripts|SourceMap|FrameScriptSourceMap|ScriptLineStartMetadata|InlineScriptHTML|InlineIdentity|ScriptResourceLine|AssembleInlineCRLF|ReadNamedScriptParts)' ./internal/wsdashboard`)
   and the jank recorder Node suite (`node --test agents-plugin-tool/internal/wsdashboard/testdata/jank-recorder.test.cjs`)
   pass.
+
+### Result (10591bd7e4) - 2026-12-27
+
+Landed in `47e3b81f62`, `82ef7cdbe3`, and `10591bd7e4`:
+
+- **Go encoder & tests (`47e3b81f62`):** Renamed `scriptFileRange.LineDeltas` (`json:"lineDeltas"`) to `LineCodes` (`json:"lineCodes"`) and replaced `lineStartDeltas` with mixed-radix `[0-9a-z]*[A-Z]` `lineStartCodes` in `agents-plugin-tool/internal/wsdashboard/pages_script_map.go`. Extracted `commandShortcutModule` and `generatedCommandScriptFiles` in `command_assets.go` / `pages.go` so `TestScriptLineStartMetadata` derives its required generated `.mjs` list from existing manifests. Placed the missing-module guard and unchanged 500,000-byte ceiling at the end of `TestScriptLineStartMetadata` (after non-size metadata assertions): skips by default or fails when `WS_REQUIRE_FRONTEND_BUILD=1`, naming missing modules and `node frontend/build.mjs`. Added `TestLineStartCodesRoundTrip`, `TestLineStartCodesRejectsMalformed`, `TestScriptLineStartMetadataMissingModuleGuard`, and legacy-encoding parity checks in `jank_sourcemap_test.go`.
+- **JS decoder & Node tests (`82ef7cdbe3`):** Replaced `lineDeltas` `split`/`parseInt` parsing with a single-loop `lineCodes` decoder in `agents-plugin-tool/internal/wsdashboard/assets/dashboard-jank-core.js` (keeping legacy `lineStarts` array support and returning `null` on absent or malformed `lineCodes` so `resolveRangeList` falls back to `approx-fallback`). Updated fixtures and added mixed-radix boundary, malformed-input, and bidirectional `v0.56.2` mixed-version `approx-fallback` tests in `testdata/jank-recorder.test.cjs`.
+- **Compatibility sheet (`10591bd7e4`):** Recorded Scenario Sheet Row 120 (`[Unreleased as of v0.56.2]`, T1 `display-degraded`) in `ai-docs/manuals/release-compatibility.md`, leaving the `Next new row number: 120` allocator line unchanged.
+
+**Verification:**
+
+- Built checkout (`node frontend/build.mjs --install`, 104 bundles): measured compact source map **502,634 -> 352,447 bytes** (ceiling unchanged at 500,000 bytes).
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test -v -count=1 -run '^Test(AssembleDashboardScripts|SourceMap|FrameScriptSourceMap|ScriptLineStartMetadata|InlineScriptHTML|InlineIdentity|ScriptResourceLine|AssembleInlineCRLF|ReadNamedScriptParts|LineStartCodes)' ./internal/wsdashboard`: PASS (`compact source map: 352447 bytes`).
+- Unbuilt checkout (`assets/generated/` emptied to placeholder, then restored to 104 bundles): default run SKIPs `TestScriptLineStartMetadata` after non-size checks naming all 29 missing modules and `node frontend/build.mjs`; `WS_REQUIRE_FRONTEND_BUILD=1` FAILs with the same message.
+- `node --test internal/wsdashboard/testdata/jank-recorder.test.cjs`: 44 pass, 0 fail, 0 skipped.
+- `go test -tags browser -v -count=1 -run '^TestJankRecorderContracts$' ./internal/wsdashboard`: PASS.
+- `go test -count=1 -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$' ./internal/wstestutil` and `go test -count=1 -run '^Test(FrontendSourceContract|JSTestwaitRatchet)' ./internal/frontendcontract`: PASS.
+- Full `:large` Round 1 review (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance` over `c225153155..10591bd7e4`): all 4 clean (0 Critical, 0 Important; no escalation signal).
+

@@ -1,0 +1,237 @@
+---
+title: "LAN에서 읽기 전용으로 열면 로컬 전용 주소를 불러 오류가 쌓임"
+blocked-by: 261227-chore-browser-test-stale-expectations-and-fixtures#phase1
+related:
+  261227-chore-browser-test-stale-expectations-and-fixtures: Phase 1 (4e2f3cc4f8) wires Config on TestGalleryGlobalPanelsBrowser (gallery_browser_test.go:269) so scenario 4b can run; left that test red for this ticket
+  261226-feat-browser-playwright-sweep-lane-and-skip-visibility: its allow-list needs this stem until the fix lands
+  261113-refactor-ws-dashboard-drop-lan-serving: plans to retire LAN serving in a later minor while keeping localViewer checks; does not block this fix
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: d69b228e65dda0f3
+sage-review-completeness-reviewed: d69b228e65dda0f3
+promoted: 2026-12-27
+---
+
+# A read-only LAN page calls routes that only a local page may use
+
+## Background
+
+A dashboard page opened from another machine on the LAN is read-only: the server
+leaves out the local marker (`data-sysopen="1"` on `<html>`, emitted by
+`assets/dashboard.tmpl:50,141,569` from `.SysOpen`/`.Local` via
+`page_routes.go:34,613`, `fragment_route.go:235,299`, and
+`session_migration_views.go:301`) and refuses local-only routes. The page's
+scripts call local-only routes anyway on load or ambient events, so every LAN
+page collects failed requests in its console.
+
+Seen in scenario 4b of `TestGalleryGlobalPanelsBrowser`
+(`agents-plugin-tool/internal/wsdashboard/gallery_browser_test.go:260-341`,
+`testdata/gallery-global-panels.browser.cjs:248-269`, assertion `"4b zero errors"`
+at `:267`), also when the test runs alone. Verified against HEAD `4db59d3f06`
+(all paths under `agents-plugin-tool/internal/wsdashboard/` unless noted;
+initial report from `261227-chore-browser-test-stale-expectations-and-fixtures`
+at `4e2f3cc4f8`):
+
+- `403 /api/config/snapshot?scope=global`, twice. `handleConfigSnapshot`
+  (`config_routes.go:409-416`) refuses non-`localBrowseViewer` (`local_browse.go:17-19`).
+  `wsBootstrapDisabledHarnessBadges` (`assets/dashboard-stream-patches.js:290-307`,
+  fetch at `:299`, sole caller `connect()` in `assets/dashboard-stream-connect.js:2`)
+  guards only once per window (`wsBadgeBootstrapStarted`) with no local check.
+  Because `dashboard.js` runs in both the top-level shell document
+  (`data-mode="shell"`) and the framed session document (`data-mode="live"`),
+  each document calls `wsBootstrapDisabledHarnessBadges()` once on connect,
+  producing both 403s. `assets/dashboard-onboarding.js:328` (`P.snapshot`) is
+  NOT a LAN caller: `assets/dashboard-onboarding-render.js:422-436` `boot()`
+  returns early on shell unless tour (local only) and on index unless
+  `data-sysopen`. The other `scope=global` callers (`dashboard-settings-account.js:55`,
+  `dashboard-settings-adapters.js:183`, `dashboard-settings-voice.js:690`) live
+  inside Settings, which `handleSettings` (`config_routes.go:360-367`) already
+  gates with `localBrowseViewer` and `dashboard.tmpl:181` omits unless `.SysOpen`.
+- `404 /api/http-auth/requests`. `handleHTTPAuth` (`http_auth_routes.go:107-113`)
+  refuses `!local` (`TrustedWrite`) with 404 for the entire `/api/http-auth/`
+  prefix (`daemon_http.go:109`). `assets/dashboard-http-auth-requests.js`
+  auto-starts at `:455-468` gated only on `WsHTTPAuthModel`, `wsT`, and
+  `#d-hire-badge` (`dashboard.tmpl:152`, always present) and calls `load()`
+  (`:121-137`) + `start()` (`:413-420`, poll + `ws:http-auth-changed` +
+  `visibilitychange`) with no local check.
+- `404 /api/frontend-errors`. `handleFrontendError` (`frontend_error_route.go:22-27`)
+  refuses `!local` (`TrustedWrite`) with 404. `agents-plugin-tool/frontend/src/frontend-recovery/http.ts:5,7-15,20,40`
+  (`localFetch`) currently checks only `location.hostname`
+  (`localhost`/`127.0.0.1`/`[::1]`), not `data-sysopen`. A real LAN-IP page
+  therefore never posts, but a loopback-proxied non-local viewer (including
+  `TestGalleryGlobalPanelsBrowser`'s httptest proxy at
+  `gallery_browser_test.go:319-331`, which rewrites `RemoteAddr` to
+  `198.51.100.10`) passes the hostname check and posts a
+  `ResizeObserver loop completed with undelivered notifications.` report.
+  Note: `frontend/src/frontend-recovery/banner.ts:143` already checks `data-sysopen`.
+- **Additional local-only routes called on LAN load (grounded):**
+  - Confirmed: `404 /api/voice/capabilities`. `assets/dashboard-voice-controller.js:312`
+    attaches whenever `#cvox` exists (`dashboard.tmpl:79` is not gated by
+    `.SysOpen`) and calls `autoDiscover` (`:284` -> `:54-55`) ->
+    `assets/dashboard-voice.js:326-330` fetch, which `voice_routes.go:260-263`
+    refuses with 404 for `!localViewer`. `testdata/gallery-global-panels.browser.cjs:12`
+    currently hides this in `BASELINE`. It also re-fires on `ws-account-changed`
+    and `ws-voice-capabilities-refresh` (`:278-282`).
+  - Conditional: `/api/weather/state` (`assets/dashboard-weather-feed.js:66-73`,
+    gated by `localBrowseViewer` at `weather_routes.go:21`) when a
+    weather-eligible companion scene subscribes
+    (`assets/dashboard-companion-stage-window.js:55-61`).
+- **Existing local-viewer marker & helper:** `data-sysopen="1"` on `<html>`
+  (`dashboard.tmpl:50,141,569`). No `window`-wide shared helper exists today —
+  only a file-local `isLocalViewer()` in `assets/cards-gallery-global.js:44`
+  (used by `cards-gallery-cursor.js:39`, `cards-gallery-global-panels.js:139`)
+  plus direct `data-sysopen` attribute checks across `assets/` and `frontend/src/`.
+  Note load order: `{{template "capture" .}}` (`assets/generated/frontend-recovery-classic.mjs`,
+  built by `node agents-plugin-tool/frontend/build.mjs` from
+  `frontend/src/frontend-recovery/classic.ts`, git-ignored and embedded via
+  `generated_assets.go:16-22`) runs first in `<head>` on `session` (`:51`),
+  `shell` (`:142`), and `index` (`:570`) before `dashboard.js`, right after
+  `<html ... data-sysopen="1">` is parsed.
+
+The server side is right: these routes are meant for local pages only.
+
+## Decisions
+
+Technical item settled by the lead under the Owner's standing low-risk autonomy.
+
+- (8652) The page stops asking: each of the three callers checks the page's
+  existing local-viewer marker first and sends nothing when the page is not local.
+  Rejected: opening the routes to LAN viewers, because that widens access to
+  settings, HTTP-auth requests and error reports; and ignoring these errors in the
+  browser test, because the failed requests are real.
+- Compatibility tier: **T0** against `v0.56.2` (client-side read-only LAN page
+  guards and tests only; no server route, status code, access rule, MCP, or
+  persistent store changes).
+
+## Constraints
+
+- No route, status code or access rule changes on the server (T0).
+- A local page keeps all three originally reported requests as well as
+  `/api/voice/capabilities` and `/api/weather/state` exactly as they are.
+- Use one shared check for "this page is local", not separate copies of the
+  `data-sysopen` attribute name. Because no `window`-wide helper exists yet and
+  `frontend-recovery` (`capture`) runs in `<head>` before `dashboard.js`, define
+  one shared helper (readable by both `frontend-recovery/http.ts` and the
+  classic `assets/*.js` callers) using `hasAttribute("data-sysopen")`. Never
+  emit the literal substring `data-sysopen="1"` in inlined script code or
+  comments (`4eff9d6b5a`: `TestSessionPageOffersSystemOpenToLocalViewersOnly`
+  fails if a LAN page contains that literal).
+- Note that `/settings` (`dashboard.tmpl:802-814`) and Rig Studio
+  (`companion-rig-studio.tmpl:2`) are local-only documents that do not emit
+  `data-sysopen` (and neither loads `{{template "capture" .}}`). Place guards
+  at ambient start points and verify none of the guarded functions is reused by
+  those two documents.
+- A LAN page must stay usable without the answers: no disabled-harness badge from
+  this source, no HTTP-auth list, no error report, no voice capabilities or
+  weather state fetch.
+- Keep modified classic fragments within the Wave 2 size ceiling (`<= 30,720 B`,
+  LF-only): `dashboard-stream-patches.js` is `19,537 B`, `dashboard-http-auth-requests.js`
+  is `21,380 B`. Rebuild `agents-plugin-tool/frontend` (`node build.mjs`) after
+  editing `frontend/src/frontend-recovery/http.ts` so embedded `assets/generated/`
+  matches source during verification.
+- New/modified waits in tests must be condition-based (`ai-docs/manuals/testing.md`);
+  use headless Playwright only on the Home Mac.
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/)
+
+## Prior Decisions
+
+- 05d6f25174 (2026-12-27, commit): "Kept the direct /w/ load railMarks() microtask under the same data-sysopen gate so .wthd.worktree-selected still applies and LAN read-only viewers stay gated." — bearing: supports
+- bffd3370f2 (2026-12-23, commit): "Gated dashboard-shell-host.js fallback badge initialization, message listener, and sync behind shell && root.hasAttribute('data-sysopen') so LAN read-only viewers never register listeners or hit 403." — bearing: supports
+- deebbbadc0 (2026-12-15, commit): "Phase 3 of 261215-feat-frontend-whitescreen-crash-detection-and-recovery keeps T0 behavior on missing preload, absent observer/storage and older HTTP servers." — bearing: constrains
+- 8ae3135ca9 (2026-12-04, commit): "Verified remote/LAN read-only gating through a real httptest reverse proxy rewriting RemoteAddr to a non-loopback address (198.51.100.10:54321) plus LAN auth cookie on a lanMode daemon." — bearing: supports
+- 4eff9d6b5a (2026-11-26, commit): "dashboard-conversation.css: switched html[data-mode=live][data-sysopen=1] .exec-view-out to [data-sysopen] so the inlined stylesheet does not emit the literal data-sysopen=1 substring on LAN pages." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | assets/dashboard-stream-patches.js, assets/dashboard-http-auth-requests.js, assets/dashboard-voice-controller.js, assets/dashboard-weather-feed.js, frontend/src/frontend-recovery/http.ts, plus shared local-viewer helper and tests in internal/wsdashboard/ |
+| scope.surface | internal | client-side LAN viewer gating only; no server route, HTTP contract, MCP, or store changes |
+| scope.new_public_symbol | no | internal browser window/module helper only; no exported Go or MCP API |
+| scope.new_type_contract | no | T0 client guard only |
+| scope.test_surface | existing | gallery_browser_test.go:260-341, testdata/gallery-global-panels.browser.cjs:12,248-269, frontend_recovery_browser_test.go, testdata/http-auth-requests.test.cjs, frontend-voice-phase5.test.js:80,190, frontend-companion-stage-window.test.js:402-415, and unit/browser coverage for local vs LAN callers |
+| complexity.reuse_points | confirmed | data-sysopen marker dashboard.tmpl:50,141,569; file-local isLocalViewer cards-gallery-global.js:44; httptest LAN proxy gallery_browser_test.go:319-331 |
+| complexity.side_effect_risk | low | gating ambient fetches when data-sysopen is absent leaves local viewers unchanged and preserves server enforcement |
+| risk.correctness | low | straightforward early-return guards on a small set of ambient callers, with clear load-order awareness between head capture and dashboard.js |
+| risk.fit | low | aligns with existing data-sysopen gating (05d6f25174, bffd3370f2) and does not conflict with todo/261113-refactor-ws-dashboard-drop-lan-serving |
+| risk.test | low | TestGalleryGlobalPanelsBrowser scenario 4b exercises the real LAN reverse proxy end-to-end; pure-Node/Vitest unit tests verify both local and non-local branches |
+| risk.security_or_contract | low | T0; tightens client-side noise without relaxing any server-side localViewer/TrustedWrite/localBrowseViewer check |
+
+## Phases
+
+### Phase 1: Skip local-only requests on a LAN page
+
+- Introduce one shared local-viewer check backed by the existing `data-sysopen`
+  marker on `<html>` (accessible both from `frontend/src/frontend-recovery/http.ts`
+  running in `<head>` and from classic `assets/*.js` scripts) and guard:
+  1. `wsBootstrapDisabledHarnessBadges` in `assets/dashboard-stream-patches.js:290-307`
+     (which runs in both the shell document and the session iframe via
+     `assets/dashboard-stream-connect.js:2`, causing both `403 /api/config/snapshot?scope=global`
+     calls on LAN pages);
+  2. `assets/dashboard-http-auth-requests.js:121-137,413-420,455-468` (skipping
+     initial load, polling, and refresh listeners on `/api/http-auth/requests`);
+  3. `agents-plugin-tool/frontend/src/frontend-recovery/http.ts:7-15` (`localFetch`,
+     checking the shared local-viewer marker in addition to loopback origin so
+     loopback-proxied LAN viewers do not post to `/api/frontend-errors`).
+- Guard the additional confirmed ambient LAN callers using the same shared check:
+  - `/api/voice/capabilities`: place the guard inside `refreshCapabilities`
+    (`assets/dashboard-voice-controller.js:54-56`) so it covers both composer
+    `autoDiscover` (`:284`) and the voice field hub
+    (`assets/dashboard-voice-field.js:123,148`), and check whether the `BASELINE`
+    filter for `/api/voice/capabilities` at
+    `testdata/gallery-global-panels.browser.cjs:12` can be removed once gated
+    (or record why if kept);
+  - `/api/weather/state` (`assets/dashboard-weather-feed.js:66-73`).
+  - Update the local-viewer Node test fixtures that invoke these guarded callers
+    without `data-sysopen` (`frontend-voice-phase5.test.js:80` stub `<html>`,
+    and `frontend-companion-stage-window.test.js:402-415` `document` stub) so
+    local-viewer assertions supply `data-sysopen` while non-local cases assert
+    zero fetches.
+- Update `TestFrontendRecoveryBrowser` (`testdata/frontend-recovery.browser.cjs:40-58,77`):
+  `brokenBoot(page, false)` strips `data-sysopen` on loopback and previously
+  waited for two `204` POSTs to `/api/frontend-errors`; under `(8652)` that
+  unauthorized variant must now expect no `/api/frontend-errors` POSTs while the
+  recovery card still appears with only `Reload` and `Dismiss`, and
+  `brokenBoot(page, true)` keeps both `204` reports.
+- Check remaining ambient callers on a LAN page load (such as `/api/account/status`
+  in `usage-popover-render.js:439-444` and companion/alert feeds): guard any
+  unconditional LAN-load caller that hits a local-only route using the same
+  helper, and list conditional or non-firing callers in the Result.
+- Say in the Result where the `ResizeObserver` report comes from, if the reason is
+  easy to see. Fixing it is not part of this ticket.
+
+Verification:
+
+- Prerequisite: implementation base must include `261227-chore-browser-test-stale-expectations-and-fixtures`
+  Phase 1 (`4e2f3cc4f8`, which wires `Config` on `TestGalleryGlobalPanelsBrowser`
+  at `gallery_browser_test.go:269`).
+- Rebuild frontend bundles (`node agents-plugin-tool/frontend/build.mjs`) and run
+  `npm run --prefix agents-plugin-tool/frontend verify`.
+- Run `go test -tags browser -run '^(TestGalleryGlobalPanelsBrowser|TestFrontendRecoveryBrowser)$' ./internal/wsdashboard`
+  with Playwright enabled (`WS_PLAYWRIGHT_MODULE` and `PLAYWRIGHT_BROWSERS_PATH`
+  set so tests produce explicit `--- PASS` and cannot silently skip):
+  `TestGalleryGlobalPanelsBrowser` passes with the `"4b zero errors"` assertion
+  (`testdata/gallery-global-panels.browser.cjs:267`) unchanged, and
+  `TestFrontendRecoveryBrowser` passes with the updated unauthorized-variant
+  no-report expectation (`brokenBoot(page, false)`) and both 204 reports on
+  `brokenBoot(page, true)`.
+- Run `go test -count=1 -run '^(TestSessionPageOffersSystemOpenToLocalViewersOnly)$' ./internal/wsdashboard`
+  to confirm no literal `data-sysopen="1"` leaks into inlined scripts on LAN pages.
+- Run `node --test agents-plugin-tool/internal/wsdashboard/frontend-voice-phase5.test.js agents-plugin-tool/internal/wsdashboard/frontend-companion-stage-window.test.js`
+  and confirm both local-viewer cases (with `data-sysopen`) and non-local zero-fetch
+  cases pass.
+- Add or extend tests proving that a LAN page (without `data-sysopen`) sends
+  none of `/api/config/snapshot?scope=global`, `/api/http-auth/requests`,
+  `/api/frontend-errors` (even over a loopback proxy), `/api/voice/capabilities`,
+  or `/api/weather/state`, while a local page (with `data-sysopen`) still sends
+  them.
+- Allow-list handoff (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`):
+  if the browser lane's allow-list names `TestGalleryGlobalPanelsBrowser` under
+  this stem when closing, remove its entry (otherwise note in the Result that
+  the allow-list has not landed yet).

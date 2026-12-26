@@ -448,6 +448,28 @@
     else if (typeof WsDoInspect !== "undefined" && WsDoInspect && typeof WsDoInspect.dispose === "function") WsDoInspect.dispose(win);
   }
 
+  // A re-read call summary reaches every open window on that call.
+  function auRefreshCallWindows(callId, answer) {
+    auWindows.forEach(function (win) {
+      if (win.callId !== callId || win.inspectEventId || win.groupCalls || win.loading || !answer.call) return;
+      var events = Array.isArray(answer.events) ? answer.events : [];
+      // A RAW-only answer may hold fewer events than the window already has.
+      if (events.length < (win.linkedEvents || []).length) events = win.linkedEvents;
+      var resSum = events.find(function (e) { return auIsResultSummary(e, callId); });
+      var newResult = !!(resSum && resSum.id && resSum.id !== win.resultEventId && resSum.id !== win.primaryEventId);
+      if (!newResult && JSON.stringify([win.callSummary, win.linkedEvents]) === JSON.stringify([answer.call, events])) return;
+      win.callSummary = answer.call;
+      win.linkedEvents = events;
+      if (newResult) {
+        win.resultEventId = resSum.id;
+        if (!win.resultEnvelope && !win.resultLoading) auFetchResultEnvelope(win, resSum.id, win.reqToken);
+      }
+      // Body tabs keep their scroll and selection.
+      if (win.tab === "meta" || win.tab === "events") auRenderWindowBody(win);
+      else auSyncWindowHeader(win);
+    });
+  }
+
   function auRenderWindowBody(win) {
     if (!auWindowCurrent(win)) return;
     auDisposeWsDoInspect(win, true);
@@ -494,7 +516,7 @@
         var summary = call.events.find(function (ev) { return ev.kind === "tool_call"; }) || call.events[0];
         return '<li><button type="button" class="au-evrow" data-au-group-call="' + auEsc(call.id) + '">' +
           '<span class="au-evkind">' + auEsc(summary ? summary.subkind || summary.kind : call.id) + '</span>' +
-          '<span class="au-evtitle">' + auEsc(summary ? summary.title || call.id : call.id) + '</span></button></li>';
+          '<span class="au-evtitle">' + auEsc(summary ? summary.title || call.id : call.id) + '</span>' + auInnerBadge(call.events) + '</button></li>';
       }).join("") + '</ul>' : auRenderLinkedEventsTab(win);
       win.currentPlain = "";
       return;
