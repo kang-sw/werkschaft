@@ -1,0 +1,7 @@
+# Browser-lane allow-list: tests whose failure does not turn the lane red.
+# One entry per line:  <selector> <TestName> <ticket-stem>
+#   selector     wsdashboard | wswhiteboard | ws-mcp | mcp | wsagent
+#   TestName     a top-level test in that package's browser-lane inventory
+#   ticket-stem  an open ticket: ai-docs/tickets/{idea,todo,ready}/<stem>.md
+# Blank lines and lines starting with # are ignored. An entry lives only as long
+# as its ticket is open. ci-test-shard.sh checks every entry before it runs.

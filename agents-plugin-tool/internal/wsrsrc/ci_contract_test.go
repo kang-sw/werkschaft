@@ -862,6 +862,27 @@ func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
 		t.Fatalf("batch timeout %ds (+%ds watchdog) must fit the %ds shard and cover two %ds CI waits", batchTimeout, watchdogSlack, shardBudget, ciWait)
 	}
 
+	// The browser lane's defaults: an unlisted batch and its watchdog fit the
+	// lane's shard budget, and a listed test's watchdog is 60s past its own
+	// Go timeout.
+	for _, want := range []string{
+		"\nbrowser_shard_budget=2400\n",
+		"\nbrowser_go_timeout=30m\n",
+		"\nbrowser_listed_go_timeout=10m\n",
+		"\nbrowser_max_retries=1\n",
+		"\ndefault_max_retries=5\n",
+		`-count=1 -timeout "$browser_go_timeout" `,
+		"$(( listed_timeout_s + 60 ))",
+	} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("ci-test-shard.sh is missing %q", want)
+		}
+	}
+	const browserBudget, browserTimeout = 2400, 30 * 60
+	if browserTimeout+watchdogSlack > browserBudget {
+		t.Fatalf("browser batch timeout %ds (+%ds watchdog) must fit the %ds shard", browserTimeout, watchdogSlack, browserBudget)
+	}
+
 	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
 	if err != nil {
 		t.Fatal(err)

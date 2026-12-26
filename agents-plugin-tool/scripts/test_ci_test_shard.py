@@ -1123,13 +1123,22 @@ class BrowserSkipFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        # The module sits beside ai-docs, as agents-plugin-tool does.
+        self.root = Path(temp.name).resolve() / "tool"
         self.logs = self.root / "logs"
         scripts = self.root / "scripts"
-        scripts.mkdir()
+        scripts.mkdir(parents=True)
         (scripts / "generate-package-assets.py").write_text("# no fixture assets\n")
-        for name in ("ci-test-shard.sh", "ci_go_retry.py", "ci_browser_skips.py", "ci_browser_preflight.cjs"):
+        for name in ("ci-test-shard.sh", "ci_go_retry.py", "ci_browser_skips.py", "ci_browser_preflight.cjs",
+                     "ci_browser_allow_list.py"):
             shutil.copyfile(SCRIPT.with_name(name), scripts / name)
+        self.allow = scripts / "browser-allow-list.txt"
+        shutil.copyfile(SCRIPT.with_name("browser-allow-list.txt"), self.allow)
+        self.tickets = self.root.parent / "ai-docs/tickets"
+        for state, stem in (("idea", "t-idea"), ("todo", "t-todo"), ("ready", "t-ready"),
+                            (".done", "t-done"), (".dropped", "t-dropped")):
+            (self.tickets / state).mkdir(parents=True)
+            (self.tickets / state / (stem + ".md")).write_text("# fixture\n")
         self.pkg = self.root / "internal/wsagent"
         self.pkg.mkdir(parents=True)
         (self.root / "go.mod").write_text("module example\n\ngo 1.23\n")
@@ -1621,10 +1630,14 @@ case "$*" in
   "test -tags=heavy -list ."*)
     if [[ -n "${FAIL_HEAVY:-}" ]]; then exit 5; fi
     echo TestPlain ;;
-  test*)
-    echo "skip=$WS_ALLOW_PLAYWRIGHT_SKIP build=$WS_REQUIRE_FRONTEND_BUILD module=$WS_PLAYWRIGHT_MODULE"
-    printf 'arg:%s\\n' "$@" ;;
+  "env GOEXE") ;;
+  "test -c "*) cp "$FIXTURE_ROOT/binary" "$4"; chmod +x "$4" ;;
 esac
+''')
+        (self.root / "binary").write_text('''#!/bin/bash
+echo "skip=$WS_ALLOW_PLAYWRIGHT_SKIP build=$WS_REQUIRE_FRONTEND_BUILD module=$WS_PLAYWRIGHT_MODULE"
+printf 'arg:%s\\n' "$@"
+printf '=== RUN   TestBrowser\\n--- PASS: TestBrowser (0.00s)\\nPASS\\n'
 ''')
         self.module = self.root / "modules/playwright"
         self.module.mkdir(parents=True)
@@ -1647,7 +1660,8 @@ exports.chromium = { launch: %s };
                          WS_REQUIRE_FRONTEND_BUILD="0", NODE_PATH=str(self.module.parent))
         self.assertCode(out, 0)
         self.assertIn("skip=0 build=1 module=%s" % self.module, out.stdout.splitlines())
-        self.assertIn("arg:^(TestBrowser)$", out.stdout.splitlines())
+        self.assertIn("arg:-test.run=^(TestBrowser)$", out.stdout.splitlines())
+        self.assertIn("arg:-test.timeout=30m", out.stdout.splitlines())
         self.assertEqual((self.logs / "selected-tests.log").read_text(), "TestBrowser\n")
         self.assertIn("excludes TestCompositeAccumulationBudgetBrowser", out.stderr)
         launch = json.loads((self.root / "launch").read_text())
@@ -1696,7 +1710,16 @@ exports.chromium = { launch: %s };
         self.assertIn("node is not installed", out.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_go_timeout_default_and_caller_override(self):
+        for flags, want in (((), "30m"), (("-timeout", "7m"), "7m")):
+            with self.subTest(flags=flags):
+                out = self.shard("browser", "wsagent", *flags, WS_PLAYWRIGHT_MODULE=str(self.module))
+                self.assertCode(out, 0)
+                timeouts = [line for line in out.stdout.splitlines() if line.startswith("arg:-test.timeout=")]
+                self.assertEqual(timeouts[-1], "arg:-test.timeout=" + want)
+
     def test_probe_skips_the_preflight(self):
+        self.allow.write_text("not an entry\n")
         out = self.shard("browser", "wsagent", "0", "1", "-list", ".")
         self.assertCode(out, 0)
         self.assertFalse((self.root / "launch").exists())
@@ -1709,6 +1732,192 @@ exports.chromium = { launch: %s };
         self.assertCode(out, 5)
         self.assertTrue(all("-list" in call for call in self.calls()), self.calls())
         self.assertFalse((self.logs / "selected-tests.log").exists())
+
+# Each test name says how it ends. TestMain stands in for faults that a test
+# body cannot cause: a test that never starts and a nonzero exit after PASS.
+ALLOW_SOURCE = """//go:build browser
+
+package wsagent
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	selected := flag.Lookup("test.run").Value.String()
+	if absent := os.Getenv("FIXTURE_ABSENT"); absent != "" {
+		flag.Set("test.skip", "^"+absent+"$")
+	}
+	code := m.Run()
+	if strings.Contains(selected, "TestLeaksExit") {
+		code = 3
+	}
+	os.Exit(code)
+}
+
+func TestOk(t *testing.T) {
+	switch os.Getenv("FIXTURE_OK") {
+	case "fail":
+		t.Error("red")
+	case "hang":
+		time.Sleep(time.Hour)
+	}
+}
+
+func TestUnended(t *testing.T)   { fmt.Print("no newline") }
+func TestFails(t *testing.T)     { t.Error("red") }
+func TestPanics(t *testing.T)    { panic("boom") }
+func TestHangs(t *testing.T)     { time.Sleep(time.Hour) }
+func TestSkips(t *testing.T)     { t.Skip("not here") }
+func TestPasses(t *testing.T)    {}
+func TestLeaksExit(t *testing.T) {}
+"""
+
+
+@unittest.skipUnless(shutil.which("go") and shutil.which("node"), "Go and Node required")
+class BrowserAllowListTest(BrowserSkipFixture):
+    """The allow-list against a real test binary."""
+
+    LISTED = {"TestFails": "t-ready", "TestPanics": "t-todo", "TestHangs": "t-idea",
+              "TestSkips": "t-ready", "TestPasses": "t-ready", "TestLeaksExit": "t-ready"}
+
+    def setUp(self):
+        super().setUp()
+        for name in ("page_browser_test.go", "plain_test.go"):
+            (self.pkg / name).unlink()
+        (self.pkg / "allow_browser_test.go").write_text(ALLOW_SOURCE)
+        # The heavy-tag inventory needs a package that builds without browser.
+        (self.pkg / "doc.go").write_text("package wsagent\n")
+        module = self.root / "modules/playwright"
+        module.mkdir(parents=True)
+        (module / "index.js").write_text(
+            "exports.chromium = { launch: async () => ({ newPage: async () => ({ close: async () => {} }),"
+            " close: async () => {} }) };\n")
+        self.env.update(WS_PLAYWRIGHT_MODULE=str(module), WS_SHARD_LISTED_TIMEOUT_SEC="5")
+
+    def list_tests(self, *names):
+        self.allow.write_text("# comment\n\n" + "".join(
+            "wsagent %s %s\n" % (name, self.LISTED.get(name, "t-ready")) for name in names))
+
+    def lane(self, **extra):
+        return self.shard("browser", "wsagent", **extra)
+
+    def notes(self, out, prefix):
+        prefix = "[ci-test-shard] " + prefix
+        return [line[len(prefix):] for line in out.stderr.splitlines() if line.startswith(prefix)]
+
+    def test_listed_reds_are_excused_and_every_outcome_is_named(self):
+        self.list_tests(*self.LISTED)
+        out = self.lane()
+        self.assertCode(out, 0)
+        self.assertEqual(sorted(self.notes(out, "listed excused red: ")), [
+            "TestFails (ticket t-ready): failed",
+            "TestHangs (ticket t-idea): timed out",
+            "TestLeaksExit (ticket t-ready): failed",
+            "TestPanics (ticket t-todo): panicked"])
+        self.assertEqual(self.notes(out, "listed passed: "),
+                         ["TestPasses (ticket t-ready): the entry can be dropped"])
+        self.assertEqual(self.notes(out, "listed skipped: "), ["TestSkips (ticket t-ready)"])
+        self.assertEqual(self.notes(out, "browser lane summary: "),
+                         ["unlisted=2 listed passed=1 red=4 skipped=1"])
+        batch = (self.logs / "batch-wsagent-1.log").read_text()
+        for name in ("TestOk", "TestUnended"):
+            self.assertIn("--- PASS: %s (" % name, batch)
+        self.assertEqual(self.skips(out).split()[0], "total=1")
+
+    def test_unlisted_reds_fail_after_the_listed_tests_ran(self):
+        self.list_tests(*self.LISTED)
+        for label, extra, code in (
+                ("fail", {"FIXTURE_OK": "fail"}, 1),
+                ("batch watchdog", {"FIXTURE_OK": "hang", "WS_SHARD_BATCH_TIMEOUT_SEC": "3"}, 124),
+                # The unlisted run uses up the whole shard budget.
+                ("shard deadline", {"FIXTURE_OK": "hang", "WS_SHARD_DEADLINE_SEC": "20"}, 124),
+                ("no verdict", {"FIXTURE_ABSENT": "TestUnended"}, 1)):
+            with self.subTest(label):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                out = self.lane(**extra)
+                self.assertCode(out, code)
+                self.assertEqual(len(self.notes(out, "listed passed: ")), 1)
+                self.assertEqual(len(self.notes(out, "listed excused red: ")), 4)
+                if label == "no verdict":
+                    self.assertEqual(self.notes(out, "no verdict: "), ["TestUnended"])
+                    self.assertIn("1 unlisted tests have no verdict", out.stderr)
+
+    def test_listed_test_that_never_starts_fails(self):
+        self.list_tests("TestOk", *self.LISTED)
+        out = self.lane(FIXTURE_ABSENT="TestPasses")
+        self.assertCode(out, 1)
+        self.assertEqual(self.notes(out, "listed failure: "),
+                         ["TestPasses (ticket t-ready): never started"])
+        self.assertEqual(self.notes(out, "browser lane summary: "),
+                         ["unlisted=1 listed passed=1 red=4 skipped=1 failed=1"])
+
+    def test_build_failure_fails_when_every_test_is_listed(self):
+        self.list_tests("TestOk", "TestUnended", *self.LISTED)
+        self.fake("go", 'if [[ "$1 $2" == "test -c" ]]; then echo "[build failed]"; exit 1; fi\n'
+                        'exec "%s" "$@"\n' % shutil.which("go"))
+        out = self.lane()
+        self.assertCode(out, 1)
+        self.assertIn("[build failed]", out.stdout)
+        self.assertEqual(list(self.logs.glob("listed-*")), [])
+        # The same list with a working build has no unlisted run at all.
+        (self.root / "bin/go").unlink()
+        shutil.rmtree(self.logs)
+        out = self.lane()
+        self.assertCode(out, 0)
+        self.assertEqual(self.notes(out, "browser lane summary: "),
+                         ["unlisted=0 listed passed=3 red=4 skipped=1"])
+        self.assertEqual(list(self.logs.glob("batch-*")), [])
+
+    def test_retry_default_is_one_in_the_browser_lane_only(self):
+        del self.env["WS_TEST_MAX_RETRIES"]
+        for args, limit in ((("browser", "wsagent"), 1), (("wsagent", "0", "1"), 5)):
+            with self.subTest(args):
+                shutil.rmtree(self.logs, ignore_errors=True)
+                self.allow.write_text("" if limit == 1 else "not read\n")
+                out = self.shard(*args, FIXTURE_OK="fail", FIXTURE_ABSENT="TestHangs|TestPanics|TestFails")
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn("TestOk attempt=1/%d" % limit, out.stdout)
+                self.assertNotIn("TestOk attempt=%d/" % (limit + 1), out.stdout)
+
+    def test_bad_entries_are_all_reported_and_stop_the_lane(self):
+        self.allow.write_text("""wsagent TestOk t-done
+wsagent TestUnended t-dropped
+mcp TestElsewhere t-absent
+wsagent TestAbsent t-ready
+wsagent TestPasses t-ready
+wsagent TestPasses t-todo
+other TestOk t-ready
+wsagent TestOk
+mcp TestNotCheckedHere t-idea
+""")
+        out = self.lane()
+        self.assertCode(out, 1)
+        self.assertEqual(self.notes(out, "browser allow-list: "), [
+            "line 1: wsagent TestOk: ticket t-done is closed (in .done)",
+            "line 2: wsagent TestUnended: ticket t-dropped is dropped (in .dropped)",
+            "line 3: mcp TestElsewhere: ticket t-absent does not exist",
+            "line 4: TestAbsent is not in the wsagent browser-lane inventory",
+            "line 6: duplicate of line 5: wsagent TestPasses",
+            "line 7: unknown selector other",
+            "line 8: malformed entry (want `<selector> <TestName> <ticket-stem>`): wsagent TestOk"])
+        self.assertEqual([p.name for pattern in ("batch-*", "listed-*", "compilation-*")
+                          for p in self.logs.glob(pattern)], [])
+        self.allow.unlink()
+        out = self.lane()
+        self.assertCode(out, 1)
+        self.assertIn("browser-allow-list.txt is missing", out.stderr)
+        self.allow.write_text("")
+        shutil.rmtree(self.tickets)
+        out = self.lane()
+        self.assertCode(out, 1)
+        self.assertIn("ticket directory ../ai-docs/tickets is missing", out.stderr)
 
 
 if __name__ == "__main__":
