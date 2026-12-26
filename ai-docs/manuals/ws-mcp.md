@@ -144,6 +144,8 @@ Authoritative range: `runtime.json.required_mcp`.
   build + macOS signing). On macOS never run it inside `exec.locked`
   (lock-supervisor kills the new daemon); build in `exec.locked`, then swap via
   `exec.shell` with `--health-window 0` or `timeout_sec >= 420`.
+- Measure: `GET /api/self/metrics` needs no login over loopback; get profiles
+  with `python3 scripts/dev.py pprof heap|allocs|goroutine|profile`.
 - Disable: remove the marker from source and installed snapshots, rerun the
   installer, restart the session.
 - macOS stable signing: create a self-signed Code Signing cert in `login`,

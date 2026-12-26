@@ -22,7 +22,8 @@ function runGlobal(source, name) {
   return sandbox.window[name];
 }
 const current = runGlobal(await readFile(join(siteRoot, 'release-data.js'), 'utf8'), 'WS_RELEASE');
-const media = runGlobal(await readFile(join(siteRoot, 'media-data.js'), 'utf8'), 'WS_MEDIA');
+// Cloned out of the vm realm, whose arrays deepStrictEqual rejects.
+const media = structuredClone(runGlobal(await readFile(join(siteRoot, 'media-data.js'), 'utf8'), 'WS_MEDIA'));
 const fixtureTag = 'v0.55.0';
 const fixture = (await resolveRelease({ tag_name: fixtureTag, published_at: '2099-01-01T00:00:00Z',
   assets: [...Object.values(CORE_ASSETS), 'Werkschaft-SHA256SUMS'].map((name, i) => ({
@@ -45,7 +46,8 @@ const mediaFixture = { tour: { fallbackUrl: LATEST, defaultLang: 'en', languages
   { key: 'zh-Hans', label: '简体中文', htmlLang: 'zh-Hans', src: 'http://insecure.example/zh.mp4', type: 'video/mp4', poster: null, durationSec: null, tracks: [] },
 ] } };
 
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.vtt': 'text/vtt; charset=utf-8' };
 const server = createServer(async (req, res) => {
   try {
     const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
@@ -67,6 +69,11 @@ async function open({ viewport, lang = 'en', theme = 'dark', os, js = true }) {
   const context = await browser.newContext({ viewport, locale: lang, reducedMotion: 'reduce', javaScriptEnabled: js });
   const page = await context.newPage();
   const errors = [];
+  // Nothing may reach the live network. Registered first: later routes win.
+  await page.route((url) => url.origin !== base, (route) => {
+    errors.push('unstubbed request ' + route.request().url());
+    return route.abort();
+  });
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
@@ -109,62 +116,195 @@ async function tourState(page) {
   }));
 }
 
+const publishedSrc = (entry) => {
+  try { return typeof entry.src === 'string' && new URL(entry.src).protocol === 'https:'; } catch { return false; }
+};
+// A held media request is in flight, so such a page never reaches 'load' or 'networkidle'.
+const settled = (manifest) => manifest.tour.languages.some(publishedSrc) ? 'domcontentloaded' : 'networkidle';
+// The shipped manifest with a distinct release URL per language, as after a release cut.
+const publishedMedia = structuredClone(media);
+for (const entry of publishedMedia.tour.languages) {
+  entry.src = `https://github.com/kang-sw/werkschaft/releases/download/v0.57.0/werkschaft-tour-${entry.key}.mp4`;
+}
+const ERROR_TITLE = { en: 'Tour video could not be loaded', ko: '투어 영상을 불러오지 못했습니다' };
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+// One gate per published language: the empty 204 is held until release().
+// Call before navigating, since tour.js mounts the page language during load.
+async function gatePublished(page, manifest) {
+  const gates = new Map();
+  for (const entry of manifest.tour.languages.filter(publishedSrc)) {
+    const requested = deferred();
+    const released = deferred();
+    const href = new URL(entry.src).href;
+    await page.route((url) => url.href === href, async (route) => {
+      requested.resolve();
+      await released.promise;
+      // A source swap or a closing context may already have dropped the request.
+      await route.fulfill({ status: 204 }).catch(() => {});
+    });
+    gates.set(entry.key, { requested: requested.promise, release: released.resolve });
+  }
+  return gates;
+}
+
+// For scenarios that do not inspect the player: answer published media at once.
+async function stubPublished(page, manifest) {
+  for (const gate of (await gatePublished(page, manifest)).values()) gate.release();
+}
+
+async function assertHeldPlayer(page, gate, entry, name) {
+  // Losing the race to the error card means the request was never held.
+  const held = await Promise.race([
+    gate.requested.then(() => true),
+    page.locator('#tour-stage .tour-ph').waitFor().then(() => false),
+  ]);
+  assert.ok(held, name + ' media request held ' + entry.key);
+  const player = await page.evaluate(() => {
+    const video = document.querySelector('#tour-stage video');
+    const meta = document.getElementById('tour-meta');
+    return {
+      videos: document.querySelectorAll('#tour-stage video').length,
+      placeholder: Boolean(document.querySelector('#tour-stage .tour-ph')),
+      controls: video?.getAttribute('controls'), playsinline: video?.getAttribute('playsinline'),
+      preload: video?.getAttribute('preload'), poster: video?.getAttribute('poster'), lang: video?.getAttribute('lang'),
+      sources: [...(video?.querySelectorAll('source') || [])].map((s) => [s.getAttribute('src'), s.getAttribute('type')]),
+      tracks: [...(video?.querySelectorAll('track') || [])].map((t) => [t.getAttribute('src'), t.getAttribute('srclang'),
+        t.getAttribute('label'), t.getAttribute('kind'), t.hasAttribute('default')]),
+      meta: meta.textContent, metaHidden: meta.hidden,
+    };
+  });
+  const seconds = entry.durationSec;
+  const duration = seconds ? ` · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '';
+  assert.deepEqual(player, { videos: 1, placeholder: false, controls: '', playsinline: '', preload: 'metadata',
+    poster: entry.poster, lang: entry.htmlLang, sources: [[entry.src, entry.type]],
+    tracks: entry.tracks.map((t) => [t.src, t.srclang, t.label, t.kind, t.default]),
+    meta: entry.label + duration, metaHidden: false }, name + ' published player ' + entry.key);
+}
+
+async function assertCueStyle(page, name) {
+  const cue = await page.evaluate(() => [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
+    .filter((rule) => rule.selectorText === 'video.tour-video::cue')
+    .map((rule) => [rule.style.backgroundColor, rule.style.color]));
+  assert.deepEqual(cue, [['rgba(15, 23, 42, 0.88)', 'rgb(255, 255, 255)']], name + ' caption cue style');
+}
+
+// Landing page: nav, CTA contract and the tour switcher, driven by `manifest`.
+// A null src expects the pending placeholder; a published src expects a player
+// while its request is held, then the load-error placeholder.
+async function landingScenario({ name, manifest, serveManifest, viewport, lang, theme }) {
+  const { context, page, errors } = await open({ viewport, lang, theme });
+  let gates = new Map();
+  try {
+    if (serveManifest) await page.route('**/media-data.js', (route) => route.fulfill({ contentType: 'text/javascript', body: 'window.WS_MEDIA = ' + JSON.stringify(manifest) + ';' }));
+    gates = await gatePublished(page, manifest);
+    await page.goto(base + '/index.html', { waitUntil: settled(manifest) });
+    // The page language is mounted by load; its switcher button is a no-op.
+    // The error card also ends the wait, so assertHeldPlayer can report an unheld request.
+    if (gates.has(lang)) await page.locator('#tour-stage video, #tour-stage .tour-ph').first().waitFor({ state: 'attached' });
+    if (gates.size) {
+      const canPlay = await page.evaluate(() => document.createElement('video').canPlayType('video/mp4'));
+      // Without MP4 support the source is skipped and no request can be held.
+      assert.notEqual(canPlay, '', name + ' needs a browser build that requests video/mp4');
+    }
+    await assertChrome(page, name, lang, theme);
+    await assertCueStyle(page, name);
+    for (const href of ['./install.html', './changelog.html']) assert.equal(await page.locator(`.links a[href="${href}"]`).count(), 1, name + ' nav ' + href);
+    assert.equal(await page.locator('#download #hero-cta').getAttribute('href'), './install.html', name + ' CTA');
+    assert.equal(await page.locator('#download a#security').getAttribute('href'), './install.html#security', name + ' policy link');
+    assert.equal(await page.locator('#hero-ver').textContent(), current.version, name + ' version');
+    const labels = await page.locator('#tour-langs [data-tour-lang]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-tour-lang')));
+    assert.deepEqual(labels, TOUR_KEYS, name + ' tour switcher');
+    assert.deepEqual((await tourState(page)).pressed, [lang], name + ' tour follows site language');
+    // Page language first: tour.js keeps a failed language failed for the session.
+    // zh-Hans stays last for the pick-survives check below.
+    for (const key of [lang, ...TOUR_KEYS.filter((k) => k !== lang)]) {
+      const entry = manifest.tour.languages.find((l) => l.key === key);
+      const gate = gates.get(key);
+      await page.locator(`#tour-langs [data-tour-lang="${key}"]`).click();
+      assert.deepEqual((await tourState(page)).pressed, [key], name + ' pressed ' + key);
+      if (gate) {
+        await assertHeldPlayer(page, gate, entry, name);
+        const capture = serveManifest && key === lang;
+        if (capture) {
+          // Decode the poster first so the capture shows it.
+          await page.evaluate(async (src) => { const image = new Image(); image.src = src; await image.decode(); }, entry.poster);
+          await page.locator('#tour').screenshot({ path: join(evidenceDir, name + '-player.png') });
+        }
+        gate.release();
+        await page.locator('#tour-stage .tour-ph').waitFor();
+        const failed = await tourState(page);
+        assert.deepEqual([failed.videos, failed.pressed, failed.chip, failed.title, failed.link],
+          [0, [key], entry.label, ERROR_TITLE[lang], manifest.tour.fallbackUrl], name + ' load failure ' + key);
+        assert.equal(await page.locator('#tour-meta').isHidden(), true, name + ' meta ' + key);
+        if (capture) await page.locator('#tour').screenshot({ path: join(evidenceDir, name + '-placeholder.png') });
+      } else {
+        const state = await tourState(page);
+        assert.equal(state.videos, 0, name + ' no empty player ' + key);
+        assert.ok(state.placeholder && state.chip === entry.label, name + ' placeholder ' + key);
+        assert.equal(state.link, manifest.tour.fallbackUrl, name + ' fallback ' + key);
+      }
+    }
+    // Site language and tour language are independent once the viewer picks one.
+    const other = lang === 'en' ? 'ko' : 'en';
+    await page.locator(`[data-lang="${other}"]`).click();
+    assert.equal(await page.locator('html').getAttribute('lang'), other);
+    assert.deepEqual((await tourState(page)).pressed, ['zh-Hans'], name + ' tour pick survives site language');
+    if (gates.has('zh-Hans')) assert.equal((await tourState(page)).title, ERROR_TITLE[other], name + ' translated load failure');
+    await page.locator(`[data-lang="${lang}"]`).click();
+    const text = await page.locator('body').textContent();
+    assert.doesNotMatch(text, /\b(?:tour|hero|cta|nav|ft|dl)\.[a-z0-9.]+\b/, name + ' translated labels');
+    const overflow = await assertClean(page, errors, name);
+    const screenshot = join(evidenceDir, name + '.png');
+    await page.screenshot({ path: screenshot, fullPage: true });
+    results.push({ name, overflow, errors, screenshot });
+    console.log(`PASS ${name}: CTA -> install.html; 4 tour languages (${gates.size} held player -> load-error placeholder, ${TOUR_KEYS.length - gates.size} pending placeholder); no errors/overflow`);
+  } finally {
+    // Settle pending routes first so a failed assertion reports itself.
+    for (const gate of gates.values()) gate.release();
+    await context.close();
+  }
+}
+
 try {
   browser = await chromium.launch({ headless: true });
 
-  // Landing page: nav, CTA contract, tour switcher placeholders for pending media.
+  // Captions and posters: browsers skip non-default tracks, so fetch them all directly.
+  {
+    const languages = media.tour.languages;
+    const captions = languages.flatMap((entry) => entry.tracks.map((track) => track.src));
+    const posters = languages.map((entry) => entry.poster).filter(Boolean);
+    assert.deepEqual([new Set(captions).size, new Set(posters).size], [8, 4], 'tour asset counts');
+    for (const [paths, type] of [[captions, mime['.vtt']], [posters, mime['.jpg']]]) {
+      for (const path of paths) {
+        const response = await fetch(new URL(path, base + '/index.html'));
+        assert.equal(response.status, 200, path);
+        assert.equal(response.headers.get('content-type'), type, path);
+        assert.ok((await response.arrayBuffer()).byteLength > 0, path + ' body');
+      }
+    }
+    console.log(`PASS tour-assets: ${captions.length} captions + ${posters.length} posters served`);
+  }
+
+
+  // Landing page with the shipped manifest.
   for (const [size, viewport] of SIZES) {
     for (const lang of LANGS) {
       for (const theme of THEMES) {
-        const name = `landing-${size}-${lang}-${theme}`;
-        const { context, page, errors } = await open({ viewport, lang, theme });
-        await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
-        await assertChrome(page, name, lang, theme);
-        for (const href of ['./install.html', './changelog.html']) assert.equal(await page.locator(`.links a[href="${href}"]`).count(), 1, name + ' nav ' + href);
-        assert.equal(await page.locator('#download #hero-cta').getAttribute('href'), './install.html', name + ' CTA');
-        assert.equal(await page.locator('#download a#security').getAttribute('href'), './install.html#security', name + ' policy link');
-        assert.equal(await page.locator('#hero-ver').textContent(), current.version, name + ' version');
-        const labels = await page.locator('#tour-langs [data-tour-lang]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-tour-lang')));
-        assert.deepEqual(labels, TOUR_KEYS, name + ' tour switcher');
-        assert.deepEqual((await tourState(page)).pressed, [lang], name + ' tour follows site language');
-        for (const key of TOUR_KEYS) {
-          const entry = media.tour.languages.find((l) => l.key === key);
-          let publishedURL = false;
-          try { publishedURL = typeof entry.src === 'string' && new URL(entry.src).protocol === 'https:'; } catch {}
-          if (publishedURL) {
-            await page.route(entry.src, (route) => route.fulfill({ status: 204 }));
-          }
-          await page.locator(`#tour-langs [data-tour-lang="${key}"]`).click();
-          const state = await tourState(page);
-          assert.deepEqual(state.pressed, [key], name + ' pressed ' + key);
-          if (publishedURL) {
-            const video = page.locator('#tour-stage video');
-            assert.equal(state.videos, 1, name + ' published player ' + key);
-            assert.equal(await video.getAttribute('controls'), '', name + ' controls ' + key);
-            assert.equal(await video.getAttribute('playsinline'), '', name + ' playsinline ' + key);
-            assert.equal(await video.getAttribute('preload'), 'metadata', name + ' preload ' + key);
-            assert.equal(await video.locator('source').getAttribute('src'), entry.src, name + ' source ' + key);
-          } else {
-            assert.equal(state.videos, 0, name + ' no empty player ' + key);
-            assert.ok(state.placeholder && state.chip === entry.label, name + ' placeholder ' + key);
-            assert.equal(state.link, media.tour.fallbackUrl, name + ' fallback ' + key);
-          }
-        }
-        // Site language and tour language are independent once the viewer picks one.
-        const other = lang === 'en' ? 'ko' : 'en';
-        await page.locator(`[data-lang="${other}"]`).click();
-        assert.equal(await page.locator('html').getAttribute('lang'), other);
-        assert.deepEqual((await tourState(page)).pressed, ['zh-Hans'], name + ' tour pick survives site language');
-        await page.locator(`[data-lang="${lang}"]`).click();
-        const text = await page.locator('body').textContent();
-        assert.doesNotMatch(text, /\b(?:tour|hero|cta|nav|ft|dl)\.[a-z0-9.]+\b/, name + ' translated labels');
-        const overflow = await assertClean(page, errors, name);
-        const screenshot = join(evidenceDir, name + '.png');
-        await page.screenshot({ path: screenshot, fullPage: true });
-        results.push({ name, overflow, errors, screenshot });
-        console.log(`PASS ${name}: CTA -> install.html; 4 tour placeholders; no errors/overflow`);
-        await context.close();
+        await landingScenario({ name: `landing-${size}-${lang}-${theme}`, manifest: media, viewport, lang, theme });
       }
+    }
+  }
+
+  // The same scenario as it will run once the release cut publishes every src.
+  for (const [size, viewport] of SIZES) {
+    for (const lang of LANGS) {
+      await landingScenario({ name: `landing-published-${size}-${lang}`, manifest: publishedMedia, serveManifest: true, viewport, lang, theme: 'dark' });
     }
   }
 
@@ -307,9 +447,11 @@ try {
     for (const path of ['/install.html#security', '/index.html#security']) {
       const name = `security-deeplink-${size}-${path.slice(1, path.indexOf('.'))}`;
       const { context, page, errors } = await open({ viewport });
+      await stubPublished(page, media);
       // The legacy landing link redirects while parsing, so only wait for the commit here.
+      // The redirect cancels landing requests, after which 'networkidle' may never arrive.
       await page.goto(base + path, { waitUntil: 'commit' });
-      await page.waitForURL(/\/install\.html#security$/, { waitUntil: 'networkidle' });
+      await page.waitForURL(/\/install\.html#security$/, { waitUntil: 'load' });
       await page.locator('#dl-pol-body').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#dl-pol-btn').getAttribute('aria-expanded'), 'true', name);
       await assertClean(page, errors, name);
@@ -339,7 +481,8 @@ try {
   {
     const name = 'landing-no-javascript';
     const { context, page, errors } = await open({ viewport: { width: 390, height: 844 }, js: false });
-    await page.goto(base + '/index.html', { waitUntil: 'networkidle' });
+    await stubPublished(page, media);
+    await page.goto(base + '/index.html', { waitUntil: settled(media) });
     assert.equal(await page.locator('#download a[href="./install.html"]').count(), 1);
     assert.equal(await page.locator('a#security[href="./install.html#security"]').count(), 1);
     assert.equal(await page.locator('#tour-stage video').count(), 0);
@@ -355,8 +498,9 @@ try {
   {
     const name = 'docs-redirect';
     const { context, page, errors } = await open({ viewport: { width: 1440, height: 1000 } });
+    await stubPublished(page, media);
     await page.goto(base + '/docs.html', { waitUntil: 'commit' });
-    await page.waitForURL(/\/index\.html$/, { waitUntil: 'networkidle' });
+    await page.waitForURL(/\/index\.html$/, { waitUntil: settled(media) });
     await page.locator('#hero-cta').waitFor();
     await assertClean(page, errors, name);
     results.push({ name, errors });
