@@ -357,7 +357,9 @@
           else if (live && !tabShown("board")) setTab("board");
         },
         host: dbody || doc.body, mode: galMode, split: grid && grid.classList.contains("live") ? grid : null,
-        placeNarrow: queueGallery,
+        // A swap clears galNarrow, but the cards keep their layout cache and
+        // skip layout() for an unchanged shape; so set the flag again here.
+        placeNarrow: function () { galNarrow = true; queueGallery(); },
         leading: function (c) { return worktree && c.preview && !(PIN_WIDE && PIN_WIDE.matches); },
         layout: function (s) {
           var col = !!s.column, mode = s.narrow ? "narrow" : (col ? "col" : null);
