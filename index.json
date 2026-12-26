@@ -535,7 +535,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T13:20:24Z"
+        "touched_at": "2026-12-26T13:21:36Z",
+        "impl": {
+          "branch": "impl/develop/coke-romp-wand"
+        }
       }
     },
     "261226-feat-quota-footer-single-bar-meter": {
