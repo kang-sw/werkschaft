@@ -26,6 +26,7 @@
         }
       }
     }
+    var curSt = auHydratedSessions[auSessionRid()];
     var box = $("convo");
     var sel = opts && opts.unhydratedOnly ? ".au-row[data-call]:not([data-au-hydrated])" : ".au-row[data-call]";
     var rows = box ? q(sel, box) : [];
@@ -62,20 +63,15 @@
           // The bare form tells a later server render apart from this estimate.
           tokEl.setAttribute("data-au-ssr-tok", estText);
           tokEl.title = auEstContextTitle(inB, outB, s);
-        } else if (s && typeof s.ctx_before === "number" && typeof s.ctx_after === "number" &&
-                   isFinite(s.ctx_before) && isFinite(s.ctx_after)) {
+        } else if (auHasCtx(s)) {
           tokEl.title = auEstContextTitle(inB, outB, s);
         }
       }
       if (s) {
         var reqId = typeof s.request_id === "string" ? s.request_id : "";
-        if (reqId && (s.ctx_before == null || s.ctx_after == null)) {
-          row.setAttribute("data-au-ctx-pending", "1");
-          row.setAttribute("data-au-req-id", reqId);
-        } else {
-          row.removeAttribute("data-au-ctx-pending");
-          if (!reqId) row.removeAttribute("data-au-req-id");
-        }
+        var settled = !!(curSt && curSt.ctxSettled && curSt.ctxSettled.has(cid));
+        if (reqId && !settled && (s.ctx_before == null || s.ctx_after == null)) row.setAttribute("data-au-ctx-pending", "1");
+        else row.removeAttribute("data-au-ctx-pending");
       }
       var attEl = row.querySelector(".au-att");
       var attCnt = s && Array.isArray(s.attached) ? s.attached.length : 0;
@@ -118,7 +114,9 @@
         events: [],
         indexById: Object.create(null),
         // Calls with a targeted re-read in flight.
-        refreshing: new Map()
+        refreshing: new Map(),
+        // Calls whose request ctx a passive re-read will not resolve.
+        ctxSettled: new Set()
       };
       auHydratedSessions[sessionId] = st;
     }
@@ -140,37 +138,64 @@
     return added;
   }
 
+  // Whether a is strictly after b: by time, then sequence, then cache order.
+  function auEventAfter(a, b, idxA, idxB) {
+    if (typeof a.at === "string" && a.at && typeof b.at === "string" && b.at && a.at !== b.at) return a.at > b.at;
+    if (typeof a.seq === "number" && typeof b.seq === "number" && a.seq !== b.seq) return a.seq > b.seq;
+    return idxA > idxB;
+  }
+
+  function auHasLaterResolvedRequest(st, call) {
+    if (!call || !call.request_id) return false;
+    var callIdx = st.indexById[call.id];
+    if (callIdx === undefined) callIdx = st.events.findIndex(function (ev) { return ev && ev.call_id === call.call_id; });
+    return st.events.some(function (ev, i) {
+      return !!(ev && ev.request_id && ev.request_id !== call.request_id && ev.ctx_before != null && auEventAfter(ev, call, i, callIdx));
+    });
+  }
+
   // Targeted re-read of single calls, driven by live conversation events only:
-  // the calls named, plus the newest rows whose request ctx is unresolved.
-  // Rows that never resolve cost at most one lookup each per event.
+  // the calls named, plus (unless onlyNamed) the newest rows whose request ctx
+  // is unresolved. A passive re-read that makes no progress after a later
+  // request has resolved retires the row.
   var AU_CTX_REREAD_MAX = 8;
-  function auRefreshPendingCtx(callIds) {
+  function auRefreshPendingCtx(callIds, onlyNamed) {
     var sessionId = auSessionRid(), epoch = auControllerEpoch, box = $("convo");
     if (!sessionId || !box || typeof fetch !== "function") return Promise.resolve();
     var named = new Set(callIds || []);
-    var ids = new Set(Array.prototype.filter.call(q(".au-row[data-call]", box), function (row) {
-      return row.getAttribute("data-au-ctx-pending") === "1";
+    var st = auGetHydrationState(sessionId);
+    // An explicit completion or sync always gets a fresh read.
+    named.forEach(function (id) { st.ctxSettled.delete(id); });
+    var ids = new Set(onlyNamed ? [] : Array.prototype.filter.call(q(".au-row[data-call]", box), function (row) {
+      return row.getAttribute("data-au-ctx-pending") === "1" && !st.ctxSettled.has(row.getAttribute("data-call"));
     }).slice(-AU_CTX_REREAD_MAX).map(function (row) { return row.getAttribute("data-call"); }));
     named.forEach(function (id) { ids.add(id); });
     if (!ids.size) return Promise.resolve();
-    var st = auGetHydrationState(sessionId);
+    var dirty = false;
     function current() { return epoch === auControllerEpoch && sessionId === auSessionRid(); }
     function read(callId) {
       var flight = st.refreshing.get(callId);
       if (flight) {
         // A completion seen mid-flight needs one more read after it.
-        if (named.has(callId)) flight.again = true;
+        if (named.has(callId)) { flight.again = flight.explicit = dirty = true; }
         return flight.promise;
       }
-      flight = { again: false };
+      flight = { again: false, explicit: named.has(callId) };
       st.refreshing.set(callId, flight);
       var url = "/s/" + encodeURIComponent(sessionId) + "/audit/events?call=" + encodeURIComponent(callId) + "&include_archived=0";
       function once() {
         flight.again = false;
+        var prev = st.events.find(function (ev) { return ev && ev.kind === "tool_call" && ev.call_id === callId; });
+        var prevCb = prev ? prev.ctx_before : null, prevCa = prev ? prev.ctx_after : null;
+        var hadLater = !flight.explicit && auHasLaterResolvedRequest(st, prev);
         return auFetchSession(url, { credentials: "same-origin", cache: "no-store" }).then(function (answer) {
           if (!current() || !answer) return;
           auMergeHydrationEvents(st, [answer.call].concat(answer.events || []));
-          auApplyHydration(st.events, false);
+          dirty = true;
+          var call = answer.call;
+          if (call && call.ctx_before != null && call.ctx_after != null) st.ctxSettled.delete(callId);
+          else if (call && !flight.explicit && call.request_id && hadLater &&
+                   call.ctx_before === prevCb && call.ctx_after === prevCa) st.ctxSettled.add(callId);
           auRefreshCallWindows(callId, answer);
           if (flight.again) return once();
         });
@@ -179,7 +204,10 @@
       flight.promise = once().catch(function () {}).then(function () { st.refreshing.delete(callId); });
       return flight.promise;
     }
-    return Promise.all(Array.from(ids, read));
+    // One hydration pass per wave, after every follow-up read.
+    return Promise.all(Array.from(ids, read)).then(function () {
+      if (dirty && current()) auApplyHydration(st.events, false);
+    });
   }
 
   function auOnCallSync(e) {
@@ -188,7 +216,8 @@
     var el = detail.el;
     var row = el && el.querySelector && el.querySelector(".au-row[data-call]");
     var callId = row && (detail.completed || detail.tokChanged) ? row.getAttribute("data-call") : "";
-    auRefreshPendingCtx(callId ? [callId] : []);
+    // A completing call re-reads only itself, never its pending siblings.
+    if (callId) auRefreshPendingCtx([callId], true);
   }
   if (doc && typeof doc.addEventListener === "function") {
     doc.addEventListener("ws-entries-merged", function () { auRefreshPendingCtx(); });
@@ -314,6 +343,7 @@
         st.end = false;
         st.events = [];
         st.indexById = Object.create(null);
+        st.ctxSettled.clear();
         st.pending = false;
         return auHydrateCalls();
       }

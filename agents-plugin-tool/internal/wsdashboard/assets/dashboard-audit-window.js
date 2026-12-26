@@ -78,11 +78,11 @@
   }
 
   // "in X \u00b7 out Y" over the known sides only; "" when neither is known.
-  function auBytesSides(inB, outB) {
+  function auBytesSides(inB, outB, sep) {
     var parts = [];
     if (auKnownNum(inB)) parts.push("in " + auFmtBytes(inB));
     if (auKnownNum(outB)) parts.push("out " + auFmtBytes(outB));
-    return parts.join(" \u00b7 ");
+    return parts.join(sep || " \u00b7 ");
   }
 
   // ws/do inner pre-preview sizes, from envelopes (meta) or summaries.
@@ -317,7 +317,7 @@
       }
       if (last < seg.value.length) expanded.push({ type: "text", value: seg.value.slice(last), off: seg.off + last });
     }
-    var html = "", hitIdx = [], first = 0;
+    var html = "", hitIdx = [], first = 0, spIdx = 0;
     function draw(from, to) {
       var out = "", cursor = from;
       if (lineSpans && matchState) {
@@ -344,7 +344,10 @@
       html += auCollapseHtml(part.value,
         function (a, b) { return draw(part.off + a, part.off + b); },
         function (a, b) {
-          return !!lineSpans && lineSpans.some(function (sp) { return sp.start < part.off + b && sp.end > part.off + a; });
+          if (!lineSpans) return false;
+          // Runs ascend along the line, so one cursor walks the sorted spans.
+          while (spIdx < lineSpans.length && lineSpans[spIdx].end <= part.off + a) spIdx++;
+          return spIdx < lineSpans.length && lineSpans[spIdx].start < part.off + b;
         });
     }
     return html;
@@ -592,15 +595,18 @@
       var val = mergedMeta[k];
       push("meta." + k, typeof val === "object" ? JSON.stringify(val) : String(val));
     }
-    if (ev || resEv) {
+    var outerId = (ev && ev.call_id) || (summary && summary.call_id) || win.callId;
+    var resSummary = !win.inspectEventId && outerId
+      ? (win.linkedEvents || []).find(function (x) { return auIsResultSummary(x, outerId); }) || null
+      : null;
+    if (ev || resEv || resSummary) {
       var inBytes = ev ? ev.in_bytes : undefined;
-      var outBytes = resEv ? resEv.out_bytes : (ev ? ev.out_bytes : undefined);
+      // A tool_call envelope's out_bytes is 0 until its result is known.
+      var outBytes = resEv ? resEv.out_bytes
+        : (resSummary ? resSummary.out_bytes : (ev && ev.kind !== "tool_call" ? ev.out_bytes : undefined));
       var est = auEstContextTokens(inBytes, outBytes);
       if (est > 0) {
-        var estSides = [];
-        if (auKnownNum(inBytes)) estSides.push("in " + auFmtBytes(inBytes));
-        if (auKnownNum(outBytes)) estSides.push("out " + auFmtBytes(outBytes));
-        push(wsT("js.audit.meta.tok_est"), wsT("js.audit.tok.est", auFmtCompactTok(est)) + " (" + estSides.join(" + ") + ")");
+        push(wsT("js.audit.meta.tok_est"), wsT("js.audit.tok.est", auFmtCompactTok(est)) + " (" + auBytesSides(inBytes, outBytes, " + ") + ")");
       }
       var outer = auBytesSides(inBytes, outBytes);
       if (ev && auKnownNum(ev.raw_bytes)) outer += (outer ? " \u00b7 " : "") + "raw " + auFmtBytes(ev.raw_bytes);
@@ -608,8 +614,7 @@
     }
     // Inner sizes are never added to the outer payload. An outer call shows
     // only those of events that name it as parent, one row per inner call.
-    var own = auInnerSides([ev, resEv, summary]);
-    var outerId = (ev && ev.call_id) || (summary && summary.call_id) || win.callId;
+    var own = auInnerSides([ev, resEv, summary, resSummary]);
     if (own) push(wsT("js.audit.meta.inner_bytes"), own);
     else if (!win.inspectEventId && outerId) {
       var inner = new Map();
@@ -624,7 +629,7 @@
         if (sides) push(wsT("js.audit.meta.inner_bytes"), (list[0].subkind || key) + ": " + sides);
       });
     }
-    var img = [ev && ev.meta, resEv && resEv.meta, summary].find(function (o) {
+    var img = [ev && ev.meta, resEv && resEv.meta, summary, resSummary].find(function (o) {
       return o && auKnownNum(o.image_count) && o.image_count > 0;
     });
     if (img) {

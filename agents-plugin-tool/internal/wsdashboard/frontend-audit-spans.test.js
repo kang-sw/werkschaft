@@ -300,3 +300,17 @@ test("redaction chips, seen cut, stored seam and load more keep their places aro
   assert.ok(seam.html.indexOf("au-b64-raw") < seam.html.indexOf("au-trunc-row"));
   assert.equal(seam.plainText, head + tail);
 });
+
+test("a run cut by a load more range is joined and collapsed once the rest arrives", () => {
+  for (const whole of ["x " + encodedRun + " y", "data:image/png;base64," + encodedRun + " y"]) {
+    const cut = whole.indexOf(encodedRun) + 100;
+    const first = winHelpers.auRenderBodyContent({ in: whole.slice(0, cut), model_seen: true, truncated: true, range: { in: { offset: cut, total: whole.length } } }, "in", {});
+    assert.ok(!first.html.includes("data-au-b64"));
+    assert.ok(first.html.includes('data-au-offset="' + cut + '"'));
+    assert.equal(first.plainText, whole.slice(0, cut));
+    const joined = winHelpers.auRenderBodyContent({ in: whole.slice(0, cut) + whole.slice(cut), model_seen: true }, "in", {});
+    assert.equal((joined.html.match(/data-au-b64="collapsed"/g) || []).length, 1);
+    assert.ok(joined.html.includes('<span class="au-b64-raw" hidden>' + encodedRun + "</span>"));
+    assert.equal(joined.plainText, whole);
+  }
+});

@@ -36,6 +36,9 @@ function loadAuditWindowHelpers() {
   // Extract pure helper functions from dashboard-audit-window.js before auBuildWindowDOM.
   const endIdx = winSrc.indexOf('  function auBuildWindowDOM(');
   vm.runInContext(winSrc.slice(0, endIdx), ctx);
+  // The meta grid shares this predicate with the fetch fragment of the same bundle.
+  const sumIdx = ctrlSrc.indexOf('  function auIsResultSummary(');
+  vm.runInContext(ctrlSrc.slice(sumIdx, ctrlSrc.indexOf('\n  }\n', sumIdx) + 4), ctx);
   return ctx;
 }
 
@@ -1504,7 +1507,6 @@ test('live conversation events re-read unresolved request ctx without polling (9
   ctrl.convo.appendChild(r2);
   await ctrl.ctx.WsAudit.hydrate();
   assert.equal(r1.getAttribute('data-au-ctx-pending'), '1');
-  assert.equal(r1.getAttribute('data-au-req-id'), 'r1');
   assert.equal(r2.getAttribute('data-au-ctx-pending'), null, 'no request_id means never re-read');
 
   ctrl.ctx.WsAudit.openCall('c1', r1);
@@ -1544,4 +1546,156 @@ test('live conversation events re-read unresolved request ctx without polling (9
   await settle();
   assert.deepEqual(lookups(), ['c2'], 'a completed call is re-read whatever its ctx state');
   assert.equal(urls.length, 1);
+});
+
+// --- review repairs: meta unknown output, live result refresh, ctx re-reads ---
+const metaRows = (html) => [...html.matchAll(/<span class="au-k">([^<]*)<\/span><span class="au-v">([^<]*)<\/span>/g)].map((m) => [m[1], m[2]]);
+const metaValue = (html, key) => metaRows(html).filter((r) => r[0] === key).map((r) => r[1]);
+
+test('meta grid never reports unknown tool_call output as zero bytes', () => {
+  const h = loadAuditControllerHarness(async () => jsonAnswer({})).ctx;
+  h.wsT = enT;
+  const html = h.auRenderMetaGrid({
+    callId: 'c1',
+    activeEnvelope: { id: 'e1', kind: 'tool_call', call_id: 'c1', in_bytes: 2048, out_bytes: 0 },
+    linkedEvents: []
+  });
+  assert.deepEqual(metaValue(html, 'Outer payload bytes'), ['in 2.0 KB']);
+  assert.deepEqual(metaValue(html, 'Estimated tokens (bytes)'), ['~+512 est. (in 2.0 KB)']);
+  assert.ok(!html.includes('out 0 B'), html);
+});
+
+test('an open meta window picks up a result delivered by a live completion', async () => {
+  let done = false;
+  const envelopes = [];
+  const call = { id: 'e1', seq: 1, kind: 'tool_call', call_id: 'c1', in_bytes: 2048 };
+  const result = { id: 'e2', seq: 2, kind: 'tool_result', call_id: 'c1', out_bytes: 4096, image_count: 2, image_bytes: 1536 };
+  const ctrl = loadAuditControllerHarness(async (url) => {
+    if (url.includes('/audit/event/')) {
+      envelopes.push(url.split('/audit/event/')[1]);
+      return jsonAnswer(url.endsWith('/e2') ? { id: 'e2', kind: 'tool_result', call_id: 'c1', out_bytes: 4096 }
+        : { id: 'e1', kind: 'tool_call', call_id: 'c1', in_bytes: 2048, out_bytes: 0 });
+    }
+    return jsonAnswer({ call, events: done ? [call, result] : [call] });
+  });
+  ctrl.ctx.wsT = enT;
+  const row = makeCallRow(ctrl.makeEl, 'c1');
+  ctrl.convo.appendChild(row);
+  ctrl.ctx.WsAudit.openCall('c1', row);
+  await settle();
+  const win = ctrl.ctx.WsAudit.windows()[0];
+  const panel = addPanel(ctrl, win);
+  win.tab = 'meta';
+  ctrl.ctx.WsAudit.renderWindow(win);
+  assert.deepEqual(metaValue(panel.innerHTML, 'Outer payload bytes'), ['in 2.0 KB']);
+  assert.ok(!panel.innerHTML.includes('out 0 B'));
+  assert.deepEqual(envelopes, ['e1']);
+
+  done = true;
+  ctrl.doc.dispatchEvent({ type: 'ws-call-summary-synced', detail: { el: { querySelector: () => row }, completed: true } });
+  await settle();
+  assert.deepEqual(envelopes, ['e1', 'e2'], 'the result envelope is fetched');
+  assert.equal(win.resultEventId, 'e2');
+  assert.equal(win.resultEnvelope.id, 'e2');
+  assert.deepEqual(metaValue(panel.innerHTML, 'Outer payload bytes'), ['in 2.0 KB · out 4.0 KB']);
+  assert.deepEqual(metaValue(panel.innerHTML, 'Estimated tokens (bytes)'), ['~+1.5k est. (in 2.0 KB + out 4.0 KB)']);
+  assert.deepEqual(metaValue(panel.innerHTML, 'Images'), ['2 (1.5 KB)']);
+});
+
+// Rows for the given call summaries, hydrated once; lookups() lists re-reads.
+async function ctxRereads(events, answer) {
+  const urls = [];
+  const ctrl = loadAuditControllerHarness(async (url) => {
+    urls.push(url);
+    const id = new URL('http://localhost' + url).searchParams.get('call');
+    if (id) return jsonAnswer(await answer(id));
+    return jsonAnswer({ events, before: events[0].id, after: events[events.length - 1].id, end: true });
+  });
+  ctrl.ctx.wsT = enT;
+  const rows = {};
+  for (const ev of events) {
+    rows[ev.call_id] = makeCallRow(ctrl.makeEl, ev.call_id);
+    ctrl.convo.appendChild(rows[ev.call_id]);
+  }
+  await ctrl.ctx.WsAudit.hydrate();
+  await settle();
+  const lookups = () => urls.filter((u) => u.includes('?call=')).map((u) => new URL('http://localhost' + u).searchParams.get('call'));
+  const emit = async (type, id) => {
+    ctrl.doc.dispatchEvent({ type, detail: id ? { el: { querySelector: () => rows[id] }, completed: true } : {} });
+    await settle();
+  };
+  return { rows, urls, lookups, emit, pending: (id) => rows[id].getAttribute('data-au-ctx-pending') };
+}
+const ctxCall = (n, extra) => Object.assign({ id: 'e-c' + n, seq: n, kind: 'tool_call', call_id: 'c' + n, request_id: 'r' + n, ctx_before: null, ctx_after: null }, extra);
+
+test('a row a later resolved request leaves unresolvable stops being re-read', async () => {
+  const events = [ctxCall(1, { ctx_before: 1000 }), ctxCall(2, { ctx_before: 2000, ctx_after: 2500 })];
+  const s = await ctxRereads(events, (id) => ({ call: events.find((e) => e.call_id === id), events: [] }));
+  assert.equal(s.pending('c1'), '1');
+  await s.emit('ws-entries-merged');
+  await s.emit('ws-entries-merged');
+  await s.emit('ws-entries-merged');
+  assert.deepEqual(s.lookups(), ['c1']);
+  assert.equal(s.pending('c1'), null);
+  await s.emit('ws-call-summary-synced', 'c1');
+  assert.deepEqual(s.lookups(), ['c1', 'c1'], 'an explicit completion still reads');
+});
+
+test('a completing call re-reads only itself, not its pending siblings', async () => {
+  const events = [ctxCall(1), ctxCall(2)];
+  const s = await ctxRereads(events, (id) => ({ call: events.find((e) => e.call_id === id), events: [] }));
+  await s.emit('ws-call-summary-synced', 'c2');
+  assert.deepEqual(s.lookups(), ['c2']);
+});
+
+test('a completion during an in-flight read reads once more and applies it', async () => {
+  const held = [];
+  const s = await ctxRereads([ctxCall(1)], () => new Promise((resolve) => held.push(resolve)));
+  await s.emit('ws-entries-merged');
+  await s.emit('ws-call-summary-synced', 'c1');
+  assert.equal(held.length, 1, 'coalesced');
+  held[0]({ call: ctxCall(1), events: [] });
+  await settle();
+  assert.equal(held.length, 2, 'one follow-up read');
+  held[1]({ call: ctxCall(1, { ctx_before: 100, ctx_after: 2100 }), events: [] });
+  await settle();
+  assert.equal(held.length, 2);
+  assert.equal(s.pending('c1'), null);
+  assert.ok(s.rows.c1.querySelector('.au-tok').title.startsWith('Request ctx +2.0k (100 → 2100'));
+});
+
+test('a sweep reads the newest eight pending rows, then reaches the older ones', async () => {
+  const events = Array.from({ length: 10 }, (_, i) => ctxCall(i + 1));
+  const s = await ctxRereads(events, (id) => ({
+    call: Object.assign({}, events.find((e) => e.call_id === id), { ctx_before: 10, ctx_after: 20 }), events: []
+  }));
+  await s.emit('ws-entries-merged');
+  assert.deepEqual(s.lookups(), ['c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10']);
+  s.urls.length = 0;
+  await s.emit('ws-entries-merged');
+  assert.deepEqual(s.lookups(), ['c1', 'c2']);
+});
+
+test('large and malformed data-URL headers stay lossless with exact ranges', () => {
+  const h = loadAuditWindowHelpers();
+  const payload = 'QUJDREVG'.repeat(262144); // 2 MiB, single case: no bare run
+  const mixed = 'aB3d'.repeat(524288);
+  const short = 'QUJD'.repeat(64);
+  const long = 'data:image/png;' + 'k=v;'.repeat(80) + 'base64,';
+  const cases = [
+    ['valid header', 'data:image/png;base64,' + payload, [[22, payload.length, 'data']]],
+    ['missing comma', 'data:image/png;base64 ' + short, []],
+    ['missing ;base64', 'data:image/png,' + short, []],
+    ['bad MIME', 'data:imagepng;base64,' + short, []],
+    ['header over 256 chars', long + short, []],
+    ['dense data: prefixes', 'data:'.repeat(400000), []],
+    ['bare run after malformed header', 'data:image/png;base64 ' + mixed, [[22, mixed.length, 'bare']]]
+  ];
+  for (const [name, input, want] of cases) {
+    const ranges = JSON.parse(JSON.stringify(h.auEncodedRanges(input)));
+    assert.deepEqual(ranges, want.map(([start, len, kind]) => ({ start, end: start + len, kind })), name);
+    let at = 0, joined = '';
+    for (const r of ranges) { joined += input.slice(at, r.start) + input.slice(r.start, r.end); at = r.end; }
+    assert.ok(joined + input.slice(at) === input, name);
+  }
 });

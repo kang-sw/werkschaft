@@ -118,3 +118,30 @@ test("one delegated listener toggles the chip and Copy stays unmutated", () => {
   const detail = { prompt: { text, redactions: 0, truncated: false } } as unknown as EphemeralCallDetail;
   assert.equal(getTabCopyPayload(detail, "prompt"), text);
 });
+
+test("large and malformed data-URL headers stay lossless with exact ranges", () => {
+  const payload = "QUJDREVG".repeat(262144); // 2 MiB, single case: no bare run
+  const mixed = "aB3d".repeat(524288);
+  const short = "QUJD".repeat(64);
+  const long = `data:image/png;${"k=v;".repeat(80)}base64,`;
+  const cases: Array<[string, string, Array<[number, number, EncodedRange["kind"]]>]> = [
+    ["valid header", `data:image/png;base64,${payload}`, [[22, payload.length, "data"]]],
+    ["missing comma", `data:image/png;base64 ${short}`, []],
+    ["missing ;base64", `data:image/png,${short}`, []],
+    ["bad MIME", `data:imagepng;base64,${short}`, []],
+    ["header over 256 chars", long + short, []],
+    ["dense data: prefixes", "data:".repeat(400000), []],
+    ["bare run after malformed header", `data:image/png;base64 ${mixed}`, [[22, mixed.length, "bare"]]],
+  ];
+  for (const [name, input, want] of cases) {
+    const ranges = encodedPayloadRanges(input);
+    assert.deepEqual(ranges, want.map(([start, len, kind]) => ({ start, end: start + len, kind })), name);
+    let at = 0;
+    let joined = "";
+    for (const r of ranges) {
+      joined += input.slice(at, r.start) + input.slice(r.start, r.end);
+      at = r.end;
+    }
+    assert.ok(joined + input.slice(at) === input, name);
+  }
+});

@@ -604,7 +604,7 @@
 }
 
 .au-b64-chip:focus-visible {
-  outline: 1.5px solid var(--wb-warn);
+  outline: 1.5px solid var(--wb-primary);
 }
 
 /* Seen cutoff line */

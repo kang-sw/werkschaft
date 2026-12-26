@@ -455,9 +455,15 @@
       var events = Array.isArray(answer.events) ? answer.events : [];
       // A RAW-only answer may hold fewer events than the window already has.
       if (events.length < (win.linkedEvents || []).length) events = win.linkedEvents;
-      if (JSON.stringify([win.callSummary, win.linkedEvents]) === JSON.stringify([answer.call, events])) return;
+      var resSum = events.find(function (e) { return auIsResultSummary(e, callId); });
+      var newResult = !!(resSum && resSum.id && resSum.id !== win.resultEventId && resSum.id !== win.primaryEventId);
+      if (!newResult && JSON.stringify([win.callSummary, win.linkedEvents]) === JSON.stringify([answer.call, events])) return;
       win.callSummary = answer.call;
       win.linkedEvents = events;
+      if (newResult) {
+        win.resultEventId = resSum.id;
+        if (!win.resultEnvelope && !win.resultLoading) auFetchResultEnvelope(win, resSum.id, win.reqToken);
+      }
       // Body tabs keep their scroll and selection.
       if (win.tab === "meta" || win.tab === "events") auRenderWindowBody(win);
       else auSyncWindowHeader(win);
