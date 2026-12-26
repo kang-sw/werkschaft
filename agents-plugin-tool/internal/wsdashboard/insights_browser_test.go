@@ -31,7 +31,8 @@ func TestInsightsPageBrowser(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	d, err := StartDaemon(DaemonOptions{Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir(), Log: os.Stderr})
+	cfg, _ := workflowModeTestBackend(t)
+	d, err := StartDaemon(DaemonOptions{Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir(), Log: os.Stderr, Config: cfg})
 	if err != nil {
 		t.Fatal(err)
 	}

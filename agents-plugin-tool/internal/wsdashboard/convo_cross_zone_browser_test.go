@@ -30,7 +30,8 @@ func TestConvoCrossZoneBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
+	bindGalleryShellServices(t, f.d)
 	mockup, _ := filepath.Abs("../../../ai-docs/assets/mockups/261204/unified-card-dashboard/index.html")
 	if _, err := os.Stat(mockup); err != nil {
 		mockup = ""

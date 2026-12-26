@@ -337,7 +337,9 @@ func TestWhiteboardEffectsViewPreviewBrowser(t *testing.T) {
 	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
 		o.noGitBadge = true
 		o.Tracker = &fakeTracker{}
+		o.Config, _ = workflowModeTestBackend(t)
 	})
+	bindGalleryShellServices(t, f.d)
 	f.base = endpointURL(f.d.Endpoint(), "")
 	waitFor(t, "view preview session to be indexed", func() bool {
 		_, ok := f.d.Index().Session("boardsession")

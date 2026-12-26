@@ -101,7 +101,8 @@ const offOf = key => {
     });
     const tab = await context.newPage();
     tab.on('pageerror', e => errors.push('pageerror: ' + e.message));
-    tab.on('console', m => { if (bad(m)) errors.push('console: ' + m.text()); });
+    tab.on('console', m => { if (bad(m)) errors.push('console: ' + m.text() + ' ' + m.location().url); });
+    tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     await tab.goto(base + '/s/livesession');
     const host = tab.locator('iframe.sframe.on');
     await host.waitFor({ state: 'visible' });
