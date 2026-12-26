@@ -548,6 +548,9 @@
         }
       }
     },
+    "261227-bug-composer-text-lost-on-quick-reload": {
+      "registered_at": "2026-12-26T23:25:10Z"
+    },
     "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
       "registered_at": "2026-12-26T19:33:23Z"
     },
