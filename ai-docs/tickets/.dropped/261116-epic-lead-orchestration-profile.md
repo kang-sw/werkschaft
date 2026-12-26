@@ -4,6 +4,7 @@ sage-review-design: required
 related:
   261115-feat-ws-worker-profile-session-spawn: context - role/scope gates a sub-lead key must fit
   261116-research-ws-hosted-session-first-tier: context - its ws/agent.spawn direction is the expected path to harness-neutral spawn depth
+dropped: 2026-12-26
 ---
 
 # Lead orchestration profile: sub-lead building blocks behind a thin lead
@@ -173,3 +174,8 @@ related:
 - Deferred: a `bootstrapper` block for `lead-bootstrap`; a build block for
   `lead-coauthor-paged-document`; compressing the lead-kept playbooks outside
   `261117-refactor-playbook-compression`'s scope to the word budget. (77)
+
+
+## Resolution (2026-12-26)
+
+Dropped at Owner's explicit request (2026-12-26 13:16 KST): superseded by the landed per-session lead direct-mode / delegation toggle (`261224-feat-lead-direct-mode-delegation-toggle-and-sidecar-default`, .done 2026-12-25) and per-session workflow mode selector (`261224-feat-per-session-workflow-mode-selector`, .done 2026-12-24). Disposition of the 3 child todo tickets (`261116-feat-orchestration-profile-foundation`, `261117-feat-role-scoped-workflow-context`, `261118-feat-ship-gate-facts`) is escalated to the Owner separately.
