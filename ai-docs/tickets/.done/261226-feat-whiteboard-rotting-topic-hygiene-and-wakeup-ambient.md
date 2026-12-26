@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 08a94d227054c193
 sage-review-design-reviewed: 08a94d227054c193
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 # Whiteboard Rotting-Topic Hygiene: 6-Hour Detection, Wakeup Ambient Notice, and Executor Stale-Nudge Fix
 
