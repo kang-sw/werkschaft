@@ -175,13 +175,13 @@ type TraceEntry struct {
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
 	// Trace includes the call trace even on clean success with a returned value.
-	Trace         bool
-	Blobs         map[string]string
-	StateBridge   StateBridge
-	Code          string
-	ToolPaths     []string
-	StaticCheck   StaticCheckFunc
-	Invoke        InvokeFunc
+	Trace       bool
+	Blobs       map[string]string
+	StateBridge StateBridge
+	Code        string
+	ToolPaths   []string
+	StaticCheck StaticCheckFunc
+	Invoke      InvokeFunc
 	// Sanitize masks caller-known secrets in model-facing error, cleanup,
 	// diagnostic, and trace summary text before payload elision and truncation.
 	// When nil, wsdo falls back to wsredact.DoCredentials; payload elision
