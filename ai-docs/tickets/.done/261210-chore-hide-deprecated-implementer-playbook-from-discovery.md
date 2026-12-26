@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 0e365979a0e79fec
 sage-review-completeness-reviewed: 0e365979a0e79fec
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Hide Deprecated implementer Playbook From Discovery While Retaining Redirect Pointer
