@@ -233,6 +233,7 @@ const leadManualOnly = "At session start, call the workflow_manual tool with thi
 func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	t.Parallel()
 	h := newLeadHarness(t)
+	h.whiteboardDefault = true
 	manual := &leadManualRender{text: "\n# Workflow Manual\n\n## Session Key\nrendered\n\n"}
 	h.opts.LeadManual = manual.render
 	const sessionState = "## Session State\n\n### Todos\n- [ ] {first} Deliver first-turn state"
@@ -261,7 +262,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 		}
 	}
 	check(h.holders.spawned(holder).Argv, true)
-	if got, want := h.userInputs(holder), []string{sessionState + "\n\n" + h.envelope("one")}; !slices.Equal(got, want) {
+	if got, want := h.userInputs(holder), []string{sessionState + "\n\n" + h.envelope("one") + "\n\n" + ambientBlock(whiteboardFirstDirective)}; !slices.Equal(got, want) {
 		t.Fatalf("first input = %q, want %q", got, want)
 	}
 	calls := manual.list()
@@ -271,8 +272,11 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)
-	if h.record(id).WhiteboardOnly {
-		t.Fatal("plain user input must clear whiteboard-only mode")
+	if !h.record(id).WhiteboardOnly {
+		t.Fatal("plain user input must not clear whiteboard-only mode")
+	}
+	if _, err := h.runner.SetWhiteboardOnly(id, false); err != nil {
+		t.Fatal(err)
 	}
 	h.restart()
 	if h.record(id).WhiteboardOnly {
@@ -321,9 +325,13 @@ func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newLeadHarness(t)
+			h.whiteboardDefault = true
 			h.opts.LeadManual = manual.render
 			h.start()
-			id, holder := h.runLead("one")
+			id := h.lead(BackendClaude, LeadOptions{}).ID
+			h.send(id, "one")
+			holder := h.holder(id)
+			eventually(t, "the first message", func() bool { return len(h.userInputs(holder)) == 1 })
 			if text := appendedPrompt(t, h.holders.spawned(holder).Argv); text != withWhiteboardLeadSplit(leadKeySentence(h.record(id).WSKey)+leadManualOnly) {
 				t.Fatalf("expected key, manual fallback and split guidance:\n%s", text)
 			}

@@ -79,7 +79,9 @@ func TestBoardSidecarSteerDelivery(t *testing.T) {
 				c, p := newBoardSteerLead(t, transport)
 				first := sidecarInteraction(t, c, "A")
 				first.Admit()
-				c.setWhiteboardOnly(false)
+				if _, err := c.setWhiteboardOnlyOp(true); err != nil {
+					t.Fatal(err)
+				}
 				checkA := func() {
 					t.Helper()
 					if boardSteerSnapshot(t, c, "A") != first {

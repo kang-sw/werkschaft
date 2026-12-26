@@ -55,17 +55,17 @@ func TestTurnInputAmbientOrderingAndRoles(t *testing.T) {
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPi} {
 		t.Run(backend+" lead", func(t *testing.T) {
 			c := &conv{rec: Record{Lead: true, Backend: backend}, ambient: wantBlock, compactNote: "restore once"}
-			got := c.turnInput("ordinary", false)
+			got := c.turnInput("ordinary")
 			if got != "restore once\n\nordinary\n\n"+wantBlock {
 				t.Fatalf("turn input = %q", got)
 			}
-			if got := c.turnInput("playbook body", false); got != "restore once\n\nplaybook body\n\n"+wantBlock {
+			if got := c.turnInput("playbook body"); got != "restore once\n\nplaybook body\n\n"+wantBlock {
 				t.Fatalf("composition must not consume the note itself: %q", got)
 			}
 		})
 	}
 	worker := &conv{rec: Record{Backend: BackendCodex}, compactNote: "restore once"}
-	if got := worker.turnInput("ordinary", false); got != "restore once\n\nordinary" {
+	if got := worker.turnInput("ordinary"); got != "restore once\n\nordinary" {
 		t.Fatalf("worker input = %q", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestAmbientCacheReadsOnlyOnRefresh(t *testing.T) {
 		t.Fatalf("initial config reads = %d, want 1", got)
 	}
 	for range 5 {
-		got := c.turnInput("hello", false)
+		got := c.turnInput("hello")
 		if strings.Count(got, "<"+ambientBlockName+">") != 1 {
 			t.Fatalf("ambient count = %d in %q", strings.Count(got, "<"+ambientBlockName+">"), got)
 		}
@@ -149,7 +149,7 @@ func TestAmbientCacheReadsOnlyOnRefresh(t *testing.T) {
 	if got := store.reads.Load(); got != 2 {
 		t.Fatalf("refresh config reads = %d, want 2", got)
 	}
-	if got := c.turnInput("hello", false); !strings.Contains(got, "Respond to the user in Japanese.") || strings.Count(got, "<"+ambientBlockName+">") != 1 {
+	if got := c.turnInput("hello"); !strings.Contains(got, "Respond to the user in Japanese.") || strings.Count(got, "<"+ambientBlockName+">") != 1 {
 		t.Fatalf("refreshed input = %q", got)
 	}
 }
@@ -227,7 +227,7 @@ func TestHostedLeadAmbientSendRefreshRetryAndHistory(t *testing.T) {
 // epoch tracker so neither path repeats a structural instruction.
 func TestParallelAmbientEpochAndDeltas(t *testing.T) {
 	t.Parallel()
-	c := &conv{rec: Record{Lead: true}, parallelWorktree: true,
+	c := &conv{rec: Record{Lead: true, WhiteboardOnly: true}, parallelWorktree: true,
 		ambient: ambientBlock(WorkflowLanguageInstruction("Korean"))}
 	check := func(text, want string) {
 		t.Helper()
@@ -240,42 +240,42 @@ func TestParallelAmbientEpochAndDeltas(t *testing.T) {
 			t.Fatalf("unexpected epoch directive: %q", text)
 		}
 	}
-	check(c.turnInput("first", true), ParallelWorktreeDirective)
+	check(c.turnInput("first"), ParallelWorktreeDirective)
 	for _, body := range []string{"ordinary", "mail wake", "nudge"} {
-		got := c.turnInput(body, true)
+		got := c.turnInput(body)
 		check(got, "")
 		if !strings.Contains(got, "Korean") || !strings.Contains(got, whiteboardFirstDirective) {
 			t.Fatalf("lost per-turn instructions: %q", got)
 		}
 	}
-	check(c.steerWithDirective("mail", nil), "")
+	check(c.steerWithDirective("mail"), "")
 	c.parallelWorktree = false
-	check(c.turnInput("off", false), parallelWorktreeInactiveDirective)
-	check(c.turnInput("off again", false), "")
+	check(c.turnInput("off"), parallelWorktreeInactiveDirective)
+	check(c.turnInput("off again"), "")
 	c.parallelWorktree = true
-	check(c.turnInput("on", false), ParallelWorktreeDirective)
-	check(c.turnInput("on again", false), "")
+	check(c.turnInput("on"), ParallelWorktreeDirective)
+	check(c.turnInput("on again"), "")
 	c.cmpCount++
 	check(c.appendAmbient("compaction continuation", false), ParallelWorktreeDirective)
-	check(c.turnInput("after continuation", false), "")
+	check(c.turnInput("after continuation"), "")
 	// A restored conversation has fresh RAM even when the count is unchanged.
 	c.compactionAmbient = compactionAmbientState{}
-	check(c.turnInput("resume", false), ParallelWorktreeDirective)
+	check(c.turnInput("resume"), ParallelWorktreeDirective)
 }
 
 func TestInactiveEpochHasNoAmbientBlock(t *testing.T) {
 	t.Parallel()
 	c := &conv{rec: Record{Lead: true}}
-	if got := c.turnInput("first", false); got != "first" {
+	if got := c.turnInput("first"); got != "first" {
 		t.Fatalf("inactive initial input: %q", got)
 	}
 	c.compactionAmbientSettled(true)
 	c.parallelWorktree = true
-	if got := c.turnInput("enabled", false); !strings.Contains(got, ParallelWorktreeDirective) {
+	if got := c.turnInput("enabled"); !strings.Contains(got, ParallelWorktreeDirective) {
 		t.Fatalf("activation: %q", got)
 	}
 	c.compactionAmbientSettled(true)
-	if got := c.turnInput("unchanged", false); got != "unchanged" {
+	if got := c.turnInput("unchanged"); got != "unchanged" {
 		t.Fatalf("unchanged input: %q", got)
 	}
 }
@@ -289,14 +289,14 @@ func TestParallelAmbientFailedDelivery(t *testing.T) {
 		if !active {
 			want = parallelWorktreeInactiveDirective
 		}
-		first := c.steerWithDirective("mail", nil)
+		first := c.steerWithDirective("mail")
 		c.compactionAmbientSettled(false)
-		retry := c.turnInput("queued mail", false)
+		retry := c.turnInput("queued mail")
 		if !strings.Contains(first, want) || !strings.Contains(retry, want) {
 			t.Fatalf("failed steer consumed delta: first=%q retry=%q", first, retry)
 		}
 		c.compactionAmbientSettled(true)
-		if got := c.turnInput("next", false); got != "next" {
+		if got := c.turnInput("next"); got != "next" {
 			t.Fatalf("accepted input repeated delta: %q", got)
 		}
 		c.compactionAmbientSettled(true)
@@ -306,16 +306,16 @@ func TestParallelAmbientFailedDelivery(t *testing.T) {
 func TestParallelAmbientDurableSteerReceipt(t *testing.T) {
 	t.Parallel()
 	c := &conv{rec: Record{Lead: true}, parallelWorktree: true}
-	c.steerWithDirective("mail", nil)
+	c.steerWithDirective("mail")
 	c.compactionAmbientSteerQueued("rejected")
-	if got := c.turnInput("fallback", false); !strings.Contains(got, ParallelWorktreeDirective) {
+	if got := c.turnInput("fallback"); !strings.Contains(got, ParallelWorktreeDirective) {
 		t.Fatalf("unaccepted steer consumed delta: %q", got)
 	}
 	c.compactionAmbientSettled(false)
-	c.steerWithDirective("retry", nil)
+	c.steerWithDirective("retry")
 	c.compactionAmbientSteerQueued("accepted")
 	c.compactionAmbientSteerAccepted("accepted")
-	if got := c.turnInput("after receipt", false); got != "after receipt" {
+	if got := c.turnInput("after receipt"); got != "after receipt" {
 		t.Fatalf("accepted steer repeated delta: %q", got)
 	}
 }

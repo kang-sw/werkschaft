@@ -63,9 +63,8 @@ func (c *conv) steer() {
 		return
 	}
 	queued := queuedFromRecords(recs, c.drained, true, true)
-	c.noteSteerWhiteboard(recs)
 	clean := partsText(parts)
-	text, reservation := c.passiveSteer(c.steerWithDirective(clean, recs), recs)
+	text, reservation := c.passiveSteer(c.steerWithDirective(clean), recs)
 	s := steeredReport{Text: text, Queued: queued, InboxClaims: names, passive: reservation, AmbientID: newReportID()}
 	if text != clean {
 		s.Clean = clean

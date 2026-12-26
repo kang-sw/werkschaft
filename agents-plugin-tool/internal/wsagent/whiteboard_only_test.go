@@ -46,34 +46,6 @@ func TestUserOriginEntryExcludesSystemWrites(t *testing.T) {
 	}
 }
 
-func TestFoldWhiteboardOnly(t *testing.T) {
-	t.Parallel()
-	user := QueuedInput{User: true}
-	flagged := QueuedInput{User: true, WhiteboardFirst: true}
-	system := QueuedInput{}
-	execNotice := QueuedInput{Exec: true}
-	steps := []struct {
-		name   string
-		on     bool
-		inputs []QueuedInput
-		want   bool
-	}{
-		{"flagged user sets", false, []QueuedInput{flagged}, true},
-		{"plain user clears", true, []QueuedInput{user}, false},
-		{"mail, report and exec wake keep it on", true, []QueuedInput{system, execNotice}, true},
-		{"system input never sets it", false, []QueuedInput{system}, false},
-		{"no input keeps it", true, nil, true},
-		{"later plain user message wins within a batch", true, []QueuedInput{flagged, system, user}, false},
-		{"later flagged message wins within a batch", true, []QueuedInput{user, flagged}, true},
-		{"a LAN browser's flagged message (not an operator entry) still sets it", false, []QueuedInput{{WhiteboardFirst: true}}, true},
-	}
-	for _, s := range steps {
-		if got := whiteboardOnlyAfter(s.on, s.inputs); got != s.want {
-			t.Errorf("%s: got %v, want %v", s.name, got, s.want)
-		}
-	}
-}
-
 func TestBriefAckThreshold(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -157,14 +129,14 @@ func TestPassiveAdvisoryIsOneShotAndDeduplicated(t *testing.T) {
 	}
 }
 
-func TestTurnInputStickyWhiteboardOnlyAndAdvisory(t *testing.T) {
+func TestTurnInputWhiteboardOnlyAndAdvisory(t *testing.T) {
 	t.Parallel()
 	lead := &conv{rec: Record{Lead: true, Backend: BackendClaude, WhiteboardOnly: true}}
-	if got := lead.turnInput("wake", false); !strings.Contains(got, whiteboardFirstDirective) {
+	if got := lead.turnInput("wake"); !strings.Contains(got, whiteboardFirstDirective) {
 		t.Fatalf("a sticky whiteboard-only lead's wake turn lost the directive: %q", got)
 	}
 	lead.passive.putAdvisory(0, whiteboardOnlyAdvisory, 0, false)
-	got := lead.turnInput("wake", false)
+	got := lead.turnInput("wake")
 	if strings.Count(got, whiteboardOnlyAdvisory) != 1 || !strings.HasPrefix(got, "<"+passiveAdvisoryBlockName+">") {
 		t.Fatalf("advisory must lead the turn input once: %q", got)
 	}
@@ -173,25 +145,24 @@ func TestTurnInputStickyWhiteboardOnlyAndAdvisory(t *testing.T) {
 	// Outside the mode a staged advisory is dropped, not delivered.
 	off := &conv{rec: Record{Lead: true, Backend: BackendClaude}}
 	off.passive.putAdvisory(0, whiteboardOnlyAdvisory, 0, false)
-	if got := off.turnInput("hi", false); got != "hi" || off.passive.advisoryPending() {
+	if got := off.turnInput("hi"); got != "hi" || off.passive.advisoryPending() {
 		t.Fatalf("advisory outside whiteboard-only mode: %q pending=%v", got, off.passive.advisoryPending())
 	}
 	worker := &conv{rec: Record{Backend: BackendClaude, WhiteboardOnly: true}}
-	if got := worker.turnInput("hi", false); got != "hi" {
+	if got := worker.turnInput("hi"); got != "hi" {
 		t.Fatalf("a non-lead must not gain the directive: %q", got)
 	}
 }
 
-func TestSteerWithDirectiveFollowsStickyState(t *testing.T) {
+func TestSteerWithDirectiveFollowsRecordWhiteboardOnly(t *testing.T) {
 	t.Parallel()
 	lead := &conv{rec: Record{Lead: true, WhiteboardOnly: true}}
-	system := wsinbox.Record{Entry: wsinbox.Entry{Parts: []string{"exec done"}, EventID: "e"}}
-	if got := lead.steerWithDirective("text", []wsinbox.Record{system}); !strings.Contains(got, whiteboardFirstDirective) {
-		t.Fatalf("a system steer into a sticky whiteboard-only lead lost the directive: %q", got)
+	if got := lead.steerWithDirective("text"); !strings.Contains(got, whiteboardFirstDirective) {
+		t.Fatalf("a steer into a whiteboard-only lead lost the directive: %q", got)
 	}
-	plainUser := wsinbox.Record{Entry: wsinbox.Entry{Parts: []string{"hi"}, Operator: true}}
-	if got := lead.steerWithDirective("text", []wsinbox.Record{plainUser}); got != "text" {
-		t.Fatalf("a steered plain user message ends the mode: %q", got)
+	lead.rec.WhiteboardOnly = false
+	if got := lead.steerWithDirective("text"); got != "text" {
+		t.Fatalf("a steer into a mode-off lead gained the directive: %q", got)
 	}
 }
 
@@ -210,7 +181,8 @@ func newWBRig(t *testing.T) *wbRig {
 	r := &wbRig{leadHarness: newLeadHarness(t)}
 	r.opts.WhiteboardRevision = func(_, _ string) uint64 { return r.rev.Load() }
 	r.start()
-	r.id = r.lead(BackendClaude, LeadOptions{}).ID
+	on := true
+	r.id = r.lead(BackendClaude, LeadOptions{WhiteboardFirst: &on}).ID
 	r.inbox = wsinbox.Dir(wsdashboard.SessionDir(r.dir, r.id))
 	return r
 }
@@ -244,6 +216,14 @@ func (r *wbRig) finish(reply string) {
 	r.t.Helper()
 	r.holders.out(r.holder, turnLines("sess-1", "u"+strings.Repeat("x", r.turns), reply)...)
 	r.idle(r.id)
+}
+
+// setMode flips the mode through the explicit toggle (POST /whiteboard-only).
+func (r *wbRig) setMode(on bool) {
+	r.t.Helper()
+	if _, err := r.runner.SetWhiteboardOnly(r.id, on); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *wbRig) sticky() bool { return r.record(r.id).WhiteboardOnly }
@@ -298,12 +278,16 @@ func TestWhiteboardOnlyStaysStickyAcrossWakeTurns(t *testing.T) {
 		r.finish("ok")
 	}
 
-	// A user message sent without the toggle ends the mode.
+	// A user message sent without the toggle leaves the mode alone.
 	in = r.say("just chat here", false)
-	if strings.Contains(in, whiteboardFirstDirective) || r.sticky() {
+	if !strings.Contains(in, whiteboardFirstDirective) || !r.sticky() {
 		t.Fatalf("plain user message: sticky=%v input=%q", r.sticky(), in)
 	}
+	r.rev.Add(1)
 	r.finish("ok")
+
+	// Only the explicit toggle ends it.
+	r.setMode(false)
 
 	// Wakes after that stay plain.
 	if _, err := r.runner.Deliver(r.id, Delivery{Text: "more mail", From: "peer"}); err != nil {
@@ -388,6 +372,7 @@ func TestWhiteboardOnlyNudgeSkipsShortAcksAndOtherModes(t *testing.T) {
 	}
 
 	// Outside the mode a long reply is fine.
+	r.setMode(false)
 	r.say("chat with me", false)
 	r.finish(longReply)
 	if r.advisoryPending() {
@@ -395,6 +380,7 @@ func TestWhiteboardOnlyNudgeSkipsShortAcksAndOtherModes(t *testing.T) {
 	}
 
 	// A wake turn in the sticky mode is judged too.
+	r.setMode(true)
 	r.say("wb again", true)
 	r.rev.Add(1)
 	r.finish("ok")
@@ -407,7 +393,8 @@ func TestWhiteboardOnlyNudgeSkipsShortAcksAndOtherModes(t *testing.T) {
 		t.Fatal("a sticky wake turn that answered at length in plain text staged no advisory")
 	}
 
-	// Leaving the mode drops the pending advisory with the next user message.
+	// Leaving the mode through the explicit toggle drops the pending advisory.
+	r.setMode(false)
 	if in := r.say("back to chat", false); strings.Contains(in, whiteboardOnlyAdvisory) || r.advisoryPending() {
 		t.Fatalf("advisory outlived the mode: %q", in)
 	}
@@ -417,7 +404,8 @@ func TestWhiteboardOnlyNudgeNeedsAnObservedTurnStartAndHook(t *testing.T) {
 	t.Parallel()
 	// No hook: nothing to compare, nothing staged.
 	h := newLeadHarness(t).start()
-	id := h.lead(BackendClaude, LeadOptions{}).ID
+	on := true
+	id := h.lead(BackendClaude, LeadOptions{WhiteboardFirst: &on}).ID
 	inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
 	if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{"go"}, Operator: true, WhiteboardFirst: true}, h.opts.Now()); err != nil {
 		t.Fatal(err)
@@ -488,45 +476,73 @@ func TestBoardRevisionZeroIO(t *testing.T) {
 	}
 }
 
-func TestLANBrowserCanEnableAndClearStickyWhiteboardOnly(t *testing.T) {
+func TestLANBrowserAndComposerMessagesNeverChangeWhiteboardOnly(t *testing.T) {
 	t.Parallel()
 	r := newWBRig(t)
-	sendLAN := func(text string, wb bool) string {
+	sendEntry := func(e wsinbox.Entry) string {
 		t.Helper()
-		if _, _, err := wsinbox.Send(r.inbox, wsinbox.Entry{
-			Parts:           []string{text},
-			Operator:        false,
-			User:            true,
-			WhiteboardFirst: wb,
-		}, r.opts.Now()); err != nil {
+		if _, _, err := wsinbox.Send(r.inbox, e, r.opts.Now()); err != nil {
 			t.Fatal(err)
 		}
 		r.runner.InboxChanged(r.id)
 		return r.awaitInput()
 	}
-
-	in := sendLAN("lan wb on", true)
-	if !strings.Contains(in, whiteboardFirstDirective) || !r.sticky() {
-		t.Fatalf("LAN flagged message: sticky=%v input=%q", r.sticky(), in)
+	// The mode starts on (lead default). Unflagged LAN (User, not Operator),
+	// composer (Operator, User) and legacy operator messages never clear it.
+	if !r.sticky() {
+		t.Fatal("lead did not start in whiteboard-only mode")
 	}
-	r.rev.Add(1)
-	r.finish("ok")
+	for _, e := range []wsinbox.Entry{
+		{Parts: []string{"lan plain"}, User: true},
+		{Parts: []string{"composer plain"}, Operator: true, User: true},
+		{Parts: []string{"legacy operator plain"}, Operator: true},
+	} {
+		in := sendEntry(e)
+		if !strings.Contains(in, whiteboardFirstDirective) || !r.sticky() {
+			t.Fatalf("%q cleared the mode: sticky=%v input=%q", e.Parts[0], r.sticky(), in)
+		}
+		r.rev.Add(1)
+		r.finish("ok")
+	}
 
-	// Non-user wake keeps sticky mode enabled.
-	if _, err := r.runner.Deliver(r.id, Delivery{Text: "peer says hi", From: "peer"}); err != nil {
+	// Runner.Send stamps User:true and must not clear it either.
+	if _, err := r.runner.Send(r.id, "runner send"); err != nil {
 		t.Fatal(err)
 	}
 	if in := r.awaitInput(); !strings.Contains(in, whiteboardFirstDirective) || !r.sticky() {
-		t.Fatalf("non-user wake cleared sticky mode: sticky=%v input=%q", r.sticky(), in)
+		t.Fatalf("Runner.Send cleared the mode: sticky=%v input=%q", r.sticky(), in)
 	}
 	r.rev.Add(1)
 	r.finish("ok")
 
-	// Subsequent LAN plain message (Operator:false, User:true) clears sticky mode.
-	in = sendLAN("lan plain", false)
-	if strings.Contains(in, whiteboardFirstDirective) || r.sticky() {
-		t.Fatalf("LAN plain message failed to clear sticky mode: sticky=%v input=%q", r.sticky(), in)
+	// With the mode off, a flagged message (any route) never turns it on.
+	r.setMode(false)
+	for _, e := range []wsinbox.Entry{
+		{Parts: []string{"lan flagged"}, User: true, WhiteboardFirst: true},
+		{Parts: []string{"composer flagged"}, Operator: true, User: true, WhiteboardFirst: true},
+	} {
+		in := sendEntry(e)
+		if strings.Contains(in, whiteboardFirstDirective) || r.sticky() {
+			t.Fatalf("%q turned the mode on: sticky=%v input=%q", e.Parts[0], r.sticky(), in)
+		}
+		r.finish("ok")
 	}
+	if raw, err := r.readRecord(r.id); err != nil || raw.WhiteboardOnly {
+		t.Fatalf("persisted record = %+v, %v", raw, err)
+	}
+
+	// Explicit ON restores the directive; it persists.
+	r.setMode(true)
+	if raw, err := r.readRecord(r.id); err != nil || !raw.WhiteboardOnly {
+		t.Fatalf("persisted record after ON = %+v, %v", raw, err)
+	}
+	if _, err := r.runner.Deliver(r.id, Delivery{Text: "mail", From: "peer"}); err != nil {
+		t.Fatal(err)
+	}
+	if in := r.awaitInput(); !strings.Contains(in, whiteboardFirstDirective) {
+		t.Fatalf("explicit ON lost the directive: %q", in)
+	}
+	r.rev.Add(1)
 	r.finish("ok")
 
 	// Runner.Send and POST /agents/<id>/send stamp User:true; spawn/Deliver leave User:false.
@@ -580,7 +596,7 @@ func TestIdleBoardRevisionChangeDropsStaleAdvisory(t *testing.T) {
 	}
 
 	// Same revision delivers the advisory once.
-	got := c.turnInput("still stale", false)
+	got := c.turnInput("still stale")
 	if !strings.Contains(got, whiteboardOnlyAdvisory) {
 		t.Fatalf("expected advisory at unchanged revision: %q", got)
 	}
@@ -594,7 +610,7 @@ func TestIdleBoardRevisionChangeDropsStaleAdvisory(t *testing.T) {
 		t.Fatal("expected staged advisory")
 	}
 	rev.Store(6)
-	got = c.turnInput("after idle board update", false)
+	got = c.turnInput("after idle board update")
 	if strings.Contains(got, whiteboardOnlyAdvisory) || c.passive.advisoryPending() {
 		t.Fatalf("stale advisory was not dropped after idle revision change: %q pending=%v", got, c.passive.advisoryPending())
 	}
@@ -681,7 +697,7 @@ func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *
 		if len(sends) != 1 || c.passive.pending() != 1 {
 			t.Fatalf("idle restore sent input or consumed receipts: sends=%v pending=%d", sends, c.passive.pending())
 		}
-		text := c.turnInput("next task", false)
+		text := c.turnInput("next task")
 		for _, want := range []string{`<ws-restore cause="restart">`, whiteboardFirstDirective, "Respond to the user in Korean.", "next task", "still waiting"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("next input lacks %q: %q", want, text)
@@ -869,7 +885,7 @@ func TestCreateLeadWhiteboardFirst(t *testing.T) {
 	}
 	var wakeDirective string
 	if !cOn.do(func() {
-		wakeDirective = cOn.turnInput("wake mail", false)
+		wakeDirective = cOn.turnInput("wake mail")
 	}) {
 		t.Fatal("cOn.do failed")
 	}
@@ -1152,7 +1168,7 @@ func TestWhiteboardOnlyLiveToggleKeepsAmbientSingleAndConventionFree(t *testing.
 	var got string
 	if !c.do(func() {
 		c.passive.putAdvisory(0, whiteboardOnlyAdvisory, 1, true)
-		got = c.turnInput("ambient advisory", false)
+		got = c.turnInput("ambient advisory")
 	}) {
 		t.Fatal("turnInput did not complete")
 	}
@@ -1219,7 +1235,7 @@ func TestSetWhiteboardOnlyPersistFailureKeepsMemoryConsistentAndRetrySucceeds(t 
 		t.Fatalf("after failed toggle disk Record.WhiteboardOnly = %v (err=%v), want false", rec.WhiteboardOnly, err)
 	}
 	var wakeInput string
-	if !c.do(func() { wakeInput = c.turnInput("wake", false) }) {
+	if !c.do(func() { wakeInput = c.turnInput("wake") }) {
 		t.Fatal("c.do failed")
 	}
 	if strings.Contains(wakeInput, whiteboardFirstDirective) {
@@ -1241,7 +1257,7 @@ func TestSetWhiteboardOnlyPersistFailureKeepsMemoryConsistentAndRetrySucceeds(t 
 	if rec, err := h.readRecord(lead.ID); err != nil || !rec.WhiteboardOnly {
 		t.Fatalf("after retry disk Record.WhiteboardOnly = %v (err=%v), want true", rec.WhiteboardOnly, err)
 	}
-	if !c.do(func() { wakeInput = c.turnInput("wake", false) }) {
+	if !c.do(func() { wakeInput = c.turnInput("wake") }) {
 		t.Fatal("c.do failed")
 	}
 	if !strings.Contains(wakeInput, whiteboardFirstDirective) {
@@ -1299,5 +1315,41 @@ func TestBeginTurnClearsBoardRevisionWhenQuietReplayingOrWrapHold(t *testing.T) 
 				t.Fatalf("advisoryPending = %v, want %v", got, tc.wantOK)
 			}
 		})
+	}
+}
+
+func TestSetWhiteboardOnlyBumpsRevisionClearsAdvisoryAndPersists(t *testing.T) {
+	t.Parallel()
+	r := newWBRig(t)
+	c := r.runner.conv(r.id)
+	rev := func() int64 {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.wbOnlyRev
+	}
+	r0 := rev()
+	r.setMode(false)
+	r1 := rev()
+	if r1 <= r0 || r.sticky() {
+		t.Fatalf("OFF: rev %d -> %d sticky=%v", r0, r1, r.sticky())
+	}
+	r.setMode(false) // no-op keeps the revision
+	if rev() != r1 {
+		t.Fatalf("no-op OFF bumped the revision: %d -> %d", r1, rev())
+	}
+	r.setMode(true)
+	if r2 := rev(); r2 <= r1 || !r.sticky() {
+		t.Fatalf("ON: rev %d -> %d sticky=%v", r1, r2, r.sticky())
+	}
+	if raw, err := r.readRecord(r.id); err != nil || !raw.WhiteboardOnly {
+		t.Fatalf("persisted record = %+v, %v", raw, err)
+	}
+	c.passive.putAdvisory(c.openGen(), whiteboardOnlyAdvisory, 0, false)
+	if !r.advisoryPending() {
+		t.Fatal("advisory not staged")
+	}
+	r.setMode(false)
+	if r.advisoryPending() {
+		t.Fatal("explicit OFF left the advisory pending")
 	}
 }

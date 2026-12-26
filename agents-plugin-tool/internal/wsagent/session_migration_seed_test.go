@@ -379,7 +379,7 @@ func TestMigrationNoticeRetainedOnRejectedSendAndSteerLifecycle(t *testing.T) {
 			},
 		},
 	}
-	first := c.turnInput("hello", false)
+	first := c.turnInput("hello")
 	for _, want := range []string{
 		"cloned from another workspace",
 		"key-dst-111",
@@ -398,14 +398,14 @@ func TestMigrationNoticeRetainedOnRejectedSendAndSteerLifecycle(t *testing.T) {
 	}
 
 	// Retry still emits the notice.
-	retry := c.turnInput("hello retry", false)
+	retry := c.turnInput("hello retry")
 	if !strings.Contains(retry, "Session migration notice:") {
 		t.Fatalf("retry after rejected send omitted notice:\n%s", retry)
 	}
 
 	// Rejected durable steer retains MigrationNotice; accepted steer clears it.
 	c.compactionAmbientSettled(false)
-	steered := c.steerWithDirective("mail steer", nil)
+	steered := c.steerWithDirective("mail steer")
 	if !strings.Contains(steered, "Session migration notice:") {
 		t.Fatalf("steer omitted migration notice:\n%s", steered)
 	}
@@ -414,7 +414,7 @@ func TestMigrationNoticeRetainedOnRejectedSendAndSteerLifecycle(t *testing.T) {
 	if c.rec.MigrationNotice == nil {
 		t.Fatal("dropped steer cleared MigrationNotice")
 	}
-	steered2 := c.steerWithDirective("mail steer 2", nil)
+	steered2 := c.steerWithDirective("mail steer 2")
 	if !strings.Contains(steered2, "Session migration notice:") {
 		t.Fatalf("second steer after drop omitted migration notice:\n%s", steered2)
 	}
@@ -423,7 +423,7 @@ func TestMigrationNoticeRetainedOnRejectedSendAndSteerLifecycle(t *testing.T) {
 	if c.rec.MigrationNotice != nil {
 		t.Fatalf("accepted steer did not clear MigrationNotice: %+v", c.rec.MigrationNotice)
 	}
-	if after := c.turnInput("after steer", false); strings.Contains(after, "Session migration notice:") {
+	if after := c.turnInput("after steer"); strings.Contains(after, "Session migration notice:") {
 		t.Fatalf("turn after accepted steer repeated notice:\n%s", after)
 	}
 
