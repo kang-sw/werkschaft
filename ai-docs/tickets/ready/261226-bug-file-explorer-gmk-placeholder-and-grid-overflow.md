@@ -230,3 +230,35 @@ The `browser` tag is required: `TestFilesExplorerInstances`,
 `TestFilesSortGroupBrowser` and the new acceptance are not compiled without it.
 The browser tests must run, not skip. No windowed or headful browser, and no
 unfiltered `-tags browser` sweep.
+
+### Result (94d3cec4d7) - 2026-12-26
+
+Landed in `ee060b91e8` (fix and tests) and `94d3cec4d7` (test-only wait fix).
+
+- Unavailable marks draw nothing; only the pending `'…'` is still a placeholder.
+- Miller and Details have a trailing 14px mark track per (9531), so marks stay on
+  the 22px row at every breakpoint.
+- Tree rows start with the chevron, and directory rows draw their marks on every
+  render. `rowEl`, `directoryEntry` and `patchMarks` share one closure-local
+  helper, `appendMark`.
+- The `overlayUnsupported` branch clears `marksPending` and repaints once per
+  listing.
+
+Reproduction: every cause held on base `e406e9e11d`. The browser acceptance
+reported 303 failed checks there. The stale `'…'` on an unsupported route was
+reproduced in the VM fixture, not in a browser.
+
+Verification on the final content: the ticket's browser pattern passes (13 tests,
+none skipped); `npm run verify`, the `internal/frontendcontract` package, the
+asset parity check, `TestBoardJSONGoldenParity` and
+`TestCSSClassesDoNotCollideAcrossModules` pass. Before and after captures were
+compared by eye.
+
+`TestFilesSortGroupBrowser` failed 5/5 on the base files as well. It read the
+date groups before the git overlay had added the deleted file. Holding the
+overlay route confirmed the cause; with a condition wait it passes 5/5.
+
+Review: correctness, fit, test and performance at large over
+`e406e9e11d..94d3cec4d7`, all clean. Optional Minors left as they are: a redundant
+`patchMarks` pass when the unsupported branch runs inside `render()`, a test
+helper that duplicates `writeFile`, and no mark geometry check at 481-600px.
