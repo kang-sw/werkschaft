@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 42886c57717bebe4
 sage-review-completeness-reviewed: 42886c57717bebe4
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Port the capture overlay real-Electron harness geometry checks to Windows
@@ -77,3 +78,22 @@ Verification:
 - Desktop `npm test` and `TestJSTestwaitRatchet` stay green.
 
 Report each step pass/fail per scale with evidence paths.
+
+### Result (75e03e6e6d) - 2026-12-26
+
+Landed (test-only, `agents-plugin-tool/desktop/test/`):
+
+- `acceptance/window-camera-geometry.cjs` (e426cf48e6): pure helper `deriveSecondaryCrop({main, secondary, zoom, target?})` / `compareSecondaryCrop(derived, measured)` deriving the drag inputs, secondary/main viewports, crop rect and crop image size from native content bounds, work area and `scaleFactor` plus the applied zoom (`(8138)`, `(8182)`); exact at integral density, 1 CSS px tolerance otherwise.
+- `window-camera-geometry.test.cjs` (7d288c41f4): 9 headless `node:test` cases pinning the macOS constants and accepting the measured Windows 125% metrics (`(8180)`).
+- `acceptance/window-camera.electron.cjs`: helper wired into `applySecondary()`; check detail records requested/measured content bounds, work area, `scaleFactor` and `clamped`; `MAC_GEOMETRY`/`macGeometry` gate and its skipped branch removed, `notRun`/exit-2 plumbing kept (`(8181)`, 7d288c41f4). 5.T0 peer full-capture size now uses the exact `visualViewport` (80fa9d535d; fixed a 603 vs 602 mismatch under the 150% work-area clamp). Per lead `(8308)`, the staleApply `retired receiver` wait null-safes `#camera` and treats only an `executeJavaScript` "Script failed to execute" rejection during shell navigation as not-yet, still bounded by the shared deadline with both conditions required (75e03e6e6d); this mid-navigation stall had blocked 125%/150% before step 4.
+- develop merged twice (12eb007b15 for feb211ee01 leave guard, conflict resolved keeping `requestedSize` and `leaveGuard` wiring; 3b66e8c524 for 3dfc76cf61).
+
+Verification:
+
+- Local (Home Mac, at 75e03e6e6d): `node --check` on the harness ok; `node --test test/window-camera-geometry.test.cjs` 9/9; desktop `npm test` 1256 tests / 1250 pass / 0 fail / 6 skipped, 0 warnings; `go test ./internal/frontendcontract -run '^TestJSTestwaitRatchet$'` ok; acceptance SKIP path without `WS_ELECTRON_ACCEPTANCE` ok. No live macOS Electron run (`(8180)`).
+- ThinkPad Windows interactive session (attempt 4, OID 75e03e6e6d verified, merged harness incl. leave-guard steps), original scale 125% recorded, restore in `finally` plus scheduled-task safety net:
+  - 100%: ACCEPTANCE PASS 42 named checks; `4.secondary-zoom-crop-pinned-ack-retry` exact (tolerance 0), rect {40,96,128,64}, size [160,80], unclamped.
+  - 125%: ACCEPTANCE PASS 42; density 1.5625, tolerance 1; derived rect {39,95,129,66} vs measured {39,95,130,66}, size [201,101], viewports 577x578 / [883,578], unclamped.
+  - 150%: ACCEPTANCE PASS 42; work area 1280x672 clamps both windows (requested 1100x720 / 720x720 -> 1100x636 / 720x636 DIP, `clamped: true` in detail); density 1.875, tolerance 1; rect {40,95,129,66}, size [241,121]; 5.T0 passed.
+  - Restored scale 125% (read back 125, AppliedDPI 120); clipboard unchanged (empty before and after). Earlier attempts 2-3 at prior heads: 100% passed, 125%/150% hit the retired-receiver stall fixed above. Logs kept locally (attempts 2-4); the ThinkPad clone and evidence were deleted after the run per lead.
+- Review: lite (`code-review-lite`, medium) over 3dfc76cf61..75e03e6e6d clean, receipt recorded; one Minor: the tolerance applies to all compared values once any input is inexact (lead decision `(8182)`).
