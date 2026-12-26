@@ -617,7 +617,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T13:35:28Z",
         "impl": {
           "branch": "impl/develop/smoky-affix-musty"
@@ -676,32 +676,6 @@
     },
     "261227-chore-frontend-builder-rust-toolchain": {
       "registered_at": "2026-12-26T15:16:20Z"
-    },
-    "261227-feat-remove-session-rail-vanilla-header-badge": {
-      "registered_at": "2026-12-26T15:13:57Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T15:36:39Z",
-        "impl": {
-          "branch": "impl/develop/cacti-tweet-pogo"
-        }
-      }
-    },
-    "261227-feat-sidecar-pre-auto-dismiss-router-card": {
-      "registered_at": "2026-12-26T15:04:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T15:32:58Z",
-        "impl": {
-          "branch": "impl/develop/say-aware-cleft"
-        }
-      }
     },
     "261227-refactor-scenery-world-direct-rustc-build": {
       "registered_at": "2026-12-26T15:15:32Z"
