@@ -41,6 +41,9 @@ type lossFixture struct {
 	claimed []string
 	// crashed is the record on disk when crashAt stopped the loop.
 	crashed []byte
+	// continuations counts every automatic continuation prompt written to any
+	// holder (including holders later stopped/deleted by fakeHolders.Stop).
+	continuations atomic.Int64
 }
 
 func newLossFixture(t *testing.T, role string, stored bool, edit ...func(*leadHarness)) *lossFixture {
@@ -62,6 +65,27 @@ func newLossFixture(t *testing.T, role string, stored bool, edit ...func(*leadHa
 	}
 	for _, fn := range edit {
 		fn(f.h)
+	}
+	wantCont := wsToolLossContinuePrompt(role != "lead")
+	prevOnInput := f.h.holders.onInput
+	f.h.holders.onInput = func(id string, data []byte, eof bool) {
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if line == "" {
+				continue
+			}
+			var d struct {
+				Type    string `json:"type"`
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			}
+			if json.Unmarshal([]byte(line), &d) == nil && d.Type == "user" && d.Message.Content == wantCont {
+				f.continuations.Add(1)
+			}
+		}
+		if prevOnInput != nil {
+			prevOnInput(id, data, eof)
+		}
 	}
 	f.h.startAt(initToolsEndpoint)
 	if role == "lead" {
@@ -195,10 +219,19 @@ func (f *lossFixture) requireDone() {
 	}
 }
 
+// continuationCount returns the number of automatic continuation prompts
+// written to any process of the conversation, including stopped holders.
+func (f *lossFixture) continuationCount() int {
+	return int(f.continuations.Load())
+}
+
 // requireNoContinuation checks that no process of the conversation ever got
 // the automatic prompt.
 func (f *lossFixture) requireNoContinuation() {
 	f.t.Helper()
+	if got := f.continuationCount(); got != 0 {
+		f.t.Fatalf("automatic continuation count = %d, want 0\nlog: %s", got, f.h.log)
+	}
 	for _, op := range f.h.holders.opList() {
 		if holder, ok := strings.CutPrefix(op, "launch "); ok && slices.Contains(f.h.userInputs(holder), wsToolLossContinuePrompt(f.role != "lead")) {
 			f.t.Fatalf("automatic continuation on %s\nlog: %s", holder, f.h.log)
@@ -1508,21 +1541,6 @@ func setNativeCompactionModes(t *testing.T, h *leadHarness) {
 	NotifyCompactionConfigChanged()
 }
 
-func countContinuationPrompts(h *leadHarness, worker bool) int {
-	want := wsToolLossContinuePrompt(worker)
-	count := 0
-	for _, op := range h.holders.opList() {
-		if holder, ok := strings.CutPrefix(op, "launch "); ok {
-			for _, input := range h.userInputs(holder) {
-				if input == want {
-					count++
-				}
-			}
-		}
-	}
-	return count
-}
-
 func TestWSToolLossNativeCompactReloadPreservesRecovery(t *testing.T) {
 	t.Parallel()
 	for _, after := range []bool{false, true} {
@@ -1573,7 +1591,7 @@ func TestWSToolLossNativeCompactReloadPreservesRecovery(t *testing.T) {
 			f.end(second, endLines("u2", "recovered after reload")...)
 			f.requireMails("recovered after reload")
 			f.requireDone()
-			if got := countContinuationPrompts(f.h, true); got != 1 {
+			if got := f.continuationCount(); got != 1 {
 				t.Fatalf("automatic continuation count = %d, want 1", got)
 			}
 		})
@@ -1642,7 +1660,7 @@ func TestWSToolLossNativeCompactReloadPreservesRecovery(t *testing.T) {
 					f.requireMails("recovered after reload")
 				}
 				f.requireDone()
-				if got := countContinuationPrompts(f.h, role == "worker"); got != 1 {
+				if got := f.continuationCount(); got != 1 {
 					t.Fatalf("automatic continuation count = %d, want 1", got)
 				}
 			})
@@ -1675,7 +1693,7 @@ func TestWSToolLossContinuingInternalCompactionClearsOnce(t *testing.T) {
 		if lt := f.h.record(f.id).LastTurn; lt == nil || lt.Mark < mailMark {
 			t.Fatalf("LastTurn = %+v, want Mark >= %d", lt, mailMark)
 		}
-		if got := countContinuationPrompts(f.h, true); got != 1 {
+		if got := f.continuationCount(); got != 1 {
 			t.Fatalf("automatic continuation count = %d, want 1", got)
 		}
 	})
