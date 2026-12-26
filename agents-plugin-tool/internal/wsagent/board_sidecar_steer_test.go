@@ -53,7 +53,7 @@ func registerBoardSteerLead(t *testing.T, c *conv, revision func(string, string)
 func queueBoardSteer(t *testing.T, c *conv, text string) string {
 	t.Helper()
 	name, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
-		Parts: []string{text}, User: true, Steer: true, WhiteboardFirst: true,
+		Parts: []string{text}, User: true, Steer: true,
 		SentAt: 1700000000000,
 	}, c.r.opts.Now())
 	if err != nil {
@@ -79,7 +79,9 @@ func TestBoardSidecarSteerDelivery(t *testing.T) {
 				c, p := newBoardSteerLead(t, transport)
 				first := sidecarInteraction(t, c, "A")
 				first.Admit()
-				c.setWhiteboardOnly(false)
+				if _, err := c.setWhiteboardOnlyOp(true); err != nil {
+					t.Fatal(err)
+				}
 				checkA := func() {
 					t.Helper()
 					if boardSteerSnapshot(t, c, "A") != first {

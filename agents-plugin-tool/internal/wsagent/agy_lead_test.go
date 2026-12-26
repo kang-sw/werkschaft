@@ -478,6 +478,7 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 		manual := tc.manual
 		t.Run(name, func(t *testing.T) {
 			h, f := newAgyLeadHarness(t)
+			h.whiteboardDefault = true
 			if tc.cutover {
 				agy := h.opts.Backends[BackendAgy]
 				_, real := AgyBackend{}.registration()

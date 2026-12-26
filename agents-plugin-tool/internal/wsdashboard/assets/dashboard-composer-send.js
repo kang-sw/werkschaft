@@ -407,7 +407,6 @@
     }
     var body = { utcOffsetMinutes: -new Date().getTimezoneOffset(), text: t, chips: list, topics: wireTopicNotes(notes), mentions: said };
     if (typeof boardIncarnation === "string") body.boardIncarnation = boardIncarnation;
-    if (typeof wbOnlyOn === "function" && wbOnlyOn()) body.whiteboard_first = true;
     if (opts && opts.steer) body.steer = true;
     // A handoff is a direct Lead follow-up (a steer when sent as one).
     // Its gist prefixes the text (remaining cap only) for daemons that ignore it.

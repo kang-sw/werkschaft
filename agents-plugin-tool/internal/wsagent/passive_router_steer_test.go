@@ -103,7 +103,7 @@ func TestPassiveRouterUserDirectSteer(t *testing.T) {
 				c.handle(Event{UserTaken: "masked echo", userTakenID: tag})
 			}
 			checkRouterPending(t, c, "")
-			if next := c.turnInput("next turn", false); strings.Contains(next, "<ws-router>") || strings.Contains(next, "-initial") {
+			if next := c.turnInput("next turn"); strings.Contains(next, "<ws-router>") || strings.Contains(next, "-initial") {
 				t.Fatalf("accepted steer repeated on next turn: %s", next)
 			}
 		})
@@ -231,7 +231,7 @@ func TestPassiveRouterSteerOverlapAndNewerVersions(t *testing.T) {
 				checkRouterPending(t, c, "")
 				return
 			}
-			if got := c.turnInput("overlapping turn", false); strings.Contains(got, "<ws-router>") || strings.Contains(got, "-second") {
+			if got := c.turnInput("overlapping turn"); strings.Contains(got, "<ws-router>") || strings.Contains(got, "-second") {
 				t.Fatalf("turn borrowed versions owned by pending steers: %s", got)
 			}
 			stageOtherPassiveInput(c, "latest", 3)
@@ -242,7 +242,7 @@ func TestPassiveRouterSteerOverlapAndNewerVersions(t *testing.T) {
 				t.Fatalf("out-of-order receipt affected unrelated versions: %s", left)
 			}
 			acceptRouterSteer(c, transport, first)
-			if next := c.turnInput("later", false); strings.Contains(next, "<ws-router>") || strings.Count(next, "-latest") != 3 {
+			if next := c.turnInput("later"); strings.Contains(next, "<ws-router>") || strings.Count(next, "-latest") != 3 {
 				t.Fatalf("late receipt consumed newer versions or repeated a stage: %s", next)
 			}
 		})
@@ -283,7 +283,7 @@ func TestPassiveRouterSteerRequeue(t *testing.T) {
 				strings.Contains(q[0].Text, "<ws-router>") || strings.Contains(q[0].Text, "-initial") {
 				t.Fatalf("expected only clean user input on requeue: %+v", q)
 			}
-			if retry := c.turnInput(q[0].Text, false); !strings.HasPrefix(retry, block+"\n\n"+q[0].Text) {
+			if retry := c.turnInput(q[0].Text); !strings.HasPrefix(retry, block+"\n\n"+q[0].Text) {
 				t.Fatalf("refused steer kept a reservation: %s", retry)
 			}
 		})
@@ -297,7 +297,7 @@ func TestPassiveRouterDurableFailedWriteRetry(t *testing.T) {
 	queueBoardSteer(t, c, "durable retry")
 	s := requireRouterSteer(t, p, 1, "durable retry")
 	checkRouterPending(t, c, block)
-	if got := c.turnInput("another send", false); strings.Contains(got, "<ws-router>") || strings.Contains(got, "-initial") {
+	if got := c.turnInput("another send"); strings.Contains(got, "<ws-router>") || strings.Contains(got, "-initial") {
 		t.Fatal("another send took versions still owned by the durable journal")
 	}
 	c.turn = false

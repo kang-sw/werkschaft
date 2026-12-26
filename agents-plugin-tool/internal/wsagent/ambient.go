@@ -85,12 +85,11 @@ func (c *conv) refreshAmbient() {
 // passive dashboard receipts and board notices, then the turn body; ambient
 // stays last. These additions stay out of dashboard and history user text.
 //
-// whiteboard is the whiteboard-only state the turn's entries leave; a lead in
-// the sticky whiteboard-only state (Record.WhiteboardOnly) gets the directive
-// on every turn, not just the one a flagged message opens. The directive joins
-// the ambient block once, model-only.
-func (c *conv) turnInput(text string, whiteboard bool) string {
-	whiteboardOnly := c.rec.Lead && (whiteboard || c.rec.WhiteboardOnly)
+// A lead in whiteboard-only mode (Record.WhiteboardOnly) gets the directive on
+// every turn; message inputs never change the mode. The directive joins the
+// ambient block once, model-only.
+func (c *conv) turnInput(text string) string {
+	whiteboardOnly := c.rec.Lead && c.rec.WhiteboardOnly
 	if block, took := c.passiveForSend(whiteboardOnly, !c.rec.Lead && c.rec.Parent != nil); block != "" || len(took) > 0 {
 		// Passive receipts and board notices ride this send; they are
 		// acknowledged only once the send is accepted (passiveTook). Takes
@@ -135,7 +134,7 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 }
 
 // whiteboardFirstDirective is what a message sent with the composer's
-// whiteboard-only toggle on adds to the model's input.
+// whiteboard-only mode adds to the model's input.
 const whiteboardFirstDirective = "The user reads your output through the whiteboard only. Use wb:log for status milestones, wb:reply for brief direct answers (~1 paragraph), and wb:panel for longer explanations or durable content; keep plain-text output to a minimum."
 
 func (c *conv) boardDirective() string {
@@ -164,14 +163,13 @@ func ambientWithDirective(block, directive string) string {
 // steerWithDirective appends the whiteboard-only and/or parallel-worktree
 // directives inside a single <ws-ambient> block to a steered text when
 // applicable; otherwise the text is returned unchanged. It does not persist
-// whiteboard state: the steering paths call noteSteerWhiteboard first, and
-// folding recs again over the result changes nothing.
-func (c *conv) steerWithDirective(text string, recs []wsinbox.Record) string {
-	return c.steerWithAmbientDirective(text, recs, c.compactionAmbientBlock())
+// whiteboard state: the directive follows Record.WhiteboardOnly alone.
+func (c *conv) steerWithDirective(text string) string {
+	return c.steerWithAmbientDirective(text, c.compactionAmbientBlock())
 }
 
-func (c *conv) steerWithAmbientDirective(text string, recs []wsinbox.Record, directive string) string {
-	whiteboard := c.rec.Lead && whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs)
+func (c *conv) steerWithAmbientDirective(text, directive string) string {
+	whiteboard := c.rec.Lead && c.rec.WhiteboardOnly
 	if !whiteboard && directive == "" {
 		return text
 	}
@@ -185,9 +183,10 @@ func (c *conv) steerWithAmbientDirective(text string, recs []wsinbox.Record, dir
 }
 
 // directedSteer builds the durable steer for recs: Text carries the directive
-// when flagged and Clean the plain text a requeue falls back to.
+// when the lead is in whiteboard-only mode (or a compaction ambient applies),
+// and Clean is the plain text a requeue falls back to.
 func (c *conv) directedSteer(text string, recs []wsinbox.Record, mark uint64) durableSteer {
-	steer := durableSteer{Text: c.steerWithDirective(text, recs), Mark: mark}
+	steer := durableSteer{Text: c.steerWithDirective(text), Mark: mark}
 	steer.Text, steer.passive = c.passiveSteer(steer.Text, recs)
 	if steer.Text != text {
 		steer.Clean = text

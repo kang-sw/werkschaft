@@ -186,7 +186,7 @@ func TestCompanionBrainTurnOmitsToneReminderFromAmbient(t *testing.T) {
 
 	brain := &conv{r: r, rec: Record{Lead: true, Backend: BackendClaude, CompanionRole: companionRoleWork}, ambient: block}
 	brain.ambientLang.Store(&lang)
-	got := brain.turnInput("hello", false)
+	got := brain.turnInput("hello")
 	if strings.Contains(got, "Companion voice") {
 		t.Fatalf("Brain per-turn <ws-ambient> must not inject Companion voice reminder: %q", got)
 	}
@@ -198,7 +198,7 @@ func TestCompanionBrainTurnOmitsToneReminderFromAmbient(t *testing.T) {
 	}
 	// With no workflow.lang block and no live source, no <ws-ambient> is added.
 	bare := &conv{r: r, rec: Record{Lead: true, Backend: BackendClaude, CompanionRole: companionRoleWork}}
-	if got := bare.turnInput("hi", false); got != "hi" {
+	if got := bare.turnInput("hi"); got != "hi" {
 		t.Fatalf("bare Brain turn = %q, want %q", got, "hi")
 	}
 }

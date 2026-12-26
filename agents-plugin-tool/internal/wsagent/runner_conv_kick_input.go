@@ -373,9 +373,6 @@ func (c *conv) kickInput() {
 		}
 	}
 	workerInstruction := strings.Join(workerInstructionParts, "\n\n")
-	// The sticky whiteboard-only state this turn's user input leaves; a turn
-	// woken by mail, reports or a notice keeps it as it was.
-	whiteboard := c.setWhiteboardOnly(whiteboardOnlyAfter(c.rec.WhiteboardOnly, inputs))
 	if !durable && cmd != nil && cmd.Name == "clear" && c.authenticatedPendingAccountSlot("clear") != "" {
 		// Intercept /clear before it reaches RunCommand (which codex does not
 		// support and claude would execute on the existing process), forcing a
@@ -515,7 +512,7 @@ func (c *conv) kickInput() {
 			}
 			c.passiveTook = nil
 			if ordinary {
-				text = c.turnInput(text, whiteboard)
+				text = c.turnInput(text)
 			}
 			interactive := c.rec.Lead && slices.ContainsFunc(queue[:len(queue)-len(rest)], func(input QueuedInput) bool { return input.Operator })
 			committed, err = c.admitDurableTurn(text, rest, mark, startedAt, len(mail) > 0, len(reports) > 0, false, interactive)
@@ -534,13 +531,13 @@ func (c *conv) kickInput() {
 		c.syncAwake()
 		c.passiveTook = nil
 		if cmd == nil {
-			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n"), whiteboard))
+			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n")))
 		} else if text, ok := c.playbookTurn(*cmd); ok {
 			// The runner expands a playbook command itself: the harness
 			// has no such command, and the turn carries the playbook's
 			// body.
 			ordinary = true
-			err = c.sendNativePrompt(c.turnInput(text, whiteboard))
+			err = c.sendNativePrompt(c.turnInput(text))
 		} else {
 			err = c.runCommand(*cmd)
 		}

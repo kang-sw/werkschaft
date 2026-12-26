@@ -484,7 +484,7 @@ func (r *Runner) SetConvHistoryAccess(id string, enabled bool) (State, error) {
 	})
 }
 
-// SetWhiteboardOnly updates a hosted lead session's sticky whiteboard_only flag
+// SetWhiteboardOnly updates a hosted lead session's whiteboard_only mode
 // immediately without stopping or restarting a running process.
 func (r *Runner) SetWhiteboardOnly(id string, enabled bool) (State, error) {
 	return r.act(id, func(c *conv) error {
