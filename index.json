@@ -431,6 +431,9 @@
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
+    "261226-feat-code-symbols-tool-split-and-fixes": {
+      "registered_at": "2026-12-26T06:10:01Z"
+    },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
       "lease": {
