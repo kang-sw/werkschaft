@@ -25,7 +25,9 @@ function take(rid, route, dir) {
   r.taken = true; return r;
 }
 async function answer(r, body) { r.resolve({ ok: true, json: () => body }); await settle(); }
-async function refuse(r) { r.resolve({ ok: false, status: 404, text: () => Promise.resolve('refused') }); await settle(); }
+async function refuse(r, body = 'not found\n') { r.resolve({ ok: false, status: 404, text: () => Promise.resolve(body) }); await settle(); }
+// What a daemon without the route answers, as opposed to a refused folder.
+const NO_ROUTE = '404 page not found\n';
 function listing(root, entries, session) { return { root, name: root.split('/').pop(), abs: root, sep: '/', session: !!session, entries: entries || [{ name: 'src', dir: true }, { name: 'main.go' }, { name: '.env' }, { name: 'ignored', dir: true, ign: true }] }; }
 function event(n, type, extra) { var e = Object.assign({ target: n, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} }, extra); n.fire(type, e); return e; }
 function key(n, key) { return event(n, 'keydown', { key }); }
@@ -538,7 +540,7 @@ async function gitMarksChecks() {
   var fresh = take('marks', 'git-marks', 'src');
   await answer(stale, overlay('', {}, [{ name: 'stale', gone: true }]));
   check('navigation rejects stale overlay', !!x.at('[data-entry="stale"]'), false);
-  await refuse(fresh);
+  await refuse(fresh, NO_ROUTE);
   check('404 keeps filenames but marks unavailable', x.at('[data-entry="src/inside"]').getAttribute('data-marks'), 'unavailable');
   check('unavailable marks draw nothing', !!x.at('[data-entry="src/inside"]').querySelector('.gmk'), false);
   var before = requests.filter(r => r.url.pathname.endsWith('/git-marks')).length;
@@ -591,7 +593,7 @@ async function gitMarksChecks() {
   win.overlayHarness(folders);
   var waiting = () => queued.at('[data-path="d/child"]');
   check('queued listing is drawn pending', [waiting().getAttribute('data-marks'), waiting().querySelector('.gmk').textContent], ['pending', '…']);
-  await refuse(take('queued-marks', 'git-marks', ''));
+  await refuse(take('queued-marks', 'git-marks', ''), NO_ROUTE);
   check('unsupported overlay leaves no pending mark on queued listings', ['c/child', 'd/child'].map(p => { var row = queued.at('[data-path="' + p + '"]'); return [row.getAttribute('data-marks'), !!row.querySelector('.gmk')]; }), [['unavailable', false], ['unavailable', false]]);
   for (var held of ['a', 'b']) await answer(take('queued-marks', 'git-marks', held), overlay(held));
   queued.instance.destroy();
