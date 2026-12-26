@@ -71,7 +71,8 @@
 .hs-del { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 8%, var(--wb-card)); }
 .hs-del p { flex: 1 1 240px; margin: 0; font-size: 12.5px; }
 .hs-del .hs-del-err { flex-basis: 100%; color: var(--wb-fail); }
-.hs-hold.d-hold-btn::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 30%, transparent); transform: scaleX(0); transform-origin: left; pointer-events: none; }
+.hs-hold.d-hold-btn { isolation: isolate; }
+.hs-hold.d-hold-btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 30%, transparent); transform: scaleX(0); transform-origin: left; pointer-events: none; }
 .hs-hold.d-hold-active::before { animation: hs-hold-bar var(--d-hold-dur, 1500ms) linear forwards; }
 .hs-hold.d-hold-ready { background: var(--wb-fail); color: #fff; }
 .hs-hold.d-hold-ready::before { background: var(--wb-fail); transform: scaleX(1); animation: none; }
