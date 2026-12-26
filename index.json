@@ -248,7 +248,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T07:54:02Z"
+        "touched_at": "2026-12-26T07:54:34Z",
+        "impl": {
+          "branch": "impl/develop/waltz-yoyo-quirk"
+        }
       }
     },
     "261213-chore-wire-pure-node-dashboard-tests-into-verify": {
