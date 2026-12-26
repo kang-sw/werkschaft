@@ -1609,6 +1609,78 @@ func TestTokenAllowlistWorktreeChildrenClose(t *testing.T) {
 	}
 }
 
+// tokenVerdicts posts a malformed body to every token op, so no op acts, and
+// reports which ones the allowlist check admits.
+func tokenVerdicts(t *testing.T, r *Runner, token string) map[string]bool {
+	t.Helper()
+	h := &harness{t: t, runner: r}
+	admitted := map[string]bool{}
+	for _, tc := range tokenOpCases {
+		code, body := h.tokenPost("127.0.0.1:5555", token, tc.op, []byte("{"))
+		if code == http.StatusForbidden {
+			requireRefused(t, code, body, tc.op, tc.accepted...)
+			continue
+		}
+		requireAdmitted(t, h, token, tc.op, tc.noDecode)
+		admitted[tc.op] = true
+	}
+	return admitted
+}
+
+// A worker keeps its token and its allowlist over a daemon restart: the next
+// daemon answers every op as the last one did. Only a record that never saved
+// an allowlist leaves its holder unrestricted.
+func TestTokenAllowlistSurvivesDaemonRestart(t *testing.T) {
+	t.Parallel()
+	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
+		t.Run(backend, func(t *testing.T) {
+			h, _ := workerRecoveryHarness(t, backend)
+			id, holder := spawnHeldRecoveryWorker(t, h, backend, "workdir-write")
+			saved := h.record(id)
+			token, allowlist := saved.Capability, saved.MCPEnv[EnvAllowedTools]
+			if token == "" || allowlist == "" {
+				t.Fatalf("record saved token=%v allowlist=%q", token != "", allowlist)
+			}
+			restart := func() string {
+				t.Helper()
+				h.runner.Close()
+				h.holders.restart()
+				h.startAt("http://127.0.0.1:1")
+				wait(t, "holder scan after restart", h.runner.rejoined)
+				waitRejoinedReplayFinished(t, h, id, "the rejoined worker's replay")
+				if rec := h.record(id); rec.HolderID != holder || rec.Capability != token {
+					t.Fatalf("rejoin kept holder=%v token=%v", rec.HolderID == holder, rec.Capability == token)
+				}
+				_, bound, err := h.runner.tokenHolder(token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return bound
+			}
+
+			before := tokenVerdicts(t, h.runner, token)
+			if !before["agent.list"] || before["list"] {
+				t.Fatalf("launch allowlist admits %v, want agent.list and not list", before)
+			}
+			if bound := restart(); bound != allowlist {
+				t.Fatalf("restored allowlist = %q, want %q", bound, allowlist)
+			}
+			if after := tokenVerdicts(t, h.runner, token); !maps.Equal(after, before) {
+				t.Fatalf("restored token admits %v, want %v", after, before)
+			}
+
+			c := h.runner.conv(id)
+			c.do(func() { c.update(func(rec *Record) { rec.MCPEnv = nil }) })
+			if bound := restart(); bound != "" {
+				t.Fatalf("allowlist of a record without one = %q", bound)
+			}
+			if after := tokenVerdicts(t, h.runner, token); len(after) != len(tokenOpCases) {
+				t.Fatalf("record without an allowlist admits %v, want every op", after)
+			}
+		})
+	}
+}
+
 // A holder restored from a record keeps the allowlist its mcp_env persisted.
 func TestTokenAllowlistRestoredHolder(t *testing.T) {
 	h, w := allowlistHolder(t)
