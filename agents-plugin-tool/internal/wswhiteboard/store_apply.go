@@ -271,8 +271,10 @@ func applyCommands(state *State, cmds []command, env Env, p *problems, defaults 
 		}
 		out.Withdrawn = append(out.Withdrawn, withdrawn...)
 		effects := semanticEffects(previous, work)
-		out.recap.note(cmd, key, effects, topics)
-		if w := panelRecapAliasWarning(cmd); w != "" && len(out.Warnings) < recapWarningCap {
+		if env.StatusAuthor == "" { // a sub-lead cannot set a topic recap, so the advice would be unactionable
+			out.recap.note(cmd, key, effects, topics, work.EntrySeq != before.EntrySeq)
+		}
+		if w := panelRecapAliasWarning(cmd); w != "" && len(out.Warnings) < panelAliasWarningCap {
 			out.Warnings = append(out.Warnings, w)
 		}
 		updates.recordKinds(cmd, effects)

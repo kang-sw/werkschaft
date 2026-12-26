@@ -89,14 +89,14 @@ func TestStatusAttributionPrefixesTitle(t *testing.T) {
 func TestReplyAboutWarning(t *testing.T) {
 	mk := func(inputs, about string) *State {
 		st := &State{}
-		mustApply(t, st, `<wb:topic name="t"><wb:reply `+about+`>answer</wb:reply></wb:topic>`)
-		for ti := range st.Topics {
-			es := st.Topics[ti].MutableEntries()
-			for i := range es {
-				if es[i].IsReply() && inputs != "" {
-					es[i].Inputs = []byte(inputs)
-				}
-			}
+		mustApply(t, st, `<wb:topic name="t"><wb:panel name="p" title="P">x</wb:panel><wb:reply `+about+`>answer</wb:reply></wb:topic>`)
+		// The real stamp path puts batch provenance on the first fresh entry only.
+		es := st.Topics[0].MutableEntries()
+		if es[0].IsReply() {
+			t.Fatalf("first entry must not be the reply: %+v", es[0])
+		}
+		if inputs != "" {
+			es[0].Inputs = []byte(inputs)
 		}
 		return st
 	}
@@ -115,6 +115,49 @@ func TestReplyAboutWarning(t *testing.T) {
 				t.Fatalf("warnings %v, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestReplyAboutWarningThroughApplyStamp drives the real write path: the
+// stamp callback puts batch provenance on the first fresh entry only, never on
+// the reply itself.
+func TestReplyAboutWarningThroughApplyStamp(t *testing.T) {
+	board, err := CreateBoardDB(t.TempDir(), &State{}, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = board.Close() })
+	apply := func(inputs, commands string) []string {
+		t.Helper()
+		out, problems, committed, err := board.Apply(commands, Env{Now: applyTestNow}, func(ctx ApplyInputContext, fresh []Entry) error {
+			if len(fresh) > 0 && inputs != "" {
+				fresh[0].Inputs = []byte(inputs)
+			}
+			return nil
+		})
+		if err != nil || !committed || len(problems) > 0 {
+			t.Fatalf("Apply = committed %v, problems %v, err %v", committed, problems, err)
+		}
+		var got []string
+		for _, w := range out.Warnings {
+			if strings.Contains(w, "wb:reply has no about") {
+				got = append(got, w)
+			}
+		}
+		return got
+	}
+	const named = `[{"inbox_id":"a"}]`
+	if got := apply(named, `<wb:topic name="t"><wb:panel name="p" title="P">x</wb:panel><wb:reply>one</wb:reply></wb:topic>`); len(got) != 1 {
+		t.Fatalf("panel+reply batch with inputs: want 1 warning, got %v", got)
+	}
+	if got := apply(named, `<wb:topic name="t"><wb:log>q</wb:log><wb:reply>two</wb:reply></wb:topic>`); len(got) != 1 {
+		t.Fatalf("reply after log with inputs: want 1 warning, got %v", got)
+	}
+	if got := apply("[]", `<wb:topic name="t"><wb:log>q</wb:log><wb:reply>three</wb:reply></wb:topic>`); len(got) != 0 {
+		t.Fatalf("activation [] batch must not warn: %v", got)
+	}
+	if got := apply(named, `<wb:topic name="t"><wb:log>q</wb:log><wb:reply about="q">four</wb:reply></wb:topic>`); len(got) != 0 {
+		t.Fatalf("reply with about must not warn: %v", got)
 	}
 }
 

@@ -23,7 +23,7 @@ type recapWatch struct {
 // note records one accepted command: its group's recap attribute (key is
 // the group's resolved topic) or the topics it moved, read from its own
 // semantic effects so a panel that changed nothing does not count.
-func (w *recapWatch) note(cmd command, key string, effects []Effect, topics []string) {
+func (w *recapWatch) note(cmd command, key string, effects []Effect, topics []string, appended bool) {
 	if cmd.IsGroup() {
 		if _, ok := cmd.Scope.Extra("recap"); ok && key != "" {
 			if w.present == nil {
@@ -41,6 +41,9 @@ func (w *recapWatch) note(cmd command, key string, effects []Effect, topics []st
 			}
 		}
 	case "wb:state":
+		if !appended { // a state that changed nothing appends no entry
+			return
+		}
 		for _, topic := range topics {
 			w.add(topic, "state")
 		}

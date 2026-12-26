@@ -196,6 +196,58 @@ func TestTopicRecapMissingWarningsCap(t *testing.T) {
 	}
 }
 
+func TestTopicRecapNoOpStateDoesNotWarn(t *testing.T) {
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="a" recap="a"><wb:log>a</wb:log></wb:topic>`)
+	out := mustApply(t, st, `<wb:topic name="a"><wb:state value="waiting"/></wb:topic>`)
+	if got := recapWarnings(out); len(got) != 1 || !strings.Contains(got[0], "state updated") {
+		t.Fatalf("a real state change must warn: %q", got)
+	}
+	out = mustApply(t, st, `<wb:topic name="a"><wb:state value="waiting"/></wb:topic>`)
+	if got := recapWarnings(out); len(got) != 0 {
+		t.Fatalf("a state that changed nothing must not warn: %q", got)
+	}
+}
+
+func TestTopicRecapNoWarningForStatusAuthor(t *testing.T) {
+	st := statusBoard(t)
+	out, problems := Apply(st, `<wb:topic name="work"><wb:panel name="rep" title="Phase">ok</wb:panel></wb:topic>`, statusEnv())
+	if len(problems) > 0 || out.Accepted == 0 {
+		t.Fatalf("status write: accepted %d, problems %v", out.Accepted, problems)
+	}
+	if got := recapWarnings(out); len(got) != 0 {
+		t.Fatalf("a sub-lead cannot set a topic recap, so it must not be told to: %q", got)
+	}
+}
+
+func TestPanelRecapAliasWarningCap(t *testing.T) {
+	st := &State{}
+	var batch strings.Builder
+	for i := range panelAliasWarningCap + 4 {
+		fmt.Fprintf(&batch, `<wb:topic name="t%02d"><wb:panel name="p" recap="Legacy">x</wb:panel></wb:topic>`, i)
+	}
+	out := mustApply(t, st, batch.String())
+	if got := titleWarnings(out); len(got) != panelAliasWarningCap {
+		t.Fatalf("got %d alias warnings, want %d", len(got), panelAliasWarningCap)
+	}
+}
+
+func TestQueryTopicRecapJSONFields(t *testing.T) {
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t" recap="the recap"><wb:log>start</wb:log></wb:topic>`)
+	raw, err := json.Marshal(makeQueryTopic(st, "t", nil, false, TopicStateView{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["recap"] != "the recap" || got["recap_at"] != testNow.Format(time.RFC3339) {
+		t.Fatalf("query JSON recap fields = %v / %v (%s)", got["recap"], got["recap_at"], raw)
+	}
+}
+
 func TestTopicRecapBoardDBRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	makeLegacyBoard(t, dir, &State{})

@@ -32,16 +32,25 @@ func panelRecapAliasWarning(cmd command) string {
 // as changedReplyWarnings bounds its own.
 const replyAboutWarningCap = 16
 
-// replyAboutWarning is the soft warning for a fresh wb:reply entry that has
-// no about although its batch provenance names at least one input. Raw []
-// marks an activation batch that delivered no inputs, and absent Inputs an
-// unstamped batch; neither warns.
-func replyAboutWarning(topic string, e Entry) string {
-	if !e.IsReply() || strings.TrimSpace(e.About) != "" || len(e.Inputs) == 0 {
-		return ""
+// panelAliasWarningCap bounds the panel recap= deprecation warnings one apply
+// returns.
+const panelAliasWarningCap = 16
+
+// entryNamesInputs reports whether a stamped Inputs payload lists at least one
+// input. Raw [] marks an activation batch that delivered none, and absent
+// Inputs an unstamped entry.
+func entryNamesInputs(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
 	}
 	var inputs []json.RawMessage
-	if json.Unmarshal(e.Inputs, &inputs) != nil || len(inputs) == 0 {
+	return json.Unmarshal(raw, &inputs) == nil && len(inputs) > 0
+}
+
+// replyAboutWarning is the soft warning for a fresh wb:reply entry without an
+// about, in a batch whose provenance names at least one input.
+func replyAboutWarning(topic string, e Entry) string {
+	if !e.IsReply() || strings.TrimSpace(e.About) != "" {
 		return ""
 	}
 	return fmt.Sprintf("topic %s entry %s: wb:reply has no about (accepted as stored, do not resend). When answering a user comment or chat input, add a 1-line about=\"...\" summarizing the question", topic, e.ID)
@@ -49,21 +58,47 @@ func replyAboutWarning(topic string, e Entry) string {
 
 // ReplyAboutWarnings lists the missing-about warnings for st's entries newer
 // than floor (an entry sequence), after batch provenance has been stamped.
+// Provenance is stamped on the batch's first fresh entry only, so it is judged
+// per batch: when any fresh entry's Inputs names at least one input, every
+// fresh about-less wb:reply warns. Each topic's entries are scanned newest
+// first and stop at the first entry not newer than floor.
 func ReplyAboutWarnings(st *State, floor int) []string {
 	if st == nil {
 		return nil
 	}
-	var out []string
+	type candidate struct {
+		topic string
+		entry Entry
+	}
+	var cands []candidate
+	hasInputs := false
 	for _, t := range st.Topics {
-		for _, e := range t.Entries {
+		var fresh []candidate
+		for i := len(t.Entries) - 1; i >= 0; i-- {
+			e := t.Entries[i]
 			if folderNumber(e.ID, "e") <= floor {
-				continue
+				break
 			}
-			if w := replyAboutWarning(t.Name, e); w != "" {
-				out = append(out, w)
-				if len(out) == replyAboutWarningCap {
-					return out
-				}
+			if entryNamesInputs(e.Inputs) {
+				hasInputs = true
+			}
+			if e.IsReply() && strings.TrimSpace(e.About) == "" {
+				fresh = append(fresh, candidate{t.Name, e})
+			}
+		}
+		for i := len(fresh) - 1; i >= 0; i-- {
+			cands = append(cands, fresh[i])
+		}
+	}
+	if !hasInputs {
+		return nil
+	}
+	var out []string
+	for _, c := range cands {
+		if w := replyAboutWarning(c.topic, c.entry); w != "" {
+			out = append(out, w)
+			if len(out) == replyAboutWarningCap {
+				break
 			}
 		}
 	}
