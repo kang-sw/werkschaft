@@ -21,6 +21,8 @@ if (shots) fs.mkdirSync(shots, { recursive: true });
 const TOPIC = 'section.topic[data-topic="t"]';
 const IDS = ['item-1', 'item-2', 'item-3', 'item-4', 'item-5', 'item-6', 'item-7'];
 const HELD = 'item-5';
+// pill-pager.js ITEM_SEL: the asks a stack's bar counts.
+const ITEM_SEL = '.card.policy[id^="item-"], .arow[id^="item-"], .ckrow[data-id]:not([data-assumed])';
 // The bar's own classes; any other wb-pg-* class in the page is a leftover
 // of the retired paged dock.
 const BAR_CLASSES = ['wb-pg-ans', 'wb-pg-bar', 'wb-pg-dot', 'wb-pg-go', 'wb-pg-held', 'wb-pg-jump', 'wb-pg-prog', 'wb-pg-sp', 'wb-pg-strip', 'wb-pg-t', 'wb-pg-ui'];
@@ -309,6 +311,26 @@ const lum = bg => { const m = bg.match(/[\d.]+/g); return m ? (Number(m[0]) + Nu
       await p.evaluate(TOPIC => document.querySelector(TOPIC).removeAttribute('data-max'), TOPIC);
       await waitUntil(`${tag}: back on the document scroller`, async () => (await model(p)).reg.root === 'document');
       await stuckAtTop(p, `${tag} restored`);
+
+      // An empty stack shows no bar; an ask returning to it brings the bar
+      // back, right before the stack.
+      const parked = await p.evaluate(({ TOPIC, ITEM_SEL }) => {
+        const asks = document.querySelector(TOPIC + ' > .wb-asks');
+        const items = [...asks.querySelectorAll(ITEM_SEL)].filter((el, _, all) => !all.some(o => o !== el && o.contains(el)));
+        window.__parkedAsks = items.map(el => ({ el, parent: el.parentNode }));
+        items.forEach(el => el.remove());
+        return { n: items.length, left: asks.querySelectorAll(ITEM_SEL).length };
+      }, { TOPIC, ITEM_SEL });
+      assert(parked.n > 0 && parked.left === 0, `${tag}: every ask left the stack ${JSON.stringify(parked)}`);
+      await waitUntil(`${tag}: no bar for an empty stack`, async () => {
+        const m = await model(p);
+        return { ok: !m.bar && !m.stuckAttr && m.reserve === 0 && !m.reg.stuck, detail: JSON.stringify({ bar: m.bar, reserve: m.reserve, reg: m.reg }) };
+      });
+      await p.evaluate(() => { const { el, parent } = window.__parkedAsks[0]; parent.appendChild(el); });
+      await waitUntil(`${tag}: the bar returns with an ask`, async () => {
+        const m = await model(p);
+        return { ok: m.barParent && m.barNext && m.barUI && m.dots.length === 1 && m.title === '열린 질문 1건', detail: JSON.stringify({ bar: m.bar, next: m.barNext, dots: m.dots, title: m.title }) };
+      });
 
       // The bar leaves with its stack.
       await p.evaluate(TOPIC => document.querySelector(TOPIC + ' > .wb-asks').remove(), TOPIC);

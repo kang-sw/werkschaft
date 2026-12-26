@@ -235,6 +235,9 @@ async function exercise(browser, legacy) {
     });
     const capsule = await probeCapsule();
     console.log('capsule jump bar', JSON.stringify({ bar: capsule.bar, stuck: capsule.stuck, bars: capsule.bars, reserve: capsule.reserve, free: capsule.free }));
+    // The fixture board lays out in free mode (absolute topics), the
+    // sticky path the residency collapse/hydrate guard below covers.
+    assert.equal(capsule.free, true, 'the fixture board is in free mode');
     const unreadNow = await page.evaluate(() => wbPill.unread);
     assert(unreadNow > 0, 'unread arrivals present before capsule geometry probe');
     assert.equal(capsule.pillVisible, true, 'bottom capsule visible with unread arrivals and below-fold questions');
@@ -335,23 +338,29 @@ async function exercise(browser, legacy) {
     await settled();
     await page.waitForFunction(() => {
       const bar = document.querySelector('section.topic[data-topic="beta"] > .wb-pg-bar'), pill = document.querySelector('.wb-oq-bot .oq-pill');
-      return !pill || pill.hidden || !pill.getClientRects().length || pill.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 0.5;
+      return !!pill && !pill.hidden && pill.getClientRects().length > 0 && pill.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 0.5;
     });
     const stuck = await probeCapsule();
     console.log('stuck jump bar', JSON.stringify({ bar: stuck.bar, port: stuck.port, pgBot: stuck.pgBot, pill: stuck.pill, reserve: stuck.reserve, bars: stuck.bars, free: stuck.free }));
+    assert.equal(stuck.free, true, 'the board stays in free mode while the bar sticks');
     assert.deepEqual([stuck.betaBars, stuck.unowned], [1, 0], 'one owned jump bar per open-ask stack (no hydrated clone)');
     assert(stuck.bar && stuck.stuck, 'the jump bar sticks at the bottom while beta\'s body is read');
     assert(Math.abs(stuck.bar.h - 36) <= 0.5, 'a 36px jump bar: ' + stuck.bar.h);
     assert(Math.abs(stuck.bar.bottom - (stuck.port - stuck.pgBot)) <= 1.5, 'the bar sticks to the board scrollport bottom above the reply clearance: ' + JSON.stringify([stuck.bar, stuck.port, stuck.pgBot]));
-    assert(!stuck.pillVisible || stuck.pill.bottom <= stuck.bar.y + 0.5, 'the capsule sits above the stuck bar: ' + JSON.stringify([stuck.pill, stuck.bar]));
+    // Beta's asks sit below the fold behind the stuck bar, so the capsule
+    // shows them and rides above the bar.
+    assert.equal(stuck.pillVisible, true, 'the capsule shows the asks below the stuck bar');
+    assert(stuck.segments.map(s => s.k).includes('open'), 'the capsule names the below-fold open question: ' + JSON.stringify(stuck.segments));
+    assert(stuck.pill.bottom <= stuck.bar.y + 0.5, 'the capsule sits above the stuck bar: ' + JSON.stringify([stuck.pill, stuck.bar]));
     assert.deepEqual(stuck.bars.filter(b => b.stuck), [{ stuck: true, height: stuck.bar.h, board: true }], 'one bar stuck on the board scroller');
     assert(Math.abs(stuck.reserve - stuck.bar.h) <= 0.5, 'the stuck bar reserves its height: ' + JSON.stringify([stuck.reserve, stuck.bar.h]));
     assert(Math.abs((capsule.usable - stuck.usable) - stuck.bar.h) <= 1, 'the anchor band clears the stuck bar: ' + JSON.stringify([capsule.usable, stuck.usable, stuck.bar.h]));
     if (shots) await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-jump-bar.png') });
     // Maximized, beta is its own scroll sheet even while it holds a jump
     // bar: the bar topic's clip must not override the sheet's overflow, so
-    // tall content scrolls and the bar sticks to the sheet's bottom (above
-    // its reply clearance) without reserving the board's bottom edge.
+    // tall content scrolls and the bar sticks to the sheet's own bottom edge
+    // (no reply clearance: only the board scroller carries the reply bar)
+    // without reserving the board's bottom edge.
     const betaSel = 'section.topic[data-topic="beta"]';
     await page.evaluate(sel => {
       const t = document.querySelector(sel), pad = document.createElement('div');
@@ -372,12 +381,22 @@ async function exercise(browser, legacy) {
     assert(sheet.sh > sheet.ch, 'the maximized sheet overflows: ' + JSON.stringify(sheet));
     assert.equal(sheet.overflow, 'auto', 'the maximized sheet stays a scroller while it holds a jump bar');
     assert(sheet.top > 0, 'the maximized sheet scrolls its overflow: ' + JSON.stringify(sheet));
+    // The registry records the sheet as the bar's scroller only once it
+    // measured there, so this wait cannot pass on the board-time stuck state.
     await page.waitForFunction(sel => {
       const t = document.querySelector(sel), bar = t.querySelector(':scope > .wb-pg-bar[data-wb-pg-stuck]');
-      if (!bar) return false;
-      const line = t.getBoundingClientRect().top + t.clientTop + t.clientHeight - (parseFloat(bar.style.getPropertyValue('--wb-pg-bot')) || 0);
-      return Math.abs(bar.getBoundingClientRect().bottom - line) <= 1.5;
+      return !!bar && wbAskPager.bars.some(r => r.bar === bar && !r.stopped && r.stuck && r.root === t);
     }, betaSel);
+    const sheetBar = await page.evaluate(sel => {
+      const t = document.querySelector(sel), bar = t.querySelector(':scope > .wb-pg-bar');
+      return {
+        pgBot: parseFloat(bar.style.getPropertyValue('--wb-pg-bot')),
+        bottom: bar.getBoundingClientRect().bottom,
+        sheetBottom: t.getBoundingClientRect().top + t.clientTop + t.clientHeight,
+      };
+    }, betaSel);
+    assert.equal(sheetBar.pgBot, 0, 'a bar in the maximized sheet keeps no reply clearance: ' + JSON.stringify(sheetBar));
+    assert(Math.abs(sheetBar.bottom - sheetBar.sheetBottom) <= 1.5, 'the bar sticks to the maximized sheet\'s bottom edge: ' + JSON.stringify(sheetBar));
     const sheetBars = await page.evaluate(() => ({ reserve: wbAskPager.dockReserve(), bars: wbAskPager.bars.filter(r => !r.stopped).map(r => ({ stuck: r.stuck, sheet: !!r.root && r.root.hasAttribute('data-max') })) }));
     assert.deepEqual(sheetBars.bars.filter(b => b.stuck), [{ stuck: true, sheet: true }], 'the bar is stuck to the maximized sheet: ' + JSON.stringify(sheetBars));
     assert.equal(sheetBars.reserve, 0, 'a bar stuck in the maximized sheet reserves nothing on the board');
