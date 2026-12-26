@@ -85,19 +85,6 @@
     "261116-bug-ws-hosted-lan-change-replacement-test-failure": {
       "registered_at": "2026-12-12T14:50:03Z"
     },
-    "261116-bug-ws-ticket-close-result-heading-recurrence": {
-      "registered_at": "2026-12-26T04:17:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:14:36Z",
-        "impl": {
-          "branch": "impl/develop/case-said-sepia"
-        }
-      }
-    },
     "261116-feat-ws-dashboard-generalized-mentions": {
       "registered_at": "2026-11-16T13:07:35Z"
     },
@@ -336,16 +323,6 @@
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
       "registered_at": "2026-12-15T13:15:42Z"
     },
-    "261216-bug-compact-composer-outbox-recovery-grid-placement": {
-      "registered_at": "2026-12-16T07:57:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:15:36Z"
-      }
-    },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
     },
@@ -476,7 +453,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T04:43:07Z",
         "impl": {
           "branch": "impl/develop/wing-antsy-brink"
