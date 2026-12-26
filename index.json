@@ -434,7 +434,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T05:42:53Z",
         "impl": {
           "branch": "impl/develop/crown-swore-exact"
@@ -443,19 +443,6 @@
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
-    },
-    "261226-bug-ws-agent-sibling-failedstart-double-start": {
-      "registered_at": "2026-12-26T05:41:54Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:50:33Z",
-        "impl": {
-          "branch": "impl/develop/tiny-unzip-trio"
-        }
-      }
     },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
