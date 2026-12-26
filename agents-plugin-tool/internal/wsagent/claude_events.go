@@ -164,7 +164,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			}
 			// A compaction is a turn of its own when no send started it.
 			if l.Status == "compacting" {
-				out = append(out, Event{TurnStart: true}, Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}})
+				out = append(out, Event{TurnStart: true, TurnStartCompact: true}, Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}})
 			}
 			return out
 		case "background_tasks_changed":

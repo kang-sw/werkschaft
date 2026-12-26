@@ -419,7 +419,7 @@ func (c *conv) handle(ev Event) {
 			c.wrapTurnSeen = true
 			c.clearReplayTurn()
 		}
-		c.beginTurn(quiet)
+		c.beginTurnWith(quiet, ev.TurnStartCompact)
 		c.adoptCodexTurn(ev)
 	case ev.TurnEnd:
 		if !c.replaying {

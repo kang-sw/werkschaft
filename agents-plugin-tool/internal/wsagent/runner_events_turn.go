@@ -122,6 +122,10 @@ func (c *conv) stopBgGrace() {
 // beginTurn projects a harness-initiated turn or a standalone prompt after
 // its send succeeds. Ordinary input turns publish their start in kickInput.
 func (c *conv) beginTurn(quiet bool) {
+	c.beginTurnWith(quiet, false)
+}
+
+func (c *conv) beginTurnWith(quiet, internalStart bool) {
 	if !quiet {
 		// Unsolicited starts have no prompt checkpoint to revoke idle.
 		c.holderIdleLine = 0
@@ -133,7 +137,7 @@ func (c *conv) beginTurn(quiet bool) {
 		return
 	}
 	// A lead turn some other input started supersedes a pending continuation.
-	if wl := c.rec.WSToolLoss; !quiet && c.rec.Lead && !c.isInternalTurn() && wl != nil && (wl.Stage == wsToolLossStageHeld || wl.Stage == wsToolLossStageAttempted) {
+	if wl := c.rec.WSToolLoss; !quiet && c.rec.Lead && !internalStart && !c.isInternalTurn() && wl != nil && (wl.Stage == wsToolLossStageHeld || wl.Stage == wsToolLossStageAttempted) {
 		c.update(func(rec *Record) { noteWSToolLossTurnStart(rec) })
 	}
 	c.prepareTurnGen()
@@ -193,7 +197,9 @@ func (c *conv) beginTurn(quiet bool) {
 				}
 				rec.TurnOpen = true
 				openActivitySegment(rec, nowMs)
-				noteWSToolLossTurnStart(rec)
+				if !internalStart && !c.isInternalTurn() {
+					noteWSToolLossTurnStart(rec)
+				}
 				c.pendingDuringTurn = false
 			})
 			c.deliverSupersededWSToolLoss()

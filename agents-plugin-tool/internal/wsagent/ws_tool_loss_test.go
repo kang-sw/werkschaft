@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -1316,6 +1318,180 @@ func TestWSToolLossRefusedCloseKeepsRecovery(t *testing.T) {
 	f.end(second, endLines("u2", "complete report")...)
 	f.requireMails("complete report")
 	f.requireDone()
+}
+
+func TestWSToolLossNativeCompactCommandPreservesRecovery(t *testing.T) {
+	t.Parallel()
+	f := newLossFixture(t, "lead", false, func(h *leadHarness) {
+		resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+		if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+		NotifyCompactionConfigChanged()
+	})
+	c := f.holdOpen()
+	liveHolder := f.h.record(f.id).HolderID
+	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: "compact"}}, f.h.opts.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() {
+		c.workflowModeStagedStamp = nil
+		c.kick()
+	})
+	wstestutil.Wait(t, "native /compact sent on held lead", func() (bool, string) {
+		inputs := f.h.userInputs(liveHolder)
+		return len(inputs) >= 1 && inputs[len(inputs)-1] == "/compact", fmt.Sprintf("inputs=%q", inputs)
+	})
+	if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageHeld {
+		t.Fatalf("native /compact cleared or changed pending recovery: %+v", wl)
+	}
+	lines := append([]string{
+		`{"type":"system","subtype":"status","status":"compacting"}`,
+		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}`,
+	}, endLines("", "")...)
+	f.h.holders.out(liveHolder, lines...)
+	var second string
+	wstestutil.Wait(t, "automatic continuation running on the replacement", func() (bool, string) {
+		rec := f.h.record(f.id)
+		second = rec.HolderID
+		return second != "" && second != f.holder && f.h.state(f.id).Status == StatusRunning &&
+				rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing,
+			fmt.Sprintf("holder=%q entry=%+v", second, rec.WSToolLoss)
+	})
+	f.requireInputs(second, "/compact", wsToolLossContinuePrompt(false))
+	f.h.holders.out(second, startLines("lead")...)
+	f.end(second, endLines("u2", "done")...)
+	f.requireDone()
+	count := 0
+	for _, op := range f.h.holders.opList() {
+		if holder, ok := strings.CutPrefix(op, "launch "); ok {
+			for _, input := range f.h.userInputs(holder) {
+				if input == wsToolLossContinuePrompt(false) {
+					count++
+				}
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("automatic continuation count = %d, want 1", count)
+	}
+}
+
+func TestWSToolLossHarnessCompactingPreservesRecovery(t *testing.T) {
+	t.Parallel()
+	for _, stopped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restarts", true: "stop"}[stopped], func(t *testing.T) {
+			f := newLossFixture(t, "lead", false, func(h *leadHarness) {
+				resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+				if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendClaude, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				NotifyCompactionConfigChanged()
+			})
+			c := f.holdOpen()
+			liveHolder := f.h.record(f.id).HolderID
+			f.h.holders.out(liveHolder, `{"type":"system","subtype":"status","status":"compacting"}`)
+			wstestutil.Wait(t, "harness compacting active", func() (bool, string) {
+				st := f.h.state(f.id)
+				return st.Status == StatusRunning && st.Compacting, fmt.Sprintf("status=%s compacting=%v", st.Status, st.Compacting)
+			})
+			if wl := f.h.record(f.id).WSToolLoss; wl == nil || wl.Stage != wsToolLossStageHeld {
+				t.Fatalf("harness compacting cleared pending recovery: %+v", wl)
+			}
+			c.do(func() { c.workflowModeStagedStamp = nil })
+			if stopped {
+				if _, err := f.h.runner.Stop(f.id); err != nil {
+					t.Fatal(err)
+				}
+				f.settled()
+				eventually(t, "pending recovery cleared on stop", func() bool { return f.h.record(f.id).WSToolLoss == nil })
+				f.settled()
+				f.requireNoContinuation()
+				f.requireDone()
+				return
+			}
+			lines := append([]string{
+				`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}}`,
+			}, endLines("", "")...)
+			f.h.holders.out(liveHolder, lines...)
+			var second string
+			wstestutil.Wait(t, "automatic continuation running on the replacement", func() (bool, string) {
+				rec := f.h.record(f.id)
+				second = rec.HolderID
+				return second != "" && second != f.holder && f.h.state(f.id).Status == StatusRunning &&
+						rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing,
+					fmt.Sprintf("holder=%q entry=%+v", second, rec.WSToolLoss)
+			})
+			f.requireInputs(second, wsToolLossContinuePrompt(false))
+			f.h.holders.out(second, startLines("lead")...)
+			f.end(second, endLines("u2", "done")...)
+			f.requireDone()
+			count := 0
+			for _, op := range f.h.holders.opList() {
+				if holder, ok := strings.CutPrefix(op, "launch "); ok {
+					for _, input := range f.h.userInputs(holder) {
+						if input == wsToolLossContinuePrompt(false) {
+							count++
+						}
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("automatic continuation count = %d, want 1", count)
+			}
+		})
+	}
+}
+
+func TestWSToolLossStopRetiredSummaryCancelsRecovery(t *testing.T) {
+	t.Parallel()
+	forBothRoles(t, func(t *testing.T, role string) {
+		f := newLossFixture(t, role, false)
+		c := f.holdOpen()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		p := &pendingRotation{retired: true, cancel: cancel, done: make(chan struct{})}
+		c.do(func() {
+			if c.proc != nil {
+				_ = c.proc.Close()
+				c.proc = nil
+			}
+			c.summaryPending = p
+			c.wrapHold = false
+		})
+		if _, err := f.h.runner.Stop(f.id); err != nil {
+			t.Fatal(err)
+		}
+		if context.Cause(ctx) != errSummaryInterrupted {
+			t.Fatalf("summary cause = %v, want %v", context.Cause(ctx), errSummaryInterrupted)
+		}
+		if rec := f.h.record(f.id); rec.WSToolLoss != nil {
+			t.Fatalf("stop retained recovery: %+v", rec.WSToolLoss)
+		}
+		if role == "lead" && f.h.state(f.id).Error != "" {
+			t.Fatalf("lead stop left an error: %q", f.h.state(f.id).Error)
+		}
+		if role == "worker" {
+			f.requireMails(warned{"held result"})
+		}
+		c.do(func() {
+			p.finish(errSummaryInterrupted, false)
+			c.summaryPending = nil
+			c.kick()
+		})
+		f.reboot(nil)
+		f.settled()
+		f.requireNoContinuation()
+		f.requireDone()
+		for _, rec := range readConvRing(t, f.h.dir, f.id) {
+			if rec.Kind == wslive.RingWake {
+				t.Fatalf("stopped recovery emitted continuation wake: %+v", rec.RingEntry)
+			}
+		}
+		if role == "worker" {
+			f.requireMails(warned{"held result"})
+		}
+	})
 }
 
 func TestClaudeMCPMissingToolAnswer(t *testing.T) {

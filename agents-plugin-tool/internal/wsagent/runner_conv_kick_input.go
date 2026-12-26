@@ -612,7 +612,9 @@ func (c *conv) kickInput() {
 				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
-			noteWSToolLossTurnStart(rec)
+			if cmd == nil || cmd.Name != "compact" {
+				noteWSToolLossTurnStart(rec)
+			}
 		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
@@ -749,7 +751,9 @@ func (c *conv) kickInput() {
 				rec.TurnOpen = true
 				openActivitySegment(rec, startedAt)
 			}
-			noteWSToolLossTurnStart(rec)
+			if cmd == nil || cmd.Name != "compact" {
+				noteWSToolLossTurnStart(rec)
+			}
 		})
 	}
 	c.deliverSupersededWSToolLoss()

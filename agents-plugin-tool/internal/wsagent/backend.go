@@ -597,6 +597,10 @@ type Event struct {
 	// completion, a compaction, a pushed batch); the runner starts one
 	// unless its own send already did.
 	TurnStart bool
+	// TurnStartCompact marks a TurnStart emitted by a harness-originated
+	// compaction status before CompactStart arrives, so turn-start hooks
+	// recognize the turn as internal compaction.
+	TurnStartCompact bool
 	// TurnID correlates a durable boundary or reply to its admitted input.
 	TurnID string
 	// codexTurnID is the Codex turn a TurnStart began or a UserTaken belongs

@@ -452,6 +452,7 @@ func (c *conv) settleInterruptedCut() {
 // continuation (interruptRetiredSummary).
 func (c *conv) requestStop(reason string) {
 	if c.retiredSummaryPending() {
+		c.cancelPendingWSToolLoss()
 		c.interruptRetiredSummary()
 		return
 	}
