@@ -268,7 +268,7 @@ func TestExtChatConversationKindParity(t *testing.T) {
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 182 || len(entries) != len(defs) {
+	if len(defs) != 183 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)

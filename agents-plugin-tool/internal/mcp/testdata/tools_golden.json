@@ -1020,7 +1020,7 @@
     "name": "fs.read"
   },
   {
-    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind finds definitions, usages or code/comment/string zones (limit 20) as line-range rows; text fills short pages. See ws/doc.",
+    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. Symbols and outlines: code.symbols. See ws/doc.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1046,49 +1046,11 @@
           "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
           "type": "string"
         },
-        "kind": {
-          "anyOf": [
-            {
-              "enum": [
-                "def",
-                "fn",
-                "method",
-                "type",
-                "const",
-                "var",
-                "macro",
-                "test",
-                "possible_call",
-                "import",
-                "type_ref",
-                "ref",
-                "code",
-                "comment",
-                "string"
-              ],
-              "type": "string"
-            },
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ]
-        },
         "limit": {
           "type": "integer"
         },
         "literal": {
           "type": "boolean"
-        },
-        "match_in": {
-          "enum": [
-            "name",
-            "signature",
-            "all"
-          ],
-          "type": "string"
         },
         "mode": {
           "enum": [
@@ -6971,5 +6933,93 @@
       "type": "object"
     },
     "name": "router.escalate_to_lead"
+  },
+  {
+    "description": "Tree-sitter symbols: omit pattern for a file/dir outline; with pattern find definitions, or AST-classified calls/imports/refs and code/comment/string zones. Line-range rows, limit 20 (outline 100). Raw text: fs.grep. See ws/doc.",
+    "inputSchema": {
+      "properties": {
+        "case_insensitive": {
+          "type": "boolean"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "type": "string"
+        },
+        "glob": {
+          "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "def",
+                "fn",
+                "method",
+                "type",
+                "const",
+                "var",
+                "macro",
+                "test",
+                "possible_call",
+                "import",
+                "type_ref",
+                "ref",
+                "code",
+                "comment",
+                "string"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "literal": {
+          "type": "boolean"
+        },
+        "match_in": {
+          "enum": [
+            "name",
+            "signature",
+            "all"
+          ],
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "path": {
+          "description": "File or directory; absolute, or root-relative unless split. Defaults to the session root.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "RE2 pattern; exact text if literal=true. Omit for an outline of path.",
+          "type": "string"
+        },
+        "respect_gitignore": {
+          "type": "boolean"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "code.symbols"
   }
 ]

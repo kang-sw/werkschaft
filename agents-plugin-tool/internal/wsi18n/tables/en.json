@@ -4761,7 +4761,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "Watchdog interval",
   "js.settings.key.claude.status_band_enabled.description": "Show model, folder, branch, context usage and cost in the terminal.",
   "js.settings.key.claude.status_band_enabled.label": "Terminal status band",
-  "js.settings.key.code_index.enabled.description": "Build the machine-shared symbol index used by fs.grep kind and match_in. Global only; turn off to use plain text search.",
+  "js.settings.key.code_index.enabled.description": "Build the machine-shared symbol index that code.symbols searches. Global only; turn off to use plain text search.",
   "js.settings.key.code_index.enabled.label": "Code symbol index",
   "js.settings.key.code_index.grammar_local_dir.description": "Absolute directory of grammar blobs on this machine, verified against the embedded SHA256SUMS. Global only; empty uses the managed cache.",
   "js.settings.key.code_index.grammar_local_dir.label": "Local grammar directory",

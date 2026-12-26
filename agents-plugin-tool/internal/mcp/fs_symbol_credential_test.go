@@ -31,7 +31,7 @@ func fsSymbolProtectedCounts(t *testing.T, fx *fsFixture, label string, wantDefs
 			t.Fatalf("%s respect_gitignore=%v: defs %v, %+v", label, ignore, fsSymbolDefNames(out), out)
 		}
 		delete(args, "format")
-		text, failed := fx.call("fs.grep", args)
+		text, failed := fx.call("code.symbols", args)
 		want := fmt.Sprintf("counts: {confirmed: %d, exact: 0, candidates: 0, text: %d}", wantConfirmed, wantText)
 		if failed || !strings.Contains(text, want) || !strings.Contains(text, "pub.txt") {
 			t.Fatalf("%s respect_gitignore=%v text reply, want %q: %v %s", label, ignore, want, failed, text)
@@ -123,12 +123,12 @@ func TestFSSymbolCredentialScanBudgetFailsTheCall(t *testing.T) {
 		!strings.Contains(text, "scan budget") {
 		t.Fatalf("raw grep did not fail on the scan budget: %v %s", failed, text)
 	}
-	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "kind": "fn", "format": "json"})
+	text, failed := fx.call("code.symbols", map[string]any{"path": ".", "pattern": "Hello", "kind": "fn", "format": "json"})
 	if !failed || !strings.Contains(text, "scan budget") {
 		t.Fatalf("kind mode did not fail on the scan budget: %v %s", failed, text)
 	}
 	// The usage classifier reads through the same guarded opener.
-	text, failed = fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "kind": "possible_call", "format": "json"})
+	text, failed = fx.call("code.symbols", map[string]any{"path": ".", "pattern": "Hello", "kind": "possible_call", "format": "json"})
 	if !failed || !strings.Contains(text, "scan budget") {
 		t.Fatalf("usage kinds did not fail on the scan budget: %v %s", failed, text)
 	}
@@ -187,7 +187,7 @@ func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
 				t.Fatalf("%s %v rows %q, want %q: %+v", label, kind, got, want, out)
 			}
 			delete(args, "format")
-			text, failed := fx.call("fs.grep", args)
+			text, failed := fx.call("code.symbols", args)
 			if failed {
 				t.Fatalf("%s %v: %s", label, kind, text)
 			}

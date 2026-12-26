@@ -12,7 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-// fs_symbol_search.go runs fs.grep's symbol mode: Tier 1 and 2 definitions
+// fs_symbol_search.go runs code.symbols: Tier 1 and 2 definitions
 // from the code index and Tier 1 and 2 usage and zone rows from
 // wscodeindex.SearchUsage, then, when they do not fill the page, Tier 3
 // text hits from wscodeindex.SearchText in the same scope ((41)b).
@@ -36,15 +36,15 @@ const (
 	fsSymbolNoteMatchInDefsOnly = "match_in applied to definition kinds only"
 )
 
-// fsGrepSymbol answers fs.grep with kind set. Every argument is validated
-// before any file, git, config, or index access.
-func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot, target string, guard *fsCacheGuard, lim fsLimits, args map[string]any) (string, error) {
+// codeSymbols answers code.symbols. Every argument is validated before any
+// file, git, config, or index access.
+func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, target string, guard *fsCacheGuard, lim fsLimits, args map[string]any) (string, error) {
 	a, err := parseFSSymbolArgs(args)
 	if err != nil {
 		return "", err
 	}
 	if entry.companionRole == CompanionRoleRigStudio {
-		return "", errors.New("kind is not available in a Rig Studio session; drop kind for raw text")
+		return "", errors.New("not available in a Rig Studio session; use fs.grep for raw text")
 	}
 	protection := newFSProtection(guard)
 	if err := protection.CheckPath(target); err != nil {

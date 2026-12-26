@@ -4761,7 +4761,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "Prüfintervall des Verbindungswächters",
   "js.settings.key.claude.status_band_enabled.description": "Zeigt Modell, Ordner, Branch, Kontextverbrauch und Kosten an.",
   "js.settings.key.claude.status_band_enabled.label": "Statusleiste im Terminal",
-  "js.settings.key.code_index.enabled.description": "Erstellt den rechnerweit geteilten Symbolindex für fs.grep kind und match_in. Nur global; ausschalten verwendet reine Textsuche.",
+  "js.settings.key.code_index.enabled.description": "Erstellt den rechnerweit geteilten Symbolindex, den code.symbols durchsucht. Nur global; ausschalten verwendet reine Textsuche.",
   "js.settings.key.code_index.enabled.label": "Code-Symbolindex",
   "js.settings.key.code_index.grammar_local_dir.description": "Absolutes Verzeichnis mit Grammatikdateien auf diesem Rechner, geprüft gegen die eingebetteten SHA256SUMS. Nur global; leer verwendet den verwalteten Cache.",
   "js.settings.key.code_index.grammar_local_dir.label": "Lokales Grammatikverzeichnis",

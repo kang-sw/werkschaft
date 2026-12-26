@@ -4761,7 +4761,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "MCP 감시 확인 간격",
   "js.settings.key.claude.status_band_enabled.description": "프롬프트 상단에 모델·폴더·브랜치·컨텍스트 사용량·세션 비용 상태 밴드를 그립니다.",
   "js.settings.key.claude.status_band_enabled.label": "터미널 상태 밴드 표시",
-  "js.settings.key.code_index.enabled.description": "fs.grep의 kind와 match_in이 사용하는 머신 공유 심볼 인덱스를 만듭니다. 전역 전용이며 끄면 일반 텍스트 검색을 사용합니다.",
+  "js.settings.key.code_index.enabled.description": "code.symbols가 검색하는 머신 공유 심볼 인덱스를 만듭니다. 전역 전용이며 끄면 일반 텍스트 검색을 사용합니다.",
   "js.settings.key.code_index.enabled.label": "코드 심볼 인덱스",
   "js.settings.key.code_index.grammar_local_dir.description": "이 컴퓨터의 문법 파일이 있는 절대 디렉터리로, 내장 SHA256SUMS로 검증합니다. 전역 전용이며 비우면 관리형 캐시를 사용합니다.",
   "js.settings.key.code_index.grammar_local_dir.label": "로컬 문법 디렉터리",

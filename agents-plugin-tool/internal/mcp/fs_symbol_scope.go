@@ -16,8 +16,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// fs_symbol_scope.go parses fs.grep's symbol mode (kind set) arguments and
-// builds one call's scope: the authorized worktree, the search target inside
+// fs_symbol_scope.go parses code.symbols arguments and builds one call's
+// scope: the authorized worktree, the search target inside
 // it, and the per-caller path filter and file opener the code index applies.
 
 const (
@@ -48,10 +48,11 @@ var fsSymbolMatchInValues = map[string]bool{"name": true, "signature": true, "al
 // without any definition kind.
 var errFSSymbolMatchInDefsOnly = errors.New(`match_in "signature" and "all" apply to definition kinds (def, fn, method, type, const, var, macro, test) only; drop match_in or add a definition kind`)
 
-// errFSSymbolRawOnly is the (36)/(45) refusal of raw-only arguments.
-var errFSSymbolRawOnly = errors.New(`mode, before, after and context_lines apply to raw text search only; with kind they must stay at their defaults (mode "content", 0) — drop them or drop kind`)
+// errFSGrepRetiredSymbolArgs refuses fs.grep's retired symbol arguments:
+// symbol search moved to code.symbols, and fs.grep is a raw text grep.
+var errFSGrepRetiredSymbolArgs = errors.New("kind and match_in moved to code.symbols (symbol outlines, definitions, AST-classified calls and references); fs.grep searches raw text only, so drop them or call code.symbols")
 
-// fsSymbolArgs is one validated symbol mode request.
+// fsSymbolArgs is one validated code.symbols request.
 type fsSymbolArgs struct {
 	pattern, glob, matchIn string
 	kinds                  []string
@@ -62,19 +63,16 @@ type fsSymbolArgs struct {
 	offset, limit                                   int
 }
 
-// fsSymbolRequested reports whether args select symbol mode (a non-null
-// kind). Without kind, match_in is ignored as documented, but a value outside
-// its enum is still a visible argument error.
-func fsSymbolRequested(args map[string]any) (bool, error) {
-	if v, ok := args["kind"]; ok && v != nil {
-		return true, nil
-	}
-	if v, ok := args["match_in"]; ok && v != nil {
-		if _, err := parseFSSymbolMatchIn(v); err != nil {
-			return false, err
+// fsGrepRetiredSymbolArgs refuses an fs.grep call carrying kind or match_in
+// (a null value counts as absent): their schema entries are gone, and the handler owns the
+// refusal (handlerOwnedArguments) so the caller is pointed at code.symbols.
+func fsGrepRetiredSymbolArgs(args map[string]any) error {
+	for _, key := range []string{"kind", "match_in"} {
+		if v, ok := args[key]; ok && v != nil {
+			return errFSGrepRetiredSymbolArgs
 		}
 	}
-	return false, nil
+	return nil
 }
 
 func parseFSSymbolMatchIn(v any) (string, error) {
@@ -127,13 +125,19 @@ func fsSymbolBool(args map[string]any, key string, fallback bool) (bool, error) 
 	return b, nil
 }
 
-// parseFSSymbolArgs validates every symbol mode argument before any side
-// effect: the kinds, match_in, raw-only arguments ((36)/(45)), booleans,
-// format, paging bounds and the pattern itself.
+// parseFSSymbolArgs validates every code.symbols argument before any side
+// effect: the kinds (def when omitted), match_in, booleans, format, paging
+// bounds and the pattern itself. The raw-text-only fs.grep arguments (mode,
+// before, after, context_lines) are not in code.symbols' schema, so the
+// argument precheck refuses them as unknown.
 func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 	var a fsSymbolArgs
 	var err error
-	if a.kinds, err = parseFSSymbolKinds(args["kind"]); err != nil {
+	kind := args["kind"]
+	if kind == nil {
+		kind = "def"
+	}
+	if a.kinds, err = parseFSSymbolKinds(kind); err != nil {
 		return a, err
 	}
 	for _, k := range a.kinds {
@@ -152,22 +156,6 @@ func parseFSSymbolArgs(args map[string]any) (fsSymbolArgs, error) {
 		// but signature and all would silently do nothing.
 		if len(a.defKinds) == 0 && a.matchIn != "name" {
 			return a, errFSSymbolMatchInDefsOnly
-		}
-	}
-	if v, ok := args["mode"]; ok && v != nil {
-		if s, isString := v.(string); !isString || s != "content" {
-			return a, errFSSymbolRawOnly
-		}
-	}
-	for _, key := range []string{"before", "after", "context_lines"} {
-		if v, ok := args[key]; ok && v != nil {
-			n, err := exactIntegerArgument(args, key, 0)
-			if err != nil {
-				return a, err
-			}
-			if n != 0 {
-				return a, errFSSymbolRawOnly
-			}
 		}
 	}
 	if a.literal, err = fsSymbolBool(args, "literal", false); err != nil {
@@ -269,10 +257,10 @@ func (s *Server) newFSSymbolScope(grepRoot, target string, isDir bool, glob stri
 	state.Env = fsSymbolGitEnv(s.environ(), "")
 	layout, _, worktree, err := wsstate.NewManager(state).Resolve(grepRoot)
 	if err != nil {
-		return nil, fmt.Errorf("kind needs the session root's git worktree: %w", err)
+		return nil, fmt.Errorf("the code index needs the session root's git worktree: %w", err)
 	}
 	if layout.Plain || worktree.WorktreePath == "" {
-		return nil, errors.New("kind searches a git worktree's code index and the session root is not in one; drop kind for raw text")
+		return nil, errors.New("the code index covers a git worktree and the session root is not in one; use fs.grep for raw text")
 	}
 	root := filepath.Clean(worktree.WorktreePath)
 	sessionRoot := root
@@ -285,14 +273,14 @@ func (s *Server) newFSSymbolScope(grepRoot, target string, isDir bool, glob stri
 	}
 	rel, err := filepath.Rel(root, real)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return nil, fmt.Errorf("kind searches the session's git worktree %s and path %s is outside it; drop kind for raw text", root, target)
+		return nil, fmt.Errorf("the code index covers the session's git worktree %s and path %s is outside it; use fs.grep for raw text", root, target)
 	}
 	rel = filepath.ToSlash(rel)
 	if rel == "." {
 		rel = ""
 	}
 	if fsSymbolGitSegment(rel) {
-		return nil, errors.New("kind does not search inside .git; drop kind for raw text")
+		return nil, errors.New("the code index does not cover .git; use fs.grep for raw text")
 	}
 	// A nested repository's files are not in this worktree's index or its
 	// git grep; refuse rather than answer with an empty page.
@@ -302,7 +290,7 @@ func (s *Server) newFSSymbolScope(grepRoot, target string, isDir bool, glob stri
 	}
 	for dir != root && len(dir) > len(root) {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			return nil, fmt.Errorf("path %s is inside a nested git repository the session worktree's index does not cover; drop kind for raw text", target)
+			return nil, fmt.Errorf("path %s is inside a nested git repository the session worktree's index does not cover; use fs.grep for raw text", target)
 		}
 		dir = filepath.Dir(dir)
 	}

@@ -17,7 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// End-to-end fs.grep kind-mode coverage through the real handler. Every
+// End-to-end code.symbols coverage through the real handler. Every
 // fixture injects a manager whose grammar source is a local TLS server, so a
 // missing grammar can never reach the network: an unexpected fetch fails the
 // test instead.
@@ -368,7 +368,7 @@ func TestFSSymbolProtectedWorktreeFilesStayInvisible(t *testing.T) {
 			t.Fatalf("respect_gitignore=%v: %+v", ignore, out)
 		}
 		delete(args, "format")
-		text, failed := fx.call("fs.grep", args)
+		text, failed := fx.call("code.symbols", args)
 		if failed || !strings.Contains(text, "counts: {confirmed: 1, exact: 0, candidates: 0, text: 1}") {
 			t.Fatalf("text reply: %v %s", failed, text)
 		}
@@ -407,7 +407,7 @@ func TestFSSymbolRowCapLowerBoundAndScopedExclusion(t *testing.T) {
 		t.Fatalf("capped page: counts %+v next %d notes %q", out.Counts, out.NextOffset, out.Notes)
 	}
 	// The cap note leads the bounded direct text frontmatter too.
-	text, failed := fx.call("fs.grep", fsSymbolQ("CapFn", "kind", "fn"))
+	text, failed := fx.call("code.symbols", fsSymbolQ("CapFn", "kind", "fn"))
 	if failed || !strings.Contains(text, "notes:\n  - \""+capNote) || !strings.Contains(text, "text: not_counted") {
 		t.Fatalf("direct text cap note: %v %s", failed, text[:min(len(text), 1500)])
 	}
@@ -474,7 +474,7 @@ func TestFSSymbolGrammarDownloadingThenOfflineOverTLS(t *testing.T) {
 		t.Fatalf("downloading: %+v", out)
 	}
 	wstestutil.WaitSignal(t, "grammar fetch reached the TLS mirror", started)
-	text, failed := fx.call("fs.grep", fsSymbolQ("Hello", "kind", "fn"))
+	text, failed := fx.call("code.symbols", fsSymbolQ("Hello", "kind", "fn"))
 	if failed || !strings.Contains(text, "index_status: downloading") || !strings.Contains(text, "@a.go") {
 		t.Fatalf("downloading text: %v %s", failed, text)
 	}
@@ -494,7 +494,7 @@ func TestFSSymbolGrammarDownloadingThenOfflineOverTLS(t *testing.T) {
 	}
 }
 
-func TestDoFSGrepSymbolPreflightAndTypedReturn(t *testing.T) {
+func TestDoCodeSymbolsPreflightAndTypedReturn(t *testing.T) {
 	t.Parallel()
 	fx := fsSymbolGoFixture(t)
 	enableCatalogMode(t, fx.s, fx.key)
@@ -503,19 +503,19 @@ func TestDoFSGrepSymbolPreflightAndTypedReturn(t *testing.T) {
 
 	got := doMap(t, fx, `const out = {};
 for (const [name, args] of [["kind", {kind: "bogus"}], ["array", {kind: ["fn", "call"]}], ["match_in", {kind: "fn", match_in: "body"}], ["limit", {kind: "fn", limit: "2"}]]) {
-  try { ws.fs.grep(Object.assign({path: ".", pattern: "Hello"}, args)); out[name] = "returned"; } catch (e) { out[name] = String(e.message); }
+  try { ws.code.symbols(Object.assign({path: ".", pattern: "Hello"}, args)); out[name] = "returned"; } catch (e) { out[name] = String(e.message); }
 }
-const j = ws.fs.grep({path: ".", pattern: "Hello", kind: ["fn", "type"], match_in: "all", limit: 1, format: "json"});
+const j = ws.code.symbols({path: ".", pattern: "Hello", kind: ["fn", "type"], match_in: "all", limit: 1, format: "json"});
 out.jsonType = typeof j;
 out.cols = j.cols; out.confirmed = j.counts.confirmed; out.next = j.next_offset; out.textCounted = j.text_counted;
 out.first = j.rows.map(r => j.files[r[0]] + ":" + r[1] + "-" + r[2] + " " + r[3] + " t" + r[4] + " " + r[5]);
-const t = ws.fs.grep({path: ".", pattern: "Hello", kind: "fn"});
+const t = ws.code.symbols({path: ".", pattern: "Hello", kind: "fn"});
 out.textType = typeof t;
 out.text = t;
 return out;`)
 	for _, name := range []string{"kind", "match_in", "limit"} {
 		msg, _ := got[name].(string)
-		if !strings.Contains(msg, "fs.grep: invalid arguments; the tool did not run.") {
+		if !strings.Contains(msg, "code.symbols: invalid arguments; the tool did not run.") {
 			t.Errorf("ws/do preflight %s = %q", name, msg)
 		}
 	}

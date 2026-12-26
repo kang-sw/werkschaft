@@ -27,7 +27,7 @@ type fsCutoverInputs struct {
 
 // fsCutoverReplacement is the complete daemon file surface a worker must admit.
 func fsCutoverReplacement(level PermissionLevel) []string {
-	tools := []string{"fs.read", "fs.grep", "fs.list", "fs.glob"}
+	tools := []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols"}
 	if level == PermissionWorkdirWrite || level == PermissionFull {
 		tools = append(tools, "fs.edit", "fs.write")
 	}

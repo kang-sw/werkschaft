@@ -4761,7 +4761,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "Intervallo di monitoraggio",
   "js.settings.key.claude.status_band_enabled.description": "Mostra modello, cartella, ramo, uso del contesto e costi.",
   "js.settings.key.claude.status_band_enabled.label": "Barra di stato del terminale",
-  "js.settings.key.code_index.enabled.description": "Crea l’indice dei simboli condiviso del computer usato da kind e match_in di fs.grep. Solo globale; disattivalo per usare la ricerca testuale semplice.",
+  "js.settings.key.code_index.enabled.description": "Crea l’indice dei simboli condiviso del computer in cui cerca code.symbols. Solo globale; disattivalo per usare la ricerca testuale semplice.",
   "js.settings.key.code_index.enabled.label": "Indice dei simboli del codice",
   "js.settings.key.code_index.grammar_local_dir.description": "Cartella assoluta dei file di grammatica su questo computer, verificati con gli SHA256SUMS incorporati. Solo globale; se vuoto usa la cache gestita.",
   "js.settings.key.code_index.grammar_local_dir.label": "Cartella locale delle grammatiche",

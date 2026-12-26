@@ -13,7 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 )
 
-// fs_symbol_format.go renders one fsSymbolPage, the fs.grep symbol mode
+// fs_symbol_format.go renders one fsSymbolPage, the code.symbols
 // reply, as grouped text (YAML frontmatter, @path groups, footer) or as
 // interned tabular JSON.
 //
@@ -54,7 +54,7 @@ const (
 	// estimate and the final reply; a final pass enforces the budget.
 	fsSymbolSlack = 64
 
-	fsSymbolTip = "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: drop kind"
+	fsSymbolTip = "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: fs.grep"
 )
 
 // fsSymbolNarrowing names symbol mode's narrowing arguments for a ws/do
@@ -185,7 +185,7 @@ func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return lim.fit("fs.grep", string(data), fsSymbolNarrowing)
+	return lim.fit("code.symbols", string(data), fsSymbolNarrowing)
 }
 
 // fsSymbolTextState carries the grouping context between rendered rows.
@@ -359,7 +359,7 @@ func formatFSSymbolText(page fsSymbolPage, lim fsLimits) (string, error) {
 		for _, r := range rows {
 			l.chunks = append(l.chunks, st.chunk(r, 0))
 		}
-		return lim.fit("fs.grep", l.render(len(rows)), fsSymbolNarrowing)
+		return lim.fit("code.symbols", l.render(len(rows)), fsSymbolNarrowing)
 	}
 	// Estimate the fixed parts at their largest, then add whole rows.
 	offset := fsSymbolOffset(page)

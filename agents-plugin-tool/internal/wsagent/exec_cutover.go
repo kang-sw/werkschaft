@@ -24,7 +24,7 @@ var ExecWSTools = []string{"exec.locked", "exec.run", "exec.shell", "exec.stop",
 
 // CodexReadWSTools are the read-only tools a cutover Codex session reads
 // with in place of its shell; ws-mcp admits them for Codex only.
-var CodexReadWSTools = []string{"fs.read", "fs.grep", "fs.list"}
+var CodexReadWSTools = []string{"fs.read", "fs.grep", "fs.list", "code.symbols"}
 
 // envNoAgent is ws-mcp's agentless product switch: it hides the exec tools,
 // so a session under it has no replacement for its native ones.

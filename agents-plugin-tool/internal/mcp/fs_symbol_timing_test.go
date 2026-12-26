@@ -23,7 +23,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// The (41)b gate: on a devenv-scale worktree, a warm fs.grep kind query whose
+// The (41)b gate: on a devenv-scale worktree, a warm code.symbols query whose
 // definitions fill the page answers end to end in under 50 ms at p95.
 //
 // The fixture clones HEAD of this checkout (or WS_CODE_INDEX_TIMING_SOURCE)
@@ -40,8 +40,8 @@ import (
 //
 //	WS_CODE_INDEX_TIMING_SOURCE       repository whose HEAD is cloned (default: this checkout)
 //	WS_CODE_INDEX_TIMING_GRAMMAR_DIR  local Core98 grammar blob directory
-//	WS_CODE_INDEX_TIMING_QUERIES      comma-separated fs.grep patterns (RE2) timed instead of the default selection
-//	WS_CODE_INDEX_TIMING_KINDS        comma-separated fs.grep kinds (default fn,method)
+//	WS_CODE_INDEX_TIMING_QUERIES      comma-separated code.symbols patterns (RE2) timed instead of the default selection
+//	WS_CODE_INDEX_TIMING_KINDS        comma-separated code.symbols kinds (default fn,method)
 //	WS_CODE_INDEX_TIMING_P95          p95 gate as a Go duration (default 50ms)
 //
 // Default query selection: after the cold seed, the isolated index DB is read
@@ -289,7 +289,7 @@ WHERE wf.worktree_id = ?`+filter+` GROUP BY b.lang ORDER BY COUNT(*) DESC, b.lan
 	return counts, lang
 }
 
-// fsSymbolTimingBench is a seeded, isolated fs.grep kind-mode fixture over
+// fsSymbolTimingBench is a seeded, isolated code.symbols fixture over
 // one worktree with its timed query selection. Cohorts (warm today; later
 // post-edit and post-idle) measure against it.
 type fsSymbolTimingBench struct {
@@ -321,7 +321,7 @@ func fsSymbolTimingIsolate(t *testing.T) {
 	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 }
 
-// newFSSymbolTimingBench serves fs.grep for the committed worktree root
+// newFSSymbolTimingBench serves code.symbols for the committed worktree root
 // through a no-fetch manager, seeds the index cold, and selects the timed
 // kinds and queries. The caller isolates the environment first.
 func newFSSymbolTimingBench(t *testing.T, root, grammars string, in fsSymbolTimingInputs) *fsSymbolTimingBench {
@@ -468,7 +468,7 @@ func (b *fsSymbolTimingBench) measureWarm(n int) fsSymbolTimingCohort {
 			if start.Sub(primeStart) > fsSymbolTimingWindow {
 				break
 			}
-			text, failed := b.fx.call("fs.grep", args)
+			text, failed := b.fx.call("code.symbols", args)
 			took := time.Since(start)
 			c.fileIO += wsstate.FileIOTotal() - io
 			if failed || !strings.Contains(text, "text: not_counted}") || !strings.Contains(text, "/ text not counted\n") ||
@@ -614,7 +614,7 @@ func TestFSSymbolTimingPickPrefixes(t *testing.T) {
 // TestFSSymbolTimingDiscoveryNonGo runs the benchmark fixture end to end on a
 // Python-only repository: discovery picks its prefixes from the index, the
 // legacy Go patterns are not considered even where one ("Close") would fill a
-// page, overrides reach discovery and fs.grep, and every timed call skips the
+// page, overrides reach discovery and code.symbols, and every timed call skips the
 // text tier.
 func TestFSSymbolTimingDiscoveryNonGo(t *testing.T) {
 	grammars := fsSymbolGrammarBlobDir(t)

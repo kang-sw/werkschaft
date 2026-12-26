@@ -4761,7 +4761,7 @@
   "js.settings.key.claude.mcp_watchdog_interval_minutes.label": "监控间隔",
   "js.settings.key.claude.status_band_enabled.description": "显示模型、文件夹、分支、上下文用量与费用。",
   "js.settings.key.claude.status_band_enabled.label": "终端状态栏",
-  "js.settings.key.code_index.enabled.description": "构建 fs.grep 的 kind 和 match_in 使用的本机共享符号索引。仅限全局；关闭后使用普通文本搜索。",
+  "js.settings.key.code_index.enabled.description": "构建 code.symbols 搜索的本机共享符号索引。仅限全局；关闭后使用普通文本搜索。",
   "js.settings.key.code_index.enabled.label": "代码符号索引",
   "js.settings.key.code_index.grammar_local_dir.description": "此计算机上语法文件的绝对目录，按内嵌的 SHA256SUMS 校验。仅限全局；留空则使用托管缓存。",
   "js.settings.key.code_index.grammar_local_dir.label": "本地语法目录",

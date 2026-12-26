@@ -16,7 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-const routerReadTools = "fs.glob,fs.grep,fs.list,fs.read,git.diff,git.log,git.status,tickets.query,transcript.read,transcript.search"
+const routerReadTools = "code.symbols,fs.glob,fs.grep,fs.list,fs.read,git.diff,git.log,git.status,tickets.query,transcript.read,transcript.search"
 
 type routerTestBinding struct {
 	stubCallerBinding
