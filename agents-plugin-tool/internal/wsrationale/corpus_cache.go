@@ -50,13 +50,18 @@ type CorpusCacheLimits struct {
 // Retained snapshots are immutable after store (the optional stats pointer
 // is guarded by mu), so hit validation and assembly run lock-free on them.
 //
+// Concurrent misses on one key share a single build (see acquire in
+// corpus_flight.go).
+//
 // Counters reports current entries and accounted bytes. Clear preserves
 // the cumulative counters. Evictions count capacity removals only and
 // idle_evictions count idle expiry only. Each caller reaching a build
 // counts one miss, including waiters even if they build again. Only a
 // waiter that validates and reuses a shared result counts toward
 // singleflight_shared. A successful entry recheck before joining counts
-// as a hit. Cancellation during warm validation counts neither.
+// as a hit. Cancellation during warm validation counts neither. Bypasses
+// count once per refused shared build, not per waiter that then builds
+// for itself.
 type CorpusCache struct {
 	mu sync.Mutex
 
@@ -73,6 +78,8 @@ type CorpusCache struct {
 
 	entries map[corpusCacheKey]*list.Element // every element Value is *corpusCacheEntry
 	order   *list.List                       // front = most recently used, back = LRU
+
+	inflight map[corpusCacheKey]*corpusFlight // builds a miss may still join
 
 	accountedBytes int64
 	hits           uint64
@@ -116,7 +123,9 @@ func NewCorpusCache(limits CorpusCacheLimits) *CorpusCache {
 }
 
 // Clear drops every retained entry and resets accounted bytes. Cumulative
-// counters are preserved.
+// counters are preserved. Builds already in flight still serve their own
+// callers but are detached: they retain nothing, and later misses start a
+// new build.
 func (c *CorpusCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -124,6 +133,7 @@ func (c *CorpusCache) Clear() {
 	for c.order.Len() > 0 {
 		c.removeLocked(c.order.Front())
 	}
+	clear(c.inflight)
 }
 
 func (c *CorpusCache) ensureInitLocked() {
@@ -146,6 +156,9 @@ func (c *CorpusCache) ensureInitLocked() {
 	}
 	if c.order == nil {
 		c.order = list.New()
+	}
+	if c.inflight == nil {
+		c.inflight = map[corpusCacheKey]*corpusFlight{}
 	}
 }
 
@@ -264,9 +277,9 @@ func (c *CorpusCache) recordHit() {
 	c.mu.Unlock()
 }
 
-func (c *CorpusCache) recordMiss() {
+func (c *CorpusCache) recordShared() {
 	c.mu.Lock()
-	c.misses++
+	c.shared++
 	c.mu.Unlock()
 }
 
