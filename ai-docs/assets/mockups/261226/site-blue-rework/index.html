@@ -801,8 +801,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   color: #a9c4ff;
 }
 
-/* Prominent TOP Build from Source Card */
-.bfs-card {
+/* Pre-built Desktop Binaries Card (Primary top card in Stage 4) */
+.dl-card {
   background:
     radial-gradient(ellipse 75% 80% at 100% 0%, rgba(122, 162, 255, 0.08), transparent 65%),
     var(--wb-card);
@@ -811,7 +811,180 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   padding: 22px 24px;
   display: flex;
   flex-direction: column;
+  gap: 18px;
+}
+.dl-card-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.dl-card-hdr h3 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: #f3f5fa;
+}
+.os-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--wb-bg);
+  border: 1px solid var(--site-rim);
+  align-self: flex-start;
+}
+.os-tab {
+  padding: 7px 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--wb-mfg);
+  transition: background 140ms ease, color 140ms ease;
+}
+.os-tab[aria-selected="true"] {
+  background: #272b36;
+  color: var(--wb-fg);
+}
+.os-tab:hover:not([aria-selected="true"]) { color: var(--wb-fg); }
+
+.dl-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--site-rim);
+}
+.dl-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.dl-meta-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dl-meta-title { font-size: 15px; font-weight: 600; color: var(--wb-fg); }
+.dl-meta-sub { font-size: 12.5px; color: var(--wb-mfg); line-height: 1.45; }
+.dl-action-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.dl-toast {
+  font-size: 12px;
+  color: var(--wb-ok);
+  font-family: var(--font-mono);
+}
+.dl-toast:empty { display: none; }
+
+/* Unified Windows x64 Vertical Stack (.exe -> .msi -> .zip) matching macOS/Linux row & blue CTA */
+.dl-formats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dl-fmt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--site-rim);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.dl-fmt-row:hover {
+  background: rgba(255, 255, 255, 0.038);
+  border-color: var(--site-rim-hi);
+}
+.dl-fmt-row[data-selected="true"] {
+  background: rgba(122, 162, 255, 0.065);
+  border-color: rgba(122, 162, 255, 0.34);
+}
+.dl-fmt-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 260px;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.dl-fmt-pick:focus-visible {
+  outline: 2px solid var(--wb-pri);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.dl-fmt-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(122, 162, 255, 0.14);
+  border: 1px solid rgba(122, 162, 255, 0.24);
+  color: #a9c4ff;
+}
+.dl-win-btn {
+  min-width: 314px;
+  justify-content: flex-start;
+}
+#dl-cta-btn {
+  min-width: 314px;
+}
+@media (max-width: 680px) {
+  .dl-main-row, .dl-fmt-row {
+    align-items: stretch;
+    padding: 12px;
+    gap: 12px;
+  }
+  .dl-action-wrap {
+    width: 100%;
+  }
+  .dl-card .btn-primary,
+  .dl-win-btn,
+  #dl-cta-btn {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    height: auto;
+    min-height: 42px;
+    padding: 9px 14px;
+    font-size: 13px;
+    white-space: normal;
+    word-break: break-word;
+  }
+}
+
+/* Build from Source Card (below Pre-built Binaries, above #security) */
+.bfs-card {
+  background: var(--wb-card);
+  border: 1px solid var(--site-rim);
+  border-radius: 16px;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
+  scroll-margin-top: 72px;
 }
 .bfs-top {
   display: flex;
@@ -827,10 +1000,10 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 }
 .bfs-title-row h3 {
   margin: 0;
-  font-size: 16.5px;
-  font-weight: 650;
+  font-size: 15.5px;
+  font-weight: 600;
   letter-spacing: -0.015em;
-  color: #f3f5fa;
+  color: var(--wb-fg);
 }
 .bfs-badge {
   font-family: var(--font-mono);
@@ -919,155 +1092,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   background: rgba(231, 231, 228, 0.03);
 }
 
-/* Pre-built Desktop Binaries Card */
-.dl-card {
-  background: var(--wb-card);
-  border: 1px solid var(--site-rim);
-  border-radius: 16px;
-  padding: 22px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-.dl-card-hdr {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.dl-card-hdr h3 {
-  margin: 0;
-  font-size: 15.5px;
-  font-weight: 600;
-  color: var(--wb-fg);
-}
-.os-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--wb-bg);
-  border: 1px solid var(--site-rim);
-  align-self: flex-start;
-}
-.os-tab {
-  padding: 7px 14px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--wb-mfg);
-  transition: background 140ms ease, color 140ms ease;
-}
-.os-tab[aria-selected="true"] {
-  background: #272b36;
-  color: var(--wb-fg);
-}
-.os-tab:hover:not([aria-selected="true"]) { color: var(--wb-fg); }
-
-.dl-main-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.dl-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.dl-meta-title { font-size: 15px; font-weight: 600; color: var(--wb-fg); }
-.dl-meta-sub { font-size: 12.5px; color: var(--wb-mfg); }
-.dl-action-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.dl-toast {
-  font-size: 12px;
-  color: var(--wb-ok);
-  font-family: var(--font-mono);
-}
-
-/* Windows 3-Format Grid (.exe / .msi / .zip) */
-.dl-formats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-@media (max-width: 720px) {
-  .dl-formats-grid { grid-template-columns: 1fr; }
-}
-.dl-fmt-card {
-  background: #171920;
-  border: 1px solid var(--site-rim);
-  border-radius: 12px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  text-align: left;
-  transition: border-color 140ms ease, background 140ms ease;
-}
-.dl-fmt-card:hover {
-  background: #1b1e27;
-  border-color: var(--site-rim-hi);
-}
-.dl-fmt-card[aria-pressed="true"] {
-  background: #1c2231;
-  border-color: rgba(122, 162, 255, 0.48);
-  box-shadow: 0 0 0 1px rgba(122, 162, 255, 0.16) inset;
-}
-.dl-fmt-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.dl-fmt-ext {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--wb-fg);
-}
-.dl-fmt-tag {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: rgba(231, 231, 228, 0.07);
-  color: var(--wb-mfg);
-}
-.dl-fmt-tag.is-rec {
-  background: rgba(122, 162, 255, 0.16);
-  color: var(--wb-pri);
-}
-.dl-fmt-file {
-  font-family: var(--font-mono);
-  font-size: 11.2px;
-  color: #c8d2ea;
-  overflow-wrap: anywhere;
-}
-.dl-fmt-desc {
-  font-size: 12px;
-  color: var(--wb-mfg);
-  line-height: 1.45;
-}
-.dl-fmt-cta {
-  margin-top: auto;
-  padding-top: 6px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--wb-pri);
-}
-.dl-fmt-cta svg { width: 14px; height: 14px; }
-
 .sha-box {
   background: #15171c;
   border: 1px solid var(--site-rim);
@@ -1128,6 +1152,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   user-select: none;
 }
 .dl-details summary::-webkit-details-marker { display: none; }
+.dl-details .dl-chev { display: inline-block; transition: transform 140ms ease; }
+.dl-details[open] .dl-chev { transform: rotate(180deg); }
 .dl-details-body {
   margin-top: 12px;
   display: flex;
@@ -1544,7 +1570,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
     </div>
   </div>
 
-  <!-- STAGE 4: Integrated Installation (Build from Source + OS Binaries + #security) -->
+  <!-- STAGE 4: Integrated Installation (OS Binaries FIRST -> Build from Source -> #security) -->
   <section id="download" class="stage-4" aria-labelledby="dl-title">
     <div class="dl-wrap">
       <div class="dl-head">
@@ -1552,7 +1578,54 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
         <span class="dl-sample-tag" data-i18n="dl.sample">v0.57.0 샘플 메타데이터</span>
       </div>
 
-      <!-- TOP Featured Option: Build from Source with AI Coding Agent Prompt -->
+      <!-- Primary Card: Pre-built Desktop Binaries -->
+      <div class="dl-card" id="prebuilt-binaries">
+        <div class="dl-card-hdr">
+          <h3 data-i18n="dl.bin.heading">미리 빌드된 데스크톱 바이너리</h3>
+          <div class="os-tabs" role="tablist" aria-label="Operating system">
+            <button type="button" class="os-tab" data-os="mac" role="tab" aria-selected="true">macOS</button>
+            <button type="button" class="os-tab" data-os="win" role="tab" aria-selected="false">Windows</button>
+            <button type="button" class="os-tab" data-os="lin" role="tab" aria-selected="false">Linux</button>
+          </div>
+        </div>
+
+        <div class="dl-main-row" id="dl-single-row">
+          <div class="dl-meta">
+            <div class="dl-meta-title" id="dl-os-title">macOS 데스크톱 앱 (.dmg)</div>
+            <div class="dl-meta-sub" id="dl-os-sub">Apple Silicon (arm64) · Disk Image (.dmg)</div>
+          </div>
+          <div class="dl-action-wrap">
+            <button type="button" class="btn btn-primary" id="dl-cta-btn">
+              <svg aria-hidden="true"><use href="#ic-dl"/></svg>
+              <span id="dl-cta-txt">Werkschaft-darwin-arm64.dmg</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="dl-formats-list" id="dl-win-formats" hidden aria-label="Windows x64 installer formats"></div>
+        <div class="dl-toast" id="dl-toast" aria-live="polite"></div>
+
+        <div class="sha-box">
+          <div class="sha-l">
+            <span class="sha-lbl" id="dl-sha-lbl" data-i18n="dl.sha.lbl">SHA-256 체크섬 (v0.57.0 샘플)</span>
+            <code class="sha-val" id="dl-sha-val"></code>
+          </div>
+          <button type="button" class="copy-btn" id="dl-copy-sha" data-i18n="dl.copy">복사</button>
+        </div>
+
+        <details class="dl-details" id="dl-verify-details">
+          <summary>
+            <span data-i18n="dl.verify.sum">SHA-256 검증 및 실행 안내</span>
+            <span class="dl-chev" aria-hidden="true">⌄</span>
+          </summary>
+          <div class="dl-details-body">
+            <pre class="dl-cmd" id="dl-cmd"></pre>
+            <p class="dl-hint" id="dl-hint"></p>
+          </div>
+        </details>
+      </div>
+
+      <!-- Secondary Option: Build from Source with AI Coding Agent Prompt -->
       <div class="bfs-card" id="build-from-source">
         <div class="bfs-top">
           <div class="bfs-title-row">
@@ -1579,53 +1652,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
             <span data-i18n="bfs.opt.note">macOS·Windows 네이티브 음성 입력 애드온 전용 (코어 앱은 Rust 없이 빌드·실행 가능) · 설치 패키지 생성 시 OS 패키저(Xcode CLT / NSIS 3 + WiX 3 / appimagetool)</span>
           </div>
         </div>
-      </div>
-
-      <!-- Pre-built Desktop Binaries -->
-      <div class="dl-card">
-        <div class="dl-card-hdr">
-          <h3 data-i18n="dl.bin.heading">미리 빌드된 데스크톱 바이너리</h3>
-          <div class="os-tabs" role="tablist" aria-label="Operating system">
-            <button type="button" class="os-tab" data-os="mac" role="tab" aria-selected="true">macOS</button>
-            <button type="button" class="os-tab" data-os="win" role="tab" aria-selected="false">Windows</button>
-            <button type="button" class="os-tab" data-os="lin" role="tab" aria-selected="false">Linux</button>
-          </div>
-        </div>
-
-        <div class="dl-main-row" id="dl-single-row">
-          <div class="dl-meta">
-            <div class="dl-meta-title" id="dl-os-title">macOS 데스크톱 앱 (.dmg)</div>
-            <div class="dl-meta-sub" id="dl-os-sub">Apple Silicon (arm64) · Disk Image (.dmg)</div>
-          </div>
-          <div class="dl-action-wrap">
-            <button type="button" class="btn btn-primary" id="dl-cta-btn">
-              <svg aria-hidden="true"><use href="#ic-dl"/></svg>
-              <span id="dl-cta-txt">Werkschaft-darwin-arm64.dmg</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="dl-formats-grid" id="dl-win-formats" hidden aria-label="Windows installer formats"></div>
-        <div class="dl-toast" id="dl-toast" aria-live="polite"></div>
-
-        <div class="sha-box">
-          <div class="sha-l">
-            <span class="sha-lbl" id="dl-sha-lbl" data-i18n="dl.sha.lbl">SHA-256 체크섬 (v0.57.0 샘플)</span>
-            <code class="sha-val" id="dl-sha-val"></code>
-          </div>
-          <button type="button" class="copy-btn" id="dl-copy-sha" data-i18n="dl.copy">복사</button>
-        </div>
-
-        <details class="dl-details" id="dl-verify-details">
-          <summary>
-            <span data-i18n="dl.verify.sum">SHA-256 검증 및 실행 안내</span>
-            <span aria-hidden="true">⌄</span>
-          </summary>
-          <div class="dl-details-body">
-            <pre class="dl-cmd" id="dl-cmd"></pre>
-            <p class="dl-hint" id="dl-hint"></p>
-          </div>
-        </details>
       </div>
 
       <div id="security" class="sec-policy">
@@ -2359,19 +2385,25 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
 
     var art = activeArtifact();
     if (isWin) {
-      var dlVerb = state.lang === "ko" ? "다운로드" : "Download";
       $("dl-win-formats").innerHTML = OS_DATA.win.formats.map(function (f) {
         var selected = f.key === state.winFmt;
+        var recBadge = f.isRec ? '<span class="dl-fmt-tag">' + esc(f.tag[state.lang]) + '</span>' : "";
         return (
-          '<button type="button" class="dl-fmt-card" data-win-fmt="' + esc(f.key) + '" aria-pressed="' + String(selected) + '">' +
-            '<div class="dl-fmt-top">' +
-              '<span class="dl-fmt-ext">' + esc(f.label[state.lang]) + ' (' + esc(f.ext) + ')</span>' +
-              '<span class="dl-fmt-tag ' + (f.isRec ? "is-rec" : "") + '">' + esc(f.tag[state.lang]) + '</span>' +
+          '<div class="dl-fmt-row" data-win-row="' + esc(f.key) + '" data-selected="' + String(selected) + '">' +
+            '<button type="button" class="dl-fmt-pick" data-win-fmt="' + esc(f.key) + '" aria-pressed="' + String(selected) + '">' +
+              '<span class="dl-meta-title-row">' +
+                '<span class="dl-meta-title">' + esc(f.label[state.lang]) + ' (' + esc(f.ext) + ')</span>' +
+                recBadge +
+              '</span>' +
+              '<span class="dl-meta-sub">Windows x64 · ' + esc(f.desc[state.lang]) + '</span>' +
+            '</button>' +
+            '<div class="dl-action-wrap">' +
+              '<button type="button" class="btn btn-primary dl-win-btn" data-win-dl="' + esc(f.key) + '">' +
+                '<svg aria-hidden="true"><use href="#ic-dl"/></svg>' +
+                '<span class="dl-fmt-file">' + esc(f.file) + '</span>' +
+              '</button>' +
             '</div>' +
-            '<span class="dl-fmt-file">' + esc(f.file) + '</span>' +
-            '<span class="dl-fmt-desc">' + esc(f.desc[state.lang]) + '</span>' +
-            '<span class="dl-fmt-cta"><svg aria-hidden="true"><use href="#ic-dl"/></svg>' + esc(dlVerb) + '</span>' +
-          '</button>'
+          '</div>'
         );
       }).join("");
     } else {
@@ -2430,7 +2462,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
       btn.textContent = I18N[state.lang][idleKey];
       btn._copyTimer = null;
     }, 1600);
-    if (navigator.clipboard && navigator.clipboard.writeText) {
+    var canAsyncClipboard = !!(navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext && window.origin && window.origin !== "null");
+    if (canAsyncClipboard) {
       try {
         navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
       } catch (_) {
@@ -2505,11 +2538,25 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
       return;
     }
 
+    var winDlBtn = ev.target.closest("[data-win-dl]");
+    if (winDlBtn) {
+      state.winFmt = winDlBtn.getAttribute("data-win-dl");
+      renderOS();
+      $("dl-toast").textContent = I18N[state.lang]["dl.preview.toast"] + " (" + activeArtifact().file + ")";
+      return;
+    }
+
     var winFmtBtn = ev.target.closest("[data-win-fmt]");
     if (winFmtBtn) {
       state.winFmt = winFmtBtn.getAttribute("data-win-fmt");
       renderOS();
-      $("dl-toast").textContent = I18N[state.lang]["dl.preview.toast"] + " (" + activeArtifact().file + ")";
+      return;
+    }
+
+    var winRow = ev.target.closest("[data-win-row]");
+    if (winRow) {
+      state.winFmt = winRow.getAttribute("data-win-row");
+      renderOS();
       return;
     }
 
