@@ -459,7 +459,17 @@
       }
     },
     "261226-bug-scenery-world-river-lake-join": {
-      "registered_at": "2026-12-26T13:08:28Z"
+      "registered_at": "2026-12-26T13:08:28Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T13:34:11Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/quirk-vest-omit"
+        }
+      }
     },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
