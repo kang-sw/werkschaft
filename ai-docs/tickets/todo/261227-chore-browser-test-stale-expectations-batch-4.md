@@ -18,7 +18,9 @@ Shard 3 of the browser lane had 45 reds, and one more test in `internal/mcp` and
 tests, still need a repair and belong here: the product changed on purpose, or the test's setup
 lacks a service or a function that the page now uses. The evidence, with a line and a commit for
 each test, is in `ai-docs/ref/261227-browser-red-diagnosis-shard3.md` (code read at `dfc3d3edc3`,
-logs from `a05b23ceec`). Nothing was rerun, so each repair below is a proposal that this ticket
+logs from `a05b23ceec`). One test of shard 2 is added, because no ticket took it:
+`TestComposerExecJobsRetryBrowser` (`ai-docs/ref/261227-browser-red-diagnosis-shard2.md`, Part B);
+the third batch names another owner, but that ticket landed without it. Nothing was rerun, so each repair below is a proposal that this ticket
 verifies.
 
 ## Decisions
@@ -73,7 +75,7 @@ of the reference file.
 | `TestTicketMapBrowser` | `/` opens the global command popup since `5fe702084a`; repair it like the Dock variant in the first batch and focus `#tmq` in another way for the steps after it |
 | `TestWrefProductionBrowser` | Open the folded run of log lines before the click (inferred cause, `0cbc03abad`) |
 | `TestCompanionStateMachineStudioBrowser` | Expect `active` for a pack without a script (`e65bd7dd03`) and correct the comment above it |
-| `TestComposerExecSharedModelHistoryBrowser` | Add `origin: "user"` to the `seed` row (`c9b92e07ba`) |
+| `TestComposerExecSharedModelHistoryBrowser`, `TestComposerExecJobsRetryBrowser` | Add `origin: "user"` to the seeded job rows: the owner history keeps only the user's own jobs since `c9b92e07ba` |
 | `TestDashboardHistoryWaterfallBrowser` (`internal/mcp`) | The palette searches through `/board/search` since `7b0772df61`: expect no whole-topic and no `board/topics` read, and check that the search answer contains the wanted row. Correct line 427 and the comment at line 9 too |
 | `TestViewedPerformanceBrowser` (`internal/wswhiteboard`) | See (8704) |
 
