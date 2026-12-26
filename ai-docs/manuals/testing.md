@@ -287,8 +287,10 @@ env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuar
 - `lite mcp 0 2` / `1 2` split `internal/mcp`; `lite wsdashboard+ws-mcp+wsagent+rest`
   covers every other default package. Batches use `-timeout 8m` inside each
   shard's `2400s`. `verify_shards` checks package coverage and CI partitions
-  (`mcp` 6, `wsdashboard` 3 and 6, `ws-mcp` 2, `wsagent` 4), not the local
+  (`mcp` 6, `wsdashboard` 3 and 6, `ws-mcp` 2, `wsagent` 5), not the local
   two-way `mcp` split.
+- `wswhiteboard [I N]` selects `internal/wswhiteboard` alone (bare, `lite`,
+  `browser`; no `+` unions). `rest` includes it, so never run both.
 - Step 6 runs selected `//go:build wsdev` tests, which no shard lane selects:
   the dev-build Go env hooks in `internal/execjob` (`dev_go_wsdev*_test.go`)
   and the ws exec `GOTMPDIR` guarded-fs regression test in `internal/mcp`.
@@ -330,6 +332,39 @@ env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./int
   its verification. Timing failures stay visible, including on CI hosts.
 - Local repeated/race runs are correctness evidence; they do not reproduce
   loaded Windows/Ubuntu CI.
+
+### Browser lane (report-only)
+
+Report-only: outside the ordered sweep above; record reds with a ticket (does
+not block a clearing stamp). From `agents-plugin-tool/`, one `ws/exec.locked`
+per shard, headless only:
+
+```bash
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE=<playwright module dir> PLAYWRIGHT_BROWSERS_PATH=<browser cache> WS_TEST_MAX_RETRIES=1 WS_SHARD_DEADLINE_SEC=2400 WS_SHARD_LOG_DIR=<fresh dir> bash scripts/ci-test-shard.sh browser wsdashboard 0 4 -timeout 30m
+```
+
+- **Shards:** `wsdashboard` `0 4`..`3 4`, plus `wswhiteboard`, `ws-mcp`, `mcp`,
+  `wsagent` once each (initial estimate; a measured baseline recalibrates).
+- **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. Excludes
+  `internal/wspiruntime`, `timing`-tagged files, and (named in output)
+  `TestCompositeAccumulationBudgetBrowser`. Rejects `-run`, `-skip`, `-short`,
+  `-tags`; run one test via `go test` (`## Browser tests`).
+- **Preflight & env:** forces `WS_ALLOW_PLAYWRIGHT_SKIP=0` and
+  `WS_REQUIRE_FRONTEND_BUILD=1`; `scripts/ci_browser_preflight.cjs` fails
+  pre-test if `node`, Playwright, or default headless Chromium is unusable (does
+  not prove the full Chromium build `preview-pdf.browser.cjs` needs). Pass
+  `PLAYWRIGHT_BROWSERS_PATH` because fixtures isolate `HOME`.
+- **Retries & inventory:** `WS_TEST_MAX_RETRIES=1` separates flakes from reds.
+  `selected-tests.log` in `WS_SHARD_LOG_DIR` flags tests without a result.
+- **Skip summary (all test-running lanes):** stderr prints
+  `[ci-test-shard] browser skips: total=N short=N playwright=N other=N`
+  (optional ` partial=true`) or `unknown (<reason>)`. Top-level browser-tagged
+  tests, first attempt only: `playwright` (`Playwright unavailable`, checked
+  first); `short` (`-short` lane, site in `if` calling `testing.Short()`);
+  `other` (rest); `partial=true` (incomplete log: build/setup fail, deadline,
+  missing end/verdict, early stop, or sibling log lacking records); `unknown`
+  (no per-test records, e.g. whole-package `WS_TEST_MAX_RETRIES=0` without `-v`,
+  unresolved package, no tests ran, or counter failure — never read as zero).
 
 ### CI test timeouts
 
@@ -577,8 +612,11 @@ tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
   `browser_tag_guard_test.go`, `localhost_cookie_helper_test.go`) that reads
   `os.Getenv` of `WS_PLAYWRIGHT_MODULE`, `CODE_BLOCK_PLAYWRIGHT_MODULE`, or
   `WS_VIEWED_PERF_PLAYWRIGHT` and calls `Skip`/`Skipf`/`SkipNow`. JS-level
-  `skip` gates are outside its reach. CI and review-sweep shards include
-  `browser` tests in full and lite selectors.
+  `skip` gates are outside its reach. Full selectors include `browser` tests
+  without `-short`, but CI sets `WS_ALLOW_PLAYWRIGHT_SKIP=1` (skips when
+  Playwright is missing); `lite` passes `-short`, skipping `testing.Short()`
+  guards (review-sweep `lite` also sets `WS_ALLOW_PLAYWRIGHT_SKIP=1`). See the
+  skip summary under `## Commands and lanes`.
 
 ### Composite accumulation budget gate
 
@@ -622,7 +660,8 @@ live and supplies traces) use fast quantitative verification (~2–5 min):
 
 - **No routine unfiltered browser sweeps:** never run unfiltered
   `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
-  per ticket (45–60 min, known env-broken baseline tests, pool contention).
+  per ticket (45–60 min, known env-broken baseline tests, pool contention);
+  the `browser` lane is a sweep step, not worker verification.
 - **Targeted `-tags browser -run <specific>` is opt-in:** only when the ticket
   verifies a quantitative runtime/protocol/budget contract or reproduces a
   specific browser bug. Do not babysit unrelated flaky browser tests; list
