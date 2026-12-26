@@ -808,8 +808,6 @@ internal/wsdashboard/testdata/daemon-guide-steps.browser.cjs	sleep	set-timeout	s
 internal/wsdashboard/testdata/daemon-guide-steps.browser.cjs	waitFor	set-timeout	setTimeout(60)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/daemon-guide.browser.cjs	sleep	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/daemon-guide.browser.cjs	waitFor	set-timeout	setTimeout(80)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/desktop-update.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/desktop-update.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(5000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/draft-recovery.browser.cjs	failedStorage	playwright-timeout	page.reload({timeout:2500})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/entry-rows.browser.cjs	eventually	set-timeout	setTimeout(20)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/ephemeral-audit.browser.cjs	captureMockups	wait-for-timeout	page.waitForTimeout(150)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

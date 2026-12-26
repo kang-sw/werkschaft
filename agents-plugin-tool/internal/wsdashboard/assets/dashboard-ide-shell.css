@@ -574,6 +574,7 @@
    Tonal cards on the shared .rpop surface; placed fixed above the footer by
    updates-popover.ts, hidden until the first placement lands. */
 .shell-bottom .up-toggle { position: relative; }
+.shell-bottom .up-toggle[hidden] { display: none; }
 .shell-bottom .up-cnt {
   font-size: 10px;
   font-weight: 600;
@@ -604,6 +605,7 @@
   font-size: 13px;
   line-height: 1.45;
 }
+.rpop.up-pop[hidden] { display: none; }
 .rpop.up-pop:not([data-placed]) { visibility: hidden; }
 .rpop.up-pop[data-narrow] { width: auto; }
 .rpop.up-pop:focus { outline: none; }
