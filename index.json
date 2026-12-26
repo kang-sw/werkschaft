@@ -413,6 +413,9 @@
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z"
     },
+    "261226-bug-gallery-narrow-overlay-freeze-after-session-swap": {
+      "registered_at": "2026-12-26T12:48:34Z"
+    },
     "261226-bug-reload-worker-turn-recovery-and-gotmpdir-scrub": {
       "registered_at": "2026-12-26T10:40:18Z",
       "lease": {
