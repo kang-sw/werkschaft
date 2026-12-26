@@ -125,6 +125,7 @@ function buildScripts() {
       window.__anchorInit = anchorInit;
       window.__queueFrameHeight = (function () {
         ${framesJs.match(/\n  var frameSizes = new Map\(\)[\s\S]*?function applyFrameHeights\(\) \{[\s\S]*?\n  \}\n/)[0]}
+        window.__frameHeightPending = function () { return !!frameSizeFrame; };
         return queueFrameHeight;
       })();
     })();
@@ -306,9 +307,19 @@ test('wheel reversal takes over a pending board alignment during frame hydration
         const col = document.getElementById('bcol');
         col.scrollTop = 620;
         const rect = col.getBoundingClientRect();
-        return { x: rect.left + rect.width / 2, y: rect.top + 170, height: col.scrollHeight };
+        return { x: rect.left + rect.width / 2, y: rect.top + 170 };
       });
       await waitFrames(page, 4);
+      // The virtual canvas resizes as the scrolled-to cards mount, so take the
+      // baseline once it has settled: no frame height queued and the same
+      // canvas height on two consecutive animation frames.
+      await page.evaluate(() => { window.__lastCanvasHeight = null; });
+      start.height = await (await page.waitForFunction(() => {
+        const height = document.getElementById('bcol').scrollHeight;
+        const settled = !window.__frameHeightPending() && window.__lastCanvasHeight === height;
+        window.__lastCanvasHeight = height;
+        return settled && height;
+      }, null, { polling: 'raf' })).jsonValue();
       await page.mouse.move(start.x, start.y);
       await page.evaluate(() => {
         const col = document.getElementById('bcol');
