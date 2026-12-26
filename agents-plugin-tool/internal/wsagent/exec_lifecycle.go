@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -652,6 +653,91 @@ func (c *conv) ownsLiveExec() bool {
 		id = c.rec.ReplyID
 	}
 	return c.r.execLive(id) > 0
+}
+
+// runningRowsSource is an optional extension of ExecJobs (execjob.Hosted)
+// listing the non-terminal job rows with their owner and holder. Memory only.
+type runningRowsSource interface {
+	RunningRows() []execjob.HostedJobRow
+}
+
+var _ runningRowsSource = (*execjob.Hosted)(nil)
+
+// holderCoreStateHost is optionally implemented by the session holder host
+// (holderhub.Hub.HolderCoreState): known is true only for an entry of a
+// current Core generation, superseded applies HolderSuperseded's predicate.
+// Memory only, no RPC.
+type holderCoreStateHost interface {
+	HolderCoreState(id string) (known, superseded bool)
+}
+
+// supersededExecPin is the superseded-Core recycle's holder-scoped view of
+// c's live exec work (decisions 9200/9208/9210/9211): pinned reports whether
+// a live exec job keeps c's process on its superseded Core, jobs names the
+// pinning rows' job ids, and n counts the pinning jobs (rows plus ended jobs
+// still counted by RunningOwners but no longer listed as rows).
+//
+// It pins on a running row of c whose HolderID is empty (a launch still
+// starting), unknown to the holder host, or on a superseded Core, and when
+// the bound source's raw RunningOwners count for c exceeds c's row count.
+// A row on a known, current-hash Core does not pin, and in-daemon web
+// research (merged only into execLive) never does. It fails closed to
+// ownsLiveExec (pre-bind sentinel and web research included) while the
+// jobs are unbound or have no source, or when the bound source or the
+// holder host lacks its optional extension.
+//
+// Memory only (Hosted.mu, Hub.mu); call it with no runner or conversation
+// lock held. Only the superseded path reads it: ordinary idle holding keeps
+// ownsLiveExec.
+func (c *conv) supersededExecPin() (pinned bool, n int, jobs []string) {
+	if c.r == nil {
+		return false, 0, nil
+	}
+	r := c.r
+	id := c.id
+	if id == "" {
+		id = c.rec.ReplyID
+	}
+	if r.exec.deferred.Load() && !r.exec.bound.Load() {
+		return supersededExecFallback(r, id)
+	}
+	src := r.execJobs()
+	if src == nil {
+		return supersededExecFallback(r, id)
+	}
+	rowsSrc, okRows := src.(runningRowsSource)
+	host, okHost := r.opts.Holders.(holderCoreStateHost)
+	if !okRows || !okHost {
+		return supersededExecFallback(r, id)
+	}
+	// Rows first, then counts: a job starting in between raises the count
+	// above the rows (pins), and one ending in between stays a row; both
+	// orders of a race resolve conservatively.
+	owned := 0
+	for _, row := range rowsSrc.RunningRows() {
+		if row.Owner != id {
+			continue
+		}
+		owned++
+		if row.HolderID != "" {
+			if known, superseded := host.HolderCoreState(row.HolderID); known && !superseded {
+				continue
+			}
+		}
+		jobs = append(jobs, row.ID)
+	}
+	n = len(jobs)
+	if extra := src.RunningOwners()[id] - owned; extra > 0 {
+		n += extra
+	}
+	return n > 0, n, jobs
+}
+
+// supersededExecFallback is supersededExecPin's fail-closed reading:
+// today's ownsLiveExec (execLive of the same owner id), with no job ids.
+func supersededExecFallback(r *Runner, id string) (bool, int, []string) {
+	n := r.execLive(id)
+	return n > 0, n, nil
 }
 
 // execFence belongs to one operation under resumeMu. Keep the incarnation
