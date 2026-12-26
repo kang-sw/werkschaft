@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -52,10 +53,10 @@ const (
 	// EnvPiToken is the conversation's capability token for the token
 	// route.
 	// The historical variable names are part of cross-version worker forwarding.
-	EnvPiToken = "WS_MCP_PI_TOKEN"
+	EnvPiToken = wsharnessenv.WorkerToken
 	// EnvPiEndpoint is the daemon's loopback base URL ("http://127.0.0.1:
 	// <port>"), where the token route is.
-	EnvPiEndpoint = "WS_MCP_PI_ENDPOINT"
+	EnvPiEndpoint = wsharnessenv.WorkerEndpoint
 )
 
 // MaxSpawnDepth caps the spawn tree: a lead is depth 0, a child it spawns

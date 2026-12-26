@@ -48,7 +48,7 @@ const (
 	EnvMCPSessionToken = "WS_MCP_SESSION_TOKEN"
 	// EnvAgentSessionKey identifies a worker's connection for descriptor
 	// lookup only. It grants no hosted-lead authority or key substitution.
-	EnvAgentSessionKey = "WS_MCP_AGENT_SESSION_KEY"
+	EnvAgentSessionKey = wsharnessenv.WorkerSessionKey
 )
 
 // mcpStartWait bounds how long a token's first resolution waits for its
