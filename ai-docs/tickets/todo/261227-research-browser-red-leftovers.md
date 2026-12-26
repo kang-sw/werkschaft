@@ -5,6 +5,8 @@ related:
   261227-chore-browser-test-stale-expectations-and-fixtures: removes the fixture noise first
   261227-chore-browser-test-stale-expectations-batch-2: the same for shard 1
   261227-chore-browser-test-stale-expectations-batch-3: the same for shard 2; also takes TestAuditRowsBoundBrowser, which is diagnosed now
+  261227-chore-browser-test-stale-expectations-batch-4: the same for shard 3
+  261227-bug-conversation-text-jumps-when-older-page-lands-at-top: holds (8684); the scroll item of shard 3 waits for it
   261227-bug-escape-in-article-does-not-restore-maximized-panel: probably settles the second half of TestOverlayBrokerPairedBrowser
 ---
 
@@ -14,8 +16,9 @@ related:
 
 For each red below: is the product wrong, and what does a user see? The evidence so far is in
 `ai-docs/ref/261227-browser-red-diagnosis-shard0.md`,
-`ai-docs/ref/261227-browser-red-diagnosis-shard1.md` and
-`ai-docs/ref/261227-browser-red-diagnosis-shard2.md`. Each item names the one run that settles
+`ai-docs/ref/261227-browser-red-diagnosis-shard1.md`,
+`ai-docs/ref/261227-browser-red-diagnosis-shard2.md` and
+`ai-docs/ref/261227-browser-red-diagnosis-shard3.md`. Each item names the one run that settles
 it. A real product fault gets its own ticket.
 
 ## Open items
@@ -67,7 +70,32 @@ Changed by the same batch:
 - TestOverlayBrokerPairedBrowser: the second half passes alone (2.71 s) and timed out once in a batch of seven tests. The Escape fix `f3890a6b45` landed afterwards, so repeat the batch once before any other work.
 - TestPreviewRegionBrowser: 31 of 32 cases pass after the Config repair; `frame_embed_clip` still fails, so the item above stays.
 
-Shard 3 of the lane may add items.
+Added from shard 3 (`ai-docs/ref/261227-browser-red-diagnosis-shard3.md`). The first four may be product faults a user can meet; settle them first.
+
+| Test | What is seen | Run that settles it |
+|---|---|---|
+| TestGalleryViewStateBrowser | After a session swap and back, a pinned topic opens at the top instead of at 222; no saved position existed at that moment | Alone; print the `p:t:deep` entry right after the page change, before the swap and after it, plus `viewLive` for that body |
+| TestFileCardThreeStateBrowser | Page error "Cannot read properties of undefined (reading 'flush')" from the served page; every step before the final error check passes | Print the stack of that error |
+| TestCompanionRigStudioMarkupBrowser | The log hides the real error. The failing step is in the guard that keeps a drawing unchanged while its upload runs | Add `failedUpload.catch(() => {})` after `:496`, then read the real assertion |
+| TestCenterNavigationBrowser | The reference link in a topic recap is absent, not hidden | Print the `.trecap` outerHTML of topic `stream` before `:91` |
+| TestSessionSwitchHeaderBrowser | On the return to a session some frames have no `#grid` although the document is not loading: a short blank, or a gap in the test's loading rule | Print `readyState`, URL and body length for those samples, and take a picture |
+| TestPinnedCardsIgnoreBoardFilterBrowser | With the filter 'discussing' the pin button of `discussing1` is never visible (`:124`) | Print `data-wb-offwindow`, `data-wb-virtual` and the computed display up to the card; retry after scrolling it into view |
+| TestChatViewProductionBrowser | In the compact session a click on a flowchart tile opens no visible popover within 15 s (`:194`) | Print the popover's hidden state and rectangle, and which element took the click |
+| TestBoardChatSmallUXBrowser | The panel frame never gets above 20 px (`:38`); leans fixture gap, and the 10 s limit is passed as the wrong argument | Log the URLs of the refused modules and of the 404, and whether the iframe exists |
+| TestSwapForcedLayoutsBrowser | 7, 8 and 7 forced layouts per swap, at most 5 allowed; not new | Compare the logged stacks with a run at the base of `261213-chore-wire-pure-node-dashboard-tests-into-verify`. Do not raise the limit |
+| TestCompanionRailSeamlessOverlayBrowser | The click zone falls back to a generic box because the laptop has no projected bounds 140 ms after a layout change | Log the laptop's visibility and `source` for 2 s at that point |
+| TestCompanionVrmBrowser | `getExtension` returns null on the last context created on the page; probably the wrong context | Log `isContextLost()` and the canvas class of that context |
+| TestComposerExecBrowser | An extra POST to `/api/frontend-errors`; the command was not sent as a message | Log the body of that POST. Then assert only that no POST ends in `/message` |
+| TestAppearanceMessengerThemesBrowser | Computed `flow-start` where `flex-start` is wanted; no stylesheet contains `flow-start` | Read the value of a plain `justify-content: flex-start` element in the same Chromium. If equal, accept both words |
+| TestCompanionRigStudioCoauthorBrowser | Red, then pass: waits for `phone_check` after the Unpack click under load 41 | Log the request and response times of `/clips-v2/unpack` in a red run |
+
+Waiting for another decision:
+
+| Test | Cause | Waits for |
+|---|---|---|
+| TestBoardPanelFullscreenBrowser | Probable product fault, traced in code only (`a32cb09ea2`): after a jump to a panel that is then removed, late growth above it moves the text until the first scroll | This is scroll code: (8684) in `261227-bug-conversation-text-jumps-when-older-page-lands-at-top`. Then log `dest`, the `resolveTarget` result and `held` in the frame after the removal, and give it its own ticket |
+| TestShaderPackBrowser | Stale: the stage stops drawing while a dialog is open (`e1079b6f8c`); close Settings before `waitPack` at `:281` and `:285` | Art work is paused |
+| TestWeatherBrowser | Probably a stale read: the displayed light eases since `1ea5a980dd`, and the test reads the sun direction at once | Art work is paused. Then log `sunDir` at once and again after the ease ends |
 
 ## Outcome Ledger
 
