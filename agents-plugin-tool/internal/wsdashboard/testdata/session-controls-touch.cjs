@@ -1,5 +1,5 @@
 // Phone-size touch cases for TestSessionControlsBrowser: the live Sidecar row
-// (rail menu and composer panel) and the workflow-mode Apply button. Every
+// (rail menu and composer panel), workflow settings and banner Apply. Every
 // gesture under test is real touch input sent through CDP
 // Input.dispatchTouchEvent; only the contextmenu handler probe is synthetic.
 const assert = require('node:assert/strict');
@@ -13,7 +13,7 @@ const SHORT = { width: 390, height: 480 };
 // Longer than the platform long-press delay (about 500ms) plus the hold itself.
 const LONG_PRESS_MS = 1200;
 
-async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
+async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }) {
   const browser = await chromium.launch({
     headless: true, args: ['--disable-features=IsolateSandboxedIframes']
   });
@@ -26,7 +26,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
     // Every frame records what the browser raised for the finger.
     await context.addInitScript(() => {
       window.__touchLog = [];
-      for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'contextmenu', 'selectstart']) {
+      for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'scrollend', 'contextmenu', 'selectstart']) {
         window.addEventListener(type, event => window.__touchLog.push({ type, event }), true);
       }
     });
@@ -152,6 +152,12 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
         }, { selector, before: JSON.stringify(before) });
       }
       await touch('touchEnd');
+      // The taller rail menu can keep scrolling after lift. Wait for that
+      // scroller to settle before resizing and aiming the next finger.
+      if (scrolls) {
+        await scope.waitForFunction(sel => window.__touchLog.some(({ type, event }) =>
+          type === 'scrollend' && event.target.contains(document.querySelector(sel))), selector);
+      }
       const log = await readLog(scope);
       const scrolled = JSON.stringify(await scrollOffsets(scope, selector)) !== JSON.stringify(before);
       assert.equal(log.selection, '', label + ' selects no text');
@@ -239,6 +245,7 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
       await page.setViewportSize(SHORT);
       const scroll = await cancelByDrag(scope, selector, 0, -140, name + ' scroll', { scrolls: true });
       assert.equal(scroll.scrolled, true, name + ' drag really scrolls');
+      report(name + ' drag', { move, scroll });
       await page.setViewportSize(PHONE);
 
       // Also closes the negative checks: the list holds this one POST only.
@@ -250,12 +257,18 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH }) {
       const held = await finish();
       assertLifted(held);
       assert.deepEqual(sidecarPosts(), [...before, { whiteboard_sidecar: on }], name + ' one hold posts once');
-      report(name, { styles, move, scroll, hold: held });
+      report(name, { styles, hold: held });
     }
 
     const frame = await openSession();
     await tap(frame, '#session-controls-trigger');
     await frame.locator('#session-controls-popover [data-surface="composer"]').waitFor();
+    await workflowCase(frame, S, selector => tap(frame, selector), async (selector, prior) => {
+      const finish = await touchHold(frame, selector, () => S.workflowPosts, prior);
+      const held = await finish();
+      assertLifted(held);
+      report(selector, held);
+    });
     await sidecarCase(frame, '[data-surface="composer"] [data-control="whiteboardSidecar"]', 'composer-sidecar', true);
     await tap(frame, '#session-controls-trigger');
     await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));

@@ -1468,6 +1468,8 @@
   "js.controls.unsupported": "Недоступно для этой сессии.",
   "js.controls.whiteboard": "Только доска",
   "js.controls.whiteboard_hint": "Попросить агента отвечать на доске.",
+  "js.controls.workflow_mode_hint": "Смена режима сжимает контекст сессии.",
+  "js.controls.workflow_override": "Переопределено",
   "js.conv.act.no_host": "Это действие доступно только во встроенном представлении хост-приложения.",
   "js.conv.entry.not_found": "Запись не найдена",
   "js.conv.reveal.jump": "Перейти",
