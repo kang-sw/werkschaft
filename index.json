@@ -446,7 +446,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-26T12:06:19Z"
+        "touched_at": "2026-12-26T12:07:30Z",
+        "impl": {
+          "branch": "impl/develop/guy-dares-fog"
+        }
       }
     },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
