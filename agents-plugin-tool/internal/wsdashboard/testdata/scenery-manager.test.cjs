@@ -20,6 +20,8 @@ class El {
   appendChild(el) {if (el.parentNode) el.remove(); this.children.push(el); el.parentNode=this; return el;}
   insertBefore(el,before) {if (el.parentNode) el.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i,0,el); el.parentNode=this;}
   remove() {if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this),1); this.parentNode=null;}
+  cloneNode() {const el = new El(this.tagName); el.className = this.className; el.attrs = {...this.attrs}; return el;}
+  replaceWith(el) {const p = this.parentNode; if (!p) return; p.children.splice(p.children.indexOf(this),1,el); el.parentNode = p; this.parentNode = null;}
   addEventListener(k,fn,capture) {(this.listeners[k] ||= []).push(fn); if (capture === true || capture?.capture) (this.captured[k] ||= []).push(fn);}
   removeEventListener(k,fn) {this.listeners[k] = (this.listeners[k] || []).filter(x => x !== fn); this.captured[k] = (this.captured[k] || []).filter(x => x !== fn);}
   // Ancestors' capture listeners run first, then the target's own listeners.
@@ -32,6 +34,7 @@ class El {
     if (selector === 'canvas') return this.children.find(el=>el.tagName==='CANVAS') || null;
     return null;
   }
+  querySelectorAll() {return [];}
   contains(el) {return this === el || this.children.some(x => x.contains(el));}
   get innerHTML() {return this._html;}
   set innerHTML(v) {this._html=v;}
@@ -53,10 +56,10 @@ function fixture({browser=false,portal=true,win=new El('window'),mount}={}) {
     return {mount(o) {options=o; mounts++; return mount ? mount(o,handle) : handle;}};
   };
   const manager = create({window:win,document:doc,portal});
-  function publish(slotId='board-gallery',patch={}) {
+  function publish(slotId='board-gallery',patch={},extra={},hooks={}) {
     manager.setPresentation({rid:'r1',slotId,on:true,visible:true,rect:{left:30,top:80,width:600,height:400},
       clip:{left:50,top:90,width:550,height:360},dockHtml:'',barHtml:'',dropHtml:'',theme:'dark', ...patch},
-      {options:{loadScenery},notify:s=>notices.push(s)});
+      {options:{loadScenery, ...extra},notify:s=>notices.push(s), ...hooks});
   }
   function resolveReady() {ready=true; options.onReady(handle.getInitStats());}
   return {manager,doc,win,body,frames,raf,tasks,events,active,presentations,pointers,weather,notices,publish,resolveReady,
@@ -86,6 +89,46 @@ test('one context and mounted promise survive OFF/ON, swap, handover, hide and o
   f.doc.hidden=false; f.doc.fire('visibilitychange'); assert.equal(f.active.at(-1),true);
   assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
   f.manager.dispose(); assert.equal(f.counts().disposed,1); assert.equal(f.portal(),undefined);
+});
+
+test('a ground change remounts once on a fresh canvas clone while the same ground keeps the context',async()=>{
+  const f=fixture(); f.publish('board-gallery',{},{groundId:'meadow'}); await f.manager.ensureMounted(); f.resolveReady();
+  assert.equal(f.options.groundId,'meadow');
+  const bg=f.options.host, first=bg.querySelector('canvas');
+  f.publish('board-gallery',{},{groundId:'meadow'});
+  assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0},'an unchanged ground never remounts');
+  f.publish('board-gallery',{},{groundId:'pasture'});
+  assert.equal(f.counts().disposed,1,'the old renderer is disposed');
+  assert.equal(f.portal().hidden,true,'the portal waits for the new renderer');
+  const fresh=bg.querySelector('canvas');
+  assert.notEqual(fresh,first,'a transferred canvas is never reused');
+  assert.equal(fresh.className,'gl-scenery-canvas'); assert.equal(first.parentNode,null);
+  await f.manager.ensureMounted();
+  assert.equal(f.options.groundId,'pasture'); assert.equal(f.options.host,bg);
+  assert.deepEqual(f.counts(),{mounts:2,imports:1,disposed:1});
+  f.resolveReady(); assert.equal(f.portal().hidden,false); assert.equal(f.manager.diagnostics().ready,true);
+  f.publish('board-gallery',{},{groundId:'pasture'}); f.publish('board-gallery');
+  assert.deepEqual(f.counts(),{mounts:2,imports:1,disposed:1},'repeated or absent ground ids keep the mounted renderer');
+  f.manager.dispose();
+});
+
+test('portal forwards ground and city picker buttons and Escape as session actions',async()=>{
+  const f=fixture(), actions=[];
+  f.publish('board-gallery',{},{},{action:a=>actions.push(a)}); await f.manager.ensureMounted(); f.resolveReady();
+  const portal=f.portal(), btn=(cls,attrs={})=>{const el=new El('button'); el.className=cls; Object.assign(el.attrs,attrs); el.closest=sel=>sel==='button, a'?el:sel==='.gl-scenery-ground, .gl-scenery-city'?el:null; el.matches=()=>false; return el;};
+  const fire=(name,target,e={})=>portal.listeners[name].forEach(fn=>fn({target,preventDefault(){},stopPropagation(){},...e}));
+  portal.contains=()=>true;
+  fire('click',btn('gl-scenery-pill gl-scenery-pick',{'data-scenery-menu':'ground'}));
+  fire('click',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'pasture'}));
+  fire('click',btn('gl-scenery-pill gl-scenery-place',{'data-scenery-menu':'city'}));
+  fire('click',btn('gl-scenery-item',{'data-menu':'city','data-city':'reykjavik'}));
+  fire('click',btn('gl-scenery-item',{'data-menu':'weather','data-weather':'snow'}));
+  fire('keydown',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'meadow'}),{key:'Escape'});
+  assert.deepEqual(actions.map(({action,menu,ground,open})=>({action,menu,ground,open})),[
+    {action:'ground-menu',menu:'ground',ground:undefined,open:undefined},{action:'ground',menu:'ground',ground:'pasture',open:undefined},
+    {action:'ground-menu',menu:'city',ground:undefined,open:undefined},{action:'ground',menu:'city',ground:'reykjavik',open:undefined},
+    {action:'ground',menu:'weather',ground:'snow',open:undefined},{action:'ground-menu',menu:undefined,ground:undefined,open:false}]);
+  f.manager.dispose();
 });
 
 // Drive the real shell observer and mount selector. The main host records
@@ -278,6 +321,16 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
   assert.equal(message({...pointer,op:'dispose'}),null);
   assert.ok(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'form-input',form:'web',value:'https://example.com'}}));
   assert.equal(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'eval'}}),null);
+  const act=payload=>message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload});
+  assert.ok(act({action:'ground-menu'})); assert.ok(act({action:'ground-menu',open:false})); assert.ok(act({action:'ground',ground:'pasture'}));
+  assert.ok(act({action:'ground-menu',menu:'city'})); assert.ok(act({action:'ground',menu:'city',ground:'los-angeles'})); assert.ok(act({action:'ground',menu:'weather',ground:'storm'}));
+  assert.ok(act({action:'ground',menu:'season',ground:'spring'}));
+  for (const bad of [{action:'ground-menu',open:'false'},{action:'ground'},{action:'ground-menu',menu:'tool'},{action:'ground',menu:['city'],ground:'seoul'},{action:'ground',ground:['pasture']},{action:'ground',ground:'../x'},{action:'ground',ground:'a'.repeat(33)}])
+    assert.equal(act(bad),null,JSON.stringify(bad));
+  const rect={left:0,top:0,width:10,height:10}, present=extra=>message({wsShell:'scenery',rid:'r1',slotId:'board-gallery',op:'presentation',payload:{on:true,visible:true,rect,clip:rect,theme:'dark',
+    dockHtml:'',barHtml:'',dropHtml:'',webValue:'',filesValue:'',dragging:false,dropOver:false,chipAbove:false,launch:false,activate:false,...extra}});
+  assert.ok(present({})); assert.ok(present({groundId:'pasture'}));
+  for (const groundId of [undefined,1,'Pasture','x/y']) assert.equal(present({groundId}),null,String(groundId));
   assert.equal(message({wsShell:'layout',pincol:false,dim:0,toastOverlap:'true'}),null);
   assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true}));
   assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:false}));
@@ -301,6 +354,10 @@ test('shell presentation clips frame coordinates and ignores inactive, stale and
   bridge.message(ent,m); assert.equal(calls.length,1);
   assert.deepEqual({...calls[0][0].rect},{left:10,top:20,width:800,height:600});
   assert.deepEqual({...calls[0][0].clip},{left:760,top:570,width:50,height:50});
+  assert.equal(calls[0][1].options.groundId,undefined,'a frame without a ground choice keeps the default');
+  bridge.message(ent,{...m,payload:{...m.payload,groundId:'pasture'}});
+  assert.equal(calls[1][1].options.groundId,'pasture','the frame ground choice reaches the shell mount options');
+  calls.splice(1);
   calls[0][1].action({action:'toggle'}); assert.equal(sends.at(-1)[1],'scenery-action');
   ent.f.rid='next'; calls[0][1].action({action:'toggle'}); assert.equal(sends.length,1);
   ent.dim=.5; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],true);

@@ -420,10 +420,96 @@
     };
   }
 
+  // Scenery ground picker. The first ground is the default; ids match the
+  // gallery ground registry (frontend/src/scenery/ground-registry.ts).
+  var SCENERY_GROUNDS = ["meadow", "pasture", "gyeonghoeru", "alps", "thaw", "granada", "namsan", "alhambra", "gwangalli"], GROUND_KEY = "ws.gallery.sceneryGround.v1";
+  // Temporary JS-local labels until these keys move to the wsi18n tables;
+  // a real translation from t() always wins over this dictionary.
+  var SCENERY_TEXT = {
+    ko: {"js.pins.launch.scenery.pick": "풍경 고르기", "js.pins.launch.scenery.ground.meadow": "알프스 호수", "js.pins.launch.scenery.ground.pasture": "초원", "js.pins.launch.scenery.ground.gyeonghoeru": "경회루", "js.pins.launch.scenery.ground.alps": "알프스", "js.pins.launch.scenery.ground.thaw": "해빙", "js.pins.launch.scenery.ground.granada": "그라나다", "js.pins.launch.scenery.ground.namsan": "남산", "js.pins.launch.scenery.ground.alhambra": "알함브라", "js.pins.launch.scenery.ground.gwangalli": "광안리"},
+    en: {"js.pins.launch.scenery.pick": "Choose scenery", "js.pins.launch.scenery.ground.meadow": "Alpine lake", "js.pins.launch.scenery.ground.pasture": "Pasture", "js.pins.launch.scenery.ground.gyeonghoeru": "Gyeonghoeru", "js.pins.launch.scenery.ground.alps": "Alps", "js.pins.launch.scenery.ground.thaw": "Thaw", "js.pins.launch.scenery.ground.granada": "Granada", "js.pins.launch.scenery.ground.namsan": "Namsan", "js.pins.launch.scenery.ground.alhambra": "Alhambra", "js.pins.launch.scenery.ground.gwangalli": "Gwangalli"}
+  };
+  function sceneryText(doc, t, key, extra) {
+    var v = t ? t(key) : "";
+    if (v && v !== key) return v;
+    var r = doc && doc.documentElement, lang = String((r && r.getAttribute && (r.getAttribute("data-lang") || r.getAttribute("lang"))) || "").toLowerCase().slice(0, 2);
+    var dict = extra || SCENERY_TEXT;
+    return (dict[lang] || dict.en)[key] || key;
+  }
+  // Reads (value == null) or stores the chosen ground id; unknown ids read as the default.
+  function groundPreference(value) {
+    try {
+      var store = typeof localStorage !== "undefined" && localStorage;
+      if (value != null) { if (store) store.setItem(GROUND_KEY, String(value)); return value; }
+      var v = store && store.getItem(GROUND_KEY);
+      return SCENERY_GROUNDS.indexOf(v) >= 0 ? v : SCENERY_GROUNDS[0];
+    } catch (_) { return value != null ? value : SCENERY_GROUNDS[0]; }
+  }
+  // Button-only menu: the shell portal mirror forwards button clicks, never native selects.
+  // The trigger carries data-scenery-menu=<menu>; each item carries data-menu=<section> and
+  // data-<section>=<id>. spec = {name, label, wrap, trig, menu, sections:[{name, title, ids, text}]};
+  // without spec this is the ground menu.
+  function groundPicker(doc, t, idp, onPick, spec) {
+    var C = "gl-scenery-";
+    spec = spec || {name: "ground", label: sceneryText(doc, t, "js.pins.launch.scenery.pick"), wrap: C + "ground", trig: C + "pick", menu: C + "menu", suffix: "menu",
+      sections: [{name: "ground", ids: SCENERY_GROUNDS, text: function (g) { return sceneryText(doc, t, "js.pins.launch.scenery.ground." + g); }}]};
+    var id = (idp || "gal") + "-scenery-" + (spec.suffix || spec.name + "-menu"), values = {}, open = false, items = [], first = spec.sections[0].name;
+    var el = mk(doc, "div", spec.wrap);
+    var trig = mkBtn(doc, C + "pill " + spec.trig, spec.label, {"aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": id, "data-scenery-menu": spec.name, title: spec.label});
+    var menu = mk(doc, "div", spec.menu, null, {id: id, role: "menu", "aria-label": spec.label});
+    menu.hidden = true;
+    spec.sections.forEach(function (s) {
+      var box = menu;
+      if (s.title) { box = mk(doc, "div", C + "group", null, {role: "group", "aria-label": s.title}); box.appendChild(mk(doc, "span", C + "head", s.title, {"aria-hidden": "true"})); menu.appendChild(box); }
+      s.ids.forEach(function (g) {
+        var attrs = {role: "menuitemradio", "data-menu": s.name, "aria-checked": "false"}; attrs["data-" + s.name] = g;
+        var b = mkBtn(doc, C + "item", s.text(g), attrs);
+        b.addEventListener("click", function () { onPick(g, s.name); });
+        box.appendChild(b); items.push(b);
+      });
+    });
+    el.appendChild(trig); el.appendChild(menu);
+    function outside(e) { if (!el.contains(e.target)) setOpen(false); }
+    function setOpen(v) {
+      v = !!v; if (v === open) return; open = v;
+      trig.setAttribute("aria-expanded", String(v)); menu.hidden = !v;
+      doc[v ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true);
+      // One mark per document tells a mirrored copy (the shell portal) where focus belongs after this transition.
+      var prev = doc.querySelector && doc.querySelector("[data-scenery-focus]"); if (prev) prev.removeAttribute("data-scenery-focus");
+      (v ? items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0] : trig).setAttribute("data-scenery-focus", "");
+    }
+    // Idempotent: attribute writes would wake the launcher's MutationObserver.
+    function setValue(g, section) {
+      section = section || first;
+      var mine = items.filter(function (b) { return b.getAttribute("data-menu") === section; });
+      if (g === values[section] || !mine.some(function (b) { return b.getAttribute("data-" + section) === g; })) return;
+      values[section] = g;
+      mine.forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-" + section) === g)); });
+    }
+    // A dynamic trigger shows the current choice; its accessible name keeps the menu purpose.
+    function setLabel(text) { if (trig.textContent !== text) { trig.textContent = text; trig.title = text; trig.setAttribute("aria-label", spec.label + ": " + text); } }
+    trig.addEventListener("click", function () {
+      setOpen(!open);
+      if (open) (items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0]).focus();
+    });
+    el.addEventListener("keydown", function (e) {
+      if (!open) return;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); trig.focus(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        var i = items.indexOf(doc.activeElement), n = items.length;
+        e.preventDefault(); items[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n].focus();
+      }
+    });
+    spec.sections.forEach(function (s) { setValue(s.ids[0], s.name); });
+    return {el: el, setOpen: setOpen, isOpen: function () { return open; }, setValue: setValue, setLabel: setLabel,
+      value: function (section) { return values[section || first]; }, dispose: function () { setOpen(false); }};
+  }
+
   var helpers = {
     mk: mk, mkBtn: mkBtn, mkInput: mkInput,
     isAbsPath: isAbsPath, parseGlobalUrl: parseGlobalUrl, errText: errText,
-    attachLauncher: attachLauncher
+    attachLauncher: attachLauncher,
+    SCENERY_GROUNDS: SCENERY_GROUNDS, sceneryText: sceneryText, groundPreference: groundPreference, groundPicker: groundPicker
   };
   if (typeof module !== "undefined" && module.exports) module.exports = helpers;
   if (typeof window !== "undefined") window.__WsGalLaunchHelpers = helpers;

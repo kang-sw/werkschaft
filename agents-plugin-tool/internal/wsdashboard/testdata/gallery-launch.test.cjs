@@ -671,6 +671,74 @@ test('weather adapter preserves units, solar local clocks and precipitation defa
   assert.equal(adaptState({weather:'storm'}).weather,'thunderstorm');
   assert.equal(adaptState({source:'disabled'}),null);
 });
+test('gallery city clock: DST offsets, Dec 24 solar windows and stored-choice validation', () => {
+  const w = require('../assets/gal-launch-weather.js'), dec = new Date(Date.UTC(2026,11,24,3)), jul = new Date(Date.UTC(2026,6,1,12));
+  assert.equal(w.utcOffsetMin('America/New_York', dec), -300); assert.equal(w.utcOffsetMin('America/New_York', jul), -240);
+  assert.equal(w.utcOffsetMin('Australia/Sydney', dec), 660); assert.equal(w.utcOffsetMin('Asia/Seoul', jul), 540);
+  assert.equal(w.utcOffsetMin('Not/AZone', dec), undefined);
+  // Published Dec 24 times (city-local): Seoul 07:43-17:20, Reykjavik 11:22-15:30, Sydney 05:42-20:05.
+  for (const [id, rise, set] of [['seoul',7+43/60,17+20/60],['reykjavik',11+22/60,15.5],['sydney',5+42/60,20+5/60]]) {
+    const c = w.CITIES.find(x => x.id === id), s = w.sunWindow(c.lat, c.lon, dec, w.utcOffsetMin(c.tz, dec));
+    assert.ok(Math.abs(s.sunriseHour-rise) <= 10/60, id+' sunrise '+s.sunriseHour); assert.ok(Math.abs(s.sunsetHour-set) <= 10/60, id+' sunset '+s.sunsetHour);
+  }
+  const june = w.sunWindow(64.1466, -21.9426, new Date(Date.UTC(2026,5,21,12)), 0);
+  assert.ok(june.sunriseHour > 0 && june.sunriseHour < june.sunsetHour && june.sunsetHour < 24, 'kept inside the runtime-blend window');
+  const feed = {wmoCode:61,coverage:.9,windSpeed:12,sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',style:'painterly'};
+  assert.equal(w.localize(feed,'here','auto',dec), feed, 'current location + auto keeps the live payload');
+  assert.equal(w.localize(null,'here','auto',dec), null);
+  assert.deepEqual(w.localize(feed,'here','snow',dec), {style:'painterly',sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',weather:'snow'});
+  const ny = w.localize(feed,'new-york','auto',dec);
+  assert.equal(ny.weather,'clear'); assert.equal(ny.utcOffsetMin,-300); assert.ok(!('wmoCode' in ny) && !('season' in ny) && !('coverage' in ny));
+  assert.equal(w.localize(null,'sydney','storm',dec).weather,'thunderstorm'); assert.equal(w.localize(null,'sydney','auto',dec).season,'summer');
+  assert.equal(w.localize(feed,'tokyo','cloudy',dec).weather,'overcast');
+  assert.equal(w.localize(feed,'tokyo','partly',dec).weather,'partly_cloudy'); assert.equal(w.localize(null,'sydney','partly',dec).weather,'partly_cloudy');
+  assert.deepEqual(w.PRESET_IDS,['auto','clear','partly','cloudy','rain','snow','fog','storm'],'partly sits right after clear');
+  assert.equal(w.TEXT.ko['js.pins.launch.scenery.weather.partly'],'구름조금'); assert.equal(w.TEXT.en['js.pins.launch.scenery.weather.partly'],'Partly cloudy');
+  const store = {}, writes = [];
+  global.localStorage = {getItem:k => k in store ? store[k] : null, setItem:(k,v) => {writes.push([k,v]); store[k] = v;}};
+  assert.equal(w.placePreference('city'), 'here'); assert.equal(w.placePreference('weather'), 'auto');
+  store['ws.gallery.sceneryCity.v1'] = 'atlantis'; store['ws.gallery.sceneryWeather.v1'] = 'hail';
+  assert.equal(w.placePreference('city'), 'here'); assert.equal(w.placePreference('weather'), 'auto', 'unknown stored values fall back');
+  w.placePreference('city','reykjavik'); w.placePreference('weather','fog'); w.placePreference('city','../x');
+  assert.deepEqual(writes, [['ws.gallery.sceneryCity.v1','reykjavik'],['ws.gallery.sceneryWeather.v1','fog']]);
+  assert.equal(w.placePreference('city'), 'reykjavik'); assert.equal(w.placePreference('weather'), 'fog');
+  w.placePreference('weather','partly'); assert.equal(store['ws.gallery.sceneryWeather.v1'],'partly'); assert.equal(w.placePreference('weather'),'partly','partly round-trips through the stored preference');
+  delete global.localStorage;
+});
+test('gallery season override: auto unchanged, explicit season wins over hemisphere, live season and snow', () => {
+  const w = require('../assets/gal-launch-weather.js'), dec = new Date(Date.UTC(2026,11,24,3));
+  assert.deepEqual(w.SEASON_IDS, ['auto','spring','summer','autumn','winter']);
+  const feed = {wmoCode:61,weather:'rain',coverage:.9,windSpeed:12,sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',style:'painterly'};
+  // auto (and a missing season argument) is byte-for-byte the previous behavior.
+  for (const s of ['auto', undefined, 'monsoon']) {
+    assert.equal(w.localize(feed,'here','auto',dec,s), feed, 'here + auto + '+s+' keeps the live payload');
+    assert.deepEqual(w.localize(null,'sydney','auto',dec,s), w.localize(null,'sydney','auto',dec));
+    assert.equal(w.localize(null,'sydney','auto',dec,s).season, 'summer', 'southern table still applies');
+    assert.deepEqual(w.localize(feed,'here','snow',dec,s), {style:'painterly',sunriseHour:7.7,sunsetHour:17.3,utcOffsetMin:540,season:'winter',weather:'snow'});
+  }
+  // An explicit season beats the southern table (hemisphere-independent).
+  const syd = w.localize(null,'sydney','auto',dec,'winter');
+  assert.equal(syd.season,'winter'); assert.equal(syd.weather,'clear'); assert.equal(syd.utcOffsetMin,660);
+  assert.equal(w.localize(null,'seoul','auto',dec,'summer').season,'summer');
+  // Season only on the current location keeps the live weather and overlays the season.
+  const live = w.localize(feed,'here','auto',dec,'spring');
+  assert.notEqual(live, feed); assert.deepEqual(live, {...feed, season:'spring'}); assert.equal(feed.season,'winter','the feed payload is not mutated');
+  assert.deepEqual(w.localize(null,'here','auto',dec,'autumn'), {season:'autumn'}, 'before the first delivery only the season is pinned');
+  // An explicit season also beats the live feed season under a preset, and snow weather keeps the explicit season.
+  assert.equal(w.localize(feed,'here','cloudy',dec,'autumn').season,'autumn');
+  const snow = w.localize(feed,'here','snow',dec,'summer');
+  assert.equal(snow.weather,'snow'); assert.equal(snow.season,'summer');
+  assert.equal(w.localize(null,'reykjavik','snow',dec,'summer').season,'summer');
+  // Persistence round-trip and invalid-id fallback.
+  const store = {}, writes = [];
+  global.localStorage = {getItem:k => k in store ? store[k] : null, setItem:(k,v) => {writes.push([k,v]); store[k] = v;}};
+  assert.equal(w.placePreference('season'), 'auto');
+  store['ws.gallery.scenerySeason.v1'] = 'monsoon'; assert.equal(w.placePreference('season'), 'auto', 'unknown stored seasons fall back');
+  w.placePreference('season','spring'); w.placePreference('season','storm');
+  assert.deepEqual(writes, [['ws.gallery.scenerySeason.v1','spring']]);
+  assert.equal(w.placePreference('season'), 'spring');
+  delete global.localStorage;
+});
 test('weather bridge is lazy, plus-only and driven by visibility and config events', async () => {
   let calls = [], channels = [], state = {enabled:false,source:'disabled'};
   function wire(w) {
@@ -789,6 +857,178 @@ test('framed launcher publishes through shell and forwards inline forms without 
   action({action:'launch',tool:'web'}); action({action:'form-cancel',form:'web'});
   assert.equal(ui.form.hidden,true);
   ui.destroy(); assert.equal(dropped,true); delete global.localStorage;
+});
+
+test('framed ground picker follows shell actions, persists the choice and publishes its ground id',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], writes=[];
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem:(...v)=>writes.push(v)};
+  let action;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send:(...v)=>sends.push(v),drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=g=>host.find(e=>e.getAttribute('data-ground')===g)[0];
+  assert.equal(find('gl-scenery-ground').hidden,true,'the picker hides while scenery is off');
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  const last=()=>sends.filter(s=>s[0]==='presentation').at(-1)[1];
+  assert.equal(find('gl-scenery-ground').hidden,false); assert.equal(last().groundId,'meadow');
+  assert.equal(find('gl-scenery-ground').children[0],find('gl-scenery-pick'));
+  assert.equal(find('gl-scenery-bar').children.indexOf(find('gl-scenery-ground')),find('gl-scenery-bar').children.indexOf(find('gl-scenery-toggle'))-1,'picker sits left of the toggle');
+  action({action:'ground-menu'}); assert.equal(find('gl-scenery-pick').getAttribute('aria-expanded'),'true'); assert.equal(find('gl-scenery-menu').hidden,false);
+  action({action:'ground-menu',open:false}); assert.equal(find('gl-scenery-menu').hidden,true);
+  action({action:'ground-menu'}); action({action:'ground',ground:'nowhere'});
+  assert.equal(item('meadow').getAttribute('aria-checked'),'true','unknown ground ids are ignored');
+  action({action:'ground',ground:'pasture'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','pasture']);
+  assert.equal(find('gl-scenery-menu').hidden,true,'choosing closes the menu');
+  assert.equal(item('pasture').getAttribute('aria-checked'),'true'); assert.equal(item('meadow').getAttribute('aria-checked'),'false');
+  assert.equal(last().groundId,'pasture');
+  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='ground').map(e=>e.getAttribute('data-ground')),['meadow','pasture','gyeonghoeru','alps','thaw','granada','namsan','alhambra','gwangalli'],'menu order follows the registry ids');
+  action({action:'ground-menu'}); action({action:'ground',ground:'gyeonghoeru'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','gyeonghoeru']); assert.equal(last().groundId,'gyeonghoeru');
+  assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'true'); assert.equal(item('pasture').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'alps'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','alps']); assert.equal(last().groundId,'alps');
+  assert.equal(item('alps').getAttribute('aria-checked'),'true'); assert.equal(item('gyeonghoeru').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'thaw'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','thaw']); assert.equal(last().groundId,'thaw');
+  assert.equal(item('thaw').getAttribute('aria-checked'),'true'); assert.equal(item('alps').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'granada'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','granada']); assert.equal(last().groundId,'granada');
+  assert.equal(item('granada').getAttribute('aria-checked'),'true'); assert.equal(item('thaw').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'namsan'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','namsan']); assert.equal(last().groundId,'namsan');
+  assert.equal(item('namsan').getAttribute('aria-checked'),'true'); assert.equal(item('granada').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'alhambra'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','alhambra']); assert.equal(last().groundId,'alhambra');
+  assert.equal(item('alhambra').getAttribute('aria-checked'),'true'); assert.equal(item('namsan').getAttribute('aria-checked'),'false');
+  action({action:'ground-menu'}); action({action:'ground',ground:'gwangalli'}); global.window.wsLayoutScheduler.flush();
+  assert.deepEqual(writes.at(-1),['ws.gallery.sceneryGround.v1','gwangalli']); assert.equal(last().groundId,'gwangalli');
+  assert.equal(item('gwangalli').getAttribute('aria-checked'),'true'); assert.equal(item('alhambra').getAttribute('aria-checked'),'false');
+  find('gl-scenery-toggle').click(); assert.equal(find('gl-scenery-ground').hidden,true);
+  ui.destroy(); delete global.localStorage;
+});
+
+test('framed city badge follows shell actions, persists city and weather and sends localized gallery weather',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], store={};
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v;}};
+  let action;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send:(...v)=>sends.push(v),drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=(k,v)=>host.find(e=>e.getAttribute('data-'+k)===v)[0];
+  const weather=()=>sends.filter(s=>s[0]==='weather').map(s=>s[1].weather);
+  assert.equal(find('gl-scenery-city').hidden,true,'the badge hides while scenery is off');
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  const badge=find('gl-scenery-place'), menu=find('gl-scenery-citymenu');
+  assert.equal(find('gl-scenery-city').hidden,false); assert.equal(badge.getAttribute('data-scenery-menu'),'city');
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here>'); assert.equal(item('city','here').getAttribute('aria-checked'),'true'); assert.equal(item('weather','auto').getAttribute('aria-checked'),'true');
+  assert.equal(menu.children.length,3,'city, weather and season sections'); assert.equal(item('season','auto').getAttribute('aria-checked'),'true');
+  action({action:'ground-menu',menu:'city'}); assert.equal(menu.hidden,false); assert.equal(find('gl-scenery-menu').hidden,true);
+  action({action:'ground-menu',menu:'ground'}); assert.equal(menu.hidden,true,'opening the ground menu closes the city menu');
+  action({action:'ground-menu',menu:'city'}); action({action:'ground-menu',open:false}); assert.equal(menu.hidden,true,'a menu-less close closes every menu');
+  action({action:'ground',menu:'city',ground:'atlantis'}); assert.equal(store['ws.gallery.sceneryCity.v1'],undefined,'unknown cities are ignored');
+  const before=weather().length;
+  action({action:'ground',menu:'city',ground:'reykjavik'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.sceneryCity.v1'],'reykjavik'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik>'); assert.equal(menu.hidden,true);
+  let last=weather().at(-1); assert.ok(weather().length>before,'a city choice re-sends the gallery weather');
+  assert.equal(last.weather,'clear'); assert.equal(last.utcOffsetMin,0); assert.ok(last.sunriseHour>0 && last.sunriseHour<last.sunsetHour && last.sunsetHour<24);
+  assert.deepEqual(host.find(e=>e.getAttribute('data-menu')==='weather').map(e=>e.getAttribute('data-weather')),['auto','clear','partly','cloudy','rain','snow','fog','storm'],'weather menu order');
+  action({action:'ground',menu:'weather',ground:'partly'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.sceneryWeather.v1'],'partly'); assert.equal(weather().at(-1).weather,'partly_cloudy'); assert.equal(item('weather','partly').getAttribute('aria-checked'),'true');
+  action({action:'ground',menu:'weather',ground:'storm'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.sceneryWeather.v1'],'storm'); assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm>');
+  assert.match(badge.getAttribute('aria-label'),/^<js\.pins\.launch\.scenery\.city\.pick>: /);
+  last=weather().at(-1); assert.equal(last.weather,'thunderstorm'); assert.equal(item('weather','storm').getAttribute('aria-checked'),'true');
+  action({action:'ground',menu:'season',ground:'summer'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(store['ws.gallery.scenerySeason.v1'],'summer'); assert.equal(item('season','summer').getAttribute('aria-checked'),'true');
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.reykjavik> · <js.pins.launch.scenery.weather.storm> · <js.pins.launch.scenery.season.summer>');
+  last=weather().at(-1); assert.equal(last.weather,'thunderstorm'); assert.equal(last.season,'summer');
+  action({action:'ground',menu:'season',ground:'monsoon'}); assert.equal(store['ws.gallery.scenerySeason.v1'],'summer','unknown seasons are ignored');
+  action({action:'ground',menu:'city',ground:'here'}); action({action:'ground',menu:'weather',ground:'auto'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here> · <js.pins.launch.scenery.season.summer>','the season stays on the badge alone');
+  last=weather().at(-1); assert.equal(last.season,'summer','a season-only choice still sends the season'); assert.ok(!('weather' in last) || last.weather!=='clear','season-only never forces clear');
+  action({action:'ground',menu:'season',ground:'auto'}); global.window.wsLayoutScheduler.flush();
+  assert.equal(badge.textContent,'<js.pins.launch.scenery.city.here>');
+  ui.destroy(); delete global.localStorage;
+});
+
+test('framed pickers keep one focus mark per document for the mirrored shell portal',()=>{
+  const L=load(), host=new El('div'), root=new El('html');
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem(){}};
+  let action;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a)=>{action=a; return {send(){},drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const marks=()=>host.find(e=>e.hasAttribute('data-scenery-focus')), only=(el,msg)=>{const m=marks(); assert.equal(m.length,1,msg); assert.ok(m[0]===el,msg);};
+  global.document.querySelector=sel=>sel==='[data-scenery-focus]'?marks()[0] || null:null;
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0], item=(k,v)=>host.find(e=>e.getAttribute('data-'+k)===v)[0];
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  action({action:'ground-menu',menu:'ground'}); only(item('ground','meadow'),'opening marks the checked item');
+  action({action:'ground-menu',menu:'city'}); only(item('city','here'),'opening the other menu moves the only mark');
+  action({action:'ground-menu',open:false}); only(find('gl-scenery-place'),'closing marks the trigger');
+  ui.destroy(); delete global.localStorage;
+});
+
+test('local ground picker reads the saved ground, opens by keyboard and remounts the shared renderer on change', async () => {
+  const s = scenery(true, 'pasture'); s.toggle(); await s.flush();
+  const pick = s.find('gl-scenery-pick'), menu = s.find('gl-scenery-menu'), item = g => s.host.find(e => e.getAttribute('data-ground') === g)[0];
+  assert.ok(s.reads.includes('ws.gallery.sceneryGround.v1'));
+  assert.equal(s.mounts.length, 1); assert.equal(s.mounts[0].groundId, 'pasture', 'a saved ground reaches the first mount');
+  assert.equal(item('pasture').getAttribute('aria-checked'), 'true');
+  assert.equal(pick.getAttribute('aria-haspopup'), 'menu'); assert.equal(menu.getAttribute('role'), 'menu');
+  assert.equal(pick.getAttribute('aria-controls'), menu.getAttribute('id'));
+  pick.fire('click'); assert.equal(menu.hidden, false); assert.equal(El.focused, item('pasture'), 'opening focuses the checked item');
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('gyeonghoeru'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('alps'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('thaw'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('granada'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('namsan'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('alhambra'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('gwangalli'));
+  global.document.activeElement = El.focused;
+  s.find('gl-scenery-ground').fire('keydown', {key:'ArrowDown'}); assert.equal(El.focused, item('meadow'), 'ArrowDown wraps past the last ground');
+  delete global.document.activeElement;
+  s.find('gl-scenery-ground').fire('keydown', {key:'Escape'}); assert.equal(menu.hidden, true); assert.equal(El.focused, pick);
+  assert.equal(pick.getAttribute('aria-expanded'), 'false');
+  pick.fire('click'); item('meadow').fire('click'); await s.flush();
+  assert.deepEqual(s.writes.at(-1), ['ws.gallery.sceneryGround.v1', 'meadow']); assert.equal(menu.hidden, true);
+  assert.equal(s.mounts.length, 2); assert.equal(s.mounts[1].groundId, 'meadow'); assert.equal(s.counts()[1], 1, 'the old renderer is disposed once');
+  assert.equal(s.mounts[1].host, s.mounts[0].host, 'the remount reuses the background host');
+  s.ui.destroy();
+});
+
+test('ground fallback labels cover every picker ground in ko and en', () => {
+  const H = require('../assets/gal-launch-helpers.js'), doc = lang => ({documentElement: {getAttribute: a => a === 'lang' ? lang : null}});
+  assert.deepEqual(H.SCENERY_GROUNDS, ['meadow', 'pasture', 'gyeonghoeru', 'alps', 'thaw', 'granada', 'namsan', 'alhambra', 'gwangalli']);
+  const want = {ko: ['알프스 호수', '초원', '경회루', '알프스', '해빙', '그라나다', '남산', '알함브라', '광안리'], en: ['Alpine lake', 'Pasture', 'Gyeonghoeru', 'Alps', 'Thaw', 'Granada', 'Namsan', 'Alhambra', 'Gwangalli']};
+  for (const lang of ['ko', 'en'])
+    assert.deepEqual(H.SCENERY_GROUNDS.map(g => H.sceneryText(doc(lang), k => k, 'js.pins.launch.scenery.ground.' + g)), want[lang], lang);
+  assert.equal(H.sceneryText(doc('ko'), () => '경회루 (t)', 'js.pins.launch.scenery.ground.gyeonghoeru'), '경회루 (t)', 'a real translation wins');
 });
 
 test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {

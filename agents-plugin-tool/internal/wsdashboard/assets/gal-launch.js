@@ -5,7 +5,10 @@
   var helpers = (W && W.__WsGalLaunchHelpers) || (typeof module !== "undefined" && module.exports ? require("./gal-launch-helpers.js") : null);
   var mk = function (tag, cls, text, attrs) { return helpers.mk(doc, tag, cls, text, attrs); };
   var mkBtn = function (cls, text, attrs) { return helpers.mkBtn(doc, cls, text, attrs); };
-  var localManager = null, localUsers = 0, slotSequence = 0;
+  var localManager = null, localUsers = 0, slotSequence = 0, groundChoice = null, placeChoice = null;
+  // One choice shared by every launcher in this document; read from storage once.
+  function currentGround() { return groundChoice || (groundChoice = helpers.groundPreference(null)); }
+  function currentPlace(wx) { return placeChoice || (placeChoice = {city:wx.placePreference("city"), weather:wx.placePreference("weather"), season:wx.placePreference("season")}); }
   var GA = ["inert", "hidden", "data-away", "data-session-hold"];
   function attachSc(host, wrap, t, o, onEnd, runAction) {
     var on = false, dead = false, mo, gate, io, ro, gal, lease = null, watching = false, see = true, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, lastSnapshot = "", lastState = null;
@@ -15,10 +18,17 @@
     localUsers++;
     var scheduler = W && W.wsLayoutScheduler, owner = {name:"gal-launch", slot:slotId};
     var bar = mk("div", C+"bar"), tog = mkBtn(C+"pill "+C+"toggle"), rsd = mkBtn(C+"pill "+C+"reseed", t("js.pins.launch.scenery.reseed"));
-    rsd.hidden = true; bar.appendChild(tog); bar.appendChild(rsd); wrap.appendChild(bar);
+    rsd.hidden = true; rsd.title = rsd.textContent; bar.appendChild(tog); bar.appendChild(rsd); wrap.appendChild(bar);
+    var ground = helpers.groundPicker(doc, t, slotId, pickGround); bar.insertBefore(ground.el, tog); ground.setValue(currentGround());
+    function pickGround(g) {
+      if (dead || helpers.SCENERY_GROUNDS.indexOf(g) < 0) return;
+      groundChoice = g; helpers.groundPreference(g); ground.setValue(g); ground.setOpen(false); schedule();
+    }
     var root = () => doc.documentElement, has = (e,a) => !!(e && e.hasAttribute && e.hasAttribute(a));
     function ui() {
-      tog.setAttribute("aria-pressed", String(on)); tog.textContent = t(on ? "js.pins.launch.scenery.off" : "js.pins.launch.scenery.on"); rsd.hidden = !on;
+      tog.setAttribute("aria-pressed", String(on)); tog.textContent = t(on ? "js.pins.launch.scenery.off" : "js.pins.launch.scenery.on"); if (tog.title !== tog.textContent) tog.title = tog.textContent; rsd.hidden = !on;
+      ground.el.hidden = !on; if (!on) ground.setOpen(false);
+      if (place) { place.el.hidden = !on; if (!on) place.setOpen(false); }
     }
     function preference(value) {
       try { var store = typeof localStorage !== "undefined" && localStorage, key = "ws.gallery.scenery.v1";
@@ -63,7 +73,27 @@
       if (scheduler.phase() === "write") applyReceived();
       else scheduler.writePhase(applyReceived, {owner:owner, key:"receive"});
     }
-    var weather = win("WsGalLaunchWeather"), weatherBridge = weather && weather.attach({host:host, bar:bar, t:t});
+    var weather = win("WsGalLaunchWeather"), weatherBridge = weather && weather.attach({host:host, bar:bar, t:t, place:function () { return currentPlace(weather); }});
+    // City badge above the dock's left edge; one menu holds the city, weather and season sections.
+    var st = k => helpers.sceneryText(doc, t, "js.pins.launch.scenery." + k, weather.TEXT), place = weatherBridge ? placePicker() : null;
+    function placeLabel() {
+      var c = currentPlace(weather);
+      return st("city." + c.city) + (c.weather === "auto" ? "" : " · " + st("weather." + c.weather)) + (c.season === "auto" ? "" : " · " + st("season." + c.season));
+    }
+    function placePicker() {
+      var c = currentPlace(weather), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), box = dock || bar;
+      var p = helpers.groundPicker(doc, t, slotId, pickPlace, {name:"city", label:st("city.pick"), wrap:C+"city", trig:C+"place", menu:C+"citymenu", sections:[
+        {name:"city", title:st("city.heading"), ids:weather.CITY_IDS, text:id => st("city." + id)},
+        {name:"weather", title:st("weather.heading"), ids:weather.PRESET_IDS, text:id => st("weather." + id)},
+        {name:"season", title:st("season.heading"), ids:weather.SEASON_IDS, text:id => st("season." + id)}]});
+      box.insertBefore(p.el, box.firstChild); p.setValue(c.city, "city"); p.setValue(c.weather, "weather"); p.setValue(c.season, "season"); p.setLabel(placeLabel());
+      return p;
+    }
+    function pickPlace(v, kind) {
+      if (dead || !place || ["city","weather","season"].indexOf(kind) < 0 || weather.placeIds(kind).indexOf(v) < 0) return;
+      currentPlace(weather)[kind] = weather.placePreference(kind, v); place.setValue(v, kind); place.setLabel(placeLabel()); place.setOpen(false);
+      weatherBridge.refresh(); schedule();
+    }
     function ensureManager() {
       if (remote || manager) return;
       if (!o.loadScenery && has(root(),"data-frame") && W.parent && W.parent !== W && W.WsShellBridgeScenery) {
@@ -71,6 +101,11 @@
           if (m.action === "toggle") set(!on,true);
           else if (m.action === "reseed") remote.send("reseed");
           else if (m.action === "weather-hint") { var a = bar.querySelector(".gl-weather-hint"); if (a) a.click(); }
+          else if (m.action === "ground-menu") {
+            var pk = m.menu === "city" && place ? place : ground, other = pk === ground ? place : ground;
+            if (m.open === false && m.menu == null) { ground.setOpen(false); if (place) place.setOpen(false); }
+            else { var want = m.open == null ? !pk.isOpen() : !!m.open; if (other && want) other.setOpen(false); pk.setOpen(want); } // close first: the opened menu keeps the focus mark
+          } else if (m.action === "ground") { if (m.menu === "city" || m.menu === "weather" || m.menu === "season") pickPlace(m.ground, m.menu); else pickGround(m.ground); }
           else runAction(m);
           schedule();
         }, function () {lastSnapshot = ""; schedule();});
@@ -89,14 +124,14 @@
       if (dead) return;
       if (on && !state.visible) host.setAttribute("data-scenery-paused",""); else host.removeAttribute("data-scenery-paused");
       if (chipAbove) host.setAttribute("data-chip-above",""); else host.removeAttribute("data-chip-above");
-      lastState = state;
+      lastState = state; ground.setValue(state.groundId);
       var key = JSON.stringify(state);
       if (manager || remote) {
         if (activate || key !== lastSnapshot) {
           lastSnapshot = key; state.activate = activate === true;
           if (remote) remote.send("presentation", state);
           else manager.setPresentation(state, {host:host, notify:receive, fallback:function () {set(false,false);},
-            options:{url:root().getAttribute("data-gallery-scenery-module") || "", loadScenery:o.loadScenery, t:t}});
+            options:{url:root().getAttribute("data-gallery-scenery-module") || "", loadScenery:o.loadScenery, t:t, groundId:state.groundId}});
         }
       }
       if (weatherBridge) weatherBridge.sync(on && state.visible, weatherHandle);
@@ -109,7 +144,7 @@
           rect:g.rect, clip:g.clip, theme:root().getAttribute("data-theme") || "dark",
           dragging:has(root(),"data-bdrag"), dropOver:!!(host.classList && host.classList.contains("drop")),
           chipAbove:has(host,"data-chip-above"), launch:has(host,"data-launch"), dockHtml:dock && dock.outerHTML || "",
-          barHtml:bar.outerHTML || "", dropHtml:drop && drop.outerHTML || "", webValue:web && web.value || "", filesValue:files && files.value || ""};
+          barHtml:bar.outerHTML || "", dropHtml:drop && drop.outerHTML || "", webValue:web && web.value || "", filesValue:files && files.value || "", groundId:currentGround()};
       var above = has(host,"data-chip-above");
       if (chipDirty) {
         var w = hostWidth == null ? host.clientWidth : hostWidth, bw = barWidth == null ? bar.offsetWidth : barWidth;
@@ -134,7 +169,7 @@
     function sleep() {
       scheduler.cancelOwner(owner);
       scheduler.writePhase(function () {
-        apply(Object.assign({}, lastState, {slotId:slotId, rid:lastState ? lastState.rid : "", on:on, visible:false}), false, false);
+        apply(Object.assign({}, lastState, {slotId:slotId, rid:lastState ? lastState.rid : "", on:on, visible:false, groundId:currentGround()}), false, false);
       }, {owner:owner, key:"presentation"});
     }
     function sync(activate) {
@@ -272,6 +307,7 @@
         if (manager) manager.unregister("",slotId);
         localUsers--; if (!localUsers && localManager) {localManager.dispose(); localManager = null;}
         if (weatherBridge) weatherBridge.dispose();
+        ground.dispose(); if (place) place.dispose();
         ["data-scenery","data-scenery-paused","data-scenery-portal","data-chip-above"].forEach(a => host.removeAttribute(a));
       }};
   }

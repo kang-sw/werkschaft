@@ -3,6 +3,14 @@ import type { InitTasks } from './init-tasks.ts';
 import type { GroundAdapter, GroundAdapterFactory } from './types.ts';
 import { createMeadowGround, createMeadowGroundAsync } from './ground-meadow.ts';
 import { createNeutralGround } from './ground-neutral.ts';
+import { createGranadaGround } from './ground-granada.ts';
+import { createNamsanGround } from './ground-namsan.ts';
+import { createGwangalliGround } from './ground-gwangalli.ts';
+import { createAlhambraGround } from './ground-alhambra.ts';
+import { createThawGround } from './ground-thaw.ts';
+import { createAlpsGround } from './ground-alps.ts';
+import { createPastureGround } from './ground-pasture.ts';
+import { createGyeonghoeruGround } from './ground-gyeonghoeru.ts';
 
 export type AsyncGroundAdapterFactory = (gl: WebGL2RenderingContext, tasks: InitTasks) => Promise<GroundAdapter>;
 
@@ -48,6 +56,14 @@ export function createDefaultGroundRegistry(): GroundRegistry {
   const registry = createGroundRegistry();
   registry.register('meadow', createMeadowGround, (gl, tasks) => createMeadowGroundAsync(gl, {}, tasks));
   registry.register('neutral', createNeutralGround);
+  registry.register('pasture', createPastureGround);
+  registry.register('gyeonghoeru', gl => createGyeonghoeruGround(gl));
+  registry.register('alps', createAlpsGround);
+  registry.register('thaw', createThawGround);
+  registry.register('granada', createGranadaGround);
+  registry.register('namsan', createNamsanGround);
+  registry.register('alhambra', createAlhambraGround);
+  registry.register('gwangalli', createGwangalliGround);
   return registry;
 }
 export const defaultGroundRegistry = createDefaultGroundRegistry();

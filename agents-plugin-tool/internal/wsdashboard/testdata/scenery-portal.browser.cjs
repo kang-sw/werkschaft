@@ -330,6 +330,69 @@ async function shellRun(browser, render) {
     await page.locator('#wstoasts').evaluate(el => el.replaceChildren()); await showLauncher(page);
     await rendererMode(tab, render, 'portal controls');
     console.log('ok - portal geometry, glass, reseed, toggle, active-session cards, Web/Files inline controls ('+render+')');
+
+    // The ground picker round-trips through the frame: the portal forwards its
+    // buttons, the frame persists the id, and the shell remounts on a fresh canvas.
+    const before = await diag(tab), oldCanvas = await portal.locator('canvas').elementHandle();
+    await portal.locator('.gl-scenery-pick').click();
+    await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="pasture"]').click();
+    await tab.waitForFunction(n => WsSceneryManager.getDiagnostics().mountCount === n+1, before.mountCount); await live(tab);
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryGround.v1')),'pasture');
+    assert.equal(await page.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'),'pasture');
+    assert.equal(await portal.locator('.gl-scenery-menu').isHidden(),true,'choosing closes the mirrored menu');
+    assert.equal(await portal.locator('canvas').evaluate((el,old) => el===old,oldCanvas),false,'a ground change remounts on a fresh canvas');
+    const sc = await tab.evaluate(() => window.__sc);
+    if (render === 'main') assert.equal(sc.contexts,2); else {assert.equal(sc.transfers,2); assert.equal(sc.contexts,0);}
+    await portal.locator('.gl-scenery-pick').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-pick').getAttribute('aria-expanded')==='true');
+    await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="pasture"]').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-menu').hidden);
+    assert.equal((await diag(tab)).mountCount,before.mountCount+1,'re-choosing the mounted ground keeps the renderer');
+    // Keyboard focus survives the mirror re-render both ways, and a shell press outside the portal closes the menu.
+    await portal.locator('.gl-scenery-pick').focus(); await tab.keyboard.press('Enter');
+    await tab.waitForFunction(() => !!document.activeElement.closest('#ws-scenery-portal .gl-scenery-menu:not([hidden])') && document.activeElement.dataset.ground==='pasture');
+    await tab.keyboard.press('Escape');
+    await tab.waitForFunction(() => !!document.activeElement.closest('#ws-scenery-portal .gl-scenery-pick'));
+    await portal.locator('.gl-scenery-pick').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-pick').getAttribute('aria-expanded')==='true');
+    await tab.locator('body').dispatchEvent('pointerdown');
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-menu').hidden);
+    await tab.waitForFunction(() => document.querySelector('#ws-scenery-portal .gl-scenery-menu').hidden);
+    console.log('ok - portal ground picker persists pasture and remounts once ('+render+')');
+
+    // The city badge sits above the dock's left edge and round-trips the same way;
+    // the frame sends the localized gallery weather to the shell.
+    const badge = await portal.locator('.gl-scenery-city').boundingBox(), dockBox = await portal.locator('.gl-dock').boundingBox();
+    assert.ok(Math.abs(badge.x-dockBox.x) < 1 && badge.y+badge.height <= dockBox.y, 'badge above the dock left: '+JSON.stringify({badge,dockBox}));
+    await tab.evaluate(() => { window.__wx = []; addEventListener('message', e => { const d = e.data; if (d && d.wsShell === 'scenery' && d.op === 'weather') window.__wx.push(d.payload && d.payload.weather); }); });
+    await portal.locator('.gl-scenery-place').click();
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-place').getAttribute('aria-expanded')==='true');
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-city="reykjavik"]').click();
+    await tab.waitForFunction(() => window.__wx.some(w => w && w.weather==='clear' && w.utcOffsetMin===0 && w.sunriseHour<w.sunsetHour));
+    await portal.locator('.gl-scenery-place').click();
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-weather="snow"]').click();
+    await tab.waitForFunction(() => window.__wx.some(w => w && w.weather==='snow' && w.utcOffsetMin===0));
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryCity.v1')),'reykjavik');
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.sceneryWeather.v1')),'snow');
+    assert.equal(await page.locator('#bgal [data-weather][aria-checked="true"]').getAttribute('data-weather'),'snow');
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-citymenu').hidden);
+    // The season section is the third group; an explicit season beats snow weather's winter anchor.
+    await portal.locator('.gl-scenery-place').click();
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-season="summer"]').waitFor();
+    assert.equal(await portal.locator('.gl-scenery-citymenu:not([hidden]) > .gl-scenery-group').count(),3,'city, weather and season groups');
+    await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-season="summer"]').click();
+    await tab.waitForFunction(() => window.__wx.some(w => w && w.weather==='snow' && w.season==='summer' && w.utcOffsetMin===0));
+    assert.equal(await page.evaluate(() => localStorage.getItem('ws.gallery.scenerySeason.v1')),'summer');
+    assert.equal(await page.locator('#bgal [data-season][aria-checked="true"]').getAttribute('data-season'),'summer');
+    await page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-citymenu').hidden);
+    // Season only on the current location keeps the live weather instead of forcing clear.
+    await portal.locator('.gl-scenery-place').click(); await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-city="here"]').click();
+    await portal.locator('.gl-scenery-place').click(); await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-weather="auto"]').click();
+    await tab.waitForFunction(() => { const w = window.__wx.at(-1); return !!w && w.season==='summer' && w.weather!=='clear' && w.weather!=='snow'; });
+    await portal.locator('.gl-scenery-place').click(); await portal.locator('.gl-scenery-citymenu:not([hidden]) [data-season="auto"]').click();
+    await page.waitForFunction(() => localStorage.getItem('ws.gallery.scenerySeason.v1')==='auto' && document.querySelector('#bgal .gl-scenery-citymenu').hidden);
+    assert.equal((await diag(tab)).mountCount,before.mountCount+1,'a city, weather or season choice never remounts');
+    console.log('ok - portal city badge forwards city, weather and season and sends localized gallery weather ('+render+')');
     assert.deepEqual(errors,[]);
   } finally {await context.close();}
 }
@@ -355,6 +418,29 @@ async function standaloneRun(browser, render) {
     }
     assert.equal(await local.locator('#bgal .gal-plus canvas').evaluate((el,old)=>el===old,localCanvas),true);
     await rendererMode(local, render, 'standalone OFF/ON');
+    const pick=local.locator('#bgal .gl-scenery-pick'), menu=local.locator('#bgal .gl-scenery-menu');
+    await pick.focus(); await local.keyboard.press('Enter');
+    await menu.waitFor(); assert.equal(await pick.getAttribute('aria-expanded'),'true');
+    assert.equal(await local.evaluate(() => document.activeElement.dataset.ground),'meadow','opening focuses the checked ground');
+    await local.keyboard.press('Escape'); await menu.waitFor({state:'hidden'});
+    assert.equal(await local.evaluate(() => document.activeElement.classList.contains('gl-scenery-pick')),true,'Escape returns focus');
+    await pick.click(); await local.locator('#bgal .gl-dock').dispatchEvent('pointerdown');
+    await menu.waitFor({state:'hidden'});
+    await pick.click(); await local.locator('#bgal [data-ground="pasture"]').click(); await menu.waitFor({state:'hidden'});
+    await local.waitForFunction(old => {
+      const c=document.querySelector('#bgal .gal-plus canvas');
+      return c && c!==old && (+c.__wsSceneryStats?.frames || 0) >= 3;
+    }, localCanvas);
+    await local.locator('#bgal .gl-scenery-place').click(); await local.locator('#bgal [data-city="tokyo"]').click();
+    await local.locator('#bgal .gl-scenery-citymenu').waitFor({state:'hidden'});
+    await local.locator('#bgal .gl-scenery-place').click(); await local.locator('#bgal [data-season="autumn"]').click();
+    await local.locator('#bgal .gl-scenery-citymenu').waitFor({state:'hidden'});
+    await local.reload(); await showLauncher(local);
+    assert.equal(await local.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'),'pasture','the choice survives a reload');
+    assert.equal(await local.locator('#bgal [data-city][aria-checked="true"]').getAttribute('data-city'),'tokyo','the city survives a reload');
+    assert.equal(await local.locator('#bgal [data-season][aria-checked="true"]').getAttribute('data-season'),'autumn','the season survives a reload');
+    await local.waitForFunction(() => (+document.querySelector('#bgal .gal-plus canvas')?.__wsSceneryStats?.frames || 0) >= 3);
+    console.log('ok - standalone ground picker: keyboard, outside close, remount and reload persistence ('+render+')');
     console.log('ok - standalone local renderer retains one context across OFF/ON and is frame-free OFF ('+render+')');
   } finally {await localContext.close();}
 }
