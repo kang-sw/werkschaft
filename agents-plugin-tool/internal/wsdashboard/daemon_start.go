@@ -351,6 +351,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		clipboard:                  opts.clipboard,
 		hireWake:                   make(chan struct{}, 1),
 		hireDone:                   make(chan struct{}),
+		httpAuthProposals:          httpAuthProposalQueue{wake: make(chan struct{}, 1), done: make(chan struct{})},
 		meta:                       metaStore,
 		metaSnap:                   metaSnap,
 		screenshotPlaywrightModule: opts.ScreenshotPlaywrightModule,
@@ -789,6 +790,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		}
 	}()
 	go d.hireLoop()
+	go d.httpAuthProposalLoop()
 	go d.lockMetrics.run(d.stop)
 	go d.selfMetrics.run(d.stop)
 	if d.index != nil {

@@ -900,7 +900,10 @@ type Daemon struct {
 	hireInLoop    bool // guarded by hireMu
 	hireWake      chan struct{}
 	hireDone      chan struct{}
-	pollDone      chan struct{}
+	// httpAuthProposals holds durable HTTP auth secret requests
+	// (http_auth_proposals.go).
+	httpAuthProposals httpAuthProposalQueue
+	pollDone          chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()
 	endLog       func()
