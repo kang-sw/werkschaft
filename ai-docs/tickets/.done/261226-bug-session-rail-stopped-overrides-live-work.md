@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: eeb5daab5b353b30
 sage-review-completeness-reviewed: eeb5daab5b353b30
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Fix the session rail "stopped" state masking live subagents, exec jobs, and live children
