@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -50,7 +51,9 @@ func curlSensitiveQueryName(key string) bool {
 func curlRedactor(req CurlRequest, active string, additional ...string) func(string) string {
 	secrets := map[string]bool{}
 	add := func(s string) {
-		if s != "" {
+		// One value past the cap is enough for newCurlSecretSet to withhold
+		// instead of masking; collecting more would only grow the map.
+		if s != "" && len(secrets) <= curlSecretMaxValues {
 			secrets[s] = true
 		}
 	}
@@ -170,18 +173,56 @@ func curlScrubJSONText(text string, scrub func(string) string) string {
 	return scrub(text)
 }
 
+// Bounds on one secret set. Values are checked before any form is derived,
+// derived forms while they are derived, and scrub work and spans per text.
+// Past any bound the set never falls back to a partial mask: it withholds
+// each affected text whole (see curlSecretSet).
+const (
+	// curlSecretMaxValues caps the distinct raw values of one set.
+	curlSecretMaxValues = 256
+	// curlSecretMaxValueBytes caps one raw value; a stored HTTP auth secret
+	// is far smaller (wshttpauth caps it at 16 KiB).
+	curlSecretMaxValueBytes = 128 << 10
+	// curlSecretMaxValuesBytes caps all raw values together.
+	curlSecretMaxValuesBytes = 1 << 20
+	// curlSecretMaxForms and curlSecretMaxFormBytes cap the derived forms
+	// (and so their int32 KMP tables at four bytes per form byte).
+	curlSecretMaxForms     = 2048
+	curlSecretMaxFormBytes = 4 << 20
+	// curlScrubWorkBudget caps one set's total scan work, counted as forms
+	// times scanned bytes, across every mask and contains call; the streaming
+	// guard of each scanner has a budget of its own. A typical request (tens
+	// of forms) fits a full 140 MiB media document several times over.
+	curlScrubWorkBudget = 1 << 33
+	// curlScrubMaxSpans caps the occurrences one mask call collects, so a
+	// short dense value cannot grow the span list or the output (at most one
+	// sentinel per span) without bound.
+	curlScrubMaxSpans = 1 << 20
+)
+
 // curlSecretSet is one request's managed secret forms. Each form carries a
 // KMP failure table built once, so masking, the partial-edge check and the
 // streaming file guard stay linear in the scanned bytes plus each form's
 // length, whatever the secret sizes or write chunking.
+//
+// The set is bounded (see curlSecretMaxValues and the related limits). A set
+// whose values exceed a bound is over: it derives nothing and, since any text
+// could hold an underived form, withholds every non-empty text as one
+// sentinel, reports every text as containing a secret, and refuses every
+// streamed file. A text whose scan would exceed the remaining work budget or
+// collect too many spans is withheld the same way. The set is safe for
+// concurrent use.
 type curlSecretSet struct {
 	forms  []curlSecretForm
 	maxLen int
+	over   bool
+	// budget is the scan work left (forms times bytes).
+	budget atomic.Int64
 }
 
 type curlSecretForm struct {
 	text string
-	fail []int
+	fail []int32
 }
 
 // curlSentinelForm keeps emitted sentinels atomic: a secret overlapping one
@@ -189,8 +230,8 @@ type curlSecretForm struct {
 var curlSentinelForm = newCurlSecretForm(curlRedactedSentinel)
 
 func newCurlSecretForm(text string) curlSecretForm {
-	fail := make([]int, len(text))
-	for i, k := 1, 0; i < len(text); i++ {
+	fail := make([]int32, len(text))
+	for i, k := 1, int32(0); i < len(text); i++ {
 		for k > 0 && text[i] != text[k] {
 			k = fail[k-1]
 		}
@@ -204,9 +245,30 @@ func newCurlSecretForm(text string) curlSecretForm {
 
 // newCurlSecretSet derives every form in which values could surface (see
 // curlSecretVariants). Blank values are ignored; an empty set masks nothing.
+// Values past the count or byte bounds make the set over before anything is
+// derived; derived forms past their bounds do the same.
 func newCurlSecretSet(values ...string) *curlSecretSet {
 	set := &curlSecretSet{}
-	for _, form := range curlSecretVariants(values) {
+	set.budget.Store(curlScrubWorkBudget)
+	distinct := make(map[string]bool, len(values))
+	total := 0
+	for _, value := range values {
+		if value == "" || distinct[value] {
+			continue
+		}
+		distinct[value] = true
+		total += len(value)
+		if len(distinct) > curlSecretMaxValues || len(value) > curlSecretMaxValueBytes || total > curlSecretMaxValuesBytes {
+			set.over = true
+			return set
+		}
+	}
+	forms, ok := curlSecretVariants(values)
+	if !ok {
+		set.over = true
+		return set
+	}
+	for _, form := range forms {
 		set.forms = append(set.forms, newCurlSecretForm(form))
 		if len(form) > set.maxLen {
 			set.maxLen = len(form)
@@ -220,13 +282,44 @@ func newCurlSecretSet(values ...string) *curlSecretSet {
 // user:password and password, the Basic encoding of a user:password value,
 // and for each of those the query escape (spaces as + or %20), the path
 // escape, and the JSON string escapes (HTML-escaped, unescaped, and \/).
-func curlSecretVariants(values []string) []string {
-	var raw []string
+// It reports false, deriving no further, once the forms exceed
+// curlSecretMaxForms or curlSecretMaxFormBytes; callers bound the values.
+func curlSecretVariants(values []string) ([]string, bool) {
+	seen := map[string]bool{}
+	var forms []string
+	total := 0
+	add := func(form string) bool {
+		if form != "" && !seen[form] {
+			seen[form] = true
+			forms = append(forms, form)
+			total += len(form)
+		}
+		return len(forms) <= curlSecretMaxForms && total <= curlSecretMaxFormBytes
+	}
+	derive := func(value string) bool {
+		if !add(value) {
+			return false
+		}
+		query := url.QueryEscape(value)
+		if !add(query) || !add(strings.ReplaceAll(query, "+", "%20")) || !add(url.PathEscape(value)) {
+			return false
+		}
+		if encoded, err := json.Marshal(value); err == nil && len(encoded) > 2 {
+			inner := string(encoded[1 : len(encoded)-1])
+			if !add(inner) || !add(strings.ReplaceAll(inner, "/", `\/`)) {
+				return false
+			}
+		}
+		if encoded, err := curlMarshalJSONNoEscape(value); err == nil && len(encoded) > 2 {
+			return add(string(encoded[1 : len(encoded)-1]))
+		}
+		return true
+	}
 	for _, value := range values {
 		if value == "" {
 			continue
 		}
-		raw = append(raw, value)
+		raw := []string{value}
 		token := value
 		if scheme, rest, ok := strings.Cut(value, " "); ok && curlAuthScheme(scheme) {
 			token = strings.TrimSpace(rest)
@@ -239,28 +332,10 @@ func curlSecretVariants(values []string) []string {
 		if strings.Contains(value, ":") && curlPrintable(value) {
 			raw = append(raw, base64.StdEncoding.EncodeToString([]byte(value)))
 		}
-	}
-	seen := map[string]bool{}
-	var forms []string
-	add := func(form string) {
-		if form != "" && !seen[form] {
-			seen[form] = true
-			forms = append(forms, form)
-		}
-	}
-	for _, value := range raw {
-		add(value)
-		query := url.QueryEscape(value)
-		add(query)
-		add(strings.ReplaceAll(query, "+", "%20"))
-		add(url.PathEscape(value))
-		if encoded, err := json.Marshal(value); err == nil && len(encoded) > 2 {
-			inner := string(encoded[1 : len(encoded)-1])
-			add(inner)
-			add(strings.ReplaceAll(inner, "/", `\/`))
-		}
-		if encoded, err := curlMarshalJSONNoEscape(value); err == nil && len(encoded) > 2 {
-			add(string(encoded[1 : len(encoded)-1]))
+		for _, form := range raw {
+			if !derive(form) {
+				return nil, false
+			}
 		}
 	}
 	sort.Slice(forms, func(i, j int) bool {
@@ -269,7 +344,7 @@ func curlSecretVariants(values []string) []string {
 		}
 		return forms[i] < forms[j]
 	})
-	return forms
+	return forms, true
 }
 
 func curlAuthScheme(scheme string) bool {
@@ -306,12 +381,32 @@ func curlPrintable(s string) bool {
 	return true
 }
 
-func (s *curlSecretSet) empty() bool { return s == nil || len(s.forms) == 0 }
+// empty reports that the set guards nothing. An over set is never empty.
+func (s *curlSecretSet) empty() bool { return s == nil || (len(s.forms) == 0 && !s.over) }
 
-// contains reports whether text holds any form.
+// charge takes the work of scanning n bytes for every form from the budget,
+// or reports false, taking nothing, when too little is left.
+func (s *curlSecretSet) charge(n int) bool {
+	cost := int64(len(s.forms)) * int64(n)
+	for {
+		left := s.budget.Load()
+		if cost > left {
+			return false
+		}
+		if s.budget.CompareAndSwap(left, left-cost) {
+			return true
+		}
+	}
+}
+
+// contains reports whether text holds any form. An over set, or a text past
+// the work budget, conservatively holds one.
 func (s *curlSecretSet) contains(text string) bool {
 	if s.empty() {
 		return false
+	}
+	if s.over || !s.charge(len(text)) {
+		return true
 	}
 	for i := range s.forms {
 		if strings.Contains(text, s.forms[i].text) {
@@ -324,19 +419,30 @@ func (s *curlSecretSet) contains(text string) bool {
 // mask replaces every occurrence of every form with the sentinel. Overlapping
 // occurrences (of one form, of several, or of a form and an emitted sentinel)
 // merge into one sentinel, so no secret remainder survives; merely adjacent
-// occurrences keep one sentinel each.
+// occurrences keep one sentinel each. An over set, a text past the work
+// budget, or one with more than curlScrubMaxSpans occurrences is withheld
+// whole as one sentinel instead.
 func (s *curlSecretSet) mask(text string) string {
 	if s.empty() || text == "" {
 		return text
 	}
+	if s.over || !s.charge(len(text)) {
+		return curlRedactedSentinel
+	}
 	var spans [][2]int
 	for i := range s.forms {
-		spans = s.forms[i].appendSpans(spans, text)
+		var ok bool
+		if spans, ok = s.forms[i].appendSpans(spans, text); !ok {
+			return curlRedactedSentinel
+		}
 	}
 	if len(spans) == 0 {
 		return text
 	}
-	spans = curlSentinelForm.appendSpans(spans, text)
+	spans, ok := curlSentinelForm.appendSpans(spans, text)
+	if !ok {
+		return curlRedactedSentinel
+	}
 	sort.Slice(spans, func(i, j int) bool {
 		if spans[i][0] != spans[j][0] {
 			return spans[i][0] < spans[j][0]
@@ -374,10 +480,14 @@ func (s *curlSecretSet) scrub(text string) string {
 }
 
 // partialEdge returns the earliest offset whose suffix of text is a proper
-// prefix of a form (a secret cut by a read limit), or -1.
+// prefix of a form (a secret cut by a read limit), or -1. For an over set,
+// whose forms are unknown, it is 0. Its work is bounded by the form bytes.
 func (s *curlSecretSet) partialEdge(text string) int {
 	if s.empty() {
 		return -1
+	}
+	if s.over {
+		return 0
 	}
 	best := -1
 	for i := range s.forms {
@@ -405,10 +515,10 @@ func (s *curlSecretSet) partialEdge(text string) int {
 // step advances a KMP match state (matched prefix length) by one byte.
 func (f *curlSecretForm) step(state int, b byte) int {
 	if state == len(f.text) {
-		state = f.fail[state-1]
+		state = int(f.fail[state-1])
 	}
 	for state > 0 && f.text[state] != b {
-		state = f.fail[state-1]
+		state = int(f.fail[state-1])
 	}
 	if f.text[state] == b {
 		state++
@@ -417,11 +527,12 @@ func (f *curlSecretForm) step(state int, b byte) int {
 }
 
 // appendSpans appends every occurrence of f in text as [start, end) byte
-// spans, overlapping occurrences merged.
-func (f *curlSecretForm) appendSpans(spans [][2]int, text string) [][2]int {
+// spans, overlapping occurrences merged. It reports false, stopping early,
+// once spans would exceed curlScrubMaxSpans.
+func (f *curlSecretForm) appendSpans(spans [][2]int, text string) ([][2]int, bool) {
 	from := strings.Index(text, f.text)
 	if from < 0 {
-		return spans
+		return spans, true
 	}
 	base := len(spans)
 	state := 0
@@ -442,10 +553,13 @@ func (f *curlSecretForm) appendSpans(spans [][2]int, text string) [][2]int {
 		if n := len(spans); n > base && start < spans[n-1][1] {
 			spans[n-1][1] = i
 		} else {
+			if len(spans) >= curlScrubMaxSpans {
+				return spans, false
+			}
 			spans = append(spans, [2]int{start, i})
 		}
 	}
-	return spans
+	return spans, true
 }
 
 // scan advances state over p and reports whether f completed in p.
@@ -469,21 +583,33 @@ func (f *curlSecretForm) scan(state int, p []byte) (int, bool) {
 
 // curlSecretScanner detects any form across arbitrary write boundaries.
 type curlSecretScanner struct {
-	set   *curlSecretSet
-	state []int
+	set    *curlSecretSet
+	state  []int
+	budget int64 // scan work left, forms times bytes
 }
 
 // scanner returns a streaming detector, or nil when there is nothing to find.
+// An over set's scanner refuses every non-empty stream: no unguarded form
+// may reach a file.
 func (s *curlSecretSet) scanner() *curlSecretScanner {
 	if s.empty() {
 		return nil
 	}
-	return &curlSecretScanner{set: s, state: make([]int, len(s.forms))}
+	return &curlSecretScanner{set: s, state: make([]int, len(s.forms)), budget: curlScrubWorkBudget}
 }
 
 // feed reports whether p completes any form begun earlier in the stream or
-// in p itself.
+// in p itself. It also reports true, refusing the stream, for an over set or
+// once the stream exceeds the scanner's work budget.
 func (sc *curlSecretScanner) feed(p []byte) bool {
+	if len(p) == 0 {
+		return false
+	}
+	cost := int64(len(sc.set.forms)) * int64(len(p))
+	if sc.set.over || cost > sc.budget {
+		return true
+	}
+	sc.budget -= cost
 	for i := range sc.set.forms {
 		state, found := sc.set.forms[i].scan(sc.state[i], p)
 		if found {

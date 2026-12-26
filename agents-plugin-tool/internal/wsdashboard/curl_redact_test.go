@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	crand "crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -554,5 +556,199 @@ func TestCurlRedactActiveSecretsRequestLocal(t *testing.T) {
 		if got != "v=[REDACTED]" || strings.Contains(got, variant) {
 			t.Fatalf("additional secret variant = %q", c.conceal(got))
 		}
+	}
+}
+
+// curlBoundValues returns n distinct runtime-synthetic values of size bytes.
+func curlBoundValues(t *testing.T, n, size int) []string {
+	t.Helper()
+	values := make([]string, n)
+	for i := range values {
+		prefix := "v" + strconv.Itoa(i) + "-"
+		values[i] = prefix + httpRedactionChars(t, "abcdefghijklmnopqrstuvwxyz0123456789", size-len(prefix))
+	}
+	return values
+}
+
+// curlAssertWithholds pins an over set: nothing derived, every non-empty text
+// withheld whole, every text reported as holding a form, any stream refused.
+func curlAssertWithholds(t *testing.T, name string, set *curlSecretSet) {
+	t.Helper()
+	if !set.over || len(set.forms) != 0 || set.maxLen != 0 || set.empty() {
+		t.Fatalf("%s: over=%v forms=%d empty=%v, want an over set with nothing derived", name, set.over, len(set.forms), set.empty())
+	}
+	if set.mask("plain text") != curlRedactedSentinel || set.scrub(`{"a":"x\u0041"}`) != curlRedactedSentinel || set.mask("") != "" {
+		t.Fatalf("%s: an over set must withhold each non-empty text whole", name)
+	}
+	if !set.contains("plain") || set.partialEdge("plain text") != 0 {
+		t.Fatalf("%s: an over set must report every text as affected", name)
+	}
+	sc := set.scanner()
+	if sc == nil || !sc.feed([]byte("x")) {
+		t.Fatalf("%s: an over set must refuse every streamed file", name)
+	}
+	if curlUsageMasked(&CurlUsage{TotalTokens: new(int64)}, set) != nil {
+		t.Fatalf("%s: an over set must drop usage", name)
+	}
+}
+
+// TestCurlSecretSetBoundsBeforeDerivation pins the value bounds, checked
+// before any form or KMP table is derived, and the derived-form bounds.
+func TestCurlSecretSetBoundsBeforeDerivation(t *testing.T) {
+	curlAssertWithholds(t, "count", newCurlSecretSet(curlBoundValues(t, curlSecretMaxValues+1, 16)...))
+	curlAssertWithholds(t, "value-bytes", newCurlSecretSet(curlBoundValues(t, 1, curlSecretMaxValueBytes+1)...))
+	curlAssertWithholds(t, "total-bytes", newCurlSecretSet(curlBoundValues(t, curlSecretMaxValuesBytes/curlSecretMaxValueBytes+1, curlSecretMaxValueBytes)...))
+	// Within the value bounds, but control bytes expand every escape form
+	// (\u0001 is six bytes) past the derived-form byte bound.
+	var expanding []string
+	for i := 0; i < 4; i++ {
+		expanding = append(expanding, strconv.Itoa(i)+strings.Repeat("\x01", curlSecretMaxValueBytes-1))
+	}
+	curlAssertWithholds(t, "form-bytes", newCurlSecretSet(expanding...))
+
+	// Duplicates and blanks do not count; at the bounds the set is precise.
+	values := curlBoundValues(t, curlSecretMaxValues, 16)
+	set := newCurlSecretSet(append(append(values, values...), "", "")...)
+	if set.over || set.empty() {
+		t.Fatal("a set at the value bound must stay precise")
+	}
+	if got := set.mask("< " + values[7] + " >"); got != "< "+curlRedactedSentinel+" >" {
+		t.Fatalf("precise mask changed: %d bytes", len(got))
+	}
+	if set := newCurlSecretSet(curlBoundValues(t, 1, curlSecretMaxValueBytes)...); set.over || len(set.forms) == 0 {
+		t.Fatal("a value at the byte bound must stay precise")
+	}
+}
+
+// TestCurlSecretSetScrubBudget pins the per-text bounds: a short value with
+// dense matches past the span bound, or a text past the work budget, is
+// withheld whole; texts within the bounds stay precise.
+func TestCurlSecretSetScrubBudget(t *testing.T) {
+	one := httpRedactionChars(t, "abcdefghijklmnopqrstuvwxyz", 1)
+	set := newCurlSecretSet(one)
+	if got := set.mask(strings.Repeat(one+"-", 1000)); got != strings.Repeat(curlRedactedSentinel+"-", 1000) {
+		t.Fatalf("dense matches within the span bound changed: %d bytes", len(got))
+	}
+	if got := set.mask(strings.Repeat(one+"-", curlScrubMaxSpans+1)); got != curlRedactedSentinel {
+		t.Fatalf("dense matches past the span bound must be withheld, got %d bytes", len(got))
+	}
+	// Adjacent occurrences each need a sentinel: past the span bound the
+	// text is withheld instead of growing tenfold.
+	if got := set.mask("<" + strings.Repeat(one, curlScrubMaxSpans+1) + ">"); got != curlRedactedSentinel {
+		t.Fatalf("adjacent dense matches past the span bound must be withheld, got %d bytes", len(got))
+	}
+	// Overlapping occurrences of a longer value merge into one span, so a
+	// long dense run stays precise.
+	run := newCurlSecretSet(one + one)
+	if got := run.mask("<" + strings.Repeat(one, 4*curlScrubMaxSpans) + ">"); got != "<"+curlRedactedSentinel+">" {
+		t.Fatalf("overlapping dense matches changed: %d bytes", len(got))
+	}
+
+	secret := "s" + httpRedactionChars(t, "abcdefghijklmnopqrstuvwxyz0123456789", 15)
+	set = newCurlSecretSet(secret)
+	forms := int64(len(set.forms))
+	text := "a " + secret + strings.Repeat(".", 22) // 40 bytes
+	set.budget.Store(forms * 64)
+	if got := set.mask(text); got != "a "+curlRedactedSentinel+strings.Repeat(".", 22) {
+		t.Fatalf("text within the work budget changed: %d bytes", len(got))
+	}
+	if got := set.mask(text); got != curlRedactedSentinel {
+		t.Fatalf("text past the work budget must be withheld, got %d bytes", len(got))
+	}
+	if !set.contains(strings.Repeat(".", 40)) {
+		t.Fatal("contains past the work budget must report a form")
+	}
+	if got := set.mask("ok"); got != "ok" {
+		t.Fatal("a small text within the remaining budget must stay precise")
+	}
+
+	sc := newCurlSecretSet(secret).scanner()
+	sc.budget = forms * 8
+	if sc.feed([]byte("12345678")) {
+		t.Fatal("clean bytes within the stream budget refused")
+	}
+	if !sc.feed([]byte("9")) {
+		t.Fatal("a stream past its work budget must be refused")
+	}
+}
+
+// TestCurlRedactBoundsWithholdCallerOverflow pins the redactor over caller
+// values past the bounds (a huge body field, too many fields): every text,
+// JSON-escaped or not, is withheld whole and nothing reaches the response.
+func TestCurlRedactBoundsWithholdCallerOverflow(t *testing.T) {
+	huge := curlBoundValues(t, 1, curlSecretMaxValueBytes+1)[0]
+	many := map[string]any{}
+	for i, v := range curlBoundValues(t, curlSecretMaxValues+1, 16) {
+		many["token_"+strconv.Itoa(i)] = v
+	}
+	for name, body := range map[string]any{"huge": map[string]any{"password": huge}, "many": many} {
+		redact := curlRedactor(CurlRequest{Body: body}, "")
+		for _, text := range []string{"plain", `{"a":"x\u0041\/"}`, "ghp_" + httpRedactionChars(t, "abcdefghijklmnopqrstuvwxyz", 20)} {
+			if got := redact(text); got != curlRedactedSentinel {
+				t.Fatalf("%s: redactor past its bounds must withhold, got %d bytes", name, len(got))
+			}
+		}
+		if redact("") != "" {
+			t.Fatalf("%s: empty text changed", name)
+		}
+	}
+
+	session, _ := curlFixture(t)
+	network := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+		resp := curlTestResponse(200, `{"echo":"`+huge+`"}`)
+		resp.Header.Set("X-Echo", huge[:64])
+		return resp, nil
+	})
+	out, audit, err := runCurl(context.Background(), session, CurlRequest{URL: "https://example.test/api", Body: map[string]any{"password": huge}}, &curlTestSource{}, 1, network)
+	if err != nil {
+		t.Fatal("request failed")
+	}
+	encoded, _ := json.Marshal(struct {
+		Out   CurlResponse
+		Audit CurlAudit
+	}{out, audit})
+	if strings.Contains(string(encoded), huge[:32]) || out.Body != curlRedactedSentinel {
+		t.Fatalf("caller overflow leaked or was not withheld: body %d bytes", len(out.Body))
+	}
+}
+
+// TestCurlRedactBoundsMediaAndDownloads pins a short caller value against a
+// dense media document (withheld string, saved file, bounded body) and an
+// over managed set refusing a download and withholding an inline preview.
+func TestCurlRedactBoundsMediaAndDownloads(t *testing.T) {
+	session, root := curlFixture(t)
+	one := httpRedactionChars(t, "abcdefghijklmnopqrstuvwxyz", 1)
+	dense, _ := json.Marshal(strings.Repeat(one+"-", curlScrubMaxSpans+1))
+	media := `{"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString([]byte("\x89PNG-clean")) + `"}],"meta":` + string(dense) + `}`
+	path := filepath.Join(root, "image.png")
+	p := curlPrepare(t, session, CurlRequest{OutputPath: path, ExtractBase64Path: "data[0].b64_json"})
+	redact := curlRedactor(CurlRequest{Headers: map[string]string{"X-API-Key": one}}, "")
+	resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(media))}
+	out := CurlResponse{Status: 200, Headers: map[string]string{}}
+	// The published path is scrubbed too (it may spell the one-byte value).
+	if err := p.receive(context.Background(), resp, &out, redact); err != nil || out.OutputPath == "" {
+		t.Fatal("clean media under a dense caller value was not saved")
+	}
+	if len(out.Body) > 1024 || strings.Contains(out.Body, one) {
+		t.Fatalf("dense metadata not withheld: body %d bytes", len(out.Body))
+	}
+	if saved, _ := os.ReadFile(path); string(saved) != "\x89PNG-clean" {
+		t.Fatal("media bytes changed")
+	}
+
+	active := curlBoundValues(t, curlSecretMaxValues+1, 16)
+	download := filepath.Join(root, "download.bin")
+	p = curlPrepare(t, session, CurlRequest{OutputPath: download})
+	out, err := curlReceiveAll(p, "application/octet-stream", strings.NewReader("clean bytes"), active...)
+	if err == nil || out.OutputPath != "" {
+		t.Fatal("an over managed set allowed a download")
+	}
+	if _, statErr := os.Stat(download); !os.IsNotExist(statErr) {
+		t.Fatal("refused download was published")
+	}
+	p = curlPrepare(t, session, CurlRequest{})
+	out, err = curlReceiveAll(p, "text/plain", strings.NewReader("inline text "+active[3]), active...)
+	if err != nil || out.Body != curlRedactedSentinel {
+		t.Fatalf("an over managed set must withhold the inline body, got %d bytes", len(out.Body))
 	}
 }

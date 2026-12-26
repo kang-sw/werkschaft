@@ -451,11 +451,71 @@ func TestRedactPrivateTokenHeaderRule(t *testing.T) {
 	} {
 		got, matches := Redact(c.in)
 		if got != c.want || len(matches) != 1 || matches[0].Rule != RulePrivateTokenHeader || matches[0].Length != len(token) {
-			t.Errorf("Redact(%q) = %q %+v, want %q by %s", strings.ReplaceAll(c.in, token, "<token>"), got, matches, c.want, RulePrivateTokenHeader)
+			t.Errorf("Redact(%q) = %q %+v, want %q by %s", concealSynthetic(c.in, token), concealSynthetic(got, token), matches, c.want, RulePrivateTokenHeader)
 		}
 		if strings.Contains(Credentials(c.in), token) {
-			t.Errorf("Credentials kept the PRIVATE-TOKEN value in %q", strings.ReplaceAll(c.in, token, "<token>"))
+			t.Errorf("Credentials kept the PRIVATE-TOKEN value in %q", concealSynthetic(c.in, token))
 		}
+	}
+}
+
+// concealSynthetic replaces each runtime value in s with a placeholder and
+// hides any run of 4+ characters taken from one, so a failure message never
+// prints synthetic secret material, whole or partial.
+func concealSynthetic(s string, values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			s = strings.ReplaceAll(s, v, "<value>")
+		}
+	}
+	return regexp.MustCompile(`[A-Za-z0-9_-]{4,}`).ReplaceAllStringFunc(s, func(run string) string {
+		for _, v := range values {
+			if strings.Contains(v, run) {
+				return "<partial>"
+			}
+		}
+		return run
+	})
+}
+
+// TestCredentialsActiveOverlapUnion pins that overlapping occurrences of active
+// values (one value against itself, or several against each other) mask
+// their whole union, so no suffix of a later occurrence survives; adjacent
+// occurrences keep one mask each, and a value covering an emitted mask
+// absorbs it.
+func TestCredentialsActiveOverlapUnion(t *testing.T) {
+	const charset = "abcdefghijklmnopqrstuvwxyz"
+	x := syntheticChars(t, charset, 7)
+	y := syntheticChars(t, charset, 9)
+	z := syntheticChars(t, charset, 8)
+	self := x + y + x // a later occurrence starts inside an earlier one
+	first, second := x+y, y+z
+	for _, c := range []struct {
+		name, in, want string
+		active         []string
+	}{
+		{"self-overlap", "< " + x + y + x + y + x + " >", "< " + CredentialMask + " >", []string{self}},
+		{"chained-self-overlap", x + y + x + y + x + y + x, CredentialMask, []string{self}},
+		{"cross-overlap", "a " + x + y + z + " b", "a " + CredentialMask + " b", []string{first, second}},
+		{"cross-overlap-short-first", "a " + x + y + z + " b", "a " + CredentialMask + " b", []string{second, first}},
+		{"contained", "a " + x + y + z + " b", "a " + CredentialMask + " b", []string{y, x + y + z}},
+		{"adjacent", x + y + x + y, CredentialMask + CredentialMask, []string{x + y}},
+		{"covers-mask", "a " + x + CredentialMask + z + " b", "a " + CredentialMask + " b", []string{x + CredentialMask + z}},
+		{"straddles-mask", CredentialMask + z + " " + y + x, CredentialMask + z + " " + CredentialMask, []string{"ED]" + z, y + x}},
+	} {
+		values := append([]string{x, y, z}, c.active...)
+		got := Credentials(c.in, c.active...)
+		if got != c.want {
+			t.Errorf("%s: Credentials = %q, want %q", c.name, concealSynthetic(got, values...), concealSynthetic(c.want, values...))
+		}
+		if again := Credentials(got, c.active...); again != got {
+			t.Errorf("%s: a second pass changed %d bytes to %d", c.name, len(got), len(again))
+		}
+	}
+	// A long self-overlapping value stays linear and leaves no remainder.
+	run := strings.Repeat("a", 4096)
+	if got := Credentials("< "+strings.Repeat("a", 1<<18)+" >", run+"a"); got != "< "+CredentialMask+" >" {
+		t.Fatalf("long self-overlapping run left %d bytes", len(got))
 	}
 }
 

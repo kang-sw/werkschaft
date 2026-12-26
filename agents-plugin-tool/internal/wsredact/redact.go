@@ -162,32 +162,113 @@ func Credentials(s string, active ...string) string {
 	return out
 }
 
-// maskActive replaces every occurrence of each active value with
-// CredentialMask, longest value first, keeping existing masks atomic.
+// maskActive replaces the union of every occurrence of each active value with
+// CredentialMask: occurrences that overlap (of one value, including itself,
+// or of several) merge into one mask, so no value's suffix survives, while
+// merely adjacent occurrences keep one mask each. A CredentialMask already in
+// s stays atomic: an occurrence that only partly overlaps one (it straddles
+// the mask's edge) is not a real occurrence and is ignored, and one wholly
+// covering masks absorbs them.
 func maskActive(s string, active []string) string {
-	var keys []string
+	var spans [][2]int
 	seen := map[string]bool{CredentialMask: true}
 	for _, value := range active {
-		if value != "" && !seen[value] && strings.Contains(s, value) {
-			seen[value] = true
-			keys = append(keys, value)
+		if value == "" || seen[value] {
+			continue
 		}
+		seen[value] = true
+		spans = appendOccurrences(spans, s, value)
 	}
-	if len(keys) == 0 {
+	if len(spans) == 0 {
 		return s
 	}
-	keys = append(keys, CredentialMask)
-	sort.SliceStable(keys, func(i, j int) bool {
-		if len(keys[i]) != len(keys[j]) {
-			return len(keys[i]) > len(keys[j])
+	// CredentialMask cannot overlap itself, so its occurrences are disjoint
+	// and sorted.
+	masks := appendOccurrences(nil, s, CredentialMask)
+	kept := spans[:0]
+	for _, span := range spans {
+		if !straddlesMask(span, masks) {
+			kept = append(kept, span)
 		}
-		return keys[i] == CredentialMask && keys[j] != CredentialMask
-	})
-	pairs := make([]string, 0, 2*len(keys))
-	for _, key := range keys {
-		pairs = append(pairs, key, CredentialMask)
 	}
-	return strings.NewReplacer(pairs...).Replace(s)
+	if len(kept) == 0 {
+		return s
+	}
+	kept = append(kept, masks...)
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i][0] != kept[j][0] {
+			return kept[i][0] < kept[j][0]
+		}
+		return kept[i][1] > kept[j][1]
+	})
+	var out strings.Builder
+	out.Grow(len(s))
+	last := 0
+	start, end := kept[0][0], kept[0][1]
+	for _, span := range kept[1:] {
+		if span[0] < end {
+			if span[1] > end {
+				end = span[1]
+			}
+			continue
+		}
+		out.WriteString(s[last:start])
+		out.WriteString(CredentialMask)
+		last = end
+		start, end = span[0], span[1]
+	}
+	out.WriteString(s[last:start])
+	out.WriteString(CredentialMask)
+	out.WriteString(s[end:])
+	return out.String()
+}
+
+// appendOccurrences appends every occurrence of p in s, overlapping ones
+// included, as [start, end) byte spans in start order. It runs in linear time
+// (Knuth-Morris-Pratt), whatever p's self-overlap.
+func appendOccurrences(spans [][2]int, s, p string) [][2]int {
+	from := strings.Index(s, p)
+	if from < 0 {
+		return spans
+	}
+	fail := make([]int, len(p))
+	for i, k := 1, 0; i < len(p); i++ {
+		for k > 0 && p[i] != p[k] {
+			k = fail[k-1]
+		}
+		if p[i] == p[k] {
+			k++
+		}
+		fail[i] = k
+	}
+	state := 0
+	for i := from; i < len(s); i++ {
+		for state > 0 && s[i] != p[state] {
+			state = fail[state-1]
+		}
+		if s[i] == p[state] {
+			state++
+		}
+		if state == len(p) {
+			spans = append(spans, [2]int{i + 1 - len(p), i + 1})
+			state = fail[state-1]
+		}
+	}
+	return spans
+}
+
+// straddlesMask reports whether span partly overlaps one of the disjoint,
+// sorted masks: it starts or ends strictly inside a mask it does not cover.
+func straddlesMask(span [2]int, masks [][2]int) bool {
+	// The first mask ending after span's start, and the last starting before
+	// its end, are the only ones it can cut.
+	if k := sort.Search(len(masks), func(i int) bool { return masks[i][1] > span[0] }); k < len(masks) && masks[k][0] < span[0] {
+		return true
+	}
+	if k := sort.Search(len(masks), func(i int) bool { return masks[i][0] >= span[1] }) - 1; k >= 0 && masks[k][1] > span[1] {
+		return true
+	}
+	return false
 }
 
 // Secrets masks every credential the rules recognize in s: URL userinfo and
