@@ -1,12 +1,15 @@
-/* app.js — UI for the bottom-left 업데이트 popover. Talks only to window.UpdateApi. */
+/* app.js — rev3 UI for the bottom-left 업데이트 popover. Talks only to window.UpdateApi. */
 (function () {
   const $ = (s, r) => (r || document).querySelector(s);
+  const root = document.documentElement;
   const frame = $('#frame'), pop = $('#upop'), gmenu = $('#gmenu'), upbtn = $('#upbtn'), gear = $('#gear'), cnt = $('#upcnt');
-  const opt = { os: 'win', env: 'desktop', state: 'avail', width: 'd' };
+  const opt = { os: 'win', env: 'desktop', state: 'avail', width: 'd', theme: 'dark' };
   let st = null;
-  const ui = { checking: false, confirm: null, busy: {}, copied: null, fail: null, desk: null };
+  const ui = { checking: false, confirm: null, busy: {}, copied: null, fail: null, canary: null };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const ICON_REFRESH = '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>';
+  const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const hb = (n, sm) => '<span class="hb' + (sm ? ' sm' : '') + '" data-h="' + n + '" role="img" aria-label="' + n + '"></span>';
 
   function rel(ts) {
     const m = Math.round((Date.now() - ts) / 60000);
@@ -28,117 +31,169 @@
     upbtn.setAttribute('aria-label', n ? '업데이트 ' + n + '개 가능' : '업데이트');
   }
 
-  function desktopRow() {
-    const d = st.desktop, b = ui.busy.desktop;
-    let right;
-    if (d.phase === 'latest') right = '<span class="mut">최신</span>';
-    else if (d.phase === 'ready') right = '<button class="act" data-a="d-restart">' + (b ? '재시작 중…' : '재시작') + '</button>';
-    else right = '<button class="act" data-a="d-download"' + (b ? ' disabled' : '') + '>' + (b ? '받는 중…' : '다운로드') + '</button>';
-    const sh = (v) => v.replace('0.57.0-', '');
-    const vs = d.phase === 'latest' ? sh(d.current) : sh(d.current) + ' → ' + sh(d.latest);
-    return '<div class="sec"><div class="sec-t">데스크톱 쉘</div>' +
-      '<div class="row"><span class="nm">v0.57.0</span><span class="vs">' + esc(vs) + '</span><span class="sp">' + right + '</span></div>' +
-      '<div class="sub">' + (d.channel === 'canary' ? '카나리 채널 · <button class="lnk" data-a="d-stable">안정판 복귀</button>' : '안정판 채널 · <button class="lnk" data-a="d-canary">카나리</button>') + '</div></div>';
+  /* 1. Desktop Shell — primary always tracks the stable release; canary is a quiet one-shot link. */
+  function desktopCard() {
+    const d = st.desktop, b = ui.busy.desktop, c = d.canary;
+    let main;
+    if (ui.checking) {
+      return '<section class="card" aria-label="데스크톱 쉘"><h4 class="card-t">데스크톱 쉘</h4><div class="row"><span class="nm">정식 빌드</span><span class="sp"><span class="mut">확인 중…</span></span></div></section>';
+    }
+    if (d.phase === 'latest') {
+      main = '<div class="row"><span class="nm">정식 빌드</span><span class="vs"><b>v' + d.current + '</b> · 정식 최신</span><span class="sp"><span class="mut">' + CHECK + '</span></span></div>';
+    } else {
+      const act = d.phase === 'ready'
+        ? '<button class="act" data-a="d-restart"' + (b ? ' disabled' : '') + '>' + (b ? '재시작 중…' : '재시작') + '</button>'
+        : '<button class="act" data-a="d-download"' + (b ? ' disabled' : '') + '>' + (b ? '받는 중…' : '다운로드 후 재시작') + '</button>';
+      main = '<div class="row"><span class="nm">정식 빌드</span><span class="vs">v' + d.current + ' → <b>v' + d.latest + '</b></span><span class="sp">' + act + '</span></div>' +
+        (b === 'download' ? '<div class="bar go" style="--dur:1.5s"><i></i></div>' : '');
+    }
+    let can;
+    if (ui.canary === 'confirm') {
+      can = '<div class="plan"><div class="q">v' + esc(c.version) + '을(를) 한 번만 받아 설치합니다.</div>정식 빌드 추적은 그대로 유지돼요.<div class="btns"><button class="act ghost" data-a="c-cancel">취소</button><button class="act" data-a="c-go">받기</button></div></div>';
+    } else if (ui.canary === 'busy') {
+      can = '<div class="plan"><div class="bar go" style="--dur:1.5s"><i></i></div>v' + esc(c.version) + ' 받는 중…</div>';
+    } else if (ui.canary === 'ready' || c.phase === 'ready') {
+      can = '<div class="plan"><div class="q">v' + esc(c.version) + ' 준비됨</div>재시작하면 적용돼요.<div class="btns"><button class="act ghost" data-a="c-cancel">나중에</button><button class="act" data-a="c-restart">재시작</button></div></div>';
+    } else {
+      can = '<div class="under"><button class="lnk" data-a="c-open">최신 canary로 업데이트</button></div>';
+    }
+    return '<section class="card" aria-label="데스크톱 쉘"><h4 class="card-t">데스크톱 쉘</h4>' + main + can + '</section>';
   }
 
+  /* 2. Harnesses */
   function harnessRow(h) {
-    if (!pending(h)) return '<div class="row dim"><span class="nm">' + h.name + '</span><span class="vs">' + h.current + '</span><span class="sp"><span class="mut">최신</span></span></div>';
-    const vs = h.current + ' → ' + h.latest;
-    const busy = ui.busy[h.name];
-    let right, extra = '';
-    if (busy) {
-      right = '<span class="mut">' + (busy === 'stop' ? '세션 일시 중단…' : '업데이트 중…') + '</span>';
-      extra = '<div class="plan"><div class="bar ind"><i></i></div>' + (busy === 'stop' ? '실행 중인 세션을 안전하게 멈추고 있습니다.' : '새 버전을 설치하고 있습니다.') + '</div>';
-    } else if (ui.fail === h.name) {
-      right = '<button class="act" data-a="h-retry" data-n="' + h.name + '">다시 시도</button>';
-      extra = '<div class="sub">실행 파일이 아직 사용 중이에요. 잠시 후 다시 시도하면 대부분 해결됩니다. 세션은 그대로 이어서 쓸 수 있습니다.</div>';
-    } else if (opt.os === 'win') {
-      right = '<button class="act" data-a="h-confirm" data-n="' + h.name + '">중단 후 업데이트</button>';
-      if (ui.confirm === h.name) {
-        const l = h.sessions.length ? h.sessions.map((s) => '<li>' + esc(s) + '</li>').join('') : '<li>실행 중인 세션 없음</li>';
-        extra = '<div class="plan">업데이트하는 동안 아래 세션이 잠시 멈추고, 끝나면 이어서 재개됩니다.<ul>' + l + '</ul>' +
-          '<div class="btns"><button class="lnk" data-a="h-cancel">취소</button><button class="act" data-a="h-go" data-n="' + h.name + '">진행</button></div></div>';
-        right = '';
-      }
-    } else {
-      right = '<button class="act" data-a="h-copy" data-n="' + h.name + '">' + (ui.copied === h.name ? '복사됨' : '명령 복사') + '</button>';
-      extra = ui.copied === h.name ? '<div class="sub"><code>' + esc(h.cmd) + '</code></div>' : '';
+    if (ui.checking) return '<div class="row"><span class="sp" style="margin:0">' + hb(h.name) + '</span><span class="nm">' + h.label + '</span><span class="sp"><span class="mut">확인 중…</span></span></div>';
+    if (!pending(h)) {
+      return '<div class="row slim dim">' + hb(h.name) + '<span class="nm">' + h.label + '</span><span class="vs">' + h.current + '</span><span class="sp"><span class="mut">최신</span></span></div>';
     }
-    return '<div class="row"><span class="nm">' + h.name + '</span><span class="vs">' + vs + '</span><span class="sp">' + right + '</span></div>' + extra;
+    const busy = ui.busy[h.name];
+    const head = (right) => '<div class="row">' + hb(h.name) + '<span class="nm">' + h.label + '</span><span class="vs">' + h.current + ' → <b>' + h.latest + '</b></span><span class="sp">' + right + '</span></div>';
+    if (busy) {
+      return head('<span class="mut">' + (busy === 'stop' ? '세션 중단 중…' : '업데이트 중…') + '</span>') +
+        '<div class="bar go" style="--dur:' + (busy === 'stop' ? '.9s' : '1.5s') + '"><i></i></div>';
+    }
+    if (ui.fail === h.name) {
+      return head('<button class="act" data-a="h-retry" data-n="' + h.name + '">다시 시도</button>') +
+        '<div class="sub">실행 파일이 아직 사용 중이에요. 잠시 후 다시 시도하면 대부분 해결됩니다. 세션은 그대로 유지돼요.</div>';
+    }
+    if (opt.os === 'win') {
+      if (ui.confirm === h.name) {
+        const list = h.sessions.length ? h.sessions.map((s) => '<div class="sess">' + hb(h.name, true) + esc(s) + '</div>').join('') : '<div class="sub">영향받는 세션 없음</div>';
+        return head('') + '<div class="plan"><div class="q">아래 세션을 잠시 멈춘 뒤 업데이트합니다.</div>' + list +
+          '<div class="btns"><button class="act ghost" data-a="h-cancel">취소</button><button class="act" data-a="h-go" data-n="' + h.name + '">중단 후 업데이트</button></div></div>';
+      }
+      return head('<button class="act" data-a="h-confirm" data-n="' + h.name + '">중단 후 업데이트</button>');
+    }
+    const copied = ui.copied === h.name;
+    return head('<button class="act' + (copied ? ' ghost' : '') + '" data-a="h-copy" data-n="' + h.name + '">' + (copied ? '복사됨 ✓' : '명령 복사') + '</button>') +
+      '<div class="cmd">' + esc(h.cmd) + '</div>';
+  }
+  function harnessCard() {
+    return '<section class="card" aria-label="하네스"><h4 class="card-t">하네스</h4>' + st.harnesses.map(harnessRow).join('') + '</section>';
+  }
+
+  /* 3. Daemon */
+  function daemonCard() {
+    const dm = st.daemon, b = ui.busy.daemon;
+    let right = '<span class="mut">최신</span>';
+    if (opt.env === 'web') right = '';
+    else if (ui.checking) right = '<span class="mut">확인 중…</span>';
+    else if (dm.pending) right = '<button class="act" data-a="dm-restart"' + (b ? ' disabled' : '') + '>' + (b ? '재시작 중…' : '재시작') + '</button>';
+    return '<section class="card" aria-label="데몬"><h4 class="card-t">데몬</h4><div class="row"><span class="nm">ws-mcp</span><span class="vs">v' + dm.version + '</span><span class="sp">' + right + '</span></div>' +
+      (opt.env === 'web' ? '<div class="sub">웹에서는 버전만 표시됩니다.</div>' : '') + '</section>';
+  }
+
+  function packCard() {
+    const p = st.packs;
+    const txt = ui.checking ? '확인 중…' : (p.updatable ? p.updatable + '개 업데이트 가능 · 총 ' + p.total + '개' : '모두 최신 · 총 ' + p.total + '개');
+    return '<section class="card" aria-label="컴패니언 팩"><div class="row"><span class="nm">컴패니언 팩</span><span class="vs">' + txt + '</span><span class="sp"><button class="lnk" data-a="packs" style="opacity:.9">설정에서 보기 →</button></span></div></section>';
   }
 
   function render() {
     if (!st) return;
-    const wasHidden = pop.hidden;
-    let h = '<div class="uph"><h2>업데이트</h2><span class="when">' + (ui.checking ? '확인 중…' : rel(st.checkedAt)) + '</span>' +
-      '<button class="ib' + (ui.checking ? ' spin' : '') + '" data-a="recheck" title="다시 확인" aria-label="다시 확인">' + ICON_REFRESH + '</button></div>';
-    if (opt.env === 'desktop') h += desktopRow();
-    h += '<div class="sec"><div class="sec-t">하네스 · claude · agy · codex</div>' + st.harnesses.map(harnessRow).join('') + '</div>';
-    h += '<div class="sec"><div class="sec-t">데몬 · 런타임</div><div class="row"><span class="nm">ws-mcp</span><span class="vs">' + st.daemon.version + '</span><span class="sp">' +
-      (opt.env === 'web' || !st.daemon.pending ? '<span class="mut">최신</span>' : '<span class="mut">대기 중 · 재시작 필요</span><button class="act" data-a="daemon">' + (ui.busy.daemon ? '재시작 중…' : '재시작') + '</button>') + '</span></div></div>';
-    h += '<div class="sec"><div class="sec-t">컴패니언 · 애셋 팩</div><div class="row"><span class="mut">' +
-      (st.packs.updatable ? '공식 팩 ' + st.packs.updatable + '개 업데이트 가능' : '모두 최신') + '</span><span class="sp"><button class="lnk" data-a="packs">설정에서 보기 →</button></span></div></div>';
-    pop.innerHTML = h; pop.hidden = wasHidden; badge();
+    badge();
+    let h = '<div class="uphd"><h3>업데이트</h3><span class="chk">' + (ui.checking ? '확인 중…' : rel(st.checkedAt)) + '</span><button class="ibtn' + (ui.checking ? ' spin' : '') + '" data-a="check" aria-label="지금 확인" title="지금 확인">' + ICON_REFRESH + '</button></div>';
+    if (st.checkError && opt.state === 'error') h += '<div class="notice">일부 항목을 확인하지 못했어요.<button class="act ghost" data-a="check">다시 확인</button></div>';
+    if (opt.env === 'desktop') h += desktopCard();
+    h += harnessCard() + daemonCard() + packCard();
+    pop.innerHTML = h;
+    place();
   }
 
-  async function load(scn) {
-    ui.confirm = null; ui.fail = null; ui.copied = null; ui.busy = {};
-    const r = await UpdateApi.setScenario(scn === 'updating' ? 'avail' : scn);
-    st = r.data; render();
-    if (scn === 'updating') { ui.busy.claude = 'update'; render(); setTimeout(async () => { const r2 = await UpdateApi.runUpdate('claude'); ui.busy = {}; if (r2.ok) st = r2.data; render(); }, 100); }
-  }
-
-  const set = (el, on) => el.setAttribute('aria-expanded', on ? 'true' : 'false');
-  function toggle(which) {
-    const p = which === 'up' ? pop : gmenu, o = which === 'up' ? gmenu : pop;
-    o.hidden = true; set(upbtn, false); set(gear, false);
-    p.hidden = !p.hidden;
-    set(which === 'up' ? upbtn : gear, !p.hidden);
-    if (which === 'up' && !p.hidden) { p.style.left = (upbtn.getBoundingClientRect().left - frame.getBoundingClientRect().left - (frame.classList.contains('m') ? 0 : 280) - 4) + 'px'; place(); }
-    if (which === 'gear') place();
-  }
   function place() {
-    const f = frame.getBoundingClientRect(), st0 = $('.stage').getBoundingClientRect();
-    [[pop, upbtn], [gmenu, gear]].forEach(([p, b]) => {
-      const bl = b.getBoundingClientRect().left - st0.left;
-      const max = st0.width - p.offsetWidth - 8;
-      p.style.left = Math.max(8, Math.min(bl - 4, max < 8 ? 8 : max)) + 'px';
-    });
+    const fr = frame.getBoundingClientRect();
+    const place1 = (el, btn) => {
+      if (el.hidden) return;
+      if (fr.width <= 600) { el.style.left = (fr.left + 8) + 'px'; el.style.width = (fr.width - 16) + 'px'; }
+      else { el.style.width = ''; el.style.left = Math.max(8, btn.getBoundingClientRect().left - 4) + 'px'; }
+    };
+    place1(pop, upbtn); place1(gmenu, gear);
   }
-  upbtn.onclick = () => toggle('up');
-  gear.onclick = () => toggle('gear');
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { pop.hidden = gmenu.hidden = true; set(upbtn, false); set(gear, false); } });
 
+  function toggle(el, btn, other, obtn) {
+    const open = el.hidden;
+    other.hidden = true; obtn.setAttribute('aria-expanded', 'false');
+    el.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+    if (open) { if (el === pop) render(); else place(); }
+  }
+  upbtn.addEventListener('click', (e) => { e.stopPropagation(); toggle(pop, upbtn, gmenu, gear); });
+  gear.addEventListener('click', (e) => { e.stopPropagation(); toggle(gmenu, gear, pop, upbtn); });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.rpop') || e.target.closest('#shell-bottom') || e.target.closest('#pv')) return;
+    pop.hidden = gmenu.hidden = true; upbtn.setAttribute('aria-expanded', 'false'); gear.setAttribute('aria-expanded', 'false');
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { pop.hidden = gmenu.hidden = true; upbtn.setAttribute('aria-expanded', 'false'); gear.setAttribute('aria-expanded', 'false'); } });
+
+  async function refresh() { const r = await UpdateApi.getStatus(); if (r.ok) st = r.data; render(); }
+  async function check() {
+    if (ui.checking && opt.state !== 'checking') return;
+    ui.checking = true; render();
+    const r = await UpdateApi.checkNow();
+    if (r.ok) st = r.data;
+    ui.checking = opt.state === 'checking'; render();
+  }
+
+  gmenu.addEventListener('click', (e) => e.stopPropagation());
   pop.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-a]'); if (!b) return;
+    e.stopPropagation();
+    const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
     const a = b.dataset.a, n = b.dataset.n;
-    if (a === 'recheck') { ui.checking = true; render(); const r = await UpdateApi.checkNow(); ui.checking = false; st = r.data; render(); }
-    else if (a === 'd-download') { ui.busy.desktop = 1; render(); st = (await UpdateApi.desktopAction('download')).data; ui.busy.desktop = 0; render(); }
-    else if (a === 'd-restart') { ui.busy.desktop = 1; render(); st = (await UpdateApi.desktopAction('restart')).data; ui.busy.desktop = 0; render(); }
-    else if (a === 'd-stable' || a === 'd-canary') { st.desktop.channel = a === 'd-stable' ? 'stable' : 'canary'; render(); }
-    else if (a === 'h-confirm') { ui.confirm = n; ui.fail = null; render(); }
-    else if (a === 'h-cancel') { ui.confirm = null; render(); }
-    else if (a === 'h-go' || a === 'h-retry') {
-      ui.confirm = null; ui.fail = null; ui.busy[n] = 'stop'; render();
-      await UpdateApi.stopHarness(n); ui.busy[n] = 'update'; render();
-      const r = await UpdateApi.runUpdate(n); ui.busy = {};
-      if (r.ok) st = r.data; else ui.fail = n;
-      render();
+    if (a === 'check') return check();
+    if (a === 'd-download') { ui.busy.desktop = 'download'; render(); await UpdateApi.desktopAction('download'); ui.busy.desktop = null; return refresh(); }
+    if (a === 'd-restart') { ui.busy.desktop = 'restart'; render(); await UpdateApi.desktopAction('restart'); ui.busy.desktop = null; return refresh(); }
+    if (a === 'c-open') { ui.canary = 'confirm'; return render(); }
+    if (a === 'c-cancel') { ui.canary = null; return render(); }
+    if (a === 'c-go') { ui.canary = 'busy'; render(); await UpdateApi.desktopAction('canary-download'); ui.canary = 'ready'; return refresh(); }
+    if (a === 'c-restart') { ui.canary = null; st.desktop.canary.phase = 'idle'; render(); return; }
+    if (a === 'dm-restart') { ui.busy.daemon = 1; render(); await UpdateApi.restartDaemon(); ui.busy.daemon = null; return refresh(); }
+    if (a === 'h-confirm') { ui.confirm = n; ui.fail = null; return render(); }
+    if (a === 'h-cancel') { ui.confirm = null; return render(); }
+    if (a === 'h-copy') { ui.copied = n; render(); try { const h = st.harnesses.find((x) => x.name === n); navigator.clipboard && navigator.clipboard.writeText(h.cmd).catch(() => {}); } catch (_) {} setTimeout(() => { ui.copied = null; render(); }, 2000); return; }
+    if (a === 'h-go' || a === 'h-retry') {
+      ui.confirm = null; ui.fail = null;
+      if (a === 'h-go') { ui.busy[n] = 'stop'; render(); await UpdateApi.stopHarness(n); }
+      ui.busy[n] = 'update'; render();
+      const r = await UpdateApi.runUpdate(n);
+      ui.busy[n] = null; if (!r.ok) ui.fail = n;
+      return refresh();
     }
-    else if (a === 'h-copy') { const h = st.harnesses.find((x) => x.name === n); try { navigator.clipboard && navigator.clipboard.writeText(h.cmd).catch(() => {}); } catch (_) {} ui.copied = n; render(); setTimeout(() => { if (ui.copied === n) { ui.copied = null; render(); } }, 2500); }
-    else if (a === 'daemon') { ui.busy.daemon = 1; render(); st = (await UpdateApi.restartDaemon()).data; ui.busy = {}; render(); }
-    else if (a === 'packs') { pop.hidden = true; set(upbtn, false); }
   });
 
-  $('#pv').addEventListener('click', (e) => {
+  document.getElementById('pv').addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    const g = b.parentElement, k = g.dataset.k;
+    const g = b.parentElement, k = g.dataset.k, v = b.dataset.v;
     g.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-    opt[k] = b.dataset.v;
-    if (k === 'width') { frame.classList.toggle('m', opt.width === 'm'); place(); }
-    if (k === 'state') load(opt.state); else render();
+    opt[k] = v;
+    if (k === 'width') { frame.classList.toggle('m', v === 'm'); place(); return; }
+    if (k === 'theme') { root.dataset.theme = v; return; }
+    if (k === 'state') {
+      ui.confirm = null; ui.fail = null; ui.busy = {}; ui.copied = null; ui.canary = null;
+      ui.checking = v === 'checking';
+      const r = await UpdateApi.setScenario(v === 'checking' ? 'avail' : v); if (r.ok) st = r.data;
+    } else { ui.confirm = null; ui.copied = null; }
+    render();
   });
+  window.addEventListener('resize', place);
 
-  load('avail');
-  window.__mock = { opt, open: () => { if (pop.hidden) toggle('up'); } };
+  (async function init() { const r = await UpdateApi.setScenario('avail'); if (r.ok) st = r.data; badge(); })();
 })();

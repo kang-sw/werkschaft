@@ -1,27 +1,40 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>업데이트 · 좌하단 통합 팝오버 (rev2)</title>
+<title>업데이트 · 좌하단 통합 팝오버 (rev3)</title>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <div class="frame" id="frame">
   <aside class="rail" aria-label="세션">
+    <div class="rail-top">
+      <div class="proj"><span class="proj-mk">d</span><div><div class="proj-n">devenv</div><div class="proj-s">main · 세션 4</div></div></div>
+    </div>
     <div class="rail-h">세션</div>
-    <div class="rail-row on"><span class="dot"></span>devenv · 통합 업데이트<small>2분</small></div>
-    <div class="rail-row"><span class="dot"></span>wsdashboard 리팩터<small>1시간</small></div>
-    <div class="rail-row"><span class="dot"></span>ws-mcp 번들 검증<small>어제</small></div>
+    <div class="rail-row on"><span class="hb" data-h="claude" role="img" aria-label="Claude"></span><span class="rn">통합 업데이트 목업</span><small>2분</small></div>
+    <div class="rail-row"><span class="hb" data-h="claude" role="img" aria-label="Claude"></span><span class="rn">wsdashboard 리팩터</span><small>1시간</small></div>
+    <div class="rail-row"><span class="hb" data-h="codex" role="img" aria-label="Codex"></span><span class="rn">ws-mcp 번들 검증</span><small>어제</small></div>
+    <div class="rail-row"><span class="hb" data-h="agy" role="img" aria-label="AGY"></span><span class="rn">릴리스 노트 정리</span><small>2일</small></div>
   </aside>
   <main class="stage">
     <div class="pv" id="pv" aria-label="미리보기 설정">
       <span class="pv-g" data-k="os"><button data-v="win" class="on">Windows</button><button data-v="mac">macOS</button></span>
       <span class="pv-g" data-k="env"><button data-v="desktop" class="on">Desktop</button><button data-v="web">Web</button></span>
-      <span class="pv-g" data-k="state"><button data-v="avail" class="on">가능</button><button data-v="latest">최신</button><button data-v="updating">진행</button><button data-v="error">오류</button></span>
-      <span class="pv-g" data-k="width"><button data-v="d" class="on">넓게</button><button data-v="m">≤600</button></span>
+      <span class="pv-g" data-k="state"><button data-v="avail" class="on">업데이트 있음</button><button data-v="latest">최신</button><button data-v="checking">확인 중</button><button data-v="error">오류</button></span>
+      <span class="pv-g" data-k="width"><button data-v="d" class="on">1100px</button><button data-v="m">420px</button></span>
+      <span class="pv-g" data-k="theme"><button data-v="dark" class="on">다크</button><button data-v="light">라이트</button></span>
     </div>
-    <div class="empty">세션을 선택하세요</div>
+    <div class="stage-in">
+      <div class="st-hd"><span class="hb" data-h="claude" role="img" aria-label="Claude"></span><b>통합 업데이트 목업</b><span class="st-sub">devenv · main</span></div>
+      <div class="st-body">
+        <div class="msg"><div class="msg-l"></div><div class="msg-l s"></div></div>
+        <div class="msg me"><div class="msg-l"></div></div>
+        <div class="msg"><div class="msg-l"></div><div class="msg-l s"></div><div class="msg-l xs"></div></div>
+      </div>
+      <div class="composer"><span>메시지를 입력하세요…</span></div>
+    </div>
 
     <div class="rpop gmenu-pop" id="gmenu" role="dialog" aria-label="UI 설정" hidden>
       <div class="sphd">UI 설정</div>
