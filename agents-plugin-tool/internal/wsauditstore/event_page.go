@@ -214,7 +214,7 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 	}
 	passes := [][]retainedSegment{sources}
 	skippedArchives := false
-	if ascending && !strings.HasPrefix(q.CursorPosition, "a:") {
+	if ascending && !ArchivedPosition(q.CursorPosition) {
 		var raw []retainedSegment
 		for _, seg := range sources {
 			if seg.raw {
@@ -354,7 +354,13 @@ func (s *Store) pageAttempt(ctx context.Context, session string, info *sessionIn
 						return false, nil
 					}
 				}
-				callSelected = callSelected || (q.CallID != "" && e.CallID == q.CallID && IsCallEvent(e.CallID, e.Kind, e.Subkind))
+				call := q.CallID != "" && e.CallID == q.CallID && IsCallEvent(e.CallID, e.Kind, e.Subkind)
+				// A newer segment already lost matches for size, so older ones would
+				// leave a gap. Only the first call event of this segment is spared.
+				if all.cut && (callSelected || !call) {
+					return true, nil
+				}
+				callSelected = callSelected || call
 				local.add(ref)
 				local.keepLine(ref.scan, lineBudget-all.kept)
 				return true, nil

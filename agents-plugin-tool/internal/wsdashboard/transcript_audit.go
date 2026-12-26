@@ -46,10 +46,12 @@ func pageRefs(p wsauditstore.EventPage) []auditRef {
 }
 
 // readCursorPage reads q's page. A CursorPosition minted under another inventory
-// revision is retried by ID alone before the cursor is declared stale.
+// revision is retried by ID alone before the cursor is declared stale. A forward
+// walk whose archive was deleted is not: the ID may only survive in RAW, and the
+// archives before it would be skipped silently.
 func readCursorPage(q wsauditstore.EventReadQuery, read func(wsauditstore.EventReadQuery) (wsauditstore.EventPage, error)) (wsauditstore.EventPage, error) {
 	p, err := read(q)
-	if err == nil && !p.CursorFound && q.CursorPosition != "" {
+	if err == nil && !p.CursorFound && q.CursorPosition != "" && (q.After == "" || !wsauditstore.ArchivedPosition(q.CursorPosition)) {
 		q.CursorPosition = ""
 		p, err = read(q)
 	}

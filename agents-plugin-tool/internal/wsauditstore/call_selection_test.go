@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -123,6 +124,26 @@ func TestCallSelectionLimitReusedID(t *testing.T) {
 			p, _ := readCounted(t, s, callLookup("deep"))
 			if !p.Truncated || p.Incomplete || !reflect.DeepEqual(windowIDs(p.Events), tc.ids) {
 				t.Fatalf("events=%v page=%+v", windowIDs(p.Events), p)
+			}
+		})
+	}
+}
+
+// Small older matches would fit into the room that a dropped large one leaves.
+func TestCallSelectionLimitLeavesNoHole(t *testing.T) {
+	for name, seg := range map[string]int{"newer part archived": 3, "newer part in RAW": 4} {
+		t.Run(name, func(t *testing.T) {
+			big := resultEvent(seg, "big", "deep")
+			big.edit = func(e *wsaudit.Envelope) { e.CallID, e.Out = "deep", strings.Repeat("x", 4096) }
+			s := scanStore(t, 3, nil, resultEvent(1, "r0", "deep"), callEvent(1, "call", "deep"), callEvent(1, "again", "deep"), resultEvent(1, "r1", "deep"),
+				resultEvent(2, "r2", "deep"), big, resultEvent(seg, "r3", "deep"))
+			s.opts.callSelectionBytes = sizeOf(t, recordSizes(t, s), "r0", "call", "again", "r1", "r2", "r3")
+			for _, reset := range []func(*Store){scanCold, dropPages} {
+				reset(s)
+				p, _ := readCounted(t, s, callLookup("deep"))
+				if !p.Truncated || p.End || p.Incomplete || !reflect.DeepEqual(windowIDs(p.Events), []string{"call", "r3"}) {
+					t.Fatalf("events=%v truncated=%t end=%t incomplete=%t", windowIDs(p.Events), p.Truncated, p.End, p.Incomplete)
+				}
 			}
 		})
 	}

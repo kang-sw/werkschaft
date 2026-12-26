@@ -149,12 +149,12 @@ func parkWriter(t *testing.T, s *Store) (release func()) {
 	return release
 }
 
-func waitQueuedBarrier(t *testing.T, s *Store) {
+func waitQueued(t *testing.T, s *Store, kind jobKind) {
 	t.Helper()
-	wstestutil.Wait(t, "read barrier queued", func() (bool, string) {
+	wstestutil.Wait(t, "job queued behind the writer", func() (bool, string) {
 		s.qmu.Lock()
 		defer s.qmu.Unlock()
-		return len(s.queue) == 1 && s.queue[0].kind == jobFlushRead, fmt.Sprintf("queue=%d", len(s.queue))
+		return len(s.queue) == 1 && s.queue[0].kind == kind, fmt.Sprintf("queue=%d", len(s.queue))
 	})
 }
 
@@ -162,7 +162,7 @@ func TestReadStatsQueueWaitBehindWriter(t *testing.T) {
 	s := scanStore(t, 1, nil)
 	release := parkWriter(t, s)
 	r := startRead(t, s, flightAll())
-	waitQueuedBarrier(t, s)
+	waitQueued(t, s, jobFlushRead)
 	release()
 	r.wait(t)
 	if got := r.stats.Snapshot(); r.err != nil || got.Attempts != 1 || got.QueueWait <= 0 {
@@ -178,7 +178,7 @@ func TestReadStatsQueueWaitOfJoinedRead(t *testing.T) {
 	wstestutil.WaitSignal(t, "scan holds the archive", hold.entered)
 	release := parkWriter(t, s)
 	joiner := startRead(t, s, flightMiss())
-	waitQueuedBarrier(t, s)
+	waitQueued(t, s, jobFlushRead)
 	release()
 	waitFlight(t, s, 2)
 	hold.release()
@@ -186,6 +186,31 @@ func TestReadStatsQueueWaitOfJoinedRead(t *testing.T) {
 	joiner.wait(t)
 	if got := joiner.stats.Snapshot(); starter.err != nil || joiner.err != nil || got.QueueWait <= 0 || joiner.counted() != (ReadStats{}) {
 		t.Fatalf("joiner stats=%+v errors=%v/%v", got, starter.err, joiner.err)
+	}
+}
+
+// The attempt is called directly, because ReadPage would add its read barrier's
+// wait to the one for publishing the learned coverage.
+func TestReadStatsQueueWaitOfCoveragePublication(t *testing.T) {
+	s := coverageStore(t)
+	info := s.sessions["sess"]
+	fence := s.pageFence(info, 0)
+	entries, _, inventory := s.segments.snapshotWithSessionRev("sess")
+	fence.inventory = inventory
+	release := parkWriter(t, s)
+	var stats ReadStats
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err = s.pageAttempt(context.Background(), "sess", info, entries, &fence, coverageQuery(), &stats)
+	}()
+	t.Cleanup(func() { release(); wstestutil.WaitSignal(t, "attempt joined", done) })
+	waitQueued(t, s, jobReadHistory)
+	release()
+	wstestutil.WaitSignal(t, "attempt completed", done)
+	if err != nil || !s.historyState("sess").Known || stats.QueueWait <= 0 {
+		t.Fatalf("stats=%+v err=%v", stats, err)
 	}
 }
 

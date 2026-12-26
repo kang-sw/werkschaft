@@ -357,19 +357,32 @@ func TestAuditIncompleteWalkKeepsItsPlace(t *testing.T) {
 
 	// A position of another inventory counts as none, so the ID alone decides:
 	// forwards it finds the live occurrence and passes over the archives between.
-	stale := func(p string) string {
-		if p == "" {
-			return ""
-		}
-		return "a:1:1:1"
-	}
 	none := func(string) string { return "" }
-	for _, tc := range []struct{ param, start string }{{"before", ""}, {"after", "e1"}} {
+	for _, tc := range []struct{ param, start, stale string }{
+		{"before", "", "a:1:1:1"}, {"before", "", "r:99:1"}, {"after", "e1", "r:99:1"},
+	} {
 		bare := walk(tc.param, tc.start, none)
 		if slices.Equal(bare, want) {
 			t.Fatal(tc.param, "the walk meets no repeated ID")
 		}
-		sameIDs(t, tc.param+" with a stale position", walk(tc.param, tc.start, stale), bare)
+		stale := func(p string) string {
+			if p == "" {
+				return ""
+			}
+			return tc.stale
+		}
+		sameIDs(t, tc.param+" with the stale position "+tc.stale, walk(tc.param, tc.start, stale), bare)
+	}
+	// A deleted archive proves that the live occurrence is another event, so a
+	// forward walk has to start over.
+	d := auditDaemon(auditSegmentStore(t, archives, raw...))
+	p := auditJSON[boundedOut](t, d, "/s/sess/audit/events?kinds=compaction&after=e1", 200)
+	if !p.Incomplete || !wsauditstore.ArchivedPosition(p.Position) {
+		t.Fatal(p)
+	}
+	gone := auditJSON[map[string]string](t, d, "/s/sess/audit/events?kinds=compaction&after="+p.After+"&cursor_position=a:1:1:1", 410)
+	if gone["error"] != "stale_cursor" {
+		t.Fatal(gone)
 	}
 }
 

@@ -58,6 +58,10 @@ func recordPosition(seg retainedSegment, offset int64) string {
 	return fmt.Sprintf("a:%d:%d:%d", seg.id.seal, seg.id.seq, offset)
 }
 
+// ArchivedPosition reports whether an EventOrigin.Position names an archive. An
+// archive never changes, so such a position is stale only once it is deleted.
+func ArchivedPosition(position string) bool { return strings.HasPrefix(position, "a:") }
+
 func (r recordRef) retain() {
 	if r.reader != nil {
 		r.reader.retain()
