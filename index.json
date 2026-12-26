@@ -429,19 +429,6 @@
         }
       }
     },
-    "261226-bug-session-rail-stopped-overrides-live-work": {
-      "registered_at": "2026-12-26T05:04:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T18:59:33Z",
-        "impl": {
-          "branch": "impl/develop/proxy-edge-crib"
-        }
-      }
-    },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
     },
@@ -567,32 +554,6 @@
     "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
       "registered_at": "2026-12-26T19:33:23Z"
     },
-    "261227-bug-escape-in-article-does-not-restore-maximized-panel": {
-      "registered_at": "2026-12-26T18:35:34Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T19:17:07Z",
-        "impl": {
-          "branch": "impl/develop/gave-oboe-thee"
-        }
-      }
-    },
-    "261227-bug-exec-chips-missing-in-badge-strip": {
-      "registered_at": "2026-12-26T17:42:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T18:30:25Z",
-        "impl": {
-          "branch": "impl/develop/amber-thumb-salon"
-        }
-      }
-    },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
     },
@@ -620,19 +581,6 @@
     "261227-bug-wsagent-fixture-races-full-package-run": {
       "registered_at": "2026-12-26T17:49:02Z"
     },
-    "261227-chore-browser-test-stale-expectations-and-fixtures": {
-      "registered_at": "2026-12-26T17:42:43Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T18:08:05Z",
-        "impl": {
-          "branch": "impl/develop/essay-steep-rhyme"
-        }
-      }
-    },
     "261227-chore-browser-test-stale-expectations-batch-2": {
       "registered_at": "2026-12-26T18:35:39Z",
       "lease": {
@@ -648,6 +596,9 @@
     },
     "261227-chore-browser-test-stale-expectations-batch-3": {
       "registered_at": "2026-12-26T19:33:29Z"
+    },
+    "261227-chore-browser-test-stale-expectations-batch-4": {
+      "registered_at": "2026-12-26T22:54:51Z"
     },
     "261227-chore-dogfood-small-hints-batch": {
       "registered_at": "2026-12-26T17:14:04Z"
