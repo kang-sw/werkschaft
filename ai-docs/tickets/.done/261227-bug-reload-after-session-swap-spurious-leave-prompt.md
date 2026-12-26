@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ffaecdf3e9182384
 sage-review-completeness-reviewed: ffaecdf3e9182384
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Spurious leave-page prompt on a reload right after a warm session swap
@@ -208,3 +209,29 @@ Verification:
   test function), pure-Node draft tests (`draft-swap.test.cjs`,
   `draft-merge.test.cjs`), and `npm run --prefix frontend test` (covering
   `capture-recovery.test.ts`).
+
+### Result (8ee960ddee) - 2026-12-27
+
+- Recovery now seeds the in-memory committed key only for an untouched empty
+  composer after the pending-cancel check. It reuses the editor snapshot read
+  for the capture base. The guard, write-failure handling, view-state keys and
+  storage format stay unchanged (T0).
+- The new `TestDashboardDraftSwapReloadBrowser` kept the same session document
+  across a warm round trip. Holding the second row lock until pagehide
+  reproduced both a canceled event and a native reload dialog on both runs
+  against `45c4081796` (`exec_antiquity-underfoot-wilder`). Both checks passed
+  after the fix. The existing Chromium recovery suite, both rail draft tests,
+  board JSON parity and CSS collision checks passed.
+- The two draft Node suites passed 26/26, including first input, clearing a
+  stored draft, failed save and retry, and recovery exclusions. Both VM draft
+  stubs now return the selection, capsule and mention arrays used by production.
+  Frontend build, package generation and byte parity, and `npm run --prefix
+  frontend verify` passed with six unrelated optional skips and zero warnings.
+- `TestScriptLineStartMetadata` exceeded the 500000-byte limit on base assets
+  (501665 bytes, `exec_spoon-ramp-clapper`) and on the candidate (501694 bytes,
+  `exec_snowboard-stiffness-derby`). The lead accepted separate repair on
+  develop. The limit is unchanged.
+- Full review of `45c4081796..8ee960ddee` finished in one round with four
+  clean receipts and no Critical or Important findings. Minor notes covered
+  automatic discovery of the manually run draft-swap suite, isolating the
+  legacy-only exclusion, and clarifying the existing key declaration comment.
