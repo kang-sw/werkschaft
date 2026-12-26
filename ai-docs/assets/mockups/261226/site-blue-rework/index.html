@@ -1,0 +1,1542 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft 사이트 블루 리워크 목업</title>
+<style>
+/* ───────── Tokens ─────────
+   A = Act 2 cool slate-cobalt cockpit (data-theme="dark")
+   B = Act 1 alabaster paper + ink navy (data-theme="light") */
+:root {
+  --sans:"Helvetica Neue","Segoe UI Variable Text","Segoe UI","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Apple SD Gothic Neo","Malgun Gothic",monospace;
+  --vermilion:#E4572E; --amber:#F3A712;
+  --r:8px; --r-s:6px;
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --nav-h:56px; --mk-h:44px; --stick:var(--mk-h);
+}
+:root[data-theme="dark"] {
+  --bg:#0C1018; --s1:#151C2E; --s2:#1D2640; --well:#0C1018; --nav-bg:rgba(12,16,24,.84);
+  --ink:#F1F5FB; --ink-2:#8FA3C4; --ink-3:#C3CFE3;
+  --line:rgba(148,179,232,.14); --line-2:rgba(148,179,232,.34);
+  --cta:#2563EB; --cta-hi:#3B82F6; --cta-fg:#FFFFFF;
+  --accent:#60A5FA; --track:#3B82F6;
+  --lift:0 32px 70px -36px rgba(2,6,16,.9);
+  --sky:radial-gradient(1080px 560px at 74% 0, rgba(59,130,246,.15), rgba(59,130,246,.05) 46%, transparent 74%);
+  --surround:#070A11;
+  color-scheme:dark;
+}
+:root[data-theme="light"] {
+  --bg:#FAF9F6; --s1:#F1F4F9; --s2:#E3E9F3; --well:#FFFFFF; --nav-bg:rgba(250,249,246,.88);
+  --ink:#18213A; --ink-2:#475569; --ink-3:#2E3A56;
+  --line:rgba(24,33,58,.11); --line-2:rgba(24,33,58,.30);
+  --cta:#2563EB; --cta-hi:#1D4FD0; --cta-fg:#FFFFFF;
+  --accent:#2563EB; --track:#2563EB;
+  --lift:0 26px 54px -38px rgba(24,33,58,.42);
+  --sky:none;
+  --surround:#E8E7E3;
+  color-scheme:light;
+}
+
+/* ───────── Base ───────── */
+*, *::before, *::after { box-sizing:border-box; }
+html { -webkit-text-size-adjust:100%; }
+body { margin:0; background:var(--bg); font-family:var(--sans); -webkit-font-smoothing:antialiased; }
+h1, h2, h3, h4, p, ul, dl, dd { margin:0; }
+ul { padding:0; list-style:none; }
+a { color:inherit; text-decoration:none; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; text-align:inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+[hidden] { display:none !important; }
+:lang(ja) { font-family:"Hiragino Sans","Yu Gothic UI","Noto Sans JP",sans-serif; }
+:lang(zh-Hans) { font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif; }
+.ic { width:16px; height:16px; flex:none; }
+.num { font-variant-numeric:tabular-nums; }
+
+/* The slice stroke: the 22.6° vermilion leg cut from R, K and A in the wordmark. */
+.cut { display:inline-block; width:3px; height:.86em; transform:skewX(22.6deg); background:currentColor; flex:none; }
+
+/* ───────── Mockup chrome (not part of the site) ───────── */
+.mk {
+  position:sticky; top:0; z-index:90;
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 18px;
+  min-height:44px; padding:7px 16px;
+  background:#04060B; color:#93A1B9; font-size:12px; line-height:1.3;
+}
+.mk-t { color:#DCE4F1; font-weight:500; margin-right:auto; }
+.mk-g { display:inline-flex; align-items:center; gap:8px; }
+.mk-seg { display:inline-flex; gap:2px; }
+.mk-seg button { height:28px; padding:0 10px; border-radius:5px; color:#93A1B9; white-space:nowrap; transition:background .14s, color .14s; }
+.mk-seg button:hover { color:#fff; background:#121826; }
+.mk-seg button[aria-pressed="true"] { background:#26324A; color:#fff; }
+.mk-note { margin:0; padding:14px 24px 18px; background:#04060B; color:#93A1B9; font-size:12px; line-height:1.65; word-break:keep-all; }
+
+/* ───────── Viewport frames ───────── */
+.vp { background:var(--bg); }
+.site {
+  container:site / inline-size;
+  position:relative; min-height:calc(100vh - var(--mk-h));
+  background:var(--sky) no-repeat, var(--bg); color:var(--ink);
+  font-size:15px; line-height:1.65; word-break:keep-all; overflow-wrap:break-word;
+}
+.vp[data-vp="mobile"] { --stick:0px; background:var(--surround); padding:24px 0; }
+.vp[data-vp="mobile"] .site {
+  width:min(390px, 100%); height:min(844px, calc(100vh - var(--mk-h) - 48px)); min-height:560px;
+  margin:0 auto; border-radius:26px; overflow:hidden auto; scrollbar-width:none;
+  box-shadow:0 0 0 1px var(--line-2), 0 0 0 9px #05070C, 0 40px 80px -30px rgba(0,0,0,.55);
+}
+.vp[data-vp="mobile"] .site::-webkit-scrollbar { display:none; }
+
+.wrap { width:100%; max-width:1228px; margin:0 auto; padding-inline:24px; }
+.skip { position:absolute; left:12px; top:-160px; z-index:100; background:var(--cta); color:var(--cta-fg); padding:8px 14px; border-radius:var(--r-s); }
+.skip:focus { top:10px; }
+
+/* ───────── Buttons & segments ───────── */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:9px;
+  height:44px; padding:0 18px; border-radius:var(--r-s);
+  font-size:15px; font-weight:500; line-height:1; white-space:nowrap;
+  transition:background .15s, color .15s, transform .14s var(--ease);
+}
+.btn:active { transform:translateY(1px); }
+.btn-primary { background:var(--cta); color:var(--cta-fg); }
+.btn-primary:hover { background:var(--cta-hi); }
+.btn-soft { background:var(--s2); color:var(--ink); }
+.btn-soft:hover { background:color-mix(in srgb, var(--s2) 82%, var(--accent)); }
+.btn-s { height:36px; padding:0 13px; font-size:13.5px; }
+.ver { font-size:13px; font-weight:400; opacity:.82; font-variant-numeric:tabular-nums; }
+.lnk {
+  display:inline-flex; align-items:center; gap:6px; color:var(--ink-2);
+  text-decoration:underline; text-decoration-color:var(--line-2); text-underline-offset:4px;
+  transition:color .14s, text-decoration-color .14s;
+}
+.lnk:hover { color:var(--ink); text-decoration-color:currentColor; }
+.lnk svg { width:14px; height:14px; flex:none; }
+
+/* ───────── Nav ───────── */
+.nav {
+  position:sticky; top:var(--stick); z-index:60;
+  background:var(--nav-bg); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  box-shadow:inset 0 -1px 0 var(--line);
+}
+.nav-in { display:flex; align-items:stretch; height:56px; gap:28px; }
+.brand { display:inline-flex; align-items:center; flex:none; }
+.brand svg { height:28px; width:134px; display:block; }
+.links { display:flex; gap:22px; flex:1; min-width:0; }
+.links a {
+  position:relative; display:inline-flex; align-items:center;
+  font-size:14px; font-weight:500; color:var(--ink-2); white-space:nowrap; transition:color .14s;
+}
+.links a:hover { color:var(--ink); }
+.links a[aria-current="page"] { color:var(--ink); }
+.links a[aria-current="page"]::after { content:""; position:absolute; inset:auto 0 0; height:2px; background:var(--track); }
+.nav-act { display:flex; align-items:center; gap:4px; }
+.seg { display:inline-flex; margin-right:4px; }
+.seg button { height:32px; padding:0 8px; font-size:13px; font-weight:500; color:var(--ink-2); border-radius:5px; transition:color .14s; }
+.seg button:hover, .seg button[aria-pressed="true"] { color:var(--ink); }
+.seg button[aria-pressed="true"] { text-decoration:underline; text-decoration-color:var(--track); text-decoration-thickness:2px; text-underline-offset:6px; }
+.tool {
+  display:inline-flex; align-items:center; gap:7px; height:32px; padding:0 10px; border-radius:var(--r-s);
+  font-size:13px; font-weight:500; color:var(--ink-2); transition:background .14s, color .14s;
+}
+.tool:hover { background:var(--s1); color:var(--ink); }
+
+/* ───────── Page band: identity left, purpose right (shared by all three pages) ───────── */
+.band { display:grid; grid-template-columns:repeat(12, minmax(0, 1fr)); column-gap:24px; align-items:end; }
+.band-l { grid-column:1 / 8; min-width:0; }
+.band-r { grid-column:8 / -1; min-width:0; }
+.band-hero { padding-block:38px 34px; }
+.band-page { padding-block:60px 40px; }
+
+.lockup { display:block; line-height:0; }
+.lockup svg { width:min(100%, 452px); height:auto; aspect-ratio:1300 / 272; margin-left:-6px; display:block; }
+.slogan { margin-top:14px; font-size:clamp(30px, 4.1cqi, 50px); font-weight:500; line-height:1.08; letter-spacing:-.035em; }
+.thesis { margin-top:18px; display:flex; flex-wrap:wrap; gap:4px 14px; font-size:16px; line-height:1.4; color:var(--ink-3); }
+.thesis li { display:inline-flex; align-items:center; gap:14px; white-space:nowrap; }
+.thesis li + li::before { content:""; width:2.5px; height:14px; transform:skewX(22.6deg); background:var(--vermilion); }
+
+.lead { font-size:15px; line-height:1.72; color:var(--ink-2); text-wrap:pretty; }
+.lead b { font-weight:500; color:var(--ink); }
+.lead span { white-space:nowrap; }
+.cta { margin-top:20px; display:flex; flex-wrap:wrap; gap:10px; }
+.cta-meta { margin-top:14px; display:flex; flex-wrap:wrap; gap:4px 18px; font-size:13px; line-height:1.5; color:var(--ink-2); }
+
+.h1 { font-size:clamp(34px, 4.7cqi, 58px); font-weight:500; line-height:1.08; letter-spacing:-.04em; }
+.facts { margin-top:14px; display:flex; flex-wrap:wrap; gap:2px 16px; font-size:13px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.facts b { font-weight:500; color:var(--ink); }
+
+/* ───────── Tour ───────── */
+.tour { scroll-margin-top:calc(var(--stick) + var(--nav-h) + 16px); padding-bottom:64px; }
+.tour-grid { display:grid; grid-template-columns:minmax(0, 1fr) 277px; column-gap:24px; }
+.stage { position:relative; border-radius:var(--r); background:var(--s1); overflow:hidden; box-shadow:var(--lift); }
+/* The paper frame matches the Theme B page, so the stage keeps its own hairline edge. */
+.stage::after { content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 1px var(--line); pointer-events:none; }
+.pic { container:pic / inline-size; position:relative; aspect-ratio:16 / 9; overflow:hidden; background:#111318; }
+.pic[data-act="1"] { background:#FAF9F6; box-shadow:inset 0 -1px 0 var(--line); }
+.scene { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.pic:fullscreen { aspect-ratio:auto; width:100vw; height:100vh; background:#000; }
+
+/* YouTube-style caption: ONE box around every line, 1em inline padding. */
+.cap-slot { position:absolute; inset:auto 0 6%; text-align:center; pointer-events:none; font-size:clamp(12px, 2.9cqi, 44px); }
+.cap {
+  display:inline-block; max-width:86%; padding:.38em 1em; border-radius:6px;
+  background:rgba(11, 18, 34, .86); color:#F8FAFC;
+  line-height:1.45; text-align:center; font-weight:500;
+  white-space:pre-line; text-wrap:balance; word-break:normal; line-break:strict;
+}
+.cap:lang(en) { font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
+.cap:lang(ko) { font-family:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif; word-break:keep-all; }
+.cap:lang(ja) { font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP",sans-serif; }
+.cap:lang(zh-Hans) { font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif; }
+
+.ctl { display:flex; align-items:center; gap:12px; height:46px; padding:0 10px; }
+.ctl-b { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-width:32px; height:32px; padding:0 7px; border-radius:var(--r-s); font-size:13px; font-weight:500; color:var(--ink-3); white-space:nowrap; transition:background .14s, color .14s; }
+.ctl-b:hover { background:var(--s2); color:var(--ink); }
+.ctl-b svg { width:18px; height:18px; }
+.ctl-b[aria-pressed="true"] .cc { background:var(--ink); color:var(--s1); }
+.cc { font-size:10.5px; font-weight:700; line-height:1; padding:3px 4px; border-radius:3px; box-shadow:inset 0 0 0 1.5px currentColor; letter-spacing:.02em; }
+.ctl-t { font-size:13px; color:var(--ink-2); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ctl-t b { font-weight:500; color:var(--ink); }
+.scrub { position:relative; flex:1; min-width:40px; height:30px; }
+.scrub-tr { position:absolute; inset:9px 0 auto; height:4px; display:flex; gap:4px; }
+.scrub-tr i { position:relative; flex:var(--d) 1 0; background:var(--line-2); overflow:hidden; border-radius:1px; }
+.scrub-tr i::after { content:""; position:absolute; inset:0 auto 0 0; width:var(--p); background:var(--track); }
+.scrub-tk { position:absolute; inset:18px 0 auto; height:7px; background:linear-gradient(90deg, var(--line-2) 1px, transparent 1px) 0 0 / calc(100% / var(--m)) 7px repeat-x, linear-gradient(90deg, var(--line-2) 1px, transparent 1px) 0 0 / calc(100% / var(--m) / 6) 4px repeat-x; }
+.scrub-hd { position:absolute; top:4px; left:var(--x); width:3px; height:14px; margin-left:-1.5px; border-radius:1px; background:var(--ink); pointer-events:none; }
+.scrub input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.scrub:focus-within { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+
+/* Programme rail: languages and subtitles set as a timetable */
+.rail { display:flex; flex-direction:column; min-width:0; }
+.rail-h { font-size:22px; font-weight:500; letter-spacing:-.025em; line-height:1.25; }
+.rail-p { margin-top:6px; font-size:13.5px; line-height:1.6; color:var(--ink-2); text-wrap:pretty; }
+.rail-g { margin-top:18px; }
+.rail-l { font-size:13px; font-weight:500; color:var(--ink-2); padding-bottom:7px; }
+.rows button {
+  position:relative; display:flex; align-items:center; width:100%; height:36px; padding:0 2px 0 0;
+  font-size:14px; color:var(--ink-2); box-shadow:inset 0 1px 0 var(--line);
+  transition:color .14s, padding .18s var(--ease);
+}
+.rows button:last-child { box-shadow:inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); }
+.rows button:hover { color:var(--ink); }
+.rows button span:last-child { margin-left:auto; font-size:13px; font-family:var(--sans); font-variant-numeric:tabular-nums; }
+.rows button::before { content:""; position:absolute; left:2px; width:3px; height:14px; transform:skewX(22.6deg); background:var(--track); opacity:0; }
+.rows button[aria-pressed="true"] { color:var(--ink); font-weight:500; padding-left:16px; }
+.rows button[aria-pressed="true"]::before { opacity:1; }
+.rows button[aria-pressed="true"] span:last-child { font-weight:400; }
+.tour-meta { margin-top:auto; padding-top:14px; font-size:13px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+
+/* Caption QA strip: mockup-only, dashed so it never reads as site UI */
+.qa { margin-top:18px; padding:12px 14px; border:1px dashed var(--line-2); border-radius:var(--r); display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; font-size:13px; color:var(--ink-2); }
+.qa-g { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.qa-l { margin-right:4px; }
+.qa button { min-height:30px; padding:4px 10px; border-radius:5px; background:var(--s1); color:var(--ink-3); font-size:13px; line-height:1.35; transition:background .14s, color .14s; }
+.qa button:hover { background:var(--s2); color:var(--ink); }
+.qa button[aria-pressed="true"] { background:var(--cta); color:#fff; }
+.qa-r { flex:1 0 100%; font-variant-numeric:tabular-nums; }
+
+/* ───────── Install ───────── */
+.inst { padding-bottom:64px; }
+.os { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); }
+.os-tab {
+  display:grid; grid-template-columns:auto minmax(0, 1fr); align-items:center; gap:0 13px;
+  padding:16px 20px; border-radius:var(--r) var(--r) 0 0; color:var(--ink-2);
+  transition:background .15s, color .15s;
+}
+.os-tab:hover { color:var(--ink); }
+.os-tab[aria-selected="true"] { background:var(--s1); color:var(--ink); }
+.os-tab svg { width:22px; height:22px; grid-row:1 / 3; }
+.os-n { font-size:18px; font-weight:500; letter-spacing:-.02em; line-height:1.3; }
+.os-n em { font-style:normal; font-size:13px; font-weight:400; letter-spacing:0; color:var(--accent); margin-left:8px; }
+.os-f { font-size:13px; line-height:1.45; color:var(--ink-2); }
+.dl { background:var(--s1); border-radius:var(--r); display:grid; grid-template-columns:minmax(0, 7fr) minmax(0, 5fr); }
+.dl[data-os="mac"] { border-top-left-radius:0; }
+.dl[data-os="lin"] { border-top-right-radius:0; }
+.dl-m { padding:30px 32px 26px; min-width:0; }
+.dl-a { padding:30px 32px 26px; min-width:0; box-shadow:inset 1px 0 0 var(--line); display:flex; flex-direction:column; align-items:flex-start; }
+.dl-file { font-size:23px; font-weight:500; letter-spacing:-.025em; line-height:1.3; overflow-wrap:anywhere; }
+.dl-spec { margin-top:4px; font-size:14px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.dl-act { margin-top:20px; display:flex; flex-wrap:wrap; align-items:center; gap:10px 20px; font-size:14px; }
+.dl-p { margin-top:16px; max-width:58ch; font-size:14px; line-height:1.7; color:var(--ink-2); text-wrap:pretty; }
+.sha { margin-top:24px; padding:14px 16px 16px; border-radius:var(--r-s); background:var(--well); }
+.sha-h { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:13px; font-weight:500; color:var(--ink-2); }
+.sha-v { margin-top:10px; display:grid; grid-template-columns:repeat(8, auto); justify-content:start; gap:4px 20px; font-family:var(--mono); font-size:14px; line-height:1.5; color:var(--ink); }
+.copy { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 9px; border-radius:5px; background:var(--s2); color:var(--ink); font-size:13px; font-weight:500; transition:background .14s, color .14s; }
+.copy:hover { background:color-mix(in srgb, var(--s2) 82%, var(--accent)); }
+.copy svg { width:13px; height:13px; }
+.copy.ok { color:var(--accent); }
+.alt { margin-top:26px; }
+.alt-h { font-size:14px; font-weight:500; padding-bottom:10px; }
+.alt-i { padding:14px 0; box-shadow:inset 0 1px 0 var(--line); display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 18px; align-items:start; }
+.alt-n { font-size:15px; font-weight:500; line-height:1.4; }
+.alt-n small { font-size:13px; font-weight:400; color:var(--ink-2); margin-left:8px; }
+.alt-d { font-size:13.5px; line-height:1.65; color:var(--ink-2); overflow-wrap:anywhere; text-wrap:pretty; }
+.alt-i .btn { grid-column:2; grid-row:1 / 3; }
+.alt-i details { grid-column:1 / -1; font-size:13px; color:var(--ink-2); }
+.alt-i summary { cursor:pointer; width:fit-content; padding:4px 0; }
+.alt-i summary:hover { color:var(--ink); }
+.alt-i .sha { margin-top:6px; }
+.dl-foot { margin-top:18px; font-size:13px; line-height:1.6; color:var(--ink-2); text-wrap:pretty; }
+.sign { display:inline-flex; align-items:center; gap:9px; font-size:14px; font-weight:500; color:var(--ink); }
+.sign .cut { height:14px; color:var(--amber); }
+.sign.is-ok .cut { color:var(--track); }
+.dl-a h3 { margin-top:12px; font-size:19px; font-weight:500; line-height:1.4; letter-spacing:-.02em; }
+.dl-a .dl-p { margin-top:8px; }
+.kv { width:100%; margin-top:18px; }
+.kv > div { padding:10px 0; box-shadow:inset 0 1px 0 var(--line); display:grid; grid-template-columns:112px minmax(0, 1fr); gap:14px; font-size:13.5px; line-height:1.6; }
+.kv dt { color:var(--ink-2); }
+.path { width:100%; margin-top:18px; padding-top:14px; box-shadow:inset 0 1px 0 var(--line); font-size:13.5px; line-height:1.6; }
+.path dt { color:var(--ink-2); }
+.path dd { margin-top:2px; font-weight:500; }
+.dl-a .lnk { margin-top:20px; font-size:13.5px; }
+
+.pre { margin-top:44px; }
+.pre > div { display:grid; grid-template-columns:repeat(12, minmax(0, 1fr)); column-gap:24px; padding:16px 0; box-shadow:inset 0 1px 0 var(--line); }
+.pre dt { grid-column:1 / 4; font-size:14px; font-weight:500; line-height:1.55; }
+.pre dt small { display:block; font-size:13px; font-weight:400; color:var(--ink-2); }
+.pre dd { grid-column:4 / -1; }
+.pre ul { display:flex; flex-wrap:wrap; gap:2px 28px; font-size:15px; }
+.pre div + div ul { color:var(--ink-2); }
+
+.pol { box-shadow:inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); scroll-margin-top:calc(var(--stick) + var(--nav-h) + 16px); }
+.pol-b { width:100%; min-height:60px; padding:12px 0; display:flex; align-items:center; gap:4px 24px; font-size:14px; }
+.pol-t { display:inline-flex; align-items:center; gap:9px; font-weight:500; white-space:nowrap; }
+.pol-t svg { width:17px; height:17px; color:var(--accent); }
+.pol-s { flex:1; display:flex; flex-wrap:wrap; gap:0 18px; font-size:13px; color:var(--ink-2); }
+.pol-o { display:inline-flex; align-items:center; gap:5px; font-size:13px; font-weight:500; color:var(--ink-2); white-space:nowrap; }
+.pol-b:hover .pol-o { color:var(--ink); }
+.pol-o svg { width:14px; height:14px; transition:transform .2s var(--ease); }
+.pol-b[aria-expanded="true"] .pol-o svg { transform:rotate(180deg); }
+.pol-c { padding:8px 0 28px; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:24px 48px; }
+.pol-c h4 { font-size:15px; font-weight:500; }
+.pol-c li { margin-top:10px; font-size:14px; line-height:1.7; color:var(--ink-2); text-wrap:pretty; }
+.pol-m { grid-column:1 / -1; font-size:13.5px; }
+
+/* ───────── Changelog ───────── */
+.bar-w { position:sticky; top:calc(var(--stick) + var(--nav-h)); z-index:45; background:var(--nav-bg); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); box-shadow:inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); }
+.bar { display:flex; align-items:center; justify-content:space-between; gap:8px 20px; min-height:54px; padding-block:9px; }
+.cats, .kinds { display:flex; gap:2px; }
+.cats button, .kinds button { height:34px; padding:0 11px; border-radius:var(--r-s); font-size:13.5px; font-weight:500; color:var(--ink-2); white-space:nowrap; transition:background .14s, color .14s; }
+.cats button:hover, .kinds button:hover { color:var(--ink); }
+.cats button[aria-pressed="true"], .kinds button[aria-pressed="true"] { background:var(--s2); color:var(--ink); }
+.cats { margin-left:-11px; }
+.bar-r { display:flex; align-items:center; gap:12px; }
+.find { position:relative; display:flex; align-items:center; }
+.find svg { position:absolute; left:10px; width:14px; height:14px; color:var(--ink-2); pointer-events:none; }
+.find input { width:216px; height:34px; padding:0 28px 0 31px; border:0; border-radius:var(--r-s); background:var(--s1); color:var(--ink); font:13.5px/1 var(--sans); }
+.find input::placeholder { color:var(--ink-2); opacity:1; }
+.find input::-webkit-search-cancel-button { display:none; }
+.find button { position:absolute; right:5px; width:24px; height:24px; text-align:center; font-size:16px; line-height:22px; color:var(--ink-2); }
+.cl { padding-block:22px 72px; }
+.cl-st { font-size:13px; color:var(--ink-2); font-variant-numeric:tabular-nums; margin-bottom:18px; }
+.rel { display:grid; grid-template-columns:repeat(12, minmax(0, 1fr)); column-gap:24px; }
+.rel-l { grid-column:1 / 4; position:relative; padding-bottom:40px; }
+.rel-l::after { content:""; position:absolute; top:0; bottom:0; right:0; width:1px; background:var(--line); }
+.rel:first-of-type .rel-l::after { top:36px; }
+.rel:last-of-type .rel-l::after { bottom:auto; height:36px; }
+.rel-l::before { content:""; position:absolute; top:35px; right:0; width:20px; height:2px; background:var(--line-2); }
+.rel.is-latest .rel-l::before { background:var(--vermilion); width:32px; }
+.rel-s { position:sticky; top:calc(var(--stick) + var(--nav-h) + 72px); padding-top:16px; }
+.rel-t { display:inline-block; font-size:28px; font-weight:500; line-height:1.35; letter-spacing:-.03em; font-variant-numeric:tabular-nums; transition:color .14s; }
+.rel-t:hover { color:var(--accent); }
+.rel-d { display:block; font-size:13.5px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.rel-k { font-size:13.5px; color:var(--ink-2); }
+.rel-k b { font-weight:500; color:var(--ink); }
+.hash { font-family:var(--mono); font-size:12.5px; color:var(--ink-2); transition:color .14s; }
+.hash:hover { color:var(--accent); }
+.rel-c { grid-column:4 / -1; background:var(--s1); border-radius:var(--r); padding:22px 26px 10px; margin-bottom:16px; min-width:0; }
+.tally { display:flex; flex-wrap:wrap; gap:8px 26px; font-size:13.5px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.tally li { display:inline-flex; align-items:center; gap:9px; }
+.tally span { display:inline-flex; gap:3px; }
+.tally .cut { height:15px; }
+.k-feat { color:var(--track); } .k-fix { color:var(--ink); } .k-perf { color:var(--amber); } .k-docs { color:var(--ink-2); } .k-other { color:var(--line-2); }
+.sum { margin-top:10px; font-size:13.5px; line-height:1.65; color:var(--ink-2); overflow-wrap:anywhere; }
+.grps { margin-top:16px; }
+.grp { display:grid; grid-template-columns:112px minmax(0, 1fr); gap:0 20px; box-shadow:inset 0 1px 0 var(--line); padding:12px 0; }
+.grp h4 { font-size:14px; font-weight:500; line-height:1.6; padding-top:3px; }
+.cm { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:16px; align-items:baseline; padding:3px 0; font-size:14.5px; line-height:1.6; color:var(--ink-3); }
+.cm code { font-family:var(--mono); font-size:12.5px; color:var(--ink-2); margin-right:8px; overflow-wrap:anywhere; }
+.none { padding:48px 0 64px; display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
+.none h3 { font-size:20px; font-weight:500; letter-spacing:-.02em; }
+.none p { color:var(--ink-2); }
+.none .btn { margin-top:10px; }
+
+/* ───────── Footer ───────── */
+.ft-in { padding-block:28px 32px; box-shadow:inset 0 1px 0 var(--line); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px 32px; }
+.ft-id { display:inline-flex; align-items:center; gap:11px; font-size:13px; color:var(--ink-2); }
+.ft-id svg { width:28px; height:28px; flex:none; }
+.ft-links { display:flex; flex-wrap:wrap; gap:4px 22px; font-size:13.5px; color:var(--ink-3); }
+.ft-links a { transition:color .14s; }
+.ft-links a:hover { color:var(--accent); }
+
+/* ───────── Narrow containers (the 390px frame and small panels) ───────── */
+@container site (max-width:1020px) {
+  .bar { flex-wrap:wrap; }
+  .bar-r { width:100%; justify-content:space-between; }
+  .kinds { margin-left:-11px; }
+}
+@container site (max-width:880px) {
+  .band { grid-template-columns:minmax(0, 1fr); }
+  .band-l, .band-r { grid-column:1; }
+  .band-r { margin-top:22px; }
+  .band-page { padding-block:44px 32px; }
+  .tour-grid { grid-template-columns:minmax(0, 1fr); }
+  .rail { margin-top:26px; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:32px; }
+  .rail-top, .tour-meta { grid-column:1 / -1; }
+  .dl { grid-template-columns:minmax(0, 1fr); }
+  .dl-a { box-shadow:inset 0 1px 0 var(--line); }
+  .rel { grid-template-columns:minmax(0, 1fr); }
+  .rel-l, .rel-c { grid-column:1; }
+  .rel-l { padding-bottom:12px; }
+  .rel-l::before, .rel-l::after { display:none; }
+  .rel-s { position:static; padding-top:0; display:flex; flex-wrap:wrap; align-items:baseline; gap:0 14px; }
+  .rel-c { margin-bottom:34px; }
+  .rel.is-latest .rel-t::before { content:""; display:inline-block; width:4px; height:19px; margin-right:11px; transform:skewX(22.6deg); background:var(--vermilion); }
+}
+@container site (max-width:600px) {
+  .wrap { padding-inline:16px; }
+  .nav-in { height:auto; flex-wrap:wrap; gap:0; }
+  .brand { height:50px; }
+  .brand svg { height:26px; width:124px; margin-left:-2px; }
+  .nav-act { margin-left:auto; gap:0; }
+  .nav-act .tool span { display:none; }
+  .nav-act .tool { width:36px; height:36px; padding:0; justify-content:center; }
+  .nav-act .tool:last-child { margin-right:-10px; }
+  .links { order:3; flex:1 0 100%; height:38px; gap:24px; }
+  .band-hero { padding-block:28px 28px; }
+  .band-page { padding-block:34px 26px; }
+  .lockup svg { width:min(100%, 316px); margin-left:-4px; }
+  .thesis { margin-top:14px; font-size:14.5px; gap:4px 11px; }
+  .thesis li { gap:11px; }
+  .cta .btn-primary { flex:1 0 100%; }
+  .cta .btn-soft { flex:1; }
+  .stage { margin-inline:-16px; border-radius:0; box-shadow:none; }
+  .ctl { gap:6px; padding:0 8px; }
+  .ctl .cc-n { display:none; }
+  .rail { display:block; }
+  .rows button { height:44px; font-size:15px; }
+  .os-tab { display:flex; flex-direction:column; align-items:center; gap:6px; padding:13px 6px 12px; text-align:center; }
+  .os-n { font-size:15px; }
+  .os-n em, .os-f { display:none; }
+  .dl-m, .dl-a { padding:22px 16px 20px; }
+  .dl-file { font-size:20px; }
+  .dl-act .btn { width:100%; }
+  .sha-v { grid-template-columns:repeat(4, auto); }
+  .alt-i { grid-template-columns:minmax(0, 1fr); }
+  .alt-i .btn { grid-column:1; grid-row:auto; margin-top:8px; }
+  .kv > div { grid-template-columns:minmax(0, 1fr); gap:0; }
+  .pre { margin-top:32px; }
+  .pre dt, .pre dd { grid-column:1 / -1; }
+  .pre dd { margin-top:8px; }
+  .pre ul { gap:2px 18px; }
+  .pol-b { flex-wrap:wrap; }
+  .pol-s { order:3; flex:1 0 100%; padding-left:26px; }
+  .pol-o { margin-left:auto; }
+  .pol-c { grid-template-columns:minmax(0, 1fr); }
+  .bar-w { position:static; }
+  .cats { margin-inline:-16px; padding-inline:5px; overflow-x:auto; scrollbar-width:none; }
+  .cats::-webkit-scrollbar { display:none; }
+  .bar-r { flex-wrap:wrap; }
+  .find { flex:1 0 100%; }
+  .find input { width:100%; height:40px; }
+  .rel-c { margin-inline:-16px; border-radius:0; padding:18px 16px 6px; }
+  .grp { grid-template-columns:minmax(0, 1fr); }
+  .grp h4 { padding:0 0 2px; }
+  .cm { gap:10px; }
+  .ft-in { flex-direction:column; align-items:flex-start; }
+  .ft-links { gap:8px 20px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation:none !important; transition:none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <!-- Exact artwork from site/werkschaft-dark.svg, werkschaft-light.svg and werkschaft-mark.svg -->
+  <symbol id="ci-dark" viewBox="40 56 1300 272"><g transform="translate(56 72) scale(0.46875)"><rect width="512" height="512" rx="96" fill="#1E2235"/><g transform="translate(0 8)">
+<polygon points="196,222 314,212 328,288 244,328 184,284" fill="#F3A712"/>
+<polygon points="222,70 310,64 316,138 220,146" fill="#E4572E"/>
+<polygon points="146,202 206,146 322,140 374,196 346,224 260,188 176,224" fill="#E4572E"/>
+<g fill="none" stroke="#F2EBDD" stroke-linecap="round">
+<path d="M222 134 C198 84 256 48 298 80 C324 106 286 154 234 140" stroke-width="25"/>
+<path d="M142 206 L196 144 L258 156 L322 138 L370 202" stroke-width="26" stroke-linejoin="miter"/>
+<path d="M106 312 C148 290 174 342 142 384 C110 412 60 372 86 326" stroke-width="25"/>
+<path d="M162 232 L148 298 L184 350 L238 386" stroke-width="26" stroke-linejoin="miter"/>
+<path d="M406 312 C364 290 338 342 370 384 C402 412 452 372 426 326" stroke-width="25"/>
+<path d="M350 232 L364 298 L328 350 L274 386" stroke-width="26" stroke-linejoin="miter"/>
+</g></g></g>
+<g transform="translate(400 142)" fill="none" stroke="#F2EBDD" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2">
+<path d="M0 0 L22 100 L48 30 L74 100 L96 0"/>
+<path transform="translate(126 0)" d="M56 0 H0 V100 H56 M0 50 H48"/>
+<g transform="translate(212 0)"><path d="M0 100 V0 H22 A25 25 0 0 1 22 50 H0"/><path d="M27 64 L42 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+<g transform="translate(290 0)"><path d="M0 0 V100 M58 0 L4 54"/><path d="M32.7 44 L56 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+<path transform="translate(380 0)" d="M48.5 10.7 A25 25 0 1 0 28 50 A25 25 0 1 1 7.5 89.3" stroke-linecap="butt"/>
+<path transform="translate(450 0)" d="M81 19 A44 44 0 1 0 81 81" stroke-linecap="butt"/>
+<path transform="translate(570 0)" d="M0 0 V100 M60 0 V100 M0 50 H60"/>
+<g transform="translate(660 0)"><path d="M0 100 L41 0 L63.1 54 M19.7 48 H60.7"/><path d="M67 64 L82 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+<path transform="translate(772 0)" d="M0 100 V0 H54 M0 48 H46"/>
+<path transform="translate(856 0)" d="M0 0 H64 M32 0 V100"/>
+</g></symbol>
+  <symbol id="ci-light" viewBox="40 56 1300 272"><g transform="translate(56 72) scale(0.46875)"><rect width="512" height="512" rx="96" fill="#1E2235"/><g transform="translate(0 8)">
+<polygon points="196,222 314,212 328,288 244,328 184,284" fill="#F3A712"/>
+<polygon points="222,70 310,64 316,138 220,146" fill="#E4572E"/>
+<polygon points="146,202 206,146 322,140 374,196 346,224 260,188 176,224" fill="#E4572E"/>
+<g fill="none" stroke="#F2EBDD" stroke-linecap="round">
+<path d="M222 134 C198 84 256 48 298 80 C324 106 286 154 234 140" stroke-width="25"/>
+<path d="M142 206 L196 144 L258 156 L322 138 L370 202" stroke-width="26" stroke-linejoin="miter"/>
+<path d="M106 312 C148 290 174 342 142 384 C110 412 60 372 86 326" stroke-width="25"/>
+<path d="M162 232 L148 298 L184 350 L238 386" stroke-width="26" stroke-linejoin="miter"/>
+<path d="M406 312 C364 290 338 342 370 384 C402 412 452 372 426 326" stroke-width="25"/>
+<path d="M350 232 L364 298 L328 350 L274 386" stroke-width="26" stroke-linejoin="miter"/>
+</g></g></g>
+<g transform="translate(400 142)" fill="none" stroke="#1E2235" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2">
+<path d="M0 0 L22 100 L48 30 L74 100 L96 0"/>
+<path transform="translate(126 0)" d="M56 0 H0 V100 H56 M0 50 H48"/>
+<g transform="translate(212 0)"><path d="M0 100 V0 H22 A25 25 0 0 1 22 50 H0"/><path d="M27 64 L42 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+<g transform="translate(290 0)"><path d="M0 0 V100 M58 0 L4 54"/><path d="M32.7 44 L56 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+<path transform="translate(380 0)" d="M48.5 10.7 A25 25 0 1 0 28 50 A25 25 0 1 1 7.5 89.3" stroke-linecap="butt"/>
+<path transform="translate(450 0)" d="M81 19 A44 44 0 1 0 81 81" stroke-linecap="butt"/>
+<path transform="translate(570 0)" d="M0 0 V100 M60 0 V100 M0 50 H60"/>
+<g transform="translate(660 0)"><path d="M0 100 L41 0 L63.1 54 M19.7 48 H60.7"/><path d="M67 64 L82 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+<path transform="translate(772 0)" d="M0 100 V0 H54 M0 48 H46"/>
+<path transform="translate(856 0)" d="M0 0 H64 M32 0 V100"/>
+</g></symbol>
+  <symbol id="ci-mark" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#1E2235"/>
+<g transform="translate(0 8)">
+<polygon points="196,222 314,212 328,288 244,328 184,284" fill="#F3A712"/>
+<polygon points="222,70 310,64 316,138 220,146" fill="#E4572E"/>
+<polygon points="146,202 206,146 322,140 374,196 346,224 260,188 176,224" fill="#E4572E"/>
+<g fill="none" stroke="#F2EBDD" stroke-linecap="round">
+<path d="M222 134 C198 84 256 48 298 80 C324 106 286 154 234 140" stroke-width="25"/>
+<path d="M142 206 L196 144 L258 156 L322 138 L370 202" stroke-width="26" stroke-linejoin="miter"/>
+<path d="M106 312 C148 290 174 342 142 384 C110 412 60 372 86 326" stroke-width="25"/>
+<path d="M162 232 L148 298 L184 350 L238 386" stroke-width="26" stroke-linejoin="miter"/>
+<path d="M406 312 C364 290 338 342 370 384 C402 412 452 372 426 326" stroke-width="25"/>
+<path d="M350 232 L364 298 L328 350 L274 386" stroke-width="26" stroke-linejoin="miter"/>
+</g>
+</g></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="i-find" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7.1" cy="7.1" r="4.3"/><path d="M10.3 10.3l3.2 3.2"/></g></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="5.2" width="8" height="8.6" rx="1.6"/><path d="M10.8 5.2V3.6A1.4 1.4 0 0 0 9.4 2.2H3.6A1.4 1.4 0 0 0 2.2 3.6v6.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></g></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.6v12.8a.7.7 0 0 0 1.1.6l9.6-6.4a.7.7 0 0 0 0-1.2L9.1 5a.7.7 0 0 0-1.1.6z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M7 5h3.4v14H7zM13.6 5H17v14h-3.4z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" d="M9 5H5v4M15 5h4v4M9 19H5v-4M15 19h4v-4"/></symbol>
+  <symbol id="i-mac" viewBox="0 0 16 16"><path fill="currentColor" d="M11.6 8.4c0-1.5 1.2-2.2 1.3-2.3-.7-1-1.8-1.2-2.2-1.2-1-.1-1.9.6-2.4.6s-1.2-.6-2-.5c-1 0-2 .6-2.5 1.5-1.1 1.9-.3 4.7.8 6.2.5.7 1.1 1.5 1.9 1.5.8 0 1.1-.5 2-.5s1.2.5 2 .5 1.3-.7 1.8-1.4c.6-.8.8-1.6.8-1.7 0 0-1.5-.6-1.5-2.7zM10 3.7c.4-.5.7-1.2.6-1.9-.6 0-1.4.4-1.8.9-.4.4-.7 1.2-.6 1.9.7.1 1.4-.3 1.8-.9z"/></symbol>
+  <symbol id="i-win" viewBox="0 0 16 16"><path fill="currentColor" d="M2 3.4l5.3-.7v4.9H2zm6.1-.8L14 1.8v5.8H8.1zM2 8.4h5.3v4.9L2 12.6zm6.1 0H14v5.8l-5.9-.8z"/></symbol>
+  <symbol id="i-lin" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="10.4" rx="2"/><path d="M4.8 6.4L7.2 8 4.8 9.6M8.4 9.8h2.8"/></g></symbol>
+</svg>
+
+<!-- ═════════ Mockup control bar (not part of the site) ═════════ -->
+<div class="mk" id="mk" role="toolbar" aria-label="목업 보기 설정">
+  <span class="mk-t">목업 보기 설정</span>
+  <div class="mk-g"><span id="mk-l1">테마</span>
+    <div class="mk-seg" role="group" aria-labelledby="mk-l1">
+      <button type="button" data-set="theme" data-val="dark">A · Act 2 다크 콕핏</button>
+      <button type="button" data-set="theme" data-val="light">B · Act 1 라이트 페이퍼</button>
+    </div>
+  </div>
+  <div class="mk-g"><span id="mk-l2">페이지</span>
+    <div class="mk-seg" role="group" aria-labelledby="mk-l2">
+      <button type="button" data-set="page" data-val="index">랜딩</button>
+      <button type="button" data-set="page" data-val="install">설치</button>
+      <button type="button" data-set="page" data-val="changelog">변경이력</button>
+    </div>
+  </div>
+  <div class="mk-g"><span id="mk-l3">언어</span>
+    <div class="mk-seg" role="group" aria-labelledby="mk-l3">
+      <button type="button" data-set="lang" data-val="ko">한국어</button>
+      <button type="button" data-set="lang" data-val="en">English</button>
+    </div>
+  </div>
+  <div class="mk-g"><span id="mk-l4">화면</span>
+    <div class="mk-seg" role="group" aria-labelledby="mk-l4">
+      <button type="button" data-set="vp" data-val="desktop">데스크톱</button>
+      <button type="button" data-set="vp" data-val="mobile">모바일 390px</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═════════ Site ═════════ -->
+<div class="vp" id="vp" data-vp="desktop">
+<div class="site" id="top">
+  <a class="skip" href="#main" data-i18n="skip">본문으로 건너뛰기</a>
+
+  <header class="nav" id="site-nav">
+    <div class="wrap nav-in">
+      <a class="brand" href="./index.html" aria-label="Werkschaft"><svg aria-hidden="true"><use data-ci href="#ci-dark"/></svg></a>
+      <nav class="links" data-i18n-aria="nav.aria" aria-label="주 메뉴">
+        <a href="./index.html" data-nav="index" data-i18n="nav.home">홈</a>
+        <a href="./install.html" data-nav="install" data-i18n="nav.install">설치</a>
+        <a href="./changelog.html" data-nav="changelog" data-i18n="nav.changelog">변경사항</a>
+      </nav>
+      <div class="nav-act">
+        <div class="seg" role="group" data-i18n-aria="lang.aria" aria-label="언어">
+          <button type="button" data-lang="ko">KO</button>
+          <button type="button" data-lang="en">EN</button>
+        </div>
+        <button type="button" class="tool" id="theme-toggle" data-i18n-aria="theme.aria" aria-label="테마 전환">
+          <svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg><span id="theme-label">라이트</span>
+        </button>
+        <a class="tool" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener" aria-label="GitHub">
+          <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main"></main>
+
+  <footer class="wrap" id="footer" data-i18n-aria="ft.aria" aria-label="푸터">
+    <div class="ft-in">
+      <a class="ft-id" href="./index.html"><svg aria-hidden="true"><use href="#ci-mark"/></svg><span data-i18n="ft.copy"></span></a>
+      <ul class="ft-links">
+        <li><a href="./install.html" data-i18n="nav.install"></a></li>
+        <li><a href="./changelog.html" data-i18n="nav.changelog"></a></li>
+        <li><a href="./install.html#security" data-i18n="ft.c3.t2"></a></li>
+        <li><a href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://github.com/kang-sw/werkschaft/releases" target="_blank" rel="noopener" data-i18n="ft.c2.rel"></a></li>
+        <li><a href="https://github.com/kang-sw/werkschaft/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft.c2.lic"></a></li>
+        <li><a href="#top" data-i18n="ft.top"></a></li>
+      </ul>
+    </div>
+  </footer>
+</div>
+</div>
+
+<p class="mk-note">목업 안내: 릴리스 버전 v0.57.0, 파일 크기, SHA-256 값은 예시입니다. 변경이력은 현재 changelog-data.js의 실제 항목 일부이고, 투어 화면은 실제 영상 대신 넣은 SVG 장면입니다.</p>
+
+<!-- Each page keeps its production ids, so only one is mounted at a time. -->
+<template id="page-index">
+  <section class="wrap band band-hero" id="hero">
+    <div class="band-l">
+      <h1 class="lockup"><svg role="img" aria-label="WERKSCHAFT"><use data-ci href="#ci-dark"/></svg></h1>
+      <p class="slogan" lang="en">Working with Slices</p>
+      <ul class="thesis" data-i18n-aria="hero.thesis.aria">
+        <li data-i18n="hero.l1"></li>
+        <li data-i18n="hero.l2"></li>
+        <li data-i18n="hero.l3"></li>
+      </ul>
+    </div>
+    <div class="band-r">
+      <p class="lead" data-i18n-html="hero.lead"></p>
+      <div id="download">
+        <div class="cta">
+          <a class="btn btn-primary" id="hero-cta" href="./install.html">
+            <svg class="ic" aria-hidden="true"><use href="#i-dl"/></svg><span id="hero-cta-t"></span><span class="ver" id="hero-ver"></span>
+          </a>
+          <a class="btn btn-soft" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
+            <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+          </a>
+        </div>
+        <p class="cta-meta">
+          <span data-i18n="cta.platforms"></span>
+          <a class="lnk" id="security" href="./install.html#security"><svg aria-hidden="true"><use href="#i-shield"/></svg><span data-i18n="dl.pol.t"></span></a>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap tour" id="tour" aria-labelledby="tour-h">
+    <div class="tour-grid">
+      <div class="stage" id="tour-stage">
+        <div class="pic" id="pic" data-act="2">
+          <!-- Act 1: paper frame. Ten times the uncached input, ten times the charge. -->
+          <svg class="scene" id="scene-1" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect width="1600" height="900" fill="#FAF9F6"/>
+            <g font-family="Helvetica Neue, Segoe UI, Arial, sans-serif" fill="#18213A">
+              <text x="136" y="172" font-size="44" font-weight="500">1×</text>
+              <rect x="140" y="204" width="119" height="119" fill="#2563EB"/>
+              <text x="1468" y="323" font-size="270" font-weight="700" letter-spacing="-14" text-anchor="end">10×</text>
+            </g>
+            <g fill="#18213A">
+              <rect x="140" y="400" width="119" height="119" fill="#2563EB"/><rect x="273.4" y="400" width="119" height="119"/><rect x="406.8" y="400" width="119" height="119"/><rect x="540.2" y="400" width="119" height="119"/><rect x="673.6" y="400" width="119" height="119"/><rect x="807" y="400" width="119" height="119"/><rect x="940.4" y="400" width="119" height="119"/><rect x="1073.8" y="400" width="119" height="119"/><rect x="1207.2" y="400" width="119" height="119"/><rect x="1340.6" y="400" width="119" height="119"/>
+            </g>
+            <path d="M140 560H1460M140 548V572M1460 548V572M273.4 554V566M406.8 554V566M540.2 554V566M673.6 554V566M807 554V566M940.4 554V566M1073.8 554V566M1207.2 554V566M1340.6 554V566" fill="none" stroke="#18213A" stroke-opacity=".4" stroke-width="2"/>
+            <g font-size="34" fill="#18213A" font-weight="500">
+              <text x="140" y="628" data-vt="in"></text>
+              <text x="1460" y="628" text-anchor="end" data-vt="fee" fill="#E4572E"></text>
+            </g>
+          </svg>
+          <!-- Act 2: cockpit frame. Lead settles, workers run tickets on branches, reviewers check, you approve the merge. -->
+          <svg class="scene" id="scene-2" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <defs><radialGradient id="sky-2" cx=".5" cy=".1" r=".85"><stop offset="0" stop-color="#1D2640"/><stop offset=".6" stop-color="#151A28"/><stop offset="1" stop-color="#111318"/></radialGradient></defs>
+            <rect width="1600" height="900" fill="url(#sky-2)"/>
+            <g font-size="26" fill="#8FA3C4">
+              <text x="560" y="116" data-vt="wk"></text><text x="1100" y="116" data-vt="rv"></text><text x="1400" y="116" text-anchor="middle" data-vt="mg"></text>
+            </g>
+            <g fill="none" stroke-width="4">
+              <path d="M260 512V556Q260 580 284 580H1492" stroke="#33456E"/>
+              <path d="M410 330H440C490 330 480 200 530 200H560M410 330H560M410 330H440C490 330 480 460 530 460H560" stroke="#3B82F6"/>
+              <path d="M990 200H1100M990 330H1100" stroke="#3B82F6"/>
+              <path d="M1160 200H1360Q1400 200 1400 240V560M1160 330H1360Q1400 330 1400 370" stroke="#3B82F6"/>
+              <path d="M990 460H1100M1160 460H1360Q1400 460 1400 500" stroke="#46587F" stroke-dasharray="4 12" stroke-linecap="round"/>
+            </g>
+            <rect x="110" y="148" width="300" height="364" rx="14" fill="#0F1524"/>
+            <text x="144" y="208" font-size="34" font-weight="700" fill="#F1F5FB" data-vt="ld"></text>
+            <g font-size="26" fill="#C3CFE3">
+              <text x="184" y="290" data-vt="d1"></text><text x="184" y="360" data-vt="d2"></text><text x="184" y="430" data-vt="d3" fill="#F3A712"></text>
+            </g>
+            <path d="M144 280l9 9 16-18M144 350l9 9 16-18" fill="none" stroke="#60A5FA" stroke-width="4"/>
+            <circle cx="156" cy="421" r="9" fill="none" stroke="#F3A712" stroke-width="4"/>
+            <g>
+              <rect x="560" y="162" width="430" height="76" rx="8" fill="#23407E"/>
+              <rect x="560" y="292" width="430" height="76" rx="8" fill="#23407E"/>
+              <rect x="560" y="422" width="430" height="76" rx="8" fill="#1D2640"/><path d="M568 422H800V498H568a8 8 0 0 1-8-8V430a8 8 0 0 1 8-8z" fill="#23407E"/>
+            </g>
+            <g font-size="28" fill="#F1F5FB" font-weight="500">
+              <text x="586" y="210" data-vt="t1"></text><text x="586" y="340" data-vt="t2"></text><text x="586" y="470" data-vt="t3"></text>
+            </g>
+            <g fill="#F3A712"><circle cx="952" cy="193" r="6"/><circle cx="944" cy="207" r="6"/><circle cx="960" cy="207" r="6"/><path d="M952 314l4 12 12 4-12 4-4 12-4-12-12-4 12-4z"/></g>
+            <g fill="#60A5FA"><circle cx="944" cy="460" r="6"/><circle cx="960" cy="460" r="6"/></g>
+            <rect x="1100" y="170" width="60" height="60" rx="10" fill="#1D2640"/><rect x="1100" y="300" width="60" height="60" rx="10" fill="#1D2640"/>
+            <path d="M1116 201l10 10 19-21M1116 331l10 10 19-21" fill="none" stroke="#60A5FA" stroke-width="5"/>
+            <rect x="1102" y="432" width="56" height="56" rx="9" fill="none" stroke="#46587F" stroke-width="4"/>
+            <circle cx="1400" cy="580" r="17" fill="#111318" stroke="#F3A712" stroke-width="5"/>
+          </svg>
+          <div class="cap-slot"><span class="cap" id="cap" lang="ko"></span></div>
+        </div>
+        <div class="ctl">
+          <button type="button" class="ctl-b" id="t-play"><svg aria-hidden="true"><use href="#i-play"/></svg></button>
+          <span class="ctl-t"><b id="t-now">0:00</b> / <span id="t-dur">0:00</span></span>
+          <div class="scrub" id="t-scrub">
+            <div class="scrub-tr"><i></i><i></i></div><div class="scrub-tk"></div><div class="scrub-hd"></div>
+            <input type="range" id="t-seek" min="0" step="1" data-i18n-aria="tour.seek">
+          </div>
+          <button type="button" class="ctl-b" id="t-cc"><span class="cc" aria-hidden="true">CC</span><span class="cc-n" id="t-cc-n"></span></button>
+          <button type="button" class="ctl-b" id="t-full" data-i18n-aria="tour.full"><svg aria-hidden="true"><use href="#i-full"/></svg></button>
+        </div>
+      </div>
+
+      <div class="rail">
+        <div class="rail-top">
+          <h2 class="rail-h" id="tour-h" data-i18n="tour.title"></h2>
+          <p class="rail-p" data-i18n="tour.sub"></p>
+        </div>
+        <div class="rail-g">
+          <p class="rail-l" data-i18n="tour.lang"></p>
+          <div class="rows" id="tour-langs" role="group" data-i18n-aria="tour.lang.aria"></div>
+        </div>
+        <div class="rail-g">
+          <p class="rail-l" data-i18n="tour.subs"></p>
+          <div class="rows" id="tour-subs" role="group" data-i18n-aria="tour.subs"></div>
+        </div>
+        <p class="tour-meta" id="tour-meta"></p>
+      </div>
+    </div>
+
+    <!-- Mockup-only caption QA -->
+    <div class="qa" id="qa" lang="ko">
+      <div class="qa-g" role="group" aria-label="영상 장면">
+        <span class="qa-l">목업 전용 · 장면</span>
+        <button type="button" data-act="1">Act 1 밝은 종이</button>
+        <button type="button" data-act="2">Act 2 어두운 콕핏</button>
+      </div>
+      <div class="qa-g" role="group" aria-label="자막 예시">
+        <span class="qa-l">자막 예시</span>
+        <button type="button" data-cue="ko:s">한국어 1줄 (스크린샷)</button>
+        <button type="button" data-cue="ko:l">한국어 2줄</button>
+        <button type="button" data-cue="ja:l">日本語 2줄</button>
+        <button type="button" data-cue="zh-Hans:l">简体中文 2줄</button>
+        <button type="button" data-cue="en:l">English 2줄</button>
+      </div>
+      <p class="qa-r" id="qa-r" aria-live="polite"></p>
+    </div>
+  </section>
+</template>
+
+<template id="page-install">
+  <section class="wrap inst" id="download" aria-labelledby="dl-h">
+    <div class="band band-page">
+      <div class="band-l"><h1 class="h1" id="dl-h" data-i18n="inst.h1"></h1></div>
+      <div class="band-r">
+        <p class="lead" data-i18n="inst.lead"></p>
+        <p class="facts"><b class="dl-meta-ver"></b><span data-i18n="dl.badge"></span></p>
+      </div>
+    </div>
+    <div class="os" id="os-tabs" role="tablist" data-i18n-aria="dl.os.aria">
+      <button type="button" class="os-tab" id="dl-tab-mac" role="tab" data-os="mac" aria-controls="dl-stage"><svg aria-hidden="true"><use href="#i-mac"/></svg><span class="os-n"><span data-i18n="os.mac"></span><em class="dl-det"></em></span><span class="os-f">Apple Silicon · DMG</span></button>
+      <button type="button" class="os-tab" id="dl-tab-win" role="tab" data-os="win" aria-controls="dl-stage"><svg aria-hidden="true"><use href="#i-win"/></svg><span class="os-n"><span data-i18n="os.win"></span><em class="dl-det"></em></span><span class="os-f">x64 · EXE, ZIP, MSI</span></button>
+      <button type="button" class="os-tab" id="dl-tab-lin" role="tab" data-os="lin" aria-controls="dl-stage"><svg aria-hidden="true"><use href="#i-lin"/></svg><span class="os-n"><span data-i18n="os.lin"></span><em class="dl-det"></em></span><span class="os-f">x64 · AppImage</span></button>
+    </div>
+    <div class="dl" id="dl-stage" role="tabpanel"></div>
+
+    <dl class="pre" data-i18n-aria="dl.pre.aria">
+      <div>
+        <dt><span data-i18n="dl.pre.bring"></span><small data-i18n="dl.pre.bring.note"></small></dt>
+        <dd><ul><li>Claude Code</li><li>Codex</li><li>Gemini (AGY)</li><li>Pi</li><li>OpenCode</li><li>Git</li></ul></dd>
+      </div>
+      <div>
+        <dt data-i18n="dl.pre.inst"></dt>
+        <dd><ul><li data-i18n="dl.pre.i1"></li><li data-i18n="dl.pre.i2"></li><li data-i18n="dl.pre.i3"></li><li data-i18n="dl.pre.i4"></li></ul></dd>
+      </div>
+    </dl>
+
+    <div class="pol" id="dl-policy">
+      <span id="security" aria-hidden="true"></span>
+      <button type="button" class="pol-b" id="dl-pol-btn" aria-expanded="false" aria-controls="dl-pol-body">
+        <span class="pol-t"><svg aria-hidden="true"><use href="#i-shield"/></svg><span data-i18n="dl.pol.t"></span></span>
+        <span class="pol-s"><span data-i18n="dl.pol.s1"></span><span data-i18n="dl.pol.s2"></span><span data-i18n="dl.pol.s3"></span></span>
+        <span class="pol-o"><span id="dl-pol-toggle-lbl"></span><svg aria-hidden="true"><use href="#i-chev"/></svg></span>
+      </button>
+      <div class="pol-c" id="dl-pol-body" hidden>
+        <div><h4 data-i18n="dl.pol.c1.t"></h4><ul><li data-i18n="dl.pol.c1.b1"></li><li data-i18n="dl.pol.c1.b2"></li><li data-i18n="dl.pol.c1.b3"></li></ul></div>
+        <div><h4 data-i18n="dl.pol.c2.t"></h4><ul><li data-i18n="dl.pol.c2.b1"></li><li data-i18n="dl.pol.c2.b2"></li><li data-i18n="dl.pol.c2.b3"></li></ul></div>
+        <p class="pol-m"><a class="lnk" href="https://github.com/kang-sw/werkschaft/blob/main/SECURITY.md" target="_blank" rel="noopener" data-i18n="dl.pol.full"></a></p>
+      </div>
+    </div>
+  </section>
+</template>
+
+<template id="page-changelog">
+  <section class="wrap band band-page">
+    <div class="band-l"><h1 class="h1" data-i18n="cl.h1"></h1></div>
+    <div class="band-r">
+      <p class="lead" data-i18n="cl.lead"></p>
+      <p class="facts" id="cl-meta"></p>
+      <p class="facts">
+        <a class="lnk" href="https://github.com/kang-sw/werkschaft/releases" target="_blank" rel="noopener" data-i18n="cl.gh.rel"></a>
+        <a class="lnk" href="https://github.com/kang-sw/werkschaft/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="cl.gh.arch"></a>
+      </p>
+    </div>
+  </section>
+  <div class="bar-w">
+    <div class="wrap bar">
+      <div class="cats" role="group" data-i18n-aria="cl.cat.aria">
+        <button type="button" data-cat="all" data-i18n="cl.cat.all"></button>
+        <button type="button" data-cat="feat" data-i18n="cl.cat.feat"></button>
+        <button type="button" data-cat="fix" data-i18n="cl.cat.fix"></button>
+        <button type="button" data-cat="perf" data-i18n="cl.cat.perf"></button>
+        <button type="button" data-cat="docs" data-i18n="cl.cat.docs"></button>
+      </div>
+      <div class="bar-r">
+        <div class="kinds" role="group" data-i18n-aria="cl.kind.aria">
+          <button type="button" data-kind="all" data-i18n="cl.kind.all"></button>
+          <button type="button" data-kind="minor" data-i18n="cl.kind.minor"></button>
+          <button type="button" data-kind="patch" data-i18n="cl.kind.patch"></button>
+        </div>
+        <div class="find">
+          <svg aria-hidden="true"><use href="#i-find"/></svg>
+          <input type="search" id="cl-search" data-i18n-aria="cl.search.aria" data-i18n-ph="cl.search.ph">
+          <button type="button" id="cl-clear" hidden data-i18n-aria="cl.search.clear">×</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <section class="wrap cl" aria-live="polite">
+    <p class="cl-st" id="cl-status"></p>
+    <div id="cl-timeline"></div>
+  </section>
+</template>
+
+<script>
+(function () {
+  'use strict';
+
+  /* Copy comes from site/i18n.js and site/changelog.js; rows marked by the build as
+     overrides are the new 5-harness lead, tour labels and GUI-only install wording. */
+  var DICT = {
+ "ko": {
+  "cl.badge.latest": "최신",
+  "cl.badge.minor": "마이너",
+  "cl.badge.patch": "패치",
+  "cl.cat.all": "전체",
+  "cl.cat.aria": "변경 유형 필터",
+  "cl.cat.docs": "워크플로·문서",
+  "cl.cat.feat": "기능",
+  "cl.cat.fix": "수정",
+  "cl.cat.perf": "성능",
+  "cl.empty.p": "검색어를 비우거나 전체 카테고리로 되돌려 확인하세요.",
+  "cl.empty.reset": "필터 초기화",
+  "cl.empty.t": "일치하는 릴리스 또는 커밋 없음",
+  "cl.gh.arch": "CHANGELOG.md 아카이브",
+  "cl.gh.rel": "GitHub 릴리스",
+  "cl.grp.docs": "워크플로 · 문서",
+  "cl.grp.feat": "기능",
+  "cl.grp.fix": "수정",
+  "cl.grp.other": "기타 변경",
+  "cl.grp.perf": "성능",
+  "cl.h1": "변경사항",
+  "cl.kind.all": "전체 릴리스",
+  "cl.kind.aria": "릴리스 종류 필터",
+  "cl.kind.minor": "마이너",
+  "cl.kind.patch": "패치",
+  "cl.lead": "Git 릴리스 태그(refs/tags/v*)와 first-parent 커밋에서 기계적으로 생성된 타임라인으로, 모든 항목이 저장소 커밋에 직접 연결됩니다.",
+  "cl.meta.latest": "최신",
+  "cl.meta.tags": "릴리스 {n}건",
+  "cl.meta.updated": "갱신 {d}",
+  "cl.search.aria": "커밋 및 스코프 검색",
+  "cl.search.clear": "검색어 지우기",
+  "cl.search.ph": "스코프, 커밋, 태그 검색…",
+  "cl.status": "릴리스 {r}건 · 커밋 {c}건 표시",
+  "cta.dl": "{os} 다운로드",
+  "cta.platforms": "macOS · Windows · Linux 데스크톱 앱",
+  "dl.badge": "Apache-2.0 · 로컬 전용",
+  "dl.btn.dl": "{file} 다운로드",
+  "dl.btn.releases": "전체 릴리스 파일",
+  "dl.copied": "복사됨",
+  "dl.copy": "복사",
+  "dl.copy.digest": "SHA-256 해시 복사",
+  "dl.detected": "감지됨",
+  "dl.lin.arch.x64": "Linux x64 · AppImage",
+  "dl.lin.f1.k": "패키지 구성",
+  "dl.lin.f1.v": "데스크톱 앱 + 로컬 데몬 + 워크플로",
+  "dl.lin.f2.k": "체크섬 검증",
+  "dl.lin.f2.v": "릴리스 페이지의 Werkschaft-SHA256SUMS와 비교",
+  "dl.lin.install": "파일 속성에서 프로그램으로 실행을 허용한 뒤 AppImage를 두 번 클릭해 실행하세요.",
+  "dl.lin.trust.badge": "AppImage · SHA-256",
+  "dl.lin.trust.p": "Linux x64 GUI는 AppImage 형식입니다(데스크톱 앱, 로컬 ws 데몬, wsflow 포함). 게시된 빌드에는 SHA-256 해시가 제공되며, 릴리스에 없는 형식은 미제공으로 표시됩니다.",
+  "dl.lin.trust.t": "Linux 데스크톱 앱",
+  "dl.mac.arch.arm": "Apple Silicon (arm64) · DMG",
+  "dl.mac.install": "DMG를 열고 Werkschaft.app을 응용 프로그램 폴더로 드래그한 뒤 실행하세요. (Apple Silicon arm64 전용)",
+  "dl.mac.trust.badge": "미서명 · 공증 전",
+  "dl.mac.trust.gui.k": "차단되면 여는 경로",
+  "dl.mac.trust.gui.v": "시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기",
+  "dl.mac.trust.p": "macOS 빌드는 미서명·미공증 상태입니다. Gatekeeper가 첫 실행을 차단할 수 있으니 앱을 열기 전에 SHA-256 해시를 확인하세요.",
+  "dl.mac.trust.t": "macOS 미서명 빌드 안내",
+  "dl.os.aria": "운영체제 선택",
+  "dl.pol.c1.b1": "Windows 설치 파일과 포터블 빌드는 SignPath Foundation 등록 대기 중으로 현재 미서명 배포됩니다. SmartScreen 경고가 표시될 수 있으니 실행 전 SHA-256을 확인하세요.",
+  "dl.pol.c1.b2": "macOS 빌드는 미서명·미공증 상태입니다. 해시 확인 후 Gatekeeper가 차단하면 개인정보 보호 및 보안 → 확인 없이 열기를 이용하세요.",
+  "dl.pol.c1.b3": "Linux는 AppImage를 사용합니다. SHA-256 해시와 업데이터 Minisign 서명은 무결성 검증 수단으로 플랫폼 코드 서명과는 별개입니다.",
+  "dl.pol.c1.t": "코드 서명 정책",
+  "dl.pol.c2.b1": "로컬 전용 실행: Werkschaft 클라우드 프록시·외부 중계·텔레메트리 없음",
+  "dl.pol.c2.b2": "자격 증명 격리: 기존 CLI 인증, OS 키체인 또는 소유자 전용 0600 로컬 파일 사용",
+  "dl.pol.c2.b3": "소스 투명성: Apache-2.0 라이선스 저장소, 공개 릴리스 워크플로 및 검증 가능한 체크섬 제공",
+  "dl.pol.c2.t": "보안 · 로컬 실행 경계",
+  "dl.pol.close": "접기",
+  "dl.pol.full": "전체 정책: SECURITY.md ↗",
+  "dl.pol.open": "상세 보기",
+  "dl.pol.s1": "미서명 (Windows)",
+  "dl.pol.s2": "미서명 + SHA-256 (macOS)",
+  "dl.pol.s3": "로컬 전용 실행",
+  "dl.pol.t": "코드 서명 정책",
+  "dl.pre.aria": "사전 요구 사항 및 설치 구성",
+  "dl.pre.bring": "연동 대상 (기존 설치)",
+  "dl.pre.bring.note": "기존 로컬 설치와 구독 그대로 연동",
+  "dl.pre.i1": "데스크톱 앱",
+  "dl.pre.i2": "로컬 ws 데몬",
+  "dl.pre.i3": "MCP 런타임",
+  "dl.pre.i4": "클라우드 프록시 없음",
+  "dl.pre.inst": "Werkschaft 설치 항목",
+  "dl.secondary": "다른 Windows 형식",
+  "dl.sha.digest": "예상 SHA-256 해시",
+  "dl.sha.lbl": "SHA-256 무결성 검증",
+  "dl.sums.present": "Werkschaft-SHA256SUMS에는 모든 데스크톱 패키지, .sig 서명, 업데이트 피드의 해시가 포함됩니다.",
+  "dl.title": "다운로드",
+  "dl.trust.link": "서명 · 보안 정책 보기",
+  "dl.win.arch.msi": "MSI (x64)",
+  "dl.win.arch.portable": "포터블 .zip (x64)",
+  "dl.win.arch.setup": "Windows x64 · 설치 .exe (권장)",
+  "dl.win.f1.k": "빌드 파이프라인",
+  "dl.win.f1.v": "태그 커밋 기준 GitHub Actions 빌드",
+  "dl.win.f2.k": "업데이터 무결성",
+  "dl.win.f2.v": "Minisign 서명 · 플랫폼 코드 서명과 별개",
+  "dl.win.f3.k": "서명 인증서",
+  "dl.win.f3.v": "SignPath Foundation 등록 대기",
+  "dl.win.install": "대부분의 사용자에게 권장됩니다. 사용자 계정에 설치되며 시작 메뉴 바로 가기와 앱 내 자동 업데이트를 지원합니다.",
+  "dl.win.msi.hint": "시스템 단위나 기업·자동화 배포에 적합한 표준 Windows Installer(.msi) 패키지입니다.",
+  "dl.win.msi.tag": "Windows 설치 패키지",
+  "dl.win.portable.hint": "설치나 관리자 권한 없이 ZIP 압축을 원하는 폴더에 푼 뒤 Werkschaft\\werkschaft-desktop.exe를 실행하세요. 실행 파일 옆에 portable-data 폴더를 만들면 독립 데이터 모드로 동작합니다.",
+  "dl.win.portable.tag": "설치 없음 · 관리자 권한 불필요",
+  "dl.win.trust.badge": "미서명 · 코드 서명 대기",
+  "dl.win.trust.p": "Windows 설치 파일과 포터블 빌드는 현재 미서명 상태입니다. 첫 실행 시 SmartScreen 경고가 표시될 수 있으니 실행 전 SHA-256 해시를 확인하세요. SignPath 등록은 대기 중이며 서명 승인은 확인되지 않았습니다.",
+  "dl.win.trust.t": "Windows SmartScreen 안내",
+  "ft.aria": "푸터",
+  "ft.c2.lic": "Apache-2.0 라이선스",
+  "ft.c2.rel": "릴리스",
+  "ft.c3.t2": "코드 서명 정책",
+  "ft.copy": "© 2026 Werkschaft · Apache-2.0 · 로컬 우선 멀티 에이전트 작업 공간",
+  "ft.top": "맨 위로 ↑",
+  "hero.l1": "정교한 AI 개발 환경",
+  "hero.l2": "멘탈 모델 통합",
+  "hero.l3": "벤더 프리",
+  "hero.lead": "로컬 우선 에이전트 개발 환경입니다. 리드 세션이 결정을 정리하고, 워커 에이전트가 티켓을 실행하며, 독립 리뷰어가 모든 슬라이스를 검토합니다. 이미 쓰고 있는 <b><span>Claude Code ·<\/span> <span>Codex ·<\/span> <span>Gemini(AGY) ·<\/span> <span>Pi ·<\/span> <span>OpenCode<\/span><\/b>를 그대로 연결합니다.",
+  "hero.thesis.aria": "핵심 원칙",
+  "inst.h1": "Werkschaft 설치",
+  "inst.lead": "운영체제에 맞는 데스크톱 앱을 내려받고, 실행 전에 SHA-256 해시를 릴리스와 비교하세요.",
+  "lang.aria": "언어",
+  "nav.aria": "주 메뉴",
+  "nav.changelog": "변경사항",
+  "nav.home": "홈",
+  "nav.install": "설치",
+  "os.lin": "Linux",
+  "os.mac": "macOS",
+  "os.win": "Windows",
+  "skip": "본문으로 건너뛰기",
+  "theme.aria": "테마 전환",
+  "theme.dark": "다크",
+  "theme.light": "라이트",
+  "tour.full": "전체 화면",
+  "tour.lang": "영상 언어",
+  "tour.lang.aria": "투어 영상 언어",
+  "tour.off": "꺼짐",
+  "tour.pause": "일시 정지",
+  "tour.play": "재생",
+  "tour.seek": "재생 위치",
+  "tour.sub": "네 가지 언어 내레이션으로 Werkschaft를 안내하는 영상입니다.",
+  "tour.subs": "자막",
+  "tour.subs.def": "기본",
+  "tour.subs.off": "CC 끄기",
+  "tour.title": "제품 투어"
+ },
+ "en": {
+  "cl.badge.latest": "Latest",
+  "cl.badge.minor": "Minor",
+  "cl.badge.patch": "Patch",
+  "cl.cat.all": "All",
+  "cl.cat.aria": "Filter by change category",
+  "cl.cat.docs": "Workflow & Docs",
+  "cl.cat.feat": "Features",
+  "cl.cat.fix": "Fixes",
+  "cl.cat.perf": "Performance",
+  "cl.empty.p": "Try clearing the search query or switching back to all categories.",
+  "cl.empty.reset": "Reset filters",
+  "cl.empty.t": "No matching releases or commits",
+  "cl.gh.arch": "CHANGELOG.md Archive",
+  "cl.gh.rel": "GitHub Releases",
+  "cl.grp.docs": "Workflow & Docs",
+  "cl.grp.feat": "Features",
+  "cl.grp.fix": "Fixes",
+  "cl.grp.other": "Other Changes",
+  "cl.grp.perf": "Performance",
+  "cl.h1": "Changelog",
+  "cl.kind.all": "All releases",
+  "cl.kind.aria": "Filter by release type",
+  "cl.kind.minor": "Minor",
+  "cl.kind.patch": "Patch",
+  "cl.lead": "Generated mechanically from Git release tags (refs/tags/v*) and first-parent commits so every listed change links directly to its repository commit.",
+  "cl.meta.latest": "Latest",
+  "cl.meta.tags": "{n} releases",
+  "cl.meta.updated": "Updated {d}",
+  "cl.search.aria": "Search commits and scopes",
+  "cl.search.clear": "Clear search",
+  "cl.search.ph": "Filter scope, commit, or tag…",
+  "cl.status": "Showing {r} releases · {c} commits",
+  "cta.dl": "Download for {os}",
+  "cta.platforms": "macOS · Windows · Linux desktop app",
+  "dl.badge": "Apache-2.0 · Local-only",
+  "dl.btn.dl": "Download {file}",
+  "dl.btn.releases": "All release assets",
+  "dl.copied": "Copied",
+  "dl.copy": "Copy",
+  "dl.copy.digest": "Copy SHA-256 digest",
+  "dl.detected": "Detected",
+  "dl.lin.arch.x64": "Linux x64 · AppImage",
+  "dl.lin.f1.k": "Package contents",
+  "dl.lin.f1.v": "Desktop app + local daemon + workflow",
+  "dl.lin.f2.k": "Checksum check",
+  "dl.lin.f2.v": "Compare with Werkschaft-SHA256SUMS on the release page",
+  "dl.lin.install": "Allow the AppImage to run as a program in its file properties, then double-click to open it.",
+  "dl.lin.trust.badge": "AppImage · SHA-256",
+  "dl.lin.trust.p": "The Linux x64 GUI uses AppImage (desktop app, local ws daemon, and wsflow). Published builds include a SHA-256 digest; missing formats stay unavailable until a release includes them.",
+  "dl.lin.trust.t": "Linux desktop app",
+  "dl.mac.arch.arm": "Apple Silicon (arm64) · DMG",
+  "dl.mac.install": "Open the DMG, drag Werkschaft.app into Applications, then launch it. (Apple Silicon arm64 only.)",
+  "dl.mac.trust.badge": "Unsigned · Not notarized",
+  "dl.mac.trust.gui.k": "If macOS blocks the app",
+  "dl.mac.trust.gui.v": "System Settings → Privacy & Security → Open Anyway",
+  "dl.mac.trust.p": "macOS builds are unsigned and not notarized. Gatekeeper may block first launch. Verify the SHA-256 digest before opening the app.",
+  "dl.mac.trust.t": "Unsigned macOS build notice",
+  "dl.os.aria": "Operating system",
+  "dl.pol.c1.b1": "Windows installers and portable builds are unsigned while SignPath Foundation enrollment is pending. SmartScreen may warn; verify SHA-256 before running.",
+  "dl.pol.c1.b2": "macOS builds are unsigned and not notarized. After verifying the digest, use Privacy & Security → Open Anyway if Gatekeeper blocks the app.",
+  "dl.pol.c1.b3": "Linux uses AppImage. SHA-256 digests and updater Minisign signatures verify integrity; they are distinct from platform code signing.",
+  "dl.pol.c1.t": "Code Signing Policy",
+  "dl.pol.c2.b1": "Local-only execution: No Werkschaft cloud proxy, hosted relay, or background telemetry.",
+  "dl.pol.c2.b2": "Credential isolation: Uses your existing CLI auth, OS keychain, or owner-only 0600 local files.",
+  "dl.pol.c2.b3": "Verifiable source: Apache-2.0 repository with public release workflows and published checksums.",
+  "dl.pol.c2.t": "Security & Local Boundary",
+  "dl.pol.close": "Hide",
+  "dl.pol.full": "Full policy: SECURITY.md ↗",
+  "dl.pol.open": "Details",
+  "dl.pol.s1": "Unsigned (Windows)",
+  "dl.pol.s2": "Unsigned + SHA-256 (macOS)",
+  "dl.pol.s3": "Local-only runtime",
+  "dl.pol.t": "Code Signing Policy",
+  "dl.pre.aria": "Prerequisites and included components",
+  "dl.pre.bring": "Works with (you bring)",
+  "dl.pre.bring.note": "Uses your existing local installs and subscriptions",
+  "dl.pre.i1": "Desktop app",
+  "dl.pre.i2": "Local ws daemon",
+  "dl.pre.i3": "MCP runtime",
+  "dl.pre.i4": "Zero cloud proxy",
+  "dl.pre.inst": "Werkschaft installs",
+  "dl.secondary": "Alternative Windows formats",
+  "dl.sha.digest": "Expected SHA-256",
+  "dl.sha.lbl": "SHA-256 verification",
+  "dl.sums.present": "Werkschaft-SHA256SUMS covers all desktop payloads, .sig files, and the update feed.",
+  "dl.title": "Download",
+  "dl.trust.link": "Signing & Security Policy",
+  "dl.win.arch.msi": "MSI (x64)",
+  "dl.win.arch.portable": "Portable .zip (x64)",
+  "dl.win.arch.setup": "Windows x64 · Setup .exe (recommended)",
+  "dl.win.f1.k": "Build pipeline",
+  "dl.win.f1.v": "GitHub Actions from tagged commits",
+  "dl.win.f2.k": "Updater integrity",
+  "dl.win.f2.v": "Minisign signatures · separate from platform signing",
+  "dl.win.f3.k": "Certificate",
+  "dl.win.f3.v": "SignPath Foundation enrollment pending",
+  "dl.win.install": "Recommended for most users: installs per-user with Start menu shortcuts and automatic in-app updates.",
+  "dl.win.msi.hint": "Standard Windows Installer (.msi) package for machine-wide, enterprise, or scripted deployments.",
+  "dl.win.msi.tag": "Windows Installer",
+  "dl.win.portable.hint": "No installer or admin rights needed. Unzip to a folder and run Werkschaft\\werkschaft-desktop.exe (create a portable-data folder beside it for self-contained data).",
+  "dl.win.portable.tag": "No installer · No admin",
+  "dl.win.trust.badge": "Unsigned · Signing pending",
+  "dl.win.trust.p": "Windows installers and portable builds are currently unsigned. SmartScreen may warn on first launch. Verify the SHA-256 digest before running. SignPath enrollment is pending; signing approval has not been confirmed.",
+  "dl.win.trust.t": "Windows SmartScreen notice",
+  "ft.aria": "Footer",
+  "ft.c2.lic": "Apache-2.0 License",
+  "ft.c2.rel": "Releases",
+  "ft.c3.t2": "Code Signing Policy",
+  "ft.copy": "© 2026 Werkschaft · Apache-2.0 · Local-first multi-agent workspace",
+  "ft.top": "Back to top ↑",
+  "hero.l1": "Heavily opinionated ADE",
+  "hero.l2": "Unified mental model",
+  "hero.l3": "Vendor-free",
+  "hero.lead": "A local-first agentic development environment: a lead session settles decisions, worker agents run tickets, and independent reviewers check every slice. It connects to the <b><span>Claude Code ·<\/span> <span>Codex ·<\/span> <span>Gemini (AGY) ·<\/span> <span>Pi ·<\/span> <span>OpenCode<\/span><\/b> you already use.",
+  "hero.thesis.aria": "Core principles",
+  "inst.h1": "Install Werkschaft",
+  "inst.lead": "Download the desktop app for your operating system, then compare its SHA-256 digest with the release before opening it.",
+  "lang.aria": "Language",
+  "nav.aria": "Primary",
+  "nav.changelog": "Changelog",
+  "nav.home": "Home",
+  "nav.install": "Install",
+  "os.lin": "Linux",
+  "os.mac": "macOS",
+  "os.win": "Windows",
+  "skip": "Skip to content",
+  "theme.aria": "Switch theme",
+  "theme.dark": "Dark",
+  "theme.light": "Light",
+  "tour.full": "Full screen",
+  "tour.lang": "Video language",
+  "tour.lang.aria": "Tour video language",
+  "tour.off": "Off",
+  "tour.pause": "Pause",
+  "tour.play": "Play",
+  "tour.seek": "Playback position",
+  "tour.sub": "A guided walkthrough of Werkschaft, narrated in four languages.",
+  "tour.subs": "Subtitles",
+  "tour.subs.def": "Default",
+  "tour.subs.off": "CC off",
+  "tour.title": "Product tour"
+ }
+};
+  var CHANGELOG = {"generatedAt":"2026-11-29","latestTag":"v0.53.2","totalTags":15,"releases":[{"tag":"v0.53.2","date":"2026-11-27","commit":"77f8b5f14","kind":"patch","summary":"Bump plugin manifests, runtime contracts, ws-mcp version, release workflow, and docs to 0.53.2.","stats":{"total":16,"feat":5,"fix":4,"perf":1,"docs":3,"other":3},"groups":{"feat":[{"hash":"cdca74893","scope":"compact","subject":"restore Pi-style XML framing in compaction restore bundles"},{"hash":"3ef906975","scope":"ws-mcp","subject":"merge 261121 Phase 2 daemon metadata SQLite cutover"},{"hash":"171eda325","scope":"wsdashboard","subject":"merge #r-convlive Extra Motion engine and settings cleanup (261126)"},{"hash":"14fc53a49","scope":"wsdashboard","subject":"merge whiteboard-only mode toggle, prompt injection, and drawer folding (261126)"},{"hash":"60e285c19","scope":"wsconfig","subject":"switch default compaction settings to ws 60%|180k / 80%|230k"}],"fix":[{"hash":"8cea0bbc2","scope":"ws","subject":"resolve v0.53.2 release-gate review Important defects I1-I4"},{"hash":"394300c02","scope":"merge","subject":"test-only fix for TestAgyHeldFinalAndSuccessorPersistTogether polling race"},{"hash":"054fef9a6","scope":"wsagent,wsgit,mcp","subject":"preserve child PATH/HOME on daemon swap and propagate git errors"},{"hash":"8279cd258","scope":"wsdashboard,docs","subject":"guard sliced-JS helpers and list lead-mockup in wsflow-mirroring.md"}],"perf":[{"hash":"7dcd594e7","scope":"dashboard","subject":"eliminate forced reflows and overview stall on session switch"}],"docs":[{"hash":"1c03eea80","scope":"tickets","subject":"add oversized-file refactor & layered companion todo tickets and chat-wb mockup"},{"hash":"f2668d8ce","scope":"merge","subject":"use existing js.mention.label and js.cmd.label fallback keys in ws-input.js"},{"hash":"f8ab72f0c","scope":"tickets","subject":"align VRM companion child tickets with epic invariants"}],"other":[{"hash":"faab517c0","scope":"notes","subject":"record v0.53.2 cancellation and resume handoff context"},{"hash":"4ea779da9","scope":"merge","subject":"test-only v0.53.2 CI fixes"},{"hash":"d21104bab","scope":"wsdashboard","subject":"add dashboard-conv-motion assets to TestDashboardAssetSourceAssembly"}]}},{"tag":"v0.53.1","date":"2026-11-26","commit":"9b49d193d","kind":"patch","summary":"Bump ws and wsflow package manifests, runtime contracts, release scripts, and docs to 0.53.1.","stats":{"total":2,"feat":0,"fix":1,"perf":0,"docs":1,"other":0},"groups":{"feat":[],"fix":[{"hash":"8d558e411","scope":"ucmd","subject":"resolve pre-ship review panic and newline-boundary defects"}],"perf":[],"docs":[{"hash":"77ac08fad","scope":"merge","subject":"Band 3 3-column wide-view stage fill toggle"}],"other":[]}},{"tag":"v0.53.0","date":"2026-11-26","commit":"81d07c5b2","kind":"minor","summary":"Bump ws and wsflow manifests, runtime contracts, ws-mcp version, release scripts, and docs to 0.53.0 (v0.53.0 / 0.53.0-dev).","stats":{"total":12,"feat":2,"fix":4,"perf":0,"docs":3,"other":3},"groups":{"feat":[{"hash":"36f7577c9","scope":"merge","subject":"light-theme neutral gray header bars (#e3e4e8 / #1b1d21)"},{"hash":"c507ffea2","scope":"merge","subject":"werk web search and ws/web.fetch"}],"fix":[{"hash":"822d6cdb3","scope":"ci","subject":"close werk test agent, fix linux zombie-reap race, and update ship pre-flight"},{"hash":"0d0374ec3","scope":"wsdashboard","subject":"resolve CSS collisions, sysopen selector leak, and stale JS test harnesses"},{"hash":"9680b2bf9","scope":"wsdashboard","subject":"scope voice model fallback to matching backend and execute real JS paths in perf tests"},{"hash":"711c19ba5","scope":"desktop","subject":"preserve starter crash/timeout diagnostics and test recovery.js"}],"perf":[],"docs":[{"hash":"b9ecb2523","scope":"tickets","subject":"add todo ticket for daemon prompt injection and MCP output budget"},{"hash":"8eb53d480","scope":"tickets","subject":"add voice chat epic with design review"},{"hash":"0f306a072","scope":"tickets","subject":"add voice chat child and research todo tickets"}],"other":[{"hash":"63f9905e7","scope":"merge","subject":"0.53.0 preflight test and LF bump-script fixes"},{"hash":"3c97c3258","scope":"mcp","subject":"count the three external STT dashboard keys"},{"hash":"805bb9df5","scope":"ws-mcp","subject":"expect unknown-tool answer for removed pi.wait"}]}},{"tag":"v0.52.2","date":"2026-11-25","commit":"90bd12ab0","kind":"patch","summary":"Generated version bump edits from bump-ws-version.sh 0.52.2.","stats":{"total":7,"feat":0,"fix":1,"perf":0,"docs":3,"other":3},"groups":{"feat":[],"fix":[{"hash":"2d2ec3b00","scope":"merge","subject":"restore #tkdrawer outside-click dismiss and Ctrl+Backquote handoff"}],"perf":[],"docs":[{"hash":"440acb2b2","scope":"tickets","subject":"add todo ticket for composer long-paste text attachment reference"},{"hash":"ad25207be","scope":"tickets","subject":"add todo ticket 261125-feat-composer-mailbox-badge"},{"hash":"99143aa74","scope":"tickets","subject":"draft Tauri daemon self-recovery ticket and track recovery UI mockup"}],"other":[{"hash":"f4c9d4a2e","scope":"","subject":"merge(wsdashboard,wswhiteboard): land 0.52.2 UI keyboard latency :has() fix and CSS guard"},{"hash":"05149a3e4","scope":"","subject":"merge(ci,wsdashboard,wsstate): land 0.52.2 CI regression fixes and test sharding split"},{"hash":"bc211d878","scope":"","subject":"merge(wsagent): land 0.52.2 Gate Fixes B & D (T0) and compaction race fix"}]}},{"tag":"v0.52.1","date":"2026-11-25","commit":"70db5ea95","kind":"patch","summary":"skip the ws-mcp CI gate for the v0.52.1 hotfix tag only","stats":{"total":2,"feat":0,"fix":1,"perf":0,"docs":0,"other":1},"groups":{"feat":[],"fix":[{"hash":"93710e79c","scope":"desktop","subject":"clear the bundled daemon tree before an NSIS upgrade writes it"}],"perf":[],"docs":[],"other":[{"hash":"70db5ea95","scope":"release","subject":"skip the ws-mcp CI gate for the v0.52.1 hotfix tag only"}]}},{"tag":"v0.52.0","date":"2026-11-25","commit":"31ae20565","kind":"minor","summary":"TestProxyHTTPCountsToolCallsInFlightOnce now waits until the route has","stats":{"total":15,"feat":5,"fix":4,"perf":0,"docs":3,"other":3},"groups":{"feat":[{"hash":"345feba06","scope":"merge","subject":"0.52 gate Phase 2 user commands and Stop (C4, I4-I7)"},{"hash":"2bddf3eee","scope":"merge","subject":"board virtual scroll no longer snaps to top on fast reverse scroll"},{"hash":"390770a9e","scope":"merge","subject":"ws 0.52 final release-gate harness fixes"},{"hash":"5dc7ba0cc","scope":"merge","subject":"show +N token delta on #convo mail and mail-wake rows (T0)"},{"hash":"12fcb1d63","scope":"merge","subject":"implement rotary vernier board dial and frameless 8px column splitters (T0)"}],"fix":[{"hash":"af9578df1","scope":"merge","subject":"0.52 gate Phase 8 fix-forward (expiry deletion set, holder fence)"},{"hash":"b4dcc6aa1","scope":"merge","subject":"0.52 gate Phase 7 (keep closed ancestry through checkout-delete purge)"},{"hash":"f43655571","scope":"merge","subject":"0.52 gate Phase 4a (C2 active cron consent, I6 consistent safe Stop, runbook)"},{"hash":"ad36ffd92","scope":"merge","subject":"board jumps keep their target pinned while late content loads"}],"perf":[],"docs":[{"hash":"ed838422a","scope":"merge","subject":"compact 2-row whiteboard toolbar (B-2 chevrons + neon outline)"},{"hash":"de7fc8972","scope":"merge","subject":"approved mockup decisions for provider-auth Phase 3"},{"hash":"a44455780","scope":"merge","subject":"provider auth mockup v4 with a global-only 계정 section"}],"other":[{"hash":"31ae20565","scope":"wsdashboard","subject":"wait for the route to end a cancelled proxied call"},{"hash":"1a9a45723","scope":"wsagent","subject":"stabilize two Windows-only wsagent races for 0.52.0"},{"hash":"e9598c77c","scope":"wsagent","subject":"wait for the retired agy record to leave the open set"}]}}]};
+  var FILES = {"macDmg":{"name":"Werkschaft-darwin-arm64.dmg","size":"31.4 MB","sha":"f53f0b15d0a34cf5b4246309c08ec5261e12f38d387e32fb4d6455f5143e3b1e"},"winSetup":{"name":"Werkschaft-win32-x64-setup.exe","size":"24.1 MB","sha":"8088d5ed4534efead323e4e4813d6c98001cb46e6fcd50a73f4559a47c7d820c"},"winPortable":{"name":"Werkschaft-win32-x64-portable.zip","size":"30.2 MB","sha":"0d51271bbd2712e9e8b6479e402b3b103fcd1ebca3845dbf42cfe6c268bed1ce"},"winMsi":{"name":"Werkschaft-win32-x64.msi","size":"31.6 MB","sha":"a9b7661ad8a64b6538b5a4e005d091e038ad69f90c0e2e9fe24f60e92f041f73"},"linuxAppImage":{"name":"Werkschaft-linux-x64.AppImage","size":"98.7 MB","sha":"68f7b086f29282b6d921c57614fafb9aa412ad76279f4df02b92dff4bf10b8f7"}};
+  var REPO = 'https://github.com/kang-sw/werkschaft';
+  var VER = 'v0.57.0';
+
+  /* Tour manifest, same order and durations as site/media-data.js. `act2` is the second where Act 2 starts. */
+  var TOUR = [
+    { key: 'en', label: 'English', dur: 278, act2: 116, subs: ['en', 'ko', 'ja', 'zh-Hans'] },
+    { key: 'ko', label: '한국어', dur: 373, act2: 160, subs: ['ko', 'en'] },
+    { key: 'ja', label: '日本語', dur: 359, act2: 155, subs: ['ja', 'en'] },
+    { key: 'zh-Hans', label: '简体中文', dur: 329, act2: 140, subs: ['zh-Hans', 'en'] }
+  ];
+  var CUES = {
+    ko: { s: '다음은 비용입니다.', l: '리드 세션이 결정을 정리하고,\n워커 에이전트가 티켓을 실행합니다.' },
+    ja: { s: '次に料金。', l: 'リードが決定事項を整理し、\nワーカーエージェントがチケットを実行します。' },
+    'zh-Hans': { s: '再看费用。', l: '主智能体整理好各项决定，\n执行智能体逐一完成工单。' },
+    en: { s: 'Then money.', l: 'The lead session settles the decisions,\nand worker agents run the tickets.' }
+  };
+  var SCENE = {
+    ko: { 'in': '캐시에 없는 입력 10배', fee: '입력 요금 10배', ld: '리드', wk: '워커', rv: '독립 리뷰', mg: '머지', d1: '버전 1 지원', d2: '금요일 마감', d3: '머지 승인', t1: '토큰 갱신 리팩터링', t2: '경쟁 상태 점검', t3: '테스트 보강' },
+    en: { 'in': '10× the uncached input', fee: '10× the input charge', ld: 'Lead', wk: 'Workers', rv: 'Independent review', mg: 'Merge', d1: 'Version 1 support', d2: 'Friday deadline', d3: 'Merge approval', t1: 'Refactor token refresh', t2: 'Check for races', t3: 'Add tests' },
+    ja: { 'in': 'キャッシュにない入力 10倍', fee: '入力料金 10倍', ld: 'リード', wk: 'ワーカー', rv: '独立レビュー', mg: 'マージ', d1: 'v1のサポート', d2: '金曜が期限', d3: 'マージの承認', t1: 'トークン更新の整理', t2: '競合の調査', t3: 'テストの追加' },
+    'zh-Hans': { 'in': '未缓存的输入 10 倍', fee: '输入费 10 倍', ld: '主智能体', wk: '执行智能体', rv: '独立审查', mg: '合并', d1: '第一版支持', d2: '周五截止', d3: '合并批准', t1: '重构令牌刷新', t2: '排查竞态', t3: '补充测试' }
+  };
+
+  var S = {
+    theme: 'dark', page: 'index', lang: 'ko', vp: 'desktop',
+    video: '', sub: 'ko', lastSub: 'ko', cue: 'l', act: 2, time: 172, playing: false,
+    os: 'mac', policy: false, cat: 'all', kind: 'all', q: ''
+  };
+
+  var root = document.documentElement;
+  var main = document.getElementById('main');
+  var site = document.getElementById('top');
+  var vp = document.getElementById('vp');
+  var timer = 0;
+
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function t(k, v) {
+    var s = DICT[S.lang][k];
+    if (s == null) s = DICT.en[k];
+    if (s == null) return k;
+    // Word joiner keeps SHA-256 on one line.
+    return s.replace(/SHA-256/g, 'SHA-\u2060256').replace(/\{(\w+)\}/g, function (m, n) { return v && v[n] != null ? v[n] : m; });
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function icon(id) { return '<svg class="ic" aria-hidden="true"><use href="#' + id + '"/></svg>'; }
+  function clock(s) { s = Math.floor(s); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
+  function press(nodes, on) { nodes.forEach(function (b) { b.setAttribute('aria-pressed', String(on(b))); }); }
+
+  /* ── Tour ── */
+  function find(key) { return TOUR.filter(function (v) { return v.key === key; })[0]; }
+  // A viewer's explicit pick survives page-language changes, as in site/tour.js.
+  function video() { return find(S.video) || find(S.lang) || TOUR[0]; }
+  function labelOf(key) { return find(key).label; }
+
+  function pickVideo(key) {
+    var act = S.act;
+    S.video = key;
+    if (S.sub) S.sub = S.lastSub = video().subs[0];
+    setAct(act);
+  }
+  function pickSub(key) { S.sub = key; if (key) S.lastSub = key; }
+  function setAct(n) { S.act = n; S.time = n === 1 ? 24 : video().act2 + 12; }
+  function pickCue(spec) {
+    var p = spec.split(':');
+    // Japanese and Chinese subtitles exist only on videos that offer them; English offers all four.
+    if (video().subs.indexOf(p[0]) < 0) { S.video = 'en'; setAct(S.act); }
+    pickSub(p[0]);
+    S.cue = p[1];
+    if (spec === 'ko:s') setAct(1);
+  }
+
+  function renderRows() {
+    var v = video();
+    $('#tour-langs').innerHTML = TOUR.map(function (e) {
+      return '<button type="button" data-tour-lang="' + e.key + '" aria-pressed="' + (e === v) + '"><span lang="' + e.key + '">' + e.label + '</span><span>' + clock(e.dur) + '</span></button>';
+    }).join('');
+    $('#tour-subs').innerHTML = v.subs.map(function (k, i) {
+      return '<button type="button" data-sub="' + k + '" aria-pressed="' + (S.sub === k) + '"><span lang="' + k + '">' + labelOf(k) + '</span><span>' + (i ? '' : esc(t('tour.subs.def'))) + '</span></button>';
+    }).join('') + '<button type="button" data-sub="" aria-pressed="' + (!S.sub) + '"><span>' + esc(t('tour.subs.off')) + '</span><span></span></button>';
+  }
+
+  function renderStage() {
+    var v = video();
+    var cap = $('#cap');
+    $('#pic').setAttribute('data-act', S.act);
+    $('#scene-1').style.display = S.act === 1 ? '' : 'none';
+    $('#scene-2').style.display = S.act === 2 ? '' : 'none';
+    $$('[data-vt]', main).forEach(function (n) { n.setAttribute('lang', v.key); n.textContent = SCENE[v.key][n.getAttribute('data-vt')]; });
+    cap.hidden = !S.sub;
+    if (S.sub) { cap.lang = S.sub; cap.textContent = CUES[S.sub][S.cue]; }
+
+    $('#t-play use').setAttribute('href', S.playing ? '#i-pause' : '#i-play');
+    $('#t-play').setAttribute('aria-label', t(S.playing ? 'tour.pause' : 'tour.play'));
+    $('#t-dur').textContent = clock(v.dur);
+    var seek = $('#t-seek');
+    seek.max = v.dur;
+    seek.value = S.time;
+    renderTime();
+    var cc = $('#t-cc');
+    cc.setAttribute('aria-pressed', String(!!S.sub));
+    cc.setAttribute('aria-label', t('tour.subs') + ': ' + (S.sub ? labelOf(S.sub) : t('tour.subs.off')));
+    $('#t-cc-n').textContent = S.sub ? labelOf(S.sub) : t('tour.off');
+    $('#t-full').hidden = !document.fullscreenEnabled;
+    $('#tour-meta').textContent = v.label + ' · ' + clock(v.dur);
+
+    press($$('.qa [data-act]'), function (b) { return +b.getAttribute('data-act') === S.act; });
+    press($$('.qa [data-cue]'), function (b) { return b.getAttribute('data-cue') === S.sub + ':' + S.cue; });
+    measure();
+  }
+
+  function renderTime() {
+    var v = video();
+    var segs = $$('.scrub-tr i');
+    var scrub = $('#t-scrub');
+    $('#t-now').textContent = clock(S.time);
+    segs[0].style.setProperty('--d', v.act2);
+    segs[1].style.setProperty('--d', v.dur - v.act2);
+    segs[0].style.setProperty('--p', Math.min(100, S.time / v.act2 * 100) + '%');
+    segs[1].style.setProperty('--p', Math.max(0, (S.time - v.act2) / (v.dur - v.act2) * 100) + '%');
+    scrub.style.setProperty('--m', v.dur / 60);
+    scrub.style.setProperty('--x', S.time / v.dur * 100 + '%');
+    $('#t-seek').setAttribute('aria-valuetext', clock(S.time));
+  }
+
+  // Live read-out of the rendered caption, so the box rules can be checked, not assumed.
+  function measure() {
+    var cap = $('#cap');
+    var out = $('#qa-r');
+    if (!cap || !out) return;
+    if (!S.sub) { out.textContent = '자막 꺼짐'; return; }
+    var cs = getComputedStyle(cap);
+    var lh = parseFloat(cs.lineHeight);
+    var box = cap.getBoundingClientRect();
+    var pad = parseFloat(cs.paddingLeft);
+    var lines = Math.round((box.height - 2 * parseFloat(cs.paddingTop)) / lh);
+    out.textContent = '실측: 상자 ' + cap.getClientRects().length + '개에 ' + lines + '줄, 좌우 여백 각 ' + pad.toFixed(1) + 'px (' +
+      (pad / parseFloat(cs.fontSize)).toFixed(2) + 'em), 상자 폭 ' + Math.round(box.width / $('#pic').getBoundingClientRect().width * 100) + '% (한도 86%). ' +
+      '자막 언어 ' + video().subs.length + '개: ' + video().label + ' 영상';
+  }
+
+  function stop() { S.playing = false; clearInterval(timer); timer = 0; }
+  function play() {
+    var n = 0;
+    if (S.time >= video().dur) S.time = 0;
+    S.playing = true;
+    timer = setInterval(function () {
+      var act = S.act;
+      var cue = S.cue;
+      S.time = Math.min(video().dur, S.time + .25);
+      S.act = S.time < video().act2 ? 1 : 2;
+      if (++n % 14 === 0) S.cue = S.cue === 's' ? 'l' : 's';
+      if (S.time >= video().dur) stop();
+      if (act !== S.act || cue !== S.cue || !S.playing) renderStage();
+      else { renderTime(); $('#t-seek').value = S.time; }
+    }, 250);
+  }
+
+  /* ── Install ── */
+  var OS = {
+    mac: { file: 'macDmg', spec: 'dl.mac.arch.arm', how: 'dl.mac.install' },
+    win: { file: 'winSetup', spec: 'dl.win.arch.setup', how: 'dl.win.install' },
+    lin: { file: 'linuxAppImage', spec: 'dl.lin.arch.x64', how: 'dl.lin.install' }
+  };
+  function detectOS() {
+    var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+    return /win/.test(p) ? 'win' : (/linux|x11|cros/.test(p) && !/android/.test(navigator.userAgent.toLowerCase())) ? 'lin' : 'mac';
+  }
+  function fileURL(f) { return REPO + '/releases/download/' + VER + '/' + f.name; }
+  function sha(f) {
+    return '<div class="sha"><div class="sha-h"><span>' + esc(t('dl.sha.digest')) + '</span>' +
+      '<button type="button" class="copy" data-copy="' + f.sha + '" aria-label="' + esc(t('dl.copy.digest')) + '">' + icon('i-copy') + '<span>' + esc(t('dl.copy')) + '</span></button></div>' +
+      '<code class="sha-v">' + f.sha.match(/.{4}/g).map(function (g) { return '<span>' + g + '</span>'; }).join('') + '</code></div>';
+  }
+  function alt(key, title, tag, hint) {
+    var f = FILES[key];
+    return '<div class="alt-i"><p class="alt-n">' + esc(t(title)) + '<small>' + esc(t(tag)) + ' · ' + f.size + '</small></p>' +
+      '<a class="btn btn-soft btn-s" href="' + fileURL(f) + '" rel="noopener" aria-label="' + esc(t('dl.btn.dl', { file: f.name })) + '">' + icon('i-dl') + '<span>' + esc(t('dl.title')) + '</span></a>' +
+      '<p class="alt-d">' + esc(t(hint)) + '</p>' +
+      '<details><summary>' + esc(t('dl.sha.lbl')) + '</summary>' + sha(f) + '</details></div>';
+  }
+  function kv(rows) {
+    return '<dl class="kv">' + rows.map(function (k) { return '<div><dt>' + esc(t(k + '.k')) + '</dt><dd>' + esc(t(k + '.v')) + '</dd></div>'; }).join('') + '</dl>';
+  }
+  function renderInstall() {
+    var cfg = OS[S.os];
+    var f = FILES[cfg.file];
+    var det = detectOS();
+    var p = 'dl.' + S.os + '.trust.';
+    $$('.os-tab').forEach(function (b) {
+      var on = b.getAttribute('data-os') === S.os;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      $('.dl-det', b).textContent = b.getAttribute('data-os') === det ? t('dl.detected') : '';
+    });
+    $('.dl-meta-ver').textContent = VER;
+    var stage = $('#dl-stage');
+    stage.setAttribute('data-os', S.os);
+    stage.setAttribute('aria-labelledby', 'dl-tab-' + S.os);
+    stage.innerHTML =
+      '<div class="dl-m"><h2 class="dl-file">' + f.name + '</h2>' +
+        '<p class="dl-spec">' + esc(t(cfg.spec)) + ' · ' + VER + ' · ' + f.size + '</p>' +
+        '<div class="dl-act"><a class="btn btn-primary" href="' + fileURL(f) + '" rel="noopener">' + icon('i-dl') + '<span>' + esc(t('cta.dl', { os: t('os.' + S.os) })) + '</span></a>' +
+          '<a class="lnk" href="' + REPO + '/releases/tag/' + VER + '" target="_blank" rel="noopener">' + esc(t('dl.btn.releases')) + ' ↗</a></div>' +
+        '<p class="dl-p">' + esc(t(cfg.how)) + '</p>' + sha(f) +
+        (S.os === 'win' ? '<div class="alt"><h3 class="alt-h">' + esc(t('dl.secondary')) + '</h3>' +
+          alt('winPortable', 'dl.win.arch.portable', 'dl.win.portable.tag', 'dl.win.portable.hint') +
+          alt('winMsi', 'dl.win.arch.msi', 'dl.win.msi.tag', 'dl.win.msi.hint') + '</div>' : '') +
+        '<p class="dl-foot">' + esc(t('dl.sums.present')) + ' <a class="lnk" href="' + REPO + '/releases/download/' + VER + '/Werkschaft-SHA256SUMS" rel="noopener">Werkschaft-SHA256SUMS ↗</a></p></div>' +
+      '<aside class="dl-a"><span class="sign' + (S.os === 'lin' ? ' is-ok' : '') + '"><i class="cut" aria-hidden="true"></i>' + esc(t(p + 'badge')) + '</span>' +
+        '<h3>' + esc(t(p + 't')) + '</h3><p class="dl-p">' + esc(t(p + 'p')) + '</p>' +
+        (S.os === 'mac' ? '<dl class="path"><dt>' + esc(t('dl.mac.trust.gui.k')) + '</dt><dd>' + esc(t('dl.mac.trust.gui.v')) + '</dd></dl>'
+          : kv(S.os === 'win' ? ['dl.win.f1', 'dl.win.f2', 'dl.win.f3'] : ['dl.lin.f1', 'dl.lin.f2'])) +
+        '<button type="button" class="lnk" data-open-policy>' + esc(t('dl.trust.link')) + icon('i-chev') + '</button></aside>';
+    renderPolicy();
+  }
+  function renderPolicy() {
+    $('#dl-pol-btn').setAttribute('aria-expanded', String(S.policy));
+    $('#dl-pol-body').hidden = !S.policy;
+    $('#dl-pol-toggle-lbl').textContent = t(S.policy ? 'dl.pol.close' : 'dl.pol.open');
+  }
+  function copy(btn) {
+    var ta = document.createElement('textarea');
+    var ok = false;
+    ta.value = btn.getAttribute('data-copy');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (!ok) return;
+    btn.classList.add('ok');
+    btn.lastElementChild.textContent = t('dl.copied');
+    setTimeout(function () {
+      btn.classList.remove('ok');
+      btn.lastElementChild.textContent = t('dl.copy');
+    }, 1700);
+  }
+
+  /* ── Changelog (filter rules match site/changelog.js) ── */
+  var GROUPS = ['feat', 'fix', 'perf', 'docs', 'other'];
+  function has(s, q) { return String(s || '').toLowerCase().indexOf(q) >= 0; }
+  function renderChangelog() {
+    var q = S.q.trim().toLowerCase();
+    var want = S.cat === 'all' ? GROUPS : S.cat === 'docs' ? ['docs', 'other'] : [S.cat];
+    var commits = 0;
+    var html = [];
+    $('#cl-meta').innerHTML = '<span>' + esc(t('cl.meta.latest')) + ' <b>' + CHANGELOG.latestTag + '</b></span><span>' +
+      esc(t('cl.meta.tags', { n: CHANGELOG.totalTags })) + '</span><span>' + esc(t('cl.meta.updated', { d: CHANGELOG.generatedAt })) + '</span>';
+    press($$('[data-cat]', main), function (b) { return b.getAttribute('data-cat') === S.cat; });
+    press($$('[data-kind]', main), function (b) { return b.getAttribute('data-kind') === S.kind; });
+    $('#cl-clear').hidden = !S.q;
+
+    CHANGELOG.releases.forEach(function (r) {
+      if (S.kind !== 'all' && r.kind !== S.kind) return;
+      var head = q && (has(r.tag, q) || has(r.summary, q) || has(r.date, q));
+      var blocks = want.map(function (k) {
+        return { k: k, items: (r.groups[k] || []).filter(function (c) { return !q || head || has(c.scope + ' ' + c.subject + ' ' + c.hash, q); }) };
+      }).filter(function (b) { return b.items.length; });
+      if (!blocks.length) return;
+      blocks.forEach(function (b) { commits += b.items.length; });
+      var latest = r.tag === CHANGELOG.latestTag;
+      html.push('<article class="rel' + (latest ? ' is-latest' : '') + '"><div class="rel-l"><div class="rel-s">' +
+        '<a class="rel-t" href="' + REPO + '/releases/tag/' + r.tag + '" target="_blank" rel="noopener">' + r.tag + '</a>' +
+        '<time class="rel-d" datetime="' + r.date + '">' + r.date + '</time>' +
+        '<p class="rel-k">' + (latest ? '<b>' + esc(t('cl.badge.latest')) + '</b> · ' : '') + esc(t('cl.badge.' + r.kind)) + '</p>' +
+        '<a class="hash" href="' + REPO + '/commit/' + r.commit + '" target="_blank" rel="noopener">' + r.commit.slice(0, 7) + '</a></div></div>' +
+        '<div class="rel-c"><ul class="tally">' + GROUPS.filter(function (k) { return r.stats[k]; }).map(function (k) {
+          return '<li><span class="k-' + k + '" aria-hidden="true">' + new Array(r.stats[k] + 1).join('<i class="cut"></i>') + '</span>' + esc(t('cl.grp.' + k)) + ' ' + r.stats[k] + '</li>';
+        }).join('') + '</ul>' + (r.summary ? '<p class="sum">' + esc(r.summary) + '</p>' : '') +
+        '<div class="grps">' + blocks.map(function (b) {
+          return '<div class="grp"><h4>' + esc(t('cl.grp.' + b.k)) + '</h4><ul>' + b.items.map(function (c) {
+            return '<li class="cm"><span>' + (c.scope ? '<code>' + esc(c.scope) + '</code>' : '') + esc(c.subject) + '</span>' +
+              '<a class="hash" href="' + REPO + '/commit/' + c.hash + '" target="_blank" rel="noopener">' + c.hash.slice(0, 7) + '</a></li>';
+          }).join('') + '</ul></div>';
+        }).join('') + '</div></div></article>');
+    });
+    $('#cl-status').textContent = html.length ? t('cl.status', { r: html.length, c: commits }) : '';
+    $('#cl-timeline').innerHTML = html.join('') || '<div class="none"><h3>' + esc(t('cl.empty.t')) + '</h3><p>' + esc(t('cl.empty.p')) + '</p><button type="button" class="btn btn-soft btn-s" data-reset>' + esc(t('cl.empty.reset')) + '</button></div>';
+  }
+
+  /* ── Page shell ── */
+  function mount() {
+    if (S.playing) stop();
+    main.replaceChildren(document.getElementById('page-' + S.page).content.cloneNode(true));
+  }
+  function render() {
+    root.setAttribute('data-theme', S.theme);
+    root.lang = S.lang;
+    vp.setAttribute('data-vp', S.vp);
+    $$('[data-i18n]').forEach(function (n) { n.textContent = t(n.getAttribute('data-i18n')); });
+    $$('[data-i18n-html]').forEach(function (n) { n.innerHTML = t(n.getAttribute('data-i18n-html')); });
+    $$('[data-i18n-aria]').forEach(function (n) { n.setAttribute('aria-label', t(n.getAttribute('data-i18n-aria'))); });
+    $$('[data-i18n-ph]').forEach(function (n) { n.setAttribute('placeholder', t(n.getAttribute('data-i18n-ph'))); });
+    $$('[data-ci]').forEach(function (n) { n.setAttribute('href', '#ci-' + S.theme); });
+    press($$('[data-set]'), function (b) { return S[b.getAttribute('data-set')] === b.getAttribute('data-val'); });
+    press($$('[data-lang]'), function (b) { return b.getAttribute('data-lang') === S.lang; });
+    $$('[data-nav]').forEach(function (a) {
+      if (a.getAttribute('data-nav') === S.page) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    var light = S.theme === 'light';
+    $('#theme-toggle use').setAttribute('href', light ? '#i-moon' : '#i-sun');
+    $('#theme-label').textContent = t(light ? 'theme.dark' : 'theme.light');
+    syncHeights();
+    if (S.page === 'index') {
+      $('#hero-cta-t').textContent = t('cta.dl', { os: t('os.' + detectOS()) });
+      $('#hero-ver').textContent = VER;
+      renderRows();
+      renderStage();
+    } else if (S.page === 'install') renderInstall();
+    else { $('#cl-search').value = S.q; renderChangelog(); }
+  }
+  function syncHeights() {
+    root.style.setProperty('--mk-h', Math.round($('#mk').getBoundingClientRect().height) + 'px');
+    root.style.setProperty('--nav-h', Math.round($('#site-nav').getBoundingClientRect().height) + 'px');
+  }
+  function toTop() { if (S.vp === 'mobile') site.scrollTop = 0; window.scrollTo(0, 0); }
+  function reveal(node) {
+    var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    node.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  }
+  function go(page) { S.page = page; mount(); render(); toTop(); }
+  function set(key, val) {
+    if (S[key] === val) return;
+    if (key === 'page') return go(val);
+    if (key === 'lang') {
+      S.lang = val;
+      if (!S.video) { if (S.sub) S.sub = S.lastSub = video().subs[0]; setAct(S.act); }
+    } else S[key] = val;
+    render();
+    if (key === 'vp') toTop();
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button, a');
+    if (!b) return;
+    var d = b.dataset;
+    if (d.set) return set(d.set, d.val);
+    if (d.lang) return set('lang', d.lang);
+    if (b.id === 'theme-toggle') return set('theme', S.theme === 'dark' ? 'light' : 'dark');
+
+    if (d.tourLang) { pickVideo(d.tourLang); renderRows(); renderStage(); return $('[data-tour-lang="' + d.tourLang + '"]').focus(); }
+    if (d.sub != null) { pickSub(d.sub); renderRows(); renderStage(); return $('[data-sub="' + d.sub + '"]').focus(); }
+    if (d.cue) { pickCue(d.cue); renderRows(); return renderStage(); }
+    if (d.act) { setAct(+d.act); return renderStage(); }
+    if (b.id === 't-play') { if (S.playing) stop(); else play(); return renderStage(); }
+    if (b.id === 't-cc') { pickSub(S.sub ? '' : S.lastSub); renderRows(); return renderStage(); }
+    if (b.id === 't-full') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else $('#pic').requestFullscreen().catch(function () {});
+      return;
+    }
+
+    if (d.os) { S.os = d.os; return renderInstall(); }
+    if (d.copy) return copy(b);
+    if (b.id === 'dl-pol-btn') { S.policy = !S.policy; return renderPolicy(); }
+    if ('openPolicy' in d) { S.policy = true; renderPolicy(); return reveal($('#dl-policy')); }
+
+    if (d.cat) { S.cat = d.cat; return renderChangelog(); }
+    if (d.kind) { S.kind = d.kind; return renderChangelog(); }
+    if (b.id === 'cl-clear' || 'reset' in d) {
+      S.q = '';
+      if ('reset' in d) S.cat = S.kind = 'all';
+      $('#cl-search').value = '';
+      renderChangelog();
+      return $('#cl-search').focus();
+    }
+
+    var href = b.getAttribute('href') || '';
+    var m = /^\.\/(index|install|changelog)\.html(#security)?$/.exec(href);
+    if (m) {
+      e.preventDefault();
+      if (m[2]) S.policy = true;
+      go(m[1]);
+      if (m[2]) reveal($('#dl-policy'));
+    } else if (href.charAt(0) === '#') {
+      e.preventDefault();
+      if (href === '#top') toTop();
+      else reveal(document.getElementById(href.slice(1)));
+    }
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'cl-search') { S.q = e.target.value; renderChangelog(); }
+    if (e.target.id === 't-seek') { S.time = +e.target.value; S.act = S.time < video().act2 ? 1 : 2; renderStage(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    var tab = e.target.closest && e.target.closest('.os-tab');
+    var step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!tab || !step) return;
+    var keys = ['mac', 'win', 'lin'];
+    e.preventDefault();
+    S.os = keys[(keys.indexOf(S.os) + step + 3) % 3];
+    renderInstall();
+    $('#dl-tab-' + S.os).focus();
+  });
+  window.addEventListener('resize', function () { syncHeights(); measure(); }, { passive: true });
+
+  S.os = detectOS();
+  mount();
+  render();
+})();
+</script>
+</body>
+</html>
