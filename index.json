@@ -334,7 +334,14 @@
       "registered_at": "2026-12-15T13:15:42Z"
     },
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
-      "registered_at": "2026-12-16T07:57:30Z"
+      "registered_at": "2026-12-16T07:57:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T05:15:36Z"
+      }
     },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
