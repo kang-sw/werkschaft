@@ -634,21 +634,38 @@
   }
   // grab makes a width handle (class cls) in host: a press of the main
   // button starts a drag where start() gives its state (null: nothing to
-  // drag), each move hands move() that state and the distance from the
-  // press, and the release saves; a double click resets and saves.
+  // drag), each move of that pointer hands move() that state and the distance
+  // from the press, and only its release saves; a lost capture, a window blur,
+  // or a move with no button held cancels. A double click resets and saves.
   var resizeResets = [];
   function grab(cls, host, start, move, reset, done) {
     var edge = mk("div", cls), from = null, x0 = 0, pointer = null;
+    // detach drops the held drag and returns its state (null: none held). from
+    // is cleared before the capture release, so the lostpointercapture that
+    // follows is a no-op.
+    function detach() {
+      if (!from) return null;
+      var cur = from, id = pointer;
+      from = pointer = null;
+      edgeDragging = false;
+      edge.classList.remove("drag");
+      window.removeEventListener("blur", blur);
+      try { edge.releasePointerCapture(id); } catch (e) { /* already released */ }
+      return cur;
+    }
+    function end(cancelled) {
+      var cur = detach();
+      if (!cur) return;
+      if (done) done(cur, cancelled);
+      relayout();
+    }
+    function blur() { end(true); }
     resizeResets.push(function () {
-      from = null;
+      detach();
       convoFreeze = 0;
       edgeDragging = false;
       pendingSyncPrefs = false;
       edge.classList.remove("drag");
-      if (pointer !== null && edge.releasePointerCapture) {
-        try { edge.releasePointerCapture(pointer); } catch (e) { /* already released */ }
-      }
-      pointer = null;
     });
     edge.setAttribute("role", "separator");
     edge.setAttribute("aria-orientation", "vertical");
@@ -658,26 +675,30 @@
     edge.addEventListener("pointerdown", function (e) {
       if (e.button !== undefined && e.button !== 0) return;
       if (!opt) return;
+      if (from) {
+        if (e.pointerId !== pointer) return;
+        end(true); // this pointer's release was lost
+      }
       from = start();
       if (!from) return;
       edgeDragging = true;
       x0 = e.clientX; pointer = e.pointerId;
       edge.classList.add("drag");
       try { edge.setPointerCapture(e.pointerId); } catch (x) { /* no capture: the move still lands */ }
+      window.addEventListener("blur", blur);
       e.preventDefault();
     });
-    edge.addEventListener("pointermove", function (e) { if (from) move(from, e.clientX - x0); });
-    function end(e) {
-      if (!from) return;
-      var cur = from;
-      from = null;
-      edgeDragging = false;
-      edge.classList.remove("drag");
-      if (done) done(cur, !!(e && e.type === "pointercancel"));
-      relayout();
+    edge.addEventListener("pointermove", function (e) {
+      if (!from || e.pointerId !== pointer) return;
+      if (e.buttons === 0) end(true);
+      else move(from, e.clientX - x0);
+    });
+    function ends(type, cancelled) {
+      edge.addEventListener(type, function (e) { if (e.pointerId === pointer) end(cancelled); });
     }
-    edge.addEventListener("pointerup", end);
-    edge.addEventListener("pointercancel", end);
+    ends("pointerup", false);
+    ends("pointercancel", true);
+    ends("lostpointercapture", true);
     edge.addEventListener("dblclick", function () { reset(); relayout(); });
     return edge;
   }

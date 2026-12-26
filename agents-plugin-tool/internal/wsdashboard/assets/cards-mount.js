@@ -486,7 +486,7 @@
     });
     pageEls = {}; paneEls = {}; splitEls = {}; divEls = {};
     zoomByKey.clear(); openN = 0; openTick = null;
-    gal = null; overviewOn = false;
+    gal = lay = null; overviewOn = false;
     if (stateUI) { stateUI.close(false); stateUI.totals = {}; }
     stateFilter = "open"; toolbarFitSeq++;
     toolbarFit.probing = toolbarFit.pending = toolbarFit.pendingForce = false;

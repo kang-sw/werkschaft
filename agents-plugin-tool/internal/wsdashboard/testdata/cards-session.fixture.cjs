@@ -1,7 +1,7 @@
 // Drive the production framework through repeated warm mounts over one DOM.
 boot({}, function () { return [topic("A", 10)]; }, { wide: true, split: true });
 var W = page.W, store = page.store, toolbar = W.toolbar(), gallery = W.gallery();
-var disposed = 0, removed = 0, oldDone = null;
+var disposed = 0, removed = 0, oldDone = null, narrowLayouts = [];
 W.register("resource", {
   open: function (c) { c.title({ name: c.data.name }); },
   dispose: function () { disposed++; },
@@ -14,6 +14,7 @@ function mount(key) {
     save: function (k, v) { if (v === null) delete store[k]; else store[k] = v; },
     mode: function () { return { width: page.width, tabs: page.tabs }; }, split: page.split,
     layout: function (s) {
+      narrowLayouts.push(!!s.narrow);
       page.doc.documentElement.setAttribute("data-gal", s.column ? "col" : "narrow");
       if (s.column) page.doc.documentElement.setAttribute("data-pincol", "");
       else page.doc.documentElement.removeAttribute("data-pincol");
@@ -35,8 +36,12 @@ function pointer(x) { return { button: 0, clientX: x, pointerId: 7, preventDefau
 splitEdge.setPointerCapture = function () {};
 splitEdge.releasePointerCapture = function (id) { released.push(id); };
 page.gridCols = "840px 1036px";
+function blurs() { return (page.win.listeners.blur || []).length; }
+var idleBlurs = blurs(), idleStore = JSON.stringify(store);
 splitEdge.fire("pointerdown", pointer(1000));
+splitEdge.fire("pointermove", pointer(1100));
 check("splitter is held before swap", splitEdge.classList.contains("drag"), true);
+check("a held splitter adds one window blur listener", blurs(), idleBlurs + 1);
 var root = page.doc.documentElement;
 var slot = [gallery.hidden, root.getAttribute("data-gal"), root.hasAttribute("data-pincol"), root.style.getPropertyValue("--bgal-eff-w")];
 W.unmount();
@@ -45,6 +50,8 @@ check("retained shell conceals chrome and is inert", [gallery.hasAttribute("data
 W.unmount();
 check("repeated unmount keeps the hold", gallery.hasAttribute("data-session-hold"), true);
 check("unmount cancels capture and active splitter", [released, splitEdge.classList.contains("drag")], [[7], false]);
+check("a swap while an edge is held leaves no window blur listener", blurs(), idleBlurs);
+check("a swap while an edge is held saves nothing", JSON.stringify(store), idleStore);
 splitEdge.fire("pointerdown", pointer(1000));
 check("unbound splitter cannot start", splitEdge.classList.contains("drag"), false);
 check("unmount preserves exact old record", store.A, aRecord);
@@ -104,6 +111,12 @@ filesButton.fire("click", {});
 check("reopening Files has one fresh width control", page.W.toolbar().querySelectorAll(".sheet-width").length, 1);
 page.W.unmount();
 check("repeated Files teardown leaves no width control", page.W.toolbar().querySelectorAll(".sheet-width").length, 0);
+// A same-shape remount hands the new session its layout again: narrow, no pages.
+boot({}, function () { return []; }, {});
+W = page.W; store = page.store;
+check("first mount is narrow with no pages", [page.states.map(function (s) { return !!s.narrow; }), W.docked().length], [[true], 0]);
+W.unmount(); page.board.innerHTML = ""; narrowLayouts = []; mount("narrow-remount");
+check("narrow remount calls layout again", narrowLayouts, [true]);
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
 
 // The global preference crosses session/worktree keys, including empty records.
