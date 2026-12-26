@@ -431,6 +431,9 @@
     "261225-feat-scenery-world-land-use-transport": {
       "registered_at": "2026-12-25T14:41:03Z"
     },
+    "261226-bug-claude-rejoin-live-auto-init-refusal": {
+      "registered_at": "2026-12-26T02:48:36Z"
+    },
     "261226-bug-model-write-protection-cache-root-asymmetry": {
       "registered_at": "2026-12-25T23:30:49Z"
     },
