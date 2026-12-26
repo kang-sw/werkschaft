@@ -59,7 +59,7 @@ func TestBoardFrameResidencyBrowser(t *testing.T) {
 	f.src.setPage("boardsession", PageContent{HasBoard: true, Seq: st.Seq, Board: regions})
 	f.d.index.Nudge("boardsession", f.project)
 	f.d.index.Settle()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/board-frame-residency.browser.cjs", f.base, fmt.Sprint(panels)).CombinedOutput()
 	t.Log(string(out))

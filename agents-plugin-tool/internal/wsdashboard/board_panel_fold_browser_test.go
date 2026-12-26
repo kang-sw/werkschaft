@@ -113,7 +113,7 @@ func TestBoardPanelFoldPersistenceBrowser(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer updates.Close()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	out, err := exec.CommandContext(ctx, node, "testdata/board-panel-fold.browser.cjs", f.base, updates.URL, string(idJSON)).CombinedOutput()
 	t.Log(string(out))
