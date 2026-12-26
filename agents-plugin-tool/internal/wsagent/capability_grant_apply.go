@@ -83,7 +83,7 @@ func (r *Runner) planGrant(c *conv, rec Record, caller AgentCaller, req AgentGra
 				default:
 					return plan, grantForbidden(tool, "write paths must be inside the granter's root or active write grants")
 				}
-				if err := ownerGrantDirCheck(p.Path, path); err != nil {
+				if err := r.ownerGrantDirCheck(p.Path, path); err != nil {
 					return plan, err
 				}
 				if !slices.Contains(plan.outside, path) {

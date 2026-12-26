@@ -386,12 +386,13 @@ func TestOwnerGrantDirectoryGatesRefuseWithoutACard(t *testing.T) {
 func TestOwnerGrantDirCheckRefusesMalformedUTF8(t *testing.T) {
 	t.Parallel()
 	good := ownerOutsideDir(t)
-	if err := ownerGrantDirCheck(good, good); err != nil {
+	r := newOwnerGrantFixture(t, false).h.runner
+	if err := r.ownerGrantDirCheck(good, good); err != nil {
 		t.Fatalf("a valid directory = %v", err)
 	}
 	bad := filepath.Join(good, "bad\xffname")
 	for name, pair := range map[string][2]string{"raw": {bad, good}, "canonical": {good, bad}, "both": {bad, bad}} {
-		err := ownerGrantDirCheck(pair[0], pair[1])
+		err := r.ownerGrantDirCheck(pair[0], pair[1])
 		if err == nil || requestStatus(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "must be valid UTF-8") {
 			t.Fatalf("%s malformed spelling = %v (status %d)", name, err, requestStatus(err))
 		}
@@ -420,7 +421,7 @@ func TestOwnerGrantRefusesModelCredentialDirs(t *testing.T) {
 		if err != nil || real != path {
 			t.Fatalf("%s: shared denylist = %q, %v; want only the model rule to decide", name, real, err)
 		}
-		agentRefused(t, ownerGrantDirCheck(path, real), http.StatusForbidden, "provider credential store is protected")
+		agentRefused(t, f.h.runner.ownerGrantDirCheck(path, real), http.StatusForbidden, "provider credential store is protected")
 		_, err = f.h.runner.AgentGrant(context.Background(), f.caller, AgentGrantRequest{Address: AgentAddress(f.child), ExtraPaths: writeGrant(path)})
 		agentRefused(t, err, http.StatusForbidden, "provider credential store is protected")
 		if n := len(f.h.state(f.lead).Approvals); n != 0 {
@@ -428,4 +429,75 @@ func TestOwnerGrantRefusesModelCredentialDirs(t *testing.T) {
 		}
 	}
 	f.untouched("model credential dirs", f.lead, f.child)
+}
+
+// TestOwnerGrantRefusesCacheSubtrees: the Owner directory rule refuses every
+// subtree of the configured cache and of a different HOME-derived cache named
+// only by the connection environment (proj content, indexes), not just the
+// dashboard directory, before any card; recovery drops a grant resting on one
+// and keeps an ordinary directory. The alternate cache is invisible to the
+// shared canonicalGrantPath denylist, which checks only the configured cache.
+func TestOwnerGrantRefusesCacheSubtrees(t *testing.T) {
+	t.Parallel()
+	home := ownerOutsideDir(t)
+	h := ownerGrantHarness(t)
+	h.opts.Config.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home)
+	ownerGrantStart(h, nil)
+	f := &ownerGrantFixture{t: t, h: h}
+	f.lead, f.caller = f.newLead(LeadOptions{PermissionLevel: PermissionWorkdirWrite})
+	f.child = f.spawn(f.caller, "workdir-write")
+
+	configured, err := wsstate.CacheRoot(wsstate.Options{CacheHome: h.opts.Config.CacheHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate := filepath.Join(home, ".cache", wsstate.DefaultCacheDirName)
+	if alternate == configured {
+		t.Fatal("configured and HOME-derived cache roots must differ")
+	}
+	paths := map[string]string{}
+	for name, dir := range map[string]string{
+		"configured proj":       filepath.Join(configured, "proj", "key", "shared"),
+		"alternate proj":        filepath.Join(alternate, "proj", "key", "shared"),
+		"alternate proj parent": filepath.Join(alternate, "proj"),
+		"alternate index":       filepath.Join(alternate, "index"),
+		"alternate dashboard":   filepath.Join(alternate, "dashboard"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		paths[name] = dir
+	}
+	link := filepath.Join(ownerOutsideDir(t), "link-to-proj")
+	if err := os.Symlink(paths["alternate proj"], link); err != nil {
+		t.Skip(err)
+	}
+	paths["link to alternate proj"] = link
+
+	good := ownerOutsideDir(t)
+	for name, path := range paths {
+		t.Run(name, func(t *testing.T) {
+			real, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agentRefused(t, h.runner.ownerGrantDirCheck(path, real), http.StatusForbidden, "daemon state is read-only")
+			for _, set := range [][]string{{path}, {good, path}} {
+				_, err := h.runner.AgentGrant(context.Background(), f.caller, AgentGrantRequest{Address: AgentAddress(f.child), ExtraPaths: writeGrant(set...)})
+				if status := requestStatus(err); status != http.StatusForbidden {
+					t.Fatalf("%v: err = %v (status %d)", set, err, status)
+				}
+				if n := len(h.state(f.lead).Approvals); n != 0 {
+					t.Fatalf("%v showed %d cards", set, n)
+				}
+			}
+			if h.runner.ownerGrantPathsIntact(capabilityGrant{ID: "g1", By: ownerGrantBy, Paths: writeGrant(real)}) {
+				t.Fatalf("recovery kept an owner grant on %s", path)
+			}
+		})
+	}
+	if !h.runner.ownerGrantPathsIntact(capabilityGrant{ID: "g2", By: ownerGrantBy, Paths: writeGrant(good)}) {
+		t.Fatalf("recovery dropped an ordinary directory %s", good)
+	}
+	f.untouched("cache subtree gates", f.lead, f.child)
 }
