@@ -948,6 +948,16 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
   min-width: 314px;
   justify-content: flex-start;
 }
+.dl-win-btn.is-secondary-blue {
+  background: #354e75;
+  color: #eef3fc;
+  border-color: rgba(122, 162, 255, 0.24);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 4px 14px rgba(15, 24, 42, 0.28);
+}
+.dl-win-btn.is-secondary-blue:hover {
+  background: #3f5c88;
+  border-color: rgba(122, 162, 255, 0.34);
+}
 #dl-cta-btn {
   min-width: 314px;
 }
@@ -2388,6 +2398,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
       $("dl-win-formats").innerHTML = OS_DATA.win.formats.map(function (f) {
         var selected = f.key === state.winFmt;
         var recBadge = f.isRec ? '<span class="dl-fmt-tag">' + esc(f.tag[state.lang]) + '</span>' : "";
+        var btnCls = f.isRec ? "btn btn-primary dl-win-btn" : "btn btn-primary dl-win-btn is-secondary-blue";
         return (
           '<div class="dl-fmt-row" data-win-row="' + esc(f.key) + '" data-selected="' + String(selected) + '">' +
             '<button type="button" class="dl-fmt-pick" data-win-fmt="' + esc(f.key) + '" aria-pressed="' + String(selected) + '">' +
@@ -2398,7 +2409,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, textarea:focus-vis
               '<span class="dl-meta-sub">Windows x64 · ' + esc(f.desc[state.lang]) + '</span>' +
             '</button>' +
             '<div class="dl-action-wrap">' +
-              '<button type="button" class="btn btn-primary dl-win-btn" data-win-dl="' + esc(f.key) + '">' +
+              '<button type="button" class="' + btnCls + '" data-win-dl="' + esc(f.key) + '">' +
                 '<svg aria-hidden="true"><use href="#ic-dl"/></svg>' +
                 '<span class="dl-fmt-file">' + esc(f.file) + '</span>' +
               '</button>' +
