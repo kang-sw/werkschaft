@@ -79,7 +79,7 @@ async function measure(page) {
       dbodyRight: Math.round(dbody.right),
       edgeCenter: { x: eb.left + eb.width / 2, y: eb.top + eb.height / 2 },
       galW: galb ? Math.round(galb.width) : 0,
-      rec: JSON.parse(localStorage.getItem('ws.dashboard.cards.livesession') || '{}'),
+      convowStored: localStorage.getItem('ws.dashboard.convow'),
     };
   });
 }
@@ -126,7 +126,10 @@ async function dragSplit(tab, page, dx) {
         assert(Math.abs((after.convoW - before.convoW) - 50) <= 2, `1660 drag widens convo by +50px (${before.convoW} -> ${after.convoW})`);
         assert(Math.abs((before.boardW - after.boardW) - 50) <= 2, `1660 drag narrows board by equal-and-opposite -50px (${before.boardW} -> ${after.boardW})`);
         assert.equal(after.hasBoardw, false, '1660 drag never sets data-boardw');
-        assert.equal(after.rec.bb, undefined, `1660 drag does not persist legacy bb, got ${after.rec.bb}`);
+        assert.equal(after.boardwVar, '', '1660 drag never writes --boardw from legacy bb');
+        assert(Math.abs(after.boardW - (after.gridW - 8 - after.convoW)) <= 2, `1660 legacy bb has no effect after drag, board takes remaining stage width, got ${after.boardW}`);
+        assert.equal(before.convowStored, '380', '1660 legacy cw migrates to the global conversation width');
+        assert(Math.abs(Number(after.convowStored) - after.convoW) <= 2, `1660 drag persists the global conversation width, got ${after.convowStored} for ${after.convoW}`);
       }
       assert.deepEqual(pageErrors, [], `${colorScheme} 1660 pageErrors`);
       assert.deepEqual(consoleErrors, [], `${colorScheme} 1660 consoleErrors (${failedReqs.join(', ')})`);

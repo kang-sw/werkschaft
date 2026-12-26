@@ -27,8 +27,9 @@ import (
 // board serves 30, the closed route the rest), a "deep" topic whose
 // answered policy (item 1) stands in its history far above its long log,
 // and open topics with
-// body and panel frames; "epsilon"'s last log line references item 1, so
-// a click on it navigates into "deep" wherever it stands. closed closes
+// body and panel frames; "epsilon"'s last line, a reply, references item 1, so
+// a click on it navigates into "deep" wherever it stands. Logs fold into
+// 1-line runs, so replies (which never fold) keep "deep"'s history tall. closed closes
 // "gamma" as a later board update would.
 func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 	t.Helper()
@@ -47,7 +48,11 @@ func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 Deep body frame.</wb:body><wb:add class="policy"><wb:title>Deep target policy</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	apply(`<wb:answer id="1" value="a">pick A</wb:answer>`)
 	for i := 0; i < 60; i++ {
-		apply(fmt.Sprintf(`<wb:topic name="deep"><wb:log>deep log %02d: a reasonably long line of text that gives the history real height</wb:log></wb:topic>`, i))
+		kind := "log"
+		if i%3 == 2 {
+			kind = "reply"
+		}
+		apply(fmt.Sprintf(`<wb:topic name="deep"><wb:%s>deep %s %02d: a reasonably long line of text that gives the history real height</wb:%s></wb:topic>`, kind, kind, i, kind))
 	}
 	for _, name := range []string{"alpha", "beta", "gamma", "epsilon", "zeta"} {
 		apply(fmt.Sprintf(`<wb:topic name="%s" label="%s topic"><wb:body># %s body
@@ -61,7 +66,7 @@ Frame identity sentinel for %s.</wb:body><wb:panel recap="%s panel">Panel payloa
 		}
 		apply(fmt.Sprintf(`<wb:topic name="%s"><wb:state value="%s"%s/></wb:topic>`, row[0], row[1], attrs))
 	}
-	apply(`<wb:topic name="epsilon"><wb:log>the deep policy <ws:wref q="1"/> decides this</wb:log></wb:topic>`)
+	apply(`<wb:topic name="epsilon"><wb:reply>the deep policy <ws:wref q="1"/> decides this</wb:reply></wb:topic>`)
 	if closed {
 		apply(`<wb:topic name="gamma"><wb:close result="Done"/></wb:topic>`)
 	}
