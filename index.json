@@ -645,7 +645,17 @@
       "registered_at": "2026-12-26T14:04:18Z"
     },
     "261226-feat-scenery-world-planet-height-rule": {
-      "registered_at": "2026-12-26T13:49:21Z"
+      "registered_at": "2026-12-26T13:49:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "active",
+        "touched_at": "2026-12-26T14:17:49Z",
+        "impl": {
+          "branch": "impl/santa-shawl-said/chase-ecard-brim"
+        }
+      }
     },
     "261226-feat-scenery-world-roads-follow-land": {
       "registered_at": "2026-12-26T12:35:57Z"
