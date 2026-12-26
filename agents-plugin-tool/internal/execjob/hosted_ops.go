@@ -571,7 +571,7 @@ func (h *Hosted) previewStreams(j *hostedJob, streams ...Stream) [3]Slice {
 		if tails, err := lazy.LoadTails(j.row.ID); err == nil {
 			for s, miss := range missing {
 				if miss {
-					out[s] = previewSlice(Stream(s), tails[s], out[s].Written)
+					out[s] = h.rings.maskStored(previewSlice(Stream(s), tails[s], out[s].Written))
 				}
 			}
 			return out
