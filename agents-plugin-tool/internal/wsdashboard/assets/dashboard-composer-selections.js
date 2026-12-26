@@ -348,10 +348,11 @@
   function placeMention(p) {
     if (mpend && mpend.locked && p !== mpend) return;
     if (p.frame && !doc.contains(p.frame) && !p.locked) { hideMention(); return; }
-    var shown = !!mbtn && !mbtn.hidden;
+    var stays = !!mbtn && !mbtn.hidden && p === mpend;
     p = adoptMention(p);
-    // A chip that was hidden stays invisible until it stands at its place.
-    if (!shown && !p.locked) mbtn.style.visibility = "hidden";
+    // A chip that was hidden, or now shows another mention, stays invisible
+    // until it stands at its place.
+    if (!stays && !p.locked) mbtn.style.visibility = "hidden";
     requestHostMention(MPLACE);
   }
   function ensureMentionChip() {
