@@ -14,7 +14,8 @@ func TestRecapDisplayClampAndContentSizedHeader(t *testing.T) {
 	css := string(data)
 	wantAll(t, css, `.trecap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }`)
 	slot := regexp.MustCompile(`(?m)^\.tsub > \.trecap \{[^}]+\}`).FindString(css)
-	wantAll(t, slot, `max-height: 5.8em;`, `font-size: 12.5px;`, `line-height: 1.45;`, `min-width: 0;`, `background: none;`)
+	// The head's recap bar is a compact 1-2 line bar (Option A, (7626)).
+	wantAll(t, slot, `max-height: 2.9em;`, `-webkit-line-clamp: 2;`, `line-clamp: 2;`, `font-size: 12.5px;`, `line-height: 1.45;`, `min-width: 0;`, `background: none;`)
 	if regexp.MustCompile(`(?:\{|;)\s*(?:height|min-height)\s*:`).MatchString(slot) {
 		t.Fatal("header recap reserves blank lines instead of shrinking to content")
 	}
@@ -58,9 +59,12 @@ func TestPanelHeaderCapAndResponsiveMetaFold(t *testing.T) {
 	}
 	css := string(data)
 	wantAll(t, css,
-		`.entry-panel:not(.msg) > summary { padding: 6px 8px 5px 10px; border-left: 3px solid var(--wb-primary); border-radius: 8px;`,
-		`.entry-panel[open]:not(.msg) > summary { border-radius: 8px 8px 0 0;`,
-		`.entry-panel > .entry-body.doc-body { margin: 0; padding: 9px 0 4px 12px; border-left: 3px solid color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line));`,
+		// Option A: one quiet tonal block, no spine; the open body is an inset.
+		`.entry-panel:not(.msg):not([data-max]) { border-radius: 10px; background: var(--wb-pnl-tone); }`,
+		`.entry-panel:not(.msg) > summary { padding: 6px 8px 5px 10px; border-left: 0; border-radius: 10px;`,
+		`.entry-panel[open]:not(.msg) > summary { border-radius: 10px 10px 0 0;`,
+		`.entry-panel[open]:not(.msg):not([data-max]) { padding-bottom: 6px; }`,
+		`.entry-panel > .entry-body.doc-body { margin: 0 6px; padding: 10px 12px 12px; border-left: 0; border-radius: 8px; background: var(--wb-pnl-inner); }`,
 		`.pmeta { grid-column: 2 / -1; grid-row: 2;`,
 		`@container (max-width: 440px)`,
 		`word-break: keep-all;`,
@@ -69,7 +73,7 @@ func TestPanelHeaderCapAndResponsiveMetaFold(t *testing.T) {
 
 func TestRecapDisplayFullTextTitles(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="agent"><wb:log>agent "full" text</wb:log></wb:topic><wb:topic name="current"><wb:log>old log</wb:log><wb:panel recap="panel &quot;full&quot; &amp; text">body</wb:panel><wb:panel id="p1" recap="new &quot;panel&quot; &amp; text">new body</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="agent"><wb:log>agent "full" text</wb:log></wb:topic><wb:topic name="current"><wb:log>old log</wb:log><wb:panel title="panel &quot;full&quot; &amp; text">body</wb:panel><wb:panel id="p1" title="new &quot;panel&quot; &amp; text">new body</wb:panel></wb:topic>`)
 	legacyRecap(st, "legacy", `legacy "full" & text`)
 	for _, layout := range layouts() {
 		out := render(t, BuildView(st, ViewInput{Layout: layout, ReplyID: "r"}))

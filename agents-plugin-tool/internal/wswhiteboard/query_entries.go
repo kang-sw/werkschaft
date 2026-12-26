@@ -473,6 +473,7 @@ func makeQueryTopic(state *State, name string, items []Item, body bool, view Top
 		doc := state.Topics[index]
 		t.BodyLen = utf8.RuneCountInString(doc.Body)
 		t.Tickets = doc.Tickets
+		t.Recap, t.RecapAt = doc.Recap, doc.RecapAt
 		t.RelatedTopics = topicRelations(doc)
 		if body {
 			t.Body = doc.Body
@@ -503,6 +504,15 @@ func queryAt(at string) string {
 		return "unknown-time"
 	}
 	return at
+}
+
+// writeQueryRecap writes the topic's stored recap, the summary line that wins
+// over the latest entry (TopicView.Summary), with its update time.
+func writeQueryRecap(sb *strings.Builder, t QueryTopic, refs ReferenceLookup) {
+	if t.Recap != "" {
+		line := fmt.Sprintf("recap %s: %s", queryAt(t.RecapAt), PrepareReferenceText(t.Recap, refs).Plain())
+		sb.WriteString(strings.ReplaceAll(line, "\n", "\n  ") + "\n")
+	}
 }
 
 func writeQueryCurrent(sb *strings.Builder, e *Entry, refs ReferenceLookup) {

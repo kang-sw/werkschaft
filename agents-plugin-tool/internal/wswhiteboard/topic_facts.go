@@ -40,10 +40,6 @@ type streamFacts struct {
 	Transitions                 map[int]string
 	LatestAgent                 *Entry
 	Total, Lines, PanelVersions int
-	// LatestLogs names the topic's last keptLogs actual log entries in
-	// durable order over its complete history, so every history page, range
-	// answer and projection folds the same older logs.
-	LatestLogs []string
 	// Replies maps every reply entry carrying a panel selector to its pairing,
 	// resolved over the topic's complete history (display-time binding of a
 	// dangling stem included), so tail, range and query reads agree.
@@ -63,9 +59,6 @@ type replyPairFact struct {
 	Entry  string `json:"e,omitempty"`
 	Paired bool   `json:"b,omitempty"`
 }
-
-// keptLogs is how many of a topic's latest logs Fold Bar B leaves expanded.
-const keptLogs = 3
 
 // timelineSpan summarizes a contiguous gap or live run. At values are raw
 // immutable event times, formatted in the reader's location by the builder.
@@ -149,7 +142,6 @@ func cloneRetainedTopicFacts(f *topicFacts) {
 	f.Stream.Panels = maps.Clone(f.Stream.Panels)
 	f.Stream.Transitions = maps.Clone(f.Stream.Transitions)
 	f.Stream.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
-	f.Stream.LatestLogs = slices.Clone(f.Stream.LatestLogs)
 	f.Timeline.Anchors = maps.Clone(f.Timeline.Anchors)
 	f.Timeline.Spans = slices.Clone(f.Timeline.Spans)
 	f.Timeline.FirstAsk = maps.Clone(f.Timeline.FirstAsk)
@@ -249,11 +241,6 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 			continue
 		}
 		f.Total++
-		if e.IsLog() {
-			if f.LatestLogs = append(f.LatestLogs, e.ID); len(f.LatestLogs) > keptLogs {
-				f.LatestLogs = f.LatestLogs[1:]
-			}
-		}
 		if e.Kind != EntryPanel {
 			f.Lines++
 			continue

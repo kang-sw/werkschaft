@@ -80,7 +80,7 @@ func boardTopicTexts(t *testing.T, s *Server, key, topic string) []string {
 	return texts
 }
 
-const subleadSeed = `<wb:topic name="work" label="Work"><wb:log>lead start</wb:log><wb:panel name="plan" recap="Plan">steps</wb:panel></wb:topic>`
+const subleadSeed = `<wb:topic name="work" label="Work"><wb:log>lead start</wb:log><wb:panel name="plan" title="Plan">steps</wb:panel></wb:topic>`
 
 func TestSubleadWritesStatusOntoTopLevelLeadBoardWithKnobOff(t *testing.T) {
 	t.Parallel()
@@ -92,7 +92,7 @@ func TestSubleadWritesStatusOntoTopLevelLeadBoardWithKnobOff(t *testing.T) {
 	var changed []string
 	f.s.sessions.boards.SetChanged(func(_, key string) { changed = append(changed, key) })
 
-	resp := f.call(t, "whiteboard.update", map[string]any{"session_key": sub, "commands": `<wb:topic name="work"><wb:log>phase 1 green</wb:log><wb:panel name="report" recap="Phase 1">done</wb:panel></wb:topic>`})
+	resp := f.call(t, "whiteboard.update", map[string]any{"session_key": sub, "commands": `<wb:topic name="work"><wb:log>phase 1 green</wb:log><wb:panel name="report" title="Phase 1">done</wb:panel></wb:topic>`})
 	if isToolError(resp) {
 		t.Fatalf("sub-lead status write refused: %s", toolText(t, resp))
 	}
@@ -133,8 +133,8 @@ func TestSubleadRefusalsNameWhiteboardStatusPlaybook(t *testing.T) {
 		{"label group", `<wb:topic name="work" label="Relabel"><wb:log>x</wb:log></wb:topic>`, "cannot create, relabel, or relink"},
 		{"tickets group", `<wb:topic name="work" tickets="261116-feat-x"><wb:log>x</wb:log></wb:topic>`, "cannot create, relabel, or relink"},
 		{"ask", `<wb:topic name="work"><wb:add class="policy"><wb:title>t</wb:title></wb:add></wb:topic>`, "writes status only"},
-		{"panel id", `<wb:topic name="work"><wb:panel id="p1" recap="r">x</wb:panel></wb:topic>`, "omit id"},
-		{"existing panel", `<wb:topic name="work"><wb:panel name="plan" recap="r">x</wb:panel></wb:topic>`, `panel "plan" already exists`},
+		{"panel id", `<wb:topic name="work"><wb:panel id="p1" title="r">x</wb:panel></wb:topic>`, "omit id"},
+		{"existing panel", `<wb:topic name="work"><wb:panel name="plan" title="r">x</wb:panel></wb:topic>`, `panel "plan" already exists`},
 		{"legacy payload", ``, "payload: no longer accepted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

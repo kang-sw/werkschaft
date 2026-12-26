@@ -1291,6 +1291,17 @@ test("canonical arrivals omit system folds, historical panels and aliases and co
   assert.deepEqual(boardJson.boardUpdateFacts(next, rewritten), { layout: true, arrivals: [] });
 });
 
+test("board update facts count new 1-line fold run members as arrivals", () => {
+  const { initial, version } = transitionFixture();
+  const previous: TopicProjection = initial.projections.alpha;
+  const next = version();
+  next.entries.e2 = { node: "e2", kind: "log", fold: "system:e1" };
+  next.entries.e3 = { node: "e3", kind: "system", fold: "system:e1" };
+  next.entries.e4 = { node: "e4", kind: "log", fold: "system:e1", historical: true };
+  assert.deepEqual(boardJson.boardUpdateFacts(previous, next).arrivals, ["e2"]);
+  assert.deepEqual(boardJson.boardUpdateFacts(next, structuredClone(next)).arrivals, []);
+});
+
 test("adapter retires stale, disposed and duplicate writes without losing dirty arrivals", () => {
   const { ctx, initial, version, receive, commits, header } = transitionFixture();
   const alpha = version();

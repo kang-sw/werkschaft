@@ -88,6 +88,7 @@ var topicReplyBarFiles = []string{
 var pillFiles = []string{
 	"pill.js",
 	"pill-ui.js",
+	"pill-pager.js",
 }
 
 func readPageSource(read func(string) ([]byte, error), name string) ([]byte, error) {

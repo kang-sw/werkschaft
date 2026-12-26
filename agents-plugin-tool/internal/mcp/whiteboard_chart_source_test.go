@@ -30,7 +30,7 @@ func chartSourceWrite(t *testing.T, path, body string) {
 }
 
 func chartSourcePanel(body string) string {
-	return `<wb:topic name="charts"><wb:panel name="chart" recap="snapshot">` + body + `</wb:panel></wb:topic>`
+	return `<wb:topic name="charts"><wb:panel name="chart" title="snapshot">` + body + `</wb:panel></wb:topic>`
 }
 
 func chartSourceTag(path string) string {
@@ -108,7 +108,7 @@ func TestWhiteboardChartWorkspaceScratchAndChange(t *testing.T) {
 	panel := filepath.Join(scratch.ChildDir(), "panel.html")
 	chartSourceWrite(t, panel, "<p>scratch panel</p>")
 	t.Run("panel-src-still-denied", func(t *testing.T) {
-		chartSourceCall(t, s, key, fmt.Sprintf(`<wb:topic name="charts"><wb:panel name="chart" recap="scratch" src="%s"/></wb:topic>`, html.EscapeString(filepath.ToSlash(panel))), true)
+		chartSourceCall(t, s, key, fmt.Sprintf(`<wb:topic name="charts"><wb:panel name="chart" title="scratch" src="%s"/></wb:topic>`, html.EscapeString(filepath.ToSlash(panel))), true)
 	})
 	t.Run("relative-workspace-escape-to-own-scratch", func(t *testing.T) {
 		rel, err := filepath.Rel(root, own)
@@ -229,7 +229,7 @@ func TestWhiteboardChartLocalHTMLFragmentWithPooledReference(t *testing.T) {
 	path := filepath.Join(owned.Path, "spec.json")
 	chartSourceWrite(t, path, chartSourceTestSpec)
 	chartSourceWrite(t, filepath.Join(root, "fragment.html"), chartSourceTag(path))
-	chartSourceCall(t, s, key, `<wb:topic name="charts"><wb:panel name="chart" recap="fragment" src="fragment.html"/></wb:topic>`, false)
+	chartSourceCall(t, s, key, `<wb:topic name="charts"><wb:panel name="chart" title="fragment" src="fragment.html"/></wb:topic>`, false)
 	chartSourceAssertSnapshot(t, s, key, "snapshot-marker")
 }
 
@@ -247,7 +247,7 @@ func TestWhiteboardChartLocalPanelPooledLineage(t *testing.T) {
 		chartSourceWrite(t, filepath.Join(lease.Path, "spec.json"), chartSourceTestSpec)
 	}
 	fragment := filepath.Join(root, "fragment.md")
-	commands := `<wb:topic name="charts"><wb:panel recap="snapshot" src="fragment.md"/></wb:topic>`
+	commands := `<wb:topic name="charts"><wb:panel title="snapshot" src="fragment.md"/></wb:topic>`
 	before := boardTopicTexts(t, s, lead, "charts")
 	chartSourceWrite(t, fragment, chartSourceTag(filepath.Join(sibling.Path, "spec.json")))
 	denied := callToolOnce(t, s, 10, "whiteboard.update", map[string]any{"session_key": a, "commands": commands})

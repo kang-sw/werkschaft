@@ -21,8 +21,8 @@ func TestDashboardReadTopicHistory(t *testing.T) {
 	if _, ok := src.ReadTopicHistory(reg, "", []string{"x"}, ""); ok {
 		t.Fatal("ReadTopicHistory read a session without a board")
 	}
-	f.update(t, `<wb:topic name="hist"><wb:panel recap="plan">first-version-marker</wb:panel><wb:log>older-log-marker</wb:log></wb:topic>`)
-	f.update(t, `<wb:topic name="hist"><wb:panel id="p1" recap="plan">second-version-marker</wb:panel></wb:topic>`)
+	f.update(t, `<wb:topic name="hist"><wb:panel title="plan">first-version-marker</wb:panel><wb:log>older-log-marker</wb:log></wb:topic>`)
+	f.update(t, `<wb:topic name="hist"><wb:panel id="p1" title="plan">second-version-marker</wb:panel></wb:topic>`)
 	f.update(t, `<wb:topic name="hist"><wb:log>latest-log-marker</wb:log></wb:topic>`)
 	var cmds strings.Builder
 	for i := 1; i <= 31; i++ {

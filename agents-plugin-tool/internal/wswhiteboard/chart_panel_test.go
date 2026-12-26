@@ -13,7 +13,7 @@ import (
 )
 
 func chartPanelXML(body string) string {
-	return `<wb:topic name="t"><wb:panel name="chart" recap="chart">` + body + `</wb:panel></wb:topic>`
+	return `<wb:topic name="t"><wb:panel name="chart" title="chart">` + body + `</wb:panel></wb:topic>`
 }
 func chartPanelChange(old, body string) string {
 	return `<wb:change><wb:old>` + old + `</wb:old><wb:new>` + body + `</wb:new></wb:change>`

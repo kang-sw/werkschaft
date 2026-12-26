@@ -4,6 +4,7 @@ package wscodeindex
 
 import (
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -26,6 +27,33 @@ func LowerBoundNote(note string) bool {
 		}
 	}
 	return false
+}
+
+// Parse-failure note suffixes: a refresh's count of files whose parse failed
+// (stored with no symbols), and SearchUsage's count of candidate files whose
+// classification parse failed.
+const (
+	parseFailedNoteSuffix      = " files failed to parse and have no symbols"
+	usageParseFailedNoteSuffix = " candidate files failed to parse; their matches are left to text search"
+)
+
+// parseFailureNote reports whether note is a notice that some indexable
+// files failed to parse, so the index served no rows for them although
+// Status stays "": a refresh's parse-failure note or SearchUsage's.
+func parseFailureNote(note string) bool {
+	return strings.HasSuffix(note, parseFailedNoteSuffix) || strings.HasSuffix(note, usageParseFailedNoteSuffix)
+}
+
+// ServedAll reports whether r answered for every in-scope file the index
+// maps: Status "", no LowerBoundNote, and no parse-failure note. Only then
+// may a caller narrow the text fallback with Query.SkipIndexed. SearchUsage
+// parses its candidates on every search, so its parse-failure note is
+// exact; a refresh notes only the files it parsed itself, since a failed
+// blob is stored and never parsed again.
+func (r Result) ServedAll() bool {
+	return r.Status == "" && !slices.ContainsFunc(r.Notes, func(n string) bool {
+		return LowerBoundNote(n) || parseFailureNote(n)
+	})
 }
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
@@ -71,12 +99,34 @@ type Options struct {
 // Query applies Include to slash-separated paths relative to Root, before
 // counting or paging. An empty MatchIn means name. Kind def selects all
 // definitions, including those with a more specific kind.
+//
+// An empty Pattern on Manager.Search selects outline mode: every scoped
+// definition, ordered by (path, start_line) across both tiers rather than
+// tier first, read without a trigram prefilter. Tier counts stay exact.
+// SearchText and SearchUsage still require a non-empty Pattern.
 type Query struct {
 	Pattern, MatchIn         string
 	Kinds                    []string
 	Literal, CaseInsensitive bool
 	Offset, Limit            int
 	Include                  func(string) bool
+	// Scope, when non-empty, is a LocalPath-shaped root-relative slash path
+	// that narrows what is read: ScopeFile selects exactly that file,
+	// otherwise the directory and everything beneath it. Manager.Search
+	// applies it as a SQL path predicate; SearchText and SearchUsage pass it
+	// to git grep as a literal, top-anchored pathspec. It only narrows:
+	// Include stays the protection and glob authority, and an empty Scope
+	// searches the whole worktree.
+	Scope     string
+	ScopeFile bool
+	// SkipIndexed, honored by SearchText only, leaves out every regular
+	// file Indexable reports true that is small enough for the index to
+	// extract (maxExtractSourceBytes), so the text tier answers only files
+	// the index does not extract definitions from. It does not tell mapped
+	// from unmapped paths: a caller sets it only for a file set the index
+	// maps (never respectIgnore false) and only while Result.ServedAll
+	// holds. Other searches ignore it.
+	SkipIndexed bool
 }
 
 // Symbol holds a body-elided declaration with an inclusive, one-based span.

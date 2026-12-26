@@ -474,8 +474,9 @@ func stampUpdatedFacts(state *State, blocks map[string]*TopicView, loc *time.Loc
 		touch(doc.Name, doc.ChangedAt)
 		touch(doc.Name, doc.RecapAt)
 		touch(doc.Name, facts[doc.Name].UpdatedAt)
+		// A stored topic recap wins over the head entry (TopicView.Summary).
 		at, summary := doc.RecapAt, doc.Recap
-		if head := facts[doc.Name].Head; head != nil {
+		if head := facts[doc.Name].Head; head != nil && doc.Recap == "" {
 			at, summary = head.At, head.Summary()
 		}
 		if t, err := time.Parse(time.RFC3339Nano, at); err == nil && summary != "" {

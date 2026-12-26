@@ -19,11 +19,17 @@ import (
 // files) and the text tier to hide it exactly as raw fs.grep does.
 
 // fsSymbolProtectedCounts asserts one kind page: the definition names, the
-// confirmed and text counts, and that no protected marker appears in either
-// the JSON or the bounded text reply.
-func fsSymbolProtectedCounts(t *testing.T, fx *fsFixture, label string, wantDefs []string, wantConfirmed, wantText int, leaks ...string) {
+// confirmed and text counts (narrowText under respect_gitignore=true, when
+// the healthy index narrows the text tier; fullText under false, which keeps
+// the full fallback), and that no protected marker appears in either the
+// JSON or the bounded text reply.
+func fsSymbolProtectedCounts(t *testing.T, fx *fsFixture, label string, wantDefs []string, wantConfirmed, narrowText, fullText int, leaks ...string) {
 	t.Helper()
 	for _, ignore := range []bool{true, false} {
+		wantText := fullText
+		if ignore {
+			wantText = narrowText
+		}
 		args := fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", ignore)
 		out := fsSymbolCall(t, fx, args)
 		if got := fsSymbolDefNames(out); !slices.Equal(got, wantDefs) || out.Counts.Confirmed != wantConfirmed ||
@@ -31,7 +37,7 @@ func fsSymbolProtectedCounts(t *testing.T, fx *fsFixture, label string, wantDefs
 			t.Fatalf("%s respect_gitignore=%v: defs %v, %+v", label, ignore, fsSymbolDefNames(out), out)
 		}
 		delete(args, "format")
-		text, failed := fx.call("fs.grep", args)
+		text, failed := fx.call("code.symbols", args)
 		want := fmt.Sprintf("counts: {confirmed: %d, exact: 0, candidates: 0, text: %d}", wantConfirmed, wantText)
 		if failed || !strings.Contains(text, want) || !strings.Contains(text, "pub.txt") {
 			t.Fatalf("%s respect_gitignore=%v text reply, want %q: %v %s", label, ignore, want, failed, text)
@@ -78,17 +84,19 @@ func TestFSSymbolCredentialAliasSpellingsStayInvisible(t *testing.T) {
 		{"link outside the worktree to the base", direct},
 	} {
 		// Each case starts from a warm index that serves the base's rows, so
-		// the hidden verdict comes from this call's Include and openers.
+		// the hidden verdict comes from this call's Include and openers. The
+		// healthy index's text tier reads only the .txt files ((9123));
+		// respect_gitignore=false keeps the full fallback over every file.
 		t.Setenv("GH_CONFIG_DIR", unprotected)
 		fsSymbolProtectedCounts(t, fx, tc.name+" unprotected",
-			[]string{"HelloFresh", "HelloPublic", "HelloSecret"}, 3, 5)
+			[]string{"HelloFresh", "HelloPublic", "HelloSecret"}, 3, 2, 5)
 
 		t.Setenv("GH_CONFIG_DIR", tc.base)
 		if text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello"}); failed ||
 			strings.Contains(text, "ghconf") || !strings.Contains(text, "pub.txt") {
 			t.Fatalf("%s: raw grep does not hide the fixture: %v %s", tc.name, failed, text)
 		}
-		fsSymbolProtectedCounts(t, fx, tc.name, []string{"HelloPublic"}, 1, 2,
+		fsSymbolProtectedCounts(t, fx, tc.name, []string{"HelloPublic"}, 1, 1, 2,
 			"ghconf", "Secret", "Fresh", "token")
 	}
 }
@@ -123,12 +131,12 @@ func TestFSSymbolCredentialScanBudgetFailsTheCall(t *testing.T) {
 		!strings.Contains(text, "scan budget") {
 		t.Fatalf("raw grep did not fail on the scan budget: %v %s", failed, text)
 	}
-	text, failed := fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "kind": "fn", "format": "json"})
+	text, failed := fx.call("code.symbols", map[string]any{"path": ".", "pattern": "Hello", "kind": "fn", "format": "json"})
 	if !failed || !strings.Contains(text, "scan budget") {
 		t.Fatalf("kind mode did not fail on the scan budget: %v %s", failed, text)
 	}
 	// The usage classifier reads through the same guarded opener.
-	text, failed = fx.call("fs.grep", map[string]any{"path": ".", "pattern": "Hello", "kind": "possible_call", "format": "json"})
+	text, failed = fx.call("code.symbols", map[string]any{"path": ".", "pattern": "Hello", "kind": "possible_call", "format": "json"})
 	if !failed || !strings.Contains(text, "scan budget") {
 		t.Fatalf("usage kinds did not fail on the scan budget: %v %s", failed, text)
 	}
@@ -165,6 +173,10 @@ func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
 	fsSymbolUseGoGrammar(t, fx, blobDir)
 	mustWrite(t, fx.root, "a.go", "package a\n\nfunc f() {\n\tHelloPublic()\n}\n")
 	mustWrite(t, fx.root, "ghconf/secret.go", "package ghconf\n\nfunc g() {\n\tHelloSecret()\n}\n")
+	// The healthy index's text tier reads only files it does not extract
+	// ((9123)), so .txt files carry the text tier's share of the check.
+	mustWrite(t, fx.root, "pub.txt", "HelloPublic\n")
+	mustWrite(t, fx.root, "ghconf/hosts.txt", "HelloSecret token\n")
 	fsSymbolCommit(t, fx.root)
 	mustWrite(t, fx.root, "ghconf/fresh.go", "package ghconf\n\nfunc h() {\n\tHelloFresh() // token\n}\n")
 
@@ -187,7 +199,7 @@ func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
 				t.Fatalf("%s %v rows %q, want %q: %+v", label, kind, got, want, out)
 			}
 			delete(args, "format")
-			text, failed := fx.call("fs.grep", args)
+			text, failed := fx.call("code.symbols", args)
 			if failed {
 				t.Fatalf("%s %v: %s", label, kind, text)
 			}
@@ -199,9 +211,9 @@ func TestFSSymbolUsageCredentialFilesStayInvisible(t *testing.T) {
 		}
 	}
 	t.Setenv("GH_CONFIG_DIR", unprotected)
-	check("unprotected", []string{"t1 a.go", "t1 ghconf/fresh.go", "t1 ghconf/secret.go", "t3 a.go", "t3 ghconf/fresh.go", "t3 ghconf/secret.go"})
+	check("unprotected", []string{"t1 a.go", "t1 ghconf/fresh.go", "t1 ghconf/secret.go", "t3 ghconf/hosts.txt", "t3 pub.txt"})
 	for _, base := range []string{filepath.Join(fx.root, "ghconf"), filepath.Join(alias, "ghconf")} {
 		t.Setenv("GH_CONFIG_DIR", base)
-		check(base, []string{"t1 a.go", "t3 a.go"}, "ghconf", "Secret", "Fresh", "token")
+		check(base, []string{"t1 a.go", "t3 pub.txt"}, "ghconf", "Secret", "Fresh", "token")
 	}
 }

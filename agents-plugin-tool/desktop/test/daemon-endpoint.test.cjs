@@ -204,6 +204,20 @@ test('full stop classification follows endpoint.rs', () => {
   assert.deepEqual(ep.classifyFullStop(500, Buffer.from('x')), { kind: 'unknown' });
 });
 
+test('a stopped answer carries the daemon\'s external-client count only when it is valid', () => {
+  const body = value => Buffer.from(JSON.stringify(value));
+  const stopped = extra => ep.classifyFullStop(202, body({ shutting_down: true, remaining: [], ...extra }));
+  assert.deepEqual(stopped({ proxy_sessions: 3 }), { kind: 'stopped', proxySessions: 3 });
+  assert.deepEqual(stopped({ proxy_sessions: 0 }), { kind: 'stopped', proxySessions: 0 });
+  // An older daemon omits the field: unknown, never a guessed zero.
+  assert.deepEqual(stopped({}), { kind: 'stopped' });
+  for (const malformed of [-1, 1.5, '2', null, true, [1], { n: 1 }, 2 ** 60]) {
+    assert.deepEqual(stopped({ proxy_sessions: malformed }), { kind: 'stopped' }, JSON.stringify(malformed));
+  }
+  // The count never turns a refusal into a stop.
+  assert.deepEqual(ep.classifyFullStop(202, body({ shutting_down: false, remaining: [], proxy_sessions: 1 })), { kind: 'unknown' });
+});
+
 test('waitStopped polls with injected timers until the record is gone', async (t) => {
   const { root, state, io } = await dashboard(t);
   const daemon = await ep.discoverAt(root, io);

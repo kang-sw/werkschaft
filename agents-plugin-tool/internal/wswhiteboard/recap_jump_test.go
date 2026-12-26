@@ -40,7 +40,7 @@ func TestRecapJumpButtonNamesItsLogRow(t *testing.T) {
 // A panel recap jumps to its immutable eN version, not just its stable pN.
 func TestPanelRecapJumpNamesExactVersion(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="panel-only"><wb:panel name="plan" recap="Draft">draft</wb:panel><wb:panel name="plan" recap="Final [see](https://example.com)">final</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="panel-only"><wb:panel name="plan" title="Draft">draft</wb:panel><wb:panel name="plan" title="Final [see](https://example.com)">final</wb:panel></wb:topic>`)
 	head := st.Topics[0].LatestSummary()
 	if head == nil || head.Kind != EntryPanel || head.ID == "e1" {
 		t.Fatalf("head is not the latest panel version: %+v", head)

@@ -187,6 +187,11 @@ type ProxySession interface {
 type proxyConn struct {
 	stream  io.ReadWriteCloser
 	session ProxySession
+	// launcher marks a raw-stream session from a stdio launcher
+	// (ProxyPath), which can recover a successor daemon on its own; a
+	// token session (ProxyHTTPPath) is a daemon-hosted harness with no
+	// launcher between it and the daemon.
+	launcher bool
 }
 
 // proxyStream is the hijacked connection: reads go through the buffered
@@ -270,7 +275,7 @@ func (d *Daemon) serveProxyConn(conn net.Conn, reader *bufio.Reader) {
 		return
 	}
 	stream := &proxyStream{r: reader, conn: conn}
-	pc := &proxyConn{stream: stream, session: session}
+	pc := &proxyConn{stream: stream, session: session, launcher: true}
 	if !d.addProxyConn(pc) {
 		writeProxyAccept(conn, ProxyAccept{Reason: "daemon is shutting down"})
 		_ = conn.Close()
@@ -363,6 +368,20 @@ func (d *Daemon) ProxySessions() int {
 	d.proxyMu.Lock()
 	defer d.proxyMu.Unlock()
 	return len(d.proxyConns)
+}
+
+// launcherProxySessions counts the open launcher (raw-stream) sessions:
+// the full-stop answer's external-client signal (FullStopResult).
+func (d *Daemon) launcherProxySessions() int {
+	d.proxyMu.Lock()
+	defer d.proxyMu.Unlock()
+	n := 0
+	for pc := range d.proxyConns {
+		if pc.launcher {
+			n++
+		}
+	}
+	return n
 }
 
 // drainProxy is Close's hosted-session step: no new session is admitted,

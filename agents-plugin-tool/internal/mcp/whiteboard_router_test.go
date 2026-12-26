@@ -495,7 +495,7 @@ func TestWhiteboardRouterDirect(t *testing.T) {
 				}
 			}
 			mcpResearchText(t, executeRPC(f.ctx, w.Server, "whiteboard.query", map[string]any{}), false)
-			const command = `<wb:topic name="design"><wb:panel name="plan" recap="Steps">Formatted plan</wb:panel></wb:topic>`
+			const command = `<wb:topic name="design"><wb:panel name="plan" title="Steps">Formatted plan</wb:panel></wb:topic>`
 			if writable {
 				mcpResearchText(t, w.apply(command), false)
 				if entry := f.entries(t)[0]; entry.InputsFloor != rec.ID() || entry.PanelID == "" {

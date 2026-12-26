@@ -326,7 +326,7 @@ func TestTopicStateNumericOrderAndBoundedOldClose(t *testing.T) {
 	// Real accepted authoring paths cannot supply raw system provenance.
 	s = stateBoard(t)
 	stateApply(t, s, stateCommand("waiting", ""), stateNow)
-	stateApply(t, s, `<wb:topic name="Work"><wb:log>Topic closed: authored log</wb:log><wb:panel recap="Topic closed: recap">Topic closed: panel</wb:panel><wb:add class="check"><wb:title>Topic closed: item</wb:title></wb:add></wb:topic><wb:answer id="1" value="ok">Topic closed: answer</wb:answer>`, stateNow)
+	stateApply(t, s, `<wb:topic name="Work"><wb:log>Topic closed: authored log</wb:log><wb:panel title="Topic closed: recap">Topic closed: panel</wb:panel><wb:add class="check"><wb:title>Topic closed: item</wb:title></wb:add></wb:topic><wb:answer id="1" value="ok">Topic closed: answer</wb:answer>`, stateNow)
 	if s.TopicStates()["Work"].State.Value != StateWaiting {
 		t.Fatal("authored text reset state")
 	}

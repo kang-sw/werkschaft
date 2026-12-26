@@ -94,7 +94,9 @@ const [base, controls] = process.argv.slice(2);
         })));
         const release = page.locator('.wb-oq-top .oq-updates');
         if (await release.isVisible()) await release.click();
-        await page.locator('.wb-entry').filter({hasText:'Append'}).waitFor();
+        // The appended log lands folded in a 1-line fold run; its visible
+        // witness is the run's summary preview.
+        await page.locator('details.wb-lfold .wb-fpv').filter({hasText:'Append'}).waitFor();
       }
       catch (error) {
         console.error('legacy diagnostics',await page.evaluate(() => ({queries:__richQueries,messages:__richMessages,
@@ -199,6 +201,12 @@ const [base, controls] = process.argv.slice(2);
 
     // With no selection, even consecutive rewrites of an exposed row are immediate.
     await open('reset');
+    // The system row e2 lands in a closed 1-line fold run beside the log
+    // ((7595)=a), where system events stay hidden until shown; the reader
+    // expands the run and shows its system events so the row is exposed.
+    const e2fold = page.locator('details.wb-lfold:has(#e2)');
+    await e2fold.locator(':scope > summary').click();
+    await e2fold.locator('.wb-fsys').click();
     await page.locator('#e2').scrollIntoViewIfNeeded();
     for (let i=0;i<2;i++) {
       await page.evaluate(() => {

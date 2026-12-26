@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: e9a4b5f566b4b2d4
 sage-review-completeness-reviewed: e9a4b5f566b4b2d4
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # Fix Full-Quit Successor Daemon Report Timing vs Launcher Recovery
@@ -58,6 +59,10 @@ Because launcher recovery sleeps at least 3 s and may stay in a 20 s swap grace 
 - **(8804) [technical] confirmed (auto-confirmed from design review, autonomous):** Every path that lacks a trustworthy `proxySessions` count degrades to the single 1.5 s probe: the `close.cjs` fallback branch (`outcome.successor === undefined` means the runtime did not probe and carries no count), an older daemon omitting `proxy_sessions`, a malformed value, and a `_rescueRemoteLocks` replacement outcome that does not carry the count.
 - **(8805) [technical] confirmed (auto-confirmed from design review, autonomous):** `_logFullStopOutcome` records the successor-probe mode as one closed-set token `polled | short | unknown` (never the raw count or body), so a missed successor is diagnosable.
 - **(8806) [technical] confirmed (auto-confirmed from design review, autonomous):** The ~25 s wait when `proxy_sessions > 0` but no successor appears is the accepted cost of `(3731)` (`FULL_STOP_BOUND_MS` = 180 s is unaffected). If the implementer adds a "waiting for background clients" status, its text goes into both en and ko `i18n.cjs` catalogs with identical keys and placeholders (per 347698e954).
+- **Compatibility tier [technical] (implementer, 2026-12-26):** T1, recorded as `ai-docs/manuals/release-compatibility.md` row 105 (next-row counter 106). If another branch claims 105 on `develop` first, renumber only this branch's new row at landing; never renumber rows already on `develop`.
+- **Counting scope [technical] (implementer, 2026-12-26):** `proxy_sessions` counts launcher raw-stream `/mcp` sessions only (`proxyConn.launcher`, `launcherProxySessions()`). Token-scoped `/mcp/session` sessions are excluded, because the unfiltered `Daemon.ProxySessions()` also counts them and the 25 s poll would then fire on hosted-agent quits. The exported `ProxySessions()` keeps its total-count meaning for its existing callers. Electron carries the count on the 202 `stopped` outcome only; the 409 count stays on the wire.
+  - **Accepted cost (review, 2026-12-26):** daemon-hosted harnesses that run the stdio launcher still connect over the raw stream, so they are counted too. A quit that races their socket teardown can wait the bounded 25 s without a successor, which `(8806)` accepts.
+- **Poll bound [technical] (review round 1, 2026-12-26):** `_pollSuccessor` is capped at `ceil(SUCCESSOR_POLL_WINDOW_MS / SUCCESSOR_POLL_MS)` reads in addition to the wall-clock deadline, so a backward clock step cannot stretch the window.
 
 ## Prior Decisions
 
@@ -100,3 +105,37 @@ Verification boundary:
 - `daemon-endpoint.test.cjs` covers `proxy_sessions` present, zero, absent (older daemon) and malformed in a 202 answer.
 - Daemon: targeted `go test ./internal/wsdashboard -run '^(<touched shutdown-all tests>)$'` asserting `proxy_sessions` on 202 and 409 answers (no unfiltered `-race` on the `internal/wsdashboard` mega-package, per policy `(7569)=a`).
 - Packaged or real Electron verification on the ThinkPad Windows host (`(8802)`; never a windowed Electron on the Home Mac) confirming the successor report fires when an isolated launcher client recovers a daemon after Full Quit.
+
+### Result (318ddc06c6) - 2026-12-26
+
+Landed on `impl/develop/waltz-yoyo-quirk` (base `706230d1b5`): `efdb1d37e9` implementation, `318ddc06c6` review repairs.
+
+- Daemon: `FullStopResult` gains the additive integer `proxy_sessions`, set in `handleShutdownAll` on both 409 and 202 (on 202, before `go d.Close()`). The count comes from the new `launcherProxySessions()`, which counts only launcher raw-stream `/mcp` sessions (`proxyConn.launcher`).
+- Electron:
+  - `classifyFullStop()` carries `proxySessions` on a 202 only when it is a non-negative safe integer.
+  - Ordinary Full Quit (`fullStop()` → `_stopDaemon(…, { pollSuccessor: true })`) polls `successor()` every `SUCCESSOR_POLL_MS` (1 s) from the confirmed exit. The poll is bounded by `SUCCESSOR_POLL_WINDOW_MS` (25 s) and by a 25-read cap, and it stops at the first hit.
+  - The count drives the probe: when it is 0 the stop keeps the single `SUCCESSOR_GRACE_MS` probe; when it is unknown or malformed it keeps the legacy single probe.
+  - A throwing `successor()` reads as no successor on both probe paths.
+  - `_logFullStopOutcome` adds the closed-set token `successorProbe=polled|short|unknown`.
+- Cutover is unaffected: on `develop` it stops through `stopPriorDaemonDirect` and never reaches `_stopDaemon`, so `(8801)` holds structurally. The `close.cjs` fallback changed only in a comment.
+- Release compatibility: row 105 (T1); the next-row counter is now 106.
+
+Verification:
+
+- Home Mac:
+  - `node --test test/close.test.cjs test/runtime-manager.test.cjs test/daemon-endpoint.test.cjs test/remote-lock-cutover.test.cjs` passes 183/183 at `318ddc06c6`. The backward-clock bound test fails once the read cap is removed (mutation check).
+  - `go vet ./internal/wsdashboard ./internal/wsagent` is clean.
+  - `go test ./internal/wsdashboard -run '^(TestFullStop.*|TestProxy.*|TestOrdinaryShutdownLeavesTheHolders|TestUnexemptMachinePostIsLoginRequired)$'` passes at `efdb1d37e9`; no Go file changed after that commit.
+  - Full desktop suite at `efdb1d37e9`: 1250 pass / 8 fail / 6 skip. All 8 failures are Windows packaging tests that fail with `Cannot find module 'resedit'`, because the worktree has no `desktop/node_modules`; they are disjoint from this change.
+- ThinkPad, real Electron 45.3.2 (`(8802)`). The commit was shipped as a `git archive`, and `git get-tar-commit-id` read `efdb1d37e9b34a…` on the host. The win32 daemon package was assembled from the same commit (`ws-mcp.exe` sha256 `b50ed47b…`, verified on the host). Runs used isolated HOME/LOCALAPPDATA/WS_CACHE_HOME, one stdio launcher MCP client, and tray Full Quit clicked through a scratch hook.
+  - At `efdb1d37e9`: `shell.log` shows `full-stop outcome (kind=stopped exited=true successorProbe=polled)`. The successor info dialog ("…started a new empty background service (version 0.57.0-dev)") appeared 5.4 s after the click, and Electron exited with code 0.
+  - Control with the `706230d1b5` electron sources: `full-stop outcome (kind=stopped exited=true)`, no successor dialog, and exit after 2.5 s, even though the launcher did start a successor daemon. This reproduces the original miss.
+  - `318ddc06c6` only adds the poll's read cap, which is unit-covered; the ThinkPad run was not repeated for it.
+- Review: full, four `:large` lenses over `706230d1b5..efdb1d37e9`.
+  - Round 1: correctness, test and performance were clean. Fit raised one Important (the stale next-row counter), which `318ddc06c6` fixes.
+  - Round 2 (correctness `:large`, `efdb1d37e9..318ddc06c6`): clean.
+
+
+## Resolution (2026-12-26)
+
+Full Quit polls for a launcher-recovered successor within 25 s when /shutdown/all reports launcher proxy sessions; verified on ThinkPad real Electron.

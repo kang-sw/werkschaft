@@ -5,7 +5,7 @@ import "github.com/kang-sw/devenv/internal/wsconfig"
 var codeIndexEnabledKey = declaredConfigKey{
 	Key: wsconfig.ItemCodeIndexEnabled, Type: declaredTypeBoolean,
 	DefaultScope: wsconfig.ScopeGlobal, Default: "true", DefaultValue: true,
-	Description: "Build the machine-shared symbol index that fs.grep kind and match_in search. Global only; builtin true. Set false to fall back to plain text search.",
+	Description: "Build the machine-shared symbol index that code.symbols searches. Global only; builtin true. Set false to fall back to plain text search.",
 }
 
 var codeIndexGrammarMirrorURLKey = declaredConfigKey{

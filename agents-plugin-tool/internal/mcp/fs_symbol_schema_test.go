@@ -10,7 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
-// fsSymbolAllKinds is every fs.grep kind value in declaration order: Group A
+// fsSymbolAllKinds is every code.symbols kind value in declaration order: Group A
 // definitions, then Group B usage and Group C lexical zone kinds.
 var fsSymbolAllKinds = []string{
 	"def", "fn", "method", "type", "const", "var", "macro", "test",
@@ -18,24 +18,53 @@ var fsSymbolAllKinds = []string{
 	wscodeindex.KindCode, wscodeindex.KindComment, wscodeindex.KindString,
 }
 
-func fsGrepToolDefinition(t *testing.T) map[string]any {
+func toolDefinitionNamed(t *testing.T, name string) map[string]any {
 	t.Helper()
 	for _, tool := range tools() {
-		if tool["name"] == "fs.grep" {
+		if tool["name"] == name {
 			return tool
 		}
 	}
-	t.Fatal("tools() has no fs.grep")
+	t.Fatalf("tools() has no %s", name)
 	return nil
 }
 
-// TestFSGrepSchemaKindUnionFitsCap: the fs.grep wire schema lists all 15
-// kinds on the single-string branch, keeps the array branch a plain string
-// list (validated server-side), and stays within toolSchemaByteCap on the
-// ws and wsflow surfaces.
-func TestFSGrepSchemaKindUnionFitsCap(t *testing.T) {
+// TestFSGrepSchemaHasNoSymbolParams: fs.grep is a pure text grep. Its wire
+// schema declares neither kind nor match_in and its return shape is
+// TextGrep only; code.symbols (Tier 2) owns SymbolGrep and both params.
+func TestFSGrepSchemaHasNoSymbolParams(t *testing.T) {
 	t.Parallel()
-	tool := fsGrepToolDefinition(t)
+	for _, tc := range []struct {
+		name, shape  string
+		symbolParams bool
+	}{
+		{"fs.grep", "TextGrep", false},
+		{"code.symbols", "SymbolGrep", true},
+	} {
+		schema, _ := toolDefinitionNamed(t, tc.name)["inputSchema"].(map[string]any)
+		properties, _ := schema["properties"].(map[string]any)
+		for _, param := range []string{"kind", "match_in"} {
+			if _, ok := properties[param]; ok != tc.symbolParams {
+				t.Errorf("%s schema declares %s = %v, want %v", tc.name, param, ok, tc.symbolParams)
+			}
+		}
+		meta, ok := ToolCatalogMetadata(tc.name)
+		if !ok || meta.Tier != 2 || !strings.HasPrefix(meta.ReturnShape, tc.shape+";") {
+			t.Errorf("%s catalog: ok=%v tier=%d shape=%.40q, want tier 2 %s", tc.name, ok, meta.Tier, meta.ReturnShape, tc.shape)
+		}
+		if tc.name == "fs.grep" && strings.Contains(meta.ReturnShape, "SymbolGrep") {
+			t.Errorf("fs.grep still advertises SymbolGrep: %s", meta.ReturnShape)
+		}
+	}
+}
+
+// TestCodeSymbolsSchemaKindUnionFitsCap: the code.symbols wire schema lists
+// all 15 kinds on the single-string branch, keeps the array branch a plain
+// string list (validated server-side), and stays within toolSchemaByteCap on
+// the ws and wsflow surfaces.
+func TestCodeSymbolsSchemaKindUnionFitsCap(t *testing.T) {
+	t.Parallel()
+	tool := toolDefinitionNamed(t, "code.symbols")
 	for _, v := range []struct {
 		label string
 		def   map[string]any
@@ -49,9 +78,9 @@ func TestFSGrepSchemaKindUnionFitsCap(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%s fs.grep: %d B", v.label, size)
+		t.Logf("%s code.symbols: %d B", v.label, size)
 		if size > toolSchemaByteCap {
-			t.Errorf("%s fs.grep schema %d B over the %d B cap", v.label, size, toolSchemaByteCap)
+			t.Errorf("%s code.symbols schema %d B over the %d B cap", v.label, size, toolSchemaByteCap)
 		}
 	}
 	data, err := json.Marshal(tool["inputSchema"])
@@ -87,11 +116,11 @@ func TestFSGrepSchemaKindUnionFitsCap(t *testing.T) {
 	}
 }
 
-// TestFSGrepDocKeepsFullKindUnion: ws/doc shows every one of the 15 kind
+// TestCodeSymbolsDocKeepsFullKindUnion: ws/doc shows every one of the 15 kind
 // literals and the Array<...> form for kind. (ws/doc derives parameter
 // types from the wire schema, whose array branch is a plain string list
 // validated server-side, so the array renders as Array<string>.)
-func TestFSGrepDocKeepsFullKindUnion(t *testing.T) {
+func TestCodeSymbolsDocKeepsFullKindUnion(t *testing.T) {
 	setupMailboxTestEnv(t)
 	t.Setenv(envAllowedTools, "")
 	s := newWSFlowDocServer(t.TempDir())
@@ -110,7 +139,19 @@ func TestFSGrepDocKeepsFullKindUnion(t *testing.T) {
 			Description string `json:"description"`
 		} `json:"parameters"`
 	}
+	isKind := func(p struct {
+		Name        string `json:"name"`
+		Type        string `json:"type"`
+		Description string `json:"description"`
+	}) bool {
+		return p.Name == "kind" || p.Name == "match_in"
+	}
 	docJSON(t, s, key, map[string]any{"tool": "fs.grep"}, &detail)
+	if slices.ContainsFunc(detail.Parameters, isKind) || strings.Contains(detail.Signature, "kind") {
+		t.Fatalf("ws/doc fs.grep still has a symbol param: %+v", detail)
+	}
+	detail.Parameters, detail.Signature = nil, ""
+	docJSON(t, s, key, map[string]any{"tool": "code.symbols"}, &detail)
 	i := slices.IndexFunc(detail.Parameters, func(p struct {
 		Name        string `json:"name"`
 		Type        string `json:"type"`
@@ -119,7 +160,7 @@ func TestFSGrepDocKeepsFullKindUnion(t *testing.T) {
 		return p.Name == "kind"
 	})
 	if i < 0 {
-		t.Fatalf("ws/doc fs.grep has no kind param: %+v", detail)
+		t.Fatalf("ws/doc code.symbols has no kind param: %+v", detail)
 	}
 	kind := detail.Parameters[i]
 	for _, k := range fsSymbolAllKinds {

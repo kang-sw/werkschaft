@@ -22,7 +22,7 @@ func TestTopicUpdateDefaultCreationPathsAndExplicitOverrides(t *testing.T) {
 		{"item", "", `<wb:add class="check"><wb:title>Check</wb:title></wb:add>`},
 		{"body", "", `<wb:body>Content</wb:body>`},
 		{"log", "", `<wb:log>Ready</wb:log>`},
-		{"panel", "", `<wb:panel recap="Design">Payload</wb:panel>`},
+		{"panel", "", `<wb:panel title="Design">Payload</wb:panel>`},
 		{"tickets", `tickets="261115-feat-example"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

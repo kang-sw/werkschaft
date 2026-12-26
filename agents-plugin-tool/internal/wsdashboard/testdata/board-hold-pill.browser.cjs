@@ -74,6 +74,16 @@ let heldNavigationScenarioRuns = 0;
       async function geometry() {
         return page.evaluate(() => ({scroll: window.__holdScroller().scrollTop, topics: [...document.querySelectorAll('section.topic')].map(n => ({name: n.dataset.topic, y: n.getBoundingClientRect().top, h: n.getBoundingClientRect().height}))}));
       }
+      // Logs land in closed 1-line fold runs ((7595)=a), which expose no row;
+      // a reader expands a topic's runs to read (and protect) its notes.
+      // Open them in place: a pointer click would first scroll the strip
+      // into view, and that scroll alone leaves (releases) the current card.
+      async function expandFolds(topic) {
+        await page.evaluate(topic => {
+          for (const d of document.querySelectorAll('section[data-topic="' + topic + '"] details.wb-lfold:not([open])')) d.open = true;
+        }, topic);
+        await page.locator('section[data-topic="' + topic + '"] details.wb-lfold[open] .wb-entry').first().waitFor();
+      }
       async function update(topic, close = false, rise = false) {
         const receipt = await page.evaluate(async ({topic, close, rise}) => {
           const r = await fetch('/update?topic=' + topic + (close ? '&close=1' : '') + (rise ? '&rise=1' : ''), {method: 'POST'});
@@ -160,7 +170,9 @@ let heldNavigationScenarioRuns = 0;
       const freeCanvas = await page.evaluate(() => window.WsBoardAnchor.free());
       assert.equal(freeCanvas, !documentMode, 'fixture uses the intended board mode');
       // Designated-Y holds other visible topics too. The document-scrolled
-      // fallback still holds only the current topic.
+      // fallback still holds only the current topic. The reader has expanded
+      // T05's notes so the update changes exposed rows.
+      await expandFolds('T05');
       await update('T05');
       assert.equal(await label.textContent(), freeCanvas ? '보드 업데이트 2' : '보드 업데이트 1');
       const nextTopic = page.locator('section[data-topic="T05"]');
@@ -205,6 +217,7 @@ let heldNavigationScenarioRuns = 0;
       await capture('after-click', {upd: 0, open: 0, ans: 0});
       await page.waitForFunction(() => !document.querySelector('.board-fresh'));
       // Pending at top: current card T01 is staged until explicit apply.
+      await expandFolds('T01');
       await page.evaluate(() => {window.__holdScroller().scrollTop = 0;});
       await frames(18);
       const topBefore = await geometry();

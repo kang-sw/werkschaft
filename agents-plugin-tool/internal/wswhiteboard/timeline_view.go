@@ -24,11 +24,17 @@ type inputHeader struct {
 // answer to show inline when the message carried no text of its own.
 type inputChip struct{ ID, Answer string }
 
+// timelineRow is one history row. A fold row (one 1-line run row, (8405))
+// carries its events in Page.Runs[0].Systems, which give the run its
+// system:<first entry> identity, counts and preview, and Members: the
+// unfolded rows behind those events, in order, each still rendering its own
+// ask, answer or entry template inside the fold.
 type timelineRow struct {
 	Key, From, To, Reasked, AnswerTarget string
 	Page                                 EntryPage
 	Item                                 *ItemView
 	Created                              []timelineRow
+	Members                              []timelineRow
 	Ask, Answer, LatestAnswer            bool
 	Clock, At                            string
 	Ms                                   int64
@@ -100,6 +106,7 @@ func cloneTimelineRows(rows []timelineRow) []timelineRow {
 		r.Page = cloneEntryPage(r.Page)
 		r.Item = cloneItemViewPtr(r.Item)
 		r.Created = cloneTimelineRows(r.Created)
+		r.Members = cloneTimelineRows(r.Members)
 		r.Inputs = cloneInputHeaders(r.Inputs)
 		out[i] = r
 	}
@@ -233,7 +240,7 @@ func estimateRowsBytes(rows []timelineRow) int {
 	n := 0
 	for i := range rows {
 		r := &rows[i]
-		n += 256 + len(r.Key) + estimateItemBytes(r.Item) + estimateRowsBytes(r.Created)
+		n += 256 + len(r.Key) + estimateItemBytes(r.Item) + estimateRowsBytes(r.Created) + estimateRowsBytes(r.Members)
 		for _, h := range r.Inputs {
 			n += 128 + len(h.InboxID) + len(h.Excerpt)
 			for _, id := range h.ChipIDs {
@@ -477,10 +484,19 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 				}
 			}
 		}
-		// Fold Bar B: an eligible row joins its neighbours' fold
-		// (appendTimelineRow); asks, answers and every other row stay shown.
-		if !r.Ask && !r.Answer && foldEligible(e) {
-			r.Page.Runs = []EntryRun{{Systems: []EntryView{e}}}
+		// 1-line event folding ((7595)=a, (8401), (8405)): every log and
+		// system event row, asks and owner answers included, becomes a member
+		// of a fold row that joins its neighbours' fold (appendTimelineRow).
+		// The owner-input headers stay on the outer row, above the fold.
+		if foldEligible(e) {
+			// The run's clock range uses the displayed clock (an owner
+			// answer shows its send time), matching any range slice of it.
+			member := r
+			member.Inputs = nil
+			shown := member.Page.Runs[0].Entry
+			r = timelineRow{Key: r.Key, From: shown.Clock, To: shown.Clock, Inputs: r.Inputs,
+				Page:    EntryPage{Count: 1, Runs: []EntryRun{{Systems: []EntryView{shown}}}},
+				Members: []timelineRow{member}}
 		}
 		rows = append(rows, r)
 	}
@@ -520,6 +536,11 @@ type timelineData struct {
 
 func (p *pageData) TimelineOf(r timelineRow) timelineData { return timelineData{r, p} }
 func (r timelineData) EntryPage() entryPageData           { return r.Page.EntryPageOf(r.timelineRow.Page) }
+
+// FoldRow is a fold row's details.system-run data (page-fold.tmpl node-fold).
+func (r timelineData) FoldRow() rowData {
+	return rowData{StreamRow: StreamRow{Systems: r.timelineRow.Page.Runs[0].Systems, Members: r.Members}, Page: r.Page}
+}
 func (r timelineData) ItemData() itemData {
 	d := r.Page.ItemOf(*r.Item)
 	if r.Event().ID == "" {

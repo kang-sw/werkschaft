@@ -10,12 +10,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// fs_symbol_prefetch.go connects ws file writes and fs.grep's symbol mode
+// fs_symbol_prefetch.go connects ws file writes and code.symbols
 // to the code index manager's background refresh. A successful fs.write or
 // fs.edit hints its target to an existing manager (never creating one), so
-// the next fs.grep sees the write without waiting for the snapshot TTL; for
+// the next code.symbols sees the write without waiting for the snapshot TTL; for
 // a root that already holds a warm snapshot, the manager may refresh it in
-// the background with Options this file prepares. On Windows, fs.grep also
+// the background with Options this file prepares. On Windows, code.symbols also
 // hands the manager a WatchPrefetch factory its subtree watcher uses after
 // an external edit.
 //
@@ -27,7 +27,7 @@ import (
 // a request, or a request's Include or openers, so the manager may hold it
 // past the call that produced it.
 
-// fsSymbolWatchPrefetch reports whether fs.grep hands the manager a
+// fsSymbolWatchPrefetch reports whether code.symbols hands the manager a
 // WatchPrefetch factory: only Windows has a subtree watcher that calls it.
 var fsSymbolWatchPrefetch = runtime.GOOS == "windows"
 
@@ -74,8 +74,8 @@ func detachFSCacheGuard(g *fsCacheGuard) *fsCacheGuard {
 }
 
 // options builds one background refresh's Options: the same worktree
-// credential link check fs.grep runs before searching (a failure skips the
-// refresh, leaving the root dirty for the next fs.grep), then a fresh
+// credential link check code.symbols runs before searching (a failure skips the
+// refresh, leaving the root dirty for the next code.symbols), then a fresh
 // guarded opener equivalent to fsSymbolScope.openIndexed.
 func (p *fsSymbolPrefetchSpec) options() (wscodeindex.Options, bool) {
 	if p == nil {
@@ -95,7 +95,7 @@ func (p *fsSymbolPrefetchSpec) options() (wscodeindex.Options, bool) {
 	}, true
 }
 
-// fsSymbolWatchPrefetchFor is the WatchPrefetch factory fs.grep passes for
+// fsSymbolWatchPrefetchFor is the WatchPrefetch factory code.symbols passes for
 // sc's root, or nil off Windows or with the index disabled. env is the
 // request's Env, copied here so the factory never shares it.
 func fsSymbolWatchPrefetchFor(sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, env []string) func() (wscodeindex.Options, bool) {
@@ -111,7 +111,7 @@ func fsSymbolWatchPrefetchFor(sc *fsSymbolScope, settings wsconfig.CodeIndexSett
 
 // hintCodeIndexWrite tells an existing code index manager that target (a
 // committed fs.write or fs.edit's canonical absolute path) changed, so the
-// next fs.grep re-reads it. key is the writing call's session key. The
+// next code.symbols re-reads it. key is the writing call's session key. The
 // caller holds no admission lock: a background refresh's Options are
 // prepared synchronously here, only for a root the manager holds warm.
 func (s *Server) hintCodeIndexWrite(target, key string) {

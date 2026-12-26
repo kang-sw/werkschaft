@@ -37,7 +37,7 @@ func TestXMLMarkdownDedent(t *testing.T) {
 		}
 	}
 	st := &State{}
-	mustApply(t, st, panelCommandXML("t", `recap="doc"`, "\n    ## Heading\n\n    - item\n"))
+	mustApply(t, st, panelCommandXML("t", `title="doc"`, "\n    ## Heading\n\n    - item\n"))
 	if got := entries(t, st, "t")[0].Text; strings.Contains(got, "    ") {
 		t.Fatalf("panel not dedented: %q", got)
 	}

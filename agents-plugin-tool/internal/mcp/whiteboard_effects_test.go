@@ -39,7 +39,7 @@ func TestWhiteboardEffectsCallingSessionWithoutAdapterTerminalAndHosted(t *testi
 			}
 			f.server.sessionHarness = strings.Split(mode, "-")[1]
 			wb := effectsWhiteboardFixture(f)
-			wb.update(t, `<wb:floor id="40"/><wb:topic name="design" label="Design"><wb:add class="check"><wb:title>Attributable `+f.keyA+`</wb:title></wb:add><wb:panel recap="Unsafe text">&lt;script&gt;alert(1)&lt;/script&gt;</wb:panel><wb:log>Committed</wb:log></wb:topic>`)
+			wb.update(t, `<wb:floor id="40"/><wb:topic name="design" label="Design"><wb:add class="check"><wb:title>Attributable `+f.keyA+`</wb:title></wb:add><wb:panel title="Unsafe text">&lt;script&gt;alert(1)&lt;/script&gt;</wb:panel><wb:log>Committed</wb:log></wb:topic>`)
 			records := effectsRecords(t, f, f.replyA)
 			if len(records) != 1 {
 				t.Fatalf("calling session entries: %+v", records)

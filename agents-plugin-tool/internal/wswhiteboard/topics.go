@@ -87,9 +87,15 @@ var ticketStemPattern = regexp.MustCompile(`^\d{6}-[\w-]+$`)
 // topic's linked stems, a space-separated list that tickets="" clears. Like a
 // label they are metadata: no recency change, no reopen, no event. A group
 // with tickets and no command must name a known topic unless it links at
-// least one stem, which makes a new topic persist.
-func applyGroup(p *problems, work *State, origins bodyOrigins, cmd command) string {
+// least one stem, which makes a new topic persist. A recap attribute sets
+// the topic's recap (setTopicRecap) and recap="" clears it
+// (clearTopicRecap); unlike tickets a recap is content, so a changed recap
+// moves the topic's recency. A group with a recap and no command must name a
+// known topic.
+func applyGroup(p *problems, work *State, origins bodyOrigins, cmd command, mark int) string {
 	scope := cmd.Scope
+	recap, hasRecap := scope.Extra("recap")
+	recap = strings.TrimSpace(recap)
 	raw, hasTickets := scope.Extra("tickets")
 	var stems []string
 	ticketsOK := true
@@ -102,14 +108,55 @@ func applyGroup(p *problems, work *State, origins bodyOrigins, cmd command) stri
 	} else if scope.Value != "" {
 		key = work.resolveTopic(scope.Value)
 		if scope.Commands == 0 && len(stems) == 0 && !work.topicKnown(key) {
-			p.Add("%s: holds no commands, and %q names no topic to clear tickets on", cmd.Label(), scope.Value)
+			if hasRecap {
+				p.Add("%s: holds no commands, and %q names no topic to set a recap on; a new topic needs a command", cmd.Label(), scope.Value)
+			} else {
+				p.Add("%s: holds no commands, and %q names no topic to clear tickets on", cmd.Label(), scope.Value)
+			}
 			return ""
 		}
 	}
 	if key != "" && hasTickets && ticketsOK {
 		work.setTopicTickets(key, stems)
 	}
+	if key != "" && hasRecap {
+		if recap == "" {
+			work.clearTopicRecap(key)
+		} else {
+			work.setTopicRecap(key, recap, mark, origins)
+		}
+	}
 	return key
+}
+
+// setTopicRecap sets topic's recap as setTopicBody sets a body: a changed
+// text marks the recap changed (RecapChanged; stampChanges stamps RecapAt),
+// so the topic's recency moves; the same text again is no change, and a
+// recap the batch brings back to the one it began with keeps that recap's
+// change mark and time. Neither the body nor the close state is touched: a
+// recap commonly accompanies the close it summarizes.
+func (s *State) setTopicRecap(topic, recap string, mark int, base bodyOrigins) {
+	if s.TopicRecap(topic) == recap {
+		return
+	}
+	d := s.topicDoc(topic)
+	if b, ok := base[topic]; ok && b.Recap == recap {
+		d.Recap, d.RecapChanged, d.RecapAt = b.Recap, b.RecapChanged, b.RecapAt
+		return
+	}
+	d.Recap, d.RecapChanged, d.RecapAt = recap, mark, ""
+}
+
+// clearTopicRecap drops topic's recap with its change time, dropping a topic
+// document left with nothing else. Like clearing a body it is no new
+// content: the topic's recency does not move forward.
+func (s *State) clearTopicRecap(topic string) {
+	i := s.topicDocIndex(topic)
+	if i < 0 || s.Topics[i].Recap == "" && s.Topics[i].RecapChanged == 0 && s.Topics[i].RecapAt == "" {
+		return
+	}
+	s.Topics[i].Recap, s.Topics[i].RecapChanged, s.Topics[i].RecapAt = "", 0, ""
+	s.dropTopicDoc(topic)
 }
 
 // ticketStems reads a tickets attribute: space-separated ticket stems, each

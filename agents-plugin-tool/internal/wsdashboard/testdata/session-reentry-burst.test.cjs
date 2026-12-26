@@ -516,7 +516,8 @@ test("dashboard-frames and dashboard-board snap unmounted/returning frames and g
   });
 
   vm.runInContext(
-    extractFunc(framesSrc, "mountFrame") +
+    extractFunc(framesSrc, "frameUnband") +
+      extractFunc(framesSrc, "mountFrame") +
       extractFunc(framesSrc, "applyFrameHeights") +
       extractFunc(boardSrc, "boardFlash"),
     ctx

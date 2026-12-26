@@ -19,7 +19,8 @@ import (
 // foldBarState is one topic of older log ranges split by replies: fold A
 // (the topic's creation and a state change among 40 logs, so it carries a
 // system toggle), reply R0, fold B (60 logs and one state change), the
-// quoted reply R1, fold C (three logs) and the latest three logs. Folds
+// quoted reply R1, fold C (five logs) and the live batch's tail run L (the
+// sixth log; every log folds, a run never crosses into the live part). Folds
 // count at their expanded height, so B fills the window and A and R0 stay
 // in the history gap. extra appends that many further logs.
 func foldBarState(t *testing.T, extra int) *State {
@@ -84,7 +85,7 @@ func foldBarPage(t *testing.T, st *State, path string) {
 // folds hold the window at their expanded height; the bar toggles by
 // keyboard with aria-expanded; expand/collapse all and the system toggle are
 // independent and reversible; a jump into a fold reveals its entry; a swap
-// restores the fold state; a fourth log folds the prior third; after a
+// restores the fold state; a further log becomes the tail run; after a
 // narrowing and a widening resize, load older cuts at fresh expanded
 // heights, not ones cached at the old width; the reply
 // card keeps its 26px rails and the shared clock gutter. Toggles and loads

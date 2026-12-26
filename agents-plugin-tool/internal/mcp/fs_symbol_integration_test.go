@@ -17,7 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// End-to-end fs.grep kind-mode coverage through the real handler. Every
+// End-to-end code.symbols coverage through the real handler. Every
 // fixture injects a manager whose grammar source is a local TLS server, so a
 // missing grammar can never reach the network: an unexpected fetch fails the
 // test instead.
@@ -163,9 +163,10 @@ func TestWidget(t *testing.T) {}
 			t.Errorf("%s: text not counted on a short page: %+v", tc.name, out)
 		}
 	}
-	// match_in signature on a miss still answers the text line.
+	// (9123): a name miss on a healthy index answers no text from the
+	// indexed file, but points to fs.grep for its raw text.
 	out := fsSymbolCall(t, fx, fsSymbolQ("int64", "kind", "def"))
-	if *out.Counts.Text != 2 || len(out.Rows) != 2 || fsSymbolRowTier(out.Rows[0]) != 3 {
+	if *out.Counts.Text != 0 || len(out.Rows) != 0 || !fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) {
 		t.Fatalf("text fill for a name miss: %+v", out)
 	}
 }
@@ -245,11 +246,12 @@ func SayHello() {}
 		args                      map[string]any
 		confirmed, exact, textHit int
 	}{
-		{"literal", fsSymbolQ("Hello", "kind", "def", "literal", true), 4, 2, 6},
-		{"regex literal", fsSymbolQ("Hello", "kind", "def"), 4, 2, 6},
-		{"case folded", fsSymbolQ("hello", "kind", "def", "case_insensitive", true), 4, 2, 6},
+		// (9123): the healthy index's text tier reads e.txt only.
+		{"literal", fsSymbolQ("Hello", "kind", "def", "literal", true), 4, 2, 2},
+		{"regex literal", fsSymbolQ("Hello", "kind", "def"), 4, 2, 2},
+		{"case folded", fsSymbolQ("hello", "kind", "def", "case_insensitive", true), 4, 2, 2},
 		{"case sensitive miss", fsSymbolQ("hello", "kind", "def"), 0, 0, 0},
-		{"kind narrows exact", fsSymbolQ("Hello", "kind", "method"), 1, 1, 6},
+		{"kind narrows exact", fsSymbolQ("Hello", "kind", "method"), 1, 1, 2},
 	} {
 		out := fsSymbolCall(t, fx, tc.args)
 		if out.Counts.Confirmed != tc.confirmed || out.Counts.Exact != tc.exact || !out.TextCounted || *out.Counts.Text != tc.textHit {
@@ -257,11 +259,11 @@ func SayHello() {}
 		}
 	}
 
-	// The combined order is 4 definitions then 6 text lines; every page
+	// The combined order is 4 definitions then 2 text lines; every page
 	// size reaches each row exactly once with stable counts.
 	base := fsSymbolQ("Hello", "kind", "def")
 	full, _ := fsSymbolSweep(t, fx, base, 100)
-	if len(full) != 10 {
+	if len(full) != 6 {
 		t.Fatalf("one page: %q", full)
 	}
 	for i, k := range full {
@@ -275,18 +277,18 @@ func SayHello() {}
 			t.Fatalf("limit %d rows %q; want %q", limit, keys, full)
 		}
 		for i, p := range pages {
-			if p.Counts.Confirmed != 4 || p.Counts.Exact != 2 || (p.TextCounted && *p.Counts.Text != 6) {
+			if p.Counts.Confirmed != 4 || p.Counts.Exact != 2 || (p.TextCounted && *p.Counts.Text != 2) {
 				t.Fatalf("limit %d page %d: %+v", limit, i, p)
 			}
 		}
 	}
 	// A page entirely inside the text tier, and one past every row.
-	out := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "def", "offset", 6, "limit", 2))
-	if len(out.Rows) != 2 || out.NextOffset != 8 || fsSymbolRowKey(out, out.Rows[0]) != full[6] {
+	out := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "def", "offset", 4, "limit", 1))
+	if len(out.Rows) != 1 || out.NextOffset != 5 || fsSymbolRowKey(out, out.Rows[0]) != full[4] {
 		t.Fatalf("text-tier page: %+v", out)
 	}
-	out = fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "def", "offset", 10))
-	if len(out.Rows) != 0 || out.NextOffset != 0 || out.Counts.Confirmed != 4 || *out.Counts.Text != 6 {
+	out = fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "def", "offset", 6))
+	if len(out.Rows) != 0 || out.NextOffset != 0 || out.Counts.Confirmed != 4 || *out.Counts.Text != 2 {
 		t.Fatalf("past the end: %+v", out)
 	}
 }
@@ -309,6 +311,11 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 	mustWrite(t, fx.root, "sub/fresh.go", "package sub\n\nfunc Hello6() {}\n")
 	mustWrite(t, fx.root, "ign/c.go", "package ign\n\nfunc Hello3() {}\n")
 	mustWrite(t, fx.root, "ign/n.txt", "Hello3 text\n")
+	// The healthy index's text tier reads only files it does not extract
+	// ((9123)): the untracked sub/u.txt. respect_gitignore=false keeps the
+	// full fallback, since the index never maps ignored files: every file
+	// above, ign/c.go and ign/n.txt included.
+	mustWrite(t, fx.root, "sub/u.txt", "Hello7 text\n")
 
 	for _, tc := range []struct {
 		name string
@@ -316,10 +323,10 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 		defs []string
 		text int
 	}{
-		{"worktree", fsSymbolQ("Hello", "kind", "fn"), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 4},
-		{"ignored widen text only", fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", false), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 6},
-		{"path", map[string]any{"path": "sub", "pattern": "Hello", "kind": "fn"}, []string{"Hello5", "Hello6"}, 2},
-		{"glob basename", fsSymbolQ("Hello", "kind", "fn", "glob", "fresh.go"), []string{"Hello6"}, 1},
+		{"worktree", fsSymbolQ("Hello", "kind", "fn"), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 1},
+		{"ignored widen text only", fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", false), []string{"Hello1Renamed", "Hello2", "Hello5", "Hello6"}, 7},
+		{"path", map[string]any{"path": "sub", "pattern": "Hello", "kind": "fn"}, []string{"Hello5", "Hello6"}, 1},
+		{"glob basename", fsSymbolQ("Hello", "kind", "fn", "glob", "fresh.go"), []string{"Hello6"}, 0},
 		{"ignored path", map[string]any{"path": "ign", "pattern": "Hello", "kind": "fn"}, []string{}, 0},
 	} {
 		out := fsSymbolCall(t, fx, tc.args)
@@ -335,6 +342,9 @@ func TestFSSymbolUntrackedIgnoredAndDirtyScope(t *testing.T) {
 		if noIgnore != (tc.args["respect_gitignore"] == false) {
 			t.Errorf("%s: notes %q", tc.name, out.Notes)
 		}
+		if noIgnore && (!slices.Contains(fsSymbolTextFiles(out), "ign/c.go") || fsSymbolHasNote(out, fsSymbolNoteTextNarrowed)) {
+			t.Errorf("%s: ignored .go file without its text hit, or a narrowed note: files %q notes %q", tc.name, fsSymbolTextFiles(out), out.Notes)
+		}
 	}
 }
 
@@ -346,6 +356,10 @@ func TestFSSymbolProtectedWorktreeFilesStayInvisible(t *testing.T) {
 	fsSymbolUseGoGrammar(t, fx, blobDir)
 	mustWrite(t, fx.root, "a.go", "package a\n\nfunc HelloPublic() {}\n")
 	mustWrite(t, fx.root, "ghconf/secret.go", "package ghconf\n\nfunc HelloSecret() {}\n")
+	// The healthy index's text tier reads only files it does not extract
+	// ((9123)): pub.txt is its one visible hit. respect_gitignore=false keeps
+	// the full fallback, which adds a.go.
+	mustWrite(t, fx.root, "pub.txt", "Hello pub\n")
 	fsSymbolCommit(t, fx.root)
 	mustWrite(t, fx.root, "ghconf/hosts.txt", "HelloSecret token\n")
 	mustWrite(t, fx.root, "ghconf/fresh.go", "package ghconf\n\nfunc HelloFresh() {}\n")
@@ -362,14 +376,18 @@ func TestFSSymbolProtectedWorktreeFilesStayInvisible(t *testing.T) {
 
 	for _, ignore := range []bool{true, false} {
 		args := fsSymbolQ("Hello", "kind", "fn", "respect_gitignore", ignore)
+		wantText := 2
+		if ignore {
+			wantText = 1
+		}
 		out := fsSymbolCall(t, fx, args)
 		if got := fsSymbolDefNames(out); !slices.Equal(got, []string{"HelloPublic"}) || out.Counts.Confirmed != 1 ||
-			*out.Counts.Text != 1 || out.IndexStatus != "" {
+			*out.Counts.Text != wantText || out.IndexStatus != "" {
 			t.Fatalf("respect_gitignore=%v: %+v", ignore, out)
 		}
 		delete(args, "format")
-		text, failed := fx.call("fs.grep", args)
-		if failed || !strings.Contains(text, "counts: {confirmed: 1, exact: 0, candidates: 0, text: 1}") {
+		text, failed := fx.call("code.symbols", args)
+		if failed || !strings.Contains(text, fmt.Sprintf("counts: {confirmed: 1, exact: 0, candidates: 0, text: %d}", wantText)) {
 			t.Fatalf("text reply: %v %s", failed, text)
 		}
 		for _, leak := range []string{"ghconf", "Secret", "Fresh", "token"} {
@@ -407,7 +425,7 @@ func TestFSSymbolRowCapLowerBoundAndScopedExclusion(t *testing.T) {
 		t.Fatalf("capped page: counts %+v next %d notes %q", out.Counts, out.NextOffset, out.Notes)
 	}
 	// The cap note leads the bounded direct text frontmatter too.
-	text, failed := fx.call("fs.grep", fsSymbolQ("CapFn", "kind", "fn"))
+	text, failed := fx.call("code.symbols", fsSymbolQ("CapFn", "kind", "fn"))
 	if failed || !strings.Contains(text, "notes:\n  - \""+capNote) || !strings.Contains(text, "text: not_counted") {
 		t.Fatalf("direct text cap note: %v %s", failed, text[:min(len(text), 1500)])
 	}
@@ -432,7 +450,8 @@ func TestFSSymbolRowCapLowerBoundAndScopedExclusion(t *testing.T) {
 		{"glob exclusion", fsSymbolQ("CapFn", "kind", "fn", "glob", "small/*.go"), "CapFnTargetWithALongerNameThatRanksLast"},
 	} {
 		out := fsSymbolCall(t, fx, tc.args)
-		if got := fsSymbolDefNames(out); !slices.Equal(got, []string{tc.want}) || out.Counts.Confirmed != 1 || len(out.Notes) != 0 {
+		if got := fsSymbolDefNames(out); !slices.Equal(got, []string{tc.want}) || out.Counts.Confirmed != 1 ||
+			!slices.Equal(out.Notes, []string{fsSymbolNoteTextNarrowed}) {
 			t.Errorf("%s: defs %q counts %+v notes %q", tc.name, got, out.Counts, out.Notes)
 		}
 	}
@@ -474,7 +493,7 @@ func TestFSSymbolGrammarDownloadingThenOfflineOverTLS(t *testing.T) {
 		t.Fatalf("downloading: %+v", out)
 	}
 	wstestutil.WaitSignal(t, "grammar fetch reached the TLS mirror", started)
-	text, failed := fx.call("fs.grep", fsSymbolQ("Hello", "kind", "fn"))
+	text, failed := fx.call("code.symbols", fsSymbolQ("Hello", "kind", "fn"))
 	if failed || !strings.Contains(text, "index_status: downloading") || !strings.Contains(text, "@a.go") {
 		t.Fatalf("downloading text: %v %s", failed, text)
 	}
@@ -494,7 +513,7 @@ func TestFSSymbolGrammarDownloadingThenOfflineOverTLS(t *testing.T) {
 	}
 }
 
-func TestDoFSGrepSymbolPreflightAndTypedReturn(t *testing.T) {
+func TestDoCodeSymbolsPreflightAndTypedReturn(t *testing.T) {
 	t.Parallel()
 	fx := fsSymbolGoFixture(t)
 	enableCatalogMode(t, fx.s, fx.key)
@@ -503,19 +522,19 @@ func TestDoFSGrepSymbolPreflightAndTypedReturn(t *testing.T) {
 
 	got := doMap(t, fx, `const out = {};
 for (const [name, args] of [["kind", {kind: "bogus"}], ["array", {kind: ["fn", "call"]}], ["match_in", {kind: "fn", match_in: "body"}], ["limit", {kind: "fn", limit: "2"}]]) {
-  try { ws.fs.grep(Object.assign({path: ".", pattern: "Hello"}, args)); out[name] = "returned"; } catch (e) { out[name] = String(e.message); }
+  try { ws.code.symbols(Object.assign({path: ".", pattern: "Hello"}, args)); out[name] = "returned"; } catch (e) { out[name] = String(e.message); }
 }
-const j = ws.fs.grep({path: ".", pattern: "Hello", kind: ["fn", "type"], match_in: "all", limit: 1, format: "json"});
+const j = ws.code.symbols({path: ".", pattern: "Hello", kind: ["fn", "type"], match_in: "all", limit: 1, format: "json"});
 out.jsonType = typeof j;
 out.cols = j.cols; out.confirmed = j.counts.confirmed; out.next = j.next_offset; out.textCounted = j.text_counted;
 out.first = j.rows.map(r => j.files[r[0]] + ":" + r[1] + "-" + r[2] + " " + r[3] + " t" + r[4] + " " + r[5]);
-const t = ws.fs.grep({path: ".", pattern: "Hello", kind: "fn"});
+const t = ws.code.symbols({path: ".", pattern: "Hello", kind: "fn"});
 out.textType = typeof t;
 out.text = t;
 return out;`)
 	for _, name := range []string{"kind", "match_in", "limit"} {
 		msg, _ := got[name].(string)
-		if !strings.Contains(msg, "fs.grep: invalid arguments; the tool did not run.") {
+		if !strings.Contains(msg, "code.symbols: invalid arguments; the tool did not run.") {
 			t.Errorf("ws/do preflight %s = %q", name, msg)
 		}
 	}
@@ -531,7 +550,7 @@ return out;`)
 	}
 	text, _ := got["text"].(string)
 	if got["textType"] != "string" || !strings.HasPrefix(text, "---\nquery: \"Hello\"\nkind: [fn]\n") ||
-		!strings.Contains(text, "counts: {confirmed: 2, exact: 1, candidates: 0, text: 2}") || !strings.Contains(text, "\n@a.go\n") {
+		!strings.Contains(text, "counts: {confirmed: 2, exact: 1, candidates: 0, text: 0}") || !strings.Contains(text, "\n@a.go\n") {
 		t.Fatalf("ws/do text = %q", text)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"math"
 	"reflect"
+	"runtime/metrics"
 	"sync"
 	"testing"
 	"time"
@@ -45,6 +46,18 @@ func TestSelfDeltas(t *testing.T) {
 		t.Fatal("reset")
 	}
 }
+
+// testRuntime fills every SelfRuntime field with a distinct value from n.
+func testRuntime(n uint64) SelfRuntime {
+	return SelfRuntime{
+		HeapAllocBytes: n, HeapInuseBytes: n + 1, HeapIdleBytes: n + 2, HeapReleasedBytes: n + 3,
+		HeapStacksBytes: n + 4, GCHeapGoalBytes: n + 5, GCCyclesTotal: n + 6, Goroutines: n + 7,
+		RuntimeTotalBytes: n + 8, HeapSysBytes: n + 9, MSpanInuseBytes: n + 10, MSpanFreeBytes: n + 11,
+		MCacheInuseBytes: n + 12, MCacheFreeBytes: n + 13, MetadataOtherBytes: n + 14,
+		OSStacksBytes: n + 15, ProfilingBucketBytes: n + 16, OtherSysBytes: n + 17,
+	}
+}
+
 func TestSelfRuntime(t *testing.T) {
 	r := NewRuntimeStats()
 	r.Read()
@@ -55,8 +68,26 @@ func TestSelfRuntime(t *testing.T) {
 	if v.HeapInuseBytes < v.HeapAllocBytes || v.HeapAllocBytes == 0 || v.HeapIdleBytes < v.HeapReleasedBytes || v.HeapStacksBytes == 0 || v.GCHeapGoalBytes == 0 || v.Goroutines == 0 {
 		t.Fatalf("%+v", v)
 	}
-	if len(r.samples) != 8 {
+	if len(r.samples) != rtSampleCount || rtSampleCount != 17 {
 		t.Fatal(len(r.samples))
+	}
+	// Class-sum invariant over the 13 leaves, from one Read snapshot.
+	leaves := []int{rtHeapObjects, rtHeapUnused, rtHeapFree, rtHeapReleased, rtHeapStacks, rtMSpanInuse, rtMSpanFree, rtMCacheInuse, rtMCacheFree, rtMetadataOther, rtOSStacks, rtProfBuckets, rtOtherSys}
+	v = r.Read()
+	var sum uint64
+	for _, i := range append(leaves, rtTotal) {
+		if r.samples[i].Value.Kind() != metrics.KindUint64 {
+			t.Fatalf("%s kind %v", runtimeSampleNames[i], r.samples[i].Value.Kind())
+		}
+	}
+	for _, i := range leaves {
+		sum += r.samples[i].Value.Uint64()
+	}
+	if sum == 0 || sum != v.RuntimeTotalBytes || v.HeapSysBytes != v.HeapInuseBytes+v.HeapIdleBytes {
+		t.Fatalf("sum=%d %+v", sum, v)
+	}
+	if v.HeapSysBytes+v.HeapStacksBytes+v.MSpanInuseBytes+v.MSpanFreeBytes+v.MCacheInuseBytes+v.MCacheFreeBytes+v.MetadataOtherBytes+v.OSStacksBytes+v.ProfilingBucketBytes+v.OtherSysBytes != v.RuntimeTotalBytes {
+		t.Fatalf("struct sum %+v", v)
 	}
 	for i := range r.samples {
 		r.samples[i].Name = "/unknown"
@@ -74,20 +105,20 @@ func TestSelfRingRuntime(t *testing.T) {
 	if s, rt, ok := r.LatestWithRuntime(); ok || s != (SelfSample{}) || rt != (SelfRuntime{}) {
 		t.Fatal(s, rt, ok)
 	}
-	rtA := SelfRuntime{1, 2, 3, 4, 5, 6, 7, 8}
+	rtA := testRuntime(1)
 	r.PutWithRuntime(SelfSample{TS: 3000, CPUPct: 4, HeapAllocBytes: 1, Goroutines: 8}, rtA)
 	s, rt, ok := r.LatestWithRuntime()
 	if !ok || rt != rtA || s.TS != 3000 || s.CPUPct != 4 || s.HeapAllocBytes != 1 || s.Goroutines != 8 {
 		t.Fatal(s, rt, ok)
 	}
 	// Same bucket: newest runtime wins.
-	rtB := SelfRuntime{11, 12, 13, 14, 15, 16, 17, 18}
+	rtB := testRuntime(11)
 	r.PutWithRuntime(SelfSample{TS: 3500, CPUPct: 9}, rtB)
 	if s, rt, ok = r.LatestWithRuntime(); !ok || rt != rtB || s.TS != 3000 || s.CPUPct != 9 {
 		t.Fatal(s, rt, ok)
 	}
 	// Newer bucket advances.
-	rtC := SelfRuntime{21, 22, 23, 24, 25, 26, 27, 28}
+	rtC := testRuntime(21)
 	r.PutWithRuntime(SelfSample{TS: 5000, CPUPct: 1}, rtC)
 	// Out-of-order but in capacity: runtime unchanged, newest bucket still returned.
 	r.PutWithRuntime(SelfSample{TS: 4000, CPUPct: 50}, SelfRuntime{Goroutines: 99})
@@ -225,7 +256,7 @@ func TestSelfSamplerRuntime(t *testing.T) {
 	var n uint64
 	src := func() SelfRuntime {
 		n++
-		return SelfRuntime{n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7}
+		return testRuntime(n)
 	}
 	s := NewSelfSampler(SelfSources{Collector: f, Runtime: src}, time.Second, 10)
 	at := time.Unix(100, 0)
@@ -238,7 +269,7 @@ func TestSelfSamplerRuntime(t *testing.T) {
 	if _, ok := s.Sample(at.Add(time.Second)); !ok {
 		t.Fatal("tick")
 	}
-	want := SelfRuntime{2, 3, 4, 5, 6, 7, 8, 9}
+	want := testRuntime(2)
 	if v, rt, ok := s.LatestWithRuntime(); !ok || rt != want || v.HeapAllocBytes != 2 || v.Goroutines != 9 {
 		t.Fatal(v, rt, ok)
 	}

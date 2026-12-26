@@ -13,7 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// fs.grep usage (Group B) and lexical zone (Group C) kinds through the real
+// code.symbols usage (Group B) and lexical zone (Group C) kinds through the real
 // handler: tiers and tags, union with definitions, exact paging across
 // Tier 1/2/3, lower-bound notes, degradation, and the argument rules of
 // (49)/(50). Grammars come from a local directory and the injected manager
@@ -137,7 +137,7 @@ func TestFSSymbolUsageArgumentRules(t *testing.T) {
 		for k, v := range tc.args {
 			args[k] = v
 		}
-		text, failed := fx.call("fs.grep", args)
+		text, failed := fx.call("code.symbols", args)
 		if !failed || !strings.Contains(text, tc.want) {
 			t.Errorf("%s: want error %q, got %v %s", tc.name, tc.want, failed, text)
 		}
@@ -179,9 +179,10 @@ func TestFSSymbolUsageGoCallTiersAndTags(t *testing.T) {
 	if out.Counts.Confirmed != 3 || out.Counts.Candidates != 3 || out.Counts.Exact != 0 || out.IndexStatus != "" {
 		t.Fatalf("counts: %+v", out)
 	}
-	// (41)b/(58): the short page is filled from the text tier, which is not
-	// deduplicated against the classified rows.
-	if !out.TextCounted || out.Counts.Text == nil || *out.Counts.Text < 10 || len(out.Rows) != 6+*out.Counts.Text {
+	// (41)b/(9123): the short page runs the text tier, which on a healthy
+	// index skips the indexed a.go and points to fs.grep instead.
+	if !out.TextCounted || out.Counts.Text == nil || *out.Counts.Text != 0 || len(out.Rows) != 6 ||
+		!fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) {
 		t.Fatalf("text fill: %+v", out)
 	}
 	if !fsSymbolHasNote(out, wscodeindex.UsageNotePossibleCall) {
@@ -191,7 +192,7 @@ func TestFSSymbolUsageGoCallTiersAndTags(t *testing.T) {
 		t.Fatalf("pure usage kinds carry the mixed match_in note: %q", out.Notes)
 	}
 
-	text, failed := fx.call("fs.grep", fsSymbolQ(`Tg\w+`, "kind", "possible_call", "limit", 100))
+	text, failed := fx.call("code.symbols", fsSymbolQ(`Tg\w+`, "kind", "possible_call", "limit", 100))
 	for _, line := range []string{
 		"  13-13  TgCall(1)  [syntactic-call]",
 		"  15-15  run(TgCallback)  [possible-call]",
@@ -218,7 +219,7 @@ func TestFSSymbolUsageGoCallTiersAndTags(t *testing.T) {
 	if !fsSymbolHasNote(ref, wscodeindex.UsageNotePossibleCall) {
 		t.Fatalf("ref without the possible_call caveat: %q", ref.Notes)
 	}
-	text, failed = fx.call("fs.grep", fsSymbolQ(`Tg\w+`, "kind", "ref", "limit", 100))
+	text, failed = fx.call("code.symbols", fsSymbolQ(`Tg\w+`, "kind", "ref", "limit", 100))
 	if failed || !strings.Contains(text, `  4-4  TgAlias "example.com/TgPath"  [import]`) || !strings.Contains(text, "  18-18  use(TgPlain + 1)  [ref]") {
 		t.Fatalf("ref text tags:\n%s", text)
 	}
@@ -232,7 +233,7 @@ func TestFSSymbolUsageGoCallTiersAndTags(t *testing.T) {
 	if fsSymbolHasNote(zones, wscodeindex.UsageNotePossibleCall) {
 		t.Fatalf("zone kinds carry the possible_call caveat: %q", zones.Notes)
 	}
-	text, failed = fx.call("fs.grep", fsSymbolQ(`TgComment`, "kind", "comment"))
+	text, failed = fx.call("code.symbols", fsSymbolQ(`TgComment`, "kind", "comment"))
 	if failed || !strings.Contains(text, "  7-7  // TgComment mentions a name  [comment]") {
 		t.Fatalf("comment text tag:\n%s", text)
 	}
@@ -306,12 +307,13 @@ func TestFSSymbolUsagePagesExactlyAcrossTiers(t *testing.T) {
 			}
 		}
 	}
-	// Past the classified rows the text tier starts at offset-classified.
+	// Past the classified rows the text tier (notes.txt only, (9123))
+	// starts at offset-classified.
 	out := fsSymbolCall(t, fx, fsSymbolQ(`Tg\w+`, "kind", "possible_call", "offset", classified+1, "limit", 2))
-	if len(out.Rows) != 2 || fsSymbolRowKey(out, out.Rows[0]) != wantKeys[classified+1] {
+	if len(out.Rows) != 1 || *out.Counts.Text != 2 || fsSymbolRowKey(out, out.Rows[0]) != wantKeys[classified+1] {
 		t.Fatalf("text page: %+v", out)
 	}
-	text, failed := fx.call("fs.grep", fsSymbolQ(`Tg\w+`, "kind", "possible_call", "limit", 2))
+	text, failed := fx.call("code.symbols", fsSymbolQ(`Tg\w+`, "kind", "possible_call", "limit", 2))
 	if failed || !strings.Contains(text, "text: not_counted") || !strings.Contains(text, "next_offset: 2") {
 		t.Fatalf("filled text page:\n%s", text)
 	}
@@ -337,7 +339,7 @@ func TestFSSymbolUsageEarlyExitNoteLeads(t *testing.T) {
 	if !fsSymbolHasNote(out, wscodeindex.UsageNotePossibleCall) {
 		t.Fatalf("caveat missing: %q", out.Notes)
 	}
-	text, failed := fx.call("fs.grep", fsSymbolQ("TgCall", "kind", "possible_call", "offset", 1, "limit", 1))
+	text, failed := fx.call("code.symbols", fsSymbolQ("TgCall", "kind", "possible_call", "offset", 1, "limit", 1))
 	front, _ := fsSymbolFrontmatter(t, text)
 	i := slices.Index(front, "notes:")
 	if failed || i < 0 || i+1 >= len(front) || !strings.Contains(front[i+1], "classification stopped early") {
@@ -482,7 +484,7 @@ query: "Tg"
 kind: [def, fn, method, type, const, var, macro, test, "+7 more"]
 counts: {confirmed: 3, exact: 0, candidates: 2, text: 1}
 showing: "1..6 (confirmed, possible, text)"
-tip: "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: drop kind"
+tip: "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: fs.grep"
 ---
 @a.go
   4-4  TgAlias "example.com/TgPath"  [import]
