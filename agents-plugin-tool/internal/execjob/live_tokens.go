@@ -2,12 +2,19 @@ package execjob
 
 import (
 	"bytes"
+	"io"
+	"os"
+	"strings"
 
+	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
-// live_tokens.go masks the daemon's live credentials in the output a reader
-// gets. The rings and the stores keep the raw bytes, and a mask is as long as
+// live_tokens.go masks the daemon's live credentials in the commands and the
+// output a reader gets. A command is masked whole, before anything cuts it;
+// the stored row and the launch keep the raw one.
+//
+// For output, The rings and the stores keep the raw bytes, and a mask is as long as
 // the value it hides, so offsets, lengths and line numbers never move.
 //
 // A value can straddle the edge of a read, so a reader masks its range
@@ -206,6 +213,79 @@ func (p *scanPlan) shown(c *lineCopy) []byte {
 		maskLive(p.j.rings.opts.LiveTokens, c.buf, c.spans, c.cutLeft)
 	}
 	return c.buf[c.lead : c.lead+c.size]
+}
+
+// shownCommand is displayCommand with the live values masked.
+func (h *Hosted) shownCommand(row HostedJobRow) string {
+	return h.opts.LiveTokens.Mask(displayCommand(row))
+}
+
+// shownRow is row with its command masked for a view.
+func (h *Hosted) shownRow(row HostedJobRow) HostedJobRow {
+	live := h.opts.LiveTokens
+	if !live.Enabled() {
+		return row
+	}
+	row.Command = live.Mask(row.Command)
+	if row.Argv != nil {
+		argv := make([]string, len(row.Argv))
+		for i, arg := range row.Argv {
+			argv[i] = live.Mask(arg)
+		}
+		row.Argv = argv
+	}
+	return row
+}
+
+// maskText masks whole lines of a file-backed stream. The file may still be
+// growing, so a value can be cut off at the end of the last line.
+func (st Store) maskText(text string) string {
+	if text == "" || !st.LiveTokens.Enabled() {
+		return text
+	}
+	buf := []byte(text)
+	st.LiveTokens.MaskOutput(bytes.TrimSuffix(buf, []byte("\n")), false, true)
+	return string(buf)
+}
+
+// maskMatch masks a grep match, found in the raw lines.
+func (st Store) maskMatch(m *textreader.GrepMatch) {
+	if !st.LiveTokens.Enabled() {
+		return
+	}
+	m.Text = st.maskText(m.Text)
+	for _, lines := range [][]string{m.Before, m.After} {
+		for i, line := range lines {
+			lines[i] = st.maskText(line)
+		}
+	}
+}
+
+// maskRead is rr's text, read from path, masked together with the bytes
+// around it.
+func (st Store) maskRead(path string, rr textreader.ReadResult) string {
+	if rr.Text == "" || !st.LiveTokens.Enabled() {
+		return rr.Text
+	}
+	var before, after string
+	if f, err := os.Open(path); err == nil {
+		defer f.Close()
+		from := max(0, rr.Offset-liveContext)
+		if b, ok := readSection(f, from, rr.Offset-from); ok {
+			before = b
+		}
+		after, _ = readSection(f, rr.NextOffset, liveContext)
+	}
+	buf := []byte(before + rr.Text + after)
+	st.LiveTokens.MaskOutput(buf, rr.Offset > int64(len(before)), true)
+	return string(buf[len(before) : len(before)+len(rr.Text)])
+}
+
+// readSection reads up to n bytes at offset and reports whether it got all.
+func readSection(f *os.File, offset, n int64) (string, bool) {
+	var b strings.Builder
+	got, _ := io.Copy(&b, io.NewSectionReader(f, offset, n))
+	return b.String(), got == n
 }
 
 // peek copies the run's bytes in [from, to), or none when some are gone.

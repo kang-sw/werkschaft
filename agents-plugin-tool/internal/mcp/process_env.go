@@ -550,9 +550,9 @@ func (s *Server) stateOptions() wsstate.Options {
 }
 
 // execStore is the exec-job store under the caller's cache home and
-// environment.
+// environment. Its reads mask the daemon's live credentials.
 func (s *Server) execStore() execjob.Store {
-	return execjob.Store{State: s.stateOptions()}
+	return execjob.Store{State: s.stateOptions(), LiveTokens: s.liveTokens}
 }
 
 // mailboxPaths anchors the mailbox stores, reply registry, and listening

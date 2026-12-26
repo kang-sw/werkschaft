@@ -114,7 +114,7 @@ func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 	if advisory := row.CPUAdvisoryText(row.ExecLockedAvailable); advisory != "" {
 		fmt.Fprintf(&b, "cpu_advisory: %s\n", advisory)
 	}
-	if cmd := displayCommand(row); cmd != "" {
+	if cmd := h.shownCommand(row); cmd != "" {
 		fmt.Fprintf(&b, "command: %s\n", cmd)
 	}
 	if row.LockNotice != "" {
@@ -172,7 +172,8 @@ func endText(row HostedJobRow) string {
 	return "ended"
 }
 
-// displayCommand is the command as a person reads it.
+// displayCommand is the command as a person reads it, with any live credential
+// in it. What leaves the daemon goes through shownCommand.
 func displayCommand(row HostedJobRow) string {
 	if row.Command != "" {
 		return row.Command

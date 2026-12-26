@@ -1415,7 +1415,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
 		if row.LockDomain != "" {
-			f := lockFinish(row, row.LockSync, row.LockFetch)
+			f := h.lockFinish(row)
 			finish = &f
 		}
 		if j.exitCopyOwed {

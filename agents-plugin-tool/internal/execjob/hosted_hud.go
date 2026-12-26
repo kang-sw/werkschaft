@@ -87,7 +87,7 @@ func (s HostedSummary) Terminal() bool { return s.State != HostedRunning }
 // summaryLocked is j's wire summary. h.mu is held.
 func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
 	s := h.hudSummaryLocked(j)
-	s.Command = displayCommand(j.row)
+	s.Command = h.shownCommand(j.row)
 	return s
 }
 
@@ -442,7 +442,7 @@ func (h *Hosted) noticeBody(head string, row HostedJobRow, j *hostedJob, note st
 		fmt.Fprintf(&b, " after %s", runtime)
 	}
 	b.WriteString(".\n")
-	if cmd := displayCommand(row); cmd != "" {
+	if cmd := h.shownCommand(row); cmd != "" {
 		fmt.Fprintf(&b, "command: %s\n", cmd)
 	}
 	fmt.Fprintf(&b, "stopped by user: cwd %s", row.Cwd)

@@ -1,6 +1,7 @@
 package execjob
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,6 +25,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wskey"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsracegroup"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Launch approves req for its owner, starts it under a new holder, and
@@ -190,7 +192,7 @@ func (h *Hosted) launchForPlatform(ctx context.Context, drain <-chan struct{}, r
 	}
 	if lookErr == nil {
 		argv[0] = bin
-		call = approvalCall(req, bin)
+		call = approvalCall(req, bin, h.opts.LiveTokens)
 		if req.UserApproved || race != nil && race.late {
 			// The user's own request is this invocation's approval. A late
 			// race_group sibling runs nothing and asks for nothing.
@@ -617,7 +619,7 @@ func (h *Hosted) convert(j *hostedJob, onConvert func(HostedView) error) HostedV
 	j.row.Notify = true
 	h.hudTouchLocked(j)
 	j.publishing = onConvert != nil
-	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: OutcomeConverted}
+	v := HostedView{HostedJobRow: h.shownRow(h.rowLocked(j)), Outcome: OutcomeConverted}
 	if onConvert == nil {
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
@@ -873,17 +875,23 @@ func lookProgram(name string, environ []string) (string, error) {
 	return bin, nil
 }
 
-// approvalCall is req as its approval shows it, starting program.
-func approvalCall(req HostedLaunch, program string) HostedCall {
-	call := HostedCall{Tool: req.Tool, Command: req.Display, Cwd: req.Cwd, Program: program, StdinBytes: len(req.Stdin)}
+// approvalCall is req as its approval shows it, starting program, with live's
+// values masked. The launch itself keeps req.
+func approvalCall(req HostedLaunch, program string, live wsredact.LiveLookup) HostedCall {
+	call := HostedCall{Tool: req.Tool, Command: live.Mask(req.Display), Cwd: req.Cwd, Program: live.Mask(program), StdinBytes: len(req.Stdin)}
 	if req.Lock != nil && req.Lock.Profile != "" && req.Lock.Mode != wslockremote.ModeHold {
 		call.Command = "[remote profile: " + req.Lock.Profile + "] " + call.Command
 	}
 	for name, value := range req.Env {
-		call.Env = append(call.Env, name+"="+value)
+		call.Env = append(call.Env, live.Mask(name+"="+value))
 	}
 	sort.Strings(call.Env)
 	head := req.Stdin
+	if live.Enabled() {
+		// Masked with what follows the cut, so a value across it is found.
+		head = bytes.Clone(head[:min(len(head), HostedStdinPreviewBytes+liveContext)])
+		live.MaskOutput(head, false, false)
+	}
 	if len(head) > HostedStdinPreviewBytes {
 		head = head[:HostedStdinPreviewBytes]
 		// Cut at a character's start, not inside one.

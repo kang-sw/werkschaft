@@ -438,6 +438,7 @@ func (h *Hosted) List(owner string) ([]HostedView, int) {
 		views = views[:HostedListMax]
 	}
 	for i, v := range views {
+		v.HostedJobRow = h.shownRow(v.HostedJobRow)
 		if v.Terminal() {
 			if j := h.job(v.ID); j != nil {
 				v.Tails = h.previewTails(j)
@@ -516,6 +517,7 @@ func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	h.mu.Lock()
 	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
 	h.mu.Unlock()
+	v.HostedJobRow = h.shownRow(v.HostedJobRow)
 	if v.Terminal() {
 		v.Tails = h.previewTails(j)
 	}

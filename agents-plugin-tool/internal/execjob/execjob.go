@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/textreader"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wsstore"
 )
@@ -162,6 +163,9 @@ func notifyActive() {
 // cache home and environment, which the package-level functions use.
 type Store struct {
 	State wsstate.Options
+	// LiveTokens names the values masked in the output a reader gets; nil
+	// masks nothing. The files keep the raw bytes.
+	LiveTokens wsredact.LiveLookup
 }
 
 func (st Store) open(root string) (*wsstore.Store, error) {
@@ -495,7 +499,7 @@ func (st Store) Tail(root, key, stream string, lines int) (RawTailResponse, erro
 		return RawTailResponse{ExecKey: key, Stream: name}, err
 	}
 	txt, err := textreader.Tail(p, lines)
-	return RawTailResponse{ExecKey: key, Stream: name, Text: txt}, err
+	return RawTailResponse{ExecKey: key, Stream: name, Text: st.maskText(txt)}, err
 }
 func (st Store) Read(root, key, stream string, offset, limit int64) (RawReadResponse, error) {
 	p, name, err := st.streamPath(root, key, stream)
@@ -506,6 +510,7 @@ func (st Store) Read(root, key, stream string, offset, limit int64) (RawReadResp
 		return RawReadResponse{ExecKey: key, Stream: name}, err
 	}
 	rr, err := textreader.Read(p, offset, limit)
+	rr.Text = st.maskRead(p, rr)
 	return RawReadResponse{ExecKey: key, Stream: name, ReadResult: rr}, err
 }
 func (st Store) Grep(root, key, stream, pattern string, before, after, max int, regex bool) (RawGrepResponse, error) {
@@ -521,6 +526,7 @@ func (st Store) Grep(root, key, stream, pattern string, before, after, max int, 
 	gr, err := textreader.Grep(paths, pattern, before, after, max, regex)
 	for i := range gr.Matches {
 		gr.Matches[i].Path = ""
+		st.maskMatch(&gr.Matches[i])
 	}
 	return RawGrepResponse{ExecKey: key, Stream: name, GrepResult: gr}, err
 }
@@ -642,8 +648,8 @@ func (st Store) responseFor(root string, rec Record, include bool) Response {
 	if erErr != nil {
 		r.Error = appendError(r.Error, fmt.Sprintf("stderr file-backed payload unavailable: %v", erErr))
 	}
-	r.Stdout = string(out)
-	r.Stderr = string(er)
+	r.Stdout = st.maskText(string(out))
+	r.Stderr = st.maskText(string(er))
 	return r
 }
 
