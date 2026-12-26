@@ -136,19 +136,6 @@
     "261121-feat-ws-board-search-ranking": {
       "registered_at": "2026-11-21T09:35:55Z"
     },
-    "261122-bug-ws-agent-startup-scan-double-start": {
-      "registered_at": "2026-11-22T12:55:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:14:47Z",
-        "impl": {
-          "branch": "impl/develop/peso-train-scion"
-        }
-      }
-    },
     "261122-feat-werkschaft-tray-notifications-full-quit": {
       "registered_at": "2026-11-21T15:44:25Z"
     },
@@ -248,19 +235,6 @@
     },
     "261210-bug-remote-room-mail-hotswap-silent-loss": {
       "registered_at": "2026-12-10T00:16:58Z"
-    },
-    "261210-chore-hide-deprecated-implementer-playbook-from-discovery": {
-      "registered_at": "2026-12-10T10:46:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:15:33Z",
-        "impl": {
-          "branch": "impl/develop/oink-rover-uncut"
-        }
-      }
     },
     "261210-chore-wave2-residual-playbook-cleanup-and-aux-audit": {
       "registered_at": "2026-12-10T10:46:20Z"
