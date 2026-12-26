@@ -83,8 +83,10 @@ have run when a binary embeds modules:
   so the Go smoke test fails, instead of skipping, if a module is missing.
 - A clean checkout that skips the build still compiles and passes `go test`:
   `PLACEHOLDER` keeps the embed valid and the build-dependent smoke test skips.
-  The launcher builds the frontend before source-build repair when Node is
-  available. The companion stage uses its Canvas2D tints when the module is absent.
+- When `frontend/build.mjs` is present, the launcher's local source-build repair
+  runs the frontend build before `go build`. It stops, leaving any existing
+  runtime files unchanged, if `node` is not on `PATH` or the frontend build
+  fails or times out.
 
 ### Consuming a module
 
