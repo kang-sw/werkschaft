@@ -594,6 +594,9 @@
     "261227-bug-wsagent-fixture-races-full-package-run": {
       "registered_at": "2026-12-26T17:49:02Z"
     },
+    "261227-chore-board-state-filter-test-rest-after-files-action": {
+      "registered_at": "2026-12-26T23:35:24Z"
+    },
     "261227-chore-browser-test-stale-expectations-batch-2": {
       "registered_at": "2026-12-26T18:35:39Z",
       "lease": {
