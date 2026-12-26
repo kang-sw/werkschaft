@@ -426,19 +426,6 @@
     "261226-bug-footer-left-right-overlap-narrow-breakpoints": {
       "registered_at": "2026-12-26T10:41:50Z"
     },
-    "261226-bug-git-commit-merge-admission-allocation": {
-      "registered_at": "2026-12-26T14:05:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T14:08:23Z",
-        "impl": {
-          "branch": "impl/develop/gem-woof-jet"
-        }
-      }
-    },
     "261226-bug-holding-sources-drop-final-result-without-wake": {
       "registered_at": "2026-12-26T12:48:50Z"
     },
