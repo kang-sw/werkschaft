@@ -455,6 +455,9 @@
         }
       }
     },
+    "261226-bug-scenery-world-river-lake-join": {
+      "registered_at": "2026-12-26T13:08:28Z"
+    },
     "261226-bug-session-rail-stopped-overrides-live-work": {
       "registered_at": "2026-12-26T05:04:13Z"
     },
