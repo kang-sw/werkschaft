@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 88814bba2d040b15
 sage-review-completeness-reviewed: 88814bba2d040b15
 promoted: 2026-12-26
+completed: 2026-12-26
 ---
 
 # v0.57.0 Tour Captions (WebVTT), Posters, CC Readability, Meta, and Media Prep
