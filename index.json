@@ -440,7 +440,14 @@
       "registered_at": "2026-12-26T05:04:13Z"
     },
     "261226-bug-ws-mcp-pi-token-hardening-and-allowlist": {
-      "registered_at": "2026-12-26T10:44:45Z"
+      "registered_at": "2026-12-26T10:44:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T12:06:19Z"
+      }
     },
     "261226-chore-ws-curl-github-oauth-client-id-followup": {
       "registered_at": "2026-12-26T07:10:42Z"
