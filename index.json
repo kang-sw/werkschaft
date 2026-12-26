@@ -251,7 +251,14 @@
       "registered_at": "2026-12-14T10:16:33Z"
     },
     "261214-chore-frontendcontract-receiver-disambiguation-and-helper-allowlist": {
-      "registered_at": "2026-12-14T14:14:06Z"
+      "registered_at": "2026-12-14T14:14:06Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-26T06:29:11Z"
+      }
     },
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
@@ -267,19 +274,6 @@
     },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
-    },
-    "261215-perf-composer-synchostmention-dom-traversal": {
-      "registered_at": "2026-12-15T11:43:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T05:15:46Z",
-        "impl": {
-          "branch": "impl/develop/carol-tank-thaw"
-        }
-      }
     },
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
       "registered_at": "2026-12-15T13:15:42Z",
