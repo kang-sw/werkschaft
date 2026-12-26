@@ -24,6 +24,19 @@
   var PREV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
   var NEXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 
+  // Shared whiteboard assets also run on pages that ship no i18n script
+  // (window.wsT), so labels fall back to English there.
+  var EN = {
+    "js.pill.dock.next": "Next page", "js.pill.dock.page": "Page {0}", "js.pill.dock.prev": "Previous page",
+    "js.pill.dock.progress": "{0}/{1} answered", "js.pill.dock.title": "Open questions {0}",
+    "js.pill.dock.toggle": "Collapse or expand open questions"
+  };
+  function tr(key) {
+    if (typeof window.wsT === "function") return window.wsT.apply(null, arguments);
+    var a = arguments;
+    return (EN[key] || key).replace(/\{(\d+)\}/g, function (m, i) { return Number(i) + 1 < a.length ? String(a[Number(i) + 1]) : m; });
+  }
+
   // A short pane gets a short page: the budget steps with the viewport
   // height, so only a real breakpoint change regroups.
   function budget(vh) { return vh < 560 ? 160 : vh < 760 ? 220 : vh < 1000 ? 300 : 380; }
@@ -75,9 +88,9 @@
     var tog = bar.querySelector(".wb-pg-tog"), title = bar.querySelector(".wb-pg-t"), strip = bar.querySelector(".wb-pg-strip");
     var prog = bar.querySelector(".wb-pg-prog"), num = bar.querySelector(".wb-pg-num");
     var prev = bar.querySelector(".wb-pg-prev"), next = bar.querySelector(".wb-pg-next");
-    tog.title = wsT("js.pill.dock.toggle");
-    prev.title = wsT("js.pill.dock.prev");
-    next.title = wsT("js.pill.dock.next");
+    tog.title = tr("js.pill.dock.toggle");
+    prev.title = tr("js.pill.dock.prev");
+    next.title = tr("js.pill.dock.next");
     prev.setAttribute("aria-label", prev.title);
     next.setAttribute("aria-label", next.title);
     var marks = [];
@@ -184,7 +197,7 @@
           b.type = "button";
           b.className = "wb-pg-pg";
           b.setAttribute("data-pg", String(i));
-          b.title = wsT("js.pill.dock.page", i + 1);
+          b.title = tr("js.pill.dock.page", i + 1);
           b.setAttribute("aria-label", b.title);
           var dots = [];
           pg.forEach(function (u) {
@@ -209,9 +222,9 @@
           if (x.dot.className !== cls) x.dot.className = cls;
         });
       });
-      var t = wsT("js.pill.dock.title", items.length);
+      var t = tr("js.pill.dock.title", items.length);
       if (title.textContent !== t) title.textContent = t;
-      var pr = wsT("js.pill.dock.progress", counts.ans, items.length);
+      var pr = tr("js.pill.dock.progress", counts.ans, items.length);
       if (prog.textContent !== pr) prog.textContent = pr;
       var many = p.pages.length > 1;
       var n = many ? (p.page + 1) + "/" + p.pages.length : "";
