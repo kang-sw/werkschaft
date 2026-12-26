@@ -493,6 +493,9 @@
     "261226-epic-ws-prepare-intent-tool-selector": {
       "registered_at": "2026-12-26T12:59:56Z"
     },
+    "261226-feat-agent-open-file-explorer-card-tool": {
+      "registered_at": "2026-12-26T13:04:38Z"
+    },
     "261226-feat-browser-playwright-sweep-lane-and-skip-visibility": {
       "registered_at": "2026-12-26T11:47:04Z"
     },
