@@ -149,13 +149,10 @@ func (b *BoardDB) hygieneWindowEndLocked(reply string, now time.Time) time.Time 
 		return time.Time{}
 	}
 	sent, err := time.Parse(time.RFC3339Nano, receipt.SentAt)
-	if err != nil || sent.After(now) {
+	if err != nil || !HygieneWindowOpen(sent, now) {
 		return time.Time{}
 	}
-	if end := sent.Add(hygieneInterval); end.After(now) {
-		return end
-	}
-	return time.Time{}
+	return sent.Add(hygieneInterval)
 }
 
 // RecordHygieneReceipt starts reply's next window at now. It writes only

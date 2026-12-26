@@ -85,11 +85,15 @@ func (b *BoardDB) hygieneCandidatesLocked() ([]hygieneCandidate, error) {
 	for i := range b.state.Topics {
 		docs[b.state.Topics[i].Name] = &b.state.Topics[i]
 	}
+	closed := make(map[string]bool, len(b.state.ClosedTopics))
+	for _, name := range b.state.ClosedTopics {
+		closed[name] = true
+	}
 	var out []hygieneCandidate
 	for name, dir := range b.topicDirs {
 		summary := b.display.Topics[name]
 		row := b.topicHygieneLocked(dir)
-		if summary == nil || row.Snooze == hygienePinned || b.state.topicClosed(name) {
+		if summary == nil || row.Snooze == hygienePinned || closed[name] {
 			continue
 		}
 		c := hygieneCandidate{name: name, state: "no declared state"}

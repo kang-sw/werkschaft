@@ -251,7 +251,6 @@ Phase 1 landed in `7405f9674a` (tables and contracts), `b710e566d4` (write-time 
 **Known limits**
 
 - A close request from the dashboard does not count as topic activity.
-- The failed-admission report of `whiteboard.execute` carries write-time notices but has no test of its own.
 
 ### Phase 2: Live delivery, wakeup ambient, and double-delivery guard
 
