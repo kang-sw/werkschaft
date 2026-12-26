@@ -17,6 +17,13 @@ const J = (id, extra = {}) => ({
   state: 'running', origin: 'agent', async: true, started_at: NOW - 90000,
   ended_at: 0, written: 0, text: '', ...extra,
 });
+// The owner surfaces (.xgroup/.xpeek) keep only the user's own jobs; agent
+// jobs belong to the subtree popover (#bgpop).
+const U = (id, extra = {}) => J(id, { origin: 'user', ...extra });
+const chip = id => '.xgroup .xchip[data-xid="' + id + '"]';
+async function assertNotInStrip(p, jobs) {
+  for (const j of jobs) assert.equal(await p.view.locator(chip(j.id)).count(), 0, j.id + ': agent job stays out of the owner strip');
+}
 async function post(path, body = {}) {
   const r = await fetch(ctl + path, { method: 'POST', body: JSON.stringify(body) });
   assert.equal(r.status, 200, path);
@@ -200,12 +207,14 @@ async function assertDeltaResponses(responses, expected) {
     assert.equal(replies[0].status(), expected.status || 200);
     if (expected.status === 304) continue;
     const body = await replies[0].json();
+    // The scopes hold different jobs, so an expectation may name each scope.
+    const want = expected.owner || expected.tree ? expected[scope] : expected;
     assert.equal(body.reset, false);
-    assert.deepEqual(body.removed, expected.removed || []);
-    assert.equal(body.upserts.length, expected.id ? 1 : 0);
-    if (expected.id) {
-      assert.equal(body.upserts[0].id, expected.id);
-      if (expected.written !== undefined) assert.equal(body.upserts[0].written, expected.written);
+    assert.deepEqual(body.removed, want.removed || []);
+    assert.equal(body.upserts.length, want.id ? 1 : 0);
+    if (want.id) {
+      assert.equal(body.upserts[0].id, want.id);
+      if (want.written !== undefined) assert.equal(body.upserts[0].written, want.written);
     }
   }
 }
@@ -253,23 +262,28 @@ async function assertNoErrors(p) {
 
 async function scale(browser) {
   const n = 4104;
-  const jobs = Array.from({ length: n }, (_, i) => J('exec_a' + i, {
+  const history = (make, prefix, extra) => Array.from({ length: n }, (_, i) => make(prefix + i, {
     started_at: NOW - 200000 - i, ended_at: i < 8 ? 0 : NOW - 80000 - i,
-    state: i < 8 ? 'running' : 'exited', exit_code: i < 8 ? null : 0,
+    state: i < 8 ? 'running' : 'exited', exit_code: i < 8 ? null : 0, ...extra,
   }));
-  await mutate({ Reset: true, Upserts: jobs });
+  // Full history on both surfaces at once. One agent job belongs to the open
+  // lead itself, so the owner scope must drop it by origin, not by owner.
+  const userJobs = history(U, 'exec_u');
+  const agentJobs = history(J, 'exec_a', { owner: 'childa1' });
+  agentJobs[0].owner = 'livesession';
+  await mutate({ Reset: true, Upserts: [...userJobs, ...agentJobs] });
   const p = await open(browser);
   try {
     // Exact pre-change workload: 4096 exited async zeroes + 8 running,
-    // example --full, open peek, exec_a4000 flips 0 -> 1 -> 0 -> 1.
+    // example --full, open peek, exec_u4000 flips 0 -> 1 -> 0 -> 1.
     await p.view.locator('.xgroup .xchip:visible,.xgroup .xmore:visible').first().click();
     await p.view.waitForFunction(n => document.querySelectorAll('.xpeek .xp-tab').length === n, n);
     const results = [];
     for (const exit_code of [1, 0, 1]) {
       const before = await beginCost(p);
-      jobs[4000] = { ...jobs[4000], exit_code };
-      await wake(p, () => mutate({ Upserts: [jobs[4000]] }));
-      await p.view.waitForFunction(st => document.querySelector('.xpeek .xp-tab[data-xtab="exec_a4000"] .xp-dot')?.dataset.st === st, exit_code ? 'failed' : 'ok');
+      userJobs[4000] = { ...userJobs[4000], exit_code };
+      await wake(p, () => mutate({ Upserts: [userJobs[4000]] }));
+      await p.view.waitForFunction(st => document.querySelector('.xpeek .xp-tab[data-xtab="exec_u4000"] .xp-dot')?.dataset.st === st, exit_code ? 'failed' : 'ok');
       const cost = await endCost(p, before, 'exact-4104-flip-' + exit_code);
       assert.equal(cost.tabs, n);
       assert.equal(cost.tabsIdentical, n, 'all 4104 tab identities retained');
@@ -287,7 +301,7 @@ async function scale(browser) {
     await closePeek(p);
     await openPopup(p); // cached subtree first-open must use aligned list order.
     await p.view.waitForFunction(n => document.querySelectorAll('#bgpop .bgp-row').length === n, n);
-    await assertOrder(p, jobs);
+    await assertOrder(p, agentJobs);
     assert.match(await p.view.locator('.bgp-counts').textContent(), /8.*4096/);
     await closePopup(p);
     await p.view.locator('.xgroup .xchip:visible,.xgroup .xmore:visible').first().click();
@@ -299,9 +313,12 @@ async function scale(browser) {
     const selectedTab = await p.view.locator('.xp-tab[aria-selected="true"]').getAttribute('data-xtab');
     for (let round = 1; round <= 10; round++) {
       const before = await beginCost(p);
-      jobs[4000] = { ...jobs[4000], written: round }; // output-only, no state/order change
-      const update = await wake(p, () => mutate({ Upserts: [jobs[4000]] }));
-      await assertDeltaResponses(update.responses, { id: 'exec_a4000', written: round });
+      userJobs[4000] = { ...userJobs[4000], written: round }; // output-only, no state/order change
+      agentJobs[4000] = { ...agentJobs[4000], written: round };
+      const update = await wake(p, () => mutate({ Upserts: [userJobs[4000], agentJobs[4000]] }));
+      await assertDeltaResponses(update.responses, {
+        owner: { id: 'exec_u4000', written: round }, tree: { id: 'exec_a4000', written: round },
+      });
       const cost = await endCost(p, before, '4104-written-only-' + round);
       for (const key of ['tabs', 'rows']) {
         assert.equal(cost[key], n);
@@ -327,10 +344,12 @@ async function scale(browser) {
     const emptyCost = await endCost(p, emptyBefore, '4104-empty-advanced-200');
     assert.equal(emptyCost.tabsIdentical, n); assert.equal(emptyCost.rowsIdentical, n);
     // Eviction plus admission at full scale: all other keyed nodes remain.
-    const replacement = J('exec_replacement', { state:'exited', exit_code:0, ended_at:NOW-84000, started_at:NOW-204000 });
+    const ended = { state:'exited', exit_code:0, ended_at:NOW-84000, started_at:NOW-204000 };
+    const replacements = [U('exec_u_replacement', ended), J('exec_a_replacement', { ...ended, owner:'childa1' })];
     const evictBefore = await beginCost(p);
-    await wake(p, () => mutate({ Removed:['exec_a3999'], Upserts:[replacement] }));
-    await p.view.waitForSelector(row('exec_replacement'));
+    await wake(p, () => mutate({ Removed:['exec_u3999', 'exec_a3999'], Upserts:replacements }));
+    await p.view.waitForSelector(tab('exec_u_replacement'));
+    await p.view.waitForSelector(row('exec_a_replacement'));
     const evictCost = await endCost(p, evictBefore, '4104-eviction-admission');
     assert.equal(evictCost.tabs, n); assert.equal(evictCost.rows, n);
     assert.equal(evictCost.tabsIdentical, n-1); assert.equal(evictCost.rowsIdentical, n-1);
@@ -349,55 +368,69 @@ async function ordering(browser) {
     J('exec_c', { started_at: NOW - 90002 }),
     J('exec_sync', { async: false, started_at: NOW - 90001 }),
   ];
-  await mutate({ Reset: true, Upserts: jobs });
+  let own = [
+    U('exec_ua', { started_at: NOW - 90004, text: 'A-OLD\n', written: 6 }),
+    U('exec_ub', { started_at: NOW - 90003, text: 'B-OLD\n', written: 6 }),
+    U('exec_usync', { async: false, started_at: NOW - 90001 }),
+  ];
+  await mutate({ Reset: true, Upserts: [...jobs, ...own] });
   const p = await open(browser);
   try {
     await openPopup(p); // cold first open: no synthetic cached list.
     await p.view.waitForFunction(() => document.querySelectorAll('#bgpop .bgp-row').length === 4);
     await assertOrder(p, jobs);
     await selected(p, 'tree', 'exec_sync');
+    for (const j of own) await p.view.locator(chip(j.id)).waitFor({ state: 'attached' });
+    await assertNotInStrip(p, jobs);
     await closePopup(p);
-    await clickChip(p, 'exec_a');
+    await clickChip(p, 'exec_ua');
     await p.view.waitForFunction(() => document.querySelector('.xout')?.textContent.includes('A-OLD'));
     await p.view.locator('.xpeek [data-xact="pin"]').click();
     await openPopup(p);
     await p.view.locator(row('exec_a')).click();
     await p.view.waitForFunction(() => document.querySelector('.bgp-tail')?.textContent.includes('A-OLD'));
     // A held running snapshot arrives after newer terminal list metadata.
-    jobs[0] = { ...jobs[0], text:'A-OLD\nLATE-RUNNING\n', written:19 };
-    await wake(p, () => mutate({ Upserts:[jobs[0]], Hold:['ownerOutput','treeOutput'] }));
+    const late = { text:'A-OLD\nLATE-RUNNING\n', written:19 };
+    jobs[0] = { ...jobs[0], ...late };
+    own[0] = { ...own[0], ...late };
+    await wake(p, () => mutate({ Upserts:[jobs[0], own[0]], Hold:['ownerOutput','treeOutput'] }));
     const heldOutputs = await Promise.all(['ownerOutput','treeOutput'].map(kind => held(p.view,kind)));
     for (let i = 0; i < heldOutputs.length; i++) {
       assert.deepEqual(heldOutputs[i].snapshot, { kind:['ownerOutput','treeOutput'][i],
-        id:'exec_a', state:'running', from:6, next:19, text:'LATE-RUNNING\n' }, 'actual stale running snapshot captured before list mutations');
+        id:['exec_ua','exec_a'][i], state:'running', from:6, next:19, text:'LATE-RUNNING\n' }, 'actual stale running snapshot captured before list mutations');
     }
     console.log('BOTH_RUNNING_SNAPSHOTS_PROVEN', JSON.stringify(heldOutputs.map(b => b.snapshot)));
     await gate('owner', true);
     await gate('tree', true);
     jobs[0] = { ...jobs[0], command:'old-list-metadata' };
-    await mutate({ Upserts:[jobs[0]] });
+    own[0] = { ...own[0], command:'old-list-metadata' };
+    await mutate({ Upserts:[jobs[0], own[0]] });
     await held(p.view, 'owner');
     await held(p.view, 'tree');
-    jobs[0] = { ...jobs[0], command:'new-list-metadata', state: 'stopped', stopped_by_user: true, stop_notice: 'sent', ended_at: NOW };
-    jobs[1] = { ...jobs[1], state: 'exited', exit_code: 1, ended_at: NOW + 1 };
-    await mutate({ Upserts: [jobs[0], jobs[1]] }); // dirty while old snapshots are held
-    const freshLists = ['owner','tree'].map(scope => p.page.waitForResponse(async r => changedURL(r,scope) && r.status() === 200 && (await r.json()).upserts.some(j => j.id === 'exec_a' && j.state === 'stopped')));
+    const stopped = { command:'new-list-metadata', state: 'stopped', stopped_by_user: true, stop_notice: 'sent', ended_at: NOW };
+    const failed = { state: 'exited', exit_code: 1, ended_at: NOW + 1 };
+    jobs[0] = { ...jobs[0], ...stopped };
+    jobs[1] = { ...jobs[1], ...failed };
+    own[0] = { ...own[0], ...stopped };
+    own[1] = { ...own[1], ...failed };
+    await mutate({ Upserts: [jobs[0], jobs[1], own[0], own[1]] }); // dirty while old snapshots are held
+    const freshLists = [['owner','exec_ua'],['tree','exec_a']].map(([scope,id]) => p.page.waitForResponse(async r => changedURL(r,scope) && r.status() === 200 && (await r.json()).upserts.some(j => j.id === id && j.state === 'stopped')));
     await gate('owner', false);
     await gate('tree', false);
     await Promise.all(freshLists);
     await p.view.waitForFunction(() =>
-      document.querySelector('.xpeek .xp-tab[data-xtab="exec_a"] .xp-dot')?.dataset.st === 'stopped' &&
+      document.querySelector('.xpeek .xp-tab[data-xtab="exec_ua"] .xp-dot')?.dataset.st === 'stopped' &&
       document.querySelector('.xpeek')?.textContent.includes('new-list-metadata') &&
       document.querySelector('.bgp-row[data-bg-id="exec_a"]')?.textContent.includes('new-list-metadata') &&
       document.querySelector('.bgp-row[data-bg-id="exec_a"]')?.textContent.includes('Stopped by you'));
     assert.ok(!(await p.view.locator('.xout').textContent()).includes('LATE-RUNNING'), 'owner bytes still held after terminal DOM committed');
     assert.ok(!(await p.view.locator('.bgp-tail').textContent()).includes('LATE-RUNNING'), 'tree bytes still held after terminal DOM committed');
     console.log('FRESH_TERMINAL_BEFORE_RELEASE', JSON.stringify(await p.view.evaluate(() => ({
-      ownerState:document.querySelector('.xp-tab[data-xtab="exec_a"] .xp-dot')?.dataset.st,
+      ownerState:document.querySelector('.xp-tab[data-xtab="exec_ua"] .xp-dot')?.dataset.st,
       owner:document.querySelector('.xpeek')?.textContent,
       tree:document.querySelector('.bgp-row[data-bg-id="exec_a"]')?.textContent
     }))));
-    const lateOwner = p.page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/exec/exec_a/output'));
+    const lateOwner = p.page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/exec/exec_ua/output'));
     // This held tree sample follows the first A-OLD SSE frame. A delivered
     // terminal frame may make the client cancel its stream (ERR_ABORTED), so
     // synchronous DOM predicates prove bytes/state, independent of transport end.
@@ -408,14 +441,14 @@ async function ordering(browser) {
     await p.view.waitForFunction(() =>
       document.querySelector('.xout')?.textContent.includes('LATE-RUNNING') &&
       document.querySelector('.bgp-tail')?.textContent.includes('LATE-RUNNING') &&
-      document.querySelector('.xp-tab[data-xtab="exec_a"] .xp-dot')?.dataset.st === 'stopped');
+      document.querySelector('.xp-tab[data-xtab="exec_ua"] .xp-dot')?.dataset.st === 'stopped');
     for (const selector of ['.xout .l', '.bgp-tail .bgp-line']) {
       const bytes = await p.view.locator(selector).evaluateAll(els => els.map(el => el.textContent).filter(text => text.includes('LATE-RUNNING')));
       assert.deepEqual(bytes, ['LATE-RUNNING'], selector + ': exact late bytes delivered once');
     }
     const guardedOffsets = (await stats()).from;
-    for (const scope of ['owner','tree']) {
-      const offsets = guardedOffsets[scope + ':exec_a'];
+    for (const [scope, id] of [['owner','exec_ua'],['tree','exec_a']]) {
+      const offsets = guardedOffsets[scope + ':' + id];
       assert.ok(offsets.includes(6), scope + ': stale read began at the acknowledged offset');
       assert.ok(offsets.every((offset,i) => !i || offset >= offsets[i-1]), scope + ': no tail rewind before lifetime replacement');
     }
@@ -424,42 +457,48 @@ async function ordering(browser) {
     await selected(p, 'tree', 'exec_a');
     assert.match(await p.view.locator('.bgp-counts').textContent(), /2.*2/);
     assert.match(await p.view.locator(row('exec_a')).textContent(), /new-list-metadata/);
-    // Select a still-synchronous running job in the real peek. Success hides
-    // it from ordinary eligibility, but the selected exception stays ordered.
+    // Select a still-synchronous running user job in the real peek. Success
+    // drops its strip chip at once; its selected tab stays in start order.
     await closePopup(p);
-    await p.view.locator(tab('exec_sync')).click();
-    jobs[3] = { ...jobs[3], state:'exited', exit_code:0, ended_at:NOW+2 };
-    await wake(p, () => mutate({ Upserts:[jobs[3]] }));
-    await selected(p, 'owner', 'exec_sync');
-    jobs[0] = { ...jobs[0], written:20, text:'A-OLD\nLATE-RUNNING\nX' };
-    await wake(p, () => mutate({ Upserts:[jobs[0]] }));
-    assert.deepEqual(await p.view.locator('.xp-tab').evaluateAll(els => els.map(el => el.dataset.xtab)), [...jobs].sort((a,b) => a.started_at-b.started_at || a.id.localeCompare(b.id)).map(j => j.id), 'selected synchronous exception keeps its sorted position after predecessor output change');
-    await selected(p, 'owner', 'exec_sync');
-    await p.view.locator(tab('exec_a')).click();
+    await p.view.locator(tab('exec_usync')).click();
+    await selected(p, 'owner', 'exec_usync');
+    assert.equal(await p.view.locator(chip('exec_usync')).count(), 1, 'running user job has a strip chip');
+    own[2] = { ...own[2], state:'exited', exit_code:0, ended_at:NOW+2 };
+    await wake(p, () => mutate({ Upserts:[own[2]] }));
+    // One list application patches the strip before the tabs, so no wait is
+    // needed (and none may hide a pin or fade) once the tab shows success.
+    await p.view.waitForFunction(() => document.querySelector('.xp-tab[data-xtab="exec_usync"] .xp-dot')?.dataset.st === 'ok');
+    assert.equal(await p.view.locator(chip('exec_usync')).count(), 0, 'successful job leaves the strip at once');
+    await selected(p, 'owner', 'exec_usync');
+    own[0] = { ...own[0], written:20, text:'A-OLD\nLATE-RUNNING\nX' };
+    await wake(p, () => mutate({ Upserts:[own[0]] }));
+    assert.deepEqual(await p.view.locator('.xp-tab').evaluateAll(els => els.map(el => el.dataset.xtab)), [...own].sort((a,b) => a.started_at-b.started_at || a.id.localeCompare(b.id)).map(j => j.id), 'selected synchronous job keeps its sorted position after predecessor output change');
+    await selected(p, 'owner', 'exec_usync');
+    await p.view.locator(tab('exec_ua')).click();
     // Reuse the visible stopped tab's ID, holding an old output snapshot first.
-    jobs[0] = J('exec_a', { text: 'PRIOR-LIFETIME\n', written: 15 });
-    await wake(p, () => mutate({ Removed: ['exec_a'], Upserts: [jobs[0]] }));
+    own[0] = U('exec_ua', { text: 'PRIOR-LIFETIME\n', written: 15 });
+    await wake(p, () => mutate({ Removed: ['exec_ua'], Upserts: [own[0]] }));
     await p.view.waitForFunction(() => document.querySelector('.xout')?.textContent.includes('PRIOR-LIFETIME'));
     await gate('ownerOutput', true);
     await held(p.view, 'ownerOutput');
-    jobs[0] = J('exec_a', { text: 'NEW-LIFETIME\n', written: 13, started_at: NOW - 5000 });
-    await wake(p, () => mutate({ Removed: ['exec_a'], Upserts: [jobs[0]] }));
+    own[0] = U('exec_ua', { text: 'NEW-LIFETIME\n', written: 13, started_at: NOW - 5000 });
+    await wake(p, () => mutate({ Removed: ['exec_ua'], Upserts: [own[0]] }));
     await p.view.waitForFunction(() => document.querySelector('.xout')?.textContent.includes('NEW-LIFETIME'));
-    const oldLifetime = p.page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/exec/exec_a/output'));
+    const oldLifetime = p.page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/exec/exec_ua/output'));
     await gate('ownerOutput', false);
     await (await oldLifetime).finished();
     await paint(p.view);
     assert.ok(!(await p.view.locator('.xout').textContent()).includes('PRIOR-LIFETIME'));
     // Offset/gap recovery after eviction: one copy, then resume at next.
-    jobs[0] = { ...jobs[0], evicted: 20, written: 29, text: 'GAP-TAIL\n' };
-    await wake(p, () => mutate({ Upserts: [jobs[0]] }));
+    own[0] = { ...own[0], evicted: 20, written: 29, text: 'GAP-TAIL\n' };
+    await wake(p, () => mutate({ Upserts: [own[0]] }));
     await p.view.waitForFunction(() => document.querySelector('.xout')?.textContent.includes('GAP-TAIL'));
     assert.match(await p.view.locator('.xout').textContent(), /earlier output was dropped/);
-    jobs[0] = { ...jobs[0], written: 36, text: 'GAP-TAIL\nAPPEND\n' };
-    await wake(p, () => mutate({ Upserts: [jobs[0]] }));
+    own[0] = { ...own[0], written: 36, text: 'GAP-TAIL\nAPPEND\n' };
+    await wake(p, () => mutate({ Upserts: [own[0]] }));
     await p.view.waitForFunction(() => document.querySelector('.xout')?.textContent.includes('APPEND'));
     assert.equal((await p.view.locator('.xout').textContent()).split('GAP-TAIL').length - 1, 1);
-    assert.ok((await stats()).from['owner:exec_a'].includes(29), 'tail resumes at acknowledged next');
+    assert.ok((await stats()).from['owner:exec_ua'].includes(29), 'tail resumes at acknowledged next');
     await wake(p);
     // Explicit removed IDs evict just their nodes; empty advanced 200 leaves
     // unchanged identities/selection and pending state intact.
@@ -501,33 +540,35 @@ async function ordering(browser) {
     await swap(p, 'livepeer');
     assert.equal(await p.view.locator('#bgpop:not([hidden])').count(), 0);
     jobs = [J('exec_new', { text: 'NEW-GENERATION\n', written: 15 })];
-    await mutate({ Reset: true, Upserts: jobs });
+    own = [U('exec_new_u', { text: 'NEW-GENERATION\n', written: 15 })];
+    await mutate({ Reset: true, Upserts: [...jobs, ...own] });
     await gate('treeStopAfter', false);
     await settled(p.view, 'treeStopAfter');
     await swap(p, 'livesession');
-    await p.view.locator('.xgroup .xchip[data-xid="exec_new"]').waitFor();
+    await p.view.locator(chip('exec_new_u')).waitFor();
     await openPopup(p);
     await p.view.waitForSelector(row('exec_new'));
     await assertOrder(p, jobs);
+    await assertNotInStrip(p, jobs);
     assert.equal(await p.view.locator(row('exec_c')).count(), 0);
     await closePopup(p);
     await p.view.locator('.xpeek:not([hidden])').count().then(async count => { if (count) await closePeek(p); });
-    await clickChip(p, 'exec_new');
+    await clickChip(p, 'exec_new_u');
     await gate('ownerStopBefore', true);
     await p.view.locator('.xpeek [data-xact="stop"]').click();
     await p.view.locator('.xpeek [data-xact="confirm"]').click();
     await held(p.view, 'ownerStopBefore');
     const owner304 = await wake(p);
     await assertDeltaResponses(owner304.responses, { status:304 });
-    assert.equal(await p.view.locator(tab('exec_new') + ' .xp-dot').getAttribute('data-st'), 'stopping', 'owner stop marker survives 304');
-    const peer = J('exec_peer', { state:'exited', exit_code:0, ended_at:NOW });
+    assert.equal(await p.view.locator(tab('exec_new_u') + ' .xp-dot').getAttribute('data-st'), 'stopping', 'owner stop marker survives 304');
+    const peer = U('exec_peer', { state:'exited', exit_code:0, ended_at:NOW });
     await wake(p, () => mutate({ Upserts:[peer] }));
-    assert.equal(await p.view.locator(tab('exec_new') + ' .xp-dot').getAttribute('data-st'), 'stopping', 'owner marker survives unrelated upsert');
+    assert.equal(await p.view.locator(tab('exec_new_u') + ' .xp-dot').getAttribute('data-st'), 'stopping', 'owner marker survives unrelated upsert');
     await gate('ownerStopBefore', false);
     await settled(p.view, 'ownerStopBefore');
-    await p.view.waitForFunction(() => document.querySelector('.xp-tab[data-xtab="exec_new"] .xp-dot')?.dataset.st === 'stopped');
+    await p.view.waitForFunction(() => document.querySelector('.xp-tab[data-xtab="exec_new_u"] .xp-dot')?.dataset.st === 'stopped');
     await closePeek(p);
-    const dismiss = J('exec_dismiss', { state:'exited', exit_code:1, ended_at:NOW+1 });
+    const dismiss = U('exec_dismiss', { state:'exited', exit_code:1, ended_at:NOW+1 });
     await wake(p, () => mutate({ Upserts:[dismiss] }));
     assert.equal(await p.view.locator('.xchip[data-xid="exec_dismiss"]').count(), 1, 'job is present before the real dismissal click');
     const dismissSlot = p.view.locator('.xslot[data-xid="exec_dismiss"]');
@@ -559,7 +600,7 @@ async function ordering(browser) {
     await assertDeltaResponses(dismissal304.responses, { status:304 });
     assert.equal(await p.view.locator('.xchip[data-xid="exec_dismiss"]').count(), 0, 'dismissal survives unchanged 304');
     const dismissalUnrelated = await wake(p, () => mutate({ Upserts:[{...peer,written:1}] }));
-    await assertDeltaResponses(dismissalUnrelated.responses, { id:'exec_peer', written:1 });
+    await assertDeltaResponses(dismissalUnrelated.responses, { owner: { id:'exec_peer', written:1 }, tree: {} });
     assert.equal(await p.view.locator('.xchip[data-xid="exec_dismiss"]').count(), 0, 'dismissal survives unrelated delta');
     await assertNoErrors(p);
     console.log('ORDERING_OK stale-list dirty-burst stale-output sync-selection reuse offsets gap eviction empty-200 warm-session-reset late-stop stop-markers dismissal');
@@ -588,6 +629,10 @@ async function badges(browser) {
     await assertOrder(p, jobs);
     assert.match(await p.view.locator('.bgp-split').textContent(), /Self 1.*Desc 4/);
     assert.match(await p.view.locator('.bgp-counts').textContent(), /5/);
+    // The lead's own running agent job is in the popover, never in the strip.
+    await p.view.locator(row('exec_root')).waitFor();
+    assert.equal(await p.view.locator('.xgroup:not([hidden])').count(), 0, 'no user job, no owner strip');
+    await assertNotInStrip(p, [jobs[0]]);
     await closePopup(p);
     // A pending unresolved target must be checked even on 304, and existing
     // target selection must settle against cached state on the same path.
@@ -644,16 +689,21 @@ async function badges(browser) {
     await closePopup(p);
     // A folded-only replacement changes the +N's current target while nearby
     // visible keyed chips stay. Use actual measured strip folding.
-    const rootJobs = Array.from({ length: 13 }, (_, i) => J('exec_fold' + i, { started_at: NOW - 100000 + i }));
+    const rootJobs = Array.from({ length: 13 }, (_, i) => U('exec_fold' + i, { started_at: NOW - 100000 + i }));
+    const foldAgent = J('exec_fold_agent', { started_at: NOW - 100000 });
     jobs = rootJobs;
-    await wake(p, () => mutate({ Reset: true, Upserts: jobs }));
+    await wake(p, () => mutate({ Reset: true, Upserts: [...rootJobs, foldAgent] }));
     await p.view.locator('.xgroup .xmore:visible,.xgroup .xagg:visible').waitFor();
+    await openPopup(p);
+    await p.view.locator(row(foldAgent.id)).waitFor();
+    await assertNotInStrip(p, [foldAgent]);
+    await closePopup(p);
     const visible = await p.view.locator('.xgroup .xchip[data-xid]:visible').evaluateAll(els => els.filter(el => !el.classList.contains('xagg')).map(el => el.dataset.xid));
     assert.ok(visible.length > 0, 'real strip retains visible neighbors beside the fold');
     const folded = rootJobs.filter(j => !visible.includes(j.id));
     assert.ok(folded.length > 0, 'real geometry folds at least one chip');
     const replace = folded[0];
-    const replacement = J('exec_fold_replacement', { started_at: replace.started_at });
+    const replacement = U('exec_fold_replacement', { started_at: replace.started_at });
     const before = await beginCost(p);
     await wake(p, () => mutate({ Removed: [replace.id], Upserts: [replacement] }));
     const cost = await endCost(p, before, 'folded-only-replacement');
