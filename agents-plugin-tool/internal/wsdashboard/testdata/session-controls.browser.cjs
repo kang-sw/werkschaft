@@ -1,18 +1,20 @@
 // Run by TestSessionControlsBrowser against an isolated page fixture.
-// argv: <base> <shots dir|"">
+// argv: <base> <shots dir|""> <desktop|phone>
 // Exercises the shared Layout B session controls console across the composer
 // popover and rail right-click menu with synchronized live state, hold-to-
 // confirm whiteboard-only gestures (500ms ON / 1500ms OFF and cancellation),
 // sidecar gating and busy state, hiring, restart badges, Stop now, and cleanup.
 // Controls that compact a running session (the live Sidecar row and the
 // workflow-mode Apply button) need a 500ms hold; the New Session draft does not.
+// The same holds then run by touch at phone size (session-controls-touch.cjs).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { hold } = require('./hold-gestures.cjs');
-const [base, shots] = process.argv.slice(2);
+const { runPhoneTouch } = require('./session-controls-touch.cjs');
+const [base, shots, pass] = process.argv.slice(2);
 
 const LEVELS = ['read-only', 'workdir-write', 'full'];
 const CHOICES = {
@@ -77,7 +79,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     };
     const posts = S.posts, boardPosts = S.boardPosts, preRouterPosts = S.preRouterPosts;
     const sidecarPosts = () => posts.filter(item => 'whiteboard_sidecar' in item.body).map(item => item.body);
-    await context.route('**/*', async route => {
+    const serve = async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== base) return route.abort();
       const p = url.pathname, m = req.method();
@@ -144,7 +146,14 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         return route.fulfill({ json: S.hiring });
       }
       return route.continue();
-    });
+    };
+    if (pass === 'phone') {
+      await context.close();
+      await runPhoneTouch({ base, shots, S, serve, APPLY_PATH });
+      console.log('session controls phone touch QA passed');
+      return;
+    }
+    await context.route('**/*', serve);
 
     const page = await context.newPage();
     applyDefaultTimeouts(page);
@@ -608,8 +617,10 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await closeRail(railPop);
 
     // Short click only shows the hold hint. Leave, blur and Escape abort an
-    // armed hold. The exact POST list after the first real hold, below, also
-    // proves that none of these gestures posted late.
+    // armed hold, from either hold state: 'holding' lasts only 500ms, so a
+    // loaded host may see 'ready' first. The exact POST list after the first
+    // real hold, below, also proves that none of these gestures posted late.
+    const sidecarArmed = () => frame.locator(SIDECAR_SEL + '[data-hold-state]').waitFor();
     await sidecar.click();
     const hint = frame.locator('.d-hold-reject-badge');
     await hint.waitFor({ state: 'visible' });
@@ -618,7 +629,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
 
     await sidecar.hover();
     await page.mouse.down();
-    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', 'holding');
+    await sidecarArmed();
     const sidecarBox = await sidecar.boundingBox();
     await page.mouse.move(sidecarBox.x + sidecarBox.width / 2, sidecarBox.y + sidecarBox.height + 8);
     await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
@@ -630,7 +641,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await page.mouse.move(0, 0);
     await sidecar.hover();
     await page.mouse.down();
-    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', 'holding');
+    await sidecarArmed();
     await sidecar.blur();
     await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
     await page.mouse.up();
@@ -638,7 +649,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
 
     await sidecar.focus();
     await page.keyboard.down('Space');
-    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', 'holding');
+    await sidecarArmed();
     await page.keyboard.press('Escape');
     await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
     await page.keyboard.up('Space');
@@ -1046,12 +1057,17 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     if ((await draftBoard.getAttribute('aria-checked')) !== 'true') await draftBoard.click();
     const draftSidecar = modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]');
     await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"][aria-checked="true"]:not([disabled])').waitFor();
-    const livePosts = sidecarPosts().length;
+    const postsBeforeDraftClick = posts.length;
     await draftSidecar.click();
     assert.equal(await draftSidecar.getAttribute('aria-checked'), 'false', 'draft sidecar changes on a single click');
     assert.equal(await draftSidecar.getAttribute('data-hold-state'), null);
     assert.equal(await page.locator('.d-hold-reject-badge').count(), 0, 'draft click shows no hold hint');
-    assert.equal(sidecarPosts().length, livePosts, 'a draft change posts no live setting');
+    // A later POST from the same page closes the negative check.
+    const sentinel = { path: '/agents/livesession/settings', body: { sentinel: true } };
+    await page.evaluate(async ({ path, body }) => {
+      await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }, sentinel);
+    assert.deepEqual(posts.slice(postsBeforeDraftClick), [sentinel], 'a draft change posts no live setting');
 
     assert.deepEqual(errors, [], 'page errors');
     console.log('session controls console browser QA passed');
