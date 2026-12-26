@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -46,6 +48,25 @@ func (s *supersededFakeHolders) know(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.known[id] = true
+}
+
+func (s *supersededFakeHolders) HolderSuperseded(id string) bool {
+	s.calls.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.all || s.ids[id]
+}
+
+func (s *supersededFakeHolders) supersede(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ids[id] = true
+}
+
+func (s *supersededFakeHolders) supersedeAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.all = true
 }
 
 // supersededRowJobs is fakeExecJobs with execjob.Hosted's optional
@@ -85,25 +106,6 @@ func settleSpawnSignal(t *testing.T, c *conv) {
 		return len(c.spawnC) == 0, "spawn signal still queued"
 	})
 	c.do(func() {})
-}
-
-func (s *supersededFakeHolders) HolderSuperseded(id string) bool {
-	s.calls.Add(1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.all || s.ids[id]
-}
-
-func (s *supersededFakeHolders) supersede(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ids[id] = true
-}
-
-func (s *supersededFakeHolders) supersedeAll() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.all = true
 }
 
 // newSupersededHarness is the held-worker lead harness over a host that
@@ -387,6 +389,37 @@ func TestSupersededCoreGuardsBlockStop(t *testing.T) {
 			func() { c.mu.Lock(); c.rec.Mail = []string{"held"}; c.mu.Unlock() },
 			func() { c.mu.Lock(); c.rec.Mail = nil; c.mu.Unlock() }},
 		{"wrap hold", "wrap_hold", func() { c.wrapHold = true }, func() { c.wrapHold = false }},
+		{"compacting", "compacting", func() { c.compacting = true }, func() { c.compacting = false }},
+		{"compact command", "compact_command", func() { c.compactCommand = true }, func() { c.compactCommand = false }},
+		{"pending steer", "pending_steer",
+			func() { c.mu.Lock(); c.steered = []steeredReport{{Text: "steer"}}; c.mu.Unlock() },
+			func() { c.mu.Lock(); c.steered = nil; c.mu.Unlock() }},
+		{"pending report", "queued_input",
+			func() { c.mu.Lock(); c.rec.Reports = []string{"report"}; c.mu.Unlock() },
+			func() { c.mu.Lock(); c.rec.Reports = nil; c.mu.Unlock() }},
+		// Only a lead's scheduled quota continuation parks reports
+		// (reportsParked), and that continuation is the guard.
+		{"parked report", "quota_continuation",
+			func() {
+				c.mu.Lock()
+				c.rec.Reports, c.parkedReports = []string{"report"}, 1
+				c.rec.QuotaContinuation = &QuotaContinuation{Status: QuotaContinuationScheduled, ResumeAt: c.r.opts.Now().Add(time.Hour).UnixMilli()}
+				c.mu.Unlock()
+				if !c.reportsParked() {
+					t.Error("parked report: reportsParked = false")
+				}
+			},
+			func() {
+				c.mu.Lock()
+				c.rec.Reports, c.parkedReports, c.rec.QuotaContinuation = nil, 0, nil
+				c.mu.Unlock()
+			}},
+		{"settlement awaiting exec", "pending_settlement",
+			func() { c.pendingSettlement = &settlementRetry{awaitExec: true} },
+			func() { c.pendingSettlement = nil }},
+		{"held exec notice", "queued_input",
+			func() { c.mu.Lock(); c.held, c.heldExec = 1, 1; c.mu.Unlock() },
+			func() { c.mu.Lock(); c.held, c.heldExec = 0, 0; c.mu.Unlock() }},
 	} {
 		if got := blocker(tc.set, tc.restore); got != tc.want {
 			t.Errorf("%s: blocker = %q, want %q", tc.name, got, tc.want)
@@ -604,6 +637,72 @@ func TestSupersededCoreExecPinScopedToSupersededHolders(t *testing.T) {
 	}
 }
 
+// supersededOnlyHolders is a holder host that reports superseded holders but
+// has no HolderCoreState.
+type supersededOnlyHolders struct {
+	*fakeHolders
+	host *supersededFakeHolders
+}
+
+func (s *supersededOnlyHolders) HolderSuperseded(id string) bool {
+	return s.host.HolderSuperseded(id)
+}
+
+// TestSupersededCoreExecPinFailsClosed: when the exec source lists no rows or
+// the holder host cannot tell a current Core, any live exec job of the
+// conversation blocks as live_exec, even one that runs on a current Core.
+func TestSupersededCoreExecPinFailsClosed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                string
+		rows, holderCoreAPI bool
+	}{
+		{"source without RunningRows", false, true},
+		{"host without HolderCoreState", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const newCore = "core-new-holder"
+			h, _ := configureHeldWorkerHarness(t)
+			host := &supersededFakeHolders{fakeHolders: h.holders, ids: map[string]bool{}, known: map[string]bool{newCore: true}}
+			h.opts.Holders = host
+			if !tc.holderCoreAPI {
+				h.opts.Holders = &supersededOnlyHolders{fakeHolders: h.holders, host: host}
+			}
+			h.opts.Timer = (&leverTimers{}).start
+			h.start()
+			lead, leadHolder := h.settledLead()
+			host.supersede(leadHolder)
+			c := h.runner.conv(lead)
+			rowJobs := newSupersededRowJobs()
+			if tc.rows {
+				h.runner.BindExecJobs(rowJobs)
+			} else {
+				h.runner.BindExecJobs(rowJobs.fakeExecJobs)
+			}
+			check := func(count int, want string) {
+				t.Helper()
+				rowJobs.setRows(lead, count, slices.Repeat([]execjob.HostedJobRow{{ID: "exec_new", Owner: lead, HolderID: newCore}}, count)...)
+				h.runner.ExecJobsChanged()
+				settleSpawnSignal(t, c)
+				var got string
+				var n int
+				var ids []string
+				c.do(func() {
+					got = c.supersededStopBlocker()
+					_, n, ids = c.supersededExecPin()
+				})
+				if got != want || n != count || len(ids) != 0 {
+					t.Fatalf("%d jobs: blocker = %q n=%d ids=%v, want %q n=%d and no ids", count, got, n, ids, want, count)
+				}
+			}
+			check(0, "")
+			check(1, "live_exec")
+			check(0, "")
+		})
+	}
+}
+
 // TestSupersededCoreStopsNonLeadWithRunningChildAndWakesFresh: a non-lead
 // worker on a superseded holder whose only activity is a running daemon
 // child keeps ordinary holding (its ancestors still see the subtree
@@ -660,6 +759,38 @@ func TestSupersededCoreStopsNonLeadWithRunningChildAndWakesFresh(t *testing.T) {
 	}
 	if got := blocker(func() { c.pendingSettlement = &settlementRetry{} }, func() { c.pendingSettlement = nil }); got != "pending_settlement" {
 		t.Fatalf("pending settlement: blocker = %q, want pending_settlement", got)
+	}
+	// These sources have no guard of their own: only the holder-scoped
+	// holding view keeps the worker that still has them.
+	for _, tc := range []struct {
+		name         string
+		set, restore func()
+	}{
+		{"durable steer",
+			func() {
+				c.mu.Lock()
+				c.rec.DurableSteers = []durableSteer{{ID: "steer-1", Text: "steer"}}
+				c.mu.Unlock()
+			},
+			func() { c.mu.Lock(); c.rec.DurableSteers = nil; c.mu.Unlock() }},
+		{"cutover nudge", func() { c.cutoverNudge = "nudge" }, func() { c.cutoverNudge = "" }},
+		{"cutover instruction", func() { c.cutoverInstructing = true }, func() { c.cutoverInstructing = false }},
+		{"compaction cut to resume", func() { c.compactCutResume = true }, func() { c.compactCutResume = false }},
+	} {
+		if got := blocker(tc.set, tc.restore); got != "holding" {
+			t.Errorf("%s: blocker = %q, want holding", tc.name, got)
+		}
+	}
+	// A non-lead never parks reports (reportsParked), so its report blocks
+	// before the holding view.
+	if got := blocker(
+		func() { c.mu.Lock(); c.rec.Reports, c.parkedReports = []string{"report"}, 1; c.mu.Unlock() },
+		func() { c.mu.Lock(); c.rec.Reports, c.parkedReports = nil, 0; c.mu.Unlock() },
+	); got != "queued_input" {
+		t.Errorf("worker report: blocker = %q, want queued_input", got)
+	}
+	if got := blocker(func() {}, func() {}); got != "" {
+		t.Fatalf("restored worker blocked by %q", got)
 	}
 
 	occupancy := func() []string {
@@ -997,8 +1128,8 @@ func TestSupersededCoreRecycleEndLogsOnce(t *testing.T) {
 
 // TestSupersededCoreCompactionEndRearms: a turn that ends while a compaction
 // summary is pending arms no recycle; the compaction's end, by a native
-// compaction that supersedes the summary or by an interrupt, arms the grace,
-// and that evaluation stops the process. The lead compacts natively: a
+// compaction that supersedes the summary, an interrupt or a refused compact
+// command, arms the grace, and that evaluation stops the process. The lead compacts natively: a
 // ws-managed lead's compaction end rotates onto a new holder, which leaves
 // the superseded Core by itself.
 func TestSupersededCoreCompactionEndRearms(t *testing.T) {
@@ -1023,6 +1154,12 @@ func TestSupersededCoreCompactionEndRearms(t *testing.T) {
 			}
 			h.quiesce(id)
 		}},
+		{"refused compact command", func(_ *leadHarness, c *conv, _ string) {
+			c.do(func() {
+				c.summaryPending = nil // a native /compact has no pooled summary
+				c.handle(Event{CommandError: "compact failed"})
+			})
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1040,9 +1177,12 @@ func TestSupersededCoreCompactionEndRearms(t *testing.T) {
 				c.compactCommand = true
 			})
 			h.holders.out(leadHolder, replyLine("u2", "ok"), resultLine(), stateLine(HarnessIdle))
-			h.sync(lead, leadHolder)
+			// Not h.sync: its background-task drain is an arm of its own.
 			var turn, compacting bool
-			c.do(func() { turn, compacting = c.turn, c.compactCommand })
+			wstestutil.Wait(t, "turn ended", func() (bool, string) {
+				c.do(func() { turn, compacting = c.turn, c.compactCommand })
+				return !turn, fmt.Sprintf("turn=%v compactCommand=%v", turn, compacting)
+			})
 			if turn || !compacting {
 				t.Fatalf("turn=%v compactCommand=%v, want the turn ended inside the compaction", turn, compacting)
 			}
@@ -1057,4 +1197,119 @@ func TestSupersededCoreCompactionEndRearms(t *testing.T) {
 			assertIdleTimeoutReason(t, h, lead)
 		})
 	}
+}
+
+// TestSupersededCorePooledRotationFailureRearms: a pooled rotation that kept
+// its holder while the summary ran and then fails is a compaction end too: it
+// arms the grace, and that evaluation stops the process.
+func TestSupersededCorePooledRotationFailureRearms(t *testing.T) {
+	t.Parallel()
+	h, host, timers := newSupersededHarness(t, false)
+	pool := newControlledSummaryPool()
+	installPooledSummary(t, h.runner, pool)
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionLeadMode, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	lead, leadHolder := h.settledLead()
+	host.supersede(leadHolder)
+	c := h.runner.conv(lead)
+	var startErr error
+	c.do(func() {
+		// An account-slot trigger keeps the holder until the rotation
+		// (retiresFirst).
+		startErr = c.startPooledRotation(&compactRequest{rotate: true, triggerPath: "account_slot"}, wslive.TriggerManual, externalRotationInput{
+			rec: c.record(), hasDelta: true, summary: emptyWorkerSummary(),
+			span: wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: []wsaudit.Envelope{
+				{ID: "a", Seq: 1, At: time.Unix(1, 0), Kind: wsaudit.KindAssistantText, Out: "work"},
+			}}),
+		})
+	})
+	rotation := rotationPending(startErr)
+	if rotation == nil {
+		t.Fatalf("no pooled rotation started: %v", startErr)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case <-pool.called:
+	case <-ctx.Done():
+		t.Fatal("summary pool not called")
+	}
+	if _, _, armed := armedSuperseded(c, timers); armed {
+		t.Fatal("a running rotation armed the recycle")
+	}
+	// The lead's harness goes off while the summary runs: the rotation is
+	// refused before it retires the holder.
+	if err := resolver.Set(wsconfig.ItemAgentDisabledHarnesses, BackendClaude, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	close(pool.release)
+	wstestutil.WaitSignal(t, "rotation settled", rotation.done)
+	c.do(func() {}) // the settling step's end
+	if rotation.err == nil || !h.state(lead).Process || h.record(lead).HolderID != leadHolder {
+		t.Fatalf("rotation err=%v holder=%q, want a failure that keeps %q running", rotation.err, h.record(lead).HolderID, leadHolder)
+	}
+	if d := fireSuperseded(t, c, timers); d != supersededTurnGrace {
+		t.Fatalf("post-rotation recycle delay = %v, want %v", d, supersededTurnGrace)
+	}
+	waitProcessStopped(t, h, lead)
+}
+
+// TestSupersededCoreMaxAgeAlertCompactionEnd: an alert due in the step that
+// settles a compaction names the pending grace, not the compaction the
+// loopBusy mirror still shows.
+func TestSupersededCoreMaxAgeAlertCompactionEnd(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	h, host, _ := newSupersededHarnessAt(t, false, clock)
+	lead, leadHolder := h.settledLead()
+	host.supersede(leadHolder)
+	c := h.runner.conv(lead)
+	supersededTurn(t, h, lead, leadHolder, "u2")
+	clock.advance(supersededMaxAgeAlert)
+	c.do(func() { c.compactCommand = true })
+	var busy bool
+	c.do(func() {
+		busy = c.loopBusy.Load()
+		c.handle(Event{CommandError: "compact failed"})
+	})
+	if !busy {
+		t.Fatal("the mirror does not show the compact command")
+	}
+	assertMaxAgeAlerts(t, h, lead, "compaction end past 30m",
+		"holder="+leadHolder+" age=30m0s pin=turn_cadence exec_jobs=0 []")
+}
+
+// TestSupersededCoreBackgroundDrainRearms: an evaluation background tasks
+// block backs off; the last task's end arms the grace again instead of
+// leaving the stop to that backoff.
+func TestSupersededCoreBackgroundDrainRearms(t *testing.T) {
+	t.Parallel()
+	h, host, timers := newSupersededHarness(t, false)
+	lead, leadHolder := h.settledLead()
+	host.supersede(leadHolder)
+	c := h.runner.conv(lead)
+	h.send(lead, "next")
+	h.holders.out(leadHolder, stateLine(HarnessRunning), tasksLine(1), replyLine("u2", "started"), resultLine(), stateLine(HarnessIdle))
+	h.idle(lead)
+	fireSuperseded(t, c, timers)
+	fireSuperseded(t, c, timers)
+	if _, d, ok := armedSuperseded(c, timers); !ok || d != 2*supersededBackoffMin {
+		t.Fatalf("backoff = %v armed=%v, want %v", d, ok, 2*supersededBackoffMin)
+	}
+	if !strings.Contains(h.log.String(), "stop deferred by background_tasks") {
+		t.Fatalf("no background_tasks blocking line in log: %s", h.log.String())
+	}
+	h.holders.out(leadHolder, tasksLine(0))
+	wstestutil.Wait(t, "background tasks drained", func() (bool, string) {
+		n := h.state(lead).BackgroundTasks
+		return n == 0, fmt.Sprintf("background tasks=%d", n)
+	})
+	h.quiesce(lead)
+	if d := fireSuperseded(t, c, timers); d != supersededTurnGrace {
+		t.Fatalf("post-drain recycle delay = %v, want %v", d, supersededTurnGrace)
+	}
+	waitProcessStopped(t, h, lead)
+	assertIdleTimeoutReason(t, h, lead)
 }

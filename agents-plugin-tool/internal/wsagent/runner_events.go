@@ -565,6 +565,7 @@ func (c *conv) handle(ev Event) {
 						c.restartIfDue()
 						c.kickCompactionNudge()
 						c.maybeArmIdleCompactionNudge()
+						c.armSupersededRecycle(supersededTurnGrace)
 					}
 				}
 				c.refreshHolding()

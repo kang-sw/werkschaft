@@ -104,13 +104,19 @@ func (r *Runner) supersededHost() supersededHolderHost {
 	return nil
 }
 
+// hasHolderProcess reports whether c runs a process under a recorded holder.
+// Runs in the loop.
+func (c *conv) hasHolderProcess() bool {
+	return c.rec.HolderID != "" && c.proc != nil && isHolderBacked(c.proc)
+}
+
 // supersededHolder reports c's current holder and whether it runs under a
 // superseded Core. Only a holder-backed process asks the host; seeing a
 // holder that is not superseded clears the loop guard and the residency.
 // Runs in the loop, with no runner or conversation lock held.
 func (c *conv) supersededHolder() (string, bool) {
 	id := c.rec.HolderID
-	if id == "" || c.proc == nil || !isHolderBacked(c.proc) {
+	if !c.hasHolderProcess() {
 		return id, false
 	}
 	host := c.r.supersededHost()
@@ -160,7 +166,7 @@ func (c *conv) alertSupersededAge(id, pin string) {
 // armSupersededRecycle schedules an evaluation d from now for a
 // conversation whose holder is superseded, keeping an armed evaluation that
 // is due no later. It is an idle-entry hook (turn end, compaction end,
-// rejoin, background grace end, settlement retry, child change): no
+// rejoin, background work or grace end, settlement retry, child change): no
 // periodic sweep asks. A due max-age alert goes first, so a loop-guarded
 // conversation alerts too; its pin (supersededStopBlocker, with a mailbox
 // peek) is computed only then, never per turn end.
@@ -176,6 +182,9 @@ func (c *conv) armSupersededRecycle(d time.Duration) {
 	if c.supersededAlertDue() {
 		pin := supersededPinLoopGuard
 		if c.superseded.stoppedFrom == "" {
+			// This step may have just cleared what the loopBusy mirror
+			// still shows: a settled compaction, grace or settlement.
+			c.syncLoopBusy()
 			if pin = c.supersededStopBlocker(); pin == "" {
 				pin = supersededPinTurnCadence
 			}
@@ -251,7 +260,7 @@ func (c *conv) supersededRecycleFired() {
 	id, ok := c.supersededHolder()
 	if !ok {
 		c.disarmSupersededRecycle()
-		if id == "" || c.proc == nil || !isHolderBacked(c.proc) {
+		if !c.hasHolderProcess() {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: %s: process gone; recycle ends\n", c.rec.ReplyID, supersededStopLabel)
 		} else {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: %s: holder %s no longer superseded; recycle ends\n", c.rec.ReplyID, supersededStopLabel, id)
@@ -260,7 +269,8 @@ func (c *conv) supersededRecycleFired() {
 	}
 	if c.superseded.stoppedFrom != "" {
 		c.alertSupersededAge(id, supersededPinLoopGuard)
-		c.supersededLoopGuarded(id)
+	}
+	if c.supersededLoopGuarded(id) {
 		return
 	}
 	if guard := c.supersededStopBlocker(); guard != "" {
@@ -290,8 +300,8 @@ func (c *conv) supersededRecycleFired() {
 // supersededStopBlocker names the first guard that keeps the process of a
 // conversation on a superseded holder running, or "" when stopping it now
 // is safe: every own-work guard of idleNow except its direct-child loop
-// (nonChildIdleGuard), the manual-stop safety (safeStopSelfLocked), no
-// queued input, mail, report or steer, no pending compaction, retirement,
+// (nonChildIdleGuard), the manual-stop safety (safeStopSelfHoldingLocked),
+// no queued input, mail, report or steer, no pending compaction, retirement,
 // wrap hold, unbound exec cutover or running native subagent, and a
 // resumable session. Holding and live exec read holder-scoped views
 // (decision 9200): running daemon children do not block, for a lead or a

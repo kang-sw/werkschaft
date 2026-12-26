@@ -698,7 +698,7 @@ func (c *conv) supersededExecPin() (pinned bool, n int, jobs []string) {
 	if id == "" {
 		id = c.rec.ReplyID
 	}
-	if r.exec.deferred.Load() && !r.exec.bound.Load() {
+	if r.execUnbound() {
 		return supersededExecFallback(r, id)
 	}
 	src := r.execJobs()
