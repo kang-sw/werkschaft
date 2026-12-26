@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a0962f4d2d889ffa
 sage-review-completeness-reviewed: a0962f4d2d889ffa
 promoted: 2026-12-26
+completed: 2026-12-27
 ---
 
 # Fix Dashboard Footer Left/Right Overlap at Narrow Widths (601-901px)
