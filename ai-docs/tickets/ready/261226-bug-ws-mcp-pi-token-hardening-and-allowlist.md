@@ -308,6 +308,26 @@ shell and inherit its environment.
 - Regression: worker forwarding, and `worktree.release` through the worker's own
   MCP connection, still use the live token.
 
+### Result (aaa4c976fe) - 2026-12-26
+
+Workers now pass a fixed non-secret sentinel, blank endpoint and worker
+marker to tool subprocesses. Both exec launchers restore that identity after
+overlays, including read-only execution. The nested CLI and proxy withhold
+the lead runner while preserving ordinary commands, worktree occupancy and
+authenticated forwarding. Dedicated harness launches set the marker after
+filtering. Shared hosts, leads and one-shot probes keep their existing roles.
+These changes land together under (7743), T0.
+
+The pinned develop merge included the worker launch test in `scripts/test_dev.py`.
+Python discovery ran 113 tests with two Windows-only skips. On Linux the integrated
+run passed 68 focused tests including static guards, four harness environment
+tests, two wsdev GOTMPDIR tests and 24 targeted race tests, all without skips.
+The execjob and wslockremote short suites passed 756 top-level tests with
+eight platform, tool or shell skips. The Darwin confinement rerun passed both
+top-level tests with five tool or shell skips. Go emitted zero warnings.
+SSH emitted one key-exchange warning on the integrated run. The lead requested
+one combined review after Phase 3.
+
 ### Phase 2: Stop persisting the live capability token (D)
 
 **Current state.** The token is stored in `capability_secret`
