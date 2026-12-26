@@ -241,3 +241,73 @@ keeps `edgeDragging` set, which also defers width-preference sync
      runner already fails on the base commit, because it looks for
      `cardsDOMBase` in `cards_test.go` while the constant is in
      `cards_contracts_1_test.go`. Repairing that path is optional.
+
+### Result (08f046b971) - 2026-12-26
+
+Commits: bd61826bc7, 30e07c55a1, 08f046b971 over base 2e9abded6b.
+
+**What landed**
+
+- A swapped-in narrow session places the fixed gallery again. `opt.placeNarrow`,
+  which `relayout` calls on every narrow mount, now sets `galNarrow` before it
+  queues the placement (`assets/dashboard-board-mount.js`).
+- `grab()` (`assets/cards-drag.js`) follows step 2: one pointer owns a drag;
+  lost capture, window `blur`, `pointercancel` and a move with no button held
+  revert it; only `pointerup` saves; the `blur` listener lives only while a drag
+  is held.
+
+**Decisions**
+
+- (8500) supersedes (9440), upholding Owner decision (2768) item 1 of
+  261207-refactor-pinned-gallery-cursor-and-session-switch-state. `lay` stays
+  across `unmount`, so an unchanged swap still skips the paint, `opt.layout` and
+  the layout notification. (9440) was drafted without knowledge of that decision,
+  and resetting `lay` broke `TestGalleryCursorBrowser` (d). bd61826bc7 added the
+  reset and 08f046b971 removed it; `assets/cards-mount.js` has no diff against the
+  base.
+- Step 1 and the "calls `opt.layout` again" check of step 3 are replaced: a
+  same-shape narrow remount calls `placeNarrow`, but neither `opt.layout` nor the
+  relayout's gallery paint.
+- The commit message of 08f046b971 cites this ruling as (8344). The correct number
+  is (8500).
+- 30e07c55a1 updates two stale steps that stopped `TestWidthGlobalSOTBrowser`
+  before Scenario 4 on the base. Scenario 1: a mount no longer rewrites the card
+  record (d27c539b87). Scenario 2: topic header actions show only on hover
+  (d11be093d3, 03725f1f62). Its message says those two commits arrived by merge
+  after cf6f2564e; in fact both descend from cf6f2564e.
+
+**Verification on 08f046b971**
+
+- Pass, with `-tags browser`: `TestCardSessionRebind`, `TestGalleryLayoutModes`,
+  `TestPinnedColumnWidth`, `TestConversationSplitWidth`, `TestColumnGrabsPush`,
+  `TestGalleryCursorBrowser` (file unchanged), `TestWidthGlobalSOTBrowser` (all six
+  scenarios), and nine more gallery, sheet and width tests.
+- Pass: `TestDashboardAssetSourceAssembly`, `TestJSTestwaitRatchet`,
+  `go vet -tags browser`, and `node --test` on the phase 4 asset, `bgal-width` and
+  `wide-explorer` suites (32 of 32).
+- Red first: the Scenario 4 drag and resize checks and the new drag-end checks
+  failed on the base source. The `placeNarrow` check fails with the page edit
+  reverted, and the fixture checks fail with the `lay` reset put back.
+- A shape that changes between sessions: `testdata/cards-session.fixture.cjs`
+  covers narrow to wide and wide to narrow. A one-time browser probe that resized
+  the window during a held swap passed both ways; it is not committed.
+- `TestSwapForcedLayoutsBrowser` (limit 5) is red on base and head. Forced layouts
+  per swap over three runs: base 7-8 / 9-10 / 7, head 6-8 / 7-8 / 7.
+
+**Also red on the base, not fixed here**
+
+- `TestSessionSwapBrowser`: `A -> B -> A leaks no observed (107 -> 108)`. The
+  observed count moves between 107 and 108 on base and head, so the failing
+  assertion varies; the final run failed at `a second A -> B -> A cycle leaks
+  nothing` with the same two values.
+- `TestBand3BoardWidthDoesNotLeakBrowser`:
+  `1660 drag does not persist legacy bb, got 500`.
+- `TestGalleryBrowser`: `deep's pane scrolled to its end, item 1 out of its view:
+  {"bottom":0,"shown":false}`.
+
+**Review**: full. Round 1 ran four lenses at large over 2e9abded6b..30e07c55a1;
+Round 2 ran correctness, fit and test at large over 30e07c55a1..08f046b971. Round 2
+is clean.
+
+**Known minor, not fixed**: if a window `blur` interrupts both handles being dragged
+by two fingers at once, one width can stay applied without being saved.
