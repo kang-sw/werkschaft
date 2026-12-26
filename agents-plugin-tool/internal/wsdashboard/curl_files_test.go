@@ -110,7 +110,7 @@ func TestCurlBoundFilelessPreflight(t *testing.T) {
 func TestCurlFileBoundaries(t *testing.T) {
 	session, root := curlFixture(t)
 	curlPut(t, filepath.Join(root, "ordinary"), "inside")
-	for _, name := range []string{"credentials.json", "secret-keyring.json", "auth/SECRET-KEYRING.JSON", "lan-token", "localhost-secret", "endpoint.json", ".env.local", ".ssh/id", "a/../ordinary"} {
+	for _, name := range []string{"credentials.json", "secret-keyring.json", "auth/SECRET-KEYRING.JSON", "http-auth.json", "http-auth.json.staged", "auth/HTTP-AUTH.JSON", "lan-token", "localhost-secret", "endpoint.json", ".env.local", ".ssh/id", "a/../ordinary"} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(name, "..") {
 				curlPut(t, filepath.Join(root, name), "secret")

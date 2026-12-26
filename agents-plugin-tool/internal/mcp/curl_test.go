@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -306,6 +307,183 @@ func TestCurlAuthorizationRechecksLiveAuthorityAndBoundIdentity(t *testing.T) {
 	for _, id := range h.ids {
 		if id != "lead-curl" {
 			t.Fatalf("caller key changed bound identity: %s", id)
+		}
+	}
+}
+
+// curlSyntheticSlot builds a per-run slot selector so no fixed value is pinned.
+func curlSyntheticSlot(t *testing.T, label string) string {
+	t.Helper()
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%s-%x", label, b)
+}
+
+func TestCurlSlotDirectAndDoShape(t *testing.T) {
+	t.Parallel()
+	s, key, h, _ := curlTestServer(t, true)
+	slot := curlSyntheticSlot(t, "slot")
+	for _, kind := range []string{"direct", "do", "omitted"} {
+		h.request = wsdashboard.CurlRequest{}
+		var resp response
+		switch kind {
+		case "direct":
+			resp = curlInvoke(t, s, key, map[string]any{"url": "https://example.test/", "slot": slot})
+		case "do":
+			b, _ := json.Marshal(slot)
+			resp = runDo(t, s, key, `return ws.curl({url:"https://example.test/",slot:`+string(b)+`}).status;`)
+		case "omitted":
+			resp = curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"})
+		}
+		if resp.Error != nil || responseIsError(resp) {
+			t.Fatalf("%s refused", kind)
+		}
+		want := slot
+		if kind == "omitted" {
+			want = ""
+		}
+		if h.request.Slot != want || h.session.Granted == nil {
+			t.Fatalf("%s: slot not forwarded exactly or grant reader unwired", kind)
+		}
+	}
+	// The request wire shape keeps slot optional and omitted when empty.
+	raw, err := json.Marshal(wsdashboard.CurlRequest{URL: "https://example.test/"})
+	if err != nil || strings.Contains(string(raw), `"slot"`) {
+		t.Fatalf("empty slot not omitted: %s %v", raw, err)
+	}
+}
+
+func TestCurlSlotMalformedFailsClosedWithoutEcho(t *testing.T) {
+	t.Parallel()
+	s, key, h, _ := curlTestServer(t, true)
+	var mu sync.Mutex
+	var events []wsaudit.Envelope
+	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, ev)
+		return nil
+	})
+	marker := curlSyntheticSlot(t, "marker")
+	for name, value := range map[string]any{
+		"empty":     "",
+		"blank":     "   ",
+		"tab":       "\t",
+		"leading":   " " + marker,
+		"trailing":  marker + " ",
+		"control":   marker + "\x00",
+		"newline":   marker + "\nx",
+		"oversized": marker + strings.Repeat("x", maxCurlSlotArgBytes),
+		"null":      nil,
+		"bool":      true,
+		"number":    float64(7),
+		"array":     []any{marker},
+		"object":    map[string]any{"id": marker},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := h.calls
+			resp := curlInvoke(t, s, key, map[string]any{"url": "https://example.test/", "slot": value})
+			curlAssertRefused(t, resp)
+			if strings.Contains(doResponseText(resp), marker) {
+				t.Fatal("refusal echoed the slot selector")
+			}
+			b, err := json.Marshal(map[string]any{"url": "https://example.test/", "slot": value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			doResp := runDo(t, s, key, `return ws.curl(`+string(b)+`);`)
+			curlAssertRefused(t, doResp)
+			if strings.Contains(doResponseText(doResp), marker) {
+				t.Fatal("script refusal echoed the slot selector")
+			}
+			if h.calls != before {
+				t.Fatal("malformed slot reached host")
+			}
+		})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	raw, _ := json.Marshal(events)
+	if strings.Contains(string(raw), marker) {
+		t.Fatal("audit recorded the slot selector")
+	}
+	// Wire JSON cannot carry invalid UTF-8 to the handler, so pin the
+	// validator itself for in-process callers.
+	if curlSlotArgValid(marker + "\xff") {
+		t.Fatal("invalid UTF-8 selector accepted")
+	}
+	if !curlSlotArgValid("github:work_1-a") || !curlSlotArgValid("Work GitHub") || !curlSlotArgValid(strings.Repeat("x", maxCurlSlotArgBytes)) {
+		t.Fatal("valid selectors refused")
+	}
+}
+
+func TestCurlSlotGrantedReadsLiveBoundGrants(t *testing.T) {
+	t.Parallel()
+	s, key, h, r := curlTestServer(t, true)
+	granted := curlSyntheticSlot(t, "granted")
+	other := curlSyntheticSlot(t, "other")
+	setGrants := func(ids ...string) {
+		rec, _ := r.RecordByReplyID(s.conversation)
+		rec.CurlSlotGrants = ids
+		r.Set(rec)
+	}
+	var check func(string, bool)
+	h.run = func(_ context.Context, session wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
+		check = func(id string, want bool) {
+			t.Helper()
+			if got := session.Granted(id); got != want {
+				t.Fatalf("Granted=%v want %v", got, want)
+			}
+		}
+		check(granted, false)
+		setGrants(granted)
+		check(granted, true)
+		check(other, false)
+		check("", false)
+		check(granted+" ", false)
+		setGrants()
+		check(granted, false)
+		return h.result, h.audit, nil
+	}
+	// The caller session_key and slot argument cannot select another identity.
+	resp := curlInvoke(t, s, key, map[string]any{"url": "https://example.test/", "slot": granted})
+	if resp.Error != nil || responseIsError(resp) {
+		t.Fatal("admitted request refused")
+	}
+	// The closure keeps reading live state after dispatch; every gate failure
+	// revokes grant visibility even while the grant list still names the slot.
+	setGrants(granted)
+	check(granted, true)
+	for _, tc := range []string{"disabled", "child", "closed", "runner-refusal", "read-only", "missing-record"} {
+		rec, _ := r.RecordByReplyID("lead-curl")
+		switch tc {
+		case "disabled":
+			rec.CurlAccess = false
+		case "child":
+			rec.Parent = &wsagent.ParentRef{ReplyID: "parent"}
+		case "closed":
+			rec.ClosedAt = "closed"
+		case "runner-refusal":
+			h.refusal = "live permission refused"
+		case "read-only":
+			s.fileWrites.CurrentAuthority = func() wsfs.Authority { return wsfs.AuthorityReadOnly }
+		case "missing-record":
+			s.conversation = "missing"
+		}
+		r.Set(rec)
+		if session := h.session; session.Granted(granted) {
+			t.Fatalf("%s: grant survived a refused gate", tc)
+		}
+		// Restore the admitted baseline for the next case.
+		s.conversation, h.refusal, s.fileWrites.CurrentAuthority = "lead-curl", "", nil
+		r.Set(wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude, CurlAccess: true, CurlSlotGrants: []string{granted}})
+		check(granted, true)
+	}
+	for _, id := range h.ids {
+		if id != "lead-curl" {
+			t.Fatal("grant read used a caller-selected identity")
 		}
 	}
 }

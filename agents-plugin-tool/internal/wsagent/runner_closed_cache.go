@@ -63,6 +63,7 @@ func (s closedSummary) record() Record {
 		CompanionRole: s.companionRole, MiniOwnerReplyID: s.miniOwnerReplyID, HolderID: s.holderID, HostPID: s.hostPID,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, UserMessagePreRouter: st.UserMessagePreRouter, BoardSidecarEnabled: st.WhiteboardSidecar,
 		CurlAccess: st.CurlAccess, ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
+		CurlSlotGrants:         slices.Clone(st.CurlSlotGrants),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActivityStartedAt: activityStartedAt, ActiveMs: st.ActiveMs, LastTurnStartedAt: st.LastTurnStartedAt,
 		InjectedPromptBytes: st.InjectedPromptBytes,
@@ -115,6 +116,7 @@ func (r *Runner) memoryRecordOf(id string) (Record, bool) {
 	}
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 	return rec, ok
 }
 
@@ -131,6 +133,7 @@ func (r *Runner) recordOf(id string) (Record, bool) {
 func cloneClosedState(st State) State {
 	st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
 	st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
+	st.CurlSlotGrants = slices.Clone(st.CurlSlotGrants)
 	st.Observations = slices.Clone(st.Observations)
 	st.ContextCompaction = cloneUsageCompaction(st.ContextCompaction)
 	return st
@@ -458,6 +461,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 			r.pruneClosedBase()
 			rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 			rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+			rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 			return rec, rev, true
 		}
 		s, ok := r.closedIndex[id]
@@ -484,6 +488,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 			r.pruneClosedBase()
 			resident.ExtChatAccess = slices.Clone(resident.ExtChatAccess)
 			resident.MCPExtChatAccess = slices.Clone(resident.MCPExtChatAccess)
+			resident.CurlSlotGrants = slices.Clone(resident.CurlSlotGrants)
 			return resident, rev, true
 		}
 		if current.rev != s.rev {
@@ -500,6 +505,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 		r.pruneClosedBase()
 		rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 		rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+		rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 		return rec, rev, true
 	}
 }

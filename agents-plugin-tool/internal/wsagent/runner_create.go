@@ -160,8 +160,11 @@ type LeadOptions struct {
 	// ComputerUseAccess opts only a new top-level lead into desktop control.
 	ComputerUseAccess bool
 	// CurlAccess opts only a new top-level interactive lead into HTTP access.
-	CurlAccess    bool
-	ExtChatAccess []string
+	CurlAccess bool
+	// CurlSlotGrants are explicit-grant HTTP auth slot IDs for a new top-level
+	// interactive lead only; each must pass the registered slot validator.
+	CurlSlotGrants []string
+	ExtChatAccess  []string
 	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
 	// creation so pre-chat wake turns run in whiteboard-only mode. Nil
 	// defaults to true for non-companion hosted leads; explicit false turns it

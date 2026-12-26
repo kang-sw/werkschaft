@@ -227,6 +227,11 @@ type Runner struct {
 	scratchCacheOnce sync.Once
 	scratchCacheRoot string
 
+	// curlGrantMu orders session curl slot grant writers (read side) against
+	// PurgeCurlSlot (write side); see curl_grants.go for the lock order.
+	curlGrantMu       sync.RWMutex
+	curlSlotValidator func(string) bool // under curlGrantMu
+
 	coldApproval coldApprovalParents
 	// Test seam after the post-submit root observation.
 	afterFoldRootLookup      func()
