@@ -156,9 +156,10 @@ func (m *model) indexWrites() {
 }
 
 // blockLexical reports a let/const binding nested in a block, loop or switch
-// rather than a function body or program statement list. Such a binding is
-// declared at the enclosing function scope by this model, so uses outside its
-// block (which really see an outer binding) would otherwise share its slot.
+// rather than a function body or program statement list, or any binding inside
+// a class static block. Such a binding is declared at the enclosing function
+// scope by this model, so uses outside its block (which really see an outer
+// binding) would otherwise share its slot.
 func (m *model) blockLexical(b *ast.Binding) bool {
 	switch decl := m.parents[b].(type) {
 	case *ast.ForLoopInitializerLexicalDecl:
@@ -174,6 +175,16 @@ func (m *model) blockLexical(b *ast.Binding) bool {
 			}
 		}
 		return true
+	}
+	// A var inside a class static block is scoped to that block at runtime but
+	// declared at the enclosing function or program scope by this model.
+	for n := m.parents[b]; n != nil; n = m.parents[n] {
+		switch n.(type) {
+		case *ast.ClassStaticBlock:
+			return true
+		case *ast.FunctionLiteral, *ast.ArrowFunctionLiteral, *ast.Program:
+			return false
+		}
 	}
 	return false
 }

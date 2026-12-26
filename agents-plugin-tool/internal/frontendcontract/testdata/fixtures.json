@@ -210,6 +210,11 @@
     "Rule": "read-phase-write"
   },
   {
+    "Name": "receiver static block var shadow",
+    "Source": "const tokens = el.classList; function f(){ class A { static { var tokens = new Set(); } } wsReadPhase(() => {tokens.add(\"x\");}); }",
+    "Rule": "read-phase-write"
+  },
+  {
     "Name": "receiver array destructuring write",
     "Source": "let seen = new Set(); [seen] = [el.classList]; wsReadPhase(() => {seen.add(\"x\");});",
     "Rule": "read-phase-write"
