@@ -60,7 +60,7 @@ func TestMCPConfigFileCreatePermissionsAndContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Dir(h.path) != dir || !regexp.MustCompile(`^mcp-cfg-inst01-[0-9a-f]+\.json$`).MatchString(filepath.Base(h.path)) {
+	if !sameDir(filepath.Dir(h.path), dir) || !regexp.MustCompile(`^mcp-cfg-inst01-[0-9a-f]+\.json$`).MatchString(filepath.Base(h.path)) {
 		t.Fatalf("path = %q", h.path)
 	}
 	data, err := os.ReadFile(h.path)
@@ -144,9 +144,45 @@ func TestMCPConfigFileFailClosedGuards(t *testing.T) {
 		base, target := t.TempDir(), t.TempDir()
 		link := filepath.Join(base, "link")
 		symlink(t, target, link)
+		h, err := writePrivateMCPConfigFile(mcpConfigTempDir(link), "inst01", mcpConfigTestPayload, &logBuffer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameDir(filepath.Dir(h.path), mcpConfigTempDir(target)) {
+			t.Fatalf("path = %q", h.path)
+		}
+		if runtime.GOOS != "windows" {
+			for path, want := range map[string]os.FileMode{mcpConfigTempDir(target): 0o700, h.path: 0o600} {
+				info, err := os.Lstat(path)
+				if err != nil || info.Mode().Perm() != want {
+					t.Fatalf("%s mode, want %04o: %v", path, want, err)
+				}
+			}
+		}
+		h.Cleanup("close")
+		if names := mcpConfigNames(t, mcpConfigTempDir(target)); len(names) != 0 {
+			t.Fatalf("cleanup left %v", names)
+		}
+	})
+	t.Run("symlinked directory in symlinked parent", func(t *testing.T) {
+		t.Parallel()
+		base, target, elsewhere := t.TempDir(), t.TempDir(), t.TempDir()
+		link := filepath.Join(base, "link")
+		symlink(t, target, link)
+		symlink(t, elsewhere, mcpConfigTempDir(target))
 		refused(t, mcpConfigTempDir(link))
-		if names := mcpConfigNames(t, target); len(names) != 0 {
+		if names := mcpConfigNames(t, elsewhere); len(names) != 0 {
 			t.Fatalf("wrote through the link: %v", names)
+		}
+	})
+	t.Run("dangling symlinked parent", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		target, link := filepath.Join(base, "missing"), filepath.Join(base, "link")
+		symlink(t, target, link)
+		refused(t, mcpConfigTempDir(link))
+		if mcpConfigExists(t, target) {
+			t.Fatal("the dangling target was created")
 		}
 	})
 	t.Run("permissive directory", func(t *testing.T) {
@@ -243,7 +279,7 @@ func TestMCPConfigFileOrphanSweep(t *testing.T) {
 	privateDir := func(t *testing.T, base string) string {
 		t.Helper()
 		dir := mcpConfigTempDir(base)
-		if err := ensurePrivateMCPConfigDir(dir); err != nil {
+		if _, err := ensurePrivateMCPConfigDir(dir); err != nil {
 			t.Fatal(err)
 		}
 		return dir
@@ -292,6 +328,42 @@ func TestMCPConfigFileOrphanSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 		refused(t, base, filepath.Join(real, stale))
+	})
+	t.Run("symlinked parent", func(t *testing.T) {
+		t.Parallel()
+		target := t.TempDir()
+		dir := privateDir(t, target)
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(target, link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlink needs privilege: %v", err)
+			}
+			t.Fatal(err)
+		}
+		mustWriteTestFile(t, filepath.Join(dir, stale))
+		mustWriteTestFile(t, filepath.Join(dir, "mcp-cfg-curinst-cccc.json"))
+		log := &logBuffer{}
+		sweepOrphanMCPConfigFiles(link, "curinst", log)
+		want := []string{"mcp-cfg-curinst-cccc.json"}
+		if got := mcpConfigNames(t, dir); !slices.Equal(got, want) || log.String() != "" {
+			t.Fatalf("left %v, want %v; log %q", got, want, log.String())
+		}
+	})
+	t.Run("dangling symlinked parent", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		link := filepath.Join(base, "link")
+		if err := os.Symlink(filepath.Join(base, "missing"), link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlink needs privilege: %v", err)
+			}
+			t.Fatal(err)
+		}
+		log := &logBuffer{}
+		sweepOrphanMCPConfigFiles(link, "curinst", log)
+		if !strings.Contains(log.String(), "refused") {
+			t.Fatalf("sweep was not refused: %q", log.String())
+		}
 	})
 	t.Run("permissive directory", func(t *testing.T) {
 		t.Parallel()

@@ -165,7 +165,7 @@ func claudeEnvHasSession(env []string) bool {
 func (f *claudeCarrierFixture) wantFile(got claudeCarrierLaunch) string {
 	f.t.Helper()
 	path, ok := flagValue(got.argv, "--mcp-config")
-	if !ok || filepath.Dir(path) != f.configDir() || !strings.HasPrefix(filepath.Base(path), mcpConfigFilePrefix+claudeCarrierInstance+"-") {
+	if !ok || !sameDir(filepath.Dir(path), f.configDir()) || !strings.HasPrefix(filepath.Base(path), mcpConfigFilePrefix+claudeCarrierInstance+"-") {
 		f.t.Fatalf("--mcp-config = %q", path)
 	}
 	info, err := os.Lstat(path)
@@ -313,7 +313,7 @@ func TestClaudeCarrierWorkerAndLeadSelection(t *testing.T) {
 		}
 		spawn := h.holders.spawned(holder)
 		path, ok := flagValue(spawn.Argv, "--mcp-config")
-		if !ok || filepath.Dir(path) != mcpConfigTempDir(h.dir) || !strings.HasPrefix(filepath.Base(path), mcpConfigFilePrefix+h.runner.instance+"-") {
+		if !ok || !sameDir(filepath.Dir(path), mcpConfigTempDir(h.dir)) || !strings.HasPrefix(filepath.Base(path), mcpConfigFilePrefix+h.runner.instance+"-") {
 			t.Fatalf("--mcp-config = %q", path)
 		}
 		if slices.Contains(spawn.Argv, "--strict-mcp-config") {
@@ -612,6 +612,20 @@ func TestClaudeCarrierLifecycleUnlink(t *testing.T) {
 			t.Fatal("Close left the file")
 		}
 	})
+	t.Run("child exit before init", func(t *testing.T) {
+		t.Parallel()
+		f := newClaudeCarrierFixture(t, claudeCarrierSupported)
+		got := f.launch(f.worker())
+		path := f.wantFile(got)
+		_ = got.proc.child.(*execChild).stdin.Close()
+		wstestutil.WaitSignal(t, "stand-in exit", got.proc.exited)
+		// exited closes before the unlink; the closed event stream follows it.
+		for range got.proc.Events() {
+		}
+		if mcpConfigExists(t, path) {
+			t.Fatal("the child's exit left the file")
+		}
+	})
 	t.Run("unlink error", func(t *testing.T) {
 		t.Parallel()
 		f := newClaudeCarrierFixture(t, claudeCarrierSupported)
@@ -673,7 +687,7 @@ func TestClaudeCarrierStartupOrphanSweepNoHolderAndConcurrentLaunch(t *testing.T
 	staleFile := func(t *testing.T, runnerDir string) string {
 		t.Helper()
 		dir := mcpConfigTempDir(runnerDir)
-		if err := ensurePrivateMCPConfigDir(dir); err != nil {
+		if _, err := ensurePrivateMCPConfigDir(dir); err != nil {
 			t.Fatal(err)
 		}
 		path := filepath.Join(dir, "mcp-cfg-stale001-aaaa.json")

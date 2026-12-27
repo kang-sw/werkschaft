@@ -116,7 +116,7 @@ func TestMCPConfigFileWindowsFailClosedOnUnprotectedOrForeignDACL(t *testing.T) 
 	t.Run("symlink", func(t *testing.T) {
 		t.Parallel()
 		base, target := t.TempDir(), mcpConfigTempDir(t.TempDir())
-		if err := ensurePrivateMCPConfigDir(target); err != nil {
+		if _, err := ensurePrivateMCPConfigDir(target); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(target, mcpConfigTempDir(base)); err != nil {
