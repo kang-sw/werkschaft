@@ -91,12 +91,12 @@ func TestMeasureCachedQuery(t *testing.T) {
 }
 
 type heapSample struct {
-	wall               time.Duration
-	allocBytes         uint64
-	idleHeapBytes      uint64
-	peakHeapAboveIdle  uint64
-	peakLiveAboveIdle  uint64
-	retainedAfterGC    int64
+	wall              time.Duration
+	allocBytes        uint64
+	idleHeapBytes     uint64
+	peakHeapAboveIdle uint64
+	peakLiveAboveIdle uint64
+	retainedAfterGC   int64
 }
 
 func readRuntimeHeap() (heapObjects, gcLive, totalAllocs uint64) {

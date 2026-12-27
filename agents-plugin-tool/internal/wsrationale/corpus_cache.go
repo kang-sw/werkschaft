@@ -444,6 +444,14 @@ func roundUp16(n int64) int64 {
 	return (n + 15) &^ 15
 }
 
+// allocSize is the accounted heap cost of an n-byte string or slice backing.
+// The allocator rounds requests up to size classes, which adds slack above the
+// raw length, so about 6.25% is added to keep the accounted size at or above
+// the live heap.
+func allocSize(n int64) int64 {
+	return roundUp16(n + n/16)
+}
+
 func provenanceSize(p *wsprovenance.Provenance) int64 {
 	if p == nil {
 		return 0
@@ -491,7 +499,7 @@ func corpusEntrySize(key corpusCacheKey, records []Record, stats *bm25) int64 {
 		span := stringSpan{unsafe.StringData(s), len(s)}
 		if _, ok := spans[span]; !ok {
 			spans[span] = struct{}{}
-			size += roundUp16(int64(len(s)))
+			size += allocSize(int64(len(s)))
 		}
 	}
 	slicesSeen := map[stringSlice]struct{}{}
@@ -504,14 +512,14 @@ func corpusEntrySize(key corpusCacheKey, records []Record, stats *bm25) int64 {
 			return
 		}
 		slicesSeen[id] = struct{}{}
-		size += int64(cap(in)) * int64(unsafe.Sizeof(""))
+		size += allocSize(int64(cap(in)) * int64(unsafe.Sizeof("")))
 		for _, s := range in {
 			chargeString(s)
 		}
 	}
 	for i := range records {
 		r := &records[i]
-		size += roundUp16(int64(len(r.Text))) + provenanceSize(r.Provenance)
+		size += allocSize(int64(len(r.Text))) + provenanceSize(r.Provenance)
 		for _, s := range [...]string{r.Kind, r.Hash, r.Stem, r.Section, r.Status, r.Date, r.Subject} {
 			chargeString(s)
 		}
