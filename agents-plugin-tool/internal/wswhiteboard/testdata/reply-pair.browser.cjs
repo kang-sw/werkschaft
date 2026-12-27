@@ -90,6 +90,7 @@ const card = (p, id) => p.evaluate(id => {
 const clearFlash = p => p.evaluate(() => document.querySelectorAll('.flash').forEach(n => n.classList.remove('flash')));
 const scrollTop = p => p.evaluate(() => { scrollTo(0, 0); document.querySelectorAll('.wb-history, .history-live').forEach(n => { n.scrollTop = 0; }); });
 async function assertPairedNoteHeaderRow(p, ids, tag) {
+  const inset = p.viewportSize().width <= 560 ? 10 : 14;
   const longNote = 'Long paired panel note '.repeat(10).trim();
   const cases = [
     { name: 'open', id: ids.v2, open: true },
@@ -125,7 +126,7 @@ async function assertPairedNoteHeaderRow(p, ids, tag) {
         slotInTools: !!tools.querySelector('[data-panel-note-slot]'),
         slotDisplay: getComputedStyle(slot).display,
         slotHeight: s.height,
-        bandTopDelta: Math.abs(b.top - Math.max(h.bottom, t.bottom)),
+        bandTopDelta: b.top - Math.max(h.bottom, t.bottom),
         recapWidth: recap.getBoundingClientRect().width,
         bpcKey: slot.getAttribute('data-bpc-key'),
       };
@@ -135,7 +136,7 @@ async function assertPairedNoteHeaderRow(p, ids, tag) {
     assert.equal(emptyGeo.slotInTools, false, `${tag} ${tc.name}: slot is outside .entry-panel-tools`);
     assert.equal(emptyGeo.slotDisplay, 'none', `${tag} ${tc.name}: empty slot is display:none`);
     assert.equal(emptyGeo.slotHeight, 0, `${tag} ${tc.name}: empty slot has zero height`);
-    assert(emptyGeo.bandTopDelta <= 1, `${tag} ${tc.name}: empty slot adds zero gap (${emptyGeo.bandTopDelta})`);
+    assert(Math.abs(emptyGeo.bandTopDelta - inset) <= 1, `${tag} ${tc.name}: empty slot preserves the reply inset (${emptyGeo.bandTopDelta})`);
     assert(emptyGeo.bpcKey && emptyGeo.bpcKey.startsWith('panel:pair:'), `${tag} ${tc.name}: form.js bound data-bpc-key (${emptyGeo.bpcKey})`);
 
     await p.evaluate(([id, text]) => {
@@ -242,7 +243,7 @@ async function assertPairedNoteHeaderRow(p, ids, tag) {
   }
 
   // Sticky rail with wrapped title (comp > 0) + long note: verify scrollHeight
-  // invariance and zero gap between note slot and reply band.
+  // invariance and the same reply inset below the note slot.
   await p.evaluate(([id, text]) => {
     const a = document.getElementById(id);
     const panel = a.querySelector(':scope > .entry-panel');
@@ -301,7 +302,7 @@ async function assertPairedNoteHeaderRow(p, ids, tag) {
       comp: parseFloat(panel.style.getPropertyValue('--wb-stuck-comp')) || 0,
       slotMarginTop: parseFloat(getComputedStyle(slot).marginTop) || 0,
       bandMarginTop: parseFloat(getComputedStyle(band).marginTop) || 0,
-      slotBandGap: Math.abs(b.top - s.bottom),
+      slotBandGap: b.top - s.bottom,
       sameRow: Math.abs(h.top - t.top) <= 1,
       headPosition: getComputedStyle(head).position,
       toolsPosition: getComputedStyle(tools).position,
@@ -314,8 +315,8 @@ async function assertPairedNoteHeaderRow(p, ids, tag) {
   assert(stuckMetrics.comp > 0, `${tag}: wrapped resting title yields positive sticky compensation (${stuckMetrics.comp})`);
   assert(Math.abs(stuckMetrics.scrollHeight - restMetrics.scrollHeight) <= 1, `${tag}: scrollHeight invariant with long note (${stuckMetrics.scrollHeight} vs ${restMetrics.scrollHeight})`);
   assert(Math.abs(stuckMetrics.slotMarginTop - stuckMetrics.comp) <= 1, `${tag}: note slot takes --wb-stuck-comp (${stuckMetrics.slotMarginTop} vs ${stuckMetrics.comp})`);
-  assert.equal(stuckMetrics.bandMarginTop, 0, `${tag}: reply band drops margin-top when note slot is populated`);
-  assert(stuckMetrics.slotBandGap <= 1, `${tag}: zero gap between note slot and reply band (${stuckMetrics.slotBandGap})`);
+  assert.equal(stuckMetrics.bandMarginTop, inset, `${tag}: reply band keeps only its inset when note slot is populated`);
+  assert(Math.abs(stuckMetrics.slotBandGap - inset) <= 1, `${tag}: inset between note slot and reply band (${stuckMetrics.slotBandGap})`);
   assert.equal(stuckMetrics.sameRow, true, `${tag}: stuck head and tools stay on row 1`);
   assert.equal(stuckMetrics.headPosition, 'sticky');
   assert.equal(stuckMetrics.toolsPosition, 'sticky');

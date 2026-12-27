@@ -90,7 +90,12 @@ const tip = name => `${topic(name)} .sb-tip`;
     }, now);
     for (const content of scripts) await capture.addScriptTag({ content });
     for (const theme of ['light', 'dark']) {
-      await capture.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
+      await capture.evaluate(t => {
+        document.documentElement.setAttribute('data-theme', t);
+        // The previous dependency capture can leave the first badge offscreen.
+        // Reset before the screenshot so hover won't scroll and dismiss its own tip.
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }, theme);
       const fit = await capture.locator(topic('narrow')).evaluate(n => {
         const bar = n.querySelector('.tbar'), title = bar.querySelector('.tname');
         const items = [title, ...bar.querySelectorAll('.tlead > .dw, .wb-state-pill, .tago, .tnote-toggle')];

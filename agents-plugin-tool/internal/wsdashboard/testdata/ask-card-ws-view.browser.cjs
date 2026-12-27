@@ -101,29 +101,28 @@ async function run(browser) {
       assert.equal(await report(key).locator('.wsv-deep-trigger').getAttribute('aria-expanded'), 'true', ask.name + ' frame did not reload');
     }
 
-    // A held row dims its view with the rest of the row until it is hovered.
-    const opacity = (id, want) => page.waitForFunction(([selector, dim]) => {
-      const value = Number(getComputedStyle(document.querySelector(selector)).opacity);
-      return dim ? value < 1 : value === 1;
-    }, [`#item-${id} > .item-views`, want === 'dim']);
+    // A held view brightens on hover and returns to full opacity on release.
+    const opacity = (id, want) => page.waitForFunction(([selector, expected]) =>
+      Number(getComputedStyle(document.querySelector(selector)).opacity) === expected,
+    [`#item-${id} > .item-views`, want]);
     await tab.mouse.move(0, 0);
-    for (const ask of rows) await opacity(ask.id, 'full');
+    for (const ask of rows) await opacity(ask.id, 1);
     await update('hold');
     for (const ask of rows) {
       const row = page.locator(`#item-${ask.id}.wb-held`);
       await row.waitFor();
       await page.evaluate(() => document.activeElement?.blur());
       await tab.mouse.move(0, 0);
-      await opacity(ask.id, 'dim');
+      await opacity(ask.id, .4);
       await row.locator('.title').hover();
-      await opacity(ask.id, 'full');
+      await opacity(ask.id, .72);
       assert.equal(await current(frames.get(ask.id), cardKey(ask.id)), true, ask.name + ' keeps its frame when held');
     }
     await tab.mouse.move(0, 0);
     await update('unhold');
     for (const ask of rows) {
       await page.locator(`#item-${ask.id}:not(.wb-held)`).waitFor();
-      await opacity(ask.id, 'full');
+      await opacity(ask.id, 1);
     }
 
     // A changed view replaces the frame under the same key.
