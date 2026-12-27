@@ -696,7 +696,14 @@
       }
     },
     "261227-feat-ws-curl-async-job-model": {
-      "registered_at": "2026-12-27T11:56:08Z"
+      "registered_at": "2026-12-27T11:56:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T12:30:31Z"
+      }
     },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
       "registered_at": "2026-12-27T01:05:11Z",
