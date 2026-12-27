@@ -89,3 +89,154 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   assert((await page.evaluate(()=>window.errors[0])).length<=240);
  } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+test('maximized mixed panel keeps non-canvas views at natural height and floors a mixed-in canvas',
+ {skip:!process.env.WS_PLAYWRIGHT_MODULE},async(t)=>{
+ const generated=path.join(__dirname,'../../wsdashboard/assets/generated');
+ let view,chart;
+ try {
+  view=fs.readFileSync(path.join(generated,'ws-view-classic.mjs'));
+  chart=fs.readFileSync(path.join(generated,'ws-view-vega-lite-classic.mjs'));
+ } catch(err) {
+  if(err.code!=='ENOENT') throw err;
+  if(process.env.WS_REQUIRE_FRONTEND_BUILD==='1') assert.fail('ws-view bundles not built; frontend build has not run');
+  t.skip('ws-view bundles not built; frontend build has not run');
+  return;
+ }
+ const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
+ const assets=path.join(__dirname,'../assets');
+ const pageCSS=readAssetSource('wswhiteboard','page.css');
+ const files={
+  '/view.js':view,
+  '/chart.js':chart,
+  '/init.js':fs.readFileSync(path.join(assets,'mermaid-init.js')),
+  '/layout-phase.js':fs.readFileSync(path.join(assets,'layout-phase.js')),
+  '/frame.js':fs.readFileSync(path.join(assets,'doc-frame.js')),
+  // Mirrors the frame stylesheet order: page assembly, frameCSS, then the view assembly.
+  '/frame.css':Buffer.from(pageCSS+'\nhtml, body { background: transparent; overflow: hidden; }','utf8'),
+  '/view.css':Buffer.from(readAssetSource('wswhiteboard','ws-view.css')+'\n'+readAssetSource('wswhiteboard','page-code.css'),'utf8'),
+  '/mermaid.js':fs.readFileSync(path.join(assets,'mermaid/mermaid.min.js')),
+  '/host.css':Buffer.from(pageCSS+'\n'+readAssetSource('wsdashboard','dashboard-board.css'),'utf8')
+ };
+ const server=http.createServer((req,res)=>{
+  if(files[req.url]) {res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(files[req.url]);}
+  else {res.setHeader('Content-Type','text/html');res.end('<!doctype html><link rel="stylesheet" href="/host.css"><body>');}
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ let browser;
+ try {
+  browser=await chromium.launch({headless:true});
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  applyDefaultTimeouts(page);
+  await page.goto(base);
+  const script=source=>'<script type="text/ws-view" data-wsv-escape="~LT~">'+source.replace(/</g,'~LT~')+'</script>';
+  const prose=Array.from({length:6},(_,i)=>'<h2>Section '+i+'</h2><p>'+'Long paragraph of review prose. '.repeat(40)+'</p><table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>'+'<tr><td>row</td><td>cell</td></tr>'.repeat(5)+'</tbody></table>').join('');
+  const kpis=['One','Two','Three','Four'].map(n=>'<v:card title="'+n+'">'+n+' body</v:card>').join('');
+  const lead='<ws:view><v:grid cols="4">'+kpis+'</v:grid><v:chart>{"data":{"values":[{"a":"A","b":28},{"a":"B","b":55},{"a":"C","b":43}]},"mark":"bar","encoding":{"x":{"field":"a","type":"nominal"},"y":{"field":"b","type":"quantitative"}}}</v:chart></ws:view>';
+  const tail='<ws:view><v:deep summary="Trailing detail">Hidden detail body</v:deep></ws:view>';
+  const canvasLead='<ws:view><v:mermaid height="460">flowchart LR\nA[Start] --> B[End]\n</v:mermaid></ws:view>';
+  const open=async(body,ready)=>{
+   const srcdoc='<!doctype html><html><head><meta name="wb-doc-key" content="entry:e1"><link rel="stylesheet" href="'+base+'/frame.css"><link rel="stylesheet" href="'+base+'/view.css"></head><body class="doc-frame"><div class="doc-body md">'+body+'</div><script>function wbWatchChanges() {}</script><script src="'+base+'/mermaid.js"></script><script src="'+base+'/layout-phase.js"></script><script src="'+base+'/frame.js"></script><script src="'+base+'/init.js"></script><script src="'+base+'/chart.js"></script><script src="'+base+'/view.js"></script></body></html>';
+   await page.evaluate(srcdoc=>{
+    document.body.replaceChildren();
+    const panel=document.createElement('details');panel.className='entry-panel';panel.open=true;panel.innerHTML='<summary>Panel</summary><div class="doc-body entry-body framed"></div>';
+    const f=document.createElement('iframe');f.className='doc-frame';f.setAttribute('sandbox','allow-scripts');f.dataset.docKey='entry:e1';f.srcdoc=srcdoc;
+    panel.querySelector('.doc-body').append(f);document.body.append(panel);
+    addEventListener('message',e=>{
+     if(e.source===f.contentWindow && e.data?.wbDoc==='height' && !panel.hasAttribute('data-max')) f.style.height=e.data.height+'px';
+    });
+   },srcdoc);
+   const frame=await(await page.locator('iframe').elementHandle()).contentFrame();
+   await frame.locator(ready).first().waitFor();
+   return frame;
+  };
+  const maximize=async(frame,on)=>{
+   await page.evaluate(on=>{
+    document.querySelector('details').toggleAttribute('data-max',on);
+    document.querySelector('iframe').contentWindow.postMessage({wbDoc:'size',docKey:'entry:e1',maximized:on},'*');
+   },on);
+   await frame.waitForFunction(on=>document.documentElement.hasAttribute('data-wb-max')===on,on);
+  };
+  // Geometry of the first view mount, its painted descendants and the block that follows it.
+  const measure=async frame=>{
+   const geometry=await frame.evaluate(()=>{
+    const r=n=>{const b=n.getBoundingClientRect();return {top:Math.round(b.top),bottom:Math.round(b.bottom),height:Math.round(b.height)};};
+    const doc=document.querySelector('.doc-body'),mount=doc.querySelector('.wsv-mount');
+    const painted=Math.max(...[...mount.querySelectorAll('.wsv-card,.wsv-chart-shell,.wsv-canvas-shell')].map(n=>n.getBoundingClientRect().bottom));
+    const next=doc.querySelector('h2');
+    const mounts=[...doc.querySelectorAll('.wsv-mount')],last=mounts[mounts.length-1];
+    return {viewport:innerHeight,clientHeight:doc.clientHeight,scrollHeight:doc.scrollHeight,
+     mount:r(mount),view:r(mount.firstElementChild),paintedBottom:Math.round(painted),heading:next&&r(next),last:r(last),
+     shell:mount.querySelector('.wsv-canvas-shell')&&r(mount.querySelector('.wsv-canvas-shell'))};
+   });
+   geometry.iframe=await page.locator('iframe').evaluate(n=>Math.round(n.getBoundingClientRect().height));
+   return geometry;
+  };
+  const noOverlap=g=>g.paintedBottom<=g.heading.top && g.mount.bottom<=g.heading.top && g.view.bottom<=g.heading.top;
+
+  let frame=await open(script(lead)+prose+script(tail),'.wsv-chart-shell svg, .wsv-chart-shell canvas');
+  const inline=await measure(frame);
+  await maximize(frame,true);
+  await frame.waitForFunction(()=>document.querySelector('.doc-body').clientHeight<=innerHeight);
+  const max=await measure(frame);
+  t.diagnostic('mixed inline '+JSON.stringify(inline));
+  t.diagnostic('mixed maximized '+JSON.stringify(max));
+  assert(noOverlap(max),'maximized overlap '+JSON.stringify(max));
+  assert(max.scrollHeight>max.clientHeight && max.clientHeight<=max.viewport,JSON.stringify(max));
+  const end=await frame.evaluate(()=>{
+   const doc=document.querySelector('.doc-body');doc.scrollTop=doc.scrollHeight;
+   const mounts=doc.querySelectorAll('.wsv-mount'),last=mounts[mounts.length-1],tables=doc.querySelectorAll('table');
+   return {deepTop:last.getBoundingClientRect().top,deepBottom:last.getBoundingClientRect().bottom,deepHeight:last.getBoundingClientRect().height,tableBottom:tables[tables.length-1].getBoundingClientRect().bottom,viewport:innerHeight};
+  });
+  t.diagnostic('mixed scrolled to end '+JSON.stringify(end));
+  assert(end.deepHeight>10 && end.tableBottom<=end.deepTop+1 && end.deepBottom<=end.viewport+1,JSON.stringify(end));
+  await maximize(frame,false);
+  await frame.waitForFunction(height=>Math.abs(document.querySelector('.wsv-mount').getBoundingClientRect().height-height)<2,inline.mount.height);
+  const restored=await measure(frame);
+  t.diagnostic('mixed restored '+JSON.stringify(restored));
+  assert(noOverlap(restored),JSON.stringify(restored));
+
+  frame=await open(script(canvasLead)+prose,'.wsv-mmd-svg svg');
+  await maximize(frame,true);
+  const canvas=await measure(frame);
+  t.diagnostic('mixed canvas maximized '+JSON.stringify(canvas));
+  assert(canvas.shell.height>=300 && noOverlap(canvas),'mixed canvas '+JSON.stringify(canvas));
+  await maximize(frame,false);
+
+  // A lone canvas authored taller than a short frame still fits inside it, tab bar included.
+  await page.setViewportSize({width:1280,height:720});
+  frame=await open(script('<ws:view state="tab=flow"><v:tabs state="tab"><v:tab value="flow" label="Flow"><v:mermaid height="700">flowchart LR\nA[Start] --> B[End]\n</v:mermaid></v:tab></v:tabs></ws:view>'),'.wsv-mmd-svg svg');
+  await maximize(frame,true);
+  const tall=await measure(frame);
+  t.diagnostic('tall standalone canvas maximized '+JSON.stringify(tall));
+  assert(tall.shell.height>=300 && tall.shell.bottom<=tall.viewport && tall.scrollHeight<=tall.clientHeight,'tall canvas '+JSON.stringify(tall));
+  await maximize(frame,false);
+
+  // On a short landscape frame a lone canvas shrinks below the mixed-document floor.
+  await page.setViewportSize({width:844,height:390});
+  await maximize(frame,true);
+  const landscape=await measure(frame);
+  t.diagnostic('landscape lone canvas maximized '+JSON.stringify(landscape));
+  assert(landscape.shell.height>0 && landscape.shell.bottom<=landscape.viewport && landscape.scrollHeight<=landscape.clientHeight,'landscape canvas '+JSON.stringify(landscape));
+  await maximize(frame,false);
+  frame=await open(script(canvasLead)+prose,'.wsv-mmd-svg svg');
+  await maximize(frame,true);
+  const short=await measure(frame);
+  t.diagnostic('landscape mixed canvas maximized '+JSON.stringify(short));
+  assert(short.shell.height>=300 && noOverlap(short),'landscape mixed canvas '+JSON.stringify(short));
+  await maximize(frame,false);
+
+  // Inside v:row the canvas shares the row width; its height basis must not become a width.
+  await page.setViewportSize({width:560,height:900});
+  frame=await open(script('<ws:view><v:row><v:card title="Side">Side note</v:card><v:mermaid height="700">flowchart LR\nA[Start] --> B[End]\n</v:mermaid></v:row></ws:view>'),'.wsv-card');
+  await maximize(frame,true);
+  await frame.locator('.wsv-mmd-svg svg').waitFor();
+  const row=await frame.evaluate(()=>{
+   const box=s=>document.querySelector(s).getBoundingClientRect(),card=box('.wsv-card'),shell=box('.wsv-canvas-shell'),row=box('.wsv-row');
+   return {cardTop:card.top,cardBottom:card.bottom,cardRight:card.right,shellTop:shell.top,shellBottom:shell.bottom,shellLeft:shell.left,shellRight:shell.right,rowRight:row.right};
+  });
+  t.diagnostic('row canvas maximized '+JSON.stringify(row));
+  assert(row.shellLeft>=row.cardRight && row.shellTop<row.cardBottom && row.shellRight<=row.rowRight+1,'row canvas '+JSON.stringify(row));
+ } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+});

@@ -744,12 +744,12 @@ test('estimated context size formats (in+out)/4 uniformly across parallel calls 
 
   ctrl.ctx.wsT = enT;
   await ctrl.ctx.WsAudit.hydrate();
-  assert.equal(r1.querySelector('.au-tok').textContent, '~+1.8k est.');
+  assert.equal(r1.querySelector('.au-tok').textContent, '~+1.8k');
   assert.equal(r1.querySelector('.au-tok').classList.contains('au-sib'), false);
   assert.equal(r1.querySelector('.au-tok').title, 'Request ctx +2.5k (10000 → 12500, shared across parallel calls) · Est. ~1.8k tok (in 2.0 KB + out 5.2 KB)');
   assert.equal(r1.querySelector('.au-mk use').getAttribute('href'), '#i-check');
 
-  assert.equal(r2.querySelector('.au-tok').textContent, '~+300 est.', 'parallel sibling shows own +(in+out)/4, not dot placeholder');
+  assert.equal(r2.querySelector('.au-tok').textContent, '~+300', 'parallel sibling shows own +(in+out)/4, not dot placeholder');
   assert.equal(r2.querySelector('.au-tok').classList.contains('au-sib'), false);
   assert.equal(r2.querySelector('.au-tok').title, 'Request ctx +2.5k (10000 → 12500, shared across parallel calls) · Est. ~300 tok (in 400 B + out 800 B)');
   assert.equal(r2.classList.contains('au-fail'), true);
@@ -789,7 +789,7 @@ test('hydration keeps walking backward when tool_result precedes tool_call acros
   ctrl.ctx.wsT = enT;
   await ctrl.ctx.WsAudit.hydrate();
   assert.equal(urls.length, 2, 'must walk backward to fetch matching tool_call');
-  assert.equal(r.querySelector('.au-tok').textContent, '~+300 est.');
+  assert.equal(r.querySelector('.au-tok').textContent, '~+300');
   assert.equal(r.querySelector('.au-tok').title, 'Est. ~300 tok (in 400 B + out 800 B)');
   assert.equal(r.querySelector('.au-dur').textContent, '1.5s');
   assert.equal(r.getAttribute('data-au-hydrated'), '1');
@@ -1000,7 +1000,7 @@ test('audit display preserves independent .au-att badge and call inspector links
   assert.equal(r1.getAttribute('data-au-hydrated'), '1');
   assert.equal(r1.querySelector('.au-att').hidden, false);
   assert.equal(r1.querySelector('.au-att').textContent, '+3');
-  assert.equal(r1.querySelector('.au-tok').textContent, '~+300 est.');
+  assert.equal(r1.querySelector('.au-tok').textContent, '~+300');
   assert.equal(r2.getAttribute('data-au-hydrated'), '1');
   assert.equal(r2.querySelector('.au-att').hidden, true);
   assert.equal(r2.querySelector('.au-att').textContent, '');
@@ -1393,7 +1393,7 @@ test('estimate label falls back without a translation and zero-byte rows still c
     ],
     before: 'e1', after: 'e2', end: true
   }));
-  assert.equal(ctrl.ctx.WsAudit.formatEstLabel('+1.8k'), '~+1.8k est.');
+  assert.equal(ctrl.ctx.WsAudit.formatEstLabel('+1.8k'), '~+1.8k');
   ctrl.ctx.wsT = enT;
   const empty = makeCallRow(ctrl.makeEl, 'z');
   const ssr = makeCallRow(ctrl.makeEl, 'k');

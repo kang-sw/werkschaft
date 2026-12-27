@@ -876,3 +876,45 @@ func TestSupportWritesRefuseOtherOrigins(t *testing.T) {
 		t.Fatalf("own origin: %d %s", r.status, r.body)
 	}
 }
+
+func TestSupportChoicesSessionControlRemoteProfiles(t *testing.T) {
+	sh := newSupportHarness(t)
+	sh.config.Backends["custom-lead"] = BackendRegistration{
+		Backend:         &fakeBackend{exe: "custom-lead"},
+		LeadProfile:     "custom-lead-profile",
+		PermissionModes: LeadPermissionModes,
+	}
+	sh.restart()
+	ans := sh.support.Choices(context.Background())
+	for _, name := range []string{BackendClaude, "custom-lead"} {
+		h := harnessByName(t, ans, name)
+		if !h.ComputerUseRemoteAccess || h.ComputerUseRemoteProfiles != nil {
+			t.Fatalf("%s without profiles: remote=%v profiles=%+v", name, h.ComputerUseRemoteAccess, h.ComputerUseRemoteProfiles)
+		}
+	}
+	setComputerUseRemoteProfiles(t, sh.config.Config, computerUseRemoteFixture())
+	ans = sh.support.Choices(context.Background())
+	want := []RemoteProfileSummary{{Name: "desk", Host: "desk.example", OS: "windows"}, {Name: "lab", Host: "lab.example", OS: "linux"}}
+	for _, name := range []string{BackendClaude, "custom-lead"} {
+		h := harnessByName(t, ans, name)
+		if !h.ComputerUseRemoteAccess || !reflect.DeepEqual(h.ComputerUseRemoteProfiles, want) {
+			t.Fatalf("%s remote profiles = %v %+v", name, h.ComputerUseRemoteAccess, h.ComputerUseRemoteProfiles)
+		}
+		raw, err := json.Marshal(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertNoComputerUseRemoteSecret(t, name+" support JSON", string(raw))
+		if !strings.Contains(string(raw), `"computer_use_remote_access":true`) || !strings.Contains(string(raw), `"computer_use_remote_profiles":[{"name":"desk","host":"desk.example","os":"windows"}`) {
+			t.Fatalf("%s JSON: %s", name, raw)
+		}
+	}
+	reg := sh.config.Backends[BackendClaude]
+	reg.LeadProfile = ""
+	sh.config.Backends[BackendClaude] = reg
+	sh.restart()
+	h := harnessByName(t, sh.support.Choices(context.Background()), BackendClaude)
+	if h.ComputerUseRemoteAccess || h.ComputerUseRemoteProfiles != nil {
+		t.Fatalf("non-lead harness advertised remote control: %+v", h)
+	}
+}

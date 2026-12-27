@@ -100,7 +100,11 @@ func validate(args []string) (parsedArgs, error) {
 	return p, nil
 }
 
-func parseDuration(raw string) (time.Duration, error) {
+func parseDuration(raw string) (time.Duration, error) { return parseOptionDuration("--timeout", raw) }
+
+// parseOptionDuration parses gotto-hando's DUR grammar (no suffix = ms, `ms`,
+// or `s`) under the 540s cap, naming option in errors.
+func parseOptionDuration(option, raw string) (time.Duration, error) {
 	s := strings.TrimSpace(raw)
 	mult := 1.0
 	if strings.HasSuffix(s, "ms") {
@@ -111,11 +115,11 @@ func parseDuration(raw string) (time.Duration, error) {
 	}
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
-		return 0, fmt.Errorf("invalid --timeout duration %q", raw)
+		return 0, fmt.Errorf("invalid %s duration %q", option, raw)
 	}
 	ms := math.Round(f * mult)
 	if ms > 540000 {
-		return 0, fmt.Errorf("--timeout exceeds 540s cap")
+		return 0, fmt.Errorf("%s exceeds 540s cap", option)
 	}
 	return time.Duration(ms) * time.Millisecond, nil
 }

@@ -469,6 +469,17 @@ func TestOwnerGrantElevatesWithOwnerAuthorization(t *testing.T) {
 	}
 }
 
+// ownerJSONPath is path as a quoted JSON string, the form card.Input carries
+// (Windows separators are escaped there).
+func ownerJSONPath(t *testing.T, path string) string {
+	t.Helper()
+	data, err := json.Marshal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 // TestOwnerGrantRefusesASymlinkRetargetedAfterTheCard: the card names the
 // canonical directory; a link retargeted before Allow (elsewhere, or even
 // into existing reach) refuses the call with nothing written.
@@ -487,7 +498,7 @@ func TestOwnerGrantRefusesASymlinkRetargetedAfterTheCard(t *testing.T) {
 			}
 			_, result := f.ask(context.Background(), f.caller, AgentGrantRequest{Address: AgentAddress(f.child), ExtraPaths: writeGrant(link)})
 			card := ownerGrantCards(t, f.h, f.lead, 1)[0]
-			if !strings.Contains(string(card.Input), a) {
+			if !strings.Contains(string(card.Input), ownerJSONPath(t, a)) {
 				t.Fatalf("card input %s lacks the canonical directory", card.Input)
 			}
 			if err := os.Remove(link); err != nil {
@@ -525,7 +536,7 @@ func TestOwnerGrantConcurrentApprovalsWriteNoDuplicate(t *testing.T) {
 		t.Fatalf("cards = %+v", cards)
 	}
 	for _, c := range cards {
-		if strings.Contains(string(c.Input), b) {
+		if strings.Contains(string(c.Input), ownerJSONPath(t, b)) {
 			continue
 		}
 		if _, err := f.h.runner.AnswerApproval(f.lead, c.ID, true, ""); err != nil {
@@ -536,7 +547,7 @@ func TestOwnerGrantConcurrentApprovalsWriteNoDuplicate(t *testing.T) {
 		t.Fatal(out.err)
 	}
 	for _, c := range cards {
-		if strings.Contains(string(c.Input), b) {
+		if strings.Contains(string(c.Input), ownerJSONPath(t, b)) {
 			if _, err := f.h.runner.AnswerApproval(f.lead, c.ID, true, ""); err != nil {
 				t.Fatal(err)
 			}

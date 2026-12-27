@@ -26,6 +26,11 @@ const laneIds = [...new Set(G.nodes.map(n => n.cluster))].sort((a, b) => a - b);
 const SIZES = [[1600, 960], [1280, 800]];
 const mentionShots = process.env.WS_TICKETMAP_MENTION_SHOTS;
 
+async function closeCommandPopup(page) {
+  await page.locator('#cq-modal .cq-close').click();
+  await page.locator('#cq-back').waitFor({ state: 'hidden' });
+}
+
 function shot(page, name) {
   if (!shots) return Promise.resolve();
   fs.mkdirSync(shots, { recursive: true });
@@ -185,11 +190,18 @@ async function overlaySession(browser, theme, W, H, narrow) {
   // without the map; that one URL (and the console line Chromium logs for
   // its 404) is the only failure filtered out.
   const tracker = u => new URL(u).pathname === '/tracker/stores';
+  // The fixture's framed session hosts no mini-assistant and no dashboard
+  // commands, which the command popup asks for when it opens.
+  const unbacked = new Map([['/s/livesession/mini-chat', 503], ['/s/livesession/user-commands', 404]]);
+  const unbackedURL = new Set();
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !(m.location().url && tracker(m.location().url))) errors.push('console: ' + m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !(m.location().url && (tracker(m.location().url) || unbackedURL.has(m.location().url)))) errors.push('console: ' + m.text()); });
   page.on('requestfailed', r => { if (new URL(r.url()).origin === base) errors.push('requestfailed: ' + r.url() + ' ' + (r.failure() || {}).errorText); });
-  page.on('response', r => { if (r.status() >= 400 && !(r.status() === 404 && tracker(r.url()))) errors.push(`response ${r.status()}: ${r.url()}`); });
+  page.on('response', r => {
+    if (unbacked.get(new URL(r.url()).pathname) === r.status()) { unbackedURL.add(r.url()); return; }
+    if (r.status() >= 400 && !(r.status() === 404 && tracker(r.url()))) errors.push(`response ${r.status()}: ${r.url()}`);
+  });
   let graphReqs = 0;
   page.on('request', r => { if (new URL(r.url()).pathname.endsWith('/tickets/graph')) graphReqs++; });
 
@@ -288,8 +300,13 @@ async function overlaySession(browser, theme, W, H, narrow) {
   assert.equal(lit.faded, '0.5', `${tag}: hover fades the others`);
   await page.mouse.move(2, H - 2);
   await fr.evaluate(() => document.activeElement && document.activeElement.blur());
+  // A bare / is the global command popup's; the shell owns that popup, so it
+  // opens in the top page.
   await page.keyboard.press('/');
-  assert.equal(await fr.evaluate(() => document.activeElement.id), 'tmq', `${tag}: '/' focuses the search`);
+  await page.locator('#cq-modal').waitFor({ state: 'visible' });
+  await closeCommandPopup(page);
+  await fr.locator('#tmq').click();
+  assert.equal(await fr.evaluate(() => document.activeElement.id), 'tmq', `${tag}: a click focuses the search`);
   await page.keyboard.type('orchard');
   await page.waitForTimeout(100);
   const q = await fr.evaluate(() => ({
@@ -547,7 +564,9 @@ async function overlaySession(browser, theme, W, H, narrow) {
     await prepare();
     await fr.locator(`#tmvb .d-tm-card[title="${epicStem}"]`).click();
     await fr.locator('#tmviewc').click();
-    assert.equal(await fr.locator('.d-tm-ihd .d-tm-mention').isVisible(), true, `${tag}: View C selected-node inspector can mention directly`);
+    // View C settles its graph before it publishes the selected node's
+    // inspector: wait for the mention action to show.
+    await fr.locator('.d-tm-ihd .d-tm-mention').waitFor({ state: 'visible' });
     await mentionFrom('.d-tm-ihd .d-tm-mention', epicStem);
     await prepare();
     assert.equal(await fr.locator('#tmctool .d-tm-cmention').isEnabled(), true, `${tag}: View C has a direct mention action`);

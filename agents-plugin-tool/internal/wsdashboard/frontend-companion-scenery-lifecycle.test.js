@@ -85,8 +85,9 @@ function load({ width = 1680, height = 960 } = {}) {
   rail.rail.rect = { left: 0, top: 0, right: 280, bottom: 934, width: 280, height: 934 };
   rail.slot.rect = { left: 0, top: 700, right: 280, bottom: 934, width: 280, height: 234 };
 
-  // Everything below is the real bundle, in the shipped load order.
-  for (const name of bundleFiles()) vm.runInContext(assets(name), context, { filename: name });
+  // The real bundle in the shipped load order, joined as script_bundles.go serves it:
+  // some IIFEs span several files, so no file is evaluated on its own.
+  vm.runInContext(bundleFiles().map(assets).join(""), context, { filename: "companion-bundle.js" });
   const C = win.WsCompanion;
 
   // Doubles: the scene engine and the VRM runtime. Counters make "never loaded" observable.

@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 func TestMigrationCheckpointReusesUnconsumedPendingCompaction(t *testing.T) {
@@ -600,5 +601,33 @@ func TestCreateMigratedLeadCopiesNativeAutoStrategy(t *testing.T) {
 	if err != nil || !explicit || level != PermissionWorkdirWrite || !strategySet || strategy != ApprovalStrategyNativeAuto {
 		t.Fatalf("dst permission strategy = (%q, explicit=%v, %q, set=%v, err=%v), want workdir-write + native_auto",
 			level, explicit, strategy, strategySet, err)
+	}
+}
+
+func TestCreateMigratedLeadOptionsComputerUseRemoteBinding(t *testing.T) {
+	t.Parallel()
+	h := approvalStrategyHarness(t)
+	h.start()
+	setComputerUseRemoteProfiles(t, h.opts.Config, computerUseRemoteFixture())
+	migrate := func(src Record) Record {
+		t.Helper()
+		dst, err := h.runner.createMigratedLead(src, t.TempDir(), migrationSeed{
+			checkpoint: "<compaction-checkpoint role=\"lead\">\nx\n</compaction-checkpoint>",
+			notice:     MigrationNotice{Mode: string(wsdashboard.MigrationMove), SourceReplyID: src.ReplyID, SourceRoot: src.Root},
+		})
+		if err != nil {
+			t.Fatalf("createMigratedLead: %v", err)
+		}
+		return h.record(dst.ID)
+	}
+	src := h.record(h.lead(BackendClaude, LeadOptions{ComputerUseRemoteAccess: true, ComputerUseRemoteProfile: "desk"}).ID)
+	if got := migrate(src); !got.ComputerUseRemoteAccess || got.ComputerUseRemoteProfile != "desk" || got.ComputerUseAccess || got.MCPComputerUseRemoteAccess {
+		t.Fatalf("migrated remote binding: %+v", got)
+	}
+	// A profile deleted since the source was bound drops the grant
+	// (fail-closed) instead of blocking the migration.
+	setComputerUseRemoteProfiles(t, h.opts.Config, map[string]wslockremote.Profile{"lab": computerUseRemoteFixture()["lab"]})
+	if got := migrate(src); got.ComputerUseRemoteAccess || got.ComputerUseRemoteProfile != "" {
+		t.Fatalf("migration kept a deleted profile: %+v", got)
 	}
 }

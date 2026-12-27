@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a4c696a564cd5429
 sage-review-completeness-reviewed: a4c696a564cd5429
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Narrow gallery deep-link scrolled above pane by stale WsPanelFreeze offset restore
@@ -93,3 +94,13 @@ During Batch 3 (`261227-chore-browser-test-stale-expectations-batch-3`, `0c030d7
   - `go test -count=1 ./internal/frontendcontract -run '^TestJSTestwaitRatchet$'`, `go test -count=1 ./internal/wsdashboard -run '^(TestScriptLineStartMetadata|TestFrameScriptSourceMapSubFiles|TestAssembleDashboardScriptsUTF16SourceMap|TestDashboardAssetSourceAssembly)$'`, and `go test -count=1 ./internal/wswhiteboard -run '^(TestPageSourceAssembly|TestPageSourceIncludesAllEmbeddedStreamScripts)$'`: PASS.
   - `npm run --prefix agents-plugin-tool/frontend verify` (runs `typecheck`, `test` incl. `board-jump.test.ts`, `test:node` incl. `panel-freeze.test.cjs`, and `contract` incl. `TestFrontendSourceContract` + `TestJSTestwaitRatchet`): PASS.
   - Remove `TestGalleryBrowser` from `agents-plugin-tool/scripts/browser-allow-list.txt` if present (pending `261226-feat-browser-playwright-sweep-lane-and-skip-visibility`).
+
+### Result (0e2e96c3ab) - 2026-12-27
+
+- T0. `jump()` clears the resolved scroller's saved offset and queued restore before landing. `place()` delegates to it. Ordinary skip restoration still works. Standalone whiteboards can omit `WsPanelFreeze`.
+- The frozen mid-history reply reset to zero after landing at 247 px with a 374 px range and unchanged content geometry. The existing alignment loop now corrects displacement over one pixel for instant centered gallery jumps only. Existing cancellation listeners, smooth scrolling and the two-second cap are unchanged. No edits to conversation scrolling, `stream-navigation.js` or Page 0 wheel handling.
+- Both base and candidate could mount a sibling before the recorded iframe without replacing the original node or document. The fixture uses the recorded document key and retains identity, mark and reload checks. It waits for alpha to thaw and finish sliding before picking wheel coordinates.
+- Headless Chromium ran all three requested Go tests with zero skips. `TestPanelFreezeContracts` and `TestPanelFreezeBrowser` passed, including a true skip at 939 px restored to 939 px. `TestGalleryBrowser` passed the narrow landings (item-1 at 0 of 279 and e184 at 247 of 374, both visible below the header and owning the hit point) and wide split checks, then failed at `gallery.browser.cjs:1043`.
+- Home Main approved Option 1 on 2026-12-27. This supersedes the planned green end-to-end gallery run and removal of its allow-list entry. The unchanged Page 0 wheel setup returned a null pill in 3/3 isolated runs on base `6fc4cd1819` and 3/3 on the candidate with zero invalidations. The cause remains open under `261227-bug-gallery-page0-bottom-wheel-flip-pill-missing`, which now owns the row. `TestGalleryViewStateBrowser` retains its existing owner. The allow-list checker passed for 831 dashboard tests, 73 listed and 75 total entries with zero invalid or closed owners.
+- Focused Node tests passed (panel-freeze 28/28 and board-jump 9/9). Frontend verify passed both typechecks, npm test (5,590 passed, 3 skipped), test:node (2,702 + 57 + 1 passed, 3 skipped) and contracts. `TestJSTestwaitRatchet` passed with 1,423 guarded sites and zero baseline additions. Dashboard and whiteboard source assembly, source maps, script line metadata and package asset checks passed. The build generated 106 bundles with two existing size warnings for gallery-scenery and remote-chat. The freeze and scroll-owner files are 23,571 and 25,019 bytes with LF endings and trailing newlines.
+- Full review of `6fc4cd1819..0e2e96c3ab` returned four clean large-tier receipts with no Critical or Important findings. Two minor observations remain. A wheel event over an embedded document during settling might bypass the pane's cancellation listener and trigger a short snap back (unreproduced, bounded by the existing cap). The unit test for smooth and instant landings lacks a negative case for a non-gallery scroller.

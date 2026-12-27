@@ -396,6 +396,48 @@
 .d-session-controls [aria-checked="true"] .d-sc-switch { background: color-mix(in srgb, var(--wb-primary) 35%, var(--wb-card)); }
 .d-session-controls [aria-checked="true"] .d-sc-switch::before { background: var(--wb-primary); transform: translateX(12px); }
 .d-session-controls :disabled .d-sc-switch { opacity: .45; }
+/* SSH profile picker rows under the remote desktop-control switch. */
+.d-session-controls .d-sc-radio {
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--wb-muted-fg) 20%, var(--wb-muted));
+}
+.d-session-controls [aria-checked="true"] .d-sc-radio {
+  background: var(--wb-primary);
+  box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--wb-primary) 35%, var(--wb-card));
+}
+.d-session-controls :disabled .d-sc-radio { opacity: .45; }
+/* Draft remote cell: the profile select sits inside .d-sc-meta below the row
+   name (beside the help tip and switch), so it never overlaps them or adds a
+   row, and is never nested inside a button. */
+.d-session-controls .d-sc-cell { display: grid; min-width: 0; border-radius: 7px; }
+.d-session-controls .d-sc-select {
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: calc(10.5px * 1.35);
+  margin: 1px 0 0;
+  padding: 0 13px 0 3px;
+  border: 0;
+  border-radius: 4px;
+  appearance: none;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 7px) 55% / 4px 4px no-repeat,
+    linear-gradient(135deg, currentColor 50%, transparent 50%) calc(100% - 3px) 55% / 4px 4px no-repeat;
+  color: var(--wb-fg);
+  font: 600 10.5px/1.35 var(--wb-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.d-session-controls .d-sc-select:enabled:hover { background-color: var(--wb-wash); }
+.d-session-controls .d-sc-select:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 0; }
+.d-session-controls .d-sc-select:disabled { color: var(--wb-muted-fg); cursor: not-allowed; }
+.d-session-controls .d-sc-select option { color: var(--wb-fg); background: var(--wb-card); }
 .d-session-controls .d-sc-disclosure {
   display: flex;
   align-items: center;

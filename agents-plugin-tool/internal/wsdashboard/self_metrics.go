@@ -287,6 +287,7 @@ func (d *Daemon) selfMetricsSubsystems() selfMetricsSubsystems {
 	if d.stats != nil {
 		out.Streams = d.stats.snapshot()
 		out.Streams["snapshot_cache_hits"], out.Streams["snapshot_cache_misses"] = d.snapshots.Counts()
+		out.Streams["snapshot_cache_live_hits"] = d.snapshots.LiveHits()
 	}
 	if c, ok := d.source.(CounterSource); ok {
 		if v := c.Counters(); v != nil {

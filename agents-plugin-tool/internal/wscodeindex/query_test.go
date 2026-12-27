@@ -485,7 +485,7 @@ func TestQueryRequiredLiteralsAreTrigramSafe(t *testing.T) {
 	}{
 		{Query{Pattern: "CompactRange"}, `{name qname} : ("CompactRange")`},
 		{Query{Pattern: `Foo\w+Bar`}, `{name qname} : ("Foo" AND "Bar")`},
-		{Query{Pattern: `(Foo|Bar)Baz`}, `{name qname} : ("Baz")`},
+		{Query{Pattern: `(Foo|Bar)Baz`}, `{name qname} : ("FooBaz" OR "BarBaz")`},
 		{Query{Pattern: `(?:Handle)+r`}, `{name qname} : ("Handle")`},
 		{Query{Pattern: `abc?`}, ``},
 		{Query{Pattern: `a"bc`, MatchIn: matchInSignature}, `sig : ("a""bc")`},

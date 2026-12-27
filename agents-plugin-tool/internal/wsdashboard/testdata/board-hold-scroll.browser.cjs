@@ -13,6 +13,10 @@ const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwai
 const [base] = process.argv.slice(2);
 const TOL = 2;
 
+// Quiet means the scroll and layout work is idle and every topic body frame in
+// #bcol's view has its measured height. An unmeasured body is a short
+// placeholder, so a wheel over it travels past topics, and the scroll keep then
+// adds the growth to scrollTop once the body is measured.
 async function settle(frame) {
   await frame.evaluate(() => { window.__holdQuietFrames = 0; });
   await frame.waitForFunction(() => {
@@ -21,7 +25,12 @@ async function settle(frame) {
     if (!p || !s) return false;
     const idle = s.ready() && !s.active() && !s.scrolling() && !s.keeping() &&
       !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing;
-    window.__holdQuietFrames = idle ? window.__holdQuietFrames + 1 : 0;
+    const col = document.getElementById('bcol'), c = col.getBoundingClientRect();
+    const measured = Array.from(col.querySelectorAll('.doc-frame[data-srcdoc]')).every(f => {
+      const r = f.getBoundingClientRect();
+      return r.bottom <= c.top || r.top >= c.bottom || parseFloat(f.style.height) > 0;
+    });
+    window.__holdQuietFrames = idle && measured ? window.__holdQuietFrames + 1 : 0;
     return window.__holdQuietFrames >= 3;
   });
 }
@@ -116,15 +125,17 @@ function mark(frame, item) {
 async function wheelTo(tab, frame, wheel) {
   const box = await (await frame.locator('#bcol').elementHandle()).boundingBox();
   await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (let left = wheel; left > 0; left -= 300) {
-    await tab.mouse.wheel(0, Math.min(300, left));
-    await frame.waitForFunction(() => {
-      const p = window.wsLayoutScheduler?.pending?.();
-      const s = window.WsBoardScroll;
-      return !!(p && s && !s.keeping() && !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing);
-    });
-  }
   await settle(frame);
+  for (let left = wheel; left > 0; left -= 300) {
+    const delta = Math.min(300, left);
+    const from = await frame.evaluate(() => document.getElementById('bcol').scrollTop);
+    await tab.mouse.wheel(0, delta);
+    await frame.waitForFunction(({ from, delta }) => {
+      const col = document.getElementById('bcol');
+      return col.scrollTop >= from + delta - 1 || col.scrollTop >= col.scrollHeight - col.clientHeight - 1;
+    }, { from, delta });
+    await settle(frame);
+  }
 }
 
 // Toggles inside the scroller that a pointer reaches (no sticky head over them).
@@ -200,7 +211,12 @@ async function clickHold(view, other, item, label) {
         await wheelTo(view.tab, view.frame, 150);
         visible = below ? await pickBelow() : await pickSameAnchor();
       }
-      assert.ok(visible.length >= 1, `${name}: no reachable toggle`);
+      const where = await view.frame.evaluate(() => {
+        const col = document.getElementById('bcol');
+        const unmeasured = Array.from(col.querySelectorAll('.doc-frame[data-srcdoc]')).filter(f => !(parseFloat(f.style.height) > 0)).length;
+        return `anchor=${window.WsBoardAnchor.key()} scrollTop=${col.scrollTop} unmeasured-frames=${unmeasured}`;
+      });
+      assert.ok(visible.length >= 1, `${name}: no reachable toggle ${where}`);
       const items = [...new Set([visible[0].id, visible[visible.length - 1].id])];
       for (const item of items) {
         const label = `${name} anchor=${await anchor()} scrollTop=${await view.frame.evaluate(() => document.getElementById('bcol').scrollTop)}`;

@@ -1057,9 +1057,12 @@
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 5px;
 }
-.rpop.ns-modal .d-session-controls .d-sc-column:last-child > :not(.d-sc-row) { grid-column: 1 / -1; }
-.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row { background: var(--ns-s2); }
-.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row > .d-sc-toggle:enabled:hover { background: var(--ns-input-hover); }
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > :not(.d-sc-row):not(.d-sc-cell) { grid-column: 1 / -1; }
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > :is(.d-sc-row, .d-sc-cell) { background: var(--ns-s2); }
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row > .d-sc-toggle:enabled:hover,
+.rpop.ns-modal .d-session-controls .d-sc-cell > .d-sc-row > .d-sc-toggle:enabled:hover { background: var(--ns-input-hover); }
+/* The remote cell is one tile beside curl. */
+.rpop.ns-modal .d-session-controls .d-sc-cell { border-radius: 8px; }
 
 /* Narrow: one column; workflow and session controls become accordions,
    and the footer wraps onto two rows (import, then name + Start). */

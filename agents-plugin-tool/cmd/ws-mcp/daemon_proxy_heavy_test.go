@@ -194,7 +194,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 		t.Fatalf("health before the change = %+v, %v", info, err)
 	}
 	before := connectHosted(t, h.ep, h.hello(wsdashboard.ProxyModeMCP, []string{"serve", "--stdio"}, os.Getpid(), nil))
-	before.call("initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}})
+	beforeKey := before.login(h.project)
 
 	// A CLI wait blocked on mail, and a tool call that outlives the drain
 	// budget: the fake git holds `status` for longer than the budget, then
@@ -209,7 +209,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 		slowKey = slow.login(h.project)
 	}
 
-	setHostedDashboardLAN(t, before, true)
+	setHostedDashboardLAN(t, before, beforeKey, true)
 
 	// The slow call starts before the trigger; its answer must still come.
 	var slowCallID int
@@ -286,10 +286,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 		}
 	}
 	after := connectHosted(t, successor, h.hello(wsdashboard.ProxyModeMCP, []string{"serve", "--stdio"}, os.Getpid(), nil))
-	init := after.call("initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}})
-	if init["result"] == nil {
-		t.Fatalf("initialize on the successor = %v", init)
-	}
+	afterKey := after.login(h.project)
 	// ... and the slow call's answer is delivered before its stream ends.
 	if slow != nil {
 		for {
@@ -319,7 +316,7 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 	// carries a WS_CONFIG_HOME other than the daemon's. Each resolves
 	// lan_enabled=false against the LAN successor (the global file now says
 	// false too), so only the guards keep the successor in place.
-	setHostedDashboardLAN(t, after, false)
+	setHostedDashboardLAN(t, after, afterKey, false)
 	for name, overrides := range map[string]map[string]string{
 		"no manifest":       {"WS_MCP_CONFIG_MANIFESTS": ""},
 		"dashboard off":     {"WS_MCP_NO_DASHBOARD": "1"},
@@ -348,14 +345,15 @@ func TestHostedConnectionSeeingALANChangeReplacesTheDaemon(t *testing.T) {
 	}
 }
 
-func setHostedDashboardLAN(t *testing.T, c *hostedConn, enabled bool) {
+func setHostedDashboardLAN(t *testing.T, c *hostedConn, key string, enabled bool) {
 	t.Helper()
 	resp := c.call("tools/call", map[string]any{
 		"name": "config.tune",
 		"arguments": map[string]any{
-			"key":   "dashboard.lan_enabled",
-			"value": strconv.FormatBool(enabled),
-			"scope": "global",
+			"session_key": key,
+			"key":         "dashboard.lan_enabled",
+			"value":       strconv.FormatBool(enabled),
+			"scope":       "global",
 		},
 	})
 	if errValue, ok := resp["error"]; ok {

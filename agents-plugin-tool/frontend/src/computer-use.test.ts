@@ -212,3 +212,22 @@ test("trailing slash and bang prompts bypass local actions when sent as Computer
     assert.equal(ctx.reached, true);
   }
 });
+test("composer Computer Use toggle stays bound to the local bit while a remote grant is on (7579)", () => {
+  const host = new Doc().createElement("div");
+  // A remote-only grant must not read as local Computer Use, and toggling
+  // never touches the remote pair.
+  const state = { id: "lead", lead: true, computer_use_access: false,
+    computer_use_remote_access: true, computer_use_remote_profile: "wsl-build" } as ComputerUseState;
+  const posts: boolean[] = [];
+  const menu = mod.mountComputerUseToggle({
+    host: host.host(), state: () => state, busy: () => false, post: enabled => posts.push(enabled), tr,
+  });
+  const toggle = host.find("computerUseToggle");
+  assert.equal(toggle.attrs["aria-checked"], "false");
+  toggle.click();
+  assert.deepEqual(posts, [true], "the composer toggle posts only the local bit");
+  state.computer_use_access = true; menu.sync();
+  assert.equal(toggle.attrs["aria-checked"], "true");
+  toggle.click();
+  assert.deepEqual(posts, [true, false]);
+});

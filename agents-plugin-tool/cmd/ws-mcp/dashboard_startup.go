@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -133,7 +134,12 @@ type dashboardStartupProgress struct {
 	onProgress func(string)
 	launch     func() *wssplash.Sink
 	splash     *wssplash.Sink
+	// daemon receives the stages reached after StartDaemon returned; before
+	// that StartDaemon records its own.
+	daemon atomic.Pointer[wsdashboard.Daemon]
 }
+
+func (p *dashboardStartupProgress) bindDaemon(d *wsdashboard.Daemon) { p.daemon.Store(d) }
 
 func (p *dashboardStartupProgress) report(stage string) {
 	if stage == wssplash.StageMetadata && p.launch != nil {
@@ -141,6 +147,9 @@ func (p *dashboardStartupProgress) report(stage string) {
 		p.launch = nil
 	}
 	p.splash.Report(stage)
+	if d := p.daemon.Load(); d != nil {
+		d.ReportStartupProgress(stage)
+	}
 	if p.onProgress != nil {
 		p.onProgress(stage)
 	}

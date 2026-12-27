@@ -49,29 +49,80 @@
   let payload = null;
   let startupProgress = null;
 
-  const STAGE_LABELS = {
-    lock: 'Acquiring daemon lock',
-    metadata: 'Loading workspace metadata',
-    subsystems: 'Initializing subsystems',
-    agents: 'Reattaching sessions',
-    server: 'Starting dashboard server',
-    index: 'Refreshing session index',
-    ready: 'Ready',
+  // A progress push can change locale without carrying a new splashStrings bundle.
+  const fallback = {
+    en: {
+      connectingTitle: 'Connecting to your dashboard…',
+      connectingCopy: 'Waiting for the background service to become ready.',
+      startingTitle: 'Starting your dashboard',
+      stepOf: 'Step {seq} of {total}',
+      retry: 'Retry',
+      copyDiagnostics: 'Copy Diagnostics',
+      openLogs: 'Open Logs',
+      stages: {
+        lock: 'Acquiring daemon lock',
+        metadata: 'Loading workspace metadata',
+        subsystems: 'Initializing subsystems',
+        agents: 'Reattaching sessions',
+        server: 'Starting dashboard server',
+        index: 'Refreshing session index',
+        ready: 'Ready',
+        cutover: 'Upgrading background service',
+        'cutover-recovered': 'Resuming sessions after upgrade',
+      },
+      stageFallback: 'Starting dashboard…',
+    },
+    ko: {
+      connectingTitle: '대시보드에 연결하는 중…',
+      connectingCopy: '백그라운드 서비스가 준비되기를 기다리는 중입니다.',
+      startingTitle: '대시보드를 시작하는 중',
+      stepOf: '{total}단계 중 {seq}단계',
+      retry: '다시 시도',
+      copyDiagnostics: '진단 정보 복사',
+      openLogs: '로그 열기',
+      stages: {
+        lock: '백그라운드 서비스 잠금 확보 중',
+        metadata: '워크스페이스 메타데이터 불러오는 중',
+        subsystems: '하위 시스템 초기화 중',
+        agents: '실행 중인 세션 다시 연결하는 중',
+        server: '대시보드 서버 시작하는 중',
+        index: '세션 목록 새로고침 중',
+        ready: '준비 완료',
+        cutover: '백그라운드 서비스 업그레이드 중',
+        'cutover-recovered': '업그레이드 후 세션 복구 중',
+      },
+      stageFallback: '대시보드를 시작하는 중…',
+    },
   };
-  const stageLabel = (stage) => STAGE_LABELS[stage] || 'Starting dashboard…';
+  const api = local();
+  const resolveLocale = (tag) => typeof tag === 'string' && /^ko(?:$|[-_])/i.test(tag.trim()) ? 'ko' : 'en';
+  const initialLocale = resolveLocale(api?.locale ?? api?.strings?.locale);
+  let strings;
+  const setLocale = (locale) => {
+    const bundle = locale === initialLocale ? api?.strings : null;
+    strings = bundle || fallback[locale];
+    document.documentElement.lang = locale;
+    const labels = { retry: strings.retry, 'copy-diagnostics': strings.copyDiagnostics, 'open-logs': strings.openLogs };
+    for (const button of document.querySelectorAll('[data-act]')) {
+      button.textContent = labels[button.dataset.act];
+    }
+    text('idleCopy', strings.connectingCopy);
+  };
+  setLocale(initialLocale);
 
   const renderStartupProgress = () => {
     const stage = !payload && startupProgress ? str(startupProgress.stage) : null;
     if (stage) {
-      text('idleTitle', 'Starting your dashboard');
+      text('idleTitle', strings.startingTitle);
       show('idleCopy', false);
       show('startupProgress', true);
-      text('startupLabel', stageLabel(stage.trim()));
+      const key = stage.trim();
+      text('startupLabel', Object.hasOwn(strings.stages, key) ? strings.stages[key] : strings.stageFallback);
       const seq = startupProgress.seq;
       const total = startupProgress.total;
       if (Number.isInteger(seq) && Number.isInteger(total) && seq > 0 && total > 0) {
         const clamped = Math.min(seq, total);
-        text('startupStep', 'Step ' + clamped + ' of ' + total);
+        text('startupStep', strings.stepOf.replace('{seq}', clamped).replace('{total}', total));
         show('startupStep', true);
         el.startupFill.className = 'progress-fill startup-fill';
         el.startupFill.style.width = Math.round((clamped / total) * 100) + '%';
@@ -83,7 +134,7 @@
       }
       return;
     }
-    text('idleTitle', 'Connect to your dashboard');
+    text('idleTitle', strings.connectingTitle);
     show('idleCopy', true);
     show('startupProgress', false);
     text('startupLabel', '');
@@ -284,6 +335,10 @@
   };
 
   window.__werkschaftStartupProgress = (next) => {
+    if (next?.locale) {
+      const locale = resolveLocale(next.locale);
+      if (locale !== document.documentElement.lang) setLocale(locale);
+    }
     if (isCrashLoop(payload)) {
       startupProgress = null;
       renderStartupProgress();
@@ -425,7 +480,6 @@
 
   // The shell pushes the recorded failure and notices through the preload,
   // which replays the latest of each to these late registrations.
-  const api = local();
   if (api) {
     if (typeof api.onNotice === 'function') api.onNotice(window.__werkschaftRecoveryNotice);
     if (typeof api.onRecovery === 'function') api.onRecovery(window.__werkschaftRecovery);

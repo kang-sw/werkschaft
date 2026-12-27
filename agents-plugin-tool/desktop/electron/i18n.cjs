@@ -66,4 +66,49 @@ function localizeDaemonReason(reason, locale = 'en') {
   return key ? translate(locale, key) : reason;
 }
 
-module.exports = { resolveLocale, translate, messages, localizeDaemonReason };
+// Resolved copy bundle passed over IPC to bundled splash/connect and reload
+// overlay renderers so sandboxed UI scripts never need Node/catalog access.
+function splashStrings(locale = 'en') {
+  const loc = resolveLocale(locale);
+  const t = (key) => translate(loc, key);
+  return Object.freeze({
+    locale: loc,
+    connectingTitle: t('splash.connectingTitle'),
+    connectingCopy: t('splash.connectingCopy'),
+    startingTitle: t('splash.startingTitle'),
+    stepOf: t('splash.stepOf'),
+    retry: t('splash.retry'),
+    copyDiagnostics: t('splash.copyDiagnostics'),
+    openLogs: t('splash.openLogs'),
+    stages: Object.freeze({
+      lock: t('splash.stage.lock'),
+      metadata: t('splash.stage.metadata'),
+      subsystems: t('splash.stage.subsystems'),
+      agents: t('splash.stage.agents'),
+      server: t('splash.stage.server'),
+      index: t('splash.stage.index'),
+      ready: t('splash.stage.ready'),
+      cutover: t('splash.stage.cutover'),
+      'cutover-recovered': t('splash.stage.cutoverRecovered'),
+    }),
+    stageFallback: t('splash.stage.fallback'),
+    overlay: Object.freeze({
+      badge: t('reloadOverlay.badge'),
+      badgeFailed: t('reloadOverlay.badgeFailed'),
+      badgeDraft: t('reloadOverlay.badgeDraft'),
+      title: t('reloadOverlay.title'),
+      subtitle: t('reloadOverlay.subtitle'),
+      indeterminate: t('reloadOverlay.indeterminate'),
+      draining: t('reloadOverlay.draining'),
+      failedTitle: t('reloadOverlay.failedTitle'),
+      failedCopy: t('reloadOverlay.failedCopy'),
+      draftVetoTitle: t('reloadOverlay.draftVetoTitle'),
+      draftVetoCopy: t('reloadOverlay.draftVetoCopy'),
+      retry: t('reloadOverlay.retry'),
+      connectView: t('reloadOverlay.connectView'),
+      reloadNow: t('reloadOverlay.reloadNow'),
+    }),
+  });
+}
+
+module.exports = { resolveLocale, translate, messages, localizeDaemonReason, splashStrings };

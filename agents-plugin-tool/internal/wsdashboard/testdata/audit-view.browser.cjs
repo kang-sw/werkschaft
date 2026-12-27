@@ -70,11 +70,38 @@ const sameRGB = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 2);
     const tok3 = await frame.locator('.au-row[data-call="c3"] .au-tok').textContent();
     const tok1Title = await frame.locator('.au-row[data-call="c1"] .au-tok').getAttribute('title');
     const att1 = await frame.locator('.au-row[data-call="c1"] .au-att').textContent();
-    assert.equal(tok1, '~+2.2M est.', 'c1 shows explicitly labeled estimated +(in+out)/4 token size');
-    assert.equal(tok2, '~+2.2M est.', 'parallel sibling c2 shows its own explicitly labeled +(in+out)/4 instead of middot');
-    assert.equal(tok3, '~+20 est.', 'c3 shows explicitly labeled estimated +(in+out)/4 token size');
+    assert.equal(tok1, '~+2.2M', 'c1 shows explicitly labeled estimated +(in+out)/4 token size');
+    assert.equal(tok2, '~+2.2M', 'parallel sibling c2 shows its own explicitly labeled +(in+out)/4 instead of middot');
+    assert.equal(tok3, '~+20', 'c3 shows explicitly labeled estimated +(in+out)/4 token size');
     assert.ok(tok1Title && tok1Title.includes('48000 \u2192 50400') && tok1Title.includes('+2.4k'), 'tooltip surfaces request-level ctx delta and range');
     assert.equal(att1, '+2', 'c1 shows attached event count (+2)');
+
+    // A long pill must not push the duration column off the axis that an empty
+    // .au-tok spacer defines. Text is swapped and restored in one evaluation.
+    const axis = await frame.locator('.au-row[data-call="c1"]').evaluate(row => {
+      const dur = row.querySelector('.au-dur');
+      const tok = row.querySelector('.au-tok');
+      const original = tok.textContent;
+      const measure = text => {
+        tok.textContent = text;
+        return {
+          durRight: dur.getBoundingClientRect().right,
+          durWidth: dur.getBoundingClientRect().width,
+          tokWidth: tok.getBoundingClientRect().width,
+          tokDisplay: getComputedStyle(tok).display,
+        };
+      };
+      try {
+        return { empty: measure(''), long: ['~+2.2M', '~+99.9k'].map(text => ({ text, ...measure(text) })) };
+      } finally {
+        tok.textContent = original;
+      }
+    });
+    assert.ok(axis.empty.tokDisplay !== 'none' && axis.empty.tokWidth > 0, `empty .au-tok spacer occupies space: ${JSON.stringify(axis.empty)}`);
+    for (const m of axis.long) {
+      assert.ok(m.durWidth > 0, `${m.text}: .au-dur is visible`);
+      assert.ok(Math.abs(m.durRight - axis.empty.durRight) <= 1, `${m.text}: duration right edge drifts ${m.durRight - axis.empty.durRight}px from the empty spacer`);
+    }
 
     // No group frame: no header line, no fold or "+N more" button. Every call
     // row (ID'd or not) is rendered visible from the start.
