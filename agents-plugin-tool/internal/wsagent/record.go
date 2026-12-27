@@ -168,6 +168,11 @@ type Record struct {
 	// Additive top-level member on Record; preserved as unknown by older
 	// daemons (T0).
 	PendingCompaction *PendingCompaction `json:"pending_compaction,omitempty"`
+	// PendingRestoreID identifies the active compaction restore handoff across
+	// send retries and daemon restarts so downstream consumers (such as
+	// ws/prepare ledger reset) deduplicate per compaction event. Additive
+	// top-level member on Record; preserved as unknown by older daemons (T0).
+	PendingRestoreID string `json:"pending_restore_id,omitempty"`
 	// The initial compaction window is 1. Zero fired means no advisory
 	// has been admitted. Keep these top-level so older writers retain them.
 	CompactionEpoch     int64 `json:"compaction_epoch,omitempty"`

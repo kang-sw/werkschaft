@@ -132,6 +132,12 @@ type EphemeralRequest struct {
 	// the caller's context. Both zero use a single Timeout including Send.
 	ResponseStartTimeout time.Duration
 	InferenceTimeout     time.Duration
+
+	// OnTurnActivity, when non-nil, is invoked at most once on the first
+	// turn-activity event (the same predicate that satisfies phase 1 of a
+	// two-phase call). Setting it subscribes to proc.Events() before Send so
+	// activity emitted before Send returns still triggers the callback promptly.
+	OnTurnActivity func()
 }
 
 // EphemeralPoolOptions configures an EphemeralPool. Zero values use package

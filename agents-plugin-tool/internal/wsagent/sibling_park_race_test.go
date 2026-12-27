@@ -46,7 +46,7 @@ func TestParkRaceSiblingCompact(t *testing.T) {
 			if !hit.Load() {
 				t.Fatal("boundary not reached")
 			}
-			if out != (CompactResult{"unsupported", "native compaction lifecycle is unsupported by this harness descriptor"}) {
+			if out != (CompactResult{Status: "unsupported", Reason: "native compaction lifecycle is unsupported by this harness descriptor"}) {
 				t.Fatalf("compaction result = %+v", out)
 			}
 		})
@@ -85,7 +85,7 @@ func TestParkRaceSiblingCompactOwnedChild(t *testing.T) {
 	if reparks.Load() != 1 {
 		t.Fatalf("child reparks = %d, want 1", reparks.Load())
 	}
-	if out != (CompactResult{"unsupported", "native compaction lifecycle is unsupported by this harness descriptor"}) {
+	if out != (CompactResult{Status: "unsupported", Reason: "native compaction lifecycle is unsupported by this harness descriptor"}) {
 		t.Fatalf("compaction result = %+v", out)
 	}
 	secondRehydration := h.runner.resident(childID)
