@@ -202,5 +202,14 @@ test('maximized mixed panel keeps non-canvas views at natural height and floors 
   const canvas=await measure(frame);
   t.diagnostic('mixed canvas maximized '+JSON.stringify(canvas));
   assert(canvas.shell.height>=300 && noOverlap(canvas),'mixed canvas '+JSON.stringify(canvas));
+  await maximize(frame,false);
+
+  // A lone canvas authored taller than a short frame still fits inside it, tab bar included.
+  await page.setViewportSize({width:1280,height:720});
+  frame=await open(script('<ws:view state="tab=flow"><v:tabs state="tab"><v:tab value="flow" label="Flow"><v:mermaid height="700">flowchart LR\nA[Start] --> B[End]\n</v:mermaid></v:tab></v:tabs></ws:view>'),'.wsv-mmd-svg svg');
+  await maximize(frame,true);
+  const tall=await measure(frame);
+  t.diagnostic('tall standalone canvas maximized '+JSON.stringify(tall));
+  assert(tall.shell.height>=300 && tall.shell.bottom<=tall.viewport && tall.scrollHeight<=tall.clientHeight,'tall canvas '+JSON.stringify(tall));
  } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 });
