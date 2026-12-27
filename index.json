@@ -569,6 +569,9 @@
     "261227-bug-held-capture-draft-cannot-be-kept-from-another-window": {
       "registered_at": "2026-12-26T23:25:04Z"
     },
+    "261227-bug-non-hosted-page-polls-bg-exec-404": {
+      "registered_at": "2026-12-27T00:57:23Z"
+    },
     "261227-bug-rail-footer-label-clipped-italian-portuguese": {
       "registered_at": "2026-12-26T17:20:34Z"
     },
