@@ -3,7 +3,6 @@ package wsagent
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -97,12 +96,7 @@ func codexShardEnv(env []string) ([]string, string) {
 }
 
 func codexProbeWorkDir(workDir string) string {
-	dir, _ := os.UserHomeDir()
-	dir = wscred.StripWindowsExtendedPrefix(dir)
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) == filepath.Clean(workDir) {
-		dir = wscred.StripWindowsExtendedPrefix(os.TempDir())
-	}
-	return dir
+	return cliProbeWorkDir(workDir)
 }
 
 func codexDedicatedStaticHeaders(ctx context.Context, spec StartSpec, cmd *exec.Cmd, pre []string, selected string) (bool, error) {

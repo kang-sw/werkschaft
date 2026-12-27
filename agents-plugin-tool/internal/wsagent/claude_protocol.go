@@ -29,8 +29,10 @@ type claudeMapper struct {
 	deniedToolUses     map[string]struct{}
 	deniedTuples       map[string]struct{}
 	spec               StartSpec
-	now                func() time.Time
-	batches            batchTracker
+	// mcpConfig is the launch's private --mcp-config file, nil without one.
+	mcpConfig *mcpConfigFileHandle
+	now       func() time.Time
+	batches   batchTracker
 	// initWSToolsSeen are the ws tools any init listed (offeredWSTool).
 	initWSToolsSeen map[string]bool
 	// tasks are the subagent task ids started and not yet ended.
@@ -164,6 +166,9 @@ func newClaudeMapper(spec StartSpec) *claudeMapper {
 	}
 	return m
 }
+
+// cleanupTempConfig implements tempConfigCleaner.
+func (m *claudeMapper) cleanupTempConfig(trigger string) { m.mcpConfig.Cleanup(trigger) }
 
 // lead reports a lead conversation's mapper.
 func (m *claudeMapper) lead() bool { return m.spec.Lead != nil }
