@@ -648,17 +648,7 @@
       "registered_at": "2026-12-26T17:14:10Z"
     },
     "261227-feat-scenery-earth-climate": {
-      "registered_at": "2026-12-27T10:00:35Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-27T13:46:46Z",
-        "impl": {
-          "branch": "impl/develop/gills-area-mop"
-        }
-      }
+      "registered_at": "2026-12-27T10:00:35Z"
     },
     "261227-feat-scenery-earth-ground": {
       "registered_at": "2026-12-27T10:00:40Z"
