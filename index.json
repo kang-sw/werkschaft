@@ -612,7 +612,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T11:59:08Z"
+        "touched_at": "2026-12-27T12:00:17Z",
+        "impl": {
+          "branch": "impl/develop/blah-yeah-quilt"
+        }
       }
     },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
