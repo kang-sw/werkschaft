@@ -6,7 +6,7 @@ function createBoardViewportModel(o) {
   const opt = (v, d) => vpN(v) ? v : d;
   var gap = opt(o.gap, VP_CARD_GAP), fbH = opt(o.fallbackH, VP_FALLBACK_H), bandM = opt(o.bandMult, 1.5), hystM = opt(o.hystMult, 0.5), eps = opt(o.eps, VP_RESIZE_EPS);
   // viewPad: the column's padding-top; the sticky head line is railInset + viewPad below the scrollport top.
-  var m = { keys: [], heights: [], measured: [], prefix: [0], indexByKey: new Map(), gap, boardOriginY: 0, topPadding: 0, bottomPadding: opt(o.botPad, VP_BOT_PAD), moreHeight: 0, moreVisible: false, railInset: 0, viewPad: 0, viewH: 0, get count() { return m.keys.length; } };
+  var m = { keys: [], heights: [], measured: [], prefix: [0], indexByKey: new Map(), gap, boardOriginY: 0, topPadding: 0, bottomPadding: opt(o.botPad, VP_BOT_PAD), minBoardHeight: 0, moreHeight: 0, moreVisible: false, railInset: 0, viewPad: 0, viewH: 0, get count() { return m.keys.length; } };
   const N = () => m.keys.length, rebuild = from => {
     var n = N(), s = vpMx(0, vpMn(from || 0, n));
     if (m.prefix.length !== n + 1) m.prefix = new Array(n + 1);
@@ -15,7 +15,8 @@ function createBoardViewportModel(o) {
   };
   const cardY = i => m.boardOriginY + m.topPadding + m.prefix[i], cardBottom = i => cardY(i) + m.heights[i], totalCardsH = () => N() ? m.prefix[N()] : 0;
   const moreY = () => m.boardOriginY + m.topPadding + totalCardsH() + (N() ? gap : 0);
-  const boardHeight = () => m.topPadding + totalCardsH() + (m.moreVisible ? (N() ? gap : 0) + m.moreHeight : 0) + m.bottomPadding;
+  // Even a short board needs a full scrollport for a bottom-anchored reply.
+  const boardHeight = () => vpMx(m.minBoardHeight, m.topPadding + totalCardsH() + (m.moreVisible ? (N() ? gap : 0) + m.moreHeight : 0) + m.bottomPadding);
   const extent = () => m.boardOriginY + boardHeight(), maxScroll = () => vpMx(0, extent() - m.viewH), clampScroll = t => vpMx(0, vpMn(maxScroll(), vpN(t) ? t : 0));
   const bs = fn => { var lo = 0, hi = N(); while (lo < hi) { var mid = (lo + hi) >>> 1; if (fn(mid)) lo = mid + 1; else hi = mid; } return lo; };
   const lb = y => bs(i => cardBottom(i) <= y), ub = y => bs(i => cardY(i) < y);
@@ -34,7 +35,7 @@ function createBoardViewportModel(o) {
   };
   m.setLayout = l => {
     if (!l) return;
-    for (var k of "boardOriginY topPadding bottomPadding moreHeight railInset viewPad viewH".split(" ")) if (vpN(l[k])) m[k] = k === "boardOriginY" ? l[k] : vpMx(0, l[k]);
+    for (var k of "boardOriginY topPadding bottomPadding minBoardHeight moreHeight railInset viewPad viewH".split(" ")) if (vpN(l[k])) m[k] = k === "boardOriginY" ? l[k] : vpMx(0, l[k]);
     if (l.moreVisible != null) m.moreVisible = !!l.moreVisible;
   };
   Object.assign(m, {

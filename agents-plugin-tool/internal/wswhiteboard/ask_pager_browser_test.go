@@ -44,7 +44,7 @@ func askPagerState(t *testing.T) *State {
 // and the maximized topic sheet that becomes the bar's scroller
 // (dashboard-board.css section.topic[data-max]).
 const askJumpHarnessCSS = `body { margin: 0; padding: 16px; }
-.r-board .reply { position: sticky; bottom: 10px; z-index: 2; }
+.r-board .reply { position: sticky; bottom: 10px; z-index: 1; }
 section.topic[data-max] { position: fixed; z-index: 70; top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: auto; overscroll-behavior: contain; background: var(--wb-card); }`
 
 // The open-question jump bar in Chromium: every ask renders expanded inline

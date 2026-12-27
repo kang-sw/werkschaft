@@ -57,6 +57,14 @@ function measureFrame() {
   if (!hidden && bounded && !isFree) for (var n of list) { var k = anchorId(n), h = k && !skipsMeasure(n) && !heightCache.has(k) ? vpElH(n) : 0; if (h > 0) firstSizes.set(k, h); }
   Object.assign(sized, { h: viewH, bounded, padTop, inset });
   var nextFree = bounded && viewH > 0 && list.length > 0;
+  // A board morph can replace the reply independently of the cards. Seed its
+  // new size before computing the extent, then let the column observer track it.
+  var reply = vpReplyEl;
+  if (!hidden && nextFree && (!isFree || (flags & ORDER))) {
+    reply = board.querySelector(":scope > .reply");
+    if (!isFree || reply !== vpReplyEl || !vpColRO) sized.reply = vpElH(reply);
+  }
+  var replyH = nextFree ? Math.ceil(sized.reply || 0) : 0;
   if (!hidden && !nextFree) dropDest();
   var reindex = (flags & ORDER) || list !== nodes || m.count !== list.length, keys = m.keys;
   if (reindex) {
@@ -64,7 +72,8 @@ function measureFrame() {
     list.forEach((n, i) => { nodeByKey.set(keys[i], n); keyByNode.set(n, keys[i]); });
     m.setItems(keys, k => { var h = firstSizes.get(k); if (h) heightCache.set(k, h); return h || heightCache.get(k) || 0; });
   }
-  m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
+  m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD + replyH,
+    minBoardHeight: replyH ? viewH - layout.boardOriginY : 0, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
   if (nextFree && isFree && !hidden && (reindex || remeasure)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
   remeasure = false;
   var live = nextFree && isFree && !hidden, hold = held && !jump && !dest && live ? measureHeld() : null;
@@ -130,6 +139,11 @@ function measureFrame() {
     var wasFree = isFree;
     applying = true;
     try {
+      if (reply !== vpReplyEl && vpColRO) {
+        if (vpReplyEl) vpColRO.unobserve(vpReplyEl);
+        vpReplyEl = reply;
+        if (reply) vpColRO.observe(reply);
+      }
       anchorApplySizes(col);
       if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
       else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }

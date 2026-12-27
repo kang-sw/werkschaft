@@ -239,7 +239,7 @@ test('Designated-Y free-canvas board: no snap-deck slot height caps or wheel int
   assert.doesNotMatch(cssSrc, /:not\(\[data-max\]\)[^>]*>\s*\.bc-in\s*>\s*\.bc-body[^}]*height:\s*auto\s*!important/);
   assert.doesNotMatch(cssSrc, /:has\(details\.entry-panel\[data-max\]\)/);
   assert.match(cssSrc, /#bcol\[data-board-free\]/);
-  assert.match(cssSrc, /contain:\s*layout style/);
+  assert.match(cssSrc, /#bcol\[data-board-free\] \.r-board :is\([^{}]+\):not\(\[data-max\]\)\s*\{[^}]*contain:\s*style;/);
   assert.match(cssSrc, /\[data-has-panel-max\]/);
   assert.match(cssSrc, /\[data-wb-offwindow="hidden"\]:not\(\[data-max\]\)/);
   assert.match(cssSrc, /\[data-wb-offwindow="parked"\]:not\(\[data-max\]\)/);
