@@ -47,6 +47,9 @@ const (
 
 // The states of a curl job.
 const (
+	// CurlJobPending answers a request that waits for an approval. No job
+	// exists and nothing was sent.
+	CurlJobPending   = "pending"
 	CurlJobRunning   = "running"
 	CurlJobCompleted = "completed"
 	CurlJobFailed    = "failed"
@@ -95,9 +98,12 @@ type curlJobState struct {
 	jobs map[string]*curlJob // readable by ID: running, or terminal and retained
 	// open holds each job from admission until its notice settled (at once
 	// for one that never detached).
-	open       map[*curlJob]struct{}
-	retained   []*curlJob // terminal results, oldest first
-	fenced     map[string]bool
+	open     map[*curlJob]struct{}
+	retained []*curlJob // terminal results, oldest first
+	fenced   map[string]bool
+	// preflights counts, by conversation, the requests that read their files
+	// before admission. They take the same slots as running jobs.
+	preflights map[string]int
 	treeFenced map[string]int
 	closed     bool
 	quit       chan struct{} // closed with closed
@@ -151,6 +157,7 @@ func (j *curlJob) metadataLocked(now time.Time) CurlJobMetadata {
 // and req.Audit never runs. With any State, req.Audit runs exactly once at
 // settlement, which may follow the return when ctx ended first. ctx bounds only
 // the wait; its end before detachment stops the request, afterwards nothing.
+// State pending means the request needs an approval first: no job exists.
 func (r *Runner) RunCurlJob(ctx context.Context, req CurlJobRequest) (CurlJobResult, error) {
 	if req.Owner == "" || req.Prepare == nil {
 		return CurlJobResult{}, badRequest("curl requires an owning conversation and a prepared transfer")
@@ -161,6 +168,13 @@ func (r *Runner) RunCurlJob(ctx context.Context, req CurlJobRequest) (CurlJobRes
 	session, err := r.curlJobSession(req.Owner, req.OpenGen)
 	if err != nil {
 		return CurlJobResult{}, err
+	}
+	var asked wsdashboard.CurlAudit
+	if ask := session.RequestApproval; ask != nil {
+		session.RequestApproval = func(a wsdashboard.CurlApproval) (wsdashboard.CurlApprovalResult, error) {
+			asked = curlApprovalAudit(a.Facts)
+			return ask(a)
+		}
 	}
 	transfer, err := req.Prepare(session, req.Request)
 	if err != nil {
@@ -173,18 +187,34 @@ func (r *Runner) RunCurlJob(ctx context.Context, req CurlJobRequest) (CurlJobRes
 	if err := ctx.Err(); err != nil {
 		return CurlJobResult{}, err
 	}
+	release := func() {}
+	if transfer.Preflight != nil {
+		var pending string
+		pending, release, err = r.preflightCurl(ctx, req.Owner, transfer.Preflight)
+		if err != nil {
+			return CurlJobResult{}, err
+		}
+		if pending != "" {
+			res := CurlJobResult{CurlResponse: wsdashboard.CurlResponse{Headers: map[string]string{}}, State: CurlJobPending, ApprovalID: pending}
+			if req.Audit != nil {
+				req.Audit(CurlJobResult{State: CurlJobPending, ApprovalID: pending}, asked)
+			}
+			return res, nil
+		}
+	}
 	wait := min(max(req.Wait, 0), curlMaxWait)
-	j, err := r.admitCurlJob(req.Owner, req.OpenGen, wait == 0)
+	j, err := r.admitCurlJob(req.Owner, req.OpenGen, wait == 0, transfer.Preflight != nil)
 	if err != nil {
+		release()
 		return CurlJobResult{}, err
 	}
 	if wait == 0 {
 		// The hold must be visible before the caller's turn can end.
 		r.notifyWebResearchChanged()
-		go r.transferCurlJob(j, transfer, req.Audit)
+		go r.transferCurlJob(j, transfer, req.Audit, release)
 		return j.runningResult(j.started), nil
 	}
-	go r.transferCurlJob(j, transfer, req.Audit)
+	go r.transferCurlJob(j, transfer, req.Audit, release)
 	window, stopWindow := r.opts.Timer(wait)
 	defer stopWindow()
 	for {
@@ -211,16 +241,10 @@ func (r *Runner) RunCurlJob(ctx context.Context, req CurlJobRequest) (CurlJobRes
 	}
 }
 
-func (r *Runner) admitCurlJob(owner string, gen uint64, detached bool) (*curlJob, error) {
-	now := r.opts.Now()
-	s := &r.curlJobs
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil, badRequest("curl is unavailable while the daemon is closing")
-	}
-	if s.fenced[owner] || s.treeFenced[owner] > 0 {
-		return nil, badRequest("the session is stopping, so it starts no HTTP request; retry once it is open again")
+// refusalLocked says why owner may start no request now.
+func (s *curlJobState) refusalLocked(owner string) error {
+	if err := s.fenceRefusalLocked(owner); err != nil {
+		return err
 	}
 	var active, ownerActive, ownerOpen int
 	for j := range s.open {
@@ -234,13 +258,80 @@ func (r *Runner) admitCurlJob(owner string, gen uint64, detached bool) (*curlJob
 			}
 		}
 	}
+	for id, n := range s.preflights {
+		active += n
+		if id == owner {
+			ownerActive += n
+		}
+	}
 	switch {
 	case ownerActive >= curlOwnerActiveCap:
-		return nil, badRequest("curl concurrency limit reached: this session already has %d requests running; wait for one or stop it with ws/curl.stop", curlOwnerActiveCap)
+		return badRequest("curl concurrency limit reached: this session already has %d requests running; wait for one or stop it with ws/curl.stop", curlOwnerActiveCap)
 	case active >= curlGlobalActiveCap:
-		return nil, badRequest("curl concurrency limit reached: all sessions together already have %d requests running; retry shortly", curlGlobalActiveCap)
+		return badRequest("curl concurrency limit reached: all sessions together already have %d requests running; retry shortly", curlGlobalActiveCap)
 	case ownerOpen >= curlOwnerOpenCap || len(s.open) >= curlGlobalOpenCap:
-		return nil, badRequest("too many finished HTTP requests still wait to be reported; retry once their notices are delivered")
+		return badRequest("too many finished HTTP requests still wait to be reported; retry once their notices are delivered")
+	}
+	return nil
+}
+
+// reserveCurlPreflight takes a request slot for a preflight, so prepared files
+// in memory stay within the caps for running requests.
+func (r *Runner) reserveCurlPreflight(owner string) error {
+	s := &r.curlJobs
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refusalLocked(owner); err != nil {
+		return err
+	}
+	if s.preflights == nil {
+		s.preflights = map[string]int{}
+	}
+	s.preflights[owner]++
+	return nil
+}
+
+func (r *Runner) dropCurlPreflight(owner string) {
+	r.curlJobs.mu.Lock()
+	defer r.curlJobs.mu.Unlock()
+	r.curlJobs.dropPreflightLocked(owner)
+}
+
+func (s *curlJobState) dropPreflightLocked(owner string) {
+	if s.preflights[owner]--; s.preflights[owner] <= 0 {
+		delete(s.preflights, owner)
+	}
+}
+
+// curlFenceRefusal refuses owner while a close or a stop fences it.
+func (r *Runner) curlFenceRefusal(owner string) error {
+	r.curlJobs.mu.Lock()
+	defer r.curlJobs.mu.Unlock()
+	return r.curlJobs.fenceRefusalLocked(owner)
+}
+
+func (s *curlJobState) fenceRefusalLocked(owner string) error {
+	if s.closed {
+		return badRequest("curl is unavailable while the daemon is closing")
+	}
+	if s.fenced[owner] || s.treeFenced[owner] > 0 {
+		return badRequest("the session is stopping, so it starts no HTTP request; retry once it is open again")
+	}
+	return nil
+}
+
+// admitCurlJob registers a job. preflighted takes over the slot its preflight
+// held, also when it refuses the job.
+func (r *Runner) admitCurlJob(owner string, gen uint64, detached, preflighted bool) (*curlJob, error) {
+	now := r.opts.Now()
+	s := &r.curlJobs
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if preflighted {
+		s.dropPreflightLocked(owner)
+	}
+	if err := s.refusalLocked(owner); err != nil {
+		return nil, err
 	}
 	if s.jobs == nil {
 		s.jobs, s.open = map[string]*curlJob{}, map[*curlJob]struct{}{}
@@ -279,8 +370,9 @@ func (r *Runner) detachCurlJob(j *curlJob) bool {
 
 // transferCurlJob sends the request and settles the job. The transfer, with
 // the request inputs it holds, and the audit callback die with this goroutine;
-// waiting out the notice and the retention is another one's work.
-func (r *Runner) transferCurlJob(j *curlJob, transfer wsdashboard.CurlTransfer, audit func(CurlJobResult, wsdashboard.CurlAudit)) {
+// waiting out the notice and the retention is another one's work. release ends
+// a consumed approval after the last check that relies on it.
+func (r *Runner) transferCurlJob(j *curlJob, transfer wsdashboard.CurlTransfer, audit func(CurlJobResult, wsdashboard.CurlAudit), release func()) {
 	defer r.curlJobs.wg.Done()
 	watched := make(chan struct{})
 	go func() {
@@ -310,6 +402,7 @@ func (r *Runner) transferCurlJob(j *curlJob, transfer wsdashboard.CurlTransfer, 
 			}
 		}
 	}
+	release()
 	r.settleCurlJob(j, res, err)
 }
 
@@ -647,12 +740,14 @@ func (r *Runner) addCurlJobCounts(next, nextAgent map[string]int) {
 }
 
 // inDaemonRunningOwners counts the jobs this process itself runs for each
-// conversation, web research and curl, including the ones an RPC still waits on.
+// conversation, web research and curl, including the ones an RPC still waits on,
+// and its waiting approval requests.
 func (r *Runner) inDaemonRunningOwners() map[string]int {
 	counts := r.webResearchRunningOwners()
 	for id, n := range r.curlJobOwners(false) {
 		counts[id] += n
 	}
+	r.addApprovalCounts(counts)
 	return counts
 }
 
@@ -668,6 +763,11 @@ func (r *Runner) curlJobOwners(detachedOnly bool) map[string]int {
 			counts[j.owner]++
 		}
 	}
+	if !detachedOnly {
+		for id, n := range s.preflights {
+			counts[id] += n
+		}
+	}
 	return counts
 }
 
@@ -681,8 +781,9 @@ func (s *curlJobState) suppressLocked(j *curlJob) {
 
 // stopCurlJobs cancels owner's requests, withdraws the notices not delivered
 // yet, and returns once no notice can follow. Results stay readable while the
-// conversation stays open.
+// conversation stays open. Its approval requests end the same way.
 func (r *Runner) stopCurlJobs(owner string) {
+	r.stopApprovals(owner)
 	s := &r.curlJobs
 	s.mu.Lock()
 	var jobs []*curlJob
@@ -700,7 +801,10 @@ func (r *Runner) stopCurlJobs(owner string) {
 
 // dropCurlJobs ends everything of owner admitted before open generation gen,
 // which its close just started. It never waits, so the closing loop may call it.
+// The approvals owner asked for end too, and those it was asked for move on.
 func (r *Runner) dropCurlJobs(owner string, gen uint64) {
+	r.withdrawApprovals(owner, gen)
+	r.approverLost(owner, gen, "", nil)
 	s := &r.curlJobs
 	s.mu.Lock()
 	defer s.mu.Unlock()

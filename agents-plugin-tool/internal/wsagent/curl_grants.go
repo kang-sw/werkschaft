@@ -204,6 +204,7 @@ func (c *conv) commitCurlSlotGrants(ids []string, prevalidated bool) error {
 	if err := c.update(func(rec *Record) { rec.CurlSlotGrants = slices.Clone(ids) }); err != nil {
 		return err
 	}
+	c.r.curlSlotsRevoked(rec.ReplyID, rec.CurlSlotGrants, ids)
 	c.r.notify(rec.ReplyID, rec.Root)
 	return nil
 }
@@ -244,6 +245,8 @@ func (r *Runner) PurgeCurlSlot(slot string) error {
 	}
 	r.curlGrantMu.Lock()
 	defer r.curlGrantMu.Unlock()
+	// The store already refuses the slot, so no approval of it can follow.
+	r.InvalidateCurlApprovals(slot)
 	for range curlSlotPurgeAttempts {
 		if err := r.purgeResidentCurlSlot(slot); err != nil {
 			return err

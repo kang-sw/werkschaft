@@ -248,6 +248,7 @@ type Runner struct {
 	computerUsePrepareCancel context.CancelFunc // under mu
 	webResearch              webResearchState
 	curlJobs                 curlJobState
+	approvals                requestApprovalState
 	opts                     Options
 	notify                   func(replyID, project string)
 	// Opened during daemon startup under the dashboard lock, then held
