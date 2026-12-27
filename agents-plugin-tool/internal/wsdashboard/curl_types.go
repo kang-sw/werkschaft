@@ -18,6 +18,9 @@ type CurlSession struct {
 	// ManagedAllowed checks live top-level lead authority even for shared slots.
 	// A missing check permits only unmanaged requests.
 	ManagedAllowed func() bool
+	// RequestApproval is set only for a writable hosted child. Its presence
+	// permits preparing a request for review and confers no slot access.
+	RequestApproval func(CurlApproval) (CurlApprovalResult, error)
 }
 
 func (s CurlSession) managedAllowed() bool { return s.ManagedAllowed != nil && s.ManagedAllowed() }
@@ -28,8 +31,11 @@ func (s CurlSession) managedAllowed() bool { return s.ManagedAllowed != nil && s
 // Its error matches context.DeadlineExceeded or context.Canceled when the
 // request deadline or the caller ended it.
 type CurlTransfer struct {
-	Check func() error
-	Run   func(context.Context) (CurlResponse, CurlAudit, error)
+	// Preflight, when present, must succeed with an authorization before
+	// admission. A pending result ends the call without creating a job.
+	Preflight func(context.Context) (CurlApprovalResult, error)
+	Check     func() error
+	Run       func(context.Context) (CurlResponse, CurlAudit, error)
 }
 
 // CurlRequest contains only caller-supplied HTTP and media options.
