@@ -10,7 +10,140 @@
   function panelStateKit(win) {
     var doc = win.document || document, html = doc.documentElement;
     var scope = html && html.getAttribute && (html.getAttribute('data-rid') || html.getAttribute('data-wb-reply'));
-    if (!scope) return null;
+    function syncExpanded(panel, open) {
+      var val = String(!!open);
+      if (panel.tagName === 'DETAILS') {
+        // Phase 1 keeps standalone .pmark aria-expanded in sync until Phase 2 removes its button role.
+        var sum = panel.firstElementChild;
+        if (sum && sum.tagName === 'SUMMARY') sum.querySelectorAll('.pmark, .pchev').forEach(function (b) { b.setAttribute('aria-expanded', val); });
+        return;
+      }
+      var head = panel.querySelector(':scope > .entry-panel-head');
+      if (head) head.setAttribute('aria-expanded', val);
+      var chev = panel.querySelector(':scope > .entry-panel-tools > .pchev');
+      if (chev) chev.setAttribute('aria-expanded', val);
+    }
+    function bindHeader(onIntend) {
+      function panelHeader(e) {
+        var target = e.target;
+        if (target && target.nodeType === 3) target = target.parentElement;
+        if (!target || !target.closest) return;
+        var fold = target.closest('.pchev');
+        var head = target.closest('summary, button.entry-panel-head');
+        var panel = null;
+        if (head) {
+          var hp = head.parentElement;
+          if (hp && ((head.tagName === 'SUMMARY' && hp.matches('details.entry-panel')) ||
+                     (head.tagName === 'BUTTON' && hp.matches('div.entry-panel')))) {
+            panel = hp;
+          }
+        }
+        if (!panel && fold) {
+          var tools = fold.closest('.entry-panel-tools');
+          var tp = tools && tools.parentElement;
+          if (tp && tp.matches('div.entry-panel')) {
+            panel = tp;
+            head = tp.querySelector(':scope > .entry-panel-head');
+          }
+        }
+        if (!panel) return;
+        // Phase 1 retains role="button" tabindex="0" on standalone .pmark until Phase 2 unifies templates.
+        var mark = !fold && panel.tagName === 'DETAILS' && target.closest('.pmark');
+        if (e.type === 'keydown') {
+          // Native <button> converts Enter/Space into click; handle keydown only for summary/span controls.
+          if ((head && head.tagName === 'BUTTON') || (fold && fold.tagName === 'BUTTON')) return;
+          if ((e.key !== 'Enter' && e.key !== ' ') || (!fold && !mark && target !== head)) return;
+        }
+        // Native interactive children inside <summary> keep their own behavior.
+        var nested = !fold && target.closest('a,button,input,textarea,select');
+        if (nested && nested !== head) return;
+        if (!fold && !mark && target.closest('[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention')) {
+          if (e.type === 'click') e.preventDefault();
+          return;
+        }
+        if (!fold) {
+          var sel = window.getSelection && window.getSelection();
+          if (sel && !sel.isCollapsed && head && head.contains(sel.anchorNode)) { e.preventDefault(); return; }
+          if (e.type === 'click' && e.detail > 0 && head && head.tagName === 'SUMMARY') {
+            var rects = [];
+            head.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,.pfmention').forEach(function (b) {
+              if (b.matches('.pchev') || b.closest('.pchev')) return;
+              var r = b.getBoundingClientRect();
+              if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden') rects.push(r);
+            });
+            if (rects.length) {
+              // Union both action rows: the gaps are as easy to misclick as their edges.
+              var left = Math.min.apply(null, rects.map(function (r) { return r.left; }));
+              var right = Math.max.apply(null, rects.map(function (r) { return r.right; }));
+              var top = Math.min.apply(null, rects.map(function (r) { return r.top; }));
+              var bottom = Math.max.apply(null, rects.map(function (r) { return r.bottom; }));
+              var rtl = getComputedStyle(head).direction === 'rtl';
+              var recap = head.querySelector('.entry-recap'), lines = [];
+              if (recap) {
+                var box = recap.getBoundingClientRect();
+                var range = doc.createRange(); range.selectNodeContents(recap);
+                Array.prototype.forEach.call(range.getClientRects(), function (r) {
+                  var cl = Math.max(r.left, box.left);
+                  var cr = Math.min(r.right, box.right);
+                  var ct = Math.max(r.top, box.top);
+                  var cb = Math.min(r.bottom, box.bottom);
+                  if (cr <= cl || cb <= ct) return;
+                  if (e.clientY >= ct && e.clientY <= cb) lines.push({ left: cl, right: cr, top: ct, bottom: cb });
+                });
+              }
+              // Cap at the title line under the pointer rather than the wrapped union.
+              var onTitle = lines.some(function (r) { return e.clientX >= r.left && e.clientX <= r.right; });
+              if (rtl) {
+                right = Math.min(right + 20, lines.length ? Math.max(right, Math.min.apply(null, lines.map(function (r) { return r.left; }))) : right + 20);
+                left -= 12;
+              } else {
+                left = Math.max(left - 20, lines.length ? Math.min(left, Math.max.apply(null, lines.map(function (r) { return r.right; }))) : left - 20);
+                right += 12;
+              }
+              if (!onTitle && e.clientX >= left && e.clientX <= right && e.clientY >= top - 12 && e.clientY <= bottom + 12) {
+                e.preventDefault(); return;
+              }
+            }
+          }
+        }
+        e.preventDefault();
+        // Maximized panels stay open until d-min restores them; header body clicks scroll to top.
+        if (panel.hasAttribute('data-max')) {
+          if (!fold && typeof panel.scrollTo === 'function') panel.scrollTo({ top: 0, behavior: 'instant' });
+          return;
+        }
+        if (panel.classList.contains('msg')) return;
+        var open = isPanelOpen(panel);
+        // Dedicated .pchev always folds/unfolds; header body only opens closed panels.
+        if (fold || !open) {
+          var next = !open;
+          if (onIntend) onIntend(panel, next);
+          setPanelOpen(panel, next);
+          syncExpanded(panel, next);
+          return;
+        }
+        var sel2 = window.getSelection && window.getSelection();
+        if (sel2 && !sel2.isCollapsed) return;
+        var sc = panel.parentElement;
+        while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+        sc = sc || doc.scrollingElement || doc.documentElement;
+        var main = sc === doc.scrollingElement || sc === doc.documentElement;
+        var topic = panel.closest('section.topic'), tophead = topic && topic.querySelector(':scope > .tophead');
+        var clear = tophead ? (parseFloat(getComputedStyle(tophead).getPropertyValue('--wb-rail-top')) || 0) + tophead.offsetHeight : 0;
+        var origin = main ? 0 : sc.getBoundingClientRect().top + (parseFloat(getComputedStyle(sc).paddingTop) || 0);
+        // Use the natural article top: the header itself may already be sticky.
+        var top = sc.scrollTop + panel.parentElement.getBoundingClientRect().top - origin - clear;
+        if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: 'instant', knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
+        else sc.scrollTo({ top: top, behavior: 'instant' });
+      }
+      doc.addEventListener('click', panelHeader, true);
+      doc.addEventListener('keydown', panelHeader, true);
+      doc.addEventListener('toggle', function (e) {
+        var p = e.target;
+        if (p && p.matches && p.matches('.entry-panel')) syncExpanded(p, isPanelOpen(p));
+      }, true);
+    }
+    if (!scope) { bindHeader(null); return null; }
     var KEY = 'ws.whiteboard.panels.v2', OLD_KEY = 'ws.whiteboard.panels', CAP = 200, records = new Map(), loaded = new Set(), storage = null;
     try {
       storage = win.localStorage;
@@ -110,132 +243,6 @@
       });
     }
 
-    function syncExpanded(panel, open) {
-      var val = String(!!open);
-      if (panel.tagName === 'DETAILS') {
-        // Phase 1 keeps standalone .pmark aria-expanded in sync until Phase 2 removes its button role.
-        var sum = panel.firstElementChild;
-        if (sum && sum.tagName === 'SUMMARY') sum.querySelectorAll('.pmark, .pchev').forEach(function (b) { b.setAttribute('aria-expanded', val); });
-        return;
-      }
-      var head = panel.querySelector(':scope > .entry-panel-head');
-      if (head) head.setAttribute('aria-expanded', val);
-      var chev = panel.querySelector(':scope > .entry-panel-tools > .pchev');
-      if (chev) chev.setAttribute('aria-expanded', val);
-    }
-
-    function panelHeader(e) {
-      var target = e.target;
-      if (target && target.nodeType === 3) target = target.parentElement;
-      if (!target || !target.closest) return;
-      var fold = target.closest('.pchev');
-      var head = target.closest('summary, button.entry-panel-head');
-      var panel = null;
-      if (head) {
-        var hp = head.parentElement;
-        if (hp && ((head.tagName === 'SUMMARY' && hp.matches('details.entry-panel')) ||
-                   (head.tagName === 'BUTTON' && hp.matches('div.entry-panel')))) {
-          panel = hp;
-        }
-      }
-      if (!panel && fold) {
-        var tools = fold.closest('.entry-panel-tools');
-        var tp = tools && tools.parentElement;
-        if (tp && tp.matches('div.entry-panel')) {
-          panel = tp;
-          head = tp.querySelector(':scope > .entry-panel-head');
-        }
-      }
-      if (!panel) return;
-      // Phase 1 retains role="button" tabindex="0" on standalone .pmark until Phase 2 unifies templates.
-      var mark = !fold && panel.tagName === 'DETAILS' && target.closest('.pmark');
-      if (e.type === 'keydown') {
-        // Native <button> converts Enter/Space into click; handle keydown only for summary/span controls.
-        if ((head && head.tagName === 'BUTTON') || (fold && fold.tagName === 'BUTTON')) return;
-        if ((e.key !== 'Enter' && e.key !== ' ') || (!fold && !mark && target !== head)) return;
-      }
-      // Native interactive children inside <summary> keep their own behavior.
-      var nested = !fold && target.closest('a,button,input,textarea,select');
-      if (nested && nested !== head) return;
-      if (!fold && !mark && target.closest('[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention')) {
-        if (e.type === 'click') e.preventDefault();
-        return;
-      }
-      if (!fold) {
-        var sel = window.getSelection && window.getSelection();
-        if (sel && !sel.isCollapsed && head && head.contains(sel.anchorNode)) { e.preventDefault(); return; }
-        if (e.type === 'click' && e.detail > 0 && head && head.tagName === 'SUMMARY') {
-          var rects = [];
-          head.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,.pfmention').forEach(function (b) {
-            if (b.matches('.pchev') || b.closest('.pchev')) return;
-            var r = b.getBoundingClientRect();
-            if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden') rects.push(r);
-          });
-          if (rects.length) {
-            // Union both action rows: the gaps are as easy to misclick as their edges.
-            var left = Math.min.apply(null, rects.map(function (r) { return r.left; }));
-            var right = Math.max.apply(null, rects.map(function (r) { return r.right; }));
-            var top = Math.min.apply(null, rects.map(function (r) { return r.top; }));
-            var bottom = Math.max.apply(null, rects.map(function (r) { return r.bottom; }));
-            var rtl = getComputedStyle(head).direction === 'rtl';
-            var recap = head.querySelector('.entry-recap'), lines = [];
-            if (recap) {
-              var box = recap.getBoundingClientRect();
-              var range = doc.createRange(); range.selectNodeContents(recap);
-              Array.prototype.forEach.call(range.getClientRects(), function (r) {
-                var cl = Math.max(r.left, box.left);
-                var cr = Math.min(r.right, box.right);
-                var ct = Math.max(r.top, box.top);
-                var cb = Math.min(r.bottom, box.bottom);
-                if (cr <= cl || cb <= ct) return;
-                if (e.clientY >= ct && e.clientY <= cb) lines.push({ left: cl, right: cr, top: ct, bottom: cb });
-              });
-            }
-            // Cap at the title line under the pointer rather than the wrapped union.
-            var onTitle = lines.some(function (r) { return e.clientX >= r.left && e.clientX <= r.right; });
-            if (rtl) {
-              right = Math.min(right + 20, lines.length ? Math.max(right, Math.min.apply(null, lines.map(function (r) { return r.left; }))) : right + 20);
-              left -= 12;
-            } else {
-              left = Math.max(left - 20, lines.length ? Math.min(left, Math.max.apply(null, lines.map(function (r) { return r.right; }))) : left - 20);
-              right += 12;
-            }
-            if (!onTitle && e.clientX >= left && e.clientX <= right && e.clientY >= top - 12 && e.clientY <= bottom + 12) {
-              e.preventDefault(); return;
-            }
-          }
-        }
-      }
-      e.preventDefault();
-      // Maximized panels stay open until d-min restores them; header body clicks scroll to top.
-      if (panel.hasAttribute('data-max')) {
-        if (!fold && typeof panel.scrollTo === 'function') panel.scrollTo({ top: 0, behavior: 'instant' });
-        return;
-      }
-      if (panel.classList.contains('msg')) return;
-      var open = isPanelOpen(panel);
-      // Dedicated .pchev always folds/unfolds; header body only opens closed panels.
-      if (fold || !open) {
-        var next = !open;
-        intend(panel, next);
-        setPanelOpen(panel, next);
-        syncExpanded(panel, next);
-        return;
-      }
-      var sel2 = window.getSelection && window.getSelection();
-      if (sel2 && !sel2.isCollapsed) return;
-      var sc = panel.parentElement;
-      while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
-      sc = sc || doc.scrollingElement || doc.documentElement;
-      var main = sc === doc.scrollingElement || sc === doc.documentElement;
-      var topic = panel.closest('section.topic'), tophead = topic && topic.querySelector(':scope > .tophead');
-      var clear = tophead ? (parseFloat(getComputedStyle(tophead).getPropertyValue('--wb-rail-top')) || 0) + tophead.offsetHeight : 0;
-      var origin = main ? 0 : sc.getBoundingClientRect().top + (parseFloat(getComputedStyle(sc).paddingTop) || 0);
-      // Use the natural article top: the header itself may already be sticky.
-      var top = sc.scrollTop + panel.parentElement.getBoundingClientRect().top - origin - clear;
-      if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: 'instant', knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
-      else sc.scrollTo({ top: top, behavior: 'instant' });
-    }
     // An explicit reader fold or open (a fold control or closed-header click).
     // Every panel carries the mark, historical versions too: the host's toggle
     // listener persists only marked toggles. A latest fold is written at once,
@@ -245,12 +252,7 @@
       panel._wbPanelIntent = { entry: i ? i.entry : a && a.getAttribute('data-entry'), open: open, user: true };
       if (i && !open) chose(i, false);
     }
-    doc.addEventListener('click', panelHeader, true);
-    doc.addEventListener('keydown', panelHeader, true);
-    doc.addEventListener('toggle', function (e) {
-      var p = e.target;
-      if (p && p.matches && p.matches('.entry-panel')) syncExpanded(p, isPanelOpen(p));
-    }, true);
+    bindHeader(intend);
     // The dashboard already owns the toggle listener and calls this kit.
     // Standalone pages have no host listener, so bind the same policy here.
     // The dashboard's listener covers paired div cards as well as <details>.

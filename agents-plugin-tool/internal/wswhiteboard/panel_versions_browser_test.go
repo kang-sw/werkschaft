@@ -65,7 +65,7 @@ func TestPanelVersionsHistoryBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := `<!DOCTYPE html><html data-wb-reply="panel-versions"><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main>` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside><script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
+	page := `<!DOCTYPE html><html><head><style>` + string(assets.CSS) + `</style></head><body>` + string(assets.Sprite) + `<main>` + string(regions.Board) + `</main><aside>` + string(regions.Panels) + `</aside><script>` + string(wsi18n.Script(view.Lang)) + `</script><script>` + string(assets.AnswersScript) + `</script><script>(function(){` + string(assets.FormScript) + `})();</script></body></html>`
 	path := os.Getenv("WS_PANEL_VERSIONS_PAGE")
 	if path == "" {
 		path = filepath.Join(t.TempDir(), "panel-versions.html")
