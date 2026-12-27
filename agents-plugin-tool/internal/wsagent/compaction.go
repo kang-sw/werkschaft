@@ -189,7 +189,8 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	} else {
 		c.compactNote = pc.Note
 		if c.frozenCut() && c.compactNote == "" {
-			c.queueRestore(RestoreCompaction)
+			// The handoff survived a reload, so it keeps its recorded identity.
+			c.installRestoreNote(RestoreCompaction)
 		}
 	}
 	// Persistence trims the combined note; reconstruct only an exclusion span

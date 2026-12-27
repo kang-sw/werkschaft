@@ -202,6 +202,7 @@ func TestSessionMigrationCloneLegacyRoundTrip(t *testing.T) {
 	if err := stores.sessions.setAgenda(source.Key, "plan", json.RawMessage(`"source plan"`)); err != nil {
 		t.Fatal(err)
 	}
+	sourceLedger := fillPrepareLedger(t, stores.sessions, source.Key)
 	boardDir := stores.boards.boardDirForReplyID(src.ID)
 	if err := stores.boards.useDirectoryQuiet(boardDir, root, source.Key, nil, false, func(slot *whiteboardSlot) error {
 		b, err := wswhiteboard.CreateBoardDB(boardDir, &wswhiteboard.State{Seq: 1, EntrySeq: 1, Topics: []wswhiteboard.TopicDoc{
@@ -246,6 +247,10 @@ func TestSessionMigrationCloneLegacyRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if ledger, found, err := stores.sessions.loadPrepareLedger(dst.Key); found || err != nil {
+		t.Fatalf("clone inherited the prepare ledger: %+v err=%v", ledger, err)
+	}
+	assertPrepareLedgerKept(t, mustPrepareLedger(t, stores.sessions, source.Key), sourceLedger)
 	checkCopies(id, target, dst.Key, `"source plan"`, "source image")
 	r.Close()
 	row := legacyCloneLead(t, meta, id)

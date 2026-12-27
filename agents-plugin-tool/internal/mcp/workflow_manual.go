@@ -594,6 +594,8 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 		return toolTextResponse(id, notice+"\n", nil)
 	}
 
+	s.resetPrepareLedgerOnRevive(key)
+
 	// 3. Resolved record — render only the Session State section, no manual body.
 	//    Hosted leads receive # Notes at session start and restore, so
 	//    omitting the redundant # Notes block keeps
@@ -629,6 +631,8 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 //   - syntactically valid but unresolvable, non-sentinel -> FAIL-LOUD: a minimal
 //     no-restore notice with NO manual body rendered (see below), never minting.
 func (s *Server) handleWorkflowManual(id json.RawMessage, args map[string]any) response {
+	key, _ := args["session_key"].(string)
+	s.resetPrepareLedgerOnRevive(strings.TrimSpace(key))
 	return s.renderWorkflowManual(id, args, true)
 }
 
