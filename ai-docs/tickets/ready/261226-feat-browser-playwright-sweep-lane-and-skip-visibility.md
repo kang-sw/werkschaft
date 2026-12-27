@@ -299,6 +299,34 @@ Verification:
 - The Result section holds per-shard wall-clock times and the red/flake list
   with ticket stems, and no selected test is left without a result.
 
+### Result (b6490014ee) - 2026-12-27
+
+Commits `d622b30971`, `cf757b1c57`, `f04d49a7de`, `a05b23ceec`, `b6490014ee`.
+
+- Every test-running lane of `ci-test-shard.sh` ends with
+  `[ci-test-shard] browser skips: total=N short=N playwright=N other=N`, on pass and on fail, and
+  prints `unknown` without per-test records.
+- `ci-test-shard.sh browser <selector>` runs the browser-tagged tests of the five packages, minus
+  the composite gate. Its preflight stops the lane before any test when Playwright cannot be
+  resolved or Chromium cannot start.
+- `preview-pdf.browser.cjs` starts Chromium with the mock-keychain flags.
+
+Baseline on the Home Mac: 861 tests, 169 red (167 in `wsdashboard`, one each in `wswhiteboard`
+and `mcp`). Two of the 167 passed on their repeat. Every selected test has a result. The names are
+in `ai-docs/ref/261227-browser-lane-baseline.md`, the causes in
+`ai-docs/ref/261227-browser-red-diagnosis-shard0.md` to `-shard3.md`.
+
+| Shard | Tests | Red | Sum of single test runs |
+|---|---|---|---|
+| `wsdashboard 0 4` | 205 | 40 | not complete: 105 tests ran only on the Linux build host |
+| `wsdashboard 1 4` | 204 | 36 | 1979 s |
+| `wsdashboard 2 4` | 204 | 46 | 1766 s |
+| `wsdashboard 3 4` | 204 | 45 | 1763 s |
+
+Difference from the plan: the baseline ran each test alone, not one lane run per shard. With this
+many reds, each repeated, a shard did not fit its deadline on the Linux host. Real wall-clock times
+per shard are in the Phase 2 Result.
+
 ### Phase 2: Blocking local `full-suite:` activation
 
 Depends on Phase 1's measured data.
@@ -329,6 +357,97 @@ Verification:
   and every unlisted test still has a result.
 - An entry whose ticket is in `.done/` or `.dropped/`, or does not exist, fails the
   lane.
+
+### Result (aa4d78bc61) - 2026-12-27
+
+Commits `c2ff6917ff` (mechanism), `51ee4b4dc8` (manuals), `543fab0e59` and `aa4d78bc61` (entries),
+`0af157f866` (blocking step). Repairs from develop came in through the merges up to `d414de6f69`.
+
+- `scripts/browser-allow-list.txt` holds 77 entries, each with an open ticket. A closed or missing
+  ticket, or an unknown test name, fails the lane before any test.
+- Budgets, pinned in `ci_contract_test.go`: one retry, `-timeout 30m` and a 2400 s shard deadline for
+  unlisted tests; one run each with `-timeout 10m` for listed tests.
+- `testing.md` names the lane as blocking step 7 of the review sweep.
+
+Lane runs on the Home Mac, one at a time. All eight exit 0:
+
+| Shard | Head | Time | Unlisted tests | Listed, all red | Skipped |
+|---|---|---|---|---|---|
+| `wsdashboard 0 4` | `0af157f866` | 1956 s | 192 | 15 | 3 |
+| `wsdashboard 1 4` | `0af157f866` | 1984 s | 195 | 12 | 3 |
+| `wsdashboard 2 4` | `aa4d78bc61` | 1487 s | 184 | 23 | 4 |
+| `wsdashboard 3 4` | `aa4d78bc61` | 1878 s | 182 | 25 | 1 |
+| `wswhiteboard` | `0af157f866` | 644 s | 37 | 1 | 1 |
+| `ws-mcp` | `aa4d78bc61` | 64 s | 2 | 0 | 0 |
+| `mcp` | `aa4d78bc61` | 71 s | 0 | 1 | 0 |
+| `wsagent` | `aa4d78bc61` | 20 s | 3 | 0 | 1 |
+
+No skip was for a missing Playwright. `aa4d78bc61` only adds three entries for shards 2 and 3, so
+the earlier runs of the other shards still count.
+
+- The first runs of shards 2 and 3 failed on `TestSettingsSideChatBrowser`,
+  `TestUnifiedTitlebarBrowser` and `TestOverlayBrokerPairedBrowser`. Alone, each failed 6 of 6 runs.
+  They are now listed under `261227-research-browser-red-leftovers`.
+- Failed once, then passed on the lane's retry, not listed: `TestHUDOrgChartBrowser`,
+  `TestArticleEscapeRestoreBrowser`, `TestPreviewTrackBrowser`,
+  `TestCompanionStateMachineDefaultPackAuthorityBrowser`, and `TestRailHoverUpdatesBrowser` (in both
+  runs of shard 3). `TestTierRoutingUIBrowser` did the same in a run alone.
+- `e319db5172` gives the shard script tests their own empty allow-list; they had copied the real one and
+  failed once it had entries.
+- Checks after the lane runs: `scripts/test_ci_test_shard.py` (89 tests), the `TestCI*` contract
+  tests in `internal/wsrsrc`, `TestJSTestwaitRatchet` and `ci-test-shard.sh verify` pass.
+- Not run: steps 1 to 6 of the review sweep. Only the browser step was measured.
+
+#### Edition (364e9a6775) - 2026-12-27
+
+Full review (correctness, fit, test, performance) of d414de6f69..70df92aa0a,
+then a second round on the repair a59653ac41.
+
+- **Fixed, Important:** a listed test that panicked or hit its Go timeout left
+  its child processes (node, Chromium) running. Listed tests now run once
+  through `ci_go_retry.py`, which kills the process group after every run. The
+  new fixture check fails with the old script.
+- **Fixed, minor:** the browser lane rejects `-args` and `-exec`, which skipped
+  the preflight and the allow-list; a ticket stem with both an open and a closed
+  file is a bad entry; the manuals name the lane's one retry and the frontend
+  build. The round 2 minor (log file order) is fixed in 364e9a6775, which had no
+  review of its own.
+- **Checks on 364e9a6775:** `test_ci_test_shard.py` 90 of 90, `TestCI*` in
+  `internal/wsrsrc`, `ci-test-shard.sh verify`, `TestJSTestwaitRatchet`, and the
+  real `browser mcp` lane (exit 0, 72 s). The other seven lane shards were not
+  repeated after the repair.
+- **Open, minor:** `test_ci_test_shard.py` takes about 6 minutes on the Mac and
+  also runs in the hosted `lite` job (25-minute cap); its hosted time is not
+  measured. `ci_contract_test.go` compares a budget constant with itself. Some
+  fixtures use short real-time limits. No fixture covers a missing verdict in
+  retry mode.
+
+#### Edition (b091626045) - 2026-12-27
+
+- `scripts/browser-allow-list.txt` now holds 74 entries under 14 open tickets.
+  Removed, because their tickets closed on develop: `TestBoardStateFilterBrowser`
+  (0d3f816069), `TestCaptureHeldBrowser` (92b79a5211) and `TestSelectionNoteBrowser`
+  (2ce918fba4). Those fixes are not on this branch, so the lane shows the three as
+  unlisted reds here until the merge.
+- The lead asked for one more review from a59653ac41 to the final head, which also
+  covers 364e9a6775. Its outcome is in the report to the lead.
+
+#### Edition (569cebe371) - 2026-12-27
+
+- Corrects the entry above: the allow-list holds 75 entries under 14 open tickets.
+  `TestSelectionNoteBrowser` is back, now under `261227-research-browser-red-leftovers`.
+  Its closed ticket fixed only the lost text. The test still failed at
+  `selection-note.browser.cjs:133` in 5 of 10 runs on 5aef9ea095, so it can be red after
+  the merge too.
+
+#### Edition (9a1ed3c267) - 2026-12-27
+
+- `ci_go_retry.py` could turn a passing run red on macOS: `killpg` answers EPERM when only
+  zombies are left in the process group, and the driver crashed on it. One run of
+  `test_ci_test_shard.py` failed that way on f264f207c4. The driver now ignores that
+  error, and a new test covers it. The fault is older than this branch.
+- `ci_retry.py` calls `killpg` in the same way and is unchanged. The browser lane does not
+  use it.
 
 ### Phase 3: Hosted GHA CI Playwright/Chromium adoption
 
