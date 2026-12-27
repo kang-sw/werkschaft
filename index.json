@@ -523,7 +523,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T09:17:05Z"
+        "touched_at": "2026-12-27T09:17:37Z",
+        "impl": {
+          "branch": "impl/develop/value-aim-civic"
+        }
       }
     },
     "261227-bug-collapsed-rail-header-overflows-into-worktree-row": {
