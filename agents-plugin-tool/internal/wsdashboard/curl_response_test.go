@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -136,6 +137,9 @@ func (r *curlFailedReader) Read(p []byte) (int, error) {
 func TestCurlResponseRollbackAndRevocation(t *testing.T) {
 	for _, mode := range []string{"stream-error", "secret", "revoke", "authority", "grant", "parent-swap", "target-swap", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "parent-swap" && runtime.GOOS == "windows" {
+				t.Skip("Windows cannot rename a directory holding open staging and target files")
+			}
 			session, root := curlFixture(t)
 			path := filepath.Join(root, "dir", "out")
 			curlPut(t, path, "before")
