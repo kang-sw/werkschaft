@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 8bb999c3462643c6
 sage-review-completeness-reviewed: 8bb999c3462643c6
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Align User-Message Router Idle Gate, Confirmation Prompt, and Busy-Board Bypass with (7312)=b
