@@ -290,7 +290,7 @@ func TestIntegrityPeerPartialRefreshInvalidatesWarmSnapshot(t *testing.T) {
 		"gone.go": "package a\n\nfunc Gone() {}\n",
 	})
 	opts := h.opts(repo)
-	assertStrings(t, "initial", rowNames(h.search(opts, "Alpha|Gone|Dirty")), "a.go:Alpha", "gone.go:Gone")
+	assertStrings(t, "initial", rowNames(h.search(opts, "Alpha|Gone|Dirty")), "gone.go:Gone", "a.go:Alpha")
 	warm := h.clone(h.shared).snapshot(repo.root)
 
 	// The peer commits its parse batch (new dirty.go) and is stopped
