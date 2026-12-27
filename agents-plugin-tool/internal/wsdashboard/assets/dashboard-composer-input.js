@@ -171,7 +171,9 @@
           var refusal = s.trim() || "HTTP " + r.status;
           done(false, refusal, false, r.status);
           if ((route === "steer" || route === "steer-all") && refusal === "board-replaced") {
-            saveDraft(); clearTimeout(draftTimer); window.location.reload();
+            saveDraft(); clearTimeout(draftTimer);
+            if (typeof writeUnloadJournal === "function") writeUnloadJournal();
+            window.location.reload();
           }
           return;
         }
