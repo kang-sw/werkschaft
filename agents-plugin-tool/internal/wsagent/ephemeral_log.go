@@ -27,6 +27,10 @@ type EphemeralAttribution struct {
 	Session string // owning session reply ID for the session filter; "" when none
 }
 
+// ephemeralRoleUserRouter is the only caller role whose completed calls keep
+// a parsed router verdict.
+const ephemeralRoleUserRouter = "user-message-router"
+
 // EphemeralCallStatus is a call's lifecycle state in EphemeralPool.Execute.
 type EphemeralCallStatus string
 
@@ -161,6 +165,8 @@ type ephemeralFinishSpec struct {
 	hasError  bool
 	usage     *EphemeralCallUsage
 	rejected  bool
+	// routerVerdict is the sanitized verdict of an accepted router reply.
+	routerVerdict *wsdashboard.RouterVerdict
 }
 
 // EphemeralCallLog is an in-memory audit log of active and recently finished
@@ -315,6 +321,8 @@ func (l *EphemeralCallLog) finish(id string, spec ephemeralFinishSpec) {
 	if errBody != nil {
 		bodyBytes += len(errBody.Text)
 	}
+	verdict := cloneRouterVerdict(spec.routerVerdict)
+	bodyBytes += routerVerdictBytes(verdict)
 
 	endedMs := l.now().UnixMilli()
 	var errCodePtr *string
@@ -355,6 +363,7 @@ func (l *EphemeralCallLog) finish(id string, spec ephemeralFinishSpec) {
 			Prompt:               &promptBody,
 			Output:               &outputBody,
 			Error:                errBody,
+			RouterVerdict:        verdict,
 		},
 		bodyBytes: bodyBytes,
 	}
@@ -579,5 +588,27 @@ func cloneEphemeralDetail(d EphemeralCallDetail) EphemeralCallDetail {
 	d.Prompt = cloneEphemeralValue(d.Prompt)
 	d.Output = cloneEphemeralValue(d.Output)
 	d.Error = cloneEphemeralValue(d.Error)
+	d.RouterVerdict = cloneRouterVerdict(d.RouterVerdict)
 	return d
+}
+
+func cloneRouterVerdict(v *wsdashboard.RouterVerdict) *wsdashboard.RouterVerdict {
+	cp := cloneEphemeralValue(v)
+	if cp != nil {
+		cp.OverrideReason = append([]string(nil), v.OverrideReason...)
+	}
+	return cp
+}
+
+// routerVerdictBytes is a retained verdict's share of the body-byte cap: the
+// text of every string field plus one byte for Mixed.
+func routerVerdictBytes(v *wsdashboard.RouterVerdict) int {
+	if v == nil {
+		return 0
+	}
+	n := len(v.Route) + len(v.Confidence) + len(v.RouteReason) + 1
+	for _, code := range v.OverrideReason {
+		n += len(code)
+	}
+	return n
 }
