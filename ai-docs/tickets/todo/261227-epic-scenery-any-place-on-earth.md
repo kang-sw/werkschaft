@@ -18,7 +18,7 @@ The user picks a point on land. The app fetches map shapes and heights for it, a
 - Every day another place is shown, from those already on disk and a small set shipped with the app.
 - The entry is `자동` in the scene picker. The hand-made scenes stay.
 
-Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, T2 the trial of the light calculation in TypeScript, W1 the test on 12 random places.
+Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now Phase 1 of the light child and without a result. W1 is the test on 12 random places.
 
 This epic replaces the epic of the invented world, (236)=a. The old tickets are not on develop. Read them on branch `impl/santa-shawl-said/gusto-spill-wife` at commit `62cde278ea`: the old epic `261225-epic-scenery-world-engine` and 17 more in `ai-docs/tickets/.dropped/`, and `261227-refactor-scenery-world-direct-rustc-build` in `ai-docs/tickets/todo/`. The last one stays open until T2. If T2 passes, no Rust is left and it is dropped.
 
@@ -40,7 +40,7 @@ This epic replaces the epic of the invented world, (236)=a. The old tickets are 
 | complexity.reuse_points | confirmed | `ground-registry.ts#L53-L71`, `scenery_pack_routes.go#L14-L21`, scratch `7d74e01fb4` |
 | complexity.side_effect_risk | high | user-triggered network, disk eviction and concurrent scene preparation |
 | risk.correctness | high | seams, polar coverage, missing samples and mapped land precedence |
-| risk.fit | high | light and tree trials pending, scene opening peak unmeasured |
+| risk.fit | high | light port not tried, memory of the kept picture above the limit, scene opening peak unmeasured |
 | risk.test | high | fresh and fixed draws, mixed devices, browser and memory checks from art integration |
 | risk.security_or_contract | high | authenticated outbound requests, stored data and source credits |
 
@@ -58,27 +58,27 @@ Written:
 
 1. `261227-feat-scenery-earth-place-data` - checked sketch first, then one complete place file and its tool. Waits for nothing.
 2. `261227-feat-scenery-earth-climate` - climate table, season by the real date, and what covers land the map says nothing about. Starts after 1 Phase 1 and supplies its Phase 2 rules before trees, fields and town. Its numbers stay provisional until round 2 of W1 has corrected them.
-3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need light, Phase 2 waits for T1 and Phase 3 needs 2 Phase 2.
+3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need 5 Phase 1, Phase 2 is drawn into the kept picture of 5 Phase 2, and Phase 3 needs 2 Phase 2.
 4. `261227-research-scenery-earth-elements` - the measured elements of the accepted pictures, the results of W1, and notes for the children below.
+5. `261227-feat-scenery-earth-light` - the land light in TypeScript (T2), one light for kept and live parts, time of day, cloud shadow and their running cost. Phase 1 waits for nothing, Phase 2 for 3 Phase 1.
+6. `261227-feat-scenery-earth-trees` - trees, far woods and near plants, the layers of the kept picture, wind, and things that pass. Phase 1 waits for 2 Phase 2, Phase 2 for 5 Phase 2. It holds the memory check of the whole epic.
 
 Not written yet, title only:
 
-5. Planned: Light calculation in TypeScript, including time and cloud-shadow updates and their running cost. Waits for T2.
-6. Planned: Trees, far woods and near plants. Waits for T1 and 2 Phase 2.
-7. Planned: Water, shore, river bed. After 3 Phase 1.
+7. Planned: Water, shore, river bed, moving ripples and a flow direction for each bend. After 3 Phase 1, movement after 6 Phase 2.
 8. Planned: Fields and open land. After climate Phase 2 and ground Phase 2.
 9. Planned: Town. Fast preparation first, then regional buildings and roads, the shipped region polygons and the shared style table (318). After place data, climate Phase 2 and ground Phase 2.
 10. Planned: Bridges and tunnel mouths. After 7 and 9.
 11. Planned: Picking a place, search by position and direction, settling, cancellation, soft replacement, camera and missing data. Map, coordinates and capital list after 1. Show and verify sketch search after ground Phase 1. Final camera after 3 and 6 to 10.
 12. Planned: Switch on the real screen, measurement on real machines. After all others.
 
-T1 also decides how the triangle and memory budget is shared. If it fails, the trees child and the budget are written again before children 7 to 10 start.
+T1 decided the method. The heavy scene is drawn once from the fixed eye, kept as a picture in layers and only lit again in every frame. Near plants, water and passing things stay live. Its memory does not fit yet. Phase 2 of the trees child settles that before children 7 to 10 fix their budgets.
 
 | Step | Can run side by side |
 |---|---|
-| 1 | place data, light after T2, climate after place data Phase 1 |
+| 1 | place data, light Phase 1 (T2), climate after place data Phase 1 |
 | 2 | ground Phase 1, map and lists of 11 |
-| 3 | ground Phases 2 and 3, water, trees, sketch search of 11 |
+| 3 | ground Phases 2 and 3, light Phases 2 to 4, trees, then water, sketch search of 11 |
 | 4 | fields, town starting with road heights |
 | 5 | bridges, camera part of 11 |
 | 6 | switch on |
@@ -110,7 +110,7 @@ What follows: climate decides what every other land child draws, and it is the l
 - (236)=a, (244)=a: real data with our own renderer. Shapes from OpenStreetMap, ground from the 30 m heights.
 - (310)=a: a third source, one small built-in world climate table with temperature and rain.
 - (318)=a (Owner, 2026-12-27 19:15 KST): town resolves a cultural region once per place during preparation from a small shipped polygon file, independent of map tiles and the place-data contract. Use about ten regions across national borders. Preparation and drawing share one table of building colours, roof form shares, storey counts, yard and roof objects, road paint and side of traffic. Mapped facts take precedence. Try three contrasting places first in W1 round 2 and show all results. Start with values for every region, then small new shapes. Add larger shapes only where a region still looks wrong (pitched roofs on arbitrary footprints, mansards, terraces, courtyard houses, shutters). Rejected: climate alone or postponement until after release.
-- (319) (Owner, 2026-12-27 19:15 KST): the eye is fixed per place. The user can pan and tilt. The renderer may bake visible detail and relight it, and must respond to time of day and cloud shadows. T1 runs until 21:45 KST on 2026-12-27. The rendering method remains open.
+- (319) (Owner, 2026-12-27 19:15 KST): the eye is fixed per place. The user can pan and tilt. The renderer may bake visible detail and relight it, and must respond to time of day and cloud shadows. T1 has shown the method: draw once, keep, light again.
 - (302)=c, (304)=b: anywhere on Earth, picked by the user, inside this epic. (303) and (309) are withdrawn. At most a small fallback set ships for use without internet.
 - (305): a small credit line in the corner, the full text on the licence page.
 - (306): season by the real date, the latitude and the climate of the place.
@@ -122,6 +122,13 @@ What follows: climate decides what every other land child draws, and it is the l
 - (312)=a: a small world map, typed latitude and longitude, and a list of all capitals. No outside search service.
 - (313)=b: only a user action can trigger a load. Moving within the sketch counts. No speculative or background fetch. Daily changes use completed places on disk and the shipped set.
 - (320) (Owner, 2026-12-27 19:16 KST): search by position and direction on a near-real-time sketch of terrain, water and the road network. Keep the screen visible and responsive. When movement stops, complete the same view asynchronously without another click and blend in the results. Moving again cancels unfinished work. Only a settled, complete place can be saved. (319) applies to the settled eye.
+- (322)=a: a far wood stays baked and may be slightly softer.
+- (323)=a: a viewer may stand 15 to 40 m from a wall. Nearer than 15 m and narrow alleys are not promised.
+- (325)=ok (Owner, 2026-12-27 22:33 KST): the moving trial is accepted, a baked far view with live near plants, moving grass and water, and things that pass in front of and behind it. "Baking must preserve motion in wind-blown vegetation and water, and allow moving cars, trains, smoke and birds to pass correctly in front of and behind baked scenery under the same lighting." Smoke, birds and trains have not been tried. The known faults are listed in the trees child.
+- (327)=a (Owner, 2026-12-27 22:44 KST): the user sets the clock of the scene. Three choices: the user's own clock plus an offset (default, offset 0), the local time of the place, or a fixed time. The date stays the real one. The light child owns the setting.
+- (334)=a (Owner, 2026-12-27 22:44 KST): shadows of plants on the ground stand still in the first release.
+- (337)=a (Owner, 2026-12-27 22:44 KST): the first release makes passing cars, trains, smoke and birds possible and tested. Traffic comes later.
+- (349)=a (Owner, 2026-12-27 22:50 KST): the weather of the user's own city does not reach a generated place. It uses its own state of the day, and snow comes from the climate module. The hand-made scenes keep their present behaviour. Rejected: home-city weather in far places, because rain and snow could contradict the climate.
 - Own wrapper (Owner, 2026-12-27 18:18 KST): the map data stands behind an interface of our own. If a service changes, only the format is adapted. No inquiry to the makers of the services and no own copy of the world. Rejected: asking OpenFreeMap and Mapterhorn for permission, hosting our own tiles.
 
 Older decisions that still hold:
@@ -130,11 +137,13 @@ Older decisions that still hold:
 - (84), (89): 200 MiB hard limit, including the work while a scene opens; 150 MiB is the aim. (85): first screen in about 10 s. Preserve the ability to attach GPU acceleration to generation later without structural change (old epic at `62cde278ea`, line 115). Test that boundary in the light child. The old whole-world generation time has no counterpart here.
 - (86): the altitude-aware sky applies only to `자동`.
 - (155): tunnels show only dark mouths, bridges come from a few real patterns.
-- (180), (181), (214): real sizes, nothing enlarged. Camera distance: town up to 200 m, bridge about 200 m, interchange about 500 m, valley about 1.5 km. 60 m only once grass, stones and trees exist.
+- (180), (181), (214): real sizes, nothing enlarged. Camera distance: town up to 200 m, bridge about 200 m, interchange about 500 m, valley about 1.5 km. 60 m only once grass, stones and trees exist. (323)=a adds standing points 15 to 40 m from a wall.
 
 Open with the Owner (does not block place data, scheduled under (317)=a on 2026-12-27):
 
 - (314) How long may the wait be? The choices: about 10 s for open land and 20 s for a town, or at most 10 s everywhere with simpler towns. It is asked with measured seconds. Until then 10 s and 20 s are working targets, not a decision.
+- (335) How often is the moving picture drawn while nobody touches it? Waits for the figure of the Mac. In the trees child.
+- (336) What gives way first if the memory does not fit? Waits for the memory result of the trial and is asked with pictures. In the trees child.
 
 Held until the T2 result, outside place data:
 
@@ -175,36 +184,38 @@ Measure from the last user action, including settling delay. Report the time to 
 | Fetch | about 10 s with three places at a time (measured in W1) | 4 s | 2 to 4 s for one place at 50 Mbit/s (estimate) |
 | Read and join | not listed apart in W1 | 1 s | |
 | Mountains, near ground | 1.4 to 1.7 s (measured) | 1.5 s | |
-| Light | 1.6 to 2.0 s in WASM (measured), TypeScript unknown | 5 s | T2 |
+| Light | 1.6 to 2.0 s in WASM (measured), TypeScript unknown | 5 s | T2, light child Phase 1 |
+| Making the kept picture | 2.2 to 2.9 s on the RTX 5080 (measured), Mac unknown | none yet | needs all shapes first, so little of it can overlap |
 | Water, river bed | 5 s for the bed (measured) | 1 s | |
 | Tree map, placing | about 9 s and 0.6 to 1.6 s (measured) | 1 s | only the visible part |
 | Fields | 8 to 23 s and 6 to 22 s (measured in W1) | 2 s | |
 | Town: road heights, houses, slopes | 43 to 155 s, 3 to 19 s, 1 s (measured) | 8 s | |
 
-- The work shares add up to 23.5 s, or 23.8 s if the entire settling delay is separate. Light and elements must run side by side in two or more workers. Fetch, read, ground and light alone take 11.5 s in series. The targets assume overlap or faster steps and need measurement.
+- The work shares add up to 23.5 s, or 23.8 s if the entire settling delay is separate. The kept picture is not in that sum. In the trial the near ground mesh also took 7 to 13 s (measured) against the 1.5 s planned above. Light and elements must run side by side in two or more workers. Fetch, read, ground and light alone take 11.5 s in series. The targets assume overlap or faster steps and need measurement.
 - Much of today's time goes into the whole box instead of what the camera sees.
 
 ### Budget per scene
 
-Working limits for the light version, at 1032 x 600 on the RTX 5080. Whoever misses a row reports the look with and without the element and does not borrow from another row.
+Working limits, at 1032 x 600 on the RTX 5080 unless a row says otherwise. Whoever misses a row reports the look with and without the element and does not borrow from another row. **The rows from mountains to town were set before the kept picture.** What is baked is no longer drawn in every frame, so their triangles and times now count only while the place is made. Their memory counts until the shapes are released. They are set again after the memory check of the trees child.
 
 | Element | Triangles | Graphics time | Memory, MiB |
 |---|---|---|---|
 | Mountains, near ground, sky | 200,000 | 0.60 ms (0.42 to 0.58 measured) | 10 |
 | Water and shore | none | 0.35 ms (scaled) | 5.5 |
-| Woods | 120,000 | 0.30 ms (guess) | 7 |
-| Near trees | 300,000 | 0.35 ms (guess) | 8 |
+| Woods and trees in the kept picture | open | only while the place is made | 449 MB of shapes in the trial, limit open |
+| Live plants under 30 m, at 1652 x 960 | open, 0.39 and 1.16 million in the trial | 0.28 and 0.55 ms (measured) | 27 and 127 in the trial, limit open |
 | Fields | 100,000 | 0.15 ms (scaled) | 3 |
 | Town with bridges | 250,000 | 0.25 ms (guess) | 12 |
 | Shadow map, 2048 x 2048 | drawn when the sun moves | in the rows above | 8 |
-| **Sum** | **970,000** | **2.0 ms** | **54** |
-| Relighting and cloud shadows | count drawn geometry | light child measures ongoing cost | include baked detail in T1 allocation |
+| Kept picture with contact light, movement, live layer and water mask, at 1652 x 960 | none | 0.11 ms to light it again (measured) | 180 in the trial, 129 with cuts that are not expected to show (calculated) |
+| **Whole frame at 1652 x 960** | **open** | **1.5 ms, reached 0.70 and 1.17 (measured)** | **open** |
 | Change of place, including search tiles, sketch, workers, retained frame, recovery input and staging | one live scene | measure separately | 200 total hard cap |
 
 - The canvas fills the whole launch pane, at most 1.25 pixels per CSS pixel and at most 2.1 or 4.0 million pixels. Sizes to report: 438 x 697, 1032 x 600, **1652 x 960 (decides)**, 2623 x 1524. That 1652 x 960 is the normal pane is an assumption.
-- At 1652 x 960 the times are up to 2.6 times as high, about 5 ms for a full scene (scaled). (10010) Ground Phase 1 supplies Mac and Windows measurements at the deciding size. Set and record per-machine frame limits from them before children 6 to 10 fix their budgets.
-- Memory: the peak is about 189 of 200 MiB (scaled). Reading tiles and preparing inside the app needs more, amount not known. There is almost no reserve. Ground Phase 1 measures the empty scene and a change with a full-size stand-in, including cancellation and failure. Correct this table from the measured peak. Repeat on the complete scene at switch-on.
-- 2.0 ms on the RTX 5080 is a proposed limit. How it translates to a Mac or a phone is not known.
+- (10010) Ground Phase 1 supplies Mac and Windows measurements at the deciding size. Set and record per-machine frame limits from them before children 6 to 10 fix their budgets.
+- **Memory is the open number of this epic.** In the trial the kept picture (180 MiB) and the plant shapes (449 MB) are far above 200 MiB. The shapes stay only because a new sun needs their shadows. The trial works on lowering this since 2026-12-27, and the limits are set from its result. At the largest pane the same picture needs about 2.5 times as much, so it needs a fixed upper size. If it still does not fit, the Owner chooses what gives way, (336).
+- Before the kept picture, the peak was about 189 of 200 MiB (scaled). Reading tiles and preparing inside the app needs more, amount not known. There is almost no reserve. Ground Phase 1 measures the empty scene and a change with a full-size stand-in, including cancellation and failure. Correct this table from the measured peak. Repeat on the complete scene at switch-on.
+- 1.5 ms per frame on the RTX 5080 is the limit of the trial. Nothing of the kept picture was measured on a Mac or a phone.
 
 ### Sources, credits and licences
 
@@ -224,7 +235,7 @@ User-Agent: product name and version, no contact address. The services receive t
 
 ## Constraints
 
-- Under (319), count only triangles drawn per frame. Verify pan and tilt from the fixed eye, changing time of day and moving cloud shadows. Test position changes during sketch search only. Keep the rendering method open through T1.
+- Under (319), count only triangles drawn per frame. Verify pan and tilt from the fixed eye, changing time of day and moving cloud shadows. Test position changes during sketch search only. Every child that draws names what is baked, what stays live, and what must be drawn again when the sun moves.
 
 - Hand-made scenes stay pixel-identical, and the shared sky shader modules are not edited.
 - Cosmetic feature: compatibility tier at most T1. It must not be able to crash the daemon or damage core stores (Owner (2518)).
@@ -239,16 +250,18 @@ User-Agent: product name and version, no contact address. The services receive t
 
 ## Main risks
 
-1. Near trees must become 100 to 350 times cheaper in time and 40 times smaller in memory. Nothing of it is built. T1.
+1. Memory of the kept picture and of the shapes behind it, see the budget. Making a new sun position without the heavy shapes is a proposal that nobody has tried. The time per frame is solved on the desktop and unknown on the Mac.
 2. A town prepared in seconds. Road heights are 9 to 30 times too slow today.
 3. The look outside Korea. Round 1 shows the gap; whether the climate rules close it is open until round 2.
-4. Memory while a place is made inside the app. Not measured.
+4. Memory while a place is made inside the app. Not measured. The kept picture is drawn at twice its width and height first.
 5. Town memory: 55 to 172 MB today against 12.
 6. Two free services without a promise to stay. Accepted by the Owner: the adapter is changed, or new places wait until the service is back.
 7. The camera rule. Accepted pictures had cameras chosen by hand.
+8. The land light in TypeScript. Not tried, limit 5 s. If it fails, the question of Rust comes back to the Owner.
+9. Night, dusk and leaves in wind. No picture of them exists.
 
 ## Completion Criteria
 
-- Done: a user can pick a land point anywhere. Check the defined missing-data outcomes outside coverage. Where covered, check a responsive sketch, soft replacement and cancellation. The finished place appears within the waiting limit of (314) on the Mac and on Windows; regional style and fixed-eye lighting checks pass, the 12 random places and a second fresh draw were shown to the Owner and accepted; memory and frame time hold; credits are shown.
-- Dropped: T1 or W1 shows that the accepted look cannot be reached within a limit the Owner accepts.
-- Deferred: airports, harbours, mines and dams.
+- Done: a user can pick a land point anywhere. Check the defined missing-data outcomes outside coverage. Where covered, check a responsive sketch, soft replacement and cancellation. The finished place appears within the waiting limit of (314) on the Mac and on Windows; regional style and fixed-eye lighting checks pass, plants and water move, test things pass correctly in front of and behind the kept picture, the 12 random places and a second fresh draw were shown to the Owner and accepted; memory and frame time hold; credits are shown.
+- Dropped: W1 or the memory check of the trees child shows that the accepted look cannot be reached within a limit the Owner accepts.
+- Deferred: airports, harbours, mines and dams. Traffic, smoke and birds as content, (337)=a.

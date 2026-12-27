@@ -5,6 +5,8 @@ blocked-by:
   - 261227-feat-scenery-earth-place-data
 related:
   261227-feat-scenery-earth-climate: Phase 3 here needs its Phase 2
+  261227-feat-scenery-earth-light: the pictures of Phase 1 need its Phase 1, and Phase 2 here needs its Phase 2, the kept picture
+  261227-feat-scenery-earth-trees: its Phase 2 holds the memory check that sets the ground's memory limit
   261227-research-scenery-earth-elements: the measured elements this ticket ports, with their costs and what was dropped on the way
 ---
 # Earth scenery: ground, far then near
@@ -26,10 +28,16 @@ Develop has no `자동` entry today. The product code of the old engine is only 
 
 ## Constraints
 
-- Limits together: 200,000 triangles drawn per frame, 10 MiB, 0.60 ms at 1032 x 600 on the RTX 5080. Preparation 1.5 s. The trial near mesh had about 149,000 triangles (measured).
-- (319) Fix the eye per place. Support pan and tilt and respond to time of day and cloud shadows. Visible detail may be baked and relit. T1 runs until 21:45 KST on 2026-12-27 and the method remains open.
-- The light calculation in TypeScript, a planned child without a ticket yet, must land before the pictures of Phase 1 can be accepted. The mesh, the memory measurement and the hidden drawing do not need it.
-- **T1 is open.** The light tree trial can change how the budget is shared. Phase 2 starts only after its result, and its limits are checked against it first. The near plants themselves belong to the trees child.
+- (319) The eye is fixed per place. Pan and tilt, time of day and cloud shadows must work.
+- **The ground is drawn once, kept as a picture and only lit again in every frame.** This is the method of the accepted trial, (325)=ok (`5d6195a447` on `scratch/real-earth`). The light child defines the kept picture.
+- **Limit per frame: 1.5 ms for the whole picture** at 1652 x 960 on the RTX 5080, the limit of the trial. It reached 0.70 and 1.17 ms with everything moving (measured, `ec5b0b5508`). The old limits of 200,000 triangles and 0.60 ms per frame at 1032 x 600 were set for a ground that is drawn in every frame. They fall away.
+- **Open, no new number yet:**
+  - Triangles and graphics time while the picture is made. Phase 2 of this ticket measures them.
+  - Memory of the ground shapes, and whether they can be released afterwards. Phase 2 of the trees child decides that with its memory check. Until then 10 MiB stays the working value of the epic.
+  - Everything on the Mac. Phase 1 of this ticket measures it.
+- Preparation 1.5 s stays the working share in the epic's waiting time.
+- Phase 1 of `261227-feat-scenery-earth-light` must land before the pictures of Phase 1 can be accepted. The mesh, the memory measurement and the hidden drawing do not need it.
+- The near ground is still being changed in the trial (2026-12-27). Phase 2 takes its values from the final state there. The near plants themselves belong to the trees child.
 - No step on the page thread longer than 7.9 ms.
 - Heights include tree tops and roofs. Under thick woods and in towns the ground is smoothed; hills inside a town must stay.
 - A missing height is never 0. Land below the sea keeps its height.
@@ -41,22 +49,22 @@ Develop has no `자동` entry today. The product code of the old engine is only 
 
 - Register `자동` for development builds and tests only. Users do not see it before the switch-on child.
 - (320) Draw a usable sketch from the checked first stage before waiting for full data or light. Show coarse terrain, water and connected roads first, keeping the last picture until ready. A move or turn past baked detail replaces the look. Blend in later results only for the current look.
-- Far ground mesh, sky, haze and mountain light from a place file.
+- Far ground mesh, sky, haze and mountain light from a place file. Until Phase 2 of the light child lands, it is drawn in every frame, and so is the sketch. The far mesh alone took 0.84 to 1.01 ms with 100,000 triangles at 1652 x 960 (measured, research ticket).
 - Reuse the ground buffers when the place changes. The old engine kept waste from its workers, up to about 30 MiB (estimate).
-- Measure the empty scene, its opening peak and memory after 42 changes. Exercise a full-size stand-in through a change, cancellation and failure (epic technical decision 10008). Include the sketch, retained frame, recovery input, staging and workers under 200 MiB. Keep the previous picture visible and restore it offline if the change fails. Update the epic budget with the measurements.
+- Measure the empty scene, its opening peak and memory after 42 changes. Exercise a full-size stand-in through a change, cancellation and failure (epic technical decision 10008). The stand-in includes the kept picture, which took about 180 MiB at 1652 x 960 in the trial (measured parts added up, trees child). Include the sketch, retained frame, recovery input, staging and workers under 200 MiB. Keep the previous picture visible and restore it offline if the change fails. Update the epic budget with the measurements.
 - Bring over from the art integration what still applies of `scenery-authoring.md` and of the browser and memory checks.
 
 Verification: the 12 places, the three capitals and Donggang, Yeongwol and Gwangalli drawn with ground alone, all shown. Delay completion and check that the sketch remains usable, with no black frame or late replacement after another move. Measure cold and warm time to sketch without a time gate. No crack, no missing tile, no wrong height at a tile edge. Measure frame time on Windows (RTX 5080) and the Mac at the deciding 1652 x 960 as well as the epic's other sizes. Record limits per machine before children 6 to 10 fix their budgets (epic technical decision 10010). Measure memory on the Mac. The hand-made scenes stay pixel-identical.
 
 ### Phase 2: Near ground
 
-Waits for T1. From the eye to about 900 m: hummocks, rills, damp hollows, stones with shadows, rock close to the eye, grain, and the seam to the far ground between 780 and 1,000 m.
+Waits for Phase 2 of `261227-feat-scenery-earth-light`. From the eye to about 900 m: hummocks, rills, damp hollows, stones with shadows, rock close to the eye, grain, and the seam to the far ground between 780 and 1,000 m.
 
 - Work only for the ground the picture shows, plus 48 m.
 - Place the 300 stones and make the grain in the worker, not on the page.
-- Keep the current sketch visible while near detail arrives. Choose the near-ground representation after T1. No per-frame mesh is required.
+- Keep the current sketch visible while near detail arrives. It is drawn into the kept picture, so no mesh is needed per frame. Whether its shape must stay for a new sun depends on (330) in the light child.
 
-Verification: pan and tilt from the fixed eye, time changes and moving cloud shadows, without translating the eye. Check triangles drawn per frame, memory and time against the limits. Worker at most 0.8 s, the page inside 7.9 ms per step; the accepted pictures at Sils and Celerina beside the new ones; the seam not visible at 1652 x 960.
+Verification: pan and tilt from the fixed eye, time changes and moving cloud shadows, without translating the eye. The whole frame stays within 1.5 ms at 1652 x 960 on the RTX 5080. Measure triangles, graphics time and memory while the picture is made, on both computers, and record them in the epic as the new limits. Worker at most 0.8 s (set for the earlier near mesh, checked again with the final values of the trial), the page inside 7.9 ms per step; the accepted pictures at Sils and Celerina beside the new ones; the seam not visible at 1652 x 960.
 
 ### Phase 3: Ground kinds by map and climate
 
