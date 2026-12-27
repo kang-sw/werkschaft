@@ -281,7 +281,7 @@ async function scenarioPanelHeader(ctx) {
       for (const p of bh.headerPanels) {
         const s = p.querySelector(':scope > .entry-panel-head'), tools = p.querySelector(':scope > .entry-panel-tools'), title = s.querySelector('.entry-recap'), meta = s.querySelector('.pmeta');
         const sr = p.getBoundingClientRect(), tr = title.getBoundingClientRect(), mr = meta.getBoundingClientRect();
-        const ts = getComputedStyle(title), ss = getComputedStyle(s), narrow = p.clientWidth <= 420;
+        const ts = getComputedStyle(title), ss = getComputedStyle(s), toolsPadRight = tools ? parseFloat(getComputedStyle(tools).paddingRight) || 0 : 0;
         const controls = Array.from((tools || p).querySelectorAll('a.mref, button')).filter((n) => getComputedStyle(n).display !== 'none');
         const boxes = [title, meta, ...controls.filter((n) => n.tagName === 'BUTTON')].map((n) => n.getBoundingClientRect());
         for (let i = 0; i < boxes.length; i++) {
@@ -289,8 +289,8 @@ async function scenarioPanelHeader(ctx) {
           if (a.left < sr.left - 1 || a.right > sr.right + 1) issues.push('header overflow ' + p.id);
           for (const b of boxes.slice(i + 1)) if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) issues.push('overlap ' + p.id);
         }
-        if ((mr.top > tr.top + 1) !== narrow) issues.push('wrong metadata row ' + p.id);
-        if (Math.abs(Math.max(mr.right, ...controls.map((n) => n.getBoundingClientRect().right)) - sr.right) > 1) issues.push('metadata not right aligned');
+        if (mr.top <= tr.top + 1) issues.push('wrong metadata row ' + p.id);
+        if (Math.abs(Math.max(mr.right, ...controls.map((n) => n.getBoundingClientRect().right)) - (sr.right - toolsPadRight)) > 1) issues.push('metadata not right aligned');
         if (ts.textOverflow === 'ellipsis' || ts.overflowY === 'hidden' || +ts.webkitLineClamp > 0 || title.scrollHeight > title.clientHeight + 1) issues.push('title clipped');
         if (sr.height < 24 || ss.borderBottomWidth !== '0px') issues.push('header shell');
         for (const c of controls) { const r = c.getBoundingClientRect(); if (r.width < 20 || r.height < 20) issues.push('target <20px'); }
