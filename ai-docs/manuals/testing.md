@@ -414,22 +414,21 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   Ubuntu-only `browser` job (`ubuntu-24.04`) is required by `verdict`. It
   downloads `ws-mcp-ci-generated-assets` from `prep` without rebuilding the
   frontend, installs Playwright `1.65.2` with full Chromium (`install
-  --with-deps chromium`) under `runner.temp`, restores the browser cache on
-  every leg, and saves it only on `strategy.job-index == 0`. Dashboard legs
+  --with-deps chromium`) under `runner.temp`, restores the cache on every leg,
+  and saves it only on `strategy.job-index == 0`. Dashboard legs
   (`startsWith(matrix.args, 'wsdashboard ')`) run `npm ci --prefix frontend
-  --no-audit --no-fund` so tests that bundle TypeScript with `esbuild` can run.
-  Partitions come from `strategy.matrix.args` and are currently calibrating.
-  The job runs `bash scripts/ci-test-shard.sh browser ${{ matrix.args }}
-  -timeout 14m` with `scripts/browser-allow-list.txt`, omits
-  `WS_ALLOW_PLAYWRIGHT_SKIP` so missing Playwright fails loud, and prints the
-  skip summary. Its hosted budgets are separate from local settings, with a
-  24m job timeout, an 8m install timeout, a 21m `Run tests` step timeout, and
-  `WS_SHARD_DEADLINE_SEC: "960"`. Listed tests run inside that overall 21m
-  step and 24m job cap. Logs upload on every outcome as
-  `ws-mcp-ci-browser-${{ strategy.job-index }}` with 7-day retention. Hosted
-  leg timings are not yet measured. The four other Go jobs (`test`, `lite`,
-  `long-ubuntu`, `long-windows`) keep `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` and
-  report their skipped browser tests via the skip summary line.
+  --no-audit --no-fund` for tests that bundle TypeScript with `esbuild`.
+  Partitions come from `strategy.matrix.args`. The job runs `bash
+  scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 14m` with
+  `scripts/browser-allow-list.txt`. It omits `WS_ALLOW_PLAYWRIGHT_SKIP` and the
+  `browser` lane forces `0`, so missing Playwright fails loud. Its hosted
+  budgets are separate from local settings, with a 24m job timeout, an 8m
+  install timeout, a 21m `Run tests` step timeout, and
+  `WS_SHARD_DEADLINE_SEC: "960"`. Listed tests run inside that 21m step and 24m
+  job cap. Logs upload on every outcome as
+  `ws-mcp-ci-browser-${{ strategy.job-index }}` with 7-day retention. The four
+  other Go jobs (`test`, `lite`, `long-ubuntu`, `long-windows`) keep
+  `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` and print their skipped browser counts.
 
 ### CI test timeouts
 
@@ -503,7 +502,8 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
   Tauri), `werkschaft-tauri-build.yml` (`workflow_call`); `ws-mcp-release.yml`
   forwards its own to Tauri. Without input (PR/tag triggers) the cutoff derives
   from the originating run start. A supplied value can only shorten. Go shards
-  also obey `WS_SHARD_DEADLINE_SEC` (`840` CI, `2400` review sweep) and the batch
+  also obey `WS_SHARD_DEADLINE_SEC` (`840` ordinary CI, `960` hosted `browser`,
+  `1320` `long`, `2400` review sweep) and the batch
   watchdog; earliest bound wins. Desktop (40m) and Tauri (50m) keep outer
   timeouts but retry only within the 30-minute window. The first attempt is not
   cut short; an attempt running at expiry is killed with its tree (exit `124`);
@@ -680,10 +680,12 @@ tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
   `os.Getenv` of `WS_PLAYWRIGHT_MODULE`, `CODE_BLOCK_PLAYWRIGHT_MODULE`, or
   `WS_VIEWED_PERF_PLAYWRIGHT` and calls `Skip`/`Skipf`/`SkipNow`. JS-level
   `skip` gates are outside its reach. Full selectors include `browser` tests
-  without `-short`, but CI sets `WS_ALLOW_PLAYWRIGHT_SKIP=1` (skips when
-  Playwright is missing); `lite` passes `-short`, skipping `testing.Short()`
-  guards (review-sweep `lite` also sets `WS_ALLOW_PLAYWRIGHT_SKIP=1`). See the
-  skip summary under `## Commands and lanes`.
+  without `-short`, but the four CI jobs (`test`, `lite`, `long-ubuntu`,
+  `long-windows`) set `WS_ALLOW_PLAYWRIGHT_SKIP=1` (skips when Playwright is
+  missing), while the `browser` lane forces `0` even though its job omits the
+  variable. `lite` passes `-short`, skipping `testing.Short()` guards
+  (review-sweep `lite` also sets `WS_ALLOW_PLAYWRIGHT_SKIP=1`). See the skip
+  summary under `## Commands and lanes`.
 
 ### Composite accumulation budget gate
 
