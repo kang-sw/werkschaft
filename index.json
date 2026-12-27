@@ -618,7 +618,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:45:24Z"
+        "touched_at": "2026-12-27T05:46:05Z",
+        "impl": {
+          "branch": "impl/develop/hut-whole-exact"
+        }
       }
     },
     "261227-chore-browser-test-stale-expectations-batch-4": {
