@@ -245,6 +245,25 @@ test('trees end at their line above the point of the season, and begin again bel
   assert.equal(coverOf(top, spot({ height: 2600 })).treeFit.value, top.season.treeFit);
 });
 
+const slopeAt = (climate: PlaceClimate, height: number) => coverOf(climate, spot({ height, slope: 0.35 }));
+
+test('a valley below a cold top has the rain for its trees', () => {
+  // No month of the cold top has rain for growth, the valley below it has.
+  const top = base(monsoon, july, home, 3400), valley = base(monsoon, july, home, 1300);
+  near(top.season.Tmax, 3.55);
+  assert.equal(top.season.growthRain, 0);
+  assert.equal(slopeAt(top, 1300).wood.value, 1);
+  near(slopeAt(top, 1300).treeFit.value, slopeAt(valley, 1300).treeFit.value);
+});
+
+test('low ground below a cool height can be too dry for trees', () => {
+  // The same rain is enough on a cool height and far too little in the warm low ground.
+  const semiDry: Weather = { ...steppe, rain: every(31) };
+  const cool = base(semiDry, july, home, 1600), low = base(semiDry);
+  near(cool.rainFit, 0.575, 0.001);
+  for (const { treeFit, wood, trees, groves } of [slopeAt(cool, 100), slopeAt(low, 100)]) assert.deepEqual([treeFit.value, wood.value, trees.value, groves.value.trees], [0, 0, false, 0]);
+});
+
 test('at the point of the season the cover has its values', () => {
   for (const [name, weather] of Object.entries(weathers)) for (const date of days) {
     const climate = base(weather, date), { season, palette } = climate, cover = coverOf(climate, spot());

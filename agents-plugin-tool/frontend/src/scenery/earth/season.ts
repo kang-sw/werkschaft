@@ -1,5 +1,5 @@
 import { lerp } from '../math-utils.ts';
-import { aridityFitOf, aridityOf, classOf, drySummerOf, groupOf, humidityOf, rainForTreesOf, ramp, sum } from './climate-class.ts';
+import { aridityOf, classOf, drySummerOf, groupOf, growthRainOf, humidityOf, rainFitOf, ramp, sum } from './climate-class.ts';
 import type { ClimateClass, ClimateGroup } from './climate-class.ts';
 import { climateValues } from './climate-values.ts';
 import type { Climate } from './climate.ts';
@@ -93,8 +93,8 @@ export function seasonOf(climate: Climate, point: Point, date: Date): Season {
 
   const A = aridityOf(climate), humidity = humidityOf(climate), name = classOf(climate), drySummer = drySummerOf(climate);
   const Rw = sum(rain.filter((_, month) => t[month]! > values.growth.month));
-  const growthRain = sum(rain.map((value, month) => value * ramp(values.growth.monthRamp, t[month]!)));
-  const treeFit = Math.min(ramp(values.trees.warmestRamp, Tmax), aridityFitOf(climate), ramp(values.trees.growthRainRamp, growthRain), ramp(values.trees.rainRamp, rainForTreesOf(climate)));
+  const growthRain = growthRainOf(climate);
+  const treeFit = Math.min(ramp(values.trees.warmestRamp, Tmax), rainFitOf(climate, growthRain));
   const trees = treeFit >= 0.5;
   const group = groupOf(name, trees);
 

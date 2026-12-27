@@ -64,6 +64,16 @@ function meet([from, to]: Ramp, x: number, before: number, after: number): numbe
   return x < middle ? lerp(before, shared, ramp([from, middle], x)) : lerp(shared, after, ramp([middle, to], x));
 }
 
+/** Rain in the months warm enough for growth, mm, without jumps. */
+export const growthRainOf = ({ t, rain }: Climate): number =>
+  sum(rain.map((value, month) => value * ramp(climateValues.growth.monthRamp, t[month]!)));
+
+/** 0 to 1: how well trees are supplied with rain at these temperatures, by all their needs but warmth. */
+export function rainFitOf(climate: Climate, growthRain = growthRainOf(climate)): number {
+  const { growthRainRamp, rainRamp } = climateValues.trees;
+  return Math.min(aridityFitOf(climate), ramp(growthRainRamp, growthRain), ramp(rainRamp, rainForTreesOf(climate)));
+}
+
 /** Rain of a year over the least that trees need where it is this warm. */
 export function rainForTreesOf({ t, rain }: Climate): number {
   const { range: [least, most], biotemperature: [cold, warm], rain: [low, high] } = climateValues.trees.leastRain;

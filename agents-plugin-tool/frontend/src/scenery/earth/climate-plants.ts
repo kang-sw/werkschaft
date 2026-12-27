@@ -1,12 +1,12 @@
 import { lerp } from '../math-utils.ts';
-import { aridityFitOf, rainForTreesOf, ramp } from './climate-class.ts';
+import { ramp } from './climate-class.ts';
 import { paletteOf, plantKinds } from './climate-palette.ts';
 import type { Palette, PlantKind } from './climate-palette.ts';
 import { climateValues } from './climate-values.ts';
 import type { Season } from './season.ts';
 
-// Which plants a climate has for each kind of stand, and how well trees stand at other
-// heights than that of the season. Where the stands are is decided in climate-cover.ts.
+// Which plants a climate has for each kind of stand. Where the stands are is decided in
+// climate-cover.ts.
 
 export type Plants = Palette['plants'];
 
@@ -47,9 +47,3 @@ function withPalms(plants: Plants, part: number, height: readonly [number, numbe
 
 const each = (plant: (kind: PlantKind) => Plants[PlantKind]): Plants =>
   Object.fromEntries(plantKinds.map(kind => [kind, plant(kind)])) as Plants;
-
-/** 0 to 1: how well trees are supplied with rain, by all their needs but warmth. season.treeFit is the least of this and warmth. */
-export function rainFitOf({ climate, growthRain }: Season): number {
-  const { growthRainRamp, rainRamp } = climateValues.trees;
-  return Math.min(aridityFitOf(climate), ramp(growthRainRamp, growthRain), ramp(rainRamp, rainForTreesOf(climate)));
-}

@@ -1,8 +1,8 @@
 import { clamp, lerp } from '../math-utils.ts';
-import { ramp } from './climate-class.ts';
+import { rainFitOf, ramp } from './climate-class.ts';
 import { paletteOf } from './climate-palette.ts';
 import type { Colour, Palette } from './climate-palette.ts';
-import { rainFitOf, standsOf } from './climate-plants.ts';
+import { standsOf } from './climate-plants.ts';
 import type { Stands } from './climate-plants.ts';
 import { pickGround, siteAt } from './climate-site.ts';
 import { climateValues } from './climate-values.ts';
@@ -16,7 +16,8 @@ import type { Season } from './season.ts';
 
 // What covers a spot: the map where it says something, else the climate, the height
 // and the slope. The season is that of one point of the place. Other spots move its
-// temperatures by the lapse rate and compare their height with its lines.
+// temperatures by the lapse rate, ask with them how much rain trees need, and compare
+// their height with its lines.
 
 /** The climate of a place on one day. A sketch and the complete place get the same. */
 export type PlaceClimate = {
@@ -28,7 +29,7 @@ export type PlaceClimate = {
   /** Kinds and heights of the plants for each kind of stand. */
   plants: Stands;
   colours: LandColours;
-  /** How well trees stand if it is warm enough, 0 to 1. */
+  /** How well trees stand at the height of the season if it is warm enough, 0 to 1. */
   rainFit: number;
 };
 
@@ -80,7 +81,7 @@ export function climateOfPlace(table: ClimateTable, place: Sketch | Place, date:
   const ground = pickGround(place, point);
   if (!ground) return undefined;
   const season = seasonOf(table.at(point, ground.height), point, date), palette = paletteOf(season);
-  return { point, ground, season, palette, plants: standsOf(season, palette), colours: { ...palette.land, wetland: wetlandOf(palette.land.grass) }, rainFit: rainFitOf(season) };
+  return { point, ground, season, palette, plants: standsOf(season, palette), colours: { ...palette.land, wetland: wetlandOf(palette.land.grass) }, rainFit: rainFitOf(season.climate, season.growthRain) };
 }
 
 /**
@@ -100,7 +101,7 @@ export function coverOf(base: PlaceClimate, site: Site, iceDistance?: number): C
   const mapped = mappedKind(site.land), found = mapped === 'ice' ? undefined : waterAt(site);
   const closed = ramp(climateValues.snow.level, height - season.snowLine);
   const water = found && waterOf(found, site, season, palette, season.T30 - colder, closed, iceDistance);
-  const spot: Spot = { base, site, mapped, water, wet: water?.wet.value ?? 0, Tmax, warmth, treeFit: Math.min(warmth, base.rainFit), hasWood: site.land.includes('wood') && mapped !== 'ice' };
+  const spot: Spot = { base, site, mapped, water, wet: water?.wet.value ?? 0, Tmax, warmth, treeFit: Math.min(warmth, rainFitAt(base, height, colder)), hasWood: site.land.includes('wood') && mapped !== 'ice' };
 
   const wood = woodOf(spot), ground = groundOf(spot), aroundIce = iceOf(spot), aroundSnow = snowOf(spot);
   const ice = iceHere(spot, aroundIce), field = fieldOf(spot);
@@ -117,6 +118,11 @@ export function coverOf(base: PlaceClimate, site: Site, iceDistance?: number): C
     ice, building: { snow: aroundSnow, ice: aroundIce },
     water, field, paddy: paddyOf(spot, field),
   };
+}
+
+/** The rain stays that of the season, and what trees need of it follows the temperatures at this height. */
+function rainFitAt({ season: { climate }, rainFit }: PlaceClimate, height: number, colder: number): number {
+  return height === climate.height ? rainFit : rainFitOf({ ...climate, height, t: climate.t.map(value => value - colder) });
 }
 
 type Mapped = Exclude<Land['kind'], 'other'>;
