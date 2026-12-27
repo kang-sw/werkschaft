@@ -664,7 +664,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T15:52:59Z"
+        "touched_at": "2026-12-27T15:54:23Z",
+        "impl": {
+          "branch": "impl/develop/brunt-tint-had"
+        }
       }
     },
     "261227-feat-review-handler-branch-size-split": {
