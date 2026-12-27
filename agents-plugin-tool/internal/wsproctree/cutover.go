@@ -1,17 +1,30 @@
 // Cutover process census and force stop for the consented dashboard
-// upgrade path: enumerate every same-user ws-mcp / ws-mcp-dashboard /
-// holder process tree and, on request, terminate it with fresh identity
-// proof per process. Consent and minor-version gating are the caller's
-// job; this file only enumerates and terminates what it can prove is in
-// scope. Roots are proven from OS-reported identity only (canonical
+// upgrade path: enumerate the ws-mcp / ws-mcp-dashboard / holder
+// process trees in scope and, on request, terminate them with fresh
+// identity proof per process. Consent and minor-version gating are the
+// caller's job; this file only enumerates and terminates what it can
+// prove is in scope.
+//
+// Scope is an explicit CutoverOptions choice. ScopeCacheIsolated (the
+// default) covers the target cache root only: processes attributed to
+// another cache root (Other) are spared together with their subtrees,
+// and processes without a readable cache-root marker (Unknown) are in
+// scope only on the user's real default cache root.
+// ScopeGlobalSameUser sweeps every same-user tree regardless of cache
+// root, for uninstall and locked-install recovery. See
+// cutover_attribution.go for the evidence rules.
+//
+// Roots are proven from OS-reported identity only (canonical
 // executable basename, Go holder launch argv, strict legacy Python
-// holder argv); holder record files are never authority and their
-// corruption never blocks the census. A process proven to belong to a
-// different user is excluded outright: it is never signalled and never
-// blocks cleanup of owned processes. Unprovable same-user candidates
-// (unknown owner or birth, truncated image name without a canonical
-// basename, incomplete self-ancestry chain) are reported named with
-// ErrIncompleteProof instead of a silent zero.
+// holder argv). Endpoint and holder record files never nominate a
+// process: they can only attribute an already proven, otherwise
+// Unknown image to the target, and their corruption never blocks the
+// census. A process proven to belong to a different user is excluded
+// outright: it is never signalled and never blocks cleanup of owned
+// processes. Unprovable same-user candidates (unknown owner or birth,
+// truncated image name without a canonical basename, incomplete
+// self-ancestry chain) are reported named with ErrIncompleteProof
+// instead of a silent zero, unless they are proven Other.
 //
 // Process access is behind an injectable backend. The production backend
 // is used only when no backend was installed and this is not a go test
@@ -178,76 +191,96 @@ const (
 	cutoverMaxProcs = 200000
 )
 
-// Census returns the same-user survivors of a consented cutover in
-// stateDir: every process whose canonical executable basename is a
-// ws-mcp / ws-mcp-dashboard binary (including the content-addressed
-// staged builds), every Go holder and every strict-grammar legacy
-// Python holder proven from OS argv, and every descendant of those
-// roots, matched again in later enumerations by PID+birth so a
-// reparented descendant never falls out of scope. Self and launcher
-// ancestry are always excluded (plus, for a relay-launched daemon, the
-// re-proven attested starter and its ancestor chain; see
-// cutover_relay.go), and when the self-ancestry chain, an attested
-// chain, or a relay attestation is absent or incomplete nothing is
-// reportable as killable. Processes
-// proven to belong to a different user are excluded entirely.
-// Census is read-only and never reads holder record files.
+// Census is CensusWithOptions with the default ScopeCacheIsolated.
 func Census(ctx context.Context, stateDir string) ([]Survivor, error) {
+	return CensusWithOptions(ctx, stateDir, CutoverOptions{})
+}
+
+// CensusWithOptions returns the survivors of a consented cutover of
+// stateDir within opts.Scope: every admitted root (a canonical ws-mcp /
+// ws-mcp-dashboard executable including the content-addressed staged
+// builds, a Go holder, or a strict-grammar legacy Python holder), and
+// every descendant of those roots, matched again in later enumerations
+// by PID+birth so a reparented descendant never falls out of scope.
+// Self and launcher ancestry are always excluded (plus, for a
+// relay-launched daemon, the re-proven attested starter and its
+// ancestor chain; see cutover_relay.go), and when the self-ancestry
+// chain, an attested chain, or a relay attestation is absent or
+// incomplete nothing is reportable as killable. Processes proven to
+// belong to a different user are excluded entirely. The census is
+// read-only; it reads the target's records only to attribute an
+// otherwise Unknown image.
+func CensusWithOptions(ctx context.Context, stateDir string, opts CutoverOptions) ([]Survivor, error) {
 	backend, err := resolveCutoverBackend()
 	if err != nil {
 		return nil, err
 	}
-	scope, err := censusScope(ctx, backend, stateDir, nil)
+	op, err := newCutoverOperation(stateDir, resolveCutoverOptions(ctx, opts, "census"), nil)
 	if err != nil {
-		return scope.survivors, err
+		return nil, err
 	}
-	return scope.survivors, nil
+	scope, err := censusScope(ctx, backend, op)
+	return scope.survivors, err
 }
 
-// ForceStop terminates every Census survivor children-first with fresh
-// incarnation proof immediately before each signal, re-enumerating
-// between bounded rounds (including previously seen descendants that
-// have been reparented) until a fresh enumeration proves zero in-scope
-// survivors. It returns nil survivors on verified zero; foreign-owned
-// processes never block that zero and are never signalled. On denial,
-// incomplete proof, context cancellation, or exhausted rounds it
-// returns the survivors still believed alive together with the error;
-// it never reports success over a gap.
+// ForceStop is ForceStopWithOptions with the default
+// ScopeCacheIsolated.
 func ForceStop(ctx context.Context, stateDir string) ([]Survivor, error) {
-	return forceStop(ctx, stateDir, nil)
+	return ForceStopWithOptions(ctx, stateDir, CutoverOptions{})
 }
 
-// ForceStopWithKnown is ForceStop that additionally carries
-// incarnations proven before this call (see CaptureStalledStarters):
-// a descendant seen under a since-discharged stalled starter stays
-// in scope by PID+birth even after reparenting, while every carried
-// identity is still re-proven (owner, birth, ancestry) against each
-// fresh census inside the rounds. Carrying never widens scope beyond
-// those exact incarnations.
+// ForceStopWithOptions terminates every CensusWithOptions survivor
+// children-first with fresh incarnation and cache-root proof
+// immediately before each signal, re-enumerating between bounded rounds
+// (including previously seen descendants that have been reparented)
+// until a fresh enumeration proves zero in-scope survivors. It returns
+// nil survivors on verified zero; foreign-owned processes and, under
+// ScopeCacheIsolated, other cache roots never block that zero and are
+// never signalled. On denial, incomplete proof, context cancellation,
+// or exhausted rounds it returns the survivors still believed alive
+// together with the error; it never reports success over a gap.
+func ForceStopWithOptions(ctx context.Context, stateDir string, opts CutoverOptions) ([]Survivor, error) {
+	return forceStop(ctx, stateDir, nil, opts)
+}
+
+// ForceStopWithKnown is ForceStopWithKnownOptions with the default
+// ScopeCacheIsolated.
 func ForceStopWithKnown(ctx context.Context, stateDir string, carry []KnownIncarnation) ([]Survivor, error) {
-	return forceStop(ctx, stateDir, knownFromCarry(carry))
+	return ForceStopWithKnownOptions(ctx, stateDir, carry, CutoverOptions{})
 }
 
-func forceStop(ctx context.Context, stateDir string, known map[int]cutoverKnown) ([]Survivor, error) {
+// ForceStopWithKnownOptions is ForceStopWithOptions that additionally
+// carries incarnations proven before this call (see
+// CaptureStalledStarters): a descendant seen under a since-discharged
+// stalled starter stays in scope by PID+birth even after reparenting,
+// while every carried identity is still re-proven (owner, birth,
+// ancestry, cache root) against each fresh census inside the rounds.
+// Carrying never widens scope beyond those exact incarnations.
+func ForceStopWithKnownOptions(ctx context.Context, stateDir string, carry []KnownIncarnation, opts CutoverOptions) ([]Survivor, error) {
+	return forceStop(ctx, stateDir, knownFromCarry(carry), opts)
+}
+
+func forceStop(ctx context.Context, stateDir string, known map[int]cutoverKnown, opts CutoverOptions) ([]Survivor, error) {
 	backend, err := resolveCutoverBackend()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := cutoverStateDir(stateDir); err != nil {
+	op, err := newCutoverOperation(stateDir, resolveCutoverOptions(ctx, opts, "force-stop"), known)
+	if err != nil {
 		return nil, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if known == nil {
-		known = map[int]cutoverKnown{}
-	}
 	var denials []error
 	for round := 0; round < cutoverMaxRounds; round++ {
 		if err := ctx.Err(); err != nil {
-			return lastSurvivors(ctx, backend, stateDir, known), err
+			return lastSurvivors(ctx, backend, op), err
 		}
-		scope, err := censusScope(ctx, backend, stateDir, known)
+		scope, err := censusScope(ctx, backend, op)
+		if err == nil && proveHiddenOthers(ctx, backend, scope) {
+			scope, err = censusScope(ctx, backend, op)
+		}
 		if err != nil {
 			return scope.survivors, err
 		}
@@ -257,18 +290,22 @@ func forceStop(ctx context.Context, stateDir string, known map[int]cutoverKnown)
 			}
 			return scope.survivors, scope.err()
 		}
+		settling := make([]ProcInfo, 0, len(scope.killable))
 		for _, p := range scope.killable {
 			if err := ctx.Err(); err != nil {
-				return lastSurvivors(ctx, backend, stateDir, known), err
+				return lastSurvivors(ctx, backend, op), err
 			}
 			denial := terminateOne(ctx, backend, scope, p, round > 0)
 			if denial != nil {
 				denials = append(denials, denial)
 			}
+			if !scope.refusedOther(p) {
+				settling = append(settling, p)
+			}
 		}
-		waitCutoverSettled(ctx, backend, scope.killable)
+		waitCutoverSettled(ctx, backend, settling)
 	}
-	final, err := censusScope(ctx, backend, stateDir, known)
+	final, err := censusScope(ctx, backend, op)
 	if err != nil {
 		return final.survivors, err
 	}
@@ -281,13 +318,10 @@ func forceStop(ctx context.Context, stateDir string, known map[int]cutoverKnown)
 	return final.survivors, errors.Join(append([]error{ErrSurvivorsRemain}, denials...)...)
 }
 
-func lastSurvivors(ctx context.Context, backend CutoverBackend, stateDir string, known map[int]cutoverKnown) []Survivor {
+func lastSurvivors(ctx context.Context, backend CutoverBackend, op *cutoverOperation) []Survivor {
 	// Best effort final census for the error return; a failure here adds
 	// nothing the caller can act on beyond the cancellation itself.
-	scope, err := censusScope(ctx, backend, stateDir, known)
-	if err != nil {
-		return scope.survivors
-	}
+	scope, _ := censusScope(ctx, backend, op)
 	return scope.survivors
 }
 
@@ -297,47 +331,90 @@ func lastSurvivors(ctx context.Context, backend CutoverBackend, stateDir string,
 // root proof, on a live process that is not our own ancestry. A process
 // that died or whose PID was reused is a no-op (its known tracking is
 // dropped); unprovable fresh identity is a denial, never a signal.
+// Under ScopeCacheIsolated the fresh identity is attributed again: a
+// process now proven to serve another cache root is refused without a
+// denial and stays excluded for the rest of the operation. Every
+// outcome is audited.
 func terminateOne(ctx context.Context, backend CutoverBackend, scope cutoverScopeResult, p ProcInfo, force bool) error {
+	why := scope.reasons[p.PID]
+	audit := func(q ProcInfo, signal, outcome string) {
+		scope.policy.audit.emitAttempt(q, why.reason, why.evidence, signal, outcome)
+	}
 	fresh, found, err := backend.Inspect(ctx, p.PID)
 	if err != nil {
+		audit(p, "none", "refused-inspect-failed")
 		return fmt.Errorf("wsproctree: re-inspect pid %d before cutover kill: %w", p.PID, err)
 	}
 	if !found || fresh.Zombie {
+		audit(p, "none", "already-gone")
 		return nil
+	}
+	if fresh.PPID == 0 {
+		fresh.PPID = p.PPID // the Windows Inspect carries no parent
 	}
 	if scope.ancestry[fresh.PID] {
 		delete(scope.known, fresh.PID)
+		audit(fresh, "none", "refused-ancestry")
 		return nil
 	}
 	if p.Birth == "" || fresh.Birth == "" {
+		audit(fresh, "none", "refused-birth-unverifiable")
 		return fmt.Errorf("wsproctree: pid %d birth is unverifiable at kill time", p.PID)
 	}
 	if fresh.Birth != p.Birth {
 		delete(scope.known, p.PID)
+		audit(p, "none", "already-gone")
 		return nil // PID reused; this incarnation is gone
 	}
-	if fresh.UID == "" || scope.ownUser == "" || fresh.UID != scope.ownUser {
+	attr := classifyCutoverAttribution(fresh, scope.policy.targetStateDir, scope.bases, scope.policy.records)
+	foreign := fresh.UID != "" && fresh.UID != scope.ownUser
+	if scope.policy.isolated() && attr.class == attrOther && !foreign {
+		scope.refuseOther(fresh, attr)
+		return nil
+	}
+	if fresh.UID == "" || scope.ownUser == "" || foreign {
 		delete(scope.known, p.PID)
+		audit(fresh, "none", "refused-owner-unproven")
 		return fmt.Errorf("wsproctree: pid %d owner is not proven same-user at kill time", p.PID)
 	}
-	switch scope.rootKinds[p.PID] {
-	case rootImage:
-		if !canonicalFamilyImage(fresh) {
-			return fmt.Errorf("wsproctree: pid %d is no longer a canonical ws-mcp image at kill time", p.PID)
-		}
-	case rootGoHolder:
-		if !canonicalFamilyImage(fresh) || !goHolderArgvMatches(fresh.Cmdline, scope.bases) {
-			return fmt.Errorf("wsproctree: pid %d no longer matches the Go holder launch at kill time", p.PID)
-		}
-	case rootLegacy:
-		if !legacyHolderMatches(fresh, scope.bases) {
-			return fmt.Errorf("wsproctree: pid %d no longer matches the legacy holder argv at kill time", p.PID)
-		}
+	if reason := scope.rootProofLost(p.PID, fresh, attr); reason != "" {
+		audit(fresh, "none", "refused-identity-changed")
+		return fmt.Errorf("wsproctree: pid %d %s at kill time", p.PID, reason)
 	}
 	if err := backend.Terminate(ctx, fresh, force); err != nil {
+		audit(fresh, cutoverSignalName(force), "terminate-failed")
 		return fmt.Errorf("wsproctree: terminate pid %d: %w", p.PID, err)
 	}
+	audit(fresh, cutoverSignalName(force), "signalled")
 	return nil
+}
+
+// rootProofLost rechecks the proof that made pid a root and returns
+// why it no longer holds, or "". Descendants carry no root proof.
+func (s cutoverScopeResult) rootProofLost(pid int, fresh ProcInfo, attr cutoverAttribution) string {
+	kind, isRoot := s.rootKinds[pid]
+	if !isRoot {
+		return ""
+	}
+	if s.policy.isolated() && !s.policy.isDefaultRoot && s.attrs[pid].class == attrTarget && attr.class != attrTarget {
+		return "is no longer attributed to the target cache root"
+	}
+	now, _ := anyCacheRootKind(fresh)
+	switch kind {
+	case rootImage:
+		if !canonicalFamilyImage(fresh) {
+			return "is no longer a canonical ws-mcp image"
+		}
+	case rootGoHolder:
+		if now != rootGoHolder || (s.policy.isolated() && !goHolderArgvMatches(fresh.Cmdline, s.bases)) {
+			return "no longer matches the Go holder launch"
+		}
+	case rootLegacy:
+		if now != rootLegacy || (s.policy.isolated() && !legacyHolderMatches(fresh, s.bases)) {
+			return "no longer matches the legacy holder argv"
+		}
+	}
+	return ""
 }
 
 // waitCutoverSettled polls only the just-signalled PIDs (targeted
@@ -409,6 +486,9 @@ type cutoverScopeResult struct {
 	rootKinds map[int]rootKind
 	bases     []string
 	known     map[int]cutoverKnown
+	attrs     map[int]cutoverAttribution // list-time attribution
+	reasons   map[int]cutoverAttribution // why each killable PID is in scope
+	policy    cutoverPolicy
 }
 
 func (s cutoverScopeResult) err() error {
@@ -418,18 +498,39 @@ func (s cutoverScopeResult) err() error {
 	return errors.Join(append([]error{ErrIncompleteProof}, s.gaps...)...)
 }
 
-// censusScope enumerates once and computes scope. known carries
+// cutoverOperation is the state one exported call keeps across its
+// censuses: carried incarnations, processes proven Other, and the audit
+// emitter that deduplicates skips.
+type cutoverOperation struct {
+	known  map[int]cutoverKnown
+	policy cutoverPolicy
+}
+
+func newCutoverOperation(stateDir string, opts CutoverOptions, known map[int]cutoverKnown) (*cutoverOperation, error) {
+	absDir, err := cutoverStateDir(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	if known == nil {
+		known = map[int]cutoverKnown{}
+	}
+	return &cutoverOperation{known: known, policy: cutoverPolicy{
+		scope:          opts.Scope,
+		targetStateDir: absDir,
+		isDefaultRoot:  isDefaultCutoverStateDir(absDir),
+		provenOther:    map[int]string{},
+		audit:          newCutoverAuditEmitter(opts),
+	}}, nil
+}
+
+// censusScope enumerates once and computes scope. op.known carries
 // PID+birth of every killable process seen in earlier ForceStop rounds
 // so reparented descendants stay in scope; it is updated in place.
-func censusScope(ctx context.Context, backend CutoverBackend, stateDir string, known map[int]cutoverKnown) (cutoverScopeResult, error) {
+func censusScope(ctx context.Context, backend CutoverBackend, op *cutoverOperation) (cutoverScopeResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return cutoverScopeResult{}, err
-	}
-	absDir, err := cutoverStateDir(stateDir)
-	if err != nil {
 		return cutoverScopeResult{}, err
 	}
 	procs, err := backend.List(ctx)
@@ -441,7 +542,10 @@ func censusScope(ctx context.Context, backend CutoverBackend, stateDir string, k
 	}
 	ownUser, userErr := backend.CurrentUser(ctx)
 
-	res := computeCutoverScopeRelay(procs, cutoverBases(absDir), ownUser, backend.SelfPID(), known, loadRelayAncestry())
+	policy := op.policy
+	bases := cutoverBases(policy.targetStateDir)
+	policy.records = newCutoverTargetRecords(policy.targetStateDir, bases, ownUser)
+	res := computeCutoverScopePolicy(procs, bases, ownUser, backend.SelfPID(), op.known, loadRelayAncestry(), policy)
 	if userErr != nil {
 		res.gaps = append(res.gaps, fmt.Errorf("current user: %w", userErr))
 	}
@@ -455,5 +559,5 @@ func cutoverStateDir(stateDir string) (string, error) {
 	if strings.TrimSpace(stateDir) == "" {
 		return "", errors.New("wsproctree: cutover census requires a state directory")
 	}
-	return filepath.Abs(stateDir)
+	return absCutoverPath(stateDir)
 }
