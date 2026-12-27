@@ -1244,8 +1244,8 @@ run_browser_shard() {
       entry="$name (ticket ${stems[$i]})"
       log="$log_dir/listed-${pkg##*/}-$name.log"
       driver_log="${log%.log}-driver.log"
-      : >"$log"
       track_test_log "$log"
+      : >"$log"
       rc=0
       # The driver runs the test once and then kills its process group: a Go
       # timeout or panic skips the cleanup that stops node and Chromium. Its own
