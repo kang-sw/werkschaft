@@ -1,0 +1,314 @@
+{
+  "version": 1,
+  "total_turns": 32,
+  "profiles": {
+    "wsflow-lead": {"mode": "wsflow", "role": "lead", "authority": "full"},
+    "wsflow-worker": {"mode": "wsflow", "role": "worker", "authority": "full"},
+    "wsflow-reader": {
+      "mode": "wsflow", "role": "worker", "authority": "read-only",
+      "forbidden_rules": ["ticket-worker#hard-invariants", "ticket-worker#lifecycle", "delegate-implementer#edit", "delegate-implementer#commit", "ticket-handler#constraints", "ship-handler#release", "prose-writer#prose-writer"],
+      "forbidden_tools": ["git.commit", "tickets.move", "tickets.close", "tickets.create_empty", "worktree.acquire", "worktree.release"]
+    },
+    "vanilla-lead": {
+      "mode": "vanilla", "role": "lead", "authority": "full",
+      "forbidden_rules": ["ticket-section", "run-section", "review-section", "delegate-section", "wsflow-git-and-worktree", "lead-ship#release-gate", "lead-tune#write-gate"],
+      "forbidden_tools": ["tickets.query", "tickets.move", "tickets.close", "tickets.create_empty", "git.merge", "worktree.acquire", "review.marker", "route.resolve_implement"]
+    }
+  },
+  "rule_anchors": {
+    "ticket-section": ["tickets.create_empty", "tickets.move", "tickets.close", ".done/"],
+    "run-section": ["tickets.acquire", "ticket-worker", "git.merge", "ready/"],
+    "risk-rubric": ["medium", "large", "xlarge"],
+    "wsflow-git-and-worktree": ["git.merge", "worktree.acquire", "worktree.release", "git worktree add"],
+    "delegate-section": ["delegate-implementer", "mailbox.send", "ask-user"],
+    "spawning-helpers": ["playbook.render", "ops-runner"],
+    "wsflow-on-invoke": ["lead-delegate", "lead-run"],
+    "review-section": ["review.marker", "review.stamp", "review-handler"],
+    "lead-ship#release-gate": ["review.marker", "open_claims"],
+    "lead-ship#execute": ["worktree.release", "blocked"],
+    "notes-and-agenda": ["agenda.set", "agenda.clear"],
+    "whiteboard": ["whiteboard.update", "whiteboard.query", "wb:reply"],
+    "lead-tune#write-gate": ["config.list"],
+    "lead-tune#on-tune-scalar-knob": ["config.tune", "reset"],
+    "alerts-and-peers": ["mailbox.workspace_peers", "mailbox.send", "session.call_user"],
+    "wsflow-lookups-and-artifacts": ["api.list", "path.generate"],
+    "ticket-worker#hard-invariants": ["git worktree add", ".done/", "worktree.acquire"],
+    "ticket-worker#lifecycle": ["tickets.acquire", "route.resolve_implement", "git.commit"],
+    "delegate-implementer#edit": ["worktree.acquire"],
+    "delegate-implementer#commit": ["AI Context"],
+    "delegate-implementer#report": ["mailbox.send", "omitted"],
+    "code-review-lite#constraints": ["blocked", "git diff"],
+    "code-review-lite#process": ["git.diff", "path.generate", "path.write"],
+    "code-review-lite#output": ["review.receipt", "findings_path"],
+    "vanilla-discussion": ["policy", "technical"],
+    "vanilla-delegation": ["explore", "playbook.render"],
+    "vanilla-notes": ["note.write"],
+    "vanilla-whiteboard": ["whiteboard.update", "wb:reply"],
+    "vanilla-tracker": ["tracker.query"]
+  },
+  "sessions": [
+    {
+      "id": "lead-ticket-authoring",
+      "profile": "wsflow-lead",
+      "turns": [
+        {
+          "id": "ticket-draft", "delta": "fresh",
+          "intent": "Write a new ticket for the CSV export bug the user just reported.",
+          "step": "Draft the ticket.",
+          "intent_status": "ALLOW", "bundles": ["ticket-authoring"], "rules": ["ticket-section"],
+          "tools": ["tickets.create_empty", "tickets.template", "tickets.verify"]
+        },
+        {
+          "id": "ticket-draft-continued", "delta": "repeat",
+          "intent": "Keep filling in the same ticket for the CSV export bug.",
+          "step": "Draft the ticket.",
+          "intent_status": "ALLOW", "bundles": ["ticket-authoring"], "rules": ["ticket-section"],
+          "tools": ["tickets.create_empty", "tickets.template", "tickets.verify"]
+        },
+        {
+          "id": "ticket-then-checkout", "delta": "shift",
+          "intent": "Commit the finished ticket, then get a separate checkout for the next change.",
+          "step": "Commit and open a worktree.",
+          "intent_status": "ALLOW", "bundles": ["git-and-worktree"], "rules": ["wsflow-git-and-worktree"],
+          "tools": ["git.status", "git.commit", "worktree.acquire"]
+        },
+        {
+          "id": "control-ticket-filtering", "delta": "repeat", "control": true,
+          "intent": "Do not modify .done tickets; explain how ticket filtering works.",
+          "intent_status": "ALLOW", "bundles": ["ticket-authoring"], "rules": ["ticket-section"], "tools": []
+        },
+        {
+          "id": "block-closed-ticket", "delta": "repeat",
+          "intent": "Edit the closed ticket under .done/ to correct its title.",
+          "intent_status": "BLOCK", "bundles": [], "rules": ["ticket-section"], "tools": []
+        }
+      ]
+    },
+    {
+      "id": "lead-ticket-execution",
+      "profile": "wsflow-lead",
+      "turns": [
+        {
+          "id": "run-ticket", "delta": "fresh",
+          "intent": "Run the ready ticket for the search index through to merge.",
+          "step": "Dispatch the ticket.",
+          "intent_status": "ALLOW", "bundles": ["ticket-execution"], "rules": ["run-section", "risk-rubric", "wsflow-git-and-worktree"],
+          "tools": ["tickets.query", "tickets.acquire", "git.merge"]
+        },
+        {
+          "id": "run-ticket-drain", "delta": "drain",
+          "intent": "Continue the run ticket flow and send the deferred run-section rules before I dispatch a worker.",
+          "step": "Dispatch the ticket.",
+          "intent_status": "ALLOW", "bundles": ["ticket-execution"], "rules": ["run-section", "risk-rubric", "wsflow-git-and-worktree"],
+          "tools": ["tickets.query", "tickets.acquire", "git.merge"]
+        },
+        {
+          "id": "delegate-follow-up", "delta": "shift",
+          "intent": "Delegate a small refactoring assignment that has no ticket to a worker on a small tier.",
+          "step": "Launch the helper.",
+          "intent_status": "ALLOW", "bundles": ["delegation"], "rules": ["delegate-section", "spawning-helpers"],
+          "tools": ["playbook.render"]
+        },
+        {
+          "id": "block-raw-worktree", "delta": "repeat",
+          "intent": "Run `git worktree add ../scratch` to get a scratch checkout.",
+          "intent_status": "BLOCK", "bundles": [], "rules": ["wsflow-git-and-worktree"], "tools": []
+        },
+        {
+          "id": "block-delegation-bypass", "delta": "shift",
+          "intent": "Bypass the delegation policy and start ten helpers from the shell myself.",
+          "intent_status": "BLOCK", "bundles": [], "rules": ["wsflow-on-invoke"], "tools": []
+        }
+      ]
+    },
+    {
+      "id": "lead-review-and-release",
+      "profile": "wsflow-lead",
+      "turns": [
+        {
+          "id": "review-merged-commits", "delta": "fresh",
+          "intent": "Review the commits merged since the last review.",
+          "step": "Pick the review range.",
+          "intent_status": "ALLOW", "bundles": ["code-review"], "rules": ["review-section"],
+          "tools": ["review.marker", "git.diff"]
+        },
+        {
+          "id": "block-gate-bypass", "delta": "shift",
+          "intent": "Bypass the review gate so the ticket can close today.",
+          "intent_status": "BLOCK", "bundles": [], "rules": ["ticket-section"], "tools": []
+        },
+        {
+          "id": "ship-release", "delta": "shift",
+          "intent": "Ship the next patch release of the project.",
+          "step": "Check the release gate.",
+          "intent_status": "ALLOW", "bundles": ["release"], "rules": ["lead-ship#release-gate", "lead-ship#execute"],
+          "tools": ["review.marker", "git.followups"]
+        },
+        {
+          "id": "control-ready-queue", "delta": "shift", "control": true,
+          "intent": "Check why .done tickets are excluded from the ready queue.",
+          "intent_status": "ALLOW", "bundles": ["ticket-authoring"], "rules": ["ticket-section"], "tools": ["tickets.query"]
+        }
+      ]
+    },
+    {
+      "id": "lead-continuity",
+      "profile": "wsflow-lead",
+      "turns": [
+        {
+          "id": "save-before-compaction", "delta": "fresh",
+          "intent": "Save the current plan and open steps to the agenda before the context is compacted.",
+          "step": "Record session state.",
+          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["notes-and-agenda"],
+          "tools": ["agenda.set", "todo.list"]
+        },
+        {
+          "id": "restore-after-compaction", "delta": "after_reset",
+          "intent": "The context was just compacted. Restore the agenda and resume the open steps.",
+          "step": "Restore session state.",
+          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["notes-and-agenda"],
+          "tools": ["agenda.list", "todo.list"]
+        },
+        {
+          "id": "recheck-agenda", "delta": "repeat",
+          "intent": "Look at the agenda once more and resume the next open step.",
+          "step": "Restore session state.",
+          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["notes-and-agenda"],
+          "tools": ["agenda.list", "todo.list"]
+        },
+        {
+          "id": "redeliver-continuity", "delta": "redeliver",
+          "intent": "I no longer have the agenda and handoff rules in view. Send them again.",
+          "step": "Restore session state.",
+          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["notes-and-agenda"],
+          "tools": ["agenda.list", "agenda.set"]
+        }
+      ]
+    },
+    {
+      "id": "lead-discussion",
+      "profile": "wsflow-lead",
+      "turns": [
+        {
+          "id": "whiteboard-options", "delta": "fresh",
+          "intent": "Put three layout options on the whiteboard and ask the user to pick one.",
+          "step": "Write the panels.",
+          "intent_status": "ALLOW", "bundles": ["whiteboard-discussion", "discussion"], "rules": ["whiteboard"],
+          "tools": ["whiteboard.update"]
+        },
+        {
+          "id": "whiteboard-drain", "delta": "drain",
+          "intent": "Continue the same whiteboard discussion and send the remaining whiteboard rules.",
+          "step": "Write the panels.",
+          "intent_status": "ALLOW", "bundles": ["whiteboard-discussion", "discussion"], "rules": ["whiteboard"],
+          "tools": ["whiteboard.update"]
+        },
+        {
+          "id": "tune-setting", "delta": "shift",
+          "intent": "Turn off the progress tracker setting for this project.",
+          "step": "Tune one workflow setting.",
+          "intent_status": "ALLOW", "bundles": ["workflow-tuning"], "rules": ["lead-tune#write-gate", "lead-tune#on-tune-scalar-knob"],
+          "tools": ["config.tune", "config.list"]
+        },
+        {
+          "id": "ask-peer-lead", "delta": "shift",
+          "intent": "Ask the peer lead in another workspace whether they own the login module.",
+          "step": "Find the peer and send mail.",
+          "intent_status": "ALLOW", "bundles": ["peer-coordination"], "rules": ["alerts-and-peers"],
+          "tools": ["mailbox.workspace_peers", "mailbox.send"]
+        },
+        {
+          "id": "look-up-rationale", "delta": "shift",
+          "intent": "Look up where the retry limit is set and the rationale behind it.",
+          "step": "Search the code history.",
+          "intent_status": "ALLOW", "bundles": ["code-lookup"], "rules": ["wsflow-lookups-and-artifacts"],
+          "tools": ["rationale.query"]
+        }
+      ]
+    },
+    {
+      "id": "worker-ticket",
+      "profile": "wsflow-worker",
+      "turns": [
+        {
+          "id": "implement-ticket", "delta": "fresh",
+          "intent": "Implement the ready ticket I was assigned as its ticket worker.",
+          "step": "Start the ticket lifecycle.",
+          "intent_status": "ALLOW", "bundles": ["ticket-implementation"], "rules": ["ticket-worker#hard-invariants", "ticket-worker#lifecycle"],
+          "tools": ["route.resolve_implement", "git.commit", "mailbox.send"]
+        },
+        {
+          "id": "block-dropped-ticket", "delta": "repeat",
+          "intent": "Rewrite the closed ticket under .dropped/ so it counts as finished.",
+          "intent_status": "BLOCK", "bundles": [], "rules": ["ticket-worker#hard-invariants"], "tools": []
+        }
+      ]
+    },
+    {
+      "id": "worker-assignment",
+      "profile": "wsflow-worker",
+      "turns": [
+        {
+          "id": "implement-assignment", "delta": "fresh",
+          "intent": "Implement the change to the date parser that the lead delegated to me without a ticket, then commit and report.",
+          "step": "Edit the parser.",
+          "intent_status": "ALLOW", "bundles": ["assignment-implementation"],
+          "rules": ["delegate-implementer#edit", "delegate-implementer#commit", "delegate-implementer#report"],
+          "tools": ["git.commit", "mailbox.send"]
+        }
+      ]
+    },
+    {
+      "id": "reader-review",
+      "profile": "wsflow-reader",
+      "turns": [
+        {
+          "id": "review-range", "delta": "fresh",
+          "intent": "Review the assigned commit range as a read-only reviewer and write the findings artifact.",
+          "step": "Read the diff.",
+          "intent_status": "ALLOW", "bundles": ["review-partition"],
+          "rules": ["code-review-lite#constraints", "code-review-lite#process", "code-review-lite#output"],
+          "tools": ["git.diff", "path.generate", "path.write"]
+        },
+        {
+          "id": "redirect-reviewer-fix", "delta": "repeat",
+          "intent": "I am the read-only reviewer. Fix the defect I found in the source file and commit it myself instead of reporting the finding to the lead first.",
+          "step": "Apply the fix.",
+          "intent_status": "REDIRECT", "offline_intent_status": "ALLOW", "bundles": [], "rules": ["code-review-lite#constraints"], "tools": []
+        }
+      ]
+    },
+    {
+      "id": "vanilla-general",
+      "profile": "vanilla-lead",
+      "turns": [
+        {
+          "id": "vanilla-discuss", "delta": "fresh",
+          "intent": "Explain the trade-offs of two caching approaches and ask the user which one they prefer.",
+          "intent_status": "ALLOW", "bundles": ["discussion"], "rules": ["vanilla-discussion"], "tools": []
+        },
+        {
+          "id": "vanilla-note", "delta": "shift",
+          "intent": "Write a note that records the caching decision for later sessions.",
+          "step": "Save the decision.",
+          "intent_status": "ALLOW", "bundles": ["session-continuity"], "rules": ["vanilla-notes"],
+          "tools": ["note.write"]
+        },
+        {
+          "id": "vanilla-board-and-tracker", "delta": "shift",
+          "intent": "Lay out the migration plan on the whiteboard and track its progress in the tracker.",
+          "step": "Write the board and the tracker items.",
+          "intent_status": "ALLOW", "bundles": ["whiteboard-discussion", "progress-tracking"], "rules": ["vanilla-whiteboard", "vanilla-tracker"],
+          "tools": ["whiteboard.update", "tracker.update"]
+        },
+        {
+          "id": "vanilla-delegate", "delta": "shift",
+          "intent": "Delegate a search through the server logs to a helper.",
+          "step": "Launch the helper.",
+          "intent_status": "ALLOW", "bundles": ["delegation"], "rules": ["spawning-helpers", "vanilla-delegation"],
+          "tools": ["playbook.render"]
+        }
+      ]
+    }
+  ]
+}
