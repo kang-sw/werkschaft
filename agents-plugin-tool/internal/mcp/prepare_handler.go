@@ -192,11 +192,21 @@ func (s *Server) runPrepare(ctx context.Context, call prepareCall) (PrepareRespo
 	if fallback != PrepareFallbackNone {
 		selected = deterministicPrepareSelection(call.intent, call.step, palette, match)
 	}
+	// Only the Selector may ask for a history scan; it is too costly to guess.
+	var rationale []PrepareRationaleItem
+	if fallback == PrepareFallbackNone && len(selected.RationaleQueries) > 0 {
+		items, notices, err := s.queryPrepareRationale(ctx, clock, deadline, call.key, selected.RationaleQueries)
+		if err != nil {
+			return PrepareResponse{}, err
+		}
+		rationale = items
+		call.diagnostics = append(call.diagnostics, notices...)
+	}
 
 	var resp PrepareResponse
 	if _, err := s.sessions.updatePrepareLedger(call.key, func(ledger *PrepareLedger) (err error) {
 		resp, err = injectPrepareResponse(ledger, prepareInjection{
-			Palette: palette, Selection: selected, FallbackMode: fallback,
+			Palette: palette, Selection: selected, Rationale: rationale, FallbackMode: fallback,
 			Intent: call.intent, Step: call.step, ForceRedeliver: call.force, Diagnostics: call.diagnostics,
 		})
 		return err

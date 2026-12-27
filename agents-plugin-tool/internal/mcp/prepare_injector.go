@@ -18,6 +18,7 @@ const (
 type prepareInjection struct {
 	Palette        *PreparePalette
 	Selection      PrepareSelectorOutput
+	Rationale      []PrepareRationaleItem // what its queries found, best first
 	FallbackMode   string
 	Intent, Step   string
 	ForceRedeliver bool
@@ -26,11 +27,12 @@ type prepareInjection struct {
 	Diagnostics []string
 }
 
-// injectPrepareResponse turns a selection into the reply: verbatim rule text
-// and tool signatures the ledger has not delivered yet, within
-// PrepareResponseByteCap encoded bytes. It records in ledger what the reply
-// carries and queues the rest. It does no I/O, so it can run inside
-// updatePrepareLedger and the reply always matches the committed ledger.
+// injectPrepareResponse turns a selection into the reply: verbatim rule text,
+// tool signatures, and notes the ledger has not delivered yet, then rationale,
+// within PrepareResponseByteCap encoded bytes. It records in ledger what the
+// reply carries and queues the rules and tools left over. It does no I/O, so it
+// can run inside updatePrepareLedger and the reply always matches the committed
+// ledger.
 func injectPrepareResponse(ledger *PrepareLedger, in prepareInjection) (PrepareResponse, error) {
 	ledger.ensureInitialized()
 	if in.ForceRedeliver {
@@ -59,6 +61,9 @@ func injectPrepareResponse(ledger *PrepareLedger, in prepareInjection) (PrepareR
 	}
 	for _, rule := range resp.RulesVerbatim {
 		ledger.DeliveredSections[rule.ID] = in.Palette.Parts[rule.ID].Hash
+	}
+	for _, note := range d.notes {
+		ledger.DeliveredNotes[note.id()] = note.Hash
 	}
 	// The reply may list only some deferred IDs; the ledger keeps them all.
 	ledger.PendingRuleIDs = deferredPrepareIDs(d.rules)
@@ -153,6 +158,8 @@ type prepareDelivery struct {
 	in      prepareInjection
 
 	rules, tools []prepareQueued
+	notes        []PrepareNoteIndexEntry // sent, unlike the queues above
+	rationale    []PrepareRationaleItem  // sent
 	flow, note   string
 	cut          map[string]string // shortened text by part ID
 	cutNote      string
@@ -202,6 +209,7 @@ func (d *prepareDelivery) response() PrepareResponse {
 		RulesVerbatim:   []PrepareRuleVerbatim{},
 		SchemasVerbatim: []PrepareSchemaVerbatim{},
 		Notes:           []PrepareNoteItem{},
+		Rationale:       d.rationale,
 		Epoch:           d.ledger.Epoch,
 		FallbackMode:    d.in.FallbackMode,
 	}
@@ -220,6 +228,9 @@ func (d *prepareDelivery) response() PrepareResponse {
 			resp.RulesVerbatim = append(resp.RulesVerbatim, PrepareRuleVerbatim{ID: item.id, Text: text})
 		}
 	}
+	for _, note := range d.notes {
+		resp.Notes = append(resp.Notes, note.item())
+	}
 	resp.ActiveUnlockedTools = shown(d.palette.listedTools(slices.Concat(d.ledger.UnlockedTools, resp.UnlockedTools)), d.activeCap)
 	resp.DeferredRuleIDs = shown(deferredPrepareIDs(d.rules), d.deferredCap)
 	resp.DeferredTools = shown(deferredPrepareIDs(d.tools), d.deferredCap)
@@ -234,7 +245,7 @@ func (d *prepareDelivery) room() (int, error) {
 }
 
 // fit marks what the reply carries: one rule part first, so signatures cannot
-// crowd out the rules, then tools, then more parts.
+// crowd out the rules, then tools, then more parts, then notes and rationale.
 func (d *prepareDelivery) fit() error {
 	if len(d.rules) > 0 {
 		d.rules[0].send = true
@@ -267,7 +278,41 @@ func (d *prepareDelivery) fit() error {
 		}
 		skipped[parent] = !item.send
 	}
-	return nil
+	return d.fitMemory()
+}
+
+// fitMemory adds the selected notes and then the rationale that still fit,
+// each within its own cap. What does not fit is dropped, not queued.
+func (d *prepareDelivery) fitMemory() error {
+	if selected := d.palette.undeliveredNotes(d.ledger, d.in.Selection.NoteKeys); len(selected) > 0 {
+		limit := PrepareNoteByteCapWorker
+		if d.palette.IsLead {
+			limit = PrepareNoteByteCapLead
+		}
+		room, err := d.room()
+		if err != nil {
+			return err
+		}
+		// The reply already counts the empty array.
+		d.notes, err = fitPrepareItems(selected, min(limit, room+len("[]")), func(n PrepareNoteIndexEntry) any { return n.item() })
+		if err != nil {
+			return err
+		}
+	}
+	if len(d.in.Rationale) == 0 {
+		return nil
+	}
+	room, err := d.room()
+	if err != nil {
+		return err
+	}
+	// The reply omits an empty rationale field, name and all.
+	d.rationale, err = fitPrepareItems(d.in.Rationale, min(PrepareRationaleByteCap, room-len(`"rationale":,`)), func(r PrepareRationaleItem) any { return r })
+	return err
+}
+
+func (n PrepareNoteIndexEntry) item() PrepareNoteItem {
+	return PrepareNoteItem{Key: n.Key, Layer: n.Layer, Value: n.Value}
 }
 
 func (d *prepareDelivery) try(item *prepareQueued) error {
@@ -365,17 +410,19 @@ func namesPrepareID(text, id string) bool {
 // deterministicPrepareSelection answers from the keyword rules alone. It
 // blocks only on an explicit prohibition and never redirects. Without any
 // keyword match it selects the bundles and parts whose whole ID the caller's
-// words spell out. injectPrepareResponse caps the tools it unlocks.
+// words spell out. Notes come from their own word match. injectPrepareResponse
+// caps the tools it unlocks.
 func deterministicPrepareSelection(intent, step string, palette *PreparePalette, match prepareKeywordMatch) PrepareSelectorOutput {
+	notes := matchPrepareNotes(intent, step, palette)
 	if block := match.Block; block != nil {
 		return PrepareSelectorOutput{
-			IntentStatus: PrepareIntentBlock, RuleIDs: match.RuleIDs,
+			IntentStatus: PrepareIntentBlock, RuleIDs: match.RuleIDs, NoteKeys: notes,
 			SituationalNote: fmt.Sprintf("Blocked: %q matches rule %s. %s", block.Keyword, block.RuleID, block.Reason),
 		}
 	}
 	out := PrepareSelectorOutput{
 		IntentStatus: PrepareIntentAllow, RuleIDs: match.RuleIDs,
-		StepBundleIDs: match.StepBundleIDs, UnlockTools: match.UnlockTools,
+		StepBundleIDs: match.StepBundleIDs, UnlockTools: match.UnlockTools, NoteKeys: notes,
 	}
 	if len(out.RuleIDs)+len(out.StepBundleIDs)+len(out.UnlockTools) > 0 {
 		return out

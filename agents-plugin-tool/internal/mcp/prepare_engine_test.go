@@ -72,8 +72,8 @@ func checkPrepareResponse(t *testing.T, resp PrepareResponse) {
 	if len(data) > PrepareResponseByteCap {
 		t.Fatalf("reply is %d bytes, over the %d cap", len(data), PrepareResponseByteCap)
 	}
-	if !strings.Contains(data, `"notes":[]`) {
-		t.Fatalf("notes is not an empty array: %s", data)
+	if !strings.Contains(data, `"notes":[`) {
+		t.Fatalf("notes is not an array: %s", data)
 	}
 	var schemas []string
 	for _, schema := range resp.SchemasVerbatim {

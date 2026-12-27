@@ -37,9 +37,10 @@ func preparePlaybooks() []preparePlaybook {
 }
 
 // buildPreparePalette renders the rule parts, step bundles, and tools the
-// session holding sessionKey may be offered. It reads the session and its
-// configuration only: it mints nothing, prepares no code-mode authority, and
-// leaves the last surface hash alone. No part carries the session key.
+// session holding sessionKey may be offered, and indexes the notes it may see.
+// It reads the session, its configuration, and the note stores only: it mints
+// nothing, prepares no code-mode authority, and leaves the last surface hash
+// alone. No part carries the session key.
 func (s *Server) buildPreparePalette(sessionKey string) (*PreparePalette, error) {
 	key := strings.TrimSpace(sessionKey)
 	if key == "" {
@@ -71,6 +72,7 @@ func (s *Server) buildPreparePalette(sessionKey string) (*PreparePalette, error)
 		p.Bundles[bundle.ID] = bundle
 		p.BundleOrder = append(p.BundleOrder, bundle.ID)
 	}
+	p.Notes = s.prepareNotes(key, entry, p.IsLead)
 	return p, nil
 }
 
