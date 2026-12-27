@@ -651,7 +651,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T15:53:09Z"
+        "touched_at": "2026-12-27T15:54:30Z",
+        "impl": {
+          "branch": "impl/develop/mumbo-muck-pond"
+        }
       }
     },
     "261227-feat-project-scope-concrete-model-pins": {
