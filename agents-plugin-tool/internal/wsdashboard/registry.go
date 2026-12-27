@@ -260,8 +260,8 @@ func (r Registration) Live(now time.Time) bool {
 	if r.EndedAt != "" {
 		return false
 	}
-	beat, err := time.Parse(time.RFC3339, r.HeartbeatAt)
-	if err != nil {
+	beat, ok := parseRFC3339(r.HeartbeatAt)
+	if !ok {
 		return false
 	}
 	return now.Sub(beat) <= LiveWindow
@@ -271,11 +271,51 @@ func (r Registration) Live(now time.Time) bool {
 func (r Registration) LastSeen() time.Time {
 	var last time.Time
 	for _, stamp := range []string{r.RegisteredAt, r.HeartbeatAt, r.EndedAt} {
-		if t, err := time.Parse(time.RFC3339, stamp); err == nil && t.After(last) {
+		if t, ok := parseRFC3339(stamp); ok && t.After(last) {
 			last = t
 		}
 	}
 	return last
+}
+
+// parseRFC3339 is time.Parse(time.RFC3339, s) without its allocations for the
+// two stamps every index row holds: an absent one and the whole-second UTC form.
+func parseRFC3339(s string) (time.Time, bool) {
+	if s == "" {
+		return time.Time{}, false
+	}
+	if len(s) == 20 && s[4] == '-' && s[7] == '-' && s[10] == 'T' && s[13] == ':' && s[16] == ':' && s[19] == 'Z' {
+		century, ok0 := twoDigits(s[0:2])
+		year, ok1 := twoDigits(s[2:4])
+		month, ok2 := twoDigits(s[5:7])
+		day, ok3 := twoDigits(s[8:10])
+		hour, ok4 := twoDigits(s[11:13])
+		minute, ok5 := twoDigits(s[14:16])
+		second, ok6 := twoDigits(s[17:19])
+		if ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 {
+			year += century * 100
+			if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 {
+				return time.Time{}, false
+			}
+			t := time.Date(year, time.Month(month), day, hour, minute, second, 0, time.UTC)
+			// time.Date normalizes a day past the month's end; time.Parse rejects it.
+			if t.Year() != year || int(t.Month()) != month || t.Day() != day {
+				return time.Time{}, false
+			}
+			return t, true
+		}
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// twoDigits reads a two-byte ASCII decimal number.
+func twoDigits(s string) (int, bool) {
+	hi, lo := s[0]-'0', s[1]-'0'
+	return int(hi)*10 + int(lo), hi <= 9 && lo <= 9
 }
 
 // SessionDir is the registry directory of one session under the daemon state
