@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 45b1bff02b72c860
 sage-review-completeness-reviewed: 45b1bff02b72c860
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Daemon Early HTTP Startup Surface, Electron Reload Overlay, and Splash Localization
@@ -242,3 +243,32 @@ Werkschaft already ships a 7-stage startup progress pipe (`internal/wssplash`) f
   - External reload progress overlay renders stage updates from mocked HTTP `/api/daemon/startup-status` (including `startup.json` port discovery without consuming `recover()` burst), suppresses bundled daemon launch while `endpoint.json` names a live draining PID whose `/health` refuses for longer than the `4s–5s` grace period (`(9754)`), starts the grace timer only once `endpoint.json` is gone (or PID dead) and `startup.json` is absent, preserves underlying dashboard view state on same-origin `/health 200`, navigates cleanly to the new origin when the successor binds a different port (covering both dead-origin draft-hook timeout/failure and responsive draft-hook veto per `(9754)`), falls back to indeterminate progress on `401`, `404`, `ECONNREFUSED`, and timeout, stays overlaid with inline Retry on timeout/failure (`(9739)=a`), and auto-resumes if a slow daemon becomes healthy during passive background polling (`(9751)`).
   - `ko` and `en` catalogs pass parity tests (`i18n.test.cjs`) and render localized stage/overlay strings.
 - Electron packaging build + real windowed Electron cold-boot & external-reload acceptance on the **ThinkPad Windows host** (per `rule.no-windowed-electron-on-home-mac` and `ai-docs/manuals/desktop-canary.md`; NEVER windowed Electron on Home Mac).
+
+### Result (c542de8f9d) - 2026-12-27
+
+- **Landed commits (`485fe42517..c542de8f9d`):**
+  - `7a694ca5bc`: Spine — `desktop/electron/{i18n-en,i18n-ko,i18n}.cjs` (`splash`/`reloadOverlay` ko/en keys + `splashStrings`), `daemon-endpoint.cjs` (`isPidAlive`, `readStartupHint`, `probeStartupStatus`, `STARTUP_STATUS_PATH`), `runtime-manager-helpers.cjs` (`RELOAD_*` constants), `close.cjs` (`draftReadyStatus` distinguishing `'ready' | 'veto' | 'unavailable'`), and `reload-overlay.cjs` (lazy transparent `WebContentsView` controller).
+  - `f3b49bd5f8`: Wiring — read-only external-reload probe loop in `runtime-manager-recovery.cjs` & `runtime-manager.cjs` (decoupled from `recover()` burst; live draining PID suppression; 4.5 s drain grace only after `endpoint.json` + `startup.json` absent or dead; 25 s recovery window; passive late-recovery polling), `local-pages.cjs` / `local-preload.cjs` locale + `strings` propagation, `browser-cards.cjs` reason-keyed suppression & `onChildViewAdded` z-order, `window-chrome.cjs` `topInset`/`onLayout`, `main.cjs` overlay lifecycle + same-origin keep + changed-origin 1 s draft check & veto/retry/connect-view actions, and `ai-docs/manuals/release-compatibility.md` Row 125 Phase 2 evidence (Next new row `126`).
+  - `560ea711ab`: UI & preload — `desktop/ui/{index.html,recovery.js,recovery.css}` neutral connecting state + ko/en localization, `desktop/ui/reload-overlay.{html,js,css}` translucent overlay dialog, and `desktop/electron/reload-overlay-preload.cjs`.
+  - `e0f7a052b6`: Unit & contract tests — new `desktop/test/reload-overlay.test.cjs` plus updated/expanded coverage across `recovery`, `daemon-notice`, `local-pages`, `daemon-endpoint`, `runtime-manager`, `main`, `main-harness`, `close`, `browser-cards`, `window-chrome`, and `i18n` tests.
+  - `7db3920257`: R1 repair — zero-idle-cost fast external-reload detection via `fs.watch` on `endpoint.json`/`startup.json` + main-window pinned-origin `webRequest.onErrorOccurred` -> debounced single-flight `runtime.nudgeWatch()` (eliminating the 8 s `WATCH_MS` blind window), plus abort guard on `tryPin` `_finish` after `stopReloadProbe`, Stay pin-restoration in `navigateReload`/`resumeReload`, passive poll backoff to `WATCH_MS` after 120 s, and accompanying unit tests.
+  - `c542de8f9d`: R1 repair hardening — ref-counted `_forceQuitting` suspension of watch nudges, watch ticks, and reload probe during `forceQuitAll()` so fast detection never races a user-confirmed force-quit helper.
+- **Key implementation decisions:**
+  - Dead-PID `startup.json` is treated as absent before the 4.5 s drain grace timer; the "never launch while PID alive" rule applies to automatic recovery only (manual Retry after 25 s and Connect view invoke normal `connect('connect')`, per Home Main directive).
+  - `draftReadyStatus` splits `-1` (explicit unsaved-draft veto) vs `-2` (dead/timed-out origin unavailable) while preserving `draftReady()` (`result === 1`) for existing callers; changed-origin reloads navigate cleanly on `'unavailable'` and hold the overlay on `'veto'`.
+  - `ws:reload-overlay:{init,state,action}` uses lazy view creation and destroys the overlay `WebContentsView` on hide; `browser-cards.cjs` maintains reason-keyed suppression (`camera`, `reload-overlay`) and keeps the overlay raised on `onLayout` / `onChildViewAdded`.
+  - Compatibility Tier **T0** recorded in `ai-docs/manuals/release-compatibility.md` Row 125 (anchored to base `96b0acdeb5`; Home Main renumbers to Row 127+ at merge).
+- **Verification (all pass, exit 0 at `c542de8f9d`):**
+  - macOS full desktop suite (`node --test` with `resedit` + Playwright): **1339 tests: 1334 pass, 0 fail, 5 skipped** (Windows-only; includes headless Chromium `daemon-notice` 6/6).
+  - Go static guards & ratchets (`env -u GOTMPDIR`): `TestJSTestwaitRatchet` (`1.86s`), `TestTestwaitRatchet` + `TestWindowsTestStaticGuards` (`4.87s`, 0 new baseline rows), `TestCommonCodeHasNoHarnessNameBranch` + `TestConvRecStaticGuard` (`4.20s`).
+  - **ThinkPad Windows 11 (`DESKTOP-3SUVUA9`, interactive console session 1) packaging & live windowed Electron acceptance on `c542de8f9d`:**
+    - Verified `git get-tar-commit-id` = `c542de8f9d4430af5ed9920922b0187cc61dbba6` (`COPYFILE_DISABLE=1`, 0 AppleDouble files) and `ws-mcp.exe` SHA-256 = `1035df2ec80926641ef62c69bdd1250691b7833da386d955f1a7c57ca1d8f268` (packaged binary match).
+    - Windows packaging (`assemble-daemon-input.cjs` + `package.cjs` -> `werkschaft-desktop.exe` v0.57.0, Electron 45.3.2) PASS; Windows `node --test` (13 suites incl. Windows-only `package-win`, `windows-version-info`, `startup-sweep`): **444 tests: 443 pass, 0 fail, 1 skipped** (macOS-only).
+    - Interactive `schtasks /it` windowed Electron acceptance (**11/11 checks PASS**, isolated `HOME`/`LOCALAPPDATA`/`WS_CACHE_HOME` + `WS_MCP_BOOTSTRAP_BINARY`, zero fatal `shell.log`/stderr errors):
+      1. Cold boot reached dashboard (`ko` locale) with zero stale Retry/idle-copy flash; live unauthenticated `GET /api/daemon/startup-status` `200` (`ready: true`, `stage: "ready"`) and `GET /health` `200` (`remote_bridge.state: "disconnected"`, zero secret leaks).
+      2. Same-origin external reload (port `29417`): translucent `reload-overlay.html` appeared in **112 ms**, underlying dashboard stayed intact (`window.__wsAcceptSentinel` preserved, `index.html` never shown), zero premature bundled launch during drain grace, live early startup stages observed (`lock` -> `subsystems` -> `index` -> `ready` on new PID), overlay destroyed on `/health 200`.
+      3. Changed-origin external reload (port `29417` -> `58303`): overlay appeared in **110 ms**, navigated cleanly to the new origin, overlay dismissed.
+    - Post-run ThinkPad cleanup verified (`dir_exists=False`, `task_exists=False`, `proc_count=0`).
+- **Review (`full`, four `:large` lenses over `485fe42517..c542de8f9d`):**
+  - Round 1 (`485fe42517..e0f7a052b6`): Fit, Test, and Performance **clean** (3 receipts, 0 Critical/Important/escalation); Correctness raised 1 Important finding (8 s `WATCH_MS` detection latency) + 3 minors (0 escalation).
+  - Round 2 (`e0f7a052b6..c542de8f9d`, fresh `code-review-correctness:large`): **clean** (1 minor remaining, 0 Critical/Important/escalation; clean receipt recorded at `c542de8f9d`).
