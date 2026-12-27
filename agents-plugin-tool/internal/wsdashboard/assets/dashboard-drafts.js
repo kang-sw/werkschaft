@@ -555,13 +555,13 @@
   // only those the draft still names come back; the rest were removed.
   function unloadApplyReplacement(draft, active) {
     var d = JSON.parse(JSON.stringify(draft));
-    function kept(parts, mine) {
+    function kept(parts, mine, isFile) {
       return (parts || []).filter(function (p) {
-        var named = !Object.prototype.hasOwnProperty.call(p, "bytes") ? d.lost : p.binary ? d.lostBinFiles : d.lostTextFiles;
+        var named = isFile ? (p.binary ? d.lostBinFiles : d.lostTextFiles) : d.lost;
         return (!mine || mine.has(p.id)) && (named || []).indexOf(p.n) >= 0;
       });
     }
-    var images = kept(active.images, active.mine), files = kept(active.textFiles, active.textMine);
+    var images = kept(active.images, active.mine, false), files = kept(active.textFiles, active.textMine, true);
     restoring = true;
     try {
       if (typeof chipOrder !== "undefined") chipOrder.slice().forEach(function (id) { dropChip(id, false, true, setItem(id, null)); });
@@ -579,6 +579,9 @@
       if (typeof voiceInput !== "undefined") voiceInput = false;
     } finally { restoring = false; }
     restoreDraft(d, images, active.mine, files, active.textMine);
+    if (typeof live !== "undefined" && live && d.tab !== "board" && typeof setTab === "function" &&
+        typeof grid !== "undefined" && grid && typeof grid.getAttribute === "function" &&
+        grid.getAttribute("data-tab") === "board") setTab("convo");
     // What the editor holds now is not this page's committed content.
     draftCommittedContent = null;
     grow();

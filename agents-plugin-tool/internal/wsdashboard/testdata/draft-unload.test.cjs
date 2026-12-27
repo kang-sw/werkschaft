@@ -129,7 +129,7 @@ const env = () => ({ storage: sharedStorage(), locks: sharedLocks(), db: keyedDB
 
 // page is one framed dashboard page showing rid. Its composer fields are
 // ctext.value plus ctx.fields, which readDraft projects as the dashboard does.
-function page(world, { rid = 'session', locks = true } = {}) {
+function page(world, { rid = 'session', locks = true, live = false } = {}) {
   const listeners = new Map();
   const on = (type, fn) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); };
   const owner = { dead: false };
@@ -151,7 +151,12 @@ function page(world, { rid = 'session', locks = true } = {}) {
       save: (k, v) => { try { if (v === null) storage.removeItem(k); else storage.setItem(k, v); return true; } catch (e) { return false; } },
     },
     navigator: locks ? { locks: world.locks.for(owner) } : {},
-    rid, shell: false, mode: 'live', live: false, framed: true, grid: { inert: false },
+    rid, shell: false, mode: 'live', live, framed: true,
+    grid: {
+      inert: false, tab: 'convo',
+      getAttribute(name) { return name === 'data-tab' ? this.tab : null; },
+      setAttribute(name, value) { if (name === 'data-tab') this.tab = value; },
+    },
     doc: { hidden: false, addEventListener: on },
     addEventListener: on,
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restoredLists: [], restoreOK: true,
@@ -160,7 +165,8 @@ function page(world, { rid = 'session', locks = true } = {}) {
     marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineRows: () => [], inlineEditor: () => null,
     region: () => null, attachSrc: ref => ref,
     splitSelectionText: text => ({ text, cuts: [], groups: [] }), selectionRanges: r => r,
-    liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, renderChips() {}, setTab() {}, restoreOpen() {},
+    liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, renderChips() {},
+    setTab(tab) { ctx.setTabs.push(tab); ctx.grid.setAttribute('data-tab', tab); }, restoreOpen() {},
     deleteMarkers: n => { ctx.ctext.value = ctx.ctext.value.split('[Image #' + n + ']').join('').trim(); },
     insertMarkers() {}, nextNum: () => ++ctx.imgSeq, wsT: k => k, noteWarn(m) { ctx.warnings.push(m); },
     boardBoxes: () => [], writeAnswers() {}, commitOpenMention() {}, boardPopup: null,
@@ -178,6 +184,7 @@ function page(world, { rid = 'session', locks = true } = {}) {
     composerVoiceInput: false, voiceInputDismissed: false,
     recomputeVoiceInput() {},
     sessionEpoch: 0,
+    setTabs: [],
     fields: {},
   };
   ctx.sessionCurrent = () => () => true;
@@ -282,6 +289,21 @@ test('a reload before any save commits keeps the typed text', async () => {
   assert.equal(b.text, 'typed just now');
   assert.equal(savedText(world), 'typed just now', 'the entry is committed as the draft');
   assert.deepEqual(journalKeys(world), [], 'a committed entry is removed');
+});
+
+test('a replacement unload entry restores conversation after a saved board draft', async () => {
+  for (const replacementTab of ['convo', 'board']) {
+    const world = env();
+    const replayed = page(world, { live: true });
+    replayed.ctx.restoreDraft({ text: 'saved', tab: 'board' });
+    assert.equal(replayed.ctx.grid.getAttribute('data-tab'), 'board', 'the saved board draft selects the board');
+
+    replayed.ctx.unloadApplyReplacement({ text: 'replacement', tab: replacementTab }, {
+      images: [], mine: null, textFiles: [], textMine: null,
+    });
+    assert.deepEqual(replayed.ctx.setTabs, ['board', replacementTab], 'replay restores the replacement tab');
+    assert.equal(replayed.ctx.grid.getAttribute('data-tab'), replacementTab);
+  }
 });
 
 for (const [name, gate, lift] of [
