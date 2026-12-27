@@ -20,8 +20,13 @@ type CurlSession struct {
 	ManagedAllowed func() bool
 }
 
+func (s CurlSession) managedAllowed() bool { return s.ManagedAllowed != nil && s.ManagedAllowed() }
+
 // CurlTransfer pins the target and its credential binding before detachment.
-// Check revalidates the pin without sending. Run performs the single transfer.
+// Check revalidates the pin without sending or reading a credential, and may
+// run beside Run. Run performs the single transfer; a second call is refused.
+// Its error matches context.DeadlineExceeded or context.Canceled when the
+// request deadline or the caller ended it.
 type CurlTransfer struct {
 	Check func() error
 	Run   func(context.Context) (CurlResponse, CurlAudit, error)
