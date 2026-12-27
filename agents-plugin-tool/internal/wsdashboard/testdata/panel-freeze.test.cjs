@@ -417,6 +417,39 @@ test('a session reset drops deferred writes, clears observers, and a fresh boot 
   assert.deepEqual(calls, ['new'], 'only the new deferred write flushes');
 });
 
+test('an explicit jump to zero while frozen supersedes the saved offset', () => {
+  const h = harness();
+  h.a.body._top = 120;
+  h.see(h.a, false);
+  assert.ok(frozenAttr(h.a));
+  h.api.clearSavedOffset(h.a.body);
+  h.a.body.scrollTop = 0;
+  h.see(h.a, true);
+  assert.equal(h.a.body.scrollTop, 0);
+  assert.deepEqual(h.log.scroll.map(w => w.phase), ['idle'], 'only the explicit jump wrote');
+});
+
+test('a jump after the thaw read cancels only its own queued restore', () => {
+  const h = harness();
+  h.a.body._top = 120;
+  h.b.body._top = 80;
+  h.mo.capture(() => h.page1.removeAttribute('data-active'));
+  assert.ok(frozenAttr(h.a) && frozenAttr(h.b));
+  h.a.body._top = h.b.body._top = 0;
+  // Thaw schedules the restore read before invoking onThaw. Queue our
+  // read behind it, while both scroll writes are still pending.
+  let cleared = false;
+  h.api.onThaw(h.a.body, () => h.ctx.wsReadPhase(() => {
+    h.api.clearSavedOffset(null);
+    h.api.clearSavedOffset(h.outside);
+    h.api.clearSavedOffset(h.a.body);
+    cleared = true;
+  }));
+  h.mo.capture(() => h.page1.setAttribute('data-active', ''));
+  assert.ok(cleared);
+  assert.deepEqual(h.log.scroll.map(w => [w.el === h.b.body, w.value, w.phase]), [[true, 80, 'write']]);
+});
+
 test('scroll position survives a skip/unskip cycle without structural or display writes', () => {
   const h = harness({ counting: true });
   h.log.structure.length = 0; // the fixture's own construction
