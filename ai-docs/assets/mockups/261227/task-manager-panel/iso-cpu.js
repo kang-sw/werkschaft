@@ -85,7 +85,7 @@ window.taskCharts = (() => {
     });
   }
 
-  function cpu(canvas, tip) {
+  function cpu(canvas, tip, hud) {
     let series, previous, mode, hover, pin, geometry = [], frame, start;
     let alpha = [], last = 0, paused = false;
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
@@ -96,7 +96,16 @@ window.taskCharts = (() => {
       const n = count();
       if (mode === 'grid') {
         const cols = n === 32 ? 8 : 4;
-        const rows = n / cols, cw = (w - 8) / cols, ch = (h - 6) / rows;
+        // Keep all histories the same size. Use the space under the HUD for total load.
+        const gutter = hud.offsetWidth + 8;
+        const rows = n / cols, cw = (w - 8 - gutter) / cols, ch = (h - 6) / rows;
+        const total = series.at(-1).cpu_pct;
+        const center = w - gutter / 2, base = h - 24, bar = base - 41;
+        ctx.fillStyle = grid;
+        ctx.fillRect(center - 6,41,12,bar);
+        ctx.fillStyle = colorFor(total);
+        ctx.fillRect(center - 6,base,12,-bar * total / 100);
+        label(ctx,Math.round(total) + '%',center,h - 12,'center',colorFor(total));
         return Array.from({length:n}, (_,i) => {
           const x = 7 + cw * (i % cols), y = 3 + ch * Math.floor(i / cols);
           const base = y + ch - 5, height = Math.max(10, ch - 21);
@@ -113,7 +122,8 @@ window.taskCharts = (() => {
 
       // Time runs down-right. Core number increases up-right, away from the eye.
       const depthX = w * .245, depthY = (h - 40) * .45;
-      const dx = w - depthX - 84, dy = (h - 40) * .15;
+      // At 100% the back ridge starts at y=16. Slope it below the HUD at its right edge.
+      const dx = w - depthX - 84, dy = Math.max(22,(h - 40) * .15);
       const height = h - 40 - depthY - dy;
       const rows = Array.from({length:n}, (_,i) => ({
         x: 40 + depthX * i / (n - 1), y: h - 24 - dy - depthY * i / (n - 1),
@@ -206,8 +216,11 @@ window.taskCharts = (() => {
         ctx.fill();
         const peak = Math.max(...series.map(p => p.core_pct[i]));
         tip.textContent = 'Core ' + pad(i+1) + ' · ' + pct.toFixed(1) + '% · 최대 ' + Math.round(peak) + '% · t-' + (59-k) + 's' + (pin ? ' · 고정' : '');
-        tip.style.left = clamp(px - tip.offsetWidth/2,4,w-tip.offsetWidth-4) + 'px';
-        tip.style.top = (py < 38 ? py + 10 : py - 33) + 'px';
+        const left = clamp(px - tip.offsetWidth/2,4,w-tip.offsetWidth-4);
+        const top = left + tip.offsetWidth > hud.offsetLeft - 4 ? hud.offsetTop + hud.offsetHeight + 4 : 4;
+        const above = py - tip.offsetHeight - 7;
+        tip.style.left = left + 'px';
+        tip.style.top = clamp(above < top ? py + 8 : above,top,h-tip.offsetHeight-4) + 'px';
       }
       if (moving) schedule();
     }
