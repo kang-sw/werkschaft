@@ -2,9 +2,9 @@ package wsagent
 
 // Pending approvals live in daemon memory alone, so a restart loses them. Each
 // child loaded at daemon start is owed one notice saying so, carried by the
-// per-turn ambient of its next accepted input. The debt is kept on the runner,
-// by reply ID, so it survives parking and unpark; it is never persisted and
-// never starts a turn.
+// per-turn ambient of its next accepted input, or by the continuation that
+// comes before one. The debt is kept on the runner, by reply ID, so it survives
+// parking and unpark; it is never persisted and never starts a turn.
 
 // restartApprovalDenial is conditional: the daemon does not know which
 // children were waiting.
@@ -20,9 +20,9 @@ func (r *Runner) oweRestartDenials(recs []Record) {
 	}
 }
 
-// restartDenialAmbient is the notice for the input being composed, "" when
-// none is owed or the child is not writable now; the debt then stays.
-func (c *conv) restartDenialAmbient() string {
+// restartDenialDue is the notice this child is owed, "" when none is or the
+// child is not writable now; the debt then stays.
+func (c *conv) restartDenialDue() string {
 	if c.r == nil || c.rec.Lead || c.rec.Parent == nil {
 		return ""
 	}
@@ -32,8 +32,32 @@ func (c *conv) restartDenialAmbient() string {
 	if _, why := c.curlAuthority(); why != "" {
 		return ""
 	}
-	c.restartDenialTook = true
 	return restartApprovalDenial
+}
+
+// restartDenialAmbient is the notice for the turn input being composed.
+func (c *conv) restartDenialAmbient() string {
+	notice := c.restartDenialDue()
+	if notice != "" {
+		c.restartDenialTook = true
+	}
+	return notice
+}
+
+// continuationDenial adds the notice to a child's continuation, which no turn
+// input composes. carried travels with that text alone, so a failed send leaves
+// nothing behind; restartDenialCarried settles it.
+func (c *conv) continuationDenial(text string) (out string, carried bool) {
+	notice := c.restartDenialDue()
+	return ambientWithDirective(text, notice), notice != ""
+}
+
+// restartDenialCarried settles the debt once a continuation that carried the
+// notice is accepted, or committed for a retry of the same text.
+func (c *conv) restartDenialCarried(carried bool) {
+	if carried {
+		c.r.restartDenials.Delete(c.rec.ReplyID)
+	}
 }
 
 // restartDenialAccepted settles the debt once an input that carried the

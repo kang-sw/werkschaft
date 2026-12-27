@@ -15,6 +15,8 @@ type continuationInput struct {
 	journal *unansweredJournal
 	mail    []string
 	text    string
+	// denial marks that text carries the restart notice.
+	denial bool
 }
 
 func (c *conv) continuationInput() continuationInput {
@@ -58,6 +60,7 @@ func (c *conv) continuationInput() continuationInput {
 		input.text = c.appendAmbient(input.text, c.rec.WhiteboardOnly)
 	} else {
 		input.text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
+		input.text, input.denial = c.continuationDenial(input.text)
 	}
 	return input
 }
@@ -138,6 +141,7 @@ func (c *conv) compactNativeContinue() bool {
 		c.clearPendingCompactionResume()
 		return false
 	}
+	c.restartDenialCarried(input.denial)
 	// Publish consumption and the new holder boundary in one record. A
 	// failed write leaves the live transition dirty for flush, never a
 	// second live submission. A crash before flush retries the saved cut.
