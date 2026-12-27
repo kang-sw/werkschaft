@@ -158,7 +158,24 @@ type Query struct {
 	// maps (never respectIgnore false) and only while Result.ServedAll
 	// holds. Other searches ignore it.
 	SkipIndexed bool
+	failed      failedPaths
 }
+
+// failedPaths is the exception set for a narrowed text scan. Once a snapshot
+// publishes it, all readers share it read-only. Overflow makes the whole set
+// unusable until the mapping has been recounted.
+type failedPaths struct {
+	paths    map[string]struct{}
+	bytes    int
+	overflow bool
+}
+
+// Bound both map overhead and retained path data per snapshot. A usage
+// search can contribute up to 200 candidate files on its own.
+const (
+	maxFailedPaths     = 256
+	maxFailedPathBytes = 64 << 10
+)
 
 // Symbol holds a body-elided declaration with an inclusive, one-based span.
 type Symbol struct {
@@ -185,6 +202,7 @@ type Result struct {
 	// whose definitions were still extracted. Both cover every mapped file,
 	// not just the query's scope, for as long as it stays mapped.
 	ParseFailures, RecoverableErrors int
+	failed                           failedPaths
 	// RefreshPending reports that Options.RefreshWait expired while a refresh
 	// goes on in the background: Status is partial, Notes has
 	// RefreshPartialNote, and there are no rows.

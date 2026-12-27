@@ -102,6 +102,7 @@ type UsageResult struct {
 	Status                string
 	Notes                 []string
 	Incomplete            bool
+	failed                failedPaths
 }
 
 // SearchUsage answers the Group B/C kinds in q.Kinds (Group A kinds there
