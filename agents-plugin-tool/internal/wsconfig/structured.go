@@ -187,6 +187,17 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 		}
 		defer unlockGlobal()
 	}
+	// One uncached Global read per write, made only when a check needs it.
+	var globalCfg Config
+	var globalErr error
+	globalRead := false
+	readGlobal := func() (Config, error) {
+		if !globalRead {
+			globalCfg, globalErr = readConfigFresh(globalPath)
+			globalRead = true
+		}
+		return globalCfg, globalErr
+	}
 	_, err = updateConfigFile(path, func(cfg *Config) error {
 		if check != nil {
 			if err := check(*cfg); err != nil {
@@ -194,10 +205,31 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			}
 		}
 		if itemKey == ItemAgentTierRouting && scope == ScopeProject && len(tierRouting.Bundles) != 0 {
+			// Unchanged stored bundles are retained whatever their shape or
+			// name. A new or changed one must be a concrete model pin whose
+			// name Global does not use, so it cannot shadow a Global bundle.
 			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
 			for _, name := range sortedKeys(tierRouting.Bundles) {
-				if old, ok := prior.Bundles[name]; !ok || !reflect.DeepEqual(old, tierRouting.Bundles[name]) {
+				bundle := tierRouting.Bundles[name]
+				if old, ok := prior.Bundles[name]; ok && reflect.DeepEqual(old, bundle) {
+					continue
+				}
+				if !IsTierPin(name, bundle) {
 					return fmt.Errorf("%w: %s: bundle %q can only be added or changed in Global scope", ErrTierRoutingWrite, itemKey, name)
+				}
+				var global TierRouting
+				fresh, err := readGlobal()
+				if err == nil {
+					global, err = ParseTierRouting(fresh.StructuredOverrides[itemKey])
+				}
+				if err == nil {
+					err = ValidateTierRoutingScope(global, ScopeGlobal)
+				}
+				if err != nil {
+					return fmt.Errorf("%w: %s: bundle %q cannot be added or changed while Global routing is unreadable: %w", ErrTierRoutingWrite, itemKey, name, err)
+				}
+				if _, taken := global.Bundles[name]; taken {
+					return fmt.Errorf("%w: %s: bundle %q already exists in Global scope; use another pin name", ErrTierRoutingWrite, itemKey, name)
 				}
 			}
 		}
@@ -208,7 +240,7 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			// first Project edit inherits Global); validation runs either way.
 			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
 			if _, stored := cfg.StructuredOverrides[itemKey]; !stored && singleSlotPriorRelevant(tierRouting) {
-				if fresh, err := readConfigFresh(globalPath); err == nil {
+				if fresh, err := readGlobal(); err == nil {
 					prior, _ = ParseTierRouting(fresh.StructuredOverrides[itemKey])
 				}
 			}
