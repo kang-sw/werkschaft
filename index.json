@@ -599,24 +599,14 @@
     "261227-bug-companion-vrm-phase3-browser-locks-503": {
       "registered_at": "2026-12-27T06:09:12Z"
     },
-    "261227-bug-develop-ci-cross-os-test-hygiene": {
-      "registered_at": "2026-12-27T10:03:09Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T10:23:10Z",
-        "impl": {
-          "branch": "impl/develop/bring-gooey-bulb"
-        }
-      }
-    },
     "261227-bug-docked-preview-card-stays-scroll-hidden-after-boot": {
       "registered_at": "2026-12-27T00:05:55Z"
     },
     "261227-bug-document-scroll-board-stubs-never-refill": {
       "registered_at": "2026-12-27T00:12:33Z"
+    },
+    "261227-bug-erouter-sidecar-idle-and-board-alignment": {
+      "registered_at": "2026-12-27T11:30:50Z"
     },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
