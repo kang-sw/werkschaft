@@ -122,6 +122,55 @@ Verification, with tiles stored as fixtures and no network:
 - The made-up third adapter gives the same neutral form. Check determinism of the provisional bearing and replay of a stored eye and sector.
 - Search rule and consumer code for provider, layer and foreign tag dependencies, excluding attribution and the adapters. Run the new colocated `.test.ts` files and `npm run verify` and `npm run build` in `agents-plugin-tool/frontend/`.
 
+### Result (b3e266661a) - 2026-12-27
+
+The checked version 1 file stores the point, actual eye and reach, metres east and north, connected graded roads, rail and water lines, outlines with holes, land, buildings, named or unnamed places, height grids, dates and credits. A sketch owns its sample planes and can transfer them while completion waits. The reader accepts injected tile sources and adapters. No rule or consumer references a provider tag or layer in the production source search outside the adapters. The worker pixel path matched dwebp on 786,432 samples of three images in a headless decoding check.
+
+The planner checks the Mercator extent before any request and wraps longitude only for requests. For a new point it tries eight headings at 60 m above the ground. A supplied camera wins. The repair saves one request per distinct parent of the 45 km height apron, or one when the full reserve would cost near detail. At 59° N, 4.7° E looking west the original 60 requests now cost 58. With two missing apron tiles the reader uses each of their different z7 parents once.
+
+- Keep the inner 1,300 m at z14 until a z14 tile is narrower than 650 m (about 74.6° in either hemisphere). Coalesce outer siblings to z13 first, then make the far rings coarser. At higher latitudes the near map starts at z13. Near detail never falls below z13. Grise Fiord now gets z13 near and z9 far. At extreme latitudes a new pick may shorten its near sector toward the inner circle after up to three far zoom steps, and records the actual distance. Supplied views retain their distances or fail before fetching. They may use a coarser far map as a last resort.
+- The initial 0–70° sweep in 0.25° steps over eight longitudes and eight headings found 1/2/3/4 distinct parents in 5,168/9,136/320/3,360 looks. The repaired planner fit all 17,984 looks with full reserve and inner z14, at most 59 requests planned. The southern mirror gave the same counts. Of those looks 1,007 mixed near zooms and 317 lowered the far zoom. The wider sweep through 84.6° first shortened the default near distance at about 80.4°, down to 1,700 m in the shortest case. The 45 km apron can reach the map edge before the eye does.
+- w12 at ±44° would take 61 requests with all near tiles at z14. The final 57 comprise metadata, 14 z14 and 2 z13 near map tiles, 17 z11 far map tiles and 17 z11 plus 6 z8 heights. The stored narrower view remains 57 with 20 near z14. All 20 z14 and 8 z13 near inputs were verified empty. An empty tile at one zoom gives no evidence about finer features.
+- Comparing the 1,300 m discs around the tile centres informed the inner ring rule. Neither disc contained track-class roads.
+
+| Disc | Buildings z14 → z13 | Under 200 m² | Paths | Small water |
+|---|---:|---:|---:|---|
+| Yeongwol 13/7019/3183 | 62 → 15 | 4 → 0 | 3.94 → 0.25 km | 344 → 343 m of streams |
+| Tashkent 13/5672/3062 | 2,723 → 457 | 1,456 → 0 | 439 → 0 m | 5 → 1 areas under a hectare |
+
+**Yeongwol overlay.** From the checkout root with `S` the first-run scratch directory and `E=agents-plugin-tool/frontend/src/scenery/earth`, ran `node "$S/earth-tests/overlay.mjs" "$S/real-earth" "$PWD/$E" --list` against the 20 December map and 27 December survey. The join lost 0 km. Upstream lacked 0 of 232.74 km at z14 and 108.13 of 351.75 km at z11. All 145 seam crossings with both sides mapped connected, as did 1,980 of 1,983 junctions (three missing arms). All 75 grade crossings stayed separate, 23 islands stayed dry, 76,000 water probes agreed and 107 buildings survived once each. The tightened rail alignment check uses 1 m. Exactly doubled stretches fell to zero for roads and z14 rail in this survey. The lead accepted 337 m of ambiguous z11 rail among about 165 km at Yeongwol, and 444 m of rail and 1,023 m of roads across zooms at Gwangalli. Keep both connections pending a follow-up survey on detailed terrain.
+
+**Offline hand replay.** `node "$S/earth-wide.mjs" all` ran a fresh Node process per view, with dwebp and no network. Times include local reads, decoding, both joins and checks. Bytes count the local files including planet metadata. The extra 25 responses supplied by the lead had no wire-size log. The original Gwangalli apron lacked three z8 tiles and their parents. Its sketch survived and completion reported missing heights. All 18 completed after the archive additions. w01, w10–w15, Donggang (f1t) and Gwangalli (gwsea) used ±44°, 4/30 km directed reach and 1.3/6 km all round. Others used the stored test coverage of ±41°, 3.98/29.6 km and 1.29/6 km. The three capitals w13–w15 finished within 1 s. Peak process memory still exceeds the 200 MiB opening target on w15. (314) stays open.
+
+| View | Sketch requests | Sketch s | Total requests | Local bytes | Unmeasured wire replies | Total s | Sketch + final joins s | Peak MiB (+ over idle) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| w01 | 9 | 0.073 | 28 | 668350 | 2 | 0.137 | 0.002 + 0.006 | 115 (+28) |
+| w02 | 9 | 0.059 | 37 | 1135666 | 0 | 0.198 | 0.011 + 0.012 | 136 (+49) |
+| w03 | 9 | 0.068 | 29 | 790717 | 0 | 0.147 | 0.012 + 0.009 | 127 (+41) |
+| w04 | 9 | 0.066 | 29 | 1015697 | 0 | 0.171 | 0.015 + 0.016 | 143 (+56) |
+| w05 | 9 | 0.071 | 46 | 1001449 | 0 | 0.224 | 0.017 + 0.024 | 152 (+66) |
+| w06 | 9 | 0.072 | 33 | 2649291 | 0 | 0.320 | 0.022 + 0.118 | 287 (+199) |
+| w07 | 7 | 0.065 | 37 | 1787021 | 0 | 0.246 | 0.012 + 0.017 | 142 (+56) |
+| w08 | 5 | 0.027 | 25 | 298631 | 0 | 0.096 | 0.001 + 0.004 | 109 (+22) |
+| w09 | 5 | 0.041 | 27 | 1656065 | 0 | 0.143 | 0.011 + 0.015 | 121 (+34) |
+| w10 | 5 | 0.027 | 52 | 277904 | 3 | 0.116 | 0.003 + 0.003 | 116 (+31) |
+| w11 | 7 | 0.090 | 30 | 1872200 | 1 | 0.233 | 0.032 + 0.059 | 145 (+60) |
+| w12 | 9 | 0.047 | 57 | 1204070 | 6 | 0.328 | 0.003 + 0.001 | 134 (+47) |
+| w13 | 7 | 0.133 | 34 | 2342281 | 1 | 0.840 | 0.076 + 0.334 | 273 (+186) |
+| w14 | 9 | 0.115 | 29 | 1190313 | 1 | 0.344 | 0.038 + 0.103 | 216 (+130) |
+| w15 | 5 | 0.176 | 37 | 3676816 | 1 | 0.895 | 0.099 + 0.507 | 292 (+204) |
+| f1t | 5 | 0.140 | 27 | 1550558 | 1 | 0.368 | 0.055 + 0.083 | 154 (+67) |
+| ywtownt | 9 | 0.164 | 28 | 1874092 | 0 | 0.517 | 0.057 + 0.241 | 171 (+81) |
+| gwsea | 7 | 0.236 | 36 | 2242440 | 3 | 0.910 | 0.112 + 0.391 | 232 (+144) |
+
+A second comparison alternated `node "$S/earth-wide.mjs" <id>` and `node "$S/earth-narrow.mjs" <id>` three times. Paired medians in ms, three fresh processes per view and sector, total (final join) ±44° vs ±41°. w13 374 (150) vs 327 (143), w14 226 (88) vs 215 (78), w15 461 (206) vs 444 (215), gwsea 370 (172) vs 393 (178). w13 gained 6,931 buildings. Most of the original increase tracks host load. Load rose from 8.11 to 21.45 on 16 cores and the second w15 took 2,143/2,495 ms at wide/narrow, second gwsea 1,378/458 ms. All 36 sketch and final joins matched on repeat across the 18 views.
+
+On a separate w15 run, RSS peaked at 315 MiB, 227 MiB above idle. With forced collections for diagnosis the increase fell to 189 MiB. The live grids added about 13 MiB, reader and map data 18.6 MiB and joined shapes 15.3 MiB. Building joins alone left about 43.6 MiB reclaimable. Reusing temporary storage is a follow-up. The largest unprocessed batch held 741,394 bytes.
+
+**Verification and review.** The neutral types and checks landed in 3d0a83dddc and 114e18e7f3. The service table, decoders, geometry, reader and replay checks followed in 8819db3b72, 090f1bb46c, f048b7fa00, bef0e328c0 and a15302d0f6. The parallel-track and latitude repairs landed in 7846f3d638 and b3e266661a. In `agents-plugin-tool/frontend`, `node --test src/scenery/earth/*.test.ts` passed 102/102. `npm run verify` passed typechecks, 5,708/5,711 TypeScript, 2,717/2,720 dashboard, 57/57 whiteboard, 1/1 filtered and the Go frontend contract. Five opt-in Chromium checks and one delayed SSE check skipped. `npm run build` produced 106 bundles. No warnings.
+
+Full review of b2f2a7c580..7846f3d638 and the planner repair cdd68c0ae7..b3e266661a closed the near zoom finding. One Important finding carries into Phase 2 with the lead's agreement. At 59.1943° N, 79.2917° E facing east, a synthetic gap starting at 8/183/75 with three more missing ancestors consumed the last three of 60 requests and blocked completion. The follow-up will distinguish missing apron coverage from a gap inside the required view. No height will be invented.
+
 ### Phase 2: Fetch, keep, and the tool
 
 After Phase 1, connect the worker and tool to the same reader. Build the guarded daemon and cache.
