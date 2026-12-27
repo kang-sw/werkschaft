@@ -182,6 +182,51 @@ test('virtualCollapse releases only removed children before storing and tolerate
   }
 });
 
+// Server order of an open topic, with the pager's client-only bar added per case.
+function pagedTopic() {
+  const sec = makeTopic('paged', { withAsk: true });
+  sec.insertBefore(makeEl('div', { class: 'topic-stream' }), sec.querySelector('.wb-asks'));
+  sec.appendChild(makeEl('div', { class: 'wb-treply' }));
+  return sec;
+}
+const pagerBar = () => makeEl('div', { class: 'wb-pg-bar wb-pg-ui' });
+const classOrder = sec => sec.children.map(n => n.className);
+
+test('a pager bar inserted while a topic is collapsed keeps the composer below the open asks on hydrate', () => {
+  for (const bars of [1, 2]) {
+    const sec = pagedTopic();
+    const { ctx } = loadVirtualWorld([sec]);
+    assert.equal(ctx.virtualCollapse(sec), true);
+    const asks = sec.querySelector('.wb-asks');
+    const added = Array.from({ length: bars }, () => sec.insertBefore(pagerBar(), asks));
+    assert.equal(ctx.virtualHydrate(sec), true);
+    assert.deepEqual(classOrder(sec), [
+      'tophead', 'tdoc', 'topic-stream', ...added.map(n => n.className), 'tbody wb-asks', 'wb-treply',
+    ], `${bars} bar(s)`);
+    assert.equal(asks.previousSibling, added[bars - 1], 'the bar stays adjacent to the asks');
+  }
+});
+
+test('a pager bar present at collapse stays unserialized and hydrates in order when kept, removed or shifted', () => {
+  const body = ['tdoc', 'topic-stream'];
+  for (const [change, want] of [
+    ['kept', ['tophead', ...body, 'wb-pg-bar wb-pg-ui', 'tbody wb-asks', 'wb-treply']],
+    ['removed', ['tophead', ...body, 'tbody wb-asks', 'wb-treply']],
+    ['shifted', ['tophead', ...body, 'tbody wb-asks', 'wb-pg-bar wb-pg-ui', 'wb-treply']],
+  ]) {
+    const sec = pagedTopic();
+    const bar = sec.insertBefore(pagerBar(), sec.querySelector('.wb-asks'));
+    const { ctx } = loadVirtualWorld([sec]);
+    assert.equal(ctx.virtualCollapse(sec), true);
+    assert.equal(bar.parentNode, sec, 'the client-only bar is retained');
+    if (change === 'removed') bar.remove();
+    if (change === 'shifted') sec.appendChild(bar);
+    assert.equal(ctx.virtualHydrate(sec), true);
+    assert.deepEqual(classOrder(sec), want, change);
+    assert.equal(sec.querySelectorAll('.wb-pg-ui').length, change === 'removed' ? 0 : 1, 'no orphan clone');
+  }
+});
+
 test('virtualStore LRU evicts scalar state, routes stubs and restores through the install path', () => {
   const nodes = Array.from({length: 23}, (_, i) => makeTopic('lru' + i));
   const {ctx, calls} = loadVirtualWorld(nodes);
