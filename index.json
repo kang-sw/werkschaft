@@ -591,7 +591,14 @@
       "registered_at": "2026-12-26T23:52:45Z"
     },
     "261227-bug-wb-topic-composer-order-on-virtual-rehydrate": {
-      "registered_at": "2026-12-27T00:51:05Z"
+      "registered_at": "2026-12-27T00:51:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T02:22:21Z"
+      }
     },
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
       "registered_at": "2026-12-26T17:00:55Z"
