@@ -29,12 +29,16 @@ function createRecovery(deps = {}) {
     sameOwnerProofValues, validateRescuePlan, buildRemoteLockRescuePrompt,
     floorBelowCutover, floorBelowMinor, versionBelowMinor, notice, fullStopMessage,
     RELOAD_PROBE_INTERVAL_MS, RELOAD_PROBE_TIMEOUT_MS, RELOAD_RECOVERY_WINDOW_MS,
-    RELOAD_DRAIN_GRACE_MS, RELOAD_PASSIVE_POLL_MS,
+    RELOAD_DRAIN_GRACE_MS, RELOAD_PASSIVE_POLL_MS, RELOAD_PASSIVE_BACKOFF_AFTER_MS,
+    WATCH_SIGNAL_DEBOUNCE_MS, WATCH_SIGNAL_COOLDOWN_MS,
   } = helpers;
+  // What a starting, stopping or replaced daemon writes in its dashboard directory.
+  const WATCH_SIGNAL_FILES = new Set(['endpoint.json', 'startup.json']);
 
   // shell.rs: refresh the browser cookie unless the open document is kept,
-  // recheck the identity, then pin.
-  async function _finish(result, lc) {
+  // recheck the identity, then pin. shouldAbort is asked right before the pin:
+  // true gives the finish up with nothing pinned or announced.
+  async function _finish(result, lc, { shouldAbort = null } = {}) {
     const daemon = result.daemon;
     const retained = this._pinned ? this._pinned.daemon : null;
     const keepDocument = !!result.refusal && sameDaemon(retained, daemon);
@@ -57,6 +61,7 @@ function createRecovery(deps = {}) {
     }
     this._runningSha = lkg.runningSha(lc.dashboard);
     const source = this._sourceOf(result, lc);
+    if (shouldAbort && shouldAbort()) throw new ConnectionError('Connection aborted', { code: 'aborted' });
     this._pinned = { daemon, url: daemon.url, origin: daemon.origin, version: daemon.version, source };
     this._lastKnownPort = daemon.endpoint?.port || null;
     this._lastKnownRoot = daemon.root || null;
@@ -68,6 +73,7 @@ function createRecovery(deps = {}) {
       keepDocument, cookie, cookieSet };
     if (result.cutoverDeclined) out.cutoverDeclined = true;
     Object.assign(out, sanitizeDiagnostics(result));
+    _syncWatchDir.call(this);
     return out;
   }
 
@@ -118,28 +124,100 @@ function createRecovery(deps = {}) {
     return this.connect('recover');
   }
 
-  // shell.rs watch: every 8 s, a pinned daemon that stopped answering is lost.
-  function startWatch() {
-    if (this._watch) return;
-    const tick = async () => {
-      this._watch = this.timers.setTimeout(tick, WATCH_MS);
-      const pin = this._pinned;
-      if (!pin || this._connecting || this._applying) return;
-      if (await pin.daemon.isHealthy()) return;
-      if (this._pinned === pin) {
+  // One health check of the pinned daemon, shared by the watch timer and
+  // nudgeWatch(). Single-flight: a request during a running check is kept as
+  // one follow-up, because that check may have been answered before the change.
+  async function checkWatch() {
+    if (this._watchChecking) { this._watchCheckQueued = true; return; }
+    const pin = this._pinned;
+    if (!pin || this._connecting || this._applying) return;
+    this._watchChecking = true;
+    try {
+      // A stopWatch() meanwhile (Full Quit) makes the answer expected, not a loss.
+      if (!(await pin.daemon.isHealthy()) && this._watch && this._pinned === pin) {
         this._lastKnownPort = pin.daemon.endpoint?.port || this._lastKnownPort;
         this._lastKnownRoot = pin.daemon.root || this._lastKnownRoot;
         this._pinned = null;
         this.emit('lost', 'Dashboard stopped responding');
       }
+    } finally {
+      this._watchChecking = false;
+    }
+    const queued = this._watchCheckQueued;
+    this._watchCheckQueued = false;
+    if (queued && this._watch && this._pinned && !this._connecting && !this._applying) await checkWatch.call(this);
+  }
+
+  // shell.rs watch: every 8 s, a pinned daemon that stopped answering is lost.
+  // The timer is the fallback; the endpoint-directory watcher and the shell's
+  // failed requests (nudgeWatch) find an external reload at once, at no idle cost.
+  function startWatch() {
+    if (this._watch) return;
+    const tick = async () => {
+      this._watch = this.timers.setTimeout(tick, WATCH_MS);
+      await checkWatch.call(this);
     };
     this._watch = this.timers.setTimeout(tick, WATCH_MS);
+    _syncWatchDir.call(this);
   }
 
   function stopWatch() {
     if (this._watch) this.timers.clearTimeout(this._watch);
     this._watch = null;
+    if (this._watchSignalTimer !== null) this.timers.clearTimeout(this._watchSignalTimer);
+    this._watchSignalTimer = null;
+    _closeWatchDir.call(this);
+    this._watchCheckQueued = false;
     this.stopReloadProbe();
+  }
+
+  function _closeWatchDir() {
+    const watcher = this._watchWatcher;
+    this._watchWatcher = null;
+    this._watchWatcherDir = null;
+    try { watcher?.close?.(); } catch {}
+  }
+
+  // Watches the pinned daemon's endpoint directory while the watch runs. A
+  // directory that cannot be watched leaves only the timer.
+  function _syncWatchDir() {
+    const root = this._watch ? this._pinned?.daemon?.root : null;
+    if (!root) return;
+    const dir = path.join(root, 'dashboard');
+    if (this._watchWatcher && this._watchWatcherDir === dir) return;
+    _closeWatchDir.call(this);
+    try {
+      const watcher = this.watchDir(dir, (_event, filename) => {
+        // The directory also holds the daemon's databases and logs: their
+        // writes must cost no check. Some platforms name no file at all.
+        const name = filename === null || filename === undefined ? null : path.basename(String(filename));
+        if (name === null || WATCH_SIGNAL_FILES.has(name)) this.nudgeWatch();
+      });
+      this._watchWatcher = watcher;
+      this._watchWatcherDir = dir;
+      watcher?.on?.('error', () => {
+        if (this._watchWatcher === watcher) _closeWatchDir.call(this);
+        else { try { watcher.close?.(); } catch {} }
+      });
+    } catch (error) {
+      _closeWatchDir.call(this);
+      this.log(`Could not watch the daemon endpoint: ${(error && error.code) || 'watch-failed'}`);
+    }
+  }
+
+  // A hint that the pinned daemon may have gone: checks its health soon. Hints
+  // are coalesced and rate-limited, and a healthy daemon ignores them.
+  function nudgeWatch() {
+    if (!this._watch || !this._pinned || this._connecting || this._applying || this._reloadProbe) return;
+    if (this._watchSignalTimer !== null) return;
+    // A backward wall-clock step must not stretch the cooldown.
+    const since = Math.max(0, this.now() - this._lastWatchSignalCheck);
+    const wait = Math.max(WATCH_SIGNAL_DEBOUNCE_MS, WATCH_SIGNAL_COOLDOWN_MS - since);
+    this._watchSignalTimer = this.timers.setTimeout(() => {
+      this._watchSignalTimer = null;
+      this._lastWatchSignalCheck = this.now();
+      return checkWatch.call(this);
+    }, wait);
   }
 
   // ---- external/in-place reload probe ------------------------------------
@@ -166,7 +244,8 @@ function createRecovery(deps = {}) {
   //   'reload-state' { mode, stage, seq, total, reason }  on every change
   //   'reload-ready' <the _finish / connect result>       once, then it stops
   // Past the recovery window (or a failed recover) it stays 'failed' and
-  // keeps polling slowly, so a late daemon is still picked up.
+  // keeps polling slowly, so a late daemon is still picked up, and slower
+  // still once that has gone on for RELOAD_PASSIVE_BACKOFF_AFTER_MS.
   function startReloadProbe({ lastPort = null, root = null, passiveOnly = false } = {}) {
     if (this._reloadProbe) {
       if (!passiveOnly) return this._reloadProbe;
@@ -174,6 +253,7 @@ function createRecovery(deps = {}) {
     }
     const startedAt = this.now();
     let graceStartedAt = null;
+    let passiveSince = passiveOnly ? startedAt : null;
     let recoverAttempted = false;
     const loop = {
       passive: passiveOnly === true, inRecover: false, recovering: null, cancelled: false, timer: null,
@@ -197,6 +277,7 @@ function createRecovery(deps = {}) {
     const starting = status => progress({ mode: 'reloading', stage: status.stage || 'lock', seq: status.seq, total: status.total });
     const fail = reason => {
       loop.passive = true;
+      if (passiveSince === null) passiveSince = this.now();
       setState({ mode: 'failed', reason });
     };
     const ready = result => {
@@ -218,7 +299,8 @@ function createRecovery(deps = {}) {
       try {
         result = await this._finish(
           { daemon, refusal: null, refusalCode: null, fallback: null, attempted: false, launched: null, candidate: null },
-          { lastLaunched: null, dashboard: path.join(cacheRoot, 'dashboard') });
+          { lastLaunched: null, dashboard: path.join(cacheRoot, 'dashboard') },
+          { shouldAbort: () => !live() });
       } catch { return live() ? 'changed' : 'done'; }
       ready(result);
       return 'done';
@@ -292,6 +374,11 @@ function createRecovery(deps = {}) {
       else if (this.now() - graceStartedAt >= RELOAD_DRAIN_GRACE_MS) await recoverOnce();
     };
 
+    const pollDelay = () => {
+      if (!loop.passive) return RELOAD_PROBE_INTERVAL_MS;
+      return this.now() - passiveSince >= RELOAD_PASSIVE_BACKOFF_AFTER_MS ? WATCH_MS : RELOAD_PASSIVE_POLL_MS;
+    };
+
     const run = async () => {
       loop.timer = null;
       if (!live()) return;
@@ -301,7 +388,7 @@ function createRecovery(deps = {}) {
       if (!live()) return;
       if (!loop.passive && this.now() - startedAt >= RELOAD_RECOVERY_WINDOW_MS) fail('timeout');
       if (!live()) return;
-      loop.timer = this.timers.setTimeout(run, loop.passive ? RELOAD_PASSIVE_POLL_MS : RELOAD_PROBE_INTERVAL_MS);
+      loop.timer = this.timers.setTimeout(run, pollDelay());
     };
     void run();
     return loop;
@@ -715,7 +802,7 @@ function createRecovery(deps = {}) {
   }
 
   return {
-    _finish, _sourceOf, _fail, allowRecovery, recover, startWatch, stopWatch,
+    _finish, _sourceOf, _fail, allowRecovery, recover, startWatch, stopWatch, nudgeWatch,
     startReloadProbe, stopReloadProbe, reloadState,
     loginLink, redeemDrag, runningSessions, fullStop, _logFullStopOutcome,
     _rescueRemoteLocks, _stopDaemon, _probeSuccessorOnce, _pollSuccessor, _cutoverFullStop,

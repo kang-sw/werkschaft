@@ -14,6 +14,11 @@ function createHelpers(deps = {}) {
   const { translate, localizeDaemonReason } = i18n;
 
   const WATCH_MS = 8000;
+  // Signals that the pinned daemon may have gone (endpoint files changed, a
+  // dashboard request failed) trigger one health check after a short debounce,
+  // and at most one per cooldown, instead of waiting for the next WATCH_MS tick.
+  const WATCH_SIGNAL_DEBOUNCE_MS = 50;
+  const WATCH_SIGNAL_COOLDOWN_MS = 500;
   const RECOVERY_WINDOW_MS = 30 * 1000;
   const RECOVERY_BURST = 2;
   const QUARANTINE_CAP = 2;
@@ -35,6 +40,8 @@ function createHelpers(deps = {}) {
   const RELOAD_RECOVERY_WINDOW_MS = 25 * 1000;
   const RELOAD_DRAIN_GRACE_MS = 4500;
   const RELOAD_PASSIVE_POLL_MS = 2000;
+  // An overlay left open this long polls at WATCH_MS instead.
+  const RELOAD_PASSIVE_BACKOFF_AFTER_MS = 120 * 1000;
   const RELOAD_ORIGIN_DRAFT_TIMEOUT_MS = 1000;
   // Closed-set successor-probe modes for the full-stop log line.
   const SUCCESSOR_PROBE_MODES = new Set(['polled', 'short', 'unknown']);
@@ -245,10 +252,12 @@ function createHelpers(deps = {}) {
   const minorChanged = (a, b) => !a || !b || a[0] !== b[0] || a[1] !== b[1];
 
   return {
-    WATCH_MS, RECOVERY_WINDOW_MS, RECOVERY_BURST, QUARANTINE_CAP,
+    WATCH_MS, WATCH_SIGNAL_DEBOUNCE_MS, WATCH_SIGNAL_COOLDOWN_MS,
+    RECOVERY_WINDOW_MS, RECOVERY_BURST, QUARANTINE_CAP,
     WAIT_STOPPED_MS, SUCCESSOR_GRACE_MS, SUCCESSOR_POLL_WINDOW_MS, SUCCESSOR_POLL_MS,
     RELOAD_PROBE_INTERVAL_MS, RELOAD_PROBE_TIMEOUT_MS, RELOAD_RECOVERY_WINDOW_MS,
-    RELOAD_DRAIN_GRACE_MS, RELOAD_PASSIVE_POLL_MS, RELOAD_ORIGIN_DRAFT_TIMEOUT_MS,
+    RELOAD_DRAIN_GRACE_MS, RELOAD_PASSIVE_POLL_MS, RELOAD_PASSIVE_BACKOFF_AFTER_MS,
+    RELOAD_ORIGIN_DRAFT_TIMEOUT_MS,
     SUCCESSOR_PROBE_MODES, STOPPED_BUT_RUNNING,
     CUTOVER_MINOR, POST_FLOOR_RETAIN_MESSAGE,
     CUTOVER_REFUSAL_CODES, isCutoverCode, CUTOVER_ABORT_REASONS,

@@ -7,9 +7,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { EventEmitter } = require('node:events');
 const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
 const { RuntimeManager, QUARANTINE_CAP, notice: runtimeManagerNotice, POST_FLOOR_RETAIN_MESSAGE } = require('../electron/runtime-manager.cjs');
+const { WATCH_MS, WATCH_SIGNAL_DEBOUNCE_MS, WATCH_SIGNAL_COOLDOWN_MS, RELOAD_PASSIVE_POLL_MS,
+  RELOAD_PASSIVE_BACKOFF_AFTER_MS } = require('../electron/runtime-manager-helpers.cjs');
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
@@ -97,6 +100,7 @@ function setup(t, options = {}) {
       fetch: world.fetch, spawn: world.spawn, now: clock.now, timers: clock.timers, random: () => 0.5,
       log: message => logs.push(message), python: async () => options.python ?? true,
       daemonRecover, cutoverProcessTools: syntheticCutoverTools,
+      watchDir: () => ({ close() {} }), // no real file events under a fake clock
       setCookie: async cookie => { cookies.push(cookie); return true; }, ...(options.manager || {}), ...extra,
     });
     manager.on('runtime-update', state => states.push(state));
@@ -2990,4 +2994,209 @@ test('reload probe: passiveOnly polls slowly and never recovers; an ordinary con
   assert.equal(passive.cancelled, true);
   assert.equal(s.clock.pending().length, 0);
   assert.deepEqual(s.readies, [], 'connect() reports through its own result');
+});
+
+test('reload probe: stopping it while a pin is being finished pins and announces nothing', async t => {
+  const s = reloadSetup(t);
+  s.world.run({ version: '0.57.1' });
+  let entered, release, finishing;
+  const cookieAsked = new Promise(resolve => { entered = resolve; });
+  s.manager.setCookie = () => new Promise(resolve => { release = resolve; entered(); });
+  const finish = s.manager._finish.bind(s.manager);
+  s.manager._finish = (...args) => (finishing = finish(...args));
+  s.manager.startReloadProbe({ lastPort: 41000, passiveOnly: true });
+  await cookieAsked;
+  s.manager.stopReloadProbe();
+  release(true);
+  await assert.rejects(finishing, { code: 'aborted' });
+  assert.equal(s.manager.pinned(), null);
+  assert.deepEqual([s.events, s.readies], [[], []]);
+  assert.equal(s.clock.pending().length, 0);
+});
+
+test('reload probe: passive polling backs off to the watch cadence after two minutes', async t => {
+  assert.equal(RELOAD_PASSIVE_BACKOFF_AFTER_MS, 120_000);
+  const s = reloadSetup(t);
+  await s.start({ lastPort: 41000, passiveOnly: true });
+  await s.until(119_999);
+  assert.equal(s.clock.pending()[0].ms, RELOAD_PASSIVE_POLL_MS);
+  await s.until(144_000);
+  assert.deepEqual(s.probes.map(p => p.at).slice(-5), [118_000, 120_000, 128_000, 136_000, 144_000]);
+  assert.equal(s.clock.pending()[0].ms, WATCH_MS);
+  // A late daemon is still picked up.
+  s.world.run({ version: '0.57.1' });
+  await s.until(152_000);
+  assert.deepEqual(s.readies.map(r => r.version), ['0.57.1']);
+
+  // After a failed recovery window the two minutes count from the failure.
+  const failed = reloadSetup(t);
+  failed.drain();
+  await failed.start();
+  await failed.until(25_200 + 119_999);
+  assert.equal(failed.clock.pending()[0].ms, RELOAD_PASSIVE_POLL_MS);
+  await failed.until(25_200 + 120_000);
+  assert.equal(failed.clock.pending()[0].ms, WATCH_MS);
+});
+
+// ---- fast external-reload detection -------------------------------------------
+// The endpoint-directory watcher and nudgeWatch() ask for a health check long
+// before the WATCH_MS timer. The watcher is a fake; the clock is manual.
+
+async function watchSetup(t) {
+  const watchers = [], clock = manualClock();
+  const watchDir = (dir, listener) => {
+    const watcher = Object.assign(new EventEmitter(), {
+      dir, closed: 0, close() { watcher.closed++; }, fire: name => listener('rename', name),
+    });
+    watchers.push(watcher);
+    return watcher;
+  };
+  const s = setup(t, { clock, manager: { watchDir } });
+  s.world.run({ version: '0.57.0' });
+  await s.manager.connect();
+  t.after(() => s.manager.stopWatch());
+  s.manager.startWatch();
+  const base = s.world.requests.length;
+  const dir = path.join(s.manager._pinned.daemon.root, 'dashboard'); // the canonical cache root
+  return { ...s, watchers, dir, checks: () => s.world.requests.slice(base).filter(r => r.path === '/health').length,
+    lost: () => s.events.filter(e => e[0] === 'lost').length, waits: () => clock.pending().map(timer => timer.ms) };
+}
+
+test('watch signal: a changed endpoint.json or startup.json reports a dead daemon within the debounce', async t => {
+  assert.ok(WATCH_SIGNAL_DEBOUNCE_MS === 50 && WATCH_SIGNAL_DEBOUNCE_MS * 100 < WATCH_MS);
+  for (const name of ['endpoint.json', 'startup.json', null, undefined]) {
+    const s = await watchSetup(t);
+    assert.deepEqual(s.watchers.map(w => w.dir), [s.dir]);
+    const started = s.clock.now();
+    s.world.stop();
+    s.watchers[0].fire(name);
+    assert.equal(s.checks(), 0, 'debounced');
+    await s.clock.fireNext();
+    assert.equal(s.clock.now() - started, WATCH_SIGNAL_DEBOUNCE_MS, String(name));
+    assert.deepEqual(s.events.at(-1), ['lost', 'Dashboard stopped responding'], String(name));
+    assert.equal(s.manager.pinned(), null);
+    // Nothing is pinned any more: later signals wait for the probe's pin.
+    s.watchers[0].fire(name);
+    assert.deepEqual(s.waits(), [WATCH_MS]);
+  }
+});
+
+test('watch signal: other files cost no check, and a healthy daemon ignores a spurious signal', async t => {
+  const s = await watchSetup(t);
+  for (const name of ['daemon.log', 'ws-meta.db', 'ws-meta.db-wal', 'ws-meta.db-shm', 'endpoint.json.tmp', 'last-running-executable.json']) {
+    s.watchers[0].fire(name);
+  }
+  assert.deepEqual([s.waits(), s.checks()], [[WATCH_MS], 0]);
+  for (const name of ['endpoint.json', 'startup.json']) {
+    s.watchers[0].fire(name);
+    await s.clock.fireNext();
+  }
+  assert.deepEqual([s.checks(), s.lost()], [2, 0]);
+  assert.equal(s.manager.pinned().version, '0.57.0');
+});
+
+test('nudgeWatch coalesces signals, keeps the cooldown and does nothing without a watched pin', async t => {
+  const s = await watchSetup(t);
+  for (let i = 0; i < 5; i++) s.manager.nudgeWatch();
+  assert.deepEqual(s.waits(), [WATCH_SIGNAL_DEBOUNCE_MS, WATCH_MS]);
+  await s.clock.fireNext();
+  assert.equal(s.checks(), 1);
+  s.manager.nudgeWatch();
+  assert.equal(s.waits()[0], WATCH_SIGNAL_COOLDOWN_MS, 'at most one signal check per cooldown');
+  await s.clock.fireNext();
+  assert.equal(s.checks(), 2);
+  // A wall clock set back an hour does not hold signals back for an hour.
+  s.manager.now = () => s.clock.now() - 3_600_000;
+  s.manager.nudgeWatch();
+  assert.equal(s.waits()[0], WATCH_SIGNAL_COOLDOWN_MS);
+  await s.clock.fireNext();
+  s.manager.now = s.clock.now;
+
+  for (const field of ['_connecting', '_applying', '_reloadProbe']) {
+    const before = s.manager[field];
+    s.manager[field] = field === '_connecting' ? Promise.resolve() : field === '_applying' ? true : { cancelled: false, timer: null };
+    s.manager.nudgeWatch();
+    s.manager[field] = before;
+    assert.deepEqual(s.waits(), [WATCH_MS], field);
+  }
+  s.manager.stopWatch();
+  s.manager.nudgeWatch();
+  assert.deepEqual(s.waits(), [], 'no watch');
+});
+
+test('watch checks are single-flight: requests during one make exactly one more', async t => {
+  const s = await watchSetup(t);
+  const answers = [];
+  s.manager._pinned.daemon.isHealthy = () => new Promise(resolve => answers.push(resolve));
+  s.manager.nudgeWatch();
+  const running = s.clock.fireNext();
+  assert.equal(answers.length, 1);
+  for (let i = 0; i < 3; i++) {
+    s.manager.nudgeWatch();
+    await s.clock.fireNext();
+  }
+  while (s.clock.pending()[0].ms !== WATCH_MS) await s.clock.fireNext();
+  await s.clock.fireNext(); // the WATCH_MS tick joins the running check too
+  assert.equal(answers.length, 1);
+  answers[0](true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(answers.length, 2, 'one follow-up');
+  answers[1](false);
+  await running;
+  assert.equal(answers.length, 2);
+  assert.equal(s.lost(), 1, 'the follow-up sees the change the first check missed');
+});
+
+test('stopWatch closes the watcher, drops a pending signal and mutes a running check', async t => {
+  const s = await watchSetup(t);
+  s.manager.nudgeWatch();
+  s.manager.stopWatch();
+  assert.deepEqual(s.waits(), []);
+  assert.equal(s.watchers[0].closed, 1);
+  assert.deepEqual([s.manager._watchWatcher, s.manager._watchWatcherDir, s.manager._watchSignalTimer], [null, null, null]);
+  s.watchers[0].fire('endpoint.json');
+  assert.deepEqual(s.waits(), []);
+
+  // Full Quit stops the watch while the daemon goes away on request.
+  s.manager.startWatch();
+  assert.equal(s.watchers.length, 2);
+  let answer;
+  s.manager._pinned.daemon.isHealthy = () => new Promise(resolve => { answer = resolve; });
+  s.manager.nudgeWatch();
+  const running = s.clock.fireNext();
+  s.manager.nudgeWatch();
+  s.manager.stopWatch();
+  answer(false);
+  await running;
+  assert.equal(s.lost(), 0);
+  assert.deepEqual(s.waits(), []);
+});
+
+test('the endpoint watcher follows the pinned root and fails open to the timer', async t => {
+  const s = await watchSetup(t);
+  await s.manager.connect();
+  assert.equal(s.watchers.length, 1, 'the same root keeps its watcher');
+  const root = path.join(s.world.base, 'other');
+  const moved = { root, url: 'http://127.0.0.1:41999/', origin: 'http://127.0.0.1:41999', version: '0.57.0', endpoint: { port: 41999 },
+    browserCookie: async () => null, isCurrent: async () => true, isHealthy: async () => false };
+  await s.manager._finish({ daemon: moved, refusal: null, candidate: null }, { lastLaunched: null, dashboard: path.join(root, 'dashboard') });
+  assert.deepEqual(s.watchers.map(w => [w.dir, w.closed]), [[s.dir, 1], [path.join(root, 'dashboard'), 0]]);
+
+  s.watchers[1].emit('error', Object.assign(new Error('gone'), { code: 'EPERM' }));
+  assert.equal(s.watchers[1].closed, 1);
+  assert.equal(s.manager._watchWatcher, null);
+  assert.deepEqual(s.waits(), [WATCH_MS]);
+  await s.clock.fireNext();
+  assert.equal(s.lost(), 1, 'the timer still finds the loss');
+
+  const refused = setup(t, { clock: manualClock(), manager: {
+    watchDir: () => { throw Object.assign(new Error('no watches left'), { code: 'ENOSPC' }); },
+  } });
+  refused.world.run({ version: '0.57.0' });
+  await refused.manager.connect();
+  refused.manager.startWatch();
+  refused.world.stop();
+  await refused.clock.fireNext();
+  assert.deepEqual(refused.events.at(-1), ['lost', 'Dashboard stopped responding']);
+  refused.manager.stopWatch();
 });

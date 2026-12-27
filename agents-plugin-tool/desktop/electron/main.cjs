@@ -34,6 +34,7 @@ const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 const { resolveLocale, translate } = require('./i18n.cjs');
 const about = require('./about.cjs');
 const { Choice, createUnresponsiveWatch } = require('./renderer-recovery.cjs');
+const { RELOAD_ORIGIN_DRAFT_TIMEOUT_MS } = require('./runtime-manager-helpers.cjs');
 
 // The OS locale, read lazily so a missing or throwing app.getLocale can
 // never break startup; every dialog and menu resolves through this.
@@ -84,7 +85,6 @@ let updater = null;
 let exitCtl = null;
 let closeModule = null;
 let reloadOverlayModule = null;
-let reloadDraftTimeoutMs = 1000;
 let leaveGuard = null;
 let bridges = null;
 let menus = null;
@@ -264,6 +264,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
   }
 
   wireContents(window, true);
+  watchConnectionLoss(host);
   bridges?.attachAudioDuck(window);
   window.on('page-title-updated', (event) => event.preventDefault());
   window.on('close', (event) => {
@@ -283,6 +284,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
   window.on('closed', () => {
     forget();
     audioDuckRestore('closed');
+    unwatchConnectionLoss(host);
     disposeReloadOverlay(host);
     if (host.cards) { try { host.cards.closeAll(); } catch {} }
     if (host.strip) { try { host.strip.dispose(); } catch {} }
@@ -770,6 +772,48 @@ function showFailure(error) {
   loadLocal(page);
 }
 
+// ---- connection-loss signal --------------------------------------------------
+//
+// A dashboard request that fails at the socket is the earliest sign of an
+// external daemon reload. It only asks the runtime to check the daemon's
+// health (nudgeWatch); the check decides. net::ERR_ABORTED is left out on
+// purpose: every cancelled request and navigation ends with it.
+
+const NET_RELOAD_ERRORS = new Set([
+  'net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED',
+  'net::ERR_CONNECTION_ABORTED', 'net::ERR_EMPTY_RESPONSE', 'net::ERR_SOCKET_NOT_CONNECTED', 'net::ERR_TIMED_OUT',
+]);
+const LOOPBACK_REQUESTS = { urls: ['http://127.0.0.1:*/*', 'http://localhost:*/*', 'http://[::1]:*/*'] };
+let lossWatch = null; // { host, webRequest } holding the session's one listener
+
+function onRequestError(details) {
+  if (state.finalized || state.quitting || state.connecting || connectionBlocked() || !state.pin ||
+      state.main?.reloading || !NET_RELOAD_ERRORS.has(details?.error) ||
+      navigation.originOf(details?.url || '') !== state.pin) return;
+  runtime?.nudgeWatch?.();
+}
+
+function watchConnectionLoss(host) {
+  unwatchConnectionLoss();
+  try {
+    const webRequest = host.contents.session?.webRequest;
+    if (typeof webRequest?.onErrorOccurred !== 'function') return;
+    webRequest.onErrorOccurred(LOOPBACK_REQUESTS, onRequestError);
+    lossWatch = { host, webRequest };
+  } catch (error) {
+    log(`Could not watch for failed dashboard requests: ${error && error.message ? error.message : error}`);
+  }
+}
+
+// With a host, only while it still holds the listener: windows share the
+// session, and a reopened one has taken it over before the old one closes.
+function unwatchConnectionLoss(host = null) {
+  if (!lossWatch || (host && lossWatch.host !== host)) return;
+  const { webRequest } = lossWatch;
+  lossWatch = null;
+  try { webRequest.onErrorOccurred(null); } catch {}
+}
+
 // ---- daemon reload overlay (261227) ------------------------------------------
 //
 // A daemon that went away under a healthy dashboard keeps the page and covers
@@ -874,9 +918,7 @@ async function settleReload(host, result) {
     host.guardPending = true;
     try {
       if (typeof exitCtl?.draftReadyStatus === 'function') {
-        status = await exitCtl.draftReadyStatus({ origin: prevOrigin, timeoutMs: reloadDraftTimeoutMs });
-      } else if (typeof closeModule?.draftReadyStatus === 'function') {
-        status = await closeModule.draftReadyStatus(host.window, prevOrigin, { timeoutMs: reloadDraftTimeoutMs });
+        status = await exitCtl.draftReadyStatus({ origin: prevOrigin, timeoutMs: RELOAD_ORIGIN_DRAFT_TIMEOUT_MS });
       }
     } catch (error) {
       log(`Changed-origin draft check failed: ${error && error.message ? error.message : error}`);
@@ -904,8 +946,13 @@ async function settleReload(host, result) {
   navigateReload(host, result);
 }
 
+// The page may still veto the move and the user answer Stay: resumeReload then
+// takes it back to the origin it is on. A navigation that starts clears this.
 function navigateReload(host, result) {
+  const prevOrigin = host.reloadOrigin || state.pin;
+  const nextOrigin = result.origin || navigation.originOf(result.url);
   clearReload(host);
+  if (prevOrigin && prevOrigin !== nextOrigin) host.reloadLeave = { origin: prevOrigin, pending: result };
   host.navigatingFromOverlay = true;
   try {
     host.overlay?.hide();
@@ -987,6 +1034,8 @@ function resumeReload(contents) {
   const leave = host?.reloadLeave;
   if (!leave || contents !== host.contents || connectionBlocked()) return;
   dropReload(host);
+  // navigateReload had moved the pin; the page that stays is on the old origin.
+  if (leave.origin) state.pin = leave.origin;
   setTitle(policy.TITLE);
   host.reloading = true;
   host.reloadOrigin = leave.origin;
@@ -1457,7 +1506,6 @@ async function start() {
     });
   }
   reloadOverlayModule = optional('reload-overlay');
-  reloadDraftTimeoutMs = optional('runtime-manager-helpers')?.RELOAD_ORIGIN_DRAFT_TIMEOUT_MS ?? reloadDraftTimeoutMs;
   closeModule = optional('close');
   if (closeModule) {
     exitCtl = closeModule.createExitController({
@@ -1666,6 +1714,7 @@ function finalize() {
   for (const detach of traceInputs) detach();
   traceInputs.clear();
   invalidateConnection();
+  unwatchConnectionLoss();
   disposeReloadOverlay(state.main);
   clearCrashRecovery();
   stopDiagnostics?.();

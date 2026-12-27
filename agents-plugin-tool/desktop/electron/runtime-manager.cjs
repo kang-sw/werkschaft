@@ -34,7 +34,7 @@ const { createUpdates } = require('./runtime-manager-updates.cjs');
 
 const helpers = createHelpers({ daemonVersion, fullStopDiagnostics, remoteLockRescue, i18n });
 const cutover = createCutover({ path, fs, lkg, daemonConnect, daemonVersion, daemonRecover, helpers });
-const recovery = createRecovery({ path, lkg, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fullStopDiagnostics, cutoverProcess, daemonRecover, helpers });
+const recovery = createRecovery({ path, fs, lkg, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fullStopDiagnostics, cutoverProcess, daemonRecover, helpers });
 const updates = createUpdates({ path, fs, lkg, candidates, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fetcher, updateFeed, pruner, helpers });
 const {
   WATCH_MS, QUARANTINE_CAP, POST_FLOOR_RETAIN_MESSAGE,
@@ -85,6 +85,14 @@ class RuntimeManager extends EventEmitter {
     this._fetchDisabled = false;
     this._recovery = null;
     this._watch = null;
+    // (dir, listener(event, filename)) => watcher with close() and on('error').
+    this.watchDir = options.watchDir || ((dir, listener) => fs.watch(dir, { persistent: false }, listener));
+    this._watchWatcher = null; // the pinned daemon's endpoint-directory watcher
+    this._watchWatcherDir = null;
+    this._watchSignalTimer = null;
+    this._watchChecking = false;
+    this._watchCheckQueued = false;
+    this._lastWatchSignalCheck = 0;
     this.isPidAlive = options.isPidAlive || ((pid) => daemonEndpoint.isPidAlive(pid));
     this._lastKnownPort = null;
     this._lastKnownRoot = null;
@@ -288,13 +296,14 @@ class RuntimeManager extends EventEmitter {
 
   async _cutoverFlow(intent, options) { return cutover.cutoverFlow.call(this, intent, options); }
 
-  async _finish(result, lc) { return recovery._finish.call(this, result, lc); }
+  async _finish(result, lc, options) { return recovery._finish.call(this, result, lc, options); }
   _sourceOf(result, lc) { return recovery._sourceOf.call(this, result, lc); }
   _fail(error) { return recovery._fail.call(this, error); }
   allowRecovery(now) { return recovery.allowRecovery.call(this, now); }
   async recover() { return recovery.recover.call(this); }
   startWatch() { return recovery.startWatch.call(this); }
   stopWatch() { return recovery.stopWatch.call(this); }
+  nudgeWatch() { return recovery.nudgeWatch.call(this); }
   startReloadProbe(options) { return recovery.startReloadProbe.call(this, options); }
   stopReloadProbe() { return recovery.stopReloadProbe.call(this); }
   reloadState() { return recovery.reloadState.call(this); }

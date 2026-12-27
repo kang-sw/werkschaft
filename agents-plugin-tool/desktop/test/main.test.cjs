@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { LOCAL_CHANNELS, isConnectUrl } = require('../electron/local-pages.cjs');
 const { FakeWebContents, senderEvent, tick } = require('./e1-fakes.cjs');
-const { MENU } = require('../electron/tray-menu.cjs');
+const { MENU, TRAY } = require('../electron/tray-menu.cjs');
 const { splashStrings } = require('../electron/i18n.cjs');
 const Module = require('node:module');
 const path = require('node:path');
@@ -1685,7 +1685,13 @@ async function lostDaemon(ctx, { inset = 0 } = {}) {
       const wc = host.overlay.view().webContents;
       s.ipcMain.deliver('ws:reload-overlay:action', senderEvent(wc), action);
     },
-    async ready(result) { s.runtime.pin = result; s.runtime.emit('reload-ready', result); await tick(); await tick(); },
+    // As RuntimeManager's _finish reports a pin: 'connected' first, then the result.
+    async ready(result) {
+      s.runtime.pin = result;
+      s.runtime.emit('connected', { url: result.url, origin: result.origin });
+      s.runtime.emit('reload-ready', result);
+      await tick(); await tick();
+    },
   };
 }
 
@@ -1857,4 +1863,88 @@ test('closing the window disposes the overlay and its probe', async ctx => {
   assert.equal(view.webContents.isDestroyed(), true);
   assert.deepEqual(s.probeCalls.at(-1), ['stop']);
   assert.equal(s.ipcMain.listenerCount('ws:reload-overlay:action'), 0);
+});
+
+test('a failed move to a new origin that the user stays out of returns to the held page', async ctx => {
+  // Chromium may ask the page's beforeunload inside loadURL or later.
+  for (const later of [false, true]) {
+    const s = await lostDaemon(ctx);
+    s.answerDraftStatus(async () => 'unavailable');
+    const load = s.contents.loadURL;
+    let vetoes = true;
+    s.contents.loadURL = async url => {
+      if (later) await tick();
+      if (vetoes && !unload(s.contents)) return undefined; // Stay: the load is dropped
+      s.contents.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+      return load(url);
+    };
+    await s.ready(MOVED);
+    await tick();
+    assert.equal(s.syncDialogCalls.length, 1);
+    assert.deepEqual([s.contents.getURL(), s.documentChanges()], [PIN + '/s/draft', []]);
+    assert.equal(s.hooks.state.pin, PIN, 'the page that stays is the dashboard again');
+    assert.deepEqual([s.mode(), s.host.reloading, s.host.reloadOrigin], ['draft-veto', true, PIN]);
+    assert.deepEqual(s.suppressions.at(-1), ['reload-overlay', true]);
+    assert.ok(s.releasedDocuments.includes(s.contents));
+
+    // Its Reload Dashboard still leads to the new origin, with no second question.
+    s.act('reload-now');
+    await tick(); await tick();
+    assert.equal(s.syncDialogCalls.length, 1);
+    assert.deepEqual(s.documentChanges(), [MOVED.url]);
+    assert.equal(s.hooks.state.pin, MOVED.origin);
+    assert.deepEqual([s.mode(), s.host.reloadLeave], [null, null], 'the move that started ends the hold');
+  }
+});
+
+// ---- connection-loss signal ---------------------------------------------------
+
+test('a refused request to the pinned dashboard asks for a health check; cancelled and foreign ones do not', async ctx => {
+  const s = await startApp(ctx, { reloadProbe: true });
+  s.contents.navigate(PIN + '/');
+  const nudges = (error, url = PIN + '/api/sessions') => {
+    const before = s.nudges.length;
+    s.requestErrors.listener({ error, url });
+    return s.nudges.length - before;
+  };
+  assert.deepEqual([...s.requestErrors.filter.urls], ['http://127.0.0.1:*/*', 'http://localhost:*/*', 'http://[::1]:*/*']);
+  for (const error of ['REFUSED', 'RESET', 'CLOSED', 'ABORTED']) assert.equal(nudges(`net::ERR_CONNECTION_${error}`), 1, error);
+  for (const error of ['net::ERR_EMPTY_RESPONSE', 'net::ERR_SOCKET_NOT_CONNECTED', 'net::ERR_TIMED_OUT']) assert.equal(nudges(error), 1, error);
+  for (const error of ['net::ERR_ABORTED', 'net::ERR_BLOCKED_BY_CLIENT', undefined]) assert.equal(nudges(error), 0, String(error));
+  const refused = 'net::ERR_CONNECTION_REFUSED';
+  for (const url of ['http://127.0.0.1:39500/', 'http://localhost:39417/', 'not a url', undefined]) {
+    s.requestErrors.listener({ error: refused, url });
+  }
+  assert.equal(s.nudges.length, 7, 'only the pinned origin counts');
+
+  s.hooks.state.connecting = { cancelled: false };
+  assert.equal(nudges(refused), 0, 'a connect is already running');
+  s.hooks.state.connecting = null;
+  s.runtime.emit('lost', 'health');
+  assert.equal(s.hooks.state.main.reloading, true);
+  assert.equal(nudges(refused), 0, 'the reload probe is already following the daemon');
+});
+
+test('the connection-loss listener follows the main window and is released on close and exit', async ctx => {
+  const s = await startApp(ctx, { reloadProbe: true });
+  s.contents.navigate(PIN + '/');
+  const refused = { error: 'net::ERR_CONNECTION_REFUSED', url: PIN + '/' };
+  // A reopened window shares the session; the old one's close must not drop it.
+  s.hooks.state.main.unresponsive = true;
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  assert.equal(s.windows.length, 2);
+  assert.equal(s.main.isDestroyed(), true);
+  await s.hooks.waitForConnection();
+  s.requestErrors.listener(refused);
+  assert.equal(s.nudges.length, 1);
+  s.windows[1].destroy();
+  assert.equal(s.requestErrors.listener, null, 'closed');
+
+  const quitting = await startApp(ctx, { reloadProbe: true });
+  const { listener } = quitting.requestErrors;
+  assert.equal(typeof listener, 'function');
+  quitting.hooks.finalize();
+  assert.equal(quitting.requestErrors.listener, null, 'finalized');
+  listener(refused);
+  assert.deepEqual(quitting.nudges, []);
 });

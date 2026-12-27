@@ -82,6 +82,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
         if (this.killError) throw this.killError;
       };
       contents.mainFrame.origin = PIN;
+      contents.session = electron.session.defaultSession;
       contents.reloadIgnoringCache = () => this.reloads.push('force');
       contents.reload = () => this.reloads.push('normal');
       contents.setZoomFactor = value => { this.zoom = value; };
@@ -111,9 +112,11 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     pinned() { return this.pin; }
     async connect() { return this.pin; }
     async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
+    nudgeWatch() { nudges.push(clock.now()); }
     startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
     failure() { return null; }
   }
+  const nudges = [];
   // Opt-in: without the probe a lost daemon goes straight to recover().
   const probeCalls = [];
   if (reloadProbe) Object.assign(Runtime.prototype, {
@@ -164,6 +167,15 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
     nativeImage: { createEmpty: () => ({}) },
     session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
+  // One onErrorOccurred listener per session, as in Electron: (filter, listener)
+  // replaces it and (null) removes it.
+  const requestErrors = { filter: null, listener: null };
+  electron.session.defaultSession.webRequest = {
+    onErrorOccurred(...args) {
+      requestErrors.filter = args.length > 1 ? args[0] : null;
+      requestErrors.listener = args.at(-1);
+    },
+  };
   const identity = requireFromMain('./identity.cjs');
   const stubs = {
     electron,
@@ -237,7 +249,7 @@ Object.assign(hooks, {
     startupSweepCalls, dialogCalls, allowQuitCalls, exitCalls, respondDialog: fn => { dialogResponder = fn; },
     syncDialogCalls, respondDialogSync: fn => { syncDialogResponder = fn; }, releaseDraftsCalls, releasedDocuments,
     draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
-    draftStatusCalls, answerDraftStatus: fn => { draftStatusAnswer = fn; }, probeCalls,
+    draftStatusCalls, answerDraftStatus: fn => { draftStatusAnswer = fn; }, probeCalls, nudges, requestErrors,
     bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
