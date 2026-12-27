@@ -116,8 +116,21 @@ func (c *conv) boardModeBusy() bool {
 
 // boardModeBusyLocked is boardModeBusy for callers already holding mu.
 func (c *conv) boardModeBusyLocked() bool {
+	return c.boardBusyLocked() || c.ownsLiveExec()
+}
+
+// Routing leaves the Lead's harness in place. Once the exec inventory
+// is bound, a live job alone only blocks mode changes and replacement.
+func (c *conv) boardRouteBusy() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.boardBusyLocked() || c.r.execUnbound()
+}
+
+// boardBusyLocked checks the conversation guards common to both operations.
+func (c *conv) boardBusyLocked() bool {
 	return c.boardRoute.Load() != nil || c.boardReplace.Load() != nil || c.turn || c.starting || c.expiring || c.cmpActive || c.loopBusy.Load() || c.holding ||
-		c.bgTasks > 0 || len(c.approvals) > 0 || c.ownsLiveExec() || c.live.hasRunningNativeAgents() ||
+		c.bgTasks > 0 || len(c.approvals) > 0 || c.live.hasRunningNativeAgents() ||
 		c.rec.TurnOpen || c.rec.BoardSidecarRequest != "" || c.rec.DurableTurn != nil ||
 		c.held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 ||
 		// Only children persist LastTurn coverage across a restart.
