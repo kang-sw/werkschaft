@@ -12,6 +12,7 @@ related:
   261227-bug-held-capture-draft-cannot-be-kept-from-another-window: product fault split from settling run item 2 (CaptureHeld); now ready/
   261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch: product fault split from settling run item 3 (TestGalleryViewStateBrowser)
   261227-bug-docked-preview-card-stays-scroll-hidden-after-boot: product fault split from settling run item 10 (TestFileCardScrollBrowser)
+  261227-bug-document-scroll-board-stubs-never-refill: suspected product fault split from Batch 2 (TestBoardTopicUnitsBrowser)
 ---
 
 # Browser reds with an open cause
@@ -101,9 +102,23 @@ Waiting for another decision:
 | TestShaderPackBrowser | Stale: the stage stops drawing while a dialog is open (`e1079b6f8c`); close Settings before `waitPack` at `:281` and `:285` | Art work is paused |
 | TestWeatherBrowser | Probably a stale read: the displayed light eases since `1ea5a980dd`, and the test reads the sun direction at once | Art work is paused. Then log `sunDir` at once and again after the ease ends |
 
+Added from Batch 2 (`261227-chore-browser-test-stale-expectations-batch-2`, merged `83f64b9304`) remaining reds under `(8635)`:
+
+| Test | What is seen | Run that settles it |
+|---|---|---|
+| TestWhiteboardEffectsBrowser | Config 500s and lock 503s are fixed, but `:455` (`no browser console errors`) still fails on two `HTTP 409 /s/createdsession/fragment?frame=1[&anchor=navigation]&kind=...` replies when switching from `effectsession` (`live` kind) to `createdsession` (`board` kind) | Confirm whether the 409 kind-mismatch console errors on cross-kind fragment fetch are intentional behavior (requiring test adjustment) or an avoidable client request before settling a dedicated ticket |
+| TestBoardSnapDeckP2Browser | Layout scheduler and dial steps pass after Batch 2; hits a later failure at `testdata/board-snap-deck-p2.browser.cjs:474` (`show() page switch hides .gal-pop` — popover stays `hidden=false`, `data-mode=page`, pointer on `gal-dot page active`) | Run alone logging `.gal-pop` state transitions during `show()` page switch to separate stale expectation from product regression |
+
 ## Outcome Ledger
 
 ### Verified Findings
+
+Batch 2 (`261227-chore-browser-test-stale-expectations-batch-2`, merged `83f64b9304`):
+- **21/26 target tests + sibling `TestTicketMapDockBrowser` repaired and PASS** with zero skips and zero production edits (`5a105ad8df` / `5def75a59d`).
+- **`TestCommandShortcutAndMiniFrameBrowser`:** HTTP fixture gaps fixed (zero `>=400` responses); still stops at `command-shortcut.browser.cjs:487-488` (`settings search input slash`, hidden first search input).
+- **`TestTopicRangeGapBrowser`:** 4 layout subtests and `F1`/`F2`/`F3`/`F5`/`FOLD` now PASS; only `regression-F9` fails at `topic-range-regressions.browser.cjs:159`.
+- **`TestBoardTopicUnitsBrowser`:** Suspected product fault (visible stubs stay `data-wb-virtual` + `data-wb-stub` on document-scroll board even after real wheel scroll); split to `261227-bug-document-scroll-board-stubs-never-refill`.
+- **`TestWhiteboardEffectsBrowser` & `TestBoardSnapDeckP2Browser`:** Fixture/scheduler gaps repaired; remaining failures (`:455` HTTP 409 fragment kind mismatch; `:474` `.gal-pop` hide on `show()` page switch) tracked above.
 
 Settling run (`id:overfilluncleuntreatedcider`, 2026-12-26T23:44:02Z, logs under `scratch/chemoupstairsicypreachy/settling-2`, zero product/test edits):
 - **Item 1 (`SelectionNote`) & Item 2 (`CaptureHeld`):** Confirmed product faults; split and promoted to `ready/` (`261227-bug-composer-text-lost-on-quick-reload`, `261227-bug-held-capture-draft-cannot-be-kept-from-another-window`).
