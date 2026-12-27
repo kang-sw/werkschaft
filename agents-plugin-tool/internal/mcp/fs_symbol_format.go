@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -226,11 +227,15 @@ func fsSymbolJSONRender(page fsSymbolPage, lim fsLimits, shown int) ([]byte, err
 		}
 		end := max(r.End, r.Start)
 		out.Rows = append(out.Rows, []any{fi, r.Start, end, field(kind), tier, field(r.QName), field(r.Sig)})
-		if len(r.Meta) > 0 {
+		meta := r.Meta
+		if page.Query.Pattern == "" {
+			meta = fsSymbolOutlineMeta(meta)
+		}
+		if len(meta) > 0 {
 			if out.Meta == nil {
 				out.Meta = map[string]map[string]any{}
 			}
-			out.Meta[strconv.Itoa(i)] = r.Meta
+			out.Meta[strconv.Itoa(i)] = meta
 		}
 	}
 	if cut {
@@ -244,12 +249,25 @@ func fsSymbolJSONRender(page fsSymbolPage, lim fsLimits, shown int) ([]byte, err
 	return json.Marshal(out)
 }
 
+// fsSymbolOutlineMeta is meta without the member preview, which outline
+// replies omit; meta itself is not modified.
+func fsSymbolOutlineMeta(meta map[string]any) map[string]any {
+	if _, ok := meta["fields"]; !ok {
+		return meta
+	}
+	out := maps.Clone(meta)
+	delete(out, "fields")
+	return out
+}
+
 // fsSymbolTextState carries the grouping context between rendered rows.
 type fsSymbolTextState struct {
 	started bool
 	tier    int
 	path    string
 	owner   string
+	// outline omits the member preview lines.
+	outline bool
 }
 
 // chunk renders r's lines: a tier section line when the tier changes, an
@@ -287,6 +305,10 @@ func (st *fsSymbolTextState) chunk(r wscodeindex.Row, n int) string {
 		line += "  [" + tags + "]"
 	}
 	b.WriteString(fsSymbolCut(line, n) + "\n")
+	// The preview shares the row's chunk, so paging keeps both or neither.
+	if fields, ok := r.Meta["fields"].(string); ok && fields != "" && !st.outline {
+		b.WriteString(fsSymbolCut("    fields: "+fsSymbolEscape(fields), n) + "\n")
+	}
 	return b.String()
 }
 
@@ -354,6 +376,9 @@ func fsSymbolMetaTags(meta map[string]any, n int) string {
 	}
 	keys := make([]string, 0, len(meta))
 	for k := range meta {
+		if k == "fields" {
+			continue // rendered on its own line
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -410,7 +435,7 @@ func formatFSSymbolText(page fsSymbolPage, lim fsLimits) (string, error) {
 	for i, r := range rows {
 		l.tiers[i] = fsSymbolTier(r.Tier)
 	}
-	var st fsSymbolTextState
+	st := fsSymbolTextState{outline: page.Query.Pattern == ""}
 	if lim.inDo {
 		for _, r := range rows {
 			l.chunks = append(l.chunks, st.chunk(r, 0))

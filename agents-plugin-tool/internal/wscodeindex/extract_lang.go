@@ -81,10 +81,12 @@ func (x *extractor) goTypeSpec(spec, anchor *gotreesitter.Node, s scope) {
 		for i, count := 0, typ.ChildCount(); i < count; i++ {
 			if c := typ.Child(i); c != nil && x.typ(c) == "field_declaration_list" {
 				d.sigTo = c.StartByte()
+				d.fields = x.goStructFields(c)
 			}
 		}
 	case "interface_type":
 		iface = typ
+		d.fields = x.goInterfaceMembers(typ)
 		for i, count := 0, typ.ChildCount(); i < count; i++ {
 			if c := typ.Child(i); c != nil && !c.IsNamed() && x.typ(c) == "{" {
 				d.sigTo = c.StartByte()
@@ -102,6 +104,45 @@ func (x *extractor) goTypeSpec(spec, anchor *gotreesitter.Node, s scope) {
 			x.emit(def{kind: kindMethod, name: x.name(x.field(m, "name")), node: m, decl: true}, inner)
 		}
 	}
+}
+
+// goStructFields previews a field_declaration_list: "name, name Type" per
+// named declaration and the type (with any "*") per embed, without tags.
+func (x *extractor) goStructFields(list *gotreesitter.Node) string {
+	var items []string
+	for _, f := range x.namedChildren(list, "field_declaration") {
+		typ := x.field(f, "type")
+		if typ == nil {
+			continue
+		}
+		var names []string
+		for i, count := 0, f.ChildCount(); i < count; i++ {
+			if c := f.Child(i); c != nil && c.IsNamed() && f.FieldNameForChild(i, x.language) == "name" {
+				names = append(names, x.name(c))
+			}
+		}
+		if len(names) == 0 {
+			items = append(items, x.fieldText(f, typ))
+			continue
+		}
+		items = append(items, strings.Join(names, ", ")+" "+x.fieldText(typ, nil))
+	}
+	return formatFieldsPreview(items)
+}
+
+// goInterfaceMembers previews an interface's embedded types and method names
+// in source order.
+func (x *extractor) goInterfaceMembers(iface *gotreesitter.Node) string {
+	var items []string
+	for _, m := range x.namedChildren(iface, "type_elem", "constraint_elem", "type_identifier", "qualified_type", "generic_type", "method_elem", "method_spec") {
+		switch x.typ(m) {
+		case "method_elem", "method_spec":
+			items = append(items, x.name(x.field(m, "name")))
+		default:
+			items = append(items, x.fieldText(m, nil))
+		}
+	}
+	return formatFieldsPreview(items)
 }
 
 // goReceiverType returns the receiver's base type name without pointer or
@@ -181,7 +222,7 @@ func (x *extractor) visitJSAnchored(n, anchor *gotreesitter.Node, ambient bool, 
 			return
 		}
 		body := x.field(n, "body")
-		if qname := x.emit(def{kind: kindType, name: x.name(x.field(n, "name")), node: n, anchor: anchor, body: body}, s); qname != "" && body != nil {
+		if qname := x.emit(def{kind: kindType, name: x.name(x.field(n, "name")), node: n, anchor: anchor, body: body, fields: x.jsFields(body)}, s); qname != "" && body != nil {
 			x.visit(body, s.member(qname, true))
 		}
 	case "type_alias_declaration", "enum_declaration":
@@ -203,10 +244,7 @@ func (x *extractor) visitJSAnchored(n, anchor *gotreesitter.Node, ambient bool, 
 	case "public_field_definition", "field_definition":
 		value := x.field(n, "value")
 		if isJSFunction(x.typ(value)) {
-			name := x.field(n, "name")
-			if name == nil {
-				name = x.field(n, "property")
-			}
+			name := x.jsFieldName(n)
 			x.emit(def{kind: kindMethod, name: x.name(name), node: n, anchor: anchor, body: x.field(value, "body")}, s)
 		}
 	case "lexical_declaration", "variable_declaration":
@@ -250,7 +288,7 @@ func (x *extractor) jsVariables(n, anchor *gotreesitter.Node, ambient bool, s sc
 			x.recoverBody(n, body, s)
 		case vt == "class":
 			body := x.field(value, "body")
-			if qname := x.emit(def{kind: kindType, name: name, node: d, anchor: a, sigFrom: sigFrom, body: body, prefix: prefix}, s); qname != "" && body != nil {
+			if qname := x.emit(def{kind: kindType, name: name, node: d, anchor: a, sigFrom: sigFrom, body: body, prefix: prefix, fields: x.jsFields(body)}, s); qname != "" && body != nil {
 				x.visit(body, s.member(qname, true))
 			}
 		default:
@@ -261,6 +299,35 @@ func (x *extractor) jsVariables(n, anchor *gotreesitter.Node, ambient bool, s sc
 			x.emit(def{kind: kind, name: name, node: d, anchor: a, sigFrom: sigFrom, prefix: prefix, decl: ambient}, s)
 		}
 	}
+}
+
+// jsFields previews a class or interface body's data members as name, "?"
+// and type annotation. Initializers are omitted, and function-valued fields
+// are left out since they are methods.
+func (x *extractor) jsFields(body *gotreesitter.Node) string {
+	var items []string
+	for _, f := range x.namedChildren(body, "property_signature", "public_field_definition", "field_definition") {
+		if isJSFunction(x.typ(x.field(f, "value"))) {
+			continue
+		}
+		item := x.fieldText(x.jsFieldName(f), nil)
+		if item == "" {
+			continue
+		}
+		if x.hasToken(f, "?") {
+			item += "?"
+		}
+		items = append(items, item+x.fieldText(x.field(f, "type"), nil))
+	}
+	return formatFieldsPreview(items)
+}
+
+// jsFieldName returns a field's name node; JavaScript calls it "property".
+func (x *extractor) jsFieldName(n *gotreesitter.Node) *gotreesitter.Node {
+	if name := x.field(n, "name"); name != nil {
+		return name
+	}
+	return x.field(n, "property")
 }
 
 func isJSFunction(typ string) bool {
