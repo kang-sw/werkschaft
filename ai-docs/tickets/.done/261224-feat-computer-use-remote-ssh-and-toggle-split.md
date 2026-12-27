@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ec72fc3fa3991964
 sage-review-completeness-reviewed: ec72fc3fa3991964
+completed: 2026-12-27
 ---
 
 # Remote Desktop Control via SSH (`ws/computer_use`) and Split Remote/Local Permission Toggles
@@ -208,3 +209,14 @@ The split grants, profile selection, MCP routing and SSH/SFTP execution are impl
 **Remaining to close Phase 1 to `.done/`:**
 1. Release upstream `gotto-hando v0.2.2` with the `bridge_relay.go` fix decoding base64 PNGs to `--out` when `--inline-captures` is unset (`(9759)=a`).
 2. Complete real-host Windows bridge acceptance (`(7581)`): follow [the Windows acceptance procedure](../../manuals/gotto-hando-windows.md#acceptance-procedure) from macOS with a user-started GUI-session `gotto-hando --bridge` (`>= 0.2.2`). Verify and record `session=bridge`, 1–4 validated PNGs (at most 10 MiB each), correct login-home `-f`/`--out` resolution and zero `.ws-computer-use/<id>` residue, Windows ACL mapping for `(8046)`, and `E_SESSION` (exit 4) with no input injected after the user stops the bridge.
+
+### Result (46b74da73c) - 2026-12-27
+
+Phase 1 passed real-host Windows acceptance for `(7581)`, `(8046)` and `(9759)=a`. Merge `82b378187b` delivered the split permissions and SSH/SFTP runner (T0, compatibility row 127). The checkpoint above records the automated checks and four large reviews of `96b0acdeb5..232ec428cb`. Acceptance required no code changes.
+
+- On macOS arm64, a temporary Go test overlay built the MCP package at `46b74da73c7722ab398e801e1895d77f4021c571`. The isolated server used the production agent runner with an inert model backend, a global Windows `exec.lock_profiles` entry and only remote control enabled. Each MCP `tools/call` selected `computer_use` with `target: "remote"`.
+- The ThinkPad ran `0.1.1` initially. After stopping the old bridge, we installed the [v0.2.2 Windows amd64 release](https://github.com/kang-sw/gotto-hando/releases/tag/v0.2.2) on the SSH account's PATH. The installed SHA-256 matched the release asset and SHA256SUMS (`6fafa4163811e5509a00627e2dd9f16243a576980b41ab9b6f7359dde3c89c16`). SSH `gotto-hando --version` returned `0.2.2`.
+- The temporary `WS261224BridgeAcceptance` task ran `gotto-hando --bridge` with interactive logon in Explorer's session 1. `["local", "qinfo"]` returned `session=bridge`, `ver=0.2.2`, one 1920×1080 display and exit 0. `["local", "cap"]` exited 0 and returned one SFTP attachment, 9,433 bytes (below 10 MiB). The MCP MIME type and byte sniff both yielded `image/png`, and full PNG decoding confirmed 1920×1080.
+- SSH started in `C:\Users\<user>` and SFTP in `/C:/Users/<user>`. Both actions read login-home-relative `-f` sequences. The capture reported `--out` directory `.ws-computer-use/1798358732-241f0c02cff0e967a46128f6dbaa4d1a` and a PNG in that same directory. SFTP `ls -lan .` showed the newly created parent as `drwx------`. PowerShell `Get-Acl` showed inherited FullControl only for the login account, SYSTEM and Administrators. Everyone, Users and Authenticated Users had no write grants. No ACL repair was needed.
+- After task shutdown and removal, we verified zero bridge processes and repeated remote `qinfo`. It returned `E_SESSION`, `[remote bridge diagnostic]`, “Nothing was injected”, remote readiness `[qinfo exit 4]` and `[exit 4]`. The three MCP results contained four OpenSSH key exchange warnings (one per action and one for the readiness probe) and zero cleanup or held-key warnings.
+- PowerShell `Get-ChildItem -Force` counted zero entries in the parent after each of the three calls. We removed the empty parent and verified no task, process, installer staging directory or System32 call directory remained. The ThinkPad was released with `0.2.2` installed and the bridge off.
