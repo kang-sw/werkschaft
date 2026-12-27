@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: ff298ee76bd0cd7e
 sage-review-completeness-reviewed: ff298ee76bd0cd7e
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # A held draft cannot be edited or kept when its text attachment belongs to another window
@@ -114,3 +115,24 @@ missing and the action ends with `Recovery attachment bytes unavailable`.
 - If the browser lane's allow-list (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`,
   Phase 2; path not yet landed on `develop`) has landed before close, remove the
   `TestCaptureHeldBrowser` entry.
+
+### Result (05abddd166) - 2026-12-27
+
+- `draftFilesIncomplete` lost its `mine` parameter and the held-version check passes no owner set
+  (`assets/dashboard-drafts-store.js`), so text and binary attachments count when their bytes are
+  present (8705). A file without bytes is still refused with the same error. `draftHasFile` keeps
+  `mine` for `restoreDraft`.
+- Retained notice (8720): `restoreDraft`'s owner-set check is unchanged, so installing a foreign
+  version still shows the `textfileslost`/`binfileslost` notice and re-restores the files under
+  fresh numbers, as foreign images do with `imgslost`.
+- `testdata/draft-merge.test.cjs` drives the held card's action for text and binary files, with and
+  without bytes. It failed on the old call site with `Recovery attachment bytes unavailable`. A
+  test of the predicate alone would not have caught the fault.
+- Browser allow-list (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`, Phase 2):
+  not landed at `c58c2d629e`, so there was no `TestCaptureHeldBrowser` entry to remove.
+- Verification at `05abddd166`: `TestCaptureHeldBrowser` PASS headless, `foreign=false` and
+  `foreign=true` both ran; `TestDraftRecoveryMerge`, `TestTextFileComposerClientSuite`,
+  `TestBinFileComposerClientSuite` PASS (`-tags browser`); Node draft-merge ok, textfiles 14/14,
+  binfiles 36/36; `TestCSSClassesDoNotCollideAcrossModules`, `TestScriptLineStartMetadata`,
+  `TestJSTestwaitRatchet` PASS.
+- Review: `lite` plus medium performance, both clean.
