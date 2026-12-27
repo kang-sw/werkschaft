@@ -443,7 +443,7 @@ func TestWireDescTag(t *testing.T) {
 		t.Fatalf("WireDesc interpolation lost: ok=%v expr=%s", ok, expr)
 	}
 
-	// Empty @wireDesc and param-level @wireDesc must fail.
+	// Empty @wireDesc must fail.
 	for _, tc := range []struct {
 		name      string
 		source    string
@@ -453,11 +453,6 @@ func TestWireDescTag(t *testing.T) {
 			name:      "empty_wireDesc",
 			source:    "declare namespace ws { " + strings.Replace(header, "*/", "* @wireDesc\n */", 1) + " function x(): string; }",
 			wantError: "@wireDesc requires a non-empty description",
-		},
-		{
-			name:      "param_wireDesc",
-			source:    "declare namespace ws { " + header + " function x(args: { /** @wireDesc Short. */ a: string }): string; }",
-			wantError: "unknown JSDoc tag @wireDesc",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -529,6 +524,63 @@ func TestWireOmitTag(t *testing.T) {
 			source:    "declare namespace ws { " + header + " function x(args: { nested?: { /** Prose.\n * @wireOmit\n */ inner: string } }): string; }",
 			wantError: "unknown JSDoc tag @wireOmit",
 		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := generate(t, tc.source)
+			if b != nil || err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("wanted error containing %q, got out=%s err=%v", tc.wantError, b, err)
+			}
+		})
+	}
+}
+
+func TestParamWireDescTag(t *testing.T) {
+	source := "declare namespace ws { " + header + ` function sample(args: {
+  /** Full string prose up to ` + "${wsusercmd.MaxCommands}" + `.
+   * @wireDesc Short up to ` + "${wsusercmd.MaxCommands}" + `.
+   */
+  text: string;
+  /** Full raw prose.
+   * @wireDesc Short raw.
+   * @rawSchema {"anyOf":[{"type":"string"},{"type":"null"}]}
+   */
+  raw?: string | null;
+  /** Untagged raw prose.
+   * @rawSchema {"type":"boolean","title":"plain"}
+   */
+  plain?: boolean;
+}): string; }`
+	out, err := generate(t, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		`"text": stringProperty("Short up to " + fmt.Sprint(wsusercmd.MaxCommands) + ".")`,
+		`{Name: "text", TSType: "string", Optional: false, Description: "Full string prose up to " + fmt.Sprint(wsusercmd.MaxCommands) + ".", WireDesc: "Short up to " + fmt.Sprint(wsusercmd.MaxCommands) + "."}`,
+		`"raw": map[string]any{"anyOf": []any{map[string]string{"type": "string"}, map[string]any{"type": "null"}}, "description": "Short raw."}`,
+		`Description: "Full raw prose.", WireDesc: "Short raw."}`,
+		`"plain": map[string]string{"title": "plain", "type": "boolean"}`,
+		`Description: "Untagged raw prose."}`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %s in:\n%s", want, s)
+		}
+	}
+
+	withTags := func(tags string) string {
+		return "declare namespace ws { " + header + " function x(args: { /** Prose.\n" + tags + "\n */ a: string }): string; }"
+	}
+	for _, tc := range []struct {
+		name      string
+		source    string
+		wantError string
+	}{
+		{"empty", withTags(" * @wireDesc"), "@wireDesc requires a non-empty description"},
+		{"with_wireOmit", withTags(" * @wireDesc Short.\n * @wireOmit"), "@wireDesc and @wireOmit are mutually exclusive"},
+		{"with_emptyDescription", withTags(" * @wireDesc Short.\n * @emptyDescription"), "@wireDesc and @emptyDescription are mutually exclusive"},
+		{"with_schemaRef", withTags(" * @wireDesc Short.\n * @schemaRef schema()"), "@wireDesc and @schemaRef are mutually exclusive"},
+		{"nested_object_property", "declare namespace ws { " + header + " function x(args: { nested?: { /** Prose.\n * @wireDesc Short.\n */ inner: string } }): string; }", "unknown JSDoc tag @wireDesc"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := generate(t, tc.source)

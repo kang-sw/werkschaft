@@ -31,15 +31,16 @@ func toolDefinitionNamed(t *testing.T, name string) map[string]any {
 
 // TestFSGrepSchemaHasNoSymbolParams: fs.grep is a pure text grep. Its wire
 // schema declares neither kind nor match_in and its return shape is
-// TextGrep only; code.symbols (Tier 2) owns SymbolGrep and both params.
+// TextGrep only; code.symbols (Tier 1) owns SymbolGrep and both params.
 func TestFSGrepSchemaHasNoSymbolParams(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, shape  string
 		symbolParams bool
+		tier         ToolTier
 	}{
-		{"fs.grep", "TextGrep", false},
-		{"code.symbols", "SymbolGrep", true},
+		{"fs.grep", "TextGrep", false, ToolTierOnDemand},
+		{"code.symbols", "SymbolGrep", true, ToolTierCore},
 	} {
 		schema, _ := toolDefinitionNamed(t, tc.name)["inputSchema"].(map[string]any)
 		properties, _ := schema["properties"].(map[string]any)
@@ -49,8 +50,8 @@ func TestFSGrepSchemaHasNoSymbolParams(t *testing.T) {
 			}
 		}
 		meta, ok := ToolCatalogMetadata(tc.name)
-		if !ok || meta.Tier != 2 || !strings.HasPrefix(meta.ReturnShape, tc.shape+";") {
-			t.Errorf("%s catalog: ok=%v tier=%d shape=%.40q, want tier 2 %s", tc.name, ok, meta.Tier, meta.ReturnShape, tc.shape)
+		if !ok || meta.Tier != tc.tier || !strings.HasPrefix(meta.ReturnShape, tc.shape+";") {
+			t.Errorf("%s catalog: ok=%v tier=%d shape=%.40q, want tier %d %s", tc.name, ok, meta.Tier, meta.ReturnShape, tc.tier, tc.shape)
 		}
 		if tc.name == "fs.grep" && strings.Contains(meta.ReturnShape, "SymbolGrep") {
 			t.Errorf("fs.grep still advertises SymbolGrep: %s", meta.ReturnShape)
@@ -83,6 +84,9 @@ func TestCodeSymbolsSchemaKindUnionFitsCap(t *testing.T) {
 			t.Errorf("%s code.symbols schema %d B over the %d B cap", v.label, size, toolSchemaByteCap)
 		}
 	}
+	if desc, _ := tool["description"].(string); strings.HasSuffix(desc, "See ws/doc.") {
+		t.Errorf("code.symbols wire description still points to ws/doc: %s", desc)
+	}
 	data, err := json.Marshal(tool["inputSchema"])
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +108,7 @@ func TestCodeSymbolsSchemaKindUnionFitsCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	kind := schema.Properties["kind"]
-	if len(kind.AnyOf) != 2 || kind.Description != "" {
+	if len(kind.AnyOf) != 2 || kind.Description == "" || schema.Properties["match_in"].Description == "" {
 		t.Fatalf("kind wire schema: %s", data)
 	}
 	single, list := kind.AnyOf[0], kind.AnyOf[1]
@@ -171,7 +175,7 @@ func TestCodeSymbolsDocKeepsFullKindUnion(t *testing.T) {
 	if !strings.Contains(kind.Type, "Array<") || !strings.Contains(detail.Signature, "Array<") {
 		t.Fatalf("ws/doc drops Array<...>: %s / %s", kind.Type, detail.Signature)
 	}
-	// The full prose survives @wireOmit in ws/doc.
+	// The full prose survives @wireDesc in ws/doc.
 	for _, want := range []string{"possible_call > import > type_ref > ref", "200 candidate files", "[syntactic-call]"} {
 		if !strings.Contains(kind.Description, want) {
 			t.Fatalf("ws/doc kind prose lacks %q: %s", want, kind.Description)

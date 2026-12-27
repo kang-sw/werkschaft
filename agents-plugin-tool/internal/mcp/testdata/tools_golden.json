@@ -6982,7 +6982,7 @@
     "name": "router.escalate_to_lead"
   },
   {
-    "description": "Tree-sitter symbols: omit pattern for a file/dir outline; with pattern find definitions, or AST-classified calls/imports/refs and code/comment/string zones. Line-range rows, limit 20 (outline 100). Raw text: fs.grep. See ws/doc.",
+    "description": "Tree-sitter symbols: omit pattern for a file/dir outline; with pattern find definitions, or AST-classified calls/imports/refs and code/comment/string zones. Line-range rows, limit 20 (outline 100). Raw text: fs.grep.",
     "inputSchema": {
       "properties": {
         "case_insensitive": {
@@ -7027,7 +7027,8 @@
               },
               "type": "array"
             }
-          ]
+          ],
+          "description": "def(default)|type|fn|...; possible_call|ref|import|type_ref need pattern"
         },
         "limit": {
           "type": "integer"
@@ -7036,6 +7037,7 @@
           "type": "boolean"
         },
         "match_in": {
+          "description": "definitions only",
           "enum": [
             "name",
             "signature",

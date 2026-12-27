@@ -42,7 +42,10 @@
 // collapsed onto one line and rejects top-level type, interface or namespace
 // declarations. Function-only @wireDesc replaces the wire tool description while
 // preserving the full JSDoc prose in DocDescription and recording the wire text
-// in WireDesc. Parameter-only @wireOmit (no value) omits the property's wire
-// schema description while retaining its full prose and setting WireOmit in
-// catalog metadata.
+// in WireDesc. On a top-level parameter, @wireDesc likewise replaces only the
+// property's wire schema description (including a @rawSchema one), retaining the
+// full prose in Description and recording WireDesc; it excludes @wireOmit,
+// @emptyDescription and @schemaRef. Parameter-only @wireOmit (no value) omits the
+// property's wire schema description while retaining its full prose and setting
+// WireOmit in catalog metadata.
 package toolgen
