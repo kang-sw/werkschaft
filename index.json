@@ -248,7 +248,14 @@
       "registered_at": "2026-12-14T10:47:36Z"
     },
     "261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree": {
-      "registered_at": "2026-12-14T06:59:10Z"
+      "registered_at": "2026-12-14T06:59:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T05:54:20Z"
+      }
     },
     "261214-refactor-legacy-go-testwait-baseline-burndown": {
       "registered_at": "2026-12-14T10:47:58Z"
