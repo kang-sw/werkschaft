@@ -1,6 +1,7 @@
 // Run by TestCompanionStateMachineStudioBrowser: Rig Studio's Event Simulator
-// on a local VRM pack that starts without a state-machine.js, with the docked
-// stage open in a second tab. Agent file writes go through the Go side
+// on a local VRM pack that starts without a state-machine.js of its own (it
+// inherits the built-in default conductor), with the docked stage open in a
+// second tab. Agent file writes go through the Go side
 // ("QA" lines on stdout, acks with the binding's <ws-studio-context> on stdin).
 "use strict";
 const assert = require("node:assert/strict");
@@ -50,10 +51,9 @@ async function waitSim(page, key, want, timeout = 20_000) {
     });
 }
 
-/** The next validation POST and its parsed body. */
-async function nextValidation(page, etag) {
-  const response = await page.waitForResponse(r => new URL(r.url()).pathname === VALIDATION && r.request().postDataJSON()?.etag === etag, { timeout: 30_000 });
-  return { status: response.status(), body: response.request().postDataJSON() };
+/** Waits for a beat in the simulator log; the intent panel only holds the latest tick. */
+async function waitBeat(page, beat) {
+  await page.waitForFunction(beat => [...document.querySelectorAll("#studioSimLog li")].some(li => li.textContent.includes(beat)), beat);
 }
 
 async function studioReady(page) {
@@ -90,24 +90,6 @@ async function stageReports(page, from, status) {
     .catch(async error => { throw new Error("stage reports " + JSON.stringify(await page.evaluate(() => window.__smReports)) + " want " + status + ": " + error.message); });
 }
 
-let token = 0;
-async function postLead(page, activity, kind) {
-  const frame = page.frames().find(f => new URL(f.url()).pathname === "/s/" + STAGE_RID && f !== page.mainFrame());
-  assert.ok(frame, "session frame for " + STAGE_RID);
-  await frame.evaluate(({ rid, activity, kind, token }) => {
-    window.parent.postMessage({
-      wsShell: "companion-context", sessionId: rid, routeKind: "session", harness: "claude", model: "",
-      activity, openAskCount: 0, runningSubagents: 0, events: [{ kind, token }], landmarks: {},
-      rightColActive: false, drawerOpen: false, sessionInactive: false,
-    }, location.origin);
-  }, { rid: STAGE_RID, activity, kind, token: "sm-studio-" + (++token) });
-}
-
-async function waitScenario(page, want) {
-  await page.waitForFunction(want => document.querySelector(".ws-companion")?.dataset.scenario === want, want, { timeout: 5_000 })
-    .catch(async error => { throw new Error("scenario " + JSON.stringify(await page.evaluate(() => document.querySelector(".ws-companion")?.dataset.scenario)) + " want " + want + ": " + error.message); });
-}
-
 async function shot(page, name) {
   fs.mkdirSync(shots, { recursive: true });
   const file = path.join(shots, name + ".png");
@@ -139,22 +121,22 @@ async function shot(page, name) {
     await page.bringToFront();
     await page.goto(base + "/companion/studio?pack=" + packID);
     await studioReady(page);
-    await waitSim(page, "script", "no");
+    await waitSim(page, "script", "yes");
     assert.equal(await sim(page).isVisible(), false, "the simulator starts closed");
     await page.locator('[data-drawer-tab="sm"]').click();
     assert.equal(await sim(page).isVisible(), true);
     assert.equal(await page.locator('[data-drawer-tab="sm"]').getAttribute("aria-selected"), "true");
-    await waitSim(page, "status", "builtin");
-    assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), true, "a script-less fork offers Start from built-in");
+    await waitSim(page, "status", "active");
+    assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), false, "an inherited script leaves nothing to start from built-in");
     assert.equal(await page.locator('[data-sim-action="retry"]').isVisible(), false);
 
-    // Presets: the built-in engine's beat shows as live intent JSON.
+    // Presets: the inherited conductor's beat shows as live intent JSON.
     await page.locator('[data-sim-preset="approval"]').first().click();
     await page.waitForFunction(() => document.getElementById("studioSimIntent")?.dataset.empty === "false");
-    assert.equal(JSON.parse(await page.locator("#studioSimIntent").textContent()).id, "attention_point");
-    assert.match(await page.locator(".rsa-sim-meta").textContent(), /approval.*ms/);
+    await waitBeat(page, "base=clap_attention@");
+    assert.match(await page.locator(".rsa-sim-meta").textContent(), /update.*ms/);
     await page.locator('[data-sim-preset="lead_replying"]').first().click();
-    await page.waitForFunction(() => /working_tatata/.test(document.getElementById("studioSimIntent")?.textContent || ""));
+    await waitBeat(page, "base=laptop_work@");
     await page.locator("#studioSim details").first().evaluate(el => el.open = true);
     await page.locator('[data-sim-preset="evening"]').first().click();
     await page.waitForFunction(() => /"timeOfDay": "evening"/.test(document.getElementById("studioSim")?.textContent || ""));
@@ -168,8 +150,7 @@ async function shot(page, name) {
     await page.locator("#studioSimJson").fill('{"kind":"lead:error","payload":{"failures":1}}');
     await page.locator('[data-sim-action="dispatch"]').click();
     await page.locator(".rsa-sim-reject").waitFor({ state: "hidden" });
-    await page.waitForFunction(() => /gloom_fail/.test(document.getElementById("studioSimIntent")?.textContent || ""));
-    assert.equal(await page.locator(".rsa-sim-source").textContent(), "lead:error");
+    await waitBeat(page, "overlays=reaction:head_shake@");
 
     // Sequence dry run: one row per step, every event kind, a passing verdict.
     await page.locator('[data-sim-action="sequence"]').click();
@@ -178,49 +159,28 @@ async function shot(page, name) {
     assert.equal(kinds.length, SMOKE_SEQUENCE.length);
     assert.deepEqual([...new Set(kinds.filter(kind => kind !== "tick"))].sort(), expectedEventKinds, "every event kind");
     await shot(page, "studio-sim-dark");
-    console.log("simulator: presets, custom JSON, sequence table verified on the built-in engine");
-
-    // Start from built-in: GET the reference, PUT it with If-Match.
-    const rev = await page.evaluate(() => window.WsCompanion._rigStudio.state.rev);
-    const reference = await page.evaluate(async () => (await fetch("/api/companion/state-machine/reference.js")).text());
-    const putRequest = page.waitForRequest(r => r.method() === "PUT" && new URL(r.url()).pathname === "/api/companion/packs/" + packID + "/state-machine");
-    const stageMark = await stage.evaluate(() => window.__smReports.length);
-    await page.locator('[data-sim-action="start-builtin"]').click();
-    const put = await putRequest;
-    assert.equal(put.headers()["if-match"], '"' + rev + '"');
-    assert.equal(put.headers()["content-type"], "application/javascript");
-    assert.equal(put.postData(), reference, "the PUT body is the reference script");
-    const putBody = await (await put.response()).json();
-    assert.equal(putBody.ok, true);
-    const first = await nextValidation(page, putBody.etag);
-    assert.equal(first.status, 204);
-    assert.equal(first.body.ok, true, "the reference passes its smoke run: " + JSON.stringify(first.body.errors));
-    assert.equal(first.body.packId, packID);
-    assert.equal(first.body.steps.length, SMOKE_SEQUENCE.length);
-    await waitSim(page, "script", "yes");
-    await waitSim(page, "status", "active");
-    assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), false);
-    assert.match((await host({ op: "context" })).context, /last_validation_error: \(none\)/);
-    // The docked stage had no engine; the channel message attaches the script.
-    await stageReports(stage, stageMark, "active");
-    console.log("start from built-in: PUT, smoke, validation, stage attach verified");
+    console.log("simulator: presets, custom JSON, sequence table verified on the inherited default conductor");
 
     // An agent edit + Notify: SSE -> hot swap -> smoke -> POST -> binding.
+    const inheritedEtag = await simData(page, "etag");
+    assert.ok(inheritedEtag, "the inherited script has an etag");
     let mark = await stage.evaluate(() => window.__smReports.length);
-    let validation = page.waitForResponse(r => new URL(r.url()).pathname === VALIDATION, { timeout: 30_000 });
+    // The inherited script may still report its own smoke run: wait for the edit's.
+    const reload = stage.waitForResponse(r => new URL(r.url()).pathname === "/api/companion/packs/" + packID + "/state-machine"
+      && new URL(r.url()).searchParams.get("rev") !== inheritedEtag);
+    let validation = page.waitForResponse(r => new URL(r.url()).pathname === VALIDATION && r.request().postDataJSON()?.etag !== inheritedEtag, { timeout: 30_000 });
     let ack = await host({ op: "agent", raw: SCRIPT_V2 });
     assert.equal(ack.error, undefined);
     let posted = (await validation).request().postDataJSON();
     assert.equal(posted.ok, true);
-    assert.notEqual(posted.etag, putBody.etag);
+    assert.notEqual(posted.etag, inheritedEtag);
     await waitSim(page, "etag", posted.etag);
     assert.match((await host({ op: "context" })).context, /last_validation_error: \(none\)/);
+    // SCRIPT_V2 speaks the legacy onEvent contract, which the stage hands off
+    // to the default conductor: its reload shows in the fetch and the report,
+    // never as an sm_studio_v2 scenario.
+    assert.equal(new URL((await reload).url()).searchParams.get("rev"), posted.etag);
     await stageReports(stage, mark, "active");
-    await stage.bringToFront();
-    await postLead(stage, "replying", "session.replying");
-    await waitScenario(stage, "sm_studio_v2");
-    await postLead(stage, "idle", "session.idle");
-    await page.bringToFront();
     await page.locator('[data-sim-preset="lead_replying"]').first().click();
     await page.waitForFunction(() => /sm_studio_v2/.test(document.getElementById("studioSimIntent")?.textContent || ""));
     console.log("agent edit: SSE hot swap, validation and docked-stage reload verified");
@@ -266,7 +226,7 @@ async function shot(page, name) {
     await shot(page, "studio-sim-light");
 
     assert.deepEqual(errors, [], "page errors: " + errors.join("\n"));
-    console.log("PASS state-machine Studio: built-in simulator / start-from-built-in / SSE smoke+validation / watchdog / sm-error log / stage hot-swap / themes");
+    console.log("PASS state-machine Studio: inherited-conductor simulator / SSE smoke+validation / watchdog / sm-error log / stage hot-swap / themes");
   } catch (error) {
     console.error("DIAG", JSON.stringify({
       sim: await page.evaluate(() => ({ ...document.getElementById("studioSim")?.dataset })).catch(() => null),
