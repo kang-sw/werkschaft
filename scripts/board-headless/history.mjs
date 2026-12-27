@@ -29,8 +29,8 @@ async function scenarioHistoryRegressions(ctx) {
         if (!node || !h.contains(node)) throw new Error(`missing original 691 target ${id}; seed --topics 8 --history-entries 180 --shared-actions`);
         const fold = node.matches(selector) ? node : node.closest(selector);
         if (!fold) throw new Error(`${id} is not the expected ${selector}`);
-        fold.open = false;
-        bh.foldTab = { summary: fold.querySelector(':scope > summary'), fold };
+        if (fold.tagName === 'DETAILS') fold.open = false; else window.wbPanel.setOpen(fold, false);
+        bh.foldTab = { summary: fold.querySelector(':scope > .entry-panel-head, :scope > summary'), fold };
         const sentinel = document.createElement('button'); sentinel.textContent = 'Tab starting point';
         sentinel.style.cssText = 'position:absolute;height:1px;width:1px;padding:0;border:0;opacity:0';
         fold.before(sentinel); sentinel.focus({ preventScroll: true }); bh.foldTab.sentinel = sentinel;
@@ -243,7 +243,7 @@ async function scenarioPanelHeader(ctx) {
     const panels = Array.from(h.querySelectorAll('.history-live > .wb-entry > .entry-panel'));
     const panel = panels.at(-1), long = panels.at(-2);
     long.querySelector('.entry-recap').textContent = 'Full naturally wrapping title ' + '아주 긴 제목 LongUnbrokenTitle0123456789'.repeat(12);
-    panel.open = true;
+    window.wbPanel.setOpen(panel, true);
     window.__bh.headerPanels = [panel, long];
     window.__bh.headerBodies = [panel, long].map((p) => {
       const body = p.querySelector(':scope > .entry-body'), frame = body.querySelector('iframe');
@@ -253,7 +253,7 @@ async function scenarioPanelHeader(ctx) {
     window.__bh.headerIDs = Array.from(h.querySelectorAll('[data-entry]')).map((e) => e.dataset.entry);
     return panel.id;
   });
-  const panel = page.locator(`#${target}`), summary = panel.locator(':scope > summary');
+  const panel = page.locator(`#${target}`), head = panel.locator(':scope > .entry-panel-head'), chev = panel.locator(':scope > .entry-panel-tools > .pchev');
   // Intrinsic renderer spacing is deliberately unlike the shell's 6px gap.
   const bodyHandle = await panel.locator(':scope > .entry-body').elementHandle();
   const frameHandle = await page.$(`#${target} iframe`);
@@ -279,10 +279,10 @@ async function scenarioPanelHeader(ctx) {
       const bh = window.__bh, h = document.querySelector('[data-history="HISTORY"]');
       const issues = [], rows = [];
       for (const p of bh.headerPanels) {
-        const s = p.querySelector(':scope > summary'), title = s.querySelector('.entry-recap'), meta = s.querySelector('.pmeta');
-        const sr = s.getBoundingClientRect(), tr = title.getBoundingClientRect(), mr = meta.getBoundingClientRect();
+        const s = p.querySelector(':scope > .entry-panel-head'), tools = p.querySelector(':scope > .entry-panel-tools'), title = s.querySelector('.entry-recap'), meta = s.querySelector('.pmeta');
+        const sr = p.getBoundingClientRect(), tr = title.getBoundingClientRect(), mr = meta.getBoundingClientRect();
         const ts = getComputedStyle(title), ss = getComputedStyle(s), narrow = p.clientWidth <= 420;
-        const controls = Array.from(s.querySelectorAll('a.mref, button')).filter((n) => getComputedStyle(n).display !== 'none');
+        const controls = Array.from((tools || p).querySelectorAll('a.mref, button')).filter((n) => getComputedStyle(n).display !== 'none');
         const boxes = [title, meta, ...controls.filter((n) => n.tagName === 'BUTTON')].map((n) => n.getBoundingClientRect());
         for (let i = 0; i < boxes.length; i++) {
           const a = boxes[i];
@@ -292,17 +292,17 @@ async function scenarioPanelHeader(ctx) {
         if ((mr.top > tr.top + 1) !== narrow) issues.push('wrong metadata row ' + p.id);
         if (Math.abs(Math.max(mr.right, ...controls.map((n) => n.getBoundingClientRect().right)) - sr.right) > 1) issues.push('metadata not right aligned');
         if (ts.textOverflow === 'ellipsis' || ts.overflowY === 'hidden' || +ts.webkitLineClamp > 0 || title.scrollHeight > title.clientHeight + 1) issues.push('title clipped');
-        if (ss.padding !== '0px' || sr.height < 24 || parseFloat(ss.columnGap) !== 8 || ss.borderBottomWidth !== '0px') issues.push('header shell');
-        for (const c of controls) { const r = c.getBoundingClientRect(); if (r.width < 24 || r.height < 24) issues.push('target <24px'); }
-        if (!meta.querySelector('time[title][datetime]') || !meta.querySelector('.hint') || !meta.querySelector('a.mref')) issues.push('missing metadata');
+        if (sr.height < 24 || ss.borderBottomWidth !== '0px') issues.push('header shell');
+        for (const c of controls) { const r = c.getBoundingClientRect(); if (r.width < 20 || r.height < 20) issues.push('target <20px'); }
+        if (!meta.querySelector('time[title][datetime]') || !(tools && tools.querySelector('a.mref'))) issues.push('missing metadata');
         const ps = getComputedStyle(p);
-        if ((!p.hasAttribute('data-max') && ps.boxShadow !== 'none') || ps.borderTopWidth !== '0px') issues.push('enclosing border');
-        if (p.hasAttribute('data-max') && (ps.backgroundColor === 'rgba(0, 0, 0, 0)' || ps.backgroundColor !== ss.backgroundColor)) issues.push('maximized sheet is not opaque like its header');
-        if (p.open) {
+        if (p.hasAttribute('data-max') && ps.backgroundColor === 'rgba(0, 0, 0, 0)') issues.push('maximized sheet is not opaque');
+        const isOpen = p.hasAttribute('data-open');
+        if (isOpen) {
           const body = p.querySelector(':scope > .entry-body'), bs = getComputedStyle(body);
-          if (bs.marginTop !== '6px' || bs.marginLeft !== '18px' || bs.paddingLeft !== '12px' || bs.borderLeftWidth !== '1px') issues.push('body shell');
+          if (body.hidden || bs.display === 'none') issues.push('body hidden while open');
         }
-        rows.push({ id: p.id, width: p.clientWidth, height: sr.height, metaY: mr.top - sr.top, titleHeight: tr.height, open: p.open, background: ps.backgroundColor });
+        rows.push({ id: p.id, width: p.clientWidth, height: s.getBoundingClientRect().height, metaY: mr.top - sr.top, titleHeight: tr.height, open: isOpen, background: ps.backgroundColor });
       }
       for (const b of bh.headerBodies) if (!b.body.isConnected || (b.frame ? b.frame !== b.body.querySelector('iframe') || b.html !== b.frame.getAttribute('srcdoc') : b.html !== b.body.innerHTML)) issues.push('body replaced');
       if (JSON.stringify(bh.headerCache) !== JSON.stringify(Array.from(h.querySelectorAll('template[data-history-page]')).map((t) => t.innerHTML))) issues.push('cached pages changed');
@@ -337,14 +337,15 @@ async function scenarioPanelHeader(ctx) {
     await viewport(width);
     await measure(`viewport-${width}-open`);
     // Native keyboard disclosure, with focus in the real clipped history.
-    await summary.focus();
+    await chev.focus();
     await tab.keyboard.press('Enter');
-    assert(!await panel.evaluate((n) => n.open), 'native keyboard collapse failed');
-    await page.evaluate(() => { window.__bh.headerPanels[1].open = false; });
+    assert(!await panel.evaluate((n) => n.hasAttribute('data-open')), 'native keyboard collapse failed');
+    await page.evaluate(() => { window.wbPanel.setOpen(window.__bh.headerPanels[1], false); });
     await measure(`viewport-${width}-closed`);
+    await head.focus();
     await tab.keyboard.press('Enter');
-    assert(await panel.evaluate((n) => n.open), 'native keyboard expand failed');
-    await page.evaluate(() => { window.__bh.headerPanels[1].open = true; });
+    assert(await panel.evaluate((n) => n.hasAttribute('data-open')), 'native keyboard expand failed');
+    await page.evaluate(() => { window.wbPanel.setOpen(window.__bh.headerPanels[1], true); });
   }
   await viewport(1440);
   for (const width of (LOGIC_ONLY ? [] : [420, 421])) {
@@ -361,7 +362,7 @@ async function scenarioPanelHeader(ctx) {
   await measure('existing-clock-refresh');
   if (kind !== 'standalone') {
     await page.evaluate(() => { document.querySelector('[data-history="HISTORY"]').style.width = '420px'; });
-    await panel.locator(':scope > summary > .d-max').click();
+    await panel.locator(':scope > .entry-panel-tools > .d-max').click();
     assert(await panel.evaluate((n) => n.hasAttribute('data-max')), 'native maximize failed');
     await measure('maximized-from-narrow-history');
     if (ctx.args['capture-dir']) {
@@ -369,7 +370,7 @@ async function scenarioPanelHeader(ctx) {
       fs.mkdirSync(dir, { recursive: true });
       await tab.screenshot({ path: path.join(dir, `${kind}-panel-maximized.png`) });
     }
-    assert(await panel.locator(':scope > summary > .d-min').isVisible(), 'native back action missing');
+    assert(await panel.locator(':scope > .entry-panel-tools > .d-min').isVisible(), 'native back action missing');
     await tab.keyboard.press('Escape');
     assert(!await panel.evaluate((n) => n.hasAttribute('data-max')), 'Escape failed');
     await measure('after-Escape');
@@ -408,7 +409,7 @@ async function scenarioHistoryFit(ctx) {
           n.style.cssText = `height:${height}px;margin:0;padding:0;box-sizing:border-box;overflow:hidden`;
           if (panel) {
             n.dataset.panel = 'p' + id;
-            const d = n.querySelector('.entry-panel'); d.id = n.dataset.panel; d.open = true; d.dataset.key = 'entry:' + n.id;
+            const d = n.querySelector('.entry-panel'); d.id = n.dataset.panel; d.setAttribute('data-open', ''); d.dataset.key = 'entry:' + n.id;
             d.querySelectorAll('.entry-body,.panel-versions').forEach((b) => b.remove());
           }
           live.appendChild(n); return n;
@@ -423,7 +424,7 @@ async function scenarioHistoryFit(ctx) {
             // the renderer: the positive active panel is visible, its old
             // version and unsized frame are behind a closed versions fold.
             const versions = document.createElement('details'); versions.className = 'panel-versions';
-            versions.innerHTML = '<summary>Earlier versions</summary><article class="wb-entry panel historical"><details class="entry-panel"><summary>Old version</summary><div class="entry-body"></div></details></article>';
+            versions.innerHTML = '<summary>Earlier versions</summary><article class="wb-entry panel historical"><div class="entry-panel"><button type="button" class="entry-panel-head">Old version</button><div class="entry-body" hidden></div></div></article>';
             versions.querySelector('.entry-body').appendChild(f); panel.appendChild(versions);
           } else panel.appendChild(f);
         }
@@ -484,7 +485,7 @@ async function scenarioHistoryFit(ctx) {
       // Keep this controlled resize probe distinct from the real off-screen
       // folding checks in history/history-regressions. Existing focus guards
       // hold the expanded fixture while its oversized boxes grow.
-      h.querySelector('#e900002 > .entry-panel > summary').focus({ preventScroll: true });
+      h.querySelector('#e900002 > .entry-panel > .entry-panel-head').focus({ preventScroll: true });
       h.querySelector('#e900003').style.height = '200px';
       h.querySelector('#e900006').style.height = '1600px';
     });

@@ -260,11 +260,6 @@
     } else {
       if (!window.wbPanel && window.wbForm) window.wbForm();
       if (window.wbPanel) window.wbPanel.setOpen(n, true);
-      else {
-        n.setAttribute("data-open", "");
-        var eb = child(n, "entry-body");
-        if (eb) eb.hidden = false;
-      }
       n.parentNode.style.height = n.parentNode.getBoundingClientRect().height + "px";
       var sec = n.closest && n.closest("section.topic");
       var hosts = [];

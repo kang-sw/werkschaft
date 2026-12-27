@@ -146,9 +146,8 @@ section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-min { display
 .entry-panel:not([data-max]) > .entry-panel-tools > .d-min { display: none; }
 .entry-panel:not([data-open]):not([data-max]) > .entry-panel-tools > .d-zoom-grp { display: none; }
 .entry-panel[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: hidden; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); background: var(--wb-bg); grid-template-rows: auto auto auto auto auto minmax(0, 1fr) auto; }
-.entry-panel[data-max] > .entry-panel-head { cursor: default; }
 :not(.historical) > .entry-panel[data-max]:not(.msg) > :is(.entry-panel-head:hover, .entry-panel-head:hover ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
-.entry-panel[data-max] > .entry-panel-tools > :is(.pchev, .d-max, .ppin) { display: none; }
+.entry-panel[data-max] > .entry-panel-tools > :is(.d-max, .ppin) { display: none; }
 .entry-panel[data-max] > .entry-panel-tools > .d-min { display: inline-grid; height: 22px; }
 .entry-panel[data-max] > .entry-panel-tools > .d-zoom-grp { display: inline-flex; }
 .entry-panel[data-max] > .entry-panel-tools > .sheet-width { height: 22px; }

@@ -199,6 +199,25 @@ async function assertDashboardPairedLongNote(page, card) {
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
     s = await state(page);
     assert.deepEqual([s.max, s.open, s.body], [true, true, true], 'the head does not fold a maximized card');
+    // Pin maximized header-body click scrolling :scope > .entry-body to top
+    // for a non-framed body without folding (unified div.entry-panel[data-max]).
+    const pairedMaxScroll = await page.evaluate(sel => {
+      const p = document.querySelector(sel), b = p.querySelector(':scope > .entry-body');
+      const wasFramed = b.classList.contains('framed');
+      const pad = document.createElement('div');
+      pad.style.height = '2400px';
+      b.classList.remove('framed');
+      b.appendChild(pad);
+      b.scrollTop = 320;
+      const before = b.scrollTop;
+      p.querySelector(':scope > .entry-panel-head').click();
+      const after = b.scrollTop;
+      pad.remove();
+      if (wasFramed) b.classList.add('framed');
+      return { before, after, open: p.hasAttribute('data-open'), max: p.hasAttribute('data-max') };
+    }, card);
+    assert.equal(pairedMaxScroll.before > 0, true, 'maximized paired body scrolled before head click: ' + JSON.stringify(pairedMaxScroll));
+    assert.deepEqual([pairedMaxScroll.after, pairedMaxScroll.open, pairedMaxScroll.max], [0, true, true], 'maximized paired head click scrolls body to top without folding');
     const shell = await page.locator(card).elementHandle();
 
     await update('version');
@@ -218,6 +237,28 @@ async function assertDashboardPairedLongNote(page, card) {
     await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), card);
     s = await state(page);
     assert.deepEqual([s.max, s.open, s.position === 'fixed', s.body, s.band, s.dmin, s.dmax], [false, true, false, true, true, false, true], 'd-min returns the open card to the board');
+    // Verify the same maximized head-click scroll-to-top and no-fold contract on the standalone panel.
+    await page.locator(plain + ' > .entry-panel-tools > .d-max').click();
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-max'), plain);
+    const plainMaxScroll = await page.evaluate(sel => {
+      const p = document.querySelector(sel), b = p.querySelector(':scope > .entry-body');
+      const wasFramed = b.classList.contains('framed');
+      const pad = document.createElement('div');
+      pad.style.height = '2400px';
+      b.classList.remove('framed');
+      b.appendChild(pad);
+      b.scrollTop = 320;
+      const before = b.scrollTop;
+      p.querySelector(':scope > .entry-panel-head').click();
+      const after = b.scrollTop;
+      pad.remove();
+      if (wasFramed) b.classList.add('framed');
+      return { before, after, open: p.hasAttribute('data-open'), max: p.hasAttribute('data-max'), pchevHidden: getComputedStyle(p.querySelector(':scope > .entry-panel-tools > .pchev')).display === 'none' };
+    }, plain);
+    assert.equal(plainMaxScroll.before > 0, true, 'maximized standalone body scrolled before head click: ' + JSON.stringify(plainMaxScroll));
+    assert.deepEqual([plainMaxScroll.after, plainMaxScroll.open, plainMaxScroll.max, plainMaxScroll.pchevHidden], [0, true, true, true], 'maximized standalone head click scrolls body to top without folding and hides pchev');
+    await page.locator(plain + ' > .entry-panel-tools > .d-min').click();
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), plain);
     assert.deepEqual(errors, []);
     console.log('d-min returns the card');
   } finally { await browser.close(); }

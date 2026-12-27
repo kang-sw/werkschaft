@@ -75,7 +75,6 @@
           var next = !open;
           if (onIntend) onIntend(panel, next);
           setPanelOpen(panel, next);
-          syncExpanded(panel, next);
           return;
         }
         var sel2 = window.getSelection && window.getSelection();
