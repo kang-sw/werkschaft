@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsproctree"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -801,4 +803,102 @@ func TestRemoteMailCompactingHostedClassifyAndAdmit(t *testing.T) {
 		}
 		return false, fmt.Sprintf("sends=%v", ps[1].receivedSends())
 	})
+}
+
+func TestRemoteMailCutoverWake(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stale=%v", stale), func(t *testing.T) {
+			testRemoteMailCutoverWake(t, stale)
+		})
+	}
+}
+
+func testRemoteMailCutoverWake(t *testing.T, stale bool) {
+	t.Cleanup(wsproctree.InstallCutoverBackend(emptyCutoverBackend{}))
+	hello := cliHello(t)
+	config := wsconfig.Options{CacheHome: hello.Env["WS_CACHE_HOME"], ConfigHome: hello.Env["WS_CONFIG_HOME"]}
+	t.Setenv("WS_CACHE_HOME", config.CacheHome)
+	t.Setenv("WS_CONFIG_HOME", config.ConfigHome)
+	dir := filepath.Join(config.CacheHome, "dashboard")
+	keys := mcp.NewAgentKeyStore()
+	key, err := keys.MintLead(hello.Cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := wsmailbox.ReplyID(key)
+	now := time.Now().UTC().Format(time.RFC3339)
+	rec := wsagent.Record{ReplyID: id, WSKey: key, Root: hello.Cwd, CreatedAt: now, Backend: wsagent.BackendClaude, Profile: wsagent.LeadProfileClaude, Lead: true, HostPID: 424242}
+	if err := wsagent.WriteRecordForTest(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	row := wsdashboard.Registration{
+		ReplyID: id, Project: rec.Root, Harness: rec.Backend, Hosted: true, HostPID: rec.HostPID, RegisteredAt: now, HeartbeatAt: now,
+	}
+	if stale {
+		code, signal := 1, 9
+		row.HostExitCode, row.HostExitSignal = &code, &signal
+		row.HostExitReason, row.HostStoppedAt = "child_exited", "2020-01-01T00:00:00Z"
+	}
+	if err := wsdashboard.WriteRegistration(dir, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, wsdashboard.MinorFloorFile), []byte("0.56\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	backend := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+	backend.Backend = &companionTestBackend{}
+	runner := wsagent.NewRunner(wsagent.Options{Dir: dir, Config: config, Keys: keys, LeadKeys: keys, Log: io.Discard,
+		Alive: func(int) bool { return false }, Backends: map[string]wsagent.BackendRegistration{rec.Backend: backend},
+		WSMCP: func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "/unused/ws-mcp"}, nil },
+	})
+	remote := newRemoteMailbox(io.Discard)
+	wsmailbox.EnablePersistent()
+	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: dir, Version: "0.57.0", CutoverStopHolders: true, Agents: runner, Log: io.Discard,
+		Sessions: mcp.NewDashboardSessionSource(runnerProxyHost(t, runner).boards),
+		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			// The daemon still owns metadata and settlement. Ingress has no runner fallback.
+			if err := remote.open(dir, d, nil); err != nil {
+				t.Error(err)
+			}
+		},
+		BeforeUnlock: func() {
+			if err := remote.close(); err != nil {
+				t.Error(err)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(daemon.Close)
+	daemon.Index().Refresh()
+	if err := remote.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := remote.store.Load()
+	s.SetMeshContext(wsremote.MeshContext{HostID: "host-local"})
+	s.SetMeshGate(remoteMailMeshGate{})
+	if err := s.SetBinding(id, wsremote.RemoteBound); err != nil {
+		t.Fatal(err)
+	}
+	if sess, ok := daemon.Index().PeekSession(id); !ok || sess.HostPID != 0 || !sess.HostStopped || sess.HostExitCode != nil || sess.HostExitSignal != nil || sess.Lifecycle != wsdashboard.SessionAsleep || !daemon.RemoteSessionWakeable(id) {
+		t.Errorf("after crossing: indexed=%v pid=%d stopped=%v lifecycle=%s reason=%q", ok, sess.HostPID, sess.HostStopped, sess.Lifecycle, sess.HostExitReason)
+	}
+	if got := remote.classify(id); got != wsremote.AutoWake {
+		t.Errorf("unowned classify=%s, want AutoWake", got)
+	}
+	owned := newRemoteMailbox(io.Discard)
+	owned.runner = runner
+	owned.daemon.Store(daemon)
+	owned.ready.Store(true)
+	if got := owned.classify(id); got != wsremote.AutoWake {
+		t.Errorf("owned classify=%s, want AutoWake", got)
+	}
+	result, err := s.AdmitMesh(context.Background(), wsremote.MeshInbound{SrcHostID: "host-peer", MailID: strings.Repeat("a", 32), FromSession: "remote", ToSession: id, Text: "wake"})
+	if err != nil || result.Status != "delivered" || result.Reason != "" {
+		t.Errorf("mesh admission=%+v err=%v", result, err)
+	}
 }
