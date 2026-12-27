@@ -587,6 +587,9 @@
     "261227-bug-wb-panel-header-collapse-unify": {
       "registered_at": "2026-12-27T05:24:24Z"
     },
+    "261227-bug-wref-effectjump-closed-board-virtual-collapse": {
+      "registered_at": "2026-12-27T07:17:56Z"
+    },
     "261227-chore-browser-test-stale-expectations-batch-4": {
       "registered_at": "2026-12-26T22:54:51Z",
       "lease": {
