@@ -634,7 +634,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T03:08:45Z"
+        "touched_at": "2026-12-27T03:09:55Z",
+        "impl": {
+          "branch": "impl/develop/magma-idly-movie"
+        }
       }
     },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
