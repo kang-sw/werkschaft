@@ -362,6 +362,30 @@ test('an apron without any heights ends the grids early and leaves the view whol
   assert.deepEqual(hollow.batches, bare.batches);
 });
 
+test('without an apron the outermost heights reach on to the edge of their tile, but no further', async () => {
+  // The view cuts the corner where four tiles meet and misses the north-west one by a few metres.
+  const eye = { lat: 37.194062, lon: 128.479158 }, reach = { halfAngle: 41, near: 3980, nearRound: 1290, far: 29_600, farRound: 6000 };
+  const look = lookAt(eye, { altitude: 480, bearing: 214, pitch: -12, ...reach }), { x, y, width } = locate(eye, 11);
+  const east = (1754 - x) * width, north = (y - 796) * width, small = ({ grids }: Place) => grids.filter(grid => grid.width < 512 || grid.height < 512);
+  const bare = service(tile => tile.service === 'height' && tile.z < 11 ? { bytes: null } : undefined);
+  const place = await readPlace(look, bare.read, { ...options(), adapters: slope }), [rim, ...others] = small(place);
+  assert.ok(!bare.keys().includes('height/11/1753/795'));
+  // The slope is 1024 at this corner, and the samples around it are half a metre off.
+  assert.ok(Math.abs(heightSampler(place.grids)(east, north)! - 1024) <= 0.5);
+  assert.ok(rim && others.length === 0 && rim.width * rim.height <= 4 && !rim.samples.includes(noData));
+  assert.equal(heightSampler(place.grids)(east - 2 * rim.spacing, north + 2 * rim.spacing), undefined);
+  checkPlace(place);
+  // Coarser heights go first, so with them nothing is added.
+  assert.deepEqual(small(await readPlace(look, service().read, { ...options(), adapters: slope })), []);
+  // Two samples without a height at that corner are a real gap.
+  const holey: Adapters = { ...slope, heights: async bytes => {
+    const heights = await slope.heights(bytes, options().signal);
+    if (new TextDecoder().decode(bytes) === 'height/11/1754/795') for (const row of [510, 511]) heights.samples.fill(noData, row * 512, row * 512 + 2);
+    return heights;
+  } };
+  await assert.rejects(readPlace(look, bare.read, { ...options(), adapters: holey }), /heights are missing in the view/);
+});
+
 test('a gap in the apron can use up the last requests without failing the place', async () => {
   const eye = { lat: 59.1943, lon: 79.2917 }, look = lookAt(eye, { bearing: 90 }), { plan, total } = planned(look), lost = heightAt('8/183/75'), chain = upTo(lost, 3);
   assert.equal(total, 57);

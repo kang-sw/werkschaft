@@ -1,6 +1,6 @@
 import { provisionalView } from './bearing.ts';
-import { checkLook, checkPlace, checkSketch, limits } from './check.ts';
-import { checkHeights } from './coverage.ts';
+import { checkLook, checkPlace, checkSketch, countSamples, limits } from './check.ts';
+import { checkHeights, rimOf } from './coverage.ts';
 import { heightSampler } from './heights.ts';
 import { joinShapes } from './join.ts';
 import type { Credit, HeightGrid, Look, Place, Point, Sketch, View } from './place.ts';
@@ -31,7 +31,8 @@ const serviceAdapters: Adapters = {
  * With and without onSketch the same tiles are asked for in the same order, so
  * the places are equal. Missing or broken data rejects and is never made up.
  * Only missing heights beyond the view are left out, so there the grids end early
- * or have gaps.
+ * or have gaps. Without them the outermost heights of the view also stand for the
+ * half pixel up to the edge of their tile.
  * Once the signal aborts, the read rejects at once and drops what arrives late.
  */
 export async function readPlace(input: Look, read: TileReader, { signal, adapters = serviceAdapters, onSketch }: ReadOptions): Promise<Place> {
@@ -60,7 +61,15 @@ export async function readPlace(input: Look, read: TileReader, { signal, adapter
     stage: 'complete', version: 1, generation, point, view: plan.view, credits: tiles.credits(),
     grids: tiles.grids(eye), ...joinShapes(tiles.shapes(plan.near), tiles.shapes(plan.far), eye),
   } satisfies Place);
-  checkHeights(place.grids, place.view);
+  try {
+    checkHeights(place.grids, place.view);
+  } catch {
+    // The view can end in the outer half pixel of a tile whose neighbour nobody
+    // asked for. The apron covers that. Without it the rim does, or the place fails.
+    place.grids.push(...rimOf(place.grids, tiles.grids(eye, plan.heights[0]!.z), place.view));
+    countSamples(place.grids);
+    checkHeights(place.grids, place.view);
+  }
   return place;
 }
 
@@ -166,9 +175,10 @@ class Loader {
     return tiles.map(tile => ({ z: tile.z, x: tile.x, y: tile.y, shapes: this.maps.get(keyOf(canonical(tile)))! }));
   }
 
-  /** All heights so far around the eye. Samples lie in the middle of their pixels. */
-  grids(eye: Point): HeightGrid[] {
+  /** All heights so far around the eye, or those of one zoom. Samples lie in the middle of their pixels. */
+  grids(eye: Point, z?: number): HeightGrid[] {
     return [...this.ground.values()].flatMap(tile => {
+      if (z !== undefined && tile.z !== z) return [];
       const samples = this.heights.get(keyOf(canonical(tile)));
       if (!samples) return [];
       const { x, y, width } = locate(eye, tile.z), spacing = width / samples.width;

@@ -1,4 +1,4 @@
-import { levelsOf, snap, stored, tileAt } from './heights.ts';
+import { heightSampler, levelsOf, snap, stored, tileAt } from './heights.ts';
 import type { Level, Tile } from './heights.ts';
 import type { HeightGrid, View } from './place.ts';
 import { farSector, overlaps } from './plan.ts';
@@ -47,6 +47,54 @@ export function checkHeights(grids: readonly HeightGrid[], view: View): void {
     pass();
   };
   search(levels.length - 1, -view.far, view.far, view.far, -view.far);
+}
+
+// Beside a sample first, then across a corner.
+const around = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] as const;
+
+/**
+ * Small grids that go on from the outermost samples of `ground`, by one sample
+ * and only where the view has no other heights. Each new sample takes the height
+ * of its nearest neighbour. Gaps inside a grid stay. Expects checked grids, and
+ * all of the ground in one spacing.
+ */
+export function rimOf(grids: readonly HeightGrid[], ground: readonly HeightGrid[], view: View): HeightGrid[] {
+  const level = levelsOf(ground)[0], at = heightSampler(grids), sector = farSector(view), added = new Map<string, { column: number; row: number; height: number }>();
+  if (!level) return [];
+  const { west, north, spacing } = level, name = (column: number, row: number) => `${column}/${row}`;
+  const visit = (column: number, row: number): void => {
+    const corners = [[column, row], [column + 1, row], [column, row + 1], [column + 1, row + 1]] as const;
+    const lost = corners.filter(([c, r]) => !tileAt(level, c, r));
+    if (lost.length === 0 || !overlaps(sector, west + column * spacing, row * spacing - north, spacing, spacing)) return;
+    // A cell crosses at most one sample line of a coarser grid each way, so its corners tell for all of it.
+    const covered = [1e-3, 1 - 1e-3].every(x => [1e-3, 1 - 1e-3].every(y => at(west + (column + x) * spacing, north - (row + y) * spacing) !== undefined));
+    if (covered || corners.some(([c, r]) => tileAt(level, c, r) && Number.isNaN(stored(level, c, r)))) return;
+    for (const [c, r] of lost) {
+      const height = around.map(([x, y]) => stored(level, c + x, r + y)).find(near => !Number.isNaN(near));
+      if (height !== undefined) added.set(name(c, r), { column: c, row: r, height });
+    }
+  };
+  for (const tile of level.tiles) {
+    for (let column = tile.column - 1; column < tile.endColumn; column++) for (const row of [tile.row - 1, tile.endRow - 1]) visit(column, row);
+    for (let row = tile.row; row < tile.endRow - 1; row++) for (const column of [tile.column - 1, tile.endColumn - 1]) visit(column, row);
+  }
+  // Straight strips, along a row or else down a column.
+  const strips: HeightGrid[] = [];
+  for (const { column, row } of [...added.values()].sort((a, b) => a.row - b.row || a.column - b.column)) {
+    if (!added.has(name(column, row))) continue;
+    const [right, down] = added.has(name(column + 1, row)) ? [1, 0] : [0, 1], heights: number[] = [];
+    for (let i = 0; ; i++) {
+      const key = name(column + i * right, row + i * down), next = added.get(key);
+      if (!next) break;
+      heights.push(next.height);
+      added.delete(key);
+    }
+    strips.push({
+      west: west + column * spacing, north: north - row * spacing, spacing, width: right ? heights.length : 1, height: right ? 1 : heights.length,
+      noData: ground[0]!.noData, samples: Float32Array.from(heights),
+    });
+  }
+  return strips;
 }
 
 /** Whether a sample is missing at a corner of the cell south-east of this one. */
