@@ -131,9 +131,10 @@ async function shot(page, name) {
   const page = await context.newPage();
   for (const [label, p] of [["stage", stage], ["studio", page]]) p.on("pageerror", error => errors.push(label + ": " + error.message));
   try {
-    // The docked stage holds the script-less pack (no engine attached yet).
+    // The docked stage holds the script-less pack, which runs on the built-in
+    // default conductor; the host reports "loading" until that engine is up.
     await openStage(stage);
-    assert.equal(await stage.evaluate(() => document.querySelector(".ws-companion")?.dataset.stateMachine), undefined, "no script, no engine");
+    await stage.waitForFunction(() => document.querySelector(".ws-companion")?.dataset.stateMachine === "active");
 
     await page.bringToFront();
     await page.goto(base + "/companion/studio?pack=" + packID);

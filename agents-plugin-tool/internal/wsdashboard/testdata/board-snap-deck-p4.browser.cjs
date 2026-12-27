@@ -425,6 +425,13 @@ function buildBootstrapScript(opts = {}) {
           });
         },
         place: function () {},
+        // Mirrors stream-navigation.js navigate(): boardJump leaves the card
+        // selection to it once a filtered topic has been revealed.
+        navigate: function (node) {
+          var anchor = window.WsBoardAnchor, card = anchor && anchor.owner(node);
+          if (card) anchor.select(card, { smooth: false });
+          return node;
+        },
         loadTarget: function (box, id) {
           var live = box && box.querySelector && box.querySelector('#' + id);
           if (live) return live;
