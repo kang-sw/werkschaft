@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c07208853ef57041
 sage-review-completeness-reviewed: c07208853ef57041
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Fix ws/code.symbols alternation literal extraction, per-path parse-failure narrowing, and short-page fallback latency
@@ -105,3 +106,13 @@ The following paths explain how a query can scan broadly and omit definitions. T
     - Literal-free and `<3`-rune-branch patterns (`A|B|C`, `(?i)A|B`, `Foo|ab`) preserve prefilter soundness and expected `RowCap` / un-narrowed lower-bound fallback behavior per `(9801)`. In `SearchText` and `SearchUsage`, `foo\nbar|baz` must still find `baz` (`text_test.go#L97`, `usage_test.go#L243-L256`).
     - Tier 3 wall-clock backstop stops cleanly at deadline (tested deterministically without raw sleeps) and emits an explicit partial/lower-bound note in `notes[]` while preserving `SymbolGrep` wire shape and `(06)=a`/`(9123)` behavior on non-timed-out short pages. Distinguish the local deadline from caller cancellation. Check the time-limit note at and before the requested offset per `(9805)` and partial counts and paging against `ErrTextIncomplete` handling (`text.go#L78-L82,L108-L127`, `fs_symbol_search.go#L206-L228`).
   - `//go:build timing` tests in `agents-plugin-tool/internal/mcp/fs_symbol_timing_test.go` covering warm short-page and alternation latency regressions. Measure the warm selective short-page cohort separately per `(9798)`–`(9799)`. The existing full-page cohort requires text to be skipped (`fs_symbol_timing_test.go#L26-L56`).
+
+### Result (bc9629df7e) - 2026-12-27
+
+- Definition snapshots and live usage queries now track failed paths together. The cap of 256 paths and 64 KiB of path strings accommodates up to 200 usage candidates while bounding snapshot memory. Overflow keeps the full fallback until a complete recount. Guarded reads remain serial.
+- Alternatives use FTS OR and multiple fixed-string git grep patterns. The analyzer limits expansion to 32 branches and 8 KiB and weakens the filter when needed to preserve recall. FTS requires a safe trigram in every branch and retains name-length ordering. Scans retain path ordering and the existing RowCap.
+- Tier 3 has a 3 s cooperative limit including the git listing. Expiry preserves counts and rows so far and signals a lower bound through `notes[]` even on empty pages. Caller cancellation is separate. A single opener or line match can overrun the limit. Refresh and usage classification have independent budgets.
+- T0. Updated the tool description, generated catalog, shipped guide and manifest. The lead clarified the golden-data constraint for `baseline.json` and authorized only the two description hashes `detail_json_sha256["code.symbols"]` and `detail_text_sha256["code.symbols"]`. Comparison with the base confirmed byte identity everywhere else, including `brief_sha256`, `return_types`, `SymbolGrep` and every other tool.
+- Verification passed for `wscodeindex` under `-race`, targeted MCP race tests, five repetitions of the new tests, toolgen, both TypeScript catalog checks, return-shape preservation, generated freshness, golden parity, schema byte caps, testwait and Windows static guards, and native, Windows and timing-tag vet. The wsflow Python suite passed with five skips. Package generation, `--check`, inventory comparison and four Go embedding and manifest checks passed. Final checks emitted zero warnings.
+- In the isolated warm clone, short-page p95 was 995 ms for two alternatives and 1.315 s for five, with no timeout or row-cap note. The full-page control p95 was 21.3 ms over 100 samples.
+- Full independent correctness, fit, test and performance review of `90488738707d..bc9629df7e` found no Critical or Important issues. Wide patterns producing 32 git strings can exhaust the text limit during listing. Coverage uses injected expiry and usage failures at the index boundary. Direct handler coverage of live classification failure, real timer expiry and over-budget literal expansion remain minor test gaps.
