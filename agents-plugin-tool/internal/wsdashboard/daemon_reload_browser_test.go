@@ -44,6 +44,10 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
  var draftUnsaved=false,draftDetached=false,draftTimer=null;
  var outboxInFlight=()=>false, outboxUnsent=()=>false, behavior="", started=false, finished=false, releaseSave;
  var db, input=document.querySelector("#frame-draft");
+ // wsFinishSessionLeave clears this session's unload journal; the record lives
+ // in sessionStorage so it outlasts the shell reload that follows.
+ var rid="reload-frame";
+ function clearOwnUnloadJournal(id){sessionStorage.setItem("fixture.clearedJournal",id)}
  // The prepare API re-captures the draft around each write and reads its answers.
  function readDraft(){return {text:input.value,answers:{}}}
  var draftReady=new Promise((resolve,reject)=>{
@@ -169,7 +173,9 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
  await page.click(".wst-act");
  await page.waitForFunction(()=>shOn.el.contentWindow.started);
  assert(await page.evaluate(()=>!draftDetached&&!shOn.el.contentWindow.draftDetached),"waits for frame persistence");
+ assert(await page.evaluate(()=>sessionStorage.getItem("fixture.clearedJournal"))===null,"unload journal kept until leave finishes");
  await Promise.all([page.waitForNavigation(),page.evaluate(()=>shOn.el.contentWindow.releaseSave())]);
+ assert(await page.evaluate(()=>sessionStorage.getItem("fixture.clearedJournal"))==="reload-frame","leave clears own unload journal");
  await page.evaluate(()=>document.querySelector("#session-frame").contentWindow.draftReady);
  assert(await page.locator("#session-frame").contentFrame().locator("#frame-draft").inputValue()==="framed precious draft","frame draft recovered after navigation");
  console.log("PASS framed throw/reject/aborted transaction/missing API, delayed persistence, draft recovery after shell reload");

@@ -86,7 +86,8 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         const row = page.locator('.rail .rs[data-rid="livesession"] .rl');
         await row.waitFor();
         await row.click({ button: 'right' });
-        const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
+        await page.locator('.rmenu .lmenu-open-model').click();
+        const pop = page.locator('.rpop.lmenu-solo:has(.pmstate)');
         await pop.waitFor();
         await pop.locator('.lmenu-dd .pmseg [data-level]').first().waitFor({ state: 'attached' });
         await pop.locator('.pmstate:not([hidden])').waitFor({ state: 'attached' });
@@ -94,7 +95,8 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
       }
       async function closePop() {
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => !document.querySelector('.rpop:not([hidden])'));
+        // Returning focus to the rail may show a separate .rpop tooltip.
+        await page.locator('.rpop:visible:has(.pmsec, .pmstate)').first().waitFor({ state: 'hidden' });
       }
       const checked = pop => pop.locator('.pmseg button[aria-checked="true"]').getAttribute('data-level');
       const step = async (label, fn) => {
