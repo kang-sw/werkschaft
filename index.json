@@ -561,7 +561,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T01:28:28Z"
+        "touched_at": "2026-12-27T01:29:24Z",
+        "impl": {
+          "branch": "impl/develop/rosy-taco-grub"
+        }
       }
     },
     "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
