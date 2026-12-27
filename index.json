@@ -592,7 +592,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:46:00Z"
+        "touched_at": "2026-12-27T05:47:01Z",
+        "impl": {
+          "branch": "impl/develop/dash-stung-catty"
+        }
       }
     },
     "261227-bug-wb-panel-header-collapse-unify": {
