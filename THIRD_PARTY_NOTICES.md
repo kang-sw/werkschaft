@@ -2236,7 +2236,7 @@ itself. For the other assets, the vendored version of each is recorded in the
 
 | Component | License | License file |
 |---|---|---|
-| Earth climate table (earth-climate-v1): CRU TS v4.09 climate and Mapterhorn elevation data | NOASSERTION | agents-plugin-tool/internal/wsdashboard/NOTICE-earth-climate-v1.txt |
+| Earth climate table (earth-climate-v1): CRU TS v4.09, CRU CL 2.0, and NOAA ETOPO 2022 data | NOASSERTION | agents-plugin-tool/internal/wsdashboard/NOTICE-earth-climate-v1.txt |
 | Nunito ExtraBold font (subset) | OFL-1.1 | agents-plugin-tool/internal/wsdashboard/assets/harness-font/OFL.txt |
 | Lucide icons (lucide-static) | ISC AND MIT | agents-plugin-tool/internal/wsdashboard/assets/lucide/LICENSE |
 | Symbols Nerd Font Mono (Nerd Fonts), refitted as WsNerdSymbols | MIT | agents-plugin-tool/internal/wsdashboard/assets/nerdfont/LICENSE |
@@ -2250,40 +2250,50 @@ itself. For the other assets, the vendored version of each is recorded in the
 
 ### agents-plugin-tool/internal/wsdashboard/NOTICE-earth-climate-v1.txt
 
-- Component: Earth climate table (earth-climate-v1): CRU TS v4.09 climate and Mapterhorn elevation data
+- Component: Earth climate table (earth-climate-v1): CRU TS v4.09, CRU CL 2.0, and NOAA ETOPO 2022 data
 - License: NOASSERTION
 - Covers: `agents-plugin-tool/internal/wsdashboard/earth-climate-v1.bin.gz`
-- Note: Data with mixed source terms. The CRU pages state different licences, and the CRU and regional elevation rights are unresolved and pending review.
+- Note: Data with differing CRU terms: CRU TS v4.09 pages state OGL v3.0 versus ODbL/DbCL share-alike, and CRU CL 2.0 has no separate licence stated. Public distribution remains pending clearance.
 
 ```text
 EARTH CLIMATE TABLE (earth-climate-v1) — DATA SOURCES, LICENCES, AND NOTICES
 ================================================================================
 
 This notice accompanies the separate machine-readable climate and elevation
-table served on demand at /s/earth-climate-v1.bin (this notice is served at
-/s/earth-climate-v1.txt).
+table served on demand by the program at /s/earth-climate-v1.bin (this notice
+is served at /s/earth-climate-v1.txt).
 
 STATUS BEFORE PUBLIC DISTRIBUTION
 --------------------------------------------------------------------------------
-PENDING REVIEW: Do not assume public-distribution clearance from this notice
-alone. Compatibility between (1) the Open Database License (ODbL) 1.0 terms
-applied conservatively to this derived table and (2) the licences of regional
-elevation sources incorporated into Mapterhorn zoom 3 tiles (including
-source-specific conditions and any share-alike or redistribution terms) has not
-yet been cleared for public distribution.
+PENDING REVIEW / UNCLEARED: Do not assume public-distribution clearance from
+this notice alone. Two licence questions remain open and unresolved:
 
-If regional elevation rights or ODbL 1.0 compatibility cannot be confirmed
-before public distribution, the planned fallback is to rebuild the elevation
-column of this table from a separately checked public-domain global elevation
-source such as NOAA ETOPO 2022 or USGS GMTED2010. Neither NOAA ETOPO 2022 nor
-USGS GMTED2010 is used in this table or verified by this notice.
+1. Upstream CRU TS v4.09 pages disagree: the TS 4.09 page and the CEDA 4.09
+   record both specify Open Government Licence v3.0 (OGL v3.0), while the CRU
+   High-Resolution Gridded Datasets general overview page specifies the Open
+   Database License (ODbL) 1.0 and Database Contents License (DbCL) 1.0 under
+   Attribution and Share-Alike.
+2. CRU CL 2.0 is listed on that CRU general overview page, while neither the
+   CRU ten-minute climatology listing nor its readme.txt states a separate
+   licence. Do not assume CRU TS v4.09's OGL v3.0 covers CRU CL 2.0.
+
+No licence resolution is claimed here. While review remains pending, this
+separate derived database is conservatively treated under ODbL 1.0.
+
+Pre-distribution plan (not yet fulfilled):
+- Keep this notice and all upstream rights notices and links with the table.
+- Include linked credit with public outputs that use this table.
+- Publish a free, unrestricted online machine-readable copy of this derived
+  database together with the format information below so every recipient can
+  obtain it independently of the local program. No standalone public URL has
+  been assigned or published yet.
 
 CONTENTS AND FORMAT OF /s/earth-climate-v1.bin
 --------------------------------------------------------------------------------
-A free, machine-readable copy of this derived database is available to
-recipients from /s/earth-climate-v1.bin (gzip level 9: 536,153 bytes
-compressed; 1,717,932 bytes uncompressed; served as HTTP gzip when advertised
-by the client and uncompressed (identity) otherwise).
+Within the program, /s/earth-climate-v1.bin serves the table on demand (gzip
+level 9: 536,800 bytes compressed; 1,717,932 bytes uncompressed; gzip SHA-256:
+d48bdd146a617950fcef1d29a96d0fdc0ebd53d80627a24a05db43db2acf0327; served as
+HTTP gzip when advertised by the client and uncompressed identity otherwise).
 
 Contents:
 - Grid: global 0.5-degree x 0.5-degree longitude-latitude grid (720 x 360
@@ -2295,14 +2305,40 @@ Contents:
   1991-2020 from CRU TS v4.09 (three decade archives: 1991-2000, 2001-2010, and
   2011-2020), quantized to one byte per value.
 - Elevation column: 1 mean land-cell elevation (in metres) per land cell,
-  computed as an area-weighted mean from Mapterhorn zoom 3 elevation tiles
-  (excluding missing samples and excluding exact-zero sea samples whenever a
-  cell has non-zero samples), quantized to one byte per value.
-- Encoding (little-endian WECT v1): 28-byte header (magic, version 1, width
-  720, height 360, land cell count, first year 1991, last year 2020), land
-  bitmask, 25 spatial-difference-encoded byte columns modulo 256 (12
-  temperatures, 12 precipitation totals, 1 mean elevation), and trailing
-  CRC-32 checksum.
+  derived as a half-degree reference from two sources and rounded once to 25 m
+  in the codec:
+  - 66,462 land cells: equal average of the 1-9 available CRU CL 2.0
+    ten-minute elevations in the cell (including zero and negative values,
+    converted from km to whole metres).
+  - 958 land cells without a CRU CL 2.0 value: plain mean over all 900
+    60″ NOAA ETOPO 2022 ice surface samples in the cell, counting every
+    negative sample as zero.
+- Encoding (little-endian WECT v1):
+  - Header (28 bytes): 7 little-endian uint32 fields — magic bytes "WECT"
+    (0x54434557), version (1), width (720), height (360), land cell count
+    (67,420), first year (1991), and last year (2020).
+  - Land bitmask (32,400 bytes): one bit per cell in grid order (row * 720 +
+    column), least-significant bit first within each byte; set bits mark land
+    cells, numbered 0 to count - 1 in ascending grid order.
+  - Encoded columns (25 * count bytes): 25 columns in order — 12 monthly
+    temperatures (Jan-Dec), 12 monthly precipitation totals (Jan-Dec), and
+    1 mean elevation — each storing one byte per land cell in ascending grid
+    order (non-land cells omitted). Encoded bytes are residuals modulo 256
+    from a prediction built from already-decoded values of this cell and its
+    immediate west (column - 1) and south (row - 1) land neighbours, with no
+    wrapping across grid edges. Decode in column then grid order as
+    (stored + predicted) mod 256, taking the west land neighbour when present,
+    else the south land neighbour when present (call it beside). For January
+    temperature, January precipitation, and elevation (the first column of each
+    kind): if both west and south are land cells, predicted is
+    floor((west + south) / 2); if only one is land, predicted is beside's value
+    in that column; otherwise predicted is 128. For February-December
+    temperature and precipitation: predicted is this cell's decoded value in
+    the previous month, plus (beside's current-month value minus beside's
+    previous-month value) when beside exists.
+  - Checksum (4 bytes): trailing little-endian uint32 CRC-32 (gzip/PNG
+    convention, reflected polynomial 0xedb88320) over all preceding expanded
+    bytes (header, bitmask, and encoded columns). Nothing follows.
 - Quantization:
   - Temperature (deg C): -65 + 0.5 * byte (range -65 to 62.5 deg C; max
     rounding error 0.25 deg C).
@@ -2315,34 +2351,66 @@ Contents:
 Source: CRU TS Version 4.09 monthly high-resolution gridded multivariate
 climate dataset (variables: tmp, pre; 1991-2020 monthly normals averaged from
 the 1991-2000, 2001-2010, and 2011-2020 decade files under
-cruts.2503051245.v4.09).
+cruts.2503051245.v4.09; accessed 2026-12-27 UTC).
 
-Two upstream CRU pages state different licences for these datasets:
+Source archives:
+- cru_ts4.09.1991.2000.tmp.dat.gz (13,210,455 bytes,
+  SHA-256 d6b528bf07d700d5cb7a4257819388e8999235ce77dad62d26e373beb3a5268c)
+  https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/cruts.2503051245.v4.09/tmp/cru_ts4.09.1991.2000.tmp.dat.gz
+- cru_ts4.09.2001.2010.tmp.dat.gz (13,204,077 bytes,
+  SHA-256 c0ccacdffd62b71faad58bddffbb0528906d1d255099f4f90927d52e9e35e2d6)
+  https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/cruts.2503051245.v4.09/tmp/cru_ts4.09.2001.2010.tmp.dat.gz
+- cru_ts4.09.2011.2020.tmp.dat.gz (13,218,707 bytes,
+  SHA-256 4de1fbfe4bee578e7d053d41d203b1f054fcadbb23e6d587bcd68e0848cbd8f4)
+  https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/cruts.2503051245.v4.09/tmp/cru_ts4.09.2011.2020.tmp.dat.gz
+- cru_ts4.09.1991.2000.pre.dat.gz (17,582,036 bytes,
+  SHA-256 5fc9cf8b57024694714bc40050e6052990824da1e2f755e04ae80d2468b6c12c)
+  https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/cruts.2503051245.v4.09/pre/cru_ts4.09.1991.2000.pre.dat.gz
+- cru_ts4.09.2001.2010.pre.dat.gz (17,613,868 bytes,
+  SHA-256 eec0526a20ff8bb68da824754033c8b09dec5b46bfb0e3048e4fdef9c27d0f81)
+  https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/cruts.2503051245.v4.09/pre/cru_ts4.09.2001.2010.pre.dat.gz
+- cru_ts4.09.2011.2020.pre.dat.gz (17,654,596 bytes,
+  SHA-256 91e133155504c93c66d9ca2935ca62a418cb6e27d76db29f7255cf96355401c2)
+  https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/cruts.2503051245.v4.09/pre/cru_ts4.09.2011.2020.pre.dat.gz
+
+Three upstream references state differing licences (checked 2026-12-27 UTC):
 
 (a) CRU TS Version 4.09 page:
     https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/
     States: "These datasets are made available under the Open Government
     Licence."
+    Conditions of use: free to use provided the source of the information is
+    acknowledged; cite the relevant publication and/or link to the website
+    where appropriate.
     Licence: Open Government Licence v3.0
-    http://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+    https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
     Required attribution (verbatim):
     Climatic Research Unit (University of East Anglia) and Met Office
 
-(b) CRU High-Resolution Gridded Datasets overview page:
+(b) CEDA CRU TS v4.09 catalogue record:
+    https://catalogue.ceda.ac.uk/uuid/9cf07e92afaa405da4f40b6733f362d3/
+    Specifies Open Government Licence v3.0:
+    https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+
+(c) CRU High-Resolution Gridded Datasets general overview page:
     https://crudata.uea.ac.uk/cru/data/hrg/
     States: "These datasets are made available under the Open Database License.
     Any rights in individual contents of the datasets are licensed under the
     Database Contents License under the conditions of Attribution and
     Share-Alike."
+    Conditions of use: provided for all to use, provided the sources are
+    acknowledged (preferably by citing one or more referenced papers; the
+    website may also be acknowledged).
     Licences:
     - Open Database License (ODbL) 1.0:
-      http://opendatacommons.org/licenses/odbl/1.0/
+      https://opendatacommons.org/licenses/odbl/1-0/
     - Database Contents License (DbCL) 1.0:
-      http://opendatacommons.org/licenses/dbcl/1.0/
+      https://opendatacommons.org/licenses/dbcl/1-0/
     - Summary (Attribution and Share-Alike):
       http://opendatacommons.org/licenses/odbl/summary/
     Required attribution (verbatim):
     Climatic Research Unit, University of East Anglia
+    Note: this overview page also lists CRU CL 2.0 (see Section 2 below).
 
 Publication citation:
 Harris I, Osborn TJ, Jones P and Lister D (2020) Version 4 of the CRU TS
@@ -2350,103 +2418,91 @@ Monthly High-Resolution Gridded Multivariate Climate Dataset. Sci Data 7, 109.
 https://doi.org/10.1038/s41597-020-0453-3
 
 Treatment of this derived database:
-Because the two upstream CRU pages disagree (OGL v3.0 vs. ODbL 1.0 + DbCL 1.0),
-this separate derived database (/s/earth-climate-v1.bin) is conservatively
-treated as licensed under the Open Database License (ODbL) 1.0
-(http://opendatacommons.org/licenses/odbl/1.0/), with all upstream links and
-attributions above retained. Individual contents retain their respective
-upstream licence terms (DbCL 1.0 and/or OGL v3.0 for CRU contents, and the
-elevation source licences described in Section 2 below). A free,
-machine-readable copy is available from /s/earth-climate-v1.bin (HTTP gzip or
-identity; see format details above).
+Because the CRU TS 4.09 page and CEDA record state OGL v3.0 while the CRU
+general overview page states ODbL 1.0 + DbCL 1.0 (and lists CRU CL 2.0 without
+a separate licence on the ten-minute listing or readme), no licence resolution
+is claimed. This separate derived database is conservatively treated as
+licensed under Open Database License (ODbL) 1.0
+(https://opendatacommons.org/licenses/odbl/1-0/), with all upstream links,
+credits, and rights notices retained. Individual contents retain their
+respective upstream licence terms (see Sections 2 and 3 for elevation sources).
+See STATUS BEFORE PUBLIC DISTRIBUTION above regarding the planned free online
+machine-readable copy and format information.
 
 No implied endorsement:
 Use of these datasets does not imply endorsement by the Climatic Research Unit,
 the University of East Anglia, or the Met Office.
 
-2. ELEVATION DATA — MAPTERHORN ZOOM 3 TILES & COPERNICUS WORLDDEM-30
+2. ELEVATION DATA — CRU CL 2.0 (66,462 CELLS)
 --------------------------------------------------------------------------------
-Source tiles: Mapterhorn elevation tiles at zoom 3 (512 x 512 Terrarium-encoded
-WebP, covering x = 0-7 and y = 0-5; 45 tiles present and 3 open-ocean tiles
-absent). Mean cell elevations in /s/earth-climate-v1.bin are processed
-area-weighted averages derived from these tiles, quantized to 25 m steps.
+Source: CRU CL 2.0 ten-minute climatology elevation grid
+(accessed 2026-12-27 UTC).
+- Ten-minute climatology listing:
+  https://crudata.uea.ac.uk/cru/data/hrg/tmc/
+- Readme (format, units, and dataset description):
+  https://crudata.uea.ac.uk/cru/data/hrg/tmc/readme.txt
+  (3,442 bytes,
+  SHA-256 6b5d1c2e923abf333bdf42b152d773ca8f6e166470fabd2ba46a344af1403ee5)
+- Elevation archive:
+  https://crudata.uea.ac.uk/cru/data/hrg/tmc/grid_10min_elv.dat.gz
+  (2,560,475 bytes,
+  SHA-256 9618229d30952ba2fd2e2dcc741e57b86ed2c83d7a37c328005792d0a2d0ed82)
 
-Service credit:
-Mapterhorn. Produced using Copernicus WorldDEM-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA.
+Processing:
+Used for the 66,462 land cells (out of 67,420) covered by the ten-minute grid.
+Each cell's derived half-degree reference elevation is the equal average of the
+1-9 available ten-minute elevations in that cell (keeping zero and negative
+values, converted from km to whole metres), rounded once to 25 m in the codec.
 
-Mapterhorn licensing and attribution lists:
-- FAQ: https://mapterhorn.com/faq/
-  Mapterhorn adds no separate licence of its own and permits attribution via
-  the published source attribution lists:
-- Human-readable attribution list: https://mapterhorn.com/attribution/
-- Machine-readable attribution list: https://download.mapterhorn.com/attribution.json
+Publication citation and credit:
+New M, Lister D, Hulme M and Makin I (2002) A high-resolution data set of
+surface climate over global land areas. Climate Research 21, 1-25.
+https://doi.org/10.3354/cr021001
+Credit: CRU / University of Oxford / International Water Management Institute
+(CRU/Oxford/IWMI). See readme.txt above for dataset description and units.
 
-Copernicus WorldDEM-30 licence and mandatory terms:
-Reference licence (Articles 4 and 6 permit reproduction, distribution,
-communication to the general public, and adaptation, modification, and
-combination with other data and information, subject to the obligations below):
-https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf#page=22
+Licensing status (no resolution claimed):
+CRU CL 2.0 is listed on the CRU High-Resolution Gridded Datasets general
+overview page (https://crudata.uea.ac.uk/cru/data/hrg/), which specifies
+Attribution and Share-Alike under Open Database License (ODbL) 1.0
+(https://opendatacommons.org/licenses/odbl/1-0/) and Database Contents License
+(DbCL) 1.0 (https://opendatacommons.org/licenses/dbcl/1-0/). No separate
+licence is stated on the ten-minute climatology listing or in readme.txt. Do
+not assume CRU TS v4.09's OGL v3.0 covers CRU CL 2.0. Public distribution
+remains pending review and uncleared.
 
-Mandatory adapted attribution notice — Article 6(b) (verbatim):
-"produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+No implied endorsement:
+Use of CRU CL 2.0 does not imply endorsement by the Climatic Research Unit, the
+University of East Anglia, the University of Oxford, or the International Water
+Management Institute.
 
-Mandatory liability disclaimer — Article 6(c) (verbatim):
-"The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30".
-
-No endorsement — Article 6(d):
-Nothing associated with this table or its distribution may convey the
-impression that the distributor's or user's activities are officially endorsed
-by the Provider (Airbus Defence and Space GmbH), the Licensor, or any other
-legal entities in charge of the Copernicus programme or the delivery of
-Copernicus data and information under the Copernicus programme.
-
-Pass-through obligations — Article 6(e):
-Where any user grants a subsequent user the right to distribute or communicate
-to the general public the Copernicus WorldDEM-30 data included in or adapted
-into this table (modified or not), that user must ensure that the subsequent
-user is bound by all obligations in Article 6(b)-(e):
-  - retain the adapted attribution notice above, including "all rights
-    reserved" (Article 6(b));
-  - include the verbatim liability disclaimer sentence above (Article 6(c));
-  - do not imply official endorsement (Article 6(d)); and
-  - pass these same obligations through to subsequent users (Article 6(e)).
-
-Warranty, IPR, and trademarks (summary of Articles 7 and 9):
-Copernicus WorldDEM-30 is provided "as is", without warranty or liability of the
-Licensor, Copernicus entities, or Provider. Intellectual property rights and
-related rights remain with the Provider; no trademark or logo licence is
-granted except reference to "Copernicus WorldDEM-30" as required by these
-terms. "Copernicus" is a trade mark of the European Union and "WorldDEM" is a
-trade mark of Airbus Defence and Space GmbH.
-
-3. REGIONAL ELEVATION SOURCES (VIA MAPTERHORN)
+3. ELEVATION DATA — NOAA ETOPO 2022 (958 CELLS)
 --------------------------------------------------------------------------------
-Because Mapterhorn merges global and regional DEMs, regional source licences
-still apply where those sources contribute to zoom 3 tiles averaged into
-/s/earth-climate-v1.bin. Processed half-degree cell averages are distributed
-rather than raw source tiles, and upstream terms must still be checked and
-honoured.
+Citation:
+NOAA National Centers for Environmental Information (2022). ETOPO 2022 15
+Arc-Second Global Relief Model (60″ ice surface variant).
+DOI: https://doi.org/10.25921/fd45-gt74
+Accessed: 2026-12-27 (UTC).
 
-Consult the full, current list of contributing regional sources and links at:
-- https://mapterhorn.com/attribution/
-- https://download.mapterhorn.com/attribution.json
+Source file:
+- ETOPO_2022_v1_60s_N90W180_surface.tif (465,969,062 bytes,
+  SHA-256 9d27d4b8ea8e76977e2988bca667d7c8fa68b927355feffcddd6b4875a7fd08e)
+  https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif
 
-Regional source categories referenced by Mapterhorn include:
-- Geospatial Information Authority of Japan (GSI Japan): approval/reference
-  R 8JHs 131 (processed cell averages derived from source elevation data;
-  consult the Mapterhorn attribution list above for the source link and
-  applicable terms).
-- Regional datasets licensed under Creative Commons Attribution (CC BY) terms,
-  German public/regional elevation sources, and any additional regional
-  providers enumerated in the Mapterhorn attribution list above.
+Processing:
+Used only for the 958 land cells without a CRU CL 2.0 elevation value. Each
+cell's value is the plain mean over all 900 60″ ice surface samples in that
+cell, counting every negative sample as zero, and rounded once to 25 m in the
+codec.
 
-Pending compatibility check:
-Before public distribution of /s/earth-climate-v1.bin, verify the complete
-active regional source list from Mapterhorn's attribution JSON/page and confirm
-compatibility of each applicable licence (including attribution, modification,
-source-link, and share-alike terms) with ODbL 1.0. If any conflict or
-unverified restriction remains, apply the elevation-source fallback described
-under STATUS BEFORE PUBLIC DISTRIBUTION above.
+Licence and metadata:
+CC0 1.0 (public-domain dedication), as stated in the NOAA NCEI metadata record:
+https://www.ncei.noaa.gov/metadata/geoportal/rest/metadata/item/gov.noaa.ngdc.mgg.dem%3Aetopo_2022/html
+
+Warranty caveat:
+Under CC0 1.0, ETOPO 2022 is provided without warranty of any kind. Consult the
+NOAA NCEI metadata record above for the authoritative licence and disclaimer
+terms. Use of these data does not imply endorsement by NOAA or NCEI.
 ```
 
 ### agents-plugin-tool/internal/wsdashboard/assets/harness-font/OFL.txt

@@ -207,10 +207,10 @@
   "vendored": [
     {
       "path": "agents-plugin-tool/internal/wsdashboard/NOTICE-earth-climate-v1.txt",
-      "component": "Earth climate table (earth-climate-v1): CRU TS v4.09 climate and Mapterhorn elevation data",
+      "component": "Earth climate table (earth-climate-v1): CRU TS v4.09, CRU CL 2.0, and NOAA ETOPO 2022 data",
       "spdx": "NOASSERTION",
       "covers": "agents-plugin-tool/internal/wsdashboard/earth-climate-v1.bin.gz",
-      "note": "Data with mixed source terms. The CRU pages state different licences, and the CRU and regional elevation rights are unresolved and pending review."
+      "note": "Data with differing CRU terms: CRU TS v4.09 pages state OGL v3.0 versus ODbL/DbCL share-alike, and CRU CL 2.0 has no separate licence stated. Public distribution remains pending clearance."
     },
     {
       "path": "agents-plugin-tool/internal/wsdashboard/assets/lucide/LICENSE",
