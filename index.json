@@ -682,6 +682,9 @@
         }
       }
     },
+    "261227-feat-ws-curl-async-job-model": {
+      "registered_at": "2026-12-27T11:56:08Z"
+    },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
       "registered_at": "2026-12-27T01:05:11Z",
       "lease": {
