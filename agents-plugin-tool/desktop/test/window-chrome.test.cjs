@@ -495,3 +495,40 @@ test('unexpected post-load setVisualZoomLevelLimits rejection is reported via ch
     process.removeListener('unhandledRejection', onUnhandled);
   }
 });
+
+test('topInset is the height of the title row in every mode', async () => {
+  const a = attach({ isTitlebarSender: (url) => url.startsWith('http://127.0.0.1:39417/') });
+  const wc = a.window.webContents, event = senderEvent(wc);
+  let zoom = 1;
+  wc.getZoomFactor = () => zoom;
+  assert.equal(a.chrome.topInset, 0, 'no title row before the document reports');
+  await a.ipcMain.invoke('ws:titlebar:report', event, true);
+  assert.equal(a.chrome.topInset, 36, 'unified: the page draws the row');
+  zoom = 1.5;
+  assert.equal(a.chrome.topInset, 54, 'and it scales with the page');
+  zoom = 1.1;
+  assert.equal(a.chrome.topInset, 40, 'rounded to whole pixels');
+  wc.getZoomFactor = () => { throw new Error('gone'); };
+  assert.equal(a.chrome.topInset, 36);
+  wc.getZoomFactor = () => 1.5;
+  await a.ipcMain.invoke('ws:titlebar:report', event, false);
+  assert.deepEqual(a.window.children, [a.chrome.view]);
+  assert.equal(a.chrome.topInset, STRIP_HEIGHT, 'the fallback strip does not scale');
+  a.chrome.dispose();
+  assert.equal(a.chrome.topInset, 0);
+});
+
+test('onLayout reports each title row change, and a throwing listener is contained', async () => {
+  const seen = [];
+  let a = null;
+  a = attach({ isTitlebarSender: (url) => url.startsWith('http://127.0.0.1:39417/'),
+    onLayout: () => { seen.push(a ? a.chrome.topInset : null); throw new Error('listener bug'); } });
+  const event = senderEvent(a.window.webContents);
+  const during = async (act) => { seen.length = 0; await act(); return seen.slice(); };
+  assert.equal((await during(() => a.ipcMain.invoke('ws:titlebar:report', event, true))).at(-1), 36);
+  assert.equal((await during(() => a.ipcMain.invoke('ws:titlebar:report', event, false))).at(-1), STRIP_HEIGHT);
+  for (const name of ['resize', 'maximize', 'unmaximize']) {
+    assert.ok((await during(() => a.window.emit(name))).length > 0, name);
+  }
+  assert.ok((await during(() => a.chrome.syncTitlebar())).length > 0, 'syncTitlebar');
+});

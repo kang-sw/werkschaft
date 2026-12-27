@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.T) {
@@ -117,6 +121,100 @@ func TestDashboardPublishesAfterWorkerRejoinBeforeClosedPresentation(t *testing.
 		}
 		return true
 	})
+}
+
+// A surviving worker's request that arrives while the daemon still starts
+// waits for the startup, however long, and never spends the runner's bounded
+// rejoin wait: a miss would force a needless tool-table check on the worker.
+func TestHeldWorkerRequestOutlastsRejoinWaitDuringStartup(t *testing.T) {
+	previous := mcpRejoinWait
+	mcpRejoinWait = 20 * time.Millisecond
+	t.Cleanup(func() { mcpRejoinWait = previous })
+	h, _ := workerRecoveryHarness(t, BackendClaude)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	h.runner.SetEndpoint(fmt.Sprintf("http://127.0.0.1:%d", port))
+	worker, _ := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
+	token := h.record(worker).MCPToken
+	if token == "" {
+		t.Fatal("worker started without a persisted bearer")
+	}
+	h.runner.Close()
+	h.holders.restart()
+
+	scanning, releaseScan := h.gateScan()
+	runner := NewRunner(h.opts)
+	proxy := &workerSwapProxy{}
+	home := t.TempDir()
+	var daemon *wsdashboard.Daemon
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: h.opts.Dir, Home: home, Port: port, Version: h.opts.DaemonVersion, Agents: runner, Proxy: proxy})
+	}()
+	defer func() {
+		releaseScan()
+		<-started
+		if daemon != nil {
+			daemon.Close()
+		}
+	}()
+	wstestutil.WaitSignal(t, "holder scan", scanning)
+	hint, hintErr := wsdashboard.ReadStartupHint(h.opts.Dir)
+	if hintErr != nil {
+		t.Fatalf("startup hint while the worker rejoins: %v", hintErr)
+	}
+
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	written := make(chan struct{})
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { close(written) }})
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(hint.Port)+wsdashboard.ProxyHTTPPath,
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if reqErr != nil {
+		t.Fatal(reqErr)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	code := make(chan int, 1)
+	go func() {
+		resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}).Do(req)
+		if err != nil {
+			t.Errorf("held worker request: %v", err)
+			code <- 0
+			return
+		}
+		resp.Body.Close()
+		code <- resp.StatusCode
+	}()
+	wstestutil.WaitSignal(t, "worker request sent", written)
+	<-wstestutil.ShortTimeoutTimer(t, 10*mcpRejoinWait).C
+	select {
+	case got := <-code:
+		t.Fatalf("worker request answered %d while the daemon still started", got)
+	default:
+	}
+	runner.mu.Lock()
+	misses := len(runner.mcpWaitMisses)
+	runner.mu.Unlock()
+	if misses != 0 {
+		t.Fatalf("slow startup recorded %d rejoin misses", misses)
+	}
+	releaseScan()
+	wstestutil.WaitSignal(t, "daemon startup", started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-code; got != http.StatusOK {
+		t.Fatalf("held worker request = %d, want 200", got)
+	}
+	if hellos := proxy.takeHellos(); len(hellos) != 1 || hellos[0].Conversation != worker {
+		t.Fatalf("held request hellos = %+v, want one for %s", hellos, worker)
+	}
 }
 
 // TestInterruptedPreservesRetainedDurableTurn pins the scoped guard the

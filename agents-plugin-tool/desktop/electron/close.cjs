@@ -8,7 +8,7 @@
 // createExitController({ app, dialog, getWindows, getMainWindow?, runtime,
 //   log, timers?, now?, isLocalUrl?, quit?, setTitle? })
 //   -> { exit(kind), onBeforeQuit(event), allowQuit(), draftReady(opts),
-//        releaseDrafts(opts), isClosing() }
+//        draftReadyStatus(opts), releaseDrafts(opts), isClosing() }
 //
 // Ordinary Full Quit stops the background gracefully first. When that
 // stop fails, stalls past FULL_STOP_BOUND_MS, or the daemon never exits,
@@ -158,21 +158,24 @@ function fullStopReport(outcome, error, locale = 'en') {
   return { type: 'warning', message, exits: false };
 }
 
+// Return codes: 1 = ready, 0 = pending, -1 = explicit unsaved-draft veto
+// (wsNativeCloseReady returned falsy on the pinned top frame), -2 = unavailable
+// (wrong frame/origin, missing hook, or hook threw/rejected).
 const START_SCRIPT = (origin) => `(() => {
-  if (window !== window.top || location.origin !== ${origin}) return -1;
+  if (window !== window.top || location.origin !== ${origin}) return -2;
   if (document.documentElement.hasAttribute('data-login-gate')) return 1;
-  if (typeof window.wsNativeCloseReady !== 'function') return -1;
+  if (typeof window.wsNativeCloseReady !== 'function') return -2;
   const attempt = { result: 0, wasInert: document.documentElement.inert };
   window.__werkschaftClose = attempt;
   document.documentElement.inert = true;
   Promise.resolve().then(() => window.wsNativeCloseReady()).then(
     ready => { attempt.result = ready === true ? 1 : -1; },
-    () => { attempt.result = -1; }
+    () => { attempt.result = -2; }
   );
   return 0;
 })()`;
 const POLL_SCRIPT = (origin) =>
-  `window === window.top && location.origin === ${origin} && window.__werkschaftClose ? window.__werkschaftClose.result : -1`;
+  `window === window.top && location.origin === ${origin} && window.__werkschaftClose ? window.__werkschaftClose.result : -2`;
 const RELEASE_SCRIPT = `if (window.__werkschaftClose) {
   document.documentElement.inert = window.__werkschaftClose.wasInert;
   delete window.__werkschaftClose;
@@ -205,20 +208,32 @@ function evaluate(contents, script, remaining, timers) {
   });
 }
 
-// close.rs `draft_ready`: asks the pinned dashboard in `window` to save its
-// drafts and waits (polling every 40 ms, at most 2 s) for its answer. The
-// document is made inert meanwhile; releaseDocument undoes it.
-async function draftReady(window, origin, { timers = { setTimeout, clearTimeout }, now = Date.now } = {}) {
+// Detailed draft readiness check distinguishing:
+//   'ready'       — login gate or wsNativeCloseReady() resolved true
+//   'veto'        — live matching-origin page explicitly returned false
+//   'unavailable' — wrong/dead page, missing hook, rejected hook, or timeout
+// Callers keeping the current document (e.g. on 'veto') should invoke
+// releaseDocument(window) to clear inert state.
+async function draftReadyStatus(window, origin, { timeoutMs = DRAFT_DEADLINE_MS, timers = { setTimeout, clearTimeout }, now = Date.now } = {}) {
   const contents = contentsOf(window);
-  if (!contents || !origin) return false;
+  if (!contents || !origin) return 'unavailable';
   const quoted = JSON.stringify(String(origin));
-  const deadline = now() + DRAFT_DEADLINE_MS;
+  const deadline = now() + Math.max(0, timeoutMs);
   let result = await evaluate(contents, START_SCRIPT(quoted), deadline - now(), timers);
   while (result === 0 && now() < deadline) {
     await new Promise((resolve) => timers.setTimeout(resolve, DRAFT_POLL_MS));
     result = await evaluate(contents, POLL_SCRIPT(quoted), deadline - now(), timers);
   }
-  return result === 1;
+  if (result === 1) return 'ready';
+  if (result === -1) return 'veto';
+  return 'unavailable';
+}
+
+// close.rs `draft_ready`: asks the pinned dashboard in `window` to save its
+// drafts and waits (polling every 40 ms, at most 2 s) for its answer. The
+// document is made inert meanwhile; releaseDocument undoes it.
+async function draftReady(window, origin, { timers = { setTimeout, clearTimeout }, now = Date.now } = {}) {
+  return (await draftReadyStatus(window, origin, { timeoutMs: DRAFT_DEADLINE_MS, timers, now })) === 'ready';
 }
 
 function releaseDocument(window) {
@@ -525,6 +540,16 @@ function createExitController({
     onBeforeQuit,
     allowQuit: () => { proceeding = true; },
     draftReady: updaterDraftReady,
+    // The main page's draftReadyStatus against `origin`, which may no longer be
+    // the pinned one (a daemon that moved). The caller releases the document.
+    async draftReadyStatus({ origin = null, timeoutMs = DRAFT_DEADLINE_MS } = {}) {
+      const window = main();
+      const url = currentUrl(contentsOf(window));
+      if (isLocalUrl(url)) return 'ready';
+      const targetOrigin = origin || pinOrigin(pinned());
+      if (!targetOrigin || !isDashboardUrl(url, targetOrigin)) return 'unavailable';
+      return draftReadyStatus(window, targetOrigin, { timeoutMs, timers, now });
+    },
     releaseDrafts,
     isClosing: () => closing,
   };
@@ -534,5 +559,5 @@ module.exports = {
   EXIT, TITLE, STOPPING_TITLE, CLOSE_MESSAGE, NOT_CONNECTED, STOPPED_BUT_RUNNING,
   DRAFT_DEADLINE_MS, DRAFT_POLL_MS, WAIT_STOPPED_MS, SUCCESSOR_DELAY_MS, FULL_STOP_BOUND_MS,
   every, fullQuitQuestion, successorMessage, forceQuitFailureMessage, normalizeOutcome, fullStopReport,
-  draftReady, releaseDocument, defaultIsLocalUrl, createExitController,
+  draftReady, draftReadyStatus, releaseDocument, defaultIsLocalUrl, createExitController,
 };

@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { LOCAL_CHANNELS, isConnectUrl } = require('../electron/local-pages.cjs');
 const { FakeWebContents, senderEvent, tick } = require('./e1-fakes.cjs');
-const { MENU } = require('../electron/tray-menu.cjs');
+const { MENU, TRAY } = require('../electron/tray-menu.cjs');
+const { splashStrings } = require('../electron/i18n.cjs');
 const Module = require('node:module');
 const path = require('node:path');
 const policy = require('../electron/main-policy.cjs');
@@ -1054,7 +1055,7 @@ test('a healthy pin bypasses exhausted daemon recovery and counts only window lo
   crashWindow(main, { reason: 'oom', exitCode: 137 });
   assert.equal(main.loaded.length, 3);
   assert.ok(isConnectUrl(contents.getURL()));
-  assert.deepEqual(ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(contents)), { update: null });
+  assert.deepEqual(ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(contents)), { update: null, locale: 'en', strings: splashStrings('en') });
   contents.emit('did-finish-load');
   await ring.whenIdle();
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.RECOVERY).at(-1), {
@@ -1656,4 +1657,294 @@ test('dashboard before-input-event routes plain CmdOrCtrl+R only for nested and 
 
     s.app.emit('will-quit');
   }
+});
+
+// ---- daemon reload overlay ----------------------------------------------------
+
+const MOVED = { url: 'http://127.0.0.1:39500/', origin: 'http://127.0.0.1:39500' };
+
+// The app with a daemon that was lost under a healthy dashboard.
+async function lostDaemon(ctx, { inset = 0 } = {}) {
+  const s = await startApp(ctx, { reloadProbe: true });
+  const recovers = [], connects = [];
+  s.runtime.recover = async () => { recovers.push(1); return s.runtime.pin; };
+  let connectAnswer = async () => s.runtime.pin;
+  s.runtime.connect = async intent => { connects.push(intent); return connectAnswer(); };
+  s.contents.navigate(PIN + '/s/draft');
+  const host = s.hooks.state.main;
+  if (inset) host.strip = { topInset: inset };
+  const loads = s.main.loaded.length;
+  s.runtime.emit('lost', 'health');
+  return {
+    ...s, host, recovers, connects, answerConnect: fn => { connectAnswer = fn; },
+    suppressions: s.cardInstances[0].suppressions,
+    mode: () => (host.overlay.isVisible() ? host.overlay.state().mode : null),
+    // Everything that replaces or reloads the dashboard document.
+    documentChanges: () => [...s.main.loaded.slice(loads), ...s.main.reloads],
+    act(action) {
+      const wc = host.overlay.view().webContents;
+      s.ipcMain.deliver('ws:reload-overlay:action', senderEvent(wc), action);
+    },
+    // As RuntimeManager's _finish reports a pin: 'connected' first, then the result.
+    async ready(result) {
+      s.runtime.pin = result;
+      s.runtime.emit('connected', { url: result.url, origin: result.origin });
+      s.runtime.emit('reload-ready', result);
+      await tick(); await tick();
+    },
+  };
+}
+
+test('a daemon lost under the dashboard is covered by the overlay, not by recovery', async ctx => {
+  const s = await lostDaemon(ctx, { inset: 36 });
+  await tick();
+  assert.equal(s.mode(), 'reloading');
+  assert.deepEqual([s.recovers, s.connects, s.documentChanges()], [[], [], []]);
+  assert.equal(s.contents.getURL(), PIN + '/s/draft');
+  assert.equal(s.hooks.state.pin, PIN);
+  assert.deepEqual(s.probeCalls, [['start', { lastPort: 39417 }]]);
+  assert.deepEqual(s.suppressions, [['reload-overlay', true]]);
+  const view = s.host.overlay.view();
+  const { width, height } = s.main.getContentBounds();
+  assert.deepEqual(view.bounds, { x: 0, y: 36, width, height: height - 36 }, 'the title row stays reachable');
+
+  // A card opened meanwhile lands on top; the overlay goes back above it.
+  const card = { card: true };
+  s.main.contentView.addChildView(card);
+  s.cardOptions.onChildViewAdded(card);
+  assert.deepEqual(s.main.children.slice(-2), [card, view]);
+
+  s.runtime.emit('reload-state', { mode: 'reloading', stage: 'agents', seq: 4, total: 7, reason: null });
+  assert.deepEqual([s.host.overlay.state().stage, s.host.overlay.state().seq], ['agents', 4]);
+  s.runtime.emit('reload-state', { mode: 'draining', stage: null, seq: null, total: null, reason: null });
+  assert.equal(s.mode(), 'draining');
+  assert.deepEqual(s.recovers, []);
+});
+
+test('a daemon back on the same origin keeps the document and drops the overlay', async ctx => {
+  const s = await lostDaemon(ctx);
+  const back = { url: PIN + '/', origin: PIN, version: '0.57.1' };
+  await s.ready(back);
+  assert.equal(s.mode(), null);
+  assert.equal(s.host.reloading, false);
+  assert.deepEqual(s.documentChanges(), []);
+  assert.equal(s.contents.getURL(), PIN + '/s/draft');
+  assert.equal(s.hooks.state.pin, PIN);
+  assert.deepEqual(s.draftStatusCalls, [], 'nothing is asked of a page that stays');
+  assert.deepEqual(s.suppressions, [['reload-overlay', true], ['reload-overlay', false]]);
+  s.runtime.emit('lost', 'health');
+  assert.equal(s.mode(), 'reloading', 'the next loss is covered again');
+});
+
+test('a renderer that died under the overlay is reloaded once the daemon is back', async ctx => {
+  const s = await lostDaemon(ctx);
+  crashWindow(s.main);
+  await tick();
+  assert.deepEqual([s.recovers, s.documentChanges()], [[], []], 'the probe owns the reconnect');
+  await s.ready({ url: PIN + '/', origin: PIN });
+  assert.equal(s.mode(), null);
+  assert.equal(s.documentChanges().length, 1);
+});
+
+test('a daemon on a new origin is followed unless the page vetoes', async ctx => {
+  for (const [status, answer] of [
+    ['ready', async () => 'ready'],
+    ['unavailable', async () => 'unavailable'],
+    ['a failed check', async () => { throw new Error('gone'); }],
+  ]) {
+    const s = await lostDaemon(ctx);
+    s.answerDraftStatus(answer);
+    await s.ready(MOVED);
+    assert.deepEqual(s.draftStatusCalls, [{ origin: PIN, timeoutMs: 1000 }], status);
+    assert.deepEqual(s.documentChanges(), [MOVED.url], status);
+    assert.equal(s.hooks.state.pin, MOVED.origin, status);
+    assert.equal(s.mode(), null, status);
+    assert.deepEqual(s.suppressions.at(-1), ['reload-overlay', false], status);
+    // A page that could not answer may have been left inert by the check.
+    assert.deepEqual(s.releaseDraftsCalls.map(call => call.requester), status === 'ready' ? [] : ['page'], status);
+  }
+});
+
+test('the overlay stays up, and the page put, while the draft check runs', async ctx => {
+  const s = await lostDaemon(ctx);
+  let answer;
+  s.answerDraftStatus(() => new Promise(resolve => { answer = resolve; }));
+  await s.ready(MOVED);
+  assert.equal(s.mode(), 'reloading');
+  assert.equal(s.hooks.state.pin, PIN);
+  await s.ready(MOVED);
+  assert.equal(s.draftStatusCalls.length, 1, 'one check at a time');
+  assert.deepEqual(s.documentChanges(), []);
+  s.answerDraftStatus(async () => 'ready');
+  answer('ready');
+  await tick(); await tick();
+  assert.equal(s.contents.getURL(), MOVED.url);
+  assert.equal(s.mode(), null);
+});
+
+test('unsaved drafts hold the page on the old origin until reload-now', async ctx => {
+  const s = await lostDaemon(ctx);
+  s.answerDraftStatus(async () => 'veto');
+  await s.ready(MOVED);
+  assert.equal(s.mode(), 'draft-veto');
+  assert.deepEqual(s.documentChanges(), []);
+  assert.equal(s.hooks.state.pin, PIN, 'the held page is still the dashboard');
+  assert.deepEqual(s.releasedDocuments, [s.contents], 'the page is usable again');
+  assert.deepEqual(s.suppressions, [['reload-overlay', true]]);
+
+  // Retry only asks the page again.
+  s.act('retry');
+  await tick(); await tick();
+  assert.equal(s.draftStatusCalls.length, 2);
+  assert.deepEqual([s.connects, s.mode()], [[], 'draft-veto']);
+
+  // The overlay named the unsaved changes, so leaving asks no second question.
+  let proceeded = null;
+  const load = s.contents.loadURL;
+  s.contents.loadURL = async url => { proceeded = unload(s.contents); return load(url); };
+  s.act('reload-now');
+  await tick();
+  assert.equal(proceeded, true);
+  assert.deepEqual([leaveDialogs(s), s.syncDialogCalls], [[], []]);
+  assert.deepEqual(s.documentChanges(), [MOVED.url]);
+  assert.equal(s.hooks.state.pin, MOVED.origin);
+  assert.equal(s.mode(), null);
+  assert.deepEqual(s.suppressions.at(-1), ['reload-overlay', false]);
+});
+
+test('a failed reload stays over the live dashboard, and Retry reconnects through connect()', async ctx => {
+  const s = await lostDaemon(ctx);
+  s.runtime.emit('reload-state', { mode: 'failed', stage: null, seq: null, total: null, reason: 'timeout' });
+  assert.equal(s.mode(), 'failed');
+  s.act('reload-now');
+  assert.deepEqual([s.contents.getURL(), s.documentChanges()], [PIN + '/s/draft', []], 'reload-now has no target here');
+
+  let fail;
+  s.answerConnect(() => new Promise((_resolve, reject) => { fail = reject; }));
+  s.act('retry');
+  s.act('retry');
+  assert.deepEqual(s.connects, ['connect'], 'one attempt at a time');
+  assert.deepEqual(s.probeCalls.at(-1), ['stop'], 'the probe yields to the attempt');
+  s.runtime.emit('startup-progress', { stage: 'metadata', seq: 2, total: 7 });
+  assert.deepEqual([s.mode(), s.host.overlay.state().stage], ['reloading', 'metadata']);
+  fail(new Error('launch refused'));
+  await tick();
+  assert.deepEqual([s.mode(), s.host.overlay.state().reason], ['failed', 'launch refused']);
+  assert.deepEqual(s.probeCalls.at(-1), ['start', { lastPort: 39417, passiveOnly: true }]);
+  assert.deepEqual([s.documentChanges(), s.recovers], [[], []]);
+  assert.equal(s.hooks.state.pin, PIN);
+
+  s.answerConnect(async () => s.runtime.pin);
+  s.act('retry');
+  await tick(); await tick();
+  assert.deepEqual(s.connects, ['connect', 'connect']);
+  assert.equal(s.mode(), null);
+  assert.deepEqual(s.documentChanges(), []);
+});
+
+test('connect-view leaves the failed overlay for the connect view', async ctx => {
+  const s = await lostDaemon(ctx);
+  s.runtime.emit('reload-state', { mode: 'failed', stage: null, seq: null, total: null, reason: 'timeout' });
+  s.act('connect-view');
+  await tick();
+  assert.equal(s.mode(), null);
+  assert.equal(s.host.reloading, false);
+  assert.ok(isConnectUrl(s.contents.getURL()), s.contents.getURL());
+  assert.deepEqual(s.probeCalls.at(-1), ['stop']);
+  assert.equal(typeof s.pages.failure().reason, 'string', 'the connect view explains the failure');
+  assert.deepEqual(s.suppressions.at(-1), ['reload-overlay', false]);
+});
+
+test('closing the window disposes the overlay and its probe', async ctx => {
+  const s = await lostDaemon(ctx);
+  const view = s.host.overlay.view();
+  s.main.destroy();
+  assert.equal(s.host.overlay, null);
+  assert.equal(view.webContents.isDestroyed(), true);
+  assert.deepEqual(s.probeCalls.at(-1), ['stop']);
+  assert.equal(s.ipcMain.listenerCount('ws:reload-overlay:action'), 0);
+});
+
+test('a failed move to a new origin that the user stays out of returns to the held page', async ctx => {
+  // Chromium may ask the page's beforeunload inside loadURL or later.
+  for (const later of [false, true]) {
+    const s = await lostDaemon(ctx);
+    s.answerDraftStatus(async () => 'unavailable');
+    const load = s.contents.loadURL;
+    let vetoes = true;
+    s.contents.loadURL = async url => {
+      if (later) await tick();
+      if (vetoes && !unload(s.contents)) return undefined; // Stay: the load is dropped
+      s.contents.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+      return load(url);
+    };
+    await s.ready(MOVED);
+    await tick();
+    assert.equal(s.syncDialogCalls.length, 1);
+    assert.deepEqual([s.contents.getURL(), s.documentChanges()], [PIN + '/s/draft', []]);
+    assert.equal(s.hooks.state.pin, PIN, 'the page that stays is the dashboard again');
+    assert.deepEqual([s.mode(), s.host.reloading, s.host.reloadOrigin], ['draft-veto', true, PIN]);
+    assert.deepEqual(s.suppressions.at(-1), ['reload-overlay', true]);
+    assert.ok(s.releasedDocuments.includes(s.contents));
+
+    // Its Reload Dashboard still leads to the new origin, with no second question.
+    s.act('reload-now');
+    await tick(); await tick();
+    assert.equal(s.syncDialogCalls.length, 1);
+    assert.deepEqual(s.documentChanges(), [MOVED.url]);
+    assert.equal(s.hooks.state.pin, MOVED.origin);
+    assert.deepEqual([s.mode(), s.host.reloadLeave], [null, null], 'the move that started ends the hold');
+  }
+});
+
+// ---- connection-loss signal ---------------------------------------------------
+
+test('a refused request to the pinned dashboard asks for a health check; cancelled and foreign ones do not', async ctx => {
+  const s = await startApp(ctx, { reloadProbe: true });
+  s.contents.navigate(PIN + '/');
+  const nudges = (error, url = PIN + '/api/sessions') => {
+    const before = s.nudges.length;
+    s.requestErrors.listener({ error, url });
+    return s.nudges.length - before;
+  };
+  assert.deepEqual([...s.requestErrors.filter.urls], ['http://127.0.0.1:*/*', 'http://localhost:*/*', 'http://[::1]:*/*']);
+  for (const error of ['REFUSED', 'RESET', 'CLOSED', 'ABORTED']) assert.equal(nudges(`net::ERR_CONNECTION_${error}`), 1, error);
+  for (const error of ['net::ERR_EMPTY_RESPONSE', 'net::ERR_SOCKET_NOT_CONNECTED', 'net::ERR_TIMED_OUT']) assert.equal(nudges(error), 1, error);
+  for (const error of ['net::ERR_ABORTED', 'net::ERR_BLOCKED_BY_CLIENT', undefined]) assert.equal(nudges(error), 0, String(error));
+  const refused = 'net::ERR_CONNECTION_REFUSED';
+  for (const url of ['http://127.0.0.1:39500/', 'http://localhost:39417/', 'not a url', undefined]) {
+    s.requestErrors.listener({ error: refused, url });
+  }
+  assert.equal(s.nudges.length, 7, 'only the pinned origin counts');
+
+  s.hooks.state.connecting = { cancelled: false };
+  assert.equal(nudges(refused), 0, 'a connect is already running');
+  s.hooks.state.connecting = null;
+  s.runtime.emit('lost', 'health');
+  assert.equal(s.hooks.state.main.reloading, true);
+  assert.equal(nudges(refused), 0, 'the reload probe is already following the daemon');
+});
+
+test('the connection-loss listener follows the main window and is released on close and exit', async ctx => {
+  const s = await startApp(ctx, { reloadProbe: true });
+  s.contents.navigate(PIN + '/');
+  const refused = { error: 'net::ERR_CONNECTION_REFUSED', url: PIN + '/' };
+  // A reopened window shares the session; the old one's close must not drop it.
+  s.hooks.state.main.unresponsive = true;
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  assert.equal(s.windows.length, 2);
+  assert.equal(s.main.isDestroyed(), true);
+  await s.hooks.waitForConnection();
+  s.requestErrors.listener(refused);
+  assert.equal(s.nudges.length, 1);
+  s.windows[1].destroy();
+  assert.equal(s.requestErrors.listener, null, 'closed');
+
+  const quitting = await startApp(ctx, { reloadProbe: true });
+  const { listener } = quitting.requestErrors;
+  assert.equal(typeof listener, 'function');
+  quitting.hooks.finalize();
+  assert.equal(quitting.requestErrors.listener, null, 'finalized');
+  listener(refused);
+  assert.deepEqual(quitting.nudges, []);
 });

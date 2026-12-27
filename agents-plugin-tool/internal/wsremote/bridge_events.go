@@ -15,6 +15,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 	b.roomSyncEvent(ev)
 	switch ev.Kind {
 	case TransportEventConnected:
+		b.recordConnStateFallback(0, ConnConnected)
 		c := b.opts.Store.ServeConfig()
 		b.refreshAttachmentHealth(b.ctx, c.RelayURL, c.HostToken)
 		b.flights = map[string]bridgeFlight{}
@@ -25,8 +26,16 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 		b.ackInbound()
 	case TransportEventDisconnected:
 		b.mu.Lock()
+		remote := b.remote
 		b.online = map[string]bool{}
 		b.mu.Unlock()
+		st := ConnError
+		if remote != nil {
+			if cur := remote.Status().State; cur != "" {
+				st = cur
+			}
+		}
+		b.recordConnStateFallback(0, st)
 		b.flights = map[string]bridgeFlight{}
 		b.inbound = nil
 	case TransportEventDeviceOnline:
