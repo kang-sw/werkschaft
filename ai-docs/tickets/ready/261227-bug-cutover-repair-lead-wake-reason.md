@@ -40,6 +40,8 @@ Note: R1 and the secondary defect were verified by static source reading (and `v
 - **(9732)** `[technical, auto-confirmed from Sage design/completeness review]` Refines `(9721)` for the invalid-timestamp edge case on already-stopped rows: leave already-stopped rows with valid or empty `host_stopped_at` untouched, and for an invalid non-empty `host_stopped_at`, restamp `host_stopped_at = now` rather than deleting it, preserving `SessionStopped` classification (`session_visibility.go#L104-L110`) while satisfying `validateHolderCutoverAssociation` (`timestampsValid()`).
   - **Rejected:** Deleting an invalid non-empty `host_stopped_at` (turns an empty-reason, nil-code/signal `SessionStopped` row into `SessionAsleep`).
 
+- **Implementation (3618989187)** Confirmed **T0**, scenario 124 in `ai-docs/manuals/release-compatibility.md`. The repair writes existing registration fields. Both the released `v0.56.2` and current readers recognize `idle_timeout`, and both runner versions preserve the exit fields when rewriting a lead registration. The minor floor remains unchanged.
+
 ## Constraints
 
 - **Compatibility:** Confirmed **T0** under `ai-docs/manuals/release-compatibility.md` (`(9719)`/`(9720)`); record final tier and scenario row in `## Decisions` if any cross-version surface is modified.
@@ -102,3 +104,18 @@ Note: R1 and the secondary defect were verified by static source reading (and `v
    - `agents-plugin-tool/cmd/ws-mcp/remote_mail_test.go`: add end-to-end test driving a consented crossing through `wsdashboard.StartDaemon` with a synthetic `wsproctree.InstallCutoverBackend` (since `reconcileRegistrations` is unexported in `wsdashboard`), verifying repaired registration -> `classify` == `AutoWake` and mesh admission acceptance (not `session_unavailable`), including the unowned-runner case where only `m.runner` is nil while the daemon retains `AgentMetadataHost` and cutover settlement.
    - `agents-plugin-tool/cmd/ws-mcp/holder_exit_test.go`: update existing call sites for the injected `logw` writer, and directly test `persistHolderExit` for (a) pre-cutover holder (`desc.StartedAt > 0` before `host_stopped_at`) with same-second `RFC3339Nano` exit and post-repair fallback timestamp (skipped and asserted on the injected `logw` writer with reply-id, holder id, and skip reason, preserving `idle_timeout`), (b) restarted lead (`desc.StartedAt` after inherited `idle_timeout` `host_stopped_at`) that later crashes (persisted, not dropped), and (c) `desc.StartedAt == 0` default persistence plus existing holder-exit tests.
    - Run targeted Go tests with anchored `-run '^...'` patterns (`go test -race -run '^...'` on touched cutover/visibility/remote-mail/holder-exit suites across `internal/wsdashboard`, `internal/wsagent`, `cmd/ws-mcp`, `internal/wsremote`, respecting `ai-docs/manuals/testing.md` mega-package `-race` rules).
+
+### Result (3618989187) - 2026-12-27
+
+Reproduced the failure on `19fc8e098f` using a synthetic process census and a consented 0.56 to 0.57 daemon crossing. Both clean and stale running leads classified as stopped with and without an ingress runner. Mesh admission persisted `session_unavailable`. Direct tests also reproduced the never-started row changing lifecycle, the ended-only row gaining a host stop, and a retained holder overwriting the wakeable stop with a same-second or later exit.
+
+Repair now records a fresh `idle_timeout` and removes stale exit code and signal only for running hosted non-agent registrations backed by a lead record. It preserves settled stops, restamps invalid nonempty stop times, and retains the existing guarded registration reads and writes. Runner settlement preserves the repair. Under the registration lock, an earlier known holder start suppresses a late exit and logs only the two IDs and skip reason. Equal, later and unknown starts continue through the existing checks.
+
+Code verification passed with zero warnings or skips. Ticket verification raised one Sage freshness warning. Inspection against promotion commit `bb14258cc7` confirmed only the T0 scenario reference and this result changed. Both implement the approved plan, so no new design review was needed.
+
+- Focused regression tests passed in `wsdashboard`, `wsagent` and `cmd/ws-mcp`. Both crossing cases reached `AutoWake` and mesh delivery. The late exit guard was exercised directly.
+- Separate targeted `GOMAXPROCS=2 go test -race -count=5` runs passed for 11 dashboard, 4 runner, 10 CLI and 4 remote mesh tests, including symlink swaps, recovery, archive eligibility and replay.
+- `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestConvRecStaticGuard` and `TestCommonCodeHasNoHarnessNameBranch` passed. Native and Windows/amd64 `go vet` passed across the same four packages. Formatting, diff whitespace and compatibility table checks passed.
+- Full independent review of `19fc8e098f..3618989187` recorded clean correctness, fit, test and performance receipts in round one. No Critical or Important findings.
+
+The rail uses the existing idle-timeout label. Prior canary misclassifications remain untouched. One unobserved edge remains if the hub substitutes a generation start for a missing child start after a lost spawn response and dead Core connection. An older generation timestamp could suppress a genuine crash and leave the lead wakeable.
