@@ -518,7 +518,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T00:55:21Z"
+        "touched_at": "2026-12-27T00:57:09Z",
+        "impl": {
+          "branch": "impl/develop/wipe-slate-elite"
+        }
       }
     },
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
