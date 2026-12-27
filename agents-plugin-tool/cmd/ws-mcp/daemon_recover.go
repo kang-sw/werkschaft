@@ -52,7 +52,12 @@ import (
 //     and never when a valid prior endpoint already names the candidate
 //     minor or a newer one. The admission is re-read while
 //     launcher-start.lock is held, immediately before the bounded
-//     wsproctree.ForceStop call; any recheck refusal never acts.
+//     force stop; any recheck refusal never acts. The force stop and
+//     the starter discharge below are scoped to this cache root
+//     (wsproctree.ScopeCacheIsolated): processes of another cache
+//     root and their subtrees are spared, and processes without a
+//     cache-root marker are in scope only on the user's real default
+//     root.
 //     One narrow exception discharges a proven stalled starter
 //     (review C1): when the launcher lock is positively busy across
 //     a bounded wait, helpers serialize on a separate bounded
@@ -64,9 +69,17 @@ import (
 //     rechecking admission again ahead of the regular ForceStop.
 //   - full-quit, uninstall and locked-install are explicit
 //     user-confirmed actions (hung Full Quit, NSIS uninstall, NSIS
-//     locked-install fallback): they invoke the same
-//     wsproctree.ForceStop directly, with admission reported as
-//     evidence only and never used as a gate.
+//     locked-install fallback): they force-stop directly, with
+//     admission reported as evidence only and never used as a gate.
+//     full-quit keeps the cache-isolated scope; uninstall and
+//     locked-install explicitly request the sweep of every same-user
+//     cache root (wsproctree.ScopeGlobalSameUser), so a sibling cache
+//     cannot keep an installed binary locked.
+//   - Every kill, refusal and skip is audited as one JSON line on
+//     stderr and, when the state directory already holds established
+//     daemon state, in its bounded owner-only cutover-audit.log. The
+//     records carry no argv and no tokens (see
+//     daemon_recover_audit.go).
 //   - Unknown actions, absent/extra arguments and every other bad
 //     parameter shape are rejected before any directory, lock or
 //     process access. No unknown ordinary startup error ever becomes a
@@ -137,14 +150,18 @@ type daemonRecoverDeps struct {
 	inspect          func(dir, candidateVersion string) wsdashboard.CutoverAdmission
 	readFloorState   func(dir string) wsdashboard.MinorFloorState
 	readEndpoint     func(dir string) (wsdashboard.Endpoint, error)
-	forceStop        func(ctx context.Context, dir string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error)
+	forceStop        func(ctx context.Context, dir string, carry []wsproctree.KnownIncarnation, opts wsproctree.CutoverOptions) ([]wsproctree.Survivor, error)
 	withLock         func(ctx context.Context, dir string, fn func() error) error
 	// Stalled-starter discharge seams (cutover action only). The
 	// recovery lock serializes competing helpers; capture and
 	// terminate are exercised only after positively busy lock waits.
 	withRecoveryLock  func(ctx context.Context, dir string, fn func() error) error
-	captureStarters   func(ctx context.Context, dir string) ([]wsproctree.StalledStarter, []wsproctree.KnownIncarnation, error)
-	terminateStarters func(ctx context.Context, dir string, starters []wsproctree.StalledStarter) ([]wsproctree.Survivor, error)
+	captureStarters   func(ctx context.Context, dir string, opts wsproctree.CutoverOptions) ([]wsproctree.StalledStarter, []wsproctree.KnownIncarnation, error)
+	terminateStarters func(ctx context.Context, dir string, starters []wsproctree.StalledStarter, opts wsproctree.CutoverOptions) ([]wsproctree.Survivor, error)
+	// auditWriter receives audit lines (stderr by default, never
+	// stdout); hasEstablishedState gates the durable audit file.
+	auditWriter         io.Writer
+	hasEstablishedState func(dir string) bool
 }
 
 func (d daemonRecoverDeps) normalize() daemonRecoverDeps {
@@ -161,9 +178,7 @@ func (d daemonRecoverDeps) normalize() daemonRecoverDeps {
 		d.readEndpoint = wsdashboard.ReadEndpoint
 	}
 	if d.forceStop == nil {
-		d.forceStop = func(ctx context.Context, dir string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error) {
-			return wsproctree.ForceStopWithKnown(ctx, dir, carry)
-		}
+		d.forceStop = wsproctree.ForceStopWithKnownOptions
 	}
 	if d.withLock == nil {
 		d.withLock = daemonRecoverWithLauncherLock
@@ -172,10 +187,16 @@ func (d daemonRecoverDeps) normalize() daemonRecoverDeps {
 		d.withRecoveryLock = daemonRecoverWithRecoveryLock
 	}
 	if d.captureStarters == nil {
-		d.captureStarters = wsproctree.CaptureStalledStarters
+		d.captureStarters = wsproctree.CaptureStalledStartersWithOptions
 	}
 	if d.terminateStarters == nil {
-		d.terminateStarters = wsproctree.TerminateStalledStarters
+		d.terminateStarters = wsproctree.TerminateStalledStartersWithOptions
+	}
+	if d.auditWriter == nil {
+		d.auditWriter = os.Stderr
+	}
+	if d.hasEstablishedState == nil {
+		d.hasEstablishedState = wsdashboard.HasEstablishedCutoverState
 	}
 	return d
 }
@@ -363,6 +384,7 @@ func runDaemonRecover(ctx context.Context, action, dir string, deps daemonRecove
 			pre.OK = false
 			return pre, 1
 		}
+		opts := deps.cutoverOptions(action, dir)
 		lockFailed := func() (daemonRecoverResult, int) {
 			pre.OK = false
 			pre.SubReason = daemonRecoverSubLockUnavailable
@@ -386,7 +408,7 @@ func runDaemonRecover(ctx context.Context, action, dir string, deps daemonRecove
 					locked.OK = false
 					return nil
 				}
-				survivors, ferr := deps.forceStop(ctx, dir, carry)
+				survivors, ferr := deps.forceStop(ctx, dir, carry, opts)
 				if ferr != nil || len(survivors) > 0 {
 					locked.OK = false
 					locked.SubReason = wsdashboard.CutoverSubReasonTerminationFailed
@@ -418,7 +440,7 @@ func runDaemonRecover(ctx context.Context, action, dir string, deps daemonRecove
 		var done daemonRecoverResult
 		handled := false
 		rerr := deps.withRecoveryLock(ctx, dir, func() error {
-			starters, carry, cerr := deps.captureStarters(ctx, dir)
+			starters, carry, cerr := deps.captureStarters(ctx, dir, opts)
 			if cerr != nil || len(starters) == 0 {
 				return nil // insufficient evidence: refuse below
 			}
@@ -442,7 +464,7 @@ func runDaemonRecover(ctx context.Context, action, dir string, deps daemonRecove
 				done, handled = admission, true
 				return nil
 			}
-			survivors, terr := deps.terminateStarters(ctx, dir, starters)
+			survivors, terr := deps.terminateStarters(ctx, dir, starters, opts)
 			if terr != nil {
 				done = admission
 				done.OK = false
@@ -478,7 +500,7 @@ func runDaemonRecover(ctx context.Context, action, dir string, deps daemonRecove
 		// Explicit user-confirmed actions: admission is reported as
 		// evidence only and never gates the force-stop.
 		res := daemonRecoverAdmission(dir, deps)
-		survivors, ferr := deps.forceStop(ctx, dir, nil)
+		survivors, ferr := deps.forceStop(ctx, dir, nil, deps.cutoverOptions(action, dir))
 		if ferr != nil || len(survivors) > 0 {
 			res.OK = false
 			res.SubReason = wsdashboard.CutoverSubReasonTerminationFailed
@@ -518,7 +540,7 @@ func daemonRecoverMain(args []string, stdout io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), daemonRecoverForceStopTimeout)
 	defer cancel()
-	res, code := runDaemonRecover(ctx, action, dir, daemonRecoverDeps{candidateVersion: version})
+	res, code := runDaemonRecover(ctx, action, dir, daemonRecoverDeps{candidateVersion: version, auditWriter: os.Stderr})
 	writeDaemonRecoverResult(stdout, res)
 	return code
 }

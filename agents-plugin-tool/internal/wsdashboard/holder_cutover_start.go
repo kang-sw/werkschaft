@@ -60,7 +60,8 @@ type holderCutoverStartHooks struct {
 	afterStartupResources func(*Daemon)
 	// census and forceStop are the wsproctree seams for the locked cutover
 	// ladder (holder_cutover_ladder.go). Production defaults delegate to
-	// wsproctree.Census / wsproctree.ForceStop; tests must inject synthetic
+	// wsproctree.CensusWithOptions / ForceStopWithOptions with
+	// ScopeCacheIsolated; tests must inject synthetic
 	// backends through these hooks (or wsproctree.InstallCutoverBackend)
 	// and never rely on host process enumeration.
 	census    func(context.Context, string) ([]wsproctree.Survivor, error)
@@ -93,8 +94,8 @@ func defaultHolderCutoverStartHooks() holderCutoverStartHooks {
 		writeIntent:            writeHolderCutoverIntent,
 		readIntent:             readHolderCutoverIntent,
 		clearIntent:            clearHolderCutoverIntent,
-		census:                 wsproctree.Census,
-		forceStop:              wsproctree.ForceStop,
+		census:                 isolatedCutoverCensus,
+		forceStop:              isolatedCutoverForceStop,
 		readFloorState:         ReadMinorFloorState,
 		repairFloor:            RepairMinorFloor,
 		quarantineRecords:      quarantineCutoverRecords,
