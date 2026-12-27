@@ -295,8 +295,9 @@ func TestRouterReasonHistoryBudget(t *testing.T) {
 		t.Fatal("oversized rationale cost the admission")
 	}
 	held, clipped := entry(next.ID)
-	if got := held.RouteReason; !utf8.ValidString(got) || len(got) > routerLabelMaxBytes || len(got) <= routerLabelMaxBytes-utf8.UTFMax ||
-		!strings.HasPrefix(next.RouteReason, got) || clipped != size+len(got) {
-		t.Fatalf("clipped rationale has %d bytes, entry %d", len(got), clipped)
+	want := strings.Repeat("가", routerReasonMaxRunes-1) + "…"
+	if got := held.RouteReason; got != want || utf8.RuneCountInString(got) > routerReasonMaxRunes || !utf8.ValidString(got) ||
+		clipped != size+len(want) {
+		t.Fatalf("clipped rationale %q has %d runes, entry %d", got, utf8.RuneCountInString(got), clipped)
 	}
 }

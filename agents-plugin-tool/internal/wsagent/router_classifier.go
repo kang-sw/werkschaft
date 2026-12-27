@@ -288,8 +288,26 @@ func routerReason(raw json.RawMessage, live wsredact.LiveLookup, wsKey string) s
 		return ""
 	}
 	text = strings.TrimSpace(wscompact.Scrub(live.Mask(text), wsKey))
-	if utf8.RuneCountInString(text) > routerReasonMaxRunes {
-		text = clipRunes(text, routerReasonMaxRunes-1)
+	return strings.Clone(routerReasonLimit(text))
+}
+
+// routerReasonLimit bounds both the scan and the retained rationale. The
+// lookahead detects a cut without walking an arbitrarily large caller string.
+func routerReasonLimit(text string) string {
+	cut := 0
+	offset := 0
+	for i := 0; i < routerReasonMaxRunes; i++ {
+		if offset >= len(text) {
+			return text
+		}
+		_, size := utf8.DecodeRuneInString(text[offset:])
+		offset += size
+		if i == routerReasonMaxRunes-2 {
+			cut = offset
+		}
 	}
-	return strings.Clone(text)
+	if offset >= len(text) {
+		return text
+	}
+	return text[:cut] + "…"
 }

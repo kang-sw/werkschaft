@@ -217,7 +217,7 @@ func (c *conv) reserveRouter(gen uint64, card wsdashboard.RouterCard) bool {
 	// Keep only bounded, owned input fields, even for substring arguments.
 	attachments, attachmentBytes := routerCardAttachments(card.Attachments)
 	// The rationale only explains the route, so clip it rather than refuse.
-	reason := strings.Clone(routerPrefix(card.RouteReason, routerLabelMaxBytes))
+	reason := strings.Clone(routerReasonLimit(card.RouteReason))
 	return c.withRouter(func(p *passiveInput) bool {
 		h := &p.router
 		size := len(card.ID) + len(card.Route) + len(reason) + len(card.Query) + attachmentBytes + routerLabelMaxBytes + len("interrupted") + routerAnswerMaxBytes + routerCitationMaxBytes
