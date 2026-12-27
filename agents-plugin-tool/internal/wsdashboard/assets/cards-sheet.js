@@ -195,7 +195,7 @@
       var sec = bar.closest("section.topic");
       return topicName(sec) !== null ? { topic: true, key: sec.getAttribute("data-topic"), el: null } : null;
     }
-    var d = p.tagName === "SUMMARY" || p.classList.contains("entry-panel-tools") ? p.parentNode : null;
+    var d = p.classList.contains("entry-panel-tools") ? p.parentNode : null;
     if (!d || !d.matches(".entry-panel[data-key]")) return null;
     var key = d.getAttribute("data-key"), entry = d.closest("[data-panel]");
     return { topic: false, key: key, panel: !key.endsWith(":history") && entry && entry.getAttribute("data-panel"),
@@ -258,8 +258,7 @@
         for (var x = n.parentNode; x && x.nodeType === 1; x = x.parentNode) if (x.scrollHeight > x.clientHeight) t.scroll.push([x, x.scrollTop]);
       }
     } else {
-      if (n.tagName === "DETAILS") n.open = true;
-      else window.wbPanel.setOpen(n, true);
+      window.wbPanel.setOpen(n, true);
       n.parentNode.style.height = n.parentNode.getBoundingClientRect().height + "px";
       var sec = n.closest && n.closest("section.topic");
       var hosts = [];
@@ -350,17 +349,13 @@
   }
   function sheetClick(e) {
     var b = e.target.closest && e.target.closest(".d-max, .d-min");
-    if (b && (topicActionBar(b) || b.parentNode.tagName === "SUMMARY" || b.parentNode.classList.contains("entry-panel-tools"))) {
+    if (b && (topicActionBar(b) || b.parentNode.classList.contains("entry-panel-tools"))) {
       // A button in a panel's head must not fold or unfold the panel.
       e.preventDefault();
       if (b.classList.contains("d-min")) { maximize(null); return; }
       var t = sheet(b);
       if (t) maximize(t);
-      return;
     }
-    // A large panel stays open: its head does not fold it.
-    var s = e.target.closest && e.target.closest("summary");
-    if (s && s.parentNode.matches("details.entry-panel[data-max]") && !e.target.closest("a, button")) e.preventDefault();
   }
   function restoreMaxedFrame(f) {
     if (!f || !maxed || !maxed.el || typeof maxed.el.contains !== "function" || !maxed.el.contains(f)) return false;

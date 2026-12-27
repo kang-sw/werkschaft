@@ -86,11 +86,11 @@
       function reveal() {
         if (attempt.cancelled || boardJump.attempt !== attempt) return;
         if (unfoldTopic) unfoldTopic(target);
-        // A paired reply card opens like a <details>, except for its reply band
+        // A panel opens like a <details>, except for a paired card's reply band
         // (#eR): reaching the answer does not unfold the card it answers.
         for (var p = target; p && inBoard(p); p = p.parentNode) {
-          if (p.tagName === "DETAILS" && !(quiet && p.matches(".entry-panel"))) p.open = true;
-          else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) window.wbPanel.setOpen(p, true);
+          if (p.tagName === "DETAILS") p.open = true;
+          else if (p.tagName === "DIV" && !quiet && p.classList.contains("entry-panel") && !target.closest(".wb-pair-reply")) wbPanelApi().setOpen(p, true);
         }
         if (held(target)) { window.WsCards.activate(target); target.scrollIntoView({ block: "nearest", behavior: "instant" }); return; }
         var w = window.wbHistory, anchor = window.WsBoardAnchor, card = anchor && anchor.owner(target);
