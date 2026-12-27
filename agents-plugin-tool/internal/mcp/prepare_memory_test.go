@@ -635,6 +635,23 @@ func TestPrepareRationaleUsesTheSharedCorpusCache(t *testing.T) {
 	}
 }
 
+func TestPrepareRationaleThreadCap(t *testing.T) {
+	r, _, _ := newPrepareHistoryRig(t)
+	// A ticket stem in the body makes a thread; commits without one share a thread.
+	for i := range PrepareRationaleMaxThreads + 1 {
+		commitDated(t, r.s.root, fmt.Sprintf("2026-02-%02d", i+1), fmt.Sprintf("change\n\n## AI Context\n- moved the gizmo for 260201-feat-part%d\n", i),
+			map[string]string{fmt.Sprintf("svc/part%d.go", i): "package svc\n"})
+	}
+	all, err := wsrationale.Query(context.Background(), r.s.rationaleGitRunner(), r.s.root, wsrationale.Options{Query: "gizmo", Detail: wsrationale.DetailCompact})
+	if err != nil || len(all.Threads) <= PrepareRationaleMaxThreads {
+		t.Fatalf("precondition: %d matching threads, %v", len(all.Threads), err)
+	}
+	items, notices, err := r.s.queryPrepareRationale(context.Background(), r.clock, r.clock.Now().Add(time.Minute), r.key, []PrepareRationaleQuery{{Query: "gizmo"}})
+	if err != nil || len(notices) != 0 || len(items) != PrepareRationaleMaxThreads {
+		t.Fatalf("%d items, %q, %v; want one from each of %d threads", len(items), notices, err, PrepareRationaleMaxThreads)
+	}
+}
+
 func TestPrepareRationaleWithoutCorpusCache(t *testing.T) {
 	r, first, second := newPrepareHistoryRig(t)
 	r.s.rationaleCacheHosted = true

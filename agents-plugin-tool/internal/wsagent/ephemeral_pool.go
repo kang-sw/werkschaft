@@ -95,7 +95,11 @@ type AcquireSpec struct {
 	MaxTurns        int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
 	MaxTokens       int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
 	SystemPrompt    string
-	IdleTTL         time.Duration // 0 -> DefaultEphemeralIdleTTL
+	// Lane separates callers of one otherwise equal spec onto their own slots,
+	// so they run side by side. A caller bounds how many lanes it uses. Empty is
+	// the shared slot.
+	Lane    string
+	IdleTTL time.Duration // 0 -> DefaultEphemeralIdleTTL
 }
 
 // EphemeralRequest is one lightweight call executed by EphemeralPool.
@@ -196,6 +200,7 @@ type ephemeralSlotKey struct {
 	provider        string
 	mode            AcquireMode
 	systemPrompt    string
+	lane            string
 }
 
 func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
@@ -212,6 +217,7 @@ func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
 		provider:        strings.TrimSpace(spec.Provider),
 		mode:            spec.Mode,
 		systemPrompt:    strings.TrimSpace(spec.SystemPrompt),
+		lane:            strings.TrimSpace(spec.Lane),
 	}
 }
 
@@ -301,7 +307,7 @@ type ephemeralSlot struct {
 }
 
 // EphemeralPool caches warm, non-persistent wsagent.Process slots keyed by
-// exact (harness, accountSlotID, model, effort, provider, mode, systemPrompt) with lazy start,
+// exact (harness, accountSlotID, model, effort, provider, mode, systemPrompt, lane) with lazy start,
 // FIFO per-slot serialization, bounded rotation or per-call reset, idle TTL
 // eviction, and bounded cleanup of isolated harness state directories.
 type EphemeralPool struct {

@@ -265,6 +265,7 @@ type PrepareAttemptRequest struct {
 	SessionKey   string
 	Epoch        int64
 	Candidate    PrepareCandidate
+	Lane         string // the pool lane this call holds; see PrepareRunner
 	SystemPrompt string
 	Prompt       string
 	Schema       json.RawMessage

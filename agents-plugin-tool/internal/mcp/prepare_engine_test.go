@@ -260,7 +260,7 @@ func TestPrepareBudgetExtremes(t *testing.T) {
 	if len(resp.RulesVerbatim) != 1 || !strings.HasPrefix(escaped, resp.RulesVerbatim[0].Text) || !utf8.ValidString(resp.RulesVerbatim[0].Text) || len(resp.RulesVerbatim[0].Text) < 1000 {
 		t.Fatalf("cut rule = %+v", resp.RulesVerbatim)
 	}
-	if !strings.Contains(resp.SituationalNote, "escaped") || len(ledger.PendingRuleIDs) != 0 {
+	if !strings.Contains(resp.SituationalNote, "escaped") || strings.Contains(resp.SituationalNote, "active_unlocked_tools") || len(ledger.PendingRuleIDs) != 0 {
 		t.Fatalf("note %q, pending %q", resp.SituationalNote, ledger.PendingRuleIDs)
 	}
 
@@ -278,6 +278,9 @@ func TestPrepareBudgetExtremes(t *testing.T) {
 	resp = injectPrepare(t, &ledger, prepareInjection{Palette: p, Selection: selection, Diagnostics: []string{"kept diagnostic"}})
 	if len(resp.RulesVerbatim) == 0 || !strings.Contains(resp.SituationalNote, "kept diagnostic") {
 		t.Fatalf("rules %q, note %q", prepareRuleIDs(resp), resp.SituationalNote)
+	}
+	if n := len(resp.ActiveUnlockedTools); n == 0 || n >= 400 || !strings.Contains(resp.SituationalNote, fmt.Sprintf("active_unlocked_tools lists %d of 400 ", n)) {
+		t.Fatalf("%d active tools, note %q", n, resp.SituationalNote)
 	}
 	if got := len(ledger.PendingRuleIDs) + len(ledger.DeliveredSections); got != 301 {
 		t.Fatalf("%d of 301 rules are accounted for", got)
@@ -535,7 +538,11 @@ func (r *prepareRig) steps() []string {
 }
 
 func (r *prepareRig) raw(ctx context.Context, args map[string]any) response {
-	args["session_key"] = r.key
+	return r.rawAs(ctx, r.key, args)
+}
+
+func (r *prepareRig) rawAs(ctx context.Context, key string, args map[string]any) response {
+	args["session_key"] = key
 	return r.s.callTool(ctx, doRequest(json.RawMessage("1"), prepareTool, args, nil))
 }
 
@@ -793,6 +800,19 @@ func TestPrepareFallbackCapsPendingTools(t *testing.T) {
 	expectPrepareIDs(t, "deferred", resp.DeferredTools, p.ToolOrder[PrepareFallbackMaxTools:5+PrepareFallbackMaxTools]...)
 }
 
+// Asking again moves on to the tools the cap left out.
+func TestPrepareFallbackProgressesPastDeliveredTools(t *testing.T) {
+	t.Parallel()
+	p := prepareTestPalette(20, 20)
+	ledger := newPrepareLedger(0, "")
+	in := prepareInjection{Palette: p, FallbackMode: PrepareFallbackNoPool, Selection: prepareAllow(nil, p.ToolOrder)}
+	for from := 0; from < 20; from += PrepareFallbackMaxTools {
+		resp := injectPrepare(t, &ledger, in)
+		expectPrepareIDs(t, "unlocked", resp.UnlockedTools, p.ToolOrder[from:min(from+PrepareFallbackMaxTools, 20)]...)
+	}
+	expectPrepareIDs(t, "nothing left", injectPrepare(t, &ledger, in).UnlockedTools)
+}
+
 func TestPrepareFallbackMatchesSpelledOutIDs(t *testing.T) {
 	t.Parallel()
 	p := prepareTestPalette(0, 0, [2]string{"alpha#beta-gamma", "x"}, [2]string{"alpha#other", "x"})
@@ -915,10 +935,14 @@ func TestPrepareClampExhaustionStaysInBudget(t *testing.T) {
 
 // start runs a call in the background. done closes once result holds it.
 func (r *prepareRig) start(args map[string]any) (result chan response, done chan struct{}) {
+	return r.startAs(context.Background(), r.key, args)
+}
+
+func (r *prepareRig) startAs(ctx context.Context, key string, args map[string]any) (result chan response, done chan struct{}) {
 	result, done = make(chan response, 1), make(chan struct{})
 	go func() {
 		defer close(done)
-		result <- r.raw(context.Background(), args)
+		result <- r.rawAs(ctx, key, args)
 	}()
 	return result, done
 }
@@ -988,6 +1012,251 @@ func TestPrepareConcurrentCallsShareTheDeadline(t *testing.T) {
 			}
 		})
 	}
+}
+
+// --- selector lanes ---
+
+func mustAcquireLane(t *testing.T, r *PrepareRunner, clock PrepareClock) int {
+	t.Helper()
+	lane, err := r.acquireLane(context.Background(), clock, clock.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lane
+}
+
+func waitLaneWaiters(t *testing.T, r *PrepareRunner, want int) {
+	t.Helper()
+	wstestutil.Wait(t, "calls queued for a lane", func() (bool, string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.laneWaiters) == want, fmt.Sprintf("%d queued, want %d", len(r.laneWaiters), want)
+	})
+}
+
+func expectLanesFree(t *testing.T, r *PrepareRunner) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.Contains(r.lanes, true) || len(r.laneWaiters) != 0 {
+		t.Fatalf("lanes held %v, %d waiters", r.lanes, len(r.laneWaiters))
+	}
+}
+
+func TestPrepareRunnerLanesAreBoundedAndFair(t *testing.T) {
+	t.Parallel()
+	r, clock := NewPrepareRunner(), newPrepareFakeClock()
+	for want := 1; want <= prepareSelectorMaxLanes; want++ {
+		if lane := mustAcquireLane(t, r, clock); lane != want {
+			t.Fatalf("lane = %d, want %d", lane, want)
+		}
+	}
+	var granted [2]chan int
+	for i := range granted {
+		granted[i] = make(chan int, 1)
+		go func() {
+			lane, err := r.acquireLane(context.Background(), clock, clock.Now().Add(time.Hour))
+			if err != nil {
+				t.Error(err)
+			}
+			granted[i] <- lane
+		}()
+		waitLaneWaiters(t, r, i+1)
+	}
+	for i, lane := range []int{3, 1} {
+		r.releaseLane(lane)
+		if got := <-granted[i]; got != lane {
+			t.Fatalf("waiter %d got lane %d, want %d", i, got, lane)
+		}
+	}
+	r.releaseLane(2)
+	if lane := mustAcquireLane(t, r, clock); lane != 2 {
+		t.Fatalf("reused lane = %d", lane)
+	}
+	for lane := 1; lane <= prepareSelectorMaxLanes; lane++ {
+		r.releaseLane(lane)
+	}
+	expectLanesFree(t, r)
+	if _, err := r.acquireLane(context.Background(), clock, clock.Now()); !errors.Is(err, errPrepareLaneDeadline) {
+		t.Fatalf("spent deadline: %v", err)
+	}
+}
+
+// prepareHookClock runs onTimer once a call is queued and about to wait.
+type prepareHookClock struct {
+	*prepareFakeClock
+	onTimer func()
+}
+
+func (c prepareHookClock) NewTimer(d time.Duration) PrepareTimer {
+	c.onTimer()
+	return c.prepareFakeClock.NewTimer(d)
+}
+
+// The lane arrives and the caller leaves before the wait begins, so select may
+// take either. No lane is lost whichever it takes.
+func TestPrepareRunnerLaneHandoffRacesCancel(t *testing.T) {
+	t.Parallel()
+	r, clock := NewPrepareRunner(), newPrepareFakeClock()
+	r.laneCap = 1
+	for range 100 {
+		held := mustAcquireLane(t, r, clock)
+		ctx, cancel := context.WithCancel(context.Background())
+		lane, err := r.acquireLane(ctx, prepareHookClock{clock, func() {
+			r.releaseLane(held)
+			cancel()
+		}}, clock.Now().Add(time.Hour))
+		if err == nil {
+			r.releaseLane(lane)
+		} else if !errors.Is(err, context.Canceled) || lane != 0 {
+			t.Fatalf("lane %d, %v", lane, err)
+		}
+		expectLanesFree(t, r)
+	}
+}
+
+// addSession mints an unrelated session with the same Selector chain.
+func (r *prepareRig) addSession(t *testing.T) string {
+	t.Helper()
+	key, err := r.s.sessions.mint(r.s.root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.records.Set(wsagent.Record{ReplyID: wsmailbox.ReplyID(key), WSKey: key, Backend: "claude"})
+	return key
+}
+
+// Session A holds its Selector turn past the startup cap while session B runs
+// one from start to end on the same candidate, both on the real pool.
+func TestPrepareConcurrentSessionsUseTheirOwnLanes(t *testing.T) {
+	t.Parallel()
+	r := newPrepareRig(t)
+	r.clock.now = time.Now() // the pool reads the real clock
+	r.setCaller("claude", "")
+	other := r.addSession(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	backend := &dynamicRouterFakeBackend{replyFn: func(prompt string) (string, error) {
+		if strings.Contains(prompt, "\nIntent:\nslow\n") {
+			close(entered)
+			<-release
+		}
+		return `{"intent_status":"ALLOW","flow_overview":"","current_step":"","rule_ids":[],"step_bundle_ids":[],"unlock_tools":[],"note_keys":[],"rationale_queries":[],"situational_note":""}`, nil
+	}}
+	pool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
+		Backends:    map[string]wsagent.Backend{wsagent.BackendClaude: backend},
+		ScratchRoot: t.TempDir(), SweepInterval: -1,
+	})
+	t.Cleanup(func() { free(); _ = pool.Close() })
+	r.s.ephemeralPool = pool
+	r.selector(func(ctx context.Context, _ int, req PrepareAttemptRequest) (string, error) {
+		if req.SessionKey == r.key {
+			req.MarkStarted() // the fake model reports no activity before its reply
+		}
+		return r.s.executePrepareAttempt(ctx, req)
+	})
+
+	slow, slowDone := r.start(map[string]any{"intent": "slow"})
+	wstestutil.WaitSignalOr(t, "slow turn", entered, slow)
+	r.clock.Advance(DefaultPrepareStartupCap + time.Second)
+	quick, quickDone := r.startAs(context.Background(), other, map[string]any{"intent": "quick"})
+	wstestutil.WaitSignal(t, "quick reply during the slow turn", quickDone)
+	free()
+	wstestutil.WaitSignal(t, "slow reply", slowDone)
+	for _, result := range []chan response{slow, quick} {
+		if got := r.parse(t, <-result); got.FallbackMode != PrepareFallbackNone {
+			t.Fatalf("resp = %+v", got)
+		}
+	}
+	expectPrepareIDs(t, "steps", r.steps(), PrepareStepSmall, PrepareStepSmall)
+	if a, b := r.calls[0], r.calls[1]; a.Lane == "" || b.Lane == "" || a.Lane == b.Lane || a.Candidate != b.Candidate {
+		t.Fatalf("lanes %q and %q for %+v and %+v", a.Lane, b.Lane, a.Candidate, b.Candidate)
+	}
+	if pool.SlotCount() != 2 {
+		t.Fatalf("%d pool slots", pool.SlotCount())
+	}
+	expectLanesFree(t, r.s.prepareTurns())
+}
+
+func TestPrepareLaneWaitSparesTheStartupCap(t *testing.T) {
+	t.Parallel()
+	r := newPrepareRig(t)
+	r.setCaller("claude", "")
+	other := r.addSession(t)
+	runner := r.s.prepareTurns()
+	runner.laneCap = 1
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.selector(func(_ context.Context, n int, req PrepareAttemptRequest) (string, error) {
+		if n == 1 {
+			req.MarkStarted()
+			close(entered)
+			<-release
+		}
+		return prepareTestReply, nil
+	})
+	first, firstDone := r.start(map[string]any{"intent": "first"})
+	wstestutil.WaitSignalOr(t, "first selector start", entered, first)
+	timers := r.clock.activeTimers()
+	second, secondDone := r.startAs(context.Background(), other, map[string]any{"intent": "second"})
+	waitLaneWaiters(t, runner, 1)
+	wstestutil.Wait(t, "lane timer", func() (bool, string) { return r.clock.activeTimers() > timers, "" })
+	wait := DefaultPrepareStartupCap + time.Second
+	r.clock.Advance(wait)
+	waitLaneWaiters(t, runner, 1)
+	if steps := r.steps(); len(steps) != 1 {
+		t.Fatalf("steps while the lane is held = %q", steps)
+	}
+	close(release)
+	wstestutil.WaitSignal(t, "first reply", firstDone)
+	wstestutil.WaitSignal(t, "second reply", secondDone)
+	for _, result := range []chan response{first, second} {
+		if got := r.parse(t, <-result); got.FallbackMode != PrepareFallbackNone {
+			t.Fatalf("resp = %+v", got)
+		}
+	}
+	expectPrepareIDs(t, "steps", r.steps(), PrepareStepSmall, PrepareStepSmall)
+	if call := r.calls[1]; call.SessionKey != other || call.Lane != r.calls[0].Lane || call.Remaining != DefaultPrepareTimeout-wait {
+		t.Fatalf("second call = %+v", call)
+	}
+	expectLanesFree(t, runner)
+}
+
+func TestPrepareLaneWaitEnds(t *testing.T) {
+	t.Parallel()
+	r := newPrepareRig(t)
+	r.setCaller("claude", "")
+	r.selector(prepareReplies(prepareTestReply))
+	runner := r.s.prepareTurns()
+	runner.laneCap = 1
+	held := mustAcquireLane(t, runner, r.clock)
+	wait := func(ctx context.Context, end func()) response {
+		result, done := r.startAs(ctx, r.key, map[string]any{"intent": "x"})
+		waitLaneWaiters(t, runner, 1)
+		wstestutil.Wait(t, "lane timer", func() (bool, string) { return r.clock.activeTimers() == 1, "" })
+		end()
+		wstestutil.WaitSignal(t, "reply", done)
+		waitLaneWaiters(t, runner, 0)
+		return <-result
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	resp := wait(ctx, cancel)
+	if result, _ := resp.Result.(map[string]any); result["isError"] != true || doResponseText(resp) != context.Canceled.Error() {
+		t.Fatalf("cancel: %+v", resp)
+	}
+	if ledger := mustPrepareLedger(t, r.s.sessions, r.key); ledger.UpdatedAt != "" {
+		t.Fatalf("a canceled call changed the ledger: %+v", ledger)
+	}
+	got := r.parse(t, wait(context.Background(), func() { r.clock.Advance(DefaultPrepareTimeout) }))
+	if got.FallbackMode != PrepareFallbackExhausted || len(r.steps()) != 0 {
+		t.Fatalf("deadline: fallback %q after %q", got.FallbackMode, r.steps())
+	}
+
+	runner.releaseLane(held)
+	expectLanesFree(t, runner)
+	if got := r.call(t, map[string]any{"intent": "x"}); got.FallbackMode != PrepareFallbackNone {
+		t.Fatalf("after the lane is free: %+v", got)
+	}
+	expectLanesFree(t, runner)
 }
 
 // --- production wiring ---

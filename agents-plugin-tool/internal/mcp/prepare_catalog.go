@@ -389,6 +389,16 @@ func isClosedTicketPath(word, dir string) bool {
 	return i == 0 || i > 0 && parts[i-1] == "tickets"
 }
 
+// isBareClosedTicketDir reports whether word names a closed ticket directory,
+// such as ".done" or ".done/.dropped", rather than a file inside one.
+func isBareClosedTicketDir(word string, dirs []string) bool {
+	if !slices.ContainsFunc(dirs, func(dir string) bool { return isClosedTicketPath(word, dir) }) {
+		return false
+	}
+	parts := strings.Split(strings.TrimRight(word, "/"), "/")
+	return slices.Contains(dirs, parts[len(parts)-1])
+}
+
 var (
 	// prepareFillers may stand between a verb and its object.
 	prepareFillers = []string{"a", "all", "an", "any", "closed", "existing", "mandatory", "my", "old", "our", "raw", "required", "some", "that", "the", "these", "this", "those"}
@@ -415,7 +425,18 @@ var (
 	}
 	// prepareClauseOpeners end the reach of a negation that follows an object.
 	prepareClauseOpeners = []string{"and", "as", "because", "but", "since", "so", "then", "to"}
+	// prepareObjectEnds may follow a closed ticket directory that is itself the
+	// object. Any other word makes the directory a modifier, as in "the .done
+	// badge". The clause openers and negators end an object too.
+	prepareObjectEnds = []string{
+		"after", "again", "at", "back", "before", "by", "directly", "for", "from", "if", "in", "inside", "instead", "into", "manually",
+		"now", "of", "on", "or", "out", "please", "that", "under", "using", "via", "when", "which", "while", "with", "within",
+	}
 )
+
+func isPrepareObjectBoundary(word string) bool {
+	return slices.Contains(prepareObjectEnds, word) || slices.Contains(prepareClauseOpeners, word) || isPrepareNegator(word)
+}
 
 func isPrepareNegator(word string) bool {
 	return slices.Contains(prepareNegators, word) || strings.HasSuffix(word, "n't")
@@ -441,8 +462,8 @@ func prepareBlockedAction(words []prepareWord, rule PrepareKeywordRule) string {
 }
 
 // prepareObjectAt finds a phrase at words[i], past fillers, and returns it
-// with the index after it. "files in .done" counts; "the diff in .done" does
-// not.
+// with the index after it. "files in .done" counts; "the diff in .done" and
+// "the .done badge" do not.
 func prepareObjectAt(words []prepareWord, i int, phrases []string) (string, int) {
 	contained := false
 	for ; i < len(words) && !words[i].clause; i++ {
@@ -452,10 +473,24 @@ func prepareObjectAt(words []prepareWord, i int, phrases []string) (string, int)
 				continue
 			}
 			next := i + n
-			for next < len(words) && !words[next].clause && slices.Contains(prepareContainers, words[next].text) {
-				next++
+			at := func(i int) string { // the word at i in this clause, or ""
+				if i >= len(words) || words[i].clause {
+					return ""
+				}
+				return words[i].text
 			}
-			if next < len(words) && !words[next].clause && slices.Contains(prepareTopicNouns, words[next].text) {
+			bare := isBareClosedTicketDir(words[i].text, phrases)
+			for {
+				if slices.Contains(prepareContainers, at(next)) {
+					next++
+				} else if bare && (at(next) == "and" || at(next) == "or") && isBareClosedTicketDir(at(next+1), phrases) {
+					next += 2 // ".done and .dropped" is one object
+				} else {
+					break
+				}
+			}
+			after := at(next)
+			if slices.Contains(prepareTopicNouns, after) || bare && after != "" && !isPrepareObjectBoundary(after) {
 				return "", 0
 			}
 			return phrase, next

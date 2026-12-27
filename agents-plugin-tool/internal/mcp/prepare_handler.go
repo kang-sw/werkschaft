@@ -134,9 +134,10 @@ type prepareCall struct {
 }
 
 // runPrepare answers one call within its budget, which starts now and covers
-// rendering the palette and waiting for the session's previous call. A failing
-// or late Selector falls back to the keyword rules; only a canceled caller, an
-// unknown session, or a render or storage failure is an error.
+// rendering the palette and waiting for the session's previous call and for a
+// free Selector lane. A failing or late Selector falls back to the keyword
+// rules; only a canceled caller, an unknown session, or a render or storage
+// failure is an error.
 func (s *Server) runPrepare(ctx context.Context, call prepareCall) (PrepareResponse, error) {
 	clock := s.prepareClock
 	if clock == nil {
@@ -171,7 +172,7 @@ func (s *Server) runPrepare(ctx context.Context, call prepareCall) (PrepareRespo
 		}
 		history := turn.begin(ledger.Epoch)
 		if s.prepareHasSelector() {
-			selected, err = s.selectPrepare(ctx, clock, deadline, prepareSelection{
+			selected, err = s.selectPrepareInLane(ctx, clock, deadline, prepareSelection{
 				key: call.key, epoch: ledger.Epoch, intent: call.intent, step: call.step,
 				palette: palette, match: match, history: history, caller: caller,
 			})

@@ -118,14 +118,16 @@ func (l *PrepareLedger) toolQueue(in prepareInjection) []prepareQueued {
 	for _, bundle := range in.Selection.StepBundleIDs {
 		requested = append(requested, in.Palette.Bundles[bundle].UnlockTools...)
 	}
-	requested = in.Palette.listedTools(requested)
+	undelivered := func(name string) bool {
+		tool, ok := in.Palette.Tools[name]
+		return ok && !(slices.Contains(l.UnlockedTools, name) && l.DeliveredSchemas[name] == tool.Hash)
+	}
+	// Delivered tools do not count, so asking again reaches the later ones.
+	requested = filterPrepareIDs(requested, undelivered)
 	if in.deterministic() && len(requested) > PrepareFallbackMaxTools {
 		requested = requested[:PrepareFallbackMaxTools]
 	}
-	names := filterPrepareIDs(slices.Concat(l.PendingTools, requested), func(name string) bool {
-		tool, ok := in.Palette.Tools[name]
-		return ok && !(slices.Contains(l.UnlockedTools, name) && l.DeliveredSchemas[name] == tool.Hash)
-	})
+	names := filterPrepareIDs(slices.Concat(l.PendingTools, requested), undelivered)
 	var queue []prepareQueued
 	for _, name := range names {
 		queue = append(queue, prepareQueued{id: name})
@@ -195,17 +197,10 @@ func (d *prepareDelivery) response() PrepareResponse {
 		}
 		return ids
 	}
-	notes := make([]string, 0, len(d.in.Diagnostics)+2)
-	for _, line := range slices.Concat([]string{d.note}, d.in.Diagnostics, []string{d.cutNote}) {
-		if line != "" {
-			notes = append(notes, line)
-		}
-	}
 	resp := PrepareResponse{
 		IntentStatus:    d.in.Selection.IntentStatus,
 		UnlockedTools:   []string{},
 		FlowOverview:    d.flow,
-		SituationalNote: strings.Join(notes, "\n"),
 		RulesVerbatim:   []PrepareRuleVerbatim{},
 		SchemasVerbatim: []PrepareSchemaVerbatim{},
 		Notes:           []PrepareNoteItem{},
@@ -231,7 +226,19 @@ func (d *prepareDelivery) response() PrepareResponse {
 	for _, note := range d.notes {
 		resp.Notes = append(resp.Notes, note.item())
 	}
-	resp.ActiveUnlockedTools = shown(d.palette.listedTools(slices.Concat(d.ledger.UnlockedTools, resp.UnlockedTools)), d.activeCap)
+	active := d.palette.listedTools(slices.Concat(d.ledger.UnlockedTools, resp.UnlockedTools))
+	resp.ActiveUnlockedTools = shown(active, d.activeCap)
+	activeNote := ""
+	if len(resp.ActiveUnlockedTools) < len(active) {
+		activeNote = fmt.Sprintf("active_unlocked_tools lists %d of %d tools to fit the reply.", len(resp.ActiveUnlockedTools), len(active))
+	}
+	notes := make([]string, 0, len(d.in.Diagnostics)+3)
+	for _, line := range slices.Concat([]string{d.note}, d.in.Diagnostics, []string{activeNote, d.cutNote}) {
+		if line != "" {
+			notes = append(notes, line)
+		}
+	}
+	resp.SituationalNote = strings.Join(notes, "\n")
 	resp.DeferredRuleIDs = shown(deferredPrepareIDs(d.rules), d.deferredCap)
 	resp.DeferredTools = shown(deferredPrepareIDs(d.tools), d.deferredCap)
 	resp.Truncated = len(resp.DeferredRuleIDs)+len(resp.DeferredTools) > 0

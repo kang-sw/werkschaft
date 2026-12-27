@@ -23,22 +23,35 @@ const (
 	prepareHistoryTurnMaxByte = 1 << 10
 	preparePromptFieldMaxByte = 8 << 10
 	prepareRepairErrorMaxByte = 512
+	// prepareSelectorMaxLanes is how many sessions may run a Selector at once.
+	// It bounds the processes the pool runs for them.
+	prepareSelectorMaxLanes = 4
 )
 
 // errPrepareQueueDeadline means a call's deadline passed before its turn.
 var errPrepareQueueDeadline = errors.New("prepare: deadline passed while waiting for this session's previous call")
 
+// errPrepareLaneDeadline means a call's deadline passed before a Selector lane
+// was free.
+var errPrepareLaneDeadline = errors.New("prepare: deadline passed while waiting for a selector lane")
+
 // errPrepareBudgetSpent means no time was left to start a Selector attempt.
 var errPrepareBudgetSpent = errors.New("prepare: no time left for the selector")
 
 // PrepareRunner serializes the prepare calls of each session in arrival order
-// and keeps a short history of its turns for the current compaction epoch. The
-// daemon shares one across its connections. It is RAM-only and starts no
+// and keeps a short history of its turns for the current compaction epoch. It
+// also hands out the Selector lanes that all sessions share. A call takes its
+// session's turn first and a lane second, never the other way round. The daemon
+// shares one runner across its connections. It is RAM-only and starts no
 // goroutine: idle sessions are dropped when another call begins or ends.
 type PrepareRunner struct {
 	mu       sync.Mutex
 	sessions map[string]*prepareRunnerSession
 	idle     *list.List // sessions without a holder or waiter, oldest first
+
+	laneCap     int        // 0 means prepareSelectorMaxLanes
+	lanes       []bool     // lanes used so far; true while held
+	laneWaiters []chan int // in arrival order; each receives its lane
 }
 
 type prepareRunnerSession struct {
@@ -160,6 +173,76 @@ func (r *PrepareRunner) evictLocked(now time.Time) {
 	}
 }
 
+// acquireLane waits for a free Selector lane, numbered from 1. It returns ctx's
+// error when ctx ends first and errPrepareLaneDeadline when deadline passes
+// first. The caller must release the lane.
+func (r *PrepareRunner) acquireLane(ctx context.Context, clock PrepareClock, deadline time.Time) (lane int, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	remaining := deadline.Sub(clock.Now())
+	if remaining <= 0 {
+		return 0, errPrepareLaneDeadline
+	}
+	r.mu.Lock()
+	limit := r.laneCap
+	if limit <= 0 {
+		limit = prepareSelectorMaxLanes
+	}
+	// The lowest free lane is the likeliest to have a warm process. A lane is
+	// free only while nobody waits, so this never overtakes a waiter.
+	i := slices.Index(r.lanes, false)
+	if i < 0 && len(r.lanes) < limit {
+		i = len(r.lanes)
+		r.lanes = append(r.lanes, false)
+	}
+	if i >= 0 {
+		r.lanes[i] = true
+		r.mu.Unlock()
+		return i + 1, nil
+	}
+	ready := make(chan int, 1)
+	r.laneWaiters = append(r.laneWaiters, ready)
+	r.mu.Unlock()
+
+	timer := clock.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case lane := <-ready:
+		return lane, nil
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-timer.C():
+		err = errPrepareLaneDeadline
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if i := slices.Index(r.laneWaiters, ready); i >= 0 {
+		r.laneWaiters = slices.Delete(r.laneWaiters, i, i+1)
+	} else {
+		r.releaseLaneLocked(<-ready) // the lane arrived while this call gave up
+	}
+	return 0, err
+}
+
+func (r *PrepareRunner) releaseLane(lane int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.releaseLaneLocked(lane)
+}
+
+// releaseLaneLocked gives lane to the first waiter. Its channel has room, so
+// the send cannot block.
+func (r *PrepareRunner) releaseLaneLocked(lane int) {
+	if len(r.laneWaiters) == 0 {
+		r.lanes[lane-1] = false
+		return
+	}
+	next := r.laneWaiters[0]
+	r.laneWaiters = slices.Delete(r.laneWaiters, 0, 1)
+	next <- lane
+}
+
 // begin returns the turns recorded in epoch, the session's stored ledger
 // epoch. A different epoch clears the history first, whoever started it.
 func (t *prepareTurn) begin(epoch int64) []string {
@@ -263,6 +346,7 @@ type prepareSelection struct {
 	match        prepareKeywordMatch
 	history      []string
 	caller       prepareCaller
+	lane         int // set by selectPrepareInLane
 }
 
 // buildPrepareSelectorPrompt puts the parts that change least first.
@@ -338,6 +422,20 @@ func parsePrepareSelectorOutput(text string) (PrepareSelectorOutput, error) {
 	return PrepareSelectorOutput{}, fmt.Errorf("intent_status %q is not ALLOW, BLOCK, or REDIRECT", clipPrepareEncoded(out.IntentStatus, 64))
 }
 
+// selectPrepareInLane runs selectPrepare on a Selector lane of its own, so its
+// attempts never queue behind another session's in the pool. Waiting for the
+// lane counts against deadline but not against an attempt's startup cap.
+func (s *Server) selectPrepareInLane(ctx context.Context, clock PrepareClock, deadline time.Time, in prepareSelection) (PrepareSelectorOutput, error) {
+	runner := s.prepareTurns()
+	lane, err := runner.acquireLane(ctx, clock, deadline)
+	if err != nil {
+		return PrepareSelectorOutput{}, err
+	}
+	defer runner.releaseLane(lane)
+	in.lane = lane
+	return s.selectPrepare(ctx, clock, deadline, in)
+}
+
 // selectPrepare asks the first working candidate of the chain what applies to
 // this call. Once ctx has ended the error is ctx's. Any other error means the
 // Selector gave no answer within deadline, and the caller falls back.
@@ -368,7 +466,7 @@ func (s *Server) selectPrepare(ctx context.Context, clock PrepareClock, deadline
 				break
 			}
 			text, err := execute(attemptCtx, PrepareAttemptRequest{
-				SessionKey: in.key, Epoch: in.epoch, Candidate: candidate,
+				SessionKey: in.key, Epoch: in.epoch, Candidate: candidate, Lane: fmt.Sprintf("prepare-%d", in.lane),
 				SystemPrompt: prepareSelectorSystemPrompt, Prompt: prompt, Schema: prepareSelectorSchema,
 				Remaining: left, MarkStarted: markStarted,
 			})
@@ -404,7 +502,7 @@ func (s *Server) executePrepareAttempt(ctx context.Context, req PrepareAttemptRe
 		Acquire: wsagent.AcquireSpec{
 			Harness: req.Candidate.Backend, Provider: req.Candidate.Provider,
 			Model: req.Candidate.Model, Effort: req.Candidate.Effort,
-			Mode: wsagent.PureOneShot, SystemPrompt: req.SystemPrompt,
+			Mode: wsagent.PureOneShot, SystemPrompt: req.SystemPrompt, Lane: req.Lane,
 		},
 		Prompt:         req.Prompt,
 		ResponseSchema: req.Schema,
