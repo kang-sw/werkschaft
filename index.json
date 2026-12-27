@@ -570,7 +570,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:45:53Z"
+        "touched_at": "2026-12-27T05:47:16Z",
+        "impl": {
+          "branch": "impl/develop/void-plant-silo"
+        }
       }
     },
     "261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch": {
