@@ -16,8 +16,11 @@ import (
 var stemRE = regexp.MustCompile(`\b\d{6}-[a-z]+-[a-z0-9]+(?:-[a-z0-9]+)*\b`)
 
 // extractStems returns the distinct ticket stems named in a block of text, in
-// first-seen order.
+// first-seen order. The stems alias text.
 func extractStems(text string) []string {
+	if !mayNameStem(text) {
+		return nil
+	}
 	matches := stemRE.FindAllString(text, -1)
 	if len(matches) == 0 {
 		return nil
@@ -32,6 +35,32 @@ func extractStems(text string) []string {
 		out = append(out, m)
 	}
 	return out
+}
+
+// mayNameStem reports whether text holds six digits, a dash and a lowercase
+// letter, which every stemRE match starts with. Most commit bodies hold none,
+// so this spares them the regexp.
+func mayNameStem(text string) bool {
+	for i := 6; i+1 < len(text); i++ {
+		dash := strings.IndexByte(text[i:], '-')
+		if dash < 0 {
+			return false
+		}
+		i += dash
+		if i+1 < len(text) && 'a' <= text[i+1] && text[i+1] <= 'z' && allDigits(text[i-6:i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // hasGlobMeta reports whether a pattern carries any glob metacharacter. A
@@ -332,7 +361,25 @@ func scanPathspecs(opts Options) []string {
 				return nil
 			}
 		}
-		specs = append(specs, ":(top,literal)"+prefix)
+		specs = append(specs, literalPathspecMagic+prefix)
 	}
 	return specs
+}
+
+// literalPathspecMagic makes Git take the rest of a pathspec literally and
+// relative to the repository root.
+const literalPathspecMagic = ":(top,literal)"
+
+// pathspecLiteralPrefixes returns the path prefixes behind scanPathspecs'
+// result. Every path that the query's globs match has one of them as a
+// leading segment prefix (matchSegmentPrefix). None means no restriction.
+func pathspecLiteralPrefixes(pathspecs []string) []string {
+	if len(pathspecs) == 0 {
+		return nil
+	}
+	prefixes := make([]string, len(pathspecs))
+	for i, spec := range pathspecs {
+		prefixes[i] = strings.TrimPrefix(spec, literalPathspecMagic)
+	}
+	return prefixes
 }

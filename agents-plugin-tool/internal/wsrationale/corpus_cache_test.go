@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -576,9 +577,9 @@ func TestCorpusCacheCancellationWarmedHit(t *testing.T) {
 	}
 
 	// Synthetic countdown expiring inside validateCorpus on the warmed hit:
-	// Err calls before it are source loop (1), post-acquisition (2), ticket
-	// read entry + first file (3-4), validate entry (5), commit loop (6);
-	// the ticket loop check (7th) must expire the context.
+	// Err calls before it are source loop (1), post-acquisition (2), commit
+	// digest entry + loop (3-4), and ticket digest entry + first file (5-6);
+	// the validation check (7th) must expire the context.
 	ctx := newCountdownContext(6, context.Canceled)
 	defer ctx.cancel()
 	res, err := Query(ctx, wsgit.ExecRunner{}, root, opts)
@@ -909,4 +910,100 @@ func TestCorpusCacheSitePickaxeBypass(t *testing.T) {
 		t.Fatalf("pickaxe parity:\n got %+v\nwant %+v", got, wantPick)
 	}
 	corpusRequireStats(t, cache, before)
+}
+
+// A ticket that changes between the caller's digest and the build's second
+// read gives a corpus for that caller alone.
+func TestCorpusCacheRereadMismatchNotStored(t *testing.T) {
+	root := t.TempDir()
+	corpusWriteTicket(t, root, "ready", "260101-feat-alpha", "alpha ticket decision")
+	digest, err := digestTicketFiles(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := flightInputs()
+	in.ticketRoot, in.tickets, in.ticketDigest = root, nil, digest.digest
+	corpusWriteTicket(t, root, "ready", "260101-feat-alpha", "omega ticket decision")
+
+	c := flightCache(t, CorpusCacheLimits{})
+	leader := flightLead(t, c, "leader", &flightCall{in: in})
+	waiter := flightStart(t, c, "waiter", &flightCall{in: in})
+	flightWaitMisses(t, c, 2)
+	leader.release()
+	for call, retain := range map[*flightCall]bool{leader: true, waiter: false} {
+		call.join(t)
+		if call.err != nil || call.entry == nil {
+			t.Fatalf("%s: entry %v, err %v; want a corpus", call.name, call.entry, call.err)
+		}
+		call.requireBuilds(t, retain)
+		if text := call.entry.records[len(call.entry.records)-1].Text; text != "omega ticket decision" {
+			t.Fatalf("%s: ticket record %q, want the reread text", call.name, text)
+		}
+	}
+	flightRequireInflight(t, c, 0)
+	flightRequireCounts(t, c, map[string]int64{"misses": 2})
+
+	current, err := digestTicketFiles(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.ticketDigest = current.digest
+	next := flightStart(t, c, "next caller", &flightCall{in: in})
+	next.join(t)
+	if next.err != nil || corpusOnlyEntry(t, c) != next.entry {
+		t.Fatalf("a build of unchanged tickets was not retained: err %v", next.err)
+	}
+}
+
+// A path-filtered corpus leaves out tickets that no query with its key can
+// select, but keeps those linked by a body path or by a commit.
+func TestCorpusCachePathspecTicketsParity(t *testing.T) {
+	root := initRepo(t)
+	commitFixture(t, root, "2026-01-01", map[string]string{"src/a.go": "a", "docs/x.md": "x"},
+		"a\n\n## AI Context\n- links 260101-feat-commit\n")
+	corpusWriteTicket(t, root, "ready", "260101-feat-commit", "linked by commit")
+	corpusWriteTicket(t, root, "ready", "260102-feat-body", "linked by `/src/b.go`")
+	corpusWriteTicket(t, root, "ready", "260103-feat-other", "sibling `srcs/c.go`")
+	for _, tc := range []struct {
+		paths   []string
+		tickets int
+	}{
+		{[]string{"src"}, 2}, {[]string{"src/*.go"}, 2}, {[]string{"src/a.go", "srcs"}, 2}, {[]string{"**/*.go"}, 3},
+	} {
+		cache := NewCorpusCache(CorpusCacheLimits{})
+		t.Cleanup(cache.Clear)
+		corpusParity(t, root, Options{Paths: tc.paths, CorpusCache: cache})
+		n := 0
+		for _, r := range corpusOnlyEntry(t, cache).records {
+			if r.Kind == "ticket" {
+				n++
+			}
+		}
+		if n != tc.tickets {
+			t.Fatalf("paths %q retained %d ticket records, want %d", tc.paths, n, tc.tickets)
+		}
+	}
+}
+
+// Overwriting the read buffer after each ticket shows that no record aliases it.
+func TestCorpusRecordsOwnTicketStrings(t *testing.T) {
+	body := "---\ntitle: \"Own title\"\n---\n## Decisions (2026-02-03)\n- keep `src/a.go`\n### Result (abc) - 2026-02-04\ndone\n"
+	build := func(clobber bool) []Record {
+		b := newRecordBuilder()
+		buf := []byte(body)
+		b.addTicketBody("260101-feat-own", "ready", unsafe.String(&buf[0], len(buf)), nil)
+		if clobber {
+			for i := range buf {
+				buf[i] = '#'
+			}
+		}
+		return b.records()
+	}
+	want := build(false)
+	if len(want) != 2 || want[0].Subject != "Own title" || !slices.Equal(want[0].Paths, []string{"src/a.go"}) {
+		t.Fatalf("fixture records = %+v", want)
+	}
+	if got := build(true); !reflect.DeepEqual(got, want) {
+		t.Fatalf("records alias the ticket buffer:\n got %+v\nwant %+v", got, want)
+	}
 }

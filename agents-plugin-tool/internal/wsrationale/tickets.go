@@ -2,8 +2,6 @@ package wsrationale
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -36,21 +34,15 @@ var ticketSections = []struct {
 	{"### Confirmed Decisions", "### "},
 }
 
-// resultHeadingRE matches a per-phase Result heading, `### Result (<hash>) - <date>`.
-var resultHeadingRE = regexp.MustCompile(`^### Result\b.*$`)
+// isResultHeading matches a per-phase Result heading, such as
+// `### Result (<hash>) - <date>`: the word Result, whatever follows it.
+func isResultHeading(trimmed string) bool {
+	rest, ok := strings.CutPrefix(trimmed, "### Result")
+	return ok && (rest == "" || !(isASCIIAlnum(rest[0]) || rest[0] == '_'))
+}
 
 // dateInTextRE finds an ISO date inside a heading line.
 var dateInTextRE = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
-
-// backtickTokenRE captures backticked tokens; pathRefRE and extRE then decide
-// which are file paths.
-var backtickTokenRE = regexp.MustCompile("`([^`]+)`")
-
-// extRE matches a path that ends in a file extension.
-var extRE = regexp.MustCompile(`\.[A-Za-z0-9]+$`)
-
-// numericExtRE matches a numeric-only trailing extension such as `track/0.56`.
-var numericExtRE = regexp.MustCompile(`\.[0-9]+$`)
 
 // An embedded @ alone is common in filenames such as icon@2x.png.
 var packageVersionRE = regexp.MustCompile(`[^/]@[~^v]?\d+(\.\d+)*(-[0-9A-Za-z.-]+)?(/|$)`)
@@ -66,52 +58,26 @@ type rawTicket struct {
 const ticketScanCtxStride = 64
 
 // liveTicketFile is one ticket file exactly as read from disk: the listing
-// entry (stem, status directory) plus the current bytes. Parsing (title,
-// body paths) is deferred to parseLiveTickets so a corpus-cache hit can
-// validate listing+bytes and skip parsing entirely.
+// entry (stem, status directory) plus the current bytes. Corpus builds stream
+// the files instead (see walkTicketFiles). This form serves uncached scans and
+// in-memory fixtures.
 type liveTicketFile struct {
 	stem   string
 	status string
 	body   string
 }
 
-// readTicketFiles walks every status directory under ai-docs/tickets and
-// returns each .md file's stem, status, and exact bytes, in the same order
-// (and with the same ctx checkpoints) scanTickets has always used. A
-// missing board directory yields no files rather than an error.
+// readTicketFiles returns each ticket's stem, status, and exact bytes, in the
+// order and with the ctx checkpoints of walkTicketFiles. A missing board
+// directory yields no files rather than an error.
 func readTicketFiles(ctx context.Context, root string) ([]liveTicketFile, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	base := filepath.Join(root, "ai-docs", "tickets")
 	var files []liveTicketFile
-	scanned := 0
-	for _, sd := range ticketStatusDirs {
-		dir := filepath.Join(base, sd.dir)
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue // absent status directory
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
-				continue
-			}
-			if scanned%ticketScanCtxStride == 0 {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-			}
-			scanned++
-			raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-			if err != nil {
-				return nil, err
-			}
-			files = append(files, liveTicketFile{
-				stem:   strings.TrimSuffix(entry.Name(), ".md"),
-				status: sd.status,
-				body:   string(raw),
-			})
-		}
+	err := walkTicketFiles(ctx, root, func(_, status, _, stem string, raw []byte) error {
+		files = append(files, liveTicketFile{stem: stem, status: status, body: string(raw)})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return files, nil
 }
@@ -165,14 +131,15 @@ func ticketTitle(body string) string {
 	if !strings.HasPrefix(body, "---") {
 		return ""
 	}
-	lines := strings.Split(body, "\n")
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
+	_, rest, more := strings.Cut(body, "\n")
+	for more {
+		var line string
+		line, rest, more = strings.Cut(rest, "\n")
+		if strings.TrimSpace(line) == "---" {
 			break
 		}
-		line := lines[i]
-		if strings.HasPrefix(line, "title:") {
-			return unquote(strings.TrimSpace(strings.TrimPrefix(line, "title:")))
+		if title, ok := strings.CutPrefix(line, "title:"); ok {
+			return unquote(strings.TrimSpace(title))
 		}
 	}
 	return ""
@@ -192,27 +159,45 @@ func unquote(v string) string {
 // `#L...` suffix stripped to the bare path for glob matching. Order preserved,
 // deduped.
 func ticketBodyPaths(body string) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(p string) {
-		if p == "" || seen[p] {
-			return
+	return appendTicketBodyPaths(nil, body, map[string]bool{})
+}
+
+// appendTicketBodyPaths is ticketBodyPaths appending to dst. seen is an empty
+// scratch set. Paths added to either one alias body.
+func appendTicketBodyPaths(dst []string, body string, seen map[string]bool) []string {
+	for {
+		// A token is one or more characters between two backticks, so of
+		// several backticks in a row the last one opens it.
+		open := strings.IndexByte(body, '`')
+		if open < 0 {
+			return dst
 		}
-		seen[p] = true
-		out = append(out, p)
-	}
-	for _, m := range backtickTokenRE.FindAllStringSubmatch(body, -1) {
-		token := strings.TrimSpace(m[1])
-		p := token
-		if idx := strings.Index(p, "#L"); idx >= 0 {
-			p = p[:idx]
+		body = body[open+1:]
+		end := strings.IndexByte(body, '`')
+		if end < 0 {
+			return dst
 		}
-		if !validTicketBodyPath(p) {
+		if end == 0 {
 			continue
 		}
-		add(p)
+		p := strings.TrimSpace(body[:end])
+		body = body[end+1:]
+		p, _, _ = strings.Cut(p, "#L")
+		if validTicketBodyPath(p) && !seen[p] {
+			seen[p] = true
+			dst = append(dst, p)
+		}
 	}
-	return out
+}
+
+// hasFileExtension reports whether p ends in a dot and ASCII letters or
+// digits, not all digits as in `track/0.56`.
+func hasFileExtension(p string) bool {
+	i := len(p)
+	for i > 0 && isASCIIAlnum(p[i-1]) {
+		i--
+	}
+	return i > 0 && i < len(p) && p[i-1] == '.' && !allDigits(p[i:])
 }
 
 // validTicketBodyPath rejects unambiguous non-path tokens (shell commands,
@@ -220,10 +205,7 @@ func ticketBodyPaths(body string) []string {
 // and numeric-only version extensions) while keeping repo-relative paths and
 // framework route segments like app/[id]/page.tsx or app/@modal/page.tsx.
 func validTicketBodyPath(p string) bool {
-	if !strings.Contains(p, "/") {
-		return false
-	}
-	if !extRE.MatchString(p) || numericExtRE.MatchString(p) {
+	if !hasFileExtension(p) || !strings.Contains(p, "/") {
 		return false
 	}
 	if strings.HasPrefix(p, "-") || strings.HasPrefix(p, "~") {
@@ -238,7 +220,7 @@ func validTicketBodyPath(p string) bool {
 	if strings.ContainsAny(p, "<>=;|&'\"*?{}") {
 		return false
 	}
-	return !packageVersionRE.MatchString(p)
+	return strings.IndexByte(p, '@') < 0 || !packageVersionRE.MatchString(p)
 }
 
 // stemDate converts a stem's leading YYMMDD to 20YY-MM-DD.
@@ -253,38 +235,48 @@ func stemDate(stem string) string {
 // ticketRecords turns one ticket into its rationale records, one per bullet or
 // paragraph across every recognized section.
 func ticketRecords(t rawTicket) []Record {
-	fallbackDate := stemDate(t.stem)
-	var records []Record
-	stems := []string{t.stem} // one slice shared by every record of this ticket
+	b := newRecordBuilder()
+	b.addTicket(t)
+	return b.records()
+}
 
-	emit := func(secs []section) {
-		for _, sec := range secs {
-			sectionText := strings.TrimSpace(strings.TrimLeft(sec.heading, "#"))
-			date := fallbackDate
-			if d := dateInTextRE.FindString(sec.heading); d != "" {
-				date = sourceDate(d)
-			}
-			for _, text := range splitRecords(sec.lines) {
-				records = append(records, Record{
+// addTicket appends one ticket's records. They carry the title as Subject, so
+// that the ranking document is uniform with commits, and the paths of the
+// commits already added that mention the ticket. Everything retained from t is
+// detached, so t may alias a buffer that is reused afterwards.
+func (b *recordBuilder) addTicket(t rawTicket) {
+	var rec Record
+	emit := func(heading string, lines []string) {
+		section, date := "", ""
+		b.split.each(lines, func(text string) {
+			if rec.Kind == "" { // the ticket's first record
+				rec = Record{
 					Kind:    "ticket",
-					Stem:    t.stem,
-					Status:  t.status,
-					Section: sectionText,
-					Date:    date,
-					Text:    text,
-					Paths:   t.paths,
-					Stems:   stems,
-				})
+					Stem:    b.strings.intern(t.stem),
+					Status:  b.strings.intern(t.status),
+					Subject: strings.Clone(t.title),
+					Paths:   b.ticketPaths(t),
+				}
+				rec.Stems = []string{rec.Stem}
 			}
-		}
+			if section == "" {
+				section = b.strings.intern(strings.TrimSpace(strings.TrimLeft(heading, "#")))
+				if date = dateInTextRE.FindString(heading); date != "" {
+					date = sourceDate(date)
+				} else {
+					date = stemDate(t.stem)
+				}
+				date = b.strings.intern(date)
+			}
+			rec.Section, rec.Date, rec.Text = section, date, text
+			b.out.add(rec)
+		})
 	}
 
+	b.lines.reset(t.body)
 	for _, s := range ticketSections {
-		emit(collectSections(t.body, exactOrPrefixHeading(s.heading), s.prefix))
+		b.lines.eachSection(exactOrPrefixHeading(s.heading), headingPrefixLevel(s.prefix), emit)
 	}
 	// Every per-phase `### Result (<hash>) - <date>` heading is its own section.
-	emit(collectSections(t.body, func(trimmed string) bool {
-		return resultHeadingRE.MatchString(trimmed)
-	}, "### "))
-	return records
+	b.lines.eachSection(isResultHeading, 3, emit)
 }

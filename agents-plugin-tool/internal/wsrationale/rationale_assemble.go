@@ -24,82 +24,190 @@ func assembleProjected(ctx context.Context, runner wsgit.Runner, root string, co
 	}, nil, nil)
 }
 
-// buildRecords turns raw commits and tickets into the flat record list, wiring
-// per-stem commit-path unions into ticket records so a ticket record matches a
-// path filter through a commit in its thread. It also copies the ticket title
-// into Record.Subject so the ranking document is uniform.
+// recordBuilder turns raw commits and tickets into the flat record list. Every
+// record owns its strings and slices: large texts are fresh allocations and
+// small repeated fields are interned, so neither raw commit and ticket bodies
+// nor the caller's slices stay reachable. Records of one commit or ticket
+// share its slices. Add all commits before the tickets.
+type recordBuilder struct {
+	strings *stringInterner
+	out     recordChunks
+
+	// donors holds, per ticket stem, the path list of each commit that
+	// mentions it. The lists alias the raw commits.
+	donors map[string][][]string
+
+	// Scratch reused across bodies.
+	lines   parsedLines
+	split   recordSplitter
+	pathSet map[string]bool
+	paths   []string
+	// ticketPathBuf holds addTicketBody's body paths while paths is in use.
+	ticketPathBuf []string
+}
+
+func newRecordBuilder() *recordBuilder {
+	return &recordBuilder{
+		strings: newStringInterner(),
+		donors:  map[string][][]string{},
+		pathSet: map[string]bool{},
+	}
+}
+
+// records returns the records added so far in an exact-sized slice and resets
+// the list.
+func (b *recordBuilder) records() []Record {
+	return b.out.flatten()
+}
+
+// detach returns an exact-sized copy of in with interned strings, keeping nil
+// and empty apart.
+func (b *recordBuilder) detach(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = b.strings.intern(s)
+	}
+	return out
+}
+
+// ticketPaths returns the detached paths of t's records: its body paths, then
+// the sorted other paths of the commits that mention it, so that a ticket
+// record matches a path filter through a commit in its thread.
+func (b *recordBuilder) ticketPaths(t rawTicket) []string {
+	donors := b.donors[t.stem]
+	if len(donors) == 0 {
+		return b.detach(t.paths)
+	}
+	clear(b.pathSet)
+	for _, p := range t.paths {
+		b.pathSet[p] = true
+	}
+	extra := b.paths[:0]
+	for _, paths := range donors {
+		for _, p := range paths {
+			if !b.pathSet[p] {
+				b.pathSet[p] = true
+				extra = append(extra, p)
+			}
+		}
+	}
+	clear(b.pathSet) // its keys may alias the ticket's reused read buffer
+	sort.Strings(extra)
+	b.paths = extra
+	out := make([]string, 0, len(t.paths)+len(extra))
+	for _, p := range t.paths {
+		out = append(out, b.strings.intern(p))
+	}
+	for _, p := range extra {
+		out = append(out, b.strings.intern(p))
+	}
+	return out
+}
+
+// matchesPrefix reports whether a record of the ticket could match a path
+// filter that is limited to prefixes. No prefixes means no such limit.
+func (b *recordBuilder) matchesPrefix(prefixes []string, stem string, bodyPaths []string) bool {
+	if len(prefixes) == 0 || anyPathUnder(prefixes, bodyPaths) {
+		return true
+	}
+	for _, paths := range b.donors[stem] {
+		if anyPathUnder(prefixes, paths) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyPathUnder(prefixes, paths []string) bool {
+	for _, p := range paths {
+		p = strings.Trim(p, "/")
+		for _, prefix := range prefixes {
+			if matchSegmentPrefix(prefix, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addTicketBody parses and appends one ticket, unless prefixes rule it out.
+// body may alias a buffer that is reused after the call.
+func (b *recordBuilder) addTicketBody(stem, status, body string, prefixes []string) {
+	b.ticketPathBuf = appendTicketBodyPaths(b.ticketPathBuf[:0], body, b.pathSet)
+	clear(b.pathSet)
+	paths := b.ticketPathBuf
+	if len(paths) == 0 {
+		paths = nil
+	}
+	if b.matchesPrefix(prefixes, stem, paths) {
+		b.addTicket(rawTicket{stem: stem, status: status, title: ticketTitle(body), body: body, paths: paths})
+	}
+}
+
+// recordChunks accumulates records without the copies and slack of one growing
+// slice.
+type recordChunks struct {
+	full [][]Record
+	cur  []Record
+	n    int
+}
+
+func (r *recordChunks) add(rec Record) {
+	if len(r.cur) == cap(r.cur) {
+		if len(r.cur) > 0 {
+			r.full = append(r.full, r.cur)
+		}
+		r.cur = make([]Record, 0, min(max(r.n, 8), 1024))
+	}
+	r.cur = append(r.cur, rec)
+	r.n++
+}
+
+// flatten moves the records into one slice without spare capacity.
+func (r *recordChunks) flatten() []Record {
+	if r.n == 0 {
+		return nil
+	}
+	out := make([]Record, 0, r.n)
+	for i, chunk := range r.full {
+		out = append(out, chunk...)
+		r.full[i] = nil
+	}
+	out = append(out, r.cur...)
+	*r = recordChunks{}
+	return out
+}
+
+// buildRecords turns raw commits and tickets into the flat record list. See
+// recordBuilder.
 func buildRecords(ctx context.Context, commits []rawCommit, tickets []rawTicket) ([]Record, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var commitRecs []Record
-	stemCommitPaths := map[string]map[string]bool{}
+	b := newRecordBuilder()
 	for i, c := range commits {
 		if i%ctxCheckStride == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		recs := commitRecords(c)
-		for j := range recs {
-			recs[j].ParentCount = c.parentCount
-		}
-		commitRecs = append(commitRecs, recs...)
-		if len(c.paths) > highFanoutPaths {
-			continue
-		}
-		for _, stem := range extractStems(c.body) {
-			if stemCommitPaths[stem] == nil {
-				stemCommitPaths[stem] = map[string]bool{}
-			}
-			for _, p := range c.paths {
-				stemCommitPaths[stem][p] = true
-			}
-		}
+		b.addCommit(c)
 	}
-
-	var ticketRecs []Record
 	for i, t := range tickets {
 		if i%ctxCheckStride == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		recs := ticketRecords(t)
-		extra := stemCommitPaths[t.stem]
-		var merged []string
-		if len(extra) > 0 && len(recs) > 0 {
-			merged = mergePaths(t.paths, extra)
-		}
-		for j := range recs {
-			recs[j].Subject = t.title // ranking document carries the title
-			if merged != nil {
-				recs[j].Paths = merged
-			}
-		}
-		ticketRecs = append(ticketRecs, recs...)
+		b.addTicket(t)
 	}
-
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return append(commitRecs, ticketRecs...), nil
-}
-
-func mergePaths(existing []string, extra map[string]bool) []string {
-	seen := map[string]bool{}
-	out := append([]string(nil), existing...)
-	for _, p := range existing {
-		seen[p] = true
-	}
-	keys := make([]string, 0, len(extra))
-	for p := range extra {
-		if !seen[p] {
-			keys = append(keys, p)
-		}
-	}
-	sort.Strings(keys)
-	return append(out, keys...)
+	return b.records(), nil
 }
 
 // assemble applies every post-scan filter (including the before cursor), ranks,

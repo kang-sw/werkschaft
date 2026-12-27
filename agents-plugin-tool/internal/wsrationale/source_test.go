@@ -428,6 +428,91 @@ func TestLiteralPathScanCap(t *testing.T) {
 	}
 }
 
+// fakeOIDSource serves commits by OID and fails the test on a full read.
+type fakeOIDSource struct {
+	t      *testing.T
+	byOID  map[string]Commit
+	mutate func(commits []Commit) ([]Commit, bool, error)
+	calls  int
+}
+
+func (s *fakeOIDSource) Commits(context.Context, string, CommitQuery) (CommitSet, bool, error) {
+	s.t.Error("path scan loaded the whole history")
+	return CommitSet{}, false, nil
+}
+
+func (s *fakeOIDSource) CommitsByOIDs(_ context.Context, _ string, oids []string) ([]Commit, bool, error) {
+	s.calls++
+	out := make([]Commit, len(oids))
+	for i, oid := range oids {
+		out[i] = s.byOID[oid]
+	}
+	if s.mutate != nil {
+		return s.mutate(out)
+	}
+	return out, true, nil
+}
+
+// TestLiteralPathOIDSource checks that a source with CommitsByOIDs reads only
+// the commits Git selects, with the results of a raw scan, and that an answer
+// that does not match the selection is not served.
+func TestLiteralPathOIDSource(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 2
+	t.Cleanup(func() { scanCap = oldCap })
+	root := initRepo(t)
+	for i, path := range []string{"src/a.go", "src/b.go", "src/note.txt", "other"} {
+		commitFixture(t, root, "2026-01-0"+strconv.Itoa(i+1), map[string]string{path: "x"},
+			path+"\n\n## AI Context\n- decision "+path+"\n")
+	}
+	byOID := map[string]Commit{}
+	log := gitOutput(t, root, nil, append([]string{"log"}, CommitLogArgs()...)...)
+	if err := ParseCommitLog(strings.NewReader(log), func(c Commit) error {
+		byOID[c.Hash] = c
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path          string
+		calls, window int
+	}{{"src/a.go", 1, 0}, {"src", 1, 2}, {"absent", 0, 0}} {
+		t.Run(tc.path, func(t *testing.T) {
+			src := &fakeOIDSource{t: t, byOID: byOID}
+			opts := Options{Paths: []string{tc.path}, Detail: DetailFull}
+			specs := scanPathspecs(opts)
+			raw, _, err := scanCommits(context.Background(), wsgit.ExecRunner{}, root, "", "", specs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected, window, served := sourceCommits(context.Background(), src, wsgit.ExecRunner{}, root, "", specs)
+			if !served || window != tc.window || src.calls != tc.calls || len(selected) != len(raw) || (len(raw) > 0 && !reflect.DeepEqual(selected, raw)) {
+				t.Fatalf("selected %+v window=%d served=%v calls=%d, want %+v", selected, window, served, src.calls, raw)
+			}
+			want := query(t, root, opts)
+			opts.CommitSource = src
+			if got := query(t, root, opts); !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+	for name, mutate := range map[string]func([]Commit) ([]Commit, bool, error){
+		"error":      func(c []Commit) ([]Commit, bool, error) { return c, true, errors.New("db") },
+		"not_served": func(c []Commit) ([]Commit, bool, error) { return c, false, nil },
+		"short":      func(c []Commit) ([]Commit, bool, error) { return c[1:], true, nil },
+		"order":      func(c []Commit) ([]Commit, bool, error) { slices.Reverse(c); return c, true, nil },
+		"no_date":    func(c []Commit) ([]Commit, bool, error) { c[1].Date = ""; return c, true, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := &fakeOIDSource{t: t, byOID: byOID, mutate: mutate}
+			specs := scanPathspecs(Options{Paths: []string{"src"}})
+			if got, _, served := sourceCommits(context.Background(), src, wsgit.ExecRunner{}, root, "", specs); served || got != nil || src.calls != 1 {
+				t.Fatalf("got %+v served=%v calls=%d, want an unserved answer", got, served, src.calls)
+			}
+		})
+	}
+}
+
 func TestLiteralPathSourceContextDone(t *testing.T) {
 	// Let the source end the caller's fake context at a known checkpoint.
 	prev := scanTimeout

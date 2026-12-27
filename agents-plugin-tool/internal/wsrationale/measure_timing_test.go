@@ -67,8 +67,8 @@ func settleMetricsHeap() (heapObj, totalAlloc uint64) {
 	return readMetricsHeap()
 }
 
-// TestMeasureCorpusBuildBreakout breaks out readTicketFiles, parseLiveTickets,
-// snapshotRawCommits, buildRecords, newBM25, and retained corpusCacheEntry
+// TestMeasureCorpusBuildBreakout breaks out digestTicketFiles, digestCommits,
+// readTicketFiles, parseLiveTickets, buildRecords, newBM25, and retained corpusCacheEntry
 // post-GC live heap vs corpusEntrySize on WS_RATIONALE_MEASURE_ROOT.
 func TestMeasureCorpusBuildBreakout(t *testing.T) {
 	root := os.Getenv("WS_RATIONALE_MEASURE_ROOT")
@@ -112,18 +112,30 @@ func TestMeasureCorpusBuildBreakout(t *testing.T) {
 	_, a3 := settleMetricsHeap()
 	t.Logf("parseLiveTicketsCtx: tickets=%d wall=%s alloc=%.2fMiB", len(parsed), parseDur, float64(a3-a2)/(1<<20))
 
-	hSnap0, aSnap0 := settleMetricsHeap()
-	tSnap := time.Now()
-	snapCommits, err := snapshotRawCommits(ctx, commits)
+	hDig0, aDig0 := settleMetricsHeap()
+	tDig := time.Now()
+	ticketSum, err := digestTicketFiles(ctx, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapDur := time.Since(tSnap)
-	hSnap1, aSnap1 := settleMetricsHeap()
-	t.Logf("snapshotRawCommits: commits=%d wall=%s alloc=%.2fMiB retained=%.2fMiB",
-		len(snapCommits), snapDur, float64(aSnap1-aSnap0)/(1<<20), float64(int64(hSnap1)-int64(hSnap0))/(1<<20))
-	runtime.KeepAlive(snapCommits)
-	snapCommits = nil
+	digDur := time.Since(tDig)
+	hDig1, aDig1 := settleMetricsHeap()
+	t.Logf("digestTicketFiles: files=%d raw_bytes=%.2fMiB wall=%s alloc=%.2fMiB retained=%.2fMiB",
+		ticketSum.count, float64(ticketSum.totalBytes)/(1<<20), digDur, float64(aDig1-aDig0)/(1<<20), float64(int64(hDig1)-int64(hDig0))/(1<<20))
+
+	truncatedAt := 0
+	if truncated {
+		truncatedAt = scanCap
+	}
+	_, aDig2 := settleMetricsHeap()
+	tDig = time.Now()
+	commitDig, err := digestCommits(ctx, commits, truncatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digDur = time.Since(tDig)
+	_, aDig3 := settleMetricsHeap()
+	t.Logf("digestCommits: commits=%d wall=%s alloc=%.2fMiB", len(commits), digDur, float64(aDig3-aDig2)/(1<<20))
 
 	hRec0, aRec0 := settleMetricsHeap()
 	tRec := time.Now()
@@ -191,11 +203,17 @@ func TestMeasureCorpusBuildBreakout(t *testing.T) {
 	hBase, aBase := settleMetricsHeap()
 	key := corpusCacheKey{root: root, scanCap: scanCap}
 	tBuild := time.Now()
-	entry, err := buildCorpus(ctx, corpusInputs{key: key, commits: commits, tickets: liveTickets}, true, true)
+	entry, err := buildCorpus(ctx, corpusInputs{
+		key: key, commits: commits, truncatedAt: truncatedAt, commitDigest: commitDig,
+		ticketRoot: root, ticketDigest: ticketSum.digest, ticketCount: ticketSum.count, ticketTotalBytes: ticketSum.totalBytes,
+	}, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	buildDur := time.Since(tBuild)
+	if entry.unstoreable {
+		t.Fatal("tickets changed during the measurement")
+	}
 	// Drop local inputs so only entry retains anything.
 	commits = nil
 	liveTickets = nil

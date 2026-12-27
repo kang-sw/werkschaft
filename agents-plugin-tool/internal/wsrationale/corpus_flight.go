@@ -12,18 +12,31 @@ import (
 var errBuildSlotDeadline = fmt.Errorf("waited for other history indexes: %w", context.DeadlineExceeded)
 
 // corpusInputs is what one caller acquired for itself. A shared or retained
-// corpus is used only if it matches these inputs exactly.
+// corpus is used only if its digests match these inputs exactly.
 type corpusInputs struct {
-	key         corpusCacheKey
-	commits     []rawCommit
-	truncatedAt int
-	tickets     []liveTicketFile
+	key          corpusCacheKey
+	commits      []rawCommit
+	truncatedAt  int
+	commitDigest corpusDigest // digestCommits over commits and truncatedAt
+
+	// ticketRoot is the repository whose live ticket files the caller digested
+	// and a build reads again. If it is empty, tickets holds them in memory.
+	ticketRoot       string
+	tickets          []liveTicketFile
+	ticketDigest     corpusDigest
+	ticketCount      int
+	ticketTotalBytes int64
+
+	// pathspecPrefixes are the literal prefixes behind key.pathspecs. Tickets
+	// that match none of them get no records, since no query with this key can
+	// select them.
+	pathspecPrefixes []string
 }
 
-// corpusBuildFunc builds the calling query's corpus. With retain set the
-// entry must own all of its data and carry its key, snapshots and size, since
-// the cache may keep it and share it. Otherwise only records and stats are
-// used and they may alias the caller's inputs.
+// corpusBuildFunc builds the calling query's corpus. With retain set the entry
+// must carry its key, digests and size, since the cache may keep it and share
+// it, unless it is unstoreable. Otherwise only records and stats are used. The
+// records never alias the caller's inputs.
 type corpusBuildFunc func(ctx context.Context, retain bool) (*corpusCacheEntry, error)
 
 // corpusFlight is one build that concurrent misses on key wait for. The
@@ -52,7 +65,7 @@ func (c *CorpusCache) acquire(ctx context.Context, in corpusInputs, stale *corpu
 	for {
 		found, flight, leader := c.joinFlight(in.key, stale, missed)
 		if found != nil {
-			if validateCorpus(ctx, found, in.commits, in.truncatedAt, in.tickets) {
+			if validateCorpus(ctx, found, in.commitDigest, in.ticketDigest) {
 				if !missed {
 					c.recordHit()
 				}
@@ -74,7 +87,7 @@ func (c *CorpusCache) acquire(ctx context.Context, in corpusInputs, stale *corpu
 			return nil, ctx.Err()
 		case <-flight.done:
 		}
-		if flight.entry != nil && validateCorpus(ctx, flight.entry, in.commits, in.truncatedAt, in.tickets) {
+		if flight.entry != nil && validateCorpus(ctx, flight.entry, in.commitDigest, in.ticketDigest) {
 			c.recordShared()
 			return flight.entry, nil
 		}
@@ -112,13 +125,14 @@ func (c *CorpusCache) joinFlight(key corpusCacheKey, stale *corpusCacheEntry, mi
 
 // leadFlight builds the corpus for the caller that registered flight. The
 // flight ends on every exit, including a panic in build, which propagates to
-// the leader's caller. A corpus too large to retain ends the flight before
-// the build, since waiters could not reuse it. They then build for themselves.
+// the leader's caller. If no corpus for the key can be retained, the flight
+// ends before the build, since waiters could not reuse it. They then build for
+// themselves, as they do after an unstoreable corpus.
 func (c *CorpusCache) leadFlight(ctx context.Context, flight *corpusFlight, in corpusInputs, build corpusBuildFunc) (entry *corpusCacheEntry, err error) {
 	var built *corpusCacheEntry
 	defer func() { c.endFlight(flight, built, isContextError(err)) }()
 
-	admit, err := c.preflight(ctx, in.key, in.commits, in.tickets)
+	admit, err := c.preflight(ctx, in.key)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +145,9 @@ func (c *CorpusCache) leadFlight(ctx context.Context, flight *corpusFlight, in c
 	if err != nil {
 		return nil, err
 	}
-	built = entry
+	if !entry.unstoreable {
+		built = entry
+	}
 	return entry, nil
 }
 
