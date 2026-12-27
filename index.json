@@ -476,7 +476,14 @@
       }
     },
     "261226-feat-scenery-world-near-ground": {
-      "registered_at": "2026-12-26T13:14:20Z"
+      "registered_at": "2026-12-26T13:14:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "closed",
+        "touched_at": "2026-12-27T10:05:16Z"
+      }
     },
     "261226-feat-scenery-world-photo-camera": {
       "registered_at": "2026-12-26T13:14:14Z",
