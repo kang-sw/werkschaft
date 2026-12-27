@@ -361,8 +361,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   `wsagent` once each.
 - **Budgets:** one retry, `-timeout 30m` and a 2400 s shard deadline
   (`WS_TEST_MAX_RETRIES`, `-timeout` and `WS_SHARD_DEADLINE_SEC` override them)
-  for tests outside the allow-list. The slowest `wsdashboard` shard has about
-  1980 s of single test runs on the Home Mac, reds included.
+  for tests outside the allow-list. On the Home Mac (2026-12-27) the slowest
+  `wsdashboard` shard took about 1720 s for those tests and 1984 s in all.
 - **Allow-list:** `scripts/browser-allow-list.txt` excuses known reds, one
   `<selector> <TestName> <ticket-stem>` per line. The ticket must be in
   `ai-docs/tickets/` `idea`, `todo` or `ready`; a closed, dropped or missing
