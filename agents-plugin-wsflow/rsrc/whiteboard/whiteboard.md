@@ -37,7 +37,7 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
     <wb:change><wb:old>exact match</wb:old><wb:new>replacement</wb:new></wb:change>
   </wb:panel>
   <wb:log>one-line inline Markdown log</wb:log>
-  <wb:reply about?="one-line question summary" panel?="panel-name|pN">1–2 short sentences, compact Markdown and raw <ws:wref .../></wb:reply>
+  <wb:reply about?="summary" panel?="name|pN">Markdown + raw <ws:wref .../></wb:reply>
   <wb:add id?="12" class="policy|technical|announced|check">
     <wb:title>inline Markdown</wb:title>
     <wb:option?>choice (policy only; auto a, b, c)</wb:option>
@@ -62,10 +62,10 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 
 - `wb:topic recap`: one-line situation summary; refresh on panel version, state change, or close (`""` clears; recap-only group OK; omission warns).
 - `wb:log`: one-line status milestone; folds to 1-line rows.
-- `wb:reply`: direct answer: 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns); stays expanded inline as a one-shot message, reopens closed topic. Set `about` when answering user comments/chat.
+- `wb:reply`: direct answer: 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns). Stays expanded inline and reopens closed topics.
+  - For comments/chat, use `about` to convey the user’s question and intent faithfully in 1–2 natural sentences that stand alone (3–4 lines, no hard breaks).
 - Longer/structured/multi-part → `wb:panel` (`title`) + brief `wb:reply` with `<ws:wref p="..."/>`.
-- Reply parser:
-  - `about`/`panel`: optional single trimmed UTF-8 lines ≤1024 B/≤128 B; `panel` `name`/`pN` (unresolved warns; posts); no other attributes or duplicate `about`/`panel`.
+- Only `about`/`panel` (optional single trimmed UTF-8 lines ≤1024 B/≤128 B). No duplicate `about`/`panel`. Missing target warns but posts.
   - Body: non-empty valid UTF-8 ≤65,536 B before/after `<` escaping; no `U+FDD0`.
   - No headings, tables, raw/block HTML, images, nested `<wb:*>`, active `<ws:view>`, non-`<ws:wref>` `<ws:*>`.
   - inert tag examples in Markdown code spans, fenced code, escaped/`<wb:raw>`/CDATA literals stay allowed.
