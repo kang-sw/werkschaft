@@ -702,7 +702,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T15:53:06Z"
+        "touched_at": "2026-12-27T15:54:25Z",
+        "impl": {
+          "branch": "impl/develop/stand-reset-tug"
+        }
       }
     },
     "261227-feat-task-manager-bgal-docked-panel": {
