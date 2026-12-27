@@ -104,7 +104,7 @@ func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry,
 	accepted := new(wsdashboard.RouterVerdict)
 	reply, err := u.pool.Execute(ctx, EphemeralRequest{
 		Acquire: acquire, Prompt: prompt, ResponseSchema: targets.schema(),
-		Attribution: EphemeralAttribution{Role: "user-message-router", Tier: "tiny", Session: id},
+		Attribution: EphemeralAttribution{Role: ephemeralRoleUserRouter, Tier: "tiny", Session: id},
 		Timeout:     time.Until(deadline),
 		// Inspect the raw output before general schema extraction can turn
 		// a malformed or partial reply into a valid embedded object.

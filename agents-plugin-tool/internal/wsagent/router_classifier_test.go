@@ -460,7 +460,7 @@ func TestRouterDynamicTarget(t *testing.T) {
 		if c != f.c || lead.ReplyID != f.c.id || !eligible.Load() {
 			return nil
 		}
-		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record) func() {
+		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record, _ string) func() {
 			if !eligible.Load() {
 				return nil
 			}

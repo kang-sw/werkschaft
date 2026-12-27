@@ -184,10 +184,12 @@ func (r *Runner) arrangeRouterWarm(c *conv) {
 
 // A target returns nil to decline admission or work to start after the
 // page and inbox locks are released. Lead always uses the normal inbox.
+// The sanitized routing rationale belongs on the history card only, never in
+// worker, Lead or durable text.
 type routerTarget struct {
 	description string
 	board       string
-	admit       func(wsinbox.Record) func()
+	admit       func(record wsinbox.Record, reason string) func()
 }
 
 type routerTargets map[string]routerTarget
@@ -238,7 +240,7 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 			return
 		}
 		// The admitting target records its own deciding gate on decline.
-		p.run = p.target.admit(record)
+		p.run = p.target.admit(record, p.routeReason)
 		ok = p.run != nil
 	})
 	return ok
