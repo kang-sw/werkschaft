@@ -118,3 +118,34 @@ A live 30-second Go CPU/alloc pprof capture on the Office PC daemon (`PID 34764`
      - `env -u WS_MCP_NAMESPACE go vet ./...` and `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`
      - Targeted `-race`: `env -u WS_MCP_NAMESPACE go test -race -count=1 -run '^<touched-tests>' ./internal/wsdashboard ./internal/mcp` and 2-vCPU contention check `env -u WS_MCP_NAMESPACE GOMAXPROCS=2 go test -race -count=5 -run '^<touched-tests>' ./internal/wsdashboard ./internal/mcp` (do not run unfiltered full-package `-race` on mega-packages without explicit lead sign-off; skip `-tags browser` per fast-verification policy).
      - Guard checks: `env -u WS_MCP_NAMESPACE go test -count=1 -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`
+
+### Result (a1d81e8b42) - 2026-12-27
+
+Implemented all four active Phase 1 optimizations in `internal/wsdashboard` and `internal/mcp` (compatibility tier: **Pure-T0 transparent**; zero wire, MCP schema, `/mcp` hello, on-disk store, or manifest changes):
+
+- **Rail snapshot reader-flag split `(3854)` & live-hit telemetry `(3853)` (`d53fa09fcc`):**
+  - Split dedicated `pageReader.freshRailSnapshots` (`page_reader.go`, `rail.go`), set exclusively by `sessionRoster` (`session_hire_routes.go`), leaving `freshSnapshots` strictly target-session scoped and preserving `TestHiringRoster` all-session read-through (`9f2b1a14c2`).
+  - Added additive `SnapshotCache.LiveHits() int64` (`snapshot_cache.go`) counting `c.live` hits served by `read`, `foldedCopy` (only when served), and `FreshSnapshot` (excluding `lastKnown`/`hasLive`), leaving `Counts()` unchanged. Published `snapshot_cache_live_hits` (`self_metrics.go`, `stream_stats.go`) and `source_snapshot_cache_live_hits` (`mcp/dashboard_sessions.go`).
+  - Added `wsdashboard/snapshot_cache_live_hits_test.go` and `mcp/dashboard_read_cache_test.go` (`TestDashboardSessionSourceLiveSnapshotHits`).
+- **Uncached `Index.projectRows` cost reduction `(3855)` (`7fd6bf2875`):**
+  - Kept `Index.projectRows` uncached (`5b93f526a9`), computing one lazy `nowStamp` per pass (`effectiveWithStamp`), fast-path parsing whole-second UTC RFC3339 timestamps (`parseRFC3339`/`rfc3339Year`/`twoDigits`, falling back to `time.Parse` for other shapes), and sharing one `Live` derivation into `deriveSessionLifecycleWithLive` (`index.go`, `index_hydration.go`, `registry.go`, `session_visibility.go`).
+  - Added `BenchmarkIndexProjectRows`, `TestProjectRowsEquivalenceAcrossStates`, and `TestParseRFC3339MatchesStdlib` in `index_rows_cache_test.go`.
+  - Benchmark before/after (`BenchmarkIndexProjectRows -benchmem -count=3`, 270 rows, Apple M3 Max):
+    - `Sessions`: `51422–67126 ns/op, 130832 B/op, 155 allocs/op` → `35405–41140 ns/op, 122904 B/op, 2 allocs/op`.
+    - `SessionRows`: `33794–34898 ns/op, 8040 B/op, 157 allocs/op` → `26494–27344 ns/op, 112 B/op, 4 allocs/op`.
+- **Bounded `registrationCache.entries` membership `(3857)`/`(3859)` (`a1d81e8b42`):**
+  - Wired `forgetRegistration` in `notifyRegistration` (`reg == nil`), `(*Daemon).sessionChanged` index drops, `pruneRegistrationsWith` (after `removeSessionDir`), `childGC` (`gone == true`), and `(*Index).purge`, complementing `261212` Phase 2's `(*sessionArchive).forget`.
+  - Added prefix-scoped unseen-entry and `fills`-token pruning (`pruneRegistrationCache`) in `readRegistrationsDetailedNames` after successful full scans (and confirmed missing `sessions/` dir after Windows `ENOTDIR` disambiguation; never on transient `ReadDir` errors or point reads), preserving multi-`stateDir` isolation and `261224` `fills` fencing.
+  - Added `wsdashboard/registration_cache_bound_test.go`.
+
+**Verification (on `a1d81e8b42`):**
+- `go vet ./...` and `GOOS=windows go vet ./...`: pass.
+- `go test -count=1 -short -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: pass (5.0s, zero new baseline rows).
+- `go test -count=1 -short -run '^(TestCommonCodeHasNoHarnessNameBranch|TestConvRecStaticGuard)$' ./internal/wsagent`: pass.
+- `go test -race -count=1` and `GOMAXPROCS=2 go test -race -count=5` targeted suites in `./internal/mcp` and `./internal/wsdashboard`: pass.
+- `go test -run '^$' -bench '^BenchmarkIndexProjectRows$' -benchmem -count=3 ./internal/wsdashboard`: pass (allocations dropped `155 -> 2` and `157 -> 4` allocs/op).
+- Independent full 4-lens `:large` pre-review (`code-review-correctness`, `code-review-fit`, `code-review-test`, `code-review-performance`) over `96b0acdeb5..a1d81e8b42`: all four **clean** (0 Critical, 0 Important; 4 Minor in fit and 4 Minor in test noted only; no escalation signals).
+
+**Known limits / notes:**
+- Live Windows V3 (AhnLab) daemon stat-count measurement cannot run on Home Mac or WSL2 and remains an explicit follow-up canary check for Office/Main; Go unit, `-race`, `FileIOCounters`, and `-benchmem` evidence proves the invariants and allocation reductions locally.
+- Former `(3856)` and former Deliverable 3 (`(3858)` / `wsagent`) were dropped on ticket revision (`3ac5c432a1`) as superseded on `develop`.
