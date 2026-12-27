@@ -164,6 +164,11 @@ func (d *windowsDomain) JobProcessIDs() ([]uint32, error) {
 	if job == 0 {
 		return nil, os.ErrClosed
 	}
+	return jobProcessIDs(job)
+}
+
+// jobProcessIDs lists job's members. The caller keeps the handle open.
+func jobProcessIDs(job windows.Handle) ([]uint32, error) {
 	buf := make([]uintptr, 64)
 	for retry := 0; retry < 8; retry++ {
 		err := windows.QueryInformationJobObject(job, 3, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
