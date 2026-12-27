@@ -112,11 +112,25 @@ export const climateValues = {
     scarce: [25, 30] as Ramp,
     /** The search halves its range until it is this small, in m. */
     precision: 1,
+    /** Height over the snow line where patches begin and where the cover is closed, m. A guess. */
+    patches: [-200, 0] as Ramp,
+    /** The same for level ground where only the closed cover counts, with its middle on the line. */
+    level: [-100, 100] as Ramp,
+    /**
+     * The line lies this much higher on a slope that faces the equator and lower on one that
+     * faces away. The slope counts over the first pair, the distance from the equator in
+     * degrees over the second.
+     */
+    aspect: 100, aspectSlope: [0.05, 0.3] as Ramp, aspectLatitude: [0, 15] as Ramp,
+    /** Slope from which snow slides off, 45 degrees in the middle. */
+    rest: [1.2, 0.8] as Ramp,
   },
   /** Warmest month at which turf gives way to stones, 3 degrees below the tree line. A guess. */
   green: { warmest: 7 },
   /** Warmest month at which ice stays for good. */
   ice: [0, -1.5] as Ramp,
+  /** Slope from which ice by rule leaves the rock bare. */
+  iceSlope: [1.05, 0.75] as Ramp,
 
   /**
    * The accepted look of a cold and dry winter after a warm and wet summer: brown
@@ -193,8 +207,8 @@ export const climateValues = {
     sand: 'D0AE7C', gravel: 'A88E6E',
     /** Water of rivers below ice, and of a warm sea over sand. */
     milky: '8FA6A6', turquoise: '6CC0B0',
-    /** Coldest month from which a sea can be turquoise. */
-    turquoiseWarmth: [17, 19] as Ramp,
+    /** Coldest month above which a sea can be turquoise. At 18 there is none of it yet. */
+    turquoiseWarmth: [18, 20] as Ramp,
     /** What the ground colours are multiplied by, and how far they are greyed. Rock and water stay as they are. */
     tint: { green: [0.28, 0.34], straw: [0.27, 0.26], earth: [0.28, 0.45], stones: [0.28, 0.3], gravel: [0.28, 0.3], sand: [0.27, 0.2] },
   },
@@ -209,7 +223,39 @@ export const climateValues = {
     onFlow: 5,
   },
 
-  fields: { humidity: 0.7, warmest: 12, never: [1, 2, 8, 10] as readonly number[] },
+  /** Where the map has no wood. Slopes are rise over run. */
+  woods: {
+    slope: [0.19, 0.29] as Ramp,
+    /** Distance to water, m, and the part that the noise of the trial leaves over its cutoff of 0.6 there. */
+    riverside: [42, 26] as Ramp, riversideShare: 0.271,
+    /** Coldest month from which the trees at water in a desert are palms. */
+    palms: [4, 6] as Ramp,
+  },
+  /** Where the ground shows. */
+  slopes: {
+    /** Rock where no trees stand and where they do, and the loose stones below it. */
+    rock: [0.42, 0.82] as Ramp, woodedRock: [1.1, 1.45] as Ramp, scree: [0.24, 0.46] as Ramp,
+    /** Height over the green line at which turf ends, m. A guess. */
+    turf: [100, -100] as Ramp,
+  },
+  /** Least part of mapped grass that is grass in any climate. A guess, as the kind also holds heath and scrub. */
+  mappedGrass: 0.5,
+  /** A bog between the grass: linear colour of its wet parts, their share, and how dark the grass is. */
+  wetland: { dark: [0.04, 0.041, 0.022], share: 0.5, grass: 0.75 },
+
+  water: {
+    /** R60 over which a bed that dries up has water. */
+    intermittent: [120, 180] as Ramp,
+    /** T30 below which still water freezes, and the slope at which a river is slow enough. The slopes are guesses. */
+    freeze: [-5, -7] as Ramp, slow: [0.02, 0.01] as Ramp,
+    /** m from mapped ice within which rivers are milky. A guess. */
+    milky: [10_000, 5000] as Ramp,
+    /** m to mapped sand and to the nearest river for a turquoise sea. The widths are guesses. */
+    sand: [1000, 300] as Ramp, mouth: [3000, 3500] as Ramp,
+  },
+
+  /** By rule only on level ground, up to relief m over the wider ground and with a settlement or a farm road within reach. */
+  fields: { humidity: 0.7, warmest: 12, never: [1, 2, 8, 10] as readonly number[], slope: 0.1, relief: 2, reach: 1500 },
   /** The only rule by position. A window of three months, each warmer than month, with more than rain in all. */
-  paddy: { month: 20, rain: 400, west: 65, east: 150, north: 46 },
+  paddy: { month: 20, rain: 400, west: 65, east: 150, north: 46, slope: 0.055 },
 } as const;
