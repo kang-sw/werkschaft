@@ -356,10 +356,13 @@ func TestCodexWorkerRejoin(t *testing.T) {
 					w.waitPrompts(3)
 					w.checkResults("first result", "one\n\ntwo")
 					prompts := w.prompts()
-					if !strings.Contains(prompts[2], "third task") {
+					// The restarted daemon's notice reaches the worker with its first
+					// accepted input; the conversation keeps the user's text alone.
+					shown, told := strings.CutSuffix(prompts[2], "\n\n"+ambientBlock(restartApprovalDenial))
+					if !told || !strings.Contains(shown, "third task") {
 						t.Fatalf("third prompt = %q", prompts[2])
 					}
-					want := []string{"user:" + prompts[1], "reply:one", "reply:two", "turn", "user:" + prompts[2]}
+					want := []string{"user:" + prompts[1], "reply:one", "reply:two", "turn", "user:" + shown}
 					if got := w.story(); !slices.Equal(got, want) {
 						t.Fatalf("conversation = %q, want %q", got, want)
 					}
