@@ -150,12 +150,25 @@ type httpAuthLinkedKey struct {
 }
 
 func (a *HTTPAuth) linkedKey() httpAuthLinkedKey {
-	source, ok := a.source.(openRouterMetaStore)
-	if !ok {
-		return httpAuthLinkedKey{}
+	var key httpAuthLinkedKey
+	if source, ok := a.source.(openRouterMetaStore); ok {
+		key.known = true
+		key.configured, _, _, key.generation = source.OpenRouterUsageMeta()
 	}
-	configured, _, _, generation := source.OpenRouterUsageMeta()
-	return httpAuthLinkedKey{known: true, configured: configured, generation: generation}
+	// The metadata generation also moves when the same key is verified again,
+	// which changes nothing an approval relies on.
+	if generation, ok := openRouterKeyGeneration(a.source); ok {
+		key.known, key.generation = true, generation
+	}
+	return key
+}
+
+// linkedKeyChanged ends the approvals of the linked provider slot after its
+// key material changed.
+func (a *HTTPAuth) linkedKeyChanged() {
+	if a != nil {
+		a.delegation.changed(wshttpauth.LinkedOpenRouterID, nil)
+	}
 }
 
 // httpAuthPolicy is one slot's delegation policy when a request was prepared.

@@ -254,7 +254,9 @@ func openRouterKeyGeneration(store any) (uint64, bool) {
 	return src.OpenRouterKeyGeneration(), true
 }
 
+// notifyOpenRouterKeyChanged follows committed key material, never a recheck.
 func (d *Daemon) notifyOpenRouterKeyChanged() {
+	d.httpAuth.linkedKeyChanged()
 	if host, ok := d.agents.(AgentOpenRouterKeyHost); ok {
 		host.OpenRouterKeyChanged()
 	}

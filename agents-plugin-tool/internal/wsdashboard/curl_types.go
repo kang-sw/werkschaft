@@ -32,7 +32,9 @@ func (s CurlSession) managedAllowed() bool { return s.ManagedAllowed != nil && s
 // request deadline or the caller ended it.
 type CurlTransfer struct {
 	// Preflight, when present, must succeed with an authorization before
-	// admission. A pending result ends the call without creating a job.
+	// admission. A pending result ends the call without creating a job. It runs
+	// once and reads the request's files; Run sends exactly what it prepared.
+	// Until it succeeds, and again after Release, Check and Run refuse.
 	Preflight func(context.Context) (CurlApprovalResult, error)
 	Check     func() error
 	Run       func(context.Context) (CurlResponse, CurlAudit, error)
