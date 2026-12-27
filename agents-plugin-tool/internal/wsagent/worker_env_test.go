@@ -36,6 +36,23 @@ func TestWorkerBackendsDropInheritedHarnessSessionEnv(t *testing.T) {
 			want: map[string]string{"CODEX_HOME": "/user/codex", EnvMCPSessionToken: "child-token"},
 		},
 		{
+			name: "codex static headers",
+			env: codexEnvForCarrier(StartSpec{
+				Env:        append(inherited, "CODEX_THREAD_ID=parent", "CODEX_HOME=/user/codex", EnvMCPSessionToken+"=parent-token"),
+				MCPSession: &MCPSession{Token: "child-token"},
+				Lead:       &LeadSpec{Env: map[string]string{EnvMCPSessionToken: "lead-token"}},
+			}, true),
+			want: map[string]string{"CODEX_HOME": "/user/codex"},
+		},
+		{
+			name: "codex env fallback",
+			env: codexEnvForCarrier(StartSpec{
+				Env:        append(inherited, "CODEX_HOME=/user/codex"),
+				MCPSession: &MCPSession{Token: "child-token"},
+			}, false),
+			want: map[string]string{"CODEX_HOME": "/user/codex", EnvMCPSessionToken: "child-token"},
+		},
+		{
 			name: "agy",
 			env:  agyEnv(StartSpec{Env: append(inherited, "CLAUDE_SESSION=parent", "AGY_HOME=/user/agy")}),
 			want: map[string]string{"AGY_HOME": "/user/agy"},

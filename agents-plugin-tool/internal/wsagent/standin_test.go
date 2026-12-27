@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -17,6 +18,10 @@ import (
 // standinOutEnv names the directory a stand-in harness writes its records
 // to. Neither harness environment filter drops it, so it reaches the child.
 const standinOutEnv = "WSAGENT_STANDIN_OUT"
+
+// standinVersionEnv, when set, makes a stand-in answer --version with it and
+// record nothing, so a version probe does not stand for the harness launch.
+const standinVersionEnv = "WSAGENT_STANDIN_VERSION"
 
 // legacyHarnessHome is owned and removed by TestMain after all tests finish.
 var legacyHarnessHome string
@@ -51,6 +56,10 @@ func TestMain(m *testing.M) {
 		preLaunchProbeStandin(mode)
 	}
 	if out := os.Getenv(standinOutEnv); out != "" {
+		if version := os.Getenv(standinVersionEnv); version != "" && len(os.Args) > 1 && os.Args[len(os.Args)-1] == "--version" {
+			fmt.Println(version)
+			os.Exit(0)
+		}
 		write := func(name, body string) {
 			if err := os.WriteFile(filepath.Join(out, name), []byte(body), 0o644); err != nil {
 				os.Exit(2)
