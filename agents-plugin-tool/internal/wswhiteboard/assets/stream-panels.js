@@ -110,24 +110,64 @@
       });
     }
 
+    function syncExpanded(panel, open) {
+      var val = String(!!open);
+      if (panel.tagName === 'DETAILS') {
+        // Phase 1 keeps standalone .pmark aria-expanded in sync until Phase 2 removes its button role.
+        var sum = panel.firstElementChild;
+        if (sum && sum.tagName === 'SUMMARY') sum.querySelectorAll('.pmark, .pchev').forEach(function (b) { b.setAttribute('aria-expanded', val); });
+        return;
+      }
+      var head = panel.querySelector(':scope > .entry-panel-head');
+      if (head) head.setAttribute('aria-expanded', val);
+      var chev = panel.querySelector(':scope > .entry-panel-tools > .pchev');
+      if (chev) chev.setAttribute('aria-expanded', val);
+    }
+
     function panelHeader(e) {
-      var summary = e.target.closest && e.target.closest('summary'), panel = summary && summary.parentElement;
-      if (!panel || !panel.matches('details.entry-panel')) return;
-      var fold = e.target.closest('.pmark, .pchev');
-      if (e.type === 'keydown' && ((e.key !== 'Enter' && e.key !== ' ') || (!fold && e.target !== summary))) return;
-      // Native controls suppress summary activation; preserve navigation defaults.
-      if (!fold && e.target.closest('a,button,input,textarea,select')) return;
-      if (!fold && e.target.closest('[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention')) {
+      var target = e.target;
+      if (target && target.nodeType === 3) target = target.parentElement;
+      if (!target || !target.closest) return;
+      var fold = target.closest('.pchev');
+      var head = target.closest('summary, button.entry-panel-head');
+      var panel = null;
+      if (head) {
+        var hp = head.parentElement;
+        if (hp && ((head.tagName === 'SUMMARY' && hp.matches('details.entry-panel')) ||
+                   (head.tagName === 'BUTTON' && hp.matches('div.entry-panel')))) {
+          panel = hp;
+        }
+      }
+      if (!panel && fold) {
+        var tools = fold.closest('.entry-panel-tools');
+        var tp = tools && tools.parentElement;
+        if (tp && tp.matches('div.entry-panel')) {
+          panel = tp;
+          head = tp.querySelector(':scope > .entry-panel-head');
+        }
+      }
+      if (!panel) return;
+      // Phase 1 retains role="button" tabindex="0" on standalone .pmark until Phase 2 unifies templates.
+      var mark = !fold && panel.tagName === 'DETAILS' && target.closest('.pmark');
+      if (e.type === 'keydown') {
+        // Native <button> converts Enter/Space into click; handle keydown only for summary/span controls.
+        if ((head && head.tagName === 'BUTTON') || (fold && fold.tagName === 'BUTTON')) return;
+        if ((e.key !== 'Enter' && e.key !== ' ') || (!fold && !mark && target !== head)) return;
+      }
+      // Native interactive children inside <summary> keep their own behavior.
+      var nested = !fold && target.closest('a,button,input,textarea,select');
+      if (nested && nested !== head) return;
+      if (!fold && !mark && target.closest('[role="button"],.pmeta-actions,.d-zoom-grp,.ppin,.d-max,.d-min,.pfmention')) {
         if (e.type === 'click') e.preventDefault();
         return;
       }
       if (!fold) {
         var sel = window.getSelection && window.getSelection();
-        if (sel && !sel.isCollapsed && summary.contains(sel.anchorNode)) { e.preventDefault(); return; }
-        if (e.type === 'click' && e.detail > 0) {
+        if (sel && !sel.isCollapsed && head && head.contains(sel.anchorNode)) { e.preventDefault(); return; }
+        if (e.type === 'click' && e.detail > 0 && head && head.tagName === 'SUMMARY') {
           var rects = [];
-          summary.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,.pfmention').forEach(function (b) {
-            if (b.matches('.pmark,.pchev') || b.closest('.pmark,.pchev')) return;
+          head.querySelectorAll('.ppin,.d-zoom-grp,.d-max,.d-min,.pmeta-actions,.pfmention').forEach(function (b) {
+            if (b.matches('.pchev') || b.closest('.pchev')) return;
             var r = b.getBoundingClientRect();
             if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden') rects.push(r);
           });
@@ -137,8 +177,8 @@
             var right = Math.max.apply(null, rects.map(function (r) { return r.right; }));
             var top = Math.min.apply(null, rects.map(function (r) { return r.top; }));
             var bottom = Math.max.apply(null, rects.map(function (r) { return r.bottom; }));
-            var rtl = getComputedStyle(summary).direction === 'rtl';
-            var recap = summary.querySelector('.entry-recap'), lines = [];
+            var rtl = getComputedStyle(head).direction === 'rtl';
+            var recap = head.querySelector('.entry-recap'), lines = [];
             if (recap) {
               var box = recap.getBoundingClientRect();
               var range = doc.createRange(); range.selectNodeContents(recap);
@@ -167,35 +207,39 @@
         }
       }
       e.preventDefault();
-      // Dedicated controls always fold; the header body only opens closed panels.
-      if (fold || (!panel.open && !panel.classList.contains('msg'))) {
-        intend(panel, !panel.open);
-        panel.open = !panel.open;
-        summary.querySelectorAll('.pmark, .pchev').forEach(function (b) { b.setAttribute('aria-expanded', String(panel.open)); });
-        return;
-      }
-      var sel = window.getSelection && window.getSelection();
-      if (sel && !sel.isCollapsed) return;
+      // Maximized panels stay open until d-min restores them; header body clicks scroll to top.
       if (panel.hasAttribute('data-max')) {
-        panel.scrollTo({ top: 0, behavior: 'instant' });
+        if (!fold && typeof panel.scrollTo === 'function') panel.scrollTo({ top: 0, behavior: 'instant' });
         return;
       }
+      if (panel.classList.contains('msg')) return;
+      var open = isPanelOpen(panel);
+      // Dedicated .pchev always folds/unfolds; header body only opens closed panels.
+      if (fold || !open) {
+        var next = !open;
+        intend(panel, next);
+        setPanelOpen(panel, next);
+        syncExpanded(panel, next);
+        return;
+      }
+      var sel2 = window.getSelection && window.getSelection();
+      if (sel2 && !sel2.isCollapsed) return;
       var sc = panel.parentElement;
       while (sc && !/auto|scroll/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
       sc = sc || doc.scrollingElement || doc.documentElement;
       var main = sc === doc.scrollingElement || sc === doc.documentElement;
-      var topic = panel.closest('section.topic'), head = topic && topic.querySelector(':scope > .tophead');
-      var clear = head ? (parseFloat(getComputedStyle(head).getPropertyValue('--wb-rail-top')) || 0) + head.offsetHeight : 0;
+      var topic = panel.closest('section.topic'), tophead = topic && topic.querySelector(':scope > .tophead');
+      var clear = tophead ? (parseFloat(getComputedStyle(tophead).getPropertyValue('--wb-rail-top')) || 0) + tophead.offsetHeight : 0;
       var origin = main ? 0 : sc.getBoundingClientRect().top + (parseFloat(getComputedStyle(sc).paddingTop) || 0);
-      // Use the natural article top: the summary itself may already be sticky.
+      // Use the natural article top: the header itself may already be sticky.
       var top = sc.scrollTop + panel.parentElement.getBoundingClientRect().top - origin - clear;
       if (window.WsBoardScroll && window.WsBoardScroll.owns(sc)) window.WsBoardScroll.jump(top, { behavior: 'instant', knownTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight });
       else sc.scrollTo({ top: top, behavior: 'instant' });
     }
-    // An explicit reader fold or open (a fold control, a header click, a
-    // paired head button). Every panel carries the mark, historical versions
-    // too: the host's toggle listener persists only marked toggles. A latest
-    // fold is written at once, before any morph can replace the element.
+    // An explicit reader fold or open (a fold control or closed-header click).
+    // Every panel carries the mark, historical versions too: the host's toggle
+    // listener persists only marked toggles. A latest fold is written at once,
+    // before any morph can replace the element.
     function intend(panel, open) {
       var i = info(panel), a = panel.closest && panel.closest('.wb-entry[data-entry]');
       panel._wbPanelIntent = { entry: i ? i.entry : a && a.getAttribute('data-entry'), open: open, user: true };
@@ -205,7 +249,7 @@
     doc.addEventListener('keydown', panelHeader, true);
     doc.addEventListener('toggle', function (e) {
       var p = e.target;
-      if (p.matches && p.matches('details.entry-panel')) p.querySelectorAll(':scope > summary > .pmark, :scope > summary > .pchev').forEach(function (b) { b.setAttribute('aria-expanded', String(p.open)); });
+      if (p && p.matches && p.matches('.entry-panel')) syncExpanded(p, isPanelOpen(p));
     }, true);
     // The dashboard already owns the toggle listener and calls this kit.
     // Standalone pages have no host listener, so bind the same policy here.
@@ -225,18 +269,6 @@
     var t = e.target && e.target.closest && e.target.closest('time.entry-at[data-at]');
     if (t && t.getAttribute('data-stamp')) t.title = t.getAttribute('data-stamp');
   });
-  // A paired card's header is a real button: Enter and Space arrive as its
-  // click, and the tools beside it never reach this handler.
-  document.addEventListener('click', function (e) {
-    var head = e.target.closest && e.target.closest('button.entry-panel-head'), panel = head && head.parentElement;
-    if (!panel || !panel.matches('div.entry-panel') || panel.classList.contains('msg')) return;
-    // A maximized card stays open until its d-min restores it, as a
-    // maximized <details> keeps its summary from folding.
-    if (panel.hasAttribute('data-max')) return;
-    var open = isPanelOpen(panel);
-    if (panelState) panelState.intend(panel, !open);
-    setPanelOpen(panel, !open);
-  }, true);
   // re:#pN scrolls to and flashes the card it answers without unfolding it;
   // the pending chip names a panel that has not been posted and stays inert.
   // A pin may live in another topic (loaded, deferred, gap, lazy, or docked),
