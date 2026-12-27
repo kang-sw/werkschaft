@@ -82,7 +82,7 @@ func (o hostObservation) fill(host *execjob.LockHost, now time.Time) {
 
 // CachedLockHosts uses the daemon's sorted configuration even when the
 // projector could not open. A read never triggers a local or remote probe.
-func (p *Projector) CachedLockHosts(profiles []string, now time.Time) []execjob.LockHost {
+func (p *Projector) CachedLockHosts(profiles []string, clock func() time.Time) []execjob.LockHost {
 	if len(profiles) == 0 {
 		return nil
 	}
@@ -99,6 +99,9 @@ func (p *Projector) CachedLockHosts(profiles []string, now time.Time) []execjob.
 	if p.closed {
 		return hosts
 	}
+	// A concurrent refresh can publish a newer observation while this read
+	// waits for the mutex. Sample once under the same lock as the totals.
+	now := clock()
 	if p.lastErr == nil {
 		p.localHost.fill(&hosts[0], now)
 	}

@@ -65,7 +65,7 @@ func (d *Daemon) LockHosts() []execjob.LockHost {
 	if d.lockMetrics != nil {
 		now = d.lockMetrics.clock.now
 	}
-	return p.CachedLockHosts(*names, now())
+	return p.CachedLockHosts(*names, now)
 }
 
 // Observe only captured, current-generation evidence. All operations here read

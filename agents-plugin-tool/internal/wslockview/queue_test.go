@@ -389,7 +389,7 @@ func TestLockHostLocalSnapshot(t *testing.T) {
 	now := time.Unix(1000, 0)
 	p.now = func() time.Time { return now }
 	profiles := []string{"builder"}
-	local := func() execjob.LockHost { return p.CachedLockHosts(profiles, now)[0] }
+	local := func() execjob.LockHost { return p.CachedLockHosts(profiles, p.now)[0] }
 	unknown := execjob.LockHost{Profile: "local"}
 	if got := local(); got != unknown {
 		t.Fatal("unscanned", got)
@@ -448,7 +448,7 @@ func TestLockHostRemoteSnapshot(t *testing.T) {
 	p.SetProfileFingerprints(map[string]string{"builder": "current", "unseen": "other"})
 	read := func() execjob.LockHost {
 		t.Helper()
-		hosts := p.CachedLockHosts(profiles, now)
+		hosts := p.CachedLockHosts(profiles, p.now)
 		if len(hosts) != 3 || hosts[2] != (execjob.LockHost{Profile: "unseen"}) {
 			t.Fatalf("configured hosts: %+v", hosts)
 		}
@@ -504,6 +504,7 @@ func TestLockHostsConcurrentSnapshot(t *testing.T) {
 	p, _ := fixture(t)
 	p.SetProfileFingerprints(map[string]string{"builder": "current"})
 	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
 	profiles := []string{"builder"}
 	lanes := map[string]wslock.Snapshot{"build": {Attempts: []wslock.Attempt{{ID: "job", Phase: "waiting"}}}}
 	var wg sync.WaitGroup
@@ -515,12 +516,38 @@ func TestLockHostsConcurrentSnapshot(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 100; i++ {
-		if h := p.CachedLockHosts(profiles, now)[1]; h.Fresh && h.Waiting != 1 {
+		if h := p.CachedLockHosts(profiles, p.now)[1]; h.Fresh && h.Waiting != 1 {
 			t.Errorf("torn snapshot: %+v", h)
 		}
 	}
 	wg.Wait()
-	if h := p.CachedLockHosts(profiles, now)[1]; !h.Fresh || h.Waiting != 1 {
+	if h := p.CachedLockHosts(profiles, p.now)[1]; !h.Fresh || h.Waiting != 1 {
 		t.Fatal(h)
+	}
+}
+
+func TestLockHostClockAfterRefresh(t *testing.T) {
+	p, f := fixture(t)
+	f.attempts = []wslock.Attempt{{ID: "job", Phase: "waiting"}}
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	// A reader arriving before this scan finishes must see the new clock
+	// alongside the new counts. No other goroutine owns the fixture mutex.
+	now = now.Add(20 * time.Second)
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time {
+		if p.mu.TryLock() {
+			p.mu.Unlock()
+			t.Fatal("read sampled time outside the snapshot lock")
+		}
+		return now
+	}
+	if got := p.CachedLockHosts([]string{"builder"}, clock)[0]; !got.Fresh || got.Waiting != 1 {
+		t.Fatalf("fresh queue after refresh: %+v", got)
 	}
 }
