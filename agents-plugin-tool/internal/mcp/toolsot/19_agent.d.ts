@@ -305,5 +305,20 @@ declare namespace ws {
       /** "json" for structured output. */
       format?: string;
     }): Record<string, unknown>;
+    /**
+     * Answer one approval request from an agent working under you, such as a ws/curl request that needs a stored credential. Requires an open, writable top-level hosted lead session and its own session_key; subagents cannot answer. The request reaches you as a system notice with facts the daemon derived: check them against the work you delegated. approve true allows that exact request once; false is final. Unanswered requests go to the user. An approval_id that is unknown, expired, already answered or meant for another session is refused.
+     * @returnShape { approval_id: string; status: "approved" | "denied" }
+     * @tier 2
+     * @brief Answer an approval request from an agent under you.
+     * @additionalProperties false
+     */
+    function decide_approval(args: {
+      /** Your ws session key. */
+      session_key: string;
+      /** From the approval request notice. */
+      approval_id: string;
+      /** true allows this exact request once; false denies it. */
+      approve: boolean;
+    }): Record<string, unknown>;
   }
 }

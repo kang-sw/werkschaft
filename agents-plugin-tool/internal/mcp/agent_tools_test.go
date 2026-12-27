@@ -18,8 +18,11 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wshttpauth"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
@@ -774,4 +777,131 @@ func (f *fakePiAgents) AgentGrant(_ context.Context, c wsagent.AgentCaller, r ws
 func (f *fakePiAgents) AgentRevoke(c wsagent.AgentCaller, r wsagent.AgentRevokeRequest) (wsagent.AgentRevokeResult, error) {
 	f.record(c)
 	return wsagent.AgentRevokeResult{Address: r.Address, Revoked: []string{r.GrantID}, Native: "applied"}, f.agent.err
+}
+
+// A lead answers the pending request of an agent under it, over its own
+// connection and with its own key only.
+func TestAgentDecideApprovalTool(t *testing.T) {
+	secret := curlSyntheticSlot(t, "stored")
+	slotted := newCurlE2EUpstream(t)
+	var slotID string
+	f := newCurlE2EFixture(t, func(store *wshttpauth.Store) {
+		slot, err := store.Save(wshttpauth.Slot{Name: "shared", TargetURL: slotted.URL + "/shared/", AllowHTTPPlaintext: true,
+			Visibility: wshttpauth.DefaultShared, Method: wshttpauth.Bearer}, wshttpauth.Material{Value: wscred.NewSecret(secret)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		slotID = slot.ID
+	})
+	// post calls an owner route of the isolated daemon.
+	post := func(route string, body map[string]any) (out struct{ Nonce string }) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/http-auth/"+route, strings.NewReader(curlE2EJSON(t, body)))
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://127.0.0.1")
+		req.AddCookie(dashboardCookieForTest(t, f.daemon))
+		rec := httptest.NewRecorder()
+		f.daemon.Handler().ServeHTTP(rec, req)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d, err %v: %s", route, rec.Code, err, rec.Body)
+		}
+		return out
+	}
+	lead := f.fullLead(t)
+	other := f.fullLead(t)
+	child := f.child(t, lead, wsagent.PermissionFull)
+
+	docs := map[string]any{"tool": agentDecideApprovalTool}
+	if resp := lead.invoke(curlE2EDirect, "doc", docs); resp.Error != nil || responseIsError(resp) {
+		t.Fatalf("lead cannot read the tool: %s", doResponseText(resp))
+	}
+	curlAssertRefused(t, child.invoke(curlE2EDirect, "doc", docs))
+
+	// Until the owner delegates the slot, only the owner may answer.
+	undelegated := child.ok(t, curlE2EDirect, curlTool, map[string]any{"url": slotted.URL + "/shared/owner"})
+	if undelegated.State != wsagent.CurlJobPending || undelegated.ApprovalID == "" {
+		t.Fatalf("undelegated request: %+v", undelegated)
+	}
+	lead.refused(t, curlE2EDirect, agentDecideApprovalTool, map[string]any{"approval_id": undelegated.ApprovalID, "approve": true}, "not open for you")
+	post("delegation", map[string]any{"slot_id": slotID, "delegable": true,
+		"nonce": post("delegation-nonce", map[string]any{"slot_id": slotID}).Nonce})
+
+	// told waits for an input with all parts. It ends each turn an input starts,
+	// so that one queued behind the child's completion mail also arrives.
+	ended := map[*curlE2EConn]int{lead: 1, child: 1}
+	told := func(t *testing.T, c *curlE2EConn, parts ...string) {
+		t.Helper()
+		wstestutil.Wait(t, "input with "+strings.Join(parts, ", "), func() (bool, string) {
+			sent := c.proc.sent()
+			if len(sent) > ended[c] {
+				ended[c] = len(sent)
+				c.proc.reply("done")
+			}
+			return slices.ContainsFunc(sent, func(text string) bool {
+				return !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(text, part) })
+			}), strings.Join(sent, "\n")
+		})
+	}
+	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		args := map[string]any{"url": slotted.URL + "/shared/" + via}
+		ask := func(t *testing.T) string {
+			t.Helper()
+			got := child.ok(t, via, curlTool, args)
+			if got.State != wsagent.CurlJobPending || got.ApprovalID == "" {
+				t.Fatalf("request: %+v", got)
+			}
+			told(t, lead, "[ws approval request "+got.ApprovalID+"]")
+			return got.ApprovalID
+		}
+		answer := func(t *testing.T, id string, approve bool, status string) {
+			t.Helper()
+			var got agentApprovalResult
+			curlE2EDecode(t, lead.invoke(via, agentDecideApprovalTool, map[string]any{"approval_id": id, "approve": approve}), &got)
+			if got != (agentApprovalResult{ApprovalID: id, Status: status}) {
+				t.Fatalf("answer: %+v", got)
+			}
+			told(t, child, "[ws approval]", id, `"state":"`+status+`"`)
+		}
+
+		id := ask(t)
+		yes := map[string]any{"approval_id": id, "approve": true}
+		child.refused(t, via, agentDecideApprovalTool, yes, "")
+		other.refused(t, via, agentDecideApprovalTool, yes, "not open for you")
+		forged := *lead
+		for _, key := range []string{child.key, other.key} {
+			forged.key = key
+			forged.refused(t, via, agentDecideApprovalTool, yes, "")
+			if via == curlE2EDo {
+				inner := map[string]any{"approval_id": id, "approve": true, "session_key": key}
+				lead.refused(t, via, agentDecideApprovalTool, inner, "")
+			}
+		}
+		lead.refused(t, via, agentDecideApprovalTool, map[string]any{"approval_id": id + "0", "approve": true}, "not open for you")
+		lead.refused(t, via, agentDecideApprovalTool, map[string]any{"approval_id": id, "approve": "true"}, "approve")
+		lead.refused(t, via, agentDecideApprovalTool, map[string]any{"approval_id": id}, "approve")
+		lead.refused(t, via, agentDecideApprovalTool, map[string]any{"approval_id": id, "approve": true, "approver": "user"}, "approver")
+		if again := child.ok(t, via, curlTool, args); again.ApprovalID != id {
+			t.Fatalf("a refused answer changed the request: %+v", again)
+		}
+
+		answer(t, id, true, "approved")
+		lead.refused(t, via, agentDecideApprovalTool, map[string]any{"approval_id": id, "approve": false}, "not open for you")
+		if n := slotted.count("/shared/" + via); n != 0 {
+			t.Fatalf("sent %d times before the approved repeat", n)
+		}
+		if got := child.ok(t, via, curlTool, args); got.Status != 200 || got.ApprovalID != "" {
+			t.Fatalf("approved repeat: %+v", got)
+		}
+
+		next := ask(t)
+		if next == id {
+			t.Fatal("an approval was used twice")
+		}
+		answer(t, next, false, "denied")
+		if n := slotted.count("/shared/" + via); n != 1 {
+			t.Fatalf("sent %d times, want once", n)
+		}
+	})
+	curlE2ENoLeak(t, "audit", curlE2EJSON(t, f.audit.all()), secret)
 }

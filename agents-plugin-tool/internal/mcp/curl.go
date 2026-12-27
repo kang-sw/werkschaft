@@ -145,6 +145,9 @@ func (a curlCallAudit) emit(res wsagent.CurlJobResult, sent wsdashboard.CurlAudi
 		if res.JobID != "" {
 			ev.Meta["curl_job_id"] = res.JobID
 		}
+		if res.ApprovalID != "" {
+			ev.Meta["approval_id"] = res.ApprovalID
+		}
 		if res.ManagedProvider != "" {
 			ev.Meta["managed_provider"] = res.ManagedProvider
 		}
@@ -334,7 +337,10 @@ type curlToolResponse struct {
 	wsdashboard.CurlResponse
 	State string `json:"state,omitempty"`
 	JobID string `json:"curl_job_id,omitempty"`
-	Error string `json:"error,omitempty"`
+	// ApprovalID names the request that must be approved first. State is then
+	// pending: there is no job and nothing was sent.
+	ApprovalID string `json:"approval_id,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 type curlListResponse struct {
@@ -345,7 +351,7 @@ func curlJobResponse(id json.RawMessage, res wsagent.CurlJobResult, failed bool)
 	if res.Headers == nil {
 		res.Headers = map[string]string{}
 	}
-	return curlJSONResponse(id, curlToolResponse{CurlResponse: res.CurlResponse, State: res.State, JobID: res.JobID, Error: res.Error}, failed)
+	return curlJSONResponse(id, curlToolResponse{CurlResponse: res.CurlResponse, State: res.State, JobID: res.JobID, ApprovalID: res.ApprovalID, Error: res.Error}, failed)
 }
 
 // curlErrorResponse keeps a refusal in the tool's JSON form. ws/curl always

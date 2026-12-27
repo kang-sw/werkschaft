@@ -37,7 +37,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return name == computerUseTool || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == computerUseTool || name == agentDecideApprovalTool || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -107,7 +107,8 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 	}
 	switch entry.companionRole {
 	case "":
-		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) {
+		// Only the lead itself answers approvals, never a session under it.
+		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || name == agentDecideApprovalTool && !entry.isTopLevelLead() {
 			return fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -127,7 +128,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 		}
 		return ""
 	case CompanionRoleWork:
-		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) {
+		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || name == sessionOpenCardTool || name == agentDecideApprovalTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) {
 			return fmt.Sprintf("tool not available in companion-work %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -407,6 +408,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			continue
 		}
 		if name == sessionOpenCardTool && !s.openCardListed("", markerEntry) {
+			continue
+		}
+		if name == agentDecideApprovalTool && (!s.openCardListed("", markerEntry) || s.agentApprovalAccessRefusal(name) != "") {
 			continue
 		}
 		if name == httpAuthRequestSecretTool && markerEntry.scope != "" && (!markerEntry.isTopLevelLead() || markerEntry.companionRole != "") {

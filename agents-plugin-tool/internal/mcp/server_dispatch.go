@@ -870,6 +870,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 			ctx = wsagent.WithGrantApprovalTimer(ctx, opts.inner.PauseTimer, opts.inner.ResumeTimer)
 		}
 		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
+	case agentDecideApprovalTool:
+		return s.handleAgentDecideApproval(req.ID, params.Arguments)
 	case "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
 	case companionSpeakTool, companionFaceTool, companionMotionTool,
