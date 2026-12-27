@@ -1,23 +1,21 @@
-// Makes the climate table of the scenery from CRU TS files and height tiles on this
-// disk, without any network. It runs in Node only and is no entry of the browser build.
+// Makes the climate table of the scenery from CRU TS, ETOPO and Natural Earth files on
+// this disk, without any network. It runs in Node only and is no entry of the browser build.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { dwebpPixels } from './earth-place.ts';
+import { etopoHeights } from './earth-climate-etopo.ts';
 import { climateFormat } from './src/scenery/earth/climate.ts';
 import { encodeClimateGrid } from './src/scenery/earth/climate-codec.ts';
-import { decodeHeights } from './src/scenery/earth/terrain.ts';
-import type { Samples } from './src/scenery/earth/tiles.ts';
 
 const usage = `node earth-climate.ts --input <folder> --out <new file>
 
   --input  folder with cru_ts4.09.<years>.tmp.dat.gz and .pre.dat.gz for 1991.2000,
-           2001.2010 and 2011.2020, and height-z3/3/<x>/<y>.webp for x 0-7 and y 0-5.
-           An empty <y>.webp.none says that the service has no such tile
+           2001.2010 and 2011.2020, etopo-60s/ETOPO_2022_v1_60s_N90W180_surface.tif
+           and ne-land/ne_10m_land.zip
   --out    the packed table, compressed with gzip
 
-Needs dwebp on the PATH. Prints what it made as JSON.`;
+Prints what it made as JSON.`;
 
 const { width, height, maxBytes } = climateFormat;
 const cells = width * height;
@@ -104,68 +102,6 @@ function* monthsOf(paths: readonly string[]): Generator<Uint8Array> {
   }
 }
 
-// Rows 6 and 7 of zoom 3 lie south of 66.5 S, where CRU has no land.
-const zoom = 3, tileColumns = 2 ** zoom, tileRows = 6, side = 512, across = tileColumns * side;
-
-/** Mean elevation from Mapterhorn tiles of zoom 3, about six samples across a cell. */
-export function mapterhornHeights(folder: string): CellHeights {
-  const { signal } = new AbortController();
-  return land => meanHeights(land, async (x, y) => {
-    const path = join(folder, `${zoom}/${x}/${y}.webp`);
-    if (!existsSync(path) && existsSync(`${path}.none`)) return undefined;
-    return decodeHeights(readFileSync(path), signal, dwebpPixels);
-  });
-}
-
-/**
- * Mean elevation of the land in each cell, as CRU describes land. A sample counts by the
- * area it shares with the cell. Samples without data count for nothing, never as height 0,
- * and so does a tile that does not exist. The tiles give the sea as exactly 0, so such
- * samples are left out too, unless a cell has no others: then it lies at 0. A sample on
- * the coast that mixes land and sea has some height between them and still counts in full.
- */
-export async function meanHeights(land: Uint8Array, readTile: (x: number, y: number) => Promise<Samples | undefined>): Promise<Float64Array> {
-  const sums = new Float64Array(cells), areas = new Float64Array(cells), isKnown = new Uint8Array(cells);
-  for (let y = 0; y < tileRows; y++) for (let x = 0; x < tileColumns; x++) {
-    const tile = await readTile(x, y);
-    if (!tile) continue;
-    const { samples, noData } = tile;
-    if (samples.length !== side * side) throw new Error(`height tile ${x}/${y} has another size`);
-    const columns = Array.from({ length: side }, (_, i) => spans(columnEdge(x * side + i), columnEdge(x * side + i + 1)));
-    for (let j = 0; j < side; j++) {
-      const rows = spans(rowEdge(y * side + j + 1), rowEdge(y * side + j));
-      for (const row of rows) {
-        const tall = sineOf(row.to) - sineOf(row.from);
-        for (let i = 0; i < side; i++) {
-          const sample = samples[j * side + i]!;
-          if (sample === noData) continue;
-          for (const column of columns[i]!) {
-            const cell = row.cell * width + column.cell, area = tall * (column.to - column.from);
-            isKnown[cell] = 1;
-            if (sample === 0) continue;
-            sums[cell]! += sample * area;
-            areas[cell]! += area;
-          }
-        }
-      }
-    }
-  }
-  const unknown = [...land.keys()].filter(cell => land[cell] && !isKnown[cell]);
-  if (unknown.length > 0) throw new Error(`${unknown.length} land cells have no height: ${unknown.slice(0, 20).join(', ')}`);
-  return sums.map((sum, cell) => !land[cell] ? NaN : areas[cell]! > 0 ? sum / areas[cell]! : 0);
-}
-
-/** The cells that an interval overlaps, with its part in each. Units are cells from the west or south edge. */
-function spans(from: number, to: number): { cell: number; from: number; to: number }[] {
-  const parts = [];
-  for (let cell = Math.floor(from); cell < to; cell++) parts.push({ cell, from: Math.max(from, cell), to: Math.min(to, cell + 1) });
-  return parts;
-}
-
-const columnEdge = (sample: number) => sample / across * width;
-const rowEdge = (sample: number) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * sample / across))) / Math.PI + 0.5) * height;
-const sineOf = (row: number) => Math.sin((row / height - 0.5) * Math.PI);
-
 async function main(args: string[]): Promise<void> {
   let input: string, out: string;
   try {
@@ -179,7 +115,7 @@ async function main(args: string[]): Promise<void> {
   }
   try {
     if (existsSync(out)) throw new Error(`${out} is there already`);
-    const { file, stats } = await buildClimate(input, mapterhornHeights(join(input, 'height-z3')));
+    const { file, stats } = await buildClimate(input, etopoHeights(input));
     writeFileSync(out, file, { flag: 'wx' });
     console.log(JSON.stringify(stats));
   } catch (error) {

@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32, gzipSync } from 'node:zlib';
-import { buildClimate, mapterhornHeights, meanHeights, monthlyMeans } from '../../../earth-climate.ts';
+import { crc32, deflateSync, gzipSync } from 'node:zlib';
+import { inlandBelowZero, landHeights, tileHeights } from '../../../earth-climate-etopo.ts';
+import type { HeightRows } from '../../../earth-climate-etopo.ts';
+import { landRings, landShares, minutesAcross, ringOf, sineSpan } from '../../../earth-climate-land.ts';
+import { buildClimate, monthlyMeans } from '../../../earth-climate.ts';
 import { climateScale, decodeClimateGrid, encodeClimateGrid } from './climate-codec.ts';
 import type { ClimateCells } from './climate-codec.ts';
 import { climateFormat } from './climate.ts';
@@ -149,73 +152,108 @@ test('cut or short input files stop the build', async t => {
   await assert.rejects(build(), /tmp\.dat\.gz expands to 2073960 bytes/);
 });
 
-const side = 512, across = 8 * side, noData = -32768;
-const latitudeOf = (sampleRow: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * sampleRow / across))) * 180 / Math.PI;
-const sampleRowOf = (latitude: number) => (1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2 * across;
-/** Mean heights of a world whose samples come from their column and row on the whole map. */
-function heightsOf(wanted: number[], value: (column: number, row: number) => number): Promise<Float64Array> {
-  const mask = new Uint8Array(cells);
-  for (const cell of wanted) mask[cell] = 1;
-  return meanHeights(mask, async (x, y) => ({ samples: Float32Array.from({ length: side * side }, (_, i) => value(x * side + i % side, y * side + Math.floor(i / side))), width: side, height: side, noData }));
-}
+// One pixel of the height source is a minute of arc. Cell (200, 400) begins at pixel column 12000 and row 4770.
+const degrees = (points: number[]) => points.map((value, i) => i % 2 ? 90 - value / 60 : value / 60 - 180);
+/** A ring through pixel corners given as x, y. It closes itself. */
+const ring = (...points: number[]) => ringOf(degrees([...points, points[0]!, points[1]!]));
+const box = (west: number, north: number, east: number, south: number) => ring(west, north, east, north, east, south, west, south);
+const near = (actual: number | undefined, expected: number, error = 1e-6) => assert.ok(Math.abs(actual! - expected) < error, `${actual} is not ${expected}`);
 
-test('mean heights weigh samples by the area of the cell they cover', async () => {
-  const wanted = [cellAt(60, 0), cellAt(180, 719), cellAt(347, 300), cellAt(275, 613)];
-  const slope = (column: number, row: number) => column / 4 + row - 1500, heights = await heightsOf(wanted, slope);
-  for (const cell of wanted) {
-    // The same mean from a fine lattice over the cell, weighted by the cosine of the latitude.
-    const steps = 1500, west = cell % width, south = Math.floor(cell / width) / 2 - 90;
-    let across0 = 0, down = 0, weights = 0;
-    for (let i = 0; i < steps; i++) {
-      const part = (i + 0.5) / steps, latitude = south + part / 2, weight = Math.cos(latitude * Math.PI / 180);
-      across0 += Math.floor((west + part) / width * across) / steps;
-      down += Math.floor(sampleRowOf(latitude)) * weight;
-      weights += weight;
+test('land shares are the exact parts of pixels, with holes and islands smaller than a pixel', () => {
+  const shares = (...rings: ReturnType<typeof ring>[]) => {
+    const all = landShares(rings, 4770, 4773);
+    return (x: number, y: number) => all[(y - 4770) * minutesAcross + x];
+  };
+  const hole = ring(12001.25, 4771.25, 12001.25, 4771.75, 12001.75, 4771.75, 12001.75, 4771.25);
+  const block = shares(box(12000, 4770, 12003, 4773), hole, box(12001.4, 4771.4, 12001.6, 4771.6), box(20000.25, 4771, 20000.35, 4771.1));
+  for (const [x, y] of [[12000, 4770], [12002, 4771], [12001, 4772]] as const) assert.equal(block(x, y), 1);
+  for (const [x, y] of [[11999, 4771], [12003, 4771], [19999, 4771], [20001, 4771], [21599, 4772]] as const) assert.equal(block(x, y), 0);
+  near(block(12001, 4771), 1 - 0.25 + 0.04);
+  near(block(20000, 4771), 0.01);
+  // A slope through several pixels of a row, and both ends of the map.
+  const slope = shares(box(0, 4771, 0.5, 4772), box(21599.5, 4771, 21600, 4772));
+  near(slope(0, 4771), 0.5);
+  near(slope(21599, 4771), 0.5);
+  // Pixels are narrower towards the poles, so a triangle fills more or less of them than on a plane.
+  for (const y of [600, 4770, 10200]) for (const [ends, widthAt] of [[[104, 100], (t: number) => 4 - 4 * t], [[100, 104], (t: number) => 4 * t]] as const) {
+    const found = landShares([ring(100, y, ...(ends[0] > 100 ? [ends[0], y] : []), ...(ends[1] > 100 ? [ends[1], y + 1] : []), 100, y + 1)], y, y + 1), steps = 20000;
+    for (let column = 0; column < 5; column++) {
+      let part = 0, all = 0;
+      for (let i = 0; i < steps; i++) {
+        const t = (i + 0.5) / steps, weight = Math.sin((y + t) / 10800 * Math.PI);
+        part += Math.min(Math.max(widthAt(t) - column, 0), 1) * weight;
+        all += weight;
+      }
+      near(found[100 + column], part / all, 1e-8);
     }
-    const expected = across0 / 4 + down / weights - 1500;
-    assert.ok(Math.abs(heights[cell]! - expected) < 0.02, `cell ${cell}: ${heights[cell]} is not ${expected}`);
   }
-  assert.equal(heights.filter(value => !Number.isNaN(value)).length, wanted.length);
+  assert.throws(() => shares(box(100, 4770, 102, 4772), box(101, 4770, 103, 4772)), /of pixel 101, 4770/);
 });
 
-test('samples without data are left out of a mean height, and a cell with no others is an error', async () => {
-  const cell = cellAt(200, 400), sea = cellAt(200, 401), top = Math.floor(sampleRowOf(10.5)) + 2;
-  assert.ok(latitudeOf(top) < 10.5 && latitudeOf(top) > 10);
-  const partly = await heightsOf([cell], (_, row) => row < top ? noData : -7);
-  assert.ok(Math.abs(partly[cell]! + 7) < 1e-9);
-  const zero = await heightsOf([cell], () => 0);
-  assert.equal(zero[cell], 0);
-  const gone = (column: number) => column >= Math.floor(400 / width * across) ? noData : 50;
-  await assert.rejects(heightsOf([cell, sea], gone), new RegExp(`2 land cells have no height: ${cell}, ${sea}`));
-  await assert.rejects(heightsOf([cellAt(5, 5)], () => 0), /1 land cells have no height/);
+test('rings come from the shapes of a file, and damage is refused', () => {
+  const first = degrees([10, 10, 20, 10, 20, 20, 10, 10]), second = degrees([12, 12, 13, 13, 14, 12, 12, 12]);
+  const file = Buffer.alloc(100 + 8 + 52 + 128), points = [...first, ...second];
+  file.writeUInt32BE(9994, 0);
+  file.writeUInt32BE(file.length / 2, 24);
+  file.writeUInt32LE(5, 32);
+  file.writeUInt32BE((52 + 128) / 2, 104);
+  [5, 2, 8, 0, 4].forEach((word, i) => file.writeUInt32LE(word, [108, 144, 148, 152, 156][i]!));
+  points.forEach((value, i) => file.writeDoubleLE(value, 160 + i * 8));
+  assert.deepEqual(landRings(file), [ringOf(first), ringOf(second)]);
+  assert.throws(() => landRings(file.subarray(0, -8)), /not a whole shapefile/);
+  file.writeUInt32LE(3, 108);
+  assert.throws(() => landRings(file), /no polygon/);
+  assert.throws(() => ringOf(first.slice(0, 6)), /not closed/);
+  assert.throws(() => ringOf([181, 0, 0, 0, 0, 1, 181, 0]), /leaves the map/);
 });
 
-test('a mean height is that of the land, and 0 only where nothing else is known', async () => {
-  const cell = cellAt(200, 400), next = cellAt(200, 401);
-  // The cell begins 5/9 into this column, so 4/9 of the sample lie in it.
-  const first = Math.floor(400 / width * across), part = 4 / 9;
-  const heights = (others: number) => heightsOf([cell, next], column => column === first ? 100 : column === first + 1 ? -50 : others);
-  const mixed = await heights(0), sparse = await heightsOf([cell], column => column === first ? 100 : column === first + 1 ? -50 : column % 2 ? noData : 0);
-  const expected = (100 * part - 50) / (part + 1);
-  assert.ok(Math.abs(mixed[cell]! - expected) < 1e-9, `${mixed[cell]} is not ${expected}`);
-  assert.ok(Math.abs(sparse[cell]! - expected) < 1e-9, `${sparse[cell]} is not ${expected}`);
-  assert.equal(mixed[next], 0);
-  const below = await heightsOf([cell], (_, row) => row % 2 ? -3 : 0);
-  assert.ok(Math.abs(below[cell]! + 3) < 1e-9);
-  const water = await heightsOf([cell], column => column % 2 ? noData : 0);
-  assert.equal(water[cell], 0);
-  await assert.rejects(heights(noData), new RegExp(`1 land cells have no height: ${next}`));
-});
-
-test('a height tile may only be missing if its marker says so', async t => {
-  const folder = mkdtempSync(join(tmpdir(), 'earth-climate-')), land = new Uint8Array(cells);
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
-  land[cellAt(200, 400)] = 1;
-  for (let x = 0; x < 8; x++) {
-    mkdirSync(join(folder, `3/${x}`), { recursive: true });
-    for (let y = 0; y < 6; y++) writeFileSync(join(folder, `3/${x}/${y}.webp.none`), '');
+test('a height tile is put together from its byte planes', () => {
+  const side = 256, values = Float32Array.from({ length: side * side }, (_, i) => (i % 977 - 400) * 1.37 + Math.floor(i / side));
+  const view = new DataView(new ArrayBuffer(4)), bytes = new Uint8Array(values.length * 4);
+  for (let row = 0; row < side; row++) {
+    const start = row * side * 4;
+    for (let i = 0; i < side; i++) {
+      view.setFloat32(0, values[row * side + i]!);
+      for (let plane = 0; plane < 4; plane++) bytes[start + plane * side + i] = view.getUint8(plane);
+    }
+    for (let i = side * 4 - 1; i > 0; i--) bytes[start + i]! -= bytes[start + i - 1]!;
   }
-  await assert.rejects(mapterhornHeights(folder)(land), /1 land cells have no height/);
-  rmSync(join(folder, '3/7/5.webp.none'));
-  await assert.rejects(mapterhornHeights(folder)(land), { code: 'ENOENT' });
+  assert.deepEqual(tileHeights(deflateSync(bytes)), values);
+  assert.throws(() => tileHeights(deflateSync(bytes.subarray(1))), /expands to 262143 bytes/);
+});
+
+/** A world with one height, changed in some pixels given as x, y, height. */
+const world = (base: number, ...changes: [number, number, number][]): HeightRows => ({
+  rowsPerRead: 300,
+  read(first, end) {
+    const heights = new Float32Array((end - first) * minutesAcross).fill(base);
+    for (const [x, y, value] of changes) if (y >= first && y < end) heights[(y - first) * minutesAcross + x] = value;
+    return heights;
+  },
+});
+const isSet = (bits: Uint8Array, x: number, y: number) => (bits[(y * minutesAcross + x) >> 3]! >> ((y * minutesAcross + x) & 7) & 1) === 1;
+
+test('the sea ends at pixels that touch it by a corner only, and goes on across the date line', () => {
+  const wall = (x: number, y: number): [number, number, number] => [x, y, 5];
+  // One pixel closed in on its four sides, and one with a way out over the date line.
+  const inland = inlandBelowZero(world(-10, wall(0, 99), wall(0, 101), wall(1, 100), wall(500, 99), wall(500, 101), wall(499, 100), wall(501, 100)));
+  assert.equal(isSet(inland, 500, 100), true);
+  assert.equal(inland.reduce((n, byte) => n + (byte ? 1 : 0), 0), 1);
+  assert.throws(() => inlandBelowZero(world(0)), /no sea/);
+});
+
+test('a mean height weighs land by its area, with the sea at 0 and other ground at its height', () => {
+  const cell = cellAt(200, 400), empty = cellAt(200, 402), sea = cellAt(200, 404), wanted = new Uint8Array(cells);
+  for (const one of [cell, empty, sea]) wanted[one] = 1;
+  const inland = new Uint8Array(minutesAcross * 10800 / 8), below = 4770 * minutesAcross + 12001;
+  inland[below >> 3] = 1 << (below & 7);
+  const rows = world(-3000, [12000, 4770, 300], [12001, 4770, -20], [12003, 4770, 0], [12060, 4770, 40], [12061, 4799, 70]);
+  // Half a pixel at 300, one at -20 inland, one in the sea and one at exactly 0.
+  const heights = landHeights(wanted, [box(12000.5, 4770, 12004, 4771)], rows, inland);
+  near(heights.means[cell], (150 - 20) / 3.5);
+  near(heights.shares[cell], 3.5 * sineSpan(4770, 4771) / (30 * sineSpan(4770, 4800)));
+  const top = sineSpan(4770, 4771), bottom = sineSpan(4799, 4800);
+  near(heights.means[empty], (40 * top + 70 * bottom) / (top + bottom));
+  assert.deepEqual([heights.means[sea], heights.shares[sea], heights.positive, heights.zero], [0, 0, [empty], [sea]]);
+  assert.equal(heights.means.filter(value => !Number.isNaN(value)).length, 3);
 });
