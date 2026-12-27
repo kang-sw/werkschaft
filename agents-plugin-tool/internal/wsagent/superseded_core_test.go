@@ -1909,29 +1909,6 @@ func TestSupersededCoreSharedWorkerExitAckPending(t *testing.T) {
 	})
 }
 
-// bearerFromEnv lets the shard harness's app-server admit a dedicated
-// holder, whose thread bearer travels in its environment rather than in the
-// thread's MCP headers.
-func (u *sharedWorkerUpgrade) bearerFromEnv() {
-	u.holders.set(func() {
-		base := u.holders.acp
-		u.holders.acp = func(holder, method string, params json.RawMessage) (string, string, bool) {
-			if method == "thread/start" && !strings.HasPrefix(holder, "gs-") {
-				var req map[string]any
-				if err := json.Unmarshal(params, &req); err != nil {
-					return "", err.Error(), true
-				}
-				server, _ := jsonAt(params, "config", "mcp_servers", "ws").(map[string]any)
-				env, _ := server["bearer_token_env_var"].(string)
-				server["http_headers"] = map[string]any{"Authorization": "Bearer " + u.holders.spawned(holder).Env[env]}
-				req["config"] = map[string]any{"mcp_servers": map[string]any{"ws": server}}
-				params = json.RawMessage(jsonLine(req))
-			}
-			return base(holder, method, params)
-		}
-	})
-}
-
 // reportedFailedStart checks that id's failed replacement start reached its
 // parent once, after the first turn's result, as a TurnFailed covering every
 // send, so nothing waits on an unreported failure.
@@ -2061,7 +2038,6 @@ func TestSupersededCoreSharedWorkerSkipsDedicatedWorkerAndSharedLead(t *testing.
 	}{
 		{"shared_lead", true, func(_ *testing.T, u *sharedWorkerUpgrade) Record { return u.startLead("slot-a") }},
 		{"dedicated_worker", false, func(t *testing.T, u *sharedWorkerUpgrade) Record {
-			u.bearerFromEnv()
 			resolver := wsconfig.NewResolver(u.opts.Config, nil, nil, nil)
 			if err := resolver.Set(wsconfig.ItemCodexAppServerMultiplexer, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 				t.Fatal(err)
@@ -2077,6 +2053,22 @@ func TestSupersededCoreSharedWorkerSkipsDedicatedWorkerAndSharedLead(t *testing.
 			c.doT(t, func(func(string, ...any)) { shard = c.isShardHolder() })
 			if shard != tc.shard {
 				t.Fatalf("holder %q shard = %v, want %v", old.HolderID, shard, tc.shard)
+			}
+			if !tc.shard {
+				// A verified dedicated holder carries its bearer in the
+				// thread's static header only.
+				opens := u.holders.acpInputs(old.HolderID, "thread/start")
+				if len(opens) != 1 {
+					t.Fatalf("thread/start calls: %d", len(opens))
+				}
+				var params map[string]any
+				if err := json.Unmarshal(opens[0], &params); err != nil {
+					t.Fatal(err)
+				}
+				assertCodexStaticBearer(t, "thread/start", params)
+				if u.holders.spawned(old.HolderID).Env[EnvMCPSessionToken] != "" {
+					t.Fatal("dedicated holder environment carries the session token")
+				}
 			}
 			u.host.marks.supersede(old.HolderID)
 			u.finishTurn(old)

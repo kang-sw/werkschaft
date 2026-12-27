@@ -58,7 +58,36 @@ type shardVersionCache struct {
 	probe     func(ctx context.Context, argv, env []string, dir string) string
 }
 
+func codexVersionCacheFor(spec StartSpec) *shardVersionCache {
+	if spec.Holder != nil && spec.Holder.shardVersions != nil {
+		return spec.Holder.shardVersions
+	}
+	if spec.shardVersions != nil {
+		return spec.shardVersions
+	}
+	return &directCodexVersions
+}
+
+func codexVersionLogFor(spec StartSpec) io.Writer {
+	if spec.Holder != nil && spec.Holder.shardLog != nil {
+		return spec.Holder.shardLog
+	}
+	return spec.shardLog
+}
+
+func logCodexStaticHeaderFallback(log io.Writer, argv []string, reason string) {
+	if log == nil {
+		return
+	}
+	// Probe output is untrusted and may contain secrets.
+	fmt.Fprintf(log, "codex static http_headers/multiplexer: %q needs codex-cli >= %s (%s), falling back to dedicated env bearer\n", argv, codexShardMinimum, reason)
+}
+
 func (c *shardVersionCache) supportsCodexShard(ctx context.Context, argv, env []string, dir, identity string, valid bool, log io.Writer) (bool, error) {
+	return c.supportsCodexStaticHeaders(ctx, argv, env, dir, identity, valid, log)
+}
+
+func (c *shardVersionCache) supportsCodexStaticHeaders(ctx context.Context, argv, env []string, dir, identity string, valid bool, log io.Writer) (bool, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -109,9 +138,8 @@ func (c *shardVersionCache) supportsCodexShard(ctx context.Context, argv, env []
 		}
 		close(e.ready)
 		c.mu.Unlock()
-		if !e.canceled && !e.supported && log != nil {
-			// Probe output is untrusted and may contain secrets.
-			fmt.Fprintf(log, "codex app-server multiplexer: %q needs codex-cli >= %s (older or unverifiable version), using a dedicated process\n", argv, codexShardMinimum)
+		if !e.canceled && !e.supported {
+			logCodexStaticHeaderFallback(log, argv, "older or unverifiable version")
 		}
 		return e.supported, err
 	}
@@ -126,6 +154,9 @@ func codexShardVersionOK(out string) bool {
 }
 
 func probeCodexShardVersion(ctx context.Context, argv, env []string, dir string) string {
+	if env == nil {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := wsexec.HideWindow(exec.CommandContext(ctx, argv[0], append(slices.Clone(argv[1:]), "--version")...))

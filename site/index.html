@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,132 +11,255 @@
 <meta property="og:url" content="https://kang-sw.github.io/werkschaft/">
 <link rel="canonical" href="https://kang-sw.github.io/werkschaft/">
 <link rel="icon" type="image/svg+xml" href="./werkschaft-mark.svg">
-<script>
-  // The signing policy moved to the install page; keep legacy ./index.html#security links working.
-  if (location.hash === '#security') location.replace('./install.html#security');
-</script>
 <link rel="stylesheet" href="./styles.css">
 <link rel="stylesheet" href="./landing.css">
+<link rel="stylesheet" href="./download.css">
 </head>
-<body id="top" data-title-key="title">
+<body id="top">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
-  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
-  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
-  <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></g></symbol>
-  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="ic-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="ic-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="ic-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8.5 6.4v11.2a.7.7 0 0 0 1.06.6l8.9-5.6a.7.7 0 0 0 0-1.2l-8.9-5.6a.7.7 0 0 0-1.06.6z"/></symbol>
+  <symbol id="ic-mark" viewBox="0 0 512 512">
+    <rect width="512" height="512" rx="96" fill="#1E2235"/>
+    <g transform="translate(0 8)">
+      <polygon points="196,222 314,212 328,288 244,328 184,284" fill="#F3A712"/>
+      <polygon points="222,70 310,64 316,138 220,146" fill="#E4572E"/>
+      <polygon points="146,202 206,146 322,140 374,196 346,224 260,188 176,224" fill="#E4572E"/>
+      <g fill="none" stroke="#F2EBDD" stroke-linecap="round">
+        <path d="M222 134 C198 84 256 48 298 80 C324 106 286 154 234 140" stroke-width="25"/>
+        <path d="M142 206 L196 144 L258 156 L322 138 L370 202" stroke-width="26" stroke-linejoin="miter"/>
+        <path d="M106 312 C148 290 174 342 142 384 C110 412 60 372 86 326" stroke-width="25"/>
+        <path d="M162 232 L148 298 L184 350 L238 386" stroke-width="26" stroke-linejoin="miter"/>
+        <path d="M406 312 C364 290 338 342 370 384 C402 412 452 372 426 326" stroke-width="25"/>
+        <path d="M350 232 L364 298 L328 350 L274 386" stroke-width="26" stroke-linejoin="miter"/>
+      </g>
+    </g>
+  </symbol>
 </svg>
 
-<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
-
-<header class="nav" id="site-nav">
-  <div class="nav-in">
-    <a class="brand nav-brand" href="./index.html" aria-label="Werkschaft">
-      <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="124" height="26">
-      <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="124" height="26">
-    </a>
-    <nav class="links" data-i18n-aria="nav.aria" aria-label="Primary">
-      <a href="./index.html" aria-current="page" data-i18n="nav.home">Home</a>
-      <a href="./install.html" data-i18n="nav.install">Install</a>
-      <a href="./changelog.html" data-i18n="nav.changelog">Changelog</a>
-    </nav>
-    <div class="nav-act">
-      <div class="seg" role="group" data-i18n-aria="lang.aria" aria-label="Language">
-        <button type="button" data-lang="en" aria-pressed="true">EN</button>
-        <button type="button" data-lang="ko" aria-pressed="false">KO</button>
+<a class="skip" href="#app" data-i18n="app.title">Dashboard preview</a>
+<header class="site-hdr" id="site-hdr">
+  <div class="site-hdr-in">
+    <div class="hdr-left">
+      <a class="hdr-brand" id="nav-home" href="./index.html" aria-current="page">
+        <svg aria-hidden="true"><use href="#ic-mark"/></svg>
+        <span>Werkschaft</span>
+      </a>
+      <nav class="hdr-nav" data-i18n-aria="nav.aria" aria-label="Primary">
+        <a class="hdr-nav-link" id="nav-changelog" href="./changelog.html" data-i18n="nav.changelog">Changelog</a>
+      </nav>
+    </div>
+    <div class="hdr-right">
+      <div class="lang-seg" role="group" data-i18n-aria="lang.aria" aria-label="Language">
+        <button type="button" id="lang-ko" data-lang="ko" aria-pressed="false">KO</button>
+        <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
       </div>
-      <button type="button" class="seg-btn" id="theme-toggle" data-i18n-aria="theme.aria" aria-label="Switch theme">
-        <svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg><span id="theme-label" data-i18n="theme.light">Light</span>
-      </button>
-      <a class="btn btn-ghost gh" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
-        <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+      <a class="hdr-icon-btn" id="hdr-dl" href="#download" data-i18n-aria="nav.download" aria-label="Download">
+        <svg aria-hidden="true"><use href="#ic-dl"/></svg>
+      </a>
+      <a class="hdr-icon-btn" id="hdr-gh" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener" aria-label="GitHub">
+        <svg aria-hidden="true"><use href="#ic-gh"/></svg>
       </a>
     </div>
   </div>
 </header>
 
-<main id="main">
-  <section class="lp-hero" id="hero">
-    <div class="lp-aura" aria-hidden="true"></div>
-    <div class="lp-copy wrap">
-      <h1 class="hero-ci">
-        <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="335" height="70">
-        <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="335" height="70">
-      </h1>
-      <p class="slogan">Working with Slices</p>
-      <ul class="thesis" data-i18n-aria="hero.thesis.aria" aria-label="Core principles">
-        <li data-i18n="hero.l1">Heavily opinionated ADE</li>
-        <li data-i18n="hero.l2">Unified mental model</li>
-        <li data-i18n="hero.l3">Vendor-free</li>
-      </ul>
-      <p class="lp-lead" data-i18n="hero.lead">A local-first agentic development environment: a lead session settles decisions, worker agents run tickets, and independent reviewers check every slice, on the Claude Code and Codex subscriptions you already have.</p>
-      <div class="lp-cta" id="download">
-        <div class="cta">
-          <a class="btn btn-primary btn-lg" id="hero-cta" href="./install.html">
-            <svg class="ic" aria-hidden="true"><use href="#i-dl"/></svg>
-            <span id="hero-cta-t">Download</span>
-            <span class="cta-ver" id="hero-ver">Latest release</span>
-          </a>
-          <a class="btn btn-soft btn-lg" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
-            <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg>
-            <span>GitHub</span>
-          </a>
-        </div>
-        <p class="cta-meta">
-          <span data-i18n="cta.platforms">macOS · Windows · Linux desktop app</span>
-          <span class="cta-meta-sep" aria-hidden="true">·</span>
-          <a id="security" href="./install.html#security"><svg aria-hidden="true"><use href="#i-shield"/></svg><span data-i18n="dl.pol.t">Code Signing Policy</span></a>
-        </p>
-      </div>
-      <a class="lp-scroll" href="#tour" data-i18n-aria="hero.scroll.aria" aria-label="Scroll to the product tour">
-        <span data-i18n="hero.scroll">Tour</span>
-        <span class="scroll-stem" aria-hidden="true"></span>
-        <svg class="scroll-chev" aria-hidden="true"><use href="#i-chev"/></svg>
-      </a>
-    </div>
-  </section>
+<main id="view-home">
+  <div class="choreo-runway" id="choreo-runway">
+    <div class="choreo-sticky" id="choreo-sticky">
 
-  <section class="sec wrap" id="tour" aria-labelledby="tour-h">
-    <div class="tour-head">
-      <div>
-        <h2 class="sec-h" id="tour-h" data-i18n="tour.title">Product tour</h2>
-        <p class="tour-sub" data-i18n="tour.sub">A guided walkthrough of Werkschaft, narrated in four languages.</p>
-      </div>
-      <div class="seg tour-langs" id="tour-langs" role="group" aria-label="Tour video language" hidden></div>
+      <section id="hero" tabindex="-1" class="stage-layer stage-1" aria-label="Werkschaft">
+        <div class="hero-inner">
+          <h1 class="hero-ci-wrap">
+            <svg class="hero-ci-svg" xmlns="http://www.w3.org/2000/svg" viewBox="40 56 1300 272" role="img" aria-label="Werkschaft">
+              <title>Werkschaft</title>
+              <g transform="translate(56 72) scale(0.46875)">
+                <rect width="512" height="512" rx="96" fill="#1E2235"/>
+                <g transform="translate(0 8)">
+                  <polygon points="196,222 314,212 328,288 244,328 184,284" fill="#F3A712"/>
+                  <polygon points="222,70 310,64 316,138 220,146" fill="#E4572E"/>
+                  <polygon points="146,202 206,146 322,140 374,196 346,224 260,188 176,224" fill="#E4572E"/>
+                  <g fill="none" stroke="#F2EBDD" stroke-linecap="round">
+                    <path d="M222 134 C198 84 256 48 298 80 C324 106 286 154 234 140" stroke-width="25"/>
+                    <path d="M142 206 L196 144 L258 156 L322 138 L370 202" stroke-width="26" stroke-linejoin="miter"/>
+                    <path d="M106 312 C148 290 174 342 142 384 C110 412 60 372 86 326" stroke-width="25"/>
+                    <path d="M162 232 L148 298 L184 350 L238 386" stroke-width="26" stroke-linejoin="miter"/>
+                    <path d="M406 312 C364 290 338 342 370 384 C402 412 452 372 426 326" stroke-width="25"/>
+                    <path d="M350 232 L364 298 L328 350 L274 386" stroke-width="26" stroke-linejoin="miter"/>
+                  </g>
+                </g>
+              </g>
+              <g transform="translate(400 142)" fill="none" stroke="#F2EBDD" stroke-width="14" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="2">
+                <path d="M0 0 L22 100 L48 30 L74 100 L96 0"/>
+                <path transform="translate(126 0)" d="M56 0 H0 V100 H56 M0 50 H48"/>
+                <g transform="translate(212 0)"><path d="M0 100 V0 H22 A25 25 0 0 1 22 50 H0"/><path d="M27 64 L42 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+                <g transform="translate(290 0)"><path d="M0 0 V100 M58 0 L4 54"/><path d="M32.7 44 L56 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+                <path transform="translate(380 0)" d="M48.5 10.7 A25 25 0 1 0 28 50 A25 25 0 1 1 7.5 89.3" stroke-linecap="butt"/>
+                <path transform="translate(450 0)" d="M81 19 A44 44 0 1 0 81 81" stroke-linecap="butt"/>
+                <path transform="translate(570 0)" d="M0 0 V100 M60 0 V100 M0 50 H60"/>
+                <g transform="translate(660 0)"><path d="M0 100 L41 0 L63.1 54 M19.7 48 H60.7"/><path d="M67 64 L82 100" stroke="#E4572E" stroke-linecap="butt"/></g>
+                <path transform="translate(772 0)" d="M0 100 V0 H54 M0 48 H46"/>
+                <path transform="translate(856 0)" d="M0 0 H64 M32 0 V100"/>
+              </g>
+            </svg>
+          </h1>
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="cta-install" href="#download">
+              <svg aria-hidden="true"><use href="#ic-dl"/></svg>
+              <span data-i18n="hero.install">Install</span>
+            </a>
+            <a class="btn btn-tonal" id="cta-tour" href="#tour">
+              <svg aria-hidden="true"><use href="#ic-play"/></svg>
+              <span data-i18n="hero.tour">Watch Tour</span>
+            </a>
+            <a class="btn btn-ghost" id="cta-github" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
+              <svg aria-hidden="true"><use href="#ic-gh"/></svg>
+              <span>GitHub</span>
+            </a>
+          </div>
+        </div>
+        <div class="scroll-cue" id="scroll-cue" aria-hidden="true"></div>
+      </section>
+
+      <section id="app" tabindex="-1" class="stage-layer stage-2" data-i18n-aria="app.title" aria-label="Dashboard preview">
+        <div class="app-frame" id="app-frame">
+          <iframe id="ws-live-frame" src="./stage2-cockpit.html" class="ws-live-frame" data-i18n-title="app.title" title="Dashboard preview"></iframe>
+        </div>
+      </section>
+
+      <section id="tour" tabindex="-1" class="stage-layer stage-3" data-i18n-aria="tour.title" aria-label="Product tour">
+        <div class="tour-shell">
+          <div class="tour-bar-top">
+            <div class="tour-lang-tabs" id="tour-langs" role="group" data-i18n-aria="tour.lang.aria" aria-label="Tour video language" hidden></div>
+          </div>
+          <div class="tour-frame is-ph" id="tour-stage">
+            <div class="tour-ph">
+              <span class="tour-ph-ic"><svg aria-hidden="true"><use href="#ic-play"/></svg></span>
+              <h3 class="tour-ph-t">Tour video coming soon</h3>
+              <p class="tour-ph-p">The walkthrough video is published with the next release. Meanwhile, browse the latest release on GitHub.</p>
+              <a class="btn btn-tonal tour-ph-link" href="https://github.com/kang-sw/werkschaft/releases/latest" target="_blank" rel="noopener">View the latest release ↗</a>
+            </div>
+          </div>
+          <p class="tour-meta" id="tour-meta" hidden></p>
+        </div>
+      </section>
     </div>
-    <div class="tour-body">
-      <div class="tour-frame is-ph" id="tour-stage">
-        <div class="tour-ph">
-          <span class="tour-ph-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 7.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L9.9 6.7a.6.6 0 0 0-.9.5z"/></svg></span>
-          <h3 class="tour-ph-t">Tour video coming soon</h3>
-          <p class="tour-ph-p">The walkthrough video is published with the next release. Meanwhile, browse the latest release on GitHub.</p>
-          <a class="btn btn-soft tour-ph-link" href="https://github.com/kang-sw/werkschaft/releases/latest" target="_blank" rel="noopener">View the latest release ↗</a>
+  </div>
+
+  <section id="download" class="stage-4" tabindex="-1" data-i18n-aria="nav.download" aria-label="Download">
+    <div class="dl-wrap">
+      <div class="dl-head">
+        <h2 id="dl-title" data-i18n="dl.heading">Install</h2>
+        <a id="dl-release" class="dl-meta-ver" href="https://github.com/kang-sw/werkschaft/releases/latest" data-i18n="dl.latest">Latest release ↗</a>
+      </div>
+
+      <div class="dl-card" id="prebuilt-binaries">
+        <div class="dl-card-hdr">
+          <h3 data-i18n="dl.bin.heading">Pre-built Desktop Binaries</h3>
+          <div class="dl-os-tabs" id="dl-tabs" role="tablist" data-i18n-aria="dl.os.aria" aria-label="Operating system" hidden>
+            <button type="button" class="dl-os-tab" id="dl-tab-mac" data-os="mac" role="tab" aria-controls="dl-panel">macOS</button>
+            <button type="button" class="dl-os-tab" id="dl-tab-win" data-os="win" role="tab" aria-controls="dl-panel">Windows</button>
+            <button type="button" class="dl-os-tab" id="dl-tab-lin" data-os="lin" role="tab" aria-controls="dl-panel">Linux</button>
+          </div>
+        </div>
+        <noscript>Choose the latest release above for Windows x64, macOS (Apple Silicon), or Linux x64. Compare the file’s SHA-256 digest with the release before opening it.</noscript>
+        <div id="dl-panel" role="tabpanel" hidden>
+          <div id="dl-stage" class="dl-formats-list"></div>
+          <div class="sha-box" id="dl-sha">
+            <div class="sha-l" aria-live="polite" aria-atomic="true">
+              <span class="sha-lbl" id="dl-sha-lbl"></span>
+              <code class="sha-val" id="dl-sha-val"></code>
+            </div>
+            <button type="button" class="copy-btn" id="dl-copy-sha" data-copy="dl-sha-val" data-i18n-aria="dl.copy.digest" data-i18n="dl.copy">Copy</button>
+          </div>
+          <details class="dl-details" id="dl-verify-details">
+            <summary>
+              <span data-i18n="dl.verify.sum">SHA-256 verification &amp; launch guide</span>
+              <span class="dl-chev" aria-hidden="true">⌄</span>
+            </summary>
+            <div class="dl-details-body">
+              <p class="dl-hint" data-i18n="dl.verify.note">Run this in the download folder. Continue only if the result matches the SHA-256 digest above.</p>
+              <div class="dl-command-box">
+                <code class="dl-cmd" id="dl-cmd"></code>
+                <button type="button" class="copy-btn" id="dl-copy-cmd" data-copy="dl-cmd" data-i18n-aria="dl.copy.command" data-i18n="dl.copy">Copy</button>
+              </div>
+              <p class="dl-hint" id="dl-hint"></p>
+              <code class="dl-cmd" id="dl-chmod" hidden></code>
+              <a id="dl-sums" hidden>Werkschaft-SHA256SUMS ↗</a>
+            </div>
+          </details>
+        </div>
+        <div class="dl-feedback" role="status"></div>
+      </div>
+
+      <div class="bfs-card" id="build-from-source" tabindex="-1">
+        <div class="bfs-top">
+          <h3 data-i18n="bfs.title">Build from Source</h3>
+          <span class="bfs-badge" data-i18n="bfs.badge">AI coding agent prompt</span>
+        </div>
+        <p class="bfs-desc" data-i18n="bfs.desc">Want to inspect the code before running Werkschaft? Paste this prompt into your coding agent to check your tools and build the desktop app for your OS.</p>
+        <div class="bfs-prompt-box">
+          <code class="bfs-prompt-text" id="bfs-prompt-text" data-i18n="bfs.prompt">Clone https://github.com/kang-sw/werkschaft, read README.md and agents-plugin-tool/desktop/README.md, check my local build tools, then build and install Werkschaft from source for my OS.</code>
+          <button type="button" class="bfs-copy-btn" id="bfs-copy-btn" data-copy="bfs-prompt-text" data-i18n="bfs.copy" hidden>Copy Prompt</button>
+        </div>
+        <div class="dl-feedback" role="status"></div>
+        <div class="bfs-prereqs">
+          <div class="bfs-prereq-row">
+            <span class="bfs-prereq-lbl" data-i18n="bfs.req.lbl">Required for the core app</span>
+            <span class="bfs-chip">Go 1.23+</span>
+            <span class="bfs-chip">Node.js 24+</span>
+            <span class="bfs-chip">Python 3</span>
+          </div>
+          <div class="bfs-prereq-row">
+            <span class="bfs-prereq-lbl" data-i18n="bfs.opt.lbl">Optional</span>
+            <span class="bfs-chip is-opt">Rust / Cargo 1.95+</span>
+            <span data-i18n="bfs.opt.note">Only the native voice input add-on for macOS and Windows needs Rust. OS packaging tools are needed only to create installers.</span>
+          </div>
         </div>
       </div>
-      <p class="tour-meta" id="tour-meta" hidden></p>
+
+      <div id="security" class="sec-policy" tabindex="-1">
+        <div class="sec-hdr">
+          <h3>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/>
+            </svg>
+            <span data-i18n="sec.title">Code Signing &amp; Local Security Policy</span>
+          </h3>
+          <a class="sec-chip" href="https://github.com/kang-sw/werkschaft/blob/main/SECURITY.md" data-i18n="sec.policy">Apache-2.0 · Security policy ↗</a>
+        </div>
+        <div class="sec-grid">
+          <div class="sec-col">
+            <h4 data-i18n="sec.signing">Platform Signing Status</h4>
+            <ul>
+              <li data-i18n="sec.mac">macOS builds are unsigned and not notarized. If Gatekeeper blocks the app after you verify its digest, go to System Settings → Privacy &amp; Security → Open Anyway.</li>
+              <li data-i18n="sec.win">Windows builds are unsigned while SignPath enrollment is pending. SmartScreen may warn on first launch. Verify SHA-256 before running.</li>
+              <li data-i18n="sec.lin">Linux uses AppImage. Desktop updates verify SHA-256 and Minisign signatures separately from platform code signing.</li>
+            </ul>
+          </div>
+          <div class="sec-col">
+            <h4 data-i18n="sec.local">Local Execution</h4>
+            <ul>
+              <li data-i18n="sec.daemon">The daemon listens only on loopback. Werkschaft operates no cloud relay and collects no telemetry. Optional Remote Chat uses a relay you deploy.</li>
+              <li data-i18n="sec.harness">Werkschaft works with Claude Code, Codex, Antigravity, Pi, and the built-in Werk harness. Each harness connects directly to its provider.</li>
+              <li data-i18n="sec.credentials">Credentials stay with your CLI, in the OS keychain, or in local files only you can read.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </main>
 
-<footer class="ft ft-compact wrap" id="footer" data-i18n-aria="ft.aria" aria-label="Footer">
-  <div class="ft-row">
-    <a class="ft-id" href="./index.html">
-      <img class="ft-mark" src="./werkschaft-mark.svg" alt="" width="24" height="24">
-      <span class="ft-word">WERKSCHAFT</span>
-    </a>
-    <ul class="ft-links">
-      <li><a href="./install.html" data-i18n="nav.install">Install</a></li>
-      <li><a href="./changelog.html" data-i18n="nav.changelog">Changelog</a></li>
-      <li><a href="./install.html#security" data-i18n="ft.c3.t2">Code Signing Policy</a></li>
-      <li><a href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">GitHub</a></li>
-      <li><a href="https://github.com/kang-sw/werkschaft/releases" target="_blank" rel="noopener" data-i18n="ft.c2.rel">Releases</a></li>
-      <li><a href="https://github.com/kang-sw/werkschaft/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft.c2.lic">Apache-2.0 License</a></li>
-    </ul>
-  </div>
-  <div class="ft-bot">
-    <p class="ft-copy" data-i18n="ft.copy">© 2026 Werkschaft · Apache-2.0 · Local-first multi-agent workspace</p>
-    <a class="ft-top-link" href="#top" data-i18n="ft.top">Back to top ↑</a>
+<footer class="site-footer">
+  <div class="footer-in">
+    <span>© 2026 Werkschaft · Apache-2.0</span>
+    <nav class="footer-links" data-i18n-aria="ft.aria" aria-label="Footer">
+      <a href="./changelog.html" data-i18n="nav.changelog">Changelog</a>
+      <a href="#security" data-i18n="nav.security">Security policy</a>
+      <a href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">GitHub</a>
+    </nav>
   </div>
 </footer>
 
@@ -144,6 +267,7 @@
 <script src="./i18n.js"></script>
 <script src="./media-data.js"></script>
 <script src="./tour.js"></script>
+<script src="./download.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

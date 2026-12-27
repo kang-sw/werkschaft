@@ -177,11 +177,14 @@ func TestCodexShardProfileAndThreadAuth(t *testing.T) {
 			t.Fatal("lead and worker share a profile")
 		}
 
-		for _, shared := range []bool{true, false} {
-			if !shared {
+		// A shard key, or a verified dedicated launch, selects the static
+		// header; neither leaves the environment carrier.
+		for _, carrier := range []struct{ shard, verified bool }{{true, false}, {false, true}, {false, false}} {
+			if !carrier.shard {
 				spec.Holder.shardKey = nil
 			}
-			params, err := (&codexProcess{}).threadParams(spec)
+			shared := carrier.shard || carrier.verified
+			params, err := (&codexProcess{staticMCPHeaders: carrier.verified}).threadParams(spec)
 			if err != nil || params["cwd"] != spec.Cwd {
 				t.Fatalf("thread cwd: %v", err)
 			}

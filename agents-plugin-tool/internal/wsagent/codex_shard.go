@@ -96,22 +96,56 @@ func codexShardEnv(env []string) ([]string, string) {
 	return append(shared, "CODEX_HOME="+home), home
 }
 
+func codexProbeWorkDir(workDir string) string {
+	dir, _ := os.UserHomeDir()
+	dir = wscred.StripWindowsExtendedPrefix(dir)
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) == filepath.Clean(workDir) {
+		dir = wscred.StripWindowsExtendedPrefix(os.TempDir())
+	}
+	return dir
+}
+
+func codexDedicatedStaticHeaders(ctx context.Context, spec StartSpec, cmd *exec.Cmd, pre []string, selected string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	log := codexVersionLogFor(spec)
+	argv := append([]string{cmd.Path}, pre...)
+	if cmd.Err != nil || !filepath.IsAbs(cmd.Path) || len(pre) > 1 || (len(pre) == 1 && !filepath.IsAbs(pre[0])) {
+		logCodexStaticHeaderFallback(log, argv, "command path is not absolute")
+		return false, nil
+	}
+	env, home := codexShardEnv(cmd.Env)
+	if len(env) == 0 || !filepath.IsAbs(home) {
+		logCodexStaticHeaderFallback(log, argv, "unresolved CODEX_HOME")
+		return false, nil
+	}
+	dir := codexProbeWorkDir(spec.workDir())
+	if !filepath.IsAbs(dir) {
+		logCodexStaticHeaderFallback(log, argv, "unresolved neutral working directory")
+		return false, nil
+	}
+	identity, valid := codexShardIdentity(argv, selected)
+	return codexVersionCacheFor(spec).supportsCodexStaticHeaders(ctx, argv, env, dir, identity, valid, log)
+}
+
 func prepareCodexShard(ctx context.Context, spec StartSpec, cmd *exec.Cmd, selected string) (func(), error) {
+	release, _, err := prepareCodexShardWithProbe(ctx, spec, cmd, selected)
+	return release, err
+}
+
+func prepareCodexShardWithProbe(ctx context.Context, spec StartSpec, cmd *exec.Cmd, selected string) (func(), bool, error) {
 	if !codexShardEligible(spec, cmd.Env) || cmd.Err != nil || !filepath.IsAbs(cmd.Path) {
-		return nil, nil
+		return nil, false, nil
 	}
 	// Only the resolver's optional absolute shim script can precede app-server.
 	if (len(cmd.Args) != 2 && (len(cmd.Args) != 3 || !filepath.IsAbs(cmd.Args[1]))) || cmd.Args[len(cmd.Args)-1] != "app-server" {
-		return nil, nil
+		return nil, false, nil
 	}
-	dir, _ := os.UserHomeDir()
-	dir = wscred.StripWindowsExtendedPrefix(dir)
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) == filepath.Clean(spec.workDir()) {
-		dir = os.TempDir()
-	}
+	dir := codexProbeWorkDir(spec.workDir())
 	env, home := codexShardEnv(cmd.Env)
 	if !filepath.IsAbs(home) || !filepath.IsAbs(dir) || filepath.Clean(dir) == filepath.Clean(spec.workDir()) {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	h := spec.Holder
@@ -119,21 +153,18 @@ func prepareCodexShard(ctx context.Context, spec StartSpec, cmd *exec.Cmd, selec
 	slot := wscred.NormalizeAccountSlotID(spec.AccountSlotID)
 	release, err := codexShardGates.acquire(ctx, slot)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	argv := append([]string{cmd.Path}, cmd.Args[1:len(cmd.Args)-1]...)
 	identity, valid := codexShardIdentity(argv, selected)
-	versions := h.shardVersions
-	if versions == nil {
-		versions = &directCodexVersions
-	}
-	supported, err := versions.supportsCodexShard(ctx, argv, env, dir, identity, valid, h.shardLog)
+	versions := codexVersionCacheFor(spec)
+	supported, err := versions.supportsCodexStaticHeaders(ctx, argv, env, dir, identity, valid, codexVersionLogFor(spec))
 	if err != nil || !supported {
 		if err == nil {
 			h.shardProfiles.clearRoles(host, spec.Root, BackendCodex, slot)
 		}
 		release()
-		return nil, err
+		return nil, true, err
 	}
 
 	// Mark after the version probe, which serves both roles, and before the
@@ -153,5 +184,5 @@ func prepareCodexShard(ctx context.Context, spec StartSpec, cmd *exec.Cmd, selec
 	h.shardProfiles.observe(host, spec.Root, key.Harness, key.Slot, role, key.Profile)
 	h.shardKey = &key
 	h.shardStartErr = ctx.Err
-	return release, nil
+	return release, true, nil
 }

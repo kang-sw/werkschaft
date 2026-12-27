@@ -315,7 +315,10 @@ State filter frame identity sentinel.</wb:body><wb:panel recap="Panel history">P
 		if err != nil {
 			t.Fatal(err)
 		}
-		args = append(args, reference)
+		if err := os.WriteFile(filepath.Join(f.project, "saved-project-sentinel.txt"), []byte("sentinel\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, reference, f.project)
 	}
 	// Go's -timeout is the sole deadline; never hide a child exit behind an
 	// outer controller timeout or terminate the installed runtime.

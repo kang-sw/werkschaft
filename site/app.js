@@ -1,122 +1,193 @@
-/* Werkschaft site — shared nav, i18n/theme toggles and page controllers (landing, install, changelog). */
+/* Werkschaft — shared page language and progressive landing transitions. */
 (function () {
   'use strict';
-  var $ = function (s, r) { return (r || document).querySelector(s); };
-  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var I18N = window.WS_I18N;
-  // release-data.js supplies the single Latest snapshot; absent data has no version claim.
-  var REL = window.WS_RELEASE;
-  var VERSION = REL && /^v\d+\.\d+\.\d+$/.test(REL.version || '') ? REL.version : '';
-
-  var store = {
-    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-  };
 
   function detectOS() {
-    var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '').toLowerCase();
-    return /win/.test(p) ? 'win' : (/linux|x11|cros/.test(p) && !/android/.test(p)) ? 'lin' : 'mac';
+    var platform = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '').toLowerCase();
+    return /win/.test(platform) ? 'win' : (/linux|x11|cros/.test(platform) && !/android/.test(platform)) ? 'lin' : 'mac';
   }
 
-  var S = {
-    lang: store.get('ws-v2-lang') || ((navigator.language || 'en').slice(0, 2) === 'ko' ? 'ko' : 'en'),
-    theme: store.get('ws-v2-theme') || 'dark',
-    platform: detectOS()
-  };
+  var lang = (navigator.language || '').startsWith('ko') ? 'ko' : 'en';
+  try {
+    var saved = localStorage.getItem('ws-v2-lang');
+    if (saved === 'ko' || saved === 'en') lang = saved;
+  } catch (e) {}
 
-  var t = function (k, v) { return I18N.t(S.lang, k, v); };
-  var getT = function () { return t; };
-  var getLang = function () { return S.lang; };
-  var noop = { render: function () {} };
-  // Each controller mounts only when its page loads the script and markup.
-  var controllers = [
-    window.WsDownload ? window.WsDownload(getT, S.platform, VERSION) : noop,
-    window.WsTour ? window.WsTour(getT, getLang) : noop,
-    window.WsChangelog ? window.WsChangelog(getT, getLang) : noop
-  ];
+  function t(key, vars) { return window.WS_I18N.t(lang, key, vars); }
+  function getT() { return t; }
+  function getLang() { return lang; }
 
-  function applyTheme() {
-    document.documentElement.setAttribute('data-theme', S.theme);
-    var light = S.theme === 'light';
-    var use = $('#theme-toggle use');
-    var lbl = $('#theme-label');
-    if (use) use.setAttribute('href', light ? '#i-moon' : '#i-sun');
-    if (lbl) {
-      lbl.setAttribute('data-i18n', light ? 'theme.dark' : 'theme.light');
-      lbl.textContent = t(light ? 'theme.dark' : 'theme.light');
+  var controllers = [];
+  if (window.WsDownload) controllers.push(window.WsDownload(getT, detectOS()));
+  if (window.WsTour) controllers.push(window.WsTour(getT, getLang));
+  if (window.WsChangelog) controllers.push(window.WsChangelog(getT, getLang));
+
+  var languages = document.querySelectorAll('[data-lang]');
+  function render() {
+    document.documentElement.lang = lang;
+    document.title = t(document.body.dataset.titleKey || 'title');
+    document.querySelectorAll('[data-i18n]').forEach(function (el) { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-aria]').forEach(function (el) { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+    document.querySelectorAll('[data-i18n-ph]').forEach(function (el) { el.placeholder = t(el.dataset.i18nPh); });
+    document.querySelectorAll('[data-i18n-title]').forEach(function (el) { el.title = t(el.dataset.i18nTitle); });
+    languages.forEach(function (button) { button.setAttribute('aria-pressed', String(button.dataset.lang === lang)); });
+    controllers.forEach(function (controller) { controller.render(); });
+  }
+
+  languages.forEach(function (button) {
+    button.addEventListener('click', function () {
+      lang = button.dataset.lang;
+      try { localStorage.setItem('ws-v2-lang', lang); } catch (e) {}
+      render();
+    });
+  });
+  render();
+
+  var runway = document.getElementById('choreo-runway');
+  if (!runway) return;
+
+  var layers = runway.querySelectorAll('.stage-layer');
+  var cue = document.getElementById('scroll-cue');
+  var motion = window.matchMedia('(min-width: 768px) and (min-height: 640px) and (prefers-reduced-motion: no-preference)');
+  var frame = 0;
+
+  function smoothstep(a, b, x) {
+    var t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+
+  function layer(el, opacity, y, scale, active) {
+    el.style.opacity = opacity.toFixed(4);
+    el.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0) scale(' + scale.toFixed(4) + ')';
+    el.style.visibility = opacity > 0.005 ? 'visible' : 'hidden';
+    el.toggleAttribute('inert', !active);
+  }
+
+  function paint() {
+    if (!motion.matches) return;
+    var bounds = runway.getBoundingClientRect();
+    var p = -bounds.top / (bounds.height - window.innerHeight);
+    var heroOut = smoothstep(0.14, 0.27, p);
+    var appIn = smoothstep(0.14, 0.28, p);
+    var appOut = smoothstep(0.66, 0.78, p);
+    var tourIn = smoothstep(0.64, 0.77, p);
+    // Only the dominant layer participates in hit testing and keyboard navigation.
+    var active = bounds.bottom <= 0 ? -1 : heroOut < 0.5 ? 0 : tourIn < 0.5 ? 1 : 2;
+    layer(layers[0], 1 - heroOut, -20 * heroOut, 1 - 0.024 * heroOut, active === 0);
+    layer(layers[1], appIn * (1 - appOut), 28 * (1 - appIn) - 20 * appOut, 0.975 + 0.025 * appIn - 0.022 * appOut, active === 1);
+    layer(layers[2], tourIn, 28 * (1 - tourIn), 0.975 + 0.025 * tourIn, active === 2);
+    cue.style.opacity = String(1 - smoothstep(0, 0.07, p));
+  }
+
+  function schedule() {
+    if (!motion.matches || frame) return;
+    frame = requestAnimationFrame(function () {
+      frame = 0;
+      paint();
+    });
+  }
+
+  function setLayout() {
+    document.documentElement.classList.toggle('choreo-active', motion.matches);
+    if (motion.matches) {
+      paint();
+    } else {
+      layers.forEach(function (el) {
+        el.style.opacity = el.style.transform = el.style.visibility = '';
+        el.inert = false;
+      });
     }
   }
 
-  function renderRelease() {
-    var ctaT = $('#hero-cta-t');
-    var ver = $('#hero-ver');
-    if (ctaT) ctaT.textContent = t('cta.dl', { os: t('os.' + S.platform) });
-    if (ver) ver.textContent = VERSION || t('dl.latest');
-    $$('.dl-meta-ver').forEach(function (n) { n.textContent = VERSION || t('dl.latest'); });
+  // Sticky sections share a box, so a native fragment scroll cannot distinguish
+  // them. Other sections follow normal document flow below the entire runway.
+  function jump() {
+    var hash = location.hash;
+    var target = document.getElementById(hash.slice(1));
+    if (!target || !motion.matches) return;
+    var top = runway.offsetTop;
+    var travel = runway.offsetHeight - window.innerHeight;
+    if (hash === '#app') top += travel / 2;
+    else if (hash === '#tour') top += travel;
+    else if (target.closest('.stage-4')) {
+      top = Math.max(top + runway.offsetHeight,
+        target.getBoundingClientRect().top + window.scrollY - document.getElementById('site-hdr').offsetHeight - 4);
+    } else if (hash !== '#hero') return;
+    window.scrollTo(0, Math.round(top));
+    paint();
+    target.focus({ preventScroll: true });
   }
 
-  function applyI18n() {
-    document.documentElement.lang = S.lang;
-    var titleKey = (document.body && document.body.getAttribute('data-title-key')) || 'title';
-    document.title = t(titleKey);
-    $$('[data-i18n]').forEach(function (n) { n.textContent = t(n.getAttribute('data-i18n'), { ver: VERSION }); });
-    $$('[data-i18n-aria]').forEach(function (n) { n.setAttribute('aria-label', t(n.getAttribute('data-i18n-aria'))); });
-    $$('[data-i18n-ph]').forEach(function (n) { n.setAttribute('placeholder', t(n.getAttribute('data-i18n-ph'))); });
-    $$('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.lang === S.lang)); });
-    applyTheme();
-    renderRelease();
-    controllers.forEach(function (c) { c.render(); });
+  // A fresh fragment link is corrected again after the browser's own fragment
+  // scroll and once late layout has loaded, but only until the visitor takes over.
+  var intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  var pending = false;
+  var placed = null;
+
+  function release() {
+    if (!pending) return;
+    pending = false;
+    intents.forEach(function (type) { window.removeEventListener(type, release, true); });
   }
 
-  $$('[data-lang]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      S.lang = b.dataset.lang;
-      store.set('ws-v2-lang', S.lang);
-      applyI18n();
+  // Input inside the cockpit frame never reaches this window. It shows up only
+  // as a scroll away from the corrected position or as focus on the frame.
+  function correct() {
+    if (!pending) return;
+    var focused = document.activeElement;
+    var moved = placed !== null && Math.abs(window.scrollY - placed) > 1;
+    var refocused = focused && focused !== document.body && focused !== document.getElementById(location.hash.slice(1));
+    if (moved || refocused) {
+      release();
+      return;
+    }
+    jump();
+    placed = window.scrollY;
+  }
+
+  function follow() {
+    release();
+    jump();
+  }
+
+  // Reload and history traversal restore the visitor's own scroll position.
+  function restores() {
+    var entry = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType('navigation')[0];
+    return Boolean(entry) && (entry.type === 'reload' || entry.type === 'back_forward');
+  }
+
+  setLayout();
+  if (location.hash && !restores()) {
+    pending = true;
+    intents.forEach(function (type) { window.addEventListener(type, release, { capture: true, passive: true }); });
+    jump();
+    // The native fragment scroll follows DOMContentLoaded and precedes the next frame.
+    document.addEventListener('DOMContentLoaded', function () { requestAnimationFrame(correct); }, { once: true });
+    window.addEventListener('load', function () {
+      correct();
+      release();
+    }, { once: true });
+  }
+  motion.addEventListener('change', setLayout);
+  window.addEventListener('resize', schedule);
+  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('hashchange', follow);
+  // Reopening the current fragment does not fire hashchange. Observe browser
+  // navigation where supported and handle repeated local links everywhere.
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', function (event) {
+      if (event.destination.sameDocument && event.destination.url === location.href && location.hash) {
+        release();
+        requestAnimationFrame(jump);
+      }
     });
+  }
+  document.addEventListener('click', function (event) {
+    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var link = event.target.closest('a[href^="#"]');
+    if (link && link.hash === location.hash && motion.matches) {
+      event.preventDefault();
+      follow();
+    }
   });
-
-  var themeBtn = $('#theme-toggle');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', function () {
-      S.theme = S.theme === 'dark' ? 'light' : 'dark';
-      store.set('ws-v2-theme', S.theme);
-      applyTheme();
-    });
-  }
-
-  // Sticky offsets (scroll-padding, changelog filter bar) follow the real nav height.
-  function syncNavH() {
-    var nav = $('#site-nav');
-    var h = nav ? Math.round(nav.getBoundingClientRect().height) : 0;
-    if (h > 0) document.documentElement.style.setProperty('--nav-h', h + 'px');
-  }
-
-  $$('a[href="#security"]').forEach(function (a) {
-    a.addEventListener('click', function () {
-      var polBtn = $('#dl-pol-btn');
-      if (polBtn && polBtn.getAttribute('aria-expanded') === 'false') polBtn.click();
-    });
-  });
-
-  // Deep links to #security (including ./install.html#security from other
-  // pages) open the signing policy panel, on load and on hash changes.
-  function openSecurityIfHash() {
-    if (window.location.hash !== '#security') return;
-    var polBtn = $('#dl-pol-btn');
-    if (!polBtn) return;
-    if (polBtn.getAttribute('aria-expanded') !== 'true') polBtn.click();
-    var target = $('#dl-policy');
-    if (!target) return;
-    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    window.requestAnimationFrame(function () {
-      target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
-    });
-  }
-
-  applyI18n();
-  syncNavH();
-  window.addEventListener('resize', syncNavH, { passive: true });
-  openSecurityIfHash();
-  window.addEventListener('hashchange', openSecurityIfHash);
 })();

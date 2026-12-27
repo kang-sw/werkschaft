@@ -40,7 +40,9 @@ window.WS_MEDIA = {
         durationSec: 278,
         tracks: [
           { src: './captions/werkschaft-tour-en-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: true },
-          { src: './captions/werkschaft-tour-en-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: false }
+          { src: './captions/werkschaft-tour-en-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-ja.vtt', srclang: 'ja', label: '日本語', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-zh-Hans.vtt', srclang: 'zh-Hans', label: '简体中文', kind: 'subtitles', default: false }
         ]
       },
       {

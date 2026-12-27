@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a8e7625793178a14
 sage-review-completeness-reviewed: a8e7625793178a14
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Update board filter test expectations after keeping the Files action on saved conversations
@@ -125,3 +126,17 @@ conversation (`data-mode="history"`), while the page shows 5 including Files.
   - If the browser lane's allow-list (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`,
     currently in `ready/` with no allow-list file on `develop` yet) has landed before close, remove
     `TestBoardStateFilterBrowser`'s entry once the test passes (otherwise note that in the Result).
+
+### Result (a351ffd9d2) - 2026-12-27
+
+Test-only repair (b2436ab31b, a351ffd9d2); no production toolbar, file-route or scroll change.
+
+- Files is expected on `data-mode` `live` and `history`, absent on `board`. On `filtersaved` the test now opens `#toolbar-files`, checks the `fs/list` status 200 and root against the fixture project (passed as a new argv), finds a sentinel file, and closes the sheet.
+- The 7 toolbar labels are compared by exact name in `ko` and `en`.
+- Further stale or flaky test behavior found while running to the end:
+  - Header action trays are collapsed until hover or focus (`9d1b76a415`). The wide-pin steps focus the pin, require it to be visible, then press Enter. A hover-then-click version failed 1 of 3 runs after the first pin reflowed the board. Pointer hit-testing of the pin is no longer exercised by this test.
+  - The final `filterlive` reload after the split-width label loop now happens at 900px. In one-column layout only the `data-tab` pane shows and boot selects the conversation, so shrinking the wide split could hide the board (3 consecutive failures).
+- Verification on a351ffd9d2: `TestBoardStateFilterBrowser` (`-tags browser`, headless) PASS, not skipped, 3/3 consecutive; `internal/frontendcontract` ok with no new baseline rows; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` ok; `go vet -tags browser ./internal/wsdashboard/...` exit 0.
+- Review: full (correctness, fit, test, performance, clamped to medium), all clean; no escalation.
+- The `261226` browser-lane allow-list had not landed at base 62d4a8c8e6 (the test name appears only in its Go file and script), so no entry was removed.
+- Open for follow-up: `TestPinnedCardsIgnoreBoardFilterBrowser` fails at `testdata/pinned-cards-ignore-filter-browser.cjs:124` (pin button not visible), likely the same collapsed tray. Its script was not changed here.

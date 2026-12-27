@@ -68,6 +68,9 @@ func (f *codexFake) answer(holder, method string, params json.RawMessage) (strin
 		}
 		spawn := f.h.holders.spawned(holder)
 		token := spawn.Env[EnvMCPSessionToken]
+		if auth, ok := jsonAt(params, "config", "mcp_servers", "ws", "http_headers", "Authorization").(string); ok && token == "" {
+			token = strings.TrimPrefix(auth, "Bearer ")
+		}
 		f.mu.Lock()
 		f.tokens = append(f.tokens, token)
 		openError := f.openError
@@ -409,7 +412,14 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	}
 	manual := &leadManualRender{text: "# Synthetic workflow manual\n\nBinding test instructions"}
 	h.opts.LeadManual = manual.render
+	// A real file gives the version cache a binary identity; the version is
+	// synthetic, so this dedicated lead uses static headers.
+	exe := fakeCodexCommand(t)
+	reg := h.opts.Backends[BackendCodex]
+	reg.Backend = CodexBackend{Command: exe}
+	h.opts.Backends[BackendCodex] = reg
 	h.startAt(codexSyntheticEndpoint)
+	h.runner.shardVersions.probe = func(context.Context, []string, []string, string) string { return "codex-cli 0.177.1" }
 	id := h.lead(BackendCodex, LeadOptions{Model: "synthetic-model", Effort: "low", PermissionMode: "read-only"}).ID
 	f.replyID = id
 	h.send(id, "hello")
@@ -417,11 +427,11 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	eventually(t, "first Codex input", func() bool { return slices.Equal(codexUserInputs(h, holder), h.envelopes("hello")) })
 	codexApplied(t, h, id, holder)
 	spawn, rec := h.holders.spawned(holder), h.record(id)
-	if !slices.Equal(spawn.Argv, []string{fakeHarness("codex"), "app-server"}) || !sameDir(spawn.Cwd, h.root) || spawn.Mode != "pipe" {
+	if !slices.Equal(spawn.Argv, []string{exe, "app-server"}) || !sameDir(spawn.Cwd, h.root) || spawn.Mode != "pipe" {
 		t.Fatalf("sustained stdio process: %+v", spawn)
 	}
-	if spawn.Env["CODEX_HOME"] != "/synthetic/account" || spawn.Env["KEEP_ME"] != "yes" || spawn.Env[EnvMCPSessionToken] != rec.MCPToken || len(rec.MCPToken) != 64 {
-		t.Fatalf("harness home and child-only token: %v", spawn.Env)
+	if _, ok := spawn.Env[EnvMCPSessionToken]; ok || spawn.Env["CODEX_HOME"] != "/synthetic/account" || spawn.Env["KEEP_ME"] != "yes" || len(rec.MCPToken) != 64 {
+		t.Fatalf("harness home and no environment token: %v", spawn.Env)
 	}
 	for _, name := range []string{"CODEX_THREAD_ID", "CODEX_API_KEY", "PI_SESSION_ID", "ORCA_SESSION_KEY", "CLAUDECODE", "WS_MAILBOX"} {
 		if _, ok := spawn.Env[name]; ok {
@@ -431,8 +441,13 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	if spawn.Env[EnvHostedSession] != "1" || spawn.Env[EnvHostedSessionKey] != rec.WSKey || rec.SessionID != "codex-s1" || rec.HostPID == 0 {
 		t.Fatalf("hosted and native thread identity: %+v %v", rec, spawn.Env)
 	}
-	if strings.Contains(strings.Join(h.holders.inputs(holder, ""), " ")+strings.Join(spawn.Argv, " "), rec.MCPToken) {
-		t.Fatal("bearer token leaked into argv or protocol config")
+	if strings.Contains(strings.Join(spawn.Argv, " "), rec.MCPToken) {
+		t.Fatal("bearer token leaked into argv")
+	}
+	// Protocol input holds the token once: the thread's Authorization header.
+	sent := strings.Join(h.holders.inputs(holder, ""), "\n")
+	if strings.Count(sent, rec.MCPToken) != 1 || strings.Count(sent, `"Authorization":"Bearer `+rec.MCPToken+`"`) != 1 {
+		t.Fatal("bearer token outside the thread's Authorization header")
 	}
 	init := h.holders.acpInputs(holder, "initialize")
 	open := h.holders.acpInputs(holder, "thread/start")
@@ -444,7 +459,7 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 		t.Fatalf("thread configuration: %s", p)
 	}
 	wantServers := map[string]any{
-		"ws":     map[string]any{"url": codexSyntheticEndpoint + wsdashboard.ProxyHTTPPath, "bearer_token_env_var": EnvMCPSessionToken, "required": true},
+		"ws":     map[string]any{"url": codexSyntheticEndpoint + wsdashboard.ProxyHTTPPath, "http_headers": map[string]any{"Authorization": "Bearer " + rec.MCPToken}, "required": true},
 		"wsflow": map[string]any{"url": codexSyntheticEndpoint + wsdashboard.ProxyHTTPPath, "enabled": false},
 	}
 	if servers := jsonAt(p, "config", "mcp_servers"); !reflect.DeepEqual(servers, wantServers) {
@@ -513,7 +528,12 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	if fresh == holder || len(resumes) != 1 || jsonAt(resumes[0], "threadId") != "codex-s1" || h.record(id).MCPToken == rec.MCPToken || jsonAt(resumes[0], "config", "agents", "enabled") != false || jsonAt(resumes[0], "config", "mcp_servers", "ws") == nil {
 		t.Fatalf("resume re-passes identity and config: %s %+v", resumes, h.record(id))
 	}
-	// The resumed process starts at the newly selected write authority.
+	// The resumed process starts at the newly selected write authority, with
+	// its own token in the static header and none in its environment.
+	wantServers["ws"].(map[string]any)["http_headers"] = map[string]any{"Authorization": "Bearer " + h.record(id).MCPToken}
+	if _, ok := h.holders.spawned(fresh).Env[EnvMCPSessionToken]; ok {
+		t.Fatal("resumed process environment carries the session token")
+	}
 	wantServers["ws"].(map[string]any)["tools"] = map[string]any{
 		"fs.edit":  map[string]any{"approval_mode": "approve"},
 		"fs.write": map[string]any{"approval_mode": "approve"},

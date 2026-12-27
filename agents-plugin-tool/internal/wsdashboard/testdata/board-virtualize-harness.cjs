@@ -59,6 +59,11 @@ function makeEl(tag, attrs = {}, children = []) {
     },
     get children() { return this.childNodes.filter(c => c.nodeType === 1); },
     get firstChild() { return this.childNodes[0] || null; },
+    get previousSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx > 0 ? this.parentNode.childNodes[idx - 1] : null;
+    },
     get nextSibling() {
       if (!this.parentNode) return null;
       const idx = this.parentNode.childNodes.indexOf(this);

@@ -5,18 +5,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/codexshard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -397,6 +403,353 @@ func TestCodexShardLiveMCPHelper(t *testing.T) {
 		}
 		if out.Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": codexProbeMCPResult(m)}) != nil {
 			return
+		}
+	}
+}
+
+// The opt-in live regression check of the dedicated static header carrier.
+// The installed CLI talks only to loopback stand-ins: an MCP server and a
+// Responses API provider, under an isolated CODEX_HOME with invented
+// credentials. No login, account or provider spend.
+func TestCodexDedicatedStaticHeadersLiveProbe(t *testing.T) {
+	if testing.Short() || os.Getenv("CODEX_SHARD_LIVE") != "1" {
+		t.Skip("requires owner supervision and CODEX_SHARD_LIVE=1")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the capture wrapper is a POSIX shell script")
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	command, pre, err := harnessCommand("", "codex")
+	if err != nil || !filepath.IsAbs(command) || len(pre) != 0 {
+		t.Fatal("installed Codex CLI unavailable")
+	}
+	probeHome := wstestutil.CanonicalTempDir(t)
+	versionEnv := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + probeHome, "CODEX_HOME=" + probeHome}
+	version := strings.TrimSpace(probeCodexShardVersion(ctx, []string{command}, versionEnv, probeHome))
+	if !codexShardVersionOK(version) {
+		t.Fatalf("probe requires verifiable codex-cli >= %s, got %q", codexShardMinimum, version)
+	}
+	t.Logf("installed CLI: %q at %s", version, command)
+
+	var tokens []string
+	for _, level := range []string{"", "debug", "trace"} {
+		t.Run("RUST_LOG="+level, func(t *testing.T) {
+			probe := newCodexHeaderProbe(t, command, level, &tokens)
+			thread := probe.run("start", "")
+			if got := probe.run("resume", thread); got != thread {
+				t.Fatal("thread/resume did not keep the thread identity")
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+}
+
+// codexHeaderProbe is one log level's isolated home and loopback stand-ins.
+type codexHeaderProbe struct {
+	t                                    *testing.T
+	command, level                       string
+	home, userHome, cwd, capture, holder string
+	tokens                               *[]string
+
+	mu          sync.Mutex
+	token       string
+	authorized  int
+	rejected    int
+	modelCalls  int
+	modelBodies bytes.Buffer
+	mcpURL      string
+}
+
+const codexHeaderProbeReply = "synthetic-probe-reply"
+
+func newCodexHeaderProbe(t *testing.T, command, level string, tokens *[]string) *codexHeaderProbe {
+	t.Helper()
+	p := &codexHeaderProbe{
+		t: t, command: command, level: level, tokens: tokens,
+		home: wstestutil.CanonicalTempDir(t), userHome: wstestutil.CanonicalTempDir(t),
+		cwd: wstestutil.CanonicalTempDir(t), capture: wstestutil.CanonicalTempDir(t),
+		holder: wstestutil.CanonicalTempDir(t),
+	}
+	mcp := httptest.NewServer(http.HandlerFunc(p.serveMCP))
+	t.Cleanup(mcp.Close)
+	p.mcpURL = mcp.URL + "/mcp"
+	model := httptest.NewServer(http.HandlerFunc(p.serveModel))
+	t.Cleanup(model.Close)
+	config := fmt.Sprintf(`model = "synthetic-model"
+model_provider = "probe"
+check_for_update_on_startup = false
+
+[model_providers.probe]
+name = "probe"
+base_url = "%s/v1"
+env_key = "PROBE_API_KEY"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+
+[features]
+apps = false
+plugins = false
+
+[analytics]
+enabled = false
+`, model.URL)
+	if err := os.WriteFile(filepath.Join(p.home, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (p *codexHeaderProbe) serveMCP(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	ok := len(r.Header.Values("Authorization")) == 1 && r.Header.Get("Authorization") == "Bearer "+p.token
+	if ok {
+		p.authorized++
+	} else {
+		p.rejected++
+	}
+	p.mu.Unlock()
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var m codexMsg
+	if json.NewDecoder(r.Body).Decode(&m) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if len(m.ID) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": codexProbeMCPResult(m)})
+}
+
+// serveModel answers every Responses request with one assistant message.
+func (p *codexHeaderProbe) serveModel(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	responses := r.Method == http.MethodPost && r.URL.Path == "/v1/responses"
+	p.mu.Lock()
+	_ = r.Header.Write(&p.modelBodies)
+	p.modelBodies.Write(body)
+	if responses {
+		p.modelCalls++
+	}
+	p.mu.Unlock()
+	if !responses {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, event := range []map[string]any{
+		{"type": "response.created", "response": map[string]any{"id": "resp-probe"}},
+		{"type": "response.output_item.done", "item": map[string]any{
+			"type": "message", "role": "assistant", "id": "msg-probe",
+			"content": []map[string]string{{"type": "output_text", "text": codexHeaderProbeReply}},
+		}},
+		{"type": "response.completed", "response": map[string]any{"id": "resp-probe", "usage": map[string]any{
+			"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+		}}},
+	} {
+		raw, _ := json.Marshal(event)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], raw)
+	}
+}
+
+// run launches one dedicated process with a fresh token, completes a turn on
+// a new or resumed thread, closes it and searches everything it left.
+func (p *codexHeaderProbe) run(name, session string) string {
+	t := p.t
+	t.Helper()
+	token := newMCPToken()
+	if token == "" || slices.Contains(*p.tokens, token) {
+		t.Fatal("could not create a distinct probe token")
+	}
+	*p.tokens = append(*p.tokens, token)
+	p.mu.Lock()
+	p.token, p.authorized, p.modelCalls = token, 0, 0
+	p.mu.Unlock()
+
+	// The wrapper is the launched child: it records the environment it was
+	// given and copies the CLI's complete stdout and stderr.
+	stdout := filepath.Join(p.capture, name+".stdout")
+	stderr := filepath.Join(p.capture, name+".stderr")
+	childEnv := filepath.Join(p.capture, name+".env")
+	wrapper := filepath.Join(p.capture, name+".sh")
+	script := fmt.Sprintf("#!/bin/sh\n"+
+		"if [ \"$1\" = --version ]; then exec '%[1]s' --version; fi\n"+
+		"env > '%[2]s'\n"+
+		"'%[1]s' \"$@\" 2>'%[3]s' | tee '%[4]s'\n", p.command, childEnv, stderr, stdout)
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := wsholdertest.New(wsholder.Options{Dir: filepath.Join(p.holder, name), Log: io.Discard})
+	defer manager.Close()
+	table := &holderTable{}
+	manager.AddSink(table)
+	var diagnostics bytes.Buffer
+	env := []string{"PATH=" + os.Getenv("PATH"), "PROBE_API_KEY=synthetic-dummy-key"}
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "TMPDIR"} {
+		env = append(env, key+"="+p.userHome)
+	}
+	if p.level != "" {
+		env = append(env, "RUST_LOG="+p.level)
+	}
+	var launched []string
+	spec := StartSpec{
+		Root: p.cwd, Cwd: p.cwd, Dir: t.TempDir(), Env: env, AccountConfigDir: p.home,
+		SessionID: session, Model: "synthetic-model", PermissionLevel: PermissionReadOnly,
+		Holder: &holderChild{
+			host: manager, table: table,
+			shardVersions: &shardVersionCache{}, shardLog: &diagnostics,
+		},
+		MCPSession: &MCPSession{URL: p.mcpURL, Token: token, Started: func(env []string, _ int) {
+			launched = slices.Clone(env)
+		}},
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	process, err := (CodexBackend{Command: wrapper}).Start(ctx, spec)
+	if err != nil {
+		t.Fatalf("%s: start: %s; MCP %s", name, p.redact(err.Error()), p.counts())
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = process.Close()
+		}
+	}()
+	codex := process.(*codexProcess)
+	if !codex.staticMCPHeaders {
+		t.Fatalf("%s: launch did not select static headers: %s", name, p.redact(diagnostics.String()))
+	}
+	thread := codex.m.session()
+	if thread == "" {
+		t.Fatalf("%s: no thread opened", name)
+	}
+	if err := process.Send("Reply with one short line."); err != nil {
+		t.Fatalf("%s: turn/start: %s", name, p.redact(err.Error()))
+	}
+	var notices []string
+	for done := false; !done; {
+		select {
+		case event, ok := <-process.Events():
+			if !ok {
+				t.Fatalf("%s: process ended before the turn: %q", name, notices)
+			}
+			if event.Fatal != nil {
+				t.Fatalf("%s: fatal: %s", name, p.redact(event.Fatal.Error()))
+			}
+			if event.Alert != nil {
+				t.Fatalf("%s: turn failed: %s", name, p.redact(fmt.Sprintf("%+v", *event.Alert)))
+			}
+			if event.CommandError != "" || event.Notice != "" {
+				notices = append(notices, p.redact(event.CommandError+event.Notice))
+			}
+			done = event.TurnEnd
+		case <-ctx.Done():
+			t.Fatalf("%s: no turn end: %q", name, notices)
+		}
+	}
+	closed = true
+	if err := process.Close(); err != nil {
+		t.Fatalf("%s: close: %s", name, p.redact(err.Error()))
+	}
+
+	p.mu.Lock()
+	authorized, rejected, modelCalls := p.authorized, p.rejected, p.modelCalls
+	modelBodies := bytes.Clone(p.modelBodies.Bytes())
+	p.mu.Unlock()
+	if authorized == 0 || rejected != 0 || modelCalls == 0 {
+		t.Fatalf("%s: MCP authorized=%d rejected=%d, model calls=%d", name, authorized, rejected, modelCalls)
+	}
+
+	read := func(path string) []byte {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	output, errorOutput, osEnv := read(stdout), read(stderr), read(childEnv)
+	t.Logf("%s RUST_LOG=%q: stdout=%d bytes, stderr=%d bytes, MCP requests=%d, model calls=%d",
+		name, p.level, len(output), len(errorOutput), authorized, modelCalls)
+	for what, data := range map[string][]byte{"OS environment": osEnv, "spawn environment": []byte(strings.Join(launched, "\n"))} {
+		if len(data) == 0 || bytes.Contains(data, []byte(EnvMCPSessionToken)) {
+			t.Fatalf("%s: child %s is empty or names %s", name, what, EnvMCPSessionToken)
+		}
+		p.assertNoToken(name+" "+what, data)
+	}
+	if len(output) == 0 || p.level != "" && len(errorOutput) == 0 {
+		t.Fatalf("%s: no captured output to search", name)
+	}
+	p.assertNoToken(name+" stdout", output)
+	p.assertNoToken(name+" stderr", errorOutput)
+	p.assertNoToken(name+" daemon diagnostics", diagnostics.Bytes())
+	p.assertNoToken(name+" model requests", modelBodies)
+
+	files, size, rollouts := 0, 0, 0
+	for _, root := range []string{p.home, p.userHome, p.cwd} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			files++
+			size += len(data)
+			if strings.HasSuffix(path, ".jsonl") && strings.Contains(path, thread) && bytes.Contains(data, []byte(codexHeaderProbeReply)) {
+				rollouts++
+			}
+			p.assertNoToken(path, data)
+			p.assertNoToken("a file name", []byte(path))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rollouts == 0 {
+		t.Fatalf("%s: no rollout holds the turn's reply", name)
+	}
+	t.Logf("%s RUST_LOG=%q: searched %d files, %d bytes, %d rollout(s); 0 token matches", name, p.level, files, size, rollouts)
+	return thread
+}
+
+func (p *codexHeaderProbe) counts() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return fmt.Sprintf("authorized=%d rejected=%d model=%d", p.authorized, p.rejected, p.modelCalls)
+}
+
+func (p *codexHeaderProbe) redact(text string) string {
+	for _, token := range *p.tokens {
+		text = strings.ReplaceAll(text, token, "<token>")
+	}
+	return text
+}
+
+// assertNoToken stops the probe on any token of this run, or any 16-character
+// piece of one. It never prints what it found.
+func (p *codexHeaderProbe) assertNoToken(where string, data []byte) {
+	p.t.Helper()
+	const piece = 16
+	for i, token := range *p.tokens {
+		for start := 0; start+piece <= len(token); start++ {
+			if bytes.Contains(data, []byte(token[start:start+piece])) {
+				p.t.Fatalf("session token %d found in %s", i, p.redact(where))
+			}
 		}
 	}
 }

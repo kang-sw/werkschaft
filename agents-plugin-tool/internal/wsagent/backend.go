@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,6 +140,11 @@ type StartSpec struct {
 	SessionState bool
 	// Holder selects durable transport independently of lead privileges.
 	Holder *holderChild
+	// shardVersions and shardLog supply the runner's binary-version cache and
+	// diagnostic log even for fresh launches without a holder (for example,
+	// silent report workers or holderless direct workers).
+	shardVersions *shardVersionCache
+	shardLog      io.Writer
 	// PermissionLevel is the explicit authority of this launch: a lead's
 	// selection, or the level an agent.spawn child was spawned with. Empty
 	// keeps legacy native settings. It does not grant tools; a backend reads
