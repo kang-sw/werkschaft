@@ -450,6 +450,11 @@ func TestCodexSilentReportUsesRunnerVersionCache(t *testing.T) {
 		BackendCodex: {Backend: CodexBackend{Command: fakeCodexCommand(t)}},
 	}})
 	t.Cleanup(r.Close)
+	var probedViaRunner bool
+	r.shardVersions.probe = func(ctx context.Context, argv, env []string, dir string) string {
+		probedViaRunner = true
+		return probeCodexShardVersion(ctx, argv, env, dir)
+	}
 	spec := f.spec()
 	spec.shardVersions, spec.shardLog = nil, nil
 	spec.silentReport = true
@@ -458,20 +463,13 @@ func TestCodexSilentReportUsesRunnerVersionCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer proc.Close()
-	if len(codexWorkerProbes(t, f.records)) != 1 || strings.Count(log.String(), codexShardMinimum) != 1 {
-		t.Fatalf("runner log = %q", log.String())
+	if !probedViaRunner || len(codexWorkerProbes(t, f.records)) != 1 || strings.Count(log.String(), codexShardMinimum) != 1 {
+		t.Fatalf("probedViaRunner=%v probes=%d runner log = %q", probedViaRunner, len(codexWorkerProbes(t, f.records)), log.String())
 	}
 	r.shardVersions.mu.Lock()
 	defer r.shardVersions.mu.Unlock()
 	if len(r.shardVersions.entries) != 1 {
 		t.Fatalf("runner cache entries = %d", len(r.shardVersions.entries))
-	}
-	directCodexVersions.mu.Lock()
-	defer directCodexVersions.mu.Unlock()
-	for identity := range r.shardVersions.entries {
-		if directCodexVersions.entries[identity] != nil && !directCodexVersions.entries[identity].supported {
-			t.Fatal("the silent worker's result reached the package-level cache")
-		}
 	}
 }
 
