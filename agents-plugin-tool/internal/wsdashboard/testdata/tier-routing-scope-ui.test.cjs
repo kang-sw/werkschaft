@@ -295,6 +295,61 @@ test('clearing the last Project pointer inherits again and the next edit starts 
   assert.deepEqual(draft(f, 'global'), global);
 });
 
+// Edits made while the preview for a null or emptied Project draft is still
+// pending (or failed) must fork from Global, not from the stale Project view.
+for (const pending of ['after Reset', 'after Undo to the reset draft', 'after a failed Reset preview', 'after clearing the last pointer']) {
+  test('Project edit ' + pending + ' keeps the Global routes', async () => {
+    const global = {nodes: {explore: {'*': 'codex.*'}, review: {'*': 'codex.small'}}, bundles: {named: opus}};
+    const project = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
+    let failPreview = false;
+    const f = await mountEditor({scope: 'project', storedGlobal: global, storedProject: project,
+      adjustView: (view, at) => { if (at.preview && failPreview) throw new Error('injected preview failure'); }});
+    selectNode(f.card, 'review');
+    const reset = () => f.card.querySelector('[data-tier-reset="project"]').click();
+    const setBare = () => {
+      const select = f.card.querySelector('[data-bare="large"] .bsel');
+      select.value = 'codex.large';
+      select.dispatchEvent({type: 'change', bubbles: true});
+    };
+    if (pending === 'after Reset') {
+      reset();
+    } else if (pending === 'after Undo to the reset draft') {
+      reset();
+      await tick();
+      setBare();
+      await tick();
+      f.card.querySelector('.tr-undo').click();
+    } else if (pending === 'after a failed Reset preview') {
+      failPreview = true;
+      reset();
+      await tick();
+      failPreview = false;
+    } else {
+      control(f, '*:mode-tier').click();
+    }
+    assert.equal(f.state.view.inherits, false, 'the view still shows a Project override');
+    setBare();
+    const expected = {nodes: global.nodes, bare: {large: 'codex.large'}};
+    assert.deepEqual(draft(f), expected);
+    await tick();
+    assert.deepEqual(draft(f), expected);
+    f.card.querySelector('.tr-save').click();
+    await tick();
+    assert.deepEqual(f.saves.map(s => [s.scope, s.value]), [['project', expected]]);
+    assert.deepEqual(draft(f, 'global'), global);
+  });
+}
+
+test('a stored empty Project override is not replaced by Global routes on edit', async () => {
+  const f = await mountEditor({scope: 'project', storedGlobal: {nodes: {review: {'*': 'codex.*'}}},
+    storedProject: {nodes: {}}, adjustView: (view, at) => { if (at.scope === 'project') view.inherits = false; }});
+  const select = f.card.querySelector('[data-bare="large"] .bsel');
+  select.value = 'codex.large';
+  select.dispatchEvent({type: 'change', bubbles: true});
+  await tick();
+  assert.deepEqual(draft(f), {bare: {large: 'codex.large'}});
+});
+
 test('Global with a Project override shows only Global pins and retains saved pins after clearing', async () => {
   const global = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
   const project = {nodes: {review: {'*': 'ws-pin-local'}}, bundles: {'ws-pin-local': {harness: 'codex', model: 'other'}}};

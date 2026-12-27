@@ -239,10 +239,10 @@
     }
     function ensureCur() {
       const s = sc();
-      // Clearing the last Project pointer can leave an empty draft whose
-      // preview inherits again. Fork only the routes shown by that preview.
-      if (S.scope === "project" && S.view.inherits && !M.norm(s.cur)) {
-        const inherited = S.view.routing || S.scopes.global.saved;
+      // The draft decides: S.view lags a Reset, Undo or clear until (or unless)
+      // its preview lands. Only an untouched stored empty override stays as is.
+      if (S.scope === "project" && !M.norm(s.cur) && (s.cur == null || S.view.inherits || !M.same(s.cur, s.saved))) {
+        const inherited = (S.view.inherits && S.view.routing) || S.scopes.global.saved;
         s.cur = inherited?.nodes ? { nodes: M.clone(inherited.nodes) } : {};
       }
       if (!s.cur) s.cur = {};
