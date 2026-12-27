@@ -221,6 +221,16 @@ test('both sides of a border look the same, halfway between the groups', () => {
   border('dry winter', part => climate(mild.t, [12 - 6 * part, ...every(90).slice(1)]), ['Cfb', 'Cwb']);
 });
 
+test('a dry winter moves a mild climate from group 4 to 5, on both sides of the equator', () => {
+  const north = (part: number) => climate(mild.t, [12 - 6 * part, ...every(90).slice(1)]);
+  for (const [side, step] of [['north', north], ['south', (part: number) => halfYearLater(north(part))]] as const) {
+    const [edge] = border(`dry winter in the ${side}`, step, ['Cfb', 'Cwb']), wet = look(step(0)), dry = look(step(1));
+    near(edge.weights[4], 0.5, 1e-4, side);
+    near(edge.weights[5], 0.5, 1e-4, side);
+    assert.deepEqual([wet.weights[4], wet.weights[5], dry.weights[4], dry.weights[5]], [1, 0, 0, 1], side);
+  }
+});
+
 test('all kinds of groups 5 and 9 come through where they meet a neighbour', () => {
   for (const [c, beside, part, groups] of [[warmWet, savanna, 0.6, [5, 9]], [savanna, rainForest, 0.25, [9, 10]], [warmWet, mild, 0.5, [5, 4]]] as const) {
     const palette = look(between(c, beside, part)), shares = sharesOf(palette);

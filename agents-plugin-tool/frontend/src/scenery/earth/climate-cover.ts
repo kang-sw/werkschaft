@@ -1,4 +1,4 @@
-import { clamp, lerp } from '../math-utils.ts';
+import { lerp } from '../math-utils.ts';
 import { rainFitOf, ramp } from './climate-class.ts';
 import { paletteOf } from './climate-palette.ts';
 import type { Colour, Palette } from './climate-palette.ts';
@@ -11,7 +11,7 @@ import type { Water } from './climate-water.ts';
 import type { Climate, ClimateTable } from './climate.ts';
 import type { Answer, Site } from './cover.ts';
 import type { Land, Place, Point, Sketch } from './place.ts';
-import { seasonOf } from './season.ts';
+import { leavesOf, seasonOf } from './season.ts';
 import type { Season } from './season.ts';
 
 // What covers a spot: the map where it says something, else the climate, the height
@@ -60,6 +60,11 @@ export type Cover = {
   /** Parts of the ground outside of the wood: trees at water, and groves and shrubs on open ground. */
   riverside: Answer<number>;
   groves: Answer<{ trees: number; shrubs: number }>;
+  /**
+   * 0 bare to 1 full leaves of any trees that stand here: in the wood, at water or in groves.
+   * By the temperature at this height, and not by treeFit. It does not say that any stand here.
+   */
+  leaf: Answer<number>;
   /** What grows in each of the three. It does not say that anything stands here. */
   plants: Answer<Pick<Stands, 'wood' | 'riverside' | 'open'>>;
 
@@ -100,8 +105,9 @@ export function coverOf(base: PlaceClimate, site: Site, iceDistance?: number): C
   const colder = (height - season.climate.height) * climateValues.lapse, Tmax = season.Tmax - colder, warmth = ramp(climateValues.trees.warmestRamp, Tmax);
   const mapped = mappedKind(site.land), found = mapped === 'ice' ? undefined : waterAt(site);
   const closed = ramp(climateValues.snow.level, height - season.snowLine);
-  const water = found && waterOf(found, site, season, palette, season.T30 - colder, closed, iceDistance);
-  const spot: Spot = { base, site, mapped, water, wet: water?.wet.value ?? 0, Tmax, warmth, treeFit: Math.min(warmth, rainFitAt(base, height, colder)), hasWood: site.land.includes('wood') && mapped !== 'ice' };
+  const T30 = season.T30 - colder;
+  const water = found && waterOf(found, site, season, palette, T30, closed, iceDistance);
+  const spot: Spot = { base, site, mapped, water, wet: water?.wet.value ?? 0, T30, Tmax, warmth, treeFit: Math.min(warmth, rainFitAt(base, height, colder)), hasWood: site.land.includes('wood') && mapped !== 'ice' };
 
   const wood = woodOf(spot), ground = groundOf(spot), aroundIce = iceOf(spot), aroundSnow = snowOf(spot);
   const ice = iceHere(spot, aroundIce), field = fieldOf(spot);
@@ -111,7 +117,7 @@ export function coverOf(base: PlaceClimate, site: Site, iceDistance?: number): C
     surface: surfaceOf(spot, ground, wood, ice), ground,
     colours: rule(colours, palette.reference > 0 ? `this climate, ${percent(palette.reference)} of it with the original colours` : 'this climate'),
     trees: spot.hasWood ? map(true, 'mapped wood') : rule(spot.treeFit >= 0.5, treeReason), treeFit: rule(spot.treeFit, treeReason),
-    wood, riverside: riversideOf(spot), groves: grovesOf(spot),
+    wood, riverside: riversideOf(spot), groves: grovesOf(spot), leaf: leafOf(spot),
     plants: rule({ wood: plants.wood, riverside: plants.riverside, open: plants.open }, 'the kinds of this climate'),
     // Open water has no snow on it, frozen water has.
     snow: spot.wet > 0 ? { ...aroundSnow, value: aroundSnow.value * lerp(1, water!.frozen.value, spot.wet) } : aroundSnow,
@@ -133,7 +139,7 @@ type Spot = {
   hasWood: boolean;
   water?: Water; wet: number;
   /** At the height of the spot. */
-  Tmax: number; warmth: number; treeFit: number;
+  T30: number; Tmax: number; warmth: number; treeFit: number;
 };
 
 const map = <T>(value: T, reason: string): Answer<T> => ({ value, source: 'map', reason });
@@ -207,6 +213,13 @@ function grovesOf(spot: Spot): Cover['groves'] {
   const reason = taken(spot), { plants, palette } = spot.base;
   if (reason) return map({ trees: 0, shrubs: 0 }, reason);
   return rule({ trees: plants.groves * spot.treeFit, shrubs: palette.cover.shrubs }, `open ground, and trees fit by ${percent(spot.treeFit)}`);
+}
+
+/** Map and water can hold trees where treeFit is none, so only the season counts. */
+function leafOf({ base: { season }, T30 }: Spot): Answer<number> {
+  const value = leavesOf(T30, season.evergreen, season.moisture) * (1 - season.winter);
+  // No temperature in the words, which would change them from day to day where the leaves stay.
+  return rule(value, season.winter > 0 ? `the temperature here, and a dry and cold winter by ${percent(season.winter)}` : 'the temperature here');
 }
 
 /** By height, slope and side, as if there were no water. */

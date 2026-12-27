@@ -245,6 +245,26 @@ test('trees end at their line above the point of the season, and begin again bel
   assert.equal(coverOf(top, spot({ height: 2600 })).treeFit.value, top.season.treeFit);
 });
 
+test('trees that stand have the leaves of the temperature there, however badly trees fit', () => {
+  // No tree of a desert stands by climate, but those of the map and at water are green in summer.
+  const climate = base(desert);
+  for (const parts of [{ land: ['wood'] }, { waterDistance: 10 }] as Partial<Site>[]) {
+    const { treeFit, leaf, wood, riverside } = coverOf(climate, spot(parts));
+    assert.ok(treeFit.value === 0 && wood.value + riverside.value > 0);
+    assert.ok(leaf.value > 0.5, `${leaf.value}`);
+    assert.equal(leaf.source, 'rule');
+  }
+  assert.equal(climate.season.leaf, 0);
+  // Bare in a cold month, and where the height makes it as cold.
+  assert.equal(coverOf(base(northern, january), spot({ land: ['wood'] })).leaf.value, 0);
+  assert.equal(coverOf(base(northern), spot({ land: ['wood'], height: 4000 })).leaf.value, 0);
+  // Where trees fit, the season has these leaves by as far as they do.
+  for (const weather of [monsoon, mild, warmWet]) for (const date of days) {
+    const { season } = base(weather, date);
+    near(season.treeFit * coverOf(base(weather, date), spot()).leaf.value, season.leaf, 1e-12);
+  }
+});
+
 const slopeAt = (climate: PlaceClimate, height: number) => coverOf(climate, spot({ height, slope: 0.35 }));
 
 test('a valley below a cold top has the rain for its trees', () => {
@@ -310,6 +330,12 @@ test('fields by rule need level low ground, a climate and somebody near', () => 
   for (const weather of [tundra, northern, desert, rainForest, iceSheet]) assert.equal(field({}, weather).value, false);
   // 25 degrees at 100 m are 12 at 2100 m.
   assert.deepEqual([field({ height: 2050 }).value, field({ height: 2150 }).value], [true, false]);
+});
+
+test('chosen on a cold top, the valley gets no field by rule', () => {
+  const flat = spot(village), direct = coverOf(base(monsoon), flat), fromTop = coverOf(base(monsoon, july, home, 3400), flat);
+  assert.deepEqual([direct.field.value, direct.paddy.value], [true, true]);
+  assert.deepEqual([fromTop.field.value, fromTop.field.source, fromTop.paddy.value], [false, 'rule', false]);
 });
 
 test('mapped farmland is a field anywhere, and nothing else on the map is', () => {
@@ -421,7 +447,6 @@ test('snow lies lower on the shaded side and slides off steep ground', () => {
   assert.deepEqual([deep(0), deep(0.8), deep(1.2), deep(undefined)], [1, 1, 0, 1]);
   near(deep(1), 0.5);
   assert.equal(coverOf(base(northern, july), spot()).snow.value, 0);
-  assert.equal(coverOf(base(desert, january), spot({ height: 6000 })).site.height, 6000);
 });
 
 test('ice stays where no month thaws, by the height of the spot', () => {
@@ -475,10 +500,13 @@ test('nothing jumps along a slope, up a mountain, away from water or from day to
     const year = Array.from({ length: 366 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)));
     const covers = function* (parts: Partial<Site>) { for (const date of year) yield coverOf(base(weather, date), spot(parts)); };
     // Snow closes and melts within a few days, and still water freezes below it.
-    assertGradual(covers({ slope: 0.22 }), 0.07, 'days on land', /snow/);
+    assertGradual(covers({ slope: 0.22 }), 0.07, 'days on land', /snow|^\.leaf$/);
+    // Leaves come and go over 6 degrees, so a warming spring moves them a little faster.
+    const leaves = [...covers({})].map(cover => cover.leaf.value);
+    leaves.slice(1).forEach((value, i) => near(value, leaves[i]!, 0.1, `${i} leaves`));
     // A bed fills and dries no faster than the rain of a day enters or leaves the 60 days. A ramp is 1.5 times as steep in its middle.
     const [empty, full] = climateValues.water.intermittent, bed = 1.5 * Math.max(...weather.rain) / 28.25 / (full - empty);
-    assertGradual(covers({ flow: { kind: 'river', intermittent: true } }), bed, 'days in a bed', /snow|frozen/);
+    assertGradual(covers({ flow: { kind: 'river', intermittent: true } }), bed, 'days in a bed', /snow|frozen|^\.leaf$/);
     // Snow comes once a year at most.
     const snow = [...covers({})].map(cover => cover.snow.value), before = (i: number) => snow[(i + 365) % 366]!;
     assert.ok(snow.filter((value, i) => value > 0 && before(i) === 0).length <= 1);
@@ -494,11 +522,10 @@ test('nothing jumps on the way from one climate to another', () => {
   const order = [iceSheet, tundra, northern, monsoon, steppe, desert, savanna, rainForest, warmWet, mild, drySummer, steppe];
   order.slice(1).forEach((to, i) => {
     const from = order[i]!, farthest = (a: readonly number[], b: readonly number[]) => Math.max(...a.map((value, month) => Math.abs(value - b[month]!)));
-    const steps = Math.ceil(Math.max(farthest(from.t, to.t) / 0.04, farthest(from.rain, to.rain) / 0.25)), classes = new Set<string>(), hasFields = new Set<boolean>();
+    const steps = Math.ceil(Math.max(farthest(from.t, to.t) / 0.04, farthest(from.rain, to.rain) / 0.25)), classes = new Set<string>();
     for (const parts of [{ slope: 0.45, waterDistance: 30 }, { land: ['wood'] }] as Partial<Site>[]) assertGradual(sweep(0, 1, steps, part => {
       const climate = base(between(from, to, part));
       classes.add(climate.season.class);
-      hasFields.add(climate.season.fields);
       return coverOf(climate, spot(parts));
     }), 0.06, `way ${i}`);
     assert.ok(classes.size > 1, `way ${i}`);

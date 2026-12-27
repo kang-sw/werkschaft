@@ -104,7 +104,6 @@ export function seasonOf(climate: Climate, point: Point, date: Date): Season {
   const winter = ramp(values.winter.coldest, Tmin) * ramp(values.winter.range, Tmax - Tmin) * ramp(values.winter.warmest, Tmax)
     * treeFit * (1 - drySummer) * ramp(values.winter.now, T30);
   const evergreen = lerp(ramp(values.leaf.evergreen, Tmin), ramp(values.leaf.evergreenDrySummer, Tmin), drySummer);
-  const leaves = lerp(ramp(values.leaf.warmth, T30), lerp(values.leaf.evergreenLeast, 1, moisture), evergreen);
   const snowWater = snowAt(days, 0);
 
   return {
@@ -114,7 +113,7 @@ export function seasonOf(climate: Climate, point: Point, date: Date): Season {
     fields: !values.fields.never.includes(group) && A > values.fields.humidity && Tmax > values.fields.warmest,
     paddy: canFlood(climate, point),
     green: ramp(values.grass.warmth, T30) * ramp(values.grass.water, topWater) * (1 - winter),
-    leaf: treeFit * leaves * (1 - winter),
+    leaf: treeFit * leavesOf(T30, evergreen, moisture) * (1 - winter),
     evergreen,
     needle: ramp(values.leaf.needle, Tmin),
     thin: lerp(values.leaf.crownLeast, 1, moisture),
@@ -126,6 +125,12 @@ export function seasonOf(climate: Climate, point: Point, date: Date): Season {
     ice: ramp(values.ice, Tmax),
     winter,
   };
+}
+
+/** 0 bare to 1 full leaves of trees that stand, whatever lets them, before the winter of the accepted pictures. */
+export function leavesOf(T30: number, evergreen: number, moisture: number): number {
+  const { warmth, evergreenLeast } = climateValues.leaf;
+  return lerp(ramp(warmth, T30), lerp(evergreenLeast, 1, moisture), evergreen);
 }
 
 function daysBefore({ t, rain }: Climate, date: Date): Days {

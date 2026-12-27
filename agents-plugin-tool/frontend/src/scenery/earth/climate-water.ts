@@ -1,5 +1,5 @@
-import { lerp } from '../math-utils.ts';
 import { ramp } from './climate-class.ts';
+import { between } from './climate-palette.ts';
 import type { Colour, Palette } from './climate-palette.ts';
 import { climateValues } from './climate-values.ts';
 import type { Answer, Site } from './cover.ts';
@@ -41,7 +41,7 @@ export function waterOf(water: NonNullable<Site['area'] | Site['flow']>, site: S
   };
 
   function riverColour(): Water['colour'] {
-    const milky = iceDistance === undefined ? 0 : ramp(values.milky, iceDistance), colour = mixed(colours.river, colours.milky, milky);
+    const milky = iceDistance === undefined ? 0 : ramp(values.milky, iceDistance), colour = between(colours.river, colours.milky, milky);
     return milky > 0
       ? { value: { shallow: colour, deep: colour }, source: 'map', reason: `milky, as mapped ice is ${Math.round(iceDistance!)} m away` }
       : { value: { shallow: colour, deep: colour }, source: 'rule', reason: 'rivers of this climate' };
@@ -53,7 +53,7 @@ export function waterOf(water: NonNullable<Site['area'] | Site['flow']>, site: S
     const reason = turquoiseFit === 0 ? 'sea of this climate, too cool for turquoise'
       : shore === 0 ? 'sea of this climate, with no mapped sand at the shore'
         : clear === 0 ? 'sea of this climate, with a river near' : 'warm sea at mapped sand, away from rivers';
-    return { value: { shallow: mixed(colours.shallow, colours.turquoise, turquoiseFit * shore * clear), deep: colours.deep }, source: 'rule', reason };
+    return { value: { shallow: between(colours.shallow, colours.turquoise, turquoiseFit * shore * clear), deep: colours.deep }, source: 'rule', reason };
   }
 }
 
@@ -67,5 +67,3 @@ function frozenOf(kind: Water['kind']['value'], { slope, seaDistance }: Site, T3
   if (still === 0) return no(slope === undefined ? 'a river of unknown slope' : 'a fast river');
   return { value: Math.min(cold, closed, still), source: 'rule', reason: `${T30.toFixed(1)} °C over 30 days with snow` };
 }
-
-const mixed = (a: Colour, b: Colour, part: number): Colour => [lerp(a[0], b[0], part), lerp(a[1], b[1], part), lerp(a[2], b[2], part)];

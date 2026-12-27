@@ -137,7 +137,7 @@ export function paletteOf(season: Season): Palette {
   };
 }
 
-const between = (a: Colour, b: Colour, part: number): Colour => [lerp(a[0], b[0], part), lerp(a[1], b[1], part), lerp(a[2], b[2], part)];
+export const between = (a: Colour, b: Colour, part: number): Colour => [lerp(a[0], b[0], part), lerp(a[1], b[1], part), lerp(a[2], b[2], part)];
 
 function plantsOf(weights: GroupWeights, needle: number): Palette['plants'] {
   const plants = plantKinds.map(kind => {
