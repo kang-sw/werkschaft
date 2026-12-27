@@ -835,6 +835,38 @@ class SelectiveRetryTest(unittest.TestCase):
             self.assertEqual(helper.Runner(100).run(["go"], self.root / "expired.log"), 124)
             spawn.assert_not_called()
 
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    def test_go_helper_keeps_the_status_when_only_a_zombie_is_left(self):
+        ready = self.root / "ready"
+        # The parent leaves the group and never reaps its exited child, which stays in it.
+        command = '''
+import os, signal, sys, time
+ready = sys.argv[1]
+if os.fork() == 0:
+    child = os.fork()
+    if child == 0:
+        os._exit(0)
+    os.setpgid(0, 0)
+    os.waitid(os.P_PID, child, os.WEXITED | os.WNOWAIT)
+    with open(ready + ".tmp", "w") as output:
+        output.write(str(os.getpid()))
+    os.rename(ready + ".tmp", ready)
+    signal.pause()
+while not os.path.exists(ready):
+    time.sleep(0.01)
+sys.exit(7)
+'''
+        try:
+            out = subprocess.run(
+                [sys.executable, str(SCRIPT.with_name("ci_go_retry.py")), "--mode", "binary",
+                 "--log", str(self.root / "zombie.log"), "--deadline", str(time.time() + 60), "--",
+                 sys.executable, "-c", command, str(ready)],
+                env=dict(os.environ, WS_TEST_MAX_RETRIES="0"), capture_output=True, text=True, timeout=90)
+        finally:
+            if ready.exists():
+                os.kill(int(ready.read_text()), signal.SIGKILL)
+        self.assertEqual((out.returncode, out.stderr), (7, ""))
+
 
 # Every process appends its argv, making selection and absence of retries observable.
 FAKE_GO = r"""
