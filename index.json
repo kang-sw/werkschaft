@@ -525,7 +525,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T07:39:13Z"
+        "touched_at": "2026-12-27T07:40:07Z",
+        "impl": {
+          "branch": "impl/develop/affix-truth-aptly"
+        }
       }
     },
     "261227-bug-docked-preview-card-stays-scroll-hidden-after-boot": {
