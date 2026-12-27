@@ -61,7 +61,8 @@ var ErrTextIncomplete = errors.New("wscodeindex: text search incomplete")
 // lists (standard excludes apply when respectIgnore is set), with every
 // line matched in Go by q's RE2 pattern (q.Literal and q.CaseInsensitive
 // honored exactly as in raw fs.grep). Git only prefilters candidate files
-// with a fixed string every match must contain; it never decides a match.
+// with fixed strings of which every match must contain one; it never decides
+// a match.
 //
 // q.Include is applied to each root-relative slash path, and opts.OpenDirty
 // (os.Open when nil) to each file, before any byte of it is read or counted.
@@ -156,9 +157,16 @@ func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 	if tp.fold {
 		args = append(args, "-i")
 	}
-	// -e keeps a literal that starts with '-' an operand, and -- ends
-	// options (a bare -- when unscoped); -z output needs no unquoting.
-	args = append(args, "-e", tp.prefilter, "--")
+	// -e keeps a literal that starts with '-' an operand, several -e list a
+	// file holding any of them, and -- ends options (a bare -- when
+	// unscoped); -z output needs no unquoting.
+	for _, lit := range tp.prefilter {
+		args = append(args, "-e", lit)
+	}
+	if len(tp.prefilter) == 0 {
+		args = append(args, "-e", "")
+	}
+	args = append(args, "--")
 	if scope != "" {
 		// gitSafeEnv sets GIT_LITERAL_PATHSPECS=1, so the scope is matched
 		// literally (* ? [ and a leading ':' are plain runes, and no magic
@@ -192,22 +200,23 @@ func (e *textGitError) Unwrap() error { return e.err }
 var errTextScan = errors.New("wscodeindex: text search: malformed git grep listing")
 
 // textPattern is the compiled text query: the RE2 matcher, the fixed
-// string git prefilters files with ("" lists every text file), and whether
-// that prefilter needs git's ASCII case folding.
+// strings git prefilters files with (a file holding any of them is listed;
+// none lists every text file), and whether that prefilter needs git's ASCII
+// case folding.
 type textPattern struct {
 	re         *regexp.Regexp
-	prefilter  string
+	prefilter  []string
 	fold       bool
-	impossible bool // a required literal spans lines, so no line can match
+	impossible bool // every alternative spans lines, so no line can match
 }
 
 // compileText builds the matcher exactly as raw fs.grep and the symbol
-// query do, then derives the prefilter from the literals every match must
-// contain (requiredLiterals: no NUL, no U+FFFD, and folded runes only with
-// all-ASCII fold orbits). A folded pattern keeps only all-ASCII runs, which
-// git -F -i folds byte for byte as RE2 does; otherwise git -F compares the
-// literal's UTF-8 bytes exactly. Either way every file holding an RE2 match
-// holds the prefilter, so git can only over-list.
+// query do, then derives the prefilter from the pattern's required branches
+// (requiredBranches: no NUL, no U+FFFD, and folded runes only with all-ASCII
+// fold orbits), one run per branch. A folded pattern keeps only all-ASCII
+// runs, which git -F -i folds byte for byte as RE2 does; otherwise git -F
+// compares the literals' UTF-8 bytes exactly. Either way every file holding an
+// RE2 match holds one of them, so git can only over-list.
 func compileText(q Query) (textPattern, error) {
 	if q.Pattern == "" {
 		return textPattern{}, errors.New("wscodeindex: text search needs a pattern")
@@ -231,22 +240,8 @@ func compileText(q Query) (textPattern, error) {
 		return textPattern{}, fmt.Errorf("wscodeindex: pattern: %w", err)
 	}
 	tp := textPattern{re: re, fold: hasFoldedLiteral(tree)}
-	for _, lit := range requiredLiterals(tree) {
-		if strings.ContainsRune(lit, '\n') {
-			// Lines never contain a newline.
-			return textPattern{re: re, impossible: true}, nil
-		}
-		runs := []string{lit}
-		if tp.fold {
-			runs = asciiRuns(lit)
-		}
-		for _, run := range runs {
-			if len(run) > len(tp.prefilter) {
-				tp.prefilter = run
-			}
-		}
-	}
-	if tp.prefilter == "" {
+	tp.prefilter, tp.impossible = gitPrefilter(requiredBranches(tree), tp.fold)
+	if len(tp.prefilter) == 0 {
 		tp.fold = false
 	}
 	return tp, nil
