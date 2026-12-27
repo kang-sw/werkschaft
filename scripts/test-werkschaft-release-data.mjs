@@ -352,7 +352,7 @@ const GEOMETRY = { 'choreo-runway': [0, 2700], download: [2700, 1500], security:
 // Load a shipped page with exactly the scripts it references. `data` replaces the
 // generated or hand-edited WS_* globals, so checks do not depend on release state.
 function mountPage(page = 'index', { lang = 'en', os = 'win', data = {}, hash = '', viewport = DESKTOP,
-  clipboard, ...env } = {}) {
+  clipboard, navigation = 'navigate', scrollY = 0, ...env } = {}) {
   const document = new FakeDocument(readFileSync(`site/${page}.html`, 'utf8'), env);
   const $ = (id) => document.getElementById(id);
   for (const [id, [top, height]] of Object.entries(GEOMETRY)) if ($(id)) Object.assign($(id), { offsetTop: top, offsetHeight: height });
@@ -368,8 +368,9 @@ function mountPage(page = 'index', { lang = 'en', os = 'win', data = {}, hash = 
   const timers = new Map();
   const frames = [];
   const queries = [];
-  const window = Object.assign(new FakeTarget(), { document, scrollY: 0, innerWidth: viewport.width, innerHeight: viewport.height,
-    isSecureContext: Boolean(clipboard),
+  const window = Object.assign(new FakeTarget(), { document, scrollY, innerWidth: viewport.width, innerHeight: viewport.height,
+    isSecureContext: Boolean(clipboard), navigation: new FakeTarget(),
+    performance: { getEntriesByType: (type) => type === 'navigation' && navigation ? [{ type: navigation }] : [] },
     scrollTo(x, y) { this.scrollY = y; },
     matchMedia(query) {
       const list = Object.assign(new FakeTarget(), { query, matches: mediaMatches(query, viewport) });
@@ -1025,6 +1026,96 @@ test('hash links land on their stage in the layered layout', () => {
   assert.equal(page.$('cta-install').click().defaultPrevented, false, 'a new fragment stays native');
   const still = mountPage('index', { hash: '#tour', viewport: { ...DESKTOP, reduced: true } });
   assert.equal(still.window.scrollY, 0, 'the static layout keeps native fragment scrolling');
+});
+
+const INTENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+const intentListeners = (page) => INTENTS.reduce((sum, type) => sum + page.window.listenerCount(type), 0);
+// The browser's own fragment scroll follows DOMContentLoaded, before the next frame.
+function parsed(page, nativeScroll = page.window.scrollY) {
+  page.document.dispatch('DOMContentLoaded');
+  page.window.scrollY = nativeScroll;
+  page.runFrames();
+}
+
+test('fresh fragment links correct the native scroll and late layout, then stop listening', () => {
+  // An unknown navigation type counts as a fresh link.
+  for (const navigation of ['navigate', null]) {
+    const page = mountPage('index', { hash: '#security', navigation });
+    assert.equal(intentListeners(page), INTENTS.length);
+    parsed(page, 5);
+    assert.equal(page.window.scrollY, 3844, 'after the native fragment scroll');
+    page.$('security').offsetTop += 200;
+    page.window.dispatch('load');
+    assert.equal(page.window.scrollY, 4044, 'after late layout');
+    assert.equal(page.document.activeElement, page.$('security'));
+    assert.deepEqual([intentListeners(page), page.window.listenerCount('load')], [0, 0]);
+  }
+  assert.equal(intentListeners(mountPage('index')), 0, 'no fragment needs no correction');
+});
+
+test('late load keeps the scroll and focus of a visitor who already acted', () => {
+  for (const type of INTENTS) {
+    for (const early of [true, false]) {
+      const page = mountPage('index', { hash: '#tour' });
+      if (!early) parsed(page);
+      page.window.dispatch(type);
+      assert.equal(intentListeners(page), 0, `${type} ends the correction`);
+      page.window.scrollY = 3000;
+      page.$('hdr-dl').focus();
+      if (early) parsed(page);
+      page.window.dispatch('load');
+      assert.equal(page.window.scrollY, 3000, `${type} early=${early}`);
+      assert.equal(page.document.activeElement, page.$('hdr-dl'), `${type} early=${early}`);
+    }
+  }
+});
+
+test('late load respects scrolling and focus that reach the page only through the cockpit frame', () => {
+  for (const act of [(page) => { page.window.scrollY = 1200; }, (page) => { page.$('ws-live-frame').focus(); }]) {
+    const page = mountPage('index', { hash: '#app' });
+    parsed(page);
+    assert.equal(page.window.scrollY, 900);
+    act(page);
+    const before = [page.window.scrollY, page.document.activeElement];
+    page.window.dispatch('load');
+    assert.deepEqual([page.window.scrollY, page.document.activeElement === before[1]], [before[0], true]);
+    assert.equal(intentListeners(page), 0);
+  }
+});
+
+test('reload and history restore the visitor position instead of the fragment', () => {
+  for (const navigation of ['reload', 'back_forward']) {
+    const page = mountPage('index', { hash: '#tour', navigation, scrollY: 3000 });
+    parsed(page);
+    page.window.dispatch('load');
+    assert.deepEqual([page.window.scrollY, page.document.activeElement, intentListeners(page)], [3000, null, 0], navigation);
+    page.location.hash = '#app';
+    page.window.dispatch('hashchange');
+    assert.equal(page.window.scrollY, 900, 'later hash changes still jump');
+  }
+});
+
+test('late load never repeats a fragment the visitor has already followed', () => {
+  const follow = {
+    hashchange(page) { page.location.hash = '#app'; page.window.dispatch('hashchange'); return 900; },
+    'repeated link'(page) { page.$('cta-tour').click(); return 1800; },
+    'repeated navigation'(page) {
+      page.window.scrollY = 0;
+      page.window.navigation.dispatch('navigate', { destination: { sameDocument: true, url: page.location.href } });
+      page.runFrames();
+      return 1800;
+    },
+  };
+  for (const [label, run] of Object.entries(follow)) {
+    const page = mountPage('index', { hash: '#tour' });
+    const top = run(page);
+    assert.equal(page.window.scrollY, top, label);
+    assert.equal(intentListeners(page), 0, label);
+    page.window.scrollY = 3000;
+    parsed(page);
+    page.window.dispatch('load');
+    assert.equal(page.window.scrollY, 3000, label);
+  }
 });
 
 test('changelog renders, filters and falls back in both languages', () => {

@@ -118,18 +118,66 @@
     target.focus({ preventScroll: true });
   }
 
+  // A fresh fragment link is corrected again after the browser's own fragment
+  // scroll and once late layout has loaded, but only until the visitor takes over.
+  var intents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+  var pending = false;
+  var placed = null;
+
+  function release() {
+    if (!pending) return;
+    pending = false;
+    intents.forEach(function (type) { window.removeEventListener(type, release, true); });
+  }
+
+  // Input inside the cockpit frame never reaches this window. It shows up only
+  // as a scroll away from the corrected position or as focus on the frame.
+  function correct() {
+    if (!pending) return;
+    var focused = document.activeElement;
+    var moved = placed !== null && Math.abs(window.scrollY - placed) > 1;
+    var refocused = focused && focused !== document.body && focused !== document.getElementById(location.hash.slice(1));
+    if (moved || refocused) {
+      release();
+      return;
+    }
+    jump();
+    placed = window.scrollY;
+  }
+
+  function follow() {
+    release();
+    jump();
+  }
+
+  // Reload and history traversal restore the visitor's own scroll position.
+  function restores() {
+    var entry = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType('navigation')[0];
+    return Boolean(entry) && (entry.type === 'reload' || entry.type === 'back_forward');
+  }
+
   setLayout();
-  jump();
+  if (location.hash && !restores()) {
+    pending = true;
+    intents.forEach(function (type) { window.addEventListener(type, release, { capture: true, passive: true }); });
+    jump();
+    // The native fragment scroll follows DOMContentLoaded and precedes the next frame.
+    document.addEventListener('DOMContentLoaded', function () { requestAnimationFrame(correct); }, { once: true });
+    window.addEventListener('load', function () {
+      correct();
+      release();
+    }, { once: true });
+  }
   motion.addEventListener('change', setLayout);
   window.addEventListener('resize', schedule);
   window.addEventListener('scroll', schedule, { passive: true });
-  window.addEventListener('hashchange', jump);
-  window.addEventListener('load', jump, { once: true });
+  window.addEventListener('hashchange', follow);
   // Reopening the current fragment does not fire hashchange. Observe browser
   // navigation where supported and handle repeated local links everywhere.
   if (window.navigation) {
     window.navigation.addEventListener('navigate', function (event) {
       if (event.destination.sameDocument && event.destination.url === location.href && location.hash) {
+        release();
         requestAnimationFrame(jump);
       }
     });
@@ -139,7 +187,7 @@
     var link = event.target.closest('a[href^="#"]');
     if (link && link.hash === location.hash && motion.matches) {
       event.preventDefault();
-      jump();
+      follow();
     }
   });
 })();

@@ -361,6 +361,40 @@ async function openShipped({ page, gates }, path) {
   await page.goto(base + path, { waitUntil: 'load' });
 }
 
+// Holds the cockpit document, which keeps the page load event pending.
+async function gateCockpit(page, gates) {
+  const requested = deferred();
+  const released = deferred();
+  await page.route('**/stage2-cockpit.html', async (route) => {
+    requested.resolve();
+    await released.promise;
+    await route.continue().catch(() => {});
+  });
+  gates.set('cockpit', { requested: requested.promise, release: released.resolve });
+}
+
+// Frame callbacks run in order, so a callback the page queued earlier has finished too.
+const nextFrame = (page) => page.evaluate(() => new Promise((done) => { requestAnimationFrame(done); }));
+
+const position = (page) => page.evaluate(() => ({ y: scrollY, focus: document.activeElement.id || document.activeElement.localName }));
+
+// Opens a fragment link with the load event held, past the page's correction of the native scroll.
+async function openHeld(page, name, hash, gate, layered) {
+  await page.goto(base + '/index.html' + hash, { waitUntil: 'domcontentloaded' });
+  await gate.requested;
+  await nextFrame(page);
+  await assertLanded(page, name, hash, layered);
+}
+
+// Lets the held load event finish, then returns the position after the next frame.
+async function finishLoad(page, name, gates) {
+  assert.notEqual(await page.evaluate(() => document.readyState), 'complete', name + ' load is still pending');
+  for (const gate of gates.values()) gate.release();
+  await page.waitForLoadState('load');
+  await nextFrame(page);
+  return position(page);
+}
+
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 async function assertHeldPlayer(page, gate, entry, name) {
@@ -887,6 +921,75 @@ try {
         return 'direct load, link, repeated link and back';
       });
     }
+  }
+
+  // A slow cockpit or tour video delays the load event. The page must not move
+  // a visitor who acted meanwhile, yet still correct an untouched fragment link.
+  const wheel = async (page, name) => {
+    const { y } = await position(page);
+    await page.mouse.move(720, 450);
+    await page.mouse.wheel(0, 700);
+    await until(page, name + ' wheel scroll', (expected) => Math.abs(scrollY - expected) <= 1, y + 700);
+  };
+  for (const [label, hash, act] of [
+    ['wheel', '#tour', wheel],
+    // Over the cockpit the wheel event stays in the frame and only the scroll reaches the page.
+    ['frame-wheel', '#app', wheel],
+    ['media-wheel', '#tour', wheel],
+    ['focus', '#download', async (page, name) => {
+      await page.keyboard.press('Tab');
+      await until(page, name + ' moves focus', () => !['download', ''].includes(document.activeElement.id));
+    }],
+  ]) {
+    await scenario(`late-load-${label}`, {}, async (s) => {
+      const { page, name, gates, layered } = s;
+      const held = label === 'media-wheel' ? 'en' : 'cockpit';
+      await serveMedia(page, held === 'en' ? publishedMedia : media);
+      if (held === 'en') await gatePublished(page, publishedMedia, gates);
+      else await gateCockpit(page, gates);
+      await openHeld(page, name, hash, gates.get(held), layered);
+      await act(page, name);
+      const before = await position(page);
+      assert.deepEqual(await finishLoad(page, name, gates), before, name + ' keeps scroll and focus');
+      return `held ${held}, position ${before.y} and focus kept`;
+    });
+  }
+
+  await scenario('late-load-untouched', {}, async (s) => {
+    const { page, name, gates, layered } = s;
+    await serveMedia(page, media);
+    await gateCockpit(page, gates);
+    await openHeld(page, name, '#tour', gates.get('cockpit'), layered);
+    // Late content above the runway, without the browser's own scroll anchoring.
+    await page.evaluate(() => {
+      document.documentElement.style.overflowAnchor = document.body.style.overflowAnchor = 'none';
+      const spacer = document.createElement('div');
+      spacer.style.height = '300px';
+      document.getElementById('choreo-runway').before(spacer);
+    });
+    const before = await position(page);
+    assert.deepEqual(await finishLoad(page, name, gates), { y: before.y + 300, focus: 'tour' }, name + ' corrects late layout');
+    await assertLanded(page, name + ' after late layout', '#tour', layered);
+    return 'fresh link corrected after late layout';
+  });
+
+  for (const label of ['reload', 'history']) {
+    await scenario(`late-load-restored-${label}`, {}, async (s) => {
+      const { page, name, gates, layered } = s;
+      await openShipped(s, '/index.html#tour');
+      await assertLanded(page, name, '#tour', layered);
+      await wheel(page, name);
+      const { y } = await position(page);
+      if (label === 'history') await page.goto(base + '/changelog.html', { waitUntil: 'load' });
+      await gateCockpit(page, gates);
+      await (label === 'history' ? page.goBack({ waitUntil: 'domcontentloaded' }) : page.reload({ waitUntil: 'domcontentloaded' }));
+      // A page kept in the back/forward cache would skip loading entirely.
+      assert.equal(await page.evaluate(() => performance.getEntriesByType('navigation')[0].type), label === 'history' ? 'back_forward' : 'reload');
+      const after = await finishLoad(page, name, gates);
+      // Nothing is focused: the active element is the body, whose id is `top`.
+      assert.ok(Math.abs(after.y - y) <= 1 && after.focus === 'top', `${name} restores ${y}: ${JSON.stringify(after)}`);
+      return `restored to ${after.y} without focus`;
+    });
   }
 
   for (const [size, viewport] of Object.entries(SIZES)) {
