@@ -114,7 +114,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
         await page.evaluate(()=>window.__dockUI.setTarget('global'));
         await tab.mouse.move(2000,900);
         await settle();
-        await geometry(width);
+        await geometry(width,5);
         const term=host.locator('[data-tool=term]');
         assert.equal(await term.getAttribute('aria-disabled'),'true');
         assert.equal(await term.getAttribute('disabled'),null);
@@ -176,7 +176,8 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     window.__dockUI=WsGalLaunch.attach({host:document.getElementById('dock-probe'),t:k=>k,icon:()=>'',tools:[WsGalLaunch.TOOLS[0]],globalEnabled:true});
     window.__dockUI.setTarget('global');
   });
-  assert.equal(await host.locator('.gl-card:visible').count(),0,'no unavailable Session terminal in Global');
+  assert.equal(await host.locator('[data-tool=term]:visible').count(),0,'no unavailable Session terminal in Global');
+  assert.equal(await host.locator('.gl-card:visible').count(),1,'only the registered Tasks global target remains');
   await page.evaluate(()=>window.WsTerm=window.__oldTerm);
 
   // Matched-build benchmark: active WebGL, with and without the local glass filters.
