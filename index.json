@@ -588,19 +588,6 @@
     "261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch": {
       "registered_at": "2026-12-27T00:05:50Z"
     },
-    "261227-bug-held-capture-draft-cannot-be-kept-from-another-window": {
-      "registered_at": "2026-12-26T23:25:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T01:20:41Z",
-        "impl": {
-          "branch": "impl/develop/wish-maker-spied"
-        }
-      }
-    },
     "261227-bug-non-hosted-page-polls-bg-exec-404": {
       "registered_at": "2026-12-27T00:57:23Z"
     },
