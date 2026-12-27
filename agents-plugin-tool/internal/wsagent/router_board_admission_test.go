@@ -481,7 +481,7 @@ func TestRouterWhiteboardFirstBareBusyAndSidecarDisabled(t *testing.T) {
 	})
 }
 
-func TestRouterWhiteboardFirstStructuredBusyBypassesAndIdleBoardPreOnly(t *testing.T) {
+func TestRouterWhiteboardFirstStructuredBusyLeadDeliveryAndIdleBoardPreOnly(t *testing.T) {
 	structured := func(name string, e wsinbox.Entry) wsinbox.Entry {
 		e.WhiteboardFirst = true
 		return e
@@ -497,18 +497,47 @@ func TestRouterWhiteboardFirstStructuredBusyBypassesAndIdleBoardPreOnly(t *testi
 		{"wb tag", structured("wb", routerQuestion("Record <wb:answers>42=a</wb:answers>"))},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name+" busy", func(t *testing.T) {
-			f := newBoardRunner(t)
-			if _, err := f.runner.Send(f.c.id, "ongoing work"); err != nil {
-				t.Fatal(err)
-			}
-			lead := f.backend.waitProc(t, 0)
-			_ = lead.nextSent(t)
-			f.pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
-			if f.runner.ClassifyPageInput(context.Background(), f.c.id, tc.entry) != nil || len(f.pool.requests()) != 0 {
-				t.Fatalf("structured busy classified, calls=%d", len(f.pool.requests()))
-			}
-		})
+		for _, delivery := range []string{routerDeliveryFollowUp, routerDeliverySteer} {
+			t.Run(tc.name+" busy "+delivery, func(t *testing.T) {
+				f := newBoardRunner(t)
+				if _, err := f.runner.Send(f.c.id, "ongoing work"); err != nil {
+					t.Fatal(err)
+				}
+				lead := f.backend.waitProc(t, 0)
+				_ = lead.nextSent(t)
+				staged, err := wsinbox.StageMessage(tc.entry, time.UnixMilli(1761200000123), false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.pool.script("haiku", supervisorPoolReply{text: routerDelivery("lead", "high", false, delivery)})
+				route, ok := f.runner.ClassifyPageInput(context.Background(), f.c.id, staged.Entry()).(*leadRoute)
+				if !ok || len(f.pool.requests()) != 1 {
+					t.Fatalf("structured busy route %+v, calls=%d", route, len(f.pool.requests()))
+				}
+				checkRouterSchema(t, f.pool.requests()[0], "lead")
+				steer := route.SteerAtCommit(true)
+				if steer != (delivery == routerDeliverySteer) {
+					t.Fatalf("SteerAtCommit = %t for %s", steer, delivery)
+				}
+				dir := wsinbox.Dir(t.TempDir())
+				id, routed, err := staged.CommitLead(dir, steer)
+				if err != nil || routed || id == "" {
+					t.Fatalf("commit lead %q routed=%t err=%v", id, routed, err)
+				}
+				want := staged.Entry()
+				want.Routing, want.Steer = nil, steer
+				held, err := wsinbox.Held(dir)
+				if err != nil || len(held) != 1 || held[0].ID() != id || !reflect.DeepEqual(held[0].Entry, want) {
+					t.Fatalf("held %+v, want %+v, err=%v", held, want, err)
+				}
+				if staged.Journaled() {
+					checkBoardJournal(t, dir, held[0])
+				} else {
+					checkBoardJournal(t, dir)
+				}
+				checkBoardJournal(t, dir)
+			})
+		}
 	}
 	// Idle structured input (chips retained in the normalized entry) offers
 	// only boardPre and admits through the existing journaled board path.
