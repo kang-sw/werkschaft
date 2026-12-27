@@ -25,8 +25,14 @@ import (
 )
 
 const (
+	// The caps on requests that wait for an answer or for their use.
 	approvalRequesterCap = 8
 	approvalGlobalCap    = 32
+	// The caps on all records, which add the ended ones whose goroutine still
+	// delivers. They leave room to ask again right after a denial, and refuse
+	// new requests while a session takes no notices.
+	approvalRequesterOpenCap = 16
+	approvalGlobalOpenCap    = 64
 	// approvalFactsCap bounds what one request keeps in memory. Facts are never
 	// cut: an approver must see all of what it approves.
 	approvalFactsCap = 16 << 10
@@ -117,8 +123,8 @@ type approvalRecord struct {
 	revoked     bool // ends a consumed approval
 }
 
-// requestApprovalState owns the records. open is hard-bounded by the caps plus
-// the few settled requests whose notice is being delivered, so it is scanned.
+// requestApprovalState owns the records. open holds every record that still has
+// a goroutine, ended or not; approvalGlobalOpenCap bounds it, so it is scanned.
 type requestApprovalState struct {
 	mu     sync.Mutex
 	seq    uint64
@@ -228,8 +234,11 @@ func (r *Runner) requestApproval(req brokerRequest) (string, *approvalRecord, er
 			return "", nil, errApprovalClosing
 		}
 		var found *approvalRecord
-		mine, all := 0, 0
+		mine, all, mineOpen := 0, 0, 0
 		for rec := range s.open {
+			if rec.requester == req.requester {
+				mineOpen++
+			}
 			if !rec.stage.active() {
 				continue
 			}
@@ -270,6 +279,10 @@ func (r *Runner) requestApproval(req brokerRequest) (string, *approvalRecord, er
 		if mine >= approvalRequesterCap || all >= approvalGlobalCap {
 			s.mu.Unlock()
 			return "", nil, badRequest("too many approval requests are open; wait for a decision, then retry")
+		}
+		if mineOpen >= approvalRequesterOpenCap || len(s.open) >= approvalGlobalOpenCap {
+			s.mu.Unlock()
+			return "", nil, badRequest("too many decided approval requests still wait to be reported; retry once their notices are delivered")
 		}
 		if !routed {
 			// Routing reads conversations, so it runs unlocked; the next
