@@ -43,6 +43,9 @@ func (x *Index) unlistenRegistrations() {
 
 func notifyRegistration(dir, id string, reg *Registration) {
 	registrationFallbacks.invalidate(dir, id)
+	if reg == nil {
+		forgetRegistration(RegistrationPath(dir, id))
+	}
 	registrationListeners.Lock()
 	defer registrationListeners.Unlock()
 	for x := range registrationListeners.byDir[filepath.Clean(dir)] {

@@ -157,13 +157,13 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		cached, have := d.railInputs.sessions[reg.ReplyID]
 		// Explicit current-state queries (the hiring roster) retain their
 		// read-through contract; only presentation passes reuse these inputs.
-		if r.freshSnapshots || !have || cached.retry || cached.version != version {
-			if r.freshSnapshots {
+		if r.freshRailSnapshots || !have || cached.retry || cached.version != version {
+			if r.freshRailSnapshots {
 				r.snapshots.Invalidate(r.dir, reg.ReplyID)
 			}
 			snap, err := r.snapshots.snapshotResult(r.dir, reg.ReplyID)
 			retry := err != nil && !errors.Is(err, os.ErrNotExist)
-			if retry && have && !r.freshSnapshots {
+			if retry && have && !r.freshRailSnapshots {
 				snap = cached.input.Snapshot // retain last-good presentation
 			}
 			in := railInput{Snapshot: snap, Repo: railRepoRoot(reg)}

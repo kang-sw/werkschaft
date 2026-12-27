@@ -75,6 +75,7 @@ func (d *Daemon) serveStreams(w http.ResponseWriter, r *http.Request) {
 		out[k] = v
 	}
 	out["snapshot_cache_hits"], out["snapshot_cache_misses"] = d.snapshots.Counts()
+	out["snapshot_cache_live_hits"] = d.snapshots.LiveHits()
 	for _, seam := range []any{d.tracker, d.source} {
 		cs, ok := seam.(CounterSource)
 		if !ok {

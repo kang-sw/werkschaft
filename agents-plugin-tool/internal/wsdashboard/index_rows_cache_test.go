@@ -453,3 +453,190 @@ func TestIndexSessionsSortedDuringConcurrentProjectChanges(t *testing.T) {
 	default:
 	}
 }
+
+// TestProjectRowsEquivalenceAcrossStates holds every row reader to the uncached
+// projection, and to literal expectations, across the states a row can be in.
+func TestProjectRowsEquivalenceAcrossStates(t *testing.T) {
+	now := testNow.Add(750 * time.Millisecond)
+	owned, closed := map[string]bool{}, map[string]string{}
+	x := NewIndex(IndexOptions{Dir: t.TempDir(), Source: newFakeSource(), Now: func() time.Time { return now },
+		OwnedLive: func(id string) bool { return owned[id] },
+		ClosedAt:  func(id string) string { return closed[id] },
+	})
+	t.Cleanup(x.Close)
+
+	fresh := stampFor(now)
+	old := stampFor(now.Add(-48 * time.Hour))
+	offset := now.In(time.FixedZone("", 9*60*60)).Format(time.RFC3339)
+	fraction := now.Add(-time.Second).UTC().Format("2006-01-02T15:04:05") + ".500Z"
+	cases := []struct {
+		id        string
+		reg       Registration
+		hidden    bool
+		owned     bool
+		closedAt  string
+		live      bool
+		lifecycle SessionLifecycle
+		due       bool // RefreshClock re-reads it once LiveWindow has passed.
+	}{
+		{id: "ownactive", reg: Registration{Hosted: true, HeartbeatAt: old}, owned: true, live: true, lifecycle: SessionActiveOn},
+		{id: "ownasleep", reg: Registration{Hosted: true, HeartbeatAt: old, HostStopped: true, HostExitReason: "idle_timeout"}, owned: true, live: true, lifecycle: SessionAsleep},
+		{id: "ownstopped", reg: Registration{Hosted: true, HeartbeatAt: old, HostStopped: true, HostExitReason: "crash"}, owned: true, live: true, lifecycle: SessionStopped},
+		{id: "ownarchived", reg: Registration{Hosted: true, HeartbeatAt: old}, hidden: true, owned: true, live: true, lifecycle: SessionArchived},
+		{id: "ownexternal", reg: Registration{HeartbeatAt: old}, owned: true, live: true, lifecycle: SessionActiveOn},
+		{id: "parkedown", reg: Registration{Hosted: true, HeartbeatAt: old, HostStopped: true, HostExitReason: "stop"}, owned: true, live: true, lifecycle: SessionAsleep},
+		{id: "unowned", reg: Registration{Hosted: true, HeartbeatAt: fresh, HostStopped: true}, live: true, lifecycle: SessionAsleep, due: true},
+		{id: "closedowned", reg: Registration{Hosted: true, HeartbeatAt: fresh}, owned: true, closedAt: fresh, lifecycle: SessionPendingDeletion},
+		{id: "ended", reg: Registration{HeartbeatAt: fresh, EndedAt: fresh}, owned: true, lifecycle: SessionPendingDeletion},
+		{id: "live", reg: Registration{HeartbeatAt: fresh}, live: true, lifecycle: SessionActiveOn, due: true},
+		{id: "expired", reg: Registration{HeartbeatAt: old}, lifecycle: SessionPendingDeletion},
+		{id: "empty", reg: Registration{}, lifecycle: SessionPendingDeletion},
+		{id: "malformed", reg: Registration{HeartbeatAt: "yesterday"}, lifecycle: SessionPendingDeletion},
+		{id: "offset", reg: Registration{HeartbeatAt: offset}, live: true, lifecycle: SessionActiveOn, due: true},
+		{id: "fraction", reg: Registration{HeartbeatAt: fraction}, live: true, lifecycle: SessionActiveOn, due: true},
+	}
+	for _, c := range cases {
+		reg := c.reg
+		reg.ReplyID, reg.Project = c.id, "/project"
+		owned[c.id] = c.owned
+		closed[c.id] = c.closedAt
+		// Stored Live and Lifecycle are what RefreshClock compares against.
+		x.seedSessionForTest(Session{Registration: reg, Hidden: c.hidden, Live: c.live, Lifecycle: c.lifecycle})
+	}
+
+	check := func() map[string]Session {
+		t.Helper()
+		want := oldIndexRows(x)
+		if got := x.Sessions(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Sessions=%+v want %+v", got, want)
+		}
+		var iterated []Session
+		for s := range x.sessionRows() {
+			iterated = append(iterated, s)
+		}
+		if !reflect.DeepEqual(iterated, want) {
+			t.Fatalf("sessionRows=%+v want %+v", iterated, want)
+		}
+		byID := map[string]Session{}
+		for _, w := range want {
+			if got, ok := x.Session(w.ReplyID); !ok || !reflect.DeepEqual(got, w) {
+				t.Fatalf("Session(%s)=%+v want %+v", w.ReplyID, got, w)
+			}
+			byID[w.ReplyID] = w
+		}
+		return byID
+	}
+	rows := check()
+	if len(rows) != len(cases) {
+		t.Fatalf("rows=%d want %d", len(rows), len(cases))
+	}
+	for _, c := range cases {
+		s := rows[c.id]
+		if s.Live != c.live || s.Lifecycle != c.lifecycle {
+			t.Fatalf("%s: live=%v lifecycle=%s want %v %s", c.id, s.Live, s.Lifecycle, c.live, c.lifecycle)
+		}
+		if c.owned && c.live && s.HeartbeatAt != now.UTC().Format(time.RFC3339) {
+			t.Fatalf("%s: owned heartbeat=%q", c.id, s.HeartbeatAt)
+		}
+	}
+
+	// No seeded row has a registration on disk, so a re-read removes it: the
+	// removed rows are exactly those the clock tick found due.
+	x.RefreshClock()
+	x.Settle()
+	if got := len(x.Sessions()); got != len(cases) {
+		t.Fatalf("unchanged clock tick left %d rows, want %d", got, len(cases))
+	}
+	now = now.Add(LiveWindow + time.Second)
+	check()
+	x.RefreshClock()
+	x.Settle()
+	rows = check()
+	for _, c := range cases {
+		if _, kept := rows[c.id]; kept == c.due {
+			t.Fatalf("%s: due=%v but kept=%v", c.id, c.due, kept)
+		}
+	}
+}
+
+func TestParseRFC3339MatchesStdlib(t *testing.T) {
+	for _, s := range []string{
+		"", "2026-11-06T12:00:00Z", "0000-01-01T00:00:00Z", "9999-12-31T23:59:59Z",
+		"2024-02-29T00:00:00Z", "2025-02-29T00:00:00Z", "2000-02-29T00:00:00Z", "1900-02-29T00:00:00Z",
+		"2026-04-31T00:00:00Z", "2026-00-10T00:00:00Z", "2026-13-10T00:00:00Z",
+		"2026-01-00T00:00:00Z", "2026-01-32T00:00:00Z", "2026-01-01T24:00:00Z",
+		"2026-01-01T00:60:00Z", "2026-01-01T00:00:60Z",
+		"2026-01-01t00:00:00Z", "2026-01-01T00:00:00z", "2026-01-01 00:00:00Z",
+		"2026-01-01T00:00:00+09:00", "2026-01-01T00:00:00-05:30", "2026-01-01T00:00:00.123456Z",
+		"2026-01-01T00:00:00", "2026-01-01T00:00:00Zx", "2026-01-01", "garbage",
+		"abcd-ef-ghTij:kl:mnZ", "2026-1 -01T00:00:00Z", "+026-01-01T00:00:00Z", "2026-01-01T 1:00:00Z",
+		"2026-01-01T00:00:0/Z", "2026-01-01T00:00:0:Z",
+	} {
+		want, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			want = time.Time{}
+		}
+		got, ok := parseRFC3339(s)
+		if ok != (err == nil) || !reflect.DeepEqual(got, want) {
+			t.Errorf("parseRFC3339(%q) = %v, %v; time.Parse = %v, %v", s, got, ok, want, err)
+		}
+	}
+}
+
+// benchIndexProjectRows seeds a representative 270-row index across the
+// lifecycle and heartbeat states a long-lived daemon holds.
+func benchIndexProjectRows(b *testing.B) *Index {
+	b.Helper()
+	now := testNow
+	owned, closed := map[string]bool{}, map[string]string{}
+	x := NewIndex(IndexOptions{Now: func() time.Time { return now },
+		OwnedLive: func(id string) bool { return owned[id] },
+		ClosedAt:  func(id string) string { return closed[id] },
+	})
+	b.Cleanup(x.Close)
+	for i := range 270 {
+		id := fmt.Sprintf("bench%03d", i)
+		reg := Registration{ReplyID: id, Project: fmt.Sprintf("/project%d", i%9), RegisteredAt: stampFor(now), HeartbeatAt: stampFor(now)}
+		hidden := false
+		switch i % 7 {
+		case 0: // owned-live hosted
+			reg.Hosted = true
+			owned[id] = true
+		case 1: // owned-parked
+			reg.Hosted, reg.HostStopped, reg.HostExitReason = true, true, "idle_timeout"
+			owned[id] = true
+		case 2: // closed
+			reg.Hosted = true
+			closed[id] = stampFor(now)
+		case 3: // non-hosted live
+		case 4: // non-hosted expired
+			reg.HeartbeatAt = stampFor(now.Add(-48 * time.Hour))
+		case 5: // non-hosted empty heartbeat
+			reg.HeartbeatAt = ""
+		case 6: // archived hosted
+			reg.Hosted, reg.HostStopped = true, true
+			hidden = true
+		}
+		x.seedSessionForTest(Session{Registration: reg, Hidden: hidden})
+	}
+	return x
+}
+
+func BenchmarkIndexProjectRows(b *testing.B) {
+	x := benchIndexProjectRows(b)
+	b.Run("Sessions", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			if len(x.Sessions()) != 270 {
+				b.Fatal("row count")
+			}
+		}
+	})
+	b.Run("SessionRows", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			for range x.sessionRows() {
+			}
+		}
+	})
+}
