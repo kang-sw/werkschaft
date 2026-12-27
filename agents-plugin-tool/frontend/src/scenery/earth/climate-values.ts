@@ -125,6 +125,16 @@ export const climateValues = {
     snowWater: [14, 25] as Ramp,
   },
 
+  /** How the ground and the map are measured at a spot, in m. */
+  site: {
+    /** The slope is taken between heights this far to each side. */
+    slopeArm: 30,
+    /** The wider ground is a square that reaches this far to each side, in that many steps from its middle. */
+    wideReach: 240, wideSteps: 2,
+    /** So close to the line of a stream or river a spot counts as on it. A guess, as lines have no width. */
+    onFlow: 5,
+  },
+
   fields: { humidity: 0.7, warmest: 12, never: [1, 2, 8, 10] as readonly number[] },
   /** The only rule by position. A window of three months, each warmer than month, with more than rain in all. */
   paddy: { month: 20, rain: 400, west: 65, east: 150, north: 46 },
