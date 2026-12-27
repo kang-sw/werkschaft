@@ -82,6 +82,9 @@ const state = {
 let runtime = null;
 let updater = null;
 let exitCtl = null;
+let closeModule = null;
+let reloadOverlayModule = null;
+let reloadDraftTimeoutMs = 1000;
 let leaveGuard = null;
 let bridges = null;
 let menus = null;
@@ -191,6 +194,10 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
     crashes: [], crashRecovery: null, reloadPending: false, guardPending: false,
     breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
     unresponsive: false, rendererGone: false, loadFailed: false, userKill: false,
+    // The in-window reload overlay (see "daemon reload overlay" below).
+    overlay: null, reloading: false, reloadOrigin: null, pendingOriginTarget: null,
+    navigatingFromOverlay: false, reloadSeq: 0, reloadResult: null, reloadFinishing: false,
+    reloadRetry: null, reloadLeave: null, connectAfterLocal: false,
   };
   // (7279)/(7347): a sustained hang asks the user; it never reloads by itself.
   host.watch = createUnresponsiveWatch({
@@ -213,6 +220,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
         isTitlebarSender: (url) => navigation.destination(url, state.pin) === Destination.Dashboard,
         window, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
         onTraceInput: attachTraceInput, timers: { setTimeout, clearTimeout }, now: Date.now,
+        onLayout: () => host.overlay?.layout(),
       });
     } catch (error) {
       log(`Could not attach the title strip: ${error && error.message ? error.message : error}`);
@@ -233,11 +241,25 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
         attachLeaveGuard: (contents) => leaveGuard?.attach(contents, { view: 'card' }),
         emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
         openExternal: (url) => openExternal(url),
+        onChildViewAdded: () => host.overlay?.raise(),
       });
       host.cards.setZoom(zoom.current());
     } catch (error) {
       log(`Could not start the browser cards: ${error && error.message ? error.message : error}`);
       host.cards = null;
+    }
+  }
+
+  if (reloadOverlayModule && WebContentsView) {
+    try {
+      host.overlay = reloadOverlayModule.createReloadOverlay({
+        window, WebContentsView, ipcMain, locale, log,
+        getTopInset: () => host.strip?.topInset || 0,
+        onVisibilityChange: (visible) => { try { host.cards?.setSuppressed('reload-overlay', visible); } catch {} },
+        onAction: (action) => handleReloadOverlayAction(host, action),
+      });
+    } catch (error) {
+      log(`Could not prepare the reload overlay: ${error && error.message ? error.message : error}`);
     }
   }
 
@@ -261,6 +283,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
   window.on('closed', () => {
     forget();
     audioDuckRestore('closed');
+    disposeReloadOverlay(host);
     if (host.cards) { try { host.cards.closeAll(); } catch {} }
     if (host.strip) { try { host.strip.dispose(); } catch {} }
     if (state.main === host) {
@@ -435,6 +458,8 @@ function wireContents(window, isMainWindow) {
       latchCrashRecovery(details, incident);
       return;
     }
+    // The probe owns the reconnect: the page reloads once it is ready.
+    if (state.main.reloading) return;
     recover({ reload: true });
   };
   contents.on('preload-error', (_event, _script, error) => {
@@ -448,6 +473,9 @@ function wireContents(window, isMainWindow) {
     if (!current() || !isMainFrame || errorCode === -3 || !errorCode) return;
     report('did-fail-load', { errorCode, reason: crash.scrubText(description || '') });
     if (isMainWindow) state.main.loadFailed = true;
+    // A page that reloads itself while the daemon is away fails here; the
+    // running probe reloads it, and recover() could launch over the successor.
+    if (isMainWindow && state.main.reloading) return;
     if (isMainWindow && policy.loadFailureRecovers({ errorCode, isMainFrame, url: validatedURL, pin: state.pin })) {
       recover();
     }
@@ -502,6 +530,15 @@ function wireContents(window, isMainWindow) {
     if (!isMain || !current()) return;
     clearOnDeparture(details?.url || url);
     if (same) return;
+    // The page left the dashboard: nothing is left to overlay. A reload of the
+    // same dashboard (its own boot-id reload included) keeps the probe, which
+    // still has to pin the new daemon.
+    const host = state.main;
+    host.reloadLeave = null;
+    if ((host.reloading || host.overlay?.isVisible()) && !host.navigatingFromOverlay &&
+        navigation.destination(details?.url || url, state.pin) !== Destination.Dashboard) {
+      dropReload(host);
+    }
     audioDuckRestore('navigation');
     speechTeardown('navigation');
     if (state.main && state.main.cards) { try { state.main.cards.closeAll(); } catch {} }
@@ -509,6 +546,10 @@ function wireContents(window, isMainWindow) {
   contents.on('did-finish-load', () => {
     if (!current()) return;
     clearOnDeparture(urlOf(contents));
+    if (state.main.connectAfterLocal) {
+      state.main.connectAfterLocal = false;
+      if (navigation.destination(urlOf(contents), state.pin) === Destination.Local) connect('connect');
+    }
     if (!state.pendingNotice) return;
     const url = urlOf(contents);
     if (navigation.destination(url, state.pin) !== Destination.Dashboard) return;
@@ -573,6 +614,7 @@ function clearCrashRecovery() {
 
 function latchCrashRecovery(details, incident) {
   const host = state.main;
+  dropReload(host);
   const recovery = { payload: crash.crashPayload(details, paths.crashDumps), shown: false, card: null };
   host.crashRecovery = recovery;
   showCrashRecovery();
@@ -612,6 +654,8 @@ function connectionBlocked() {
 function connect(intent, { reload = false } = {}) {
   if (connectionBlocked() || !runtime) return Promise.resolve({ ok: false, error: 'unavailable' });
   const host = state.main;
+  // Any other connect replaces the overlay's own reconnect.
+  dropReload(host);
   if (host && reload) host.reloadPending = true;
   if (updater?.installing) {
     state.recoveryDeferred = true;
@@ -724,6 +768,231 @@ function showFailure(error) {
   // The connect view shows the recorded failure on load (local-pages.cjs).
   if (localPages) { try { localPages.showRecovery(error); } catch {} }
   loadLocal(page);
+}
+
+// ---- daemon reload overlay (261227) ------------------------------------------
+//
+// A daemon that went away under a healthy dashboard keeps the page and covers
+// it with reload-overlay.cjs while RuntimeManager's probe follows the
+// successor. host.reloading is true from 'lost' until the page is attached
+// again, the user leaves, or another connect takes over (dropReload).
+
+const portOf = (origin) => Number(navigation.parse(origin)?.port) || null;
+
+function clearReload(host) {
+  host.reloading = false;
+  host.reloadOrigin = null;
+  host.pendingOriginTarget = null;
+  host.reloadResult = null;
+}
+
+// Gives the reload up. Answers the connect it leaves running (a Retry or the
+// probe's own recover), for the updater's drain barrier, or null.
+function dropReload(host) {
+  if (!host) return null;
+  host.reloadLeave = null;
+  host.connectAfterLocal = false;
+  if (!host.reloading && !host.overlay?.isVisible()) return null;
+  clearReload(host);
+  let recovering = null;
+  try { recovering = runtime?.stopReloadProbe?.() || null; } catch {}
+  try { host.overlay?.hide(); } catch {}
+  return host.reloadRetry || recovering;
+}
+
+function disposeReloadOverlay(host) {
+  if (!host) return;
+  dropReload(host);
+  const overlay = host.overlay;
+  host.overlay = null;
+  try { overlay?.dispose(); } catch {}
+}
+
+// Whether 'lost' was taken over by the overlay; false leaves it to recover().
+function startReload() {
+  const host = state.main;
+  if (!host?.overlay || typeof runtime.startReloadProbe !== 'function' || state.connecting || updater?.installing ||
+      dashboardUnhealthy()) return false;
+  if (!host.overlay.show({ mode: 'reloading', stage: null, seq: null, total: null })) return false;
+  clearReload(host);
+  host.reloading = true;
+  host.reloadOrigin = state.pin;
+  host.reloadSeq++;
+  runtime.startReloadProbe({ lastPort: portOf(state.pin) });
+  return true;
+}
+
+function showReloadState(host, next) {
+  if (host.overlay.isVisible()) host.overlay.update(next);
+  else host.overlay.show(next);
+}
+
+// An install owns the daemon now; resumeRecovery reconnects if it fails.
+function deferReload(host) {
+  const pending = dropReload(host);
+  state.recoveryDeferred = true;
+  return pending;
+}
+
+// One result at a time: a second draft check on the same page would record its
+// inert state as the page's own. A newer result replaces the waiting one.
+async function finishReloadOverlay(host, result) {
+  if (!host || host !== state.main || !host.reloading || connectionBlocked()) return;
+  host.reloadResult = result;
+  if (host.reloadFinishing) return;
+  host.reloadFinishing = true;
+  try {
+    while (host.reloadResult) {
+      const next = host.reloadResult;
+      host.reloadResult = null;
+      await settleReload(host, next);
+    }
+  } finally {
+    host.reloadFinishing = false;
+  }
+}
+
+async function settleReload(host, result) {
+  if (updater?.installing) { deferReload(host); return; }
+  const prevOrigin = host.reloadOrigin || state.pin;
+  const nextOrigin = result.origin || navigation.originOf(result.url);
+  if (!prevOrigin || nextOrigin === prevOrigin) {
+    clearReload(host);
+    // The page's own boot-id reload keeps its drafts; only a page that died
+    // or failed to load meanwhile is reloaded here.
+    attach({ ...result, keepDocument: true }, { reload: host.loadFailed || host.rendererGone });
+    host.overlay?.hide();
+    return;
+  }
+  // state.pin stays on the old origin until the page really moves, so the
+  // loaded page is still recognized as the dashboard while it is held.
+  const seq = host.reloadSeq;
+  let status = 'unavailable';
+  if (host.guardPending) {
+    status = 'veto'; // a Leave/Stay question about this page is already open
+  } else {
+    host.guardPending = true;
+    try {
+      if (typeof exitCtl?.draftReadyStatus === 'function') {
+        status = await exitCtl.draftReadyStatus({ origin: prevOrigin, timeoutMs: reloadDraftTimeoutMs });
+      } else if (typeof closeModule?.draftReadyStatus === 'function') {
+        status = await closeModule.draftReadyStatus(host.window, prevOrigin, { timeoutMs: reloadDraftTimeoutMs });
+      }
+    } catch (error) {
+      log(`Changed-origin draft check failed: ${error && error.message ? error.message : error}`);
+    } finally {
+      host.guardPending = false;
+    }
+    const superseded = host !== state.main || !host.reloading || host.reloadSeq !== seq || connectionBlocked();
+    if (superseded || updater?.installing) {
+      closeModule?.releaseDocument?.(host.contents);
+      if (!superseded) deferReload(host);
+      return;
+    }
+    if (status === 'veto') closeModule?.releaseDocument?.(host.contents);
+  }
+  if (status === 'veto') {
+    host.pendingOriginTarget = result;
+    host.overlay?.show({ mode: 'draft-veto', stage: null, seq: null, total: null, canReloadNow: true, canConnectView: true });
+    log('Changed-origin reload held: unsaved draft veto');
+    return;
+  }
+  if (status !== 'ready') {
+    log('Changed-origin draft check unavailable or timed out; navigating to new origin');
+    exitCtl?.releaseDrafts?.({ requester: 'page' });
+  }
+  navigateReload(host, result);
+}
+
+function navigateReload(host, result) {
+  clearReload(host);
+  host.navigatingFromOverlay = true;
+  try {
+    host.overlay?.hide();
+    attach({ ...result, keepDocument: false }, { reload: false });
+  } finally {
+    host.navigatingFromOverlay = false;
+  }
+}
+
+function handleReloadOverlayAction(host, action) {
+  if (!host || host !== state.main || !host.overlay?.isVisible() || connectionBlocked()) return undefined;
+  if (action === 'retry') return retryReload(host);
+  if (action === 'connect-view') return leaveReload(host);
+  if (action === 'reload-now' && host.pendingOriginTarget) {
+    leaveGuard?.markLeave(host.contents); // the overlay already named the unsaved changes
+    navigateReload(host, host.pendingOriginTarget);
+  }
+  return undefined;
+}
+
+// Retry reconnects at once, launching a daemon if none runs. It calls the
+// runtime directly: connect() would replace the dashboard with the connect
+// view on failure, and the overlay must keep it.
+function retryReload(host) {
+  if (host.reloadRetry || host.reloadFinishing || updater?.installing) return host.reloadRetry || undefined;
+  if (host.pendingOriginTarget) return finishReloadOverlay(host, host.pendingOriginTarget);
+  runtime?.stopReloadProbe?.();
+  const seq = host.reloadSeq;
+  const current = () => host === state.main && host.reloading && host.reloadSeq === seq && !connectionBlocked();
+  const mirror = (progress) => {
+    if (progress && current()) host.overlay.update({ mode: 'reloading', stage: progress.stage, seq: progress.seq, total: progress.total });
+  };
+  host.overlay.update({ mode: 'reloading', stage: null, seq: null, total: null });
+  runtime.on('startup-progress', mirror);
+  const attempt = (async () => {
+    let result;
+    try {
+      result = await runtime.connect('connect');
+    } catch (error) {
+      if (!current()) return;
+      const reason = (error && error.message) || 'retry-failed';
+      log(`Reload retry failed: ${reason}`);
+      showReloadState(host, { mode: 'failed', stage: null, seq: null, total: null, reason });
+      runtime.startReloadProbe?.({ lastPort: portOf(host.reloadOrigin || state.pin), passiveOnly: true });
+      return;
+    } finally {
+      runtime.removeListener('startup-progress', mirror);
+      host.reloadRetry = null;
+    }
+    if (current()) await finishReloadOverlay(host, result);
+  })();
+  host.reloadRetry = attempt;
+  return attempt;
+}
+
+// To the connect view. The page may still answer Stay to its unsaved-changes
+// question; resumeReload then puts the overlay back over it.
+function leaveReload(host) {
+  const pending = host.pendingOriginTarget;
+  const origin = host.reloadOrigin || state.pin;
+  const failure = runtime?.failure?.() || null;
+  dropReload(host);
+  host.reloadLeave = { origin, pending };
+  // A healthy daemon is already pinned then, which fences the connect view's
+  // own actions: it only passes through on the way to that daemon.
+  host.connectAfterLocal = !!pending;
+  if (failure) {
+    showFailure({ payload: failure, diagnostics: failure, reason: failure.reason });
+    return;
+  }
+  setTitle(policy.localTitle(navigation.CONNECT_VIEW, {}, locale()));
+  // Without a recorded failure the view would show an endless connecting state.
+  if (!pending) { try { localPages?.showRecovery(t('reloadOverlay.failedTitle')); } catch {} }
+  loadLocal(navigation.CONNECT_VIEW);
+}
+
+function resumeReload(contents) {
+  const host = state.main;
+  const leave = host?.reloadLeave;
+  if (!leave || contents !== host.contents || connectionBlocked()) return;
+  dropReload(host);
+  setTitle(policy.TITLE);
+  host.reloading = true;
+  host.reloadOrigin = leave.origin;
+  host.pendingOriginTarget = leave.pending;
+  host.overlay?.show({ mode: leave.pending ? 'draft-veto' : 'failed', stage: null, seq: null, total: null });
+  if (!leave.pending) runtime.startReloadProbe?.({ lastPort: portOf(leave.origin), passiveOnly: true });
 }
 
 // ---- renderer freeze recovery (261224) ---------------------------------------
@@ -874,6 +1143,7 @@ function reopenMainWindow() {
   // new window registers its own.
   if (old.strip) { try { old.strip.dispose(); } catch {} old.strip = null; }
   if (old.cards) { try { old.cards.closeAll(); } catch {} }
+  disposeReloadOverlay(old);
   clearCrashRecovery();
   invalidateConnection();
   const host = createMainWindow({ bounds, maximized, fullScreen });
@@ -1186,7 +1456,9 @@ async function start() {
       confirmRemoteLockRescue,
     });
   }
-  const closeModule = optional('close');
+  reloadOverlayModule = optional('reload-overlay');
+  reloadDraftTimeoutMs = optional('runtime-manager-helpers')?.RELOAD_ORIGIN_DRAFT_TIMEOUT_MS ?? reloadDraftTimeoutMs;
+  closeModule = optional('close');
   if (closeModule) {
     exitCtl = closeModule.createExitController({
       app, dialog, getWindows: allHandles, getMainWindow: mainHandle, runtime, log, quit: quitNow, setTitle, locale,
@@ -1200,7 +1472,10 @@ async function start() {
         try { return BrowserWindow.fromWebContents?.(contents) || mainHandle(); } catch { return mainHandle(); }
       },
       // A Stay must never leave a page inert from an earlier draft handshake.
-      release: (contents) => { if (typeof closeModule?.releaseDocument === 'function') closeModule.releaseDocument(contents); },
+      release: (contents) => {
+        if (typeof closeModule?.releaseDocument === 'function') closeModule.releaseDocument(contents);
+        resumeReload(contents);
+      },
     });
   }
   const updaterModule = optional('shell-updater');
@@ -1218,7 +1493,12 @@ async function start() {
       relaunch: () => app.relaunch(),
       draftReady: (options) => (exitCtl ? exitCtl.draftReady(options) : Promise.resolve(true)),
       releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
-      waitForConnection,
+      // Called once `installing` is set: the reload probe must not launch a
+      // daemon under the install, and its running connect is drained too.
+      waitForConnection: () => {
+        const reload = state.main?.reloading ? deferReload(state.main) : null;
+        return reload ? Promise.all([waitForConnection(), reload]) : waitForConnection();
+      },
     });
     updater.on('install-settled', resumeRecovery);
   }
@@ -1262,7 +1542,7 @@ async function start() {
       ipcMain, getMainWindow: mainHandle, runtime, updater, clipboard, shell, paths, log,
       isCrashRecovery: (contents) => !!contents && !!mainHandle() && contents === mainContents() &&
         !!state.main.crashRecovery && !state.quitting && !state.finalized,
-      onRetry: retry,
+      onRetry: retry, locale,
     });
   }
   registerLocalPreload(ses);
@@ -1313,12 +1593,27 @@ async function start() {
     runtime.on('lost', (reason) => {
       if (!mainContents() || connectionBlocked()) return;
       log(`Connection lost: ${reason}`);
-      recover();
+      if (!startReload()) recover();
+    });
+    runtime.on('reload-state', (next) => {
+      const host = state.main;
+      if (!host?.reloading || !host.overlay || connectionBlocked()) return;
+      if (updater?.installing) { deferReload(host); return; }
+      showReloadState(host, next);
+    });
+    runtime.on('reload-ready', (result) => {
+      finishReloadOverlay(state.main, result).catch((error) => {
+        log(`Could not finish the reload: ${error && error.message ? error.message : error}`);
+      });
     });
     // A pin this window did not ask for (runtime apply, rollback): follow it
     // when the origin moved; the page reconnects on its own otherwise.
     runtime.on('connected', (pin) => {
       if (state.connecting || connectionBlocked() || !mainContents() || !pin) return;
+      if (state.main.reloading) { // 'reload-ready' or Retry owns the transition
+        if (state.main.pendingOriginTarget) state.main.pendingOriginTarget = pin;
+        return;
+      }
       if (updater?.installing) {
         state.recoveryDeferred = true;
         return;
@@ -1371,6 +1666,7 @@ function finalize() {
   for (const detach of traceInputs) detach();
   traceInputs.clear();
   invalidateConnection();
+  disposeReloadOverlay(state.main);
   clearCrashRecovery();
   stopDiagnostics?.();
   audioDuckRestore('shutdown');

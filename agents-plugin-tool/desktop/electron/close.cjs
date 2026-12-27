@@ -8,7 +8,7 @@
 // createExitController({ app, dialog, getWindows, getMainWindow?, runtime,
 //   log, timers?, now?, isLocalUrl?, quit?, setTitle? })
 //   -> { exit(kind), onBeforeQuit(event), allowQuit(), draftReady(opts),
-//        releaseDrafts(opts), isClosing() }
+//        draftReadyStatus(opts), releaseDrafts(opts), isClosing() }
 //
 // Ordinary Full Quit stops the background gracefully first. When that
 // stop fails, stalls past FULL_STOP_BOUND_MS, or the daemon never exits,
@@ -540,6 +540,16 @@ function createExitController({
     onBeforeQuit,
     allowQuit: () => { proceeding = true; },
     draftReady: updaterDraftReady,
+    // The main page's draftReadyStatus against `origin`, which may no longer be
+    // the pinned one (a daemon that moved). The caller releases the document.
+    async draftReadyStatus({ origin = null, timeoutMs = DRAFT_DEADLINE_MS } = {}) {
+      const window = main();
+      const url = currentUrl(contentsOf(window));
+      if (isLocalUrl(url)) return 'ready';
+      const targetOrigin = origin || pinOrigin(pinned());
+      if (!targetOrigin || !isDashboardUrl(url, targetOrigin)) return 'unavailable';
+      return draftReadyStatus(window, targetOrigin, { timeoutMs, timers, now });
+    },
     releaseDrafts,
     isClosing: () => closing,
   };

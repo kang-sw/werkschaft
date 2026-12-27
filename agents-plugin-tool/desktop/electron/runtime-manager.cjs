@@ -34,7 +34,7 @@ const { createUpdates } = require('./runtime-manager-updates.cjs');
 
 const helpers = createHelpers({ daemonVersion, fullStopDiagnostics, remoteLockRescue, i18n });
 const cutover = createCutover({ path, fs, lkg, daemonConnect, daemonVersion, daemonRecover, helpers });
-const recovery = createRecovery({ lkg, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fullStopDiagnostics, cutoverProcess, daemonRecover, helpers });
+const recovery = createRecovery({ path, lkg, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fullStopDiagnostics, cutoverProcess, daemonRecover, helpers });
 const updates = createUpdates({ path, fs, lkg, candidates, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fetcher, updateFeed, pruner, helpers });
 const {
   WATCH_MS, QUARANTINE_CAP, POST_FLOOR_RETAIN_MESSAGE,
@@ -85,6 +85,11 @@ class RuntimeManager extends EventEmitter {
     this._fetchDisabled = false;
     this._recovery = null;
     this._watch = null;
+    this.isPidAlive = options.isPidAlive || ((pid) => daemonEndpoint.isPidAlive(pid));
+    this._lastKnownPort = null;
+    this._lastKnownRoot = null;
+    this._reloadProbe = null; // the running external-reload probe loop
+    this._reloadState = null; // its last { mode, stage, seq, total, reason }
     this.locale = options.locale ?? 'en';
     this.confirmCutoverStopHolders = typeof options.confirmCutoverStopHolders === 'function' ? options.confirmCutoverStopHolders : null;
     this.confirmCutoverForceStop = typeof options.confirmCutoverForceStop === 'function' ? options.confirmCutoverForceStop : null;
@@ -122,6 +127,7 @@ class RuntimeManager extends EventEmitter {
       stage,
       seq: Number.isInteger(progress.seq) ? progress.seq : null,
       total: Number.isInteger(progress.total) ? progress.total : null,
+      locale: this.resolvedLocale(),
     } : null;
     if (this._startupProgress === null && next === null) return;
     this._startupProgress = next;
@@ -161,6 +167,10 @@ class RuntimeManager extends EventEmitter {
   // connect('connect' | 'recover' | 'replace') -> { url, origin, version, source, refusal, refusalCode,
   //   notice, fallback, keepDocument, cookie }. Throws Error { code, diagnostics (report text), payload }.
   connect(intent = 'connect', options = {}) {
+    // A caller's own attempt replaces the reload probe. The probe's recover()
+    // does not, nor does a runtime apply: the probe idles while that runs and
+    // then picks up whatever daemon it left.
+    if (this._reloadProbe && !this._reloadProbe.inRecover && !this._applying) this.stopReloadProbe();
     if (this._connecting) return this._connecting;
     this._failure = null;
     this._setStartupProgress(null);
@@ -242,6 +252,7 @@ class RuntimeManager extends EventEmitter {
     const pinAtStart = this._pinned;
     const result = await this._runDaemonRecover('full-quit', { candidate, cache });
     const out = { ok: result.ok === true };
+    if (out.ok) this.stopReloadProbe();
     if (result.sub_reason) out.sub_reason = result.sub_reason;
     if (result.survivors) out.survivors = result.survivors;
     if (out.ok && pinAtStart && this._pinned === pinAtStart) {
@@ -284,6 +295,9 @@ class RuntimeManager extends EventEmitter {
   async recover() { return recovery.recover.call(this); }
   startWatch() { return recovery.startWatch.call(this); }
   stopWatch() { return recovery.stopWatch.call(this); }
+  startReloadProbe(options) { return recovery.startReloadProbe.call(this, options); }
+  stopReloadProbe() { return recovery.stopReloadProbe.call(this); }
+  reloadState() { return recovery.reloadState.call(this); }
   async loginLink(currentUrl) { return recovery.loginLink.call(this, currentUrl); }
   async redeemDrag(ticket) { return recovery.redeemDrag.call(this, ticket); }
   async runningSessions() { return recovery.runningSessions.call(this); }
