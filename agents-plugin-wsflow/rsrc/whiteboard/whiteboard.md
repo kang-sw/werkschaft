@@ -63,9 +63,9 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 - `wb:topic recap`: one-line situation summary; refresh on panel version, state change, or close (`""` clears; recap-only group OK; omission warns).
 - `wb:log`: one-line status milestone; folds to 1-line rows.
 - `wb:reply`: direct answer: 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns). Stays expanded inline and reopens closed topics.
-  - For comments/chat, use `about` to convey the user’s question and intent faithfully in 1–2 natural sentences that stand alone (3–4 lines, no hard breaks).
+  - For comments/chat, `about` faithfully conveys the question and intent in 1–2 natural, standalone sentences (3–4 lines, no hard breaks).
 - Longer/structured/multi-part → `wb:panel` (`title`) + brief `wb:reply` with `<ws:wref p="..."/>`.
-- Only `about`/`panel` (optional single trimmed UTF-8 lines ≤1024 B/≤128 B). No duplicate `about`/`panel`. Missing target warns but posts.
+- `wb:reply` allows only `about`/`panel` (optional single trimmed UTF-8 lines ≤1024 B/≤128 B). No duplicate `about`/`panel`. Missing target warns but posts.
   - Body: non-empty valid UTF-8 ≤65,536 B before/after `<` escaping; no `U+FDD0`.
   - No headings, tables, raw/block HTML, images, nested `<wb:*>`, active `<ws:view>`, non-`<ws:wref>` `<ws:*>`.
   - inert tag examples in Markdown code spans, fenced code, escaped/`<wb:raw>`/CDATA literals stay allowed.

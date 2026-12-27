@@ -87,11 +87,13 @@
 .wb-entry.panel:has(> .entry-panel[open]:not(.msg)) { margin: 6px 0; }
 .wb-entry.wb-paired-b.panel, .wb-entry.wb-paired-b.panel:has(> .entry-panel[data-open]) { margin: 3px 0; }
 .wb-paired-b:not(.historical) > .entry-panel:not([data-max]) { --wb-pnl-tone: var(--wb-turn); --wb-pnl-inner: var(--wb-panel-surface); border-radius: var(--wb-radius); background: var(--wb-turn); }
-.wb-entry.panel:not(.historical) > .entry-panel:not(.msg):not([data-max]) { --wb-pnl-tone: var(--wb-panel-surface); --wb-pnl-inner: transparent; border-radius: 10px; background: var(--wb-panel-surface); box-shadow: var(--wb-panel-surface-shadow); }
+.wb-entry.panel:not(.historical) > .entry-panel:not(.msg):not([data-max]) { --wb-pnl-tone: var(--wb-panel-surface); --wb-pnl-inner: transparent; border-radius: 10px; background: var(--wb-panel-surface); }
+.wb-entry.panel:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) { box-shadow: var(--wb-panel-surface-shadow); }
 .wb-entry.wb-paired-b:not(.historical) > .entry-panel:not(.msg):not([data-max]) { --wb-pnl-tone: color-mix(in srgb, var(--wb-muted) 44%, var(--wb-card)); background: var(--wb-turn); }
 .wb-paired-b:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > :is(.entry-panel-head:not(.wb-panel-stuck), .entry-panel-head:not(.wb-panel-stuck) ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-pnl-tone)); }
 .wb-paired-b:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]):has(> .entry-panel-head:not(.wb-panel-stuck):hover) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-pnl-tone)); }
-.wb-entry.panel:not(.historical):not(.wb-paired-b) > .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck) { border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-panel-surface)); }
+.wb-entry.panel:not(.historical):not(.wb-paired-b):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck) { border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-panel-surface)); }
+.wb-entry.panel:not(.historical):not(.wb-paired-b):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck):hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-panel-surface)); }
 .wb-entry.panel > .entry-panel:not([open]) > summary { border-radius: 10px; }
 .wb-entry.panel > .entry-panel > .entry-panel-head { padding-left: 14px; }
 .wb-entry.panel > .entry-panel > [data-panel-note-slot] { padding-left: calc(14px + var(--h-av, 18px) + 4px); }

@@ -288,13 +288,17 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .wb-asks :is(.card.policy, .arow[id^="item-"], .ckrow[id^="item-"]).wb-held { --band: color-mix(in srgb, var(--wb-muted) 30%, transparent); --on-band: var(--wb-muted-fg); background: color-mix(in srgb, var(--wb-turn) 35%, var(--wb-bg)); box-shadow: none; }
 .wb-asks .card.policy.wb-held > .cbar { background: var(--band); color: var(--on-band); }
 .wb-asks :is(.card.policy.wb-held > .cbar > .head, .card.policy.wb-held > .cbody, :is(.arow, .ckrow).wb-held .atext > :is(.head, .item-body), .wb-held > .item-views) { filter: grayscale(1); opacity: .4; transition: opacity .15s; }
-.wb-asks :is(.card.policy.wb-held > .cbar > .wb-acts, :is(.arow, .ckrow).wb-held > .item-actions) > :not(.wb-hold-toggle), .wb-asks :is(.arow, .ckrow).wb-held > label > input { filter: grayscale(1); opacity: .4; }
-.wb-asks :is(.card.policy, .arow, .ckrow).wb-held:is(:hover, :focus-within) :is(.cbar > .head, .cbody, .atext > .head, .atext > .item-body, .item-views, .wb-acts > :not(.wb-hold-toggle), .item-actions > :not(.wb-hold-toggle), label > input) { opacity: .72; }
+.wb-asks .card.policy.wb-held > .cbar > .wb-acts > :is(.wb-askjump, .note-toggle),
+.wb-asks :is(.arow, .ckrow).wb-held > .item-actions > :is(.wb-askjump, .no-toggle, .note-toggle),
+.wb-asks :is(.arow, .ckrow).wb-held > label > input { filter: grayscale(1); opacity: .4; }
+.wb-asks :is(.card.policy, .arow, .ckrow).wb-held:is(:hover, :focus-within) :is(.cbar > .head, .cbody, .atext > .head, .atext > .item-body, .item-views, .wb-acts > :is(.wb-askjump, .note-toggle), .item-actions > :is(.wb-askjump, .no-toggle, .note-toggle), label > input) { opacity: .72; }
 .wb-asks :is(.card.policy, .arow, .ckrow).wb-held .wb-hold-toggle[aria-pressed="true"] { display: inline-flex; flex: none; align-items: center; gap: 4px; width: auto; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); opacity: 1; filter: none; font: 600 11px/22px var(--wb-sans); transition: none; }
 .wb-asks :is(.card.policy, .arow, .ckrow).wb-held .wb-hold-toggle[aria-pressed="true"]::after { content: attr(aria-label); }
 
 /* kind name badges become icons (title and aria-label keep the name) */
 .wb-kind { display: inline-flex; flex: none; align-items: center; vertical-align: -2px; }
+/* Leave a real space before the title for copied text, inside the 6px gap. */
+.arow .ack .head > .wb-kind { margin-right: calc(6px - .25em); }
 .cbar .wb-kind { color: inherit; }
 .cbar .cls, .head:has(> .wb-kind) > .tag { display: none; }
 .wb-askjump { position: relative; align-self: center; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 22px; color: var(--wb-muted-fg); text-decoration: none; white-space: nowrap; }
