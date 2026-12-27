@@ -23,9 +23,10 @@ type CurlJobRequest struct {
 // CurlJobResult preserves the synchronous response fields while a job runs.
 type CurlJobResult struct {
 	wsdashboard.CurlResponse
-	State string `json:"state"`
-	JobID string `json:"curl_job_id,omitempty"`
-	Error string `json:"error,omitempty"`
+	State      string `json:"state"`
+	JobID      string `json:"curl_job_id,omitempty"`
+	ApprovalID string `json:"approval_id,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // CurlJobMetadata is the complete list and stop projection.

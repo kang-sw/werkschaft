@@ -254,8 +254,6 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	unimplementedKeys := []string{
 		wsconfig.ItemAgentTierRoutingDynamic,
-		wsconfig.ItemPrepareMode,
-		wsconfig.ItemPrepareTimeoutSec,
 	}
 	var panelCompanion []string
 	for _, row := range ui {
@@ -307,10 +305,12 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 			t.Fatalf("%s catalog row = %+v, want deprecated surface", key, row)
 		}
 	}
-	// workflow.mode is live on the settings panel: an absent surface means
-	// the panel (not unimplemented/deprecated), matching its live knob.
-	if row, ok := rows[wsconfig.ItemWorkflowMode]; !ok || row.Surface != "" {
-		t.Fatalf("%s catalog row = %+v, want panel surface (\"\")", wsconfig.ItemWorkflowMode, row)
+	// These keys are live on the settings panel: an absent surface means
+	// the panel (not unimplemented/deprecated), matching their live knobs.
+	for _, key := range []string{wsconfig.ItemWorkflowMode, wsconfig.ItemPrepareMode, wsconfig.ItemPrepareTimeoutSec} {
+		if row, ok := rows[key]; !ok || row.Surface != "" {
+			t.Fatalf("%s catalog row = %+v, want panel surface (\"\")", key, row)
+		}
 	}
 }
 
@@ -321,7 +321,6 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	}
 	hiddenKeys := []string{
 		wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier,
-		wsconfig.ItemPrepareMode, wsconfig.ItemPrepareTimeoutSec,
 	}
 	for _, key := range hiddenKeys {
 		entry := registryEntryByKey(key)

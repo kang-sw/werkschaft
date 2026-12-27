@@ -71,6 +71,35 @@
     "name": "do"
   },
   {
+    "description": "State what you are about to do and get the rules, tool signatures and notes that apply. Call it directly before starting a task or moving to its next step, then follow rules_verbatim. A BLOCK or REDIRECT status unlocks no tools; read situational_note. Text already delivered to this session is left out unless force_redeliver is true.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "force_redeliver": {
+          "description": "Send text again that this session already received.",
+          "type": "boolean"
+        },
+        "intent": {
+          "description": "What you are about to do, in one or two sentences.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key (auto-filled for hosted lead connections).",
+          "type": "string"
+        },
+        "step": {
+          "description": "Current workflow step, when one applies.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "intent"
+      ],
+      "type": "object"
+    },
+    "name": "prepare"
+  },
+  {
     "description": "Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {
@@ -6709,6 +6738,33 @@
     "name": "agent.revoke"
   },
   {
+    "description": "Answer one approval request from an agent working under you, such as a ws/curl request that needs a stored credential. Requires an open, writable top-level hosted lead session and its own session_key; subagents cannot answer. The request reaches you as a system notice with facts the daemon derived: check them against the work you delegated. approve true allows that exact request once; false is final. Unanswered requests go to the user. An approval_id that is unknown, expired, already answered or meant for another session is refused.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_id": {
+          "description": "From the approval request notice.",
+          "type": "string"
+        },
+        "approve": {
+          "description": "true allows this exact request once; false denies it.",
+          "type": "boolean"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "approval_id",
+        "approve"
+      ],
+      "type": "object"
+    },
+    "name": "agent.decide_approval"
+  },
+  {
     "description": "Run gotto-hando on this opted-in top-level lead's local or bound-SSH remote desktop; start with [\"--help\"] and batch GUI actions. Separate live local/remote toggles cancel calls on OFF; read-only leads and children are refused. Omit target when only one is ON, require it when both are ON; refused targets never fall back, and if a server rejects target as unknown do not retry without it (that hits local). No shell; args[0] is always \"local\". Remote runs via the remote user's GUI gotto-hando --bridge (-f files upload; in-sequence file refs resolve remotely). Never auto-replayed on disconnect/timeout: inspect read-only (qinfo/capture) first in case keys remain held. Keeps output and up to 4 PNGs; 300s default (540s max; shorter in ws/do).",
     "inputSchema": {
       "properties": {
@@ -6862,7 +6918,7 @@
     "name": "transcript.read"
   },
   {
-    "description": "Writable hosted sessions. URL or domain+path. Slow requests detach. Stored auth slots: top-level leads only. See ws/doc.",
+    "description": "Writable hosted sessions. URL or domain+path. Slow requests detach. Stored auth slots: leads; subagents need approval. See ws/doc.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

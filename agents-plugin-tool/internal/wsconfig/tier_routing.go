@@ -84,6 +84,18 @@ func (b TierBundle) slot(size string) (TierSlot, bool) {
 	return TierSlot{Harness: b.Harness, Provider: b.Provider, Model: b.Model, Effort: b.Effort}, true
 }
 
+// IsTierPin recognizes concrete model pins in either scope. Only these
+// single-slot bundles can be authored locally in a Project. A prefixed
+// multi-slot bundle remains an ordinary bundle, even with just one size.
+func IsTierPin(name string, bundle TierBundle) bool {
+	suffix, ok := strings.CutPrefix(name, "ws-pin-")
+	if !ok || !tierSlugPattern.MatchString(suffix) || bundle.Slots != nil {
+		return false
+	}
+	slot, _ := bundle.slot("")
+	return normalizeTierSlot(&slot) == nil
+}
+
 // TierRouting is agent.tier_routing's value. Nodes maps a node name to its
 // pointer overrides, keyed by "*" (the default pointer) or a canonical size
 // (a per-size exception). An entry for a built-in node overlays its

@@ -24,6 +24,7 @@ type curlPayload struct {
 	body        io.Reader
 	contentType string
 	size        int64
+	fileBytes   int64 // raw input files, before encoding
 	session     CurlSession
 	req         CurlRequest
 	root        string
@@ -33,7 +34,23 @@ type curlPayload struct {
 
 func (p *curlPayload) close() { p.body = nil }
 
+// setContentType adds the generated type; a multipart one carries the boundary
+// and always wins over the caller's.
+func (p *curlPayload) setContentType(header http.Header) {
+	if p.contentType != "" && (header.Get("Content-Type") == "" || strings.HasPrefix(p.contentType, "multipart/")) {
+		header.Set("Content-Type", p.contentType)
+	}
+}
+
 func prepareCurlPayload(ctx context.Context, session CurlSession, req CurlRequest) (*curlPayload, error) {
+	return buildCurlPayload(ctx, session, req, nil)
+}
+
+// buildCurlPayload is prepareCurlPayload that also feeds digest, when present,
+// with what determines the payload: the encoded body before substitution and,
+// in order, each file's descriptor, resolved path, media type and the bytes
+// read. The multipart boundary is random and stays out.
+func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest, digest *curlDigest) (*curlPayload, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -118,6 +135,11 @@ func prepareCurlPayload(ctx context.Context, session CurlSession, req CurlReques
 			return nil, errors.New("declared file placeholder is absent from body")
 		}
 	}
+	digest.text(p.output)
+	digest.flags(req.Body != nil)
+	digest.text(contentType)
+	digest.data(body)
+	digest.numbers(uint64(len(req.Files)))
 	var result curlBoundedBuffer
 	result.limit = curlPayloadCap
 	var form *multipart.Writer
@@ -198,6 +220,8 @@ func prepareCurlPayload(ctx context.Context, session CurlSession, req CurlReques
 		if err != nil {
 			return nil, err
 		}
+		digest.text(entry.As, entry.Field, entry.MIME, entry.Placeholder, entry.Path, target, mediaType)
+		digest.data(data)
 		if multipartMode {
 			name := filepath.Base(target)
 			if !curlHeaderText(name) {
@@ -254,7 +278,7 @@ func prepareCurlPayload(ctx context.Context, session CurlSession, req CurlReques
 		p.body = bytes.NewReader(result.Bytes())
 		p.size = int64(result.Len())
 	}
-	p.contentType = contentType
+	p.contentType, p.fileBytes = contentType, rawTotal
 	return p, nil
 }
 

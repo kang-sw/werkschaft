@@ -187,6 +187,7 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 	}
 	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
 	r.addCurlJobCounts(next, nextAgent)
+	r.addApprovalCounts(next, nextAgent)
 	r.exec.live.Store(&next)
 	r.exec.liveAgent.Store(&nextAgent)
 	r.exec.liveUser.Store(&nextUser)
@@ -280,6 +281,7 @@ func (r *Runner) ExecJobsChanged() {
 	}
 	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
 	r.addCurlJobCounts(next, nextAgent)
+	r.addApprovalCounts(next, nextAgent)
 	var prev, prevAgent map[string]int
 	if p := r.exec.live.Swap(&next); p != nil {
 		prev = *p

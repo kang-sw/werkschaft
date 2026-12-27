@@ -7,6 +7,7 @@ import (
 )
 
 // Config writers invalidate all daemon servers without changing persisted data.
+// The prepare.mode memo follows the same generation.
 var webResearchConfigGeneration atomic.Uint64
 
 type webResearchMemoKey struct {

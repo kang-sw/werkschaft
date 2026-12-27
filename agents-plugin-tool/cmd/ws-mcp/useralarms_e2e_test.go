@@ -22,6 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -145,7 +146,8 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(cfg, "small", "", "test-small", wsagent.BackendClaude, "low"); err != nil {
 		t.Fatal(err)
 	}
-	f.backend.handler = func(_ *companionTestProc, text string) { f.sends <- text }
+	// Assertions cover alarm and user payloads, not the mail ambient trailer.
+	f.backend.handler = func(_ *companionTestProc, text string) { f.sends <- wsmailbox.StripMailAmbient(text) }
 	regs := wsagent.BuiltinBackendRegistrations()
 	reg := regs[wsagent.BackendClaude]
 	reg.Backend = wsagent.WrapDurableBackend(f.backend)

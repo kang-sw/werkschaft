@@ -5,7 +5,8 @@
 // frontend/src/http-auth-requests-model.ts): filter counts and search, the
 // read-only linked OpenRouter row, trusted-only modal opens, the inline
 // 1.5s hold-confirm delete strip (trusted gesture, DOM exclusion, single-use
-// nonce then delete), failure reporting, and refresh on ws:http-auth-changed.
+// nonce then delete), failure reporting, refresh on ws:http-auth-changed, and
+// the per-slot approval delegation switch.
 // Each test builds its own fake DOM, fetch router, and window.
 'use strict';
 
@@ -43,12 +44,12 @@ function harness(routes, extra) {
     calls.push({ method, path: p, body });
     const handler = routes[method + ' ' + p];
     assert.ok(handler, 'unexpected request ' + method + ' ' + p);
-    const r = typeof handler === 'function' ? handler(body) : Array.isArray(handler) ? handler.shift() : handler;
+    const r = await (typeof handler === 'function' ? handler(body) : Array.isArray(handler) ? handler.shift() : handler);
     if (r === 'network') throw new Error('offline');
     const status = r.status || 200;
     return { ok: status < 300, status, json: async () => r.data };
   };
-  const { tr } = makeTr(EN);
+  const { tr } = makeTr((extra && extra.table) || EN);
   const opened = [];
   const sections = [];
   const holds = [];
@@ -273,4 +274,178 @@ test('load failures surface as an alert without losing the panel', async () => {
   await waitUntil('network failure', () => h.count('GET', '/slots') === 2 && /Could not load slots/.test(h.q('.hs-status').textContent));
   const text = all(h.root).map((n) => n.textContent).join('\n');
   assert.ok(!/undefined|\{0\}/.test(text), 'no placeholder leaks');
+});
+
+// --- approval delegation ----------------------------------------------------
+
+const delegate = (h, id) => h.key('delegable:' + id);
+const switches = (h) => h.root.querySelectorAll('.hs-delegate');
+const status = (h) => h.q('.hs-status');
+
+// A daemon whose GET /slots reads back whatever `delegation` currently holds.
+function delegationDaemon(delegation, routes, extra) {
+  const d = { delegation };
+  d.get = () => ({ data: { slots: slots(), delegation: JSON.parse(JSON.stringify(d.delegation)) } });
+  d.h = harness(Object.assign({ 'GET /slots': d.get }, routes), extra);
+  return d;
+}
+
+async function openPanel(h) {
+  await h.panel.open();
+  assert.equal(rows(h).length, 3);
+}
+
+const ALL_OFF = () => ({ 's-gh': { delegable: false }, 's-int': { delegable: false }, 'provider:openrouter': { delegable: false } });
+const posted = (h) => h.calls.filter((c) => c.method === 'POST');
+
+test('a daemon without delegation metadata shows no switches', async () => {
+  const h = harness({ 'GET /slots': { data: { slots: slots() } } });
+  await openPanel(h);
+  assert.equal(switches(h).length, 0);
+  assert.equal(h.q('.hs-delegation'), null);
+  assert.equal(h.key('edit:s-int').disabled, false);
+});
+
+test('linked and stored slots show their own switch state and fail closed without one', async () => {
+  const d = delegationDaemon({ 's-gh': { delegable: true }, 'provider:openrouter': { delegable: true, unavailable: true } });
+  const h = d.h;
+  await openPanel(h);
+  assert.equal(switches(h).length, 3);
+  const state = (id) => [delegate(h, id).getAttribute('role'), delegate(h, id).getAttribute('aria-checked'), delegate(h, id).disabled];
+  assert.deepEqual(state('s-gh'), ['switch', 'true', false]);
+  assert.deepEqual(state('s-int'), ['switch', 'false', true], 'a missing entry is unavailable');
+  assert.deepEqual(state('provider:openrouter'), ['switch', 'false', true]);
+  for (const wrap of h.root.querySelectorAll('.hs-delegation')) assert.equal(wrap.getAttribute('data-ws-dom-exclude'), '1');
+  assert.equal(h.root.querySelectorAll('.hs-delegation').length, 3);
+  delegate(h, 's-int').fire('click', ev(true));
+  delegate(h, 'provider:openrouter').fire('click', ev(true));
+  delegate(h, 's-gh').fire('click', ev(false));
+  assert.equal(posted(h).length, 0);
+});
+
+test('a trusted toggle posts nonce then setting and shows only what the daemon reads back', async () => {
+  for (const [id, from] of [['s-int', false], ['provider:openrouter', false], ['s-gh', true]]) {
+    let release;
+    const initial = ALL_OFF();
+    initial[id] = { delegable: from };
+    const d = delegationDaemon(initial, {
+      'POST /delegation-nonce': () => new Promise((resolve) => { release = resolve; }),
+      'POST /delegation': (body) => { d.delegation[body.slot_id] = { delegable: body.delegable }; return { data: { ok: true } }; },
+    });
+    const h = d.h;
+    await openPanel(h);
+    const node = delegate(h, id);
+    node.focus();
+    click(node);
+    assert.equal(node.getAttribute('aria-checked'), String(from), 'no optimistic state');
+    assert.ok(switches(h).every((b) => b.disabled), 'one write at a time');
+    for (const b of switches(h)) b.fire('click', ev(true));
+    // A redraw while the write is in flight keeps every switch locked.
+    click(h.q('[data-hs-filter="all"]'));
+    assert.ok(switches(h).every((b) => b.disabled));
+    delegate(h, id).focus();
+    assert.equal(h.count('POST', '/delegation-nonce'), 1);
+    await waitUntil('nonce requested', () => !!release);
+    release({ data: { nonce: 'n-' + id } });
+    await waitUntil('readback drawn', () => !!delegate(h, id) && delegate(h, id).getAttribute('aria-checked') === String(!from));
+    assert.deepEqual(posted(h), [
+      { method: 'POST', path: '/delegation-nonce', body: { slot_id: id } },
+      { method: 'POST', path: '/delegation', body: { slot_id: id, delegable: !from, nonce: 'n-' + id } },
+    ]);
+    assert.equal(h.count('GET', '/slots'), 2);
+    assert.equal(delegate(h, id).disabled, false);
+    assert.equal(h.doc.activeElement, delegate(h, id), 'focus follows the redrawn switch');
+    assert.equal(status(h).hidden, true);
+    assert.equal(h.opened.length, 0, 'no secret re-entry');
+  }
+});
+
+test('a failed or unconfirmed toggle alerts and reads the setting back', async () => {
+  const cases = [
+    { nonce: { status: 403, data: { error: 'forbidden' } } },
+    { nonce: { data: {} } },
+    { nonce: 'network' },
+    { nonce: { data: { nonce: 'n' } }, write: { status: 409, data: { error: 'stale' } } },
+    // The write landed but its response was lost.
+    { nonce: { data: { nonce: 'n' } }, write: 'network', applied: true },
+  ];
+  for (const c of cases) {
+    const d = delegationDaemon(ALL_OFF(), {
+      'POST /delegation-nonce': c.nonce,
+      'POST /delegation': () => { if (c.applied) d.delegation['s-int'] = { delegable: true }; return c.write; },
+    });
+    const h = d.h;
+    await openPanel(h);
+    click(delegate(h, 's-int'));
+    await waitUntil('failure shown after readback', () => h.count('GET', '/slots') === 2 && status(h).getAttribute('role') === 'alert');
+    assert.equal(status(h).hidden, false);
+    assert.equal(status(h).textContent, EN['js.http_auth.delegation.failed']);
+    assert.equal(delegate(h, 's-int').getAttribute('aria-checked'), String(!!c.applied));
+    assert.equal(delegate(h, 's-int').disabled, false);
+    assert.equal(h.count('POST', '/delegation'), c.write ? 1 : 0, 'no write without a nonce');
+  }
+});
+
+test('a failed readback removes the switches rather than showing an old setting', async () => {
+  const h = harness({
+    'GET /slots': [{ data: { slots: slots(), delegation: ALL_OFF() } }, 'network'],
+    'POST /delegation-nonce': { data: { nonce: 'n' } },
+    'POST /delegation': { data: { ok: true } },
+  });
+  await openPanel(h);
+  click(delegate(h, 's-int'));
+  await waitUntil('readback failure', () => status(h).getAttribute('role') === 'alert');
+  assert.equal(switches(h).length, 0);
+  assert.equal(rows(h).length, 3);
+});
+
+test('retained switches are inert after a redraw or teardown, and reopening recovers', async () => {
+  let release;
+  const d = delegationDaemon(ALL_OFF(), {
+    'POST /delegation-nonce': () => new Promise((resolve) => { release = resolve; }),
+    'POST /delegation': { data: { ok: true } },
+  });
+  const h = d.h;
+  await openPanel(h);
+  const redrawn = delegate(h, 's-int');
+  await h.panel.refresh();
+  assert.notEqual(delegate(h, 's-int'), redrawn);
+  redrawn.fire('click', ev(true));
+  assert.equal(posted(h).length, 0);
+  const closed = delegate(h, 's-int');
+  h.panel.teardown();
+  closed.fire('click', ev(true));
+  assert.equal(posted(h).length, 0);
+
+  await openPanel(h);
+  click(delegate(h, 's-int'));
+  await waitUntil('nonce requested', () => !!release);
+  h.panel.teardown();
+  const reads = h.count('GET', '/slots');
+  release({ data: { nonce: 'n' } });
+  await waitUntil('write sent', () => h.count('POST', '/delegation') === 1);
+  assert.equal(h.count('GET', '/slots'), reads, 'a closed panel does not read back');
+  // Opening reads again; the finished write must not leave the switches locked.
+  await openPanel(h);
+  await waitUntil('usable switches', () => !delegate(h, 's-int').disabled);
+  assert.equal(status(h).hidden, true);
+});
+
+test('switches and failures render from every active locale table', async () => {
+  const dir = path.join(__dirname, '../../wsi18n/tables');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+  assert.equal(files.length, 11);
+  for (const file of files) {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const d = delegationDaemon({ 's-gh': { delegable: false }, 's-int': { delegable: false, unavailable: true } },
+      { 'POST /delegation-nonce': { status: 500, data: {} } }, { table });
+    const h = d.h;
+    await openPanel(h);
+    assert.ok(delegate(h, 's-gh').textContent === table['js.http_auth.delegation.label'], file);
+    click(delegate(h, 's-gh'));
+    await waitUntil(file + ' failure shown', () => status(h).textContent === table['js.http_auth.delegation.failed']);
+    const text = all(h.root).map((n) => n.textContent + ' ' + Object.values(n.attrs).join(' ')).join('\n');
+    assert.ok(text.includes(table['js.http_auth.delegation.unavailable']), file);
+    assert.doesNotMatch(text, /\{[0-9]+\}|undefined|js\.http_auth/, file);
+  }
 });

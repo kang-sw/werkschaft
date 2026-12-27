@@ -514,6 +514,7 @@ func (c *conv) sendRestoredSlotContinuation(prompt string, internal, idleContinu
 	if c.proc == nil {
 		return errors.New("target process not running")
 	}
+	var denial bool
 	if err := c.sendStandalonePrompt(!internal, func() error {
 		if c.compactNote != "" {
 			note := c.renderPendingNote(c.compactNote)
@@ -526,11 +527,14 @@ func (c *conv) sendRestoredSlotContinuation(prompt string, internal, idleContinu
 		}
 		if c.rec.Lead {
 			prompt = c.appendAmbient(prompt, c.rec.WhiteboardOnly)
+		} else if !internal {
+			prompt, denial = c.continuationDenial(prompt)
 		}
 		return c.sendNativePrompt(prompt)
 	}); err != nil {
 		return err
 	}
+	c.restartDenialCarried(denial)
 	c.clearPendingNote()
 	if c.rec.PendingCompaction != nil {
 		c.update(func(r *Record) { r.PendingCompaction = nil })

@@ -4,7 +4,7 @@ declare namespace ws {
     /**
      * Requires a companion-work lead and a memo host. Dashboard Memo displays the same machine-wide list in every workspace.
      * @tier 2
-     * @brief List all Dashboard Memos shared across workspaces on this machine.
+     * @brief List machine-wide Dashboard Memos.
      */
     function list(args: {
       /**
@@ -25,7 +25,7 @@ declare namespace ws {
      * Requires a companion-work lead and a memo host. Creates a memo shared across all workspaces and broadcasts it live to open dashboard tabs.
      * @returnShape { memo: { id: string; text: string; }; count: number }
      * @tier 2
-     * @brief Add a machine-wide Dashboard Memo and notify open tabs.
+     * @brief Add a machine-wide Dashboard Memo.
      */
     function add(args: {
       /**
@@ -50,7 +50,7 @@ declare namespace ws {
      * Requires a companion-work lead and a memo host. Replaces the memo across all workspaces and broadcasts the change live to open dashboard tabs.
      * @returnShape { memo: { id: string; text: string; }; count: number }
      * @tier 2
-     * @brief Edit a machine-wide Dashboard Memo by ID and notify open tabs.
+     * @brief Edit a machine-wide Dashboard Memo by ID.
      */
     function edit(args: {
       /**
@@ -79,7 +79,7 @@ declare namespace ws {
      * Requires a companion-work lead and a memo host. Removes the memo across all workspaces and broadcasts the deletion live to open dashboard tabs.
      * @returnShape { deleted_id: string; count: number }
      * @tier 2
-     * @brief Delete a machine-wide Dashboard Memo by ID and notify open tabs.
+     * @brief Delete a machine-wide Dashboard Memo by ID.
      */
     function delete_(args: {
       /**

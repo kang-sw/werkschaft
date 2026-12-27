@@ -721,4 +721,12 @@ var schema = []string{
 		notified INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS http_auth_proposals_delivered ON http_auth_proposals(decided_at DESC, id) WHERE notified = 1`,
+	// Type 2 owner setting per HTTP auth slot, kept out of the sealed slot
+	// file, whose older readers refuse unknown members. T0 additive table:
+	// SchemaVersion stays 1 so older schema-1 binaries ignore and preserve it.
+	// Never add it to keyedTables: a legacy reimport has no such setting.
+	`CREATE TABLE IF NOT EXISTS http_auth_delegation (
+		slot_id TEXT PRIMARY KEY,
+		delegable INTEGER NOT NULL DEFAULT 0 CHECK(delegable IN (0, 1))
+	)`,
 }

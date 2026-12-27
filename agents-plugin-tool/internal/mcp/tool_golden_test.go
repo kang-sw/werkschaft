@@ -48,8 +48,8 @@ func TestToolsGoldenParity(t *testing.T) {
 	if err := json.Unmarshal(encoded, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(want) != 188 || len(got) != len(want) {
-		t.Fatalf("tool count: golden=%d current=%d; want 188\nregenerate with %s after reviewing the catalog diff", len(want), len(got), regenToolsGoldenHint)
+	if len(want) != 190 || len(got) != len(want) {
+		t.Fatalf("tool count: golden=%d current=%d; want 190\nregenerate with %s after reviewing the catalog diff", len(want), len(got), regenToolsGoldenHint)
 	}
 	for i := range want {
 		if !reflect.DeepEqual(want[i], got[i]) {

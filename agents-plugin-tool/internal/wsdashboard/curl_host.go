@@ -12,13 +12,18 @@ import (
 // PrepareCurl validates req and pins its target and credential binding without
 // network access, credential reads, or session file access. A refused slot
 // fails here, before the caller detaches the transfer. The transfer owns req
-// until Run returns.
+// until Run returns. It has a Preflight only when the session needs an approval
+// to use the slot; Run then sends nothing without one.
 func (d *Daemon) PrepareCurl(session CurlSession, req CurlRequest) (CurlTransfer, error) {
 	x, err := d.prepareCurl(session, req)
 	if err != nil {
 		return CurlTransfer{}, err
 	}
-	return CurlTransfer{Check: x.check, Run: x.run}, nil
+	transfer := CurlTransfer{Check: x.check, Run: x.run}
+	if x.needsApproval() {
+		transfer.Preflight = x.preflight
+	}
+	return transfer, nil
 }
 
 // RunCurl prepares and runs one request in a single call. Managed credentials,

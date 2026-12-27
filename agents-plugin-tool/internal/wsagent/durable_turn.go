@@ -194,9 +194,11 @@ func (c *conv) compactDurableContinue() bool {
 		return true
 	}
 	if committed {
+		c.restartDenialCarried(input.denial)
 		c.compactCutResume = false
 		c.acceptPendingCompactionNote() // the committed journal retains the exact rendered input for retry
-		c.compactNote = ""              // delivery is acknowledged by submitDurableTurn, including retries
+		c.clearRestoreID()
+		c.compactNote = "" // delivery is acknowledged by submitDurableTurn, including retries
 		c.compactNoteStatic = ""
 		c.compactInternalTurn, c.compactResumeInternal = false, false
 	}

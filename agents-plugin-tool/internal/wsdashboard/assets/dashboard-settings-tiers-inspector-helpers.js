@@ -2,7 +2,7 @@
 // A node shows its default pointer and, behind a switch, one row per size
 // exception. Each pointer names a tier target (a group, harness slot, or bundle;
 // options that would close a cycle or pass the hop limit are disabled) or a
-// concrete harness, model, and effort, which Global stores as a ws-pin-<id>
+// concrete harness, model, and effort, stored in this scope as a ws-pin-<id>
 // bundle (tier-pins.ts). Below them sit the live trace and, for your own groups,
 // delete. Every change is an edit of the draft through the host; nothing here
 // writes or resolves. A choice that is not routing yet (a mode just picked,
@@ -17,7 +17,6 @@
   const say = (key, fallback, ...args) => G.text(key, fallback, ...args);
   const el = G.el, btn = G.btn, dispHarness = G.dispHarness, dispToken = G.dispToken, pinLabel = G.pinLabel;
   const RETIRED = "pi";
-  const SCOPE_HINT_ID = "tr-concrete-scope-hint";
   // Set while a panel is replaced by its own newer rendering, when losing focus
   // is not the user leaving a field.
   let rebuilding = false;
@@ -136,19 +135,15 @@
     });
     if (pins) {
       const concrete = add("concrete", say("js.settings.tier_routing.insp.mode.concrete", "Concrete"), say("js.settings.tier_routing.insp.mode.concrete_hint", "Pick a harness, model, and effort directly"), function () { hold("concrete"); });
-      if (!canAuthor(host)) {
-        concrete.disabled = true;
-        if (host.S.scope === "project") concrete.setAttribute("aria-describedby", SCOPE_HINT_ID);
-      }
+      concrete.disabled = !canAuthor(host);
     }
     return seg;
   }
   function hasDefault(node, selector) {
     return Boolean(node.pointers["*"] || (node.defaults && (node.defaults["*"] || node.defaults[selector])));
   }
-  // Global alone may store bundles, so only its pointers can name a new concrete model.
   function canAuthor(host) {
-    return Boolean(host.editable && host.S.scope === "global" && window.WsTierPins && window.WsTierBundleModal && window.WsTierBundleModal.buildSlotControls);
+    return Boolean(host.editable && window.WsTierPins && typeof window.WsTierBundleModal?.buildSlotControls === "function");
   }
 
   // tierRow is one tier pointer: a target select and, for a node or harness
@@ -319,6 +314,18 @@
     return out;
   }
 
+  // The effective view can hide a shadowed Global name. Keep both layers'
+  // saved and working names reserved across edits, including a staged rename.
+  function scopeNames(scope) {
+    const names = new Set();
+    for (const routing of [scope.saved, scope.cur]) {
+      for (const name of Object.keys(routing?.nodes || {})) names.add(name);
+      for (const name of Object.keys(routing?.bundles || {})) names.add(name);
+    }
+    if (scope.pendingRename) names.add(scope.pendingRename.from);
+    return names;
+  }
+
   // concreteRows edits one concrete model. Input that is not complete yet waits
   // in the editor state; once it is valid, the bundle and its pointer are one edit.
   function concreteRows(host, node, selector, st) {
@@ -328,7 +335,10 @@
       value.title = value.textContent;
       return [value];
     }
-    const S = host.S, global = S.scopes.global, held = host.inspectorState.pending;
+    const S = host.S, active = S.scopes[S.scope], held = host.inspectorState.pending;
+    const externalRefs = (name) => pins.externalRefs(S.view, name, S.scope);
+    const draft = S.scope === "project" && S.view.inherits ? S.view.routing : active.cur;
+    const refs = st.pin ? pins.countRefs(draft, st.pin.name) + externalRefs(st.pin.name) : 0;
     const slot = Object.assign({}, st.pending ? st.pending.slot : pins.slotOf(st.pin));
     let basis = st.basis, stored = st.pin ? JSON.stringify(pins.slotOf(st.pin)) : "";
     const msg = el("p", "tr-row-msg");
@@ -352,18 +362,21 @@
       if (value === stored) { held.delete(st.key); return false; }
       let done = null;
       host.edit(tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), pinLabel(slot)), function (r) {
+        const globalNames = scopeNames(S.scopes.global), taken = scopeNames(S.scopes.project);
+        for (const bundle of S.view.global_bundles || []) globalNames.add(bundle.name);
+        for (const name of globalNames) taken.add(name);
+        for (const node of S.view.nodes) taken.add(node.name);
+        for (const bundle of S.view.bundles || []) taken.add(bundle.name);
         done = pins.writePin(r, {
-          node: node.name, selector: selector, slot: slot,
-          taken: S.view.nodes.map(function (n) { return n.name; })
-            .concat(Object.keys((global.saved && global.saved.bundles) || {}), (S.view.bundles || []).map(function (b) { return b.name; }), global.pendingRename ? [global.pendingRename.from] : []),
-          externalRefs: function (name) { return pins.externalRefs(S.view, name); }
+          node: node.name, selector: selector, slot: slot, scope: S.scope,
+          view: S.view, globalNames, taken, externalRefs
         });
         // Further input before the daemon's preview arrives continues from here.
         basis = basisOf(done.name, r.bundles[done.name]);
         stored = JSON.stringify(pins.slotOf(r.bundles[done.name]));
         held.delete(st.key);
       });
-      if (done && done.action === "copied") host.toast(say("js.settings.tier_routing.insp.concrete.detached", "{0} now has its own copy. The other pointers keep the previous model.", pointerLabel(node, selector)), "ok", true);
+      if (done && done.action === "copied" && refs > 1) host.toast(say("js.settings.tier_routing.insp.concrete.detached", "{0} now has its own copy. The other pointers keep the previous model.", pointerLabel(node, selector)), "ok", true);
       return Boolean(done);
     }
     controls = ownControls(window.WsTierBundleModal.buildSlotControls(slot, {
@@ -388,9 +401,8 @@
     sync();
     const out = [box, msg];
     if (st.pin) {
-      const refs = pins.countRefs(global.cur, st.pin.name) + pins.externalRefs(S.view, st.pin.name);
       if (refs > 1) out.push(el("p", "hint tr-cx-shared", say("js.settings.tier_routing.insp.concrete.shared_hint", "{0} pointers use this model. Editing gives this one its own copy.", refs)));
-      else if (own(global.saved && global.saved.bundles, st.pin.name)) out.push(el("p", "hint tr-cx-saved", say("js.settings.tier_routing.insp.concrete.saved_hint", "Saved in Global. Edits also reach projects that point at it.")));
+      else if (S.scope === "global" && own(active.saved?.bundles, st.pin.name)) out.push(el("p", "hint tr-cx-saved", say("js.settings.tier_routing.insp.concrete.saved_hint", "Saved in Global. Edits also reach projects that point at it.")));
     }
     return out;
   }
@@ -446,7 +458,6 @@
   }
 
   window.WsTierInspectorHelpers = {
-    SCOPE_HINT_ID,
     setRebuilding: function (v) { rebuilding = Boolean(v); },
     beginCollect: function () { const outer = collecting, owned = []; collecting = owned; return { outer: outer, owned: owned }; },
     endCollect: function (box, tok) { collecting = tok.outer; if (tok.owned.length) panelDisposers.set(box, tok.owned); },

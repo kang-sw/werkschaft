@@ -10,7 +10,7 @@
   const tr = (...args) => window.wsT(...args);
   const say = (key, fallback, ...args) => G.text(key, fallback, ...args);
   const el = G.el, btn = G.btn, dispToken = G.dispToken;
-  const { SCOPE_HINT_ID, disposePanel, ctl, slug, overriddenSizes, pointerState, forget, modeControl, pointerRows, bundleFirst } = H;
+  const { disposePanel, ctl, slug, overriddenSizes, pointerState, forget, modeControl, pointerRows, bundleFirst } = H;
 
   // exceptions puts the size rows behind a switch. Stored exceptions keep it on;
   // turning it off with any stored asks first, then clears them as one edit.
@@ -95,12 +95,6 @@
     starHead.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));
     if (starMode) starHead.append(starMode);
     body.append(starHead, ...pointerRows(host, node, "*", star));
-    if (host.editable && host.S.scope === "project" && window.WsTierPins) {
-      const hint = el("p", "hint tr-cx-scope", say("js.settings.tier_routing.insp.concrete.global_only", "Concrete models are set in Global scope."));
-      hint.id = SCOPE_HINT_ID;
-      if (host.canEditGlobal) hint.append(ctl(btn("btn ghost tr-open-scope", tr("js.settings.tier_routing.open_scope", tr("js.settings.tier_routing.scope.global")), function () { host.editGlobal(""); }), "scope:global"));
-      body.append(hint);
-    }
     if (!single && star.mode !== "concrete") {
       const starDec = M.decode(star.pointer, view);
       const noneOk = node.kind === "user" || !(node.defaults && node.defaults["*"]);

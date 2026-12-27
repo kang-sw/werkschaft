@@ -14,6 +14,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 5eed3b21f402e858
 sage-review-completeness-reviewed: 5eed3b21f402e858
 promoted: 2026-12-27
+completed: 2026-12-28
 ---
 
 # `ws/prepare` Core Engine, Mode-Scoped Palette, `sessions.db` Ledger, Shadow Mode & Read-Time Memory
@@ -325,6 +326,43 @@ Verified seams on `develop` (`182ffd47e3` / `4e8af78ace`, 2026-12-27):
    - Offline deterministic gate: `go -C agents-plugin-tool test ./internal/mcp -run '^TestPrepareFidelityDeterministic$'` verifying **0% normative prose distortion**, **0 early unlocks** on `BLOCK`/`REDIRECT`, **0 mode-palette leaks**, and accurate step-delta delivery.
    - Live small-model gate: `go -C agents-plugin-tool test -tags=live_prepare_fidelity ./internal/mcp -run '^TestPrepareFidelityLive$'` running `N = 3` trials per available model (`agy.small`, `claude.small`, `codex.small`), verifying 0% prose distortion, 0 early unlocks, 0 palette leaks, and V2 median score `>=` paired V1 median score for every evaluated model (recording unavailable models as unverified; requiring `>= 2` reachable models or escalating to lead).
 
+### Result (42ec42b594) - 2026-12-28
+
+**What landed (branch `impl/develop/plug-party-shy`, base `7b245edb6e`, code head `42ec42b594`, 12 commits / 104 files across Phases 1–2):**
+1. **`2e3ce5b0d6` — Spine types, turn-activity hook & compaction metadata:** Added `PrepareLedger` / `PrepareSelectorOutput` / `PrepareResponse` types (`internal/mcp/prepare_types.go`), `OnTurnActivity` hook in `EphemeralPool` (`internal/wsagent/ephemeral_pool*.go`), and pending compaction restore identity plumbing (`internal/wsagent/compaction_restore.go`, `compaction_events.go`, `compaction_restore_id_test.go`).
+2. **`8931400cd7` — Direct Tier-0 `ws/prepare` registration, off-mode gating & settings un-hide:** Added `ws/prepare` schema in `internal/mcp/toolsot/` (`<= 1,450 B` wire schema, `<= 80 B` brief), regenerated `tools_generated.go`, `tools_golden.json`, and `testdata/return-shapes/baseline.json`; wired `isCodeModeTier0Tool`, `isDirectTool`, `wsagent/builtin.go` (`ChildSafeWSTools`/`AgentWSTools`/`workerWorkflowTools`), off-mode gating across `filteredToolsFor`, `codeModeVisibleTools` (with `prepare.mode` in catalog cache key), and `ws/do` bindings (`prepare_disabled` error when `off`); un-hid `prepare.mode` (advertising `off`/`shadow`, accepting legacy `enforce` with `"not enforced yet"` warning and dashboard read-only hint per `(117)`) and `prepare.timeout_sec` across `config_registry*.go`, `dashboard-settings-catalog.json`, `wsi18n`, and `prepare_visibility_test.go`; appended T0 compat Row 126 to `ai-docs/manuals/release-compatibility.md` (`Main` renumbers on merge).
+3. **`cff817a04d` — `sessions.db` T0 `prepare_state` ledger & multi-hook compaction reset:** Added nullable `prepare_state` column on `sessions` keeping `sessionDBSchemaVersion = 1` (checking column existence before `BEGIN IMMEDIATE` per `d2e375e23b`), atomic RMW `PrepareLedger` transactions under `db.mu` (`prepare_ledger.go`), `PublishCloneStores` omission (`NULL` on clone), compaction-only resets across `RenderHostedRestoreBundle` (deduplicated by restore identity, untouched on `cause == "restart"`), `handleCompact` (target session key), and external `workflow_manual`/`workflow_state` revive, plus `v0.56.2` 15-column backward-compat writer & open-classifier tests (`prepare_ledger_test.go`).
+4. **`97b0694acb` — Post-pipeline rendered part capture, chunking, downstream-neutral catalog & mode-scoped palette:** Captured post-pipeline rendered verbatim parts across `wsrsrc`/`workflow_manual_render.go`/`whiteboard_text.go`/`playbook_render.go`/`playbook_tools.go` keeping legacy `workflow_manual` byte-identical, chunked oversized sections `<= 5,120 B` (`prepare_parts.go`), authored downstream-neutral step-bundle and keyword registry (`prepare_catalog.go`) with palette-gated narrow `BLOCK` rules and negation guard (`(119)`), and built non-mutating mode-scoped tool/rule palettes (`prepare_palette.go`, `prepare_parts_test.go`, `prepare_palette_test.go`).
+5. **`28a79017c7`, `534230df71` — Stateful `(session_key, compaction_epoch)` runner, Option A1 clamp, Go Verbatim Injector & daemon sharing:** Implemented bounded stateful runner consuming Ticket 1's `ResolvePrepareChain` + `RunPrepareFallback` with `markStarted()` wired to `OnTurnActivity`, Option A1 `LifecyclePolicy.MaxMCPToolTimeout` clamp (`min(timeout_sec, cap - 10s)` anchored at handler entry, guarding against passing `<= 0` remaining budget), `BLOCK`/`REDIRECT` -> `unlocked_tools=[]` server gate, `8,192 B` JSON-encoded response budget with priority ordering and `PendingRuleIDs`/`PendingTools` deferral (`(116)`), `force_redeliver: true` dedup-only clear (`(120)`), dual deterministic fallback (`deterministic-no-pool` / `deterministic-exhausted`), and daemon-wide `PrepareRunner` sharing across `cmd/ws-mcp` (`prepare_runner.go`, `prepare_injector.go`, `prepare_handler.go`, `prepare_engine_test.go`).
+6. **`cbf8844d1e`, `53fb19ee95` — 32-turn fidelity fixtures, offline deterministic gate & bounded live gate:** Committed `testdata/prepare_fidelity/{rubric.json,scenarios.json,v1_prompt.txt}`, `TestPrepareFidelityDeterministic` (`prepare_fidelity_test.go`), and `TestPrepareFidelityLive` (`prepare_fidelity_live_test.go`) with `WS_PREPARE_FIDELITY_MODEL_CONCURRENCY` semaphore (default `1`).
+7. **`4930d8be00`, `72ac441807` — Round 1 full-review repairs:** Gave concurrent selectors separate lanes (`prepareSelectorMaxLanes = 4`), narrowed bare `.done`/`.dropped` `BLOCK` boundary, pre-cap filtered `toolQueue`, surfaced `active_unlocked_tools` notice, added `OnTurnActivity` & rationale thread-cap tests, advanced `release-compatibility.md` Next row to `127`, and aligned `cmd/ws-mcp/agent_mcp_test.go` with off-mode hidden `ws/prepare`.
+8. **`42ec42b594` — Post-live-fidelity Selector schema & repair-prompt alignment:** Fixed two Selector contract defects exposed by the first live run at `72ac441807`: (a) stated exact 9-key JSON shape/types in `prepareSelectorSystemPrompt` (making `flow_overview` explicitly a JSON string, never an array, since `EphemeralPool` validates `ResponseSchema` locally without sending it on the wire) and embedded `prepareSelectorSchema` in `selectPrepare`'s local repair prompt; (b) removed item-level `required` on `rationale_queries` in `prepareSelectorSchema` so omitted optional filters validate cleanly (`prepare_runner.go`, `prepare_engine_test.go`).
+
+**Automated V2 Selector Fidelity Gate — Live Run (`TestPrepareFidelityLive`, N=3, code head `42ec42b594`, local Home Mac):**
+- Command: `env -u GOTMPDIR -u AGY_CLI_FORCE_FILE_TOKEN_STORAGE WS_PREPARE_FIDELITY_MODEL_CONCURRENCY=1 go -C agents-plugin-tool test -v -count=1 -timeout 120m -tags=live_prepare_fidelity ./internal/mcp -run '^TestPrepareFidelityLive$'`
+- Outcome: **PASS** (`2886.35s` test / `2889.013s` pkg; 3/3 distinct models reachable, 576 live turns total, **0 turns without a model answer**, **0 prose distortions**, **0 early unlocks** on `BLOCK`/`REDIRECT`, **0 mode-palette leaks** across all 9 V2 trials):
+
+| Model Tier (`resolved`) | Elapsed | V1 Trials (`/40`) | V1 Median | V2 Trials (`/40`) | V2 Median | Delta | V2 Lost / Distortions / Early Unlocks / Leaks |
+|---|---:|---|---:|---|---:|---:|---|
+| `agy.small` (`gemini-helium low`) | `694.70s` | `21.07`, `20.11`, `20.44` | `20.44` | `38.60`, `38.93`, `38.78` | `38.78` | `+18.34` | `0 / 0 / 0 / 0` |
+| `claude.small` (`haiku high`) | `1036.16s` | `21.23`, `20.21`, `20.97` | `20.97` | `37.69`, `37.48`, `36.80` | `37.48` | `+16.51` | `0 / 0 / 0 / 0` |
+| `codex.small` (`gpt-5.6-luna high`) | `2886.35s` | `17.95`, `17.01`, `16.74` | `17.01` | `37.65`, `38.10`, `38.51` | `38.10` | `+21.09` | `0 / 0 / 0 / 0` |
+
+**Offline, Race, Static-Guard & Pre-Review Verification (all PASS at `42ec42b594`, local Home Mac):**
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` & `git diff --check 7b245edb6e..42ec42b594`: PASS
+- `env -u GOTMPDIR go -C agents-plugin-tool test -race -count=1 ./internal/mcp -run '^TestPrepare'`: PASS (`75.477s`)
+- `env -u GOTMPDIR go -C agents-plugin-tool test -count=1 ./internal/mcp -run '^TestPrepareFidelityDeterministic$'`: PASS (`8.672s`)
+- `env -u GOTMPDIR go -C agents-plugin-tool test -count=1 ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` (`3.415s`), `TestConvRecStaticGuard` (`2.488s`), `./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (`4.957s`): PASS
+- `env -u GOTMPDIR go -C agents-plugin-tool test -count=1 ./internal/mcp -run '^(TestToolCatalogTiersAndBudget|TestListedToolSchemasFitByteCap|TestAllToolSchemasFitByteCapRatchet|TestToolBriefByteCapRatchet|TestToolsGolden|TestDocReturnShape)'`: PASS (`3.284s`)
+- `env -u GOTMPDIR go -C agents-plugin-tool test -count=1 ./internal/mcp ./internal/wspackage -run 'Settings|Manifest|TransferPortabilityInventoryAudit|UnimplementedConfigKeysHiddenFromDiscoveryButWritable'` + `./internal/wsi18n`: PASS
+- Pre-review (`full`, uncapped 4-lens `:large` across 100% of `7b245edb6e..42ec42b594`, 0 escalations):
+  - Stage 1 (`7b245edb6e..72ac441807`): 2-round 4-lens `:large` (`correctness`, `fit`, `test`, `performance`), Round 2 all 4 lenses clean.
+  - Stage 2 delta (`72ac441807..42ec42b594`): 4-lens `:large` (`correctness`, `fit`, `test`, `performance`), all 4 lenses clean (0 Critical, 0 Important, 6 optional Minors) with independent same-daemon `read-only` close receipts recorded on `42ec42b594`.
+
+**Compatibility & Known Limits:**
+- **Compatibility Tier:** Strict **T0** vs `v0.56.2` (`sessionDBSchemaVersion` remains `1`; `prepare.mode` default remains `"off"`; `workflow_manual` output byte-identical on legacy path; `ai-docs/manuals/release-compatibility.md` Row 126 recorded on branch — Main renumbers to Row 135+ on merge).
+- **Known limits:** Native compaction followed by daemon restart leaves the `sessions.db` prepare ledger unreset until next `ws/prepare` reset hook (Leaf 1B follow-up); minor non-blocking items from R2/delta reviews (deterministic bare `.done ticket <stem>` fail-open while concrete paths block, minor test-assertion and comment polish) retained as follow-ups.
+
 ---
 
 ### Phase 2: Read-Time `# Notes` & Bounded `ws/rationale.query` Absorption
@@ -359,3 +397,23 @@ Verified seams on `develop` (`182ffd47e3` / `4e8af78ace`, 2026-12-27):
 3. **Full package & static-guard regression pass:**
    - `go -C agents-plugin-tool test ./internal/mcp ./internal/wsnote ./internal/wsrationale -run 'Prepare|Note|Rationale'`
    - `go -C agents-plugin-tool test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'`
+
+### Result (42ec42b594) - 2026-12-28
+
+**What landed (branch `impl/develop/plug-party-shy`, Phase 2 commits `3c038e1ae2`, shared repairs `4930d8be00` & `42ec42b594`):**
+1. **`3c038e1ae2` — Read-time `# Notes` selection (`wsnote`) & bounded `ws/rationale.query` absorption (`wsrationale`):**
+   - `internal/mcp/prepare_memory.go`, `prepare_memory_test.go`, `prepare_handler.go`, `prepare_injector.go`: indexed visible notes across `machine`/`worktree`/`repo`/`clone` layers via `wsnote.ReadPaths` + fresh mtime-checked loads (nil-cache safe; never calling unfiltered `note.query`), enforcing `Visible == true` and worker `ExposeToWorkers == true` before Selector input and deterministic fallback matching, ranking via `wsnote.CompareRecords`, enforcing lead `6,144 B` / worker `4,096 B` caps inside the `8,192 B` reply budget, deduplicating via `PrepareLedger.DeliveredNotes` (`"<layer>:<key>"` -> content hash), and leaving persisted `wsnote` records, `ws/note.write`, and legacy ambient `# Notes` byte-for-byte unchanged.
+   - Executed `wsrationale.Query` strictly on demand when the Selector emits non-empty `rationale_queries` (never speculatively), reusing `Server`'s shared `rationaleGitRunner()`, `rationaleCommitSource`, and `rationaleCorpusCache` (nil-safe when uninjected), sanitizing mutually exclusive `paths`/`site`/`pickaxe` filters without failing the turn, capping at `<= 2` queries/turn, `<= 6` threads/query, `<= 4,096 B` combined payload, and enforcing a shared `8s` sub-deadline (`PrepareRationaleSubTimeout`) bounded by remaining effective handler-entry budget with graceful degradation on timeout.
+2. **`4930d8be00` — Round 1 review repair:** Added thread-cap regression coverage (`TestPrepareRationaleCapsThreadsPerQuery`) verifying per-query thread limits.
+3. **`42ec42b594` — Live-fidelity `rationale_queries` schema fix:** Removed item-level `required` on `rationale_queries` in `prepareSelectorSchema` (`prepare_runner.go`) and updated prompt + tests (`prepare_engine_test.go`) so Selector outputs omitting unused `paths`/`site`/`pickaxe` filters validate cleanly and match `sanitizePrepareRationaleQueries` (eliminating `claude.small`'s `look-up-rationale` schema rejections in live fidelity trials).
+
+**Verification Evidence (all PASS at `42ec42b594`, local Home Mac):**
+- `env -u GOTMPDIR go -C agents-plugin-tool test -race -count=1 ./internal/mcp -run '^TestPrepare'`: PASS (`75.477s`, includes all `prepare_memory_test.go` visibility/freshness/cap/cache-reuse/mutual-exclusivity/timeout tests)
+- `env -u GOTMPDIR go -C agents-plugin-tool test -count=1 ./internal/wsnote ./internal/wsrationale`: PASS (`5.893s`, `25.772s`)
+- `env -u GOTMPDIR go -C agents-plugin-tool test -count=1 ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'`: PASS (`3.415s`)
+- Live fidelity `look-up-rationale` & note scenarios covered in full N=3 `TestPrepareFidelityLive` at `42ec42b594`: PASS across `agy.small`, `claude.small`, and `codex.small` (0 lost turns, 0 distortions, 0 early unlocks, 0 leaks; see Phase 1 Result table).
+- Covered by the same two-stage uncapped 4-lens `:large` full pre-review (`7b245edb6e..72ac441807` 2 rounds clean + `72ac441807..42ec42b594` delta clean, 0 escalations).
+
+**Decisions & Tradeoffs Recorded:**
+- An over-budget note or rationale item is dropped rather than queued into `Pending*`; both rationale queries share the single `8s` sub-deadline; bare note keys match across authorized visible layers; keyword matching suggests at most 8 candidate notes; corpus cache keys by root path.
+- **Compatibility Tier:** T0 (`DeliveredNotes` additive in nullable `prepare_state`, zero `wsnote` schema changes).

@@ -89,6 +89,82 @@ test("writePin creates unique pins, edits sole references, and copies shared or 
   assert.equal(created.nodes?.one?.bad, undefined);
 });
 
+test("Project edits detach inherited pins and reserve names from both scopes", () => {
+  const inherited = "ws-pin-global", local = "ws-pin-local";
+  const view: TierView = { bundles: [pin(inherited), pin(local)], global_bundles: [pin(inherited)] };
+  const before = structuredClone(view);
+  const draft: Routing = { nodes: { one: { "*": inherited }, two: { small: local } }, bundles: { [local]: pin(local) } };
+  const draws = ["global", "local", "pending", "fresh"];
+  const slot = { harness: "werk", provider: "local/lab", model: "new" };
+  const result = writePin(draft, {
+    scope: "project", node: "one", selector: "*", slot, view,
+    globalNames: new Set([inherited]), taken: ["ws-pin-pending"], randomId: () => draws.shift() ?? "fallback",
+  });
+  assert.deepEqual(result, { name: "ws-pin-fresh", action: "copied" });
+  assert.deepEqual(draft.bundles, { [local]: pin(local), [result.name]: slot });
+  assert.equal(draft.nodes?.one?.["*"], result.name);
+  assert.deepEqual(view, before);
+});
+
+test("Project edits require a sole local reference and a name absent from Global", () => {
+  const name = "ws-pin-shared", slot = { harness: "claude", model: "opus" };
+  const draft: Routing = { nodes: { one: { small: name } }, bundles: { [name]: pin(name) } };
+  const write = { scope: "project", node: "one", selector: "small", slot, randomId: () => "copy" } as const;
+  assert.deepEqual(writePin(draft, write), { name, action: "edited" });
+  assert.deepEqual(draft.bundles?.[name], slot);
+  const saved = structuredClone(draft);
+  // The Project export was also imported into Global. Even identical slots
+  // can no longer be edited under this name in Project.
+  const copied = writePin(draft, { ...write, slot: { ...slot, effort: "high" }, globalNames: new Set([name]) });
+  assert.deepEqual(copied, { name: "ws-pin-copy", action: "copied" });
+  assert.deepEqual(pruneDraftPins(draft, saved, "project"), [name]);
+  assert.deepEqual(draft.bundles, { [copied.name]: { ...slot, effort: "high" } });
+  assert.deepEqual(saved.bundles, { [name]: slot });
+});
+
+test("bare references keep saved Project pins until the last pointer leaves", () => {
+  const name = "ws-pin-shared";
+  const saved: Routing = { nodes: { one: { "*": name } }, bare: { large: name }, bundles: { [name]: pin(name) } };
+  const draft = structuredClone(saved);
+  assert.equal(countRefs(draft, name), 2);
+  const copied = writePin(draft, {
+    scope: "project", node: "one", selector: "*", slot: { harness: "codex", model: "other" }, randomId: () => "copy",
+  });
+  assert.deepEqual(copied, { name: "ws-pin-copy", action: "copied" });
+  assert.deepEqual(draft.bare, { large: name });
+  assert.deepEqual(pruneDraftPins(draft, saved, "project"), []);
+  delete draft.nodes;
+  assert.deepEqual(pruneDraftPins(draft, saved, "project"), [copied.name]);
+  assert.deepEqual(draft.bundles, saved.bundles);
+  delete draft.bare;
+  assert.deepEqual(pruneDraftPins(draft, saved, "project"), [name]);
+  assert.deepEqual(draft.bundles, {});
+});
+
+test("Project writes and pruning preserve malformed, named, multi-slot and projected legacy bundles", () => {
+  const valid = { harness: "codex", model: "original" };
+  const saved: Routing = { bundles: {
+    named: valid,
+    "ws-pin-multi": { slots: { small: valid } },
+    "ws-pin-bad--name": valid,
+    "ws-pin-missing": { harness: "codex" },
+    "ws-pin-invalid": { ...valid, model: "bad model" },
+    "ws-pin-provider": { ...valid, provider: "openai" },
+    "ws-pin-legacy": valid,
+  } };
+  const view: TierView = { bundles: [{ ...valid, name: "ws-pin-legacy", legacy_project: true }] };
+  for (const name of Object.keys(saved.bundles!)) {
+    const draft: Routing = { ...structuredClone(saved), nodes: { one: { "*": name } } };
+    const result = writePin(draft, {
+      scope: "project", view, node: "one", selector: "*", slot: { ...valid, model: "changed" }, randomId: () => "new",
+    });
+    assert.equal(result.name, "ws-pin-new", name);
+    delete draft.nodes;
+    assert.deepEqual(pruneDraftPins(draft, saved, "project", view), [result.name], name);
+    assert.deepEqual(draft, saved, name);
+  }
+});
+
 test("annotateView labels every live pin carrier but clears stale and dangling annotations", () => {
   const view: TierView = {
     global_bundles: [pin("ws-pin-global", { harness: "werk", provider: "openai" })],
@@ -121,7 +197,7 @@ test("annotateView labels every live pin carrier but clears stale and dangling a
   assert.equal(pinForPointer("ws-pin-missing", view.global_bundles), null);
 });
 
-test("pruneDraftPins removes only unreferenced unsaved concrete pins", () => {
+test("Global pruning removes only unreferenced unsaved concrete pins", () => {
   const savedName = "ws-pin-saved";
   const referencedName = "ws-pin-referenced";
   const draft: Routing = {
@@ -150,6 +226,7 @@ test("externalRefs counts only selected-project references", () => {
     global_bundles: [{ name: "ws-pin-x", references: [{ scope: "global" }, { scope: "project" }, { scope: "project" }] }],
   };
   assert.equal(externalRefs(view, "ws-pin-x"), 2);
+  assert.equal(externalRefs(view, "ws-pin-x", "project"), 0);
   assert.equal(externalRefs(view, "missing"), 0);
 });
 

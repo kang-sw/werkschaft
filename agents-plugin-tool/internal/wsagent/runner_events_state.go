@@ -283,6 +283,7 @@ func (c *conv) closeIf(done func() bool) bool {
 	c.rec.OpenGen++
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = nil
+	c.rec.PendingRestoreID = ""
 	c.rec.UnansweredInputs = nil
 	c.closed, c.reported.closed = true, reported
 	c.syncStateLocked()

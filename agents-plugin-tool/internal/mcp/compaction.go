@@ -269,6 +269,22 @@ func (s *Server) compactExecutorRefusal(key, target string, agendaPresent bool, 
 	return ""
 }
 
+// compactedSessionKey names the session an accepted compaction applies to, or
+// "" when target is an address only the daemon can resolve. It never falls
+// back to the caller's key; that session's restore bundle resets its ledger.
+func (s *Server) compactedSessionKey(key, target string, out wsagent.CompactResult) string {
+	if out.TargetSessionKey != "" {
+		return out.TargetSessionKey
+	}
+	if target == "" || target == key {
+		return key
+	}
+	if _, found := s.lookupSession(target); found {
+		return target
+	}
+	return ""
+}
+
 func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	key, _ := args["session_key"].(string)
 	key = strings.TrimSpace(key)
@@ -323,6 +339,11 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		}
 	}
 	queued := out.Status == "queued" || out.Status == "pending"
+	if queued {
+		if compacted := s.compactedSessionKey(key, target, out); compacted != "" {
+			s.resetPrepareLedgerOrWarn(compacted, "")
+		}
+	}
 	var agendaNote string
 	if queued && len(agendaOps) > 0 {
 		var err error

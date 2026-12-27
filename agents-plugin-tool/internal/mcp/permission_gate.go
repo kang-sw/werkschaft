@@ -24,7 +24,7 @@ import (
 // review.marker reads stay allowed.
 func readOnlyRefusedTool(name string, args map[string]any) bool {
 	switch name {
-	case "agent.grant", "agent.revoke", "git.commit", "tickets.create_empty", "tickets.acquire", "tickets.release", "tickets.close", "tickets.move", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release":
+	case "agent.grant", "agent.revoke", agentDecideApprovalTool, "git.commit", "tickets.create_empty", "tickets.acquire", "tickets.release", "tickets.close", "tickets.move", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release":
 		return true
 	case "review.marker":
 		return boolArgument(args["bootstrap"])
@@ -135,6 +135,11 @@ func (s *Server) refuseBoundReadOnlyExec(tool string) bool {
 // permissionRefusal is why this server refuses tool for its permission
 // level, "" when it does not.
 func (s *Server) permissionRefusal(tool string, args map[string]any) string {
+	// Discovery and dispatch both ask here, so neither shows nor runs an
+	// approval answer for a connection that may not give one.
+	if refusal := s.agentApprovalAccessRefusal(tool); refusal != "" {
+		return refusal
+	}
 	if !s.readOnlyAuthority() {
 		return ""
 	}

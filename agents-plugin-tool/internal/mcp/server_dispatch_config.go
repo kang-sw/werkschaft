@@ -291,6 +291,9 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		if entry.Key == wsconfig.ItemWorkflowProfile && value == "orchestrate" {
 			text += orchestrateWhitelistWarning(harness)
 		}
+		if entry.Key == wsconfig.ItemPrepareMode && value == PrepareModeEnforce {
+			text += "warning: " + PrepareEnforceNotEnforcedWarning + "\n"
+		}
 		if entry.Key == wsconfig.ItemAgentTierAliases {
 			// Informational: an alias that overlaps the routing graph keeps
 			// exact-name precedence, so the write stands and says where.

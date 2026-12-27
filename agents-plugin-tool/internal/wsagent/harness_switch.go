@@ -554,6 +554,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.WorkflowModeDurableFreshSessionID = prev.WorkflowModeDurableFreshSessionID
 	c.rec.PendingWorkflowMode = prev.PendingWorkflowMode
 	c.rec.PendingCompaction = clonePendingCompaction(prev.PendingCompaction)
+	c.rec.PendingRestoreID = prev.PendingRestoreID
 }
 
 // rollbackHarnessSwitch restores c.rec and loop state after a failed target

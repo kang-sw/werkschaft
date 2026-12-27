@@ -75,6 +75,57 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 	return st, nil
 }
 
+// errNoticeWithdrawn: the notice was no longer due when it reached the inbox.
+var errNoticeWithdrawn = errors.New("the notice was withdrawn")
+
+// deliverSystemNotice is Deliver for a daemon notice (Delivery.SystemNotice)
+// bound to open generation gen. It answers what Deliver hides: with mustWake, a
+// conversation that cannot start on the notice now is an error, and nothing is
+// queued. due is asked under the inbox write's locks, so it must take only leaf
+// locks; false drops the notice.
+func (r *Runner) deliverSystemNotice(id string, gen uint64, text string, mustWake bool, due func() bool) error {
+	for {
+		c, err := r.open(id)
+		if err != nil {
+			return err
+		}
+		if mustWake {
+			if c.hiddenMirror.Load() {
+				return errors.New("the session is hidden, so it takes no input")
+			}
+			if _, _, refusal := r.deliveryAdmission(c); refusal != nil {
+				return refusal
+			}
+		}
+		releaseInput, err := r.enterMigrationInput(id)
+		if err != nil {
+			return err
+		}
+		c.wmu.Lock()
+		c.mu.Lock()
+		if c.parkedOut {
+			// Parked after open returned: open rehydrates it.
+			c.mu.Unlock()
+			c.wmu.Unlock()
+			releaseInput()
+			continue
+		}
+		switch {
+		case c.closed || c.rec.OpenGen != gen:
+			c.mu.Unlock()
+			err = errClosed
+		case !due():
+			c.mu.Unlock()
+			err = errNoticeWithdrawn
+		default:
+			_, err = c.enqueueInputLocked(text, false, false, "", true)
+		}
+		c.wmu.Unlock()
+		releaseInput()
+		return err
+	}
+}
+
 // deliveryAdmission checks a wake before enqueue. Ordinary mail queues on
 // refusal. An owned follow-up must instead fail without leaving input behind.
 func (r *Runner) deliveryAdmission(c *conv) (string, *admissionRefusal, error) {

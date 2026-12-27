@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 
@@ -105,53 +106,12 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 		knobOpts.RepoRoot = canonical
 		knobResolver = wsconfig.NewResolver(knobOpts, builtinConfigDefaults(), knobAdapter, knobAdapter)
 	}
-	overrideLookup, err := buildOverrideLookupForOptions(s, key, knobOpts)
-	if err != nil {
-		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
-	}
-
-	// Resolve workflow.lang and workflow.skeptical_posture for rendering.
-	langResolver := knobResolver
-	workflowLangRV, err := langResolver.Get(key, wsconfig.ItemWorkflowLang)
-	if err != nil {
-		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
-	}
-	workflowLang := workflowLangRV.Value
-	skepticalRV, _ := langResolver.Get(key, wsconfig.ItemWorkflowSkepticalPosture)
-	skepticalPosture := skepticalRV.Value != "off" // builtin default is "on"
-
-	// FRESH mints a parent-less lead, so it selects the profile through the
-	// same resolver as the knobs below; any other key selects one only as a
-	// top-level lead (callerPlaybookProfile).
+	// FRESH mints a parent-less lead; any other key is a top-level lead only
+	// by its own record.
 	topLevelLead := key == freshBootstrapKey || (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead()
-	profile := ""
-	if topLevelLead {
-		if profile, err = s.resolvedPlaybookProfile(&knobResolver, key); err != nil {
-			return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
-		}
-	}
-	body, _, err := printPlaybookForCaller(s, key, profile, rsrcRoot, "lead-workflow-manual", nil, knobOpts, workflowLang, overrideLookup)
+	body, skepticalPosture, err := s.renderManualBody(nil, rsrcRoot, key, topLevelLead, knobOpts, &knobResolver)
 	if err != nil {
-		return manualRender{}, fmt.Errorf("workflow_manual: render playbook: %w", err)
-	}
-	whiteboardOn, err := s.whiteboardEnabled(&knobResolver, key)
-	if err != nil {
-		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
-	}
-	trackerOn, err := s.trackerEnabled(&knobResolver, key)
-	if err != nil {
-		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
-	}
-	// The whiteboard and the tracker are top-level-lead channels: callTool
-	// refuses their tools for any other key, so a spawned key (lead scope
-	// with a parent, or a leaf) reads the knob-off manual. FRESH mints a
-	// parent-less lead.
-	if !topLevelLead {
-		whiteboardOn, trackerOn = false, false
-	}
-	body, err = applyKnobVariants(s, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn, key, knobOpts)
-	if err != nil {
-		return manualRender{}, fmt.Errorf("workflow_manual: %w", err)
+		return manualRender{}, err
 	}
 
 	minted := false
@@ -180,29 +140,21 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 		s.rebindMailboxOwnerAtFerrule(key, "", roleLead, canonical)
 	}
 
-	body = stripModeGatedRegion(body, false)
-	if rec.Root != "" && s.workflowMode().IncludeSWBanners {
-		profilesBlock, err := worktreeProfilesForManual(s.sessionConfigOptions(key))
-		if err != nil {
-			return manualRender{}, err
-		}
-		body = injectWorktreeProfiles(body, profilesBlock)
-	}
-	body = injectSessionKeyLine(body, key)
-	body += "\n\n## Session Key\n" + key
 	plain := s.rootIsPlain(rec.Root)
-	if !includeSessionState && plain {
-		if s.vanillaManual() {
-			body += "\n\n" + projectModePlainShortLine
-		} else {
-			body += "\n\n" + projectModePlainLine
+	body, err = s.finishManualBody(body, key, rec.Root, plain, skepticalPosture, func(body string) string {
+		body = injectSessionKeyLine(body, key)
+		body += "\n\n## Session Key\n" + key
+		if !includeSessionState && plain {
+			if s.vanillaManual() {
+				body += "\n\n" + projectModePlainShortLine
+			} else {
+				body += "\n\n" + projectModePlainLine
+			}
 		}
-	}
-	if skepticalPosture {
-		body = injectSkepticalPosture(body, s.vanillaManual())
-	}
-	if rec.Root != "" && !plain && s.workflowMode().IncludeSWBanners && wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
-		body = s.injectParallelWorktreeDirective(body)
+		return body
+	})
+	if err != nil {
+		return manualRender{}, err
 	}
 	// FRESH-with-root historically returns no callable index. CONTINUE and
 	// hosted launches retain their authority-filtered static catalog.
@@ -234,6 +186,82 @@ func (s *Server) renderWorkflowManualParts(args map[string]any, includeSessionSt
 		delivered:    context.delivered,
 		trackerStart: rec.Root != "" && (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead(),
 	}, nil
+}
+
+// renderManualBody renders the manual through the playbook.read pipeline and
+// its knob variants, without any key, mint, or session state. It also reports
+// whether the caller's skeptical posture is on. parts, when non-nil, marks
+// the manual's parts in the returned body (see preparePartCollector).
+func (s *Server) renderManualBody(parts *preparePartCollector, rsrcRoot fs.FS, key string, topLevelLead bool, knobOpts wsconfig.Options, knobResolver *wsconfig.Resolver) (string, bool, error) {
+	fail := func(err error) (string, bool, error) {
+		return "", false, fmt.Errorf("workflow_manual: %w", err)
+	}
+	overrideLookup, err := buildOverrideLookupForOptions(s, key, knobOpts)
+	if err != nil {
+		return fail(err)
+	}
+	// Resolve workflow.lang and workflow.skeptical_posture for rendering.
+	workflowLang, err := knobResolver.Get(key, wsconfig.ItemWorkflowLang)
+	if err != nil {
+		return fail(err)
+	}
+	skeptical, _ := knobResolver.Get(key, wsconfig.ItemWorkflowSkepticalPosture)
+
+	// Only a top-level lead selects a profile (callerPlaybookProfile).
+	profile := ""
+	if topLevelLead {
+		if profile, err = s.resolvedPlaybookProfile(knobResolver, key); err != nil {
+			return fail(err)
+		}
+	}
+	body, _, err := printPlaybookCollected(s, parts, key, profile, rsrcRoot, workflowManualPlaybookName, nil, knobOpts, workflowLang.Value, overrideLookup)
+	if err != nil {
+		return "", false, fmt.Errorf("workflow_manual: render playbook: %w", err)
+	}
+	whiteboardOn, err := s.whiteboardEnabled(knobResolver, key)
+	if err != nil {
+		return fail(err)
+	}
+	trackerOn, err := s.trackerEnabled(knobResolver, key)
+	if err != nil {
+		return fail(err)
+	}
+	// The whiteboard and the tracker are top-level-lead channels: callTool
+	// refuses their tools for any other key, so a spawned key (lead scope
+	// with a parent, or a leaf) reads the knob-off manual.
+	if !topLevelLead {
+		whiteboardOn, trackerOn = false, false
+	}
+	body, err = applyKnobVariantsCollected(s, parts, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn, key, knobOpts)
+	if err != nil {
+		return fail(err)
+	}
+	return body, skeptical.Value != "off", nil // builtin default is "on"
+}
+
+// finishManualBody applies the root- and session-dependent edits of a keyed
+// manual. addKey, when set, places the session key text between the worktree
+// profiles and the evidence posture; ws/prepare passes nil so the key never
+// enters a rule part.
+func (s *Server) finishManualBody(body, key, root string, plain, skepticalPosture bool, addKey func(string) string) (string, error) {
+	body = stripModeGatedRegion(body, false)
+	if root != "" && s.workflowMode().IncludeSWBanners {
+		profilesBlock, err := worktreeProfilesForManual(s.sessionConfigOptions(key))
+		if err != nil {
+			return "", err
+		}
+		body = injectWorktreeProfiles(body, profilesBlock)
+	}
+	if addKey != nil {
+		body = addKey(body)
+	}
+	if skepticalPosture {
+		body = injectSkepticalPosture(body, s.vanillaManual())
+	}
+	if root != "" && !plain && s.workflowMode().IncludeSWBanners && wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(root) {
+		body = s.injectParallelWorktreeDirective(body)
+	}
+	return body, nil
 }
 
 // manualContext preserves the banner injection order while also retaining a

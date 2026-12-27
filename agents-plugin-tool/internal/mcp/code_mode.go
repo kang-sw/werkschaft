@@ -83,6 +83,9 @@ func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 	switch canonicalName {
 	case "do", "doc", "compact":
 		return true
+	case prepareTool:
+		// Discovery drops it separately while prepare.mode is off.
+		return true
 	case "whiteboard.query", whiteboardReadReferencedTool:
 		if key, entry, ok := s.connectionSessionEntry(); ok {
 			board, refusal := s.whiteboardToolAccess(canonicalName, key, entry)

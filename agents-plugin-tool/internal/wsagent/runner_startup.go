@@ -437,6 +437,7 @@ func (r *Runner) persistClosedAtStart(rec *Record) bool {
 		rec.ClosedAt = now.UTC().Format(time.RFC3339)
 		rec.OpenGen++ // completion fence, as closeIf
 		rec.PendingCompaction = nil
+		rec.PendingRestoreID = ""
 		finishActiveTurn(rec, now.UnixMilli())
 		rec.TurnOpen = false
 	} else {

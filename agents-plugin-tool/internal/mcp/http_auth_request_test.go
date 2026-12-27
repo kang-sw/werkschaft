@@ -308,3 +308,39 @@ func TestHTTPAuthRequestOpensReplyAndReturnsPending(t *testing.T) {
 		t.Fatalf("secret-like prefix: %s", got)
 	}
 }
+
+// Whether a lead may approve requests for a slot is the owner's setting. A
+// recipe that names it is refused whole, on every path, and changes nothing.
+func TestHTTPAuthRequestCannotProposeDelegation(t *testing.T) {
+	f := newCurlApprovalE2E(t)
+	slot := f.slots[curlApprovalPlain]
+	recipe := map[string]any{"target_url": slot.TargetURL, "slot": slot.Name, "target_slot_id": slot.ID, "auth_method": slot.Method, "reason": "read the example API"}
+	proposed := func(t *testing.T) int {
+		t.Helper()
+		pending, err := f.daemon.PendingHTTPAuthProposals()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(pending)
+	}
+	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		for _, value := range []any{true, false, "true"} {
+			curlAssertRefused(t, f.lead.invoke(via, httpAuthRequestSecretTool, curlApprovalArgs(recipe, map[string]any{"delegable": value})))
+		}
+	})
+	t.Run("dynamic script arguments", func(t *testing.T) {
+		curlAssertRefused(t, f.lead.script("const more = {}; more[\"deleg\" + \"able\"] = true;\nreturn ws.http_auth.request_secret(Object.assign("+curlE2EJSON(t, recipe)+", more));"))
+	})
+	if n := proposed(t); n != 0 {
+		t.Fatalf("%d refused recipes were proposed", n)
+	}
+	f.pending(t, f.writer(t), curlE2EDirect, map[string]any{"url": f.slotted.URL + "/plain/x"}, true)
+
+	// Without that field the same recipe is admitted.
+	if resp := f.lead.invoke(curlE2EDirect, httpAuthRequestSecretTool, recipe); resp.Error != nil || responseIsError(resp) {
+		t.Fatalf("plain recipe: %s", doResponseText(resp))
+	}
+	if n := proposed(t); n != 1 {
+		t.Fatalf("%d proposals, want 1", n)
+	}
+}

@@ -109,12 +109,17 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 	}()
 	proc := slot.proc
 	sourceEventUsage := slot.lifecycle.SourceEventTokenUsage
+	onTurnActivity := req.OnTurnActivity
+	earlyEvents := twoPhase || onTurnActivity != nil
 	var events <-chan Event
-	if twoPhase {
+	if earlyEvents {
 		// Activity may precede the transport's return. Single-phase calls
-		// retain their original ordering and read events only after Send.
+		// without OnTurnActivity retain their original ordering and read events
+		// only after Send.
 		events = proc.Events()
-		armPhase(req.ResponseStartTimeout)
+		if twoPhase {
+			armPhase(req.ResponseStartTimeout)
+		}
 	}
 	sent := make(chan error, 1)
 	slot.pendingSend = sent
@@ -179,7 +184,7 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			if err != nil {
 				return "", usagePtr(), modelUsage, false, err
 			}
-			if !twoPhase {
+			if !earlyEvents {
 				events = proc.Events()
 			}
 		case <-phaseC:
@@ -192,9 +197,16 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 				terminal, terminalErr, events = true, io.ErrClosedPipe, nil
 				continue
 			}
-			if twoPhase && !phaseStarted && ephemeralTurnActivity(ev) {
-				phaseStarted = true
-				armPhase(req.InferenceTimeout)
+			if ephemeralTurnActivity(ev) {
+				if twoPhase && !phaseStarted {
+					phaseStarted = true
+					armPhase(req.InferenceTimeout)
+				}
+				if onTurnActivity != nil {
+					cb := onTurnActivity
+					onTurnActivity = nil
+					cb()
+				}
 			}
 			if ev.SessionID != "" {
 				slot.sessionID = ev.SessionID

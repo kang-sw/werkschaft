@@ -642,6 +642,7 @@ func (c *conv) release() {
 		rec.Mail = mail
 		rec.QuotaContinuation = nil
 		rec.PendingCompaction, rec.UnansweredInputs = nil, nil
+		rec.PendingRestoreID = ""
 		c.closed = true
 	})
 	c.syncHost(false)

@@ -429,6 +429,11 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	}
 	descriptor := s.connectionDescriptor()
 	paths, underscore := doStaticPaths(descriptor)
+	if !s.prepareEnabled(callerKey) {
+		paths = slices.DeleteFunc(paths, func(path string) bool {
+			return doPathCanonical(descriptor.aliases, underscore, path) == prepareTool
+		})
+	}
 	var stateBridge wsdo.StateBridge
 	if callerFound && strings.TrimSpace(callerKey) != "" {
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
@@ -910,7 +915,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == httpAuthRequestSecretTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == httpAuthRequestSecretTool || canonical == agentDecideApprovalTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

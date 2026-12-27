@@ -189,7 +189,8 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 	} else {
 		c.compactNote = pc.Note
 		if c.frozenCut() && c.compactNote == "" {
-			c.queueRestore(RestoreCompaction)
+			// The handoff survived a reload, so it keeps its recorded identity.
+			c.installRestoreNote(RestoreCompaction)
 		}
 	}
 	// Persistence trims the combined note; reconstruct only an exclusion span
@@ -452,6 +453,10 @@ type compactionNudge struct {
 type CompactResult struct {
 	Status string `json:"status"`
 	Reason string `json:"reason"`
+	// TargetSessionKey is the resolved ws_session_key of the compacted target
+	// for internal in-process callers (such as ws/prepare ledger reset). Never
+	// serialized to the wire.
+	TargetSessionKey string `json:"-"`
 }
 
 // Compact accepts self's key or an owned descendant's spawn address/key.
@@ -535,16 +540,16 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			}
 		}
 		if own == nil {
-			return CompactResult{"unsupported", "the caller is not a hosted session"}
+			return CompactResult{Status: "unsupported", Reason: "the caller is not a hosted session"}
 		}
 		if target == "" || target == callerKey {
 			dest = own
 		}
 		if dest == nil {
-			return CompactResult{"error", "target is not an open hosted session"}
+			return CompactResult{Status: "error", Reason: "target is not an open hosted session"}
 		}
 		if dest != own && !r.compactDescendant(own.record(), dest.record()) {
-			return CompactResult{"error", "target is not this session's descendant"}
+			return CompactResult{Status: "error", Reason: "target is not this session's descendant"}
 		}
 		if strings.TrimSpace(hint) == "" {
 			hint = ""
@@ -559,7 +564,7 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 		if resume != nil {
 			again = *resume
 		}
-		out := CompactResult{"error", "session closed"}
+		out := CompactResult{Status: "error", Reason: "session closed"}
 		if dest.isParkedOut() {
 			if r.retryUnpark(dest.id, retries) != nil {
 				continue
@@ -572,37 +577,37 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 				return
 			}
 			if dest.boardRoute.Load() != nil || dest.boardReplace.Load() != nil {
-				out = CompactResult{"error", ErrConversationBusy.Error()}
+				out = CompactResult{Status: "error", Reason: ErrConversationBusy.Error()}
 				return
 			}
 			if !dest.syncPiCompactionPolicy() {
-				out = CompactResult{"error", "Pi compaction policy is changing. Retry when the session is idle."}
+				out = CompactResult{Status: "error", Reason: "Pi compaction policy is changing. Retry when the session is idle."}
 				return
 			}
 			wsWorker := dest.wsManagedWorkerCompaction()
 			if why := dest.compactUnsupported(); why != "" && !wsWorker {
-				out = CompactResult{"unsupported", why}
+				out = CompactResult{Status: "unsupported", Reason: why}
 				return
 			}
 			if lead != nil {
 				if dest != own || !(dest.rec.Lead || dest.workerAcceptsCompactionSummary()) {
-					out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
+					out = CompactResult{Status: "error", Reason: LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
 					return
 				}
 			}
 			// An active compaction answers before the holder check: a retire-first
 			// rotation has no holder while its summarizer runs.
 			if dest.compactPending != nil || dest.compacting || dest.compactCommand || dest.frozenCut() {
-				out = CompactResult{"queued", "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own)}
+				out = CompactResult{Status: "queued", Reason: "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own), TargetSessionKey: dest.rec.WSKey}
 				return
 			}
 			if dest.proc == nil {
-				out = CompactResult{"error", "compaction requires a running harness"}
+				out = CompactResult{Status: "error", Reason: "compaction requires a running harness"}
 				return
 			}
 			if dest == own {
 				if why := dest.compactionBudgetError(); why != "" {
-					out = CompactResult{"error", why}
+					out = CompactResult{Status: "error", Reason: why}
 					return
 				}
 			} else {
@@ -635,13 +640,13 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			dest.publishCompaction(false)
 			usesRotation := forceRotate || dest.wsManagedCompaction()
 			if usesRotation {
-				out = CompactResult{"queued", "ws-managed compaction queued" + hintNote + dest.compactQueuedGuidance(dest == own)}
+				out = CompactResult{Status: "queued", Reason: "ws-managed compaction queued" + hintNote + dest.compactQueuedGuidance(dest == own), TargetSessionKey: dest.rec.WSKey}
 			} else {
-				out = CompactResult{"queued", "native compaction waits for the idle boundary" + hintNote + dest.compactQueuedGuidance(dest == own)}
+				out = CompactResult{Status: "queued", Reason: "native compaction waits for the idle boundary" + hintNote + dest.compactQueuedGuidance(dest == own), TargetSessionKey: dest.rec.WSKey}
 			}
 			dest.kick()
 			if req.err != nil {
-				out = CompactResult{"error", req.err.Error()}
+				out = CompactResult{Status: "error", Reason: req.err.Error()}
 			} else if dest.compactPending == req && !dest.r.durableProcess(dest.rec.Backend) {
 				if dest.rec.Lead {
 					dest.persistLeadQueuedCompaction(req)

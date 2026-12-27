@@ -33,6 +33,12 @@ type HostedRender struct {
 	Version            string
 	// InstalledCatalogHash is the catalog in the permanent launch prompt.
 	InstalledCatalogHash string
+	// CompactionRestoreToken names the compaction handoff a restore bundle is
+	// rendered for, so that a retried send resets the prepare ledger once.
+	// Empty resets it on every compaction render.
+	CompactionRestoreToken string
+	// Log receives render problems that do not fail the render; nil drops them.
+	Log io.Writer
 	// Worker retains the explicitly supplied worker profile during restore.
 	Worker               bool
 	Harness              string
@@ -236,6 +242,14 @@ func RenderHostedRestoreBundle(env []string, root string, render HostedRender, k
 	rec, err := s.readStateForRestore(key, partAll)
 	if err != nil {
 		return "", fmt.Errorf("restore bundle: session key %q has no state", key)
+	}
+	if cause == string(wsagent.RestoreCompaction) {
+		// The compacted context no longer holds the delivered rules. A restart
+		// keeps the native context, so it keeps the ledger too.
+		if render.Log != nil {
+			s.diag = render.Log
+		}
+		s.resetPrepareLedgerOrWarn(key, render.CompactionRestoreToken)
 	}
 	opts := s.sessionStateOptions(key)
 	if opts.boardReadTool == "" && (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {

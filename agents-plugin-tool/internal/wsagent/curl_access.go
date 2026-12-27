@@ -16,7 +16,7 @@ const curlWSTool = "curl"
 const (
 	curlAmbientBase  = "HTTP requests: ws/curl, or ws.curl({...}) in ws/do, while this session is writable. The daemon sends them, outside your native shell's network sandbox. "
 	curlLeadAmbient  = curlAmbientBase + "It can also use stored credential slots that are shared or granted to this session."
-	curlChildAmbient = curlAmbientBase + "Stored credential slots are for top-level leads only; send requests without them."
+	curlChildAmbient = curlAmbientBase + "A request that needs a stored credential slot is not sent at once: it returns state pending with an approval_id. Do other work or end your turn; a notice wakes you. Once approved, repeat the exact same call."
 )
 
 const (
@@ -31,7 +31,8 @@ type curlAuthority struct {
 	level PermissionLevel
 }
 
-// managed reports whether stored HTTP auth slots may be used at all.
+// managed reports whether stored HTTP auth slots may be used without an
+// approval of the single request.
 func (a curlAuthority) managed() bool { return a.rec.topLevelInteractiveLead() }
 
 // CurlAccessRefusal says why conversation id may not use curl now, "" when it
@@ -134,7 +135,7 @@ func (r *Runner) curlJobSession(owner string, gen uint64) (wsdashboard.CurlSessi
 			return r.liveCapabilityGrants(owner, dir)
 		},
 	}
-	return wsdashboard.CurlSession{
+	session := wsdashboard.CurlSession{
 		Files:     files,
 		Authorize: func() error { _, err := current(); return err },
 		ManagedAllowed: func() bool {
@@ -145,7 +146,14 @@ func (r *Runner) curlJobSession(owner string, gen uint64) (wsdashboard.CurlSessi
 			now, err := current()
 			return err == nil && slotID != "" && now.managed() && slices.Contains(now.rec.CurlSlotGrants, slotID)
 		},
-	}, nil
+	}
+	if !admitted.managed() && admitted.rec.Parent != nil {
+		// It keeps only the binding: an open request outlives this session.
+		session.RequestApproval = func(a wsdashboard.CurlApproval) (wsdashboard.CurlApprovalResult, error) {
+			return r.requestCurlApproval(owner, gen, a)
+		}
+	}
+	return session, nil
 }
 
 // sameScratchpad ignores the harness-specific read-only policy, which a

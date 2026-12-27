@@ -34,7 +34,7 @@ type codeCatalogKey struct {
 	NativeAuto, ImmutableReadOnly                                      bool
 	ExecCutover                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                    bool
-	TranscriptListed, OpenCardListed                                   bool
+	TranscriptListed, OpenCardListed, PrepareEnabled                   bool
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion              string
 	TrackerSupportKey                                                  string
 }
@@ -46,6 +46,7 @@ type codeSurfaceKey struct {
 	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
 	CurlAccessLive                                                                    bool
 	ComputerUseLive                                                                   bool
+	PrepareEnabled                                                                    bool
 	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
 type codeCatalogValue struct{ block, hash string }
@@ -60,6 +61,7 @@ type codeModeCatalogCache struct {
 	whiteboard         map[string]bool
 	explorer           map[string]bool
 	whiteboardPrepared map[string]bool
+	prepareModes       map[string]prepareModeMemo
 	renderCount        uint64
 }
 
@@ -82,6 +84,7 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.initCodeModeConnection()
 	s.webResearchToolsForRole(entry)
+	s.prepareMode(key)
 	s.codeCatalog.whiteboardMu.Lock()
 	s.codeCatalog.mu.RLock()
 	whiteboardPrepared := s.codeCatalog.whiteboardPrepared[key]
@@ -127,13 +130,46 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	if !found {
 		entry = sessionEntry{scope: roleLeaf}
 	}
+	s.codeCatalog.mu.RLock()
+	auth := codeModeAuthority{
+		whiteboard:     s.codeCatalog.whiteboard[key],
+		explorer:       s.codeCatalog.explorer[key],
+		trackerSupport: s.codeCatalog.support[key],
+	}
+	s.codeCatalog.mu.RUnlock()
+	auth.prepare = s.prepareListed(key)
+	auth.webResearch = s.webResearchListed.Load()
+	return s.codeModeCapabilityKeysFor(key, entry, auth)
+}
+
+// codeModeAuthority is the recovered authority a capability snapshot projects.
+type codeModeAuthority struct {
+	whiteboard, explorer, prepare, webResearch bool
+	trackerSupport                             string
+}
+
+// inspectCodeModeAuthority recovers key's authority as prepareCodeModeAuthority
+// does, but stores none of it, so an unprepared key stays unprepared.
+func (s *Server) inspectCodeModeAuthority(key string, entry sessionEntry) codeModeAuthority {
+	board, refusal := s.whiteboardToolAccess("whiteboard.query", key, entry)
+	auth := codeModeAuthority{
+		whiteboard:  refusal == "",
+		explorer:    board != nil && board.explorer && refusal == "",
+		prepare:     s.resolvePrepareMode(key) != PrepareModeOff,
+		webResearch: s.memoWebResearchTools(entry),
+	}
+	if scope, ok, _ := s.trackerSupport(key, entry); ok {
+		auth.trackerSupport = stableCodeModeKey(scope.tools)
+	}
+	return auth
+}
+
+// codeModeCapabilityKeysFor projects auth and the connection's live
+// capabilities into the catalog and surface keys.
+func (s *Server) codeModeCapabilityKeysFor(key string, entry sessionEntry, auth codeModeAuthority) (codeCatalogKey, codeSurfaceKey) {
 	descriptor := s.connectionDescriptor()
 	forward := s.codeModeWorkerForwards
-	s.codeCatalog.mu.RLock()
-	whiteboardAllowed := s.codeCatalog.whiteboard[key]
-	explorer := s.codeCatalog.explorer[key]
-	trackerSupportKey := s.codeCatalog.support[key]
-	s.codeCatalog.mu.RUnlock()
+	whiteboardAllowed, explorer := auth.whiteboard, auth.explorer
 	board := s.boardDiscoveryFor(key, entry)
 	if entry.isTopLevelLead() {
 		whiteboardAllowed = !board.HideRaw
@@ -164,18 +200,20 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
 		TranscriptListed:   s.transcriptListed(),
 		OpenCardListed:     s.openCardListed(key, entry),
+		PrepareEnabled:     auth.prepare,
 		NativeAuto:         s.isNativeAuto(),
 		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
 		ExplicitAllowedKey: stableCodeModeKey(s.explicitAllowedTools()), BuildVersion: catalogBuildVersion,
 		WorkflowMode:      string(s.workflowMode().ID),
-		TrackerSupportKey: trackerSupportKey,
+		TrackerSupportKey: auth.trackerSupport,
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey:    stableCodeModeKey(ck),
+		PrepareEnabled:  auth.prepare,
 		CurlAccessLive:  s.curlAccessRefusal(curlTool) == "",
 		ComputerUseLive: s.computerUseAccessRefusal(computerUseTool) == "",
-		WebResearch:     s.webResearchListed.Load(),
+		WebResearch:     auth.webResearch,
 		WebFetch:        s.webFetchTools(), ConvListed: s.convToolsListed(),
 		ConvLive:          s.conv != nil && s.conversation != "" && s.conv.ConvHistoryAccess(s.conversation),
 		CompanionWorkConv: s.convGuestCaller(), ConvPeekAvailable: s.convPeekAvailable(),
@@ -189,7 +227,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		sort.Strings(ext)
 	}
 	sk.ExtChatLiveKey = stableCodeModeKey(ext)
-	sk.TrackerSupportKey = trackerSupportKey
+	sk.TrackerSupportKey = auth.trackerSupport
 	return ck, sk
 }
 
@@ -253,6 +291,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 			continue
 		}
 		if name == sessionOpenCardTool && !ck.OpenCardListed {
+			continue
+		}
+		if name == prepareTool && !ck.PrepareEnabled {
 			continue
 		}
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {
@@ -465,17 +506,23 @@ func (s *Server) renderTier2BriefIndex(visible []map[string]any, companionRole s
 // Exec is Tier 0 for direct calls, but its admitted inner surface belongs in
 // the declarations alongside core tools. Preserve the core whiteboard promotion.
 func (s *Server) renderExecCodeCatalog(visible []map[string]any) string {
+	opts := s.execCatalogOptions()
+	opts.Include = map[string]bool{"whiteboard.update": true}
+	for _, name := range cutoverExecTools {
+		opts.Include[name] = true
+	}
+	return RenderBriefCatalog(visible, opts)
+}
+
+// execCatalogOptions names tools as ws/do scripts call them.
+func (s *Server) execCatalogOptions() BriefCatalogOptions {
 	aliases := map[string]string{}
 	for name, alias := range s.connectionDescriptor().aliases.catalogAliases() {
 		aliases[name] = alias
 	}
 	aliases["whiteboard.update"] = "whiteboard_update"
-	include := map[string]bool{"whiteboard.update": true}
-	for _, name := range cutoverExecTools {
-		include[name] = true
-	}
-	return RenderBriefCatalog(visible, BriefCatalogOptions{
-		Version: s.version, Tiers: []ToolTier{ToolTierCore}, Namespace: s.runtimeNamespace(), Include: include,
+	return BriefCatalogOptions{
+		Version: s.version, Tiers: []ToolTier{ToolTierCore}, Namespace: s.runtimeNamespace(),
 		Aliases: aliases,
-	})
+	}
 }

@@ -33,7 +33,7 @@ class FakeNode {
   get isConnected() {
     let n = this;
     while (n.parentNode) n = n.parentNode;
-    return n === this.ownerDocument.body;
+    return n === this.ownerDocument.documentElement;
   }
   get nextSibling() {
     if (!this.parentNode) return null;

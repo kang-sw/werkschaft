@@ -128,6 +128,7 @@ func (c *conv) closeDurableIf(done func() bool) (bool, error) {
 		rec.TurnOpen, rec.DurableTurn, rec.DurableSteers = false, nil, nil
 		rec.Queued, rec.Mail, rec.Reports, rec.DurableInboxClaims = nil, nil, nil, nil
 		rec.QuotaContinuation, rec.PendingCompaction, rec.UnansweredInputs = nil, nil, nil
+		rec.PendingRestoreID = ""
 		rec.Capability = ""
 		rec.forgetMCP()
 	}, func() {

@@ -219,7 +219,7 @@ declare namespace ws {
      * @returnsGo mcp.reviewReceiptJSON
      * @catalogReturn { ticket_stem: string; branch: string; reviewed_head: string; verdict: string; reviewer_reply_id: string }
      * @tier 2
-     * @brief Record a read-only review receipt for tickets.close evidence.
+     * @brief Record a read-only review receipt for tickets.close.
      */
     function receipt(args: {
       /**
@@ -413,7 +413,7 @@ declare namespace ws {
      * Lease a ticket in the origin ownership index to the current branch's merge root. Detached HEAD fails. Supply track for rootless impl branches. Refuses tickets already in .done/ or .dropped/ on the origin review track. Pull first. Leases held by another email, clone or track require dangerously_override_lease_status. Offline, the cached index decides and success is pending. Without the index returns ok. Direct MCP defaults to compact text.
      * @returnShape { status: "ok"; reports?: string[] } | { status: "acquired" | "takeover" | "refreshed" | "impl_recorded" | "no_change" | "pending"; ticket_stem?: string; owner?: unknown; impl_branch?: string; warnings?: string[]; reports?: string[] }
      * @tier 2
-     * @brief Lease on the current track in the origin index. Detached HEAD fails.
+     * @brief Lease on the current track. Detached HEAD fails.
      */
     function acquire(args: {
       /**
@@ -450,7 +450,7 @@ declare namespace ws {
      * Release only your own lease in the origin ticket ownership index. Ownership matches git user.email, clone and track. The current branch's merge root is the default track. Use acquire for takeover. Offline after prior index use, release stays pending. Without the origin index returns ok without validation. Direct MCP defaults to compact text.
      * @returnShape { status: "ok"; reports?: string[] } | { status: "released" | "not_leased" | "no_change" | "pending"; ticket_stem?: string; owner?: unknown; impl_branch?: string; warnings?: string[]; reports?: string[] }
      * @tier 2
-     * @brief Release your own ticket lease in the origin index.
+     * @brief Release your own ticket lease.
      */
     function release(args: {
       /**
@@ -553,7 +553,7 @@ declare namespace ws {
     /**
      * Write a workflow artifact once under the generating session key. Every attempt consumes the token. Generate a new path to retry. Refuses repository, plan, clone and other sessions' paths.
      * @tier 2
-     * @brief Write a cache artifact. Each attempt consumes its path.generate token.
+     * @brief Write a cache artifact. Each attempt consumes its token.
      */
     function write(args: {
       /**
