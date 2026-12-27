@@ -1048,7 +1048,7 @@ func TestPersistentParseFailureInResults(t *testing.T) {
 	}
 	repo.write("rec.go", goRepaired)
 	hint("rec.go")
-	if res = check("repaired", bounded, 0, 0); !reflect.DeepEqual(rowNames(res), []string{"a.go:Alpha2", "rec.go:Kept"}) {
+	if res = check("repaired", bounded, 0, 0); !reflect.DeepEqual(rowNames(res), []string{"rec.go:Kept", "a.go:Alpha2"}) {
 		t.Fatalf("rows %q", rowNames(res))
 	}
 }
