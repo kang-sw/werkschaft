@@ -36,11 +36,14 @@ import (
 //     environment, the ws-mcp entry's environment (the tool allowlist, the
 //     hosted package policy), the harness PID and the working directory.
 //   - Credentials. The harness reads the URL and the token from its
-//     environment (EnvMCPSessionURL, EnvMCPSessionToken), or takes them in
-//     a protocol request (agy's session request, and Codex's per-thread
+//     environment (EnvMCPSessionURL, EnvMCPSessionToken), takes them in a
+//     protocol request (agy's session request, and Codex's per-thread
 //     static http_headers on codex-cli >= 0.177.1 with env fallback for
-//     older or unverifiable binaries), never its argv, so neither shows in
-//     a process listing or a config file.
+//     older or unverifiable binaries), or, for Claude >= 2.1.358, reads them
+//     from a per-launch private (0600, owner-only DACL) --mcp-config file,
+//     with EnvMCPSessionURL and EnvMCPSessionToken omitted from its
+//     environment (env fallback for older or unverifiable binaries). The
+//     token is never in its argv, so it does not show in a process listing.
 
 // Env names the backend sets on a harness attached over HTTP.
 const (
