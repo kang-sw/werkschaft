@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 7dc3f71b22f38452
 sage-review-completeness-reviewed: 7dc3f71b22f38452
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Improve ws/code.symbols Output Precision, Refresh Latency Bounds, and Tool Ergonomics
