@@ -585,7 +585,14 @@
       "registered_at": "2026-12-27T00:05:44Z"
     },
     "261227-bug-wb-panel-header-collapse-unify": {
-      "registered_at": "2026-12-27T05:24:24Z"
+      "registered_at": "2026-12-27T05:24:24Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T07:19:41Z"
+      }
     },
     "261227-bug-wref-effectjump-closed-board-virtual-collapse": {
       "registered_at": "2026-12-27T07:17:56Z"
