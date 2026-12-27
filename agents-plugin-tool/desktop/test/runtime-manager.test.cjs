@@ -13,7 +13,7 @@ const { RuntimeManager, QUARANTINE_CAP, notice: runtimeManagerNotice, POST_FLOOR
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
-const { PLATFORM, BINARY, World, autoClock, stageRuntime, json } = require('./runtime-harness.cjs');
+const { PLATFORM, BINARY, World, autoClock, manualClock, stageRuntime, json } = require('./runtime-harness.cjs');
 const ep = require('../electron/daemon-endpoint.cjs');
 const { FakeIpcMain, FakeWebContents, FakeWindow } = require('./e1-fakes.cjs');
 
@@ -283,12 +283,12 @@ test('a failed bundled start falls back to the LKG stage and clears stale startu
   assert.equal(manager.startupProgress(), null);
   assert.equal(localPages.startupProgress(), null);
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'metadata', seq: 2, total: 7 },
+    { stage: 'metadata', seq: 2, total: 7, locale: 'en' },
     null,
   ]);
   contents.emit('did-finish-load');
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'metadata', seq: 2, total: 7 },
+    { stage: 'metadata', seq: 2, total: 7, locale: 'en' },
     null,
   ], 'connect-view reload during silent LKG fallback must not replay failed candidate progress');
 
@@ -342,12 +342,12 @@ test('a started bundled candidate that fails settle clears stale progress when e
   assert.equal(manager.startupProgress(), null);
   assert.equal(localPages.startupProgress(), null);
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'server', seq: 5, total: 7 },
+    { stage: 'server', seq: 5, total: 7, locale: 'en' },
     null,
   ]);
   contents.emit('did-finish-load');
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'server', seq: 5, total: 7 },
+    { stage: 'server', seq: 5, total: 7, locale: 'en' },
     null,
   ]);
 
@@ -1115,11 +1115,11 @@ test('connect forwards startup-progress events, clears on connected without wait
   assert.equal(result.version, '0.50.1-dev');
   assert.equal(s.manager.startupProgress(), null);
   assert.deepEqual(progressEvents, [
-    { stage: 'lock', seq: 1, total: 7 },
-    { stage: 'metadata', seq: 2, total: 7 },
-    { stage: 'subsystems', seq: 3, total: 7 },
-    { stage: 'agents', seq: 4, total: 7 },
-    { stage: 'server', seq: 5, total: 7 },
+    { stage: 'lock', seq: 1, total: 7, locale: 'en' },
+    { stage: 'metadata', seq: 2, total: 7, locale: 'en' },
+    { stage: 'subsystems', seq: 3, total: 7, locale: 'en' },
+    { stage: 'agents', seq: 4, total: 7, locale: 'en' },
+    { stage: 'server', seq: 5, total: 7, locale: 'en' },
     null,
   ]);
   assert.deepEqual(s.events, [
@@ -1147,7 +1147,7 @@ test('connect forwards startup-progress events, clears on connected without wait
   await assert.rejects(failing.manager.connect(), { code: 'launch-failed' });
   assert.equal(failing.manager.startupProgress(), null);
   assert.deepEqual(failEvents, [
-    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'lock', seq: 1, total: 7, locale: 'en' },
     null,
   ]);
 });
@@ -1172,8 +1172,8 @@ test('connect forwards Go cutover stages with seq 0 verbatim, never as malformed
   const result = await s.manager.connect();
   assert.equal(result.version, '0.50.1-dev');
   assert.deepEqual(progressEvents, [
-    { stage: 'cutover', seq: 0, total: 0 },
-    { stage: 'cutover-recovered', seq: 0, total: 0 },
+    { stage: 'cutover', seq: 0, total: 0, locale: 'en' },
+    { stage: 'cutover-recovered', seq: 0, total: 0, locale: 'en' },
     null,
   ]);
 });
@@ -2764,4 +2764,230 @@ test('the shared stop path keeps its single probe unless ordinary Full Quit asks
   assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null });
   assert.deepEqual(daemon.calls.reads, [1500]);
   assert.deepEqual(probeModes(s), ['short']);
+});
+
+// ---- external-reload read-only probe ----------------------------------------
+// startReloadProbe follows a daemon that went away. The clock is manual, so
+// each poll is one fired timer, and firing it resolves when that poll ended.
+
+const HINT = { pid: 777, port: 42000, boot_id: 'boot-b' };
+
+function reloadSetup(t, { alive = [], refuseLaunch = true } = {}) {
+  const live = new Set(alive), clock = manualClock(), started = clock.now();
+  const probes = [], reloadStates = [], readies = [], recovers = [];
+  // Answers a startup-status poll by port; the fake world answers the rest.
+  let statusAnswer = () => { throw new TypeError('fetch failed'); };
+  const s = setup(t, { clock, manager: {
+    isPidAlive: pid => live.has(pid),
+    fetch: async (url, options) => {
+      const target = new URL(url);
+      if (target.pathname !== '/api/daemon/startup-status') return s.world.fetch(url, options);
+      probes.push({ port: Number(target.port), method: (options && options.method) || 'GET', at: clock.now() - started });
+      return statusAnswer(Number(target.port));
+    },
+  } });
+  const { manager, world } = s;
+  if (refuseLaunch) world.onStart = () => assert.fail('the probe launched a daemon');
+  const recover = manager.recover.bind(manager);
+  manager.recover = (...args) => { recovers.push(clock.now() - started); return recover(...args); };
+  manager.on('reload-state', state => reloadStates.push({ at: clock.now() - started, ...state }));
+  manager.on('reload-ready', result => readies.push(result));
+  t.after(() => manager.stopReloadProbe());
+  // The first poll runs without a timer; it ends by scheduling the next one.
+  const start = async (options = { lastPort: 41000 }) => {
+    const loop = manager.startReloadProbe(options);
+    for (let turn = 0; !loop.cancelled && loop.timer === null; turn++) {
+      assert.ok(turn < 1000, 'the first poll never ended');
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    return loop;
+  };
+  // Runs every poll due by `ms` after the start.
+  const until = async ms => {
+    while (clock.pending().length && clock.pending()[0].at - started <= ms) await clock.fireNext();
+  };
+  const hint = value => {
+    const file = path.join(world.dashboard, 'startup.json');
+    if (value) fs.writeFileSync(file, JSON.stringify(value)); else fs.rmSync(file, { force: true });
+  };
+  // The daemon keeps its PID and endpoint.json but stops answering /health.
+  const drain = () => { const { pid } = world.run({ version: '0.57.0' }); live.add(pid); world.daemon = null; return pid; };
+  return { ...s, live, clock, probes, reloadStates, readies, recovers, start, until, hint, drain,
+    answer: fn => { statusAnswer = fn; }, modes: () => reloadStates.map(({ mode, stage, reason }) => [mode, stage, reason]) };
+}
+
+test('reload probe: a live startup.json is polled at the fast cadence without spending recover()', async t => {
+  const s = reloadSetup(t, { alive: [HINT.pid] });
+  s.hint(HINT);
+  let status = { ready: false, pid: HINT.pid, boot_id: HINT.boot_id, stage: 'lock', seq: 1, total: 7 };
+  s.answer(() => json(200, status));
+  const loop = await s.start();
+  assert.equal(s.manager.startReloadProbe({ lastPort: 1 }), loop, 'a running loop is reused');
+  assert.deepEqual(s.manager.reloadState(), { mode: 'reloading', stage: 'lock', seq: 1, total: 7, reason: null });
+  assert.equal(s.clock.pending()[0].ms, 600);
+  status = { ...status, stage: 'agents', seq: 4 };
+  await s.until(12_000);
+  assert.deepEqual(s.probes.map(p => p.at), Array.from({ length: 21 }, (_, i) => i * 600));
+  assert.ok(s.probes.every(p => p.port === HINT.port && p.method === 'GET'));
+  assert.deepEqual(s.modes(), [['reloading', 'lock', null], ['reloading', 'agents', null]], 'only changes are emitted');
+  assert.deepEqual(s.recovers, []);
+  assert.equal(s.manager._recovery, null, 'the recover() burst is untouched');
+  assert.equal(s.world.starts.length, 0);
+  // The daemon finished starting: endpoint.json appears and it is pinned.
+  const daemon = s.world.run({ version: '0.57.1' });
+  await s.until(12_600);
+  assert.deepEqual(s.readies.map(r => r.version), ['0.57.1']);
+  assert.equal(s.manager.pinned().origin, `http://127.0.0.1:${daemon.port}`);
+  assert.equal(s.manager.reloadState(), null);
+  assert.equal(s.clock.pending().length, 0, 'the loop stops at the pin');
+  assert.equal(s.manager._recovery, null);
+});
+
+test('reload probe: a dead PID\'s startup.json counts as absent and does not hold back the grace', async t => {
+  const s = reloadSetup(t);
+  s.hint(HINT);
+  s.manager.recover = async () => { s.recovers.push(1); throw new Error('no daemon'); };
+  await s.start();
+  assert.deepEqual(s.modes(), [['indeterminate', null, null]]);
+  await s.until(4499);
+  assert.deepEqual(s.recovers, []);
+  assert.ok(s.probes.length > 0 && s.probes.every(p => p.port === 41000), 'the dead hint\'s port is never asked');
+  await s.until(4800);
+  assert.equal(s.recovers.length, 1);
+});
+
+test('reload probe: a draining daemon is never launched over; it fails at 25 s and keeps polling', async t => {
+  const s = reloadSetup(t);
+  const pid = s.drain();
+  await s.start();
+  assert.deepEqual(s.modes(), [['draining', null, null]]);
+  await s.until(24_999);
+  assert.deepEqual(s.modes(), [['draining', null, null]], 'well past the 4.5 s grace');
+  await s.until(25_200);
+  assert.deepEqual(s.modes(), [['draining', null, null], ['failed', null, 'timeout']]);
+  assert.equal(s.reloadStates[1].at, 25_200, 'the first poll at or past the window');
+  assert.equal(s.clock.pending()[0].ms, 2000, 'passive polling goes on');
+  const polled = s.world.requests.length;
+  await s.until(35_200);
+  assert.ok(s.world.requests.length > polled);
+  // Even once the old PID is gone, passive polling launches nothing.
+  s.live.delete(pid);
+  await s.until(60_000);
+  assert.equal(s.manager.reloadState().mode, 'failed', 'passive polls keep the failed state');
+  assert.deepEqual(s.recovers, []);
+  assert.equal(s.world.starts.length, 0);
+});
+
+test('reload probe: the grace starts when the draining PID exits, then recover() runs once', async t => {
+  const s = reloadSetup(t);
+  const pid = s.drain();
+  s.manager.recover = async () => {
+    s.recovers.push(1);
+    s.manager.emit('startup-progress', { stage: 'metadata', seq: 2, total: 7 });
+    throw new Error('launch refused');
+  };
+  await s.start();
+  await s.until(6000);
+  s.live.delete(pid);
+  await s.until(6000 + 600 + 4499);
+  assert.deepEqual(s.recovers, []);
+  await s.until(6000 + 600 + 4800);
+  assert.equal(s.recovers.length, 1);
+  assert.deepEqual(s.modes(), [
+    ['draining', null, null], ['indeterminate', null, null], ['reloading', 'metadata', null], ['failed', null, 'launch refused'],
+  ]);
+  assert.equal(s.manager.listenerCount('startup-progress'), 0, 'the mirror goes with its recover()');
+  await s.until(60_000);
+  assert.equal(s.recovers.length, 1, 'one automatic launch attempt per reload');
+});
+
+test('reload probe: a live startup.json restarts the grace', async t => {
+  const s = reloadSetup(t);
+  s.manager.recover = async () => { s.recovers.push(1); throw new Error('no daemon'); };
+  await s.start();
+  await s.until(3000);
+  s.live.add(HINT.pid);
+  s.hint(HINT);
+  await s.until(6000);
+  s.hint(null);
+  await s.until(6600 + 4499);
+  assert.deepEqual(s.recovers, []);
+  await s.until(6600 + 4800);
+  assert.equal(s.recovers.length, 1);
+});
+
+test('reload probe: with nothing left running, its one recover() launches the bundled daemon', async t => {
+  const alive = new Set(), states = [];
+  const s = setup(t, { manager: { isPidAlive: pid => alive.has(pid) } });
+  const started = s.clock.now();
+  s.manager.on('reload-state', ({ mode, stage }) => states.push([mode, stage]));
+  t.after(() => s.manager.stopReloadProbe());
+  const ready = new Promise(resolve => s.manager.once('reload-ready', resolve));
+  s.manager.startReloadProbe({ lastPort: 41000 });
+  const result = await ready;
+  assert.equal(result.source, 'bundled');
+  assert.equal(s.world.starts.length, 1);
+  assert.equal(s.manager._recovery.count, 1);
+  assert.ok(s.clock.now() - started >= 4500);
+  assert.deepEqual(states, [['indeterminate', null]]);
+  assert.equal(s.manager._reloadProbe, null);
+});
+
+test('reload probe: an old or unbound daemon is an indeterminate wait, not an error', async t => {
+  const refuse = name => () => { throw Object.assign(new Error(name), { name }); };
+  for (const [label, answer] of [
+    ['401', () => json(401, { error: 'unauthorized' })],
+    ['404', () => json(404, { error: 'not found' })],
+    ['refused', () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }],
+    ['timeout', refuse('TimeoutError')],
+  ]) {
+    // Found through a live startup.json, and through the last known port.
+    for (const hinted of [true, false]) {
+      const s = reloadSetup(t, { alive: [HINT.pid] });
+      if (hinted) s.hint(HINT);
+      s.answer(answer);
+      await s.start();
+      await s.until(4200);
+      assert.deepEqual(s.modes(), [['indeterminate', null, null]], `${label} hinted=${hinted}`);
+      assert.ok(s.probes.every(p => p.port === (hinted ? HINT.port : 41000)), label);
+      assert.equal(s.probes.length, 8, label);
+      assert.deepEqual(s.recovers, [], label);
+      s.manager.stopReloadProbe();
+      assert.equal(s.clock.pending().length, 0, 'stop clears the timer');
+    }
+  }
+});
+
+test('reload probe: a daemon that comes up after the 25 s failure is pinned by passive polling', async t => {
+  const s = reloadSetup(t);
+  s.drain();
+  await s.start();
+  await s.until(26_000);
+  assert.equal(s.manager.reloadState().mode, 'failed');
+  await s.until(90_000);
+  assert.deepEqual(s.readies, []);
+  const daemon = s.world.run({ version: '0.57.1' });
+  await s.until(92_000);
+  assert.deepEqual(s.readies.map(r => [r.version, r.origin]), [['0.57.1', `http://127.0.0.1:${daemon.port}`]]);
+  assert.equal(s.manager.pinned().version, '0.57.1');
+  assert.equal(s.manager.failure(), null);
+  assert.equal(s.clock.pending().length, 0);
+  assert.deepEqual(s.recovers, []);
+  assert.equal(s.world.starts.length, 0);
+});
+
+test('reload probe: passiveOnly polls slowly and never recovers; an ordinary connect ends the loop', async t => {
+  const s = reloadSetup(t);
+  await s.start();
+  const passive = await s.start({ lastPort: 41000, passiveOnly: true });
+  assert.equal(s.clock.pending().length, 1, 'the earlier loop is replaced');
+  assert.equal(s.clock.pending()[0].ms, 2000);
+  await s.until(60_000);
+  assert.deepEqual(s.recovers, []);
+  assert.deepEqual(s.modes(), [['indeterminate', null, null]]);
+  s.world.run({ version: '0.57.1' });
+  assert.equal((await s.manager.connect()).version, '0.57.1');
+  assert.equal(passive.cancelled, true);
+  assert.equal(s.clock.pending().length, 0);
+  assert.deepEqual(s.readies, [], 'connect() reports through its own result');
 });

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { resolveLocale, translate, messages, localizeDaemonReason } = require('../electron/i18n.cjs');
+const { resolveLocale, translate, messages, localizeDaemonReason, splashStrings } = require('../electron/i18n.cjs');
 const policy = require('../electron/main-policy.cjs');
 const trayMenu = require('../electron/tray-menu.cjs');
 const closeModule = require('../electron/close.cjs');
@@ -267,4 +267,29 @@ test('button labels carry no ampersand and safe defaults stay explicit in module
   const mainSource = require('node:fs').readFileSync(require.resolve('../electron/main.cjs'), 'utf8');
   assert.match(mainSource, /defaultId: 1, cancelId: 0/, 'updater ask stays proceed-on-Enter');
   assert.match(mainSource, /buttons: \[t\('common\.ok'\)\], defaultId: 0, cancelId: 0/, 'tell stays explicit 0/0');
+});
+
+test('splashStrings: a frozen, complete bundle for the splash and the reload overlay', () => {
+  const bundles = { en: splashStrings('en'), ko: splashStrings('ko') };
+  const leaves = (value, prefix = '') => Object.entries(value).flatMap(([key, item]) =>
+    (typeof item === 'object' ? leaves(item, `${prefix}${key}.`) : [[prefix + key, item]]));
+  for (const [locale, bundle] of Object.entries(bundles)) {
+    assert.equal(bundle.locale, locale);
+    assert.ok(Object.isFrozen(bundle) && Object.isFrozen(bundle.stages) && Object.isFrozen(bundle.overlay));
+    assert.deepEqual(Object.keys(bundle.stages),
+      ['lock', 'metadata', 'subsystems', 'agents', 'server', 'index', 'ready', 'cutover', 'cutover-recovered']);
+    assert.deepEqual(Object.keys(bundle.overlay).sort(), ['badge', 'badgeDraft', 'badgeFailed', 'connectView', 'draftVetoCopy',
+      'draftVetoTitle', 'draining', 'failedCopy', 'failedTitle', 'indeterminate', 'reloadNow', 'retry', 'subtitle', 'title']);
+    for (const [key, value] of leaves(bundle)) {
+      assert.ok(typeof value === 'string' && value.trim(), `${locale} ${key}`);
+      // translate() answers an unknown key with the key itself.
+      assert.doesNotMatch(value, /&|^(splash|reloadOverlay)\./, `${locale} ${key}`);
+    }
+    assert.deepEqual(placeholders(bundle.stepOf), ['seq', 'total']);
+  }
+  const [en, ko] = [leaves(bundles.en), leaves(bundles.ko)];
+  assert.deepEqual(ko.map(([key]) => key), en.map(([key]) => key));
+  assert.deepEqual(ko.filter(([, value], i) => value === en[i][1]), [], 'every string is translated');
+  assert.equal(splashStrings().locale, 'en');
+  assert.deepEqual(splashStrings(() => 'ko-KR'), bundles.ko);
 });

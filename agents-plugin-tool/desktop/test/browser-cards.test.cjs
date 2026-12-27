@@ -688,3 +688,56 @@ test('each card page is handed to the leave guard hook once; a throwing hook onl
   plain.open('a');
   assert.deepEqual(plain.cards.ids(), ['a'], 'the hook is optional');
 });
+
+test('cards stay hidden until every suppression reason clears', () => {
+  for (const [first, last] of [['camera', 'reload-overlay'], ['reload-overlay', 'camera']]) {
+    const t = setup();
+    t.open('a');
+    const [a] = t.views;
+    assert.equal(a.visible, true);
+    assert.equal(t.cards.setSuppressed(first, true), true);
+    assert.equal(t.cards.setSuppressed(last, true), true);
+    t.open('b');
+    assert.deepEqual(t.views.map((v) => v.visible), [false, false], 'a card opened meanwhile stays hidden');
+    assert.equal(t.cards.setSuppressed(first, true), true, 'setting a reason twice is one reason');
+    assert.equal(t.cards.setSuppressed(first, false), true);
+    assert.deepEqual(t.views.map((v) => v.visible), [false, false], `${last} still holds`);
+    t.cards.setSuppressed(first, false);
+    t.cards.setSuppressed('unknown', false);
+    assert.deepEqual(t.views.map((v) => v.visible), [false, false]);
+    assert.equal(t.cards.setSuppressed(last, false), true);
+    assert.deepEqual(t.views.map((v) => v.visible), [true, true]);
+  }
+});
+
+test('suppressForCamera is the camera reason of setSuppressed', () => {
+  const t = setup();
+  t.open('a');
+  const [a] = t.views;
+  t.cards.suppressForCamera(true);
+  t.cards.setSuppressed('camera', false);
+  assert.equal(a.visible, true);
+  t.cards.setSuppressed('camera', true);
+  t.cards.setSuppressed('reload-overlay', true);
+  t.cards.suppressForCamera(false);
+  assert.equal(a.visible, false);
+  t.cards.setSuppressed('reload-overlay', false);
+  assert.equal(a.visible, true);
+  a.failVisible = true;
+  assert.equal(t.cards.suppressForCamera(true), false, 'a card that could not be hidden is reported');
+});
+
+test('onChildViewAdded follows each card that joined the window', () => {
+  const added = [];
+  let t;
+  t = setup({ onChildViewAdded: (view) => { added.push([view, t.win.contentView.children.at(-1) === view]); throw new Error('hook bug'); } });
+  t.open('a');
+  t.open('b');
+  assert.deepEqual(added.map(([view, onTop]) => [t.views.indexOf(view), onTop]), [[0, true], [1, true]]);
+  assert.deepEqual(t.cards.ids(), ['a', 'b'], 'a throwing hook does not lose the card');
+  t.run('setBounds', { id: 'a', bounds: t.bounds(43) });
+  assert.equal(added.length, 2);
+  t.env.failAdd = true;
+  t.open('c');
+  assert.equal(added.length, 2, 'a card that could not join is not announced');
+});
