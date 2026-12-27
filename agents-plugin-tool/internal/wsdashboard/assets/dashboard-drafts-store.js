@@ -285,7 +285,7 @@
                     Object.keys(own.draft.answers || {}).length)
                   throw new Error("Keep both versions held until the current board edits are resolved");
                 var missing = (next.active.draft.lost || []).some(function (n) { return !(next.active.images || []).some(function (p) { return p.n === n && p.blob; }); });
-                var missingFiles = draftFilesIncomplete(next.active.draft, next.active.textFiles, next.active.textMine && new Set(next.active.textMine));
+                var missingFiles = draftFilesIncomplete(next.active.draft, next.active.textFiles);
                 if (missing || missingFiles) throw new Error("Recovery attachment bytes unavailable");
                 // Stage synchronously in memory. A failed durable commit rolls
                 // this back before restoring controls, with no async IPC gap.
@@ -445,9 +445,9 @@
       return p && !!p.binary === binary && p.n === n && p.blob && (!mine || mine.has(p.id));
     });
   }
-  function draftFilesIncomplete(d, parts, mine) {
-    return (d.lostTextFiles || []).some(function (n) { return !draftHasFile(parts, mine, false, n); }) ||
-      (d.lostBinFiles || []).some(function (n) { return !draftHasFile(parts, mine, true, n); });
+  function draftFilesIncomplete(d, parts) {
+    return (d.lostTextFiles || []).some(function (n) { return !draftHasFile(parts, null, false, n); }) ||
+      (d.lostBinFiles || []).some(function (n) { return !draftHasFile(parts, null, true, n); });
   }
   function imageData(blob) {
     return new Promise(function (resolve, reject) {

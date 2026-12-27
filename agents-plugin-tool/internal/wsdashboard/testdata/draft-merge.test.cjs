@@ -359,5 +359,42 @@ const bytesOf = db => Promise.all(stored(db).map(p => p.blob.text()));
     assert.equal(b.outbox[0].recoveryConflict, true);
     assert.deepEqual(Object.keys(db.row.deliveries), ['retry']);
   }
+  // A held version's text and binary attachments count by their bytes,
+  // whoever owns them (textMine is empty for another window's version); one
+  // whose bytes are gone is still refused. Driven through the held card's
+  // own action, stopped where the version would be installed.
+  for (const binary of [false, true]) {
+    for (const bytes of [true, false]) {
+      const db = fakeDB(), a = renderer(db);
+      const part = { id: 'foreign', n: 1, name: 'other', ref: '', bytes: 5, blob: bytes ? new Blob(['other']) : null };
+      if (binary) part.binary = true;
+      const draft = { text: 'held', [binary ? 'lostBinFiles' : 'lostTextFiles']: [1], open: {}, tab: '' };
+      const record = { stamp: 'held', held: [], deliveries: {},
+        active: { draft, images: [], textFiles: [part], mine: [], textMine: [] } };
+      db.row = clone(record);
+      let act, installed;
+      const settled = new Promise(resolve => {
+        a.draftCaptureModule = { captureKeys: () => [], renderHeldRecovery(_doc, _items, options) {
+          if (act) { resolve(); return { dispose() {} }; }
+          act = options.onAction;
+          return { dispose() {} };
+        } };
+      });
+      a.ctext.focus = () => {};
+      a.ctext.closest = () => ({ inert: false, parentNode: { insertBefore() {} }, appendChild() {} });
+      a.captureEvidence = () => null;
+      a.savedDraftFiles = () => [];
+      a.outboxInFlight = () => false;
+      a.mpend = null;
+      a.TextEncoder = TextEncoder;
+      a.captureInstallVersion = version => { installed = version; throw new Error('stop at install'); };
+      a.captureShowHeld(record, 'session', () => true);
+      act('active:held', 'edit');
+      await settled;
+      const label = (binary ? 'binary' : 'text') + ' file ' + (bytes ? 'with' : 'without') + ' bytes';
+      assert.equal(!!installed, bytes, label + ': ' + a.warnings.join('; '));
+      assert.match(a.warnings.join('; '), bytes ? /stop at install/ : /Recovery attachment bytes unavailable/, label);
+    }
+  }
   console.log('draft-merge: ok');
 })().catch(e => { console.error(e); process.exit(1); });
