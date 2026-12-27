@@ -2463,7 +2463,7 @@ test('without the pin module every pointer is a tier and stored pins act as ordi
 
 test('inspector text is translated in every table and falls back to English on an older one', async () => {
   const dir = path.join(assetsDir, '..', '..', 'wsi18n', 'tables');
-  const added = ['edit.clear_exceptions', 'insp.choose_target', 'insp.concrete.detached', 'insp.concrete.global_only',
+  const added = ['edit.clear_exceptions', 'insp.choose_target', 'insp.concrete.detached',
     'insp.concrete.invalid', 'insp.concrete.not_applied', 'insp.concrete.saved_hint', 'insp.concrete.shared_hint',
     'insp.exc_confirm', 'insp.exc_confirm_ok', 'insp.mode', 'insp.mode.concrete', 'insp.mode.concrete_hint',
     'insp.mode.follow', 'insp.mode.tier', 'insp.mode.tier_hint'].map(key => 'js.settings.tier_routing.' + key);
@@ -2475,7 +2475,7 @@ test('inspector text is translated in every table and falls back to English on a
     for (const key of added) {
       assert.ok(table[key]?.trim(), name + ' ' + key);
       assert.equal(slots(table[key]), slots(enTable[key]), name + ' ' + key);
-      if (name !== 'en.json' && /hint|confirm|global_only|detached|invalid|not_applied|choose_target/.test(key)) assert.notEqual(table[key], enTable[key], name + ' ' + key);
+      if (name !== 'en.json' && /hint|confirm|detached|invalid|not_applied|choose_target/.test(key)) assert.notEqual(table[key], enTable[key], name + ' ' + key);
     }
   }
   const reserved = 'js.settings.tier_routing.modal.name_reserved_prefix';
@@ -2793,7 +2793,7 @@ test('graph, palette, tip, traces, and inspector display Pi, pi.*, retired pi, a
   assert.deepEqual(request.value.nodes.review, {'*': 'pi-rpc.*', small: 'pi-rpc.small'});
 });
 
-test('project bare options and read-only concrete pin inspector display Pi and pi.* while saving canonical pi-rpc.*', async () => {
+test('project bare options and editable concrete pin inspector display Pi and pi.* while saving canonical pi-rpc.*', async () => {
   const f = await mountEditor({
     scope: 'project',
     storedGlobal: {
@@ -2809,9 +2809,13 @@ test('project bare options and read-only concrete pin inspector display Pi and p
     }
   });
   selectNode(f.card, 'explore');
-  const cx = f.card.querySelector('[data-tier-inspector] .tr-cx-value');
-  assert.equal(cx.textContent, 'Pi · pi-concrete · high');
-  assert.equal(cx.title, 'Pi · pi-concrete · high');
+  const harness = control(f.card, '*:harness');
+  assert.equal(harness.disabled, false);
+  assert.equal(harness.value, 'pi-rpc');
+  assert.equal(harness.options.find(o => o.value === harness.value).textContent, 'Pi');
+  assert.equal(control(f.card, '*:model').value, 'pi-concrete');
+  assert.equal(control(f.card, '*:effort').value, 'high');
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /Pi · pi-concrete · high/);
   assert.equal(f.state.view.bundles.find(b => b.name === 'ws-pin-aaaaaaaa').harness, 'pi-rpc');
 
   const smallBare = f.card.querySelector('[data-bare="small"] .bsel');
@@ -2829,6 +2833,8 @@ test('project bare options and read-only concrete pin inspector display Pi and p
   change(f.card.querySelector('[data-bare="xlarge"] .bsel'), 'pi-rpc.xlarge');
   await tick();
   const request = await saveRouting(f);
+  assert.deepEqual(request.value.nodes.explore, {'*': 'ws-pin-aaaaaaaa'});
+  assert.equal(request.value.bundles, undefined);
   assert.deepEqual(request.value.bare, {
     small: 'pi-rpc.*',
     medium: 'pi-rpc.medium',
