@@ -410,6 +410,26 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   timeout — never read as zero). The counter stops after
   `WS_SHARD_SKIP_REPORT_TIMEOUT_SEC` (default 30) and never changes the exit
   code. A signal during the count itself ends the shard without this line.
+- **Hosted CI browser job.** In `.github/workflows/ws-mcp-ci.yml`, the
+  Ubuntu-only `browser` job (`ubuntu-24.04`) is required by `verdict`. It
+  downloads `ws-mcp-ci-generated-assets` from `prep` without rebuilding the
+  frontend, installs Playwright `1.65.2` with full Chromium (`install
+  --with-deps chromium`) under `runner.temp`, restores the browser cache on
+  every leg, and saves it only on `strategy.job-index == 0`. Dashboard legs
+  (`startsWith(matrix.args, 'wsdashboard ')`) run `npm ci --prefix frontend
+  --no-audit --no-fund` so tests that bundle TypeScript with `esbuild` can run.
+  Partitions come from `strategy.matrix.args` and are currently calibrating.
+  The job runs `bash scripts/ci-test-shard.sh browser ${{ matrix.args }}
+  -timeout 14m` with `scripts/browser-allow-list.txt`, omits
+  `WS_ALLOW_PLAYWRIGHT_SKIP` so missing Playwright fails loud, and prints the
+  skip summary. Its hosted budgets are separate from local settings, with a
+  24m job timeout, an 8m install timeout, a 21m `Run tests` step timeout, and
+  `WS_SHARD_DEADLINE_SEC: "960"`. Listed tests run inside that overall 21m
+  step and 24m job cap. Logs upload on every outcome as
+  `ws-mcp-ci-browser-${{ strategy.job-index }}` with 7-day retention. Hosted
+  leg timings are not yet measured. The four other Go jobs (`test`, `lite`,
+  `long-ubuntu`, `long-windows`) keep `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` and
+  report their skipped browser tests via the skip summary line.
 
 ### CI test timeouts
 
@@ -502,7 +522,7 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
   | Source | Location | Files | Artifact |
   |---|---|---|---|
   | Go shard | `WS_SHARD_LOG_DIR` (`$RUNNER_TEMP/ci-shard-logs` in CI; set locally to keep) | `packages.log`, `shard.log`, batch logs, `*-retry-*.log`, `*.events.log`, `retry-summary.log` | `ci-shard-logs-<os>-<shard>` (`ci-shard-logs/*.log`) |
-  | `ci_retry.py` | `$RUNNER_TEMP/ci-retry-logs/` (system temp if unset) | `<label>-<id>-attempt-<n>.log`, on success `<label>-<id>-summary.log` | `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite`, `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`, `ws-mcp-ci-long-windows`, and other workflows' equivalents |
+  | `ci_retry.py` | `$RUNNER_TEMP/ci-retry-logs/` (system temp if unset) | `<label>-<id>-attempt-<n>.log`, on success `<label>-<id>-summary.log` | `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite`, `ws-mcp-ci-browser-<job-index>`, `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`, `ws-mcp-ci-long-windows`, and other workflows' equivalents |
 
 - **Runner fixtures:** `scripts/test_ci_test_shard.py` and
   `scripts/test_ci_retry.py` run in lite via `ci_retry.py`;
@@ -637,7 +657,8 @@ tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
   `WS_ALLOW_PLAYWRIGHT_SKIP=1` (→ `t.Skip`). `ws-mcp-ci.yml` (`test`, `lite`,
   `long-ubuntu`, `long-windows`) sets it to `"1"`; `scripts/ci-test-shard.sh`
   exports `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"` only when
-  `CI` is truthy, so local runs fail loud. Mixed Node suites
+  `CI` is truthy, so local runs fail loud. The Ubuntu-only `browser` job omits
+  `WS_ALLOW_PLAYWRIGHT_SKIP` and runs with Playwright and full Chromium. Mixed Node suites
   (`TestUserCommandClientSuites`) use `wstestutil.LookupPlaywright(t)`: same
   lookup/export/invalid-path failure, returns `("", false)` when unresolved so
   pure-Node VM cases still run.
