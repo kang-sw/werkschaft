@@ -270,7 +270,12 @@ async function backup(page) {
     const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', colorScheme: 'dark', permissions: ['notifications'] });
     let phone = await mobileContext.newPage(), mobileErrors = monitor(phone);
     // Explicitly remove native detection: uploaded Go QR must use the bundled JS decoder.
-    await mobileContext.addInitScript(() => { Object.defineProperty(window, 'BarcodeDetector', { value: undefined }); });
+    // Chromium 1255's headless service worker crashes on the native getNotifications
+    // the page calls on focus, so stub the page side too.
+    await mobileContext.addInitScript(() => {
+      Object.defineProperty(window, 'BarcodeDetector', { value: undefined });
+      if (typeof ServiceWorkerRegistration !== 'undefined') ServiceWorkerRegistration.prototype.getNotifications = async () => [];
+    });
     await phone.goto(cfg.mobile + '/');
     await phone.locator('.rc-root').waitFor();
     assert.equal(await phone.locator('link[rel="manifest"]').getAttribute('href'), './manifest.webmanifest');

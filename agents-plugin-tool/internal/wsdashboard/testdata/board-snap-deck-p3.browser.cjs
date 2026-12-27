@@ -773,7 +773,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
 
       await page.evaluate(() => window.WsOverview.toggle());
-      await page.waitForFunction(() => window.WsOverview.active() === true);
+      await page.waitForFunction(() => window.WsOverview.active() === true && document.documentElement.hasAttribute('data-overview-preview') && !!document.querySelector('.overview-preview-stage > section.topic') && !!document.querySelector('.d-ov-card'));
       const previewBeforeArrow = await page.evaluate(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic'));
       const expectedAfterArrow = previewBeforeArrow === 'topic-2' ? 'topic-3' : 'topic-4';
       await page.keyboard.press('ArrowDown');
@@ -792,7 +792,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
 
       // Viewport shrink below 1600px tears down Quick Look cleanly without broken column 3.
       await page.evaluate(() => window.WsOverview.toggle());
-      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview') && !!document.querySelector('.overview-preview-stage > section.topic') && !!document.querySelector('.d-ov-card'));
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview-preview'));
       const narrowCheck = await page.evaluate(() => ({
@@ -831,7 +831,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         window.WsBoardAnchor.select(t1, { keep: true, still: true, smooth: false });
         window.WsOverview.toggle();
       });
-      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview') && !!document.querySelector('.overview-preview-stage > section.topic') && !!document.querySelector('.d-ov-card'));
 
       const dockedDuring = await page.evaluate(() => {
         const vp = document.querySelector('#bgal > .gal-viewport');

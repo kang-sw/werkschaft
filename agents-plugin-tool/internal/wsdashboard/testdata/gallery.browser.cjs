@@ -395,33 +395,16 @@ async function routeTerminal(context) {
       await dot(page, -1).click();
       const ref = topic(page, 'epsilon').locator('[data-wb-nav="item-1"]').last();
       await ref.scrollIntoViewIfNeeded();
-      // Diagnostic only: record the pane's scroll positions to tell a clobbered
-      // scroll from one that never happened.
-      await page.evaluate(() => {
-        const b = document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');
-        const onScroll = () => window.__deepScrolls.push(b.scrollTop);
-        window.__deepScrolls = [b.scrollTop];
-        b.addEventListener('scroll', onScroll);
-        window.__deepScrollsOff = () => b.removeEventListener('scroll', onScroll);
-      });
       await ref.click();
       await until(async () => await pos(page) === di, 'navigate shows deep\'s page');
       let last = null;
-      let deep;
-      try {
-      deep = await until(() => page.evaluate(async () => {
+      const deep = await until(() => page.evaluate(async () => {
         await window.__gal.frames();
         const t = document.getElementById('item-1'), sec = t.closest('section.topic'), head = sec.querySelector(':scope > .tophead'), body = sec.querySelector(':scope > .gal-pbody');
         const r = t.getBoundingClientRect(), h = head.getBoundingClientRect(), b = body.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(12, r.height / 2));
-        return { top: r.top, head: h.bottom, inBody: r.top >= b.top - 0.5 && r.top < b.bottom, owned: !!hit && t.contains(hit), sticky: getComputedStyle(head).position, scrolled: body.scrollTop, hitTag: hit ? hit.tagName + '.' + hit.className + '#' + hit.id : null, bTop: b.top, bBottom: b.bottom, rBottom: r.bottom, itemClass: t.className, inHistory: !!t.closest('.wb-history') };
+        return { top: r.top, head: h.bottom, inBody: r.top >= b.top - 0.5 && r.top < b.bottom, owned: !!hit && t.contains(hit), sticky: getComputedStyle(head).position, scrolled: body.scrollTop };
       }).then(v => { const still = last && Math.abs(last.top - v.top) < 0.5; last = v; return still && v.inBody && v.owned ? v : null; }), 'item-1 settled in view in its pane');
-      } catch (e) {
-        const scrolls = await page.evaluate(() => window.__deepScrolls);
-        throw new Error(e.message + ' ' + JSON.stringify({ ...last, scrolls, beforeBottom: bottom }), { cause: e });
-      } finally {
-        await page.evaluate(() => window.__deepScrollsOff());
-      }
       assert(deep.top >= deep.head - 0.5, `deep link lands below the header: target top ${deep.top} >= header bottom ${deep.head}`);
       assert.equal(deep.sticky, 'static', 'the docked head does not stick');
       console.log('deep-link check: pane scrolled ' + bottom + ' -> ' + deep.scrolled + '; target top ' + deep.top.toFixed(1) + ' >= header bottom ' + deep.head.toFixed(1) + ', target owns its point');
