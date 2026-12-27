@@ -510,7 +510,7 @@ func TestSessionDBSidecarUpgradePreColumnV1(t *testing.T) {
 		writeSplitFixtureFile(t, d, "legacy-1000", "key.json", identity, at)
 
 		db := openTestSessionDB(t, d, false)
-		if cols := sessionDBTableColumns(t, db.db, "sessions"); len(cols) != 15 || cols[len(cols)-1] != "board_sidecar" {
+		if cols := sessionDBTableColumns(t, db.db, "sessions"); len(cols) != 16 || cols[14] != "board_sidecar" || cols[15] != "prepare_state" {
 			t.Fatalf("upgraded columns = %v", cols)
 		}
 		if got := sessionDBMetaValue(t, db.db, sessionMetaImportCursor); got != "legacy-0500" {
@@ -548,7 +548,7 @@ func TestSessionDBSidecarUpgradePreColumnV1(t *testing.T) {
 		// Repeated open is idempotent and keeps rows/import state.
 		for i := 0; i < 2; i++ {
 			reopened := openTestSessionDB(t, d, true)
-			if cols := sessionDBTableColumns(t, reopened.db, "sessions"); len(cols) != 15 || cols[len(cols)-1] != "board_sidecar" {
+			if cols := sessionDBTableColumns(t, reopened.db, "sessions"); len(cols) != 16 || cols[14] != "board_sidecar" || cols[15] != "prepare_state" {
 				t.Fatalf("reopen %d columns = %v", i, cols)
 			}
 			if sessionGCCount(t, reopened, existing) != 1 || sessionGCCount(t, reopened, "legacy-1000") != 1 {
@@ -586,7 +586,7 @@ func TestSessionDBSidecarUpgradePreColumnV1(t *testing.T) {
 			if !db.complete.Load() {
 				t.Fatal("completed pre-column DB opened incomplete")
 			}
-			if cols := sessionDBTableColumns(t, db.db, "sessions"); len(cols) != 15 || cols[len(cols)-1] != "board_sidecar" {
+			if cols := sessionDBTableColumns(t, db.db, "sessions"); len(cols) != 16 || cols[14] != "board_sidecar" || cols[15] != "prepare_state" {
 				t.Fatalf("completed upgrade columns = %v", cols)
 			}
 			store := newSessionStoreWithRecords(t, db, d)

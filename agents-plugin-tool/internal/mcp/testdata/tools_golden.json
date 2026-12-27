@@ -71,6 +71,35 @@
     "name": "do"
   },
   {
+    "description": "State what you are about to do and get the rules, tool signatures and notes that apply. Call it directly before starting a task or moving to its next step, then follow rules_verbatim. A BLOCK or REDIRECT status unlocks no tools; read situational_note. Text already delivered to this session is left out unless force_redeliver is true.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "force_redeliver": {
+          "description": "Send text again that this session already received.",
+          "type": "boolean"
+        },
+        "intent": {
+          "description": "What you are about to do, in one or two sentences.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key (auto-filled for hosted lead connections).",
+          "type": "string"
+        },
+        "step": {
+          "description": "Current workflow step, when one applies.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "intent"
+      ],
+      "type": "object"
+    },
+    "name": "prepare"
+  },
+  {
     "description": "Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {

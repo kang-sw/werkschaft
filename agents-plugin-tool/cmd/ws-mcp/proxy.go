@@ -122,6 +122,7 @@ type proxyHost struct {
 	userCmdsReady      <-chan struct{}
 	whiteboardSeen     *mcp.WhiteboardSeen
 	leadDelegationGate *mcp.LeadDelegationGate
+	prepareRunner      *mcp.PrepareRunner
 	boards             *mcp.WhiteboardStores
 	notes              *wsnote.Cache
 	// mailLabels resolves mail sender labels for every hosted server
@@ -852,6 +853,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		CallTracker:          h.callTracker,
 		WhiteboardSeen:       h.whiteboardSeen,
 		LeadDelegationGate:   h.leadDelegationGate,
+		PrepareRunner:        h.prepareRunner,
 		Root:                 root,
 		Notes:                h.notes,
 		Version:              version,

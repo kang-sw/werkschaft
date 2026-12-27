@@ -104,7 +104,18 @@ type Server struct {
 	sessionHarness         string
 	piDaemonAgents         bool // initialize experimental capability, protected by rootMu
 	sessions               *sessionStore
-	mailbox                mailboxRuntimeState
+	// onPrepareReset, when set, learns of each new prepare-ledger epoch this
+	// server starts (resetPrepareLedger).
+	onPrepareReset func(key string, epoch int64)
+	// prepareRunner is ServerOptions.PrepareRunner, or made on first use
+	// (prepareTurns).
+	prepareRunnerMu sync.Mutex
+	prepareRunner   *PrepareRunner
+	// prepareExecutor and prepareClock replace the ephemeral pool and the real
+	// clock in tests.
+	prepareExecutor PrepareAttemptExecutor
+	prepareClock    PrepareClock
+	mailbox         mailboxRuntimeState
 	// mailGroups keeps fan-out audiences (mailbox_groups.go); mailLabels
 	// resolves sender labels, nil for none.
 	mailGroups   *MailGroupStore

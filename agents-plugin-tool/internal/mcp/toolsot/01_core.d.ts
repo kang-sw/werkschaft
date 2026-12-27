@@ -6,7 +6,7 @@ declare namespace ws {
    * | { name: string; canonical_name: string; tier: 0 | 1 | 2; brief: string; description: string; signature: string; return_type: string; parameters: { name: string; type: string; required: boolean; description: string; schema: Record<string, unknown> }[]; input_schema: Record<string, unknown>; returns?: string }
    * | { description: string }
    * @tier 0
-   * @brief Search visible tools or get a tool's full docs and TS signature.
+   * @brief Search visible tools or get full docs and a TS signature.
    * @additionalProperties false
    */
   function doc(args: {
@@ -49,6 +49,26 @@ declare namespace ws {
 
 declare namespace ws {
   /**
+   * State what you are about to do and get the rules, tool signatures and notes that apply. Call it directly before starting a task or moving to its next step, then follow rules_verbatim. A BLOCK or REDIRECT status unlocks no tools; read situational_note. Text already delivered to this session is left out unless force_redeliver is true.
+   * @returnsGo mcp.PrepareResponse
+   * @tier 0
+   * @brief Get the rules and tools for your next step.
+   * @additionalProperties false
+   */
+  function prepare(args: {
+    /** What you are about to do, in one or two sentences. */
+    intent: string;
+    /** Current workflow step, when one applies. */
+    step?: string;
+    /** Send text again that this session already received. */
+    force_redeliver?: boolean;
+    /** Your ws session key (auto-filled for hosted lead connections). */
+    session_key?: string;
+  }): Record<string, unknown>;
+}
+
+declare namespace ws {
+  /**
    * Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.
    * @returnsGo mcp.compactJSONResult
    * @catalogReturn auto
@@ -71,7 +91,7 @@ declare namespace ws {
   /**
    * Call a ws tool by name when it is missing from the client's tool list. Omit tool to list names or arguments for the description and schema. Pass {} to run without arguments.
    * @tier 2
-   * @brief Call an unlisted tool. Omit arguments for its schema. Omit tool for names.
+   * @brief Call an unlisted tool. Omit arguments for its schema, tool for names.
    */
   function call(args: {
     /**
@@ -398,7 +418,7 @@ declare namespace ws {
     /**
      * Remove all steps from the session's todo checklist, or only done steps when done_only is true (leaving pending, wip, defer).
      * @tier 2
-     * @brief Clear all steps or just completed ones with done_only=true.
+     * @brief Clear all steps, or only done ones with done_only.
      */
     function clear(args: {
       /**
@@ -459,7 +479,7 @@ declare namespace ws {
     /**
      * Reorder steps in the session's todo checklist: move the contiguous span [from_key … to_key] as a block to before or after ref_key. ref_key must lie outside the span.
      * @tier 2
-     * @brief Move a contiguous step span before or after an outside ref_key.
+     * @brief Move a contiguous step span before or after ref_key.
      */
     function reorder(args: {
       /**
@@ -501,7 +521,7 @@ declare namespace ws {
     /**
      * List sorted API documentation domains under ai-docs/.deps. Only non-hidden directories count. A missing cache yields an empty list. Direct calls default to text, ws/do to a JSON array.
      * @tier 2
-     * @brief List cached API doc domains under ai-docs/.deps.
+     * @brief List cached API doc domains.
      */
     function list(args: {
       /**

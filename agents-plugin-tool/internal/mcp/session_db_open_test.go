@@ -196,7 +196,7 @@ func TestSessionDBOpenFreshAndPragmas(t *testing.T) {
 		wantCols := []string{
 			"key", "reply_id", "parent", "policy_parent", "scope", "root",
 			"last_touched_at", "identity", "agenda", "todos", "whiteboard",
-			"sublead", "playbook", "board_explorer", "board_sidecar",
+			"sublead", "playbook", "board_explorer", "board_sidecar", "prepare_state",
 		}
 		if got := sessionDBTableColumns(t, db.db, "sessions"); fmt.Sprint(got) != fmt.Sprint(wantCols) {
 			t.Fatalf("sessions columns = %v, want %v", got, wantCols)
@@ -210,11 +210,11 @@ func TestSessionDBOpenFreshAndPragmas(t *testing.T) {
 			t.Fatalf("insert minimal row: %v", err)
 		}
 		var parent, policyParent, scope, sRoot string
-		var agenda, todos, whiteboard, sublead, playbook, explorer, sidecar sql.NullString
+		var agenda, todos, whiteboard, sublead, playbook, explorer, sidecar, prepare sql.NullString
 		if err := db.db.QueryRow(
-			`SELECT parent, policy_parent, scope, root, agenda, todos, whiteboard, sublead, playbook, board_explorer, board_sidecar FROM sessions WHERE key = ?`,
+			`SELECT parent, policy_parent, scope, root, agenda, todos, whiteboard, sublead, playbook, board_explorer, board_sidecar, prepare_state FROM sessions WHERE key = ?`,
 			"k-defaults",
-		).Scan(&parent, &policyParent, &scope, &sRoot, &agenda, &todos, &whiteboard, &sublead, &playbook, &explorer, &sidecar); err != nil {
+		).Scan(&parent, &policyParent, &scope, &sRoot, &agenda, &todos, &whiteboard, &sublead, &playbook, &explorer, &sidecar, &prepare); err != nil {
 			t.Fatalf("scan minimal row: %v", err)
 		}
 		if parent != "" || policyParent != "" || scope != "" || sRoot != "" {
@@ -223,6 +223,7 @@ func TestSessionDBOpenFreshAndPragmas(t *testing.T) {
 		for name, v := range map[string]sql.NullString{
 			"agenda": agenda, "todos": todos, "whiteboard": whiteboard,
 			"sublead": sublead, "playbook": playbook, "board_explorer": explorer, "board_sidecar": sidecar,
+			"prepare_state": prepare,
 		} {
 			if v.Valid {
 				t.Fatalf("column %s = %q, want SQL NULL", name, v.String)
