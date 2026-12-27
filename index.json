@@ -627,19 +627,6 @@
     "261227-feat-review-handler-branch-size-split": {
       "registered_at": "2026-12-26T17:14:10Z"
     },
-    "261227-feat-v057-site-dark-cockpit-rework-and-en-4lang-subs": {
-      "registered_at": "2026-12-26T16:12:47Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T00:55:06Z",
-        "impl": {
-          "branch": "impl/develop/dizzy-carat-dork"
-        }
-      }
-    },
     "261227-feat-wb-ask-card-ws-view-render": {
       "registered_at": "2026-12-27T00:51:11Z"
     },
