@@ -1225,7 +1225,7 @@ type leadHarness struct {
 	// whiteboardDefault keeps the production default (new leads start in
 	// whiteboard-only mode) instead of the harness' mode-off default.
 	whiteboardDefault bool
-	endpoint string
+	endpoint          string
 	// execJobs, when set, is bound as the hosted exec jobs of every runner
 	// the harness starts.
 	execJobs ExecJobs
@@ -1334,6 +1334,13 @@ func leadMCPServer(t *testing.T, argv []string) map[string]any {
 	raw, ok := flagValue(argv, "--mcp-config")
 	if !ok {
 		t.Fatalf("a Claude lead's launch carries no --mcp-config: %v", argv)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		data, err := os.ReadFile(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = string(data)
 	}
 	var cfg struct {
 		MCPServers map[string]map[string]any `json:"mcpServers"`
