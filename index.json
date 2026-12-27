@@ -551,19 +551,6 @@
     "261227-bug-companion-stage-scroll-restore-perturbs-spring-gravity": {
       "registered_at": "2026-12-27T00:57:35Z"
     },
-    "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
-      "registered_at": "2026-12-26T19:33:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T04:37:58Z",
-        "impl": {
-          "branch": "impl/develop/rice-yield-comma"
-        }
-      }
-    },
     "261227-bug-cutover-repair-lead-wake-reason": {
       "registered_at": "2026-12-27T04:33:41Z",
       "lease": {
@@ -606,6 +593,9 @@
     },
     "261227-bug-small-visual-faults-from-browser-lane": {
       "registered_at": "2026-12-26T17:42:37Z"
+    },
+    "261227-bug-wb-panel-header-collapse-unify": {
+      "registered_at": "2026-12-27T05:24:24Z"
     },
     "261227-bug-wb-virtual-stub-recovery-and-dump-collector": {
       "registered_at": "2026-12-27T04:01:27Z"
