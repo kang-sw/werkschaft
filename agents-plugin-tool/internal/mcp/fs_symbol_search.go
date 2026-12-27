@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"time"
@@ -25,8 +26,11 @@ import (
 // and files that failed to parse); otherwise it keeps the full text
 // fallback; an outline (empty pattern) never runs it. Whenever Tier 3 is
 // narrowed or skipped by that policy a note points to fs.grep for raw
-// text. The static text-mode tip also names fs.grep, but JSON replies carry
-// no tip, so the note is the pointer both formats share.
+// text. SearchText stops at wscodeindex.TextTimeLimit; the page then keeps
+// the rows and count found so far with fsSymbolNoteTextTimeLimit ((9789)).
+// The refresh wait and usage classification are not under that limit. The
+// static text-mode tip also names fs.grep, but JSON replies carry no tip, so
+// the note is the pointer both formats share.
 
 const (
 	fsSymbolNoteNoManager   = "code index is not available in this server process"
@@ -62,6 +66,11 @@ const (
 	fsSymbolNoteCompleteMixed            = "complete: matching definitions counted in indexed files and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
 	fsSymbolNoteCompleteMixedRecoverable = "complete: matching definitions counted in indexed files (some files had recoverable syntax errors) and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
 )
+
+// fsSymbolNoteTextTimeLimit replaces fsSymbolNoteTextPartial when the text
+// tier ran out of time. It must read correctly on an empty page too: the
+// requested offset may simply not have been reached (9805).
+var fsSymbolNoteTextTimeLimit = fmt.Sprintf("text search stopped at its %s time limit; text counts and rows are lower bounds, and more matches may follow even on an empty or last page; narrow pattern, path or glob", wscodeindex.TextTimeLimit)
 
 // The longest a code.symbols call waits for the index refresh before it
 // answers partial and leaves the refresh running. An outline has no text
@@ -208,26 +217,16 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		if err := sc.err(); err != nil {
 			return "", err
 		}
+		counted, textNotes := fsSymbolTextOutcome(textErr, narrowed)
 		switch {
-		case textErr == nil, errors.Is(textErr, wscodeindex.ErrTextIncomplete):
+		case counted:
 			page.TextCounted, page.TextCount = true, count
 			res.Rows = append(res.Rows, rows...)
-			res.NextOffset = 0
-			if text.Offset+len(rows) < count {
-				res.NextOffset = a.offset + defs + len(rows)
-			}
-			if textErr != nil {
-				tier3 = append(tier3, fsSymbolNoteTextPartial)
-			}
-			if narrowed {
-				tier3 = append(tier3, fsSymbolNoteTextNarrowed)
-			}
+			res.NextOffset = fsSymbolTextNext(a.offset+defs, text.Offset, len(rows), count)
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)
-		default:
-			// The error text can name paths; only the fact is reported.
-			tier3 = append(tier3, fsSymbolNoteTextFailed)
 		}
+		tier3 = append(tier3, textNotes...)
 		// Usage and zone kinds read the same widened file set as the text
 		// tier, so only definitions are left out by respect_gitignore=false.
 		if !a.respectIgnore {
@@ -254,6 +253,36 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	res.Notes = fsSymbolOrderNotes(res.Notes, tier3, notes)
 	page.Result = res
 	return formatFSSymbolPage(page, a.jsonFormat, lim)
+}
+
+// fsSymbolTextOutcome reports whether a SearchText that returned err has rows
+// and a count to show, and the text tier's notes in order: first the one
+// that makes the count a lower bound, whatever the page holds. The error text
+// can name paths, so a failure is reported only as a fact.
+func fsSymbolTextOutcome(err error, narrowed bool) (counted bool, notes []string) {
+	switch {
+	case err == nil:
+	case errors.Is(err, wscodeindex.ErrTextTimeLimit):
+		notes = append(notes, fsSymbolNoteTextTimeLimit)
+	case errors.Is(err, wscodeindex.ErrTextIncomplete):
+		notes = append(notes, fsSymbolNoteTextPartial)
+	default:
+		return false, []string{fsSymbolNoteTextFailed}
+	}
+	if narrowed {
+		notes = append(notes, fsSymbolNoteTextNarrowed)
+	}
+	return true, notes
+}
+
+// fsSymbolTextNext is the combined offset after a page whose text rows start
+// at combined offset start and text offset textOffset, or 0 when none of the
+// count matching lines follows them.
+func fsSymbolTextNext(start, textOffset, rows, count int) int {
+	if textOffset+rows < count {
+		return start + rows
+	}
+	return 0
 }
 
 // fsSymbolOrderNotes puts the index's lower-bound notes first (for usage
