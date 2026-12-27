@@ -528,19 +528,6 @@
     "261227-bug-companion-vrm-phase3-browser-locks-503": {
       "registered_at": "2026-12-27T06:09:12Z"
     },
-    "261227-bug-cutover-forcestop-cache-isolation": {
-      "registered_at": "2026-12-27T07:11:01Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T07:40:07Z",
-        "impl": {
-          "branch": "impl/develop/affix-truth-aptly"
-        }
-      }
-    },
     "261227-bug-docked-preview-card-stays-scroll-hidden-after-boot": {
       "registered_at": "2026-12-27T00:05:55Z"
     },
