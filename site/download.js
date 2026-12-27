@@ -1,46 +1,51 @@
-/* Werkschaft landing v2 (Piece 4) — Interactive OS Switcher, Copy-to-Clipboard & Signing Posture. */
+/* Werkschaft — desktop downloads and source build prompt. */
 (function () {
   'use strict';
 
-  var ICON_COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.2" y="5.2" width="8" height="8.6" rx="1.6"/><path d="M10.8 5.2V3.6A1.4 1.4 0 0 0 9.4 2.2H3.6A1.4 1.4 0 0 0 2.2 3.6v6.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>';
-  var ICON_CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.1L13 4.6"/></svg>';
-  var ICON_DL = '<svg class="ic" aria-hidden="true"><use href="#i-dl"/></svg>';
-  var ICON_DOWN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
-
-  var RELEASES_BASE = 'https://github.com/kang-sw/werkschaft/releases';
-  var DOWNLOAD_PREFIX = RELEASES_BASE + '/download/';
-
-  // One generated Latest snapshot owns every asset. Missing data fails closed;
-  // no asset falls back to another release or to the updater archive.
-  var LIVE = window.WS_RELEASE;
-  var REL = LIVE && /^v\d+\.\d+\.\d+$/.test(LIVE.version || '') && LIVE.assets
-    ? LIVE : { version: '', assets: {} };
+  var RELEASES = 'https://github.com/kang-sw/werkschaft/releases';
   var FORMATS = {
     macDmg: 'Werkschaft-darwin-arm64.dmg',
     winSetup: 'Werkschaft-win32-x64-setup.exe',
-    winPortable: 'Werkschaft-win32-x64-portable.zip',
     winMsi: 'Werkschaft-win32-x64.msi',
+    winPortable: 'Werkschaft-win32-x64-portable.zip',
     linuxAppImage: 'Werkschaft-linux-x64.AppImage'
   };
-
-  function asset(key) {
-    var a = REL.assets[key];
-    var url = DOWNLOAD_PREFIX + REL.version + '/' + FORMATS[key];
-    if (!a || a.name !== FORMATS[key] || a.url !== url ||
-        !/^[0-9a-f]{64}$/.test(a.sha256 || '') || !(a.size > 0)) return null;
-    return { file: a.name, url: url, size: (a.size / 1048576).toFixed(1) + ' MB', sha: a.sha256 };
-  }
-
-  var OS_DATA = {
-    mac: { primary: 'macDmg', labelKey: 'dl.mac.arch.arm', installKey: 'dl.mac.install', prompt: '$' },
-    win: { primary: 'winSetup', labelKey: 'dl.win.arch.setup', installKey: 'dl.win.install', prompt: '>' },
-    lin: { primary: 'linuxAppImage', labelKey: 'dl.lin.arch.x64', installKey: 'dl.lin.install', prompt: '$' }
+  var OS_FORMATS = {
+    mac: ['macDmg'],
+    win: ['winSetup', 'winMsi', 'winPortable'],
+    lin: ['linuxAppImage']
   };
 
-  function shaCommand(osKey, file) {
-    if (osKey === 'win') return 'Get-FileHash .\\' + file + ' -Algorithm SHA256';
-    return (osKey === 'mac' ? 'shasum -a 256 ' : 'sha256sum ') + file;
+  // A partial Latest release must never borrow a file or digest from another tag.
+  function readRelease(data) {
+    var release = { version: '', assets: {}, sums: '' };
+    if (!data || typeof data.version !== 'string' || !/^v\d+\.\d+\.\d+$/.test(data.version) ||
+        !data.assets || typeof data.assets !== 'object' || Array.isArray(data.assets)) return release;
+
+    var prefix = RELEASES + '/download/' + data.version + '/';
+    Object.keys(FORMATS).forEach(function (key) {
+      var a = data.assets[key];
+      if (!a || a.name !== FORMATS[key] || a.url !== prefix + a.name ||
+          typeof a.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(a.sha256) ||
+          !Number.isSafeInteger(a.size) || a.size <= 0) return;
+      release.version = data.version;
+      release.assets[key] = {
+        file: a.name, url: a.url, sha: a.sha256, size: (a.size / 1048576).toFixed(1) + ' MB'
+      };
+    });
+    var sums = data.assets.sha256sums;
+    if (release.version && sums && sums.name === 'Werkschaft-SHA256SUMS' && sums.url === prefix + sums.name) {
+      release.sums = sums.url;
+    }
+    return release;
   }
+
+  function shaCommand(os, file) {
+    if (os === 'win') return 'Get-FileHash .\\' + file + ' -Algorithm SHA256';
+    return (os === 'mac' ? 'shasum -a 256 ' : 'sha256sum ') + file;
+  }
+
+  function byId(id) { return document.getElementById(id); }
 
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -48,286 +53,162 @@
     });
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      return navigator.clipboard.writeText(text).catch(function () {
-        return fallbackCopy(text);
-      });
-    }
-    return Promise.resolve(fallbackCopy(text));
-  }
-
-  function fallbackCopy(text) {
+  async function copyText(text) {
     try {
-      var ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.left = '-9999px';
-      ta.style.top = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    } catch (e) {}
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* Try the selection-based fallback. */ }
+    var previous = document.activeElement;
+    var field = document.createElement('textarea');
+    try {
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = 'position:fixed;top:0;left:-9999px';
+      document.body.appendChild(field);
+      field.select();
+      return document.execCommand('copy');
+    } catch (e) {
+      return false;
+    } finally {
+      field.remove();
+      if (previous) previous.focus({ preventScroll: true });
+    }
   }
 
   window.WsDownload = function (getT, detectedOS) {
-    var root = document.getElementById('download');
-    var stage = document.getElementById('dl-stage');
-    var policyBtn = document.getElementById('dl-pol-btn');
-    var policyBody = document.getElementById('dl-pol-body');
-    var policyLbl = document.getElementById('dl-pol-toggle-lbl');
+    var root = byId('download');
+    var stage = byId('dl-stage');
     if (!root || !stage) return { render: function () {} };
 
-    var osTabs = Array.prototype.slice.call(root.querySelectorAll('.dl-os-tab'));
-    var osOrder = ['mac', 'win', 'lin'];
-    var activeOS = OS_DATA[detectedOS] ? detectedOS : 'mac';
-    var policyOpen = false;
-    var copyTimers = new WeakMap();
+    var release = readRelease(window.WS_RELEASE);
+    var tabs = Array.from(root.querySelectorAll('.dl-os-tab'));
+    var activeOS = Object.hasOwn(OS_FORMATS, detectedOS) ? detectedOS : 'mac';
+    var windowsFormat = OS_FORMATS.win.find(function (key) { return release.assets[key]; });
+    var copiedButton, copyTimer, copyGeneration = 0;
 
-    function cmdWell(prompt, text, t, ariaLabel) {
-      return '' +
-        '<div class="dl-cmd">' +
-          '<div class="dl-cmd-code">' +
-            (prompt ? '<span class="dl-prompt" aria-hidden="true">' + esc(prompt) + '</span>' : '') +
-            '<code class="dl-cmd-text">' + esc(text) + '</code>' +
-          '</div>' +
-          '<button type="button" class="dl-copy" data-copy="' + esc(text) + '" aria-label="' + esc(ariaLabel || t('dl.copy.aria')) + '">' +
-            ICON_COPY + '<span>' + esc(t('dl.copy')) + '</span>' +
-          '</button>' +
-        '</div>';
+    function resetFeedback() {
+      copyGeneration++;
+      clearTimeout(copyTimer);
+      if (!copiedButton) return;
+      copiedButton.textContent = getT()(copiedButton.dataset.i18n);
+      copiedButton.closest('.dl-card, .bfs-card').querySelector('.dl-feedback').textContent = '';
+      copiedButton = null;
     }
 
-    function buildTrustCard(osKey, t) {
-      if (osKey === 'mac') {
-        return '' +
-          '<aside class="dl-trust is-warn">' +
-            '<div class="dl-trust-top">' +
-              '<span class="dl-tbadge"><span class="dl-tdot" aria-hidden="true"></span>' + esc(t('dl.mac.trust.badge')) + '</span>' +
-              '<h3>' + esc(t('dl.mac.trust.t')) + '</h3>' +
-              '<p class="dl-trust-p">' + esc(t('dl.mac.trust.p')) + '</p>' +
-              '<div class="dl-gui-note">' +
-                '<span class="dl-gui-k">' + esc(t('dl.mac.trust.gui.k')) + '</span>' +
-                '<span class="dl-gui-v">' + esc(t('dl.mac.trust.gui.v')) + '</span>' +
-              '</div>' +
-            '</div>' +
-            '<div class="dl-trust-foot">' +
-              '<button type="button" class="dl-pol-jump" data-open-policy>' +
-                '<span>' + esc(t('dl.trust.link')) + '</span>' + ICON_DOWN +
-              '</button>' +
-            '</div>' +
-          '</aside>';
-      }
-
-      if (osKey === 'win') {
-        return '' +
-          '<aside class="dl-trust is-warn">' +
-            '<div class="dl-trust-top">' +
-              '<span class="dl-tbadge"><span class="dl-tdot" aria-hidden="true"></span>' + esc(t('dl.win.trust.badge')) + '</span>' +
-              '<h3>' + esc(t('dl.win.trust.t')) + '</h3>' +
-              '<p class="dl-trust-p">' + esc(t('dl.win.trust.p')) + '</p>' +
-              '<div class="dl-kv-list">' +
-                '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f1.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.win.f1.v')) + '</span></div>' +
-                '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f2.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.win.f2.v')) + '</span></div>' +
-                '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.win.f3.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.win.f3.v')) + '</span></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="dl-trust-foot">' +
-              '<button type="button" class="dl-pol-jump" data-open-policy>' +
-                '<span>' + esc(t('dl.trust.link')) + '</span>' + ICON_DOWN +
-              '</button>' +
-            '</div>' +
-          '</aside>';
-      }
-
-      return '' +
-        '<aside class="dl-trust is-tech">' +
-          '<div class="dl-trust-top">' +
-            '<span class="dl-tbadge"><span class="dl-tdot" aria-hidden="true"></span>' + esc(t('dl.lin.trust.badge')) + '</span>' +
-            '<h3>' + esc(t('dl.lin.trust.t')) + '</h3>' +
-            '<p class="dl-trust-p">' + esc(t('dl.lin.trust.p')) + '</p>' +
-            '<div class="dl-kv-list">' +
-              '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.lin.f1.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.lin.f1.v')) + '</span></div>' +
-              '<div class="dl-kv"><span class="dl-kv-k">' + esc(t('dl.lin.f2.k')) + '</span><span class="dl-kv-v">' + esc(t('dl.lin.f2.v')) + '</span></div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="dl-trust-foot">' +
-            '<button type="button" class="dl-pol-jump" data-open-policy>' +
-              '<span>' + esc(t('dl.trust.link')) + '</span>' + ICON_DOWN +
-            '</button>' +
-          '</div>' +
-        '</aside>';
-    }
-
-    function syncPolicyUI() {
-      var t = getT();
-      if (!policyBtn || !policyBody) return;
-      policyBtn.setAttribute('aria-expanded', String(policyOpen));
-      policyBody.hidden = !policyOpen;
-      if (policyLbl) policyLbl.textContent = t(policyOpen ? 'dl.pol.close' : 'dl.pol.open');
-    }
-
-    function syncOSTabs() {
-      var t = getT();
-      osTabs.forEach(function (tab) {
-        var key = tab.getAttribute('data-os');
-        var sel = key === activeOS;
-        tab.setAttribute('aria-selected', String(sel));
-        tab.setAttribute('tabindex', sel ? '0' : '-1');
-        var det = tab.querySelector('.dl-det');
-        if (det) {
-          det.hidden = key !== detectedOS;
-          det.textContent = t('dl.detected');
+    root.querySelectorAll('[data-copy]').forEach(function (button) {
+      button.addEventListener('click', async function () {
+        resetFeedback();
+        var generation = copyGeneration;
+        var copied = await copyText(byId(button.dataset.copy).textContent);
+        if (generation !== copyGeneration) return;
+        copiedButton = button;
+        var status = button.closest('.dl-card, .bfs-card').querySelector('.dl-feedback');
+        status.classList.toggle('is-error', !copied);
+        status.textContent = getT()(copied ? 'dl.copied' : 'dl.failed');
+        if (copied) {
+          button.textContent = status.textContent;
+          copyTimer = setTimeout(resetFeedback, 1800);
         }
       });
-    }
+    });
 
-    function downloadAction(key, label, primary, t) {
-      var a = asset(key);
-      var cls = primary ? 'btn btn-primary' : 'btn btn-soft';
-      if (!a) return '<button type="button" class="' + cls + '" disabled aria-disabled="true" data-format="' + key + '">' + esc(label) + ' · ' + esc(t('dl.unavailable.short')) + '</button>';
-      return '<a class="' + cls + '" data-format="' + key + '" href="' + esc(a.url) + '" rel="noopener">' +
-        ICON_DL + '<span>' + esc(label) + '</span></a>';
-    }
-
-    function verification(key, osKey, t) {
-      var a = asset(key);
-      if (!a) return '';
-      return '<details class="dl-block dl-sha-box"><summary class="dl-lbl">' + esc(t('dl.sha.lbl')) +
-        ' · <span class="dl-lbl-f">' + esc(a.file) + '</span></summary>' +
-        cmdWell(OS_DATA[osKey].prompt, shaCommand(osKey, a.file), t) +
-        '<div class="dl-digest-row"><div class="dl-digest-meta"><span class="dl-digest-k">' +
-        esc(t('dl.sha.digest')) + '</span><code class="dl-digest-v">' + esc(a.sha) + '</code></div>' +
-        '<button type="button" class="dl-copy" data-copy="' + esc(a.sha) + '" aria-label="' + esc(t('dl.copy.digest')) + '">' +
-        ICON_COPY + '<span>' + esc(t('dl.copy')) + '</span></button></div></details>';
-    }
-
-    function altOption(key, titleKey, tagKey, hintKey, osKey, t) {
-      var a = asset(key);
-      var meta = a
-        ? esc(REL.version) + ' · ' + esc(a.size)
-        : esc(REL.version ? t('dl.not.in.ver', { ver: REL.version }) : t('dl.unavailable.short'));
-      var btnLabel = a ? t('dl.btn.dl', { file: FORMATS[key] }) : t(titleKey);
-      return '<div class="dl-alt-item' + (a ? '' : ' is-missing') + '">' +
-        '<div class="dl-alt-hd">' +
-          '<div class="dl-alt-title">' +
-            '<span class="dl-alt-name">' + esc(t(titleKey)) + '</span>' +
-            '<span class="dl-alt-tag">' + esc(t(tagKey)) + '</span>' +
-          '</div>' +
-          '<span class="dl-spec">' + meta + '</span>' +
-        '</div>' +
-        '<div class="dl-actions">' + downloadAction(key, btnLabel, false, t) + '</div>' +
-        '<p class="dl-alt-desc">' + esc(t(hintKey)) + '</p>' +
-        verification(key, osKey, t) +
-      '</div>';
-    }
-
-    function renderStage() {
+    function row(key) {
       var t = getT();
-      var cfg = OS_DATA[activeOS];
-      var a = asset(cfg.primary);
-      var tagHref = RELEASES_BASE + (REL.version ? '/tag/' + REL.version : '/latest');
-      var secondary = '';
-      if (activeOS === 'win') {
-        secondary = '<div class="dl-block"><span class="dl-lbl">' + esc(t('dl.secondary')) + '</span>' +
-          '<div class="dl-alt-list">' +
-            altOption('winPortable', 'dl.win.arch.portable', 'dl.win.portable.tag', 'dl.win.portable.hint', activeOS, t) +
-            altOption('winMsi', 'dl.win.arch.msi', 'dl.win.msi.tag', 'dl.win.msi.hint', activeOS, t) +
-          '</div></div>';
+      var asset = release.assets[key];
+      var title = t('dl.' + key + '.title');
+      var badge = key === 'winSetup' && asset ? '<span class="dl-fmt-tag">' + esc(t('dl.rec')) + '</span>' : '';
+      var description = t('dl.' + key + '.sub') + (asset ? ' · ' + asset.size : '');
+      var label = '<span class="dl-meta-title-row"><span class="dl-meta-title">' + esc(title) + '</span>' + badge + '</span>' +
+        '<span class="dl-meta-sub">' + esc(description) + '</span>';
+      var meta = '<div class="dl-meta">' + label + '</div>';
+      var action = '<button type="button" class="btn btn-tonal" disabled aria-disabled="true" data-format="' + key + '">' +
+        esc(t('dl.unavailable.short')) + '</button>';
+      if (asset) {
+        if (activeOS === 'win') {
+          meta = '<button type="button" class="dl-fmt-pick" data-win-fmt="' + key + '" aria-controls="dl-sha dl-verify-details"' +
+            ' aria-label="' + esc(t('dl.pick', { file: title })) + '">' + label + '</button>';
+        }
+        var style = key === 'winMsi' || key === 'winPortable' ? 'is-secondary-blue' : 'btn-primary';
+        action = '<a class="btn ' + style + '" data-format="' + key + '" href="' + esc(asset.url) +
+          '" aria-label="' + esc(t('dl.btn.dl', { file: asset.file })) + '">' +
+          '<svg aria-hidden="true"><use href="#ic-dl"/></svg><span>' + esc(asset.file) + '</span></a>';
       }
-      var sums = REL.assets.sha256sums;
-      var sumsURL = DOWNLOAD_PREFIX + REL.version + '/Werkschaft-SHA256SUMS';
-      var hasSums = Boolean(sums && sums.name === 'Werkschaft-SHA256SUMS' && sums.url === sumsURL);
-      var sumsLink = hasSums
-        ? '<a class="dl-link-mut" href="' + esc(sumsURL) + '" rel="noopener">Werkschaft-SHA256SUMS ↗</a>' : '';
-      var sumsNote = REL.version
-        ? '<p class="dl-foot-note">' + esc(t(hasSums ? 'dl.sums.present' : 'dl.sums.absent', { ver: REL.version })) + '</p>'
-        : '';
-
-      stage.innerHTML = '<div class="dl-grid" role="tabpanel" id="dl-panel-' + activeOS + '" aria-labelledby="dl-tab-' + activeOS + '">' +
-        '<div class="dl-card"><div class="dl-card-top"><span class="dl-lbl">' + esc(t(cfg.labelKey)) + '</span>' +
-        '<span class="dl-spec">' + esc(REL.version || t('dl.latest')) + (a ? ' · ' + esc(a.size) : '') + '</span></div>' +
-        '<div class="dl-block"><span class="dl-lbl">' + esc(t('dl.method.direct')) + '</span><div class="dl-actions">' +
-        downloadAction(cfg.primary, t('dl.btn.dl', { file: FORMATS[cfg.primary] }), true, t) + '</div>' +
-        '<p class="dl-trust-p">' + esc(t(a ? cfg.installKey : (REL.version ? 'dl.unavailable' : 'dl.unknown'), { ver: REL.version })) + '</p></div>' +
-        verification(cfg.primary, activeOS, t) + secondary +
-        '<div class="dl-foot"><div class="dl-actions"><a class="dl-link-mut" href="' + esc(tagHref) + '" rel="noopener">' +
-        esc(t('dl.btn.releases')) + ' ↗</a>' + sumsLink + '</div>' + sumsNote + '</div></div>' + buildTrustCard(activeOS, t) + '</div>';
+      return '<div class="' + (activeOS === 'win' ? 'dl-fmt-row' : 'dl-main-row') + '">' + meta + action + '</div>';
     }
 
-    function setOS(nextOS) {
-      if (!OS_DATA[nextOS]) return;
-      activeOS = nextOS;
-      syncOSTabs();
-      renderStage();
-    }
-
-    function flashCopied(btn) {
+    function showVerification(key) {
+      resetFeedback();
+      stage.querySelectorAll('[data-win-fmt]').forEach(function (pick) {
+        var selected = String(pick.dataset.winFmt === key);
+        pick.setAttribute('aria-pressed', selected);
+        pick.parentElement.dataset.selected = selected;
+      });
+      var asset = release.assets[key];
       var t = getT();
-      var prev = copyTimers.get(btn);
-      if (prev) clearTimeout(prev);
-      btn.classList.add('is-copied');
-      btn.innerHTML = ICON_CHECK + '<span>' + esc(t('dl.copied')) + '</span>';
-      copyTimers.set(btn, setTimeout(function () {
-        if (!btn.isConnected) return;
-        btn.classList.remove('is-copied');
-        btn.innerHTML = ICON_COPY + '<span>' + esc(getT()('dl.copy')) + '</span>';
-      }, 1700));
+      byId('dl-sha').hidden = byId('dl-verify-details').hidden = !asset;
+      byId('dl-sha-lbl').textContent = asset ? t('dl.sha.lbl') + ' · ' + asset.file : '';
+      byId('dl-sha-val').textContent = asset ? asset.sha : '';
+      byId('dl-cmd').textContent = asset ? shaCommand(activeOS, asset.file) : '';
+      byId('dl-hint').textContent = asset ? t('dl.' + key + '.hint') : '';
+      // Keep execute permission separate from the command copied for verification.
+      var chmod = byId('dl-chmod');
+      chmod.hidden = !asset || activeOS !== 'lin';
+      chmod.textContent = chmod.hidden ? '' : 'chmod +x ' + asset.file;
     }
 
-    osTabs.forEach(function (tab) {
+    function render() {
+      var t = getT();
+      var link = byId('dl-release');
+      link.textContent = release.version || t('dl.latest');
+      link.href = RELEASES + (release.version ? '/tag/' + release.version : '/latest');
+      var sums = byId('dl-sums');
+      sums.hidden = !release.sums;
+      if (release.sums) sums.href = release.sums;
+
+      tabs.forEach(function (tab) {
+        var active = tab.dataset.os === activeOS;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      });
+      byId('dl-panel').setAttribute('aria-labelledby', 'dl-tab-' + activeOS);
+      var keys = OS_FORMATS[activeOS];
+      var selected = activeOS === 'win' ? windowsFormat : keys[0];
+      var note = release.assets[selected] ? '' : t(release.version ? 'dl.unavailable' : 'dl.unknown', { ver: release.version });
+      stage.innerHTML = keys.map(row).join('') + (note ? '<p class="dl-hint">' + esc(note) + '</p>' : '');
+      showVerification(selected);
+      byId('dl-tabs').hidden = byId('dl-panel').hidden = byId('bfs-copy-btn').hidden = false;
+    }
+
+    tabs.forEach(function (tab, i) {
       tab.addEventListener('click', function () {
-        setOS(tab.getAttribute('data-os'));
+        activeOS = tab.dataset.os;
+        render();
       });
-      tab.addEventListener('keydown', function (e) {
-        var idx = osOrder.indexOf(tab.getAttribute('data-os'));
-        var next = -1;
-        if (e.key === 'ArrowRight') next = (idx + 1) % osOrder.length;
-        else if (e.key === 'ArrowLeft') next = (idx - 1 + osOrder.length) % osOrder.length;
-        else if (e.key === 'Home') next = 0;
-        else if (e.key === 'End') next = osOrder.length - 1;
-        if (next < 0) return;
-        e.preventDefault();
-        setOS(osOrder[next]);
-        var nextBtn = root.querySelector('.dl-os-tab[data-os="' + osOrder[next] + '"]');
-        if (nextBtn) nextBtn.focus();
+      tab.addEventListener('keydown', function (event) {
+        var next;
+        if (event.key === 'ArrowRight') next = (i + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') next = (i + tabs.length - 1) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        tabs[next].click();
+        tabs[next].focus();
       });
     });
 
-    stage.addEventListener('click', function (e) {
-      var copyBtn = e.target.closest('.dl-copy');
-      if (copyBtn) {
-        var val = copyBtn.getAttribute('data-copy') || '';
-        copyText(val).then(function () { flashCopied(copyBtn); });
-        return;
-      }
-
-      var openPol = e.target.closest('[data-open-policy]');
-      if (openPol && policyBtn) {
-        policyOpen = true;
-        syncPolicyUI();
-        var polEl = document.getElementById('dl-policy');
-        if (polEl) {
-          var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-          polEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
-        }
-      }
-    });
-
-    if (policyBtn) {
-      policyBtn.addEventListener('click', function () {
-        policyOpen = !policyOpen;
-        syncPolicyUI();
-      });
+    // Keep the real link and keyboard selector mounted while updating their shared preview.
+    function selectWindowsFormat(event) {
+      var action = event.target.closest('[data-win-fmt], a[data-format]');
+      if (!action || activeOS !== 'win') return;
+      windowsFormat = action.dataset.winFmt || action.dataset.format;
+      showVerification(windowsFormat);
     }
+    stage.addEventListener('click', selectWindowsFormat);
+    stage.addEventListener('auxclick', selectWindowsFormat);
 
-    return {
-      render: function () {
-        syncOSTabs();
-        renderStage();
-        syncPolicyUI();
-      }
-    };
+    return { render: render };
   };
 })();

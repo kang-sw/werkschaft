@@ -149,8 +149,104 @@
 
   <section id="download" class="stage-4" tabindex="-1" data-i18n-aria="nav.download" aria-label="Download">
     <div class="dl-wrap">
-      <div id="dl-stage">
-        <a class="btn btn-primary" href="https://github.com/kang-sw/werkschaft/releases/latest" data-i18n="dl.latest">Latest release</a>
+      <div class="dl-head">
+        <h2 id="dl-title" data-i18n="dl.heading">Install</h2>
+        <a id="dl-release" class="dl-meta-ver" href="https://github.com/kang-sw/werkschaft/releases/latest" data-i18n="dl.latest">Latest release ↗</a>
+      </div>
+
+      <div class="dl-card" id="prebuilt-binaries">
+        <div class="dl-card-hdr">
+          <h3 data-i18n="dl.bin.heading">Pre-built Desktop Binaries</h3>
+          <div class="dl-os-tabs" id="dl-tabs" role="tablist" data-i18n-aria="dl.os.aria" aria-label="Operating system" hidden>
+            <button type="button" class="dl-os-tab" id="dl-tab-mac" data-os="mac" role="tab" aria-controls="dl-panel">macOS</button>
+            <button type="button" class="dl-os-tab" id="dl-tab-win" data-os="win" role="tab" aria-controls="dl-panel">Windows</button>
+            <button type="button" class="dl-os-tab" id="dl-tab-lin" data-os="lin" role="tab" aria-controls="dl-panel">Linux</button>
+          </div>
+        </div>
+        <noscript>Choose the latest release above for Windows x64, macOS (Apple Silicon), or Linux x64. Compare the file’s SHA-256 digest with the release before opening it.</noscript>
+        <div id="dl-panel" role="tabpanel" hidden>
+          <div id="dl-stage" class="dl-formats-list"></div>
+          <div class="sha-box" id="dl-sha">
+            <div class="sha-l" aria-live="polite" aria-atomic="true">
+              <span class="sha-lbl" id="dl-sha-lbl"></span>
+              <code class="sha-val" id="dl-sha-val"></code>
+            </div>
+            <button type="button" class="copy-btn" id="dl-copy-sha" data-copy="dl-sha-val" data-i18n-aria="dl.copy.digest" data-i18n="dl.copy">Copy</button>
+          </div>
+          <details class="dl-details" id="dl-verify-details">
+            <summary>
+              <span data-i18n="dl.verify.sum">SHA-256 verification &amp; launch guide</span>
+              <span class="dl-chev" aria-hidden="true">⌄</span>
+            </summary>
+            <div class="dl-details-body">
+              <p class="dl-hint" data-i18n="dl.verify.note">Run this in the download folder. Continue only if the result matches the SHA-256 digest above.</p>
+              <div class="dl-command-box">
+                <code class="dl-cmd" id="dl-cmd"></code>
+                <button type="button" class="copy-btn" id="dl-copy-cmd" data-copy="dl-cmd" data-i18n-aria="dl.copy.command" data-i18n="dl.copy">Copy</button>
+              </div>
+              <p class="dl-hint" id="dl-hint"></p>
+              <code class="dl-cmd" id="dl-chmod" hidden></code>
+              <a id="dl-sums" hidden>Werkschaft-SHA256SUMS ↗</a>
+            </div>
+          </details>
+        </div>
+        <div class="dl-feedback" role="status"></div>
+      </div>
+
+      <div class="bfs-card" id="build-from-source" tabindex="-1">
+        <div class="bfs-top">
+          <h3 data-i18n="bfs.title">Build from Source</h3>
+          <span class="bfs-badge" data-i18n="bfs.badge">AI coding agent prompt</span>
+        </div>
+        <p class="bfs-desc" data-i18n="bfs.desc">Want to inspect the code before running Werkschaft? Paste this prompt into your coding agent to check your tools and build the desktop app for your OS.</p>
+        <div class="bfs-prompt-box">
+          <code class="bfs-prompt-text" id="bfs-prompt-text" data-i18n="bfs.prompt">Clone https://github.com/kang-sw/werkschaft, read README.md and agents-plugin-tool/desktop/README.md, check my local build tools, then build and install Werkschaft from source for my OS.</code>
+          <button type="button" class="bfs-copy-btn" id="bfs-copy-btn" data-copy="bfs-prompt-text" data-i18n="bfs.copy" hidden>Copy Prompt</button>
+        </div>
+        <div class="dl-feedback" role="status"></div>
+        <div class="bfs-prereqs">
+          <div class="bfs-prereq-row">
+            <span class="bfs-prereq-lbl" data-i18n="bfs.req.lbl">Required for the core app</span>
+            <span class="bfs-chip">Go 1.23+</span>
+            <span class="bfs-chip">Node.js 24+</span>
+            <span class="bfs-chip">Python 3</span>
+          </div>
+          <div class="bfs-prereq-row">
+            <span class="bfs-prereq-lbl" data-i18n="bfs.opt.lbl">Optional</span>
+            <span class="bfs-chip is-opt">Rust / Cargo 1.95+</span>
+            <span data-i18n="bfs.opt.note">Only the native voice input add-on for macOS and Windows needs Rust. OS packaging tools are needed only to create installers.</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="security" class="sec-policy" tabindex="-1">
+        <div class="sec-hdr">
+          <h3>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/>
+            </svg>
+            <span data-i18n="sec.title">Code Signing &amp; Local Security Policy</span>
+          </h3>
+          <a class="sec-chip" href="https://github.com/kang-sw/werkschaft/blob/main/SECURITY.md" data-i18n="sec.policy">Apache-2.0 · Security policy ↗</a>
+        </div>
+        <div class="sec-grid">
+          <div class="sec-col">
+            <h4 data-i18n="sec.signing">Platform Signing Status</h4>
+            <ul>
+              <li data-i18n="sec.mac">macOS builds are unsigned and not notarized. If Gatekeeper blocks the app after you verify its digest, go to System Settings → Privacy &amp; Security → Open Anyway.</li>
+              <li data-i18n="sec.win">Windows builds are unsigned while SignPath enrollment is pending. SmartScreen may warn on first launch. Verify SHA-256 before running.</li>
+              <li data-i18n="sec.lin">Linux uses AppImage. Desktop updates verify SHA-256 and Minisign signatures separately from platform code signing.</li>
+            </ul>
+          </div>
+          <div class="sec-col">
+            <h4 data-i18n="sec.local">Local Execution</h4>
+            <ul>
+              <li data-i18n="sec.daemon">The daemon listens only on loopback. Werkschaft operates no cloud relay and collects no telemetry. Optional Remote Chat uses a relay you deploy.</li>
+              <li data-i18n="sec.harness">Werkschaft works with Claude Code, Codex, Antigravity, Pi, and the built-in Werk harness. Each harness connects directly to its provider.</li>
+              <li data-i18n="sec.credentials">Credentials stay with your CLI, in the OS keychain, or in local files only you can read.</li>
+            </ul>
+          </div>
+        </div>
       </div>
     </div>
   </section>
