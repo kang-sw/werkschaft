@@ -432,6 +432,14 @@ then a second round on the repair a59653ac41.
 - The lead asked for one more review from a59653ac41 to the final head, which also
   covers 364e9a6775. Its outcome is in the report to the lead.
 
+#### Edition (569cebe371) - 2026-12-27
+
+- Corrects the entry above: the allow-list holds 75 entries under 14 open tickets.
+  `TestSelectionNoteBrowser` is back, now under `261227-research-browser-red-leftovers`.
+  Its closed ticket fixed only the lost text. The test still failed at
+  `selection-note.browser.cjs:133` in 5 of 10 runs on 5aef9ea095, so it can be red after
+  the merge too.
+
 ### Phase 3: Hosted GHA CI Playwright/Chromium adoption
 
 Depends on the lane and budgets from Phases 1 and 2.
