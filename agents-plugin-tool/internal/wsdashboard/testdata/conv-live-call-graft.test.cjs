@@ -272,7 +272,7 @@ test("syncCallSummary preserves au-sel and hydrated fields against empty server 
   const fresh2 = parse(`<summary class="conv-row au-row au-done" data-call="c1"><span class="row-icon au-mk">ok</span><span class="row-content trace-content"><span class="au-tool">Bash</span></span><span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">2s</span><span class="au-tok">+2k</span></span></summary>`)[0];
   h.api.syncCallSummary(cur, fresh2);
   assert.equal(cur.querySelector(".au-dur").textContent, "2s");
-  assert.equal(cur.querySelector(".au-tok").textContent, "~+2k est.");
+  assert.equal(cur.querySelector(".au-tok").textContent, "~+2k");
   assert.equal(cur.querySelector(".au-tok").getAttribute("title"), "100 in / 20 out · 1000 → 1120");
 });
 
@@ -283,25 +283,25 @@ test("syncCallSummary keeps the hydrated estimate and ctx tooltip, and follows a
     if (title) s.querySelector(".au-tok").setAttribute("title", title);
     return s;
   };
-  const cur = summaryOf("~+100 est.", "Request ctx +2.5k");
+  const cur = summaryOf("~+100", "Request ctx +2.5k");
   cur.setAttribute("data-au-hydrated", "1");
   const cell = cur.querySelector(".au-tok");
   cell.setAttribute("data-au-ssr-tok", "+100");
 
   h.api.syncCallSummary(cur, summaryOf("+100", "server title"));
   assert.equal(cur.querySelector(".au-tok"), cell, "the hydrated node is never replaced");
-  assert.equal(cell.textContent, "~+100 est.");
+  assert.equal(cell.textContent, "~+100");
 
   assert.equal(h.api.syncCallSummary(cur, summaryOf("+1.8k", "server title")), true);
   assert.equal(cur.querySelector(".au-tok"), cell);
-  assert.equal(cell.textContent, "~+1.8k est.");
+  assert.equal(cell.textContent, "~+1.8k");
   assert.equal(cell.getAttribute("title"), "Request ctx +2.5k");
 
   // A later hydration estimate is not undone by the same server text again.
-  cell.textContent = "~+2.4k est.";
+  cell.textContent = "~+2.4k";
   cell.setAttribute("data-au-ssr-tok", "+2.4k");
   h.api.syncCallSummary(cur, summaryOf("+1.8k"));
-  assert.equal(cell.textContent, "~+2.4k est.");
+  assert.equal(cell.textContent, "~+2.4k");
 
   h.sandbox.window.WsAudit = { formatEstLabel: (t) => "[" + t + "]" };
   h.api.syncCallSummary(cur, summaryOf("+3k"));
@@ -322,7 +322,7 @@ test("a hydrated call that settles in a merge announces it once", async () => {
   assert.equal(synced[0].el, details);
   assert.equal(synced[0].completed, true);
   assert.equal(synced[0].tokChanged, true);
-  assert.equal(details.querySelector(".au-tok").textContent, "~+1.8k est.");
+  assert.equal(details.querySelector(".au-tok").textContent, "~+1.8k");
 
   h.merge(turn("r3", "1 tool call", [callLi("c1", { tok: "+1.8k" })]));
   await flush();
