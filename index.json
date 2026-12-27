@@ -664,7 +664,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T16:53:29Z"
+        "touched_at": "2026-12-27T16:54:47Z",
+        "impl": {
+          "branch": "impl/develop/issue-limb-yummy"
+        }
       }
     },
     "261227-feat-recursive-parent-approval-and-curl-delegation": {
