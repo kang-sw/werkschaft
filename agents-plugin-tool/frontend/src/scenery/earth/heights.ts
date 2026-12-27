@@ -2,8 +2,8 @@ import type { HeightGrid } from './place.ts';
 
 // Grids of one spacing form a level on a shared sample lattice. Columns and
 // rows are lattice numbers counted from the first grid of the level.
-type Tile = { column: number; row: number; endColumn: number; endRow: number; width: number; noData: number; samples: Float32Array };
-type Level = {
+export type Tile = { column: number; row: number; endColumn: number; endRow: number; width: number; noData: number; samples: Float32Array };
+export type Level = {
   west: number; north: number; spacing: number;
   column: number; row: number; endColumn: number; endRow: number;
   tiles: Tile[]; last: Tile;
@@ -11,7 +11,8 @@ type Level = {
 
 const sameSpacing = 1e-7;
 const offLattice = 1e-3;
-const snap = 1e-6;
+/** This close to a sample line, in spacings, a point counts as on it. */
+export const snap = 1e-6;
 
 /**
  * Reads heights at metres east and north of the eye: bilinear, across the edges
@@ -20,9 +21,7 @@ const snap = 1e-6;
  * sit off the shared lattice, because their edges could not be joined.
  */
 export function heightSampler(grids: readonly HeightGrid[]): (east: number, north: number) => number | undefined {
-  const levels: Level[] = [];
-  for (const grid of grids) place(levels, grid);
-  levels.sort((a, b) => a.spacing - b.spacing);
+  const levels = levelsOf(grids);
   return (east, north) => {
     for (let i = 0; i < levels.length; i++) {
       const height = sample(levels[i]!, east, north);
@@ -30,6 +29,13 @@ export function heightSampler(grids: readonly HeightGrid[]): (east: number, nort
     }
     return undefined;
   };
+}
+
+/** The grids by spacing, finest first. Throws as the sampler does. */
+export function levelsOf(grids: readonly HeightGrid[]): Level[] {
+  const levels: Level[] = [];
+  for (const grid of grids) place(levels, grid);
+  return levels.sort((a, b) => a.spacing - b.spacing);
 }
 
 function place(levels: Level[], grid: HeightGrid): void {
@@ -70,16 +76,18 @@ function across(level: Level, column: number, row: number, right: number): numbe
   return right === 0 ? left : left + (stored(level, column + 1, row) - left) * right;
 }
 
-function stored(level: Level, column: number, row: number): number {
-  let tile = level.last;
-  if (!holds(tile, column, row)) {
-    let i = 0;
-    while (i < level.tiles.length && !holds(level.tiles[i]!, column, row)) i++;
-    if (i === level.tiles.length) return NaN;
-    tile = level.last = level.tiles[i]!;
-  }
+/** One sample, or NaN if it is missing. */
+export function stored(level: Level, column: number, row: number): number {
+  const tile = tileAt(level, column, row);
+  if (!tile) return NaN;
   const height = tile.samples[(row - tile.row) * tile.width + column - tile.column]!;
   return height === tile.noData ? NaN : height;
+}
+
+export function tileAt(level: Level, column: number, row: number): Tile | undefined {
+  if (holds(level.last, column, row)) return level.last;
+  for (let i = 0; i < level.tiles.length; i++) if (holds(level.tiles[i]!, column, row)) return level.last = level.tiles[i]!;
+  return undefined;
 }
 
 function holds(tile: Tile, column: number, row: number): boolean {

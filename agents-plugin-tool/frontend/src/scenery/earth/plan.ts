@@ -26,7 +26,7 @@ const degree = Math.PI / 180;
 const { lookRequests, sketchRequests } = services.limits;
 
 /** Sector of a view: all round to one distance, ahead within the half angle to another. */
-type Sector = { round: number; ahead: number; bearing: number; halfAngle: number };
+export type Sector = { round: number; ahead: number; bearing: number; halfAngle: number };
 export type SketchPlan = { map: Tile[]; heights: Tile[] };
 /**
  * The view is the one asked for, unless its near sector had to shrink. Near tiles
@@ -152,7 +152,8 @@ export function unique(tiles: readonly Tile[]): Tile[] {
 }
 
 const disc = (radius: number): Sector => ({ round: radius, ahead: 0, bearing: 0, halfAngle: 180 });
-const farSector = ({ farRound, far, bearing, halfAngle }: View): Sector => ({ round: farRound, ahead: far, bearing, halfAngle });
+/** All of a view that needs heights. The near sector lies within it. */
+export const farSector = ({ farRound, far, bearing, halfAngle }: View): Sector => ({ round: farRound, ahead: far, bearing, halfAngle });
 const farZoom = (lat: number) => zoomFor(lat, services.height.maxZoom, farWidth, 0);
 
 /** Finest zoom from most to least with tiles of at least this width. */
@@ -198,26 +199,26 @@ function tilesIn(service: Tile['service'], eye: Point, z: number, sector: Sector
 }
 
 /**
- * Whether the sector overlaps the unit square with this corner, seen from the
- * eye. The nearest point they share is the nearest one of the square, or else
- * lies on one of the two edges of the sector.
+ * Whether the sector overlaps the box with this north-west corner, seen from the
+ * eye. The nearest point they share is the nearest one of the box, or else lies
+ * on one of the two edges of the sector.
  */
-function overlaps({ round, ahead, bearing, halfAngle }: Sector, left: number, top: number): boolean {
-  const right = Math.max(left, Math.min(0, left + 1)), down = Math.max(top, Math.min(0, top + 1)), distance = Math.hypot(right, down);
+export function overlaps({ round, ahead, bearing, halfAngle }: Sector, left: number, top: number, width = 1, height = 1): boolean {
+  const right = Math.max(left, Math.min(0, left + width)), down = Math.max(top, Math.min(0, top + height)), distance = Math.hypot(right, down);
   if (distance < round) return true;
   if (distance >= ahead) return false;
   if (distance === 0 || turnBetween(Math.atan2(right, -down) / degree, bearing) <= halfAngle) return true;
   return [bearing - halfAngle, bearing + halfAngle].some(edge => {
-    const [fromX, toX] = crossing(left, Math.sin(edge * degree)), [fromY, toY] = crossing(top, -Math.cos(edge * degree));
+    const [fromX, toX] = crossing(left, width, Math.sin(edge * degree)), [fromY, toY] = crossing(top, height, -Math.cos(edge * degree));
     const from = Math.max(0, fromX, fromY);
     return from < Math.min(toX, toY) && from < ahead;
   });
 }
 
-/** Distances at which a ray from the eye enters and leaves a strip of width 1. */
-function crossing(start: number, speed: number): [number, number] {
-  if (speed === 0) return start < 0 && start + 1 > 0 ? [-Infinity, Infinity] : [Infinity, -Infinity];
-  const a = start / speed, b = (start + 1) / speed;
+/** Distances at which a ray from the eye enters and leaves a strip. */
+function crossing(start: number, width: number, speed: number): [number, number] {
+  if (speed === 0) return start < 0 && start + width > 0 ? [-Infinity, Infinity] : [Infinity, -Infinity];
+  const a = start / speed, b = (start + width) / speed;
   return a < b ? [a, b] : [b, a];
 }
 

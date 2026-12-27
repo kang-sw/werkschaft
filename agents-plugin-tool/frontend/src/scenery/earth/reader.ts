@@ -1,5 +1,6 @@
 import { provisionalView } from './bearing.ts';
 import { checkLook, checkPlace, checkSketch, limits } from './check.ts';
+import { checkHeights } from './coverage.ts';
 import { heightSampler } from './heights.ts';
 import { joinShapes } from './join.ts';
 import type { Credit, HeightGrid, Look, Place, Point, Sketch, View } from './place.ts';
@@ -29,7 +30,8 @@ const serviceAdapters: Adapters = {
  * Reads one look: first the sketch around the eye, then the rest of the view.
  * With and without onSketch the same tiles are asked for in the same order, so
  * the places are equal. Missing or broken data rejects and is never made up.
- * Only missing heights beyond the view are left out, so there the grids end early.
+ * Only missing heights beyond the view are left out, so there the grids end early
+ * or have gaps.
  * Once the signal aborts, the read rejects at once and drops what arrives late.
  */
 export async function readPlace(input: Look, read: TileReader, { signal, adapters = serviceAdapters, onSketch }: ReadOptions): Promise<Place> {
@@ -54,10 +56,12 @@ export async function readPlace(input: Look, read: TileReader, { signal, adapter
 
   const plan = planPlace(view, tiles.known, services.limits.lookRequests - tiles.spent, !look.view);
   await tiles.load([...plan.far, ...plan.heights, ...plan.near], services.limits.lookRequests, plan.near, plan.apron);
-  return checkPlace({
+  const place = checkPlace({
     stage: 'complete', version: 1, generation, point, view: plan.view, credits: tiles.credits(),
     grids: tiles.grids(eye), ...joinShapes(tiles.shapes(plan.near), tiles.shapes(plan.far), eye),
   } satisfies Place);
+  checkHeights(place.grids, place.view);
+  return place;
 }
 
 /** What a sketch covers: coarse shapes and heights all round, no details. */

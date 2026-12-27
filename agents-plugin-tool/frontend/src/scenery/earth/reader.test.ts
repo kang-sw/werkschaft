@@ -430,6 +430,27 @@ test('a coarser tile stands in only where it has heights itself', async () => {
   assert.equal(levelIn(await readPlace(look, service(missing(keyOf(lost))).read, { ...options(), adapters: holey }), town, lost), 9);
 });
 
+test('gaps inside tiles count only where the view has no heights at all', async () => {
+  // Every sample up to 2.5 km from a spot is a gap, in tiles of the zooms that match.
+  const punched = (east: number, north: number, lost: (z: number) => boolean): Adapters => ({ ...adapters, heights: async bytes => {
+    const heights = await adapters.heights(bytes, options().signal), [z, tx, ty] = parse(bytes), { x, y, width } = locate(town, z);
+    if (lost(z)) for (let i = 0; i < heights.samples.length; i++) {
+      const column = (i % side + 0.5) / side, row = (Math.floor(i / side) + 0.5) / side;
+      if (Math.max(Math.abs((tx + column - x) * width - east), Math.abs((y - ty - row) * width - north)) < 2500) heights.samples[i] = noData;
+    }
+    return heights;
+  } });
+  const look = lookAt(town), { read } = service();
+  const heightIn = async (east: number, north: number, lost: (z: number) => boolean) =>
+    heightSampler((await readPlace(look, read, { ...options(), adapters: punched(east, north, lost) })).grids)(east, north);
+  assert.equal(await heightIn(12_000, 12_000, z => z === 11), 8);
+  assert.equal(await heightIn(-20_000, -20_000, () => true), undefined);
+  // The sketch does not reach the gap, so it was fine to show.
+  const shown: Sketch[] = [];
+  await assert.rejects(readPlace(look, read, { ...options(), adapters: punched(12_000, 12_000, () => true), onSketch: sketch => { shown.push(sketch); } }), /heights are missing in the view/);
+  assert.equal(shown.length, 1);
+});
+
 test('broken or refused heights of the apron still fail the place', async () => {
   const look = lookAt(town), lost = 'height/8/219/99', cut = { bytes: new Uint8Array(0) };
   await assert.rejects(readPlace(look, service(tile => keyOf(tile) === lost ? cut : undefined).read, options()), /height 8\/219\/99: .* cut short/);
