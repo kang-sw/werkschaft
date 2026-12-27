@@ -6862,10 +6862,14 @@
     "name": "transcript.read"
   },
   {
-    "description": "Opted-in writable leads only. URL or domain+path. Managed auth and bounded files. See ws/doc.",
+    "description": "Writable hosted sessions. URL or domain+path. Slow requests detach. Stored auth slots: top-level leads only. See ws/doc.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "async": {
+          "description": "Detach at once.",
+          "type": "boolean"
+        },
         "body": {
           "anyOf": [
             {
@@ -6883,7 +6887,6 @@
           "description": "UTF-8 or JSON."
         },
         "domain": {
-          "description": "HTTPS host or openrouter alias.",
           "type": "string"
         },
         "extract_base64_path": {
@@ -6931,7 +6934,6 @@
           "type": "object"
         },
         "method": {
-          "description": "Default GET.",
           "type": "string"
         },
         "output_path": {
@@ -6939,11 +6941,9 @@
           "type": "string"
         },
         "path": {
-          "description": "Verbatim domain path.",
           "type": "string"
         },
         "session_key": {
-          "description": "Caller role key.",
           "type": "string"
         },
         "slot": {
@@ -6951,19 +6951,80 @@
           "type": "string"
         },
         "timeout_sec": {
-          "description": "Seconds; 0/default 30.",
+          "description": "Seconds; 0/default 60.",
           "maximum": 300,
           "minimum": 0,
           "type": "number"
         },
         "url": {
-          "description": "HTTP(S); or domain+path.",
           "type": "string"
+        },
+        "wait_sec": {
+          "description": "Seconds to wait; default 15, 0 detaches.",
+          "maximum": 300,
+          "minimum": 0,
+          "type": "number"
         }
       },
       "type": "object"
     },
     "name": "curl"
+  },
+  {
+    "description": "Read one of this session's detached ws/curl requests. A running request returns state running. A finished one returns the full ws/curl response with its terminal state, and error when it failed. Reading neither removes the result nor extends its lifetime. An ID that is unknown, expired, evicted or from before a daemon restart is reported as lost, and nothing is sent again.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "curl_job_id": {
+          "description": "From ws/curl.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "curl_job_id"
+      ],
+      "type": "object"
+    },
+    "name": "curl.result"
+  },
+  {
+    "description": "List this session's running and still readable detached ws/curl requests, oldest first, as metadata without URLs, headers or bodies.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "curl.list"
+  },
+  {
+    "description": "Cancel one of this session's running ws/curl requests and return its resulting metadata. A request that finished first keeps its state. The server may already have acted on a stopped request. The state stays running when the transfer needs more than 10 seconds to end; its completion notice still follows.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "curl_job_id": {
+          "description": "From ws/curl.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "curl_job_id"
+      ],
+      "type": "object"
+    },
+    "name": "curl.stop"
   },
   {
     "description": "Only for a read-only explorer answering a routed user request. Hands the request you are answering to your owning lead once, when it needs edits, decisions, execution or the lead's conversation context. The server attaches the user's original request; summary and note are optional context for the lead. status is sent on the first delivery, already_escalated on a repeat call (both with delivery_id), failed when the delivery could not be written, or unavailable when this request cannot be escalated. On failed or unavailable, answer the request yourself.",

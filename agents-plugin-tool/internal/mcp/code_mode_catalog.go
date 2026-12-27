@@ -227,7 +227,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 		if isExtChatTool(name) && (sk.ExtChatLiveKey == "null" || sk.ExtChatLiveKey == "[]") {
 			continue
 		}
-		if name == curlTool && !sk.CurlAccessLive {
+		if isCurlTool(name) && (!sk.CurlAccessLive || s.curlKeyRefused(entry)) {
 			continue
 		}
 		if name == computerUseTool && !sk.ComputerUseLive {

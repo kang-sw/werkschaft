@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,60 +18,78 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
-const curlTool = "curl"
+const (
+	curlTool       = "curl"
+	curlResultTool = "curl.result"
+	curlListTool   = "curl.list"
+	curlStopTool   = "curl.stop"
+)
 
-func (s *Server) curlAccessRefusal(name string) string {
-	if name != curlTool {
-		return ""
+const (
+	curlDefaultWait    = 15 * time.Second
+	curlDefaultTimeout = 60 * time.Second
+	// curlDoResponseMargin is the part of a script's remaining budget kept for
+	// handing the detached job ID back to the script.
+	curlDoResponseMargin = 2 * time.Second
+)
+
+// isCurlTool names ws/curl and its job accessors. They share one live gate, and
+// none of their arguments or results may reach a preview, trace or audit row.
+func isCurlTool(name string) bool {
+	switch name {
+	case curlTool, curlResultTool, curlListTool, curlStopTool:
+		return true
 	}
-	_, why := s.curlAccessRecord()
-	return why
+	return false
 }
 
-// curlAccessRecord returns the bound conversation's current record only when
-// every live curl gate admits it; the record is a single snapshot so slot
-// grants are read from the same state the gates approved.
-func (s *Server) curlAccessRecord() (wsagent.Record, string) {
-	deny := func(why string) (wsagent.Record, string) { return wsagent.Record{}, "curl: permission denied: " + why }
+// curlAccessRefusal says why the bound conversation may not call the curl tool
+// name now, "" when it may or when name is another tool. The runner repeats the
+// check for each request and decides on stored credential slots.
+func (s *Server) curlAccessRefusal(name string) string {
+	if !isCurlTool(name) {
+		return ""
+	}
+	if why := s.curlAccessWhy(); why != "" {
+		return name + ": permission denied: " + why
+	}
+	return ""
+}
+
+func (s *Server) curlAccessWhy() string {
 	if s.conversation == "" || s.curlHost == nil || s.curlAccessReader == nil || s.recordReader == nil {
-		return deny("HTTP access requires a dashboard-hosted top-level lead")
+		return "HTTP access requires a dashboard-hosted session"
 	}
 	rec, ok := s.recordReader.RecordByReplyID(s.conversation)
-	if !ok || !rec.Lead || rec.Parent != nil || rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.CompanionRole != "" || rec.WebResearchOnly {
-		return deny("HTTP access requires an open top-level interactive lead")
+	if !ok || rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.CompanionRole != "" || rec.WebResearchOnly {
+		return "HTTP access requires an open hosted lead or subagent session"
 	}
 	if s.readOnlyAuthority() {
-		return deny("HTTP access requires writable live authority")
+		return "HTTP access requires writable live authority"
 	}
 	if s.fileWrites == nil {
-		return deny("the session file boundary is unavailable")
+		return "the session file boundary is unavailable"
 	}
 	level := s.fileWrites.AuthorityForCall()
 	if level != wsfs.AuthorityFull && level != wsfs.AuthorityWorkdirWrite {
-		return deny("HTTP access requires writable live file authority")
+		return "HTTP access requires writable live file authority"
 	}
-	if why := s.curlAccessReader.CurlAccessRefusal(s.conversation); why != "" {
-		return deny(why)
-	}
-	return rec, ""
+	return s.curlAccessReader.CurlAccessRefusal(s.conversation)
 }
 
-// curlSlotGranted reports a live explicit slot grant for the bound
-// conversation. Identity comes only from the authenticated connection; the
-// slot ID is matched exactly, and any refused gate or blank ID fails closed.
-func (s *Server) curlSlotGranted(slotID string) bool {
-	if slotID == "" {
+// curlKeyRefused keeps the lead's own connection to the lead's own key: a
+// native subagent shares that connection, and a request sent there could use
+// the lead's stored credential slots. A worker connection is bound to its own
+// conversation, so its delegate key is accepted. Leaf keys never are.
+func (s *Server) curlKeyRefused(entry sessionEntry) bool {
+	if entry.isTopLevelLead() {
 		return false
 	}
-	rec, why := s.curlAccessRecord()
-	return why == "" && slices.Contains(rec.CurlSlotGrants, slotID)
-}
-
-// curlManagedAllowed admits stored credential slots only while the live gates
-// admit the bound top-level interactive lead.
-func (s *Server) curlManagedAllowed() bool {
-	_, why := s.curlAccessRecord()
-	return why == ""
+	if entry.scope == roleLeaf || s.recordReader == nil {
+		return true
+	}
+	rec, ok := s.recordReader.RecordByReplyID(s.conversation)
+	return !ok || rec.Lead && rec.Parent == nil
 }
 
 // maxCurlSlotArgBytes bounds the caller slot selector (an ID or a name).
@@ -95,123 +112,257 @@ func curlSlotArgValid(slot string) bool {
 func (s *Server) curlToolsListed() bool { return s.curlAccessRefusal(curlTool) == "" }
 
 type curlAuditContextKey struct{}
-type curlCallMetadata struct {
-	result wsdashboard.CurlResponse
-	audit  wsdashboard.CurlAudit
+
+// curlCallAudit writes one ws/curl call's two audit rows. It holds values
+// only: a detached request settles long after its call, connection and script
+// ended, so nothing here may keep them alive.
+type curlCallAudit struct {
+	sink                    wsaudit.Sink
+	conversation, harness   string
+	callID, parentID        string
+	started                 time.Time
+	doInner, placed, finish bool
+	seq                     uint64
+	step, line              int
 }
 
-// beginCurlAudit carries only host-sanitized metadata. Never serialize arguments,
-// response bodies/headers, or failure text into generic audit previews.
-func (s *Server) beginCurlAudit(ctx context.Context, id json.RawMessage, meta map[string]any, opts dispatchOptions) (context.Context, func(response)) {
-	data := &curlCallMetadata{}
-	started := time.Now()
-	callID, _ := meta[mcpframe.ToolCallIDMeta].(string)
-	if callID == "" {
-		callID = string(id)
+// emit records sanitized metadata. Never add arguments, response bodies or
+// headers, or a transfer's own error text: res.Error must be the runner's.
+func (a curlCallAudit) emit(res wsagent.CurlJobResult, sent wsdashboard.CurlAudit) {
+	if a.sink == nil || a.conversation == "" {
+		return
 	}
-	appendEvent := func(kind wsaudit.Kind, ok bool) {
-		if s.auditSink == nil || s.conversation == "" {
-			return
+	if res.DurationMS == 0 {
+		res.DurationMS = time.Since(a.started).Milliseconds()
+	}
+	for _, kind := range []wsaudit.Kind{wsaudit.KindToolCall, wsaudit.KindToolResult} {
+		result := kind == wsaudit.KindToolResult
+		ev, _ := wsaudit.NewEnvelope(a.conversation, a.harness, time.Now(), kind)
+		ev.Subkind, ev.CallID = curlTool, a.callID
+		ev.Meta = map[string]any{"method": sent.Method, "host": sent.Host, "path": sent.Path,
+			"status": res.Status, "duration_ms": res.DurationMS, "req_bytes": sent.ReqBytes,
+			"resp_bytes": sent.RespBytes, "ok": !result || res.State == wsagent.CurlJobCompleted, "state": res.State}
+		if res.JobID != "" {
+			ev.Meta["curl_job_id"] = res.JobID
 		}
-		harness := s.currentHarness()
-		if harness == "" {
-			harness = "mcp"
+		if res.ManagedProvider != "" {
+			ev.Meta["managed_provider"] = res.ManagedProvider
 		}
-		ev, _ := wsaudit.NewEnvelope(s.conversation, harness, time.Now(), kind)
-		ev.Subkind, ev.CallID = curlTool, callID
-		ev.Meta = map[string]any{"method": data.audit.Method, "host": data.audit.Host, "path": data.audit.Path,
-			"status": data.result.Status, "duration_ms": data.result.DurationMS, "req_bytes": data.audit.ReqBytes,
-			"resp_bytes": data.audit.RespBytes, "ok": ok}
-		if data.result.ManagedProvider != "" {
-			ev.Meta["managed_provider"] = data.result.ManagedProvider
+		// Only the result row counts usage, so a request is charged once.
+		if result && res.Usage != nil {
+			ev.Meta["usage"] = *res.Usage
 		}
-		if kind == wsaudit.KindToolResult && data.result.Usage != nil {
-			ev.Meta["usage"] = *data.result.Usage
+		if result && res.Error != "" {
+			ev.Meta["error"] = res.Error
 		}
-		if opts.doInner {
+		if a.doInner {
 			ev.Meta["parent_tool"] = "do"
-			ev.ParentID = ""
-			if parent, _ := meta[mcpframe.ToolCallIDMeta].(string); parent != "" {
-				ev.ParentID = wsaudit.NormalizeID(parent)
-			}
-			if opts.inner != nil {
-				ev.ID = doInnerAuditID(opts.curlAuditSeq, opts.inner.Step, kind)
-				ev.CallID = fmt.Sprintf("do-%d-%d", opts.curlAuditSeq, opts.inner.Step)
-				ev.Meta["line"], ev.Meta["step"], ev.Meta["finally"] = opts.inner.Line, opts.inner.Step, opts.inner.Finally
+			ev.ParentID = a.parentID
+			if a.placed {
+				ev.ID = doInnerAuditID(a.seq, a.step, kind)
+				ev.Meta["line"], ev.Meta["step"], ev.Meta["finally"] = a.line, a.step, a.finish
 			}
 		}
-		_ = s.auditSink.Append(ctx, ev)
+		_ = a.sink.Append(context.Background(), ev)
 	}
-	return context.WithValue(ctx, curlAuditContextKey{}, data), func(resp response) {
-		if data.result.DurationMS == 0 {
-			data.result.DurationMS = time.Since(started).Milliseconds()
+}
+
+// curlCallState is one call's audit identity while its handler runs.
+// admitted says the runner took the request and settles its audit itself.
+type curlCallState struct {
+	audit    curlCallAudit
+	admitted bool
+}
+
+// beginCurlAudit prepares the call's audit. The returned func ends the call: it
+// records a refusal, unless the runner admitted the request.
+func (s *Server) beginCurlAudit(ctx context.Context, id json.RawMessage, meta map[string]any, opts dispatchOptions) (context.Context, func()) {
+	parent, _ := meta[mcpframe.ToolCallIDMeta].(string)
+	audit := curlCallAudit{sink: s.auditSink, conversation: s.conversation, callID: parent, started: time.Now(), doInner: opts.doInner}
+	if audit.callID == "" {
+		audit.callID = string(id)
+	}
+	if opts.doInner {
+		if parent != "" {
+			audit.parentID = wsaudit.NormalizeID(parent)
 		}
-		appendEvent(wsaudit.KindToolCall, true)
-		appendEvent(wsaudit.KindToolResult, !responseIsError(resp) && resp.Error == nil)
+		if opts.inner != nil {
+			audit.placed, audit.seq = true, opts.curlAuditSeq
+			audit.step, audit.line, audit.finish = opts.inner.Step, opts.inner.Line, opts.inner.Finally
+			audit.callID = fmt.Sprintf("do-%d-%d", audit.seq, audit.step)
+		}
 	}
+	call := &curlCallState{audit: audit}
+	return context.WithValue(ctx, curlAuditContextKey{}, call), func() {
+		if !call.admitted {
+			call.audit.harness = s.curlAuditHarness()
+			call.audit.emit(wsagent.CurlJobResult{State: "refused"}, wsdashboard.CurlAudit{})
+		}
+	}
+}
+
+func (s *Server) curlAuditHarness() string {
+	if harness := s.currentHarness(); harness != "" {
+		return harness
+	}
+	return "mcp"
+}
+
+// curlCallInput is the request with the two options that steer only the wait.
+type curlCallInput struct {
+	wsdashboard.CurlRequest
+	Async   bool     `json:"async"`
+	WaitSec *float64 `json:"wait_sec"`
+}
+
+// wait is how long the call holds before the request detaches. A present zero
+// detaches at once, as async does. The request's own timeout bounds it.
+func (in curlCallInput) wait() time.Duration {
+	if in.Async {
+		return 0
+	}
+	wait, timeout := curlDefaultWait, curlDefaultTimeout
+	if in.WaitSec != nil {
+		wait = time.Duration(*in.WaitSec * float64(time.Second))
+	}
+	if in.TimeoutSec > 0 {
+		timeout = time.Duration(in.TimeoutSec * float64(time.Second))
+	}
+	return min(wait, timeout)
 }
 
 func (s *Server) handleCurl(ctx context.Context, id json.RawMessage, args map[string]any, inner *wsdo.CallRequest) response {
-	if why := s.curlAccessRefusal(curlTool); why != "" {
-		return curlResponse(id, wsdashboard.CurlResponse{}, errors.New(why))
-	}
-	// The new tool enforces the same complete schema on direct and script calls.
-	if why := strictDoArguments(curlTool, args, true); why != "" {
-		return curlResponse(id, wsdashboard.CurlResponse{}, errors.New(why))
+	refuse := func(why string) response { return curlErrorResponse(id, curlTool, why) }
+	owner, why := s.curlCaller(curlTool, args)
+	if why != "" {
+		return refuse(why)
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
-		return curlResponse(id, wsdashboard.CurlResponse{}, errors.New("curl: invalid request"))
+		return refuse("curl: invalid request")
 	}
-	var req wsdashboard.CurlRequest
-	if err = json.Unmarshal(raw, &req); err != nil {
-		return curlResponse(id, wsdashboard.CurlResponse{}, errors.New("curl: invalid request types"))
+	var in curlCallInput
+	if err = json.Unmarshal(raw, &in); err != nil {
+		return refuse("curl: invalid request types")
 	}
 	// Validate the caller's raw value: JSON re-encoding would launder invalid
 	// UTF-8 into replacement runes.
 	if v, present := args["slot"]; present {
-		if slot, ok := v.(string); !ok || !curlSlotArgValid(slot) || slot != req.Slot {
-			return curlResponse(id, wsdashboard.CurlResponse{}, errors.New("curl: slot must be a non-blank HTTP auth slot ID or name"))
+		if slot, ok := v.(string); !ok || !curlSlotArgValid(slot) || slot != in.Slot {
+			return refuse("curl: slot must be a non-blank HTTP auth slot ID or name")
 		}
 	}
-	// Bind the authorization closure to this authenticated connection; arguments
-	// (including session_key) cannot select a different lead or authority.
-	session := wsdashboard.CurlSession{Files: s.fileWrites, Authorize: func() error {
-		if why := s.curlAccessRefusal(curlTool); why != "" {
-			return errors.New(why)
-		}
-		return nil
-	}, Granted: s.curlSlotGranted, ManagedAllowed: s.curlManagedAllowed}
+	wait := in.wait()
 	if inner != nil && inner.HasBudget {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, inner.RemainingBudget)
-		defer cancel()
+		// The script's budget bounds only the wait: a request it cannot wait
+		// for detaches and keeps its own timeout.
+		if inner.RemainingBudget <= 0 {
+			return refuse("curl: the script has no time budget left; the request was not sent")
+		}
+		wait = max(0, min(wait, inner.RemainingBudget-curlDoResponseMargin))
 	}
-	result, audit, err := s.curlHost.RunCurl(ctx, session, req)
-	if data, ok := ctx.Value(curlAuditContextKey{}).(*curlCallMetadata); ok {
-		data.result, data.audit = result, audit
+	req := wsagent.CurlJobRequest{Owner: owner.ID, OpenGen: owner.Gen, Request: in.CurlRequest, Wait: wait, Prepare: s.curlHost.PrepareCurl}
+	call, _ := ctx.Value(curlAuditContextKey{}).(*curlCallState)
+	if call != nil {
+		audit := call.audit
+		audit.harness = s.curlAuditHarness()
+		req.Audit = audit.emit
 	}
-	return curlResponse(id, result, err)
+	res, err := s.curlAccessReader.RunCurlJob(ctx, req)
+	if call != nil {
+		call.admitted = res.State != ""
+	}
+	if err != nil && res.Error == "" {
+		res.Error = err.Error()
+	}
+	return curlJobResponse(id, res, err != nil)
 }
 
+// handleCurlJob answers the job accessors. They reach only the bound
+// conversation's jobs, whatever session_key the call carries.
+func (s *Server) handleCurlJob(id json.RawMessage, name string, args map[string]any) response {
+	owner, why := s.curlCaller(name, args)
+	if why != "" {
+		return curlErrorResponse(id, name, why)
+	}
+	jobID, _ := args["curl_job_id"].(string)
+	var out any
+	var err error
+	switch name {
+	case curlResultTool:
+		var res wsagent.CurlJobResult
+		if res, err = s.curlAccessReader.CurlResult(owner.ID, owner.Gen, jobID); err == nil {
+			// Reading a failed job succeeds: its state and error are data.
+			return curlJobResponse(id, res, false)
+		}
+	case curlListTool:
+		list := curlListResponse{Jobs: []wsagent.CurlJobMetadata{}}
+		var jobs []wsagent.CurlJobMetadata
+		jobs, err = s.curlAccessReader.CurlList(owner.ID, owner.Gen)
+		list.Jobs = append(list.Jobs, jobs...)
+		out = list
+	case curlStopTool:
+		out, err = s.curlAccessReader.CurlStop(owner.ID, owner.Gen, jobID)
+	default:
+		err = fmt.Errorf("%s: unknown curl tool", name)
+	}
+	if err != nil {
+		return curlErrorResponse(id, name, err.Error())
+	}
+	return curlJSONResponse(id, out, false)
+}
+
+// curlCaller re-reads the live gate, enforces the complete schema on direct and
+// script calls alike, and names the bound conversation the runner serves.
+// Arguments, session_key included, cannot select another one.
+func (s *Server) curlCaller(name string, args map[string]any) (wsagent.ExecOwner, string) {
+	if why := s.curlAccessRefusal(name); why != "" {
+		return wsagent.ExecOwner{}, why
+	}
+	if why := strictDoArguments(name, args, true); why != "" {
+		return wsagent.ExecOwner{}, why
+	}
+	owner, err := s.curlAccessReader.ExecOwner(s.conversation)
+	if err != nil {
+		return wsagent.ExecOwner{}, name + ": " + err.Error()
+	}
+	return owner, ""
+}
+
+// curlToolResponse is what ws/curl and ws/curl.result return.
 type curlToolResponse struct {
 	wsdashboard.CurlResponse
+	State string `json:"state,omitempty"`
+	JobID string `json:"curl_job_id,omitempty"`
 	Error string `json:"error,omitempty"`
 }
 
-func curlResponse(id json.RawMessage, result wsdashboard.CurlResponse, err error) response {
-	if result.Headers == nil {
-		result.Headers = map[string]string{}
+type curlListResponse struct {
+	Jobs []wsagent.CurlJobMetadata `json:"jobs"`
+}
+
+func curlJobResponse(id json.RawMessage, res wsagent.CurlJobResult, failed bool) response {
+	if res.Headers == nil {
+		res.Headers = map[string]string{}
 	}
-	payload := curlToolResponse{CurlResponse: result}
+	return curlJSONResponse(id, curlToolResponse{CurlResponse: res.CurlResponse, State: res.State, JobID: res.JobID, Error: res.Error}, failed)
+}
+
+// curlErrorResponse keeps a refusal in the tool's JSON form. ws/curl always
+// carries its response fields.
+func curlErrorResponse(id json.RawMessage, name, why string) response {
+	if name == curlTool {
+		return curlJobResponse(id, wsagent.CurlJobResult{Error: why}, true)
+	}
+	return curlJSONResponse(id, map[string]string{"error": why}, true)
+}
+
+func curlJSONResponse(id json.RawMessage, payload any, failed bool) response {
+	raw, err := json.Marshal(payload)
 	if err != nil {
-		payload.Error = err.Error()
+		return toolTextResponse(id, "", errors.New("curl: invalid response metadata"))
 	}
-	raw, marshalErr := json.Marshal(payload)
-	if marshalErr != nil {
-		return toolTextResponse(id, "", fmt.Errorf("curl: invalid response metadata"))
-	}
-	if err != nil {
+	if failed {
 		return toolErrorTextResponse(id, string(raw))
 	}
 	return toolTextResponse(id, string(raw), nil)
