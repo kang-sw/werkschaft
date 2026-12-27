@@ -618,6 +618,9 @@
     "261227-feat-claude-mcp-config-0600-session-token-carrier": {
       "registered_at": "2026-12-27T03:09:14Z"
     },
+    "261227-feat-daemon-early-health-and-shell-splash": {
+      "registered_at": "2026-12-27T05:17:08Z"
+    },
     "261227-feat-exec-locked-and-list-cross-host-queue-line": {
       "registered_at": "2026-12-27T00:57:17Z"
     },
