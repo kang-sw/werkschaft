@@ -311,6 +311,27 @@ test('Global with a Project override shows only Global pins and retains saved pi
   assert.deepEqual(f.previews.at(-1).value, {bundles: {[pin]: opus}});
 });
 
+test('Global matrix keeps the shadow marker when a Project single-slot pin overrides a Global multi-slot pin, and the pin stays off the legacy card', async () => {
+  const f = await mountEditor({
+    scope: 'project',
+    storedGlobal: {bundles: {[pin]: {slots: {small: opus}}, other: opus}},
+    storedProject: {bundles: {[pin]: opus, named: opus}}
+  });
+  const local = f.state.view.bundles.find(b => b.name === pin);
+  assert.equal(local.legacy_project, false);
+  assert.equal(local.shadows_global_bundle, true);
+  const shadowText = enTable['js.settings.tier_routing.matrix.shadowed'];
+  const warnings = row => row.querySelectorAll('.tr-warning').map(t => t.textContent);
+  const globalMatrix = f.card.querySelector('[data-bundle-matrix="global"]');
+  const pinRow = globalMatrix.querySelector('[data-bundle-row="' + pin + '"]');
+  assert.ok(pinRow, 'multi-slot Global pin stays visible on the Global matrix');
+  assert.ok(warnings(pinRow).includes(shadowText), 'Global row shows the shadowed marker');
+  assert.equal(warnings(globalMatrix.querySelector('[data-bundle-row="other"]')).includes(shadowText), false, 'unshadowed Global row has no marker');
+  const legacy = f.card.querySelector('[data-bundle-matrix="legacy"]');
+  assert.deepEqual(legacy.querySelectorAll('[data-bundle-row]').map(r => r.dataset.bundleRow), ['named']);
+  assert.equal(legacy.querySelector('[data-bundle="' + pin + '"]'), null, 'valid Project pin is not a legacy row');
+});
+
 for (const missing of ['editable', 'buildSlotControls', 'WsTierPins']) {
   test('Project cannot author concrete models without ' + missing, async () => {
     const f = await mountEditor({scope: 'project', editable: missing !== 'editable',
