@@ -9,6 +9,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 156ed0747e6ac378
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 # Earth scenery: place file of any point, and its tool
 
@@ -194,3 +195,52 @@ Verification:
 - Replay the 12 places, three capitals, Donggang, Yeongwol and Gwangalli by hand from existing data. Put commands, requests, bytes, local read and join times and peak memory in the Result. Measure cold and warm move-to-sketch seconds and request counts, peak retained tile bytes, spill and cleanup. Record the sketch request allowance used. Label offline replay separately from live fetch time. Target for reading and joining is 1 s, judged on the capitals.
 
 Not in this ticket: the climate table, the pick on the map, the messages on the screen, any drawing.
+
+### Result (34ab2997dc) - 2026-12-27
+
+**Delivered.** The dashboard reads one look in a worker, publishes a checked sketch and waits for `settle`. Movement supersedes earlier generations in the same search. A completed, checked look can replace an entry at the same eye. Reopening uses the recorded view, credits and local tiles. Errors leave the last usable result with the caller. The worker code ships inside the gallery bundle. Importing it starts no search. The map picker, rendering and messages belong to later tickets.
+
+- `be1ad69575`, `cdd68c0ae7`, `068fb35fa8`, `a0bc4a2b9f` and `e1c13f7d0c` added the private Go contracts, fixed-destination fetcher, bounded staging and cache, search coordinator and authenticated routes. `be464b459b` checks the 50 MB limit again over the actual saved bodies, including shared tiles. An over-limit save returns 413 before eviction or replacement.
+- `0024d535ec`, `febd76fc1b` and `de9f0bd99d` close the deep height gap from Phase 1 review. At 59.1943° N, 79.2917° E facing east the 57-request plan plus three missing ancestors now completes within 60. A missing tile can borrow from at most three levels up. Gaps outside the view need no invented height. Completion checks every part of the near and far view across available levels. A gap inside the view still fails when no grid covers it. At the outside edge only, when the apron is missing, at most one sample may take the nearest valid edge height. The Yeongwol test covers a 3 m gap without asking for another tile. Planner padding would have added a request. On the 18 footprints the coverage check alone with synthetic full grids took at most 0.6 ms median, and without the apron at most 4.6 ms. Artificial stripes of missing samples took 14–26 ms.
+- `1b727c0b73`, `73d7cfbfd6` and `828f83f58e` added the bounded transport, worker, settlement evidence, client and offline Node export. The CLI uses local `dwebp`, refuses to replace a file and never downloads inputs. The worker uses the browser lossless decoder. Both use the same adapters, reader and checks.
+
+**Compatibility.** T0 versus `v0.56.2`, recorded in scenario 130 (`56419c9ccf`). The old frontend and daemon have no references to the additive route or cache. The old daemon's terminal mux at `daemon_http.go:175` calls `handleIndex` in `page_routes.go:19–22`, returning 404. See `search.test.ts` and `transport.test.ts` for unavailable status without clearing the prior result. `TestSceneryPlaceHTTPPublishes`, `TestSceneryPlaceHTTPAccess`, `TestSceneryPlaceHTTPStorage`, `TestSceneryPlaceHTTPLifecycle`, `TestSceneryPlaceCacheInterrupted` and `TestSceneryPlaceCacheDamage` cover the new mux, read permissions, restart, staging cleanup and on-demand checks. No durable schema, MCP or hello change.
+
+**Offline replay.** `S` is the temporary first-run directory and `D=$S/earth-p2`. The 18 views use the same reach and ids as the Phase 1 table. All inputs stayed local. No live latency was measured. No bulk output is part of this commit.
+
+- From `agents-plugin-tool/frontend`, for each id run `node earth-place.ts --tiles "$S/real-earth/world/tiles" --look "$D/$id.json" --out "$OUT/$id.place" --retrieved 2026-12-27T04:00:00.000Z --date 2026-12-20 --empty "$D/verified-empty.txt"`. The last file identifies the eight additional confirmed empty maps. `node "$D/run-cli.mjs" earth-place.ts` used a fresh process per view and a temporary module hook to time both joins. A stalled Gwangalli run left Node and dwebp waiting on pipes for over 335 s. `34ab2997dc` switched to asynchronous input and output with a hard 10 s limit per tile. The exact cause is unproven. All 18 then exported successfully in one run.
+- From `agents-plugin-tool` with `EARTH_MEASURE=$D`, `NODE_PATH` pointing to Playwright and its browser cache set, ran `go test -count=1 -v -overlay="$D/compare.json" -run '^TestEarthOfflineMeasurement$' ./internal/wsdashboard` and the equivalent with `fresh.json`. Temporary overlays used the production mux, an isolated auth fixture, a file-backed transport, recompressed maps, the built gallery worker and GPU-disabled headless Chromium. Fresh runs opened a browser and search per look, with no encoding. The shared run moved twice per view for cold and warm sketches, then settled another look. `node "$D/compare.mjs"` checked the exports. All heights, counts, ordering, shapes and joins matched. Fifteen files matched byte for byte, including all three capitals. Only grid origins and spacing differed on w05, w12 and Yeongwol by at most 1.34 × 10⁻⁹ m.
+- Requests below count sketch/total including metadata for each cold look. Warm moves needed zero new tile or metadata requests. Local bytes include expanded maps. CLI times in ms cover local I/O, joins for sketch+place, and the whole read through validation before export. CLI peak is whole-process RSS through export in MiB. Worker times in ms are cold move to sketch, warm move to sketch and cold move to complete. Renderer Δ is RSS growth in MiB from ready worker to holding sketch and complete place before close, sampled at completion.
+
+| View | Requests | Local B | I/O | Joins | Read | CLI peak | Worker ms | Renderer Δ | Export B |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| w01 | 9/28 | 668350 | 1 | 2+6 | 110 | 127 | 37/26/84 | 55.4 | 9471844 |
+| w02 | 9/37 | 1135666 | 2 | 11+13 | 159 | 142 | 40/27/110 | 88.5 | 14776724 |
+| w03 | 9/29 | 790717 | 2 | 10+12 | 134 | 136 | 40/24/89 | 78.5 | 12787712 |
+| w04 | 9/29 | 1015697 | 2 | 16+20 | 170 | 143 | 44/25/143 | 79.2 | 12784404 |
+| w05 | 9/46 | 1001449 | 2 | 17+24 | 209 | 171 | 45/25/133 | 104.0 | 18268044 |
+| w06 | 9/33 | 2649291 | 2 | 23+113 | 319 | 392 | 49/27/263 | 239.3 | 23451060 |
+| w07 | 7/37 | 1787021 | 2 | 6+16 | 179 | 155 | 33/20/118 | 95.8 | 14895600 |
+| w08 | 5/25 | 298631 | 1 | 1+4 | 82 | 125 | 19/11/63 | 48.9 | 9444840 |
+| w09 | 5/27 | 1656065 | 1 | 10+16 | 136 | 134 | 31/15/106 | 74.3 | 10629460 |
+| w10 | 5/52 | 277904 | 2 | 2+2 | 105 | 129 | 20/11/77 | 58.9 | 12585416 |
+| w11 | 7/30 | 1872200 | 2 | 20+63 | 198 | 156 | 48/27/157 | 102.0 | 11331104 |
+| w12 | 9/57 | 1204070 | 2 | 2+1 | 207 | 163 | 30/22/131 | 62.3 | 24128912 |
+| w13 | 7/34 | 2342281 | 2 | 59+166 | 376 | 321 | 60/32/272 | 193.0 | 19017632 |
+| w14 | 9/29 | 1190313 | 2 | 30+94 | 243 | 249 | 55/32/187 | 131.3 | 14552144 |
+| w15 | 5/37 | 3676816 | 3 | 74+239 | 500 | 385 | 70/33/340 | 201.4 | 21253856 |
+| f1t | 5/27 | 1550558 | 2 | 28+66 | 196 | 162 | 46/21/146 | 105.3 | 9663780 |
+| ywtownt | 9/28 | 1874092 | 2 | 42+83 | 237 | 182 | 68/37/169 | 115.7 | 11190876 |
+| gwsea | 7/36 | 2242440 | 2 | 67+205 | 439 | 302 | 76/39/293 | 180.7 | 19394356 |
+
+The three capital reads with joins took 0.376, 0.243 and 0.500 s, all under 1 s. First sketches used 5–9 of 12 requests. At least three slots remained for missing heights. Fresh runs counted 621 requests and 27,233,561 local bytes, equivalent to 23,892,573 bytes with the fixture compression. Cold sketches took 0.019–0.076 s and warm sketches 0.011–0.039 s. The service limits stayed unchanged.
+
+One shared search across 18 views used 594 fixture requests and 22,941,741 wire bytes. Peak retained hot bytes were 15,999,921 of 16,000,000. Staging reached 7,039,443 bytes in 210 files. Closing left zero hot and staged bytes, zero staging files and 18 saved entries totalling 24,007,087 bytes. Test daemon RSS high water rose from 59,539,456 to 105,889,792 bytes including the fixture. The three capital reopens took 0.242, 0.132 and 0.267 s using six local GETs and zero POSTs or upstream calls. Reopen checks matched after restoring the input generation and JSON key order of the view.
+
+**Open measurements.** (314) remains open. The largest observed fresh renderer increase was 239.3 MiB at w06 and Tashkent reached 201.4 MiB against the 200 MiB target. The consecutive export and hash comparison additionally held encoding buffers. At Tashkent, `node "$D/parts.mjs" w15` from the checkout root measured reader RSS of 91.5 → 322.4 MiB. With `node --expose-gc` and collections at join boundaries solely for the diagnosis, RSS was 89.8 → 268.6 MiB. Before the final join, the 36.6 MiB of live heap and buffers above idle comprised 13 MiB of heights, 19.8 MiB of heap and 3.8 MiB of other buffers. The join added 15.9 MiB of live heap while inputs remained. The building pass left 46.4 MiB reclaimable. After collection at completion 33.0 MiB of heap and buffers remained above idle. Largest batch 659,242 bytes.
+
+The three capital files total 54,823,632 bytes including 36,700,160 of heights, 18,123,424 of JSON and 48 of headers. Default Node gzip per file gave 3,596,890, 2,364,015 and 4,316,640 bytes, 10,277,545 combined. Compressing parts separately put heights at 5,124,093 and JSON at 5,151,653 bytes. The 2–5 MB guess for three shipped files remains unmet. Choosing a fallback set and checking redistribution belong to switch-on.
+
+**Verification.** In `agents-plugin-tool/frontend`, `node --test src/scenery/earth/*.test.ts` passed 167/167. `npm run verify` passed typechecks, 5,773/5,776 TypeScript, 2,717/2,720 dashboard, 57/57 whiteboard, 1/1 filtered and the Go frontend contract. Five opt-in Chromium checks and one delayed SSE check skipped. `npm run build` produced 106 bundles. In `agents-plugin-tool`, `go test -count=1 -race -v -run '^(TestSceneryPlace.*|TestSceneryPackHTTP|TestHolderStartupRollbackClosesResources|TestDaemonClose.*)$' ./internal/wsdashboard` passed 67 top-level tests (183 including subtests). `go test -count=1 -v -run '^(TestWindowsTestStaticGuards|TestTestwaitRatchet)$' ./internal/wstestutil` passed both guards. `go vet ./internal/wsdashboard` and `git diff --check` passed. Zero diagnostic warnings. The 33 frontend log hits for warning were all names of passing tests.
+
+**Review.** Full review with independent large correctness, fit, test and performance reviewers covered `7846f3d638..34ab2997dc`, including the seam with Phase 1. All four recorded clean receipts. Correctness confirmed closure of the deep height gap. No Critical or Important findings remain. The next scenario number now follows row 130. Minor follow-ups include handling a damaged shared spill from its second copy, eliminating duplicate helpers and repeated fallback work, measuring catalog and Windows rename costs, and moving the worker code out of the gallery bundle if needed. The mux-to-worker and CLI comparison ran manually. The automated tests do not prove a stalled decoder is killed at the deadline.
