@@ -929,11 +929,10 @@ func (c *conv) activeForParent(ref ParentRef) bool {
 // activeForParentBoth reports one child's activity in a single scan,
 // preserving real and broad independently: broad is exactly the
 // historical predicate (residentWorkLocked or any ownsLiveExec,
-// including the pre-bind sentinel, or a mail signal) for holding and
-// the router board, so a stored segment alone never makes a child
-// broad-active. Real is the same shared predicate trusting only
-// holdingGenuine, plus a genuinely observed exec job, a nonzero
-// persisted ActivityStartedAt, or a proven/unproven mail signal;
+// including the pre-bind sentinel, or a mail signal) for holding, so
+// a stored segment alone never makes a child broad-active. Real is the
+// same shared predicate trusting only holdingGenuine, plus a genuinely
+// observed exec job, a nonzero persisted ActivityStartedAt, or a proven/unproven mail signal;
 // sentinel-derived or grace-only cached holding counts for broad
 // only. The stored segment counts for real unconditionally (never
 // broad): it opens only from real sources, it is read under c.mu,
@@ -1016,6 +1015,63 @@ func (c *conv) residentKids(ref ParentRef) []*conv {
 	}
 	r.mu.Unlock()
 	return kids
+}
+
+// residentDescendants snapshots the resident conversations below c at any
+// depth and through both parent kinds. It walks resident edges and never the
+// retained history in childrenIndex. Callers inspect each result under its
+// own lock, as with residentKids.
+func (c *conv) residentDescendants() []*conv {
+	r := c.r
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*conv
+	seen := map[string]bool{c.id: true}
+	ids := []string{c.id}
+	for i := 0; i < len(ids); i++ {
+		for _, kind := range parentKinds {
+			for id, k := range r.residentChildren[ParentRef{Kind: kind, ReplyID: ids[i]}] {
+				if !seen[id] {
+					seen[id] = true
+					ids, out = append(ids, id), append(out, k)
+				}
+			}
+		}
+		if i < len(ids)-1 {
+			continue
+		}
+		// A child can wake while its parent stays parked or closed. Bridge
+		// such gaps before ending the walk.
+		for ref := range r.residentChildren {
+			if id := ref.ReplyID; !seen[id] && r.convs[id] == nil && r.absentBelowLocked(id, seen) {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return out
+}
+
+// absentBelowLocked reports whether id, which has no loop, leads up to a seen
+// conversation through other absent ones. A resident ancestor not seen yet
+// ends the climb: the walk reaches it through a gap of its own. Caller holds
+// r.mu.
+func (r *Runner) absentBelowLocked(id string, seen map[string]bool) bool {
+	climbed := map[string]bool{}
+	for !climbed[id] && r.convs[id] == nil {
+		climbed[id] = true
+		rec, ok := r.closedRecordLocked(id)
+		if !ok || rec.Parent == nil {
+			return false
+		}
+		if id = rec.Parent.ReplyID; seen[id] {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
