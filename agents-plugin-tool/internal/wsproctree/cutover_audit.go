@@ -166,7 +166,10 @@ func CutoverAuditLineWriter(w io.Writer, prefix string) func(CutoverAuditEvent) 
 	}
 }
 
-var cutoverAuditFileMu sync.Mutex
+var (
+	cutoverAuditFileMu      sync.Mutex
+	cutoverAuditReplaceFile = wsstate.ReplaceFileOnce
+)
 
 // AppendBoundedCutoverAuditLog appends one pre-formatted audit line to
 // <stateDir>/cutover-audit.log with 0600 permissions and bounded single-
@@ -196,7 +199,9 @@ func AppendBoundedCutoverAuditLog(stateDir string, maxBytes int64, line string) 
 			if rinfo, rerr := os.Lstat(rotated); rerr == nil && (rinfo.Mode()&os.ModeSymlink != 0 || rinfo.IsDir()) {
 				return errors.New("wsproctree: refusing non-regular rotated cutover audit log target")
 			}
-			_ = wsstate.AtomicReplaceFile(path, rotated)
+			if rerr := cutoverAuditReplaceFile(path, rotated); rerr != nil {
+				return rerr
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

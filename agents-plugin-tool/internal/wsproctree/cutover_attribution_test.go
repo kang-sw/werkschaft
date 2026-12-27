@@ -336,6 +336,30 @@ func TestCutoverIsolationDefaultRootUsesAccountHome(t *testing.T) {
 	}
 }
 
+func TestCutoverGlobalScopeSkipsDefaultRootLookup(t *testing.T) {
+	f := newCutoverFakeBackend(9999, cutoverTestOwnUser)
+	installCutoverFake(t, f)
+	target, _ := cutoverRoots(t)
+	var calls int
+	t.Cleanup(installCutoverDefaultRoot(cutoverDefaultRootSeam{
+		homeDir: func() (string, error) {
+			calls++
+			return "", errors.New("default-root lookup must not run under ScopeGlobalSameUser")
+		},
+	}))
+	f.add(cutoverFakeProc(85, 1, "ws-mcp", cutoverTestOwnUser))
+	if _, err := CensusWithOptions(context.Background(), target, CutoverOptions{Scope: ScopeGlobalSameUser}); err != nil {
+		t.Fatalf("CensusWithOptions(global): %v", err)
+	}
+	if _, err := ForceStopWithOptions(context.Background(), target, CutoverOptions{Scope: ScopeGlobalSameUser}); err != nil {
+		t.Fatalf("ForceStopWithOptions(global): %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("homeDir lookup called %d times under ScopeGlobalSameUser, want 0", calls)
+	}
+	assertCutoverKilled(t, f, 85)
+}
+
 // An Unknown child of a Target root is a killable descendant and is
 // never logged as skipped, even on a non-default root.
 func TestCutoverIsolationUnknownDescendantOfTarget(t *testing.T) {

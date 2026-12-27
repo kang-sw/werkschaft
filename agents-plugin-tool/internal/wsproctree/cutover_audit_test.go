@@ -478,3 +478,32 @@ func TestCutoverAuditRefusesSymlinks(t *testing.T) {
 		t.Errorf("symlink target = %q, %v", raw, err)
 	}
 }
+
+func TestCutoverAuditRotationFailurePreservesBound(t *testing.T) {
+	root := wstestutil.CanonicalTempDir(t)
+	if err := AppendBoundedCutoverAuditLog(root, 10, "first"); err != nil {
+		t.Fatal(err)
+	}
+	rotErr := errors.New("simulated rotation sharing hold")
+	cutoverAuditFileMu.Lock()
+	orig := cutoverAuditReplaceFile
+	cutoverAuditReplaceFile = func(src, dst string) error { return rotErr }
+	cutoverAuditFileMu.Unlock()
+	t.Cleanup(func() {
+		cutoverAuditFileMu.Lock()
+		cutoverAuditReplaceFile = orig
+		cutoverAuditFileMu.Unlock()
+	})
+
+	err := AppendBoundedCutoverAuditLog(root, 10, "second-exceeds")
+	if !errors.Is(err, rotErr) {
+		t.Fatalf("AppendBoundedCutoverAuditLog err = %v, want %v", err, rotErr)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, CutoverAuditLogFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "first\n" {
+		t.Fatalf("log after failed rotation = %q, want unchanged \"first\\n\"", string(raw))
+	}
+}

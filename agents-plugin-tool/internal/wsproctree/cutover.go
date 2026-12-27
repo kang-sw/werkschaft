@@ -514,10 +514,14 @@ func newCutoverOperation(stateDir string, opts CutoverOptions, known map[int]cut
 	if known == nil {
 		known = map[int]cutoverKnown{}
 	}
+	isDefaultRoot := false
+	if opts.Scope != ScopeGlobalSameUser {
+		isDefaultRoot = isDefaultCutoverStateDir(absDir)
+	}
 	return &cutoverOperation{known: known, policy: cutoverPolicy{
 		scope:          opts.Scope,
 		targetStateDir: absDir,
-		isDefaultRoot:  isDefaultCutoverStateDir(absDir),
+		isDefaultRoot:  isDefaultRoot,
 		provenOther:    map[int]string{},
 		audit:          newCutoverAuditEmitter(opts),
 	}}, nil
