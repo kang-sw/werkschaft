@@ -486,11 +486,12 @@ func (r *Runner) markMCPComputerUseRemoteAccess(id string, enabled bool) {
 // The three-line hint stays out of steering and all cached ambient text. It
 // names the live grants; with both on every example passes an explicit target.
 func (c *conv) computerUseAmbient() string {
-	if !c.rec.Lead || c.rec.Parent != nil {
+	rec := c.record()
+	if !rec.Lead || rec.Parent != nil {
 		return ""
 	}
-	local := c.rec.ComputerUseAccess
-	remote, profile := c.rec.computerUseRemote()
+	local := rec.ComputerUseAccess
+	remote, profile := rec.computerUseRemote()
 	if !local && !remote {
 		return ""
 	}
