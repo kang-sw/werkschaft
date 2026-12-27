@@ -464,17 +464,27 @@
 
 /* Maximized frame geometry is supplied by the host's size message. */
 :root[data-wb-max], :root[data-wb-max] body { height: 100%; }
-:root[data-wb-max] .doc-body,
-:is([data-max], :root[data-wb-max]) :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])) { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; max-height: none; }
+:root[data-wb-max] .doc-body { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; max-height: none; }
+/* Only canvas chains stretch. Other views keep their natural height, so a long
+   document scrolls instead of painting them over the following prose. */
+:root[data-wb-max] .doc-body > * { flex-shrink: 0; }
+:is([data-max], :root[data-wb-max]) :is(.wsv-mount, .wsv-view, .ws-view, .wsv-tabs-wrap, .wsv-tab-panel:not([hidden])):has(.wsv-canvas-shell) { display: flex; flex-direction: column; flex: 1 0 auto; height: auto; max-height: none; }
 /* Height-sized article frames scroll in the host, not .doc-body. */
 :root:not([data-wb-max]) .doc-body:has(.wsv-art-root) { overflow: clip; }
 :root[data-wb-max] .doc-body:has(.wsv-art-root) { overflow-y: auto; padding-top: 0; }
 :root[data-wb-max] .doc-body:has(.wsv-art-root) :is(.wsv-mount, .wsv-view, .ws-view),
 [data-max] :is(.wsv-mount, .wsv-view, .ws-view):has(.wsv-art-root) { flex: 0 0 auto; height: auto; min-height: 100%; }
-:is([data-max], :root[data-wb-max]) :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) { flex: 1; min-height: 0; height: 100%; max-height: none; }
+/* The basis and floor keep a canvas visible when prose leaves no spare room. The
+   basis is capped so a tall canvas still fits the frame with the view chrome
+   around it; growth then fills whatever is left. */
+:is([data-max], :root[data-wb-max]) .wsv-canvas-shell { flex: 1 0 min(var(--wsv-canvas-h, 360px), calc(100vh - 128px)); min-height: 300px; height: min(var(--wsv-canvas-h, 360px), calc(100vh - 128px)); max-height: none; }
+/* A document holding only views has no prose to protect: the canvas may go below
+   the floor to fit a short frame. In a v:row the basis would act as a width. */
+:is([data-max], :root[data-wb-max]) .doc-body:not(:has(> :not(script, .wsv-mount))) .wsv-canvas-shell { min-height: 0; }
+:is([data-max], :root[data-wb-max]) .wsv-row > .wsv-canvas-shell { flex: 1 1 0; }
 :is([data-max], :root[data-wb-max]) .wsv-canvas-shell:not(.wsv-has-beats) { grid-template-rows: minmax(0, 1fr); }
 :is([data-max], :root[data-wb-max]) .wsv-canvas-main { min-height: 0; height: 100%; }
-:is([data-max], :root[data-wb-max]) .wsv-art-root :is(.wsv-canvas-shell, .wsv-mermaid, .wsv-beat-shell) { flex: none; height: auto; }
+:is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell { flex: none; min-height: 0; height: auto; }
 :is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell.wsv-has-beats { height: var(--wsv-canvas-h, 440px); }
 :is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell:not(.wsv-has-beats) > .wsv-canvas-main { min-height: 300px; height: var(--wsv-canvas-h, 360px); }
 :is([data-max], :root[data-wb-max]) .wsv-side-sheet { max-height: none; }
