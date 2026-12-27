@@ -606,19 +606,6 @@
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
       "registered_at": "2026-12-26T17:00:55Z"
     },
-    "261227-chore-board-state-filter-test-rest-after-files-action": {
-      "registered_at": "2026-12-26T23:35:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T01:50:40Z",
-        "impl": {
-          "branch": "impl/develop/cacti-prism-steed"
-        }
-      }
-    },
     "261227-chore-browser-test-stale-expectations-batch-4": {
       "registered_at": "2026-12-26T22:54:51Z"
     },
