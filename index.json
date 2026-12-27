@@ -616,7 +616,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T01:49:29Z"
+        "touched_at": "2026-12-27T01:50:40Z",
+        "impl": {
+          "branch": "impl/develop/cacti-prism-steed"
+        }
       }
     },
     "261227-chore-browser-test-stale-expectations-batch-4": {
