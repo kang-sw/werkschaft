@@ -270,11 +270,15 @@ async function backup(page) {
     const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ko-KR', colorScheme: 'dark', permissions: ['notifications'] });
     let phone = await mobileContext.newPage(), mobileErrors = monitor(phone);
     // Explicitly remove native detection: uploaded Go QR must use the bundled JS decoder.
-    // Chromium 1255's headless service worker crashes on the native getNotifications
-    // the page calls on focus, so stub the page side too.
+    // Headless Chromium 1255 crashes the service worker on OS notification/badge queries
+    // triggered on focus/push/click, so stub them alongside showNotification below.
     await mobileContext.addInitScript(() => {
       Object.defineProperty(window, 'BarcodeDetector', { value: undefined });
       if (typeof ServiceWorkerRegistration !== 'undefined') ServiceWorkerRegistration.prototype.getNotifications = async () => [];
+      if (typeof Navigator !== 'undefined') {
+        Navigator.prototype.clearAppBadge = async () => {};
+        Navigator.prototype.setAppBadge = async () => {};
+      }
     });
     await phone.goto(cfg.mobile + '/');
     await phone.locator('.rc-root').waitFor();
@@ -295,17 +299,21 @@ async function backup(page) {
     const notice = await worker.evaluate(async () => {
       const original = self.registration.showNotification;
       const getNotifications = self.registration.getNotifications;
+      const clearAppBadge = self.navigator.clearAppBadge;
+      const setAppBadge = self.navigator.setAppBadge;
       const focus = WindowClient.prototype.focus;
       let notice;
       let focused = false;
       // Synthetic notification events have no trusted OS activation; the page is
       // already foregrounded. Keep the real WindowClient and its postMessage.
       WindowClient.prototype.focus = async function () { focused = true; return this; };
-      // The OS notification API is unavailable in headless Chromium. The actual
-      // worker listener still parses the real push payload and supplies all copy.
+      // The OS notification/badge APIs are unavailable in headless Chromium and
+      // crash the headless worker on Mojo reply. The actual worker listener still
+      // parses the real push payload and supplies all copy.
       self.registration.showNotification = async (title, options) => { notice = { title, ...options }; };
-      // Badge refresh also reads notifications, which crashes the headless worker.
       self.registration.getNotifications = async () => [];
+      self.navigator.clearAppBadge = async () => {};
+      self.navigator.setAppBadge = async () => {};
       try {
         const jobs = [];
         const event = new PushEvent('push', { data: JSON.stringify({ text: 'secret plaintext must stay private', slot_token: 'secret-slot' }) });
@@ -316,7 +324,13 @@ async function backup(page) {
         self.dispatchEvent(click); await Promise.all(jobs);
         if (!focused) throw new Error('notification did not focus the live PWA client');
         return notice;
-      } finally { self.registration.showNotification = original; self.registration.getNotifications = getNotifications; WindowClient.prototype.focus = focus; }
+      } finally {
+        self.registration.showNotification = original;
+        self.registration.getNotifications = getNotifications;
+        self.navigator.clearAppBadge = clearAppBadge;
+        self.navigator.setAppBadge = setAppBadge;
+        WindowClient.prototype.focus = focus;
+      }
     });
     assert.equal(notice.title, 'Werkschaft Remote');
     assert.equal(notice.body, '새 원격 활동이 있습니다. Werkschaft를 열어 확인하세요.');
@@ -329,8 +343,12 @@ async function backup(page) {
     const fallback = await worker.evaluate(async () => {
       const match = self.clients.matchAll, open = self.clients.openWindow;
       const getNotifications = self.registration.getNotifications;
+      const clearAppBadge = self.navigator.clearAppBadge;
+      const setAppBadge = self.navigator.setAppBadge;
       let url;
       self.registration.getNotifications = async () => [];
+      self.navigator.clearAppBadge = async () => {};
+      self.navigator.setAppBadge = async () => {};
       self.clients.matchAll = async () => [];
       self.clients.openWindow = async target => { url = target; };
       try {
@@ -342,6 +360,8 @@ async function backup(page) {
       } finally {
         self.clients.matchAll = match; self.clients.openWindow = open;
         self.registration.getNotifications = getNotifications;
+        self.navigator.clearAppBadge = clearAppBadge;
+        self.navigator.setAppBadge = setAppBadge;
       }
     });
     assert.equal(fallback, cfg.mobile + '/?focus=latest');
@@ -421,13 +441,24 @@ async function backup(page) {
     await phone.bringToFront();
     await worker.evaluate(async () => {
       const focus = WindowClient.prototype.focus;
+      const getNotifications = self.registration.getNotifications;
+      const clearAppBadge = self.navigator.clearAppBadge;
+      const setAppBadge = self.navigator.setAppBadge;
       WindowClient.prototype.focus = async function () { return this; };
+      self.registration.getNotifications = async () => [];
+      self.navigator.clearAppBadge = async () => {};
+      self.navigator.setAppBadge = async () => {};
       try {
         const jobs = [];
         const event = new Event('notificationclick');
         Object.defineProperties(event, { notification: { value: { close() {} } }, waitUntil: { value: job => jobs.push(job) } });
         self.dispatchEvent(event); await Promise.all(jobs);
-      } finally { WindowClient.prototype.focus = focus; }
+      } finally {
+        WindowClient.prototype.focus = focus;
+        self.registration.getNotifications = getNotifications;
+        self.navigator.clearAppBadge = clearAppBadge;
+        self.navigator.setAppBadge = setAppBadge;
+      }
     });
     // The real SW postMessage reaches the new persisted PWA window and invokes
     // the production reconnect/focus handler, opening a chat from the list pane.
@@ -508,9 +539,10 @@ async function backup(page) {
     await pc.locator('.rc-serve-link:not(.rc-serve-worker-link)').waitFor();
     assert.match(await pc.locator('.rc-serve-link:not(.rc-serve-worker-link)').getAttribute('href'), /^https:\/\/dash.cloudflare.com/);
     await pc.getByRole('button', { name: '취소', exact: true }).click();
-    await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('cancelled'));
+    // d74bde6017 prepended an account-relay card with its own .rc-serve-progress before the legacy per-host card.
+    await pc.waitForFunction(() => [...document.querySelectorAll('.rc-serve-progress')].some(el => el.textContent.includes('cancelled')));
     await pc.getByRole('button', { name: '다시 시도', exact: true }).click();
-    await pc.waitForFunction(() => document.querySelector('.rc-serve-progress')?.textContent.includes('failed'));
+    await pc.waitForFunction(() => [...document.querySelectorAll('.rc-serve-progress')].some(el => el.textContent.includes('failed')));
     // Reduced motion keeps the timed keyboard hold with a static translucent fill.
     await pc.emulateMedia({ reducedMotion: 'reduce' });
     pc.once('dialog', () => assert.fail('reduced-motion hold must not open a dialog'));
