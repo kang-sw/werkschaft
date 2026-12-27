@@ -445,7 +445,7 @@ func prepareTransferRouting(opts wsconfig.Options, scope wsconfig.Scope, raw jso
 // normalized content, in this order: keep one the Project already stores
 // unchanged, even if it shadows Global; drop one identical to Global's; accept
 // a new or changed concrete model pin whose name Global does not use. Anything
-// else is refused.
+// else is refused. An empty bundles member is never returned.
 func prepareProjectTransferBundles(raw json.RawMessage, routing, prior wsconfig.TierRouting, readGlobal func() (wsconfig.TierRouting, error)) (json.RawMessage, error) {
 	inherited := map[string]bool{}
 	for name, bundle := range routing.Bundles {
@@ -453,13 +453,14 @@ func prepareProjectTransferBundles(raw json.RawMessage, routing, prior wsconfig.
 			if wsconfig.IsTierPin(name, bundle) || len(routing.BundleReferences(wsconfig.ScopeProject, name)) == 0 {
 				continue
 			}
-			// A referenced ordinary bundle must still exist in Global. An
-			// unreadable Global cannot show that, and alone does not refuse
-			// what the Project already stores.
-			if global, err := readGlobal(); err == nil {
-				if _, ok := global.Bundles[name]; !ok {
-					return nil, errors.New("project_bundle")
-				}
+			// A referenced ordinary bundle must be shown to exist in Global,
+			// which an unreadable Global cannot do.
+			global, err := readGlobal()
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := global.Bundles[name]; !ok {
+				return nil, errors.New("project_bundle")
 			}
 			continue
 		}
@@ -475,43 +476,22 @@ func prepareProjectTransferBundles(raw json.RawMessage, routing, prior wsconfig.
 			return nil, errors.New("project_bundle")
 		}
 	}
-	return dropTransferBundles(raw, inherited)
-}
-
-// dropTransferBundles removes the named bundles from a parsed-valid routing
-// value and leaves every other member as imported. The bundles member goes too
-// once nothing is left in it.
-func dropTransferBundles(raw json.RawMessage, names map[string]bool) (json.RawMessage, error) {
-	if len(names) == 0 {
-		return raw, nil
+	// The payload stays as imported unless a bundle is dropped or it spells out
+	// an empty bundles member. The struct decode matches the member name without
+	// regard to case, as the routing decoder does.
+	var imported struct {
+		Bundles json.RawMessage `json:"bundles"`
 	}
-	var value map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &value); err != nil {
+	if err := json.Unmarshal(raw, &imported); err != nil {
 		return nil, ErrInvalid
 	}
-	for member, content := range value {
-		// The routing decoder matches member names without regard to case.
-		if !strings.EqualFold(member, "bundles") {
-			continue
-		}
-		var bundles map[string]json.RawMessage
-		if err := json.Unmarshal(content, &bundles); err != nil {
-			return nil, ErrInvalid
-		}
-		for name := range names {
-			delete(bundles, name)
-		}
-		if len(bundles) == 0 {
-			delete(value, member)
-			continue
-		}
-		kept, err := json.Marshal(bundles)
-		if err != nil {
-			return nil, err
-		}
-		value[member] = kept
+	if len(inherited) == 0 && (imported.Bundles == nil || len(routing.Bundles) != 0) {
+		return raw, nil
 	}
-	return json.Marshal(value)
+	for name := range inherited {
+		delete(routing.Bundles, name)
+	}
+	return json.Marshal(routing)
 }
 
 func transferCandidate(r TransferRecord, scope wsconfig.Scope) (TransferRecord, bool) {
@@ -535,10 +515,14 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 	if err != nil {
 		return TransferPreview{}, err
 	}
-	// Global endpoints only inform the missing_provider warning, so a Project
-	// preview fails on an unreadable Global only when a row needs them.
+	// A Project routing import judges Global per bundle, so its preview reports
+	// rows despite an unreadable Global and fails only when a local-provider row
+	// needs Global endpoints. Every other preview fails outright.
 	global, _, globalErr := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
-	if globalErr != nil && scope != wsconfig.ScopeProject {
+	routingImport := scope == wsconfig.ScopeProject && slices.ContainsFunc(bundle.Records, func(r TransferRecord) bool {
+		return r.Key == wsconfig.ItemAgentTierRouting
+	})
+	if globalErr != nil && !routingImport {
 		return TransferPreview{}, globalErr
 	}
 	endpoints, _ := wsconfig.ParseWerkEndpoints(global.Overrides[wsconfig.ItemWerkEndpoints])
@@ -637,7 +621,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 	return json.Unmarshal(a, &av) == nil && json.Unmarshal(b, &bv) == nil && reflect.DeepEqual(av, bv)
 }
 
-func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([]TransferRecord, error) {
+func (c *Catalog) selectedTransfer(scope wsconfig.Scope, bundle TransferBundle, selection []string) ([]TransferRecord, error) {
 	duplicates := duplicateHarnessTransferSources(bundle)
 	records := map[string]TransferRecord{}
 	for _, r := range bundle.Records {
@@ -669,10 +653,15 @@ func (c *Catalog) selectedTransfer(bundle TransferBundle, selection []string) ([
 		identity.Scope = ""
 		destination := TransferRecordID(identity)
 		if prior, ok := target[destination]; ok {
-			if !jsonEqual(prior.Value, r.Value) {
+			if jsonEqual(prior.Value, r.Value) {
+				continue
+			}
+			// A Project import rewrites routing, so differing sources may
+			// prepare to one value. ApplyTransfer compares the prepared
+			// values under the config locks, as the preview shows them.
+			if scope != wsconfig.ScopeProject || r.Key != wsconfig.ItemAgentTierRouting {
 				return nil, errors.New("conflicting_sources")
 			}
-			continue
 		}
 		target[destination] = r
 		out = append(out, r)
@@ -707,7 +696,7 @@ func (c *Catalog) ExportTransfer(opts wsconfig.Options, selection []string) ([]b
 }
 
 func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bundle TransferBundle, selection []string, revision string) (string, error) {
-	selected, err := c.selectedTransfer(bundle, selection)
+	selected, err := c.selectedTransfer(scope, bundle, selection)
 	if err != nil {
 		return "", err
 	}
