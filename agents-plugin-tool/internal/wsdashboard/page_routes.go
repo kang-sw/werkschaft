@@ -358,6 +358,14 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	switch rest {
+	case sceneryClimateTableName:
+		serveSceneryClimateTable(w, r)
+		return
+	case sceneryClimateNoticeName:
+		serveSceneryClimateNotice(w, r)
+		return
+	}
 	if strings.HasPrefix(rest, "board-audit-") {
 		if name, data := boardAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
