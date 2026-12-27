@@ -540,9 +540,10 @@ func TestPreRouterHintInEveryLocale(t *testing.T) {
 
 func TestCurlControlKeysInEveryLocale(t *testing.T) {
 	keys := []string{
-		"js.controls.curl",
-		"js.controls.curl_hint",
-		"js.controls.curl_desc",
+		"js.controls.curl_slots",
+		"js.controls.curl_counts",
+		"js.controls.curl_shared_title",
+		"js.controls.import_unsupported",
 		"js.controls.curl_read_only",
 	}
 	langs := Languages()
@@ -562,11 +563,8 @@ func TestCurlControlKeysInEveryLocale(t *testing.T) {
 				t.Errorf("%s: key %q is untranslated (%q)", lang.Code, k, v)
 			}
 		}
-		if !strings.Contains(table["js.controls.curl_hint"], "OpenRouter") {
-			t.Errorf("%s: js.controls.curl_hint %q does not mention OpenRouter", lang.Code, table["js.controls.curl_hint"])
-		}
-		if !strings.Contains(table["js.controls.curl_desc"], "ws/curl") || !strings.Contains(table["js.controls.curl_desc"], "OpenRouter") {
-			t.Errorf("%s: js.controls.curl_desc %q must mention ws/curl and OpenRouter", lang.Code, table["js.controls.curl_desc"])
+		if !strings.Contains(table["js.controls.curl_read_only"], "ws/curl") {
+			t.Errorf("%s: missing tool name in js.controls.curl_read_only", lang.Code)
 		}
 		if !strings.Contains(strings.ToLower(table["js.controls.import_unsupported"]), "curl") {
 			t.Errorf("%s: js.controls.import_unsupported %q should mention curl", lang.Code, table["js.controls.import_unsupported"])

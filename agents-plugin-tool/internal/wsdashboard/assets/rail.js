@@ -103,9 +103,7 @@
       body.computer_use_remote_access = true;
       body.computer_use_remote_profile = f.computerUseRemoteProfile;
     }
-    if (f.curlAccess === true) body.curl_access = true;
-    // Explicit HTTP auth slot grants only ride along with curl access.
-    if (f.curlAccess === true && Array.isArray(f.curlSlotGrants) && f.curlSlotGrants.length) {
+    if (Array.isArray(f.curlSlotGrants) && f.curlSlotGrants.length) {
       body.curl_slot_grants = f.curlSlotGrants.map(String);
     }
     if (f.whiteboardSidecar === true && f.whiteboardFirst === true) body.whiteboard_sidecar = true;

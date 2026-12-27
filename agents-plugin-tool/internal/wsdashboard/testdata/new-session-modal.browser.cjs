@@ -25,7 +25,7 @@ const CHOICES = {
   harnesses: [
     {
       harness: 'claude', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true, user_message_pre_router: true,
       // Realistic remote support: os is omitempty, so one profile omits it.
       computer_use_remote_access: true,
       computer_use_remote_profiles: [{ name: 'wsl-build', host: 'pc.lan', os: 'windows' }, { name: 'mac-mini', host: 'mini.lan' }],
@@ -37,7 +37,7 @@ const CHOICES = {
     },
     {
       harness: 'codex', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true, user_message_pre_router: true,
       workflow_mode: true, workflow_prefer_subagent: true,
       models: [{ id: 'gpt-5.4' }, { id: 'gpt-5.4-mini' }],
       efforts: ['low', 'medium', 'high', 'xhigh'],
@@ -46,7 +46,7 @@ const CHOICES = {
     },
     {
       harness: 'agy', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true, user_message_pre_router: true,
       workflow_mode: true, workflow_prefer_subagent: true,
       models: [{ id: 'gemini-3-pro' }],
       efforts: ['low', 'high'],
@@ -55,7 +55,7 @@ const CHOICES = {
     },
     {
       harness: 'werk', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true, user_message_pre_router: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true, user_message_pre_router: true,
       workflow_mode: true, workflow_prefer_subagent: true,
       model_providers: ['openrouter', 'openai'],
       models: [{ id: 'vendor/fast', provider: 'openrouter' }, { id: 'gpt-5.4', provider: 'openai', display_name: 'GPT-5.4' }],
@@ -299,6 +299,9 @@ async function runUnifiedControlsFlow(browser, base) {
     if (url.origin !== base) return route.abort();
     if (url.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
     if (url.pathname === '/support/choices') return route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } });
+    if (url.pathname === '/api/http-auth/slots') return route.fulfill({ json: { slots: [
+      { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' }
+    ] } });
     if (url.pathname === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }, { plugin_id: 'slack', display_name: 'Slack', status: 'stopped' }] } });
     if (url.pathname.startsWith('/agents/leads')) {
       posts.push({ path: url.pathname, body: req.postDataJSON() });
@@ -341,6 +344,13 @@ async function runUnifiedControlsFlow(browser, base) {
       return !!el && el.getAttribute('aria-checked') === String(value);
     }, { key, value });
   }
+  async function selectSlot(modal) {
+    assert.equal(await modal.locator('[data-control="curlAccess"]').count(), 0);
+    const expand = modal.locator('.d-sc-curl-expand');
+    await expand.click();
+    await modal.locator('[data-curl-slot="gh:ci"][aria-checked="false"]:enabled').click();
+    await expand.click();
+  }
   async function selectGrants(modal) {
     const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
     if ((await wb.getAttribute('aria-checked')) !== 'true') await wb.click();
@@ -353,7 +363,7 @@ async function runUnifiedControlsFlow(browser, base) {
     await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
     await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
     await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
-    await modal.locator('[data-surface="new"] [data-control="curlAccess"]:not([disabled])').click();
+    await selectSlot(modal);
   }
 
   let modal = await openModal();
@@ -398,7 +408,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await modal.locator('[data-surface="new"] [data-control="dashboardControl"]:not([disabled])').click();
   await modal.locator('[data-surface="new"] [data-control="convHistory"]').click();
   await modal.locator('[data-surface="new"] [data-control="computerUse"]:not([disabled])').click();
-  await modal.locator('[data-surface="new"] [data-control="curlAccess"]:not([disabled])').click();
+  await selectSlot(modal);
   await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '5 / 6');
   assert.equal(posts.length, 0, 'draft edits never POST');
 
@@ -417,7 +427,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
   assert.equal(await page.locator('.ns-controls .d-session-controls, [data-surface="new"]').count(), 0, 'closing disposes draft controls');
   modal = await openModal();
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess', 'userMessagePreRouter']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'userMessagePreRouter']) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets OFF on fresh draft');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
@@ -482,7 +492,8 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(body.dashboard_control_access, true);
   assert.equal(body.conv_history_access, true);
   assert.equal(body.computer_use_access, true);
-  assert.equal(body.curl_access, true);
+  assert.equal('curl_access' in body, false);
+  assert.deepEqual(body.curl_slot_grants, ['gh:ci']);
   assert.deepEqual(body.ext_chat_access, ['mock-chat']);
   assert.equal(body.permission_level, 'workdir-write');
   assert.equal(body.user_message_pre_router, true, 'pre-router selection sent on permission creation');
@@ -498,7 +509,7 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(/prefer/i.test(JSON.stringify(stored)), false, 'delegation posture never persists');
   assert.equal(stored.userMessagePreRouter, true, 'pre-router remembered after successful 201');
   assert.equal(JSON.stringify(stored).includes('dashboard'), false, 'high-impact grants never persist');
-  assert.equal(JSON.stringify(stored).includes('curl'), false, 'curlAccess never persists');
+  assert.equal(JSON.stringify(stored).includes('curl'), false, 'slot grants never persist');
   assert.equal(/remote/i.test(JSON.stringify(stored)), false, 'remote grant and profile never persist');
 
   // Modes persist across reopen; high-impact permissions always reset OFF.
@@ -509,7 +520,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await waitChecked('userMessagePreRouter', true);
   await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
   await waitChecked('whiteboardSidecar', true);
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'computerUseRemote', 'curlAccess']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'computerUseRemote']) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets after creation');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
@@ -533,7 +544,7 @@ async function runUnifiedControlsFlow(browser, base) {
     h.whiteboard_sidecar = false;
     h.dashboard_control = false;
     h.computer_use_access = false;
-    h.curl_access = false;
+    delete h.curl_slots;
     h.user_message_pre_router = false;
     h.workflow_mode = false;
     h.workflow_prefer_subagent = false;
@@ -570,7 +581,8 @@ async function runUnifiedControlsFlow(browser, base) {
   const modal2 = page2.locator('.rpop.ns-modal:not([hidden])');
   await modal2.waitFor();
   await modal2.locator('[data-harness="claude"]:not([disabled])').waitFor();
-  for (const key of ['dashboardControl', 'computerUse', 'curlAccess']) {
+  assert.equal(await modal2.locator('.d-sc-curl').isVisible(), false);
+  for (const key of ['dashboardControl', 'computerUse']) {
     await modal2.locator('[data-surface="new"] [data-control="' + key + '"]').waitFor({ state: 'visible' });
     await page2.waitForFunction(key => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="' + key + '"]')?.disabled === true, key);
   }
@@ -591,7 +603,7 @@ async function runUnifiedControlsFlow(browser, base) {
   const plain = posts2[0].body;
   assert.equal(plain.whiteboard_first, true);
   assert.equal(plain.conv_history_access, true);
-  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'computer_use_remote_access', 'computer_use_remote_profile', 'curl_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring', 'workflow_prefer_subagent', 'workflow_mode']) {
+  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'computer_use_remote_access', 'computer_use_remote_profile', 'curl_access', 'curl_slot_grants', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring', 'workflow_prefer_subagent', 'workflow_mode']) {
     assert.equal(omitted in plain, false, omitted + ' must be omitted when unsupported or false');
   }
   assert.deepEqual(errors2, [], 'unsupported flags page errors');
@@ -933,7 +945,7 @@ async function runResponsiveFlow(browser, base) {
         inner: { scroll: el.querySelector('.ns-body').scrollHeight, client: el.querySelector('.ns-body').clientHeight },
         aux: R(el.querySelector('.ns-ft-aux')), launch: R(el.querySelector('.ns-launch')),
         remote: (() => {
-          const cell = el.querySelector('[data-surface="new"] .d-sc-cell'), curl = el.querySelector('[data-surface="new"] [data-control="curlAccess"]')?.closest('.d-sc-row');
+          const cell = el.querySelector('[data-surface="new"] .d-sc-cell'), curl = el.querySelector('[data-surface="new"] .d-sc-curl');
           const select = cell && cell.querySelector('select'), sw = cell && cell.querySelector('.d-sc-switch');
           return cell && cell.getClientRects().length && select && select.getClientRects().length
             ? { cell: R(cell), curl: R(curl), select: R(select), sw: R(sw) } : null;
@@ -973,10 +985,10 @@ async function runResponsiveFlow(browser, base) {
       for (const t of geo.tgs) assert.equal(!t.shown && t.bodyShown, true, `${tag}: wide sections always show without triggers: ${GJ}`);
       const mid = r => (r.top + r.bottom) / 2;
       assert(Math.abs(mid(geo.aux) - mid(geo.launch)) <= 1, `${tag}: footer is a single row: ${GJ}`);
-      // The remote switch and its profile select are one tile beside curl.
+      // The remote switch and its profile select are one tile above the slot picker.
       const rm = geo.remote;
       assert(rm, `${tag}: the remote cell and its profile select show: ${GJ}`);
-      assert(Math.abs(rm.cell.top - rm.curl.top) <= 0.5 && rm.cell.right <= rm.curl.left, `${tag}: the remote cell sits beside curl: ${GJ}`);
+      assert(rm.cell.bottom <= rm.curl.top + 0.5 && rm.curl.width >= rm.cell.width, `${tag}: the slot picker spans the grid below the remote cell: ${GJ}`);
       assert(rm.select.top >= rm.cell.top - 0.5 && rm.select.bottom <= rm.cell.bottom + 0.5 && rm.select.left >= rm.cell.left - 0.5 && rm.select.right <= rm.sw.left,
         `${tag}: the select stays inside the cell, left of the switch: ${GJ}`);
     }
