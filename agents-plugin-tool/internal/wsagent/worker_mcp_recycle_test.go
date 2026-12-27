@@ -1316,3 +1316,40 @@ func TestWorkerMCPRecycleDeadHostBusyLoopDefersThenRetryReaps(t *testing.T) {
 	recycleDeadAssertReaped(t, r, cand)
 	recycleDeadAssertMCPForgotten(t, "resident record after retry", cand.conv.record())
 }
+
+func TestWorkerMCPRecycleComputerUseRemoteStaticKeyAndMark(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"PATH": "/bin"}
+	base := func() *mcpToken {
+		return &mcpToken{url: "http://127.0.0.1:1/mcp/session", harness: BackendAgy, cwd: "/w", computerUseRemoteAccess: true}
+	}
+	changed := base()
+	changed.computerUseRemoteAccess = false
+	if snapshotOf(base(), env, true).equal(snapshotOf(changed, env, true)) {
+		t.Fatal("remote Computer Use snapshot change kept the static key")
+	}
+	if !snapshotOf(base(), env, true).equal(snapshotOf(base(), env, true)) {
+		t.Fatal("equal remote snapshots rotated the static key")
+	}
+
+	r, _, dir := newRecycleUnitRunner(t)
+	c := recycleUnitConv(r, "w1", BackendAgy, dir, false, false)
+	cand := recycleMakeCandidate(t, r, c, true, true)
+	recyclePark(t, r, cand)
+	session, staged, _ := recycleStageNext(t, r, c, true, true)
+	r.markMCPComputerUseRemoteAccess(c.id, true)
+	if !staged.computerUseRemoteAccess {
+		t.Fatal("markMCPComputerUseRemoteAccess did not reach the staged entry")
+	}
+	if cand.entry.computerUseRemoteAccess {
+		t.Fatal("markMCPComputerUseRemoteAccess overwrote the parked candidate's cached mark")
+	}
+	if matched := session.finalizeRecycle("gs-gen1-1", 5001, recycleHarnessEnv); matched {
+		t.Fatal("finalize reused across a remote Computer Use change")
+	}
+	session.Started(recycleHarnessEnv, 5001)
+	hello, _, ok := r.ResolveMCPToken(staged.token)
+	if !ok || !hello.ComputerUseRemoteAccess || hello.ComputerUseAccess {
+		t.Fatalf("fresh hello = %+v ok=%v, want only the staged remote mark", hello, ok)
+	}
+}

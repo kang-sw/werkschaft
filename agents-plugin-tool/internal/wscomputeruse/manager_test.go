@@ -3,6 +3,7 @@ package wscomputeruse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -322,6 +323,19 @@ func TestVersions(t *testing.T) {
 	for _, s := range []string{"gotto-hando v0.2.1", "gotto-hando 0.2.2+build", "1.0.0"} {
 		if _, err := parseVersion(s); err != nil {
 			t.Errorf("%q: %v", s, err)
+		}
+	}
+	if got := fmt.Sprintf("%d.%d.%d", remoteMinMajor, remoteMinMinor, remoteMinPatch); got != remoteMinVersion {
+		t.Fatalf("remoteMinVersion mismatch: %s != %s", got, remoteMinVersion)
+	}
+	for _, s := range []string{"gotto-hando 0.2.0", "gotto-hando 0.2.1", "gotto-hando v0.2.1+build", "0.2.2-rc1", "garbage"} {
+		if _, err := parseVersionAtLeast(s, remoteMinMajor, remoteMinMinor, remoteMinPatch); err == nil {
+			t.Errorf("remote minimum accepted %q", s)
+		}
+	}
+	for _, s := range []string{"gotto-hando v0.2.2", "gotto-hando 0.2.2+build", "gotto-hando 0.2.3-rc1", "0.3.0", "1.0.0"} {
+		if _, err := parseVersionAtLeast(s, remoteMinMajor, remoteMinMinor, remoteMinPatch); err != nil {
+			t.Errorf("remote minimum rejected %q: %v", s, err)
 		}
 	}
 }

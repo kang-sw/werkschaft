@@ -169,8 +169,11 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.CurlSlotGrants = slices.Clone(c.rec.CurlSlotGrants)
 		st.ComputerUseAccess = c.rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = c.rec.ComputerUseAccess
+		st.ComputerUseRemoteAccess, st.ComputerUseRemoteProfile = c.rec.computerUseRemote()
+		st.ComputerUseRemoteAccessEffective = st.ComputerUseRemoteAccess
 		if c.proc != nil && !c.closed {
 			st.ComputerUseAccessEffective = c.computerUseAccessEffective
+			st.ComputerUseRemoteAccessEffective = c.computerUseRemoteAccessEffective
 		}
 	}
 	st.ConvHistoryAccess = c.rec.ConvHistoryAccess

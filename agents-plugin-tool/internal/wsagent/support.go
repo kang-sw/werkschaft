@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -475,6 +476,13 @@ type SupportHarness struct {
 	// ComputerUseAccess advertises support for create-time computer_use_access
 	// and its live settings path on top-level hosted leads. Additive T0.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
+	// ComputerUseRemoteAccess advertises create-time and live
+	// computer_use_remote_access + computer_use_remote_profile on top-level
+	// hosted leads; ComputerUseRemoteProfiles lists the configured
+	// exec.lock_profiles entries as non-secret {name, host, os} only (empty:
+	// the UI disables remote control with a setup hint). Additive T0.
+	ComputerUseRemoteAccess   bool                   `json:"computer_use_remote_access,omitempty"`
+	ComputerUseRemoteProfiles []RemoteProfileSummary `json:"computer_use_remote_profiles,omitempty"`
 	// CurlAccess is the live top-level lead HTTP access opt-in.
 	CurlAccess bool `json:"curl_access,omitempty"`
 	// HarnessSwitch advertises whether this harness can participate in
@@ -490,6 +498,7 @@ type SupportHarness struct {
 func (s *Support) harnesses() []SupportHarness {
 	out := []SupportHarness{}
 	seen := map[string]bool{}
+	remoteProfiles := s.opts.Runner.computerUseRemoteProfileSummaries()
 	for _, sp := range builtinSupportProfiles() {
 		h := SupportHarness{Harness: sp.backend, Profile: sp.name, Models: []ModelChoice{}, Efforts: []string{}}
 		rp, err := ResolveProfile(s.opts.Config, "", sp.name, s.opts.Runner.opts.Backends)
@@ -509,6 +518,10 @@ func (s *Support) harnesses() []SupportHarness {
 		h.WorkflowPreferSubagent = h.Lead
 		h.CurlAccess = h.Lead
 		h.ComputerUseAccess = h.Lead
+		h.ComputerUseRemoteAccess = h.Lead
+		if h.Lead {
+			h.ComputerUseRemoteProfiles = slices.Clone(remoteProfiles)
+		}
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities
 		h.PermissionModes = append([]string(nil), reg.PermissionModes...)

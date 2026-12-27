@@ -188,7 +188,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 				DashboardControlAccess: rec.DashboardControlAccess,
 				CurlAccess:             rec.CurlAccess,
 				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
-				FileWrites: &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite},
+				// The remote bit only counts with a bound profile (fail closed).
+				ComputerUseRemoteAccess: rec.ComputerUseRemoteAccess && rec.ComputerUseRemoteProfile != "",
+				FileWrites:              &wsfs.FileWriteSession{Root: rec.Root, Cwd: root, Authority: wsfs.AuthorityWorkdirWrite},
 			}
 			for _, kv := range env {
 				if name, value, ok := strings.Cut(kv, "="); ok {
