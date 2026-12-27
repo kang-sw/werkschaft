@@ -85,7 +85,7 @@ test('Important 3: stale session-A resume rAF does not clear session-B pending r
         `<div class="history-gap" data-count="2" data-from="" data-to=""><span class="gap-label"></span><span class="gap-range"></span><span class="gap-actions"><button type="button" data-load="up">Up</button><button type="button" data-load="down" hidden>Down</button></span>` +
           `<template data-history-gap>` +
             `<div class="timeline-row" data-row="r1" data-h="20"><article class="wb-entry" id="e1"></article></div>` +
-            `<div class="timeline-row" data-row="r2" data-h="20"><article class="wb-entry panel" id="e2"><details class="entry-panel" open><div class="doc-frame" id="f-${name}"></div></details></article></div>` +
+            `<div class="timeline-row" data-row="r2" data-h="20"><article class="wb-entry panel" id="e2"><div class="entry-panel" data-open><div class="entry-body"><div class="doc-frame" id="f-${name}"></div></div></div></article></div>` +
           `</template>` +
         `</div>` +
         `<div class="timeline-row" data-row="r3" data-h="20"><article class="wb-entry" id="e3"></article></div>` +

@@ -623,9 +623,10 @@ func TestTopicRail(t *testing.T) {
 // .tophead sticks at --wb-rail-top (rail.js writes it on each head, never on
 // the host), a stuck head wears .wb-stuck whose second shadow fills the gap
 // above it with the page colour, and the rail's teardown drops the class.
-// An open paired card (div.entry-panel) rails its head button with the
-// tools beside it: both stick only while the head wears .wb-panel-stuck,
-// and the reply band takes the height compensation.
+// An open panel (div.entry-panel, standalone or paired) rails its head
+// button with the tools beside it: both stick only while the head wears
+// .wb-panel-stuck, and the first box below them (a filled note slot, the
+// reply band, or the body) takes the height compensation.
 func TestTopicRailStickyHead(t *testing.T) {
 	assets, err := PageAssets()
 	if err != nil {
@@ -639,8 +640,8 @@ func TestTopicRailStickyHead(t *testing.T) {
 		`found.forEach(function (t) { put(stickOf(t), "--wb-rail-top", vals.top); });`,
 		`window.wsLayoutScheduler.cancelOwner(job.owner);`,
 		"clearPanel(panelStuck);\n    if (stuck) stuck.classList.remove(\"wb-stuck\");\n    stuck = panelStuck = null;",
-		`var OPEN_PANELS = 'details.entry-panel[open]:not([data-max]), div.entry-panel[data-open]:not([data-max]):not(.msg)';`,
-		`function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }`,
+		`var OPEN_PANELS = 'div.entry-panel[data-open]:not([data-max]):not(.msg)';`,
+		`function headOf(p) { return p.querySelector(':scope > .entry-panel-head'); }`,
 		`if (item.tools) probe.appendChild(item.tools.cloneNode(true));`,
 		`put(r.tools, '--wb-rail-top', inset + 'px');`,
 		`candidate.start + candidate.comp > line + candidate.headH`,
@@ -655,12 +656,13 @@ func TestTopicRailStickyHead(t *testing.T) {
 	for _, want := range []string{
 		`.wb-rail .topic > .tophead.wb-stuck { box-shadow: var(--wb-shadow), 0 -6px 0 6px var(--wb-bg); }`,
 		`.wb-rail .topic > .tophead { position: sticky; top: var(--wb-rail-top, 0px); z-index: 2; }`,
-		".wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]):not(.msg) > :is(.entry-panel-head.wb-panel-stuck, .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools) {\n  position: sticky;",
-		`.wb-paired-b > div.entry-panel > .entry-panel-head.wb-panel-stuck > .pchev { position: static; }`,
-		".entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {\n  margin-top: var(--wb-stuck-comp, 0px);",
-		`.wb-paired-b > .entry-panel > [data-panel-note-slot] { grid-column: 1 / -1; grid-row: 2;`,
-		".wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) {\n  margin-top: var(--wb-stuck-comp, 0px);",
-		".wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .wb-pair-reply {\n  margin-top: 0;",
+		".wb-rail .entry-panel[data-open]:not([data-max]):not(.msg) > :is(.entry-panel-head.wb-panel-stuck, .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools) {\n  position: sticky;",
+		`.entry-panel > .wb-panel-stuck ~ .entry-panel-tools { flex-wrap: nowrap; }`,
+		`.entry-panel > [data-panel-note-slot] { grid-column: 1 / -1; grid-row: 2;`,
+		".wb-rail .wb-paired-b > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply,\n.wb-rail .wb-entry:not(.wb-paired-b) > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .entry-body,\n.wb-rail .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) {\n  margin-top: var(--wb-stuck-comp, 0px);",
+		".wb-rail .wb-entry:not(.wb-paired-b) > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .entry-body {\n  margin-top: 0;",
+		".wb-rail .wb-paired-b > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {\n  margin-top: calc(var(--wb-reply-inset) + var(--wb-stuck-comp, 0px));",
+		".wb-rail .wb-paired-b > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .wb-pair-reply {\n  margin-top: var(--wb-reply-inset);",
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the shared stylesheet lacks %q", want)

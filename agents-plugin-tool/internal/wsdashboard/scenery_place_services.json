@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "map": {
+    "metadata": "https://tiles.openfreemap.org/planet",
+    "template": "https://tiles.openfreemap.org/planet/{revision}/{z}/{x}/{y}.pbf",
+    "minZoom": 0,
+    "maxZoom": 14,
+    "nearTileMetres": 650,
+    "credit": "OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright)"
+  },
+  "height": {
+    "template": "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp",
+    "minZoom": 0,
+    "maxZoom": 11,
+    "credit": "Mapterhorn. Produced using Copernicus WorldDEM-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA."
+  },
+  "limits": {
+    "searches": 2,
+    "requests": 3000,
+    "wireBytes": 50000000,
+    "parallel": 4,
+    "lookRequests": 60,
+    "sketchRequests": 12,
+    "batchTiles": 4,
+    "bodyBytes": 16384,
+    "metadataBytes": 65536,
+    "tileBytes": 2097152,
+    "expandedBytes": 8388608,
+    "requestSeconds": 10,
+    "lookSeconds": 20,
+    "idleSeconds": 300,
+    "hotBytes": 16000000,
+    "hotEntries": 512,
+    "diskBytes": 200000000,
+    "diskEntries": 128
+  }
+}

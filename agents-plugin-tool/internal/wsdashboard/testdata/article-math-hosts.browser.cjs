@@ -144,7 +144,7 @@ async function compactCSS(page) {
     const topic = session.locator('section.topic[data-topic="orbital"]');
     await topic.evaluate(n => {
       if (window.WsBoardAnchor) window.WsBoardAnchor.select(n, { smooth: false });
-      for (const details of n.querySelectorAll('details.entry-panel')) details.open = true;
+      for (const details of n.querySelectorAll('div.entry-panel')) window.wbPanel.setOpen(details, true);
     });
     // Warm the real footer frame first so its initial height publication does
     // not move the board's reading anchor during article interaction.
@@ -162,7 +162,7 @@ async function compactCSS(page) {
     await disclosureMath(boardArticle, 'board panel');
     await host.screenshot({ path: path.join(artifacts, 'board-article.png') });
 
-    await topic.locator('#p1 > summary > .d-max').click();
+    await topic.locator('#p1 > .entry-panel-tools > .d-max').click();
     await boardArticle.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
     await boardArticle.locator('.doc-body').evaluate(n => { n.scrollTop = 240; });
     await boardArticle.waitForFunction(() => document.querySelector('.doc-body').scrollTop >= 200);

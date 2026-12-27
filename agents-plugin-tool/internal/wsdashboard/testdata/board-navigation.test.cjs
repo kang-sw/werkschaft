@@ -360,9 +360,11 @@ for (const pending of [false, true]) test('a host-rendered #p link click reaches
 test('boardJump quiet option preserves panel folds and forwards quiet to loadTarget', () => {
   const { context, nodes, events } = environment(false);
   const seenOpts = [];
-  const panel = { tagName: 'DETAILS', open: false, matches: s => s === '.entry-panel', parentNode: nodes['topic-aa'] };
+  const panel = { tagName: 'DIV', open: false, matches: s => s === '.entry-panel', parentNode: nodes['topic-aa'],
+    classList: { contains: c => c === 'entry-panel' } };
+  context.wbPanelApi = () => ({ isOpen: p => p.open, setOpen: (p, on) => { p.open = on; } });
   const entry = { id: 'e42', tagName: 'ARTICLE', isConnected: true, parentNode: panel,
-    closest: s => (s === '.wb-history' ? {} : nodes['topic-aa']),
+    closest: s => (s === '.wb-history' ? {} : s === '.wb-pair-reply' ? null : nodes['topic-aa']),
     classList: { contains: () => false }, hasAttribute: () => false };
   nodes.e42 = entry;
   const origInBoard = context.inBoard;

@@ -173,100 +173,86 @@
 .system-run > summary:hover { background: var(--wb-wash); color: var(--wb-fg); }
 .system-run > summary > .rl { flex: none; width: 38px; border-top: 1px dotted color-mix(in srgb, var(--wb-fg) 30%, transparent); }
 .system-run > summary > .lbl { min-width: 0; }
-/* panel (Option A): one quiet tonal block, no spine or hairlines. The header
-   row (metadata and native actions on the right) sits on the block; an open
-   body is a half-step lighter inset. A recap-only panel (.msg) stays a plain
-   accented message. */
+/* Panel card (page-pair.tmpl entrypanel), standalone and paired alike: one
+   quiet tonal block, no spine or hairlines. The head button and its sibling
+   tools share row 1, a panel note takes row 2, and the rest follows full
+   width; the clip rounds whichever part ends the block. A standalone
+   recap-only panel (.msg) stays a plain accented message. */
 .wb-entry.panel { position: relative; margin: 6px 0; }
-.wb-entry.panel:has(> .entry-panel[open]:not(.msg)) { margin: 6px 0 10px; }
-.entry-panel { container-type: inline-size; background: transparent; min-width: 0; }
+.entry-panel { container-type: inline-size; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0; background: transparent; }
+.entry-panel:not([data-max]) { border-radius: 10px; overflow: clip; }
 .entry-panel:not(.msg):not([data-max]) { border-radius: 10px; background: var(--wb-pnl-tone); }
 /* Native maximize reuses this shell; transparent renderer bodies need a sheet. */
 .entry-panel[data-max] { background: var(--wb-bg); }
-.entry-panel > summary { position: relative; list-style: none; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto; column-gap: 4px; row-gap: 3px; align-items: start; min-height: 24px; padding: 0; cursor: pointer; }
-/* Standalone whiteboard pages have no dashboard sheet sprite; dashboard-board.css
-   re-enables .d-max and swaps to .d-min/.sheet-width when maximized. */
-:where(.entry-panel > summary > button) { display: none; }
-.entry-panel > summary > button { grid-column: 3; grid-row: 1; min-width: 24px; min-height: 22px; margin: 0; }
-.entry-panel > summary::-webkit-details-marker { display: none; }
-.entry-panel > summary:hover { background: var(--wb-wash); }
-/* Header row on the block: transparent at rest, a faint primary wash on
-   hover; rounded with the block while folded, top-rounded while open. */
-.entry-panel:not(.msg) > summary { padding: 6px 8px 5px 10px; border-left: 0; border-radius: 10px; background: transparent; transition: background .14s ease, border-radius .14s ease; }
-.entry-panel:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-pnl-tone)); }
-.entry-panel[open]:not(.msg) > summary { border-radius: 10px 10px 0 0; background: transparent; }
-.entry-panel[open]:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-pnl-tone)); }
-/* An unread republish stays conspicuous until the owner opens it. */
+.entry-panel > * { grid-column: 1 / -1; min-width: 0; }
+.entry-panel > .entry-panel-head { grid-column: 1; grid-row: 1; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr); column-gap: 4px; row-gap: 3px; align-items: start; box-sizing: border-box; width: 100%; min-height: 24px; margin: 0; padding: 6px 4px 5px 14px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background .14s ease; }
+.entry-panel > .entry-panel-tools { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; justify-content: flex-end; gap: 4px; padding: 6px 8px 5px 4px; background: transparent; color: var(--wb-muted-fg); font-size: 11px; line-height: 18px; transition: background .14s ease; }
+.entry-panel > [data-panel-note-slot] { grid-column: 1 / -1; grid-row: 2; box-sizing: border-box; max-width: 100%; padding: 0 8px 6px calc(14px + var(--h-av, 18px) + 4px); background: transparent; transition: background .14s ease; }
+/* A faint primary wash on hover; page-fold.css tints the resting row. */
+.entry-panel:not(.msg) > :is(.entry-panel-head:hover, .entry-panel-head:hover ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 7%, var(--wb-pnl-tone)); }
+.entry-panel > .entry-panel-head:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.entry-panel[data-max] > .entry-panel-head { cursor: default; }
+.wb-entry:not(.wb-paired-b) > .entry-panel[data-max] > :is(.entry-panel-head, .entry-panel-tools) { border-bottom: 1px solid var(--wb-line); }
+/* An unread republish stays conspicuous until the owner opens it. Part
+   backgrounds would bury an inset shadow, so the ring is an outline. */
 .wb-panel-updated { flex: none; padding: 2px 7px; border: 2px solid var(--wb-primary); border-radius: 5px; background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 10px; line-height: 16px; font-weight: 850; letter-spacing: .04em; box-shadow: 0 0 0 2px var(--wb-bg); }
 .wb-panel-updated[hidden] { display: none; }
-.wb-panel-pending > .entry-panel { border-radius: 8px; box-shadow: inset 0 0 0 2px var(--wb-primary); }
-.wb-panel-pending > .entry-panel > summary, .wb-panel-pending > .entry-panel[open]:not(.msg) > summary { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-bg)); }
+.wb-panel-pending > .entry-panel { box-shadow: none; outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wb-panel-pending > .entry-panel > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-bg)); }
 /* Fold state mark: a closed envelope while the body is folded, an open one
-   while it shows, aligned to the first line of the title on row 1; the
-   collapse/expand chevron sits at the right edge of row 1. */
+   while it shows, aligned to the first line of the title on row 1. It is a
+   plain icon; the chevron button ending the tools is the only fold control. */
 .pmark { grid-column: 1; grid-row: 1; display: flex; align-items: center; justify-content: center; width: var(--h-av, 18px); height: 22px; color: var(--wb-muted-fg); }
-.entry-panel:not(.msg) > summary > .pmark { color: var(--wb-primary); }
+.entry-panel:not(.msg) > .entry-panel-head > .pmark { color: var(--wb-primary); }
 .pmark .i { width: 14px; height: 14px; }
-.pmark .i:last-child, .entry-panel[open] > summary > .pmark .i:first-child { display: none; }
-.entry-panel[open] > summary > .pmark .i:last-child { display: block; }
-.entry-panel.msg > summary > .pmark { display: none; }
-.pchev { grid-column: -2 / -1; grid-row: 1; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 22px; color: var(--wb-muted-fg); opacity: .72; transition: transform .15s ease, opacity .14s ease, color .14s ease; }
+.pmark .i:last-child, .entry-panel[data-open] > .entry-panel-head > .pmark .i:first-child { display: none; }
+.entry-panel[data-open] > .entry-panel-head > .pmark .i:last-child { display: block; }
+.entry-panel-tools > .pchev { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: inherit; opacity: .72; cursor: pointer; transition: transform .15s ease, opacity .14s ease, color .14s ease, background .14s ease; }
 .pchev .i { width: 14px; height: 14px; }
-.entry-panel:not([open]) > summary > .pchev { transform: rotate(-90deg); }
-.entry-panel:not(.msg) > summary:hover > .pchev { opacity: 1; color: var(--wb-fg); }
-.entry-panel.msg > summary > .pchev, .entry-panel[data-max] > summary > .pchev { display: none; }
-.entry-panel > summary:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
-.entry-panel.msg > summary { grid-template-columns: auto minmax(0, 1fr) auto; cursor: default; }
-.entry-panel.msg > summary:hover { background: transparent; }
-.entry-panel.msg > summary::before { content: ""; grid-column: 1; grid-row: 1 / -1; width: 3px; align-self: stretch; margin: 2px 2px 2px 0; border-radius: 2px; background: var(--wb-accent-policy); }
+.entry-panel-tools > .pchev:hover, .entry-panel-tools > .pchev:focus-visible { opacity: 1; color: var(--wb-fg); background: var(--wb-wash); }
+.entry-panel-tools > .pchev:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.entry-panel:not([data-open]) > .entry-panel-tools > .pchev { transform: rotate(-90deg); }
+.entry-panel.msg > .entry-panel-tools > .pchev, .entry-panel[data-max] > .entry-panel-tools > .pchev { display: none; }
+/* A recap-only panel has nothing to fold. */
+.entry-panel.msg > .entry-panel-head { cursor: default; }
+.wb-entry:not(.wb-paired-b) > .entry-panel.msg { border-radius: 0; overflow: visible; }
+.wb-entry:not(.wb-paired-b) > .entry-panel.msg > .entry-panel-head { grid-template-columns: auto minmax(0, 1fr); padding: 0; }
+.wb-entry:not(.wb-paired-b) > .entry-panel.msg > .entry-panel-head::before { content: ""; grid-column: 1; grid-row: 1 / -1; width: 3px; align-self: stretch; margin: 2px 2px 2px 0; border-radius: 2px; background: var(--wb-accent-policy); }
+.wb-entry:not(.wb-paired-b) > .entry-panel.msg > .entry-panel-head > .pmark { display: none; }
+.wb-entry:not(.wb-paired-b) > .entry-panel.msg > .entry-panel-tools { padding: 0 0 0 4px; }
+.wb-entry:not(.wb-paired-b) > .entry-panel.msg > [data-panel-note-slot] { padding: 3px 0 0 9px; }
 .entry-recap { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; line-height: 22px; word-break: keep-all; overflow-wrap: break-word; }
-.entry-panel > summary > .entry-recap { grid-column: 2; grid-row: 1; }
-.entry-panel:not([open]):not(.msg) > summary .entry-recap { font-size: 13px; font-weight: 600; line-height: 21px; }
+.entry-panel-head > .entry-recap { grid-column: 2; grid-row: 1; }
+.entry-panel:not([data-open]):not(.msg) > .entry-panel-head > .entry-recap { font-size: 13px; font-weight: 600; line-height: 21px; }
 .pmeta { grid-column: 2 / -1; grid-row: 2; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 11px; line-height: 18px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
 .pmeta-info { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
-.pmeta-actions { flex: 0 0 auto; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .pmeta .ptime { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--wb-muted-fg); }
 .pmeta .ptime:empty { display: none; }
 .pmeta .ptime .entry-at { font: 10.5px/18px var(--wb-mono); opacity: .85; min-inline-size: 0; }
-.pmeta a.mref { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; min-height: 22px; font: 600 11px var(--wb-mono); color: inherit; text-decoration: none; }
-.pmeta a.mref:hover { color: var(--wb-primary); }
 .entry-body.doc-body { font-size: 13.5px; }
-/* The inset under the body is the block's padding: a body bottom margin would
-   collapse out of the block <details> and shift rows the history loader keeps
-   anchored. */
-.entry-panel[open]:not(.msg):not([data-max]) { padding-bottom: 6px; }
+/* The standalone block's own inset under its body. */
+.wb-entry:not(.wb-paired-b) > .entry-panel[data-open]:not(.msg):not([data-max]) { padding-bottom: 6px; }
 .entry-panel > .entry-body.doc-body { margin: 0 6px; padding: 10px 12px 12px; border-left: 0; border-radius: 8px; background: var(--wb-pnl-inner); }
-.entry-panel[data-max]:not(.msg) > summary { border-left: 0; border-radius: 0; border-bottom: 1px solid var(--wb-line); }
-.entry-panel[data-max] > .entry-body.doc-body { margin: 6px 0 0 18px; padding: 0 0 1px 12px; border-left: 1px solid var(--wb-line); border-radius: 0; background: transparent; }
+.entry-panel > .entry-body[hidden] { display: none; }
+/* Folded, the card shows only its header, note and reply. */
+.entry-panel:not(.msg):not([data-open]) > :is(.pfoldnote, .pfprev) { display: none; }
 .historical .entry-recap { font-weight: 400; }
-.entry-panel > summary > .pfmention { display: inline-flex; align-items: center; justify-content: center; margin-right: -4px; grid-column: -3 / -2; grid-row: 1; }
-.entry-panel.msg > summary > .pfmention, .entry-panel[data-max] > summary > .pfmention { grid-column: -2 / -1; margin-right: 0; }
 /* panel versions, each at its own write position: the bound name, a vN
    badge, and an earlier version's newer-version and exact links */
 .pfname { font: 11px var(--wb-mono); color: var(--wb-muted-fg); min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pfver { padding: 0 6px; border-radius: 999px; font: 700 10.5px/16px var(--wb-sans); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-primary); }
 .pfver.old { background: var(--wb-muted); color: var(--wb-muted-fg); font-weight: 600; }
-.pmeta a.pfnewer { font: 600 11px var(--wb-mono); color: var(--wb-primary); text-decoration: none; white-space: nowrap; }
-.pmeta a.pfnewer:hover { text-decoration: underline; }
-.entry-panel > summary > .pfmention { box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: 700 14px/20px var(--wb-sans); cursor: pointer; opacity: 1; transition: color .14s ease, background .14s ease; }
-.entry-panel > summary:hover .pfmention, .entry-panel > summary:focus-within .pfmention, .pfmention:focus-visible { opacity: 1; }
-.entry-panel > summary > .pfmention:hover, .entry-panel > summary > .pfmention:focus-visible { background: var(--wb-wash); color: var(--wb-primary); }
-.entry-panel > summary > .pfmention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-@media (hover: none) { .entry-panel > summary > .pfmention { opacity: 1; } }
 /* An earlier version recedes: the block drops to a plain wash. */
 .historical > .entry-panel:not(.msg):not([data-max]) { background: var(--wb-wash); }
-.historical > .entry-panel:not(.msg) > summary { background: transparent; }
-.historical > .entry-panel:not(.msg) > summary:hover { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
-.historical > .entry-panel:not(.msg) > summary > .pmark { color: var(--wb-muted-fg); }
-.historical > .entry-panel > summary .entry-recap { color: var(--wb-muted-fg); }
+.historical > .entry-panel:not(.msg) > :is(.entry-panel-head:hover, .entry-panel-head:hover ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-fg) 9%, transparent); }
+.historical > .entry-panel:not(.msg) > .entry-panel-head > .pmark, .historical > .entry-panel > .entry-panel-head > .entry-recap { color: var(--wb-muted-fg); }
 .historical > .entry-panel > .entry-body.doc-body { background: transparent; }
 .pfoldnote { display: flex; align-items: center; gap: 6px; width: fit-content; margin: 6px 0 2px 15px; padding: 3px 8px; border-radius: 6px; background: var(--wb-muted); font-size: 11.5px; color: var(--wb-muted-fg); }
 .pfoldnote .i { width: 12px; height: 12px; flex: none; }
 .pfoldnote a, .pfprev a { color: var(--wb-primary); text-decoration: none; font-weight: 600; }
 .pfprev { margin: 4px 0 2px 15px; font-size: 11.5px; }
-/* An arrival flash rings the whole panel, just outside it. */
-.entry-panel.flash { border-radius: 8px; animation-name: wb-flash-panel; }
-@keyframes wb-flash-panel {
-  from { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
-  to { outline: 2px solid transparent; outline-offset: 2px; }
-}
+/* The arrival flash rings the header row (head and tools) from inside, so
+   the card's clip never hides it; a paired band (#eR) takes the plain .flash. */
+.entry-panel::before { content: ""; grid-column: 1 / -1; grid-row: 1; z-index: 1; pointer-events: none; }
+.entry-panel.flash { animation: none; }
+.entry-panel.flash::before { animation: wb-flash 1.6s ease-out; }

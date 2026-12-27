@@ -87,7 +87,7 @@ export async function scenarioHistoryUnified(ctx, { openBoard, waitQuiet, waitFo
         if (!h?._wbHistoryPending) return;
         const unmeasured = [...h.querySelectorAll('.history-live .wb-entry.panel')].find(e => {
           const panel = e.querySelector('.entry-panel');
-          return !e.closest('.panel-versions') && panel?.open && h._wbHistoryHeights[e.id + ':true'] === undefined;
+          return !e.closest('.panel-versions') && panel?.hasAttribute('data-open') && h._wbHistoryHeights[e.id + ':true'] === undefined;
         });
         unmeasured?.scrollIntoView({ block: 'center' });
       }, name);
@@ -99,7 +99,7 @@ export async function scenarioHistoryUnified(ctx, { openBoard, waitQuiet, waitFo
   async function panelState() {
     return page.evaluate((id) => {
       const p = document.getElementById(id), article = p?.closest('.wb-entry'), badge = p?.querySelector('.wb-panel-updated');
-      return { present: !!p, open: !!p?.open, entry: article?.dataset.entry, pending: !!badge && !badge.hidden,
+      return { present: !!p, open: !!p?.hasAttribute('data-open'), entry: article?.dataset.entry, pending: !!badge && !badge.hidden,
         badgeText: badge?.textContent, badgeFill: badge && getComputedStyle(badge).backgroundColor,
         sameSection: !!window.__bh.fixtureGraft };
     }, fixture.foldPanel);
@@ -281,7 +281,7 @@ export async function scenarioHistoryUnified(ctx, { openBoard, waitQuiet, waitFo
       await capture('after-closed', 'section.topic[data-topic="CLOSED"]');
       await page.evaluate((id) => window.wbHistory.loadTarget(document, id), fixture.foldPanel);
       await waitQuiet(page);
-      await page.locator('#' + fixture.foldPanel + ' > summary').click();
+      await page.locator('#' + fixture.foldPanel + ' > .entry-panel-tools > .pchev').click();
       await paint();
       let state = await panelState(); measure('reader-fold', state);
       assert(!state.open && !state.pending && state.entry === fixture.originalEntry, 'initial reader fold failed or invented an update');
@@ -299,22 +299,22 @@ export async function scenarioHistoryUnified(ctx, { openBoard, waitQuiet, waitFo
           state = await panelState(); measure('754-pending-after-reload', state);
           assert(!state.open && state.pending && state.entry === fixture.repostEntry, 'reload lost the stable fold or unread badge');
           await verifyData(stage);
-          await capture('754-pending', '#' + fixture.foldPanel + ' > summary');
+          await capture('754-pending', '#' + fixture.foldPanel + ' > .entry-panel-head');
         }
         if (stage.name === 'new-panel') {
-          const fresh = await page.evaluate((id) => ({ open: document.getElementById(id)?.open, badge: !document.getElementById(id)?.querySelector('.wb-panel-updated')?.hidden }), fixture.newPanel);
+          const fresh = await page.evaluate((id) => ({ open: !!document.getElementById(id)?.hasAttribute('data-open'), badge: !document.getElementById(id)?.querySelector('.wb-panel-updated')?.hidden }), fixture.newPanel);
           assert(fresh.open && !fresh.badge, 'a genuinely new panel inherited another panel fold or update');
         }
       }
       if (kind !== 'standalone') assert(grafts > 0, 'no retained-section frame-graft path was actually exercised');
       const p = page.locator('#' + fixture.foldPanel);
-      await p.evaluate((d) => { d.open = true; }); await paint();
+      await p.evaluate((d) => { window.wbPanel.setOpen(d, true); }); await paint();
       state = await panelState(); assert(state.pending, 'programmatic/graft open falsely acknowledged an unread update');
       await p.evaluate((d) => window.wbHistory.restorePanel(d));
-      await p.locator(':scope > summary').click(); await paint();
+      await p.locator(':scope > .entry-panel-head').click(); await paint();
       state = await panelState(); measure('754-actual-open', state);
       assert(state.open && !state.pending, 'actual reader open did not acknowledge the update');
-      await capture('754-opened', '#' + fixture.foldPanel + ' > summary');
+      await capture('754-opened', '#' + fixture.foldPanel + ' > .entry-panel-head');
       const legacyStage = fixture.stages.find((s) => s.name === 'republish-p2');
       const legacyKey = await page.evaluate((entry) => {
         const html = document.documentElement, scope = html.getAttribute('data-rid') || html.getAttribute('data-wb-reply');

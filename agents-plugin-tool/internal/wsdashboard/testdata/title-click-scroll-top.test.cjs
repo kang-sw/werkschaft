@@ -346,13 +346,14 @@ function makeTopic(makeEl, topic, opts = {}) {
   tophead.appendChild(tsub);
   tophead.appendChild(tnote);
 
-  const details = makeEl('details', { cls: ['entry-panel'], open: true });
-  const summary = makeEl('summary', { text: 'Summary toggle' });
-  details.appendChild(summary);
+  const panel = makeEl('div', { cls: ['entry-panel'] });
+  panel.setAttribute('data-open', '');
+  const panelHead = makeEl('button', { cls: ['entry-panel-head'], text: 'Panel toggle' });
+  panel.appendChild(panelHead);
 
   sec.appendChild(tophead);
-  sec.appendChild(details);
-  return { sec, tophead, tbar, tname, btn, otherBtn, link, pop, roleBtn, label, trecap, tnote, details, summary };
+  sec.appendChild(panel);
+  return { sec, tophead, tbar, tname, btn, otherBtn, link, pop, roleBtn, label, trecap, tnote, panel, panelHead };
 }
 
 function makeBcard(makeEl, id, opts = {}) {
@@ -656,15 +657,15 @@ test('5. Standalone / non-free-canvas (?document=1) fallback: scrolls page/board
   assert.deepEqual(bcol.scrollCalls[0], { top: 644, behavior: 'instant' });
 });
 
-test('6. Guards: ignores non-title siblings, details>summary, prevented/non-primary/modifier/multi-click, interactive children, drags, and non-collapsed selections', () => {
+test('6. Guards: ignores non-title siblings, the panel head, prevented/non-primary/modifier/multi-click, interactive children, drags, and non-collapsed selections', () => {
   const { makeEl, board, selectCalls, state, clickTitle } = bootCards({ freeCanvas: true });
   const topic = makeTopic(makeEl, 'guarded');
   board.appendChild(topic.sec);
 
-  // Non-.tbar siblings inside .tophead and details.entry-panel > summary.
+  // Non-.tbar siblings inside .tophead and the panel's own head.
   clickTitle(topic.trecap);
   clickTitle(topic.tnote);
-  clickTitle(topic.summary);
+  clickTitle(topic.panelHead);
   // Interactive children inside .tbar (non-pin button, link, pop, role=button, label).
   clickTitle(topic.otherBtn);
   clickTitle(topic.link);

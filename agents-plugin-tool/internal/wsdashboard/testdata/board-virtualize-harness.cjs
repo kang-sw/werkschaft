@@ -143,7 +143,6 @@ function makeEl(tag, attrs = {}, children = []) {
           let hit = false;
           if (sel === 'section.topic[data-topic]') hit = c.matches(sel) && c.hasAttribute('data-topic');
           else if (sel === 'section.topic[data-wb-virtual]') hit = c.matches(sel) && c.hasAttribute('data-wb-virtual');
-          else if (sel === 'details.entry-panel, div.entry-panel') hit = ['DETAILS', 'DIV'].includes(c.tagName) && c.classList.contains('entry-panel');
           else if (sel.includes('.opt[data-opt][aria-pressed="true"]')) hit = c.classList.contains('opt') && c.hasAttribute('data-opt') && c.getAttribute('aria-pressed') === 'true';
           else if (sel === 'details') hit = c.tagName === 'DETAILS';
           else if (sel === 'details, div.entry-panel[data-key]') hit = c.tagName === 'DETAILS' || (c.tagName === 'DIV' && c.classList.contains('entry-panel') && c.hasAttribute('data-key'));

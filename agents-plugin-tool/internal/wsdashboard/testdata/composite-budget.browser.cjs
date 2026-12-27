@@ -1620,7 +1620,7 @@ async function runProfile(browser, name) {
       }
     }
     // Docked panel, open asks, closed tracker drawer.
-    const pin = frame.locator('#r-board .wb-entry.panel:not(.historical) details.entry-panel > summary > .ppin').first();
+    const pin = frame.locator('#r-board .wb-entry.panel:not(.historical) div.entry-panel > .entry-panel-tools > .ppin').first();
     const pinState = await frame.evaluate(() => ({
       panels: document.querySelectorAll('#r-board .wb-entry.panel').length,
       live: document.querySelectorAll('#r-board .wb-entry.panel:not(.historical)').length,

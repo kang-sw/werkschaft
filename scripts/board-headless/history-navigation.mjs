@@ -54,7 +54,7 @@ async function runHistoryNavigation(ctx, { openBoard, REPO, LOGIC_ONLY, arrivalB
         const bh = window.__bh, h = bh.history();
         h.querySelector('.history-older').click(); h.querySelector('.history-older').click();
         const row = h.querySelector('.history-live > .wb-entry.panel');
-        row.querySelector('.entry-panel').open = true;
+        window.wbPanel.setOpen(row.querySelector('.entry-panel'), true);
         return row.id;
       });
       await growEntry(page, older, 420);
@@ -89,7 +89,7 @@ async function runHistoryNavigation(ctx, { openBoard, REPO, LOGIC_ONLY, arrivalB
     const visible = await page.evaluate((id) => {
       const node = document.getElementById(id), r = node.getBoundingClientRect(), clip = node.closest('.wb-history').querySelector('.history-clip').getBoundingClientRect(), bh = window.__bh;
       const face = document.querySelector('.board-toolbar-face')?.getBoundingClientRect();
-      const control = node.querySelector('summary') || node, cr = control.getBoundingClientRect();
+      const control = node.querySelector(':scope > .entry-panel-head, summary') || node, cr = control.getBoundingClientRect();
       const hit = document.elementFromPoint((cr.left + cr.right) / 2, (cr.top + cr.bottom) / 2);
       return { diagnostics: bh.arrivalProbe(id), y: r.top, faceBottom: face?.bottom || 0, controlTop: cr.top, controlBottom: cr.bottom, controlOwnsPoint: !!hit && (control === hit || control.contains(hit)),
         clipTop: clip.top, clipBottom: clip.bottom, viewTop: bh.viewTop(bh.scroller()), viewBottom: bh.viewBottom(bh.scroller()), clipScrollTop: node.closest('.history-clip').scrollTop };
@@ -131,7 +131,7 @@ async function runHistoryNavigation(ctx, { openBoard, REPO, LOGIC_ONLY, arrivalB
       let next = entry.nextElementSibling;
       while (next && !next.matches('.wb-entry.panel')) next = next.nextElementSibling;
       if (!next) throw new Error('need a panel payload below the deep-link target');
-      next.querySelector('.entry-panel').open = true;
+      window.wbPanel.setOpen(next.querySelector('.entry-panel'), true);
       return next.id;
     }, target);
     await sleep(100);

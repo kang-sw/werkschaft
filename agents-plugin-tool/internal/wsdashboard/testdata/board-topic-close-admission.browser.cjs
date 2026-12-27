@@ -35,8 +35,8 @@ const [origin, output] = process.argv.slice(2);
         await topic.locator('.tpin').click();
         await page.waitForFunction(() => window.WsCards.isDocked(document.querySelector('section.topic[data-topic="T01"]')));
       }
-      const panel = topic.locator('details.entry-panel');
-      if (!(await panel.getAttribute('open') !== null)) await panel.locator('summary').click();
+      const panel = topic.locator('div.entry-panel');
+      if (await panel.getAttribute('data-open') === null) await panel.locator('.entry-panel-head').click();
       await topic.locator('iframe.doc-frame').first().waitFor({state: 'visible'});
       assert.equal(await topic.evaluate(n => {const r = n.getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0;}), true, 'reader is exposed');
       assert.equal(await topic.evaluate(n => n.classList.contains('closed')), false);

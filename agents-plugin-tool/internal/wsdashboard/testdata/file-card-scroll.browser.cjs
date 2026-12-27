@@ -244,7 +244,7 @@ async function openFile(f,path,options={}){
    // Match the production srcdoc height contract; bare HTML never sizes its host iframe.
    const sd='<!doctype html><html><body><div style="height:5000px;width:2400px">reading panel</div><script>function report(){parent.postMessage({wbDoc:"height",docKey:"scroll-d",height:document.body.scrollHeight},"*")}addEventListener("load",report);addEventListener("message",e=>{if(e.source===parent&&e.data.wbDoc==="size")report()});</script></body></html>';
    const attrs=mock?'class="doc-frame mockup-frame" data-mockup-src="/s/livesession/fs/mock/cap/index.html" data-mockup-sha="'+rev+'"':'class="doc-frame" data-srcdoc="'+sd.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')+'"';
-   return '<article class="wb-entry panel" data-panel="'+(mock?'pm':'pd')+'" data-entry="e'+rev+'"><details class="entry-panel" open><summary><span class="entry-recap">Reading '+rev+'</span></summary><div class="doc-body"><div '+attrs+' data-doc="scroll-'+(mock?'m':'d')+'" data-doc-key="scroll-'+(mock?'m':'d')+'" data-entry="e'+rev+'" data-sandbox="allow-scripts"></div></div></details></article>';
+   return '<article class="wb-entry panel" data-panel="'+(mock?'pm':'pd')+'" data-entry="e'+rev+'"><div class="entry-panel" data-key="entry:e'+rev+'" data-open><button type="button" class="entry-panel-head" aria-expanded="true"><span class="entry-recap">Reading '+rev+'</span></button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="doc-body entry-body"><div '+attrs+' data-doc="scroll-'+(mock?'m':'d')+'" data-doc-key="scroll-'+(mock?'m':'d')+'" data-entry="e'+rev+'" data-sandbox="allow-scripts"></div></div></div></article>';
   };
   // Ordinary board frames have no pinned card owner. Fold through production
   // lifecycle hooks and verify the replacement frame inherits its reading state.
@@ -278,9 +278,9 @@ async function openFile(f,path,options={}){
    const state=document.querySelector('#ordinary-scroll iframe').wbScrollCard?._panelFrameScroll;
    return state?.y===420 && state.x===70 && state.targets.length===8 && state.targets.at(-1).y===109;
   });
-  await f.locator('#ordinary-scroll details').evaluate(el=>el.open=false);
+  await f.locator('#ordinary-scroll div.entry-panel').evaluate(el=>wbPanel.setOpen(el,false));
   await f.locator('#ordinary-scroll div.mockup-frame').waitFor({state:'attached'});
-  await f.locator('#ordinary-scroll details').evaluate(el=>el.open=true);
+  await f.locator('#ordinary-scroll div.entry-panel').evaluate(el=>wbPanel.setOpen(el,true));
   await f.locator('#ordinary-scroll iframe').waitFor({state:'attached'});
   ordinary=await (await f.locator('#ordinary-scroll iframe').elementHandle()).contentFrame();
   console.log('ORDINARY CAP TRACE',JSON.stringify(await f.evaluate(()=>ordinaryCapTrace)));

@@ -14,7 +14,22 @@
     <strong class="brand"><i data-icon="brand"></i> Werkschaft <span>대시보드</span></strong>
     <span class="grow"></span>
     <span class="preview">모의 데이터</span>
-    <label class="select"><i data-icon="dock"></i>
+    <label class="select" id="coresLabel">
+      <select id="cores" aria-label="코어 수">
+        <option value="8">8코어</option>
+        <option value="16">16코어</option>
+        <option value="32">32코어</option>
+      </select>
+    </label>
+    <label class="select" id="presetLabel"><i data-icon="tune"></i>
+      <select id="preset" aria-label="작업 부하">
+        <option value="swarm">멀티 에이전트 작업</option>
+        <option value="build">병렬 빌드</option>
+        <option value="single">단일 스레드</option>
+        <option value="idle">유휴</option>
+      </select>
+    </label>
+    <label class="select placement"><i data-icon="dock"></i>
       <select id="mode" aria-label="도킹 모드">
         <option value="dock">우측 컬럼 도킹 (#bgal 540px)</option>
         <option value="float">플로팅 드로어 (Float)</option>
@@ -72,60 +87,41 @@
           <div class="bc-in">
             <header class="bc-hd ec-header">
               <h1><i data-icon="activity"></i> 작업 관리자</h1>
-              <div class="segment" id="view">
-                <button data-view="graph" aria-pressed="true"><i data-icon="chart"></i>그래프</button>
-                <button data-view="tree" aria-pressed="false"><i data-icon="tree"></i>프로세스 트리</button>
-              </div>
               <span class="grow"></span>
-              <button id="pause" title="일시 정지" aria-label="일시 정지"><span class="dot"></span><span id="live">실시간</span><i data-icon="pause"></i></button>
+              <span class="dot" id="live" role="status" aria-label="실시간" title="실시간"></span>
+              <button id="pause" title="일시 정지" aria-label="일시 정지"><i data-icon="pause"></i></button>
               <button id="pop" title="플로팅 드로어로 분리" aria-label="플로팅 드로어로 분리"><i data-icon="float"></i></button>
             </header>
             <div class="bc-body">
               <section id="performance" aria-label="성능">
                 <div id="metrics" class="lk-host-tele"></div>
                 <div id="graph">
-                  <div class="tools">
-                    <h2 id="title">CPU</h2>
-                    <div class="segment" id="projection">
-                      <button data-projection="iso" aria-pressed="true"><i data-icon="layers"></i>3D 아이소메트릭</button>
-                      <button data-projection="grid" aria-pressed="false"><i data-icon="grid"></i>2D 그리드</button>
-                    </div>
-                    <label class="select" id="coresLabel"><select id="cores" aria-label="코어 수"><option value="8">8코어</option><option value="16">16코어</option><option value="32">32코어</option></select></label>
-                    <button hidden id="gpu" aria-pressed="false">V2 미리보기</button>
-                  </div>
                   <div class="plot">
+                    <div class="hud" id="projection" role="radiogroup" aria-label="CPU 보기 방식">
+                      <label title="3D 아이소메트릭">
+                        <input type="radio" name="projection" value="iso" aria-label="3D 아이소메트릭" checked>
+                        <i data-icon="layers"></i>
+                      </label>
+                      <label title="2D 그리드">
+                        <input type="radio" name="projection" value="grid" aria-label="2D 그리드">
+                        <i data-icon="grid"></i>
+                      </label>
+                    </div>
+                    <button hidden class="hud" id="gpu" aria-pressed="false">V2 미리보기</button>
                     <canvas id="chart" tabindex="0" aria-label="코어별 사용률. 방향키로 코어와 시간을 선택하고 Esc로 해제합니다."></canvas>
                     <div id="tip" hidden></div>
                     <div id="notice" hidden></div>
                   </div>
                   <div id="composition" hidden></div>
-                  <div class="extras">
-                    <div id="legend"></div>
-                    <label class="select" id="presetLabel"><i data-icon="tune"></i>
-                      <select id="preset" aria-label="작업 부하">
-                        <option value="idle">평상시 (Idle)</option>
-                        <option value="build">병렬 빌드 스파이크 (Build Burst)</option>
-                        <option value="single">단일 스레드 포화 (Single-Core Peg)</option>
-                        <option value="swarm" selected>멀티 에이전트 작업 (Agent Swarm)</option>
-                      </select>
-                    </label>
-                  </div>
                   <div id="stats"></div>
                 </div>
-                <section id="tree" hidden aria-label="실시간 프로세스 트리"></section>
               </section>
               <div id="split" role="separator" aria-label="성능과 프로세스 영역 크기 조절" aria-orientation="horizontal" tabindex="0" title="드래그로 크기 조절 · 두 번 클릭해 초기화"></div>
               <section class="processes" aria-label="프로세스 목록">
                 <div class="filters">
                   <h2>프로세스 <span id="count"></span></h2>
-                  <label class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="이름 또는 PID 검색" aria-label="이름 또는 PID 검색"></label>
-                </div>
-                <div class="filters scope">
-                  <div id="scope" class="segment">
-                    <button data-scope="all" aria-pressed="true">전체 호스트</button>
-                    <button data-scope="agents" aria-pressed="false">ws-mcp · 에이전트 트리</button>
-                  </div>
-                  <button id="expand"></button>
+                  <label class="search"><i data-icon="search"></i><input id="search" type="search" placeholder="이름·PID 검색" aria-label="이름·PID 검색"></label>
+                  <button id="expand" title="모두 펼치기" aria-label="모두 펼치기"></button>
                 </div>
                 <div class="scroll">
                   <table aria-label="호스트 프로세스">

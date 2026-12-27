@@ -84,31 +84,26 @@
 @media (prefers-reduced-motion: reduce) { .wb-fchev, .history-live .wb-lfold > summary, .wb-rechip { transition: none; } }
 
 /* Panels retain the existing sticky, historical and maximized states. */
-.wb-entry.panel:has(> .entry-panel[open]:not(.msg)) { margin: 6px 0; }
+.wb-entry.panel:has(> .entry-panel[data-open]:not(.msg)) { margin: 6px 0; }
 .wb-entry.wb-paired-b.panel, .wb-entry.wb-paired-b.panel:has(> .entry-panel[data-open]) { margin: 3px 0; }
 .wb-paired-b:not(.historical) > .entry-panel:not([data-max]) { --wb-pnl-tone: var(--wb-turn); --wb-pnl-inner: var(--wb-panel-surface); border-radius: var(--wb-radius); background: var(--wb-turn); }
 .wb-entry.panel:not(.historical) > .entry-panel:not(.msg):not([data-max]) { --wb-pnl-tone: var(--wb-panel-surface); --wb-pnl-inner: transparent; border-radius: 10px; background: var(--wb-panel-surface); }
 .wb-entry.panel:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) { box-shadow: var(--wb-panel-surface-shadow); }
 .wb-entry.wb-paired-b:not(.historical) > .entry-panel:not(.msg):not([data-max]) { --wb-pnl-tone: color-mix(in srgb, var(--wb-muted) 44%, var(--wb-card)); background: var(--wb-turn); }
-.wb-paired-b:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > :is(.entry-panel-head:not(.wb-panel-stuck), .entry-panel-head:not(.wb-panel-stuck) ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-pnl-tone)); }
-.wb-paired-b:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]):has(> .entry-panel-head:not(.wb-panel-stuck):hover) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-pnl-tone)); }
-.wb-entry.panel:not(.historical):not(.wb-paired-b):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck) { border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-panel-surface)); }
-.wb-entry.panel:not(.historical):not(.wb-paired-b):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck):hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-panel-surface)); }
-.wb-entry.panel > .entry-panel:not([open]) > summary { border-radius: 10px; }
-.wb-entry.panel > .entry-panel > .entry-panel-head { padding-left: 14px; }
-.wb-entry.panel > .entry-panel > [data-panel-note-slot] { padding-left: calc(14px + var(--h-av, 18px) + 4px); }
+.wb-entry.panel:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > :is(.entry-panel-head:not(.wb-panel-stuck), .entry-panel-head:not(.wb-panel-stuck) ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 9%, var(--wb-pnl-tone)); }
+.wb-entry.panel:not(.historical):not(.wb-panel-pending) > .entry-panel:not(.msg):not([data-max]) > :is(.entry-panel-head:not(.wb-panel-stuck):hover, .entry-panel-head:not(.wb-panel-stuck):hover ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-pnl-tone)); }
 /* Keep the inset when a sticky header shrinks. A populated note slot
    already absorbs the height difference (page-stream-paired.css). */
-.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {
+.wb-rail .wb-paired-b > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ .wb-pair-reply {
   margin-top: calc(var(--wb-reply-inset) + var(--wb-stuck-comp, 0px));
 }
-.wb-rail .wb-paired-b > div.entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .wb-pair-reply {
+.wb-rail .wb-paired-b > .entry-panel[data-open]:not([data-max]) > .entry-panel-head.wb-panel-stuck ~ [data-panel-note-slot]:not(:empty) ~ .wb-pair-reply {
   margin-top: var(--wb-reply-inset);
 }
 .wb-paired-b > .entry-panel:not([data-max]) > .entry-body.doc-body { margin: 2px 14px 9px; border-radius: 10px; }
 .wb-paired-b:not(.historical) > .entry-panel:not([data-max]) > .entry-body.doc-body { margin-bottom: 14px; box-shadow: none; }
 .wb-entry.panel > .entry-panel:not([data-max]) > .entry-body.doc-body { margin-inline: 14px; }
-.wb-entry.panel:not(.wb-paired-b) > .entry-panel[open]:not([data-max]) > .entry-body.doc-body { margin-bottom: 12px; }
+.wb-entry.panel:not(.wb-paired-b) > .entry-panel[data-open]:not([data-max]) > .entry-body.doc-body { margin-bottom: 12px; }
 
 @media (max-width: 560px) {
   .topic-stream { margin-inline: 10px; }

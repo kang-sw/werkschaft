@@ -56,7 +56,7 @@ func topicRecapStickyState(t *testing.T) *State {
 
 // The sticky stacking invariant in Chromium, dark and light, desktop and
 // short viewports: the topic recap bar renders inside .tophead (clamped to two
-// lines) so --wb-topic-head-h covers it, a stuck unpaired summary and a stuck
+// lines) so --wb-topic-head-h covers it, a stuck standalone and a stuck
 // paired head/tools row sit directly below the topic head without overlap,
 // and the designed stuck actions stay visible, while the open-question jump bar
 // (which makes the topic overflow: clip) sticks to the bottom without

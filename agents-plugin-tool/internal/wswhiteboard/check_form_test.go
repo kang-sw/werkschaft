@@ -10,7 +10,8 @@ import (
 // formPrelude is a page for answers.js and form.js under node: a mini DOM
 // built by parsing rendered board HTML, whose elements answer the selectors
 // the form uses (tag, classes, attributes with = or ^=, :not() of one such
-// selector, descendant and child combinators, selector lists), with
+// selector, descendant and child combinators, a leading :scope, selector
+// lists), with
 // closest(), listeners, and a fire() that runs them, under a root element and
 // a body whose class is BODY_CLASS ("full" unless the script sets it first).
 // It is enough for the answer form, not a browser: no layout, no default
@@ -43,6 +44,7 @@ E.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k]
 E.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
 E.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
 E.prototype.hasAttribute = function (k) { return k in this.attrs; };
+E.prototype.toggleAttribute = function (k, on) { if (on === undefined) on = !(k in this.attrs); if (on) this.setAttribute(k, ""); else this.removeAttribute(k); return on; };
 E.prototype.addEventListener = function (type, fn) { (this.on[type] = this.on[type] || []).push(fn); };
 E.prototype.focus = function () {}; E.prototype.blur = function () {}; E.prototype.select = function () {};
 E.prototype.contains = function (n) { for (; n; n = n.parent) if (n === this) return true; return false; };
@@ -66,14 +68,18 @@ function one(e, p) { var not = /^(.*):not\((.*)\)$/.exec(p); if (not) return one
   return ok; }
 function desc(e, out) { e.children.forEach(function (c) { out.push(c); desc(c, out); }); return out; }
 function sel(root, s) { var out = [];
-  s.split(",").forEach(function (alt) { var parts = alt.trim().split(/\s+/), set = [root];
+  s.split(",").forEach(function (alt) { var parts = alt.trim().split(/\s+/), set = [root]; if (parts[0] === ":scope") parts.shift();
     for (var i = 0; i < parts.length; i++) { var child = parts[i] === ">"; if (child) i++; var p = parts[i], next = [];
       set.forEach(function (e) { (child ? e.children : desc(e, [])).forEach(function (c) { if (one(c, p) && next.indexOf(c) < 0) next.push(c); }); }); set = next; }
     set.forEach(function (e) { if (e !== root && out.indexOf(e) < 0) out.push(e); }); });
   var all = desc(root, []); return out.sort(function (a, b) { return all.indexOf(a) - all.indexOf(b); }); }
 E.prototype.querySelectorAll = function (s) { return sel(this, s); };
 E.prototype.querySelector = function (s) { return sel(this, s)[0] || null; };
-E.prototype.closest = function (s) { for (var e = this; e; e = e.parent) if (s.split(",").some(function (p) { return one(e, p.trim()); })) return e; return null; };
+function is(e, s) { return s.split(",").some(function (alt) { var parts = alt.trim().split(/\s+/);
+  return (function up(n, i) { if (!n || !one(n, parts[i])) return false; if (!i) return true;
+    if (parts[i - 1] === ">") return up(n.parent, i - 2);
+    for (n = n.parent; n; n = n.parent) if (up(n, i - 1)) return true; return false; })(e, parts.length - 1); }); }
+E.prototype.closest = function (s) { for (var e = this; e; e = e.parent) if (is(e, s)) return e; return null; };
 var VOID = { input: 1, br: 1, img: 1, meta: 1, hr: 1, link: 1 };
 function parse(html) { var root = new E("#root"), cur = root;
   html.replace(/<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w-]*)((?:[^>"]|"[^"]*")*?)(\/?)>|[^<]+/g, function (m, close, tag, rest, self) {

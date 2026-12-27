@@ -38,11 +38,11 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
         const id = historical ? 'e1' : 'p2';
         const key = historical ? 'entry:e1:history' : 'entry:e2';
         await page.evaluate(id => window.wbHistory.loadTarget(document.querySelector('#r-board'), id), id);
-        const panel = page.locator('details.entry-panel[data-key="' + key + '"]');
+        const panel = page.locator('div.entry-panel[data-key="' + key + '"]');
         await panel.locator('iframe').waitFor();
-        await panel.locator('summary > .d-max').click();
+        await panel.locator('.entry-panel-tools > .d-max').click();
         await page.evaluate(({ key, id }) => {
-          const shell = [...document.querySelectorAll('details.entry-panel')].find(n => n.dataset.key === key);
+          const shell = [...document.querySelectorAll('div.entry-panel')].find(n => n.dataset.key === key);
           const row = shell.closest('.timeline-row'), section = shell.closest('section.topic');
           window.holdProbe = { shell, row, section, frame: shell.querySelector('iframe'), scrim: document.querySelector('.bc-scrim'), samples: [], queries: [], run: true, id };
           const p = holdProbe;
@@ -75,7 +75,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
           const t = document.createElement('template'); t.innerHTML = html;
           const sec = t.content.querySelector('section[data-topic="held-panel"]');
           const other = t.content.querySelector('section[data-topic="unrelated"]');
-          const shell = [...sec.querySelectorAll('details.entry-panel')].find(n => n.dataset.key === key);
+          const shell = [...sec.querySelectorAll('div.entry-panel')].find(n => n.dataset.key === key);
           const row = shell.closest('.timeline-row');
           const snapshot = sec.cloneNode(true);
           snapshot.querySelectorAll('[data-srcdoc]').forEach(f => {
@@ -133,13 +133,13 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
             if (outcome === 'failure') holdProbe.reject(new Error('controlled confirming failure'));
             else if (outcome === 'epoch') { window.wbHistory.reset(); holdProbe.resolve([]); }
             else if (outcome === 'release') {
-              holdProbe.shell.querySelector('summary > .d-min').click();
+              holdProbe.shell.querySelector('.entry-panel-tools > .d-min').click();
               holdProbe.resolve([]);
             } else if (outcome === 'absent') holdProbe.resolve([]);
             else {
               if (outcome === 'changed' || outcome === 'recap-only') {
                 const t = document.createElement('template'); t.innerHTML = full;
-                const p = [...t.content.querySelectorAll('details.entry-panel')].find(n => n.dataset.key === holdProbe.shell.dataset.key);
+                const p = [...t.content.querySelectorAll('div.entry-panel')].find(n => n.dataset.key === holdProbe.shell.dataset.key);
                 if (outcome === 'changed') p.querySelector('.doc-frame').dataset.srcdoc += '<p>Changed hydrated document</p>';
                 else {
                   p.querySelector('.doc-body').remove();

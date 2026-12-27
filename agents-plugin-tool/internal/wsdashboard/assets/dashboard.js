@@ -386,7 +386,7 @@
   var SHUT_KEY = "ws.dashboard.panelshut.v2", SHUT_OLD = "ws.dashboard.panelshut", SHUT_CAP = 200, shutSet = null;
   if (load(SHUT_OLD) !== null) save(SHUT_OLD, null);
   function isPanel(d) { return d.classList.contains("entry-panel") && d.hasAttribute("data-key"); }
-  // A paired reply card is a div.entry-panel, not a <details>; the board's
+  // A panel is a div.entry-panel, not a <details>; the board's
   // shared disclosure helper (stream.js, window.wbPanel) reads and drives both.
   // That helper is defined by the whiteboard form, which the first boot
   // restore and virtual sweep can precede: bind the form on that first use.

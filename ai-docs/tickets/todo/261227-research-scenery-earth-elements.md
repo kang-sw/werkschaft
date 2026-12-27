@@ -5,6 +5,8 @@ related:
   261227-feat-scenery-earth-ground: ports the ground elements
   261227-feat-scenery-earth-climate: replaces the Korean season and cover rules
   261227-feat-scenery-earth-place-data: replaces the file reading of the scratch chain
+  261227-feat-scenery-earth-light: calculates and renews the light, defines the kept picture
+  261227-feat-scenery-earth-trees: ports woods, near trees and movement
 ---
 # Earth scenery: elements, the 12-place test, and notes for later children
 
@@ -87,6 +89,23 @@ Erosion, rock layers, crest hold and debris belonged to the invented world and a
 - Memory: the last one-place figure of the invented world was 117.9 MiB, about 13 MiB of it its own ground. With 54 MiB of new scene and 30 MiB for workers the peak is about 189 MiB (scaled). The 201.3 MiB came after 42 changes of place.
 - The present 1.3 ms limit of the old epic covers only processor time for handing over the drawing.
 
+### After the trial of the kept picture (2026-12-27)
+
+The tables above describe a scene that is drawn completely in every frame. Since (319) and (325)=ok the heavy scene is drawn once from the fixed eye, kept as a picture and only lit again. So the costs above now count while a place is made. The entry "T1" and the lighter forms of woods and near trees are no longer the plan for the far view.
+
+Branch `scratch/real-earth`, desktop, 1652 x 960, views `t2` (wooded slope) and `13c2` (river bend). None of it was measured on the Mac.
+
+| What | Measured | Commit |
+|---|---|---|
+| Lighting the kept picture, against one draw of the heavy scene | 0.11 ms against 148 ms | 5d6195a447 |
+| Whole frame with everything moving, `t2` and `13c2` | 1.17 and 0.70 ms, limit of the trial 1.5 | ec5b0b5508 |
+| Pixels that jump in a gust, two frames 1/60 s apart | 0.294 and 0.177 %, limit 0.5 | ec5b0b5508 |
+| Pixels that differ from the full scene at rest | 0.218 and 0.532 % | ec5b0b5508 |
+| Making the kept colours | 2.2 to 2.9 s | 5d6195a447, 0ca4d7f9cc |
+
+- Memory does not fit yet: about 180 MiB of pictures (measured parts added up) and 449 MB of plant shapes, against 200 MiB for everything. The parts stand in the trees child. The peak of about 189 MiB above was calculated without the kept picture.
+- The faults of the trial are listed in the trees child.
+
 ## The 12 random places and three capitals
 
 Drawn once with the seed text `ws-world-12/v1`, the capitals with `ws-world-capitals/v1`. 29 draws were skipped: no height tile, open water, or no settlement in reach. They are never redrawn. Climate values: NASA POWER, test input only.
@@ -124,9 +143,13 @@ Rules that assume Korea, found in the code or in round 1, beyond season, fields 
 
 ## Notes for the children that are not written yet
 
-These are proposals of the draft with the lead's corrections. The tickets decide.
+These are proposals of the draft with the lead's corrections. The tickets decide. Light and trees have their tickets by now.
+
+The limits in triangles and milliseconds below were set for drawing in every frame. What is baked no longer counts per frame. The epic sets the limits again after the memory check in Phase 2 of the trees child.
 
 ### Light calculation in TypeScript
+
+Written: `261227-feat-scenery-earth-light`. That ticket decides, the notes stay as its source.
 
 - Sun shadow, open sky and bounce light without Rust. Limit 5 s in the slowest run.
 - Fallback 1: 8 directions instead of 16. Fallback 2: open sky on a grid half as fine, bounce light by formula. A stored open sky is no way out, because nothing is prepared before release.
@@ -134,6 +157,8 @@ These are proposals of the draft with the lead's corrections. The tickets decide
 - If both fallbacks fail, the child stops and asks. Rust does not come back by itself.
 
 ### Trees
+
+Written: `261227-feat-scenery-earth-trees`. That ticket decides. The order of forms in the second note is replaced by the kept picture for everything beyond 30 m.
 
 - Five kinds that differ only in numbers: bare and green broadleaf, evergreen broadleaf, conifer, palm, shrub. At most three per place.
 - Grown form by a budget of triangles, then tree pictures, then clumps, then ground colour.
@@ -206,10 +231,12 @@ These are proposals of the draft with the lead's corrections. The tickets decide
 - 12 of 12 random places draw from public tiles and height tiles alone.
 - Climate is the largest gap: season and plants wrong in 12 of 12, fields without a mapped field in 11 of 12.
 - The tiles carry no lanes, road width, bridge structure, electrification, sport, storeys, leaf type or roof form.
+- T1 is answered (2026-12-27): with a fixed eye the accepted look holds as a kept picture with live near plants, 0.70 and 1.17 ms per frame on the desktop (measured in two views, `ec5b0b5508`). Its memory does not fit yet.
 
 ### Confirmed Decisions
 
 - The Owner decisions stand in the epic. The accepted looks are (238), (239), (240), (242), (243), (311), (315) and (316).
+- Since the trial of the kept picture: (319), (320), (322), (323), (325), (327), (334), (337) and (349), also in the epic.
 
 ### Proposals
 
@@ -217,7 +244,8 @@ These are proposals of the draft with the lead's corrections. The tickets decide
 
 ### Open Questions
 
-- Does the light tree version hold (T1)? Does the light calculation hold in TypeScript (T2)?
+- Does the light calculation hold in TypeScript (T2)? Phase 1 of the light child measures it.
+- Does the kept picture fit into the memory limit? Phase 2 of the trees child measures it.
 - What do the towns lose without lanes, storeys and bridge structure outside Korea?
 - How do the times on the RTX 5080 translate to a Mac, a small computer or a phone?
 - Night, dawn, rain, green summer, tropics, snow cover, desert and ice with the new ground: not drawn.

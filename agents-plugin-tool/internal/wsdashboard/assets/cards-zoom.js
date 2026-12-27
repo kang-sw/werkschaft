@@ -198,7 +198,7 @@
       if (doc.documentElement && doc.documentElement.hasAttribute("data-overview") && !wrap.closest(".overview-preview-stage") && !wrap.closest(".bgal")) return null;
       return wrap;
     }
-    var det = t.closest("details.entry-panel[data-zoom-ctrl][open], div.entry-panel[data-zoom-ctrl][data-open]");
+    var det = t.closest(".entry-panel[data-zoom-ctrl][data-open]");
     if (det) {
       if (doc.documentElement && doc.documentElement.hasAttribute("data-overview") && !det.closest(".overview-preview-stage") && !det.closest(".bgal")) return null;
       return det.querySelector(".doc-body > .mockup-wrap") || det.querySelector(".mockup-wrap");

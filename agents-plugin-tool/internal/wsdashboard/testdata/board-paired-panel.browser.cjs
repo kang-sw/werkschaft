@@ -89,7 +89,7 @@ async function assertDashboardPairedLongNote(page, card) {
       await page.locator('section.topic[data-topic="pair"]').evaluate(el => window.WsBoardAnchor.select(el, { smooth: false }));
       await page.locator(card).waitFor();
       // Show the topic from its head, so the card sits below the rail line:
-      // a stuck head row hides the zoom group as a stuck summary does.
+      // a stuck head row hides the zoom group.
       await page.locator('section.topic[data-topic="pair"]').evaluate(el => el.scrollIntoView({ block: 'start' }));
       return page;
     }
@@ -121,10 +121,10 @@ async function assertDashboardPairedLongNote(page, card) {
       if (!(await page.evaluate(admitted, marker))) assert.equal(await page.evaluate(() => window.wbPill.apply()), true, 'the pill applies the held update');
       await page.waitForFunction(admitted, marker);
     }
-    async function plainOpen(page) { return page.locator(plain).evaluate(d => d.open); }
+    async function plainOpen(page) { return page.locator(plain).evaluate(d => d.hasAttribute('data-open')); }
 
     let page = await open();
-    assert.equal(await page.locator(plain).evaluate(d => d.tagName + '|' + !!d.querySelector(':scope > summary > .d-max')), 'DETAILS|true', 'the unpaired panel stays a details with its summary tools');
+    assert.equal(await page.locator(plain).evaluate(d => d.tagName + '|' + !!d.querySelector(':scope > .entry-panel-tools > .d-max')), 'DIV|true', 'the unpaired panel is the same div panel with its tools');
     await page.waitForFunction(sel => document.querySelector(sel)?.querySelector(':scope > .entry-panel-tools > .d-zoom-grp')?.getClientRects().length > 0, card).catch(async err => {
       console.error('zoom state', await page.evaluate(sel => {
         const p = document.querySelector(sel), g = p && p.querySelector('.d-zoom-grp');
@@ -138,16 +138,19 @@ async function assertDashboardPairedLongNote(page, card) {
     await page.waitForFunction(sel => document.querySelector(sel + ' > .entry-body iframe.doc-frame'), card);
     console.log('open paired card: tools carry d-max and zoom; the body frame mounts while shown');
 
-    await page.locator(card + ' > .entry-panel-head').click();
+    // The open head body never folds; only its chevron does.
+    await page.locator(card + ' > .entry-panel-head > .entry-recap').click();
+    s = await state(page);
+    assert.deepEqual([s.open, s.aria, s.body], [true, 'true', true], 'the open head body keeps the card open');
+    await page.locator(card + ' > .entry-panel-tools > .pchev').click();
     await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), card);
     s = await state(page);
-    assert.deepEqual([s.open, s.aria, s.body, s.band, s.zoom, s.dmax], [false, 'false', false, true, false, true], 'the head folds the body and zoom; the reply band and d-max stay');
-    // Fold the unpaired panel through its summary chevron, the details way
-    // (its header body only opens a closed panel).
-    if (!(await plainOpen(page))) await page.locator(plain + ' > summary .entry-recap').click();
-    await page.waitForFunction(sel => document.querySelector(sel).open, plain);
-    await page.locator(plain + ' > summary > .pchev').click();
-    await page.waitForFunction(sel => !document.querySelector(sel).open, plain);
+    assert.deepEqual([s.open, s.aria, s.body, s.band, s.zoom, s.dmax], [false, 'false', false, true, false, true], 'the chevron folds the body and zoom; the reply band and d-max stay');
+    // The unpaired panel folds the same way.
+    if (!(await plainOpen(page))) await page.locator(plain + ' > .entry-panel-head > .entry-recap').click();
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-open'), plain);
+    await page.locator(plain + ' > .entry-panel-tools > .pchev').click();
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), plain);
 
     await update('log');
     await admit(page, 'LIVE-LOG-MARKER');
@@ -182,7 +185,7 @@ async function assertDashboardPairedLongNote(page, card) {
       const tools = p.querySelector(':scope > .entry-panel-tools'), tophead = p.closest('section.topic').querySelector(':scope > .tophead');
       const h = head.getBoundingClientRect(), t = tools.getBoundingClientRect(), top = tophead.getBoundingClientRect(), card = p.getBoundingClientRect();
       return { stuck: head.classList.contains('wb-panel-stuck'), position: getComputedStyle(head).position, toolsPosition: getComputedStyle(tools).position,
-        below: h.top >= top.bottom - 1, sameRow: Math.abs(h.top - t.top) < 1, cardAbove: card.top < h.top - 1, chevron: getComputedStyle(head.querySelector('.pchev')).position };
+        below: h.top >= top.bottom - 1, sameRow: Math.abs(h.top - t.top) < 1, cardAbove: card.top < h.top - 1, chevron: getComputedStyle(tools.querySelector(':scope > .pchev')).position };
     }, card);
     assert.deepEqual(railed, { stuck: true, position: 'sticky', toolsPosition: 'sticky', below: true, sameRow: true, cardAbove: true, chevron: 'static' }, 'the open paired card rails its head row under the topic head');
     await page.locator('section.topic[data-topic="pair"]').evaluate(el => el.scrollIntoView({ block: 'start' }));
@@ -196,6 +199,33 @@ async function assertDashboardPairedLongNote(page, card) {
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
     s = await state(page);
     assert.deepEqual([s.max, s.open, s.body], [true, true, true], 'the head does not fold a maximized card');
+    // Pin maximized header-body click scrolling :scope > .entry-body to top
+    // for a non-framed body without folding (unified div.entry-panel[data-max]).
+    async function assertMaximizedHeadScrollsBody(sel, label) {
+      const res = await page.evaluate(s => {
+        const p = document.querySelector(s), b = p.querySelector(':scope > .entry-body');
+        const wasFramed = b.classList.contains('framed');
+        const pad = document.createElement('div');
+        pad.style.height = '2400px';
+        b.classList.remove('framed');
+        b.appendChild(pad);
+        b.scrollTop = 320;
+        const before = b.scrollTop;
+        p.querySelector(':scope > .entry-panel-head').click();
+        const after = b.scrollTop;
+        pad.remove();
+        if (wasFramed) b.classList.add('framed');
+        return {
+          before, after,
+          open: p.hasAttribute('data-open'),
+          max: p.hasAttribute('data-max'),
+          pchevHidden: getComputedStyle(p.querySelector(':scope > .entry-panel-tools > .pchev')).display === 'none',
+        };
+      }, sel);
+      assert.equal(res.before > 0, true, `maximized ${label} body scrolled before head click: ` + JSON.stringify(res));
+      assert.deepEqual([res.after, res.open, res.max, res.pchevHidden], [0, true, true, true], `maximized ${label} head click scrolls body to top without folding and hides pchev`);
+    }
+    await assertMaximizedHeadScrollsBody(card, 'paired');
     const shell = await page.locator(card).elementHandle();
 
     await update('version');
@@ -215,6 +245,12 @@ async function assertDashboardPairedLongNote(page, card) {
     await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), card);
     s = await state(page);
     assert.deepEqual([s.max, s.open, s.position === 'fixed', s.body, s.band, s.dmin, s.dmax], [false, true, false, true, true, false, true], 'd-min returns the open card to the board');
+    // Verify the same maximized head-click scroll-to-top and no-fold contract on the standalone panel.
+    await page.locator(plain + ' > .entry-panel-tools > .d-max').click();
+    await page.waitForFunction(sel => document.querySelector(sel).hasAttribute('data-max'), plain);
+    await assertMaximizedHeadScrollsBody(plain, 'standalone');
+    await page.locator(plain + ' > .entry-panel-tools > .d-min').click();
+    await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-max'), plain);
     assert.deepEqual(errors, []);
     console.log('d-min returns the card');
   } finally { await browser.close(); }

@@ -41,7 +41,7 @@ const [base, shots] = process.argv.slice(2);
       await page.waitForFunction(id => document.getElementById(id)?.querySelector('.entry-panel.flash'), target);
       const row = page.locator('#' + target);
       assert.equal(await row.getAttribute('data-kind'), 'panel', 'recap jump reaches panel row, not earlier log');
-      assert.equal(await row.locator('details.entry-panel').evaluate(d => d.open), true);
+      assert.equal(await row.locator('div.entry-panel').evaluate(d => d.hasAttribute('data-open')), true);
       assert(await row.evaluate(el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }), 'jumped panel is visible');
       const before = await recap('panel-only').locator('.rtext').innerText();
       await page.locator('.board-overview').focus();

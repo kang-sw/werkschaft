@@ -129,11 +129,11 @@ export function transferPanel(old: Element, fresh: Element, options: PatchTopicO
   const max = old.hasAttribute("data-max");
   if (max) parent.style.height = old.parentElement!.style.height;
   const controls = [".d-min", ".d-max", ".ppin", ".sheet-width"];
-  const incoming = fresh.querySelector(":scope > summary, :scope > .entry-panel-tools");
-  const summary = old.querySelector(":scope > summary, :scope > .entry-panel-tools");
-  if (summary && incoming) {
+  const incoming = fresh.querySelector(":scope > .entry-panel-tools");
+  const tools = old.querySelector(":scope > .entry-panel-tools");
+  if (tools && incoming) {
     for (const selector of controls) {
-      const retained = summary.querySelector(selector);
+      const retained = tools.querySelector(selector);
       if (!retained) continue;
       const target = incoming.querySelector(selector);
       const before = target ?? incoming.querySelector(selector === ".ppin" ? ".d-max" : ".d-min");
@@ -147,21 +147,18 @@ export function transferPanel(old: Element, fresh: Element, options: PatchTopicO
   const frames = fresh.querySelectorAll(":scope > .entry-body .doc-frame");
   const current = old.querySelectorAll(":scope > .entry-body .doc-frame:not(.doc-frame-next)");
   if (current.length === 1 && frames.length === 1) options.replacePanelFrame?.(current[0]!, frames[0]!);
-  if (old.tagName !== fresh.tagName) {
-    if (max) fresh.setAttribute("data-max", "");
-    return;
-  }
-  const kept = new Set(["open", "data-open", "data-max", "data-has-sheet-width", "style"]);
+  const kept = new Set(["data-open", "data-max", "data-has-sheet-width", "style"]);
   morphAttributes3Way(old, old.cloneNode(false) as Element, fresh, kept);
   parent.moveBefore(old, fresh);
   for (const child of Array.from(old.childNodes)) child.remove();
   for (const child of Array.from(fresh.childNodes)) old.moveBefore(child, null);
   fresh.remove();
-  if (old.tagName !== "DETAILS") {
-    const open = old.hasAttribute("data-open");
-    old.querySelector(".entry-panel-head")?.setAttribute("aria-expanded", String(open));
-    old.querySelector(".entry-body")?.toggleAttribute("hidden", !open);
+  // The retained shell keeps the reader's fold; the adopted parts follow it.
+  const open = old.hasAttribute("data-open");
+  for (const button of [":scope > .entry-panel-head", ":scope > .entry-panel-tools > .pchev"]) {
+    old.querySelector(button)?.setAttribute("aria-expanded", String(open));
   }
+  old.querySelector(":scope > .entry-body")?.toggleAttribute("hidden", !open);
 }
 
 function morphAttributes3Way(

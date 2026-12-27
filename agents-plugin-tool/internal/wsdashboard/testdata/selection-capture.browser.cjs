@@ -218,13 +218,13 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
 
         await page.evaluate(({kind, source}) => {
           const board = document.querySelector('section.topic[data-topic]').parentElement;
-          const box = document.createElement(kind === 'panel' ? 'details' : kind === 'topic' ? 'section' : 'article');
+          const box = document.createElement(kind === 'panel' ? 'div' : kind === 'topic' ? 'section' : 'article');
           box.id = 'fullscreen-selection-fixture';
           box.dataset.topic = 'fullscreen-selection';
           box.dataset.entry = 'e91';
           box.setAttribute('data-max', '');
           document.documentElement.setAttribute('data-board-max', '');
-          if (kind === 'panel') { box.className = 'entry-panel'; box.open = true; }
+          if (kind === 'panel') { box.className = 'entry-panel'; box.setAttribute('data-open', ''); }
           if (kind === 'topic') box.className = 'topic';
           if (kind === 'pinned') { box.className = 'bcard'; box.dataset.kind = 'panel'; }
           box.innerHTML = kind === 'pinned' ? '<div class="bc-in"><div class="bc-body"></div></div>' : '<div class="fixture-body"></div>';

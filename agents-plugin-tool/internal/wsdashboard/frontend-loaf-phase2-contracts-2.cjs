@@ -229,7 +229,7 @@ for (const mockup of [true, false]) test('hydrated frame readiness clears overla
   const board = h.setDocument('<div>' + topicHtml('frame-spinner', {noGap: true}) + '</div>');
   const sec = board.querySelector('section.topic'), history = sec.querySelector('.wb-history');
   const row = history.querySelector('.timeline-row');
-  row.appendChild(h.parse('<details class="entry-panel" open><iframe class="doc-frame' + (mockup ? ' mockup-frame' : '') + '"></iframe></details>').querySelector('details'));
+  row.appendChild(h.parse('<div class="entry-panel" data-open><div class="entry-body"><iframe class="doc-frame' + (mockup ? ' mockup-frame' : '') + '"></iframe></div></div>').querySelector('.entry-panel'));
   history.setAttribute('data-loading', '1');
   history.appendChild(h.parse('<div data-wb-history-placeholder="1"></div>').querySelector('div'));
   const live = history.querySelector('.history-live');

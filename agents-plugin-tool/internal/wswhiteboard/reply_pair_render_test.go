@@ -141,7 +141,16 @@ func TestReplyPairSSRHeaderContract(t *testing.T) {
 			entries = append(entries, pairingPanel("e3", "p1", "analysis", 2))
 		}
 		_, out := pairMarkup(t, entries, "en")
-		heads := pairNodes(t, out, "class", "entry-panel-head")
+		// The latest version of a historical pair renders as its own
+		// standalone panel with the same head, so look inside the pair only.
+		var heads []*xhtml.Node
+		for _, h := range pairNodes(t, out, "class", "entry-panel-head") {
+			for _, a := range h.Parent.Parent.Attr {
+				if a.Key == "class" && strings.Contains(" "+a.Val+" ", " wb-paired-b ") {
+					heads = append(heads, h)
+				}
+			}
+		}
 		if len(heads) != 1 {
 			t.Fatal("missing paired disclosure")
 		}
@@ -212,12 +221,19 @@ func TestReplyPairSSRHeaderContract(t *testing.T) {
 		t.Fatal("message-only pair missing sibling [data-panel-note-slot]")
 	}
 	_, plain := pairMarkup(t, []Entry{pairingPanel("e2", "p1", "analysis", 1)}, "en")
-	if !strings.Contains(plain, `<details class="entry-panel" data-key="entry:e2" id="p1" open><summary>`) || strings.Contains(plain, "entry-panel-head") {
-		t.Fatal("unpaired native details changed")
+	if !strings.Contains(plain, `<div class="entry-panel" data-key="entry:e2" id="p1" data-open><button type="button" class="entry-panel-head" aria-expanded="true"`) || strings.Contains(plain, "wb-pair-reply") || strings.Contains(plain, "wb-paired-b") {
+		t.Fatal("unpaired panel must share the paired card's disclosure markup without its reply band")
 	}
-	plainSum := pairNodes(t, plain, "data-panel-note-slot", "")
-	if len(plainSum) != 1 || plainSum[0].Parent == nil || plainSum[0].Parent.Data != "summary" {
-		t.Fatal("unpaired panel must keep [data-panel-note-slot] inside <summary>")
+	plainSlot := pairNodes(t, plain, "data-panel-note-slot", "")
+	if len(plainSlot) != 1 || plainSlot[0].Parent == nil || plainSlot[0].Parent.Data != "div" || plainSlot[0].PrevSibling == nil {
+		t.Fatal("unpaired panel must keep [data-panel-note-slot] as a direct child of div.entry-panel")
+	}
+	followsTools := false
+	for _, a := range plainSlot[0].PrevSibling.Attr {
+		followsTools = followsTools || a.Key == "class" && a.Val == "entry-panel-tools"
+	}
+	if !followsTools {
+		t.Fatal("unpaired [data-panel-note-slot] must follow .entry-panel-tools")
 	}
 }
 

@@ -102,7 +102,7 @@ const observe = () => new Promise(r=>setTimeout(r,250));
   await observe();assert.equal(await count(),beforeKey+1);assert.equal(await toast.isVisible(),false);
   assert.equal(await page.locator('#r-board span.wsact[role="button"][tabindex="0"]').count(),0);
   // Known mounted board frame, valid source/key, forged message still cannot relay.
-  await page.locator('#p1').evaluate(n=>n.open=true);
+  await page.locator('#p1').evaluate(n=>window.wbPanel.setOpen(n,true));
   await page.locator('#p1').scrollIntoViewIfNeeded();
   const boardEl=page.locator('#r-board iframe.doc-frame').first();await boardEl.waitFor();
   const boardFrame=await (await boardEl.elementHandle()).contentFrame();

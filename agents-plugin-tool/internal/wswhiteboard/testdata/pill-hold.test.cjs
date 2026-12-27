@@ -32,6 +32,55 @@ function makeThrowingStorage() {
   };
 }
 
+// The pill bundle also binds the open-question jump bar (pill-pager.js) to
+// every .wb-asks stack, so a harness element needs the DOM that bar uses:
+// innerHTML with querySelector on the parsed nodes, CSS custom properties,
+// sibling lookup and connectivity.
+function addJumpBarDom(NodeEl, isRoot) {
+  const styleObject = () => {
+    const vars = {};
+    return {
+      getPropertyValue: k => vars[k] || '',
+      setProperty: (k, v) => { vars[k] = String(v); },
+      removeProperty: k => { delete vars[k]; }
+    };
+  };
+  Object.defineProperties(NodeEl.prototype, {
+    style: { configurable: true, get() { return this._style ||= styleObject(); } },
+    isConnected: { configurable: true, get() {
+      for (let p = this; p; p = p.parentNode) if (isRoot(p)) return true;
+      return false;
+    } },
+    nextElementSibling: { configurable: true, get() {
+      const sibs = this.parentNode ? this.parentNode.children : [];
+      return sibs[sibs.indexOf(this) + 1] || null;
+    } },
+    innerHTML: { configurable: true, set(html) {
+      this.textContent = '';
+      let cur = this;
+      for (const [, close, tag, attrs, empty, text] of String(html).matchAll(/<(\/?)([a-z][\w-]*)([^>]*?)(\/?)>|([^<]+)/gi)) {
+        if (text) { cur._text += text; continue; }
+        if (close) { cur = cur.parentNode; continue; }
+        const el = new NodeEl(tag);
+        for (const [, k, v] of attrs.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) el.setAttribute(k, v || '');
+        cur.appendChild(el);
+        if (!empty) cur = el;
+      }
+      assert.equal(cur, this, 'innerHTML must be balanced');
+    } }
+  });
+  NodeEl.prototype.toggleAttribute = function (k, on) {
+    const want = on === undefined ? !this.hasAttribute(k) : !!on;
+    if (want) this.setAttribute(k, ''); else this.removeAttribute(k);
+    return want;
+  };
+}
+class IdleObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 function makePillHarness(itemSpecs, opts = {}) {
   const notes = noteStore();
   class El {
@@ -572,7 +621,6 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
       this.attrs = {};
       this.children = [];
       this.parentNode = null;
-      this.style = {};
       this.hidden = !!attrs._hidden;
       this.inert = false;
       this.checked = !!attrs._checked;
@@ -617,10 +665,6 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
       this._text = String(v);
       this.children.forEach(c => { c.parentNode = null; });
       this.children = [];
-    }
-    get isConnected() {
-      for (let p = this; p; p = p.parentNode) if (p === html) return true;
-      return false;
     }
     hasAttribute(k) { return k in this.attrs; }
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
@@ -718,6 +762,7 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
       }
     }
   }
+  addJumpBarDom(NodeEl, el => el === html);
 
   function makePolicy(id, opts = {}) {
     const optA = new NodeEl('button', { class: 'opt', 'data-opt': 'a', 'aria-pressed': 'false', _text: 'Option A' });
@@ -822,7 +867,7 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     scrollY: 0,
     matchMedia: () => ({ matches: true }),
     WsCards: { isFourCol: () => true, relayout: () => {} },
-    IntersectionObserver: function () { this.observe = () => {}; this.disconnect = () => {}; },
+    IntersectionObserver: IdleObserver,
     addEventListener: () => {},
     removeEventListener: () => {},
     fetch: async (url, init) => {
@@ -837,6 +882,7 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     document: doc,
     window: win,
     IntersectionObserver: win.IntersectionObserver,
+    MutationObserver: IdleObserver,
     sessionStorage: {
       getItem: k => (k in sessionStore ? sessionStore[k] : null),
       setItem: (k, v) => { sessionStore[k] = String(v); },
@@ -848,7 +894,9 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
     performance: { now: () => 0 },
     innerWidth: 1600,
     innerHeight: 900,
-    setTimeout: () => 1,
+    // Zero-delay tasks run with the next flush, so an error the layout
+    // scheduler rethrows from one fails the test; longer timers never fire.
+    setTimeout: (fn, ms) => { if (!ms) frames.push(fn); return 1; },
     clearTimeout: () => {},
     getComputedStyle: () => ({ overflowY: 'visible', marginBottom: '6px', scrollPaddingTop: '0', getPropertyValue: () => '' }),
     wsT: k => k,
@@ -890,6 +938,7 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
   // Mount Overview and enter Quick Look preview so alpha moves into #bgal and leaves a placeholder in #r-board.
   win.WsOverview.mount({ board, toolbar, rid: 'sess-tbar', place: () => {}, keep: () => {} });
   win.WsOverview.toggle();
+  flush(); // the preview opens from the layout scheduler's read and write phases
   const ph = board.querySelector('.overview-placeholder');
   assert.ok(ph, 'Overview placeholder created');
   assert.deepEqual(readBar(topic.sec), { open: 3, ans: 0, held: 0, ack: 1 });
@@ -960,13 +1009,13 @@ test('.tbar splits policy+check asks into open/answered/held chips, excludes ack
 test('in-card find resolves cards only when focus or pointer is inside a non-terminal card and wraps step index', () => {
   const listeners = {};
   const card = {
-    nodeType: 1, isConnected: true, tagName: 'DETAILS',
+    nodeType: 1, isConnected: true, tagName: 'DIV',
     getClientRects: () => [{ width: 200, height: 100 }],
-    closest: sel => (sel === 'details.entry-panel[open]:not(.msg)' ? card : null)
+    closest: sel => (sel === 'div.entry-panel[data-open]:not(.msg)' ? card : null)
   };
   const insideCard = {
     nodeType: 1, isConnected: true,
-    closest: sel => (sel === 'details.entry-panel[open]:not(.msg)' ? card : null)
+    closest: sel => (sel === 'div.entry-panel[data-open]:not(.msg)' ? card : null)
   };
   const outsideChat = {
     nodeType: 1, isConnected: true,
@@ -1075,7 +1124,6 @@ function makeBulkHarness(opts = {}) {
       this.attrs = {};
       this.children = [];
       this.parentNode = null;
-      this.style = {};
       this.hidden = !!attrs._hidden;
       this.open = attrs._open === undefined ? false : !!attrs._open;
       this.checked = !!attrs._checked;
@@ -1176,6 +1224,7 @@ function makeBulkHarness(opts = {}) {
       }
     }
   }
+  addJumpBarDom(NodeEl, el => el === doc);
   const notes = noteStore();
   const makePolicy = (id, held = false, noteVal = '') => {
     const opt = new NodeEl('button', { class: 'opt', 'data-opt': 'a', 'aria-pressed': 'false' });
@@ -1239,7 +1288,7 @@ function makeBulkHarness(opts = {}) {
     requestAnimationFrame() { return 1; },
     cancelAnimationFrame() {},
     getComputedStyle() { return { overflowY: 'visible', scrollPaddingTop: '0', getPropertyValue: () => '' }; },
-    IntersectionObserver: function () { return { observe() {}, disconnect() {} }; },
+    IntersectionObserver: IdleObserver,
     fetch(url, init) {
       return new Promise((resolve, reject) => {
         fetches.push({ url, body: JSON.parse(init.body), resolve, reject });
@@ -1249,6 +1298,7 @@ function makeBulkHarness(opts = {}) {
   const ctx = vm.createContext({
     window: win, document: doc, Map, Set, Array, Promise, Math, String, Number, Boolean, Error, Object, JSON,
     parseInt, encodeURIComponent, IntersectionObserver: win.IntersectionObserver,
+    MutationObserver: IdleObserver, setTimeout, clearTimeout,
     getComputedStyle: win.getComputedStyle,
     wsT: k => k, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame
   });

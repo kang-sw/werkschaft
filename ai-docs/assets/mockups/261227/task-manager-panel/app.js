@@ -5,8 +5,7 @@
   const paths = {
     brand:'M2 5l5 14 5-10 5 10 5-14M7 5l1 3m9-3-1 3',
     dock:'M3 4h18v16H3zM14 4v16', rail:'M3 4h18v16H3zM9 4v16',
-    activity:'M2 12h5l3-9 4 18 3-9h5', chart:'M3 4v16h18M6 14l5-6 4 4 6-8',
-    tree:'M3 3h6v5H3zM14 10h7v4h-7zM14 18h7v4h-7zM6 8v12h8M6 12h8',
+    activity:'M2 12h5l3-9 4 18 3-9h5',
     float:'M12 4H4v16h16v-8M13 11l8-8m-6 0h6v6',
     layers:'M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5',
     grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -35,13 +34,13 @@
   const net = x => one(x * 8 / 1e6) + ' Mbps';
   const io = p => p.io_read_bps + p.io_write_bps;
   const esc = text => String(text).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-  const state = { metric:0, view:'graph', projection:'iso', scope:'all', sort:'cpu', desc:true, gpu:false, paused:false };
+  const state = { metric:0, collapsed:false, projection:'iso', sort:'cpu', desc:true, gpu:false, paused:false };
   const expanded = new Set([4108]);
   let data, selected, daemon, children, agents, timer, generation = 0;
-  const cpu = taskCharts.cpu($('chart'),$('tip'));
+  const cpu = taskCharts.cpu($('chart'),$('tip'),$('projection'));
 
   $('metrics').innerHTML = names.map((name,i) =>
-    '<button class="lk-m" data-metric="' + i + '"><span>' + name + '<small></small></span><strong></strong><canvas aria-hidden="true"></canvas></button>'
+    '<button class="lk-m" aria-controls="graph" data-metric="' + i + '"><span>' + name + '<small></small></span><strong></strong><canvas aria-hidden="true"></canvas></button>'
   ).join('');
   const cards = [...$('metrics').children];
   cards.forEach((card,i) => card.style.setProperty('--accent',colors[i]));
@@ -64,7 +63,10 @@
     $('summary').textContent = 'CPU ' + heads[0] + '　 RAM ' + heads[1];
     cards.forEach((card,i) => {
       const off = (i === 2 && !data.profile.disk) || (i === 4 && !state.gpu);
-      card.setAttribute('aria-pressed',state.metric === i && state.view === 'graph');
+      const active = !state.collapsed && state.metric === i;
+      card.setAttribute('aria-pressed',active);
+      card.setAttribute('aria-expanded',active);
+      card.title = names[i] + (active ? ' 상세 그래프 접기' : ' 상세 그래프 펼치기');
       card.classList.toggle('off',off);
       const headline = card.querySelector('strong');
       headline.textContent = heads[i];
@@ -87,20 +89,16 @@
 
   function stats(items) {
     $('stats').innerHTML = items.map(([title,value]) => '<div><small>' + title + '</small><b>' + esc(value) + '</b></div>').join('');
-  }
-  function legend(items) {
-    $('legend').innerHTML = items.map(([color,text]) => '<span><i></i>' + text + '</span>').join('');
-    items.forEach(([color],i) => $('legend').children[i].firstChild.style.backgroundColor = color);
+    items.forEach(([, ,color],k) => {
+      if (color) $('stats').children[k].lastChild.style.color = color;
+    });
   }
   function graph() {
     const i = state.metric, p = data.local;
     const disabled = (i === 2 && !data.profile.disk) || (i === 4 && !state.gpu);
-    const tree = state.view === 'tree';
-    $('graph').hidden = tree;
-    $('tree').hidden = !tree;
-    if (tree || i !== 0) cpu.stop();
-    if (tree) return topology();
-    $('title').textContent = ['CPU','메모리','디스크','네트워크','GPU'][i];
+    $('graph').hidden = $('split').hidden = state.collapsed;
+    if (state.collapsed || i !== 0) cpu.stop();
+    if (state.collapsed) return;
     $('chart').hidden = disabled;
     $('chart').tabIndex = i === 0 ? 0 : -1;
     $('chart').setAttribute('aria-label', i === 0 ? '코어별 사용률 · 방향키로 코어와 시간 선택 · Esc로 해제' : names[i] + ' · 최근 60초');
@@ -108,8 +106,8 @@
     $('gpu').hidden = i !== 4;
     $('gpu').setAttribute('aria-pressed',state.gpu);
     $('composition').hidden = i !== 1;
-    $('projection').hidden = $('coresLabel').hidden = $('presetLabel').hidden = i !== 0;
-    $('stats').hidden = qs('.extras').hidden = disabled;
+    $('projection').hidden = i !== 0;
+    $('stats').hidden = disabled;
     if (disabled) {
       $('notice').innerHTML = i === 2 ?
         icon('disk') + '<b>macOS 호스트 디스크 I/O · V2 예정</b><p>호스트 전체의 읽기·쓰기 수집은 V2에서 검토합니다.<br>아래 목록에서 프로세스별 디스크 I/O를 확인할 수 있습니다.</p>' :
@@ -118,12 +116,11 @@
     }
     if (i === 0) {
       cpu.render(data.series,state.projection,state.paused);
-      legend([[colors[0],'정상'],['#f2b86d','>70%'],['#ff8181','>90%']]);
       const threads = data.processes.reduce((n,p) => n+p.threads,0);
       const day = Math.floor(data.uptime_s / 86400);
-      const uptime = day + '일 ' + new Date(data.uptime_s * 1000).toISOString().slice(11,19);
-      stats([['전체',pct(p.cpu_pct)],['사용자 / 시스템',one(p.user_pct)+' / '+pct(p.cpu_pct-p.user_pct)],
-        ['코어',p.core_pct.length],['프로세스 / 스레드',data.processes.length+' / '+threads],['가동 시간',uptime],['ws-mcp',pct(daemon.cpu_pct)]]);
+      const uptime = day + 'd ' + new Date(data.uptime_s * 1000).toISOString().slice(11,16);
+      stats([['전체',pct(p.cpu_pct)],['유저/시스',one(p.user_pct)+'/'+pct(p.cpu_pct-p.user_pct)],
+        ['',p.core_pct.length+'코어'],['스레드',threads],['가동',uptime],['ws-mcp',pct(daemon.cpu_pct),colors[0]]]);
       return;
     }
     const sets = linesFor(i);
@@ -142,33 +139,15 @@
         seg.style.background = shades[k];
         seg.title = ['ws-mcp','기타 사용 중','압축·캐시','스왑','여유'][k] + ' ' + mb(v);
       });
-      legend(shades.map((color,k) => [color,['ws-mcp','사용 중','압축·캐시','스왑','여유'][k]]));
-      stats([['물리 메모리',gb(p.mem_total_bytes)],['사용 중',gb(used)],['압축·캐시',gb(cache)],['스왑',gb(swap)],['여유',gb(free)],['ws-mcp',mb(daemon.rss)]]);
+      stats([['전체',gb(p.mem_total_bytes)],['사용',gb(used),shades[1]],['캐시',gb(cache),shades[2]],['스왑',gb(swap),shades[3]],['여유',gb(free)],['ws-mcp',mb(daemon.rss),shades[0]]]);
     } else if (i === 2) {
-      legend([[colors[i],'읽기 MB/s'],[colors[0],'쓰기 MB/s']]);
-      stats([['장치',data.profile.disk],['읽기',rate(p.disk_read_bps)],['쓰기',rate(p.disk_write_bps)],['최대 읽기',one(Math.max(...sets[0].data))+' MB/s']]);
+      stats([['장치',data.profile.disk],['읽기',rate(p.disk_read_bps),colors[i]],['쓰기',rate(p.disk_write_bps),colors[0]],['최대 읽기',one(Math.max(...sets[0].data))+' MB/s']]);
     } else if (i === 3) {
-      legend([[colors[i],'수신 Mbps'],[colors[0],'송신 Mbps'],[inkColor,'V1 · OS 제한으로 프로세스별 통신량 미지원']]);
-      stats([['활성 인터페이스',data.profile.network],['수신',net(p.net_rx_bps)],['송신',net(p.net_tx_bps)],['링크 속도','1 Gbps']]);
+      stats([['인터페이스',data.profile.network],['수신',net(p.net_rx_bps),colors[i]],['송신',net(p.net_tx_bps),colors[0]],['링크 속도','1 Gbps']]);
     } else {
-      legend([[colors[i],'GPU %'],[colors[1],'VRAM %']]);
-      stats([['GPU 사용률',pct(p.gpu_pct)],['비디오 메모리',one(8*p.vram_pct/100)+' / 8 GB'],['최대 사용률',pct(Math.max(...sets[0].data))],['수집','V2 모의 데이터']]);
+      stats([['사용률',pct(p.gpu_pct),colors[i]],['VRAM',one(8*p.vram_pct/100)+' / 8 GB',colors[1]],['최대',pct(Math.max(...sets[0].data))]]);
     }
   }
-  const inkColor = '#a2a6ad';
-  function topology() {
-    const top = data.processes.filter(p => !agents.has(p.pid)).sort((a,b) => b.cpu_pct-a.cpu_pct).slice(0,4);
-    const row = p => '<button data-jump="'+p.pid+'"><span>'+esc(p.name)+'</span><span class="load"><i></i></span><b>'+pct(p.cpu_pct)+'</b></button>';
-    $('tree').innerHTML = '<h2>실시간 프로세스 트리 <small>CPU 점유율</small></h2><div class="branches"><div>' +
-      row(daemon) + '<div class="children">' + children.get(daemon.pid).map(row).join('') + '</div></div><div><h3>그 외 상위 프로세스</h3>' +
-      top.map(row).join('') + '</div></div>';
-    $('tree').querySelectorAll('button').forEach(btn => {
-      const p = data.processes.find(p => p.pid === +btn.dataset.jump);
-      btn.title = p.name + ' · PID ' + p.pid + ' · ' + mb(p.rss);
-      btn.querySelector('i').style.width = p.cpu_pct / data.local.cpu_pct * 100 + '%';
-    });
-  }
-
   function columns() {
     const cols = { name:'이름', pid:'PID', cpu:'CPU', rss:'메모리', disk:'디스크', fd:data.profile.fd };
     $('columns').innerHTML = Object.entries(cols).map(([key,label]) => {
@@ -189,7 +168,9 @@
     const detail = $('details');
     if (detail.dataset.pid !== String(p.pid)) {
       detail.dataset.pid = p.pid;
-      detail.innerHTML = '<div><b>'+esc(p.name)+'</b> PID '+p.pid+'　PPID '+p.ppid+'<small>읽기 전용</small><button aria-label="상세 닫기">'+icon('close')+'</button></div><p></p><code>'+esc(p.command)+'</code>';
+      detail.innerHTML = '<div><code></code><span>PID '+p.pid+' · PPID '+p.ppid+'</span><button title="상세 닫기" aria-label="상세 닫기">'+icon('close')+'</button></div><p></p>';
+      const command = detail.querySelector('code');
+      command.title = command.textContent = p.command;
     }
     detail.querySelector('p').textContent = p.state+' · CPU '+pct(p.cpu_pct)+' · RSS '+mb(p.rss) +
       (p.footprint ? ' · Footprint '+mb(p.footprint) : '') + ' · '+data.profile.fd+' '+p.fd +
@@ -200,10 +181,12 @@
     const query = $('search').value.trim().toLowerCase();
     const field = p => ({ name:p.name, pid:p.pid, cpu:p.cpu_pct, rss:p.rss, disk:io(p), fd:p.fd })[state.sort];
     const compare = (a,b) => (state.desc ? -1 : 1) * (state.sort === 'name' ? field(a).localeCompare(field(b)) : field(a) - field(b)) || a.pid-b.pid;
-    const roots = state.scope === 'all' ? children.get(1) : [daemon];
+    const roots = children.get(1);
     const groups = roots.filter(p => children.has(p.pid));
     const allOpen = groups.every(p => expanded.has(p.pid));
-    $('expand').innerHTML = icon(allOpen ? 'fold' : 'expand') + (allOpen ? '모두 접기' : '모두 펼치기');
+    $('expand').innerHTML = icon(allOpen ? 'fold' : 'expand');
+    $('expand').title = allOpen ? '모두 접기' : '모두 펼치기';
+    $('expand').setAttribute('aria-label',$('expand').title);
     $('expand').disabled = !!query;
     const matches = p => p.name.toLowerCase().includes(query) || String(p.pid).includes(query);
     const visible = [];
@@ -284,24 +267,16 @@
       console.error(error);
     }
   }
-  function setGroup(key,value) {
-    state[key] = value;
-    for (const btn of $(key).children) btn.setAttribute('aria-pressed',btn.dataset[key] === value);
-  }
-  for (const key of ['view','projection','scope']) {
-    $(key).onclick = event => {
-      const btn = event.target.closest('button');
-      if (!btn) return;
-      setGroup(key,btn.dataset[key]);
-      if (key === 'scope') { qs('.scroll').scrollTop = 0; table(); }
-      else paint();
-    };
-  }
+  $('projection').onchange = e => {
+    state.projection = e.target.value;
+    graph();
+  };
   $('metrics').onclick = e => {
     const card = e.target.closest('button');
     if (!card) return;
-    state.metric = +card.dataset.metric;
-    setGroup('view','graph');
+    const metric = +card.dataset.metric;
+    state.collapsed = !state.collapsed && state.metric === metric;
+    state.metric = metric;
     paint();
   };
   $('gpu').onclick = () => { state.gpu = !state.gpu; refresh(); };
@@ -316,7 +291,9 @@
     $('pause').classList.toggle('paused',state.paused);
     $('pause').title = state.paused ? '다시 시작' : '일시 정지';
     $('pause').setAttribute('aria-label',$('pause').title);
-    $('live').textContent = state.paused ? '재개' : '실시간';
+    $('live').title = state.paused ? '일시 정지됨' : '실시간';
+    $('live').setAttribute('aria-label',$('live').title);
+    $('live').classList.toggle('paused',state.paused);
     $('pause').lastElementChild.innerHTML = icon(state.paused ? 'play':'pause');
     refresh();
   };
@@ -335,7 +312,7 @@
     qs('[data-key="'+key+'"]').focus({preventScroll:true});
   };
   $('expand').onclick = () => {
-    const relevant = [...children.keys()].filter(id => id !== 1 && (state.scope === 'all' || agents.has(id)));
+    const relevant = [...children.keys()].filter(id => id !== 1);
     const opening = !relevant.every(id => expanded.has(id));
     relevant.forEach(id => opening ? expanded.add(id) : expanded.delete(id));
     table();
@@ -357,16 +334,6 @@
   };
   $('details').onclick = e => {
     if (e.target.closest('button')) { selected = null; table(); }
-  };
-  $('tree').onclick = e => {
-    const btn = e.target.closest('button');
-    if (!btn) return;
-    selected = +btn.dataset.jump;
-    expanded.add(data.processes.find(p => p.pid === selected).ppid);
-    setGroup('scope','all');
-    $('search').value = '';
-    table();
-    qs('tr[data-pid="'+selected+'"]').scrollIntoView({block:'center'});
   };
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && selected) { selected = null; table(); }
@@ -400,9 +367,9 @@
     fit();
   }
   // Keep the full descriptions in the menu on desktop and in tooltips at any width.
-  const narrow = matchMedia('(max-width: 510px)');
+  const narrow = matchMedia('(max-width: 772px)');
   const modes = [...$('mode').options].map(option => option.textContent);
-  const compactModes = ['우측 도킹 540px', '플로팅 드로어', '넓은 패널 720px'];
+  const compactModes = ['우측 도킹', '플로팅 드로어', '넓은 패널'];
   function modeLabels() {
     [...$('mode').options].forEach((option, i) => {
       option.title = modes[i];
@@ -448,24 +415,23 @@
   function split(proposed) {
     const h = qs('.bc-body').clientHeight;
     if (!h) return;
-    const min = Math.min(sheet.clientWidth <= 465 ? 352 : 310, h * .62);
-    const max = Math.max(min,h-165);
+    const min = 136, max = Math.max(min,h-278);
     if (proposed != null) ratio = clamp(proposed,min,max) / h;
-    const px = Math.round(clamp(ratio ? h*ratio : Math.min(610,h*.56),min,max));
-    $('performance').style.height = px + 'px';
+    const px = Math.round(clamp(ratio ? h*ratio : sheet.clientWidth <= 465 ? 160 : 176,min,max));
+    qs('.plot').style.height = px + 'px';
     $('split').setAttribute('aria-valuemin',Math.round(min));
     $('split').setAttribute('aria-valuemax',Math.round(max));
     $('split').setAttribute('aria-valuenow',px);
   }
   drag($('split'), () => {
-    const h = $('performance').offsetHeight;
+    const h = qs('.plot').offsetHeight;
     return (_,dy) => split(h+dy);
   });
   $('split').ondblclick = () => { ratio = null; split(); };
   $('split').onkeydown = e => {
     if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
     e.preventDefault();
-    split($('performance').offsetHeight + (e.key === 'ArrowDown' ? 14 : -14));
+    split(qs('.plot').offsetHeight + (e.key === 'ArrowDown' ? 14 : -14));
   };
   new ResizeObserver(fit).observe(body);
   new ResizeObserver(() => split()).observe(qs('.bc-body'));

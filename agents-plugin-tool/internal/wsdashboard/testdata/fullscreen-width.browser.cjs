@@ -26,12 +26,13 @@ const html = `<!doctype html><html data-rid="fixture" data-theme="light"><head><
 <div class="convo" id="convo"><p>Owning conversation column</p></div><div class="composer">Fixture — no daemon, terminal or provider</div>
 <div class="bcol" id="bcol"><div class="r-board" id="r-board"><section class="topic" data-topic="width"><div class="tophead"><div class="tbar"><b>Topic with mixed content</b></div></div>
 <div class="tdoc"><p>Topic owns its category; inner code or media never overrides it.</p></div>
-<article class="wb-entry panel" data-kind="panel"><details class="entry-panel" data-key="entry:p1"><summary><span class="entry-recap">Framed entry panel</span><span class="pmeta">p1 · 2 versions</span><button class="ibtn d-max">↗</button><button class="ibtn d-min">↙</button></summary>
-<div class="doc-body entry-body framed"><iframe title="stable entry frame" sandbox="allow-scripts" srcdoc="<p>Stable frame</p>"></iframe><details class="inner-disclosure"><summary>Inner disclosure</summary>Preserved body</details>${'<p>Scrollable panel content</p>'.repeat(50)}</div>
-<details class="panel-versions"><summary>Versions</summary>Independent version state</details><div>${'<p>Content that makes the maximized panel scroll</p>'.repeat(50)}</div></details></article></section></div></div></main></div></div>
+<article class="wb-entry panel" data-kind="panel"><div class="entry-panel" data-key="entry:p1"><button type="button" class="entry-panel-head" aria-expanded="false"><span class="entry-recap">Framed entry panel</span><span class="pmeta">p1 · 2 versions</span></button><span class="entry-panel-tools"><button class="ibtn d-max">↗</button><button class="ibtn d-min">↙</button><button type="button" class="pchev" aria-expanded="false">⌄</button></span>
+<div class="doc-body entry-body" hidden><iframe title="stable entry frame" sandbox="allow-scripts" srcdoc="<p>Stable frame</p>"></iframe><details class="inner-disclosure"><summary>Inner disclosure</summary>Preserved body</details><details class="panel-versions"><summary>Versions</summary>Independent version state</details>${'<p>Content that makes the maximized panel scroll</p>'.repeat(100)}</div></div></article></section></div></div></main></div></div>
 <section class="fpane" id="toolbar-files" hidden><div class="fhd">Files / fixture</div><input class="fq" aria-label="Search files"><div class="ftree">docs/ · src/ · README.md</div></section>
 <script>const translations=${translations}; function wsT(k,a,b){return k==='js.board.toolbar.count'?'1 open topic':translations[k]||k;}</script>
 <script src="/layout-phase.js"></script><script src="/gallery.js"></script><script src="/cards.js"></script><script src="/preview.js"></script><script>
+// The whiteboard's panel disclosure (stream.js), which cards.js drives.
+window.wbPanel={isOpen:function(p){return p.hasAttribute('data-open');},setOpen:function(p,on){p.toggleAttribute('data-open',on);p.querySelector('.entry-body').hidden=!on;}};
 var W=window.WsCards, board=document.getElementById('r-board');
 var files=document.getElementById('toolbar-files'), counters={shown:0,hidden:0,sized:0};
 W.register('terminal',{open:function(c){c.title({icon:'square-terminal',name:'Terminal / measured board column'});c.body.innerHTML='<pre>fixture@workspace % go test -run TestFullscreenPanelWidth\\nPASS\\n\\nWidth changes preserve the same content node.\\nNormal width comes from this terminal’s owning column.\\nUse the adjacent button to extend and restore.</pre>';},sized:function(){counters.sized++;}});
@@ -151,17 +152,17 @@ async function shot(page, name) {
   await topicButton.click();
   await geometry(page,'section.topic[data-max]',2400,1440,'topic');
   await page.locator('section.topic > .tophead .d-min').click();
-  await page.locator('.entry-panel > summary > .d-max').click();
+  await page.locator('.entry-panel > .entry-panel-tools > .d-max').click();
   await geometry(page,'.entry-panel[data-max]',2400,1440,'framed panel');
-  const panelButtons = await page.locator('.entry-panel[data-max] > summary').evaluate(n => {
+  const panelButtons = await page.locator('.entry-panel[data-max] > .entry-panel-tools').evaluate(n => {
     return ['.sheet-width','.d-min'].map(s => {const r=n.querySelector(s).getBoundingClientRect();return [r.left,r.right,r.top];});
   });
   assert(panelButtons[0][1] <= panelButtons[1][0], 'entry-panel controls do not overlap');
-  await page.evaluate(() => { window.keptEntry=document.querySelector('.entry-panel iframe'); document.querySelector('.inner-disclosure').open=true; document.querySelector('.panel-versions').open=true; document.querySelector('.entry-panel').scrollTop=180; });
+  await page.evaluate(() => { window.keptEntry=document.querySelector('.entry-panel iframe'); document.querySelector('.inner-disclosure').open=true; document.querySelector('.panel-versions').open=true; document.querySelector('.entry-panel > .entry-body').scrollTop=180; });
   await page.locator('.entry-panel[data-max] .sheet-width').click();
-  assert(await page.evaluate(() => keptEntry===document.querySelector('.entry-panel iframe') && document.querySelector('.inner-disclosure').open && document.querySelector('.panel-versions').open && document.querySelector('.entry-panel').scrollTop===180));
-  const panelRect=await rect(page,'.entry-panel[data-max]'), headRect=await rect(page,'.entry-panel[data-max] > summary');
-  near(headRect.top,panelRect.top+1,'sticky panel header');
+  assert(await page.evaluate(() => keptEntry===document.querySelector('.entry-panel iframe') && document.querySelector('.inner-disclosure').open && document.querySelector('.panel-versions').open && document.querySelector('.entry-panel > .entry-body').scrollTop===180));
+  const panelRect=await rect(page,'.entry-panel[data-max]'), headRect=await rect(page,'.entry-panel[data-max] > .entry-panel-head');
+  near(headRect.top,panelRect.top+1,'fixed panel header');
   await page.locator('.entry-panel[data-max] .d-min').click();
   // Files spans the main (board) column it floats over, not the conversation pane.
   const columnWidth=(await rect(page,'#bcol')).width;

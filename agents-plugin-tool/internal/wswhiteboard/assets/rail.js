@@ -67,18 +67,16 @@
   var panelRows = [], panelDirty = true, panelStuck = null, panelHeadH = 0;
   var panelSizeCache = new WeakMap();
   var scrollSeen = false, deferredFrames = 0, DEFER_FRAMES = 6;
-  // A paired card (div.entry-panel) folds from its head button; its tools
-  // share the head's row, so they stick and compact with it.
-  var OPEN_PANELS = 'details.entry-panel[open]:not([data-max]), div.entry-panel[data-open]:not([data-max]):not(.msg)';
-  function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }
-  function toolsOf(p) { return p.tagName === 'DETAILS' ? null : p.querySelector(':scope > .entry-panel-tools'); }
-  function panelOpen(p) { return p.tagName === 'DETAILS' ? p.open : p.hasAttribute('data-open'); }
+  // A panel's tools share its head button's row, so they stick and compact
+  // with it.
+  var OPEN_PANELS = 'div.entry-panel[data-open]:not([data-max]):not(.msg)';
+  function headOf(p) { return p.querySelector(':scope > .entry-panel-head'); }
+  function toolsOf(p) { return p.querySelector(':scope > .entry-panel-tools'); }
+  function panelOpen(p) { return p.hasAttribute('data-open'); }
   // A pair lives for one frame. Reconcile it against the live inventory so
   // refreshes can reuse matching probes and discard changed or removed heads.
   var probing = new Map();
-  function rowH(probe, paired) {
-    return (paired ? probe : probe.firstElementChild).getBoundingClientRect().height;
-  }
+  function rowH(probe) { return probe.getBoundingClientRect().height; }
   function readPanels(scroll, origin) {
     var pending = [], rows = [];
     Array.prototype.forEach.call(host.querySelectorAll(OPEN_PANELS), function (p) {
@@ -94,7 +92,7 @@
       if (!sizes || sizes.width !== r.width || sizes.key !== key) {
         if (pair && pair.width === r.width && pair.key === key &&
             pair.stage.parentElement === host && pair.rest.parentElement === pair.stage && pair.compact.parentElement === pair.stage) {
-          var resting = rowH(pair.rest, !!tools), compact = rowH(pair.compact, !!tools);
+          var resting = rowH(pair.rest), compact = rowH(pair.compact);
           sizes = { width: r.width, key: key, comp: Math.max(0, resting - compact), compact: compact };
           panelSizeCache.set(p, sizes);
         } else {
@@ -115,8 +113,6 @@
     probe.removeAttribute('id');
     probe.removeAttribute('name');
     probe.removeAttribute('data-key');
-    // The stream's capture listener suppresses native toggles from measurement copies.
-    probe._wbMeasureCopy = true;
     probe.setAttribute('data-wb-rail-probe', '');
     probe.inert = true;
     probe.style.cssText = 'position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + item.width + 'px';
@@ -367,7 +363,7 @@
   }
   function reflow(event) {
     if (stopped) return;
-    // Cloning an open details can dispatch a toggle after insertion.
+    // A toggle from a measurement copy is not a layout change.
     if (event && event.target && event.target.closest && event.target.closest('[data-wb-rail-probe]')) return;
     revision++;
     panelDirty = true; dirty = true; insetDirty = true;

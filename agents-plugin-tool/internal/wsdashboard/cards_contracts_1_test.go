@@ -149,6 +149,11 @@ function boot(store, served, o) {
   }
   page.split = o.split ? dbody.appendChild(new El("main", page.doc)) : null;
   var win = page.win = { listeners: {}, getSelection: function () { return null; }, addEventListener: function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }, removeEventListener: function (type, fn) { var l = this.listeners[type] || [], i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }, fire: function (type, e) { (this.listeners[type] || []).slice().forEach(function (fn) { fn(e); }); }, innerWidth: 2000, innerHeight: 800 };
+  // The whiteboard's panel disclosure (stream.js), which cards.js drives.
+  win.wbPanel = {
+    isOpen: function (p) { return p.hasAttribute("data-open"); },
+    setOpen: function (p, on) { if (on) p.setAttribute("data-open", ""); else p.removeAttribute("data-open"); }
+  };
   new Function("document", "window", "wsT", "getComputedStyle", "requestAnimationFrame", "module", require("./testdata/scheduler-source.cjs")() + String.fromCharCode(10) + GALLERY + String.fromCharCode(10) + CARDS + String.fromCharCode(10) + ";window.wsLayoutFlush = wsLayoutFlush;")(page.doc, win, wsT, function () { return { overflowY: "visible", gridTemplateColumns: page.gridCols }; }, function () {}, undefined);
   page.W = win.WsCards;
   page.G = win.WsGallery;

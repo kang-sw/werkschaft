@@ -34,7 +34,7 @@ const SEL = 'section.topic[data-topic="tall"]', FRAMES = SEL + ' .doc-frame[data
     }, FRAMES);
     const census = () => page.evaluate(sel => {
       const all = [...document.querySelectorAll(sel + ' .doc-frame[data-srcdoc]')], far = all.filter(f => f.tagName !== 'IFRAME');
-      return { panels: [...document.querySelectorAll(sel + ' details.entry-panel')].map(d => d.open), frames: all.length,
+      return { panels: [...document.querySelectorAll(sel + ' div.entry-panel')].map(d => d.hasAttribute('data-open')), frames: all.length,
         mounted: all.length - far.length, far: far.map(f => f.getAttribute('data-doc-key')) };
     }, SEL);
 

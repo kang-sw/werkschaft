@@ -34,9 +34,15 @@ async function runTheme(browser, theme) {
   console.log(`[${theme} debug]`, JSON.stringify(debug));
   await page.waitForSelector('#convo .d-jump-btn', { state: 'attached', timeout: 5000 });
   await page.waitForSelector('#bcol .wb-hold-toggle', { state: 'visible' });
-  // Wait for sandboxed panel iframe to mount and size.
+  // The panel's topic starts below the viewport as a virtualized stub: bring it
+  // into view, then wait for its sandboxed panel iframe to mount and size.
   await page.waitForFunction(() => {
-    const f = document.querySelector('#bcol details.entry-panel iframe.doc-frame');
+    if (document.querySelector('#bcol div.entry-panel')) return true;
+    document.querySelector('#bcol [data-topic="rollout-checklist"]')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return false;
+  });
+  await page.waitForFunction(() => {
+    const f = document.querySelector('#bcol div.entry-panel iframe.doc-frame');
     return !!(f && parseFloat(f.style.height) > 20);
   }, { timeout: 10000 });
   await settle(page, 180);
@@ -110,37 +116,37 @@ async function runTheme(browser, theme) {
 
   // Now scroll the open panel card into the middle of #bcol, move pointer over it, and press Ctrl+F.
   await page.evaluate(() => {
-    const p = document.querySelector('#bcol details.entry-panel');
+    const p = document.querySelector('#bcol div.entry-panel');
     if (p) p.scrollIntoView({ block: 'center', behavior: 'instant' });
   });
   await settle(page, 160);
-  const panelBox = await page.locator('#bcol details.entry-panel').first().boundingBox();
+  const panelBox = await page.locator('#bcol div.entry-panel').first().boundingBox();
   console.log(`[${theme} panelBox]`, JSON.stringify(panelBox));
   await page.mouse.move(panelBox.x + 80, panelBox.y + Math.min(48, panelBox.height / 2));
   await settle(page, 80);
   await page.keyboard.press('Control+f');
-  await page.waitForSelector('#bcol details.entry-panel .wb-find-bar', { state: 'visible', timeout: 6000 });
-  await page.fill('#bcol details.entry-panel .wb-find-input', 'cache');
+  await page.waitForSelector('#bcol div.entry-panel .wb-find-bar', { state: 'visible', timeout: 6000 });
+  await page.fill('#bcol div.entry-panel .wb-find-input', 'cache');
   await page.waitForFunction(() => {
-    const el = document.querySelector('#bcol details.entry-panel .wb-find-count');
+    const el = document.querySelector('#bcol div.entry-panel .wb-find-count');
     return el && /^1\/[4-9]$/.test(el.textContent.trim());
   }, { timeout: 5000 });
   // Step to next match with Enter so active highlight moves to 2/N.
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => {
-    const el = document.querySelector('#bcol details.entry-panel .wb-find-count');
+    const el = document.querySelector('#bcol div.entry-panel .wb-find-count');
     return el && /^2\/[4-9]$/.test(el.textContent.trim());
   }, { timeout: 5000 });
   await settle(page, 180);
 
-  const findCountText = await page.locator('#bcol details.entry-panel .wb-find-count').textContent();
+  const findCountText = await page.locator('#bcol div.entry-panel .wb-find-count').textContent();
   assert.match(findCountText.trim(), /^2\/[4-9]$/, `${theme}: find bar counts matches across header + sandboxed iframe`);
   await page.screenshot({ path: path.join(outDir, `card-find-open-${theme}.png`) });
 
   // Shift+Enter steps back to 1/N; Escape closes bar and cleans up.
   await page.keyboard.press('Shift+Enter');
   await page.waitForFunction(() => {
-    const el = document.querySelector('#bcol details.entry-panel .wb-find-count');
+    const el = document.querySelector('#bcol div.entry-panel .wb-find-count');
     return el && /^1\/[4-9]$/.test(el.textContent.trim());
   }, { timeout: 5000 });
   await page.keyboard.press('Escape');
