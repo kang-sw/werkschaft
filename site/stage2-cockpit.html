@@ -7806,7 +7806,7 @@ click to copy">checkout-retry-rollout</button><button type="button" class="sren"
       doc.querySelectorAll("#r-rail .rs.cur").forEach(function (el) { el.classList.remove("cur"); });
       rs.classList.add("cur");
       var proj = rs.getAttribute("data-vfolder") || "";
-      var labelEl = rs.querySelector(".s1 .snm, .s1 a, .s1 .nm, .s1");
+      var labelEl = rs.querySelector(".rid");
       var label = labelEl ? labelEl.textContent.trim().split("\n")[0].trim() : "";
       var topProj = doc.querySelector(".top .tph-r1");
       var topSnm = doc.querySelector(".top .snm.lbl");

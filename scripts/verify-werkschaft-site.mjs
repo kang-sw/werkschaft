@@ -454,8 +454,7 @@ async function assertCockpit({ page, name, viewport, shot }) {
   await rail(false);
   const picked = await shell.evaluate(() => ({ project: document.querySelector('.top .tph-r1').textContent, session: document.querySelector('.top .snm.lbl').textContent,
     current: document.querySelectorAll('#r-rail .rs.cur').length }));
-  // The cockpit shim also copies the row's status text after the session name.
-  assert.ok(picked.project === 'billing-core' && picked.session.startsWith('ledger-reconciliation') && picked.current === 1, `${name} session selection ${JSON.stringify(picked)}`);
+  assert.ok(picked.project === 'billing-core' && picked.session === 'ledger-reconciliation' && picked.current === 1, `${name} session selection ${JSON.stringify(picked)}`);
 
   // On narrow frames the bar is clipped on its left, so press its visible right end.
   const toggleUsage = async () => {
@@ -918,8 +917,10 @@ try {
     }
   }
 
-  for (const [size, lang] of [['desktop', 'en'], ['desktop', 'ko'], ['tablet', 'en'], ['mobile', 'en'], ['mobile', 'ko'], ['compact', 'en']]) {
-    await scenario(`tour-playable-${size}-${lang}`, { viewport: SIZES[size], lang }, assertPlayback);
+  for (const [size, viewport] of Object.entries(SIZES)) {
+    for (const lang of LANGS) {
+      await scenario(`tour-playable-${size}-${lang}`, { viewport, lang }, assertPlayback);
+    }
   }
 
   // A mixed manifest: real <video> markup, clean swaps, load-failure fallback.
