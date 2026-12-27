@@ -1008,3 +1008,40 @@ func TestClaudeCutoverAllowedToolsParity(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeMCPToolTimeoutEnv(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, inherited, want string }{
+		{"unset", "", "600000"},
+		{"invalid", "MCP_TOOL_TIMEOUT=10m", "600000"},
+		{"empty", "MCP_TOOL_TIMEOUT=", "600000"},
+		{"short", "MCP_TOOL_TIMEOUT=599999", "600000"},
+		{"minimum", "MCP_TOOL_TIMEOUT=600000", "600000"},
+		{"longer", "MCP_TOOL_TIMEOUT=900000", "900000"},
+	} {
+		env := []string{"PATH=/bin"}
+		if tc.inherited != "" {
+			env = append(env, tc.inherited)
+		}
+		spec := leadSpec()
+		spec.Env = env
+		for builder, got := range map[string][]string{"worker": claudeWorkerEnv(env), "lead": claudeLeadEnv(spec)} {
+			var values []string
+			for _, kv := range got {
+				if value, ok := strings.CutPrefix(kv, "MCP_TOOL_TIMEOUT="); ok {
+					values = append(values, value)
+				}
+			}
+			if !slices.Equal(values, []string{tc.want}) {
+				t.Errorf("%s %s MCP_TOOL_TIMEOUT = %v, want %s", tc.name, builder, values, tc.want)
+			}
+		}
+	}
+	// A lead's own setting overrides the inherited one.
+	spec := leadSpec()
+	spec.Env = []string{"MCP_TOOL_TIMEOUT=900000"}
+	spec.Lead.Env = map[string]string{"MCP_TOOL_TIMEOUT": "1000"}
+	if got := claudeLeadEnv(spec); !slices.Contains(got, "MCP_TOOL_TIMEOUT=600000") {
+		t.Errorf("short lead override: claudeLeadEnv = %v", got)
+	}
+}

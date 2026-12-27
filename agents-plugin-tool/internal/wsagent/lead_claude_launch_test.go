@@ -108,7 +108,7 @@ func TestClaudeLeadEnv(t *testing.T) {
 	got := claudeLeadEnv(spec)
 	slices.Sort(got)
 	want := []string{
-		"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1", "CLAUDE_CONFIG_DIR=/claude", "HOME=/h", "PATH=/bin", "WS_CACHE_HOME=/c", "WS_CONFIG_HOME=/cfg",
+		"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1", "CLAUDE_CONFIG_DIR=/claude", "HOME=/h", "MCP_TOOL_TIMEOUT=600000", "PATH=/bin", "WS_CACHE_HOME=/c", "WS_CONFIG_HOME=/cfg",
 		"WS_HOSTED_SESSION=1", "WS_HOSTED_SESSION_KEY=lead-key", "WS_HOSTED_SESSION_ROW=/state/row.json",
 	}
 	if !slices.Equal(got, want) {
