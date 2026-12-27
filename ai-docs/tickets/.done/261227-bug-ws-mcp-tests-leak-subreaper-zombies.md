@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 74ec802a777a5a8a
 sage-review-completeness-reviewed: 74ec802a777a5a8a
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Tests in cmd/ws-mcp leave the test binary as a child subreaper
@@ -90,3 +91,11 @@ Acceptance:
 - Verification checks that can run locally on macOS once Phase 1 code changes are written (without waiting on `wsl-build` for these steps):
   - `go test -count=1 ./cmd/ws-mcp` stays green on macOS.
   - `GOOS=linux go test -c ./cmd/ws-mcp`, `GOOS=linux go vet ./cmd/ws-mcp`, `GOOS=windows go test -c ./cmd/ws-mcp`, and `GOOS=windows go vet ./cmd/ws-mcp` succeed.
+
+### Result (f1bef0f68f) - 2026-12-27
+
+- **(8592) confirmed** on Linux (`wsl-build`) at `84d443a31c`: full `go test -count=1 ./cmd/ws-mcp` with the four `directProbe` tests skipped exits 0 (the post-suite audit fails on any leak); unmodified it fails `TestThreeProcessLiveGuard` and `TestThreeProcessStandaloneSelectionRejected` with 171 leaked children. No other leak source.
+- **Landed (8591), test files only:** `runInProbeChild` re-runs each affected test/subtest in a child test binary on Linux and requires its exact `--- PASS:` line; `directProbe` fails fast on Linux outside that child. Windows keeps running the shared guard tests in-process.
+- **Verification:** Linux full package with `-v` exit 0, `post-suite zombie audit: 0 leaked direct children`, the four probe tests and both three-process tests PASS. Windows `go test -c` + `go vet`, Linux cross `go test -c` + `go vet`, and `TestTestwaitRatchet` / `TestWindowsTestStaticGuards` pass.
+- **macOS limit:** the full run was not green: `TestHostedLockedStandaloneCLIContention` timed out once (0 leaked; passes alone). An earlier run exceeded the default 10m timeout. Both ran on a loaded host (load ~22); the lead also reported an accidental holder force-stop on that host. Darwin compiles none of the three edited files.
+- **Review:** lead-selected `lite` over `84d443a31c..f1bef0f68f`, no findings; the performance reviewer requested large-tier escalation, pending the lead.
