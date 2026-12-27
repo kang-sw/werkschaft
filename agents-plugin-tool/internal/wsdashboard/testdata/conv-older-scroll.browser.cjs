@@ -1,4 +1,4 @@
-// Usage: node conv-older-scroll.browser.cjs <base> [near|edge|date-edge|other-day|wheeling|phone] [floor] [wbonly 0|1]
+// Usage: node conv-older-scroll.browser.cjs <base> [near|edge|date-edge|other-day|wheeling|phone|card|hidden|topic] [floor] [wbonly 0|1]
 // Scrolls a multi-page conversation upward with real wheel input. Each older
 // page is held at the network, then released while the reader's top entry is
 // sampled: it must stay at the same viewport offset (the prepended height is
@@ -29,7 +29,7 @@ const offOf = (key) => {
   const e = c.querySelector('[data-entry="' + key + '"]'), r = e && e.getBoundingClientRect();
   return r && r.height ? Math.round(r.top - top) : null;
 };
-// The offset of the row's own text, skipping its date line. The oldest loaded
+// Skip transient date and topic headers to measure body text. The oldest loaded
 // row carries that line inside its box and loses it when an older page of the
 // same day lands, which moves the box edge while the text stays still.
 const textOffOf = (key) => {
@@ -38,7 +38,7 @@ const textOffOf = (key) => {
   if (!e) return null;
   const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.textContent.trim() || node.parentElement.closest('.conv-date-sep')) continue;
+    if (!node.textContent.trim() || node.parentElement.closest('.conv-date-sep, .wbupdate-bar')) continue;
     range.selectNodeContents(node);
     const r = range.getClientRects()[0];
     if (r && r.height) return r.top - top;
@@ -134,7 +134,13 @@ const waitForScrollQuiescence = (scope, label) => waitUntil(label, async () => {
         return { keys: rows.map(n => n.getAttribute('data-entry')), hidden: rows.filter(n => n.hidden || n.hasAttribute('data-wb-folded')).length };
       });
       assert.deepEqual(chronology.keys, [...new Set(chronology.keys)].sort(), 'unique chronological rows');
-      assert.equal(chronology.hidden, 0, 'prompt posture never hides ring rows');
+      if (scenario === 'hidden' && cycle === 2) {
+        assert.equal(chronology.hidden, 1);
+        assert.equal(chronology.keys[1], before.seen[0].key, 'hidden marker precedes the dated row');
+      } else assert.equal(chronology.hidden, 0, 'prompt posture never hides ring rows');
+      const reader = frame.locator('#convo [data-entry="' + before.seen[0].key + '"]');
+      if (scenario === 'card' && cycle === 1) assert.equal(await reader.locator('.conv-date-body').count(), 1);
+      if (scenario === 'topic' && cycle === 2) assert(await reader.locator('.wbupdate-bar').isVisible());
       // 1. Hold the reader's text even when the date line leaves its row.
       const textWas = await frame.evaluate(textOffOf, before.seen[0].key);
       const dateBottom = await frame.evaluate(key => {
@@ -183,6 +189,7 @@ const waitForScrollQuiescence = (scope, label) => waitUntil(label, async () => {
         assert.equal(keptDate, scenario === 'other-day', 'date separator on original row');
       }
       console.log('cycle', cycle, { st: before.st, dateBottom, was: watch.was, now: watch.now, wheelDelta });
+      if (scenario === 'topic' && cycle === 2) assert.equal(await reader.getAttribute('data-wb-cont'), '1');
       const stable = scenario === 'near' && before.st > 0
         ? Math.abs(Math.round(watch.now) - Math.round(watch.was)) <= 2
         : Math.abs(watch.now - watch.was + wheelDelta) <= 1;
