@@ -409,7 +409,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "santa-shawl-said",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-26T13:34:11Z",
         "impl": {
           "branch": "impl/santa-shawl-said/quirk-vest-omit"
@@ -597,19 +597,6 @@
         "touched_at": "2026-12-27T02:37:07Z",
         "impl": {
           "branch": "impl/develop/skid-halt-swoop"
-        }
-      }
-    },
-    "261227-bug-wb-topic-composer-order-on-virtual-rehydrate": {
-      "registered_at": "2026-12-27T00:51:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T02:23:25Z",
-        "impl": {
-          "branch": "impl/develop/stunt-ember-musky"
         }
       }
     },
