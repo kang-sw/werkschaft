@@ -125,10 +125,11 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	for _, meta := range AllToolCatalogMetadata() {
 		if meta.Tier == ToolTierCore && meta.HasFormatParam {
 			count++
-			// Referenced-file reads return text or image content unless JSON is explicit.
-			if meta.Name == whiteboardReadReferencedTool {
+			// Referenced-file reads return text or image content, and symbol
+			// search returns its text rows, unless JSON is explicit.
+			if meta.Name == whiteboardReadReferencedTool || meta.Name == "code.symbols" {
 				if meta.ReturnType != "string" || shouldAutoInjectJSONFormat(meta.Name) {
-					t.Errorf("referenced-file format parity changed: %+v", meta)
+					t.Errorf("text-default format parity changed: %+v", meta)
 				}
 				continue
 			}
@@ -139,7 +140,7 @@ func TestDoAutoInjectJSONFormatParity(t *testing.T) {
 	}
 	// compact no longer advertises format (zero-arg lever) but keeps it as a
 	// hidden alias, so Code Mode still receives its JSON result object.
-	if count != 30 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
+	if count != 31 || shouldAutoInjectJSONFormat("doc") || shouldAutoInjectJSONFormat("do") || shouldAutoInjectJSONFormat("missing") {
 		t.Fatalf("core format count=%d or string-return parity changed", count)
 	}
 	if !shouldAutoInjectJSONFormat("compact") {
