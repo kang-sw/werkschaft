@@ -61,7 +61,11 @@
         e.preventDefault();
         // Maximized panels stay open until d-min restores them; header body clicks scroll to top.
         if (panel.hasAttribute('data-max')) {
-          if (!fold && typeof panel.scrollTo === 'function') panel.scrollTo({ top: 0, behavior: 'instant' });
+          if (!fold) {
+            if (typeof panel.scrollTo === 'function') panel.scrollTo({ top: 0, behavior: 'instant' });
+            var body = panel.querySelector(':scope > .entry-body');
+            if (body && typeof body.scrollTo === 'function') body.scrollTo({ top: 0, behavior: 'instant' });
+          }
           return;
         }
         if (panel.classList.contains('msg')) return;

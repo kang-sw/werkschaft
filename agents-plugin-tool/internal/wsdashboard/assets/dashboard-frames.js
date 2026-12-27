@@ -201,8 +201,8 @@
   }
   function frameToggle(e) {
     var d = e.target;
-    // A paired reply card's synthetic toggle arrives the same way (wbPanel).
-    if (d && (d.tagName === "DETAILS" ? d.open : d.tagName === "DIV" && d.classList.contains("entry-panel") && window.wbPanel.isOpen(d))) mountFrames(d);
+    // A panel's synthetic toggle arrives the same way (wbPanel).
+    if (d && (d.tagName === "DETAILS" ? d.open : d.tagName === "DIV" && d.classList.contains("entry-panel") && (wbPanelApi() ? wbPanelApi().isOpen(d) : d.hasAttribute("data-open")))) mountFrames(d);
   }
   doc.addEventListener("toggle", frameToggle, true);
   // --- viewport bands: open frames mount near the view, unmount far ----------
