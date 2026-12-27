@@ -107,13 +107,22 @@ func (c *Collector) Close() {
 // enter joins the current view, or opens one. ready reports that the samples
 // are recent enough to answer without collecting. The view is nil after Close.
 func (c *Collector) enter(processes bool) (v *view, asked time.Time, ready bool) {
+	var stale *view
+	defer func() { stale.close() }() // runs after the unlock
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
 		return nil, time.Time{}, false
 	}
+	// Sampled before the timer is armed, so that the timer can never fire less
+	// than idleRelease after the recorded request.
+	asked = c.now()
+	// The callback of an idle view may be late. Do not revive that view.
+	if c.view != nil && asked.Sub(c.view.used) >= idleRelease {
+		stale = c.detach()
+	}
 	if c.view == nil {
-		v := &view{}
+		v := &view{used: asked}
 		expire := func() { c.expire(v) }
 		if c.after != nil {
 			v.idle = c.after(idleRelease, expire)
@@ -122,10 +131,10 @@ func (c *Collector) enter(processes bool) (v *view, asked time.Time, ready bool)
 		}
 		c.view = v
 	} else {
+		c.view.used = asked
 		c.view.idle.Reset(idleRelease)
 	}
-	v, asked = c.view, c.now()
-	v.used = asked
+	v = c.view
 	v.users++
 	return v, asked, recent(v.hostDone, asked) && (!processes || recent(v.treeDone, asked))
 }
@@ -153,21 +162,30 @@ func (c *Collector) expire(v *view) {
 // retire drops the view and unlocks c.mu, which the caller holds. With requests
 // still in the view, the last one to leave closes it.
 func (c *Collector) retire() {
-	v := c.view
-	c.view = nil
-	unused := v != nil && v.users == 0
-	if v != nil {
-		v.idle.Stop()
-	}
+	unused := c.detach()
 	c.mu.Unlock()
-	if unused {
-		v.close()
-	}
+	unused.close()
 }
 
-// close runs once, when no request can reach the view any more.
+// detach drops the view. The caller holds c.mu. It returns the view if no
+// request is in it, for the caller to close after unlocking.
+func (c *Collector) detach() *view {
+	v := c.view
+	if v == nil {
+		return nil
+	}
+	c.view = nil
+	v.idle.Stop()
+	if v.users > 0 {
+		return nil
+	}
+	return v
+}
+
+// close runs once, when no request can reach the view any more. A nil view has
+// nothing to close.
 func (v *view) close() {
-	if v.source != nil {
+	if v != nil && v.source != nil {
 		_ = v.source.Close()
 	}
 }

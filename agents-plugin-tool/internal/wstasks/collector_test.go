@@ -24,6 +24,9 @@ type taskRig struct {
 	now     time.Time
 	timers  []*fakeTimer
 	sources []*fakeSource
+	// armDelay passes on the clock each time a timer is armed or reset, as if
+	// the caller were preempted right after it.
+	armDelay time.Duration
 
 	// Set before the first request. They run inside the source calls.
 	onHost      func(*hostReading)
@@ -56,6 +59,7 @@ func newTaskRig(t *testing.T) *taskRig {
 		defer r.mu.Unlock()
 		timer := &fakeTimer{rig: r, due: r.now.Add(d), armed: true, fire: fire}
 		r.timers = append(r.timers, timer)
+		r.now = r.now.Add(r.armDelay)
 		return timer
 	}
 	r.c.open = func() source {
@@ -73,6 +77,7 @@ func (f *fakeTimer) Reset(d time.Duration) bool {
 	defer f.rig.mu.Unlock()
 	was := f.armed
 	f.due, f.armed = f.rig.now.Add(d), true
+	f.rig.now = f.rig.now.Add(f.rig.armDelay)
 	return was
 }
 
@@ -82,6 +87,14 @@ func (f *fakeTimer) Stop() bool {
 	was := f.armed
 	f.armed = false
 	return was
+}
+
+// elapse moves the clock and leaves due timers waiting, as if their callbacks
+// were late.
+func (r *taskRig) elapse(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.now = r.now.Add(d)
 }
 
 // advance moves the clock and runs the timers that are due.
@@ -415,6 +428,98 @@ func TestTaskCollectorInFlight(t *testing.T) {
 				t.Error("new source was not closed")
 			}
 		})
+	}
+}
+
+// Time may pass between arming the timer and the rest of the request. The
+// callback must still find the view idle, or nothing releases it.
+func TestTaskCollectorSlowArming(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		renew bool
+	}{{"open", false}, {"renew", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTaskRig(t)
+			if tt.renew {
+				r.snapshot(false, false)
+				r.advance(5 * second)
+			}
+			r.armDelay = second
+			r.snapshot(false, false)
+			r.advance(idleRelease - r.armDelay) // the timer is due now
+			if r.current() != nil || r.source(0).closes.Load() != 1 {
+				t.Errorf("view %v, %d closes when the timer fired", r.current(), r.source(0).closes.Load())
+			}
+		})
+	}
+}
+
+// A request that arrives before a late callback must not revive an idle view.
+func TestTaskCollectorLateExpiry(t *testing.T) {
+	r := newTaskRig(t)
+	r.snapshot(true, false)
+	r.elapse(idleRelease - 1)
+	r.snapshot(false, false)
+	first := r.current()
+	if len(r.sources) != 1 {
+		t.Fatalf("%d sources before the view was idle", len(r.sources))
+	}
+
+	r.elapse(idleRelease)
+	s := r.snapshot(true, true)
+	next := r.current()
+	if next == first || r.source(0).closes.Load() != 1 {
+		t.Fatalf("same view %v, %d closes of the idle source", next == first, r.source(0).closes.Load())
+	}
+	if len(s.History.Live) != 1 || s.Host.RX != nil || rowOf(t, s.Tree, os.Getpid()).Status.CPU != warming {
+		t.Errorf("the idle view's state was reused: %+v", s)
+	}
+	r.timers[0].fire()
+	if r.current() != next || r.source(0).closes.Load() != 1 || r.source(1).closes.Load() != 0 {
+		t.Errorf("the late callback changed view %p to %p", next, r.current())
+	}
+}
+
+// Replacing an idle view leaves its source open for the request still in it.
+func TestTaskCollectorLateExpiryInFlight(t *testing.T) {
+	r := newTaskRig(t)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	r.onProcesses = func() error {
+		close(entered)
+		<-release
+		return nil
+	}
+	var lateErr error
+	go func() {
+		defer close(done)
+		_, lateErr = r.c.Snapshot(true, false, nil, nil)
+	}()
+	wstestutil.WaitSignal(t, "process pass", entered)
+
+	old := r.source(0)
+	r.elapse(idleRelease)
+	answered := make(chan struct{})
+	var nextErr error
+	go func() {
+		defer close(answered)
+		_, nextErr = r.c.Snapshot(false, false, nil, nil)
+	}()
+	// A request that revived the old view would wait for the blocked pass.
+	wstestutil.WaitSignal(t, "answer from a new view", answered)
+	next := r.current()
+	if nextErr != nil {
+		t.Fatal(nextErr)
+	}
+	if len(r.sources) != 2 || old.closes.Load() != 0 {
+		t.Fatalf("%d sources, %d closes during the pass", len(r.sources), old.closes.Load())
+	}
+	unblock()
+	wstestutil.WaitSignal(t, "late answer", done)
+	if lateErr != nil || old.closes.Load() != 1 || r.current() != next {
+		t.Errorf("late answer %v, %d closes, view %p, want %p", lateErr, old.closes.Load(), r.current(), next)
 	}
 }
 
