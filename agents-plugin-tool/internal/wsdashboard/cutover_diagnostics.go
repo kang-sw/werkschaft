@@ -329,6 +329,13 @@ func candidateCrosses(candidate, floor MinorVersion, hasFloor bool) bool {
 	return true
 }
 
+// HasEstablishedCutoverState reports whether dir already holds state
+// from a previously running daemon (pure filesystem existence probe;
+// never opens files for content and never creates dir).
+func HasEstablishedCutoverState(dir string) bool {
+	return establishedCutoverState(dir)
+}
+
 // establishedCutoverState reports whether dir already holds state from
 // a previously running daemon (endpoint, sticky port, cutover intent,
 // holder trees in either root, hosted-exec store or its sidecars,
