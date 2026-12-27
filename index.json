@@ -584,6 +584,9 @@
     "261227-bug-wb-sticky-bottom-bars-overlap-sticky-headers": {
       "registered_at": "2026-12-26T23:52:45Z"
     },
+    "261227-bug-wb-topic-composer-order-on-virtual-rehydrate": {
+      "registered_at": "2026-12-27T00:51:05Z"
+    },
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
       "registered_at": "2026-12-26T17:00:55Z"
     },
