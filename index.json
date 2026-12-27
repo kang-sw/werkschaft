@@ -512,7 +512,14 @@
       "registered_at": "2026-12-26T13:59:42Z"
     },
     "261226-feat-session-token-carrier-codex-http-headers-and-claude-probe": {
-      "registered_at": "2026-12-26T12:24:34Z"
+      "registered_at": "2026-12-26T12:24:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T00:55:21Z"
+      }
     },
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
       "registered_at": "2026-12-26T06:29:34Z"
