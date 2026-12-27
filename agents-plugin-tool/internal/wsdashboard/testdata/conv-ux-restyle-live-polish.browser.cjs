@@ -84,7 +84,9 @@ const [base] = process.argv.slice(2);
       const state = async on => {
         const title = on ? 'Hold 1.5s to turn off Whiteboard only' : onText;
         assert.deepEqual(await toggle.evaluate(el => [
-          el.getAttribute('aria-checked'), el.title,
+          el.getAttribute('aria-checked'),
+          // 60a5df9f1f moved the hold hint from the button title to the row's description.
+          document.getElementById(el.getAttribute('aria-describedby')).textContent,
           localStorage.getItem('ws.dashboard.whiteboardFirst.polishsession'),
           document.documentElement.hasAttribute('data-wb-only'),
           document.getElementById('session-controls-trigger').getAttribute('data-wbonly'),

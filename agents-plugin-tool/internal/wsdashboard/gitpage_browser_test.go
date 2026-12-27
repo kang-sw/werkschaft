@@ -151,6 +151,7 @@ func TestGitPageBrowser(t *testing.T) {
 				return out
 			}
 			o.noGitBadge = false
+			o.Config, _ = workflowModeTestBackend(t)
 		})
 		bindGitPageServices(t, f)
 		frontier := gitPageHistory(t, f.project, 260, 30)
@@ -188,6 +189,7 @@ func TestGitPageBrowser(t *testing.T) {
 	plain := startPageFixture(t, func(o *DaemonOptions) {
 		o.Worktrees = &fakeWorktrees{}
 		o.noGitBadge = false
+		o.Config, _ = workflowModeTestBackend(t)
 	})
 
 	bindGitPageServices(t, plain)
