@@ -615,24 +615,8 @@
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
       "registered_at": "2026-12-26T17:00:55Z"
     },
-    "261227-bug-wsagent-fixture-races-full-package-run": {
-      "registered_at": "2026-12-26T17:49:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T23:58:20Z",
-        "impl": {
-          "branch": "impl/develop/five-hunk-royal"
-        }
-      }
-    },
     "261227-chore-board-state-filter-test-rest-after-files-action": {
       "registered_at": "2026-12-26T23:35:24Z"
-    },
-    "261227-chore-browser-test-stale-expectations-batch-3": {
-      "registered_at": "2026-12-26T19:33:29Z"
     },
     "261227-chore-browser-test-stale-expectations-batch-4": {
       "registered_at": "2026-12-26T22:54:51Z"
