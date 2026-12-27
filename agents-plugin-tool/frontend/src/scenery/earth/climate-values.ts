@@ -41,7 +41,10 @@ export const climateValues = {
   aridity: {
     /** A where the dryness limit is so low that no climate is dry. Also the highest A. */
     most: 100,
-    /** Share of the rain of a year in the warm half that makes the limit higher. The cool half lowers it alike. */
+    /**
+     * Share of the rain of a year in the warm half that makes the limit higher. The cool half
+     * lowers it alike. Both this and the next have the exact switch in their middle.
+     */
     seasonShare: [0.65, 0.75] as Ramp,
     /** Mean of April to September minus mean of October to March, by which the halves swap at the equator. */
     northernSummer: [-1, 1] as Ramp,
@@ -56,6 +59,15 @@ export const climateValues = {
   trees: {
     warmest: 10, humidity: 1, growthRain: 150,
     warmestRamp: [8.5, 11.5] as Ramp, humidityRamp: [0.8, 1.2] as Ramp, growthRainRamp: [100, 200] as Ramp,
+    /**
+     * Least rain of a year in mm: the first at a biotemperature up to the first, the second
+     * from the second on, and evenly between. The biotemperature is the mean of the months,
+     * each held within the range. The idea is from the life zones of Holdridge, but these
+     * numbers are provisional and not checked against a source. No class depends on them.
+     */
+    leastRain: { range: [0, 30], biotemperature: [4.25, 8.5], rain: [250, 500] },
+    /** Rain of a year over that least. */
+    rainRamp: [0.85, 1.15] as Ramp,
   },
   /** Months above this count for the rain of the growing season. */
   growth: { month: 5, monthRamp: [4, 6] as Ramp },

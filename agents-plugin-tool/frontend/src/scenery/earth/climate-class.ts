@@ -1,4 +1,4 @@
-import { smoothstep } from '../math-utils.ts';
+import { clamp, lerp, smoothstep } from '../math-utils.ts';
 import type { Climate } from './climate.ts';
 import { climateValues } from './climate-values.ts';
 import type { Ramp } from './climate-values.ts';
@@ -39,6 +39,36 @@ export function humidityOf(climate: Climate): number {
   const summer = year > 0 ? (north * first + (1 - north) * second) / year : 0.5;
   return overLimit(climate, year, limit.rainAllYear + (limit.rainInSummer - limit.rainAllYear) * ramp(seasonShare, summer)
     + (limit.rainInWinter - limit.rainAllYear) * ramp(seasonShare, 1 - summer));
+}
+
+/**
+ * 0 to 1: whether trees stand the dryness. It is 0.5 exactly where A passes 1, also
+ * where A jumps past it. For that each limit has its own answer, and they meet where
+ * the limits switch.
+ */
+export function aridityFitOf(climate: Climate): number {
+  const { limit } = climateValues.classes, { seasonShare, northernSummer } = climateValues.aridity, year = sum(climate.rain);
+  const { april, october } = halves(climate), inApril = year > 0 ? sum(april.rain) / year : 0.5;
+  const fit = (season: number) => ramp(climateValues.trees.humidityRamp, overLimit(climate, year, season));
+  const dry = fit(limit.rainInSummer), even = fit(limit.rainAllYear), wet = fit(limit.rainInWinter);
+  const bySummer = (share: number) => share > 0.5 ? meet(seasonShare, share, even, dry) : meet(seasonShare, 1 - share, even, wet);
+  return meet(northernSummer, aprilWarmer(climate), bySummer(1 - inApril), bySummer(inApril));
+}
+
+/**
+ * From one fit to another without a step. In the middle, where a switch is, both sides have
+ * the value between them that is nearest to 0.5. So neither side passes 0.5 on its way there.
+ */
+function meet([from, to]: Ramp, x: number, before: number, after: number): number {
+  const middle = (from + to) / 2, shared = clamp(0.5, Math.min(before, after), Math.max(before, after));
+  return x < middle ? lerp(before, shared, ramp([from, middle], x)) : lerp(shared, after, ramp([middle, to], x));
+}
+
+/** Rain of a year over the least that trees need where it is this warm. */
+export function rainForTreesOf({ t, rain }: Climate): number {
+  const { range: [least, most], biotemperature: [cold, warm], rain: [low, high] } = climateValues.trees.leastRain;
+  const biotemperature = sum(t.map(value => clamp(value, least, most))) / 12;
+  return sum(rain) / lerp(low, high, clamp((biotemperature - cold) / (warm - cold), 0, 1));
 }
 
 function overLimit({ t }: Climate, year: number, season: number): number {
@@ -94,7 +124,10 @@ function seasons(climate: Climate): { summer: Half; winter: Half } {
   return sum(april.t) > sum(october.t) ? { summer: april, winter: october } : { summer: october, winter: april };
 }
 
-function northernSummer(climate: Climate): number {
+const northernSummer = (climate: Climate): number => ramp(climateValues.aridity.northernSummer, aprilWarmer(climate));
+
+/** Mean temperature of April to September over that of October to March. */
+function aprilWarmer(climate: Climate): number {
   const { april, october } = halves(climate);
-  return ramp(climateValues.aridity.northernSummer, (sum(april.t) - sum(october.t)) / 6);
+  return (sum(april.t) - sum(october.t)) / 6;
 }

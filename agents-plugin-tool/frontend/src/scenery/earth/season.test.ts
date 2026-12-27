@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { aridityFitOf, aridityOf, humidityOf, rainForTreesOf } from './climate-class.ts';
 import { climateValues } from './climate-values.ts';
 import type { Climate } from './climate.ts';
 import { seasonOf } from './season.ts';
@@ -94,6 +95,98 @@ test('ground without enough warmth or rain for trees is steppe', () => {
   assert.equal(at(wetter(short, 4)).group, 3);
   const line = (monsoon.t[7]! - 10) / climateValues.lapse;
   assert.deepEqual([at(raised(monsoon, line - 1)).trees, at(raised(monsoon, line + 1)).trees], [true, false]);
+});
+
+// Six cold months, and a biotemperature of 4.25 and 8.5.
+const cold = [-20, -20, -20, -20], cool = climate([...cold, 0, 6, 12, 15, 12, 6, ...cold.slice(2)], [0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 0, 0]);
+const milder = climate([...cold, 12, 18, 21, 21, 18, 12, ...cold.slice(2)], [0, 0, 0, 0, 85, 85, 80, 80, 85, 85, 0, 0]);
+
+test('the least rain for trees grows with the warmth, held to 0 to 30 degrees in each month', () => {
+  const least = (t: readonly number[]) => 1200 / rainForTreesOf(climate(t, every(100)));
+  assert.deepEqual([-10, 0, 4.25, 6.375, 8.5, 30].map(t => least(every(t))), [250, 250, 250, 375, 500, 500]);
+  assert.deepEqual([cool, milder].map(rainForTreesOf), [1, 1]);
+  const hot = [...every(0).slice(2), 30, 30];
+  assert.equal(least([...every(-40).slice(2), 45, 45]), least(hot));
+  near(least(hot), 250 + 250 * (5 - 4.25) / 4.25, 1e-9);
+});
+
+test('trees need that rain of a year too, and the class does not', () => {
+  for (const [c, name, forest] of [[cool, 'Dwc', 2], [milder, 'Dwb', 3]] as const) {
+    const limit = at(c), below = at(wetter(c, 0.999));
+    assert.ok(below.A >= 1 && below.Rw >= 150 && below.Tmax >= 10);
+    assert.deepEqual([limit.class, limit.trees, limit.group], [name, true, forest]);
+    assert.deepEqual([below.class, below.trees, below.group], [name, false, 7]);
+    near(limit.treeFit, 0.5, 1e-9);
+    assert.ok(below.treeFit < 0.5);
+    near(at(wetter(c, 0.85)).treeFit, 0, 1e-9);
+    near(at(wetter(c, 1.15)).treeFit, 1, 1e-9);
+    assertGradual(Array.from({ length: 101 }, (_, i) => at(wetter(c, 0.8 + i * 0.004), july)), 0.03, name);
+  }
+});
+
+test('the need that is met least decides about trees, and needs do not add up', () => {
+  // At the limit of warmth and at that of rain.
+  const both = at({ ...cool, t: [...cold, 1, 10, 10, 10, 10, 10, ...cold.slice(2)] });
+  assert.equal(both.trees, true);
+  near(both.treeFit, 0.5, 1e-9);
+});
+
+/** A mean of 20 degrees, so that the limits are 400, 540 and 680 mm. swing is April to September over the rest. */
+const shared = (year: number, inApril: number, swing = 10): Climate => {
+  const summer = (month: number) => month >= 3 && month < 9;
+  return climate(every(20).map((t, month) => t + (summer(month) ? swing : -swing) / 2), every(year / 6).map((rain, month) => rain * (summer(month) ? inApril : 1 - inApril)));
+};
+
+test('trees and their fit have the same limit of dryness, also where the season of the rain changes it', () => {
+  const sameSide = (c: Climate, what: string) => {
+    const A = aridityOf(c), fit = aridityFitOf(c);
+    assert.ok(A >= 1 ? fit >= 0.5 - 1e-9 : fit <= 0.5 + 1e-9, `${what}: A of ${A} and a fit of ${fit}`);
+  };
+  for (const swing of [10, 0.5, 0, -0.5, -10]) for (let share = 0.2; share <= 0.8; share += 0.005) for (let year = 300; year <= 800; year += 10) {
+    sameSide(shared(year, share, swing), `${year} mm, ${share} from April, swing ${swing}`);
+  }
+  // Beside both steps A passes 1 at one amount of rain, and so does the fit.
+  for (const [share, limit] of [[0.29, 400], [0.31, 540], [0.69, 540], [0.71, 680]] as const) {
+    near(aridityOf(shared(limit, share)), 1, 1e-9);
+    near(aridityFitOf(shared(limit, share)), 0.5, 1e-9, `share of ${share}`);
+    assert.ok(aridityFitOf(shared(limit - 5, share)) < 0.5 && aridityFitOf(shared(limit + 5, share)) > 0.5);
+  }
+  // Rain that is enough without a season and not with it, just where A jumps.
+  const [even, inSummer] = [0.695, 0.705].map(share => at(shared(600, share)));
+  assert.deepEqual([even!.trees, inSummer!.trees], [true, false]);
+  assert.ok(even!.treeFit > 0.5 && inSummer!.treeFit < 0.5 && even!.treeFit - inSummer!.treeFit < 0.05);
+  // Between them the number without jumps can be over 1 where A is not, and trees do not follow it.
+  const dry = shared(500, 0.31);
+  assert.ok(aridityOf(dry) < 1 && humidityOf(dry) > 1 && at(dry).treeFit < 0.5 && !at(dry).trees);
+});
+
+test('the fit of trees does not jump where the limit of dryness does', () => {
+  const steady = (climates: Climate[], what: string) => climates.slice(1).forEach((c, i) => {
+    const last = aridityFitOf(climates[i]!), next = aridityFitOf(c);
+    assert.ok(Math.abs(next - last) < 0.03, `${what}, step ${i}: ${last} to ${next}`);
+  });
+  for (const year of [420, 500, 600, 660]) {
+    steady(Array.from({ length: 501 }, (_, i) => shared(year, i / 500)), `${year} mm by season`);
+    // The summer changes its half of the year.
+    for (const share of [0.2, 0.7, 0.8]) steady(Array.from({ length: 401 }, (_, i) => shared(year, share, i / 100 - 2)), `${year} mm, ${share} by half`);
+  }
+});
+
+test('without rain there are no trees, even where nothing counts as dry', () => {
+  const summit = [-26, -24, -16, -6, 4, 11, 12, 10, 2, -8, -19, -24];
+  for (const c of [climate(summit, every(0)), climate(summit, every(0.1)), climate(every(20), every(0)), climate(summit.map(t => t + 0.5), every(0))]) {
+    const { trees, treeFit, leaf } = at(c, july);
+    assert.deepEqual([trees, treeFit, leaf], [false, 0, 0]);
+  }
+});
+
+test('where trees thin out for want of rain, their leaves and the winter look go with them', () => {
+  const steps = Array.from({ length: 301 }, (_, i) => wetter(monsoon, 0.3 + i * 0.001)), [summer, winter] = [july, december].map(date => steps.map(c => at(c, date)));
+  assertGradual(summer!, 0.02, 'summer');
+  assertGradual(winter!, 0.02, 'winter');
+  for (const season of summer!) near(season.leaf, season.treeFit, 1e-9);
+  for (const season of winter!) near(season.winter, season.treeFit, 1e-9);
+  assert.deepEqual([summer![0]!.leaf, summer!.at(-1)!.leaf, winter![0]!.winter, winter!.at(-1)!.winter], [0, 1, 0, 1]);
 });
 
 test('a dry and cold winter keeps its accepted look everywhere', () => {

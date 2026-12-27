@@ -28,14 +28,21 @@ const mix = (from: number, to: number, part: number) => from + (to - from) * par
 
 /**
  * How much of the accepted winter look holds on the four dates, 0 where not listed. Its
- * transitions are smooth steps: over 18 to 22 °C of the warmest month, which is 19.53 at
- * w05 and 18.60 at w12, and over 11 to 7 °C of T30, which is 9.41 and 10.60 at the two
- * spots of ywtown in April.
+ * transitions are smooth steps: over 18 to 22 °C of the warmest month, which is 18.60 at
+ * w12, and over 11 to 7 °C of T30, which is 9.41 and 10.60 at the two spots of ywtown in
+ * April. At w05, with 19.53 °C, it does not count as no trees stand there.
  */
 const winterShare: Readonly<Record<string, readonly [number, number, number, number]>> = {
-  w05: [0.326, 0.326, 0, 0.326], w12: [0.061, 0.061, 0, 0.061],
+  w12: [0.061, 0.061, 0, 0.061],
   f1t: [1, 0, 0, 1], ywtownt: [1, 0.349, 0, 1], 'ywtown-at': [1, 0.027, 0, 1], 'gwsea-at': [1, 0, 0, 1],
 };
+
+const step = (from: number, to: number, x: number) => { const part = (x - from) / (to - from); return part * part * (3 - 2 * part); };
+/**
+ * How far trees fit where the trial had them in full. At w15 545.24 mm fall in a year and 500
+ * are the least, on a smooth step from 85 to 115 %. At w07 it is too little.
+ */
+const treeShare: Readonly<Record<string, number>> = { w07: 0, w15: step(0.85, 1.15, 545.24 / 500) };
 
 test('the table has the means of 1991 to 2020 for all land in at most 0.6 MB', () => {
   assert.deepEqual([grid.from, grid.to, grid.count], [1991, 2020, 67_420]);
@@ -66,30 +73,28 @@ test('every site has its season on the four dates', () => {
     const winter = winterShare[spot.id]?.[date] ?? 0;
     near(season.winter, winter, 0.002, `${what} winter`);
     near(season.green, green * (1 - winter), 0.007, `${what} green`);
-    // w05 and w07 are near a limit for trees, where the trial switched. The next test has w07.
-    if (spot.id !== 'w05' && spot.id !== 'w07') near(season.leaf, leaf * (1 - winter), 0.007, `${what} leaf`);
+    near(season.leaf, leaf * (treeShare[spot.id] ?? 1) * (1 - winter), 0.007, `${what} leaf`);
     // Over deep snow the accepted line does not count, and between 14 and 25 mm there is a test of its own.
     if (winter === 0 || snowWater >= 25) near(season.snowLine, snowLine, 1.5, `${what} snow line`);
     else if (snowWater <= 14) near(season.snowLine, mix(snowLine, 3500, winter), 6, `${what} snow line`);
   });
 });
 
-test('trees by the limits of phase 1: 10 degrees, A of 1 and 150 mm in the warm months', () => {
-  // Phase 2 asks for more rain where the summer is dry, which changes w07. All that
-  // hangs on it is in this test.
+test('trees by their four limits: 10 degrees, A of 1, 150 mm in the warm months and 250 to 500 mm in a year', () => {
   const trees: Record<string, boolean> = {
-    w01: true, w02: false, w03: true, w04: true, w05: false, w06: false, w07: true, w08: false, w09: false, w10: false,
+    w01: true, w02: false, w03: true, w04: true, w05: false, w06: false, w07: false, w08: false, w09: false, w10: false,
     w11: true, w12: true, w13: false, w14: true, w15: true, f1t: true, ywtownt: true, 'ywtown-at': true, 'gwsea-at': true,
   };
   for (const date of surveyDates.keys()) assert.deepEqual(Object.fromEntries(surveySites.map(spot => [spot.id, seasonAt(spot, date).trees])), trees);
-  assert.deepEqual([seasonAt(site('w07'), july).group, seasonAt(site('w09'), july).group], [3, 7]);
-  // About 176 mm fall in the warm months of w07 if those of 4 to 6 degrees count in part. So its trees have six sevenths of their leaves.
-  for (const date of [april, july]) near(seasonAt(site('w07'), date).leaf, site('w07').seasons[date]![4] * 6 / 7, 0.02, 'w07 leaf');
+  // Only the rain of the year keeps them away from w07, with 417.68 of 500 mm. Its class stays and its group is steppe.
+  const { class: name, group, treeFit, A, Rw, Tmax } = seasonAt(site('w07'), july);
+  assert.deepEqual([name, group, treeFit, A >= 1, Rw >= 150, Tmax >= 10], ['Dsa', 7, 0, true, true, true]);
+  assert.equal(seasonAt(site('w09'), july).group, 7);
 });
 
 test('sites close to a limit are on its right side', () => {
   const at = (id: string) => seasonAt(site(id), july);
-  // Steppe by 2 % of rain, and forest by 21 %.
+  // Steppe by 2 % of rain, and forest by 21 % and by 9 % over the least rain of a year.
   const [w05, w15] = [at('w05'), at('w15')];
   assert.ok(w05.A > 0.97 && w05.A < 1 && w05.class === 'BSk' && w05.group === 7);
   assert.ok(w15.A > 1 && w15.class === 'Csa' && w15.group === 6);
