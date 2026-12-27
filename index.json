@@ -247,19 +247,6 @@
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
     },
-    "261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree": {
-      "registered_at": "2026-12-14T06:59:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T05:57:27Z",
-        "impl": {
-          "branch": "impl/develop/fetal-tutor-deed"
-        }
-      }
-    },
     "261214-refactor-legacy-go-testwait-baseline-burndown": {
       "registered_at": "2026-12-14T10:47:58Z"
     },
@@ -315,17 +302,7 @@
       "registered_at": "2026-12-22T21:58:59Z"
     },
     "261224-feat-computer-use-remote-ssh-and-toggle-split": {
-      "registered_at": "2026-12-24T14:42:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-27T05:55:37Z",
-        "impl": {
-          "branch": "impl/develop/saga-chewy-carry"
-        }
-      }
+      "registered_at": "2026-12-24T14:42:50Z"
     },
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
@@ -555,19 +532,6 @@
     },
     "261227-bug-expired-exec-notice-keeps-view-output-button": {
       "registered_at": "2026-12-26T23:37:54Z"
-    },
-    "261227-bug-gallery-narrow-deeplink-scroll-clamped-above-pane": {
-      "registered_at": "2026-12-27T00:57:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T06:28:08Z",
-        "impl": {
-          "branch": "impl/develop/void-plant-silo"
-        }
-      }
     },
     "261227-bug-gallery-page0-bottom-wheel-flip-pill-missing": {
       "registered_at": "2026-12-27T07:07:12Z"
