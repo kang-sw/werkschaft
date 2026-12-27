@@ -95,8 +95,10 @@ export function createProcessTree(doc: Document, tr: Translator) {
   icon(search, "search");
   const input = add(search, "input");
   input.type = "search";
-  input.placeholder = tr("js.tasks.process.search");
-  input.setAttribute("aria-label", input.placeholder);
+  input.placeholder = tr("js.tasks.process.search_hint");
+  const searchLabel = tr("js.tasks.process.search");
+  input.setAttribute("aria-label", searchLabel);
+  search.setAttribute("title", searchLabel);
   const expand = add(filters, "button", "expand");
   const expandIcon = icon(expand, "expand");
 
@@ -244,7 +246,7 @@ export function createProcessTree(doc: Document, tr: Translator) {
     text(notice, [
       tree.truncated || tree.processes.length > PROCESS_LIMIT ? tr("js.tasks.process.truncated") : "",
       tree.attribution === "degraded" ? tr("js.tasks.process.degraded") : "",
-    ].filter(Boolean).join(" · "));
+    ].filter(Boolean).map(part => part.replaceAll(" ", "\u00a0")).join("\u00a0· "));
     if (!failure) model.update(tree.processes);
     render();
   }
