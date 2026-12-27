@@ -684,6 +684,7 @@ func waitPiEffortSendLeg(t *testing.T, f *piEffortFixture) {
 	})
 	assertPiEffortCancelNotAdmitted(t, f)
 	f.releaseSecondPromptAck()
+	f.waitSecondPromptAck()
 	f.quiesce(f.id)
 	assertPiEffortCancelNotAdmitted(t, f)
 }
@@ -757,6 +758,7 @@ func TestPiRPCEffortRunnerCancelSendLateStartAfterCancel(t *testing.T) {
 		return s.sendDone && s.abortPending && !s.sdkStarted
 	})
 	f.releaseSecondPromptAck()
+	f.waitSecondPromptAck()
 	f.quiesce(f.id)
 	f.emitSecondAgentStart()
 	f.waitCancelSnapshot("late SDK start latched", func(s piEffortCancelSnapshot) bool {
@@ -825,4 +827,55 @@ func TestPiRPCEffortRunnerCancelSendAbortBeforeAnyStartRetiresProcess(t *testing
 	assertPiEffortCancelNotAdmitted(t, f)
 	f.releaseAbort()
 	assertPiEffortRetiredFenceSettled(t, f)
+}
+
+// Causal forced-interleaving regression for Race 3: hold the async second
+// prompt ack goroutine until after the failed abort retires and stops the
+// holder, then release it. The late write must neither panic nor fail the test.
+func TestPiRPCEffortRunnerCancelSendLateAckAfterStopDoesNotPanic(t *testing.T) {
+	f, _ := startPiEffortCancelledResend(t, piEffortFixtureOptions{
+		effort: "xhigh", blockAbort: true, failAbort: true,
+	})
+	interruptPiEffortCancelledResend(t, f)
+	f.waitCancelSnapshot("cancelled send leg landed before ack release", func(s piEffortCancelSnapshot) bool {
+		return s.sendDone && s.abortPending && !s.abortDone
+	})
+	// Keep promptAckGate held while abort fails and retires/stops the holder.
+	f.releaseAbort()
+	assertPiEffortRetiredFenceSettled(t, f)
+	// Release the late async ack after fakeHolders.Stop removed f.holderID.
+	f.releaseSecondPromptAck()
+	f.waitSecondPromptAck()
+}
+
+type fakeHoldersErrorRecorder struct {
+	testing.TB
+	errors []string
+}
+
+func (r *fakeHoldersErrorRecorder) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func TestFakeHoldersOutDistinguishesStoppedFromNeverCreated(t *testing.T) {
+	rec := &fakeHoldersErrorRecorder{TB: t}
+	fh := newFakeHolders(rec)
+
+	id := fh.add(map[string]any{"kind": "worker"})
+	if err := fh.Stop(id); err != nil {
+		t.Fatalf("Stop(%q): %v", id, err)
+	}
+	// Late output to a holder removed by Stop must be dropped cleanly without
+	// panicking or calling Errorf.
+	fh.out(id, `{"type":"response","success":true}`)
+	if len(rec.errors) != 0 {
+		t.Fatalf("out on stopped holder recorded unexpected errors: %v", rec.errors)
+	}
+
+	// Output to a holder that never existed must fail with a readable message
+	// naming the holder instead of panicking.
+	fh.out("never-created-holder", `{"type":"response","success":true}`)
+	if len(rec.errors) != 1 || !strings.Contains(rec.errors[0], "never-created-holder") {
+		t.Fatalf("out on never-created holder recorded %v, want 1 error naming never-created-holder", rec.errors)
+	}
 }

@@ -585,6 +585,9 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 	owned := map[string]bool{}
 	stillRecovering := map[string]bool{}
 	for _, c := range convs {
+		if c.silent != nil {
+			continue
+		}
 		if scope != allStartup {
 			rec := c.record()
 			if !scope.covers(rec.HolderID) {

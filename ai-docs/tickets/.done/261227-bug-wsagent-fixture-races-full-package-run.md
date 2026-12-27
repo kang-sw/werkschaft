@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: dc064c8546d088a7
 sage-review-completeness-reviewed: dc064c8546d088a7
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Three fixture races make the full wsagent package run fail now and then
@@ -177,3 +178,31 @@ Verification:
     until `wsl-build` reopens.
 - One unfiltered full package run of `./internal/wsagent` (without `-race`) is green.
 - `testwait` ratchet and `go vet` pass without regressing `lead_fake_test.go`'s baseline row.
+
+### Result (b1db96a522) - 2026-12-27
+
+Landed on `impl/develop/five-hunk-royal` (`d4cb6bd25f3f5441dcd32f35827f80add2e7cd74..b1db96a522358e3793c7198faf5bdc1364791ca7`):
+
+- **`a307afbfd1` (Race 1 — production scan gate):** `router_silent.go` defers `startRouterTurn` when `c.r.opts.Holders != nil && !c.r.scanDone()`, preserving `s.prompt` and receipt without taking `c.mu`; `routerLoop` arms `scannedC = c.r.scanned` when `Holders != nil` and clears `scannedC = nil` once closed so the loop never spins. `runner_startup.go` explicitly skips `c.silent != nil` in `reconcileHolders` (explicit counterpart to `conv.do`'s silent refusal). `router_silent_test.go` adds `newGatedScanSilentFixture` (via `fakeHolders.scanHook`) and `TestRouterExploreDefersStartUntilHolderScanCompletes`.
+- **`819bdcdd47` (Races 2 & 3 — fixture synchronization & `fakeHolders.out`):** `pirpc_effort_fixture_test.go` surfaces early `f.receipt` settlement inside `newPiEffortSilentFixture`'s wait (confirming Race 2's root cause was Race 1), tracks async ack/abort goroutines via `sync.WaitGroup` + `promptAckDone`, adds `waitSecondPromptAck`, and registers release+join cleanup both after `h.start()` (before `drain`/`Runner.Close`) and before `h.start()`. `pirpc_effort_runner_test.go` synchronizes `waitPiEffortSendLeg` and `TestPiRPCEffortRunnerCancelSendLateStartAfterCancel`, and adds `TestPiRPCEffortRunnerCancelSendLateAckAfterStopDoesNotPanic` (causal forced interleaving after `fakeHolders.Stop`) and `TestFakeHoldersOutDistinguishesStoppedFromNeverCreated`. `lead_fake_test.go` tracks `stopped` holder IDs in `fakeHolders.Stop` so `fakeHolders.out` drops silently for stopped holders and reports an error (`f.t.Errorf`, no panic) for unknown IDs while leaving `(*fakeHolders).call` and its `261214` testwait baseline row untouched.
+- **`b1db96a522` (Lead-added extra scope — `TestPermissionSelectionLoweringRecovery`):** `permission_runner_test.go` now calls `waitReplaySettled(t, h, st.ID)` after `h.restart()` instead of only `h.quiesce(st.ID)`, ensuring startup scan/reattach completes before `h.runner.Restart(st.ID)`.
+
+Verification (at `b1db96a522`):
+
+- Mandatory guards (macOS):
+  - `go vet ./internal/wsagent/...` -> PASS
+  - `go test ./internal/wsagent -run '^TestCommonCodeHasNoHarnessNameBranch$'` -> PASS (1.23s)
+  - `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` -> PASS (977 exact legacy exceptions; no new rows; `lead_fake_test.go (*fakeHolders).call` untouched)
+- Deterministic regression tests (macOS):
+  - `TestRouterExploreDefersStartUntilHolderScanCompletes` -> PASS (3/3 subtests)
+  - `TestPiRPCEffortRunnerCancelSendLateAckAfterStopDoesNotPanic` -> PASS
+  - `TestFakeHoldersOutDistinguishesStoppedFromNeverCreated` -> PASS
+  - `TestPermissionSelectionLoweringRecovery` -> PASS
+- Under-load repetition comparison (Linux `wsl-build`, 16 concurrent test processes):
+  - Base `d4cb6bd25f` (`exec_down-canary-expiring`): `TestRouterExplore*` (16×`-count=25` = 400 group / 3,600 top-level) had 12 `"holder scan is not complete"` errors (22 FAIL lines); `TestPiRPCEffortRunnerSilent*` (16×`-count=50` = 800 group / 3,200 top-level, `WS_TEST_WAIT_TIMEOUT=3s`) had 5 `prompts=0` failures.
+  - Fixed `b1db96a522` (`exec_rework-clobber-uncrown`, `exec_purchase-ergonomic-preview`): `TestRouterExplore*` (16×`-count=25` = 400 group / 4,000 top-level) -> 0 failures (16/16 procs PASS); `TestPiRPCEffortRunnerSilent*` (16×`-count=50` = 800 group / 3,200 top-level, `WS_TEST_WAIT_TIMEOUT=3s`) -> 0 failures (16/16 procs PASS); `TestPiRPCEffortRunnerCancelSend*` (16×`-count=10` = 160 group / 960 top-level) -> 0 failures, 0 panics (16/16 procs PASS); `TestPermissionSelectionLoweringRecovery` (`-race`, 16×`-count=10` = 160 runs) -> 0/160 failures (16/16 procs PASS).
+- Unfiltered full package runs (`./internal/wsagent` on `wsl-build`, at `b1db96a522`):
+  - Non-race (`exec_jacket-humpback-prissy`, 290s): all ~4,050 runtime tests PASS, 0 panics; sole failure is pre-existing unrelated `TestConvRecStaticGuard` (`ws_tool_loss.go:425`, from `9a3a717f62` prior to base `d4cb6bd25f`).
+  - `-race` (`exec_purchase-ergonomic-preview`, 645s): 0 DATA RACES, 0 panics, 0 failures in Race 1/2/3 or `TestPermissionSelectionLoweringRecovery`; 2 unrelated failures: pre-existing `TestConvRecStaticGuard` (`ws_tool_loss.go:425`) and one-off flake `TestBoardSidecarCompactionReplacementBlockedByNudgeAndRotation/rotation` (passed 10/10 isolated under `-race`, 9.192s, `exec_vanilla-thread-unhappily`).
+- Pre-review: full 4-lens `:large` read-only review (`correctness`, `fit`, `test`, `performance`) over `d4cb6bd25f..b1db96a522` — all 4 clean (0 Critical, 0 Important, 0 escalation signals; receipts recorded on `b1db96a522`). Optional Minor notes retained from review: `router_silent_test.go:717` (`lead generation expiry while scan held` cascades via `CloseConversation` before scan release rather than testing stale `OpenGen` on scan wake) and `:647` (barrier could also wait for `len(c.inboxC) == 0`); `lead_fake_test.go:639` wording (`"never created"` also matches holders removed outside `Stop`); `newGatedScanSilentFixture` duplication (`router_silent_test.go:598`); explicit `c.silent != nil` skip comment (`runner_startup.go:588`); moving `fakeHolders` self-test to `lead_fake_test.go`.
+- Compatibility tier: **T0** (unchanged).
