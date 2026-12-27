@@ -604,7 +604,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:39:45Z"
+        "touched_at": "2026-12-27T05:40:54Z",
+        "impl": {
+          "branch": "impl/develop/retry-thong-usher"
+        }
       }
     },
     "261227-bug-ws-mcp-tests-leak-subreaper-zombies": {
