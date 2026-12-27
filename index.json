@@ -669,19 +669,6 @@
     "261227-feat-scenery-earth-trees": {
       "registered_at": "2026-12-27T13:47:37Z"
     },
-    "261227-feat-task-manager-bgal-docked-panel": {
-      "registered_at": "2026-12-27T12:51:17Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T17:57:32Z",
-        "impl": {
-          "branch": "impl/develop/ovary-dingy-croon"
-        }
-      }
-    },
     "261227-feat-ws-prepare-progressive-unlock-and-proactive-core": {
       "registered_at": "2026-12-27T02:59:59Z"
     },
