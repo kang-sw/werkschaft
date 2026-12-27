@@ -4,3 +4,6 @@ export { wmoToWeatherState, defaultDailySeed, SKY_ARCHETYPES, CONCRETE_ARCHETYPE
 export { createGroundRegistry, defaultGroundRegistry } from './scenery/ground-registry.ts';
 export type { GroundRegistry, AsyncGroundAdapterFactory } from './scenery/ground-registry.ts';
 export type * from './scenery/types.ts';
+export { startPlaceSearch } from './scenery/earth/client.ts';
+export type { PlaceSearch } from './scenery/earth/client.ts';
+export type { PlaceMessage } from './scenery/earth/search.ts';
