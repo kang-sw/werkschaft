@@ -545,6 +545,9 @@
     "261227-bug-audit-compaction-window-memory-unbounded": {
       "registered_at": "2026-12-26T17:52:56Z"
     },
+    "261227-bug-board-snap-deck-reconcile-and-evicted-search-regressions": {
+      "registered_at": "2026-12-27T00:57:41Z"
+    },
     "261227-bug-collapsed-rail-header-overflows-into-worktree-row": {
       "registered_at": "2026-12-27T00:57:29Z"
     },
