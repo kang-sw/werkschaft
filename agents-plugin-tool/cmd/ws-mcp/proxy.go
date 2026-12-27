@@ -39,8 +39,12 @@ import (
 // released its lock and endpoint, for a hosted call that outlived the
 // drain budget (wsdashboard.Daemon.WaitProxy): long enough for a git
 // merge or a ticket close, short enough that a wedged call never leaves a
-// daemon process behind for good.
-const hostedCallLinger = 2 * time.Minute
+// daemon process behind for good. It covers the default 180s
+// prepare.timeout_sec budget for calls that do not opt into drainContext().
+// A call configured above it, up to the 600s cap, may still be cut on reload
+// and has zero margin against Codex's tool_timeout_sec: 600. Waiters that use
+// drainContext() are unaffected.
+const hostedCallLinger = 3*time.Minute + 30*time.Second
 
 // proxy.go hosts the MCP sessions the dashboard daemon serves for the
 // launchers that connect to its MCP route (internal/wsdashboard/proxy.go).

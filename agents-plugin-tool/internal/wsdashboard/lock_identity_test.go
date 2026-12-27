@@ -446,3 +446,63 @@ func TestLockIdentityWakeJSONMixedVersions(t *testing.T) {
 		t.Fatal(current, err)
 	}
 }
+
+func TestLockHostTelemetrySnapshots(t *testing.T) {
+	for _, path := range []string{"http", "modal"} {
+		t.Run(path, func(t *testing.T) {
+			d, s, c := remoteMetricsFixture(t)
+			d.endpoint.Token = "secret"
+			s.p = identityProjector(t, t.TempDir())
+			d.SetLockService(s)
+			identityProfiles(d, map[string]string{"builder": "current"})
+			send := func(frame wslockremote.TelemetryFrame) {
+				sendTelemetry(t, d, LockTelemetryBody{Profile: "builder", Frame: frame})
+			}
+			if path == "modal" {
+				metricsAnswer(t, d, "?scope=modal")
+				call := s.next(t)
+				send = func(frame wslockremote.TelemetryFrame) { call.deliver(t, frame) }
+			}
+			check := func(fresh bool, waiting int, age time.Duration) {
+				t.Helper()
+				got := d.LockHosts()
+				if len(got) != 2 || got[1].Profile != "builder" || got[1].Fresh != fresh || got[1].Waiting != waiting || got[1].Age != age {
+					t.Fatalf("hosts=%+v want builder fresh=%v waiting=%d age=%v", got, fresh, waiting, age)
+				}
+			}
+			frame := identityFrame("current", "pool", 2)
+			send(frame)
+			check(false, 0, 0)
+			frame.Lanes = json.RawMessage(`{}`)
+			send(frame)
+			check(true, 0, 0)
+			c.advance(10 * time.Second)
+			send(frame)
+			c.advance(6 * time.Second)
+			check(true, 0, 0)
+			frame.Lanes = json.RawMessage(`{"build":{"Attempts":[{"ID":"job","Phase":"waiting"}]}}`)
+			send(frame)
+			check(true, 1, 0)
+			c.advance(10 * time.Second)
+			send(frame)
+			c.advance(6 * time.Second)
+			check(true, 1, 0)
+			for _, raw := range []string{"", "null", "[]"} {
+				frame.Lanes = nil
+				if raw != "" {
+					frame.Lanes = json.RawMessage(raw)
+				}
+				send(frame)
+			}
+			frame.Lanes = json.RawMessage(`{}`)
+			frame.ProfileFingerprint = "old"
+			send(frame)
+			c.advance(10 * time.Second)
+			check(false, 0, 16*time.Second)
+			frame.ProfileFingerprint = "current"
+			frame.QueueID = ""
+			send(frame)
+			check(true, 0, 0)
+		})
+	}
+}

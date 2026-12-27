@@ -81,14 +81,14 @@ func foldBarPage(t *testing.T, st *State, path string) {
 	}
 }
 
-// Fold Bar B and the R1-a reply card in Chromium, dark and light: closed
+// Fold Bar B and the compact reply card in Chromium, dark and light: closed
 // folds hold the window at their expanded height; the bar toggles by
 // keyboard with aria-expanded; expand/collapse all and the system toggle are
 // independent and reversible; a jump into a fold reveals its entry; a swap
 // restores the fold state; a further log becomes the tail run; after a
 // narrowing and a widening resize, load older cuts at fresh expanded
 // heights, not ones cached at the old width; the reply
-// card keeps its 26px rails and the shared clock gutter. Toggles and loads
+// clock sits beside the quote or the first line of prose. Toggles and loads
 // are measured (DOM mutations, forced layouts, requests). Needs
 // Playwright. WS_FOLD_BAR_SHOTS=<dir> saves dark/light captures
 // and the mockup references beside them.

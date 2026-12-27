@@ -1,8 +1,8 @@
 // args: three.html four.html resize.html mockup.html [shots]. Fold Bar B and
-// the R1-a reply card (history_fold_bar_browser_test.go): window accounting
+// the compact reply card (history_fold_bar_browser_test.go): window accounting
 // at the expanded height (also across resizes), keyboard toggles with
 // aria-expanded, expand/collapse all, the system toggle, jump reveal, swap
-// restore, the live-tail run, the reply rails and clock gutter, plus
+// restore, the live-tail run, the reply insets and inline clocks, plus
 // measurements of each toggle and load.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -97,21 +97,21 @@ async function rails(p) {
     const replies = [...document.querySelectorAll(sel + ' .history-live .wb-reply')];
     const about = replies.find(n => n.querySelector('.wb-rabout')), plain = replies.find(n => !n.querySelector('.wb-rabout'));
     const card = r(about.querySelector('.wb-rcard')), body = about.querySelector('.wb-rbody'), raq = about.querySelector('.wb-raq');
-    // Every log folds into a run, so the gutter reference is the live
-    // tail's log measured with its run open.
-    const tail = document.querySelector(sel + ' details[data-tf="L"]'), was = tail.open;
-    tail.open = true;
-    const log = tail.querySelector('.wb-entry.agent'), logAt = r(log.querySelector('.entry-at')).left;
-    tail.open = was;
+    const icon = r(about.querySelector('.wb-rqi'));
+    const stamp = r(about.querySelector('.wb-rabout > .wb-rstamp .entry-at'));
     const pcard = r(plain.querySelector('.wb-rcard'));
+    const plainStamp = r(plain.querySelector('.wb-rrow > .wb-rstamp .entry-at'));
     return {
-      pad: getComputedStyle(about.querySelector('.wb-rcard')).paddingLeft,
-      qi: r(about.querySelector('.wb-rqi')).left - card.left,
+      pad: getComputedStyle(about).paddingLeft,
+      qi: icon.left + icon.width / 2 - card.left,
       body: r(body).left - card.left,
       right: card.right - r(body).right,
       plain: r(plain.querySelector('.wb-rbody')).left - pcard.left,
       plainRight: pcard.right - r(plain.querySelector('.wb-rbody')).right,
-      clock: r(about.querySelector('.rat .entry-at')).left - logAt,
+      clock: stamp.width > 0 && icon.right < stamp.left && stamp.right < r(raq).left &&
+        stamp.top < icon.bottom && stamp.bottom > icon.top,
+      plainClock: plainStamp.width > 0 && Math.abs(plainStamp.left - pcard.left - 16) <= 1,
+      clocks: replies.map(n => n.querySelectorAll('.entry-at').length),
       italic: getComputedStyle(raq).fontStyle,
       aboutText: raq.textContent, aboutMarkup: raq.children.length,
       aboutKids: [...about.querySelector('.wb-rabout').children].map(n => n.tagName.toLowerCase()),
@@ -177,19 +177,31 @@ async function rails(p) {
       res.loadOlder = await measure(b, p, () => p.click(T + ' .history-gap [data-load="up"]'));
       const loaded = await shape(p);
       assert(loaded.folds.length === 4 && loaded.gapRows === 0, scheme + ' load older admits fold A ' + JSON.stringify(loaded));
-      // The R1-a card (both replies now live): 14px padding, ? icon / prose on
-      // the 26px rail, the same space on the right, the clock in the gutter.
+      // Prose aligns with the icon centre. The clock leads the quote or plain text.
       const rl = res.rails = await rails(p);
-      assert.equal(rl.pad, '14px', scheme + ' card padding');
-      [['qi', rl.qi], ['body', rl.body], ['right', rl.right], ['plain', rl.plain], ['plainRight', rl.plainRight]].forEach(([k, v]) => assert(Math.abs(v - 26) <= 1, `${scheme} ${k} rail ${v}px != 26px`));
-      assert(Math.abs(rl.clock) <= 1, scheme + ' reply clock leaves the gutter by ' + rl.clock + 'px');
+      assert.equal(rl.pad, '12px', scheme + ' card padding');
+      [['qi', rl.qi], ['body', rl.body], ['right', rl.right], ['plain', rl.plain], ['plainRight', rl.plainRight]].forEach(([k, v]) => assert(Math.abs(v - 16) <= 1, `${scheme} ${k} rail ${v}px != 16px`));
+      assert.deepEqual(rl.clocks, [1, 1], scheme + ' one clock per reply');
+      assert(rl.clock && rl.plainClock, scheme + ' inline clocks ' + JSON.stringify(rl));
       assert(rl.italic === 'italic' && rl.aboutText.includes('<b>fold</b>') && rl.aboutMarkup === 0, scheme + ' escaped italic about ' + JSON.stringify(rl));
-      assert.deepEqual(rl.aboutKids, ['svg', 'span'], scheme + ': the quote holds only the ? icon and the question');
+      assert.deepEqual(rl.aboutKids, ['svg', 'span', 'span'], scheme + ': question icon, clock and question');
       assert.deepEqual(rl.md, { strong: true, li: 2, wref: true }, scheme + ' compact Markdown with a wref');
       if (shots) {
         await p.mouse.move(0, 0);
         await p.locator(T + ' .history-live .wb-reply:has(.wb-rabout)').screenshot({ path: path.join(shots, `reply-${scheme}.png`) });
       }
+      // Long unbroken text wraps within the quote and clips after four lines.
+      const quote = await p.evaluate(sel => {
+        const well = document.querySelector(sel + ' .wb-rabout'), text = well.querySelector('.wb-raq');
+        const original = text.textContent;
+        text.textContent = 'x'.repeat(1024);
+        const css = getComputedStyle(well);
+        const lines = (well.clientHeight - parseFloat(css.paddingTop)) / parseFloat(css.lineHeight);
+        const clipped = well.scrollHeight > well.clientHeight && well.scrollWidth <= well.clientWidth;
+        text.textContent = original;
+        return { lines, clipped };
+      }, T);
+      assert(quote.clipped && Math.abs(quote.lines - 4) < 0.1, scheme + ' quote clamp ' + JSON.stringify(quote));
       // No idle frame loop once settled.
       await p.waitForTimeout(300);
       const raf0 = await p.evaluate(() => window.__raf);

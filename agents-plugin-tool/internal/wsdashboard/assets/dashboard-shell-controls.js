@@ -209,16 +209,25 @@
     shCamMount().then(function (ctl) { if (ctl) ctl.capture(target, entry); });
   }
   if (shCamBtn) {
-    shCamBtn.addEventListener("click", function (e) { e.preventDefault(); shCamToggle(); });
-    doc.addEventListener("ws-shell-route", shCamSync);
-    if (window.wsWindowCamera && typeof window.wsWindowCamera.onEvent === "function") {
+    // A host may install its bridge after this script ran, so every late
+    // signal binds the camera events (once) and re-derives the button.
+    var shCamBound = false;
+    var shCamBind = function () {
+      var cam = window.wsWindowCamera;
+      if (shCamBound || !cam || typeof cam.onEvent !== "function") return;
+      shCamBound = true;
       // Page-lifetime subscription: the shell document and its preload
       // listener share a lifetime.
-      window.wsWindowCamera.onEvent(function (ev) {
+      cam.onEvent(function (ev) {
         if (ev && ev.type === "shortcut") shCamShortcut(ev.target);
       });
-    }
-    shCamSync();
+    };
+    var shCamRefresh = function () { shCamBind(); shCamSync(); };
+    shCamBtn.addEventListener("click", function (e) { e.preventDefault(); shCamToggle(); });
+    doc.addEventListener("ws-shell-route", shCamRefresh);
+    window.addEventListener("werkschaft-update-ready", shCamRefresh);
+    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", shCamRefresh, { once: true });
+    shCamRefresh();
   }
 
   var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({

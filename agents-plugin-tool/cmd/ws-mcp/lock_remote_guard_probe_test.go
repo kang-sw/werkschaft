@@ -25,6 +25,9 @@ func TestRemoteGuardProbeInFlightFencesImmediately(t *testing.T) {
 		{"glob", "APP-7.EXE", "app-*", func(s *wslockremote.Control) { s.GuardProcessGlobs = []string{"app-*"} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if runInProbeChild(t) {
+				return
+			}
 			clock := newControllerTimerClock(time.Unix(1000, 0))
 			var active atomic.Bool
 			lister := guardListerFunc(func() ([]string, error) {
@@ -51,6 +54,9 @@ func TestRemoteGuardProbeInFlightFencesImmediately(t *testing.T) {
 }
 
 func TestRemoteGuardGlobProbeWatcherErrorsThenMatch(t *testing.T) {
+	if runInProbeChild(t) {
+		return
+	}
 	clock := newControllerTimerClock(time.Unix(1000, 0))
 	globs := []string{"app-*"}
 	var mode atomic.Int32

@@ -100,10 +100,12 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 
 /* item card: filled role header + plain body */
 .card { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
-.cbar { display: flex; align-items: center; gap: 8px; padding: 3px 6px 3px 10px; min-height: 28px; }
+/* Float the actions before the title so later lines use the full width. */
+.cbar { display: flow-root; padding: 3px 6px 3px 10px; line-height: 22px; border-radius: 10px 10px 0 0; }
+.wb-asks .cbar > .wb-acts { display: inline-flex; float: right; align-items: center; gap: 2px; height: 22px; margin-left: 10px; white-space: nowrap; }
 .card.policy .cbar { background: var(--wb-policy); color: var(--wb-on-policy); }
 /* head: id and chips lead the title inline, so a wrapped title line returns to the left edge */
-.cbar .head { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cbar .head { overflow-wrap: anywhere; }
 .cbar .head > :not(.title) { margin-right: 6px; }
 .cbar .id { font-size: 12px; font-weight: 700; opacity: .85; }
 .cbar .cls { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; opacity: .8; }
@@ -253,12 +255,62 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 /* The full page's open asks stack after the history (.wb-asks), in
    creation order. Each card's history chip (.wb-askjump) links to the line
    where it was asked. */
-.tbody.wb-asks > .checks { margin: 0; }
-.wb-askjump { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 1; color: var(--wb-muted-fg); text-decoration: none; white-space: nowrap; }
+.tbody.wb-asks { padding: 4px 16px 12px; }
+@media (max-width: 560px) { .tbody.wb-asks { padding-inline: 10px; } }
+.wb-asks .card.policy { background: var(--wb-turn); }
+.wb-asks .card.policy > .cbody { padding: 9px 11px 11px; }
+.wb-asks .cbody .ctx { margin-bottom: 9px; font-size: 12.5px; color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }
+.wb-asks .opts { gap: 5px; }
+.wb-asks .opt { padding: 5px 9px; font-size: 12.5px; line-height: 1.5; }
+.tbody.wb-asks > .checks { margin: 0; padding: 2px; border-radius: 10px; background: var(--wb-turn); }
+.tbody.wb-asks > .acks { display: flex; flex-direction: column; gap: 6px; padding: 0; overflow: visible; background: transparent; }
+.wb-asks .arow[id^="item-"] { padding-right: 0; border-top: 0; border-radius: 10px; background: var(--wb-turn); }
+.wb-asks .arow[id^="item-"]:has(:where(.tag.technical)) { --band: color-mix(in srgb, var(--wb-technical) var(--wb-kind-tint), var(--wb-turn)); --on-band: var(--wb-fg); }
+.wb-asks .arow[id^="item-"]:has(:where(.tag.announced)) { --band: color-mix(in srgb, var(--wb-announced) var(--wb-kind-tint), var(--wb-turn)); --on-band: var(--wb-fg); }
+.wb-asks .arow[id^="item-"] .atext > .head { position: relative; z-index: 1; border-radius: 10px 10px 0 0; background: var(--band, var(--wb-muted)); color: var(--on-band, var(--wb-fg)); }
+.wb-asks .arow[id^="item-"] .head > .id { color: inherit; }
+.wb-asks .arow[id^="item-"] .head .wbref { background: color-mix(in srgb, currentColor 16%, transparent) !important; color: inherit !important; box-shadow: none !important; }
+.wb-asks .arow[id^="item-"] .head code { background: color-mix(in srgb, currentColor 16%, transparent); color: inherit; }
+.wb-asks .arow > .item-actions > .btn.mini:where(:not([aria-pressed="true"])) { color: var(--on-band, var(--wb-fg)); opacity: 1; }
+.wb-asks :is(.arow, .ckrow)[id^="item-"] .item-body { padding: 8px 10px 10px 32px; }
+.wb-asks :is(.arow, .ckrow)[id^="item-"] .item-body:empty { padding: 0; }
+
+/* Open rows place the box over the first line and float the controls. */
+.wb-asks :is(.arow, .ckrow)[id^="item-"] { display: flow-root; position: relative; padding-right: 0; }
+.wb-asks :is(.arow, .ckrow)[id^="item-"] > label::before { display: none; }
+.wb-asks :is(.arow, .ckrow)[id^="item-"] > label > input { position: absolute; z-index: 2; top: 8px; left: 10px; margin: 0; }
+.wb-asks :is(.arow, .ckrow)[id^="item-"] .atext > .head { display: block; padding: 4px 8px 4px 32px; line-height: 22px; }
+.wb-asks :is(.arow, .ckrow)[id^="item-"] > .item-actions { position: relative; z-index: 2; float: right; display: flex; flex-wrap: nowrap; height: 22px; padding: 0; margin: 4px 8px 0 10px; white-space: nowrap; }
+.wb-asks .arow[id^="item-"] > .item-actions > .wb-askjump { color: var(--on-band, var(--wb-fg)); opacity: 1; }
+
+/* held items recede: no kind colour, the canvas behind, grey faded text. Only
+   the release control stays at full strength, as a filled chip naming itself */
+.wb-asks :is(.card.policy, .arow[id^="item-"], .ckrow[id^="item-"]).wb-held { --band: color-mix(in srgb, var(--wb-muted) 30%, transparent); --on-band: var(--wb-muted-fg); background: color-mix(in srgb, var(--wb-turn) 35%, var(--wb-bg)); box-shadow: none; }
+.wb-asks .card.policy.wb-held > .cbar { background: var(--band); color: var(--on-band); }
+.wb-asks :is(.card.policy.wb-held > .cbar > .head, .card.policy.wb-held > .cbody, :is(.arow, .ckrow).wb-held .atext > :is(.head, .item-body), .wb-held > .item-views) { filter: grayscale(1); opacity: .4; transition: opacity .15s; }
+.wb-asks .card.policy.wb-held > .cbar > .wb-acts > :is(.wb-askjump, .note-toggle),
+.wb-asks :is(.arow, .ckrow).wb-held > .item-actions > :is(.wb-askjump, .no-toggle, .note-toggle),
+.wb-asks :is(.arow, .ckrow).wb-held > label > input { filter: grayscale(1); opacity: .4; }
+.wb-asks :is(.card.policy, .arow, .ckrow).wb-held:is(:hover, :focus-within) :is(.cbar > .head, .cbody, .atext > .head, .atext > .item-body, .item-views, .wb-acts > :is(.wb-askjump, .note-toggle), .item-actions > :is(.wb-askjump, .no-toggle, .note-toggle), label > input) { opacity: .72; }
+.wb-asks :is(.card.policy, .arow, .ckrow).wb-held .wb-hold-toggle[aria-pressed="true"] { display: inline-flex; flex: none; align-items: center; gap: 4px; width: auto; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); opacity: 1; filter: none; font: 600 11px/22px var(--wb-sans); transition: none; }
+.wb-asks :is(.card.policy, .arow, .ckrow).wb-held .wb-hold-toggle[aria-pressed="true"]::after { content: attr(aria-label); }
+
+/* kind name badges become icons (title and aria-label keep the name) */
+.wb-kind { display: inline-flex; flex: none; align-items: center; vertical-align: -2px; }
+/* Leave a real space before the title for copied text, inside the 6px gap. */
+.arow .ack .head > .wb-kind { margin-right: calc(6px - .25em); }
+.cbar .wb-kind { color: inherit; }
+.cbar .cls, .head:has(> .wb-kind) > .tag { display: none; }
+.wb-askjump { position: relative; align-self: center; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 22px; color: var(--wb-muted-fg); text-decoration: none; white-space: nowrap; }
 .wb-askjump:hover { color: var(--wb-fg); background: var(--wb-muted); }
 .wb-askjump .i { width: 12px; height: 12px; }
-.wb-askjump .entry-at { font: 11px var(--wb-mono); }
-.wb-askjump .wb-askre { margin-left: 2px; }
+/* a re-asked item shows one clock, the latest re-ask, marked by a dot; the
+   overlay's tooltip keeps both times */
+.wb-askjump time.entry-at { display: inline-block; contain: none; min-inline-size: 0; font: 11px/22px var(--wb-sans); font-variant-numeric: tabular-nums; }
+.wb-askjump:has(> .wb-askre) > .entry-at { display: none; }
+.wb-askjump .wb-askre { display: inline-flex; align-items: center; margin: 0; font-size: 0; }
+.wb-redot { display: block; position: absolute; inset: 0; border-radius: inherit; }
+.wb-redot::after { content: ""; position: absolute; left: 4px; top: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--wb-primary); box-shadow: 0 0 0 1.5px var(--wb-card); }
 .cbar .wb-askjump { color: inherit; opacity: .85; }
 .cbar .wb-askjump:hover { color: inherit; opacity: 1; background: rgb(255 255 255 / .16); }
 .arow > .wb-askjump, .ckrow > .wb-askjump { margin-top: 7px; }

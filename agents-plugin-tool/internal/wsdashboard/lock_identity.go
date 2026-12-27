@@ -2,7 +2,9 @@ package wsdashboard
 
 import (
 	"reflect"
+	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wslockview"
@@ -46,11 +48,31 @@ func (d *Daemon) bindLockIdentity(svc LockService) {
 	}
 }
 
+// LockHosts reads one configuration generation, including profiles that have
+// no telemetry or whose projector failed to open.
+func (d *Daemon) LockHosts() []execjob.LockHost {
+	d.lockIdentityMu.Lock()
+	defer d.lockIdentityMu.Unlock()
+	names := d.lockProfiles.Load()
+	if names == nil || len(*names) == 0 {
+		return nil
+	}
+	var p *wslockview.Projector
+	if svc := d.LockService(); svc != nil {
+		p = svc.LockProjection()
+	}
+	now := time.Now
+	if d.lockMetrics != nil {
+		now = d.lockMetrics.clock.now
+	}
+	return p.CachedLockHosts(*names, now)
+}
+
 // Observe only captured, current-generation evidence. All operations here read
 // RAM or enqueue an actual delta; SQLite writes run on the projector's writer.
 // Never call while holding the metrics mutex.
-func (d *Daemon) observeLockIdentity(profile string, frame wslockremote.TelemetryFrame, memo *lockIdentityMemo) {
-	if frame.ProfileFingerprint == "" || frame.QueueID == "" {
+func (d *Daemon) observeLockTelemetry(profile string, frame wslockremote.TelemetryFrame, sample lockLaneSample, memo *lockIdentityMemo) {
+	if frame.ProfileFingerprint == "" || (frame.QueueID == "" && sample.lanes == nil) {
 		return
 	}
 	d.lockIdentityMu.Lock()
@@ -64,6 +86,14 @@ func (d *Daemon) observeLockIdentity(profile string, frame wslockremote.Telemetr
 	}
 	p := svc.LockProjection()
 	if p == nil {
+		return
+	}
+	// The identity memo suppresses repeat declarations only. An identical
+	// full snapshot (even {}) renews the host observation on every frame.
+	if sample.lanes != nil {
+		p.ObserveRemoteLanes(profile, frame.ProfileFingerprint, sample.lanes, sample.at)
+	}
+	if frame.QueueID == "" {
 		return
 	}
 	if memo == nil {

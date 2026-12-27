@@ -47,10 +47,20 @@ func claudeLeadPluginArgs(spec StartSpec) ([]string, error) {
 // with neither is refused, naming why its ws-mcp did not resolve
 // (LeadSpec.WSMCPErr): without a ws plugin it would have no ws tools.
 func claudeLeadMCPArgs(spec StartSpec) ([]string, error) {
+	raw, err := claudeLeadMCPConfig(spec, false)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--mcp-config", string(raw)}, nil
+}
+
+// claudeLeadMCPConfig is the --mcp-config document of claudeLeadMCPArgs.
+// staticAuth is claudeHTTPServer's.
+func claudeLeadMCPConfig(spec StartSpec, staticAuth bool) ([]byte, error) {
 	var entry map[string]any
 	switch {
 	case spec.MCPSession != nil:
-		entry = claudeHTTPServer(spec.MCPSession.URL)
+		entry = claudeHTTPServer(spec.MCPSession.URL, spec.MCPSession.Token, staticAuth)
 	case spec.WSMCP != nil:
 		entry = map[string]any{"type": "stdio", "command": spec.WSMCP.Command, "args": spec.WSMCP.Args, "env": spec.WSMCP.Env}
 	default:
@@ -60,11 +70,7 @@ func claudeLeadMCPArgs(spec StartSpec) ([]string, error) {
 		}
 		return nil, fmt.Errorf("claude lead: no ws-mcp to attach: %w", cause)
 	}
-	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{ReservedMCPServer: entry}})
-	if err != nil {
-		return nil, err
-	}
-	return []string{"--mcp-config", string(raw)}, nil
+	return json.Marshal(map[string]any{"mcpServers": map[string]any{ReservedMCPServer: entry}})
 }
 
 // claudeLeadEnabledPlugins merges plugin entries in Claude's user, project,

@@ -81,8 +81,18 @@ func sessionIsChild(s Session, cardBound func(string) bool, agents AgentHost) bo
 // a hosted lead records its conversation close. Terminal handoff clears Hosted,
 // and an external MCP shutdown or worker retirement can also set EndedAt.
 func DeriveSessionLifecycle(reg Registration, hidden bool, now time.Time) SessionLifecycle {
+	live := false
 	if !reg.Hosted {
-		if !reg.Live(now) {
+		live = reg.Live(now)
+	}
+	return deriveSessionLifecycleWithLive(reg, hidden, live)
+}
+
+// deriveSessionLifecycleWithLive is DeriveSessionLifecycle for a caller that
+// already evaluated reg.Live. live is read only when reg is not hosted.
+func deriveSessionLifecycleWithLive(reg Registration, hidden, live bool) SessionLifecycle {
+	if !reg.Hosted {
+		if !live {
 			return SessionPendingDeletion
 		}
 		return SessionActiveOn

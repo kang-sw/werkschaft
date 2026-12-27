@@ -494,6 +494,12 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		if spec.shardLog == nil {
 			spec.shardLog = c.r.opts.Log
 		}
+		if spec.mcpConfigDir == "" && c.r.opts.Dir != "" {
+			spec.mcpConfigDir = mcpConfigTempDir(c.r.opts.Dir)
+		}
+		if spec.mcpConfigInstance == "" {
+			spec.mcpConfigInstance = c.r.instance
+		}
 	}
 	if !attach && spec.Holder != nil {
 		// Fresh holder starts observe runner cancellation between admission

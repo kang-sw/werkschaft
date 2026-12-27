@@ -335,13 +335,13 @@ func TestExecLockedFormattingPreservesUnlockedBytes(t *testing.T) {
 	if got := formatHostedView(v, execjob.Slice{}, ""); got != want {
 		t.Fatalf("unlocked changed:\n%q", got)
 	}
-	if got := formatHostedList([]execjob.HostedView{v}, 0); got != "exec_one-two-three  running  0 bytes  echo payload\n" {
+	if got := formatHostedList([]execjob.HostedView{v}, 0, nil); got != "exec_one-two-three  running  0 bytes  echo payload\n" {
 		t.Fatalf("unlocked list=%q", got)
 	}
 	v.LockDomain, v.LockLane, v.LockProfile, v.LockETA, v.LockNotice = "domain", "build", "remote", "15m", "clamped"
 	v.LockState, v.QueuePosition = "queued", 1
 	lines := "lock_state: queued\nqueue_position: 1\nprofile: remote\neta: 15m\nlock_notice: clamped\n"
-	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0, nil)} {
 		if !strings.Contains(out, lines) {
 			t.Fatalf("missing lock metadata: %s", out)
 		}
@@ -391,13 +391,13 @@ func TestExecLockedEndedOutcomeFormatting(t *testing.T) {
 		FetchStatus: &wslock.FetchStatus{State: wslock.FetchPartial, Fetched: []string{"out/log"}, Missing: []string{"out/bin"}}}
 	v.LockDomain, v.LockLane, v.LockTimeoutSec, v.LockOutcome = "domain", "build", 7, wslock.OutcomeTimeout
 	want := "timeout_sec: 7\nlock_outcome: timeout\nfetch_status: {\"state\":\"partial\",\"fetched\":[\"out/log\"],\"missing\":[\"out/bin\"]}\n"
-	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0, nil)} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("ended metadata missing: %s", out)
 		}
 	}
 	v.EndedAt, v.State, v.LockTimeoutSec = 0, execjob.HostedRunning, 0
-	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0, nil)} {
 		for _, field := range []string{"timeout_sec:", "lock_outcome:", "fetch_status:"} {
 			if strings.Contains(out, field) {
 				t.Fatalf("running or disabled field %s: %s", field, out)
@@ -420,7 +420,7 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 		ID: "exec_wave2a", State: execjob.HostedRunning, Argv: []string{"echo", "ok"}, Cwd: "/work",
 		LockDomain: "domain", LockLane: "build", LockPriority: wslock.PriorityNormal,
 	}, LockState: "running"}
-	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0, nil)} {
 		for _, field := range []string{"priority:", "exclusive:", "job_breakaway:"} {
 			if strings.Contains(out, field) {
 				t.Fatalf("default wave2a field %s emitted: %s", field, out)
@@ -429,7 +429,7 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 	}
 	v.LockPriority, v.LockExclusive, v.LockJobBreakaway = wslock.PriorityUser, true, true
 	want := "priority: user\nexclusive: true\njob_breakaway: true\n"
-	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0, nil)} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing wave2a formatting: %s", out)
 		}
@@ -495,7 +495,7 @@ func TestExecLockedFetchErrorFormatting(t *testing.T) {
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{EndedAt: 1, LockDomain: "domain", LockNotice: "stored notice", LockOutcome: wslock.OutcomeFail}, FetchStatus: &wslock.FetchStatus{State: wslock.FetchFailed, Error: "transport broke"}}
 	for _, failure := range []string{"transport broke", ""} {
 		v.FetchStatus.Error = failure
-		for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+		for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0, nil)} {
 			if !strings.Contains(out, "lock_notice: stored notice\n") || strings.Contains(out, "fetch_error:") != (failure != "") {
 				t.Fatalf("metadata: %s", out)
 			}
@@ -590,7 +590,7 @@ func TestExecLockedReasonPrecheckAndFormatting(t *testing.T) {
 		"formatHostedView":           formatHostedView(lockedEmpty, execjob.Slice{}, ""),
 		"formatHostedViewWithStatus": formatHostedViewWithStatus(lockedEmpty, execjob.Slice{}, stopPendingHeader, "stopping"),
 		"formatHostedSearch":         formatHostedSearch(lockedEmpty, execjob.SearchResult{}, "ok", 0),
-		"formatHostedList":           formatHostedList([]execjob.HostedView{lockedEmpty}, 0),
+		"formatHostedList":           formatHostedList([]execjob.HostedView{lockedEmpty}, 0, nil),
 	} {
 		if strings.Contains(nonLaunch, "hint: pass reason") {
 			t.Fatalf("%s leaked empty-reason hint:\n%s", label, nonLaunch)
@@ -761,7 +761,7 @@ func TestExecLockedPIDOutputSplitAndHints(t *testing.T) {
 					"tail":   formatHostedView(v, execjob.Slice{Below: true}, ""),
 					"search": formatHostedSearch(v, execjob.SearchResult{}, "ok", 0),
 					"stop":   formatHostedViewWithStatus(v, execjob.Slice{Below: true}, stopPendingHeader, "stopping"),
-					"list":   formatHostedList([]execjob.HostedView{v}, 0),
+					"list":   formatHostedList([]execjob.HostedView{v}, 0, nil),
 				} {
 					want := tc.want
 					if label == "list" && tc.domain == "" {
@@ -863,7 +863,7 @@ func TestExclusiveWaitLaunchFormatting(t *testing.T) {
 		t.Fatalf("missing relative order:\n%s", out)
 	}
 	for label, text := range map[string]string{
-		"list":   formatHostedList([]execjob.HostedView{v}, 0),
+		"list":   formatHostedList([]execjob.HostedView{v}, 0, nil),
 		"tail":   formatHostedView(v, execjob.Slice{}, ""),
 		"search": formatHostedSearch(v, execjob.SearchResult{}, "ok", 0),
 		"stop":   formatHostedViewWithStatus(v, execjob.Slice{}, stopPendingHeader, "stopping"),
@@ -889,5 +889,50 @@ func TestExclusiveWaitLaunchFormatting(t *testing.T) {
 		if text := formatHostedLaunchView(other, execjob.Slice{}, launchHeader(other)); strings.Contains(text, "exclusive_wait:") || strings.Contains(text, "ws/exec.stop") {
 			t.Errorf("%s received wait advice:\n%s", name, text)
 		}
+	}
+}
+
+func TestExecLockHostsFormatting(t *testing.T) {
+	hosts := []execjob.LockHost{
+		{Profile: "local", Fresh: true, Running: 1, Waiting: 2},
+		{Profile: "alpha", Fresh: true},
+		{Profile: "beta", Age: 42 * time.Second},
+		{Profile: "gamma"},
+	}
+	const line = "lock_hosts: local 1 running / 2 waiting, alpha 0 running / 0 waiting, beta unknown (age=42s), gamma unknown\n"
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{LockDomain: "job", State: execjob.HostedRunning}, LockState: "queued", QueuePosition: 2}
+	lock := func(launch bool) string {
+		var b strings.Builder
+		formatHostedLock(&b, v, launch)
+		return b.String()
+	}
+	const base = "lock_state: queued\nqueue_position: 2\n"
+	if got := lock(true); got != base {
+		t.Fatalf("local-only launch %q", got)
+	}
+	if got := formatHostedList(nil, 0, nil); got != "no exec jobs.\n" {
+		t.Fatalf("local-only empty list %q", got)
+	}
+	v.LockHosts = hosts
+	if got := lock(true); got != base+line {
+		t.Fatalf("launch %q", got)
+	}
+	if got := lock(false); got != base {
+		t.Fatalf("non-launch %q", got)
+	}
+	v.LockPriority = wslock.PriorityUser
+	v.LockExclusive = true
+	if got := lock(true); !strings.HasSuffix(got, line) {
+		t.Fatal(got)
+	}
+	if got := formatHostedList(nil, 0, hosts); got != "no exec jobs.\n"+line {
+		t.Fatal(got)
+	}
+	if got := formatHostedList([]execjob.HostedView{v, v}, 2, hosts); !strings.HasSuffix(got, "(2 older jobs not shown)\n"+line) || strings.Count(got, "lock_hosts:") != 1 {
+		t.Fatal(got)
+	}
+	v.LockState = "running"
+	if got := lock(true); strings.Contains(got, "lock_hosts:") {
+		t.Fatal(got)
 	}
 }

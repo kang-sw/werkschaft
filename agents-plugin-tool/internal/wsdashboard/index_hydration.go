@@ -57,8 +57,11 @@ func (x *Index) deferListed(reg Registration, stamp wsstate.DirStamp, sweep *Ref
 	if x.opts.LabelLookup != nil {
 		label = x.opts.LabelLookup(id)
 	}
-	eff := x.effective(reg, x.opts.Now())
-	next := Session{Registration: eff, Live: eff.Live(x.opts.Now()), Hidden: hidden, Label: label, Lifecycle: DeriveSessionLifecycle(eff, hidden, x.opts.Now()), Rev: 1}
+	now := x.opts.Now()
+	var nowStamp string
+	eff, ownedLive := x.effectiveWithStamp(reg, now, &nowStamp)
+	live := ownedLive && rfc3339Year(now) || eff.Live(now)
+	next := Session{Registration: eff, Live: live, Hidden: hidden, Label: label, Lifecycle: deriveSessionLifecycleWithLive(eff, hidden, live), Rev: 1}
 	x.mu.Lock()
 	if x.registrationSequenceLocked(id) != seq {
 		x.mu.Unlock()

@@ -148,15 +148,15 @@ function el(tag, extra) {
 }
 function fakeWindow(opts) {
   opts = opts || {};
-  const frames = opts.frames || [];
+  const frames = opts.frames || [], topics = opts.topics || [];
   const doc = {
     readyState: 'complete', visibilityState: 'visible', hidden: false, title: 'Dash', lang: 'en', dir: '', compatMode: 'CSS1Compat', referrer: '', cookie: '', hasFocus: () => true, activeElement: el('body'),
     documentElement: { lang: 'en', dir: '', className: '', attributes: [{ name: 'data-animation-paused', value: '1' }], dataset: { animationPaused: '1' }, outerHTML: '<html><body>' + (opts.html || 'shell') + '</body></html>' },
     body: el('body', { className: 'dash', childElementCount: 3 }), scripts: [{ src: 'http://h/s/dashboard-aa.js?token=T0K', async: false, defer: false, type: '' }, { text: 'inline()', type: '' }],
     styleSheets: [{ href: 'http://h/s/dashboard-bb.css', disabled: false, media: { mediaText: '' }, ownerNode: el('link'), get cssRules() { throw Object.assign(new Error('blocked'), { name: 'SecurityError' }); } }],
     fonts: { status: 'loaded', size: 0, forEach() {} }, getAnimations: () => [{ playState: 'running', animationName: 'spin', constructor: { name: 'CSSAnimation' }, effect: { target: el('span') } }],
-    querySelector: () => null, getElementsByTagName: () => [1, 2, 3, 4],
-    querySelectorAll: (sel) => (sel === '#frames iframe' ? frames : []),
+    querySelector: sel => sel === 'section.topic[data-topic]' ? topics[0] : null, getElementsByTagName: () => [1, 2, 3, 4],
+    querySelectorAll: (sel) => (sel === '#frames iframe' ? frames : sel === 'section.topic[data-topic]' ? topics : []),
   };
   return {
     document: doc, location: { href: 'http://127.0.0.1:1/s/r1?token=ABCDEF' }, navigator: { userAgent: 'UA', platform: 'P', language: 'en', languages: ['en'], hardwareConcurrency: 8, onLine: true },
@@ -167,6 +167,40 @@ function fakeWindow(opts) {
     WsShellState: opts.shell, werkschaftDesktop: opts.desktop, WsJank: undefined,
   };
 }
+
+test('topic hydration prioritizes failed stubs, bounds layout reads and exposes no authored data', async () => {
+  const C = collectCtx().C, selector = 'section.topic[data-topic]';
+  let reads = 0;
+  const topics = Array.from({length:40}, (_, i) => {
+    const attrs = {'data-topic':'private-slug-' + i, 'data-th':'private-hash', title:'private-title'};
+    if (i === 38) Object.assign(attrs, {'data-wb-pending-frame':'1','data-wb-residency-paused':'1'});
+    if (i === 39) Object.assign(attrs, {'data-wb-virtual':'','data-wb-stub':'','data-wb-stub-failed':'1'});
+    return el('section', {attributes:Object.entries(attrs).map(([name,value])=>({name,value})),
+      getAttribute:k=>attrs[k] ?? null, hasAttribute:k=>Object.hasOwn(attrs,k), textContent:'private-text',
+      getBoundingClientRect() { reads++; return {x:0,y:i,width:120,height:700}; }});
+  });
+  const win = fakeWindow({topics});
+  const absent = C.docSnapshot(win, false).topic_hydration;
+  assert.equal(absent.unavailable, 'unknown');
+  assert.equal(absent.samples.length, 32);
+  assert.equal(absent.samples[0].stub, true);
+  reads = 0;
+  win.WsBoardStubAvailability = nodes => ({unavailable:1,flags:nodes.map(s=>s.hasAttribute('data-wb-stub'))});
+  const res = await C.collectAll(win, {healthMs:0});
+  const shell = JSON.parse(res.files.find(f=>f.name==='frames.json').data).shell;
+  assert.equal(shell.counts[selector], 40);
+  assert.equal(shell.keyElements[selector].matches, 40);
+  assert.equal(shell.keyElements[selector].attrs['data-topic'], 'private-slug-0');
+  assert.equal(shell.keyElements['.wb-topic'], undefined);
+  const {samples, ...counts} = shell.topic_hydration;
+  assert.deepEqual(counts, {total:40,stub:1,virtual:1,paused:1,pending:1,unavailable:1});
+  assert.equal(samples.length, 32);
+  assert.equal(reads, 33, 'one representative and only the final sample measured');
+  assert.deepEqual(samples[0], {stub:true,virtual:true,paused:false,pending:false,unavailable:true,
+    rect:{x:0,y:39,w:120,h:700},style:{display:'block'}});
+  assert.equal(samples[1].pending && samples[1].paused, true);
+  assert.doesNotMatch(JSON.stringify(shell.topic_hydration), /private-|data-|attrs|textContent|html/i);
+});
 
 test('collectAll: a cross-origin iframe throwing SecurityError is isolated, others survive', async () => {
   const C = collectCtx().C;

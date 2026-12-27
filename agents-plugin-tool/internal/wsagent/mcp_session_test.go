@@ -213,86 +213,120 @@ func TestMCPSessionEnv(t *testing.T) {
 }
 
 // TestClaudeWorkerMCPOverHTTP: a Claude worker with an HTTP session gets
-// ws as an HTTP server whose bearer Claude Code expands from its
-// environment; the token is in neither its arguments nor its config, and
-// the backend reports the started process to the session.
+// ws as an HTTP server, and the backend reports the started process to the
+// session. A new enough claude reads the bearer from a private config file and
+// has no session variables; an older one expands it from its environment.
+// The token is in neither case in its arguments.
 func TestClaudeWorkerMCPOverHTTP(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	fake, out, outEnv := standin(t)
-	spec := claudeSpec(t, `{"backend":"claude","tools":["Read"],"ws_tools":["tickets.query"],"mcp_servers":{"docs":{"command":"docs-mcp"}}}`)
-	spec.Root, spec.Dir = t.TempDir(), t.TempDir()
-	spec.WSMCP = &MCPCommand{Command: "/bin/ws-mcp", Env: map[string]string{EnvAllowedTools: "tickets.query"}}
-	const token = "0123456789abcdef-session-token"
-	type started struct {
-		env []string
-		pid int
-	}
-	reports := make(chan started, 2)
-	spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:7" + wsdashboard.ProxyHTTPPath, Token: token,
-		Started: func(env []string, pid int) { reports <- started{env, pid} }}
-	spec.Env = []string{"PATH=" + os.Getenv("PATH"), EnvMCPSessionToken + "=parent-token", outEnv}
+	for _, tc := range []struct {
+		name, version string
+		fileCarrier   bool
+	}{
+		{"file_carrier", "2.1.358 (Claude Code)", true},
+		{"env_fallback", "2.1.357 (Claude Code)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake, out, outEnv := standin(t)
+			spec := claudeSpec(t, `{"backend":"claude","tools":["Read"],"ws_tools":["tickets.query"],"mcp_servers":{"docs":{"command":"docs-mcp"}}}`)
+			spec.Root, spec.Dir = t.TempDir(), t.TempDir()
+			// Both cases run one stand-in binary, so each needs its own cache.
+			spec.shardVersions = &shardVersionCache{}
+			spec.WSMCP = &MCPCommand{Command: "/bin/ws-mcp", Env: map[string]string{EnvAllowedTools: "tickets.query"}}
+			const token = "0123456789abcdef-session-token"
+			type started struct {
+				env []string
+				pid int
+			}
+			reports := make(chan started, 2)
+			spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:7" + wsdashboard.ProxyHTTPPath, Token: token,
+				Started: func(env []string, pid int) { reports <- started{env, pid} }}
+			spec.Env = []string{"PATH=" + os.Getenv("PATH"), EnvMCPSessionToken + "=parent-token", outEnv, standinVersionEnv + "=" + tc.version}
 
-	args, err := claudeArgs(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mcp, _ := flagValue(args, "--mcp-config")
-	var cfg struct {
-		MCPServers map[string]map[string]any `json:"mcpServers"`
-	}
-	if err := json.Unmarshal([]byte(mcp), &cfg); err != nil {
-		t.Fatal(err)
-	}
-	ws := cfg.MCPServers[ReservedMCPServer]
-	headers, _ := ws["headers"].(map[string]any)
-	if ws["type"] != "http" || ws["url"] != spec.MCPSession.URL || headers["Authorization"] != "Bearer ${"+EnvMCPSessionToken+"}" || ws["command"] != nil {
-		t.Fatalf("ws is the HTTP route with an expanded bearer: %v", ws)
-	}
-	if cfg.MCPServers["docs"]["command"] != "docs-mcp" || !slices.Contains(args, "--strict-mcp-config") {
-		t.Fatalf("the profile's own servers stay, under the strict config: %v", args)
-	}
+			proc, err := ClaudeBackend{Command: fake}.Start(context.Background(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = proc.Close() })
+			wstestutil.Wait(t, "the stand-in claude's records", func() (bool, string) {
+				_, err := os.Stat(filepath.Join(out, "ready"))
+				return err == nil, "no ready file"
+			})
+			read := func(name string) string {
+				raw, err := os.ReadFile(filepath.Join(out, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw)
+			}
+			args := strings.Split(read("args"), "\x00")
+			if strings.Contains(read("args"), token) {
+				t.Fatal("the token is not in the harness's arguments")
+			}
+			mcp, _ := flagValue(args, "--mcp-config")
+			raw, bearer, path := []byte(mcp), "${"+EnvMCPSessionToken+"}", ""
+			if tc.fileCarrier {
+				path, bearer = mcp, token
+				info, err := os.Lstat(path)
+				if err != nil || !info.Mode().IsRegular() || !isPrivate(info) {
+					t.Fatalf("--mcp-config names a private file: %q %v %v", path, info, err)
+				}
+				if raw, err = os.ReadFile(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var cfg struct {
+				MCPServers map[string]map[string]any `json:"mcpServers"`
+			}
+			if err := json.Unmarshal(raw, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			ws := cfg.MCPServers[ReservedMCPServer]
+			headers, _ := ws["headers"].(map[string]any)
+			if ws["type"] != "http" || ws["url"] != spec.MCPSession.URL || headers["Authorization"] != "Bearer "+bearer || ws["command"] != nil {
+				t.Fatalf("ws is the HTTP route with the carrier's bearer: %v", ws)
+			}
+			if cfg.MCPServers["docs"]["command"] != "docs-mcp" || !slices.Contains(args, "--strict-mcp-config") {
+				t.Fatalf("the profile's own servers stay, under the strict config: %v", args)
+			}
 
-	proc, err := ClaudeBackend{Command: fake}.Start(context.Background(), spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(filepath.Join(out, "ready")); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the stand-in claude never finished writing its records")
-		}
-	}
-	proc.Close()
-	read := func(name string) string {
-		raw, err := os.ReadFile(filepath.Join(out, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	if strings.Contains(read("args"), token) {
-		t.Fatal("the token is not in the harness's arguments")
-	}
-	env := strings.Split(read("env"), "\n")
-	if !slices.Contains(env, EnvMCPSessionToken+"="+token) || !slices.Contains(env, EnvMCPSessionURL+"="+spec.MCPSession.URL) || slices.Contains(env, EnvMCPSessionToken+"=parent-token") {
-		t.Fatalf("the harness's environment carries its own session: %q", env)
-	}
-	select {
-	case got := <-reports:
-		if got.pid <= 0 || !slices.Contains(got.env, EnvMCPSessionToken+"="+token) {
-			t.Fatalf("the start report carries the process's environment and PID: pid %d", got.pid)
-		}
-	default:
-		t.Fatal("the backend never reported the start")
-	}
-	if len(reports) != 0 {
-		t.Fatal("one start, one report")
+			var report started
+			select {
+			case report = <-reports:
+			default:
+				t.Fatal("the backend never reported the start")
+			}
+			if report.pid <= 0 || len(reports) != 0 {
+				t.Fatalf("one start, one report with its PID: pid %d", report.pid)
+			}
+			for what, env := range map[string][]string{"process": strings.Split(read("env"), "\n"), "start report": report.env} {
+				if slices.Contains(env, EnvMCPSessionToken+"=parent-token") {
+					t.Fatalf("the %s environment inherited the parent's token", what)
+				}
+				if tc.fileCarrier {
+					for _, kv := range env {
+						name, _, _ := strings.Cut(kv, "=")
+						if strings.EqualFold(name, EnvMCPSessionToken) || strings.EqualFold(name, EnvMCPSessionURL) {
+							t.Fatalf("the %s environment carries %s", what, name)
+						}
+					}
+				} else if !slices.Contains(env, EnvMCPSessionToken+"="+token) || !slices.Contains(env, EnvMCPSessionURL+"="+spec.MCPSession.URL) {
+					t.Fatalf("the %s environment carries its own session: %q", what, env)
+				}
+			}
+
+			proc.Close()
+			if path != "" {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("Close leaves the config file: %v", err)
+				}
+			}
+		})
 	}
 }
 

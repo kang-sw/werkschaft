@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
@@ -57,16 +58,16 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 	}{
 		{backend: BackendClaude, terminal: true, strictSlot: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, LeadStdioFallback: true, RestoreUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true,
-				WorkerSessionState: true, WSToolLossRecovery: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
+				WorkerSessionState: true, WSToolLossRecovery: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}, MaxMCPToolTimeout: 600 * time.Second},
 			modes: map[PermissionLevel]string{PermissionReadOnly: "plan", PermissionWorkdirWrite: "acceptEdits", PermissionFull: "bypassPermissions"},
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
 				"auto": PermissionWorkdirWrite, "default": PermissionWorkdirWrite, "acceptEdits": PermissionWorkdirWrite, "dontAsk": PermissionWorkdirWrite}},
 		{backend: BackendCodex, live: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true, ReadOnlyLeadWriteApproval: true, WorkerTurnIdentity: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true, ReadOnlyLeadWriteApproval: true, WorkerTurnIdentity: true, MaxMCPToolTimeout: 600 * time.Second},
 			modes:     map[PermissionLevel]string{PermissionReadOnly: "read-only", PermissionWorkdirWrite: "workspace-write", PermissionFull: "danger-full-access"},
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "danger-full-access": PermissionFull}},
 		{backend: BackendAgy, terminal: true, admitter: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true, RetainIdleShardMCP: true, TokenBoundMCPNamespace: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true, RetainIdleShardMCP: true, TokenBoundMCPNamespace: true, MaxMCPToolTimeout: 180 * time.Second},
 			// No NativeModes/LegacyModes (AGY enforces at prompt time), so every
 			// unmapped mode derives LegacyDefault workdir-write (ticket 261223).
 			fallback: PermissionWorkdirWrite},
@@ -76,7 +77,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "full-access": PermissionFull},
 			fallback:  PermissionWorkdirWrite},
 		{backend: BackendPiRPC, attributedCuts: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, SourceEventTokenUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true, SharedOpenRouterFallback: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, SourceEventTokenUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true, SharedOpenRouterFallback: true, MaxMCPToolTimeout: 600 * time.Second},
 			fallback:  PermissionWorkdirWrite},
 	} {
 		t.Run(tc.backend, func(t *testing.T) {
@@ -503,5 +504,30 @@ func TestRunnerPolicyAccessorsMatchTheRegistryCopy(t *testing.T) {
 	}
 	if _, ok := r.BackendConnection("unregistered"); ok {
 		t.Error("an unregistered name reported a connection")
+	}
+}
+
+func TestMaxMCPToolTimeout(t *testing.T) {
+	t.Parallel()
+	for harness, want := range map[string]time.Duration{
+		BackendAgy:     180 * time.Second,
+		BackendCodex:   600 * time.Second,
+		BackendClaude:  600 * time.Second,
+		BackendPiRPC:   600 * time.Second,
+		BackendWerk:    0,
+		"unregistered": 0,
+	} {
+		if got := MaxMCPToolTimeout(harness); got != want {
+			t.Errorf("MaxMCPToolTimeout(%q) = %v, want %v", harness, got, want)
+		}
+	}
+	custom := map[string]BackendRegistration{
+		BackendCodex: {Lifecycle: LifecyclePolicy{MaxMCPToolTimeout: time.Second}},
+		"fixture":    {Lifecycle: LifecyclePolicy{MaxMCPToolTimeout: time.Minute}},
+	}
+	for harness, want := range map[string]time.Duration{BackendCodex: time.Second, "fixture": time.Minute, BackendAgy: 180 * time.Second} {
+		if got := MaxMCPToolTimeout(harness, custom); got != want {
+			t.Errorf("MaxMCPToolTimeout(%q, custom) = %v, want %v", harness, got, want)
+		}
 	}
 }

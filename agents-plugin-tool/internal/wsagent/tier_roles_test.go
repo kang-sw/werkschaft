@@ -11,8 +11,8 @@ import (
 // TierRolesFromPlaybooks carries each declaration's modes through the
 // internal carrier (cloned, never persisted), leaves an untagged
 // declaration's set empty for the graph to default, keeps a declared
-// decision role's own modes, and otherwise synthesizes the decision role
-// offered in every mode.
+// decision or prepare role's own modes, and otherwise synthesizes each of
+// them offered in every mode.
 func TestTierRolesFromPlaybooksCarriesModes(t *testing.T) {
 	t.Parallel()
 	declared := []wsrsrc.PlaybookTierRole{
@@ -25,6 +25,7 @@ func TestTierRolesFromPlaybooksCarriesModes(t *testing.T) {
 		{Name: "shared-role", Parent: "implement:*", Size: "small", Modes: []string{"vanilla", "wsflow"}},
 		{Name: "sw-role", Parent: "implement:*", Size: "medium", Hidden: true},
 		{Name: wsconfig.DecisionTierRole, Size: "small", Modes: []string{"vanilla"}},
+		{Name: wsconfig.PrepareTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
 	}
 	if !reflect.DeepEqual(roles, want) {
 		t.Fatalf("roles = %+v, want %+v", roles, want)
@@ -52,11 +53,24 @@ func TestTierRolesFromPlaybooksCarriesModes(t *testing.T) {
 		t.Fatalf("declared decision graph Modes = %v, want its declared [vanilla]", got)
 	}
 
-	// With no declared decision role, the synthetic one is offered in
-	// both modes (registry display order).
+	// With neither declared, both synthetic roles are offered in both modes
+	// (registry display order).
 	roles = TierRolesFromPlaybooks(declared[:2])
-	last := roles[len(roles)-1]
-	if last.Name != wsconfig.DecisionTierRole || !reflect.DeepEqual(last.Modes, []string{"wsflow", "vanilla"}) {
-		t.Fatalf("synthetic decision role = %+v, want both modes", last)
+	want = []wsconfig.TierRole{
+		{Name: wsconfig.DecisionTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
+		{Name: wsconfig.PrepareTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
+	}
+	if !reflect.DeepEqual(roles[2:], want) {
+		t.Fatalf("synthetic roles = %+v, want %+v", roles[2:], want)
+	}
+
+	// A declared prepare role suppresses only its own synthetic copy.
+	roles = TierRolesFromPlaybooks([]wsrsrc.PlaybookTierRole{{Role: wsconfig.PrepareTierRole, Size: "medium", Modes: []string{"wsflow"}}})
+	want = []wsconfig.TierRole{
+		{Name: wsconfig.PrepareTierRole, Size: "medium", Modes: []string{"wsflow"}},
+		{Name: wsconfig.DecisionTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
+	}
+	if !reflect.DeepEqual(roles, want) {
+		t.Fatalf("declared prepare roles = %+v, want %+v", roles, want)
 	}
 }

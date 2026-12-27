@@ -51,7 +51,6 @@ internal/wsagent/mail_routing_test.go	TestRefusedMailWakeKeepsTheMailAcrossARest
 internal/wsagent/mail_routing_test.go	TestMailResetsTheChildWaitingClock	time.Sleep(200 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/mcp_session_test.go	TestMCPTokenIssueReissueAndVoid	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/mcp_session_test.go	TestMCPTokenVoidEndsAWaitingResolution	time.Sleep(20 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
-internal/wsagent/mcp_session_test.go	TestClaudeWorkerMCPOverHTTP	time.Sleep(5 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/oneshot_test.go	TestOneShotTimeoutKillsProcessTree	time.Sleep(10 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/oneshot_test.go	TestOneShotTimeoutKillsProcessTree	time.Sleep(50 * time.Millisecond)	1	B	Phase 2	Legacy synchronization/observation debt; inspect fixture state before event/condition migration.
 internal/wsagent/oneshot_test.go	TestOneShotHelperProcess	time.Sleep(time.Minute)	1	fixture	Phase 2	Child process deliberately remains alive so cancellation/stream teardown must stop it.

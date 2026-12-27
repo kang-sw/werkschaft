@@ -28,6 +28,21 @@ func TestWorkerBackendsDropInheritedHarnessSessionEnv(t *testing.T) {
 			want: map[string]string{"CLAUDE_CONFIG_DIR": "/user/claude"},
 		},
 		{
+			name: "claude file carrier worker",
+			env: stripMCPSessionEnv(mcpSessionEnv(
+				claudeEnv(append(inherited, "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/user/claude")),
+				&MCPSession{URL: "http://127.0.0.1:1", Token: "child-token"})),
+			want: map[string]string{"CLAUDE_CONFIG_DIR": "/user/claude"},
+		},
+		{
+			name: "claude file carrier lead",
+			env: stripMCPSessionEnv(claudeLeadEnv(StartSpec{
+				Env:  append(inherited, "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/user/claude"),
+				Lead: &LeadSpec{Env: map[string]string{EnvMCPSessionToken: "lead-token", EnvMCPSessionURL: "lead-url"}},
+			})),
+			want: map[string]string{"CLAUDE_CONFIG_DIR": "/user/claude"},
+		},
+		{
 			name: "codex",
 			env: codexEnv(StartSpec{
 				Env:        append(inherited, "CODEX_THREAD_ID=parent", "CODEX_HOME=/user/codex"),

@@ -138,6 +138,7 @@ func (p *Projector) installRemoteIdentity(profile, queueID string, lanes map[str
 func (p *Projector) clearRemoteIdentity(profile string) {
 	delete(p.remoteQueueIDs, profile)
 	delete(p.remoteIdentityLive, profile)
+	delete(p.remoteHosts, profile)
 	delete(p.declaredLanes, profile)
 	delete(p.remoteCapacityKnown, profile)
 	if p.identityCache != nil {
