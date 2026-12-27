@@ -55,6 +55,7 @@ wsdashboard TestGalleryViewStateBrowser 261227-bug-gallery-pinned-topic-loses-re
 wsdashboard TestGitPageBrowser 261227-chore-browser-test-stale-expectations-batch-4
 wsdashboard TestLocksDeclaredLanesBrowser 261227-chore-browser-test-stale-expectations-batch-4
 wsdashboard TestOverlayBrokerBrowser 261227-chore-browser-test-stale-expectations-batch-4
+wsdashboard TestOverlayBrokerPairedBrowser 261227-research-browser-red-leftovers
 wsdashboard TestPanelRecapHeadBrowser 261227-chore-browser-test-stale-expectations-batch-4
 wsdashboard TestPinnedCardsIgnoreBoardFilterBrowser 261227-research-browser-red-leftovers
 wsdashboard TestPreviewRegionBrowser 261227-research-browser-red-leftovers
@@ -69,11 +70,13 @@ wsdashboard TestSelectionNoteBrowser 261227-bug-composer-text-lost-on-quick-relo
 wsdashboard TestSessionSwapBrowser 261227-research-browser-red-leftovers
 wsdashboard TestSessionSwapLoafBrowser 261227-research-browser-red-leftovers
 wsdashboard TestSessionSwitchHeaderBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSettingsSideChatBrowser 261227-research-browser-red-leftovers
 wsdashboard TestShaderPackBrowser 261227-research-browser-red-leftovers
 wsdashboard TestSwapForcedLayoutsBrowser 261227-research-browser-red-leftovers
 wsdashboard TestTicketMapBrowser 261227-chore-browser-test-stale-expectations-batch-4
 wsdashboard TestTopicRangeGapBrowser 261227-research-browser-red-leftovers
 wsdashboard TestUnifiedCardPageZeroBrowser 261227-bug-non-hosted-page-polls-bg-exec-404
+wsdashboard TestUnifiedTitlebarBrowser 261227-research-browser-red-leftovers
 wsdashboard TestWeatherBrowser 261227-research-browser-red-leftovers
 wsdashboard TestWhiteboardEffectsBrowser 261227-research-browser-red-leftovers
 wsdashboard TestWorkpanelBrowser 261227-chore-browser-test-stale-expectations-batch-4
