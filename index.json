@@ -518,7 +518,14 @@
       }
     },
     "261226-feat-scenery-world-street-patterns": {
-      "registered_at": "2026-12-26T12:36:15Z"
+      "registered_at": "2026-12-26T12:36:15Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "closed",
+        "touched_at": "2026-12-27T10:04:58Z"
+      }
     },
     "261226-feat-scenery-world-view-planet-heights": {
       "registered_at": "2026-12-26T13:59:42Z",
