@@ -574,19 +574,6 @@
     "261227-bug-wref-effectjump-closed-board-virtual-collapse": {
       "registered_at": "2026-12-27T07:17:56Z"
     },
-    "261227-chore-browser-test-stale-expectations-batch-4": {
-      "registered_at": "2026-12-26T22:54:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T05:55:34Z",
-        "impl": {
-          "branch": "impl/develop/delay-ride-dress"
-        }
-      }
-    },
     "261227-chore-dogfood-small-hints-batch": {
       "registered_at": "2026-12-26T17:14:04Z"
     },
@@ -605,7 +592,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-27T05:53:27Z",
         "impl": {
           "branch": "impl/develop/feel-motto-duty"
