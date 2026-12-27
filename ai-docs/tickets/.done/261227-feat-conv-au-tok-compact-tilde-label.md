@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 54162e1ea706acc7
 sage-review-completeness-reviewed: 54162e1ea706acc7
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Compact tilde-only conversation .au-tok estimate label (~+N) and width reduction
