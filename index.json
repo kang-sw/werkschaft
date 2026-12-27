@@ -301,19 +301,6 @@
     "261223-bug-wraphold-zombie-running-deadlock": {
       "registered_at": "2026-12-22T21:58:59Z"
     },
-    "261224-feat-computer-use-remote-ssh-and-toggle-split": {
-      "registered_at": "2026-12-24T14:42:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T08:00:01Z",
-        "impl": {
-          "branch": "impl/develop/saga-chewy-carry"
-        }
-      }
-    },
     "261224-feat-forge-github-gitlab-builtin-extension": {
       "registered_at": "2026-12-24T11:47:32Z"
     },
@@ -606,18 +593,8 @@
     "261227-chore-whiteboard-hygiene-review-followups": {
       "registered_at": "2026-12-26T17:01:01Z"
     },
-    "261227-feat-daemon-early-health-and-shell-splash": {
-      "registered_at": "2026-12-27T05:17:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T05:53:27Z",
-        "impl": {
-          "branch": "impl/develop/feel-motto-duty"
-        }
-      }
+    "261227-feat-conv-au-tok-compact-tilde-label": {
+      "registered_at": "2026-12-27T08:18:56Z"
     },
     "261227-feat-review-handler-branch-size-split": {
       "registered_at": "2026-12-26T17:14:10Z"
