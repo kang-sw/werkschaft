@@ -668,7 +668,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:45:45Z"
+        "touched_at": "2026-12-27T05:47:37Z",
+        "impl": {
+          "branch": "impl/develop/snap-morse-fancy"
+        }
       }
     },
     "261227-feat-review-handler-branch-size-split": {
