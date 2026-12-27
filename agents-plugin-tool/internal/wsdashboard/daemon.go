@@ -950,7 +950,7 @@ type Daemon struct {
 	// httpAuthProposals holds durable HTTP auth secret requests
 	// (http_auth_proposals.go).
 	httpAuthProposals httpAuthProposalQueue
-	// httpAuthNonces holds the owner's single-use registration nonces
+	// httpAuthNonces holds the owner's single-use form and decision nonces
 	// (http_auth_nonce.go).
 	httpAuthNonces httpAuthNonceStore
 	// httpAuthOAuth holds the owner's in-memory interactive OAuth sign-ins

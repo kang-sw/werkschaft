@@ -478,6 +478,13 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	// One HTTP auth service per daemon, bound to the port actually listening.
 	// d.credentials is already a nil interface without a store.
 	d.httpAuth = newDaemonHTTPAuth(opts.Dir, boundPort, d.credentials, opts.Agents)
+	// A nil *wsmeta.Store must stay a nil interface: without the store every
+	// slot reads as not delegable.
+	var delegation httpAuthDelegationStore
+	if metaStore != nil {
+		delegation = metaStore
+	}
+	d.httpAuth.bindDelegation(delegation, opts.Agents, logw)
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
 	if hooks.afterStartupResources != nil {

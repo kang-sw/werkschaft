@@ -31,6 +31,8 @@ type HTTPAuth struct {
 	network  curlNetwork
 	now      func() time.Time
 	tokens   httpAuthTokens
+	// delegation holds the owner's per-slot setting (http_auth_delegation.go).
+	delegation httpAuthDelegation
 }
 
 // httpAuthStore is the subset of *wshttpauth.Store the service reads; tests
