@@ -295,6 +295,9 @@ func TestSearchUsageEarlyExit(t *testing.T) {
 		t.Fatalf("exact: confirmed %d rows %d", exact.Confirmed, len(exact.Rows))
 	}
 	assertStrings(t, "exact notes", exact.Notes, UsageNotePossibleCall)
+	if !res.Incomplete || exact.Incomplete {
+		t.Fatalf("incomplete: early exit %v, full classification %v", res.Incomplete, exact.Incomplete)
+	}
 
 	// Tier 2 rows never stop classification.
 	t2 := newGitRepo(t, usageCallFiles(5, "run(TgCb)"))
@@ -328,6 +331,9 @@ func TestSearchUsageFileCap(t *testing.T) {
 	full := h.usage(h.usageOpts(under), Query{Pattern: "TgCb", Kinds: []string{KindPossibleCall}, Limit: 1})
 	if full.Candidates != UsageFileCap {
 		t.Fatalf("uncapped candidates %d", full.Candidates)
+	}
+	if !res.Incomplete || full.Incomplete {
+		t.Fatalf("incomplete: capped %v, uncapped %v", res.Incomplete, full.Incomplete)
 	}
 	for _, n := range full.Notes {
 		if LowerBoundNote(n) {
@@ -448,6 +454,9 @@ func TestSearchUsageGrammarUnavailable(t *testing.T) {
 		"grammar offline for python: 2 candidate files left to text search",
 		"1 candidate files have no classifiable code grammar or exceed 2 MiB; their matches are left to text search",
 		UsageNotePossibleCall)
+	if !res.Incomplete {
+		t.Fatal("offline grammar and text-only candidates reported complete")
+	}
 
 	// An unusable local python grammar is partial.
 	if err := os.WriteFile(filepath.Join(h.local, "python.bin"), []byte("not a grammar"), 0o644); err != nil {
@@ -463,7 +472,7 @@ func TestSearchUsageGrammarUnavailable(t *testing.T) {
 func TestSearchUsageDisabledAndArguments(t *testing.T) {
 	h := newUsageHarness(t, "go")
 	res, err := h.m.SearchUsage(context.Background(), Options{Disabled: true}, Query{Pattern: "x", Kinds: []string{KindRef}}, true)
-	if err != nil || res.Status != snapshotDisabled || len(res.Rows) != 0 || res.Confirmed+res.Candidates != 0 {
+	if err != nil || res.Status != snapshotDisabled || len(res.Rows) != 0 || res.Confirmed+res.Candidates != 0 || !res.Incomplete {
 		t.Fatalf("disabled: %+v, %v", res, err)
 	}
 	for _, tc := range []struct {
@@ -507,8 +516,8 @@ func TestSearchUsageGuardAndCancellation(t *testing.T) {
 	assertStrings(t, "notes", res.Notes,
 		"usage search incomplete (1 files unreadable, denied, or changed during the search); usage counts are lower bounds",
 		UsageNotePossibleCall)
-	if res.Status != "" {
-		t.Fatalf("status %q", res.Status)
+	if res.Status != "" || !res.Incomplete {
+		t.Fatalf("status %q incomplete %v", res.Status, res.Incomplete)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -592,4 +601,33 @@ func TestSearchUsageCppDefinitionSites(t *testing.T) {
 		"a.cpp:12 possible_call t2 TgProto possible-call",
 		"b.c:7 possible_call t2 TgVar possible-call",
 	)
+}
+
+// Every degradation that leaves a candidate unclassified marks the result
+// incomplete, including those a real search cannot produce cheaply.
+func TestUsageResultIncomplete(t *testing.T) {
+	h := newUsageHarness(t, "go")
+	for _, tc := range []struct {
+		name    string
+		degrade func(u *usageRun)
+		want    bool
+	}{
+		{"clean", func(*usageRun) {}, false},
+		{"file cap", func(u *usageRun) { u.capHit = true }, true},
+		{"early exit", func(u *usageRun) { u.early = true }, true},
+		{"row cap", func(u *usageRun) { u.retain, u.counts[1] = RowCap, RowCap+1 }, true},
+		{"rows within the cap", func(u *usageRun) { u.retain, u.counts[0] = RowCap, RowCap }, false},
+		{"grammar status", func(u *usageRun) { u.pending[grammarOffline] = map[string]int{"go": 1} }, true},
+		{"parse failure", func(u *usageRun) { u.failed = 1 }, true},
+		{"skipped", func(u *usageRun) { u.skipped = 1 }, true},
+		{"oversize", func(u *usageRun) { u.oversize = 1 }, true},
+		{"scan budget", func(u *usageRun) { u.budgetHit = true }, true},
+		{"text only", func(u *usageRun) { u.textOnly = 1 }, true},
+	} {
+		u := &usageRun{loader: h.m.grammarLoader(), ts: &textScan{lim: defaultTextLimits}, pending: map[string]map[string]int{}}
+		tc.degrade(u)
+		if got := u.result().Incomplete; got != tc.want {
+			t.Errorf("%s: incomplete %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

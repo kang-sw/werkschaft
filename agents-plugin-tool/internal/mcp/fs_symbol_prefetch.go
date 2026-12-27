@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 
@@ -73,16 +74,30 @@ func detachFSCacheGuard(g *fsCacheGuard) *fsCacheGuard {
 	return d
 }
 
-// options builds one background refresh's Options: the same worktree
-// credential link check code.symbols runs before searching (a failure skips the
-// refresh, leaving the root dirty for the next code.symbols), then a fresh
-// guarded opener equivalent to fsSymbolScope.openIndexed.
+// fsSymbolCredError marks a refresh refused by the worktree credential link
+// check, so code.symbols fails closed on it instead of degrading to offline.
+type fsSymbolCredError struct{ err error }
+
+func (e *fsSymbolCredError) Error() string { return e.err.Error() }
+
+func (e *fsSymbolCredError) Unwrap() error { return e.err }
+
+// options is optionsWithErr for a caller that skips a refused refresh,
+// leaving the root dirty for the next code.symbols.
 func (p *fsSymbolPrefetchSpec) options() (wscodeindex.Options, bool) {
+	opts, err := p.optionsWithErr()
+	return opts, err == nil
+}
+
+// optionsWithErr builds one background refresh's Options: the same worktree
+// credential link check code.symbols runs before searching, then a fresh
+// guarded opener equivalent to fsSymbolScope.openIndexed.
+func (p *fsSymbolPrefetchSpec) optionsWithErr() (wscodeindex.Options, error) {
 	if p == nil {
-		return wscodeindex.Options{}, false
+		return wscodeindex.Options{}, errors.New("code index refresh unavailable")
 	}
-	if wsdashboard.NewProviderCredentialProtection().CheckGitWorktreeCredentials() != nil {
-		return wscodeindex.Options{}, false
+	if err := wsdashboard.NewProviderCredentialProtection().CheckGitWorktreeCredentials(); err != nil {
+		return wscodeindex.Options{}, &fsSymbolCredError{err: err}
 	}
 	guard := *p.guard
 	protection := newFSProtection(&guard)
@@ -92,7 +107,22 @@ func (p *fsSymbolPrefetchSpec) options() (wscodeindex.Options, bool) {
 		Root: p.root, SharedDir: p.sharedDir, CacheRoot: p.cacheRoot,
 		MirrorURL: p.mirrorURL, LocalDir: p.localDir,
 		Env: slices.Clone(p.env), OpenDirty: sc.openIndexed,
-	}, true
+	}, nil
+}
+
+// fsSymbolRefreshFactoryFor is the RefreshFactory code.symbols passes for
+// sc's root on every OS, or nil with the index disabled or no protection. It
+// prepares Options with the request's own settings, as the manager requires,
+// and holds none of the request's callbacks. env is copied here.
+func fsSymbolRefreshFactoryFor(sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, env []string) func() (wscodeindex.Options, error) {
+	if !settings.Enabled || sc.protection == nil {
+		return nil
+	}
+	spec := newFSSymbolPrefetchSpec(sc.root, sc.layout.SharedDir, sc.layout.CacheRoot, settings, slices.Clone(env), sc.protection.guard)
+	if spec == nil {
+		return nil
+	}
+	return spec.optionsWithErr
 }
 
 // fsSymbolWatchPrefetchFor is the WatchPrefetch factory code.symbols passes for

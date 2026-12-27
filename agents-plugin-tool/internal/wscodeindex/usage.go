@@ -92,11 +92,16 @@ func UsageKind(k string) bool {
 // downloading, offline, partial or disabled when some candidate files could
 // not be classified for want of a grammar; their matches are left to the
 // caller's Tier 3 text fill. Notes lists lower-bound notices first.
+// Incomplete reports that some in-scope candidate file may not have been
+// classified: a disabled search, a lower bound, a grammar status, or a
+// candidate that was skipped, oversize, past the scan budget, left to text
+// search, or failed to parse.
 type UsageResult struct {
 	Rows                  []Row
 	Confirmed, Candidates int
 	Status                string
 	Notes                 []string
+	Incomplete            bool
 }
 
 // SearchUsage answers the Group B/C kinds in q.Kinds (Group A kinds there
@@ -258,7 +263,7 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 		return UsageResult{}, err
 	}
 	if opts.Disabled {
-		return UsageResult{Status: snapshotDisabled, Notes: mergeNotes(mirrorNotes(configOf(opts)))}, nil
+		return UsageResult{Status: snapshotDisabled, Notes: mergeNotes(mirrorNotes(configOf(opts))), Incomplete: true}, nil
 	}
 	if opts.Root == "" || !filepath.IsAbs(opts.Root) {
 		return UsageResult{}, fmt.Errorf("wscodeindex: root %q is not an absolute path", opts.Root)
@@ -621,6 +626,8 @@ func (u *usageRun) result() UsageResult {
 		partial = append(partial, fmt.Sprintf("usage search incomplete (%s); usage counts are lower bounds", strings.Join(parts, ", ")))
 	}
 	res.Notes = mergeNotes(lower, partial, mirrorNotes(configOf(u.opts)), u.loader.grammarNotes(u.opts), usageTailNotes(u.want))
+	res.Incomplete = u.capHit || u.early || (u.retain == RowCap && max(u.counts[0], u.counts[1]) > RowCap) ||
+		res.Status != "" || u.failed > 0 || u.skipped > 0 || u.oversize > 0 || u.budgetHit || u.textOnly > 0
 	return res
 }
 

@@ -483,7 +483,11 @@ func (l *fsSymbolTextLayout) render(shown int) string {
 		b.WriteString(c)
 	}
 	if rows == 0 {
-		b.WriteString("no matches.\n")
+		if l.page.EmptyMessage != "" {
+			b.WriteString(l.page.EmptyMessage + "\n")
+		} else {
+			b.WriteString("no matches.\n")
+		}
 	}
 	b.WriteString(l.footer(shown))
 	if truncated {

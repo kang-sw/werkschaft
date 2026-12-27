@@ -451,6 +451,7 @@ func (b *fsSymbolTimingBench) logSelection() {
 		b.files, b.seed, b.seedTook, b.seedTextCounted, b.seedIO)
 	b.t.Logf("kinds=%v kinds_fallback_to_def=%v dominant_lang=%q override=%v queries=%q legacy_retained=%q legacy_dropped=%q discovered(hits)=%v",
 		b.kinds, b.kindsFallback, b.lang, b.override, b.queries, b.legacy, b.dropped, disc)
+	b.t.Logf("refresh phases=%+v", b.m.RefreshPhaseStats())
 }
 
 // fsSymbolTimingCohort is one measured set of warm calls.
@@ -530,6 +531,7 @@ func (c fsSymbolTimingCohort) log(t *testing.T, m *wscodeindex.Manager) {
 		c.name, len(c.samples), fsSymbolTimingPct(c.samples, 0.5), c.p95(), c.samples[len(c.samples)-1],
 		len(c.primes), fsSymbolTimingPct(c.primes, 0.5), c.fileIO, float64(c.fileIO)/float64(len(c.samples)), c.primIO,
 		c.fallbacks, m.FallbackCounts())
+	t.Logf("%s: refresh phases total=%+v", c.name, m.RefreshPhaseStats())
 }
 
 // fsSymbolTimingSourceClone reads the env inputs, resolves the source
@@ -632,6 +634,7 @@ WHERE wf.worktree_id = ? GROUP BY wf.path ORDER BY COUNT(*) DESC, wf.path`, work
 		disc[i] = fmt.Sprintf("%s(%d defs)", f.prefix, f.hits)
 	}
 	t.Logf("files=%d cold_seed=%v outline files=%v", b.files, b.seedTook, disc)
+	t.Logf("refresh phases=%+v", b.m.RefreshPhaseStats())
 	warm := b.measureWarm(fsSymbolTimingSamples)
 	warm.name = "warm outline"
 	warm.log(t, b.m)

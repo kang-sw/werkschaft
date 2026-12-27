@@ -15,4 +15,7 @@ type fsSymbolPage struct {
 	// Usage marks a kind set with usage or zone kinds (Group B/C), whose
 	// Tier 1 and 2 rows are classified text hits rather than definitions.
 	Usage bool
+	// EmptyMessage, when set, replaces the text reply's "no matches." for a
+	// page with no rows.
+	EmptyMessage string
 }
