@@ -612,7 +612,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T03:25:11Z"
+        "touched_at": "2026-12-27T03:26:12Z",
+        "impl": {
+          "branch": "impl/develop/reset-reset-front"
+        }
       }
     },
     "261227-feat-exec-locked-and-list-cross-host-queue-line": {
