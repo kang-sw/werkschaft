@@ -176,7 +176,7 @@ func TestPermissionSelectionLoweringRecovery(t *testing.T) {
 	h.holders.out(holder, initLine("permission-resume", "plan"))
 	h.sync(st.ID, holder)
 	h.restart()
-	h.quiesce(st.ID)
+	waitReplaySettled(t, h, st.ID)
 	if h.holders.opCount("launch") != 1 {
 		t.Fatalf("reattach duplicated process: %v", h.holders.opList())
 	}
