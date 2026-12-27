@@ -133,3 +133,24 @@ This ticket reworks the public site (`site/index.html`, `site/install.html`, `si
 - Scoped privacy & install-command scan confirms 0 leaks of local paths, daemon ports/tokens, or personal IDs/emails across authored `site/` files and `site/stage2-cockpit.html`, and 0 forbidden CLI install commands (`curl | sh`, `install.sh`, `ws-mcp`) across authored pages, authored scripts, and rendered download UI (exempting CI-generated `site/changelog-data.js` and untouched `site/remote/`).
 - `(cd agents-plugin-tool && go test -run '^(TestCIRetryWorkflowCommands|TestCIRetryDeadlinePropagationAndLogs)$' ./internal/wsrsrc/)` confirms `pages.yml` CI contract pins (`ci_contract_test.go#L2610,L2714`) remain untouched and green.
 
+### Result (a9e6b3e3a7) - 2026-12-27
+
+Phase 1 landed the four-stage dark site, static fallbacks, install redirect and updated changelog with search and filters. The tour has custom playback controls, a single caption box and native fullscreen fallback. The binary downloads use published release data, followed by the source-build prompt and security guidance. No changes were made to the release generator, Pages workflow, remote app, docs redirect, posters or Go tree.
+
+- The dashboard preserves the approved fixture's HTML and CSS, including its whitespace. Two script changes clear duplicate SVG IDs at runtime and use only the session name in the header.
+- The Japanese and Simplified Chinese captions for the English tour have 86 cues each. Two split pairs retain their original outer boundaries. Both tracks end at 00:04:36.747. Ten VTTs are registered and all four video sources remain null until publication.
+- The security copy identifies self-hosted Remote Chat. The build guidance follows the desktop README and makes no promise of an Electron binary from `npm ci`.
+- The first review found that delayed dashboard loading could undo scrolling or take focus on a deep link. The fix stops fragment correction after user input and respects browser restoration on reload and history traversal.
+
+#### Verification
+
+- Per-file `node --check` passed for all nine site scripts and both verification scripts. `node --test scripts/test-werkschaft-release-data.mjs` passed 53/53 including scoped privacy and install-command scans, caption validation, simulated native fullscreen and late-load navigation.
+- `node scripts/verify-werkschaft-site.mjs` passed 160/160 on local headless Chromium in KO and EN, including five viewport sizes, short, reduced-motion and no-JS layouts, redirects, dashboard interactions, downloads and failure paths. The playback checks used a temporary ffmpeg/libvpx clip with HTTPS Range 206 responses and a separate held 204 error case. Temporary evidence was removed.
+- `go test -run '^(TestCIRetryWorkflowCommands|TestCIRetryDeadlinePropagationAndLogs)$' ./internal/wsrsrc/` passed from `agents-plugin-tool/`. All required checks reported zero warnings and zero skips.
+- Compared 84 rendered views vs `ai-docs/assets/mockups/261226/site-blue-rework/index.html` at `7a45dbcfcd` — match. Inspected 24 side-by-side sheets for both languages at 1440×900, 1280×800, 820×1024 and 390×844, including cockpit popovers and rail, all three OS choices and changelog. Production differences include working player controls and captions, release data, accessible focus, changelog filters and updated copy. The repaired session title was checked separately at 1440px. Screenshots were deleted.
+- Full independent correctness, fit, test and performance review covered `79e8e410527d185ae5ed81b320e41eb543721960..ac343a59745f00ef0a1d4d41bdabfe384df62ac6` and the repair `ac343a59745f00ef0a1d4d41bdabfe384df62ac6..a9e6b3e3a7ee7c603b56991c67c47e3df68a9316`. All four second-round receipts were clean. No Critical or Important issue remains.
+- Non-blocking observations cover unused translation and style hooks, a stale CSS comment, skip-link wording, badge and launch-copy assertions, the browser-only session title check, idle cockpit animation and transition compositing. A key or click without scrolling before the first correction frame can leave the browser's own fragment drift in place.
+
+#### Manual release-cut check
+
+After the real MP4s are published, use a physical iOS device in Safari. Select each subtitle language and Off on the English tour, enter native video fullscreen, and verify that the chosen captions appear exactly once or remain off. Try switching language and Off in the native menu as well. The page may reapply its own selection on track changes. Exit fullscreen and confirm that the single HTML caption box resumes without duplicate in-band text. Headless Chromium and the simulated native branch cannot establish live iOS rendering.
