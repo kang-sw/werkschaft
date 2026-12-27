@@ -7,3 +7,7 @@ export type * from './scenery/types.ts';
 export { startPlaceSearch } from './scenery/earth/client.ts';
 export type { PlaceSearch } from './scenery/earth/client.ts';
 export type { PlaceMessage } from './scenery/earth/search.ts';
+export { loadClimate } from './scenery/earth/climate-table.ts';
+export { seasonOf } from './scenery/earth/season.ts';
+export type { Climate, ClimateResult, ClimateTable } from './scenery/earth/climate.ts';
+export type { Season } from './scenery/earth/season.ts';

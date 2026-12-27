@@ -13,6 +13,19 @@ export const climateValues = {
   /** °C lost per metre of height. */
   lapse: 0.0065,
 
+  /** Where the climate table has no cell for a place. */
+  gaps: {
+    /** The nearest cell stands in up to this far from its centre, m. A guess. */
+    nearest: 200_000,
+    earthRadius: 6_371_008.8,
+    /**
+     * Beyond that everything south of this latitude counts as land under ice. Its
+     * warmest month at sea level falls evenly from the first temperature there to
+     * the second at the pole. An estimate, as the table has no Antarctic values.
+     */
+    polar: { south: -60, warmest: [-2, -20] },
+  },
+
   /** Climate classes after Köppen and Geiger as in Peel and others, 2007. */
   classes: {
     /** Dryness limit in mm a year: 10 * (2 * mean temperature + the number for the season of the rain). */
