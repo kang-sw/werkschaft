@@ -110,6 +110,9 @@ func hostedBackendConnection(t *testing.T, backend string, regs map[string]wsage
 	s := f.connect(t)
 	runner := wsagent.NewRunner(wsagent.Options{Backends: regs})
 	s.agents = runner
+	// Mirrors the cmd/ws-mcp/proxy.go wiring, where the runner is the
+	// ancestorApprovalHost. curlHost stays nil, so ws/curl stays hidden.
+	s.curlAccessReader = runner
 	// The daemon's token binding names the lead's conversation, which its
 	// runner holds open on that backend.
 	s.conversation = rec.ReplyID

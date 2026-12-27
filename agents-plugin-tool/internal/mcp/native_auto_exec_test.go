@@ -31,7 +31,9 @@ func TestNativeAutoAllowedToolsMatchAuthorizedInventory(t *testing.T) {
 				s.execCutover = wsagent.BackendClaude
 				s.exec = func() *execjob.Hosted { return &execjob.Hosted{} }
 				s.fileWrites = &wsfs.FileWriteSession{Root: f.root, Cwd: f.root, Authority: wsfs.AuthorityWorkdirWrite}
-				opts := ServerOptions{Root: f.root, Version: "test", Env: os.Environ(), Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding, AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents, ExecCutover: s.execCutover, Exec: s.exec, FileWrites: s.fileWrites}
+				// CurlAccessReader mirrors the production options (cmd/ws-mcp/dashboard.go
+				// nativeAutoOptions, built by proxyHost.mcpOptions in proxy.go).
+				opts := ServerOptions{CurlAccessReader: s.curlAccessReader, Root: f.root, Version: "test", Env: os.Environ(), Conversation: s.conversation, RecordReader: f.records, CallerBinding: s.callerBinding, AgentBackends: s.agents.(AgentBackendRegistry), Agents: s.agents, ExecCutover: s.execCutover, Exec: s.exec, FileWrites: s.fileWrites}
 				allowed, err := ClaudeNativeAutoAllowedTools(opts, reg, f.hosted)
 				if err != nil {
 					t.Fatal(err)
