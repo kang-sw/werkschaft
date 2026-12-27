@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: de45dda88f188253
 sage-review-completeness-reviewed: de45dda88f188253
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # ws/curl Wait-Then-Auto-Async Execution Model and RAM Job Registry
@@ -130,3 +131,19 @@ Static architecture audit (`execjob/hosted*.go`, `mcp/curl.go`, `wsdashboard/cur
   - End a child's turn during a detached transfer. Check idle stop, parent state and held reports through delivery deferred beyond the TTL and the full post-acceptance window absent cap eviction, and a single failure wake on graceful drain. Exercise both active limits, entry and byte eviction including large headers, and TTL with an injected clock, foreign and lost IDs, terminal `stop` races and HTTP versus transport errors.
   - Exercise cached create/settings bodies with both legacy boolean values and no permission change. Retire stale toggle assertions in `wsdashboard/new-session.test.js#L1264-L1392` while keeping the slot and trusted-event coverage aligned with 261213-chore-wire-pure-node-dashboard-tests-into-verify (line 154).
   - Access/security tests proving `read-only` subagents remain denied `ws/curl`, writable subagents succeed on secret-free requests (including non-daemon loopback/LAN while daemon own-port stays blocked), non-leads are refused all `default-shared` (incl. OpenRouter) and explicit slots, legacy `Record` files containing `curl_access` decode cleanly, and frontend/UI tests pass after removing the Session Controls `CurlAccess` toggle.
+
+### Result (76ade968c9) - 2026-12-27
+
+- Implemented the 0.57.1 change on `impl/develop/thus-ramp-smith`. Fast calls return the HTTP response. After 15 seconds by default, or immediately with `async: true` or `wait_sec: 0`, the runner returns a conversation-bound job ID. The request timeout defaults to 60 seconds and is capped at 300. Code Mode reserves up to two seconds of script time for the reply. Direct MCP and Code Mode expose `curl.result`, `curl.list` and `curl.stop` alongside the callable tool.
+- The runner holds detached work through notice admission. Active limits are 2 per conversation and 8 globally. To bound undelivered mail, active jobs plus pending notices are limited to 8 and 64. Retention is 8 and 32 results, 16 and 64 MiB, for up to five minutes after acceptance or confirmed duplicate. Reads do not extend retention. Restart loses IDs without replay. Explicit job stop still produces one notice. Tree stop and definitive close withdraw wakes. Drain makes a final delivery attempt before teardown and logs any remaining delivery failure.
+- The daemon pins credential and file bindings, rechecks live authority during transfer and at publication, and withholds inline data on revocation. A completed file publication wins over late cancellation. The runner records sanitized metadata on settlement. Response bodies stay in RAM unless explicitly saved or returned through the existing Code Mode return and spill path.
+- Writable hosted subagents can use unmanaged HTTP outside their native shell network sandbox. Every managed slot, including shared and linked slots, remains exclusive to top-level leads. Read-only, companion and web research sessions remain denied. The `curl_slots` capability controls lead slot selection in New Session and live controls. Removed the access toggle across the server, dashboard and 11 locales.
+- T0 under release compatibility scenario 130. Strict request decoders accept and ignore legacy Boolean `curl_access`. The record codec retains that unknown member across rewrites. No changes to `release/0.57.0`.
+
+Verification on the integrated branch
+
+- Native and Windows-targeted Go vet passed for six packages. The native Go build, schema generation check, package asset parity after refreshing the ignored runtime inventory, runtime capabilities comparison, catalog TypeScript, return shapes, tool briefs and golden checks passed.
+- Targeted race tests passed 572 top-level cases (1,546 including subtests), with zero skips. The Linux runner and MCP runs passed 235 and 73. The local dashboard, command, Code Mode and locale runs passed 192, 23, 46 and 3. Required static guards passed without new wait baselines. No build or test warnings. The remote transport emitted two SSH key-exchange warnings.
+- Built and checked 106 bundles. Typecheck and frontend contract passed. Node suites passed 2,775 cases and TypeScript tests passed 5,607. The three Playwright skips in each suite all passed in a separate 40-case headless run. Four dashboard browser-tag tests passed with zero skips. The New Session test caught 54 px of unwanted scroll at 1280×800. The collapsed slot picker now shares the remote profile row, restoring 0 px of scroll while the expanded picker spans the grid.
+- End-to-end tests used an isolated daemon and real runner with local test servers. Managed usage accounting used a stand-in transport. Notice deferral used a migration fence. No live credentials or provider calls were used.
+- Full independent review of `c00e5831ff..76ade968c9` recorded clean large-tier receipts for correctness, fit, tests and performance. No Critical or Important findings. The 14 minor observations include up to 10 seconds of stop cleanup even on a short script budget, a result hint on shutdown notices, no transfer-specific panic recovery, missing direct curl coverage in worktree deletion and dead-binding closure, and terminology or duplication in helpers, documentation and tests.
