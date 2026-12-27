@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wsostelemetry"
 )
 
@@ -93,28 +94,38 @@ func (d *Daemon) handleLockTelemetry(w http.ResponseWriter, r *http.Request) {
 		lockError(w, http.StatusNotFound, "unknown_profile", "")
 		return
 	}
-	if d.lockMetrics == nil || !d.lockMetrics.ingestRemote(body) {
+	sample, ok := d.lockMetrics.ingestRemote(body)
+	if !ok {
 		lockError(w, http.StatusServiceUnavailable, "unavailable", "")
 		return
 	}
-	d.observeLockIdentity(body.Profile, body.Frame, nil)
+	d.observeLockTelemetry(body.Profile, body.Frame, sample, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (m *lockMetricsManager) ingestRemote(body LockTelemetryBody) bool {
+// Only the current frame's decoded lanes travel beyond the metrics mutex.
+// The manager replaces these maps on publication and never mutates them.
+type lockLaneSample struct {
+	lanes map[string]wslock.Snapshot
+	at    time.Time
+}
+
+func (m *lockMetricsManager) ingestRemote(body LockTelemetryBody) (lockLaneSample, bool) {
+	if m == nil {
+		return lockLaneSample{}, false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return false
+		return lockLaneSample{}, false
 	}
-	m.ingestRemoteLocked(body)
-	return true
+	return m.ingestRemoteLocked(body), true
 }
 
 // Both the machine ingestion route and the modal stream publish through this
 // receive-time path. Identity handoff follows outside the metrics mutex;
 // neither ingestion source performs filesystem I/O or a projection refresh.
-func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
+func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) lockLaneSample {
 	now := m.clock.now()
 	h := m.hosts[body.Profile]
 	if h == nil {
@@ -175,18 +186,21 @@ func (m *lockMetricsManager) ingestRemoteLocked(body LockTelemetryBody) {
 	h.slots, h.slotReceivedAt = slots, received
 	// Lane snapshots belong to the modal stream and have their own clock. Worker
 	// frames neither clear them nor extend their lifetime after that stream drops.
+	var sample lockLaneSample
 	if body.Frame.Lanes != nil {
 		h.lanes, h.lanesAt = bytes.Clone(body.Frame.Lanes), now
 		h.parsedLanes = nil
 		var lanes map[string]wslock.Snapshot
 		if json.Unmarshal(h.lanes, &lanes) == nil {
 			h.parsedLanes = lanes
+			sample = lockLaneSample{lanes: lanes, at: now}
 		}
 	}
 	m.invalidateModalLocked()
+	return sample
 }
 
-const lockMetricsRemoteFresh = 15 * time.Second
+const lockMetricsRemoteFresh = wslockview.HostFreshness
 
 func lockMetricsFresh(at, now time.Time) bool {
 	age := now.Sub(at)

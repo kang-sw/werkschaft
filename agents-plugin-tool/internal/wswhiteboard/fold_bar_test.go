@@ -353,7 +353,7 @@ func TestFoldBarFoldsAcrossPages(t *testing.T) {
 	}
 }
 
-// A reply renders as the R1-a card: escaped about in a recessed quote,
+// A reply renders as a compact card: escaped about in a recessed quote,
 // compact block Markdown with live wrefs, and no raw markup.
 func TestReplyCardMarkup(t *testing.T) {
 	st := &State{}
@@ -361,7 +361,7 @@ func TestReplyCardMarkup(t *testing.T) {
 	mustApply(t, st, replyXML(` about="Why &lt;b&gt;this&lt;/b&gt;?"`, "First **bold** <ws:wref topic=\"a\"/>.\n\n- one\n- two\n\n&lt;script&gt;x&lt;/script&gt;"))
 	mustApply(t, st, replyXML("", "plain"))
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
-	wantAll(t, out, `<div class="wb-reply"><span class="evi lead" title="Reply">L</span><span class="rat"><time class="entry-at"`,
+	wantAll(t, out, `<div class="wb-reply"><div class="wb-rcard">`, `<span class="wb-rstamp"><time class="entry-at"`,
 		`<div class="wb-rabout"><svg class="wb-rqi"`, `<span class="wb-raq" title="Why &lt;b&gt;this&lt;/b&gt;?">Why &lt;b&gt;this&lt;/b&gt;?</span>`,
 		`<div class="wb-rbody md"><p>First <strong>bold</strong> `, `data-kind="topic"`, `<li>one</li>`,
 		`<div class="wb-reply wb-noabout">`)

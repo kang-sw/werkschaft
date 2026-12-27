@@ -37,6 +37,13 @@
      block one step off the card, and its body one half-step back. */
   --wb-pnl-tone: color-mix(in srgb, var(--wb-muted) 44%, var(--wb-card));
   --wb-pnl-inner: color-mix(in srgb, var(--wb-card) 55%, var(--wb-pnl-tone));
+  /* Compact replies, panels and ask cards. */
+  --wb-turn: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  --wb-chat: var(--wb-turn);
+  --wb-panel-surface: var(--wb-card);
+  --wb-panel-surface-shadow: var(--wb-shadow);
+  --wb-quote-inset: var(--wb-wash);
+  --wb-kind-tint: 15%;
   --wb-warn: #c27a00; --wb-warn-ink: #a35f00;
   --wb-policy: #b25000;      --wb-on-policy: #ffffff;
   --wb-technical: #2457c5;   --wb-on-technical: #ffffff;
@@ -86,6 +93,12 @@
   --wb-on-topic: #e4e5e8;
   --wb-now: #243457;
   --wb-on-now: #d3defb;
+  --wb-turn: color-mix(in srgb, var(--wb-fg) 4.5%, var(--wb-card));
+  --wb-chat: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card));
+  --wb-panel-surface: var(--wb-turn);
+  --wb-panel-surface-shadow: none;
+  --wb-quote-inset: color-mix(in srgb, var(--wb-bg) 60%, transparent);
+  --wb-kind-tint: 58%;
   --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c;
   --wb-policy: #5b3a1c;      --wb-on-policy: #f6d9bd;
   --wb-technical: #26385e;   --wb-on-technical: #d2dcf6;
@@ -118,6 +131,12 @@
   --wb-on-topic: #e4e5e8;
   --wb-now: #243457;
   --wb-on-now: #d3defb;
+  --wb-turn: color-mix(in srgb, var(--wb-fg) 4.5%, var(--wb-card));
+  --wb-chat: color-mix(in srgb, var(--wb-fg) 6%, var(--wb-card));
+  --wb-panel-surface: var(--wb-turn);
+  --wb-panel-surface-shadow: none;
+  --wb-quote-inset: color-mix(in srgb, var(--wb-bg) 60%, transparent);
+  --wb-kind-tint: 58%;
   --wb-warn: #e0a36c; --wb-warn-ink: #e0a36c;
   --wb-policy: #5b3a1c;      --wb-on-policy: #f6d9bd;
   --wb-technical: #26385e;   --wb-on-technical: #d2dcf6;

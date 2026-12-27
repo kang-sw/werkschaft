@@ -37,6 +37,7 @@ type hostedExecLink struct {
 	notice       func(owner, execID, text string) string
 	lockFinished func(execjob.LockFinish)
 	locksReady   func()
+	lockHosts    func() []execjob.LockHost
 	// unavailable is set once the hosted exec jobs failed to open: no store
 	// will ever take a Core exec exit, so onExit acknowledges it instead of
 	// failing forever (which would leave the child unacknowledged and keep a
@@ -133,6 +134,7 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		LockBinary:   binary,
 		LockFinished: link.lockFinished,
 		Locks:        locks,
+		LockHosts:    link.lockHosts,
 		Holders:      holders,
 		Store:        store,
 		ColdStore:    cold,

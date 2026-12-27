@@ -296,12 +296,13 @@ func TestPackagedTierRolesFromAResourceTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Untagged playbooks carry their effective [wsflow] modes through the
-	// carrier, and the synthetic decision role is offered in both modes.
+	// carrier, and the synthetic decision and prepare roles are offered in both modes.
 	wantRoles := []wsconfig.TierRole{
 		{Name: "ticket-worker", Parent: "implement:*", Size: "medium", Modes: []string{"wsflow"}},
 		{Name: wsconfig.DecisionTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
+		{Name: wsconfig.PrepareTierRole, Size: "small", Modes: []string{"wsflow", "vanilla"}},
 	}
-	if len(roles) != 2 || !reflect.DeepEqual(roles, wantRoles) {
+	if !reflect.DeepEqual(roles, wantRoles) {
 		t.Fatalf("roles = %+v", roles)
 	}
 }

@@ -120,6 +120,50 @@ for (const cancel of ['boardJump("topic-aa")', 'cancelBoardJump()']) {
   });
 }
 
+function viewSource(): string {
+  return ["stream-view.js", "stream-view-owner.js"]
+    .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
+    .join("");
+}
+
+function galleryJumpFixture() {
+  const calls: unknown[] = [];
+  const noop = () => {};
+  const pane = {
+    wbScrollOwner: true, classList: { contains: (name: string) => name === "gal-pbody" },
+    style: {}, addEventListener: noop, scrollTop: 0, clientHeight: 100, scrollHeight: 400,
+    getBoundingClientRect: () => ({ top: 10 }),
+    scrollTo: ({ top }: { top: number }) => calls.push(top),
+  };
+  const item = { parentElement: pane, isConnected: true, getBoundingClientRect: () => ({ top: 80 - pane.scrollTop, height: 20 }) };
+  const win = {
+    document: {}, innerHeight: 800, getComputedStyle: () => ({}),
+    addEventListener: noop, setTimeout: noop, clearTimeout: noop,
+    requestAnimationFrame: noop, cancelAnimationFrame: noop,
+    WsPanelFreeze: { clearSavedOffset: (el: unknown) => calls.push(el) },
+  };
+  const kit = runInNewContext(viewSource() + "\nviewKit(win)", { win });
+  return { kit, pane, item, calls };
+}
+
+test("jump and place clear the resolved pane's saved offset once before landing", () => {
+  const { kit, pane, item, calls } = galleryJumpFixture();
+  kit.jump(item, { top: 0 });
+  kit.place(item, { offset: 20 });
+  assert.deepEqual(calls, [pane, 0, pane, 50]);
+});
+
+test("only instant gallery jumps correct a reset with unchanged target geometry", () => {
+  for (const behavior of ["instant", "smooth"]) {
+    const { kit, pane, item, calls } = galleryJumpFixture();
+    // scrollTo records the destination but leaves scrollTop at zero, as
+    // after a skip reset or before the first smooth scroll frame.
+    const follow = kit.jump(item, { centerVisible: true, behavior });
+    follow.apply();
+    assert.deepEqual(calls, behavior === "instant" ? [pane, 30, 30] : [pane, 30]);
+  }
+});
+
 for (const optionalHelpers of [false, true]) {
   test(`stub hydration lands the clicked item with optional helpers ${optionalHelpers ? "present" : "absent"}`, async () => {
     const frames = framesSource();
@@ -127,9 +171,7 @@ for (const optionalHelpers of [false, true]) {
     const navigation = ["stream-navigation.js", "stream-navigation-init.js"]
       .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
       .join("");
-    const view = ["stream-view.js", "stream-view-owner.js"]
-      .map(f => readFileSync(new URL(`../../../internal/wswhiteboard/assets/${f}`, import.meta.url), "utf8"))
-      .join("");
+    const view = viewSource();
     // Execute shipped navigate -> jump -> land, with geometry/services supplied
     // by this stub. Replacing these functions with forwarding mocks would miss
     // the card-vs-item regression this test is meant to detect.

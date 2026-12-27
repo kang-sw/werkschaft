@@ -197,6 +197,8 @@
 .unread :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--wb-fg);font-weight:600}
 .unread>.em-date-cell{color:var(--em-accent-ink);font-weight:600}
 .is-expanded-head :is(.em-cell-sender-name,.em-cell-subj-text){color:var(--em-accent-ink);font-weight:700}
+/* Muted ink falls under 4.5:1 on the selection tint of a read row. An open head keeps its own sender ink. */
+:is(.em-mail-row-table,.em-mail-row-card).selected:not(.unread):not(.is-expanded-head) .em-cell-sender-name,:is(.em-mail-row-table,.em-mail-row-card).selected:not(.unread) .em-date-cell>time{color:var(--em-read-ink)}
 /* Shown at every width. A read row keeps the room of the dot, so the senders line up. */
 .em-compact-unread-dot{display:inline-block;flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--wb-primary)}
 :is(.em-mail-row-table,.em-mail-row-card):not(.unread)>.em-cell-sender{padding-inline-start:12px}

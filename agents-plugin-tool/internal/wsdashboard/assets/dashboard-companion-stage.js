@@ -22,6 +22,8 @@
       // suspends/resumes stage work; both calls are idempotent while the
       // visible state is unchanged.
       C.stateMachine?.syncVisibility(S);
+      // Hiding recalls a roaming body to the dock at once; speech stays.
+      if (doc.hidden) layoutCtrl.abortVrmBreakout("hidden");
       stageLease?.sync?.();
     }
     doc.addEventListener("visibilitychange", onStageVisibilityChange, options);

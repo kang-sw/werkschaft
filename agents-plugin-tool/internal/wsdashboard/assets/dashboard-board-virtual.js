@@ -390,6 +390,8 @@
     }
   }
   function virtualSyncAttrs(live, inc) {
+    if (live.hasAttribute("data-wb-stub") && typeof stubForget === "function" &&
+        (!inc.hasAttribute("data-wb-stub") || live.getAttribute("data-th") !== inc.getAttribute("data-th"))) stubForget(topicKey(live));
     var keep = ["overview-here", "flash", "wb-stuck"].filter(function (c) { return live.classList && live.classList.contains(c); });
     live.className = inc.className;
     keep.forEach(function (c) { if (live.classList) live.classList.add(c); });

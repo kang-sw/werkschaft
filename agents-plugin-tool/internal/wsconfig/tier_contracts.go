@@ -3,6 +3,12 @@ package wsconfig
 // DecisionTierRole routes lightweight daemon decisions without a playbook.
 const DecisionTierRole = "decision"
 
+// PrepareTierRole routes the daemon's prepare step without a playbook. It is
+// multi-slot on purpose: its small and medium sizes are the first two
+// candidates of the prepare fallback chain, so it stays out of
+// SingleSlotNominalTier.
+const PrepareTierRole = "prepare"
+
 // SingleSlotNominalTier returns the invocation tier for a single-slot role,
 // or "" for a multi-slot role. This is runtime metadata only. In particular,
 // the strict on-disk routing decoder must never see a single_slot field.

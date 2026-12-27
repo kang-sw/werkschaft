@@ -1,5 +1,6 @@
   function virtualTakeCollapsed(k) {
     if (k === null || k === undefined) return null;
+    if (typeof stubForget === "function") stubForget(k);
     var rec = virtualStore.get(k) || null;
     virtualDrainTransition(k);
     virtualStore.delete(k); boardBodyCache.delete(k); virtualReleaseCounts(k); vpInvVirtual(k);
@@ -15,18 +16,24 @@
     function apply() {
       if (gen !== virtualGeneration() || sec.isConnected === false || !sec.hasAttribute("data-wb-virtual")) return;
       var btn = sec.querySelector(".wb-residency-load");
-      if (!paused) {
+      if (sec.hasAttribute("data-wb-stub-failed")) {
+        sec.removeAttribute("data-wb-residency-paused");
+      } else if (paused) {
+        if (!boardLedger || boardLedger.canAutoExpand("board")) return;
+        sec.setAttribute("data-wb-residency-paused", "1");
+      } else {
         sec.removeAttribute("data-wb-residency-paused");
         if (btn) { btn.parentNode.removeChild(btn); virtualRefreshTopic(sec); }
         return;
       }
-      if (!boardLedger || boardLedger.canAutoExpand("board")) return;
-      sec.setAttribute("data-wb-residency-paused", "1");
       if (btn) return;
       btn = doc.createElement("button"); btn.type = "button"; btn.className = "wb-residency-load";
       btn.textContent = "Load topic"; btn.setAttribute("aria-label", "Load topic");
       btn.addEventListener("click", function () {
-        function load() { virtualHydrate(sec, { immediate: true, manual: true }); }
+        function load() {
+          if (gen === virtualGeneration() && btn.parentNode === sec && sec.isConnected !== false)
+            virtualHydrate(sec, { immediate: true, manual: true });
+        }
         if (typeof wsWritePhase === "function") wsWritePhase(load); else load();
       });
       sec.appendChild(btn);
@@ -102,6 +109,7 @@
       if (rec) virtualEvict(k);
       boardBodyCache.delete(k);
       s.setAttribute("data-wb-stub", "1");
+      if (flow && typeof stubFlowFailure === "function") stubFlowFailure(s, k);
       if (!flow && !virtualTargets.has(k) && typeof boardStubWant === "function") boardStubWant(s, { manual: !!(o && o.manual), immediate: !!(o && o.immediate) });
       return false;
     }
@@ -110,6 +118,7 @@
     virtualHydrating = s;
     try {
       var rec = k !== null ? virtualStore.get(k) : null;
+      if (typeof stubForget === "function") stubForget(k);
       s.removeAttribute("data-wb-virtual");
       s.removeAttribute("data-wb-residency-paused");
       var loadButton = s.querySelector(".wb-residency-load");
@@ -302,6 +311,9 @@
       virtualAdmit(t);
       yield;
     }
+    if (typeof stubState !== "undefined" && stubState) {
+      for (var k of stubState.recovery.keys()) { if (!p.has(k)) stubForget(k); yield; }
+    }
     var pruned = 0;
     var keys = Array.from(virtualStore.keys());
     for (var k of keys) { if (!p.has(k)) { virtualDropCollapsed(k); pruned++; } yield; }
@@ -362,6 +374,7 @@
       var k = topicKey(n);
       if (k === null || n.isConnected === false) continue;
       var meta = virtualEvictedMeta.get(k);
+      if (!hidden && n.hasAttribute("data-wb-stub") && typeof stubFlowFailure === "function") stubFlowFailure(n, k);
       if (!hidden && meta && meta.excluded && !virtualExcluded(n)) {
         if (boardLedger.canAutoExpand("board")) load = true;
         else if (!n.hasAttribute("data-wb-residency-paused")) boardResidencyPaused(n, true);
@@ -473,6 +486,7 @@
     anchorCache = null; anchorUserScroll = 0;
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
     virtualTargets = new Map();
+    if (typeof stubState !== "undefined" && stubState) stubSession();
     Array.from(virtualTransitionNodes.keys()).forEach(virtualDrainTransition);
     virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualSelectionLive = null; virtualCountQueued = virtualHasRemovals = false;
     if (virtualCountObserver) virtualCountObserver.disconnect();

@@ -187,6 +187,16 @@
       });
     }
 
+    // An explicit jump owns even a zero offset. A skip restore may already
+    // be queued between the read and write phases.
+    function clearSavedOffset(el) {
+      if (!el) return;
+      offsets.delete(el);
+      for (var i = scrollFixes.length - 1; i >= 0; i--) {
+        if (scrollFixes[i].el === el) scrollFixes.splice(i, 1);
+      }
+    }
+
     // --- passes ---------------------------------------------------------------
     // schedule queues one read pass then one write pass. A natural trigger
     // (observer, attribute, focus, visibility) starts a new epoch, which ends
@@ -497,7 +507,7 @@
       return { observed: hosts.size, frozen: n, deferred: totals.deferred, flushed: totals.flushed, discovers: totals.discovers, passes: totals.passes };
     }
     win.WsPanelFreeze = { panelOf: panelOf, frozen: frozen, defer: defer, thaw: thaw, onThaw: onThaw,
-      beforeHide: beforeHide, stats: stats };
+      beforeHide: beforeHide, clearSavedOffset: clearSavedOffset, stats: stats };
     attach();
     schedule(true);
   })(window);

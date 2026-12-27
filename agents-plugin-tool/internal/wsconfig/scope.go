@@ -2,8 +2,10 @@ package wsconfig
 
 import (
 	"errors"
+	"fmt"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsracegroup"
+	"slices"
 	"strings"
 )
 
@@ -354,6 +356,19 @@ const (
 	// unset means on, explicit false/off/0/no opts out, and config read errors
 	// keep native tools. Every other cutover condition still applies.
 	ItemClaudeExecCutoverEnabled = "claude.exec_cutover_enabled"
+
+	// ItemPrepareMode selects how the prepare step runs: "off" (builtin
+	// default), "shadow", or "enforce". Allowed at session, project, and
+	// global scope; a scope-less write lands in project. The committed repo
+	// scope is forbidden, so a checked-in file cannot switch it on for every
+	// contributor.
+	ItemPrepareMode = "prepare.mode"
+
+	// ItemPrepareTimeoutSec is the total budget of one prepare call in
+	// seconds, fallback attempts included: an integer from 30 to 600 (builtin
+	// default: 180). Allowed at project and global scope only; a scope-less
+	// write lands in global.
+	ItemPrepareTimeoutSec = "prepare.timeout_sec"
 )
 
 func init() {
@@ -490,6 +505,8 @@ func init() {
 	// writer; declaring it makes config.list's scoped view always list it with
 	// its repo-scope flag, so a team sees the key before it commits one.
 	RegisterDefaultScope(ItemTicketAssigneeAware, ScopeProject)
+	RegisterAllowedScopes(ItemPrepareMode, ScopeProject, ScopeGlobal, ScopeProject, ScopeSession)
+	RegisterAllowedScopes(ItemPrepareTimeoutSec, ScopeGlobal, ScopeGlobal, ScopeProject)
 }
 
 // ResolvedValue carries a config item value together with the scope it was
@@ -503,6 +520,14 @@ type ResolvedValue struct {
 // absent from the registry default to ScopeProject (see DefaultScope).
 var scopeRegistry = map[string]Scope{}
 var globalOnlyRegistry = map[string]struct{}{}
+
+// allowedScopesRegistry holds the keys restricted to a subset of the storage
+// scopes, in precedence order. Absent keys accept every scope (or global
+// alone, see GlobalOnly).
+var allowedScopesRegistry = map[string][]Scope{}
+
+// storageScopes lists every writable scope from highest to lowest precedence.
+var storageScopes = []Scope{ScopeSession, ScopeProject, ScopeRepo, ScopeGlobal}
 
 // RegisterDefaultScope declares the default write scope for an item key. Call
 // this at package init time for items that should write to a non-project scope
@@ -518,6 +543,63 @@ func RegisterGlobalOnly(key string) {
 	globalOnlyRegistry[key] = struct{}{}
 }
 
+// RegisterAllowedScopes restricts an item to the given scopes and declares its
+// default write scope, which must be one of them. The resolver refuses writes
+// at any other scope and ignores a value found there. Call it at package init
+// time; use RegisterGlobalOnly for a key that is global alone.
+func RegisterAllowedScopes(key string, defaultScope Scope, scopes ...Scope) {
+	if !slices.Contains(scopes, defaultScope) {
+		panic(fmt.Sprintf("wsconfig: default scope %q of %q is not an allowed scope", defaultScope, key))
+	}
+	RegisterDefaultScope(key, defaultScope)
+	allowed := make([]Scope, 0, len(scopes))
+	for _, scope := range storageScopes {
+		if slices.Contains(scopes, scope) {
+			allowed = append(allowed, scope)
+		}
+	}
+	allowedScopesRegistry[key] = allowed
+}
+
+// AllowedScopes returns the storage scopes an item accepts, from highest to
+// lowest precedence. The caller owns the returned slice.
+func AllowedScopes(key string) []Scope {
+	if GlobalOnly(key) {
+		return []Scope{ScopeGlobal}
+	}
+	if scopes, ok := allowedScopesRegistry[key]; ok {
+		return slices.Clone(scopes)
+	}
+	return slices.Clone(storageScopes)
+}
+
+// ScopeAllowed reports whether an item accepts a value at the storage scope.
+// The builtin floor is not a storage scope, so it is never "allowed".
+func ScopeAllowed(key string, scope Scope) bool {
+	if GlobalOnly(key) {
+		return scope == ScopeGlobal
+	}
+	if scopes, ok := allowedScopesRegistry[key]; ok {
+		return slices.Contains(scopes, scope)
+	}
+	return slices.Contains(storageScopes, scope)
+}
+
+// checkRestrictedScope refuses a write or unset at a scope outside a
+// registered allowlist. Unrestricted keys keep the resolver's own
+// global-only and unsupported-scope errors.
+func checkRestrictedScope(key string, scope Scope) error {
+	if _, restricted := allowedScopesRegistry[key]; !restricted || ScopeAllowed(key, scope) {
+		return nil
+	}
+	allowed := AllowedScopes(key)
+	names := make([]string, len(allowed))
+	for i, s := range allowed {
+		names[i] = string(s)
+	}
+	return fmt.Errorf("resolver: item %q does not support %s scope; allowed scopes: %s", key, scope, strings.Join(names, ", "))
+}
+
 // GlobalOnly reports whether an item is constrained to global/builtin scopes.
 func GlobalOnly(key string) bool {
 	if strings.HasPrefix(key, HarnessInstructionsPrefix) {
@@ -528,14 +610,15 @@ func GlobalOnly(key string) bool {
 }
 
 // RepoScoped reports whether the committed repo scope can supply an item key:
-// a resolver-backed key that is not global-only. A key outside the resolver
+// a resolver-backed key whose allowed scopes include repo (see
+// AllowedScopes), so never a global-only key. A key outside the resolver
 // (agents.tier, whose repo file contributes only its overrides map) never
 // reads the flat repo overlay, and a global-only key's resolution skips the
 // session/project/repo overlays (see Resolver.Get). This is the single
 // implementation of the repo-flag rule; config.list's scoped view and the MCP
 // tuning catalog both call it.
 func RepoScoped(key string, resolverBacked bool) bool {
-	return resolverBacked && !GlobalOnly(key)
+	return resolverBacked && ScopeAllowed(key, ScopeRepo)
 }
 
 // DefaultScope returns the declared default write scope for the given item key,
