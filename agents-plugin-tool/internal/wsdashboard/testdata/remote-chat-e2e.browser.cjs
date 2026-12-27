@@ -277,10 +277,10 @@ async function backup(page) {
     const manifest = await (await mobileContext.request.get(cfg.mobile + '/manifest.webmanifest')).json();
     assert.equal(manifest.start_url, './'); assert.equal(manifest.scope, './'); assert.equal(manifest.display, 'standalone');
     for (const icon of manifest.icons) assert.equal((await mobileContext.request.get(cfg.mobile + '/' + icon.src.replace(/^\.\//, ''))).status(), 200);
-    await phone.waitForFunction(async () => {
+    await until('service worker ready and shell cached', () => phone.evaluate(async () => {
       const reg = await navigator.serviceWorker.ready;
-      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v3')).keys()).length >= 7;
-    });
+      return !!navigator.serviceWorker.controller && reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v6')).keys()).length >= 7;
+    }));
     assert.equal(await phone.locator('[data-rc-tab="serve"]').count(), 0);
     await mobileContext.grantPermissions(['notifications']);
     await phone.evaluate(() => { window.notificationMessages = []; navigator.serviceWorker.addEventListener('message', e => window.notificationMessages.push(e.data)); });
@@ -311,7 +311,7 @@ async function backup(page) {
       } finally { self.registration.showNotification = original; WindowClient.prototype.focus = focus; }
     });
     assert.equal(notice.title, 'Werkschaft Remote');
-    assert.equal(notice.body, 'New remote activity. Open Werkschaft to view it.');
+    assert.equal(notice.body, '새 원격 활동이 있습니다. Werkschaft를 열어 확인하세요.');
     assert.equal(notice.data.url, './?focus=latest');
     assert.equal(notice.tag, 'ws-remote-activity');
     assert.ok(!JSON.stringify(notice).includes('secret'));

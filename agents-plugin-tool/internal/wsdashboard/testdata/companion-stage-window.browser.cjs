@@ -175,7 +175,7 @@ async function verifyInertia(page, list) {
     el.scrollTop += delta;
     el.dispatchEvent(new Event('scroll'));
   }, delta);
-  const settled = () => page.waitForFunction(() => stageProbe.rig()[1] === 0);
+  const settled = () => page.waitForFunction(() => stageProbe.rig()[1] === 0 && stageProbe.lastKick <= 0.0001);
   const readPulse = () => page.evaluate(() => {
     const [vrm, bounce] = stageProbe.rig();
     const { settings } = [...vrm.springBoneManager.joints][0];
@@ -192,9 +192,11 @@ async function verifyInertia(page, list) {
     const springs = vrm.springBoneManager;
     const original = springs.update;
     stageProbe.kick = 0;
+    stageProbe.lastKick = 0;
     springs.update = function (dt) {
       const v = settings.gravityDir;
       const kick = Math.hypot(v.x * settings.gravityPower, v.y * settings.gravityPower + 0.3, v.z * settings.gravityPower);
+      stageProbe.lastKick = kick;
       if (kick > 0.0001) stageProbe.kick = kick;
       return original.call(this, dt);
     };

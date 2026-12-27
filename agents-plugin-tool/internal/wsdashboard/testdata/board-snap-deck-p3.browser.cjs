@@ -323,6 +323,7 @@ function buildBootstrapScript(opts = {}) {
           if (k && Object.prototype.hasOwnProperty.call(m, k)) ta.value = m[k];
         });
       }
+      function boardChoiceResets() { return Object.create(null); }
       function boardKeep() { return { h: { apply: function () {} }, scroller: function () { return $("bcol"); } }; }
       function boardRecordPending() {}
       function boardPendingBadge() {}
@@ -466,6 +467,7 @@ test('Phase 3: middle-click toggle, autoscroll suppression, exclusions & doc-fra
     assert.ok(openLog.some(x => x.type === 'auxclick' && x.prevented === true), 'auxclick must call preventDefault()');
 
     // Verify Hero Panel highlight is on topic-2 in the translucent overlay.
+    await page.waitForSelector('.d-ov-card.d-ov-here');
     const hereTopic = await page.evaluate(() => document.querySelector('.d-ov-card.d-ov-here')?.getAttribute('data-ov-topic'));
     assert.equal(hereTopic, 'topic-2');
 
@@ -567,6 +569,8 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
       const t2Bar = await page.locator('section.topic[data-topic="topic-2"] .tbar').boundingBox();
       await page.mouse.click(t2Bar.x + 60, t2Bar.y + 15, { button: 'middle' });
       await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
+
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-2"]');
 
       // Verify 0-docked Quick Look opens column 3 un-dimmed.
       const wideState = await page.evaluate(() => {

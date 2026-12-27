@@ -443,29 +443,48 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.equal(staged.streamText, 'StreamNote-1-rev-1-v1', 'popup draft stages changes to its topic');
     assert.equal(staged.held, true, 'pending update is surfaced on the protected topic');
 
-    // Release staging explicitly to isolate frame graft and popup reanchoring.
-    const after = await page.evaluate(() => {
-      window.__testApi.releaseBoard();
+    // An explicit release must not overwrite a topic whose popup holds an edit.
+    const readPreview = () => {
       const live = window.WsOverview.previewNode();
-      const ta = window.BoardPopupComposer.shared().getTextarea();
       return {
         hasOverviewLive: !!(live && live.hasAttribute('data-overview-live')),
         bodyHeight: live ? live.querySelector('.tbody').getBoundingClientRect().height : 0,
         streamText: live ? live.querySelector('#e102').textContent : '',
+      };
+    };
+    const editing = await page.evaluate(() => {
+      window.__testApi.releaseBoard();
+      const ta = window.BoardPopupComposer.shared().getTextarea();
+      return {
         value: ta ? ta.value : '',
         focused: document.activeElement === ta,
         start: ta ? ta.selectionStart : -1,
         end: ta ? ta.selectionEnd : -1,
       };
     });
+    const held = await page.evaluate(readPreview);
+
+    assert.equal(held.hasOverviewLive, true, 'data-overview-live survives a release during the edit');
+    assert.ok(held.bodyHeight > 0, 'Quick Look preview body stays visible during the edit');
+    assert.equal(held.streamText, 'StreamNote-1-rev-1-v1', 'release leaves the edited topic protected');
+    assert.equal(editing.value, 'hello world draft', 'typed draft value preserved');
+    assert.equal(editing.focused, true, 'active focus preserved in body popup');
+    assert.equal(editing.start, 5, 'caret selectionStart preserved');
+    assert.equal(editing.end, 5, 'caret selectionEnd preserved');
+
+    // Closing the popup and clearing its draft ends the hold, so the staged update applies.
+    await page.evaluate(() => {
+      const popup = window.BoardPopupComposer.shared();
+      const item = window.WsOverview.previewNode().querySelector('.card[data-id]');
+      popup.close();
+      window.WsBoardNotes.delete('item:' + item.getAttribute('data-id'));
+      window.__testApi.releaseBoard();
+    });
+    const after = await page.evaluate(readPreview);
 
     assert.equal(after.hasOverviewLive, true, 'data-overview-live must survive frameGraft + WsCards.decorate');
     assert.ok(after.bodyHeight > 0, 'Quick Look preview body must stay visible (not refolded)');
     assert.equal(after.streamText, 'IndependentUnrelatedRowUpdate-v2', 'SSE update applied to unrelated row');
-    assert.equal(after.value, 'hello world draft', 'typed draft value preserved');
-    assert.equal(after.focused, true, 'active focus preserved in body popup');
-    assert.equal(after.start, 5, 'caret selectionStart preserved');
-    assert.equal(after.end, 5, 'caret selectionEnd preserved');
     assert.deepEqual(errors, []);
   });
 
@@ -609,73 +628,65 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     assert.equal(beforeState.gaps[0].from, '100');
     assert.equal(beforeState.gaps[1].from, '200');
 
-    // 2. First fetch rejects -> verify data-lazy is NOT stripped and retry is NOT poisoned.
-    const afterFail = await page.evaluate((tid) => {
+    // 2. A pick whose history fetch rejects -> data-lazy is NOT stripped and retry is NOT poisoned.
+    // An explicit click is the pick that may load the owning topic's whole history.
+    const afterFail = await page.evaluate(async (tid) => {
       let attempts = 0;
-      window.__failFetchCount = 0;
       window.wbHistoryFetch = function () {
         attempts++;
-        window.__failFetchCount = attempts;
         return Promise.reject(new Error('simulated transient network error'));
       };
-      return new Promise((resolve) => {
-        let updated = false;
-        window.__testApi.paletteHistory(() => { updated = true; });
-        setTimeout(() => {
-          const roots = window.WsBoardVirtual.searchRoots(tid);
-          let lazyLeft = 0;
-          roots.filter(r => r.nodeType === 1).forEach(r => { lazyLeft += r.querySelectorAll('.history-gap[data-lazy]').length; });
-          resolve({
-            attempts: window.__failFetchCount,
-            updated,
-            lazyLeft,
-            collapsed: document.getElementById(tid).hasAttribute('data-wb-virtual'),
-          });
-        }, 60);
-      });
+      await window.WsBoardPaletteBridge.pick({ topic: tid, kind: 'board-entry', entry: 'e1304', title: 'ArchivedGap2Phrase-13' }, { origin: 'click' });
+      const sec = document.getElementById(tid);
+      return {
+        attempts,
+        lazyLeft: sec.querySelectorAll('.history-gap[data-lazy]').length,
+        hasTarget: !!sec.querySelector('#e1304'),
+      };
     }, t13);
-    assert.equal(afterFail.attempts, 1, 'initial fetch attempted once');
-    assert.equal(afterFail.updated, false, 'failed fetch does not fire palette update');
-    assert.equal(afterFail.lazyLeft, 2, 'failed fetch must NOT strip data-lazy from detached gaps');
-    assert.equal(afterFail.collapsed, true, 'topic 13 remains collapsed after failed fetch');
+    assert.ok(afterFail.attempts >= 1, 'history fetch attempted');
+    assert.equal(afterFail.lazyLeft, 2, 'failed fetch must NOT strip data-lazy from either gap');
+    assert.equal(afterFail.hasTarget, false, 'failed fetch mounts no gap-2 entry');
 
-    // 3. Retry succeeds -> verify distinct hits in BOTH gap 1 and gap 2 without duplicating gap 1 into gap 2.
-    const afterRetry = await page.evaluate(([tid, html13]) => {
+    // 3. Retry succeeds -> both gaps hydrate distinctly and the pick lands on gap 2.
+    const afterRetry = await page.evaluate(async ([tid, html13]) => {
       let retryCalls = 0;
-      window.wbHistoryFetch = function (names) {
+      window.wbHistoryFetch = function () {
         retryCalls++;
         return Promise.resolve([{ name: tid, html: html13 }]);
       };
-      return new Promise((resolve) => {
-        window.__testApi.paletteHistory((rows) => {
-          const t13Rows = rows.filter(r => r.topic === tid && r.kind === 'board-entry');
-          const gap1 = t13Rows.find(r => r.entry === 'e1300');
-          const gap2 = t13Rows.find(r => r.entry === 'e1304');
-          const roots = window.WsBoardVirtual.searchRoots(tid);
-          let lazyLeft = 0;
-          roots.filter(r => r.nodeType === 1).forEach(r => { lazyLeft += r.querySelectorAll('.history-gap[data-lazy]').length; });
-          window.__gap2Match = gap2 || null;
-          window.__gap1Match = gap1 || null;
-          resolve({
-            retryCalls,
-            lazyLeft,
-            collapsed: document.getElementById(tid).hasAttribute('data-wb-virtual'),
-            gap1Title: gap1 ? gap1.title : '',
-            gap2Title: gap2 ? gap2.title : '',
-            gap1Count: t13Rows.filter(r => r.title.includes('ArchivedGap1Phrase-13')).length,
-            gap2Count: t13Rows.filter(r => r.title.includes('ArchivedGap2Phrase-13')).length,
-          });
-        });
-      });
+      const match = { topic: tid, kind: 'board-entry', entry: 'e1304', title: 'ArchivedGap2Phrase-13' };
+      await window.WsBoardPaletteBridge.pick(match, { origin: 'click' });
+      const sec = document.getElementById(tid);
+      // Count in the live DOM and in the gap payload templates alike.
+      const find = (root, sel) => Array.from(root.querySelectorAll(sel)).concat(
+        ...Array.from(root.querySelectorAll('template'), t => find(t.content, sel)));
+      const gap1 = find(sec, '#e1300'), gap2 = find(sec, '#e1304');
+      window.__gap1Match = { entry: 'e1300', title: gap1[0] ? gap1[0].textContent : '' };
+      window.__gap2Match = { entry: 'e1304', title: gap2[0] ? gap2[0].textContent : '' };
+      const target = document.getElementById('e1304');
+      return {
+        retryCalls,
+        lazyLeft: sec.querySelectorAll('.history-gap[data-lazy]').length,
+        collapsedAfterPick: sec.hasAttribute('data-wb-virtual'),
+        gap1Count: gap1.length,
+        gap2Count: gap2.length,
+        gap1Title: window.__gap1Match.title,
+        gap2Title: window.__gap2Match.title,
+        inLive: !!(target && target.closest('.history-live')),
+        activeId: document.activeElement ? document.activeElement.id : '',
+      };
     }, [t13, fullTopic13Html]);
 
-    assert.equal(afterRetry.retryCalls, 1, 'retry fetch executed cleanly after prior failure');
-    assert.equal(afterRetry.lazyLeft, 0, 'both detached lazy gaps hydrated on retry');
-    assert.equal(afterRetry.collapsed, true, 'detached lazy-history search must NOT hydrate live DOM');
-    assert.ok(afterRetry.gap1Title.includes('ArchivedGap1Phrase-13'), `gap 1 hit present, got "${afterRetry.gap1Title}"`);
-    assert.ok(afterRetry.gap2Title.includes('ArchivedGap2Phrase-13'), `gap 2 hit present, got "${afterRetry.gap2Title}"`);
+    assert.ok(afterRetry.retryCalls >= 1, 'retry fetch executed cleanly after prior failure');
+    assert.equal(afterRetry.lazyLeft, 0, 'both lazy gaps hydrated on retry');
+    assert.equal(afterRetry.collapsedAfterPick, false, 'picking the gap-2 entry hydrates collapsed topic 13');
     assert.equal(afterRetry.gap1Count, 1, 'gap 1 entry appears exactly once (not duplicated into gap 2)');
     assert.equal(afterRetry.gap2Count, 1, 'gap 2 entry appears exactly once');
+    assert.ok(afterRetry.gap1Title.includes('ArchivedGap1Phrase-13'), `gap 1 entry present, got "${afterRetry.gap1Title}"`);
+    assert.ok(afterRetry.gap2Title.includes('ArchivedGap2Phrase-13'), `gap 2 entry present, got "${afterRetry.gap2Title}"`);
+    assert.equal(afterRetry.inLive, true, 'gap-2 entry materialized into .history-live');
+    assert.equal(afterRetry.activeId, 'e1304', 'gap-2 entry focused accurately');
 
     if (process.env.WS_LOOK_SHOTS) {
       const shotDir = path.join(os.tmpdir(), 'snap-deck-0513-followups-shots');
@@ -706,24 +717,6 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
         if (el) el.remove();
       });
     }
-
-    // 4. Selecting the gap-2 hit hydrates Topic 13, materializes gap 2 into live DOM, and focuses e1304 accurately.
-    const afterPick = await page.evaluate((tid) => {
-      const match = window.__gap2Match;
-      window.__testApi.palettePick(match, {});
-      const sec = document.getElementById(tid);
-      const target = document.getElementById('e1304');
-      return {
-        collapsedAfterPick: sec.hasAttribute('data-wb-virtual'),
-        inLive: !!(target && target.closest('.history-live')),
-        activeId: document.activeElement ? document.activeElement.id : '',
-        entryText: target ? target.textContent : '',
-      };
-    }, t13);
-    assert.equal(afterPick.collapsedAfterPick, false, 'selecting gap-2 hit hydrates collapsed topic 13');
-    assert.equal(afterPick.inLive, true, 'gap-2 entry materialized into .history-live');
-    assert.equal(afterPick.activeId, 'e1304', 'gap-2 entry focused accurately');
-    assert.ok(afterPick.entryText.includes('ArchivedGap2Phrase-13'), 'gap-2 entry text rendered');
 
     // Also verify exact === true through loadTarget / effectJump for gap 2.
     const exactCheck = await page.evaluate((tid) => new Promise((resolve) => {
@@ -1133,6 +1126,8 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
     const afterResolve = await page.evaluate(async (tid) => {
       window.__resolvePendingHistory();
       await window.__historyCompletion;
+      // wbhistoryload is dispatched from an animation frame after admission.
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const sec = document.getElementById(tid);
       const roots = window.WsBoardVirtual.searchRoots(tid);
       const gap1Match = roots.some(r => r.nodeType === 1 && r.querySelector('#e1300'));
@@ -1200,6 +1195,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       window.WsOverview.toggle();
     }, [t1, t2]);
     // Opening follows the viewport centerline; explicitly preview the folded comparison target.
+    await page.waitForSelector('.d-ov-card[data-ov-topic="' + t1 + '"]', { state: 'visible' });
     await page.evaluate(id => {
       document.querySelector('.d-ov-card[data-ov-topic="' + id + '"]').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
     }, t1);

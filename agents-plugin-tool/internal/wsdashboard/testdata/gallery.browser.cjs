@@ -398,13 +398,18 @@ async function routeTerminal(context) {
       await ref.click();
       await until(async () => await pos(page) === di, 'navigate shows deep\'s page');
       let last = null;
-      const deep = await until(() => page.evaluate(async () => {
+      let deep;
+      try {
+      deep = await until(() => page.evaluate(async () => {
         await window.__gal.frames();
         const t = document.getElementById('item-1'), sec = t.closest('section.topic'), head = sec.querySelector(':scope > .tophead'), body = sec.querySelector(':scope > .gal-pbody');
         const r = t.getBoundingClientRect(), h = head.getBoundingClientRect(), b = body.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(12, r.height / 2));
-        return { top: r.top, head: h.bottom, inBody: r.top >= b.top - 0.5 && r.top < b.bottom, owned: !!hit && t.contains(hit), sticky: getComputedStyle(head).position, scrolled: body.scrollTop };
+        return { top: r.top, head: h.bottom, inBody: r.top >= b.top - 0.5 && r.top < b.bottom, owned: !!hit && t.contains(hit), sticky: getComputedStyle(head).position, scrolled: body.scrollTop, hitTag: hit ? hit.tagName + '.' + hit.className + '#' + hit.id : null, bTop: b.top, bBottom: b.bottom, rBottom: r.bottom };
       }).then(v => { const still = last && Math.abs(last.top - v.top) < 0.5; last = v; return still && v.inBody && v.owned ? v : null; }), 'item-1 settled in view in its pane');
+      } catch (e) {
+        throw new Error(e.message + ' ' + JSON.stringify(last), { cause: e });
+      }
       assert(deep.top >= deep.head - 0.5, `deep link lands below the header: target top ${deep.top} >= header bottom ${deep.head}`);
       assert.equal(deep.sticky, 'static', 'the docked head does not stick');
       console.log('deep-link check: pane scrolled ' + bottom + ' -> ' + deep.scrolled + '; target top ' + deep.top.toFixed(1) + ' >= header bottom ' + deep.head.toFixed(1) + ', target owns its point');
