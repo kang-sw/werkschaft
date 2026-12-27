@@ -1,12 +1,10 @@
-/* Werkschaft landing v2 — Mechanically Parsed Changelog UI + EN/KO Chrome. */
+/* Werkschaft — release history from changelog-data.js. */
 (function () {
   'use strict';
 
   var EN = {
     "cl.title": "Changelog — Werkschaft Releases",
-    "cl.kicker": "Release Timeline · Git Tags",
     "cl.h1": "Changelog",
-    "cl.lead": "Generated mechanically from Git release tags (refs/tags/v*) and first-parent commits so every listed change links directly to its repository commit.",
     "cl.gh.rel": "GitHub Releases",
     "cl.gh.arch": "CHANGELOG.md Archive",
     "cl.meta.latest": "Latest",
@@ -29,11 +27,6 @@
     "cl.badge.latest": "Latest",
     "cl.badge.minor": "Minor",
     "cl.badge.patch": "Patch",
-    "cl.grp.feat": "Features",
-    "cl.grp.fix": "Fixes",
-    "cl.grp.perf": "Performance",
-    "cl.grp.docs": "Workflow & Docs",
-    "cl.grp.other": "Other Changes",
     "cl.stat.feat": "+{n} feat",
     "cl.stat.fix": "{n} fix",
     "cl.stat.perf": "{n} perf",
@@ -43,14 +36,12 @@
     "cl.empty.p": "Try clearing the search query or switching back to all categories.",
     "cl.empty.reset": "Reset filters",
     "cl.nodata.t": "Release index unavailable",
-    "cl.nodata.p": "The generated changelog-data.js bundle was not loaded in this preview. Browse tagged releases directly on GitHub."
+    "cl.nodata.p": "Browse tagged releases directly on GitHub."
   };
 
   var KO = {
     "cl.title": "변경사항 — Werkschaft 릴리스",
-    "cl.kicker": "릴리스 타임라인 · Git 태그",
     "cl.h1": "변경사항",
-    "cl.lead": "Git 릴리스 태그(refs/tags/v*)와 first-parent 커밋에서 기계적으로 생성된 타임라인으로, 모든 항목이 저장소 커밋에 직접 연결됩니다.",
     "cl.gh.rel": "GitHub 릴리스",
     "cl.gh.arch": "CHANGELOG.md 아카이브",
     "cl.meta.latest": "최신",
@@ -73,11 +64,6 @@
     "cl.badge.latest": "최신",
     "cl.badge.minor": "마이너",
     "cl.badge.patch": "패치",
-    "cl.grp.feat": "기능",
-    "cl.grp.fix": "수정",
-    "cl.grp.perf": "성능",
-    "cl.grp.docs": "워크플로 · 문서",
-    "cl.grp.other": "기타 변경",
     "cl.stat.feat": "+{n} 기능",
     "cl.stat.fix": "{n} 수정",
     "cl.stat.perf": "{n} 성능",
@@ -87,7 +73,7 @@
     "cl.empty.p": "검색어를 비우거나 전체 카테고리로 되돌려 확인하세요.",
     "cl.empty.reset": "필터 초기화",
     "cl.nodata.t": "릴리스 인덱스 미로드",
-    "cl.nodata.p": "생성된 changelog-data.js 번들을 불러오지 못했습니다. GitHub 릴리스 페이지에서 태그별 변경 이력을 바로 확인할 수 있습니다."
+    "cl.nodata.p": "GitHub 릴리스 페이지에서 태그별 변경 이력을 확인할 수 있습니다."
   };
 
   if (window.WS_I18N && window.WS_I18N.dict) {
@@ -105,7 +91,7 @@
 
   var GROUP_ORDER = ['feat', 'fix', 'perf', 'docs', 'other'];
 
-  window.WsChangelog = function (getT) {
+  window.WsChangelog = function (getT, getLang) {
     var root = document.getElementById('cl-timeline');
     if (!root) return { render: function () {} };
 
@@ -133,7 +119,7 @@
     function renderMeta(data, t) {
       if (!metaEl) return;
       if (!data || !Array.isArray(data.releases) || !data.releases.length) {
-        metaEl.innerHTML = '<span>refs/tags/v*</span>';
+        metaEl.innerHTML = '';
         return;
       }
       var parts = [];
@@ -217,23 +203,21 @@
         var isLatest = idx === 0 || (data.latestTag && rel.tag === data.latestTag);
         var kindBadge = rel.kind === 'minor'
           ? '<span class="cl-badge is-minor">' + esc(t('cl.badge.minor')) + '</span>'
-          : '<span class="cl-badge">' + esc(t('cl.badge.patch')) + '</span>';
+          : '<span class="cl-badge is-patch">' + esc(t('cl.badge.patch')) + '</span>';
         var latestBadge = isLatest
           ? '<span class="cl-badge is-latest">' + esc(t('cl.badge.latest')) + '</span>'
           : '';
 
         var blocksHtml = matchedBlocks.map(function (b) {
-          var rows = b.items.map(function (c) {
+          return b.items.map(function (c) {
             var scope = c.scope ? '<span class="cl-scope">' + esc(c.scope) + '</span>' : '';
             var hash = c.hash
-              ? '<a class="cl-cm-hash" href="' + esc(repoUrl) + '/commit/' + esc(encodeURIComponent(c.hash)) + '" target="_blank" rel="noopener">' + esc(c.hash.slice(0, 7)) + '</a>'
+              ? '<a class="cl-hash cl-cm-hash" href="' + esc(repoUrl) + '/commit/' + esc(encodeURIComponent(c.hash)) + '" target="_blank" rel="noopener">' + esc(c.hash.slice(0, 7)) + '</a>'
               : '';
-            return '<li class="cl-cm"><span class="cl-cm-main">' + scope + '<span class="cl-subj">' + esc(c.subject) + '</span></span>' + hash + '</li>';
+            return '<li class="cl-item">' +
+              '<span class="cl-type t-' + b.key + '">' + b.key + '</span>' +
+              '<span class="cl-subj">' + scope + esc(c.subject) + '</span>' + hash + '</li>';
           }).join('');
-          return '<div class="cl-grp">' +
-            '<h4 class="cl-grp-h' + (b.key === 'feat' ? ' is-feat' : '') + '">' + esc(t('cl.grp.' + b.key)) + '</h4>' +
-            '<ul class="cl-commits">' + rows + '</ul>' +
-          '</div>';
         }).join('');
 
         var commitLink = rel.commit
@@ -241,25 +225,20 @@
           : '';
 
         var statsHtml = renderStats(rel, t);
-        var summaryHtml = rel.summary ? '<p class="cl-sum">' + esc(rel.summary) + '</p>' : '';
+        var summaryHtml = rel.summary ? '<p class="cl-rel-sum">' + esc(rel.summary) + '</p>' : '';
 
         html.push(
           '<article class="cl-rel' + (isLatest ? ' is-latest' : '') + '">' +
-            '<div class="cl-rail">' +
-              '<div class="cl-tag-row">' +
+            '<div class="cl-rel-top">' +
+              '<h2 class="cl-rel-tag">' +
                 '<a class="cl-tag" href="' + esc(repoUrl) + '/releases/tag/' + esc(encodeURIComponent(rel.tag)) + '" target="_blank" rel="noopener">' + esc(rel.tag) + '</a>' +
                 latestBadge + kindBadge +
-              '</div>' +
-              '<time class="cl-date" datetime="' + esc(rel.date) + '">' + esc(rel.date) + '</time>' +
-              commitLink +
+              '</h2>' +
+              '<time class="cl-rel-date" datetime="' + esc(rel.date) + '">' + esc(rel.date) + '</time>' +
             '</div>' +
-            '<div class="cl-card">' +
-              '<div class="cl-card-hd">' +
-                summaryHtml +
-                (statsHtml ? '<div class="cl-stats">' + statsHtml + '</div>' : '') +
-              '</div>' +
-              '<div class="cl-groups">' + blocksHtml + '</div>' +
-            '</div>' +
+            summaryHtml +
+            '<ul class="cl-items">' + blocksHtml + '</ul>' +
+            '<div class="cl-stats">' + statsHtml + commitLink + '</div>' +
           '</article>'
         );
       });
