@@ -152,6 +152,7 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 	c.mu.Unlock()
 	c.wmu.Unlock()
 	c.r.releaseGrantRemovalNotices(rec.ReplyID, c.dir, rec.OpenGen)
+	c.r.dropCurlJobs(rec.ReplyID, rec.OpenGen)
 	c.escalationProcessEnded()
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 

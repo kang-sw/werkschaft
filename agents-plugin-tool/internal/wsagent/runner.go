@@ -247,6 +247,7 @@ type Runner struct {
 	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon
 	computerUsePrepareCancel context.CancelFunc // under mu
 	webResearch              webResearchState
+	curlJobs                 curlJobState
 	opts                     Options
 	notify                   func(replyID, project string)
 	// Opened during daemon startup under the dashboard lock, then held

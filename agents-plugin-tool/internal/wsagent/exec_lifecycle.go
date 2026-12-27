@@ -186,6 +186,7 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 		nextUser = userExecCounts(src)
 	}
 	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
+	r.addCurlJobCounts(next, nextAgent)
 	r.exec.live.Store(&next)
 	r.exec.liveAgent.Store(&nextAgent)
 	r.exec.liveUser.Store(&nextUser)
@@ -278,6 +279,7 @@ func (r *Runner) ExecJobsChanged() {
 		nextUser = userExecCounts(src)
 	}
 	next, nextAgent = r.mergeWebResearchCounts(next, nextAgent)
+	r.addCurlJobCounts(next, nextAgent)
 	var prev, prevAgent map[string]int
 	if p := r.exec.live.Swap(&next); p != nil {
 		prev = *p
@@ -753,6 +755,7 @@ func (r *Runner) fenceExec(ids []string) map[string]execFence {
 	r.exec.fenceMu.Lock()
 	defer r.exec.fenceMu.Unlock()
 	fences := r.fenceWebResearch(ids)
+	r.fenceCurlJobs(ids)
 	if src := r.execJobs(); src != nil {
 		for _, id := range ids {
 			src.FenceOwner(id)
@@ -781,6 +784,7 @@ func (r *Runner) unfenceExec(id string) {
 	r.webResearch.mu.Lock()
 	delete(r.webResearch.fenced, id)
 	r.webResearch.mu.Unlock()
+	r.unfenceCurlJobs(id)
 	if src := r.execJobs(); src != nil {
 		src.UnfenceOwner(id)
 	}
@@ -790,6 +794,7 @@ func (r *Runner) unfenceExec(id string) {
 // group; an error means one may still run.
 func (r *Runner) stopExec(id string) error {
 	r.stopWebResearch(id, false)
+	r.stopCurlJobs(id)
 	src := r.execJobs()
 	if src != nil {
 		return src.StopOwner(id)

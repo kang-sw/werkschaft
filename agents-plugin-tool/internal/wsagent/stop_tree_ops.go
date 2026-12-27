@@ -504,9 +504,10 @@ func (r *Runner) stopTreeNode(id string, fence *treeExecFence, res *StopTreeResu
 		// node still proceed below.
 		execErr = fmt.Errorf("%w for %s (%d exec holder(s) still running)", errTreeExecOriginUnknown, id, fence.unknown[id])
 	}
-	// Web research jobs are agent-origin and merge into the agent
-	// counts; stopping them suppresses their completion wakes.
+	// Web research and curl jobs are agent-origin and merge into the
+	// agent counts; stopping them suppresses their completion wakes.
 	r.stopWebResearch(id, false)
+	r.stopCurlJobs(id)
 	if execErr != nil {
 		res.Failed = append(res.Failed, StopTreeFailure{ID: id, Stage: "exec", Error: execErr.Error()})
 	}

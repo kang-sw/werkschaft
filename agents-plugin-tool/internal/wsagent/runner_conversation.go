@@ -22,6 +22,7 @@ func (r *Runner) BeginShutdown() {
 		r.cancelStart()
 	}
 	r.cancelSessionMigrationJobsForShutdown()
+	r.cancelCurlJobsForShutdown()
 }
 
 func (r *Runner) Close() {
@@ -33,6 +34,9 @@ func (r *Runner) Close() {
 		}
 	}()
 	r.once.Do(func() {
+		// Before any conversation ends: each canceled request still owes
+		// its owner one notice.
+		r.finishCurlJobs()
 		r.closePlans.clear()
 		if r.escalations != nil {
 			r.escalations.Close()
