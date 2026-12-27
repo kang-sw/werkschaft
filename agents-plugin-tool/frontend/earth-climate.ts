@@ -107,7 +107,7 @@ function* monthsOf(paths: readonly string[]): Generator<Uint8Array> {
 // Rows 6 and 7 of zoom 3 lie south of 66.5 S, where CRU has no land.
 const zoom = 3, tileColumns = 2 ** zoom, tileRows = 6, side = 512, across = tileColumns * side;
 
-/** Mean elevation from Mapterhorn tiles of zoom 3, about six samples across a cell. They give the sea as height 0. */
+/** Mean elevation from Mapterhorn tiles of zoom 3, about six samples across a cell. */
 export function mapterhornHeights(folder: string): CellHeights {
   const { signal } = new AbortController();
   return land => meanHeights(land, async (x, y) => {
@@ -118,12 +118,14 @@ export function mapterhornHeights(folder: string): CellHeights {
 }
 
 /**
- * Means over the part of the sphere that each cell covers. A sample counts by the area
- * it shares with the cell. Samples without data count for nothing, never as height 0,
- * and so does a tile that does not exist.
+ * Mean elevation of the land in each cell, as CRU describes land. A sample counts by the
+ * area it shares with the cell. Samples without data count for nothing, never as height 0,
+ * and so does a tile that does not exist. The tiles give the sea as exactly 0, so such
+ * samples are left out too, unless a cell has no others: then it lies at 0. A sample on
+ * the coast that mixes land and sea has some height between them and still counts in full.
  */
 export async function meanHeights(land: Uint8Array, readTile: (x: number, y: number) => Promise<Samples | undefined>): Promise<Float64Array> {
-  const sums = new Float64Array(cells), areas = new Float64Array(cells);
+  const sums = new Float64Array(cells), areas = new Float64Array(cells), isKnown = new Uint8Array(cells);
   for (let y = 0; y < tileRows; y++) for (let x = 0; x < tileColumns; x++) {
     const tile = await readTile(x, y);
     if (!tile) continue;
@@ -139,6 +141,8 @@ export async function meanHeights(land: Uint8Array, readTile: (x: number, y: num
           if (sample === noData) continue;
           for (const column of columns[i]!) {
             const cell = row.cell * width + column.cell, area = tall * (column.to - column.from);
+            isKnown[cell] = 1;
+            if (sample === 0) continue;
             sums[cell]! += sample * area;
             areas[cell]! += area;
           }
@@ -146,9 +150,9 @@ export async function meanHeights(land: Uint8Array, readTile: (x: number, y: num
       }
     }
   }
-  const unknown = [...land.keys()].filter(cell => land[cell] && !(areas[cell]! > 0));
+  const unknown = [...land.keys()].filter(cell => land[cell] && !isKnown[cell]);
   if (unknown.length > 0) throw new Error(`${unknown.length} land cells have no height: ${unknown.slice(0, 20).join(', ')}`);
-  return sums.map((sum, cell) => land[cell] ? sum / areas[cell]! : NaN);
+  return sums.map((sum, cell) => !land[cell] ? NaN : areas[cell]! > 0 ? sum / areas[cell]! : 0);
 }
 
 /** The cells that an interval overlaps, with its part in each. Units are cells from the west or south edge. */

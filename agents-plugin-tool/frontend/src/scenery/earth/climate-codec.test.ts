@@ -190,6 +190,23 @@ test('samples without data are left out of a mean height, and a cell with no oth
   await assert.rejects(heightsOf([cellAt(5, 5)], () => 0), /1 land cells have no height/);
 });
 
+test('a mean height is that of the land, and 0 only where nothing else is known', async () => {
+  const cell = cellAt(200, 400), next = cellAt(200, 401);
+  // The cell begins 5/9 into this column, so 4/9 of the sample lie in it.
+  const first = Math.floor(400 / width * across), part = 4 / 9;
+  const heights = (others: number) => heightsOf([cell, next], column => column === first ? 100 : column === first + 1 ? -50 : others);
+  const mixed = await heights(0), sparse = await heightsOf([cell], column => column === first ? 100 : column === first + 1 ? -50 : column % 2 ? noData : 0);
+  const expected = (100 * part - 50) / (part + 1);
+  assert.ok(Math.abs(mixed[cell]! - expected) < 1e-9, `${mixed[cell]} is not ${expected}`);
+  assert.ok(Math.abs(sparse[cell]! - expected) < 1e-9, `${sparse[cell]} is not ${expected}`);
+  assert.equal(mixed[next], 0);
+  const below = await heightsOf([cell], (_, row) => row % 2 ? -3 : 0);
+  assert.ok(Math.abs(below[cell]! + 3) < 1e-9);
+  const water = await heightsOf([cell], column => column % 2 ? noData : 0);
+  assert.equal(water[cell], 0);
+  await assert.rejects(heights(noData), new RegExp(`1 land cells have no height: ${next}`));
+});
+
 test('a height tile may only be missing if its marker says so', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'earth-climate-')), land = new Uint8Array(cells);
   t.after(() => rmSync(folder, { recursive: true, force: true }));
