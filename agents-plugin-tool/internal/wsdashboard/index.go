@@ -917,8 +917,13 @@ func (x *Index) purge(replyID string) error {
 		defer func() { x.lanesMu.Lock(); x.unhold(replyID, l); x.lanesMu.Unlock() }()
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		for _, path := range paths {
-			if err := os.RemoveAll(path); err != nil {
+		for i, path := range paths {
+			err := os.RemoveAll(path)
+			if i == 0 {
+				// The hot directory: forget even after a partial removal.
+				forgetRegistration(RegistrationPath(x.opts.Dir, replyID))
+			}
+			if err != nil {
 				return err
 			}
 		}

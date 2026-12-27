@@ -410,7 +410,10 @@ func pruneRegistrationsWith(dir string, now time.Time, retention time.Duration, 
 			continue
 		}
 		wslive.DropRing(wslive.RingDir(sessionDir))
-		if removeSessionDir(sessionDir) == nil {
+		err := removeSessionDir(sessionDir)
+		// Forget even on failure: a partial removal may have taken the row.
+		forgetRegistration(filepath.Join(sessionDir, registrationFileName))
+		if err == nil {
 			if afterRemove != nil {
 				afterRemove(entry.Name(), hosted)
 			}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -362,6 +363,26 @@ func forgetRegistration(path string) {
 	registrationCache.mu.Unlock()
 }
 
+// pruneRegistrationCache bounds the cache to a full listing's membership: it
+// drops rows and in-flight fill tokens under sessionsPath whose path is not in
+// seen, so a stale concurrent read cannot repopulate one. Only full scans call
+// it; a point read says nothing about other rows. Pure in-memory.
+func pruneRegistrationCache(sessionsPath string, seen map[string]struct{}) {
+	prefix := filepath.Clean(sessionsPath) + string(filepath.Separator)
+	registrationCache.mu.Lock()
+	defer registrationCache.mu.Unlock()
+	for path := range registrationCache.entries {
+		if _, ok := seen[path]; !ok && strings.HasPrefix(path, prefix) {
+			delete(registrationCache.entries, path)
+		}
+	}
+	for path := range registrationCache.fills {
+		if _, ok := seen[path]; !ok && strings.HasPrefix(path, prefix) {
+			delete(registrationCache.fills, path)
+		}
+	}
+}
+
 func beginRegistrationRead(path string, now time.Time, lease time.Duration) (registrationCacheEntry, bool, *registrationFill) {
 	registrationCache.mu.Lock()
 	defer registrationCache.mu.Unlock()
@@ -518,10 +539,16 @@ func readRegistrationsDetailedNames(dir string, failed func(string, error), list
 		// os.ErrNotExist. Disambiguate only on the error path so steady-state
 		// listings pay zero extra I/O.
 		if runtime.GOOS == "windows" {
-			if info, statErr := wsstate.Stat(sessionsPath); statErr == nil && !info.IsDir() {
+			info, statErr := wsstate.Stat(sessionsPath)
+			if statErr == nil && !info.IsDir() {
 				return nil, &os.PathError{Op: "readdir", Path: sessionsPath, Err: syscall.ENOTDIR}
 			}
+			// Absence is unconfirmed: keep the cached rows.
+			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+				return nil, nil
+			}
 		}
+		pruneRegistrationCache(sessionsPath, nil)
 		return nil, nil
 	}
 	if err != nil {
@@ -551,10 +578,15 @@ func readRegistrationsDetailedNames(dir string, failed func(string, error), list
 		names(ids)
 	}
 	var out []Registration
+	var seen map[string]struct{}
+	if len(entries) > 0 {
+		seen = make(map[string]struct{}, len(entries))
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() || !ValidReplyID(entry.Name()) {
 			continue
 		}
+		seen[filepath.Join(sessionsPath, entry.Name(), registrationFileName)] = struct{}{}
 		if reg, stamp, changed, revalidated, err := readRegistrationListedDetail(dir, entry); err == nil {
 			if listed != nil {
 				listed(reg, stamp, changed, revalidated)
@@ -564,6 +596,7 @@ func readRegistrationsDetailedNames(dir string, failed func(string, error), list
 			failed(entry.Name(), err)
 		}
 	}
+	pruneRegistrationCache(sessionsPath, seen)
 	return out, nil
 }
 
