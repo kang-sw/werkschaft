@@ -1,0 +1,225 @@
+.tasks-performance {
+  --tasks-cpu: var(--wb-primary);
+  --tasks-ram: var(--wb-think-ink);
+  --tasks-disk: var(--wb-warn-ink);
+  --tasks-network: color-mix(in srgb, var(--wb-ok) 65%, var(--wb-primary));
+  --tasks-gpu: var(--wb-accent-assumed);
+  --tasks-ink: var(--wb-muted-fg);
+  --tasks-grid: color-mix(in srgb, var(--wb-fg) 13%, transparent);
+  --tasks-wash: var(--wb-wash);
+  --tasks-hot: var(--wb-fail);
+  --tasks-padding: 8px;
+  flex: 0 0 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 6px var(--tasks-padding) 0;
+  font: 12px/1.45 var(--wb-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-fg);
+  background: var(--wb-card);
+}
+.tasks-performance[hidden], .tasks-performance [hidden] { display: none; }
+.tasks-performance svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tasks-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.tasks-metric[data-metric="cpu"], .tasks-performance [data-color="cpu"] { --tasks-accent: var(--tasks-cpu); }
+.tasks-metric[data-metric="ram"], .tasks-performance [data-color="ram"] { --tasks-accent: var(--tasks-ram); }
+.tasks-metric[data-metric="disk"], .tasks-performance [data-color="disk"] { --tasks-accent: var(--tasks-disk); }
+.tasks-metric[data-metric="network"], .tasks-performance [data-color="network"] { --tasks-accent: var(--tasks-network); }
+.tasks-metric[data-metric="gpu"] { --tasks-accent: var(--tasks-gpu); }
+.tasks-performance .tasks-metric {
+  box-sizing: border-box;
+  display: block;
+  height: 58px;
+  min-width: 0;
+  padding: 3px 6px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-muted) 55%, var(--wb-card));
+  color: var(--wb-fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.tasks-performance .tasks-metric:hover { background: var(--wb-muted); }
+.tasks-performance .tasks-metric[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--tasks-accent) 16%, var(--wb-card));
+  box-shadow: inset 0 -2px var(--tasks-accent);
+}
+.tasks-metric:focus-visible, .tasks-chart:focus-visible, .tasks-split:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: -1.5px;
+}
+.tasks-metric > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--tasks-accent);
+  font: 650 11.5px/15px var(--wb-sans);
+}
+.tasks-metric > span > span, .tasks-metric strong, .tasks-stats small, .tasks-stats b,
+.tasks-caveat {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tasks-metric > span small:not(:empty) {
+  font-size: 9px;
+  padding: 0 3px;
+  border-radius: 5px;
+  color: var(--wb-muted-fg);
+  background: var(--wb-wash);
+}
+.tasks-metric strong {
+  display: block;
+  font-weight: 650;
+  line-height: 19px;
+  font-size: clamp(11px, 2.6cqw, 15px);
+  letter-spacing: -.025em;
+}
+.tasks-metric:nth-child(-n+2) strong { font-size: 15px; }
+.tasks-metric strong small { font-size: .82em; color: inherit; font-weight: 550; }
+.tasks-spark { width: 100%; height: 17px; display: block; }
+.tasks-metric[data-status="unsupported"] strong { color: var(--wb-muted-fg); font-size: 11.5px; font-weight: 500; }
+.tasks-metric[data-status="unsupported"][data-metric="gpu"]::after,
+.tasks-metric[data-status="unsupported"][data-metric="disk"]::after {
+  content: "";
+  display: block;
+  height: 17px;
+  background: repeating-linear-gradient(to right, var(--wb-muted-fg) 0 3px, transparent 3px 7px) center/100% 1px no-repeat;
+  opacity: .32;
+}
+.tasks-graph { margin-top: 5px; }
+.tasks-plot {
+  position: relative;
+  background: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
+  border-radius: 10px;
+  height: 176px;
+  overflow: hidden;
+}
+.tasks-projection {
+  display: flex;
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  z-index: 1;
+  gap: 1px;
+  padding: 2px;
+  background: var(--hud-glass);
+  border-radius: 99px;
+  box-shadow: var(--wb-shadow);
+}
+.tasks-projection label { position: relative; cursor: pointer; }
+.tasks-projection input {
+  position: absolute;
+  margin: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.tasks-projection i {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 22px;
+  border-radius: 99px;
+  color: var(--wb-muted-fg);
+}
+.tasks-projection label:hover i { background: var(--wb-wash); color: var(--wb-fg); }
+.tasks-projection input:checked + i { background: var(--wb-now); color: var(--wb-on-now); }
+.tasks-projection input:focus-visible + i { outline: 1.5px solid var(--wb-primary); }
+.tasks-chart { width: 100%; height: 100%; position: absolute; inset: 0; display: block; border-radius: inherit; }
+.tasks-chart[tabindex="0"] { cursor: crosshair; }
+.tasks-tip {
+  position: absolute;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 8px);
+  background: var(--wb-muted);
+  padding: 5px 9px;
+  border-radius: 6px;
+  pointer-events: none;
+  font-size: 11.5px;
+  box-shadow: var(--wb-shadow-hi);
+}
+.tasks-caveat {
+  position: absolute;
+  inset: 5px auto auto 6px;
+  max-width: calc(100% - 78px);
+  background: var(--wb-card);
+  color: var(--wb-warn-ink);
+  padding: 1px 4px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+.tasks-notice {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-align: center;
+  padding: 8px;
+}
+.tasks-notice svg { width: 21px; height: 21px; color: var(--wb-primary); }
+.tasks-notice p { color: var(--wb-muted-fg); margin: 0; line-height: 1.65; word-break: keep-all; }
+.tasks-composition { display: flex; height: 6px; gap: 2px; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.tasks-composition span { flex-basis: 0; min-width: 4px; background: var(--tasks-accent, var(--wb-line)); }
+.tasks-stats {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 1px 3px;
+  gap: 2px 4px;
+  font-size: clamp(10.5px, 2.2cqw, 12px);
+  line-height: 16px;
+  letter-spacing: -.02em;
+}
+.tasks-stats div { display: flex; align-items: center; height: 16px; min-width: 0; }
+.tasks-stats small { font-size: .95em; margin-right: 3px; color: var(--wb-muted-fg); }
+.tasks-stats b { font-weight: 600; color: var(--tasks-accent, var(--wb-fg)); flex-shrink: 0; }
+.tasks-stats[data-count="5"] { font-size: clamp(10.5px, 2.05cqw, 11.5px); }
+.tasks-split {
+  display: grid;
+  place-items: center;
+  height: 8px;
+  margin-inline: calc(-1 * var(--tasks-padding));
+  cursor: ns-resize;
+  background: var(--wb-bg);
+  touch-action: none;
+}
+.tasks-split::after { content: ""; width: 46px; height: 4px; background: var(--hud-conn); border-radius: 99px; }
+.tasks-split:hover::after, .tasks-split:focus-visible::after { background: var(--wb-primary); }
+@container (max-width: 465px) {
+  .tasks-performance { --tasks-padding: 5px; padding-top: 5px; }
+  .tasks-performance .tasks-metric { padding-inline: 4px; }
+  .tasks-metric strong { font-size: 10.5px; letter-spacing: -.04em; }
+  .tasks-metric:nth-child(-n+2) strong { font-size: 14px; }
+  .tasks-metric > span, .tasks-metric[data-status="unsupported"] strong { font-size: 10.5px; }
+  .tasks-stats { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); padding-inline: 3px; }
+  .tasks-stats[data-count="5"], .tasks-stats[data-count="3"] { grid-template-columns: repeat(3, minmax(0, auto)); }
+  .tasks-stats[data-count="5"] > div:nth-child(5) { grid-column: span 2; justify-self: end; }
+  .tasks-notice p { font-size: 11px; }
+}
+@container (max-width: 365px) {
+  .tasks-performance .tasks-metric { padding-inline: 2px; }
+  .tasks-metric:nth-child(-n+2) strong { font-size: 12px; }
+  .tasks-stats[data-count="3"] { grid-template-columns: repeat(2, minmax(0, auto)); }
+}
