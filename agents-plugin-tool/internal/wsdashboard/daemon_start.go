@@ -17,17 +17,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"time"
 )
 
-// StartDaemon takes the single-instance lock, binds the port, writes the
-// endpoint file, and starts serving. It returns ErrLocked when another
-// daemon still holds the lock after the lock wait.
+// StartDaemon takes the single-instance lock, binds the port and serves the
+// loopback-only startup handler on it, initializes the daemon, swaps in the
+// full handler, and only then writes the endpoint file. It returns ErrLocked
+// when another daemon still holds the lock after the lock wait.
 func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	return startDaemonWithPricing(opts, func(s *planUsageStore) { s.startPricing() })
 }
@@ -53,7 +52,10 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if wait <= 0 {
 		wait = DefaultLockWait
 	}
+	// Set once the lock is held and the listener is bound; nil-safe before.
+	var startupStatus *startupStatusState
 	reportProgress := func(stage string) {
+		startupStatus.setStage(stage)
 		if opts.OnStartupProgress != nil {
 			opts.OnStartupProgress(stage)
 		}
@@ -79,11 +81,16 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		metaStore   *wsmeta.Store
 		metaSnap    *wsmeta.Snapshot
 		sessionKeys *sessionKeyLifecycle
+		earlySrv    *earlyHTTPServer
 		d           *Daemon
 	)
 	started := false
 	defer func() {
 		if !started {
+			// Stop serving before any store closes: held /mcp/session requests
+			// answer 503, the listener closes, and startup.json goes away.
+			// Idempotent with cleanupBeforePublish.
+			earlySrv.stop(nil)
 			if d != nil {
 				// Roll back resources opened before pre-publish failure. These
 				// closes are idempotent with cleanupBeforePublish and pricing must
@@ -116,6 +123,36 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
 		return nil, err
+	}
+	// Bind the single final listener under the lock and answer startup probes
+	// on it from here on. A candidate the minor floor refused never gets here,
+	// so it binds nothing and leaves no hint. The sticky port is recorded only
+	// after the cutover ladder, which reads last-port as proof of an
+	// established directory.
+	cleanStaleStartupHint(opts.Dir, opts.startupPIDAlive)
+	bootID := newDaemonBootID()
+	startedAt := time.Now().UTC().Format(time.RFC3339)
+	listenHook := opts.listenFn
+	if listenHook == nil {
+		listenHook = listen
+	}
+	listener, err := listenHook(bindHostFor(opts), portCandidates(opts.Dir, opts.Port))
+	if err != nil {
+		return nil, err
+	}
+	boundPort := listener.Addr().(*net.TCPAddr).Port
+	startupStatus = newStartupStatusState(os.Getpid(), bootID, opts.RemoteBridgeEnabled)
+	earlySrv = startEarlyHTTPServer(opts.Dir, bootID, listener, startupStatus, logw)
+	writeHint := opts.writeStartupHintFn
+	if writeHint == nil {
+		writeHint = writeStartupHint
+	}
+	if err := writeHint(opts.Dir, StartupHint{PID: os.Getpid(), Port: boundPort, BootID: bootID, StartedAt: startedAt}); err != nil {
+		// Discovery only: losing the hint costs a shell its startup progress.
+		fmt.Fprintf(logw, "dashboard: write startup hint: %v\n", err)
+	}
+	if opts.onEarlyHTTPServing != nil {
+		opts.onEarlyHTTPServing(boundPort)
 	}
 	// Locked cutover ladder (holder_cutover_ladder.go): resolves the
 	// trusted floor fence (repairing a corrupt floor only after OS
@@ -229,18 +266,13 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	}
 
 	reportProgress("subsystems")
-	listener, err := listen(bindHostFor(opts), portCandidates(opts.Dir, opts.Port))
-	if err != nil {
-		return nil, err
-	}
 	// Recorded under the lock; losing it only costs the next restart its
 	// sticky port.
-	if err := writeLastPort(opts.Dir, listener.Addr().(*net.TCPAddr).Port); err != nil {
+	if err := writeLastPort(opts.Dir, boundPort); err != nil {
 		fmt.Fprintf(logw, "dashboard: record last port: %v\n", err)
 	}
 	token, err := newToken()
 	if err != nil {
-		_ = listener.Close()
 		return nil, err
 	}
 	if opts.Executable != "" {
@@ -248,7 +280,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		runningErr := recordRunningExecutable(opts.Dir, opts.Executable, opts.ContentHash, opts.Version, opts.BuildTime, opts.ExecutableInfo)
 		phase.Log(logw, "dashboard", "recordRunningExecutable")
 		if err := runningErr; err != nil {
-			_ = listener.Close()
 			return nil, fmt.Errorf("record running executable: %w", err)
 		}
 	}
@@ -276,7 +307,8 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	}
 	stats := &streamStats{}
 	d = &Daemon{
-		bootID:             newDaemonBootID(),
+		bootID:             bootID,
+		startupStatus:      startupStatus,
 		initialRefreshDone: make(chan struct{}),
 
 		archiveRuntime:             opts.ArchiveRuntime,
@@ -285,6 +317,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		lock:                       lock,
 		endLog:                     endLog,
 		listener:                   listener,
+		server:                     earlySrv.server,
 		log:                        logw,
 		agents:                     opts.Agents,
 		meetingDeliver:             opts.MeetingDeliver,
@@ -360,11 +393,11 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		done:                       make(chan struct{}),
 		endpoint: Endpoint{
 			SchemaVersion: endpointSchemaVersion,
-			Port:          listener.Addr().(*net.TCPAddr).Port,
+			Port:          boundPort,
 			PID:           os.Getpid(),
 			Version:       opts.Version,
 			Token:         token,
-			StartedAt:     time.Now().UTC().Format(time.RFC3339),
+			StartedAt:     startedAt,
 		},
 	}
 	d.snapshots.viewedPaths = d.viewedSnapshotPaths
@@ -383,7 +416,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		d.accountSlots.SetOnChange(d.accountChanged)
 	}
 	if err := d.initClaudeImport(); err != nil {
-		_ = listener.Close()
 		return nil, err
 	}
 	weatherOptions := wsweather.ServiceOptions{}
@@ -445,7 +477,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	}
 	// One HTTP auth service per daemon, bound to the port actually listening.
 	// d.credentials is already a nil interface without a store.
-	d.httpAuth = newDaemonHTTPAuth(opts.Dir, listener.Addr().(*net.TCPAddr).Port, d.credentials, opts.Agents)
+	d.httpAuth = newDaemonHTTPAuth(opts.Dir, boundPort, d.credentials, opts.Agents)
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
 	if hooks.afterStartupResources != nil {
@@ -507,7 +539,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if d.meta != nil {
 		d.layout = openRailLayoutStoreFromMeta(opts.Dir, d.meta, d.metaSnap)
 		if err := restoreArchiveLayout(context.Background(), d.layout, d.meta); err != nil {
-			_ = listener.Close()
 			return nil, fmt.Errorf("restore archived layout: %w", err)
 		}
 		d.loadMemosFromMeta(d.metaSnap)
@@ -617,10 +648,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	phaseopenExtensions := wsstate.BeginStartupPhase()
 	d.openExtensions(logw)
 	phaseopenExtensions.Log(logw, "dashboard", "openExtensions")
-	d.server = &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	accepting := make(chan struct{})
 	// Bind runner/support/hiring hooks onto the single daemon-owned SQLite
-	// store before Agents.Start and before Serve accepts any request.
+	// store before Agents.Start and before the full handler serves any request.
 	if d.meta != nil {
 		if am, ok := d.agents.(AgentMetaHost); ok {
 			am.SetMeta(d.meta, d.metaSnap)
@@ -632,16 +662,38 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			opts.OnMetaReady(d, d.meta, d.metaSnap)
 		}
 	}
+	// OnMetaReady is the only place a bridge attaches during startup; without
+	// one by now (or on the legacy fallback) it is unavailable, not pending.
+	startupStatus.finalizePendingRemoteBridge()
 	// cleanupBeforePublish fully rolls back everything opened before
-	// publication: stop channel, pricing, agents, index, the BeforeUnlock
-	// drain for OnMetaReady stores, audit/conv/insights/extensions stores,
-	// the metadata store, companion state, config watchers and the listener.
+	// publication: stop channel, the HTTP server and its held requests, the
+	// pre-publication background state, pricing, agents, index, the
+	// BeforeUnlock drain for OnMetaReady stores, audit/conv/insights/extensions
+	// stores, the metadata store, companion state and config watchers.
+	// HTTP stops before any store closes. It never waits on the done channel
+	// of a loop that starts only after publication, and it leaves
+	// RationaleCache open: the caller still owns it on a start error.
 	// Every pre-publication failure after this point — agent settlement,
 	// intent clear, and endpoint write alike — routes through it under the
 	// singleton lock; the deferred rollback above only releases the lock
 	// (and joins session keys), never a substitute for this cleanup.
 	cleanupBeforePublish := func() {
-		close(d.stop)
+		d.closeStop()
+		if sh, ok := d.agents.(AgentShutdownHost); ok {
+			sh.BeginShutdown()
+		}
+		earlySrv.stop(d.drainProxy)
+		d.stopRationaleWarm()
+		if d.leadNudges != nil {
+			d.leadNudges.Close()
+		}
+		d.closeDevAssets()
+		if d.lockMetrics != nil {
+			d.lockMetrics.close()
+		}
+		if d.selfMetrics != nil {
+			d.selfMetrics.close()
+		}
 		if d.planUsage != nil {
 			d.planUsage.close(context.Background())
 		}
@@ -676,7 +728,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		d.companionPresence.cancel()
 		d.closeCompanionMessengerRing()
 		d.closeConfigWatchers()
-		_ = listener.Close()
 	}
 	// The runner takes its change hook before the first request can reach
 	// it.
@@ -716,43 +767,23 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	}
 	d.registerConfigNotify()
 	reportProgress("server")
-	endpointPhase := wsstate.BeginStartupPhase()
-	endpointErr := writeEndpoint(opts.Dir, d.endpoint)
-	endpointPhase.Log(logw, "dashboard", "writeEndpoint")
-	if err := endpointErr; err != nil {
-		// A detached daemon's returned error has no reader; the log does.
-		fmt.Fprintf(logw, "dashboard: write endpoint file: %v\n", err)
+	if err := earlySrv.err(); err != nil {
 		cleanupBeforePublish()
-		return nil, fmt.Errorf("write endpoint file: %w", err)
+		return nil, fmt.Errorf("early http serve: %w", err)
 	}
-	// Read the agents' global settings only now that the endpoint is
-	// published: a writer that committed while no endpoint was discoverable
-	// could not notify, and this serialized read still observes its value.
-	d.reloadAgentGlobalConfig()
-	if d.leadNudges != nil {
-		if d.index != nil {
-			if roster, ok := opts.LeadNudges.(interface {
-				SetSessionRoster(<-chan struct{}, func() []string)
-			}); ok {
-				roster.SetSessionRoster(d.InitialRefreshDone(), d.index.memberIDs)
-			}
+	// Complete every field a request or Close reads before the full handler is
+	// published. Loops whose done channel Close joins only get the channel
+	// here; they start after publication, so a rollback never waits for them.
+	if d.leadNudges != nil && d.index != nil {
+		if roster, ok := opts.LeadNudges.(interface {
+			SetSessionRoster(<-chan struct{}, func() []string)
+		}); ok {
+			roster.SetSessionRoster(d.InitialRefreshDone(), d.index.memberIDs)
 		}
-		d.leadNudges.Start()
 	}
-	// Read them once more as Serve starts accepting: a writer's notification
-	// is one attempt with a timeout, so one that could not be served before
-	// this point committed before this read, and every later one is served.
-	serving := &servingListener{Listener: listener, first: func() {
-		close(accepting)
-		go d.reloadAgentGlobalConfig()
-		if sessionKeys != nil {
-			sessionKeys.startImport(d.stop)
-		}
-	}}
-	// Decide the cache GC loop and create its done channel before Serve
-	// starts: a Serve failure calls Close from its own goroutine, and Close
-	// reads gcDone. The loop itself starts below, and Close then waits for it
-	// to observe the stop.
+	if d.index != nil {
+		d.pollDone = make(chan struct{})
+	}
 	var gcCfg *CacheGCConfig
 	if _, ok := cacheRootOf(opts.Dir); ok {
 		cfg := CacheGCConfigFromEnv(os.Getenv)
@@ -764,12 +795,12 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			d.gcDone = make(chan struct{})
 		}
 	}
-	// The development-build Go cache pruner publishes its done channel here
-	// for the same reason; release builds compile this to nothing.
+	// The development-build Go cache pruner; release builds compile this to
+	// nothing.
 	d.prepareDevGoCache(opts.Dir, opts.devGoCache)
-	// The rationale cache warm-up's join channel and cancel likewise exist
-	// before Serve; it only waits (initial refresh, then the post-boot delay)
-	// before any git, so it never delays startup or InitialRefreshDone.
+	// The rationale cache warm-up only waits (initial refresh, then the
+	// post-boot delay) before any git, so it never delays startup or
+	// InitialRefreshDone, and a rollback joins it at once.
 	d.startRationaleWarm(opts)
 	// All recovery consumers have copied their state before publication.
 	if d.index != nil {
@@ -777,7 +808,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	}
 	d.metaSnap = nil
 	d.liveAssetWatcher = wsdevassets.OwnWatcher()
-	// Publish the manager and its join channel before Serve can call Close.
 	d.lockMetrics = newLockMetricsManager(wsostelemetry.NewHostSampler(), realLockMetricsClock())
 	var audit func() wsauditstore.Counters
 	if s := d.AuditStore(); s != nil {
@@ -787,25 +817,64 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if opts.Pprof {
 		d.selfMetrics.capture = newSelfMetricsCapture(d.selfMetrics, opts.Dir, opts.Version, opts.BuildTime, opts.ProfileCalls, logw)
 	}
-	go func() {
-		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
-			d.Close()
+	if err := earlySrv.err(); err != nil {
+		cleanupBeforePublish()
+		return nil, fmt.Errorf("early http serve: %w", err)
+	}
+	// Swap before publishing the endpoint, so whoever discovers the daemon
+	// through endpoint.json always reaches the full handler.
+	if !earlySrv.switcher.swap(d.Handler()) {
+		cleanupBeforePublish()
+		if err := earlySrv.err(); err != nil {
+			return nil, fmt.Errorf("early http serve: %w", err)
 		}
-	}()
+		return nil, errors.New("dashboard: startup http handler was aborted before publication")
+	}
+	publishEndpoint := opts.writeEndpointFn
+	if publishEndpoint == nil {
+		publishEndpoint = writeEndpoint
+	}
+	endpointPhase := wsstate.BeginStartupPhase()
+	endpointErr := publishEndpoint(opts.Dir, d.endpoint)
+	endpointPhase.Log(logw, "dashboard", "writeEndpoint")
+	if err := endpointErr; err != nil {
+		// A detached daemon's returned error has no reader; the log does.
+		// accepting stays closed to waiters: nothing was published.
+		fmt.Fprintf(logw, "dashboard: write endpoint file: %v\n", err)
+		cleanupBeforePublish()
+		return nil, fmt.Errorf("write endpoint file: %w", err)
+	}
+	// Read the agents' global settings only now that the endpoint is
+	// published: a writer that committed while no endpoint was discoverable
+	// could not notify, and this serialized read still observes its value.
+	d.reloadAgentGlobalConfig()
+	if d.leadNudges != nil {
+		d.leadNudges.Start()
+	}
+	// Publication, not the listener's first Accept, releases the runner: early
+	// probes reach the startup handler long before this point. The settings are
+	// read once more as it opens: a writer's notification is one attempt with a
+	// timeout, so one that missed the published daemon committed before this
+	// read, and every later one is served.
+	close(accepting)
+	go d.reloadAgentGlobalConfig()
+	if sessionKeys != nil {
+		sessionKeys.startImport(d.stop)
+	}
+	// Only after endpoint.json exists, so discovery never finds neither file.
+	removeStartupHintIfOwned(opts.Dir, d.bootID)
 	go d.hireLoop()
 	go d.httpAuthProposalLoop()
 	go d.lockMetrics.run(d.stop)
 	go d.selfMetrics.run(d.stop)
 	if d.index != nil {
-		d.pollDone = make(chan struct{})
 		go d.poll(opts.PollInterval)
 	} else {
 		d.pokeHires()
 	}
 	go d.web.run(webSweepEvery)
 	// Background cache GC: asynchronous, after startup, then slowly. The
-	// loop's done channel was created before Serve started.
+	// loop's done channel was created before the handler swap.
 	if gcCfg != nil {
 		go d.cacheGCLoop(*gcCfg)
 	}
@@ -821,23 +890,12 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			d.holders.Run()
 		}()
 	}
+	// From here a Serve failure closes the daemon. Close joins every loop's
+	// done channel, so the hand-off comes only after all of them started.
+	earlySrv.handoff(func(error) { d.Close() })
 	fmt.Fprintf(d.log, "dashboard: version %s listening on %s (lan %v, pid %d)\n", d.endpoint.Version, listener.Addr(), d.lan, d.endpoint.PID)
 	started = true
 	return d, nil
-}
-
-// servingListener runs first once, on Serve's goroutine, when Serve first
-// asks for a connection: from then on the daemon serves what it accepts.
-// first must not block, or it holds up the accept loop.
-type servingListener struct {
-	net.Listener
-	once  sync.Once
-	first func()
-}
-
-func (l *servingListener) Accept() (net.Conn, error) {
-	l.once.Do(l.first)
-	return l.Listener.Accept()
 }
 
 // bindHostFor is the address a daemon binds: loopback, or every interface

@@ -9,8 +9,9 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { pathToFileURL } = require('node:url');
 const {
-  LOCAL_CHANNELS, ACTIONS, NOTICES, CONNECT_PAGE, isConnectUrl, recoveryPayload, installLocalPages,
+  LOCAL_CHANNELS, ACTIONS, NOTICES, CONNECT_PAGE, isConnectUrl, recoveryPayload, normalizeStartupProgress, installLocalPages,
 } = require('../electron/local-pages.cjs');
+const { splashStrings } = require('../electron/i18n.cjs');
 const { FakeIpcMain, FakeWebContents, FakeWindow, senderEvent, loadPreload, tick } = require('./e1-fakes.cjs');
 
 const CONNECT = pathToFileURL(CONNECT_PAGE).href;
@@ -76,11 +77,13 @@ test('recovery payloads come from diagnostics, connect errors or a bare reason',
 
 test('init answers the update offer to the connect view only', (t) => {
   const s = setup(t);
-  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), { update: { channel: { name: 'stable' }, status: s.updater.current } });
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), {
+    update: { channel: { name: 'stable' }, status: s.updater.current }, locale: 'en', strings: splashStrings('en'),
+  });
   s.updater.status = () => null;
-  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), { update: null });
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), { update: null, locale: 'en', strings: splashStrings('en') });
   s.updater.status = () => { throw new Error('x'); };
-  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), { update: null });
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents)), { update: null, locale: 'en', strings: splashStrings('en') });
   // Not the connect view: another webContents, a subframe, another URL, or pinned.
   const other = new FakeWebContents(CONNECT);
   assert.equal(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(other)), null);
@@ -173,9 +176,10 @@ test('startup progress forwards runtime events, replays active state on reload, 
 
   const step1 = { stage: 'lock', seq: 1, total: 7 };
   s.runtime.emit('startup-progress', step1);
-  assert.deepEqual(s.pages.startupProgress(), step1);
+  const sent1 = { ...step1, locale: 'en' };
+  assert.deepEqual(s.pages.startupProgress(), sent1);
   s.contents.emit('did-finish-load');
-  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [step1, step1]);
+  assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [sent1, sent1]);
 
   s.runtime.pin = { url: 'http://127.0.0.1:39417/', origin: 'http://127.0.0.1:39417' };
   s.runtime.emit('startup-progress', { stage: 'metadata', seq: 2, total: 7 });
@@ -183,13 +187,39 @@ test('startup progress forwards runtime events, replays active state on reload, 
 
   s.runtime.pin = null;
   const normalized = s.pages.showStartupProgress({ stage: '  agents ', seq: 'bad', total: 7 });
-  assert.deepEqual(normalized, { stage: 'agents', seq: null, total: 7 });
+  assert.deepEqual(normalized, { stage: 'agents', seq: null, total: 7, locale: 'en' });
   s.runtime.emit('startup-progress', null);
   assert.equal(s.pages.startupProgress(), null);
   assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS).slice(-2), [
-    { stage: 'agents', seq: null, total: 7 },
+    { stage: 'agents', seq: null, total: 7, locale: 'en' },
     null,
   ]);
+});
+
+test('the connect view gets its splash strings in the shell locale, resolved when asked', (t) => {
+  let tag = 'ko-KR';
+  for (const locale of ['ko', () => tag]) {
+    const s = setup(t, { locale });
+    const init = s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(s.contents));
+    assert.equal(init.locale, 'ko');
+    assert.deepEqual(init.strings, splashStrings('ko'));
+    s.runtime.emit('startup-progress', { stage: 'lock', seq: 1, total: 7 });
+    assert.deepEqual(s.contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [{ stage: 'lock', seq: 1, total: 7, locale: 'ko' }]);
+  }
+  const lazy = setup(t, { locale: () => tag });
+  tag = 'en-US';
+  const later = lazy.ipcMain.sendSync(LOCAL_CHANNELS.INIT, senderEvent(lazy.contents));
+  assert.deepEqual([later.locale, later.strings], ['en', splashStrings('en')]);
+});
+
+test('normalizeStartupProgress keeps the event locale, else the fallback, resolved to a catalog', () => {
+  const event = { stage: 'lock', seq: 1, total: 7 };
+  assert.equal(normalizeStartupProgress(event).locale, 'en');
+  assert.equal(normalizeStartupProgress(event, 'ko').locale, 'ko');
+  assert.equal(normalizeStartupProgress({ ...event, locale: 'ko-KR' }).locale, 'ko');
+  assert.equal(normalizeStartupProgress({ ...event, locale: 'en' }, 'ko').locale, 'en');
+  assert.equal(normalizeStartupProgress({ ...event, locale: 'fr' }, 'ko').locale, 'en');
+  assert.equal(normalizeStartupProgress(null, 'ko'), null);
 });
 
 // --- preload ---------------------------------------------------------------
@@ -260,6 +290,17 @@ test('werkschaftLocal sends actions on a live activation and replays pushes', (t
   p.push(LOCAL_CHANNELS.RECOVERY, {});
   local.onStartupProgress(() => { throw new Error('progress bug'); });
   p.push(LOCAL_CHANNELS.STARTUP_PROGRESS, { stage: 'lock', seq: 1, total: 7 });
+});
+
+test('the preload exposes the frozen splash locale and strings', () => {
+  const strings = splashStrings('ko');
+  const local = preload({ init: { update: null, locale: 'ko', strings } }).exposed.werkschaftLocal;
+  assert.ok(Object.isFrozen(local) && Object.isFrozen(local.strings));
+  assert.equal(local.locale, 'ko');
+  assert.deepEqual(local.strings, strings);
+  // A shell that sent neither still exposes a usable pair.
+  const bare = preload({ init: { update: null } }).exposed.werkschaftLocal;
+  assert.deepEqual([bare.locale, bare.strings], ['en', null]);
 });
 
 test('the update API appears with an offer and sends the fixed commands', (t) => {
@@ -389,7 +430,7 @@ test('the pinned exception admits only crash actions on the exact live main fram
     }
   }
   assert.deepEqual([s.contents.sent, s.opened, s.clipboard.texts, retries], [[], [], [], []]);
-  assert.deepEqual(s.ipcMain.sendSync(INIT, s.event), { update: null });
+  assert.deepEqual(s.ipcMain.sendSync(INIT, s.event), { update: null, locale: 'en', strings: splashStrings('en') });
   s.pages.showRecovery({ ...crashRecord, crashDumpsPath: '/Users/someone/Crashpad', stderrTail: 'privateValue' });
   assert.deepEqual(s.contents.sent, [[RECOVERY, crashRecord]]);
   s.ipcMain.deliver(ACTION, s.event, 'copy-diagnostics');
@@ -417,7 +458,7 @@ test('a crash card retains only recovery pushes and actions after daemon pin los
   s.runtime.pin = { origin: 'http://127.0.0.1:1234' };
   s.pages.showRecovery(crashRecord);
   s.runtime.pin = null;
-  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), { update: null });
+  assert.deepEqual(s.ipcMain.sendSync(LOCAL_CHANNELS.INIT, s.event), { update: null, locale: 'en', strings: splashStrings('en') });
   s.ipcMain.deliver(LOCAL_CHANNELS.UPDATE, s.event, 'download');
   s.updater.emit('status', s.updater.current);
   s.runtime.emit('startup-progress', { stage: 'metadata' });

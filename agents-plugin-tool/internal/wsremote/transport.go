@@ -36,6 +36,32 @@ const (
 	ConnError        ConnectionState = "error"
 )
 
+func connectionStateToInt32(s ConnectionState) int32 {
+	switch s {
+	case ConnConnecting:
+		return 1
+	case ConnConnected:
+		return 2
+	case ConnError:
+		return 3
+	default:
+		return 0
+	}
+}
+
+func connectionStateFromInt32(v int32) ConnectionState {
+	switch v {
+	case 1:
+		return ConnConnecting
+	case 2:
+		return ConnConnected
+	case 3:
+		return ConnError
+	default:
+		return ConnDisconnected
+	}
+}
+
 type APIError struct {
 	StatusCode int            `json:"-"`
 	Code       string         `json:"code"`

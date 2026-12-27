@@ -5,7 +5,7 @@
 // asserts they equal local-pages.cjs's LOCAL_CHANNELS.
 //
 // Exposes, on the connect view only:
-//   werkschaftLocal = { action(act), onRecovery(cb), onStartupProgress(cb), onNotice(cb) }
+//   werkschaftLocal = { locale, strings, action(act), onRecovery(cb), onStartupProgress(cb), onNotice(cb) }
 //   werkschaftDesktop = { update }   // update-bridge.js API, when the shell has an updater
 // and dispatches 'werkschaft-update-ready' once the DOM is ready. Main admits
 // every command only from the main window's connect view while no dashboard
@@ -21,11 +21,11 @@ const CHANNELS = Object.freeze({
   TITLEBAR_COMMAND: 'ws:titlebar:command',
   TITLEBAR_STATE: 'ws:titlebar:state',
 
-  INIT: 'ws:local:init', // sendSync -> null | { update: null | { channel, status } }
+  INIT: 'ws:local:init', // sendSync -> null | { update: null | { channel, status }, locale, strings }
   ACTION: 'ws:local:action', // send 'retry' | 'open-logs' | 'copy-diagnostics'
   UPDATE: 'ws:local:update', // send update command
   RECOVERY: 'ws:local:recovery', // main -> page: Diagnostics object | null
-  STARTUP_PROGRESS: 'ws:local:startup-progress', // main -> page: { stage, seq, total } | null
+  STARTUP_PROGRESS: 'ws:local:startup-progress', // main -> page: { stage, seq, total, locale } | null
   NOTICE: 'ws:local:notice', // main -> page: notice text
   UPDATE_STATUS: 'ws:local:update-status', // main -> page: update status
 });
@@ -125,6 +125,8 @@ function install() {
   relay(CHANNELS.NOTICE);
 
   contextBridge.exposeInMainWorld('werkschaftLocal', Object.freeze({
+    locale: typeof init.locale === 'string' ? init.locale : 'en',
+    strings: init.strings && typeof init.strings === 'object' ? init.strings : null,
     action: (act) => {
       if (!activated()) return;
       if (typeof act !== 'string' || !ACTIONS.includes(act)) return;

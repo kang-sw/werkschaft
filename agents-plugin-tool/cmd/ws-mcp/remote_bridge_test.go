@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wssecret"
 )
 
 func TestRemoteBridgeMailboxLifecycle(t *testing.T) {
@@ -142,6 +145,91 @@ func TestRemoteBridgeMailboxLifecycle(t *testing.T) {
 	var schema int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&schema); err != nil || schema != 1 {
 		t.Fatalf("mailbox user_version=%d err=%v", schema, err)
+	}
+}
+
+// startupBridgeState reads remote_bridge.state from the daemon serving dir, as
+// an unauthenticated loopback client does before and after readiness.
+func startupBridgeState(t *testing.T, port int) string {
+	t.Helper()
+	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, wsdashboard.StartupStatusPath))
+	if err != nil {
+		t.Errorf("startup status: %v", err)
+		return ""
+	}
+	defer resp.Body.Close()
+	var status wsdashboard.StartupStatus
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil || resp.StatusCode != http.StatusOK || status.RemoteBridge == nil {
+		t.Errorf("startup status = %d %+v (%v)", resp.StatusCode, status, err)
+		return ""
+	}
+	return string(status.RemoteBridge.State)
+}
+
+func TestRemoteBridgeReportsStartupState(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	mail := newRemoteMailbox(io.Discard)
+	remote := newRemoteBridge(io.Discard)
+	wsmailbox.EnablePersistent()
+	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	pending := newRemoteMailbox(io.Discard)
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: version, Log: io.Discard, RemoteBridgeEnabled: true,
+		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			hint, err := wsdashboard.ReadStartupHint(dir)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			want := func(when string, state wsdashboard.RemoteBridgeState) {
+				if got := startupBridgeState(t, hint.Port); got != string(state) {
+					t.Errorf("%s: remote_bridge.state = %q, want %q", when, got, state)
+				}
+			}
+			want("before the bridge opens", wsdashboard.RemoteBridgeStatePending)
+			reportBridgeOpenFailure(d, errors.New("disk full"))
+			want("ordinary open failure", wsdashboard.RemoteBridgeStateUnavailable)
+			for _, kind := range []error{wssecret.ErrAbsent, wssecret.ErrKeyMismatch, wssecret.ErrAuthFailed,
+				wssecret.ErrIdentityUnavailable, wssecret.ErrKeyringUnreadable, wssecret.ErrMintRefused} {
+				reportBridgeOpenFailure(d, wssecret.RecoveryError("fixture store", kind))
+				want(kind.Error(), wsdashboard.RemoteBridgeStateSecretsBlocked)
+				d.SetRemoteBridgeSecretsBlocked(false)
+				want("cleared "+kind.Error(), wsdashboard.RemoteBridgeStateUnavailable)
+			}
+			if err := remote.open(dir, d, pending); err == nil {
+				t.Error("bridge opened without a mailbox")
+			}
+			want("no mailbox", wsdashboard.RemoteBridgeStateUnavailable)
+			if err := mail.open(dir, d, nil); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := remote.open(dir, d, mail); err != nil {
+				t.Error(err)
+				return
+			}
+			want("attached", wsdashboard.RemoteBridgeStateDisconnected)
+		},
+		BeforeUnlock: func() { _ = remote.close(); _ = mail.close() },
+	})
+	if err != nil {
+		_ = remote.close()
+		_ = mail.close()
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	port := d.Endpoint().Port
+	if got := startupBridgeState(t, port); got != string(wsdashboard.RemoteBridgeStateDisconnected) {
+		t.Fatalf("ready daemon: remote_bridge.state = %q", got)
+	}
+	if err := remote.close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := startupBridgeState(t, port); got != string(wsdashboard.RemoteBridgeStateUnavailable) {
+		t.Fatalf("closed bridge: remote_bridge.state = %q", got)
 	}
 }
 
