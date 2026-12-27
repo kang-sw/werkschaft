@@ -84,6 +84,12 @@ export function encodeClimateGrid({ from, to, t, rain, height: heights }: Climat
 
 /** Reads the expanded file. Throws unless every byte is as it was written. */
 export function decodeClimateGrid(bytes: Uint8Array): ClimateGrid {
+  return climateGrid(unpackClimateGrid(bytes));
+}
+
+type UnpackedClimateGrid = Pick<ClimateGrid, 'from' | 'to' | 'count' | 'offsets'> & { values: Uint8Array };
+
+function unpackClimateGrid(bytes: Uint8Array): UnpackedClimateGrid {
   if (bytes.length < headerBytes) fail('cut short');
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), word = (i: number) => data.getUint32(i * 4, true);
   if (word(0) !== magic) fail('not a climate table');
@@ -100,6 +106,10 @@ export function decodeClimateGrid(bytes: Uint8Array): ClimateGrid {
   const packed = bytes.subarray(headerBytes + maskBytes, bytes.length - 4), values = new Uint8Array(packed.length);
   eachValue(values, offsets, count, (at, suggested) => { values[at] = packed[at]! + suggested; });
 
+  return { from, to, count, offsets, values };
+}
+
+function climateGrid({ from, to, count, offsets, values }: UnpackedClimateGrid): ClimateGrid {
   const value = (offset: number, column: number) => {
     if (!Number.isInteger(offset) || offset < 0 || offset >= count) throw new RangeError(`climate table: no land cell ${offset}`);
     return values[column * count + offset]!;
