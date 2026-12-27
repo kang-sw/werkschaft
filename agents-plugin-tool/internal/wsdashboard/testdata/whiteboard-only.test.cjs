@@ -216,23 +216,22 @@ test("a mid-hold SSE flip to OFF guards the completed hold from re-enabling", as
   assert.equal(boardPosts(h)[0].body.whiteboard_only, true);
 });
 
-test("trigger title and panel row always explain the next action", async () => {
+test("trigger label and panel row always explain the next action", async () => {
   const h = createSessionHarness({ serverOn: false, serverRev: 1 });
   const offTitle = "js.controls.trigger · js.controls.whiteboard js.dc.off";
   const onTitle = "js.controls.trigger · js.controls.whiteboard js.dc.on";
-  assert.equal(h.trigger.title, offTitle);
+  assert.equal(h.trigger.hasAttribute("title"), false);
   assert.equal(h.trigger.getAttribute("aria-label"), offTitle);
   let row = await openRow(h);
-  assert.equal(row.getAttribute("title"), "js.wbonly.on.title");
-  assert.equal(row.getAttribute("aria-description"), "js.wbonly.on.title");
+  assert.equal(row.hasAttribute("title"), false);
+  assert.equal(row.parentNode.querySelector(".d-sc-hint").textContent, "js.wbonly.on.title");
   await holdBoard(h);
-  assert.equal(h.trigger.title, onTitle);
   assert.equal(h.trigger.getAttribute("aria-label"), onTitle);
   row = await openRow(h);
-  assert.equal(row.getAttribute("title"), "js.wbonly.off.title");
-  assert.equal(row.getAttribute("aria-description"), "js.wbonly.off.title");
+  assert.equal(row.hasAttribute("title"), false);
+  assert.equal(row.parentNode.querySelector(".d-sc-hint").textContent, "js.wbonly.off.title");
   await holdBoard(h);
-  assert.equal(h.trigger.title, offTitle);
+  assert.equal(h.trigger.getAttribute("aria-label"), offTitle);
 });
 
 test("Space starts a keyboard hold, an early keyup cancels, and Escape cancels a ready hold", async () => {
@@ -393,13 +392,13 @@ test("wbSyncFromServer syncs idle changes, skips in-flight toggles, and ignores 
   const h = createSessionHarness({ serverOn: false, serverRev: 0, boardPost: deferred.boardPost });
   h.clive.removeAttribute("data-wbonly-rev");
   const triggerBefore = h.trigger.getAttribute("data-wbonly");
-  const titleBefore = h.trigger.title;
+  const titleBefore = h.trigger.getAttribute("aria-label");
 
   // Unchanged server tick is write-free.
   h.wbSyncFromServer();
   assert.equal(h.wbOnlyOn(), false);
   assert.equal(h.trigger.getAttribute("data-wbonly"), triggerBefore);
-  assert.equal(h.trigger.title, titleBefore);
+  assert.equal(h.trigger.getAttribute("aria-label"), titleBefore);
 
   // Another tab toggles ON -> SSE updates data-wbonly to 1 -> syncs.
   h.clive.setAttribute("data-wbonly", "1");
@@ -443,11 +442,11 @@ test("monotonic data-wbonly-rev syncs coalesced multi-tab flips and ignores stal
   // ignored with zero DOM writes and must NOT revert Tab A.
   const snapshot = () => ({
     trigger: h.trigger.getAttribute("data-wbonly"),
-    title: h.trigger.title,
+    title: h.trigger.getAttribute("aria-label"),
     label: h.trigger.getAttribute("aria-label"),
     root: h.sandbox.root.hasAttribute("data-wb-only"),
     row: row.getAttribute("aria-checked"),
-    rowTitle: row.getAttribute("title"),
+    rowHint: row.parentNode.querySelector(".d-sc-hint").textContent,
   });
   const beforeStale = snapshot();
   h.clive.setAttribute("data-wbonly", "0");

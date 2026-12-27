@@ -360,11 +360,11 @@ async function runUnifiedControlsFlow(browser, base) {
   await preRow.waitFor({ state: 'visible' });
   const prePlacement = await modal.locator('[data-surface="new"]').evaluate(root => {
     const modes = root.querySelectorAll('.d-sc-column')[0];
-    const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+    const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]')?.parentElement;
     return {
       last: !!row && modes.lastElementChild === row,
       label: row && row.querySelector('.d-sc-name') ? row.querySelector('.d-sc-name').textContent : '',
-      hint: row && row.querySelector('.d-sc-hint') ? row.querySelector('.d-sc-hint').textContent : ''
+      hint: row && row.querySelector('.lmenu-tooltip') ? row.querySelector('.lmenu-tooltip').textContent : ''
     };
   });
   assert.equal(prePlacement.last, true, 'New Session pre-router card sits at the bottom of the left modes column');
@@ -524,7 +524,7 @@ async function runUnifiedControlsFlow(browser, base) {
     await page2.waitForFunction(key => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="' + key + '"]')?.disabled === true, key);
   }
   await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="whiteboardSidecar"]')?.disabled === true);
-  await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="userMessagePreRouter"]')?.hidden === true);
+  await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="userMessagePreRouter"]')?.parentElement.hidden === true);
   assert.equal(await modal2.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').isVisible(), false, 'unsupported daemon hides the New Session pre-router card');
   assert.equal(await modal2.locator(PREFER_SW).isVisible(), false, 'unsupported daemon hides the delegation switch');
   assert.equal(await modal2.locator('.ns-wf').isVisible(), false, 'workflow row is hidden without either capability');
@@ -1026,7 +1026,7 @@ async function runResponsiveFlow(browser, base) {
         assert.equal(await defaultPre.getAttribute('aria-checked'), 'false', `${theme}/${width}: pre-router defaults OFF`);
         const defaultPlacement = await modal.locator('[data-surface="new"]').evaluate(root => {
           const modes = root.querySelectorAll('.d-sc-column')[0];
-          const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+          const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]')?.parentElement;
           return { last: !!row && modes.lastElementChild === row, label: row?.querySelector('.d-sc-name')?.textContent || '' };
         });
         assert.equal(defaultPlacement.last, true, `${theme}/${width}: pre-router card sits at the bottom of modes`);

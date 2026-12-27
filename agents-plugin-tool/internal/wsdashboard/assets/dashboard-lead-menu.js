@@ -238,6 +238,8 @@
     // archive hides the session from the rail (no process, mail held until
     // unarchive); on an archived session it is unarchive (back to asleep).
     var archive = actBtn("archive", "", wsT("js.lead.archive")), archT = archive.b.lastChild.firstChild;
+    archive.note.id = rpId();
+    archive.b.setAttribute("aria-describedby", archive.note.id);
     var close = actBtn("power", " danger", wsT("js.rail.close.accept"));
     function holdHintNote(base) { return base + " · " + wsT("js.hold.hint"); }
     function canClickStop(st) { return st && st.safe_stop && !stopNeedsHold.has(P.rid); }
@@ -252,10 +254,6 @@
       var note = target.reason ? wsT(target.reason) : wsT(hidden ? "js.lead.unarchive.note" : "js.lead.archive.note", target.name);
       archive.b.disabled = !!target.reason || P.busy || !st.can_control || leadGone(st) || st.id !== P.rid ||
         target.busy || !!subagentClosing[P.rid] || leadActions.has(P.rid);
-      if (archive.b.title !== note) {
-        archive.b.setAttribute("aria-description", note);
-        archive.b.title = note;
-      }
       archive.b.classList.toggle("archive-child", target.child);
       if (archive.b.getAttribute("data-hidden") !== String(hidden)) {
         archive.b.setAttribute("data-hidden", String(hidden));
@@ -529,9 +527,9 @@
         if (el.hidden !== !can) {
           el.hidden = !can;
           life.hidden = !can;
-          if (P.shown) P.shown(can);
           railPopPlace();
         }
+        if (P.shown) P.shown(can, can && st.lead && !st.is_child);
         if (!can) {
           rows.picker?.close();
           if (hero) hero.reset();
@@ -574,9 +572,29 @@
       err.textContent = text;
       err.hidden = !text;
     };
+    // A row first shows only lifecycle actions. The standalone console
+    // subscribes on demand, with a new generation to fence earlier reads.
+    P.showControls = function (host) {
+      P.gen++;
+      host.appendChild(controlsHost);
+      openControls();
+      P.draw();
+      loadChoices(P.gen);
+      P.fetch();
+    };
+    P.showSetup = function (host) {
+      host.appendChild(el);
+      el.appendChild(err);
+      P.draw();
+      loadChoices(P.gen);
+    };
+    function loadChoices(gen) {
+      var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
+      leadChoices(redraw, redraw, function () { return P.live(gen); }, controls && controls.choices);
+    }
     // open takes the row's session (inRow; the head's menu is the viewed
     // session's).
-    P.open = function (id) {
+    P.open = function (id, quick) {
       var gen = ++P.gen;
       P.busy = false;
       failed = "";
@@ -585,11 +603,11 @@
       pddClose(false);
       P.rid = inRow ? id : rid;
       if (inRow) P.st = null;
-      openControls();
+      if (quick) life.appendChild(err);
+      else openControls();
       if (hero) hero.reset();
       P.draw();
-      var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
-      leadChoices(redraw, redraw, function () { return P.live(gen); }, controls && controls.choices);
+      if (!quick) loadChoices(gen);
       P.fetch();
     };
     // permDraw shows st's permission state and, for a lead whose harness
@@ -642,10 +660,9 @@
       if (hero) hero.focus();
       else if (rows.model.focus) rows.model.focus();
     };
-    // back closes the open model list, then the level list, then a shown
-    // tooltip; false when none is open (Escape then closes the menu).
     P.back = function () {
-      return !!((hero && hero.back()) || rows.picker?.close(true) || pddClose(true) || (typeof lmenuTipHide === "function" && lmenuTipHide()));
+      return !!((typeof lmenuTipHide === "function" && lmenuTipHide()) || controls?.back() ||
+        hero?.back() || rows.picker?.close(true) || pddClose(true));
     };
     P.close = function () {
       rows.picker?.close();

@@ -195,6 +195,10 @@ function choices(levels = LEVELS, piLevels = LEVELS, claude = {}) {
 }
 
 function installBridge(ctx) {
+  if (!ctx.window.WsInfoTip) {
+    const picker = fs.readFileSync(path.join(__dirname, '..', 'assets', 'generated', 'model-picker-classic.mjs'), 'utf8');
+    vm.runInContext(picker, ctx, { filename: 'model-picker-classic.mjs' });
+  }
   const src = fs.readFileSync(path.join(__dirname, '..', 'assets', 'generated', 'session-controls-classic.mjs'), 'utf8');
   vm.runInContext(src, ctx, { filename: 'session-controls-classic.mjs' });
   return ctx.window.WsSessionControls;
