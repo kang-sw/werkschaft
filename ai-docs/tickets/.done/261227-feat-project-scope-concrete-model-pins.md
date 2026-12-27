@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: bf69d3c4c0d2b722
 sage-review-completeness-reviewed: bf69d3c4c0d2b722
 promoted: 2026-12-27
+completed: 2026-12-28
 ---
 
 # Allow Project-Scope Concrete Model Pin (ws-pin-*) Authoring in Tier Routing
@@ -130,3 +131,51 @@ Deliver end-to-end Project-scope concrete-model pin (`ws-pin-*`) authoring per D
      - Go unit/integration tests across `internal/wsconfig`, `internal/wsconfigservice`, `internal/mcp`, `internal/wsdashboard`, `internal/wsagent`, and `internal/wsi18n` (updating existing project-scope tier-routing & transfer tests for pin vs non-pin semantics).
      - Frontend build (`node frontend/build.mjs`), TS tests (`tier-pins.test.ts`, `settings-transfer-model.test.ts`), and `internal/wsdashboard/testdata/tier-routing-*.test.cjs` (rewriting `tier-routing-scope-ui.test.cjs` to cover S1–S4, D2 pruning, non-pin legacy preservation, and the S3 single-ref name-collision case after Project -> Global import). Transfer tests cover normalized-equal payloads from either export scope, unchanged Project shadows retained before stripping, differing collisions refused, preview/apply prepared-payload parity, fresh Global rechecks, and removal of an empty `bundles` member.
      - Empirical **Tier T1** compatibility tests verifying baseline (`v0.56.2`, plus final `v0.57.0` if tagged before `0.57.1` ships; canary evidence recorded separately) resolver execution, unchanged-save preservation, edit refusal with file unchanged, read-only legacy view rendering without error, and new-binary round-trip on a fixture Project config containing a `ws-pin-*` bundle.
+
+### Result (bc5db26d27) - 2026-12-28
+
+Implemented D1–D6 for `0.57.1` on `develop` under the Owner handoff
+(9874)–(9880) recorded in `25c55c8403` and Sage refinements (9881) and
+(9882). The inspector, `config.tune` and `/api/config/set` support
+Project-local single-slot pins. The writer checks fresh Global names under
+lock. Import preview and apply retain unchanged Project entries first,
+strip normalized matches to Global, and validate the rest. Apply repeats
+the checks under lock. Named and multi-slot authoring stays in Global.
+
+Project edits copy inherited, shared or colliding pins and prune unreferenced
+local pins. Global keeps saved pins. The matrix still identifies shadowed
+Global bundles. Updated both manuals and all 11 locale tables, including
+`js.settings.transfer.project_bundle`. Full independent review covered
+`8087396f1f..ea5618edec` and the repair `ea5618edec..bc5db26d27`.
+The repair preserves inherited routes when editing before a Reset, Undo or
+clear preview arrives, including after preview failure. All four reviewers
+recorded clean receipts at `bc5db26d27`. No Critical or Important items remain.
+
+**Compatibility.** T1, Row 133, next row 134. No schema or resolver changes.
+Verified both `c3180e88ec` and the repaired `bc5db26d27` against source built
+from `v0.56.2` (`c2be2aeadc`) and final `v0.57.0` (`a485216eb4`), using a
+separate fixture for each tag. Both old versions resolved the Project pin
+and Global bundle for four sizes and two callers, preserved an unchanged
+save byte for byte, refused edits and additions without changing the file,
+and kept the pin through an unrelated edit. Each tag's Node VM UI rendered
+the old Go view as read-only legacy. The new build reopened the old save,
+edited and resolved the pin, and showed Concrete active. Global stayed
+byte-identical. Checked the `v0.57.0-canary.3` revision separately. It has
+the same commit as the final tag.
+
+**Local verification.** All checks passed with zero warnings.
+
+- Targeted Go race tests passed in `wsconfig` and `wsconfigservice` (101
+  combined), `wsagent` (9), `mcp` (59), `wsdashboard` (24) and `wsi18n`
+  (24). Full `wsi18n` passed 42 tests and the settings and manifest checks
+  passed 31. Both `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`
+  passed without baseline changes.
+- `node frontend/build.mjs --install` produced 106 bundles. Frontend
+  `verify` passed both typechecks, 8,576 TS and Node tests,
+  `TestFrontendSourceContract` and `TestJSTestwaitRatchet`. The three
+  excluded composer cases passed separately in headless Chromium. All
+  three Go browser tests for tier routing, scope and badges passed,
+  including Project save, reload and reset.
+- Package asset generation `--check`, `go vet` across all six packages,
+  `gofmt -l` on changed Go files, `git diff --check` and ticket verification
+  passed.

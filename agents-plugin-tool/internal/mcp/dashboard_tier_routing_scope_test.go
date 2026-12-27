@@ -182,8 +182,11 @@ func TestDashboardTierRoutingMultiBundlePreviewAndRefs(t *testing.T) {
 	}
 }
 
-func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
-	_, opts := dashboardTierFixture(t)
+// projectTierRoutingSaver starts a daemon on the real settings catalog and
+// returns a Project agent.tier_routing save through /api/config/set at the
+// stored revision, and the value the Project file stores.
+func projectTierRoutingSaver(t *testing.T, opts wsconfig.Options) (save func(string) *httptest.ResponseRecorder, stored func() wsconfig.TierRoutingStored) {
+	t.Helper()
 	source := NewDashboardSessionSource()
 	backend, err := DashboardConfigBackend("ws", opts, source, nil, nil)
 	if err != nil {
@@ -211,10 +214,7 @@ func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 		t.Fatalf("add fixture workspace = %d %s", added.Code, added.Body)
 	}
 	target := (wsdashboard.RailWorkspace{Path: opts.ProjectRoot}).SettingsID()
-	prior := `{"nodes":{"review":{"*":"gone:*"}}}`
-	seedProjectTierRouting(t, opts, prior)
-	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast"}}}}}`)
-	stored := func() wsconfig.TierRoutingStored {
+	stored = func() wsconfig.TierRoutingStored {
 		t.Helper()
 		got, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
 		if err != nil {
@@ -222,7 +222,7 @@ func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 		}
 		return got
 	}
-	save := func(value string) *httptest.ResponseRecorder {
+	save = func(value string) *httptest.ResponseRecorder {
 		t.Helper()
 		body := fmt.Sprintf(`{"scope":"project","target":%q,"key":"agent.tier_routing","value":%s,"revision":%q}`, target, value, stored().Revision)
 		req := httptest.NewRequest(http.MethodPost, base+"/api/config/set", strings.NewReader(body))
@@ -233,6 +233,15 @@ func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 		daemon.Handler().ServeHTTP(rec, req)
 		return rec
 	}
+	return save, stored
+}
+
+func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
+	_, opts := dashboardTierFixture(t)
+	prior := `{"nodes":{"review":{"*":"gone:*"}}}`
+	seedProjectTierRouting(t, opts, prior)
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast"}}}}}`)
+	save, stored := projectTierRoutingSaver(t, opts)
 	revision := stored().Revision
 	for _, invalid := range []string{
 		`{"nodes":{"review":{"*":"gone:*"},"mine":{"*":"missing:small"}}}`,
@@ -250,5 +259,105 @@ func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
 	routing := stored().Routing
 	if routing.Nodes["review"]["*"] != "gone:*" || routing.Nodes["implement"]["*"] != "budget:small" {
 		t.Fatalf("saved Project = %+v", routing)
+	}
+}
+
+func TestProjectTierPinDashboardView(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	const project = `{"nodes":{"review":{"*":"ws-pin-a"}},"bundles":{"legacy":{"harness":"claude","model":"old"},"ws-pin-a":{"harness":"codex","model":"pinned"},"ws-pin-orphan":{"harness":"claude","model":"o"},"ws-pin-wide":{"slots":{"small":{"harness":"claude","model":"w"}}}}}`
+	view := func(scope wsconfig.Scope, draft string) map[string]dashboardTierBundle {
+		t.Helper()
+		var raw json.RawMessage
+		if draft != "" {
+			raw = json.RawMessage(draft)
+		}
+		got, err := dashboardTierRoutingScopedView(rsrc, opts, scope, raw, "claude", nil)
+		if err != nil || got.Error != "" {
+			t.Fatalf("%s view: %v %q", scope, err, got.Error)
+		}
+		byName := map[string]dashboardTierBundle{}
+		for _, b := range got.Bundles {
+			byName[b.Name] = b
+		}
+		if scope == wsconfig.ScopeGlobal && len(got.GlobalBundles) != len(got.Bundles) {
+			t.Fatalf("Global view lists %d and %d bundles", len(got.GlobalBundles), len(got.Bundles))
+		}
+		return byName
+	}
+	check := func(bundles map[string]dashboardTierBundle, name string, legacy, shadows bool) {
+		t.Helper()
+		b, ok := bundles[name]
+		if !ok || b.LegacyProject != legacy || b.ShadowsGlobalBundle != shadows {
+			t.Fatalf("%s: present %v, legacy_project %v, shadows_global_bundle %v; want legacy %v, shadows %v", name, ok, b.LegacyProject, b.ShadowsGlobalBundle, legacy, shadows)
+		}
+		raw, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"legacy_project":true`) != legacy {
+			t.Fatalf("%s JSON disagrees with the flag: %s", name, raw)
+		}
+	}
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"shared":{"harness":"codex","model":"g"}}}`)
+	seedProjectTierRouting(t, opts, project)
+	for _, draft := range []string{"", project} {
+		got := view(wsconfig.ScopeProject, draft)
+		check(got, "ws-pin-a", false, false)
+		check(got, "ws-pin-orphan", false, false)
+		check(got, "legacy", true, false)
+		check(got, "ws-pin-wide", true, false)
+		check(got, "shared", false, false)
+		if pin := got["ws-pin-a"]; len(got) != 5 || pin.Route.Model != "pinned" || pin.Refs != 1 || got["ws-pin-orphan"].Refs != 0 {
+			t.Fatalf("project bundles = %+v", got)
+		}
+	}
+	if got := view(wsconfig.ScopeGlobal, ""); len(got) != 1 || got["shared"].Model != "g" {
+		t.Fatalf("Project bundles leaked into Global: %+v", got)
+	}
+
+	// The names reach Global afterwards, as a Project export imported there does.
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"shared":{"harness":"codex","model":"g"},"ws-pin-a":{"harness":"claude","model":"global"},"ws-pin-wide":{"harness":"claude","model":"global"}}}`)
+	got := view(wsconfig.ScopeProject, "")
+	check(got, "ws-pin-a", false, true)
+	check(got, "ws-pin-wide", true, true)
+	check(got, "ws-pin-orphan", false, false)
+	if got["ws-pin-a"].Route.Model != "pinned" {
+		t.Fatalf("shadowing pin = %+v", got["ws-pin-a"])
+	}
+	global := view(wsconfig.ScopeGlobal, "")
+	check(global, "ws-pin-a", false, false)
+	if len(global) != 3 || global["ws-pin-a"].Model != "global" || global["ws-pin-a"].Refs != 0 {
+		t.Fatalf("Global view = %+v", global)
+	}
+}
+
+func TestProjectTierPinDashboardSave(t *testing.T) {
+	_, opts := dashboardTierFixture(t)
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"ws-pin-g":{"harness":"codex","model":"g"}}}`)
+	global := transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)
+	save, stored := projectTierRoutingSaver(t, opts)
+	for _, value := range []string{
+		`{"bundles":{"ws-pin-a":{"harness":"claude","model":"one"}}}`,
+		`{"nodes":{"review":{"*":"ws-pin-a"}},"bundles":{"ws-pin-a":{"harness":"claude","model":"two"}}}`,
+	} {
+		if got := save(value); got.Code != http.StatusOK {
+			t.Fatalf("save %s = %d %s", value, got.Code, got.Body)
+		}
+	}
+	if got := stored().Routing; got.Bundles["ws-pin-a"].Model != "two" || got.Nodes["review"]["*"] != "ws-pin-a" {
+		t.Fatalf("saved Project = %+v", got)
+	}
+	revision := stored().Revision
+	for _, value := range []string{
+		`{"bundles":{"ws-pin-g":{"harness":"codex","model":"g"}}}`,
+		`{"bundles":{"named":{"harness":"claude","model":"m"}}}`,
+		`{"bundles":{"ws-pin-b":{"slots":{"small":{"harness":"claude","model":"m"}}}}}`,
+	} {
+		if got := save(value); got.Code != http.StatusBadRequest || stored().Revision != revision {
+			t.Fatalf("save %s = %d %s", value, got.Code, got.Body)
+		}
+	}
+	if string(transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)) != string(global) {
+		t.Fatal("Project saves changed Global")
 	}
 }

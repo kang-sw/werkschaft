@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { installModelPicker } = require('./model-picker-fixture.cjs');
+const tierPins = require('../../../frontend/src/tier-pins.ts');
 
 class FakeNode {
   static [Symbol.hasInstance](obj) { return !!obj && typeof obj === 'object' && typeof obj.tagName === 'string' && typeof obj.contains === 'function'; }
@@ -356,6 +357,8 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     'whiteboard-executor': '@lead.medium',
     'whiteboard-explore': 'small'
   };
+  const inherits = scope === 'project' && !routing;
+  if (inherits) routing = globalRouting;
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -396,15 +399,19 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
       overrides: ov
     };
   }
-  const bundleList = (value, legacy = false) => Object.entries(value?.bundles || {}).map(([name, b]) => ({
-    name, ...b, mode: b.slots ? 'multi' : 'legacy', legacy_project: legacy,
-    shadows_global_bundle: legacy && !!globalRouting?.bundles?.[name], read_only: scope === 'project',
+  // Mirror IsTierPin for normalized slots. Ownership determines shadowing
+  // and references even when a Project pin is absent from the legacy card.
+  const validPin = (name, b) => tierPins.isPin(name, b) && !tierPins.slotError(b) &&
+    (!b.provider || (b.harness === 'werk' && /^(?:openrouter|openai|local\/[a-z0-9][a-z0-9-]{0,63})$/.test(b.provider)));
+  const bundleList = (value, project = false) => Object.entries(value?.bundles || {}).map(([name, b]) => ({
+    name, ...b, mode: b.slots ? 'multi' : 'legacy', legacy_project: project && !validPin(name, b),
+    shadows_global_bundle: project && !!globalRouting?.bundles?.[name], read_only: scope === 'project',
     inbound: [], route: {token: name, harness: b.harness, model: b.model}
   }));
   const globalBundles = bundleList(globalRouting);
-  const legacyBundles = scope === 'project' ? bundleList(routing, true) : [];
+  const projectBundles = scope === 'project' && !inherits ? bundleList(routing, true) : [];
   const bundles = scope === 'project'
-    ? [...globalBundles.filter(b => !legacyBundles.some(l => l.name === b.name)), ...legacyBundles]
+    ? [...globalBundles.filter(b => !projectBundles.some(p => p.name === b.name)), ...projectBundles]
     : globalBundles;
 
   function resolve(name, size, single) {
@@ -530,9 +537,10 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
       }
       return refs;
     };
-    b.references = b.legacy_project ? references(projectRouting, 'project') : references(globalRouting, 'global');
+    const project = projectBundles.includes(b);
+    b.references = project ? references(projectRouting, 'project') : references(globalRouting, 'global');
     const shadowed = projectRouting?.bundles?.[b.name] || projectRouting?.nodes?.[b.name];
-    if (!b.legacy_project && !shadowed) b.references.push(...references(projectRouting, 'project'));
+    if (!project && !shadowed) b.references.push(...references(projectRouting, 'project'));
     b.inbound = b.references.map(ref => (ref.node || 'bare') + ' ' + ref.selector);
     b.refs = b.references.length;
     b.route = availability(b.route);
@@ -546,8 +554,8 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   return {
     scope,
     unavailable,
-    stored: routing && Object.keys(routing).length ? routing : undefined,
-    inherits: scope === 'project' && !(routing && Object.keys(routing).length),
+    stored: !inherits && routing && Object.keys(routing).length ? routing : undefined,
+    inherits,
     bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(size => {
       const pointer = routing?.bare?.[size] || '';
       const bundle = bundles.find(b => b.name === pointer);
@@ -737,7 +745,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         requests.push(requested);
         leadRequests.push(u.searchParams.get("lead_harness"));
         const h = ['claude', 'codex', 'agy', 'werk', 'pi-rpc'].includes(requested) ? requested : 'claude';
-        const stored = sc === 'project' ? (storedProject || {nodes: storedGlobal?.nodes}) : storedGlobal;
+        const stored = sc === 'project' ? storedProject : storedGlobal;
         const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h, unavailable, sc === 'project' ? storedGlobal : stored, storedProject);
         v.error = viewError;
         v.path = viewPath || (sc === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
@@ -747,10 +755,6 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         v.nodes.forEach(n => { if (Object.hasOwn(descriptions, n.name)) n.description = descriptions[n.name]; });
         if (omitSingleSlotMetadata) v.nodes.forEach(n => { delete n.single_slot; delete n.nominal_tier; delete n.single_route; });
         if (typeof adjustView === 'function') adjustView(v, {scope: sc, preview: false});
-        if (sc === 'project' && !storedProject) {
-          v.stored = undefined;
-          v.inherits = true;
-        }
         return { ok: true, status: 200, json: async () => v };
       }
       if (url === '/api/config/tier-routing/preview') {
@@ -839,7 +843,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
       throw new Error('unexpected fetch: ' + url);
     }
   };
-  win.WsTierPins = require('../../../frontend/src/tier-pins.ts');
+  win.WsTierPins = tierPins;
   vm.createContext(sandbox);
   installModelPicker(sandbox, { classes: { Node: FakeNode, Element: FakeNode, HTMLInputElement: FakeInputElement } });
   for (const name of [

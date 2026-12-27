@@ -1,4 +1,4 @@
-// Concrete tier pins: single-slot Global bundles named ws-pin-<id> that the
+// Concrete tier pins: single-slot bundles named ws-pin-<id> that the
 // tier routing editor writes when a pointer names one harness, provider, model,
 // and effort directly. The stored value is an ordinary bundle, so a pin is
 // recognized only by its name prefix plus its single-slot shape; a renamed or
@@ -74,7 +74,14 @@ export interface TierView {
 
 export type SlotError = "" | "missing_harness" | "missing_model" | "invalid_harness" | "invalid_model" | "invalid_effort";
 
+type PinScope = "global" | "project";
+
 export interface PinWrite {
+  scope?: PinScope;
+  /** Effective Project bundles distinguish inherited pins from legacy entries. */
+  view?: TierView;
+  /** Project edits must detach even a local pin when Global owns the name too. */
+  globalNames?: ReadonlySet<string>;
   node: string;
   selector: string;
   slot: PinSlot;
@@ -243,26 +250,30 @@ function persisted(slot: PinSlot): BundleLike {
   return out;
 }
 
+function* referencedNames(routing: Routing | null | undefined): Iterable<string> {
+  for (const pointers of [...Object.values(routing?.nodes ?? {}), routing?.bare ?? {}]) {
+    for (const pointer of Object.values(pointers)) yield bundleNameOf(pointer);
+  }
+}
+
 /** countRefs counts the draft's pointers to a bundle, bare sizes included. */
 export function countRefs(routing: Routing | null | undefined, name: string): number {
   let count = 0;
-  for (const pointers of [...Object.values(routing?.nodes ?? {}), routing?.bare ?? {}]) {
-    for (const pointer of Object.values(pointers)) if (bundleNameOf(pointer) === name) count++;
-  }
+  for (const target of referencedNames(routing)) if (target === name) count++;
   return count;
 }
 
-/** externalRefs counts the references the view lists outside the Global draft. */
-export function externalRefs(view: TierView | null | undefined, name: string): number {
+/** Only Global needs references from outside the active draft. */
+export function externalRefs(view: TierView | null | undefined, name: string, scope: PinScope = "global"): number {
+  if (scope === "project") return 0;
   const bundle = (view?.global_bundles ?? view?.bundles ?? []).find((b) => b.name === name);
   return (bundle?.references ?? []).filter((ref) => ref.scope === "project").length;
 }
 
 /**
  * writePin stores slot as a pin and points node's selector at it, as one
- * mutation of routing. Only a pin this pointer alone references is edited in
- * place; a shared one is left for its other pointers and this pointer gets a
- * copy. An invalid slot throws before anything changes.
+ * mutation of routing. Edit only unshared pins owned by the draft's scope.
+ * An invalid slot throws before anything changes.
  */
 export function writePin(routing: Routing, write: PinWrite): PinWriteResult {
   const error = slotError(write.slot);
@@ -272,28 +283,58 @@ export function writePin(routing: Routing, write: PinWrite): PinWriteResult {
   const nodes = (routing.nodes ??= {});
   const pointers = own(nodes, write.node) ?? (nodes[write.node] = {});
   const current = bundleNameOf(pointers[write.selector]);
-  const pinned = current !== "" && isPin(current, own(bundles, current));
-  if (pinned && countRefs(routing, current) + (write.externalRefs?.(current) ?? 0) <= 1) {
+  const project = write.scope === "project";
+  const local = own(bundles, current);
+  const effective = project ? write.view?.bundles?.find((b) => b.name === current) : undefined;
+  const pinned = project ? !effective?.legacy_project && isProjectPin(current, local) : isPin(current, local);
+  const canEdit = pinned && (project ? !write.globalNames?.has(current) : !write.externalRefs?.(current));
+  if (canEdit && countRefs(routing, current) === 1) {
     bundles[current] = value;
     pointers[write.selector] = current;
     return { name: current, action: "edited" };
   }
-  const name = newPinName([...(write.taken ?? []), ...Object.keys(nodes), ...Object.keys(bundles)], write.randomId);
+  const name = newPinName([
+    ...(write.taken ?? []), ...(write.globalNames ?? []), ...Object.keys(nodes), ...Object.keys(bundles),
+  ], write.randomId);
   bundles[name] = value;
   pointers[write.selector] = name;
-  return { name, action: pinned ? "copied" : "created" };
+  const inherited = !local && isPin(current, effective);
+  return { name, action: pinned || inherited ? "copied" : "created" };
+}
+
+// Raw drafts lack the view's legacy_project flag. Before mutating a stored
+// Project bundle, require the full single-slot shape accepted by IsTierPin.
+function isProjectPin(name: string, bundle: BundleLike | undefined): boolean {
+  if (!bundle || !isPin(name, bundle) || slotError(bundle)) return false;
+  if (bundle.effort !== undefined && typeof bundle.effort !== "string") return false;
+  if (bundle.provider !== undefined && typeof bundle.provider !== "string") return false;
+  const provider = text(bundle.provider);
+  return !provider || (text(bundle.harness) === "werk" && /^(?:openrouter|openai|local\/[a-z0-9][a-z0-9-]{0,63})$/.test(provider));
 }
 
 /**
- * pruneDraftPins deletes pins that were never saved and that no pointer in the
- * draft names any more. A saved pin stays: a project this editor has not
- * loaded may still point at it.
+ * Every Project reference is in its draft. Saved Global pins may still be
+ * referenced by projects this editor has not loaded.
  */
-export function pruneDraftPins(routing: Routing | null | undefined, saved: Routing | null | undefined): string[] {
+export function pruneDraftPins(
+  routing: Routing | null | undefined,
+  saved: Routing | null | undefined,
+  scope: PinScope = "global",
+  view?: TierView | null,
+): string[] {
   const dropped: string[] = [];
   if (!routing?.bundles) return dropped;
-  for (const name of Object.keys(routing.bundles)) {
-    if (!isPin(name, routing.bundles[name]) || own(saved?.bundles, name) || countRefs(routing, name) > 0) continue;
+  const keep = new Set(referencedNames(routing));
+  if (scope === "project") {
+    for (const bundle of view?.bundles ?? []) {
+      if (bundle.legacy_project && bundle.name) keep.add(bundle.name);
+    }
+  }
+  for (const [name, bundle] of Object.entries(routing.bundles)) {
+    if (keep.has(name)) continue;
+    if (scope === "project") {
+      if (!isProjectPin(name, bundle) || own(saved?.bundles, name)?.legacy_project) continue;
+    } else if (!isPin(name, bundle) || own(saved?.bundles, name)) continue;
     delete routing.bundles[name];
     dropped.push(name);
   }

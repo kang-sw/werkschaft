@@ -373,16 +373,51 @@ async function checkPointerModes(ctx) {
   assert.equal(await ctl('*:model').inputValue(), 'opus');
   assert.equal(await toggle.getAttribute('aria-checked'), 'true');
 
-  // Project reads the same models, cannot author them, and links to Global.
+  // Fork only the inherited default. The medium exception still uses Global.
+  await setScope('project');
+  assert.equal((await view('project')).inherits, true);
+  await openEditor('[data-node=lead-explore]');
+  assert.equal(await ctl('*:mode-concrete').isEnabled(), true);
+  assert.equal(await ctl('*:model').inputValue(), 'opus');
+  assert.equal(await ctl('*:effort').inputValue(), 'high');
+  assert.equal(await ctl('medium:model').inputValue(), 'gpt-5.6-luna');
+  assert.equal(await panel.locator('.tr-cx-saved, .tr-cx-scope, .tr-open-scope').count(), 0);
+  await choose(ctl('*:effort'), '');
+  await card.locator('.dock .tr-save:enabled').waitFor();
+  await assertFits('project');
+  for (const mode of ['light', 'dark']) {
+    const file = shot('project-concrete-' + mode + '.png');
+    if (file) { await theme(mode); await shoot(file); }
+  }
+  await theme('light');
+  await save();
+  const project = await view('project');
+  const local = project.stored.nodes['lead-explore']['*'];
+  assert.match(local, /^ws-pin-[a-z0-9]{8}$/);
+  assert.ok(!Object.hasOwn(stored.bundles, local));
+  assert.deepEqual(project.stored.nodes['lead-explore'], { ...own, '*': local });
+  assert.deepEqual(project.stored.bundles, { [local]: { harness: 'claude', model: 'opus' } });
+  const projected = project.bundles.find(b => b.name === local);
+  assert.ok(projected && !projected.legacy_project);
+  assert.deepEqual((await view('global')).stored, stored);
+
+  await page.reload();
+  await openSettings();
   await setScope('project');
   await openEditor('[data-node=lead-explore]');
-  assert.deepEqual(await panel.locator('.tr-cx-value').allTextContents(), ['claude · opus · high', 'codex · gpt-5.6-luna']);
-  assert.equal(await panel.locator('[data-mode=concrete]:enabled').count(), 0);
-  await assertFits('project');
-  await capture('project');
-  await panel.locator('.tr-open-scope').click();
-  await card.locator('[data-tier-scope-ident=global]').waitFor();
-  await card.locator('.node').first().waitFor();
+  assert.equal(await ctl('*:model').inputValue(), 'opus');
+  assert.equal(await ctl('*:effort').inputValue(), '');
+  assert.equal(await ctl('medium:model').inputValue(), 'gpt-5.6-luna');
+  assert.equal(await card.locator(`[data-bundle="${local}"]`).count(), 0);
+  await panel.locator('.close').click();
+  await card.locator('[data-tier-reset=project]').click();
+  await card.locator('.dock .tr-save:enabled').waitFor();
+  await save();
+  const reset = await view('project');
+  assert.equal(reset.inherits, true);
+  assert.equal(reset.stored, undefined);
+  assert.deepEqual((await view('global')).stored, stored);
+  await setScope('global');
 
   // Turning the switch off asks, then clears the sizes; leaving Concrete clears
   // the pointer. The saved bundles stay for projects that may use them.
@@ -405,7 +440,7 @@ async function checkPointerModes(ctx) {
   assert.equal(restored.status(), 200, await restored.text());
   await page.reload();
   await openSettings();
-  console.log('pointers: exception switch, concrete editor, keyboard focus, Project read-only models and size labels');
+  console.log('pointers: exception switch, concrete editor, keyboard focus, Project pin save, reload, reset and size labels');
 }
 
 async function checkFloatingInspectors(ctx) {

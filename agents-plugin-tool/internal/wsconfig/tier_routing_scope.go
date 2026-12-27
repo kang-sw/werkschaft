@@ -61,6 +61,27 @@ func LoadTierRoutingStored(opts Options, scope Scope) (TierRoutingStored, error)
 	return out, err
 }
 
+// ReadGlobalTierRoutingFresh reads, parses, and scope-checks the Global value
+// from the file itself, bypassing snapshots, so a writer holding the Global
+// lock sees the published bytes. A missing file is an empty value, but an empty
+// or malformed one is an error. A value that parses and only fails the scope
+// check is returned with its error, for callers that merely compare to it.
+func ReadGlobalTierRoutingFresh(opts Options) (TierRouting, error) {
+	path, err := GlobalPath(opts)
+	if err != nil {
+		return TierRouting{}, err
+	}
+	cfg, err := readConfigFresh(path)
+	if err != nil {
+		return TierRouting{}, err
+	}
+	routing, err := ParseTierRouting(cfg.StructuredOverrides[ItemAgentTierRouting])
+	if err != nil {
+		return TierRouting{}, err
+	}
+	return routing, ValidateTierRoutingScope(routing, ScopeGlobal)
+}
+
 // TierBundleReference identifies one stored pointer into a bundle by scope,
 // its node (empty for a bare pointer), and selector.
 type TierBundleReference struct {

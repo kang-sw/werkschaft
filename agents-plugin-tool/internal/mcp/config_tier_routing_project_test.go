@@ -250,3 +250,67 @@ func TestConfigTuneProjectTierRoutingBundleGuard(t *testing.T) {
 		t.Fatalf("project did not delete legacy bundle or save global pointer: %s", got)
 	}
 }
+
+func TestProjectTierPinConfigTune(t *testing.T) {
+	f := roleRenderFixture(t)
+	opts := f.s.sessionConfigOptions(f.leadKey)
+	id := 0
+	tune := func(raw string, extra map[string]any) (string, bool) {
+		t.Helper()
+		var value map[string]any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		id++
+		return tuneRouting(t, f, id, value, extra)
+	}
+	const global = `{"bundles":{"shared":{"harness":"claude","model":"global"},"ws-pin-g":{"harness":"claude","model":"g"}}}`
+	if text, isErr := tune(global, nil); isErr {
+		t.Fatal(text)
+	}
+	seedProjectTierRouting(t, opts, `{"bundles":{"legacy":{"harness":"claude","model":"old"}}}`)
+	project := map[string]any{"scope": "project"}
+	accept := func(raw string) {
+		t.Helper()
+		text, isErr := tune(raw, project)
+		if isErr || projectRouting(t, f) != raw || storedRouting(t, f) != global {
+			t.Fatalf("project write %s = error %v: %s\nproject %s\nglobal %s", raw, isErr, text, projectRouting(t, f), storedRouting(t, f))
+		}
+	}
+	refuse := func(raw string) {
+		t.Helper()
+		before, beforeGlobal := projectRouting(t, f), globalFile(t, f)
+		if text, isErr := tune(raw, project); !isErr || projectRouting(t, f) != before || globalFile(t, f) != beforeGlobal {
+			t.Fatalf("project write %s = error %v: %s", raw, isErr, text)
+		}
+	}
+	// Staged edits: the pin first, unreferenced, beside the legacy bundle.
+	accept(`{"bundles":{"legacy":{"harness":"claude","model":"old"},"ws-pin-a":{"harness":"claude","model":"one"}}}`)
+	accept(`{"bundles":{"legacy":{"harness":"claude","model":"old"},"ws-pin-a":{"harness":"claude","model":"two"}}}`)
+	accept(`{"bundles":{"ws-pin-a":{"harness":"claude","model":"two"}},"nodes":{"review":{"large":"ws-pin-a"}}}`)
+	graph, err := f.s.tierGraph(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := graph.Resolve("review:large", "claude"); err != nil || res.Bundle != "ws-pin-a" || res.Model != "two" {
+		t.Fatalf("review:large = %+v, %v", res, err)
+	}
+	refuse(`{"bundles":{"ws-pin-g":{"harness":"claude","model":"g"}}}`)
+	refuse(`{"bundles":{"ws-pin-a":{"slots":{"small":{"harness":"claude","model":"two"}}}}}`)
+	refuse(`{"bundles":{"ws-pin-A":{"harness":"claude","model":"two"}}}`)
+
+	path, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wsconfig.InvalidatePath(path)
+	refuse(`{"bundles":{"ws-pin-a":{"harness":"claude","model":"two"},"ws-pin-b":{"harness":"claude","model":"new"}},"nodes":{"review":{"large":"ws-pin-a"}}}`)
+	if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+global+`}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wsconfig.InvalidatePath(path)
+	accept(`{"nodes":{"review":{"large":"shared:large"}}}`)
+}

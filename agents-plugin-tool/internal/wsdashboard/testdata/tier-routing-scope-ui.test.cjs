@@ -117,52 +117,294 @@ test('single slim header carries accessible precedence, path and attention-only 
 });
 
 
-test('project scope reads Global concrete models, explains why it cannot author them and can leave them', async () => {
-  const pin = 'ws-pin-aaaaaaaa', opened = [];
+const pin = 'ws-pin-aaaaaaaa';
+const opus = {harness: 'claude', model: 'opus', effort: 'high'};
+const pinName = /^ws-pin-[a-z0-9]{8}$/;
+const control = (f, key) => f.card.querySelector('[data-tier-inspector] [data-insp-ctl="' + key + '"]');
+const draft = (f, scope = 'project') => JSON.parse(JSON.stringify(f.state.scopes[scope].cur));
+const change = async (field, value) => {
+  assert.equal(field.disabled, false);
+  field.value = value;
+  field.dispatchEvent({type: 'input', bubbles: true});
+  field.dispatchEvent({type: 'change', bubbles: true});
+  await tick();
+};
+
+test('inheriting Project authors a concrete default by copying only Global routes, then saves and resets with Undo', async () => {
+  const global = {nodes: {review: {'*': 'codex.*'}, explore: {'*': pin}}, bundles: {[pin]: opus, named: opus}};
+  const f = await mountEditor({scope: 'project', storedGlobal: global, canOpenScope: s => s === 'global'});
+  assert.equal(f.state.view.inherits, true);
+  selectNode(f.card, 'review');
+  const concrete = control(f, '*:mode-concrete');
+  assert.equal(concrete.disabled, false);
+  assert.equal(concrete.getAttribute('aria-describedby'), null);
+  assert.equal(f.card.querySelector('.tr-cx-scope'), null);
+  assert.equal(control(f, 'scope:global'), null);
+  concrete.click();
+  await change(control(f, '*:harness'), 'codex');
+  assert.equal(f.previews.length, 0, 'incomplete input does not fork');
+  await change(control(f, '*:model'), 'gpt-5.6-luna');
+  const local = draft(f).nodes.review['*'];
+  assert.match(local, pinName);
+  assert.notEqual(local, pin);
+  const project = {
+    nodes: {review: {'*': local}, explore: {'*': pin}},
+    bundles: {[local]: {harness: 'codex', model: 'gpt-5.6-luna'}}
+  };
+  assert.deepEqual(draft(f), project);
+  assert.deepEqual(f.previews.at(-1).value, project);
+  assert.equal(f.previews.at(-1).scope, 'project');
+  f.card.querySelector('.tr-save').click();
+  await tick();
+  assert.equal(f.saves.length, 1);
+  assert.equal(f.saves[0].scope, 'project');
+  assert.equal(f.saves[0].target, 'ws-1');
+  assert.deepEqual(f.saves[0].value, project);
+  assert.deepEqual(f.savePaths, ['/api/config/set']);
+  assert.equal(f.state.view.bundles.find(b => b.name === local).legacy_project, false);
+  assert.equal(f.card.querySelector('[data-bundle-matrix="legacy"]'), null);
+  assert.equal(f.card.querySelector('.tr-cx-saved'), null);
+
+  f.card.querySelector('[data-tier-reset="project"]').click();
+  await tick();
+  assert.equal(draft(f), null);
+  assert.equal(f.state.view.inherits, true);
+  assert.equal(f.state.view.bundles.some(b => b.name === local), false);
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(draft(f), project);
+  assert.deepEqual(draft(f, 'global'), global);
+  assert.equal(f.saves.length, 1);
+});
+
+test('overridden Project detaches an inherited pin and can leave concrete sizes and default independently', async () => {
+  const global = {bundles: {[pin]: opus}};
   const f = await mountEditor({
-    scope: 'project',
-    canOpenScope: s => s === 'global',
-    openScope: s => { opened.push(s); return true; },
-    storedGlobal: {bundles: {[pin]: {harness: 'claude', model: 'opus', effort: 'high'}}},
+    scope: 'project', storedGlobal: global,
     storedProject: {nodes: {review: {'*': pin, small: pin, large: pin}, explore: {'*': 'codex.*'}}}
   });
-  const control = key => f.card.querySelector('[data-tier-inspector] [data-insp-ctl="' + key + '"]');
-  const stored = () => JSON.parse(JSON.stringify(f.state.scopes.project.cur));
   selectNode(f.card, 'review');
-  const values = f.card.querySelectorAll('[data-tier-inspector] .tr-cx-value');
-  assert.deepEqual(values.map(v => v.textContent), ['claude · opus · high', 'claude · opus · high', 'claude · opus · high']);
-  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-bundle-model'), null, 'no concrete inputs');
-  assert.doesNotMatch(f.card.querySelector('[data-tier-inspector]').textContent, /ws-pin-/);
-  const hint = f.card.querySelector('.tr-cx-scope');
-  assert.ok(hint.textContent.startsWith(enTable['js.settings.tier_routing.insp.concrete.global_only']));
-  for (const key of ['*:mode-concrete', 'small:mode-concrete']) {
-    assert.equal(control(key).disabled, true);
-    assert.equal(control(key).getAttribute('aria-describedby'), hint.id);
+  for (const selector of ['*', 'small', 'large']) {
+    assert.equal(control(f, selector + ':mode-concrete').disabled, false);
+    assert.equal(control(f, selector + ':model').value, 'opus');
   }
+  assert.match(f.card.querySelector('.tr-cx-shared').textContent, /^3 pointers/);
+  assert.doesNotMatch(f.card.querySelector('[data-tier-inspector]').textContent, /ws-pin-/);
   assert.equal(f.previews.length, 0);
-  control('scope:global').click();
-  assert.deepEqual(opened, ['global']);
-
-  control('small:mode-follow').click();
+  control(f, 'small:mode-follow').click();
   await tick();
-  assert.equal(stored().nodes.review.small, undefined);
-  control('large:mode-tier').click();
+  assert.equal(draft(f).nodes.review.small, undefined);
+  control(f, 'large:mode-tier').click();
   await tick();
-  control('*:mode-tier').click();
+  assert.equal(f.card.querySelector('.tr-cx-shared, .tr-cx-saved'), null, 'a sole inherited pin still forks');
+  await change(control(f, '*:effort'), 'low');
+  const local = draft(f).nodes.review['*'];
+  assert.match(local, pinName);
+  assert.notEqual(local, pin);
+  assert.deepEqual(draft(f).bundles, {[local]: {...opus, effort: 'low'}});
+  assert.deepEqual(draft(f, 'global'), global);
+  control(f, '*:mode-tier').click();
   await tick();
-  assert.deepEqual(stored(), {nodes: {explore: {'*': 'codex.*'}}}, 'leaving clears pointers and writes no bundle');
-  const target = control('*:target');
-  target.value = 'harness:codex';
-  target.dispatchEvent({type: 'change', bubbles: true});
-  await tick();
-  assert.deepEqual(stored(), {nodes: {review: {'*': 'codex.*'}, explore: {'*': 'codex.*'}}});
-  assert.deepEqual(f.previews.map(p => p.scope), f.previews.map(() => 'project'));
-
-  const plain = await mountEditor({scope: 'project', storedProject: {nodes: {review: {'*': 'codex.*'}}}});
-  selectNode(plain.card, 'review');
-  assert.ok(plain.card.querySelector('.tr-cx-scope'), 'the reason shows without a pin');
-  assert.equal(plain.card.querySelector('.tr-open-scope'), null, 'no link without a Global page');
+  assert.deepEqual(draft(f), {nodes: {explore: {'*': 'codex.*'}}}, 'unreferenced draft pin is removed');
+  await change(control(f, '*:target'), 'harness:codex');
+  assert.deepEqual(draft(f), {nodes: {review: {'*': 'codex.*'}, explore: {'*': 'codex.*'}}});
+  assert.ok(f.previews.every(p => p.scope === 'project'));
 });
+
+test('Project edits its saved pin in place, hides both scopes’ pins and keeps legacy entries when pruning', async () => {
+  const inherited = 'ws-pin-global';
+  const legacy = {named: opus, 'ws-pin-multi': {slots: {small: opus}}};
+  const f = await mountEditor({
+    scope: 'project', storedGlobal: {bundles: {[inherited]: opus}},
+    storedProject: {nodes: {review: {'*': pin, small: 'codex.*'}}, bundles: {[pin]: opus, ...legacy}}
+  });
+  selectNode(f.card, 'review');
+  assert.equal(f.card.querySelector('.tr-cx-saved, .tr-cx-shared'), null);
+  const options = control(f, 'small:target').options.map(o => o.value);
+  assert.ok(options.includes('bundle:named'));
+  for (const name of [pin, inherited]) {
+    assert.equal(options.includes('bundle:' + name), false);
+    assert.equal(f.card.querySelector('[data-bundle="' + name + '"]'), null);
+    assert.ok(f.card.querySelectorAll('.bsel').every(s => !s.options.some(o => o.value === name)));
+  }
+  const matrix = f.card.querySelector('[data-bundle-matrix="legacy"]');
+  assert.deepEqual(matrix.querySelectorAll('[data-bundle-row]').map(row => row.dataset.bundleRow).sort(), Object.keys(legacy));
+  await change(control(f, '*:effort'), 'low');
+  assert.deepEqual(draft(f).bundles, {[pin]: {...opus, effort: 'low'}, ...legacy});
+  assert.equal(draft(f).nodes.review['*'], pin);
+  control(f, '*:mode-tier').click();
+  await tick();
+  assert.deepEqual(draft(f).bundles, legacy);
+  assert.deepEqual(f.previews.at(-1).value.bundles, legacy);
+});
+
+test('a bare reference shares a Project pin, keeps its original slot and releases it on clear', async () => {
+  const f = await mountEditor({scope: 'project', storedProject: {
+    nodes: {review: {'*': pin}}, bare: {large: pin}, bundles: {[pin]: opus}
+  }});
+  selectNode(f.card, 'review');
+  assert.match(f.card.querySelector('.tr-cx-shared').textContent, /^2 pointers/);
+  const bundle = f.state.view.bundles.find(b => b.name === pin);
+  assert.deepEqual(bundle.references.map(r => [r.scope, r.node, r.selector]), [['project', 'review', '*'], ['project', '', 'large']]);
+  await change(control(f, '*:effort'), 'low');
+  const local = draft(f).nodes.review['*'];
+  assert.match(local, pinName);
+  assert.notEqual(local, pin);
+  assert.deepEqual(draft(f).bundles, {[pin]: opus, [local]: {...opus, effort: 'low'}});
+  assert.equal(f.card.querySelector('[data-bare="large"] .bsel').value, pin);
+  assert.equal(f.state.view.bare.find(b => b.size === 'large').pin.model, 'opus');
+  f.card.querySelector('[data-bare="large"] .x').click();
+  await tick();
+  assert.deepEqual(draft(f).bundles, {[local]: {...opus, effort: 'low'}});
+  assert.equal(draft(f).bare, undefined);
+});
+
+test('after Project import into Global a sole Project reference detaches and prunes the old name', async () => {
+  const project = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
+  const global = structuredClone(project);
+  const f = await mountEditor({scope: 'project', storedGlobal: global, storedProject: project});
+  const local = f.state.view.bundles.find(b => b.name === pin);
+  assert.equal(local.shadows_global_bundle, true);
+  assert.equal(local.legacy_project, false);
+  assert.deepEqual(local.references.map(r => r.scope), ['project']);
+  assert.deepEqual(f.state.view.global_bundles.find(b => b.name === pin).references.map(r => r.scope), ['global']);
+  selectNode(f.card, 'review');
+  assert.equal(f.card.querySelector('.tr-cx-shared, .tr-cx-saved'), null);
+  await change(control(f, '*:effort'), 'low');
+  const copy = draft(f).nodes.review['*'];
+  assert.match(copy, pinName);
+  assert.notEqual(copy, pin);
+  assert.deepEqual(draft(f).bundles, {[copy]: {...opus, effort: 'low'}});
+  assert.deepEqual(draft(f, 'global'), global);
+});
+
+test('clearing the last Project pointer inherits again and the next edit starts with all Global routes', async () => {
+  const global = {nodes: {explore: {'*': 'codex.*'}, review: {'*': 'ws-pin-base'}}, bundles: {'ws-pin-base': opus}};
+  const f = await mountEditor({scope: 'project', storedGlobal: global,
+    storedProject: {nodes: {review: {'*': pin}}, bundles: {[pin]: {...opus, effort: 'low'}}}});
+  selectNode(f.card, 'review');
+  control(f, '*:mode-tier').click();
+  await tick();
+  assert.equal(f.previews.at(-1).value, null);
+  assert.equal(f.state.view.inherits, true);
+  assert.equal(control(f, '*:effort').value, 'high');
+  await change(control(f, '*:effort'), 'medium');
+  const name = draft(f).nodes.review['*'];
+  assert.match(name, pinName);
+  assert.deepEqual(draft(f), {nodes: {explore: {'*': 'codex.*'}, review: {'*': name}}, bundles: {[name]: {...opus, effort: 'medium'}}});
+  assert.deepEqual(draft(f, 'global'), global);
+});
+
+// Edits made while the preview for a null or emptied Project draft is still
+// pending (or failed) must fork from Global, not from the stale Project view.
+for (const pending of ['after Reset', 'after Undo to the reset draft', 'after a failed Reset preview', 'after clearing the last pointer']) {
+  test('Project edit ' + pending + ' keeps the Global routes', async () => {
+    const global = {nodes: {explore: {'*': 'codex.*'}, review: {'*': 'codex.small'}}, bundles: {named: opus}};
+    const project = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
+    let failPreview = false;
+    const f = await mountEditor({scope: 'project', storedGlobal: global, storedProject: project,
+      adjustView: (view, at) => { if (at.preview && failPreview) throw new Error('injected preview failure'); }});
+    selectNode(f.card, 'review');
+    const reset = () => f.card.querySelector('[data-tier-reset="project"]').click();
+    const setBare = () => {
+      const select = f.card.querySelector('[data-bare="large"] .bsel');
+      select.value = 'codex.large';
+      select.dispatchEvent({type: 'change', bubbles: true});
+    };
+    if (pending === 'after Reset') {
+      reset();
+    } else if (pending === 'after Undo to the reset draft') {
+      reset();
+      await tick();
+      setBare();
+      await tick();
+      f.card.querySelector('.tr-undo').click();
+    } else if (pending === 'after a failed Reset preview') {
+      failPreview = true;
+      reset();
+      await tick();
+      failPreview = false;
+    } else {
+      control(f, '*:mode-tier').click();
+    }
+    assert.equal(f.state.view.inherits, false, 'the view still shows a Project override');
+    setBare();
+    const expected = {nodes: global.nodes, bare: {large: 'codex.large'}};
+    assert.deepEqual(draft(f), expected);
+    await tick();
+    assert.deepEqual(draft(f), expected);
+    f.card.querySelector('.tr-save').click();
+    await tick();
+    assert.deepEqual(f.saves.map(s => [s.scope, s.value]), [['project', expected]]);
+    assert.deepEqual(draft(f, 'global'), global);
+  });
+}
+
+test('a stored empty Project override is not replaced by Global routes on edit', async () => {
+  const f = await mountEditor({scope: 'project', storedGlobal: {nodes: {review: {'*': 'codex.*'}}},
+    storedProject: {nodes: {}}, adjustView: (view, at) => { if (at.scope === 'project') view.inherits = false; }});
+  const select = f.card.querySelector('[data-bare="large"] .bsel');
+  select.value = 'codex.large';
+  select.dispatchEvent({type: 'change', bubbles: true});
+  await tick();
+  assert.deepEqual(draft(f), {bare: {large: 'codex.large'}});
+});
+
+test('Global with a Project override shows only Global pins and retains saved pins after clearing', async () => {
+  const global = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
+  const project = {nodes: {review: {'*': 'ws-pin-local'}}, bundles: {'ws-pin-local': {harness: 'codex', model: 'other'}}};
+  const f = await mountEditor({storedGlobal: global, storedProject: project, globalContextWorktree: 'wt-1'});
+  assert.equal(f.state.view.project_override, true);
+  assert.deepEqual(f.state.view.bundles.map(b => b.name), [pin]);
+  assert.deepEqual(f.state.view.global_bundles.map(b => b.name), [pin]);
+  selectNode(f.card, 'review');
+  assert.equal(control(f, '*:model').value, 'opus');
+  assert.ok(f.card.querySelector('.tr-cx-saved'));
+  control(f, '*:mode-tier').click();
+  await tick();
+  assert.deepEqual(draft(f, 'global'), {bundles: {[pin]: opus}});
+  assert.deepEqual(f.previews.at(-1).value, {bundles: {[pin]: opus}});
+});
+
+test('Global matrix keeps the shadow marker when a Project single-slot pin overrides a Global multi-slot pin, and the pin stays off the legacy card', async () => {
+  const f = await mountEditor({
+    scope: 'project',
+    storedGlobal: {bundles: {[pin]: {slots: {small: opus}}, other: opus}},
+    storedProject: {bundles: {[pin]: opus, named: opus}}
+  });
+  const local = f.state.view.bundles.find(b => b.name === pin);
+  assert.equal(local.legacy_project, false);
+  assert.equal(local.shadows_global_bundle, true);
+  const shadowText = enTable['js.settings.tier_routing.matrix.shadowed'];
+  const warnings = row => row.querySelectorAll('.tr-warning').map(t => t.textContent);
+  const globalMatrix = f.card.querySelector('[data-bundle-matrix="global"]');
+  const pinRow = globalMatrix.querySelector('[data-bundle-row="' + pin + '"]');
+  assert.ok(pinRow, 'multi-slot Global pin stays visible on the Global matrix');
+  assert.ok(warnings(pinRow).includes(shadowText), 'Global row shows the shadowed marker');
+  assert.equal(warnings(globalMatrix.querySelector('[data-bundle-row="other"]')).includes(shadowText), false, 'unshadowed Global row has no marker');
+  const legacy = f.card.querySelector('[data-bundle-matrix="legacy"]');
+  assert.deepEqual(legacy.querySelectorAll('[data-bundle-row]').map(r => r.dataset.bundleRow), ['named']);
+  assert.equal(legacy.querySelector('[data-bundle="' + pin + '"]'), null, 'valid Project pin is not a legacy row');
+});
+
+for (const missing of ['editable', 'buildSlotControls', 'WsTierPins']) {
+  test('Project cannot author concrete models without ' + missing, async () => {
+    const f = await mountEditor({scope: 'project', editable: missing !== 'editable',
+      storedGlobal: {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}}});
+    if (missing === 'buildSlotControls') delete f.win.WsTierBundleModal.buildSlotControls;
+    if (missing === 'WsTierPins') delete f.win.WsTierPins;
+    selectNode(f.card, 'review');
+    if (missing === 'WsTierPins') {
+      assert.equal(control(f, '*:mode-concrete'), null);
+      assert.equal(control(f, '*:target').value, 'bundle:' + pin);
+    } else {
+      assert.equal(control(f, '*:mode-concrete').disabled, true);
+      assert.equal(f.card.querySelector('.tr-cx-value').textContent, 'claude · opus · high');
+    }
+    assert.equal(control(f, '*:model'), null);
+    assert.equal(f.previews.length, 0);
+  });
+}
 
 const bundleSlot = {harness: 'werk', provider: 'openai', model: 'model-a', effort: 'high'};
 const readOnlyDialog = card => {
