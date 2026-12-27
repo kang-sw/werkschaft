@@ -309,7 +309,8 @@
     const key = node.kind === "role" && ({
       "worker-supervisor-triage": "js.settings.tier_routing.role.worker_supervisor_triage",
       "worker-supervisor-alert": "js.settings.tier_routing.role.worker_supervisor_alert",
-      "compaction-summary": "js.settings.tier_routing.role.compaction_summary"
+      "compaction-summary": "js.settings.tier_routing.role.compaction_summary",
+      "prepare": "js.settings.tier_routing.role.prepare"
     })[node.name];
     if (key) return tr(key);
     return node.name;

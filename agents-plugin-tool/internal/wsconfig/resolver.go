@@ -83,14 +83,16 @@ func NewResolver(opts Options, builtinDefaults map[string]string, sessionReader 
 // carries the value and the scope it resolved from. If the key is absent from
 // all scopes, Scope is ScopeBuiltin and Value is "". Global-only items
 // (GlobalOnly) skip the session/project/repo overlays entirely — see
-// getGlobalOnly.
+// getGlobalOnly. A value at a scope the item does not allow (ScopeAllowed), such
+// as one hand-written into the committed repo file, is ignored and resolution
+// falls through; ForbiddenOverrideScopes reports it.
 func (r *Resolver) Get(sessionKey, itemKey string) (ResolvedValue, error) {
 	if GlobalOnly(itemKey) {
 		return r.getGlobalOnly(itemKey)
 	}
 
 	// Session scope.
-	if r.sessionR != nil && sessionKey != "" {
+	if r.sessionR != nil && sessionKey != "" && ScopeAllowed(itemKey, ScopeSession) {
 		if v, ok := r.sessionR.GetOverride(sessionKey, itemKey); ok {
 			return ResolvedValue{Value: v, Scope: ScopeSession}, nil
 		}
@@ -101,7 +103,7 @@ func (r *Resolver) Get(sessionKey, itemKey string) (ResolvedValue, error) {
 	if err != nil {
 		return ResolvedValue{}, fmt.Errorf("resolver: load project config: %w", err)
 	}
-	if projectCfg.Overrides != nil {
+	if projectCfg.Overrides != nil && ScopeAllowed(itemKey, ScopeProject) {
 		if v, ok := projectCfg.Overrides[itemKey]; ok {
 			return ResolvedValue{Value: v, Scope: ScopeProject}, nil
 		}
@@ -113,7 +115,7 @@ func (r *Resolver) Get(sessionKey, itemKey string) (ResolvedValue, error) {
 	if err != nil {
 		return ResolvedValue{}, fmt.Errorf("resolver: load repo config: %w", err)
 	}
-	if repoCfg.Overrides != nil {
+	if repoCfg.Overrides != nil && ScopeAllowed(itemKey, ScopeRepo) {
 		if v, ok := repoCfg.Overrides[itemKey]; ok {
 			return ResolvedValue{Value: v, Scope: ScopeRepo}, nil
 		}
@@ -124,7 +126,7 @@ func (r *Resolver) Get(sessionKey, itemKey string) (ResolvedValue, error) {
 	if err != nil {
 		return ResolvedValue{}, fmt.Errorf("resolver: load global config: %w", err)
 	}
-	if globalCfg.Overrides != nil {
+	if globalCfg.Overrides != nil && ScopeAllowed(itemKey, ScopeGlobal) {
 		if v, ok := globalCfg.Overrides[itemKey]; ok {
 			return ResolvedValue{Value: v, Scope: ScopeGlobal}, nil
 		}
@@ -133,6 +135,34 @@ func (r *Resolver) Get(sessionKey, itemKey string) (ResolvedValue, error) {
 	// Builtin floor.
 	v := r.builtin[itemKey]
 	return ResolvedValue{Value: v, Scope: ScopeBuiltin}, nil
+}
+
+// ForbiddenOverrideScopes returns the scopes that store a value for itemKey
+// although the item does not allow them, in session, project, repo, global
+// order. Get ignores those values; a caller uses this to say so.
+func (r *Resolver) ForbiddenOverrideScopes(sessionKey, itemKey string) ([]Scope, error) {
+	var found []Scope
+	if r.sessionR != nil && sessionKey != "" && !ScopeAllowed(itemKey, ScopeSession) {
+		if _, ok := r.sessionR.GetOverride(sessionKey, itemKey); ok {
+			found = append(found, ScopeSession)
+		}
+	}
+	for _, layer := range []struct {
+		scope Scope
+		load  func(Options) (Config, error)
+	}{{ScopeProject, Load}, {ScopeRepo, loadRepoConfig}, {ScopeGlobal, loadGlobalConfig}} {
+		if ScopeAllowed(itemKey, layer.scope) {
+			continue
+		}
+		cfg, err := layer.load(r.opts)
+		if err != nil {
+			return nil, fmt.Errorf("resolver: load %s config: %w", layer.scope, err)
+		}
+		if _, ok := cfg.Overrides[itemKey]; ok {
+			found = append(found, layer.scope)
+		}
+	}
+	return found, nil
 }
 
 // Check loads every file scope the resolver reads (project, repo, global) and
@@ -187,6 +217,9 @@ func (r *Resolver) Set(itemKey, value string, setOpts SetOptions) error {
 
 	if GlobalOnly(itemKey) && targetScope != ScopeGlobal {
 		return fmt.Errorf("resolver: item %q is global-only", itemKey)
+	}
+	if err := checkRestrictedScope(itemKey, targetScope); err != nil {
+		return err
 	}
 
 	// Capability check hook — item-level write gating.
@@ -264,6 +297,9 @@ func (r *Resolver) Unset(itemKey string, setOpts SetOptions) error {
 
 	if GlobalOnly(itemKey) && targetScope != ScopeGlobal {
 		return fmt.Errorf("resolver: item %q is global-only", itemKey)
+	}
+	if err := checkRestrictedScope(itemKey, targetScope); err != nil {
+		return err
 	}
 
 	// Capability check hook — mirrors Set's item-level write gating.

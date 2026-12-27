@@ -503,8 +503,9 @@ func TestDashboardTierRoutingDescriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, node := range view.Nodes {
-		// The daemon-only decision role has no playbook description.
-		if node.Kind == wsconfig.TierNodeRole && node.Name != wsconfig.DecisionTierRole && strings.TrimSpace(node.Description) == "" {
+		// The daemon-only decision and prepare roles have no playbook description.
+		synthetic := node.Name == wsconfig.DecisionTierRole || node.Name == wsconfig.PrepareTierRole
+		if node.Kind == wsconfig.TierNodeRole && !synthetic && strings.TrimSpace(node.Description) == "" {
 			t.Errorf("role %s has no description", node.Name)
 		}
 		if node.Kind != wsconfig.TierNodeRole && node.Description != "" {

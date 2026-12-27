@@ -62,6 +62,16 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			rule.Decode = key.parse
 			rule.NoRepo, rule.NoSession = dashboardAdapterReadLimits(key.Key)
 		}
+		// Applied after the adapter limits, which would otherwise overwrite
+		// them. A global-only key reports global_only instead.
+		if entry.ResolverBacked && !entry.GlobalOnly() {
+			if !wsconfig.ScopeAllowed(entry.Key, wsconfig.ScopeRepo) {
+				rule.NoRepo = true
+			}
+			if !wsconfig.ScopeAllowed(entry.Key, wsconfig.ScopeSession) {
+				rule.NoSession = true
+			}
+		}
 		if entry.Key == wsconfig.ItemCompactionWorkerMode {
 			rule.ValidateHarnessValue = func(harness, value string) error {
 				return validateCompactionWorkerModeTarget(entry.Key, harness, value)
