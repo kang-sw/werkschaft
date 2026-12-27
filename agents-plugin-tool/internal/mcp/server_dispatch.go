@@ -183,13 +183,15 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
 	opts.tracked.setToolName(params.Name)
-	if params.Name == curlTool && !opts.preflight {
-		var finish func(response)
-		ctx, finish = s.beginCurlAudit(ctx, req.ID, params.Meta, opts)
+	if isCurlTool(params.Name) && !opts.preflight {
+		name, finish := params.Name, func() {}
+		if name == curlTool {
+			ctx, finish = s.beginCurlAudit(ctx, req.ID, params.Meta, opts)
+		}
 		defer func() {
-			finish(resp)
+			finish()
 			if (resp.Error != nil || responseIsError(resp)) && !json.Valid([]byte(doResponseText(resp))) {
-				resp = curlResponse(req.ID, wsdashboard.CurlResponse{}, fmt.Errorf("%s", doResponseText(resp)))
+				resp = curlErrorResponse(req.ID, name, doResponseText(resp))
 			}
 		}()
 	}
@@ -328,7 +330,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || params.Name == prepareTool || params.Name == curlTool || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == prepareTool || isCurlTool(params.Name) || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -616,6 +618,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	switch params.Name {
 	case curlTool:
 		return s.handleCurl(ctx, req.ID, params.Arguments, opts.inner)
+	case curlResultTool, curlListTool, curlStopTool:
+		return s.handleCurlJob(req.ID, params.Name, params.Arguments)
 	case computerUseTool:
 		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
 			var cancel context.CancelFunc

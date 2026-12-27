@@ -41,7 +41,7 @@ const [base, shots] = process.argv.slice(2);
       await page.waitForFunction(id => document.getElementById(id)?.querySelector('.entry-panel.flash'), target);
       const row = page.locator('#' + target);
       assert.equal(await row.getAttribute('data-kind'), 'panel', 'recap jump reaches panel row, not earlier log');
-      assert.equal(await row.locator('details.entry-panel').evaluate(d => d.open), true);
+      assert.equal(await row.locator('div.entry-panel').evaluate(d => d.hasAttribute('data-open')), true);
       assert(await row.evaluate(el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }), 'jumped panel is visible');
       const before = await recap('panel-only').locator('.rtext').innerText();
       await page.locator('.board-overview').focus();
@@ -56,8 +56,8 @@ const [base, shots] = process.argv.slice(2);
         const s = getComputedStyle(el);
         return { lines: s.webkitLineClamp, height: el.getBoundingClientRect().height, line: parseFloat(s.lineHeight), full: el.scrollHeight };
       });
-      assert.equal(clamp.lines, '4');
-      assert(clamp.height <= clamp.line * 4 + 2, JSON.stringify(clamp));
+      assert.equal(clamp.lines, '2');
+      assert(clamp.height <= clamp.line * 2 + 2, JSON.stringify(clamp));
       assert(clamp.full > clamp.height, 'long recap really overflows and is clamped');
       if (shots) {
         // Capture only rendered board content, not the column's viewport-sized
@@ -79,7 +79,7 @@ const [base, shots] = process.argv.slice(2);
       await check('mixed', 'agent', 'L', 'Later agent log');
       await check('panel-only', 'panel', 'P', '패널 recap은 최신');
       assert.deepEqual(errors, [], 'no browser script errors');
-      console.log(`${theme}: panel-only P; log → panel P → later log L; panel jump; Ctrl+Q same summary + four-line clamp passed`);
+      console.log(`${theme}: panel-only P; log → panel P → later log L; panel jump; Ctrl+Q same summary + two-line clamp passed`);
       await context.close();
     }
   } finally { await browser.close(); }

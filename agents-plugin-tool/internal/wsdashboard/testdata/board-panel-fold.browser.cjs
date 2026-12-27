@@ -75,10 +75,10 @@ const V2 = 'ws.whiteboard.panels.v2', V1 = 'ws.whiteboard.panels', SHUT2 = 'ws.d
 
     // 3. An explicit fold is written, and an explicit unfold of the
     //    superseded version opens it; both survive a live morph.
-    await page.locator(B + ' > summary > .pchev').click();
+    await page.locator(B + ' > .entry-panel-tools > .pchev').click();
     await page.waitForFunction(sel => !window.wbPanel.isOpen(document.querySelector(sel)), B);
     await stored(page, true);
-    await page.locator(A_OLD + ' > summary > .pchev').click();
+    await page.locator(A_OLD + ' > .entry-panel-tools > .pchev').click();
     await page.waitForFunction(sel => window.wbPanel.isOpen(document.querySelector(sel)), A_OLD);
     s = await state(page);
     assert.deepEqual(recorded(s), [[ids.b, true]], 'explicit fold recorded ' + JSON.stringify(s.store));
@@ -96,7 +96,7 @@ const V2 = 'ws.whiteboard.panels.v2', V1 = 'ws.whiteboard.panels', SHUT2 = 'ws.d
     page = await open(false);
     s = await state(page);
     assert.deepEqual([s.a !== false, s.b], [true, false], 'explicit fold survives a reload ' + JSON.stringify(s));
-    await page.locator(B + ' > summary > .pchev').click();
+    await page.locator(B + ' > .entry-panel-tools > .pchev').click();
     await page.waitForFunction(sel => window.wbPanel.isOpen(document.querySelector(sel)), B);
     await stored(page, false);
     s = await state(page);

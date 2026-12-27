@@ -20,7 +20,7 @@ async function showBoard(session) {
   await session.locator('#bcol').waitFor();
   await session.locator('section.topic[data-topic="orbital"]').evaluate(n => {
     if (window.WsBoardAnchor) window.WsBoardAnchor.select(n, { smooth: false });
-    for (const details of n.querySelectorAll('details.entry-panel')) details.open = true;
+    for (const details of n.querySelectorAll('div.entry-panel')) window.wbPanel.setOpen(details, true);
   });
 }
 
@@ -41,7 +41,7 @@ async function panelFrame(session, id) {
 }
 
 async function maximize(session, article) {
-  await session.locator('#p1 > summary > .d-max').click();
+  await session.locator('#p1 > .entry-panel-tools > .d-max').click();
   await session.waitForFunction(isMaximized);
   await article.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
 }
@@ -208,7 +208,7 @@ const focusArticle = article => article.locator('.wsv-deep-trigger').first().cli
     await focusArticle(miniArticle);
     await miniHost.keyboard.press('Escape');
     await mini.waitForFunction(isRestored);
-    await mini.waitForFunction(() => document.activeElement === document.querySelector('#p1 > summary > .d-max'));
+    await mini.waitForFunction(() => document.activeElement === document.querySelector('#p1 > .entry-panel-tools > .d-max'));
     assert.equal(await miniHost.evaluate(() => window.__miniEscapes.length), 0, 'restoring consumes the first Escape');
     await miniHost.keyboard.press('Escape');
     await miniHost.waitForFunction(() => window.__miniEscapes.length === 1);

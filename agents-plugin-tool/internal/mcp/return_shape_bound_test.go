@@ -32,6 +32,7 @@ func TestReturnShapeBoundHandlers(t *testing.T) {
 		{"studio", returnShapeBoundStudioHandlers},
 		{"companion", returnShapeBoundCompanionHandlers},
 		{"daemon", returnShapeBoundDaemonHandlers},
+		{"curl", returnShapeBoundCurlHandlers},
 		{"conversation", returnShapeBoundConversationHandlers},
 		{"agent", returnShapeBoundAgentHandlers},
 		{"git_worktree", returnShapeGitWorktreeHandlers},
@@ -40,8 +41,8 @@ func TestReturnShapeBoundHandlers(t *testing.T) {
 		t.Run(group.name, func(t *testing.T) { samples.t = t; group.run(t, samples) })
 	}
 	fixtures := returnShapeStructFixtures()
-	if len(fixtures) != 64 || len(samples.seen) != 64 {
-		t.Errorf("bound handler census: fixtures=%d handlers=%d, want 64 each", len(fixtures), len(samples.seen))
+	if len(fixtures) != 68 || len(samples.seen) != 68 {
+		t.Errorf("bound handler census: fixtures=%d handlers=%d, want 68 each", len(fixtures), len(samples.seen))
 	}
 	for name := range fixtures {
 		c := returnShapeFor(t, name)

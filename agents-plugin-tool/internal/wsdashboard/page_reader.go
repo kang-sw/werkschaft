@@ -49,6 +49,9 @@ type pageReader struct {
 	// Initial document/control reads must observe a preceding write immediately.
 	// Stream renders leave this false and share the presentation validation TTL.
 	freshSnapshots bool
+	// freshRailSnapshots reads every rail session's snapshot through, for
+	// explicit current-state queries over the whole rail (the hiring roster).
+	freshRailSnapshots bool
 	// foreign is the daemon's shared look at the inputs refresh stamps cannot
 	// learn of from a wake (foreign_schedule.go); nil looks every time.
 	foreign *foreignSchedule

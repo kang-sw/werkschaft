@@ -17,6 +17,7 @@ const {
 const { parseVersion } = require('./daemon-version.cjs');
 
 const MAX_JSON = 64 * 1024;
+const STARTUP_STATUS_PATH = '/api/daemon/startup-status';
 const FULL_STOP_ROUTE = '/shutdown/all';
 const FULL_STOP_TIMEOUT_MS = 150 * 1000;
 const RESCUE_READ_TIMEOUT_MS = 10 * 1000;
@@ -101,6 +102,103 @@ function readEndpoint(root) {
 }
 
 const sameEndpoint = (a, b) => !!a && !!b && a.port === b.port && a.pid === b.pid && sameJson(a.token, b.token);
+
+// Cross-platform PID liveness check via signal 0: EPERM proves the process
+// exists under another privilege context; ESRCH proves it is gone.
+function isPidAlive(pid, kill = (p, sig) => process.kill(p, sig)) {
+  if (!isPid(pid)) return false;
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error && error.code === 'EPERM';
+  }
+}
+
+// Read the short-lived loopback startup discovery hint (<root>/dashboard/startup.json).
+// Fail-open: returns null when absent, unreadable, oversized, or malformed.
+// Strictly for port/PID/boot_id discovery — never polled for stage transitions.
+function readStartupHint(root) {
+  if (!root || typeof root !== 'string') return null;
+  let raw;
+  try {
+    const fd = fs.openSync(path.join(root, 'dashboard', 'startup.json'), 'r');
+    try {
+      const buffer = Buffer.alloc(MAX_JSON + 1);
+      let length = 0, read;
+      while (length < buffer.length && (read = fs.readSync(fd, buffer, length, buffer.length - length, null)) > 0) length += read;
+      raw = buffer.subarray(0, length);
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  if (raw.length > MAX_JSON) return null;
+  let value;
+  try { value = JSON.parse(raw.toString('utf8')); } catch { return null; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const bootId = typeof value.boot_id === 'string' ? value.boot_id.trim() : '';
+  if (!isPort(value.port) || !isPid(value.pid) || !bootId) return null;
+  const startedAt = typeof value.started_at === 'string' && value.started_at.trim() ? value.started_at : null;
+  return { pid: value.pid, port: value.port, boot_id: bootId, started_at: startedAt };
+}
+
+// Unauthenticated loopback probe for GET /api/daemon/startup-status.
+// Classifies 401/404/refused/timeout explicitly so callers can fall back to
+// indeterminate progress against older or pre-bind daemons without hanging.
+async function probeStartupStatus(fetchImpl, port, { timeoutMs = 2000, expectedPid = null, expectedBootId = null } = {}) {
+  if (!isPort(port)) return { ok: false, kind: 'invalid-port' };
+  const url = `http://127.0.0.1:${port}${STARTUP_STATUS_PATH}`;
+  let answer;
+  try {
+    answer = await request(fetchImpl, url, { timeoutMs });
+  } catch (error) {
+    const name = error && error.name;
+    const code = (error && error.code) || (error && error.cause && error.cause.code);
+    if (name === 'TimeoutError' || name === 'AbortError' || code === 'ABORT_ERR') {
+      return { ok: false, kind: 'timeout' };
+    }
+    if (code === 'ECONNREFUSED') return { ok: false, kind: 'refused' };
+    return { ok: false, kind: 'error' };
+  }
+  if (answer.status !== 200) {
+    if (answer.status === 401) return { ok: false, kind: 'unauthorized', status: 401 };
+    if (answer.status === 404) return { ok: false, kind: 'unsupported', status: 404 };
+    if (answer.status === 403) return { ok: false, kind: 'forbidden', status: 403 };
+    return { ok: false, kind: 'http-error', status: answer.status };
+  }
+  let body;
+  try { body = parseJson(answer.bytes); } catch { return { ok: false, kind: 'invalid', status: 200 }; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, kind: 'invalid', status: 200 };
+  }
+  const bootId = typeof body.boot_id === 'string' ? body.boot_id.trim() : '';
+  if (typeof body.ready !== 'boolean' || !isPid(body.pid) || !bootId) {
+    return { ok: false, kind: 'invalid', status: 200 };
+  }
+  if (expectedPid != null && body.pid !== expectedPid) {
+    return { ok: false, kind: 'mismatch', status: 200 };
+  }
+  if (expectedBootId != null && bootId !== expectedBootId) {
+    return { ok: false, kind: 'mismatch', status: 200 };
+  }
+  const stage = typeof body.stage === 'string' ? body.stage.trim() : '';
+  const seq = Number.isInteger(body.seq) ? body.seq : null;
+  const total = Number.isInteger(body.total) ? body.total : null;
+  const label = typeof body.label === 'string' ? body.label : '';
+  const rbState = body.remote_bridge && typeof body.remote_bridge === 'object' && typeof body.remote_bridge.state === 'string'
+    ? body.remote_bridge.state
+    : null;
+  return {
+    ok: true,
+    status: 200,
+    ready: body.ready === true,
+    stage,
+    seq,
+    total,
+    label,
+    pid: body.pid,
+    boot_id: bootId,
+    remote_bridge: rbState ? { state: rbState } : null,
+  };
+}
 
 async function readLimited(response, limit) {
   if (response.body && typeof response.body.getReader === 'function') {
@@ -701,7 +799,8 @@ async function discoverAt(root, io) {
 }
 
 module.exports = {
-  MAX_JSON, FULL_STOP_TIMEOUT_MS, RESCUE_MAX_BYTES, cacheRoot, activeCacheRoot, readEndpoint, sameEndpoint, checkHealth,
+  MAX_JSON, STARTUP_STATUS_PATH, FULL_STOP_TIMEOUT_MS, RESCUE_MAX_BYTES, cacheRoot, activeCacheRoot,
+  readEndpoint, sameEndpoint, isPidAlive, readStartupHint, probeStartupStatus, checkHealth,
   discoverAt, classifyFullStop, Daemon, delay, request,
   FAILURE_CATEGORIES, isFailureCategory, projectRemainingItems, remainingDetails, logFullStopOutcome,
 };

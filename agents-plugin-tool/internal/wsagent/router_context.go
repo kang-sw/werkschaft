@@ -117,11 +117,12 @@ func (c *conv) routerPrompt(lead Record, targets routerTargets, roster []routerA
 		Users              []string           `json:"recent_user_messages"`
 		Routes             []report           `json:"recent_routes"`
 		Roster             []routerAgent      `json:"roster"`
+		Board              bool               `json:"board,omitempty"`
 		Query              string             `json:"query"`
 		AttachmentCount    int                `json:"attachment_count,omitempty"`
 		Attachments        []routerAttachment `json:"attachments,omitempty"`
 	}{
-		Targets: make(map[string]string, len(targets)), Roster: roster, Query: scrub(query.Text),
+		Targets: make(map[string]string, len(targets)), Roster: roster, Board: query.Board, Query: scrub(query.Text),
 		ExploreReadsImages: exploreImages, AttachmentCount: len(query.Attachments),
 	}
 	for name, target := range targets {

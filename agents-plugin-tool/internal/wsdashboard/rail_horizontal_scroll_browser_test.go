@@ -127,6 +127,7 @@ func TestRailHorizontalScrollBrowser(t *testing.T) {
 	}
 
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.Agents = &sessionRowAgents{}

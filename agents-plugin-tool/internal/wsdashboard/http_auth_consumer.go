@@ -14,7 +14,7 @@ import (
 )
 
 // Daemon-internal consumer API for trusted built-in extensions (Forge). It
-// is independent of any session's curl access toggle or grant list: every
+// is independent of any session's managed access or grant list: every
 // stored slot is usable. Resolve returns slot metadata only. RoundTripper
 // injects on a private clone of each request, hands back the caller's own
 // request as resp.Request, and refuses to authenticate a redirect hop. The

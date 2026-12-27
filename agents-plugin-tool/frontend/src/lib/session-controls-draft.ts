@@ -1,5 +1,6 @@
 import { curlGrantAllowed, curlSlotsFrom } from "./session-controls-panel.ts";
-import type { ControlKey, ControlPlugin, CurlSlot, PanelState, Selections } from "./session-controls.ts";
+import { remoteProfiles } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, CurlSlot, PanelState, RemoteProfile, Selections } from "./session-controls.ts";
 
 export interface Harness {
   lead?: boolean;
@@ -9,7 +10,9 @@ export interface Harness {
   workflow_mode?: boolean;
   workflow_prefer_subagent?: boolean;
   computer_use_access?: boolean;
-  curl_access?: boolean;
+  computer_use_remote_access?: boolean;
+  computer_use_remote_profiles?: unknown;
+  curl_slots?: boolean;
   dashboard_control?: boolean;
   approval_capabilities?: object;
 }
@@ -42,6 +45,8 @@ export interface DraftState extends PanelState {
 // whiteboardSidecarExplicit is treated as explicit so that hand-built
 // selections can never bypass a capability refusal.
 export interface DraftSelections extends Selections {
+  // The bound SSH profile; set only while computerUseRemote is on.
+  computerUseRemoteProfile?: string;
   whiteboardSidecarExplicit?: boolean;
   sidecarSupported?: boolean;
   workflowPreferSubagent?: PreferSubagent;
@@ -49,10 +54,13 @@ export interface DraftSelections extends Selections {
 
 export function support(h?: Harness | null) {
   const lead = h?.lead === true && h.available === true;
+  const computerRemoteSupported = lead && h.computer_use_remote_access === true;
   return {
     dashboardSupported: lead && h.dashboard_control === true,
     computerSupported: lead && h.computer_use_access === true,
-    curlSupported: lead && h.curl_access === true,
+    computerRemoteSupported,
+    computerRemoteProfiles: computerRemoteSupported ? remoteProfiles(h.computer_use_remote_profiles) : [] as RemoteProfile[],
+    curlSlotsSupported: lead && h.curl_slots === true,
     sidecarSupported: lead && h.whiteboard_sidecar === true,
     preRouterSupported: lead && h.user_message_pre_router === true,
     workflowModeSupported: lead && h.workflow_mode === true,
@@ -63,7 +71,7 @@ export function support(h?: Harness | null) {
 function frozenSnapshot(s: DraftSelections & { needsCheck: boolean }) {
   return Object.freeze({
     ...s, extChat: Object.freeze([...s.extChat]),
-    curlSlotGrants: Object.freeze(s.curlAccess ? [...(s.curlSlotGrants ?? [])].sort() : []),
+    curlSlotGrants: Object.freeze([...(s.curlSlotGrants ?? [])].sort()),
   });
 }
 
@@ -121,7 +129,8 @@ export function createDraft(saved: SavedDraft) {
   const state: DraftState = {
     whiteboardOnly, whiteboardSidecar: false,
     userMessagePreRouter: saved.userMessagePreRouter === true,
-    dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, extChat: [], hiring: false,
+    dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false,
+    computerRemoteProfile: "", extChat: [], hiring: false,
     // Slot grants start empty for every draft and are never saved as defaults.
     curlSlotGrants: [], curlSlots: [], curlSlotsStatus: "idle",
     capable: true, sidecarBusy: false, hiringDisabled: true, busy: true, plugins: [], ...support(),
@@ -144,7 +153,7 @@ export function createDraft(saved: SavedDraft) {
       return;
     }
     if (key === "curlSlotGrants") {
-      if (typeof value !== "boolean" && state.curlSupported && state.curlAccess && curlGrantAllowed(state, value)) {
+      if (typeof value !== "boolean" && state.curlSlotsSupported && curlGrantAllowed(state, value)) {
         state.curlSlotGrants = [...new Set(value)].sort();
       }
       return;
@@ -155,12 +164,23 @@ export function createDraft(saved: SavedDraft) {
     if (value && ((key === "userMessagePreRouter" && !state.preRouterSupported)
         || (key === "dashboardControl" && !state.dashboardSupported)
         || (key === "computerUse" && !state.computerSupported)
-        || (key === "curlAccess" && !state.curlSupported))) return;
+        || (key === "computerUseRemote" && !remoteOffered(state.computerRemoteProfile)))) return;
     if (key === "whiteboardSidecar") sidecarChoice = value;
     const wasWhiteboard = state.whiteboardOnly;
     state[key] = value;
     if (!state.whiteboardOnly) state.whiteboardSidecar = false;
     else if (key === "whiteboardOnly" && !wasWhiteboard && state.sidecarSupported) state.whiteboardSidecar = sidecarChoice ?? true;
+  }
+
+  // A profile is granted only by turning the remote switch on with it.
+  function remoteOffered(name?: string) {
+    return !!name && !!state.computerRemoteSupported && !!state.computerRemoteProfiles?.some(p => p.name === name);
+  }
+
+  // Selects the SSH profile. It never turns the remote grant on.
+  function pickProfile(name: string) {
+    if (state.busy || !remoteOffered(name)) return;
+    state.computerRemoteProfile = name;
   }
 
   function toggleWorkflowPreferSubagent() {
@@ -188,15 +208,23 @@ export function createDraft(saved: SavedDraft) {
       || (state.userMessagePreRouter && !state.preRouterSupported)
       || (state.dashboardControl && !state.dashboardSupported)
       || (state.computerUse && !state.computerSupported)
-      || (state.curlAccess && !state.curlSupported)
+      || (state.computerUseRemote && !remoteOffered(state.computerRemoteProfile))
+      || (!!state.curlSlotGrants?.length && !state.curlSlotsSupported)
       || (preferTouched && !state.workflowPreferSubagentSupported);
     if (!sidecarEligible()) state.whiteboardSidecar = false;
     else if (!state.whiteboardSidecar && sidecarChoice !== false) state.whiteboardSidecar = true;
     state.userMessagePreRouter &&= state.preRouterSupported;
     state.dashboardControl &&= state.dashboardSupported;
     state.computerUse &&= state.computerSupported;
-    state.curlAccess &&= state.curlSupported;
-    if (!state.curlAccess) state.curlSlotGrants = [];
+    // A vanished or unsupported profile turns the grant off and clears the
+    // choice; it never moves to another profile.
+    if (!remoteOffered(state.computerRemoteProfile)) {
+      state.computerUseRemote = false;
+      state.computerRemoteProfile = "";
+    }
+    const offered = state.computerRemoteProfiles ?? [];
+    if (!state.computerRemoteProfile && !removed && offered.length === 1) state.computerRemoteProfile = offered[0]?.name ?? "";
+    if (!state.curlSlotsSupported) state.curlSlotGrants = [];
     if (!state.workflowPreferSubagentSupported) {
       preferTouched = false;
       state.workflowPreferSubagent = preferDefault;
@@ -207,7 +235,8 @@ export function createDraft(saved: SavedDraft) {
   // A default-derived sidecar check never blocks Claude Import.
   function importBlocked() {
     return (state.whiteboardSidecar && sidecarExplicit()) || preferTouched
-      || state.userMessagePreRouter || state.computerUse || state.curlAccess || state.extChat.length > 0;
+      || state.userMessagePreRouter || state.computerUse || state.computerUseRemote
+      || !!state.curlSlotGrants?.length || state.extChat.length > 0;
   }
 
   function snapshot(): DraftSnapshot {
@@ -217,7 +246,9 @@ export function createDraft(saved: SavedDraft) {
       whiteboardSidecarExplicit: sidecarExplicit(), sidecarSupported: state.sidecarSupported,
       userMessagePreRouter: state.userMessagePreRouter,
       dashboardControl: state.dashboardControl, convHistory: state.convHistory,
-      computerUse: state.computerUse, curlAccess: state.curlAccess, extChat: state.extChat, hiring: false,
+      computerUse: state.computerUse, extChat: state.extChat, hiring: false,
+      computerUseRemote: state.computerUseRemote,
+      computerUseRemoteProfile: state.computerUseRemote ? state.computerRemoteProfile : undefined,
       curlSlotGrants: state.curlSlotGrants,
       workflowPreferSubagent: preferTouched ? state.workflowPreferSubagent : undefined,
     });
@@ -273,12 +304,13 @@ export function createDraft(saved: SavedDraft) {
     if ((s.whiteboardSidecar && (!s.whiteboardOnly || (!caps.sidecarSupported && s.whiteboardSidecarExplicit !== false)))
         || (s.userMessagePreRouter && !caps.preRouterSupported)
         || (s.computerUse && !caps.computerSupported)
-        || (s.curlAccess && !caps.curlSupported)
+        || (s.computerUseRemote && !caps.computerRemoteProfiles.some(p => p.name === s.computerUseRemoteProfile))
+        || (!s.computerUseRemote && s.computerUseRemoteProfile !== undefined)
         || (s.dashboardControl && !caps.dashboardSupported)
         || (!!workflowMode && !caps.workflowModeSupported)
         || (prefer !== undefined && ((prefer !== "on" && prefer !== "off") || !caps.workflowPreferSubagentSupported))
         || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))
-        || ((s.curlSlotGrants?.length ?? 0) > 0 && (!s.curlAccess || state.curlSlotsStatus !== "ready"
+        || ((s.curlSlotGrants?.length ?? 0) > 0 && (!caps.curlSlotsSupported || state.curlSlotsStatus !== "ready"
           || s.curlSlotGrants!.some(id => !state.curlSlots?.some(x => x.id === id && x.visibility === "explicit-grant"))))) {
       return "js.controls.changed";
     }
@@ -286,7 +318,7 @@ export function createDraft(saved: SavedDraft) {
   }
 
   return {
-    state, change, update, snapshot, discover, importBlocked, validate,
+    state, change, pickProfile, update, snapshot, discover, importBlocked, validate,
     toggleWorkflowPreferSubagent, setWorkflowPreferSubagentDefault, settle, sidecarSettings,
     destroy: () => {
       discovery?.abort();
@@ -300,7 +332,8 @@ export function createDraft(saved: SavedDraft) {
 // so a tier name alone is insufficient evidence for either wire field.
 function metadataError(h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier) {
   const modern = (!!h.approval_capabilities && typeof h.approval_capabilities === "object")
-    || h.whiteboard_sidecar === true || h.computer_use_access === true || h.curl_access === true;
+    || h.whiteboard_sidecar === true || h.computer_use_access === true || h.computer_use_remote_access === true
+    || h.curl_slots === true;
   const offered = tier && Array.isArray(tiers) ? tiers.find(t => t.name === tier.name) : undefined;
   if (label && !modern && !offered?.bundle) return "js.controls.label_unsupported";
   if (tier?.bundle && offered?.bundle !== tier.bundle) return "js.controls.changed";

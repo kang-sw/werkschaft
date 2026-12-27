@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wstasks"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net"
@@ -78,7 +79,7 @@ type DaemonOptions struct {
 
 	// SessionKeys owns the session database for this daemon. StartDaemon
 	// binds it under the singleton lock, starts legacy import only after
-	// Serve begins accepting, and closes it before releasing the lock.
+	// the endpoint is published, and closes it before releasing the lock.
 	SessionKeys interface {
 		BindSessions(cacheRoot string) error
 		ImportSessions(context.Context) error
@@ -311,19 +312,24 @@ type DaemonOptions struct {
 	// directory that contains legacy agent.json files.
 	AgentRecordValidator wsmeta.LegacyValidator
 	// OnMetaReady runs under the singleton lock after SQLite cutover and
-	// startup snapshot load succeed, before Agents.Start and before the HTTP
-	// server starts accepting requests.
+	// startup snapshot load succeed, before Agents.Start and before the full
+	// HTTP handler serves any request.
 	OnMetaReady func(d *Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot)
-	// OnAgentsReady runs after runner recovery and before any HTTP request.
+	// OnAgentsReady runs after runner recovery and before the full HTTP
+	// handler serves any request.
 	OnAgentsReady func(d *Daemon)
 	// OnLegacyFallback runs under the singleton lock when SQLite cutover
 	// returns wsmeta.ErrCutoverUnsupported, so deferred legacy stores load
 	// from legacy JSON files instead.
 	OnLegacyFallback func()
 	// OnStartupProgress is an optional non-blocking callback invoked as
-	// StartDaemon advances through pre-HTTP startup stages ("lock",
+	// StartDaemon advances through its pre-publication startup stages ("lock",
 	// "metadata", "subsystems", "agents", "server"). Nil disables reporting.
 	OnStartupProgress func(stage string)
+	// RemoteBridgeEnabled reports that the caller attaches a remote bridge in
+	// OnMetaReady, so startup status and /health carry remote_bridge from
+	// "pending" on. False omits the field until a bridge setter is called.
+	RemoteBridgeEnabled bool
 	// ScreenshotPlaywrightModule optionally configures a runtime Playwright
 	// module path for ws/daemon.screenshot Tier B headless route rendering
 	// (distinct from test-only WS_PLAYWRIGHT_MODULE; empty falls back to
@@ -407,6 +413,17 @@ type DaemonOptions struct {
 	devGoCache devGoCacheOptions
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
+	// writeEndpointFn and writeStartupHintFn replace the endpoint.json and
+	// startup.json writers in tests; nil uses the real ones.
+	writeEndpointFn    func(dir string, ep Endpoint) error
+	writeStartupHintFn func(dir string, hint StartupHint) error
+	// startupPIDAlive replaces the stale startup.json liveness check in tests.
+	startupPIDAlive func(pid int) bool
+	// listenFn replaces the daemon's bind in tests; nil is listen.
+	listenFn func(host string, ports []int) (net.Listener, error)
+	// onEarlyHTTPServing runs once the startup handler serves on port and the
+	// startup hint was attempted (tests pause startup here).
+	onEarlyHTTPServing func(port int)
 }
 
 // MailWaker receives the daemon's mailbox wake signals (DaemonOptions.MailWake).
@@ -451,10 +468,15 @@ type Daemon struct {
 	hudTiers    hudTierCache
 	tierBadges  tierBadgeCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
-	bootID                  string
-	gitReads                gitReadCache
-	remoteBridge            atomic.Pointer[wsremote.Bridge]
-	remoteSecretsBlocked    atomic.Bool // bridge failed to open on unopenable sealed secrets
+	bootID               string
+	gitReads             gitReadCache
+	remoteBridge         atomic.Pointer[wsremote.Bridge]
+	remoteSecretsBlocked atomic.Bool // bridge failed to open on unopenable sealed secrets
+	// startupStatus is the stage and bridge state shared with the startup
+	// handler; nil on a daemon StartDaemon did not build, where
+	// remoteBridgePhase alone backs remoteBridgeHealth.
+	startupStatus           *startupStatusState
+	remoteBridgePhase       atomic.Int32
 	companionRemoteBindings atomic.Pointer[wsremote.Store]
 	companionRemoteMu       sync.Mutex
 	remoteConnID            atomic.Uint64
@@ -464,6 +486,8 @@ type Daemon struct {
 	companionSMMemory              companionStateMachineMemoryStore
 	smMemoryNow                    func() time.Time
 	sceneryPacks                   SceneryPackStore
+	sceneryPlaces                  *placeManager // nil when the place cache could not be opened
+	sceneryPlaceReads              placeReads
 	companionStudio                companionStudioState
 	companionStudioStopHook        atomic.Pointer[func(replyID string)]
 	companionStudioGuardedStopHook atomic.Pointer[func(string, func(func()))]
@@ -812,6 +836,9 @@ type Daemon struct {
 	// latencyLog is the daemon-global slow dashboard HTTP request ring
 	// (latency_log.go); its zero value is ready, so it needs no setup.
 	latencyLog serverLatencyRing
+	// tasks samples this machine for TaskSnapshotPath. Its zero value is ready
+	// and holds nothing until a request.
+	tasks wstasks.Collector
 	// bootstrap is the unbootstrapped-repository prompt's cache and dismissals.
 	bootstrap bootstrapPrompt
 	// beforeConfigWrite runs between a config save's layer read and its
@@ -1038,6 +1065,7 @@ type Daemon struct {
 	daemonScreenshotRenderTimeout time.Duration
 
 	closeOnce sync.Once
+	stopOnce  sync.Once // guards close(stop): Close and the startup rollback
 	stop      chan struct{}
 	done      chan struct{}
 }
@@ -1060,4 +1088,7 @@ type HealthInfo struct {
 	// content is the same build, whatever the file's mtime (each plugin
 	// install is its own copy of one binary). An older daemon omits it.
 	ContentHash string `json:"content_hash,omitempty"`
+	// RemoteBridge is the remote bridge's coarse state; an older daemon, and
+	// one without a bridge lifecycle, omits it.
+	RemoteBridge *RemoteBridgeHealth `json:"remote_bridge,omitempty"`
 }

@@ -569,19 +569,7 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { computer_use_access: true });
   assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
 
-  // Curl access writes through the generic settings route and toggles live without any restart band.
-  trustedClick(rowIn(pop, 'curlAccess'));
-  await flush();
-  settingsPosts = postCalls(dom, '/agents/live-d/settings');
-  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: true });
-  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'true');
-  assert.equal([...pop.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false);
-  // Turning curl access off accepts an omitempty response (curl_access omitted -> false).
-  trustedClick(rowIn(pop, 'curlAccess'));
-  await flush();
-  settingsPosts = postCalls(dom, '/agents/live-d/settings');
-  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: false });
-  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'false');
+  assert.equal(pop.querySelector('[data-control="curlAccess"]'), null);
 
   // Hiring GET/POST use /s/:id/hiring and the real hire model.
   assert.equal(rowIn(pop, 'hiring').disabled, false);
@@ -629,7 +617,8 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   await flush();
   const pop = await openPanel(dom);
 
-  const bands = pop.querySelectorAll('.d-sc-restart');
+  // The remote band exists but stays hidden while its grant is not pending.
+  const bands = pop.querySelectorAll('.d-sc-restart').filter((band: any) => !band.hidden);
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((band: any) => band.querySelector('.d-sc-badge').getAttribute('data-restart')), pending);
   const stops = pop.querySelectorAll('[data-stop]');
@@ -892,7 +881,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   const owner = ownerFor('live-lan');
   const board = rowIn(pop, 'whiteboardOnly');
   assert.equal(board.disabled, false, 'same-origin LAN whiteboardOnly stays editable');
-  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
     assert.equal(rowIn(pop, keyName).disabled, true, keyName + ' stays privileged-busy');
   }
   const stop = pop.querySelector('[data-stop="dashboardControl"]');
@@ -903,7 +892,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   owner.change('convHistory', true, tr);
   owner.change('extChat', ['p1'], tr);
   owner.change('computerUse', true, tr);
-  owner.change('curlAccess', true, tr);
+  owner.change('curlSlotGrants', [], tr);
   owner.change('hiring', true, tr);
   owner.change('whiteboardSidecar', true, tr);
   owner.stop('dashboardControl', true, tr);
@@ -926,50 +915,268 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
 });
 
-test('curlAccess requires strict SupportHarness.curl_access === true across disconnected, stale, and missing support', async () => {
-  // Missing curl_access flag on older daemon support keeps curlAccess disabled even if agent state has curl_access: true.
-  const stale = setupLive({
-    id: 'live-curl-stale',
-    agent: { whiteboard_only_rev: 1, curl_access: true, process: true },
-    support: [{ harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true, whiteboard_sidecar: true }],
+test('live slots require current support, even with a legacy toggle and an existing grant', async () => {
+  const support = { harness: 'claude', lead: true, available: true, curl_access: true };
+  const { dom, hooks } = setupLive({
+    id: 'live-curl-disc', agent: { curl_access: true, curl_slot_grants: ['gh:ci'] },
+    curlSlots: liveSlots, support: [support],
   });
-  const c1 = composer(stale.hooks as any, stale.dom.trigger as any, { on: false, rev: 1 });
-  c1.sync({ ...stale.dom.agent });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  const pop = await openPanel(dom);
+  const checkHidden = () => {
+    assert.equal(pop.querySelector('.d-sc-curl').hidden, true);
+    assert.equal(pop.querySelector('[data-curl-slot]'), null);
+    ownerFor('live-curl-disc').change('curlSlotGrants', [], tr);
+    assert.equal(postCalls(dom, '/agents/live-curl-disc/settings').length, 0);
+  };
+  checkHidden();
+  assert.equal(slotReads(dom), 0);
+  dom.state.support = [{ ...support, curl_slots: true }];
+  control.support(true);
   await flush();
-  const pop1 = await openPanel(stale.dom);
-  assert.equal(rowIn(pop1, 'curlAccess').getAttribute('aria-checked'), 'true');
-  assert.equal(rowIn(pop1, 'curlAccess').disabled, true, 'missing curl_access capability disables toggle');
-  assert.equal(rowIn(pop1, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
-  ownerFor('live-curl-stale').change('curlAccess', false, tr);
+  assert.equal(pop.querySelector('[data-curl-slot="gh:ci"]').getAttribute('aria-checked'), 'true');
+  control.support(false);
+  checkHidden();
+  dom.state.support = [{ ...support, curl_slots: false }];
+  control.support(true);
   await flush();
-  assert.equal(postCalls(stale.dom, '/agents/live-curl-stale/settings').length, 0, 'unsupported change refuses write');
-  c1.destroy();
+  checkHidden();
+  assert.equal(slotReads(dom), 1);
+  control.destroy();
+});
 
-  // Disconnect clears choices and immediately gates curlAccess until fresh support confirms curl_access === true.
-  const live = setupLive({
-    id: 'live-curl-disc',
-    agent: { whiteboard_only_rev: 1, process: true },
+test('live child sessions cannot read or change HTTP auth slots even with lead harness support', async () => {
+  for (const child of [{ lead: false }, { is_child: true }, { parent: {} }, { parent_id: 'lead' }]) {
+    const { dom, hooks } = setupLive({
+      id: 'child-slots', agent: { ...child, curl_slot_grants: ['gh:ci'] }, curlSlots: liveSlots,
+    });
+    const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+    control.sync({ ...dom.agent });
+    const pop = await openPanel(dom);
+    assert.equal(pop.querySelector('.d-sc-curl').hidden, true);
+    assert.equal(slotReads(dom), 0);
+    ownerFor('child-slots').change('curlSlotGrants', [], tr);
+    assert.equal(postCalls(dom, '/agents/child-slots/settings').length, 0);
+    control.destroy();
+  }
+});
+
+const REMOTE_PROFILES = [
+  { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
+  { name: 'mac-mini', host: 'mini.lan' },
+];
+
+// Mirrors the daemon's remote validation on POST /agents/<id>/settings: the
+// pair binds only a configured profile, false clears the binding, and a
+// profile without the bit (or an unknown profile) is HTTP 400. The shared
+// fixture route handles every other key.
+function remoteSettingsRoute(env: () => any, configured: () => string[]) {
+  return (_url: string, _init: any, call: any) => {
+    const dom = env();
+    const body = call.body || {};
+    const settings = '/agents/' + encodeURIComponent(dom.agent.id) + '/settings';
+    const remote = 'computer_use_remote_access' in body || 'computer_use_remote_profile' in body;
+    if (call.method !== 'POST' || new URL(call.url, 'http://127.0.0.1').pathname !== settings || !remote) return dom.route(call);
+    const access = body.computer_use_remote_access;
+    const profile = body.computer_use_remote_profile;
+    if (typeof access !== 'boolean') return dom.makeResponse(400, { error: 'computer_use_remote_profile requires computer_use_remote_access' });
+    if (access) {
+      if (typeof profile !== 'string' || !configured().includes(profile)) {
+        return dom.makeResponse(400, { error: 'unknown SSH profile ' + JSON.stringify(profile) });
+      }
+      dom.agent.computer_use_remote_access = true;
+      dom.agent.computer_use_remote_profile = profile;
+    } else {
+      delete dom.agent.computer_use_remote_access;
+      delete dom.agent.computer_use_remote_profile;
+    }
+    return dom.makeResponse(200, { ...dom.agent });
+  };
+}
+
+function remoteSupport(profiles: unknown[] = REMOTE_PROFILES) {
+  return [{
+    harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true,
+    curl_slots: true, whiteboard_sidecar: true, computer_use_remote_access: true, computer_use_remote_profiles: profiles,
+  }];
+}
+
+function remotePosts(dom: any, id: string) {
+  return postCalls(dom, '/agents/' + id + '/settings')
+    .map((call: any) => call.body)
+    .filter((body: any) => 'computer_use_remote_access' in body || 'computer_use_remote_profile' in body);
+}
+
+function profileRadios(pop: any) {
+  return pop.querySelector('[data-remote-profiles]').querySelectorAll('[data-remote-profile]');
+}
+
+test('live remote control picks a profile locally, binds the pair in one write, rebinds, and off clears server-side', async () => {
+  let configured = REMOTE_PROFILES.map(p => p.name);
+  let ref: any;
+  const env = setupLive({
+    id: 'live-remote',
+    agent: { whiteboard_only_rev: 1, process: true, computer_use_remote_access_effective: false },
+    // Malformed, duplicate, and extra members are sanitized away.
+    support: remoteSupport([...REMOTE_PROFILES, { name: '', host: 'blank' }, { name: 'wsl-build', host: 'dupe' }, { host: 'nameless' }]),
+    fetchImpl: remoteSettingsRoute(() => ref, () => configured),
   });
-  const c2 = composer(live.hooks as any, live.dom.trigger as any, { on: false, rev: 1 });
-  c2.sync({ ...live.dom.agent });
+  ref = env.dom;
+  const { dom, hooks, hookState } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
   await flush();
-  const pop2 = await openPanel(live.dom);
-  assert.equal(rowIn(pop2, 'curlAccess').disabled, false, 'supported curl_access === true enables toggle');
-  c2.support(false);
+  const pop = await openPanel(dom);
+
+  assert.equal(rowIn(pop, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
+  let remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false);
+  assert.equal(remote.disabled, true, 'two offered profiles: nothing is preselected');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.parentNode.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
+  assert.equal(pop.querySelector('.d-sc-count').textContent, '0 / 7');
+
+  // A pick while off only selects.
+  profileRadios(pop)[1].click();
   await flush();
-  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'disconnected support gates curlAccess');
-  ownerFor('live-curl-disc').change('curlAccess', true, tr);
+  assert.deepEqual(remotePosts(dom, 'live-remote'), []);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['false', 'true']);
+  remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.disabled, false);
+
+  // Enabling sends the pair together.
+  remote.click();
   await flush();
-  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0, 'disconnected support refuses write');
-  // Reconnect with explicit false still gates curlAccess.
-  live.dom.state.support = [{ harness: 'claude', lead: true, available: true, curl_access: false }];
-  c2.support(true);
+  assert.deepEqual(remotePosts(dom, 'live-remote'), [{ computer_use_remote_access: true, computer_use_remote_profile: 'mac-mini' }]);
+  assert.equal(rowIn(pop, 'computerUseRemote').getAttribute('aria-checked'), 'true');
+  assert.equal(pop.querySelector('.d-sc-count').textContent, '1 / 7');
+  const band = pop.querySelectorAll('.d-sc-restart').filter((b: any) => !b.hidden);
+  assert.deepEqual(band.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), ['computerUseRemote'],
+    'remote grant pending until the launch snapshot catches up');
+
+  // A different profile while on rebinds in one write.
+  profileRadios(pop)[0].click();
   await flush();
-  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'explicit curl_access: false keeps toggle disabled');
-  ownerFor('live-curl-disc').change('curlAccess', true, tr);
+  assert.deepEqual(remotePosts(dom, 'live-remote').slice(1), [{ computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' }]);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['true', 'false']);
+
+  // Off sends only the bit; the server clears the profile.
+  rowIn(pop, 'computerUseRemote').click();
   await flush();
-  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
+  assert.deepEqual(remotePosts(dom, 'live-remote').slice(2), [{ computer_use_remote_access: false }]);
+  assert.equal(dom.agent.computer_use_remote_profile, undefined);
+  assert.equal(rowIn(pop, 'computerUseRemote').getAttribute('aria-checked'), 'false');
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['true', 'false'], 'the last pick stays selected locally');
+
+  // The profile leaves the config between discovery and the click: 400, no grant, support re-read.
+  configured = ['mac-mini'];
+  dom.state.support = remoteSupport([REMOTE_PROFILES[1]]);
+  const supportReads = dom.fetchCalls.filter((call: any) => call.url === '/support/choices').length;
+  rowIn(pop, 'computerUseRemote').click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote').slice(3), [{ computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' }]);
+  assert.equal(dom.agent.computer_use_remote_access, undefined, 'a refused bind grants nothing');
+  assert.ok(dom.fetchCalls.filter((call: any) => call.url === '/support/choices').length > supportReads, 'refusal re-reads support');
+  assert.equal(hookState.warn.length > 0 || pop.querySelector('.d-sc-notice').textContent !== '', true, 'refusal is surfaced');
+  await flush();
+  remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.dataset.remoteProfile), ['mac-mini']);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.getAttribute('aria-checked')), ['true'],
+    'only the sole remaining profile is preselected, never the vanished one');
+
+  // Every remote write is a pair or a bare false; never profile-only or null.
+  for (const body of remotePosts(dom, 'live-remote')) {
+    assert.equal(typeof body.computer_use_remote_access, 'boolean');
+    if (body.computer_use_remote_access) assert.equal(typeof body.computer_use_remote_profile, 'string');
+    else assert.equal('computer_use_remote_profile' in body, false);
+  }
+  control.destroy();
+});
+
+test('stale live remote grant stays revocable when its profile vanishes or support is missing', async () => {
+  let ref: any;
+  const env = setupLive({
+    id: 'live-remote-stale',
+    agent: {
+      whiteboard_only_rev: 1, process: true,
+      computer_use_remote_access: true, computer_use_remote_profile: 'gone-host', computer_use_remote_access_effective: true,
+    },
+    support: remoteSupport([REMOTE_PROFILES[0]]),
+    fetchImpl: remoteSettingsRoute(() => ref, () => ['wsl-build']),
+  });
+  ref = env.dom;
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+
+  const remote = rowIn(pop, 'computerUseRemote');
+  assert.equal(remote.getAttribute('aria-checked'), 'true');
+  assert.equal(remote.disabled, false);
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
+  assert.deepEqual(profileRadios(pop).map((r: any) => [r.dataset.remoteProfile, r.getAttribute('aria-checked'), r.disabled]),
+    [['wsl-build', 'false', false], ['gone-host', 'true', true]]);
+  assert.deepEqual(remotePosts(dom, 'live-remote-stale'), [], 'opening never rebinds to another profile');
+  remote.click();
+  await flush();
+  assert.deepEqual(remotePosts(dom, 'live-remote-stale'), [{ computer_use_remote_access: false }]);
+  assert.equal(rowIn(pop, 'computerUseRemote').getAttribute('aria-checked'), 'false');
+  control.destroy();
+
+  // A daemon that no longer advertises the remote grant still lets a stale grant be revoked.
+  let oldRef: any;
+  const old = setupLive({
+    id: 'live-remote-old',
+    agent: { whiteboard_only_rev: 1, process: true, computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' },
+    support: [{ harness: 'claude', lead: true, available: true, computer_use_access: true, curl_slots: true }],
+    fetchImpl: remoteSettingsRoute(() => oldRef, () => ['wsl-build']),
+  });
+  oldRef = old.dom;
+  const c2 = composer(old.hooks as any, old.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...old.dom.agent });
+  await flush();
+  const pop2 = await openPanel(old.dom);
+  const staleRow = rowIn(pop2, 'computerUseRemote');
+  assert.equal(staleRow.parentNode.hidden, false);
+  assert.equal(staleRow.disabled, false);
+  assert.equal(profileRadios(pop2)[0].disabled, true, 'without support a profile cannot be rebound');
+  profileRadios(pop2)[0].click();
+  ownerFor('live-remote-old').pickProfile('wsl-build', tr);
+  await flush();
+  assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), []);
+  staleRow.click();
+  await flush();
+  assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), [{ computer_use_remote_access: false }]);
+  assert.equal(rowIn(pop2, 'computerUseRemote').parentNode.hidden, true, 'revoked on an old daemon: the row hides again');
+  ownerFor('live-remote-old').change('computerUseRemote', true, tr);
+  await flush();
+  assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), [{ computer_use_remote_access: false }], 'no grant without support');
   c2.destroy();
+});
+
+test('old daemon hides remote control and never sends remote keys', async () => {
+  const env = setupLive({ id: 'live-remote-none', agent: { whiteboard_only_rev: 1, process: true } });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  assert.equal(rowIn(pop, 'computerUseRemote').parentNode.hidden, true);
+  assert.equal(pop.querySelector('[data-remote-profiles]').hidden, true);
+  assert.equal(rowIn(pop, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.computer_use.title');
+  assert.equal(pop.querySelector('.d-sc-count').textContent, '0 / 6');
+  ownerFor('live-remote-none').change('computerUseRemote', true, tr);
+  ownerFor('live-remote-none').pickProfile('wsl-build', tr);
+  await flush();
+  rowIn(pop, 'computerUse').click();
+  await flush();
+  const bodies = postCalls(dom, '/agents/live-remote-none/settings').map((call: any) => call.body);
+  assert.deepEqual(bodies, [{ computer_use_access: true }], 'local toggle writes only the local bit');
+  control.destroy();
 });
 
 function listen(env: any, id: string) {
@@ -1292,7 +1499,7 @@ test('live curl slot grants read owner metadata and write only trusted, listed g
   let refuse = false;
   const env = setupLive({
     id: 'live-slots',
-    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    agent: { whiteboard_only_rev: 1, process: true, curl_slot_grants: ['gh:ci'] },
     curlSlots: liveSlots,
     fetchImpl: (_url: string, _init: any, call: any) => {
       if (refuse && call.method === 'POST' && call.body && 'curl_slot_grants' in call.body) {
@@ -1342,7 +1549,7 @@ test('live curl slot grants read owner metadata and write only trusted, listed g
 test('live curl slot list is never read without control and a late answer after losing it is dropped', async () => {
   const lan = setupLive({
     id: 'live-slots-lan',
-    agent: { can_control: false, whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    agent: { can_control: false, whiteboard_only_rev: 1, process: true, curl_slot_grants: ['gh:ci'] },
     curlSlots: liveSlots,
   });
   const c1 = composer(lan.hooks as any, lan.dom.trigger as any, { on: false, rev: 1 });
@@ -1360,7 +1567,7 @@ test('live curl slot list is never read without control and a late answer after 
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const late = setupLive({
     id: 'live-slots-late',
-    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: [] },
+    agent: { whiteboard_only_rev: 1, process: true, curl_slot_grants: [] },
     curlSlots: liveSlots,
     fetchImpl: (_url: string, _init: any, call: any) => String(call.url) === '/api/http-auth/slots'
       ? gate.then(() => late.dom.route(call)) : late.dom.route(call),

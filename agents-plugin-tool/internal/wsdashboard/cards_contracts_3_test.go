@@ -176,10 +176,10 @@ process.stdout.write(bad.join("\n"));
 // shared scrim; a board update that brings the topic as a new section, or
 // grafts the new bar into the old one, draws it large there; one thing is
 // large at a time, a card, a topic, or a panel; the back button, Escape,
-// and the scrim restore it; a panel's buttons never fold its details, a
+// and the scrim restore it; a panel's buttons never fold it, a
 // closed panel opens as it grows, its entry keeps its place meanwhile, and a
-// large panel's head does not fold it; a large node the board stops serving
-// takes the scrim with it.
+// panel's head click is left to the whiteboard's disclosure (stream-panels.js);
+// a large node the board stops serving takes the scrim with it.
 func TestBoardSheet(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -196,13 +196,13 @@ func TestBoardSheet(t *testing.T) {
 	runNode(t, "board sheet", "var CARDS = "+string(src)+";\n"+cardsDOM+`
 var store = {}, A, B;
 function panel(key) {
-  var sum = mk("summary", {}, [mk("span.pmeta"), mk("button.ibtn.d-max"), mk("button.ibtn.d-min")]);
-  return mk("article.wb-entry", {}, [mk("details.entry-panel", { "data-key": key }, [sum, mk("div.doc-body")])]);
+  var tools = mk("span.entry-panel-tools", {}, [mk("button.ibtn.d-max"), mk("button.ibtn.d-min"), mk("button.pchev")]);
+  return mk("article.wb-entry", {}, [mk("div.entry-panel", { "data-key": key }, [mk("button.entry-panel-head", {}, [mk("span.pmeta")]), tools, mk("div.doc-body.entry-body")])]);
 }
 function served() { A = topic("a", 300); B = topic("b", 200); B.appendChild(panel("entry:p1")); return [A, B, reply()]; }
 boot(store, served);
 function btn(t, cls) { return t.querySelector(".tbar ." + cls); }
-function pbtn(t, cls) { return t.querySelector("details.entry-panel summary ." + cls); }
+function pbtn(t, cls) { return t.querySelector(".entry-panel > .entry-panel-tools > ." + cls); }
 function ev(target) { return { target: target, prevented: false, preventDefault: function () { this.prevented = true; } }; }
 function click(b) { var e = ev(b); (b.closest("aside") || page.board).fire("click", e); return e; }
 function scrims() { return page.doc.body.children.filter(function (n) { return n.classList.contains("bc-scrim") && !n.hidden; }).length; }
@@ -224,10 +224,10 @@ check("a grafted update keeps the old section large, with its buttons", [large()
 click(btn(A2, "d-min"));
 check("the back button restores it and hides the scrim", [large(), scrims()], [[], 0]);
 
-var d = B.querySelector("details.entry-panel"), e = click(pbtn(B, "d-max"));
-check("a panel's maximize button opens and draws it large without folding it", [large(), d.open, e.prevented, scrims()], [["entry:p1"], true, true, 1]);
+var d = B.querySelector("div.entry-panel"), e = click(pbtn(B, "d-max"));
+check("a panel's maximize button opens and draws it large without folding it", [large(), d.hasAttribute("data-open"), e.prevented, scrims()], [["entry:p1"], true, true, 1]);
 check("its entry keeps its place", d.parentNode.style.height, "0px");
-check("its head does not fold it while large", click(d.querySelector("summary")).prevented, true);
+check("its head click stays with the whiteboard's disclosure while large", [click(d.querySelector(".entry-panel-head")).prevented, d.hasAttribute("data-open")], [false, true]);
 click(btn(A2, "d-max"));
 check("maximizing a topic restores the panel: one is large at a time", [large(), d.parentNode.style.height, scrims()], [["a"], "", 1]);
 var c = page.W.open("k", { name: "K" });
@@ -237,7 +237,7 @@ click(pbtn(B, "d-max"));
 check("maximizing a panel restores the card", [large(), c.el.hasAttribute("data-max")], [["entry:p1"], false]);
 esc();
 check("Escape restores the panel", [large(), scrims()], [[], 0]);
-check("a closed panel's head click folds it as before", click(d.querySelector("summary")).prevented, false);
+check("a restored panel's head click stays there too", click(d.querySelector(".entry-panel-head")).prevented, false);
 
 click(btn(A2, "d-max"));
 page.doc.body.children.filter(function (n) { return n.classList.contains("bc-scrim"); })[0].fire("click", ev(null));
@@ -261,7 +261,7 @@ func TestFullscreenPanelWidth(t *testing.T) {
 var A, panel, owner = { el: null, shown: function () {}, hidden: function () {} }, store = {};
 function served() {
   A = topic("A", 100);
-  panel = mk("details.entry-panel", { "data-key": "entry:p1" }, [mk("summary", {}, [mk("button.d-max"), mk("button.d-min")]), mk("div", { "data-kind": "diff" })]);
+  panel = mk("div.entry-panel", { "data-key": "entry:p1" }, [mk("button.entry-panel-head"), mk("span.entry-panel-tools", {}, [mk("button.d-max"), mk("button.d-min"), mk("button.pchev")]), mk("div", { "data-kind": "diff" })]);
   A.appendChild(mk("article.wb-entry", { "data-kind": "panel" }, [panel]));
   return [A];
 }
@@ -334,7 +334,7 @@ check("panel category outranks nested diff", inset(panel), "480px");
 var child = panel.children[panel.children.length - 1]; toggle(panel); resize(640);
 check("mobile hides ineffective extension", [widthBtn(panel).hidden, panel.hasAttribute("data-max")], [true, true]);
 resize(1280); check("wide but clamped hides ineffective extension", widthBtn(panel).hidden, true);
-resize(1900); check("resize keeps node/disclosure while exposing extension", [widthBtn(panel).hidden, panel.children[panel.children.length - 1] === child, panel.open], [false, true, true]);
+resize(1900); check("resize keeps node/disclosure while exposing extension", [widthBtn(panel).hidden, panel.children[panel.children.length - 1] === child, panel.hasAttribute("data-open")], [false, true, true]);
 click(panel.querySelector(".d-min"));
 var p = card("preview", "unknown"); p.maxBtn.fire("click"); p.el.setAttribute("data-preview-kind", "markdown"); p.paint();
 check("late preview renderer identity sizes an already open sheet", inset(p.el), "310px"); closeCard(p);

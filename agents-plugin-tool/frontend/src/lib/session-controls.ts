@@ -7,16 +7,39 @@ export interface Selections {
   dashboardControl: boolean;
   convHistory: boolean;
   extChat: readonly string[];
+  // Local desktop control (computer_use_access).
   computerUse: boolean;
-  curlAccess: boolean;
-  // Explicit-grant HTTP auth slot IDs this session may use while curlAccess
-  // is on. Owned per session: never a saved default for another session.
+  // Remote desktop control (computer_use_remote_access) over one SSH profile.
+  computerUseRemote: boolean;
+  // Explicit HTTP auth slot IDs belong to one lead and are never saved as defaults.
   curlSlotGrants?: readonly string[];
   hiring: boolean;
 }
 
+// Non-secret display metadata of one configured SSH profile; os may be empty.
+export interface RemoteProfile {
+  name: string;
+  host: string;
+  os?: string;
+}
+
+// Keeps only well-formed {name, host, os} entries, first name wins. Any other
+// member the answer carries is dropped, never displayed. The name is the exact
+// wire value the daemon matches.
+export function remoteProfiles(list: unknown): RemoteProfile[] {
+  const out: RemoteProfile[] = [];
+  if (!Array.isArray(list)) return out;
+  for (const item of list) {
+    const name = typeof item?.name === "string" && item.name.trim() ? item.name : "";
+    if (!name || out.some(p => p.name === name)) continue;
+    const os = typeof item.os === "string" ? item.os.trim() : "";
+    out.push({ name, host: typeof item.host === "string" ? item.host.trim() : "", ...(os ? { os } : {}) });
+  }
+  return out;
+}
+
 export type ControlKey = keyof Selections;
-export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "curlAccess" | "curlSlotGrants" | "hiring">;
+export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "curlSlotGrants" | "hiring">;
 
 // Owner-visible metadata of one HTTP auth slot (GET /api/http-auth/slots).
 // The view never carries secret material.
@@ -65,7 +88,13 @@ export interface PanelState extends Selections {
   workflowPreferSubagentSessionOverride?: boolean;
   dashboardSupported: boolean;
   computerSupported: boolean;
-  curlSupported: boolean;
+  // The daemon advertises the remote grant. A stale live grant without it
+  // stays visible and revocable.
+  computerRemoteSupported?: boolean;
+  computerRemoteProfiles?: readonly RemoteProfile[];
+  // The bound profile while the remote grant is on, else the pending choice.
+  computerRemoteProfile?: string;
+  curlSlotsSupported: boolean;
   curlSlots?: readonly CurlSlot[];
   curlSlotsStatus?: CurlSlotsStatus;
   plugins: readonly ControlPlugin[];
@@ -87,6 +116,8 @@ export interface PanelOptions {
   surface: "composer" | "rail" | "new";
   tr: (key: string, ...args: unknown[]) => string;
   change: (key: ControlKey, value: boolean | readonly string[]) => void;
+  // Picks the SSH profile for remote desktop control. Never grants by itself.
+  profile?: (name: string) => void;
   workflow?: (patch: WorkflowPatch) => void;
   stop?: (key: RestartKey, held: boolean) => void;
   close: () => void;

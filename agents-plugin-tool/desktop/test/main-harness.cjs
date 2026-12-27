@@ -10,7 +10,8 @@ const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = req
 const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null, locale = 'en' } = {}) {
+  nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null, locale = 'en',
+  reloadProbe = false } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
@@ -81,6 +82,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
         if (this.killError) throw this.killError;
       };
       contents.mainFrame.origin = PIN;
+      contents.session = electron.session.defaultSession;
       contents.reloadIgnoringCache = () => this.reloads.push('force');
       contents.reload = () => this.reloads.push('normal');
       contents.setZoomFactor = value => { this.zoom = value; };
@@ -110,8 +112,17 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     pinned() { return this.pin; }
     async connect() { return this.pin; }
     async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
+    nudgeWatch() { nudges.push(clock.now()); }
     startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
+    failure() { return null; }
   }
+  const nudges = [];
+  // Opt-in: without the probe a lost daemon goes straight to recover().
+  const probeCalls = [];
+  if (reloadProbe) Object.assign(Runtime.prototype, {
+    startReloadProbe(options) { probeCalls.push(['start', { ...options }]); },
+    stopReloadProbe() { probeCalls.push(['stop']); return null; },
+  });
   class Tray {
     constructor() { if (!trayPresent) throw new Error('no tray host'); }
     setToolTip() {} setContextMenu() {} on() {} destroy() {}
@@ -123,6 +134,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       this.options = options;
       this.webContents = new FakeWebContents();
       this.webContents.loadFile = () => {};
+      this.webContents.close = () => { this.webContents.destroyed = true; };
       views.push(this);
     }
     setBounds(bounds) { this.bounds = bounds; }
@@ -136,6 +148,9 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   const allowQuitCalls = [], exitCalls = [], draftReadyCalls = [], cardInstances = [];
   const releaseDraftsCalls = [], releasedDocuments = [];
   let draftAnswer = async () => true;
+  // The changed-origin check: 'ready' | 'veto' | 'unavailable'.
+  const draftStatusCalls = [];
+  let draftStatusAnswer = async () => 'ready';
   // Electron's BrowserWindow.fromWebContents: the window owning a dashboard
   // view; a card view (not a window's own contents) answers null.
   Window.fromWebContents = (contents) => windows.find((window) => window.webContents === contents) || null;
@@ -152,6 +167,15 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
     nativeImage: { createEmpty: () => ({}) },
     session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
+  // One onErrorOccurred listener per session, as in Electron: (filter, listener)
+  // replaces it and (null) removes it.
+  const requestErrors = { filter: null, listener: null };
+  electron.session.defaultSession.webRequest = {
+    onErrorOccurred(...args) {
+      requestErrors.filter = args.length > 1 ? args[0] : null;
+      requestErrors.listener = args.at(-1);
+    },
+  };
   const identity = requireFromMain('./identity.cjs');
   const stubs = {
     electron,
@@ -163,11 +187,14 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './runtime-manager.cjs': { RuntimeManager: Runtime },
     './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
     './close.cjs': {
-      createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit: (...args) => { exitCalls.push(args); }, draftReady: (options) => { draftReadyCalls.push(options); return draftAnswer(options); }, releaseDrafts: (options) => { releaseDraftsCalls.push(options); } }; },
+      createExitController: options => { exitOptions = options; return { allowQuit: () => allowQuitCalls.push(1), onBeforeQuit() {}, exit: (...args) => { exitCalls.push(args); }, draftReady: (options) => { draftReadyCalls.push(options); return draftAnswer(options); },
+        draftReadyStatus: (options) => { draftStatusCalls.push({ ...options }); return draftStatusAnswer(options); }, releaseDrafts: (options) => { releaseDraftsCalls.push(options); } }; },
+      draftReadyStatus: (_window, origin, options) => { draftStatusCalls.push({ origin, ...options }); return draftStatusAnswer({ origin, ...options }); },
       releaseDocument: (contents) => { releasedDocuments.push(contents); },
     },
     './browser-cards.cjs': { BrowserCards: class {
-      constructor(options) { cardOptions = options; cardInstances.push(this); }
+      constructor(options) { cardOptions = options; cardInstances.push(this); this.suppressions = []; }
+      setSuppressed(reason, suppress) { this.suppressions.push([reason, suppress]); return true; }
       setZoom(value) { this.zoom = value; }
       focusedContents() { return this.focused || null; }
       closeAll() {}
@@ -197,6 +224,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './devtools-shortcut.cjs', './card-reload-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
     './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs', './about.cjs', './leave-guard.cjs',
+    './reload-overlay.cjs', './runtime-manager-helpers.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {
@@ -221,6 +249,7 @@ Object.assign(hooks, {
     startupSweepCalls, dialogCalls, allowQuitCalls, exitCalls, respondDialog: fn => { dialogResponder = fn; },
     syncDialogCalls, respondDialogSync: fn => { syncDialogResponder = fn; }, releaseDraftsCalls, releasedDocuments,
     draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
+    draftStatusCalls, answerDraftStatus: fn => { draftStatusAnswer = fn; }, probeCalls, nudges, requestErrors,
     bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }

@@ -70,9 +70,9 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 	if jobs := r.execJobs(); jobs != nil {
 		counts = jobs.RunningOwners()
 	}
-	researchCounts := r.webResearchRunningOwners()
+	inDaemonCounts := r.inDaemonRunningOwners()
 	for _, id := range ids {
-		if counts[id] > 0 || researchCounts[id] > 0 || r.execLive(id) > 0 {
+		if counts[id] > 0 || inDaemonCounts[id] > 0 || r.execLive(id) > 0 {
 			return true, nil
 		}
 	}
@@ -136,8 +136,8 @@ func (r *Runner) DeleteIdleWorktree(path string, remove func() error) (bool, err
 				if jobs := r.execJobs(); jobs != nil {
 					counts = jobs.RunningOwners()
 				}
-				researchCounts = r.webResearchRunningOwners()
-				if counts[id] > 0 || researchCounts[id] > 0 || r.execLive(id) > 0 {
+				inDaemonCounts = r.inDaemonRunningOwners()
+				if counts[id] > 0 || inDaemonCounts[id] > 0 || r.execLive(id) > 0 {
 					return true, nil
 				}
 				continue

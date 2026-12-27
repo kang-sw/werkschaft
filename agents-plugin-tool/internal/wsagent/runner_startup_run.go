@@ -338,6 +338,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	r.startSupervisor()
 	if r.opts.Holders == nil {
 		// No holder to wait for.
+		sweepOrphanMCPConfigFiles(r.opts.Dir, r.instance, r.opts.Log)
 		r.markScanned()
 		r.finishMCPRejoin()
 		close(shardStartupDone)
@@ -366,6 +367,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			stillRecovering = r.reconcileHolders(retiredPiHolders, host.ListForStartup(false), nonShardStartup)
 		}
 		r.sendHeldNotices(heldNotices)
+		sweepOrphanMCPConfigFiles(r.opts.Dir, r.instance, r.opts.Log)
 		r.finishMCPRejoinWithActive(stillRecovering)
 
 		// Stay in the joined startup goroutine. A partial pass can restore

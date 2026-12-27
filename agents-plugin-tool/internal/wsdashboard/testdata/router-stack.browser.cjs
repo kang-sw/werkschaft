@@ -760,6 +760,131 @@ async function autoDismiss(f) {
   assert.deepEqual(f.errors, []);
 }
 
+// Classifier rationale on routed cards: a one-line plain-text caption on stack
+// and history cards, the same text in both tooltips, and nothing on cards from a
+// daemon that sends no route_reason.
+async function routeReasons(f) {
+  const { page, frame } = f;
+  const at = minute => Date.UTC(2026, 11, 17, 5, minute);
+  await page.setViewportSize(desktop);
+  await frame.waitForFunction(w => innerWidth === w, desktop.width);
+  const hostile = '<img src=x onerror="window.__reasonPwned=1"><b>굵게</b> 파일 위치를 묻는 읽기 전용 질문이므로 탐색으로 보냅니다. ' + 'x'.repeat(160);
+  const boardReason = '화이트보드에 기록된 결정 사항을 묻는 질문이라 보드 사이드카가 답하는 것이 가장 적절하다고 판단했으며, 리드의 진행 중인 작업은 중단하지 않습니다. '.repeat(3).trim();
+  const explore = makeCard('why-explore', 'done', { sent_at: at(2), query: '근거가 있는 탐색 질문', answer: '탐색 응답', route_reason: hostile });
+  const board = makeCard('why-board', 'running', { sent_at: at(1), query: '근거가 있는 보드 질문',
+    agent: 'whiteboard-executor', route: 'sidecar-direct', route_reason: boardReason });
+  const old = makeCard('why-old', 'done', { sent_at: at(0), query: '이전 데몬의 질문', answer: '이전 응답' });
+  const snap = { generation: 'route-reason', revision: 1, cards: [old, board, explore] };
+  await f.publish(snap);
+  await counts(frame, 3, 3, 1);
+
+  const caption = c => '판단 근거 · ' + c.route_reason;
+  const tooltip = c => c.agent + ' · ' + c.route + (c.route_reason ? '\n' + caption(c) : '');
+  async function setExpanded(c, want) {
+    const node = card(frame, c.id);
+    if (await node.evaluate(n => !n.classList.contains('is-collapsed')) !== want) await node.locator('[data-act=toggle]').click();
+    await frame.waitForFunction(([id, open]) => document.querySelector('#erouter-scroll .ecard[data-id="' + id + '"]')
+      .classList.contains('is-collapsed') !== open, [c.id, want]);
+  }
+  async function expectCaption(node, c) {
+    const line = node.locator(':scope > .route-reason');
+    assert.equal(await line.count(), 1, c.id);
+    assert.equal(await line.textContent(), caption(c));
+    assert.equal(await line.getAttribute('title'), caption(c));
+    assert.equal(await node.locator('.route-badge').getAttribute('title'), tooltip(c));
+    assert.equal(await line.evaluate(n => n.childElementCount), 0, 'reason must be text, not markup');
+  }
+  async function expectOneLine(node, c) {
+    const line = node.locator(':scope > .route-reason');
+    assert.equal(await line.isVisible(), true, c.id);
+    const got = await line.evaluate(n => {
+      const cs = getComputedStyle(n), r = n.getBoundingClientRect(), p = n.parentElement.getBoundingClientRect();
+      return {
+        overflow: [cs.overflowX, cs.overflowY], whiteSpace: cs.whiteSpace, textOverflow: cs.textOverflow,
+        lines: (n.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / parseFloat(cs.lineHeight),
+        clipped: n.scrollWidth > n.clientWidth,
+        inside: r.left >= p.left - 0.5 && r.right <= p.right + 0.5 && r.right <= innerWidth + 0.5,
+        parentOverflow: n.parentElement.scrollWidth - n.parentElement.clientWidth,
+      };
+    });
+    const detail = c.id + ' ' + JSON.stringify(got);
+    assert.deepEqual([got.overflow, got.whiteSpace, got.textOverflow], [['hidden', 'hidden'], 'nowrap', 'ellipsis'], detail);
+    assert.ok(got.lines > 0.8 && got.lines < 1.5, detail);
+    assert.equal(got.clipped, true, detail);
+    assert.equal(got.inside, true, detail);
+    assert.ok(got.parentOverflow <= 1, detail);
+  }
+  async function expectNone(node, c) {
+    assert.equal(await node.count(), 1, c.id);
+    assert.equal(await node.locator('.route-reason').count(), 0, c.id);
+    assert.equal(await node.locator('.route-badge').getAttribute('title'), tooltip(c));
+  }
+  const inert = async () => {
+    assert.equal(await frame.locator('#erouter-dock img, ' + pop + ' img, .route-reason *').count(), 0);
+    assert.equal(await frame.evaluate(() => window.__reasonPwned), undefined);
+  };
+  const dir = process.env.WS_ROUTER_CAPTURE_DIR;
+  const capture = async (name, selector) => {
+    if (!dir) return;
+    await fs.mkdir(dir, { recursive: true });
+    await frame.evaluate(() => document.fonts.ready.then(() => true));
+    await page.mouse.move(0, 0);
+    await frame.locator(selector).screenshot({ path: path.join(dir, name + '.png'), animations: 'disabled' });
+  };
+
+  for (const c of [explore, board]) {
+    await setExpanded(c, false);
+    await expectCaption(card(frame, c.id), c);
+    assert.equal(await card(frame, c.id).locator(':scope > .route-reason').isVisible(), false, 'collapsed card stays one line');
+    await setExpanded(c, true);
+    await expectOneLine(card(frame, c.id), c);
+  }
+  await setExpanded(old, true);
+  await expectNone(card(frame, old.id), old);
+  await inert();
+  await capture('route-reason-desktop', '#erouter-dock');
+
+  // Settlement keeps the caption on the running board card.
+  Object.assign(board, { status: 'done', answer: '보드 응답' });
+  snap.revision++;
+  await f.publish(snap);
+  await expectCaption(card(frame, board.id), board);
+
+  // History rows show the caption without opening the preview.
+  async function history(tag) {
+    await frame.locator('#scbadge').click();
+    for (const c of [explore, board]) {
+      await expectCaption(row(frame, c.id), c);
+      assert.equal(await row(frame, c.id).locator('[data-hact=preview]').getAttribute('aria-expanded'), 'false');
+      await expectOneLine(row(frame, c.id), c);
+    }
+    await expectNone(row(frame, old.id), old);
+    await inert();
+    await capture(tag, pop);
+    await page.keyboard.press('Escape');
+    assert.equal(await frame.locator(pop).isVisible(), false);
+  }
+  await history('route-reason-history');
+
+  for (const viewport of [mobile, { width: 340, height: 740 }]) {
+    await page.setViewportSize(viewport);
+    await frame.waitForFunction(w => innerWidth === w, viewport.width);
+    await f.flush();
+    for (const c of [explore, board]) {
+      await setExpanded(c, true);
+      await expectOneLine(card(frame, c.id), c);
+    }
+    await capture('route-reason-compact-' + viewport.width, '#erouter-dock');
+    await history('route-reason-history-compact-' + viewport.width);
+  }
+
+  await page.setViewportSize(desktop);
+  await frame.waitForFunction(w => innerWidth === w, desktop.width);
+  await f.publish({ generation: 'route-reason-clean', revision: 0, cards: [] });
+  await counts(frame, 0, 0);
+  assert.deepEqual(f.errors, []);
+}
+
 async function installToastSpy(frame) {
   await frame.evaluate(() => {
     document.querySelectorAll('#wstoasts .wstoast').forEach(n => n.remove());
@@ -1295,6 +1420,7 @@ async function diagnosticsBrowser(browser) {
     }
     await escalationBadges(f);
     await autoDismiss(f);
+    await routeReasons(f);
     await failures(f);
     await switchAndRestart(f, { ...items.a, dismissed: false });
     assert.deepEqual(f.errors, []);

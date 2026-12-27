@@ -1,7 +1,8 @@
 import type { ToggleView } from "../session-hire-model.ts";
 import { layoutSchedulerFor } from "./layout-scheduler.ts";
 import { curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from "./session-controls-panel.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, CurlSlotsStatus, PanelOptions, PanelState, RestartKey, WorkflowMode, WorkflowPatch, WorkflowPosture } from "./session-controls.ts";
+import { remoteProfiles } from "./session-controls.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, CurlSlotsStatus, PanelOptions, PanelState, RemoteProfile, RestartKey, WorkflowMode, WorkflowPatch, WorkflowPosture } from "./session-controls.ts";
 
 interface Agent {
   id: string;
@@ -42,7 +43,9 @@ interface Agent {
   conv_history_access_effective?: boolean;
   computer_use_access?: boolean;
   computer_use_access_effective?: boolean;
-  curl_access?: boolean;
+  computer_use_remote_access?: boolean;
+  computer_use_remote_profile?: string;
+  computer_use_remote_access_effective?: boolean;
   curl_slot_grants?: string[];
   ext_chat_access?: string[];
   ext_chat_access_effective?: string[];
@@ -56,7 +59,9 @@ interface Support {
   lead?: boolean;
   dashboard_control?: boolean;
   computer_use_access?: boolean;
-  curl_access?: boolean;
+  computer_use_remote_access?: boolean;
+  computer_use_remote_profiles?: unknown;
+  curl_slots?: boolean;
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
 }
@@ -98,7 +103,8 @@ type BoardInfo = ModeInfo & { preRouter?: PreRouterInfo };
 type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
-  extChat: "ext_chat_access", computerUse: "computer_use_access", curlAccess: "curl_access", whiteboardSidecar: "whiteboard_sidecar",
+  extChat: "ext_chat_access", computerUse: "computer_use_access", computerUseRemote: "computer_use_remote_access",
+  whiteboardSidecar: "whiteboard_sidecar",
   curlSlotGrants: "curl_slot_grants",
 } as const;
 
@@ -116,7 +122,7 @@ function slotEligible(st?: Agent) {
 function pending(st: Agent): RestartKey[] {
   if (!st.process) return [];
   const result: RestartKey[] = [];
-  for (const key of ["dashboardControl", "convHistory", "computerUse"] as const) {
+  for (const key of ["dashboardControl", "convHistory", "computerUse", "computerUseRemote"] as const) {
     const field = settings[key];
     if (!!st[field] !== !!st[`${field}_effective`]) result.push(key);
   }
@@ -199,6 +205,8 @@ class LiveOwner {
   private catalog?: AbortController;
   private legacyComputer = false;
   private probedComputer = false;
+  // The profile picked while the remote grant is off. It grants nothing.
+  private remotePick = "";
   private plugins: ControlPlugin[] = [];
   private curlSlots?: CurlSlot[];
   private curlSlotsStatus: CurlSlotsStatus = "idle";
@@ -396,10 +404,18 @@ class LiveOwner {
     // The board-work bit is only projected by the individual GET.
     this.agent = st ? { ...st, whiteboard_sidecar_busy: read ? st.whiteboard_sidecar_busy : this.agent?.whiteboard_sidecar_busy } : undefined;
     if (st?.lead && !st.is_child && st.can_control && !this.hireRead) void this.hiring();
-    if (!slotEligible(this.agent)) this.dropSlots();
-    else if (this.discovery && this.curlSlotsStatus === "idle") this.loadSlots();
+    this.syncSlots();
     this.probeComputer();
     this.draw();
+  }
+
+  private slotsSupported() {
+    return slotEligible(this.agent) && this.choices?.find(h => h.harness === this.agent?.backend)?.curl_slots === true;
+  }
+
+  private syncSlots() {
+    if (!this.slotsSupported()) this.dropSlots();
+    else if (this.discovery && this.curlSlotsStatus === "idle") this.loadSlots();
   }
 
   // A lost permission forgets the slot list at once; held grants stay server
@@ -414,7 +430,7 @@ class LiveOwner {
 
   // The latest read wins; the previous list stays visible while it reloads.
   private loadSlots() {
-    if (!slotEligible(this.agent)) return this.dropSlots();
+    if (!this.slotsSupported()) return this.dropSlots();
     this.slotRead?.abort();
     const read = this.slotRead = new AbortController();
     const seq = ++this.slotSeq;
@@ -449,9 +465,13 @@ class LiveOwner {
       workflow_mode: h.workflow_mode, workflow_prefer_subagent: h.workflow_prefer_subagent,
       user_message_pre_router: h.user_message_pre_router,
       dashboard_control: h.dashboard_control, computer_use_access: h.computer_use_access,
-      curl_access: h.curl_access,
+      curl_slots: h.curl_slots,
+      // Remote fields exist only for a daemon that advertises the grant.
+      ...(h.computer_use_remote_access === true
+        ? { computer_use_remote_access: true, computer_use_remote_profiles: remoteProfiles(h.computer_use_remote_profiles) } : {}),
     }));
     this.legacyComputer = this.probedComputer = false;
+    this.syncSlots();
     this.probeComputer();
     this.draw();
   }
@@ -484,8 +504,10 @@ class LiveOwner {
       if (Array.isArray(data?.plugins)) this.plugins = data.plugins.filter(p => typeof p?.plugin_id === "string");
       this.draw();
     });
-    this.loadSlots();
-    if (rail) return;
+    if (rail) {
+      this.loadSlots();
+      return;
+    }
     const catalog = this.catalog = new AbortController();
     void request<{ harnesses: Support[] }>("/support/choices", catalog.signal).then(({ data }) => {
       if (!catalog.signal.aborted && Array.isArray(data?.harnesses)) this.support(data.harnesses);
@@ -500,6 +522,14 @@ class LiveOwner {
     const computerEvidence = this.legacyComputer || typeof st?.computer_use_access === "boolean"
       || typeof st?.computer_use_access_effective === "boolean";
     const listeners = [...this.listeners];
+    const remoteSupported = h?.computer_use_remote_access === true;
+    const offered = remoteSupported ? h.computer_use_remote_profiles as RemoteProfile[] : [];
+    const remoteOn = !!st?.computer_use_remote_access;
+    // A live grant shows its bound profile, even one that disappeared. Off,
+    // the pick stands only while offered; a sole profile is preselected.
+    const remoteProfile = remoteOn ? st?.computer_use_remote_profile || ""
+      : offered.some(p => p.name === this.remotePick) ? this.remotePick
+      : offered.length === 1 ? offered[0]?.name ?? "" : "";
     const boardBusy = !eligible || !!this.setting || listeners.some(l => l.blocked());
     const busy = boardBusy || !st?.can_control;
     // Older daemons advertise creation support but lack the live projection.
@@ -528,8 +558,9 @@ class LiveOwner {
       dashboardSupported: !!h?.dashboard_control, dashboardControl: !!st?.dashboard_control_access,
       computerSupported: h?.computer_use_access ?? (!!h && computerEvidence),
       computerUse: !!st?.computer_use_access, readOnly: st?.permission_level === "read-only",
-      curlSupported: h?.curl_access === true,
-      curlAccess: !!st?.curl_access, curlSlotGrants: ids(st?.curl_slot_grants),
+      computerRemoteSupported: remoteSupported, computerRemoteProfiles: offered,
+      computerUseRemote: remoteOn, computerRemoteProfile: remoteProfile,
+      curlSlotsSupported: this.slotsSupported(), curlSlotGrants: ids(st?.curl_slot_grants),
       curlSlots: this.curlSlots ?? [], curlSlotsStatus: this.curlSlotsStatus,
       convHistory: !!st?.conv_history_access, extChat: ids(st?.ext_chat_access), plugins: this.plugins,
       hiring: !!this.hire?.checked, hiringDisabled: !this.hire || this.hire.disabled,
@@ -555,13 +586,38 @@ class LiveOwner {
       return;
     }
     if (s.busy) return;
+    if (key === "computerUseRemote") {
+      if (typeof value !== "boolean" || value === s.computerUseRemote) return;
+      // Off clears the bound profile server-side and stays available for a
+      // stale grant; on always sends the pair for an offered profile.
+      if (!value) void this.write(key, false, { computer_use_remote_access: false });
+      else this.bindRemote(s, s.computerRemoteProfile || "");
+      return;
+    }
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
-      || (key === "curlAccess" && !s.curlSupported)
-      || (key === "curlSlotGrants" && (typeof value === "boolean" || !s.curlSupported || !s.curlAccess
-        || !slotEligible(this.agent) || !curlGrantAllowed(s, value)))
+      || (key === "curlSlotGrants" && (typeof value === "boolean" || !s.curlSlotsSupported || !curlGrantAllowed(s, value)))
       || (key === "hiring" && s.hiringDisabled)) return;
     void this.write(key, typeof value === "boolean" ? value : [...value]);
+  }
+
+  // Off, a pick only selects; on, it rebinds the grant in one write.
+  pickProfile(name: string, tr: Hooks["tr"]) {
+    const s = this.view(tr);
+    if (s.busy || name === s.computerRemoteProfile) return;
+    if (s.computerUseRemote) {
+      this.bindRemote(s, name);
+    } else if (s.computerRemoteSupported && s.computerRemoteProfiles?.some(p => p.name === name)) {
+      this.remotePick = name;
+      this.draw();
+    }
+  }
+
+  private bindRemote(s: PanelState, profile: string) {
+    if (!s.computerRemoteSupported || !s.computerRemoteProfiles?.some(p => p.name === profile)) return;
+    this.remotePick = profile;
+    void this.write("computerUseRemote", true,
+      { computer_use_remote_access: true, computer_use_remote_profile: profile }, { computerRemoteProfile: profile });
   }
 
   async workflow(patch: WorkflowPatch, tr: Hooks["tr"]) {
@@ -603,24 +659,24 @@ class LiveOwner {
     }
     this.listeners.values().next().value?.refresh();
   }
-
   stop(key: RestartKey, held: boolean, tr: Hooks["tr"]) {
     const s = this.view(tr);
     if (s.busy || !s.pending?.includes(key) || (!held && !s.safeStop)) return;
     void this.write("stop", held);
   }
 
-  private async write(key: Exclude<WriteKey, "whiteboardOnly" | "userMessagePreRouter">, value: boolean | readonly string[]) {
+  private async write(key: Exclude<WriteKey, "whiteboardOnly" | "userMessagePreRouter">, value: boolean | readonly string[],
+    wire?: object, overlay?: Partial<PanelState>) {
     const id = encodeURIComponent(this.id);
     const path = key === "hiring" ? "/s/" + id + "/hiring"
       : "/agents/" + id + (key === "stop" ? "/stop" : key === "dashboardControl" ? "/settings/dashboard-control" : "/settings");
-    const body = key === "hiring" ? { enabled: value }
-      : key === "stop" ? (value ? {} : { safe_only: true }) : { [settings[key]]: value };
+    const body = wire ?? (key === "hiring" ? { enabled: value }
+      : key === "stop" ? (value ? {} : { safe_only: true }) : { [settings[key]]: value });
     if (key === "hiring") {
       ++this.hireRead;
       this.hiringPending = true;
     }
-    this.setting = key === "stop" ? {} : { [key]: value };
+    this.setting = key === "stop" ? {} : { [key]: value, ...overlay };
     this.notice = "";
     this.draw();
     const { status, data, error } = await request<Agent>(path, this.lifetime.signal, body);
@@ -639,7 +695,9 @@ class LiveOwner {
       const refused = key === "dashboardControl" && (status === 404 || status === 405);
       this.error(unsafe ? this.tr("js.hold.hint") : refused ? this.tr("js.dc.refused", status)
         : error || (status ? "HTTP " + status : this.tr("js.post.unreachable")));
-      if (refused) this.discover();
+      // A refused remote bind usually means the profile left the config:
+      // re-read support so the stale choice drops instead of being retried.
+      if (refused || (key === "computerUseRemote" && status === 400)) this.discover();
       if (key === "hiring") void this.hiring();
       // A refused grant usually means the slot list changed underneath.
       if (key === "curlSlotGrants") this.loadSlots();
@@ -696,6 +754,7 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
       panel = mount(host, {
         surface, tr, close, resize,
         change: (key, value) => owner.change(key, value, tr),
+        profile: name => owner.pickProfile(name, tr),
         workflow: patch => { void owner.workflow(patch, tr); },
         stop: (key, held) => owner.stop(key, held, tr),
       });

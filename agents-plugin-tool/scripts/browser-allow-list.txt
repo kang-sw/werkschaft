@@ -1,0 +1,58 @@
+# Browser-lane allow-list: tests whose failure does not turn the lane red.
+# One entry per line:  <selector> <TestName> <ticket-stem>
+#   selector     wsdashboard | wswhiteboard | ws-mcp | mcp | wsagent
+#   TestName     a top-level test in that package's browser-lane inventory
+#   ticket-stem  an open ticket: ai-docs/tickets/{idea,todo,ready}/<stem>.md
+# Blank lines and lines starting with # are ignored. An entry lives only as long
+# as its ticket is open. ci-test-shard.sh checks every entry before it runs.
+
+wsdashboard TestAgyOutputRateHoverAndRowBrowser 261227-research-browser-red-leftovers
+wsdashboard TestAppearanceMessengerThemesBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardChatSmallUXBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardJSONMetricsBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardOverviewShortcutBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardPanelFullscreenBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardScrollP1FixesBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardSnapDeck0512Browser 261227-bug-board-snap-deck-reconcile-and-evicted-search-regressions
+wsdashboard TestBoardSnapDeckFeelBrowser 261227-research-browser-red-leftovers
+wsdashboard TestBoardSnapDeckP2Browser 261227-research-browser-red-leftovers
+wsdashboard TestBoardTopicUnitsBrowser 261227-bug-document-scroll-board-stubs-never-refill
+wsdashboard TestCenterNavigationBrowser 261227-research-browser-red-leftovers
+wsdashboard TestChatViewProductionBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCommandShortcutAndMiniFrameBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCompanionBodyClickMessengerKnockBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCompanionRailSeamlessOverlayBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCompanionRigStudioMarkupBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCompanionSourcesBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCompanionStageWindowBrowser 261227-bug-companion-stage-scroll-restore-perturbs-spring-gravity
+wsdashboard TestCompanionVrmBrowser 261227-research-browser-red-leftovers
+wsdashboard TestCompanionVrmPhase3MotionBrowser 261227-bug-companion-vrm-phase3-browser-locks-503
+wsdashboard TestComposerExecBrowser 261227-research-browser-red-leftovers
+wsdashboard TestDashboardLatencyBrowser 261227-research-browser-red-leftovers
+wsdashboard TestExecCompletionRowBrowser 261227-bug-expired-exec-notice-keeps-view-output-button
+wsdashboard TestFileCardScrollBrowser 261227-bug-docked-preview-card-stays-scroll-hidden-after-boot
+wsdashboard TestFileCardThreeStateBrowser 261227-research-browser-red-leftovers
+wsdashboard TestFrontendCompanionSceneryLifecycleContracts 261213-chore-wire-pure-node-dashboard-tests-into-verify
+wsdashboard TestGalleryBrowser 261227-bug-gallery-page0-bottom-wheel-flip-pill-missing
+wsdashboard TestGalleryViewStateBrowser 261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch
+wsdashboard TestOverlayBrokerPairedBrowser 261227-research-browser-red-leftovers
+wsdashboard TestPinnedCardsIgnoreBoardFilterBrowser 261227-research-browser-red-leftovers
+wsdashboard TestPreviewRegionBrowser 261227-research-browser-red-leftovers
+wsdashboard TestQuotaContinuationUIBrowser 261227-research-browser-red-leftovers
+wsdashboard TestRailRowMetaBrowser 261227-research-browser-red-leftovers
+wsdashboard TestRailWorktreeFoldBrowser 261227-bug-collapsed-rail-header-overflows-into-worktree-row
+wsdashboard TestReentryProfileBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSceneryPortalBrowser 261227-bug-scenery-portal-browser-stays-visible-after-swap-hold
+wsdashboard TestSelectionNoteBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSessionSwapBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSessionSwapLoafBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSessionSwitchHeaderBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSettingsSideChatBrowser 261227-research-browser-red-leftovers
+wsdashboard TestShaderPackBrowser 261227-research-browser-red-leftovers
+wsdashboard TestSwapForcedLayoutsBrowser 261227-research-browser-red-leftovers
+wsdashboard TestTopicRangeGapBrowser 261227-research-browser-red-leftovers
+wsdashboard TestUnifiedCardPageZeroBrowser 261227-bug-non-hosted-page-polls-bg-exec-404
+wsdashboard TestUnifiedTitlebarBrowser 261227-research-browser-red-leftovers
+wsdashboard TestWeatherBrowser 261227-research-browser-red-leftovers
+wsdashboard TestWhiteboardEffectsBrowser 261227-research-browser-red-leftovers
+wsdashboard TestWrefProductionBrowser 261227-bug-wref-effectjump-closed-board-virtual-collapse

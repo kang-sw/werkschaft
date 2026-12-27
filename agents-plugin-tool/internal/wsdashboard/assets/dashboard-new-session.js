@@ -480,6 +480,14 @@
           setErr("");
           syncControls();
         },
+        // Picking an SSH profile only selects it; the remote switch grants.
+        profile: function (name) {
+          if (!rpLive(P, gen) || P.busy) return;
+          draft.pickProfile(name);
+          draft.state.notice = "";
+          setErr("");
+          syncControls();
+        },
         close: function () { railPopClose(true); },
         resize: function () {
           wsReadPhase(function () { if (rpLive(P, gen)) railPopPlace(true); });
@@ -567,7 +575,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, curlAccess: false, curlSlotGrants: [], extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlSlotGrants: [], extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -898,7 +906,7 @@
     function launchSnap(level, ack) {
       // Without the draft no sidecar is shown, so none is requested.
       var chosen = currentPick(), controls = draft ? draft.snapshot() : {
-        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, curlAccess: false, extChat: [],
+        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, extChat: [],
         workflowPreferSubagent: dgExplicit()
       };
       var form = {
@@ -914,14 +922,18 @@
         whiteboardFirst: controls.whiteboardOnly,
         whiteboardSidecar: controls.whiteboardSidecar,
         computerUseAccess: controls.computerUse,
-        curlAccess: controls.curlAccess,
-        // Per-session explicit slot grants; the snapshot keeps none without curl access.
-        curlSlotGrants: controls.curlAccess && controls.curlSlotGrants ? controls.curlSlotGrants.slice() : [],
+        curlSlotGrants: controls.curlSlotGrants ? controls.curlSlotGrants.slice() : [],
         extChatAccess: controls.extChat,
         dashboardControl: controls.dashboardControl
       };
       // Omit the pre-router field on daemons that do not advertise support.
       if (draft && draft.state.preRouterSupported) form.userMessagePreRouter = controls.userMessagePreRouter;
+      // Only a draft whose daemon advertised the remote grant can turn it on;
+      // the preflight rechecks the profile before anything is sent.
+      if (controls.computerUseRemote === true) {
+        form.computerUseRemoteAccess = true;
+        form.computerUseRemoteProfile = controls.computerUseRemoteProfile;
+      }
       // Omit workflow_mode when following workspace default or unsupported.
       if (wmCapable() && P.workflowMode) form.workflowMode = P.workflowMode;
       // A touched posture is kept even while support is unknown; the forced

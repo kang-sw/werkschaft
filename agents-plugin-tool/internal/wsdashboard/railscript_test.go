@@ -481,16 +481,37 @@ check("computer use access opt-in emitted only when explicitly true", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true }
 ]);
-check("curl access opt-in emitted only when explicitly true", [
-  R.leadBody("/w/r", { harness: "claude", curlAccess: false }),
-  R.leadBody("/w/r", { harness: "claude", curlAccess: "yes" }),
-  R.leadBody("/w/r", { harness: "claude", curlAccess: true }),
-  R.leadBody("/w/r", { harness: "claude", level: "read-only", curlAccess: true })
+check("remote computer use emits the access/profile pair only together and never false or null", [
+  R.leadBody("/w/r", { harness: "claude" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: false, computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true, computerUseRemoteProfile: "" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true, computerUseRemoteProfile: null }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: "yes", computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true, computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: true, computerUseRemoteAccess: true, computerUseRemoteProfile: "mac-mini" })
 ], [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
-  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_access: true },
-  { root: "/w/r", harness: "claude", plugin_isolation: "default", permission_level: "read-only", curl_access: true }
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_remote_access: true, computer_use_remote_profile: "wsl-build" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true, computer_use_remote_access: true, computer_use_remote_profile: "mac-mini" }
+]);
+check("slot grants are independent of obsolete curl access", [
+  R.leadBody("/w/r", { harness: "claude", curlAccess: true }),
+  R.leadBody("/w/r", { harness: "claude", curlSlotGrants: [] }),
+  R.leadBody("/w/r", { harness: "claude", curlSlotGrants: ["gh:ci"] }),
+  R.leadBody("/w/r", { harness: "claude", curlAccess: false, curlSlotGrants: ["gl:deploy"] })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_slot_grants: ["gh:ci"] },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_slot_grants: ["gl:deploy"] }
 ]);
 check("whiteboard_sidecar only with whiteboard_first true", [
   R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true }),
@@ -1169,6 +1190,7 @@ function rpBtn(cls) { return mk("button", cls); }
 function gIcon(name) { var e = mk("svg", "i"); e.setAttribute("data-icon", name); return e; }
 var rpIds = 0;
 function rpId() { return "rp-" + (++rpIds); }
+function rpPop() { return mk("div", "rpop"); }
 
 var WsRail = window.WsRail;
 var doc = {

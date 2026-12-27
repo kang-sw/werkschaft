@@ -204,7 +204,7 @@ function probe() {
     assert.equal(hydration.topics,36); assert.equal(hydration.stubs,0); assert.ok(hydration.docked);
     assert.equal(hydration.canonical,36); assert.equal(hydration.entries,36);
     assert.ok(hydration.frameSources>=36, 'every canonical panel retains its frame source');
-    await f.evaluate(() => {__docked.querySelectorAll('details').forEach(d => {d.open=true;});});
+    await f.evaluate(() => {__docked.querySelectorAll('details').forEach(d => {d.open=true;}); __docked.querySelectorAll('div.entry-panel').forEach(p => window.wbPanel.setOpen(p,true));});
     // The dock attaches before its first height commit. Initial Mermaid draws
     // can still resize the reader's row by 160px independently of pagination.
     await f.waitForFunction(() => {

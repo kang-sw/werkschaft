@@ -74,7 +74,9 @@ const tip = name => `${topic(name)} .sb-tip`;
     // A dependency still uses click-to-pin and its original dialog semantics.
     // Scroll closes popovers by design; settle Playwright's automatic scroll
     // before testing the click, rather than racing its deferred scroll event.
-    await p.locator(`${topic('narrow')} .dbtn`).first().scrollIntoViewIfNeeded();
+    // A trial click scrolls exactly as the click will; scrollIntoViewIfNeeded
+    // leaves the button under the sticky bar, so the click would scroll again.
+    await p.locator(`${topic('narrow')} .dbtn`).first().click({ trial: true });
     await p.waitForTimeout(200);
     await p.locator(`${topic('narrow')} .dbtn`).first().click();
     assert.equal(await p.locator(`${topic('narrow')} .dbtn`).first().getAttribute('aria-expanded'), 'true');
@@ -90,7 +92,12 @@ const tip = name => `${topic(name)} .sb-tip`;
     }, now);
     for (const content of scripts) await capture.addScriptTag({ content });
     for (const theme of ['light', 'dark']) {
-      await capture.evaluate(t => document.documentElement.setAttribute('data-theme', t), theme);
+      await capture.evaluate(t => {
+        document.documentElement.setAttribute('data-theme', t);
+        // The previous dependency capture can leave the first badge offscreen.
+        // Reset before the screenshot so hover won't scroll and dismiss its own tip.
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }, theme);
       const fit = await capture.locator(topic('narrow')).evaluate(n => {
         const bar = n.querySelector('.tbar'), title = bar.querySelector('.tname');
         const items = [title, ...bar.querySelectorAll('.tlead > .dw, .wb-state-pill, .tago, .tnote-toggle')];
@@ -109,7 +116,7 @@ const tip = name => `${topic(name)} .sb-tip`;
       assert(await capture.locator(tip('over')).evaluate(n => n.matches(':popover-open')));
       await capture.keyboard.press('Escape');
       await capture.locator(topic('over') + ' .topic-state').evaluate(n => n.blur());
-      await capture.locator(`${topic('narrow')} .dbtn`).first().scrollIntoViewIfNeeded();
+      await capture.locator(`${topic('narrow')} .dbtn`).first().click({ trial: true });
       await capture.waitForTimeout(200);
       await capture.locator(`${topic('narrow')} .dbtn`).first().click();
       const dependency = capture.locator(`${topic('narrow')} .dw:not(.topic-state):not(.wbtk) .pop`);

@@ -169,12 +169,12 @@ func TestCutoverWindowsRotatedMalformedAsideNames(t *testing.T) {
 // uncorroborated shapes never become killable. Fake rows use host
 // separators (see file comment) so filepath.Base agrees everywhere.
 func TestCutoverWindowsRotatedCensusInspectParityAndReproof(t *testing.T) {
-	stateDir := t.TempDir()
+	stateDir := filepath.Join(t.TempDir(), "dashboard")
 	fake := newCutoverFakeBackend(9999, cutoverTestOwnUser)
 	installCutoverFake(t, fake)
 	own := cutoverTestOwnUser
 
-	binDir := filepath.Join(stateDir, "dashboard", "bin")
+	binDir := filepath.Join(stateDir, "bin")
 	canonicalPath := filepath.Join(binDir, cutoverCanonicalDashboardExe)
 	asidePath := filepath.Join(binDir, cutoverRotatedTestAside)
 

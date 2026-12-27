@@ -138,10 +138,13 @@ type Record struct {
 	// ConvHistoryAccess opts this lead session into the conv.* conversation
 	// history MCP tools. Additive top-level member (T0).
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
-	// ComputerUseAccess is the live top-level lead desktop-control opt-in.
+	// ComputerUseAccess is the live top-level lead local desktop-control opt-in.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
-	// CurlAccess is the live top-level lead HTTP access opt-in.
-	CurlAccess bool `json:"curl_access,omitempty"`
+	// ComputerUseRemoteAccess is the live top-level lead remote desktop-control
+	// opt-in, bound to the exec.lock_profiles entry ComputerUseRemoteProfile
+	// names (never set without it). Additive members (T0).
+	ComputerUseRemoteAccess  bool   `json:"computer_use_remote_access,omitempty"`
+	ComputerUseRemoteProfile string `json:"computer_use_remote_profile,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
 	// CurlSlotGrants are the immutable HTTP auth slot IDs this top-level lead
@@ -419,7 +422,10 @@ type Record struct {
 	// MCPExtChatAccess retains the process-start discovery snapshot on rejoin (T0).
 	MCPExtChatAccess     []string `json:"mcp_ext_chat_access,omitempty"`
 	MCPComputerUseAccess bool     `json:"mcp_computer_use_access,omitempty"`
-	MCPConvHistoryAccess bool     `json:"mcp_conv_history_access,omitempty"`
+	// MCPComputerUseRemoteAccess snapshots the remote desktop-control bit at
+	// the launch that drew MCPToken (discovery on rejoin). Additive (T0).
+	MCPComputerUseRemoteAccess bool `json:"mcp_computer_use_remote_access,omitempty"`
+	MCPConvHistoryAccess       bool `json:"mcp_conv_history_access,omitempty"`
 	// MCPDashboardControl snapshots DashboardControlAccess at the launch that
 	// drew MCPToken so a daemon restart rejoining the running process keeps
 	// the exact attach-time effective state. Cleared by forgetMCP. Additive (T0).

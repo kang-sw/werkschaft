@@ -40,6 +40,10 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			return m.contextUsage(l)
 		}
 		if l.Response.RequestID == claudeCommandsAsk && m.lead() {
+			// The harness has answered, so it has read its --mcp-config.
+			if !replayInit && l.Response.Subtype == "success" {
+				m.mcpConfig.Cleanup("initialize")
+			}
 			return m.initialized(l)
 		}
 	case "control_request":
@@ -77,6 +81,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			}
 			return []Event{{Retry: &r}}
 		case "init":
+			if !replayInit {
+				m.mcpConfig.Cleanup("system_init")
+			}
 			var init claudeInit
 			if json.Unmarshal(line, &init) != nil {
 				return []Event{{Fatal: errors.New("launch refused: unreadable claude init message")}}

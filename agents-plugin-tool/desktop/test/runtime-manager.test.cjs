@@ -7,13 +7,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { EventEmitter } = require('node:events');
 const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
 const { RuntimeManager, QUARANTINE_CAP, notice: runtimeManagerNotice, POST_FLOOR_RETAIN_MESSAGE } = require('../electron/runtime-manager.cjs');
+const { WATCH_MS, WATCH_SIGNAL_DEBOUNCE_MS, WATCH_SIGNAL_COOLDOWN_MS, RELOAD_PASSIVE_POLL_MS,
+  RELOAD_PASSIVE_BACKOFF_AFTER_MS } = require('../electron/runtime-manager-helpers.cjs');
 const { LOCAL_CHANNELS, CONNECT_PAGE, installLocalPages } = require('../electron/local-pages.cjs');
 const lkg = require('../electron/lkg.cjs');
 const { freezePlan, validatePlan } = require('../electron/remote-lock-rescue.cjs');
-const { PLATFORM, BINARY, World, autoClock, stageRuntime, json } = require('./runtime-harness.cjs');
+const { PLATFORM, BINARY, World, autoClock, manualClock, stageRuntime, json } = require('./runtime-harness.cjs');
 const ep = require('../electron/daemon-endpoint.cjs');
 const { FakeIpcMain, FakeWebContents, FakeWindow } = require('./e1-fakes.cjs');
 
@@ -97,6 +100,7 @@ function setup(t, options = {}) {
       fetch: world.fetch, spawn: world.spawn, now: clock.now, timers: clock.timers, random: () => 0.5,
       log: message => logs.push(message), python: async () => options.python ?? true,
       daemonRecover, cutoverProcessTools: syntheticCutoverTools,
+      watchDir: () => ({ close() {} }), // no real file events under a fake clock
       setCookie: async cookie => { cookies.push(cookie); return true; }, ...(options.manager || {}), ...extra,
     });
     manager.on('runtime-update', state => states.push(state));
@@ -283,12 +287,12 @@ test('a failed bundled start falls back to the LKG stage and clears stale startu
   assert.equal(manager.startupProgress(), null);
   assert.equal(localPages.startupProgress(), null);
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'metadata', seq: 2, total: 7 },
+    { stage: 'metadata', seq: 2, total: 7, locale: 'en' },
     null,
   ]);
   contents.emit('did-finish-load');
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'metadata', seq: 2, total: 7 },
+    { stage: 'metadata', seq: 2, total: 7, locale: 'en' },
     null,
   ], 'connect-view reload during silent LKG fallback must not replay failed candidate progress');
 
@@ -342,12 +346,12 @@ test('a started bundled candidate that fails settle clears stale progress when e
   assert.equal(manager.startupProgress(), null);
   assert.equal(localPages.startupProgress(), null);
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'server', seq: 5, total: 7 },
+    { stage: 'server', seq: 5, total: 7, locale: 'en' },
     null,
   ]);
   contents.emit('did-finish-load');
   assert.deepEqual(contents.sentOn(LOCAL_CHANNELS.STARTUP_PROGRESS), [
-    { stage: 'server', seq: 5, total: 7 },
+    { stage: 'server', seq: 5, total: 7, locale: 'en' },
     null,
   ]);
 
@@ -1115,11 +1119,11 @@ test('connect forwards startup-progress events, clears on connected without wait
   assert.equal(result.version, '0.50.1-dev');
   assert.equal(s.manager.startupProgress(), null);
   assert.deepEqual(progressEvents, [
-    { stage: 'lock', seq: 1, total: 7 },
-    { stage: 'metadata', seq: 2, total: 7 },
-    { stage: 'subsystems', seq: 3, total: 7 },
-    { stage: 'agents', seq: 4, total: 7 },
-    { stage: 'server', seq: 5, total: 7 },
+    { stage: 'lock', seq: 1, total: 7, locale: 'en' },
+    { stage: 'metadata', seq: 2, total: 7, locale: 'en' },
+    { stage: 'subsystems', seq: 3, total: 7, locale: 'en' },
+    { stage: 'agents', seq: 4, total: 7, locale: 'en' },
+    { stage: 'server', seq: 5, total: 7, locale: 'en' },
     null,
   ]);
   assert.deepEqual(s.events, [
@@ -1147,7 +1151,7 @@ test('connect forwards startup-progress events, clears on connected without wait
   await assert.rejects(failing.manager.connect(), { code: 'launch-failed' });
   assert.equal(failing.manager.startupProgress(), null);
   assert.deepEqual(failEvents, [
-    { stage: 'lock', seq: 1, total: 7 },
+    { stage: 'lock', seq: 1, total: 7, locale: 'en' },
     null,
   ]);
 });
@@ -1172,8 +1176,8 @@ test('connect forwards Go cutover stages with seq 0 verbatim, never as malformed
   const result = await s.manager.connect();
   assert.equal(result.version, '0.50.1-dev');
   assert.deepEqual(progressEvents, [
-    { stage: 'cutover', seq: 0, total: 0 },
-    { stage: 'cutover-recovered', seq: 0, total: 0 },
+    { stage: 'cutover', seq: 0, total: 0, locale: 'en' },
+    { stage: 'cutover-recovered', seq: 0, total: 0, locale: 'en' },
     null,
   ]);
 });
@@ -2764,4 +2768,474 @@ test('the shared stop path keeps its single probe unless ordinary Full Quit asks
   assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null });
   assert.deepEqual(daemon.calls.reads, [1500]);
   assert.deepEqual(probeModes(s), ['short']);
+});
+
+// ---- external-reload read-only probe ----------------------------------------
+// startReloadProbe follows a daemon that went away. The clock is manual, so
+// each poll is one fired timer, and firing it resolves when that poll ended.
+
+const HINT = { pid: 777, port: 42000, boot_id: 'boot-b' };
+
+function reloadSetup(t, { alive = [], refuseLaunch = true } = {}) {
+  const live = new Set(alive), clock = manualClock(), started = clock.now();
+  const probes = [], reloadStates = [], readies = [], recovers = [];
+  // Answers a startup-status poll by port; the fake world answers the rest.
+  let statusAnswer = () => { throw new TypeError('fetch failed'); };
+  const s = setup(t, { clock, manager: {
+    isPidAlive: pid => live.has(pid),
+    fetch: async (url, options) => {
+      const target = new URL(url);
+      if (target.pathname !== '/api/daemon/startup-status') return s.world.fetch(url, options);
+      probes.push({ port: Number(target.port), method: (options && options.method) || 'GET', at: clock.now() - started });
+      return statusAnswer(Number(target.port));
+    },
+  } });
+  const { manager, world } = s;
+  if (refuseLaunch) world.onStart = () => assert.fail('the probe launched a daemon');
+  const recover = manager.recover.bind(manager);
+  manager.recover = (...args) => { recovers.push(clock.now() - started); return recover(...args); };
+  manager.on('reload-state', state => reloadStates.push({ at: clock.now() - started, ...state }));
+  manager.on('reload-ready', result => readies.push(result));
+  t.after(() => manager.stopReloadProbe());
+  // The first poll runs without a timer; it ends by scheduling the next one.
+  const start = async (options = { lastPort: 41000 }) => {
+    const loop = manager.startReloadProbe(options);
+    for (let turn = 0; !loop.cancelled && loop.timer === null; turn++) {
+      assert.ok(turn < 1000, 'the first poll never ended');
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    return loop;
+  };
+  // Runs every poll due by `ms` after the start.
+  const until = async ms => {
+    while (clock.pending().length && clock.pending()[0].at - started <= ms) await clock.fireNext();
+  };
+  const hint = value => {
+    const file = path.join(world.dashboard, 'startup.json');
+    if (value) fs.writeFileSync(file, JSON.stringify(value)); else fs.rmSync(file, { force: true });
+  };
+  // The daemon keeps its PID and endpoint.json but stops answering /health.
+  const drain = () => { const { pid } = world.run({ version: '0.57.0' }); live.add(pid); world.daemon = null; return pid; };
+  return { ...s, live, clock, probes, reloadStates, readies, recovers, start, until, hint, drain,
+    answer: fn => { statusAnswer = fn; }, modes: () => reloadStates.map(({ mode, stage, reason }) => [mode, stage, reason]) };
+}
+
+test('reload probe: a live startup.json is polled at the fast cadence without spending recover()', async t => {
+  const s = reloadSetup(t, { alive: [HINT.pid] });
+  s.hint(HINT);
+  let status = { ready: false, pid: HINT.pid, boot_id: HINT.boot_id, stage: 'lock', seq: 1, total: 7 };
+  s.answer(() => json(200, status));
+  const loop = await s.start();
+  assert.equal(s.manager.startReloadProbe({ lastPort: 1 }), loop, 'a running loop is reused');
+  assert.deepEqual(s.manager.reloadState(), { mode: 'reloading', stage: 'lock', seq: 1, total: 7, reason: null });
+  assert.equal(s.clock.pending()[0].ms, 600);
+  status = { ...status, stage: 'agents', seq: 4 };
+  await s.until(12_000);
+  assert.deepEqual(s.probes.map(p => p.at), Array.from({ length: 21 }, (_, i) => i * 600));
+  assert.ok(s.probes.every(p => p.port === HINT.port && p.method === 'GET'));
+  assert.deepEqual(s.modes(), [['reloading', 'lock', null], ['reloading', 'agents', null]], 'only changes are emitted');
+  assert.deepEqual(s.recovers, []);
+  assert.equal(s.manager._recovery, null, 'the recover() burst is untouched');
+  assert.equal(s.world.starts.length, 0);
+  // The daemon finished starting: endpoint.json appears and it is pinned.
+  const daemon = s.world.run({ version: '0.57.1' });
+  await s.until(12_600);
+  assert.deepEqual(s.readies.map(r => r.version), ['0.57.1']);
+  assert.equal(s.manager.pinned().origin, `http://127.0.0.1:${daemon.port}`);
+  assert.equal(s.manager.reloadState(), null);
+  assert.equal(s.clock.pending().length, 0, 'the loop stops at the pin');
+  assert.equal(s.manager._recovery, null);
+});
+
+test('reload probe: a dead PID\'s startup.json counts as absent and does not hold back the grace', async t => {
+  const s = reloadSetup(t);
+  s.hint(HINT);
+  s.manager.recover = async () => { s.recovers.push(1); throw new Error('no daemon'); };
+  await s.start();
+  assert.deepEqual(s.modes(), [['indeterminate', null, null]]);
+  await s.until(4499);
+  assert.deepEqual(s.recovers, []);
+  assert.ok(s.probes.length > 0 && s.probes.every(p => p.port === 41000), 'the dead hint\'s port is never asked');
+  await s.until(4800);
+  assert.equal(s.recovers.length, 1);
+});
+
+test('reload probe: a draining daemon is never launched over; it fails at 25 s and keeps polling', async t => {
+  const s = reloadSetup(t);
+  const pid = s.drain();
+  await s.start();
+  assert.deepEqual(s.modes(), [['draining', null, null]]);
+  await s.until(24_999);
+  assert.deepEqual(s.modes(), [['draining', null, null]], 'well past the 4.5 s grace');
+  await s.until(25_200);
+  assert.deepEqual(s.modes(), [['draining', null, null], ['failed', null, 'timeout']]);
+  assert.equal(s.reloadStates[1].at, 25_200, 'the first poll at or past the window');
+  assert.equal(s.clock.pending()[0].ms, 2000, 'passive polling goes on');
+  const polled = s.world.requests.length;
+  await s.until(35_200);
+  assert.ok(s.world.requests.length > polled);
+  // Even once the old PID is gone, passive polling launches nothing.
+  s.live.delete(pid);
+  await s.until(60_000);
+  assert.equal(s.manager.reloadState().mode, 'failed', 'passive polls keep the failed state');
+  assert.deepEqual(s.recovers, []);
+  assert.equal(s.world.starts.length, 0);
+});
+
+test('reload probe: the grace starts when the draining PID exits, then recover() runs once', async t => {
+  const s = reloadSetup(t);
+  const pid = s.drain();
+  s.manager.recover = async () => {
+    s.recovers.push(1);
+    s.manager.emit('startup-progress', { stage: 'metadata', seq: 2, total: 7 });
+    throw new Error('launch refused');
+  };
+  await s.start();
+  await s.until(6000);
+  s.live.delete(pid);
+  await s.until(6000 + 600 + 4499);
+  assert.deepEqual(s.recovers, []);
+  await s.until(6000 + 600 + 4800);
+  assert.equal(s.recovers.length, 1);
+  assert.deepEqual(s.modes(), [
+    ['draining', null, null], ['indeterminate', null, null], ['reloading', 'metadata', null], ['failed', null, 'launch refused'],
+  ]);
+  assert.equal(s.manager.listenerCount('startup-progress'), 0, 'the mirror goes with its recover()');
+  await s.until(60_000);
+  assert.equal(s.recovers.length, 1, 'one automatic launch attempt per reload');
+});
+
+test('reload probe: a live startup.json restarts the grace', async t => {
+  const s = reloadSetup(t);
+  s.manager.recover = async () => { s.recovers.push(1); throw new Error('no daemon'); };
+  await s.start();
+  await s.until(3000);
+  s.live.add(HINT.pid);
+  s.hint(HINT);
+  await s.until(6000);
+  s.hint(null);
+  await s.until(6600 + 4499);
+  assert.deepEqual(s.recovers, []);
+  await s.until(6600 + 4800);
+  assert.equal(s.recovers.length, 1);
+});
+
+test('reload probe: with nothing left running, its one recover() launches the bundled daemon', async t => {
+  const alive = new Set(), states = [];
+  const s = setup(t, { manager: { isPidAlive: pid => alive.has(pid) } });
+  const started = s.clock.now();
+  s.manager.on('reload-state', ({ mode, stage }) => states.push([mode, stage]));
+  t.after(() => s.manager.stopReloadProbe());
+  const ready = new Promise(resolve => s.manager.once('reload-ready', resolve));
+  s.manager.startReloadProbe({ lastPort: 41000 });
+  const result = await ready;
+  assert.equal(result.source, 'bundled');
+  assert.equal(s.world.starts.length, 1);
+  assert.equal(s.manager._recovery.count, 1);
+  assert.ok(s.clock.now() - started >= 4500);
+  assert.deepEqual(states, [['indeterminate', null]]);
+  assert.equal(s.manager._reloadProbe, null);
+});
+
+test('reload probe: an old or unbound daemon is an indeterminate wait, not an error', async t => {
+  const refuse = name => () => { throw Object.assign(new Error(name), { name }); };
+  for (const [label, answer] of [
+    ['401', () => json(401, { error: 'unauthorized' })],
+    ['404', () => json(404, { error: 'not found' })],
+    ['refused', () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }],
+    ['timeout', refuse('TimeoutError')],
+  ]) {
+    // Found through a live startup.json, and through the last known port.
+    for (const hinted of [true, false]) {
+      const s = reloadSetup(t, { alive: [HINT.pid] });
+      if (hinted) s.hint(HINT);
+      s.answer(answer);
+      await s.start();
+      await s.until(4200);
+      assert.deepEqual(s.modes(), [['indeterminate', null, null]], `${label} hinted=${hinted}`);
+      assert.ok(s.probes.every(p => p.port === (hinted ? HINT.port : 41000)), label);
+      assert.equal(s.probes.length, 8, label);
+      assert.deepEqual(s.recovers, [], label);
+      s.manager.stopReloadProbe();
+      assert.equal(s.clock.pending().length, 0, 'stop clears the timer');
+    }
+  }
+});
+
+test('reload probe: a daemon that comes up after the 25 s failure is pinned by passive polling', async t => {
+  const s = reloadSetup(t);
+  s.drain();
+  await s.start();
+  await s.until(26_000);
+  assert.equal(s.manager.reloadState().mode, 'failed');
+  await s.until(90_000);
+  assert.deepEqual(s.readies, []);
+  const daemon = s.world.run({ version: '0.57.1' });
+  await s.until(92_000);
+  assert.deepEqual(s.readies.map(r => [r.version, r.origin]), [['0.57.1', `http://127.0.0.1:${daemon.port}`]]);
+  assert.equal(s.manager.pinned().version, '0.57.1');
+  assert.equal(s.manager.failure(), null);
+  assert.equal(s.clock.pending().length, 0);
+  assert.deepEqual(s.recovers, []);
+  assert.equal(s.world.starts.length, 0);
+});
+
+test('reload probe: passiveOnly polls slowly and never recovers; an ordinary connect ends the loop', async t => {
+  const s = reloadSetup(t);
+  await s.start();
+  const passive = await s.start({ lastPort: 41000, passiveOnly: true });
+  assert.equal(s.clock.pending().length, 1, 'the earlier loop is replaced');
+  assert.equal(s.clock.pending()[0].ms, 2000);
+  await s.until(60_000);
+  assert.deepEqual(s.recovers, []);
+  assert.deepEqual(s.modes(), [['indeterminate', null, null]]);
+  s.world.run({ version: '0.57.1' });
+  assert.equal((await s.manager.connect()).version, '0.57.1');
+  assert.equal(passive.cancelled, true);
+  assert.equal(s.clock.pending().length, 0);
+  assert.deepEqual(s.readies, [], 'connect() reports through its own result');
+});
+
+test('reload probe: stopping it while a pin is being finished pins and announces nothing', async t => {
+  const s = reloadSetup(t);
+  s.world.run({ version: '0.57.1' });
+  let entered, release, finishing;
+  const cookieAsked = new Promise(resolve => { entered = resolve; });
+  s.manager.setCookie = () => new Promise(resolve => { release = resolve; entered(); });
+  const finish = s.manager._finish.bind(s.manager);
+  s.manager._finish = (...args) => (finishing = finish(...args));
+  s.manager.startReloadProbe({ lastPort: 41000, passiveOnly: true });
+  await cookieAsked;
+  s.manager.stopReloadProbe();
+  release(true);
+  await assert.rejects(finishing, { code: 'aborted' });
+  assert.equal(s.manager.pinned(), null);
+  assert.deepEqual([s.events, s.readies], [[], []]);
+  assert.equal(s.clock.pending().length, 0);
+});
+
+test('reload probe: passive polling backs off to the watch cadence after two minutes', async t => {
+  assert.equal(RELOAD_PASSIVE_BACKOFF_AFTER_MS, 120_000);
+  const s = reloadSetup(t);
+  await s.start({ lastPort: 41000, passiveOnly: true });
+  await s.until(119_999);
+  assert.equal(s.clock.pending()[0].ms, RELOAD_PASSIVE_POLL_MS);
+  await s.until(144_000);
+  assert.deepEqual(s.probes.map(p => p.at).slice(-5), [118_000, 120_000, 128_000, 136_000, 144_000]);
+  assert.equal(s.clock.pending()[0].ms, WATCH_MS);
+  // A late daemon is still picked up.
+  s.world.run({ version: '0.57.1' });
+  await s.until(152_000);
+  assert.deepEqual(s.readies.map(r => r.version), ['0.57.1']);
+
+  // After a failed recovery window the two minutes count from the failure.
+  const failed = reloadSetup(t);
+  failed.drain();
+  await failed.start();
+  await failed.until(25_200 + 119_999);
+  assert.equal(failed.clock.pending()[0].ms, RELOAD_PASSIVE_POLL_MS);
+  await failed.until(25_200 + 120_000);
+  assert.equal(failed.clock.pending()[0].ms, WATCH_MS);
+});
+
+// ---- fast external-reload detection -------------------------------------------
+// The endpoint-directory watcher and nudgeWatch() ask for a health check long
+// before the WATCH_MS timer. The watcher is a fake; the clock is manual.
+
+async function watchSetup(t, extra = {}) {
+  const watchers = [], clock = manualClock();
+  const watchDir = (dir, listener) => {
+    const watcher = Object.assign(new EventEmitter(), {
+      dir, closed: 0, close() { watcher.closed++; }, fire: name => listener('rename', name),
+    });
+    watchers.push(watcher);
+    return watcher;
+  };
+  const s = setup(t, { clock, manager: { watchDir, ...(extra.manager || {}) } });
+  s.world.run({ version: '0.57.0' });
+  await s.manager.connect();
+  t.after(() => s.manager.stopWatch());
+  s.manager.startWatch();
+  const base = s.world.requests.length;
+  const dir = path.join(s.manager._pinned.daemon.root, 'dashboard'); // the canonical cache root
+  return { ...s, watchers, dir, checks: () => s.world.requests.slice(base).filter(r => r.path === '/health').length,
+    lost: () => s.events.filter(e => e[0] === 'lost').length, waits: () => clock.pending().map(timer => timer.ms) };
+}
+
+test('watch signal: a changed endpoint.json or startup.json reports a dead daemon within the debounce', async t => {
+  assert.ok(WATCH_SIGNAL_DEBOUNCE_MS === 50 && WATCH_SIGNAL_DEBOUNCE_MS * 100 < WATCH_MS);
+  for (const name of ['endpoint.json', 'startup.json', null, undefined]) {
+    const s = await watchSetup(t);
+    assert.deepEqual(s.watchers.map(w => w.dir), [s.dir]);
+    const started = s.clock.now();
+    s.world.stop();
+    s.watchers[0].fire(name);
+    assert.equal(s.checks(), 0, 'debounced');
+    await s.clock.fireNext();
+    assert.equal(s.clock.now() - started, WATCH_SIGNAL_DEBOUNCE_MS, String(name));
+    assert.deepEqual(s.events.at(-1), ['lost', 'Dashboard stopped responding'], String(name));
+    assert.equal(s.manager.pinned(), null);
+    // Nothing is pinned any more: later signals wait for the probe's pin.
+    s.watchers[0].fire(name);
+    assert.deepEqual(s.waits(), [WATCH_MS]);
+  }
+});
+
+test('watch signal: other files cost no check, and a healthy daemon ignores a spurious signal', async t => {
+  const s = await watchSetup(t);
+  for (const name of ['daemon.log', 'ws-meta.db', 'ws-meta.db-wal', 'ws-meta.db-shm', 'endpoint.json.tmp', 'last-running-executable.json']) {
+    s.watchers[0].fire(name);
+  }
+  assert.deepEqual([s.waits(), s.checks()], [[WATCH_MS], 0]);
+  for (const name of ['endpoint.json', 'startup.json']) {
+    s.watchers[0].fire(name);
+    await s.clock.fireNext();
+  }
+  assert.deepEqual([s.checks(), s.lost()], [2, 0]);
+  assert.equal(s.manager.pinned().version, '0.57.0');
+});
+
+test('nudgeWatch coalesces signals, keeps the cooldown and does nothing without a watched pin', async t => {
+  const s = await watchSetup(t);
+  for (let i = 0; i < 5; i++) s.manager.nudgeWatch();
+  assert.deepEqual(s.waits(), [WATCH_SIGNAL_DEBOUNCE_MS, WATCH_MS]);
+  await s.clock.fireNext();
+  assert.equal(s.checks(), 1);
+  s.manager.nudgeWatch();
+  assert.equal(s.waits()[0], WATCH_SIGNAL_COOLDOWN_MS, 'at most one signal check per cooldown');
+  await s.clock.fireNext();
+  assert.equal(s.checks(), 2);
+  // A wall clock set back an hour does not hold signals back for an hour.
+  s.manager.now = () => s.clock.now() - 3_600_000;
+  s.manager.nudgeWatch();
+  assert.equal(s.waits()[0], WATCH_SIGNAL_COOLDOWN_MS);
+  await s.clock.fireNext();
+  s.manager.now = s.clock.now;
+
+  for (const field of ['_connecting', '_applying', '_reloadProbe']) {
+    const before = s.manager[field];
+    s.manager[field] = field === '_connecting' ? Promise.resolve() : field === '_applying' ? true : { cancelled: false, timer: null };
+    s.manager.nudgeWatch();
+    s.manager[field] = before;
+    assert.deepEqual(s.waits(), [WATCH_MS], field);
+  }
+  s.manager.stopWatch();
+  s.manager.nudgeWatch();
+  assert.deepEqual(s.waits(), [], 'no watch');
+});
+
+test('watch checks are single-flight: requests during one make exactly one more', async t => {
+  const s = await watchSetup(t);
+  const answers = [];
+  s.manager._pinned.daemon.isHealthy = () => new Promise(resolve => answers.push(resolve));
+  s.manager.nudgeWatch();
+  const running = s.clock.fireNext();
+  assert.equal(answers.length, 1);
+  for (let i = 0; i < 3; i++) {
+    s.manager.nudgeWatch();
+    await s.clock.fireNext();
+  }
+  while (s.clock.pending()[0].ms !== WATCH_MS) await s.clock.fireNext();
+  await s.clock.fireNext(); // the WATCH_MS tick joins the running check too
+  assert.equal(answers.length, 1);
+  answers[0](true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(answers.length, 2, 'one follow-up');
+  answers[1](false);
+  await running;
+  assert.equal(answers.length, 2);
+  assert.equal(s.lost(), 1, 'the follow-up sees the change the first check missed');
+});
+
+test('stopWatch closes the watcher, drops a pending signal and mutes a running check', async t => {
+  const s = await watchSetup(t);
+  s.manager.nudgeWatch();
+  s.manager.stopWatch();
+  assert.deepEqual(s.waits(), []);
+  assert.equal(s.watchers[0].closed, 1);
+  assert.deepEqual([s.manager._watchWatcher, s.manager._watchWatcherDir, s.manager._watchSignalTimer], [null, null, null]);
+  s.watchers[0].fire('endpoint.json');
+  assert.deepEqual(s.waits(), []);
+
+  // Full Quit stops the watch while the daemon goes away on request.
+  s.manager.startWatch();
+  assert.equal(s.watchers.length, 2);
+  let answer;
+  s.manager._pinned.daemon.isHealthy = () => new Promise(resolve => { answer = resolve; });
+  s.manager.nudgeWatch();
+  const running = s.clock.fireNext();
+  s.manager.nudgeWatch();
+  s.manager.stopWatch();
+  answer(false);
+  await running;
+  assert.equal(s.lost(), 0);
+  assert.deepEqual(s.waits(), []);
+});
+
+test('the endpoint watcher follows the pinned root and fails open to the timer', async t => {
+  const s = await watchSetup(t);
+  await s.manager.connect();
+  assert.equal(s.watchers.length, 1, 'the same root keeps its watcher');
+  const root = path.join(s.world.base, 'other');
+  const moved = { root, url: 'http://127.0.0.1:41999/', origin: 'http://127.0.0.1:41999', version: '0.57.0', endpoint: { port: 41999 },
+    browserCookie: async () => null, isCurrent: async () => true, isHealthy: async () => false };
+  await s.manager._finish({ daemon: moved, refusal: null, candidate: null }, { lastLaunched: null, dashboard: path.join(root, 'dashboard') });
+  assert.deepEqual(s.watchers.map(w => [w.dir, w.closed]), [[s.dir, 1], [path.join(root, 'dashboard'), 0]]);
+
+  s.watchers[1].emit('error', Object.assign(new Error('gone'), { code: 'EPERM' }));
+  assert.equal(s.watchers[1].closed, 1);
+  assert.equal(s.manager._watchWatcher, null);
+  assert.deepEqual(s.waits(), [WATCH_MS]);
+  await s.clock.fireNext();
+  assert.equal(s.lost(), 1, 'the timer still finds the loss');
+
+  const refused = setup(t, { clock: manualClock(), manager: {
+    watchDir: () => { throw Object.assign(new Error('no watches left'), { code: 'ENOSPC' }); },
+  } });
+  refused.world.run({ version: '0.57.0' });
+  await refused.manager.connect();
+  refused.manager.startWatch();
+  refused.world.stop();
+  await refused.clock.fireNext();
+  assert.deepEqual(refused.events.at(-1), ['lost', 'Dashboard stopped responding']);
+  refused.manager.stopWatch();
+});
+
+test('forceQuitAll suspends watch nudges and timer loss while the helper runs', async t => {
+  let resolveHelper;
+  const s = await watchSetup(t, {
+    manager: { daemonRecover: () => new Promise(resolve => { resolveHelper = resolve; }) },
+  });
+  const quitting = s.manager.forceQuitAll();
+  s.world.stop();
+  s.watchers[0].fire('endpoint.json');
+  s.manager.nudgeWatch();
+  assert.deepEqual(s.waits(), [WATCH_MS], 'no signal timer armed while forceQuitAll runs');
+  await s.clock.fireNext();
+  assert.equal(s.lost(), 0, 'watch tick muted during forceQuitAll');
+  assert.ok(s.manager.pinned(), 'pin preserved until helper outcome is known');
+  resolveHelper({ ok: true });
+  const outcome = await quitting;
+  assert.equal(outcome.ok, true);
+  assert.equal(s.manager.pinned(), null);
+  assert.equal(s.lost(), 0);
+  assert.deepEqual(s.waits(), []);
+
+  // On failure, watch resumes and detects a dead daemon on the next signal.
+  let resolveFail;
+  const s2 = await watchSetup(t, {
+    manager: { daemonRecover: () => new Promise(resolve => { resolveFail = resolve; }) },
+  });
+  const failed = s2.manager.forceQuitAll();
+  s2.world.stop();
+  s2.watchers[0].fire('endpoint.json');
+  assert.equal(s2.lost(), 0);
+  resolveFail({ ok: false, sub_reason: 'helper_failed' });
+  const failOut = await failed;
+  assert.equal(failOut.ok, false);
+  assert.ok(s2.manager.pinned());
+  s2.watchers[0].fire('endpoint.json');
+  await s2.clock.fireNext();
+  assert.equal(s2.lost(), 1);
+  s2.manager.stopWatch();
 });

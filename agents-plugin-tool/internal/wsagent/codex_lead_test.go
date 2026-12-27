@@ -405,10 +405,11 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	h, f := newCodexLeadHarness(t)
 	// This test explicitly exercises the package environment override.
 	h.opts.environ = nil
+	account := filepath.Join(t.TempDir(), "account")
 	previousEnviron := environ
 	t.Cleanup(func() { environ = previousEnviron })
 	environ = func() []string {
-		return append(slices.Clone(leadDaemonEnv), "CODEX_HOME=/synthetic/account", "CODEX_THREAD_ID=parent", "CODEX_API_KEY=parent-secret", "PI_SESSION_ID=parent", "ORCA_SESSION_KEY=parent", "KEEP_ME=yes")
+		return append(slices.Clone(leadDaemonEnv), "CODEX_HOME="+account, "CODEX_THREAD_ID=parent", "CODEX_API_KEY=parent-secret", "PI_SESSION_ID=parent", "ORCA_SESSION_KEY=parent", "KEEP_ME=yes")
 	}
 	manual := &leadManualRender{text: "# Synthetic workflow manual\n\nBinding test instructions"}
 	h.opts.LeadManual = manual.render
@@ -430,7 +431,7 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	if !slices.Equal(spawn.Argv, []string{exe, "app-server"}) || !sameDir(spawn.Cwd, h.root) || spawn.Mode != "pipe" {
 		t.Fatalf("sustained stdio process: %+v", spawn)
 	}
-	if _, ok := spawn.Env[EnvMCPSessionToken]; ok || spawn.Env["CODEX_HOME"] != "/synthetic/account" || spawn.Env["KEEP_ME"] != "yes" || len(rec.MCPToken) != 64 {
+	if _, ok := spawn.Env[EnvMCPSessionToken]; ok || spawn.Env["CODEX_HOME"] != account || spawn.Env["KEEP_ME"] != "yes" || len(rec.MCPToken) != 64 {
 		t.Fatalf("harness home and no environment token: %v", spawn.Env)
 	}
 	for _, name := range []string{"CODEX_THREAD_ID", "CODEX_API_KEY", "PI_SESSION_ID", "ORCA_SESSION_KEY", "CLAUDECODE", "WS_MAILBOX"} {

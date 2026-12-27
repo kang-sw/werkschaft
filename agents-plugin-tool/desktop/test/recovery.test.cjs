@@ -12,6 +12,7 @@ const vm = require('node:vm');
 const uiDir = path.resolve(__dirname, '../ui');
 const indexHtml = fs.readFileSync(path.join(uiDir, 'index.html'), 'utf8');
 const recoveryJs = fs.readFileSync(path.join(uiDir, 'recovery.js'), 'utf8');
+const { splashStrings } = require('../electron/i18n.cjs');
 
 class FakeElement {
   constructor(tag, { k, act, notice = false, hidden = false } = {}) {
@@ -173,6 +174,8 @@ function createHarness({
   userActivation = { isActive: true },
   initialUpdateBridge = false,
   early = {},
+  locale,
+  strings,
 } = {}) {
   const dom = buildDom();
   const posted = [];
@@ -184,6 +187,8 @@ function createHarness({
   // The preload's werkschaftLocal: action() plus the two replaying listeners.
   // `early` holds values pushed before recovery.js registered.
   const local = {
+    locale,
+    strings,
     action(act) {
       if (transportThrows) throw new Error('transport closed');
       posted.push(act);
@@ -206,9 +211,11 @@ function createHarness({
     Element: FakeElement,
     navigator: userActivation === undefined ? {} : { userActivation },
     document: {
+      documentElement: { lang: 'en' },
       querySelectorAll(selector) {
         if (selector === '[data-k]') return Object.values(dom.el);
         if (selector === '[data-notice]') return dom.notices;
+        if (selector === '[data-act]') return dom.actions;
         return [];
       },
       addEventListener(type, fn) {
@@ -277,6 +284,89 @@ test('initial state shows idle and hides failure, blocked, diag, and update befo
   assert.equal(h.el.update.nextElementSibling, h.el.diag);
   assert.equal(h.timers.length, 1);
   assert.equal(h.timers[0].ms, 1500);
+});
+
+test('the connect view opens in a neutral connecting state and never asks for a manual Retry', () => {
+  // The markup is what paints before recovery.js runs.
+  assert.match(indexHtml, /data-k="idleTitle">Connecting to your dashboard…</);
+  assert.match(indexHtml, /data-k="idleCopy">Starting or attaching to the background service\.</);
+  const stale = /Connect to your dashboard|Choose Connection/;
+  assert.doesNotMatch(indexHtml, stale);
+  assert.doesNotMatch(recoveryJs, stale);
+  const h = createHarness();
+  const connecting = (when) => {
+    assert.equal(h.el.idle.hidden, false, when);
+    assert.equal(h.el.idleTitle.textContent, 'Connecting to your dashboard…', when);
+    assert.equal(h.el.idleCopy.textContent, 'Waiting for the background service to become ready.', when);
+    assert.equal(h.el.idleCopy.hidden, false, when);
+    assert.equal(h.el.startupProgress.hidden, true, when);
+  };
+  connecting('initial load');
+  h.ctx.__werkschaftStartupProgress(null);
+  connecting('null progress without a prior stage');
+  h.ctx.__werkschaftStartupProgress({ stage: 'server', seq: 5, total: 7 });
+  h.ctx.__werkschaftStartupProgress(null);
+  connecting('progress cleared');
+});
+
+const STAGE_NAMES = ['lock', 'metadata', 'subsystems', 'agents', 'server', 'index', 'ready', 'cutover', 'cutover-recovered'];
+const LOCALIZED = {
+  en: { step: 'Step 1 of 7', retry: 'Retry', logs: 'Open Logs', lock: 'Acquiring daemon lock' },
+  ko: { step: '7단계 중 1단계', retry: '다시 시도', logs: '로그 열기', lock: '백그라운드 서비스 잠금 확보 중' },
+};
+
+function assertLocalized(h, locale) {
+  const strings = splashStrings(locale), expected = LOCALIZED[locale];
+  assert.equal(h.ctx.document.documentElement.lang, locale);
+  const labels = { retry: strings.retry, 'copy-diagnostics': strings.copyDiagnostics, 'open-logs': strings.openLogs };
+  assert.equal(labels.retry, expected.retry);
+  assert.equal(labels['open-logs'], expected.logs);
+  for (const act of Object.keys(labels)) assert.ok(h.actions.some((button) => button.dataset.act === act), act);
+  for (const button of h.actions) assert.equal(button.textContent, labels[button.dataset.act], button.dataset.act);
+  assert.equal(strings.stages.lock, expected.lock);
+  STAGE_NAMES.forEach((stage, i) => {
+    // The cutover stages carry seq 0 on the wire and stay indeterminate.
+    const seq = i < 7 ? i + 1 : 0;
+    h.ctx.__werkschaftStartupProgress({ stage, seq, total: 7 });
+    assert.equal(h.el.idleTitle.textContent, strings.startingTitle);
+    assert.equal(h.el.startupLabel.textContent, strings.stages[stage], stage);
+    assert.equal(h.el.startupStep.hidden, seq === 0, stage);
+    assert.equal(h.el.startupStep.textContent, seq ? expected.step.replace('1', String(seq)) : '', stage);
+  });
+  for (const stage of ['custom-stage', 'constructor']) {
+    h.ctx.__werkschaftStartupProgress({ stage, seq: null, total: null });
+    assert.equal(h.el.startupLabel.textContent, strings.stageFallback, stage);
+  }
+  h.ctx.__werkschaftStartupProgress(null);
+  assert.equal(h.el.idleTitle.textContent, strings.connectingTitle);
+  assert.equal(h.el.idleCopy.textContent, strings.connectingCopy);
+}
+
+test('the connect view renders every stage, the step counter and the buttons in en and ko', () => {
+  assert.equal(splashStrings('en').copyDiagnostics, 'Copy Diagnostics');
+  assert.equal(splashStrings('ko').copyDiagnostics, '진단 정보 복사');
+  for (const locale of ['en', 'ko']) {
+    assertLocalized(createHarness({ locale, strings: splashStrings(locale) }), locale);
+    // The page's built-in copy must equal the catalog the shell sends.
+    assertLocalized(createHarness({ locale }), locale);
+  }
+  assertLocalized(createHarness({ locale: 'ko-KR' }), 'ko');
+  assertLocalized(createHarness({ locale: 'fr-FR' }), 'en');
+  assertLocalized(createHarness({ transport: false }), 'en');
+});
+
+test('a locale on a progress push relabels the page in place', () => {
+  const h = createHarness({ locale: 'en', strings: splashStrings('en') });
+  h.ctx.__werkschaftStartupProgress({ stage: 'lock', seq: 1, total: 7, locale: 'ko' });
+  assert.equal(h.ctx.document.documentElement.lang, 'ko');
+  assert.equal(h.el.startupLabel.textContent, LOCALIZED.ko.lock);
+  assert.equal(h.el.startupStep.textContent, LOCALIZED.ko.step);
+  assertLocalized(h, 'ko');
+  h.ctx.__werkschaftStartupProgress({ stage: 'lock', seq: 1, total: 7 });
+  assert.equal(h.el.startupLabel.textContent, LOCALIZED.ko.lock, 'a push without a locale keeps the current one');
+  h.ctx.__werkschaftStartupProgress({ stage: 'lock', seq: 1, total: 7, locale: 'en' });
+  assert.equal(h.el.startupStep.textContent, LOCALIZED.en.step);
+  assertLocalized(h, 'en');
 });
 
 test('__werkschaftRecovery renders package error, start failure, LKG variants, and diagnostics', () => {
@@ -655,9 +745,9 @@ test('__werkschaftStartupProgress renders live stages, indeterminate fallback, e
   assert.equal(h.el.startupFill.className, 'progress-fill startup-fill is-indeterminate');
   assert.equal(h.el.startupFill.style.width, '');
 
-  // Clearing with null restores the static idle copy (older-daemon fallback).
+  // Clearing with null restores the neutral connecting copy (older-daemon fallback).
   h.ctx.__werkschaftStartupProgress(null);
-  assert.equal(h.el.idleTitle.textContent, 'Connect to your dashboard');
+  assert.equal(h.el.idleTitle.textContent, 'Connecting to your dashboard…');
   assert.equal(h.el.idleCopy.hidden, false);
   assert.equal(h.el.startupProgress.hidden, true);
   assert.equal(h.el.startupLabel.textContent, '');
@@ -672,7 +762,7 @@ test('__werkschaftStartupProgress renders live stages, indeterminate fallback, e
   assert.equal(h.el.startupProgress.hidden, true);
   h.ctx.__werkschaftRecovery(null);
   assert.equal(h.el.idle.hidden, false);
-  assert.equal(h.el.idleTitle.textContent, 'Connect to your dashboard');
+  assert.equal(h.el.idleTitle.textContent, 'Connecting to your dashboard…');
   assert.equal(h.el.idleCopy.hidden, false);
   assert.equal(h.el.startupProgress.hidden, true);
 });

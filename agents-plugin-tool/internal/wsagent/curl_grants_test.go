@@ -218,7 +218,7 @@ func TestCurlSlotGrantsChildAndCompanionExclusion(t *testing.T) {
 	a := curlSlotTestID(1)
 	ch, _ := agentLeadHarness(t)
 	ch.runner.SetCurlSlotValidator(newFakeCurlSlots(a).Grantable)
-	parent := ch.lead(BackendClaude, LeadOptions{PermissionMode: "auto", CurlAccess: true, CurlSlotGrants: []string{a}})
+	parent := ch.lead(BackendClaude, LeadOptions{PermissionMode: "auto", CurlSlotGrants: []string{a}})
 	if !slices.Equal(parent.CurlSlotGrants, []string{a}) {
 		t.Fatalf("parent: %v", parent.CurlSlotGrants)
 	}
@@ -536,11 +536,11 @@ func TestCurlSlotGrantsSettingsRefuseBeforeElevation(t *testing.T) {
 	assertUnchanged := func(label string) {
 		t.Helper()
 		st := h.state(id)
-		if st.CurlAccess || st.DashboardControlAccess || st.PermissionLevel != PermissionReadOnly || st.CurlSlotGrants != nil {
-			t.Fatalf("%s: partial elevation: curl=%v dashboard=%v level=%s grants=%v", label, st.CurlAccess, st.DashboardControlAccess, st.PermissionLevel, st.CurlSlotGrants)
+		if st.DashboardControlAccess || st.PermissionLevel != PermissionReadOnly || st.CurlSlotGrants != nil {
+			t.Fatalf("%s: partial elevation: dashboard=%v level=%s grants=%v", label, st.DashboardControlAccess, st.PermissionLevel, st.CurlSlotGrants)
 		}
 		rec, err := h.readRecord(id)
-		if err != nil || rec.CurlAccess || rec.DashboardControlAccess || rec.CurlSlotGrants != nil {
+		if err != nil || rec.DashboardControlAccess || rec.CurlSlotGrants != nil {
 			t.Fatalf("%s: persisted partial elevation: %+v %v", label, rec.CurlSlotGrants, err)
 		}
 	}
@@ -570,8 +570,8 @@ func TestCurlSlotGrantsSettingsRefuseBeforeElevation(t *testing.T) {
 	if res := request("settings/permission", []string{x}); res.status != http.StatusOK {
 		t.Fatalf("valid: %d %s", res.status, res.body)
 	}
-	if st := h.state(id); !st.CurlAccess || st.PermissionLevel != PermissionWorkdirWrite || !slices.Equal(st.CurlSlotGrants, []string{x}) {
-		t.Fatalf("valid request: curl=%v level=%s grants=%v", st.CurlAccess, st.PermissionLevel, st.CurlSlotGrants)
+	if st := h.state(id); st.PermissionLevel != PermissionWorkdirWrite || !slices.Equal(st.CurlSlotGrants, []string{x}) {
+		t.Fatalf("valid request: level=%s grants=%v", st.PermissionLevel, st.CurlSlotGrants)
 	}
 }
 
@@ -831,7 +831,7 @@ func TestGrantCurlSlotRefusesChild(t *testing.T) {
 	a := curlSlotTestID(1)
 	ch, _ := agentLeadHarness(t)
 	ch.runner.SetCurlSlotValidator(newFakeCurlSlots(a).Grantable)
-	parent := ch.lead(BackendClaude, LeadOptions{PermissionMode: "auto", CurlAccess: true})
+	parent := ch.lead(BackendClaude, LeadOptions{PermissionMode: "auto"})
 	spawned, err := ch.runner.AgentSpawn(ch.caller(parent), AgentSpawnRequest{Prompt: "child", Tier: "claude.small", Authority: "read-only"})
 	if err != nil {
 		t.Fatal(err)

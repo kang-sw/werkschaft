@@ -232,13 +232,33 @@ type IndexOptions struct {
 // memory: an owned, un-ended session beats now. It calls OwnedLive, so the
 // caller must not hold x.mu (the runner's lock is above the index's).
 func (x *Index) effective(reg Registration, now time.Time) Registration {
+	var nowStamp string
+	reg, _ = x.effectiveWithStamp(reg, now, &nowStamp)
+	return reg
+}
+
+// effectiveWithStamp is effective for a pass over many rows at one now: the
+// first owned row formats *nowStamp and later rows reuse it. It also reports
+// whether the runner owns the row. Callers must not hold x.mu.
+func (x *Index) effectiveWithStamp(reg Registration, now time.Time, nowStamp *string) (Registration, bool) {
 	if x.opts.ClosedAt != nil {
 		reg = registrationClosedAt(reg, x.opts.ClosedAt(reg.ReplyID))
 	}
 	if x.opts.OwnedLive != nil && reg.EndedAt == "" && x.opts.OwnedLive(reg.ReplyID) {
-		reg.HeartbeatAt = now.UTC().Format(time.RFC3339)
+		if *nowStamp == "" {
+			*nowStamp = now.UTC().Format(time.RFC3339)
+		}
+		reg.HeartbeatAt = *nowStamp
+		return reg, true
 	}
-	return reg
+	return reg, false
+}
+
+// rfc3339Year reports whether now's UTC year fits RFC3339's four digits, so a
+// stamp formatted from now parses back and an owned row is live without it.
+func rfc3339Year(now time.Time) bool {
+	year := now.UTC().Year()
+	return year >= 0 && year <= 9999
 }
 
 // Index is the daemon's view of the registered sessions, rebuilt from disk
@@ -703,14 +723,21 @@ func (x *Index) RefreshClock() {
 	}
 	x.mu.Unlock()
 	var due []string
+	var nowStamp string
+	nowYearValid := rfc3339Year(now)
 	for _, row := range rows {
 		id, s, stale := row.id, row.s, row.stale
-		s.Registration = x.effective(s.Registration, now)
+		var ownedLive bool
+		s.Registration, ownedLive = x.effectiveWithStamp(s.Registration, now, &nowStamp)
 		// Only a transition is due: a live entry that aged out, a lifecycle
 		// change, or a snapshot clock that crossed its stale deadline. An entry
 		// already read as stale and unchanged is cold; a writer that resumes
 		// rewrites its registration, which Refresh re-reads.
-		if s.EndedAt == "" && (s.Live != s.Registration.Live(now) || s.Lifecycle != DeriveSessionLifecycle(s.Registration, s.Hidden, now) || stale != row.was) {
+		if s.EndedAt != "" {
+			continue
+		}
+		live := ownedLive && nowYearValid || s.Registration.Live(now)
+		if s.Live != live || s.Lifecycle != deriveSessionLifecycleWithLive(s.Registration, s.Hidden, live) || stale != row.was {
 			due = append(due, id)
 		}
 	}
@@ -890,8 +917,13 @@ func (x *Index) purge(replyID string) error {
 		defer func() { x.lanesMu.Lock(); x.unhold(replyID, l); x.lanesMu.Unlock() }()
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		for _, path := range paths {
-			if err := os.RemoveAll(path); err != nil {
+		for i, path := range paths {
+			err := os.RemoveAll(path)
+			if i == 0 {
+				// The hot directory: forget even after a partial removal.
+				forgetRegistration(RegistrationPath(x.opts.Dir, replyID))
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -1106,7 +1138,8 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 	now := x.opts.Now()
 	var eff Registration
 	if keep {
-		eff = x.effective(*reg, now)
+		var nowStamp string
+		eff, _ = x.effectiveWithStamp(*reg, now, &nowStamp)
 		reg = &eff
 	}
 
@@ -1147,7 +1180,8 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 		data.SnapshotStaleAt = clock.staleAt
 	}
 	snapshotStale := !data.SnapshotStaleAt.IsZero() && !now.Before(data.SnapshotStaleAt)
-	next := Session{Registration: *reg, Live: reg.Live(now), HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, OpenUnheldAskIDs: data.OpenUnheldAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Hidden: hidden, Lifecycle: DeriveSessionLifecycle(*reg, hidden, now)}
+	live := reg.Live(now)
+	next := Session{Registration: *reg, Live: live, HasBoard: data.HasBoard, CountPolicy: data.CountPolicy, OpenAskIDs: data.OpenAskIDs, OpenUnheldAskIDs: data.OpenUnheldAskIDs, CountUnheldAcks: data.CountUnheldAcks, OpenAckIDs: data.OpenAckIDs, Resumable: data.Resumable, Label: label, SnapshotUpdatedAt: data.SnapshotUpdatedAt, Hidden: hidden, Lifecycle: deriveSessionLifecycleWithLive(*reg, hidden, live)}
 	if x.sessions[replyID] == nil {
 		next.Rev = 1
 		x.putEntryLocked(replyID, &indexEntry{raw: raw, session: next, data: data, fingerprint: data.Fingerprint, snapshotStaleAt: data.SnapshotStaleAt, snapshotStale: snapshotStale, validatedAt: now})
@@ -1294,11 +1328,14 @@ func (x *Index) sessionRows() iter.Seq[Session] {
 }
 
 func (x *Index) projectRows(rows []*indexRow, now time.Time, yield func(Session) bool) {
+	var nowStamp string
+	nowYearValid := rfc3339Year(now)
 	for _, row := range rows {
 		s := *row.current.Load()
-		s.Registration = x.effective(s.Registration, now)
-		s.Live = s.Registration.Live(now)
-		s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, now)
+		var ownedLive bool
+		s.Registration, ownedLive = x.effectiveWithStamp(s.Registration, now, &nowStamp)
+		s.Live = ownedLive && nowYearValid || s.Registration.Live(now)
+		s.Lifecycle = deriveSessionLifecycleWithLive(s.Registration, s.Hidden, s.Live)
 		if !yield(s) {
 			return
 		}
@@ -1332,9 +1369,11 @@ func (x *Index) session(replyID string, promote bool) (Session, bool) {
 	}
 	if ok {
 		now := x.opts.Now()
-		s.Registration = x.effective(s.Registration, now)
-		s.Live = s.Registration.Live(now)
-		s.Lifecycle = DeriveSessionLifecycle(s.Registration, s.Hidden, now)
+		var nowStamp string
+		var ownedLive bool
+		s.Registration, ownedLive = x.effectiveWithStamp(s.Registration, now, &nowStamp)
+		s.Live = ownedLive && rfc3339Year(now) || s.Registration.Live(now)
+		s.Lifecycle = deriveSessionLifecycleWithLive(s.Registration, s.Hidden, s.Live)
 	}
 	return s, ok
 }

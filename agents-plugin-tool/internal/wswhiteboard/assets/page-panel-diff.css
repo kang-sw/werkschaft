@@ -45,6 +45,8 @@ del.pdg-w, .pdg-pop del { color: color-mix(in srgb, var(--pdg-del) 80%, var(--wb
 .pdg-chip .n.m { color: var(--pdg-mod); }
 .pdg-chip .n.wb-pdg-del { color: var(--pdg-del); }
 .pdg-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 45%, transparent); color: var(--wb-primary); }
+/* A narrow header keeps the counts; the chip's title still names the compared version. */
+@container (max-width: 440px) { .entry-panel-tools > .pdg-chip { gap: 4px; padding: 0 6px; } .entry-panel-tools > .pdg-chip > span:not(.n) { display: none; } }
 .pdg-note { display: none; }
 .entry-panel.pdg-on > .pdg-note { display: flex; }
 .pdg-note button { border: 0; padding: 0; background: none; color: var(--wb-primary); font-weight: 600; font-size: 11.5px; cursor: pointer; }

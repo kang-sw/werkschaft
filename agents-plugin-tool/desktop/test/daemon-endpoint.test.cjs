@@ -839,3 +839,92 @@ test('rescue legacy: an unflagged recheck that succeeds returns plain stopped, n
   assert.equal(countSeen(s.state, 'POST /shutdown '), 0, 'no legacy drain after a successful recheck');
   assert.equal(countSeen(s.state, 'POST /shutdown/all?'), 0, 'no modern flag on a legacy daemon');
 });
+
+test('isPidAlive: a signal-0 answer or EPERM is alive; ESRCH and a bad PID are not', () => {
+  const calls = [];
+  const kill = code => (pid, signal) => { calls.push([pid, signal]); if (code) throw Object.assign(new Error(code), { code }); };
+  assert.equal(ep.isPidAlive(4242, kill(null)), true);
+  assert.equal(ep.isPidAlive(4242, kill('EPERM')), true);
+  assert.equal(ep.isPidAlive(4242, kill('ESRCH')), false);
+  assert.deepEqual(calls, [[4242, 0], [4242, 0], [4242, 0]], 'only signal 0 is ever sent');
+  for (const pid of [0, -1, 1.5, NaN, '4242', null, undefined]) assert.equal(ep.isPidAlive(pid, kill(null)), false, String(pid));
+  assert.equal(calls.length, 3, 'a bad PID is never signalled');
+  assert.equal(ep.isPidAlive(process.pid), true);
+});
+
+test('readStartupHint: a complete startup.json, else null', (t) => {
+  const root = tmp(t, 'werkschaft-hint-');
+  assert.equal(ep.readStartupHint(root), null, 'no dashboard folder');
+  fs.mkdirSync(path.join(root, 'dashboard'));
+  assert.equal(ep.readStartupHint(root), null, 'no file');
+  const write = text => fs.writeFileSync(path.join(root, 'dashboard', 'startup.json'), text);
+  const hint = { pid: 777, port: 42000, boot_id: 'boot-b', started_at: '2026-12-27T00:00:00Z' };
+  write(JSON.stringify({ ...hint, boot_id: ' boot-b ', token: 'ignored' }));
+  assert.deepEqual(ep.readStartupHint(root), hint);
+  write(JSON.stringify({ ...hint, started_at: undefined }));
+  assert.deepEqual(ep.readStartupHint(root), { ...hint, started_at: null });
+  for (const key of ['pid', 'port', 'boot_id']) {
+    write(JSON.stringify({ ...hint, [key]: undefined }));
+    assert.equal(ep.readStartupHint(root), null, `missing ${key}`);
+  }
+  for (const bad of [{ pid: 0 }, { pid: '777' }, { port: 0 }, { port: 65536 }, { boot_id: '  ' }, { boot_id: 7 }]) {
+    write(JSON.stringify({ ...hint, ...bad }));
+    assert.equal(ep.readStartupHint(root), null, JSON.stringify(bad));
+  }
+  for (const text of ['', '{"pid":777', 'null', '[]', '"x"']) {
+    write(text);
+    assert.equal(ep.readStartupHint(root), null, text);
+  }
+  const padded = size => { const text = JSON.stringify(hint); return text + ' '.repeat(size - text.length); };
+  write(padded(64 * 1024));
+  assert.deepEqual(ep.readStartupHint(root), hint);
+  write(padded(64 * 1024 + 1));
+  assert.equal(ep.readStartupHint(root), null, 'past 64 KiB');
+  for (const none of [null, '', 7]) assert.equal(ep.readStartupHint(none), null);
+});
+
+test('probeStartupStatus reads the status route without a credential', async (t) => {
+  const { state, io } = await dashboard(t);
+  let status = { ready: false, stage: ' agents ', seq: 4, total: 7, label: 'Reattaching', pid: 777, boot_id: 'boot-b' };
+  state.route = (req, send) => { if (req.url !== '/api/daemon/startup-status') return false; send(200, status); return true; };
+  const probe = options => ep.probeStartupStatus(io.fetch, state.port, options);
+  const expected = { ok: true, status: 200, ready: false, stage: 'agents', seq: 4, total: 7, label: 'Reattaching',
+    pid: 777, boot_id: 'boot-b', remote_bridge: null };
+  assert.deepEqual(await probe(), expected);
+  assert.deepEqual(await probe({ expectedPid: 777, expectedBootId: 'boot-b' }), expected);
+  const [seen] = state.seen;
+  assert.equal(seen.method, 'GET');
+  assert.equal(seen.headers.authorization, undefined);
+  assert.equal(seen.headers.cookie, undefined);
+  for (const mismatch of [{ expectedPid: 778 }, { expectedBootId: 'boot-c' }]) {
+    assert.deepEqual(await probe(mismatch), { ok: false, kind: 'mismatch', status: 200 });
+  }
+  status = { ...status, ready: true, stage: 'ready', seq: 7, remote_bridge: { state: 'degraded', detail: 'dropped' } };
+  assert.deepEqual(await probe(), { ...expected, ready: true, stage: 'ready', seq: 7, remote_bridge: { state: 'degraded' } });
+  status = { ready: true, pid: 777, boot_id: 'boot-b', remote_bridge: 'up' };
+  assert.deepEqual(await probe(), { ...expected, ready: true, stage: '', seq: null, total: null, label: '' });
+  for (const bad of [null, [], {}, { ...status, ready: 'yes' }, { ...status, pid: 0 }, { ...status, boot_id: ' ' }]) {
+    status = bad;
+    assert.deepEqual(await probe(), { ok: false, kind: 'invalid', status: 200 }, JSON.stringify(bad));
+  }
+});
+
+test('probeStartupStatus names each way an older or absent daemon answers', async (t) => {
+  const { state, io } = await dashboard(t);
+  let answer;
+  state.route = (_req, send) => { send(...answer); return true; };
+  for (const [status, kind] of [[401, 'unauthorized'], [404, 'unsupported'], [403, 'forbidden'], [500, 'http-error']]) {
+    answer = [status, { error: 'x' }];
+    assert.deepEqual(await ep.probeStartupStatus(io.fetch, state.port), { ok: false, kind, status });
+  }
+  answer = [200, null, '<!doctype html>'];
+  assert.deepEqual(await ep.probeStartupStatus(io.fetch, state.port), { ok: false, kind: 'invalid', status: 200 });
+  const failing = error => ep.probeStartupStatus(async () => { throw error; }, 42000);
+  const named = name => Object.assign(new Error(name), { name });
+  assert.deepEqual(await failing(named('TimeoutError')), { ok: false, kind: 'timeout' });
+  assert.deepEqual(await failing(named('AbortError')), { ok: false, kind: 'timeout' });
+  assert.deepEqual(await failing(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } })), { ok: false, kind: 'refused' });
+  assert.deepEqual(await failing(new TypeError('fetch failed')), { ok: false, kind: 'error' });
+  const unused = () => assert.fail('no request for a bad port');
+  for (const port of [0, 65536, null, '42000']) assert.deepEqual(await ep.probeStartupStatus(unused, port), { ok: false, kind: 'invalid-port' });
+});

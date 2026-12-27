@@ -95,7 +95,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     assert.equal(await page.evaluate(() => window.WsBoardAnchor.key()), 't:destination', 'selection survives the settled viewport');
     const landed = await panel.evaluate(p => {
       const r = p.getBoundingClientRect();
-      return { folded: !p.open && !p.hasAttribute('data-open'),
+      return { folded: !p.hasAttribute('data-open'),
         topic: p.closest('section.topic')?.dataset.topic,
         inView: r.top >= 0 && r.top < innerHeight && r.height > 0,
         paged: !!p.closest('.closed-page') };

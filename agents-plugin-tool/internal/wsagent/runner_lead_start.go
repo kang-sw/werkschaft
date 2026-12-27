@@ -369,10 +369,13 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	c.setStatus(func() { c.convHistoryAccessEffective = convHistoryEffective })
 	c.r.markMCPConvHistoryAccess(rec.ReplyID, convHistoryEffective)
 	computerUseEffective := leadComputerUseAccess(rec, attach, durable)
-	c.setStatus(func() { c.computerUseAccessEffective = computerUseEffective })
+	computerUseRemoteEffective := leadComputerUseRemoteAccess(rec, attach, durable)
+	c.setStatus(func() {
+		c.computerUseAccessEffective = computerUseEffective
+		c.computerUseRemoteAccessEffective = computerUseRemoteEffective
+	})
 	c.r.markMCPComputerUseAccess(rec.ReplyID, computerUseEffective)
-	// Curl discovery follows the live opt-in, including held-process rejoin.
-	c.r.markMCPCurlAccess(rec.ReplyID, rec.topLevelInteractiveLead() && rec.CurlAccess)
+	c.r.markMCPComputerUseRemoteAccess(rec.ReplyID, computerUseRemoteEffective)
 	cutover = spec.ExecCutover
 	if durable || life.RestartLeadOnPermissionChange {
 		spec.PermissionLevel = level
@@ -627,6 +630,7 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 		if s := spec.MCPSession; s != nil && !durable {
 			rec.MCPExtChatAccess = slices.Clone(extChatEffective)
 			rec.MCPComputerUseAccess = computerUseEffective
+			rec.MCPComputerUseRemoteAccess = computerUseRemoteEffective
 			rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = s.Token, s.URL, mcpEnv, id, convHistoryEffective, dashboardControlEffective
 			rec.MCPToolset = companionMCPToolset(rec.CompanionRole)
 		}

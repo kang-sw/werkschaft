@@ -156,6 +156,10 @@ func (c composerExec) Job(replyID, execID string) (wsdashboard.ComposerJob, erro
 // Jobs lists the lead's own jobs, memory only, with no output tails.
 func (c composerExec) Jobs(owner string) []execjob.HostedSummary { return c.hosted.Jobs(owner) }
 
+// RunningRows copies every running job's row, whoever owns it, from memory.
+// The task manager reads them in process; they are never sent to the browser.
+func (c composerExec) RunningRows() []execjob.HostedJobRow { return c.hosted.RunningRows() }
+
 // ReadOutput is one bounded offset read of the lead's own job's merged output.
 func (c composerExec) ReadOutput(owner, id string, from int64, limit int) (execjob.HostedOutput, error) {
 	return c.hosted.ReadOutput(owner, id, from, limit)

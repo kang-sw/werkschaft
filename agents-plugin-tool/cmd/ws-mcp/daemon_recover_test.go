@@ -39,6 +39,10 @@ type daemonRecoverRecorder struct {
 	forceCarry         []wsproctree.KnownIncarnation
 	terminateSurvivors []wsproctree.Survivor
 	terminateErr       error
+	// Options each process seam received.
+	forceOpts     []wsproctree.CutoverOptions
+	captureOpts   []wsproctree.CutoverOptions
+	terminateOpts []wsproctree.CutoverOptions
 }
 
 func daemonRecoverFakeDeps(rec *daemonRecoverRecorder) daemonRecoverDeps {
@@ -54,8 +58,9 @@ func daemonRecoverFakeDeps(rec *daemonRecoverRecorder) daemonRecoverDeps {
 		readEndpoint: func(string) (wsdashboard.Endpoint, error) {
 			return wsdashboard.Endpoint{}, errors.New("synthetic absent endpoint")
 		},
-		forceStop: func(_ context.Context, _ string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error) {
+		forceStop: func(_ context.Context, _ string, carry []wsproctree.KnownIncarnation, opts wsproctree.CutoverOptions) ([]wsproctree.Survivor, error) {
 			rec.forceCalls++
+			rec.forceOpts = append(rec.forceOpts, opts)
 			rec.forceCarry = carry
 			rec.heldAtForce = rec.held
 			return rec.forceSurvivors, rec.forceErr
@@ -73,12 +78,14 @@ func daemonRecoverFakeDeps(rec *daemonRecoverRecorder) daemonRecoverDeps {
 			}
 			return fn()
 		},
-		captureStarters: func(context.Context, string) ([]wsproctree.StalledStarter, []wsproctree.KnownIncarnation, error) {
+		captureStarters: func(_ context.Context, _ string, opts wsproctree.CutoverOptions) ([]wsproctree.StalledStarter, []wsproctree.KnownIncarnation, error) {
 			rec.captureCalls++
+			rec.captureOpts = append(rec.captureOpts, opts)
 			return rec.starters, rec.carry, rec.captureErr
 		},
-		terminateStarters: func(context.Context, string, []wsproctree.StalledStarter) ([]wsproctree.Survivor, error) {
+		terminateStarters: func(_ context.Context, _ string, _ []wsproctree.StalledStarter, opts wsproctree.CutoverOptions) ([]wsproctree.Survivor, error) {
 			rec.terminateCalls++
+			rec.terminateOpts = append(rec.terminateOpts, opts)
 			return rec.terminateSurvivors, rec.terminateErr
 		},
 	}
@@ -360,7 +367,7 @@ func TestDaemonRecoverRealFloorAdmissionGates(t *testing.T) {
 	newDeps := func(rec *daemonRecoverRecorder) daemonRecoverDeps {
 		return daemonRecoverDeps{
 			candidateVersion: "0.56.0",
-			forceStop: func(_ context.Context, _ string, carry []wsproctree.KnownIncarnation) ([]wsproctree.Survivor, error) {
+			forceStop: func(_ context.Context, _ string, carry []wsproctree.KnownIncarnation, _ wsproctree.CutoverOptions) ([]wsproctree.Survivor, error) {
 				rec.forceCalls++
 				rec.forceCarry = carry
 				rec.heldAtForce = rec.held

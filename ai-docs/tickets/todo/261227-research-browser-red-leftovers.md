@@ -32,11 +32,11 @@ it. A real product fault gets its own ticket.
 |---|---|---|
 | TestRailRowMetaBrowser | On the approval row at 200 px the harness badge passes the right edge of its link | Log the link edge, badge edge, chip width and tail width, and take a picture |
 | TestSessionSwapBrowser | One more observed node after the first swap, then flat | List the observed targets before and after the first swap |
-| TestOverlayBrokerPairedBrowser, second half | Escape does not shrink the maximized panel | Log the focused element and the panel state just before Escape |
+| TestOverlayBrokerPairedBrowser, second half | Escape does not shrink the maximized panel: in the shell pass, `[data-ws-overlay-expanded]` is still there 20 s after the key (`overlay-broker-paired.browser.cjs:96`). Now steady: red 6 of 6 alone on `0af157f866`, from load 4 up | Log the focused element and the panel state just before Escape |
 | TestPreviewRegionBrowser/frame_embed_clip | The capture note never becomes visible after the frame's parent is clipped | Run it alone after the Config repair and dump the note's display and position |
 | TestBoardScrollP1FixesBrowser | One layout read where the test wants none | Log a stack trace on that read |
 | TestEphemeralAuditBrowser | The trigger is more than 260 px from the right end of the bottom bar; also red on `c091fb0982`. Leans stale: the locks readout came between them later | Log the distance and the widths of `#locks-trigger`, `.lk-tele` and `#holders-trigger` |
-| TestUnifiedTitlebarBrowser | Red on `86d74e5a4d`; details not collected | Not diagnosed yet |
+| TestUnifiedTitlebarBrowser | On Home at 800 px with win32 window controls, the drag area `.tb-drag` (393 to 540 or 662 px) covers the button `#tkh-team` in the page frame (533 to 621 px), in dark and in light. Red 6 of 6 alone on `0af157f866`; it passed at `b6490014ee` | Log the reserved rectangles the page frame reports and the time of each report. The right edge of the drag area differs between runs, so check whether the test reads it before the last report arrives |
 
 Added from shard 1. The first two may be product faults a user can meet; settle them first.
 
@@ -72,7 +72,7 @@ Added from the first repair batch (`261227-chore-browser-test-stale-expectations
 
 Changed by the same batch:
 
-- TestOverlayBrokerPairedBrowser: the second half passes alone (2.71 s) and timed out once in a batch of seven tests. The Escape fix `f3890a6b45` landed afterwards, so repeat the batch once before any other work.
+- TestOverlayBrokerPairedBrowser: the second half passed alone (2.71 s) and timed out once in a batch of seven tests. That no longer holds: on `0af157f866`, which includes the Escape fix `f3890a6b45`, it fails alone every time (see the item above).
 - TestPreviewRegionBrowser: 31 of 32 cases pass after the Config repair; `frame_embed_clip` still fails, so the item above stays.
 
 Added from shard 3 (`ai-docs/ref/261227-browser-red-diagnosis-shard3.md`). The first four may be product faults a user can meet; settle them first.
@@ -93,6 +93,12 @@ Added from shard 3 (`ai-docs/ref/261227-browser-red-diagnosis-shard3.md`). The f
 | TestComposerExecBrowser | An extra POST to `/api/frontend-errors`; the command was not sent as a message | Log the body of that POST. Then assert only that no POST ends in `/message` |
 | TestAppearanceMessengerThemesBrowser | Computed `flow-start` where `flex-start` is wanted; no stylesheet contains `flow-start` | Read the value of a plain `justify-content: flex-start` element in the same Chromium. If equal, accept both words |
 | TestCompanionRigStudioCoauthorBrowser | Red, then pass: waits for `phone_check` after the Unpack click under load 41 | Log the request and response times of `/clips-v2/unpack` in a red run |
+
+Added from the first blocking lane run (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`, `0af157f866`):
+
+| Test | What is seen | Run that settles it |
+|---|---|---|
+| TestSettingsSideChatBrowser | Settings opens, but its search field `[data-settings-search]` is in the page and stays hidden for 15 s (`settings-side-chat.browser.cjs:84`), in all three modes (messenger, avatar, off). Red 6 of 6 alone; it passed in 26 s at `b6490014ee`, and the test has not changed since. The field is static markup and no commit in between touches its markup or CSS directly, so the size or timing of the Settings frame is the first suspect | Alone; on timeout print the rectangle and computed display of the field and each of its parents, the size of the Settings frame, and take a picture. If that does not show the cause, bisect from `b6490014ee` |
 
 Waiting for another decision:
 

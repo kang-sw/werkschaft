@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -181,6 +182,49 @@ func TestDashboardRecordCacheServesUnchangedParts(t *testing.T) {
 	}
 	if c["source_snapshot_cache_hits"] == 0 || c["source_snapshot_cache_misses"] == 0 {
 		t.Errorf("source snapshot counters did not advance: %v", c)
+	}
+}
+
+// TestDashboardSessionSourceLiveSnapshotHits: reads served from a hosted
+// session's in-memory copy count as live hits, not file-cache hits or misses.
+func TestDashboardSessionSourceLiveSnapshotHits(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	_, src := bindDashboardSourceFixture(t, f)
+	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
+	stateDir, err := src.stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := wsdashboard.NewLiveSnapshot(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: time.Now().UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.SetLiveSnapshot(stateDir, reg.ReplyID, live)
+
+	before := src.Counters()
+	if _, ok := before["source_snapshot_cache_live_hits"]; !ok {
+		t.Fatalf("Counters lacks source_snapshot_cache_live_hits: %v", before)
+	}
+	advanced := func(name string, read func()) {
+		t.Helper()
+		previous := src.Counters()["source_snapshot_cache_live_hits"]
+		read()
+		if got := src.Counters()["source_snapshot_cache_live_hits"]; got <= previous {
+			t.Fatalf("%s did not count a live hit: %d -> %d", name, previous, got)
+		}
+	}
+	advanced("ReadSession", func() { readFingerprint(t, src, reg) })
+	advanced("HashLiveStores", func() { src.snapshots.HashLiveStores(io.Discard, stateDir, reg.ReplyID, time.Now()) })
+	advanced("FreshSnapshot", func() {
+		if src.snapshots.FreshSnapshot(stateDir, reg.ReplyID) == nil {
+			t.Fatal("no live snapshot")
+		}
+	})
+	after := src.Counters()
+	for _, k := range []string{"source_snapshot_cache_hits", "source_snapshot_cache_misses"} {
+		if after[k] != before[k] {
+			t.Fatalf("%s moved on live reads: %d -> %d", k, before[k], after[k])
+		}
 	}
 }
 

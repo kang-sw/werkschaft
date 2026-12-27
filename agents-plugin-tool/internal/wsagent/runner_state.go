@@ -127,12 +127,17 @@ type State struct {
 	// ConvHistoryAccess is the persisted opt-in flag for conv.* MCP tools.
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
-	// CurlAccess is the live top-level lead HTTP access opt-in.
-	CurlAccess bool `json:"curl_access,omitempty"`
 	// CurlSlotGrants are the lead's explicit-grant HTTP auth slot IDs.
 	CurlSlotGrants []string `json:"curl_slot_grants,omitempty"`
 	// ComputerUseAccessEffective is the immutable process-start discovery snapshot.
 	ComputerUseAccessEffective bool `json:"computer_use_access_effective,omitempty"`
+	// ComputerUseRemoteAccess and ComputerUseRemoteProfile mirror the live
+	// remote desktop-control opt-in and its bound exec.lock_profiles name;
+	// ComputerUseRemoteAccessEffective is the process-start discovery
+	// snapshot of the remote bit. Additive (T0).
+	ComputerUseRemoteAccess          bool   `json:"computer_use_remote_access,omitempty"`
+	ComputerUseRemoteProfile         string `json:"computer_use_remote_profile,omitempty"`
+	ComputerUseRemoteAccessEffective bool   `json:"computer_use_remote_access_effective,omitempty"`
 	// ConvHistoryAccessEffective is the conv_history_access value bound when
 	// the running process attached its MCP token (matches ConvHistoryAccess
 	// when no process is running).
@@ -372,11 +377,12 @@ func closedState(rec Record) State {
 	}
 	st.PluginWarning = rec.PluginWarning
 	if rec.Lead && rec.Parent == nil {
-		st.CurlAccess = rec.topLevelInteractiveLead() && rec.CurlAccess
 		// Project the durable list as-is: purge scans closed summaries.
 		st.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 		st.ComputerUseAccess = rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = rec.ComputerUseAccess
+		st.ComputerUseRemoteAccess, st.ComputerUseRemoteProfile = rec.computerUseRemote()
+		st.ComputerUseRemoteAccessEffective = st.ComputerUseRemoteAccess
 		st.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(rec.ExtChatAccess)
 	}

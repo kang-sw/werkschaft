@@ -48,7 +48,10 @@
   }
   function openTarget(node, opts) {
     var quiet = !!(opts && opts.quiet);
-    for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS' && !(quiet && p.matches('.entry-panel'))) p.open = true;
+    for (var p = node; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
+    // A target inside a folded panel's body needs that panel open too.
+    var body = !quiet && node.closest('.entry-panel > .entry-body');
+    if (body) setPanelOpen(body.parentElement, true);
     // A folded system event hides behind its fold's system toggle.
     var fold = node.closest('.wb-lfold');
     if (fold && window.wbFold && !node.closest('.wb-entry.agent')) window.wbFold.sys(fold, true);

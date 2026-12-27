@@ -7,6 +7,8 @@
 #                                         whose sorted index is I mod N
 #   ci-test-shard.sh wsdashboard [I N]    internal/wsdashboard whole, or top-level
 #                                         tests whose sorted index is I mod N
+#   ci-test-shard.sh wswhiteboard [I N]   internal/wswhiteboard alone; `rest` still
+#                                         includes it, so never join the two
 #   ci-test-shard.sh rest [I N]           every package except internal/mcp,
 #                                         internal/wsdashboard, and long; when
 #                                         I N are given, selects shard I of N
@@ -15,9 +17,28 @@
 #   ci-test-shard.sh A+B[+C...]          union of whole mcp, wsdashboard, ws-mcp,
 #                                         wsagent, or rest selectors (no I N)
 #   ci-test-shard.sh lite <selector>      run any selector above with -short
+#   ci-test-shard.sh browser <pkg> [I N]  only the browser-tagged tests of
+#                                         wsdashboard, wswhiteboard, ws-mcp, mcp
+#                                         or wsagent; needs a working Playwright
 #   ci-test-shard.sh verify               check full and lite partition coverage
 #
 # Bare selectors use -tags=heavy,browser. Lite uses -tags=browser and -short.
+#
+# The browser lane selects the heavy,browser test inventory minus the heavy one,
+# without the exclusive composite budget gate. It launches Chromium once before
+# discovery and fails when that is impossible, so it never skips for a missing
+# Playwright. Selected names go to selected-tests.log in the log directory.
+#
+# scripts/browser-allow-list.txt names browser tests whose red is excused while
+# their ticket is open. Every entry is checked before any test runs. Unlisted
+# tests run in batches and each needs a verdict; any red among them fails the
+# lane. Each listed test then runs alone, once, under its own watchdog and a
+# fresh shard deadline: its red does not change the exit status, but a build
+# failure, a deadline overrun or a test that never started does. Lane defaults:
+# shard budget 2400s, Go timeout 30m (10m per listed test) and one retry.
+#
+# Every run that executes tests ends with one stderr line counting the skipped
+# browser-tagged tests, or `unknown` when its logs have no per-test records.
 #
 # Linux partitions `all` as separate `mcp`, `wsagent`, `rest`, `ws-mcp`, and
 # `wsdashboard 0..2 3`. Windows uses `mcp 0..5 6`, `ws-mcp 0..1 2`,
@@ -47,19 +68,112 @@ cd "$(dirname "$0")/.."
 # Long jobs retain room for the default 20-minute Go test timeout;
 # WS_SHARD_DEADLINE_SEC overrides both the watchdog budget and Go -timeout.
 shard_budget=840
+# Browser lane defaults. A batch watchdog (30m + 60s) fits the shard budget.
+browser_shard_budget=2400
+browser_go_timeout=30m
+browser_listed_go_timeout=10m
+browser_max_retries=1
+default_max_retries=5
 if [[ "${1:-}" == long || ( "${1:-}" == lite && "${2:-}" == long ) ]]; then
   shard_budget=1320
+elif [[ "${1:-}" == browser ]]; then
+  shard_budget=$browser_shard_budget
+  default_max_retries=$browser_max_retries
 fi
 shard_budget="${WS_SHARD_DEADLINE_SEC:-$shard_budget}"
 shard_deadline=$(( $(date +%s) + shard_budget ))
 phase_tmp="$(mktemp -d)"
-trap 'rm -rf "$phase_tmp"' EXIT
 log_dir="${WS_SHARD_LOG_DIR:-$phase_tmp}"
+
+# Skip report state: 0 runs no tests, 1 is still selecting, 2 runs tests.
+report_skips=0
+test_logs=()
+skip_package=""
+skip_short=""
+skip_partial=""
+# Set while supervise has a child; an exit seen then was not an ordinary one.
+supervising=0
+counter_pid=""
+
+# Print a fixed diagnostic on stderr and keep it with retained shard logs.
+shard_note() {
+  echo "[ci-test-shard] $*" >&2
+  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
+    echo "[ci-test-shard] $*" >>"$log_dir/shard.log"
+  fi
+}
+
+# Register a test log before its run. A reused log directory may hold this name
+# from an earlier run, which must not be printed or counted.
+track_test_log() {
+  rm -f "$1" "${1%.log}.events.log" "${1%.log}.events.binary.log"
+  test_logs+=("$1")
+}
+
+report_browser_skips() {
+  local counts="unknown (no tests ran)"
+  local shape='^(total=[0-9]+ short=[0-9]+ playwright=[0-9]+ other=[0-9]+( partial=true)?|unknown \([^()]+\))$'
+  if (( supervising )); then
+    counts="unknown (interrupted)"
+  elif (( ${#test_logs[@]} > 0 )); then
+    # Background and wait: Bash defers traps behind a foreground command.
+    "$PYTHON_BIN" scripts/ci_browser_skips.py ${skip_short:+--short} ${skip_partial:+--partial} \
+      ${skip_package:+"--package=$skip_package"} "${test_logs[@]}" \
+      >"$phase_tmp/skip-count" 2>/dev/null </dev/null &
+    counter_pid=$!
+    wait "$counter_pid"
+    counter_pid=""
+    counts="$(cat "$phase_tmp/skip-count" 2>/dev/null)"
+    counts="${counts//$'\r'/}"
+    [[ "$counts" =~ $shape ]] || counts="unknown (skip counter failed)"
+  fi
+  shard_note "browser skips: $counts"
+}
+
+# A signal during on_exit stops the counter, cleans up and ends by that signal.
+# Bash 3.2 acts on the self-kill only once the trap returns: an exit here would
+# replace the signal status with an exit code.
+on_exit_signal() {
+  trap '' TERM INT HUP
+  if [[ -n "$counter_pid" ]]; then
+    kill -KILL "$counter_pid" 2>/dev/null
+    wait "$counter_pid" 2>/dev/null
+  fi
+  rm -rf "$phase_tmp"
+  trap - "$1"
+  kill "-$1" $$
+}
+
+# Bash keeps the shard's own exit status when an EXIT trap does not call exit.
+on_exit() {
+  local rc=$?
+  set +e
+  if (( supervising )); then
+    # A signal is already ending the shard and no counter will run: a later one
+    # must neither replace its status nor cut the cleanup short.
+    trap '' TERM INT HUP
+  else
+    trap 'on_exit_signal HUP' HUP
+    trap 'on_exit_signal INT' INT
+    trap 'on_exit_signal TERM' TERM
+  fi
+  trap '' PIPE
+  # Free the large entries first. The logs counted below may be in phase_tmp.
+  rm -rf "$phase_tmp/bin" "$phase_tmp/cache"
+  # Exit 2 while selecting is a usage error, not a test run.
+  if (( report_skips == 2 || (report_skips == 1 && rc != 2) )); then
+    report_browser_skips
+  fi
+  rm -rf "$phase_tmp"
+  # A command must follow the rm: a signal trapped during it ends the shard here.
+  (( supervising )) || trap - TERM INT HUP
+}
+trap on_exit EXIT
 mkdir -p "$log_dir"
 
 # Validate retry controls even on a green run. CI supplies an absolute epoch;
 # the helper clamps it against this shard's already-running watchdog.
-WS_TEST_MAX_RETRIES="${WS_TEST_MAX_RETRIES:-5}"
+WS_TEST_MAX_RETRIES="${WS_TEST_MAX_RETRIES:-$default_max_retries}"
 if [[ ! "$WS_TEST_MAX_RETRIES" =~ ^[0-9]+$ ||
       ( -n "${WS_TEST_RETRY_DEADLINE:-}" && ! "$WS_TEST_RETRY_DEADLINE" =~ ^[0-9]+$ ) ]]; then
   echo "invalid retry count or absolute retry deadline" >&2
@@ -69,15 +183,20 @@ export WS_TEST_MAX_RETRIES
 if [[ -z "${PYTHON_BIN:-}" ]]; then
   if command -v python3 >/dev/null 2>&1; then PYTHON_BIN=python3; else PYTHON_BIN=python; fi
 fi
-retry_enabled() {
-  [[ "$WS_TEST_MAX_RETRIES" != 0 && -z "${WS_TEST_RETRY_ACTIVE:-}" ]] || return 1
+# Probes list, build, benchmark or fuzz; they keep Go's plain CLI behavior.
+is_probe() {
   local arg
   for arg in "$@"; do
     case "$arg" in
       -list|-list=*|-bench|-bench=*|-fuzz|-fuzz=*|-c|-c=*|-n|-n=*|-h|-help|--help|-args|-exec|-exec=*)
-        return 1 ;;
+        return 0 ;;
     esac
   done
+  return 1
+}
+retry_enabled() {
+  [[ "$WS_TEST_MAX_RETRIES" != 0 && -z "${WS_TEST_RETRY_ACTIVE:-}" ]] || return 1
+  ! is_probe "$@"
 }
 
 # Synced checkouts can retain stale gitignored assets from earlier runs, so a
@@ -292,7 +411,7 @@ select_pkg_test_names() {
     exit 2
   fi
   local listed
-  listed="$(list_pkg_tests "$pkg")" || return $?
+  listed="$(list_lane_tests "$pkg")" || return $?
   local names=()
   local name
   while IFS= read -r name; do
@@ -310,6 +429,12 @@ select_pkg_test_names() {
     echo "shard $pkg $index/$count selected no tests" >&2
     exit 1
   fi
+  if (( browser_lane )); then
+    shard_note "browser lane selected ${#picked[@]} of ${#names[@]} tests ($pkg shard $index/$count)"
+    printf '%s\n' "${picked[@]}" >"$log_dir/selected-tests.log" || exit 1
+    # The allow-list is checked against the whole package, not this shard.
+    printf '%s\n' "${names[@]}" >"$phase_tmp/lane-inventory" || exit 1
+  fi
   printf '%s\n' "${picked[@]}"
 }
 
@@ -324,11 +449,7 @@ test_bool_flags=" benchmem failfast fullpath short v "
 
 # Diagnostics go to stderr so discovery's captured stdout remains test names.
 shard_log() {
-  local marker="[ci-test-shard] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
-  echo "$marker" >&2
-  if [[ -n "${WS_SHARD_LOG_DIR:-}" ]]; then
-    echo "$marker" >>"$log_dir/shard.log"
-  fi
+  shard_note "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
 }
 
 log_shard_dir() {
@@ -707,6 +828,7 @@ supervise() {
   fi
   (( budget > remaining )) && budget=$remaining
   shard_log "$label start watchdog=${budget}s"
+  supervising=1
   "$@" >"$output" 2>&1 &
   pid=$!
   local poll_delay=0.1
@@ -728,6 +850,7 @@ supervise() {
       tail -n 120 "$output" >&2
       grep '^=== RUN' "$output" | tail -n 20 >&2 || true
       shard_log "$label end rc=124 elapsed=$((SECONDS - started))s"
+      supervising=0
       return 124
     fi
     sleep "$poll_delay"
@@ -735,6 +858,7 @@ supervise() {
   done
   wait "$pid" || rc=$?
   shard_log "$label end rc=$rc elapsed=$((SECONDS - started))s"
+  supervising=0
   return "$rc"
 }
 
@@ -787,7 +911,7 @@ list_pkg_tests() {
   if [[ ! -f "$cache_file" ]]; then
     mkdir -p "$cache_dir"
     local tmp_file="$cache_file.tmp.$$"
-    local discovery_log="$log_dir/discovery-${pkg##*/}.log"
+    local discovery_log="$log_dir/discovery-${pkg##*/}${discovery_suffix:-}.log"
     local discovery_rc=0
     supervise_stdout "discovery $pkg" "${WS_SHARD_DISCOVERY_TIMEOUT_SEC:-180}" "$discovery_log" go test ${lane_tag:+"$lane_tag"} -list . "$pkg" || discovery_rc=$?
     if (( discovery_rc != 0 )); then
@@ -800,9 +924,54 @@ list_pkg_tests() {
   cat "$cache_file"
 }
 
+# Print the tests the lane may select. The browser lane keeps only names that
+# need the browser tag, so a failed inventory must fail instead of widening it.
+composite_gate=TestCompositeAccumulationBudgetBrowser
+list_lane_tests() {
+  local pkg="$1" full heavy names
+  full="$(list_pkg_tests "$pkg")" || return $?
+  if (( ! browser_lane )); then
+    printf '%s\n' "$full"
+    return 0
+  fi
+  heavy="$(lane_tag=-tags=heavy; discovery_suffix=-heavy; list_pkg_tests "$pkg")" || return $?
+  printf '%s\n' "$full" >"$phase_tmp/lane-full" || return 1
+  printf '%s\n' "$heavy" >"$phase_tmp/lane-heavy" || return 1
+  names="$(LC_ALL=C comm -23 "$phase_tmp/lane-full" "$phase_tmp/lane-heavy")" || return 1
+  if [[ $'\n'"$names"$'\n' == *$'\n'"$composite_gate"$'\n'* ]]; then
+    shard_note "browser lane excludes $composite_gate (exclusive composite budget gate)"
+    names="$(printf '%s\n' "$names" | sed "/^$composite_gate\$/d")" || return 1
+  fi
+  printf '%s\n' "$names"
+}
+
+# Fail before discovery when Playwright or headless Chromium is unusable.
+browser_preflight() {
+  local rc=0 module
+  if ! command -v node >/dev/null 2>&1; then
+    shard_note "browser preflight failed: node is not installed"
+    return 1
+  fi
+  supervise_stdout "browser preflight" "${WS_SHARD_PREFLIGHT_TIMEOUT_SEC:-120}" "$log_dir/browser-preflight.log" \
+    node scripts/ci_browser_preflight.cjs || rc=$?
+  if (( rc != 0 )); then
+    shard_note "browser preflight failed (rc=$rc); no test was run"
+    return "$rc"
+  fi
+  module="$(tr -d '\r' <"$log_dir/browser-preflight.log")"
+  if [[ -z "$module" ]]; then
+    shard_note "browser preflight failed: no Playwright module path"
+    return 1
+  fi
+  # An explicit value resolves to itself, so this only makes it absolute.
+  export WS_PLAYWRIGHT_MODULE="$module"
+}
+
 run_go_phase() {
   local rc=0
   log_shard_dir
+  track_test_log "$log_dir/packages.log"
+  (( report_skips == 0 )) || report_skips=2
   local selective=0
   if retry_enabled "$@"; then
     selective=1
@@ -812,6 +981,10 @@ run_go_phase() {
     cat "$log_dir/packages-driver.log"
   else
     supervise "package tests" "$shard_budget" "$log_dir/packages.log" "$@" || rc=$?
+  fi
+  # The driver decodes packages.log only once the initial attempt is over.
+  if (( SUPERVISE_TIMED_OUT )) && { (( ! selective )) || [[ ! -f "$log_dir/packages.log" ]]; }; then
+    skip_partial=1
   fi
   if [[ ! -f "$log_dir/packages.log" ]]; then
     # A watchdog can kill the driver before it decodes its retained events.
@@ -858,21 +1031,10 @@ duration_seconds() {
 # exit status is the first failing batch's.
 run_binary() { cd "$1" && shift && exec "$@"; }
 
-run_test_batches() {
-  local pkg="$1"
-  shift
-  log_shard_dir
-  local names=()
-  while (( $# > 0 )) && [[ "$1" != -- ]]; do
-    names+=("$1")
-    shift
-  done
-  shift
-  local go_args=("$@")
-  local test_args=(-test.paniconexit0)
-  # 8m leaves the 3m CI wstestutil wait budget (clamped to t.Deadline()-5s)
-  # room for two serial stalls; watchdog 8m+60s stays inside the 840s shard.
-  local arg name timeout=8m verbose=0
+# parse_test_args GO_TEST_ARGS...: translate the test flags for the compiled
+# binary. It updates the caller's test_args, timeout and verbose locals.
+parse_test_args() {
+  local arg name
   while (( $# > 0 )); do
     arg="$1"
     shift
@@ -899,18 +1061,47 @@ run_test_batches() {
       fi
     fi
   done
+}
 
-  # Callers run this under `||`, where set -e is off: check each step.
-  (( verbose )) || test_args+=("-test.v")
-  local tmp bin
-  tmp="$phase_tmp/bin"
-  mkdir -p "$tmp" || exit 1
+# compile_test_binary PKG GO_TEST_ARGS...: build PKG's test binary as shard_bin.
+# A failed compilation ends the shard.
+shard_bin=""
+compile_test_binary() {
+  local pkg="$1"
+  shift
+  mkdir -p "$phase_tmp/bin" || exit 1
   supervise_stdout "go env GOEXE" "$shard_budget" "$log_dir/go-env.log" go env GOEXE || return $?
-  bin="$tmp/shard.test$(cat "$log_dir/go-env.log")"
+  shard_bin="$phase_tmp/bin/shard.test$(cat "$log_dir/go-env.log")"
   local compile_rc=0
-  supervise "compilation $pkg" "${WS_SHARD_COMPILATION_TIMEOUT_SEC:-240}" "$log_dir/compilation-${pkg##*/}.log" go test -c -o "$bin" "${go_args[@]}" "$pkg" || compile_rc=$?
+  supervise "compilation $pkg" "${WS_SHARD_COMPILATION_TIMEOUT_SEC:-240}" "$log_dir/compilation-${pkg##*/}.log" go test -c -o "$shard_bin" "$@" "$pkg" || compile_rc=$?
   cat "$log_dir/compilation-${pkg##*/}.log"
   (( compile_rc == 0 )) || exit "$compile_rc"
+}
+
+run_test_batches() {
+  local pkg="$1"
+  shift
+  log_shard_dir
+  local names=()
+  while (( $# > 0 )) && [[ "$1" != -- ]]; do
+    names+=("$1")
+    shift
+  done
+  shift
+  local go_args=("$@")
+  local test_args=(-test.paniconexit0)
+  # 8m leaves the 3m CI wstestutil wait budget (clamped to t.Deadline()-5s)
+  # room for two serial stalls; watchdog 8m+60s stays inside the 840s shard.
+  local arg name timeout=8m verbose=0
+  parse_test_args "${go_args[@]}"
+
+  (( report_skips == 0 )) || report_skips=2
+  # Callers run this under `||`, where set -e is off: check each step.
+  (( verbose )) || test_args+=("-test.v")
+  if [[ -z "$shard_bin" ]]; then
+    compile_test_binary "$pkg" "${go_args[@]}" || return $?
+  fi
+  local bin="$shard_bin"
   local timeout_s
   timeout_s="$(duration_seconds "$timeout")" || exit 2
   # Even an explicit Go timeout of zero must not disable the external bound.
@@ -926,6 +1117,7 @@ run_test_batches() {
       batches=$((batches + 1))
       echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
       local batch_log="$log_dir/batch-${pkg##*/}-$batches.log"
+      track_test_log "$batch_log"
       rc=0
       if retry_enabled "${go_args[@]}"; then
         # The existing watchdog caps this entire batch, including retries.
@@ -953,6 +1145,7 @@ run_test_batches() {
       fi
       # Exit 124 alone may come from the binary. Only a confirmed timeout stops later batches.
       if (( SUPERVISE_TIMED_OUT )) || { (( rc != 0 )) && grep -q 'panic: test timed out' "$batch_log"; }; then
+        if (( i < total )); then skip_partial=1; fi
         return 124
       fi
       (( status == 0 )) && status=$rc
@@ -963,14 +1156,157 @@ run_test_batches() {
     fi
     i=$((i + 1))
   done
-  rm -rf "$tmp"
-  trap 'rm -rf "$phase_tmp"' EXIT
+  # The browser lane runs its listed tests from the same binary.
+  (( browser_lane )) || rm -rf "$phase_tmp/bin"
   return "$status"
+}
+
+# Print the unlisted names that no log of this run gives a top-level verdict.
+# A test may print without a newline, so the verdict may follow other text.
+names_without_verdict() {
+  local log retry
+  : >"$phase_tmp/verdict-logs" || return 1
+  for log in ${test_logs[@]+"${test_logs[@]}"}; do
+    for retry in "$log" "${log%.log}"-retry-*.log; do
+      [[ ! -f "$retry" ]] || cat "$retry" >>"$phase_tmp/verdict-logs" || return 1
+    done
+  done
+  { LC_ALL=C grep -aoE -e '--- (PASS|FAIL|SKIP): [^ ]+ \(' "$phase_tmp/verdict-logs" || true; } |
+    awk '{print $3}' | LC_ALL=C sort -u >"$phase_tmp/verdict-seen" || return 1
+  printf '%s\n' "$@" | LC_ALL=C sort >"$phase_tmp/verdict-want" || return 1
+  LC_ALL=C comm -23 "$phase_tmp/verdict-want" "$phase_tmp/verdict-seen"
+}
+
+# run_browser_shard PKG NAME... -- ARGS...: check the allow-list, run the
+# unlisted NAMEs in batches and then each listed one alone, then exit. Both use
+# one compiled binary, also when the names would fit a single go test command.
+run_browser_shard() {
+  local pkg="$1"
+  shift
+  local picked=()
+  while [[ "$1" != -- ]]; do
+    picked+=("$1")
+    shift
+  done
+  shift
+
+  local allow
+  allow="$("$PYTHON_BIN" scripts/ci_browser_allow_list.py --list scripts/browser-allow-list.txt \
+    --tickets ../ai-docs/tickets --selector "${pkg##*/}" --inventory "$phase_tmp/lane-inventory")" || exit $?
+  allow=$'\n'"${allow//$'\r'/}"$'\n'
+  local unlisted=() listed=() stems=() name rest
+  for name in "${picked[@]}"; do
+    if [[ "$allow" == *$'\n'"$name "* ]]; then
+      rest="${allow#*$'\n'"$name "}"
+      listed+=("$name")
+      stems+=("${rest%%$'\n'*}")
+    else
+      unlisted+=("$name")
+    fi
+  done
+
+  local go_args=(-count=1 -timeout "$browser_go_timeout" ${lane_tag:+"$lane_tag"} "$@")
+  local test_args=(-test.paniconexit0) timeout="" verbose=0
+  parse_test_args "${go_args[@]}"
+  (( report_skips == 0 )) || report_skips=2
+  compile_test_binary "$pkg" "${go_args[@]}" || exit $?
+
+  local status=0
+  if (( ${#unlisted[@]} > 0 )); then
+    # An earlier run's retry logs in a reused directory must not give a verdict.
+    rm -f "$log_dir/batch-${pkg##*/}-"*-retry-*
+    run_test_batches "$pkg" "${unlisted[@]}" -- "${go_args[@]}" || status=$?
+    local missing
+    missing="$(names_without_verdict "${unlisted[@]}")" || exit 1
+    if [[ -n "$missing" ]]; then
+      local count
+      count="$(printf '%s\n' "$missing" | grep -c .)"
+      shard_note "$count unlisted tests have no verdict (first 40):"
+      while IFS= read -r name; do
+        shard_note "no verdict: $name"
+      done <<<"$(printf '%s\n' "$missing" | sed -n '1,40p')"
+      (( status != 0 )) || status=1
+    fi
+  else
+    log_shard_dir
+  fi
+
+  local passed=0 red=0 skipped=0 broken=0
+  if (( ${#listed[@]} > 0 )); then
+    local listed_timeout_s listed_watchdog
+    listed_timeout_s="$(duration_seconds "$browser_listed_go_timeout")" || exit 2
+    listed_watchdog="${WS_SHARD_LISTED_TIMEOUT_SEC:-$(( listed_timeout_s + 60 ))}"
+    # Whatever the unlisted run used, every entry can reach its own watchdog.
+    shard_deadline=$(( $(date +%s) + ${#listed[@]} * (listed_watchdog + 30) + 60 ))
+    local i log driver_log rc entry verdict
+    for i in "${!listed[@]}"; do
+      name="${listed[$i]}"
+      entry="$name (ticket ${stems[$i]})"
+      log="$log_dir/listed-${pkg##*/}-$name.log"
+      driver_log="${log%.log}-driver.log"
+      track_test_log "$log"
+      : >"$log"
+      rc=0
+      # The driver runs the test once and then kills its process group: a Go
+      # timeout or panic skips the cleanup that stops node and Chromium. Its own
+      # deadline is later than supervise's, which reports the timeout.
+      supervise "$pkg listed $name" "$listed_watchdog" "$driver_log" \
+        env WS_TEST_MAX_RETRIES=0 "$PYTHON_BIN" scripts/ci_go_retry.py --mode binary \
+        --cwd "$pkg" --log "$log" --deadline "$((shard_deadline + 60))" -- "$shard_bin" \
+        "${test_args[@]}" -test.timeout="$browser_listed_go_timeout" -test.count=1 -test.v=true \
+        -test.run="^$name\$" || rc=$?
+      if (( SUPERVISE_TIMED_OUT && $(date +%s) >= shard_deadline )); then
+        broken=$((broken + 1))
+        shard_note "listed failure: $entry: shard deadline exceeded"
+        continue
+      fi
+      if ! grep -aqE "=== RUN +$name[[:space:]]*\$" "$log"; then
+        broken=$((broken + 1))
+        shard_note "listed failure: $entry: never started"
+        tail -n 40 "$driver_log"
+        tail -n 40 "$log"
+        continue
+      fi
+      verdict="$(grep -aoE -e "--- (PASS|FAIL|SKIP): $name \(" "$log" | tail -n 1 || true)"
+      verdict="${verdict#--- }"
+      verdict="${verdict%%:*}"
+      if (( SUPERVISE_TIMED_OUT )) || { (( rc != 0 )) && grep -aq 'panic: test timed out' "$log"; }; then
+        verdict="timed out"
+      elif (( rc != 0 )) && grep -aqE '^(panic|fatal error):' "$log"; then
+        verdict=panicked
+      elif [[ "$verdict" == FAIL ]] || { [[ -n "$verdict" ]] && (( rc != 0 )); }; then
+        verdict=failed
+      fi
+      case "$verdict" in
+        PASS)
+          passed=$((passed + 1))
+          shard_note "listed passed: $entry: the entry can be dropped"
+          ;;
+        SKIP)
+          skipped=$((skipped + 1))
+          shard_note "listed skipped: $entry"
+          ;;
+        *)
+          red=$((red + 1))
+          shard_note "listed excused red: $entry: ${verdict:-no verdict}"
+          print_failure_summary "$log"
+          tail -n 40 "$log"
+          ;;
+      esac
+    done
+  fi
+
+  local summary="browser lane summary: unlisted=${#unlisted[@]} listed passed=$passed red=$red skipped=$skipped"
+  (( broken == 0 )) || summary="$summary failed=$broken"
+  shard_note "$summary"
+  if (( status == 0 && broken > 0 )); then status=1; fi
+  exit "$status"
 }
 
 run_pkg_shard() {
   local pkg="$1"
   shift
+  skip_package="$pkg"
   if (( $# >= 2 )) && is_nonneg_int "$1" && is_nonneg_int "$2"; then
     local index="$1"
     local count="$2"
@@ -983,6 +1319,9 @@ run_pkg_shard() {
       [[ -z "$name" ]] && continue
       picked+=("$name")
     done <<< "$selected"
+    if (( browser_lane )) && ! is_probe "$@"; then
+      run_browser_shard "$pkg" "${picked[@]}" -- "$@"
+    fi
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
@@ -1091,21 +1430,37 @@ verify_shards() {
 
 lane_tag="-tags=heavy,browser"
 lite_flag=""
-mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|ws-mcp [I N]|wsagent [I N]|A+B[+C...]|verify [go test args...]}"
+browser_lane=0
+mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|wswhiteboard [I N]|ws-mcp [I N]|wsagent [I N]|A+B[+C...]|verify|browser PKG [I N] [go test args...]}"
 shift
 if [[ "$mode" == lite ]]; then
   mode="${1:-}"
   if (( $# > 0 )); then shift; fi
   case "$mode" in
-    all|rest|long|mcp|wsdashboard|ws-mcp|wsagent|*+*)
+    all|rest|long|mcp|wsdashboard|wswhiteboard|ws-mcp|wsagent|*+*)
       lane_tag="-tags=browser"
       lite_flag="-short"
+      skip_short=1
       ;;
     *)
       echo "invalid lite selector: $mode" >&2
       exit 2
       ;;
   esac
+elif [[ "$mode" == browser ]]; then
+  mode="${1:-}"
+  if (( $# > 0 )); then shift; fi
+  case "$mode" in
+    wsdashboard|wswhiteboard|ws-mcp|mcp|wsagent) ;;
+    *)
+      echo "invalid browser selector: $mode" >&2
+      exit 2
+      ;;
+  esac
+  browser_lane=1
+  rm -f "$log_dir/selected-tests.log"
+  # A missing prerequisite must fail here, whatever the caller or CI prefers.
+  export WS_ALLOW_PLAYWRIGHT_SKIP=0 WS_REQUIRE_FRONTEND_BUILD=1
 fi
 
 for arg in "$@"; do
@@ -1115,7 +1470,31 @@ for arg in "$@"; do
       exit 2
       ;;
   esac
+  [[ "$arg" == -* ]] || continue
+  name="${arg#-}"
+  name="${name#-}"
+  name="${name#test.}"
+  case "$name" in
+    short|short=1|short=t|short=T|short=TRUE|short=true|short=True) skip_short=1 ;;
+    short=0|short=f|short=F|short=FALSE|short=false|short=False) skip_short="" ;;
+  esac
+  if (( browser_lane )); then
+    case "${name%%=*}" in
+      short|run|skip|args|exec)
+        echo "the browser lane selects its own tests; remove $arg" >&2
+        exit 2
+        ;;
+    esac
+  fi
 done
+
+if [[ "$mode" != verify ]] && ! is_probe "$@"; then
+  report_skips=1
+  if (( browser_lane )); then browser_preflight || exit $?; fi
+fi
+if (( browser_lane )) && ! { (( $# >= 2 )) && is_nonneg_int "$1" && is_nonneg_int "$2"; }; then
+  set -- 0 1 "$@"
+fi
 
 case "$mode" in
   *+*)
@@ -1149,6 +1528,9 @@ case "$mode" in
     ;;
   wsdashboard)
     run_pkg_shard ./internal/wsdashboard "$@"
+    ;;
+  wswhiteboard)
+    run_pkg_shard ./internal/wswhiteboard "$@"
     ;;
   ws-mcp)
     run_pkg_shard ./cmd/ws-mcp "$@"

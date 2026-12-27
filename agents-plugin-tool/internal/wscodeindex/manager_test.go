@@ -326,7 +326,7 @@ func TestManagerGCWaitsForSearchAndKeepsFreshBlobs(t *testing.T) {
 	if searchErr != nil || gcErr != nil {
 		t.Fatalf("search err %v, gc err %v", searchErr, gcErr)
 	}
-	assertStrings(t, "held search", rowNames(res), "a.go:Renamed", "fresh.go:Fresh")
+	assertStrings(t, "held search", rowNames(res), "fresh.go:Fresh", "a.go:Renamed")
 
 	events := log.take()
 	want := []string{"wait search", "acquire search", "wait gc", "release search", "acquire gc", "release gc"}
@@ -344,7 +344,7 @@ func TestManagerGCWaitsForSearchAndKeepsFreshBlobs(t *testing.T) {
 	if n := countRows(t, c.db, `SELECT count(*) FROM symbols WHERE name = 'Old'`); n != 0 {
 		t.Fatalf("orphan symbol Old survived gc (%d rows)", n)
 	}
-	assertStrings(t, "after gc", rowNames(h.search(opts, "Fresh|Renamed|Old")), "a.go:Renamed", "fresh.go:Fresh")
+	assertStrings(t, "after gc", rowNames(h.search(opts, "Fresh|Renamed|Old")), "fresh.go:Fresh", "a.go:Renamed")
 }
 
 func TestManagerGCCanonicalizesLiveRoots(t *testing.T) {

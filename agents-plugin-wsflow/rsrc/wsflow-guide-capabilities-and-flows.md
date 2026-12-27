@@ -113,8 +113,9 @@ index. Use `fs.grep` for literal text, regex, strings, logs, and comments
   1000), and runs no tier 3 text scan. Group B and Group C kinds require
   `pattern`.
 - **Pattern mode (`pattern` as RE2; `literal` and `case_insensitive` honored):**
-  default `limit` 20 (max 1000); `offset`/`next_offset` page exactly over
-  tier 1 confirmed, tier 2 candidate, then tier 3 text rows.
+  default `limit` 20 (max 1000); `offset`/`next_offset` page over tier 1
+  confirmed, tier 2 candidate, then tier 3 text rows, exactly unless
+  `index_status` is set or a note reports lower bounds.
 - **Group A — definitions (code index):** `def` (matches every definition
   kind), `fn`, `method`, `type`, `const`, `var`, `macro`, `test`. Optional
   `match_in`: `name` (default; name and qualified name), `signature`, or `all`.
@@ -138,18 +139,24 @@ index. Use `fs.grep` for literal text, regex, strings, logs, and comments
   candidate files in path order, stopping early once tier 1 rows pass
   `offset+limit`. Tuned languages are Go, TypeScript, TSX, JavaScript, and
   Python; other code grammars classify generically; other files are searched
-  as text only. With a pattern, tier 3 text matches fill a short page only for
-  in-scope files the index does not extract (other languages, files over
-  2 MiB), or for every in-scope file while the index is degraded
-  (`index_status`: `downloading`, `offline`, `disabled`, or `partial`), reports
-  a parse failure, or `respect_gitignore=false` holds; when tier 3 is skipped
-  or narrowed, a note points to `fs.grep` for raw text. When classified rows fill the page,
-  the text tier is skipped (`text: not_counted`; JSON omits `counts.text` and
-  sets `text_counted: false`). Counts become lower bounds, with a leading note,
-  when scoped definitions or usage rows reach the 50000-row cap, usage/zone
+  as text only. With a pattern, tier 3 text matches fill a short page only for in-scope
+  files the index does not extract (other languages, files over 2 MiB) and
+  files that failed to parse. Tier 3 widens to every in-scope file when the
+  index is degraded (`index_status`: `downloading`, `offline`, `disabled`, or
+  `partial`), when a row cap, the candidate-file cap, or an early exit cuts
+  the classified search short, when more files failed to parse than are
+  tracked by path, or when `respect_gitignore=false`. When tier 3 is skipped
+  or narrowed, a note points to `fs.grep` for raw text. When classified rows
+  fill the page, the text tier is skipped (`text: not_counted`). JSON omits
+  `counts.text` and sets `text_counted: false`. A note flags lower bounds
+  when scoped definitions or usage rows reach the 50,000-row cap, usage/zone
   kinds reach the 200 candidate-file cap or stop early once tier 1 rows pass
   `offset+limit`, or the text scan skips files (over 8 MiB, unreadable, or
-  changed) or stops at its 256 MiB budget—narrow `pattern`, `path`, or `glob`.
+  changed), stops at its 256 MiB budget, or stops at its 3s time limit—narrow
+  `pattern`, `path`, or `glob`. The 3s limit covers the text scan and Git file
+  listing. It excludes index refresh and usage classification. After
+  the 3s limit, more matches may follow even on an empty page or one without
+  `next_offset`.
   `respect_gitignore=false` widens the text tier and usage/zone candidates,
   never definitions, to ignored untracked files. `code.symbols` needs the
   session root's git worktree and refuses paths outside it, inside `.git`, or

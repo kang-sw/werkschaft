@@ -1,14 +1,19 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
@@ -104,6 +109,7 @@ func TestExclusiveWaitLaunchAndTailPreview(t *testing.T) {
 			}
 			hosted, err := execjob.NewHosted(execjob.HostedOptions{
 				Holders: holders, Store: store, Sessions: &execTestSessions{seen: map[string]bool{}}, ExitDir: t.TempDir(),
+				LockHosts:  func() []execjob.LockHost { return []execjob.LockHost{{Profile: "local"}, {Profile: "target"}} },
 				LockBinary: "controller", Locks: &exclusiveWaitProjection{Projector: projection, t: t, beforePreview: tc.beforePreview},
 			})
 			if err != nil {
@@ -116,11 +122,24 @@ func TestExclusiveWaitLaunchAndTailPreview(t *testing.T) {
 				}
 			}()
 			s.exec, s.conversation = func() *execjob.Hosted { return hosted }, "lead"
+			const hosts = "lock_hosts: local unknown, target unknown\n"
+			checkList := func() {
+				t.Helper()
+				list, bad := callExecTool(t, s, key, "exec.list", map[string]any{})
+				if bad || !strings.HasSuffix(list, hosts) || strings.Count(list, "lock_hosts:") != 1 {
+					t.Fatalf("list: %q", list)
+				}
+			}
+			checkList()
 			out, bad := callExecTool(t, s, key, "exec.locked", map[string]any{
 				"exe": "payload", "profile": "target", "async": tc.async, "exclusive": true, "reason": "verify queue",
 			})
 			if bad || !strings.HasPrefix(out, header) || !strings.Contains(out, "lock_state: "+tc.wantState+"\n") {
 				t.Fatalf("launch error=%t, expected %s and %s:\n%s", bad, header, tc.wantState, out)
+			}
+			checkList()
+			if strings.Contains(out, hosts) != (tc.wantState == "queued") {
+				t.Fatalf("launch: %q", out)
 			}
 			if tc.beforePreview != "" {
 				if strings.Contains(out, "queue_position:") || strings.Contains(out, "exclusive_wait:") || strings.Contains(out, "ws/exec.stop") {
@@ -139,6 +158,92 @@ func TestExclusiveWaitLaunchAndTailPreview(t *testing.T) {
 				if !strings.Contains(out, part) {
 					t.Errorf("missing %q in launch reply:\n%s", part, out)
 				}
+			}
+		})
+	}
+}
+
+// The async holder may return before or after the controller publishes its
+// waiter. Both surfaces count only the attempts in a successful lane scan.
+func TestExecLockHostsLocalLaunch(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		t.Run(fmt.Sprintf("published_before_reply=%t", before), func(t *testing.T) {
+			isolateFSProviderEnv(t)
+			t.Setenv("WS_CACHE_HOME", t.TempDir())
+			t.Setenv(wsagent.EnvPermissionLevel, "")
+			t.Setenv("WS_LOCK_HOLD_CONTEXT", "")
+			root, lockRoot := t.TempDir(), t.TempDir()
+			s := NewServer(root, "test")
+			key, _ := parseLoginResponse(t, callLogin(t, s, 900013, root, nil))
+			p, err := wslockview.New(lockRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			p.SetConfiguredProfiles([]string{"target"})
+			var hosted *execjob.Hosted
+			publish := func() {
+				t.Helper()
+				views, _ := hosted.List("lead")
+				if len(views) != 1 || views[0].LockDomain == "" {
+					t.Fatal(views)
+				}
+				dir := filepath.Join(lockRoot, wslock.DefaultLane)
+				l, err := wslock.New(dir, wslock.Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer l.Close()
+				snap, err := l.Snapshot(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A protocol waiter with unknown liveness needs no real process.
+				name := fmt.Sprintf("v1_%s_%020d_%s_%020d_waiting", snap.Boot, 1, views[0].LockDomain, 1)
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			holders := exclusiveWaitHolders{}
+			if before {
+				holders.convert = publish
+			}
+			store, err := execjob.OpenHostedStore(filepath.Join(t.TempDir(), "jobs.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			hosted, err = execjob.NewHosted(execjob.HostedOptions{
+				Holders: holders, Store: store, Sessions: &execTestSessions{seen: map[string]bool{}}, ExitDir: t.TempDir(),
+				LockBinary: "controller", LockRoot: lockRoot, Locks: p,
+				LockHosts: func() []execjob.LockHost { return p.CachedLockHosts([]string{"target"}, time.Now) },
+			})
+			if err != nil {
+				store.Close()
+				t.Fatal(err)
+			}
+			defer hosted.Close()
+			s.exec, s.conversation = func() *execjob.Hosted { return hosted }, "lead"
+			launch, bad := callExecTool(t, s, key, "exec.locked", map[string]any{"cmd": "echo payload", "async": true, "reason": "check queue"})
+			const idle = "lock_hosts: local 0 running / 0 waiting, target unknown\n"
+			const waiting = "lock_hosts: local 0 running / 1 waiting, target unknown\n"
+			want := idle
+			if before {
+				want = waiting
+			}
+			if bad || !strings.Contains(launch, "lock_state: queued\n") || !strings.Contains(launch, want) {
+				t.Fatalf("launch: %q", launch)
+			}
+			checkList := func(want string) {
+				t.Helper()
+				list, bad := callExecTool(t, s, key, "exec.list", nil)
+				if bad || !strings.HasSuffix(list, want) {
+					t.Fatalf("list: %q", list)
+				}
+			}
+			checkList(want)
+			if !before {
+				publish()
+				checkList(waiting)
 			}
 		})
 	}

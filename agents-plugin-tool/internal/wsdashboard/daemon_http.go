@@ -43,6 +43,7 @@ import (
 func (d *Daemon) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", d.handleHealth)
+	mux.HandleFunc(StartupStatusPath, d.handleStartupStatus)
 	mux.HandleFunc("/shutdown", d.handleShutdown)
 	mux.HandleFunc(FullStopPath, d.handleShutdownAll)
 	mux.HandleFunc("/auth/status", d.handleAuthStatus)
@@ -117,6 +118,7 @@ func (d *Daemon) Handler() http.Handler {
 	d.registerCompanionPackRoutes(mux)
 	d.registerCatalogRoutes(mux)
 	d.registerSceneryPackRoutes(mux)
+	d.registerSceneryPlaceRoutes(mux)
 	d.registerExtensionRoutes(mux)
 	d.registerExtChatRoutes(mux)
 	d.registerComputerUseRoutes(mux)
@@ -167,6 +169,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/locks", d.handleLocks)
 	mux.HandleFunc(LockMetricsPath, d.handleLockMetrics)
 	mux.HandleFunc(SelfMetricsPath, d.handleSelfMetrics)
+	mux.HandleFunc(TaskSnapshotPath, d.handleTaskSnapshot)
 	mux.HandleFunc(ServerLatencyLogPath, d.handleServerLatencyLog)
 	mux.HandleFunc("/api/locks/fence", d.handleLocks)
 	mux.HandleFunc("/api/locks/cancel", d.handleLocks)
@@ -279,14 +282,15 @@ func (d *Daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, HealthInfo{
-		Service:     healthService,
-		Version:     d.endpoint.Version,
-		PID:         d.endpoint.PID,
-		Port:        d.endpoint.Port,
-		StartedAt:   d.endpoint.StartedAt,
-		LAN:         d.lan,
-		BuildTime:   d.buildTime,
-		ContentHash: d.contentHash,
+		Service:      healthService,
+		Version:      d.endpoint.Version,
+		PID:          d.endpoint.PID,
+		Port:         d.endpoint.Port,
+		StartedAt:    d.endpoint.StartedAt,
+		LAN:          d.lan,
+		BuildTime:    d.buildTime,
+		ContentHash:  d.contentHash,
+		RemoteBridge: d.remoteBridgeHealth(),
 	})
 }
 

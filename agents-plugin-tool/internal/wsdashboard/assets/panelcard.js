@@ -66,8 +66,8 @@
   }
 
   function extractMeta(art, fallbackTopic, panelId) {
-    var recapEl = art.querySelector("details.entry-panel > summary > .entry-recap") || art.querySelector(".entry-recap");
-    var verEl = art.querySelector("details.entry-panel > summary .pfver") || art.querySelector(".pfver");
+    var recapEl = art.querySelector(".entry-panel > .entry-panel-head > .entry-recap") || art.querySelector(".entry-recap");
+    var verEl = art.querySelector(".entry-panel > .entry-panel-head .pfver") || art.querySelector(".pfver");
     var sec = art.closest && art.closest("section.topic[data-topic]");
     var topicName = (sec && sec.getAttribute("data-topic")) || fallbackTopic || "";
     var tnameEl = sec && sec.querySelector && sec.querySelector(":scope > .tophead > .tbar .tname");
@@ -335,7 +335,7 @@
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
       if (!box || !box.querySelectorAll) continue;
-      var btns = box.querySelectorAll("details.entry-panel > summary > .ppin, div.entry-panel > .entry-panel-tools > .ppin");
+      var btns = box.querySelectorAll(".entry-panel > .entry-panel-tools > .ppin");
       for (var j = 0; j < btns.length; j++) {
         var b = btns[j];
         var art = b.closest && b.closest(".wb-entry.panel[data-panel]");

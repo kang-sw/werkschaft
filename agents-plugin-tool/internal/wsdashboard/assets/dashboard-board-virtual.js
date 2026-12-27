@@ -188,7 +188,7 @@
   }
   function virtualCaptureOpen(s) {
     if (!s || !s.querySelectorAll) return [];
-    // A paired reply card is a div.entry-panel; the board's disclosure helper reads it.
+    // A panel is a div.entry-panel; the board's disclosure helper reads it.
     var h = s.querySelector(":scope > .tophead"), out = [], ls = s.querySelectorAll("details, div.entry-panel[data-key]");
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i];
@@ -390,6 +390,8 @@
     }
   }
   function virtualSyncAttrs(live, inc) {
+    if (live.hasAttribute("data-wb-stub") && typeof stubForget === "function" &&
+        (!inc.hasAttribute("data-wb-stub") || live.getAttribute("data-th") !== inc.getAttribute("data-th"))) stubForget(topicKey(live));
     var keep = ["overview-here", "flash", "wb-stuck"].filter(function (c) { return live.classList && live.classList.contains(c); });
     live.className = inc.className;
     keep.forEach(function (c) { if (live.classList) live.classList.add(c); });

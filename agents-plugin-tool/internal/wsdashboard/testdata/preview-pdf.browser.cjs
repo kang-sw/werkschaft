@@ -10,7 +10,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
   let browser, server, pdfRequests = 0;
   try {
     // This is the only launch attempt; never fall back to headless shell.
-    browser = await chromium.launch({ channel: 'chromium', headless: true, timeout: 10000 });
+    browser = await chromium.launch({ channel: 'chromium', headless: true, timeout: 10000, args: ['--use-mock-keychain', '--password-store=basic'] });
     server = http.createServer((req, res) => {
       if (req.url.startsWith('/s/rid1/fs/raw?')) {
         pdfRequests++;

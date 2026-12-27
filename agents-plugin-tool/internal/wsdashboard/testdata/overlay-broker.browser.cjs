@@ -120,7 +120,7 @@ async function whole(locator) {
     }
     if (!(await session.locator('#bcol').isVisible())) await session.locator('[data-cv-right="board"], #tabbar [data-tab="board"]').first().click();
     await session.evaluate(() => { window.brokerLive = {}; window.brokerSavedLive = window.brokerLive; });
-    const panel = session.locator('details.entry-panel[data-key]').filter({ has: session.locator('.d-max') }).first();
+    const panel = session.locator('div.entry-panel[data-key]').filter({ has: session.locator('.d-max') }).first();
     await panel.locator('.d-max').evaluate(b => b.click());
     await hostFrame.waitFor({ state: 'visible' });
     await tab.waitForFunction(() => document.querySelector('[data-ws-overlay-expanded]'));
@@ -139,7 +139,8 @@ async function whole(locator) {
         [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
       await session.locator('.wb-oq-top .oq-updates:visible').evaluateAll(buttons => buttons.forEach(b => b.click()));
       await session.waitForFunction(() => document.querySelector('#p1')?.dataset.key === 'entry:e2' && !document.querySelector('.doc-frame-next'));
-      const rebound = await content(tab.locator('.wsv-fullscreen-frame'));
+      // ac512ac563 double-buffers replacements: take the promoted frame, not the staged or outgoing one.
+      const rebound = await content(tab.locator('.wsv-fullscreen-frame:not([data-wsv-staged])[srcdoc*=\'content="entry:e2"\']'));
       await rebound.getByText('AppendedVersion', {exact: true}).waitFor();
       await tab.locator('.wsv-fullscreen-close').click();
       await tab.locator('.wsv-fullscreen').waitFor({state: 'detached'});

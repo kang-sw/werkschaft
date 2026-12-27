@@ -36,6 +36,11 @@ func testOverlayBrokerBrowser(t *testing.T, paired bool) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	wsdevassets.Revert()
 	f := startPageFixture(t, func(o *DaemonOptions) { o.noGitBadge = false })
+	if !paired {
+		// The shell reads lock and alert summaries. The paired variant stays
+		// unbound: its load sensitivity is tracked separately.
+		bindGitPageServices(t, f)
+	}
 	gitPageHistory(t, f.project, 1, 1)
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})
 	const view = "<ws:view><v:mermaid title=\"Broker live diagram\">\nsequenceDiagram\n participant Alice\n participant Bob\n Alice->>Bob: Hello\n <v:node for=\"Alice\" title=\"Alice\">Full viewport detail.</v:node>\n</v:mermaid></ws:view>"

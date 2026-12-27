@@ -88,6 +88,7 @@ func KaTeXAsset() (name string, data []byte) {
 type markdown struct {
 	block, inline goldmark.Markdown
 	inlineText    goldmark.Markdown
+	recapInline   goldmark.Markdown
 	// raw is block with raw HTML passed through, built on first use (topic
 	// bodies and finished lead replies only).
 	raw, panel, reply              goldmark.Markdown
@@ -112,6 +113,12 @@ func newMarkdown(p *pageData) *markdown {
 			renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, inline: true}, 100)),
 		),
 	)
+	recapInline := goldmark.New(
+		goldmark.WithParser(inlineParser),
+		goldmark.WithRendererOptions(
+			renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, inline: true, noLinks: true}, 100)),
+		),
+	)
 	plain := goldmark.New(
 		goldmark.WithParser(parser.NewParser(
 			parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
@@ -121,7 +128,7 @@ func newMarkdown(p *pageData) *markdown {
 		)),
 		goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(&mdRenderer{page: p, inline: true}, 100))),
 	)
-	return &markdown{block: blockMarkdown(p, false), inline: inline, inlineText: plain}
+	return &markdown{block: blockMarkdown(p, false), inline: inline, inlineText: plain, recapInline: recapInline}
 }
 
 type blockMarkdownOpts struct {
@@ -340,6 +347,14 @@ func (p *pageData) Inline(s string) template.HTML {
 	return p.convert(p.markdown().inline, s)
 }
 
+// RecapInline renders panel header recaps inside <button class="entry-panel-head">:
+// inline emphasis and code spans stay formatted while links, references, and
+// inline actions flatten to plain text so no interactive control nests inside
+// the header button.
+func (p *pageData) RecapInline(s string) template.HTML {
+	return p.convert(p.markdown().recapInline, s)
+}
+
 // TextInline renders item links and readings: every HTML tag and all emphasis
 // (asterisks, underscores) stay literal, while code spans, authored item/panel
 // references, bare URLs and bare paths still render.
@@ -507,6 +522,14 @@ func (p *pageData) convertWith(md goldmark.Markdown, s, salt string, prepare fun
 		// Convert fails only on a writer error, which a bytes.Buffer never
 		// returns; escaped text is the safe fallback all the same.
 		return template.HTML(template.HTMLEscapeString(s))
+	}
+	if md == p.markdown().recapInline {
+		fragment := acts.restoreHTMLWith(strings.TrimRight(buf.String(), "\n"), p.enclosingControls, func(t ActionToken, _ bool) string {
+			return stdhtml.EscapeString(t.Label)
+		})
+		return template.HTML(refs.restoreHTMLWith(fragment, p.enclosingControls, func(ref Reference, _ bool) string {
+			return stdhtml.EscapeString(ref.Label)
+		}))
 	}
 	fragment := acts.restoreHTMLWith(strings.TrimRight(buf.String(), "\n"), p.enclosingControls, p.renderAction)
 	return template.HTML(refs.restoreHTMLWith(fragment, p.enclosingControls, func(ref Reference, inLink bool) string {

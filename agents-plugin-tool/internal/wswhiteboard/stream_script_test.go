@@ -107,10 +107,10 @@ check('loaded fill yields after two bounded rounds',liveIDs(h).length,65);
 for(var turn=0;turn<8&&h._wbHistoryPending.length;turn++)flush();
 check('no thirty-line ceiling after scheduled continuation',liveIDs(h).length,101);
 check('continued fill preserves chronology',liveIDs(h),Array.from({length:101},function(_,i){return 'e'+(i+1);}));
-var panels='';for(var i=1;i<=5;i++)panels+=row(i,200,'<article class="wb-entry panel" id="e'+i+'" data-entry="e'+i+'"><details class="entry-panel"><summary>panel</summary></details></article>');
+var panels='';for(var i=1;i<=5;i++)panels+=row(i,200,'<article class="wb-entry panel" id="e'+i+'" data-entry="e'+i+'"><div class="entry-panel"><button type="button" class="entry-panel-head" aria-expanded="false">panel</button><div class="entry-body" hidden></div></div></article>');
 h=board(gap(panels,true)+row(6,20));window.wbHistory.init(document);click(h.querySelector('[data-load="up"]'));check('exact 1000px has no three-panel ceiling',liveIDs(h),['e1','e2','e3','e4','e5','e6']);
 // First usable frame height resumes a pending load. Late growth cannot recut.
-var panel='<article class="wb-entry panel" id="e12" data-entry="e12" data-panel="p1"><details class="entry-panel" id="p1" open><summary>panel</summary><iframe class="doc-frame"></iframe></details></article>';
+var panel='<article class="wb-entry panel" id="e12" data-entry="e12" data-panel="p1"><div class="entry-panel" id="p1" data-open><button type="button" class="entry-panel-head" aria-expanded="true">panel</button><div class="entry-body"><iframe class="doc-frame"></iframe></div></div></article>';
 h=board(row(10,50)+gap(row(11,600)+row(12,500,panel)+row(13,100),false)+row(14,50));window.wbHistory.init(document);
 click(h.querySelector('[data-load="down"]'));check('unknown panel waits after admission',[h._wbHistoryPending.length,liveIDs(h)],[1,['e10','e11','e12','e14']]);
 var pendingSnapshot=window.wbHistory.capture(document);
@@ -131,7 +131,7 @@ h.querySelector('.doc-frame').style.height='500px';h._wbHistoryObserver.fn();flu
 h._wbHistoryObserver.fn();flush();
 check('initial fill still reaches bottom 1000px after navigation',[h._wbHistoryPending.length,h._wbHistoryFilling,liveIDs(h)],[0,false,['e9','e10','e12','e14']]);
 // Panel IDs and item anchors share validation and unfolding before geometry.
-h=board(gap(row(12,1400,panel),true)+row(14,50));window.wbHistory.init(document);var p=window.wbHistory.loadTarget(document,'p1');check('oversized panel is one whole window',[p.id,p.open,liveIDs(h)],['p1',true,['e12','e14']]);
+h=board(gap(row(12,1400,panel),true)+row(14,50));window.wbHistory.init(document);var p=window.wbHistory.loadTarget(document,'p1');check('oversized panel is one whole window',[p.id,window.wbPanel.isOpen(p),liveIDs(h)],['p1',true,['e12','e14']]);
 h=board(row(1,20,'<article class="wb-entry system" id="e1" data-entry="e1"><div class="card" id="item-3"></div></article>'));window.wbHistory.init(document);check('question target uses same owner',window.wbHistory.loadTarget(document,'item-3').id,'item-3');check('question owner jump',jumps.at(-1),['item-3',true,0]);
 // A system fold may absorb the former latest event after an append. Restore
 // by durable contained entries, not just the fold's first-entry row key.
@@ -255,7 +255,7 @@ Object.defineProperty(E.prototype,'lastElementChild',{configurable:true,get:func
 Object.defineProperty(E.prototype,'open',{get:function(){return 'open' in this.attrs;},set:function(v){if(v)this.attrs.open='';else delete this.attrs.open;}});
 Object.defineProperty(E.prototype,'isConnected',{get:function(){for(var p=this;p;p=p.parent)if(p===root)return true;return false;}});
 var baseClosest=E.prototype.closest;E.prototype.closest=function(s){return s[0]==='#'?baseClosest.call(this,'[id="'+s.slice(1)+'"]'):baseClosest.call(this,s);};
-E.prototype.matches=function(s){var self=this;return s.split(',').some(function(p){return one(self,p.trim());});};
+E.prototype.matches=function(s){return is(this,s);};
 E.prototype.remove=function(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}};
 E.prototype.cloneNode=function(deep){var n=new E(this.tag,Object.assign({},this.attrs));n.style=Object.assign({},this.style);n.textContent=this.textContent;if(deep)this.children.forEach(function(c){n.appendChild(c.cloneNode(true));});if(this.content)n.content=this.content.cloneNode(deep);return n;};
 E.prototype.insertBefore=function(n,before){var self=this,list=n.tag==='#fragment'?n.children.slice():[n];list.forEach(function(c){c.remove();});var i=before?this.children.indexOf(before):this.children.length;this.children.splice.apply(this.children,[i,0].concat(list));list.forEach(function(c){c.parent=self;});};

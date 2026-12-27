@@ -8,14 +8,14 @@ import (
 	"time"
 )
 
-var panelTagRE = regexp.MustCompile(`<details class="entry-panel[^"]*" data-key="entry:(e\d+)[^"]*"[^>]*>`)
+var panelTagRE = regexp.MustCompile(`<div class="entry-panel[^"]*" data-key="entry:(e\d+)[^"]*"[^>]*>`)
 
 // panelOpenTags maps each rendered panel card's entry ID to whether its
-// details element defaults open.
+// panel element defaults open.
 func panelOpenTags(html string) map[string]bool {
 	out := map[string]bool{}
 	for _, m := range panelTagRE.FindAllStringSubmatch(html, -1) {
-		out[m[1]] = strings.Contains(m[0], " open")
+		out[m[1]] = strings.Contains(m[0], " data-open")
 	}
 	return out
 }

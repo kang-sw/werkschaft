@@ -358,7 +358,7 @@ func TestExecLockedRemotePIDOutputSplit(t *testing.T) {
 				for label, out := range map[string]string{
 					"launch": formatHostedLaunchView(v, execjob.Slice{Below: true}, ""),
 					"tail":   formatHostedView(v, execjob.Slice{Below: true}, ""),
-					"list":   formatHostedList([]execjob.HostedView{v}, 0),
+					"list":   formatHostedList([]execjob.HostedView{v}, 0, nil),
 				} {
 					var pids strings.Builder
 					for _, line := range strings.Split(out, "\n") {

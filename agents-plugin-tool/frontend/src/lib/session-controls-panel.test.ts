@@ -36,8 +36,8 @@ function baseState(over: Partial<PanelState> = {}): PanelState {
     dashboardControl: false,
     computerSupported: true,
     computerUse: false,
-    curlSupported: true,
-    curlAccess: false,
+    computerUseRemote: false,
+    curlSlotsSupported: true,
     readOnly: false,
     convHistory: false,
     extChat: [],
@@ -132,7 +132,7 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
   assert.equal(chips[2].hidden, true, 'sidecar chip hidden when off');
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6');
   assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 6);
-  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
+  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
     assert.ok(row(h, keyName), keyName + ' row must render');
   }
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
@@ -147,11 +147,15 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
 test('permissionCount and summary meter count each enabled permission once', () => {
   assert.equal(permissionCount({
     whiteboardOnly: true, whiteboardSidecar: true, userMessagePreRouter: false, dashboardControl: true,
-    convHistory: true, extChat: ['a', 'b'], computerUse: true, curlAccess: true, hiring: true,
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, computerUseRemote: false, curlSlotGrants: ['ci', 'deploy'], hiring: true,
   }), 6);
+  assert.equal(permissionCount({
+    whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false,
+    convHistory: false, extChat: [], computerUse: true, computerUseRemote: true, hiring: false,
+  }), 2, 'local and remote desktop control count separately');
   const h = mountPanel(baseState({
     whiteboardOnly: true, whiteboardSidecar: true, dashboardControl: true,
-    convHistory: true, extChat: ['a', 'b'], computerUse: true, curlAccess: true, hiring: true,
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, curlSlotGrants: ['ci', 'deploy'], hiring: true,
   }));
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '6 / 6');
   assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 6);
@@ -163,7 +167,7 @@ test('permissionCount and summary meter count each enabled permission once', () 
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
   assert.equal(row(h, 'whiteboardOnly').parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.off.title');
   assert.equal(row(h, 'extChat').querySelector('.d-sc-disclosure').textContent, '2');
-  assert.equal(row(h, 'curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal(row(h, 'curlAccess'), null);
   assert.equal(row(h, 'hiring').getAttribute('aria-checked'), 'true');
 });
 
@@ -177,9 +181,10 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.equal(board.parentNode.querySelector('.d-sc-hint').hidden, true);
   board.click();
   assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
-  assert.equal(row(h, 'hiring'), null, 'draft does not render hiring');
-  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft counts visible permissions only');
+  assert.equal(row(h, 'hiring'), null, 'a draft never shows the Hiring row');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft meter counts only visible rows');
   assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5, 'draft meter has one segment per visible permission');
+  assert.equal(h.root.querySelector('.d-sc-total').textContent, '5');
   assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
   assert.equal(h.root.querySelectorAll('[data-stop]').length, 0);
   // Draft has no hold controller at all.
@@ -327,7 +332,10 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
 test('four pending badges share one stop action with held and safe paths', () => {
   const pending = ['dashboardControl', 'convHistory', 'extChat', 'computerUse'] as const;
   const h = mountPanel(baseState({ pending: [...pending] }));
-  const bands = h.root.querySelectorAll('.d-sc-restart');
+  const all = h.root.querySelectorAll('.d-sc-restart');
+  assert.equal(all.length, 5, 'one band per restart key, including computerUseRemote');
+  assert.equal(all.filter((b: any) => b.hidden).length, 1, 'the remote band stays hidden while not pending');
+  const bands = all.filter((b: any) => !b.hidden);
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), [...pending]);
   assert.equal(bands.every((b: any) => b.hidden === false), true);
@@ -351,7 +359,7 @@ test('four pending badges share one stop action with held and safe paths', () =>
 
   // Safe stop activates on click and drops the hold hint.
   h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 2 }));
-  const safeStops = h.root.querySelectorAll('[data-stop]');
+  const safeStops = h.root.querySelectorAll('[data-stop]').filter((s: any) => !s.parentNode.hidden);
   for (const item of safeStops) {
     assert.equal(item.getAttribute('data-safe'), '1');
     assert.equal(item.textContent, 'js.dc.stop_now');
@@ -409,10 +417,10 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   hiring.click();
   assert.deepEqual(h.changes, [['hiring', true]]);
 
-  // Unsupported capabilities and read-only computer use / curl access show disabled hints.
+  // Unsupported capabilities and read-only computer use show disabled hints.
   h.panel.update(baseState({
     capable: false, whiteboardOnly: true,
-    dashboardSupported: false, computerSupported: false, curlSupported: false, readOnly: true,
+    dashboardSupported: false, computerSupported: false, curlSlotsSupported: false, readOnly: true,
     revision: 3,
   }));
   assert.equal(row(h, 'whiteboardOnly').parentNode.hidden, true);
@@ -421,31 +429,21 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   assert.equal(row(h, 'dashboardControl').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'computerUse').disabled, true);
   assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
-  assert.equal(row(h, 'curlAccess').disabled, true);
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(h.root.querySelector('.d-sc-curl').hidden, true);
   assert.equal(row(h, 'whiteboardSidecar').disabled, true);
 
-  h.panel.update(baseState({ computerSupported: true, curlSupported: true, readOnly: true, revision: 4 }));
+  h.panel.update(baseState({ computerSupported: true, curlSlotsSupported: true, readOnly: true, revision: 4 }));
   assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
-  assert.equal(row(h, 'curlAccess').disabled, false, 'read-only still allows changing curlAccess toggle');
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
-  assert.equal(row(h, 'curlAccess').getAttribute('title'), null);
-  row(h, 'curlAccess').click();
-  assert.deepEqual(h.changes, [['hiring', true]], 'a synthetic click never changes the curl grant');
-  trustedClick(row(h, 'curlAccess'));
-  assert.deepEqual(h.changes, [['hiring', true], ['curlAccess', true]]);
-  assert.equal(row(h, 'curlAccess').getAttribute('data-ws-dom-exclude'), '1');
-  assert.equal([...h.root.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false, 'curlAccess has no restart band');
-
-  h.panel.update(baseState({ curlSupported: true, readOnly: false, revision: 5 }));
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-name').textContent, 'js.controls.curl');
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').hidden, true);
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.curl_desc');
+  const hint = h.root.querySelector('.d-sc-curl').querySelector('.d-sc-hint');
+  assert.equal(hint.textContent, 'js.controls.curl_read_only');
+  assert.equal(hint.hidden, false);
+  h.panel.update(baseState({ curlSlotsSupported: true, readOnly: false, revision: 5 }));
+  assert.equal(hint.hidden, true);
 });
 
 test('busy state disables all controls and shows notice text', () => {
   const h = mountPanel(baseState({ busy: true, notice: 'js.lead.controls.host', revision: 1 }));
-  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
+  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
     assert.equal(row(h, keyName).disabled, true, keyName + ' disabled while busy');
   }
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, 'js.lead.controls.host');
@@ -455,7 +453,7 @@ test('boardBusy gates only live whiteboardOnly while privileged controls stay bu
   const h = mountPanel(baseState({ busy: true, boardBusy: false, notice: 'js.lead.controls.host', revision: 1 }));
   const board = row(h, 'whiteboardOnly');
   assert.equal(board.disabled, false, 'live whiteboardOnly bypasses only the privileged busy gate');
-  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
     assert.equal(row(h, keyName).disabled, true, keyName + ' stays disabled while busy');
   }
   pointer(h.dom, board, 'pointerdown');
@@ -525,6 +523,256 @@ test('close, Escape, focus, resize, and destroy remove listeners and DOM', () =>
   // Updates after destroy are inert.
   h.panel.update(baseState({ notice: 'late', revision: 5 }));
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, noticeBefore);
+});
+const PROFILES = [
+  { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
+  { name: 'mac-mini', host: 'mini.lan' },
+];
+
+function profileRows(h: Harness): any[] {
+  return h.root.querySelector('[data-remote-profiles]').querySelectorAll('[data-remote-profile]');
+}
+
+test('old daemon hides the remote row and keeps the single Computer Use row and 6-row meter', () => {
+  const h = mountPanel(baseState());
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, true);
+  assert.equal(h.root.querySelector('[data-remote-profiles]').hidden, true);
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.computer_use.title');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_hint');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6');
+  assert.equal(h.root.querySelector('.d-sc-total').textContent, '6');
+});
+
+test('supporting daemon splits local and remote rows, offers profile radios, and grows the meter', () => {
+  const profiles: string[] = [];
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES }), {
+    profile: name => { profiles.push(name); },
+  });
+  const local = row(h, 'computerUse');
+  assert.equal(local.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
+  assert.equal(local.getAttribute('aria-label'), 'js.controls.computer_local');
+  assert.equal(local.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_local_hint');
+  let remote = row(h, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false);
+  assert.equal(remote.getAttribute('role'), 'switch');
+  assert.equal(remote.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_remote');
+  assert.equal(remote.disabled, true, 'no profile chosen yet: turning on is impossible');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 7');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 7);
+  assert.equal(h.root.querySelector('.d-sc-total').textContent, '7');
+
+  const group = h.root.querySelector('[data-remote-profiles]');
+  assert.equal(group.hidden, false);
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.equal(group.getAttribute('aria-label'), 'js.controls.computer_remote_profile');
+  let radios = profileRows(h);
+  assert.deepEqual(radios.map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
+  assert.deepEqual(radios.map((r: any) => r.getAttribute('role')), ['radio', 'radio']);
+  assert.deepEqual(radios.map((r: any) => r.parentNode.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
+  assert.deepEqual(radios.map((r: any) => r.getAttribute('aria-checked')), ['false', 'false']);
+
+  // Picking a profile only selects it; it never grants.
+  radios[1].click();
+  assert.deepEqual(profiles, ['mac-mini']);
+  assert.deepEqual(h.changes, []);
+
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini', revision: 2 }));
+  radios = profileRows(h);
+  assert.deepEqual(radios.map((r: any) => r.getAttribute('aria-checked')), ['false', 'true']);
+  radios[1].click();
+  assert.deepEqual(profiles, ['mac-mini'], 're-picking the current profile is a no-op');
+  remote = row(h, 'computerUseRemote');
+  assert.equal(remote.disabled, false);
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_hint');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').hidden, true);
+  assert.equal(remote.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.computer_remote_desc');
+  remote.click();
+  assert.deepEqual(h.changes, [['computerUseRemote', true]]);
+
+  // Both grants on: the hint tells callers each call must name its target.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini',
+    computerUse: true, computerUseRemote: true, revision: 3,
+  }));
+  remote = row(h, 'computerUseRemote');
+  assert.equal(remote.getAttribute('aria-checked'), 'true');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_target');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '2 / 7');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 2);
+
+  // Busy locks the radios and the switch.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini',
+    computerUseRemote: true, busy: true, revision: 4,
+  }));
+  assert.equal(row(h, 'computerUseRemote').disabled, true);
+  assert.deepEqual(profileRows(h).map((r: any) => r.disabled), [true, true]);
+});
+
+test('supporting daemon without configured profiles points at exec.lock_profiles setup', () => {
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: [] }));
+  const remote = row(h, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false);
+  assert.equal(remote.disabled, true);
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(h.root.querySelector('[data-remote-profiles]').hidden, true);
+});
+
+test('stale remote grant stays visible and revocable after its profile or support disappears', () => {
+  const profiles: string[] = [];
+  // Old or downgraded daemon, profile gone from config, grant still on.
+  const h = mountPanel(baseState({ computerUseRemote: true, computerRemoteProfile: 'gone-host', computerRemoteProfiles: [] }), {
+    profile: name => { profiles.push(name); },
+  });
+  const remote = row(h, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false, 'a granted remote row never disappears');
+  assert.equal(remote.getAttribute('aria-checked'), 'true');
+  assert.equal(remote.disabled, false, 'turning off stays possible');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 7');
+  const radios = profileRows(h);
+  assert.deepEqual(radios.map((r: any) => r.dataset.remoteProfile), ['gone-host']);
+  assert.equal(radios[0].getAttribute('aria-checked'), 'true');
+  assert.equal(radios[0].disabled, true);
+  assert.equal(radios[0].parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_gone');
+  radios[0].click();
+  assert.deepEqual(profiles, []);
+  remote.click();
+  assert.deepEqual(h.changes, [['computerUseRemote', false]]);
+
+  // Support present, bound profile replaced by another one: never switched.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: [PROFILES[0]!],
+    computerUseRemote: true, computerRemoteProfile: 'gone-host', revision: 2,
+  }));
+  const rows = profileRows(h);
+  assert.deepEqual(rows.map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'gone-host']);
+  assert.deepEqual(rows.map((r: any) => r.getAttribute('aria-checked')), ['false', 'true']);
+  assert.equal(rows[0].disabled, false, 'an offered profile can be picked to rebind explicitly');
+  assert.equal(row(h, 'computerUseRemote').disabled, false);
+});
+
+test('draft surface with remote support counts six visible rows without Hiring', () => {
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'wsl-build', computerUseRemote: true }), { surface: 'new' });
+  assert.equal(row(h, 'hiring'), null);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, false);
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 6');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 6);
+  assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
+});
+
+function pick(select: any, name: string) {
+  select.value = name;
+  select.dispatchEvent(fixture.makeEvent('change'));
+}
+
+test('draft surface picks the SSH profile with a select inside the remote cell, never a grant', () => {
+  const profiles: string[] = [];
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES }), {
+    surface: 'new', profile: name => { profiles.push(name); },
+  });
+  let remote = row(h, 'computerUseRemote');
+  const cell = h.root.querySelector('.d-sc-cell');
+  const select = h.root.querySelector('[data-remote-profiles]');
+  assert.equal(select.tagName, 'SELECT');
+  assert.equal(select.getAttribute('aria-label'), 'js.controls.computer_remote_profile');
+  assert.equal(remote.parentNode.parentNode, cell, 'the switch row and the select share one cell');
+  assert.equal(select.parentNode, remote.parentNode.querySelector('.d-sc-meta'), 'the select sits in the row meta column beside the help tip and switch');
+  assert.equal(select.closest('button'), null, 'the select is never nested in the switch button');
+  assert.equal(remote.getAttribute('role'), 'switch');
+  assert.equal(h.root.querySelectorAll('[role="radio"]').length, 0, 'the draft offers no radio list');
+  assert.equal(cell.hidden, false);
+  assert.equal(select.hidden, false);
+  assert.equal(cell.getAttribute('data-picker'), '1');
+  assert.equal(cell.nextElementSibling, h.root.querySelector('.d-sc-curl'), 'the slot picker follows the remote cell');
+  const options = select.children;
+  assert.deepEqual(options.map((o: any) => o.value), ['', 'wsl-build', 'mac-mini']);
+  assert.deepEqual(options.map((o: any) => o.textContent),
+    ['js.controls.computer_remote_profile', 'wsl-build · pc.lan · windows', 'mac-mini · mini.lan']);
+  assert.deepEqual(options.map((o: any) => o.disabled), [true, false, false], 'the no-choice placeholder is not pickable');
+  assert.deepEqual(options.slice(1).map((o: any) => o.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
+  assert.equal(select.value, '', 'no pick shows the placeholder');
+  assert.equal(select.getAttribute('title'), 'js.controls.computer_remote_profile');
+  assert.equal(remote.disabled, true, 'two profiles and no pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').hidden, true, 'picker occupies the hint line');
+
+  // Picking a profile only selects it; it never grants.
+  pick(select, 'mac-mini');
+  assert.deepEqual(profiles, ['mac-mini']);
+  assert.deepEqual(h.changes, []);
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini', revision: 2 }));
+  assert.equal(select.value, 'mac-mini');
+  assert.equal(select.getAttribute('title'), 'mac-mini · mini.lan');
+  pick(select, 'mac-mini');
+  assert.deepEqual(profiles, ['mac-mini'], 're-picking the current profile is a no-op');
+  remote = row(h, 'computerUseRemote');
+  assert.equal(remote.disabled, false);
+  remote.click();
+  assert.deepEqual(h.changes, [['computerUseRemote', true]]);
+
+  // Busy locks the select and the switch; a refused pick shows the choice again.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini',
+    computerUseRemote: true, busy: true, revision: 3,
+  }));
+  assert.equal(select.disabled, true);
+  assert.equal(row(h, 'computerUseRemote').disabled, true);
+  pick(select, 'wsl-build');
+  assert.deepEqual(profiles, ['mac-mini']);
+  assert.equal(select.value, 'mac-mini');
+});
+
+test('draft select keeps a vanished bound profile unpickable and hides with zero profiles or an old daemon', () => {
+  const profiles: string[] = [];
+  const h = mountPanel(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: [PROFILES[0]!],
+    computerUseRemote: true, computerRemoteProfile: 'gone-host',
+  }), { surface: 'new', profile: name => { profiles.push(name); } });
+  const select = h.root.querySelector('[data-remote-profiles]');
+  const cell = h.root.querySelector('.d-sc-cell');
+  assert.deepEqual(select.children.map((o: any) => o.value), ['', 'wsl-build', 'gone-host']);
+  assert.equal(select.children[2].textContent, 'gone-host · js.controls.computer_remote_gone');
+  assert.deepEqual(select.children.map((o: any) => o.disabled), [true, false, true]);
+  assert.equal(select.value, 'gone-host', 'never moved to the remaining profile');
+  assert.equal(row(h, 'computerUseRemote').disabled, false, 'turning off stays possible');
+  pick(select, 'gone-host');
+  assert.deepEqual(profiles, []);
+
+  // Zero offered profiles: the select hides and the setup hint shows.
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: [], revision: 2 }));
+  assert.equal(cell.hidden, false);
+  assert.equal(select.hidden, true);
+  assert.equal(cell.getAttribute('data-picker'), '0');
+  assert.deepEqual(select.children.map((o: any) => o.value), ['']);
+  assert.equal(row(h, 'computerUseRemote').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(row(h, 'computerUseRemote').parentNode.querySelector('.d-sc-hint').hidden, false);
+
+  // A returning profile repopulates the select without a stale pick.
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, revision: 3 }));
+  assert.equal(select.hidden, false);
+  assert.deepEqual(select.children.map((o: any) => o.value), ['', 'wsl-build', 'mac-mini']);
+  assert.equal(select.value, '');
+
+  // An old daemon hides the whole cell.
+  h.panel.update(baseState({ revision: 4 }));
+  assert.equal(cell.hidden, true);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, true);
+});
+
+test('a pending remote grant shows its own restart band and safe stop', () => {
+  const h = mountPanel(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'wsl-build',
+    computerUseRemote: true, pending: ['computerUseRemote'], safeStop: true,
+  }));
+  const bands = h.root.querySelectorAll('.d-sc-restart').filter((b: any) => !b.hidden);
+  assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), ['computerUseRemote']);
+  assert.equal(row(h, 'computerUseRemote').parentNode.nextElementSibling, bands[0], 'the band follows the remote row');
+  const stop = bands[0].querySelector('[data-stop]');
+  assert.equal(stop.getAttribute('data-stop'), 'computerUseRemote');
+  stop.click();
+  assert.deepEqual(h.stops, [['computerUseRemote', false]]);
 });
 
 function release(dom: any) {
@@ -634,7 +882,7 @@ test('live sidecar hold survives an unrelated update and confirms once', () => {
 });
 
 test('live sidecar hold survives the curl slot list loading but not a grant being written', () => {
-  const curl = { curlSupported: true, curlAccess: true };
+  const curl = { curlSlotsSupported: true };
   const slots = { ...curl, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' as const };
 
   const loading = mountPanel(liveOn({ ...curl, curlSlotsStatus: 'loading' }));
@@ -875,21 +1123,24 @@ const curlSlotsFixture = [
   { id: 'gh:bot', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'header', alias: 'bot' },
 ];
 
-test('curl slot selector renders only under granted curl access with chips, checkbox rows, and hints', () => {
-  const h = mountPanel(baseState({ curlSupported: true, curlAccess: false, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+test('curl slot selector shows chips, checkbox rows and hints only with slot support', () => {
+  const h = mountPanel(baseState({ curlSlotsSupported: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
   const sub = h.root.querySelector('.d-sc-curl');
   assert.ok(sub, 'curl slot group renders');
-  assert.equal(sub.hidden, true, 'hidden while curl access is off');
+  assert.equal(sub.hidden, false);
+  assert.equal(sub.querySelector('.d-sc-name').textContent, 'js.controls.curl_slots');
   assert.equal(sub.getAttribute('data-ws-dom-exclude'), '1');
   assert.equal(sub.getAttribute('role'), 'group');
   assert.equal(sub.getAttribute('aria-label'), 'js.controls.curl_slots');
 
-  h.panel.update(baseState({ curlSupported: false, curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 2 }));
-  assert.equal(sub.hidden, true, 'hidden while curl is unsupported');
+  h.panel.update(baseState({ curlSlotsSupported: false, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 2 }));
+  assert.equal(sub.hidden, true);
+  assert.equal(sub.querySelector('[data-curl-slot]'), null);
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5');
 
-  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 3 }));
+  h.panel.update(baseState({ curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 3 }));
   assert.equal(sub.hidden, false);
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_summary(1|1)');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 6');
   const chips = sub.querySelectorAll('.d-sc-curl-chip');
   assert.equal(chips.length, 1);
   assert.equal(chips[0].textContent, 'openrouter.ai · js.controls.curl_linked');
@@ -908,7 +1159,7 @@ test('curl slot selector renders only under granted curl access with chips, chec
 });
 
 test('curl slot grants change only on trusted clicks for listed explicit-grant slots', () => {
-  const h = mountPanel(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  const h = mountPanel(baseState({ curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
   const bot = () => h.root.querySelector('[data-curl-slot="gh:bot"]');
   bot().click();
   assert.deepEqual(h.changes, [], 'a synthetic click never grants a slot');
@@ -917,7 +1168,7 @@ test('curl slot grants change only on trusted clicks for listed explicit-grant s
   trustedClick(h.root.querySelector('[data-curl-slot="gh:ci"]'));
   assert.deepEqual(h.changes[1], ['curlSlotGrants', []], 'revoking the last grant emits an empty list');
 
-  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', busy: true, revision: 2 }));
+  h.panel.update(baseState({ curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', busy: true, revision: 2 }));
   assert.equal(bot().disabled, true, 'busy disables slot rows');
   trustedClick(bot());
   assert.equal(h.changes.length, 2, 'disabled rows ignore clicks');
@@ -928,7 +1179,7 @@ test('curl slot selector keeps a missing held grant revoke-only and flags collid
     ...curlSlotsFixture,
     { id: 'gh:ops', slot: 'ops', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
   ];
-  const h = mountPanel(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci', 'gh:ops', 'gone'], curlSlots: overlap, curlSlotsStatus: 'ready' }));
+  const h = mountPanel(baseState({ curlSlotGrants: ['gh:ci', 'gh:ops', 'gone'], curlSlots: overlap, curlSlotsStatus: 'ready' }));
   const gone = h.root.querySelector('[data-curl-slot="gone"]');
   assert.ok(gone, 'a held grant missing from the list stays visible');
   assert.equal(gone.disabled, false);
@@ -945,20 +1196,20 @@ test('curl slot selector keeps a missing held grant revoke-only and flags collid
   assert.equal(boxes[0].querySelector('.d-sc-curl-collide-title').textContent, 'js.controls.curl_collision(api.github.com|2|ci, ops)');
 
   // Once revoked, the missing id is no longer offered and cannot be re-granted.
-  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: overlap, curlSlotsStatus: 'ready', revision: 2 }));
+  h.panel.update(baseState({ curlSlotGrants: ['gh:ci'], curlSlots: overlap, curlSlotsStatus: 'ready', revision: 2 }));
   assert.equal(h.root.querySelector('[data-curl-slot="gone"]'), null);
 });
 
 test('curl slot selector shows loading, unavailable, and empty hints without offering grants', () => {
-  const h = mountPanel(baseState({ curlAccess: true, curlSlotsStatus: 'loading' }));
+  const h = mountPanel(baseState({ curlSlotsStatus: 'loading' }));
   const empty = () => [...h.root.querySelectorAll('.d-sc-curl-empty')].map((n: any) => n.textContent);
   assert.deepEqual(empty(), ['js.controls.curl_loading']);
-  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').hidden, true, 'no summary before the list is ready');
-  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlotsStatus: 'error', revision: 2 }));
+  assert.equal(h.root.querySelector('.d-sc-curl-expand').hidden, true, 'no summary before the list is ready');
+  h.panel.update(baseState({ curlSlotGrants: ['gh:ci'], curlSlotsStatus: 'error', revision: 2 }));
   assert.deepEqual(empty(), ['js.controls.curl_unavailable']);
   assert.equal(h.root.querySelector('.d-sc-curl-empty').getAttribute('role'), 'status');
   assert.equal(h.root.querySelector('[data-curl-slot="gh:ci"]'), null, 'an unread list offers no rows');
-  h.panel.update(baseState({ curlAccess: true, curlSlots: [], curlSlotsStatus: 'ready', revision: 3 }));
+  h.panel.update(baseState({ curlSlots: [], curlSlotsStatus: 'ready', revision: 3 }));
   assert.deepEqual(empty(), ['js.controls.curl_explicit_none', 'js.controls.curl_shared_none']);
 });
 
@@ -966,7 +1217,7 @@ const manyKeys = (n: number) => Array.from({ length: n }, (_, i) => ({
   id: 'k' + i, slot: 'slot' + i, target_url: `https://h${i}.example.test/`, visibility: 'explicit-grant', auth_method: 'bearer',
 }));
 const curlReady = (curlSlots: PanelState['curlSlots'], over: Partial<PanelState> = {}) =>
-  baseState({ curlAccess: true, curlSlots, curlSlotsStatus: 'ready', ...over });
+  baseState({ curlSlots, curlSlotsStatus: 'ready', ...over });
 
 test('curl summary bar starts collapsed, toggles open, and keeps shared keys folded', () => {
   const h = mountPanel(curlReady(curlSlotsFixture));
@@ -1079,7 +1330,7 @@ test('curlSlotsFrom keeps display metadata only and curlGrantAllowed refuses unl
 
 test('curl summary bar Manage store opens Settings HTTP Auth Store only on trusted clicks', () => {
   const opened: string[] = [];
-  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  const h = mountPanel(baseState({ curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
   h.dom.window.wsOpenSettings = (href: string) => { opened.push(href); };
   const store = h.root.querySelector('[data-curl-store]');
   assert.ok(store, 'Manage store link renders in the curl summary bar');
@@ -1101,7 +1352,7 @@ test('curl summary bar Manage store opens Settings HTTP Auth Store only on trust
 
 test('curl summary bar Manage store prefers the openStore callback', () => {
   const calls: number[] = [];
-  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }), { openStore: () => calls.push(1) });
+  const h = mountPanel(baseState({ curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }), { openStore: () => calls.push(1) });
   h.dom.window.wsOpenSettings = () => { throw new Error('callback must win'); };
   trustedClick(h.root.querySelector('[data-curl-store]'));
   assert.deepEqual(calls, [1]);

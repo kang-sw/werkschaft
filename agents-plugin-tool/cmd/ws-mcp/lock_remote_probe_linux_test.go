@@ -20,6 +20,9 @@ import (
 func TestProbeLowCPUPastSeveralWindowsAndTimeout(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(strconv.FormatBool(timeout), func(t *testing.T) {
+			if runInProbeChild(t) {
+				return
+			}
 			s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 			s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
 			clock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1)}
@@ -95,6 +98,9 @@ func TestProbeRealCPUTreeTrip(t *testing.T) {
 }
 
 func TestProbeAccountingFailureFencesTree(t *testing.T) {
+	if runInProbeChild(t) {
+		return
+	}
 	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
 	s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
 	s.Argv = []string{os.Args[0], "probe-fixture", "root"}

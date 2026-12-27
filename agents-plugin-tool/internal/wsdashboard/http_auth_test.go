@@ -184,7 +184,7 @@ func (g *httpAuthGrants) granted(id string) bool {
 }
 
 func httpAuthSession(g *httpAuthGrants, live *atomic.Bool) CurlSession {
-	return CurlSession{Granted: g.granted, Authorize: func() error {
+	return CurlSession{Granted: g.granted, ManagedAllowed: func() bool { return true }, Authorize: func() error {
 		if live != nil && !live.Load() {
 			return errors.New("revoked")
 		}
@@ -311,7 +311,7 @@ func TestHTTPAuthResolveScopeAndSelection(t *testing.T) {
 	if _, _, err := nilAuth.resolveSession(httpAuthURL(t, "https://other.example/"), "", session); !errors.Is(err, errHTTPAuthUnavailable) {
 		t.Fatalf("nil service: %v", err)
 	}
-	if _, _, err := a.resolveSession(httpAuthURL(t, "https://api.example.com/v1"), "", CurlSession{Granted: grants.granted}); err == nil {
+	if _, _, err := a.resolveSession(httpAuthURL(t, "https://api.example.com/v1"), "", CurlSession{Granted: grants.granted, ManagedAllowed: session.ManagedAllowed}); err == nil || errors.Is(err, errHTTPAuthLeadOnly) {
 		t.Fatal("session without an authorizer resolved")
 	}
 

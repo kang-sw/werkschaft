@@ -38,7 +38,9 @@ func fakeNotify(kind string) {
 	_, _ = c.Read(ack[:])
 }
 func init() {
-	if os.Getenv("WS_COMPUTER_USE_FAKE") != "1" {
+	// The fake ssh (remote_fake_test.go) reuses this test binary under another
+	// name and inherits this harness's environment.
+	if os.Getenv("WS_COMPUTER_USE_FAKE") != "1" || fakeSSHMode() {
 		return
 	}
 	args := os.Args[1:]

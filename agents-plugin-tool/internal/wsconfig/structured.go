@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // StructuredValue is one resolved structured (JSON-object) item: the winning
@@ -172,10 +173,8 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			return nil
 		})
 	}
-	var globalPath string
 	if itemKey == ItemAgentTierRouting && scope == ScopeProject {
-		var err error
-		globalPath, err = GlobalPath(r.opts)
+		globalPath, err := GlobalPath(r.opts)
 		if err != nil {
 			return err
 		}
@@ -187,6 +186,11 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 		}
 		defer unlockGlobal()
 	}
+	// One uncached Global read and parse per write, made only when a check
+	// needs it.
+	readGlobal := sync.OnceValues(func() (TierRouting, error) {
+		return ReadGlobalTierRoutingFresh(r.opts)
+	})
 	_, err = updateConfigFile(path, func(cfg *Config) error {
 		if check != nil {
 			if err := check(*cfg); err != nil {
@@ -194,10 +198,24 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			}
 		}
 		if itemKey == ItemAgentTierRouting && scope == ScopeProject && len(tierRouting.Bundles) != 0 {
+			// Unchanged stored bundles are retained whatever their shape or
+			// name. A new or changed one must be a concrete model pin whose
+			// name Global does not use, so it cannot shadow a Global bundle.
 			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
 			for _, name := range sortedKeys(tierRouting.Bundles) {
-				if old, ok := prior.Bundles[name]; !ok || !reflect.DeepEqual(old, tierRouting.Bundles[name]) {
+				bundle := tierRouting.Bundles[name]
+				if old, ok := prior.Bundles[name]; ok && reflect.DeepEqual(old, bundle) {
+					continue
+				}
+				if !IsTierPin(name, bundle) {
 					return fmt.Errorf("%w: %s: bundle %q can only be added or changed in Global scope", ErrTierRoutingWrite, itemKey, name)
+				}
+				global, err := readGlobal()
+				if err != nil {
+					return fmt.Errorf("%w: %s: bundle %q cannot be added or changed while Global routing is unreadable: %w", ErrTierRoutingWrite, itemKey, name, err)
+				}
+				if _, taken := global.Bundles[name]; taken {
+					return fmt.Errorf("%w: %s: bundle %q already exists in Global scope; use another pin name", ErrTierRoutingWrite, itemKey, name)
 				}
 			}
 		}
@@ -208,9 +226,7 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			// first Project edit inherits Global); validation runs either way.
 			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
 			if _, stored := cfg.StructuredOverrides[itemKey]; !stored && singleSlotPriorRelevant(tierRouting) {
-				if fresh, err := readConfigFresh(globalPath); err == nil {
-					prior, _ = ParseTierRouting(fresh.StructuredOverrides[itemKey])
-				}
+				prior, _ = readGlobal()
 			}
 			if err := ValidateSingleSlotPointers(tierRouting, prior); err != nil {
 				return err

@@ -182,7 +182,7 @@ func strictDoArguments(name string, arguments map[string]any, required bool) str
 			continue
 		}
 		validate := doSchemaValueError
-		if name == curlTool {
+		if isCurlTool(name) {
 			validate = curlSchemaValueError
 		}
 		if reason := validate(args[key], catalogSchemaMap(property)); reason != "" {
@@ -763,19 +763,19 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	innerKey, _ := args["session_key"].(string)
-	preview := "curl: HTTP request"
+	preview := canonical + ": HTTP request"
 	// The pre-preview input length, known only when the preview is built
 	// from the arguments themselves.
 	origInBytes, hasOrigIn := 0, false
 	if s.targetsHTTPAuthRequest(canonical, args) {
 		preview = httpAuthRequestPreview
-	} else if canonical != curlTool {
+	} else if !isCurlTool(canonical) {
 		input, _ := json.Marshal(args)
 		origInBytes, hasOrigIn = len(input), true
 		preview = s.doPreview(string(input), callerKey, innerKey)
 	}
 	audit := func(kind wsaudit.Kind, out string, ok bool, blocks []contentBlock) {
-		// Curl emits metadata-only envelopes at the shared dispatch boundary.
+		// Curl emits metadata-only envelopes when its request settles.
 		if s.auditSink == nil || canonical == curlTool {
 			return
 		}
@@ -807,7 +807,10 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			ev.Meta[wsaudit.MetaOrigOutBytes] = len(out)
 			setDoImageMeta(ev.Meta, blocks)
-			ev.Out = s.doPreview(out, callerKey, innerKey)
+			// A job accessor can answer with a whole HTTP response.
+			if !isCurlTool(canonical) {
+				ev.Out = s.doPreview(out, callerKey, innerKey)
+			}
 			ev.Meta["ok"], ev.Meta["duration_ms"] = ok, time.Since(started).Milliseconds()
 		}
 		// Sink's contract is a prompt, memory-only append; store backpressure
@@ -870,10 +873,10 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	result := wsdo.CallResult{Value: text, Summary: s.doPreview(text, callerKey, innerKey)}
-	if canonical == curlTool {
-		result.Summary = "curl: HTTP request completed"
+	if isCurlTool(canonical) {
+		result.Summary = canonical + ": call completed"
 		if failed {
-			result.Summary = "curl: HTTP request failed"
+			result.Summary = canonical + ": call failed"
 		}
 	}
 	if resp.splitBaseRefusal != "" {
@@ -912,7 +915,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		} else {
 			result.Err = fmt.Errorf("%s", text)
 		}
-	} else if format, _ := args["format"].(string); canonical == curlTool || canonical == httpAuthRequestSecretTool || strings.EqualFold(strings.TrimSpace(format), "json") {
+	} else if format, _ := args["format"].(string); isCurlTool(canonical) || canonical == httpAuthRequestSecretTool || strings.EqualFold(strings.TrimSpace(format), "json") {
 		if err := json.Unmarshal([]byte(text), &result.Value); err != nil {
 			result.Err = fmt.Errorf("%s returned invalid JSON: %w", canonical, err)
 		}

@@ -6,9 +6,11 @@ import {
   buildCodeBody,
   encodedPayloadRanges,
   getTabCopyPayload,
+  renderAuditPopup,
   type EncodedRange,
 } from "./ephemeral-audit-popup.ts";
-import type { EphemeralBody, EphemeralCallDetail } from "./ephemeral-audit-logic.ts";
+import { buildAuditWindowDom } from "./ephemeral-audit-dom.ts";
+import type { EphemeralAuditTab, EphemeralBody, EphemeralCallDetail } from "./ephemeral-audit-logic.ts";
 
 const vectors = (
   JSON.parse(
@@ -17,8 +19,9 @@ const vectors = (
 ).cases;
 const run = vectors.find((c) => c.name === "bare run of 1024 chars")?.input ?? "";
 
-// Just the DOM surface buildCodeBody touches.
+// Just the DOM surface used by the audit popup and code body.
 class Node_ {
+  style = {};
   children: Node_[] = [];
   parentNode: Node_ | null = null;
   attrs = new Map<string, string>();
@@ -66,6 +69,7 @@ class Node_ {
 
 const doc = {
   createElement: () => new Node_(),
+  createDocumentFragment: () => new Node_(),
   createTextNode: (text: string) => {
     const n = new Node_();
     n.textContent = text;
@@ -79,6 +83,83 @@ function render(text: string, redactions: number): Node_ {
   const body = { text, redactions, truncated: false } as EphemeralBody;
   return buildCodeBody(doc, t, body, false, true) as unknown as Node_;
 }
+
+function renderRouterCall(
+  verdict?: EphemeralCallDetail["router_verdict"],
+  tab: EphemeralAuditTab = "output",
+  rejected = false,
+) {
+  const raw = '{"route":"explore_new","reason":"raw only"}';
+  const detail: EphemeralCallDetail = {
+    id: "call1", seq: 1, status: rejected ? "failed" : "succeeded", role: "user-message-router",
+    tier: "tiny", session: "s", harness: "h", model: "m", effort: "low", mode: "pure_one_shot",
+    created_at: 1, started_at: 2, ended_at: 3, usage: null, error_code: null,
+    flags: { redacted: false, truncated: false, rejected },
+    system_prompt: null, prompt: null, error: null,
+    output: { text: raw, original_bytes: raw.length, redactions: 0, truncated: false },
+    router_verdict: verdict,
+  };
+  const popupDoc = Object.assign({}, doc, { body: new Node_() });
+  const dom = buildAuditWindowDom(popupDoc, t);
+  renderAuditPopup({
+    doc: popupDoc, dom, t, win: {} as Window, popEl: dom.auWin,
+    isNarrow: () => true, currentFiltered: () => [detail], isAuditOpen: () => true,
+    getSelectedId: () => detail.id, getAuditDetail: () => detail, getAuditError: () => "",
+    isAuditEvicted: () => false, getAuditTab: () => tab, getWrapLines: () => true,
+    getDragPos: () => null, setMetaDurValueEl() {}, syncDurationTimer() {},
+  });
+  return { panel: dom.auPanel as unknown as Node_, detail, raw };
+}
+
+test("Output shows the accepted classifier verdict as text and keeps raw output and Copy intact", () => {
+  const reason = '<img src=x onerror="boom()"> 읽기 전용';
+  for (const route of ["lead", "explore_new", "explore_reuse(a)", "sidecar-pre", "sidecar-direct"]) {
+    const { panel, detail, raw } = renderRouterCall({ route, confidence: "high", mixed: false, route_reason: reason });
+    const summary = panel.byClass("ep-au-router")[0]!;
+    assert.equal(summary.byClass("ep-au-router-route")[0]!.textContent, t("js.ep.au.router.route", route));
+    assert.equal(summary.byClass("ep-au-router-confidence")[0]!.textContent, t("js.ep.au.router.confidence", "high"));
+    assert.equal(summary.byClass("ep-au-router-mixed")[0]!.textContent, t("js.ep.au.router.mixed.no"));
+    assert.equal(summary.byClass("ep-au-router-override").length, 0);
+    const caption = summary.byClass("ep-au-router-reason")[0]!;
+    assert.equal(caption.textContent, t("js.ep.au.router.reason", reason));
+    assert.equal(caption.children.length, 0);
+    assert.equal(panel.byClass("au-ltxt")[0]!.textContent, raw);
+    assert.equal(getTabCopyPayload(detail, "output"), raw);
+  }
+});
+
+test("Output localizes each explicit Lead override, including both causes, and distinguishes a missing reason", () => {
+  const mixed = t("js.ep.au.router.override.mixed");
+  const confidence = t("js.ep.au.router.override.non_high_confidence");
+  for (const [codes, labels] of [
+    [["mixed"], [mixed]],
+    [["non_high_confidence"], [confidence]],
+    [["mixed", "non_high_confidence"], [mixed, confidence]],
+  ] as const) {
+    const { panel } = renderRouterCall({
+      route: "lead", confidence: labels.includes(confidence) ? "medium" : "high",
+      mixed: labels.includes(mixed), override_reason: [...codes],
+    });
+    const summary = panel.byClass("ep-au-router")[0]!;
+    assert.equal(summary.byClass("ep-au-router-override")[0]!.textContent, t("js.ep.au.router.override", labels.join(" · ")));
+    assert.equal(summary.byClass("ep-au-router-reason")[0]!.textContent, t("js.ep.au.router.no_reason"));
+    assert.equal(summary.byClass("ep-au-router-mixed")[0]!.textContent,
+      labels.includes(mixed) ? t("js.ep.au.router.mixed.yes") : t("js.ep.au.router.mixed.no"));
+  }
+});
+
+test("the popup never infers a verdict from raw output or shows it on other tabs", () => {
+  for (const rejected of [false, true]) {
+    const { panel, raw } = renderRouterCall(undefined, "output", rejected);
+    assert.equal(panel.byClass("ep-au-router").length, 0);
+    assert.equal(panel.textContent.includes(t("js.ep.au.router.no_reason")), false);
+    assert.equal(panel.byClass("au-ltxt")[0]!.textContent, raw);
+  }
+  for (const tab of ["prompt", "system", "meta"] as const) {
+    const { panel } = renderRouterCall({ route: "lead", confidence: "high", mixed: false }, tab);
+    assert.equal(panel.byClass("ep-au-router").length, 0);
+  }
+});
 
 test("encoded ranges match the shared vectors", () => {
   assert.ok(vectors.length >= 25);

@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
@@ -107,6 +108,9 @@ type EphemeralRequest struct {
 	// Per-call hooks run synchronously in Execute, never on the reused slot.
 	// Validation must complete before the terminal audit transition.
 	validateReply func(string) error
+	// routerVerdict belongs to this request alone. validateReply fills it
+	// before returning nil; after a rejection it holds no verdict.
+	routerVerdict *wsdashboard.RouterVerdict
 	fold          *EphemeralFoldDiagnostics
 	captureUsage  func(*EphemeralCallUsage)
 

@@ -15,7 +15,7 @@ import (
 
 // The shipped dashboard metadata graph is mode-independent: the full listed
 // graph (35 packaged playbook roles minus the tier-hidden implementer redirect,
-// + the synthetic decision role + 8 groups) stays listed under either workflow
+// + the synthetic decision and prepare roles + 8 groups) stays listed under either workflow
 // mode, file-editor carries both modes,
 // a SW role carries wsflow only, and modes never serialize into the
 // persisted agent.tier_routing schema (strict decode rejects the field).
@@ -40,10 +40,10 @@ func TestFileEditorShippedDashboardModesFullGraph(t *testing.T) {
 			}
 		}
 	}
-	// 35 shipped playbook roles - 1 tier-hidden (implementer) + 1 synthetic
-	// decision role = 35 role nodes.
-	if roles != 35 || groups != 8 || len(view.Nodes) != 43 {
-		t.Fatalf("view nodes = %d total (%d roles, %d groups), want 43 (35 roles, 8 groups)", len(view.Nodes), roles, groups)
+	// 35 shipped playbook roles - 1 tier-hidden (implementer) + 2 synthetic
+	// roles (decision, prepare) = 36 role nodes.
+	if roles != 36 || groups != 8 || len(view.Nodes) != 44 {
+		t.Fatalf("view nodes = %d total (%d roles, %d groups), want 44 (36 roles, 8 groups)", len(view.Nodes), roles, groups)
 	}
 	for _, node := range view.Nodes {
 		if node.Name == "implementer" {
@@ -66,6 +66,10 @@ func TestFileEditorShippedDashboardModesFullGraph(t *testing.T) {
 	decision := tierViewNode(t, view, wsconfig.DecisionTierRole)
 	if !reflect.DeepEqual(decision.Modes, []string{"wsflow", "vanilla"}) {
 		t.Fatalf("decision Modes = %v, want both modes", decision.Modes)
+	}
+	prepare := tierViewNode(t, view, wsconfig.PrepareTierRole)
+	if prepare.Kind != wsconfig.TierNodeRole || !reflect.DeepEqual(prepare.Modes, []string{"wsflow", "vanilla"}) {
+		t.Fatalf("prepare node = %+v, want role with both modes", prepare)
 	}
 
 	// Modes are in-memory discovery metadata: the persisted routing value

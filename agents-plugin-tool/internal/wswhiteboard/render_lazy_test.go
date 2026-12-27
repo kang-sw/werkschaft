@@ -53,7 +53,7 @@ func TestLazyHistoryLeavesHistoryOutOfTheServedBoard(t *testing.T) {
 		`<template data-history-topic="c00" data-lazy></template>`,
 		`<div class="history-gap" data-lazy`,
 		`<template data-history-gap></template>`,
-		`" data-lazy></div>`,
+		`" data-lazy hidden></div>`,
 		"batch p2 latest payload",
 		"latest agent line",
 	} {
@@ -70,7 +70,7 @@ func TestLazyHistoryLeavesHistoryOutOfTheServedBoard(t *testing.T) {
 	}
 	_, e3, _ := strings.Cut(lazy, `data-entry="e3"`)
 	e3, _, _ = strings.Cut(e3, "</article>")
-	if !strings.Contains(e3, `" data-lazy></div>`) {
+	if !strings.Contains(e3, `" data-lazy hidden></div>`) {
 		t.Errorf("the earlier p2 version's body is not lazy:\n%s", e3)
 	}
 	eager := renderLazyBoard(t, st, false)

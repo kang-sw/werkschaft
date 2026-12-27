@@ -59,6 +59,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	"/auth/clipboard":          false,
 	"/health":                  true,
 	SelfMetricsPath:            true,
+	StartupStatusPath:          true,
 	ProxyPath:                  false,
 	"/session-hire/roster":     true,
 	httpAuthOAuthCallbackPath:  false,

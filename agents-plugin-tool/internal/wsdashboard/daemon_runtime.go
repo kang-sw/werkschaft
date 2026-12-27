@@ -54,6 +54,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 			d.railMsgs.drop(replyID)
 			d.live.drop(replyID)
 			d.snapshots.Forget(d.dir, replyID)
+			forgetRegistration(RegistrationPath(d.dir, replyID))
 			wslive.DropRing(wslive.RingDir(SessionDir(d.dir, replyID)))
 			if f, ok := d.source.(SessionForgetter); ok {
 				f.ForgetSession(replyID)
@@ -416,6 +417,12 @@ func (d *Daemon) Endpoint() Endpoint { return d.endpoint }
 // file, and released the lock.
 func (d *Daemon) Done() <-chan struct{} { return d.done }
 
+// closeStop closes the stop channel once, whichever of Close and the startup
+// rollback comes first.
+func (d *Daemon) closeStop() {
+	d.stopOnce.Do(func() { close(d.stop) })
+}
+
 // Close stops the daemon. The endpoint file is removed before the lock is
 // released, so a successor that takes the lock never has its own file
 // deleted. Close is idempotent. A hosted call that outlives the drain
@@ -426,7 +433,10 @@ func (d *Daemon) Close() {
 		totalPhase := wsstate.BeginStartupPhase()
 		closeStart := time.Now()
 		phaseStart := closeStart
-		close(d.stop)
+		d.closeStop()
+		// Before the holders, jobs and locks that a process pass reads. A pass in
+		// progress ends with its request, which the HTTP drain waits for.
+		d.tasks.Close()
 		// Before any teardown or the HTTP drain: the agent host stops admitting
 		// new processless starts and cancels in-flight start handshakes, which
 		// would otherwise dial a listener that is about to close.
@@ -486,6 +496,9 @@ func (d *Daemon) Close() {
 			d.leadNudges.Close()
 		}
 		d.acks.close()
+		// Ends the searches and the reads of saved places, so that neither a
+		// waiting batch nor a slow reader holds up the HTTP drain.
+		d.closeSceneryPlaces()
 		setupMS := time.Since(phaseStart).Milliseconds()
 		phaseStart = time.Now()
 		// Shutdown closes the listener at once, so no new session or page
@@ -629,6 +642,7 @@ func (d *Daemon) Close() {
 		d.closeCompanionMessengerRing()
 		d.closeConfigWatchers()
 		removeEndpointIfOwned(d.dir, d.endpoint.Token)
+		removeStartupHintIfOwned(d.dir, d.bootID)
 		fmt.Fprintf(d.log, "dashboard: shutdown setup_ms=%d http_shutdown_ms=%d teardown_agents_holders_ms=%d dev_assets_ms=%d web_ms=%d foreign_schedule_ms=%d agents_ms=%d holders_ms=%d index_close_ms=%d flush_and_before_unlock_ms=%d meta_close_ms=%d close_total_ms=%d\n", setupMS, httpMS, teardownMS, devAssetsMS, webMS, foreignScheduleMS, agentsMS, holdersMS, indexMS, flushMS, time.Since(phaseStart).Milliseconds(), time.Since(closeStart).Milliseconds())
 		fmt.Fprintf(d.log, "dashboard: stopped (pid %d)\n", d.endpoint.PID)
 		totalPhase.Log(d.log, "dashboard", "shutdown_total")

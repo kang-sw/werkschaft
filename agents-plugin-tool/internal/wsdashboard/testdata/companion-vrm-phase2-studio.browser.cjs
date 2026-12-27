@@ -135,6 +135,7 @@ async function analyzeMask(analysisPage, withBuf, withoutBuf) {
     const pageErrors = [];
     const consoleErrors = [];
     const page = await context.newPage();
+    page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     page.on('pageerror', e => pageErrors.push(e.message));
     page.on('console', msg => {
       if (msg.type() === 'error') {

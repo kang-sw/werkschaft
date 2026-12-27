@@ -119,8 +119,9 @@ type ProxyHello struct {
 	ConvHistoryAccess bool `json:"-"`
 	// ComputerUseAccess is trusted process-start desktop-control discovery state.
 	ComputerUseAccess bool `json:"-"`
-	// CurlAccess is live discovery state set only by trusted token resolution.
-	CurlAccess bool `json:"-"`
+	// ComputerUseRemoteAccess is the trusted process-start remote
+	// desktop-control discovery snapshot; never decoded from a launcher hello.
+	ComputerUseRemoteAccess bool `json:"-"`
 	// ExtChatAccess is the trusted process-start external-chat discovery snapshot.
 	ExtChatAccess []string `json:"-"`
 	// FileWrites comes from trusted token resolution: durable processes supply

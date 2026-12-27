@@ -178,10 +178,12 @@ test('rail off and direct session changes retire sticky rows and probes, then fi
     doc.documentElement.setAttribute('data-rid', session);
     col.style['--wb-rail-inset'] = inset + 'px';
     const topic = h.append(col, '<section class="topic" data-topic="same"><div class="tophead"></div>' +
-      '<details class="entry-panel" open><summary>panel</summary></details></section>');
-    const head = topic.firstElementChild, panel = topic.querySelector('details'), sum = panel.firstElementChild;
+      '<div class="entry-panel" data-open><button type="button" class="entry-panel-head" aria-expanded="true">panel</button>' +
+      '<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="entry-body"></div></div></section>');
+    const head = topic.firstElementChild, panel = topic.querySelector('.entry-panel'), sum = panel.firstElementChild;
+    const tools = sum.nextElementSibling;
     const oq = h.append(col, '<div class="oq-wrap wb-oq-top"></div>');
-    for (const node of [head, panel, sum, oq]) {
+    for (const node of [head, panel, sum, tools, oq]) {
       node.style.setProperty = (name, value) => { node.style[name] = value; };
       node.style.getPropertyValue = name => node.style[name] || '';
       node.style.removeProperty = name => { delete node.style[name]; };
@@ -202,14 +204,14 @@ test('rail off and direct session changes retire sticky rows and probes, then fi
       h.frame();
       const probes = col.querySelectorAll('[data-wb-rail-probe]');
       assert.equal(probes.length, 2);
-      probes[0].firstElementChild._rectHeight = 32;
-      probes[1].firstElementChild._rectHeight = 20;
+      probes[0]._rectHeight = 32;
+      probes[1]._rectHeight = 20;
       h.frame();
       assert.equal(jobs.size, 0);
       assert.equal(inspect().rows, 1);
       assert.ok(head.classList.contains('wb-stuck') && sum.classList.contains('wb-panel-stuck'));
       assert.equal(head.style['--wb-rail-top'], inset + 'px');
-      assert.equal(sum.style['--wb-topic-head-h'], head.offsetHeight + 'px');
+      for (const node of [sum, tools]) assert.equal(node.style['--wb-topic-head-h'], head.offsetHeight + 'px');
       assert.equal(panel.style['--wb-stuck-comp'], '12px');
       assert.equal(oq.style['--wb-rail-h'], (inset + head.offsetHeight + 20) + 'px');
     }
@@ -221,7 +223,7 @@ test('rail off and direct session changes retire sticky rows and probes, then fi
     head.offsetHeight++;
     resize.fn([{ target: head }]);
     h.frame();
-    assert.equal(sum.style['--wb-topic-head-h'], head.offsetHeight + 'px');
+    for (const node of [sum, tools]) assert.equal(node.style['--wb-topic-head-h'], head.offsetHeight + 'px');
     panel._rectHeight++;
     panel.classList.add('changed');
     rail.refresh();

@@ -157,7 +157,7 @@ test('every settle path and reset releases gap loading and entry-body loading', 
     if(mode==='reject')ranges[0].reject(Error('fixture reject'));else ranges[0].resolve(mode==='null'?null:answer(row(80),80,99,79));
     await drain();check(mode+' released',[api.busy(g),g.hasAttribute('data-loading')],[false,false]);
   }
-  var panel='<div class="timeline-row" data-row="e3"><article class="wb-entry panel" data-entry="e3" id="e3"><details class="entry-panel"><summary></summary><div class="entry-body" data-lazy></div></details></article></div>';
+  var panel='<div class="timeline-row" data-row="e3"><article class="wb-entry panel" data-entry="e3" id="e3"><div class="entry-panel"><button class="entry-panel-head"></button><div class="entry-body" data-lazy hidden></div></div></article></div>';
   var [h,g]=setup(0,100,99,panel);await drain();ranges=[];var b=h.querySelector('.entry-body');api.entry(b);check('entry busy',api.busy(b),true);api.reset();check('entry reset releases',[api.busy(b),b.hasAttribute('data-loading')],[false,false]);ranges[0].resolve(null);await drain();
   done();`);
 });
@@ -276,7 +276,7 @@ test('explicit clicks re-progress stale ops and admit unready frame rows at meas
   for(var height of [240,0]){
     var [h,g]=setup(0,100,99);await drain();g.removeAttribute('data-lazy');
     g.querySelector('template').content.appendChild(templates(parse(row(1))).children[0]);
-    var waiting=templates(parse('<div class="timeline-row" data-row="e2"><article class="wb-entry" data-entry="e2" id="e2"><details class="entry-panel" open><div class="doc-frame"></div></details></article></div>')).children[0];
+    var waiting=templates(parse('<div class="timeline-row" data-row="e2"><article class="wb-entry" data-entry="e2" id="e2"><div class="entry-panel" data-open><div class="entry-body"><div class="doc-frame"></div></div></div></article></div>')).children[0];
     h.querySelector('.history-live').insertBefore(waiting,g.nextElementSibling);waiting.getBoundingClientRect=function(){return {height:height};};
     // First click creates an op and keeps the normal frame-readiness wait.
     g.querySelector('template').content.appendChild(waiting);

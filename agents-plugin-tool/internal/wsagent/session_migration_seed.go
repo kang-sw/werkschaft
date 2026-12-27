@@ -200,13 +200,20 @@ func (r *Runner) createMigratedLead(src Record, targetRoot string, seed migratio
 		PluginIsolation:        leadPluginIsolation(src.PluginIsolation),
 		AccountSlotID:          src.AccountSlotID,
 		ConvHistoryAccess:      src.ConvHistoryAccess,
-		CurlAccess:             src.topLevelInteractiveLead() && src.CurlAccess,
 		ComputerUseAccess:      src.ComputerUseAccess,
 		ExtChatAccess:          slices.Clone(src.ExtChatAccess),
 		WhiteboardFirst:        &wbOnly,
 		UserMessagePreRouter:   src.UserMessagePreRouter,
 		DashboardControlAccess: src.DashboardControlAccess,
 		migrationSeed:          &seedCopy,
+	}
+	// The remote binding moves only while its profile still resolves: a
+	// deleted or unreadable profile drops the grant (fail-closed) instead of
+	// blocking the migration.
+	if remote, profile := src.computerUseRemote(); remote {
+		if _, err := r.computerUseRemoteProfile(profile); err == nil {
+			opts.ComputerUseRemoteAccess, opts.ComputerUseRemoteProfile = true, profile
+		}
 	}
 
 	if src.ReplyID != "" {

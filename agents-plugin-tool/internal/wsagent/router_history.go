@@ -216,9 +216,11 @@ func (c *conv) reserveRouter(gen uint64, card wsdashboard.RouterCard) bool {
 	}
 	// Keep only bounded, owned input fields, even for substring arguments.
 	attachments, attachmentBytes := routerCardAttachments(card.Attachments)
+	// The rationale only explains the route, so clip it rather than refuse.
+	reason := strings.Clone(routerReasonLimit(card.RouteReason))
 	return c.withRouter(func(p *passiveInput) bool {
 		h := &p.router
-		size := len(card.ID) + len(card.Route) + len(card.Query) + attachmentBytes + routerLabelMaxBytes + len("interrupted") + routerAnswerMaxBytes + routerCitationMaxBytes
+		size := len(card.ID) + len(card.Route) + len(reason) + len(card.Query) + attachmentBytes + routerLabelMaxBytes + len("interrupted") + routerAnswerMaxBytes + routerCitationMaxBytes
 		if p.gen != gen || h.entries[card.ID] != nil || len(h.entries)-len(h.eligible) >= routerHistoryMaxCards || h.pinnedBytes+size > routerHistoryMaxBytes {
 			return false
 		}
@@ -226,7 +228,7 @@ func (c *conv) reserveRouter(gen uint64, card wsdashboard.RouterCard) bool {
 			h.entries = make(map[string]*routerEntry)
 		}
 		input := wsdashboard.RouterCard{
-			ID: strings.Clone(card.ID), Route: strings.Clone(card.Route),
+			ID: strings.Clone(card.ID), Route: strings.Clone(card.Route), RouteReason: reason,
 			Query: strings.Clone(card.Query), SentAt: card.SentAt, Attachments: attachments,
 		}
 		h.entries[input.ID] = &routerEntry{card: input, bytes: size}
@@ -358,7 +360,7 @@ func (c *conv) settleRouter(gen uint64, id, status, answer, html string, citatio
 		}
 		card := &e.card
 		card.Status, card.Answer = strings.Clone(status), strings.Clone(answer)
-		size := len(card.ID) + len(card.Route) + len(card.Query) + len(card.Agent) + len(card.Status) + len(card.Answer) + routerAttachmentBytes(card.Attachments)
+		size := len(card.ID) + len(card.Route) + len(card.RouteReason) + len(card.Query) + len(card.Agent) + len(card.Status) + len(card.Answer) + routerAttachmentBytes(card.Attachments)
 		left := routerCitationMaxBytes
 		for _, cite := range citations[:min(len(citations), routerMaxCitations)] {
 			if len(cite) > left {

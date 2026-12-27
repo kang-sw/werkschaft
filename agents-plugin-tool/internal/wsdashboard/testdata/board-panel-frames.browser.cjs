@@ -35,7 +35,7 @@ const [base, updates] = process.argv.slice(2);
       { topic: 'PanelOnly', id: 'p2' }
     ];
     function topic(p) { return page.locator(`section.topic[data-topic="${p.topic}"]`); }
-    function frame(p) { return topic(p).locator(`details.entry-panel[id="${p.id}"] > .entry-body > iframe.doc-frame:not(.doc-frame-next)`); }
+    function frame(p) { return topic(p).locator(`div.entry-panel[id="${p.id}"] > .entry-body > iframe.doc-frame:not(.doc-frame-next)`); }
     async function sample(p) {
       const el = frame(p);
       await el.waitFor({ state: 'visible' });
@@ -72,7 +72,7 @@ const [base, updates] = process.argv.slice(2);
     for (const p of panels) {
       // Panels are initially open in the production renderer. Explicitly open
       // the whole-card fold if persisted defaults ever make it closed.
-      await topic(p).evaluate(t => { t.querySelectorAll('details:not(.panel-versions)').forEach(d => { d.open = true; }); });
+      await topic(p).evaluate(t => { t.querySelectorAll('details:not(.panel-versions)').forEach(d => { d.open = true; }); t.querySelectorAll('div.entry-panel').forEach(p => window.wbPanel.setOpen(p, true)); });
     }
     assert.equal(await topic(panels[0]).locator('.tdoc .doc-frame').count(), 1, 'first topic has a body frame');
     assert.equal(await topic(panels[1]).locator('.tdoc .doc-frame').count(), 0, 'second topic has panels only');

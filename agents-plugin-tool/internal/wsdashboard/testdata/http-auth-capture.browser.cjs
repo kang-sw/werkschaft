@@ -21,7 +21,7 @@ const HINT = {
 const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true, whiteboard_sidecar: true, dashboard_control: true,
-    computer_use_access: true, curl_access: true, user_message_pre_router: true,
+    computer_use_access: true, curl_slots: true, user_message_pre_router: true,
     models: [{ id: 'claude-opus-4-7' }], efforts: ['low', 'high'],
     permission_modes: ['auto', 'plan'], permission_levels: ['read-only', 'workdir-write', 'full']
   }],
@@ -184,7 +184,7 @@ async function ctl(p, method = 'GET') {
       assert.deepEqual(await panel.locator('.d-sc-curl').evaluate(root => {
         const out = [];
         const hits = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5;
-        const parent = root.closest('.d-session-controls').querySelector('[data-control="curlAccess"]');
+        const parent = root.closest('.d-session-controls').querySelector('[data-control="computerUse"]');
         const right = parent.getBoundingClientRect().right;
         const bar = root.querySelector('.d-sc-curl-bar');
         const expand = bar.querySelector('.d-sc-curl-expand').getBoundingClientRect();
@@ -254,7 +254,7 @@ async function ctl(p, method = 'GET') {
       await frame.waitForFunction(() => document.readyState === 'complete' && !!window.WsSessionControls);
       await frame.locator('#session-controls-trigger').click();
       const panel = frame.locator('#session-controls-popover [data-surface="composer"]');
-      await panel.locator('[data-control="curlAccess"]:not([disabled])').waitFor();
+      await panel.locator('.d-sc-curl-expand').waitFor();
       return { frame, panel };
     }
     const cards = page => page.locator('.d-hq-pop .d-hq-card');
@@ -289,13 +289,12 @@ async function ctl(p, method = 'GET') {
 
     // --- 2. Session slot grants -------------------------------------------------
     let { frame, panel } = await openSession(page);
-    const curl = panel.locator('[data-control="curlAccess"]');
-    assert.equal(await panel.locator('.d-sc-curl').isVisible(), false, 'slots stay hidden while curl access is off');
-    await curl.evaluate(el => el.click());
-    await curl.click();
+    assert.equal(await panel.locator('[data-control="curlAccess"]').count(), 0);
     await openSlots(panel);
-    await panel.locator('.d-sc-curl [data-curl-slot]').first().waitFor();
-    assert.equal(posts.filter(p => p === '/agents/livesession/settings').length, 1, 'a scripted click grants nothing');
+    const firstSlot = panel.locator('.d-sc-curl [data-curl-slot]').first();
+    await firstSlot.evaluate(el => el.click());
+    assert.equal(await firstSlot.getAttribute('aria-checked'), 'false');
+    assert.equal(posts.filter(p => p === '/agents/livesession/settings').length, 0, 'a scripted click grants nothing');
     assert.equal(await panel.locator('.d-sc-curl [data-curl-slot]').count(), 7);
     const grants = async () => ((await ctl('/state')).grants.livesession || []).slice().sort();
     async function toggle(key, on) {

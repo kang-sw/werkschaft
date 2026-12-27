@@ -11,7 +11,7 @@
 //
 // installLocalPages({ ipcMain, getMainWindow, runtime, updater, clipboard,
 //   shell, paths, log, onRetry?, isLocalSender?, isCrashRecovery?, fs?,
-//   redact?, env?, platform? })
+//   redact?, env?, platform?, locale? })
 //   -> { showRecovery(failure), showStartupProgress(progress), notice(text),
 //        failure(), startupProgress(), watch(), dispose() }
 
@@ -21,6 +21,7 @@ const { pathToFileURL } = require('node:url');
 const { safeSend, currentUrl, logger } = require('./bridge-util.cjs');
 const diagnostics = require('./diagnostics.cjs');
 const { scrubText } = require('./crash-diagnostics.cjs');
+const { resolveLocale, splashStrings } = require('./i18n.cjs');
 
 const LOCAL_CHANNELS = Object.freeze({
   TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
@@ -108,7 +109,7 @@ function recoveryPayload(failure, options) {
   return diagnostics.createDiagnostics(String(failure), { home: null });
 }
 
-function normalizeStartupProgress(progress) {
+function normalizeStartupProgress(progress, fallbackLocale = 'en') {
   if (!progress || typeof progress !== 'object') return null;
   const stage = typeof progress.stage === 'string' ? progress.stage.trim() : '';
   if (!stage) return null;
@@ -116,17 +117,20 @@ function normalizeStartupProgress(progress) {
     stage,
     seq: Number.isInteger(progress.seq) ? progress.seq : null,
     total: Number.isInteger(progress.total) ? progress.total : null,
+    locale: resolveLocale(progress.locale ?? fallbackLocale),
   };
 }
 
 function installLocalPages({
   ipcMain, getMainWindow, runtime, updater, clipboard, shell, paths, log,
   onRetry, isLocalSender, isCrashRecovery, fs = nodeFs, redact = diagnostics.redact, env = process.env, platform = process.platform,
+  locale = runtime?.locale ?? 'en', // a tag, or a lazy () => tag
 } = {}) {
   if (!ipcMain) throw new TypeError('installLocalPages needs ipcMain');
   const say = logger(log);
+  const loc = () => resolveLocale(locale);
   let failure = null;
-  let startupProgress = normalizeStartupProgress(runtime && typeof runtime.startupProgress === 'function' ? runtime.startupProgress() : null);
+  let startupProgress = normalizeStartupProgress(runtime && typeof runtime.startupProgress === 'function' ? runtime.startupProgress() : null, loc());
 
   const mainWindow = () => {
     try {
@@ -196,8 +200,9 @@ function installLocalPages({
       event.returnValue = null;
       return;
     }
+    const copy = { locale: loc(), strings: splashStrings(loc()) };
     if (pinned() || crashCardActive(mainContents())) {
-      event.returnValue = { update: null };
+      event.returnValue = { update: null, ...copy };
       return;
     }
     let update = null;
@@ -207,7 +212,7 @@ function installLocalPages({
     } catch {
       update = null;
     }
-    event.returnValue = { update };
+    event.returnValue = { update, ...copy };
   }
 
   function copyDiagnostics() {
@@ -279,7 +284,7 @@ function installLocalPages({
       startupProgress = null;
       return null;
     }
-    startupProgress = normalizeStartupProgress(next);
+    startupProgress = normalizeStartupProgress(next, loc());
     watch();
     push(LOCAL_CHANNELS.STARTUP_PROGRESS, startupProgress);
     return startupProgress;
@@ -342,7 +347,7 @@ function installLocalPages({
 
 module.exports = {
   LOCAL_CHANNELS, ACTIONS, UPDATE_COMMANDS, NOTICES, CONNECT_PAGE, PYTHON_PAGE,
-  isConnectUrl, recoveryPayload, installLocalPages,
+  isConnectUrl, recoveryPayload, normalizeStartupProgress, installLocalPages,
   // main.cjs takes the dashboard's daemon notice from here (daemon-notice.cjs).
   showDaemonNotice: require('./daemon-notice.cjs').showDaemonNotice,
 };

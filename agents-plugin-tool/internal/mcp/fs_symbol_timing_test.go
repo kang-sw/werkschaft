@@ -655,6 +655,155 @@ func TestFSSymbolWarmDefinitionLatency(t *testing.T) {
 	}
 }
 
+// The short-page cohort: a warm code.symbols whose definitions do not fill the
+// page also runs the text tier, which must finish inside
+// wscodeindex.TextTimeLimit. Every call must be healthy, count text, and carry
+// neither the row cap note nor the time limit note; over this repository it
+// must be narrowed too. Latencies are reported, never gated: the whole call has
+// no limit of its own, and the p95 gate above is for pages that skip text.
+//
+// A small Go file declaring every queried name is committed to the clone, so
+// any WS_CODE_INDEX_TIMING_SOURCE answers the same queries.
+//
+// Run: go test -tags timing -run '^TestFSSymbolWarmShortPageLatency$' -count=1 -timeout 30m -v ./internal/mcp
+
+const (
+	fsSymbolTimingShortSamples = 20 // per query
+	fsSymbolTimingShortFile    = "ws_short_page_probe/probe.go"
+)
+
+var fsSymbolTimingShortNames = []string{"ServedAll", "LowerBoundNote", "WithUsageFailures", "parseFailureNote", "trigramSafe"}
+
+// fsSymbolTimingShortQueries are the two-way and the five-way alternation.
+func fsSymbolTimingShortQueries() []string {
+	return []string{strings.Join(fsSymbolTimingShortNames[:2], "|"), strings.Join(fsSymbolTimingShortNames, "|")}
+}
+
+// fsSymbolTimingAddShortFile commits the file declaring every queried name.
+func fsSymbolTimingAddShortFile(t *testing.T, root string) {
+	t.Helper()
+	src := "package probe\n\ntype T struct{}\n"
+	for i, name := range fsSymbolTimingShortNames {
+		src += fmt.Sprintf("\nfunc %s%s() {}\n", []string{"", "(T) "}[i%2], name)
+	}
+	mustWrite(t, root, fsSymbolTimingShortFile, src)
+	fsSymbolTimingGit(t, root, "add", "-f", "--", fsSymbolTimingShortFile)
+	fsSymbolTimingGit(t, root, "-c", "user.name=ws", "-c", "user.email=ws@example.invalid", "-c", "commit.gpgsign=false",
+		"commit", "-q", "--no-verify", "-m", "short page probe")
+}
+
+// newFSSymbolTimingShortBench serves root, whose probe file is committed, and
+// warms the index with an outline, which has no text tier.
+func newFSSymbolTimingShortBench(t *testing.T, root, grammars string) *fsSymbolTimingBench {
+	t.Helper()
+	b := &fsSymbolTimingBench{t: t, kinds: fsSymbolTimingDefaultKinds, seed: fsSymbolTimingShortFile}
+	b.files = strings.Count(fsSymbolTimingGit(t, root, "ls-files", "-z"), "\x00")
+	b.indexPath = fsSymbolTimingGit(t, root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	b.serve(root, grammars)
+	start := time.Now()
+	cold := fsSymbolCall(t, b.fx, map[string]any{"path": b.seed})
+	b.seedTook = time.Since(start)
+	if cold.IndexStatus != "" || len(cold.Rows) < len(fsSymbolTimingShortNames) {
+		t.Fatalf("cold index of %d files: status %q rows %d notes %q", b.files, cold.IndexStatus, len(cold.Rows), cold.Notes)
+	}
+	return b
+}
+
+// measureShort times n warm short pages of pattern. Each round's priming call
+// is an outline of the probe file: it refreshes the snapshot without spending
+// the TTL window on a text search.
+func (b *fsSymbolTimingBench) measureShort(pattern string, n int, wantNarrowed bool) fsSymbolTimingCohort {
+	t := b.t
+	c := fsSymbolTimingCohort{name: fmt.Sprintf("warm short page %q", pattern)}
+	before := b.m.FallbackCounts()
+	var last fsSymbolJSONResult
+	for round := 0; len(c.samples) < n; round++ {
+		if round > 4*n {
+			t.Fatalf("%s: only %d samples after %d rounds", c.name, len(c.samples), round)
+		}
+		stamp := time.Now().Add(time.Duration(round+1) * time.Second)
+		if err := os.Chtimes(b.indexPath, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		io := wsstate.FileIOTotal()
+		primeStart := time.Now()
+		prime := fsSymbolCall(t, b.fx, map[string]any{"path": b.seed})
+		c.primes = append(c.primes, time.Since(primeStart))
+		c.primIO += wsstate.FileIOTotal() - io
+		if prime.IndexStatus != "" {
+			t.Fatalf("%s: priming round %d: status %q notes %q", c.name, round, prime.IndexStatus, prime.Notes)
+		}
+		for i := 0; i < fsSymbolTimingPerRound && len(c.samples) < n; i++ {
+			args := b.args(pattern)
+			args["format"] = "json"
+			io := wsstate.FileIOTotal()
+			start := time.Now()
+			if start.Sub(primeStart) > fsSymbolTimingWindow {
+				break
+			}
+			text, failed := b.fx.call("code.symbols", args)
+			took := time.Since(start)
+			c.fileIO += wsstate.FileIOTotal() - io
+			if failed {
+				t.Fatalf("%s: %s", c.name, text)
+			}
+			out, _ := fsSymbolJSONReply(t, text)
+			defs := out.Counts.Confirmed + out.Counts.Candidates
+			if out.IndexStatus != "" || !out.TextCounted || defs == 0 || defs >= fsSymbolDefaultLimit {
+				t.Fatalf("%s: not a healthy short page: status %q text_counted %v counts %+v notes %q", c.name, out.IndexStatus, out.TextCounted, out.Counts, out.Notes)
+			}
+			if fsSymbolHasNote(out, fsSymbolNoteTextTimeLimit) || slices.ContainsFunc(out.Notes, wscodeindex.LowerBoundNote) {
+				t.Fatalf("%s: took %v and was cut short: %q", c.name, took, out.Notes)
+			}
+			if wantNarrowed && !fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) {
+				t.Fatalf("%s: the text tier read indexed files: %q", c.name, out.Notes)
+			}
+			c.samples, last = append(c.samples, took), out
+		}
+	}
+	c.fallbacks = fsSymbolTimingCountsDelta(before, b.m.FallbackCounts())
+	slices.Sort(c.samples)
+	slices.Sort(c.primes)
+	t.Logf("%s: confirmed=%d candidates=%d text=%d notes=%q", c.name, last.Counts.Confirmed, last.Counts.Candidates, *last.Counts.Text, last.Notes)
+	return c
+}
+
+func TestFSSymbolWarmShortPageLatency(t *testing.T) {
+	_, src, head, clone, grammars := fsSymbolTimingSourceClone(t)
+	fsSymbolTimingAddShortFile(t, clone)
+	b := newFSSymbolTimingShortBench(t, clone, grammars)
+	t.Logf("inputs: source=%s head=%s grammars=%s kinds=%v samples=%d per query, text limit %v, no latency gate",
+		src, head, grammars, b.kinds, fsSymbolTimingShortSamples, wscodeindex.TextTimeLimit)
+	t.Logf("files=%d cold_seed=%v refresh phases=%+v", b.files, b.seedTook, b.m.RefreshPhaseStats())
+	// Another repository may hold more unparsable files than the index
+	// tracks, which rightly keeps the full text scan.
+	wantNarrowed := os.Getenv(fsSymbolTimingSourceEnv) == ""
+	for _, q := range fsSymbolTimingShortQueries() {
+		b.measureShort(q, fsSymbolTimingShortSamples, wantNarrowed).log(t, b.m)
+	}
+}
+
+// TestFSSymbolTimingShortPageCohort runs the short-page cohort on a small
+// repository without Go files of its own, as another timing source may be.
+func TestFSSymbolTimingShortPageCohort(t *testing.T) {
+	grammars := fsSymbolGrammarBlobDir(t)
+	fsSymbolTimingIsolate(t)
+	root := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initGitDirect(t, root)
+	mustWrite(t, root, "notes.txt", "ServedAll\ntrigramSafe\n")
+	fsSymbolCommit(t, root)
+	fsSymbolTimingAddShortFile(t, root)
+	b := newFSSymbolTimingShortBench(t, root, grammars)
+	for _, q := range fsSymbolTimingShortQueries() {
+		if c := b.measureShort(q, 3, true); len(c.samples) != 3 || len(c.primes) == 0 {
+			t.Fatalf("%q: %d samples, %d primes", q, len(c.samples), len(c.primes))
+		}
+	}
+}
+
 func TestFSSymbolTimingInputsFromEnv(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

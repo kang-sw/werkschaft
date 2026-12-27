@@ -40,6 +40,7 @@ const mailboxSendAttachmentDoc = ` Remote sends attach files (worktree, inbox, a
 // The daemon.ui hashes also include its additive scenery settings section.
 // The fs.read hashes also include its additive local-image metadata documentation.
 // Filesystem hashes include explicit JSON documentation for direct MCP and ws/do.
+// The computer_use hashes and brief include its additive optional target argument.
 // Hashes pin every byte without duplicating the complete catalog and doc output.
 type returnDocBaseline struct {
 	Brief   string            `json:"brief_sha256"`
@@ -140,8 +141,8 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s JSON auto-injection changed", detail.Name)
 		}
 	}
-	if shaped != 110 {
-		t.Fatalf("shaped tools=%d want 110", shaped)
+	if shaped != 113 {
+		t.Fatalf("shaped tools=%d want 113", shaped)
 	}
 }
 
@@ -208,8 +209,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		goTags += strings.Count(string(b), "@returnsGo ")
 		explicitTags += strings.Count(string(b), "@returnShape ")
 	}
-	if goTags != 69 || explicitTags != 41 {
-		t.Fatalf("bindings Go=%d explicit=%d want 69/41", goTags, explicitTags)
+	if goTags != 72 || explicitTags != 41 {
+		t.Fatalf("bindings Go=%d explicit=%d want 72/41", goTags, explicitTags)
 	}
 	for _, entry := range toolCatalog {
 		allowed, required := returnShapeCoveragePolicy(entry)

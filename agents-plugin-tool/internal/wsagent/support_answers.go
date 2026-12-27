@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -163,9 +164,13 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 		}
 	}
 	sort.Strings(names)
+	var remoteProfiles []RemoteProfileSummary
+	if len(names) > 0 {
+		remoteProfiles = s.opts.Runner.computerUseRemoteProfileSummaries()
+	}
 	for _, name := range names {
 		reg := s.opts.Runner.opts.Backends[name]
-		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, WhiteboardSidecar: true, UserMessagePreRouter: true, WorkflowMode: true, WorkflowPreferSubagent: true, CurlAccess: true, ComputerUseAccess: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
+		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, WhiteboardSidecar: true, UserMessagePreRouter: true, WorkflowMode: true, WorkflowPreferSubagent: true, CurlSlots: true, ComputerUseAccess: true, ComputerUseRemoteAccess: true, ComputerUseRemoteProfiles: slices.Clone(remoteProfiles), HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
 		h.PermissionLevels = s.leadPermissionLevels(name)
 		h.Available, h.Error = s.opts.Runner.supportBackendAvailability(name, reg.Backend)
 		hs = append(hs, h)

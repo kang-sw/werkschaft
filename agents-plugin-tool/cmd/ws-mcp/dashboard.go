@@ -499,9 +499,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Log:               logw,
 		LogUnderLock:      logw.begin,
 		OnStartupProgress: progress.report,
-		Proxy:             host,
-		Pprof:             pprofEnabled,
-		ProfileCalls:      profileCalls,
+		// OnMetaReady opens the bridge below.
+		RemoteBridgeEnabled: true,
+		Proxy:               host,
+		Pprof:               pprofEnabled,
+		ProfileCalls:        profileCalls,
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
 		BoardExecutionActive: boards.ExecutionActiveForReplyID,
@@ -673,6 +675,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return fail(err)
 	}
+	progress.bindDaemon(daemon)
 	progress.report(wssplash.StageIndex)
 	postStartDone := make(chan struct{})
 	stopReadyBarrier := startStartupReadyBarrier(
@@ -764,6 +767,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	defer daemon.CloseLockHistory()
 	execLink.lockFinished = daemon.RecordLockFinished
 	execLink.locksReady = daemon.LockServiceChanged
+	execLink.lockHosts = daemon.LockHosts
 	// Alert history opens later in alarmsHost.open. AlertExecNotice loads its
 	// store atomically per call and passes text through while it is nil.
 	execLink.notice = daemon.AlertExecNotice
@@ -969,17 +973,23 @@ func (a ephemeralCallLogAdapter) Get(id string) (wsdashboard.EphemeralCallDetail
 	if !ok {
 		return wsdashboard.EphemeralCallDetail{}, false
 	}
-	return wsdashboard.EphemeralCallDetail{
-		EphemeralCallSummary: adaptEphemeralSummary(src.EphemeralCallSummary),
-		SystemPrompt:         adaptEphemeralBody(src.SystemPrompt),
-		Prompt:               adaptEphemeralBody(src.Prompt),
-		Output:               adaptEphemeralBody(src.Output),
-		Error:                adaptEphemeralBody(src.Error),
-	}, true
+	return adaptEphemeralDetail(src), true
 }
 
 func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wake <-chan struct{}) {
 	return a.log.Status()
+}
+
+func adaptEphemeralDetail(d wsagent.EphemeralCallDetail) wsdashboard.EphemeralCallDetail {
+	return wsdashboard.EphemeralCallDetail{
+		EphemeralCallSummary: adaptEphemeralSummary(d.EphemeralCallSummary),
+		SystemPrompt:         adaptEphemeralBody(d.SystemPrompt),
+		Prompt:               adaptEphemeralBody(d.Prompt),
+		Output:               adaptEphemeralBody(d.Output),
+		Error:                adaptEphemeralBody(d.Error),
+		// Get already returns a detached verdict.
+		RouterVerdict: d.RouterVerdict,
+	}
 }
 
 func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {

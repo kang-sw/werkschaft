@@ -145,7 +145,7 @@ async function select(page, start, end = start) {
       // Its untrusted payload may not claim different topic/entry provenance.
       const frameEl = page.locator('iframe.doc-frame').first();
       if (!(await frameEl.count())) {
-        await page.locator('section.topic[data-topic="Plan"] summary').first().click();
+        await page.locator('section.topic[data-topic="Plan"] .entry-panel-head').first().click();
       }
       await page.locator('section.topic[data-topic="Plan"]').scrollIntoViewIfNeeded();
       await page.locator('iframe.doc-frame').first().waitFor();
