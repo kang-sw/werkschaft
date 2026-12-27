@@ -69,7 +69,7 @@ export function metricViews(tr: Translator, snapshot: Snapshot, history: TaskHis
   // Swap is disk-backed. Scale it alongside physical RAM only in the combined bar.
   if (free !== null && used !== null) {
     if (rss !== null && rss <= used) {
-      segments.push([rssLabel, rss, "cpu"], [tr("js.tasks.perf.other"), used - rss, "ram"]);
+      segments.push([rssLabel, rss, "cpu"], [tr("js.tasks.perf.other_used"), used - rss, "ram"]);
     } else segments.push([usedLabel, used, "ram"]);
     if (swap !== null) segments.push([swapLabel, swap, "disk"]);
     segments.push([freeLabel, free]);
