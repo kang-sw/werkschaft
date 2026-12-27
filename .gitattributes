@@ -73,3 +73,6 @@ agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-colead.js ws-size-guard-bytes=52K
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js ws-size-guard-bytes=50K
 /agents-plugin-tool/internal/wsdashboard/testdata/pre_convo/cards.js -ws-size-guard-bytes
+
+# Generated readable copy of the climate table (internal/wsdashboard/earth-climate-v1.bin.gz).
+agents-plugin-tool/frontend/earth-climate-v1/climate.csv linguist-generated=true -diff
