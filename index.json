@@ -567,17 +567,7 @@
       }
     },
     "261227-bug-rig-studio-clip-save-rejected-derived-kind": {
-      "registered_at": "2026-12-26T19:22:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-26T23:39:08Z",
-        "impl": {
-          "branch": "impl/develop/dust-sway-even"
-        }
-      }
+      "registered_at": "2026-12-26T19:22:48Z"
     },
     "261227-bug-settings-gear-loses-workspace-for-folded-archived-session": {
       "registered_at": "2026-12-26T22:31:22Z",
