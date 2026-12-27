@@ -356,7 +356,14 @@
       "registered_at": "2026-12-26T12:48:50Z"
     },
     "261226-bug-scenery-world-cones-and-pits": {
-      "registered_at": "2026-12-26T13:49:27Z"
+      "registered_at": "2026-12-26T13:49:27Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "closed",
+        "touched_at": "2026-12-27T10:04:29Z"
+      }
     },
     "261226-bug-scenery-world-raised-rivers": {
       "registered_at": "2026-12-26T12:10:45Z",
