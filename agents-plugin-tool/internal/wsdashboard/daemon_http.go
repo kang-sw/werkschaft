@@ -169,6 +169,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/locks", d.handleLocks)
 	mux.HandleFunc(LockMetricsPath, d.handleLockMetrics)
 	mux.HandleFunc(SelfMetricsPath, d.handleSelfMetrics)
+	mux.HandleFunc(TaskSnapshotPath, d.handleTaskSnapshot)
 	mux.HandleFunc(ServerLatencyLogPath, d.handleServerLatencyLog)
 	mux.HandleFunc("/api/locks/fence", d.handleLocks)
 	mux.HandleFunc("/api/locks/cancel", d.handleLocks)
