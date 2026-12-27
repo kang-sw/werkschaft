@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, control, output, reference] = process.argv.slice(2);
+const [base, control, output, reference, project] = process.argv.slice(2);
 // Eight operational topics, one legacy topic, and no research topics or
 // framework roots. The asks filter counts topics, not individual items.
 const values = ['all', 'asks', 'open', 'researching', 'discussing', 'waiting', 'implementing', 'awaiting-confirmation', 'closed', 'cards', 'tickets'];
@@ -182,9 +182,10 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           };
         });
         measurements.push({ name, theme, ...result }); write('measurements', measurements);
-        const live = await page.locator('html').getAttribute('data-mode') === 'live';
-        assert.equal(result.actions.length, live ? 5 : 4, name + ' inherited actions (synthetic terminal capability; Files live-only)');
-        assert.equal(await page.locator('.board-files').count(), live ? 1 : 0, 'preserve baseline live-only Files gate');
+        // Live and saved-conversation pages carry Files; board-mode pages do not.
+        const files = ['live', 'history'].includes(await page.locator('html').getAttribute('data-mode'));
+        assert.equal(result.actions.length, files ? 5 : 4, name + ' inherited actions (synthetic terminal capability; Files on live and saved pages)');
+        assert.equal(await page.locator('.board-files').count(), files ? 1 : 0, name + ' Files gate (live and saved pages only)');
         for (const a of result.actions) {
           assert(a.rect.width > 0 && a.hit, name + ' action hit-testable: ' + a.label);
           assert(!a.clipped, name + ' action clipping: ' + a.label);
@@ -216,6 +217,15 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           assert.equal(await page.locator('.dgrid.history').count(), 1);
           assert.equal(await page.locator('#ctext,#composer').count(), 0, 'saved history has no invented adapter');
           assert((await page.locator('#convo').textContent()).includes('Saved history entry'), 'real AppendRing conversation is present');
+          const [listing] = await Promise.all([
+            tab.waitForResponse(r => new URL(r.url()).pathname === `/s/${id}/fs/list`),
+            page.locator('.board-files').click(),
+          ]);
+          assert.equal(listing.status(), 200, 'saved conversation project listing');
+          assert.equal((await listing.json()).root, project.split(path.sep).join('/'), 'Files lists the session project directory');
+          await page.locator('#toolbar-files').getByText('saved-project-sentinel.txt').waitFor();
+          await page.locator('.board-files').click();
+          await page.locator('#toolbar-files').waitFor({ state: 'hidden' });
         }
         if (id === 'filterlive' && theme === 'dark') {
           for (const lang of ['ko', 'en']) {
@@ -230,13 +240,18 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
               labels: [...n.querySelectorAll('.board-action .board-label')].map(n => ({ text: n.textContent, visible: !!n.getClientRects().length }))
             }));
             measurements.push({ name: 'default-split-1440', lang, ...layout }); write('measurements', measurements);
-            assert.equal(layout.labels.length, 5);
+            assert.deepEqual(layout.labels.map(l => l.text), lang === 'ko'
+              ? ['한 눈에 보기', '새 터미널', '웹 페이지', '다운로드', '파일', '전체 너비', '모두 보류']
+              : ['Overview', 'New terminal', 'Web page', 'Download', 'Files', 'Fill width', 'Hold all']);
             // Measured fitToolbar collapses action labels before wrapping at 804px
             // split width once all 10 filter segments are inline; assert single-row inline geometry.
             await geometry('default-split-1440-' + lang, true);
             await capture('filterlive-dark-1440' + (lang === 'en' ? '-en' : ''));
           }
           await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+          // Reload in the narrow layout so load() selects the board; shrinking
+          // a wide split would leave the conversation pane showing.
+          await tab.setViewportSize({ width: 900, height: 1000 });
           await load(id);
         }
         await width(800);
@@ -483,10 +498,18 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       await until(async () => await page.evaluate(() => document.documentElement.getAttribute('data-gal') === 'col'), 'wide 4-column gallery slot ready');
       await select('all');
       const pinTopic = page.locator('section.topic[data-topic="implementing0"]');
-      const pin = pinTopic.locator('.tpin');
-      await pin.click();
+      // Header action trays stay collapsed until hover or focus. Activate by
+      // keyboard: pinning reflows the board out from under a resting pointer.
+      // press() skips visibility checks, so require the focused tray to open first.
+      async function togglePin(topic) {
+        const pin = topic.locator('.tpin');
+        await pin.focus();
+        await pin.waitFor({ state: 'visible' });
+        await pin.press('Enter');
+      }
+      await togglePin(pinTopic);
       const secondPinTopic = page.locator('section.topic[data-topic="discussing1"]');
-      await secondPinTopic.locator('.tpin').click();
+      await togglePin(secondPinTopic);
       await until(async () => await page.locator('#bgal').isVisible(), 'wide gallery column appears');
       await pinTopic.evaluate(n => { n.pinnedIdentity = n; n.pinnedFrame = n.querySelector('iframe'); });
       const pinOrder = await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
@@ -497,9 +520,9 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       await select('all');
       assert.deepEqual(await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic)), pinOrder, 'All restores multi-pin order');
       await capture(`wide-pins-${theme}`);
-      await secondPinTopic.locator('.tpin').click();
+      await togglePin(secondPinTopic);
       await until(async () => (await page.locator('#bgal .gal-dot.page').count()) === 1, 'second pin page removed');
-      await pin.click();
+      await togglePin(pinTopic);
       assert.deepEqual(errors, [], 'no production page errors'); assert.deepEqual(unexpected, [], 'requests isolated to owned listeners');
       console.log(`PASS ${theme}: ${JSON.stringify(checks.filter(c => c.theme === theme))}; wide pin identity/order`);
       await context.close(); context = null;
