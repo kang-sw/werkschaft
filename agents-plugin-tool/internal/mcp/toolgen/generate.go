@@ -37,6 +37,7 @@ type param struct {
 	name, ts, description string
 	optional              bool
 	wireOmit              bool
+	wireDesc              string
 }
 type tool struct {
 	name, path, description, brief, ret string
@@ -160,11 +161,14 @@ func generatedToolCatalogEntries() []ToolCatalogEntry {return []ToolCatalogEntry
 		}
 		fmt.Fprintf(&body, "{%sName:%q,TSPath:%q,Tier:%d,Brief:%q,ReturnType:%q,HasFormatParam:%t,Params:[]ToolCatalogParam{", devField, t.name, t.path, t.tier, t.brief, t.ret, has)
 		for _, p := range t.params {
-			wireOmit := ""
+			wireField := ""
 			if p.wireOmit {
-				wireOmit = ",WireOmit:true"
+				wireField = ",WireOmit:true"
 			}
-			fmt.Fprintf(&body, "{Name:%q,TSType:%q,Optional:%t,Description:%s%s},", p.name, p.ts, p.optional, emit(dynamic(p.description)), wireOmit)
+			if p.wireDesc != "" {
+				wireField = ",WireDesc:" + emit(dynamic(p.wireDesc))
+			}
+			fmt.Fprintf(&body, "{Name:%q,TSType:%q,Optional:%t,Description:%s%s},", p.name, p.ts, p.optional, emit(dynamic(p.description)), wireField)
 		}
 		body.WriteString("}")
 		if t.returnShape != "" {
@@ -537,7 +541,32 @@ func (p *parser) objectType(topLevel bool) (map[string]any, []param) {
 		}
 		propMeta := m
 		wireOmit := false
+		wireDesc := ""
 		if topLevel {
+			// Nested properties keep both wire tags, so validateTags rejects them.
+			if val, ok := m.tags["wireDesc"]; ok {
+				wireDesc = strings.TrimSpace(val)
+				if wireDesc == "" {
+					panic("@wireDesc requires a non-empty description")
+				}
+				if hasTag(m, "wireOmit") {
+					panic("@wireDesc and @wireOmit are mutually exclusive")
+				}
+				if hasTag(m, "emptyDescription") {
+					panic("@wireDesc and @emptyDescription are mutually exclusive")
+				}
+				// A @schemaRef schema is an opaque Go expression with no
+				// description slot; @rawSchema takes precedence over it.
+				if hasTag(m, "schemaRef") && !hasTag(m, "rawSchema") {
+					panic("@wireDesc and @schemaRef are mutually exclusive")
+				}
+				propMeta.tags = make(map[string]string, len(m.tags)-1)
+				for k, v := range m.tags {
+					if k != "wireDesc" {
+						propMeta.tags[k] = v
+					}
+				}
+			}
 			if val, ok := m.tags["wireOmit"]; ok {
 				if strings.TrimSpace(val) != "" {
 					panic("@wireOmit takes no value")
@@ -555,8 +584,13 @@ func (p *parser) objectType(topLevel bool) (map[string]any, []param) {
 				}
 			}
 		}
-		props[name] = apply(s, propMeta)
-		params = append(params, param{name: name, ts: ts, description: m.description, optional: optional, wireOmit: wireOmit})
+		schema := apply(s, propMeta)
+		if wireDesc != "" {
+			// Set after apply: @rawSchema returns before the prose is applied.
+			schema["description"] = dynamic(wireDesc)
+		}
+		props[name] = schema
+		params = append(params, param{name: name, ts: ts, description: m.description, optional: optional, wireOmit: wireOmit, wireDesc: wireDesc})
 		if !optional {
 			required = append(required, name)
 		}

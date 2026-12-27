@@ -137,7 +137,11 @@ func (x *extractor) visitGeneric(n *gotreesitter.Node, s scope) {
 		x.emit(def{kind: kind, name: name, node: n, body: body, decl: body == nil}, s)
 		x.recoverBody(n, body, s)
 	case kindType:
-		qname := x.emit(def{kind: kind, name: name, node: n, body: body}, s)
+		d := def{kind: kind, name: name, node: n, body: body}
+		if x.lang == "rust" && typ == "struct_item" && x.typ(body) == "field_declaration_list" {
+			d.fields = x.rustStructFields(body)
+		}
+		qname := x.emit(d, s)
 		if body != nil {
 			owner := qname
 			if owner == "" {
@@ -148,6 +152,19 @@ func (x *extractor) visitGeneric(n *gotreesitter.Node, s scope) {
 	default:
 		x.emit(def{kind: kind, name: name, node: n, sigTo: x.genericValueEnd(n, kind)}, s)
 	}
+}
+
+// rustStructFields previews named struct fields as "name: Type", without
+// attributes or visibility.
+func (x *extractor) rustStructFields(list *gotreesitter.Node) string {
+	var items []string
+	for _, f := range x.namedChildren(list, "field_declaration") {
+		name, typ := x.name(x.field(f, "name")), x.field(f, "type")
+		if name != "" && typ != nil {
+			items = append(items, name+": "+x.fieldText(typ, nil))
+		}
+	}
+	return formatFieldsPreview(items)
 }
 
 // genericName finds a definition's name through its name field or a chain of

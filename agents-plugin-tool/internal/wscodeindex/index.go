@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 // RowCap bounds the scoped SQL candidate stream before RE2 and pagination.
@@ -44,14 +45,25 @@ func parseFailureNote(note string) bool {
 	return strings.HasSuffix(note, parseFailedNoteSuffix) || strings.HasSuffix(note, usageParseFailedNoteSuffix)
 }
 
+// Notes of a bounded Manager.Search (Options.RefreshWait) that answered
+// without rows because the worktree's refresh was not done.
+const (
+	// RefreshPartialNote accompanies Result.RefreshPending.
+	RefreshPartialNote = "code index refreshing in background"
+	// RefreshOfflineNote accompanies Result.RefreshFailed.
+	RefreshOfflineNote = "code index refresh failed; retrying in background"
+)
+
 // ServedAll reports whether r answered for every in-scope file the index
-// maps: Status "", no LowerBoundNote, and no parse-failure note. Only then
-// may a caller narrow the text fallback with Query.SkipIndexed. SearchUsage
-// parses its candidates on every search, so its parse-failure note is
-// exact; a refresh notes only the files it parsed itself, since a failed
-// blob is stored and never parsed again.
+// maps: Status "", no ParseFailures, no LowerBoundNote, and no
+// parse-failure note. Only then may a caller narrow the text fallback with
+// Query.SkipIndexed. SearchUsage parses its candidates on every search, so
+// its parse-failure note is exact; a refresh notes only the files it parsed
+// itself, since a failed blob is stored and never parsed again, and
+// ParseFailures keeps counting them. RecoverableErrors do not matter: those
+// files' extracted definitions are served.
 func (r Result) ServedAll() bool {
-	return r.Status == "" && !slices.ContainsFunc(r.Notes, func(n string) bool {
+	return r.Status == "" && r.ParseFailures == 0 && !slices.ContainsFunc(r.Notes, func(n string) bool {
 		return LowerBoundNote(n) || parseFailureNote(n)
 	})
 }
@@ -94,6 +106,25 @@ type Options struct {
 	// and the root stays dirty for the next Search. Its own WatchPrefetch is
 	// ignored. It must return promptly and must not call the manager.
 	WatchPrefetch func() (Options, bool)
+	// RefreshWait bounds how long Manager.Search waits for the clone queue
+	// and a refresh when RefreshFactory is set; past it the Search answers
+	// Status partial with RefreshPending while the refresh goes on in the
+	// background. Zero, or a nil RefreshFactory, refreshes synchronously
+	// inside Search, bounded only by its context.
+	RefreshWait time.Duration
+	// RefreshFactory supplies the Options of a background refresh a bounded
+	// Search starts. Search calls it on its own goroutine, outside every
+	// lock, only when it is about to start one (never for a warm answer),
+	// and keeps no reference to it. Like WatchPrefetch it must return
+	// independently owned Options for the same Root, SharedDir, and grammar
+	// settings with a fresh OpenDirty host guard and a cloned Env, never a
+	// request-scoped callback; the refresh owns them until it returns, and
+	// Close joins it. Its error fails the Search, as do Options that are
+	// Disabled, unguarded, or for another worktree or settings; no refresh
+	// starts then. The returned Options' own WatchPrefetch, RefreshFactory,
+	// and RefreshWait are ignored. It must return promptly and must not call
+	// the manager.
+	RefreshFactory func() (Options, error)
 }
 
 // Query applies Include to slash-separated paths relative to Root, before
@@ -149,4 +180,18 @@ type Result struct {
 	NextOffset                   int // zero at end
 	Status                       string
 	Notes                        []string
+	// ParseFailures counts the worktree's mapped files that failed to parse
+	// and have no symbols, and RecoverableErrors those with a syntax error
+	// whose definitions were still extracted. Both cover every mapped file,
+	// not just the query's scope, for as long as it stays mapped.
+	ParseFailures, RecoverableErrors int
+	// RefreshPending reports that Options.RefreshWait expired while a refresh
+	// goes on in the background: Status is partial, Notes has
+	// RefreshPartialNote, and there are no rows.
+	RefreshPending bool
+	// RefreshFailed reports that the worktree's last background refresh
+	// failed: Status is offline, Notes has RefreshOfflineNote, and there are
+	// no rows. The next bounded Search starts one retry when none runs, and
+	// answers this way until a refresh succeeds.
+	RefreshFailed bool
 }

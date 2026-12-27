@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -245,6 +246,7 @@ func newFSSymbolRefreshRun(b *fsSymbolTimingBench) *fsSymbolRefreshRun {
 func (r *fsSymbolRefreshRun) logSetup() {
 	r.t.Logf("refresh: query=%q kinds=%v edited=%s (%d bytes) baseline_defs=%d gated=%v idle=%v | seed watcher gen=%d healthy=%v | fallbacks total=%v",
 		r.query, r.b.kinds, r.file, r.size, r.base, fsSymbolRefreshGated, fsSymbolRefreshIdle, r.seedGen, r.seedWatch, r.b.m.FallbackCounts())
+	r.t.Logf("refresh: setup phases=%+v", r.b.m.RefreshPhaseStats())
 }
 
 // want is the timed query's definition count with the current probe.
@@ -296,6 +298,7 @@ type fsSymbolRefreshCohort struct {
 	genBefore, genAfter     uint64
 	watchBefore, watchAfter bool
 	before                  map[string]uint64
+	phases                  wscodeindex.RefreshPhaseStats // manager totals at end
 }
 
 func (r *fsSymbolRefreshRun) begin(name string, gate time.Duration, gated bool) *fsSymbolRefreshCohort {
@@ -306,6 +309,7 @@ func (r *fsSymbolRefreshRun) begin(name string, gate time.Duration, gated bool) 
 
 func (r *fsSymbolRefreshRun) end(c *fsSymbolRefreshCohort) *fsSymbolRefreshCohort {
 	c.genAfter, c.watchAfter = r.b.m.WatchGeneration(r.root, r.shared)
+	c.phases = r.b.m.RefreshPhaseStats()
 	c.fallbacks = fsSymbolTimingCountsDelta(c.before, r.b.m.FallbackCounts())
 	slices.Sort(c.greps)
 	slices.Sort(c.edits)
@@ -397,6 +401,7 @@ func (c *fsSymbolRefreshCohort) p95() time.Duration { return fsSymbolTimingPct(c
 // and on Windows a watcher that was not healthy before or after it.
 func (c *fsSymbolRefreshCohort) log(t *testing.T) []string {
 	t.Helper()
+	t.Logf("%s: refresh phases total=%+v", c.name, c.phases)
 	verdict, failed := fsSymbolRefreshVerdict(c.p95(), c.gate, c.gated)
 	n := float64(len(c.greps))
 	t.Logf("%s: n=%d grep p50=%v p95=%v max=%v gate=<%v gated=%v verdict=%s | file_io(wrapper-only, process-wide) grep=%d (%.2f/call) edit=%d check=%d | fallbacks delta=%v | watcher before gen=%d healthy=%v after gen=%d healthy=%v",

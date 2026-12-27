@@ -103,6 +103,15 @@ type overlayEntry struct {
 //     younger than snapshotTTL, or older while a healthy watcher vouches
 //     for it (see vouched). A path-targeted refresh keeps checkedAt, so it
 //     never extends the TTL without a git status.
+//   - detachedReadyAt: snapshotNow() when the git status refresh of a
+//     detached refresh completed (zero otherwise). Synchronous callers keep
+//     checkedAt; bounded searches measure the TTL from detachedReadyAt once
+//     observeWorktree confirms HEAD and .git/index, so a refresh slower than
+//     snapshotTTL still leaves the root warm. The accepted trade-off: an
+//     un-hinted external edit to a tracked file made mid-refresh may stay
+//     unobserved for up to the refresh duration plus snapshotTTL. Like
+//     checkedAt, only a git status refresh sets it; a warm hit or a
+//     path-targeted refresh carries it forward unchanged.
 //   - gitDir, indexPath, staticAt, heads: the static metadata git rev-parse
 //     last confirmed at staticAt and the HEAD ref stamps (see headStamps).
 //     While heads is valid and staticAt is younger than
@@ -136,6 +145,10 @@ type overlayEntry struct {
 //     that reads it again through that search's own OpenDirty (see
 //     deniedAdmitted). At most maxOverlayPaths; a denied entry the bound
 //     dropped sets retry instead.
+//   - parseFailed, recoverableErrors: how many mapped files of the worktree
+//     have a blob whose parse had an error, without any symbol and with at
+//     least one, whichever refresh parsed the blob. Unlike the parse-failure
+//     note, they persist while the files stay mapped.
 type snapshot struct {
 	root, toplevel, commonDir string
 	gitDir, indexPath         string
@@ -147,6 +160,7 @@ type snapshot struct {
 	head, objectFormat        string
 	index                     fileStamp
 	checkedAt                 time.Time
+	detachedReadyAt           time.Time
 	config                    snapshotConfig
 	status                    string
 	notes                     []string
@@ -156,6 +170,8 @@ type snapshot struct {
 	needsFull                 bool
 	retry                     bool
 	denied                    []string
+	parseFailed               int
+	recoverableErrors         int
 }
 
 // headMarker is stored in worktrees.head_oid once a mapping is complete for
@@ -173,6 +189,15 @@ func (s *snapshot) invalidated() *snapshot {
 	c := *s
 	c.invalid = true
 	return &c
+}
+
+// annotate completes a query's result with s's status, notes, and parse
+// counts, and the request's own grammar notes.
+func (s *snapshot) annotate(res Result, grammarNotes []string) Result {
+	res.Status = s.status
+	res.ParseFailures, res.RecoverableErrors = s.parseFailed, s.recoverableErrors
+	res.Notes = mergeNotes(s.notes, grammarNotes, res.Notes)
+	return res
 }
 
 // withHeadMetadata keeps a warm hit's HEAD metadata current: after a
@@ -225,14 +250,42 @@ func refreshWith(ctx context.Context, db *sql.DB, loader *grammarLoader, slots c
 // the TTL, whose refresh repairs them. A query that found the row changed
 // (invalid) is never vouched for.
 func (s *snapshot) vouched(cfg snapshotConfig, info gitWorktreeInfo, stamp fileStamp, now time.Time, watching bool) bool {
-	if s.invalid || s.config != cfg || s.commonDir != info.commonDir || s.objectFormat != info.objectFormat ||
-		s.head != info.head || s.index != stamp || now.Before(s.checkedAt) {
+	return s.vouchedAt(cfg, info, stamp, now, watching, false)
+}
+
+// vouchedAt is vouched with the TTL measured from ttlAnchor(useDetached).
+func (s *snapshot) vouchedAt(cfg snapshotConfig, info gitWorktreeInfo, stamp fileStamp, now time.Time, watching, useDetached bool) bool {
+	if s.config != cfg || s.commonDir != info.commonDir || s.objectFormat != info.objectFormat ||
+		s.head != info.head || s.index != stamp {
 		return false
 	}
-	if now.Sub(s.checkedAt) < snapshotTTL {
+	return s.canVouch(now, watching, useDetached)
+}
+
+// canVouch is the part of vouched that needs no worktree observation: false
+// means no observation could make s warm at now.
+func (s *snapshot) canVouch(now time.Time, watching, useDetached bool) bool {
+	if s.invalid || now.Before(s.checkedAt) {
+		return false
+	}
+	if s.ttlFresh(now, useDetached) {
 		return true
 	}
 	return watching && !s.needsFull && !s.retry && len(s.pending) == 0
+}
+
+// ttlAnchor is the instant snapshotTTL counts from: detachedReadyAt for a
+// bounded search (useDetached) when set, else checkedAt.
+func (s *snapshot) ttlAnchor(useDetached bool) time.Time {
+	if useDetached && !s.detachedReadyAt.IsZero() {
+		return s.detachedReadyAt
+	}
+	return s.checkedAt
+}
+
+func (s *snapshot) ttlFresh(now time.Time, useDetached bool) bool {
+	anchor := s.ttlAnchor(useDetached)
+	return !now.Before(anchor) && now.Sub(anchor) < snapshotTTL
 }
 
 // refreshWithHints is refreshWith given what the manager knows since
@@ -279,6 +332,7 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 		langs: map[string]*langState{},
 	}
 	defer r.releaseLanguages()
+	defer r.flushPhases(probe) // the parse workers have joined on every path
 	if r.slots == nil {
 		r.slots = make(chan struct{}, min(4, runtime.NumCPU()))
 	}
@@ -303,15 +357,20 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 			if err := r.runIncremental(changes, previous); err != nil {
 				return nil, err
 			}
-			// No git status ran, so checkedAt stays the previous one.
-			return r.snapshot(obs, stamp, previous.checkedAt, cfg), nil
+			// No git status ran, so checkedAt and detachedReadyAt stay the
+			// previous ones.
+			snap := r.snapshot(obs, stamp, previous.checkedAt, cfg)
+			snap.detachedReadyAt = previous.detachedReadyAt
+			return snap, nil
 		}
 		r.existing = nil
 	}
 	if hints.admitStatus != nil && !hints.admitStatus() {
 		return nil, errStatusDeferred
 	}
+	statusStart := time.Now()
 	changes, untracked, err := g.status(ctx)
+	r.phases.observe(&r.phases.stats.GitStatus, statusStart)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +390,13 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 	if err != nil {
 		return nil, err
 	}
-	return r.snapshot(obs, stamp, now, cfg), nil
+	snap := r.snapshot(obs, stamp, now, cfg)
+	if hints.detached {
+		if ready := snapshotNow(); !ready.Before(snap.checkedAt) {
+			snap.detachedReadyAt = ready
+		}
+	}
+	return snap, nil
 }
 
 // snapshot records the refresh's committed mapping, observed at checkedAt.
@@ -342,7 +407,8 @@ func (r *refresher) snapshot(obs worktreeState, stamp fileStamp, checkedAt time.
 		gitDir: info.gitDir, indexPath: info.indexPath, staticAt: obs.staticAt, heads: obs.heads,
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: checkedAt, config: cfg,
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
-		retry: len(r.dirtyPending) > 0 || r.readFailures > 0,
+		retry:       len(r.dirtyPending) > 0 || r.readFailures > 0,
+		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors,
 	}
 	if r.deniedSeen > 0 {
 		for p, e := range r.overlay {

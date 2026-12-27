@@ -51,29 +51,38 @@ var ErrClosed = errors.New("wscodeindex: code index manager is closed")
 // search; a disabled search touches nothing.
 //
 // Capability lifetimes. The manager retains no request capability:
-// Options.Env, OpenDirty, and Query.Include run only inside the Search call
-// that supplied them, and Search returns only after every such callback has
-// returned. Two host-supplied capabilities outlive a call, both bounded and
-// joined by Close:
+// Options.Env, OpenDirty, RefreshFactory, and Query.Include run only inside
+// the Search call that supplied them, and Search returns only after every
+// such callback has returned. Three host-supplied capabilities outlive a
+// call, all bounded and joined by Close:
 //   - the Options a HintWrite prepare returns: owned by the one background
 //     refresh (prefetch) they start, used only by it, and dropped when it
 //     returns;
 //   - Options.WatchPrefetch: a detached factory retained per root only while
 //     that root's subtree watcher (Windows) is armed, called outside every
 //     lock once per background refresh, whose returned Options that refresh
-//     owns as above.
+//     owns as above;
+//   - the Options a RefreshFactory returns: owned by the one detached
+//     refresh a bounded Search starts with them, and dropped when it
+//     returns. The factory itself is never retained.
 //
-// A background refresh only ever refreshes a root that already holds a warm
-// snapshot, always through a host OpenDirty guard, holds the clone queue
-// like a search, and runs at most once at a time per clone; a hint that
-// arrives while one runs stays pending for the next refresh. See dirty.go
-// for the dirty registry and watch.go for the watchers.
+// Every background refresh reads through a host OpenDirty guard and holds
+// the clone queue like a search. Two kinds exist. A prefetch, started by a
+// write hint or a watcher batch, only refreshes a root that already holds a
+// warm snapshot, and runs at most once at a time per clone. A detached
+// refresh, started by a bounded Search (Options.RefreshWait), may index a
+// cold root or refresh a stale one, and runs at most once at a time per
+// root: concurrent searches share it. No prefetch starts while a detached
+// refresh of the clone is in flight; a hint that arrives while either kind
+// runs stays pending for the next refresh. See dirty.go for the dirty
+// registry, detached.go for bounded searches, and watch.go for the
+// watchers.
 type Manager struct {
 	cfg    managerConfig
 	slots  chan struct{}
 	stop   context.Context
 	cancel context.CancelCauseFunc
-	wg     sync.WaitGroup // in-flight searches, GC cycles, and prefetches
+	wg     sync.WaitGroup // in-flight searches, GC cycles, and background refreshes
 
 	mu        sync.Mutex
 	closed    bool
@@ -83,6 +92,7 @@ type Manager struct {
 	fallbacks map[string]uint64        // fast-path fallbacks by reason
 	hintSeq   uint64                   // manager-wide hint sequence (dirtyRoot.gen)
 	watchers  int                      // reserved watcher handles, <= maxManagerWatchers
+	phases    RefreshPhaseStats
 
 	closeOnce sync.Once
 	closeErr  error
@@ -101,11 +111,16 @@ type managerConfig struct {
 	// watch arms subtree watchers; nil (the zero value, and every OS but
 	// Windows in production) keeps git status and the TTL for every root.
 	watch watchFunc
+	// newTimer starts a bounded Search's wait timer and returns its channel
+	// and stop function; nil uses a real timer.
+	newTimer func(d time.Duration) (<-chan time.Time, func())
 }
 
-// managerHooks are causal test seams; nil hooks are skipped. op is searchOp
-// or gcOp.
+// managerHooks are causal test seams; nil hooks are skipped. op is searchOp,
+// refreshOp, prefetchOp, or gcOp.
 type managerHooks struct {
+	// joining runs just before a bounded Search waits for a detached refresh.
+	joining func()
 	// waiting runs before op blocks on a clone queue; acquired runs once op
 	// holds it, and released just before op lets it go.
 	waiting, acquired, released func(op string)
@@ -119,11 +134,14 @@ type managerHooks struct {
 	// prefetched runs after a background refresh of root ended and released
 	// the clone; err is its refresh error (nil when it skipped).
 	prefetched func(root string, err error)
+	// detachedDone runs after a detached refresh of root ended and released
+	// the clone; err is its error.
+	detachedDone func(root string, err error)
 }
 
-// cloneState is one clone store. refs, gcRunning, lastGC, prefetching, and
-// the dirty registry are guarded by Manager.mu; db and the snapshots only by
-// holding queue.
+// cloneState is one clone store. refs, gcRunning, lastGC, prefetching, the
+// dirty registry, and detached are guarded by Manager.mu; db and the
+// snapshots only by holding queue.
 type cloneState struct {
 	key         string
 	queue       chan struct{}
@@ -132,6 +150,7 @@ type cloneState struct {
 	lastGC      time.Time
 	prefetching bool
 	dirty       map[string]*dirtyRoot
+	detached    map[string]*detachedRefresh // in flight, by root
 
 	db       *sql.DB
 	snaps    map[string]*list.Element // root -> *snapshot
@@ -162,6 +181,12 @@ func newManager(cfg managerConfig) *Manager {
 	if cfg.now == nil {
 		cfg.now = time.Now
 	}
+	if cfg.newTimer == nil {
+		cfg.newTimer = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
 	stop, cancel := context.WithCancelCause(context.Background())
 	return &Manager{
 		cfg: cfg, slots: make(chan struct{}, min(4, runtime.NumCPU())), stop: stop, cancel: cancel,
@@ -169,8 +194,14 @@ func newManager(cfg managerConfig) *Manager {
 	}
 }
 
-// Search refreshes the worktree snapshot at opts.Root synchronously, then
-// returns q's Tier 1 and 2 definitions within it. Result.Status and Notes
+// Search refreshes the worktree snapshot at opts.Root, then returns q's
+// Tier 1 and 2 definitions within it. The refresh is synchronous and bounded
+// only by ctx, unless opts sets both RefreshWait and RefreshFactory: then a
+// background refresh does it, and once RefreshWait expires Search answers
+// partial without rows (Result.RefreshPending) while that refresh goes on; a
+// background refresh that failed is reported at once as offline
+// (Result.RefreshFailed) and retried in the background. Cancellation of ctx
+// always returns its cause, never a partial answer. Result.Status and Notes
 // carry the snapshot's degradation (grammar downloading, offline, or
 // partial) and the grammar notes about this request's own LocalDir and
 // MirrorURL. A disabled request returns status disabled without touching
@@ -217,6 +248,9 @@ func (m *Manager) Search(ctx context.Context, opts Options, q Query) (Result, er
 
 	c := m.acquire(filepath.Clean(opts.SharedDir))
 	defer m.release(c)
+	if opts.RefreshWait > 0 && opts.RefreshFactory != nil {
+		return m.searchBounded(ctx, c, opts, q)
+	}
 	if err := m.lock(ctx, c, searchOp); err != nil {
 		return Result{}, err
 	}
@@ -302,15 +336,86 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 		if err != nil {
 			return Result{}, err
 		}
-		res.Status = snap.status
-		res.Notes = mergeNotes(snap.notes, loader.grammarNotes(opts), res.Notes)
-		return res, nil
+		return snap.annotate(res, loader.grammarNotes(opts)), nil
 	}
 }
 
-// probe wires a refresh to this manager's spawn hook and fallback counters.
+// probe wires a refresh to this manager's spawn hook, fallback counters, and
+// phase timings.
 func (m *Manager) probe() refreshProbe {
-	return refreshProbe{spawn: m.cfg.hooks.gitSpawn, fallback: m.recordFallback}
+	return refreshProbe{spawn: m.cfg.hooks.gitSpawn, fallback: m.recordFallback, phases: m.recordPhases}
+}
+
+// PhaseTiming accumulates the durations of one refresh phase.
+type PhaseTiming struct {
+	Count uint64        `json:"count"`
+	Total time.Duration `json:"total"`
+	Max   time.Duration `json:"max"`
+}
+
+func (t *PhaseTiming) merge(o PhaseTiming) {
+	t.Count += o.Count
+	t.Total += o.Total
+	t.Max = max(t.Max, o.Max)
+}
+
+// RefreshPhaseStats is where a manager's searches and refreshes spent their
+// time since it was created.
+//   - QueueWait: each wait for a clone queue by a search or a background
+//     refresh (never GC), whether it got the queue or gave up.
+//   - GitStatus, LsTree: each git status, and each listing of HEAD.
+//   - Parse: each parsed blob. Parses run concurrently, so Total may exceed
+//     the elapsed time.
+//   - Write: each mapping write transaction.
+type RefreshPhaseStats struct {
+	QueueWait PhaseTiming `json:"queue_wait"`
+	GitStatus PhaseTiming `json:"git_status"`
+	LsTree    PhaseTiming `json:"ls_tree"`
+	Parse     PhaseTiming `json:"parse"`
+	Write     PhaseTiming `json:"write"`
+}
+
+// refreshPhases collects one refresh's phase timings from its own goroutine
+// and its parse workers, so none of them takes Manager.mu per file.
+type refreshPhases struct {
+	mu    sync.Mutex
+	stats RefreshPhaseStats
+}
+
+// observe adds the time since start to t, one of p.stats's phases.
+func (p *refreshPhases) observe(t *PhaseTiming, start time.Time) {
+	d := time.Since(start)
+	p.mu.Lock()
+	t.merge(PhaseTiming{Count: 1, Total: d, Max: d})
+	p.mu.Unlock()
+}
+
+// flushPhases reports the refresh's phase timings to probe, once.
+func (r *refresher) flushPhases(probe refreshProbe) {
+	r.phases.mu.Lock()
+	stats := r.phases.stats
+	r.phases.mu.Unlock()
+	if probe.phases != nil && stats != (RefreshPhaseStats{}) {
+		probe.phases(stats)
+	}
+}
+
+func (m *Manager) recordPhases(s RefreshPhaseStats) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.phases.QueueWait.merge(s.QueueWait)
+	m.phases.GitStatus.merge(s.GitStatus)
+	m.phases.LsTree.merge(s.LsTree)
+	m.phases.Parse.merge(s.Parse)
+	m.phases.Write.merge(s.Write)
+}
+
+// RefreshPhaseStats returns a copy of the phase timings. It is safe for
+// concurrent use, including after Close.
+func (m *Manager) RefreshPhaseStats() RefreshPhaseStats {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.phases
 }
 
 // recordFallback counts one fast-path fallback. reason is one of the static
@@ -379,7 +484,7 @@ func (m *Manager) acquire(key string) *cloneState {
 	}
 	c := &cloneState{
 		key: key, queue: make(chan struct{}, 1), snaps: map[string]*list.Element{}, snapsLRU: list.New(), refs: 1,
-		dirty: map[string]*dirtyRoot{},
+		dirty: map[string]*dirtyRoot{}, detached: map[string]*detachedRefresh{},
 	}
 	m.clones[key] = m.lru.PushFront(c)
 	return c
@@ -411,18 +516,38 @@ func (m *Manager) release(c *cloneState) {
 }
 
 func (m *Manager) lock(ctx context.Context, c *cloneState, op string) error {
+	_, err := m.lockBounded(ctx, c, op, nil)
+	return err
+}
+
+// lockBounded waits for c's queue until ctx ends (its cause is returned) or
+// expiry fires (acquired is false). A free queue wins over an expired wait.
+// A nil expiry never fires.
+func (m *Manager) lockBounded(ctx context.Context, c *cloneState, op string, expiry <-chan time.Time) (acquired bool, err error) {
 	if h := m.cfg.hooks.waiting; h != nil {
 		h(op)
 	}
+	start := time.Now()
 	select {
 	case c.queue <- struct{}{}:
-	case <-ctx.Done():
-		return context.Cause(ctx)
+		acquired = true
+	default:
+		select {
+		case c.queue <- struct{}{}:
+			acquired = true
+		case <-ctx.Done():
+			err = context.Cause(ctx)
+		case <-expiry:
+		}
 	}
-	if h := m.cfg.hooks.acquired; h != nil {
+	if op != gcOp {
+		d := time.Since(start)
+		m.recordPhases(RefreshPhaseStats{QueueWait: PhaseTiming{Count: 1, Total: d, Max: d}})
+	}
+	if h := m.cfg.hooks.acquired; h != nil && acquired {
 		h(op)
 	}
-	return nil
+	return acquired, err
 }
 
 func (m *Manager) unlock(c *cloneState, op string) {
@@ -614,10 +739,10 @@ func mergeNotes(groups ...[]string) []string {
 	return out
 }
 
-// Close cancels running searches, prefetches, and GC, waits for them (and so
-// for every host callback and Options they own) to return, closes every
-// watcher (joining its callbacks), then closes the clone stores and the
-// grammar loader. Later calls return the first result.
+// Close cancels running searches, background refreshes, and GC, waits for
+// them (and so for every host callback and Options they own) to return,
+// closes every watcher (joining its callbacks), then closes the clone stores
+// and the grammar loader. Later calls return the first result.
 func (m *Manager) Close() error {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()

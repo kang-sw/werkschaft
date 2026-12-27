@@ -3,6 +3,7 @@ package wscodeindex
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,9 +105,9 @@ func asm(x int) int
 		t.Fatal("valid Go reported a parse error")
 	}
 	assertSymbols(t, syms,
-		"type t1 5-7 S | type S[T any] struct | map[doc_lines:2]",
+		"type t1 5-7 S | type S[T any] struct | map[doc_lines:2 fields:x int]",
 		"type t1 10-10 A | type A = int",
-		"type t1 12-14 I | type I interface | map[doc_lines:1]",
+		"type t1 12-14 I | type I interface | map[doc_lines:1 fields:M]",
 		"method t1 13-13 I::M | M(x int) error | map[decl:true]",
 		"const t1 18-18 C1 | const C1, C2 = 1, 2",
 		"const t1 18-18 C2 | const C1, C2 = 1, 2",
@@ -146,7 +147,7 @@ describe("suite", () => {
 		t.Fatal("valid TypeScript reported a parse error")
 	}
 	assertSymbols(t, syms,
-		"type t1 2-5 Shape | interface Shape<T> | map[doc_lines:1]",
+		"type t1 2-5 Shape | interface Shape<T> | map[doc_lines:1 fields:name: string]",
 		"method t1 3-3 Shape::area | area(): number | map[decl:true]",
 		"type t1 6-6 ID | type ID = string | number",
 		"type t1 7-7 Color | enum Color",
@@ -189,7 +190,7 @@ class Panel extends React.Component<Props> {
 		t.Fatal("valid TSX reported a parse error")
 	}
 	assertSymbols(t, syms,
-		"type t1 3-3 Props | interface Props",
+		"type t1 3-3 Props | interface Props | map[fields:title: string]",
 		"fn t1 5-5 Button | const Button = ({ title }: Props) =>",
 		"fn t1 7-13 App | function App(): JSX.Element",
 		"type t1 15-17 Panel | class Panel extends React.Component<Props>",
@@ -503,7 +504,7 @@ fn free() {}
 		t.Fatal("commented Rust reported a parse error")
 	}
 	assertSymbols(t, syms,
-		"type t1 3-3 W | pub struct W | map[doc_lines:2]",
+		"type t1 3-3 W | pub struct W | map[doc_lines:2 fields:a: i32]",
 		"method t1 8-8 W::new | pub fn new() -> Self | map[doc_lines:1]",
 		"method t1 9-9 W::get | fn get(&self) -> i32",
 		"fn t1 12-12 free | fn free() | map[doc_lines:1]",
@@ -541,7 +542,7 @@ mod inner { pub fn free() {} }
 fn checks() {}
 `, []string{
 			"macro t1 1-1 sq | macro_rules! sq",
-			"type t1 2-2 W | pub struct W",
+			"type t1 2-2 W | pub struct W | map[fields:a: i32]",
 			"method t1 3-3 W::new | pub fn new() -> Self",
 			"type t1 4-4 Tr | trait Tr",
 			"method t1 4-4 Tr::need | fn need(&self) | map[decl:true]",
@@ -674,5 +675,184 @@ func TestExtractLargeSource(t *testing.T) {
 	last := syms[n-1]
 	if last.QName != fmt.Sprintf("F%d", n-1) || last.Tier != tierConfirmed || last.End-last.Start != 5 {
 		t.Fatalf("last symbol %+v", last)
+	}
+}
+
+// fieldsOf maps each symbol that has a member preview to it.
+func fieldsOf(syms []Symbol) map[string]string {
+	out := map[string]string{}
+	for _, s := range syms {
+		if f, ok := s.Meta["fields"].(string); ok {
+			out[s.QName] = f
+		}
+	}
+	return out
+}
+
+func kindsOf(syms []Symbol) map[string]string {
+	out := map[string]string{}
+	for _, s := range syms {
+		out[s.QName] = s.Kind
+	}
+	return out
+}
+
+func TestExtractFieldsGo(t *testing.T) {
+	t.Parallel()
+	syms, hasError := extractFixture(t, "go", `package p
+
+type S struct {
+	a, b int `+"`json:\"secret\"`"+` // trailing
+	// doc
+	*Base
+	pkg.Embedded
+	G[int]
+	in []struct{ x int "innertag" }
+	any interface {
+		Hidden() // hidden
+	}
+	done  chan struct{}
+	f     func(
+		a int, /* note */
+	) error
+}
+
+type trackerViewAnswer struct{ view TrackerView }
+
+type I interface {
+	// doc
+	io.Reader
+	fmt.Stringer // trailing
+	error
+	G[int]
+	M(x int) error
+}
+
+type N interface{ ~int | ~string }
+
+type Empty struct{}
+`)
+	if hasError {
+		t.Fatal("parse error")
+	}
+	want := map[string]string{
+		"S":                 "a, b int, *Base, pkg.Embedded, G[int], in []struct{...}, any interface{...}, done chan struct{}, f func( a int, ) error",
+		"trackerViewAnswer": "view TrackerView",
+		"I":                 "io.Reader, fmt.Stringer, error, G[int], M",
+		"N":                 "~int | ~string",
+	}
+	if got := fieldsOf(syms); !maps.Equal(got, want) {
+		t.Fatalf("fields = %q\nwant %q", got, want)
+	}
+	if got := kindsOf(syms)["I::M"]; got != kindMethod {
+		t.Fatalf("I::M kind = %q", got)
+	}
+}
+
+func TestExtractFieldsJavaScriptFamily(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"typescript", "tsx"} {
+		syms, hasError := extractFixture(t, lang, `interface I {
+  // doc
+  readonly id: string;
+  name?: string /* note */;
+  m(): void;
+  [k: string]: any;
+}
+abstract class C {
+  private a?: number = 1; // trailing
+  static #p;
+  run = () => 1;
+  old = function () {};
+  b!: T;
+}
+const K = class { z: number = 2; go = () => 1 };
+`)
+		if hasError {
+			t.Fatalf("%s: parse error", lang)
+		}
+		want := map[string]string{"I": "id: string, name?: string", "C": "a?: number, #p, b: T", "K": "z: number"}
+		if got := fieldsOf(syms); !maps.Equal(got, want) {
+			t.Fatalf("%s fields = %q\nwant %q", lang, got, want)
+		}
+		kinds := kindsOf(syms)
+		for _, name := range []string{"I::m", "C::run", "C::old", "K::go"} {
+			if kinds[name] != kindMethod {
+				t.Errorf("%s: %s kind = %q", lang, name, kinds[name])
+			}
+		}
+	}
+	syms, hasError := extractFixture(t, "javascript", `class C {
+  a = "initial"; // trailing
+  #b;
+  static c = { d: 1 };
+  run = () => 1;
+}
+const K = class { z = 2 };
+`)
+	if hasError {
+		t.Fatal("javascript: parse error")
+	}
+	want := map[string]string{"C": "a, #b, c", "K": "z"}
+	if got := fieldsOf(syms); !maps.Equal(got, want) {
+		t.Fatalf("javascript fields = %q\nwant %q", got, want)
+	}
+	if got := kindsOf(syms)["C::run"]; got != kindMethod {
+		t.Fatalf("C::run kind = %q", got)
+	}
+}
+
+func TestExtractFieldsRust(t *testing.T) {
+	t.Parallel()
+	syms, hasError := extractFixture(t, "rust", `struct S<T> {
+    /// doc
+    #[serde(skip)]
+    pub a: Vec<T>,
+    pub(crate) b: HashMap<u8, /* note */ T>, // trailing
+}
+`)
+	if hasError {
+		t.Fatal("parse error")
+	}
+	want := map[string]string{"S": "a: Vec<T>, b: HashMap<u8, T>"}
+	if got := fieldsOf(syms); !maps.Equal(got, want) {
+		t.Fatalf("fields = %q\nwant %q", got, want)
+	}
+	if len(syms) != 1 {
+		t.Fatalf("Rust fields became symbols: %v", syms)
+	}
+}
+
+func TestExtractFieldsPreviewBound(t *testing.T) {
+	t.Parallel()
+	var src strings.Builder
+	src.WriteString("package p\ntype Wide struct {\n")
+	for i := range 40 {
+		fmt.Fprintf(&src, "\tfield%02d string\n", i)
+	}
+	src.WriteString("}\ntype Giant struct {\n\tbig map[" + strings.Repeat("é", 300) + "]int\n\tnext int\n}\n")
+	syms, _ := extractFixture(t, "go", src.String())
+	fields := fieldsOf(syms)
+
+	wide := fields["Wide"]
+	head, tail, ok := strings.Cut(wide, ", +")
+	if !ok || len(wide) > maxFieldsBytes {
+		t.Fatalf("Wide = %d bytes %q", len(wide), wide)
+	}
+	shown := strings.Split(head, ", ")
+	if want := fmt.Sprintf("%d more", 40-len(shown)); tail != want || shown[len(shown)-1] != fmt.Sprintf("field%02d string", len(shown)-1) {
+		t.Fatalf("Wide = %q, want entry boundary and +%s", wide, want)
+	}
+
+	giant := fields["Giant"]
+	if len(giant) > maxFieldsBytes || !utf8.ValidString(giant) || !strings.HasSuffix(giant, "é…, +1 more") {
+		t.Fatalf("Giant = %d bytes %q", len(giant), giant)
+	}
+	if got := formatFieldsPreview([]string{strings.Repeat("x", 500)}); len(got) > maxFieldsBytes || !strings.HasSuffix(got, "x…") {
+		t.Fatalf("lone giant = %d bytes %q", len(got), got)
+	}
+	exact := strings.Repeat("x", maxFieldsBytes)
+	if got := formatFieldsPreview([]string{exact}); got != exact {
+		t.Fatalf("exact fit was cut: %d bytes", len(got))
 	}
 }

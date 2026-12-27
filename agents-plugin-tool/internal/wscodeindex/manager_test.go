@@ -558,6 +558,8 @@ func TestResultServedAll(t *testing.T) {
 		{"healthy", Result{Notes: append(healthy, "an incidental note")}, true},
 		{"degraded", Result{Status: grammarPartial}, false},
 		{"row cap", Result{Notes: capNotes}, false},
+		{"persistent parse failure", Result{ParseFailures: 1}, false},
+		{"recoverable syntax error", Result{RecoverableErrors: 1}, true},
 		{"refresh parse failure", Result{Notes: parseNotes}, false},
 		{"usage parse failure", Result{Notes: append([]string{"an incidental note"}, usageNotes...)}, false},
 	} {

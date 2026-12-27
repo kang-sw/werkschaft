@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
@@ -42,7 +43,9 @@ const (
 	maxExtractSymbols         = 20_000
 	maxSigBytes               = 240
 	maxNameBytes              = 200
-	maxDocSiblings            = 512
+	// maxFieldsBytes caps a type's Meta["fields"] member preview.
+	maxFieldsBytes = 240
+	maxDocSiblings = 512
 )
 
 var (
@@ -456,6 +459,7 @@ type def struct {
 	// demote the members they touch) do not demote the container itself.
 	lenient bool
 	tags    []string // meta flags set to true
+	fields  string   // bounded member preview of a type
 }
 
 // emit records d and returns its qualified name, or "" when it has no usable
@@ -506,6 +510,12 @@ func (x *extractor) emit(d def, s scope) string {
 			meta = map[string]any{}
 		}
 		meta[tag] = true
+	}
+	if d.fields != "" {
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["fields"] = d.fields
 	}
 	qname := qualify(s.owner, d.name)
 	start := int(anchor.StartPoint().Row) + 1
@@ -606,6 +616,160 @@ func (x *extractor) sig(prefix string, from, to uint32) string {
 		return out + "…"
 	}
 	return strings.TrimSpace(strings.TrimSuffix(out, ";"))
+}
+
+// formatFieldsPreview joins member entries with ", " into at most
+// maxFieldsBytes of valid UTF-8, collapsing whitespace. Entries that do not
+// all fit are cut on an entry boundary and counted as ", +N more"; a first
+// entry that alone exceeds the budget is cut on a rune boundary with "…".
+func formatFieldsPreview(items []string) string {
+	clean := make([]string, 0, len(items))
+	total := 0
+	for _, item := range items {
+		if item = strings.Join(strings.Fields(strings.ToValidUTF8(item, "�")), " "); item != "" {
+			clean = append(clean, item)
+			total += len(item) + 2
+		}
+	}
+	if total-2 <= maxFieldsBytes {
+		return strings.Join(clean, ", ")
+	}
+	more := func(n int) string {
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf(", +%d more", n)
+	}
+	used, shown := 0, 0
+	for i, item := range clean {
+		add := len(item)
+		if i > 0 {
+			add += 2
+		}
+		if used+add+len(more(len(clean)-i-1)) > maxFieldsBytes {
+			break
+		}
+		used, shown = used+add, i+1
+	}
+	if shown > 0 {
+		return strings.Join(clean[:shown], ", ") + more(len(clean)-shown)
+	}
+	const ellipsis = "…"
+	suffix := more(len(clean) - 1)
+	end := min(len(clean[0]), maxFieldsBytes-len(ellipsis)-len(suffix))
+	for end > 0 && end < len(clean[0]) && !utf8.RuneStart(clean[0][end]) {
+		end--
+	}
+	return clean[0][:end] + ellipsis + suffix
+}
+
+// fieldText returns the source of n from its start to the end of through
+// (nil means n), with comments removed, inline Go struct and interface
+// bodies collapsed, and whitespace runs collapsed. Output stops shortly past
+// maxFieldsBytes, which formatFieldsPreview then marks as cut.
+func (x *extractor) fieldText(n, through *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	if through == nil {
+		through = n
+	}
+	w := fieldWriter{src: x.src, pos: n.StartByte()}
+	x.fieldWalk(&w, n, 0)
+	w.copyTo(through.EndByte())
+	return w.out.String()
+}
+
+func (x *extractor) fieldWalk(w *fieldWriter, n *gotreesitter.Node, depth int) {
+	if w.full() || n.StartByte() < w.pos {
+		return
+	}
+	typ := x.typ(n)
+	switch {
+	case strings.Contains(typ, "comment"):
+		w.replace(n, " ")
+		return
+	case x.lang == "go" && (typ == "struct_type" || typ == "interface_type"):
+		open := "struct"
+		if typ == "interface_type" {
+			open = "interface"
+		}
+		// An empty body such as struct{} stays as written.
+		if x.hasMembers(n) {
+			w.replace(n, open+"{...}")
+			return
+		}
+	}
+	// Past the depth bound the node is elided, since copying it raw could
+	// carry comments.
+	if depth >= maxExtractDepth {
+		w.replace(n, "…")
+		return
+	}
+	for i, count := 0, n.ChildCount(); i < count && !w.full(); i++ {
+		if c := n.Child(i); c != nil {
+			x.fieldWalk(w, c, depth+1)
+		}
+	}
+}
+
+// hasMembers reports a Go struct or interface type with at least one member.
+func (x *extractor) hasMembers(n *gotreesitter.Node) bool {
+	for i, count := 0, n.ChildCount(); i < count; i++ {
+		c := n.Child(i)
+		if c == nil || !c.IsNamed() || x.typ(c) == "comment" {
+			continue
+		}
+		if x.typ(c) != "field_declaration_list" {
+			return true
+		}
+		return len(x.namedChildren(c, "field_declaration")) > 0
+	}
+	return false
+}
+
+// fieldWriter copies source ranges with whitespace runs collapsed.
+type fieldWriter struct {
+	src   []byte
+	pos   uint32 // first source byte not yet consumed
+	out   strings.Builder
+	space bool
+}
+
+func (w *fieldWriter) full() bool { return w.out.Len() > maxFieldsBytes }
+
+func (w *fieldWriter) copyTo(end uint32) {
+	if int(end) > len(w.src) {
+		end = uint32(len(w.src))
+	}
+	if end <= w.pos {
+		return
+	}
+	w.write(string(w.src[w.pos:end]))
+	w.pos = end
+}
+
+func (w *fieldWriter) replace(n *gotreesitter.Node, with string) {
+	w.copyTo(n.StartByte())
+	w.write(with)
+	w.pos = n.EndByte()
+}
+
+func (w *fieldWriter) write(s string) {
+	for _, r := range s {
+		if w.full() {
+			return
+		}
+		if unicode.IsSpace(r) {
+			w.space = w.out.Len() > 0
+			continue
+		}
+		if w.space {
+			w.out.WriteByte(' ')
+			w.space = false
+		}
+		w.out.WriteRune(r)
+	}
 }
 
 // docComments counts the lines of contiguous comments directly above anchor.
