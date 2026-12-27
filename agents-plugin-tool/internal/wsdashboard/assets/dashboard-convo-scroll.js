@@ -28,11 +28,28 @@
       wsReadPhase(function () {
         if (ep !== epoch || capFrame !== -1) return;
         capFrame = 0;
+        // An earlier wheel read can still be queued when the page lands.
+        // Preserve the body until the date write. Compensation includes input.
+        if (anchor && anchor.olderKey && anchor.olderKey === convoOlderAnchorKey) return;
         if (mode === READING && now() >= anchorUntil) captureWith(null, snap());
       }, { owner: jobOwner, key: "capture" });
     }
     // A swap or merge is about to change the DOM: remember how to put it back.
-    function captureAnchor() {
+    function captureAnchor(olderBox) {
+      if (olderBox && mode === READING && shown()) {
+        // While the oldest date is visible, pick can stop at the row or
+        // the date itself. Resize must follow the body when the date moves
+        // to the prepended page, retaining the usual keyed fallbacks.
+        var y = edge(), row = firstEntryEl(olderBox), date = row && convoDateHeaderOf(row);
+        if (date && date.getBoundingClientRect().bottom > y) {
+          for (var child = date.nextElementSibling; child; child = child.nextElementSibling) {
+            if (!placed(child)) continue;
+            var key = row.getAttribute("data-entry");
+            anchor = { top: convo.scrollTop, refs: refs(child, y), olderKey: key };
+            return { m: mode, olderKey: key };
+          }
+        }
+      }
       if (mode === READING && !anchor && convo) capture(null);
       return { m: mode };
     }

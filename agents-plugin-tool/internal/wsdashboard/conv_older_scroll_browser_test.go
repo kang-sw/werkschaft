@@ -48,6 +48,10 @@ func TestConvOlderScrollBrowser(t *testing.T) {
 	t.Run("near-top", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "near", floor: 1000}) })
 	// 261129-1735: momentum pins the pane at scrollTop 0 before the page lands.
 	t.Run("at-top", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "edge", floor: 1000}) })
+	t.Run("date-edge", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "date-edge", floor: 1000}) })
+	t.Run("other-day", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "other-day", floor: 1000}) })
+	t.Run("wheeling", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "wheeling", floor: 1000}) })
+	t.Run("phone", func(t *testing.T) { runConvOlderScroll(t, entries, convOlderRun{scenario: "phone", floor: 1000}) })
 }
 
 // TestConvOlderScrollTurnsBrowser cuts each long chronological turn across
@@ -121,7 +125,7 @@ func TestConvOlderScrollWhiteboardOnlyBrowser(t *testing.T) {
 }
 
 type convOlderRun struct {
-	scenario string // "near" or "edge"
+	scenario string // "near" follows the wheel, "date-edge" straddles the date, others reach scrollTop 0
 	floor    int    // scrollTop the reader stays above after a page lands
 	wbOnly   bool   // whiteboard-only mode on
 }
