@@ -348,6 +348,13 @@ async function runUnifiedControlsFlow(browser, base) {
     assert.equal(await modal.locator('[data-control="curlAccess"]').count(), 0);
     const expand = modal.locator('.d-sc-curl-expand');
     await expand.click();
+    const picker = await modal.locator('.d-sc-curl').evaluate(el => ({
+      width: el.getBoundingClientRect().width,
+      grid: el.closest('.d-sc-column').getBoundingClientRect().width,
+      overflow: el.scrollWidth > el.clientWidth + 1,
+    }));
+    assert(Math.abs(picker.width - picker.grid) <= 0.5 && !picker.overflow,
+      `the expanded slot picker fills the permissions grid without overflow: ${JSON.stringify(picker)}`);
     await modal.locator('[data-curl-slot="gh:ci"][aria-checked="false"]:enabled').click();
     await expand.click();
   }
@@ -985,10 +992,11 @@ async function runResponsiveFlow(browser, base) {
       for (const t of geo.tgs) assert.equal(!t.shown && t.bodyShown, true, `${tag}: wide sections always show without triggers: ${GJ}`);
       const mid = r => (r.top + r.bottom) / 2;
       assert(Math.abs(mid(geo.aux) - mid(geo.launch)) <= 1, `${tag}: footer is a single row: ${GJ}`);
-      // The remote switch and its profile select are one tile above the slot picker.
+      // The collapsed slot picker shares a row with the remote profile.
       const rm = geo.remote;
       assert(rm, `${tag}: the remote cell and its profile select show: ${GJ}`);
-      assert(rm.cell.bottom <= rm.curl.top + 0.5 && rm.curl.width >= rm.cell.width, `${tag}: the slot picker spans the grid below the remote cell: ${GJ}`);
+      assert(Math.abs(rm.cell.top - rm.curl.top) <= 0.5 && rm.cell.right <= rm.curl.left && Math.abs(rm.curl.width - rm.cell.width) <= 0.5,
+        `${tag}: the slot picker sits beside the remote cell in an equal-width tile: ${GJ}`);
       assert(rm.select.top >= rm.cell.top - 0.5 && rm.select.bottom <= rm.cell.bottom + 0.5 && rm.select.left >= rm.cell.left - 0.5 && rm.select.right <= rm.sw.left,
         `${tag}: the select stays inside the cell, left of the switch: ${GJ}`);
     }
