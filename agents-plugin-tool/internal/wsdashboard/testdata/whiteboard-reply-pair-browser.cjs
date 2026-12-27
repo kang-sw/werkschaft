@@ -121,10 +121,38 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       await page.evaluate(() => {
         window.__lt = [];
         const h = window.wbHistory, orig = h.loadTarget;
+        window.__mountTarget = id => orig.call(h, document, id, null, false, { quiet: true });
         h.loadTarget = function (root, id, unfold, fetched, opts) { window.__lt.push([id, opts || null]); return orig.apply(this, arguments); };
       });
       const calls = () => page.evaluate(() => window.__lt.splice(0));
       const panelOpen = id => page.evaluate(i => { const d = document.querySelector('[id="' + i + '"] div.entry-panel'); return d ? window.wbPanel.isOpen(d) : null; }, id);
+      // A panel may be off the live DOM: its topic collapsed by virtualization,
+      // or its row still folded in a history gap. Mount it (bypassing the spy),
+      // then close and read it back in one evaluate.
+      const closeBoardPanel = async (id, label) => {
+        try {
+          return await until(() => page.evaluate(i => {
+            const find = () => document.querySelector('[id="' + i + '"] div.entry-panel');
+            window.WsBoardVirtual?.hydrateForTarget?.(i);
+            if (!find()) window.__mountTarget(i);
+            const d = find();
+            if (!d) return null;
+            window.wbPanel.setOpen(d, false);
+            d.classList.remove('flash');
+            return { open: window.wbPanel.isOpen(d) };
+          }, id), label);
+        } catch (err) {
+          const state = await page.evaluate(i => {
+            const el = document.querySelector('[id="' + i + '"]');
+            const topics = el ? [el.closest('section.topic')].filter(Boolean) : [...document.querySelectorAll('section.topic[data-topic]')];
+            return { element: !!el, panel: !!el?.querySelector('div.entry-panel'), topics: topics.map(t => ({
+              topic: t.getAttribute('data-topic'), virtual: t.getAttribute('data-wb-virtual'), stub: t.getAttribute('data-wb-stub'),
+              offwindow: t.getAttribute('data-wb-offwindow'), articles: t.querySelectorAll('article').length,
+              panels: t.querySelectorAll('div.entry-panel').length, gaps: t.querySelectorAll('.history-gap').length })) };
+          }, id);
+          throw new Error(err.message + ' ' + id + ' ' + JSON.stringify(state));
+        }
+      };
       // Clicking the static paired header jumps non-quietly to the paired panel
       // ID (p2), not the entry ID (ids.v1), and leaves the preview expanded.
       await page.locator(bar).click();
@@ -136,20 +164,14 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       p = await rects(page, pbody);
       assert(p && p.height > 0 && p.display !== 'none' && p.visibility === 'visible', theme + ': preview remains visible after header click');
       // Board panels render open; close this one so "stays closed" is a real check.
-      await page.evaluate(i => { window.wbPanel.setOpen(document.querySelector('[id="' + i + '"] div.entry-panel'), false); }, ids.notes);
-      assert.equal(await panelOpen(ids.notes), false, theme + ': board panel closed before the chip click');
+      assert.equal((await closeBoardPanel(ids.notes, theme + ': board panel available to close')).open, false, theme + ': board panel closed before the chip click');
       await laterChip.click();
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.notes), theme + ': the chip focuses the pinned board entry');
       assert.deepEqual(await calls(), [[ids.notes, { quiet: true }]], theme + ': chip navigates quietly to the pinned version');
       assert.equal(await panelOpen(ids.notes), false, theme + ': a quiet chip jump leaves the board panel closed');
       // Cross-topic .wbupdate-rechip: lands quietly on the other topic's panel,
       // keeps the panel closed, flashes it, and shows no elementmissing status.
-      await page.evaluate(i => {
-        const d = document.querySelector('[id="' + i + '"] div.entry-panel');
-        window.wbPanel.setOpen(d, false);
-        d.classList.remove('flash');
-      }, ids.design);
-      assert.equal(await panelOpen(ids.design), false, theme + ': cross-topic board panel closed before chip click');
+      assert.equal((await closeBoardPanel(ids.design, theme + ': cross-topic board panel available to close')).open, false, theme + ': cross-topic board panel closed before chip click');
       await crossChip.click();
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.design), theme + ': cross-topic chip focuses the other topic panel entry');
       assert.deepEqual(await calls(), [[ids.design, { quiet: true }]], theme + ': cross-topic chip navigates quietly to the pinned version');
