@@ -527,6 +527,12 @@
   function outboxAwaitingFirstCommit() {
     return outbox.some(function (m) { return !m.acked && !m.recoveryConflict && !m.recoveryCommitted; });
   }
+  // Last guard: a normalized draft holding a window capture never reaches
+  // localStorage. hasWindowCapture also reads flattened capture text.
+  function unloadNormHasCapture(norm) {
+    if (!norm) return false;
+    try { return hasWindowCapture(JSON.parse(norm)); } catch (e) { return true; }
+  }
   function writeUnloadJournal() {
     if (!draftStore || !draftLoaded || restoring || draftDetached) return false;
     var row = rid;
@@ -536,6 +542,7 @@
     if (outboxAwaitingFirstCommit()) return false;
     var norm = draftUnloadNormalized(d), inFlight = [];
     draftUnloadInFlight.forEach(function (item) { if (item && !item.capture && item.norm !== norm && inFlight.indexOf(item.norm) < 0) inFlight.push(item.norm); });
+    if (unloadNormHasCapture(draftUnloadBase) || inFlight.some(unloadNormHasCapture)) { clearOwnUnloadJournal(row); return false; }
     if ((norm === draftUnloadCommitted || norm === draftUnloadBase) && !inFlight.length) { clearOwnUnloadJournal(row); return false; }
     try {
       var storage = window.localStorage;

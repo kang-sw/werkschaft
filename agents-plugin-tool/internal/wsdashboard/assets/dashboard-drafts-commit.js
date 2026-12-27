@@ -273,9 +273,15 @@
       heldWrite: null, writtenProtected: null, protectedBefore: null, firstEntry: false, uncertainExit: false,
       consumedClaims: new Map(), regularDeliveryMoves: new Map(), superseded: false
     };
-    function unloadSettled() {
+    // What the journal may remember as saved: never capture or protected
+    // content, and the editor's own version once a capture was removed.
+    function settledUnloadNorm() {
+      return (s.protectedMeta && !s.retiring || hasWindowCapture(s.ownSnapshot)) ? "" : draftUnloadNormalized(s.ownSnapshot);
+    }
+    function unloadSettled(settledNorm) {
       var done = readUnloadEntryByKey(unloadKey);
-      if (done && (s.protectedMeta || draftUnloadNormalized(done.draft) === unloadNorm)) removeUnloadJournalKey(unloadKey);
+      if (done && (s.protectedMeta || draftUnloadNormalized(done.draft) === unloadNorm ||
+          (settledNorm && draftUnloadNormalized(done.draft) === settledNorm))) removeUnloadJournalKey(unloadKey);
     }
     // A capture commit keeps the journal gated until it settles, even after
     // the editor no longer holds the capture.
@@ -351,7 +357,7 @@
       // Overtaken by a swap, the committed row still gets its mirror (under
       // row), and nothing of the next session's changes.
       if (!s.live()) {
-        if (!merge.full && !s.superseded && !s.uncertainExit && (s.protectedMeta || s.textSaved || rich)) unloadSettled();
+        if (!merge.full && !s.superseded && !s.uncertainExit && (s.protectedMeta || s.textSaved || rich)) unloadSettled(settledUnloadNorm());
         return !merge.full;
       }
       if (draftWrite !== write) return true;
@@ -408,7 +414,11 @@
       draftUnsaved = !s.protectedMeta && missingBlob || !s.protectedMeta && !s.superseded && !s.textSaved && !rich && s.hasDraft;
       // Another window's stamp overtook the row: this content may not be its own.
       draftCommittedContent = draftUnsaved || s.superseded ? null : contentKey;
-      if (!draftUnsaved && !s.superseded) { draftUnloadBase = draftUnloadCommitted = unloadNorm; unloadSettled(); }
+      if (!draftUnsaved && !s.superseded) {
+        var settledNorm = settledUnloadNorm();
+        draftUnloadBase = draftUnloadCommitted = settledNorm;
+        unloadSettled(settledNorm);
+      }
       return !draftUnsaved;
     }, function () {
       draftUnloadInFlight.delete(unloadToken);

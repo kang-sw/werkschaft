@@ -835,3 +835,135 @@ test('a committed delivery stops gating the journal', async () => {
   assert.equal(a.ctx.writeUnloadJournal(), true);
   assert.equal(onlyEntry(world).draft.text, 'typed after the commit');
 });
+
+const windowCapsule = { capsules: [captureRow] };
+const flattenedCapture = 'Window capture v1 (10x10 at 0,0 css px) [raster omitted: image removed]\n' +
+  'Note (JSON): "capture-private-note"\n' +
+  'Context (JSON): {"v":1,"source":"main","hits":[],"nodes":[],"partial":false,"truncated":false}\n' +
+  'End window capture v1';
+const stored = world => JSON.stringify(Array.from(world.storage.map));
+
+test('a completed-transfer commit settles the capture-free snapshot as the base', async () => {
+  const world = env(), a = await boot(world);
+  a.ctx.ctext.wsc = { restore: capsules => { a.ctx.fields = { capsules }; } };
+  a.ctx.draftCaptureModule = {
+    removeCaptureVersions: d => Object.assign({}, d, { capsules: [] }),
+    captureKeys: () => [],
+  };
+  // What the completed-transfer branch leaves: no protected row, and the
+  // removed capture stripped from this editor's snapshot.
+  a.ctx.draftCommitPrepareStore = s => {
+    s.removedForWrite.add('capture-1');
+    s.ownSnapshot = a.ctx.draftCaptureModule.removeCaptureVersions(s.ownSnapshot);
+    s.d = structuredClone(s.ownSnapshot);
+    s.projection = s.written = a.ctx.draftProjection(s.d);
+    s.mirror = Object.assign({}, s.d, { stamp: s.stamp });
+    return Promise.resolve();
+  };
+  a.type('plain note');
+  a.ctx.fields = structuredClone(windowCapsule);
+  assert.equal(await a.save(), true);
+  await settle();
+  const clean = normalize(a, { text: 'plain note' });
+  assert.equal(a.ctx.draftUnloadBase, clean);
+  assert.equal(a.ctx.draftUnloadCommitted, clean);
+  assert.equal(a.ctx.writeUnloadJournal(), false, 'the unedited editor writes nothing');
+  assert.deepEqual(journalKeys(world), []);
+  a.type('plain note, edited');
+  assert.equal(a.ctx.writeUnloadJournal(), true);
+  assert.equal(onlyEntry(world).base, clean);
+  assert.equal(stored(world).includes('capture-private-note'), false);
+});
+
+test('a boot never seeds capture or protected content as the base', async () => {
+  for (const [name, draft, prepare] of [
+    ['a capture capsule', Object.assign({ text: 'note' }, windowCapsule)],
+    ['flattened capture text', { text: flattenedCapture }],
+    ['a capture row', { text: 'note' }, c => { c.draftCaptureRow = { handoff: 'done' }; }],
+    ['a protected draft', { text: 'note' }, c => { c.draftCaptureProtected = true; }],
+  ]) {
+    const world = env();
+    // Capsules live in the recovery row, not in the plain mirror.
+    landed(world, { text: draft.text });
+    world.db.rows.set('session', { active: { base: JSON.stringify({ text: draft.text }), draft, images: [] } });
+    const a = page(world);
+    // Observe what boot seeds, before any save settles a base of its own.
+    a.ctx.saveDraft = () => Promise.resolve(true);
+    if (prepare) prepare(a.ctx);
+    await a.load();
+    assert.equal(a.ctx.draftUnloadBase, '', name);
+    assert.equal(a.ctx.draftUnloadCommitted, '', name);
+  }
+  const world = env();
+  landed(world, { text: 'note' });
+  const a = await boot(world);
+  assert.equal(a.ctx.draftUnloadBase, normalize(a, { text: 'note' }), 'control: a plain draft is the base');
+});
+
+for (const [name, exitHeld, ownVersion] of [
+  ['the editor\'s own version after a failed retirement', true, true],
+  ['another version while the exit is held', true, false],
+  ['a held version with no held exit', false, false],
+]) {
+  test('discarding ' + name + ' leaves no stale base', async () => {
+    const world = env(), a = await boot(world, { attachments: true });
+    let act;
+    const record = { stamp: 's1', handoff: 'done', active: null, held: [{ id: 'h1', source: 'protected',
+      active: { draft: { text: 'held' }, images: [], textFiles: [], versionKey: 'other-version' } }] };
+    // The protected store's index and blob tables are beyond the shared fake;
+    // only the capture row's read and replace matter here.
+    const captureDB = { rows: new Map([['session', record]]) };
+    const transaction = a.ctx.draftTransaction;
+    a.ctx.draftTransaction = (write, update, row, db, ...rest) => {
+      if (db !== captureDB) return transaction(write, update, row, db, ...rest);
+      const value = structuredClone(captureDB.rows.get(row) || null);
+      if (!write) return Promise.resolve(value);
+      const next = update(value);
+      if (next) captureDB.rows.set(row, next); else captureDB.rows.delete(row);
+      return Promise.resolve(next);
+    };
+    Object.assign(a.ctx, {
+      draftCaptureDB: captureDB, mpend: null, outboxInFlight: () => false,
+      draftCaptureModule: {
+        captureKeys: () => [],
+        renderHeldRecovery: (doc, versions, options) => { act = options.onAction; return { el: {}, dispose() {} }; },
+      },
+      captureInstallVersion: () => { a.type(''); a.ctx.fields = {}; },
+      captureEvidence: () => '', nextDeliveryID: () => 's2',
+    });
+    a.ctx.ctext.closest = () => ({ inert: false, appendChild() {} });
+    a.type('editor text');
+    a.ctx.draftExitHeld = exitHeld;
+    if (ownVersion) record.held[0].active.versionKey = (await a.ctx.captureVersionKey(a.ctx.captureEditorVersion())).versionKey;
+    a.ctx.draftUnloadBase = a.ctx.draftUnloadCommitted = normalize(a, windowCapsule);
+    a.ctx.captureShowHeld(record, 'session', () => true);
+    act('h1', 'discard');
+    // The action digests off-thread; it drops this latch when it is over.
+    while (a.ctx.draftRecoveryAction) await new Promise(r => setImmediate(r));
+    const held = (captureDB.rows.get('session') || { held: [] }).held;
+    assert.equal(held.some(item => item.id === 'h1'), false, 'the discard committed: ' + a.ctx.warnings);
+    assert.equal(a.text, ownVersion ? '' : 'editor text', 'only the editor\'s own discard empties it');
+    assert.equal(a.ctx.draftUnloadBase, '');
+    assert.equal(a.ctx.draftUnloadCommitted, '');
+    a.type('typed after the discard');
+    a.pagehide();
+    assert.equal(stored(world).includes('capture-private-note'), false);
+  });
+}
+
+for (const [name, captured] of [['a capture capsule', windowCapsule], ['flattened capture text', { text: flattenedCapture }]]) {
+  for (const route of ['base', 'inFlight']) {
+    test('the journal refuses ' + name + ' in ' + route + ' and clears its own entry', async () => {
+      const world = env(), a = await boot(world);
+      a.type('plain');
+      assert.equal(a.ctx.writeUnloadJournal(), true, 'control');
+      const norm = normalize(a, captured);
+      assert.ok(norm.includes('capture-private-note'));
+      if (route === 'base') a.ctx.draftUnloadBase = norm;
+      else a.ctx.draftUnloadInFlight.set({}, { norm, capture: false });
+      a.type('plain, edited');
+      assert.equal(a.ctx.writeUnloadJournal(), false);
+      assert.deepEqual(journalKeys(world), []);
+    });
+  }
+}

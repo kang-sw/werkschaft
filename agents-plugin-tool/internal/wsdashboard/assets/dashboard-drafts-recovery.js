@@ -90,7 +90,7 @@
           draftCancelReceipts = Array.from(receipts);
           draftCancelDeferred = prepared && prepared.cancelDeferred || "";
           draftCaptureBase = structuredClone(readDraft());
-          draftUnloadBase = draftUnloadCommitted = saved;
+          draftUnloadBase = draftUnloadCommitted = hasWindowCapture(prepared) ? "" : saved;
           synced = true;
         }
       }
@@ -292,8 +292,9 @@
       }
       var activeTextFiles = active && Array.isArray(active.textFiles) ? active.textFiles : [];
       activeTextFiles.forEach(function (f) { draftKnow(f.id); });
-      draftUnloadBase = draftUnloadCommitted = draftUnloadNormalized(prepared);
-      unloadBoot = { saved: draftUnloadBase, parts: unloadActiveParts(active) };
+      var preparedNorm = draftUnloadNormalized(prepared);
+      draftUnloadBase = draftUnloadCommitted = draftCaptureProtected || draftCaptureRow || hasWindowCapture(prepared) ? "" : preparedNorm;
+      unloadBoot = { saved: preparedNorm, parts: unloadActiveParts(active) };
       restoreDraft(prepared, useActive ? active.images : [], useActive && Array.isArray(active.mine) ? new Set(active.mine) : null, useActive ? activeTextFiles : [], useActive && Array.isArray(active.textMine) ? new Set(active.textMine) : null);
       if (active && !useActive && ctext) {
         // An older page used the legacy draft in the meantime. Keep its

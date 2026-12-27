@@ -320,6 +320,8 @@
                 draftCaptureRefs = new Set((draftCaptureBase.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
                 draftInputKey = null; draftUnsaved = false; draftCommittedContent = null;
                 if (action !== "discard" || discardEditor) draftExitHeld = false;
+                // A lifted gate must not expose an older or captured base.
+                draftUnloadBase = draftUnloadCommitted = !saved && action === "discard" && discardEditor && !draftCaptureProtected && !draftActiveAmbiguity && !hasWindowCapture(draftCaptureBase) ? draftUnloadNormalized(draftCaptureBase) : "";
                 if (action !== "discard") {
                   oldImages.forEach(release);
                   draftKnownImages = new Map();
