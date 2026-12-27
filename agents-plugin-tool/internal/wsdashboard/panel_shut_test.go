@@ -39,22 +39,23 @@ function save(k, v) { if (v === null) delete storage[k]; else storage[k] = v; }
 function panel(key, open, id) {
   var attrs = { "class": "entry-panel", "data-key": key };
   if (id) attrs.id = id;
-  if (open) attrs.open = "";
-  return new El("details", attrs);
+  if (open) attrs["data-open"] = "";
+  return new El("div", attrs);
 }
 `+migrate+`
 `+listener+`
 check("the production cap is 200", SHUT_CAP === 200);
 check("the v2 key drops the old auto-captured list once", SHUT_KEY !== SHUT_OLD && load(SHUT_OLD) === null && !shutHas("session-a/entry:e1"));
-function hand(d, open) { d._wbPanelIntent = { open: open, user: true }; d.open = open; tick(); }
+function hand(d, open) { d._wbPanelIntent = { open: open, user: true }; panelDisclosure.setOpen(d, open); tick(); }
+function shown(d) { return panelDisclosure.isOpen(d); }
 var p = panel("entry:e1", true);
 doc.appendChild(p);
 check("data-key entry panel is recognized", isPanel(p));
-check("a panel without data-key is not persisted", !isPanel(new El("details", { "class": "entry-panel" })));
+check("a panel without data-key is not persisted", !isPanel(new El("div", { "class": "entry-panel" })));
 check("a non-panel keyed fold is not persisted", !isPanel(new El("details", { "data-key": "entry:e1" })));
-p.open = false; tick();
+panelDisclosure.setOpen(p, false); tick();
 check("a programmatic (server or morph) fold is not persisted", load(SHUT_KEY) === null && !shutHas(shutId(p)));
-p.open = true; tick();
+panelDisclosure.setOpen(p, true); tick();
 hand(p, false);
 check("the reader mark is consumed", !p._wbPanelIntent);
 check("a hand fold reaches storage through the toggle listener", load(SHUT_KEY) === JSON.stringify(["session-a/entry:e1"]));
@@ -65,26 +66,26 @@ doc.removeChild(p);
 openState = {}; shutSet = null;
 p = panel("entry:e1", true); doc.appendChild(p);
 restoreOpen(doc);
-check("a folded data-key panel restores closed with a fresh shutSet", !p.open && shutHas(shutId(p)));
+check("a folded data-key panel restores closed with a fresh shutSet", !shown(p) && shutHas(shutId(p)));
 tick();
 var next = panel("entry:e2", true); doc.appendChild(next);
 restoreOpenOne(next);
-check("an overwrite's different entry key keeps its server default", next.open && !shutHas(shutId(next)));
+check("an overwrite's different entry key keeps its server default", shown(next) && !shutHas(shutId(next)));
 rid = "session-b"; openState = {};
 var other = panel("entry:e1", true);
 restoreOpenOne(other);
-check("another session does not inherit the collapse", other.open && !shutHas(shutId(other)));
+check("another session does not inherit the collapse", shown(other) && !shutHas(shutId(other)));
 rid = "session-a";
 
-p.open = true; tick();
+panelDisclosure.setOpen(p, true); tick();
 check("a programmatic reopen keeps the reader's stored collapse", shutHas(shutId(p)));
-p.open = false; tick();
+panelDisclosure.setOpen(p, false); tick();
 hand(p, true);
 check("a hand reopen removes the stored collapse", load(SHUT_KEY) === null && !shutHas(shutId(p)));
 openState = {}; shutSet = null;
 var reopened = panel("entry:e1", true);
 restoreOpenOne(reopened);
-check("reopening survives another reload", reopened.open);
+check("reopening survives another reload", shown(reopened));
 
 // In-memory open state takes precedence over an old stored collapse.
 shutPut(shutId(p), true);
@@ -92,7 +93,7 @@ openState[openKey(p)] = true;
 var preferred = panel("entry:e1", false); doc.appendChild(preferred);
 check("the conflicting collapse is present before restore", shutHas(shutId(preferred)));
 restoreOpenOne(preferred);
-check("stored openState entry wins over the shut list", preferred.open);
+check("stored openState entry wins over the shut list", shown(preferred));
 tick();
 
 // Restore a stored draft through the production guard, not just restoreOpenOne.
@@ -107,8 +108,8 @@ var draftStore = { load: function (id) {
 } };
 var draftControl = panel("entry:draft-control", false); doc.appendChild(draftControl);
 restoreDraft(draftStore.load(rid));
-check("a stored draft cannot reopen a hand-folded entry panel", !draftFolded.open && !openState["k:entry:draft-folded"]);
-check("a stored draft opens an entry panel not in the shut list", draftControl.open && openState["k:entry:draft-control"]);
+check("a stored draft cannot reopen a hand-folded entry panel", !shown(draftFolded) && !openState["k:entry:draft-folded"]);
+check("a stored draft opens an entry panel not in the shut list", shown(draftControl) && openState["k:entry:draft-control"]);
 check("whole-history state is ignored without dropping descendant keys", !openState["k:history:obsolete"] && openKey(new El("details", { "data-key": "history:obsolete" })) === null);
 tick();
 
@@ -117,15 +118,15 @@ var latest = panel("entry:e754", true, "p754"), past = panel("entry:e753:history
 check("latest fold identity follows pN", openKey(latest) === "k:panel:p754" && shutId(latest) === "session-a/panel:p754");
 check("historical fold identity remains independent", openKey(past) === "k:entry:e753:history");
 var restored = 0, accepted = false;
-var window = { wbHistory: {
-  restorePanel: function (d) { if (d !== latest) return false; restored++; d.open = false; return true; },
+window.wbHistory = {
+  restorePanel: function (d) { if (d !== latest) return false; restored++; panelDisclosure.setOpen(d, false); return true; },
   panelToggle: function () { return accepted; }
-} };
+};
 doc.appendChild(latest);restoreOpenOne(latest);
-check("host restore delegates current panel identity to shared policy", restored === 1 && !latest.open);
-latest.open = true;tick();
+check("host restore delegates current panel identity to shared policy", restored === 1 && !shown(latest));
+panelDisclosure.setOpen(latest, true);tick();
 check("transient host toggle cannot overwrite shared fold state", !openState["k:panel:p754"]);
-accepted = true;latest._wbPanelIntent = { open: false, user: true };latest.open = false;tick();
+accepted = true;latest._wbPanelIntent = { open: false, user: true };panelDisclosure.setOpen(latest, false);tick();
 check("accepted reader fold uses stable panel storage", shutHas("session-a/panel:p754") && openState["k:panel:p754"] === false);
 window.wbHistory = null;
 

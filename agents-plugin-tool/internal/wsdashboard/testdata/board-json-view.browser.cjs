@@ -135,7 +135,7 @@ async function run(browser) {
     await verifyChoices();
     await checkRejectedMessages(frame);
     assert.deepEqual(await snapshot(), rows);
-    await panel.locator('summary > .d-max').click();
+    await panel.locator('.entry-panel-tools > .d-max').click();
     await page.locator('#p1[data-max]').waitFor();
     await update('view-sheet', true, false);
     await verifyChoices();

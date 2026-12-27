@@ -275,6 +275,7 @@ type mdRenderer struct {
 	page        *pageData
 	inline      bool
 	keepSingleP bool
+	noLinks     bool
 }
 
 func (r *mdRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
@@ -314,6 +315,9 @@ func (r *mdRenderer) paragraph(w util.BufWriter, _ []byte, n ast.Node, entering 
 // link renders an allowed destination as an anchor and any other as its
 // text alone.
 func (r *mdRenderer) link(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if r.noLinks {
+		return ast.WalkContinue, nil
+	}
 	n := node.(*ast.Link)
 	t, ok := r.page.resolveTarget(destination(n.Destination), false)
 	if !ok {
@@ -354,6 +358,10 @@ func (r *mdRenderer) autoLink(w util.BufWriter, source []byte, node ast.Node, en
 	}
 	n := node.(*ast.AutoLink)
 	label := util.EscapeHTML(n.Label(source))
+	if r.noLinks {
+		_, _ = w.Write(label)
+		return ast.WalkSkipChildren, nil
+	}
 	t, ok := target{}, false
 	if n.AutoLinkType == ast.AutoLinkURL {
 		t, ok = r.page.resolveTarget(string(n.URL(source)), false)

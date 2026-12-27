@@ -16,7 +16,7 @@ const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;');
 const harness = head + prelude + mid + JSON.stringify(asset) + tail + `
-function tsec(name, th, n, lazy, rows, body){return '<section class="topic" data-topic="'+name+'"'+(th?' data-th="'+th+'"':'')+'><div class="wb-history" data-history="'+name+'"><div class="history-live">'+gap(lazy,rows||'')+row(n)+'</div></div>'+(body?'<details class="entry-panel"><div class="entry-body" data-lazy></div></details>':'')+'</section>';}
+function tsec(name, th, n, lazy, rows, body){return '<section class="topic" data-topic="'+name+'"'+(th?' data-th="'+th+'"':'')+'><div class="wb-history" data-history="'+name+'"><div class="history-live">'+gap(lazy,rows||'')+row(n)+'</div></div>'+(body?'<div class="entry-panel"><div class="entry-body" data-lazy hidden></div></div>':'')+'</section>';}
 function full(name, n){return tsec(name,'full',n,false,row(n-3)+row(n-2)+row(n-1));}
 function marker(s){return '<template data-history-images="'+s+'"></template>';}
 function topicOf(name){return root.querySelectorAll('section.topic').find(s=>s.getAttribute('data-topic')===name);}

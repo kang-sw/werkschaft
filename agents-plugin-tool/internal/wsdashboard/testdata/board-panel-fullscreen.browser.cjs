@@ -223,14 +223,14 @@ async function expectFrameHeight(frame, min) {
         const body = topic.frameLocator('.tdoc iframe.doc-frame').getByText('Topic body text', { exact: true });
         const panelBody = panel.locator('.entry-body iframe.doc-frame');
         const panelText = panelBody.contentFrame().getByText('Second panel document', { exact: true });
-        const restore = panel.locator('summary > .d-min');
+        const restore = panel.locator('.entry-panel-tools > .d-min');
         const select = card => card.evaluate(t => { window.WsBoardAnchor.select(t, { smooth: false }); });
         assert.equal(await topic.getAttribute('data-wb-offwindow'), 'hidden', 'the initial topic is virtualized');
         await select(topic);
         await body.waitFor({ state: 'visible' });
         await panelText.waitFor({ state: 'visible' });
         for (const moveBoard of [false, true]) {
-          await panel.locator('summary > .d-max').click();
+          await panel.locator('.entry-panel-tools > .d-max').click();
           await restore.waitFor({ state: 'visible' });
           if (moveBoard) {
             // Move the background window far enough that the topic would be

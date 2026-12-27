@@ -253,12 +253,17 @@ function patcherDocument() {
       let s = raw.trim();
       const direct = s.startsWith(":scope > ");
       if (direct) s = s.slice(9);
+      if (direct && s.includes(" > ")) return s.split(" > ").reduce<TestElement[]>(
+        (level, step) => level.flatMap(parent => parent.children.filter(child => child.matches(step))), [el]);
       const walk = (parent: TestElement): TestElement[] => parent.children.flatMap(child => [
         ...(child.matches(s) ? [child] : []), ...(!direct ? walk(child) : []),
       ]);
       return walk(el);
     });
     Object.defineProperty(el, "remove", { configurable: true, value: () => { el.parentNode?.removeChild(el); } });
+    Object.defineProperty(el, "toggleAttribute", { configurable: true, value: (name: string, on: boolean) => {
+      if (on) el.setAttribute(name, ""); else el.removeAttribute(name);
+    } });
     Object.defineProperty(el, "replaceWith", { configurable: true, value: (node: TestElement) => {
       const parent = el.parentNode;
       if (!parent) return;
@@ -1211,8 +1216,11 @@ function transitionFixture() {
   const { makeTopic, appendHistory, loadVirtualWorld } = createRequire(import.meta.url)(
     "../../../internal/wsdashboard/testdata/board-virtualize-harness.cjs",
   );
-  function panel(id: string, current: boolean) {
-    return `<article id="${id}" data-entry="${id}" data-panel="p1"><details class="entry-panel" ${current ? 'id="p1"' : ""}><summary data-version="${id}"></summary></details></article>`;
+  function panel(id: string, current: boolean, open = true) {
+    return `<article id="${id}" data-entry="${id}" data-panel="p1"><div class="entry-panel" ${current ? 'id="p1"' : ""}${open ? ' data-open=""' : ""}>` +
+      `<button type="button" class="entry-panel-head" data-version="${id}" aria-expanded="${open}"></button>` +
+      `<span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${open}"></button></span>` +
+      `<div class="doc-body entry-body"${open ? "" : ' hidden=""'}></div></div></article>`;
   }
   const { section, prev, doc, dict } = boardFixture([{ key: "e1", id: "e1", html: panel("e1", true) }]);
   prev.items = {};
@@ -1283,7 +1291,7 @@ function transitionFixture() {
   assert.ok(initial);
   ctx.boardJsonPrepare(initial.rev, initial)();
 
-  function version() {
+  function version(open = true) {
     const next = structuredClone(prev);
     next.th = "0000000000000002";
     next.entries_order = ["e1", "e2", "e3"];
@@ -1295,7 +1303,7 @@ function transitionFixture() {
     next.nodes.e2 = { kind: "entry", ref: "current", match: "#e2" };
     next.nodes.e3 = { kind: "entry", ref: "log", match: "#e3" };
     putFragment(dict, "historical", panel("e1", false));
-    putFragment(dict, "current", panel("e2", true));
+    putFragment(dict, "current", panel("e2", true, open));
     putFragment(dict, "log", '<article id="e3" data-entry="e3">safe</article>');
     return next;
   }
@@ -1386,6 +1394,24 @@ test("adapter patches a panel version and historical alias without legacy replac
   assert.equal(elementById(section, "e1").querySelector("#p1"), null);
   assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
   assert.equal(section.getAttribute("data-th"), next.th);
+});
+
+test("a transferred panel keeps the reader's fold on its header, chevron and body", () => {
+  for (const open of [true, false]) {
+    const { section, stats, receive, version } = transitionFixture();
+    const shell = elementById(section, "p1");
+    if (!open) shell.removeAttribute("data-open");
+    // The new version arrives with the opposite fold on every part.
+    receive({ topic_upserts: { alpha: version(!open) } }).write();
+    assert.deepEqual([stats.slow, stats.fallback], [0, 0]);
+    assert.equal(elementById(section, "p1"), shell);
+    assert.equal(shell.parentNode?.id, "e2");
+    assert.equal(shell.hasAttribute("data-open"), open);
+    for (const button of [":scope > .entry-panel-head", ":scope > .entry-panel-tools > .pchev"]) {
+      assert.equal(shell.querySelector(button)?.getAttribute("aria-expanded"), String(open), button);
+    }
+    assert.equal(shell.querySelector(":scope > .entry-body")?.hasAttribute("hidden"), !open);
+  }
 });
 
 test("adapter applies the last permutation once despite stale writes, duplicates and a revision-only tail", () => {

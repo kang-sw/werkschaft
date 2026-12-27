@@ -21,15 +21,15 @@ async function scenarioSharedControls(ctx) {
       history: !!s[0]?.querySelector(':scope > .wb-history'), visible: !!s[0] && s[0].getBoundingClientRect().height > 0 };
   });
   qa(stream.count === 1 && stream.tag !== 'DETAILS' && !stream.summary && stream.history && stream.visible, 'history is one always-shown non-details .topic-stream without a summary', stream);
-  const panels = page.locator(topic + ' details.entry-panel');
+  const panels = page.locator(topic + ' div.entry-panel');
   assert(await panels.count() >= 2, 'renderer supplies independent panels');
-  if (!await panels.nth(0).evaluate((d) => d.open)) await panels.nth(0).locator(':scope > summary').click();
-  if (await panels.nth(1).evaluate((d) => d.open)) await panels.nth(1).locator(':scope > summary').click();
-  await panels.nth(0).locator(':scope > summary').click();
-  qa(!await panels.nth(0).evaluate((d) => d.open) && !await panels.nth(1).evaluate((d) => d.open), 'panel summary remains independently usable');
-  await panels.nth(0).locator(':scope > summary').click();
-  qa(await panels.nth(0).evaluate((d) => d.open) && !await panels.nth(1).evaluate((d) => d.open), 'panel toggle preserves independently open/closed panels');
-  const disclosures = () => page.locator(topic).evaluate((t) => [...t.querySelectorAll('details.entry-panel,details.panel-versions,details.system-run,details.sx')].map((d) => [d.getAttribute('data-key'), d.open]));
+  if (!await panels.nth(0).evaluate((d) => d.hasAttribute('data-open'))) await panels.nth(0).locator(':scope > .entry-panel-head').click();
+  if (await panels.nth(1).evaluate((d) => d.hasAttribute('data-open'))) await panels.nth(1).locator(':scope > .entry-panel-tools > .pchev').click();
+  await panels.nth(0).locator(':scope > .entry-panel-tools > .pchev').click();
+  qa(!await panels.nth(0).evaluate((d) => d.hasAttribute('data-open')) && !await panels.nth(1).evaluate((d) => d.hasAttribute('data-open')), 'panel chevron folds independently');
+  await panels.nth(0).locator(':scope > .entry-panel-head').click();
+  qa(await panels.nth(0).evaluate((d) => d.hasAttribute('data-open')) && !await panels.nth(1).evaluate((d) => d.hasAttribute('data-open')), 'panel toggle preserves independently open/closed panels');
+  const disclosures = () => page.locator(topic).evaluate((t) => [...t.querySelectorAll('div.entry-panel,details.panel-versions,details.system-run,details.sx')].map((d) => [d.getAttribute('data-key'), d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open')]));
   const inner = await disclosures();
   await page.locator(topic + ' a[data-wl="file"][data-rel="docs/a.md"]').first().click();
   await page.waitForSelector('.bcard[data-kind="preview"] .pv-md');
@@ -101,9 +101,9 @@ async function scenarioSharedActions(ctx) {
   await page.evaluate(async () => { __bh.sharedServerBoard = await __bh.baseBoard(); });
   await page.evaluate(() => {
     const t = document.querySelector('section.topic[data-topic="SHARED"]');
-    const ds = [...t.querySelectorAll('details')];
-    ds.forEach((d, i) => { d.open = i % 2 === 0; });
-    __bh.sharedDisclosures = ds.map((d) => [d.getAttribute('data-key'), d.open]);
+    const ds = [...t.querySelectorAll('details, div.entry-panel')];
+    ds.forEach((d, i) => { if (d.tagName === 'DETAILS') d.open = i % 2 === 0; else window.wbPanel.setOpen(d, i % 2 === 0); });
+    __bh.sharedDisclosures = ds.map((d) => [d.getAttribute('data-key'), d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open')]);
     __bh.sharedTopic = t;
     __bh.sharedChrome = t.querySelector('.tbar').textContent;
   });
@@ -118,8 +118,8 @@ async function scenarioSharedActions(ctx) {
   qa(folded.h < before.height && folded.h <= folded.bar + 4 && !folded.outside.length && folded.focus && folded.label && folded.expanded === 'false', 'whole fold removes all rendered body/history/questions, retains keyboard focus and labeled control', folded);
   qa(folded.text === await page.evaluate(() => __bh.sharedChrome), 'title and state text survive fold');
   await tab.keyboard.press('Enter');
-  qa(await page.evaluate(() => JSON.stringify([...__bh.sharedTopic.querySelectorAll('details')].map((d) => [d.getAttribute('data-key'), d.open])) === JSON.stringify(__bh.sharedDisclosures)), 'expand retains every independent disclosure');
-  qa(await page.locator(topic).evaluate((t) => !t.querySelector('.ttix, .wbtk') && t.textContent.includes('Open question fixture') && t.textContent.includes('History fixture') && t.querySelectorAll('details.entry-panel').length >= 2), 'fixture hides ticket slot and uses renderer-owned question, history and panel regions');
+  qa(await page.evaluate(() => JSON.stringify([...__bh.sharedTopic.querySelectorAll('details, div.entry-panel')].map((d) => [d.getAttribute('data-key'), d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open')])) === JSON.stringify(__bh.sharedDisclosures)), 'expand retains every independent disclosure');
+  qa(await page.locator(topic).evaluate((t) => !t.querySelector('.ttix, .wbtk') && t.textContent.includes('Open question fixture') && t.textContent.includes('History fixture') && t.querySelectorAll('div.entry-panel').length >= 2), 'fixture hides ticket slot and uses renderer-owned question, history and panel regions');
   await capture(ctx, tab, kind + '-expanded');
   const direct = page.locator(topic + ' a[data-wl="file"][data-rel="docs/a.md"]').first();
   assert(await direct.count(), 'server renderer supplies a direct question link');
@@ -233,11 +233,11 @@ async function scenarioSharedActions(ctx) {
   await page.evaluate(() => __bh.sharedTopic.querySelector('.t-fold').click());
   qa(await page.locator(topic).getAttribute('data-size') === 'base', 'single toggle expands topic before source updates');
   // An actual timestamp-changing update uses the same production morph.
-  const disclosureBefore = await page.locator(topic).evaluate((t) => [...t.querySelectorAll('details')].map((d) => [d.getAttribute('data-key'), d.open]));
+  const disclosureBefore = await page.locator(topic).evaluate((t) => [...t.querySelectorAll('details, div.entry-panel')].map((d) => [d.getAttribute('data-key'), d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open')]));
   const previewAt = await page.evaluate(() => __bh.sharedPreview.at);
   assertChanged(await page.evaluate(() => __bh.update(['SHARED'])), ['SHARED']);
   await waitQuiet(page);
-  qa(JSON.stringify(await page.locator(topic).evaluate((t) => [...t.querySelectorAll('details')].map((d) => [d.getAttribute('data-key'), d.open]))) === JSON.stringify(disclosureBefore), 'changed topic source retains internal disclosure states');
+  qa(JSON.stringify(await page.locator(topic).evaluate((t) => [...t.querySelectorAll('details, div.entry-panel')].map((d) => [d.getAttribute('data-key'), d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open')])) ) === JSON.stringify(disclosureBefore), 'changed topic source retains internal disclosure states');
   qa(await page.evaluate((at) => __bh.sharedPreview.at === at, previewAt), 'source update never changes manually placed preview snapshot');
   // Inject the real server region through the production morph path twice.
   await page.evaluate(async () => {

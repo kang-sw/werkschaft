@@ -471,6 +471,15 @@ function makeDomEnv() {
     }
   };
   win.window = win;
+  // The whiteboard's panel disclosure (stream.js) over this DOM.
+  win.wbPanel = {
+    isOpen: p => p.hasAttribute('data-open'),
+    setOpen: (p, on) => {
+      if (on) p.setAttribute('data-open', ''); else p.removeAttribute('data-open');
+      const body = p.querySelector('.entry-body');
+      if (body) body.hidden = !on;
+    }
+  };
   win.self = win;
   win.parent = win;
 
@@ -547,24 +556,35 @@ function makeTopicPanel(dom, { topicName, entryID, panelKey, docKey, isMockup, o
   art.setAttribute('data-panel', panelKey);
   art.setAttribute('id', entryID);
 
-  const det = doc.createElement('details');
+  const det = doc.createElement('div');
   det.className = 'entry-panel';
   det.setAttribute('data-key', panelKey);
-  det.open = open;
+  if (open) det.setAttribute('data-open', '');
 
-  const sum = doc.createElement('summary');
+  const head = doc.createElement('button');
+  head.type = 'button';
+  head.className = 'entry-panel-head';
+  head.setAttribute('aria-expanded', String(open));
+  const sum = doc.createElement('span');
+  sum.className = 'entry-panel-tools';
   const titleSpan = doc.createElement('span');
   titleSpan.className = 'panel-title';
   titleSpan.textContent = isMockup ? 'Mockup ' + docKey : 'Markdown ' + docKey;
   const maxBtn = doc.createElement('button');
   maxBtn.className = 'ibtn d-max';
   maxBtn.type = 'button';
-  sum.appendChild(titleSpan);
+  head.appendChild(titleSpan);
   sum.appendChild(maxBtn);
+  const pchev = doc.createElement('button');
+  pchev.type = 'button';
+  pchev.className = 'pchev';
+  sum.appendChild(pchev);
+  det.appendChild(head);
   det.appendChild(sum);
 
   const docBody = doc.createElement('div');
-  docBody.className = 'doc-body';
+  docBody.className = 'doc-body entry-body';
+  docBody.hidden = !open;
   const wrap = doc.createElement('div');
   wrap.className = isMockup ? 'mockup-wrap' : 'doc-wrap';
   const iframe = doc.createElement('iframe');

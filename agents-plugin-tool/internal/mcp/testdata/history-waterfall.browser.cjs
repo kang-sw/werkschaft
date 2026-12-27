@@ -237,7 +237,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     await reset();
     const lazyBodies = await page.evaluate(() => document.querySelectorAll('section.topic[data-topic="panels"] .entry-body[data-lazy]').length);
     assert(lazyBodies >= 1, 'earlier panel versions render lazy bodies');
-    const fold = page.locator('section.topic[data-topic="panels"] details:has(> .entry-body[data-lazy]) > summary').first();
+    const fold = page.locator('section.topic[data-topic="panels"] div.entry-panel:has(> .entry-body[data-lazy]) > .entry-panel-head').first();
     await fold.scrollIntoViewIfNeeded();
     await settle();
     mark = log.length;
@@ -248,7 +248,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     assert.deepEqual(topicReads(opened).map(shape), ['entry'], 'opening an earlier version reads only its entry body: ' + opened.map(r => r.query).join(' | '));
     assert(bounded(topicReads(opened)[0]), 'one body');
     assert.equal(await page.evaluate(() => {
-      const d = [...document.querySelectorAll('section.topic[data-topic="panels"] details[open]')].find(d => d.querySelector(':scope > .entry-body'));
+      const d = [...document.querySelectorAll('section.topic[data-topic="panels"] div.entry-panel[data-open]')].find(d => d.querySelector(':scope > .entry-body'));
       const b = d && d.querySelector(':scope > .entry-body');
       return !!b && !b.hasAttribute('data-lazy') && /plan-version-[12]-needle/.test(b.innerHTML);
     }), true, 'the earlier version body is filled');

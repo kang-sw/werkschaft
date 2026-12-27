@@ -47,9 +47,9 @@ let topics = '';
 for (let i = 0; i < 100; i++) {
   const row = (id, late) => {
     const body = late
-      ? `<article class="wb-entry panel" id="e${id}" data-panel="p${id}"><details open class="entry-panel" id="p${id}"><summary>Panel ${id}</summary><div class="doc-frame" id="late-frame"></div></details></article>`
+      ? `<article class="wb-entry panel" id="e${id}" data-panel="p${id}"><div class="entry-panel" id="p${id}" data-open><button type="button" class="entry-panel-head" aria-expanded="true">Panel ${id}</button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="entry-body"><div class="doc-frame" id="late-frame"></div></div></div></article>`
       : id % 4 === 1
-        ? `<article class="wb-entry panel" id="e${id}" data-panel="p${id}"><details open class="entry-panel" id="p${id}"><summary>Panel ${id}</summary><div class="payload" style="height:180px">Reading material ${id}</div></details></article>`
+        ? `<article class="wb-entry panel" id="e${id}" data-panel="p${id}"><div class="entry-panel" id="p${id}" data-open><button type="button" class="entry-panel-head" aria-expanded="true">Panel ${id}</button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="entry-body"><div class="payload" style="height:180px">Reading material ${id}</div></div></div></article>`
         : `<article class="wb-entry" id="e${id}" data-entry="e${id}">Log ${id}: stable review context and longer wrapping text.</article>`;
     return `<div class="timeline-row" data-row="r${id}" data-count="1" data-from="" data-to="">${body}</div>`;
   };

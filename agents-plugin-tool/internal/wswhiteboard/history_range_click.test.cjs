@@ -308,7 +308,7 @@ function must(label,got,want){require('node:assert/strict').deepEqual(got,want,l
 async function reply(index,res){await waitUntil('range request '+index,()=>ranges.length>index);ranges[index].resolve(res);}
 function pick(row,options){return window.wbHistory.seekPalette(topicOf('a'),row,options||{origin:'keyboard'});}
 function itemRow(n,id){return row(n).replace('id="e'+n+'"','id="item-'+id+'"');}
-function panelRow(n,p,lazy){return '<div class="timeline-row" data-row="e'+n+'"><article class="wb-entry panel" data-panel="'+p+'" data-entry="e'+n+'" id="e'+n+'"><details class="entry-panel" id="'+p+'"><summary>version '+n+'</summary><div class="entry-body" '+(lazy?'data-lazy':'')+'>version '+n+'</div></details></article></div>';}
+function panelRow(n,p,lazy){return '<div class="timeline-row" data-row="e'+n+'"><article class="wb-entry panel" data-panel="'+p+'" data-entry="e'+n+'" id="e'+n+'"><div class="entry-panel" id="'+p+'"><button type="button" class="entry-panel-head" aria-expanded="false">version '+n+'</button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="false"></button></span><div class="entry-body" '+(lazy?'data-lazy ':'')+'hidden>version '+n+'</div></div></article></div>';}
 function bounds(h){return h.querySelectorAll('.history-gap[data-lazy]').map(g=>[+g.getAttribute('data-after'),+g.getAttribute('data-before'),+g.getAttribute('data-count')]);}
 function noFull(){must('no full history',requests.map(r=>r.query),[]);}
 `;

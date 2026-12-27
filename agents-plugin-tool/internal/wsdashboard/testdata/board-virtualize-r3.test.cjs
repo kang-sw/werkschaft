@@ -495,9 +495,9 @@ test('unchanged panel pins during decorate do not requeue 100 docked owners agai
     const pin = makeEl('button', { class: 'ppin', 'aria-pressed': 'false' });
     pins.push(pin);
     recordPressed(pin, records);
-    const summary = makeEl('summary', {}, [pin, makeEl('button', { class: 'd-max' })]);
-    const details = makeEl('details', { class: 'entry-panel' }, [summary]);
-    topic.appendChild(makeEl('article', { class: 'wb-entry panel', 'data-panel': 'p' + i }, [details]));
+    const tools = makeEl('span', { class: 'entry-panel-tools' }, [pin, makeEl('button', { class: 'd-max' }), makeEl('button', { class: 'pchev' })]);
+    const panel = makeEl('div', { class: 'entry-panel' }, [makeEl('button', { class: 'entry-panel-head' }), tools]);
+    topic.appendChild(makeEl('article', { class: 'wb-entry panel', 'data-panel': 'p' + i }, [panel]));
     const query = topic.querySelector;
     topic.querySelector = selector => {
       if (selector.startsWith('[data-id=')) queries++;

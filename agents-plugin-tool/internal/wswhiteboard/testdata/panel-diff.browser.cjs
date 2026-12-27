@@ -151,7 +151,7 @@ async function loadTarget(page, id) {
     await page.goto(url + '/edge');
     await mountFrames(page);
     await page.evaluate(() => {
-      document.querySelectorAll('.entry-panel').forEach(p => { p.open = true; });
+      document.querySelectorAll('.entry-panel').forEach(p => window.wbPanel.setOpen(p, true));
       window.wbBindBoard(document);
     });
     await loadTarget(page, 'e2');

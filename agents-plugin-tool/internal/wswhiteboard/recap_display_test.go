@@ -36,7 +36,7 @@ func TestRecapDisplayPanelTitleIsNotClipped(t *testing.T) {
 	css := string(data)
 	wantAll(t, css,
 		`.entry-recap { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 700; line-height: 22px; word-break: keep-all; overflow-wrap: break-word; }`,
-		`.entry-panel > summary > .entry-recap { grid-column: 2; grid-row: 1; }`,
+		`.entry-panel-head > .entry-recap { grid-column: 2; grid-row: 1; }`,
 		`.wb-panel-stuck > .entry-recap { order: 2; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }`,
 	)
 	rules := regexp.MustCompile(`(?m)^([^{}\n]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1)
@@ -61,9 +61,11 @@ func TestPanelHeaderCapAndResponsiveMetaFold(t *testing.T) {
 	wantAll(t, css,
 		// Option A: one quiet tonal block, no spine; the open body is an inset.
 		`.entry-panel:not(.msg):not([data-max]) { border-radius: 10px; background: var(--wb-pnl-tone); }`,
-		`.entry-panel:not(.msg) > summary { padding: 6px 8px 5px 10px; border-left: 0; border-radius: 10px;`,
-		`.entry-panel[open]:not(.msg) > summary { border-radius: 10px 10px 0 0;`,
-		`.entry-panel[open]:not(.msg):not([data-max]) { padding-bottom: 6px; }`,
+		`.entry-panel:not([data-max]) { border-radius: 10px; overflow: clip; }`,
+		// The header button and its tools share one row of the panel grid.
+		`.entry-panel > .entry-panel-head { grid-column: 1; grid-row: 1;`,
+		`.entry-panel > .entry-panel-tools { grid-column: 2; grid-row: 1;`,
+		`.wb-entry:not(.wb-paired-b) > .entry-panel[data-open]:not(.msg):not([data-max]) { padding-bottom: 6px; }`,
 		`.entry-panel > .entry-body.doc-body { margin: 0 6px; padding: 10px 12px 12px; border-left: 0; border-radius: 8px; background: var(--wb-pnl-inner); }`,
 		`.pmeta { grid-column: 2 / -1; grid-row: 2;`,
 		`@container (max-width: 440px)`,

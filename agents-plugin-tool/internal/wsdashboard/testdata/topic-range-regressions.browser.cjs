@@ -68,7 +68,7 @@ const SEL = 'section.topic[data-topic="range"]';
         payload.append(...t.content.querySelector('.history-gap template[data-history-gap]').content.childNodes);
         gap.removeAttribute('data-lazy');
         const row = payload.lastElementChild;
-        row.insertAdjacentHTML('beforeend', '<details class="entry-panel" open><summary>Never sized</summary><iframe class="doc-frame" title="unready"></iframe></details>');
+        row.insertAdjacentHTML('beforeend', '<div class="entry-panel" data-open><button type="button" class="entry-panel-head" aria-expanded="true">Never sized</button><div class="entry-body"><iframe class="doc-frame" title="unready"></iframe></div></div>');
         return row.previousElementSibling.getAttribute('data-row');
       }, { sel: SEL, html: eager.topics[0].html });
       await button().click();
@@ -114,7 +114,7 @@ const SEL = 'section.topic[data-topic="range"]';
       // Opening the retained earlier panel version uses the actual entry=
       // route and BoardDB body renderer, after the same SSE load boundary.
       const entry = holdNext();
-      await page.evaluate(sel => { document.querySelector(sel + ' article[data-entry="e185"] details.entry-panel').open = true; }, SEL);
+      await page.evaluate(sel => { window.wbPanel.setOpen(document.querySelector(sel + ' article[data-entry="e185"] div.entry-panel'), true); }, SEL);
       const body = await entry.arrived;
       assert.equal(body.query, 'name=range&entry=e185');
       assert.equal(body.body.incarnation, incarnation);

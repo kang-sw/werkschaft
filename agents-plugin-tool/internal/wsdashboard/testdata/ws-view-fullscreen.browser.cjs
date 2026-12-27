@@ -117,7 +117,7 @@ async function overflow(page) {
             window.WsBoardAnchor.select(el, { smooth: false });
           });
           const panel = page.locator('#p1');
-          if (!(await panel.evaluate(el => el.open))) await panel.locator('summary').click();
+          if (!(await panel.evaluate(el => el.hasAttribute('data-open')))) await panel.locator('.entry-panel-head').click();
         } else if (!(await page.locator('#convo').isVisible())) {
           await page.locator('[data-tab="chat"]').first().click();
         }

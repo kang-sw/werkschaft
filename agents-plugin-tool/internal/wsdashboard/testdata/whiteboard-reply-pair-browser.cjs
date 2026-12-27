@@ -124,7 +124,7 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
         h.loadTarget = function (root, id, unfold, fetched, opts) { window.__lt.push([id, opts || null]); return orig.apply(this, arguments); };
       });
       const calls = () => page.evaluate(() => window.__lt.splice(0));
-      const panelOpen = id => page.evaluate(i => { const d = document.querySelector('[id="' + i + '"] details.entry-panel'); return d ? d.open : null; }, id);
+      const panelOpen = id => page.evaluate(i => { const d = document.querySelector('[id="' + i + '"] div.entry-panel'); return d ? window.wbPanel.isOpen(d) : null; }, id);
       // Clicking the static paired header jumps non-quietly to the paired panel
       // ID (p2), not the entry ID (ids.v1), and leaves the preview expanded.
       await page.locator(bar).click();
@@ -136,7 +136,7 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       p = await rects(page, pbody);
       assert(p && p.height > 0 && p.display !== 'none' && p.visibility === 'visible', theme + ': preview remains visible after header click');
       // Board panels render open; close this one so "stays closed" is a real check.
-      await page.evaluate(i => { document.querySelector('[id="' + i + '"] details.entry-panel').open = false; }, ids.notes);
+      await page.evaluate(i => { window.wbPanel.setOpen(document.querySelector('[id="' + i + '"] div.entry-panel'), false); }, ids.notes);
       assert.equal(await panelOpen(ids.notes), false, theme + ': board panel closed before the chip click');
       await laterChip.click();
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.notes), theme + ': the chip focuses the pinned board entry');
@@ -145,8 +145,8 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       // Cross-topic .wbupdate-rechip: lands quietly on the other topic's panel,
       // keeps the panel closed, flashes it, and shows no elementmissing status.
       await page.evaluate(i => {
-        const d = document.querySelector('[id="' + i + '"] details.entry-panel');
-        d.open = false;
+        const d = document.querySelector('[id="' + i + '"] div.entry-panel');
+        window.wbPanel.setOpen(d, false);
         d.classList.remove('flash');
       }, ids.design);
       assert.equal(await panelOpen(ids.design), false, theme + ': cross-topic board panel closed before chip click');
@@ -154,7 +154,7 @@ const overflow = page => page.evaluate(() => [...document.querySelectorAll('.wbe
       await until(() => page.evaluate(i => !!document.activeElement && document.activeElement.id === i, ids.design), theme + ': cross-topic chip focuses the other topic panel entry');
       assert.deepEqual(await calls(), [[ids.design, { quiet: true }]], theme + ': cross-topic chip navigates quietly to the pinned version');
       assert.equal(await panelOpen(ids.design), false, theme + ': cross-topic chip leaves the other topic panel closed');
-      assert.equal(await page.evaluate(i => !!document.querySelector('[id="' + i + '"] details.entry-panel.flash'), ids.design), true, theme + ': cross-topic chip flashes the other topic panel');
+      assert.equal(await page.evaluate(i => !!document.querySelector('[id="' + i + '"] div.entry-panel.flash'), ids.design), true, theme + ': cross-topic chip flashes the other topic panel');
       const crossStatus = await cross.locator('xpath=ancestor::section[contains(@class,"wbupdate-topic")]').locator('.wbupdate-status').textContent();
       assert.equal((crossStatus || '').trim(), '', theme + ': cross-topic chip shows no elementmissing status');
       await second.locator('.wbupdate-reply-jump').click();

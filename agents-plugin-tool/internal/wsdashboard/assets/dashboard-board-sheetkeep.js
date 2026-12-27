@@ -38,7 +38,7 @@
     if (!g) {
       // Close through the sheet controller while its shell is still connected,
       // so scrim, host markers, width and fullscreen state are all released.
-      var back = row.querySelector("details.entry-panel[data-max] > summary > .d-min, div.entry-panel[data-max] > .entry-panel-tools > .d-min");
+      var back = row.querySelector(".entry-panel[data-max] > .entry-panel-tools > .d-min");
       if (back) back.click();
       return false;
     }
@@ -83,11 +83,10 @@
     });
     if (!same) {
       // The sheet width control belongs to the live sheet object. Preserve
-      // its connected summary path while adopting the server's new recap.
-      // A paired reply card keeps it in the tools beside its header button.
-      var row = ":scope > summary, :scope > .entry-panel-tools";
-      var summary = panel.querySelector(row), incoming = next.querySelector(row);
-      var width = summary && summary.querySelector(".sheet-width");
+      // its connected tools path while adopting the server's new recap.
+      var row = ":scope > .entry-panel-tools";
+      var tools = panel.querySelector(row), incoming = next.querySelector(row);
+      var width = tools && tools.querySelector(".sheet-width");
       if (width && incoming) {
         var slot = width.cloneNode(false);
         incoming.insertBefore(slot, incoming.querySelector(".d-min"));
@@ -107,16 +106,16 @@
       if (have.length !== want.length || have.some(function (c, i) { return c !== want[i]; })) valid = false;
     });
     if (!valid) return null;
-    // A paired card's disclosure lives on the card, its header and its body,
-    // which the graft adopts from the incoming markup: arrive open, as the
-    // sheet holds it.
-    if (next.tagName !== "DETAILS") window.wbPanel.setOpen(next, true);
+    // A panel's disclosure lives on the panel, its buttons and its body, which
+    // the graft adopts from the incoming markup: arrive open, as the sheet
+    // holds it.
+    wbPanelApi().setOpen(next, true);
     return { old: old, n: n, oc: body ? body.oc : [panel], nc: body ? body.nc : [next], sheet: { panel: panel, next: next, pairs: pairs, leaves: leaves } };
   }
   function boardSheetAttrs(old, n) {
     var max = old.hasAttribute("data-max"), kept = {};
     ["data-has-panel-max", "data-overview-live"].forEach(function (a) { if (old.hasAttribute(a)) kept[a] = old.getAttribute(a); });
-    if (max) ["data-max", "open", "style", "data-has-sheet-width"].forEach(function (a) { if (old.hasAttribute(a)) kept[a] = old.getAttribute(a); });
+    if (max) ["data-max", "data-open", "style", "data-has-sheet-width"].forEach(function (a) { if (old.hasAttribute(a)) kept[a] = old.getAttribute(a); });
     var here = old.classList.contains("overview-here");
     Array.prototype.slice.call(old.attributes).forEach(function (a) { if (!(a.name in kept) && !n.hasAttribute(a.name)) old.removeAttribute(a.name); });
     Array.prototype.forEach.call(n.attributes, function (a) { if (!(a.name in kept) && old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value); });
