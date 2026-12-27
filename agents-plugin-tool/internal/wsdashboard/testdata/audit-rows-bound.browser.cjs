@@ -46,11 +46,16 @@ const reportOnly = process.env.AUDIT_BOUND_EXPECT === 'report';
     const m = await frame.evaluate(() => {
       const box = document.querySelector('#r-entries .centries');
       const visible = el => !!el.getClientRects().length;
+      // The first init event is also built as a row inside the closed session banner.
+      const inBanner = '.au-sysrow > .conv-audit-items > *';
+      const rows = [...box.querySelectorAll('.au-hid, .au-sysrow')];
       return {
         entries: box.querySelectorAll(':scope > [data-entry]').length,
         eventRows: box.querySelectorAll('.au-hid, .au-sysrow').length,
         banners: box.querySelectorAll('.au-sysrow').length,
-        visibleEventRows: [...box.querySelectorAll('.au-hid, .au-sysrow')].filter(visible).length,
+        visibleEventRows: rows.filter(el => !el.matches(inBanner) && visible(el)).length,
+        standaloneEventRows: rows.filter(el => !el.matches(inBanner)).length,
+        bannerRows: box.querySelectorAll(inBanner).length,
         foldRows: box.querySelectorAll('.au-run').length,
         scrollHeight: document.getElementById('convo').scrollHeight,
       };
@@ -69,7 +74,8 @@ const reportOnly = process.env.AUDIT_BOUND_EXPECT === 'report';
       assert.ok(pinnedGap <= 24, `rows arriving under a bottom-pinned view keep it pinned (${pinnedGap}px off)`);
       assert.equal(m.foldRows, 0, 'no detached audit run summaries');
       assert.ok(m.banners <= 1, `one session banner (${m.banners})`);
-      assert.equal(m.visibleEventRows, m.eventRows, 'without measured turn windows, bounded unassigned events stay standalone');
+      assert.equal(m.visibleEventRows, m.standaloneEventRows, 'without measured turn windows, bounded unassigned events stay standalone');
+      assert.equal(m.bannerRows, 1, 'the session banner holds exactly its own init row');
     }
   } finally {
     await browser.close();

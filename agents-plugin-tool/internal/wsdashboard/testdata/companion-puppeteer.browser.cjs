@@ -29,6 +29,7 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
       }
     });
     page.on('response', res => {
+      if (res.status() >= 400) console.log('HTTP ' + res.status() + ' ' + res.url());
       const p = new URL(res.url()).pathname;
       if (res.status() >= 400 && p !== '/favicon.ico' && p !== '/tracker/stores') {
         badResponses.push(`${res.status()} ${p}`);

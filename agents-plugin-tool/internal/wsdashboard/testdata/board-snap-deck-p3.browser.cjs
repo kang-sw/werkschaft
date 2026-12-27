@@ -233,7 +233,12 @@ function buildBootstrapScript(opts = {}) {
     cardsJs,
     overviewJs,
     `(function () {
-      var doc = document, root = doc.documentElement, rid = "p3test", mode = "live", live = true, worktree = "", layoutMode = "", framed = false;
+      var doc = document, root = doc.documentElement, rid = "p3test", mode = "live", live = true, worktree = "", layoutMode = "", framed = false, shell = false;
+      function sessionCurrent() { return function () { return true; }; }
+      function shellMemo() { return null; }
+      var boardJsonActive = false, boardJsonLegacyApply = null;
+      function routerFrame() { return false; }
+      function routerFrameHeights() {}
       var shHidden = false, sseOn = true, cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var filesSheet = null, filesTab = null, fpane = null, chead = null, convo = $("convo"), grid = $("grid");
       var NEAR = "100%", FAR = "400%", mountList = [], mountTask = false, topicNear = {}, topicRO = null;
@@ -250,6 +255,8 @@ function buildBootstrapScript(opts = {}) {
       function frag(html) { var t = doc.createElement("template"); t.innerHTML = html; return t.content; }
       function wsT(k) { return window.wsT(k); }
       function toast() {}
+      function desktopShell() { return false; }
+      function forceResyncBoard() {}
       function load(k) { return k === "ws.dashboard.cards.p3test" ? ${JSON.stringify(JSON.stringify(savedCards))} : null; }
       function save() {}
       function post() { return Promise.resolve({}); }
@@ -315,6 +322,19 @@ function buildBootstrapScript(opts = {}) {
           var k = card && card.getAttribute("data-wb-q");
           if (k && Object.prototype.hasOwnProperty.call(m, k)) ta.value = m[k];
         });
+      }
+      function boardChoiceResets() { return Object.create(null); }
+      // Production lives in dashboard-board-json-apply.js, which this harness does not load.
+      function boardJsonEditorTarget(target) {
+        if (!target) return false;
+        if (inBoard(target)) {
+          var t = target.closest && target.closest('section.topic[data-topic]');
+          return !t || !!boardPending[t.getAttribute('data-topic')];
+        }
+        var p = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = p && p.getElement();
+        if (el && el.contains(target)) return true;
+        var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
+        return !!(bar && bar.contains(target));
       }
       function boardKeep() { return { h: { apply: function () {} }, scroller: function () { return $("bcol"); } }; }
       function boardRecordPending() {}
@@ -459,6 +479,7 @@ test('Phase 3: middle-click toggle, autoscroll suppression, exclusions & doc-fra
     assert.ok(openLog.some(x => x.type === 'auxclick' && x.prevented === true), 'auxclick must call preventDefault()');
 
     // Verify Hero Panel highlight is on topic-2 in the translucent overlay.
+    await page.waitForSelector('.d-ov-card.d-ov-here');
     const hereTopic = await page.evaluate(() => document.querySelector('.d-ov-card.d-ov-here')?.getAttribute('data-ov-topic'));
     assert.equal(hereTopic, 'topic-2');
 
@@ -560,6 +581,8 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
       const t2Bar = await page.locator('section.topic[data-topic="topic-2"] .tbar').boundingBox();
       await page.mouse.click(t2Bar.x + 60, t2Bar.y + 15, { button: 'middle' });
       await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
+
+      await page.waitForSelector('.d-ov-card[data-ov-topic="topic-2"]');
 
       // Verify 0-docked Quick Look opens column 3 un-dimmed.
       const wideState = await page.evaluate(() => {
@@ -681,6 +704,29 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         window.__testSwapBoard('h1', html);
       }, updatedBoardHtml);
 
+      const heldCheck = await page.evaluate(() => {
+        const live = document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"]');
+        const t5 = document.querySelector('#r-board section.topic[data-topic="topic-5"]');
+        return {
+          overviewActive: window.WsOverview.active(),
+          askText: live?.querySelector('.ask-status')?.textContent,
+          scrollTop: live?.scrollTop,
+          t5RevUpdatedLive: t5?.getAttribute('data-th') === 'rev-5-held',
+        };
+      });
+      assert.equal(heldCheck.overviewActive, true, 'Exemption (c): live board patch must NOT exit Overview');
+      assert.equal(heldCheck.askText, 'Please pick an option or add a note.', 'Exemption (c): actively edited topic is held from the legacy swap');
+      assert.equal(heldCheck.scrollTop, 42, 'Exemption (c): held topic must preserve scrollTop');
+      assert.equal(heldCheck.t5RevUpdatedLive, true, 'Exemption (c): non-previewed #bcol topics update live without freeze');
+
+      // Clearing the draft and leaving the editor releases the held update.
+      await page.evaluate(() => {
+        const ta = document.querySelector('.overview-preview-stage textarea.ask-input');
+        ta.value = '';
+        ta.blur();
+      });
+      await page.waitForFunction(() => document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"] .ask-status')?.textContent === 'Answer recorded: Option A');
+
       const patchCheck = await page.evaluate(() => {
         const live = document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"]');
         const t5 = document.querySelector('#r-board section.topic[data-topic="topic-5"]');
@@ -727,7 +773,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
 
       await page.evaluate(() => window.WsOverview.toggle());
-      await page.waitForFunction(() => window.WsOverview.active() === true);
+      await page.waitForFunction(() => window.WsOverview.active() === true && document.documentElement.hasAttribute('data-overview-preview') && !!document.querySelector('.overview-preview-stage > section.topic') && !!document.querySelector('.d-ov-card'));
       const previewBeforeArrow = await page.evaluate(() => document.querySelector('.overview-preview-stage > section.topic')?.getAttribute('data-topic'));
       const expectedAfterArrow = previewBeforeArrow === 'topic-2' ? 'topic-3' : 'topic-4';
       await page.keyboard.press('ArrowDown');
@@ -746,7 +792,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
 
       // Viewport shrink below 1600px tears down Quick Look cleanly without broken column 3.
       await page.evaluate(() => window.WsOverview.toggle());
-      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview') && !!document.querySelector('.overview-preview-stage > section.topic') && !!document.querySelector('.d-ov-card'));
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview-preview'));
       const narrowCheck = await page.evaluate(() => ({
@@ -785,7 +831,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         window.WsBoardAnchor.select(t1, { keep: true, still: true, smooth: false });
         window.WsOverview.toggle();
       });
-      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview'));
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview-preview') && !!document.querySelector('.overview-preview-stage > section.topic') && !!document.querySelector('.d-ov-card'));
 
       const dockedDuring = await page.evaluate(() => {
         const vp = document.querySelector('#bgal > .gal-viewport');

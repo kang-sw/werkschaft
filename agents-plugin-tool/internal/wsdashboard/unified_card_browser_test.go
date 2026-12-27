@@ -47,7 +47,8 @@ func TestUnifiedCardPageZeroBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
+	bindGalleryShellServices(t, f.d)
 
 	// The ring: 400 entries of varying height, so older pages load on wheel.
 	entries := make([]wslive.RingEntry, 0, 400)

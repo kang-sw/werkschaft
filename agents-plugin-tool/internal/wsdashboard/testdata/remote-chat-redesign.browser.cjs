@@ -36,7 +36,9 @@ async function healthy(page) {
     assert.equal(pwa.top, 0); assert.equal(pwa.height, pwa.viewport); assert.ok(pwa.bottom <= pwa.viewport);
   }
   const text = await page.locator('.rc-root').innerText();
-  for (const jargon of ['1:1', '1:N', 'Host #0', '(Hosted)', '(수동 폴링)', '원격 노출 ON']) assert.ok(!text.includes(jargon), jargon);
+  // Match 1:1 with non-digit boundaries so ISO timestamps (e.g. 00:41:14Z in device last_seen_at) do not false-positive.
+  assert.ok(!/(?<![0-9])1:1(?![0-9])/.test(text), '1:1');
+  for (const jargon of ['1:N', 'Host #0', '(Hosted)', '(수동 폴링)', '원격 노출 ON']) assert.ok(!text.includes(jargon), jargon);
   assert.ok(!/(^|\s)로컬($|\s)/m.test(text));
 }
 async function issue(page, tab) {
@@ -166,7 +168,8 @@ async function run(h) {
     await multipleHeader.click();
     console.log('PASS redesign Serve: active-only single/multi-worktree hierarchy and independent workspace collapse');
 
-    for (const selector of ['.rc-serve-advanced', '.rc-serve-qr', '.rc-pwa-origin']) assert.equal(await pc.locator('.rc-serve-main ' + selector).count(), 1);
+    // d74bde6017 added a second .rc-serve-advanced.rc-acct-join disclosure for account-shared relays.
+    for (const selector of ['.rc-serve-advanced:not(.rc-acct-join)', '.rc-serve-qr', '.rc-pwa-origin']) assert.equal(await pc.locator('.rc-serve-main ' + selector).count(), 1);
     const saved = await api(pc, 'GET', 'serve/status');
     const card = pc.locator('.rc-pwa-origin');
     await card.locator('input').fill('http://localhost:8080');

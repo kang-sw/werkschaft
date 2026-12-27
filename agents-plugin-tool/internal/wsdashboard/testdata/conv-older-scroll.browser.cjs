@@ -29,6 +29,22 @@ const offOf = (key) => {
   const e = c.querySelector('[data-entry="' + key + '"]'), r = e && e.getBoundingClientRect();
   return r && r.height ? Math.round(r.top - top) : null;
 };
+// The offset of the row's own text, skipping its date line. The oldest loaded
+// row carries that line inside its box and loses it when an older page of the
+// same day lands, which moves the box edge while the text stays still.
+const textOffOf = (key) => {
+  const c = document.getElementById('convo'), top = c.getBoundingClientRect().top + c.clientTop;
+  const e = c.querySelector('[data-entry="' + key + '"]');
+  if (!e) return null;
+  const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent.trim() || node.parentElement.closest('.conv-date-sep')) continue;
+    range.selectNodeContents(node);
+    const r = range.getClientRects()[0];
+    if (r && r.height) return Math.round(r.top - top);
+  }
+  return null;
+};
 const nextFrames = (scope, n = 1) => scope.evaluate(count => new Promise(resolve => {
   let left = count;
   const step = () => (--left <= 0 ? resolve() : requestAnimationFrame(step));
@@ -110,7 +126,9 @@ const waitForScrollQuiescence = (scope, label) => waitUntil(label, async () => {
       });
       assert.deepEqual(chronology.keys, [...new Set(chronology.keys)].sort(), 'unique chronological rows');
       assert.equal(chronology.hidden, 0, 'prompt posture never hides ring rows');
-      // 1. The page lands with no input: the reader's row stays put.
+      // 1. The page lands with no input: the reader's row stays put. Below
+      // the top edge that is its text; at scrollTop 0, its box edge.
+      const textWas = before.st > 0 ? await frame.evaluate(textOffOf, before.seen[0].key) : null;
       await held.continue();
       held = null;
       await frame.waitForFunction(want => document.querySelectorAll('#convo [data-entry]').length > want, drawn);
@@ -119,9 +137,10 @@ const waitForScrollQuiescence = (scope, label) => waitUntil(label, async () => {
       const kept = [];
       for (const s of before.seen) kept.push({ key: s.key, was: s.off, now: await frame.evaluate(offOf, s.key) });
       assert(kept.every(k => k.now !== null), "both chronological anchors survive paging");
-      const watch = kept[0];
+      const watch = before.st > 0 ? { key: kept[0].key, was: textWas, now: await frame.evaluate(textOffOf, kept[0].key) } : kept[0];
       assert(watch, `cycle ${cycle}: the reader's rows vanished: ${JSON.stringify([before, settled])}`);
-      assert(Math.abs(watch.now - watch.was) <= 2, `cycle ${cycle}: the reader's row moved in the viewport: ${JSON.stringify({ kept, before, settled })}`);
+      assert(watch.was !== null && watch.now !== null, `cycle ${cycle}: the reader's row has no measurable text: ${JSON.stringify(watch)}`);
+      assert(Math.abs(watch.now - watch.was) <= 2, `cycle ${cycle}: the reader's row moved in the viewport: ${JSON.stringify({ watch, kept, before, settled })}`);
       assert(settled.st > Math.max(floor, 1000), `cycle ${cycle}: scroll rocketed to the top: ${JSON.stringify(settled)}`);
       assert.equal(fetches, cycle, `cycle ${cycle}: pages chained without input: ${fetches} requests ${JSON.stringify(settled)}`);
       drawn = settled.n;

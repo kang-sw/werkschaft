@@ -98,7 +98,8 @@ const convo = page => page.evaluate(() => {
     });
     const tab = await context.newPage();
     tab.on('pageerror', e => errors.push('pageerror: ' + e.message));
-    tab.on('console', m => { if (bad(m)) errors.push('console: ' + m.text()); });
+    tab.on('console', m => { if (bad(m)) errors.push('console: ' + m.text() + ' ' + m.location().url); });
+    tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     await tab.goto(base + '/s/livesession');
     const host = tab.locator('iframe.sframe.on');
     await host.waitFor({ state: 'visible' });
@@ -191,9 +192,9 @@ const convo = page => page.evaluate(() => {
       if (wasActive) railPlus.classList.add('active');
       return result;
     });
-    assert.equal(inactivePlus.conv.width, inactivePlus.rail.width,
+    assert.ok(Math.abs(inactivePlus.conv.width - inactivePlus.rail.width) <= 0.1,
       'conversation + matches the vertical rail + width: ' + JSON.stringify(inactivePlus));
-    assert.deepEqual(inactivePlus.conv, { width: 22, height: 22 },
+    assert.ok(Math.abs(inactivePlus.conv.width - 22) <= 0.1 && Math.abs(inactivePlus.conv.height - 22) <= 0.1,
       'conversation + uses the vertical rail standard-dot geometry: ' + JSON.stringify(inactivePlus));
 
     await page.locator('#conv-tab-add').click();

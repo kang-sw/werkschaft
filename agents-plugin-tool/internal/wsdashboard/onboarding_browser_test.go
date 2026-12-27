@@ -210,7 +210,9 @@ func TestOnboardingSettingsCompactionBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	// Registered before the service cleanups so it runs after them.
+	t.Cleanup(func() { d.Close() })
+	wsdashboard.BindBrowserShellServices(t, d)
 
 	wstestutil.Wait(t, "compaction settings daemon index", func() (bool, string) {
 		if !d.Index().Loaded() {

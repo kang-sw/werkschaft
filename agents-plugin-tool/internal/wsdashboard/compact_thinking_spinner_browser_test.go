@@ -54,7 +54,10 @@ func TestCompactThinkingSpinnerBrowser(t *testing.T) {
 			TurnStartedAt: now.Add(-6 * time.Second).UnixMilli(),
 		},
 	})
-	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) { o.noGitBadge = true })
+	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Config, _ = workflowModeTestBackend(t)
+	})
 	waitFor(t, "livesession indexed", func() bool {
 		_, ok := d.Index().Session("livesession")
 		return d.Index().Loaded() && ok

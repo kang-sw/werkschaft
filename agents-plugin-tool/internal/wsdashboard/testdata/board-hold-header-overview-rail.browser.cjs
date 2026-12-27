@@ -319,7 +319,8 @@ async function runTheme(browser, theme) {
       const boxRect = box.getBoundingClientRect();
       const titleRect = title.getBoundingClientRect();
       return {
-        panelWidth: Math.round(panel.getBoundingClientRect().width),
+        // The panel also spans the related-agents gutter; its backdrop is --ov-width wide.
+        panelWidth: Math.round(panel.querySelector('.d-ov-panel-bg').getBoundingClientRect().width),
         boxOverflow: box.scrollWidth > box.clientWidth + 1,
         titleWidth: titleRect.width,
         titleClearOfBadges: titleRect.right <= boxRect.left + 1,

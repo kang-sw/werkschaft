@@ -27,7 +27,7 @@ func TestBoardFrameBands(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "boardBands", "topicProject", "frameInOverviewPreview", "frameNear", "bandBoard", "bandTopic", "topicBand", "unmountFrames", "unmountFrame",
+	src := dashboardFuncs(t, "boardBands", "topicProject", "frameInOverviewPreview", "frameNear", "bandBoard", "bandTopic", "topicBand", "unmountFrames", "unmountFrame", "frameOwnNear", "frameUnband", "frameBand",
 		"frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice", "frameToggle", "cvWatch", "wakeFrames")
 	runNode(t, "viewport bands", frameDOM+src+`
 SEL["iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame"] = function (n) { return n.tagName === "IFRAME" && n.classList.contains("doc-frame") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src") || n.classList.contains("mockup-frame")); };
@@ -41,7 +41,12 @@ var performance = { now: function () { return clock; } };
 setTimeout = function (fn) { timers.push(fn); };
 function drain() { while (timers.length) timers.shift()(); }
 var subs = [];
-window.wbHistory = { bands: true, watch: function (n, o) { var s = { n: n, margin: o.margin, onChange: o.onChange }; subs.push(s); return s; } };
+// subs holds the topic watches. A frame's own watch (frameOwnNear) reports it
+// inside its band at once, so these cases turn on the topic bands alone.
+window.wbHistory = { bands: true, watch: function (n, o) {
+  if (n.classList.contains("doc-frame")) { o.onChange({ node: n, visible: true, rect: { width: 100, height: 50 } }); return { unwatch: function () {} }; }
+  var s = { n: n, margin: o.margin, onChange: o.onChange }; subs.push(s); return s;
+} };
 function report(t, margin, visible, box) {
   var r = box === false ? { width: 0, height: 0 } : { width: 100, height: 50 };
   subs.forEach(function (s) { if (s.n === t && s.margin === margin) s.onChange({ node: t, ratio: visible ? 1 : 0, visible: visible, rect: r }); });

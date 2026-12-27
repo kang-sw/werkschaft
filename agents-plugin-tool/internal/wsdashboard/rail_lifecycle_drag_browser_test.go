@@ -254,6 +254,7 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 	}
 
 	wstestutil.RequirePlaywright(t)
+	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
@@ -292,6 +293,7 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 		},
 	}
 	d := startIndexedDaemon(t, dir, newPageFake(), time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
