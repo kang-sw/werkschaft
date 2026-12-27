@@ -361,17 +361,19 @@ const heldBodyReadAhead = 1 << 20
 // its end. A body over heldBodyReadAhead is still forwarded whole, but its
 // client's disconnect goes unnoticed until the hold ends.
 func (s *daemonHandlerSwitcher) holdMCPSession(w http.ResponseWriter, r *http.Request) {
-	head, err := io.ReadAll(io.LimitReader(r.Body, heldBodyReadAhead+1))
-	if err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
+	if r.Body != nil {
+		head, err := io.ReadAll(io.LimitReader(r.Body, heldBodyReadAhead+1))
+		if err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		held := *r
+		held.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+		r = &held
 	}
-	held := *r
-	held.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
-	r = &held
 	select {
 	case <-s.swapped:
 		if s.abortedFlag.Load() {

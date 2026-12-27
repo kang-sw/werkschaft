@@ -141,8 +141,9 @@ type Bridge struct {
 	directoryStructural            atomic.Bool
 	connState                      atomic.Int32
 	nextRemoteGen                  atomic.Uint64
-	activeRemoteGen                atomic.Uint64
-	remoteHasCallback              atomic.Bool
+	connStateMu                    sync.Mutex // leaf lock serializing generation checks with connState writes
+	activeRemoteGen                uint64
+	remoteHasCallback              bool
 	pushJobs                       chan bridgePush
 	pushResults                    chan bridgePushResult
 	workers                        sync.WaitGroup
@@ -248,8 +249,36 @@ func (b *Bridge) ConnectionState() ConnectionState {
 	return connectionStateFromInt32(b.connState.Load())
 }
 
-func (b *Bridge) setConnState(state ConnectionState) {
-	b.connState.Store(connectionStateToInt32(state))
+func (b *Bridge) clearConnState() {
+	b.connStateMu.Lock()
+	b.activeRemoteGen = 0
+	b.remoteHasCallback = false
+	b.connState.Store(connectionStateToInt32(ConnDisconnected))
+	b.connStateMu.Unlock()
+}
+
+func (b *Bridge) activateConnGen(gen uint64) {
+	b.connStateMu.Lock()
+	b.activeRemoteGen = gen
+	b.remoteHasCallback = false
+	b.connStateMu.Unlock()
+}
+
+func (b *Bridge) recordConnStateFromCallback(gen uint64, state ConnectionState) {
+	b.connStateMu.Lock()
+	if b.activeRemoteGen == gen {
+		b.remoteHasCallback = true
+		b.connState.Store(connectionStateToInt32(state))
+	}
+	b.connStateMu.Unlock()
+}
+
+func (b *Bridge) recordConnStateFallback(gen uint64, state ConnectionState) {
+	b.connStateMu.Lock()
+	if b.activeRemoteGen != 0 && (gen == 0 || b.activeRemoteGen == gen) && !b.remoteHasCallback {
+		b.connState.Store(connectionStateToInt32(state))
+	}
+	b.connStateMu.Unlock()
 }
 
 func (b *Bridge) Start(ctx context.Context) error {
@@ -317,9 +346,7 @@ func (b *Bridge) Close() error {
 		return nil
 	}
 	b.closed = true
-	b.activeRemoteGen.Store(0)
-	b.remoteHasCallback.Store(false)
-	b.setConnState(ConnDisconnected)
+	b.clearConnState()
 	started = b.started
 	if b.cancel != nil {
 		b.cancel()
@@ -410,19 +437,14 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 			AfterSeq: func() uint64 { return b.opts.Store.Watermark(key) },
 			OnStateChange: func(state ConnectionState) {
 				sawStateCallback.Store(true)
-				if b.activeRemoteGen.Load() == candGen {
-					b.remoteHasCallback.Store(true)
-					b.setConnState(state)
-				}
+				b.recordConnStateFromCallback(candGen, state)
 			},
 			HTTPClient: b.opts.HTTPClient, Logf: b.opts.Logf})
 		if err != nil {
 			return err
 		}
 	}
-	b.activeRemoteGen.Store(0)
-	b.remoteHasCallback.Store(false)
-	b.setConnState(ConnDisconnected)
+	b.clearConnState()
 	b.mu.Lock()
 	old := b.remote
 	b.remote, b.relay = nil, nil
@@ -439,18 +461,15 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	b.pairRecoveryAt = time.Time{}
 	b.retries = map[int64]bridgeRetry{}
 	if remote != nil {
-		b.remoteHasCallback.Store(false)
-		b.activeRemoteGen.Store(candGen)
+		b.activateConnGen(candGen)
 		if err = remote.Connect(b.ctx); err != nil {
-			b.activeRemoteGen.Store(0)
-			b.remoteHasCallback.Store(false)
-			b.setConnState(ConnDisconnected)
+			b.clearConnState()
 			_ = remote.Close()
 			return err
 		}
-		if !sawStateCallback.Load() && b.activeRemoteGen.Load() == candGen {
+		if !sawStateCallback.Load() {
 			if st := remote.Status().State; st != "" {
-				b.setConnState(st)
+				b.recordConnStateFallback(candGen, st)
 			}
 		}
 	}
@@ -520,9 +539,7 @@ func (b *Bridge) run() {
 			if ok {
 				b.accountRemoteEvent(ev)
 			} else {
-				b.activeRemoteGen.Store(0)
-				b.remoteHasCallback.Store(false)
-				b.setConnState(ConnDisconnected)
+				b.clearConnState()
 				b.mu.Lock()
 				b.remote = nil
 				b.online = map[string]bool{}
