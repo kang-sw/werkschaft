@@ -1028,7 +1028,7 @@ func TestCIBrowserJob(t *testing.T) {
 	for _, split := range []struct {
 		pkg   string
 		count int
-		}{{"wsdashboard", 15}, {"wswhiteboard", 2}} {
+	}{{"wsdashboard", 15}, {"wswhiteboard", 2}} {
 		for i := range split.count {
 			want += fmt.Sprintf("          - \"%s %d %d\"\n", split.pkg, i, split.count)
 		}
@@ -1069,9 +1069,9 @@ func TestCIBrowserJob(t *testing.T) {
 			"if: startsWith(matrix.args, 'wsdashboard ')\n",
 			"-- npm ci --prefix frontend --no-audit --no-fund\n",
 		},
-			"Upload retry logs": {
-				"name: ws-mcp-ci-browser-${{ strategy.job-index }}\n",
-			},
+		"Upload retry logs": {
+			"name: ws-mcp-ci-browser-${{ strategy.job-index }}\n",
+		},
 	} {
 		block := ciStepBlock(t, job, step)
 		for _, want := range wants {
