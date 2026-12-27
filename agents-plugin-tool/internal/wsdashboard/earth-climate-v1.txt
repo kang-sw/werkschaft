@@ -23,8 +23,9 @@ USGS GMTED2010 is used in this table or verified by this notice.
 CONTENTS AND FORMAT OF /s/earth-climate-v1.bin
 --------------------------------------------------------------------------------
 A free, machine-readable copy of this derived database is available to
-recipients from /s/earth-climate-v1.bin (delivered with HTTP Brotli content
-encoding; 456,825 bytes compressed).
+recipients from /s/earth-climate-v1.bin (gzip level 9: 536,153 bytes
+compressed; 1,717,932 bytes uncompressed; served as HTTP gzip when advertised
+by the client and uncompressed (identity) otherwise).
 
 Contents:
 - Grid: global 0.5-degree x 0.5-degree longitude-latitude grid (720 x 360
@@ -97,11 +98,9 @@ treated as licensed under the Open Database License (ODbL) 1.0
 (http://opendatacommons.org/licenses/odbl/1.0/), with all upstream links and
 attributions above retained. Individual contents retain their respective
 upstream licence terms (DbCL 1.0 and/or OGL v3.0 for CRU contents, and the
-elevation source licences described in Section 2 below).
-
-A free, machine-readable copy of this derived database is available to
-recipients from /s/earth-climate-v1.bin (transferred using HTTP Brotli
-compression).
+elevation source licences described in Section 2 below). A free,
+machine-readable copy is available from /s/earth-climate-v1.bin (HTTP gzip or
+identity; see format details above).
 
 No implied endorsement:
 Use of these datasets does not imply endorsement by the Climatic Research Unit,
@@ -188,6 +187,5 @@ Before public distribution of /s/earth-climate-v1.bin, verify the complete
 active regional source list from Mapterhorn's attribution JSON/page and confirm
 compatibility of each applicable licence (including attribution, modification,
 source-link, and share-alike terms) with ODbL 1.0. If any conflict or
-unverified restriction remains, replace the elevation column using a
-separately verified public-domain dataset such as NOAA ETOPO 2022 or USGS
-GMTED2010 (neither source is used here or verified by this notice).
+unverified restriction remains, apply the elevation-source fallback described
+under STATUS BEFORE PUBLIC DISTRIBUTION above.
