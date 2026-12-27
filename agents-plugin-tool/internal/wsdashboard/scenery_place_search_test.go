@@ -329,6 +329,46 @@ func TestSceneryPlaceSearchPublishes(t *testing.T) {
 	}
 }
 
+// A tile that another search has paid for costs a search nothing, so a place
+// can hold more than its search fetched. The page reads no place whose bodies
+// pass the wire limit.
+func TestSceneryPlaceSearchSavedSize(t *testing.T) {
+	m := newPlaceTestSearches(t, func(l *placeLimits) { l.WireBytes = 300 })
+	payer, search := m.open(), m.open()
+	near, ground := placeTestMaps(0, 1)[0], placeTestHeights(0, 3)
+	m.settle(payer, 1, near, ground[0])
+
+	// Bodies of exactly the limit.
+	m.settle(search, 1, near, ground[0], ground[1])
+	first := *m.must(placeTestConfirm(search, 1)).Entry
+	saved := func() []byte {
+		t.Helper()
+		stream, _, err := m.disk.open(first.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		frame, err := io.ReadAll(stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	before := saved()
+
+	// One tile more for the same eye: the search can still pay for it.
+	m.clock.Advance(time.Minute)
+	m.settle(search, 2, near, ground[0], ground[1], ground[2])
+	_, err := m.execute(context.Background(), placeTestConfirm(search, 2))
+	if err == nil || placeErrorStatus(err) != http.StatusRequestEntityTooLarge || err.Error() != "the saved place is too large" {
+		t.Errorf("a place past the limit gave %v", err)
+	}
+	if got := m.disk.catalog(); len(got) != 1 || got[0] != first || !bytes.Equal(saved(), before) {
+		t.Errorf("the saved places are %+v, want the unchanged %+v", got, first)
+	}
+	m.quiet()
+}
+
 func TestSceneryPlaceSearchOrder(t *testing.T) {
 	m := newPlaceTestSearches(t, nil)
 	search := m.open()

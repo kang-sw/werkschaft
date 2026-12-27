@@ -56,6 +56,7 @@ var (
 	errPlaceLate     = &placeError{status: http.StatusGatewayTimeout, text: "the look has no fetch time left"}
 	errPlaceLost     = &placeError{status: http.StatusInsufficientStorage, text: "a received tile could not be kept"}
 	errPlaceClosed   = &placeError{status: http.StatusServiceUnavailable, text: "the place search is closing"}
+	errPlaceSize     = &placeError{status: http.StatusRequestEntityTooLarge, text: "the saved place is too large"}
 )
 
 // placeFailures gives the other errors a status and a safe text. The first
@@ -528,8 +529,15 @@ func (m *placeManager) confirm(ctx context.Context, look *placeRun, cmd placeCom
 		Version: cmd.Version, Look: &saved, Entry: &entry,
 		Credits: []string{placeTable.Map.Credit, placeTable.Height.Credit},
 	}
+	size := 0
 	for _, held := range inputs {
 		header.Records = append(header.Records, held.record)
+		size += held.record.Length
+	}
+	// The page reads no larger place. A search can hold more than it has
+	// fetched, because tiles that others fetched cost it nothing.
+	if size > m.limits.WireBytes {
+		return nil, errPlaceSize
 	}
 
 	s := look.search
