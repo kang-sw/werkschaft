@@ -454,6 +454,7 @@ function createDom(opts = {}) {
     },
   };
   window.wsLayoutScheduler = scheduler;
+  loadClassic(vm.createContext({ window, document }), "generated/model-picker-classic.mjs");
 
   const store = new Map(opts.stored ? Object.entries(opts.stored) : []);
   const storageWrites = [];

@@ -944,7 +944,7 @@ test('no reading renders an empty track only', async () => {
   assert.equal(meter.title, 'Claude Weekly: ' + env.window.wsT('js.usage.norecentweekly') + '; ' + env.window.wsT('js.usage.unavailable'));
 });
 
-// Popover 7D number cell shows the weekly daily burn rate; footer and popover share burnTitle().
+// Popover number cells keep the burn rate out of the row text; footer and popover tooltips share burnTitle().
 const BURN_AT = Date.UTC(2026, 11, 20, 9, 0);
 const burnWeekly = (extra = {}) => ({ kind: 'seven_day', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 3 * 86400000, dailyBurnPct: 4.2, dailyBurnWindowMs: 86400000, ...extra });
 const burnFiveHour = (extra = {}) => ({ kind: 'five_hour', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 2 * 3600000, ...extra });
@@ -956,67 +956,81 @@ async function burnPopover(windows, now = BURN_AT) {
   return { env, pop };
 }
 const sevenCell = (root, cls = 'up-nc') => nodes(root, '.' + cls).find(c => c.attributes['data-kind'] === 'seven_day');
+const numTop = cell => cell.querySelector('.up-nc-t');
+function assertNoInlineBurn(root) {
+  assert.equal(nodes(root, '.up-nc-b').length, 0);
+  nodes(root, '.up-nc').forEach(cell => assert.doesNotMatch(cell.textContent, /%\/[hd]/));
+}
+function assertNoBurnTitle(root) {
+  nodes(root, '.up-nc').forEach(cell => assert.ok(!cell.title && !numTop(cell).title, 'no burn tooltip without burn data'));
+}
 
-test('popover 7D cell renders the weekly burn rate with state and the footer tooltip text', async () => {
+test('popover 7D cell shows no inline burn rate and carries the footer tooltip text on hover', async () => {
   const { env, pop } = await burnPopover([burnFiveHour(), burnWeekly()]);
-  const burn = sevenCell(pop.el).querySelector('.up-nc-b');
-  assert.ok(burn, 'fresh weekly window with dailyBurnPct renders .up-nc-b');
-  assert.equal(burn.textContent, '4.2%/d');
-  assert.equal(burn.className, 'up-nc-b under');
+  const top = numTop(sevenCell(pop.el));
+  assertNoInlineBurn(pop.el);
+  assert.equal(top.querySelector('.up-nc-n').textContent, '40%');
+  assert.match(top.querySelector('.up-nc-p').textContent, /^[+\-\u2212]?\d+%$/);
+  assert.match(top.querySelector('.up-nc-r').textContent, /^\u21bb /);
+  assert.ok(top.querySelector('.up-nc-r').title, 'reset time keeps its own tooltip');
+  assert.notEqual(top.querySelector('.up-nc-r').title, top.title);
   // 4.2%/d over 3 rest days is 12.6 < 60 remaining percentage points, so under; budget is 60 / 3 = 20.0%/d.
   const title = env.window.wsT('js.usage.burn_rate', '4.2%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '20.0%/d');
-  assert.equal(burn.title, title);
+  assert.equal(top.title, title);
   const meter = nodes(env.button, '.usage-meter').find(m => m.attributes['data-kind'] === 'seven_day');
   assert.ok(meter.title.includes('; ' + title + '; '), 'footer meter carries the same burn rate and budget');
 });
 
-test('popover 7D burn cell marks over-pace burn and keeps the budget in its title', async () => {
+test('popover 7D cell keeps over-pace burn and budget in its tooltip only', async () => {
   const { env, pop } = await burnPopover([burnFiveHour(), burnWeekly({ percent: 90, dailyBurnPct: 9.5 })]);
-  const burn = sevenCell(pop.el).querySelector('.up-nc-b');
-  assert.equal(burn.className, 'up-nc-b over');
-  assert.equal(burn.textContent, '9.5%/d');
+  const top = numTop(sevenCell(pop.el));
+  assertNoInlineBurn(pop.el);
+  assert.equal(top.querySelector('.up-nc-n').textContent, '90%');
   // 9.5%/d over 3 rest days is 28.5 > 10 remaining points, so over; budget is 10 / 3 = 3.3%/d.
-  assert.equal(burn.title, env.window.wsT('js.usage.burn_rate', '9.5%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '3.3%/d'));
+  assert.equal(top.title, env.window.wsT('js.usage.burn_rate', '9.5%/d', '24h') + '; ' + env.window.wsT('js.usage.burn_budget', '3.3%/d'));
 });
 
-test('popover 5H cell renders the hourly burn rate with state and safe rate in its title', async () => {
+test('popover 5H cell keeps the hourly burn rate and safe rate in its tooltip only', async () => {
   const { env, pop } = await burnPopover([burnFiveHour({ hourlyBurnPct: 12, hourlyBurnWindowMs: 3600000 }), burnWeekly()]);
   const cell = nodes(pop.el, '.up-nc').find(c => c.attributes['data-kind'] === 'five_hour');
-  const burn = cell.querySelector('.up-nc-b');
-  assert.equal(burn.textContent, '12.0%/h');
+  const top = numTop(cell);
+  assertNoInlineBurn(pop.el);
+  assert.equal(top.querySelector('.up-nc-n').textContent, '40%');
   // 12%/h over 2 rest hours is 24 < 60 remaining points, so under; budget is 60 / 2 = 30.0%/h.
-  assert.equal(burn.className, 'up-nc-b under');
-  assert.equal(burn.title, env.window.wsT('js.usage.burn_rate', '12.0%/h', '1h') + '; ' + env.window.wsT('js.usage.burn_budget', '30.0%/h'));
+  assert.equal(top.title, env.window.wsT('js.usage.burn_rate', '12.0%/h', '1h') + '; ' + env.window.wsT('js.usage.burn_budget', '30.0%/h'));
 });
 
-test('popover burn cell judges an older reading at the popover clock, like the footer', async () => {
+test('popover burn tooltip judges an older reading at the popover clock, like the footer', async () => {
   // Half used, 22%/h, read 30 minutes ago, 2h to go: 44 < 50 remaining points now, but 55 at the reading.
   const w = burnFiveHour({ percent: 50, hourlyBurnPct: 22, hourlyBurnWindowMs: 3600000, resetsAt: BURN_AT + 2.5 * 3600000 });
   const { env, pop } = await burnPopover([w], BURN_AT + 30 * 60000);
-  const burn = nodes(pop.el, '.up-nc').find(c => c.attributes['data-kind'] === 'five_hour').querySelector('.up-nc-b');
-  assert.equal(burn.className, 'up-nc-b under');
+  const top = numTop(nodes(pop.el, '.up-nc').find(c => c.attributes['data-kind'] === 'five_hour'));
+  assertNoInlineBurn(pop.el);
   const title = env.window.wsT('js.usage.burn_rate', '22.0%/h', '1h') + '; ' + env.window.wsT('js.usage.burn_budget', '25.0%/h');
-  assert.equal(burn.title, title);
+  assert.equal(top.title, title);
   const meter = env.button.querySelector('.usage-meter');
   assert.ok(meter.querySelector('.qm-burn').className.includes('under'));
   assert.ok(meter.title.includes('; ' + title + '; '), meter.title);
 });
 
-test('popover burn cell renders nothing for five_hour, missing-field and stale weekly windows', async () => {
+test('popover burn tooltip is absent for five_hour, missing-field and stale weekly windows', async () => {
   // five_hour carries no burn even when the field is present.
   const five = await burnPopover([burnFiveHour({ dailyBurnPct: 4.2, dailyBurnWindowMs: 86400000 }), burnWeekly({ dailyBurnPct: undefined })]);
-  assert.equal(nodes(five.pop.el, '.up-nc-b').length, 0);
+  assertNoInlineBurn(five.pop.el);
+  assertNoBurnTitle(five.pop.el);
   // Missing dailyBurnPct on the weekly window.
   const missing = await burnPopover([burnFiveHour(), { kind: 'seven_day', percent: 40, asOf: BURN_AT, resetsAt: BURN_AT + 3 * 86400000 }]);
   assert.ok(sevenCell(missing.pop.el), 'weekly cell still renders');
-  assert.equal(nodes(missing.pop.el, '.up-nc-b').length, 0);
+  assertNoInlineBurn(missing.pop.el);
+  assertNoBurnTitle(missing.pop.el);
   // Stale: the window was observed 42 minutes before the popover clock, so noRecent suppresses burn.
   const stale = await burnPopover([burnFiveHour(), burnWeekly()], BURN_AT + 42 * 60000);
   assert.ok(sevenCell(stale.pop.el), 'stale weekly cell still renders');
-  assert.equal(nodes(stale.pop.el, '.up-nc-b').length, 0);
+  assertNoInlineBurn(stale.pop.el);
+  assertNoBurnTitle(stale.pop.el);
 });
 
-test('popover burn cell is absent for cached preview cells of inactive accounts', async () => {
+test('popover burn tooltip is absent for cached preview cells of inactive accounts', async () => {
   const env = environment(BURN_AT, 'en');
   const status = { loopback_peer: true, harness_auth: [], conversations: [], slots: { claude: [
     { id: 'default', harness: 'claude', label: 'default', active: true, implicit: true },
@@ -1034,8 +1048,9 @@ test('popover burn cell is absent for cached preview cells of inactive accounts'
   const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
   const cached = sevenCell(pop.el, 'up-nc-cached');
   assert.ok(cached, 'inactive account shows a cached 7D cell');
-  assert.equal(cached.querySelector('.up-nc-b'), null);
-  assert.ok(sevenCell(pop.el, 'up-nc-live').querySelector('.up-nc-b'), 'the live cell keeps its burn');
+  assertNoInlineBurn(pop.el);
+  assert.ok(!numTop(cached).title, 'cached cell carries no burn tooltip');
+  assert.ok(numTop(sevenCell(pop.el, 'up-nc-live')).title, 'the live cell keeps its burn tooltip');
 });
 
 // ---- meter derivation helpers (pure; no DOM) ----

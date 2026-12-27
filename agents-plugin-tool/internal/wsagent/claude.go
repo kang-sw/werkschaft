@@ -13,7 +13,9 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ClaudeBackend runs Claude Code headless: print mode with stream-json in
@@ -60,6 +62,10 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			WorkerSessionState: true,
 			WSToolLossRecovery: true,
 			ExecOptIn:          ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
+			// MCP_TOOL_TIMEOUT guarantees a 600s floor; when unset, the child
+			// gets Claude Code's 100000000ms built-in default so hosted leads
+			// do not shorten user stdio MCP server limits.
+			MaxMCPToolTimeout: claudeMCPToolTimeoutMinMS * time.Millisecond,
 		},
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330
 		// (testdata/claude-2.1.330-native-process-tools.jsonl).
@@ -135,6 +141,39 @@ func claudeEnv(env []string) []string {
 	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, nil)
 }
 
+const (
+	claudeMCPToolTimeoutEnv       = "MCP_TOOL_TIMEOUT"
+	claudeMCPToolTimeoutMinMS     = 600000
+	claudeMCPToolTimeoutDefaultMS = 100000000
+)
+
+// claudeMCPToolTimeoutValue is the child's MCP_TOOL_TIMEOUT. Explicit values
+// below the ws floor are raised to that floor; an unset, empty, or invalid
+// value keeps Claude Code's built-in default so user stdio MCP limits are not
+// shortened.
+func claudeMCPToolTimeoutValue(env []string, overrides map[string]string) string {
+	value, ok := overrides[claudeMCPToolTimeoutEnv]
+	if !ok {
+		for _, kv := range env {
+			if name, v, found := strings.Cut(kv, "="); found && name == claudeMCPToolTimeoutEnv {
+				value = v
+			}
+		}
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return strconv.Itoa(claudeMCPToolTimeoutDefaultMS)
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return strconv.Itoa(claudeMCPToolTimeoutDefaultMS)
+	}
+	if n >= claudeMCPToolTimeoutMinMS {
+		return strconv.Itoa(n)
+	}
+	return strconv.Itoa(claudeMCPToolTimeoutMinMS)
+}
+
 // claudeLeadEnv is a lead conversation's environment: env without the
 // parent harness session's CLAUDE* and ws variables, plus the hosted-session
 // variables. When spec.AccountConfigDir is set, it binds CLAUDE_CONFIG_DIR to
@@ -149,6 +188,7 @@ func claudeLeadEnv(spec StartSpec) []string {
 	if dir := strings.TrimSpace(spec.AccountConfigDir); dir != "" {
 		set["CLAUDE_CONFIG_DIR"] = filepath.Clean(dir)
 	}
+	set[claudeMCPToolTimeoutEnv] = claudeMCPToolTimeoutValue(spec.Env, spec.Lead.Env)
 	return harnessEnv(wsharnessenv.Drop(spec.Env), []string{"CLAUDE"}, claudeKeptEnv, set)
 }
 
@@ -167,7 +207,10 @@ func claudeApplyAccountConfigDir(env []string, accountConfigDir string) []string
 // session-state lines, which tell a turn the harness began on its own (a
 // finished background task's wake-up) from an idle harness.
 func claudeWorkerEnv(env []string) []string {
-	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, map[string]string{"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"})
+	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, map[string]string{
+		"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
+		claudeMCPToolTimeoutEnv:                 claudeMCPToolTimeoutValue(env, nil),
+	})
 }
 
 // claudeLeadArgs is the command line of a lead conversation: print mode
@@ -848,6 +891,10 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 			baseEnv = harnessEnv(baseEnv, nil, nil, set)
 		}
 		baseEnv = claudeApplyAccountConfigDir(baseEnv, spec.AccountConfigDir)
+		// A worker without session state takes claudeEnv, which sets nothing.
+		if !spec.Ephemeral {
+			baseEnv = harnessEnv(baseEnv, nil, nil, map[string]string{claudeMCPToolTimeoutEnv: claudeMCPToolTimeoutValue(baseEnv, nil)})
+		}
 	}
 	if spec.Lead != nil {
 		baseEnv = claudeLeadEnv(spec)

@@ -90,7 +90,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	switch name {
 	case "exec.list":
 		views, more := jobs.List(owner)
-		return toolTextResponse(id, formatHostedList(views, more), nil)
+		return toolTextResponse(id, formatHostedList(views, more, jobs.LockHosts()), nil)
 	case "exec.stop":
 		execID, _ := args["exec_id"].(string)
 		v, err := jobs.Stop(owner, execID)
@@ -361,6 +361,9 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	}
 	if v.CPUAdvisory.CPUTime > 0 {
 		v.ExecLockedAvailable = s.execLockedAdvisoryAvailable()
+	}
+	if v.LockState == "queued" && v.LockDomain != "" {
+		v.LockHosts = jobs.LockHosts()
 	}
 	return toolTextResponse(id, formatHostedLaunchView(v, tail, launchHeader(v)), nil)
 }
@@ -808,11 +811,11 @@ func formatHostedSearch(v execjob.HostedView, res execjob.SearchResult, pattern 
 }
 
 // formatHostedList is exec.list's reply.
-func formatHostedList(views []execjob.HostedView, more int) string {
-	if len(views) == 0 {
-		return "no exec jobs.\n"
-	}
+func formatHostedList(views []execjob.HostedView, more int, hosts []execjob.LockHost) string {
 	var b strings.Builder
+	if len(views) == 0 {
+		b.WriteString("no exec jobs.\n")
+	}
 	for _, v := range views {
 		cmd := v.Command
 		if cmd == "" {
@@ -826,9 +829,10 @@ func formatHostedList(views []execjob.HostedView, more int) string {
 		formatHostedLock(&b, v, false)
 		writeHostedLockedPIDs(&b, v)
 	}
-	if more > 0 {
+	if len(views) > 0 && more > 0 {
 		fmt.Fprintf(&b, "(%d older jobs not shown)\n", more)
 	}
+	formatLockHosts(&b, hosts)
 	return b.String()
 }
 

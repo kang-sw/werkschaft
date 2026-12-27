@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +162,15 @@ func claudeEnvHasSession(env []string) bool {
 	})
 }
 
+// wantToolTimeout checks that either carrier keeps the launch's tool-call
+// timeout, which the fixture leaves unset.
+func (f *claudeCarrierFixture) wantToolTimeout(got claudeCarrierLaunch) {
+	f.t.Helper()
+	if !slices.Contains(got.env, claudeMCPToolTimeoutEnv+"="+strconv.Itoa(claudeMCPToolTimeoutDefaultMS)) {
+		f.t.Fatalf("child environment lacks the default %s", claudeMCPToolTimeoutEnv)
+	}
+}
+
 // wantFile checks the file carrier and returns the config file's path.
 func (f *claudeCarrierFixture) wantFile(got claudeCarrierLaunch) string {
 	f.t.Helper()
@@ -179,6 +189,7 @@ func (f *claudeCarrierFixture) wantFile(got claudeCarrierLaunch) string {
 	if claudeEnvHasSession(got.env) || strings.Contains(strings.Join(got.env, "\n"), claudeCarrierToken) {
 		f.t.Fatal("child environment carries the session")
 	}
+	f.wantToolTimeout(got)
 	return path
 }
 
@@ -201,6 +212,7 @@ func (f *claudeCarrierFixture) wantFallback(got claudeCarrierLaunch) {
 	if names := mcpConfigNames(f.t, f.configDir()); len(names) != 0 {
 		f.t.Fatalf("fallback wrote %v", names)
 	}
+	f.wantToolTimeout(got)
 }
 
 func wantClaudeCleanProbe(t *testing.T, call claudeProbeCall, command, root string) {

@@ -132,9 +132,9 @@ func (m *lockMetricsManager) runRemote(profile string, remote *lockMetricsRemote
 				if stopped {
 					return
 				}
-				remote.daemon.observeLockIdentity(profile, wslockremote.TelemetryFrame{
+				remote.daemon.observeLockTelemetry(profile, wslockremote.TelemetryFrame{
 					ProfileFingerprint: fingerprint, QueueID: queueID, DeclaredLanes: lanes,
-				}, &memo)
+				}, lockLaneSample{}, &memo)
 			},
 			Frame: func(frame wslockremote.TelemetryFrame) {
 				m.mu.Lock()
@@ -142,10 +142,10 @@ func (m *lockMetricsManager) runRemote(profile string, remote *lockMetricsRemote
 					m.mu.Unlock()
 					return
 				}
-				m.ingestRemoteLocked(LockTelemetryBody{Profile: profile, Frame: frame})
+				sample := m.ingestRemoteLocked(LockTelemetryBody{Profile: profile, Frame: frame})
 				remote.retry, remote.status, remote.err = 0, lockHostOK, ""
 				m.mu.Unlock()
-				remote.daemon.observeLockIdentity(profile, frame, &memo)
+				remote.daemon.observeLockTelemetry(profile, frame, sample, &memo)
 			},
 		})
 		m.mu.Lock()

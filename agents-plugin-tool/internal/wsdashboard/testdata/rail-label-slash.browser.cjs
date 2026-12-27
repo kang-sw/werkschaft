@@ -643,7 +643,7 @@ async function targets(page) {
     const menu = page.locator('.lmenu-pop');
     await menu.waitFor();
     assert.equal(await menu.locator('.lmenu-id-title').textContent(), name);
-    assert.equal((await menu.locator('.rmsub [title="' + peer + '"]').textContent()).trim(), other);
+    assert.equal((await menu.locator('.rmsub [aria-label$=" · ' + peer + '"]').textContent()).trim(), other);
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
   }

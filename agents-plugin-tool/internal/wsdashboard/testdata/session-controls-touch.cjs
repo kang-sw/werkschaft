@@ -278,10 +278,11 @@ async function runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase }
     const rowSel = '.rail .rs[data-rid="livesession"] .rl';
     const rowPoint = await aim(page, rowSel);
     await touch('touchStart', rowPoint);
-    await page.locator('.rpop:not([hidden]) [data-surface="rail"]').waitFor();
+    await page.locator('.rmenu .lmenu-open-console').waitFor();
     // Headless Chromium has no long-press gesture, so lifting would still emit a
     // tap on whatever menu item opened under the finger. Cancel the touch instead.
     await touch('touchCancel');
+    await tap(page, '.rmenu .lmenu-open-console');
     await sidecarCase(page, '[data-surface="rail"] [data-control="whiteboardSidecar"]', 'rail-sidecar', false);
 
     // Workflow-mode banner Apply.

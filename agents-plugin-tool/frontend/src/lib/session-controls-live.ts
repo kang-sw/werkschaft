@@ -703,6 +703,7 @@ function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
     },
     support(load: boolean, rail = false) { if (panel) owner.discover(load, rail); },
     choices(list?: Support[]) { if (!disposed) owner.support(list); },
+    back() { return !!panel?.back(); },
     focus() { panel?.focus(); },
     destroy() {
       disposed = true;
@@ -720,7 +721,7 @@ export function rail(hooks: Hooks, host: HTMLElement, close: () => void, resize:
   document.addEventListener("ws-page-visibility", () => { if (hooks.hidden()) close(); }, { signal });
   document.addEventListener("ws-session-reset", close, { signal });
   return {
-    beginRead: live.beginRead, choices: live.choices,
+    beginRead: live.beginRead, choices: live.choices, back: live.back,
     support(load: boolean) {
       live.choices();
       live.support(load, true);
@@ -777,8 +778,8 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
     if (badge && badge.hidden !== !count) badge.hidden = !count;
     const title = [tr("js.controls.trigger"), tr("js.controls.whiteboard") + " " + tr(on ? "js.dc.on" : "js.dc.off"), label]
       .filter(Boolean).join(" · ");
-    if (trigger.title !== title) {
-      trigger.title = title;
+    if (trigger.hasAttribute("title")) trigger.removeAttribute("title");
+    if (trigger.getAttribute("aria-label") !== title) {
       trigger.setAttribute("aria-label", title);
     }
   });
@@ -855,7 +856,7 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
     doc.addEventListener("keydown", e => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
-        close();
+        if (!live.back()) close();
       }
     }, { signal });
     window.addEventListener("resize", place, { signal });

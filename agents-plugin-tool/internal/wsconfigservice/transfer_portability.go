@@ -39,6 +39,8 @@ var transferPortableKeys = map[string]string{
 	"agent.tier_routing_tier_badges":              "tier_routing",
 	"agent.tier_routing":                          "tier_routing",
 	"agent.tier_aliases":                          "tier_routing",
+	"prepare.mode":                                "agents",
+	"prepare.timeout_sec":                         "agents",
 	"agent.child_waiting_days":                    "agents",
 	"agent.tiny":                                  "agents",
 	"agent.user_message_pre_router":               "agents",

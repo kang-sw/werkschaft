@@ -111,12 +111,30 @@ test('without the model picker Escape and outside clicks dismiss a real header m
   }
   assert.deepEqual(calls,[true,false,false]);
 });
+test('picker Escape stays with a header picker but reaches session layers before their picker',()=>{
+  const h=harness(), {ctx}=h;
+  ctx.doc.querySelector=()=>null;
+  ctx.permFullOpen=()=>false;
+  ctx.RAIL_WIDE=null;
+  vm.runInContext(source.slice(source.indexOf('  if ((railEl || framed) && WsRail) {')),ctx);
+  h.fire(h.header('wsbar','/repo'));
+  const target=new h.El('picker');
+  ctx.window.WsModelPicker={owns:(owner,node)=>owner===ctx.rp.P.el && node===target};
+  const escape=()=>ctx.window.fire('keydown',{key:'Escape',target});
+  assert.ok(!escape().defaultPrevented);
+  assert.ok(ctx.rp.P);
+  for(const kind of ['lead','row','sess']) {
+    let calls=0;
+    ctx.rp={kind,P:{el:new h.El(),back(){calls++;return true;}}};
+    assert.equal(escape().defaultPrevented,true);
+    assert.equal(calls,1);
+  }
+});
 test('host helper and shared dismissal/placement retain transport and interaction contracts',()=>{
   const assets=path.join(__dirname,'../assets');
   assert.match(['dashboard.js','dashboard-layout-answers.js'].map(f=>fs.readFileSync(path.join(assets,f),'utf8')).join(''),/function browsePost\(route, body, done\) \{ post\("\/s\/host0\/" \+ route, body, done\); \}/);
   const post=fs.readFileSync(path.join(assets,'dashboard-composer-input.js'),'utf8');
   assert.match(post,/credentials: "same-origin"/); assert.match(post,/"Content-Type": "application\/json"/);
-  assert.match(source,/if \(e\.key !== "Escape" \|\| !rp\.P \|\| window\.WsModelPicker\?\.owns\(rp\.P\.el, e\.target\)\) return/);
   assert.match(source,/rp.P.el.contains\(t\)/);
   assert.match(source,/header \? b.getBoundingClientRect\(\)/);
   const tables=path.join(__dirname,'../../wsi18n/tables');

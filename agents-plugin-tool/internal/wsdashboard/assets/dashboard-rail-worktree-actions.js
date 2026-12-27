@@ -461,7 +461,10 @@
     // The full-permission warning a popover opened closes first, as its
     // cancel: the popover stays.
     window.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape" || !rp.P || window.WsModelPicker?.owns(rp.P.el, e.target)) return;
+      if (e.key !== "Escape" || !rp.P || e.isComposing || e.keyCode === 229) return;
+      // Session popovers dismiss help and clear slot searches before their
+      // model picker, even when focus is in its portaled search field.
+      if (window.WsModelPicker?.owns(rp.P.el, e.target) && !["row", "sess", "lead"].includes(rp.kind)) return;
       if (doc.querySelector(".ci-scrim:not([hidden])")) return;
       e.preventDefault();
       e.stopPropagation();
