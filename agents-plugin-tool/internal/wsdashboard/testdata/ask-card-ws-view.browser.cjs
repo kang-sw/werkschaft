@@ -26,16 +26,23 @@ async function run(browser) {
 
   const report = key => page.frameLocator('iframe' + byKey(key));
   const checkbox = id => page.locator(`#item-${id} label input[type="checkbox"]`);
+  const scrollToKey = selector => page.waitForFunction(sel => {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    el.scrollIntoView({ block: 'center' });
+    return true;
+  }, selector);
   // The runtime sets the height from the frame's own message, so a non-zero
   // inline height proves the document loaded, measured and reported.
   const mounted = async key => {
-    await page.locator(byKey(key)).scrollIntoViewIfNeeded();
-    await page.waitForFunction(selector => {
-      const all = document.querySelectorAll(selector), f = all[0];
+    const selector = byKey(key);
+    await scrollToKey(selector);
+    await page.waitForFunction(sel => {
+      const all = document.querySelectorAll(sel), f = all[0];
       return all.length === 1 && f.tagName === 'IFRAME' && parseFloat(f.style.height) > 0 &&
         f.getBoundingClientRect().height > 0 && !f.wbNext && !f.wbOut;
-    }, byKey(key));
-    return page.locator('iframe' + byKey(key)).elementHandle();
+    }, selector);
+    return page.locator('iframe' + selector).elementHandle();
   };
   const current = (handle, key) => handle.evaluate((f, selector) => {
     const all = document.querySelectorAll(selector);
@@ -123,7 +130,7 @@ async function run(browser) {
     await update('view');
     for (const ask of asks) {
       const key = cardKey(ask.id), old = frames.get(ask.id);
-      await page.locator(byKey(key)).first().scrollIntoViewIfNeeded();
+      await scrollToKey(byKey(key));
       await page.waitForFunction(f => !f.isConnected, old);
       const next = await mounted(key);
       await report(key).getByText('second ' + ask.id, { exact: true }).waitFor();
