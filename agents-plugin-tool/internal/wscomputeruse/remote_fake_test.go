@@ -59,7 +59,7 @@ func fakeSSHMain(argv []string) int {
 		fakeNotify("ssh-version")
 		v := os.Getenv("WS_COMPUTER_USE_FAKE_SSH_VERSION")
 		if v == "" {
-			v = "gotto-hando 0.2.1"
+			v = "gotto-hando 0.2.2"
 		}
 		fmt.Println(v)
 		return 0

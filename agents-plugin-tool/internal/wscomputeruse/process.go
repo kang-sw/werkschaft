@@ -189,9 +189,14 @@ func (m *Manager) executeNamed(ctx context.Context, name, path, workDir string, 
 	return result
 }
 
-// parseVersion accepts release output and development metadata but refuses
-// prereleases at the minimum version, whose cancellation contract is unproven.
+// parseVersion accepts release output and development metadata for local
+// gotto-hando (>=0.2.1) and refuses prereleases at the minimum version, whose
+// cancellation contract is unproven.
 func parseVersion(out string) (string, error) {
+	return parseVersionAtLeast(out, 0, 2, 1)
+}
+
+func parseVersionAtLeast(out string, minMajor, minMinor, minPatch int) (string, error) {
 	for _, field := range strings.Fields(out) {
 		v := strings.TrimPrefix(field, "v")
 		core := strings.SplitN(strings.SplitN(v, "+", 2)[0], "-", 2)
@@ -204,8 +209,11 @@ func parseVersion(out string) (string, error) {
 		if major < 0 || minor < 0 || patch < 0 {
 			continue
 		}
-		if major == 0 && (minor < 2 || minor == 2 && (patch < 1 || patch == 1 && len(core) > 1)) {
-			return "", fmt.Errorf("gotto-hando >=0.2.1 required; found %s", v)
+		below := major < minMajor ||
+			(major == minMajor && minor < minMinor) ||
+			(major == minMajor && minor == minMinor && (patch < minPatch || (patch == minPatch && len(core) > 1)))
+		if below {
+			return "", fmt.Errorf("gotto-hando >=%d.%d.%d required; found %s", minMajor, minMinor, minPatch, v)
 		}
 		return v, nil
 	}

@@ -38,7 +38,12 @@ const (
 	remoteCacheTTL        = 30 * time.Second
 	hostGrace             = 10 * time.Second
 	remoteExcerptLimit    = 512
-	remoteMinVersion      = "0.2.1"
+	// Remote SSH requires >=0.2.2 because v0.2.1's --bridge relay drops --out
+	// capture files instead of decoding inline PNGs to --out.
+	remoteMinMajor   = 0
+	remoteMinMinor   = 2
+	remoteMinPatch   = 2
+	remoteMinVersion = "0.2.2"
 )
 
 type remoteGate struct {
@@ -474,7 +479,7 @@ func (rr *remoteRun) checkVersion(ctx context.Context) error {
 		err = fmt.Errorf("remote profile %q: gotto-hando --version exited %d%s", rr.name(), out.code, excerpt(maskIdentity(out.text, rr.target.Profile)))
 		cacheable = true
 	default:
-		if _, perr := parseVersion(maskIdentity(out.stdout, rr.target.Profile)); perr != nil {
+		if _, perr := parseVersionAtLeast(maskIdentity(out.stdout, rr.target.Profile), remoteMinMajor, remoteMinMinor, remoteMinPatch); perr != nil {
 			err = fmt.Errorf("remote profile %q: %v; nothing ran", rr.name(), perr)
 		}
 		cacheable = true

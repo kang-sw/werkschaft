@@ -393,7 +393,7 @@ func TestRemoteMissingBinaryDiagnostic(t *testing.T) {
 	t.Setenv("WS_COMPUTER_USE_FAKE_SSH_MISSING", "1")
 	r := remoteRequest(t, "local", "captures")
 	res, err := m.Run(context.Background(), r)
-	if err == nil || !strings.Contains(err.Error(), `profile "winbox" (os: windows)`) || !strings.Contains(res.Text, "not found on the remote PATH") {
+	if err == nil || !strings.Contains(err.Error(), `profile "winbox" (os: windows)`) || !strings.Contains(err.Error(), "gotto-hando >= 0.2.2") || !strings.Contains(res.Text, "not found on the remote PATH") {
 		t.Fatalf("%s %v", res.Text, err)
 	}
 	if len(f.opList()) != 0 {
@@ -437,15 +437,24 @@ func TestRemoteVersionProbeCachedPerConnection(t *testing.T) {
 	if kinds := drainKinds(h); kinds["ssh-version"] != 1 {
 		t.Fatalf("expired probe not refreshed: %v", kinds)
 	}
-	t.Setenv("WS_COMPUTER_USE_FAKE_SSH_VERSION", "gotto-hando 0.2.0")
-	before := len(f.opList())
-	r.Remote = remoteTarget("host-c")
-	res, err := m.Run(context.Background(), r)
-	if err == nil || !strings.Contains(res.Text, ">=0.2.1 required") || len(f.opList()) != before {
-		t.Fatalf("old remote version accepted: %s %v ops=%q", res.Text, err, f.opList())
-	}
-	if kinds := drainKinds(h); kinds["ssh"] != 0 {
-		t.Fatalf("old version ran: %v", kinds)
+	for _, bad := range []struct {
+		host string
+		ver  string
+	}{
+		{"host-c", "gotto-hando 0.2.0"},
+		{"host-d", "gotto-hando 0.2.1"},
+		{"host-e", "gotto-hando 0.2.2-rc1"},
+	} {
+		t.Setenv("WS_COMPUTER_USE_FAKE_SSH_VERSION", bad.ver)
+		before := len(f.opList())
+		r.Remote = remoteTarget(bad.host)
+		res, err := m.Run(context.Background(), r)
+		if err == nil || !strings.Contains(res.Text, ">=0.2.2 required") || len(f.opList()) != before {
+			t.Fatalf("old remote version %q accepted: %s %v ops=%q", bad.ver, res.Text, err, f.opList())
+		}
+		if kinds := drainKinds(h); kinds["ssh"] != 0 {
+			t.Fatalf("old version %q ran: %v", bad.ver, kinds)
+		}
 	}
 }
 

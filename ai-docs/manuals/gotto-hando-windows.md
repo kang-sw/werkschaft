@@ -32,7 +32,7 @@ For an approved executable already on the machine, set
 `computer_use.gotto_hando_path` (global-only) to its absolute path. It takes
 precedence over the managed cache and the daemon's PATH; while set, the Settings
 install action is disabled (clear the override to use managed install). Minimum
-supported version: gotto-hando 0.2.1.
+supported local version: gotto-hando 0.2.1 (remote SSH hosts require `>= 0.2.2`).
 
 Corporate environments can set global-only `computer_use.gotto_hando_mirror_url`
 to an HTTPS base URL serving the pinned platform executable and SHA256SUMS under
@@ -137,12 +137,13 @@ directory ACL by disabling inheritance as needed, removing write ACEs for
 `Everyone`, `Users`, and `Authenticated Users`, and granting access only to your
 account and `SYSTEM` before retrying.
 
-Install `gotto-hando` >= `0.2.1` on the remote host's non-interactive SSH
-`PATH` so `gotto-hando --version` succeeds over SSH. On Windows, open a new SSH
-session after editing `PATH`. Version probes use a 15 s budget and cache per
-connection for 30 s (transport errors and cancellations are uncached). Apply the
-same endpoint protection, SmartScreen, and quarantine review on remote Windows
-hosts.
+Install `gotto-hando` >= `0.2.2` on the remote host's non-interactive SSH
+`PATH` so `gotto-hando --version` succeeds over SSH (`0.2.2` fixes `--bridge`
+relay decoding inline captures to `--out`, whereas `0.2.1` omits `--out` files).
+On Windows, open a new SSH session after editing `PATH`. Version probes use a
+15 s budget and cache per connection for 30 s (transport errors and
+cancellations are uncached). Apply the same endpoint protection, SmartScreen,
+and quarantine review on remote Windows hosts.
 
 ### User-run GUI bridge
 
@@ -197,7 +198,7 @@ up to 32 `.ws-computer-use/*` directories older than 24 h.
 - Exit 255 appends `[held-key warning]` with no replay.
 - Exit 127 or `command not found` / `is not recognized` before stdout appends
   `[remote diagnostic]` with the profile, `os_hint` (or `unknown`), and minimum
-  version `0.2.1`.
+  version `0.2.2`.
 - Exit 4 with `E_SESSION` appends `[remote bridge diagnostic]` and cached
   remote `qinfo` (30 s TTL), confirming nothing was injected.
 - Exit 4 with `E_PERMISSION` appends `[remote permission diagnostic]` and cached
@@ -209,7 +210,7 @@ up to 32 `.ws-computer-use/*` directories older than 24 h.
 Run these steps manually to verify a Windows host from macOS.
 
 1. Configure an `exec.lock_profiles` entry for the Windows host, enable only
-   **Allow remote control**, confirm `gotto-hando` >= `0.2.1` is on the SSH
+   **Allow remote control**, confirm `gotto-hando` >= `0.2.2` is on the SSH
    account's `PATH`, and start `gotto-hando --bridge` in the logged-on GUI
    session.
 2. Call `ws/computer_use({ target: "remote", args: ["local", "qinfo"] })` and
