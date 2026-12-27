@@ -139,6 +139,10 @@ func changedViewWarnings(before, after *State) []string {
 func changedWarnings(before, after *State, linters ...func(string) []string) []string {
 	seen := map[string]bool{}
 	bodies := map[string]string{}
+	whys := map[int]string{}
+	for _, item := range before.Items {
+		whys[item.ID] = item.Rationale
+	}
 	for _, t := range before.Topics {
 		bodies[t.Name] = t.Body
 		for _, e := range t.Entries {
@@ -146,16 +150,16 @@ func changedWarnings(before, after *State, linters ...func(string) []string) []s
 		}
 	}
 	var warnings []string
-	for _, t := range after.Topics {
-		add := func(label, source string) {
-			for _, lint := range linters {
-				for _, w := range lint(source) {
-					if len(warnings) < 16 {
-						warnings = append(warnings, label+": "+w)
-					}
+	add := func(label, source string) {
+		for _, lint := range linters {
+			for _, w := range lint(source) {
+				if len(warnings) < 16 {
+					warnings = append(warnings, label+": "+w)
 				}
 			}
 		}
+	}
+	for _, t := range after.Topics {
 		if t.Body != bodies[t.Name] {
 			add("topic "+t.Name, t.Body)
 		}
@@ -163,6 +167,11 @@ func changedWarnings(before, after *State, linters ...func(string) []string) []s
 			if !seen[e.ID] {
 				add(e.PanelID+" ("+e.ID+")", e.Text)
 			}
+		}
+	}
+	for _, item := range after.Items {
+		if item.Rationale != whys[item.ID] {
+			add(FormatID(item.ID)+" wb:why", item.Rationale)
 		}
 	}
 	return warnings

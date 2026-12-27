@@ -116,6 +116,8 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
    outside its box (no position, but margins, transforms, shadows): clip each
    field container, as the finished reply bubble is */
 .opt, .ctx, .rec-line { contain: paint; }
+.ctx .doc-frame, .item-views .doc-frame { display: block; width: 100%; max-width: 100%; min-width: 0; border: 0; margin: 0 0 8px; }
+.ctx > .doc-frame:last-child, .item-views > .doc-frame:last-child { margin-bottom: 0; }
 
 /* markdown in item fields: inline code everywhere, blocks inside .md */
 :not(pre) > code { font-size: .92em; background: var(--wb-muted); border-radius: 4px; padding: 0 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }

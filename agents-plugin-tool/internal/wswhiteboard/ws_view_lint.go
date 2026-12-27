@@ -35,6 +35,9 @@ var viewSchema = map[string]string{
 	"v:scene": "label focus",
 }
 
+// viewTagRE matches what wsViewParser would claim as a view opener at column 0.
+var viewTagRE = regexp.MustCompile(`(?i)<ws:view(?:\s|>)`)
+
 var vegaLiteSchemaRE = regexp.MustCompile(`^https://vega\.github\.io/schema/vega-lite/v[456](?:\.\d+)*\.json$`)
 
 // Visible attributes and generated content mirror compileElement/preprocess.
@@ -83,17 +86,48 @@ func viewSchemaWarnings(source string) []string {
 	// Number actual charts across the entry when more than one is possible.
 	charts := chartLintContext{numbered: strings.Count(lower, "<v:chart") > 1}
 	var warnings []string
+	// outside is the source with code and parsed views blanked: a view tag
+	// left in it is one the renderer shows as literal text.
+	outside := []byte(source)
+	blank := func(s text.Segment) {
+		for i := s.Start; i < s.Stop; i++ {
+			outside[i] = ' '
+		}
+	}
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if v, ok := n.(*wsViewBlock); ok && entering {
-			warnings = append(warnings, charts.lintViewMarkup(v.source(src))...)
-			if len(warnings) >= 16 {
-				warnings = warnings[:16]
-				return ast.WalkStop, nil
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch v := n.(type) {
+		case *ast.FencedCodeBlock:
+			for i := 0; i < v.Lines().Len(); i++ {
+				blank(v.Lines().At(i))
 			}
+		case *ast.CodeSpan:
+			for c := v.FirstChild(); c != nil; c = c.NextSibling() {
+				if t, ok := c.(*ast.Text); ok {
+					blank(t.Segment)
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		case *wsViewBlock:
+			for i := 0; i < v.Lines().Len(); i++ {
+				blank(v.Lines().At(i))
+			}
+			if !v.closed {
+				warnings = append(warnings, "warning: ws:view is unclosed; add </ws:view>")
+			}
+			warnings = append(warnings, charts.lintViewMarkup(v.source(src))...)
 			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
 	})
+	if viewTagRE.Match(outside) {
+		warnings = append([]string{"warning: ws:view must start at column 0 on its own line"}, warnings...)
+	}
+	if len(warnings) > 16 {
+		warnings = warnings[:16]
+	}
 	return warnings
 }
 

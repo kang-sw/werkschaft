@@ -946,6 +946,54 @@ test("unchanged projections perform zero mutations and keep node identity", () =
   assert.equal(f.section.dom.getAttribute("data-th"), f.prev.th);
 });
 
+function frameMarkup(key: string, srcdoc: string): string {
+  return `<div class="doc-frame" data-doc-key="${key}" data-sandbox="allow-scripts" data-srcdoc="${srcdoc}"></div>`;
+}
+
+/** An ask card with two view frames, both mounted as the dashboard does it. */
+function framedCard(srcdocs: [string, string], cls: string, extra: string) {
+  const html = (docs: [string, string], klass: string, more: string): string =>
+    `<article class="${klass}" id="item-a"><div class="ctx md"><p class="body"></p>` +
+    frameMarkup("item:1:why:card:0", docs[0]) + frameMarkup("item:1:why:card:1", docs[1]) + `${more}</div></article>`;
+  const f = boardFixture([{ key: "a", id: "item-a", html: html(["one", "two"], "card", "") }]);
+  const card = f.byKey.get("a")!, ctx = card.querySelector(".ctx")!;
+  const frames = ctx.querySelectorAll(".doc-frame").map(placeholder => {
+    const frame = f.doc.createElement("iframe");
+    for (const [name, value] of placeholder.attributes) if (name !== "data-sandbox") frame.setAttribute(name, value);
+    frame.setAttribute("sandbox", "allow-scripts");
+    ctx.insertBefore(frame, placeholder);
+    ctx.removeChild(placeholder);
+    return frame;
+  });
+  const next = structuredClone(f.prev);
+  next.th = "0000000000000002";
+  next.nodes.a!.ref = "a-v2";
+  putFragment(f.dict, "a-v2", html(srcdocs, cls, extra));
+  const result = patchTopicDOM(f.section.dom, f.prev, next, f.dict, { isProtected: () => false, wsT: (k: string) => k });
+  assert.equal(result.status, "patched");
+  return { card, ctx, frames, inserted: result.inserted as unknown as TestElement[] };
+}
+
+test("unchanged mounted view frames survive a card morph in place", () => {
+  const r = framedCard(["one", "two"], "card wb-held", '<p class="added"></p>');
+  assert.equal(r.card.getAttribute("class"), "card wb-held");
+  assert.equal(r.card.querySelector(".ctx"), r.ctx, "parent is not replaced");
+  assert.deepEqual(r.ctx.querySelectorAll(".doc-frame"), r.frames);
+  assert.ok(r.ctx.querySelector(".added"));
+  assert.equal(r.inserted.some(el => el.matches(".doc-frame")), false);
+});
+
+test("a changed view document replaces only its own frame with the placeholder", () => {
+  const r = framedCard(["one", "changed"], "card", "");
+  const after = r.ctx.querySelectorAll(".doc-frame");
+  assert.equal(r.card.querySelector(".ctx"), r.ctx);
+  assert.equal(after.length, 2);
+  assert.equal(after[0], r.frames[0], "unchanged sibling frame keeps its identity");
+  assert.equal(after[1]!.tagName, "DIV");
+  assert.equal(after[1]!.getAttribute("data-srcdoc"), "changed");
+  assert.deepEqual(r.inserted, [after[1]]);
+});
+
 // Drive real keyed admission and legacy staging. Only the host placement and
 // region/frame queues are synchronous test doubles, drained at causal barriers.
 function retainedDraftFixture() {

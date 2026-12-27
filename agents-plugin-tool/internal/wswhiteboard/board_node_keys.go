@@ -257,12 +257,12 @@ func (p *pageData) nodeDependencies(name string, data any) (any, []string) {
 		}{entryKey(e), old, p.entrySlotRefs(e)}, entrySources(e)
 	case itemData:
 		return struct {
-			Item                                                                                      ItemView
-			Static                                                                                    bool
-			History                                                                                   *entryDependency
-			AskClock, AskAt, AskReasked, AskStamp, AskEntry, PreviousID, PreviousQuote, PreviousClock string
-			AskMs                                                                                     int64
-		}{d.ItemView, d.Static, historyKey(d.History), d.AskClock, d.AskAt, d.AskReasked, d.AskStamp, d.AskEntry, d.PreviousID, d.PreviousQuote, d.PreviousClock, d.AskMs}, itemSources(d.ItemView)
+			Item                                                                                                        ItemView
+			Static                                                                                                      bool
+			History                                                                                                     *entryDependency
+			AskClock, AskAt, AskReasked, AskStamp, AskEntry, PreviousID, PreviousQuote, PreviousClock, RationaleSurface string
+			AskMs                                                                                                       int64
+		}{d.ItemView, d.Static, historyKey(d.History), d.AskClock, d.AskAt, d.AskReasked, d.AskStamp, d.AskEntry, d.PreviousID, d.PreviousQuote, d.PreviousClock, d.RationaleSurface, d.AskMs}, itemSources(d.ItemView)
 	case inputHeader:
 		return inputKey(d), nil
 	case gapData:

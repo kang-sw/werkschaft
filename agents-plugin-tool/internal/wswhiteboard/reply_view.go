@@ -6,8 +6,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 type replyView struct {
@@ -77,6 +80,14 @@ func (p *pageData) expandReplyViews(fragment template.HTML) template.HTML {
 		return fragment
 	}
 	a := p.assets
+	if a == nil {
+		loaded, err := loadAssetsFor(wsdevassets.Current())
+		if err != nil {
+			return fragment
+		}
+		a = loaded
+		p.assets = a
+	}
 	result := string(fragment)
 	for i, v := range p.replyViews {
 		key := fmt.Sprintf("%s:%d", p.replyViewKey, i)
@@ -87,4 +98,85 @@ func (p *pageData) expandReplyViews(fragment template.HTML) template.HTML {
 		result = strings.ReplaceAll(result, marker, frame)
 	}
 	return template.HTML(result)
+}
+
+func hasWSViewCandidate(s string) bool {
+	return strings.Contains(strings.ToLower(s), "<ws:view")
+}
+
+// rationaleField renders an item's wb:why through the sandboxed ws:view
+// pipeline while keeping ws:act disabled and leaving itemField unchanged for
+// options, recommendations, and topic recaps.
+func (p *pageData) rationaleField(s, salt, viewKey string) template.HTML {
+	if viewKey == "" || !hasWSViewCandidate(s) {
+		return p.itemField(s, salt)
+	}
+	prevKey, prevViews := p.replyViewKey, p.replyViews
+	prevHasView, prevVM, prevVMath, prevVChart := p.hasView, p.viewMermaid, p.viewMath, p.viewChart
+	prevAllow := p.allowActions
+	prevRefPrefix := p.refTrustPrefix
+	p.trusted = &[]trustedTarget{}
+	p.replyViewKey, p.replyViews = viewKey, nil
+	p.hasView, p.viewMermaid, p.viewMath, p.viewChart = false, false, false, false
+	p.allowActions = false
+	defer func() {
+		p.trusted = nil
+		p.replyViewKey, p.replyViews = prevKey, prevViews
+		p.hasView, p.viewMermaid, p.viewMath, p.viewChart = prevHasView, prevVM, prevVMath, prevVChart
+		p.allowActions = prevAllow
+		p.refTrustPrefix = prevRefPrefix
+	}()
+	html := p.sanitizeReply(string(p.convertWith(p.replyMarkdown(), s, salt, nil)), salt)
+	return p.expandReplyViews(html)
+}
+
+// splitRationaleViews separates column-0 <ws:view> blocks from inline prose
+// using the shared block parser so fenced code blocks and indented examples
+// stay prose while real view blocks render outside <label> on ack/check rows.
+func splitRationaleViews(s string) (prose, views string) {
+	if !hasWSViewCandidate(s) {
+		return s, ""
+	}
+	src := []byte(s)
+	doc := panelDiffParser.Parse(text.NewReader(src))
+	type byteRange struct{ start, stop int }
+	var ranges []byteRange
+	var viewBlocks []string
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		if v, ok := n.(*wsViewBlock); ok {
+			if ln := v.Lines().Len(); ln > 0 {
+				ranges = append(ranges, byteRange{start: v.Lines().At(0).Start, stop: v.Lines().At(ln - 1).Stop})
+				viewBlocks = append(viewBlocks, v.source(src))
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	if len(ranges) == 0 {
+		return s, ""
+	}
+	var proseBuf strings.Builder
+	pos := 0
+	for _, r := range ranges {
+		if r.start > pos {
+			proseBuf.WriteString(s[pos:r.start])
+		}
+		if r.stop > pos {
+			pos = r.stop
+		}
+	}
+	if pos < len(s) {
+		proseBuf.WriteString(s[pos:])
+	}
+	var viewsBuf strings.Builder
+	for i, blk := range viewBlocks {
+		if i > 0 {
+			viewsBuf.WriteString("\n\n")
+		}
+		viewsBuf.WriteString(strings.TrimRight(blk, "\n"))
+	}
+	return proseBuf.String(), viewsBuf.String()
 }

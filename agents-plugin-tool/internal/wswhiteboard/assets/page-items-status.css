@@ -14,8 +14,10 @@
 .arow.wb-held:is(:hover, :focus-within) .atext, .ckrow.wb-held:is(:hover, :focus-within) .atext { opacity: 1; }
 /* an open row's .atext has no box, so its bands carry the held dim.
    Name the real child classes so hover/focus invalidation stays scoped. */
-:is(.arow, .ckrow).wb-held .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said) { opacity: .62; transition: opacity .15s; }
-:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said) { opacity: 1; }
+:is(.arow, .ckrow).wb-held .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said),
+:is(.arow, .ckrow).wb-held > .item-views { opacity: .62; transition: opacity .15s; }
+:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) .atext > :where(.head, .item-body, .amark, .stamp, .ans, .links, .said),
+:is(.arow, .ckrow).wb-held:is(:hover, :focus-within) > .item-views { opacity: 1; }
 
 /* acknowledgement rows: a filled class tag leads each row */
 .acks { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
@@ -90,7 +92,8 @@ label.ck { cursor: pointer; }
 :is(.arow, .ckrow)[id^="item-"] .item-body { grid-area: 2 / 2 / 3 / -1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 0 0 7px 8px; }
 :is(.arow, .ckrow)[id^="item-"] > .item-actions { grid-area: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
 .item-actions > .btn.mini { flex: none; }
-:is(.arow, .ckrow)[id^="item-"] > .bpc-pill-slot { grid-area: 3 / 1 / 4 / -1; }
+:is(.arow, .ckrow)[id^="item-"] > .item-views { grid-area: 3 / 2 / 4 / -1; min-width: 0; padding: 0 0 7px 8px; contain: paint; }
+:is(.arow, .ckrow)[id^="item-"] > .bpc-pill-slot { grid-area: 4 / 1 / 5 / -1; }
 /* settled: collapsed tonal chip */
 details.settled { font-size: 13px; }
 details.settled > summary, details.more > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 1px 10px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); }

@@ -119,9 +119,17 @@ func (d itemData) HistoryRationaleHTML() template.HTML {
 	if strings.TrimSpace(d.Rationale) == "" {
 		return ""
 	}
-	return d.RationaleHTML()
+	out := d.RationaleHTML()
+	if strings.TrimSpace(string(out)) == "" {
+		return ""
+	}
+	return out
+}
+
+func (d itemData) HistoryHasExtra() bool {
+	return d.TimelineCheck() || d.HistoryReading() != "" || len(d.Options) > 0 || d.RecLetter != "" || d.HistoryQuote() != "" || d.HistoryAnswerTime() != "" || d.HistoryPastAnswer() != ""
 }
 
 func (d itemData) HistoryExpandable() bool {
-	return d.TimelineCheck() || d.HistoryReading() != "" || len(d.Options) > 0 || d.RecLetter != "" || d.HistoryQuote() != "" || d.HistoryAnswerTime() != "" || d.HistoryPastAnswer() != "" || strings.TrimSpace(string(d.HistoryRationaleHTML())) != ""
+	return d.HistoryHasExtra() || strings.TrimSpace(d.Rationale) != ""
 }
