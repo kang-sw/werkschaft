@@ -61,6 +61,8 @@ misses it: its `at-top` case passes because `textOffOf` is only used when `befor
 
 - (8685) (Owner Main `(8685)`, WB `(9669)=ok`, confirmed 2026-12-27 10:36 KST): When the pane stands at the top, take the first message that was visible before the landing as the fixed point and hold its text, over giving the date line a row of its own. Rejected: giving the date line a row of its own, because it changes the row structure that folding, search, and page cuts read.
 
+- T0. The fixed point changes only in the dashboard. No stored data, MCP or wire format changes.
+
 ## Constraints
 
 - Conversation scroll code remains frozen by `(2038)=a` except for the scoped top-of-pane fixed-point repair approved under `(8684)=a`.
@@ -119,3 +121,48 @@ misses it: its `at-top` case passes because `textOffOf` is only used when `befor
     `go test -tags browser -count=1 ./internal/wsdashboard -run '^TestConvOlderScroll(Browser|TurnsBrowser|WhiteboardOnlyBrowser)$'`,
     plus `TestScriptLineStartMetadata` (`./internal/wsdashboard`) and
     `npm run --prefix agents-plugin-tool/frontend verify`.
+
+### Result (6fe5a0554c) - 2026-12-27
+
+- A temporary setter trace in headless Chromium on `1ac8ff7f5e` caught the same-day text moving
+  from 69.9375 to 19.03125 px while the rounded row top stayed at 17. In `fetchHistoryPage`,
+  `restoreAnchor` → `compensate` → `applyPlan` first moved scrollTop from 0 to 9155 with the
+  date still present. After date removal, `ResizeObserver.onResize` → `compensateNow(false)`
+  → `compensatePlan` → `applyPlan` wrote 9205.9375 (rounded to 9206) at
+  `dashboard-convo-scroll-core.js:123`. A second trace after anchoring resize alone caught
+  `convoResidencyRead`'s scheduled post-layout write at base
+  `dashboard-conversation-residency.js:222` adding the same 51 px. A prepended row could
+  occupy the gap above the original first row.
+- The fix applies while the oldest date extends below the top of the pane in
+  reading mode on ordinary older-page loads. The unchanged near-top wheel sequence reached
+  5 px on cycle two after fixing cycle one. A base overlay at 5 px confirmed the same jump
+  (65 to 14 px). Capture now holds the first stable body element below the date and carries the
+  row key through the residency date write, including any intervening queued capture.
+  Mid-page selection after the date scrolls out, residency fetches and other swaps keep the
+  original path. T0 internal UI only.
+- Headless Chromium passed all three `TestConvOlderScroll*` suites (12 subtests, zero skips).
+  Two at-top loads moved 69.9375 to 70.03125 and 69.84375 px respectively. The near-top
+  gesture landed at 0 (69.9375 to 70.03125) and 5 (64.9375 to 64.84375). The date-edge
+  control landed at 45 (24.9375 to 25.03125, date bottom +8.9375) and 60
+  (9.9375 to 9.84375, date bottom −6.0625). Each drift was 0.09375 px.
+  Other-day, wheel after subtracting input, 390×844 phone, turns and whiteboard-only also
+  stayed within 1 px.
+- The first correctness review found three more shapes in the same date-visible path.
+  In Chromium on `acf45c50b3`, a hidden keyed marker left the text 51.09375 px higher,
+  unwrapping a card lost 50.90625 px, and a same-topic join hid a bar and lost 39.875 px.
+  The repair skips hidden leading rows and holds a child that survives unwrapping or a
+  change to the topic padding. The three cases now drift 0.09375, 0.09375 and 0.125 px
+  respectively. The whiteboard join logic is unchanged.
+- Build and package parity passed. Two existing esbuild size warnings concerned gallery-scenery
+  and remote-chat. The four fragments were ≤24,992 bytes, CR=0. Typecheck, test:node
+  (2,756 passed, 3 optional skips), full frontendcontract including TestJSTestwaitRatchet
+  (no baseline additions), TestScriptLineStartMetadata, TestCSSClassesDoNotCollideAcrossModules
+  and TestConvDateSeparatorDashboardScriptOrderAndAssets passed. `npm run --prefix
+  agents-plugin-tool/frontend verify` stopped at 5,580 passed, 3 skipped and 2 failed.
+  The unchanged VM at `capture-recovery.test.ts:327` omits `draftUseActive` used by
+  `dashboard-drafts-recovery.js:285`. Both inputs match base and the lead assigned a
+  separate repair. Remaining gates ran independently.
+- Full review covered `1ac8ff7f5e..acf45c50b3`. Round 2 correctness closed all three
+  Important findings on `acf45c50b3..6fe5a0554c`. The wheel test verifies net movement
+  without forcing the queued capture to run during the date write. The card case covers
+  the wrapper path shared with permission denials.
