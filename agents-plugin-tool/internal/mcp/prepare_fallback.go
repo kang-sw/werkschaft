@@ -89,8 +89,9 @@ type PrepareFallbackOptions struct {
 	// TotalBudget bounds the whole chain. Zero or less is
 	// DefaultPrepareTimeout.
 	TotalBudget time.Duration
-	// MaxBudget, when positive and below TotalBudget, lowers it. A caller sets
-	// it from the longest tool call its harness allows.
+	// MaxBudget, when positive and below TotalBudget, lowers it. Callers should
+	// set it from the harness's maximum tool-call timeout minus a safety margin
+	// so ws's own budget error returns before the harness aborts the MCP call.
 	MaxBudget time.Duration
 	// StartupCap bounds the time to markStarted, within the remaining budget.
 	// Zero or less is DefaultPrepareStartupCap.

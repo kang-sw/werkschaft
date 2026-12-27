@@ -1012,12 +1012,14 @@ func TestClaudeCutoverAllowedToolsParity(t *testing.T) {
 func TestClaudeMCPToolTimeoutEnv(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, inherited, want string }{
-		{"unset", "", "600000"},
-		{"invalid", "MCP_TOOL_TIMEOUT=10m", "600000"},
-		{"empty", "MCP_TOOL_TIMEOUT=", "600000"},
+		{"unset", "", "100000000"},
+		{"empty", "MCP_TOOL_TIMEOUT=", "100000000"},
+		{"invalid", "MCP_TOOL_TIMEOUT=10m", "100000000"},
+		{"zero", "MCP_TOOL_TIMEOUT=0", "600000"},
 		{"short", "MCP_TOOL_TIMEOUT=599999", "600000"},
 		{"minimum", "MCP_TOOL_TIMEOUT=600000", "600000"},
 		{"longer", "MCP_TOOL_TIMEOUT=900000", "900000"},
+		{"default", "MCP_TOOL_TIMEOUT=100000000", "100000000"},
 	} {
 		env := []string{"PATH=/bin"}
 		if tc.inherited != "" {
@@ -1044,4 +1046,37 @@ func TestClaudeMCPToolTimeoutEnv(t *testing.T) {
 	if got := claudeLeadEnv(spec); !slices.Contains(got, "MCP_TOOL_TIMEOUT=600000") {
 		t.Errorf("short lead override: claudeLeadEnv = %v", got)
 	}
+	spec.Env = []string{"MCP_TOOL_TIMEOUT=1000"}
+	spec.Lead.Env = map[string]string{"MCP_TOOL_TIMEOUT": ""}
+	if got := claudeLeadEnv(spec); !slices.Contains(got, "MCP_TOOL_TIMEOUT=100000000") {
+		t.Errorf("empty lead override: claudeLeadEnv = %v", got)
+	}
+	spec.Lead.Env = map[string]string{"MCP_TOOL_TIMEOUT": "900000"}
+	if got := claudeLeadEnv(spec); !slices.Contains(got, "MCP_TOOL_TIMEOUT=900000") {
+		t.Errorf("long lead override: claudeLeadEnv = %v", got)
+	}
+	spec.Env = nil
+	spec.Lead.Env = nil
+	if got := claudeLeadEnv(spec); !slices.Contains(got, "MCP_TOOL_TIMEOUT=100000000") {
+		t.Errorf("unset lead override: claudeLeadEnv = %v", got)
+	}
+
+	t.Run("worker without session state", func(t *testing.T) {
+		fake, _, outEnv := standin(t)
+		spec := claudeSpec(t, `{"backend":"claude"}`)
+		spec.Root, spec.Dir = t.TempDir(), t.TempDir()
+		spec.Env = []string{"PATH=" + os.Getenv("PATH"), outEnv}
+		var startedEnv []string
+		spec.MCPSession = &MCPSession{Started: func(env []string, _ int) {
+			startedEnv = slices.Clone(env)
+		}}
+		proc, err := (ClaudeBackend{Command: fake}).Start(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proc.Close()
+		if !slices.Contains(startedEnv, "MCP_TOOL_TIMEOUT=100000000") {
+			t.Fatalf("non-session-state worker env = %v", startedEnv)
+		}
+	})
 }

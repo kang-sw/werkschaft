@@ -62,8 +62,10 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			WorkerSessionState: true,
 			WSToolLossRecovery: true,
 			ExecOptIn:          ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
-			// MCP_TOOL_TIMEOUT (claudeMCPToolTimeoutMS).
-			MaxMCPToolTimeout: claudeMCPToolTimeoutMS * time.Millisecond,
+			// MCP_TOOL_TIMEOUT guarantees a 600s floor; when unset, the child
+			// gets Claude Code's 100000000ms built-in default so hosted leads
+			// do not shorten user stdio MCP server limits.
+			MaxMCPToolTimeout: claudeMCPToolTimeoutMinMS * time.Millisecond,
 		},
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330
 		// (testdata/claude-2.1.330-native-process-tools.jsonl).
@@ -139,30 +141,37 @@ func claudeEnv(env []string) []string {
 	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, nil)
 }
 
-// claudeMCPToolTimeoutMS is the least MCP_TOOL_TIMEOUT a spawned Claude Code
-// gets, in milliseconds. Unset, Claude Code 2.1.358 aborts a tool call on an
-// inline HTTP --mcp-config server after about 60s.
 const (
-	claudeMCPToolTimeoutEnv = "MCP_TOOL_TIMEOUT"
-	claudeMCPToolTimeoutMS  = 600000
+	claudeMCPToolTimeoutEnv       = "MCP_TOOL_TIMEOUT"
+	claudeMCPToolTimeoutMinMS     = 600000
+	claudeMCPToolTimeoutDefaultMS = 100000000
 )
 
-// claudeMCPToolTimeoutValue is the child's MCP_TOOL_TIMEOUT: the value from
-// overrides, else from env (the last entry wins, as exec does), when it is an
-// integer of at least claudeMCPToolTimeoutMS, and that minimum otherwise.
+// claudeMCPToolTimeoutValue is the child's MCP_TOOL_TIMEOUT. Explicit values
+// below the ws floor are raised to that floor; an unset, empty, or invalid
+// value keeps Claude Code's built-in default so user stdio MCP limits are not
+// shortened.
 func claudeMCPToolTimeoutValue(env []string, overrides map[string]string) string {
 	value, ok := overrides[claudeMCPToolTimeoutEnv]
 	if !ok {
 		for _, kv := range env {
-			if name, v, _ := strings.Cut(kv, "="); name == claudeMCPToolTimeoutEnv {
+			if name, v, found := strings.Cut(kv, "="); found && name == claudeMCPToolTimeoutEnv {
 				value = v
 			}
 		}
 	}
-	if n, err := strconv.Atoi(value); err == nil && n >= claudeMCPToolTimeoutMS {
-		return value
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return strconv.Itoa(claudeMCPToolTimeoutDefaultMS)
 	}
-	return strconv.Itoa(claudeMCPToolTimeoutMS)
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return strconv.Itoa(claudeMCPToolTimeoutDefaultMS)
+	}
+	if n >= claudeMCPToolTimeoutMinMS {
+		return strconv.Itoa(n)
+	}
+	return strconv.Itoa(claudeMCPToolTimeoutMinMS)
 }
 
 // claudeLeadEnv is a lead conversation's environment: env without the
