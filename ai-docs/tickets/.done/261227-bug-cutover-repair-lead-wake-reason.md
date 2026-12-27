@@ -5,6 +5,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 05ec23cfdeb35870
 sage-review-completeness-reviewed: 05ec23cfdeb35870
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Fix Cutover Registration Repair Marking Running Hosted Leads as Stopped (Unwakeable via Remote Mesh)
