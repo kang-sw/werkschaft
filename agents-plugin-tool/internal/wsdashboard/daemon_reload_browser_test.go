@@ -43,6 +43,9 @@ func TestDaemonReloadToastBrowser(t *testing.T) {
 	frameHTML := `<textarea id="frame-draft"></textarea><script>
  var draftUnsaved=false,draftDetached=false,draftTimer=null;
  var outboxInFlight=()=>false, outboxUnsent=()=>false, behavior="", started=false, finished=false, releaseSave;
+ // Finishing a leave drops this session's unload journal entry, which the
+ // fixture never writes.
+ var rid="framed-session", clearOwnUnloadJournal=()=>true;
  var db, input=document.querySelector("#frame-draft");
  // The prepare API re-captures the draft around each write and reads its answers.
  function readDraft(){return {text:input.value,answers:{}}}

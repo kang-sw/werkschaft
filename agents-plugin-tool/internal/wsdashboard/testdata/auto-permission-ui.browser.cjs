@@ -86,8 +86,18 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         const row = page.locator('.rail .rs[data-rid="livesession"] .rl');
         await row.waitFor();
         await row.click({ button: 'right' });
-        const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
+        // The session menu opens the permission dialog. A rail reconnect
+        // invalidates its catalog, so wait for a settled stream first.
+        const item = page.locator('.rmenu .lmenu-open-model');
+        await item.waitFor();
+        await page.waitForFunction(() => {
+          const stream = window.WsStreamState();
+          return stream.connected && stream.live && !stream.retryPending;
+        });
+        await item.click();
+        const pop = page.locator('.rpop.lmenu-solo:has(.pmstate)');
         await pop.waitFor();
+        await pop.locator('.pmchg:not([hidden]) .lmenu-sel:enabled').waitFor();
         await pop.locator('.lmenu-dd .pmseg [data-level]').first().waitFor({ state: 'attached' });
         await pop.locator('.pmstate:not([hidden])').waitFor({ state: 'attached' });
         return pop;
@@ -166,7 +176,7 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         assert.equal(await pop.locator('.lmenu-dd .pmseg [data-level="auto"]').getAttribute('aria-checked'), 'true');
         await pop.locator('.lmenu-dd .pmseg [data-level="workdir-write"]').click();
         await waitUntil('menu opt-out POST recorded', () => S.posts.length > 0);
-        await page.waitForFunction(() => document.querySelector('.rpop:not([hidden]) .lmenu-dd .pmseg [data-level="workdir-write"]')?.getAttribute('aria-checked') === 'true');
+        await page.waitForFunction(() => document.querySelector('.rpop.lmenu-solo:not([hidden]) .lmenu-dd .pmseg [data-level="workdir-write"]')?.getAttribute('aria-checked') === 'true');
         assert.deepEqual(S.posts.map(p => [p.path, p.body]),
           [['/agents/livesession/settings/permission', { permission_level: 'workdir-write' }]]);
         await closePop();
