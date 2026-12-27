@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync, gzipSync } from 'node:zlib';
-import { inlandBelowZero, landHeights, tileHeights } from '../../../earth-climate-etopo.ts';
+import { cruHeights, gridMeans } from '../../../earth-climate-elevation.ts';
+import { etopoHeights, meansAboveSea, minutesAcross, tileHeights } from '../../../earth-climate-etopo.ts';
 import type { HeightRows } from '../../../earth-climate-etopo.ts';
-import { centresInside, landRings, landShares, minutesAcross, ringOf, sineSpan } from '../../../earth-climate-land.ts';
 import { buildClimate, monthlyMeans } from '../../../earth-climate.ts';
 import { climateScale, decodeClimateGrid, encodeClimateGrid } from './climate-codec.ts';
 import type { ClimateCells } from './climate-codec.ts';
@@ -152,61 +152,6 @@ test('cut or short input files stop the build', async t => {
   await assert.rejects(build(), /tmp\.dat\.gz expands to 2073960 bytes/);
 });
 
-// One pixel of the height source is a minute of arc. Cell (200, 400) begins at pixel column 12000 and row 4770.
-const degrees = (points: number[]) => points.map((value, i) => i % 2 ? 90 - value / 60 : value / 60 - 180);
-/** A ring through pixel corners given as x, y. It closes itself. */
-const ring = (...points: number[]) => ringOf(degrees([...points, points[0]!, points[1]!]));
-const box = (west: number, north: number, east: number, south: number) => ring(west, north, east, north, east, south, west, south);
-const near = (actual: number | undefined, expected: number, error = 1e-6) => assert.ok(Math.abs(actual! - expected) < error, `${actual} is not ${expected}`);
-
-test('land shares are the exact parts of pixels, with holes and islands smaller than a pixel', () => {
-  const shares = (...rings: ReturnType<typeof ring>[]) => {
-    const all = landShares(rings, 4770, 4773);
-    return (x: number, y: number) => all[(y - 4770) * minutesAcross + x];
-  };
-  const hole = ring(12001.25, 4771.25, 12001.25, 4771.75, 12001.75, 4771.75, 12001.75, 4771.25);
-  const block = shares(box(12000, 4770, 12003, 4773), hole, box(12001.4, 4771.4, 12001.6, 4771.6), box(20000.25, 4771, 20000.35, 4771.1));
-  for (const [x, y] of [[12000, 4770], [12002, 4771], [12001, 4772]] as const) assert.equal(block(x, y), 1);
-  for (const [x, y] of [[11999, 4771], [12003, 4771], [19999, 4771], [20001, 4771], [21599, 4772]] as const) assert.equal(block(x, y), 0);
-  near(block(12001, 4771), 1 - 0.25 + 0.04);
-  near(block(20000, 4771), 0.01);
-  // A slope through several pixels of a row, and both ends of the map.
-  const slope = shares(box(0, 4771, 0.5, 4772), box(21599.5, 4771, 21600, 4772));
-  near(slope(0, 4771), 0.5);
-  near(slope(21599, 4771), 0.5);
-  // Pixels are narrower towards the poles, so a triangle fills more or less of them than on a plane.
-  for (const y of [600, 4770, 10200]) for (const [ends, widthAt] of [[[104, 100], (t: number) => 4 - 4 * t], [[100, 104], (t: number) => 4 * t]] as const) {
-    const found = landShares([ring(100, y, ...(ends[0] > 100 ? [ends[0], y] : []), ...(ends[1] > 100 ? [ends[1], y + 1] : []), 100, y + 1)], y, y + 1), steps = 20000;
-    for (let column = 0; column < 5; column++) {
-      let part = 0, all = 0;
-      for (let i = 0; i < steps; i++) {
-        const t = (i + 0.5) / steps, weight = Math.sin((y + t) / 10800 * Math.PI);
-        part += Math.min(Math.max(widthAt(t) - column, 0), 1) * weight;
-        all += weight;
-      }
-      near(found[100 + column], part / all, 1e-8);
-    }
-  }
-  assert.throws(() => shares(box(100, 4770, 102, 4772), box(101, 4770, 103, 4772)), /of pixel 101, 4770/);
-});
-
-test('rings come from the shapes of a file, and damage is refused', () => {
-  const first = degrees([10, 10, 20, 10, 20, 20, 10, 10]), second = degrees([12, 12, 13, 13, 14, 12, 12, 12]);
-  const file = Buffer.alloc(100 + 8 + 52 + 128), points = [...first, ...second];
-  file.writeUInt32BE(9994, 0);
-  file.writeUInt32BE(file.length / 2, 24);
-  file.writeUInt32LE(5, 32);
-  file.writeUInt32BE((52 + 128) / 2, 104);
-  [5, 2, 8, 0, 4].forEach((word, i) => file.writeUInt32LE(word, [108, 144, 148, 152, 156][i]!));
-  points.forEach((value, i) => file.writeDoubleLE(value, 160 + i * 8));
-  assert.deepEqual(landRings(file), [ringOf(first), ringOf(second)]);
-  assert.throws(() => landRings(file.subarray(0, -8)), /not a whole shapefile/);
-  file.writeUInt32LE(3, 108);
-  assert.throws(() => landRings(file), /no polygon/);
-  assert.throws(() => ringOf(first.slice(0, 6)), /not closed/);
-  assert.throws(() => ringOf([181, 0, 0, 0, 0, 1, 181, 0]), /leaves the map/);
-});
-
 test('a height tile is put together from its byte planes', () => {
   const side = 256, values = Float32Array.from({ length: side * side }, (_, i) => (i % 977 - 400) * 1.37 + Math.floor(i / side));
   const view = new DataView(new ArrayBuffer(4)), bytes = new Uint8Array(values.length * 4);
@@ -222,50 +167,73 @@ test('a height tile is put together from its byte planes', () => {
   assert.throws(() => tileHeights(deflateSync(bytes.subarray(1))), /expands to 262143 bytes/);
 });
 
-/** A world with one height, changed in some pixels given as x, y, height. */
-const world = (base: number, ...changes: [number, number, number][]): HeightRows => ({
-  rowsPerRead: 300,
-  read(first, end) {
-    const heights = new Float32Array((end - first) * minutesAcross).fill(base);
-    for (const [x, y, value] of changes) if (y >= first && y < end) heights[(y - first) * minutesAcross + x] = value;
-    return heights;
-  },
-});
-const isSet = (bits: Uint8Array, x: number, y: number) => (bits[(y * minutesAcross + x) >> 3]! >> ((y * minutesAcross + x) & 7) & 1) === 1;
+/** Lines of the elevation grid from latitude, longitude and km. */
+const gridLines = (...points: [number, number, number][]) => points.map(point => `${point.map(value => value.toFixed(3).padStart(9)).join('')}\n`).join('');
+const landAt = (...chosen: number[]) => {
+  const mask = new Uint8Array(cells);
+  for (const cell of chosen) mask[cell] = 1;
+  return mask;
+};
 
-test('a pixel is inside by its centre, with holes left out', () => {
-  // The slope passes x 103 and 101 at the centres of its two rows, and the hole takes one pixel out.
-  const slope = ring(100, 4770, 104, 4770, 100, 4772), hole = ring(200, 4771, 200, 4772, 201, 4772, 201, 4771), around = box(198.4, 4770, 202.4, 4773);
-  const inside = centresInside([slope, around, hole, box(21598.6, 4770, 21600, 4771)], 4770, 4773);
-  const columns = (row: number) => [...inside.subarray(row * minutesAcross, (row + 1) * minutesAcross).entries()].filter(([, value]) => value).map(([column]) => column);
-  assert.deepEqual([slope.isHole, around.isHole, hole.isHole], [false, false, true]);
-  assert.deepEqual([0, 1, 2].map(columns), [[100, 101, 102, 198, 199, 200, 201, 21599], [100, 198, 199, 201], [198, 199, 200, 201]]);
-  assert.deepEqual(centresInside([slope, around, hole], 4771, 4772), inside.subarray(minutesAcross, 2 * minutesAcross));
-});
-
-test('the sea is what lies off the coast and what it reaches side by side, also across the date line', () => {
-  const closed = (x: number, y: number): [number, number, number][] => [[x, y - 1, 5], [x, y + 1, 5], [x - 1, y, 5], [x + 1, y, 5]];
-  const lake = ring(300, 90, 300, 110, 310, 110, 310, 90), land = [box(0, 50, 600, 150), lake, box(307, 95, 309, 97)];
-  // Closed on four sides: a pixel ashore, one in the hole of the land, one on an island in that hole and one off the coast.
-  // The pixel at the west end is open to the west.
-  const inland = inlandBelowZero(land, world(-10, ...closed(500, 100), ...closed(305, 100), ...closed(308, 96), ...closed(800, 100), ...closed(0, 100).filter(([x]) => x >= 0)));
-  assert.deepEqual([500, 305, 800, 0].map(x => isSet(inland, x, 100)), [true, true, false, false]);
-  assert.equal(isSet(inland, 308, 96), true);
-  assert.equal(inland.reduce((n, byte) => n + (byte ? 1 : 0), 0), 3);
+test('a cell takes the plain mean of the grid values it has, with those at and below 0', () => {
+  // Cell (200, 400) has its corner at 10 N, 20 E.
+  const full = cellAt(200, 400), partial = cellAt(200, 401), below = cellAt(199, 400), first = cellAt(0, 0), last = cellAt(359, 719), empty = cellAt(200, 402), sea = cellAt(200, 403);
+  const nine = [10.083, 10.25, 10.417].flatMap((latitude, row) => [20.083, 20.25, 20.417].map((longitude, i): [number, number, number] => [latitude, longitude, [0, -0.009, 0.001, 0.1, 0.2, 0.3, 1, 2, 0.003][row * 3 + i]!]));
+  const { means, gaps } = gridMeans(gridLines(
+    ...nine, [10.083, 20.583, -0.4], [10.417, 20.917, 0.001], [10.25, 20.75, 0], [9.917, 20.417, -0.028],
+    [-89.917, -179.917, 2.5], [89.917, 179.917, 0], [10.083, 21.583, 5],
+  ), landAt(full, partial, below, first, last, empty));
+  assert.deepEqual([full, partial, below, first, last].map(cell => means[cell]), [3595 / 9, -399 / 3, -28, 2500, 0]);
+  assert.deepEqual(gaps, [empty]);
+  assert.ok(Number.isNaN(means[empty]) && Number.isNaN(means[sea]));
+  assert.equal(means.filter(value => !Number.isNaN(value)).length, 5);
 });
 
-test('a mean height weighs land by its area, with the sea at 0 and other ground at its height', () => {
-  const cell = cellAt(200, 400), empty = cellAt(200, 402), sea = cellAt(200, 404), wanted = new Uint8Array(cells);
-  for (const one of [cell, empty, sea]) wanted[one] = 1;
-  const inland = new Uint8Array(minutesAcross * 10800 / 8), below = 4770 * minutesAcross + 12001;
-  inland[below >> 3] = 1 << (below & 7);
-  const rows = world(-3000, [12000, 4770, 300], [12001, 4770, -20], [12003, 4770, 0], [12060, 4770, 40], [12061, 4799, 70]);
-  // Half a pixel at 300, one at -20 inland, one in the sea and one at exactly 0.
-  const heights = landHeights(wanted, [box(12000.5, 4770, 12004, 4771)], rows, inland);
-  near(heights.means[cell], (150 - 20) / 3.5);
-  near(heights.shares[cell], 3.5 * sineSpan(4770, 4771) / (30 * sineSpan(4770, 4800)));
-  const top = sineSpan(4770, 4771), bottom = sineSpan(4799, 4800);
-  near(heights.means[empty], (40 * top + 70 * bottom) / (top + bottom));
-  assert.deepEqual([heights.means[sea], heights.shares[sea], heights.positive, heights.zero], [0, 0, [empty], [sea]]);
-  assert.equal(heights.means.filter(value => !Number.isNaN(value)).length, 3);
+test('a damaged elevation grid is refused', () => {
+  const good = gridLines([10.083, 20.083, 0.1], [10.083, 20.25, 0.2]), read = (text: string) => () => gridMeans(text, landAt(cellAt(200, 400)));
+  assert.doesNotThrow(read(good));
+  assert.throws(read(good.slice(0, -1)), /55 bytes, not whole lines/);
+  assert.throws(read(`${good.slice(0, 27)} ${good.slice(28)}`), /no end of line at byte 27/);
+  for (const wrong of ['         ', '    0.10 ', '   0.1000', '      100', '  0. 100', '      NaN', '  - 0.100', '  1 0.100']) {
+    assert.throws(read(good.slice(0, 46) + wrong.padStart(9) + good.slice(55)), /no number at byte 46/, JSON.stringify(wrong));
+  }
+  for (const [latitude, longitude] of [[10.084, 20.083], [10.083, 20], [90.083, 20.083], [-90.083, 20.083], [10.083, 180.083], [10.083, -180.083]] as const) {
+    assert.throws(read(good + gridLines([latitude, longitude, 0.1])), /line at byte 56 is not at the centre/, `${latitude}, ${longitude}`);
+  }
+  // Also where the cell is not wanted.
+  assert.throws(read(good + gridLines([10.083, 20.25, 0.2])), /line at byte 56 repeats a place/);
+  assert.throws(read(good + gridLines([50.083, 20.25, 0.2], [50.083, 20.25, 0.3])), /line at byte 84 repeats a place/);
+});
+
+test('a cell without grid values takes the mean of all its pixels, with those below 0 as 0', () => {
+  // Cell (351, 0) has the pixel rows 240 to 269, so it needs two reads. The last cell is at the other end of the map.
+  const split = cellAt(351, 0), last = cellAt(0, 719), sea = cellAt(351, 2), reads: number[] = [];
+  const pixels: [number, number, number][] = [
+    [0, 240, 900], [29, 255, 450.5], [0, 256, 0.25], [29, 269, 9], [5, 250, -5000], [21570, 10770, 90], [21599, 10799, 8],
+    // Just outside of the cells.
+    [30, 240, 7000], [0, 239, 7000], [0, 270, 7000], [21599, 255, 7000], [21569, 10799, 7000], [21599, 10769, 7000],
+  ];
+  const rows: HeightRows = {
+    rowsPerRead: 256,
+    read(first, end) {
+      reads.push(first);
+      const heights = new Float32Array((end - first) * minutesAcross).fill(-30);
+      for (const [x, y, value] of pixels) if (y >= first && y < end) heights[(y - first) * minutesAcross + x] = value;
+      return heights;
+    },
+  };
+  assert.deepEqual([...meansAboveSea([last, split, sea], rows)], [98 / 900, 1359.75 / 900, 0]);
+  assert.deepEqual(reads, [0, 256, 10752]);
+});
+
+test('height files with another content are refused', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'earth-climate-')), path = (name: string) => join(folder, name);
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  mkdirSync(path('cru-cl2-elv'));
+  mkdirSync(path('etopo-60s'));
+  await assert.rejects(cruHeights(folder)(landAt(0)), /ENOENT/);
+  writeFileSync(path('cru-cl2-elv/grid_10min_elv.dat.gz'), gzipSync(gridLines([10.083, 20.083, 0.1])));
+  await assert.rejects(cruHeights(folder)(landAt(0)), /grid_10min_elv\.dat\.gz has SHA-256/);
+  writeFileSync(path('etopo-60s/ETOPO_2022_v1_60s_N90W180_surface.tif'), 'II*');
+  assert.throws(() => etopoHeights(folder, [0]), /surface\.tif has SHA-256/);
 });

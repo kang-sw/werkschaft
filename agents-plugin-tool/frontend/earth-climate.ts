@@ -1,18 +1,18 @@
-// Makes the climate table of the scenery from CRU TS, ETOPO and Natural Earth files on
-// this disk, without any network. It runs in Node only and is no entry of the browser build.
+// Makes the climate table of the scenery from CRU TS, CRU CL and ETOPO files on this
+// disk, without any network. It runs in Node only and is no entry of the browser build.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { etopoHeights } from './earth-climate-etopo.ts';
+import { cruHeights } from './earth-climate-elevation.ts';
 import { climateFormat } from './src/scenery/earth/climate.ts';
 import { encodeClimateGrid } from './src/scenery/earth/climate-codec.ts';
 
 const usage = `node earth-climate.ts --input <folder> --out <new file>
 
   --input  folder with cru_ts4.09.<years>.tmp.dat.gz and .pre.dat.gz for 1991.2000,
-           2001.2010 and 2011.2020, etopo-60s/ETOPO_2022_v1_60s_N90W180_surface.tif
-           and ne-land/ne_10m_land.zip
+           2001.2010 and 2011.2020, cru-cl2-elv/grid_10min_elv.dat.gz and
+           etopo-60s/ETOPO_2022_v1_60s_N90W180_surface.tif
   --out    the packed table, compressed with gzip
 
 Prints what it made as JSON.`;
@@ -115,7 +115,7 @@ async function main(args: string[]): Promise<void> {
   }
   try {
     if (existsSync(out)) throw new Error(`${out} is there already`);
-    const { file, stats } = await buildClimate(input, etopoHeights(input));
+    const { file, stats } = await buildClimate(input, cruHeights(input));
     writeFileSync(out, file, { flag: 'wx' });
     console.log(JSON.stringify(stats));
   } catch (error) {
