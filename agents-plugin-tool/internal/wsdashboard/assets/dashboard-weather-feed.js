@@ -52,10 +52,13 @@
     return out;
   }
   var listeners = new Set(), snapshot = null, flight = null, revision = 0, channel = null;
+  function isLocalViewer() {
+    return !!(W && typeof W.wsIsLocalViewer === "function" && W.wsIsLocalViewer(W.document));
+  }
   function invalidate() { snapshot = null; revision++; return fetchState(); }
   function storage(e) { if (e.key === "ws.weather.config.changed.v1" || e.key === null) invalidate(); }
   function connect() {
-    if (!W) return;
+    if (!W || !isLocalViewer()) return;
     W.addEventListener("storage", storage);
     try { if (W.BroadcastChannel) { channel = new W.BroadcastChannel("ws-weather-config"); channel.onmessage = invalidate; } } catch (_) {}
   }
@@ -64,7 +67,7 @@
     if (channel) { channel.close(); channel = null; }
   }
   function fetchState() {
-    if (!listeners.size || !W || typeof W.fetch !== "function") return Promise.resolve(null);
+    if (!listeners.size || !W || typeof W.fetch !== "function" || !isLocalViewer()) return Promise.resolve(null);
     if (flight) return flight;
     var stamp = revision, tz = "";
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) {}

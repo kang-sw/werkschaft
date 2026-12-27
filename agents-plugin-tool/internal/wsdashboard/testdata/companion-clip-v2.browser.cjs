@@ -50,7 +50,9 @@ function trackErrors(page, label, errors) {
     if (message.type() === 'error') errors.push(label + ' console: ' + message.location().url + ' ' + message.text());
   });
   page.on('response', response => {
-    if (response.status() >= 400) errors.push(label + ' HTTP ' + response.status() + ' ' + new URL(response.url()).pathname);
+    if (response.status() < 400) return;
+    console.log(`HTTP ${response.status()} ${response.url()}`);
+    errors.push(label + ' HTTP ' + response.status() + ' ' + new URL(response.url()).pathname);
   });
 }
 

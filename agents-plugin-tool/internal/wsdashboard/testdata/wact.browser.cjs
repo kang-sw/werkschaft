@@ -18,6 +18,7 @@ const observe = () => new Promise(r=>setTimeout(r,250));
   const host=await context.newPage(), pageErrors=[], consoleErrors=[];
   const trackErrors=p=>{
     p.on('pageerror',e=>pageErrors.push(e.message));
+    p.on('response',r=>{if(r.status()>=400) console.log('HTTP',r.status(),r.url());});
     p.on('console',m=>{
       if(m.type()!=='error') return;
       const t=m.text();

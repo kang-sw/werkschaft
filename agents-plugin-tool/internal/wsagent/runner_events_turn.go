@@ -122,6 +122,10 @@ func (c *conv) stopBgGrace() {
 // beginTurn projects a harness-initiated turn or a standalone prompt after
 // its send succeeds. Ordinary input turns publish their start in kickInput.
 func (c *conv) beginTurn(quiet bool) {
+	c.beginTurnWith(quiet, false)
+}
+
+func (c *conv) beginTurnWith(quiet, internalStart bool) {
 	if !quiet {
 		// Unsolicited starts have no prompt checkpoint to revoke idle.
 		c.holderIdleLine = 0
@@ -132,7 +136,12 @@ func (c *conv) beginTurn(quiet bool) {
 	if c.turn || c.pendingSettlement != nil {
 		return
 	}
+	// A lead turn some other input started supersedes a pending continuation.
+	if wl := c.rec.WSToolLoss; !quiet && c.rec.Lead && !internalStart && !c.isInternalTurn() && wl != nil && (wl.Stage == wsToolLossStageHeld || wl.Stage == wsToolLossStageAttempted) {
+		c.update(func(rec *Record) { noteWSToolLossTurnStart(rec) })
+	}
 	c.prepareTurnGen()
+	c.resetWSToolLossTurn()
 	c.acpRecoveryRetried = false
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
@@ -188,8 +197,14 @@ func (c *conv) beginTurn(quiet bool) {
 				}
 				rec.TurnOpen = true
 				openActivitySegment(rec, nowMs)
+				if internalStart || c.isInternalTurn() {
+					noteWSToolLossInternalTurnStart(rec)
+				} else {
+					noteWSToolLossTurnStart(rec)
+				}
 				c.pendingDuringTurn = false
 			})
+			c.deliverSupersededWSToolLoss()
 		}
 		c.started()
 	}
@@ -379,6 +394,9 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
+	// Read before the reason is dropped and the error rewritten below.
+	c.wsToolLoss.qualified = c.wsToolLossQualifies(turnErr, reason, wasCompactInternal || wasAlarmCheckOnly || compactCommand || wasCompacting)
+	clean := turnErr == "" && reason != wslive.TurnAborted
 	reportable := ran && !keepOpen && !c.replaying && !compactCommand && !wasCompactInternal && (c.rec.Parent == nil || c.rec.TurnOpen)
 	if !reportable || c.rec.Parent == nil {
 		reason = ""
@@ -415,6 +433,7 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 			}
 			return // durable journal recovery owns the next step
 		}
+		c.settleLeadWSToolLoss(c.wsToolLoss.flag, c.wsToolLoss.qualified, clean)
 		// A non-durable failure still needs the turn's cleanup below.
 		// Its kick stays queued behind the outstanding checkpoint.
 		if !wasCompacting && !wasAlarmCheckOnly {

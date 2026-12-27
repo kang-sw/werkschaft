@@ -246,7 +246,9 @@ func (c *conv) noteGenuineSteer() {
 					rec.WorkerTurn = rec.bindCodexTurn(active.ID)
 				}
 				openActivitySegment(rec, startedAt)
+				noteWSToolLossTurnStart(rec)
 			})
+			c.deliverSupersededWSToolLoss()
 		} else if c.codexTurn.HolderID == c.rec.HolderID {
 			c.stampCodexTurn(c.codexTurn.ID)
 		}

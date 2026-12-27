@@ -455,6 +455,7 @@ func (c *conv) settleReplayedTurn() {
 	if c.replayTurnReason == wslive.TurnAborted || c.replayTurnError != "" && c.hasQueuedTaskResume() {
 		c.dropTaskContinuation()
 	}
+	c.wsToolLoss.qualified = c.wsToolLossQualifies(c.replayTurnError, c.replayTurnReason, c.isInternalTurn())
 	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
 	if errText != "" {
 		c.setStatus(func() { c.lastErr = errText })
@@ -556,6 +557,7 @@ func (c *conv) replayDone(lost bool) {
 				c.clearReplayTurn()
 			}
 			c.wrapHold = true
+			c.wsToolLoss.rejoined = true
 			c.setStatus(func() { c.turn = true })
 			c.refreshHolding()
 			if c.codexWorker() {
@@ -589,7 +591,7 @@ func (c *conv) replayDone(lost bool) {
 				// beginTurn clears the reply that quietly replayed records
 				// rebuilt for this same turn; it is kept for its TurnDone.
 				reply := c.reply
-				c.beginTurn(true)
+				c.rejoinTurn(true)
 				c.reply = reply
 			} else if c.replayTurnReason == wslive.TurnAborted && c.replayTurnError == "" && c.hasReplayContinuation() {
 				// Leave TurnOpen intact. The normal kick below owns queued
@@ -619,12 +621,15 @@ func (c *conv) replayDone(lost bool) {
 		} else if deadACPFailure(c.proc) == nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: records of holder %s left its ring before this daemon replayed them, with no turn boundary after them; the turn is taken as running and nothing is submitted until the harness ends one\n", c.rec.ReplyID, c.rec.HolderID)
 			c.wrapHold = true
-			c.beginTurn(false)
+			c.rejoinTurn(false)
 			c.probeWrapHold()
 		}
 	} else if trimmed {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: records of holder %s left its ring before this daemon replayed them; all of them precede the open turn\n", c.rec.ReplyID, c.rec.HolderID)
 	}
+	// Before the restart checks below, which read the broken servers.
+	c.settleReplayedLeadWSToolLoss()
+	c.rejoinWSToolLoss()
 	if c.recoverACPAfterReplay() {
 		return
 	}

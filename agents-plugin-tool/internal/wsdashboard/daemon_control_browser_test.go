@@ -38,6 +38,7 @@ func TestDaemonControlBrowser(t *testing.T) {
 	}
 
 	wstestutil.RequirePlaywright(t)
+	ensurePlaywrightBrowsersPath(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if realHome, err := os.UserHomeDir(); err == nil && realHome != "" {
 			for _, candidate := range []string{
@@ -62,7 +63,9 @@ func TestDaemonControlBrowser(t *testing.T) {
 	t.Setenv(DaemonScreenshotPlaywrightModuleEnv, "")
 	wsdevassets.Revert()
 
+	backend, _ := workflowModeTestBackend(t)
 	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Config = backend
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"

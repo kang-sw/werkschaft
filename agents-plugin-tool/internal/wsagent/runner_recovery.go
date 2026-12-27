@@ -302,6 +302,9 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 			})
 		}
 	}
+	if c.wsToolLossEnabled() && slices.Contains(c.mcpBroken, ReservedMCPServer) && (c.turn || c.mcpInitToolsMissing[ReservedMCPServer]) {
+		c.wsToolLoss.flag = true
+	}
 	c.syncHost(false)
 	c.changed(false)
 	c.mcpLiveOK = nil

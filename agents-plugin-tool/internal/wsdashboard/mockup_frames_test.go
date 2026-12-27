@@ -19,7 +19,7 @@ func TestMockupFrameMountUnmountReuseAndSearch(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "frameUnband", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext")
 	runNode(t, "mockup frame lifecycle", frameDOM+`
 var mockupChanges = null;
 function isFrame(n, kind) { return n.classList.contains("doc-frame") && (!kind || n.tagName === kind); }

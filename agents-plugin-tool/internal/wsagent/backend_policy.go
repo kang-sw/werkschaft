@@ -287,6 +287,12 @@ type LifecyclePolicy struct {
 	// absent: its slotCredGen composes the key-change-only OpenRouter generation
 	// and OpenRouterKeyChanged drains its shards and wakes stale leads.
 	SharedOpenRouterFallback bool
+	// WSToolLossRecovery marks a backend whose turns can settle cleanly after
+	// losing the reserved ws MCP server's tools across a daemon reload. The
+	// runner holds reportable TurnDone mail, restarts the process, sends at
+	// most one automatic continuation per outage, and appends a daemon warning
+	// on fallback delivery.
+	WSToolLossRecovery bool
 }
 
 // supervisorIneligible reports whether harness's backend registration (the

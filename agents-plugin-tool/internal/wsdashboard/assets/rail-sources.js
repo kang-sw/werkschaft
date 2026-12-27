@@ -21,6 +21,17 @@
       for (var label of src.labels) if (label) yield label;
     }
   }
+  // Rows held by cold folds, for readers that only need to know which session
+  // sits where: ids come from the stored keys and no row is materialized.
+  function foldedSessions(root) {
+    var out = [];
+    Array.prototype.forEach.call(root.querySelectorAll(".rsessions"), function (box) {
+      (hoverSources.get(box) || []).forEach(function (src) {
+        if (src.cls === "rended") src.keys.forEach(function (id) { out.push({ rid: id, box: box }); });
+      });
+    });
+    return out;
+  }
   function hoverStrip(root) {
     Array.prototype.forEach.call(root.querySelectorAll(".rended"), function (src) {
       // An outer fold owns its entire cold subtree.
@@ -293,6 +304,7 @@
   Object.assign(window.WsRail, {
     hoverUpdates: hoverUpdates,
     foldedLabels: foldedLabels,
+    foldedSessions: foldedSessions,
     rowInputFull: rowInputFull,
     rowInputPatch: rowInputPatch,
     rowInputHTML: rowInputHTML,

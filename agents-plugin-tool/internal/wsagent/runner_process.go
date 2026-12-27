@@ -845,6 +845,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			if attach {
 				c.clearReplay()
 				c.replaying, c.seq = true, rec.HolderSeq
+				c.wsToolLoss = wsToolLossState{attachSeq: rec.HolderSeq}
 				c.resetCodexTurn()
 				// Hold runner events until ownership and downgrade reconciliation
 				// finish; Scan may already be delivering buffered output.

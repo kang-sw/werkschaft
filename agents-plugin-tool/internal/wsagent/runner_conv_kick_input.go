@@ -612,6 +612,11 @@ func (c *conv) kickInput() {
 				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
+			if cmd != nil && cmd.Name == "compact" {
+				noteWSToolLossInternalTurnStart(rec)
+			} else {
+				noteWSToolLossTurnStart(rec)
+			}
 		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
@@ -716,6 +721,7 @@ func (c *conv) kickInput() {
 		c.owned.persistent.prompt = ""
 	}
 	c.turnMark, c.reply = mark, ""
+	c.resetWSToolLossTurn()
 	c.snapshotBoardRevision()
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted
@@ -747,8 +753,14 @@ func (c *conv) kickInput() {
 				rec.TurnOpen = true
 				openActivitySegment(rec, startedAt)
 			}
+			if cmd != nil && cmd.Name == "compact" {
+				noteWSToolLossInternalTurnStart(rec)
+			} else {
+				noteWSToolLossTurnStart(rec)
+			}
 		})
 	}
+	c.deliverSupersededWSToolLoss()
 	// Clear derived holding when a turn starts; Turn 2 supersedes any
 	// earlier idle state without retaining an interim held turn. This
 	// runs only after the checkpoint above published TurnOpen (held and

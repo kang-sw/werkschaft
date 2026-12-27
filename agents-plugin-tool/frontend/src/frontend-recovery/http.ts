@@ -1,11 +1,12 @@
-import { hidden } from "./capture.ts";
+import { hidden, type RecoveryWindow } from "./capture.ts";
 import type { Journal } from "./journal.ts";
 import { bytes, MAX_BYTES, sanitize, type Breadcrumb, type Kind } from "./wire.ts";
 
 export const endpoint = "/api/frontend-errors";
 
-function localFetch(w: Window) {
+function localFetch(w: RecoveryWindow) {
   try {
+    if (typeof w.wsIsLocalViewer !== "function" || !w.wsIsLocalViewer(w.document)) return;
     const url = new URL(w.location.href);
     if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
         !["http:", "https:"].includes(url.protocol)) return;
@@ -16,7 +17,7 @@ function localFetch(w: Window) {
 
 type Pending = { entry: Breadcrumb; stack?: string; urgent: boolean };
 
-export function createReports(w: Window, journal: Journal) {
+export function createReports(w: RecoveryWindow, journal: Journal) {
   const post = localFetch(w);
   const pending = new Map<Kind, Pending>();
   const last = new Map<Kind, number>();

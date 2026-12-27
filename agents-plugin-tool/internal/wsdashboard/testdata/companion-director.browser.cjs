@@ -9,7 +9,6 @@ const [base, packID, control] = process.argv.slice(2);
   try {
     const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
     await context.route(base + '/tracker/stores', route => route.fulfill({ json: { rev: 1, stores: [] } }));
-    await context.route(base + '/api/locks', route => route.fulfill({ json: { hosts: [], active: [], recent: [] } }));
     await context.route(base + '/favicon.ico', route => route.fulfill({ status: 204 }));
     await context.addInitScript(() => {
       if (self !== top) return;
@@ -19,7 +18,11 @@ const [base, packID, control] = process.argv.slice(2);
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+    page.on('response', response => {
+      if (response.status() < 400) return;
+      console.log(`HTTP ${response.status()} ${response.url()}`);
+      errors.push(`HTTP ${response.status()} ${response.url()}`);
+    });
     await page.goto(base + '/s/alpha01');
     await page.frameLocator('.sframe.on').locator('#grid').waitFor();
     await page.evaluate(id => {

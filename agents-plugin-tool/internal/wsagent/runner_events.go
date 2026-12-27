@@ -126,7 +126,7 @@ func (c *conv) handle(ev Event) {
 	// A continuation can be accepted while the command's last holder
 	// line is still open. On rejoin that line is buffered as live output.
 	// Keep its other effects, but it cannot start, answer or end this task.
-	beforeTask := c.rec.Parent != nil && (quiet || c.replaying && ev.Seq != 0) && ev.Seq <= c.rec.TurnStartSeq
+	beforeTask := c.rec.Parent != nil && (quiet || c.replaying && ev.Seq != 0) && ev.Seq <= c.taskReplayFloor()
 	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
 		c.compactCommand = false
 		c.stopCompactWatchdog()
@@ -139,6 +139,7 @@ func (c *conv) handle(ev Event) {
 			}
 		}()
 	}
+	c.noteWSToolLoss(ev, beforeTask)
 	c.noteCodexTurn(ev, beforeTask)
 	// The first turn boundary replayed after a loss tells whether the open
 	// turn's start survived: a start, or anything from before the task, means
@@ -418,7 +419,7 @@ func (c *conv) handle(ev Event) {
 			c.wrapTurnSeen = true
 			c.clearReplayTurn()
 		}
-		c.beginTurn(quiet)
+		c.beginTurnWith(quiet, ev.TurnStartCompact)
 		c.adoptCodexTurn(ev)
 	case ev.TurnEnd:
 		if !c.replaying {

@@ -164,7 +164,7 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			}
 			// A compaction is a turn of its own when no send started it.
 			if l.Status == "compacting" {
-				out = append(out, Event{TurnStart: true}, Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}})
+				out = append(out, Event{TurnStart: true, TurnStartCompact: true}, Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}})
 			}
 			return out
 		case "background_tasks_changed":
@@ -432,6 +432,14 @@ func (m *claudeMapper) leadInit(init claudeInit, replies lineReplies, replayInit
 // absent keeps that connected status back: it would clear the broken
 // server before the forced check could see the evicted table.
 func (m *claudeMapper) initMCPEvents(init claudeInit, replayInit bool) []Event {
+	for _, tool := range init.Tools {
+		if claudeMCPServer(tool) == ReservedMCPServer {
+			if m.initWSToolsSeen == nil {
+				m.initWSToolsSeen = map[string]bool{}
+			}
+			m.initWSToolsSeen[tool] = true
+		}
+	}
 	state := m.initWSTools(init, replayInit)
 	out := claudeMCPEvents(init)
 	if state == initWSToolsMissing && len(out) > 0 {

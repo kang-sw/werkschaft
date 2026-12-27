@@ -142,6 +142,7 @@ class FakeEvent {
 
 function createEnv(sharedTop) {
   const root = new FakeElement('html');
+  root.setAttribute('data-sysopen', '1');
   const composer = new FakeElement('div', 'composer', 'composer');
   const field = new FakeElement('div', '', 'cfield');
   const ctext = new FakeElement('textarea', 'ctext');
@@ -239,6 +240,7 @@ function createEnv(sharedTop) {
   const origGetById = doc.getElementById;
   doc.getElementById = () => null;
   windowObj.__wsVoiceNativeNoAuto = true;
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-frontend-capture.js'), ctx);
   vm.runInContext(voicePttJS, ctx);
   vm.runInContext(voiceJS, ctx);
   vm.runInContext(voiceNativeJS, ctx);

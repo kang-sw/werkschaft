@@ -30,6 +30,7 @@ export interface RecoveryWindow extends Window {
   WsFrontendLog?: Capture;
   WsFrontendRecoveryBanner?: { show(): void };
   werkschaftFrontendLog?: { mirror(batch: Batch): void };
+  wsIsLocalViewer?: (doc?: Document) => boolean;
 }
 
 // A cached session can be hidden by the shell while the tab stays visible.

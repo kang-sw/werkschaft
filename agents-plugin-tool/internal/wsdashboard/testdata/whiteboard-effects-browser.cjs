@@ -53,6 +53,7 @@ async function until(check, message) {
       });
       const tab = await context.newPage();
       tab.on('pageerror', e => errors.push(e.message));
+      tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
       tab.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
       tab.on('request', r => {
         requests.push({ method: r.method(), url: r.url() });

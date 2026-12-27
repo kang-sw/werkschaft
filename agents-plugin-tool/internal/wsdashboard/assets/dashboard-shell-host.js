@@ -140,6 +140,10 @@
   }
   function shSettingsView() {
     var r = region("rail");
+    function folderOf(node) {
+      var wt = node.closest(".rwt"), repo = wt && wt.querySelector("[data-scope-entry='repo']");
+      return repo ? repo.dataset.settingsTarget : "";
+    }
     var model = r ? q(".rws", r).map(function (ws) {
       var project = ws.querySelector(".wsbar [data-scope-entry='project']");
       return {
@@ -150,9 +154,11 @@
         }),
         sessions: q(".rs[data-rid]", ws).map(function (row) {
           var gear = q("[data-scope-entry='session']", row).filter(function (g) { return g.closest(".rs") === row; })[0];
-          var wt = row.closest(".rwt"), repo = wt && wt.querySelector("[data-scope-entry='repo']");
-          return {rid: row.getAttribute("data-rid"), live: !!gear, worktree: gear ? gear.dataset.settingsWorktree : repo ? repo.dataset.settingsTarget : ""};
-        })
+          return {rid: row.getAttribute("data-rid"), live: !!gear, worktree: gear ? gear.dataset.settingsWorktree : folderOf(row)};
+        }).concat((window.WsRail?.foldedSessions(ws) || []).map(function (s) {
+          // Folded rows are archived or ended, never live.
+          return {rid: s.rid, live: false, worktree: folderOf(s.box)};
+        }))
       };
     }) : [];
     return window.WsShell.settingsView(model, rid, location.pathname);

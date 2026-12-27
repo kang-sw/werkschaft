@@ -48,24 +48,36 @@ const [base, updates] = process.argv.slice(2);
     });
     assert.equal(await page.evaluate(() => window.unchangedTopic === document.querySelector('section.topic[data-topic="topic-001"]')), true, 'unchanged topic keeps its DOM node');
     assert(events.some(e => e.event === 'board-topics' && e.data.topics.length === 1), 'one-topic edit arrives as one unit');
-    const signature = page => page.locator('section.topic').evaluateAll(nodes => nodes.map(n => ({
-      key: n.dataset.topic, hash: n.dataset.th,
-      text: [...n.querySelectorAll('.entry-text')].map(e => e.textContent),
-      docs: [...n.querySelectorAll('.doc-frame')].map(e => e.getAttribute('data-srcdoc') || e.getAttribute('srcdoc'))
+    const identity = page => page.locator('section.topic').evaluateAll(nodes => nodes.map(n => ({
+      key: n.dataset.topic, hash: n.dataset.th
     })));
+    // Offscreen bodies are released and re-filled on approach, so each
+    // topic's text is compared only once it has been scrolled into view.
+    const body = async (page, key) => {
+      const topic = page.locator(`section.topic[data-topic="${key}"]`);
+      await topic.scrollIntoViewIfNeeded();
+      await page.waitForFunction(k => {
+        const n = document.querySelector(`section.topic[data-topic="${k}"]`);
+        return !!n && !!n.querySelector('.entry-text') && !!n.querySelector('.doc-frame');
+      }, key);
+      return topic.evaluate(n => ({
+        text: [...n.querySelectorAll('.entry-text')].map(e => e.textContent),
+        docs: [...n.querySelectorAll('.doc-frame')].map(e => e.getAttribute('data-srcdoc') || e.getAttribute('srcdoc'))
+      }));
+    };
     const fresh = await context.newPage();
     await fresh.goto(url);
     const freshPage = await sessionFrame(fresh);
     await freshPage.locator('section.topic').nth(111).waitFor({ state: 'attached' });
-    // A fresh page attaches every topic before it hydrates the deferred tail,
-    // so compare once that hydration settles rather than at first attach.
-    const streamed = await signature(page);
-    await freshPage.waitForFunction(want => JSON.stringify([...document.querySelectorAll('section.topic')].map(n => ({
-      key: n.dataset.topic, hash: n.dataset.th,
-      text: [...n.querySelectorAll('.entry-text')].map(e => e.textContent),
-      docs: [...n.querySelectorAll('.doc-frame')].map(e => e.getAttribute('data-srcdoc') || e.getAttribute('srcdoc'))
-    }))) === JSON.stringify(want), streamed, { timeout: 15000 }).catch(() => {});
-    assert.deepEqual(streamed, await signature(freshPage), 'streamed board matches a fresh full render');
+    const streamed = await identity(page);
+    assert.equal(streamed.length, 112, 'every topic is compared');
+    assert.deepEqual(streamed, await identity(freshPage), 'streamed board matches a fresh full render: keys and hashes');
+    for (const { key } of streamed) {
+      await tab.bringToFront();
+      const want = await body(page, key);
+      await fresh.bringToFront();
+      assert.deepEqual(want, await body(freshPage, key), `streamed board matches a fresh full render: ${key}`);
+    }
     await capture(tab, 'browser-after.png');
     await capture(fresh, 'browser-fresh.png');
     assert.deepEqual(errors, [], 'no page errors');

@@ -28,7 +28,11 @@ const source = "var auEpoch = 0;" +
   between(readAssetSource("wsdashboard", "dashboard-audit.js"), "  function auLookupCall(", "\n  function auAutoEventTab(") +
   between(audit, "    function auDirectItems(el) {", "\n    function auRenderedOwners(") + "\n" +
   between(audit, "    function auInlineJSON(url) {", "\n    doc.addEventListener(\"ws-approval-rows-changed\"") + "\n" +
+  between(conv, "  function entriesBox() {", "\n  function frag(") + "\n" +
+  between(conv, "  function convoEntrySpacer(", "\n  function convoEntryOwner(") + "\n" +
   between(conv, "  function entryKeys(box) {", "\n  // gapped reports") +
+  // Residency rolling is out of scope; 60 rows are far below its cap.
+  "\nvar convoEntryHTML = null; function queueConvoResidency() {}" +
   "\n;return { mergeEntries: mergeEntries, swapConvLive: swapConvLive };";
 
 (async () => {

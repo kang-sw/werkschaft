@@ -436,7 +436,9 @@ test("hosted pill measurements publish after readers and retained steps stop at 
     Object.defineProperty(E.prototype,'parentNode',{get:function(){return this.parent;}});
     E.prototype.removeChild=function(n){this.children.splice(this.children.indexOf(n),1);n.parent=null;};
   `,c);
-  c.window.wsReadPhase=f=>reads.push(f);c.window.wsWritePhase=f=>writes.push(f);
+  const keys=new Map();
+  c.window.wsReadPhase=f=>reads.push(f);
+  c.window.wsWritePhase=(f,o)=>{keys.set(f,o&&o.key);writes.push(f);};
   vm.runInContext(source('pill.js',true),c);
   while(reads.length)reads.shift()();
   const before=vm.runInContext('JSON.stringify(shown(pill(0)))',c);
@@ -449,7 +451,10 @@ test("hosted pill measurements publish after readers and retained steps stop at 
   vm.runInContext(source('pill.js',true),c);
   c.window.wbPill.off();while(reads.length)reads.shift()();
   assert.equal(c.host.children.length,0,'retained setup observes cancellation');
-  assert.equal(writes.length,0);
+  // The pill source bundles pill-pager.js, a separate surface that wbPill.off
+  // does not own: its initial scan and measure commit stay queued here.
+  const pagerKeys=new Set(['ask-pager-scan','ask-jump-commit']);
+  assert.equal(writes.filter(f=>!pagerKeys.has(keys.get(f))).length,0);
 });
 
 test("mermaid processed pre bypasses admission/spinner across reset, preserves mid-load guard, and unwatches sync onChange",()=>{

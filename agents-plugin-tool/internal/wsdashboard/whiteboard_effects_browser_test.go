@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -98,12 +100,25 @@ func TestWhiteboardEffectsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	cache, config := t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cache)
+	t.Setenv("WS_CONFIG_HOME", config)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	backend, _ := workflowModeTestBackend(t)
+	backend.Options = wsconfig.Options{CacheHome: cache, ConfigHome: config}
+	// The project snapshot reads every live session; an empty available layer
+	// serves it without sharing the store's maps across requests.
+	backend.Session = func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool) {
+		return wsconfigservice.SessionLayer{}, nil, "", true
+	}
 	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
 	// Rail repository recognition needs no Git process or real repository.
-	if err := os.Mkdir(filepath.Join(f.project, ".git"), 0o700); err != nil {
+	for _, dir := range []string{".git/objects", ".git/refs"} {
+		if err := os.MkdirAll(filepath.Join(f.project, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.project, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"effectsession", "othersession", "createdsession"} {
@@ -127,6 +142,7 @@ func TestWhiteboardEffectsBrowser(t *testing.T) {
 		o.noGitBadge = true
 		o.Agents = agents
 		o.Tracker = &fakeTracker{}
+		o.Config = backend
 		o.Support = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/support/choices" {
 				http.NotFound(w, r)
@@ -136,6 +152,7 @@ func TestWhiteboardEffectsBrowser(t *testing.T) {
 			_, _ = w.Write([]byte(`{"harnesses":[{"harness":"claude","available":true,"models":[{"id":"fixture-model"}],"efforts":["default"]},{"harness":"pi","available":true,"models":[{"id":"fixture-model"}],"efforts":["default"]}]}`))
 		})
 	})
+	bindGalleryShellServices(t, f.d)
 	t.Cleanup(agents.Close) // Release a held synthetic response before d.Close.
 	f.base = endpointURL(f.d.Endpoint(), "")
 	if u, err := url.Parse(f.base); err != nil || u.Port() == "29417" {

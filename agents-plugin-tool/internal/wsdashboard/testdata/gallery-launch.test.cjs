@@ -33,7 +33,8 @@ class El {
 function load() {
   global.document = { createElement: t => new El(t), querySelector: sel => (global.document.mounted || []).includes(sel) ? new El('button') : null };
   const frames = new Map(); let frameID = 0;
-  global.window = {wsLayoutPhaseAssert:"throw", setTimeout: fn => setImmediate(fn),
+  global.window = {document: global.document, wsLayoutPhaseAssert:"throw", setTimeout: fn => setImmediate(fn),
+    addEventListener() {},
     requestAnimationFrame: fn => { frames.set(++frameID, fn); return frameID; },
     cancelAnimationFrame: id => frames.delete(id),
     runFrames() { const batch = [...frames.values()]; frames.clear(); batch.forEach(fn => fn()); },
@@ -43,6 +44,7 @@ function load() {
       await new Promise(setImmediate); this.runFrames();
       await new Promise(setImmediate); this.runFrames();
     }};
+  require('node:vm').runInNewContext(fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-frontend-capture.js'), 'utf8'), {window:global.window, document: {addEventListener() {}}});
   require('node:vm').runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/layout-phase.js'), 'utf8'), {window:global.window, setTimeout, clearTimeout});
   require('node:vm').runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../wswhiteboard/assets/activity-lease.js'), 'utf8'), {window:global.window});
   delete require.cache[require.resolve("../assets/dashboard-weather-feed.js")];
@@ -513,6 +515,7 @@ function scenery(plus = true, saved = null, loader, weather) {
   }
   host.classList = { contains: c => plus && c === 'gal-plus' };
   host.closest = () => gal; host.setAttribute('data-active', '');
+  root.setAttribute('data-sysopen', '1');
   global.document.documentElement = root;
   global.localStorage = { getItem: k => (reads.push(k), saved), setItem: (k,v) => writes.push([k,v]) };
   global.window.MutationObserver = class {
@@ -1061,9 +1064,14 @@ test('a stored ground id that no longer exists reads as pasture without rewritin
 test('weather feed shares one flight, replays cache, invalidates and stops at zero subscribers', async () => {
   const vm = require('node:vm'), channels = [], events = new Map();
   let calls = 0, raw = {enabled:true,wmoCode:63};
-  const w = { addEventListener:(k,f)=>events.set(k,f), removeEventListener:k=>events.delete(k),
+  const doc = { documentElement: { hasAttribute: name => name === 'data-sysopen' } };
+  const w = { document: doc, addEventListener:(k,f)=>events.set(k,f), removeEventListener:k=>events.delete(k),
     fetch:async()=>{ calls++; return {ok:true,json:async()=>raw}; },
     BroadcastChannel:class { constructor(name) { this.name=name; channels.push(this); } close() { this.closed=true; } } };
+  const captureCode = fs.readFileSync(path.join(__dirname,'../assets/dashboard-frontend-capture.js'),'utf8');
+  const capWin = { document: doc, addEventListener() {} };
+  vm.runInNewContext(captureCode, {window:capWin, document:{addEventListener(){}}});
+  w.wsIsLocalViewer = capWin.wsIsLocalViewer;
   const code = fs.readFileSync(path.join(__dirname,'../assets/dashboard-weather-feed.js'),'utf8');
   vm.runInNewContext(code, {window:w,Intl});
   const feed = w.WsWeatherFeed, left = [], right = [];
@@ -1090,6 +1098,31 @@ test('weather feed shares one flight, replays cache, invalidates and stops at ze
   mode = 'reject'; await feed.refresh(); await new Promise(setImmediate);
   assert.equal(errs.at(-1).adapted, null); assert.equal(errs.at(-1).error, true);
   u();
+  feed._resetForTest();
+});
+
+test('weather feed skips /api/weather/state and listeners for non-local viewers', async () => {
+  const vm = require('node:vm'), channels = [], events = new Map();
+  let calls = 0;
+  const doc = { documentElement: { hasAttribute: () => false } };
+  const w = { document: doc, addEventListener:(k,f)=>events.set(k,f), removeEventListener:k=>events.delete(k),
+    fetch:async()=>{ calls++; return {ok:true,json:async()=>({enabled:true,wmoCode:63})}; },
+    BroadcastChannel:class { constructor(name) { this.name=name; channels.push(this); } close() { this.closed=true; } } };
+  const captureCode = fs.readFileSync(path.join(__dirname,'../assets/dashboard-frontend-capture.js'),'utf8');
+  const capWin = { document: doc, addEventListener() {} };
+  vm.runInNewContext(captureCode, {window:capWin, document:{addEventListener(){}}});
+  w.wsIsLocalViewer = capWin.wsIsLocalViewer;
+  const code = fs.readFileSync(path.join(__dirname,'../assets/dashboard-weather-feed.js'),'utf8');
+  vm.runInNewContext(code, {window:w,Intl});
+  const feed = w.WsWeatherFeed, seen = [];
+  const off = feed.subscribe(s => seen.push(s));
+  await new Promise(setImmediate);
+  await feed.refresh();
+  assert.equal(calls, 0);
+  assert.equal(channels.length, 0);
+  assert.equal(events.size, 0);
+  assert.deepEqual(seen, []);
+  off();
   feed._resetForTest();
 });
 

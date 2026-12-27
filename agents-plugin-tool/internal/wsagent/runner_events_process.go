@@ -452,6 +452,7 @@ func (c *conv) settleInterruptedCut() {
 // continuation (interruptRetiredSummary).
 func (c *conv) requestStop(reason string) {
 	if c.retiredSummaryPending() {
+		c.cancelPendingWSToolLoss()
 		c.interruptRetiredSummary()
 		return
 	}
@@ -717,7 +718,7 @@ func (c *conv) finishedIdleChild() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	if rec.TurnOpen || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
+	if rec.TurnOpen || rec.WSToolLoss != nil || len(rec.Queued) != 0 || len(rec.Mail) != 0 || len(rec.Reports) != 0 {
 		return false
 	}
 	// keepsAwakeLocked without its background count: idleNow above already
@@ -863,6 +864,7 @@ func (c *conv) checkInterrupt() {
 	if err != nil || len(recs) == 0 {
 		return
 	}
+	c.cancelPendingWSToolLoss()
 	if p := c.summaryPending; p != nil && p.retired {
 		c.interruptRetiredSummary()
 		if !c.wrapHold {
@@ -915,6 +917,7 @@ func (c *conv) cancelTurn() (bool, error) {
 	if c.hasQuotaContinuation() {
 		c.cancelQuotaContinuation(false)
 	}
+	hadWSToolLoss := c.cancelPendingWSToolLoss()
 	// Cancel queued intent before interrupting an ordinary turn: its eventual
 	// settlement must not dispatch a self-queued compact or continuation.
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
@@ -1022,7 +1025,7 @@ func (c *conv) cancelTurn() (bool, error) {
 		return true, nil
 	}
 	if !c.turn || c.proc == nil {
-		return hadCompactIntent, nil
+		return hadCompactIntent || hadWSToolLoss, nil
 	}
 	c.interruptAsked = true
 	if issued {

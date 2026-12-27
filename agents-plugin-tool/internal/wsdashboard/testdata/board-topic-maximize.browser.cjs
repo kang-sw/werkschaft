@@ -22,6 +22,7 @@ const frames = (page, n = 4) => page.evaluate(
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    page.on('response', r => { if (r.status() >= 400) console.log(`HTTP ${r.status()} ${r.url()}`); });
     await context.addInitScript(() => {
       const Socket = window.WebSocket;
       window.pageSockets = [];
@@ -67,23 +68,46 @@ const frames = (page, n = 4) => page.evaluate(
       };
     }, topicName);
 
-    // Ensure max-10 is tall (wait for its sandboxed doc-frame height report, or
-    // boost its body block height deterministically if iframe is short).
+    // A topic's geometry is settled once its body is loaded (not a stub) and its
+    // box and the board scroll hold still across consecutive frames.
+    async function settled(name) {
+      await page.waitForFunction((name) => {
+        const bcol = document.getElementById('bcol');
+        const sec = bcol.querySelector(`section.topic[data-topic="${name}"]`);
+        if (!sec || sec.hasAttribute('data-wb-stub') || sec.hasAttribute('data-wb-virtual')) return false;
+        const now = [name, bcol.scrollTop, sec.offsetTop, sec.offsetHeight].join();
+        const last = window.testSettle;
+        window.testSettle = last && last.now === now ? { now, frames: last.frames + 1 } : { now, frames: 0 };
+        return window.testSettle.frames >= 20;
+      }, name, { polling: 'raf' });
+    }
+
+    // Wait for the topic body, then make the card taller with a spacer the
+    // ResizeObserver step below can grow.
     async function ensureTallTopic(name, minHeight) {
-      await page.evaluate(({ name, minHeight }) => {
+      await page.evaluate((name) => {
         const sec = document.querySelector(`#bcol section.topic[data-topic="${name}"]`);
         if (!sec) throw new Error('missing topic ' + name);
         window.WsBoardAnchor.select(sec, { smooth: false });
-        if (sec.offsetHeight < minHeight) {
-          const pad = document.createElement('div');
-          pad.className = 'test-tall-spacer';
-          pad.style.height = minHeight + 'px';
-          pad.textContent = 'Tall topic content ' + name;
-          const head = sec.querySelector(':scope > .tophead');
-          sec.insertBefore(pad, head ? head.nextSibling : null);
-        }
+      }, name);
+      await settled(name);
+      await page.evaluate(({ name, minHeight }) => {
+        const sec = document.querySelector(`#bcol section.topic[data-topic="${name}"]`);
+        const pad = document.createElement('div');
+        pad.className = 'test-tall-spacer';
+        pad.style.height = minHeight + 'px';
+        pad.textContent = 'Tall topic content ' + name;
+        const head = sec.querySelector(':scope > .tophead');
+        sec.insertBefore(pad, head ? head.nextSibling : null);
       }, { name, minHeight });
-      await frames(page, 6);
+      await settled(name);
+    }
+
+    // The topic toolbar stays collapsed until the pointer is over its head.
+    async function clickTool(name, button) {
+      const head = page.locator(`#bcol section.topic[data-topic="${name}"] > .tophead`);
+      await head.hover();
+      await head.locator(`.tbar > .wb-tbar-actions > .${button}`).click();
     }
 
     await ensureTallTopic('max-10', 2200);
@@ -101,10 +125,11 @@ const frames = (page, n = 4) => page.evaluate(
     // Scroll upward in steps until max-10 is mounted in window and centered mid-card.
     for (let step = 0; step < 30; step++) {
       const st = await snapshot('max-10');
-      if (typeof st.posY === 'number' && st.offWindow === null) break;
+      if (typeof st.posY === 'number' && st.offWindow === null && st.intersects) break;
       await col.evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - 800); });
       await frames(page, 2);
     }
+    await settled('max-10');
     await page.evaluate(() => {
       const bcol = document.getElementById('bcol');
       const sec = bcol.querySelector('section.topic[data-topic="max-10"]');
@@ -127,7 +152,7 @@ const frames = (page, n = 4) => page.evaluate(
     // Maximize -> trigger settle() while maximized -> restore (both button and Escape).
     for (const exit of ['button', 'Escape']) {
       const pre = await snapshot('max-10');
-      await page.locator('#bcol section.topic[data-topic="max-10"] > .tophead .tbar > .d-max').click();
+      await clickTool('max-10', 'd-max');
       await page.waitForFunction(() => document.querySelector('section.topic[data-topic="max-10"]').hasAttribute('data-max'));
       await frames(page, 3);
 
@@ -142,7 +167,7 @@ const frames = (page, n = 4) => page.evaluate(
       assert.ok(whileMax.rectH < pre.laidH - 500, 'maximized fixed sheet box is viewport-bounded: ' + JSON.stringify({ pre, whileMax }));
 
       if (exit === 'button') {
-        await page.locator('section.topic[data-topic="max-10"] > .tophead .tbar > .d-min').click();
+        await clickTool('max-10', 'd-min');
       } else {
         await page.keyboard.press('Escape');
       }
@@ -170,7 +195,7 @@ const frames = (page, n = 4) => page.evaluate(
 
     // --- Case 2: SSE board update shifts runway / modifies topic while maximized ---
     const preSse = await snapshot('max-10');
-    await page.locator('#bcol section.topic[data-topic="max-10"] > .tophead .tbar > .d-max').click();
+    await clickTool('max-10', 'd-max');
     await page.waitForFunction(() => document.querySelector('section.topic[data-topic="max-10"]').hasAttribute('data-max'));
     await frames(page, 2);
 
@@ -196,7 +221,7 @@ const frames = (page, n = 4) => page.evaluate(
     assert.ok(sseSent, 'delivered SSE board update while topic was maximized');
     await frames(page, 4);
 
-    await page.locator('section.topic[data-topic="max-10"] > .tophead .tbar > .d-min').click();
+    await clickTool('max-10', 'd-min');
     await page.waitForFunction(() => !document.querySelector('section.topic[data-topic="max-10"]').hasAttribute('data-max'));
     await frames(page, 3);
 
@@ -251,10 +276,10 @@ const frames = (page, n = 4) => page.evaluate(
     assert.ok(preTop.posY < 5000, 'precondition: top-of-board topic posY << 50000: ' + JSON.stringify(preTop));
     assert.equal(preTop.midHitTopic, 'max-02', 'precondition: mid-viewport hits max-02');
 
-    await page.locator('#bcol section.topic[data-topic="max-02"] > .tophead .tbar > .d-max').click();
+    await clickTool('max-02', 'd-max');
     await page.waitForFunction(() => document.querySelector('section.topic[data-topic="max-02"]').hasAttribute('data-max'));
     await frames(page, 2);
-    await page.locator('section.topic[data-topic="max-02"] > .tophead .tbar > .d-min').click();
+    await clickTool('max-02', 'd-min');
     await page.waitForFunction(() => !document.querySelector('section.topic[data-topic="max-02"]').hasAttribute('data-max'));
     await frames(page, 3);
 

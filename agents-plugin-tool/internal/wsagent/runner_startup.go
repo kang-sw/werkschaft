@@ -342,7 +342,7 @@ func (r *Runner) historicalSettledAssociationBase(rec Record) bool {
 		rec.TurnOpen || rec.DurableTurn != nil || len(rec.DurableSteers) != 0 ||
 		rec.PendingCompaction != nil || rec.QuotaContinuation != nil ||
 		rec.BoardSidecarRequest != "" || rec.UnansweredInputs != nil ||
-		rec.CloseAfterReport || rec.DeadBindingClosure != nil ||
+		rec.CloseAfterReport || rec.DeadBindingClosure != nil || rec.WSToolLoss != nil ||
 		len(rec.Mail) != 0 || len(rec.Queued) != 0 || len(rec.Reports) != 0 ||
 		len(rec.Steered) != 0 || len(rec.DurableInboxClaims) != 0 {
 		return false
