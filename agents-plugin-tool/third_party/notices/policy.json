@@ -210,7 +210,7 @@
       "component": "Earth climate table (earth-climate-v1): CRU TS v4.09, CRU CL 2.0, and NOAA ETOPO 2022 data",
       "spdx": "NOASSERTION",
       "covers": "agents-plugin-tool/internal/wsdashboard/earth-climate-v1.bin.gz",
-      "note": "Data with differing CRU terms: CRU TS v4.09 pages state OGL v3.0 versus ODbL/DbCL share-alike, and CRU CL 2.0 has no separate licence stated. Public distribution remains pending clearance."
+      "note": "Mixed sources retain NOASSERTION: the derived database is read under ODbL 1.0 and its contents under DbCL 1.0, while CRU TS v4.09 pages retain differing OGL v3.0 versus ODbL/DbCL terms and CRU CL 2.0 has no separate licence stated. See the source notice for the interpretation and links; this is not legal assurance."
     },
     {
       "path": "agents-plugin-tool/internal/wsdashboard/assets/lucide/LICENSE",
