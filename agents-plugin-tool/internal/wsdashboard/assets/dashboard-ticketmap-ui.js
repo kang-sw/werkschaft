@@ -58,7 +58,6 @@
       E.qc = el("span", "d-tm-qc");
       E.qc.id = "tmqc";
       hc.appendChild(E.qc);
-      hc.appendChild(kbd("/"));
       search.appendChild(hc);
       r1.appendChild(search);
       E.pills = el("div", "d-tm-pills");
@@ -138,7 +137,7 @@
       E.scope.appendChild(el("i", "d-tm-scdot"));
       E.scope.appendChild(el("span", "d-tm-scl", wsT("js.tmap.scope")));
       var sck = el("span", "d-tm-sck");
-      ["1", "2", "/", "Esc"].forEach(function (k) { sck.appendChild(kbd(k)); });
+      ["1", "2", "Esc"].forEach(function (k) { sck.appendChild(kbd(k)); });
       E.scope.appendChild(sck);
       E.scope.title = wsT("js.tmap.scope");
       r2.appendChild(E.scope);

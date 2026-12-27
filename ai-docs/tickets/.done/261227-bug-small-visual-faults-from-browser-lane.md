@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: be0ced3e133da557
 sage-review-completeness-reviewed: be0ced3e133da557
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Four small visual faults found by the browser lane
@@ -202,3 +203,23 @@ Verification (run Go commands from `agents-plugin-tool/`):
   this stem, and move `TestCompanionVrmPhase3MotionBrowser` to its follow-up ticket if left red
   for a different cause per `(8638)`; if the allow-list has not landed yet, note that in the
   Result).
+
+### Result (3d0069179d) - 2026-12-27
+
+All four faults repaired (T0, no new colour value).
+
+- Companion (8632): `dashboard-companion-stage.js` recalls the roam on hide; speech stays.
+- Mail (8633): selected read rows use `--em-read-ink` for sender and date. An open head row keeps its accent sender ink.
+- Ticket map (8634): both `/` hints removed; input right padding 70->50 and docked 52->34.
+- Camera (8664): `werkschaft-update-ready`, a `DOMContentLoaded` sync and `ws-shell-route` share one refresh that binds `onEvent` at most once.
+
+Verification: `npm test` 5582 pass / 0 fail / 3 skipped; `npm run test:node` wsdashboard 2702 / 0 / 3 skipped, wswhiteboard 57 / 0; typecheck and build ok. Browser and Go guards: `TestExtChatDockingBrowser`, `TestRailNavigationBrowser`, `TestShellCameraShortcutContracts`, `TestScriptLineStartMetadata`, `TestCSSClassesDoNotCollideAcrossModules`, `TestJSTestwaitRatchet` PASS with no SKIP. Lite review plus medium performance review: clean, one Minor.
+
+Left red, both also red with the assets of `84d443a31c`:
+
+- `TestTicketMapBrowser` (`'/' focuses the search`): the stale assertion belongs to the sibling stale-expectations batch.
+- `TestCompanionVrmPhase3MotionBrowser` (8638): the hidden-tab guard now passes. It still fails on a 503 from `GET /api/locks?history=0`. The laptop-hit rect check read 0x0 before on the old assets; with the fix it passed 5 of 6 runs. Both are filed in `261227-bug-companion-vrm-phase3-browser-locks-503`.
+
+The sweep lane allow-list is not on this branch, so no entry was removed here.
+
+Known gap: only that red browser test asserts the hidden-tab recall; no pure-Node test pins it.

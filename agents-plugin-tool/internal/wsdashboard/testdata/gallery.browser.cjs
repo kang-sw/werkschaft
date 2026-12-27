@@ -391,25 +391,54 @@ async function routeTerminal(context) {
         return { bottom: b.scrollTop, shown: !!r && r.bottom > br.top && r.top < br.bottom };
       });
       assert(before.bottom > 100 && !before.shown, 'deep\'s pane scrolled to its end, item 1 out of its view: ' + JSON.stringify(before));
-      const bottom = before.bottom;
-      await dot(page, -1).click();
+      const deepBody = topic(page, 'deep').locator(':scope > .gal-pbody');
+      async function leaveDeep() {
+        await dot(page, -1).click();
+        await page.waitForFunction(() => document.querySelector('.gal-page:not([data-active]) .gal-pane[data-wb-frozen] > section.topic[data-topic="deep"]') !== null);
+      }
+      async function landing(id, bottom) {
+        await until(async () => await pos(page) === di, 'navigate shows deep\'s page');
+        await page.waitForFunction(() => {
+          const b = document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');
+          return b && !b.closest('[data-wb-frozen]') && !window.wbHistory.keeping(b);
+        });
+        const result = await page.evaluate(async id => {
+          await window.__gal.frames();
+          const t = document.getElementById(id), sec = t.closest('section.topic'), head = sec.querySelector(':scope > .tophead'), body = sec.querySelector(':scope > .gal-pbody');
+          const r = t.getBoundingClientRect(), h = head.getBoundingClientRect(), b = body.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(12, r.height / 2));
+          return { top: r.top, head: h.bottom, inBody: r.top >= b.top - 0.5 && r.top < b.bottom, owned: !!hit && t.contains(hit), sticky: getComputedStyle(head).position, scrolled: body.scrollTop };
+        }, id);
+        console.log('deep-link check', id, { bottom, ...result });
+        assert(result.inBody && result.owned && result.top >= result.head - 0.5, id + ' visible below the header');
+        assert.equal(result.sticky, 'static', 'the docked head does not stick');
+        return result.scrolled;
+      }
+      await leaveDeep();
       const ref = topic(page, 'epsilon').locator('[data-wb-nav="item-1"]').last();
       await ref.scrollIntoViewIfNeeded();
       await ref.click();
-      await until(async () => await pos(page) === di, 'navigate shows deep\'s page');
-      let last = null;
-      const deep = await until(() => page.evaluate(async () => {
-        await window.__gal.frames();
-        const t = document.getElementById('item-1'), sec = t.closest('section.topic'), head = sec.querySelector(':scope > .tophead'), body = sec.querySelector(':scope > .gal-pbody');
-        const r = t.getBoundingClientRect(), h = head.getBoundingClientRect(), b = body.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.left + Math.min(40, r.width / 2), r.top + Math.min(12, r.height / 2));
-        return { top: r.top, head: h.bottom, inBody: r.top >= b.top - 0.5 && r.top < b.bottom, owned: !!hit && t.contains(hit), sticky: getComputedStyle(head).position, scrolled: body.scrollTop };
-      }).then(v => { const still = last && Math.abs(last.top - v.top) < 0.5; last = v; return still && v.inBody && v.owned ? v : null; }), 'item-1 settled in view in its pane');
-      assert(deep.top >= deep.head - 0.5, `deep link lands below the header: target top ${deep.top} >= header bottom ${deep.head}`);
-      assert.equal(deep.sticky, 'static', 'the docked head does not stick');
-      console.log('deep-link check: pane scrolled ' + bottom + ' -> ' + deep.scrolled + '; target top ' + deep.top.toFixed(1) + ' >= header bottom ' + deep.head.toFixed(1) + ', target owns its point');
+      assert.equal(await landing('item-1', before.bottom), 0, 'first item lands at the top');
       await shot(tab, 'narrow-deep-link');
       done.push('navigate (item reference) activates the inactive page; (12)=a deep link unobstructed by the header');
+
+      // Choose the reply closest to the middle of the rendered history so
+      // neither a skip reset to zero nor a stale bottom restore can pass.
+      const mid = await deepBody.evaluate(b => {
+        b.scrollTop = b.scrollHeight;
+        const center = b.getBoundingClientRect().top - b.scrollTop + b.scrollHeight / 2;
+        const replies = Array.from(b.querySelectorAll('.wb-reply'), el => el.closest('.wb-entry'));
+        const distance = el => {
+          const r = el.getBoundingClientRect();
+          return Math.abs(r.top + r.height / 2 - center);
+        };
+        return { bottom: b.scrollTop, id: replies.sort((a, b) => distance(a) - distance(b))[0].id };
+      });
+      await leaveDeep();
+      await page.evaluate(id => { window.wbHistory.navigate(id, { behavior: 'instant' }); }, mid.id);
+      const scrolled = await landing(mid.id, mid.bottom);
+      assert(scrolled > 20 && scrolled < mid.bottom - 20, 'reply lands away from both scroll limits');
+      done.push('a frozen narrow pane lands mid-history on a reply');
 
       // A docked pane's header dropped on ⌂ unpins it, the Main Board shown.
       await dot(page, di).click();
@@ -517,16 +546,25 @@ async function routeTerminal(context) {
             if (!r.sec.isConnected || (r.f && (!r.f.isConnected || r.f.__loads))) bad.push(n);
           });
           document.querySelectorAll('#bgal .gal-pane > section.topic[data-topic]').forEach(sec => {
-            const n = sec.getAttribute('data-topic'), f = sec.querySelector('iframe.doc-frame:not(.doc-frame-next)');
-            if (k[n]) { if (k[n].sec !== sec || (f && k[n].f && k[n].f !== f)) bad.push(n + ' (node)'); if (!k[n].f && f) { k[n].f = f; f.__loads = 0; f.addEventListener('load', () => { f.__loads++; }); } return; }
-            if (f) { f.__loads = 0; f.addEventListener('load', () => { f.__loads++; }); }
-            k[n] = { sec, f };
+            const n = sec.getAttribute('data-topic'), record = k[n] ||= { sec };
+            // Earlier entries can mount ahead of the recorded iframe. Match
+            // its original key, then require the exact same node and document.
+            const frames = [...sec.querySelectorAll('iframe.doc-frame:not(.doc-frame-next)')];
+            const f = record.f ? frames.find(el => el.dataset.docKey === record.key) : frames[0];
+            if (record.sec !== sec || (record.f && record.f !== f)) bad.push(n + ' (node)');
+            if (!record.f && f) {
+              record.f = f;
+              record.key = f.dataset.docKey;
+              f.__loads = 0;
+              f.addEventListener('load', () => { f.__loads++; });
+            }
           });
           return { bad, kept: Object.keys(k).sort(), framed: Object.keys(k).filter(n => k[n].f) };
         });
         for (const n of r.framed) {
-          const h = await page.locator(`#bgal section.topic[data-topic="${n}"] iframe.doc-frame:not(.doc-frame-next)`).first().elementHandle();
-          const f = h && await h.contentFrame();
+          const h = await page.evaluateHandle(n => window.__keepT[n].f, n);
+          const f = await h.asElement().contentFrame();
+          await h.dispose();
           const m = marks.get(n);
           if (!m) {
             if (f) { await f.evaluate(t => { window.__galMark = t; }, 'm-' + n); marks.set(n, f); }
@@ -860,7 +898,12 @@ async function routeTerminal(context) {
       }
       await dot(page, 1).click();
       await until(async () => await pos(page) === 1, 'alpha\'s page');
-      await until(() => page.evaluate(() => !!document.querySelector('#bgal section.topic[data-topic="alpha"] iframe.doc-frame')), 'alpha frame mounted', 15000);
+      // The iframe stays mounted while frozen. Wait for the page to finish
+      // sliding and the pane to thaw before picking the wheel coordinates.
+      await page.waitForFunction(() => {
+        const frame = document.querySelector('#bgal .gal-page[data-active] section.topic[data-topic="alpha"] iframe.doc-frame');
+        return frame && !frame.closest('[data-wb-frozen]') && getComputedStyle(frame.closest('.gal-page')).transform === 'none';
+      });
       await scrollTo('alpha', 0);
       const fr = await page.evaluate(() => { const r = document.querySelector('#bgal section.topic[data-topic="alpha"] iframe.doc-frame').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) }; });
       const fo = await off();

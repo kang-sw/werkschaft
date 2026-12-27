@@ -159,6 +159,12 @@ type LeadOptions struct {
 	ConvHistoryAccess bool
 	// ComputerUseAccess opts only a new top-level lead into desktop control.
 	ComputerUseAccess bool
+	// ComputerUseRemoteAccess opts only a new top-level lead into remote
+	// desktop control over ComputerUseRemoteProfile, which must name a
+	// configured exec.lock_profiles entry; the profile is ignored when the
+	// remote bit is off.
+	ComputerUseRemoteAccess  bool
+	ComputerUseRemoteProfile string
 	// CurlAccess opts only a new top-level interactive lead into HTTP access.
 	CurlAccess bool
 	// CurlSlotGrants are explicit-grant HTTP auth slot IDs for a new top-level
@@ -487,6 +493,12 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		}
 		if spec.shardLog == nil {
 			spec.shardLog = c.r.opts.Log
+		}
+		if spec.mcpConfigDir == "" && c.r.opts.Dir != "" {
+			spec.mcpConfigDir = mcpConfigTempDir(c.r.opts.Dir)
+		}
+		if spec.mcpConfigInstance == "" {
+			spec.mcpConfigInstance = c.r.instance
 		}
 	}
 	if !attach && spec.Holder != nil {

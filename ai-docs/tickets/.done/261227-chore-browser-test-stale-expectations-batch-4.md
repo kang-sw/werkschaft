@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: b277151581318d11
 sage-review-design-reviewed: b277151581318d11
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Repair stale browser tests and fixture gaps, fourth batch
@@ -125,6 +126,17 @@ The details are in Part A and Part B of `ai-docs/ref/261227-browser-red-diagnosi
 | `TestWorkpanelBrowser` (`workpanel_browser_test.go:96-183`) | Bind config, locks, alerts, and an exec service via `SetExecJobs` (`exec_hud.go:91`) that also implements `ExecChangesService` (`exec_hud_changes.go`, e.g., `changesService`/`changesBrowserSvc`), and register the session with `Hosted: true` (required by `handleExec` in `exec_hud.go` so `/exec/*` routes do not 404; `startPageFixture` leaves `Hosted` false while `startComposerFixture` sets it). `testdata/workpanel.browser.cjs:92` already logs URLs on HTTP >= 400 |
 | `TestCompanionChoiceContracts` (`companion_choice_browser_test.go:20-28`) | Load `dashboard-lead-permissions.js` in `testdata/harness-switch-env.cjs:11` with `readAssetSource` (`testdata/asset-source.cjs:99`, already imported at `:8`), which joins `dashboard-lead-permissions-ui.js` (`leadModelEntries` `:220`, `permSeg` `:36`, split in `0d3fbfedaa`; verify if `261213` already landed it) |
 
+### Result (54a7d4716b) - 2026-12-27
+
+- **Commits:** `7231126ddb` (7 fixture-gap tests), `54a7d4716b` (4 Companion fixture-gap tests); `TestCompanionChoiceContracts` was already fixed on base by `7634821364` (no edit needed). Test/fixture-only (T0; zero production code edits).
+- **Verification (headless `-tags browser`, `WS_REQUIRE_FRONTEND_BUILD=1`, canonicalized `TMPDIR`/`HOME`, no XDG isolation on `internal/wsdashboard`, Home Mac Playwright env):** **12/12 PASS, 0 SKIP** (`TestConvUXRestyleLivePolishBrowser`, `TestRailHorizontalScrollBrowser`, `TestGitPageBrowser`, `TestLocksDeclaredLanesBrowser`, `TestBgExecMonitorBrowser`, `TestCompanionVrmSpeechBrowser`, `TestCompanionVrmPhase2StudioBrowser`, `TestCompanionEmptyStateBrowser`, `TestCompanionSettingsVrmAndThemeBrowser`, `TestOverlayBrokerBrowser`, `TestWorkpanelBrowser`, `TestCompanionChoiceContracts` [16 + 22 subtests]).
+- **Second failures & decisions:**
+  - `TestConvUXRestyleLivePolishBrowser`: `60a5df9f1f` moved the whiteboard-only hold hint from the toggle `title` to its `aria-describedby` node; assertion updated to match.
+  - `TestOverlayBrokerBrowser`: `ac512ac563` double-buffers diagram replacements; script waits for the promoted `e2` frame. Lock and alert services are bound only when `!paired`, leaving `TestOverlayBrokerPairedBrowser` untouched.
+  - `TestWorkpanelBrowser`: `Hosted: true` registration causes reads of composer-exec, user-commands, cron, and `/agents`; all bound in the Go fixture rather than ignoring responses.
+  - Companion tests: reused existing `bindCompanionStateMachineLockService` per test, leaving shared `startCompanionVrmBrowserFixture` untouched. Added HTTP >= 400 URL logging per `(8637)` in `testdata/locks-declared-lanes.browser.cjs`, `testdata/bg-exec-monitor.browser.cjs`, and `testdata/companion-vrm-phase2-studio.browser.cjs`.
+- **Allow-list:** `agents-plugin-tool/scripts/browser-allow-list.txt` (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`) landed after base `96b0acdeb5`; allow-list removal is a no-op here and handled by Main at `develop` integration.
+
 ### Phase 2: Stale expectations
 
 Paths are under `agents-plugin-tool/internal/wsdashboard/` unless noted otherwise.
@@ -164,3 +176,30 @@ Verification for both phases (run from `agents-plugin-tool/`, with `WS_PLAYWRIGH
   currently in `ready/`) has landed, remove the entries of the repaired tests and move any test
   that stays red to its owning ticket (otherwise note in the Result that the allow-list has not
   landed yet).
+
+### Result (73fc0aaded) - 2026-12-27
+
+- **Commits:** `ea76fa4d05`, `8f0198e12f`, `d78af47afb`, `73fc0aaded` (test/fixture/ratchet-only, T0; zero production code edits).
+- **Per-test verification (headless `-tags browser`, Home Mac Playwright env):** **11/12 PASS, 1/12 FAIL (product fault left red per `(8635)`), 0 SKIP**:
+  - `internal/wsdashboard` (9/10 PASS, 1/10 FAIL, 0 SKIP):
+    - `TestBoardFramesMountPaced` **PASS** — product commit `684dc15936` (`frameUnband`).
+    - `TestFrontendViewportFirstSwitchContracts` **PASS** (21/21) — product commit `684dc15936` (`frameOwnNear`; `wbHistory.watch` returns `{unwatch}`).
+    - `TestBoardSnapDeckP4Browser` **PASS** — product commits `7b895d479a` (`desktopShell`/`remountMockupFrame`/`forceResyncBoard`), `9a7131ae84` (`routerFrame`/`routerFrameHeights`), `c2c4646a9f` (1.5-viewport pixel band + 0.5 hysteresis), plus adding `navigate(node)` to the fixture `window.wbHistory` stub to mirror `stream-navigation.js`.
+    - `TestBoardOverviewTranslucentOverlayBrowser` **PASS** (18/18) — product commit `7b895d479a` (`desktopShell: false`).
+    - `TestPanelRecapHeadBrowser` **PASS** — product commit `dbec4b403f` (2-line clamp in topic head).
+    - `TestTicketMapBrowser` **PASS** — product commits `5fe702084a` and `9eb3f37f56` (`/` opens global command popup; unbacked mini-chat/user-commands allowlisted as in `ticketmap-dock`).
+    - `TestCompanionStateMachineStudioBrowser` **PASS** — product commits `e65bd7dd03` (default conductor active on script-less pack), `ed6ee01227` (Owner `(2621)=c`, `(2622)=a`: `ws-companion-vrm/v1` packs inherit embedded base `stateMachine` at `companion_pack_base_override.go:139-143`, `Inherited: true`), and `1d588d2c8f` (docked stage hands legacy `onEvent` scripts to default conductor at `dashboard-companion-state-machine-lifecycle.js:370-372`). Per lead disposition `(a)`, `:142-195` was rewritten to expect `script="yes"`, `status="active"`, and hidden `[data-sim-action="start-builtin"]`; keeps preset/custom-JSON/sequence dry-run, agent-edit SSE hot-swap (stage fetches edited rev + reports `active`; Studio simulator still asserts `sm_studio_v2`), hostile-script watchdog, and theme checks; removes unreachable `Start from built-in` PUT step and unused `nextValidation`/`waitScenario` helpers, burning down `agents-plugin-tool/internal/frontendcontract/testdata/jstestwait-baseline.tsv` from 1413 -> 1411 rows (-2, 0 new baselines).
+    - `TestComposerExecSharedModelHistoryBrowser` **PASS** and `TestComposerExecJobsRetryBrowser` **PASS** — product commit `c9b92e07ba` (`origin: "user"` required for owner history).
+    - `TestWrefProductionBrowser` **FAIL (left red per `(8635)`)** — product commit `0cbc03abad` folded `details.system-run` holding `#e200`; opening it in `testdata/wref-browser.cjs:92-96` made all 5 `open/*` surfaces pass and uncovered a real product fault on `closed/board/item-42/click`: after `/s/wrefclosed/closed?from=30` loads, `effectJump` (`assets/dashboard-conv-navigation-history.js:193-210`) hydrates `section#topic-706c616e` (`data-wb-offwindow`, 7033 chars) and calls `wbHistory.loadTarget` (`:210`) -> `materialize` -> `kept.apply()` (`wswhiteboard/assets/stream-navigation.js:46`) -> `handle.end` -> `BoardViewport.commitUpdate` -> `publish` -> `virtualReconcile` -> `virtualCollapse`, detaching `.topic-stream` (`inert`, 1564 chars) before `find(h, id)` at `:47` runs, so `exact=false` lands focus on `SECTION#topic-706c616e.topic.closed` instead of `div#item-42.srow.wb-hitem`. Unlike `boardJump` (`assets/dashboard-frames-nav.js:38-40, 113-129`; `1477bdcac9`), `effectJump` holds neither `BoardViewport.beginUpdate` nor `virtualHoldTarget`. Later closed/lazy/missing/session/provenance/visual sub-cases did not run past this failure. Needs a dedicated production fix ticket (no current owner in `ready/`/`todo/`/`idea/`).
+  - `internal/mcp` (1/1 PASS, 0 SKIP):
+    - `TestDashboardHistoryWaterfallBrowser` **PASS** — product commit `7b0772df61` (decision `(5008)`: palette searches `GET /s/<rid>/board/search` with zero `/topic` and `/board/topics` reads; verifies `long-b` hit in search body).
+  - `internal/wswhiteboard` (1/1 PASS, 0 SKIP):
+    - `TestViewedPerformanceBrowser` **PASS** (5/5 runs) — product commits `21a71e62cc` (panel resize `queueRolling` allows `raf <= 1` with `reading === 0`), `d113374763` (`MEASURE_BUDGET = 64`), and `a1a40fd7a7` (`MEASURE_MS = 4`). Per `(8704)`: clock held = **`measureNow` only** (`stream-payload.js:87`, instrumented in `viewed-performance.cjs` to return `0` during initial load and released immediately after; `window.performance.now` and `layout-phase.js:8,182` 8 ms read budget were NOT frozen). Settled counts across 5 runs (captures / rAF / RO): initial load `3 / 8 / 100` (initial-load limit set to `3`, within `<= 3` cap), viewport resize `1 / 4 / 100` (limit stays `2`), late frame height `1 / 5 / 2` (limit stays `2`), panel resize `0 / 1 / 1` (`reading === 0 && raf <= 1`).
+- **Final HEAD (`73fc0aaded`) integrated verification:**
+  - `TestJSTestwaitRatchet` (`./internal/frontendcontract`): **PASS** (1411 frozen rows, -2 burndown, 0 new baselines).
+  - `TestTestwaitRatchet` (`./internal/wstestutil`): **PASS** (977 legacy exceptions, 0 new).
+  - `TestWindowsTestStaticGuards` (`./internal/wstestutil`): **PASS**.
+  - `go vet` and `GOOS=windows go vet` (default and `-tags browser` on `./internal/wsdashboard`, `./internal/mcp`, `./internal/wswhiteboard`, `./internal/frontendcontract`): **PASS**.
+  - `go test -tags browser -c` (`./internal/wsdashboard`, `./internal/mcp`, `./internal/wswhiteboard`): **PASS**.
+- **Review:** Full 4-lens `:large` review (`correctness`, `fit`, `test`, `performance`) over `96b0acdeb5..73fc0aaded` — all 4 **CLEAN** (0 Critical, 0 Important; minor notes recorded in findings; clean receipts recorded).
+- **Allow-list:** `agents-plugin-tool/scripts/browser-allow-list.txt` (`261226-feat-browser-playwright-sweep-lane-and-skip-visibility`) landed after base `96b0acdeb5`; Main handles allow-list parity at `develop` integration (removing the 23 passing tests and re-homing `TestWrefProductionBrowser` to its `effectJump` product-bug ticket).

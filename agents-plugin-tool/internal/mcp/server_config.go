@@ -39,6 +39,8 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemAgentRejectBareSpawnTier:             "false",
 		wsconfig.ItemAgentUserMessagePreRouter:            userMessagePreRouterKey.Default,
 		wsconfig.ItemAgentTierRoutingDynamic:              tierRoutingDynamicKey.Default,
+		wsconfig.ItemPrepareMode:                          prepareModeKey.Default,
+		wsconfig.ItemPrepareTimeoutSec:                    prepareTimeoutSecKey.Default,
 		wsconfig.ItemWorkflowProfile:                      "direct",
 		wsconfig.ItemWorkflowMode:                         string(wsflowmode.DefaultID()),
 		wsconfig.ItemSageReview:                           "auto",

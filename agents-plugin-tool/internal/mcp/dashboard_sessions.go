@@ -1005,6 +1005,7 @@ func (src *DashboardSessionSource) Counters() map[string]int64 {
 	}
 	records.identityCounters(out)
 	out["source_snapshot_cache_hits"], out["source_snapshot_cache_misses"] = src.snapshots.Counts()
+	out["source_snapshot_cache_live_hits"] = src.snapshots.LiveHits()
 	return out
 }
 

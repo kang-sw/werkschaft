@@ -54,6 +54,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 			d.railMsgs.drop(replyID)
 			d.live.drop(replyID)
 			d.snapshots.Forget(d.dir, replyID)
+			forgetRegistration(RegistrationPath(d.dir, replyID))
 			wslive.DropRing(wslive.RingDir(SessionDir(d.dir, replyID)))
 			if f, ok := d.source.(SessionForgetter); ok {
 				f.ForgetSession(replyID)

@@ -1331,3 +1331,49 @@ func agyCancels(h *leadHarness, holder string) int {
 	}
 	return n
 }
+
+// A ws MCP call in flight for 170s (under AGY's 180s MCP cap) is not model
+// silence: both the short and the fallback trigger stay disarmed until it
+// completes.
+func TestAgyModelWaitWatchdogSuppresses170sPendingMCPTool(t *testing.T) {
+	start := agyUpdateLine(`{"sessionUpdate":"tool_call","toolCallId":"mcp1","name":"ws/exec.run","status":"in_progress","args":{}}`)
+	done := agyUpdateLine(`{"sessionUpdate":"tool_call_update","toolCallId":"mcp1","name":"ws/exec.run","status":"completed"}`)
+	for _, silence := range []bool{true, false} {
+		t.Run(fmt.Sprintf("silence=%v", silence), func(t *testing.T) {
+			previous := agySilenceWatchdogEnabled
+			agySilenceWatchdogEnabled = silence
+			t.Cleanup(func() { agySilenceWatchdogEnabled = previous })
+			r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
+			c := r.conv()
+
+			r.out(start)
+			r.until("the MCP call is pending", func(c *conv) bool { return c.modelWaitPending == 1 })
+			var short, fallback bool
+			c.do(func() { short, fallback = c.modelWaitC != nil, c.modelWaitFallbackC != nil })
+			if short || fallback {
+				t.Fatalf("pending MCP call left timers armed: short=%v fallback=%v", short, fallback)
+			}
+			r.advanceSilence(170*time.Second, 0)
+			// Past the fallback too, so neither deadline survives the call.
+			r.advanceSilence(modelNativeIdleRetryFallback, 0)
+			if got := r.cancels(); got != 0 {
+				t.Fatalf("pending MCP call was cancelled %d times", got)
+			}
+
+			r.out(done)
+			r.until("the MCP call completed", func(c *conv) bool { return c.modelWaitPending == 0 })
+			c.do(func() { short, fallback = c.modelWaitC != nil, c.modelWaitFallbackC != nil })
+			if short != silence || fallback == silence {
+				t.Fatalf("after completion: short=%v fallback=%v, silence watchdog=%v", short, fallback, silence)
+			}
+			if silence {
+				r.fireSilence(45 * time.Second)
+			} else {
+				r.advanceSilence(modelNativeIdleRetryFallback, 1)
+			}
+			if got := r.cancels(); got != 1 {
+				t.Fatalf("resumed watchdog sent %d cancels, want 1", got)
+			}
+		})
+	}
+}

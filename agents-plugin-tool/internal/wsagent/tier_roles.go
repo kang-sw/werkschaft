@@ -20,29 +20,31 @@ func TierRoleFromPlaybook(d wsrsrc.PlaybookTierRole) wsconfig.TierRole {
 
 // TierRolesFromPlaybooks converts a resource tree's tier-role declarations
 // into the routing graph's packaged role nodes, appending the synthetic
-// decision role unless a playbook declares it.
+// decision and prepare roles unless a playbook declares them.
 func TierRolesFromPlaybooks(declared []wsrsrc.PlaybookTierRole) []wsconfig.TierRole {
-	roles := make([]wsconfig.TierRole, 0, len(declared)+1)
-	seenDecision := false
+	roles := make([]wsconfig.TierRole, 0, len(declared)+2)
+	seen := map[string]bool{}
 	for _, d := range declared {
-		if d.Role == wsconfig.DecisionTierRole {
-			seenDecision = true
-		}
+		seen[d.Role] = true
 		roles = append(roles, TierRoleFromPlaybook(d))
 	}
-	// The shared lightweight decision role has no playbook; register it once
-	// synthetically (wsrsrc inventory stays playbook-only). Its size is the
-	// single-slot nominal tier, so listings show it at that one size. It is
-	// shared internal runtime available in every mode: unlike a playbook role
-	// it carries no mode-specific instructions, so discovery offers it under
-	// wsflow and vanilla (and any future mode, via the registry list) alike.
-	if !seenDecision {
-		modeSpecs := wsflowmode.List()
-		decisionModes := make([]string, 0, len(modeSpecs))
-		for _, spec := range modeSpecs {
-			decisionModes = append(decisionModes, string(spec.ID))
+	// These shared internal runtime roles have no playbook; register each once
+	// synthetically (wsrsrc inventory stays playbook-only). Unlike a playbook
+	// role they carry no mode-specific instructions, so discovery offers them
+	// under wsflow and vanilla (and any future mode, via the registry list)
+	// alike. decision is single-slot, so listings show it at its nominal tier;
+	// prepare is multi-slot and small is only its nominal size.
+	for _, role := range []wsconfig.TierRole{
+		{Name: wsconfig.DecisionTierRole, Size: wsconfig.SingleSlotNominalTier(wsconfig.DecisionTierRole)},
+		{Name: wsconfig.PrepareTierRole, Size: "small"},
+	} {
+		if seen[role.Name] {
+			continue
 		}
-		roles = append(roles, wsconfig.TierRole{Name: wsconfig.DecisionTierRole, Size: wsconfig.SingleSlotNominalTier(wsconfig.DecisionTierRole), Modes: decisionModes})
+		for _, spec := range wsflowmode.List() {
+			role.Modes = append(role.Modes, string(spec.ID))
+		}
+		roles = append(roles, role)
 	}
 	return roles
 }

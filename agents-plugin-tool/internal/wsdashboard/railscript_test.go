@@ -481,6 +481,27 @@ check("computer use access opt-in emitted only when explicitly true", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true }
 ]);
+check("remote computer use emits the access/profile pair only together and never false or null", [
+  R.leadBody("/w/r", { harness: "claude" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: false, computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true, computerUseRemoteProfile: "" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true, computerUseRemoteProfile: null }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: "yes", computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseRemoteAccess: true, computerUseRemoteProfile: "wsl-build" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: true, computerUseRemoteAccess: true, computerUseRemoteProfile: "mac-mini" })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_remote_access: true, computer_use_remote_profile: "wsl-build" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true, computer_use_remote_access: true, computer_use_remote_profile: "mac-mini" }
+]);
 check("curl access opt-in emitted only when explicitly true", [
   R.leadBody("/w/r", { harness: "claude", curlAccess: false }),
   R.leadBody("/w/r", { harness: "claude", curlAccess: "yes" }),

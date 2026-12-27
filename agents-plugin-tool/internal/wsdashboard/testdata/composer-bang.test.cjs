@@ -510,7 +510,7 @@ test('exec jobs history retries a rejected fetch and JSON body', { skip }, async
       default:
         return Promise.resolve(Response.json({ jobs: [{
           id: "exec_retried", command: "retry-test", cwd: ${JSON.stringify(cwd)},
-          state: "exited", exit_code: 0, started_at: Date.now(), ended_at: Date.now()
+          state: "exited", exit_code: 0, started_at: Date.now(), ended_at: Date.now(), origin: "user"
         }] }));
       }
     };
@@ -552,7 +552,7 @@ test('shared model history admits cached terminals and timestamped reused IDs wh
       return Promise.resolve(reply());
     };
     window.__replies.push(() => Response.json({ cursor: "cache", reset: true, upserts: [window.__cached, window.__prior,
-      { id: "seed", command: "seed", cwd: ${JSON.stringify(cwd)}, state: "exited", exit_code: 0 }], removed: [] }));
+      { id: "seed", command: "seed", cwd: ${JSON.stringify(cwd)}, origin: "user", state: "exited", exit_code: 0 }], removed: [] }));
     window.__cexecPost = (body, res) => {
       const cached = body.text === "!cached-command";
       if (body.text === "!new-async") return res({ id: body.submission_id, command: "new-async", phase: "running", token: "tok" }, 202);

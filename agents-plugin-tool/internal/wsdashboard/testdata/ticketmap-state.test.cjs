@@ -642,3 +642,26 @@ test('disposal clears unfinished Fit intent before the next session boots', asyn
   assert.deepEqual(plain(tm.S.cam), { k: tm.S.cam.k, x: W / 2 - x * tm.S.cam.k, y: H / 2 - y * tm.S.cam.k });
   assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
 });
+
+test('neither the search field nor the scope badge hints at /, which opens the command popup', async () => {
+  const w = mapWorld(), { tm, win, doc, dock, byId } = w;
+  require('./command-shortcut-fixture.cjs').install(w.c);
+  const routed = [];
+  w.c.shCommandRoute = command => routed.push(command.key);
+  const slash = target => win.dispatchEvent({ type: 'keydown', key: '/', target,
+    preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} });
+
+  w.boot();
+  await w.drain();
+  const texts = sel => doc.querySelector(sel).querySelectorAll('.d-tm-kbd').map(k => k.textContent);
+  assert.deepEqual(plain(texts('.d-tm-hc')), []);
+  assert.equal(byId('tmqc').parentNode, doc.querySelector('.d-tm-hc'));
+  assert.deepEqual(plain(texts('.d-tm-scope')), ['1', '2', 'Esc']);
+
+  slash(dock);
+  assert.deepEqual(routed, ['slash'], 'docked pane');
+  tm.expand();
+  await w.drain();
+  slash(byId('tmback'));
+  assert.deepEqual(routed, ['slash', 'slash'], 'expanded map');
+});

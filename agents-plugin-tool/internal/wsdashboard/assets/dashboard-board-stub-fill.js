@@ -8,9 +8,12 @@
     var tpl = doc.createElement("template");
     tpl.innerHTML = t.html || "";
     var node = tpl.content.firstElementChild;
-    if (!node || topicKey(node) !== t.name || tpl.content.childNodes.length !== 1) return false;
+    if (!node || topicKey(node) !== t.name || tpl.content.childNodes.length !== 1) {
+      stubFail(st, sec, t.name);
+      return false;
+    }
     boardStubCanon(t.name, t.hash, node);
-    st.unavailable.delete(t.name);
+    stubForget(t.name);
     var wanted = st.want.has(t.name);
     var isManual = !!(st.manual && st.manual.has(t.name));
     if (isManual || wanted) {

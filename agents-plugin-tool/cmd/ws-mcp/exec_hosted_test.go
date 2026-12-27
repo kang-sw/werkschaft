@@ -186,7 +186,10 @@ func TestHostedExecOpensWithoutLockProjection(t *testing.T) {
 	t.Cleanup(func() { newHostedLockProjection = old })
 	state := t.TempDir()
 	readyCalled := false
-	link := &hostedExecLink{locksReady: func() { readyCalled = true }}
+	d := &wsdashboard.Daemon{}
+	d.SetLockProfiles([]string{"secondary", "builder"})
+	link := &hostedExecLink{locksReady: func() { readyCalled = true }, lockHosts: d.LockHosts}
+	d.SetLockService(link)
 	holders := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName)})
 	t.Cleanup(holders.Close)
 	var log lockedBuffer
@@ -197,6 +200,13 @@ func TestHostedExecOpensWithoutLockProjection(t *testing.T) {
 	t.Cleanup(func() { _ = h.Close() })
 	if readyCalled || link.unavailable.Load() || link.LockProjection() != nil || h.Locks() != nil {
 		t.Fatalf("ready=%v unavailable=%v projection=%v locks=%v", readyCalled, link.unavailable.Load(), link.LockProjection(), h.Locks())
+	}
+	if hosts := h.LockHosts(); len(hosts) != 3 || hosts[0] != (execjob.LockHost{Profile: "local"}) || hosts[1] != (execjob.LockHost{Profile: "builder"}) || hosts[2] != (execjob.LockHost{Profile: "secondary"}) {
+		t.Fatalf("missing sorted unknown hosts: %+v", hosts)
+	}
+	d.SetLockProfiles(nil)
+	if hosts := h.LockHosts(); len(hosts) != 0 {
+		t.Fatalf("removed profiles: %+v", hosts)
 	}
 	if !strings.Contains(log.String(), "fixture lock root unavailable") {
 		t.Fatalf("lock projection failure not logged: %s", log.String())

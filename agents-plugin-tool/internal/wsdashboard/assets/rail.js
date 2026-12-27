@@ -97,6 +97,12 @@
     } else if (f.mode) body.permission_mode = String(f.mode);
     if (f.dashboardControl === true) body.dashboard_control_access = true;
     if (f.computerUseAccess === true) body.computer_use_access = true;
+    // The remote grant is all-or-nothing: the bit travels only with its SSH
+    // profile, and neither key is sent otherwise (older daemons reject them).
+    if (f.computerUseRemoteAccess === true && typeof f.computerUseRemoteProfile === "string" && f.computerUseRemoteProfile) {
+      body.computer_use_remote_access = true;
+      body.computer_use_remote_profile = f.computerUseRemoteProfile;
+    }
     if (f.curlAccess === true) body.curl_access = true;
     // Explicit HTTP auth slot grants only ride along with curl access.
     if (f.curlAccess === true && Array.isArray(f.curlSlotGrants) && f.curlSlotGrants.length) {

@@ -74,6 +74,7 @@ async function assertTheme(page, view, name) {
 
 async function openSessionFrame(context, url, errors) {
   const page = await context.newPage();
+  page.on('response', r => { if (r.status() >= 400) console.error('HTTP', r.status(), r.url()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => {
     if (m.type() === 'error' && !/status of (404|503)/.test(m.text())) {

@@ -69,6 +69,7 @@ function createShellControlsFixture(opts = {}) {
   };
   const docListeners = new Map();
   const doc = {
+    readyState: opts.readyState || 'complete',
     addEventListener(type, fn) { docListeners.set(type, fn); },
   };
   const root = {
@@ -156,6 +157,8 @@ function createShellControlsFixture(opts = {}) {
 
   return {
     ctx, btn, attrs, toasts, imports, mountCalls, ctlToggles, ctlCaptures, eventListeners, mockCtl,
+    win, camera: defaultCamera,
+    fireDoc(type) { docListeners.get(type)?.({ type }); },
     emit(ev) { for (const fn of [...eventListeners]) fn(ev); },
     clickCamera() {
       const fn = btnListeners.get('click');
@@ -169,6 +172,36 @@ function createShellControlsFixture(opts = {}) {
     },
   };
 }
+
+for (const [signal, readyState, fire] of [
+  ['werkschaft-update-ready', 'complete', (f) => f.win.dispatchEvent(new Event('werkschaft-update-ready'))],
+  ['DOMContentLoaded', 'loading', (f) => f.fireDoc('DOMContentLoaded')],
+]) {
+  test(`a desktop bridge installed after evaluation unhides #camera on ${signal}`, () => {
+    const f = createShellControlsFixture({ camera: null, caps: null, readyState });
+    assert.equal(f.btn.hidden, true, 'a plain browser hides the button');
+
+    f.win.werkschaftDesktop = Object.freeze({ update: {} });
+    fire(f);
+
+    assert.equal(f.btn.hidden, false);
+    assert.equal(f.attrs.get('data-camera'), 'unavailable');
+  });
+}
+
+test('a late wsWindowCamera.onEvent binds once across every late signal', () => {
+  const f = createShellControlsFixture({ camera: null, readyState: 'loading' });
+  assert.equal(f.eventListeners.length, 0);
+
+  f.win.wsWindowCamera = f.camera;
+  f.fireDoc('DOMContentLoaded');
+  f.win.dispatchEvent(new Event('werkschaft-update-ready'));
+  f.fireDoc('ws-shell-route');
+  f.fireDoc('ws-shell-route');
+
+  assert.equal(f.eventListeners.length, 1);
+  assert.equal(f.attrs.get('data-camera'), 'ready');
+});
 
 test('shortcut before mount lazily imports once, pins before import, and calls capture', async () => {
   const load = deferred();

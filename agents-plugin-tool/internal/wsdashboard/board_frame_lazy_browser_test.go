@@ -413,7 +413,7 @@ func TestBoardFramesMountPaced(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice")
+	src := dashboardFuncs(t, "boardBands", "frameNear", "frameShown", "mountFrame", "frameUnband", "mountFrames", "mountFramesPaced", "mountSlice")
 	runNode(t, "paced frame mount", frameDOM+src+`
 var mountList = [], mountTask = false;
 var clock = 0, timers = [];

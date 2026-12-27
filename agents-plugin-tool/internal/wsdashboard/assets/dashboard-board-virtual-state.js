@@ -14,7 +14,7 @@
   // Only the live ask stack protects bodies; historical answer rows do not.
   var VIRTUAL_ASK_SEL = '.wb-asks';
   var VIRTUAL_KEEP_ATTRS = {
-    "data-wb-virtual": true, "data-wb-offwindow": true, "data-current": true, "data-anchor-cap": true,
+    "data-wb-stub-failed": true, "data-wb-virtual": true, "data-wb-offwindow": true, "data-current": true, "data-anchor-cap": true,
     "data-anchor-bot": true, "data-anchor-last": true, "data-state-filtered": true,
     "data-size": true, "tabindex": true, "data-overview-live": true, "data-max": true, "data-has-panel-max": true
   };
@@ -382,7 +382,9 @@
       var left = held.get(k) - 1;
       if (left > 0) held.set(k, left); else held.delete(k);
       if (left > 0 || held !== virtualTargets) return;
-      virtualMarkExemptDirty(virtualFindTopic(k));
+      var sec = virtualFindTopic(k);
+      virtualMarkExemptDirty(sec);
+      if (typeof stubAfterHold === "function") stubAfterHold(sec);
       virtualReclaim();
     };
   }

@@ -71,7 +71,7 @@ const [base, shots] = process.argv.slice(2);
       await frame.evaluate(() => window.wbPill._applyServerHeld([5]));
       assert.equal(await frame.locator('#item-5').evaluate(el => el.classList.contains('wb-held')), true);
       assert.equal(await frame.locator('#item-5 .wb-hold-toggle').getAttribute('aria-pressed'), 'true');
-      assert.match(await frame.locator('#item-5').evaluate(el => getComputedStyle(el).boxShadow), /inset/);
+      assert.equal(await frame.locator('#item-5').evaluate(el => getComputedStyle(el).boxShadow), 'none');
     }
     async function opacity(value) {
       await frame.waitForFunction(value => ['.head', '.item-body'].every(selector =>
@@ -83,15 +83,15 @@ const [base, shots] = process.argv.slice(2);
       await frame.locator('#item-5').scrollIntoViewIfNeeded();
       await clear(frame);
       await tab.mouse.move(1, 1);
-      await opacity(.62);
+      await opacity(.4);
       await shot('held-idle-light-' + width);
-      await frame.locator('#item-5 .head').hover();
-      await opacity(1);
+      await frame.locator('#item-5 .head').hover({ position: { x: 28, y: 10 } });
+      await opacity(.72);
       await tab.mouse.move(1, 1);
       await frame.locator('#item-5 input').focus();
-      await opacity(1);
+      await opacity(.72);
       await clear(frame);
-      await opacity(.62);
+      await opacity(.4);
     }
     async function openRows(width) {
       await tab.setViewportSize({ width, height: 900 });
@@ -103,7 +103,7 @@ const [base, shots] = process.argv.slice(2);
           await clear(frame);
           if (id === 5) await seedHeld();
           const before = await box.isChecked();
-          await frame.locator(row + ' ' + band).click({ position: { x: 12, y: 10 } });
+          await frame.locator(row + ' ' + band).click({ position: { x: 28, y: 10 } });
           assert.equal(await box.isChecked(), !before, row + band + ': native label toggles');
           console.log('open-row focus', width, row, band, await frame.evaluate(() => ({
             tag: document.activeElement.tagName, type: document.activeElement.type
@@ -112,6 +112,7 @@ const [base, shots] = process.argv.slice(2);
           await assertScope(frame, row + ' .atext', false);
           await box.evaluate((el, checked) => { el.checked = checked; el.dispatchEvent(new Event('change', { bubbles: true })); }, before);
         }
+        if (id === 5) await seedHeld();
         const geometry = await frame.locator(row).evaluate(el => {
           const rect = selector => el.querySelector(selector).getBoundingClientRect();
           const body = rect('.item-body'), actions = rect('.item-actions'), head = rect('.head');
@@ -119,23 +120,27 @@ const [base, shots] = process.argv.slice(2);
           return { right: body.right - actions.right, below: body.top - Math.max(actions.bottom, head.bottom),
             overflow: el.scrollWidth - el.clientWidth, actionLeft: actions.left - bounds.left,
             actionRight: bounds.right - actions.right, headRatio: head.width / bounds.width,
-            overlap: head.right - actions.left,
+            // The header fills the row. Only title fragments sharing the controls' line must clear the float.
+            overlap: Array.from(el.querySelector('.head .title').getClientRects()).some(r =>
+              r.top < actions.bottom && r.bottom > actions.top && r.right > actions.left + 1),
             controlLines: Math.abs(rect('.wb-askjump').top - rect('.note-toggle').top),
             buttons: Array.from(el.querySelectorAll('.item-actions button')).map(b => {
-              const r = b.getBoundingClientRect(); return [r.width, r.height];
+              const r = b.getBoundingClientRect();
+              return [r.width, r.height, b.matches('.wb-hold-toggle[aria-pressed="true"]')];
             }) };
         });
-        assert.ok(Math.abs(geometry.right) <= 2, row + ': body reaches actions right edge ' + JSON.stringify(geometry));
+        assert.ok(Math.abs(geometry.right - 8) <= 1, row + ': actions inset 8px from body edge ' + JSON.stringify(geometry));
         console.log('row geometry', width, row, JSON.stringify(geometry));
         assert.ok(geometry.below >= -1, row + ': body below header and actions');
         assert.ok(geometry.overflow <= 1, row + ': no horizontal overflow');
         assert.ok(geometry.actionLeft >= 0 && geometry.actionRight >= -1, row + ': actions inside row');
-        assert.ok(geometry.headRatio >= .35, row + ': usable title width');
-        assert.ok(geometry.overlap <= 1, row + ': title and actions do not overlap');
-        if (id === 4 && width === 350) assert.ok(geometry.controlLines > 10, 'narrow check controls wrap');
-        if (id === 4 && width === 1280) assert.ok(geometry.controlLines <= 4, 'wide check controls share a line');
-        for (const [w, h] of geometry.buttons) {
-          assert.ok(Math.abs(w - 24) <= 1 && Math.abs(h - 22) <= 1, row + ': action button keeps 24x22');
+        assert.ok(geometry.headRatio >= .99, row + ': header spans row');
+        assert.equal(geometry.overlap, false, row + ': title clears floated actions');
+        assert.ok(geometry.controlLines <= 4, row + ': controls share a line');
+        for (const [w, h, release] of geometry.buttons) {
+          assert.ok(Math.abs(h - 22) <= 1, row + ': action button is 22px high');
+          if (release) assert.ok(w > 24, row + ': release button fits its label');
+          else assert.ok(Math.abs(w - 24) <= 1, row + ': icon button is 24px wide');
         }
         const before = await box.isChecked();
         // Prevent navigation only; native label default behavior remains intact.
@@ -152,16 +157,15 @@ const [base, shots] = process.argv.slice(2);
       const span = await pill.evaluate(el => {
         const a = el.getBoundingClientRect(), row = el.parentElement;
         const body = row.querySelector('.item-body').getBoundingClientRect();
-        const actions = row.querySelector('.item-actions').getBoundingClientRect();
         const bounds = row.getBoundingClientRect(), style = getComputedStyle(el);
         return { below: a.top - body.bottom, left: a.left - bounds.left,
-          right: a.right - actions.right, start: style.gridColumnStart, end: style.gridColumnEnd };
+          right: bounds.right - a.right, start: style.gridColumnStart, end: style.gridColumnEnd };
       });
       assert.equal(span.start, '1', 'pill starts at first grid column');
       assert.equal(span.end, '-1', 'pill spans through last grid column');
       assert.ok(span.below >= -1, 'pill follows body');
       assert.ok(span.left >= 30 && span.left <= 44, 'pill preserves text inset');
-      assert.ok(Math.abs(span.right) <= 4, 'pill reaches actions right edge: ' + JSON.stringify(span));
+      assert.ok(Math.abs(span.right - 2) <= 1, 'pill reaches row edge with 2px inset: ' + JSON.stringify(span));
       await frame.locator('#item-2').scrollIntoViewIfNeeded();
       await shot('open-rows-light-' + width);
       await frame.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
@@ -180,7 +184,7 @@ const [base, shots] = process.argv.slice(2);
     await tab.setViewportSize({ width: 1280, height: 900 });
     await clear(frame);
     const hiddenBoxState = await frame.locator('#item-2 input').isChecked();
-    await frame.locator('#item-2 .head').click({ position: { x: 12, y: 10 } });
+    await frame.locator('#item-2 .head').click({ position: { x: 28, y: 10 } });
     await frame.locator('#item-2').evaluate(el => el.parentElement.style.display = 'none');
     await clear(frame);
     await tab.mouse.move(1278, 898);

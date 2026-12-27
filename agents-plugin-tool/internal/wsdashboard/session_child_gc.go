@@ -267,6 +267,8 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 		}
 		removed++
 		if gone {
+			// No notification follows; drop the cached row here.
+			forgetRegistration(RegistrationPath(d.dir, id))
 			continue
 		}
 		// Notifications and runner cleanup may reenter archive/index paths.

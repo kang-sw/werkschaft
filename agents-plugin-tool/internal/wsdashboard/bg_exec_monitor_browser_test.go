@@ -228,7 +228,7 @@ func TestBgExecMonitorBrowser(t *testing.T) {
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_BG_EXEC_SHOTS must be absolute")
 	}
-	f := startComposerFixture(t, lanMode)
+	f := startComposerFixture(t, lanMode, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	now := time.Now().UnixMilli()
 	zero := 0
 

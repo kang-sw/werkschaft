@@ -50,12 +50,19 @@ func (t *tailBuffer) String() string {
 
 type processResult struct {
 	text       string
+	stdout     string // stdout tail alone, for remote outcome classification
 	code       int
 	hardKilled bool
 	err        error
 }
 
 func (m *Manager) execute(ctx context.Context, path, workDir string, args []string) processResult {
+	return m.executeNamed(ctx, "gotto-hando", path, workDir, args)
+}
+
+// executeNamed runs path with the stdin-EOF/grace/kill contract; name labels
+// spawn failures ("gotto-hando" locally, "ssh" for remote calls).
+func (m *Manager) executeNamed(ctx context.Context, name, path, workDir string, args []string) processResult {
 	var stdout, stderr tailBuffer
 	// Own the EOF/grace/kill ordering so forced termination is observable on
 	// Windows too (TerminateProcess uses exit 1, also a normal CLI exit code).
@@ -98,7 +105,7 @@ func (m *Manager) execute(ctx context.Context, path, workDir string, args []stri
 		return processResult{code: -1, err: err}
 	}
 	if err = cmd.Start(); err != nil {
-		return processResult{code: -1, err: fmt.Errorf("spawn gotto-hando: %w", err)}
+		return processResult{code: -1, err: fmt.Errorf("spawn %s: %w", name, err)}
 	}
 	_ = read.Close()
 	_ = outW.Close()
@@ -164,6 +171,7 @@ func (m *Manager) execute(ctx context.Context, path, workDir string, args []stri
 		}
 	}
 	result := processResult{text: stdout.String(), code: cmd.ProcessState.ExitCode(), hardKilled: killed}
+	result.stdout = result.text
 	if s := stderr.String(); s != "" {
 		result.text += "\n[stderr]\n" + s
 	}
@@ -181,9 +189,14 @@ func (m *Manager) execute(ctx context.Context, path, workDir string, args []stri
 	return result
 }
 
-// parseVersion accepts release output and development metadata but refuses
-// prereleases at the minimum version, whose cancellation contract is unproven.
+// parseVersion accepts release output and development metadata for local
+// gotto-hando (>=0.2.1) and refuses prereleases at the minimum version, whose
+// cancellation contract is unproven.
 func parseVersion(out string) (string, error) {
+	return parseVersionAtLeast(out, 0, 2, 1)
+}
+
+func parseVersionAtLeast(out string, minMajor, minMinor, minPatch int) (string, error) {
 	for _, field := range strings.Fields(out) {
 		v := strings.TrimPrefix(field, "v")
 		core := strings.SplitN(strings.SplitN(v, "+", 2)[0], "-", 2)
@@ -196,8 +209,11 @@ func parseVersion(out string) (string, error) {
 		if major < 0 || minor < 0 || patch < 0 {
 			continue
 		}
-		if major == 0 && (minor < 2 || minor == 2 && (patch < 1 || patch == 1 && len(core) > 1)) {
-			return "", fmt.Errorf("gotto-hando >=0.2.1 required; found %s", v)
+		below := major < minMajor ||
+			(major == minMajor && minor < minMinor) ||
+			(major == minMajor && minor == minMinor && (patch < minPatch || (patch == minPatch && len(core) > 1)))
+		if below {
+			return "", fmt.Errorf("gotto-hando >=%d.%d.%d required; found %s", minMajor, minMinor, minPatch, v)
 		}
 		return v, nil
 	}

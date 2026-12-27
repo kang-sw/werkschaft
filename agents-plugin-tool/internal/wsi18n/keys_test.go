@@ -574,6 +574,60 @@ func TestCurlControlKeysInEveryLocale(t *testing.T) {
 	}
 }
 
+// The split local/remote Computer Use controls (ticket
+// 261224-feat-computer-use-remote-ssh-and-toggle-split) must be translated in
+// every locale's own table, keep the missing-profile placeholder, and keep the
+// literal tool/target and setting names the hints point users at.
+func TestComputerUseRemoteControlKeysInEveryLocale(t *testing.T) {
+	keys := []string{
+		"js.controls.computer_local",
+		"js.controls.computer_local_hint",
+		"js.controls.computer_remote",
+		"js.controls.computer_remote_hint",
+		"js.controls.computer_remote_desc",
+		"js.controls.computer_remote_profile",
+		"js.controls.computer_remote_setup",
+		"js.controls.computer_remote_pick",
+		"js.controls.computer_remote_missing",
+		"js.controls.computer_remote_gone",
+		"js.controls.computer_target",
+	}
+	langs := Languages()
+	if len(langs) != 11 {
+		t.Fatalf("Languages() = %d locales, want 11", len(langs))
+	}
+	en := Table(Default)
+	for _, lang := range langs {
+		table := Table(lang.Code)
+		for _, k := range keys {
+			v := strings.TrimSpace(table[k])
+			if v == "" {
+				t.Errorf("%s: key %q is missing or empty in its own table", lang.Code, k)
+				continue
+			}
+			if lang.Code != Default && v == en[k] {
+				t.Errorf("%s: key %q is untranslated (%q)", lang.Code, k, v)
+			}
+		}
+		if !strings.Contains(table["js.controls.computer_remote_missing"], "{0}") {
+			t.Errorf("%s: js.controls.computer_remote_missing %q lacks the {0} profile placeholder", lang.Code, table["js.controls.computer_remote_missing"])
+		}
+		desc := table["js.controls.computer_remote_desc"]
+		for _, want := range []string{"ws/computer_use", `"remote"`, "gotto-hando --bridge", "SSH"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("%s: js.controls.computer_remote_desc %q must mention %s", lang.Code, desc, want)
+			}
+		}
+		if !strings.Contains(table["js.controls.computer_remote_setup"], "exec.lock_profiles") {
+			t.Errorf("%s: js.controls.computer_remote_setup %q must name exec.lock_profiles", lang.Code, table["js.controls.computer_remote_setup"])
+		}
+		target := table["js.controls.computer_target"]
+		if !strings.Contains(target, "local") || !strings.Contains(target, "remote") {
+			t.Errorf("%s: js.controls.computer_target %q must name both target values", lang.Code, target)
+		}
+	}
+}
+
 func TestHeldSystemOriginLocaleParity(t *testing.T) {
 	paths, err := filepath.Glob("tables/*.json")
 	if err != nil {
