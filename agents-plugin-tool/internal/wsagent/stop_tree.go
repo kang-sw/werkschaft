@@ -522,5 +522,10 @@ func (r *Runner) fenceTreeExec(ids []string) *treeExecFence {
 		f.live[id] += n
 	}
 	f.releases = append(f.releases, webRel)
+	curlLive, curlRel := r.fenceCurlJobsTree(ids)
+	for id, n := range curlLive {
+		f.live[id] += n
+	}
+	f.releases = append(f.releases, curlRel)
 	return f
 }

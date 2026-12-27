@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -469,6 +470,12 @@ func (b *hostBridge) bind(paths []string) error {
 	}
 	b.wsObject = root
 	namespaces := map[string]*goja.Object{"": root}
+	// Shallower paths bind first, so a tool that is also a namespace (curl and
+	// curl.list) exists as a function before its children attach, whatever
+	// order the caller listed them in.
+	paths = slices.Clone(paths)
+	slices.SortStableFunc(paths, func(x, y string) int { return strings.Count(x, ".") - strings.Count(y, ".") })
+	tools := map[string]*goja.Object{}
 	for _, path := range paths {
 		parts := strings.Split(path, ".")
 		if parts[0] == StateScopeLocal || parts[0] == StateScopeGlobal {
@@ -481,17 +488,23 @@ func (b *hostBridge) bind(paths []string) error {
 			}
 			prefix := strings.Join(parts[:i+1], ".")
 			if i == len(parts)-1 {
-				if old := parent.Get(part); old != nil && !goja.IsUndefined(old) {
+				if b.occupied(parent, part) {
 					return fmt.Errorf("conflicting tool path: %s", path)
 				}
-				fn := b.vm.ToValue(func(call goja.FunctionCall) goja.Value { return b.call(path, call) })
+				fn := b.vm.ToValue(func(call goja.FunctionCall) goja.Value { return b.call(path, call) }).ToObject(b.vm)
+				tools[path] = fn
 				if err := parent.DefineDataProperty(part, fn, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
 					return err
 				}
 			} else {
 				next := namespaces[prefix]
+				if next == nil && tools[prefix] != nil {
+					// The callable becomes a namespace and is frozen with the rest.
+					next = tools[prefix]
+					namespaces[prefix] = next
+				}
 				if next == nil {
-					if old := parent.Get(part); old != nil && !goja.IsUndefined(old) {
+					if b.occupied(parent, part) {
 						return fmt.Errorf("conflicting tool path: %s", path)
 					}
 					next = b.vm.NewObject()
@@ -514,6 +527,16 @@ func (b *hostBridge) bind(paths []string) error {
 		}
 	}
 	return b.vm.GlobalObject().DefineDataProperty("ws", root, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+}
+
+// occupied reports whether name already resolves on obj, own or inherited.
+// Function objects inherit accessors that throw on read; those count as taken.
+func (b *hostBridge) occupied(obj *goja.Object, name string) bool {
+	var old goja.Value
+	if exception := b.vm.Try(func() { old = obj.Get(name) }); exception != nil {
+		return true
+	}
+	return old != nil && !goja.IsUndefined(old)
 }
 
 func userFrame(stack []goja.StackFrame) (int, int) {

@@ -266,7 +266,7 @@ func (p *fakeProc) Send(text string) error {
 	if p.backend != nil && p.backend.takeSendFailure() {
 		return errors.New("write |1: broken pipe")
 	}
-	p.sent <- text
+	p.sent <- withoutCurlAmbient(text) // see fakeHolders.inputs
 	return nil
 }
 

@@ -145,8 +145,6 @@ type Record struct {
 	// names (never set without it). Additive members (T0).
 	ComputerUseRemoteAccess  bool   `json:"computer_use_remote_access,omitempty"`
 	ComputerUseRemoteProfile string `json:"computer_use_remote_profile,omitempty"`
-	// CurlAccess is the live top-level lead HTTP access opt-in.
-	CurlAccess bool `json:"curl_access,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
 	// CurlSlotGrants are the immutable HTTP auth slot IDs this top-level lead

@@ -62,6 +62,10 @@ func returnShapeStructFixtures() map[string]any {
 		"companion.recall_memory":    wsdashboard.CompanionRecallResult{},
 		"delegation.report":          companionDeprecatedAliasResult{},
 		"daemon.curl":                wsdashboard.DaemonCurlResponse{},
+		"curl":                       curlToolResponse{},
+		"curl.result":                curlToolResponse{},
+		"curl.list":                  curlListResponse{Jobs: []wsagent.CurlJobMetadata{{}}},
+		"curl.stop":                  wsagent.CurlJobMetadata{},
 		"daemon.dom":                 wsdashboard.DaemonDOMSnapshot{},
 		"daemon.ui":                  wsdashboard.DaemonUIResponse{},
 		"daemon.screenshot":          wsdashboard.DaemonScreenshotResponse{},
@@ -89,8 +93,8 @@ func TestReturnShapeStructContracts(t *testing.T) {
 	t.Parallel()
 
 	fixtures := returnShapeStructFixtures()
-	if len(fixtures) != 64 {
-		t.Fatalf("struct fixtures=%d, want 64", len(fixtures))
+	if len(fixtures) != 68 {
+		t.Fatalf("struct fixtures=%d, want 68", len(fixtures))
 	}
 	for name, sample := range fixtures {
 		t.Run(name, func(t *testing.T) {

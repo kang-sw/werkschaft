@@ -62,16 +62,16 @@ function world() {
     const call = { url: u, init, method, body };
     fetchLog.push(call);
     if (u === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
+    if (u === '/api/http-auth/slots') return Promise.resolve(makeResponse(200, { slots: [
+      { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' }
+    ] }));
     if (u === '/support/choices') return Promise.resolve(makeResponse(200, { harnesses: [] }));
     if (method === 'GET' && u === '/s/s1/hiring') return Promise.resolve(makeResponse(200, { enabled: false }));
     if (method === 'POST' && u === '/s/s1/hiring') { if (w.agent) w.agent.hire = body; return Promise.resolve(makeResponse(200, { enabled: !!(body && body.enabled) })); }
     if (method === 'POST' && u === '/agents/s1/settings') {
       if (!w.agent) w.agent = { id: 's1' };
-      for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_access', 'whiteboard_sidecar']) {
-        if (body && key in body) {
-          if (key === 'curl_access' && !body[key]) delete w.agent.curl_access;
-          else w.agent[key] = body[key];
-        }
+      for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_slot_grants', 'whiteboard_sidecar']) {
+        if (body && key in body) w.agent[key] = body[key];
       }
       return Promise.resolve(makeResponse(200, { ...w.agent }));
     }
@@ -843,7 +843,7 @@ console.log('permission control cases passed');
       whiteboard_sidecar: true,
       dashboard_control: true,
       computer_use_access: true,
-      curl_access: true
+      curl_slots: true
     });
     const m = menu(w, {
       ...base, process: true, safe_stop: true,
@@ -856,7 +856,9 @@ console.log('permission control cases passed');
     const bandOf = key => rowOf(key).parentNode.nextElementSibling;
     assert.equal(rowOf('dashboardControl').disabled, false, 'supported dashboard switch is enabled');
     assert.equal(rowOf('computerUse').disabled, false, 'supported computer switch is enabled');
-    assert.equal(rowOf('curlAccess').disabled, false, 'supported curl switch is enabled');
+    assert.equal(rowOf('curlAccess'), null);
+    const slot = () => m.p.el.querySelector('[data-curl-slot="gh:ci"]');
+    assert.equal(slot().disabled, false);
     rowOf('dashboardControl').click();
     await flush();
     const dashCalls = w.fetchPosts('/agents/s1/settings/dashboard-control');
@@ -872,16 +874,16 @@ console.log('permission control cases passed');
     assert.deepEqual(computerCalls[0].body, { computer_use_access: true });
     assert.equal(rowOf('computerUse').getAttribute('aria-checked'), 'true');
     assert.equal(bandOf('computerUse').hidden, false);
-    rowOf('curlAccess').click();
+    slot().dispatchEvent({ type: 'click' });
     await flush();
     assert.equal(w.fetchPosts('/agents/s1/settings').length, 1, 'a synthetic click never changes the curl grant');
-    rowOf('curlAccess').fire('click', { isTrusted: true });
+    slot().dispatchEvent({ type: 'click', isTrusted: true });
     await flush();
     const curlCalls = w.fetchPosts('/agents/s1/settings');
-    assert.equal(curlCalls.length, 2, 'curl access uses the generic settings route');
-    assert.deepEqual(curlCalls[1].body, { curl_access: true });
-    assert.equal(rowOf('curlAccess').getAttribute('aria-checked'), 'true');
-    assert.equal(m.p.el.querySelector('[data-restart="curlAccess"]'), null, 'curl access toggles live without restart band');
+    assert.equal(curlCalls.length, 2, 'slot grants use the generic settings route');
+    assert.deepEqual(curlCalls[1].body, { curl_slot_grants: ['gh:ci'] });
+    assert.equal(slot().getAttribute('aria-checked'), 'true');
+    assert.equal(m.p.el.querySelector('[data-restart="curlSlotGrants"]'), null, 'slot grants apply without restart');
     assert.equal(m.p.el.querySelectorAll('[data-stop]').length, 1);
     m.p.el.querySelector('[data-stop]').click();
     await flush();
@@ -896,7 +898,7 @@ console.log('permission control cases passed');
       whiteboard_sidecar: false,
       dashboard_control: false,
       computer_use_access: false,
-      curl_access: false
+      curl_slots: false
     });
     const m = menu(w, {
       ...base, process: true, safe_stop: true,
@@ -904,7 +906,8 @@ console.log('permission control cases passed');
     }, unsupported);
     await flush();
     const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
-    for (const key of ['dashboardControl', 'computerUse', 'curlAccess']) {
+    assert.equal(m.p.el.querySelector('.d-sc-curl').hidden, true);
+    for (const key of ['dashboardControl', 'computerUse']) {
       assert.equal(rowOf(key).disabled, true, key + ' unsupported switch is disabled');
       rowOf(key).click();
       assert.equal(rowOf(key).getAttribute('aria-checked'), 'false', key + ' unsupported click does nothing');
@@ -916,7 +919,7 @@ console.log('permission control cases passed');
     const w = world();
     const plain = w.ctx.WsRail.leadBody('/repo', {
       harness: 'claude', level: 'workdir-write', ack: false,
-      dashboardControl: false, computerUseAccess: false, curlAccess: false, whiteboardSidecar: false,
+      dashboardControl: false, computerUseAccess: false, whiteboardSidecar: false,
       whiteboardFirst: false, extChatAccess: [], convHistoryAccess: false
     });
     assert.deepEqual(JSON.parse(JSON.stringify(plain)), {
@@ -925,14 +928,14 @@ console.log('permission control cases passed');
     }, 'false optional grants stay off the strict request');
     const full = w.ctx.WsRail.leadBody('/repo', {
       harness: 'claude', level: 'full', ack: true,
-      dashboardControl: true, computerUseAccess: true, curlAccess: true, whiteboardSidecar: true,
+      dashboardControl: true, computerUseAccess: true, whiteboardSidecar: true,
       whiteboardFirst: true, extChatAccess: ['plug-a', 'plug-b'], convHistoryAccess: true
     });
     assert.equal(full.permission_level, 'full');
     assert.equal(full.permission_full_ack, true);
     assert.equal(full.dashboard_control_access, true);
     assert.equal(full.computer_use_access, true);
-    assert.equal(full.curl_access, true);
+    assert.equal('curl_access' in full, false);
     assert.equal(full.whiteboard_sidecar, true);
     assert.equal(full.conv_history_access, true);
     assert.equal(full.whiteboard_first, true);
@@ -941,11 +944,9 @@ console.log('permission control cases passed');
       harness: 'claude', whiteboardSidecar: true, whiteboardFirst: false
     });
     assert.equal('whiteboard_sidecar' in sidecarWithoutBoard, false, 'sidecar requires whiteboard_first');
-    const grants = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlAccess: true, curlSlotGrants: ['gh:ci', 'gl:deploy'] });
-    assert.deepEqual(JSON.parse(JSON.stringify(grants.curl_slot_grants)), ['gh:ci', 'gl:deploy'], 'slot grants ride with curl access');
-    const inert = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlAccess: false, curlSlotGrants: ['gh:ci'] });
-    assert.equal('curl_slot_grants' in inert, false, 'slot grants never ride without curl access');
-    const empty = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlAccess: true, curlSlotGrants: [] });
+    const grants = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlSlotGrants: ['gh:ci', 'gl:deploy'] });
+    assert.deepEqual(JSON.parse(JSON.stringify(grants.curl_slot_grants)), ['gh:ci', 'gl:deploy']);
+    const empty = w.ctx.WsRail.leadBody('/repo', { harness: 'claude', curlSlotGrants: [] });
     assert.equal('curl_slot_grants' in empty, false, 'an empty grant list stays off the create request');
     assert.equal('curl_slot_grants' in plain, false);
   }

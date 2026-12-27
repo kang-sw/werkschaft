@@ -135,6 +135,7 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 func (c *conv) finishClose() {
 	c.disarmWrapHoldCancelGrace()
 	c.r.releaseGrantRemovalNotices(c.rec.ReplyID, c.dir, c.rec.OpenGen)
+	c.r.dropCurlJobs(c.rec.ReplyID, c.rec.OpenGen)
 	c.notifyAbnormalExit("closed")
 	c.mu.Lock()
 	if c.holding || c.holdingShell {

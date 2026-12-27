@@ -421,7 +421,6 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		rec.UserMessagePreRouter = lead.UserMessagePreRouter
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
-		rec.CurlAccess = rec.Parent == nil && lead.CurlAccess
 		if rec.Parent == nil {
 			rec.CurlSlotGrants = slices.Clone(curlSlotGrants)
 		}
@@ -435,7 +434,6 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.WhiteboardOnly = false
 			rec.UserMessagePreRouter = false
 			rec.ConvHistoryAccess = false
-			rec.CurlAccess = false
 			rec.ComputerUseAccess = false
 			rec.ComputerUseRemoteAccess, rec.ComputerUseRemoteProfile = false, ""
 			rec.DashboardControlAccess = false

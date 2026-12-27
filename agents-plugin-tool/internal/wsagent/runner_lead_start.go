@@ -376,8 +376,6 @@ func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted sl
 	})
 	c.r.markMCPComputerUseAccess(rec.ReplyID, computerUseEffective)
 	c.r.markMCPComputerUseRemoteAccess(rec.ReplyID, computerUseRemoteEffective)
-	// Curl discovery follows the live opt-in, including held-process rejoin.
-	c.r.markMCPCurlAccess(rec.ReplyID, rec.topLevelInteractiveLead() && rec.CurlAccess)
 	cutover = spec.ExecCutover
 	if durable || life.RestartLeadOnPermissionChange {
 		spec.PermissionLevel = level

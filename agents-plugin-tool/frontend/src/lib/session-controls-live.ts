@@ -46,7 +46,6 @@ interface Agent {
   computer_use_remote_access?: boolean;
   computer_use_remote_profile?: string;
   computer_use_remote_access_effective?: boolean;
-  curl_access?: boolean;
   curl_slot_grants?: string[];
   ext_chat_access?: string[];
   ext_chat_access_effective?: string[];
@@ -62,7 +61,7 @@ interface Support {
   computer_use_access?: boolean;
   computer_use_remote_access?: boolean;
   computer_use_remote_profiles?: unknown;
-  curl_access?: boolean;
+  curl_slots?: boolean;
   whiteboard_sidecar?: boolean;
   user_message_pre_router?: boolean;
 }
@@ -105,7 +104,7 @@ type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
   extChat: "ext_chat_access", computerUse: "computer_use_access", computerUseRemote: "computer_use_remote_access",
-  curlAccess: "curl_access", whiteboardSidecar: "whiteboard_sidecar",
+  whiteboardSidecar: "whiteboard_sidecar",
   curlSlotGrants: "curl_slot_grants",
 } as const;
 
@@ -405,10 +404,18 @@ class LiveOwner {
     // The board-work bit is only projected by the individual GET.
     this.agent = st ? { ...st, whiteboard_sidecar_busy: read ? st.whiteboard_sidecar_busy : this.agent?.whiteboard_sidecar_busy } : undefined;
     if (st?.lead && !st.is_child && st.can_control && !this.hireRead) void this.hiring();
-    if (!slotEligible(this.agent)) this.dropSlots();
-    else if (this.discovery && this.curlSlotsStatus === "idle") this.loadSlots();
+    this.syncSlots();
     this.probeComputer();
     this.draw();
+  }
+
+  private slotsSupported() {
+    return slotEligible(this.agent) && this.choices?.find(h => h.harness === this.agent?.backend)?.curl_slots === true;
+  }
+
+  private syncSlots() {
+    if (!this.slotsSupported()) this.dropSlots();
+    else if (this.discovery && this.curlSlotsStatus === "idle") this.loadSlots();
   }
 
   // A lost permission forgets the slot list at once; held grants stay server
@@ -423,7 +430,7 @@ class LiveOwner {
 
   // The latest read wins; the previous list stays visible while it reloads.
   private loadSlots() {
-    if (!slotEligible(this.agent)) return this.dropSlots();
+    if (!this.slotsSupported()) return this.dropSlots();
     this.slotRead?.abort();
     const read = this.slotRead = new AbortController();
     const seq = ++this.slotSeq;
@@ -458,12 +465,13 @@ class LiveOwner {
       workflow_mode: h.workflow_mode, workflow_prefer_subagent: h.workflow_prefer_subagent,
       user_message_pre_router: h.user_message_pre_router,
       dashboard_control: h.dashboard_control, computer_use_access: h.computer_use_access,
-      curl_access: h.curl_access,
+      curl_slots: h.curl_slots,
       // Remote fields exist only for a daemon that advertises the grant.
       ...(h.computer_use_remote_access === true
         ? { computer_use_remote_access: true, computer_use_remote_profiles: remoteProfiles(h.computer_use_remote_profiles) } : {}),
     }));
     this.legacyComputer = this.probedComputer = false;
+    this.syncSlots();
     this.probeComputer();
     this.draw();
   }
@@ -496,8 +504,10 @@ class LiveOwner {
       if (Array.isArray(data?.plugins)) this.plugins = data.plugins.filter(p => typeof p?.plugin_id === "string");
       this.draw();
     });
-    this.loadSlots();
-    if (rail) return;
+    if (rail) {
+      this.loadSlots();
+      return;
+    }
     const catalog = this.catalog = new AbortController();
     void request<{ harnesses: Support[] }>("/support/choices", catalog.signal).then(({ data }) => {
       if (!catalog.signal.aborted && Array.isArray(data?.harnesses)) this.support(data.harnesses);
@@ -550,8 +560,7 @@ class LiveOwner {
       computerUse: !!st?.computer_use_access, readOnly: st?.permission_level === "read-only",
       computerRemoteSupported: remoteSupported, computerRemoteProfiles: offered,
       computerUseRemote: remoteOn, computerRemoteProfile: remoteProfile,
-      curlSupported: h?.curl_access === true,
-      curlAccess: !!st?.curl_access, curlSlotGrants: ids(st?.curl_slot_grants),
+      curlSlotsSupported: this.slotsSupported(), curlSlotGrants: ids(st?.curl_slot_grants),
       curlSlots: this.curlSlots ?? [], curlSlotsStatus: this.curlSlotsStatus,
       convHistory: !!st?.conv_history_access, extChat: ids(st?.ext_chat_access), plugins: this.plugins,
       hiring: !!this.hire?.checked, hiringDisabled: !this.hire || this.hire.disabled,
@@ -587,9 +596,7 @@ class LiveOwner {
     }
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
-      || (key === "curlAccess" && !s.curlSupported)
-      || (key === "curlSlotGrants" && (typeof value === "boolean" || !s.curlSupported || !s.curlAccess
-        || !slotEligible(this.agent) || !curlGrantAllowed(s, value)))
+      || (key === "curlSlotGrants" && (typeof value === "boolean" || !s.curlSlotsSupported || !curlGrantAllowed(s, value)))
       || (key === "hiring" && s.hiringDisabled)) return;
     void this.write(key, typeof value === "boolean" ? value : [...value]);
   }

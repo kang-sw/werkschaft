@@ -1352,9 +1352,9 @@ test('New Session named tiers hide disabled harnesses live while direct Pi stays
   assert.deepEqual(values(), ['', 'claude-high', 'pi-direct', 'werk-tier', 'retired-pi-tier'], 're-enable restores tiers');
 });
 
-test('New Session curl slot grants serialize end to end only with curl access and fresh explicit slots', async () => {
+test('New Session curl slot grants serialize end to end only for fresh explicit slots', async () => {
   const flush = async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); };
-  const curlLead = { harness: 'claude', lead: true, available: true, curl_access: true, approval_capabilities: {}, models: [{ id: 'opus' }], efforts: ['high'] };
+  const curlLead = { harness: 'claude', lead: true, available: true, curl_slots: true, approval_capabilities: {}, models: [{ id: 'opus' }], efforts: ['high'] };
   const slots = [
     { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
     { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' }
@@ -1376,12 +1376,7 @@ test('New Session curl slot grants serialize end to end only with curl access an
   const f = launch();
   await flush();
   assert.ok(slotReads.length >= 1, 'the draft reads the owner slot list');
-  const curl = f.panelRow('curlAccess');
-  assert.equal(curl.attrs['data-ws-dom-exclude'], '1');
-  curl.click();
-  assert.equal(f.panelRow('curlAccess').attrs['aria-checked'], 'false', 'a synthetic click never grants curl access');
-  trusted(f.panelRow('curlAccess'));
-  assert.equal(f.panelRow('curlAccess').attrs['aria-checked'], 'true');
+  assert.equal(f.panelHost.querySelector('[data-control="curlAccess"]'), null);
   const sub = f.panelHost.querySelector('.d-sc-curl');
   assert.equal(sub.hidden, false);
   assert.equal(sub.attrs['data-ws-dom-exclude'], '1');
@@ -1397,21 +1392,22 @@ test('New Session curl slot grants serialize end to end only with curl access an
   await flush();
   assert.equal(f.requests.length, 1);
   assert.equal(f.requests[0].route, '/agents/leads');
-  assert.equal(f.requests[0].body.curl_access, true);
+  assert.equal('curl_access' in f.requests[0].body, false);
+  assert.equal(slotReads.length, 2, 'launch refreshes the slot list');
   assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body.curl_slot_grants)), ['gh:ci']);
 
-  // Turning curl access off keeps no slot grant in the launch.
+  // Revoking the last grant leaves no slot field on the create request.
   const g = launch();
   await flush();
-  trusted(g.panelRow('curlAccess'));
-  trusted(g.panelHost.querySelector('[data-curl-slot="gh:ci"]'));
-  trusted(g.panelRow('curlAccess'));
-  assert.equal(g.panelRow('curlAccess').attrs['aria-checked'], 'false');
+  const slot = () => g.panelHost.querySelector('[data-curl-slot="gh:ci"]');
+  trusted(slot());
+  trusted(slot());
+  assert.equal(slot().attrs['aria-checked'], 'false');
   g.start.listeners.click();
   await flush();
   g.choicesReady();
   await flush();
   assert.equal(g.requests.length, 1);
   assert.equal('curl_access' in g.requests[0].body, false);
-  assert.equal('curl_slot_grants' in g.requests[0].body, false, 'grants never ride without curl access');
+  assert.equal('curl_slot_grants' in g.requests[0].body, false);
 });

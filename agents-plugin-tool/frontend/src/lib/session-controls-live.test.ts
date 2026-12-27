@@ -569,19 +569,7 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { computer_use_access: true });
   assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
 
-  // Curl access writes through the generic settings route and toggles live without any restart band.
-  trustedClick(rowIn(pop, 'curlAccess'));
-  await flush();
-  settingsPosts = postCalls(dom, '/agents/live-d/settings');
-  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: true });
-  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'true');
-  assert.equal([...pop.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false);
-  // Turning curl access off accepts an omitempty response (curl_access omitted -> false).
-  trustedClick(rowIn(pop, 'curlAccess'));
-  await flush();
-  settingsPosts = postCalls(dom, '/agents/live-d/settings');
-  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: false });
-  assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'false');
+  assert.equal(pop.querySelector('[data-control="curlAccess"]'), null);
 
   // Hiring GET/POST use /s/:id/hiring and the real hire model.
   assert.equal(rowIn(pop, 'hiring').disabled, false);
@@ -893,7 +881,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   const owner = ownerFor('live-lan');
   const board = rowIn(pop, 'whiteboardOnly');
   assert.equal(board.disabled, false, 'same-origin LAN whiteboardOnly stays editable');
-  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'curlAccess', 'hiring']) {
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
     assert.equal(rowIn(pop, keyName).disabled, true, keyName + ' stays privileged-busy');
   }
   const stop = pop.querySelector('[data-stop="dashboardControl"]');
@@ -904,7 +892,7 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   owner.change('convHistory', true, tr);
   owner.change('extChat', ['p1'], tr);
   owner.change('computerUse', true, tr);
-  owner.change('curlAccess', true, tr);
+  owner.change('curlSlotGrants', [], tr);
   owner.change('hiring', true, tr);
   owner.change('whiteboardSidecar', true, tr);
   owner.stop('dashboardControl', true, tr);
@@ -927,51 +915,53 @@ test('LAN can_control:false live owner and panel keep whiteboardOnly holds while
   assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
 });
 
-test('curlAccess requires strict SupportHarness.curl_access === true across disconnected, stale, and missing support', async () => {
-  // Missing curl_access flag on older daemon support keeps curlAccess disabled even if agent state has curl_access: true.
-  const stale = setupLive({
-    id: 'live-curl-stale',
-    agent: { whiteboard_only_rev: 1, curl_access: true, process: true },
-    support: [{ harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true, whiteboard_sidecar: true }],
+test('live slots require current support, even with a legacy toggle and an existing grant', async () => {
+  const support = { harness: 'claude', lead: true, available: true, curl_access: true };
+  const { dom, hooks } = setupLive({
+    id: 'live-curl-disc', agent: { curl_access: true, curl_slot_grants: ['gh:ci'] },
+    curlSlots: liveSlots, support: [support],
   });
-  const c1 = composer(stale.hooks as any, stale.dom.trigger as any, { on: false, rev: 1 });
-  c1.sync({ ...stale.dom.agent });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  const pop = await openPanel(dom);
+  const checkHidden = () => {
+    assert.equal(pop.querySelector('.d-sc-curl').hidden, true);
+    assert.equal(pop.querySelector('[data-curl-slot]'), null);
+    ownerFor('live-curl-disc').change('curlSlotGrants', [], tr);
+    assert.equal(postCalls(dom, '/agents/live-curl-disc/settings').length, 0);
+  };
+  checkHidden();
+  assert.equal(slotReads(dom), 0);
+  dom.state.support = [{ ...support, curl_slots: true }];
+  control.support(true);
   await flush();
-  const pop1 = await openPanel(stale.dom);
-  assert.equal(rowIn(pop1, 'curlAccess').getAttribute('aria-checked'), 'true');
-  assert.equal(rowIn(pop1, 'curlAccess').disabled, true, 'missing curl_access capability disables toggle');
-  assert.equal(rowIn(pop1, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
-  ownerFor('live-curl-stale').change('curlAccess', false, tr);
+  assert.equal(pop.querySelector('[data-curl-slot="gh:ci"]').getAttribute('aria-checked'), 'true');
+  control.support(false);
+  checkHidden();
+  dom.state.support = [{ ...support, curl_slots: false }];
+  control.support(true);
   await flush();
-  assert.equal(postCalls(stale.dom, '/agents/live-curl-stale/settings').length, 0, 'unsupported change refuses write');
-  c1.destroy();
-
-  // Disconnect clears choices and immediately gates curlAccess until fresh support confirms curl_access === true.
-  const live = setupLive({
-    id: 'live-curl-disc',
-    agent: { whiteboard_only_rev: 1, process: true },
-  });
-  const c2 = composer(live.hooks as any, live.dom.trigger as any, { on: false, rev: 1 });
-  c2.sync({ ...live.dom.agent });
-  await flush();
-  const pop2 = await openPanel(live.dom);
-  assert.equal(rowIn(pop2, 'curlAccess').disabled, false, 'supported curl_access === true enables toggle');
-  c2.support(false);
-  await flush();
-  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'disconnected support gates curlAccess');
-  ownerFor('live-curl-disc').change('curlAccess', true, tr);
-  await flush();
-  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0, 'disconnected support refuses write');
-  // Reconnect with explicit false still gates curlAccess.
-  live.dom.state.support = [{ harness: 'claude', lead: true, available: true, curl_access: false }];
-  c2.support(true);
-  await flush();
-  assert.equal(rowIn(pop2, 'curlAccess').disabled, true, 'explicit curl_access: false keeps toggle disabled');
-  ownerFor('live-curl-disc').change('curlAccess', true, tr);
-  await flush();
-  assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
-  c2.destroy();
+  checkHidden();
+  assert.equal(slotReads(dom), 1);
+  control.destroy();
 });
+
+test('live child sessions cannot read or change HTTP auth slots even with lead harness support', async () => {
+  for (const child of [{ lead: false }, { is_child: true }, { parent: {} }, { parent_id: 'lead' }]) {
+    const { dom, hooks } = setupLive({
+      id: 'child-slots', agent: { ...child, curl_slot_grants: ['gh:ci'] }, curlSlots: liveSlots,
+    });
+    const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+    control.sync({ ...dom.agent });
+    const pop = await openPanel(dom);
+    assert.equal(pop.querySelector('.d-sc-curl').hidden, true);
+    assert.equal(slotReads(dom), 0);
+    ownerFor('child-slots').change('curlSlotGrants', [], tr);
+    assert.equal(postCalls(dom, '/agents/child-slots/settings').length, 0);
+    control.destroy();
+  }
+});
+
 const REMOTE_PROFILES = [
   { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
   { name: 'mac-mini', host: 'mini.lan' },
@@ -1008,7 +998,7 @@ function remoteSettingsRoute(env: () => any, configured: () => string[]) {
 function remoteSupport(profiles: unknown[] = REMOTE_PROFILES) {
   return [{
     harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true,
-    curl_access: true, whiteboard_sidecar: true, computer_use_remote_access: true, computer_use_remote_profiles: profiles,
+    curl_slots: true, whiteboard_sidecar: true, computer_use_remote_access: true, computer_use_remote_profiles: profiles,
   }];
 }
 
@@ -1142,7 +1132,7 @@ test('stale live remote grant stays revocable when its profile vanishes or suppo
   const old = setupLive({
     id: 'live-remote-old',
     agent: { whiteboard_only_rev: 1, process: true, computer_use_remote_access: true, computer_use_remote_profile: 'wsl-build' },
-    support: [{ harness: 'claude', lead: true, available: true, computer_use_access: true, curl_access: true }],
+    support: [{ harness: 'claude', lead: true, available: true, computer_use_access: true, curl_slots: true }],
     fetchImpl: remoteSettingsRoute(() => oldRef, () => ['wsl-build']),
   });
   oldRef = old.dom;
@@ -1509,7 +1499,7 @@ test('live curl slot grants read owner metadata and write only trusted, listed g
   let refuse = false;
   const env = setupLive({
     id: 'live-slots',
-    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    agent: { whiteboard_only_rev: 1, process: true, curl_slot_grants: ['gh:ci'] },
     curlSlots: liveSlots,
     fetchImpl: (_url: string, _init: any, call: any) => {
       if (refuse && call.method === 'POST' && call.body && 'curl_slot_grants' in call.body) {
@@ -1559,7 +1549,7 @@ test('live curl slot grants read owner metadata and write only trusted, listed g
 test('live curl slot list is never read without control and a late answer after losing it is dropped', async () => {
   const lan = setupLive({
     id: 'live-slots-lan',
-    agent: { can_control: false, whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    agent: { can_control: false, whiteboard_only_rev: 1, process: true, curl_slot_grants: ['gh:ci'] },
     curlSlots: liveSlots,
   });
   const c1 = composer(lan.hooks as any, lan.dom.trigger as any, { on: false, rev: 1 });
@@ -1577,7 +1567,7 @@ test('live curl slot list is never read without control and a late answer after 
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const late = setupLive({
     id: 'live-slots-late',
-    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: [] },
+    agent: { whiteboard_only_rev: 1, process: true, curl_slot_grants: [] },
     curlSlots: liveSlots,
     fetchImpl: (_url: string, _init: any, call: any) => String(call.url) === '/api/http-auth/slots'
       ? gate.then(() => late.dom.route(call)) : late.dom.route(call),

@@ -37,7 +37,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return name == curlTool || name == computerUseTool || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == computerUseTool || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -430,7 +430,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// to companion-work, and (guide tools only) to companion-body.
 			continue
 		}
-		if name == curlTool && !s.curlToolsListed() {
+		if isCurlTool(name) && !s.curlToolsListed() {
 			continue
 		}
 		if name == computerUseTool && !s.computerUseToolsListed() {
@@ -630,6 +630,9 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 			msg += "; this key is delegate-scoped; a lead-only tool needs the lead-scoped key a worker-role playbook.render spliced into your prompt."
 		}
 		return nil, msg
+	}
+	if isCurlTool(name) && s.curlKeyRefused(entry) {
+		return nil, name + ": permission denied: this session_key does not belong to the connected session"
 	}
 	if isNoteMutationTool(name) && !entry.isTopLevelLead() {
 		return nil, noteReadOnlyDenial(name)

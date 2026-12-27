@@ -520,7 +520,7 @@ function createDom(opts = {}) {
     curlSlots: opts.curlSlots,
     support: opts.support === undefined ? [{
       harness: agent.backend, lead: true, available: true, dashboard_control: true,
-      computer_use_access: true, curl_access: true, whiteboard_sidecar: true,
+      computer_use_access: true, curl_slots: true, whiteboard_sidecar: true,
     }] : opts.support,
     hidden: false,
   };
@@ -571,11 +571,8 @@ function createDom(opts = {}) {
       return makeResponse(200, { ...agent });
     }
     if (call.method === "POST" && pathname === "/agents/" + encodeURIComponent(id) + "/settings") {
-      for (const key of ["whiteboard_sidecar", "conv_history_access", "ext_chat_access", "computer_use_access", "curl_access", "curl_slot_grants"]) {
-        if (call.body && key in call.body) {
-          if (key === "curl_access" && !call.body[key]) delete agent.curl_access;
-          else agent[key] = call.body[key];
-        }
+      for (const key of ["whiteboard_sidecar", "conv_history_access", "ext_chat_access", "computer_use_access", "curl_slot_grants"]) {
+        if (call.body && key in call.body) agent[key] = call.body[key];
       }
       return makeResponse(200, { ...agent });
     }

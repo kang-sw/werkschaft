@@ -1061,8 +1061,29 @@
 .rpop.ns-modal .d-session-controls .d-sc-column:last-child > :is(.d-sc-row, .d-sc-cell) { background: var(--ns-s2); }
 .rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row > .d-sc-toggle:enabled:hover,
 .rpop.ns-modal .d-session-controls .d-sc-cell > .d-sc-row > .d-sc-toggle:enabled:hover { background: var(--ns-input-hover); }
-/* The remote cell is one tile beside curl. */
 .rpop.ns-modal .d-session-controls .d-sc-cell { border-radius: 8px; }
+
+/* Fit the slot summary beside the remote profile on desktop. Keep the store
+   link beside the title so the count or loading status has its own line.
+   Opening the list restores the full-width grid row. */
+@media (width > 820px) {
+  .rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-curl:has(> .d-sc-curl-body[hidden]) {
+    grid-column: auto;
+  }
+  .rpop.ns-modal .d-session-controls .d-sc-curl {
+    margin: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    gap: 0 4px;
+    padding: 1px 6px;
+  }
+  .rpop.ns-modal .d-session-controls .d-sc-curl > .d-sc-name { line-height: 1.3; }
+  .rpop.ns-modal .d-session-controls .d-sc-curl-bar { display: contents; }
+  .rpop.ns-modal .d-session-controls .d-sc-curl-store { grid-area: 1 / 2; }
+  .rpop.ns-modal .d-session-controls .d-sc-curl > :not(.d-sc-name),
+  .rpop.ns-modal .d-session-controls .d-sc-curl-expand { grid-column: 1 / -1; }
+  .rpop.ns-modal .d-session-controls .d-sc-curl-expand { min-height: 24px; }
+}
 
 /* Narrow: one column; workflow and session controls become accordions,
    and the footer wraps onto two rows (import, then name + Start). */

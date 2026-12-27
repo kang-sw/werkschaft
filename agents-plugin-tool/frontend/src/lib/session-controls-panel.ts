@@ -1,20 +1,24 @@
 import { COMPACTION_HOLD_MS, holdConfirm, type HoldController } from "./hold-confirm.ts";
 import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, RemoteProfile, RestartKey, Selections, WorkflowMode } from "./session-controls.ts";
 
-const permissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "computerUseRemote", "curlAccess", "hiring"] as const;
+const permissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "computerUseRemote", "curlSlotGrants", "hiring"] as const;
 type PermissionKey = typeof permissionKeys[number];
 
-// The permission rows a surface shows, in row order: the remote row only when
-// remoteVisible, and Hiring only on a live session.
+// Count each grant group once, regardless of the number of selected IDs.
 function visiblePermissionKeys(s: PanelState, includeHiring = true): PermissionKey[] {
-  return permissionKeys.filter(key => key === "computerUseRemote" ? remoteVisible(s) : includeHiring || key !== "hiring");
+  return permissionKeys.filter(key => {
+    if (key === "computerUseRemote") return remoteVisible(s);
+    if (key === "curlSlotGrants") return s.curlSlotsSupported;
+    return includeHiring || key !== "hiring";
+  });
 }
 
-// An enabled remote grant always shows its row, so counting it never exceeds
-// the visible rows.
-export function permissionCount(s: Selections, includeHiring = true): number {
-  return permissionKeys.reduce((count, key) => count
-    + Number((includeHiring || key !== "hiring") && (key === "extChat" ? s.extChat.length > 0 : !!s[key])), 0);
+export function permissionCount(s: Selections & { curlSlotsSupported?: boolean }, includeHiring = true): number {
+  return permissionKeys.filter(key => {
+    if (key === "curlSlotGrants") return s.curlSlotsSupported !== false && !!s.curlSlotGrants?.length;
+    if (key === "extChat") return s.extChat.length > 0;
+    return (includeHiring || key !== "hiring") && s[key];
+  }).length;
 }
 
 // The remote row shows for a supporting daemon, and for a stale grant so it
@@ -257,10 +261,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   }
   const profiles = new Map<string, Row>();
   const choices = new Map<string, HTMLOptionElement>();
-  const curl = row(rights, tr("js.controls.curl"), "curlAccess", tr("js.controls.curl_hint"));
   // Grant surfaces stay outside agent DOM snapshots and synthetic clicks.
-  curl.wrap.dataset.wsDomExclude = "1";
-  curl.el.dataset.wsDomExclude = "1";
   const curlSub = add(rights, "div", "sub");
   curlSub.classList.add("d-sc-curl");
   curlSub.dataset.wsDomExclude = "1";
@@ -269,7 +270,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   curlSub.hidden = true;
   const curlKeys = new Map<string, Row>();
   let curlDrawn = "";
-  // Disclosure and filter state are view-only and reset with curl access.
+  // Discard the disclosure and filter when slot support is lost.
   let curlView: ReturnType<typeof mountCurl> | undefined;
   let curlExpanded = false;
   let curlSharedOpen = false;
@@ -310,7 +311,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   bind(history, "convHistory");
   bind(computer, "computerUse");
   bind(remote, "computerUseRemote");
-  curl.el.addEventListener("click", event => { if (event.isTrusted === true) toggle(curl, "curlAccess"); }, { signal });
+
   if (hiring) bind(hiring, "hiring");
 
   curlSub.addEventListener("click", event => {
@@ -640,15 +641,6 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     attr(select, "title", label);
   }
 
-  function curlSummary(s: PanelState) {
-    if (!s.curlSupported || !s.curlAccess || s.curlSlotsStatus !== "ready") return "";
-    const slots = s.curlSlots ?? [];
-    const held = selection(s.curlSlotGrants ?? []);
-    const shared = slots.filter(x => x.visibility === "default-shared").length;
-    const granted = slots.filter(x => explicitSlot(x) && held.has(x.id)).length;
-    return tr("js.controls.curl_summary", shared, granted);
-  }
-
   // The skeleton outlives redraws so the filter keeps focus and IME state.
   function mountCurl() {
     const events = new AbortController();
@@ -659,6 +651,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       hint.hidden = true;
       toggle.setAttribute("aria-describedby", hint.id);
     }
+    add(curlSub, "span", "name", tr("js.controls.curl_slots"));
+    const readOnly = add(curlSub, "span", "hint", tr("js.controls.curl_read_only"));
     const bar = add(curlSub, "div", "curl-bar");
     const expand = button(bar, "curl-expand");
     describe(expand, tr("js.controls.curl_new_slots"));
@@ -724,13 +718,12 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       e.preventDefault();
       e.stopPropagation();
     }, { signal });
-    return { dispose: () => events.abort(), clearFilter, expand, counts, missing, status, filter, list, sharedToggle, sharedCount, shared, collisions, searchable, sync };
+    return { dispose: () => events.abort(), clearFilter, readOnly, expand, counts, missing, status, filter, list, sharedToggle, sharedCount, shared, collisions, searchable, sync };
   }
 
   function drawCurl(s: PanelState) {
-    const visible = s.curlSupported && s.curlAccess;
-    show(curlSub, visible);
-    if (!visible) {
+    show(curlSub, s.curlSlotsSupported);
+    if (!s.curlSlotsSupported) {
       if (curlView) {
         curlView.dispose();
         curlSub.replaceChildren();
@@ -747,11 +740,12 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const status = s.curlSlotsStatus ?? "idle";
     const disabled = s.busy;
     // Rebuild only when the inputs change so focus survives polling redraws.
+    const view = curlView ??= mountCurl();
+    show(view.readOnly, !!s.readOnly);
     const key = JSON.stringify([status, slots, [...held], disabled]);
     if (key === curlDrawn) return;
     const focused = (curlSub.ownerDocument.activeElement as HTMLElement | null)?.dataset?.curlSlot;
     curlDrawn = key;
-    const view = curlView ??= mountCurl();
     tips.dismiss(curlSub);
     curlKeys.clear();
     view.searchable.clear();
@@ -968,9 +962,6 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     draw(remote, remoteOn, s.busy || (!remoteOn && (s.computerRemoteSupported !== true || !choice)),
       remoteHint, tr("js.controls.computer_remote_desc"));
     drawProfiles(s, remoteShown);
-    const curlHint = !s.curlSupported ? unsupported : s.readOnly ? tr("js.controls.curl_read_only") : "";
-    draw(curl, s.curlAccess, s.busy || !s.curlSupported,
-      curlHint || curlSummary(s), tr("js.controls.curl_desc"));
     drawCurl(s);
     if (hiring) {
       const hiringHint = s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";

@@ -502,16 +502,16 @@ check("remote computer use emits the access/profile pair only together and never
   { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_remote_access: true, computer_use_remote_profile: "wsl-build" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true, computer_use_remote_access: true, computer_use_remote_profile: "mac-mini" }
 ]);
-check("curl access opt-in emitted only when explicitly true", [
-  R.leadBody("/w/r", { harness: "claude", curlAccess: false }),
-  R.leadBody("/w/r", { harness: "claude", curlAccess: "yes" }),
+check("slot grants are independent of obsolete curl access", [
   R.leadBody("/w/r", { harness: "claude", curlAccess: true }),
-  R.leadBody("/w/r", { harness: "claude", level: "read-only", curlAccess: true })
+  R.leadBody("/w/r", { harness: "claude", curlSlotGrants: [] }),
+  R.leadBody("/w/r", { harness: "claude", curlSlotGrants: ["gh:ci"] }),
+  R.leadBody("/w/r", { harness: "claude", curlAccess: false, curlSlotGrants: ["gl:deploy"] })
 ], [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
-  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_access: true },
-  { root: "/w/r", harness: "claude", plugin_isolation: "default", permission_level: "read-only", curl_access: true }
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_slot_grants: ["gh:ci"] },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", curl_slot_grants: ["gl:deploy"] }
 ]);
 check("whiteboard_sidecar only with whiteboard_first true", [
   R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true }),

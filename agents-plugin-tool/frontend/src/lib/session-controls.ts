@@ -11,9 +11,7 @@ export interface Selections {
   computerUse: boolean;
   // Remote desktop control (computer_use_remote_access) over one SSH profile.
   computerUseRemote: boolean;
-  curlAccess: boolean;
-  // Explicit-grant HTTP auth slot IDs this session may use while curlAccess
-  // is on. Owned per session: never a saved default for another session.
+  // Explicit HTTP auth slot IDs belong to one lead and are never saved as defaults.
   curlSlotGrants?: readonly string[];
   hiring: boolean;
 }
@@ -41,7 +39,7 @@ export function remoteProfiles(list: unknown): RemoteProfile[] {
 }
 
 export type ControlKey = keyof Selections;
-export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "curlAccess" | "curlSlotGrants" | "hiring">;
+export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "curlSlotGrants" | "hiring">;
 
 // Owner-visible metadata of one HTTP auth slot (GET /api/http-auth/slots).
 // The view never carries secret material.
@@ -96,7 +94,7 @@ export interface PanelState extends Selections {
   computerRemoteProfiles?: readonly RemoteProfile[];
   // The bound profile while the remote grant is on, else the pending choice.
   computerRemoteProfile?: string;
-  curlSupported: boolean;
+  curlSlotsSupported: boolean;
   curlSlots?: readonly CurlSlot[];
   curlSlotsStatus?: CurlSlotsStatus;
   plugins: readonly ControlPlugin[];

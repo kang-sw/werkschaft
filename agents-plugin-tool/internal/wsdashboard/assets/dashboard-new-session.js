@@ -575,7 +575,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, curlSlotGrants: [], extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlSlotGrants: [], extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -906,7 +906,7 @@
     function launchSnap(level, ack) {
       // Without the draft no sidecar is shown, so none is requested.
       var chosen = currentPick(), controls = draft ? draft.snapshot() : {
-        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, curlAccess: false, extChat: [],
+        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, extChat: [],
         workflowPreferSubagent: dgExplicit()
       };
       var form = {
@@ -922,9 +922,7 @@
         whiteboardFirst: controls.whiteboardOnly,
         whiteboardSidecar: controls.whiteboardSidecar,
         computerUseAccess: controls.computerUse,
-        curlAccess: controls.curlAccess,
-        // Per-session explicit slot grants; the snapshot keeps none without curl access.
-        curlSlotGrants: controls.curlAccess && controls.curlSlotGrants ? controls.curlSlotGrants.slice() : [],
+        curlSlotGrants: controls.curlSlotGrants ? controls.curlSlotGrants.slice() : [],
         extChatAccess: controls.extChat,
         dashboardControl: controls.dashboardControl
       };

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -20,15 +21,18 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+// curlTestHost stands for the daemon's transport and for the runner. Its jobs
+// run in the call itself and settle before it returns.
 type curlTestHost struct {
 	calls   int
 	refusal string
 	ids     []string
+	job     wsagent.CurlJobRequest
 	request wsdashboard.CurlRequest
-	session wsdashboard.CurlSession
 	result  wsdashboard.CurlResponse
 	audit   wsdashboard.CurlAudit
 	err     error
+	jobs    []wsagent.CurlJobMetadata // the jobs the accessors can read
 	run     func(context.Context, wsdashboard.CurlSession, wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error)
 }
 
@@ -36,22 +40,78 @@ func (h *curlTestHost) CurlAccessRefusal(id string) string {
 	h.ids = append(h.ids, id)
 	return h.refusal
 }
-func (h *curlTestHost) RunCurl(ctx context.Context, session wsdashboard.CurlSession, req wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
+
+func (h *curlTestHost) PrepareCurl(session wsdashboard.CurlSession, req wsdashboard.CurlRequest) (wsdashboard.CurlTransfer, error) {
 	h.calls++
-	h.request, h.session = req, session
-	if h.run != nil {
-		return h.run(ctx, session, req)
-	}
-	if err := session.Authorize(); err != nil {
-		return wsdashboard.CurlResponse{}, wsdashboard.CurlAudit{}, err
-	}
-	return h.result, h.audit, h.err
+	h.request = req
+	return wsdashboard.CurlTransfer{
+		Check: func() error { return nil },
+		Run: func(ctx context.Context) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
+			if h.run != nil {
+				return h.run(ctx, session, req)
+			}
+			return h.result, h.audit, h.err
+		},
+	}, nil
 }
+
+func (h *curlTestHost) ExecOwner(id string) (wsagent.ExecOwner, error) {
+	h.ids = append(h.ids, id)
+	return wsagent.ExecOwner{ID: id, Gen: 3}, nil
+}
+
+func (h *curlTestHost) RunCurlJob(ctx context.Context, req wsagent.CurlJobRequest) (wsagent.CurlJobResult, error) {
+	h.job = req
+	transfer, err := req.Prepare(wsdashboard.CurlSession{}, req.Request)
+	if err != nil {
+		return wsagent.CurlJobResult{}, err
+	}
+	out, sent, err := transfer.Run(ctx)
+	res := wsagent.CurlJobResult{CurlResponse: out, State: wsagent.CurlJobCompleted}
+	report := res
+	if err != nil {
+		res.State, res.Error = wsagent.CurlJobFailed, err.Error()
+		report.State, report.Error = wsagent.CurlJobFailed, "the HTTP request failed"
+	}
+	report.JobID, report.Headers, report.Body, report.Hint = "curl_test", nil, "", ""
+	req.Audit(report, sent)
+	return res, err
+}
+
+func (h *curlTestHost) CurlResult(owner string, _ uint64, _ string) (wsagent.CurlJobResult, error) {
+	h.ids = append(h.ids, owner)
+	if len(h.jobs) == 0 {
+		return wsagent.CurlJobResult{}, wsagent.ErrCurlJobLost
+	}
+	return wsagent.CurlJobResult{CurlResponse: h.result, State: h.jobs[0].State, JobID: h.jobs[0].JobID}, nil
+}
+
+func (h *curlTestHost) CurlList(owner string, _ uint64) ([]wsagent.CurlJobMetadata, error) {
+	h.ids = append(h.ids, owner)
+	return h.jobs, nil
+}
+
+func (h *curlTestHost) CurlStop(owner string, _ uint64, _ string) (wsagent.CurlJobMetadata, error) {
+	h.ids = append(h.ids, owner)
+	if len(h.jobs) == 0 {
+		return wsagent.CurlJobMetadata{}, wsagent.ErrCurlJobLost
+	}
+	return h.jobs[0], nil
+}
+
+// curlTestReadOnlyRefusal stands for the runner's live permission gate.
+const curlTestReadOnlyRefusal = "read-only permission level"
+
+// curlTestServer binds a top-level lead whose live permission is writable (on)
+// or read-only.
 func curlTestServer(t *testing.T, on bool) (*Server, string, *curlTestHost, *testRecordReader) {
 	t.Helper()
 	s, key := newParallelDoTestServer(t)
 	h := &curlTestHost{result: wsdashboard.CurlResponse{Status: 201, StatusText: "Created", Headers: map[string]string{"X-Result": "response-header-private"}, Body: "response-body-private", Bytes: 21, DurationMS: 7}, audit: wsdashboard.CurlAudit{Method: "POST", Host: "example.test", Path: "/clean", ReqBytes: 11, RespBytes: 21}}
-	rec := wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude, CurlAccess: on}
+	if !on {
+		h.refusal = curlTestReadOnlyRefusal
+	}
+	rec := wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude}
 	reader := newTestRecordReader(rec)
 	s.conversation, s.recordReader, s.curlHost, s.curlAccessReader = rec.ReplyID, reader, h, h
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
@@ -65,11 +125,11 @@ func curlInvoke(t *testing.T, s *Server, key string, args map[string]any) respon
 	}
 	return s.callTool(context.Background(), doRequest(json.RawMessage("1"), curlTool, cloned, nil))
 }
-func curlSet(t *testing.T, s *Server, r *testRecordReader, on bool) {
-	t.Helper()
-	rec, _ := r.RecordByReplyID(s.conversation)
-	rec.CurlAccess = on
-	r.Set(rec)
+func curlSet(h *curlTestHost, on bool) {
+	h.refusal = ""
+	if !on {
+		h.refusal = curlTestReadOnlyRefusal
+	}
 }
 func curlAssertRefused(t *testing.T, resp response) {
 	t.Helper()
@@ -82,10 +142,10 @@ func TestCurlDiscoveryAndExecutionLiveHotCache(t *testing.T) {
 	t.Parallel()
 	for _, start := range []bool{false, true} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
-			s, key, h, r := curlTestServer(t, start)
+			s, key, h, _ := curlTestServer(t, start)
 			ordinaryToolInventory(t, s)
 			for _, on := range []bool{start, true, false, true} {
-				curlSet(t, s, r, on)
+				curlSet(h, on)
 				if got := listToolNames(t, s)[curlTool]; got != on {
 					t.Fatalf("list=%v want %v", got, on)
 				}
@@ -134,17 +194,17 @@ func TestCurlTier2AndTrustedHello(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"curl_access":true}`), &hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello.CurlAccess {
-		t.Fatal("wire hello granted access")
+	if !reflect.DeepEqual(hello, wsdashboard.ProxyHello{}) {
+		t.Fatalf("wire hello kept the removed toggle: %+v", hello)
 	}
-	s, key, host, r := curlTestServer(t, false)
-	wired := NewServerWithOptions(ServerOptions{Root: s.root, Env: s.environ(), Conversation: s.conversation, RecordReader: r, CurlHost: host, CurlAccessReader: host, FileWrites: s.fileWrites})
+	s, key, h, r := curlTestServer(t, false)
+	wired := NewServerWithOptions(ServerOptions{Root: s.root, Env: s.environ(), Conversation: s.conversation, RecordReader: r, CurlHost: h, CurlAccessReader: h, FileWrites: s.fileWrites})
 	t.Cleanup(wired.Close)
-	if wired.curlHost != host || wired.curlAccessReader != host {
+	if wired.curlHost != h || wired.curlAccessReader != h {
 		t.Fatal("options did not wire independent host/reader seams")
 	}
 	// The hello's start-off snapshot is never a permanent discovery ceiling.
-	curlSet(t, s, r, true)
+	curlSet(h, true)
 	meta, ok := ToolCatalogMetadata(curlTool)
 	if !ok || meta.Tier != ToolTierOnDemand || shouldAutoInjectJSONFormat(curlTool) {
 		t.Fatalf("tier/format: %+v", meta)
@@ -155,24 +215,18 @@ func TestCurlTier2AndTrustedHello(t *testing.T) {
 	assertDocVisibility(t, s, key, curlTool, true)
 	// Warm both code-mode surfaces, revoke, and query the same key again.
 	_ = docList(t, s, key, nil)
-	curlSet(t, s, r, false)
+	curlSet(h, false)
 	assertDocVisibility(t, s, key, curlTool, false)
 	curlAssertRefused(t, runDo(t, s, key, `return ws.curl({url:"https://example.test/"});`))
 }
 
 func TestCurlRefusalBoundAuthorityAndKeyCannotElevate(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []string{"disabled", "child", "worker", "closed", "handed-off", "research-only", "companion-body", "companion-work", "rig-studio", "mini-assistant", "unbound", "missing-record", "no-host", "no-reader", "no-files", "runner-refusal", "read-only", "current-read-only", "current-revoked", "per-call-read-only", "per-call-revoked"} {
+	for _, tc := range []string{"closed", "handed-off", "research-only", "companion-body", "companion-work", "rig-studio", "mini-assistant", "unbound", "missing-record", "no-host", "no-reader", "no-files", "runner-refusal", "read-only", "current-read-only", "current-revoked", "per-call-read-only", "per-call-revoked"} {
 		t.Run(tc, func(t *testing.T) {
 			s, key, h, r := curlTestServer(t, true)
 			rec, _ := r.RecordByReplyID(s.conversation)
 			switch tc {
-			case "disabled":
-				rec.CurlAccess = false
-			case "child":
-				rec.Parent = &wsagent.ParentRef{ReplyID: "parent"}
-			case "worker":
-				rec.Lead = false
 			case "closed":
 				rec.ClosedAt = "closed"
 			case "handed-off":
@@ -225,6 +279,42 @@ func TestCurlRefusalBoundAuthorityAndKeyCannotElevate(t *testing.T) {
 	}
 }
 
+// A subagent's connection is bound to its own conversation and carries a
+// delegate key, so the whole curl family follows its own live authority.
+func TestCurlAdmitsWritableSubagents(t *testing.T) {
+	t.Parallel()
+	for _, lead := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lead=%v", lead), func(t *testing.T) {
+			s, key, h, r := curlTestServer(t, true)
+			rec, _ := r.RecordByReplyID(s.conversation)
+			rec.Lead, rec.Parent = lead, &wsagent.ParentRef{ReplyID: "parent"}
+			r.Set(rec)
+			child, err := s.sessions.mint(s.root, roleDelegate, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{curlTool, curlResultTool, curlListTool, curlStopTool} {
+				assertDocVisibility(t, s, child, name, true)
+			}
+			for _, resp := range []response{
+				curlInvoke(t, s, child, map[string]any{"url": "https://example.test/"}),
+				runDo(t, s, child, `return [ws.curl({url:"https://example.test/"}).status, ws.curl.list().jobs.length];`),
+			} {
+				if resp.Error != nil || responseIsError(resp) {
+					t.Fatal(doResponseText(resp))
+				}
+			}
+			curlSet(h, false)
+			for _, name := range []string{curlTool, curlResultTool, curlListTool, curlStopTool} {
+				assertDocVisibility(t, s, child, name, false)
+			}
+			if h.calls != 2 {
+				t.Fatalf("host calls = %d, want 2", h.calls)
+			}
+		})
+	}
+}
+
 func TestCurlExplicitAllowlistsAndChildKeys(t *testing.T) {
 	t.Parallel()
 	s, key, h, _ := curlTestServer(t, true)
@@ -240,9 +330,9 @@ func TestCurlExplicitAllowlistsAndChildKeys(t *testing.T) {
 	curlAssertRefused(t, curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"}))
 	curlAssertRefused(t, runDo(t, s, key, `return ws.curl({url:"https://example.test/"});`))
 	assertDocVisibility(t, s, key, curlTool, false)
-	// An explicit allowlist cannot elevate a disabled lead either.
+	// An explicit allowlist cannot elevate a refused lead either.
 	s.env = newProcEnv(append(s.environ(), envAllowedTools+"=curl,doc,do"))
-	h.refusal = "disabled at runner"
+	h.refusal = "refused at runner"
 	curlAssertRefused(t, curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"}))
 	if h.calls != 0 {
 		t.Fatal("key/allowlist bypassed gate")
@@ -257,13 +347,13 @@ func TestCurlStructuredInputAndNestedSchema(t *testing.T) {
 		if responseIsError(resp) || resp.Error != nil {
 			t.Fatal(doResponseText(resp))
 		}
-		if !reflect.DeepEqual(h.request.Body, body) || h.request.Domain != "openrouter" || h.request.Path != "/api/v1/chat/completions" || h.request.Headers["X-Test"] != "value" || h.request.TimeoutSec != 31 || h.session.Files != s.fileWrites {
+		if !reflect.DeepEqual(h.request.Body, body) || h.request.Domain != "openrouter" || h.request.Path != "/api/v1/chat/completions" || h.request.Headers["X-Test"] != "value" || h.request.TimeoutSec != 31 {
 			t.Fatalf("request: %+v", h.request)
 		}
 	}
 	for _, args := range []map[string]any{
 		{"body": true}, {"body": float64(3)}, {"body": nil}, {"url": float64(1)}, {"method": false}, {"headers": map[string]any{"Bad": float64(3)}}, {"headers": nil},
-		{"timeout_sec": float64(301)}, {"timeout_sec": float64(-1)}, {"timeout_sec": "30"}, {"output_path": true}, {"extract_base64_path": []any{}},
+		{"timeout_sec": float64(301)}, {"timeout_sec": float64(-1)}, {"timeout_sec": "30"}, {"wait_sec": float64(-1)}, {"wait_sec": "0"}, {"async": "yes"}, {"output_path": true}, {"extract_base64_path": []any{}},
 		{"files": []any{map[string]any{"path": true, "as": "multipart"}}}, {"files": []any{map[string]any{"path": "x"}}}, {"files": []any{map[string]any{"path": "x", "as": "bad"}}},
 		{"files": []any{map[string]any{"path": "x", "as": "multipart", "field": true}}}, {"files": []any{map[string]any{"path": "x", "as": "base64", "placeholder": true}}},
 		{"files": []any{map[string]any{"path": "x", "as": "base64", "mime": true}}}, {"files": []any{map[string]any{"path": "x", "as": "base64", "extra": true}}},
@@ -285,25 +375,16 @@ func TestCurlStructuredInputAndNestedSchema(t *testing.T) {
 	}
 }
 
-func TestCurlAuthorizationRechecksLiveAuthorityAndBoundIdentity(t *testing.T) {
+func TestCurlRunsForTheBoundConversation(t *testing.T) {
 	t.Parallel()
-	s, key, h, r := curlTestServer(t, true)
-	h.run = func(_ context.Context, session wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
-		if err := session.Authorize(); err != nil {
-			t.Fatal(err)
-		}
-		curlSet(t, s, r, false)
-		if err := session.Authorize(); err == nil {
-			t.Fatal("authorization cached grant")
-		}
-		curlSet(t, s, r, true)
-		s.fileWrites.PerCallAuthority = func(bool) (wsfs.Authority, func()) { return "", func() {} }
-		if err := session.Authorize(); err == nil {
-			t.Fatal("authorization cached authority")
-		}
-		return h.result, h.audit, errors.New("revoked during transfer")
+	s, key, h, _ := curlTestServer(t, true)
+	resp := curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"})
+	if resp.Error != nil || responseIsError(resp) {
+		t.Fatal(doResponseText(resp))
 	}
-	curlAssertRefused(t, curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"}))
+	if h.job.Owner != "lead-curl" || h.job.OpenGen != 3 || h.job.Prepare == nil || h.job.Audit == nil {
+		t.Fatalf("job is not bound to the connection's conversation: %+v", h.job)
+	}
 	for _, id := range h.ids {
 		if id != "lead-curl" {
 			t.Fatalf("caller key changed bound identity: %s", id)
@@ -344,8 +425,8 @@ func TestCurlSlotDirectAndDoShape(t *testing.T) {
 		if kind == "omitted" {
 			want = ""
 		}
-		if h.request.Slot != want || h.session.Granted == nil {
-			t.Fatalf("%s: slot not forwarded exactly or grant reader unwired", kind)
+		if h.request.Slot != want {
+			t.Fatalf("%s: slot not forwarded exactly", kind)
 		}
 	}
 	// The request wire shape keeps slot optional and omitted when empty.
@@ -419,90 +500,50 @@ func TestCurlSlotMalformedFailsClosedWithoutEcho(t *testing.T) {
 	}
 }
 
-func TestCurlSlotGrantedReadsLiveBoundGrants(t *testing.T) {
-	t.Parallel()
-	s, key, h, r := curlTestServer(t, true)
-	granted := curlSyntheticSlot(t, "granted")
-	other := curlSyntheticSlot(t, "other")
-	setGrants := func(ids ...string) {
-		rec, _ := r.RecordByReplyID(s.conversation)
-		rec.CurlSlotGrants = ids
-		r.Set(rec)
-	}
-	var check func(string, bool)
-	h.run = func(_ context.Context, session wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
-		check = func(id string, want bool) {
-			t.Helper()
-			if got := session.Granted(id); got != want {
-				t.Fatalf("Granted=%v want %v", got, want)
-			}
-		}
-		check(granted, false)
-		setGrants(granted)
-		check(granted, true)
-		check(other, false)
-		check("", false)
-		check(granted+" ", false)
-		setGrants()
-		check(granted, false)
-		return h.result, h.audit, nil
-	}
-	// The caller session_key and slot argument cannot select another identity.
-	resp := curlInvoke(t, s, key, map[string]any{"url": "https://example.test/", "slot": granted})
-	if resp.Error != nil || responseIsError(resp) {
-		t.Fatal("admitted request refused")
-	}
-	// The closure keeps reading live state after dispatch; every gate failure
-	// revokes grant visibility even while the grant list still names the slot.
-	setGrants(granted)
-	check(granted, true)
-	for _, tc := range []string{"disabled", "child", "closed", "runner-refusal", "read-only", "missing-record"} {
-		rec, _ := r.RecordByReplyID("lead-curl")
-		switch tc {
-		case "disabled":
-			rec.CurlAccess = false
-		case "child":
-			rec.Parent = &wsagent.ParentRef{ReplyID: "parent"}
-		case "closed":
-			rec.ClosedAt = "closed"
-		case "runner-refusal":
-			h.refusal = "live permission refused"
-		case "read-only":
-			s.fileWrites.CurrentAuthority = func() wsfs.Authority { return wsfs.AuthorityReadOnly }
-		case "missing-record":
-			s.conversation = "missing"
-		}
-		r.Set(rec)
-		if session := h.session; session.Granted(granted) {
-			t.Fatalf("%s: grant survived a refused gate", tc)
-		}
-		// Restore the admitted baseline for the next case.
-		s.conversation, h.refusal, s.fileWrites.CurrentAuthority = "lead-curl", "", nil
-		r.Set(wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude, CurlAccess: true, CurlSlotGrants: []string{granted}})
-		check(granted, true)
-	}
-	for _, id := range h.ids {
-		if id != "lead-curl" {
-			t.Fatal("grant read used a caller-selected identity")
-		}
-	}
-}
-
 func TestCurlDoDeadlineUsesRemainingBudget(t *testing.T) {
 	t.Parallel()
 	s, _, h, _ := curlTestServer(t, true)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	// A zero remaining script budget must reach the host as an expired context,
-	// rather than resetting to the HTTP tool's independent timeout.
-	h.run = func(ctx context.Context, _ wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
-		if ctx.Err() != context.DeadlineExceeded {
-			t.Fatalf("budget reset: %v", ctx.Err())
+	call := func(inner *wsdo.CallRequest, extra map[string]any) response {
+		args := map[string]any{"url": "https://example.test/"}
+		for k, v := range extra {
+			args[k] = v
 		}
-		return h.result, h.audit, ctx.Err()
+		return s.handleCurl(ctx, json.RawMessage("1"), args, inner)
 	}
-	resp := s.handleCurl(ctx, json.RawMessage("1"), map[string]any{"url": "https://example.test/", "timeout_sec": float64(300)}, &wsdo.CallRequest{HasBudget: true, RemainingBudget: 0})
-	curlAssertRefused(t, resp)
+	curlAssertRefused(t, call(&wsdo.CallRequest{HasBudget: true}, nil))
+	if h.calls != 0 {
+		t.Fatal("an exhausted script budget still sent the request")
+	}
+	// The runner of this fake needs an audit func, which a dispatched call has.
+	ctx = context.WithValue(ctx, curlAuditContextKey{}, &curlCallState{})
+	budget := func(d time.Duration) *wsdo.CallRequest {
+		return &wsdo.CallRequest{HasBudget: true, RemainingBudget: d}
+	}
+	for _, tc := range []struct {
+		name  string
+		inner *wsdo.CallRequest
+		args  map[string]any
+		want  time.Duration
+	}{
+		{"default", nil, nil, curlDefaultWait},
+		{"explicit", nil, map[string]any{"wait_sec": float64(40)}, 40 * time.Second},
+		{"zero detaches", nil, map[string]any{"wait_sec": float64(0)}, 0},
+		{"async detaches", nil, map[string]any{"async": true, "wait_sec": float64(40)}, 0},
+		{"request timeout bounds", nil, map[string]any{"wait_sec": float64(40), "timeout_sec": float64(20)}, 20 * time.Second},
+		{"default timeout bounds", nil, map[string]any{"wait_sec": float64(200), "timeout_sec": float64(0)}, curlDefaultTimeout},
+		{"script budget bounds", budget(10 * time.Second), map[string]any{"timeout_sec": float64(300)}, 10*time.Second - curlDoResponseMargin},
+		{"short script budget detaches", budget(curlDoResponseMargin), nil, 0},
+	} {
+		if resp := call(tc.inner, tc.args); responseIsError(resp) {
+			t.Fatalf("%s: %s", tc.name, doResponseText(resp))
+		}
+		timeout, _ := tc.args["timeout_sec"].(float64)
+		if h.job.Wait != tc.want || h.job.Request.TimeoutSec != timeout {
+			t.Errorf("%s: wait=%v timeout=%v, want wait %v and the caller's own timeout", tc.name, h.job.Wait, h.job.Request.TimeoutSec, tc.want)
+		}
+	}
 }
 
 func TestCurlAuditSanitizedDirectAndDoSuccessFailure(t *testing.T) {
@@ -583,10 +624,10 @@ func TestCurlAuditSanitizedDirectAndDoSuccessFailure(t *testing.T) {
 
 func TestCurlDeniedAuditAndSideEffectFreePreflight(t *testing.T) {
 	t.Parallel()
-	s, key, h, r := curlTestServer(t, true)
+	s, key, h, _ := curlTestServer(t, true)
 	var events []wsaudit.Envelope
 	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { events = append(events, ev); return nil })
-	curlSet(t, s, r, false)
+	curlSet(h, false)
 	req := doRequest(json.RawMessage("1"), curlTool, map[string]any{"session_key": key, "url": "https://example.test/", "body": "private"}, nil)
 	curlAssertRefused(t, s.preDispatchCheck(context.Background(), req))
 	if len(events) != 0 || h.calls != 0 {
@@ -603,9 +644,9 @@ func TestCurlDeniedAuditAndSideEffectFreePreflight(t *testing.T) {
 	events = nil
 	// Dynamic runtime revoke after a successful first step must not use the
 	// surface cached at preflight or the beginning of this script.
-	curlSet(t, s, r, true)
+	curlSet(h, true)
 	h.run = func(_ context.Context, _ wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
-		curlSet(t, s, r, false)
+		curlSet(h, false)
 		return h.result, h.audit, nil
 	}
 	resp := runDo(t, s, key, `const target="https://example.test/"; ws.curl({url:target}); try {ws.curl({url:target});return false;} catch(e){return true;}`)

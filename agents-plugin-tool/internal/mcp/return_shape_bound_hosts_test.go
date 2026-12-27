@@ -111,6 +111,24 @@ func returnShapeBoundDaemonHandlers(t *testing.T, samples *returnShapeSamples) {
 	samples.response(sessionOpenCardTool, server.handleSessionOpenCard(context.Background(), json.RawMessage("1"), openCardExplorerArgs))
 }
 
+func returnShapeBoundCurlHandlers(t *testing.T, samples *returnShapeSamples) {
+	server, key, host, _ := curlTestServer(t, true)
+	host.result = populatedReturnShapeValue(wsdashboard.CurlResponse{}).(wsdashboard.CurlResponse)
+	host.jobs = []wsagent.CurlJobMetadata{populatedReturnShapeValue(wsagent.CurlJobMetadata{}).(wsagent.CurlJobMetadata)}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{curlTool, map[string]any{"url": "https://example.test/"}},
+		{curlResultTool, map[string]any{"curl_job_id": "fixture"}},
+		{curlListTool, map[string]any{}},
+		{curlStopTool, map[string]any{"curl_job_id": "fixture"}},
+	} {
+		tc.args["session_key"] = key
+		samples.response(tc.name, server.callTool(context.Background(), doRequest(json.RawMessage("1"), tc.name, tc.args, nil)))
+	}
+}
+
 func returnShapeBoundConversationHandlers(t *testing.T, samples *returnShapeSamples) {
 	host := &fakeConvHost{
 		access:       map[string]bool{"lead-all": true},
