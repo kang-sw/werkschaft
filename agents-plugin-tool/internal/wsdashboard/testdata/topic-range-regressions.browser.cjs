@@ -76,16 +76,19 @@ const SEL = 'section.topic[data-topic="range"]';
         const h = document.querySelector(sel + ' .wb-history'), op = h._wbHistoryPending[0];
         return op && !op.busy && !op.done && op.row && op.row.querySelector('.doc-frame:not([style])');
       }, SEL);
-      const lifecycle = await page.evaluate(sel => {
+      const lifecycle = await page.evaluate(({ sel, key }) => {
         const section = document.querySelector(sel), h = section.querySelector('.wb-history');
         const gap = h.querySelector('.history-gap'), op = h._wbHistoryPending[0];
-        // Real dashboard virtualization retains and reattaches the same nodes.
+        // Real dashboard virtualization serializes the body and rebuilds it.
+        // Focus on the clicked button would retain the body, so move it out.
+        document.activeElement.blur();
         const collapsed = window.WsBoardVirtual.collapse(section, { isTopic: true });
         const detached = !h.isConnected;
         const hydrated = window.WsBoardVirtual.hydrate(section, { immediate: true });
-        return { collapsed, detached, hydrated, sameGap: section.querySelector('.history-gap') === gap, released: op.done && !h._wbHistoryPending.includes(op) };
-      }, SEL);
-      assert.deepEqual(lifecycle, { collapsed: true, detached: true, hydrated: true, sameGap: true, released: true }, 'F2: virtual collapse releases the waiting admission');
+        const next = section.querySelector('.history-gap template[data-history-gap]');
+        return { collapsed, detached, hydrated, nextRowKept: !!next?.content.querySelector('.timeline-row[data-row="' + key + '"]'), released: op.done && !h._wbHistoryPending.includes(op) };
+      }, { sel: SEL, key: expected });
+      assert.deepEqual(lifecycle, { collapsed: true, detached: true, hydrated: true, nextRowKept: true, released: true }, 'F2: virtual collapse releases the waiting admission');
       await button().click();
       await page.waitForFunction(({ sel, key }) => !!document.querySelector(sel + ' .history-live > .timeline-row[data-row="' + key + '"]'), { sel: SEL, key: expected });
       console.log('F2: same gap loads its next row after real collapse/hydrate with an unready frame');

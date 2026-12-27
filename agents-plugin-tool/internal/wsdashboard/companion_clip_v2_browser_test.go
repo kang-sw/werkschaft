@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // bindClipV2StudioSessions gives each staged VRM pack its own live Studio
@@ -54,6 +55,19 @@ func TestCompanionClipV2Browser(t *testing.T) {
 	}
 	fx := startCompanionVrmBrowserFixture(t, "clip-v2")
 	bindClipV2StudioSessions(t, fx)
+	// The dashboard shell reads the lock projection on load; without a bound
+	// lock service /api/locks answers 503.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		fx.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fx.d.SetLockService(wakeLockService{projection})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-clip-v2.browser.cjs", fx.base, shots, fx.vrm0ID, fx.vrm1ID).CombinedOutput()

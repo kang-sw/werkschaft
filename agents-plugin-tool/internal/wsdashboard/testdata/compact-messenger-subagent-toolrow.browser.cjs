@@ -28,6 +28,7 @@ function html(theme, mode) {
   return `<!doctype html><html data-theme="${theme}" data-compact="1" data-frame="1"><head><meta charset="utf-8"><style>${CSS}
   html,body{margin:0;height:100%;background:var(--wb-bg);color:var(--wb-fg)}</style></head><body class="dash live">${SPRITE}
   <div class="dgrid live" id="grid" style="width:380px;height:620px;position:relative;display:flex;flex-direction:column">
+   <div class="convo-shell">
    <div class="agisland agp-has-run" id="agisland" data-mode="${mode}">
     <div class="agcompact" id="agcompact"><div class="hud-tree-scroll"><div class="hud-canvas" style="display:inline-block;line-height:0">${hudNodes(4)}</div></div></div>
     <div class="agpop" id="agpop"${mode === 'full' ? '' : ' hidden'}><div class="r-tree" id="r-tree"><div class="agp-hd"><span class="agp-title"><span>Agents</span></span></div><div class="agp-body"><section class="tgroup run agp-sec">${agents}</section></div></div></div>
@@ -37,6 +38,7 @@ function html(theme, mode) {
     <details class="turnline" data-entry="002" data-key="turn-002" data-conv-turn="1" data-turn-tok="48200"><summary class="conv-row"><span class="row-icon">${icon('check')}</span><span class="row-content">Worked for 2m 14s <span class="turn-tok">+48.2k tok</span></span><span class="row-time">15:11</span><span class="row-chevron">${icon('chev')}</span></summary><div class="conv-audit-items"></div></details>
 
    </div></div>
+   </div>
   </div></body></html>`;
 }
 

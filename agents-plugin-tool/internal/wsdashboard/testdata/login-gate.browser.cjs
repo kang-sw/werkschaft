@@ -333,6 +333,7 @@ async function mint(next = '/s/livesession') {
 
       progress(theme + ': secret deletion + next real POST reloads top into gate');
       fs.unlinkSync(cfg.secret);
+      advance(3); // past the daemon's 2 s secret cache window
       const denied = page.waitForResponse(r => r.url() === cfg.base + '/s/livesession/message' && r.request().method() === 'POST');
       await page.evaluate(() => { fetch('/s/livesession/message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {}); });
       assert.equal((await denied).status(), 401);
@@ -347,6 +348,7 @@ async function mint(next = '/s/livesession') {
       await loggedIn(page, streamNext);
       await page.waitForFunction(() => window.__testSockets.some(socket => socket.readyState === WebSocket.OPEN));
       fs.unlinkSync(cfg.secret);
+      advance(3);
       const probe = page.waitForResponse(r => r.url() === cfg.base + '/auth/status');
       const closedSockets = await page.evaluate(() => {
         const sockets = window.__testSockets.filter(socket => socket.readyState === WebSocket.OPEN);

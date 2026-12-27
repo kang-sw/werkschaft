@@ -144,6 +144,7 @@ func TestBundleBadgeSurfacesBrowser(t *testing.T) {
 		o.Home = t.TempDir()
 		o.Agents = host
 		o.Config = cfg
+		seedPostCutoverFloor(t, o)
 	})
 	wstestutil.Wait(t, "sessions indexed", func() (bool, string) {
 		_, a := d.Index().Session("badgelead")

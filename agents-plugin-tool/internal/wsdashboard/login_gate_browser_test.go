@@ -85,6 +85,13 @@ func TestLoginGateBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
+	// Secret-state ages follow the fixture clock too, so Node can step past
+	// secretRevalidateWindow. StartDaemon seeded an entry from time.Now, which is
+	// dropped; tokenMu guards both fields.
+	d.tokenMu.Lock()
+	d.secretNow = now
+	delete(d.secretStates, localhostSecretFile)
+	d.tokenMu.Unlock()
 	waitFor(t, "login gate browser session indexed", func() bool { _, ok := d.Index().Session("livesession"); return ok })
 	mockup, err := filepath.Abs("../../../ai-docs/assets/mockups/261116/localhost-token-gate/mockup.html")
 	if err != nil {
