@@ -117,11 +117,13 @@ func (r *Runner) preflightCurl(ctx context.Context, owner string, preflight func
 	return "", release, nil
 }
 
-// curlApprovalAudit is the audit metadata of a request that was not sent.
+// curlApprovalAudit is the audit metadata of a request that was not sent. The
+// path is left out: it can hold a credential, and without the resolved one
+// nothing here can redact it.
 func curlApprovalAudit(f wsdashboard.CurlApprovalFacts) wsdashboard.CurlAudit {
 	audit := wsdashboard.CurlAudit{Method: f.Method}
 	if u, err := url.Parse(f.Target); err == nil {
-		audit.Host, audit.Path = u.Host, u.Path
+		audit.Host = u.Host
 	}
 	return audit
 }

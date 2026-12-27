@@ -3,6 +3,8 @@ package wsagent
 import (
 	"fmt"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // denyUndelivered opens a request of owner and denies it while owner takes no
@@ -107,4 +109,19 @@ func TestRequestApprovalCapsUndeliveredDenialsGlobally(t *testing.T) {
 		awaitApprovalOver(t, f.r, id)
 	}
 	f.pending("child", "after delivery")
+}
+
+// Nothing can tell whether a path holds a credential before one is resolved,
+// so the audit of an unsent request leaves it out.
+func TestRequestApprovalAuditLeavesOutThePath(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{
+		"https://example.test/bot-path-secret/send?token=query-secret",
+		"https://user:path-secret@example.test/a%2Dpath-secret#path-secret",
+	} {
+		got := curlApprovalAudit(wsdashboard.CurlApprovalFacts{Method: "GET", Target: target, HasQuery: true, HasHeaders: true, BodyBytes: 3})
+		if want := (wsdashboard.CurlAudit{Method: "GET", Host: "example.test"}); got != want {
+			t.Fatalf("audit = %+v, want %+v", got, want)
+		}
+	}
 }

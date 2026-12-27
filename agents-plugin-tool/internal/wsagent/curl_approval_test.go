@@ -82,7 +82,7 @@ func (x *curlApprovalCall) pending(t *testing.T, r *Runner, owner string, gen ui
 	if audit.State != CurlJobPending || audit.ApprovalID != res.ApprovalID || audit.JobID != "" {
 		t.Fatalf("audit = %+v", audit)
 	}
-	if sent := receiveResearch(t, "audited target", x.sent); sent != (wsdashboard.CurlAudit{Method: "GET", Host: "example.test", Path: "/a"}) {
+	if sent := receiveResearch(t, "audited target", x.sent); sent != (wsdashboard.CurlAudit{Method: "GET", Host: "example.test"}) {
 		t.Fatalf("audited request = %+v", sent)
 	}
 	x.requireNoAudit(t, "pending call")
