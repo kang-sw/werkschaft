@@ -104,6 +104,7 @@ func TestExclusiveWaitLaunchAndTailPreview(t *testing.T) {
 			}
 			hosted, err := execjob.NewHosted(execjob.HostedOptions{
 				Holders: holders, Store: store, Sessions: &execTestSessions{seen: map[string]bool{}}, ExitDir: t.TempDir(),
+				LockHosts:  func() []execjob.LockHost { return []execjob.LockHost{{Profile: "local"}, {Profile: "target"}} },
 				LockBinary: "controller", Locks: &exclusiveWaitProjection{Projector: projection, t: t, beforePreview: tc.beforePreview},
 			})
 			if err != nil {
@@ -116,11 +117,24 @@ func TestExclusiveWaitLaunchAndTailPreview(t *testing.T) {
 				}
 			}()
 			s.exec, s.conversation = func() *execjob.Hosted { return hosted }, "lead"
+			const hosts = "lock_hosts: local unknown, target unknown\n"
+			checkList := func() {
+				t.Helper()
+				list, bad := callExecTool(t, s, key, "exec.list", map[string]any{})
+				if bad || !strings.HasSuffix(list, hosts) || strings.Count(list, "lock_hosts:") != 1 {
+					t.Fatalf("list: %q", list)
+				}
+			}
+			checkList()
 			out, bad := callExecTool(t, s, key, "exec.locked", map[string]any{
 				"exe": "payload", "profile": "target", "async": tc.async, "exclusive": true, "reason": "verify queue",
 			})
 			if bad || !strings.HasPrefix(out, header) || !strings.Contains(out, "lock_state: "+tc.wantState+"\n") {
 				t.Fatalf("launch error=%t, expected %s and %s:\n%s", bad, header, tc.wantState, out)
+			}
+			checkList()
+			if strings.Contains(out, hosts) != (tc.wantState == "queued") {
+				t.Fatalf("launch: %q", out)
 			}
 			if tc.beforePreview != "" {
 				if strings.Contains(out, "queue_position:") || strings.Contains(out, "exclusive_wait:") || strings.Contains(out, "ws/exec.stop") {

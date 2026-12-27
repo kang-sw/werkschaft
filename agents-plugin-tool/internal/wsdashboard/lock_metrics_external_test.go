@@ -37,7 +37,7 @@ func TestLockMetricsExternalActiveIdentitySlotsAndFreshness(t *testing.T) {
 			{Lane: "parallel", Attempt: "known", Capacity: 3, Slot: 0},
 			{Lane: "parallel", Attempt: "external", Capacity: 3, Slot: 2},
 		}}}
-	if !d.lockMetrics.ingestRemote(body) {
+	if _, ok := d.lockMetrics.ingestRemote(body); !ok {
 		t.Fatal("ingest failed")
 	}
 	first := metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
