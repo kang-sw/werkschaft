@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsprovenance"
 	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wstasks"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net"
@@ -835,6 +836,9 @@ type Daemon struct {
 	// latencyLog is the daemon-global slow dashboard HTTP request ring
 	// (latency_log.go); its zero value is ready, so it needs no setup.
 	latencyLog serverLatencyRing
+	// tasks samples this machine for TaskSnapshotPath. Its zero value is ready
+	// and holds nothing until a request.
+	tasks wstasks.Collector
 	// bootstrap is the unbootstrapped-repository prompt's cache and dismissals.
 	bootstrap bootstrapPrompt
 	// beforeConfigWrite runs between a config save's layer read and its

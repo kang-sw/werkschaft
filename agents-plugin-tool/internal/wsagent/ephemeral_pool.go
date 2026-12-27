@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
@@ -95,7 +96,11 @@ type AcquireSpec struct {
 	MaxTurns        int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
 	MaxTokens       int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
 	SystemPrompt    string
-	IdleTTL         time.Duration // 0 -> DefaultEphemeralIdleTTL
+	// Lane separates callers of one otherwise equal spec onto their own slots,
+	// so they run side by side. A caller bounds how many lanes it uses. Empty is
+	// the shared slot.
+	Lane    string
+	IdleTTL time.Duration // 0 -> DefaultEphemeralIdleTTL
 }
 
 // EphemeralRequest is one lightweight call executed by EphemeralPool.
@@ -103,6 +108,9 @@ type EphemeralRequest struct {
 	// Per-call hooks run synchronously in Execute, never on the reused slot.
 	// Validation must complete before the terminal audit transition.
 	validateReply func(string) error
+	// routerVerdict belongs to this request alone. validateReply fills it
+	// before returning nil; after a rejection it holds no verdict.
+	routerVerdict *wsdashboard.RouterVerdict
 	fold          *EphemeralFoldDiagnostics
 	captureUsage  func(*EphemeralCallUsage)
 
@@ -132,6 +140,12 @@ type EphemeralRequest struct {
 	// the caller's context. Both zero use a single Timeout including Send.
 	ResponseStartTimeout time.Duration
 	InferenceTimeout     time.Duration
+
+	// OnTurnActivity, when non-nil, is invoked at most once on the first
+	// turn-activity event (the same predicate that satisfies phase 1 of a
+	// two-phase call). Setting it subscribes to proc.Events() before Send so
+	// activity emitted before Send returns still triggers the callback promptly.
+	OnTurnActivity func()
 }
 
 // EphemeralPoolOptions configures an EphemeralPool. Zero values use package
@@ -190,6 +204,7 @@ type ephemeralSlotKey struct {
 	provider        string
 	mode            AcquireMode
 	systemPrompt    string
+	lane            string
 }
 
 func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
@@ -206,6 +221,7 @@ func slotKeyFor(spec AcquireSpec) ephemeralSlotKey {
 		provider:        strings.TrimSpace(spec.Provider),
 		mode:            spec.Mode,
 		systemPrompt:    strings.TrimSpace(spec.SystemPrompt),
+		lane:            strings.TrimSpace(spec.Lane),
 	}
 }
 
@@ -295,7 +311,7 @@ type ephemeralSlot struct {
 }
 
 // EphemeralPool caches warm, non-persistent wsagent.Process slots keyed by
-// exact (harness, accountSlotID, model, effort, provider, mode, systemPrompt) with lazy start,
+// exact (harness, accountSlotID, model, effort, provider, mode, systemPrompt, lane) with lazy start,
 // FIFO per-slot serialization, bounded rotation or per-call reset, idle TTL
 // eviction, and bounded cleanup of isolated harness state directories.
 type EphemeralPool struct {

@@ -28,7 +28,7 @@ func handoffFixture(t *testing.T, lan bool) (*pageFixture, *routerHTTPHost, stri
 	answer := strings.Repeat("a", 64<<10-1) + "Z"
 	h.mu.Lock()
 	h.history = RouterSnapshot{Generation: "g1", Revision: 1, Cards: []RouterCard{{
-		ID: "c1", Route: "explore", Query: "Where is the index?", Status: "done", Answer: answer,
+		ID: "c1", Route: "explore", RouteReason: "rationale-canary", Query: "Where is the index?", Status: "done", Answer: answer,
 		Citations: []string{"internal/a.go:1", "internal/b.go:2"},
 		Attachments: []wsinbox.RouterAttachment{
 			{Name: "a.bin", MIME: "application/octet-stream", Path: filepath.Join(f.attachDir(), binRef)},
@@ -92,6 +92,16 @@ func TestRouterHandoffExpandsCard(t *testing.T) {
 	}
 	if strings.Contains(ctx, "/etc/passwd") {
 		t.Fatal("handoff listed a path outside the session attachments")
+	}
+	// The routing rationale stays on the card, so the text matches a card
+	// that never had one.
+	h.mu.Lock()
+	card := h.history.Cards[0]
+	h.mu.Unlock()
+	reason := card.RouteReason
+	card.RouteReason = ""
+	if reason == "" || strings.Contains(rec.Entry.Text(), reason) || !strings.HasSuffix(ctx, formatRouterHandoff(card, f.attachDir())) {
+		t.Fatal("routing rationale changed the handoff")
 	}
 	if !strings.Contains(wsinbox.Entry{Parts: rec.Entry.Parts}.Text(), answer) {
 		t.Fatal("delivered text truncated the 64 KiB answer")

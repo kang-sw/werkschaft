@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -113,6 +114,7 @@ func TestConfigTransferCatalogProjectGraphRules(t *testing.T) {
 		{"new-bundle", `{"bundles":{"new":{"harness":"codex","model":"new"}}}`},
 		{"modified-bundle", `{"bundles":{"legacy":{"harness":"claude","model":"changed"}}}`},
 		{"new-multi-tier-bundle", `{"bundles":{"new":{"slots":{"small":{"harness":"codex","model":"small"},"large":{"harness":"claude","model":"large"}}}}}`},
+		{"new-prefixed-multi-tier-bundle", `{"bundles":{"ws-pin-new":{"slots":{"small":{"harness":"codex","model":"small"}}}}}`},
 		{"missing-global-bundle", `{"nodes":{"review":{"*":"shared:*"}}}`},
 		{"unchanged-legacy-reference-missing-global", `{"bundles":{"legacy":{"harness":"claude","model":"old"}},"nodes":{"review":{"*":"legacy:*"}}}`},
 	} {
@@ -422,5 +424,54 @@ func TestConfigTransferCatalogConcurrentScalarWriters(t *testing.T) {
 		if errs[1] == nil && (cfg.Overrides["preference.concurrent"] != "kept" || cfg.Overrides["workflow.lang"] != "en") {
 			t.Fatalf("stale import overwrote scalar writer: %+v", cfg)
 		}
+	}
+}
+
+// The registered rule adds the packaged roles and harnesses to the import
+// check, so a stripped payload must still resolve through Global there.
+func TestProjectTierPinTransferCatalog(t *testing.T) {
+	catalog, opts := transferCatalogFixture(t)
+	const shared = `"shared":{"slots":{"small":{"harness":"codex","model":"small"}}}`
+	const nodes = `"nodes":{"review":{"*":"shared:*","large":"ws-pin-p"}}`
+	const pin = `"ws-pin-p":{"harness":"claude","model":"p"}`
+	transferCatalogSeed(t, opts, wsconfig.ScopeGlobal, `{"structured_overrides":{"agent.tier_routing":{"bundles":{`+shared+`}}}}`)
+	transferCatalogSeed(t, opts, wsconfig.ScopeProject, `{"overrides":{"workflow.lang":"en"}}`)
+	global := transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)
+
+	fromGlobal := transferCatalogRecord(wsconfig.ScopeGlobal, wsconfig.ItemAgentTierRouting, `{`+nodes+`,"bundles":{`+shared+`,`+pin+`}}`, nil)
+	fromProject := transferCatalogRecord(wsconfig.ScopeProject, wsconfig.ItemAgentTierRouting, `{`+nodes+`,"bundles":{`+pin+`}}`, nil)
+	other := transferCatalogRecord(wsconfig.ScopeProject, wsconfig.ItemAgentTierRouting, `{"bundles":{"ws-pin-p":{"harness":"claude","model":"other"}}}`, nil)
+	scalar := transferCatalogRecord(wsconfig.ScopeGlobal, "workflow.lang", `"ko"`, nil)
+
+	conflict := transferCatalogBundle(t, scalar, fromGlobal, other)
+	preview := transferCatalogPreview(t, catalog, opts, wsconfig.ScopeProject, conflict)
+	before := transferCatalogBytes(t, opts, wsconfig.ScopeProject)
+	if _, err := catalog.ApplyTransfer(opts, wsconfig.ScopeProject, conflict, []string{scalar.ID, fromGlobal.ID, other.ID}, preview.Revision); err == nil || err.Error() != "conflicting_sources" {
+		t.Fatalf("differing prepared sources = %v", err)
+	}
+	if !bytes.Equal(before, transferCatalogBytes(t, opts, wsconfig.ScopeProject)) {
+		t.Fatal("conflicting sources partially saved scalar")
+	}
+
+	both := transferCatalogBundle(t, fromGlobal, fromProject)
+	preview = transferCatalogPreview(t, catalog, opts, wsconfig.ScopeProject, both)
+	var want wsconfig.TierRouting
+	for i, row := range preview.Rows {
+		got, err := wsconfig.ParseTierRouting(row.Value)
+		if err != nil || !row.Applicable || len(got.Bundles) != 1 || got.Bundles["ws-pin-p"].Model != "p" {
+			t.Fatalf("prepared row %d = %s %s, %v", i, row.Status, row.Value, err)
+		}
+		if i > 0 && !reflect.DeepEqual(got, want) {
+			t.Fatalf("prepared rows differ: %+v, %+v", want, got)
+		}
+		want = got
+	}
+	transferCatalogApply(t, catalog, opts, wsconfig.ScopeProject, both)
+	stored, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+	if err != nil || !reflect.DeepEqual(stored.Routing, want) {
+		t.Fatalf("stored %+v, %v; previewed %+v", stored.Routing, err, want)
+	}
+	if !bytes.Equal(global, transferCatalogBytes(t, opts, wsconfig.ScopeGlobal)) {
+		t.Fatal("a Project import changed Global")
 	}
 }

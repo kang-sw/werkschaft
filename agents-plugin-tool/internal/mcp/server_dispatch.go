@@ -312,6 +312,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.rigStudioKeyRefusal(params.Name, params.Arguments); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	// Runs before the piggyback wrapper, harness observation and dashboard or
+	// mailbox registration, so a disabled call has no side effect.
+	if params.Name == prepareTool {
+		if refusal := s.prepareDisabledRefusal(params.Arguments); refusal != "" {
+			return toolErrorTextResponse(req.ID, refusal)
+		}
+	}
 	var sublead *subleadBoard
 	var caller sessionEntry
 	var callerFound bool
@@ -323,7 +330,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	// they carry no badge and cost no mailbox read on their call rate.
 	if !opts.suppressPiggyback && params.Name != dashboardIntakeTool && params.Name != dashboardInboxDrainTool {
 		// Discovery output must stay compact JSON or one name per line.
-		jsonFormat := schemaOnly || params.Name == "call" || isCurlTool(params.Name) || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
+		jsonFormat := schemaOnly || params.Name == "call" || params.Name == prepareTool || isCurlTool(params.Name) || params.Name == httpAuthRequestSecretTool || wantsJSON(params.Arguments)
 		keyStr, _ := params.Arguments["session_key"].(string)
 		defer func() {
 			// A split-base refusal is surfaced verbatim: no piggyback
@@ -624,6 +631,8 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey, caller, callerFound)
 	case "doc":
 		return s.handleDoc(req.ID, params.Arguments, callerKey, caller, callerFound)
+	case prepareTool:
+		return s.handlePrepare(ctx, req.ID, params.Arguments)
 	case "call":
 		var names []string
 		// Resolve the connection identity only for discovery, never execution.

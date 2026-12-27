@@ -123,13 +123,24 @@ type EphemeralCallList struct {
 	RouterPreExecute *RouterPreExecuteSummary `json:"router_pre_execute,omitempty"`
 }
 
+// RouterVerdict describes a successful classification before admission.
+// Route is the effective target after applying both possible Lead overrides.
+type RouterVerdict struct {
+	Route          string   `json:"route"`
+	Confidence     string   `json:"confidence"`
+	Mixed          bool     `json:"mixed"`
+	OverrideReason []string `json:"override_reason,omitempty"`
+	RouteReason    string   `json:"route_reason,omitempty"`
+}
+
 // EphemeralCallDetail is the JSON payload of GET /api/ephemeral/calls/<id>.
 type EphemeralCallDetail struct {
 	EphemeralCallSummary
-	SystemPrompt *EphemeralCallBody `json:"system_prompt"`
-	Prompt       *EphemeralCallBody `json:"prompt"`
-	Output       *EphemeralCallBody `json:"output"`
-	Error        *EphemeralCallBody `json:"error"`
+	SystemPrompt  *EphemeralCallBody `json:"system_prompt"`
+	Prompt        *EphemeralCallBody `json:"prompt"`
+	Output        *EphemeralCallBody `json:"output"`
+	Error         *EphemeralCallBody `json:"error"`
+	RouterVerdict *RouterVerdict     `json:"router_verdict,omitempty"`
 }
 
 // EphemeralCallLogSource is the narrow read-only view of wsagent.EphemeralCallLog

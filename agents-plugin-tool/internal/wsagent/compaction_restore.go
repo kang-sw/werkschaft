@@ -24,6 +24,48 @@ func (c *conv) compactionRestoreNote(body string) string {
 	return compactionRestoreMarker + body
 }
 
+// armRestoreID gives a new compaction handoff its restore identity. A rotation
+// only stages it in memory: the rotation's own checked record write, which
+// always follows, commits or rolls it back.
+func (c *conv) armRestoreID() {
+	id := newReportID()
+	if c.compactRotated {
+		c.mu.Lock()
+		c.rec.PendingRestoreID = id
+		c.mu.Unlock()
+		return
+	}
+	_ = c.update(func(rec *Record) { rec.PendingRestoreID = id })
+}
+
+// clearRestoreID ends the handoff once a send carrying its restore succeeded.
+func (c *conv) clearRestoreID() {
+	if c.record().PendingRestoreID != "" {
+		_ = c.update(func(rec *Record) { rec.PendingRestoreID = "" })
+	}
+}
+
+// PendingCompactionRestoreID returns the restore identity of the compaction
+// handoff pending for wsKey's open conversation, or "". A restore renderer
+// calls it on that conversation's own loop, so it must never enter the loop.
+func (r *Runner) PendingCompactionRestoreID(wsKey string) string {
+	if wsKey == "" {
+		return ""
+	}
+	r.mu.Lock()
+	convs := make([]*conv, 0, len(r.convs))
+	for _, c := range r.convs {
+		convs = append(convs, c)
+	}
+	r.mu.Unlock()
+	for _, c := range convs {
+		if rec := c.record(); rec.WSKey == wsKey && rec.PendingRestoreID != "" {
+			return rec.PendingRestoreID
+		}
+	}
+	return ""
+}
+
 // renderPendingNote resolves the marker at the last possible point before a
 // send. The marker stays in compactNote until that send succeeds, so a failed
 // send retries with newly read state.
@@ -52,6 +94,11 @@ func (c *conv) renderPendingNote(note string) (rendered string) {
 			return new(wscompact.MailProjection).ProjectRestore(note, string(RestoreCompaction))
 		}
 		return note
+	}
+	if cause == RestoreCompaction && c.record().PendingRestoreID == "" {
+		// A handoff from an older daemon or a migration carries no identity;
+		// record one before the first render so every retry reuses it.
+		c.armRestoreID()
 	}
 	rec := c.record()
 	cfg := c.r.opts.Config

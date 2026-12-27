@@ -239,13 +239,13 @@
     }
     function ensureCur() {
       const s = sc();
-      if (s.cur === null || s.cur === undefined) {
-        // The first edit of an inheriting project copies the global graph: a
-        // project value replaces routes while inheriting global bundles.
-        s.cur = M.clone(S.scope === "project" ? S.scopes.global.saved : null) || {};
-        delete s.cur.bare;
-        if (S.scope === "project") delete s.cur.bundles;
+      // The draft decides: S.view lags a Reset, Undo or clear until (or unless)
+      // its preview lands. Only an untouched stored empty override stays as is.
+      if (S.scope === "project" && !M.norm(s.cur) && (s.cur == null || S.view.inherits || !M.same(s.cur, s.saved))) {
+        const inherited = (S.view.inherits && S.view.routing) || S.scopes.global.saved;
+        s.cur = inherited?.nodes ? { nodes: M.clone(inherited.nodes) } : {};
       }
+      if (!s.cur) s.cur = {};
       return s.cur;
     }
     function edit(label, fn, flash) {
@@ -254,7 +254,7 @@
       pushUndo(s);
       const routing = ensureCur();
       fn(routing, s);
-      if (window.WsTierPins && S.scope === "global") window.WsTierPins.pruneDraftPins(routing, s.saved);
+      if (window.WsTierPins) window.WsTierPins.pruneDraftPins(routing, s.saved, S.scope, S.view);
       if (TB && S.scope === "global") TB.reconcile(s);
       M.normalize(S.view, routing);
       s.label = label;

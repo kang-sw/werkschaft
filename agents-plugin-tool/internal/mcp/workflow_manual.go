@@ -507,7 +507,8 @@ func (s *Server) injectParallelWorktreeDirective(body string) string {
 
 // injectAtSectionEnd places block at the end of the section that heading
 // opens, before the next "### " or "## " heading; a body without heading
-// gets block appended so the text is never lost.
+// gets block appended so the text is never lost. Part marker lines directly
+// before that next heading stay with it (see preparePartCollector).
 func injectAtSectionEnd(body, heading, block string) string {
 	lines := strings.Split(body, "\n")
 	inSection := false
@@ -517,6 +518,9 @@ func injectAtSectionEnd(body, heading, block string) string {
 			continue
 		}
 		if inSection && (strings.HasPrefix(line, "### ") || strings.HasPrefix(line, "## ")) {
+			for i > 0 && isPreparePartMarker(lines[i-1]) {
+				i--
+			}
 			insert := strings.Split(strings.TrimRight(block, "\n")+"\n", "\n")
 			out := append(append(append([]string{}, lines[:i]...), insert...), lines[i:]...)
 			return strings.Join(out, "\n")
@@ -594,6 +598,8 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 		return toolTextResponse(id, notice+"\n", nil)
 	}
 
+	s.resetPrepareLedgerOnRevive(key)
+
 	// 3. Resolved record — render only the Session State section, no manual body.
 	//    Hosted leads receive # Notes at session start and restore, so
 	//    omitting the redundant # Notes block keeps
@@ -629,6 +635,8 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 //   - syntactically valid but unresolvable, non-sentinel -> FAIL-LOUD: a minimal
 //     no-restore notice with NO manual body rendered (see below), never minting.
 func (s *Server) handleWorkflowManual(id json.RawMessage, args map[string]any) response {
+	key, _ := args["session_key"].(string)
+	s.resetPrepareLedgerOnRevive(strings.TrimSpace(key))
 	return s.renderWorkflowManual(id, args, true)
 }
 

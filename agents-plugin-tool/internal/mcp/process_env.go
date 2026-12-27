@@ -108,6 +108,9 @@ type ServerOptions struct {
 	WhiteboardSeen *WhiteboardSeen
 	// LeadDelegationGate shares the RAM-only compaction-window nudge budget.
 	LeadDelegationGate *LeadDelegationGate
+	// PrepareRunner shares per-session prepare turn order and history across
+	// the daemon's connections. Nil gives the server its own.
+	PrepareRunner *PrepareRunner
 
 	// WorkflowMode is a trusted explicit pin for the connection's workflow
 	// mode: daemon token resolution (ProxyHello.WorkflowMode), a launch
@@ -452,6 +455,8 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		}
 	}
 	s.ephemeralPool = opts.EphemeralPool
+	s.prepareRunner = opts.PrepareRunner
+	s.onPrepareReset = s.notifyPrepareRunner
 	s.extChat = opts.ExtChat
 	s.computerUse = opts.ComputerUse
 	s.curlHost, s.curlAccessReader = opts.CurlHost, opts.CurlAccessReader

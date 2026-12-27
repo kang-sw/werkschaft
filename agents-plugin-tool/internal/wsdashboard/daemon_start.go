@@ -689,6 +689,8 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	// (and joins session keys), never a substitute for this cleanup.
 	cleanupBeforePublish := func() {
 		d.closeStop()
+		// The full handler may have served requests before the endpoint write.
+		d.tasks.Close()
 		if sh, ok := d.agents.(AgentShutdownHost); ok {
 			sh.BeginShutdown()
 		}

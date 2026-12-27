@@ -332,6 +332,9 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			// persist false. No provider keeps the bare-body
 			// fallback.
 			c.compactNote = c.compactionRestoreNote(in.reusedNote)
+			if c.r.opts.RestoreBundle != nil {
+				c.armRestoreID() // the replacement session starts empty
+			}
 		} else {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()
@@ -382,6 +385,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 					rec.SessionID, rec.SessionFile = old.SessionID, old.SessionFile
 					rec.PendingWorkflowMode = old.PendingWorkflowMode
 					rec.PendingCompaction = clonePendingCompaction(old.PendingCompaction)
+					rec.PendingRestoreID = old.PendingRestoreID
 					rec.rebindUnanswered()
 				})
 				retireErr := c.retireCompactionProcess()

@@ -59,7 +59,7 @@ func (u *userRouter) exploreTargets(c *conv, gen uint64, targets routerTargets, 
 	add := func(name, description string, reuse routerAgent) {
 		targets[name] = routerTarget{
 			description: description,
-			admit: func(record wsinbox.Record) func() {
+			admit: func(record wsinbox.Record, reason string) func() {
 				query, eligible := routerInput(record.Entry, false)
 				if !eligible {
 					u.skipf(c.id, routerStageAdmission, routerSkipAdmissionInputChanged)
@@ -74,7 +74,7 @@ func (u *userRouter) exploreTargets(c *conv, gen uint64, targets routerTargets, 
 					u.skipf(c.id, routerStageExplore, routerSkipExploreUnavailable)
 					return nil
 				}
-				card := wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: query, Route: name,
+				card := wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: query, Route: name, RouteReason: reason,
 					Attachments: routerEntryAttachments(record.Entry)}
 				if !c.reserveRouter(gen, card) {
 					u.skipf(c.id, routerStageAdmission, routerSkipCardUnavailable)

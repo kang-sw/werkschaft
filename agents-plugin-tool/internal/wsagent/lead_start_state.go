@@ -20,6 +20,7 @@ func (c *conv) acceptPendingNote() {
 
 func (c *conv) clearPendingNote() {
 	c.acceptPendingNote()
+	c.clearRestoreID()
 	c.compactNote = ""
 	c.compactNoteStatic = ""
 }

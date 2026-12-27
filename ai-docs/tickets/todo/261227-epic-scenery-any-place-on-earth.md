@@ -18,7 +18,7 @@ The user picks a point on land. The app fetches map shapes and heights for it, a
 - Every day another place is shown, from those already on disk and a small set shipped with the app.
 - The entry is `자동` in the scene picker. The hand-made scenes stay.
 
-Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now Phase 1 of the light child and without a result. W1 is the test on 12 random places.
+Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now the land light child (5a) and without a result. W1 is the test on 12 random places.
 
 This epic replaces the epic of the invented world, (236)=a. The old tickets are not on develop. Read them on branch `impl/santa-shawl-said/gusto-spill-wife` at commit `62cde278ea`: the old epic `261225-epic-scenery-world-engine` and 17 more in `ai-docs/tickets/.dropped/`, and `261227-refactor-scenery-world-direct-rustc-build` in `ai-docs/tickets/todo/`. The last one stays open until T2. If T2 passes, no Rust is left and it is dropped.
 
@@ -58,9 +58,10 @@ Written:
 
 1. `261227-feat-scenery-earth-place-data` - checked sketch first, then one complete place file and its tool. Waits for nothing.
 2. `261227-feat-scenery-earth-climate` - climate table, season by the real date, and what covers land the map says nothing about. Starts after 1 Phase 1 and supplies its Phase 2 rules before trees, fields and town. Its numbers stay provisional until round 2 of W1 has corrected them.
-3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need 5 Phase 1, Phase 2 is drawn into the kept picture of 5 Phase 2, and Phase 3 needs 2 Phase 2.
+3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need 5a, Phase 2 is drawn into the kept picture of 5 Phase 2, and Phase 3 needs 2 Phase 2.
 4. `261227-research-scenery-earth-elements` - the measured elements of the accepted pictures, the results of W1, and notes for the children below.
-5. `261227-feat-scenery-earth-light` - the land light in TypeScript (T2), one light for kept and live parts, time of day, cloud shadow and their running cost. Phase 1 waits for nothing, Phase 2 for 3 Phase 1.
+5. `261227-feat-scenery-earth-light` - one light for kept and live parts, time of day, cloud shadow and their running cost. Phase 1 moved to 5a. Phase 2 waits for 5a and 3 Phase 1.
+   - 5a. `261228-feat-scenery-earth-land-light` - the light of the land in TypeScript (T2): port, comparison with the Rust version, measurement. Waits for nothing.
 6. `261227-feat-scenery-earth-trees` - trees, far woods and near plants, the layers of the kept picture, wind, and things that pass. Phase 1 waits for 2 Phase 2, Phase 2 for 5 Phase 2. It holds the memory check of the whole epic.
 
 Not written yet, title only:
@@ -76,7 +77,7 @@ T1 decided the method. The heavy scene is drawn once from the fixed eye, kept as
 
 | Step | Can run side by side |
 |---|---|
-| 1 | place data, light Phase 1 (T2), climate after place data Phase 1 |
+| 1 | place data, land light 5a (T2), climate after place data Phase 1 |
 | 2 | ground Phase 1, map and lists of 11 |
 | 3 | ground Phases 2 and 3, light Phases 2 to 4, trees, then water, sketch search of 11 |
 | 4 | fields, town starting with road heights |
@@ -110,7 +111,7 @@ What follows: climate decides what every other land child draws, and it is the l
 - (236)=a, (244)=a: real data with our own renderer. Shapes from OpenStreetMap, ground from the 30 m heights.
 - (310)=a: a third source, one small built-in world climate table with temperature and rain.
 - (318)=a (Owner, 2026-12-27 19:15 KST): town resolves a cultural region once per place during preparation from a small shipped polygon file, independent of map tiles and the place-data contract. Use about ten regions across national borders. Preparation and drawing share one table of building colours, roof form shares, storey counts, yard and roof objects, road paint and side of traffic. Mapped facts take precedence. Try three contrasting places first in W1 round 2 and show all results. Start with values for every region, then small new shapes. Add larger shapes only where a region still looks wrong (pitched roofs on arbitrary footprints, mansards, terraces, courtyard houses, shutters). Rejected: climate alone or postponement until after release.
-- (319) (Owner, 2026-12-27 19:15 KST): the eye is fixed per place. The user can pan and tilt. The renderer may bake visible detail and relight it, and must respond to time of day and cloud shadows. T1 has shown the method: draw once, keep, light again.
+- (319) (Owner, 2026-12-27 19:15 KST): the eye is fixed per place. The user can pan and tilt. The renderer may bake visible detail and relight it, and must respond to time of day and cloud shadows. T1 has shown the method: draw once, keep, light again. "Baking must preserve motion in wind-blown vegetation and water, and allow moving cars, trains, smoke and birds to pass correctly in front of and behind baked scenery under the same lighting."
 - (302)=c, (304)=b: anywhere on Earth, picked by the user, inside this epic. (303) and (309) are withdrawn. At most a small fallback set ships for use without internet.
 - (305): a small credit line in the corner, the full text on the licence page.
 - (306): season by the real date, the latitude and the climate of the place.
@@ -124,7 +125,7 @@ What follows: climate decides what every other land child draws, and it is the l
 - (320) (Owner, 2026-12-27 19:16 KST): search by position and direction on a near-real-time sketch of terrain, water and the road network. Keep the screen visible and responsive. When movement stops, complete the same view asynchronously without another click and blend in the results. Moving again cancels unfinished work. Only a settled, complete place can be saved. (319) applies to the settled eye.
 - (322)=a: a far wood stays baked and may be slightly softer.
 - (323)=a: a viewer may stand 15 to 40 m from a wall. Nearer than 15 m and narrow alleys are not promised.
-- (325)=ok (Owner, 2026-12-27 22:33 KST): the moving trial is accepted, a baked far view with live near plants, moving grass and water, and things that pass in front of and behind it. "Baking must preserve motion in wind-blown vegetation and water, and allow moving cars, trains, smoke and birds to pass correctly in front of and behind baked scenery under the same lighting." Smoke, birds and trains have not been tried. The known faults are listed in the trees child.
+- (325)=ok (Owner, 2026-12-27 22:33 KST): the moving trial is accepted, a baked far view with live near plants, moving grass and water, and things that pass in front of and behind it, as (319) asks. Smoke, birds and trains have not been tried. The known faults are listed in the trees child.
 - (327)=a (Owner, 2026-12-27 22:44 KST): the user sets the clock of the scene. Three choices: the user's own clock plus an offset (default, offset 0), the local time of the place, or a fixed time. The date stays the real one. The light child owns the setting.
 - (334)=a (Owner, 2026-12-27 22:44 KST): shadows of plants on the ground stand still in the first release.
 - (337)=a (Owner, 2026-12-27 22:44 KST): the first release makes passing cars, trains, smoke and birds possible and tested. Traffic comes later.
@@ -134,7 +135,7 @@ What follows: climate decides what every other land child draws, and it is the l
 Older decisions that still hold:
 
 - (79): the hand-made scenes stay as they are. (80): another place every day. (157)=b: about every other day an inhabited one, now chosen under (313).
-- (84), (89): 200 MiB hard limit, including the work while a scene opens; 150 MiB is the aim. (85): first screen in about 10 s. Preserve the ability to attach GPU acceleration to generation later without structural change (old epic at `62cde278ea`, line 115). Test that boundary in the light child. The old whole-world generation time has no counterpart here.
+- (84), (89): 200 MiB hard limit, including the work while a scene opens; 150 MiB is the aim. (85): first screen in about 10 s. Preserve the ability to attach GPU acceleration to generation later without structural change (old epic at `62cde278ea`, line 115). Test that boundary in the land light child (5a). The old whole-world generation time has no counterpart here.
 - (86): the altitude-aware sky applies only to `자동`.
 - (155): tunnels show only dark mouths, bridges come from a few real patterns.
 - (180), (181), (214): real sizes, nothing enlarged. Camera distance: town up to 200 m, bridge about 200 m, interchange about 500 m, valley about 1.5 km. 60 m only once grass, stones and trees exist. (323)=a adds standing points 15 to 40 m from a wall.
@@ -184,7 +185,7 @@ Measure from the last user action, including settling delay. Report the time to 
 | Fetch | about 10 s with three places at a time (measured in W1) | 4 s | 2 to 4 s for one place at 50 Mbit/s (estimate) |
 | Read and join | not listed apart in W1 | 1 s | |
 | Mountains, near ground | 1.4 to 1.7 s (measured) | 1.5 s | |
-| Light | 1.6 to 2.0 s in WASM (measured), TypeScript unknown | 5 s | T2, light child Phase 1 |
+| Light | 1.6 to 2.0 s in WASM (measured), TypeScript unknown | 5 s | T2, land light child (5a) |
 | Making the kept picture | 2.2 to 2.9 s on the RTX 5080 (measured), Mac unknown | none yet | needs all shapes first, so little of it can overlap |
 | Water, river bed | 5 s for the bed (measured) | 1 s | |
 | Tree map, placing | about 9 s and 0.6 to 1.6 s (measured) | 1 s | only the visible part |

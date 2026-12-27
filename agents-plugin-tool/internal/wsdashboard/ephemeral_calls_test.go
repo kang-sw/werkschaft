@@ -558,3 +558,65 @@ func TestEphemeralCallsRouterPreExecuteGET(t *testing.T) {
 		t.Fatalf("GET with only unclassified rows = %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A parsed verdict is served in the local detail only. Calls and payloads
+// without one, as from an older daemon, stay valid.
+func TestRouterEphemeralVerdictDetailOnlyAndLocalGuard(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	src.add(EphemeralCallDetail{
+		EphemeralCallSummary: EphemeralCallSummary{ID: "ep_router", Status: "succeeded", Role: "user-message-router"},
+		Output:               &EphemeralCallBody{Text: "{}", OriginalBytes: 2},
+		RouterVerdict: &RouterVerdict{
+			Route: "lead", Confidence: "medium", Mixed: true,
+			OverrideReason: []string{"mixed", "non_high_confidence"}, RouteReason: "rationale-text",
+		},
+	})
+	src.add(EphemeralCallDetail{
+		EphemeralCallSummary: EphemeralCallSummary{ID: "ep_bare", Status: "succeeded", Role: "user-message-router"},
+		RouterVerdict:        &RouterVerdict{Route: "explore_new", Confidence: "high"},
+	})
+	src.add(EphemeralCallDetail{EphemeralCallSummary: EphemeralCallSummary{ID: "ep_older", Status: "succeeded", Role: "user-message-router"}})
+	d := authFixture(t)
+	d.lan = true
+	d.ephemeralCalls = src
+	lanToken, err := d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lan := viewer{peer: net.JoinHostPort(net.IPv4(192, 0, 2, 8).String(), "8888"), host: "dashboard.example", cookie: lanToken}
+	if w := serve(d, lan, http.MethodGet, ephemeralCallsRoute+"/ep_router", ""); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "rationale-text") {
+		t.Fatalf("LAN detail = %d", w.Code)
+	}
+	get := func(path string) []byte {
+		t.Helper()
+		req := authRequest(http.MethodGet, ephemeralCallsRoute+path, "")
+		req.AddCookie(authCookie(t, d))
+		w := authServe(d, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+	if list := string(get("")); strings.Contains(list, "router_verdict") || strings.Contains(list, "rationale-text") {
+		t.Fatalf("list holds verdict data: %s", list)
+	}
+	for id, want := range map[string]any{
+		"ep_router": map[string]any{
+			"route": "lead", "confidence": "medium", "mixed": true,
+			"override_reason": []any{"mixed", "non_high_confidence"}, "route_reason": "rationale-text",
+		},
+		"ep_bare":  map[string]any{"route": "explore_new", "confidence": "high", "mixed": false},
+		"ep_older": nil,
+	} {
+		raw := get("/" + id)
+		var fields map[string]any
+		var detail EphemeralCallDetail
+		if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &detail) != nil {
+			t.Fatalf("%s: detail does not decode: %s", id, raw)
+		}
+		got, present := fields["router_verdict"]
+		if present != (want != nil) || !reflect.DeepEqual(got, want) || (detail.RouterVerdict != nil) != present {
+			t.Fatalf("%s: router_verdict = %v, want %v", id, got, want)
+		}
+	}
+}

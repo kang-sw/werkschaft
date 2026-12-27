@@ -170,7 +170,7 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 		"route.resolve_implement", "playbook.read", "playbook.render",
 		"infra.read", "convention.read", "api.list", "project_tree",
 		"rationale.query", "review.marker", "review.stamp",
-		"path.generate", "path.write", "note.query", "compact", "session.children",
+		"path.generate", "path.write", "note.query", "compact", prepareTool, "session.children",
 		convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convBoardTool, convWorkspaceTool,
 		dashboardIntakeTool, dashboardInboxDrainTool:
 		return true
@@ -404,6 +404,10 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		if applyMarker && !access.visible(name) {
 			continue
 		}
+		if applyMarker && name == prepareTool && !s.prepareEnabled("") {
+			// callDiscoveryTools applies the same gate to its caller's key.
+			continue
+		}
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
 			continue
 		}
@@ -526,6 +530,9 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 		if s.permissionRefusal(name, nil) != "" {
 			continue
 		}
+		if name == prepareTool && !s.prepareEnabled(key) {
+			continue
+		}
 		// A launch renderer has no authenticated connection or runner.
 		// Use the catalog projection for its call index only. Execution
 		// still requires boardExecuteAllowed on the real connection.
@@ -560,6 +567,7 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 // absent from direct discovery. ws/call keeps its direct discovery contract.
 func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bool) []map[string]any {
 	s.ensureCodeModeAuthority(key, entry, found)
+	s.prepareMode(key)
 	ck, sk := s.codeModeCapabilityKeys(key, entry, found)
 	return s.codeModeVisibleTools(key, entry, found, ck, sk)
 }

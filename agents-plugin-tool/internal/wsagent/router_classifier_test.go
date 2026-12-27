@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsredact"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -161,8 +164,9 @@ func checkRouterSchema(t *testing.T, req EphemeralRequest, names ...string) {
 		AdditionalProperties *bool
 		Required             []string
 		Properties           map[string]struct {
-			Type string
-			Enum []string
+			Type      string
+			Enum      []string
+			MaxLength int
 		}
 	}
 	if err := json.Unmarshal(req.ResponseSchema, &schema); err != nil {
@@ -172,8 +176,8 @@ func checkRouterSchema(t *testing.T, req EphemeralRequest, names ...string) {
 	slices.Sort(schema.Required)
 	routes := schema.Properties["route"]
 	slices.Sort(routes.Enum)
-	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 4 ||
-		!slices.Equal(schema.Required, []string{"confidence", "lead_delivery", "mixed", "route"}) || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
+	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 5 ||
+		!slices.Equal(schema.Required, []string{"confidence", "lead_delivery", "mixed", "reason", "route"}) || schema.Properties["reason"].Type != "string" || schema.Properties["reason"].MaxLength != 120 || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
 		schema.Properties["mixed"].Type != "boolean" || !slices.Equal(schema.Properties["confidence"].Enum, []string{"high", "medium", "low"}) ||
 		!slices.Equal(schema.Properties["lead_delivery"].Enum, []string{"follow_up", "steer"}) {
 		t.Fatalf("schema %s, want routes %v", req.ResponseSchema, names)
@@ -220,7 +224,7 @@ func TestRouterClassifierStrictReply(t *testing.T) {
 		{"duplicate mixed", strings.Replace(good, "{", `{"mixed":true,`, 1), false, nil},
 		{"null", strings.Replace(good, "false", "null", 1), false, nil},
 		{"wrong type", strings.Replace(good, "false", `"false"`, 1), false, nil},
-		{"oversize", good + strings.Repeat(" ", 2048), false, nil},
+		{"oversize", good + strings.Repeat(" ", 4097-len(good)), false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(f.pool.requests())
@@ -248,6 +252,205 @@ func TestRouterClassifierStrictReply(t *testing.T) {
 	}
 }
 
+// A usable reason is kept; any other single JSON value is ignored without
+// touching the routing fields that follow it.
+func TestRouterClassifierReasonValues(t *testing.T) {
+	targets := routerTargets{"lead": {}, "explore_new": {}}
+	good := routerDecision("explore_new")
+	check := func(t *testing.T, raw, want string) {
+		t.Helper()
+		v, ok := targets.verdict(raw, nil, "")
+		wantVerdict := wsdashboard.RouterVerdict{Route: "explore_new", Confidence: "high", RouteReason: want}
+		if !ok || !reflect.DeepEqual(v.RouterVerdict, wantVerdict) || v.steer || v.requestedSteer {
+			t.Fatalf("verdict = %+v, %t, want %+v", v, ok, wantVerdict)
+		}
+	}
+	t.Run("missing", func(t *testing.T) { check(t, good, "") })
+	t.Run("last", func(t *testing.T) {
+		check(t, strings.TrimSuffix(good, "}")+`,"reason":"Read-only lookup."}`, "Read-only lookup.")
+	})
+	for _, tc := range []struct{ name, reason, want string }{
+		{"english", `"Read-only lookup."`, "Read-only lookup."},
+		{"korean", `"코드 위치만 묻는 읽기 전용 질문입니다."`, "코드 위치만 묻는 읽기 전용 질문입니다."},
+		{"escaped", `"\uc77d\uae30 \"x\""`, `읽기 "x"`},
+		{"surrounding space", `" \n lookup\t"`, "lookup"},
+		{"empty", `""`, ""},
+		{"blank", `" \n\t"`, ""},
+		{"null", `null`, ""},
+		{"boolean", `true`, ""},
+		{"number", `12`, ""},
+		{"huge number", `-1e99999`, ""},
+		{"long number", strings.Repeat("9", 1000), ""},
+		{"object", `{"route":"lead","mixed":true,"reason":{"a":[1,null,{"b":"}"}]}}`, ""},
+		{"array", `["lead",[],{"confidence":"low"},1e99999]`, ""},
+		{"limit", `"` + strings.Repeat("가", 120) + `"`, strings.Repeat("가", 120)},
+		{"over limit", `"` + strings.Repeat("가", 121) + `"`, strings.Repeat("가", 119) + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { check(t, withRouterReason(good, tc.reason), tc.want) })
+	}
+}
+
+// A tolerant reason does not loosen the envelope or the routing fields.
+func TestRouterClassifierReasonRejects(t *testing.T) {
+	targets := routerTargets{"lead": {}, "explore_new": {}}
+	good := withRouterReason(routerDecision("explore_new"), `"Lookup."`)
+	if _, ok := targets.verdict(good, nil, ""); !ok {
+		t.Fatal("positive control rejected")
+	}
+	for name, raw := range map[string]string{
+		"duplicate after null":    withRouterReason(good, `null`),
+		"duplicate after empty":   withRouterReason(good, `""`),
+		"duplicate after object":  withRouterReason(good, `{}`),
+		"duplicate null last":     strings.TrimSuffix(good, "}") + `,"reason":null}`,
+		"duplicate escaped key":   strings.Replace(good, "{", `{"re\u0061son":null,`, 1),
+		"key case":                strings.Replace(good, `"reason"`, `"Reason"`, 1),
+		"unknown key":             strings.Replace(good, "{", `{"note":null,`, 1),
+		"malformed object":        withRouterReason(routerDecision("lead"), `{"a":}`),
+		"unclosed array":          withRouterReason(routerDecision("lead"), `[1`),
+		"malformed number":        withRouterReason(routerDecision("lead"), `01`),
+		"no value":                withRouterReason(routerDecision("lead"), ``),
+		"trailing comma":          strings.TrimSuffix(good, "}") + `,}`,
+		"partial":                 strings.TrimSuffix(good, "}"),
+		"trailing content":        good + `{}`,
+		"reason only":             `{"reason":"Lookup."}`,
+		"unknown route":           strings.Replace(good, "explore_new", "sidecar-direct", 1),
+		"null routing field":      strings.Replace(good, "false", "null", 1),
+		"huge number as delivery": strings.Replace(good, `"follow_up"`, "1e99999", 1),
+		"object as confidence":    strings.Replace(good, `"high"`, `{"a":"high"}`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if v, ok := targets.verdict(raw, nil, ""); ok || !reflect.DeepEqual(v, routerVerdict{}) {
+				t.Fatalf("accepted %s as %+v", raw, v)
+			}
+		})
+	}
+}
+
+// The reply cap counts bytes, so a long Korean reason up to the cap is cut
+// for display and keeps its route.
+func TestRouterClassifierReplyCap(t *testing.T) {
+	targets := routerTargets{"lead": {}, "explore_new": {}}
+	for _, tc := range []struct {
+		size int
+		ok   bool
+	}{{4096, true}, {4097, false}} {
+		room := tc.size - len(withRouterReason(routerDecision("explore_new"), `""`))
+		reason := strings.Repeat("가", room/3) + strings.Repeat("x", room%3)
+		raw := withRouterReason(routerDecision("explore_new"), `"`+reason+`"`)
+		if len(raw) != tc.size {
+			t.Fatalf("fixture is %d bytes, want %d", len(raw), tc.size)
+		}
+		v, ok := targets.verdict(raw, nil, "")
+		if ok != tc.ok {
+			t.Fatalf("%d bytes accepted = %t", tc.size, ok)
+		}
+		if ok && (v.Route != "explore_new" || v.RouteReason != strings.Repeat("가", 119)+"…") {
+			t.Fatalf("%d bytes = %+v", tc.size, v)
+		}
+	}
+}
+
+// Each credential straddles the display limit: cutting first would leave a
+// prefix that no mask recognizes. No failure message prints one.
+func TestRouterClassifierReasonMasking(t *testing.T) {
+	targets := routerTargets{"lead": {}}
+	token, wsKey := syntheticBearer(1), "synthetic-session-key"
+	snapshot := wsredact.NewLiveTokens([]string{token}, nil, nil)
+	live := func() *wsredact.LiveTokens { return snapshot }
+	lead := strings.Repeat("가", 109) + " "
+	for _, tc := range []struct{ name, text, secret, want string }{
+		{"live token", lead + token, token, lead + wsredact.Mask},
+		{"session key", lead + wsKey, wsKey, lead + wsredact.Mask},
+		{"bearer", lead[3*9:] + "Bearer abcdef0123456789", "abcdef0123456789", lead[3*9:] + "Bearer " + wsredact.Mask},
+		{"masked then cut", token + " " + strings.Repeat("가", 200), token, wsredact.Mask + " " + strings.Repeat("가", 118-len(wsredact.Mask)) + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			quoted, err := json.Marshal(tc.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, ok := targets.verdict(withRouterReason(routerDecision("lead"), string(quoted)), live, wsKey)
+			if !ok || v.RouteReason != tc.want || utf8.RuneCountInString(v.RouteReason) > 120 {
+				t.Fatalf("accepted %t, masked %t, %d runes", ok, !strings.Contains(v.RouteReason, tc.secret[:8]), utf8.RuneCountInString(v.RouteReason))
+			}
+		})
+	}
+}
+
+// Every cause that forces the Lead is reported, also when the model asked
+// for the Lead itself, where the override only drops a requested steer.
+func TestRouterClassifierOverrideReasons(t *testing.T) {
+	targets := routerTargets{"lead": {}, "explore_new": {}}
+	for _, route := range []string{"lead", "explore_new"} {
+		for _, tc := range []struct {
+			confidence string
+			mixed      bool
+			want       []string
+		}{
+			{"high", false, nil},
+			{"high", true, []string{"mixed"}},
+			{"medium", false, []string{"non_high_confidence"}},
+			{"low", false, []string{"non_high_confidence"}},
+			{"medium", true, []string{"mixed", "non_high_confidence"}},
+			{"low", true, []string{"mixed", "non_high_confidence"}},
+		} {
+			v, ok := targets.verdict(withRouterReason(routerDelivery(route, tc.confidence, tc.mixed, "steer"), `"why"`), nil, "")
+			want := routerVerdict{RouterVerdict: wsdashboard.RouterVerdict{
+				Route: "lead", Confidence: tc.confidence, Mixed: tc.mixed, OverrideReason: tc.want, RouteReason: "why",
+			}, requestedSteer: true}
+			if tc.want == nil {
+				want.Route, want.steer, want.requestedSteer = route, route == "lead", route == "lead"
+			}
+			if !ok || !reflect.DeepEqual(v, want) {
+				t.Errorf("%s %+v = %+v, %t, want %+v", route, tc, v, ok, want)
+			}
+		}
+	}
+}
+
+// The hook fills the request's own verdict on success only. A pool that never
+// runs the hook still yields the sanitized reason on the route.
+func TestRouterClassifierRequestVerdict(t *testing.T) {
+	f := newRouterFixture(t)
+	token, _ := f.runner.issueToken("synthetic-worker", "")
+	raw := withRouterReason(routerDecision("explore_new"), `"Lookup `+token+`"`)
+	const reason = "Lookup " + wsredact.Mask
+	classify := func(raw string) (wsdashboard.PageRoute, EphemeralRequest) {
+		t.Helper()
+		f.pool.script("haiku", supervisorPoolReply{text: raw})
+		route := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Where is the parser?"))
+		calls := f.pool.requests()
+		req := calls[len(calls)-1]
+		if req.routerVerdict == nil || !reflect.DeepEqual(*req.routerVerdict, wsdashboard.RouterVerdict{}) {
+			t.Fatal("request verdict is absent or filled before validation")
+		}
+		return route, req
+	}
+	route, first := classify(raw)
+	if page, ok := route.(*pageRoute); !ok || page.routeReason != reason {
+		t.Fatal("route lost or did not mask the reason")
+	}
+	if err := first.validateReply(raw); err != nil {
+		t.Fatal(err)
+	}
+	want := wsdashboard.RouterVerdict{Route: "explore_new", Confidence: "high", RouteReason: reason}
+	if !reflect.DeepEqual(*first.routerVerdict, want) {
+		t.Fatal("validation did not record the sanitized verdict")
+	}
+
+	route, second := classify(routerDecision("explore_new"))
+	if page, ok := route.(*pageRoute); !ok || page.routeReason != "" || second.routerVerdict == first.routerVerdict {
+		t.Fatal("reason or verdict carried over between calls")
+	}
+	if err := second.validateReply(strings.TrimSuffix(raw, "}")); !errors.Is(err, ErrSchemaViolation) ||
+		!reflect.DeepEqual(*second.routerVerdict, wsdashboard.RouterVerdict{}) {
+		t.Fatalf("rejected reply recorded a verdict: %v", err)
+	}
+	if !reflect.DeepEqual(*first.routerVerdict, want) {
+		t.Fatal("a later call changed an earlier verdict")
+	}
+}
+
 func TestRouterDynamicTarget(t *testing.T) {
 	f := newRouterFixture(t)
 	var eligible atomic.Bool
@@ -257,7 +460,7 @@ func TestRouterDynamicTarget(t *testing.T) {
 		if c != f.c || lead.ReplyID != f.c.id || !eligible.Load() {
 			return nil
 		}
-		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record) func() {
+		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record, _ string) func() {
 			if !eligible.Load() {
 				return nil
 			}

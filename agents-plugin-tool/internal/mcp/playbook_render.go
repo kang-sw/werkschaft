@@ -191,6 +191,16 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 // stem. A non-empty group replaces the playbook's tier role in the recommended
 // tier; the size still comes from tierOverride or the playbook's own tier.
 func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	return renderPlaybookBodyCollected(s, nil, callerKey, profile, rsrcRoot, name, group, callerContext, configOpts, mintRoot, parentKey, workflowLang, overrideLookup, tierOverride, selfExecuted, inline...)
+}
+
+// renderPlaybookBodyCollected is renderPlaybookBodyGrouped with an optional
+// part collector, which marks where each workflow manual part starts (see
+// preparePartCollector). A nil collector leaves the body untouched.
+func renderPlaybookBodyCollected(s *Server, parts *preparePartCollector, callerKey, profile string, rsrcRoot fs.FS, name, group string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
+	if name != workflowManualPlaybookName {
+		parts = nil
+	}
 	configOpts = callerPlaybookConfigOptions(s, callerKey, configOpts)
 	descriptor, err := s.connectionDescriptorWithError()
 	if err != nil {
@@ -237,9 +247,9 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			if err != nil {
 				return wsrsrc.LoadedPlaybook{}, fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
 			}
-			return wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, vanillaManualParts(prefer), adaptVanillaManualPart)
+			return wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, vanillaManualParts(prefer), parts.transform(adaptVanillaManualPart))
 		}
-		return wsrsrc.LoadFS(rsrcRoot, name, target, profile, nil)
+		return wsrsrc.LoadPartsFS(rsrcRoot, name, target, profile, nil, nil, parts.transform(nil))
 	}
 	var inlineSize string
 	var pb wsrsrc.LoadedPlaybook
@@ -463,7 +473,7 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 		if err != nil {
 			return "", "", err
 		}
-		body = strings.TrimRight(body, "\n") + "\n\n" + guide
+		body = parts.append(body, s.executeGuidePart(), guide)
 	}
 	if name == "lead-bootstrap" {
 		body, err = appendBootstrapTemplates(body, s.runtimeNamespace())

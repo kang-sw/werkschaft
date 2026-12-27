@@ -1,21 +1,23 @@
 ---
 title: "지구 풍경: 빛 계산 (시간에 따른 해, 구름 그림자)"
 parent: 261227-epic-scenery-any-place-on-earth
+blocked-by:
+  - 261228-feat-scenery-earth-land-light
 related:
-  261227-feat-scenery-earth-ground: its Phase 1 pictures need Phase 1 here, and Phase 2 here needs its mesh
+  261228-feat-scenery-earth-land-light: was Phase 1 here, calculates the light of the land
+  261227-feat-scenery-earth-ground: Phase 2 here needs its mesh
   261227-feat-scenery-earth-trees: draws into the kept picture that Phase 2 here defines
   261227-research-scenery-earth-elements: the measured light elements and what must not get lost
-  261227-chore-frontend-builder-rust-toolchain: owned by Main, decided after Phase 1
 ---
-# Earth scenery: light in TypeScript, time of day and cloud shadows
+# Earth scenery: one light for everything, time of day and cloud shadows
 
 ## Background
 
 The eye stands still per place (319), so the heavy scene is drawn once and kept as a picture. A frame only lights that picture again. The Owner accepted this with movement on 2026-12-27, (325)=ok.
 
-That makes light the one part that has to stay alive for everything: ground, water, woods, houses, live plants and passing things. This ticket calculates the light of the land without Rust, defines how light is kept in the picture, and renews it when the sun moves and clouds pass.
+That makes light the one part that has to stay alive for everything: ground, water, woods, houses, live plants and passing things. This ticket defines how light is kept in the picture, and renews it when the sun moves and clouds pass.
 
-**The port to TypeScript (trial T2) has no result yet. Phase 1 is that trial.** All times below for the land light come from the old WASM version.
+**The light of the land itself is calculated in `261228-feat-scenery-earth-land-light` (trial T2), which has no result yet.** All times below for the land light come from the old WASM version.
 
 ## Decisions
 
@@ -40,7 +42,7 @@ That makes light the one part that has to stay alive for everything: ground, wat
 ## Constraints
 
 - Colours of the accepted pictures hold within 3 %.
-- Land light: at most 5 s in the slowest run, one worker, on the Mac and on the desktop. Working memory at most 30 MiB. The epic's 200 MiB hold for everything together.
+- The limits of the land light (5 s, 30 MiB) stand in `261228-feat-scenery-earth-land-light`. The epic's 200 MiB hold for everything together.
 - The kept picture's memory is an open number of the whole epic, not of this ticket alone. See the trees child. Extra bytes proposed here count there.
 - Whole frame at most 1.5 ms at 1652 x 960 on the RTX 5080 (limit of the trial), with cloud and movement on.
 - No step on the page thread longer than 7.9 ms. Work on the graphics card is cut into slices, so that a renewal is never seen as a stutter.
@@ -75,18 +77,9 @@ Already on develop (read at `563210cd8b`):
 
 ## Phases
 
-### Phase 1: The land light in TypeScript (T2)
+### Phase 1: The land light in TypeScript (T2) [moved]
 
-Waits for nothing. Uses the inputs of the trial: Donggang (`f1`), Sils with 30 m heights (`valley30`, sun 10 degrees high), Yeongwol (`ywtown`).
-
-- Sun shadow, open sky and bounce light. Half resolution, 16 directions, steps that grow by 1.33, up to 5 km.
-- Version A: plain port. Version B: 8 directions. Version C: open sky on a grid half as fine, bounce by formula from the sunlit ground within 500 m. One round of tuning for A, none for B and C.
-- Inputs and results are plain typed arrays behind one call. Prove that boundary with a second dummy backend, so that a graphics card version can be attached later without a change of structure ((85), a duty the epic gives this child).
-- Report the three parts separately, because only the sun shadow is needed again when the sun moves.
-
-Verification: three fresh starts per place and version in a browser worker, middle and slowest, on both computers. At most 1 % of the pixels differ from the Rust reference by more than 8 of 255. Gullies and wall feet stay dark, and shade does not turn navy blue. Pictures of the reference and all three versions are shown.
-
-**Stop:** if A, B and C all take longer than 5 s on one computer, report and stop. Rust does not come back by itself. That is a question for the Owner together with (91), (93) and (95).
+Moved on 2026-12-28 to `261228-feat-scenery-earth-land-light`, so that it can start on its own. The number stays.
 
 ### Phase 2: One light for everything
 
@@ -142,13 +135,11 @@ Verification: a shadow edge that crosses from a baked tree to a live one and ove
 
 Last ID: (352)
 
-(327) and (349) are answered and stand under Decisions. The lead agreed on 2026-12-27 to the direction of (328) to (333). They stay open until the trial or the code confirms them.
+(327) and (349) are answered and stand under Decisions. The lead agreed on 2026-12-27 to the direction of (328) to (333). They stay open until the trial or the code confirms them. (329) and (332) moved with Phase 1 to `261228-feat-scenery-earth-land-light`, which also holds (353) to (359).
 
 - (328) [open] [announced] Far north and south the sun does not rise in winter, and the scene shows that: twilight, moon and snow light, never pure black. Follows from (306), the season by the real date. It also holds with a fixed time of 12:00.
-- (329) [open] [technical] Version A of the land light over B and C, if it holds 5 s. Phase 1 measures it.
 - (330) [open] [technical] A new sun number from the kept distance and light trees over keeping the heavy plant shapes - it saves 449 MB. Distance in 2 bytes per layer and surface direction in 2 bytes (+15.8 MiB together), light trees drawn only into the shadow maps, short rays on the kept distance for stones. Expected loss: fine twig shadows. Not tried.
 - (331) [open] [announced] The sun is renewed every 5 minutes, every 2 while it is below 15 degrees, and blended all the way between (guess). Nobody should notice it. If somebody does, it is a fault and not a choice. When it does not run at all: (348).
-- (332) [open] [technical] One call with typed arrays, as in Phase 1, over a special path for a later graphics card version - structure only, nothing visible.
 - (333) [open] [technical] A sun number of its own for the moon over turning the one of the sun - the shared sky already gives one key direction and its strength. Swap while the key light is weakest.
 - (344) [open] [technical] Three machine-wide keys over one combined text - each gets a plain control and a default. `dashboard.scenery_earth_time`: `user_clock` (default), `local` or `fixed`. `dashboard.scenery_earth_time_offset_minutes`: whole number from -720 to 720, default 0. `dashboard.scenery_earth_fixed_time`: `HH:MM`, default `12:00`, a text that cannot be read counts as the default. Names are proposals.
 - (345) [open] [technical] Local time from the present instant (UTC) and the coordinates over a time zone table - the real sun needs no zone, no date line and no summer time.
@@ -161,6 +152,7 @@ Last ID: (352)
 
 ## Not in this ticket
 
+- Calculating sun shadow, open sky and bounce light of the land: `261228-feat-scenery-earth-land-light`.
 - Plants, their movement, the layers of the kept picture and passing things: trees child.
 - Lit windows and street lamps: town child. Phase 2 leaves room for light that does not come from the sky.
 - Mirrors in water: water child.

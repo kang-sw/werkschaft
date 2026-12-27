@@ -38,6 +38,12 @@ func routerDelivery(route, confidence string, mixed bool, delivery string) strin
 	return fmt.Sprintf(`{"route":%q,"confidence":%q,"mixed":%t,"lead_delivery":%q}`, route, confidence, mixed, delivery)
 }
 
+// withRouterReason puts a raw JSON reason ahead of the routing fields, so a
+// reply only parses when the whole value is consumed.
+func withRouterReason(reply, reason string) string {
+	return `{"reason":` + reason + `,` + strings.TrimPrefix(reply, `{`)
+}
+
 func routerDowngrades(t *testing.T, f *routerFixture) uint64 {
 	t.Helper()
 	sum := f.runner.RouterPreExecute(f.c.id)
@@ -62,6 +68,11 @@ func TestRouterLeadDeliveryOutcomes(t *testing.T) {
 		{"busy low steer", true, false, routerDelivery("lead", "low", false, "steer"), false, false, 1},
 		{"busy medium steer", true, false, routerDelivery("lead", "medium", false, "steer"), false, false, 1},
 		{"busy mixed steer", true, false, routerDelivery("explore_new", "high", true, "steer"), false, false, 1},
+		{"busy mixed lead steer", true, false, routerDelivery("lead", "high", true, "steer"), false, false, 1},
+		{"busy steer with reason", true, false, withRouterReason(routerDelivery("lead", "high", false, "steer"), `"사용자가 진행 중인 작업을 멈추라고 했습니다."`), false, true, 0},
+		{"busy steer with blank reason", true, false, withRouterReason(routerDelivery("lead", "high", false, "steer"), `" "`), false, true, 0},
+		{"busy steer with object reason", true, false, withRouterReason(routerDelivery("lead", "high", false, "steer"), `{"lead_delivery":"follow_up"}`), false, true, 0},
+		{"busy steer with overlong reason", true, false, withRouterReason(routerDelivery("lead", "high", false, "steer"), `"`+strings.Repeat("가", 1000)+`"`), false, true, 0},
 		{"explore ignores delivery", true, false, routerDelivery("explore_new", "high", false, "steer"), true, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -240,7 +251,7 @@ func TestRouterAttachmentOnlyClassified(t *testing.T) {
 	}
 }
 
-// A reply without all four keys never takes the input away from the Lead:
+// A reply without all four routing keys never takes the input away from the Lead:
 // the classifier declines and the inbox keeps its normal follow_up delivery.
 func TestRouterThreeKeyReplyKeepsLead(t *testing.T) {
 	for _, reply := range []string{

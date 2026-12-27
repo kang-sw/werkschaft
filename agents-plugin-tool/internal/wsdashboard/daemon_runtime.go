@@ -434,6 +434,9 @@ func (d *Daemon) Close() {
 		closeStart := time.Now()
 		phaseStart := closeStart
 		d.closeStop()
+		// Before the holders, jobs and locks that a process pass reads. A pass in
+		// progress ends with its request, which the HTTP drain waits for.
+		d.tasks.Close()
 		// Before any teardown or the HTTP drain: the agent host stops admitting
 		// new processless starts and cancels in-flight start handshakes, which
 		// would otherwise dial a listener that is about to close.

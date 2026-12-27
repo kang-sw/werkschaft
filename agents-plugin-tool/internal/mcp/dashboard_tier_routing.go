@@ -568,7 +568,9 @@ func dashboardTierRoutingScopedViewIn(rsrc fs.FS, opts wsconfig.Options, scope w
 			}
 			continue
 		}
-		b := makeBundle(graph, name, bundles[name], true)
+		// A concrete model pin is an ordinary Project entry. Only the other
+		// stored Project bundles are legacy.
+		b := makeBundle(graph, name, bundles[name], !wsconfig.IsTierPin(name, bundles[name]))
 		_, b.ShadowsGlobalBundle = globalValue.Bundles[name]
 		b.References = append(b.References, projectValue.BundleReferences(wsconfig.ScopeProject, name)...)
 		b.Refs = len(b.References)

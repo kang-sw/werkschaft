@@ -105,6 +105,7 @@ func (c *hostedCLI) serverOptions(root string) mcp.ServerOptions {
 	opts.CallTracker = c.host.callTracker
 	opts.WhiteboardSeen = c.host.whiteboardSeen
 	opts.LeadDelegationGate = c.host.leadDelegationGate
+	opts.PrepareRunner = c.host.prepareRunner
 	opts.Notes = c.host.notes
 	opts.MailLabels = c.host.mailLabels
 	if c.host.remote != nil {
