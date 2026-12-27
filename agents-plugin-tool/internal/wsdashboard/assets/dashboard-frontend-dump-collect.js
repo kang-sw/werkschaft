@@ -22,7 +22,8 @@ var WsDumpCollect = (function () {
   var SENS_KEY = /auth|token|secret|cookie|passw|bearer|credential|session[-_. ]?(?:link|key)|(?:api|access|private)[-_. ]?key|signature|ticket|code_challenge|(?:user|device)_?code|verifier|(?:^|[-_. ])(?:state|otp|private)(?:$|[-_. ])/i;
   var DOM_MAX = 8000000;
   var STYLE_PROPS = ["display", "position", "visibility", "opacity", "overflow", "overflowX", "overflowY", "zIndex", "transform", "width", "height", "pointerEvents", "contentVisibility", "backgroundColor", "color", "fontSize", "fontFamily", "animationPlayState", "flex", "gridTemplateColumns", "inset"];
-  var KEY_SELECTORS = ["#rail", "#railbtn", "#frames", "#gear", "#gmenu", "#r-board", "#convo", "#composer", ".ws-companion", "#rail-companion-slot", "#r-head", ".wb-topic"];
+  var TOPICS = "section.topic[data-topic]";
+  var KEY_SELECTORS = ["#rail", "#railbtn", "#frames", "#gear", "#gmenu", "#r-board", "#convo", "#composer", ".ws-companion", "#rail-companion-slot", "#r-head", TOPICS];
 
   function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, n) + "…(+" + (s.length - n) + ")" : s; }
   function errStr(e) { try { return clip(e && e.name ? e.name + ": " + e.message : e, 600); } catch (x) { return "error"; } }
@@ -142,8 +143,40 @@ var WsDumpCollect = (function () {
   }
   function counts(win) {
     var d = win.document, c = { elements: d.getElementsByTagName("*").length };
-    ["iframe", "canvas", "img", "svg", "video", "details", "button", "textarea", "input", "[data-key]", ".wb-topic", "[hidden]"].forEach(function (s) { c[s] = d.querySelectorAll(s).length; });
+    ["iframe", "canvas", "img", "svg", "video", "details", "button", "textarea", "input", "[data-key]", TOPICS, "[hidden]"].forEach(function (s) { c[s] = d.querySelectorAll(s).length; });
     return c;
+  }
+  function topicHydration(win) {
+    var topics = win.document.querySelectorAll(TOPICS);
+    var status = attempt(function () {
+      return typeof win.WsBoardStubAvailability === "function" && win.WsBoardStubAvailability(topics);
+    }, null);
+    if (!status || !Number.isSafeInteger(status.unavailable) || !Array.isArray(status.flags)) status = null;
+    var out = { total: topics.length, stub: 0, virtual: 0, paused: 0, pending: 0, unavailable: status ? status.unavailable : "unknown" };
+    // Measure only the final sample. A long prefix of ordinary collapsed
+    // topics must not crowd a stranded stub out of the report.
+    var groups = [[], [], []];
+    for (var i = 0; i < topics.length; i++) {
+      var el = topics[i], flags = {
+        stub: el.hasAttribute("data-wb-stub"), virtual: el.hasAttribute("data-wb-virtual"),
+        paused: el.getAttribute("data-wb-residency-paused") === "1",
+        pending: el.getAttribute("data-wb-pending-frame") === "1"
+      };
+      if (flags.stub) out.stub++;
+      if (flags.virtual) out.virtual++;
+      if (flags.paused) out.paused++;
+      if (flags.pending) out.pending++;
+      if (status) flags.unavailable = status.flags[i] === true;
+      var rank = flags.stub || flags.unavailable ? 0 : flags.virtual || flags.paused || flags.pending ? 1 : 2;
+      if (groups[rank].length < 32) groups[rank].push({ el: el, flags: flags });
+    }
+    out.samples = groups[0].concat(groups[1], groups[2]).slice(0, 32).map(function (sample) {
+      var f = sample.flags;
+      f.rect = attempt(function () { return rect(sample.el); }, null);
+      f.style = attempt(function () { return styleOf(win, sample.el); }, null);
+      return f;
+    });
+    return out;
   }
   function docFrames(win) {
     return Array.prototype.slice.call(win.document.querySelectorAll("iframe"), 0, 40).map(function (f) {
@@ -178,6 +211,7 @@ var WsDumpCollect = (function () {
     o.doc = guard(ctx, "doc", function () { return docInfo(win); });
     o.keyElements = guard(ctx, "keyElements", function () { return keyElements(win); });
     o.counts = guard(ctx, "counts", function () { return counts(win); });
+    o.topic_hydration = attempt(function () { return topicHydration(win); }, null);
     o.docFrames = guard(ctx, "docFrames", function () { return docFrames(win); });
     o.canvases = guard(ctx, "canvases", function () { return canvases(win); });
     o.animations = guard(ctx, "animations", function () { return animations(win); });
@@ -357,7 +391,7 @@ var WsDumpCollect = (function () {
         failedSections: ctx.errors.concat(shellDoc ? shellDoc.errors : []),
         notes: ["DOM files contain page content as rendered; token/auth values are scrubbed.", "Cookie values are never dumped; names only (storage.json)."]
       };
-      var shellPart = shellDoc && { doc: shellDoc.doc, keyElements: shellDoc.keyElements, counts: shellDoc.counts, docFrames: shellDoc.docFrames, canvases: shellDoc.canvases, animations: shellDoc.animations, fonts: shellDoc.fonts, stream: shellDoc.stream };
+      var shellPart = shellDoc && { doc: shellDoc.doc, keyElements: shellDoc.keyElements, counts: shellDoc.counts, topic_hydration: shellDoc.topic_hydration, docFrames: shellDoc.docFrames, canvases: shellDoc.canvases, animations: shellDoc.animations, fonts: shellDoc.fonts, stream: shellDoc.stream };
       var out = [
         { name: "summary.json", data: toJson(summary) },
         { name: "console.json", data: toJson(logs) },

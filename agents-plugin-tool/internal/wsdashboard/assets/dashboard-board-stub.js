@@ -4,8 +4,12 @@
   var stubState;
   var STUB_IDLE_MS = 1200, STUB_RETRY_MS = 2000, STUB_FAILS = 4, STUB_BATCH = 12, STUB_SLICE_MS = 6;
   function stubSt() {
-    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false, searches: 0, chips: false, sliceEnd: 0 });
+    return stubState || (stubState = { gen: null, fillSlice: 0, settleSlice: 0, dockSlice: 0, flushSlice: 0, loading: 0, want: new Set(), wantImmediate: new Set(), manual: new Set(), unavailable: new Map(), recovery: new Map(), load: null, wait: null, waitAttempt: null, idle: false, fails: 0, queue: [], queued: new Map(), drain: 0, filled: 0, mount: [], docked: [], settle: false, reconcile: false, flow: false, tail: null, update: null, dockQueued: false, searches: 0, chips: false, sliceEnd: 0 });
   }
+  function stubClearRecovery() {
+    if (stubState) stubState.recovery.forEach(function (_, k) { stubForget(k); });
+  }
+  if (typeof onSessionReset === "function") onSessionReset(stubClearRecovery);
   function stubLoadingHost() { return stubBoard() || (doc && doc.documentElement) || null; }
   function stubLoadingApply(active, detail) {
     var host = stubLoadingHost();
@@ -33,6 +37,7 @@
   function stubSession() {
     var st = stubSt(), gen = BoardViewport.generation();
     if (st.gen !== null && st.gen !== gen) {
+      stubClearRecovery();
       if (st.loading) stubLoadingApply(false);
       stubState = undefined;
       st = stubSt();
@@ -40,6 +45,17 @@
     st.gen = gen;
     return st;
   }
+  // Dump probes must never start a session or disclose keys or revisions.
+  window.WsBoardStubAvailability = function (topics) {
+    var st = stubState, count = 0;
+    var flags = Array.prototype.map.call(topics, function (s) {
+      var missing = !!(st && st.gen === BoardViewport.generation() && s.hasAttribute("data-wb-stub") &&
+        st.unavailable.get(topicKey(s)) === s.getAttribute("data-th"));
+      if (missing) count++;
+      return missing;
+    });
+    return { unavailable: count, flags: flags };
+  };
   function boardStubs() {
     return doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll("section.topic[data-wb-stub]")) : [];
   }
@@ -195,14 +211,112 @@
       stubDockSchedule();
     });
   }
+  // Keep one revision per key. A replaced section (even at the same
+  // revision) must not inherit a timer or an invisible failure control.
+  function stubForget(k) {
+    var st = stubState, r = st && st.recovery.get(k);
+    if (!st) return;
+    st.unavailable.delete(k);
+    if (!r) return;
+    st.recovery.delete(k);
+    if (r.timer) clearTimeout(r.timer);
+    var sec = r.ref.deref();
+    if (!sec || !sec.hasAttribute("data-wb-stub-failed")) return;
+    sec.removeAttribute("data-wb-stub-failed");
+    var btn = sec.querySelector(".wb-residency-load");
+    if (btn) { btn.parentNode.removeChild(btn); virtualRefreshTopic(sec); }
+  }
+  function stubRevision(st, sec, k) {
+    var r = st.recovery.get(k);
+    if (r && (r.ref.deref() !== sec || r.hash !== sec.getAttribute("data-th"))) {
+      stubForget(k);
+      return null;
+    }
+    return r;
+  }
+  function stubRecovery(st, sec, k) {
+    var r = stubRevision(st, sec, k);
+    if (!r) {
+      r = { ref: new WeakRef(sec), hash: sec.getAttribute("data-th"), attempts: 0 };
+      st.recovery.set(k, r);
+    }
+    return r;
+  }
+  function stubVisible(sec) {
+    if (doc.hidden || virtualExcluded(sec)) return false;
+    var info = BoardViewport.windowInfo(), i = info.active ? info.indexOf(sec) : -1;
+    return i >= 0 ? i >= info.visStart && i <= info.visEnd : virtualIsNearNode(sec);
+  }
+  function stubFail(st, sec, k) {
+    var r = stubRecovery(st, sec, k);
+    if (r.timer) { clearTimeout(r.timer); r.timer = 0; }
+    st.unavailable.set(k, r.hash);
+    // Reopening Quick Look sets aria-busy again even for a stopped stub.
+    if (sec.hasAttribute("data-overview-live") && window.WsOverview && window.WsOverview.onStubFilled)
+      window.WsOverview.onStubFilled(null);
+    if (sec.hasAttribute("data-wb-stub-failed")) return;
+    sec.setAttribute("data-wb-stub-failed", "1");
+    boardResidencyPaused(sec, false);
+  }
+  function stubFlowFailure(sec, k) {
+    var st = stubState;
+    if (st && st.fails >= STUB_FAILS && !virtualTargets.has(k) && !st.queued.has(k) &&
+        !sec.hasAttribute("data-wb-stub-failed") && !st.recovery.get(k)?.loading && !virtualExcluded(sec))
+      stubFail(st, sec, k);
+  }
+  function stubAfterHold(sec) {
+    if (!sec || !sec.hasAttribute("data-wb-stub")) return;
+    var meta = virtualEvictedMeta.get(topicKey(sec));
+    if (stubVisible(sec) && (!meta || meta.oversized !== sec.getAttribute("data-th"))) boardStubWant(sec);
+    else stubFail(stubSession(), sec, topicKey(sec));
+  }
+  // An omitted or stale answer is transient only for a wanted stub.
+  // Keep it unavailable to unrelated batches throughout the backoff.
+  function stubMiss(st, sec, k) {
+    var r = stubRecovery(st, sec, k);
+    st.unavailable.set(k, r.hash);
+    if (!st.want.has(k) || virtualTargets.has(k)) return;
+    if (++r.attempts >= STUB_FAILS) { stubFail(st, sec, k); return; }
+    function retry() {
+      if (!stubCurrent(st, st.gen) || st.recovery.get(k) !== r) return;
+      var live = boardStubFind(k);
+      if (!live || !stubRevision(st, live, k)) { stubForget(k); return; }
+      if (virtualTargets.has(k) || !st.want.has(k) || !stubVisible(live) || st.fails >= STUB_FAILS) {
+        stubFail(st, live, k); return;
+      }
+      if (st.load) { st.load.then(retry); return; }
+      r.timer = 0;
+      st.unavailable.delete(k);
+      boardStubLoadAll();
+    }
+    r.timer = setTimeout(retry, STUB_RETRY_MS * r.attempts);
+  }
+  // A stopped loader stays stopped. Only the clicked key may cross the
+  // circuit breaker, even when other manual or wanted stubs are pending.
+  function stubLoadStopped(st, sec, k) {
+    var r = stubRecovery(st, sec, k);
+    r.loading = true;
+    boardTopicFetch(k, {}).then(function (t) {
+      if (!stubCurrent(st, st.gen) || st.recovery.get(k) !== r) return;
+      r.loading = false;
+      if (boardStubFind(k) !== sec || sec.getAttribute("data-th") !== r.hash) { stubForget(k); return; }
+      if (!t || t.hash !== r.hash) stubFail(st, sec, k);
+      else boardStubInstall([t]);
+    });
+  }
   // boardStubWant asks for sec's body now; virtualHydrate calls it for a stub.
   // A body already waiting in the paced queue installs on the next microtask,
   // outside the virtualization pass that asked.
   function boardStubWant(sec, opts) {
     var k = sec && topicKey(sec), st = stubSession();
     if (k === null || k === undefined) return;
-    if (!st.queued.has(k) && st.unavailable.get(k) === sec.getAttribute("data-th")) return;
-    var manual = !!(opts && opts.manual);
+    var manual = !!(opts && opts.manual), r = stubRevision(st, sec, k);
+    if (r && r.loading) return;
+    if (manual) stubForget(k);
+    else if (!st.queued.has(k) && st.unavailable.get(k) === sec.getAttribute("data-th")) {
+      if (!r || !r.timer) stubFail(st, sec, k);
+      return;
+    }
     if (manual && st.manual) st.manual.add(k);
     if (opts && opts.immediate && st.wantImmediate) st.wantImmediate.add(k);
     st.want.add(k);
@@ -210,7 +324,10 @@
       var gen = BoardViewport.generation();
       Promise.resolve().then(function () { if (stubCurrent(st, gen)) stubFlush(k); });
     }
-    else boardStubLoadAll();
+    else if (st.fails >= STUB_FAILS) {
+      if (manual) stubLoadStopped(st, sec, k);
+      else stubFail(st, sec, k);
+    } else boardStubLoadAll();
   }
   // stubOrder prioritizes wanted stubs, then BoardViewport visible/mounted
   // membership, then outward distance from the viewport reading index (never
@@ -233,7 +350,7 @@
   }
   function boardStubSchedule(delay) {
     var st = stubSt();
-    if (st.idle || st.load) return;
+    if (st.idle || st.load || st.fails >= STUB_FAILS) return;
     st.idle = true;
     setTimeout(function () {
       var run = function () { st.idle = false; if (stubState === st) boardStubLoadAll(); };
@@ -269,6 +386,9 @@
     var paused = window.wsResidencyLedger && !window.wsResidencyLedger.canAutoExpand("board");
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
+      if (virtualTargets.has(k)) return;
+      var r = stubRevision(st, s, k);
+      if (r && r.attempts && !st.unavailable.has(k) && !stubVisible(s)) { stubFail(st, s, k); return; }
       var automatic = !includeEvicted && !st.want.has(k) && !st.manual.has(k);
       if (automatic && paused) {
         if (!s.hasAttribute("data-wb-residency-paused")) boardResidencyPaused(s, true);
@@ -290,7 +410,10 @@
     if (!names.length || !window.fetch) return Promise.resolve(0);
     if (manual && st.manual) names.forEach(function (k) { if (st.want.has(k) || (!includeEvicted && !st.want.size)) st.manual.add(k); });
     if (tried) names.forEach(function (k) { tried.add(k); });
-    var requested = new Map(names.map(function (k) { var sec = boardStubFind(k); return [k, sec && sec.getAttribute("data-th")]; }));
+    var requested = new Map(names.map(function (k) {
+      var sec = boardStubFind(k);
+      return [k, { ref: new WeakRef(sec), hash: sec.getAttribute("data-th") }];
+    }));
     var vpGen = BoardViewport.generation();
     var url = "/s/" + rid + "/board/topics?" + names.map(function (n) { return "name=" + encodeURIComponent(n); }).join("&");
     st.load = fetch(url, { credentials: "same-origin" }).then(function (r) {
@@ -299,22 +422,49 @@
     }).then(function (ans) {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0; // a swap or reset superseded this answer
       st.load = null; st.fails = 0;
-      // A successful response may omit a topic, carry a stale hash or invalid
-      // HTML. Retry that revision only after a stream reconnect/change.
-      requested.forEach(function (hash, k) { st.unavailable.set(k, hash); });
-      var n = boardStubInstall(ans && ans.topics || []);
+      var list = (ans && Array.isArray(ans.topics) ? ans.topics : []).filter(function (t) {
+        var req = t && requested.get(t.name);
+        var sec = req && req.ref.deref();
+        if (!sec || req.matched || req.hash !== t.hash || sec.isConnected === false || sec.getAttribute("data-th") !== req.hash ||
+            !sec.hasAttribute("data-wb-stub")) return false;
+        req.matched = true;
+        return true;
+      });
+      requested.forEach(function (req, k) {
+        if (req.matched) return;
+        var sec = boardStubFind(k);
+        if (sec && sec === req.ref.deref() && sec.getAttribute("data-th") === req.hash) stubMiss(st, sec, k);
+      });
+      var n = boardStubInstall(list);
       // A wholly missing or stale batch has no install to resume the flow.
       if ((flow || st.flow) && !st.queue.length && !st.settle) stubSettleSchedule([]);
       stubSettleResume(st);
-      // Stubs past the batch go next; one the answer left (stale) waits for the stream.
-      if (boardStubs().some(function (s) { var k = topicKey(s); return st.unavailable.get(k) !== s.getAttribute("data-th") && (!virtualEvictedMeta.has(k) || st.want.has(k)) && names.indexOf(k) < 0 && !st.queued.has(k); })) boardStubSchedule(0);
+      // Continue past this batch without racing a held jump or a backoff.
+      if (boardStubs().some(function (s) {
+        var k = topicKey(s), req = requested.get(k), hash = s.getAttribute("data-th");
+        return (!req || req.hash !== hash || req.ref.deref() !== s) && !virtualTargets.has(k) && st.unavailable.get(k) !== hash &&
+          (!virtualEvictedMeta.has(k) || st.want.has(k)) && !st.queued.has(k);
+      })) boardStubSchedule(0);
       return n;
     }, function () {
       if (stubState !== st || BoardViewport.generation() !== vpGen) return 0;
       st.load = null;
       stubSettleResume(st);
+      // A transport error between stale answers still used one fetch.
+      requested.forEach(function (req, k) {
+        var sec = req.ref.deref();
+        if (!st.want.has(k) || !sec || sec.isConnected === false || !sec.hasAttribute("data-wb-stub") ||
+            sec.getAttribute("data-th") !== req.hash) return;
+        if (++stubRecovery(st, sec, k).attempts >= STUB_FAILS) stubFail(st, sec, k);
+      });
       if (++st.fails < STUB_FAILS) boardStubSchedule(STUB_RETRY_MS * st.fails);
-      else if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
+      else {
+        boardStubs().forEach(function (s) {
+          var k = topicKey(s);
+          if (st.want.has(k) || stubVisible(s)) stubFlowFailure(s, k);
+        });
+        if (window.WsOverview && window.WsOverview.onStubFilled) window.WsOverview.onStubFilled(null);
+      }
       return 0;
     });
     return st.load;
@@ -332,6 +482,7 @@
   function boardStubStreamOpen() {
     var st = stubSt(), stopped = st.fails >= STUB_FAILS;
     var missed = st.unavailable.size;
+    stubClearRecovery();
     st.unavailable.clear(); st.fails = 0;
     if ((stopped || missed) && boardStubs().length) boardStubSchedule(0);
   }
