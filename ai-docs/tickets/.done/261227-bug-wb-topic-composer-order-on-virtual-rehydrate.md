@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 262b381e45ec272e
 sage-review-completeness-reviewed: 262b381e45ec272e
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Fix Whiteboard Topic Composer Ordering After Virtualized Rehydration
