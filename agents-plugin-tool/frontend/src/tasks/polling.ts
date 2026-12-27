@@ -23,7 +23,6 @@ export interface TaskPollerOptions {
 interface Interval {
   readonly lease: ActivityLeaseHandle;
   ticks: number;
-  hydrated: boolean;
   request: AbortController | null;
   /** The only managed timer: the next pull, or the timeout of the open request. */
   cancelTimer: () => void;
@@ -66,7 +65,7 @@ export class TaskPoller {
   resume(lease: ActivityLeaseHandle): () => void {
     if (this.current) this.stop(this.current);
     if (this.ended) return () => {};
-    const interval: Interval = { lease, ticks: 0, hydrated: false, request: null, cancelTimer: () => {} };
+    const interval: Interval = { lease, ticks: 0, request: null, cancelTimer: () => {} };
     this.current = interval;
     this.arm(interval);
     return () => this.stop(interval);
@@ -93,16 +92,16 @@ export class TaskPoller {
     if (this.wait() > 0) return this.arm(interval);
 
     const request = new AbortController();
-    const query: string[] = [];
-    if (interval.ticks++ % 2 === 1) query.push("processes=0");
-    if (!interval.hydrated) query.push("history=1");
+    // Only the first pull asks for history, also when that pull fails.
+    const tick = interval.ticks++;
+    const query = tick === 0 ? "?history=1" : tick % 2 === 1 ? "?processes=0" : "";
     this.lastStart = this.clock();
     interval.request = request;
     interval.cancelTimer = interval.lease.setTimeout(() => {
       request.abort();
       this.settle(interval, request, "transient");
     }, REQUEST_TIMEOUT_MS);
-    void this.load(interval, request, query.length ? `${ENDPOINT}?${query.join("&")}` : ENDPOINT);
+    void this.load(interval, request, ENDPOINT + query);
   }
 
   private async load(interval: Interval, request: AbortController, url: string): Promise<void> {
@@ -127,7 +126,6 @@ export class TaskPoller {
       this.ended = true;
       this.stop(interval);
     } else {
-      if (result !== "transient") interval.hydrated = true;
       // Before the callback, so that it can stop polling and cannot break it.
       this.arm(interval);
     }

@@ -218,7 +218,7 @@ for (const [status, reason] of [[401, "denied"], [403, "denied"], [404, "unsuppo
   });
 }
 
-test("transient failures retry at the normal cadence until history arrives", async () => {
+test("transient failures keep the normal cadence and queries", async () => {
   const t = setup();
   t.poller.resume(t.lease());
   await t.win.advance(0);
@@ -233,8 +233,7 @@ test("transient failures retry at the normal cadence until history arrives", asy
   assert.deepEqual(t.events, ["transient", "transient", "transient", 7_000]);
   assert.deepEqual(t.calls.map(call => call.at), [1_000, 3_000, 5_000, 7_000, 9_000]);
   assert.deepEqual(t.calls.map(call => call.url), [
-    `${PATH}?history=1`, `${PATH}?processes=0&history=1`,
-    `${PATH}?history=1`, `${PATH}?processes=0&history=1`, PATH,
+    `${PATH}?history=1`, `${PATH}?processes=0`, PATH, `${PATH}?processes=0`, PATH,
   ]);
 });
 
@@ -250,6 +249,7 @@ test("a request that hangs times out once, and its late response is ignored", as
   assert.deepEqual(t.events, ["transient"]);
   await t.win.advance(0);
   assert.deepEqual(t.calls.map(call => call.at), [1_000, 11_000]);
+  assert.equal(t.last().url, `${PATH}?processes=0`);
 });
 
 test("a hidden document gets no sample and leaves no timer without cleanup", async () => {
