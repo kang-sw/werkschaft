@@ -158,6 +158,63 @@ test('a bridge is connected to the roads at its ends', () => {
   assert.deepEqual(shared(side, over), [over.nodes[1]]);
 });
 
+/** Every node is one place, so lines without a common node never run on one another. */
+const strangers = (lines: readonly Line[], others: readonly Line[]) => lines.every(a => others.every(b => shared(a, b).length === 0));
+
+test('a track that changes its level beside another one stays off it', () => {
+  // The tunnel and the tracks up to it meet end to end, two steps of the grid from a track that goes on.
+  for (const deep of [bridge, tunnel]) {
+    const { roads } = join([tile(14, 0, 0, ({ path }) => ({
+      roads: [road(path(100, 500, 3000, 500)), road(path(100, 502, 1000, 502)), road(path(1000, 502, 1006, 502), deep), road(path(1006, 502, 3000, 502))],
+    }))]);
+    const [other, before, under, after] = roads as [Road, Road, Road, Road];
+    assert.deepEqual(units(other.path), [100, 500, 3000, 500]);
+    assert.ok(strangers([other], [before, under, after]));
+    assert.deepEqual([shared(before, under), shared(under, after)], [[under.nodes[0]], [under.nodes[1]]]);
+  }
+});
+
+test('tracks side by side go on from fine into coarse tiles without touching', () => {
+  // The coarse grid has steps of 8 units, so that both tracks are one step apart in it.
+  const { roads } = join(
+    [tile(14, 0, 0, ({ path }) => ({ roads: [road(path(1000, 700, 4100, 700)), road(path(1000, 708, 4100, 708))] }))],
+    [tile(11, 0, 0, ({ path }) => ({ roads: [road(path(1000, 704, 20000, 704)), road(path(1000, 712, 20000, 712))] }))],
+  );
+  assert.deepEqual(paths(roads), [[1000, 700, 4096, 700, 8192, 704, 16384, 704, 20000, 704], [1000, 708, 4096, 708, 8192, 712, 16384, 712, 20000, 712]]);
+  assert.ok(strangers([roads[0]!], [roads[1]!]));
+});
+
+test('tracks that only cross where they are rounded do not meet, a line across them meets each', () => {
+  const { roads } = join([tile(14, 0, 0, ({ path }) => ({
+    roads: [
+      road(path(100, 500, 400, 501, 700, 500, 1000, 501, 1300, 500)), road(path(100, 501, 400, 500, 700, 501, 1000, 500, 1300, 501)),
+      road(path(100, 800, 1300, 800)), road(path(100, 802, 1300, 802)), road(path(550, 700, 550, 900)), road(path(850, 700, 850, 900)),
+    ],
+  }))]);
+  const [a, b, upper, lower, ...across] = roads as [Road, Road, Road, Road, ...Road[]];
+  assert.ok(strangers([a], [b]));
+  assert.ok(strangers([upper], [lower]));
+  for (const street of across) assert.deepEqual([shared(street, upper).length, shared(street, lower).length], [1, 1]);
+});
+
+test('roads that end at a road from both sides or at a flat angle are joined to it', () => {
+  const { roads } = join([tile(14, 0, 0, ({ path }) => ({
+    roads: [road(path(100, 500, 3000, 500)), road(path(600, 100, 800, 501)), road(path(800, 501, 1000, 900)), road(path(1500, 501, 1900, 540))],
+  }))]);
+  const [main, from, to, ramp] = roads as [Road, Road, Road, Road];
+  assert.deepEqual(shared(main, from), [from.nodes.at(-1)]);
+  assert.deepEqual(shared(main, to), [from.nodes.at(-1)]);
+  assert.deepEqual(shared(main, ramp), [ramp.nodes[0]]);
+});
+
+test('a road that ends a step inside a small roundabout meets it once', () => {
+  const { roads } = join([tile(14, 0, 0, ({ path }) => ({
+    roads: [road(path(500, 500, 503, 503, 500, 506, 497, 503, 500, 500)), road(path(400, 400, 501, 500))],
+  }))]);
+  const [round, up] = roads as [Road, Road];
+  assert.deepEqual(shared(up, round), [up.nodes.at(-1)]);
+});
+
 test('a lake with an island over four tiles is one outline', () => {
   const { waterAreas } = join(four(({ box }) => ({ waterAreas: [lake(box(-1000, -800, 1000, 900), box(-300, -200, 100, 400))] })));
   assert.equal(waterAreas.length, 1);

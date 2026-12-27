@@ -11,6 +11,7 @@ import type { Fragments } from './tiles.ts';
 const sameReach = 4;
 const mixedReach = 16;
 const teeReach = 2.4;
+const besideWay = 16; // How far two lines are followed to see whether they run side by side.
 const crossings = ['ground', 'bridge', 'tunnel'] as const;
 const stored = 100; // Steps for a thing that takes memory until the end of the join.
 const none = -1;
@@ -211,20 +212,28 @@ function joinEnds<T extends Cut>(strands: Strand<T>[], points: Points, budget: B
   }
 }
 
+/** The ends of lines at each point, over all zooms. index counts the strands of one zoom. */
+type Spots<T> = Map<number, { strand: Strand<T>; index: number; last: boolean }[]>;
+
 /** Sides of the lines of one zoom in a grid of cells, numbered through all lines. */
 type Grid = { line: Int32Array; first: Int32Array; sides: Float64Array; starts: Int32Array; cells: Int32Array; cellOf: (east: number, north: number) => number };
 
 /** Puts back the points where a line ends at or crosses another of its grade. */
 function joinCrossings<T extends Cut>(all: Strand<T>[], points: Points, budget: Budget): void {
-  const zooms = new Map<number, Strand<T>[]>();
+  const zooms = new Map<number, Strand<T>[]>(), spots: Spots<T> = new Map();
   for (const strand of all) {
-    const list = zooms.get(strand.unit);
-    if (list) list.push(strand); else zooms.set(strand.unit, [strand]);
+    const { ids, unit } = strand, list = zooms.get(unit) ?? [], index = list.length;
+    if (index === 0) zooms.set(unit, list);
+    list.push(strand);
+    for (const last of [false, true]) {
+      const point = points.find(last ? ids[ids.length - 1]! : ids[0]!), ends = spots.get(point);
+      if (ends) ends.push({ strand, index, last }); else spots.set(point, [{ strand, index, last }]);
+    }
   }
   for (const [unit, strands] of zooms) {
     const grid = layGrid(strands, unit, points, budget);
     const added = new Added(grid.line.length, budget);
-    joinTees(strands, unit, grid, added, points, budget);
+    joinTees(strands, unit, spots, grid, added, points, budget);
     joinCrosses(strands, unit, grid, added, points, budget);
     strands.forEach((strand, i) => added.fill(strand, grid.first[i]!, points));
   }
@@ -327,15 +336,8 @@ class Added {
   }
 }
 
-function joinTees<T extends Cut>(strands: readonly Strand<T>[], unit: number, grid: Grid, added: Added, points: Points, budget: Budget): void {
-  const { east, north } = points, reach = teeReach * unit;
-  const spots = new Map<number, number[]>(), passing = new Map<number, number>();
-  strands.forEach(({ ids }, i) => {
-    for (const [end, id] of [ids[0]!, ids[ids.length - 1]!].entries()) {
-      const point = points.find(id), list = spots.get(point);
-      if (list) list.push(i * 2 + end); else spots.set(point, [i * 2 + end]);
-    }
-  });
+function joinTees<T extends Cut>(strands: readonly Strand<T>[], unit: number, spots: Spots<T>, grid: Grid, added: Added, points: Points, budget: Budget): void {
+  const { east, north } = points, reach = teeReach * unit, passing = new Map<number, number>();
   for (const { ids, grade } of strands) {
     for (let i = 1; i < ids.length - 1; i++) {
       const point = points.find(ids[i]!);
@@ -343,24 +345,44 @@ function joinTees<T extends Cut>(strands: readonly Strand<T>[], unit: number, gr
     }
   }
   for (const [point, ends] of spots) {
-    if (points.find(point) !== point) continue;
-    const pass = passing.get(point), list = ends.map(end => strands[end >> 1]!);
-    if (pass === several || list.some(({ grade }) => grade === pass)) continue;
+    if (points.find(point) !== point || !ends.some(({ strand }) => strand.unit === unit)) continue;
+    const pass = passing.get(point);
+    if (pass === several || ends.some(({ strand }) => strand.grade === pass)) continue;
     // Where a line was cut and nothing goes on, the end is not a real one.
-    if (ends.every((end, i) => end % 2 ? list[i]!.cutEnd : list[i]!.cutStart)) continue;
+    if (ends.every(({ strand, last }) => last ? strand.cutEnd : strand.cutStart)) continue;
+    // A round begins somewhere, but does not end there.
+    if (ends.length === 2 && ends[0]!.strand === ends[1]!.strand) continue;
     // A bridge or tunnel that ends alone comes down to the ground there.
-    const down = ends.length === 1 && pass === undefined && list[0]!.grade !== 0;
+    const down = ends.length === 1 && pass === undefined && ends[0]!.strand.grade !== 0;
     const e = east[point]!, n = north[point]!, cell = grid.cellOf(e, n);
+    // The next points on the lines that end here, and those a short way off.
+    const nexts = ends.map(({ strand, last }) => points.find(strand.ids.at(last ? -2 : 1)!)), close = new Set<number>();
+    const keep = (id: number) => {
+      budget.work(1);
+      const next = points.find(id);
+      if (next !== point && points.apart(next, point) < reach * 4) close.add(next);
+    };
+    nexts.forEach(keep);
+    for (const { strand, index, last } of ends) if (strand.unit === unit) added.visit(grid.first[index]! + (last ? strand.ids.length - 2 : 0), keep);
     let best = reach, side = none, along = 0;
     budget.work(grid.starts[cell + 1]! - grid.starts[cell]!);
     for (let k = grid.starts[cell]!; k < grid.starts[cell + 1]!; k++) {
       const i = grid.cells[k]!, strand = strands[grid.line[i]!]!;
-      if (!(down && strand.grade === 0) && !list.some(({ grade }) => grade === strand.grade)) continue;
+      if (!(down && strand.grade === 0) && !ends.some(end => end.strand.grade === strand.grade)) continue;
       const at = i - grid.first[grid.line[i]!]!, a = points.find(strand.ids[at]!), b = points.find(strand.ids[at + 1]!);
       const ue = east[b]! - east[a]!, un = north[b]! - north[a]!, length = ue * ue + un * un;
       const t = length > 0 ? Math.max(0, Math.min(1, ((e - east[a]!) * ue + (n - north[a]!) * un) / length)) : 0;
-      const gap = Math.hypot(east[a]! + ue * t - e, north[a]! + un * t - n);
+      const spot = { ids: strand.ids, at, east: east[a]! + ue * t, north: north[a]! + un * t }, gap = Math.hypot(spot.east - e, spot.north - n);
       if (gap >= best || holdsNear(strand.ids, at, point, reach * 4, points)) continue;
+      // Straight sides meet only once.
+      let met = close.has(a) || close.has(b);
+      added.visit(i, id => {
+        budget.work(1);
+        met ||= close.has(points.find(id));
+      });
+      if (met) continue;
+      // Lines that meet end to end next to another one go past it, like two tracks. So do two that stop side by side.
+      if (goPast(ends.map(({ strand: { ids }, last }) => ({ ids, at: last ? ids.length - 2 : 0, east: e, north: n, step: last ? -1 : 1 })), spot, unit, points, budget)) continue;
       best = gap;
       side = i;
       along = t;
@@ -371,12 +393,49 @@ function joinTees<T extends Cut>(strands: readonly Strand<T>[], unit: number, gr
       added.put(side, along, point);
       continue;
     }
-    // The nearest place is a point of the other line. A short line between both already joins them.
+    // The nearest place is a point of the other line.
     const other = points.find(ids[along === 0 ? at : at + 1]!);
-    if (ends.some((end, i) => points.find(list[i]!.ids.at(end % 2 ? -2 : 1)!) === other)) continue;
+    if (nexts.includes(other)) continue;
     points.merge(point, other);
     spots.get(other)?.push(...ends);
   }
+}
+
+/** A place on side `at` of a line. */
+type Spot = { ids: readonly number[]; at: number; east: number; north: number };
+
+/** Whether the ways that lead off from one spot run beside a line both back and on. */
+function goPast(ways: readonly (Spot & { step: number })[], line: Spot, unit: number, points: Points, budget: Budget): boolean {
+  let back = false, on = false;
+  for (const way of ways) {
+    back ||= runsBeside(way, way.step, line, -1, unit, points, budget);
+    on ||= runsBeside(way, way.step, line, 1, unit, points, budget);
+  }
+  return back && on;
+}
+
+/** Whether two lines keep their distance from here on, as far as both go. */
+function runsBeside(a: Spot, stepA: number, b: Spot, stepB: number, unit: number, points: Points, budget: Budget): boolean {
+  let p = follow(a, stepA, besideWay * unit, points, budget), q = follow(b, stepB, besideWay * unit, points, budget);
+  if (p.way > q.way) p = follow(a, stepA, q.way, points, budget); else if (q.way > p.way) q = follow(b, stepB, p.way, points, budget);
+  return Math.hypot(p.east - q.east, p.north - q.north) <= Math.max(p.way / 2, unit);
+}
+
+/** How far a line leads from a spot in the way it takes, and that way. */
+function follow({ ids, at, east, north }: Spot, step: number, most: number, points: Points, budget: Budget): { east: number; north: number; way: number } {
+  let left = most, e = east, n = north;
+  for (let i = step < 0 ? at : at + 1; i >= 0 && i < ids.length; i += step) {
+    budget.work(1);
+    const id = points.find(ids[i]!), ue = points.east[id]! - e, un = points.north[id]! - n, length = Math.hypot(ue, un);
+    if (length >= left) {
+      const t = length > 0 ? left / length : 0;
+      return { east: e + ue * t - east, north: n + un * t - north, way: most };
+    }
+    left -= length;
+    e += ue;
+    n += un;
+  }
+  return { east: e - east, north: n - north, way: most - left };
 }
 
 /** Whether the line has the point within a short way of one of its sides. */
@@ -402,6 +461,36 @@ function joinCrosses<T extends Cut>(strands: readonly Strand<T>[], unit: number,
     grades[i] = grade;
     sides.set([east[a]!, north[a]!, east[b]!, north[b]!], i * 4);
   }
+  const spotOf = (side: number, east: number, north: number): Spot => ({ ids: strands[line[side]!]!.ids, at: side - first[line[side]!]!, east, north });
+  const crosses = (a: Spot, b: Spot) => !goPast([{ ...a, step: -1 }, { ...a, step: 1 }], b, unit, points, budget);
+  const holds = (side: number, point: number): boolean => {
+    let found = ends[side * 2] === point || ends[side * 2 + 1] === point;
+    if (!found) added.visit(side, id => {
+      budget.work(1);
+      found ||= points.find(id) === point;
+    });
+    return found;
+  };
+  // Whether the line of this side comes to the point within a short way.
+  const reaches = (side: number, other: number): boolean => {
+    let left = reach * 4;
+    for (let i = Math.min(side, other) + 1; i < Math.max(side, other) && left > 0; i++) left -= points.apart(ends[i * 2]!, ends[i * 2 + 1]!);
+    return left > 0;
+  };
+  // What a point near a crossing is to this side: free to be put in, on its line already, or on a third
+  // line beside it. That one and this would be drawn onto one another.
+  const standing = (point: number, side: number, from: number, to: number): 'free' | 'met' | 'beside' => {
+    const e = east[point]!, n = north[point]!;
+    let found: 'free' | 'beside' = 'free';
+    budget.work(to - from);
+    for (let k = from; k < to; k++) {
+      const other = cells[k]!;
+      if (grades[other] !== grades[side] || !holds(other, point)) continue;
+      if (line[other] === line[side] && reaches(side, other)) return 'met';
+      if (found === 'free' && !crosses(spotOf(side, e, n), spotOf(other, e, n))) found = 'beside';
+    }
+    return found;
+  };
   // The point of a side that is nearest to a crossing, or none.
   const nearest = (side: number, e: number, n: number): number => {
     let best = reach, found = none;
@@ -433,12 +522,20 @@ function joinCrosses<T extends Cut>(strands: readonly Strand<T>[], unit: number,
         const t = ((ce - ae) * vn - (cn - an) * ve) / turn, s = ((ce - ae) * un - (cn - an) * ue) / turn;
         if (!(t >= 0 && t <= 1 && s >= 0 && s <= 1)) continue;
         const c = ends[j * 2]!, d = ends[j * 2 + 1]!;
-        if (a === c || a === d || b === c || b === d) continue;
+        // Straight sides meet only once.
+        let met = holds(j, a) || holds(j, b) || holds(i, c) || holds(i, d);
+        if (!met) added.visit(i, id => { met ||= holds(j, points.find(id)); });
+        if (met) continue;
         const e = round(ae + ue * t), n = round(an + un * t);
         // Both sides can share more cells. The one of the crossing counts.
         if (grid.cellOf(e, n) !== cell) continue;
-        const p = nearest(i, e, n), q = nearest(j, e, n);
-        if (p !== none && p === q) continue;
+        // Tracks a step of the grid apart touch where they are rounded, but do not meet.
+        if (!crosses(spotOf(i, e, n), spotOf(j, e, n))) continue;
+        let p = nearest(i, e, n), q = nearest(j, e, n);
+        const forP = p === none ? 'free' : standing(p, j, from, to), forQ = q === none ? 'free' : standing(q, i, from, to);
+        if (forP === 'met' || forQ === 'met') continue;
+        if (forP === 'beside') p = none;
+        if (forQ === 'beside') q = none;
         const point = p === none ? q === none ? points.add(e, n) : q : q === none || Math.hypot(east[p]! - e, north[p]! - n) <= Math.hypot(east[q]! - e, north[q]! - n) ? p : q;
         if (point !== p) added.put(i, t, point);
         if (point !== q) added.put(j, s, point);

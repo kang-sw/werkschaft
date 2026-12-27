@@ -159,18 +159,29 @@ test('a real way goes on from fine into coarse tiles and is not laid twice', () 
   const { ways } = rawWays(), alone: Joined = joinShapes(nearTiles(), [], eye), joined: Joined = joinShapes(nearTiles(), [farTile()], eye);
   // The coarse tile holds main roads and railways only. It ends where the four fine ones do to the east and south.
   const main = ways.filter(({ kind }) => ['trunk', 'primary', 'secondary', 'tertiary', 'rail'].includes(kind));
-  // Coarse tiles draw tracks side by side one step of their grid apart, and joining them can move one by as much.
-  const step = width * 8 / 4096 * 1.1;
   let count = 0;
   for (const [axis, edge] of [[0, -width], [1, width]] as const) for (const { way, at } of edgeCrossings(main, axis, edge)) {
     count++;
-    assert.ok(nodeAcross(joined, way, at, axis, edge, step) !== undefined, `${way.kind} ${way.id} is cut at ${at}`);
+    assert.ok(nodeAcross(joined, way, at, axis, edge) !== undefined, `${way.kind} ${way.id} is cut at ${at}`);
   }
   assert.ok(count >= 10, `${count} crossings`);
   for (const family of ['roads', 'railways'] as const) {
     const inside = (lines: Joined['roads']) => lines.reduce((sum, { path }) => { for (const [at, length] of along(spots(path), 5)) if (inTown(at)) sum += length; return sum; }, 0);
     assert.ok(Math.abs(inside(joined[family]) - inside(alone[family])) < 10, `${family}: ${inside(joined[family])} m, ${inside(alone[family])} m without the coarse tile`);
     assert.ok(joined[family].some(({ path }) => path.some(v => Math.abs(v) > 3 * width)));
+  }
+});
+
+test('real tracks and carriageways side by side are never drawn onto one another', () => {
+  const joined: Joined = joinShapes(nearTiles(), [farTile()], eye);
+  for (const family of ['roads', 'railways'] as const) {
+    const seen = new Set<string>();
+    for (const line of joined[family]) line.nodes.slice(1).forEach((b, i) => {
+      const a = line.nodes[i]!, name = `${Math.min(a, b)} ${Math.max(a, b)} ${line.kind} ${gradeOf(line)}`;
+      assert.ok(!seen.has(name), `${line.kind} twice from ${line.path.slice(i * 2, i * 2 + 4)}`);
+      seen.add(name);
+    });
+    assert.ok(seen.size > 30);
   }
 });
 
