@@ -266,9 +266,10 @@
   }
   function stubAfterHold(sec) {
     if (!sec || !sec.hasAttribute("data-wb-stub")) return;
-    var meta = virtualEvictedMeta.get(topicKey(sec));
-    if (stubVisible(sec) && (!meta || meta.oversized !== sec.getAttribute("data-th"))) boardStubWant(sec);
-    else stubFail(stubSession(), sec, topicKey(sec));
+    var k = topicKey(sec), meta = virtualEvictedMeta.get(k);
+    // A cancelled jump may never have fetched this offscreen topic.
+    if (meta && meta.oversized === sec.getAttribute("data-th")) stubFail(stubSession(), sec, k);
+    else if (stubVisible(sec)) boardStubWant(sec);
   }
   // An omitted or stale answer is transient only for a wanted stub.
   // Keep it unavailable to unrelated batches throughout the backoff.
@@ -286,6 +287,8 @@
       }
       if (st.load) { st.load.then(retry); return; }
       r.timer = 0;
+      // The next batch may be full. Keep checking visibility until selected.
+      r.retryDue = true;
       st.unavailable.delete(k);
       boardStubLoadAll();
     }
@@ -388,7 +391,7 @@
       var k = topicKey(s);
       if (virtualTargets.has(k)) return;
       var r = stubRevision(st, s, k);
-      if (r && r.attempts && !st.unavailable.has(k) && !stubVisible(s)) { stubFail(st, s, k); return; }
+      if (r && r.retryDue && !st.unavailable.has(k) && !stubVisible(s)) { stubFail(st, s, k); return; }
       var automatic = !includeEvicted && !st.want.has(k) && !st.manual.has(k);
       if (automatic && paused) {
         if (!s.hasAttribute("data-wb-residency-paused")) boardResidencyPaused(s, true);
@@ -411,7 +414,8 @@
     if (manual && st.manual) names.forEach(function (k) { if (st.want.has(k) || (!includeEvicted && !st.want.size)) st.manual.add(k); });
     if (tried) names.forEach(function (k) { tried.add(k); });
     var requested = new Map(names.map(function (k) {
-      var sec = boardStubFind(k);
+      var sec = boardStubFind(k), r = st.recovery.get(k);
+      if (r) r.retryDue = false;
       return [k, { ref: new WeakRef(sec), hash: sec.getAttribute("data-th") }];
     }));
     var vpGen = BoardViewport.generation();

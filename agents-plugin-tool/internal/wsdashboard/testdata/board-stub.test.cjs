@@ -1239,6 +1239,48 @@ test('only the last jump release can resume a still-stubbed topic', async () => 
   assert.ok(sec.querySelector('.tdoc'));
 });
 
+test('cancelling a far jump leaves the unrequested stub loadable on scroll', async () => {
+  const w = world(['far'], 0), c = w.ctx, sec = w.nodes[0];
+  const info = c.BoardViewport.windowInfo;
+  c.BoardViewport.windowInfo = () => ({...info(), active:true, indexOf:()=>1, visStart:0, visEnd:0});
+  const release = c.virtualHoldTarget('far');
+  w.runTimers();
+  release();
+  assert.equal(w.calls.fetches.length, 0);
+  assert.equal(c.stubSt().unavailable.has('far'), false);
+  assertFailed(sec, false);
+  c.BoardViewport.windowInfo = info;
+  w.markNear(0);
+  await flush();
+  assert.equal(w.calls.fetches.length, 1);
+  assert.ok(sec.querySelector('.tdoc'));
+});
+
+test('a wanted stub outside the viewport still shares transport retries', async () => {
+  const w = world(['away'], 0, {failures:1}), c = w.ctx, sec = w.nodes[0];
+  const info = c.BoardViewport.windowInfo;
+  c.BoardViewport.windowInfo = () => ({...info(), active:true, indexOf:()=>1, visStart:0, visEnd:0});
+  c.boardStubWant(sec);
+  w.runTimers(); await flush();
+  assert.deepEqual(w.calls.timers.map(t => t.ms), [2000]);
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 2);
+  assert.equal(stub(sec), false);
+  assertFailed(sec, false);
+});
+
+test('transport failures between omissions count toward the same four attempts', async () => {
+  const opts = {}, w = world(['bad'], 0, opts), sec = w.nodes[0];
+  delete w.server.bad;
+  w.ctx.boardStubWant(sec);
+  w.runTimers(); await flush();
+  opts.failures = 1;
+  for (let i = 0; i < 4; i++) { w.runTimers(); await flush(); }
+  assert.equal(w.calls.fetches.length, 4);
+  assert.equal(w.calls.timers.length, 0);
+  assertFailed(sec);
+});
+
 test('stale wanted hash backs off independently and a manual click renews its budget', async () => {
   const w = world(['bad', 'good'], 0, {server:{bad:'other'}, ledger:true});
   const c = w.ctx, [bad, good] = w.nodes;
