@@ -646,7 +646,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:45:15Z"
+        "touched_at": "2026-12-27T05:46:47Z",
+        "impl": {
+          "branch": "impl/develop/yarn-hurt-stunt"
+        }
       }
     },
     "261227-feat-daemon-early-health-and-shell-splash": {
