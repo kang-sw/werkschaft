@@ -13,7 +13,34 @@ import (
 
 const imageLimit = 10 * 1024 * 1024
 
-func newCaptureDir(root, id string) (string, error) {
+// openCaptureDir creates a per-call capture dir and marks it live until
+// releaseCaptureDir, so concurrent local and remote calls of one conversation
+// never prune a directory another call is still writing or reading.
+func (m *Manager) openCaptureDir(root, id string) (string, error) {
+	m.init()
+	m.captureMu.Lock()
+	defer m.captureMu.Unlock()
+	dir, err := newCaptureDirKeep(root, id, func(path string) bool {
+		_, live := m.liveCaptures[path]
+		return live
+	})
+	if err == nil {
+		m.liveCaptures[dir] = struct{}{}
+	}
+	return dir, err
+}
+
+func (m *Manager) releaseCaptureDir(dir string) {
+	m.captureMu.Lock()
+	defer m.captureMu.Unlock()
+	delete(m.liveCaptures, dir)
+}
+
+func newCaptureDir(root, id string) (string, error) { return newCaptureDirKeep(root, id, nil) }
+
+// newCaptureDirKeep retains the 20 newest capture dirs; live dirs are never
+// pruned (they may temporarily raise the count above 20).
+func newCaptureDirKeep(root, id string, live func(path string) bool) (string, error) {
 	parent, err := conversationDir(root, id)
 	if err != nil {
 		return "", err
@@ -37,17 +64,25 @@ func newCaptureDir(root, id string) (string, error) {
 		return "", err
 	}
 	var dirs []string
+	total := 0
 	for _, e := range entries {
-		if e.IsDir() {
-			dirs = append(dirs, e.Name())
+		if !e.IsDir() {
+			continue
 		}
+		total++
+		path := filepath.Join(parent, e.Name())
+		if path == dir || live != nil && live(path) {
+			continue
+		}
+		dirs = append(dirs, e.Name())
 	}
 	sort.Strings(dirs)
-	for len(dirs) > 20 {
+	for total > 20 && len(dirs) > 0 {
 		if err = os.RemoveAll(filepath.Join(parent, dirs[0])); err != nil {
 			return "", err
 		}
 		dirs = dirs[1:]
+		total--
 	}
 	return dir, nil
 }

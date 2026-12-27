@@ -175,3 +175,34 @@ func TestSessionControlsStrictDecoders(t *testing.T) {
 		t.Fatalf("strict dashboard-control route broke: %d %s", res.status, res.body)
 	}
 }
+
+func TestSessionControlsComputerUseRemoteStateJSON(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(State{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "computer_use_remote") {
+		t.Fatalf("zero remote state not omitted: %s", raw)
+	}
+	raw, err = json.Marshal(State{ID: "a", ComputerUseRemoteAccess: true, ComputerUseRemoteProfile: "desk", ComputerUseRemoteAccessEffective: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"computer_use_remote_access":true`, `"computer_use_remote_profile":"desk"`, `"computer_use_remote_access_effective":true`} {
+		if !strings.Contains(string(raw), field) {
+			t.Fatalf("state JSON lacks %s: %s", field, raw)
+		}
+	}
+	var old struct {
+		ID                string `json:"id"`
+		ComputerUseAccess bool   `json:"computer_use_access"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old.ID != "a" {
+		t.Fatalf("old reader: %+v %v", old, err)
+	}
+	// closedState mirrors the bound grant; an unbound bit never projects.
+	if st := closedState(Record{ReplyID: "c", Lead: true, ComputerUseRemoteAccess: true}); st.ComputerUseRemoteAccess || st.ComputerUseRemoteAccessEffective {
+		t.Fatalf("unbound bit projected: %+v", st)
+	}
+}

@@ -18,7 +18,11 @@ type Request struct {
 	CodeMode                                                  bool
 	// Authorize reads live authority after cancellation registration and again
 	// after queue admission, closing the outer permission gate's revocation race.
+	// Remote calls recheck it a third time immediately before the control SSH.
 	Authorize func() error
+	// Remote selects the resolved remote target. Nil keeps the local desktop;
+	// a non-nil target never falls back to local execution.
+	Remote *RemoteTarget
 }
 type Image struct {
 	Data []byte
@@ -43,7 +47,15 @@ type Status struct {
 type call struct {
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	remote bool
 }
+
+// heldKey scopes the hard-killed (possibly held keys) state to one
+// conversation and one target ("local" or a remote connection key).
+type heldKey struct{ conversation, target string }
+
+const localTarget = "local"
+
 type diagnostic struct {
 	text string
 	at   time.Time
@@ -66,9 +78,16 @@ type Manager struct {
 	installErrors map[string]string
 	resolveMu     sync.Mutex
 	installMu     sync.Mutex
-	hardKilled    bool          // accessed only while holding gate
-	waitDelay     time.Duration // zero selects the production 5s grace
-	probeTimeout  time.Duration // test-only budget; zero keeps the production 5s probe
+	held          map[heldKey]bool // hard-killed state; guarded by mu
+	captureMu     sync.Mutex       // serializes capture dir creation/pruning
+	liveCaptures  map[string]struct{}
+	remoteGates   map[string]*remoteGate
+	remoteProbes  map[string]remoteProbe
+	remoteDiags   map[string]diagnostic
+	remoteSweep   map[string]bool // connection keys owing a stale-dir sweep
+	transport     remoteTransport // nil selects OpenSSH ssh/sftp
+	waitDelay     time.Duration   // zero selects the production 5s grace
+	probeTimeout  time.Duration   // test-only budget; zero keeps the production 5s probe
 	now           func() time.Time
 	installer     *installer // test-only transport/platform/pin substitution
 }
@@ -88,10 +107,16 @@ func (m *Manager) init() {
 		m.closed = make(map[string]int)
 		m.versions = make(map[binaryKey]versionEntry)
 		m.diagnostics = make(map[binaryKey]diagnostic)
+		m.held = make(map[heldKey]bool)
+		m.liveCaptures = make(map[string]struct{})
+		m.remoteGates = make(map[string]*remoteGate)
+		m.remoteProbes = make(map[string]remoteProbe)
+		m.remoteDiags = make(map[string]diagnostic)
+		m.remoteSweep = make(map[string]bool)
 	})
 }
 
-func (m *Manager) register(ctx context.Context, id string) (context.Context, *call, error) {
+func (m *Manager) register(ctx context.Context, id string, remote bool) (context.Context, *call, error) {
 	m.init()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -99,7 +124,7 @@ func (m *Manager) register(ctx context.Context, id string) (context.Context, *ca
 		return nil, nil, errClosed
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
-	c := &call{cancel: cancel, done: make(chan struct{})}
+	c := &call{cancel: cancel, done: make(chan struct{}), remote: remote}
 	if m.calls[id] == nil {
 		m.calls[id] = make(map[*call]struct{})
 	}
@@ -116,12 +141,47 @@ func (m *Manager) unregister(id string, c *call) {
 	close(c.done)
 	c.cancel(nil)
 }
-func (m *Manager) Cancel(id string) {
+
+// Cancel cancels every running or queued call of the conversation, local and
+// remote alike.
+func (m *Manager) Cancel(id string) { m.cancelCalls(id, true, true) }
+
+// CancelLocal cancels only the conversation's local desktop calls (local
+// access turned off); remote calls keep running.
+func (m *Manager) CancelLocal(id string) { m.cancelCalls(id, true, false) }
+
+// CancelRemote cancels only the conversation's remote calls (remote access
+// turned off, or its bound profile changed or unbound); local calls keep
+// running.
+func (m *Manager) CancelRemote(id string) { m.cancelCalls(id, false, true) }
+
+func (m *Manager) cancelCalls(id string, local, remote bool) {
 	m.init()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for c := range m.calls[id] {
-		c.cancel(errDisabled)
+		switch {
+		case c.remote && remote:
+			c.cancel(errRemoteDisabled)
+		case !c.remote && local:
+			c.cancel(errDisabled)
+		}
+	}
+}
+
+func (m *Manager) heldState(k heldKey) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.held[k]
+}
+
+func (m *Manager) setHeld(k heldKey, v bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v {
+		m.held[k] = true
+	} else {
+		delete(m.held, k)
 	}
 }
 
@@ -146,6 +206,11 @@ func (m *Manager) CloseConversation(id, stateRoot string) error {
 	}
 	err = os.RemoveAll(dir)
 	m.mu.Lock()
+	for k := range m.held {
+		if k.conversation == id {
+			delete(m.held, k)
+		}
+	}
 	m.closed[id]--
 	if m.closed[id] == 0 {
 		delete(m.closed, id)
@@ -155,6 +220,9 @@ func (m *Manager) CloseConversation(id, stateRoot string) error {
 }
 
 func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
+	if r.Remote != nil {
+		return m.runRemote(ctx, r)
+	}
 	p, err := validate(r.Args)
 	if err != nil {
 		return res, err
@@ -162,7 +230,7 @@ func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
 	if _, err = conversationDir(r.StateRoot, r.ConversationID); err != nil {
 		return res, err
 	}
-	ctx, c, err := m.register(ctx, r.ConversationID)
+	ctx, c, err := m.register(ctx, r.ConversationID, false)
 	if err != nil {
 		return res, err
 	}
@@ -219,10 +287,11 @@ func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
 	if d > rem {
 		d = rem
 	}
-	dir, err := newCaptureDir(r.StateRoot, r.ConversationID)
+	dir, err := m.openCaptureDir(r.StateRoot, r.ConversationID)
 	if err != nil {
 		return res, err
 	}
+	defer m.releaseCaptureDir(dir)
 	args := append([]string(nil), p.args...)
 	if !p.standalone {
 		args = append(args, "--out", dir, "--cancel-on-stdin-eof", "--timeout", fmt.Sprintf("%dms", d.Milliseconds()))
@@ -232,17 +301,18 @@ func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
 	}
 	out := m.execute(hostCtx, b.Path, r.WorkDir, args)
 	body := notice + out.text
-	wasKilled := m.hardKilled
+	hk := heldKey{r.ConversationID, localTarget}
+	wasKilled := m.heldState(hk)
 	if out.hardKilled {
-		m.hardKilled = true
+		m.setHeld(hk, true)
 	} else if !strings.Contains(out.text, "E_INPUT") {
-		m.hardKilled = false
+		m.setHeld(hk, false)
 	}
 	if out.code == 4 && strings.Contains(out.text, "E_INPUT") && wasKilled {
 		body += "\n[held-key warning] Keys may still be held after the previous hard-killed run. See --help for held-key release.\n"
 	}
 	if out.code == 4 && (strings.Contains(out.text, "E_SESSION") || strings.Contains(out.text, "E_PERMISSION")) && out.err == nil && context.Cause(hostCtx) == nil {
-		body += m.readiness(hostCtx, b, r.WorkDir)
+		body += m.readiness(hostCtx, b, r.WorkDir, hk)
 	}
 	if cause := context.Cause(hostCtx); cause != nil {
 		body = cause.Error() + "\n" + body
@@ -261,7 +331,7 @@ func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
 	return res, err
 }
 
-func (m *Manager) readiness(ctx context.Context, b Binary, workDir string) string {
+func (m *Manager) readiness(ctx context.Context, b Binary, workDir string, hk heldKey) string {
 	m.mu.Lock()
 	cached, ok := m.diagnostics[b.key]
 	m.mu.Unlock()
@@ -272,7 +342,7 @@ func (m *Manager) readiness(ctx context.Context, b Binary, workDir string) strin
 	defer cancel()
 	out := m.execute(ctx, b.Path, workDir, []string{"local", "qinfo", "--cancel-on-stdin-eof", "--timeout", "5s"})
 	if out.hardKilled {
-		m.hardKilled = true
+		m.setHeld(hk, true)
 	}
 	text := "\n[readiness: local qinfo]\n" + out.text + fmt.Sprintf("\n[qinfo exit %d]\n", out.code)
 	if out.err != nil {

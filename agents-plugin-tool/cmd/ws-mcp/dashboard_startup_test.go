@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wssplash"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -508,6 +512,43 @@ func TestStartupReadyBarrierToSplashSink(t *testing.T) {
 			t.Fatalf("expected no delivered bytes after immediate abort, got %q", string(w.bytes()))
 		}
 	})
+}
+
+func TestDashboardStartupProgressReachesDaemonStatus(t *testing.T) {
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: t.TempDir(), Home: t.TempDir(), Port: 0, Version: version, Log: io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	want := func(stage string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+wsdashboard.StartupStatusPath, nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		w := httptest.NewRecorder()
+		d.Handler().ServeHTTP(w, req)
+		var status wsdashboard.StartupStatus
+		if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("startup status = %d %s (%v)", w.Code, w.Body, err)
+		}
+		ev, _ := wssplash.EventForStage(stage)
+		if !status.Ready || status.Stage != stage || status.Seq != ev.Seq || status.Total != ev.Total || status.Label != wssplash.LabelForStage(stage) {
+			t.Fatalf("startup status = %+v, want ready at %s", status, stage)
+		}
+	}
+	var stages []string
+	progress := dashboardStartupProgress{onProgress: func(stage string) { stages = append(stages, stage) }}
+	progress.report(wssplash.StageIndex)
+	want(wssplash.StageServer)
+	progress.bindDaemon(d)
+	for _, stage := range []string{wssplash.StageIndex, wssplash.StageReady} {
+		progress.report(stage)
+		want(stage)
+	}
+	if wantStages := []string{wssplash.StageIndex, wssplash.StageIndex, wssplash.StageReady}; !reflect.DeepEqual(stages, wantStages) {
+		t.Fatalf("shell progress = %v, want %v", stages, wantStages)
+	}
 }
 
 func TestCutoverDashboardSplashOrdering(t *testing.T) {

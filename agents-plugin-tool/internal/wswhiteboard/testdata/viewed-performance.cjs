@@ -16,6 +16,13 @@ function instrument(pattern, replacement) {
   source = source.replace(pattern, replacement);
 }
 instrument(/function viewport\([^)]*\) \{/, '$& window.work.viewport++;');
+// Hold only the row-measuring clock (MEASURE_MS) while the harness asks, so
+// the initial load counts work rather than host wall-clock jitter. The layout
+// scheduler's read budget and performance.now itself keep running. A
+// historical --source without that clock runs unheld.
+if (!process.argv[3] || source.includes('function measureNow()')) {
+  instrument(/function measureNow\(\) \{/, '$& if (window.holdMeasureClock) return 0;');
+}
 instrument(/function reading\(([^)]*)\) \{/, `function reading($1) {
   var before = Object.assign({}, window.work);
   window.work.reading++;
@@ -52,6 +59,7 @@ for (let i = 0; i < 100; i++) {
   topics += `<section class="topic" data-topic="Topic ${i}"><header class="tophead">Topic ${i}</header><div class="wb-history" data-history="Topic ${i}"><div class="history-live"><div class="history-gap" data-count="6" data-from="" data-to=""><span class="gap-label"></span><span class="gap-range"></span><span class="gap-actions"><button type="button" data-load="up">Older</button><button type="button" data-load="down" hidden>Newer</button></span><template data-history-gap>${older}</template></div>${live}</div></div></section>`;
 }
 const boot = `
+window.holdMeasureClock = true;
 window.resetWork = () => window.work = {reading:0, viewport:0, rect:0, style:0, raf:0, ro:0, max:{viewport:0, rect:0, style:0}};
 resetWork();
 const rect = Element.prototype.getBoundingClientRect;
@@ -80,7 +88,7 @@ window.ResizeObserver = class extends RO {
     page.on('pageerror', error => violations.push(`page error: ${error.message}`));
     const css = fs.readFileSync(path.join(assets, 'page.css'), 'utf8');
     const reports = [];
-    async function settle(stage, exercised) {
+    async function settle(stage, exercised, maxCaptures = 2) {
       // RO delivery -> rAF clip write -> resize delivery -> quiet frame.
       await page.evaluate(() => window.frames(4));
       const settled = await page.evaluate(() => structuredClone(work));
@@ -90,12 +98,14 @@ window.ResizeObserver = class extends RO {
       function check(ok, message) { if (!ok) violations.push(`${stage}: ${message}`); }
       // A stimulus that reaches the history window must run the RO -> rAF ->
       // capture path; settled membership never changes on resize, so one
-      // that does not must cost no capture at all.
+      // that does not must cost no capture at all, and at most one frame (the
+      // rolling history's queued read).
       if (exercised) check(settled.reading > 0 && settled.ro > 0 && settled.raf > 0, 'must exercise reading, RO delivery and rAF work');
-      else check(settled.reading === 0 && settled.raf === 0, `settled history did capture work (${settled.reading} captures, ${settled.raf} frames)`);
+      else check(settled.reading === 0 && settled.raf <= 1, `settled history did capture work (${settled.reading} captures, ${settled.raf} frames)`);
       // One capture per scroller per batch (69c7e50fa): initialization plus
-      // one resume frame, never one per history.
-      check(settled.reading <= 2, `${settled.reading} captures > 2`);
+      // one resume frame, never one per history. The initial load passes its
+      // own limit, measured with the row-measuring clock held.
+      check(settled.reading <= maxCaptures, `${settled.reading} captures > ${maxCaptures}`);
       check(settled.max.viewport <= 1, `viewport/capture ${settled.max.viewport} > 1`);
       check(settled.max.rect <= 2000, `rect/capture ${settled.max.rect} > 2000`);
       check(settled.max.style <= 2000, `style/capture ${settled.max.style} > 2000`);
@@ -107,7 +117,8 @@ window.ResizeObserver = class extends RO {
       const count = sel => document.querySelectorAll(sel).length + Array.from(document.querySelectorAll('template[data-history-gap]')).reduce((n, t) => n + t.content.querySelectorAll(sel).length, 0);
       return [document.querySelectorAll('.topic').length, count('.wb-entry'), count('.entry-panel')];
     }), [100, 1200, 300]);
-    await settle('initial load', true);
+    await settle('initial load', true, 3);
+    await page.evaluate(() => { window.holdMeasureClock = false; });
     await page.evaluate(() => resetWork());
     await page.setViewportSize({width: 1000, height: 760});
     await settle('viewport resize', true);

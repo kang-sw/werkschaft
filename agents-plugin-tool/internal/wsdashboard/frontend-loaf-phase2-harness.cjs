@@ -146,8 +146,12 @@ function createHarness(bundleSource) {
   };
   const origQueryAll = proto.querySelectorAll;
   proto.querySelectorAll = function (s) {
-    return s === '*' ? ctx.desc(this, []) : origQueryAll.call(this, s);
+    if (s === '*') return ctx.desc(this, []);
+    // The prelude's sel anchors a leading ">" at the queried element, which is
+    // what ":scope >" means, so drop ":scope" from each alternative.
+    return origQueryAll.call(this, s.split(',').map(p => p.trim().replace(/^:scope\s*>\s*/, '> ')).join(','));
   };
+  proto.querySelector = function (s) { return this.querySelectorAll(s)[0] || null; };
   const origClosest = proto.closest;
   proto.closest = function (s) {
     return origClosest.call(this, s[0] === '#' ? '[id="' + s.slice(1) + '"]' : s);

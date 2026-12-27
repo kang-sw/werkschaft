@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Werkschaft</title>
+<link rel="stylesheet" href="recovery.css">
+<link rel="stylesheet" href="reload-overlay.css">
+<script src="reload-overlay.js" defer></script>
+<main class="scrim">
+  <section class="card" role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="subtitle" tabindex="-1" autofocus>
+    <div aria-live="polite">
+      <span class="pill" data-k="badge"></span>
+      <h1 class="h2" id="title" data-k="title"></h1>
+      <p class="copy" id="subtitle" data-k="subtitle"></p>
+      <div class="progress startup-progress" data-k="progress">
+        <div class="progress-head">
+          <span class="progress-label" data-k="label"></span>
+          <span class="progress-meta num" data-k="step" hidden></span>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div class="progress-fill startup-fill" data-k="fill" hidden></div>
+          <div class="progress-fill startup-fill is-indeterminate" data-k="waiting"></div>
+        </div>
+      </div>
+    </div>
+    <div class="actions" data-k="actions" hidden>
+      <span class="draft" data-k="draft" hidden>
+        <button type="button" class="btn btn-primary" data-k="reloadNow" data-act="reload-now"></button>
+      </span>
+      <button type="button" class="btn btn-tonal" data-k="retry" data-act="retry"></button>
+      <button type="button" class="btn btn-tonal" data-k="connectView" data-act="connect-view"></button>
+    </div>
+  </section>
+</main>
+</html>

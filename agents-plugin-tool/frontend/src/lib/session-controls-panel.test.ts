@@ -36,6 +36,7 @@ function baseState(over: Partial<PanelState> = {}): PanelState {
     dashboardControl: false,
     computerSupported: true,
     computerUse: false,
+    computerUseRemote: false,
     curlSupported: true,
     curlAccess: false,
     readOnly: false,
@@ -147,8 +148,12 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
 test('permissionCount and summary meter count each enabled permission once', () => {
   assert.equal(permissionCount({
     whiteboardOnly: true, whiteboardSidecar: true, userMessagePreRouter: false, dashboardControl: true,
-    convHistory: true, extChat: ['a', 'b'], computerUse: true, curlAccess: true, hiring: true,
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, computerUseRemote: false, curlAccess: true, hiring: true,
   }), 6);
+  assert.equal(permissionCount({
+    whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false,
+    convHistory: false, extChat: [], computerUse: true, computerUseRemote: true, curlAccess: false, hiring: false,
+  }), 2, 'local and remote desktop control count separately');
   const h = mountPanel(baseState({
     whiteboardOnly: true, whiteboardSidecar: true, dashboardControl: true,
     convHistory: true, extChat: ['a', 'b'], computerUse: true, curlAccess: true, hiring: true,
@@ -177,9 +182,10 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.equal(board.parentNode.querySelector('.d-sc-hint').hidden, true);
   board.click();
   assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
-  assert.equal(row(h, 'hiring'), null, 'draft does not render hiring');
-  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft counts visible permissions only');
+  assert.equal(row(h, 'hiring'), null, 'a draft never shows the Hiring row');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft meter counts only visible rows');
   assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5, 'draft meter has one segment per visible permission');
+  assert.equal(h.root.querySelector('.d-sc-total').textContent, '5');
   assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
   assert.equal(h.root.querySelectorAll('[data-stop]').length, 0);
   // Draft has no hold controller at all.
@@ -327,7 +333,10 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
 test('four pending badges share one stop action with held and safe paths', () => {
   const pending = ['dashboardControl', 'convHistory', 'extChat', 'computerUse'] as const;
   const h = mountPanel(baseState({ pending: [...pending] }));
-  const bands = h.root.querySelectorAll('.d-sc-restart');
+  const all = h.root.querySelectorAll('.d-sc-restart');
+  assert.equal(all.length, 5, 'one band per restart key, including computerUseRemote');
+  assert.equal(all.filter((b: any) => b.hidden).length, 1, 'the remote band stays hidden while not pending');
+  const bands = all.filter((b: any) => !b.hidden);
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), [...pending]);
   assert.equal(bands.every((b: any) => b.hidden === false), true);
@@ -351,7 +360,7 @@ test('four pending badges share one stop action with held and safe paths', () =>
 
   // Safe stop activates on click and drops the hold hint.
   h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 2 }));
-  const safeStops = h.root.querySelectorAll('[data-stop]');
+  const safeStops = h.root.querySelectorAll('[data-stop]').filter((s: any) => !s.parentNode.hidden);
   for (const item of safeStops) {
     assert.equal(item.getAttribute('data-safe'), '1');
     assert.equal(item.textContent, 'js.dc.stop_now');
@@ -525,6 +534,256 @@ test('close, Escape, focus, resize, and destroy remove listeners and DOM', () =>
   // Updates after destroy are inert.
   h.panel.update(baseState({ notice: 'late', revision: 5 }));
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, noticeBefore);
+});
+const PROFILES = [
+  { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
+  { name: 'mac-mini', host: 'mini.lan' },
+];
+
+function profileRows(h: Harness): any[] {
+  return h.root.querySelector('[data-remote-profiles]').querySelectorAll('[data-remote-profile]');
+}
+
+test('old daemon hides the remote row and keeps the single Computer Use row and 6-row meter', () => {
+  const h = mountPanel(baseState());
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, true);
+  assert.equal(h.root.querySelector('[data-remote-profiles]').hidden, true);
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.computer_use.title');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_hint');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6');
+  assert.equal(h.root.querySelector('.d-sc-total').textContent, '6');
+});
+
+test('supporting daemon splits local and remote rows, offers profile radios, and grows the meter', () => {
+  const profiles: string[] = [];
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES }), {
+    profile: name => { profiles.push(name); },
+  });
+  const local = row(h, 'computerUse');
+  assert.equal(local.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
+  assert.equal(local.getAttribute('aria-label'), 'js.controls.computer_local');
+  assert.equal(local.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_local_hint');
+  let remote = row(h, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false);
+  assert.equal(remote.getAttribute('role'), 'switch');
+  assert.equal(remote.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_remote');
+  assert.equal(remote.disabled, true, 'no profile chosen yet: turning on is impossible');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 7');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 7);
+  assert.equal(h.root.querySelector('.d-sc-total').textContent, '7');
+
+  const group = h.root.querySelector('[data-remote-profiles]');
+  assert.equal(group.hidden, false);
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.equal(group.getAttribute('aria-label'), 'js.controls.computer_remote_profile');
+  let radios = profileRows(h);
+  assert.deepEqual(radios.map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
+  assert.deepEqual(radios.map((r: any) => r.getAttribute('role')), ['radio', 'radio']);
+  assert.deepEqual(radios.map((r: any) => r.parentNode.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
+  assert.deepEqual(radios.map((r: any) => r.getAttribute('aria-checked')), ['false', 'false']);
+
+  // Picking a profile only selects it; it never grants.
+  radios[1].click();
+  assert.deepEqual(profiles, ['mac-mini']);
+  assert.deepEqual(h.changes, []);
+
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini', revision: 2 }));
+  radios = profileRows(h);
+  assert.deepEqual(radios.map((r: any) => r.getAttribute('aria-checked')), ['false', 'true']);
+  radios[1].click();
+  assert.deepEqual(profiles, ['mac-mini'], 're-picking the current profile is a no-op');
+  remote = row(h, 'computerUseRemote');
+  assert.equal(remote.disabled, false);
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_hint');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').hidden, true);
+  assert.equal(remote.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.computer_remote_desc');
+  remote.click();
+  assert.deepEqual(h.changes, [['computerUseRemote', true]]);
+
+  // Both grants on: the hint tells callers each call must name its target.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini',
+    computerUse: true, computerUseRemote: true, revision: 3,
+  }));
+  remote = row(h, 'computerUseRemote');
+  assert.equal(remote.getAttribute('aria-checked'), 'true');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_target');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '2 / 7');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 2);
+
+  // Busy locks the radios and the switch.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini',
+    computerUseRemote: true, busy: true, revision: 4,
+  }));
+  assert.equal(row(h, 'computerUseRemote').disabled, true);
+  assert.deepEqual(profileRows(h).map((r: any) => r.disabled), [true, true]);
+});
+
+test('supporting daemon without configured profiles points at exec.lock_profiles setup', () => {
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: [] }));
+  const remote = row(h, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false);
+  assert.equal(remote.disabled, true);
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(h.root.querySelector('[data-remote-profiles]').hidden, true);
+});
+
+test('stale remote grant stays visible and revocable after its profile or support disappears', () => {
+  const profiles: string[] = [];
+  // Old or downgraded daemon, profile gone from config, grant still on.
+  const h = mountPanel(baseState({ computerUseRemote: true, computerRemoteProfile: 'gone-host', computerRemoteProfiles: [] }), {
+    profile: name => { profiles.push(name); },
+  });
+  const remote = row(h, 'computerUseRemote');
+  assert.equal(remote.parentNode.hidden, false, 'a granted remote row never disappears');
+  assert.equal(remote.getAttribute('aria-checked'), 'true');
+  assert.equal(remote.disabled, false, 'turning off stays possible');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 7');
+  const radios = profileRows(h);
+  assert.deepEqual(radios.map((r: any) => r.dataset.remoteProfile), ['gone-host']);
+  assert.equal(radios[0].getAttribute('aria-checked'), 'true');
+  assert.equal(radios[0].disabled, true);
+  assert.equal(radios[0].parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_gone');
+  radios[0].click();
+  assert.deepEqual(profiles, []);
+  remote.click();
+  assert.deepEqual(h.changes, [['computerUseRemote', false]]);
+
+  // Support present, bound profile replaced by another one: never switched.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: [PROFILES[0]!],
+    computerUseRemote: true, computerRemoteProfile: 'gone-host', revision: 2,
+  }));
+  const rows = profileRows(h);
+  assert.deepEqual(rows.map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'gone-host']);
+  assert.deepEqual(rows.map((r: any) => r.getAttribute('aria-checked')), ['false', 'true']);
+  assert.equal(rows[0].disabled, false, 'an offered profile can be picked to rebind explicitly');
+  assert.equal(row(h, 'computerUseRemote').disabled, false);
+});
+
+test('draft surface with remote support counts six visible rows without Hiring', () => {
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'wsl-build', computerUseRemote: true }), { surface: 'new' });
+  assert.equal(row(h, 'hiring'), null);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, false);
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 6');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 6);
+  assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
+});
+
+function pick(select: any, name: string) {
+  select.value = name;
+  select.dispatchEvent(fixture.makeEvent('change'));
+}
+
+test('draft surface picks the SSH profile with a select inside the remote cell, never a grant', () => {
+  const profiles: string[] = [];
+  const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES }), {
+    surface: 'new', profile: name => { profiles.push(name); },
+  });
+  let remote = row(h, 'computerUseRemote');
+  const cell = h.root.querySelector('.d-sc-cell');
+  const select = h.root.querySelector('[data-remote-profiles]');
+  assert.equal(select.tagName, 'SELECT');
+  assert.equal(select.getAttribute('aria-label'), 'js.controls.computer_remote_profile');
+  assert.equal(remote.parentNode.parentNode, cell, 'the switch row and the select share one cell');
+  assert.equal(select.parentNode, remote.parentNode.querySelector('.d-sc-meta'), 'the select sits in the row meta column beside the help tip and switch');
+  assert.equal(select.closest('button'), null, 'the select is never nested in the switch button');
+  assert.equal(remote.getAttribute('role'), 'switch');
+  assert.equal(h.root.querySelectorAll('[role="radio"]').length, 0, 'the draft offers no radio list');
+  assert.equal(cell.hidden, false);
+  assert.equal(select.hidden, false);
+  assert.equal(cell.getAttribute('data-picker'), '1');
+  assert.equal(cell.nextElementSibling, row(h, 'curlAccess').parentNode, 'curl follows the remote cell');
+  const options = select.children;
+  assert.deepEqual(options.map((o: any) => o.value), ['', 'wsl-build', 'mac-mini']);
+  assert.deepEqual(options.map((o: any) => o.textContent),
+    ['js.controls.computer_remote_profile', 'wsl-build · pc.lan · windows', 'mac-mini · mini.lan']);
+  assert.deepEqual(options.map((o: any) => o.disabled), [true, false, false], 'the no-choice placeholder is not pickable');
+  assert.deepEqual(options.slice(1).map((o: any) => o.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
+  assert.equal(select.value, '', 'no pick shows the placeholder');
+  assert.equal(select.getAttribute('title'), 'js.controls.computer_remote_profile');
+  assert.equal(remote.disabled, true, 'two profiles and no pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').hidden, true, 'picker occupies the hint line');
+
+  // Picking a profile only selects it; it never grants.
+  pick(select, 'mac-mini');
+  assert.deepEqual(profiles, ['mac-mini']);
+  assert.deepEqual(h.changes, []);
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini', revision: 2 }));
+  assert.equal(select.value, 'mac-mini');
+  assert.equal(select.getAttribute('title'), 'mac-mini · mini.lan');
+  pick(select, 'mac-mini');
+  assert.deepEqual(profiles, ['mac-mini'], 're-picking the current profile is a no-op');
+  remote = row(h, 'computerUseRemote');
+  assert.equal(remote.disabled, false);
+  remote.click();
+  assert.deepEqual(h.changes, [['computerUseRemote', true]]);
+
+  // Busy locks the select and the switch; a refused pick shows the choice again.
+  h.panel.update(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'mac-mini',
+    computerUseRemote: true, busy: true, revision: 3,
+  }));
+  assert.equal(select.disabled, true);
+  assert.equal(row(h, 'computerUseRemote').disabled, true);
+  pick(select, 'wsl-build');
+  assert.deepEqual(profiles, ['mac-mini']);
+  assert.equal(select.value, 'mac-mini');
+});
+
+test('draft select keeps a vanished bound profile unpickable and hides with zero profiles or an old daemon', () => {
+  const profiles: string[] = [];
+  const h = mountPanel(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: [PROFILES[0]!],
+    computerUseRemote: true, computerRemoteProfile: 'gone-host',
+  }), { surface: 'new', profile: name => { profiles.push(name); } });
+  const select = h.root.querySelector('[data-remote-profiles]');
+  const cell = h.root.querySelector('.d-sc-cell');
+  assert.deepEqual(select.children.map((o: any) => o.value), ['', 'wsl-build', 'gone-host']);
+  assert.equal(select.children[2].textContent, 'gone-host · js.controls.computer_remote_gone');
+  assert.deepEqual(select.children.map((o: any) => o.disabled), [true, false, true]);
+  assert.equal(select.value, 'gone-host', 'never moved to the remaining profile');
+  assert.equal(row(h, 'computerUseRemote').disabled, false, 'turning off stays possible');
+  pick(select, 'gone-host');
+  assert.deepEqual(profiles, []);
+
+  // Zero offered profiles: the select hides and the setup hint shows.
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: [], revision: 2 }));
+  assert.equal(cell.hidden, false);
+  assert.equal(select.hidden, true);
+  assert.equal(cell.getAttribute('data-picker'), '0');
+  assert.deepEqual(select.children.map((o: any) => o.value), ['']);
+  assert.equal(row(h, 'computerUseRemote').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(row(h, 'computerUseRemote').parentNode.querySelector('.d-sc-hint').hidden, false);
+
+  // A returning profile repopulates the select without a stale pick.
+  h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, revision: 3 }));
+  assert.equal(select.hidden, false);
+  assert.deepEqual(select.children.map((o: any) => o.value), ['', 'wsl-build', 'mac-mini']);
+  assert.equal(select.value, '');
+
+  // An old daemon hides the whole cell.
+  h.panel.update(baseState({ revision: 4 }));
+  assert.equal(cell.hidden, true);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, true);
+});
+
+test('a pending remote grant shows its own restart band and safe stop', () => {
+  const h = mountPanel(baseState({
+    computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'wsl-build',
+    computerUseRemote: true, pending: ['computerUseRemote'], safeStop: true,
+  }));
+  const bands = h.root.querySelectorAll('.d-sc-restart').filter((b: any) => !b.hidden);
+  assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), ['computerUseRemote']);
+  assert.equal(row(h, 'computerUseRemote').parentNode.nextElementSibling, bands[0], 'the band follows the remote row');
+  const stop = bands[0].querySelector('[data-stop]');
+  assert.equal(stop.getAttribute('data-stop'), 'computerUseRemote');
+  stop.click();
+  assert.deepEqual(h.stops, [['computerUseRemote', false]]);
 });
 
 function release(dom: any) {

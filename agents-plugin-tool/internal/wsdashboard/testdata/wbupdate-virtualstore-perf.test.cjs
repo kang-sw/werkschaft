@@ -862,7 +862,7 @@ test('P1-5: dashboard-audit MutationObserver coalesces onto rAF and filters to u
 
   timers.flushRaf();
   assert.equal(newRow.getAttribute('data-au-hydrated'), '1', 'coalesced rAF hydrates unhydrated row');
-  assert.equal(newTok.textContent, '~4000B est.');
+  assert.equal(newTok.textContent, '~4000B');
   assert.equal(oldTok.textContent, '', 'already-hydrated row was NOT rescanned/rewritten during incremental pass');
   assert.ok(
     querySelectors.some(s => s.includes('.au-row[data-call]:not([data-au-hydrated])')),

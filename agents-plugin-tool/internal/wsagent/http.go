@@ -239,6 +239,10 @@ type settingsRequest struct {
 	CurlAccess             *bool `json:"curl_access"`
 	ConvHistoryAccess      *bool `json:"conv_history_access"`
 	DashboardControlAccess *bool `json:"dashboard_control_access"`
+	// ComputerUseRemoteAccess and ComputerUseRemoteProfile change the remote
+	// desktop-control grant as a pair (ValidateComputerUseRemoteAccess).
+	ComputerUseRemoteAccess  *bool   `json:"computer_use_remote_access"`
+	ComputerUseRemoteProfile *string `json:"computer_use_remote_profile"`
 	// CurlSlotGrants replaces the explicit-grant slot list; nil leaves it
 	// unchanged and an empty list clears it.
 	CurlSlotGrants *[]string `json:"curl_slot_grants"`
@@ -271,6 +275,11 @@ type leadRequest struct {
 	ConvHistoryAccess      bool     `json:"conv_history_access"`
 	DashboardControlAccess bool     `json:"dashboard_control_access"`
 	WhiteboardFirst        *bool    `json:"whiteboard_first,omitempty"`
+
+	// ComputerUseRemoteAccess/Profile are pointers so a profile sent without
+	// the bit is told apart and refused.
+	ComputerUseRemoteAccess  *bool   `json:"computer_use_remote_access"`
+	ComputerUseRemoteProfile *string `json:"computer_use_remote_profile"`
 }
 
 type sleepIdleRequest struct {
@@ -376,7 +385,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "curl_access", "curl_slot_grants", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "workflow_prefer_subagent", "tier_bundle", "tier_bundle_tier") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "computer_use_remote_access", "computer_use_remote_profile", "curl_access", "curl_slot_grants", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "workflow_prefer_subagent", "tier_bundle", "tier_bundle_tier") {
 			return
 		}
 		sidecar, err := body.sidecarEnabled()
@@ -399,8 +408,16 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			writeAnswer(w, 0, nil, err)
 			return
 		}
+		if err := r.ValidateComputerUseRemoteAccess(body.ComputerUseRemoteAccess, body.ComputerUseRemoteProfile); err != nil {
+			writeAnswer(w, 0, nil, err)
+			return
+		}
 		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
 		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, CurlSlotGrants: slices.Clone(body.CurlSlotGrants), ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode, WorkflowPreferSubagent: preferSubagent}
+		if body.ComputerUseRemoteAccess != nil && *body.ComputerUseRemoteAccess {
+			opts.ComputerUseRemoteAccess = true
+			opts.ComputerUseRemoteProfile = *body.ComputerUseRemoteProfile
+		}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
@@ -575,7 +592,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "settings/permission":
 		var body settingsRequest
-		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "curl_access", "curl_slot_grants", "ext_chat_access", "dashboard_control_access") {
+		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "computer_use_remote_access", "computer_use_remote_profile", "curl_access", "curl_slot_grants", "ext_chat_access", "dashboard_control_access") {
 			return
 		}
 		level, ack, err := body.selection()
@@ -608,6 +625,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && r.IsChild(id) && body.ComputerUseAccess != nil {
 			err = &requestError{status: http.StatusForbidden, msg: "computer_use_access applies to top-level lead sessions only"}
+		}
+		if err == nil && (body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil) {
+			err = r.computerUseRemoteRequestRefusal(id, body.ComputerUseRemoteAccess, body.ComputerUseRemoteProfile)
 		}
 		if err == nil && r.IsChild(id) && body.ConvHistoryAccess != nil {
 			err = &requestError{status: http.StatusForbidden, msg: "conv_history_access applies to lead sessions only"}
@@ -674,6 +694,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 						return err
 					}
 				}
+				if body.ComputerUseRemoteAccess != nil {
+					if err := c.setComputerUseRemoteAccess(*body.ComputerUseRemoteAccess, stringValue(body.ComputerUseRemoteProfile)); err != nil {
+						return err
+					}
+				}
 				if body.ExtChatAccess != nil {
 					if err := c.setExtChatAccess(*body.ExtChatAccess); err != nil {
 						return err
@@ -699,7 +724,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body settingsRequest
-		if !decode(w, req, &body) {
+		if !decodeRejectingNull(w, req, &body, "computer_use_remote_access", "computer_use_remote_profile") {
 			return
 		}
 		if body.CurlAccess != nil {
@@ -723,11 +748,18 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			writeAnswer(w, 0, nil, badRequest("permission selection requires settings/permission"))
 			return
 		}
+		if body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil {
+			if err := r.computerUseRemoteRequestRefusal(id, body.ComputerUseRemoteAccess, body.ComputerUseRemoteProfile); err != nil {
+				writeAnswer(w, 0, nil, err)
+				return
+			}
+		}
 		if body.WhiteboardSidecar != nil {
 			// Rotation owns a single settings transaction. Never commit
 			// unrelated changes before finding that the session is busy.
 			if body.Model != nil || body.Effort != nil || body.PermissionMode != nil || body.ExtChatAccess != nil ||
-				body.CurlAccess != nil || body.CurlSlotGrants != nil || body.ComputerUseAccess != nil || body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
+				body.CurlAccess != nil || body.CurlSlotGrants != nil || body.ComputerUseAccess != nil || body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil ||
+				body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
 				writeAnswer(w, 0, nil, badRequest("change whiteboard_sidecar separately"))
 				return
 			}
@@ -827,6 +859,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && body.ComputerUseAccess != nil {
 			st, err = r.SetComputerUseAccess(id, *body.ComputerUseAccess)
+		}
+		if err == nil && body.ComputerUseRemoteAccess != nil {
+			st, err = r.SetComputerUseRemoteAccess(id, *body.ComputerUseRemoteAccess, stringValue(body.ComputerUseRemoteProfile))
 		}
 		if err == nil && body.ConvHistoryAccess != nil {
 			st, err = r.SetConvHistoryAccess(id, *body.ConvHistoryAccess)
@@ -982,6 +1017,32 @@ func decodeStrictFields(w http.ResponseWriter, req *http.Request, v any, fields 
 }
 
 // Only selection variants reject unknown fields; legacy native decoding stays permissive.
+// decodeRejectingNull is decode that also refuses an explicit JSON null for
+// the named keys, which the lenient decoder would otherwise read as absent.
+func decodeRejectingNull(w http.ResponseWriter, req *http.Request, v any, keys ...string) bool {
+	var raw json.RawMessage
+	if !decode(w, req, &raw) {
+		return false
+	}
+	if len(raw) == 0 {
+		return true
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) == nil {
+		for _, key := range keys {
+			if value, ok := obj[key]; ok && string(value) == "null" {
+				http.Error(w, key+" must not be null", http.StatusBadRequest)
+				return false
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		http.Error(w, "malformed JSON body: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 func decodePermissionRequest(w http.ResponseWriter, req *http.Request, v any, strict bool, fields ...string) bool {
 	var raw json.RawMessage
 	if !decode(w, req, &raw) {

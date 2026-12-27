@@ -34,6 +34,8 @@ func TestCompanionVrmSpeechBrowser(t *testing.T) {
 	}
 
 	fx := startCompanionVrmBrowserFixture(t, "speech")
+	// The shell reads the lock projection on load; unbound it answers 503.
+	bindCompanionStateMachineLockService(t, fx.d)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 

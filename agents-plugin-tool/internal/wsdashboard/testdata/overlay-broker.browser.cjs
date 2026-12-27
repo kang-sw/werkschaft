@@ -139,7 +139,8 @@ async function whole(locator) {
         [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
       await session.locator('.wb-oq-top .oq-updates:visible').evaluateAll(buttons => buttons.forEach(b => b.click()));
       await session.waitForFunction(() => document.querySelector('#p1')?.dataset.key === 'entry:e2' && !document.querySelector('.doc-frame-next'));
-      const rebound = await content(tab.locator('.wsv-fullscreen-frame'));
+      // ac512ac563 double-buffers replacements: take the promoted frame, not the staged or outgoing one.
+      const rebound = await content(tab.locator('.wsv-fullscreen-frame:not([data-wsv-staged])[srcdoc*=\'content="entry:e2"\']'));
       await rebound.getByText('AppendedVersion', {exact: true}).waitFor();
       await tab.locator('.wsv-fullscreen-close').click();
       await tab.locator('.wsv-fullscreen').waitFor({state: 'detached'});

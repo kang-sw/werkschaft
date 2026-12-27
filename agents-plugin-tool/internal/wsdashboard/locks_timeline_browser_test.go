@@ -401,6 +401,7 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
+		o.Config, _ = workflowModeTestBackend(t)
 	})
 
 	root := t.TempDir()

@@ -5,12 +5,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   EXIT, TITLE, STOPPING_TITLE, CLOSE_MESSAGE, NOT_CONNECTED, STOPPED_BUT_RUNNING, DRAFT_DEADLINE_MS, DRAFT_POLL_MS,
-  SUCCESSOR_DELAY_MS, FULL_STOP_BOUND_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady,
+  SUCCESSOR_DELAY_MS, FULL_STOP_BOUND_MS, every, fullQuitQuestion, successorMessage, normalizeOutcome, fullStopReport, draftReady, draftReadyStatus, releaseDocument,
   defaultIsLocalUrl, createExitController,
 } = require('../electron/close.cjs');
 const { FakeWebContents, FakeWindow, FakeClock, fakeDialog, drive, tick } = require('./e1-fakes.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const vm = require('node:vm');
 
 const ORIGIN = 'http://127.0.0.1:39417';
 const PIN = { url: ORIGIN + '/', origin: ORIGIN, version: '0.55.0', source: 'bundled' };
@@ -685,4 +686,76 @@ test('without a force seam a failed stop keeps the report-only behavior', async 
   assert.equal(c.dialog.shown.length, 1);
   assert.deepEqual(c.dialog.shown[0].buttons, ['OK']);
   assert.ok(c.dialog.shown[0].message.includes('3 sessions could not be stopped'));
+});
+
+// A page that runs the shell's scripts for real, unlike dashboard()'s canned answers.
+function livePage({ hook, gate = false, origin = ORIGIN, top = true } = {}) {
+  const context = { location: { origin }, document: { documentElement: { inert: false, hasAttribute: name => gate && name === 'data-login-gate' } } };
+  if (hook) context.wsNativeCloseReady = hook;
+  context.window = context;
+  context.top = top ? context : {};
+  vm.createContext(context);
+  const contents = new FakeWebContents(ORIGIN + '/s/abc');
+  contents.evaluate = async script => vm.runInContext(script, context);
+  return { window: new FakeWindow(contents), root: context.document.documentElement };
+}
+
+test('draftReadyStatus tells an explicit veto from a page that cannot answer', async () => {
+  const clock = new FakeClock();
+  const status = (page, options = {}) =>
+    drive(draftReadyStatus(page.window, ORIGIN, { timeoutMs: 1000, timers: clock, now: clock.now, ...options }), clock);
+  for (const [label, page, expected] of [
+    ['login gate', livePage({ gate: true, hook: () => assert.fail('asked behind the login gate') }), 'ready'],
+    ['resolved true', livePage({ hook: async () => true }), 'ready'],
+    ['resolved false', livePage({ hook: async () => false }), 'veto'],
+    ['a truthy answer is not true', livePage({ hook: () => 'yes' }), 'veto'],
+    ['missing hook', livePage(), 'unavailable'],
+    ['wrong origin', livePage({ hook: async () => false, origin: 'http://127.0.0.1:49153' }), 'unavailable'],
+    ['subframe', livePage({ hook: async () => false, top: false }), 'unavailable'],
+    ['rejected', livePage({ hook: async () => { throw new Error('page bug'); } }), 'unavailable'],
+    ['thrown', livePage({ hook: () => { throw new Error('page bug'); } }), 'unavailable'],
+    ['dead renderer', { window: Object.assign(dashboard(), { destroyed: true }) }, 'unavailable'],
+  ]) assert.equal(await status(page), expected, label);
+  assert.equal(await status({ window: null }), 'unavailable');
+
+  const silent = livePage({ hook: () => new Promise(() => {}) });
+  const begun = clock.time;
+  assert.equal(await status(silent), 'unavailable');
+  assert.ok(clock.time - begun >= 1000 && clock.time - begun < 1000 + 2 * DRAFT_POLL_MS, 'bounded by timeoutMs');
+  const hung = dashboard();
+  hung.webContents.evaluate = () => new Promise(() => {});
+  const from = clock.time;
+  assert.equal(await status({ window: hung }), 'unavailable');
+  assert.equal(clock.time - from, 1000);
+});
+
+test('the page is inert from the draft check until it is released', async () => {
+  const clock = new FakeClock();
+  const page = livePage({ hook: async () => false });
+  assert.equal(await drive(draftReadyStatus(page.window, ORIGIN, { timers: clock, now: clock.now }), clock), 'veto');
+  assert.equal(page.root.inert, true);
+  releaseDocument(page.window);
+  await tick();
+  assert.equal(page.root.inert, false);
+});
+
+test('the controller answers draftReadyStatus for the origin it is given', async () => {
+  for (const [answer, expected] of [[1, 'ready'], [-1, 'veto'], [-2, 'unavailable']]) {
+    // The daemon already moved: the pin is not the page's origin any more.
+    const moved = controller({ windows: [dashboard(answer)], pin: { ...PIN, url: 'http://127.0.0.1:49153/', origin: 'http://127.0.0.1:49153' } });
+    assert.equal(await moved.run(moved.exit.draftReadyStatus({ origin: ORIGIN, timeoutMs: 1000 })), expected);
+    assert.equal(await moved.run(moved.exit.draftReadyStatus()), 'unavailable', 'the page is not on the pinned origin');
+    assert.equal(released(moved.windows[0]), 0, 'the caller releases the page');
+  }
+  const pinned = controller({ windows: [dashboard(-1)] });
+  assert.equal(await pinned.run(pinned.exit.draftReadyStatus()), 'veto', 'the pin is the default origin');
+  const slow = controller({ windows: [dashboard(0)] });
+  const begun = slow.clock.time;
+  assert.equal(await slow.run(slow.exit.draftReadyStatus({ origin: ORIGIN, timeoutMs: 1000 })), 'unavailable');
+  assert.ok(slow.clock.time - begun < DRAFT_DEADLINE_MS);
+  const local = controller({ windows: [dashboard(-1)], isLocalUrl: () => true });
+  assert.equal(await local.run(local.exit.draftReadyStatus({ origin: ORIGIN })), 'ready', 'a local page has no drafts');
+  assert.equal(local.windows[0].webContents.scripts.length, 0);
+  const gone = controller({ windows: [dashboard(-1)], pin: null });
+  assert.equal(await gone.run(gone.exit.draftReadyStatus()), 'unavailable');
 });

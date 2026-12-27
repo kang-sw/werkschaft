@@ -1,0 +1,254 @@
+---
+title: "갤러리 풍경: 지구 어느 곳이든 골라 바로 만들기"
+related:
+  261227-chore-frontend-builder-rust-toolchain: owned by Main, on develop. Main decides after T2
+sage-review-design: completed
+sage-review-design-reviewed: 9979a8aa1202997e
+---
+# Epic: Gallery scenery, pick any place on Earth and generate it
+
+## Scope
+
+The user picks a point on land. The app fetches map shapes and heights for it, adds the climate and the date, and draws the place with its own renderer.
+
+- Any land point, from ice sheet to city. The terrain of a region needs no preparation before release.
+- Real ground, water, woods, roads, railways and buildings from open map data. What the map does not hold is filled by rules: single trees, field plots, houses, stones, bridge parts.
+- Season, snow, plants and ground colours follow climate and date. Building style and road markings follow cultural regions.
+- The user picks on a small world map, types coordinates, or chooses a capital from a list. `새 위치` goes to a random place.
+- Every day another place is shown, from those already on disk and a small set shipped with the app.
+- The entry is `자동` in the scene picker. The hand-made scenes stay.
+
+Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, T2 the trial of the light calculation in TypeScript, W1 the test on 12 random places.
+
+This epic replaces the epic of the invented world, (236)=a. The old tickets are not on develop. Read them on branch `impl/santa-shawl-said/gusto-spill-wife` at commit `62cde278ea`: the old epic `261225-epic-scenery-world-engine` and 17 more in `ai-docs/tickets/.dropped/`, and `261227-refactor-scenery-world-direct-rustc-build` in `ai-docs/tickets/todo/`. The last one stays open until T2. If T2 passes, no Rust is left and it is dropped.
+
+## Prior Decisions
+
+- bf1f94adde (2026-12-26, commit): "Ground id meadow (the old lake) is gone; DEFAULT_GROUND_ID, the first picker entry and the manager default are pasture. The companion stage keeps its own meadow preset." — bearing: constrains
+- 261226-feat-gallery-scenery-finished-scenes-landing (2026-12-26, commit): "Ticket-only move to .done. The close accepted the clean receipt for reviewed head 7d26871c08." — bearing: supports
+- b0e56309c0 (2026-12-05, commit): "Keep visibility and WebGL ownership in the host so the sky remains independent of ground selection and Phase 2 can mount lazily." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `agents-plugin-tool/frontend/src/scenery/` and `agents-plugin-tool/internal/wsdashboard/` |
+| scope.surface | cross-module | gallery, worker, daemon fetch and cache, offline files |
+| scope.new_public_symbol | yes | place-data HTTP endpoint and command line tool |
+| scope.new_type_contract | yes | neutral place file consumed by climate and ground |
+| scope.test_surface | new-files | new reader and fetch fixtures plus existing `scenery_picker_browser_test.go` |
+| complexity.reuse_points | confirmed | `ground-registry.ts#L53-L71`, `scenery_pack_routes.go#L14-L21`, scratch `7d74e01fb4` |
+| complexity.side_effect_risk | high | user-triggered network, disk eviction and concurrent scene preparation |
+| risk.correctness | high | seams, polar coverage, missing samples and mapped land precedence |
+| risk.fit | high | light and tree trials pending, scene opening peak unmeasured |
+| risk.test | high | fresh and fixed draws, mixed devices, browser and memory checks from art integration |
+| risk.security_or_contract | high | authenticated outbound requests, stored data and source credits |
+
+## Non-Scope
+
+- Continuous flight or walking. One settled place at a time. Moving between sketches is part of search.
+- Likeness to the real place. No satellite pictures, no commercial 3D tiles.
+- Readable signs.
+- Work by hand on a single place.
+- Enlarged bridges or tunnel mouths.
+
+## Child Tickets
+
+Written:
+
+1. `261227-feat-scenery-earth-place-data` - checked sketch first, then one complete place file and its tool. Waits for nothing.
+2. `261227-feat-scenery-earth-climate` - climate table, season by the real date, and what covers land the map says nothing about. Starts after 1 Phase 1 and supplies its Phase 2 rules before trees, fields and town. Its numbers stay provisional until round 2 of W1 has corrected them.
+3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need light, Phase 2 waits for T1 and Phase 3 needs 2 Phase 2.
+4. `261227-research-scenery-earth-elements` - the measured elements of the accepted pictures, the results of W1, and notes for the children below.
+
+Not written yet, title only:
+
+5. Planned: Light calculation in TypeScript, including time and cloud-shadow updates and their running cost. Waits for T2.
+6. Planned: Trees, far woods and near plants. Waits for T1 and 2 Phase 2.
+7. Planned: Water, shore, river bed. After 3 Phase 1.
+8. Planned: Fields and open land. After climate Phase 2 and ground Phase 2.
+9. Planned: Town. Fast preparation first, then regional buildings and roads, the shipped region polygons and the shared style table (318). After place data, climate Phase 2 and ground Phase 2.
+10. Planned: Bridges and tunnel mouths. After 7 and 9.
+11. Planned: Picking a place, search by position and direction, settling, cancellation, soft replacement, camera and missing data. Map, coordinates and capital list after 1. Show and verify sketch search after ground Phase 1. Final camera after 3 and 6 to 10.
+12. Planned: Switch on the real screen, measurement on real machines. After all others.
+
+T1 also decides how the triangle and memory budget is shared. If it fails, the trees child and the budget are written again before children 7 to 10 start.
+
+| Step | Can run side by side |
+|---|---|
+| 1 | place data, light after T2, climate after place data Phase 1 |
+| 2 | ground Phase 1, map and lists of 11 |
+| 3 | ground Phases 2 and 3, water, trees, sketch search of 11 |
+| 4 | fields, town starting with road heights |
+| 5 | bridges, camera part of 11 |
+| 6 | switch on |
+
+(10009) The integration lead runs W1 round 2 with the provisional climate rules and integrated ground, plants, fields and town after step 4. Show every place to the Owner and record findings in the research ticket before climate Phase 3. Children can develop and land on provisional numbers. Final acceptance of dependent pictures waits for the corrected rules and a repeat check.
+
+## Evidence: 12 random places, round 1 (2026-12-27)
+
+The places were drawn by a fixed seed before the first picture and never redrawn. All rules were the ones made for Korea. The full place list is in `261227-research-scenery-earth-elements`.
+
+- All 12 places drew without an error from the public map tiles and height tiles alone. 26 to 60 requests, 0.3 to 2.5 MB, 59 to 110 s of preparation per place on the Mac with three running at a time (measured).
+- Season and plants of a Korean winter: wrong in 12 of 12.
+- Fields where the map has none: 11 of 12. In seven places they cover 77 to 91 % of all land. Bales, puddles and short white tracks come with them.
+- Houses wrong in 6 of 12: none where people live (w01, w11), Korean ones in w02, w04, w05 and w06.
+- Forest by the steepness rule on bare dry mountains: w07, w09. The picture misses mapped ice at w10. The scratch adapter maps ice to glacier (`7d74e01fb4`, `real/tiles.mjs#L60-L65`).
+- Terrain, roads, rivers and town size follow the data.
+- Both known Korean places hold up when drawn from the tiles alone. At Donggang 303 houses are in view, 3 of them mapped, 300 invented by the present street rule.
+- Longest preparation steps: laying out fields 8 to 23 s, land cover 8 to 22 s (w10 51 s), shaping fields 6 to 22 s, roads of Herat 24 s (measured).
+
+What follows: climate decides what every other land child draws, and it is the largest gap. So it is a child of its own and comes early.
+
+## Cross-Child Decisions
+
+### Owner decisions
+
+- Goal (Owner, 2026-12-27): any point on land, fetched and generated then and there. Continuous flight was only an image, not a request.
+- Look (Owner): building styles need not match the country, but nothing that is generated may feel out of place. No 1:1 match. Rules that run on any place, no polishing by hand.
+- Pictures (Owner): at every stage the Owner sees places drawn at random, all of them, never a selection.
+- (236)=a, (244)=a: real data with our own renderer. Shapes from OpenStreetMap, ground from the 30 m heights.
+- (310)=a: a third source, one small built-in world climate table with temperature and rain.
+- (318)=a (Owner, 2026-12-27 19:15 KST): town resolves a cultural region once per place during preparation from a small shipped polygon file, independent of map tiles and the place-data contract. Use about ten regions across national borders. Preparation and drawing share one table of building colours, roof form shares, storey counts, yard and roof objects, road paint and side of traffic. Mapped facts take precedence. Try three contrasting places first in W1 round 2 and show all results. Start with values for every region, then small new shapes. Add larger shapes only where a region still looks wrong (pitched roofs on arbitrary footprints, mansards, terraces, courtyard houses, shutters). Rejected: climate alone or postponement until after release.
+- (319) (Owner, 2026-12-27 19:15 KST): the eye is fixed per place. The user can pan and tilt. The renderer may bake visible detail and relight it, and must respond to time of day and cloud shadows. T1 runs until 21:45 KST on 2026-12-27. The rendering method remains open.
+- (302)=c, (304)=b: anywhere on Earth, picked by the user, inside this epic. (303) and (309) are withdrawn. At most a small fallback set ships for use without internet.
+- (305): a small credit line in the corner, the full text on the licence page.
+- (306): season by the real date, the latitude and the climate of the place.
+- (307)=b: time and memory are the limits. About one million triangles is a working figure. Replaces (28).
+- (308)=a: `새 세계` goes away, `새 위치` stays.
+- (238), (239), (240), (242), (243), (311): accepted looks of shore, fields, near trees, river bed, town with railway curve, bridges and tunnel mouths.
+- (315)=ok, (316)=ok: closing checks of the town and of the bridges and banks. The remaining faults are listed in the research ticket and are fixed by general rules, never for one place.
+- (232)=a, (233)=a: the look is first made without limits. A lightened version goes to the real screen.
+- (312)=a: a small world map, typed latitude and longitude, and a list of all capitals. No outside search service.
+- (313)=b: only a user action can trigger a load. Moving within the sketch counts. No speculative or background fetch. Daily changes use completed places on disk and the shipped set.
+- (320) (Owner, 2026-12-27 19:16 KST): search by position and direction on a near-real-time sketch of terrain, water and the road network. Keep the screen visible and responsive. When movement stops, complete the same view asynchronously without another click and blend in the results. Moving again cancels unfinished work. Only a settled, complete place can be saved. (319) applies to the settled eye.
+- Own wrapper (Owner, 2026-12-27 18:18 KST): the map data stands behind an interface of our own. If a service changes, only the format is adapted. No inquiry to the makers of the services and no own copy of the world. Rejected: asking OpenFreeMap and Mapterhorn for permission, hosting our own tiles.
+
+Older decisions that still hold:
+
+- (79): the hand-made scenes stay as they are. (80): another place every day. (157)=b: about every other day an inhabited one, now chosen under (313).
+- (84), (89): 200 MiB hard limit, including the work while a scene opens; 150 MiB is the aim. (85): first screen in about 10 s. Preserve the ability to attach GPU acceleration to generation later without structural change (old epic at `62cde278ea`, line 115). Test that boundary in the light child. The old whole-world generation time has no counterpart here.
+- (86): the altitude-aware sky applies only to `자동`.
+- (155): tunnels show only dark mouths, bridges come from a few real patterns.
+- (180), (181), (214): real sizes, nothing enlarged. Camera distance: town up to 200 m, bridge about 200 m, interchange about 500 m, valley about 1.5 km. 60 m only once grass, stones and trees exist.
+
+Open with the Owner (does not block place data, scheduled under (317)=a on 2026-12-27):
+
+- (314) How long may the wait be? The choices: about 10 s for open land and 20 s for a town, or at most 10 s everywhere with simpler towns. It is asked with measured seconds. Until then 10 s and 20 s are working targets, not a decision.
+
+Held until the T2 result, outside place data:
+
+- (91), (93), (95), the Rust rules of the old epic: raised with the Owner after T2, because without Rust they have no subject.
+
+### Technical decisions (lead)
+
+Numbers 10001 through 10018 identify technical decisions here and in place data. They are separate from Owner decisions.
+
+- **New branch from develop.** Develop has no `자동` entry today. The old world engine is not merged; useful parts are ported from the art integration `694cefbebe` or from the scratch branches named in the research ticket. No Rust if T2 passes.
+- **Sources.** Shapes: OpenFreeMap vector tiles. Heights: Mapterhorn tiles. Climate: a table made from CRU TS 4.09. The town region polygons and style values ship separately and require no extra service. Mapterhorn uses finer national heights in some countries. At zoom 11 its grid is about as coarse as the 30 m data, so (244) is met in substance.
+- **One provider interface.** (10001) A point and a reach go in. Read surrounding heights first, then pass the eye, bearing, half-angle and distances for a directed sector. Use the supplied view or the trial's eight-heading rule until child 11. For provisional data replay without a view, start above the point facing north. The user's direction takes precedence. Store that footprint with the file. Change the camera rule, fetch plan and file version together and respect saved coverage offline. Our neutral form comes out: roads and railways with crossings, building outlines and optional heights, water lines and areas, land kinds, named place points where available, height grids with explicit gaps, data dates and credits. Consumers use neutral fields. Attribution text may name a source. No rule depends on a service, tile scheme or foreign tag. One adapter per service.
+- **What the tiles do not carry, no rule may need:** lanes, road width, bridge structure, electrification, sport, number of storeys, leaf type, roof form.
+- **One module for climate.** No other child reads temperature or rain by itself.
+- **Map first.** Mapped sand, rock, ice, wetland, farmland, wood, building height and dry water beat every rule. A rule only covers land the map says nothing about.
+- **Rules, not places.** A rule reads the map data, climate values, regional style values, position, date and a fixed seed. No place name and no number for one place.
+- **The city is the normal case.** The list of capitals is the first thing people click. Waiting time, memory and triangles are judged on a city: Ashgabat, Bissau, Tashkent and Gwangalli.
+- **Nothing pops up.** (10008) Keep the last picture until the checked sketch arrives, then show detail as it becomes ready. Ignore superseded work. Retain its last frame and recoverable input, release or reuse its scene buffers, and restore it on cancellation or failure without network access. Rejected: two full scenes at once, about 243 MiB scaled.
+- **Missing data is normal.** No heights, no map, no internet and open water each have a defined result. A missing value is never read as height 0. Beyond the tile grid (about ±85.05 degrees), report missing coverage and keep the old place. Never move the requested point silently. If a service is down, new places cannot be loaded and places on disk still open. Logged-in LAN viewers can list and read completed places and use the shipped set. Only local trusted requests can fetch and write. Child 11 explains the LAN limit or exhausted budget, keeps the last usable picture and requires an explicit new local search to continue fetching.
+- **All work in workers.** The page stays usable while a place is made.
+- **Order in the picture.** At ground level water wins, roads take precedence over fields, and fields over woods. Elevated bridge decks may cross water. No tree in water, on a road or on a field.
+- **Check after every child.** Before the first renderer, check the data and report the results for the same places. From ground onward draw the same 12 places, the three capitals, Donggang, Yeongwol and Gwangalli and show all of them. The Korean places must stay as accepted. Nobody tunes on the 12.
+
+### Order of arrival
+
+- (10018) Each fully checked, settled eye position has one saved entry. A later confirmed turn at the same eye replaces it atomically. A pause interrupted before confirmation adds nothing. The daily rotation uses the completed catalog.
+- A move replaces the current look in the same search. Reuse shared tiles and enforce 3,000 requests and 50 MB over the whole search, four requests at once. Measure cold and warm time to a usable sketch separately from completion. (314) stays open.
+- Compute visible bounds from the eye, lens and pane. A turn beyond baked detail shows a sketch at the same eye before new detail. Reuse saved data first. Child 11 sets the pan range after measurement. Offline, limit the view to available coverage. Budget preparation and memory over the supported range and triangles for the worst drawn frame.
+- (318)–(320) supersede earlier research proposals about climate-driven house styles, a camera chosen once before search and waiting for a complete picture.
+
+### Waiting time from the last move to the finished picture
+
+Measure from the last user action, including settling delay. Report the time to sketch and the interval from settling to completion separately for (314).
+
+| Step | Today | Share | Note |
+|---|---|---|---|
+| Settling delay | unmeasured | 0.3 s (guess) | child 11 measures it before (314), overlapping sketch work |
+| Fetch | about 10 s with three places at a time (measured in W1) | 4 s | 2 to 4 s for one place at 50 Mbit/s (estimate) |
+| Read and join | not listed apart in W1 | 1 s | |
+| Mountains, near ground | 1.4 to 1.7 s (measured) | 1.5 s | |
+| Light | 1.6 to 2.0 s in WASM (measured), TypeScript unknown | 5 s | T2 |
+| Water, river bed | 5 s for the bed (measured) | 1 s | |
+| Tree map, placing | about 9 s and 0.6 to 1.6 s (measured) | 1 s | only the visible part |
+| Fields | 8 to 23 s and 6 to 22 s (measured in W1) | 2 s | |
+| Town: road heights, houses, slopes | 43 to 155 s, 3 to 19 s, 1 s (measured) | 8 s | |
+
+- The work shares add up to 23.5 s, or 23.8 s if the entire settling delay is separate. Light and elements must run side by side in two or more workers. Fetch, read, ground and light alone take 11.5 s in series. The targets assume overlap or faster steps and need measurement.
+- Much of today's time goes into the whole box instead of what the camera sees.
+
+### Budget per scene
+
+Working limits for the light version, at 1032 x 600 on the RTX 5080. Whoever misses a row reports the look with and without the element and does not borrow from another row.
+
+| Element | Triangles | Graphics time | Memory, MiB |
+|---|---|---|---|
+| Mountains, near ground, sky | 200,000 | 0.60 ms (0.42 to 0.58 measured) | 10 |
+| Water and shore | none | 0.35 ms (scaled) | 5.5 |
+| Woods | 120,000 | 0.30 ms (guess) | 7 |
+| Near trees | 300,000 | 0.35 ms (guess) | 8 |
+| Fields | 100,000 | 0.15 ms (scaled) | 3 |
+| Town with bridges | 250,000 | 0.25 ms (guess) | 12 |
+| Shadow map, 2048 x 2048 | drawn when the sun moves | in the rows above | 8 |
+| **Sum** | **970,000** | **2.0 ms** | **54** |
+| Relighting and cloud shadows | count drawn geometry | light child measures ongoing cost | include baked detail in T1 allocation |
+| Change of place, including search tiles, sketch, workers, retained frame, recovery input and staging | one live scene | measure separately | 200 total hard cap |
+
+- The canvas fills the whole launch pane, at most 1.25 pixels per CSS pixel and at most 2.1 or 4.0 million pixels. Sizes to report: 438 x 697, 1032 x 600, **1652 x 960 (decides)**, 2623 x 1524. That 1652 x 960 is the normal pane is an assumption.
+- At 1652 x 960 the times are up to 2.6 times as high, about 5 ms for a full scene (scaled). (10010) Ground Phase 1 supplies Mac and Windows measurements at the deciding size. Set and record per-machine frame limits from them before children 6 to 10 fix their budgets.
+- Memory: the peak is about 189 of 200 MiB (scaled). Reading tiles and preparing inside the app needs more, amount not known. There is almost no reserve. Ground Phase 1 measures the empty scene and a change with a full-size stand-in, including cancellation and failure. Correct this table from the measured peak. Repeat on the complete scene at switch-on.
+- 2.0 ms on the RTX 5080 is a proposed limit. How it translates to a Mac or a phone is not known.
+
+### Sources, credits and licences
+
+| Source | Terms as read | Credit |
+|---|---|---|
+| OpenFreeMap | Free, no key, no promise of service. Terms updated 2026-12-19: at most 3,000 tiles and 50 MB per download, at most 4 parallel requests, a User-Agent that names the app, no other automatic collection | `OpenFreeMap © OpenMapTiles Data from OpenStreetMap` |
+| OpenStreetMap | ODbL. The licence text was not read. Whether a scene made on the user's machine needs more than the credit is open | © OpenStreetMap contributors |
+| Mapterhorn | Commercial use allowed, offline storing allowed "to the best of our knowledge", no promise of service | Mapterhorn, plus the national sources it lists |
+| Copernicus GLO-30, inside Mapterhorn | Free for the public. Full licence text not read | produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA |
+| CRU TS 4.09 | The page of the version says Open Government Licence. The overview page says Open Database License with share-alike. Settled in the climate child before the table ships | Climatic Research Unit, University of East Anglia |
+| Town region polygons and traffic side | Town records the chosen source, terms and redistribution rights before shipping | record required credits with the table |
+| Natural Earth, capitals and outline of the small map | Public domain. Names from Wikidata, CC0 | none needed |
+
+(10011) The switch-on child checks the full OpenStreetMap, tile and height terms, including Copernicus and national credits, and records redistribution conditions and notices before any fallback set ships. The climate child owns its separate check.
+
+User-Agent: product name and version, no contact address. The services receive the requested tile coordinates. Send no user identity, dashboard credentials or other user metadata.
+
+## Constraints
+
+- Under (319), count only triangles drawn per frame. Verify pan and tilt from the fixed eye, changing time of day and moving cloud shadows. Test position changes during sketch search only. Keep the rendering method open through T1.
+
+- Hand-made scenes stay pixel-identical, and the shared sky shader modules are not edited.
+- Cosmetic feature: compatibility tier at most T1. It must not be able to crash the daemon or damage core stores (Owner (2518)).
+- No `SharedArrayBuffer` and no change of page security headers.
+- `scenery-authoring.md` and the browser and memory checks for `자동` are only on the art integration. The ground child brings over what still applies.
+- Convention: `ai-docs/manuals/shipped-surface-boundary.md` (declared for `agents-plugin-tool/`)
+- Convention: `ai-docs/manuals/release-compatibility.md` (declared for `agents-plugin-tool/internal/`)
+- Convention: `ai-docs/manuals/performance.md` (declared for `agents-plugin-tool/`)
+- Convention: `ai-docs/manuals/testing.md` (declared for `agents-plugin-tool/`)
+- Convention: `ai-docs/manuals/frontend-authoring.md` (declared for `agents-plugin-tool/frontend/`)
+- Convention: `ai-docs/manuals/live-ui-workflow.md` (declared for `agents-plugin-tool/frontend/`)
+
+## Main risks
+
+1. Near trees must become 100 to 350 times cheaper in time and 40 times smaller in memory. Nothing of it is built. T1.
+2. A town prepared in seconds. Road heights are 9 to 30 times too slow today.
+3. The look outside Korea. Round 1 shows the gap; whether the climate rules close it is open until round 2.
+4. Memory while a place is made inside the app. Not measured.
+5. Town memory: 55 to 172 MB today against 12.
+6. Two free services without a promise to stay. Accepted by the Owner: the adapter is changed, or new places wait until the service is back.
+7. The camera rule. Accepted pictures had cameras chosen by hand.
+
+## Completion Criteria
+
+- Done: a user can pick a land point anywhere. Check the defined missing-data outcomes outside coverage. Where covered, check a responsive sketch, soft replacement and cancellation. The finished place appears within the waiting limit of (314) on the Mac and on Windows; regional style and fixed-eye lighting checks pass, the 12 random places and a second fresh draw were shown to the Owner and accepted; memory and frame time hold; credits are shown.
+- Dropped: T1 or W1 shows that the accepted look cannot be reached within a limit the Owner accepts.
+- Deferred: airports, harbours, mines and dams.

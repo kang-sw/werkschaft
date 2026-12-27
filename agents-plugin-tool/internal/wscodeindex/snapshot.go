@@ -149,6 +149,9 @@ type overlayEntry struct {
 //     have a blob whose parse had an error, without any symbol and with at
 //     least one, whichever refresh parsed the blob. Unlike the parse-failure
 //     note, they persist while the files stay mapped.
+//   - failed: the paths parseFailed counts, shared read-only with every
+//     result. Once it overflows it stays so through incremental refreshes,
+//     which cannot name the dropped paths, until a full one lists them.
 type snapshot struct {
 	root, toplevel, commonDir string
 	gitDir, indexPath         string
@@ -172,6 +175,7 @@ type snapshot struct {
 	denied                    []string
 	parseFailed               int
 	recoverableErrors         int
+	failed                    failedPaths
 }
 
 // headMarker is stored in worktrees.head_oid once a mapping is complete for
@@ -191,11 +195,11 @@ func (s *snapshot) invalidated() *snapshot {
 	return &c
 }
 
-// annotate completes a query's result with s's status, notes, and parse
-// counts, and the request's own grammar notes.
+// annotate completes a query's result with s's status, notes, parse counts,
+// and failed paths, and the request's own grammar notes.
 func (s *snapshot) annotate(res Result, grammarNotes []string) Result {
 	res.Status = s.status
-	res.ParseFailures, res.RecoverableErrors = s.parseFailed, s.recoverableErrors
+	res.ParseFailures, res.RecoverableErrors, res.failed = s.parseFailed, s.recoverableErrors, s.failed
 	res.Notes = mergeNotes(s.notes, grammarNotes, res.Notes)
 	return res
 }
@@ -408,7 +412,7 @@ func (r *refresher) snapshot(obs worktreeState, stamp fileStamp, checkedAt time.
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: checkedAt, config: cfg,
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
 		retry:       len(r.dirtyPending) > 0 || r.readFailures > 0,
-		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors,
+		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors, failed: r.failed,
 	}
 	if r.deniedSeen > 0 {
 		for p, e := range r.overlay {

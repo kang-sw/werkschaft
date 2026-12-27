@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -48,6 +49,9 @@ func TestStreamAtomicReplacement(t *testing.T) {
 func TestStreamRollback(t *testing.T) {
 	for _, mode := range []string{"fill", "cancel", "revoke", "parent", "target"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "parent" && runtime.GOOS == "windows" {
+				t.Skip("Windows cannot rename a directory holding open staging and target files")
+			}
 			root := t.TempDir()
 			parent := filepath.Join(root, "dir")
 			must(t, os.Mkdir(parent, 0o700))

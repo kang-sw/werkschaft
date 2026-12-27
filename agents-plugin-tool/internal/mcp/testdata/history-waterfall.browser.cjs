@@ -6,7 +6,8 @@
 // L8's counters must show no snapshot, full-board view or full-entry scan.
 // Then the explicit flows: earlier panel body (entry=), deferred reveal
 // (tail=), fill (one page), restore (one clamped page), and the target jump,
-// remote panel card and Ctrl+K palette on the legacy whole-topic shape.
+// remote panel card on the legacy whole-topic shape; the Ctrl+K palette
+// asks GET /board/search and reads no /topic or /board/topics.
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, side, A, B] = process.argv.slice(2);
@@ -32,7 +33,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     const tab = await context.newPage(), errors = [];
     tab.on('pageerror', e => errors.push(e.message));
     let inflight = 0, last = Date.now();
-    const watched = r => /\/s\/[^/]+\/(?:fragment|topic|board\/topics)\b/.test(new URL(r.url()).pathname);
+    const watched = r => /\/s\/[^/]+\/(?:fragment|topic|board\/topics|board\/search)\b/.test(new URL(r.url()).pathname);
     tab.on('request', r => {
       if (!watched(r)) return;
       inflight++; last = Date.now();
@@ -53,7 +54,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
           rec.wire = (await r.sizes()).responseBodySize;
           const body = await res.body().catch(() => Buffer.alloc(0));
           rec.bytes = body.length;
-          if (rec.kind === 'topic') { try { rec.body = JSON.parse(body.toString('utf8')); } catch {} }
+          if (rec.kind === 'topic' || rec.kind === 'board/search') { try { rec.body = JSON.parse(body.toString('utf8')); } catch {} }
         } else rec.failed = true;
         rec.total = Date.now() - rec.start;
       } finally { inflight--; last = Date.now(); }
@@ -410,21 +411,28 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     record('panel-card', log.slice(mark));
     assert(card.length >= 1 && card.every(r => shape(r) === 'target'), 'remote panel card reads target=: ' + card.map(r => r.query).join(' | '));
     assert(card.some(r => (r.body.topics || []).some(t => /closed-panel-needle/.test(t.html) && !/class="history-gap[^"]*"[^>]*data-lazy/.test(t.html))), 'the card answer is the complete topic');
-    // Ctrl+K palette: the search hydrates whole topics and finds a row only
-    // the full history holds.
+    // Ctrl+K palette: the server searches the whole board, so it finds a row
+    // only the full history holds and no topic is hydrated.
     mark = log.length;
     await page.locator('body').click({position: {x: 5, y: 5}}).catch(() => {});
     await tab.keyboard.press('Control+k');
     // The central command modal lives in the shell frame.
     const input = tab.locator('.cq .wsc-editor');
     await input.waitFor({state: 'visible', timeout: 10000});
+    const searched = tab.waitForResponse(r => {
+      const u = new URL(r.url());
+      return u.pathname.endsWith('/board/search') && (u.searchParams.get('q') || '').includes('long-b agent line 3');
+    });
     await input.fill('@ long-b agent line 3');
+    await searched;
     await settle();
     await tab.locator('.cq-res-list .cq-row').first().waitFor({state: 'visible', timeout: 10000});
-    const palette = topicReads(log.slice(mark));
-    record('palette', log.slice(mark));
-    assert(palette.length >= 1 && palette.every(r => shape(r) === 'full'), 'palette hydration reads whole topics: ' + palette.map(r => r.query).join(' | '));
-    assert(palette.some(r => (r.body.topics || []).some(t => t.name === 'long-b' && entriesIn(t.html) >= 1200)), 'palette answers hold the complete topic');
+    const palette = log.slice(mark);
+    record('palette', palette);
+    const hydrated = palette.filter(r => r.kind === 'topic' || r.kind === 'board/topics');
+    assert.deepEqual(hydrated.map(r => r.kind + '?' + r.query), [], 'palette search reads no topics');
+    const hits = palette.filter(r => r.kind === 'board/search').flatMap(r => (r.body && r.body.results) || []);
+    assert(hits.some(h => h.topic === 'long-b' && /long-b agent line 3/.test(h.title + ' ' + h.hint)), 'the /board/search answer holds the long-b row: ' + JSON.stringify(hits.slice(0, 5)));
     assert.deepEqual(errors, [], 'no page errors');
     // Explicit flows read whole topics by design; their counts are reported.
     phaseCounts.explicit = await counts();

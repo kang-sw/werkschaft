@@ -42,6 +42,7 @@ async function runTheme(browser, theme) {
 
   const page = await context.newPage();
   applyDefaultTimeouts(page);
+  page.on('response', r => { if (r.status() >= 400) console.error('HTTP', r.status(), r.url()); });
   const errors = [];
   page.on('pageerror', e => { errors.push('pageerror: ' + e.message); console.error('PAGEERROR ' + e.message); });
   page.on('console', m => {

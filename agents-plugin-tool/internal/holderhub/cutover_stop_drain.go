@@ -461,6 +461,8 @@ func stopCutoverHolderForDeadOwner(ctx context.Context, client *core.Client, dir
 // refusal leaves the holder untouched.
 func forceTerminateCutoverHolder(ctx context.Context, client *core.Client, cacheDir, dir, kind string, entry core.Discovered, owner *cutoverDeadOwner, isDegraded func() bool, guardChild func(string), isDisplaced func() bool) error {
 	record := entry.Record
+	signal, outcome := "none", "refused"
+	defer func() { emitTargetedHolderAudit(ctx, kind, record, signal, outcome) }()
 	if owner == nil || record.BinaryHash != owner.proof.ContentHash {
 		return fmt.Errorf("holder %s verified termination refused: dead-owner proof does not match the authenticated holder", entry.Name)
 	}
@@ -520,9 +522,13 @@ func forceTerminateCutoverHolder(ctx context.Context, client *core.Client, cache
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The seam re-proves identity itself and may refuse before signalling,
+	// so the audit names the operation, not an OS signal.
+	signal, outcome = "verified-terminate", "error"
 	if err := cutoverTerminateVerifiedHolder(ctx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir}, record); err != nil {
 		return fmt.Errorf("holder %s verified termination failed: %w", entry.Name, err)
 	}
+	outcome = "terminated"
 	return waitCutoverRecordUnlink(ctx, dir, kind, entry.Name)
 }
 
@@ -533,7 +539,14 @@ func forceTerminateCutoverHolder(ctx context.Context, client *core.Client, cache
 // shutting down with nothing remaining and nothing newly stopped, because a
 // newly stopped child would have an unconsumed exit. The record unlink is
 // then awaited boundedly.
-func shutdownCutoverHolder(ctx context.Context, client *core.Client, dir, kind string, entry core.Discovered) error {
+func shutdownCutoverHolder(ctx context.Context, client *core.Client, dir, kind string, entry core.Discovered) (err error) {
+	defer func() {
+		outcome := "shutdown"
+		if err != nil {
+			outcome = "error"
+		}
+		emitTargetedHolderAudit(ctx, kind, entry.Record, "rpc-shutdown", outcome)
+	}()
 	rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
 	result, err := client.Shutdown(rpcCtx, core.ShutdownOptions{})
 	cancel()

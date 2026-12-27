@@ -74,7 +74,7 @@
     o.setAttribute("data-au-ssr-seen", next);
     if (next === known || next === seen) return false;
     var audit = typeof window !== "undefined" && window.WsAudit;
-    o.textContent = audit && typeof audit.formatEstLabel === "function" ? audit.formatEstLabel(next) : "~" + next + " est.";
+    o.textContent = audit && typeof audit.formatEstLabel === "function" ? audit.formatEstLabel(next) : "~" + next;
     o.setAttribute("data-au-ssr-tok", next);
     return true;
   }

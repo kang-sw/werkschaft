@@ -177,6 +177,8 @@ func TestCompanionVrmPhase2StudioBrowser(t *testing.T) {
 		t.Fatal("WS_COMPANION_PHASE2_QA_PNGS must be absolute")
 	}
 	fx := startCompanionVrmBrowserFixture(t, "phase2")
+	// The shell reads the lock projection on load; unbound it answers 503.
+	bindCompanionStateMachineLockService(t, fx.d)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-vrm-phase2-studio.browser.cjs", fx.base, shots, fx.vrm0ID, fx.vrm1ID).CombinedOutput()

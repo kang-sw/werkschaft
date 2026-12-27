@@ -48,7 +48,7 @@ func scopeFixture() (files map[string]string, globName string) {
 }
 
 func TestTextGrepArgsPathspec(t *testing.T) {
-	tp := textPattern{prefilter: "hello"}
+	tp := textPattern{prefilter: []string{"hello"}}
 	bare := textGrepArgs(tp, true, "")
 	if bare[len(bare)-1] != "--" || slices.ContainsFunc(bare, func(a string) bool { return strings.HasPrefix(a, ":(") }) {
 		t.Fatalf("unscoped argv does not end with a bare --: %q", bare)

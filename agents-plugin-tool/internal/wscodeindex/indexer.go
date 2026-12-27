@@ -47,12 +47,20 @@ WHERE wf.worktree_id = ? AND wf.path = ?`
 // not stored. Args: blob_oid, parser_version.
 const blobOutcomeSQL = `SELECT has_error, tier1, tier2 FROM blobs WHERE blob_oid = ? AND parser_version = ?`
 
-// countBlobErrorsSQL counts one worktree's mapped files whose blob had a
-// parse error: those without any symbol, then those that kept some. CROSS
-// JOIN pins the worktree's mapping as the outer loop. Args: worktree_id.
-const countBlobErrorsSQL = `SELECT COALESCE(SUM(b.tier1 = 0 AND b.tier2 = 0), 0), COALESCE(SUM(b.tier1 > 0 OR b.tier2 > 0), 0)
+// blobErrorsFromSQL selects one worktree's mapped files whose blob had a
+// parse error. CROSS JOIN pins the worktree's mapping as the outer loop.
+// Args: worktree_id.
+const blobErrorsFromSQL = `
 FROM worktree_files wf CROSS JOIN blobs b ON b.blob_oid = wf.blob_oid AND b.parser_version = wf.parser_version
 WHERE wf.worktree_id = ? AND b.has_error = 1`
+
+// listBlobErrorsSQL lists those files: the path of one without any symbol,
+// NULL for one that kept some.
+const listBlobErrorsSQL = `SELECT CASE WHEN b.tier1 = 0 AND b.tier2 = 0 THEN wf.path END` + blobErrorsFromSQL
+
+// countBlobErrorsSQL counts the same files, those without any symbol first.
+// Tests check a refresh's counts against it.
+const countBlobErrorsSQL = `SELECT COALESCE(SUM(b.tier1 = 0 AND b.tier2 = 0), 0), COALESCE(SUM(b.tier1 > 0 OR b.tier2 > 0), 0)` + blobErrorsFromSQL
 
 // blobErrState classifies a stored blob's parse outcome, a property of its
 // bytes and parser version.
@@ -181,8 +189,10 @@ type refresher struct {
 	// the revisited paths' difference to the previous counts, from
 	// finalErrState (the outcome of each revisited path that ends up mapped)
 	// and batchErr (the stored outcome of each blob it parsed). Only the
-	// writer goroutine touches the maps.
+	// writer goroutine touches the maps. failed holds the paths parseFailed
+	// counts, kept the same two ways.
 	parseFailed, recoverableErrors int
+	failed                         failedPaths
 	finalErrState                  map[string]blobErrState
 	batchErr                       map[blobKey]blobErrState
 
@@ -284,7 +294,31 @@ func (r *refresher) runFull(changes map[string]overlayAction, prevOverlay map[st
 	if err := r.apply(clean, changes, prevOverlay); err != nil {
 		return err
 	}
-	if err := r.db.QueryRowContext(r.ctx, countBlobErrorsSQL, r.worktreeID).Scan(&r.parseFailed, &r.recoverableErrors); err != nil {
+	return r.recountErrors()
+}
+
+// recountErrors sets the worktree's parse-error counts and failed paths from
+// its whole mapping. Only this recovers a failed set that overflowed.
+func (r *refresher) recountErrors() error {
+	r.parseFailed, r.recoverableErrors, r.failed = 0, 0, failedPaths{}
+	rows, err := r.db.QueryContext(r.ctx, listBlobErrorsSQL, r.worktreeID)
+	if err != nil {
+		return fmt.Errorf("wscodeindex: count parse errors: %w", err)
+	}
+	for rows.Next() {
+		var p sql.NullString
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return fmt.Errorf("wscodeindex: count parse errors: %w", err)
+		}
+		if !p.Valid {
+			r.recoverableErrors++
+			continue
+		}
+		r.parseFailed++
+		r.failed.add(p.String)
+	}
+	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
 		return fmt.Errorf("wscodeindex: count parse errors: %w", err)
 	}
 	return nil
@@ -358,12 +392,20 @@ func (r *refresher) runIncremental(changes map[string]overlayAction, previous *s
 	// Every path whose mapping may have changed was looked up into existing;
 	// all others, carried paths included, keep the outcome previous counted.
 	r.parseFailed, r.recoverableErrors = previous.parseFailed, previous.recoverableErrors
-	for _, m := range r.existing {
+	var repaired, failed []string
+	for p, m := range r.existing {
 		r.countErrState(m.errState, -1)
+		if m.errState == blobErrNoSymbols && r.finalErrState[p] != blobErrNoSymbols {
+			repaired = append(repaired, p)
+		}
 	}
-	for _, st := range r.finalErrState {
+	for p, st := range r.finalErrState {
 		r.countErrState(st, 1)
+		if st == blobErrNoSymbols {
+			failed = append(failed, p)
+		}
 	}
+	r.failed = previous.failed.update(repaired, failed)
 	return nil
 }
 

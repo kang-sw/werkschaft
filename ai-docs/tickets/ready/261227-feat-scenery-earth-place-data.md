@@ -1,0 +1,147 @@
+---
+title: "지구 풍경: 고른 지점의 지도·높이를 받아 장소 파일로 만들기"
+parent: 261227-epic-scenery-any-place-on-earth
+related:
+  261227-feat-scenery-earth-climate: starts after Phase 1 and adds the climate of the point
+  261227-feat-scenery-earth-ground: first user of the height grid
+  261227-research-scenery-earth-elements: holds the 12 test places and the facts about the tiles
+sage-review-design: skipped
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 156ed0747e6ac378
+promoted: 2026-12-27
+---
+# Earth scenery: place file of any point, and its tool
+
+## Background
+
+A user moves through sketches of terrain, water and roads. When the user stays, one checked place file with the map shapes and heights follows. Every later child reads the neutral form.
+
+Round 1 of the test on 12 random places showed that public tiles alone are enough: all 12 drew without an error, with 26 to 60 counted requests (including cache hits) and 0.3 to 2.5 MB each (`point.mjs#L44-L45`). Terrain, roads, rivers and town size followed the data. The scratch code behind it is on `scratch/real-town` (`7d74e01fb4`), folder `agents-plugin-tool/frontend/scratch-terrain/real/`: `tiles.mjs`, `point.mjs`, `adapt.mjs`, `stream.mjs`. Port the method, not the files.
+
+## Decisions
+
+Numbers 10001 through 10018 refer to technical decisions shared with the epic.
+
+- **Interface first.** The neutral form is written down and tested before the adapters. It holds: roads and railways with class, bridge or tunnel mark and layer; buildings with outline and height, or "height unknown"; water with a mark for `intermittent`; kinds of land; places with kind and name; heights as grids with their own "no data" value; the point, the reach, the date of the data and the credits.
+- **Own names.** Only attribution text may name a source in the file. Consumers depend on no service, layer, tile identifier or foreign tag. Rejected: passing OpenStreetMap tags through, because every rule would then depend on one service.
+- **Two adapters:** OpenFreeMap for shapes, Mapterhorn for heights. A made-up third adapter in the tests proves that nothing behind the interface knows a service.
+- **The daemon fetches, the page reads.** The daemon can set the User-Agent and write the disk cache. The daemon part stays small: it takes a service id and tile numbers, never an address from the page, and returns the bytes. Addresses, zooms and limits stand in one table that both sides read. Decoding runs in a worker of the page. Rejected: fetching in the page, because the terms ask for a User-Agent that names the app; decoding in the daemon, because the page needs a worker for the scene anyway. This is a technical choice, made while the ticket was drafted.
+- **(313) and (320), Owner.** A user move or turn can request its own sketch. Once the user stays, finish that look automatically. A new move cancels unfinished work. No fetching ahead, on daily changes or in the background.
+- **No inquiry to the services and no own copy of the world** (Owner).
+- **(10001) Place contract.** Under `agents-plugin-tool/frontend/src/scenery/earth/`, keep the checked, versioned place file independent of the delivery format. A point plus reach (eye position, near and far distances, bearing and half-angle) identifies the footprint. Support an initial all-round height read followed by a directed read within one look budget. Accept a supplied view for replay. Otherwise use the provisional eight headings in `point.mjs#L33-L36` outside the adapters. For provisional data tests without metadata, start 60 m above the point at 0° clockwise from north and try eight headings 45° apart. A user-supplied view always wins. Store the actual footprint. The epic's picker and camera child (11) owns the final camera and any matching plan and version change. Rejected: fetching the whole far circle at full detail, which changes the trial's request budget.
+- **(10002) Endpoint.** Register `/api/scenery/place` beside `registerSceneryPackRoutes` in `agents-plugin-tool/internal/wsdashboard/daemon_http.go`. Keep the normal dashboard login guard. All network and write operations require POST and `TrustedWrite` (local peer and Host, matching Origin). Reject LAN writes even with a token and reject absent or foreign Origin before work. Rejected: GET with side effects.
+- **(10003) Service table.** Keep one checked-in JSON table under `agents-plugin-tool/internal/wsdashboard/`, embedded by Go and read at build time by the frontend and by the tool. Go enforces its own copy. For shapes, resolve the fixed HTTPS `tiles.openfreemap.org/planet` metadata only on a pick that needs it. Accept only the expected versioned path and z/x/y placeholders on that exact host. For heights use the fixed HTTPS `tiles.mapterhorn.com` WebP path. Rejected: following arbitrary metadata URLs or redirects.
+- **(10004) Search operations.** A daemon-issued handle keeps one search budget across looks and batches. POST `open` starts a search, `look` replaces the current generation, `batch` serves its bytes, `settle` starts completion, `confirm` publishes, `abort` cancels outstanding work and ends the search, `close` ends a finished search. Both release resources. Reject stale operations. Refuse a third independent `open` with 429 without displacing an existing search. Rejected: limits enforced by the page alone.
+- **(10005) Offline cache.** Type 5 opaque plain file per completed pick under a private `scenery-place` directory in `d.dir` (performance.md, Storage Types). Store the bounded source bytes with version, footprint, retrieval time, credits and integrity check. The worker rebuilds the neutral file offline. Publish atomically only after the worker confirms a checked read. Rejected: independently evictable tiles that leave half a place, and accepting arbitrary files or paths from the page.
+- **(10006) Compatibility.** T0 against `v0.56.2` for the additive route and isolated cache. Older clients never call the route. Older daemons ignore the files. A newer client treats an absent route as unavailable and leaves the previous scene intact. Reopen reuses intact entries. No change to durable stores, MCP or hello. Rejected: a shared schema migration for disposable data.
+- **(10007) Tool.** Use a Node entry below `agents-plugin-tool/frontend/` outside browser entries. Inject a local tile reader for offline production of test and fallback files. Share the typed adapters and checks with the browser worker. Use lossless pixel decoding without colour conversion in the worker and an equivalent decoder in the tool (trial uses `dwebp`). Rejected: an independent downloader or a daemon dependency on an image executable.
+- **(10012) Staged delivery.** A separately checked sketch contains coarse heights, water areas and lines and the connected road network. It can be used while detail is still pending. Keep coarse road lines that the trial drops (`tiles.mjs#L88`). Reject a partial sketch as a complete place file.
+- **(10013) Replacement.** Allow two concurrent searches per daemon. A move increments the generation in the same slot, supersedes obsolete work and discards late results. No absolute search timeout. Expire an idle search after five minutes without work or input (working value). Signal expiry without silently resetting budgets. Rejected: a new pick slot or a 30 s search cutoff per move.
+- **(10014) Search reuse.** Coalesce requests by service revision and canonical tile coordinates, including in-flight work shared across moves. Keep valid bytes and known misses throughout the search. Use at most 16 MB of hot tile bytes across all searches combined, with a bounded entry count. Spill the rest to private per-search staging as Type 5 opaque blobs. Delete staging on close, abort, idle expiry and daemon startup. Rejected: fetching a tile twice within a search, or retaining the entire download in RAM.
+- **(10015) Publication.** Only the settled current generation can confirm, after complete validation. Save only its footprint and inputs. A sketch, stale completion or failed check never becomes a disk place. Temporary staging is invisible to readers.
+- **(10016) Read access.** Authenticated GET and HEAD on `/api/scenery/place/{id}` read completed entries only, including for logged-in LAN viewers, like `scenery_pack_routes.go#L71-L90`. An opaque ID never selects a filesystem path. A miss or damaged entry triggers no fetch, write, repair or eviction.
+- **(10018) Saved places.** Key by eye latitude and longitude rounded to six decimal degrees, wrapping longitude into [-180, 180) after rounding and normalizing signed zero. Exclude orientation and derived height. Each settled and confirmed position qualifies. A confirmed turn at that eye replaces its entry atomically. Rejected: adding a daily choice for each heading. Authenticated GET and HEAD on `/api/scenery/place` follow the same read rules for a bounded catalog. List opaque ID, point, view, completion time and mapped settlement evidence (`present` for a mapped village, hamlet, town, city or residential area in the near footprint, `unknown` otherwise) for the daily picker. Rebuild from bounded headers after restart without loading tile bodies.
+- **(10017) Measurement.** Report seconds from movement to a usable sketch with cold and warm tiles separately from completion. Rejected: a sketch time gate before (314).
+
+## Constraints
+
+- Terms of OpenFreeMap (updated 2026-12-19): at most 3,000 tiles and 50 MB per download, at most 4 requests at a time, a User-Agent that names the app. Ours is product name and version, without a contact address. The same limits apply to Mapterhorn.
+- Per search, enforce 3,000 upstream requests and 50 MB of wire data across both services and all looks. Count metadata, misses, parent attempts and aborted traffic. Limit a look to 60 requests including completion. Start with 12 of those for the sketch and tune that share from Phase 2 measurements within the hard caps.
+- No rule may need what the tiles lack: lanes, road width, bridge structure, electrification, sport, storeys, leaf type, roof form.
+- The cache on disk is disposable: unknown or damaged entries are ignored and fetched again on the next pick. It has an upper limit and touches no other store of the daemon.
+- A failed or slow service never blocks other requests of the daemon. Keep unrelated requests responsive and record the peak during a pick against the epic's 200 MiB opening budget. (314) remains open and does not gate this ticket.
+- In Go tests use causal barriers or `wstestutil.Wait*` for positive waits. Use fake time or `ShortTimeout*` up to 2 s for timeout paths, barriers or a justified `// testwait:allow-negative` for negative checks and `//go:build timing` for elapsed-time assertions. No new sleeps, ad hoc deadline loops or ratchet baselines. JS waits are condition-based.
+- Convention: `ai-docs/manuals/shipped-surface-boundary.md` (declared for `agents-plugin-tool/`)
+- Convention: `ai-docs/manuals/release-compatibility.md` (declared for `agents-plugin-tool/internal/`)
+- Convention: `ai-docs/manuals/performance.md` (declared for `agents-plugin-tool/`)
+- Convention: `ai-docs/manuals/testing.md` (declared for `agents-plugin-tool/`)
+- Convention: `ai-docs/manuals/frontend-authoring.md` (declared for `agents-plugin-tool/frontend/`)
+- Convention: `ai-docs/manuals/live-ui-workflow.md` (declared for `agents-plugin-tool/frontend/`)
+
+## Prior Art
+
+- `tiles.mjs#L121-L130`, `point.mjs#L33-L36`: heights first, 6 km all round and three levels coarser to 45 km. Then a sector of ±44 degrees. Near shapes extend 4 km ahead and 1.3 km all round. Far shapes and heights extend 30 km ahead and 6 km all round. Near zoom starts at 14 and steps down to 13 for widths under 1.2 km. Far starts at 11 and steps down for widths under 9 km. These are trial values, without proof for every latitude.
+- Sizes (measured tiles times their number): 28 requests, 1.7 MB in the countryside, 6.8 MB in Seoul.
+- `stream.mjs` rejects flat tiles. `tiles.mjs#L123` substitutes a zero grid for absent coarse data. Neither shortcut distinguishes valid flat land, water and missing samples. Do not port them.
+- `transportation` has one class for home streets and country lanes. The test told them apart by the houses beside them, by home land, or by more than 1,000 m of streets in 300 x 300 m. That number was tuned on Yeongwol alone.
+- The trial treats 5 m as the provider filler and only logs the frequency distribution (`tiles.mjs#L63-L64` and `tiles.mjs#L116-L117`). Keep the filler check in the adapter. Frequency alone does not establish missing height.
+- A river outline without a flow line of its own is still water: level surface, no current. The run stopped on this in Ashgabat and Tashkent before the rule existed.
+
+## First-run handover
+
+Temporary, machine-local, read-only inputs supplied by the lead under `/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/handclaspregroupjailerfrown/real-earth/` (cleaned after idle days). Never hard-code this path in product code or tests. Do not download anything again.
+
+- `world/tiles/` contains `map/`, `height/`, `planet.json` and `sizes.json` (596 files). The existing set covers the twelve, three capitals, Yeongwol, Donggang and Gwangalli.
+- `dl-osm-town-yeongwol/town.json`, `dl-osm-yeongwol/water.json` and `dl-osm-yeongwol-land/land.json` are the raw comparison data.
+- `world-test/out/world-12.json` and `world-test/out/world-capitals-3.json` give the points, cameras, sun and seeds. Both point lists are also in the scratch commit. Use `SOURCES.md` for source and credit details.
+- Commit only a small cut-out and selected tiles (a few hundred KB total) beside their ODbL notice and map credits, with separate height credits. Generate synthetic edge and failure inputs. Tests must work after the directory disappears. Keep bulk replay and its output outside Git. If absent, report missing inputs for manual checks and request the existing copy from the lead.
+
+## Prior Decisions
+
+- cd2eca9fbd (2026-12-05, commit): "Keep the weather service injected through DaemonOptions so endpoint tests use fake providers and clocks. City-search enabled metadata stays in memory and never triggers an incidental weather fetch." — bearing: supports
+- 261227-epic-scenery-any-place-on-earth (2026-12-27, Cross-Child Decisions): "(236)=a, (244)=a: real data with our own renderer. Shapes from OpenStreetMap, ground from the 30 m heights." — bearing: constrains
+- 09c662b29b (2026-12-27, commit): "Replaces the epic of the invented world after Owner decision (236)=a: the user picks any land point, and the place is drawn from open map data and heights." — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `agents-plugin-tool/frontend/src/scenery/earth/`, CLI, `agents-plugin-tool/internal/wsdashboard/`, fixtures |
+| scope.surface | cross-module | worker, CLI, daemon HTTP and cache |
+| scope.new_public_symbol | yes | GET, HEAD and POST `/api/scenery/place` and place export command |
+| scope.new_type_contract | yes | sketch, checked place file, search operations, completed catalog and cache format |
+| scope.test_surface | new-files | new TS and Go tests, offline tiles and fake service |
+| complexity.reuse_points | confirmed | `scenery_pack_routes.go#L52-L68`, `access.go#L319-L334`, `companion_pack_fetch.go#L425-L483`, `scenery-worker-source.ts#L1-L6` |
+| complexity.side_effect_risk | high | concurrent network and bounded disk writes with cancellation and eviction |
+| risk.correctness | high | two formats, geometry joins, fallback and missing samples |
+| risk.fit | high | first shared boundary for climate and ground, no neutral file in the trial |
+| risk.test | high | offline real and synthetic data, worker and CLI parity, cancellation under load |
+| risk.security_or_contract | high | authenticated outbound fetch, untrusted bytes, cache isolation and compatibility |
+
+## Phases
+
+### Phase 1: Neutral form and reader
+
+Define and test the typed module and checks first. Then build both adapters and the reader against injected bytes. Defer the daemon, cache and tool to Phase 2.
+
+- Deliver the sketch before waiting for full inputs. Tag both stages with the look generation and footprint. Keep the same grid and geometry conventions. Distinguish genuine sparse coverage from absent or invalid data. A turn beyond baked detail can request another sketch at the same eye. The picker owns settling and actual pan range.
+- Specify coordinate order and units, grid origin, spacing, dimensions, valid samples and sampling across edges, polygon holes, line connectivity, point locations and optional fields. Preserve road and rail classes and grade separation, near buildings with optional mapped colour and height, river lines and water outlines including sea and intermittent water, place kind and available name. Distinguish mapped sand, rock, ice, wetland, wood, grass, farmland, orchard, residential, commercial and industrial areas from unmapped land. Record source dates where known and retrieval time separately. Do not infer climate, street use, house type or rail electrification.
+- Bound input lengths, geometry counts, coordinates, decoded pixels and output allocations before use. Reject malformed encodings and unsupported versions. Support worker decoding off the UI thread (`frontend/build.mjs#L149-L161`).
+- Join roads, rivers and outlines that are cut at tile edges. Remove the double strip where tiles overlap.
+- Heights work for any point: south, west, across the date line, below sea level, over tile edges.
+- An almost empty map is a valid answer. A missing height tile uses the next coarser one; if none is left, the read fails with a message. Missing heights are never 0.
+- The length of a degree follows the latitude. Wrap longitude only at the request boundary. Check coverage before enumeration. Outside the Mercator grid, return missing coverage without shifting the point, inventing terrain or issuing invalid requests.
+- Sea is known from the map outline, not from height 0.
+
+Verification, with tiles stored as fixtures and no network:
+
+- Hold detail behind a barrier. Check that the sketch alone provides valid heights, water and connected roads, that corrupt or missing required data cannot pass as empty, and that full results match a direct read. Supersede a look during decoding and discard its late result.
+- Compare a Yeongwol cut-out with raw roads across at least one tile edge. Assert no artificial breaks, double strips, lost holes or false junctions between levels. Run the town-wide overlay by hand and record the outcome in the Result. Separate upstream omissions from join errors.
+- Exercise the 12 test coordinates, the date line, negative and zero land heights, valid flat land, polar coverage and its limit, sea, sparse land and missing heights with and without parent coverage. Use synthetic fixtures beyond the cut-out. Check each feature family, including mapped ice at the Greenland test point (w10), unnamed points, unknown building height, railway bridges and intermittent water.
+- One tile missing, one answer cut short, one answer that is no tile.
+- The made-up third adapter gives the same neutral form. Check determinism of the provisional bearing and replay of a stored eye and sector.
+- Search rule and consumer code for provider, layer and foreign tag dependencies, excluding attribution and the adapters. Run the new colocated `.test.ts` files and `npm run verify` and `npm run build` in `agents-plugin-tool/frontend/`.
+
+### Phase 2: Fetch, keep, and the tool
+
+After Phase 1, connect the worker and tool to the same reader. Build the guarded daemon and cache.
+
+- Strict bounded requests (16 KiB). Validate the full batch before work, including the allowlisted service, integer zoom within its table range and integer x and y in [0, 2^z). Reject extra fields including addresses, headers and file paths. Use fixed HTTPS destinations, guarded connections (`wsnetguard.RefuseLocal`), no redirects or forwarded credentials. Return bytes or bounded errors with private, no-store and nosniff headers.
+- At most four upstream requests across all searches. Reserve requests and bytes before parallel dispatch and account for actual use without resetting on movement. At most 10 s per request. Share 20 s of fetch time across sketch and completion, starting at `look` admission and including queues, metadata and fallbacks. Pause only while the sketch is complete and idle awaiting `settle`. Resume the remaining budget at `settle`. Cancel obsolete work on movement, disconnect, abort or deadline. No retry loop. Report exhaustion explicitly and keep the last usable result.
+- Bound reads without trusting Content-Length. Reject overflow before decoding or storing. Start with 64 KiB for metadata, 2 MiB per tile on the wire and 8 MiB expanded. Bound in-flight bytes, decoded allocations and queues. Observed maxima on disk were 248,714 bytes for maps and 266,224 for heights. Plan zoom within the remaining budget before dispatch. Report missing coverage if no supported plan fits.
+- Keep per-search staging bounded by the search limits. Count all disk bytes including staging and partial writes in the disk cap below. Track counters and eviction order incrementally (performance.md Rule 9). Reuse hot bytes without disk reads. Recheck generation at atomic publication.
+- Keep valid picks offline until eviction. Bound disk use to 200 MB and 128 entries (working limits), oldest completed first. Account for partial writes, contain paths and reject symlinks. Load on demand, avoid unchanged writes, bound RAM separately and reclaim incomplete files. No network for cache hits or offline reads. Only a new explicit pick can replace a bad entry.
+- A small command line tool runs the same adapters: point in, place file out. It can generate the shipped set (three places, about 2 to 5 MB together, guess) and the files of the test places from existing local inputs. Exercise export on the three capitals as sample input. The number and identity of places to distribute remain outside this tool's acceptance criteria. Keep credits in each export. Switch-on owns the redistribution check before any set ships (epic (10011)).
+- It reports requests, bytes and seconds of fetch and of reading.
+
+Verification:
+
+- A fake server checks parallel requests, User-Agent, request limit, cancel, slow answer, refusal and a broken answer. No test contacts a real service.
+- A second open of a place makes no request. With the network off, known places open and a new one gives a clear message.
+- A damaged cache entry is ignored; the size limit removes the oldest place.
+- Through the real mux with isolated test credentials (`TestSceneryPackHTTP`), cover success and refusals for login, LAN, Origin, method, unknown service, extra fields, invalid numbers, redirects and foreign templates. Assert no outbound work on rejected input. Exercise chunked and inflated overflow, truncated data, cancellation, idle expiry, the two-search limit, per-look deadlines, parent budgets, unrelated daemon traffic, failed writes, restart, path isolation and both eviction limits.
+- With two occupied searches, move repeatedly in one past 30 s of simulated time. Verify in-flight sharing, no duplicate tile requests after RAM spill, cumulative limits across moves, cancellation before publish, automatic completion after settling and staging cleanup including restart. Check the catalog across restart, same-eye replacement and interrupted turns. Verify authenticated LAN list, reads and HEAD, unauthenticated refusal, LAN write refusal and zero side effects on hits or misses.
+- Check T0 in both directions and on reopen against `release-compatibility.md`. Record source and test anchors in the Result and the scenario sheet. Run targeted Go tests in `./internal/wsdashboard` with anchored `-run` and `-race` for shared state, plus `TestWindowsTestStaticGuards` in `./internal/wstestutil`. Check worker and CLI outputs for the same inputs and rerun the frontend gates.
+- Replay the 12 places, three capitals, Donggang, Yeongwol and Gwangalli by hand from existing data. Put commands, requests, bytes, local read and join times and peak memory in the Result. Measure cold and warm move-to-sketch seconds and request counts, peak retained tile bytes, spill and cleanup. Record the sketch request allowance used. Label offline replay separately from live fetch time. Target for reading and joining is 1 s, judged on the capitals.
+
+Not in this ticket: the climate table, the pick on the map, the messages on the screen, any drawing.

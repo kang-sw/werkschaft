@@ -76,6 +76,8 @@ type SnapshotCache struct {
 	lastSweepMisses int64
 	lastSweepChecks int
 	evictions       atomic.Int64
+	// liveHits counts reads served from live (LiveHits).
+	liveHits atomic.Int64
 }
 
 // parsedSnapshot is one snapshot file read: the snapshot, and the document
@@ -182,6 +184,7 @@ func (c *SnapshotCache) read(path string) (*parsedSnapshot, error) {
 	p, ok := c.live[path]
 	c.liveMu.Unlock()
 	if ok {
+		c.liveHits.Add(1)
 		return p, nil
 	}
 	load := c.load
@@ -207,6 +210,7 @@ func (c *SnapshotCache) FreshSnapshot(stateDir, replyID string) *wslive.Snapshot
 		p, ok := c.live[path]
 		c.liveMu.Unlock()
 		if ok {
+			c.liveHits.Add(1)
 			return &p.snap
 		}
 		if c.load != nil {
@@ -467,7 +471,12 @@ func (c *SnapshotCache) foldedCopy(path string) (*parsedSnapshot, bool) {
 	c.liveMu.Lock()
 	defer c.liveMu.Unlock()
 	p, ok := c.live[path]
-	return p, ok && p.folded && !c.shared[path]
+	served := ok && p.folded && !c.shared[path]
+	if served {
+		// A declined copy is counted by the read that follows.
+		c.liveHits.Add(1)
+	}
+	return p, served
 }
 
 // Invalidate expires disk snapshot and observed-evidence validation after a
@@ -512,6 +521,15 @@ func (c *SnapshotCache) Counts() (hits, misses int64) {
 		return 0, 0
 	}
 	return c.files.Counts()
+}
+
+// LiveHits reports the snapshot reads served from a hosted in-memory copy,
+// which Counts does not include.
+func (c *SnapshotCache) LiveHits() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.liveHits.Load()
 }
 
 // SetProtected replaces the set of snapshot paths protected from closed idle

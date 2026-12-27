@@ -57,9 +57,9 @@ func windowsCurrentUserSID(process windows.Handle) (string, error) {
 
 // List snapshots the process table with Toolhelp32 (native, in process;
 // no PowerShell), then enriches candidates and python-named processes
-// with birth time, owner SID, full image path, and — for python images
-// only — the command line from ProcessCommandLineInformation on a
-// limited-query handle. No process memory is ever read.
+// with birth time, owner SID, full image path, and — for python and
+// canonical ws-mcp family images — the command line from
+// ProcessCommandLineInformation on a limited-query handle. No process memory is ever read.
 func (windowsCutoverBackend) List(ctx context.Context) ([]ProcInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -103,8 +103,8 @@ func (windowsCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, bo
 	if pid <= 0 {
 		return ProcInfo{}, false, nil
 	}
-	// One limited-query handle across identity, image, and (Python
-	// only) command-line reads, so the caller proofs bind to one
+	// One limited-query handle across identity, image, and (Python and
+	// ws-mcp family images) command-line reads, so the caller proofs bind to one
 	// incarnation. No VM-read or full-query right is ever requested.
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
@@ -122,7 +122,7 @@ func (windowsCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, bo
 }
 
 // enrichWindowsProc fills birth/owner (and, for candidate or
-// python-like images, image path and — Python only — command line)
+// python-like images, image path and command line)
 // from a fresh limited-query handle. Failures leave fields empty:
 // the caller treats an empty owner or birth on a candidate as a
 // proof gap, never as proof. A failed OpenProcess on a Python row
@@ -151,14 +151,15 @@ func enrichWindowsProc(p *ProcInfo, full bool) {
 	if full || matchCutoverImageName(p.Image) || isPythonImageName(p.Image) || isCutoverRotatedDashboardAsideName(p.Image) {
 		applyWindowsProcessImagePath(p, h)
 	}
-	// Command lines are read for Python images only: they are the
-	// sole Windows family whose root proof lives in argv. A denied
-	// read becomes a blocking hint, never a silent exclusion.
-	if osPythonImage(*p) {
+	// Python argv is the legacy-holder root proof, so a denied read
+	// becomes a blocking hint, never a silent exclusion. Family argv
+	// only attributes a Go holder to its cache root: a denied read
+	// leaves that to the image path and target records.
+	if windowsShouldReadCommandLine(*p) {
 		if argv, err := windowsCommandLine(h); err == nil {
 			p.Cmdline = argv
 			p.CmdlineKnown = true
-		} else {
+		} else if osPythonImage(*p) {
 			p.CmdlineAccessDenied = true
 		}
 	}
@@ -201,9 +202,8 @@ func windowsProcFromHandle(pid int, h windows.Handle) (ProcInfo, bool) {
 	applyWindowsProcessImagePath(&p, h)
 	// Command lines are re-read at kill time for Python images (the
 	// legacy-holder root proof) and for canonical ws-mcp family
-	// images (the stalled-starter daemon-start proof, whose argv
-	// lives only in this targeted Inspect; Toolhelp rows never carry
-	// it). A denied Python read sets the non-authorizing hint and
+	// images (the stalled-starter daemon-start proof and the Go
+	// holder cache-root attribution). A denied Python read sets the non-authorizing hint and
 	// leaves CmdlineKnown false, which makes the kill-time recheck
 	// fail closed.
 	if windowsShouldReadCommandLine(p) {
@@ -217,9 +217,10 @@ func windowsProcFromHandle(pid int, h windows.Handle) (ProcInfo, bool) {
 	return p, false
 }
 
-// windowsShouldReadCommandLine gates the targeted Inspect command-
-// line read: Python images (legacy-holder argv proof) and canonical
-// ws-mcp family executable images (stalled-starter argv[1] proof).
+// windowsShouldReadCommandLine gates the List and Inspect command-line
+// reads: Python images (legacy-holder argv proof) and canonical ws-mcp
+// family executable images (Go holder cache root, stalled-starter
+// argv[1] proof).
 // An argv0 claim alone never qualifies a non-family image.
 func windowsShouldReadCommandLine(p ProcInfo) bool {
 	return osPythonImage(p) || canonicalFamilyImage(p)
@@ -300,13 +301,13 @@ func processImagePathOnHandleFlags(handle windows.Handle, flags uint32) (string,
 	return "", windows.ERROR_INSUFFICIENT_BUFFER
 }
 
-// windowsCommandLine reads a Python target's command line through
+// windowsCommandLine reads a target's command line through
 // the OS ProcessCommandLineInformation query on a limited-query
 // handle: the kernel returns an inline copy of the string, so no
 // manual process-memory walking is ever involved.
 // The returned string is split with CommandLineToArgvW quoting
-// rules (parseWindowsCommandLine). Callers invoke this for Python
-// images only.
+// rules (parseWindowsCommandLine). Callers gate it with
+// windowsShouldReadCommandLine.
 func windowsCommandLine(h windows.Handle) ([]string, error) {
 	const maxCommandLineInformationBytes = 1 << 20
 	size := uint32(8192)

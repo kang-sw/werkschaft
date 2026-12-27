@@ -13,26 +13,37 @@ import (
 	"unicode/utf16"
 )
 
-// computeCutoverScope is the pure scoping core: OS-verified roots
+// computeCutoverScope is the pure scoping core for a non-default,
+// cache-isolated target without records or relay state; see
+// computeCutoverScopePolicy.
+func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfPID int, known map[int]cutoverKnown) cutoverScopeResult {
+	return computeCutoverScopePolicy(procs, bases, ownUser, selfPID, known, relayAncestryState{}, cutoverPolicy{})
+}
+
+// computeCutoverScopePolicy computes one census: OS-verified roots
 // (canonical family image, Go holder launch argv, strict legacy Python
-// holder argv), closed under descendants with valid parent links and
-// under previously known (reparented) incarnations, minus
-// self/ancestry, partitioned into killable (proven same-user with
+// holder argv) admitted by policy, closed under descendants with valid
+// parent links and under previously known (reparented) incarnations,
+// minus self/ancestry, partitioned into killable (proven same-user with
 // nonempty birth) and blocked (candidate proof failed). Processes
 // proven foreign-owned are excluded entirely — never killed, never
 // blocking — while traversal still passes through them to owned
 // descendants of an owned root. ownUser == "" blocks every candidate.
-func computeCutoverScope(procs []ProcInfo, bases []string, ownUser string, selfPID int, known map[int]cutoverKnown) cutoverScopeResult {
-	return computeCutoverScopeRelay(procs, bases, ownUser, selfPID, known, relayAncestryState{})
-}
-
-// computeCutoverScopeRelay is computeCutoverScope with the committed
-// relay ancestry input (see applyRelayAncestry): an accepted, re-proven
-// attestation widens the exclusion set by the attested starter and its
-// kernel ancestor chain; an unprovable attestation, an incomplete
-// attested chain, or a rejected attestation with an older possible
-// starter alive makes ancestry incomplete, blocking every kill.
-func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, selfPID int, known map[int]cutoverKnown, relay relayAncestryState) cutoverScopeResult {
+//
+// Under ScopeCacheIsolated a process attributed to another cache root
+// (Other) is excluded before any proof-gap check and is a barrier: the
+// closure stops there, and Unknown roots and carried incarnations below
+// it are excluded too. A Target below an Other stays its own root.
+// Unknown is a root only on the user's real default cache root. Under
+// ScopeGlobalSameUser every same-user root is admitted.
+//
+// relay is the committed relay ancestry input (see
+// applyRelayAncestry): an accepted, re-proven attestation widens the
+// exclusion set by the attested starter and its kernel ancestor chain;
+// an unprovable attestation, an incomplete attested chain, or a
+// rejected attestation with an older possible starter alive makes
+// ancestry incomplete, blocking every kill.
+func computeCutoverScopePolicy(procs []ProcInfo, bases []string, ownUser string, selfPID int, known map[int]cutoverKnown, relay relayAncestryState, policy cutoverPolicy) cutoverScopeResult {
 	if known == nil {
 		known = map[int]cutoverKnown{}
 	}
@@ -63,6 +74,7 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 			ancestryGap = relayGap
 		}
 	}
+	table := attributeCutoverTable(byPID, bases, ownUser, policy)
 	foreign := func(p ProcInfo) bool {
 		return ownUser != "" && p.UID != "" && p.UID != ownUser
 	}
@@ -74,6 +86,8 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 		}
 	}
 	kinds := map[int]rootKind{}
+	reasons := map[int]cutoverAttribution{}
+	var spared []ProcInfo // logged after the closure settles
 	inScope := map[int]bool{}
 	seen := map[int]bool{}
 	for _, p := range procs {
@@ -81,7 +95,15 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 			continue
 		}
 		seen[p.PID] = true
+		if table.other[p.PID] {
+			delete(known, p.PID)
+			policy.audit.emitSkip(p, reasonSkippedOther, table.attrs[p.PID].evidence, "skipped")
+			continue
+		}
 		kind, isRoot := osRootKind(p, bases)
+		if !policy.isolated() {
+			kind, isRoot = anyCacheRootKind(p)
+		}
 		truncated := !isRoot && isTruncatedCutoverImageName(p.Image)
 		ambiguous := !isRoot && isUnverifiedTruncatedCandidate(p)
 		// A Python image whose command line could not be read is a
@@ -114,8 +136,15 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 		case deniedHint:
 			addBlocked(p, "python candidate command line is unverifiable (access denied)")
 		default:
+			attr := table.attrs[p.PID]
+			if ok, _, _ := table.admits(p.PID, attr, policy); !ok {
+				spared = append(spared, p)
+				continue
+			}
 			inScope[p.PID] = true
 			kinds[p.PID] = kind
+			reason, evidence := cutoverKillReason(kind, attr, policy)
+			reasons[p.PID] = cutoverAttribution{reason: reason, evidence: evidence}
 		}
 	}
 
@@ -125,8 +154,13 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 	// are dropped, never tracked forward.
 	for pid, k := range known {
 		p, ok := byPID[pid]
-		if !ok || p.Zombie || ancestry[pid] {
+		if !ok || p.Zombie || ancestry[pid] || table.other[pid] {
 			delete(known, pid)
+			continue
+		}
+		if table.attrs[pid].class != attrTarget && p.Birth == k.birth && !foreign(p) && table.otherAncestor(pid) != 0 {
+			delete(known, pid)
+			spared = append(spared, p)
 			continue
 		}
 		if _, blocked := blockedReason[pid]; blocked {
@@ -146,6 +180,9 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 			delete(known, pid)
 		default:
 			inScope[pid] = true
+			if _, isRoot := kinds[pid]; !isRoot {
+				reasons[pid] = cutoverAttribution{reason: reasonDescendant, evidence: "carried:known-incarnation"}
+			}
 		}
 	}
 
@@ -175,7 +212,7 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 		u := queue[i]
 		parent := byPID[u.pid]
 		for _, kid := range children[u.pid] {
-			if ancestry[kid] || visited[kid] {
+			if ancestry[kid] || visited[kid] || table.other[kid] {
 				continue
 			}
 			child, ok := byPID[kid]
@@ -209,8 +246,15 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 				queue = append(queue, frame{pid: kid, blocked: true})
 			default:
 				inScope[kid] = true
+				reasons[kid] = cutoverAttribution{reason: reasonDescendant, evidence: "parent:pid=" + strconv.Itoa(u.pid)}
 				queue = append(queue, frame{pid: kid})
 			}
+		}
+	}
+
+	for _, p := range spared {
+		if _, isBlocked := blockedReason[p.PID]; !inScope[p.PID] && !isBlocked {
+			table.emitSpared(policy.audit, p)
 		}
 	}
 
@@ -273,6 +317,9 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 		return killable[i].PID < killable[j].PID
 	})
 	sort.Slice(blocked, func(i, j int) bool { return blocked[i].PID < blocked[j].PID })
+	for _, p := range blocked {
+		policy.audit.emitSkip(p, reasonProofGap, proofGapEvidence(table.attrs[p.PID]), "blocked-proof-gap")
+	}
 	for _, p := range killable {
 		known[p.PID] = cutoverKnown{birth: p.Birth, depth: depth[p.PID]}
 	}
@@ -291,6 +338,9 @@ func computeCutoverScopeRelay(procs []ProcInfo, bases []string, ownUser string, 
 		rootKinds: kinds,
 		bases:     bases,
 		known:     known,
+		attrs:     table.attrs,
+		reasons:   reasons,
+		policy:    policy,
 	}
 }
 
@@ -316,9 +366,31 @@ func osRootKind(p ProcInfo, bases []string) (rootKind, bool) {
 	return 0, false
 }
 
+// anyCacheRootKind is osRootKind without a cache-root restriction, for
+// ScopeGlobalSameUser.
+func anyCacheRootKind(p ProcInfo) (rootKind, bool) {
+	if canonicalFamilyImage(p) {
+		if _, ok := extractGoHolderCacheDir(p.Cmdline); ok && p.CmdlineKnown {
+			return rootGoHolder, true
+		}
+		return rootImage, true
+	}
+	if _, ok := extractLegacyHolderBase(p); ok {
+		return rootLegacy, true
+	}
+	return 0, false
+}
+
+func proofGapEvidence(attr cutoverAttribution) string {
+	if attr.class == attrTarget {
+		return attr.evidence
+	}
+	return "none:unverifiable"
+}
+
 func survivorImage(p ProcInfo) string {
 	if p.ImagePath != "" {
-		if base := filepath.Base(p.ImagePath); base != "" && base != "." {
+		if base := cutoverPathBase(p.ImagePath); base != "" && base != "." {
 			return base
 		}
 	}
@@ -429,7 +501,7 @@ var (
 // a trailing .exe. The truncated 15-byte comm form never matches here:
 // it is platform truncation uncertainty, not a canonical basename.
 func matchCutoverImageName(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(filepath.Base(name)))
+	name = strings.ToLower(strings.TrimSpace(cutoverPathBase(name)))
 	if name == "" || name == "." {
 		return false
 	}
@@ -452,7 +524,7 @@ func canonicalFamilyImage(p ProcInfo) bool {
 		return false
 	}
 	if p.ImagePath != "" {
-		return matchCutoverImageName(filepath.Base(p.ImagePath))
+		return matchCutoverImageName(cutoverPathBase(p.ImagePath))
 	}
 	return matchCutoverImageName(p.Image)
 }
@@ -477,7 +549,7 @@ func isUnverifiedTruncatedCandidate(p ProcInfo) bool {
 // (image name or full image path basename) is a Python interpreter.
 // Identity claimed only inside a command line never counts here.
 func osPythonImage(p ProcInfo) bool {
-	return isPythonImageName(p.Image) || isPythonImageName(filepath.Base(p.ImagePath))
+	return isPythonImageName(p.Image) || isPythonImageName(cutoverPathBase(p.ImagePath))
 }
 
 // isTruncatedCutoverImageName reports the 15-byte Linux comm truncation
@@ -485,7 +557,7 @@ func osPythonImage(p ProcInfo) bool {
 // becomes killable solely when a canonical basename accompanies it
 // (image path or argv0), which canonicalFamilyImage/osRootKind check.
 func isTruncatedCutoverImageName(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(filepath.Base(name)))
+	name = strings.ToLower(strings.TrimSpace(cutoverPathBase(name)))
 	name = strings.TrimSuffix(name, ".exe")
 	return name == "ws-mcp-dashboar"
 }
@@ -496,7 +568,7 @@ var pythonImagePattern = regexp.MustCompile(`^pythonw?(\d+(\.\d+)*)?$`)
 // a Python interpreter (python, python3.11, pythonw, py, ...). It only
 // gates argv verification; a python image alone is never in scope.
 func isPythonImageName(name string) bool {
-	name = strings.ToLower(strings.TrimSpace(filepath.Base(name)))
+	name = strings.ToLower(strings.TrimSpace(cutoverPathBase(name)))
 	name = strings.TrimSuffix(name, ".exe")
 	if name == "py" {
 		return true

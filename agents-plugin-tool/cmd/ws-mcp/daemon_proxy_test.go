@@ -206,7 +206,9 @@ func (c *hostedConn) call(method string, params any) map[string]any {
 // root; it returns the top-level lead session key.
 func (c *hostedConn) login(root string) string {
 	c.t.Helper()
-	c.call("initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-code", "version": "0"}})
+	if init := c.call("initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "claude-code", "version": "0"}}); init["result"] == nil {
+		c.t.Fatalf("initialize = %v", init)
+	}
 	c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
 	resp := c.call("tools/call", map[string]any{"name": "ferrule", "arguments": map[string]any{"root": root}})
 	for _, segment := range strings.Split(toolText(c.t, resp), "\n") {

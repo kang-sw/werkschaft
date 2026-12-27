@@ -77,8 +77,12 @@ func (linuxCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, bool
 // readLinuxProc reads one /proc/<pid> row. A process that ends
 // mid-read is reported not-ok (gone), matching snapshot behavior.
 // comm is truncated to 15 bytes by the kernel, so candidate images get
-// their full name from /proc/<pid>/exe; command lines are read only for
-// python-like images (full) or on Inspect.
+// their full name from /proc/<pid>/exe. Command lines are read for
+// Python images (legacy-holder root proof), canonical ws-mcp family
+// images (cache-root attribution of Go holders), and any image on
+// Inspect (full). Only a failed Python read is a blocking hint: a
+// family image is a root without argv, so its failed read just leaves
+// attribution to the image path and target records.
 func readLinuxProc(pid int, boot int64, full bool) (ProcInfo, bool) {
 	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
@@ -113,7 +117,7 @@ func readLinuxProc(pid int, boot int64, full bool) (ProcInfo, bool) {
 			}
 		}
 	}
-	if full || isPythonImageName(p.Image) {
+	if full || isPythonImageName(p.Image) || canonicalFamilyImage(p) {
 		if b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); err == nil {
 			p.Cmdline = parseProcCmdlineBytes(b)
 			p.CmdlineKnown = true

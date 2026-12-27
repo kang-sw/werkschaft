@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -37,31 +38,52 @@ const (
 	textBinarySniff = 8000
 	// maxTextDirCache bounds the verified-directory cache of one search.
 	maxTextDirCache = 4096
-	// textCancelLines is how often a long file rechecks cancellation.
+	// textCancelLines is how often SearchUsage's line scan of one file
+	// rechecks cancellation.
 	textCancelLines = 4096
+	// textCancelBytes is how many bytes of one file SearchText reads between
+	// two checks for cancellation and its time limit.
+	textCancelBytes = 64 << 10
 )
+
+// TextTimeLimit is the longest one SearchText runs, git's listing included,
+// before it stops and answers with what it has.
+const TextTimeLimit = 3 * time.Second
 
 // textLimits are the scan bounds of one text search. Tests shrink them.
 type textLimits struct {
 	fileBytes int64 // a file larger than this is skipped
 	scanBytes int64 // bytes read across all files before the scan stops
+	// wall bounds a SearchText from before git starts; zero sets no bound.
+	// SearchUsage shares the byte bounds only and ignores it.
+	wall time.Duration
+	// after runs expire once d has passed, unless stop is called first; nil
+	// is time.AfterFunc. Tests set it to expire a search at a chosen point.
+	after func(d time.Duration, expire func()) (stop func() bool)
 }
 
-var defaultTextLimits = textLimits{fileBytes: 8 << 20, scanBytes: 256 << 20}
+var defaultTextLimits = textLimits{fileBytes: 8 << 20, scanBytes: 256 << 20, wall: TextTimeLimit}
 
 // ErrTextIncomplete marks a text search whose rows and count are lower
 // bounds: some candidate files were skipped (unreadable, denied by the file
 // guard, changed during the search, or over the size bound) or the scan
-// stopped at its byte budget. SearchText returns it wrapped, together with
-// the rows and count it did collect.
+// stopped at its byte budget or time limit. SearchText returns it wrapped,
+// together with the rows and count it did collect.
 var ErrTextIncomplete = errors.New("wscodeindex: text search incomplete")
+
+// ErrTextTimeLimit marks an incomplete text search that stopped at
+// TextTimeLimit: files git had yet to list or SearchText had yet to read may
+// hold more matches. An error wrapping it also wraps ErrTextIncomplete. The
+// caller's own cancellation or deadline never does.
+var ErrTextTimeLimit = errors.New("scan stopped at its time limit")
 
 // SearchText is the Tier 3 raw-text fallback over the worktree at
 // opts.Root: tracked and untracked text files that git grep --untracked
 // lists (standard excludes apply when respectIgnore is set), with every
 // line matched in Go by q's RE2 pattern (q.Literal and q.CaseInsensitive
 // honored exactly as in raw fs.grep). Git only prefilters candidate files
-// with a fixed string every match must contain; it never decides a match.
+// with fixed strings of which every match must contain one; it never decides
+// a match.
 //
 // q.Include is applied to each root-relative slash path, and opts.OpenDirty
 // (os.Open when nil) to each file, before any byte of it is read or counted.
@@ -73,11 +95,17 @@ var ErrTextIncomplete = errors.New("wscodeindex: text search incomplete")
 // without rows; a larger one is clamped to maxTextLimit. q.MatchIn and
 // q.Kinds are ignored. q.Scope narrows git's listing through a literal
 // pathspec, and q.SkipIndexed leaves out every Indexable regular file the
-// index would read (at most maxExtractSourceBytes), uncounted and unread.
+// index would read (at most maxExtractSourceBytes), uncounted and unread,
+// except the failed files Result.TextQuery put in q. Those are read only
+// when git lists them, through the same Include and guards as any other.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
-// collected so far, which are then lower bounds. Any other error returns
-// no rows. Cancellation stops git before SearchText returns.
+// collected so far, which are then lower bounds; it also wraps
+// ErrTextTimeLimit when the search stopped at TextTimeLimit. Any other error
+// returns no rows, and ctx ending is always such an error, even after the
+// time limit. Either way git has exited before SearchText returns. The limit
+// is checked between files and reads, so one opts.OpenDirty call or one line's
+// match can overrun it.
 func SearchText(ctx context.Context, opts Options, q Query, respectIgnore bool) (rows []Row, count int, err error) {
 	return searchText(ctx, opts, q, respectIgnore, defaultTextLimits)
 }
@@ -97,18 +125,43 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 		return nil, 0, nil
 	}
 	s := &textScan{
-		ctx: ctx, root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
-		skipIndexed: q.SkipIndexed,
-		offset:      q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
+		root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
+		skipIndexed: q.SkipIndexed, failed: q.failed,
+		offset: q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
 		br: bufio.NewReaderSize(nil, 64<<10), dirs: map[string]bool{},
 	}
 	if s.open == nil {
 		s.open = os.Open
 	}
-	if err := runTextGrep(ctx, s.root, opts.Env, tp, respectIgnore, q.Scope, s.consume, func() bool { return s.listed > 0 }); err != nil {
+	runCtx, stop := lim.start(ctx)
+	defer stop()
+	s.ctx = runCtx
+	err = runTextGrep(runCtx, s.root, opts.Env, tp, respectIgnore, q.Scope, s.consume, func() bool { return s.listed > 0 })
+	if ctx.Err() != nil {
+		return nil, 0, fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
+	}
+	if s.timeHit = errors.Is(err, ErrTextTimeLimit); err != nil && !s.timeHit {
 		return nil, 0, err
 	}
 	return s.rows, s.count, s.incomplete()
+}
+
+// start returns a child of ctx that ends with the cause ErrTextTimeLimit
+// once l.wall has passed. stop releases it.
+func (l textLimits) start(ctx context.Context) (_ context.Context, stop func()) {
+	runCtx, cancel := context.WithCancelCause(ctx)
+	if l.wall <= 0 {
+		return runCtx, func() { cancel(nil) }
+	}
+	after := l.after
+	if after == nil {
+		after = func(d time.Duration, expire func()) func() bool { return time.AfterFunc(d, expire).Stop }
+	}
+	stopTimer := after(l.wall, func() { cancel(ErrTextTimeLimit) })
+	return runCtx, func() {
+		stopTimer()
+		cancel(nil)
+	}
 }
 
 // runTextGrep streams git grep's NUL-separated listing of the text files
@@ -154,9 +207,16 @@ func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 	if tp.fold {
 		args = append(args, "-i")
 	}
-	// -e keeps a literal that starts with '-' an operand, and -- ends
-	// options (a bare -- when unscoped); -z output needs no unquoting.
-	args = append(args, "-e", tp.prefilter, "--")
+	// -e keeps a literal that starts with '-' an operand, several -e list a
+	// file holding any of them, and -- ends options (a bare -- when
+	// unscoped); -z output needs no unquoting.
+	for _, lit := range tp.prefilter {
+		args = append(args, "-e", lit)
+	}
+	if len(tp.prefilter) == 0 {
+		args = append(args, "-e", "")
+	}
+	args = append(args, "--")
 	if scope != "" {
 		// gitSafeEnv sets GIT_LITERAL_PATHSPECS=1, so the scope is matched
 		// literally (* ? [ and a leading ':' are plain runes, and no magic
@@ -190,22 +250,23 @@ func (e *textGitError) Unwrap() error { return e.err }
 var errTextScan = errors.New("wscodeindex: text search: malformed git grep listing")
 
 // textPattern is the compiled text query: the RE2 matcher, the fixed
-// string git prefilters files with ("" lists every text file), and whether
-// that prefilter needs git's ASCII case folding.
+// strings git prefilters files with (a file holding any of them is listed;
+// none lists every text file), and whether that prefilter needs git's ASCII
+// case folding.
 type textPattern struct {
 	re         *regexp.Regexp
-	prefilter  string
+	prefilter  []string
 	fold       bool
-	impossible bool // a required literal spans lines, so no line can match
+	impossible bool // every alternative spans lines, so no line can match
 }
 
 // compileText builds the matcher exactly as raw fs.grep and the symbol
-// query do, then derives the prefilter from the literals every match must
-// contain (requiredLiterals: no NUL, no U+FFFD, and folded runes only with
-// all-ASCII fold orbits). A folded pattern keeps only all-ASCII runs, which
-// git -F -i folds byte for byte as RE2 does; otherwise git -F compares the
-// literal's UTF-8 bytes exactly. Either way every file holding an RE2 match
-// holds the prefilter, so git can only over-list.
+// query do, then derives the prefilter from the pattern's required branches
+// (requiredBranches: no NUL, no U+FFFD, and folded runes only with all-ASCII
+// fold orbits), one run per branch. A folded pattern keeps only all-ASCII
+// runs, which git -F -i folds byte for byte as RE2 does; otherwise git -F
+// compares the literals' UTF-8 bytes exactly. Either way every file holding an
+// RE2 match holds one of them, so git can only over-list.
 func compileText(q Query) (textPattern, error) {
 	if q.Pattern == "" {
 		return textPattern{}, errors.New("wscodeindex: text search needs a pattern")
@@ -229,22 +290,8 @@ func compileText(q Query) (textPattern, error) {
 		return textPattern{}, fmt.Errorf("wscodeindex: pattern: %w", err)
 	}
 	tp := textPattern{re: re, fold: hasFoldedLiteral(tree)}
-	for _, lit := range requiredLiterals(tree) {
-		if strings.ContainsRune(lit, '\n') {
-			// Lines never contain a newline.
-			return textPattern{re: re, impossible: true}, nil
-		}
-		runs := []string{lit}
-		if tp.fold {
-			runs = asciiRuns(lit)
-		}
-		for _, run := range runs {
-			if len(run) > len(tp.prefilter) {
-				tp.prefilter = run
-			}
-		}
-	}
-	if tp.prefilter == "" {
+	tp.prefilter, tp.impossible = gitPrefilter(requiredBranches(tree), tp.fold)
+	if len(tp.prefilter) == 0 {
 		tp.fold = false
 	}
 	return tp, nil
@@ -291,8 +338,9 @@ type textScan struct {
 	// skipIndexed leaves out every Indexable regular file of at most
 	// maxExtractSourceBytes, before any byte of it is read, as if Include
 	// excluded it. A larger one is never extracted, so the text tier keeps
-	// it.
+	// it, and one in failed has no symbols, so it is kept too.
 	skipIndexed bool
+	failed      failedPaths
 	open        func(string) (*os.File, error)
 	offset      int
 	limit       int
@@ -312,6 +360,7 @@ type textScan struct {
 	skipped   int // unreadable, denied, changed, or unsafe
 	oversize  int
 	budgetHit bool
+	timeHit   bool
 }
 
 func (s *textScan) consume(r io.Reader) error {
@@ -332,7 +381,7 @@ func (s *textScan) consume(r io.Reader) error {
 }
 
 // file applies the scope and the guards to one listed path, then scans it.
-// Only a cancellation or the scan budget stops the listing.
+// Only the end of s.ctx or the scan budget stops the listing.
 func (s *textScan) file(rel string) error {
 	if err := s.ctx.Err(); err != nil {
 		return context.Cause(s.ctx)
@@ -360,7 +409,7 @@ func (s *textScan) file(rel string) error {
 	}
 	// The size test mirrors the index's own (lsTree, readChanged), which
 	// never maps a larger file.
-	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) {
+	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) && !s.failed.has(rel) {
 		return nil
 	}
 	if li.Size() > s.lim.fileBytes {
@@ -390,9 +439,13 @@ func (s *textScan) file(rel string) error {
 	return s.scan(rel, f)
 }
 
-// scan matches every line of f, stopping at the file bound. A line cut by
-// the bound is never matched.
+// scan matches every line of f, stopping at the file bound or, keeping the
+// lines already matched, once s.ctx ends. A line cut by the bound is never
+// matched.
 func (s *textScan) scan(rel string, f *os.File) error {
+	if s.ctx.Err() != nil {
+		return context.Cause(s.ctx) // ended while the file was opened
+	}
 	lr := &io.LimitedReader{R: f, N: s.lim.fileBytes}
 	defer func() { s.scanned += s.lim.fileBytes - lr.N }()
 	s.br.Reset(lr)
@@ -406,11 +459,15 @@ func (s *textScan) scan(rel string, f *os.File) error {
 			s.line = nil
 		}
 	}()
+	unchecked := 0 // bytes read since s.ctx was last checked
 	for lineNo := 1; ; lineNo++ {
 		line, err := s.br.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
 			s.line = append(s.line[:0], line...)
 			for err == bufio.ErrBufferFull {
+				if s.ctx.Err() != nil {
+					return context.Cause(s.ctx)
+				}
 				line, err = s.br.ReadSlice('\n')
 				s.line = append(s.line, line...)
 			}
@@ -429,14 +486,17 @@ func (s *textScan) scan(rel string, f *os.File) error {
 				return nil
 			}
 		}
+		if unchecked += len(line); unchecked >= textCancelBytes {
+			unchecked = 0
+			if s.ctx.Err() != nil {
+				return context.Cause(s.ctx)
+			}
+		}
 		if s.re.Match(bytes.TrimRight(line, "\r\n")) {
 			s.hit(rel, lineNo, bytes.TrimRight(line, "\r\n"))
 		}
 		if err == io.EOF {
 			return nil
-		}
-		if lineNo%textCancelLines == 0 && s.ctx.Err() != nil {
-			return context.Cause(s.ctx)
 		}
 	}
 }
@@ -527,6 +587,10 @@ func (s *textScan) incomplete() error {
 	}
 	if s.budgetHit {
 		parts = append(parts, fmt.Sprintf("scan stopped at the %d MiB read budget", s.lim.scanBytes>>20))
+	}
+	if s.timeHit {
+		parts = append([]string{fmt.Sprintf("after %s", s.lim.wall)}, parts...)
+		return fmt.Errorf("%w: %w (%s); text counts are lower bounds", ErrTextIncomplete, ErrTextTimeLimit, strings.Join(parts, ", "))
 	}
 	if len(parts) == 0 {
 		return nil

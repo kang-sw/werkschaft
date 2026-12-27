@@ -127,6 +127,7 @@ func TestConvUXRestyleLivePolishBrowser(t *testing.T) {
 		},
 	})
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
 		o.noGitBadge = true
 		o.Home = t.TempDir()
 		o.Agents = &livePolishAgentHost{stubWhiteboardAgentHost: stubWhiteboardAgentHost{

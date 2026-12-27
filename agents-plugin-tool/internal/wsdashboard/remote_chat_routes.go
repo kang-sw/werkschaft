@@ -28,13 +28,36 @@ const remoteChatPrefix = "/api/remote/"
 func (d *Daemon) SetRemoteBridge(b *wsremote.Bridge) {
 	if b != nil {
 		d.remoteSecretsBlocked.Store(false)
+		// The bridge before the fallback phase, so a reader never sees a
+		// momentary "unavailable".
+		d.remoteBridge.Store(b)
+		d.remoteBridgePhase.Store(remoteBridgePhaseUnavailable)
+	} else {
+		d.remoteBridge.Store(nil)
 	}
-	d.remoteBridge.Store(b)
+	d.startupStatus.setRemoteBridge(b)
 }
 
 // SetRemoteBridgeSecretsBlocked records that the bridge could not open because
 // its keyring or sealed store is unopenable. Attaching a bridge clears it.
-func (d *Daemon) SetRemoteBridgeSecretsBlocked(blocked bool) { d.remoteSecretsBlocked.Store(blocked) }
+func (d *Daemon) SetRemoteBridgeSecretsBlocked(blocked bool) {
+	d.remoteSecretsBlocked.Store(blocked)
+	if blocked {
+		d.remoteBridgePhase.Store(remoteBridgePhaseSecretsBlocked)
+	} else {
+		d.remoteBridgePhase.CompareAndSwap(remoteBridgePhaseSecretsBlocked, remoteBridgePhaseUnavailable)
+	}
+	d.startupStatus.setRemoteBridgeSecretsBlocked(blocked)
+}
+
+// SetRemoteBridgeUnavailable records that the bridge could not open for a
+// reason other than its secrets. It never overrides a secrets-blocked state.
+func (d *Daemon) SetRemoteBridgeUnavailable() {
+	d.remoteBridge.Store(nil)
+	d.remoteBridgePhase.CompareAndSwap(remoteBridgePhaseUnwired, remoteBridgePhaseUnavailable)
+	d.remoteBridgePhase.CompareAndSwap(remoteBridgePhasePending, remoteBridgePhaseUnavailable)
+	d.startupStatus.setRemoteBridgeUnavailable()
+}
 
 // remoteBridgeSecretsMessage names files only, never paths or error text.
 const remoteBridgeSecretsMessage = "remote bridge is unavailable: " + wssecret.KeyringName + " or " + wsremote.BridgeDBName +

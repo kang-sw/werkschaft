@@ -564,6 +564,17 @@ test('queue rows show countdowns that turn soon', async () => {
 });
 
 // --- root switch -------------------------------------------------------------------------
+// The item's description lives in .d-hire-mi-why, not in a native tooltip.
+function assertWhy(item, key, hidden) {
+  const why = item.querySelector('.d-hire-mi-why');
+  assert.ok(why.id, 'the description has an id to point at');
+  assert.equal(item.getAttribute('aria-describedby'), why.id);
+  assert.equal(item.getAttribute('aria-label'), 'js.hire.root.title');
+  assert.equal(item.title, '');
+  assert.equal(why.textContent, key);
+  assert.equal(why.hidden, hidden);
+}
+
 for (const [name, meta, key] of [
   ['nested', { enabled: false, locked: 'nested' }, 'js.hire.root.lock.nested'],
   ['hired', { enabled: false, hired: true, locked: 'hired' }, 'js.hire.root.lock.hired'],
@@ -579,9 +590,7 @@ for (const [name, meta, key] of [
     assert.equal(item.hidden, false);
     assert.equal(item.getAttribute('aria-disabled'), 'true');
     assert.equal(item.getAttribute('aria-checked'), 'false');
-    assert.equal(item.title, key);
-    assert.equal(item.querySelector('.d-hire-mi-why').textContent, key);
-    assert.equal(item.querySelector('.d-hire-mi-why').hidden, false);
+    assertWhy(item, key, false);
     item.click();
     assert.equal(env.pending('/s/R1/hiring').length, 0);
   });
@@ -597,8 +606,7 @@ test('the root switch is enabled for a plain root session and posts the flip', a
   assert.equal(item.hasAttribute('aria-disabled'), false);
   assert.equal(item.getAttribute('aria-checked'), 'false');
   assert.equal(item.querySelector('.d-hire-mi-sw').getAttribute('data-on'), 'false');
-  assert.equal(item.title, 'js.hire.root.desc');
-  assert.equal(item.querySelector('.d-hire-mi-why').hidden, true);
+  assertWhy(item, 'js.hire.root.desc', true);
   item.click();
   assert.deepEqual(plain(env.pending('/s/R2/hiring')[0].body), { enabled: true });
   env.answer('/s/R2/hiring', 200, { enabled: true });

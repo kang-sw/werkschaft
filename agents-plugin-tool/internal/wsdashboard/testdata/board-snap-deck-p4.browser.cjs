@@ -264,6 +264,7 @@ function buildBootstrapScript(opts = {}) {
       function onSessionReset() {}
       var doc = document, root = doc.documentElement, rid = "p4test", mode = "live", live = true, worktree = "", layoutMode = "", framed = false;
       var shHidden = false, sseOn = true, cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
+      var boardJsonActive = false, boardJsonLegacyApply = null;
       var filesSheet = null, filesTab = null, fpane = null, chead = null, convo = $("convo"), grid = $("grid");
       var NEAR = "100%", FAR = "400%", mountList = [], mountTask = false, topicNear = {}, topicRO = null;
       var TL_REGIONS = {}, tlHeld = {}, LAYOUT_KEY = "ws.layout", cardIdentity = "p4test", shStage = null;
@@ -279,6 +280,8 @@ function buildBootstrapScript(opts = {}) {
       function frag(html) { var t = doc.createElement("template"); t.innerHTML = html; return t.content; }
       function wsT(k) { return window.wsT(k); }
       function toast() {}
+      function desktopShell() { return false; }
+      function forceResyncBoard() {}
       function load(k) { return k === "ws.dashboard.cards.p4test" ? ${JSON.stringify(JSON.stringify(savedCards))} : null; }
       window.__p4Saved = Object.create(null);
       window.__p4SizedCount = 0;
@@ -389,6 +392,8 @@ function buildBootstrapScript(opts = {}) {
       function frameGrafts() { return []; }
       function frameGraft() {}
       function frameKept() {}
+      function routerFrame() { return false; }
+      function routerFrameHeights() {}
 
       // Minimal wbHistory stub with real capture/restore for .timeline-row & div.entry-panel[data-key]
       window.wbHistory = {
@@ -437,6 +442,13 @@ function buildBootstrapScript(opts = {}) {
           });
         },
         place: function () {},
+        // Mirrors stream-navigation.js navigate(): boardJump leaves the card
+        // selection to it once a filtered topic has been revealed.
+        navigate: function (node) {
+          var anchor = window.WsBoardAnchor, card = anchor && anchor.owner(node);
+          if (card) anchor.select(card, { smooth: false });
+          return node;
+        },
         loadTarget: function (box, id) {
           var live = box && box.querySelector && box.querySelector('#' + id);
           if (live) return live;
@@ -622,9 +634,17 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
 
     assert.equal(midStats.curKey, 't:topic-9');
     assert.equal(midStats.collapsedWithTopheadOnly, true, 'every collapsed far topic keeps .tophead mounted and detaches body');
-    for (const radius of [midStats.curIdx - midStats.start, midStats.end - midStats.curIdx]) {
-      assert.ok(radius >= 3 && radius <= 8, `free-canvas window radius stays within 3–8 cards (got ${radius})`);
-    }
+    // The free canvas mounts a pixel band, not a card count: every card within
+    // 1.5 viewports of the view, plus mounted ones kept by 0.5 more hysteresis.
+    const band = await page.evaluate(() => {
+      const a = window.WsBoardAnchor, info = a.windowInfo(), col = document.getElementById('bcol');
+      const top = col.scrollTop, h = col.clientHeight;
+      const spans = a.cards().map((n, i) => ({ i, y: info.posOf(n), end: info.posOf(n) + info.heightOf(n) }));
+      const within = m => spans.filter(c => c.end > top - m * h && c.y < top + h + m * h).map(c => c.i);
+      return { start: info.start, end: info.end, near: within(1.5), kept: within(2) };
+    });
+    assert.ok(band.near.every(i => i >= band.start && i <= band.end), `free-canvas window covers the near band ${JSON.stringify(band)}`);
+    assert.ok(band.kept.includes(band.start) && band.kept.includes(band.end), `free-canvas window stays inside the hysteresis band ${JSON.stringify(band)}`);
     assert.deepEqual(midStats.hydratedNames, midStats.expectedHydrated, 'only window topics and exempt PTYs remain hydrated');
     assert.equal(midStats.collapsedCount, midStats.totalBoardTopics - midStats.expectedHydrated.length);
     assert.ok(midStats.collapsedCount > 0, 'distant bodies are still evicted');
@@ -1097,6 +1117,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     });
     assert.equal(jumpCheck.collapsedBefore, true);
     assert.equal(jumpCheck.landedId, 'e1500', '(e) boardJump hydrated collapsed state-filtered topic and materialized <template> gap target');
+    await waitFrames(page, 10);
     assert.equal(jumpCheck.t15Hydrated, true);
 
     // (f) Wide Overview Quick Look click-commit of a far topic does 0 collapse/re-hydrate thrash

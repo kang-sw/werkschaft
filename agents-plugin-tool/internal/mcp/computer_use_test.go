@@ -22,14 +22,17 @@ type computerUseTestHost struct {
 	refusal  string
 	calls    int
 	codeMode bool
-	result   wscomputeruse.Result
-	err      error
+	// target and profile record the last dispatched resolution.
+	target, profile string
+	result          wscomputeruse.Result
+	err             error
 }
 
 func (h *computerUseTestHost) ComputerUseAccessRefusal(string) string { return h.refusal }
-func (h *computerUseTestHost) RunComputerUse(_ context.Context, _ string, _ []string, codeMode bool) (wscomputeruse.Result, error) {
+func (h *computerUseTestHost) RunComputerUseTarget(_ context.Context, _ string, target, expectedProfile string, _ []string, codeMode bool) (wscomputeruse.Result, error) {
 	h.calls++
 	h.codeMode = codeMode
+	h.target, h.profile = target, expectedProfile
 	return h.result, h.err
 }
 
@@ -98,33 +101,50 @@ func TestComputerUseRefusesChildrenUnboundAndReadOnly(t *testing.T) {
 		{name: "unbound", rec: wsagent.Record{Lead: true}, unbound: true},
 		{name: "external-claude-read-only", rec: wsagent.Record{Lead: true, Backend: wsagent.BackendClaude}, refusal: "computer_use: unavailable under read-only permission level"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, key, host, reader := computerUseTestServer(t, true)
-			tc.rec.ReplyID = s.conversation
-			tc.rec.ComputerUseAccess = true
-			reader.Set(tc.rec)
-			host.refusal = tc.refusal
-			if tc.unbound {
-				s.conversation = ""
-			}
-			if tc.refusal != "" && s.readOnlyAuthority() {
-				t.Fatal("fixture must exercise the external-lead authority gap")
-			}
-			for _, resp := range []response{invokeCompanionTestToolRaw(t, s, computerUseTool, map[string]any{"args": []string{"--help"}, "session_key": key}), runDo(t, s, key, `return ws.computer_use({args:["--help"]});`)} {
-				if resp.Error == nil && !responseIsError(resp) {
-					t.Fatalf("admitted %+v", resp)
+		// Every gate holds for the local grant and for a remote-only grant.
+		for _, remote := range []bool{false, true} {
+			name := tc.name + map[bool]string{false: "/local", true: "/remote-only"}[remote]
+			t.Run(name, func(t *testing.T) {
+				tc := tc
+				s, key, host, reader := computerUseTestServer(t, true)
+				tc.rec.ReplyID = s.conversation
+				tc.rec.ComputerUseAccess = !remote
+				if remote {
+					tc.rec.ComputerUseRemoteAccess, tc.rec.ComputerUseRemoteProfile = true, "win-desk"
 				}
-				if tc.refusal != "" && !strings.Contains(doResponseText(resp), "read-only") {
-					t.Fatalf("missing permission level: %+v", resp)
+				reader.Set(tc.rec)
+				host.refusal = tc.refusal
+				if tc.unbound {
+					s.conversation = ""
 				}
-			}
-			if host.calls != 0 {
-				t.Fatalf("spawned %d calls", host.calls)
-			}
-			if !tc.rec.ComputerUseAccess {
-				t.Fatal("refusal must preserve independent toggle")
-			}
-		})
+				if tc.refusal != "" && s.readOnlyAuthority() {
+					t.Fatal("fixture must exercise the external-lead authority gap")
+				}
+				direct := func(args map[string]any) response {
+					args["args"], args["session_key"] = []string{"--help"}, key
+					return invokeCompanionTestToolRaw(t, s, computerUseTool, args)
+				}
+				for _, resp := range []response{
+					direct(map[string]any{}),
+					direct(map[string]any{"target": map[bool]string{false: "local", true: "remote"}[remote]}),
+					runDo(t, s, key, `return ws.computer_use({args:["--help"]});`),
+					runDo(t, s, key, `return ws.computer_use({target:"`+map[bool]string{false: "local", true: "remote"}[remote]+`", args:["--help"]});`),
+				} {
+					if resp.Error == nil && !responseIsError(resp) {
+						t.Fatalf("admitted %+v", resp)
+					}
+					if tc.refusal != "" && !strings.Contains(doResponseText(resp), "read-only") {
+						t.Fatalf("missing permission level: %+v", resp)
+					}
+				}
+				if host.calls != 0 {
+					t.Fatalf("spawned %d calls", host.calls)
+				}
+				if got, _ := reader.RecordByReplyID(tc.rec.ReplyID); got.ComputerUseAccess != !remote || got.ComputerUseRemoteAccess != remote {
+					t.Fatal("refusal must preserve independent toggles")
+				}
+			})
+		}
 	}
 }
 
@@ -178,12 +198,12 @@ const wsconfigComputerUsePath = "computer_use.gotto_hando_path"
 const wsconfigComputerUseMirror = "computer_use.gotto_hando_mirror_url"
 
 type realComputerUseHost struct {
-	mgr                  *wscomputeruse.Manager
+	mgr                     *wscomputeruse.Manager
 	bin, work, state, cache string
 }
 
 func (h *realComputerUseHost) ComputerUseAccessRefusal(string) string { return "" }
-func (h *realComputerUseHost) RunComputerUse(ctx context.Context, conv string, args []string, codeMode bool) (wscomputeruse.Result, error) {
+func (h *realComputerUseHost) RunComputerUseTarget(ctx context.Context, conv, _, _ string, args []string, codeMode bool) (wscomputeruse.Result, error) {
 	return h.mgr.Run(ctx, wscomputeruse.Request{
 		ConversationID: conv,
 		Args:           args,

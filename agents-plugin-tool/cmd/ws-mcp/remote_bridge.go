@@ -58,6 +58,16 @@ func bridgeSecretsFailure(err error) bool {
 	return false
 }
 
+// reportBridgeOpenFailure publishes why the bridge did not open: a keyring
+// failure the operator must repair, or a plain unavailability.
+func reportBridgeOpenFailure(d *wsdashboard.Daemon, err error) {
+	if bridgeSecretsFailure(err) {
+		d.SetRemoteBridgeSecretsBlocked(true)
+		return
+	}
+	d.SetRemoteBridgeUnavailable()
+}
+
 func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailbox) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -66,17 +76,18 @@ func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailb
 	}
 	mb, err := mail.available()
 	if err != nil {
+		d.SetRemoteBridgeUnavailable()
 		return err
 	}
 	d.SetRemoteBridgeSecretsBlocked(false)
 	secrets, err := openBridgeSecrets()
 	if err != nil {
-		d.SetRemoteBridgeSecretsBlocked(bridgeSecretsFailure(err))
+		reportBridgeOpenFailure(d, err)
 		return err
 	}
 	store, err := wsremote.OpenBridgeStore(filepath.Join(dir, wsremote.BridgeDBName), wsremote.BridgeStoreOptions{Secrets: secrets})
 	if err != nil {
-		d.SetRemoteBridgeSecretsBlocked(bridgeSecretsFailure(err))
+		reportBridgeOpenFailure(d, err)
 		return err
 	}
 	bridge, err := wsremote.NewBridge(wsremote.BridgeOptions{
@@ -87,6 +98,7 @@ func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailb
 		Logf:         func(format string, args ...any) { fmt.Fprintf(r.log, format+"\n", args...) },
 	})
 	if err != nil {
+		d.SetRemoteBridgeUnavailable()
 		return errors.Join(err, store.Close())
 	}
 	r.bridge, r.store, r.daemon = bridge, store, d
