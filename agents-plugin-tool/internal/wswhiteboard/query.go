@@ -5,6 +5,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // Query depths: one line per topic, then one line per item under its topic,
@@ -415,6 +418,38 @@ func writeIndented(sb *strings.Builder, indent, line string) {
 	sb.WriteString(indent + strings.ReplaceAll(line, "\n", "\n"+indent) + "\n")
 }
 
+// plainRationaleReferences is plainHTMLReferences for an item's rationale,
+// except that each ws:view block prints as its trimmed source: stripping tags
+// would leave an attribute-only view blank.
+func plainRationaleReferences(s string, lookup ReferenceLookup) string {
+	if !strings.Contains(strings.ToLower(s), "<ws:view") {
+		return plainHTMLReferences(s, lookup)
+	}
+	src := []byte(s)
+	var parts []string
+	add := func(part string) {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	last := 0
+	_ = ast.Walk(panelDiffParser.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		v, ok := n.(*wsViewBlock)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+		add(plainHTMLReferences(s[last:v.Lines().At(0).Start], lookup))
+		add(v.source(src))
+		last = v.Lines().At(v.Lines().Len() - 1).Stop
+		return ast.WalkSkipChildren, nil
+	})
+	if last == 0 {
+		return plainHTMLReferences(s, lookup)
+	}
+	add(plainHTMLReferences(s[last:], lookup))
+	return strings.Join(parts, "\n")
+}
+
 // writeDetails writes an item's detail lines at depth full, the fields
 // selected (all for nil).
 func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2]string]int, refs ReferenceLookup) {
@@ -433,7 +468,7 @@ func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2
 		detail("recommendation", plainHTMLReferences(item.Recommendation, refs))
 	}
 	if want("rationale") {
-		detail("rationale", plainHTMLReferences(item.Rationale, refs))
+		detail("rationale", plainRationaleReferences(item.Rationale, refs))
 	}
 	if want("answer") {
 		detail("answer", plainReferences(item.Answer, refs))

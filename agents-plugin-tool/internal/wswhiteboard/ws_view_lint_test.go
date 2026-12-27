@@ -71,8 +71,6 @@ func TestViewSchemaDiagnostics(t *testing.T) {
 func TestViewSchemaLiteralImmunity(t *testing.T) {
 	bad := "<v:bogus ignored='x'/>"
 	for _, source := range []string{
-		"    <ws:view>" + bad + "</ws:view>",
-		" <ws:view>" + bad + "</ws:view>",
 		"```html\n<ws:view>" + bad + "</ws:view>\n```",
 		"<ws:view><v:mermaid>flowchart LR\nA[\"" + bad + "\"]-->B</v:mermaid></ws:view>",
 		"<ws:view><v:chart>{\"title\":\"" + bad + "\",\"data\":{\"values\":[{\"a\":\"<v:bogus/> `unclosed $x\"}]}}</v:chart></ws:view>",
@@ -113,6 +111,95 @@ func TestViewSchemaApplyPersistenceScopeAndBudget(t *testing.T) {
 	st.Topics[0].Body = "<ws:view><v:mermaid>not-a-diagram</v:mermaid>" + strings.Repeat("<v:bogus/>", 25) + "</ws:view>"
 	got := changedViewWarnings(before, st)
 	if len(got) != 16 || !strings.Contains(got[0], "Mermaid") || !strings.Contains(got[1], "ws:view") {
+		t.Fatalf("shared budget: %v", got)
+	}
+}
+
+func TestViewSchemaPlacement(t *testing.T) {
+	const column = "column 0"
+	for _, source := range []string{
+		" <ws:view><v:bogus/></ws:view>",
+		"    <ws:view><v:bogus/></ws:view>",
+		"see <ws:view><v:bogus/></ws:view>",
+		"> <ws:view></ws:view>",
+		"<ws:view></ws:view>\n\n  <ws:view></ws:view>",
+	} {
+		got := viewSchemaWarnings(source)
+		if len(got) != 1 || !strings.Contains(got[0], column) {
+			t.Errorf("%q: %v", source, got)
+		}
+	}
+	for _, source := range []string{
+		"`<ws:view>` and ``x <ws:view> y``",
+		"~~~\n<ws:view>\n~~~",
+		"- item\n\n  ```xml\n  <ws:view></ws:view>\n  ```",
+		"<ws:view><code><ws:view></code></ws:view>",
+	} {
+		if got := viewSchemaWarnings(source); len(got) != 0 {
+			t.Errorf("%q: %v", source, got)
+		}
+	}
+	got := viewSchemaWarnings("<ws:view>\n<v:bogus/>")
+	if len(got) != 2 || !strings.Contains(got[0], "unclosed") || !strings.Contains(got[1], "v:bogus") {
+		t.Fatalf("unclosed view: %v", got)
+	}
+}
+
+func TestChangedViewWarningsItemRationale(t *testing.T) {
+	add := func(why string) string {
+		return `<wb:add class="policy"><wb:title>q</wb:title><wb:option>x</wb:option><wb:option>y</wb:option><wb:recommend>a</wb:recommend><wb:why>` + why + `</wb:why></wb:add>`
+	}
+	for name, tc := range map[string]struct{ why, want string }{
+		"tag":       {"<ws:view><v:bogus/></ws:view>", "unknown <v:bogus>"},
+		"attribute": {"<ws:view><v:kv k='a' bad='1'/></ws:view>", "ignores attribute bad"},
+		"indented":  {"prose\n\n  <ws:view></ws:view>", "column 0"},
+		"unclosed":  {"<ws:view>\n<v:kv k='a' v='b'/>", "unclosed"},
+		"fenced":    {"```\n<ws:view><v:bogus/>\n```", ""},
+		"span":      {"use `<ws:view><v:bogus/></ws:view>` here", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			check := func(st *State, out Outcome, problems []string) {
+				t.Helper()
+				if len(problems) > 0 || out.Accepted == 0 || len(st.Items) != 1 {
+					t.Fatalf("not persisted: %+v %v", out, problems)
+				}
+				// Block form may re-indent; the authored tags must survive.
+				if !strings.Contains(st.Items[0].Rationale, "<ws:view") {
+					t.Fatalf("rationale changed: %q", st.Items[0].Rationale)
+				}
+				got := strings.Join(out.Warnings, "\n")
+				if tc.want == "" {
+					if strings.Contains(got, "ws:view") {
+						t.Fatalf("code example warned: %v", out.Warnings)
+					}
+				} else if !strings.Contains(got, "(01) wb:why: ") || !strings.Contains(got, tc.want) {
+					t.Fatalf("want %q: %v", tc.want, out.Warnings)
+				}
+			}
+			added := &State{}
+			out, problems := Apply(added, `<wb:topic name="h">`+add(tc.why)+`</wb:topic>`, Env{})
+			check(added, out, problems)
+
+			modified := &State{}
+			mustApply(t, modified, `<wb:topic name="h">`+add("plain")+`</wb:topic>`)
+			out, problems = Apply(modified, `<wb:patch id="1"><wb:why>`+tc.why+`</wb:why></wb:patch>`, Env{})
+			check(modified, out, problems)
+
+			if got := changedViewWarnings(modified, modified); len(got) != 0 {
+				t.Fatalf("unchanged rationale relinted: %v", got)
+			}
+		})
+	}
+}
+
+func TestChangedViewWarningsItemRationaleSharesBudget(t *testing.T) {
+	view := "<ws:view>" + strings.Repeat("<v:bogus/>", 10) + "</ws:view>"
+	after := &State{
+		Topics: []TopicDoc{{Name: "one", Body: view}},
+		Items:  []Item{{ID: 1, Rationale: view}},
+	}
+	got := changedViewWarnings(&State{}, after)
+	if len(got) != 16 || !strings.HasPrefix(got[9], "topic one: ") || !strings.HasPrefix(got[10], "(01) wb:why: ") {
 		t.Fatalf("shared budget: %v", got)
 	}
 }
