@@ -69,11 +69,16 @@ func (s *Server) sidecarLeadPrompt(key string) bool {
 	return s.boardSidecarEnabled(strings.TrimSpace(key))
 }
 
-func (s *Server) executeGuide(root fs.FS) (string, error) {
-	part := "whiteboard-execute"
+// executeGuidePart names the whiteboard.execute guide part of the captured mode.
+func (s *Server) executeGuidePart() string {
 	if s.vanillaManual() {
-		part = "vanilla-whiteboard-execute"
+		return "vanilla-whiteboard-execute"
 	}
+	return "whiteboard-execute"
+}
+
+func (s *Server) executeGuide(root fs.FS) (string, error) {
+	part := s.executeGuidePart()
 	guide, err := wsrsrc.LoadPartFS(root, workflowManualPlaybookName, part)
 	if err != nil {
 		return "", fmt.Errorf("read whiteboard execute guide: %w", err)
@@ -147,6 +152,12 @@ func (s *Server) preferDiagramKey(key string) string {
 // tracker section; another playbook gets its whiteboard variants. Off knobs
 // return body unchanged.
 func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string, opts wsconfig.Options) (string, error) {
+	return applyKnobVariantsCollected(s, nil, rsrcRoot, name, body, whiteboardOn, trackerOn, key, opts)
+}
+
+// applyKnobVariantsCollected is applyKnobVariants with an optional part
+// collector, which marks each section appended to the workflow manual.
+func applyKnobVariantsCollected(s *Server, parts *preparePartCollector, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string, opts wsconfig.Options) (string, error) {
 	sidecar := name == workflowManualPlaybookName && s.sidecarLeadPrompt(key)
 	if sidecar {
 		whiteboardOn = false
@@ -182,7 +193,7 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 	if name == workflowManualPlaybookName && commandSyntaxEnabled(whiteboardOn, trackerOn) {
 		// Conditional tool guidance is outside the final embedded core flow.
 		// A top-level boundary keeps installed Review hashes identical to its wrapper.
-		body = strings.TrimRight(body, "\n") + "\n\n## Workflow tools"
+		body = parts.append(body, commandSyntaxPart, "## Workflow tools")
 		section, err := commandSyntaxManualSection(rsrcRoot)
 		if err != nil {
 			return "", err
@@ -207,18 +218,18 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 			if logEmoji {
 				section = injectWhiteboardRule(section, whiteboardLogEmojiRule)
 			}
-			body = strings.TrimRight(body, "\n") + "\n\n" + section
+			body = parts.append(body, "vanilla-whiteboard", section)
 		}
 		if trackerOn {
 			section, err := s.loadVanillaManualPart(rsrcRoot, "vanilla-tracker")
 			if err != nil {
 				return "", err
 			}
-			body = strings.TrimRight(body, "\n") + "\n\n" + section
+			body = parts.append(body, "vanilla-tracker", section)
 		}
 		return body, nil
 	}
-	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram, logEmoji, opts)
+	body, err := applyWhiteboardVariantsCollected(s, parts, rsrcRoot, name, body, whiteboardOn, preferDiagram, logEmoji, opts)
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +238,7 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 		if err != nil {
 			return "", err
 		}
-		body = strings.TrimRight(body, "\n") + "\n\n" + section
+		body = parts.append(body, trackerPlaybookName, section)
 	}
 	return body, nil
 }
@@ -237,6 +248,10 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 // another playbook returns body unchanged. The shared command syntax section
 // ahead of it is applyKnobVariants'.
 func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool, logEmoji bool, opts wsconfig.Options) (string, error) {
+	return applyWhiteboardVariantsCollected(s, nil, rsrcRoot, name, body, enabled, preferDiagram, logEmoji, opts)
+}
+
+func applyWhiteboardVariantsCollected(s *Server, parts *preparePartCollector, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool, logEmoji bool, opts wsconfig.Options) (string, error) {
 	if !enabled {
 		return body, nil
 	}
@@ -247,7 +262,7 @@ func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabl
 		if err != nil {
 			return "", err
 		}
-		body = strings.TrimRight(body, "\n") + "\n\n" + section
+		body = parts.append(body, whiteboardPlaybookName, section)
 	}
 	return body, nil
 }

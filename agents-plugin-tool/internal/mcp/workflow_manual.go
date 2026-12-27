@@ -507,7 +507,8 @@ func (s *Server) injectParallelWorktreeDirective(body string) string {
 
 // injectAtSectionEnd places block at the end of the section that heading
 // opens, before the next "### " or "## " heading; a body without heading
-// gets block appended so the text is never lost.
+// gets block appended so the text is never lost. Part marker lines directly
+// before that next heading stay with it (see preparePartCollector).
 func injectAtSectionEnd(body, heading, block string) string {
 	lines := strings.Split(body, "\n")
 	inSection := false
@@ -517,6 +518,9 @@ func injectAtSectionEnd(body, heading, block string) string {
 			continue
 		}
 		if inSection && (strings.HasPrefix(line, "### ") || strings.HasPrefix(line, "## ")) {
+			for i > 0 && isPreparePartMarker(lines[i-1]) {
+				i--
+			}
 			insert := strings.Split(strings.TrimRight(block, "\n")+"\n", "\n")
 			out := append(append(append([]string{}, lines[:i]...), insert...), lines[i:]...)
 			return strings.Join(out, "\n")
