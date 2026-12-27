@@ -120,7 +120,7 @@ async function whole(locator) {
     }
     if (!(await session.locator('#bcol').isVisible())) await session.locator('[data-cv-right="board"], #tabbar [data-tab="board"]').first().click();
     await session.evaluate(() => { window.brokerLive = {}; window.brokerSavedLive = window.brokerLive; });
-    const panel = session.locator('details.entry-panel[data-key]').filter({ has: session.locator('.d-max') }).first();
+    const panel = session.locator('div.entry-panel[data-key]').filter({ has: session.locator('.d-max') }).first();
     await panel.locator('.d-max').evaluate(b => b.click());
     await hostFrame.waitFor({ state: 'visible' });
     await tab.waitForFunction(() => document.querySelector('[data-ws-overlay-expanded]'));

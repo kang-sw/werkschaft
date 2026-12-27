@@ -118,7 +118,7 @@ const probe = () => {
       source: c.body.querySelector('iframe.doc-frame')?.getAttribute('data-srcdoc') || ''
     })));
     async function pinPanel(text) {
-      const button = f.locator('#r-board .wb-entry.panel:not(.historical) details.entry-panel > summary > .ppin').first();
+      const button = f.locator('#r-board .wb-entry.panel:not(.historical) div.entry-panel > .entry-panel-tools > .ppin').first();
       await button.click();
       await f.waitForFunction(text => {
         const cards = window.WsCards.list('panel'), c = cards[0];

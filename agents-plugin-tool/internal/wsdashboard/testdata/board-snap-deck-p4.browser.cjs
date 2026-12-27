@@ -8,7 +8,7 @@
 //    without mounting its body, updating .tophead in place, and hydrates cleanly
 //    when scrolled/jumped into view.
 // 3. Preserved inner invariants across collapse -> re-hydration (both without
-//    and with stashed SSE revision): loaded history rows, details[open], lazy
+//    and with stashed SSE revision): loaded history rows, open panel, lazy
 //    history gaps (.history-gap[data-lazy]).
 // 4. Strict exemptions: unpinned .bcard widgets (terminal, web, preview,
 //    explorer), #bgal-docked panes, active Overview Quick Look previewed far
@@ -102,10 +102,11 @@ function buildTopicHtml(i, opts = {}) {
       </div>
       ${extraRows}
       <div class="timeline-row" data-row="t${i}-r1">
-        <details class="entry-panel" data-key="panel-${i}"${opts.detailOpen ? ' open' : ''}>
-          <summary><span>Decision Record #${i} (${rev})</span></summary>
-          <div class="panel-body"><p class="rev-marker">${bodyNote}</p></div>
-        </details>
+        <div class="entry-panel" data-key="panel-${i}"${opts.detailOpen ? ' data-open' : ''}>
+          <button type="button" class="entry-panel-head" aria-expanded="${!!opts.detailOpen}"><span class="entry-recap">Decision Record #${i} (${rev})</span></button>
+          <span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="${!!opts.detailOpen}"></button></span>
+          <div class="doc-body entry-body"${opts.detailOpen ? '' : ' hidden'}><p class="rev-marker">${bodyNote}</p></div>
+        </div>
       </div>
       <div class="timeline-row" data-row="t${i}-r2">
         <div class="wb-entry" id="e${i}02">Latest timeline update for Topic ${i} (${rev})</div>
@@ -174,8 +175,8 @@ section.topic > .tophead > .tbar > .tname { flex: 1 1 auto; min-width: 0; overfl
 section.topic > .tophead > .tbar > .tstate { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font-weight: 600; }
 section.topic > .tophead > .tsub { padding: 2px 12px 6px; font-size: 12px; color: var(--wb-muted-fg); }
 section.topic > .tbody, section.topic > .topic-stream { padding: 6px 14px 10px; }
-details.entry-panel { border: 1px solid var(--wb-line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; background: color-mix(in srgb, var(--wb-bg) 60%, var(--wb-card)); }
-details.entry-panel > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+div.entry-panel { border: 1px solid var(--wb-line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; background: color-mix(in srgb, var(--wb-bg) 60%, var(--wb-card)); }
+div.entry-panel > .entry-panel-head { cursor: pointer; font-weight: 600; font-size: 13px; }
 .log-line { padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, var(--wb-line) 45%, transparent); font-size: 12.5px; }
 .tm-host { margin: 6px 0; padding: 8px 10px; border-radius: 6px; background: #0f172a; color: #e2e8f0; font: 12px/1.4 monospace; }
 iframe.doc-frame { width: 100%; border: 0; display: block; height: 0; }
@@ -330,23 +331,39 @@ function buildBootstrapScript(opts = {}) {
       function labelEditing() { return false; }
       function editing() { return false; }
       var openState = Object.create(null);
+      // The whiteboard's panel disclosure (stream.js), which this harness does not load.
+      window.wbPanel = {
+        isOpen: function (p) { return p.hasAttribute("data-open"); },
+        setOpen: function (p, on) {
+          if (p.hasAttribute("data-open") === !!on) return;
+          p.toggleAttribute("data-open", !!on);
+          p.querySelector(":scope > .entry-body").hidden = !on;
+          p.dispatchEvent(new Event("toggle"));
+        }
+      };
+      function wbPanelApi() { return window.wbPanel; }
+      function desktopShell() { return false; }
+      function forceResyncBoard() {}
+      function routerFrame() { return false; }
+      function routerFrameHeights() {}
+      var boardJsonActive = false;
       window.__p4Counters = { bindCapsuleNotes: 0, forgetOpen: 0 };
       function bindCapsuleNotes() { window.__p4Counters.bindCapsuleNotes++; }
       function forgetOpen(el) {
         if (!el || !el.querySelectorAll) return;
         window.__p4Counters.forgetOpen++;
-        q("details[data-key]", el).forEach(function (d) { delete openState[d.getAttribute("data-key")]; });
+        q("div.entry-panel[data-key]", el).forEach(function (d) { delete openState[d.getAttribute("data-key")]; });
       }
       function restoreOpen(el) {
         if (!el || !el.querySelectorAll) return;
-        q("details[data-key]", el).forEach(function (d) {
+        q("div.entry-panel[data-key]", el).forEach(function (d) {
           var dk = d.getAttribute("data-key");
-          if (Object.prototype.hasOwnProperty.call(openState, dk)) d.open = !!openState[dk];
+          if (Object.prototype.hasOwnProperty.call(openState, dk)) window.wbPanel.setOpen(d, !!openState[dk]);
         });
       }
       doc.addEventListener("toggle", function (e) {
         var d = e.target;
-        if (d && d.tagName === "DETAILS" && d.hasAttribute("data-key")) openState[d.getAttribute("data-key")] = !!d.open;
+        if (d && d.matches && d.matches("div.entry-panel[data-key]")) openState[d.getAttribute("data-key")] = d.hasAttribute("data-open");
       }, true);
       ${answerFns}
       function boardKeep() { return { h: { apply: function () {} }, scroller: function () { return $("bcol"); } }; }
@@ -373,12 +390,12 @@ function buildBootstrapScript(opts = {}) {
       function frameGraft() {}
       function frameKept() {}
 
-      // Minimal wbHistory stub with real capture/restore for .timeline-row & details[data-key]
+      // Minimal wbHistory stub with real capture/restore for .timeline-row & div.entry-panel[data-key]
       window.wbHistory = {
         bands: true,
         watch: function (t, cfg) {
           if (cfg && cfg.onChange) setTimeout(function () { cfg.onChange({ visible: true, rect: t.getBoundingClientRect() }); }, 0);
-          return function () {};
+          return { unwatch: function () {} };
         },
         init: function () {},
         prepare: function () {},
@@ -390,8 +407,8 @@ function buildBootstrapScript(opts = {}) {
               rows: Array.prototype.slice.call(h.querySelectorAll('.timeline-row')).map(function (r) {
                 return { id: r.getAttribute('data-row'), html: r.outerHTML };
               }),
-              folds: Array.prototype.slice.call(h.querySelectorAll('details[data-key]')).map(function (d) {
-                return [d.getAttribute('data-key'), !!d.open];
+              folds: Array.prototype.slice.call(h.querySelectorAll('div.entry-panel[data-key]')).map(function (d) {
+                return [d.getAttribute('data-key'), d.hasAttribute('data-open')];
               })
             };
           });
@@ -412,9 +429,9 @@ function buildBootstrapScript(opts = {}) {
             });
             if (!box || !box.classList || !box.classList.contains('closed')) {
               var foldMap = new Map(saved.folds || []);
-              Array.prototype.forEach.call(h.querySelectorAll('details[data-key]'), function (d) {
+              Array.prototype.forEach.call(h.querySelectorAll('div.entry-panel[data-key]'), function (d) {
                 var dk = d.getAttribute('data-key');
-                if (foldMap.has(dk)) d.open = !!foldMap.get(dk);
+                if (foldMap.has(dk)) window.wbPanel.setOpen(d, !!foldMap.get(dk));
               });
             }
           });
@@ -621,8 +638,8 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
       await page.screenshot({ path: path.join(SHOTS_DIR, '01-large-board-near-window-dark.png') });
     }
 
-    // 3. Preserved inner invariants (loaded history row, details[open], lazy history gap) + stashed SSE update
-    // First jump to topic-12, expand details[data-key="panel-12"], and append a loaded history row.
+    // 3. Preserved inner invariants (loaded history row, open panel, lazy history gap) + stashed SSE update
+    // First jump to topic-12, expand div.entry-panel[data-key="panel-12"], and append a loaded history row.
     await page.evaluate(() => {
       const t12 = document.getElementById('topic-12');
       window.WsBoardAnchor.select(t12, { smooth: false });
@@ -630,8 +647,8 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
     await waitFrames(page, 6);
     await page.evaluate(() => {
       const t12 = document.getElementById('topic-12');
-      const det = t12.querySelector('details[data-key="panel-12"]');
-      det.open = true;
+      const det = t12.querySelector('div.entry-panel[data-key="panel-12"]');
+      window.wbPanel.setOpen(det, true);
       const liveBox = t12.querySelector('.history-live');
       const loadedRow = document.createElement('div');
       loadedRow.className = 'timeline-row';
@@ -686,7 +703,7 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
     assert.ok(stashedCheck.headTitle.includes('[SSE v2]'), '.tophead updated in place for Overview/dial fidelity');
     assert.equal(stashedCheck.dataTh, 'rev-12-v2');
 
-    // Switch to light theme and jump back to topic-12 -> hydrates v2 + preserves details[open], loaded history row, and lazy gap!
+    // Switch to light theme and jump back to topic-12 -> hydrates v2 + preserves open panel, loaded history row, and lazy gap!
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'light');
       window.WsBoardAnchor.select(document.getElementById('topic-12'), { smooth: false });
@@ -695,14 +712,14 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
 
     const rehydrated = await page.evaluate(() => {
       const t12 = document.getElementById('topic-12');
-      const det = t12.querySelector('details[data-key="panel-12"]');
+      const det = t12.querySelector('div.entry-panel[data-key="panel-12"]');
       const loadedRow = t12.querySelector('.timeline-row[data-row="t12-loaded-extra"]');
       const lazyGap = t12.querySelector('.history-gap[data-lazy="1"]');
       const revMarker = t12.querySelector('.rev-marker');
       return {
         collapsed: t12.hasAttribute('data-wb-virtual'),
         hasStashed: window.WsBoardVirtual.hasStashed('topic-12'),
-        detailOpen: !!(det && det.open),
+        detailOpen: !!(det && det.hasAttribute('data-open')),
         hasLoadedRow: !!loadedRow,
         hasLazyGap: !!lazyGap,
         revText: revMarker ? revMarker.textContent : '',
@@ -710,7 +727,7 @@ test('Phase 4: O(1) ±2 topic virtualization, stashed SSE reconciliation, preser
     });
     assert.equal(rehydrated.collapsed, false, 'topic-12 hydrated on jump');
     assert.equal(rehydrated.hasStashed, false, 'stashed revision consumed on hydrate');
-    assert.equal(rehydrated.detailOpen, true, 'details[open] survived collapse + stashed SSE update + re-hydration');
+    assert.equal(rehydrated.detailOpen, true, 'open panel survived collapse + stashed SSE update + re-hydration');
     assert.equal(rehydrated.hasLoadedRow, true, 'loaded history row survived collapse + stashed SSE update + re-hydration');
     assert.equal(rehydrated.hasLazyGap, true, 'lazy history gap marker survived collapse + stashed SSE update + re-hydration');
     assert.ok(rehydrated.revText.includes('Fresh SSE revision v2'), 'hydrated body shows latest stashed server revision');
@@ -930,7 +947,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
       extra.setAttribute('data-row', 't13-nonstashed-loaded');
       extra.innerHTML = '<div class="wb-entry" id="e1399">Non-stashed loaded row</div>';
       liveBox.insertBefore(extra, liveBox.firstElementChild);
-      t13.querySelector('details.entry-panel').open = true;
+      window.wbPanel.setOpen(t13.querySelector('div.entry-panel'), true);
       window.__p4SetOpenState('panel-13', true);
       // Move away so topic-13 and topic-10 collapse
       window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: false });
@@ -970,7 +987,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
         replacedNode: t13After !== t13Before,
         collapsedAfter: t13After.hasAttribute('data-wb-virtual'),
         hasLoadedRow: !!t13After.querySelector('[data-row="t13-nonstashed-loaded"]'),
-        detailOpen: !!t13After.querySelector('details.entry-panel')?.open,
+        detailOpen: !!t13After.querySelector('div.entry-panel')?.hasAttribute('data-open'),
         topicScrollRange: t13After.scrollHeight - t13After.clientHeight,
         rev: t13After.getAttribute('data-th'),
       };
@@ -983,7 +1000,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     assert.equal(nonStashedCheck.replacedNode, true, '(b) morphBoard took the non-stashed replacement branch');
     assert.equal(nonStashedCheck.collapsedAfter, false);
     assert.equal(nonStashedCheck.hasLoadedRow, true, '(b) loaded history row preserved on non-stashed SSE replacement');
-    assert.equal(nonStashedCheck.detailOpen, true, '(b) details[open] preserved on non-stashed SSE replacement');
+    assert.equal(nonStashedCheck.detailOpen, true, '(b) open panel preserved on non-stashed SSE replacement');
     assert.equal(nonStashedCheck.topicScrollRange, 0, '(b) updated topic stays full-height on the free canvas');
     assert.equal(nonStashedCheck.rev, 'rev-13-nonstash-v2');
 
@@ -1028,7 +1045,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
     await page.evaluate(() => {
       const t16 = document.getElementById('topic-16');
       window.WsBoardAnchor.select(t16, { smooth: false });
-      t16.querySelector('details.entry-panel').open = true;
+      window.wbPanel.setOpen(t16.querySelector('div.entry-panel'), true);
       window.__p4SetOpenState('panel-16', true);
       window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: false });
     });
@@ -1052,7 +1069,7 @@ test('Phase 4 review regressions: state-filter survival, non-stashed SSE state, 
         collapsedBefore,
         forgetRan: forgetAfter > forgetBefore,
         isClosed: t16.classList.contains('closed'),
-        detailOpen: !!t16.querySelector('details.entry-panel')?.open,
+        detailOpen: !!t16.querySelector('div.entry-panel')?.hasAttribute('data-open'),
       };
     }, closedHtml);
     assert.equal(closeCheck.collapsedBefore, true);

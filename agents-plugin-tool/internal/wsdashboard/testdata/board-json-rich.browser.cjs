@@ -253,13 +253,13 @@ const [base, controls] = process.argv.slice(2);
     await open('sheet');
     const panel = page.locator('#p1');
     await panel.locator('iframe').waitFor();
-    await panel.locator('summary > .d-max').click();
+    await panel.locator('.entry-panel-tools > .d-max').click();
     await page.waitForFunction(() => document.querySelector('#p1')?.hasAttribute('data-max'));
     await page.evaluate(() => {
       const shell = document.querySelector('#p1'), frame = shell.querySelector('iframe');
       const b = shell.getBoundingClientRect();
       window.sheet = {shell,frame,w:b.width,h:b.height,loads:0,view:frame.contentWindow,
-        section:shell.closest('section.topic'),max:shell.querySelector('summary > .d-max')};
+        section:shell.closest('section.topic'),max:shell.querySelector('.entry-panel-tools > .d-max')};
       frame.addEventListener('load', () => sheet.loads++);
     });
     await delta('append');
@@ -295,7 +295,7 @@ const [base, controls] = process.argv.slice(2);
         patched:s.patched-sheet.stats.patched,mutations:s.mutations-sheet.stats.mutations,
         pending:wbPill.pending,loads:sheet.loads,entry:sheet.shell.closest('[data-entry]').id,
         retained:sheet.shell.closest('section.topic') === sheet.section &&
-          sheet.max === sheet.shell.querySelector('summary > .d-max') &&
+          sheet.max === sheet.shell.querySelector('.entry-panel-tools > .d-max') &&
           sheet.next.wbOld === sheet.frame && sheet.view === sheet.frame.contentWindow};
     });
     const publishedSheet = await fetch(controls+'?op=source');
@@ -315,7 +315,7 @@ const [base, controls] = process.argv.slice(2);
     await page.locator('#e1').waitFor({state:'attached'});
     await page.locator('#e1 .entry-body iframe').waitFor({state:'attached'});
     assert.equal(await page.locator('#e1').evaluate(el => {
-      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
+      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open || p.matches('div.entry-panel:not([data-open])')) return false;
       return true;
     }), true, 'historical version deep link opens its disclosure ancestors');
     await unique();
@@ -419,7 +419,7 @@ const [base, controls] = process.argv.slice(2);
     await page.evaluate(() => { location.hash = '#e1'; });
     await page.locator('#e1').waitFor({state:'attached'});
     assert.equal(await page.locator('#e1').evaluate(el => {
-      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open) return false;
+      for (let p=el;p;p=p.parentElement) if (p.tagName==='DETAILS' && !p.open || p.matches('div.entry-panel:not([data-open])')) return false;
       const fold=el.closest('.wb-lfold');
       return !fold || fold.getAttribute('data-sys') !== '0';
     }), true, 'deep link unfolds the deferred system event');

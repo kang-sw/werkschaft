@@ -60,7 +60,7 @@ check('history events fired after sliced fill',loads>=27,true);
 var prior=loads;histories.forEach(function(h){h._wbHistoryObserver.fn();h._wbHistoryObserver.fn();});flush();flush();
 check('settled resize does not add rows or notifications',loads,prior);
 // A pending frame stays the final admitted row; repeated resize reports share one rAF.
-var panel='<article class="wb-entry panel" id="e12" data-entry="e12"><details class="entry-panel" open><iframe class="doc-frame"></iframe></details></article>';
+var panel='<article class="wb-entry panel" id="e12" data-entry="e12"><div class="entry-panel" data-open><div class="entry-body"><iframe class="doc-frame"></iframe></div></div></article>';
 h=board(gap(row(11,600)+row(12,500,panel)+row(13,100),true)+row(14,50));window.wbHistory.init(document);
 flush();
 check('unknown height returns speculative older rows',liveIDs(h),['e12','e13','e14']);

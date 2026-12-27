@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const gallerySrc = fs.readFileSync(path.join(__dirname, '../assets/gallery.js'), 'utf8');
+const schedulerSrc = require('./scheduler-source.cjs')();
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const panelSrc = fs.readFileSync(path.join(__dirname, '../assets/panelcard.js'), 'utf8');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
@@ -295,12 +296,13 @@ function makePanelHTML({ topic = 'alpha', topicTitle = 'Alpha Topic', panelId = 
       ? `<iframe class="doc-frame" data-doc="${topic}:${entryId}" data-doc-key="${topic}:${panelId}" data-topic="${topic}" data-entry="${entryId}" data-relay="1" sandbox="allow-scripts" data-srcdoc="${esc(srcdoc)}" title="Doc ${panelId}"></iframe>`
       : `<div class="doc-frame" data-doc="${topic}:${entryId}" data-doc-key="${topic}:${panelId}" data-topic="${topic}" data-entry="${entryId}" data-relay="1" data-sandbox="allow-scripts" data-srcdoc="${esc(srcdoc)}" title="Doc ${panelId}"></div>`;
   }
-  const maxBtns = hasBody ? `<button type="button" class="ibtn d-max"></button><button type="button" class="ibtn d-min"></button><span class="pchev"></span>` : '';
+  const maxBtns = hasBody ? `<button type="button" class="ibtn d-max"></button><button type="button" class="ibtn d-min"></button><button type="button" class="pchev" aria-expanded="true"></button>` : '';
   const bodyHTML = hasBody ? `<div class="doc-body entry-body">${frameTag}</div>` : '';
   return `<article class="wb-entry panel${historical ? ' historical' : ''}" id="${entryId}" data-entry="${entryId}" data-kind="panel" data-panel="${panelId}">`
-    + `<details class="entry-panel${hasBody ? '' : ' msg'}" data-key="entry:${entryId}"${historical ? '' : ` id="${panelId}"`} open>`
-    + `<summary><span class="entry-recap">${recap}</span><span class="pmeta"><span class="pfver">${ver}</span></span>${maxBtns}</summary>`
-    + `${bodyHTML}</details></article>`;
+    + `<div class="entry-panel${hasBody ? '' : ' msg'}" data-key="entry:${entryId}"${historical ? '' : ` id="${panelId}"`}${hasBody ? ' data-open' : ''}>`
+    + `<button type="button" class="entry-panel-head" aria-expanded="${hasBody}"><span class="entry-recap">${recap}</span><span class="pmeta"><span class="pfver">${ver}</span></span></button>`
+    + `<span class="entry-panel-tools">${maxBtns}</span>`
+    + `${bodyHTML}</div></article>`;
 }
 
 function makeTopicEl(makeEl, topic, title, articlesHTML) {
@@ -348,6 +350,7 @@ function boot({ initialHTML = [], stored = null, historyFetch = null } = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(schedulerSrc, ctx);
   vm.runInContext(gallerySrc, ctx);
   vm.runInContext(cardsSrc, ctx);
   vm.runInContext(panelSrc, ctx);
@@ -383,7 +386,7 @@ function boot({ initialHTML = [], stored = null, historyFetch = null } = {}) {
   return { ctx, document, makeEl, board, storage, mountCalls, jumps };
 }
 
-test('.ppin injects only on current HasBody panels and toggles pin without toggling details', () => {
+test('.ppin injects only on current HasBody panels and toggles pin without toggling the panel', () => {
   const { makeEl } = createDOM();
   const topic = makeTopicEl(makeEl, 'alpha', 'Alpha', [
     makePanelHTML({ panelId: 'p1', entryId: 'e1', hasBody: true, historical: false }),
@@ -396,11 +399,11 @@ test('.ppin injects only on current HasBody panels and toggles pin without toggl
   const histArt = board.querySelector('#e0');
   const msgArt = board.querySelector('#e2');
 
-  const ppin = currentArt.querySelector('details.entry-panel > summary > .ppin');
+  const ppin = currentArt.querySelector('.entry-panel > .entry-panel-tools > .ppin');
   assert.ok(ppin, 'current HasBody panel gets .ppin');
-  const summary = currentArt.querySelector('details.entry-panel > summary');
-  const dmax = summary.querySelector('.d-max');
-  assert.equal(summary.children.indexOf(ppin) + 1, summary.children.indexOf(dmax), '.ppin is placed right before .d-max');
+  const tools = currentArt.querySelector('.entry-panel > .entry-panel-tools');
+  const dmax = tools.querySelector('.d-max');
+  assert.equal(tools.children.indexOf(ppin) + 1, tools.children.indexOf(dmax), '.ppin is placed right before .d-max');
   assert.equal(ppin.getAttribute('aria-pressed'), 'false');
 
   assert.equal(histArt.querySelector('.ppin'), null, 'historical panel does NOT get .ppin');
@@ -409,7 +412,7 @@ test('.ppin injects only on current HasBody panels and toggles pin without toggl
   // Click .ppin -> default prevented, propagation stopped, card pinned once
   const ev = { type: 'click', target: ppin };
   ppin.dispatchEvent(ev);
-  assert.equal(ev.defaultPrevented, true, 'clicking .ppin prevents details toggle');
+  assert.equal(ev.defaultPrevented, true, 'clicking .ppin prevents the panel toggle');
   assert.equal(ev.stopped, true, 'clicking .ppin stops propagation');
   assert.equal(ctx.WsCards.list('panel').length, 1);
   assert.equal(ctx.WsCards.list('panel')[0].pinned, 1);
@@ -839,9 +842,9 @@ test('WsCards.decorate(wbHistoryEl) resolves enclosing topic via closest(), inje
 
   const histPpin = wbHistoryEl.querySelector('#e_hist_cur .ppin');
   assert.ok(histPpin, 'current HasBody panel inside .wb-history receives .ppin');
-  const histSummary = wbHistoryEl.querySelector('#e_hist_cur details.entry-panel > summary');
-  const histDmax = histSummary.querySelector('.d-max');
-  assert.equal(histSummary.children.indexOf(histPpin) + 1, histSummary.children.indexOf(histDmax), '.ppin placed right before .d-max');
+  const histTools = wbHistoryEl.querySelector('#e_hist_cur .entry-panel > .entry-panel-tools');
+  const histDmax = histTools.querySelector('.d-max');
+  assert.equal(histTools.children.indexOf(histPpin) + 1, histTools.children.indexOf(histDmax), '.ppin placed right before .d-max');
   assert.equal(histPpin.getAttribute('aria-pressed'), 'false');
   assert.equal(wbHistoryEl.querySelector('#e_hist_old .ppin'), null, 'historical panel inside .wb-history does NOT get .ppin');
   assert.equal(wbHistoryEl.querySelector('#e_hist_msg .ppin'), null, 'recap-only (.msg) panel inside .wb-history does NOT get .ppin');
@@ -969,10 +972,8 @@ test('wbhistoryload in dashboard-frames.js and adopted(n)/swap in dashboard-boar
 });
 
 test('dashboard-board.css fills maximized panel frames including direct ws-view documents', () => {
-  assert.match(boardCssSrc, /details\.entry-panel\[open\]\[data-max\] \{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;[^}]*\}/);
-  assert.match(boardCssSrc, /details\.entry-panel\[open\]\[data-max\]::details-content \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*\}/);
-  assert.match(boardCssSrc, /details\.entry-panel\[open\]\[data-max\] > summary \{\s*flex:\s*0 0 auto;\s*\}/);
-  assert.match(boardCssSrc, /details\.entry-panel\[open\]\[data-max\] > :not\(summary\):not\(\.doc-body\) \{\s*flex:\s*0 0 auto;\s*\}/);
-  assert.match(boardCssSrc, /details\.entry-panel\[open\]\[data-max\] > \.doc-body \{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0;[^}]*margin:\s*0;[^}]*padding:\s*0;[^}]*border-left:\s*0;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;[^}]*\}/);
-  assert.match(boardCssSrc, /details\.entry-panel\[open\]\[data-max\] > \.doc-body > \.mockup-wrap \{[^}]*flex:\s*1 1 0;[^}]*height:\s*100%;[^}]*min-height:\s*0;[^}]*max-height:\s*none;[^}]*resize:\s*none;[^}]*border:\s*0;[^}]*border-radius:\s*0;[^}]*\}/);
+  assert.match(boardCssSrc, /\n\.entry-panel\[data-max\] \{[^}]*overflow:\s*hidden;[^}]*grid-template-rows:[^;}]*minmax\(0, 1fr\) auto;[^}]*\}/);
+  assert.match(boardCssSrc, /\n\.entry-panel\[data-max\] > \.entry-body\.doc-body \{[^}]*min-height:\s*0;[^}]*margin:\s*0;[^}]*padding:\s*0;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;[^}]*\}/);
+  assert.match(boardCssSrc, /\n\.entry-panel\[data-max\] > \.entry-body > \.mockup-wrap \{[^}]*flex:\s*1 1 0;[^}]*height:\s*100%;[^}]*min-height:\s*0;[^}]*max-height:\s*none;[^}]*resize:\s*none;[^}]*border:\s*0;[^}]*border-radius:\s*0;[^}]*\}/);
+  assert.match(boardCssSrc, /\n\.entry-panel\[data-max\] > \.entry-body > \.doc-frame \{[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*height:\s*100% !important;[^}]*max-height:\s*none;[^}]*\}/);
 });

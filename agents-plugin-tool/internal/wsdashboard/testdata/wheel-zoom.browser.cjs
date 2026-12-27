@@ -177,7 +177,7 @@ async function getPreviewFrame(page) {
     const art = document.createElement('article');
     art.className = 'wb-entry panel';
     art.dataset.panel = 'zoom-panel';
-    art.innerHTML = '<details class="entry-panel" open><summary><span class="entry-recap">Zoom panel</span></summary><div class="doc-body"><div class="doc-frame mockup-frame" data-doc-key="zoom-mockup" data-mockup-src="/frame?mockup" data-sandbox="allow-scripts"></div></div></details>';
+    art.innerHTML = '<div class="entry-panel" data-open><button type="button" class="entry-panel-head" aria-expanded="true"><span class="entry-recap">Zoom panel</span></button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="doc-body entry-body"><div class="doc-frame mockup-frame" data-doc-key="zoom-mockup" data-mockup-src="/frame?mockup" data-sandbox="allow-scripts"></div></div></div>';
     document.querySelector('#r-board section.topic').appendChild(art);
     window.panelCard = WsPanelCard.toggle('zoom-panel', 'wheel', art);
     window.panelCard.show();

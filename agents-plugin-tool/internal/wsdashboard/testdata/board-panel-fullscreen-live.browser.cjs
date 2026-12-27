@@ -19,7 +19,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     await page.locator('section.topic[data-topic="fullscreen-repro"]').evaluate(el => window.WsBoardAnchor.select(el, { smooth: false }));
     await page.locator('#p1 iframe').waitFor();
     const panel = page.locator('#p1');
-    await panel.locator('summary > .d-max').click();
+    await panel.locator('.entry-panel-tools > .d-max').click();
     const source = await (await panel.locator('iframe').elementHandle()).contentFrame();
     await source.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
     await source.evaluate(() => {
@@ -103,7 +103,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
         const p = document.querySelector('#p1'), f = p?.querySelector('.doc-frame-next');
         return p?.dataset.key === 'entry:e' + v && f?.wbShowing;
       }, version).catch(async err => {
-        console.error('stage state', await page.evaluate(() => ({ key: document.querySelector('#p1')?.dataset.key, same: sheetProbe.shell === document.querySelector('#p1'), max: document.querySelector('#p1')?.hasAttribute('data-max'), frames: [...document.querySelectorAll('#p1 .doc-frame')].map(f => ({ tag: f.tagName, key: f.dataset.docKey, next: f.wbNext, showing: f.wbShowing, classes: f.className })), callbacks: revealGate.callbacks.length, removals: sheetProbe.removals, panels: [...document.querySelectorAll('details.entry-panel')].map(p => [p.id,p.dataset.key]), updated: document.body.textContent.includes('Updated panel'), held: [...document.querySelectorAll('[data-board-held]')].map(n => n.dataset.topic), pending: document.querySelector('#board-pending')?.outerHTML })));
+        console.error('stage state', await page.evaluate(() => ({ key: document.querySelector('#p1')?.dataset.key, same: sheetProbe.shell === document.querySelector('#p1'), max: document.querySelector('#p1')?.hasAttribute('data-max'), frames: [...document.querySelectorAll('#p1 .doc-frame')].map(f => ({ tag: f.tagName, key: f.dataset.docKey, next: f.wbNext, showing: f.wbShowing, classes: f.className })), callbacks: revealGate.callbacks.length, removals: sheetProbe.removals, panels: [...document.querySelectorAll('div.entry-panel')].map(p => [p.id,p.dataset.key]), updated: document.body.textContent.includes('Updated panel'), held: [...document.querySelectorAll('[data-board-held]')].map(n => n.dataset.topic), pending: document.querySelector('#board-pending')?.outerHTML })));
         throw err;
       });
       pending.push(await panel.locator('.doc-frame-next').elementHandle());
@@ -176,8 +176,8 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
       const old = await panel.locator('iframe:not(.doc-frame-next)').elementHandle();
       const pair = await stage.evaluate(f => ({ key: f.dataset.docKey, srcdoc: f.dataset.srcdoc }));
       assert.equal(await stage.evaluate(f => !f.wbShowing && f.wbNext), true, 'load gate precedes reveal');
-      if (exit === 'Escape') await page.locator('#p1 > summary .d-min').press('Escape');
-      else await page.locator('#p1 > summary .d-min').click();
+      if (exit === 'Escape') await page.locator('#p1 > .entry-panel-tools > .d-min').press('Escape');
+      else await page.locator('#p1 > .entry-panel-tools > .d-min').click();
       await page.waitForFunction(() => !document.querySelector('#p1').hasAttribute('data-max'));
       assert.equal(await stage.evaluate(f => f.isConnected && f.wbNext), true, exit + ' keeps the admitted replacement pending');
       assert.equal(await stage.evaluate(f => f.style.width), '', 'exit releases fullscreen width before reveal');
@@ -196,7 +196,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
       assert.deepEqual(await panel.locator('iframe').evaluate(f => ({ key: f.dataset.docKey, srcdoc: f.dataset.srcdoc })), pair, 'ordinary panel shows the admitted identity pair');
       const promoted = await (await panel.locator('iframe').elementHandle()).contentFrame();
       assert.ok((await promoted.locator('body').innerText()).startsWith('Version ' + version + '.'), 'ordinary panel shows the new document');
-      await panel.locator('summary > .d-max').click();
+      await panel.locator('.entry-panel-tools > .d-max').click();
       await page.waitForFunction(() => document.querySelector('#p1').hasAttribute('data-max'));
       assert.equal(await stage.evaluate(f => f.isConnected && !f.classList.contains('doc-frame-next')), true, 'reopen without a board event keeps the promoted iframe');
       assert.equal(await panel.locator('iframe').count(), 1);

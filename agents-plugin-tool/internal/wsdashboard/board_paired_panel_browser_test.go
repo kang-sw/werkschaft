@@ -22,11 +22,11 @@ import (
 
 // TestBoardPairedPanelBrowser drives a paired reply card (a div.entry-panel
 // with its head button, tools, reply band and body) in the dashboard-hosted
-// board beside an unpaired <details> panel: the head fold persists across a
+// board beside an unpaired panel of the same markup: the head fold persists across a
 // live re-render and a reload, the reply band stays shown while folded, the
 // body frame mounts lazily on expand, the zoom group shows only while open,
 // and the d-max sheet survives an unchanged and a changed live update and
-// returns through d-min. The unpaired panel keeps its details behavior.
+// returns through d-min. The unpaired panel folds and maximizes the same way.
 func TestBoardPairedPanelBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

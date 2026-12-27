@@ -23,7 +23,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     async function prepClosed(entryID) {
       await page.evaluate(id => {
         const d = document.querySelector('[id="' + id + '"] > .entry-panel');
-        if (d) { d.open = false; d.classList.remove('flash'); }
+        if (d) { window.wbPanel.setOpen(d, false); d.classList.remove('flash'); }
       }, entryID);
     }
     async function checkLanded(entryID, wantTopic) {
@@ -33,7 +33,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
         const sec = a && a.closest('section.topic');
         const r = d && d.getBoundingClientRect();
         return d && {
-          open: d.open,
+          open: d.hasAttribute('data-open'),
           flash: d.classList.contains('flash'),
           topic: sec?.getAttribute('data-topic') || '',
           filtered: !!sec?.hasAttribute('data-state-filtered'),
