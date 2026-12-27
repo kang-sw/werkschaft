@@ -3,7 +3,7 @@ title: "갤러리 풍경: 지구 어느 곳이든 골라 바로 만들기"
 related:
   261227-chore-frontend-builder-rust-toolchain: owned by Main, on develop. Main decides after T2
 sage-review-design: completed
-sage-review-design-reviewed: 9979a8aa1202997e
+sage-review-design-reviewed: 45dac4ddc6b69a80
 ---
 # Epic: Gallery scenery, pick any place on Earth and generate it
 
@@ -26,6 +26,8 @@ This epic replaces the epic of the invented world, (236)=a. The old tickets are 
 
 - bf1f94adde (2026-12-26, commit): "Ground id meadow (the old lake) is gone; DEFAULT_GROUND_ID, the first picker entry and the manager default are pasture. The companion stage keeps its own meadow preset." — bearing: constrains
 - 261226-feat-gallery-scenery-finished-scenes-landing (2026-12-26, commit): "Ticket-only move to .done. The close accepted the clean receipt for reviewed head 7d26871c08." — bearing: supports
+- 3d0a83dddc (2026-12-27, commit): "The sketch is a separate discriminated stage. Consumers get geometry, classifications and credits without transport keys or raw source tags." — bearing: constrains
+- 226e75ff57 (2026-12-28, commit): "Merged via linear_docs after 2-minute develop-commit hold for 구현 A/B worker spawns; pre_review omitted per pure-docs hand-over." — bearing: supports
 - b0e56309c0 (2026-12-05, commit): "Keep visibility and WebGL ownership in the host so the sky remains independent of ground selection and Phase 2 can mount lazily." — bearing: constrains
 
 ## Route Facts
@@ -35,7 +37,7 @@ This epic replaces the epic of the invented world, (236)=a. The old tickets are 
 | scope.span | multi-file | `agents-plugin-tool/frontend/src/scenery/` and `agents-plugin-tool/internal/wsdashboard/` |
 | scope.surface | cross-module | gallery, worker, daemon fetch and cache, offline files |
 | scope.new_public_symbol | yes | place-data HTTP endpoint and command line tool |
-| scope.new_type_contract | yes | neutral place file consumed by climate and ground |
+| scope.new_type_contract | yes | neutral place file consumed by climate and ground; `agents-plugin-tool/frontend/src/scenery/earth/place.ts#L24-L32` defines `HeightGrid` on `cc98bb88f0` |
 | scope.test_surface | new-files | new reader and fetch fixtures plus existing `scenery_picker_browser_test.go` |
 | complexity.reuse_points | confirmed | `ground-registry.ts#L53-L71`, `scenery_pack_routes.go#L14-L21`, scratch `7d74e01fb4` |
 | complexity.side_effect_risk | high | user-triggered network, disk eviction and concurrent scene preparation |
@@ -72,6 +74,8 @@ Not written yet, title only:
 10. Planned: Bridges and tunnel mouths. After 7 and 9.
 11. Planned: Picking a place, search by position and direction, settling, cancellation, soft replacement, camera and missing data. Map, coordinates and capital list after 1. Show and verify sketch search after ground Phase 1. Final camera after 3 and 6 to 10.
 12. Planned: Switch on the real screen, measurement on real machines. After all others.
+
+**Land-light start record (2026-12-28).** Owner (361)=a confirmed the nine technical items in `261228-feat-scenery-earth-land-light` and approved its promotion and start. That child has no implementation prerequisite; ground Phase 1 pictures and light Phase 2 consume its result. The climate branch `impl/develop/gills-area-mop` records Phase 1 at `00d4fce343` and Phase 2 at `91b7f08c44`, with Phase 3 still waiting for W1 round 2; those branch results are not landed on this review base (`cc98bb88f0`). They are not inputs to land light. The land-light Result still needs both CPU host measurements; Mac work waits for the lead's word. Evidence: the land-light Decisions and Phase 1; this epic's children 3, 5 and 5a; climate branch ticket Results.
 
 T1 decided the method. The heavy scene is drawn once from the fixed eye, kept as a picture in layers and only lit again in every frame. Near plants, water and passing things stay live. Its memory does not fit yet. Phase 2 of the trees child settles that before children 7 to 10 fix their budgets.
 
