@@ -659,7 +659,14 @@
       }
     },
     "261227-feat-daemon-early-health-and-shell-splash": {
-      "registered_at": "2026-12-27T05:17:08Z"
+      "registered_at": "2026-12-27T05:17:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T05:51:26Z"
+      }
     },
     "261227-feat-exec-locked-and-list-cross-host-queue-line": {
       "registered_at": "2026-12-27T00:57:17Z",
