@@ -1,6 +1,6 @@
 // Makes the place file of one look from map and height tiles on this disk, without
 // any network. It runs in Node only and is no entry of the browser build.
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -35,7 +35,7 @@ export type ExportStats = {
   fileBytes: number; credits: Place['credits'];
 };
 
-const { bodyBytes, metadataBytes, tileBytes, expandedBytes } = services.limits;
+const { bodyBytes, metadataBytes, tileBytes, expandedBytes, requestSeconds } = services.limits;
 /** A gzip file of nothing: header, one empty block and trailer. */
 const emptyGzip = 20;
 
@@ -136,14 +136,34 @@ function expand(file: Uint8Array, path: string): Uint8Array {
   return bytes;
 }
 
-/** Pixels of a lossless WebP image that decodeHeights has checked. dwebp writes them unchanged. */
-export const dwebpPixels: PixelDecoder = async bytes => {
+/**
+ * Pixels of a lossless WebP image that decodeHeights has checked. dwebp writes them unchanged.
+ * It runs beside this process, which feeds and drains it, and is killed if it does not finish.
+ */
+export const dwebpPixels: PixelDecoder = async (bytes, signal) => {
+  signal.throwIfAborted();
   const head = 'P7\nWIDTH 512\nHEIGHT 512\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n', size = head.length + 512 * 512 * 4;
-  const { error, status, signal, stdout, stderr } = spawnSync('dwebp', ['-pam', '-quiet', '-o', '-', '--', '-'], { input: bytes, maxBuffer: size, windowsHide: true });
-  if (error) throw new Error(isAbsent(error) ? 'dwebp is needed to read heights, but it is not on the PATH' : `dwebp failed: ${error.message}`, { cause: error });
-  if (status !== 0) throw new Error(`dwebp failed with ${signal ?? `status ${status}`}: ${stderr.toString().trim().slice(0, 200)}`);
-  if (stdout.length !== size || stdout.toString('latin1', 0, head.length) !== head) throw new Error('dwebp gave another kind of image');
-  return stdout.subarray(head.length);
+  return new Promise((resolve, reject) => {
+    let inputError: Error | undefined;
+    const options = { encoding: 'buffer', maxBuffer: size, windowsHide: true, signal, timeout: requestSeconds * 1000, killSignal: 'SIGKILL' } as const;
+    const child = execFile('dwebp', ['-pam', '-quiet', '-o', '-', '--', '-'], options, (error, stdout, stderr) => {
+      const fail = (message: string, cause: Error | null = error) => reject(new Error(message, { cause }));
+      // An abort only asks the child to end.
+      if (error) child.kill('SIGKILL');
+      if (signal.aborted) reject(signal.reason);
+      // A string names a failure of this process, a number is the status of dwebp.
+      else if (error && isAbsent(error)) fail('dwebp is needed to read heights, but it is not on the PATH');
+      else if (typeof error?.code === 'string') fail(`dwebp failed: ${error.message}`);
+      else if (error?.killed) fail(`dwebp failed: it did not finish within ${requestSeconds} seconds`);
+      else if (error) fail(`dwebp failed with ${error.signal ?? `status ${error.code}`}: ${stderr.toString().trim().slice(0, 200)}`);
+      else if (inputError) fail(`dwebp failed: ${inputError.message}`, inputError);
+      else if (stdout.length !== size || stdout.toString('latin1', 0, head.length) !== head) fail('dwebp gave another kind of image');
+      else resolve(stdout.subarray(head.length));
+    });
+    // There is no stdin if the process could not be started. A decoder that stops early breaks the pipe.
+    child.stdin?.on('error', error => { inputError = error; });
+    child.stdin?.end(bytes);
+  });
 };
 
 /** Reads a whole file, but refuses a larger one before anything is allocated. */

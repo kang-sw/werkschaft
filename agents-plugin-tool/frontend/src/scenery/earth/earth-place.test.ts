@@ -220,3 +220,10 @@ test('dwebp gives the pixels of a real tile unchanged and fails on a broken one'
   assert.ok(found.equals(expected));
   await assert.rejects(dwebpPixels(image.subarray(0, 5000), signal), /^Error: dwebp failed/);
 });
+
+test('an abort ends a decode that has started', async () => {
+  const stop = new AbortController(), reason = new Error('enough');
+  const decoding = dwebpPixels(fixture('height-11-1754-795.webp'), stop.signal);
+  stop.abort(reason);
+  await assert.rejects(decoding, error => error === reason);
+});
