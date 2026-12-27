@@ -447,10 +447,20 @@ func (c *conv) routerLoop() {
 		}
 		c.r.mu.Unlock()
 	}()
+	// Arm the first holder scan once when holders are configured: a router
+	// turn launched before startup scan completes defers startProcessOnce
+	// until r.scanned closes, then clears the channel so the loop never spins.
+	var scannedC <-chan struct{}
+	if c.r.opts.Holders != nil {
+		scannedC = c.r.scanned
+	}
 	for !c.silent.revoked.Load() {
 		select {
 		case fn := <-c.reqs:
 			fn()
+		case <-scannedC:
+			scannedC = nil
+			c.startRouterTurn()
 		case <-c.inboxC:
 			c.startRouterTurn()
 		case ev, ok := <-c.events:
@@ -481,6 +491,9 @@ func (c *conv) routerLoop() {
 func (c *conv) startRouterTurn() {
 	s := c.silent
 	if s.prompt == "" || c.turn || c.closedMirror.Load() || s.revoked.Load() || c.degenerationTeardownActive() || c.piEffortTeardownActive() {
+		return
+	}
+	if c.r.opts.Holders != nil && !c.r.scanDone() {
 		return
 	}
 	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {

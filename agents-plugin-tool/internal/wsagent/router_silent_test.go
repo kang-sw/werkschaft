@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -592,4 +593,156 @@ func TestRouterExploreAttachmentOnlyLaunch(t *testing.T) {
 	silentReceipt(t, ch, id, TurnDone, "a type error")
 	r.closeRouterExplore(id)
 	f.quiet(t)
+}
+
+func newGatedScanSilentFixture(t *testing.T) (*silentFixture, func()) {
+	t.Helper()
+	store := admissionStore(t)
+	fh := newFakeHolders(t)
+	scanEntered := make(chan struct{})
+	scanRelease := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	fh.scanHook = func() {
+		enterOnce.Do(func() {
+			close(scanEntered)
+			<-scanRelease
+		})
+	}
+	release := func() { releaseOnce.Do(func() { close(scanRelease) }) }
+	h, got := agentHarness(t, func(o *Options) {
+		reg := o.Backends[BackendClaude]
+		reg.LeadProfile = "lead-claude"
+		reg.PermissionModes = []string{"auto", "default"}
+		o.Backends[BackendClaude] = reg
+		o.Holders = fh
+		o.LeadKeys = &fakeLeadKeys{}
+		o.WorkerDirectTools = func(string, string, string, []string, PermissionLevel, bool, WorkerToolExposure) ([]string, error) {
+			return nil, errors.New("ordinary discovery requires a registered session")
+		}
+		o.ChildMailStore = func() wsmailbox.Store { return store }
+	})
+	// Registered after agentHarness so LIFO cleanup releases the scan before
+	// runner.Close waits for the startup goroutine.
+	t.Cleanup(release)
+	wstestutil.WaitSignal(t, "startup holder scan entered", scanEntered)
+	st, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{Model: "claude-large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead := h.runner.resident(st.ID).record()
+	return &silentFixture{h, lead, got}, release
+}
+
+func TestRouterExploreDefersStartUntilHolderScanCompletes(t *testing.T) {
+	t.Run("starts once after scan release", func(t *testing.T) {
+		f, releaseScan := newGatedScanSilentFixture(t)
+		id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := f.runner.resident(id)
+		if c == nil {
+			t.Fatal("missing resident explorer")
+		}
+		// Drive an explicit inbox wake and loop barrier while the scan is held
+		// so startRouterTurn definitely executes under !scanDone().
+		c.signalInbox()
+		var heldPrompt string
+		var hasProc, inTurn, hasReceipt bool
+		if !c.doLoop(func() {
+			heldPrompt = c.silent.prompt
+			hasProc = c.proc != nil
+			inTurn = c.turn
+			hasReceipt = c.silent.receipt != nil
+		}) {
+			t.Fatal("router loop exited while scan was held")
+		}
+		if f.backend.startCount() != 0 || hasProc || inTurn || heldPrompt == "" || !hasReceipt {
+			t.Fatalf("while scan held: starts=%d proc=%v turn=%v prompt=%q receipt=%v", f.backend.startCount(), hasProc, inTurn, heldPrompt, hasReceipt)
+		}
+		select {
+		case res := <-ch:
+			t.Fatalf("settled prematurely while scan held: %+v", res)
+		default:
+		}
+
+		releaseScan()
+
+		var p *fakeProc
+		wstestutil.Wait(t, "explorer launch after scan release", func() (bool, string) {
+			if f.backend.startCount() > 0 {
+				p = f.backend.proc(0)
+				return true, ""
+			}
+			return len(ch) > 0, "waiting for backend start"
+		})
+		if p == nil {
+			t.Fatalf("launch failed after scan release: %+v", <-ch)
+		}
+		prompt, _ := wstestutil.WaitSignalOr(t, "deferred explore prompt", nil, p.sent)
+		if !strings.Contains(prompt, "which file?") {
+			t.Fatalf("unexpected prompt %q", prompt)
+		}
+		p.reply("found.go:1")
+		silentReceipt(t, ch, id, TurnDone, "found.go:1")
+		if got := f.backend.startCount(); got != 1 {
+			t.Fatalf("backend starts = %d, want exactly 1", got)
+		}
+		f.runner.closeRouterExplore(id)
+		f.quiet(t)
+	})
+
+	t.Run("revoke while scan held", func(t *testing.T) {
+		f, releaseScan := newGatedScanSilentFixture(t)
+		id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := f.runner.resident(id)
+		if c == nil {
+			t.Fatal("missing resident explorer")
+		}
+		c.doLoop(func() {})
+		f.runner.closeRouterExplore(id)
+		got, _ := wstestutil.WaitSignalOr(t, "revoked settlement", nil, ch)
+		if got.Status != TurnInterrupted || got.Error == "" {
+			t.Fatalf("revoked settlement = %+v, want interrupted", got)
+		}
+		releaseScan()
+		wstestutil.WaitSignal(t, "holder scan completed", f.runner.scanned)
+		if got := f.backend.startCount(); got != 0 {
+			t.Fatalf("revoked explorer started backend %d times", got)
+		}
+	})
+
+	t.Run("lead generation expiry while scan held", func(t *testing.T) {
+		f, releaseScan := newGatedScanSilentFixture(t)
+		id, ch, err := f.runner.runRouterExplore(f.lead.ReplyID, f.lead.OpenGen, "", "", "which file?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := f.runner.resident(id)
+		if c == nil {
+			t.Fatal("missing resident explorer")
+		}
+		c.doLoop(func() {})
+		if _, err := f.runner.CloseConversation(f.lead.ReplyID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.runner.Reopen(f.lead.ReplyID); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.backend.startCount(); got != 0 {
+			t.Fatalf("explorer started while scan held: %d", got)
+		}
+		releaseScan()
+		got, _ := wstestutil.WaitSignalOr(t, "expired settlement", nil, ch)
+		if got.Status != TurnInterrupted || got.Error == "" {
+			t.Fatalf("expired settlement = %+v, want interrupted", got)
+		}
+		wstestutil.WaitSignal(t, "expired explorer loop teardown", c.done)
+		if got := f.backend.startCount(); got != 0 {
+			t.Fatalf("expired explorer started backend %d times", got)
+		}
+	})
 }
