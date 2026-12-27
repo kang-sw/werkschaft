@@ -228,7 +228,7 @@ func TestRouterFailureExploreSpecWithExistingTarget(t *testing.T) {
 	// still be diagnosed instead of silently vanishing from the schema.
 	r.userRouter.Load().register = func(_ *conv, _ Record, _ wsinbox.Entry, targets routerTargets) error {
 		targets[boardDirect] = routerTarget{description: "Read board", board: boardDirect,
-			admit: func(wsinbox.Record) func() { return nil }}
+			admit: func(wsinbox.Record, string) func() { return nil }}
 		return nil
 	}
 	before := r.RouterHistory(id)

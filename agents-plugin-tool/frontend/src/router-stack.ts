@@ -5,6 +5,7 @@ import { layoutSchedulerFor } from "./lib/layout-scheduler.ts";
 type Card = {
   id: string;
   route: string;
+  route_reason?: string;
   agent: string;
   query: string;
   sent_at: number;
@@ -105,6 +106,7 @@ export function validSnapshot(value: unknown): value is Snapshot {
   for (const c of s.cards) {
     if (!c || !c.id || typeof c.id !== "string" || seen.has(c.id) ||
         typeof c.agent !== "string" || typeof c.route !== "string" || typeof c.query !== "string" ||
+        (c.route_reason !== undefined && typeof c.route_reason !== "string") ||
         !Number.isFinite(new Date(c.sent_at).valueOf()) || typeof c.sent_at !== "number" || !["running", "done", "failed", "interrupted"].includes(c.status) ||
         (c.dismissed !== undefined && typeof c.dismissed !== "boolean") ||
         (c.answer !== undefined && typeof c.answer !== "string") ||
@@ -201,7 +203,7 @@ function reconcile(root: HTMLElement, nodes: HTMLElement[]) {
   }
 }
 
-type Row = { node: HTMLElement; card: Card; toggle: HTMLButtonElement; body: HTMLElement; expanded: boolean; rich: boolean };
+type Row = { node: HTMLElement; card: Card; toggle: HTMLButtonElement; body: HTMLElement; reason?: HTMLElement; expanded: boolean; rich: boolean };
 
 export function mount(bridge: Bridge) {
   const byId = (id: string) => document.getElementById(id);
@@ -341,9 +343,23 @@ export function mount(bridge: Bridge) {
     node.dataset.route = kind === "sidecar" ? "sidecar" : kind === "star" ? "explore-b" : "explore-a";
     node.dataset.agent = c.agent;
     const chip = el("span", "route-badge");
-    chip.title = c.agent + " · " + c.route;
     chip.append(icon(kind), el("span", "", label(c)));
     return chip;
+  };
+  // Keep the caption outside the answer so a reason update never reloads a frame.
+  const syncReason = (row: Row, c: Card) => {
+    const reason = c.route_reason?.trim();
+    const caption = reason ? t("js.router.reason", reason) : "";
+    const chip = row.node.querySelector<HTMLElement>(".route-badge")!;
+    chip.title = c.agent + " · " + c.route + (caption ? "\n" + caption : "");
+    if (!caption) {
+      row.reason?.remove();
+      row.reason = undefined;
+      return;
+    }
+    if (!row.reason) row.reason = row.node.insertBefore(el("div", "route-reason"), row.body);
+    text(row.reason, caption);
+    row.reason.title = caption;
   };
   const state = (c: Card, archive: boolean) => {
     const running = c.status === "running";
@@ -476,6 +492,7 @@ export function mount(bridge: Bridge) {
     const old = map.get(c.id);
     const row = old ?? makeRow(c, archive);
     const { node, toggle, body } = row;
+    if (!old || old.card.route_reason !== c.route_reason) syncReason(row, c);
     // Router slots have immutable identity, route, query and sent time.
     // Only settlement can change the answer, citations and terminal state.
     const settled = !old || old.card.status !== c.status;

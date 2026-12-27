@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // The adapter propagates the runner's pre-execute summary (detached,
@@ -56,6 +58,41 @@ func TestRouterEphemeralAdapterPreExecute(t *testing.T) {
 		}
 		if raw, err := json.Marshal(list); err != nil || strings.Contains(string(raw), "router_pre_execute") {
 			t.Fatalf("%s: list JSON = %s (%v), want field omitted", name, raw, err)
+		}
+	}
+}
+
+// The adapted detail carries the verdict with the log's own field names, and
+// a call without one omits the field.
+func TestRouterEphemeralAdapterVerdictDetail(t *testing.T) {
+	t.Parallel()
+	for name, verdict := range map[string]*wsdashboard.RouterVerdict{
+		"overridden": {
+			Route: "lead", Confidence: "low", Mixed: true,
+			OverrideReason: []string{"mixed", "non_high_confidence"}, RouteReason: "why",
+		},
+		"no reason": {Route: "explore_new", Confidence: "high"},
+		"absent":    nil,
+	} {
+		src := wsagent.EphemeralCallDetail{
+			EphemeralCallSummary: wsagent.EphemeralCallSummary{ID: "ep_router", Status: wsagent.EphemeralStatusSucceeded, Role: "user-message-router"},
+			Output:               &wsagent.EphemeralCallBody{Text: "{}", OriginalBytes: 2},
+			RouterVerdict:        verdict,
+		}
+		got := adaptEphemeralDetail(src)
+		if !reflect.DeepEqual(got.RouterVerdict, verdict) {
+			t.Fatalf("%s: verdict = %+v, want %+v", name, got.RouterVerdict, verdict)
+		}
+		wantJSON, err := json.Marshal(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotJSON, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(gotJSON) != string(wantJSON) || strings.Contains(string(gotJSON), "router_verdict") != (verdict != nil) {
+			t.Fatalf("%s: detail JSON = %s, want %s", name, gotJSON, wantJSON)
 		}
 	}
 }

@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, ctlBase, shots, mockup] = process.argv.slice(2);
 
@@ -272,14 +273,18 @@ async function runCoreBehaviorTests(browser) {
     const children = Array.from(slot.children).map(el => el.id || el.className);
     const bar = document.querySelector('#shell-bottom').getBoundingClientRect();
     const tb = document.querySelector('#ephemeral-trigger').getBoundingClientRect();
-    return { children, bar, tb, vw: innerWidth };
+    const slotBox = slot.getBoundingClientRect();
+    return { children, bar, tb, slot: slotBox, vw: innerWidth };
   });
   const idxUsage = order.children.findIndex(c => c.includes('usage-toggle'));
   const idxEp = order.children.indexOf('ephemeral-trigger');
   const idxHd = order.children.indexOf('holders-trigger');
   assert.ok(idxUsage >= 0 && idxEp > idxUsage && idxHd > idxEp, `unexpected #slot-bot-right order: ${JSON.stringify(order.children)}`);
   assert.ok(order.tb.y >= order.bar.y - 0.5 && order.tb.bottom <= order.bar.bottom + 0.5, 'trigger sits inside bottom bar');
-  assert.ok(order.tb.right <= order.vw + 0.5 && order.tb.right > order.vw - 260, 'trigger sits at right end of bottom bar');
+  // Other readouts may sit after it, so pin the right-hand slot, not a distance.
+  assert.ok(order.slot.right <= order.vw + 0.5 && order.slot.right > order.vw - 16 &&
+    order.tb.left >= order.slot.left - 0.5 && order.tb.right <= order.slot.right + 0.5,
+    `trigger sits in the right end slot: ${JSON.stringify(order)}`);
 
   // 2. Minimal-update check 1: closed popover updates badge via SSE with ZERO /api/ephemeral fetches
   await page.waitForFunction(() => document.querySelector('#ephemeral-trigger').dataset.state === 'idle');
@@ -583,12 +588,154 @@ async function runVisualAndResponsiveSweep(browser) {
   }
 }
 
+// The parsed user-message-router verdict sits above the raw Output body. Calls
+// without one (older daemon, rejected reply) keep the plain Output view, and
+// Copy always yields the retained redacted body.
+async function runRouterVerdictTests(browser) {
+  const now = Date.now();
+  const hostile = '<img src=x onerror="window.__reasonPwned=1"> 파일 위치를 묻는 질문이지만 수정 요청이 섞여 있습니다. ' + 'x'.repeat(160);
+  const body = text => ({ text, original_bytes: Buffer.byteLength(text, 'utf8'), truncated: false, redactions: 0 });
+  const call = (id, seq, extra) => ({
+    id, seq, status: 'succeeded', role: 'user-message-router', tier: 'tiny', session: 'livesession',
+    harness: 'codex', model: 'gpt-5.4-mini', effort: 'low', mode: 'pure_one_shot',
+    created_at: now - 5000, started_at: now - 4900, ended_at: now - 4000, error_code: null, usage: null,
+    flags: {}, system_prompt: body('Route the message.'), prompt: body('메시지'), error: null, ...extra,
+  });
+  const raw = '{"route":"explore","confidence":"low","mixed":true,\n "reason":"key=[REDACTED:api_key] 확인"}';
+  const both = call('ep_rt_both', 4, { output: { ...body(raw), redactions: 1 }, router_verdict: {
+    route: 'lead', confidence: 'low', mixed: true,
+    override_reason: ['mixed', 'non_high_confidence'], route_reason: hostile } });
+  const plain = call('ep_rt_plain', 3, { output: body('{"route":"explore","confidence":"high","mixed":false}'),
+    router_verdict: { route: 'explore', confidence: 'high', mixed: false } });
+  const older = call('ep_rt_old', 2, { output: body('{"route":"explore","reason":"older daemon"}') });
+  const failed = call('ep_rt_failed', 1, { status: 'failed', error_code: 'classifier_invalid_reply',
+    output: body('{"route":"elsewhere","reason":"rejected"}'), flags: { rejected: true },
+    error: body('classifier_invalid_reply') });
+  await ctl('/reset', { calls: [both, plain, older, failed], total_recorded: 4, evicted_count: 0 });
+
+  const context = await newShellContext(browser, 'dark', 1440, 860);
+  applyDefaultTimeouts(context);
+  await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+  // Record Copy instead of touching the host clipboard.
+  await context.addInitScript(() => {
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async text => { window.__copied.push(text); } },
+    });
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/s/livesession');
+  await page.frameLocator('.sframe.on').locator('#grid').waitFor();
+  await page.locator('#ephemeral-trigger').click();
+  await page.locator('#ep-pop').waitFor({ state: 'visible' });
+
+  const win = page.locator('#ep-au-win');
+  const panel = page.locator('#ep-au-panel');
+  const summary = panel.locator('.ep-au-router');
+  async function open(c) {
+    // The audit window can cover the matrix rows.
+    if (await win.isVisible()) {
+      await win.locator('#ep-au-close').click();
+      await win.waitFor({ state: 'hidden' });
+    }
+    await page.locator('#ep-tbody tr.ep-mrow[data-call-id="' + c.id + '"]').click();
+    await page.waitForFunction(id => document.querySelector('#ep-au-id').textContent.includes(id) &&
+      !!document.querySelector('#ep-au-panel .au-code'), c.id);
+  }
+  async function tab(name) {
+    await win.locator('[data-ep-tab="' + name + '"]').click();
+    await page.waitForFunction(n => document.querySelector('#ep-au-win [data-ep-tab="' + n + '"]')
+      .getAttribute('aria-selected') === 'true', name);
+  }
+  async function expectCopy(want) {
+    const before = await page.evaluate(() => window.__copied.length);
+    await win.locator('#ep-au-copy').click();
+    await page.waitForFunction(n => window.__copied.length > n, before);
+    assert.equal(await page.evaluate(() => window.__copied.at(-1)), want);
+  }
+  const fields = () => summary.evaluate(n => Array.from(n.children, el => [el.className, el.textContent]));
+
+  await open(both);
+  assert.equal(await win.locator('[data-ep-tab="output"]').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await fields(), [
+    ['ep-au-router-route', '분류기 경로 · lead'],
+    ['ep-au-router-confidence', '신뢰도 · low'],
+    ['ep-au-router-mixed', '복합 의도 · 예'],
+    ['ep-au-router-override', "리드로 강제 전달 · 복합 의도 · 신뢰도가 '높음' 미만"],
+    ['ep-au-router-reason', '모델의 판단 근거 · ' + hostile],
+  ]);
+  assert.equal(await panel.locator('.ep-au-router + .au-code').count(), 1, 'summary precedes the raw body');
+  assert.equal(await summary.locator('.ep-au-router-reason > *').count(), 0, 'reason must be text, not markup');
+  assert.equal(await panel.locator('img').count(), 0);
+  assert.equal(await page.evaluate(() => window.__reasonPwned), undefined);
+  assert.ok((await panel.locator('.au-code').textContent()).includes('"route":"explore"'), 'raw output keeps the model request');
+  await expectCopy(raw);
+
+  for (const name of ['prompt', 'meta']) {
+    await tab(name);
+    assert.equal(await summary.count(), 0, 'summary is Output only, not ' + name);
+  }
+  await tab('output');
+  assert.equal(await summary.count(), 1);
+
+  await open(plain);
+  assert.deepEqual(await fields(), [
+    ['ep-au-router-route', '분류기 경로 · explore'],
+    ['ep-au-router-confidence', '신뢰도 · high'],
+    ['ep-au-router-mixed', '복합 의도 · 아니요'],
+    ['ep-au-router-reason', '제공된 근거 없음'],
+  ]);
+  await expectCopy(plain.output.text);
+
+  for (const c of [older, failed]) {
+    await open(c);
+    await tab('output');
+    assert.equal(await summary.count(), 0, c.id + ' has no verdict');
+    assert.ok(!(await panel.textContent()).includes('제공된 근거 없음'), c.id);
+    assert.ok((await panel.locator('.au-code').textContent()).includes(c.output.text), c.id + ' output unchanged');
+    await expectCopy(c.output.text);
+  }
+
+  await open(both);
+  await tab('output');
+  for (const width of [1440, 580, 390]) {
+    await page.setViewportSize({ width, height: 860 });
+    await page.waitForFunction(w => {
+      const r = document.querySelector('#ep-au-win').getBoundingClientRect();
+      return innerWidth === w && r.left >= -1 && r.right <= w + 1;
+    }, width);
+    const got = await summary.evaluate(n => {
+      const reason = n.querySelector('.ep-au-router-reason'), box = n.getBoundingClientRect();
+      const win = document.querySelector('#ep-au-win').getBoundingClientRect();
+      return {
+        wrap: getComputedStyle(n).overflowWrap,
+        over: [n.scrollWidth - n.clientWidth, reason.scrollWidth - reason.clientWidth],
+        lines: reason.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight),
+        inside: box.left >= win.left - 0.5 && box.right <= win.right + 0.5,
+      };
+    });
+    const detail = width + ' ' + JSON.stringify(got);
+    assert.equal(got.wrap, 'anywhere', detail);
+    assert.ok(got.over.every(n => n <= 1), detail);
+    assert.ok(got.lines > 1.5, detail);
+    assert.equal(got.inside, true, detail);
+    await shot(page, 'router-verdict-' + width);
+  }
+
+  assert.deepEqual(errors, [], `router verdict page errors: ${errors.join('; ')}`);
+  await context.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     await captureMockups(browser);
     await runCoreBehaviorTests(browser);
     await runVisualAndResponsiveSweep(browser);
+    await runRouterVerdictTests(browser);
     console.log('PASS ephemeral audit browser suite (core + responsive dark/light 1440/900/580)');
   } finally {
     await browser.close();

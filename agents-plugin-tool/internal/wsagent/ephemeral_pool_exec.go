@@ -10,6 +10,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 // Deterministic pre-send refusals. Each is joined to the original cause inside
@@ -284,10 +286,16 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		})
 		return "", err
 	}
+	// Only a verdict that this call's own validation accepted reaches the log.
+	var verdict *wsdashboard.RouterVerdict
+	if req.validateReply != nil && req.Attribution.Role == ephemeralRoleUserRouter {
+		verdict = req.routerVerdict
+	}
 	p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
-		status: EphemeralStatusSucceeded,
-		output: accepted,
-		usage:  usage,
+		status:        EphemeralStatusSucceeded,
+		output:        accepted,
+		usage:         usage,
+		routerVerdict: verdict,
 	})
 	return accepted, nil
 }

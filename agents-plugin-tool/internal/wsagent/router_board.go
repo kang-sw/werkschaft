@@ -126,7 +126,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 	// is never answered directly; board-pre forwards the original record.
 	plain := request.explore() && len(request.Attachments) == 0
 	add := func(name, description string, readOnly bool) {
-		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record) func() {
+		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record, reason string) func() {
 			current, _ := routerRequest(record.Entry, true)
 			actual := current.Text
 			if !current.equal(request) || !plain && name != boardPre {
@@ -134,7 +134,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 				return nil
 			}
 			b := &boardRoute{lead: c, gen: lead.OpenGen, boardKey: lead.WSKey, sidecarKey: lead.BoardSidecarKey,
-				card: wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: actual, Route: name,
+				card: wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: actual, Route: name, RouteReason: reason,
 					Attachments: routerEntryAttachments(record.Entry)},
 				done: make(chan struct{})}
 			return u.admitBoard(b, record, readOnly)
