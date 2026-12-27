@@ -24,9 +24,8 @@ contents use the Database Contents License (DbCL) 1.0
 It offers no legal advice or assurance. All upstream credits, rights notices,
 and terms, including OGL v3.0 and CC0 1.0, appear below.
 
-The decoded CSV table and README are available for free download from the
-develop branch at the paths below. Neither path may move because shipped
-versions link to them.
+Free download of the decoded CSV table and README on the develop branch.
+Neither path may move because shipped versions link to them.
 
 - agents-plugin-tool/frontend/earth-climate-v1/climate.csv
   https://raw.githubusercontent.com/kang-sw/werkschaft/develop/agents-plugin-tool/frontend/earth-climate-v1/climate.csv

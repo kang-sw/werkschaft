@@ -9,16 +9,16 @@ Rows follow ascending grid order on a 0.5° grid (`row * 720 + column`), eastwar
 | Columns | Unit | Precision |
 | --- | --- | --- |
 | `lat_deg`, `lon_deg` | deg | Cell centres (`.25` or `.75`). |
-| `elevation_m` | m | Proxy reference height, `-400 + 25 * byte` (25 m step, max error 12.5 m). |
+| `elevation_m` | m | Proxy reference height, `-400 + 25 * byte` (25 m step, max rounding error 12.5 m). |
 | `elevation_filled` | `0`/`1` | Elevation source flag below. |
-| `jan_temp_C`–`dec_temp_C` | °C | Monthly mean air temperature, `-65 + 0.5 * byte` (0.5 °C step, max error 0.25 °C). |
+| `jan_temp_C`–`dec_temp_C` | °C | Monthly mean air temperature, `-65 + 0.5 * byte` (0.5 °C step, max rounding error 0.25 °C). |
 | `jan_precip_mm`–`dec_precip_mm` | mm | Monthly total, `(byte / 5)^2`, formatted to 0.01 mm without trailing zeros. |
 
 Values come from the quantized bytes in the embedded WECT v1 table.
 
 ## Sources
 
-- Temperatures and precipitation (67,420 cells) come from CRU TS v4.09 (`tmp`, `pre`, 1991–2020).
+- For each calendar month we averaged CRU TS v4.09 monthly temperatures (`tmp`) and precipitation totals (`pre`) over 1991–2020 for all 67,420 land cells.
 - `elevation_filled = 0` (66,462 cells) averages the 1–9 available CRU CL 2.0 ten-minute elevations (km to whole m, keeping zero and negatives), rounded once to 25 m.
 - `elevation_filled = 1` (958 cells) fills CRU CL 2.0 gaps with the plain mean of all 900 60″ NOAA ETOPO 2022 ice surface samples (negatives counted as zero), rounded once to 25 m.
 
