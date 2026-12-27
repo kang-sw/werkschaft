@@ -58,6 +58,18 @@ const planned = (look: Look) => {
 /** How many of the tiles there are at each zoom. */
 const zooms = (tiles: readonly Tile[]) => tiles.reduce<Record<number, number>>((count, { z }) => ({ ...count, [z]: (count[z] ?? 0) + 1 }), {});
 const above = (tile: Tile, by = 1): Tile => ({ ...tile, z: tile.z - by, x: tile.x >> by, y: tile.y >> by });
+/** The tile and those up to so many zooms above it. */
+const upTo = (tile: Tile, by: number) => Array.from({ length: by + 1 }, (_, i) => keyOf(above(tile, i)));
+const heightAt = (key: string): Tile => {
+  const [z, x, y] = key.split('/').map(Number) as [number, number, number];
+  return { service: 'height', z, x, y };
+};
+/** Zoom of the made-up heights in the middle of a tile. */
+const levelIn = (place: Pick<Place, 'grids'>, eye: Point, tile: Tile) => {
+  const { x, y, width } = locate(eye, tile.z);
+  return heightSampler(place.grids)((tile.x + 0.5 - x) * width, (y - tile.y - 0.5) * width);
+};
+const coarsestHeight = (keys: readonly string[]) => Math.min(...keys.filter(key => key.startsWith('height')).map(key => Number(key.split('/')[1])));
 /** Tiles that would stand in for the coarse heights all round if none of these exist. */
 const standIns = (heights: readonly Tile[]) => {
   const coarsest = Math.min(...heights.map(({ z }) => z));
@@ -325,10 +337,105 @@ test('fallbacks stay in the budget and end with an error, never with 0', async (
   const place = await readPlace(lookAt(siberia), sea.read, options());
   assert.ok(1 + sea.keys().length <= services.limits.lookRequests);
   assert.ok(heightSampler(place.grids)(-44_000, 0)! < 8);
-  // Everything below the finest zoom is gone, so the edge of the apron has no height.
-  const bare = service(tile => tile.service === 'height' && tile.z < 11 ? { bytes: null } : undefined);
-  await assert.rejects(readPlace(lookAt(town), bare.read, options()), /missing/);
-  assert.ok(1 + bare.keys().length <= services.limits.lookRequests);
+});
+
+test('an apron without any heights ends the grids early and leaves the view whole', async () => {
+  const look = lookAt(town), gone = (tile: Tile) => tile.service === 'height' && tile.z < 11;
+  const bare = service(tile => gone(tile) ? { bytes: null } : undefined), place = await readPlace(look, bare.read, options());
+  assert.deepEqual(place.view, look.view);
+  const height = heightSampler(place.grids);
+  for (let angle = 0; angle < 360; angle += 5) {
+    const reach = Math.abs(angle - 45) <= 44 ? 29_990 : 5990, at = (distance: number) => height(Math.sin(angle * Math.PI / 180) * distance, Math.cos(angle * Math.PI / 180) * distance);
+    for (let i = 0; i <= 20; i++) assert.equal(at(reach * i / 20), 11);
+  }
+  // Nobody knows the ground out there, and 0 would be a claim.
+  assert.equal(height(-44_000, 0), undefined);
+  assert.deepEqual(bare.keys().filter(key => /^height\/\d\//.test(key)), upTo(heightAt('8/219/99'), 3));
+  // Tiles of nothing but gaps are the same as no tiles.
+  const gaps: Adapters = { ...adapters, heights: async bytes => {
+    const heights = await adapters.heights(bytes, options().signal);
+    if (parse(bytes)[0] < 11) heights.samples.fill(noData);
+    return heights;
+  } };
+  const hollow = service();
+  assert.deepEqual(await readPlace(look, hollow.read, { ...options(), adapters: gaps }), place);
+  assert.deepEqual(hollow.batches, bare.batches);
+});
+
+test('a gap in the apron can use up the last requests without failing the place', async () => {
+  const eye = { lat: 59.1943, lon: 79.2917 }, look = lookAt(eye, { bearing: 90 }), { plan, total } = planned(look), lost = heightAt('8/183/75'), chain = upTo(lost, 3);
+  assert.equal(total, 57);
+  assert.ok(plan.apron.some(tile => keyOf(tile) === keyOf(lost)));
+  const { read, keys } = service(missing(...chain)), place = await readPlace(look, read, options());
+  assert.deepEqual(keys().slice(-3), ['height/7/91/37', 'height/6/45/18', 'height/5/22/9']);
+  assert.equal(1 + keys().length, services.limits.lookRequests);
+  assert.deepEqual(place.view, look.view);
+  assert.equal(levelIn(place, eye, lost), undefined);
+  assert.equal(levelIn(place, eye, heightAt('8/184/74')), 8);
+  // One zoom further down there are heights again.
+  assert.equal(levelIn(await readPlace(look, service(missing(...chain.slice(0, 3))).read, options()), eye, lost), 5);
+
+  // A gap in the view goes first. The apron gets what is left, here too little.
+  const needed = heightAt('11/1476/601'), both = service(missing(keyOf(needed), ...chain)), mixed = await readPlace(look, both.read, options());
+  assert.deepEqual(both.keys().slice(-3), ['height/10/738/300', 'height/7/91/37', 'height/6/45/18']);
+  assert.deepEqual([levelIn(mixed, eye, needed), levelIn(mixed, eye, lost)], [10, undefined]);
+  // Without heights in the view the place fails, and the apron asks for nothing more.
+  const none = service(missing(...upTo(needed, 3), ...chain));
+  await assert.rejects(readPlace(look, none.read, options()), /missing/);
+  assert.equal(coarsestHeight(none.keys()), 8);
+});
+
+test('needed heights come from three zooms up at most, also over the date line', async () => {
+  const coast = { lat: -17, lon: 179.999 };
+  // In the sketch, in the far sector and beyond the date line, where the numbers start again.
+  for (const [eye, bearing, key, inSketch] of [[town, 45, '11/1754/795', true], [town, 45, '11/1755/793', false], [coast, 90, '11/2047/1121', true], [coast, 90, '11/1/1123', false]] as const) {
+    const look = lookAt(eye, { bearing }), lost = heightAt(key);
+    assert.equal(sketchTiles(look).some(tile => keyOf(tile) === keyOf(lost)), inSketch);
+    const most = inSketch ? services.limits.sketchRequests : services.limits.lookRequests;
+    const some = service(missing(...upTo(lost, 2))), place = await readPlace(look, some.read, options());
+    // Shown where the eye sees it: tile 1 lies east of tile 2047.
+    assert.equal(levelIn(place, eye, { ...lost, x: eye === coast && lost.x < 1024 ? lost.x + 2048 : lost.x }), 8, key);
+    const none = service(missing(...upTo(lost, 3)));
+    let shown = false;
+    await assert.rejects(readPlace(look, none.read, { ...options(), onSketch: () => { shown = true; } }), new RegExp(`${keyOf(lost)} is missing`), key);
+    assert.equal(shown, !inSketch);
+    assert.equal(coarsestHeight(none.keys()), 8, key);
+    assert.ok(1 + none.keys().length <= most);
+    for (const { keys } of [some, none]) assert.equal(new Set(keys()).size, keys().length);
+  }
+  // The apron over the date line may be missing.
+  const lost = heightAt('8/0/140'), open = await readPlace(lookAt(coast, { bearing: 90 }), service(missing(...upTo(lost, 3), 'height/8/0/139')).read, options());
+  assert.equal(levelIn(open, coast, { ...lost, x: 256 }), undefined);
+});
+
+test('a stand-in is never the source of another one', async () => {
+  // Here the heights of the sketch are one zoom coarser than those of the view.
+  const look = lookAt({ lat: 52.75, lon: 128.5 }), lost = heightAt('10/877/334'), finer = heightAt('11/1755/668');
+  const read = (...more: string[]) => readPlace(look, service(missing(...upTo(lost, 2), ...more)).read, options());
+  assert.ok(sketchTiles(look).some(tile => keyOf(tile) === keyOf(lost)));
+  // From zoom 7 it is three steps to the sketch, but four to the view.
+  assert.equal((await read()).stage, 'complete');
+  await assert.rejects(read(keyOf(finer)), /height\/11\/1755\/668 is missing/);
+});
+
+test('a coarser tile stands in only where it has heights itself', async () => {
+  const look = lookAt(town), lost = heightAt('11/1754/795'), hollow = keyOf(above(lost));
+  const holey: Adapters = { ...adapters, heights: async bytes => {
+    const heights = await adapters.heights(bytes, options().signal), { samples } = heights;
+    // The lost tile is the south-west quarter of the next coarser one. Only the north-east has heights.
+    if (new TextDecoder().decode(bytes) === hollow) for (let i = 0; i < samples.length; i++) if (i >= samples.length / 2 || i % side < side / 2) samples[i] = noData;
+    return heights;
+  } };
+  assert.deepEqual([lost.x % 2, lost.y % 2], [0, 1]);
+  assert.equal(levelIn(await readPlace(look, service(missing(keyOf(lost))).read, { ...options(), adapters: holey }), town, lost), 9);
+});
+
+test('broken or refused heights of the apron still fail the place', async () => {
+  const look = lookAt(town), lost = 'height/8/219/99', cut = { bytes: new Uint8Array(0) };
+  await assert.rejects(readPlace(look, service(tile => keyOf(tile) === lost ? cut : undefined).read, options()), /height 8\/219\/99: .* cut short/);
+  await assert.rejects(readPlace(look, service(tile => keyOf(tile) === lost ? { bytes: null } : tile.z === 7 ? cut : undefined).read, options()), /height 7\/109\/49: .* cut short/);
+  const late = new Error('no answer in time'), { read } = service(missing(lost));
+  await assert.rejects(readPlace(look, (tiles, signal) => tiles.some(({ z }) => z === 7) ? Promise.reject(late) : read(tiles, signal), options()), error => error === late);
 });
 
 test('a nearly full look over open sea still gets the next coarser heights', async () => {
@@ -340,10 +447,18 @@ test('a nearly full look over open sea still gets the next coarser heights', asy
   const gap = service(missing(...lost.map(keyOf)));
   assert.deepEqual(levels(await readPlace(look, gap.read, options())), [7, 7]);
   assert.deepEqual(gap.keys().slice(-2).sort(), parents.sort());
-  // Over a real sea the fine tiles are missing too. Then everything has to share the few requests left.
-  const sea = service(tile => tile.service === 'height' && tile.z >= 8 && lost.some(other => keyOf(above(tile, tile.z - 8)) === keyOf(other)) ? { bytes: null } : undefined);
-  for (const level of levels(await readPlace(look, sea.read, options()))) assert.ok(level !== undefined && level < 8);
-  for (const { keys } of [gap, sea]) {
+  // The view needs four fine tiles over the first one. If only zoom 9 has heights for
+  // them, the last requests go there and to the apron, not to both tiles of zoom 10.
+  const over = (tile: Tile) => tile.service === 'height' && tile.z >= 8 && keyOf(above(tile, tile.z - 8)) === keyOf(lost[0]!);
+  assert.equal(plan.heights.filter(tile => tile.z === 11 && over(tile)).length, 4);
+  const thin = service(tile => over(tile) && tile.z !== 9 ? { bytes: null } : undefined), place = await readPlace(look, thin.read, options());
+  assert.deepEqual(thin.keys().slice(-2), ['height/9/261/151', parents[0]]);
+  assert.deepEqual([levelIn(place, eye, heightAt('11/1047/605')), levels(place)[1]], [9, 8]);
+  // If zoom 9 is missing too, nothing within three zooms is left. Zoom 7 is too coarse to try.
+  const sea = service(tile => over(tile) ? { bytes: null } : undefined);
+  await assert.rejects(readPlace(look, sea.read, options()), /missing/);
+  assert.equal(coarsestHeight(sea.keys()), 8);
+  for (const { keys } of [gap, thin, sea]) {
     assert.ok(1 + keys().length <= services.limits.lookRequests);
     assert.equal(new Set(keys()).size, keys().length);
   }

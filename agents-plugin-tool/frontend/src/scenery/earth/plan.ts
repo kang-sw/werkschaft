@@ -28,8 +28,12 @@ const { lookRequests, sketchRequests } = services.limits;
 /** Sector of a view: all round to one distance, ahead within the half angle to another. */
 type Sector = { round: number; ahead: number; bearing: number; halfAngle: number };
 export type SketchPlan = { map: Tile[]; heights: Tile[] };
-/** The view is the one asked for, unless its near sector had to shrink. Near tiles can overlap coarser near ones. */
-export type PlacePlan = { view: View; near: Tile[]; far: Tile[]; heights: Tile[] };
+/**
+ * The view is the one asked for, unless its near sector had to shrink. Near tiles
+ * can overlap coarser near ones. The apron is the part of the heights that the
+ * view itself can do without.
+ */
+export type PlacePlan = { view: View; near: Tile[]; far: Tile[]; heights: Tile[]; apron: Tile[] };
 
 /** Eye in tiles from the north-west corner of a zoom, and metres per tile there. */
 export function locate({ lat, lon }: Point, z: number): { x: number; y: number; width: number } {
@@ -87,23 +91,25 @@ function fitSketch(eye: Point): SketchPlan {
  */
 export function planPlace(view: View, known: ReadonlySet<string>, left: number, shrink = false): PlacePlan {
   const { eye } = view, top = farZoom(eye.lat), finest = zoomFor(eye.lat, services.map.maxZoom, services.map.nearTileMetres, nearFloor);
-  const grounds: { z: number; far: Tile[]; heights: Tile[]; free: number; spare: number }[] = [];
+  const grounds: { z: number; far: Tile[]; heights: Tile[]; apron: Tile[]; free: number; spare: number }[] = [];
   for (let z = top; z >= 0; z--) {
     const far = tilesIn('map', eye, z, farSector(view)), ground = tilesIn('height', eye, z, farSector(view));
-    const apron = tilesIn('height', eye, Math.max(0, z - apronStep), disc(Math.max(apronRadius, view.farRound)));
-    if (!far || !ground || !apron) continue;
-    const heights = unique([...ground, ...apron]), above = apron.filter(tile => tile.z > 0).map(upper);
+    const around = tilesIn('height', eye, Math.max(0, z - apronStep), disc(Math.max(apronRadius, view.farRound)));
+    if (!far || !ground || !around) continue;
+    const heights = unique([...ground, ...around]), above = around.filter(tile => tile.z > 0).map(upper);
+    // Close to zoom 0 both can be of one zoom. What the view needs is no apron then.
+    const inView = new Set(ground.map(keyOf)), apron = around.filter(tile => !inView.has(keyOf(tile)));
     // Over open sea the apron can be missing. Each tile above it then costs a request.
-    grounds.push({ z, far, heights, free: left - unasked([...far, ...heights], known).length, spare: Math.max(1, unasked(above, known).length) });
+    grounds.push({ z, far, heights, apron, free: left - unasked([...far, ...heights], known).length, spare: Math.max(1, unasked(above, known).length) });
   }
   for (let ahead = view.near; ; ahead = Math.max(view.nearRound, ahead - nearStep)) {
     const actual = { ...view, near: ahead }, last = !shrink || ahead <= view.nearRound;
     for (let fine = finest; fine >= nearFloor; fine--) {
       const usable = last && fine === nearFloor ? grounds : grounds.filter(({ z }) => z >= top - farSteps);
       // One spare request is enough to go on with a much coarser tile.
-      for (const least of [false, true]) for (const { far, heights, free, spare } of usable) {
+      for (const least of [false, true]) for (const { far, heights, apron, free, spare } of usable) {
         const near = nearTiles(actual, fine, free - (least ? 1 : spare));
-        if (near) return { view: actual, near, far, heights };
+        if (near) return { view: actual, near, far, heights, apron };
       }
     }
     if (last) return fail(`the view needs more than ${lookRequests} requests`);

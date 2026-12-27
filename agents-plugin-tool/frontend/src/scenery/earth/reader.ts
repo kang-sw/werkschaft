@@ -9,6 +9,9 @@ import { decodeHeights } from './terrain.ts';
 import { services } from './tiles.ts';
 import type { Adapters, Fragments, MapTile, Samples, Tile, TileData, TileReader } from './tiles.ts';
 
+/** A coarser tile stands in for a missing one from at most this many zooms up. */
+const standInSteps = 3;
+
 export type ReadOptions = {
   signal: AbortSignal;
   adapters?: Adapters;
@@ -25,7 +28,8 @@ const serviceAdapters: Adapters = {
 /**
  * Reads one look: first the sketch around the eye, then the rest of the view.
  * With and without onSketch the same tiles are asked for in the same order, so
- * the places are equal. Missing or broken data rejects and is never filled in.
+ * the places are equal. Missing or broken data rejects and is never made up.
+ * Only missing heights beyond the view are left out, so there the grids end early.
  * Once the signal aborts, the read rejects at once and drops what arrives late.
  */
 export async function readPlace(input: Look, read: TileReader, { signal, adapters = serviceAdapters, onSketch }: ReadOptions): Promise<Place> {
@@ -49,7 +53,7 @@ export async function readPlace(input: Look, read: TileReader, { signal, adapter
   }
 
   const plan = planPlace(view, tiles.known, services.limits.lookRequests - tiles.spent, !look.view);
-  await tiles.load([...plan.far, ...plan.heights, ...plan.near], services.limits.lookRequests, plan.near);
+  await tiles.load([...plan.far, ...plan.heights, ...plan.near], services.limits.lookRequests, plan.near, plan.apron);
   return checkPlace({
     stage: 'complete', version: 1, generation, point, view: plan.view, credits: tiles.credits(),
     grids: tiles.grids(eye), ...joinShapes(tiles.shapes(plan.near), tiles.shapes(plan.far), eye),
@@ -70,6 +74,8 @@ class Loader {
   private readonly signal: AbortSignal;
   private readonly maps = new Map<string, Fragments>();
   private readonly heights = new Map<string, Samples>();
+  /** Keys of heights that come from a coarser tile. They never stand in for others. */
+  private readonly borrowed = new Set<string>();
   private readonly ground = new Map<string, Tile>();
   private readonly origins: Record<Tile['service'], Origin[]> = { map: [], height: [] };
   private readonly count = { shapes: 0, ordinates: 0, samples: 0 };
@@ -80,28 +86,76 @@ class Loader {
     this.signal = signal;
   }
 
-  /** Loads tiles without passing `most` requests in total. Coarser heights stand in for missing ones. */
-  async load(tiles: readonly Tile[], most: number, detailed: readonly Tile[] = []): Promise<void> {
+  /**
+   * Loads tiles without passing `most` requests in total. Coarser heights stand
+   * in for missing ones, first where they are needed and then in the apron. An
+   * apron tile that nothing can stand in for stays away.
+   */
+  async load(tiles: readonly Tile[], most: number, detailed: readonly Tile[] = [], apron: readonly Tile[] = []): Promise<void> {
     await this.request(tiles, most, new Set(detailed.map(tile => keyOf(canonical(tile)))));
+    const spared = new Set(apron.map(keyOf));
+    await this.fill(tiles.filter(tile => !spared.has(keyOf(tile))), most, true);
+    await this.fill(apron, most, false);
+  }
+
+  /** Lets coarser heights stand in for missing ones. If none can, it throws or leaves the gap. */
+  private async fill(tiles: readonly Tile[], most: number, needed: boolean): Promise<void> {
     let gaps = tiles.filter(tile => this.isMissing(tile));
     while (gaps.length > 0) {
-      let parents = unique(gaps.map(parent));
-      // With few requests left, one tile further up can stand in for several.
-      while (this.spent + unasked(parents, this.known).length > most) {
-        if (parents.some(tile => tile.z === services.height.minZoom && !this.isKnown(tile))) fail(`missing heights need more than ${most} requests`);
-        parents = unique(parents.map(tile => this.isKnown(tile) ? tile : parent(tile)));
+      const open = gaps.map(gap => ({ gap, choices: this.coarser(gap) })).filter(({ gap, choices }) => {
+        if (choices.length === 0 && needed) fail(`${keyOf(canonical(gap))} is missing, also up to ${standInSteps} zooms coarser`);
+        return choices.length > 0;
+      });
+      // Gaps that nothing fetched so far can fill go first. The others only get finer heights by a request.
+      const bare = open.filter(({ choices }) => !this.isKnown(choices.at(-1)!)), turn = bare.length > 0 ? bare : open, room = most - this.spent;
+      const picksAt = (step: number) => turn.map(({ choices }) => choices[Math.min(step, choices.length - 1)]!);
+      // With few requests left, one tile further up can stand in for several. Where
+      // heights are needed, the coarsest choice has to stay within reach as well.
+      const last = standInSteps - 1, reserve = needed ? unasked(picksAt(last), this.known).length : 0;
+      let step = 0;
+      while (step < last && unasked(picksAt(step), this.known).length + reserve > room) step++;
+      let picks = picksAt(step);
+      const fresh = unasked(picks, this.known);
+      if (fresh.length > room) {
+        if (needed) fail(`missing heights need more than ${most} requests`);
+        const affordable = new Set(fresh.slice(0, room).map(keyOf));
+        picks = picks.filter(tile => affordable.has(keyOf(canonical(tile))));
+        if (picks.length === 0) {
+          // Nothing is left to ask with, so the bare gaps stay.
+          gaps = open.filter(entry => !bare.includes(entry)).map(({ gap }) => gap);
+          continue;
+        }
       }
-      await this.request(parents, most);
-      gaps = parents.filter(tile => this.isMissing(tile));
+      await this.request(unique(picks), most);
+      const picked = new Set(picks.map(keyOf));
+      for (const { gap } of turn) {
+        const choices = this.coarser(gap), from = choices.at(-1);
+        if (!this.isMissing(gap) || !from || !this.isKnown(from)) continue;
+        // Something finer can still be asked for, unless requests were too few for it.
+        if (choices.length > 1 && !picked.has(keyOf(from))) continue;
+        // A coarser grid ends half a pixel inside its tile. Beside finer ones that
+        // would leave a strip without heights, so each gap gets a grid of its own.
+        this.keepHeights(gap, this.part(gap, from));
+        this.borrowed.add(keyOf(canonical(gap)));
+      }
+      gaps = open.map(({ gap }) => gap).filter(gap => this.isMissing(gap));
     }
-    // A coarser grid ends half a pixel inside its tile. Beside finer ones that
-    // would leave a strip without heights, so each gap gets a grid of its own.
-    for (const tile of tiles) {
-      if (!this.isMissing(tile)) continue;
-      let from = parent(tile);
-      while (!this.heights.has(keyOf(canonical(from)))) from = parent(from);
-      this.keepHeights(tile, enlarge(this.heights.get(keyOf(canonical(from)))!, from, tile));
+  }
+
+  /** Tiles that can stand in for a missing one, finest first: those not asked for yet, up to the first known one with heights there. */
+  private coarser(gap: Tile): Tile[] {
+    const choices: Tile[] = [];
+    for (let by = 1; by <= standInSteps && gap.z - by >= services.height.minZoom; by++) {
+      const tile = above(gap, by), key = keyOf(canonical(tile));
+      if (!this.known.has(key)) choices.push(tile);
+      else if (!this.borrowed.has(key) && this.heights.has(key) && hasHeights(this.part(gap, tile))) return [...choices, tile];
     }
+    return choices;
+  }
+
+  /** The heights of a known coarser tile under a gap. */
+  private part(gap: Tile, from: Tile): Samples {
+    return enlarge(this.heights.get(keyOf(canonical(from)))!, from, gap);
   }
 
   shapes(tiles: readonly Tile[]): MapTile[] {
@@ -174,7 +228,7 @@ class Loader {
       const { samples, width, height, noData } = await held(signal, () => adapters.heights(bytes, signal));
       if (width !== height || samples.length !== width * height) fail('samples do not fill a square');
       // A tile of nothing but gaps is as good as none.
-      if (samples.every(sample => sample === noData)) return;
+      if (!hasHeights({ samples, width, height, noData })) return;
       this.keepHeights(tile, { samples, width, height, noData });
     }
     this.origins[tile.service].push(from);
@@ -187,10 +241,9 @@ class Loader {
   }
 }
 
-function parent({ service, z, x, y }: Tile): Tile {
-  if (z <= services.height.minZoom) fail('heights are missing, also in all coarser tiles');
-  return { service, z: z - 1, x: Math.floor(x / 2), y: Math.floor(y / 2) };
-}
+const hasHeights = ({ samples, noData }: Samples) => samples.some(sample => sample !== noData);
+
+const above = ({ service, z, x, y }: Tile, by: number): Tile => ({ service, z: z - by, x: Math.floor(x / 2 ** by), y: Math.floor(y / 2 ** by) });
 
 /** The part of a coarser tile under a finer one, straight between its samples and level beyond the outermost. */
 function enlarge({ samples, width, height, noData }: Samples, from: Tile, to: Tile): Samples {
