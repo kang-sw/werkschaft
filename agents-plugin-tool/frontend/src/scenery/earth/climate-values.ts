@@ -129,6 +129,76 @@ export const climateValues = {
     snowWater: [14, 25] as Ramp,
   },
 
+  /**
+   * How one group of climates passes into the next, for all that is mixed from the rows
+   * below. The middle of each transition is the limit of the classes. The widths are
+   * guesses. Trees, the dry summer and the dry winter pass as given above.
+   */
+  blend: {
+    /** Humidity from steppe to desert. */
+    desert: [0.6, 0.4] as Ramp,
+    /** Coldest month: from cold to mild winters, and on to the tropics. */
+    mildWinter: [-2, 2] as Ramp, tropical: [16, 20] as Ramp,
+    /** Warmest month from cool to hot summers. */
+    hotSummer: [20, 24] as Ramp,
+    /** The fourth warmest month, from the northern forest to summers that last. */
+    longSummer: [8, 12] as Ramp,
+    /** mm of the driest month over what a rain forest needs, from savanna to rain forest. */
+    rainForest: [-15, 15] as Ramp,
+  },
+
+  /**
+   * What each group of climates looks like: the middle of the group, before blending.
+   *
+   * plants: shares in % of broadleaf that drops its leaves (B), evergreen broadleaf (E),
+   * conifers (C), palms (P) and shrubs (S). height: of all of them, m.
+   * trees and shrubs: part of the open ground they cover where the map has nothing.
+   * bare: least and most part of the ground without grass, the most where it is dry.
+   * Colours are sRGB, before light. stones is the second colour of bare earth.
+   *
+   * Group 3 stands for the accepted pictures, which keep their own colours, river and
+   * groves. Its row is only the nearest to them that is known.
+   */
+  groups: {
+    1: { plants: { B: 0, E: 0, C: 0, P: 0, S: 100 }, height: [0.3, 1], trees: 0, shrubs: 0, bare: [0.35, 0.35],
+      green: '6B7048', straw: '8A8060', earth: '6A6258', stones: '7C766C', rock: '77767A', shallow: '5E7F86', deep: '1E3A48', river: '5E7F86' },
+    2: { plants: { B: 20, E: 0, C: 80, P: 0, S: 0 }, height: [10, 18], trees: 0.4, shrubs: 0, bare: [0, 1],
+      green: '5C6A3A', straw: '8C8258', earth: '5A4C3C', stones: '6A5F50', rock: '7A7672', shallow: '4A5A50', deep: '1B2A2E', river: '3E3A2C' },
+    // 0.067 is the part that the noise of the trial leaves above groveCutoff.
+    3: { plants: { B: 65, E: 0, C: 35, P: 0, S: 0 }, height: [14, 22], trees: 0.067, shrubs: 0, bare: [0, 1],
+      green: '5F7338', straw: 'A08F62', earth: '6E5A44', stones: '80796F', rock: '80796F', shallow: '5C7568', deep: '20383E', river: '5C7568' },
+    4: { plants: { B: 65, E: 10, C: 25, P: 0, S: 0 }, height: [15, 25], trees: 0.08, shrubs: 0, bare: [0, 1],
+      green: '5E7F38', straw: '8E9258', earth: '5E4A38', stones: '6E6050', rock: '77746C', shallow: '5A746A', deep: '1F3840', river: '4C5A4C' },
+    5: { plants: { B: 25, E: 50, C: 20, P: 5, S: 0 }, height: [12, 22], trees: 0.1, shrubs: 0, bare: [0, 1],
+      green: '5F7C34', straw: '9A9058', earth: '8A5E40', stones: '8E7258', rock: '857868', shallow: '5E8878', deep: '1E4650', river: '66684A' },
+    6: { plants: { B: 0, E: 45, C: 30, P: 0, S: 25 }, height: [5, 12], trees: 0.04, shrubs: 0, bare: [0, 1],
+      green: '74803F', straw: 'B8A269', earth: '9A7452', stones: 'A08C70', rock: 'A79A84', shallow: '6FB0AE', deep: '1A4C66', river: '6FB0AE' },
+    7: { plants: { B: 10, E: 0, C: 0, P: 0, S: 90 }, height: [0.5, 5], trees: 0, shrubs: 0.03, bare: [0.55, 1],
+      green: '8A8650', straw: 'B6A070', earth: 'A08460', stones: '958064', rock: '94826C', shallow: '7E9E90', deep: '2C5058', river: '7C6C50' },
+    // Hardly any grass shows its colours here, as the ground is bare. A river that does run has the brown of group 7.
+    8: { plants: { B: 0, E: 0, C: 0, P: 0, S: 100 }, height: [0.3, 1.5], trees: 0, shrubs: 0.008, bare: [1, 1],
+      green: '8A8650', straw: 'B6A070', earth: 'C4A274', stones: 'A88E6E', rock: '9A7A5C', shallow: '7CB8B0', deep: '1C5468', river: '7C6C50' },
+    9: { plants: { B: 60, E: 25, C: 0, P: 5, S: 10 }, height: [6, 14], trees: 0.12, shrubs: 0, bare: [0, 1],
+      green: '6F8036', straw: 'BFA25E', earth: 'A4623C', stones: 'A07850', rock: '8C7058', shallow: '6E8E70', deep: '2A4C48', river: '84683E' },
+    // Its own shallow water is the turquoise below, which needs sand. Without it that of group 9 is a guess.
+    10: { plants: { B: 0, E: 85, C: 0, P: 15, S: 0 }, height: [20, 40], trees: 0.6, shrubs: 0, bare: [0, 0],
+      green: '3F6428', straw: '6E7A3A', earth: '9A5434', stones: '8A6248', rock: '6E665A', shallow: '6E8E70', deep: '14506A', river: '7E6440' },
+  },
+  palette: {
+    /** Groves of the accepted pictures stand where their noise is over this. */
+    groveCutoff: 0.74,
+    /** Humidity from the least to the most bare ground, and the bare part of a savanna in its dry season. */
+    bare: [1.2, 0.35] as Ramp, drySavanna: 0.16,
+    /** Ground for the map or a dry bed: desert sand and gravel. */
+    sand: 'D0AE7C', gravel: 'A88E6E',
+    /** Water of rivers below ice, and of a warm sea over sand. */
+    milky: '8FA6A6', turquoise: '6CC0B0',
+    /** Coldest month from which a sea can be turquoise. */
+    turquoiseWarmth: [17, 19] as Ramp,
+    /** What the ground colours are multiplied by, and how far they are greyed. Rock and water stay as they are. */
+    tint: { green: [0.28, 0.34], straw: [0.27, 0.26], earth: [0.28, 0.45], stones: [0.28, 0.3], gravel: [0.28, 0.3], sand: [0.27, 0.2] },
+  },
+
   /** How the ground and the map are measured at a spot, in m. */
   site: {
     /** The slope is taken between heights this far to each side. */
