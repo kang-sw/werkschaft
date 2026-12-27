@@ -108,15 +108,6 @@ type ticketDigestSummary struct {
 	totalBytes int64
 }
 
-func ticketStatusDir(status string) string {
-	for _, sd := range ticketStatusDirs {
-		if sd.status == status {
-			return sd.dir
-		}
-	}
-	return status
-}
-
 func writeTicketDigestRecord(d *digestWriter, statusDir, status, name, stem string, raw []byte) {
 	d.writeUint64(1) // file entry tag
 	d.writeString(statusDir)
@@ -124,15 +115,6 @@ func writeTicketDigestRecord(d *digestWriter, statusDir, status, name, stem stri
 	d.writeString(name)
 	d.writeString(stem)
 	d.writeBytes(raw)
-}
-
-func writeTicketDigestStringRecord(d *digestWriter, statusDir, status, name, stem, body string) {
-	d.writeUint64(1) // file entry tag
-	d.writeString(statusDir)
-	d.writeString(status)
-	d.writeString(name)
-	d.writeString(stem)
-	d.writeString(body)
 }
 
 func finishTicketDigest(d *digestWriter, count int, totalBytes int64) corpusDigest {
@@ -240,35 +222,11 @@ func digestTicketFiles(ctx context.Context, root string) (ticketDigestSummary, e
 	}, nil
 }
 
-// digestLiveTickets computes the identical canonical SHA-256 digest over an
-// in-memory liveTicketFile slice (used by unit tests and in-memory fixtures).
-func digestLiveTickets(ctx context.Context, files []liveTicketFile) (ticketDigestSummary, error) {
-	if err := ctx.Err(); err != nil {
-		return ticketDigestSummary{}, err
-	}
-	d := newDigestWriter(ticketDigestDomain)
-	var totalBytes int64
-	for i, f := range files {
-		if i%ticketScanCtxStride == 0 {
-			if err := ctx.Err(); err != nil {
-				return ticketDigestSummary{}, err
-			}
-		}
-		writeTicketDigestStringRecord(d, ticketStatusDir(f.status), f.status, f.stem+".md", f.stem, f.body)
-		totalBytes += int64(len(f.body))
-	}
-	return ticketDigestSummary{
-		digest:     finishTicketDigest(d, len(files), totalBytes),
-		count:      len(files),
-		totalBytes: totalBytes,
-	}, nil
-}
-
 // stringInterner deduplicates repeated small strings (paths, stems, dates,
 // sections, statuses) during a single corpus build and guarantees every
 // interned string owns its own exact-sized backing allocation (never pinning a
-// raw ticket or commit body buffer). The map is discarded when buildCorpus
-// returns.
+// raw ticket or commit body buffer). The map is discarded with the build. It is
+// not safe for concurrent use.
 type stringInterner struct {
 	m map[string]string
 }

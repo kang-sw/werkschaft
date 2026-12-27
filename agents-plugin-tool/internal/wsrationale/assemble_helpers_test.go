@@ -21,3 +21,56 @@ func testBuildRecords(commits []rawCommit, tickets []rawTicket) []Record {
 	}
 	return records
 }
+
+// lookup is lookupOrInflight for tests that only care about the entry.
+func (c *CorpusCache) lookup(key corpusCacheKey) *corpusCacheEntry {
+	entry, _ := c.lookupOrInflight(key)
+	return entry
+}
+
+// buildCorpus reads in's tickets and builds its corpus, as a query that must
+// build does, but without a build slot. If in has no ticketRoot, the tickets are
+// those held in memory.
+func buildCorpus(ctx context.Context, in corpusInputs, needStats, retain bool) (*corpusCacheEntry, error) {
+	if in.ticketRoot != "" {
+		tickets, err := in.readTickets(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return buildCorpusParsed(ctx, in, tickets, needStats, retain)
+	}
+	p := newTicketBatcher(in.pathspecPrefixes, pathMatchedCommitStems(in.commits, in.pathspecPrefixes))
+	for _, t := range in.tickets {
+		if err := p.add(ticketStatusDir(t.status), t.status, t.stem+".md", t.stem, []byte(t.body)); err != nil {
+			return nil, err
+		}
+	}
+	return buildCorpusParsed(ctx, in, p.finish(), needStats, retain)
+}
+
+func ticketStatusDir(status string) string {
+	for _, sd := range ticketStatusDirs {
+		if sd.status == status {
+			return sd.dir
+		}
+	}
+	return status
+}
+
+// digestLiveTickets is digestTicketFiles over tickets held in memory.
+func digestLiveTickets(ctx context.Context, files []liveTicketFile) (ticketDigestSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return ticketDigestSummary{}, err
+	}
+	d := newDigestWriter(ticketDigestDomain)
+	var totalBytes int64
+	for _, f := range files {
+		writeTicketDigestRecord(d, ticketStatusDir(f.status), f.status, f.stem+".md", f.stem, []byte(f.body))
+		totalBytes += int64(len(f.body))
+	}
+	return ticketDigestSummary{
+		digest:     finishTicketDigest(d, len(files), totalBytes),
+		count:      len(files),
+		totalBytes: totalBytes,
+	}, nil
+}

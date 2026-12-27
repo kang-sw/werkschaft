@@ -16,21 +16,10 @@ const (
 // tokens shorter than 2 characters.
 func tokenize(s string) []string {
 	var out []string
-	var cur []rune
-	flush := func() {
-		if len(cur) >= 2 {
-			out = append(out, string(cur))
-		}
-		cur = cur[:0]
-	}
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			cur = append(cur, unicode.ToLower(r))
-			continue
-		}
-		flush()
-	}
-	flush()
+	forEachToken(s, nil, func(tok []byte) bool {
+		out = append(out, string(tok))
+		return true
+	})
 	return out
 }
 
@@ -45,10 +34,10 @@ var lowerAlnum = func() (t [256]byte) {
 	return t
 }()
 
-// nextToken scans s from pos for the next token tokenize would return. It
-// returns the token, built in buf, and the position to continue from. An empty
-// token means that s has no more. The token length bound counts runes, so one
-// letter of several bytes is still dropped.
+// nextToken scans s from pos for the next token. It returns the token, built in
+// buf, and the position to continue from. An empty token means that s has no
+// more. The token length bound counts runes, so one letter of several bytes is
+// still dropped.
 func nextToken(s string, pos int, buf []byte) (tok []byte, next int) {
 	buf = buf[:0]
 	runes := 0
@@ -80,9 +69,9 @@ func nextToken(s string, pos int, buf []byte) (tok []byte, next int) {
 	return buf, pos
 }
 
-// forEachToken calls fn with each token of s, in tokenize's order, until fn
-// returns false. A token is valid only during its call. buf is scratch, and the
-// possibly grown scratch is returned for reuse.
+// forEachToken calls fn with each token of s, in order, until fn returns false.
+// A token is valid only during its call. buf is scratch, and the possibly grown
+// scratch is returned for reuse.
 func forEachToken(s string, buf []byte, fn func(tok []byte) bool) []byte {
 	for pos := 0; ; {
 		buf, pos = nextToken(s, pos, buf)

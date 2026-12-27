@@ -19,13 +19,11 @@ type corpusInputs struct {
 	truncatedAt  int
 	commitDigest corpusDigest // digestCommits over commits and truncatedAt
 
-	// ticketRoot is the repository whose live ticket files the caller digested
-	// and a build reads again. If it is empty, tickets holds them in memory.
-	ticketRoot       string
-	tickets          []liveTicketFile
-	ticketDigest     corpusDigest
-	ticketCount      int
-	ticketTotalBytes int64
+	// ticketRoot is the repository whose live ticket files ticketDigest covers.
+	// Fixtures without a repository leave it empty and set tickets instead.
+	ticketRoot   string
+	tickets      []liveTicketFile
+	ticketDigest corpusDigest
 
 	// pathspecPrefixes are the literal prefixes behind key.pathspecs. Tickets
 	// that match none of them get no records, since no query with this key can
@@ -181,7 +179,8 @@ func (c *CorpusCache) endFlight(flight *corpusFlight, entry *corpusCacheEntry, r
 // deadline ended the wait, the error is errBuildSlotDeadline instead. The slot
 // is released on every exit, including a panic in build, which propagates.
 // build runs on the caller's goroutine and must not take the slot again or
-// wait for a flight.
+// wait for a flight. It must not do disk I/O either, since slow storage would
+// then hold up the builds of every other key.
 func (c *CorpusCache) withBuildSlot(ctx context.Context, build func() (*corpusCacheEntry, error)) (*corpusCacheEntry, error) {
 	c.mu.Lock()
 	c.ensureInitLocked()

@@ -216,7 +216,7 @@ type corpusCacheEntry struct {
 	commitDigest corpusDigest
 	ticketDigest corpusDigest
 	// unstoreable marks a corpus whose tickets changed between its caller's
-	// digest and the build. It answers that caller's query, but it is neither
+	// digest and the read it was built from. It answers that caller's query, but it is neither
 	// stored nor shared.
 	unstoreable bool
 	records     []Record
@@ -227,17 +227,19 @@ type corpusCacheEntry struct {
 	generation uint64                   // arming that timer belongs to
 }
 
-// lookup returns the candidate entry for key (promoted to MRU with a fresh
-// idle deadline), or nil.
-func (c *CorpusCache) lookup(key corpusCacheKey) *corpusCacheEntry {
+// lookupOrInflight returns the candidate entry for key (promoted to MRU with a
+// fresh idle deadline), or nil, and whether a build of key is in flight. The
+// answer may be outdated on return, so it only selects how the caller reads the
+// tickets. acquire checks both again.
+func (c *CorpusCache) lookupOrInflight(key corpusCacheKey) (entry *corpusCacheEntry, hasFlight bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitLocked()
-	el, ok := c.entries[key]
-	if !ok {
-		return nil
+	if el, ok := c.entries[key]; ok {
+		entry = c.touchLocked(el)
 	}
-	return c.touchLocked(el)
+	_, hasFlight = c.inflight[key]
+	return entry, hasFlight
 }
 
 // touchLocked promotes a retained element to MRU, restarts its idle deadline

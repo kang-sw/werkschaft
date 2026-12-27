@@ -251,7 +251,7 @@ func commitRecords(c rawCommit) []Record {
 // that it mentions. Everything retained in the records is detached from c.
 func (b *recordBuilder) addCommit(c rawCommit) {
 	body := stripTrailerBlock(c.body)
-	donates := len(c.paths) > 0 && len(c.paths) <= highFanoutPaths
+	donates := c.donatesPaths()
 	hasSection := false
 	for _, sec := range commitSections {
 		hasSection = hasSection || strings.Contains(body, sec.heading)

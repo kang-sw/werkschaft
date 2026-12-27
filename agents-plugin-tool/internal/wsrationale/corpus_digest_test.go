@@ -3,14 +3,18 @@ package wsrationale
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -261,13 +265,55 @@ func TestDigestTicketFilesMatchesLiveTickets(t *testing.T) {
 	}
 }
 
+// digestReplaceByDanglingLink makes the ticket at path unreadable: ReadDir lists
+// a dangling symlink, and opening it fails on every platform.
+func digestReplaceByDanglingLink(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".no-such-target", path); err != nil {
+		t.Skipf("symlinks unavailable here: %v", err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		t.Fatal("fixture ticket is still readable")
+	}
+}
+
+// digestStartParked starts a query on a stale entry and returns once it is
+// parked between its ticket digest and the second read of its build. That is
+// the first checkpoint after it was counted as miss number misses.
+func digestStartParked(t *testing.T, c *CorpusCache, root string, misses int64) (q *slotQuery, leave func()) {
+	t.Helper()
+	reached, gate := make(chan struct{}), make(chan struct{})
+	leave = sync.OnceFunc(func() { close(gate) })
+	var once sync.Once
+	q = slotStartQuery(t, c, root, func(ctx context.Context) context.Context {
+		return slotErrHook{ctx, func() {
+			if c.Counters()["misses"] == misses {
+				once.Do(func() {
+					close(reached)
+					<-gate
+				})
+			}
+		}}
+	})
+	t.Cleanup(leave) // runs before the query's join
+	wstestutil.WaitSignal(t, "query to stop before its second ticket read", reached)
+	return q, leave
+}
+
+// A rebuild over a stale entry reads the tickets twice. If they change in
+// between, the leader answers from the second read, and nobody shares it.
 func TestCorpusCacheRereadMismatchWaiterIsolation(t *testing.T) {
 	c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
 	root := roots[0]
 	const stem = "260101-feat-alpha"
-	release := slotTake(t, c)
-	leader := slotStartQuery(t, c, root, nil)
-	slotWaitBuilds(t, c, 1) // the leader digested the old ticket
+	flightStartQuery(t, root, slotOptions(c)).require(t, query(t, root, slotOptions(nil)))
+	stale := corpusOnlyEntry(t, c)
+
+	corpusWriteTicket(t, root, "ready", stem, "alpha digested text")
+	leader, leave := digestStartParked(t, c, root, 2)
 
 	// The waiter's first checkpoint after it joined the flight follows the end
 	// of the leader's build. The ticket changes again there, so a waiter that
@@ -286,25 +332,73 @@ func TestCorpusCacheRereadMismatchWaiterIsolation(t *testing.T) {
 			}
 		}}
 	})
-	flightWaitMisses(t, c, 2)
+	flightWaitMisses(t, c, 3)
 	corpusWriteTicket(t, root, "ready", stem, "alpha leader text")
 	want := query(t, root, slotOptions(nil))
 	armed.Store(true)
-	release()
+	leave()
 
-	wstestutil.WaitSignal(t, "leader query to return", leader.done)
+	leader.require(t, want)
 	wstestutil.WaitSignal(t, "waiter query to return", waiter.done)
-	if leader.err != nil || !reflect.DeepEqual(leader.res, want) {
-		t.Fatalf("leader = %+v, err %v; want the reread result %+v", leader.res, leader.err, want)
-	}
 	if text := FormatJSON(waiter.res); waiter.err != nil || !strings.Contains(text, "alpha waiter text") {
 		t.Fatalf("waiter = %s, err %v; want its own build of the newest ticket", text, waiter.err)
 	}
 	slotRequireFree(t, c)
-	flightRequireCounts(t, c, map[string]int64{"misses": 2, "build_waits": 1})
+	flightRequireCounts(t, c, map[string]int64{"misses": 3, "stores": 1, "entries": 1})
+	if corpusOnlyEntry(t, c) != stale {
+		t.Fatal("a corpus of changed tickets was stored")
+	}
 
 	flightStartQuery(t, root, slotOptions(c)).require(t, query(t, root, slotOptions(nil)))
-	flightRequireCounts(t, c, map[string]int64{"misses": 3, "stores": 1, "entries": 1, "build_waits": 1})
+	flightRequireCounts(t, c, map[string]int64{"misses": 4, "stores": 2, "entries": 1})
+}
+
+// A ticket that cannot be read by the second read of a build fails the query
+// before it asks for the build slot, which is taken throughout.
+func TestCorpusCacheSecondReadErrorFailsWithoutStoring(t *testing.T) {
+	const stem = "260101-feat-alpha"
+	requireFailed := func(t *testing.T, q *flightQuery) {
+		t.Helper()
+		wstestutil.WaitSignal(t, "query to fail", q.done)
+		if q.err == nil || isContextError(q.err) || !reflect.DeepEqual(q.res, Result{}) {
+			t.Fatalf("res %+v, err %v; want a read error", q.res, q.err)
+		}
+	}
+
+	t.Run("stale_entry", func(t *testing.T) {
+		c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
+		query(t, roots[0], slotOptions(c))
+		stale := corpusOnlyEntry(t, c)
+		corpusWriteTicket(t, roots[0], "ready", stem, "alpha edited")
+		slotTake(t, c)
+		q, leave := digestStartParked(t, c, roots[0], 2)
+		digestReplaceByDanglingLink(t, digestTicketPath(roots[0], "ready", stem))
+		leave()
+		requireFailed(t, &q.flightQuery)
+		flightRequireInflight(t, c, 0)
+		flightRequireCounts(t, c, map[string]int64{"misses": 2, "stores": 1, "entries": 1}) // all from the first query
+		if corpusOnlyEntry(t, c) != stale {
+			t.Fatal("a failed rebuild replaced the entry")
+		}
+	})
+
+	t.Run("joined_flight", func(t *testing.T) {
+		c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
+		// The test owns the flight and ends it the way a canceled leader does,
+		// so the query, which only digested its tickets, takes over.
+		_, flight, leads := c.joinFlight(corpusCacheKey{root: roots[0], scanCap: scanCap}, nil, false)
+		if !leads {
+			t.Fatal("no flight registered")
+		}
+		slotTake(t, c)
+		q := flightStartQuery(t, roots[0], slotOptions(c))
+		flightWaitMisses(t, c, 2)
+		digestReplaceByDanglingLink(t, digestTicketPath(roots[0], "ready", stem))
+		c.endFlight(flight, nil, true)
+		requireFailed(t, q)
+		flightRequireInflight(t, c, 0)
+		flightRequireCounts(t, c, map[string]int64{"misses": 2})
+	})
 }
 
 func TestCorpusCacheUncoveredErrors(t *testing.T) {
@@ -363,10 +457,10 @@ func TestCorpusCacheUncoveredErrors(t *testing.T) {
 		}
 	})
 
-	// The checkpoints of a source-served query before its cache lookup are:
+	// The checkpoints of a source-served query before it counts a miss are:
 	// source loop, post-acquisition, commit digest entry and loop, ticket
 	// walk entry and first file.
-	t.Run("cancel_query_before_lookup", func(t *testing.T) {
+	t.Run("cancel_query_before_miss", func(t *testing.T) {
 		c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
 		for after := 2; after <= 5; after++ {
 			ctx := newCountdownContext(after, context.Canceled)
@@ -539,50 +633,252 @@ func (s *digestSignalSource) Commits(ctx context.Context, root string, q CommitQ
 	return s.CommitSource.Commits(ctx, root, q)
 }
 
+// No disk I/O runs under the build slot: every query gets its result although
+// the ticket becomes unreadable while the query is queued for the slot.
 func TestCorpusCacheIOOutsideBuildSlot(t *testing.T) {
-	signalOptions := func(c *CorpusCache) (Options, <-chan struct{}) {
-		opts := slotOptions(c)
-		src := &digestSignalSource{CommitSource: opts.CommitSource, returned: make(chan struct{})}
-		opts.CommitSource = src
-		return opts, src.returned
-	}
+	const stem = "260101-feat-alpha"
 
 	t.Run("warm_hit", func(t *testing.T) {
 		c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
 		want := query(t, roots[0], slotOptions(nil))
 		flightStartQuery(t, roots[0], slotOptions(c)).require(t, want)
 		slotTake(t, c)
-		opts, returned := signalOptions(c)
+		opts := slotOptions(c)
+		src := &digestSignalSource{CommitSource: opts.CommitSource, returned: make(chan struct{})}
+		opts.CommitSource = src
 		// The hit needs both acquisitions and ends while the slot is held.
 		flightStartQuery(t, roots[0], opts).require(t, want)
-		wstestutil.WaitSignal(t, "commit source to return", returned)
+		wstestutil.WaitSignal(t, "commit source to return", src.returned)
 		flightRequireCounts(t, c, map[string]int64{"hits": 1, "misses": 1, "stores": 1, "entries": 1})
 	})
+
+	// finishUnreadable releases the slot to the queued query q only after its
+	// ticket became unreadable.
+	finishUnreadable := func(t *testing.T, c *CorpusCache, root string, q *flightQuery, want Result, release func()) {
+		t.Helper()
+		slotWaitBuilds(t, c, 1)
+		digestReplaceByDanglingLink(t, digestTicketPath(root, "ready", stem))
+		release()
+		q.require(t, want)
+		slotRequireFree(t, c)
+	}
 
 	t.Run("cold_miss", func(t *testing.T) {
 		c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
 		want := query(t, roots[0], slotOptions(nil))
 		release := slotTake(t, c)
-		opts, returned := signalOptions(c)
-		q := flightStartQuery(t, roots[0], opts)
-		wstestutil.WaitSignal(t, "commit source to return", returned)
-		slotWaitBuilds(t, c, 1)
-		release()
-		q.require(t, want)
+		q := flightStartQuery(t, roots[0], slotOptions(c))
+		finishUnreadable(t, c, roots[0], q, want, release)
 		flightRequireCounts(t, c, map[string]int64{"misses": 1, "stores": 1, "entries": 1, "build_waits": 1})
 	})
 
-	// A ticket edited while the query is queued makes the build's reread
-	// differ, which shows that the tickets were digested before the wait.
-	t.Run("tickets_digested_before_wait", func(t *testing.T) {
+	t.Run("stale_entry", func(t *testing.T) {
 		c, roots := slotFixture(t, CorpusCacheLimits{}, 1)
+		before := query(t, roots[0], slotOptions(c))
+		corpusWriteTicket(t, roots[0], "ready", stem, "alpha edited")
+		want := query(t, roots[0], slotOptions(nil))
+		if reflect.DeepEqual(want, before) {
+			t.Fatal("fixture change is not visible in the result")
+		}
 		release := slotTake(t, c)
 		q := flightStartQuery(t, roots[0], slotOptions(c))
-		slotWaitBuilds(t, c, 1)
-		corpusWriteTicket(t, roots[0], "ready", "260101-feat-alpha", "alpha edited while queued")
-		want := query(t, roots[0], slotOptions(nil))
-		release()
-		q.require(t, want)
-		flightRequireCounts(t, c, map[string]int64{"misses": 1, "build_waits": 1})
+		finishUnreadable(t, c, roots[0], q, want, release)
+		flightRequireCounts(t, c, map[string]int64{"misses": 2, "stores": 2, "entries": 1, "build_waits": 1})
 	})
+
+	t.Run("mismatched_waiter", func(t *testing.T) {
+		// The fixture's leader builds outside the slot, so only the waiter's
+		// own build can queue.
+		root, c, leader := flightQueryFixture(t)
+		corpusWriteTicket(t, root, "ready", stem, "alpha edited")
+		want := query(t, root, slotOptions(nil))
+		release := slotTake(t, c)
+		q := flightStartQuery(t, root, slotOptions(c))
+		flightWaitMisses(t, c, 2)
+		leader.release()
+		leader.requireServed(t, true)
+		finishUnreadable(t, c, root, q, want, release)
+		flightRequireCounts(t, c, map[string]int64{"misses": 2, "stores": 1, "entries": 1, "build_waits": 1})
+	})
+}
+
+// The reference splits by class and counts runes, sharing no code with
+// nextToken.
+func TestTokenizeAndBM25UnicodeParity(t *testing.T) {
+	reference := func(s string) []string {
+		var out []string
+		for _, f := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			if utf8.RuneCountInString(f) >= 2 {
+				out = append(out, strings.Map(unicode.ToLower, f))
+			}
+		}
+		return out
+	}
+	texts := []string{}
+	for _, tc := range []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"근거 검색 결과", []string{"근거", "검색", "결과"}},
+		{"가 é 字 x 7", nil}, // one rune each, of one to three bytes
+		{"가 가나 é éa", []string{"가나", "éa"}},
+		{"Cache캐시 ÜBER ÉCOLE", []string{"cache캐시", "über", "école"}},
+		{"검색,캐시·heap—힙_메모리\u00a0GC\u3000끝", []string{"검색", "캐시", "heap", "메모리", "gc"}},
+		{"근거\xff검색 a\xffb", []string{"근거", "검색"}},
+		{"٣٤ x1 끝남", []string{"٣٤", "x1", "끝남"}},
+	} {
+		texts = append(texts, tc.in)
+		if ref := reference(tc.in); !slices.Equal(ref, tc.want) {
+			t.Fatalf("reference(%q) = %q, want %q", tc.in, ref, tc.want)
+		}
+		if got := tokenize(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("tokenize(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		var each []string
+		forEachToken(tc.in, []byte("stale"), func(tok []byte) bool {
+			each = append(each, string(tok))
+			return true
+		})
+		if !slices.Equal(each, tc.want) {
+			t.Errorf("forEachToken(%q) = %q, want %q", tc.in, each, tc.want)
+		}
+	}
+
+	records := make([]Record, len(texts))
+	docs := make([][]string, len(texts))
+	total := 0
+	df := map[string]int{}
+	for i, text := range texts {
+		records[i] = Record{Text: text, Subject: texts[(i+1)%len(texts)]}
+		docs[i] = append(reference(records[i].Text), reference(records[i].Subject)...)
+		total += len(docs[i])
+		seen := map[string]bool{}
+		for _, tok := range docs[i] {
+			if !seen[tok] {
+				seen[tok] = true
+				df[tok]++
+			}
+		}
+	}
+	stats, err := newBM25(context.Background(), records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := float64(total) / float64(len(docs)); stats.avgdl != want || len(stats.idf) != len(df) {
+		t.Fatalf("avgdl %v with %d terms, want %v with %d", stats.avgdl, len(stats.idf), want, len(df))
+	}
+	for _, text := range []string{"검색 캐시", "가나", "가", "é", "ÉCOLE cache캐시", "없는말"} {
+		terms := tokenize(text)
+		for i, rec := range records {
+			want := 0.0
+			for _, term := range terms {
+				f := 0.0
+				for _, tok := range docs[i] {
+					if tok == term {
+						f++
+					}
+				}
+				if f > 0 {
+					idf := math.Log(1 + (float64(len(docs))-float64(df[term])+0.5)/(float64(df[term])+0.5))
+					want += idf * (f * (bm25K1 + 1)) / (f + bm25K1*(1-bm25B+bm25B*float64(len(docs[i]))/stats.avgdl))
+				}
+			}
+			if got := stats.score(terms, rec); math.Abs(got-want) > 1e-12 {
+				t.Errorf("score(%q, record %d) = %v, want %v", terms, i, got, want)
+			}
+		}
+	}
+	if stats.score(tokenize("가나"), Record{Text: "가 가나"}) <= 0 {
+		t.Error("a Hangul token of two runes does not score")
+	}
+}
+
+// The reference is the regexp form that collapse replaced: ASCII whitespace
+// runs fold, while \v and Unicode spaces are only trimmed at the ends.
+func TestCollapseParityEdgeCases(t *testing.T) {
+	runs := regexp.MustCompile(`\s+`)
+	for _, tc := range []struct {
+		parts []string
+		want  string
+	}{
+		{[]string{""}, ""},
+		{[]string{" \t\r\n\f"}, ""},
+		{[]string{"plain"}, "plain"},
+		{[]string{"a\t\tb\r\nc \f d"}, "a b c d"},
+		{[]string{"a\vb \v c"}, "a\vb \v c"},
+		{[]string{"\v a \v"}, "a"},
+		{[]string{"a\u00a0b \u00a0 c"}, "a\u00a0b \u00a0 c"},
+		{[]string{"\u00a0\u3000 a b \u2003\u0085"}, "a b"},
+		{[]string{"\u00a0"}, ""},
+		{[]string{"a\r", "\tb\r", "", " ", "c"}, "a b c"},
+		{[]string{"", "\u00a0", "a", "\v"}, "a"},
+		{[]string{"근거\n", "  검색"}, "근거 검색"},
+	} {
+		joined := strings.Join(tc.parts, " ")
+		if ref := strings.TrimSpace(runs.ReplaceAllString(joined, " ")); ref != tc.want {
+			t.Fatalf("reference(%q) = %q, want %q", joined, ref, tc.want)
+		}
+		got := collapse(joined)
+		scratch, fromParts := collapseInto([]byte("stale scratch"), tc.parts)
+		if got != tc.want || fromParts != tc.want {
+			t.Errorf("collapse(%q) = %q, from parts %q; want %q", joined, got, fromParts, tc.want)
+		}
+		requireOutside(t, "collapse", got, joined)
+		for _, part := range tc.parts {
+			requireOutside(t, "collapseInto", fromParts, part)
+		}
+		for i := range scratch {
+			scratch[i] = '#'
+		}
+		if fromParts != tc.want {
+			t.Errorf("collapseInto(%q) aliases its scratch", tc.parts)
+		}
+	}
+}
+
+// Trailers are no rationale, but a stem named only there still links the
+// commit's paths to its ticket.
+func TestTrailerOnlyStemDonatesCommitPaths(t *testing.T) {
+	root := initRepo(t)
+	commitFixture(t, root, "2026-01-01", map[string]string{"src/a.go": "a"},
+		"a\n\n## AI Context\n- names no ticket\n\nWS-Ticket: 260101-feat-alpha\n")
+	commitFixture(t, root, "2026-01-02", map[string]string{"src/b.go": "b"},
+		"b\n\nRefs: 260102-feat-beta\n")
+	commitFixture(t, root, "2026-01-03", map[string]string{"docs/c.md": "c"},
+		"c\n\nRefs: 260103-feat-gamma\n")
+	corpusWriteTicket(t, root, "ready", "260101-feat-alpha", "alpha decision")
+	corpusWriteTicket(t, root, "ready", "260102-feat-beta", "beta decision")
+	corpusWriteTicket(t, root, "ready", "260103-feat-gamma", "gamma decision")
+
+	// The first pattern limits the parsed tickets by prefix. The second does not.
+	for _, pattern := range []string{"src", "**/*.go"} {
+		cache := flightCache(t, CorpusCacheLimits{})
+		res := corpusParity(t, root, Options{Paths: []string{pattern}, Detail: DetailFull, CorpusCache: cache})
+		texts := allRecordTexts(res)
+		if !texts["alpha decision"] || !texts["beta decision"] || texts["gamma decision"] {
+			t.Fatalf("paths %q gave %v; want the alpha and beta tickets", pattern, texts)
+		}
+		if th, ok := threadByStem(res, "260101-feat-alpha"); !ok || !slices.Equal(th.Records[0].Paths, []string{"src/a.go"}) {
+			t.Fatalf("alpha thread %+v; want the path of its commit", th)
+		}
+	}
+
+	wide := rawCommit{body: "Refs: 260104-feat-wide\n", paths: make([]string, highFanoutPaths+1)}
+	for i := range wide.paths {
+		wide.paths[i] = "src/wide.go"
+	}
+	commits := []rawCommit{
+		{body: "for 260101-feat-alpha\n\nRefs: 260102-feat-beta\n", paths: []string{"docs/x.md", "src/a.go"}},
+		{body: "Refs: 260103-feat-gamma\n", paths: []string{"srcs/c.go"}},
+		{body: "Refs: 260105-feat-pathless\n"},
+		wide,
+	}
+	want := map[string]bool{"260101-feat-alpha": true, "260102-feat-beta": true}
+	if got := pathMatchedCommitStems(commits, []string{"src"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stems = %v, want %v", got, want)
+	}
+	if got := pathMatchedCommitStems(commits, nil); got != nil {
+		t.Fatalf("stems without prefixes = %v, want nil", got)
+	}
 }

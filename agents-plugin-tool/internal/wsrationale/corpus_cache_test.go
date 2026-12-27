@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -912,8 +911,8 @@ func TestCorpusCacheSitePickaxeBypass(t *testing.T) {
 	corpusRequireStats(t, cache, before)
 }
 
-// A ticket that changes between the caller's digest and the build's second
-// read gives a corpus for that caller alone.
+// A ticket that changes between the caller's digest and the read behind the
+// build gives a corpus for that caller alone.
 func TestCorpusCacheRereadMismatchNotStored(t *testing.T) {
 	root := t.TempDir()
 	corpusWriteTicket(t, root, "ready", "260101-feat-alpha", "alpha ticket decision")
@@ -989,15 +988,21 @@ func TestCorpusCachePathspecTicketsParity(t *testing.T) {
 func TestCorpusRecordsOwnTicketStrings(t *testing.T) {
 	body := "---\ntitle: \"Own title\"\n---\n## Decisions (2026-02-03)\n- keep `src/a.go`\n### Result (abc) - 2026-02-04\ndone\n"
 	build := func(clobber bool) []Record {
-		b := newRecordBuilder()
+		p := newTicketBatcher(nil, nil)
 		buf := []byte(body)
-		b.addTicketBody("260101-feat-own", "ready", unsafe.String(&buf[0], len(buf)), nil)
+		if err := p.add("ready", "ready", "260101-feat-own.md", "260101-feat-own", buf); err != nil {
+			t.Fatal(err)
+		}
 		if clobber {
 			for i := range buf {
 				buf[i] = '#'
 			}
 		}
-		return b.records()
+		entry, err := buildCorpusParsed(context.Background(), corpusInputs{}, p.finish(), false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry.records
 	}
 	want := build(false)
 	if len(want) != 2 || want[0].Subject != "Own title" || !slices.Equal(want[0].Paths, []string{"src/a.go"}) {

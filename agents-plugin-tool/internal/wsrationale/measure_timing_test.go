@@ -205,7 +205,7 @@ func TestMeasureCorpusBuildBreakout(t *testing.T) {
 	tBuild := time.Now()
 	entry, err := buildCorpus(ctx, corpusInputs{
 		key: key, commits: commits, truncatedAt: truncatedAt, commitDigest: commitDig,
-		ticketRoot: root, ticketDigest: ticketSum.digest, ticketCount: ticketSum.count, ticketTotalBytes: ticketSum.totalBytes,
+		ticketRoot: root, ticketDigest: ticketSum.digest,
 	}, true, true)
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +218,8 @@ func TestMeasureCorpusBuildBreakout(t *testing.T) {
 	commits = nil
 	liveTickets = nil
 	hAfter, aAfter := settleMetricsHeap()
-	// Wait: commits & liveTickets were alive at hBase, so subtract against post-drop idle!
+	// hBase still includes commits and liveTickets, so the entry is measured
+	// against the heap after it is dropped.
 	entrySize := entry.size
 	runtime.KeepAlive(entry)
 	entry = nil

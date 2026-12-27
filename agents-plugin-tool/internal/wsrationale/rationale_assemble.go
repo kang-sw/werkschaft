@@ -38,12 +38,11 @@ type recordBuilder struct {
 	donors map[string][][]string
 
 	// Scratch reused across bodies.
-	lines   parsedLines
-	split   recordSplitter
-	pathSet map[string]bool
-	paths   []string
-	// ticketPathBuf holds addTicketBody's body paths while paths is in use.
-	ticketPathBuf []string
+	lines      parsedLines
+	split      recordSplitter
+	pathSet    map[string]bool
+	paths      []string
+	ticketRecs []Record
 }
 
 func newRecordBuilder() *recordBuilder {
@@ -57,7 +56,7 @@ func newRecordBuilder() *recordBuilder {
 // records returns the records added so far in an exact-sized slice and resets
 // the list.
 func (b *recordBuilder) records() []Record {
-	return b.out.flatten()
+	return b.out.flatten(0)
 }
 
 // detach returns an exact-sized copy of in with interned strings, keeping nil
@@ -73,16 +72,17 @@ func (b *recordBuilder) detach(in []string) []string {
 	return out
 }
 
-// ticketPaths returns the detached paths of t's records: its body paths, then
-// the sorted other paths of the commits that mention it, so that a ticket
-// record matches a path filter through a commit in its thread.
-func (b *recordBuilder) ticketPaths(t rawTicket) []string {
-	donors := b.donors[t.stem]
+// ticketPaths returns the paths of a ticket's records: its detached body paths,
+// then the sorted other paths of the commits already added that mention it, so
+// that a ticket record matches a path filter through a commit in its thread.
+// The result is body itself if there are no others.
+func (b *recordBuilder) ticketPaths(stem string, body []string) []string {
+	donors := b.donors[stem]
 	if len(donors) == 0 {
-		return b.detach(t.paths)
+		return body
 	}
 	clear(b.pathSet)
-	for _, p := range t.paths {
+	for _, p := range body {
 		b.pathSet[p] = true
 	}
 	extra := b.paths[:0]
@@ -94,31 +94,41 @@ func (b *recordBuilder) ticketPaths(t rawTicket) []string {
 			}
 		}
 	}
-	clear(b.pathSet) // its keys may alias the ticket's reused read buffer
-	sort.Strings(extra)
+	clear(b.pathSet)
 	b.paths = extra
-	out := make([]string, 0, len(t.paths)+len(extra))
-	for _, p := range t.paths {
-		out = append(out, b.strings.intern(p))
+	if len(extra) == 0 {
+		return body
 	}
+	sort.Strings(extra)
+	out := make([]string, 0, len(body)+len(extra))
+	out = append(out, body...)
 	for _, p := range extra {
 		out = append(out, b.strings.intern(p))
 	}
 	return out
 }
 
-// matchesPrefix reports whether a record of the ticket could match a path
-// filter that is limited to prefixes. No prefixes means no such limit.
-func (b *recordBuilder) matchesPrefix(prefixes []string, stem string, bodyPaths []string) bool {
-	if len(prefixes) == 0 || anyPathUnder(prefixes, bodyPaths) {
-		return true
+// donatesPaths reports whether c's paths count for the tickets it mentions.
+func (c rawCommit) donatesPaths() bool {
+	return len(c.paths) > 0 && len(c.paths) <= highFanoutPaths
+}
+
+// pathMatchedCommitStems returns the stems of the tickets that get a path under
+// prefixes from a commit that mentions them, or nil without prefixes. The keys
+// alias the commit bodies.
+func pathMatchedCommitStems(commits []rawCommit, prefixes []string) map[string]bool {
+	if len(prefixes) == 0 {
+		return nil
 	}
-	for _, paths := range b.donors[stem] {
-		if anyPathUnder(prefixes, paths) {
-			return true
+	stems := map[string]bool{}
+	for _, c := range commits {
+		if c.donatesPaths() && anyPathUnder(prefixes, c.paths) {
+			for _, stem := range extractStems(c.body) {
+				stems[stem] = true
+			}
 		}
 	}
-	return false
+	return stems
 }
 
 func anyPathUnder(prefixes, paths []string) bool {
@@ -131,20 +141,6 @@ func anyPathUnder(prefixes, paths []string) bool {
 		}
 	}
 	return false
-}
-
-// addTicketBody parses and appends one ticket, unless prefixes rule it out.
-// body may alias a buffer that is reused after the call.
-func (b *recordBuilder) addTicketBody(stem, status, body string, prefixes []string) {
-	b.ticketPathBuf = appendTicketBodyPaths(b.ticketPathBuf[:0], body, b.pathSet)
-	clear(b.pathSet)
-	paths := b.ticketPathBuf
-	if len(paths) == 0 {
-		paths = nil
-	}
-	if b.matchesPrefix(prefixes, stem, paths) {
-		b.addTicket(rawTicket{stem: stem, status: status, title: ticketTitle(body), body: body, paths: paths})
-	}
 }
 
 // recordChunks accumulates records without the copies and slack of one growing
@@ -166,12 +162,12 @@ func (r *recordChunks) add(rec Record) {
 	r.n++
 }
 
-// flatten moves the records into one slice without spare capacity.
-func (r *recordChunks) flatten() []Record {
-	if r.n == 0 {
+// flatten moves the records into one slice whose only spare capacity is room.
+func (r *recordChunks) flatten(room int) []Record {
+	if r.n+room == 0 {
 		return nil
 	}
-	out := make([]Record, 0, r.n)
+	out := make([]Record, 0, r.n+room)
 	for i, chunk := range r.full {
 		out = append(out, chunk...)
 		r.full[i] = nil

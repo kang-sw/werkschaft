@@ -3,8 +3,10 @@ package wsrationale
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
+	"unsafe"
 )
 
 // ticketStatusDirs enumerates every status directory a recorded decision may
@@ -232,19 +234,27 @@ func stemDate(stem string) string {
 	return sourceDate("20" + d[0:2] + "-" + d[2:4] + "-" + d[4:6])
 }
 
-// ticketRecords turns one ticket into its rationale records, one per bullet or
-// paragraph across every recognized section.
-func ticketRecords(t rawTicket) []Record {
-	b := newRecordBuilder()
-	b.addTicket(t)
-	return b.records()
+// addTicket appends one ticket's records, with the paths of the commits already
+// added that mention the ticket. Nothing retained aliases t.
+func (b *recordBuilder) addTicket(t rawTicket) {
+	records := b.parseTicket(t)
+	if len(records) == 0 {
+		return
+	}
+	paths := b.ticketPaths(records[0].Stem, records[0].Paths)
+	for _, rec := range records {
+		rec.Paths = paths
+		b.out.add(rec)
+	}
 }
 
-// addTicket appends one ticket's records. They carry the title as Subject, so
-// that the ranking document is uniform with commits, and the paths of the
-// commits already added that mention the ticket. Everything retained from t is
-// detached, so t may alias a buffer that is reused afterwards.
-func (b *recordBuilder) addTicket(t rawTicket) {
+// parseTicket returns one ticket's records, one per bullet or paragraph across
+// every recognized section, in a slice valid until the next call. They carry
+// the title as Subject, so that the ranking document is uniform with commits,
+// and share t's own paths. Everything retained from t is detached, so t may
+// alias a buffer that is reused afterwards.
+func (b *recordBuilder) parseTicket(t rawTicket) []Record {
+	b.ticketRecs = b.ticketRecs[:0]
 	var rec Record
 	emit := func(heading string, lines []string) {
 		section, date := "", ""
@@ -255,7 +265,7 @@ func (b *recordBuilder) addTicket(t rawTicket) {
 					Stem:    b.strings.intern(t.stem),
 					Status:  b.strings.intern(t.status),
 					Subject: strings.Clone(t.title),
-					Paths:   b.ticketPaths(t),
+					Paths:   b.detach(t.paths),
 				}
 				rec.Stems = []string{rec.Stem}
 			}
@@ -269,7 +279,7 @@ func (b *recordBuilder) addTicket(t rawTicket) {
 				date = b.strings.intern(date)
 			}
 			rec.Section, rec.Date, rec.Text = section, date, text
-			b.out.add(rec)
+			b.ticketRecs = append(b.ticketRecs, rec)
 		})
 	}
 
@@ -279,4 +289,90 @@ func (b *recordBuilder) addTicket(t rawTicket) {
 	}
 	// Every per-phase `### Result (<hash>) - <date>` heading is its own section.
 	b.lines.eachSection(isResultHeading, 3, emit)
+	return b.ticketRecs
+}
+
+// parsedTicket is one ticket reduced to its records. It owns all its strings.
+type parsedTicket struct {
+	stem    string
+	paths   []string // the paths in the body, without those donated by commits
+	records []Record
+}
+
+// parsedTicketBatch is what a corpus build needs of the live tickets, so that
+// they can be read before the build slot is taken. digest covers every ticket
+// file, in exactly the bytes behind tickets.
+type parsedTicketBatch struct {
+	digest   corpusDigest
+	interner *stringInterner // owns the small strings of tickets
+	tickets  []parsedTicket  // the selected tickets that have records
+	records  int             // over all tickets
+}
+
+// ticketBatcher digests and parses tickets one at a time into a batch.
+type ticketBatcher struct {
+	prefixes   []string
+	donorStems map[string]bool
+
+	batch      parsedTicketBatch
+	builder    *recordBuilder // only its parse scratch and interner are used
+	digest     *digestWriter
+	count      int
+	totalBytes int64
+}
+
+func newTicketBatcher(prefixes []string, donorStems map[string]bool) *ticketBatcher {
+	return &ticketBatcher{
+		prefixes:   prefixes,
+		donorStems: donorStems,
+		builder:    newRecordBuilder(),
+		digest:     newDigestWriter(ticketDigestDomain),
+	}
+}
+
+// add takes one ticket file. raw may be reused after the call.
+func (p *ticketBatcher) add(statusDir, status, name, stem string, raw []byte) error {
+	writeTicketDigestRecord(p.digest, statusDir, status, name, stem, raw)
+	p.count++
+	p.totalBytes += int64(len(raw))
+
+	// This view spares a copy of every ticket. It is sound because nothing
+	// below keeps a reference to it.
+	body := unsafe.String(unsafe.SliceData(raw), len(raw))
+	b := p.builder
+	b.paths = appendTicketBodyPaths(b.paths[:0], body, b.pathSet)
+	clear(b.pathSet)
+	paths := b.paths
+	if len(paths) == 0 {
+		paths = nil
+	}
+	if len(p.prefixes) > 0 && !p.donorStems[stem] && !anyPathUnder(p.prefixes, paths) {
+		return nil
+	}
+	records := b.parseTicket(rawTicket{stem: stem, status: status, title: ticketTitle(body), body: body, paths: paths})
+	if len(records) > 0 {
+		p.batch.tickets = append(p.batch.tickets, parsedTicket{stem: records[0].Stem, paths: records[0].Paths, records: slices.Clone(records)})
+		p.batch.records += len(records)
+	}
+	return nil
+}
+
+func (p *ticketBatcher) finish() *parsedTicketBatch {
+	batch := p.batch // apart from the scratch, which must not stay reachable
+	batch.interner = p.builder.strings
+	batch.digest = finishTicketDigest(p.digest, p.count, p.totalBytes)
+	return &batch
+}
+
+// readParsedTickets reads every live ticket file under root once, digests all of
+// them and parses those that a query limited to prefixes can select: tickets
+// with a matching body path and those in donorStems, see pathMatchedCommitStems.
+// No prefixes means no limit. It returns no batch on a read error or once ctx
+// has ended.
+func readParsedTickets(ctx context.Context, root string, prefixes []string, donorStems map[string]bool) (*parsedTicketBatch, error) {
+	p := newTicketBatcher(prefixes, donorStems)
+	if err := walkTicketFiles(ctx, root, p.add); err != nil {
+		return nil, err
+	}
+	return p.finish(), nil
 }

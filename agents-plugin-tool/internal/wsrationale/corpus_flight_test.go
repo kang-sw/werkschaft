@@ -40,7 +40,6 @@ func flightDigest(in corpusInputs) corpusInputs {
 		panic(err)
 	}
 	in.commitDigest, in.ticketDigest = commits, tickets.digest
-	in.ticketCount, in.ticketTotalBytes = tickets.count, tickets.totalBytes
 	return in
 }
 

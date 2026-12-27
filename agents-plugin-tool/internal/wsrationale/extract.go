@@ -163,7 +163,7 @@ func headingPrefixLevel(prefix string) int {
 // extends that bullet as a continuation (matching the pure-bullet case
 // above), while a non-marker line with nothing currently open — leading
 // prose before the first item, or an irregular item whose marker isn't
-// recognized, see splitBullets — opens its own paragraph-shaped record
+// recognized, see recordSplitter.each — opens its own paragraph-shaped record
 // instead of being merged into an unrelated neighboring item or dropped: a
 // block containing bullets must never lose text that the pure paragraph
 // fallback would have kept (Phase 3 correctness-review finding on 260915).
