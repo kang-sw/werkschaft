@@ -431,13 +431,27 @@ func TestCorpusCacheUncoveredErrors(t *testing.T) {
 		if err := os.WriteFile(dir, []byte("not a directory"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.ReadDir(dir); err == nil || errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("fixture ReadDir err %v; want an error other than not-exist", err)
+		requireReadError := func(path string) {
+			t.Helper()
+			if info, err := os.Stat(path); err != nil || info.IsDir() {
+				t.Fatalf("fixture %s: info %v, err %v; want an existing non-directory", path, info, err)
+			}
+			if res, err := run(context.Background(), roots[0], c); err == nil || !reflect.DeepEqual(res, Result{}) {
+				t.Fatalf("res %+v, err %v; want a read error", res, err)
+			}
+			requireNothingCached(t, c)
 		}
-		if res, err := run(context.Background(), roots[0], c); err == nil || !reflect.DeepEqual(res, Result{}) {
-			t.Fatalf("res %+v, err %v; want a read error", res, err)
+		requireReadError(dir)
+
+		// The same holds when the file is an ancestor of the status directories.
+		base := filepath.Dir(dir)
+		if err := os.RemoveAll(base); err != nil {
+			t.Fatal(err)
 		}
-		requireNothingCached(t, c)
+		if err := os.WriteFile(base, []byte("not a directory"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		requireReadError(base)
 	})
 
 	t.Run("cancel_in_digestCommits", func(t *testing.T) {

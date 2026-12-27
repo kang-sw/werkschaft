@@ -517,13 +517,16 @@ func TestRAMSnapshotLinuxNativeWatchBudget(t *testing.T) {
 	if starts != snapshotLimit+3 {
 		t.Fatalf("starts = %d, want %d", starts, snapshotLimit+3)
 	}
-	// Native subscriptions now scale to the snapshot bound; eviction releases
+	// Native subscriptions stop at the watched-directory bound; eviction releases
 	// the old subscription instead of degrading the next directory to polling.
 	snapshots.Lock()
-	if len(snapshots.dirs) != snapshotLimit || !snapshots.dirs[filepath.Dir(last)].healthy.Load() {
-		t.Error("snapshot bound or native admission lost")
+	if len(snapshots.dirs) != watchedDirLimit || !snapshots.dirs[filepath.Dir(last)].healthy.Load() {
+		t.Error("watched directory bound or native admission lost")
 	}
 	snapshots.Unlock()
+	if starts-stops != watchedDirLimit {
+		t.Fatalf("live watches = %d, want %d", starts-stops, watchedDirLimit)
+	}
 	CloseWatchers()
 	if stops != starts {
 		t.Fatalf("stops = %d, starts = %d", stops, starts)

@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f211fdff713132ba
 sage-review-completeness-reviewed: f211fdff713132ba
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Repair 12 Legacy Cross-OS CI Failures on `develop` (11 Test-Only + 1 Windows `walkTicketFiles` Divergence)
@@ -146,3 +147,20 @@ Run from `agents-plugin-tool/` with `WS_MCP_NAMESPACE` unset. Use the isolated e
   ```
 
   For (9817), `internal/wsrationale/rationale_test.go#L122-L138` queries a repository containing only `a.txt`. `internal/wsrationale/corpus_cache_test.go#L916-L940` digests and rereads a tree containing only the `ready` status directory. Both must still succeed.
+
+### Result (cd04829472) - 2026-12-27
+
+Completed the 12 repairs and the concurrent owner-grant sibling on `develop`'s implementation branch for 0.57.1 (T0). The only production edit was in `walkTicketFiles`. After a missing-path error it now checks ancestors through the repository root, returning an error for a file occupying a directory. The regression checks an empty result and no cache activity for files at both `ready` and `ai-docs/tickets`. Genuine absence still succeeds.
+
+- `40d3fa683d` authenticated both LAN toggles and moved the explicit initialize-result check into `hostedConn.login`. The watcher test counts live subscriptions against `watchedDirLimit`. The tenant test waits for all five counts to reach zero together under the service lock.
+- `39ddd5a24b` fixed per-alternative scoped child selectors, companion bundle evaluation, the rail popover fixture and session-hire accessible descriptions.
+- `0f3cadbd83` fixed the absolute Codex home and JSON path comparisons in both owner-grant tests. Only the two open-parent rename injections skip on Windows.
+- `cd04829472` fixed ticket directory classification and covered the ancestor case. Release, shard, runner, CI contract and testing manual files stayed unchanged.
+
+**Verification**
+
+- macOS passed the frontend build (106 bundles, two existing size notices), generated package asset parity, and `npm run --prefix frontend verify` including the JS wait ratchet (six broader suite skips). All four previously failing browser-tagged Node wrappers passed without skips, including 54 LoAF, 9 scenery and 20 hire cases plus the rail script.
+- Both local and CI-mode short `wstestutil` runs passed the wait ratchet and Windows static guards with no baseline edits. Both `wsagent` static guards passed. Darwin passed the five Windows selections and all 167 short rationale tests. Darwin and Windows `go vet ./...` passed. All seven affected packages cross-compiled for Windows with `heavy,browser` tags.
+- Linux and macOS each passed 50 tenant expiry runs under `-race` with two Go processors. Linux passed the watch budget, three heavy LAN replacements with zero leaked direct children, and all three targeted rationale checks on the integrated candidate. No residual LAN failure surfaced.
+- Native Windows amd64 verified the archive commit `cd0482947291d1678028a364ff6054343371b4f4` and passed all five verbose selections. Curl passed seven modes and skipped only `parent-swap`. Stream passed four and skipped only `parent`. Codex, both owner-grant tests, the read-error test and both absence fixtures ran and passed. Cleanup found zero stray processes and no test directory, archive or script.
+- Full independent correctness, fit, test and performance review cleared `c543c5d6d5..cd04829472` in round one. Two optional fit suggestions remain for reusing the JSON helper and extracting the ancestor loop.

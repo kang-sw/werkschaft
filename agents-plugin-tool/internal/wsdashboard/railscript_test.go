@@ -1190,6 +1190,7 @@ function rpBtn(cls) { return mk("button", cls); }
 function gIcon(name) { var e = mk("svg", "i"); e.setAttribute("data-icon", name); return e; }
 var rpIds = 0;
 function rpId() { return "rp-" + (++rpIds); }
+function rpPop() { return mk("div", "rpop"); }
 
 var WsRail = window.WsRail;
 var doc = {

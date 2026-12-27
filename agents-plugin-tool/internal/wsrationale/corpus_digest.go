@@ -156,9 +156,10 @@ func readFileReuse(path string, buf []byte) ([]byte, error) {
 // walkTicketFiles streams every .md ticket file under root/ai-docs/tickets in
 // canonical status-directory and ReadDir order, reading each file into a
 // single reusable byte buffer and passing (statusDir, status, name, stem, raw)
-// to fn. raw is only valid for the duration of fn. Absent status directories
-// are skipped; any non-ErrNotExist ReadDir error, file open/read error, or
-// context cancellation aborts the walk and returns the error.
+// to fn. raw is only valid for the duration of fn. Genuinely absent status
+// directories are skipped; any other ReadDir error (including a non-directory
+// path component up to root), file open/read error, or context cancellation
+// aborts the walk and returns the error.
 func walkTicketFiles(ctx context.Context, root string, fn func(statusDir, status, name, stem string, raw []byte) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -170,10 +171,28 @@ func walkTicketFiles(ctx context.Context, root string, fn func(statusDir, status
 		dir := filepath.Join(base, sd.dir)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue // absent status directory
+			if !errors.Is(err, os.ErrNotExist) {
+				return err
 			}
-			return err
+			// Windows also reports ErrNotExist when a path component is not a
+			// directory, so check up to root before treating dir as absent.
+			cleanRoot := filepath.Clean(root)
+			for p := dir; ; p = filepath.Dir(p) {
+				info, statErr := os.Stat(p)
+				if statErr == nil {
+					if !info.IsDir() {
+						return err
+					}
+					break
+				}
+				if !errors.Is(statErr, os.ErrNotExist) {
+					return statErr
+				}
+				if p == cleanRoot || p == filepath.Dir(p) {
+					break
+				}
+			}
+			continue // absent status directory
 		}
 		for _, entry := range entries {
 			if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
