@@ -702,7 +702,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T17:56:41Z"
+        "touched_at": "2026-12-27T17:57:32Z",
+        "impl": {
+          "branch": "impl/develop/ovary-dingy-croon"
+        }
       }
     },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
