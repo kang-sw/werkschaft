@@ -5,7 +5,8 @@ blocked-by:
   - 261227-feat-scenery-earth-place-data
 related:
   261227-feat-scenery-earth-climate: Phase 3 here needs its Phase 2
-  261227-feat-scenery-earth-light: the pictures of Phase 1 need its Phase 1, and Phase 2 here needs its Phase 2, the kept picture
+  261228-feat-scenery-earth-land-light: the pictures of Phase 1 need it
+  261227-feat-scenery-earth-light: Phase 2 here needs its Phase 2, the kept picture
   261227-feat-scenery-earth-trees: its Phase 2 holds the memory check that sets the ground's memory limit
   261227-research-scenery-earth-elements: the measured elements this ticket ports, with their costs and what was dropped on the way
 ---
@@ -36,9 +37,12 @@ Develop has no `자동` entry today. The product code of the old engine is only 
   - Memory of the ground shapes, and whether they can be released afterwards. Phase 2 of the trees child decides that with its memory check. Until then 10 MiB stays the working value of the epic.
   - Everything on the Mac. Phase 1 of this ticket measures it.
 - Preparation 1.5 s stays the working share in the epic's waiting time.
-- Phase 1 of `261227-feat-scenery-earth-light` must land before the pictures of Phase 1 can be accepted. The mesh, the memory measurement and the hidden drawing do not need it.
+- `261228-feat-scenery-earth-land-light` must land before the pictures of Phase 1 can be accepted. The mesh, the memory measurement and the hidden drawing do not need it.
 - The near ground is still being changed in the trial (2026-12-27). Phase 2 takes its values from the final state there. The near plants themselves belong to the trees child.
 - No step on the page thread longer than 7.9 ms.
+- **At most 16 textures in one fragment shader, on every path.** Metal allows no more, so a shader that passes on the desktop can fail on the Mac. Aim for 14. The limit holds for every shader of the scene, not only for the ground. The drawing tool counts the textures of each linked shader, array sizes included, and stops above 16, also on a computer that allows 32. Town with shore had 17 and now has 16 (`a0992e192b` on `scratch/real-earth`). 14 is not reached yet.
+- **One near ground for every real place.** A town, a shore or a mountain differs only in the data it hands to that ground. Missing data becomes a neutral value: no shore data means dry land with water 1 km away, no trees means empty wood layers. No real place may reach the older near ground with invented hummocks (`attachNear`). The trial stops with an error instead (`c3895b1610`, `8fd106cd24` on `scratch/real-earth`).
+- **On a surface of the town the town's own ground is drawn, at the town's own height.** Such a surface is paving, road, sand, lawn, yard, square, wall or house. Bridges and tunnels do not count. Near ground, far ground and town read one height and one share of town surface per cell. Lumps, stones and tufts appear only outside these surfaces (`75cc5cb285`, `47aa2093a1` on `scratch/real-town`). The trial has this in code for lumps, stones and rock blocks. Two Korean street views drawn on 2026-12-28 at 00:31 KST (Yeongwol, Gwangalli standing) show the join without a hole or a lump. In places with shaped mountains it has only been compiled, for one place.
 - Heights include tree tops and roofs. Under thick woods and in towns the ground is smoothed; hills inside a town must stay.
 - A missing height is never 0. Land below the sea keeps its height.
 - Hand-made scenes and the shared sky shader modules do not change.

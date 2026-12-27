@@ -271,5 +271,12 @@ test("pickDefaultTab picks output on rejected reply and succeeded output, meta o
   assert.equal(pickDefaultTab(baseDetail({ status: "timed_out" })), "meta");
   assert.equal(pickDefaultTab(baseDetail({ status: "cancelled" })), "meta");
   assert.equal(pickDefaultTab(baseDetail({ status: "succeeded" })), "output");
+  assert.equal(pickDefaultTab(baseDetail({ status: "succeeded", output: null })), "prompt");
+  assert.equal(pickDefaultTab(baseDetail({
+    status: "succeeded",
+    role: "user-message-router",
+    output: null,
+    router_verdict: { route: "lead", confidence: "high", mixed: false },
+  })), "output");
   assert.equal(pickDefaultTab(baseDetail({ status: "running", output: null })), "prompt");
 });
