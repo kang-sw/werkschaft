@@ -214,7 +214,8 @@
     return !!(n && n.nodeType === 1 && ((n.getAttribute && n.getAttribute("data-open-asks") === "true") || (n.matches && n.matches(VIRTUAL_ASK_SEL)) || (n.querySelector && n.querySelector(VIRTUAL_ASK_SEL))));
   }
   // The client-only ask jump bar (.wb-pg-ui) stays beside the kept asks;
-  // serializing it would hydrate an orphan clone its pager never owns.
+  // serializing it would hydrate an orphan clone its pager never owns. Its pager
+  // may also add or drop it while collapsed, so segment indexes never count it.
   function virtualIsClientOnly(n) {
     return !!(n && n.nodeType === 1 && n.classList && n.classList.contains("wb-pg-ui"));
   }
@@ -306,7 +307,8 @@
     var raw = vpSlice.call(s.childNodes || []), ch = [], segments = [], kept = 0;
     for (var i = 0; i < raw.length; i++) {
       var n = raw[i];
-      if (n === h || virtualHasAskItem(n) || virtualIsClientOnly(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
+      if (virtualIsClientOnly(n)) continue;
+      if (n === h || virtualHasAskItem(n) || (n.nodeType === 1 && (virtualHasActiveEdit(n) || virtualHasSelection(n)))) { kept++; continue; }
       ch.push(n);
       if (discard) continue;
       var html = n.nodeType === 3 ? String(n.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;") :

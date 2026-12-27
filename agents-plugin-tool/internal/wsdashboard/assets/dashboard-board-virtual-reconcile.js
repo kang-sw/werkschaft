@@ -132,7 +132,7 @@
               if (c !== sh) s.appendChild(virtualHasAskItem(c) && asks.length ? asks.shift() : c);
             });
           } else {
-            var keptNodes = vpSlice.call(s.childNodes || []);
+            var keptNodes = vpSlice.call(s.childNodes || []).filter(function (c) { return !virtualIsClientOnly(c); });
             var ranges = cached.ranges && cached.ranges.length && cached.revision && cached.revision === s.getAttribute("data-th")
               ? new Map(cached.ranges) : null;
             cached.segments.forEach(function (seg) {
@@ -143,7 +143,10 @@
                 host._wbCachedHeightPending = true;
                 if (ranges) host._wbRangeSettled = ranges.get(host.getAttribute("data-history"));
               });
-              vpSlice.call(tpl.content.childNodes || []).forEach(function (n) { s.insertBefore(n, keptNodes[seg.beforeKeptIndex] || null); });
+              // Insert above any client-only bar, which belongs to the kept node after it.
+              var before = keptNodes[seg.beforeKeptIndex] || null;
+              while (before && virtualIsClientOnly(before.previousSibling)) before = before.previousSibling;
+              vpSlice.call(tpl.content.childNodes || []).forEach(function (n) { s.insertBefore(n, before); });
             });
           }
         } finally { virtualDrainTransition(k); if (boardLedger) boardLedger.endTransition(transition); }
