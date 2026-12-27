@@ -94,3 +94,14 @@ Decisions `(9775)` and `(9794)` supersede the hydrated row suffix and the 84px m
   - From `agents-plugin-tool/internal/wsdashboard/`, run `node --test frontend-audit.test.js frontend-audit-rows.test.js testdata/conv-live-call-graft.test.cjs testdata/wbupdate-virtualstore-perf.test.cjs`. Check the formatter, hydrated labels, merge fallback, tooltip, detail grid and empty spacers. Verify P1-5 renders `~4000B` after the coalesced animation frame and leaves the previously hydrated row untouched.
   - From `agents-plugin-tool/` with the frontend built and Playwright available, run `go test -count=1 -v -tags browser -run '^(TestAuditViewBrowser|TestConversationRowGrammarBrowser|TestConversationRowOverflowBrowser|TestConvSumiVisualBrowser)$' ./internal/wsdashboard`. Confirm all four tests run without skips. Check the mail-time and tool-duration right edges at 440px and 1440px in `testdata/conversation-row-overflow.browser.cjs#L103`. Check compact `~+2.2M` and `~+20` in `testdata/audit-view.browser.cjs`. Assert that the empty spacer occupies space and that the duration right edge moves by at most 1px for both `~+2.2M` and `~+99.9k` relative to the empty spacer. Retain the `<=1px` alignment and `>=34px` spacer guards in `testdata/conversation-row-grammar.browser.cjs` and `testdata/conv-sumi-visual.browser.cjs`.
   - From `agents-plugin-tool/`, run `go test -count=1 -run '^TestConversationMailAndWakeTokenCount$' ./internal/wsdashboard` and `go test -count=1 -run '^(TestEveryUsedKeyIsInTheEnglishTable|TestEveryEnglishKeyIsUsed|TestOtherTablesHoldEveryEnglishKey|TestPlaceholdersMatchEnglish)$' ./internal/wsi18n`.
+
+### Result (aa804a2078) - 2026-12-27
+
+Landed: the conversation tool-call `.au-tok` pill reads `~+N` on both the hydration path (`auFormatEstLabel`) and the merge fallback (`syncHydratedTok`); `.au-tok` `min-width` is `52px`. Locale tables, tooltip, detail grid and mail tokens are unchanged. `audit-view.browser.cjs` checks that the duration right edge stays within 1px of the empty spacer for `~+2.2M` and `~+99.9k`.
+
+Verification:
+- `TestAuditViewBrowser`, `TestConversationRowGrammarBrowser`, `TestConversationRowOverflowBrowser`, `TestConvSumiVisualBrowser`: PASS, no skips (headless).
+- With `min-width: 34px` the new assertion fails (`~+2.2M` drifts -10.125px).
+- Named Node files: 175/175. `TestJSTestwaitRatchet`, `TestTestwaitRatchet`, `TestCSSClassesDoNotCollideAcrossModules`, `TestScriptLineStartMetadata`, `TestConversationMailAndWakeTokenCount`, the four wsi18n table tests and `go vet` (with and without `-tags browser`): pass.
+- All wsdashboard Node suites: 5260 of 5360 pass, 78 fail; the failing list is identical in a tree copy with this change reverted.
+- Review: lite (lead-approved), correctness/test and performance both clean.
