@@ -17,6 +17,38 @@ async function board(viewport,run) {
     console.log('Chromium '+browser.version()+' '+viewport.width+'x'+viewport.height+' passed');
   } finally {await fixture.browser.close();}
 }
+test('a released virtual stub stops after four omissions and Load topic restores the reserved space', async () => {
+  const {page,browser,errors} = await open({width:1440,height:900}, 6);
+  try {
+    const gap = await page.evaluate(() => {
+      const serve = window.fetch;
+      window.requests = [];
+      window.fetch = url => {
+        requests.push(url);
+        if (requests.length > 4) return serve(url);
+        return Promise.resolve({ok:true,json:()=>({topics:[]})});
+      };
+      const release = __fixture.strand(0);
+      const sec = document.querySelector('#topic-0');
+      const before = {held:requests.length, stub:sec.hasAttribute('data-wb-stub'), height:parseFloat(sec.style.minHeight)};
+      release();
+      return before;
+    });
+    assert.equal(gap.held, 0);
+    assert.ok(gap.stub && gap.height > 300, JSON.stringify(gap));
+    const button = page.locator('#topic-0[data-wb-stub-failed] .wb-residency-load');
+    await button.waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>requests.length), 4);
+    assert.equal(await page.locator('#topic-0 .tbody').count(), 0);
+    await button.click();
+    await page.locator('#topic-0:not([data-wb-stub]):not([data-wb-virtual]) #read-0').waitFor({state:'visible'});
+    assert.equal(await page.evaluate(()=>requests.length), 5);
+    assert.equal(await page.locator('#topic-0').evaluate(s=>s.style.minHeight), '');
+    assert.equal(await page.locator('#topic-0 .wb-residency-load').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 async function updateAbove(page,kind,revision,height=180,target=0) {
   await page.evaluate(({kind,revision,height,target})=>{
     const f=window.__fixture.html(),n=f.querySelector('#topic-'+target);

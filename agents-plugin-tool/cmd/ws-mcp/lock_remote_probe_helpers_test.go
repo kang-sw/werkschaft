@@ -11,6 +11,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,8 +92,48 @@ func (c *probeCPUClock) step(t *testing.T, seconds int, cpu time.Duration) {
 	wstestutil.WaitSignal(t, "CPU sample", c.samples)
 }
 
+// Not WS_-prefixed, so TestMain's WS_* scrub cannot drop the child marker.
+const directProbeChildEnv = "WSMCP_TEST_DIRECT_PROBE_CHILD"
+
+// runInProbeChild re-runs the calling test or subtest alone in a child test
+// binary and reports true in the parent, which must then return. On Linux,
+// directProbe makes its process a child subreaper for the rest of its life, so
+// it must not run in the shared test binary: later tests' orphans would be
+// adopted there and never reaped. Elsewhere the test stays in-process.
+func runInProbeChild(t *testing.T) bool {
+	t.Helper()
+	if runtime.GOOS != "linux" || os.Getenv(directProbeChildEnv) == t.Name() {
+		return false
+	}
+	parts := strings.Split(t.Name(), "/")
+	for i, part := range parts {
+		parts[i] = "^" + regexp.QuoteMeta(part) + "$"
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	// The child's own -test.timeout ends inside this context so it reports its
+	// timeout before the context kills it.
+	deadline, _ := ctx.Deadline()
+	childTimeout := (time.Until(deadline) * 3 / 4).Round(time.Millisecond)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run="+strings.Join(parts, "/"), "-test.v", "-test.count=1", "-test.timeout="+childTimeout.String())
+	cmd.Env = append(os.Environ(), directProbeChildEnv+"="+t.Name())
+	// A probe tree surviving a failed child must not hold the output pipe open.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("probe child: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
+		t.Fatalf("probe child did not run %s\n%s", t.Name(), out)
+	}
+	return true
+}
+
 func directProbe(t *testing.T, s wslockremote.Control, deps remoteProbeDeps) *remoteWorkerProcess {
 	t.Helper()
+	if runtime.GOOS == "linux" && os.Getenv(directProbeChildEnv) != t.Name() {
+		t.Fatal("directProbe needs runInProbeChild: it would leave the shared test binary a child subreaper")
+	}
 	a, b := net.Pipe()
 	nonce, err := wslockremote.NewNonce()
 	if err != nil {

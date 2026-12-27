@@ -153,6 +153,16 @@ func TestClaudeLeadMCPArgs(t *testing.T) {
 		t.Fatalf("the token stays out of argv: %v", args)
 	}
 
+	// The private file carrier embeds the bearer through the same entry.
+	raw, err := claudeLeadMCPConfig(spec, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server := leadMCPServer(t, []string{"--mcp-config", string(raw)}); !reflect.DeepEqual(server, map[string]any{"type": "http", "url": "http://127.0.0.1:1/mcp",
+		"headers": map[string]any{"Authorization": "Bearer secret-token"}}) {
+		t.Fatalf("the file carrier's ws server holds a static bearer: %v", server)
+	}
+
 	spec.MCPSession = nil
 	args, err = claudeArgs(spec)
 	if err != nil {

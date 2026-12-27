@@ -80,14 +80,15 @@ func TestAgentTiersShippedRolesWorkflowModeToggles(t *testing.T) {
 	requireRouteModes(t, routes, token(byName["file-editor"]), []string{"vanilla", "wsflow"})
 	requireRouteModes(t, routes, token(byName["ticket-worker"]), []string{"wsflow"})
 	requireRouteModes(t, routes, token(byName[wsconfig.DecisionTierRole]), []string{"wsflow", "vanilla"})
+	requireRouteModes(t, routes, token(byName[wsconfig.PrepareTierRole]), []string{"wsflow", "vanilla"})
 
 	// Global vanilla: exactly the 12 shared/internal playbook roles (plus
-	// the mode-agnostic decision role, groups, user nodes and bundles)
+	// the mode-agnostic decision and prepare roles, groups, user nodes and bundles)
 	// remain discoverable; every SW-only role is filtered out.
 	setWorkflowMode(t, caller.Config, wsconfig.ScopeGlobal, "vanilla")
 	routes = workflowModeRoutes(t, h, caller)
 	for name, role := range byName {
-		if name == wsconfig.DecisionTierRole {
+		if name == wsconfig.DecisionTierRole || name == wsconfig.PrepareTierRole {
 			requireRouteModes(t, routes, token(role), []string{"wsflow", "vanilla"})
 			continue
 		}

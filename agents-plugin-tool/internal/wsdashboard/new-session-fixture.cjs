@@ -390,6 +390,7 @@ function makeEnv(opts = {}) {
   vm.createContext(c);
   if (!opts.withoutModelPicker) installModelPicker(c, { classes: { Node, Element, HTMLInputElement } });
   else {
+    win.WsInfoTip = require('../../frontend/src/lib/info-tooltip.ts').infoTip;
     const layoutSrc = require('./testdata/model-picker-fixture.cjs').assetSource('wb/layout-phase.js');
     vm.runInContext(layoutSrc, c, { filename: 'layout-phase.js' });
   }

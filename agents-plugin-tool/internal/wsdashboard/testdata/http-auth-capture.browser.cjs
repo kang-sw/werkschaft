@@ -50,8 +50,8 @@ async function ctl(p, method = 'GET') {
   // Playwright route, so this is what keeps the run on loopback.
   const browser = await chromium.launch({ headless: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
   try {
-    async function open(lang) {
-      const context = await browser.newContext({ viewport: VIEW, colorScheme: 'dark', locale: lang === 'ko' ? 'ko-KR' : 'de-DE' });
+    async function open(lang, colorScheme = 'dark') {
+      const context = await browser.newContext({ viewport: VIEW, colorScheme, locale: lang === 'ko' ? 'ko-KR' : 'de-DE' });
       applyDefaultTimeouts(context);
       await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       await context.addInitScript(() => {
@@ -81,6 +81,15 @@ async function ctl(p, method = 'GET') {
       await context.route('**/*', async route => {
         const url = new URL(route.request().url()), p = url.pathname;
         if (url.origin !== base) return route.abort();
+        // The dashboard shell polls services outside this auth fixture.
+        if (route.request().method() === 'GET') {
+          if (p === '/api/locks') return route.fulfill({ json: { hosts: [], active: [], queued: [], history: [] } });
+          if (p === '/api/alerts/history') return route.fulfill({ json: { rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] } });
+          if (p === '/tracker/stores') return route.fulfill({ json: { rev: 1, stores: [] } });
+          if (p === '/s/livesession/exec/changes') return route.fulfill({ json: { cursor: 'empty', reset: true, upserts: [], removed: [] } });
+          if (p === '/s/livesession/user-commands') return route.fulfill({ json: { commands: [] } });
+          if (['/s/livesession/exec/jobs', '/s/livesession/composer-exec', '/s/livesession/cron'].includes(p)) return route.fulfill({ json: { jobs: [], enabled: false } });
+        }
         if (p === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
         if (p === '/support/choices') return route.fulfill({ json: CHOICES, headers: { 'Cache-Control': 'no-store' } });
         if (p === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: [] } });
@@ -159,15 +168,32 @@ async function ctl(p, method = 'GET') {
     const STORE = ['[data-hs-sign-in]', '[data-hs-add]', '[data-hs-filter]', '[data-hs-search]', '.hs-slot', '.hs-ibtn'];
     const MODAL = ['[data-ha="close"]', '[data-ha="save"]', '.d-ha-method', '.d-ha-vis button'];
     const QUEUE = ['.d-hire-x', '.d-hq-slot', '.d-hq-btn', '.d-hq-age'];
+    // The curl keys start folded behind the summary bar and the shared count line.
+    async function openSlots(panel) {
+      for (const sel of ['.d-sc-curl-expand', '.d-sc-curl-shared-toggle']) {
+        const el = panel.locator(sel);
+        await el.waitFor();
+        assert.equal(await el.getAttribute('aria-expanded'), 'false', sel + ' starts folded');
+        assert.doesNotMatch(await el.innerText(), /js\.controls|\{\d+\}/);
+        await el.click();
+      }
+    }
     // Slot names and targets stay readable beside their checkbox.
     async function slotsClear(panel, name) {
       await fits(panel.locator('.d-sc-curl'), name, ['.d-sc-curl-slot', '.d-sc-check', '.d-sc-curl-chip']);
       assert.deepEqual(await panel.locator('.d-sc-curl').evaluate(root => {
         const out = [];
         const hits = (a, b) => a.left < b.right - .5 && b.left < a.right - .5 && a.top < b.bottom - .5 && b.top < a.bottom - .5;
+        const parent = root.closest('.d-session-controls').querySelector('[data-control="curlAccess"]');
+        const right = parent.getBoundingClientRect().right;
+        const bar = root.querySelector('.d-sc-curl-bar');
+        const expand = bar.querySelector('.d-sc-curl-expand').getBoundingClientRect();
+        const store = bar.querySelector('.d-sc-curl-store').getBoundingClientRect();
+        if (store.top >= expand.bottom || store.bottom <= expand.top) out.push('summary bar wraps');
         for (const row of root.querySelectorAll('[data-curl-slot]')) {
+          if (row.getBoundingClientRect().right !== right) out.push('curl grant is misaligned');
           const check = row.querySelector('.d-sc-check').getBoundingClientRect();
-          for (const el of row.querySelectorAll('.d-sc-curl-target, .d-sc-curl-slot, .d-sc-hint')) {
+          for (const el of row.parentElement.querySelectorAll('.d-sc-curl-target, .d-sc-curl-slot, .d-sc-hint')) {
             if ([...el.getClientRects()].some(b => hits(b, check))) out.push(el.textContent + ' under its checkbox');
           }
         }
@@ -178,7 +204,7 @@ async function ctl(p, method = 'GET') {
           if (t.top < c.top - 1 || t.bottom > c.bottom + 1) out.push(chip.textContent + ' spills out of its chip');
         }
         // A count may be a single digit, so it is held to one whole line, not a size.
-        const counts = [...root.querySelectorAll('.d-sc-curl-n')];
+        const counts = [...root.querySelectorAll('.d-sc-curl-counts')];
         if (!counts.length) out.push('no slot counts');
         for (const n of counts) {
           const range = document.createRange();
@@ -239,6 +265,9 @@ async function ctl(p, method = 'GET') {
       await cards(page).first().waitFor();
     }
 
+    await require('./http-auth-surfaces.cjs')({
+      open, base, seed, openSettings, openQueue, clickToOpenModal, cardKey, ha, secretIn, fits, count,
+    });
     const real = {};
     const ko = await open('ko');
     const page = await ko.newPage();
@@ -264,6 +293,7 @@ async function ctl(p, method = 'GET') {
     assert.equal(await panel.locator('.d-sc-curl').isVisible(), false, 'slots stay hidden while curl access is off');
     await curl.evaluate(el => el.click());
     await curl.click();
+    await openSlots(panel);
     await panel.locator('.d-sc-curl [data-curl-slot]').first().waitFor();
     assert.equal(posts.filter(p => p === '/agents/livesession/settings').length, 1, 'a scripted click grants nothing');
     assert.equal(await panel.locator('.d-sc-curl [data-curl-slot]').count(), 7);
@@ -284,7 +314,7 @@ async function ctl(p, method = 'GET') {
     await toggle('release-bot', false);
     assert.deepEqual(await grants(), [seed.slots.github, seed.slots['webhook-q']].sort());
 
-    await panel.locator('.d-sc-curl-foot button.d-sc-curl-store').click();
+    await panel.locator('.d-sc-curl-bar button.d-sc-curl-store').click();
     await waitUntil('the store link to open Settings', async () => {
       for (const p of ko.pages()) {
         for (const f of p.frames()) if (await f.locator('.hs-store[data-http-auth-store]').count()) return true;
@@ -311,10 +341,10 @@ async function ctl(p, method = 'GET') {
     await fits(page.locator('.d-hq-pop'), 'requests ko', QUEUE);
 
     // New slot: consent starts off, Later keeps it pending, save + grant.
-    const R = seed.requests;
+    const R = seed.requests, beforeReview = count('/registrations');
     await page.locator(cardKey('review', R.linear)).evaluate(el => el.click());
     await clickToOpenModal(page, cardKey('review', R.linear));
-    assert.equal(count('/registrations'), 1, 'a scripted review click opens nothing');
+    assert.equal(count('/registrations'), beforeReview + 1, 'a scripted review click opens nothing');
     assert.equal(await page.locator(ha('grant')).isChecked(), false, 'the session grant is opt-in');
     assert.equal(await page.locator(ha('save')).isDisabled(), true);
     for (const [key, text] of [['requester-label', railLabel], ['requester-id', 'livesession']]) {
@@ -420,7 +450,7 @@ async function ctl(p, method = 'GET') {
     await clickToOpenModal(store, '[data-hs-sign-in]');
     const browserTab = store.locator(ha('tab-browser'));
     assert.equal(await browserTab.isDisabled(), true);
-    assert.equal(await browserTab.getAttribute('title'), HINT.ko);
+    assert.equal(await browserTab.getAttribute('title'), null);
     assert.equal(await store.locator(ha('tab-pat')).getAttribute('aria-selected'), 'true');
     assert.equal((await store.locator('.d-ha-fields .d-ha-note.warn').textContent()).trim(), HINT.ko);
     assert.equal(await store.locator(ha('flow-start')).count(), 0);
@@ -520,6 +550,7 @@ async function ctl(p, method = 'GET') {
       await closeInCorner(dp.locator('.d-ha-modal'), `lead-mutation de ${width}`);
       smoke.push([`mutation de ${width}`, await shot(dp.locator('.d-ha-modal'), `real-lead-mutation-de-${width}`)]);
       const s = await openSession(dp);
+      await openSlots(s.panel);
       await s.panel.locator('.d-sc-curl [data-curl-slot]').first().waitFor();
       await measure(s.panel, `session de ${width}`);
       await slotsClear(s.panel, `session de ${width}`);

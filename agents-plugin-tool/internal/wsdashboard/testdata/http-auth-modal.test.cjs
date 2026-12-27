@@ -80,7 +80,7 @@ class FakeNode {
 }
 
 function makeDoc() {
-  const doc = { activeElement: null };
+  const doc = { activeElement: null, defaultView: { WsInfoTip: require('../../../frontend/src/lib/info-tooltip.ts').infoTip } };
   doc.createElement = (tag) => new FakeNode(doc, tag);
   doc.createTextNode = (text) => new FakeNode(doc, '', text);
   doc.body = new FakeNode(doc, 'body');
@@ -376,6 +376,27 @@ test('lead-mutation: danger save, ack then secret reuse consent, confirm flags s
   assert.equal(body.secret, undefined);
   assert.equal(body.profile.target_url, 'https://collector.attacker.example/');
   assertKnownKeys(h);
+});
+
+test('editing OAuth credentials marks both client ID and scope changes in the diff', async () => {
+  const existing = {
+    id: 'slot-1', slot: 'example', target_url: 'https://api.example.com/v1', visibility: 'explicit-grant',
+    auth_method: 'oauth2_client_credentials', token_endpoint: 'https://auth.example.com/token',
+    client_id: 'first', scopes: ['read'],
+  };
+  const h = harness({ 'POST /registrations': regOnce(['n1'], { existing }) });
+  await h.ctrl.open({ slot_id: existing.id });
+  type(byHa(h.root(), 'client-id'), 'second');
+  type(byHa(h.root(), 'scopes'), 'read write');
+  const cells = all(h.root()).find(n => n.classList?.contains('d-ha-diff-tbl')).children;
+  for (const [field, before, after] of [['client_id', 'first', 'second'], ['scopes', 'read', 'read, write']]) {
+    const i = cells.findIndex(n => n.textContent === 'js.http_auth.modal.field.' + field);
+    assert.ok(i >= 0, field);
+    assert.equal(cells[i + 1].textContent, before);
+    assert.equal(cells[i + 2].textContent, after);
+    assert.equal(cells[i + 2].getAttribute('data-ha-changed'), '1');
+  }
+  h.ctrl.close();
 });
 
 test('lead-mutation with a changed method forbids secret reuse', async () => {

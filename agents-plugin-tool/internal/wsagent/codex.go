@@ -61,6 +61,8 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 			ExecReadTools:               true,
 			PerTurnWriteGrants:          codexWritableRootsSupported,
 			WorkerTurnIdentity:          true,
+			// The ws server's tool_timeout_sec (codexThreadConfigWithCarrier).
+			MaxMCPToolTimeout: 600 * time.Second,
 		},
 		// No OneShot, probed 2026-11-22 with codex-cli 0.170.0: `codex exec
 		// --ignore-user-config --ephemeral -s read-only -c
@@ -504,7 +506,9 @@ func codexThreadConfigWithCarrier(spec StartSpec, disableMCP []string, staticHea
 			"mcp_servers": mcpServers,
 		}
 	}
-	server := map[string]any{"url": spec.MCPSession.URL, "required": true}
+	// tool_timeout_sec matches agents-plugin-wsflow/.mcp.json; Codex's own
+	// default is far shorter than a long ws call.
+	server := map[string]any{"url": spec.MCPSession.URL, "required": true, "tool_timeout_sec": 600}
 	if staticHeaders {
 		server["http_headers"] = map[string]string{"Authorization": "Bearer " + spec.MCPSession.Token}
 	} else {

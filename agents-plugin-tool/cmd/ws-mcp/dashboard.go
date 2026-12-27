@@ -764,6 +764,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	defer daemon.CloseLockHistory()
 	execLink.lockFinished = daemon.RecordLockFinished
 	execLink.locksReady = daemon.LockServiceChanged
+	execLink.lockHosts = daemon.LockHosts
 	// Alert history opens later in alarmsHost.open. AlertExecNotice loads its
 	// store atomically per call and passes text through while it is nil.
 	execLink.notice = daemon.AlertExecNotice
@@ -1154,7 +1155,7 @@ func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, e
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
 	var hub *holderhub.Hub
-	onExit := execLink.onExit(persistHolderExit(dir, func() wsholder.Listing {
+	onExit := execLink.onExit(persistHolderExit(dir, logw, func() wsholder.Listing {
 		if hub == nil {
 			return wsholder.Listing{}
 		}

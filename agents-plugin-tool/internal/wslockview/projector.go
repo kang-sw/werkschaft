@@ -91,6 +91,8 @@ type Projector struct {
 	remoteCapacityKnown map[string]bool
 	declaredLanes       map[string]map[string]wslock.DeclaredLane
 	configuredProfiles  map[string]bool
+	localHost           hostObservation
+	remoteHosts         map[string]hostObservation
 	externalRemoteSeq   map[externalLane]uint64
 	remoteLaneSeq       map[externalLane]uint64
 	queueSnapshotSeq    map[externalLane]uint64
@@ -583,7 +585,13 @@ func (p *Projector) refresh() error {
 			p.dropRemoteSnapshots(domain)
 		}
 	}
-	if next.QueueID != p.state.QueueID || !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {
+	lanesChanged := !reflect.DeepEqual(next.Lanes, p.state.Lanes)
+	if lanesChanged {
+		p.localHost = localHostCounts(next.Lanes)
+	}
+	// A successful scan renews even an unchanged, empty host.
+	p.localHost.at = p.now()
+	if next.QueueID != p.state.QueueID || lanesChanged || !reflect.DeepEqual(next.Remote, p.state.Remote) {
 		next.Revision = p.state.Revision + 1
 		p.rememberHUDProjection(next)
 		p.state = next

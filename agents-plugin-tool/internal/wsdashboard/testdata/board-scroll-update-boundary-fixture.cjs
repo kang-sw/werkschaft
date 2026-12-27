@@ -344,6 +344,14 @@ function boundarySource(opts = {}) {
     anchorSettle=function(){var out=originalSettle.apply(null,arguments);observe();return out;};
     window.__fixture={
       kit:kit,
+      strand:function(i){
+        var sec=$('topic-'+i), k=topicKey(sec), release=virtualHoldTarget(k);
+        virtualHoldHeight(sec);
+        sec.querySelector('.tbody').remove();
+        sec.setAttribute('data-wb-virtual','1');
+        virtualHydrate(sec,{fromReconcile:true});
+        return release;
+      },
       ${opts.navigation ? `
       landing:function(){return typeof boardLandingState==='function'?boardLandingState():null;},
       destination:function(){return typeof BoardViewport.destination==='function'?BoardViewport.destination():null;},

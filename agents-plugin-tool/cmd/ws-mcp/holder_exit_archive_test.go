@@ -11,7 +11,7 @@ import (
 
 func TestHolderExitMissingSessionCreatesNothing(t *testing.T) {
 	dir := t.TempDir()
-	err := persistHolderExit(dir)(wsholder.Descriptor{Session: json.RawMessage(`{"kind":"lead","reply_id":"cold"}`)}, wsholder.Exit{})
+	err := persistHolderExit(dir, nil)(wsholder.Descriptor{Session: json.RawMessage(`{"kind":"lead","reply_id":"cold"}`)}, wsholder.Exit{})
 	if err != nil {
 		t.Fatal(err)
 	}

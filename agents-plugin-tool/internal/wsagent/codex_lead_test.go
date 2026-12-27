@@ -459,7 +459,7 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 		t.Fatalf("thread configuration: %s", p)
 	}
 	wantServers := map[string]any{
-		"ws":     map[string]any{"url": codexSyntheticEndpoint + wsdashboard.ProxyHTTPPath, "http_headers": map[string]any{"Authorization": "Bearer " + rec.MCPToken}, "required": true},
+		"ws":     map[string]any{"url": codexSyntheticEndpoint + wsdashboard.ProxyHTTPPath, "http_headers": map[string]any{"Authorization": "Bearer " + rec.MCPToken}, "required": true, "tool_timeout_sec": float64(600)},
 		"wsflow": map[string]any{"url": codexSyntheticEndpoint + wsdashboard.ProxyHTTPPath, "enabled": false},
 	}
 	if servers := jsonAt(p, "config", "mcp_servers"); !reflect.DeepEqual(servers, wantServers) {
@@ -819,5 +819,22 @@ func TestCodexLeadSyntheticAdmissionFailures(t *testing.T) {
 	eventually(t, "no-route failure", func() bool { return strings.Contains(h.state(id).Error, "HTTP MCP route is required") })
 	if h.holders.opCount("spawn") != 0 {
 		t.Fatalf("must not launch a lead without ws tools: %v", h.holders.opList())
+	}
+}
+
+func TestCodexThreadConfigToolTimeoutSec(t *testing.T) {
+	t.Parallel()
+	spec := StartSpec{MCPSession: &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "token"}}
+	server := func(config map[string]any) map[string]any {
+		return config["mcp_servers"].(map[string]any)["ws"].(map[string]any)
+	}
+	for _, staticHeaders := range []bool{true, false} {
+		if got := server(codexThreadConfigWithCarrier(spec, nil, staticHeaders))["tool_timeout_sec"]; got != 600 {
+			t.Errorf("tool_timeout_sec with staticHeaders=%v = %v, want 600", staticHeaders, got)
+		}
+	}
+	spec.Ephemeral = true
+	if got, ok := server(codexThreadConfigWithCarrier(spec, nil, false))["tool_timeout_sec"]; ok {
+		t.Errorf("disabled ephemeral ws server carries tool_timeout_sec %v", got)
 	}
 }

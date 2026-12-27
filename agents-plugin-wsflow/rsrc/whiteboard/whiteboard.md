@@ -58,6 +58,10 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 
 <!-- lead-only -->
 - Link active descendant `agent`s (and `wb:unrelate` when done/replaced), `ticket`s (no `role`), and related `topic`s via `wb:relate` in the same update; blocking waits use `wb:state value="waiting" on="..."`.
+- Ask rationale views: `<wb:why>` renders `<ws:view>` on all four classes (`policy`, `technical`, `announced`, `check`); prefer compact `<v:deep>`, `<v:kv>`, `<v:callout>`.
+  - Start `<ws:view>` at column 0 on its own line (after block-form dedent) and close it; indented stays literal, unclosed runs to the field's end, both warn.
+  - `<ws:act>` is disabled in ask cards; put interactive view actions in conversation replies.
+  - `technical`/`announced`/`check`: not interleaved; all prose renders in the row label, all views below, outside it, so clicks inside a view never toggle the checkbox.
 <!-- /lead-only -->
 
 - `wb:topic recap`: one-line situation summary; refresh on panel version, state change, or close (`""` clears; recap-only group OK; omission warns).
@@ -83,12 +87,7 @@ Content reopens closed topics; `wb:close` withdraws open items—answers, closin
 - Panel `src`: snapshots once—re-post edits; never mix with body/`wb:change`; full HTML via `src` only.
 - Panel Markdown: payloads/`wb:option`/`wb:why`/`wb:recommend`: block Markdown (local `![alt](path)`; no external loads); titles inline Markdown; HTML blocks stay HTML across blank lines until closed.
 - Backtick-wrap angle-bracket text (`` `Vec<T>` ``) or it vanishes as unknown HTML tag.
-- Views: use `<ws:view>` by default for structured explanations (`# Interactive views`, or read `{{.McpNamespace}}/convention.read(name: "ws-view")` if absent), inside `<wb:raw>` with `<ws:view>` at column 0.
-- Ask rationale views: `<wb:why>` renders `<ws:view>` on all four classes (`policy`, `technical`, `announced`, `check`); prefer compact `<v:deep>`, `<v:kv>`, `<v:callout>`.
-  - Start `<ws:view>` at column 0 on its own line (after block-form dedent) and close it; indented stays literal, unclosed runs to the field's end, both warn.
-  - `<ws:act>` is disabled in ask cards; put interactive view actions in conversation replies.
-  - `technical`/`announced`/`check`: not interleaved; all prose renders in the row label, all views below, outside it, so clicks inside a view never toggle the checkbox.
-  - `wb:option`, `wb:recommend`, `recap` do not expand `<ws:view>`.
+- Views: use `<ws:view>` by default for structured explanations (`# Interactive views`, or read `{{.McpNamespace}}/convention.read(name: "ws-view")` if absent), inside `<wb:raw>` with `<ws:view>` at column 0. `wb:option`/`wb:recommend`/`recap` never expand it.
 - Cite: `<ws:wref q="12"/>`, `<ws:wref p="3"/>`, `<ws:wref topic="rollout"/>`, `<ws:wref e="12"/>`, `<ws:wref topic="rollout" panel="state"/>`, `<ws:wref p="3">the rollout plan</ws:wref>` (one target or `topic`+`panel`).
 - Invalid targets: muted text without navigation; code spans, fenced code, escaped examples, `code`/`pre` literal.
 - Active citations raw/unescaped; XML-escaped `&lt;ws:wref .../&gt;` literal, never navigating.

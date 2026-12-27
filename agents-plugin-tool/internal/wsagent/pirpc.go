@@ -41,11 +41,11 @@ func init() {
 }
 
 var (
-	_ registrationBackend  = PiRPCBackend{}
-	_ compactCutAttributor = PiRPCBackend{}
-	_ ChoiceLister         = PiRPCBackend{}
-	_ slotHomeBinder       = PiRPCBackend{}
-	_ workerSetup          = PiRPCBackend{}
+	_ registrationBackend       = PiRPCBackend{}
+	_ compactCutAttributor      = PiRPCBackend{}
+	_ ChoiceLister              = PiRPCBackend{}
+	_ slotHomeBinder            = PiRPCBackend{}
+	_ workerSetup               = PiRPCBackend{}
 	_ piRuntimeBinder           = PiRPCBackend{}
 	_ credentialAware           = PiRPCBackend{}
 	_ openRouterFallbackBackend = PiRPCBackend{}
@@ -236,6 +236,9 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			EphemeralIsolatedStateDir: false,
 			SourceEventTokenUsage:     true,
 			SharedOpenRouterFallback:  true,
+			// pirpc_bridge.mjs: the ws server's timeout: 600 plus 605s undici
+			// headers/body timeouts.
+			MaxMCPToolTimeout: 600 * time.Second,
 		},
 		// One-shot probe, 2026-11-29, pi 1.5.2: `pi -p --no-session -ne
 		// --no-mcp -nt -ns -np --no-themes -na -nc [--provider P --model M]

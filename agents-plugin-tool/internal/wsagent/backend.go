@@ -145,6 +145,12 @@ type StartSpec struct {
 	// silent report workers or holderless direct workers).
 	shardVersions *shardVersionCache
 	shardLog      io.Writer
+	// mcpConfigDir is the runner-scoped private directory for temporary
+	// per-launch MCP config files, and mcpConfigInstance tags filenames with
+	// the runner's instance nonce so startup orphan sweeps preserve active
+	// launches from the current runner.
+	mcpConfigDir      string
+	mcpConfigInstance string
 	// PermissionLevel is the explicit authority of this launch: a lead's
 	// selection, or the level an agent.spawn child was spawned with. Empty
 	// keeps legacy native settings. It does not grant tools; a backend reads

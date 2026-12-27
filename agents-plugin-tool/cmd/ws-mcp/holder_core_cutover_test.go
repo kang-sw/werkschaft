@@ -85,7 +85,7 @@ func newCutoverFixture(t *testing.T, dir string, identity core.ExecutableIdentit
 	link := &hostedExecLink{}
 	var hostedHolders execjob.HostedHolders
 	if identity.Path == "" {
-		f.legacy = wsholdertest.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName), OnExit: link.onExit(persistHolderExit(dir))})
+		f.legacy = wsholdertest.New(wsholder.Options{Dir: filepath.Join(dir, wsholder.DirName), OnExit: link.onExit(persistHolderExit(dir, nil))})
 		f.legacy.AddSink(link)
 		f.host = f.legacy
 		hostedHolders = f.legacy

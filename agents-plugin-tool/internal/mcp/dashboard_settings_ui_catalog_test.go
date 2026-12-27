@@ -254,6 +254,8 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	unimplementedKeys := []string{
 		wsconfig.ItemAgentTierRoutingDynamic,
+		wsconfig.ItemPrepareMode,
+		wsconfig.ItemPrepareTimeoutSec,
 	}
 	var panelCompanion []string
 	for _, row := range ui {
@@ -317,7 +319,11 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	if !(configKeyEntry{Unimplemented: true}).HiddenFromDiscovery() {
 		t.Fatal("Unimplemented: true must imply HiddenFromDiscovery()")
 	}
-	for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+	hiddenKeys := []string{
+		wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier,
+		wsconfig.ItemPrepareMode, wsconfig.ItemPrepareTimeoutSec,
+	}
+	for _, key := range hiddenKeys {
 		entry := registryEntryByKey(key)
 		if !entry.Unimplemented || !entry.HideFromDiscovery || !entry.HiddenFromDiscovery() {
 			t.Fatalf("%s registry flags = (Unimplemented=%t, HideFromDiscovery=%t), want both true", key, entry.Unimplemented, entry.HideFromDiscovery)
@@ -333,7 +339,7 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 				t.Fatal(toolText(t, resp))
 			}
 			out := toolText(t, resp)
-			for _, key := range []string{wsconfig.ItemAgentTierRoutingDynamic, wsconfig.ItemAgentTierRoutingDynamicClassifier} {
+			for _, key := range hiddenKeys {
 				if strings.Contains(out, key) {
 					t.Fatalf("config.list exposed unimplemented key %s:\n%s", key, out)
 				}
@@ -360,6 +366,18 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	if got := configGetJSON(t, s, 941013, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamicClassifier}); got.Value != "codex.small" {
 		t.Fatalf("config.get classifier = %+v, want codex.small", got)
 	}
+	prepare := []struct{ key, value, builtin string }{
+		{wsconfig.ItemPrepareMode, "shadow", "off"},
+		{wsconfig.ItemPrepareTimeoutSec, "240", "180"},
+	}
+	for i, tc := range prepare {
+		if resp := keyedCall(t, s, 941014+2*i, lead, "config.tune", map[string]any{"key": tc.key, "value": tc.value}); toolIsError(t, resp) {
+			t.Fatalf("config.tune %s: %s", tc.key, toolText(t, resp))
+		}
+		if got := configGetJSON(t, s, 941015+2*i, map[string]any{"session_key": lead, "key": tc.key}); got.Value != tc.value {
+			t.Fatalf("config.get %s = %+v, want %v", tc.key, got, tc.value)
+		}
+	}
 
 	// Stored values remain hidden from config.list discovery.
 	assertHidden(941020)
@@ -372,6 +390,14 @@ func TestUnimplementedConfigKeysHiddenFromDiscoveryButWritable(t *testing.T) {
 	}
 	if got := configGetJSON(t, s, 941031, map[string]any{"session_key": lead, "key": wsconfig.ItemAgentTierRoutingDynamic}); got.Value != "false" {
 		t.Fatalf("config.get dynamic after reset = %+v, want false", got)
+	}
+	for i, tc := range prepare {
+		if resp := keyedCall(t, s, 941032+2*i, lead, "config.tune", map[string]any{"key": tc.key, "reset": true}); toolIsError(t, resp) {
+			t.Fatalf("reset %s: %s", tc.key, toolText(t, resp))
+		}
+		if got := configGetJSON(t, s, 941033+2*i, map[string]any{"session_key": lead, "key": tc.key}); got.Value != tc.builtin {
+			t.Fatalf("config.get %s after reset = %+v, want %v", tc.key, got, tc.builtin)
+		}
 	}
 }
 

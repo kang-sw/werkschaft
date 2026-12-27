@@ -96,7 +96,7 @@ function fixture({ count = 12, cap = 4, top = 800, client = 400, rowHeight = 200
     wsT: () => "Load older", visible: () => true, rid: "session",
     sessionCurrent: () => () => true,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
-    ConvoScroll: { captureAnchor: () => null, restoreAnchor() {}, plannedTop: () => pane.scrollTop },
+    ConvoScroll: { captureAnchor: () => ({ m: "reading" }), restoreAnchor() {}, plannedTop: () => pane.scrollTop },
     fetch(url) { requests.push(url); return Promise.resolve({ ok: true, json: async () => payload || { html: "", end: true } }); }
   });
   vm.runInContext(fs.readFileSync(path.join(shared, "layout-phase.js"), "utf8"), ctx);

@@ -32,6 +32,7 @@ async function openRowMenu(page, rid, waitSelector) {
   const row = page.locator(`.rail .rs[data-rid="${rid}"]`);
   await row.locator('.rl').waitFor({ state: 'visible' });
   await row.locator('.rl').click({ button: 'right' });
+  await page.locator(waitSelector === '.d-session-controls' ? '.rmenu .lmenu-open-console' : '.rmenu .lmenu-open-model').click();
   const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator(waitSelector) });
   await pop.waitFor({ state: 'visible' });
   return pop;
@@ -81,7 +82,7 @@ const LOCALES = [
 
       // 1. Open lead menu on /s/leadsess and verify shared console plugin list + localized strings.
       await page.goto(base + '/s/leadsess');
-      let pop = await openRowMenu(page, 'leadsess', '.pmstate');
+      let pop = await openRowMenu(page, 'leadsess', '.d-session-controls');
       const panel = pop.locator('[data-surface="rail"]');
       await panel.waitFor({ state: 'visible' });
       const chat = panel.locator('[data-control="extChat"]');
@@ -89,7 +90,7 @@ const LOCALES = [
       const panelText = await panel.textContent();
       assert(panelText.includes(loc.title), `${loc.lang}: missing localized title in ${panelText}`);
       assert(!panelText.includes('js.lead.ext_chat') && !panelText.includes('js.controls.'), `${loc.lang}: raw i18n key leaked: ${panelText}`);
-      const chatHint = await chat.getAttribute('title');
+      const chatHint = await chat.locator('..').locator('.lmenu-tooltip').textContent();
       assert(chatHint && chatHint.includes(loc.hintPart) && !chatHint.includes('js.lead.ext_chat'), `${loc.lang}: hint localized: ${chatHint}`);
 
       await chat.click();
@@ -98,7 +99,7 @@ const LOCALES = [
       const slackBtn = panel.locator('[data-plugin-id="slack"]');
       await mockBtn.waitFor({ state: 'visible' });
       await slackBtn.waitFor({ state: 'visible' });
-      assert((await slackBtn.locator('.d-sc-hint').textContent()).includes(loc.stoppedBadge), `${loc.lang}: stopped badge rendered`);
+      assert((await slackBtn.locator('..').locator('.d-sc-hint').textContent()).includes(loc.stoppedBadge), `${loc.lang}: stopped badge rendered`);
 
       const band = panel.locator('.d-sc-restart:has([data-restart="extChat"])');
       const stopNow = panel.locator('[data-stop="extChat"]');
@@ -132,7 +133,7 @@ const LOCALES = [
 
       // 4. Simulate restarted running lead with effective=["mock-chat"], then revoke to empty.
       await postJSON(ctrlUrl + '/restart');
-      pop = await openRowMenu(page, 'leadsess', '.pmstate');
+      pop = await openRowMenu(page, 'leadsess', '.d-session-controls');
       const panelAfterRestart = pop.locator('[data-surface="rail"]');
       await panelAfterRestart.waitFor({ state: 'visible' });
       await panelAfterRestart.locator('[data-control="extChat"]').click();
@@ -153,14 +154,14 @@ const LOCALES = [
 
       // 5. Uninstalled/stale granted plugin remains visible so the owner can revoke it.
       await postJSON(ctrlUrl + '/seed-stale-grant');
-      pop = await openRowMenu(page, 'leadsess', '.pmstate');
+      pop = await openRowMenu(page, 'leadsess', '.d-session-controls');
       const panelStale = pop.locator('[data-surface="rail"]');
       await panelStale.waitFor({ state: 'visible' });
       await panelStale.locator('[data-control="extChat"]').click();
       const staleBtn = panelStale.locator('[data-plugin-id="gone-plugin"]');
       await staleBtn.waitFor({ state: 'visible' });
       assert.equal(await staleBtn.getAttribute('aria-checked'), 'true');
-      assert((await staleBtn.locator('.d-sc-hint').textContent()).includes(loc.unavailableBadge), `${loc.lang}: unavailable badge rendered`);
+      assert((await staleBtn.locator('..').locator('.d-sc-hint').textContent()).includes(loc.unavailableBadge), `${loc.lang}: unavailable badge rendered`);
       await staleBtn.click();
       await page.waitForFunction(() => !document.querySelector('[data-plugin-id="gone-plugin"]'));
       calls = await getJSON(ctrlUrl + '/calls');

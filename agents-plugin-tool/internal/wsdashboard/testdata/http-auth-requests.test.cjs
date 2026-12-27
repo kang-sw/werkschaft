@@ -34,6 +34,7 @@ function harness(routes, extra) {
   const captureSb = loadAsset('dashboard-frontend-capture.js', { document: doc, addEventListener() {} });
   win.wsIsLocalViewer = captureSb.wsIsLocalViewer;
   win.WsHTTPAuthModal = Modal;
+  win.WsInfoTip = require('../../../frontend/src/lib/info-tooltip.ts').infoTip;
   const top = doc.createElement('div');
   doc.body.appendChild(top);
   const hire = doc.createElement('button');
@@ -181,7 +182,9 @@ test('cards render untrusted reasons as text and flag mutations and interrupted 
   assert.ok(m.querySelector('.d-hq-interrupted'));
   assert.match(m.textContent, /X-Key: Tok ••••/);
   assert.match(m.textContent, /Internal HTTP/);
-  assert.match(m.textContent, /Proposed default-shared/);
+  assert.doesNotMatch(m.textContent, /default-shared|explicit-grant/);
+  assert.equal(m.querySelector('.d-hq-tech'), null);
+  assert.equal(m.querySelector('[role="tooltip"]').textContent, EN['js.http_auth.modal.vis.shared_sub']);
   const e = h.q('[data-hq-id="e"]');
   assert.equal(e.querySelector('.d-hq-why').textContent, 'No reason given.');
   assert.equal(e.querySelector('[data-hq-key="review:e"]').textContent, 'Review and enter secret…');

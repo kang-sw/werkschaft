@@ -97,6 +97,7 @@ export interface PanelOptions {
 
 export interface ControlsPanel {
   update(state: PanelState): void;
+  back(): boolean;
   focus(): void;
   destroy(): void;
 }

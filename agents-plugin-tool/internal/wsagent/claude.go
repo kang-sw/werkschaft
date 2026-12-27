@@ -13,7 +13,9 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ClaudeBackend runs Claude Code headless: print mode with stream-json in
@@ -60,6 +62,10 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			WorkerSessionState: true,
 			WSToolLossRecovery: true,
 			ExecOptIn:          ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
+			// MCP_TOOL_TIMEOUT guarantees a 600s floor; when unset, the child
+			// gets Claude Code's 100000000ms built-in default so hosted leads
+			// do not shorten user stdio MCP server limits.
+			MaxMCPToolTimeout: claudeMCPToolTimeoutMinMS * time.Millisecond,
 		},
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330
 		// (testdata/claude-2.1.330-native-process-tools.jsonl).
@@ -135,6 +141,39 @@ func claudeEnv(env []string) []string {
 	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, nil)
 }
 
+const (
+	claudeMCPToolTimeoutEnv       = "MCP_TOOL_TIMEOUT"
+	claudeMCPToolTimeoutMinMS     = 600000
+	claudeMCPToolTimeoutDefaultMS = 100000000
+)
+
+// claudeMCPToolTimeoutValue is the child's MCP_TOOL_TIMEOUT. Explicit values
+// below the ws floor are raised to that floor; an unset, empty, or invalid
+// value keeps Claude Code's built-in default so user stdio MCP limits are not
+// shortened.
+func claudeMCPToolTimeoutValue(env []string, overrides map[string]string) string {
+	value, ok := overrides[claudeMCPToolTimeoutEnv]
+	if !ok {
+		for _, kv := range env {
+			if name, v, found := strings.Cut(kv, "="); found && name == claudeMCPToolTimeoutEnv {
+				value = v
+			}
+		}
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return strconv.Itoa(claudeMCPToolTimeoutDefaultMS)
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return strconv.Itoa(claudeMCPToolTimeoutDefaultMS)
+	}
+	if n >= claudeMCPToolTimeoutMinMS {
+		return strconv.Itoa(n)
+	}
+	return strconv.Itoa(claudeMCPToolTimeoutMinMS)
+}
+
 // claudeLeadEnv is a lead conversation's environment: env without the
 // parent harness session's CLAUDE* and ws variables, plus the hosted-session
 // variables. When spec.AccountConfigDir is set, it binds CLAUDE_CONFIG_DIR to
@@ -149,6 +188,7 @@ func claudeLeadEnv(spec StartSpec) []string {
 	if dir := strings.TrimSpace(spec.AccountConfigDir); dir != "" {
 		set["CLAUDE_CONFIG_DIR"] = filepath.Clean(dir)
 	}
+	set[claudeMCPToolTimeoutEnv] = claudeMCPToolTimeoutValue(spec.Env, spec.Lead.Env)
 	return harnessEnv(wsharnessenv.Drop(spec.Env), []string{"CLAUDE"}, claudeKeptEnv, set)
 }
 
@@ -167,7 +207,10 @@ func claudeApplyAccountConfigDir(env []string, accountConfigDir string) []string
 // session-state lines, which tell a turn the harness began on its own (a
 // finished background task's wake-up) from an idle harness.
 func claudeWorkerEnv(env []string) []string {
-	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, map[string]string{"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1"})
+	return harnessEnv(wsharnessenv.Drop(env), []string{"CLAUDE"}, claudeKeptEnv, map[string]string{
+		"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1",
+		claudeMCPToolTimeoutEnv:                 claudeMCPToolTimeoutValue(env, nil),
+	})
 }
 
 // claudeLeadArgs is the command line of a lead conversation: print mode
@@ -179,13 +222,22 @@ func claudeWorkerEnv(env []string) []string {
 // permission prompts come to the daemon (--permission-prompt-tool stdio).
 // The user's tools stay, less the native subagent tool (claudeRemovedTools).
 func claudeLeadArgs(spec StartSpec) ([]string, error) {
+	return claudeLeadArgsForCarrier(spec, "")
+}
+
+// claudeLeadArgsForCarrier is claudeLeadArgs with the MCP config read from
+// the file at mcpConfigPath; empty keeps it inline.
+func claudeLeadArgsForCarrier(spec StartSpec, mcpConfigPath string) ([]string, error) {
 	plugins, err := claudeLeadPluginArgs(spec)
 	if err != nil {
 		return nil, err
 	}
-	servers, err := claudeLeadMCPArgs(spec)
-	if err != nil {
-		return nil, err
+	servers := []string{"--mcp-config", mcpConfigPath}
+	if mcpConfigPath == "" {
+		servers, err = claudeLeadMCPArgs(spec)
+		if err != nil {
+			return nil, err
+		}
 	}
 	mode := spec.Lead.PermissionMode
 	if mode == "" {
@@ -438,6 +490,12 @@ func claudeValidateNativeAutoWSRules(rules []string) error {
 
 // claudeArgs is the claude command line for spec, without the executable.
 func claudeArgs(spec StartSpec) ([]string, error) {
+	return claudeArgsForCarrier(spec, "")
+}
+
+// claudeArgsForCarrier is claudeArgs with the MCP config read from the file
+// at mcpConfigPath; empty keeps it inline.
+func claudeArgsForCarrier(spec StartSpec, mcpConfigPath string) ([]string, error) {
 	if spec.Lead == nil && spec.ApprovalStrategy == ApprovalStrategyNativeAuto {
 		if spec.WebResearchOnly || spec.Ephemeral || !claudeProfileToolsAllUnscoped(spec.Profile.Tools) {
 			return nil, fmt.Errorf("native auto requires a persistent worker with unscoped profile tools")
@@ -463,12 +521,16 @@ func claudeArgs(spec StartSpec) ([]string, error) {
 		return claudeEphemeralArgs(spec), nil
 	}
 	if spec.Lead != nil {
-		return claudeLeadArgs(spec)
+		return claudeLeadArgsForCarrier(spec, mcpConfigPath)
 	}
 	p := spec.Profile
-	mcpConfig, err := claudeMCPConfig(spec)
-	if err != nil {
-		return nil, err
+	mcpConfig := mcpConfigPath
+	if mcpConfig == "" {
+		var err error
+		mcpConfig, err = claudeMCPConfig(spec)
+		if err != nil {
+			return nil, err
+		}
 	}
 	disabled := map[string]bool{}
 	for _, id := range claudeDisabledPlugins {
@@ -571,29 +633,40 @@ func claudeAllowedRules(spec StartSpec) []string {
 }
 
 func claudeMCPConfig(spec StartSpec) (string, error) {
+	raw, err := claudeWorkerMCPConfig(spec, false)
+	return string(raw), err
+}
+
+// claudeWorkerMCPConfig is a worker's --mcp-config document: the profile's
+// servers and ws. staticAuth is claudeHTTPServer's.
+func claudeWorkerMCPConfig(spec StartSpec, staticAuth bool) ([]byte, error) {
 	servers := map[string]any{}
 	for name, raw := range spec.Profile.MCPServers {
 		servers[name] = raw
 	}
 	switch {
 	case spec.WSMCP != nil && spec.MCPSession != nil:
-		servers[ReservedMCPServer] = claudeHTTPServer(spec.MCPSession.URL)
+		servers[ReservedMCPServer] = claudeHTTPServer(spec.MCPSession.URL, spec.MCPSession.Token, staticAuth)
 	case spec.WSMCP != nil:
 		servers[ReservedMCPServer] = map[string]any{"type": "stdio", "command": spec.WSMCP.Command, "args": spec.WSMCP.Args, "env": spec.WSMCP.Env}
 	}
-	raw, err := json.Marshal(map[string]any{"mcpServers": servers})
-	return string(raw), err
+	return json.Marshal(map[string]any{"mcpServers": servers})
 }
 
 // claudeHTTPServer is the ws-mcp server entry for the daemon's HTTP route
-// at url. Claude Code expands the token from the harness's environment
-// (EnvMCPSessionToken) when it connects, so the token is in no argument
-// and no file.
-func claudeHTTPServer(url string) map[string]any {
+// at url. When staticAuth is true (private 0600 --mcp-config file carrier),
+// it embeds the bearer directly so the child environment carries no session
+// token; otherwise (env-carrier fallback), Claude Code expands
+// EnvMCPSessionToken from the child environment.
+func claudeHTTPServer(url, token string, staticAuth bool) map[string]any {
+	bearer := "${" + EnvMCPSessionToken + "}"
+	if staticAuth {
+		bearer = token
+	}
 	return map[string]any{
 		"type":    "http",
 		"url":     url,
-		"headers": map[string]any{"Authorization": "Bearer ${" + EnvMCPSessionToken + "}"},
+		"headers": map[string]any{"Authorization": "Bearer " + bearer},
 	}
 }
 
@@ -785,6 +858,9 @@ func checkClaudeInit(init claudeInit, spec StartSpec) error {
 
 // Start launches the claude process for spec.
 func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if spec.WebResearchOnly {
 		spec.PermissionLevel = PermissionReadOnly
 		spec.Lead, spec.MCPSession, spec.WSMCP = nil, nil, nil
@@ -804,11 +880,70 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 	}
 	// Read before the start, which fills the holder id for a spawn too.
 	attach := spec.Holder != nil && spec.Holder.id != ""
+	baseEnv := claudeEnv(spec.Env)
+	if spec.SessionState && spec.Lead == nil {
+		baseEnv = claudeWorkerEnv(spec.Env)
+	}
+	if spec.Lead == nil {
+		// claudeEnv dropped any inherited CLAUDE_* value, so these are ws's
+		// own: the worker compacts mid-turn by compaction.worker_hard.
+		if set := claudeAutoCompactEnv(spec.compactAdvisory, spec.compactHard); set != nil {
+			baseEnv = harnessEnv(baseEnv, nil, nil, set)
+		}
+		baseEnv = claudeApplyAccountConfigDir(baseEnv, spec.AccountConfigDir)
+		// A worker without session state takes claudeEnv, which sets nothing.
+		if !spec.Ephemeral {
+			baseEnv = harnessEnv(baseEnv, nil, nil, map[string]string{claudeMCPToolTimeoutEnv: claudeMCPToolTimeoutValue(baseEnv, nil)})
+		}
+	}
+	if spec.Lead != nil {
+		baseEnv = claudeLeadEnv(spec)
+		if spec.Holder != nil {
+			spec.Holder.ringSkip = claudeRingSkip
+		}
+	}
+	fileCarrier := false
+	if !attach && claudeNeedsHTTPMCP(spec) {
+		fileCarrier, err = claudeSupportsMCPConfigFile(ctx, spec, command, pre, resolvedBinary, baseEnv)
+		if err != nil {
+			return nil, fmt.Errorf("claude backend: %w", err)
+		}
+	}
+	started := false
+	var cfgHandle *mcpConfigFileHandle
+	cfgPath := ""
+	if fileCarrier {
+		var raw []byte
+		if spec.Lead != nil {
+			raw, err = claudeLeadMCPConfig(spec, true)
+		} else {
+			raw, err = claudeWorkerMCPConfig(spec, true)
+		}
+		if err != nil {
+			return nil, err
+		}
+		cfgDir := spec.mcpConfigDir
+		if cfgDir == "" && spec.Dir != "" {
+			cfgDir = mcpConfigTempDir(spec.Dir)
+		}
+		// Fail closed: a CLI that takes the file never falls back to the env
+		// carrier when the file cannot be made private.
+		cfgHandle, err = writePrivateMCPConfigFile(cfgDir, spec.mcpConfigInstance, raw, claudeVersionLogFor(spec))
+		if err != nil {
+			return nil, fmt.Errorf("claude backend: %w", err)
+		}
+		cfgPath = cfgHandle.path
+		defer func() {
+			if !started {
+				cfgHandle.Cleanup("start_error")
+			}
+		}()
+	}
 	var args []string
 	// A live holder has no fresh launch measurement. Preserve the record on controls.
 	promptBytes := -1
 	if !attach {
-		args, err = claudeArgs(spec)
+		args, err = claudeArgsForCarrier(spec, cfgPath)
 		if err != nil {
 			return nil, err
 		}
@@ -819,30 +954,19 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 	// changed since launch and must not block recovery of that process.
 	cmd := exec.Command(command, append(pre, args...)...)
 	cmd.Dir = spec.workDir()
-	cmd.Env = claudeEnv(spec.Env)
-	if spec.SessionState && spec.Lead == nil {
-		cmd.Env = claudeWorkerEnv(spec.Env)
+	if fileCarrier {
+		cmd.Env = stripMCPSessionEnv(baseEnv)
+	} else {
+		cmd.Env = mcpSessionEnv(baseEnv, spec.MCPSession)
 	}
-	if spec.Lead == nil {
-		// claudeEnv dropped any inherited CLAUDE_* value, so these are ws's
-		// own: the worker compacts mid-turn by compaction.worker_hard.
-		if set := claudeAutoCompactEnv(spec.compactAdvisory, spec.compactHard); set != nil {
-			cmd.Env = harnessEnv(cmd.Env, nil, nil, set)
-		}
-		cmd.Env = claudeApplyAccountConfigDir(cmd.Env, spec.AccountConfigDir)
-	}
-	if spec.Lead != nil {
-		cmd.Env = claudeLeadEnv(spec)
-		if spec.Holder != nil {
-			spec.Holder.ringSkip = claudeRingSkip
-		}
-	}
-	cmd.Env = mcpSessionEnv(cmd.Env, spec.MCPSession)
 	cmd.Env = harnessBinaryEnvironmentFor(cmd.Env, resolvedBinary, spec.binaryResolver)
-	p, err := startChild(spec, cmd, newClaudeMapper(spec), claudeProtocol{})
+	mapper := newClaudeMapper(spec)
+	mapper.mcpConfig = cfgHandle
+	p, err := startChild(spec, cmd, mapper, claudeProtocol{})
 	if err != nil {
 		return nil, err
 	}
+	started = true
 	if s := spec.MCPSession; s != nil && s.Started != nil {
 		pid := 0
 		if cmd.Process != nil {

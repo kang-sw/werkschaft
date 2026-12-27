@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -53,6 +54,12 @@ type seqLineMapper interface {
 // (serialized with mapLine) before a holder replay marker reaches the runner.
 type replayStateMapper interface {
 	replayState(ev Event) []Event
+}
+
+// tempConfigCleaner is an optional lineMapper hook that removes a per-launch
+// temporary MCP config file when the process closes or exits without detach.
+type tempConfigCleaner interface {
+	cleanupTempConfig(trigger string)
 }
 
 type controlAnswer struct {
@@ -98,11 +105,12 @@ type streamProcess struct {
 	finished   bool
 	boundaries compactBoundaryClock
 
-	writeMu sync.Mutex
-	ctlMu   sync.Mutex
-	ctlSeq  int
-	waiters map[string]chan controlAnswer
-	once    sync.Once
+	writeMu  sync.Mutex
+	ctlMu    sync.Mutex
+	ctlSeq   int
+	waiters  map[string]chan controlAnswer
+	once     sync.Once
+	detached atomic.Bool
 
 	// holder is set for a process under a session holder (holder.go).
 	holder *holderChild
@@ -453,6 +461,11 @@ func (p *streamProcess) finish(err error) {
 	p.boundaries.Add(1)
 	close(p.exited)
 	p.closeAudit()
+	if !p.detached.Load() {
+		if cleaner, ok := p.mapper.(tempConfigCleaner); ok {
+			cleaner.cleanupTempConfig("exit")
+		}
+	}
 	select {
 	case <-p.closing:
 	default:
@@ -630,6 +643,9 @@ func (p *streamProcess) Close() error {
 	p.once.Do(func() {
 		close(p.closing)
 		p.child.stop(p.exited)
+		if cleaner, ok := p.mapper.(tempConfigCleaner); ok {
+			cleaner.cleanupTempConfig("close")
+		}
 		if p.holder != nil {
 			// The holder is gone; an exit record it could not send ends
 			// the stream here.
@@ -666,6 +682,7 @@ func (p *streamProcess) Detach() bool {
 		return false
 	}
 	p.once.Do(func() {
+		p.detached.Store(true)
 		close(p.closing)
 		p.holder.release()
 		p.finish(nil)

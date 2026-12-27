@@ -136,9 +136,11 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
     assert.ok(row(h, keyName), keyName + ' row must render');
   }
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
-  assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.on.title');
-  assert.equal(row(h, 'whiteboardOnly').querySelector('.d-sc-hint').textContent, 'js.wbonly.on.title');
-  assert.equal(h.root.querySelector('.d-sc-footer').querySelectorAll('.d-sc-reminder').length, 2);
+  assert.equal(h.root.querySelector('[title]'), null);
+  assert.equal(h.root.querySelector('[aria-description]'), null);
+  assert.equal(row(h, 'whiteboardOnly').parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.on.title');
+  assert.equal(h.root.querySelector('.d-sc-footer'), null);
+  assert.equal(h.root.querySelector('.lmenu-tooltip').textContent, 'js.controls.footer_modes');
   assert.equal(h.root.querySelector('.d-sc-notice').getAttribute('role'), 'status');
 });
 
@@ -157,9 +159,9 @@ test('permissionCount and summary meter count each enabled permission once', () 
   assert.equal(chips[0].hidden, true);
   assert.equal(chips[1].hidden, false);
   assert.equal(chips[2].hidden, false);
-  assert.equal(row(h, 'whiteboardSidecar').parentNode.hidden, false, 'sidecar sub row is visible');
+  assert.equal(row(h, 'whiteboardSidecar').parentNode.parentNode.hidden, false, 'sidecar sub row is visible');
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
-  assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.off.title');
+  assert.equal(row(h, 'whiteboardOnly').parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.off.title');
   assert.equal(row(h, 'extChat').querySelector('.d-sc-disclosure').textContent, '2');
   assert.equal(row(h, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal(row(h, 'hiring').getAttribute('aria-checked'), 'true');
@@ -171,8 +173,8 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.equal(h.root.getAttribute('role'), 'group');
   const board = row(h, 'whiteboardOnly');
   assert.equal(board.disabled, false);
-  assert.equal(board.getAttribute('title'), 'js.lead.wb_only.hint');
-  assert.equal(board.querySelector('.d-sc-hint').textContent, 'js.controls.whiteboard_hint');
+  assert.equal(board.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.lead.wb_only.hint');
+  assert.equal(board.parentNode.querySelector('.d-sc-hint').hidden, true);
   board.click();
   assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
   assert.equal(row(h, 'hiring'), null, 'draft does not render hiring');
@@ -210,7 +212,7 @@ test('live whiteboardOnly uses 500ms ON and 1500ms OFF holds with silent OFF can
   h.panel.update(baseState({ whiteboardOnly: true, revision: 2 }));
   board = row(h, 'whiteboardOnly');
   assert.equal(board.getAttribute('aria-checked'), 'true');
-  assert.equal(board.getAttribute('title'), 'js.wbonly.off.title');
+  assert.equal(board.parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.off.title');
 
   // OFF early release is silent (no badge) and leaves state untouched.
   pointer(h.dom, board, 'pointerdown');
@@ -250,7 +252,7 @@ test('sidecar gating, busy state, and unsupported hint', () => {
   const h = mountPanel(baseState());
   let sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, true, 'sidecar requires whiteboard-only ON');
-  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_hint');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, '');
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, revision: 2 }));
   sidecar = row(h, 'whiteboardSidecar');
@@ -262,12 +264,12 @@ test('sidecar gating, busy state, and unsupported hint', () => {
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarBusy: true, revision: 3 }));
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, true);
-  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_busy');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_busy');
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarSupported: false, revision: 4 }));
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, true);
-  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   sidecar.click();
   assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 });
@@ -281,7 +283,7 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   const chat = row(h, 'extChat');
   assert.equal(chat.getAttribute('aria-expanded'), 'false');
   assert.equal(chat.querySelector('.d-sc-disclosure').textContent, '2');
-  const list = chat.parentNode.querySelector('.d-sc-sub[role="group"]');
+  const list = chat.parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
   assert.equal(list.hidden, true);
   chat.click();
   assert.equal(chat.getAttribute('aria-expanded'), 'true');
@@ -291,13 +293,13 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   assert.deepEqual(rows.map((r: any) => r.dataset.pluginId), ['p1', 'p2', 'gone']);
   const gone = list.querySelector('[data-plugin-id="gone"]');
   assert.equal(gone.getAttribute('aria-checked'), 'true');
-  assert.equal(gone.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
+  assert.equal(gone.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
   const p1 = list.querySelector('[data-plugin-id="p1"]');
   assert.equal(p1.getAttribute('aria-checked'), 'true');
-  assert.equal(p1.querySelector('.d-sc-hint').textContent, '');
+  assert.equal(p1.parentNode.querySelector('.d-sc-hint').textContent, '');
   const p2 = list.querySelector('[data-plugin-id="p2"]');
   assert.equal(p2.getAttribute('aria-checked'), 'false');
-  assert.equal(p2.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.stopped');
+  assert.equal(p2.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.stopped');
   p2.click();
   assert.deepEqual(h.changes, [['extChat', ['gone', 'p1', 'p2']]]);
 
@@ -306,7 +308,7 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   const kept = list.querySelector('[data-plugin-id="p2"]');
   assert.ok(kept, 'disappeared grant row stays visible');
   assert.equal(kept.getAttribute('aria-checked'), 'true');
-  assert.equal(kept.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
+  assert.equal(kept.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
   kept.click();
   assert.deepEqual(h.changes, [['extChat', ['gone', 'p1', 'p2']], ['extChat', ['gone', 'p1']]]);
 
@@ -315,14 +317,14 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   const collapsed = row(h, 'extChat');
   assert.equal(collapsed.getAttribute('aria-expanded'), 'false');
   assert.equal(collapsed.querySelector('.d-sc-disclosure').textContent, 'js.dc.off');
-  const collapsedList = collapsed.parentNode.querySelector('.d-sc-sub[role="group"]');
+  const collapsedList = collapsed.parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
   assert.equal(collapsedList.hidden, true);
   assert.equal(collapsedList.children.length, 0);
   assert.equal(collapsed.disabled, true);
-  assert.equal(collapsed.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
+  assert.equal(collapsed.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
 });
 
-test('restart bands render all four pending keys with held and safe stop buttons', () => {
+test('four pending badges share one stop action with held and safe paths', () => {
   const pending = ['dashboardControl', 'convHistory', 'extChat', 'computerUse'] as const;
   const h = mountPanel(baseState({ pending: [...pending] }));
   const bands = h.root.querySelectorAll('.d-sc-restart');
@@ -330,10 +332,10 @@ test('restart bands render all four pending keys with held and safe stop buttons
   assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), [...pending]);
   assert.equal(bands.every((b: any) => b.hidden === false), true);
   const stops = h.root.querySelectorAll('[data-stop]');
-  assert.deepEqual(stops.map((s: any) => s.getAttribute('data-stop')), [...pending]);
+  assert.deepEqual(stops.map((s: any) => s.getAttribute('data-stop')), [pending[0]]);
   for (const stop of stops) {
     assert.equal(stop.getAttribute('data-safe'), '0');
-    assert.equal(stop.title, 'js.dc.stop_now · js.hold.hint');
+    assert.equal(stop.textContent, 'js.dc.stop_now · js.hold.hint');
     assert.equal(stop.disabled, false);
   }
 
@@ -344,6 +346,7 @@ test('restart bands render all four pending keys with held and safe stop buttons
   pointer(h.dom, stop, 'pointerdown');
   fireTimer(h.dom, 1500);
   h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  stop.click(); // Consume the trailing click from the confirmed pointer gesture.
   assert.deepEqual(h.stops, [['dashboardControl', true]]);
 
   // Safe stop activates on click and drops the hold hint.
@@ -351,15 +354,29 @@ test('restart bands render all four pending keys with held and safe stop buttons
   const safeStops = h.root.querySelectorAll('[data-stop]');
   for (const item of safeStops) {
     assert.equal(item.getAttribute('data-safe'), '1');
-    assert.equal(item.title, 'js.dc.stop_now');
+    assert.equal(item.textContent, 'js.dc.stop_now');
   }
-  safeStops[1].click();
-  assert.deepEqual(h.stops, [['dashboardControl', true], ['convHistory', false]]);
+  safeStops[0].click();
+  assert.deepEqual(h.stops, [['dashboardControl', true], ['dashboardControl', false]]);
 
-  // No stop callback disables every stop button.
+  // No stop callback disables the shared action.
   h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 3 }));
   const noStop = mountPanel(baseState({ pending: [...pending], safeStop: true }), { stop: undefined });
   assert.equal(noStop.root.querySelectorAll('[data-stop]')[0].disabled, true);
+});
+
+test('the shared stop cancels a ready hold when its pending permission changes', () => {
+  const h = mountPanel(baseState({ pending: ['dashboardControl', 'convHistory'] }));
+  const stop = h.root.querySelector('[data-stop="dashboardControl"]');
+  pointer(h.dom, stop, 'pointerdown');
+  fireTimer(h.dom, 1500);
+  assert.equal(stop.getAttribute('data-hold-state'), 'ready');
+  h.panel.update(baseState({ pending: ['convHistory'] }));
+  assert.equal(h.root.querySelector('[data-stop="convHistory"]'), stop);
+  assert.equal(stop.getAttribute('data-hold-state'), null);
+  release(h.dom);
+  assert.deepEqual(h.stops, []);
+  h.panel.destroy();
 });
 
 test('without WsHoldConfirm unsafe stops disable and safe stops still click', () => {
@@ -387,8 +404,8 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   h.panel.update(baseState({ hiring: false, hiringDisabled: true, hiringReason: 'js.hire.root.lock.nested', revision: 2 }));
   hiring = row(h, 'hiring');
   assert.equal(hiring.disabled, true);
-  assert.equal(hiring.querySelector('.d-sc-hint').textContent, 'js.hire.root.lock.nested');
-  assert.equal(hiring.getAttribute('title'), 'js.hire.root.lock.nested');
+  assert.equal(hiring.parentNode.querySelector('.d-sc-hint').textContent, 'js.hire.root.lock.nested');
+  assert.equal(hiring.getAttribute('aria-describedby'), hiring.parentNode.querySelector('.d-sc-hint').id);
   hiring.click();
   assert.deepEqual(h.changes, [['hiring', true]]);
 
@@ -398,21 +415,21 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
     dashboardSupported: false, computerSupported: false, curlSupported: false, readOnly: true,
     revision: 3,
   }));
-  assert.equal(row(h, 'whiteboardOnly').hidden, true);
+  assert.equal(row(h, 'whiteboardOnly').parentNode.hidden, true);
   assert.equal(h.root.querySelector('.d-sc-unavailable').hidden, false);
   assert.equal(row(h, 'dashboardControl').disabled, true);
-  assert.equal(row(h, 'dashboardControl').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'dashboardControl').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'computerUse').disabled, true);
-  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'curlAccess').disabled, true);
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'whiteboardSidecar').disabled, true);
 
   h.panel.update(baseState({ computerSupported: true, curlSupported: true, readOnly: true, revision: 4 }));
-  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
   assert.equal(row(h, 'curlAccess').disabled, false, 'read-only still allows changing curlAccess toggle');
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
-  assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_read_only');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
+  assert.equal(row(h, 'curlAccess').getAttribute('title'), null);
   row(h, 'curlAccess').click();
   assert.deepEqual(h.changes, [['hiring', true]], 'a synthetic click never changes the curl grant');
   trustedClick(row(h, 'curlAccess'));
@@ -421,9 +438,9 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   assert.equal([...h.root.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false, 'curlAccess has no restart band');
 
   h.panel.update(baseState({ curlSupported: true, readOnly: false, revision: 5 }));
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-name').textContent, 'js.controls.curl');
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_hint');
-  assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_desc');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-name').textContent, 'js.controls.curl');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').hidden, true);
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.curl_desc');
 });
 
 test('busy state disables all controls and shows notice text', () => {
@@ -653,13 +670,11 @@ test('without WsHoldConfirm live sidecar fails closed', () => {
 
 test('only the live sidecar description carries the hold hint', () => {
   const live = mountPanel(liveOn());
-  for (const name of ['title', 'aria-description']) {
-    assert.equal(row(live, 'whiteboardSidecar').getAttribute(name), 'js.controls.sidecar_hint · js.hold.hint');
-  }
+  const sidecar = row(live, 'whiteboardSidecar');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, 'js.hold.hint');
+  assert.equal(sidecar.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.sidecar_hint');
   const draft = mountPanel(liveOn(), { surface: 'new' });
-  for (const name of ['title', 'aria-description']) {
-    assert.equal(row(draft, 'whiteboardSidecar').getAttribute(name), 'js.controls.sidecar_hint');
-  }
+  assert.equal(row(draft, 'whiteboardSidecar').parentNode.querySelector('.d-sc-hint').textContent, '');
 });
 
 test('draft sidecar emits on a single click even with WsHoldConfirm installed', () => {
@@ -690,7 +705,7 @@ for (const [name, interrupt] of draftInterruptions) {
 const disabledSidecars: Array<[string, Partial<PanelState>, boolean, string]> = [
   ['unsupported', { sidecarSupported: false }, true, 'js.controls.unsupported'],
   ['busy', { sidecarBusy: true }, true, 'js.controls.sidecar_busy'],
-  ['missing WsHoldConfirm', {}, false, 'js.controls.sidecar_hint'],
+  ['missing WsHoldConfirm', {}, false, ''],
 ];
 
 for (const [name, over, hold, description] of disabledSidecars) {
@@ -699,10 +714,8 @@ for (const [name, over, hold, description] of disabledSidecars) {
     assert.equal(enabled.disabled, false);
     const sidecar = row(mountPanel(liveOn(over), {}, { hold }), 'whiteboardSidecar');
     assert.equal(sidecar.disabled, true);
-    for (const attribute of ['title', 'aria-description']) {
-      assert.equal(enabled.getAttribute(attribute), 'js.controls.sidecar_hint · js.hold.hint');
-      assert.equal(sidecar.getAttribute(attribute), description);
-    }
+    assert.equal(enabled.parentNode.querySelector('.d-sc-hint').textContent, 'js.hold.hint');
+    assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, description);
   });
 }
 
@@ -749,7 +762,7 @@ for (const surface of ['composer', 'rail'] as const) {
     assert.equal(h.toggle.getAttribute('role'), 'switch');
     assert.equal(h.toggle.getAttribute('aria-checked'), 'false');
     assert.equal(h.postureReset.textContent, tr('js.lead.workflow_mode.default', 'js.dc.on'));
-    assert.equal(h.root.querySelector('.d-sc-reminder').hidden, true);
+    assert.equal(h.root.querySelector('.d-sc-heading').querySelector('.lmenu-tip').hidden, true);
   });
 }
 
@@ -774,7 +787,7 @@ test('badges compare effective and workspace values while resets require an own 
 test('plain folder blocks wsflow even when vanilla is an explicit override', () => {
   const h = workflowPanel({ workflowModePlainFolder: true, workflowModeWorkspace: 'vanilla' });
   assert.equal(h.wsflow.disabled, true);
-  assert.equal(h.wsflow.getAttribute('aria-description'), 'js.lead.workflow_mode.plain_hint');
+  assert.match(h.mode.querySelector('.d-sc-hint').textContent, /js\.lead\.workflow_mode\.plain_hint/);
   assert.equal(h.modeReset.disabled, false);
   assert.equal(h.toggle.disabled, false);
 });
@@ -785,7 +798,8 @@ for (const action of ['wsflow', 'vanilla', 'modeReset'] as const) {
     const h = workflowPanel(state);
     const button = h[action];
     assert.equal(button.disabled, false);
-    for (const attr of ['title', 'aria-description']) assert.match(button.getAttribute(attr), /js\.hold\.hint/);
+    assert.equal(button.getAttribute('aria-describedby'), h.mode.querySelector('.d-sc-hint').id);
+    assert.match(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
     button.click();
     pointer(h.dom, button, 'pointerdown');
     release(h.dom);
@@ -825,8 +839,8 @@ for (const action of ['wsflow', 'modeReset'] as const) {
         h.panel.update(workflowState(update));
         assert.equal(button.getAttribute('data-hold-state'), null);
         assert.equal(h.dom.timers.some((timer: any) => timer.ms === 500), false);
-        if (button.disabled) {
-          for (const attr of ['title', 'aria-description']) assert.doesNotMatch(button.getAttribute(attr), /js\.hold\.hint/);
+        if (h.wsflow.disabled && h.vanilla.disabled && h.modeReset.disabled) {
+          assert.doesNotMatch(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
         }
         h.panel.update(workflowState());
         release(h.dom);
@@ -841,7 +855,7 @@ test('without WsHoldConfirm mode controls fail closed and posture still toggles 
   const h = workflowPanel({}, 'composer', false);
   for (const button of [h.wsflow, h.vanilla, h.modeReset]) {
     assert.equal(button.disabled, true);
-    assert.doesNotMatch(button.getAttribute('title'), /js\.hold\.hint/);
+    assert.doesNotMatch(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
     button.click();
   }
   h.toggle.click();
@@ -875,7 +889,7 @@ test('curl slot selector renders only under granted curl access with chips, chec
 
   h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 3 }));
   assert.equal(sub.hidden, false);
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_summary(1|1)');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_summary(1|1)');
   const chips = sub.querySelectorAll('.d-sc-curl-chip');
   assert.equal(chips.length, 1);
   assert.equal(chips[0].textContent, 'openrouter.ai · js.controls.curl_linked');
@@ -885,10 +899,11 @@ test('curl slot selector renders only under granted curl access with chips, chec
   assert.equal(ci.getAttribute('role'), 'checkbox');
   assert.equal(ci.getAttribute('aria-checked'), 'true');
   assert.equal(bot.getAttribute('aria-checked'), 'false');
-  assert.equal(ci.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.bearer · js.controls.curl_git_host(github.com)');
-  assert.equal(bot.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.header · js.controls.curl_alias(bot)');
-  assert.equal(sub.querySelector('.d-sc-curl-n').textContent, '1');
-  assert.equal(sub.querySelectorAll('.d-sc-curl-n')[1].textContent, '1 / 2');
+  assert.equal(ci.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.bearer · js.controls.curl_git_host(github.com)');
+  assert.equal(bot.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.header · js.controls.curl_alias(bot)');
+  assert.equal(sub.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 2, 1));
+  assert.equal(sub.querySelectorAll('.lmenu-q').length, 2, 'help buttons belong to the two key rows only');
+  assert.doesNotMatch(sub.textContent, /default-shared|explicit-grant/);
   assert.equal(sub.querySelector('.d-sc-curl-collide'), null, 'no overlapping granted targets');
 });
 
@@ -918,11 +933,14 @@ test('curl slot selector keeps a missing held grant revoke-only and flags collid
   assert.ok(gone, 'a held grant missing from the list stays visible');
   assert.equal(gone.disabled, false);
   assert.equal(gone.getAttribute('aria-checked'), 'true');
-  assert.equal(gone.querySelector('.d-sc-hint').textContent, 'js.controls.curl_slot_missing');
+  assert.equal(gone.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_slot_missing');
   trustedClick(gone);
   assert.deepEqual(h.changes, [['curlSlotGrants', ['gh:ci', 'gh:ops']]], 'a missing grant can be revoked');
   const boxes = h.root.querySelectorAll('.d-sc-curl-collide');
   assert.equal(boxes.length, 1);
+  const body = h.root.querySelector('.d-sc-curl-body');
+  assert.equal(body.hidden, true);
+  assert.equal(body.contains(boxes[0]), false, 'collisions remain visible outside the fold');
   assert.equal(boxes[0].getAttribute('role'), 'status');
   assert.equal(boxes[0].querySelector('.d-sc-curl-collide-title').textContent, 'js.controls.curl_collision(api.github.com|2|ci, ops)');
 
@@ -935,13 +953,110 @@ test('curl slot selector shows loading, unavailable, and empty hints without off
   const h = mountPanel(baseState({ curlAccess: true, curlSlotsStatus: 'loading' }));
   const empty = () => [...h.root.querySelectorAll('.d-sc-curl-empty')].map((n: any) => n.textContent);
   assert.deepEqual(empty(), ['js.controls.curl_loading']);
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_hint', 'no summary before the list is ready');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').hidden, true, 'no summary before the list is ready');
   h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlotsStatus: 'error', revision: 2 }));
   assert.deepEqual(empty(), ['js.controls.curl_unavailable']);
   assert.equal(h.root.querySelector('.d-sc-curl-empty').getAttribute('role'), 'status');
   assert.equal(h.root.querySelector('[data-curl-slot="gh:ci"]'), null, 'an unread list offers no rows');
   h.panel.update(baseState({ curlAccess: true, curlSlots: [], curlSlotsStatus: 'ready', revision: 3 }));
-  assert.deepEqual(empty(), ['js.controls.curl_shared_none', 'js.controls.curl_explicit_none']);
+  assert.deepEqual(empty(), ['js.controls.curl_explicit_none', 'js.controls.curl_shared_none']);
+});
+
+const manyKeys = (n: number) => Array.from({ length: n }, (_, i) => ({
+  id: 'k' + i, slot: 'slot' + i, target_url: `https://h${i}.example.test/`, visibility: 'explicit-grant', auth_method: 'bearer',
+}));
+const curlReady = (curlSlots: PanelState['curlSlots'], over: Partial<PanelState> = {}) =>
+  baseState({ curlAccess: true, curlSlots, curlSlotsStatus: 'ready', ...over });
+
+test('curl summary bar starts collapsed, toggles open, and keeps shared keys folded', () => {
+  const h = mountPanel(curlReady(curlSlotsFixture));
+  const q = (sel: string) => h.root.querySelector(sel);
+  assert.equal(q('.d-sc-curl-body').hidden, true);
+  assert.equal(q('.d-sc-curl-expand').getAttribute('aria-expanded'), 'false');
+  const resizes = h.counters.resizes;
+  q('.d-sc-curl-expand').click();
+  assert.equal(q('.d-sc-curl-body').hidden, false);
+  assert.equal(q('.d-sc-curl-expand').getAttribute('aria-expanded'), 'true');
+  assert.equal(h.counters.resizes, resizes + 1);
+  assert.equal(q('.d-sc-curl-shared').hidden, true, 'shared keys stay a count line');
+  assert.equal(q('.d-sc-curl-shared-toggle').textContent, 'js.controls.curl_shared · 1');
+  q('.d-sc-curl-shared-toggle').click();
+  assert.equal(q('.d-sc-curl-shared').hidden, false);
+  assert.equal(q('.d-sc-curl-shared').querySelector('[data-curl-slot]'), null);
+
+  h.panel.update(curlReady(curlSlotsFixture, { curlSlotGrants: ['gh:ci'], revision: 2 }));
+  assert.equal(q('.d-sc-curl-body').hidden, false, 'a redraw keeps the disclosure open');
+  assert.equal(q('.d-sc-curl-shared').hidden, false);
+  assert.equal(q('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 2, 1));
+  q('.d-sc-curl-expand').click();
+  assert.equal(q('.d-sc-curl-body').hidden, true);
+  assert.deepEqual(h.changes, []);
+});
+
+test('curl key filter appears from six explicit keys and narrows rows', () => {
+  const h = mountPanel(curlReady(manyKeys(5)));
+  const filter = h.root.querySelector('.d-sc-curl-filter');
+  const shown = () => [...h.root.querySelectorAll('[data-curl-slot]')]
+    .filter((el: any) => !el.parentNode.hidden).map((el: any) => el.dataset.curlSlot);
+  assert.equal(filter.hidden, true);
+  assert.equal(filter.placeholder, tr('js.controls.curl_filter'));
+  assert.equal(filter.getAttribute('aria-label'), filter.placeholder);
+  h.panel.update(curlReady(manyKeys(5), { curlSlotGrants: ['gone'] }));
+  assert.equal(filter.hidden, true, 'a missing grant is not an explicit key');
+  h.panel.update(curlReady(manyKeys(6)));
+  assert.equal(filter.hidden, false);
+  h.panel.update(curlReady(manyKeys(12), { revision: 2 }));
+  assert.equal(filter.hidden, false);
+  filter.value = 'SLOT1';
+  filter.dispatchEvent(fixture.makeEvent('input'));
+  assert.deepEqual(shown(), ['k1', 'k10', 'k11']);
+  h.panel.update(curlReady(manyKeys(12), { busy: true, revision: 3 }));
+  assert.equal(h.root.querySelector('.d-sc-curl-filter'), filter, 'the input survives redraws');
+  assert.deepEqual(shown(), ['k1', 'k10', 'k11']);
+  filter.value = 'nothing';
+  filter.dispatchEvent(fixture.makeEvent('input'));
+  assert.deepEqual(shown(), []);
+  assert.equal(h.root.querySelector('.d-sc-curl-nomatch').hidden, false);
+  assert.equal(h.root.querySelector('.d-sc-curl-nomatch').textContent, tr('js.controls.curl_no_match'));
+  key(filter, 'Escape');
+  assert.equal(filter.value, '');
+  assert.equal(h.counters.closes, 0, 'Escape clears the query before it closes the panel');
+  assert.equal(shown().length, 12);
+  filter.value = 'slot1';
+  h.panel.update(curlReady(manyKeys(5), { revision: 4 }));
+  assert.equal(filter.hidden, true);
+  assert.equal(shown().length, 5, 'a hidden filter never narrows the list');
+});
+
+test('curl summary bar reports a held grant whose slot is missing and keeps it revoke-only', () => {
+  const h = mountPanel(curlReady(curlSlotsFixture, { curlSlotGrants: ['gone'] }));
+  assert.equal(h.root.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 3, 1) + tr('js.controls.curl_missing', 1));
+  trustedClick(h.root.querySelector('[data-curl-slot="gone"]'));
+  assert.deepEqual(h.changes, [['curlSlotGrants', []]]);
+});
+
+test('a held slot that becomes default-shared appears only in the shared group', () => {
+  const slots = manyKeys(1);
+  const h = mountPanel(curlReady(slots, { curlSlotGrants: ['k0'] }));
+  assert.ok(h.root.querySelector('[data-curl-slot="k0"]'));
+  h.panel.update(curlReady([{ ...slots[0]!, visibility: 'default-shared' }], { curlSlotGrants: ['k0'], revision: 2 }));
+  assert.equal(h.root.querySelector('[data-curl-slot="k0"]'), null);
+  assert.equal(h.root.querySelectorAll('.d-sc-curl-chip').length, 1);
+  assert.equal(h.root.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 0, 0, 1));
+  assert.equal(h.root.querySelector('.d-sc-curl-missing').hidden, true);
+  assert.deepEqual(h.changes, []);
+});
+
+test('unconfigured slots only offer revocation for a held grant', () => {
+  const slots = [{ ...manyKeys(1)[0]!, auth_method: '' }];
+  const h = mountPanel(curlReady(slots, { curlSlotGrants: ['k0'] }));
+  const toggle = () => h.root.querySelector('[data-curl-slot="k0"]');
+  assert.equal(toggle().getAttribute('aria-checked'), 'true');
+  trustedClick(toggle());
+  assert.deepEqual(h.changes, [['curlSlotGrants', []]]);
+  h.panel.update(curlReady(slots, { curlSlotGrants: [] }));
+  assert.equal(toggle(), null);
+  assert.equal(curlGrantAllowed({ curlSlots: slots }, ['k0']), false);
 });
 
 test('curlSlotsFrom keeps display metadata only and curlGrantAllowed refuses unlisted additions', () => {
@@ -962,15 +1077,15 @@ test('curlSlotsFrom keeps display metadata only and curlGrantAllowed refuses unl
   assert.equal(curlGrantAllowed(s, []), true);
 });
 
-test('curl footer Manage store opens Settings HTTP Auth Store only on trusted clicks', () => {
+test('curl summary bar Manage store opens Settings HTTP Auth Store only on trusted clicks', () => {
   const opened: string[] = [];
   const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
   h.dom.window.wsOpenSettings = (href: string) => { opened.push(href); };
   const store = h.root.querySelector('[data-curl-store]');
-  assert.ok(store, 'Manage store link renders in the curl footer');
+  assert.ok(store, 'Manage store link renders in the curl summary bar');
   assert.equal(store.textContent, 'js.controls.curl_manage_store');
   assert.equal(store.getAttribute('data-ws-dom-exclude'), '1');
-  assert.ok(h.root.querySelector('.d-sc-curl-foot').contains(store));
+  assert.ok(h.root.querySelector('.d-sc-curl-bar').contains(store));
   store.click();
   assert.deepEqual(opened, [], 'synthetic clicks are ignored');
   trustedClick(store);
@@ -984,7 +1099,7 @@ test('curl footer Manage store opens Settings HTTP Auth Store only on trusted cl
   assert.deepEqual(tabs, [[CURL_STORE_HREF, '_blank', 'noopener']], 'outside the shell a new tab keeps any draft');
 });
 
-test('curl footer Manage store prefers the openStore callback', () => {
+test('curl summary bar Manage store prefers the openStore callback', () => {
   const calls: number[] = [];
   const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }), { openStore: () => calls.push(1) });
   h.dom.window.wsOpenSettings = () => { throw new Error('callback must win'); };

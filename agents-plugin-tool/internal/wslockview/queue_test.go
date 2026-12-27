@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
@@ -378,5 +380,174 @@ func TestExclusiveWaitRetainedLaneEvidence(t *testing.T) {
 	report("new", "fetching", "fetching", map[string]json.RawMessage{"build": positive})
 	if got := observe(); got.ObservedWaiting {
 		t.Fatalf("retained positive update after removal of the newer omission reporter = %+v", got)
+	}
+}
+
+// Full observations include the caller, peers and exclusives across all lanes.
+func TestLockHostLocalSnapshot(t *testing.T) {
+	p, f := fixture(t)
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	profiles := []string{"builder"}
+	local := func() execjob.LockHost { return p.CachedLockHosts(profiles, p.now)[0] }
+	unknown := execjob.LockHost{Profile: "local"}
+	if got := local(); got != unknown {
+		t.Fatal("unscanned", got)
+	}
+	refresh := func() {
+		t.Helper()
+		if err := p.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	if got := local(); !got.Fresh || got.Waiting != 0 || got.Running != 0 {
+		t.Fatal("idle", got)
+	}
+	f.attempts = []wslock.Attempt{
+		{ID: "busy", Phase: "held", Exclusive: true, Slots: []int{0, 1}},
+		{ID: "busy", Phase: "waiting"},
+		{ID: "self", Phase: "waiting"},
+		{ID: "dead", Phase: "held", Liveness: wslock.Dead},
+		{ID: "remote", Phase: "waiting"},
+	}
+	if err := os.Mkdir(filepath.Join(p.root, "other"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.lanes["other"] = &fakeObserver{attempts: []wslock.Attempt{{ID: "peer", Phase: "waiting", Exclusive: true}}}
+	p.Track("self", execjob.LockMeta{Lane: "build"})
+	p.Track("remote", execjob.LockMeta{Lane: "build", Profile: "builder"})
+	want := execjob.LockHost{Profile: "local", Fresh: true, Running: 1, Waiting: 2}
+	before, _ := p.CountFileIO()
+	now = now.Add(15 * time.Second)
+	if got := local(); got != want {
+		t.Fatal("at boundary", got)
+	}
+	now = now.Add(time.Nanosecond)
+	if got := local(); got.Fresh || got.Age != 15*time.Second+time.Nanosecond {
+		t.Fatal("expired", got)
+	}
+	if after, _ := p.CountFileIO(); before != after {
+		t.Fatal("host read refreshed lanes")
+	}
+	refresh()
+	if got := local(); got != want {
+		t.Fatal("unchanged refresh", got)
+	}
+	p.lanes["build"] = &hudChangesFailObserver{err: errors.New("failed scan")}
+	if p.Refresh() == nil || local() != unknown {
+		t.Fatal("failed scan retained totals", local())
+	}
+}
+
+func TestLockHostRemoteSnapshot(t *testing.T) {
+	p, _ := fixture(t)
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	profiles := []string{"builder", "unseen"}
+	p.SetProfileFingerprints(map[string]string{"builder": "current", "unseen": "other"})
+	read := func() execjob.LockHost {
+		t.Helper()
+		hosts := p.CachedLockHosts(profiles, p.now)
+		if len(hosts) != 3 || hosts[2] != (execjob.LockHost{Profile: "unseen"}) {
+			t.Fatalf("configured hosts: %+v", hosts)
+		}
+		return hosts[1]
+	}
+	unknown := execjob.LockHost{Profile: "builder"}
+	self := uuid.NewString()
+	p.Track(self, execjob.LockMeta{Profile: "builder", Lane: "build"})
+	lanes := map[string]wslock.Snapshot{"build": {Attempts: []wslock.Attempt{
+		{ID: self, Phase: "waiting", Exclusive: true},
+		{ID: "gone", Phase: "waiting", Liveness: wslock.Dead},
+		{ID: "busy", Phase: "held", Exclusive: true, Slots: []int{0, 1}},
+	}}}
+	raw, err := json.Marshal(map[string]any{"state": "queued", "lanes": lanes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := WakeMeta{Profile: "builder", ProfileFingerprint: "current", Lane: "build", Domain: self, Event: "queued", Remote: raw}
+	queueWake(t, p, w)
+	if got := read(); got != unknown {
+		t.Fatal("partial wake", got)
+	}
+	lanes["other"] = wslock.Snapshot{Attempts: []wslock.Attempt{{ID: "peer", Phase: "held"}, {ID: "peer", Phase: "waiting"}}}
+	p.ObserveRemoteLanes("builder", "current", lanes, now)
+	want := execjob.LockHost{Profile: "builder", Fresh: true, Running: 2, Waiting: 1}
+	now = now.Add(15 * time.Second)
+	if got := read(); got != want {
+		t.Fatal("full snapshot", got)
+	}
+	p.ObserveRemoteLanes("builder", "current", lanes, now)
+	p.ObserveRemoteLanes("builder", "current", map[string]wslock.Snapshot{}, now.Add(-time.Second))
+	now = now.Add(10 * time.Second)
+	if got := read(); got != want {
+		t.Fatal("steady snapshot", got)
+	}
+	queueWake(t, p, w)
+	now = now.Add(32 * time.Second)
+	w.Event = "running"
+	queueWake(t, p, w)
+	p.ObserveRemoteLanes("builder", "current", nil, now)
+	p.ObserveRemoteLanes("builder", "stale", lanes, now)
+	if got := read(); got.Fresh || got.Age != 42*time.Second {
+		t.Fatal("replay renewed the host", got)
+	}
+	p.SetProfileFingerprints(map[string]string{"builder": "new", "unseen": "other"})
+	p.ObserveRemoteLanes("builder", "current", lanes, now)
+	if got := read(); got != unknown {
+		t.Fatal("old configuration", got)
+	}
+}
+
+func TestLockHostsConcurrentSnapshot(t *testing.T) {
+	p, _ := fixture(t)
+	p.SetProfileFingerprints(map[string]string{"builder": "current"})
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	profiles := []string{"builder"}
+	lanes := map[string]wslock.Snapshot{"build": {Attempts: []wslock.Attempt{{ID: "job", Phase: "waiting"}}}}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			p.ObserveRemoteLanes("builder", "current", lanes, now)
+		}
+	}()
+	for i := 0; i < 100; i++ {
+		if h := p.CachedLockHosts(profiles, p.now)[1]; h.Fresh && h.Waiting != 1 {
+			t.Errorf("torn snapshot: %+v", h)
+		}
+	}
+	wg.Wait()
+	if h := p.CachedLockHosts(profiles, p.now)[1]; !h.Fresh || h.Waiting != 1 {
+		t.Fatal(h)
+	}
+}
+
+func TestLockHostClockAfterRefresh(t *testing.T) {
+	p, f := fixture(t)
+	f.attempts = []wslock.Attempt{{ID: "job", Phase: "waiting"}}
+	now := time.Unix(1000, 0)
+	p.now = func() time.Time { return now }
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	// A reader arriving before this scan finishes must see the new clock
+	// alongside the new counts. No other goroutine owns the fixture mutex.
+	now = now.Add(20 * time.Second)
+	if err := p.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time {
+		if p.mu.TryLock() {
+			p.mu.Unlock()
+			t.Fatal("read sampled time outside the snapshot lock")
+		}
+		return now
+	}
+	if got := p.CachedLockHosts([]string{"builder"}, clock)[0]; !got.Fresh || got.Waiting != 1 {
+		t.Fatalf("fresh queue after refresh: %+v", got)
 	}
 }
