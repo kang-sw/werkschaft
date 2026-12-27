@@ -420,7 +420,14 @@
       "registered_at": "2026-12-26T12:59:56Z"
     },
     "261226-feat-browser-playwright-sweep-lane-and-skip-visibility": {
-      "registered_at": "2026-12-26T11:47:04Z"
+      "registered_at": "2026-12-26T11:47:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T08:05:08Z"
+      }
     },
     "261226-feat-scenery-auto-new-location-button": {
       "registered_at": "2026-12-25T22:16:31Z",
