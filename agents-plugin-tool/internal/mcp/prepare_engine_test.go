@@ -469,11 +469,23 @@ func TestPrepareRunnerParsesSelectorOutput(t *testing.T) {
 	}
 
 	var schema struct {
-		Required   []string                   `json:"required"`
-		Properties map[string]json.RawMessage `json:"properties"`
+		Required             []string                   `json:"required"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+		Properties           map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal(prepareSelectorSchema, &schema); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"intent_status", "flow_overview", "current_step", "rule_ids", "step_bundle_ids", "unlock_tools", "note_keys", "rationale_queries", "situational_note"} {
+		if !strings.Contains(prepareSelectorSystemPrompt, `"`+name+`"`) {
+			t.Errorf("selector prompt lacks top-level key %q", name)
+		}
+	}
+	if !strings.Contains(prepareSelectorSystemPrompt, `"flow_overview":"string"`) || strings.Contains(prepareSelectorSystemPrompt, `"flow_overview":["string"]`) {
+		t.Error("selector prompt does not describe flow_overview as a string")
+	}
+	if schema.AdditionalProperties {
+		t.Error("selector schema allows additional top-level properties")
 	}
 	var fields map[string]json.RawMessage
 	full := PrepareSelectorOutput{FlowOverview: "x", CurrentStep: "x", StepBundleIDs: []string{"x"}, NoteKeys: []string{"x"}, RationaleQueries: []PrepareRationaleQuery{{}}}
@@ -487,6 +499,29 @@ func TestPrepareRunnerParsesSelectorOutput(t *testing.T) {
 	}
 	if len(schema.Properties) != len(fields) || len(schema.Required) != len(fields) {
 		t.Errorf("schema has %d properties, %d required, want %d", len(schema.Properties), len(schema.Required), len(fields))
+	}
+	var rationale struct {
+		Type                 string                     `json:"type"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+		Required             []string                   `json:"required"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+	}
+	var rationaleArray struct {
+		Items json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(schema.Properties["rationale_queries"], &rationaleArray); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rationaleArray.Items, &rationale); err != nil {
+		t.Fatal(err)
+	}
+	if rationale.Type != "object" || rationale.AdditionalProperties || len(rationale.Required) != 0 {
+		t.Fatalf("rationale item contract = %+v", rationale)
+	}
+	for _, name := range []string{"query", "paths", "site", "pickaxe"} {
+		if rationale.Properties[name] == nil {
+			t.Errorf("rationale item lacks %s", name)
+		}
 	}
 }
 
@@ -675,17 +710,18 @@ func TestPrepareEngineChain(t *testing.T) {
 		run                  func(context.Context, int, PrepareAttemptRequest) (string, error)
 		want                 []string
 		fallback             string
+		wantRepairSchema     bool
 	}{
 		{"hosted caller is the last step", "claude", "claude-self", failing,
-			[]string{PrepareStepSmall, PrepareStepMedium, PrepareStepCallerSelf}, PrepareFallbackExhausted},
+			[]string{PrepareStepSmall, PrepareStepMedium, PrepareStepCallerSelf}, PrepareFallbackExhausted, false},
 		{"no recorded model, no caller step", "claude", "", failing,
-			[]string{PrepareStepSmall, PrepareStepMedium}, PrepareFallbackExhausted},
+			[]string{PrepareStepSmall, PrepareStepMedium}, PrepareFallbackExhausted, false},
 		{"one local repair", "claude", "claude-self", func(_ context.Context, n int, _ PrepareAttemptRequest) (string, error) {
 			if n == 1 {
 				return "not json", nil
 			}
 			return prepareTestReply, nil
-		}, []string{PrepareStepSmall, PrepareStepSmall}, PrepareFallbackNone},
+		}, []string{PrepareStepSmall, PrepareStepSmall}, PrepareFallbackNone, true},
 		{"repair, then the next candidate", "claude", "claude-self", func(_ context.Context, n int, _ PrepareAttemptRequest) (string, error) {
 			switch n {
 			case 1:
@@ -694,23 +730,32 @@ func TestPrepareEngineChain(t *testing.T) {
 				return "", wsagent.ErrSchemaViolation
 			}
 			return prepareTestReply, nil
-		}, []string{PrepareStepSmall, PrepareStepSmall, PrepareStepMedium}, PrepareFallbackNone},
+		}, []string{PrepareStepSmall, PrepareStepSmall, PrepareStepMedium}, PrepareFallbackNone, true},
 		{"transport failure is not repaired", "claude", "claude-self", func(_ context.Context, n int, _ PrepareAttemptRequest) (string, error) {
 			if n == 1 {
 				return "", errors.New("spawn failed")
 			}
 			return prepareTestReply, nil
-		}, []string{PrepareStepSmall, PrepareStepMedium}, PrepareFallbackNone},
+		}, []string{PrepareStepSmall, PrepareStepMedium}, PrepareFallbackNone, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := newPrepareRig(t)
 			r.setCaller(tc.backend, tc.model)
-			r.selector(tc.run)
+			var requests []PrepareAttemptRequest
+			r.selector(func(ctx context.Context, n int, req PrepareAttemptRequest) (string, error) {
+				requests = append(requests, req)
+				return tc.run(ctx, n, req)
+			})
 			got := r.call(t, map[string]any{"intent": "x"})
 			expectPrepareIDs(t, "steps", r.steps(), tc.want...)
 			if got.FallbackMode != tc.fallback {
 				t.Fatalf("fallback = %q, want %q", got.FallbackMode, tc.fallback)
+			}
+			if tc.wantRepairSchema {
+				if len(requests) < 2 || !strings.Contains(requests[1].Prompt, string(prepareSelectorSchema)) {
+					t.Fatal("repair prompt does not include the Selector JSON Schema")
+				}
 			}
 		})
 	}
