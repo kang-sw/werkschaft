@@ -54,14 +54,30 @@ var legacyHolderIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$
 // executable can set argv0 to a Python-looking string (or embed the
 // whole holder grammar) without being a Python holder process.
 func legacyHolderMatches(p ProcInfo, bases []string) bool {
+	holderBase, ok := extractLegacyHolderBase(p)
+	if !ok {
+		return false
+	}
+	for _, base := range bases {
+		if cutoverPathEqual(holderBase, base) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractLegacyHolderBase applies the legacyHolderMatches grammar
+// without a cache-root restriction and returns the <base> that the
+// script and --dir arguments agree on.
+func extractLegacyHolderBase(p ProcInfo) (string, bool) {
 	argv := p.Cmdline
 	if !p.CmdlineKnown || len(argv) == 0 {
-		return false
+		return "", false
 	}
 	// The OS image decides Python identity; argv is only the grammar
 	// being checked against it, never a substitute executable.
 	if !osPythonImage(p) {
-		return false
+		return "", false
 	}
 	idx := -1
 	switch {
@@ -70,34 +86,34 @@ func legacyHolderMatches(p ProcInfo, bases []string) bool {
 		for idx < len(argv) && isPythonNoArgFlag(argv[idx]) {
 			idx++
 		}
-	case stagedHolderScriptName.MatchString(filepath.Base(argv[0])):
+	case stagedHolderScriptName.MatchString(cutoverPathBase(argv[0])):
 		idx = 0 // direct shebang execution
 	default:
-		return false
+		return "", false
 	}
-	if idx+4 >= len(argv) {
-		return false
-	}
-	if argv[idx+1] != "--dir" || argv[idx+3] != "--id" {
-		return false
+	if idx+4 >= len(argv) || argv[idx+1] != "--dir" || argv[idx+3] != "--id" {
+		return "", false
 	}
 	id := argv[idx+4]
 	if id == cutoverLegacyBin || !legacyHolderIDPattern.MatchString(id) {
-		return false
+		return "", false
 	}
-	m := stagedHolderScriptName.FindStringSubmatch(filepath.Base(argv[idx]))
-	if m == nil {
-		return false
+	binDir, script := cutoverSplitPath(argv[idx])
+	if !stagedHolderScriptName.MatchString(script) {
+		return "", false
 	}
-	for _, base := range bases {
-		if !cutoverPathEqual(filepath.Dir(argv[idx]), filepath.Join(base, cutoverLegacyDir, cutoverLegacyBin)) {
-			continue
-		}
-		if cutoverPathEqual(argv[idx+2], filepath.Join(base, cutoverLegacyDir, id)) {
-			return true
-		}
+	named := func(got, want string) bool {
+		return got == want || (isWindowsShapedCutoverPath(argv[idx]) && cutoverASCIIEqualFold(got, want))
 	}
-	return false
+	holders, bin := cutoverSplitPath(binDir)
+	base, holdersName := cutoverSplitPath(holders)
+	if !named(bin, cutoverLegacyBin) || !named(holdersName, cutoverLegacyDir) {
+		return "", false
+	}
+	if !cutoverPathEqual(argv[idx+2], filepath.Join(base, cutoverLegacyDir, id)) {
+		return "", false
+	}
+	return base, true
 }
 
 // isPythonNoArgFlag reports interpreter flags that take no argument and
@@ -113,43 +129,47 @@ func isPythonNoArgFlag(arg string) bool {
 }
 
 // goHolderArgvMatches verifies the Go holder launch argv reported by
-// the OS:
+// the OS against the target bases:
 //
 //	<exe> holder serve --kind=<core|pty|shard> --cache-dir=<base> [...]
 //
 // (see holderhub launchCore). The executable basename is verified
 // separately by the caller; this checks only the argv grammar.
 func goHolderArgvMatches(argv []string, bases []string) bool {
-	if len(argv) < 5 || argv[1] != "holder" || argv[2] != "serve" {
-		return false
-	}
-	kindOK, cacheOK := false, false
-	for _, arg := range argv[3:] {
-		if v, ok := strings.CutPrefix(arg, "--kind="); ok {
-			switch v {
-			case "", "core", "pty", "shard":
-				kindOK = true
-			}
-			continue
-		}
-		if v, ok := strings.CutPrefix(arg, "--cache-dir="); ok {
-			for _, base := range bases {
-				if cutoverPathEqual(v, base) {
-					cacheOK = true
-				}
-			}
-		}
-	}
-	return kindOK && cacheOK
+	dir, ok := extractGoHolderCacheDir(argv)
+	return ok && cutoverBaseMatches(dir, bases)
 }
 
-// cutoverPathEqual compares paths after cleaning, with a symlink-
-// resolved comparison as a fallback (macOS /tmp layouts).
-func cutoverPathEqual(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
-		return true
+// extractGoHolderCacheDir returns the --cache-dir of a valid Go holder
+// launch, whichever cache root it names. Flags are accepted as
+// --name=value and --name value; the last occurrence wins, as in the
+// holder's own flag parsing.
+func extractGoHolderCacheDir(argv []string) (string, bool) {
+	if len(argv) < 5 || argv[1] != "holder" || argv[2] != "serve" {
+		return "", false
 	}
-	ra, ea := filepath.EvalSymlinks(a)
-	rb, eb := filepath.EvalSymlinks(b)
-	return ea == nil && eb == nil && filepath.Clean(ra) == filepath.Clean(rb)
+	kindOK, cacheDir := false, ""
+	for i := 3; i < len(argv); i++ {
+		name, value, hasValue := strings.Cut(argv[i], "=")
+		if name != "--kind" && name != "--cache-dir" {
+			continue
+		}
+		if !hasValue {
+			if i++; i == len(argv) {
+				return "", false
+			}
+			value = argv[i]
+		}
+		if name == "--cache-dir" {
+			cacheDir = value
+			continue
+		}
+		switch value {
+		case "", "core", "pty", "shard":
+			kindOK = true
+		default:
+			kindOK = false
+		}
+	}
+	return cacheDir, kindOK && strings.TrimSpace(cacheDir) != ""
 }
