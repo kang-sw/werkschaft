@@ -45,7 +45,7 @@ const groupsOf = nodes => {
 test("the sidebar renders exactly six semantic groups in the approved order", () => {
   const groups = groupsOf(render().nodes);
   assert.deepEqual(groups.map(g => [g.id, g.label, g.items.map(b => b.dataset.settingsSection)]), [
-    ["account-auth", "js.settings.nav.account_auth", ["account", "voice"]],
+    ["account-auth", "js.settings.nav.account_auth", ["account", "http_auth", "voice"]],
     ["agents-models", "js.settings.nav.agents_models", ["tiers", "tier_routing", "agents"]],
     ["workflow", "js.settings.nav.workflow", ["workflow", "execution", "compaction", "review", "prompts"]],
     ["appearance", "js.settings.nav.appearance", ["appearance", "scenery"]],
@@ -54,14 +54,14 @@ test("the sidebar renders exactly six semantic groups in the approved order", ()
   ]);
 });
 
-test("no section is ungrouped: the first node is a header and all 19 sections are covered once", () => {
+test("no section is ungrouped: the first node is a header and all 20 sections are covered once", () => {
   const {nodes} = render();
   assert.equal(nodes[0].cls, "snav-group-lbl");
   assert.ok(nodes.every(n => n.cls === "snav-group-lbl" || n.cls === "snav-btn"), "no separator or loose node kinds");
   const sections = nodes.filter(n => n.cls === "snav-btn").map(b => b.dataset.settingsSection);
-  assert.equal(sections.length, 19);
+  assert.equal(sections.length, 20);
   assert.deepEqual([...sections].sort(), [...nav.order].sort());
-  assert.equal(new Set(sections).size, 19);
+  assert.equal(new Set(sections).size, 20);
   const src = readSettingsSource();
   const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
   assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");
@@ -83,10 +83,10 @@ test("the companion child uses the General nav label and keeps its section and g
   assert.match(readSettingsSource(), /el\("h2", "", sectionName\(state\.activeSection\)\)/);
 });
 
-test("hiding account and voice drops the whole group with no dangling header or separator", () => {
-  const {nodes} = render(["account", "voice"]);
+test("hiding every account-auth section drops the whole group with no dangling header or separator", () => {
+  const {nodes} = render(["account", "http_auth", "voice"]);
   assert.ok(!nodes.some(n => n.dataset.settingsNavGroup === "account-auth"));
-  assert.ok(!nodes.some(n => ["account", "voice"].includes(n.dataset.settingsSection)));
+  assert.ok(!nodes.some(n => ["account", "http_auth", "voice"].includes(n.dataset.settingsSection)));
   const groups = groupsOf(nodes);
   assert.deepEqual(groups.map(g => g.id), ["agents-models", "workflow", "appearance", "companion", "system-adapters"]);
   assert.ok(groups.every(g => g.items.length > 0), "no header without children");
@@ -96,10 +96,10 @@ test("hiding account and voice drops the whole group with no dangling header or 
   assert.ok(!css.includes(".snav-sep {"), "no separator element rule remains");
 });
 
-test("hiding only voice keeps the account group with its single child; active and click wire through", () => {
+test("hiding only voice keeps the rest of the account group; active and click wire through", () => {
   const {nodes, clicks} = render(["voice"], "prompts");
   const groups = groupsOf(nodes);
-  assert.deepEqual(groups.find(g => g.id === "account-auth").items.map(b => b.dataset.settingsSection), ["account"]);
+  assert.deepEqual(groups.find(g => g.id === "account-auth").items.map(b => b.dataset.settingsSection), ["account", "http_auth"]);
   assert.equal(nodes.find(n => n.dataset.settingsSection === "prompts").attrs["aria-current"], "true");
   assert.equal(nodes.find(n => n.dataset.settingsSection === "workflow").attrs["aria-current"], "false");
   nodes.find(n => n.dataset.settingsSection === "adapters").click();
@@ -128,5 +128,9 @@ test("legacy profiles routes resolve to execution and dashboard counts only pane
   assert.match(src, /if \(requestedSection === "profiles"\) requestedSection = "execution";/);
   assert.match(src, /if \(name === "profiles"\) name = "execution";/);
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  assert.equal(catalog.filter(spec => spec.section === "dashboard" && !spec.surface).length, 17);
+  // Voice and extension-source rows render on their own surfaces; every other dashboard row is a panel row.
+  const dashboard = catalog.filter(spec => spec.section === "dashboard");
+  const panel = dashboard.filter(spec => !/^dashboard\.(voice_|extension_sources$)/.test(spec.key));
+  assert.ok(panel.length > 0 && panel.length < dashboard.length);
+  assert.deepEqual(dashboard.filter(spec => !spec.surface).map(spec => spec.key), panel.map(spec => spec.key));
 });

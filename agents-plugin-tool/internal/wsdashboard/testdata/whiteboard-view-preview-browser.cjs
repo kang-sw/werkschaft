@@ -29,6 +29,7 @@ async function activeSessionFrame(tab) {
       const errors = [], assets = [], consoleErrors = [];
       tab.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text() + ' ' + JSON.stringify(m.location())); });
       tab.on('pageerror', e => errors.push(e.message));
+      tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
       tab.on('request', r => {
         if (/ws-view|mermaid/i.test(new URL(r.url()).pathname)) assets.push(r.url());
       });

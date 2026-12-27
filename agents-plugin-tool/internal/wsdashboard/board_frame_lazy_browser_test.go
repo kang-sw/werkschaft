@@ -154,7 +154,7 @@ func TestBoardFramesMountLazily(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "frameUnband", "mountFrames", "frameToggle", "isPeer", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
 var BoardViewport = { beginUpdate: function () { return {}; }, commitUpdate: function () {} };
 var openState = {}, PEER_KEY = "p.";

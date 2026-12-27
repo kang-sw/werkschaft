@@ -131,6 +131,7 @@ type fakeHolders struct {
 	mu      sync.Mutex
 	sinks   []wsholder.Sink
 	holders map[string]*fakeHolder
+	stopped map[string]bool
 	order   []string
 	// streams is every delivery stream made, for drain.
 	streams []*fakeStream
@@ -203,7 +204,7 @@ func newFakeHolders(t testing.TB) *fakeHolders {
 			deadline = d.Add(-100 * time.Millisecond)
 		}
 	}
-	return &fakeHolders{callScale: scale, callDeadline: deadline, t: t, holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
+	return &fakeHolders{callScale: scale, callDeadline: deadline, t: t, holders: map[string]*fakeHolder{}, stopped: map[string]bool{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
 }
 
 // failInputs makes the next n inputs of type kind fail (failInput).
@@ -350,6 +351,7 @@ func (f *fakeHolders) newLocked(session json.RawMessage, attached bool) *fakeHol
 		h.stream = f.newStreamLocked()
 	}
 	f.holders[h.id] = h
+	delete(f.stopped, h.id)
 	f.order = append(f.order, h.id)
 	return h
 }
@@ -620,17 +622,24 @@ func (f *fakeHolders) Stop(id string) error {
 		h.stream.kill()
 	}
 	delete(f.holders, id)
+	f.stopped[id] = true
 	return nil
 }
 
 // out is one line the holder's child wrote to its output.
 func (f *fakeHolders) out(id string, lines ...string) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	h := f.holders[id]
 	if h == nil {
-		panic("no holder " + id)
+		stopped := f.stopped[id]
+		f.mu.Unlock()
+		if stopped {
+			return
+		}
+		f.t.Errorf("fakeHolders.out: unknown holder %q (never created)", id)
+		return
 	}
+	defer f.mu.Unlock()
 	for _, line := range lines {
 		f.appendLocked(h, wsholder.Event{Event: "output", Stream: "stdout", Data: []byte(line + "\n")})
 	}

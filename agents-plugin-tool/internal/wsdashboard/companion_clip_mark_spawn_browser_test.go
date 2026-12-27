@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // The pack script answers clip:mark and mail:received events through the update
@@ -63,6 +65,18 @@ func TestCompanionClipV2BrowserSpawn(t *testing.T) {
 		t.Fatal("WS_CLIP_V2_QA_SHOTS requires an absolute directory and both real VRM fixtures")
 	}
 	fx := startCompanionVrmBrowserFixture(t, "mark-spawn")
+	// The dashboard shell reads the lock projection on load.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		fx.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fx.d.SetLockService(wakeLockService{projection})
 	dir := filepath.Join(fx.packs, fx.vrm1ID)
 	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
 	for y := 0; y < 64; y++ {

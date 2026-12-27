@@ -421,9 +421,12 @@ func (c *conv) rejoinTurn(quiet bool) {
 // and reason may be held. The reason is read before classification: an
 // interrupted lead turn also classifies as done.
 func (c *conv) wsToolLossQualifies(rawErr, rawReason string, internal bool) bool {
-	return c.wsToolLossEnabled() && !internal && rawErr == "" && rawReason != wslive.TurnAborted &&
-		c.silent == nil && c.owned == nil && !c.rec.isBoardSidecar() && !c.recoveringBoardSidecar &&
-		(c.rec.Lead || c.rec.Parent != nil)
+	if !c.wsToolLossEnabled() || internal || rawErr != "" || rawReason == wslive.TurnAborted ||
+		c.silent != nil || c.owned != nil || c.recoveringBoardSidecar {
+		return false
+	}
+	rec := c.record()
+	return !rec.isBoardSidecar() && (rec.Lead || rec.Parent != nil)
 }
 
 // markWSToolLossBroken asks for the restart even after an in-stream reconnect

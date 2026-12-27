@@ -137,6 +137,8 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		src.setPage(id, PageContent{HasBoard: true})
 	}
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
+		o.Config, _ = workflowModeTestBackend(t)
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
@@ -148,6 +150,7 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		})
 		o.Worktrees = sessionRowWorktrees{{Path: project, Branch: "topic"}, {Path: treeRoot, Branch: "main"}, {Path: treeLinked, Branch: "tree-topic"}}
 	})
+	bindGalleryShellServices(t, d)
 	waitFor(t, "real indexed sessions", func() bool { return len(d.Index().Sessions()) == len(ids) && d.Index().Loaded() })
 	// Seed the completed worktree projection, avoiding git subprocesses in this fixture.
 	d.rail.mu.Lock()
@@ -319,8 +322,14 @@ func TestRemoteChatE2EBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	site := filepath.Join(repo, "site", "remote")
-	if _, err = os.Stat(filepath.Join(site, "app.mjs")); err != nil {
-		t.Fatal("build site/remote/app.mjs before acceptance: ", err)
+	// app.mjs is gitignored and only the site target emits it.
+	if _, err = os.Stat(filepath.Join(site, "app.mjs")); os.IsNotExist(err) {
+		build := exec.Command("node", filepath.Join(repo, "agents-plugin-tool", "frontend", "build.mjs"), "--target=site")
+		if out, buildErr := build.CombinedOutput(); buildErr != nil {
+			t.Fatalf("build site/remote/app.mjs: %v\n%s", buildErr, out)
+		}
+	} else if err != nil {
+		t.Fatal(err)
 	}
 	static := httptest.NewServer(http.FileServer(http.Dir(site)))
 	t.Cleanup(static.Close)

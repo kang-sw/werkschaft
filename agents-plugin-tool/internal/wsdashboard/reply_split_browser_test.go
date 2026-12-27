@@ -63,6 +63,7 @@ func TestReplySplitBrowser(t *testing.T) {
 	src := newPageFake()
 	src.setPage(rid, PageContent{HasBoard: true, Seq: 1, Board: boardRegions(t, "Reply fixture")})
 	d := startIndexedDaemon(t, dir, src, time.Hour, func(o *DaemonOptions) {
+		seedPostCutoverFloor(t, o)
 		o.Agents, o.noGitBadge = host, true
 	})
 	waitFor(t, "reply fixture indexed", func() bool { _, ok := d.Index().Session(rid); return ok && d.Index().Loaded() })

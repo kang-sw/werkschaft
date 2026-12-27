@@ -424,7 +424,7 @@ func runCompanionBrowser(t *testing.T, script, sources string) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
-	bindTestAlertHistory(t, f.d)
+	bindGalleryShellServices(t, f.d)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", script, f.base, shots, sources).CombinedOutput()
