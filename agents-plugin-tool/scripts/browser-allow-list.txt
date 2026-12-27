@@ -48,7 +48,7 @@ wsdashboard TestFileCardScrollBrowser 261227-bug-docked-preview-card-stays-scrol
 wsdashboard TestFileCardThreeStateBrowser 261227-research-browser-red-leftovers
 wsdashboard TestFrontendCompanionSceneryLifecycleContracts 261213-chore-wire-pure-node-dashboard-tests-into-verify
 wsdashboard TestFrontendViewportFirstSwitchContracts 261227-chore-browser-test-stale-expectations-batch-4
-wsdashboard TestGalleryBrowser 261227-bug-gallery-narrow-deeplink-scroll-clamped-above-pane
+wsdashboard TestGalleryBrowser 261227-bug-gallery-page0-bottom-wheel-flip-pill-missing
 wsdashboard TestGalleryViewStateBrowser 261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch
 wsdashboard TestGitPageBrowser 261227-chore-browser-test-stale-expectations-batch-4
 wsdashboard TestLocksDeclaredLanesBrowser 261227-chore-browser-test-stale-expectations-batch-4

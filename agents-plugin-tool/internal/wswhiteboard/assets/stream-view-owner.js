@@ -217,6 +217,7 @@
     }
     function jump(node, opt) {
       var scroller = opt && opt.scroller || scrollerOf(node), s = sessions.get(scroller);
+      if (scroller && win.WsPanelFreeze && win.WsPanelFreeze.clearSavedOffset) win.WsPanelFreeze.clearSavedOffset(scroller);
       var anchor = win.WsBoardAnchor;
       if (opt && opt.centerVisible && scroller.id === 'bcol' && anchor && anchor.land && anchor.free()) {
         var clearance = typeof opt.clearance === 'function' ? opt.clearance() : opt.clearance || 0;
@@ -332,7 +333,12 @@
           var next = measure();
           // Smooth scrolling changes the viewport rect, not this content-space
           // destination. Only layout movement interrupts it with an instant fix.
-          if (Math.abs(next - position) >= 0.5) {
+          // A thaw can reset an instant gallery landing without moving the
+          // target in content space. centeredTop already clamps the position.
+          // Allow a pixel of rounding and leave smooth jumps to the browser.
+          var displaced = behavior === 'instant' && opt.centerVisible && scroller.classList &&
+            scroller.classList.contains('gal-pbody') && Math.abs(scroller.scrollTop - position) > 1;
+          if (displaced || Math.abs(next - position) >= 0.5) {
             land('instant');
             stable = 0; quiet = 0;
             position = next;
