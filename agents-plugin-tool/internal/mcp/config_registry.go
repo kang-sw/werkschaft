@@ -163,6 +163,16 @@ func (e configKeyEntry) DefaultScope() wsconfig.Scope {
 	return wsconfig.DefaultScope(e.Key)
 }
 
+// AllowedScopes reports the storage scopes this key accepts, highest precedence
+// first. Delegates to wsconfig.AllowedScopes for resolver-backed keys;
+// agents.tier's compound writer takes project and global.
+func (e configKeyEntry) AllowedScopes() []wsconfig.Scope {
+	if !e.ResolverBacked {
+		return []wsconfig.Scope{wsconfig.ScopeProject, wsconfig.ScopeGlobal}
+	}
+	return wsconfig.AllowedScopes(e.Key)
+}
+
 // RepoScoped reports whether the committed repo scope can supply this key.
 // Delegates to wsconfig.RepoScoped, the single implementation of the rule.
 func (e configKeyEntry) RepoScoped() bool {
@@ -317,6 +327,31 @@ var userMessagePreRouterKey = declaredConfigKey{
 	DefaultScope: wsconfig.ScopeGlobal,
 	Default:      "false",
 	DefaultValue: false,
+}
+
+// prepareModeKey types prepare.mode as an enum.
+var prepareModeKey = declaredConfigKey{
+	Key:          wsconfig.ItemPrepareMode,
+	Type:         declaredTypeEnum,
+	Enum:         []string{"off", "shadow", "enforce"},
+	Description:  "How the prepare step runs: off (builtin) disables it, shadow runs it without applying its result, enforce applies its result. Session, project, or global scope; never the committed repo file. Defaults to project scope.",
+	DefaultScope: wsconfig.ScopeProject,
+	Default:      "off",
+	DefaultValue: "off",
+}
+
+var prepareTimeoutMinSec, prepareTimeoutMaxSec int64 = 30, 600
+
+// prepareTimeoutSecKey types prepare.timeout_sec as a bounded integer.
+var prepareTimeoutSecKey = declaredConfigKey{
+	Key:          wsconfig.ItemPrepareTimeoutSec,
+	Type:         declaredTypeInteger,
+	Minimum:      &prepareTimeoutMinSec,
+	Maximum:      &prepareTimeoutMaxSec,
+	Description:  "Total time budget of one prepare call in seconds, fallback attempts included. An integer from 30 to 600; builtin 180. Project or global scope only; defaults to global scope.",
+	DefaultScope: wsconfig.ScopeGlobal,
+	Default:      "180",
+	DefaultValue: int64(180),
 }
 
 // tierRoutingDynamicKey types agent.tier_routing_dynamic as a boolean.

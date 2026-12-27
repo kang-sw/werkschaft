@@ -564,7 +564,7 @@ const rowsOf = m => m.state.children.map(n => n.textContent);
   const m = menu(w, { ...base, process: true, safe_stop: true, conv_history_access: false, conv_history_access_effective: false });
   await flush();
   const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
-  const bandOf = key => rowOf(key).nextElementSibling;
+  const bandOf = key => rowOf(key).parentNode.nextElementSibling;
   const stopOf = key => bandOf(key).querySelector('[data-stop="' + key + '"]');
   const convSw = rowOf('convHistory');
   assert.ok(convSw, 'lead session shows conv_history_access control');
@@ -600,7 +600,7 @@ const rowsOf = m => m.state.children.map(n => n.textContent);
   };
   const mh = menu(wh, { ...base, process: true, safe_stop: false, background_tasks: 2, conv_history_access: true, conv_history_access_effective: false });
   await flush();
-  const stopNowHeld = mh.p.el.querySelector('[data-control="convHistory"]').nextElementSibling.querySelector('[data-stop="convHistory"]');
+  const stopNowHeld = mh.p.el.querySelector('[data-control="convHistory"]').parentNode.nextElementSibling.querySelector('[data-stop="convHistory"]');
   const rec = attached.find(x => x.el === stopNowHeld);
   assert.ok(rec, 'convHistory stop attaches WsHoldConfirm');
   assert.equal(rec.opts.shouldHold(), true, 'unsafe stop requires hold');
@@ -617,7 +617,7 @@ const rowsOf = m => m.state.children.map(n => n.textContent);
   const w2 = world();
   const m2 = menu(w2, { ...base, process: false, conv_history_access: true, conv_history_access_effective: false });
   await flush();
-  const band2 = m2.p.el.querySelector('[data-control="convHistory"]').nextElementSibling;
+  const band2 = m2.p.el.querySelector('[data-control="convHistory"]').parentNode.nextElementSibling;
   assert.equal(band2.hidden, true);
 
   // Child session has no panel controls.
@@ -660,7 +660,7 @@ const extChatPromise = (async function () {
     const m = menu(w, { ...base, process: true, safe_stop: true });
     await flush();
     const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
-    const bandOf = key => rowOf(key).nextElementSibling;
+    const bandOf = key => rowOf(key).parentNode.nextElementSibling;
     const extRow = rowOf('extChat');
     assert.ok(extRow, 'lead shows extChat control');
     assert.equal(count(), 1, 'fetches plugins once on open');
@@ -670,20 +670,21 @@ const extChatPromise = (async function () {
     assert.equal(count(), 1, 'repeated draw() calls do not re-fetch plugins');
     extRow.click();
     await flush();
-    const list = extRow.parentNode.querySelector('.d-sc-sub[role="group"]');
+    const list = extRow.parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
     assert.equal(list.hidden, false);
-    assert.deepEqual(list.children.map(n => n.getAttribute('data-plugin-id')), ['mock-chat', 'alpha-chat']);
-    assert.equal(list.children[0].getAttribute('aria-checked'), 'false');
-    assert.equal(list.children[1].getAttribute('aria-checked'), 'false');
+    const pluginButtons = list.querySelectorAll('[data-plugin-id]');
+    assert.deepEqual(pluginButtons.map(n => n.getAttribute('data-plugin-id')), ['mock-chat', 'alpha-chat']);
+    assert.equal(pluginButtons[0].getAttribute('aria-checked'), 'false');
+    assert.equal(pluginButtons[1].getAttribute('aria-checked'), 'false');
     assert.equal(bandOf('extChat').hidden, true);
 
-    clickBubble(list.children[0]);
+    clickBubble(pluginButtons[0]);
     await flush();
     const settingsCalls = w.fetchPosts('/agents/s1/settings');
     assert.equal(settingsCalls.length, 1);
     assert.deepEqual(settingsCalls[0].body, { ext_chat_access: ['mock-chat'] });
     const extRow2 = rowOf('extChat');
-    const list2 = extRow2.parentNode.querySelector('.d-sc-sub[role="group"]');
+    const list2 = extRow2.parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
     assert.equal(list2.querySelector('[data-plugin-id="mock-chat"]').getAttribute('aria-checked'), 'true');
     assert.equal(bandOf('extChat').hidden, false, 'restart band shown when enabling from empty on running lead');
     const stopNow = bandOf('extChat').querySelector('[data-stop="extChat"]');
@@ -697,7 +698,7 @@ const extChatPromise = (async function () {
     assert.deepEqual(stopCalls[0].body, { safe_only: true });
     assert.equal(bandOf('extChat').hidden, true, 'stopped session hides restart band even with omitted effective');
 
-    clickBubble(rowOf('extChat').parentNode.querySelector('[data-plugin-id="mock-chat"]'));
+    clickBubble(rowOf('extChat').parentNode.parentNode.querySelector('[data-plugin-id="mock-chat"]'));
     await flush();
     assert.deepEqual(w.fetchPosts('/agents/s1/settings')[1].body, { ext_chat_access: [] });
   }
@@ -712,7 +713,7 @@ const extChatPromise = (async function () {
     const m = menu(w, { ...base, process: true, safe_stop: true, ext_chat_access_effective: ['mock-chat'] });
     await flush();
     const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
-    const bandOf = key => rowOf(key).nextElementSibling;
+    const bandOf = key => rowOf(key).parentNode.nextElementSibling;
     assert.equal(bandOf('extChat').hidden, false, 'revoking to empty shows restart band');
 
     const w2 = makeFetchWorld([
@@ -722,7 +723,7 @@ const extChatPromise = (async function () {
     const m2 = menu(w2, { ...base, process: true, safe_stop: true, ext_chat_access: ['mock-chat', 'slack'], ext_chat_access_effective: ['mock-chat'] });
     await flush();
     const row2 = m2.p.el.querySelector('[data-control="extChat"]');
-    assert.equal(row2.nextElementSibling.hidden, false, 'persisted differing from effective shows restart band');
+    assert.equal(row2.parentNode.nextElementSibling.hidden, false, 'persisted differing from effective shows restart band');
   }
 
   // 9c. Uninstalled granted plugin stays visible for revocation; empty state when none exist.
@@ -733,7 +734,7 @@ const extChatPromise = (async function () {
     const extRow = m.p.el.querySelector('[data-control="extChat"]');
     extRow.click();
     await flush();
-    const btn = extRow.parentNode.querySelector('[data-plugin-id="gone-plugin"]');
+    const btn = extRow.parentNode.parentNode.querySelector('[data-plugin-id="gone-plugin"]');
     assert.ok(btn, 'uninstalled granted plugin remains visible');
     assert.equal(btn.getAttribute('aria-checked'), 'true');
     clickBubble(btn);
@@ -745,7 +746,7 @@ const extChatPromise = (async function () {
     await flush();
     const emptyRow = mEmpty.p.el.querySelector('[data-control="extChat"]');
     assert.equal(emptyRow.disabled, true, 'empty state disables extChat');
-    assert.equal(emptyRow.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
+    assert.equal(emptyRow.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
   }
 
   // 9d. WsHoldConfirm parity on extChat stop when safe_stop:false.
@@ -760,7 +761,7 @@ const extChatPromise = (async function () {
     };
     const m = menu(w, { ...base, process: true, safe_stop: false, background_tasks: 2, ext_chat_access: ['mock-chat'] });
     await flush();
-    const stopNowHeld = m.p.el.querySelector('[data-control="extChat"]').nextElementSibling.querySelector('[data-stop="extChat"]');
+    const stopNowHeld = m.p.el.querySelector('[data-control="extChat"]').parentNode.nextElementSibling.querySelector('[data-stop="extChat"]');
     const rec = attached.find(x => x.el === stopNowHeld);
     assert.ok(rec, 'extChat stop attaches WsHoldConfirm');
     assert.equal(rec.opts.shouldHold(), true);
@@ -852,7 +853,7 @@ console.log('permission control cases passed');
     }, supported);
     await flush();
     const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
-    const bandOf = key => rowOf(key).nextElementSibling;
+    const bandOf = key => rowOf(key).parentNode.nextElementSibling;
     assert.equal(rowOf('dashboardControl').disabled, false, 'supported dashboard switch is enabled');
     assert.equal(rowOf('computerUse').disabled, false, 'supported computer switch is enabled');
     assert.equal(rowOf('curlAccess').disabled, false, 'supported curl switch is enabled');
@@ -881,7 +882,8 @@ console.log('permission control cases passed');
     assert.deepEqual(curlCalls[1].body, { curl_access: true });
     assert.equal(rowOf('curlAccess').getAttribute('aria-checked'), 'true');
     assert.equal(m.p.el.querySelector('[data-restart="curlAccess"]'), null, 'curl access toggles live without restart band');
-    bandOf('computerUse').querySelector('[data-stop="computerUse"]').click();
+    assert.equal(m.p.el.querySelectorAll('[data-stop]').length, 1);
+    m.p.el.querySelector('[data-stop]').click();
     await flush();
     assert.equal(w.fetchPosts('/agents/s1/stop').length, 1);
     assert.deepEqual(w.fetchPosts('/agents/s1/stop')[0].body, { safe_only: true });

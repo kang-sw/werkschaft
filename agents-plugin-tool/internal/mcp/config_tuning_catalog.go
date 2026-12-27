@@ -345,6 +345,23 @@ func buildTuningCatalogIn(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKe
 		Current:        currentWorkflowPreference(resolver, sessionKey, dynamicEntry.Key),
 	})
 
+	for _, declared := range []declaredConfigKey{prepareModeKey, prepareTimeoutSecKey} {
+		entry := registryEntryByKey(declared.Key)
+		appendKnob(entry, tuningKnob{
+			ID:          entry.Key,
+			Kind:        "workflow_preference",
+			Description: declared.Description,
+			Writer:      tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
+			Reset: &tuningWriter{
+				Tool:           entry.ResetTool,
+				FixedArguments: map[string]string{"key": entry.Key, "reset": "true"},
+			},
+			SelectorFields: entry.SelectorFields,
+			ValueFields:    entry.ValueFields,
+			Current:        currentWorkflowPreference(resolver, sessionKey, entry.Key),
+		})
+	}
+
 	appendCompactionTuningKnobs(resolver, sessionKey, harness, appendKnob, registries...)
 
 	// agent.tiny and agent.tier_routing_dynamic_classifier are deprecated:

@@ -1,7 +1,11 @@
+import { infoTip } from "./lib/info-tooltip.ts";
 import { layoutSchedulerFor } from "./lib/layout-scheduler.ts";
 import { watchModelLayout } from "./lib/model-picker-layout.ts";
 import { modelList, modelRow, modelValue, type ModelOption } from "./lib/model-picker-rows.ts";
 import type { ModelChoice, ModelPicker, ModelPickerOptions } from "./lib/model-picker-types.ts";
+
+// Shared classic entry for Dashboard and Settings.
+if (typeof window !== "undefined") window.WsInfoTip = infoTip;
 
 type Trigger = HTMLButtonElement | HTMLInputElement;
 interface Popup {

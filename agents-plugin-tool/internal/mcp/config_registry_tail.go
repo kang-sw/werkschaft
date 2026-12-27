@@ -243,6 +243,44 @@ var configRegistryEntriesTail = []configKeyEntry{
 		Declared:       &tierRoutingDynamicKey,
 	},
 	{
+		Key:        wsconfig.ItemPrepareMode,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{{
+			Name:        "scope",
+			Description: "Storage scope. When omitted the write lands in the item's declared default scope (project).",
+			Enum:        allowedScopeEnum(wsconfig.ItemPrepareMode),
+		}},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "off, shadow, or enforce. Omit when reset is true.",
+			Enum:        prepareModeKey.valueEnum(),
+		}},
+		NoAgentVisible: true,
+		Unimplemented:  true,
+		ResolverBacked: true,
+		Declared:       &prepareModeKey,
+	},
+	{
+		Key:        wsconfig.ItemPrepareTimeoutSec,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{{
+			Name:        "scope",
+			Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+			Enum:        allowedScopeEnum(wsconfig.ItemPrepareTimeoutSec),
+		}},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "Whole number of seconds from 30 to 600. Omit when reset is true.",
+			Enum:        prepareTimeoutSecKey.valueEnum(),
+		}},
+		NoAgentVisible: true,
+		Unimplemented:  true,
+		ResolverBacked: true,
+		Declared:       &prepareTimeoutSecKey,
+	},
+	{
 		Key:        wsconfig.ItemAgentTierRoutingDynamicClassifier,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",
@@ -472,4 +510,14 @@ var configRegistryEntriesTail = []configKeyEntry{
 		RequiresLeadAuthority: false,
 		ResolverBacked:        false,
 	},
+}
+
+// allowedScopeEnum is the scope selector domain of a scope-restricted key.
+func allowedScopeEnum(key string) []string {
+	scopes := wsconfig.AllowedScopes(key)
+	names := make([]string, len(scopes))
+	for i, scope := range scopes {
+		names[i] = string(scope)
+	}
+	return names
 }

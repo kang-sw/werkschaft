@@ -519,6 +519,10 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
         activeSys: () => activeSys,
         onGalleryChange() {},
       },
+      WsInfoTip: {
+        create: () => ({ el: makeEl('span', 'lmenu-tip'), set() {}, hide() {} }),
+        dismiss: () => false,
+      },
       // The hero opens the shared model picker; this suite exercises session
       // reset, not picker interaction, so the public contract is stubbed.
       WsModelPicker: {

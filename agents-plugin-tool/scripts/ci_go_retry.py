@@ -24,7 +24,8 @@ class Runner:
             if os.name == 'posix':
                 try:
                     os.killpg(self.child.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
+                    # macOS answers EPERM when only zombies are left in the group.
                     pass
             elif self.child.poll() is None:
                 subprocess.run(['taskkill', '/F', '/T', '/PID', str(self.child.pid)],

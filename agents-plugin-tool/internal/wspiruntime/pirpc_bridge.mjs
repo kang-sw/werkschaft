@@ -9,7 +9,8 @@ import { createDefaultTransport } from "./node_modules/@earendil-works/pi-coding
 const clientName = "ws-pi-rpc-bridge";
 // Always use a direct connection for the private endpoint, independent of
 // proxy settings and hostname. Share only the pool, never the auth headers.
-const direct = new Agent({ allowH2: false, connections: 8, maxOrigins: 64 });
+// The undici default of 300s would cut a ws call before its 600s MCP timeout.
+const direct = new Agent({ allowH2: false, connections: 8, maxOrigins: 64, headersTimeout: 605_000, bodyTimeout: 605_000 });
 
 // Pi 1.5.2 hardcodes "pi" in McpServerConnection.connectOnce. Limit the
 // initialize correction to this connection, including on reconnect.
@@ -74,6 +75,8 @@ export function createBridge(agentDir, { url, token }) {
     pi.registerMcpServer("ws", {
       url: "https://ws.invalid/", headers: { Authorization: "private" },
       exposure: "direct", lifecycle: "eager", clientInfo: { name: clientName },
+      // Seconds. Pi 1.5.2 defaults to 60; match the other harnesses' 600.
+      timeout: 600,
     });
     pi.on("after_provider_response", (event, ctx) => {
       const status = Number(event.status);

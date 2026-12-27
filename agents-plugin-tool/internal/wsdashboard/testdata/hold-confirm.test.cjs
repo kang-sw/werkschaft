@@ -567,6 +567,7 @@ test('rpSessMake keeps unsafe stop holds, archives immediately with child reason
     subagentClosing: {},
     supChoices: null,
     mk,
+    rpId: () => 'archive-note',
     rpPop: () => mk('div', 'rpop'),
     rpBtn: (cls, text) => mk('button', cls, text),
     wsT: k => k,
@@ -685,8 +686,8 @@ test('rpSessMake keeps unsafe stop holds, archives immediately with child reason
   assert(archBtn, 'archive button exists');
   assert.equal(archBtn.classList.contains('d-hold-btn'), false);
   assert.equal(archBtn.classList.contains('archive-child'), false);
-  assert.equal(archBtn.title, 'js.lead.archive.note');
-  assert.equal(archBtn.getAttribute('aria-description'), 'js.lead.archive.note');
+  assert.equal(archBtn.getAttribute('title'), null);
+  assert.equal(archBtn.getAttribute('aria-describedby'), findClass(archBtn, 'gs').id);
   assert.equal(findClass(archBtn, 'gs').textContent, 'js.lead.archive.note');
   h.fire(archBtn, 'click');
   assert.equal(archiveToggles.length, 1);
@@ -700,7 +701,7 @@ test('rpSessMake keeps unsafe stop holds, archives immediately with child reason
   P.draw();
   assert.equal(archBtn.classList.contains('d-hold-btn'), false);
   assert.equal(archBtn.getAttribute('data-hidden'), 'true');
-  assert.equal(archBtn.title, 'js.lead.unarchive.note');
+  assert.equal(archBtn.getAttribute('title'), null);
   assert.equal(findClass(archBtn, 'gs').textContent, 'js.lead.unarchive.note');
   h.fire(archBtn, 'click');
   assert.equal(archiveToggles.length, 2);
@@ -715,8 +716,8 @@ test('rpSessMake keeps unsafe stop holds, archives immediately with child reason
   assert(childArch, 'child archive button remains visible');
   assert.equal(childArch.disabled, true);
   assert.equal(childArch.classList.contains('archive-child'), true);
-  assert.equal(childArch.title, 'js.rail.archive.child');
-  assert.equal(childArch.getAttribute('aria-description'), 'js.rail.archive.child');
+  assert.equal(childArch.getAttribute('title'), null);
+  assert.equal(childArch.getAttribute('aria-describedby'), findClass(childArch, 'gs').id);
   assert.equal(findClass(childArch, 'gs').textContent, 'js.rail.archive.child');
   assert.equal(findClass(childArch, 'gs').hidden, false);
   h.fire(childArch, 'click');

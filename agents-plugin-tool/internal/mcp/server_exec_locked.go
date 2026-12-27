@@ -303,6 +303,31 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView, launch bool) {
 	if launch && v.QueuedNormalExclusive() {
 		fmt.Fprintf(b, "exclusive_wait: %s\n", v.LockQueue.ExclusiveWaitAdvice())
 	}
+	if launch && v.LockState == "queued" {
+		formatLockHosts(b, v.LockHosts)
+	}
+}
+
+func formatLockHosts(b *strings.Builder, hosts []execjob.LockHost) {
+	if len(hosts) < 2 {
+		return
+	}
+	b.WriteString("lock_hosts: ")
+	for i, host := range hosts {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(host.Profile)
+		switch {
+		case host.Fresh:
+			fmt.Fprintf(b, " %d running / %d waiting", host.Running, host.Waiting)
+		case host.Age > 0:
+			fmt.Fprintf(b, " unknown (age=%ds)", host.Age/time.Second)
+		default:
+			b.WriteString(" unknown")
+		}
+	}
+	b.WriteByte('\n')
 }
 
 // remoteLockedLaunch keeps target-native payloads opaque on the controller.

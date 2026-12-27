@@ -3,6 +3,7 @@ package execjob
 import (
 	"fmt"
 	"strconv"
+	"time"
 )
 
 // LockQueueCounts describes visible jobs in one profile and effective lane,
@@ -47,4 +48,22 @@ type LockQueueObservation struct {
 // fallback using the matching domain and profile without refreshing.
 type LockQueueSource interface {
 	CachedLockQueue(profile, lane, domain string) LockQueueObservation
+}
+
+// LockHost summarizes one full host observation. Only fresh totals are usable.
+// Age is populated for stale observations so an unseen host stays distinct.
+type LockHost struct {
+	Profile          string
+	Running, Waiting int
+	Fresh            bool
+	Age              time.Duration
+}
+
+// LockHosts returns local followed by configured remote hosts, or nil for a
+// local-only setup. This display snapshot is independent of admission.
+func (h *Hosted) LockHosts() []LockHost {
+	if h.opts.LockHosts == nil {
+		return nil
+	}
+	return h.opts.LockHosts()
 }
