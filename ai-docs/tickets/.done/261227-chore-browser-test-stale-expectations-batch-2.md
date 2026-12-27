@@ -12,6 +12,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: c89dc4f0371139c9
 sage-review-completeness-reviewed: c89dc4f0371139c9
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Repair stale browser tests and fixture gaps, second batch
@@ -113,6 +114,23 @@ Paths are under `agents-plugin-tool/internal/wsdashboard/`.
 | `TestCommandShortcutAndMiniFrameBrowser`, HTTP part only (`command_shortcut_browser_test.go:275,301-335`, `testdata/command-shortcut.browser.cjs:192-199,213,653`) | Serve locks (and let `:213`'s `**/api/locks` stub accept a query if retained), cron (`cronTestService` from `cron_routes_test.go:36,147`), and exec changes (`ExecChangesService`, since `execJobsFake` at `exec_hud_test.go:23` does not implement it). The Escape failure at `testdata/command-shortcut-mini.browser.cjs:573-574` has an open cause and stays with `261227-research-browser-red-leftovers` |
 | `TestBoardTopicMaximizeBrowser` (`board_topic_maximize_browser_test.go:27-130`, `testdata/board-topic-maximize.browser.cjs:89-90,122-124`) | Serve `/board/topics` in `serveFrameAsset` (`:108-118`) and wait for the topic body before adding the spacer (`ensureTallTopic`). If heights 732 and 2268 still differ with a loaded body, it is a real overlap fault: report it under `(8635)` |
 
+### Result (5a105ad8df) - 2026-12-27
+
+Landed in `2fe53cf155` and `9f6253d73d` (test and fixture files only under `agents-plugin-tool/internal/wsdashboard/`, T0, zero production code edits per `(8635)`).
+
+- **Repaired and verified PASS** (headless Mac, `WS_REQUIRE_FRONTEND_BUILD=1`, zero skips):
+  - `TestDaemonControlBrowser` (7.10s) — passed `Config` from `workflowModeTestBackend(t)`, logged `HTTP <status> <url>` for responses `>= 400`, called `ensurePlaywrightBrowsersPath(t)`, and waited for a rendered `.krow` before `/ctrl/dom`. No DOM-tool fault observed (logged 4xx/5xx are only from unbound fixture services and the intentional intercepted 400 create, none asserted by the test).
+  - `TestBundleBadgeSurfacesBrowser` (79.04s) — seeded post-cutover floor via `seedPostCutoverFloor`.
+  - `TestCompanionClipV2Browser` (79.96s), `TestCompanionDirectorLayersPopBrowser` (11.83s; dropped exact-URL `/api/locks` stub that never matched `?history=0`), `TestCompanionVrmLaptopVariantsBrowser` (28.02s; added `ensurePlaywrightBrowsersPath(t)` before `HOME` override) — bound lock service per test on `fx.d` (`wslockview.New` + `wakeLockService`) without mutating shared `startCompanionVrmBrowserFixture`, and logged HTTP `>= 400` URLs per `(8637)`.
+  - `TestTicketMapGraphBrowser` (59.31s, including later touch and performance runs; `Config` and URL logging were already present) and sibling `TestTicketMapDockBrowser` (13.45s).
+  - `TestWactBrowser` (5.06s) — passed `Config` (`workflowModeTestBackend`), bound shell services (`bindGalleryShellServices`), logged HTTP `>= 400` URLs.
+  - `TestBoardTopicMaximizeBrowser` (5.15s, plus 8/8 repeats) — served `/board/topics` in `serveFrameAsset` and waited for loaded bodies before adding the spacer; heights agree once loaded (no overlap fault). Updated stale toolbar/scroll harness expectations: `.d-max`/`.d-min` now live inside `.wb-tbar-actions` expanded inline on `.tophead` hover (`d11be093d3`), and the scroll-up loop reaches an on-screen card before waiting for its demand-loaded body (`cc368d61da`).
+- **Left red under `(8635)` (assertions unbent):**
+  - `TestCommandShortcutAndMiniFrameBrowser` (FAIL 3.76s) -> `261227-research-browser-red-leftovers` (or dedicated settings-search-slash ticket): HTTP fixture repair proven — base HEAD logged `503 /api/locks?history=0`, `404 /s/livesession/exec/changes`, `503 /s/livesession/cron`; after serving locks, `cronTestService`, and `ExecChangesService`, zero `>= 400` HTTP responses are logged. Now stops at `command-shortcut.browser.cjs:487-488` (`settings search input slash: expected no trigger, got [{"op":"open","source":"slash","open":true}]`, same on base HEAD: first matched search input is not visible so `.focus()` is a no-op and `/` hits `body`; does not reach the `:573` Escape leftover).
+  - `TestWhiteboardEffectsBrowser` (FAIL 11.84s) -> `261227-research-browser-red-leftovers` (needs decision/ticket on designed 409 fragment kind mismatch vs `no browser console errors`): Config 500s and lock 503s fixed (backend `Config`, `bindGalleryShellServices`, minimal valid `.git`). Still fails at `whiteboard-effects-browser.cjs:455` (`no browser console errors`) on two `HTTP 409 /s/createdsession/fragment?frame=1[&anchor=navigation]&kind=c06d566b8e016fd4` replies when switching from `effectsession` (`live` frame kind) to `createdsession` (`board` frame kind).
+- **Allow-list handoff (`(9369)`):** The allow-list file does not exist yet (not created). When it lands, **drop** the 8 repaired Phase 1 tests above (`TestDaemonControlBrowser`, `TestBundleBadgeSurfacesBrowser`, `TestCompanionClipV2Browser`, `TestCompanionDirectorLayersPopBrowser`, `TestCompanionVrmLaptopVariantsBrowser`, `TestTicketMapGraphBrowser`, `TestWactBrowser`, `TestBoardTopicMaximizeBrowser`) and **keep** `TestCommandShortcutAndMiniFrameBrowser` and `TestWhiteboardEffectsBrowser` under `261227-research-browser-red-leftovers` (until split into dedicated tickets).
+- **Omitted:** Unfiltered browser shard (deferred to browser sweep lane), `-race` (test-only, no concurrency edits).
+
 ### Phase 2: Stale expectations
 
 | Test | Repair |
@@ -160,3 +178,38 @@ Verification for both phases:
   the browser lane's allow-list has landed before this ticket closes, remove entries for
   repaired tests and move any test that stays red to the ticket that owns it (otherwise note
   in the Result that the allow-list has not landed yet).
+
+### Result (5a105ad8df) - 2026-12-27
+
+Landed in `ac2094a449`, `bf2fb63470`, `8dcc262e07`, and `5a105ad8df` (test, fixture, and 1 removed stale `jstestwait-baseline.tsv` row only; T0; zero production code edits per `(8635)`).
+
+- **Repaired / verified PASS (13/16, headless Mac, `WS_REQUIRE_FRONTEND_BUILD=1`, zero skips):**
+  - `TestBoardPanelFullscreenIdentityBrowser` (12.97s on `5a105ad8df`, 8/8 broker/fallback × sheet/diagram/pinned-close/pinned-empty cases) — updated for `c35767713a` (`segments` HTML rebuild + scalar spacer refold); `5a105ad8df` added a `MutationObserver` on `foldProbe.history` proving `!foldProbe.folded` on protected exit and after close/blur and `foldProbe.folded === true` (`.wb-history-spacer[data-row=rowKey]` or gap template) on the second exit before scrolling back, then verifying row survival after rebuild.
+  - `TestCompactMessengerSubagentToolRowBrowser` (10.06s) — wrapped `#agisland` and `#convo` in `.convo-shell` (`83b9825c11`).
+  - `TestConversationLiveCallGraftBrowser` (1.38s; `GRAFT_OFF=1` negative control still fails) — extracted `entriesBox` (`4aed32d8e4`) and `convoEntrySpacer` + stubbed `queueConvoResidency`/`convoEntryHTML` (`f812f30e0b`, 60 rows below cap).
+  - `TestOutboxBubbleHydratesUserCommandCard` (0.07s) — extracted `outboxText` (`a49802ea4f`).
+  - `TestMockupFrameMountUnmountReuseAndSearch` (0.08s) — added `frameUnband` (`684dc15936`).
+  - `TestFilesMkdirBrowser` (3.87s, rerun only; already repaired on `develop` in `a3c83926e1` for `c8921698b7`).
+  - `TestLoginGateBrowser` (23.65s) — drove `d.secretNow` from the fixture clock under `d.tokenMu` (deleting initial `d.secretStates[localhostSecretFile]`, zero production-file edits) and advanced past the 2s `secretRevalidateWindow` after each secret deletion (`301517e9f0`).
+  - `TestHUDOrgChartBrowser` (52.23s) — added `'compacting'` state (`0672047ad4`), checked ring sweep on `h3`+`h10` with no sweep on static `h5`, and waited for the 1px hover-lift transition before jitter sampling (UX note observed, unchanged: HUD agent hover card covers child nodes).
+  - `TestSettingsIAReorgBrowser` (16.53s: `false` 8.31s, `true` 8.22s) — computed Dashboard count from `WsSettingsCatalog` (`5eb093ba57` added `harness_update_check_enabled`; `bc45a403d8`), added `http_auth` section and 6 nav groups in the no-credential variant (`7ae4daeccd`).
+  - `TestSettingsProductionBrowser` (end-to-end `-count=3`: 5.03s / 2.91s / 3.02s) — updated `agy: 7` (`5650a081f5`, `agy.acp_multiplexer`) and `dashboard: 58` (manifest keys since `7b6c34bbea` + registry-only `companion_work_binding` `e0e395974f`); retargeted UI harness-bucket save/reset from intentionally deprecated/hidden `workflow.profile` (`c352e5006d`, `surface=deprecated`) to visible `agent.quota_continuation` while keeping `workflow.profile=orchestrate` `warnings[].code === "unverified_harness"` coverage via API `POST /api/config/set` + `POST /api/config/reset` (dropping only the unreachable `.inline-warn` UI wait, since `config_routes.go:655-659` emits `unverified_harness` only for `workflow.profile`); hovered session row before clicking its gear (`79bb8062bc`), removed dead/racy `#railbtn` toggle branch at 1440px, and opened `workflow` section (`5ebc88711c`).
+  - `TestAppearanceFontsBrowser` (5.06s; font checks ran and passed) — opened `workflow` section before waiting for `.krow` (`5ebc88711c`).
+  - `TestDashboardConfirmation` (1.90s; Node cases 6/6) — added joined `dashboard-companion.js` to parsed sources (`c6d48ecd00`).
+  - `TestFrontendLoafPhase1Contracts` (0.62s; Node 22/22; `261213` had not landed so edit applied here) — confirmed the two leftover writes are `pill-pager.js`'s own (`ask-pager-scan` at `:405` and `ask-jump-commit` at `:291`, owner `st`, `6e104fe143`) and excluded only those two keys from the pill teardown write count.
+- **Left red under `(8635)` (3/16, assertions unbent):**
+  - `TestTopicRangeGapBrowser` (FAIL 16.50s) -> `261227-research-browser-red-leftovers`: all 4 layout subtests (`board/light`, `board/dark`, `live/light`, `live/dark`; `data-from-at`/`data-to-at` per `883c06f409`, `b1a2c59093`) and `F1`, `F2` (blur + row key per `c35767713a`), `F3`, `F5`, `FOLD` PASS; only `regression-F9` fails (`topic-range-regressions.browser.cjs:159`, `'fixture pointer hits the gap border outside both buttons'`, actual `{gap:true, button:true}`, expected `{gap:true, button:false}`).
+  - `TestBoardTopicUnitsBrowser` (FAIL 37.37s) -> **suspected product fault** (needs dedicated bug ticket; track under `261227-research-browser-red-leftovers` until split): all 112 topic keys and hashes match (`cc368d61da`), removed stale `board-units.browser.cjs` `jstestwait` baseline row, but per-topic text comparison times out because a visible header-only stub (`topic-005`/`017`, top ~546px of 974px viewport on document-scroll board) stays `data-wb-virtual + data-wb-stub` (no `residency-paused`, no load in flight) for 30s and did not fill even after a real mouse wheel down/up in a probe (likely cause: `cc368d61da` evicted records are demand-only while `dashboard-board-gesture.js:273` listens for scroll on `#bcol` only).
+  - `TestBoardSnapDeckP2Browser` (FAIL 3.38s) -> `261227-research-browser-red-leftovers`: layout scheduler prefix (`0731b1f9d3`) and `WsBoardAnchor.settle()` fixed scheduler and dial steps; hits a new later failure at `board-snap-deck-p2.browser.cjs:474` (`'show() page switch hides .gal-pop'` — popover stays `hidden=false`, `data-mode=page`, pointer on `gal-dot page active`).
+- **Final-head static guards (`5a105ad8df` / `8dcc262e07`):**
+  - `go vet -tags browser ./internal/wsdashboard`: PASS
+  - `TestPlaywrightResolutionGuard` (2.53s), `TestTestwaitRatchet` (2.52s), `TestWindowsTestStaticGuards` (2.54s): PASS
+  - `TestBrowserTagGuard` (0.31s), `TestScriptLineStartMetadata` (`WS_REQUIRE_FRONTEND_BUILD=1`, 0.53s on `5a105ad8df`, ran not skipped): PASS
+  - `TestJSTestwaitRatchet`: zero findings on our diff (fails only on the 2 pre-existing `23f370f2d2` files `exec-hud-review.browser.cjs` and `exec-hud.browser.cjs`, repaired on `develop` in `4e414a977b`; 1 stale `board-units.browser.cjs` baseline row removed, 0 rows added).
+- **Review (`lite` scope approved by lead):**
+  - First pass `code-review-lite:medium` over `60b9a016fd..8dcc262e07` (`bb9eb21a-01-findings.md`): 0 Critical, 1 Important (`board-panel-fullscreen-identity.browser.cjs:99-107` needed explicit fold proof before scroll-back), 1 Minor; fixed in `5a105ad8df`.
+  - Re-check `code-review-lite:medium` over `60b9a016fd..5a105ad8df` (`e5d9bd1c-01-findings.md`): `clean` receipt recorded for `5a105ad8df093b9cf4e01bf17e70f455e9a7ab44` (0 Critical, 0 Important, 2 Minor; no escalation signal in either artifact).
+- **Allow-list handoff (`(9369)`):** The allow-list file does not exist yet (not created). Combined across Phases 1–2:
+  - **Drop (21 tests, all PASS with zero skips):** `TestDaemonControlBrowser`, `TestBundleBadgeSurfacesBrowser`, `TestCompanionClipV2Browser`, `TestCompanionDirectorLayersPopBrowser`, `TestCompanionVrmLaptopVariantsBrowser`, `TestTicketMapGraphBrowser`, `TestWactBrowser`, `TestBoardTopicMaximizeBrowser`, `TestBoardPanelFullscreenIdentityBrowser`, `TestCompactMessengerSubagentToolRowBrowser`, `TestConversationLiveCallGraftBrowser`, `TestOutboxBubbleHydratesUserCommandCard`, `TestMockupFrameMountUnmountReuseAndSearch`, `TestFilesMkdirBrowser`, `TestLoginGateBrowser`, `TestHUDOrgChartBrowser`, `TestSettingsIAReorgBrowser`, `TestSettingsProductionBrowser`, `TestAppearanceFontsBrowser`, `TestDashboardConfirmation`, `TestFrontendLoafPhase1Contracts`.
+  - **Keep (5 tests, left red under `(8635)`):** `TestCommandShortcutAndMiniFrameBrowser` (`261227-research-browser-red-leftovers` / new settings-search-slash ticket), `TestWhiteboardEffectsBrowser` (`261227-research-browser-red-leftovers` / 409 fragment kind-mismatch console-error decision), `TestTopicRangeGapBrowser` (`261227-research-browser-red-leftovers`, F9 only), `TestBoardTopicUnitsBrowser` (new bug ticket for document-scroll board stub refill; track under `261227-research-browser-red-leftovers` until split), `TestBoardSnapDeckP2Browser` (`261227-research-browser-red-leftovers`, `:474` `.gal-pop` hide).
+- **Omitted:** Unfiltered browser shard (deferred to browser sweep lane), `-race` (test-only, no concurrency edits).
