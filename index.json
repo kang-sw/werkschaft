@@ -680,7 +680,14 @@
       "registered_at": "2026-12-27T10:00:40Z"
     },
     "261227-feat-scenery-earth-place-data": {
-      "registered_at": "2026-12-27T10:00:29Z"
+      "registered_at": "2026-12-27T10:00:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T10:27:23Z"
+      }
     },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
       "registered_at": "2026-12-27T01:05:11Z",
