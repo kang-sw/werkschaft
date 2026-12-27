@@ -136,6 +136,10 @@ type overlayEntry struct {
 //     that reads it again through that search's own OpenDirty (see
 //     deniedAdmitted). At most maxOverlayPaths; a denied entry the bound
 //     dropped sets retry instead.
+//   - parseFailed, recoverableErrors: how many mapped files of the worktree
+//     have a blob whose parse had an error, without any symbol and with at
+//     least one, whichever refresh parsed the blob. Unlike the parse-failure
+//     note, they persist while the files stay mapped.
 type snapshot struct {
 	root, toplevel, commonDir string
 	gitDir, indexPath         string
@@ -156,6 +160,8 @@ type snapshot struct {
 	needsFull                 bool
 	retry                     bool
 	denied                    []string
+	parseFailed               int
+	recoverableErrors         int
 }
 
 // headMarker is stored in worktrees.head_oid once a mapping is complete for
@@ -173,6 +179,15 @@ func (s *snapshot) invalidated() *snapshot {
 	c := *s
 	c.invalid = true
 	return &c
+}
+
+// annotate completes a query's result with s's status, notes, and parse
+// counts, and the request's own grammar notes.
+func (s *snapshot) annotate(res Result, grammarNotes []string) Result {
+	res.Status = s.status
+	res.ParseFailures, res.RecoverableErrors = s.parseFailed, s.recoverableErrors
+	res.Notes = mergeNotes(s.notes, grammarNotes, res.Notes)
+	return res
 }
 
 // withHeadMetadata keeps a warm hit's HEAD metadata current: after a
@@ -279,6 +294,7 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 		langs: map[string]*langState{},
 	}
 	defer r.releaseLanguages()
+	defer r.flushPhases(probe) // the parse workers have joined on every path
 	if r.slots == nil {
 		r.slots = make(chan struct{}, min(4, runtime.NumCPU()))
 	}
@@ -311,7 +327,9 @@ func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, sl
 	if hints.admitStatus != nil && !hints.admitStatus() {
 		return nil, errStatusDeferred
 	}
+	statusStart := time.Now()
 	changes, untracked, err := g.status(ctx)
+	r.phases.observe(&r.phases.stats.GitStatus, statusStart)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +360,8 @@ func (r *refresher) snapshot(obs worktreeState, stamp fileStamp, checkedAt time.
 		gitDir: info.gitDir, indexPath: info.indexPath, staticAt: obs.staticAt, heads: obs.heads,
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: checkedAt, config: cfg,
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
-		retry: len(r.dirtyPending) > 0 || r.readFailures > 0,
+		retry:       len(r.dirtyPending) > 0 || r.readFailures > 0,
+		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors,
 	}
 	if r.deniedSeen > 0 {
 		for p, e := range r.overlay {

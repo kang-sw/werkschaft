@@ -52,11 +52,25 @@ func defaultWatch() watchFunc {
 // armed, retains factory only while a watcher is armed, and drains the
 // watcher's completed notifications. It runs on c's queue, before the root's
 // hints are taken, and holds Manager.mu only around bookkeeping. Only a
-// foreground refresh calls it, so it also renews the root's background git
+// foreground search calls it, so it also renews the root's background git
 // status allowance and lifts a deferral.
 func (m *Manager) prepareRoot(c *cloneState, root string, factory func() (Options, bool)) *dirtyRoot {
+	return m.prepareWatched(c, root, func(*dirtyRoot) func() (Options, bool) { return factory })
+}
+
+// prepareDetachedRoot is prepareRoot for a search-triggered detached
+// refresh, which has no WatchPrefetch of its own: it keeps the factory the
+// last search retained, under the same rule.
+func (m *Manager) prepareDetachedRoot(c *cloneState, root string) *dirtyRoot {
+	return m.prepareWatched(c, root, func(e *dirtyRoot) func() (Options, bool) { return e.factory })
+}
+
+// prepareWatched implements prepareRoot; factoryOf picks the factory to
+// retain, given root's record under Manager.mu.
+func (m *Manager) prepareWatched(c *cloneState, root string, factoryOf func(*dirtyRoot) func() (Options, bool)) *dirtyRoot {
 	m.mu.Lock()
 	e, dead := m.rootLocked(c, root)
+	factory := factoryOf(e)
 	e.statusSpent, e.deferred = false, false
 	if e.w != nil && !e.healthy {
 		dead = append(dead, e.w)
