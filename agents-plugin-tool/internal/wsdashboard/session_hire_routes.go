@@ -223,7 +223,7 @@ func (d *Daemon) sessionRoster(replyID string) ([]SessionRosterRow, error) {
 	}
 	reader := d.pages()
 	// The roster is an explicit current-state query, not a streamed rail render.
-	reader.freshSnapshots = true
+	reader.freshRailSnapshots = true
 	view := d.railBaseView(reader)
 	facts := railFactsOf(view)
 	parent, ok := facts.rows[replyID]
