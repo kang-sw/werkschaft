@@ -188,7 +188,6 @@ internal/wsdashboard/testdata/board-scroll-stability.browser.cjs	wheelGesture	wa
 internal/wsdashboard/testdata/board-scroll-stability.browser.cjs	wheelGesture	wait-for-timeout	page.waitForTimeout(200)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-scroll-stability.browser.cjs	wheelGesture	wait-for-timeout	page.waitForTimeout(800)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-scroll-update-boundary-fixture.cjs	landed	playwright-timeout	page.waitForFunction({timeout:5000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	set-timeout	setTimeout(60)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(250)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(350)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(350)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

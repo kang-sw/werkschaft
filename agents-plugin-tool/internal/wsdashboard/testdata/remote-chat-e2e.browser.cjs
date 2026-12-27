@@ -289,6 +289,7 @@ async function backup(page) {
     await phone.bringToFront();
     const notice = await worker.evaluate(async () => {
       const original = self.registration.showNotification;
+      const getNotifications = self.registration.getNotifications;
       const focus = WindowClient.prototype.focus;
       let notice;
       let focused = false;
@@ -298,6 +299,8 @@ async function backup(page) {
       // The OS notification API is unavailable in headless Chromium. The actual
       // worker listener still parses the real push payload and supplies all copy.
       self.registration.showNotification = async (title, options) => { notice = { title, ...options }; };
+      // Badge refresh also reads notifications, which crashes the headless worker.
+      self.registration.getNotifications = async () => [];
       try {
         const jobs = [];
         const event = new PushEvent('push', { data: JSON.stringify({ text: 'secret plaintext must stay private', slot_token: 'secret-slot' }) });
@@ -308,7 +311,7 @@ async function backup(page) {
         self.dispatchEvent(click); await Promise.all(jobs);
         if (!focused) throw new Error('notification did not focus the live PWA client');
         return notice;
-      } finally { self.registration.showNotification = original; WindowClient.prototype.focus = focus; }
+      } finally { self.registration.showNotification = original; self.registration.getNotifications = getNotifications; WindowClient.prototype.focus = focus; }
     });
     assert.equal(notice.title, 'Werkschaft Remote');
     assert.equal(notice.body, '새 원격 활동이 있습니다. Werkschaft를 열어 확인하세요.');
@@ -320,7 +323,9 @@ async function backup(page) {
     // synthetic notification event (Chromium requires a trusted OS activation).
     const fallback = await worker.evaluate(async () => {
       const match = self.clients.matchAll, open = self.clients.openWindow;
+      const getNotifications = self.registration.getNotifications;
       let url;
+      self.registration.getNotifications = async () => [];
       self.clients.matchAll = async () => [];
       self.clients.openWindow = async target => { url = target; };
       try {
@@ -329,7 +334,10 @@ async function backup(page) {
         const event = new Event('notificationclick');
         Object.defineProperties(event, { notification: { value: notification }, waitUntil: { value: job => jobs.push(job) } });
         self.dispatchEvent(event); await Promise.all(jobs); return url;
-      } finally { self.clients.matchAll = match; self.clients.openWindow = open; }
+      } finally {
+        self.clients.matchAll = match; self.clients.openWindow = open;
+        self.registration.getNotifications = getNotifications;
+      }
     });
     assert.equal(fallback, cfg.mobile + '/?focus=latest');
     await pair(phone, firstPair, '휴대폰 QR', true);

@@ -333,6 +333,18 @@ function buildBootstrapScript(savedCards) {
       function apScan() {}
       function tlCount() {}
       function labelEditing() { return false; }
+      // Production lives in dashboard-board-json-apply.js, which this harness does not load.
+      function boardJsonEditorTarget(target) {
+        if (!target) return false;
+        if (inBoard(target)) {
+          var t = target.closest && target.closest('section.topic[data-topic]');
+          return !t || !!boardPending[t.getAttribute('data-topic')];
+        }
+        var p = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = p && p.getElement();
+        if (el && el.contains(target)) return true;
+        var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
+        return !!(bar && bar.contains(target));
+      }
       function editing() { return false; }
       function bindCapsuleNotes() {}
       function loadClosed() { return Promise.resolve(false); }
@@ -1129,9 +1141,11 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       // wbhistoryload is dispatched from an animation frame after admission.
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const sec = document.getElementById(tid);
-      const roots = window.WsBoardVirtual.searchRoots(tid);
-      const gap1Match = roots.some(r => r.nodeType === 1 && r.querySelector('#e1300'));
-      const gap2Match = roots.some(r => r.nodeType === 1 && r.querySelector('#e1304'));
+      // The topic is live again, so its archived targets sit on the section itself
+      // or in its retained history-gap templates, not in the virtual store.
+      const containers = [sec, ...Array.from(sec.querySelectorAll('template[data-history-gap]'), el => el.content)];
+      const gap1Match = containers.some(r => r.querySelector('#e1300'));
+      const gap2Match = containers.some(r => r.querySelector('#e1304'));
       return {
         historyComplete: !!window.__historyCompletion,
         historyLoadEvents: window.__historyLoadEvents,

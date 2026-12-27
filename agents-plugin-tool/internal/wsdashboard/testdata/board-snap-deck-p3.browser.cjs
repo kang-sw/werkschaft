@@ -324,6 +324,18 @@ function buildBootstrapScript(opts = {}) {
         });
       }
       function boardChoiceResets() { return Object.create(null); }
+      // Production lives in dashboard-board-json-apply.js, which this harness does not load.
+      function boardJsonEditorTarget(target) {
+        if (!target) return false;
+        if (inBoard(target)) {
+          var t = target.closest && target.closest('section.topic[data-topic]');
+          return !t || !!boardPending[t.getAttribute('data-topic')];
+        }
+        var p = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = p && p.getElement();
+        if (el && el.contains(target)) return true;
+        var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
+        return !!(bar && bar.contains(target));
+      }
       function boardKeep() { return { h: { apply: function () {} }, scroller: function () { return $("bcol"); } }; }
       function boardRecordPending() {}
       function boardPendingBadge() {}
@@ -691,6 +703,29 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         live.scrollTop = 42;
         window.__testSwapBoard('h1', html);
       }, updatedBoardHtml);
+
+      const heldCheck = await page.evaluate(() => {
+        const live = document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"]');
+        const t5 = document.querySelector('#r-board section.topic[data-topic="topic-5"]');
+        return {
+          overviewActive: window.WsOverview.active(),
+          askText: live?.querySelector('.ask-status')?.textContent,
+          scrollTop: live?.scrollTop,
+          t5RevUpdatedLive: t5?.getAttribute('data-th') === 'rev-5-held',
+        };
+      });
+      assert.equal(heldCheck.overviewActive, true, 'Exemption (c): live board patch must NOT exit Overview');
+      assert.equal(heldCheck.askText, 'Please pick an option or add a note.', 'Exemption (c): actively edited topic is held from the legacy swap');
+      assert.equal(heldCheck.scrollTop, 42, 'Exemption (c): held topic must preserve scrollTop');
+      assert.equal(heldCheck.t5RevUpdatedLive, true, 'Exemption (c): non-previewed #bcol topics update live without freeze');
+
+      // Clearing the draft and leaving the editor releases the held update.
+      await page.evaluate(() => {
+        const ta = document.querySelector('.overview-preview-stage textarea.ask-input');
+        ta.value = '';
+        ta.blur();
+      });
+      await page.waitForFunction(() => document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"] .ask-status')?.textContent === 'Answer recorded: Option A');
 
       const patchCheck = await page.evaluate(() => {
         const live = document.querySelector('.overview-preview-stage > section.topic[data-topic="topic-3"]');
