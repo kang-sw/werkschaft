@@ -440,6 +440,15 @@ then a second round on the repair a59653ac41.
   `selection-note.browser.cjs:133` in 5 of 10 runs on 5aef9ea095, so it can be red after
   the merge too.
 
+#### Edition (9a1ed3c267) - 2026-12-27
+
+- `ci_go_retry.py` could turn a passing run red on macOS: `killpg` answers EPERM when only
+  zombies are left in the process group, and the driver crashed on it. One run of
+  `test_ci_test_shard.py` failed that way on f264f207c4. The driver now ignores that
+  error, and a new test covers it. The fault is older than this branch.
+- `ci_retry.py` calls `killpg` in the same way and is unchanged. The browser lane does not
+  use it.
+
 ### Phase 3: Hosted GHA CI Playwright/Chromium adoption
 
 Depends on the lane and budgets from Phases 1 and 2.
