@@ -26,6 +26,12 @@
       draftDeliveryState = new Map(); draftRetainedImages = [];
       if (typeof draftRetainedTextFiles !== "undefined") draftRetainedTextFiles = [];
       draftKnownImages = new Map(); draftTombstoned = new Set();
+      if (typeof draftPageID !== "undefined") {
+        releaseUnloadLiveLock();
+        draftPageID = nextUnloadPageID();
+        draftUnloadBase = draftUnloadCommitted = ""; draftUnloadInFlight = new Map();
+        if (draftStore) acquireUnloadLiveLock();
+      }
     }
     sessionDispose();
     sessionRun(sessionResetHooks);

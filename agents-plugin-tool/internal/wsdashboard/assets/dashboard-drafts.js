@@ -403,6 +403,222 @@
       });
     });
   }
+  // --- unload journal ----------------------------------------------------------
+  // A page that may go away cannot wait for a save, so it writes its draft
+  // synchronously to its own localStorage entry. The next load applies entries
+  // of pages that are gone through the normal gated commit, then removes them.
+  // An entry never holds a capture draft: those live only in their own database.
+  var UNLOAD_JOURNAL_PREFIX = "ws.dashboard.draft-unload.";
+  var UNLOAD_JOURNAL_CAP = 50, UNLOAD_JOURNAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  var UNLOAD_LISTS = ["capsules", "selections", "mentions", "chips", "bmentions", "closeRequests", "wpicks", "wconsoles",
+    "refs", "textRefs", "textFiles", "lostTextFiles", "binFiles", "lostBinFiles", "lost"];
+  // Normalized content of the saved draft this page last saw, of its last
+  // clean commit, and of each of its commits still in flight.
+  var draftUnloadBase = "", draftUnloadCommitted = "", draftUnloadInFlight = new Map();
+  var draftPageID = nextUnloadPageID(), draftUnloadSeq = 0, draftLiveLockRelease = null;
+  function nextUnloadPageID() {
+    return window.crypto && typeof window.crypto.randomUUID === "function" ? window.crypto.randomUUID() :
+      Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+  }
+  function unloadJournalRowPrefix(row) { return UNLOAD_JOURNAL_PREFIX + encodeURIComponent(row) + ":"; }
+  function unloadJournalKey(row, pageId) { return unloadJournalRowPrefix(row) + encodeURIComponent(pageId); }
+  // The content two drafts are compared by: "" when nothing is worth keeping,
+  // and never the caret, view state, stamps or receipts.
+  function draftUnloadNormalized(d) {
+    if (!d || typeof d !== "object") return "";
+    var norm = {};
+    if (d.text) norm.text = d.text;
+    UNLOAD_LISTS.forEach(function (key) { if (Array.isArray(d[key]) && d[key].length) norm[key] = d[key]; });
+    if (d.cmd && d.cmd.name) norm.cmd = { name: d.cmd.name, args: typeof d.cmd.args === "string" ? d.cmd.args : null };
+    var answers = Object.keys(d.answers || {}).sort();
+    if (answers.length) {
+      norm.answers = {};
+      answers.forEach(function (key) { norm.answers[key] = d.answers[key]; });
+    }
+    if (!Object.keys(norm).length) return "";
+    ["voiceInput", "composerVoiceInput", "voiceInputDismissed"].forEach(function (key) { if (d[key]) norm[key] = true; });
+    if (d.boardIncarnation) norm.boardIncarnation = d.boardIncarnation;
+    return JSON.stringify(norm);
+  }
+  // A page holds this lock while it is active, so another load leaves its
+  // entry alone. pagehide releases it before a reload's next document looks.
+  function acquireUnloadLiveLock() {
+    var locks = window.navigator && window.navigator.locks;
+    if (!locks || !locks.request || draftLiveLockRelease) return;
+    var held = new Promise(function (resolve) { draftLiveLockRelease = resolve; });
+    locks.request("ws.dashboard.unload-live." + draftPageID, function () { return held; }).catch(function () {});
+  }
+  function releaseUnloadLiveLock() {
+    if (draftLiveLockRelease) draftLiveLockRelease();
+    draftLiveLockRelease = null;
+  }
+  function isUnloadPageLive(pageId) {
+    var locks = window.navigator && window.navigator.locks;
+    if (!locks || !locks.request || pageId === draftPageID) return Promise.resolve(false);
+    return locks.request("ws.dashboard.unload-live." + pageId, { ifAvailable: true }, function (lock) { return !lock; })
+      .catch(function () { return false; });
+  }
+  function unloadStorage() {
+    try { return window.localStorage || null; } catch (e) { return null; }
+  }
+  function unloadKeys(prefix) {
+    var storage = unloadStorage(), keys = [];
+    try {
+      for (var i = 0; storage && i < storage.length; i++) {
+        var key = storage.key(i);
+        if (key && key.startsWith(prefix)) keys.push(key);
+      }
+    } catch (e) { /* storage denied */ }
+    return keys;
+  }
+  function readUnloadEntryByKey(key) {
+    try {
+      var storage = unloadStorage(), entry = storage && JSON.parse(storage.getItem(key));
+      return entry && entry.v === 1 && typeof entry.row === "string" && typeof entry.id === "string" &&
+        typeof entry.pageId === "string" && typeof entry.at === "number" && entry.draft && typeof entry.draft === "object" ? entry : null;
+    } catch (e) { return null; }
+  }
+  // With expectedId, a newer entry its page wrote since stays. False means
+  // the key could not be removed.
+  function removeUnloadJournalKey(key, expectedId) {
+    try {
+      var storage = unloadStorage();
+      if (!storage || storage.getItem(key) === null) return true;
+      var entry = expectedId && readUnloadEntryByKey(key);
+      if (entry && entry.id !== expectedId) return true;
+      return railStore.save(key, null) !== false;
+    } catch (e) { return false; }
+  }
+  function clearOwnUnloadJournal(row) { return removeUnloadJournalKey(unloadJournalKey(row, draftPageID)); }
+  // The entries of row, oldest first.
+  function readUnloadJournal(row) {
+    return unloadKeys(unloadJournalRowPrefix(row)).map(function (key) {
+      return { key: key, entry: readUnloadEntryByKey(key) };
+    }).filter(function (item) { return item.entry && item.entry.row === row; }).sort(function (a, b) {
+      return a.entry.at - b.entry.at || (a.entry.id < b.entry.id ? -1 : 1);
+    });
+  }
+  // Entries of sessions nobody reopens expire, and the oldest go past the
+  // cap. ownKey, about to be written, is kept and takes one place.
+  function pruneUnloadJournal(now, ownKey) {
+    var kept = [];
+    unloadKeys(UNLOAD_JOURNAL_PREFIX).forEach(function (key) {
+      if (key === ownKey) return;
+      var entry = readUnloadEntryByKey(key);
+      if (!entry || now - entry.at > UNLOAD_JOURNAL_TTL_MS) removeUnloadJournalKey(key);
+      else kept.push({ key: key, at: entry.at });
+    });
+    var excess = kept.length - (ownKey ? UNLOAD_JOURNAL_CAP - 1 : UNLOAD_JOURNAL_CAP);
+    if (excess > 0) kept.sort(function (a, b) { return a.at - b.at; }).slice(0, excess).forEach(function (item) { removeUnloadJournalKey(item.key); });
+  }
+  // Any sign of a capture draft keeps the whole draft out of the journal.
+  function unloadCaptureState(desktop, row) {
+    var pending = pendingCancelRestores.get(row);
+    return !!(desktop || draftCaptureProtected || draftCaptureRow || draftActiveAmbiguity || draftExitHeld || draftRecoveryAction ||
+      pending && Array.from(pending.values()).some(function (entry) { return protectedCancelPayload(entry.payload); }) ||
+      draftCaptureReadFailed && draftCaptureObserved ||
+      Array.from(draftUnloadInFlight.values()).some(function (item) { return item && item.capture; }));
+  }
+  function unloadJournalCaptureGated(d, row) {
+    return unloadCaptureState(draftInputSnapshot(Object.assign({}, d), row).desktop, row);
+  }
+  // Until a sent message is durable, the saved draft is its only copy: an
+  // entry for the emptied composer would wipe it.
+  function outboxAwaitingFirstCommit() {
+    return outbox.some(function (m) { return !m.acked && !m.recoveryConflict && !m.recoveryCommitted; });
+  }
+  // Last guard: a normalized draft holding a window capture never reaches
+  // localStorage. hasWindowCapture also reads flattened capture text.
+  function unloadNormHasCapture(norm) {
+    if (!norm) return false;
+    try { return hasWindowCapture(JSON.parse(norm)); } catch (e) { return true; }
+  }
+  function writeUnloadJournal() {
+    if (!draftStore || !draftLoaded || restoring || draftDetached) return false;
+    var row = rid;
+    if (draftRecoveryAction) { clearOwnUnloadJournal(row); return false; }
+    var d = readDraft();
+    if (unloadJournalCaptureGated(d, row)) { clearOwnUnloadJournal(row); return false; }
+    if (outboxAwaitingFirstCommit()) return false;
+    var norm = draftUnloadNormalized(d), inFlight = [];
+    draftUnloadInFlight.forEach(function (item) { if (item && !item.capture && item.norm !== norm && inFlight.indexOf(item.norm) < 0) inFlight.push(item.norm); });
+    if (unloadNormHasCapture(draftUnloadBase) || inFlight.some(unloadNormHasCapture)) { clearOwnUnloadJournal(row); return false; }
+    if ((norm === draftUnloadCommitted || norm === draftUnloadBase) && !inFlight.length) { clearOwnUnloadJournal(row); return false; }
+    try {
+      var storage = window.localStorage;
+      // There but unreadable is a denial; a page without one has no journal.
+      if (storage === undefined && "localStorage" in window) throw new Error("localStorage is unreadable");
+      if (!storage) return false;
+      var now = Date.now(), key = unloadJournalKey(row, draftPageID);
+      pruneUnloadJournal(now, key);
+      storage.setItem(key, JSON.stringify({ v: 1, row: row, id: "unload:" + draftPageID + ":" + ++draftUnloadSeq,
+        pageId: draftPageID, at: now, draft: d, base: draftUnloadBase, inFlight: inFlight }));
+      return true;
+    } catch (err) {
+      console.warn("[ws-draft] unload journal write failed:", err);
+      return false;
+    }
+  }
+  // Makes draft the whole editor and board state. baseNorm is the saved
+  // content draft replaces: a blob it named and draft no longer names was
+  // removed. Every other blob stays, unbound, so it comes back loose. Without
+  // baseNorm the draft is the stored one and every blob passes through.
+  function unloadApplyReplacement(draft, active, baseNorm) {
+    var d = JSON.parse(JSON.stringify(draft));
+    var images = active.images, mine = active.mine, files = active.textFiles, textMine = active.textMine;
+    if (typeof baseNorm === "string") {
+      var prev = null;
+      try { prev = baseNorm ? JSON.parse(baseNorm) : {}; } catch (e) { prev = {}; }
+      var narrow = function (parts, owner, isFile) {
+        var keptMine = new Set();
+        var kept = (parts || []).filter(function (p) {
+          var list = isFile ? (p.binary ? "lostBinFiles" : "lostTextFiles") : "lost";
+          var ownedByBase = (!owner || owner.has(p.id)) && (prev[list] || []).indexOf(p.n) >= 0;
+          if (!ownedByBase) return true;
+          if ((d[list] || []).indexOf(p.n) < 0) return false;
+          keptMine.add(p.id);
+          return true;
+        });
+        return { parts: kept, mine: keptMine };
+      };
+      var keptImages = narrow(images, mine, false), keptFiles = narrow(files, textMine, true);
+      images = keptImages.parts; mine = keptImages.mine;
+      files = keptFiles.parts; textMine = keptFiles.mine;
+    }
+    restoring = true;
+    try {
+      if (typeof chipOrder !== "undefined") chipOrder.slice().forEach(function (id) { dropChip(id, false, true, setItem(id, null)); });
+      if (typeof release === "function") imgs.forEach(release);
+      imgs.length = 0; imgSeq = 0;
+      if (typeof textRefs !== "undefined") { textRefs = []; txtSeq = 0; }
+      if (typeof textFiles !== "undefined") { textFiles = []; binFiles = []; binSeq = 0; }
+      ctext.value = "";
+      if (ctext.wsc) ctext.wsc.restore([]);
+      mentions = []; mentionWas = ""; bselections = [];
+      // Paused and unsent deliveries still own their attachment numbers.
+      outbox.forEach(function (m) {
+        (m.pics || []).forEach(function (p) { imgSeq = Math.max(imgSeq, p.n || 0); });
+        (m.tfiles || []).forEach(function (f) {
+          if (f.binary) { if (typeof binSeq !== "undefined") binSeq = Math.max(binSeq, f.n || 0); }
+          else if (typeof txtSeq !== "undefined") txtSeq = Math.max(txtSeq, f.n || 0);
+        });
+      });
+      if (typeof bmentions !== "undefined") { bmentions = []; closeRequests = []; wpicks = []; wconsoles = []; }
+      if (cmdSel) clearCommand();
+      if (window.WsBoardNotes) window.WsBoardNotes.clear();
+      composerVoiceInput = voiceInputDismissed = false;
+      if (typeof voiceInput !== "undefined") voiceInput = false;
+    } finally { restoring = false; }
+    restoreDraft(d, images, mine, files, textMine);
+    if (typeof live !== "undefined" && live && d.tab !== "board" && typeof setTab === "function" &&
+        typeof grid !== "undefined" && grid && typeof grid.getAttribute === "function" &&
+        grid.getAttribute("data-tab") === "board") setTab("convo");
+    // What the editor holds now is not this page's committed content.
+    draftCommittedContent = null;
+    grow();
+    if (cchips) renderChips();
+    renderImgs();
+  }
   function captureEntrySnapshot(record, regular, base, images, textFiles) {
     // Retain every complete source version that this editor cannot account
     // for. An unseen row is recovery, never silently adopted composer text.

@@ -464,6 +464,7 @@
     clearTrash();
     renderChips();
     renderImgs();
+    if (typeof clearOwnUnloadJournal === "function") clearOwnUnloadJournal(rid);
     // No toast on success: the held bubble in the conversation, shown on
     // the daemon's OK, is the confirmation.
     outboxAdd({

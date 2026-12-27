@@ -31,12 +31,114 @@
     insertMarkers(nums);
     ctext.setSelectionRange(start, end);
   }
+  function unloadActiveParts(active) {
+    return { images: active && active.images || [], mine: active && Array.isArray(active.mine) ? new Set(active.mine) : null,
+      textFiles: active && active.textFiles || [], textMine: active && Array.isArray(active.textMine) ? new Set(active.textMine) : null };
+  }
+  // Whether the row's active version, not the legacy draft, is what restores.
+  // A stamped legacy draft is a new page's mirror, which may have landed
+  // after a newer window's: between new pages the row decides. An older
+  // page writes it without a stamp, and an edit it made shows as a
+  // projection matching neither the row's base nor its projection.
+  function draftUseActive(active, legacy, projection) {
+    var stampedLegacy = !!(legacy && typeof legacy.stamp === "string") &&
+      !(active && active.draft.captureTransfer && projection !== active.projection);
+    return !!(active && (stampedLegacy || projection === active.base || projection === active.projection));
+  }
+  // Applies the entries of pages that are gone, while the editor is still
+  // inert. One page at a time replays a row, against what is stored by then.
+  // True when the editor is committed, so the boot save has nothing to do.
+  async function replayUnloadJournal(row, live, boot) {
+    pruneUnloadJournal(Date.now());
+    function blocked() {
+      return !live() || !ctext || draftDetached || draftExitHeld || draftRecoveryAction || draftCaptureReadFailed && draftCaptureObserved;
+    }
+    if (blocked() || !readUnloadJournal(row).length) return false;
+    return captureLock("unload-replay:" + row, async function () {
+      if (blocked()) return false;
+      var stored = await captureLock(row, async function () {
+        var regular = await captureReadRegular(row, draftDB, draftStore, false), db = null, record = null;
+        try {
+          db = await captureDatabase();
+          record = db && await draftTransaction(false, null, row, db);
+        } catch (error) {
+          if (draftCaptureObserved) { draftCaptureReadFailed = true; throw error; }
+        }
+        return { regular: regular, record: record };
+      });
+      // A capture draft that appeared since this page read its row waits for
+      // the next load, which starts from it.
+      if (blocked() || !!stored.record !== draftCaptureProtected) return false;
+      var parts = boot.parts, saved, synced = false;
+      var active = (stored.record || stored.regular.record || {}).active || null;
+      var receipts = new Set(draftCancelReceipts.concat(cancelReceipts(active && active.draft)));
+      if (stored.record) saved = draftUnloadNormalized(active && active.draft);
+      else {
+        var legacy = stored.regular.draft, projection = stored.regular.proof.projection;
+        var useActive = draftUseActive(active, legacy, projection);
+        var prepared = useActive ? active.draft : legacy;
+        cancelReceipts(legacy).forEach(function (id) { receipts.add(id); });
+        saved = draftUnloadNormalized(prepared);
+        if (saved !== boot.saved) {
+          // Another window committed since this untouched editor was read.
+          parts = unloadActiveParts(active);
+          if (parts.images.some(function (p) { return !p.id; })) return false;
+          parts.images.concat(parts.textFiles).forEach(function (p) { draftKnow(p.id); });
+          unloadApplyReplacement(prepared || {}, parts);
+          draftLegacy = projection;
+          draftCommitted = active ? draftRecoveryKey(active, draftDeliveryState) : null;
+          draftCancelReceipts = Array.from(receipts);
+          draftCancelDeferred = prepared && prepared.cancelDeferred || "";
+          draftCaptureBase = structuredClone(readDraft());
+          draftUnloadBase = draftUnloadCommitted = hasWindowCapture(prepared) ? "" : saved;
+          synced = true;
+        }
+      }
+      for (var item of readUnloadJournal(row)) {
+        var entry = item.entry, norm = draftUnloadNormalized(entry.draft), base = entry.base || "";
+        if (receipts.has(entry.id)) { removeUnloadJournalKey(item.key, entry.id); continue; }
+        if (await isUnloadPageLive(entry.pageId)) continue;
+        if (blocked()) return synced;
+        // The page may have cleared or rewritten its entry before it went.
+        var latest = readUnloadEntryByKey(item.key);
+        if (!latest || latest.id !== entry.id) continue;
+        // A save in flight at unload may have landed since: check it before
+        // the base, or a clear made over that save would look unchanged.
+        var landed = !stored.record && Array.isArray(entry.inFlight) && entry.inFlight.indexOf(saved) >= 0;
+        if (saved === norm || !landed && norm === base) { removeUnloadJournalKey(item.key, entry.id); continue; }
+        if (landed || !stored.record && saved === base) unloadApplyReplacement(entry.draft, parts, saved);
+        else if (!unloadMergeEntry(entry)) continue;
+        // The receipt commits with the content, so a key that cannot be
+        // removed never applies twice. A failed save leaves both to the retry,
+        // and the entry in place. A new array: retiring compares identity.
+        draftCancelReceipts = draftCancelReceipts.concat([entry.id]);
+        draftLoaded = true;
+        if (!await saveDraft()) {
+          if (live()) draftUnsaved = true;
+          return false;
+        }
+        receipts.add(entry.id);
+        removeUnloadJournalKey(item.key, entry.id);
+        if (!live()) return false;
+        saved = draftUnloadNormalized(readDraft());
+        // A later entry replaces what was just committed, not what boot read.
+        var now = draftInputSnapshot(readDraft(), row);
+        var ids = function (list) { return new Set(list.map(function (p) { return p.id; })); };
+        parts = { images: now.images, mine: ids(now.images), textFiles: now.savedTFiles, textMine: ids(now.savedTFiles) };
+        synced = true;
+      }
+      return synced;
+    }).catch(function (error) {
+      console.warn("[ws-draft] unload journal replay failed:", error);
+      return false;
+    });
+  }
   function startDraftRecovery() {
     if (!draftStore) return;
     // A recovery a session swap overtook stops where it is: what it read is
     // the old session's, and the next session's boot runs its own.
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
-    var legacy = null, store = draftStore, regularDB = null;
+    var legacy = null, store = draftStore, regularDB = null, unloadBoot = null, unloadSynced = false;
     draftCancelReceipts = [];
     draftCancelDeferred = "";
     draftCancelRetry = false;
@@ -180,13 +282,7 @@
         });
         active = Object.assign({}, active, { images: images });
       }
-      // A stamped legacy draft is a new page's mirror, which may have landed
-      // after a newer window's: between new pages the row decides. An older
-      // page writes it without a stamp, and an edit it made shows as a
-      // projection matching neither the row's base nor its projection.
-      var stampedLegacy = !!(legacy && typeof legacy.stamp === "string") &&
-        !(active && active.draft.captureTransfer && draftLegacy !== active.projection);
-      var useActive = active && (stampedLegacy || draftLegacy === active.base || draftLegacy === active.projection);
+      var useActive = draftUseActive(active, legacy, draftLegacy);
       var prepared = useActive ? active.draft : legacy;
       draftCancelDeferred = prepared && prepared.cancelDeferred || "";
       if (!ctext) {
@@ -196,6 +292,9 @@
       }
       var activeTextFiles = active && Array.isArray(active.textFiles) ? active.textFiles : [];
       activeTextFiles.forEach(function (f) { draftKnow(f.id); });
+      var preparedNorm = draftUnloadNormalized(prepared);
+      draftUnloadBase = draftUnloadCommitted = draftCaptureProtected || draftCaptureRow || hasWindowCapture(prepared) ? "" : preparedNorm;
+      unloadBoot = { saved: preparedNorm, parts: unloadActiveParts(active) };
       restoreDraft(prepared, useActive ? active.images : [], useActive && Array.isArray(active.mine) ? new Set(active.mine) : null, useActive ? activeTextFiles : [], useActive && Array.isArray(active.textMine) ? new Set(active.textMine) : null);
       if (active && !useActive && ctext) {
         // An older page used the legacy draft in the meantime. Keep its
@@ -244,11 +343,13 @@
             draftCommittedContent = draftInputSnapshot(d, row).contentKey;
         }
       }
-    }).finally(function () {
+    }).then(function () {
+      return unloadBoot && replayUnloadJournal(row, live, unloadBoot);
+    }).then(function (synced) { unloadSynced = synced === true; }).finally(function () {
       if (!live()) return;
       draftLoaded = true;
       if (grid) grid.inert = false;
-      if (!draftDetached && ctext && !draftCaptureRow && !(draftCaptureReadFailed && draftCaptureObserved) && !pendingCancelRestores.has(row)) saveDraft();
+      if (!unloadSynced && !draftDetached && ctext && !draftCaptureRow && !(draftCaptureReadFailed && draftCaptureObserved) && !pendingCancelRestores.has(row)) saveDraft();
     }).then(function () {
       if (live() && pendingCancelRestores.has(row)) return flushCancelRestores(true);
     });
@@ -436,10 +537,12 @@
   }
   if (draftStore) {
     ["input", "change", "click", "toggle"].forEach(function (t) { doc.addEventListener(t, queueDraft, true); });
-    window.addEventListener("pagehide", function () { persistCancelRestores(true); saveDraft(); });
-    doc.addEventListener("visibilitychange", function () { if (doc.hidden) saveDraft(); });
+    acquireUnloadLiveLock();
+    window.addEventListener("pagehide", function () { persistCancelRestores(true); saveDraft(); writeUnloadJournal(); releaseUnloadLiveLock(); });
+    window.addEventListener("pageshow", function (e) { if (e.persisted) acquireUnloadLiveLock(); });
+    doc.addEventListener("visibilitychange", function () { if (doc.hidden) { saveDraft(); writeUnloadJournal(); } });
     window.addEventListener("beforeunload", WsRail.leaveGuard(function () {
-      persistCancelRestores(true); saveDraft();
+      persistCancelRestores(true); saveDraft(); writeUnloadJournal();
       if (draftDetached || !draftUnsaved) return false;
       if (draftExitHeld) return true;
       // Only an in-flight re-save of exactly the last cleanly committed content is exempt.
@@ -451,7 +554,8 @@
     return (await saveDraft()) && !draftUnsaved;
   }
   if (framed) {
-    window.wsSaveSessionDraft = saveDraft;
+    // The shell drops or navigates this frame right after the call.
+    window.wsSaveSessionDraft = function () { var saved = saveDraft(); writeUnloadJournal(); return saved; };
     window.wsPersistDraftForWindowClose = persistForWindowClose;
     window.wsPrepareSessionLeave = async function (options) {
       await draftReady;
@@ -474,6 +578,7 @@
       return options && options.status ? { saved: saved === true && !draftUnsaved, needsDecision: needsDecision, answers: answers } : needsDecision;
     };
     window.wsFinishSessionLeave = function () {
+      clearOwnUnloadJournal(rid);
       draftDetached = true;
       clearTimeout(draftTimer);
       if (window.WsPreview && window.WsPreview.allowUnload) window.WsPreview.allowUnload(true);
