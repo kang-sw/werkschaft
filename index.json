@@ -672,7 +672,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:51:26Z"
+        "touched_at": "2026-12-27T05:53:27Z",
+        "impl": {
+          "branch": "impl/develop/feel-motto-duty"
+        }
       }
     },
     "261227-feat-exec-locked-and-list-cross-host-queue-line": {
