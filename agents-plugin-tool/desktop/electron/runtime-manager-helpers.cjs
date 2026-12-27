@@ -25,6 +25,17 @@ function createHelpers(deps = {}) {
   // after its 3 s retry poll or across its 20 s swap grace is still seen.
   const SUCCESSOR_POLL_WINDOW_MS = 25 * 1000;
   const SUCCESSOR_POLL_MS = 1000;
+  // External/in-place reload probe loop (read-only, separate from recover() burst):
+  // fast status polling while reconnecting, bounded predecessor-drain grace once
+  // endpoint.json (or its PID) and startup.json are gone, 25 s recovery window
+  // before the failed overlay with passive late-recovery polling, and a short 1 s
+  // draft-hook check when a successor moves to a different port/origin.
+  const RELOAD_PROBE_INTERVAL_MS = 600;
+  const RELOAD_PROBE_TIMEOUT_MS = 2000;
+  const RELOAD_RECOVERY_WINDOW_MS = 25 * 1000;
+  const RELOAD_DRAIN_GRACE_MS = 4500;
+  const RELOAD_PASSIVE_POLL_MS = 2000;
+  const RELOAD_ORIGIN_DRAFT_TIMEOUT_MS = 1000;
   // Closed-set successor-probe modes for the full-stop log line.
   const SUCCESSOR_PROBE_MODES = new Set(['polled', 'short', 'unknown']);
   const STOPPED_BUT_RUNNING = 'Every session was stopped, but the background service did not exit. Werkschaft stays open.';
@@ -236,6 +247,8 @@ function createHelpers(deps = {}) {
   return {
     WATCH_MS, RECOVERY_WINDOW_MS, RECOVERY_BURST, QUARANTINE_CAP,
     WAIT_STOPPED_MS, SUCCESSOR_GRACE_MS, SUCCESSOR_POLL_WINDOW_MS, SUCCESSOR_POLL_MS,
+    RELOAD_PROBE_INTERVAL_MS, RELOAD_PROBE_TIMEOUT_MS, RELOAD_RECOVERY_WINDOW_MS,
+    RELOAD_DRAIN_GRACE_MS, RELOAD_PASSIVE_POLL_MS, RELOAD_ORIGIN_DRAFT_TIMEOUT_MS,
     SUCCESSOR_PROBE_MODES, STOPPED_BUT_RUNNING,
     CUTOVER_MINOR, POST_FLOOR_RETAIN_MESSAGE,
     CUTOVER_REFUSAL_CODES, isCutoverCode, CUTOVER_ABORT_REASONS,
