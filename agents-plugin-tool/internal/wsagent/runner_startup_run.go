@@ -131,6 +131,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// Fold wsmeta Move tombstones onto the decoded records and settle any
 	// Move a crash interrupted, before any record is loaded or started.
 	all = r.reconcileSessionMigrationsAtStart(all)
+	r.oweRestartDenials(all)
 	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil

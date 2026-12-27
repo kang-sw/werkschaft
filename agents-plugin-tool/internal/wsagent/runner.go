@@ -397,9 +397,12 @@ type Runner struct {
 	// It is never persisted and survives an in-flight unpark.
 	parkedMailFlush map[string]bool
 	parked          map[string]bool
-	parkStop        map[string]func()
-	unparking       map[string]chan struct{}
-	expiring        map[string]chan struct{}
+	// restartDenials holds the reply IDs still owed the daemon-restart
+	// approval notice (request_approval_recovery.go).
+	restartDenials sync.Map
+	parkStop       map[string]func()
+	unparking      map[string]chan struct{}
+	expiring       map[string]chan struct{}
 	// historicalExpiry schedules only historical workers that satisfy the
 	// summary eligibility rules (runner_core_expiry.go). Entries live in a
 	// deadline-ready heap or a bounded retry heap under mu, independent of the
