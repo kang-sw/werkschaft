@@ -516,7 +516,8 @@
     var pending = pendingCancelRestores.get(row);
     return !!(desktop || draftCaptureProtected || draftCaptureRow || draftActiveAmbiguity || draftExitHeld || draftRecoveryAction ||
       pending && Array.from(pending.values()).some(function (entry) { return protectedCancelPayload(entry.payload); }) ||
-      draftCaptureReadFailed && draftCaptureObserved);
+      draftCaptureReadFailed && draftCaptureObserved ||
+      Array.from(draftUnloadInFlight.values()).some(function (item) { return item && item.capture; }));
   }
   function unloadJournalCaptureGated(d, row) {
     return unloadCaptureState(draftInputSnapshot(Object.assign({}, d), row).desktop, row);
@@ -534,7 +535,7 @@
     if (unloadJournalCaptureGated(d, row)) { clearOwnUnloadJournal(row); return false; }
     if (outboxAwaitingFirstCommit()) return false;
     var norm = draftUnloadNormalized(d), inFlight = [];
-    draftUnloadInFlight.forEach(function (n) { if (n !== norm && inFlight.indexOf(n) < 0) inFlight.push(n); });
+    draftUnloadInFlight.forEach(function (item) { if (item && !item.capture && item.norm !== norm && inFlight.indexOf(item.norm) < 0) inFlight.push(item.norm); });
     if ((norm === draftUnloadCommitted || norm === draftUnloadBase) && !inFlight.length) { clearOwnUnloadJournal(row); return false; }
     try {
       var storage = window.localStorage;
@@ -551,17 +552,32 @@
       return false;
     }
   }
-  // Makes draft the whole editor and board state. Of the active row's blobs
-  // only those the draft still names come back; the rest were removed.
-  function unloadApplyReplacement(draft, active) {
+  // Makes draft the whole editor and board state. baseNorm is the saved
+  // content draft replaces: a blob it named and draft no longer names was
+  // removed. Every other blob stays, unbound, so it comes back loose. Without
+  // baseNorm the draft is the stored one and every blob passes through.
+  function unloadApplyReplacement(draft, active, baseNorm) {
     var d = JSON.parse(JSON.stringify(draft));
-    function kept(parts, mine, isFile) {
-      return (parts || []).filter(function (p) {
-        var named = isFile ? (p.binary ? d.lostBinFiles : d.lostTextFiles) : d.lost;
-        return (!mine || mine.has(p.id)) && (named || []).indexOf(p.n) >= 0;
-      });
+    var images = active.images, mine = active.mine, files = active.textFiles, textMine = active.textMine;
+    if (typeof baseNorm === "string") {
+      var prev = null;
+      try { prev = baseNorm ? JSON.parse(baseNorm) : {}; } catch (e) { prev = {}; }
+      var narrow = function (parts, owner, isFile) {
+        var keptMine = new Set();
+        var kept = (parts || []).filter(function (p) {
+          var list = isFile ? (p.binary ? "lostBinFiles" : "lostTextFiles") : "lost";
+          var ownedByBase = (!owner || owner.has(p.id)) && (prev[list] || []).indexOf(p.n) >= 0;
+          if (!ownedByBase) return true;
+          if ((d[list] || []).indexOf(p.n) < 0) return false;
+          keptMine.add(p.id);
+          return true;
+        });
+        return { parts: kept, mine: keptMine };
+      };
+      var keptImages = narrow(images, mine, false), keptFiles = narrow(files, textMine, true);
+      images = keptImages.parts; mine = keptImages.mine;
+      files = keptFiles.parts; textMine = keptFiles.mine;
     }
-    var images = kept(active.images, active.mine, false), files = kept(active.textFiles, active.textMine, true);
     restoring = true;
     try {
       if (typeof chipOrder !== "undefined") chipOrder.slice().forEach(function (id) { dropChip(id, false, true, setItem(id, null)); });
@@ -572,13 +588,21 @@
       ctext.value = "";
       if (ctext.wsc) ctext.wsc.restore([]);
       mentions = []; mentionWas = ""; bselections = [];
+      // Paused and unsent deliveries still own their attachment numbers.
+      outbox.forEach(function (m) {
+        (m.pics || []).forEach(function (p) { imgSeq = Math.max(imgSeq, p.n || 0); });
+        (m.tfiles || []).forEach(function (f) {
+          if (f.binary) { if (typeof binSeq !== "undefined") binSeq = Math.max(binSeq, f.n || 0); }
+          else if (typeof txtSeq !== "undefined") txtSeq = Math.max(txtSeq, f.n || 0);
+        });
+      });
       if (typeof bmentions !== "undefined") { bmentions = []; closeRequests = []; wpicks = []; wconsoles = []; }
       if (cmdSel) clearCommand();
       if (window.WsBoardNotes) window.WsBoardNotes.clear();
       composerVoiceInput = voiceInputDismissed = false;
       if (typeof voiceInput !== "undefined") voiceInput = false;
     } finally { restoring = false; }
-    restoreDraft(d, images, active.mine, files, active.textMine);
+    restoreDraft(d, images, mine, files, textMine);
     if (typeof live !== "undefined" && live && d.tab !== "board" && typeof setTab === "function" &&
         typeof grid !== "undefined" && grid && typeof grid.getAttribute === "function" &&
         grid.getAttribute("data-tab") === "board") setTab("convo");

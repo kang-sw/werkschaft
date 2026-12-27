@@ -277,7 +277,10 @@
       var done = readUnloadEntryByKey(unloadKey);
       if (done && (s.protectedMeta || draftUnloadNormalized(done.draft) === unloadNorm)) removeUnloadJournalKey(unloadKey);
     }
-    draftUnloadInFlight.set(unloadToken, unloadNorm);
+    // A capture commit keeps the journal gated until it settles, even after
+    // the editor no longer holds the capture.
+    var unloadFlight = { norm: unloadNorm, capture: !!(desktop || draftCaptureProtected || draftCaptureRow) };
+    draftUnloadInFlight.set(unloadToken, unloadFlight);
     // A session swap since leaves the write its own row and nothing else:
     // the tombstones and state it would settle are the next session's.
     var write = captureLock(s.row, function () {
@@ -286,6 +289,7 @@
       // need their digests ready before storing immutable attachment keys.
       var parts = s.desktop || draftCaptureProtected ? s.images.concat(s.savedTFiles, s.deliveries.flatMap(function (m) { return m.pics.concat(m.tfiles); })) : [];
       return Promise.all(parts.map(captureImageDigest)).then(function () { return draftCommitPrepareStore(s); }).then(function () {
+        if (s.protectedMeta) unloadFlight.capture = true;
         if (!s.protectedMeta) return;
         var prepared = [];
         captureMapParts({ active: s.record, deliveries: Object.fromEntries(s.deliveries.map(function (m) { return [m.id, m]; })) }, function (p) { prepared.push(p); return p; });

@@ -300,6 +300,38 @@ const scenarios = {
     assert.equal(await text(w), 'full storage, saved');
     assert.ok(warnings.some(line => line.startsWith('[ws-draft] unload journal write failed:')), 'the failure is diagnosed');
   },
+
+  '12 a dead page\'s entry merges onto a protected capture row without leaking': async ({ open }) => {
+    const w = await open();
+    const result = await w.frame.evaluate(async png64 => {
+      const blob = new Blob([Uint8Array.from(atob(png64), c => c.charCodeAt(0))], { type: 'image/png' });
+      return window.WsComposer.addPreviewRegionCapture({
+        card: 'window', rect: { x: 1, y: 2, width: 3, height: 2 }, image: blob, raster: 'ok',
+        lineage: null, lineageState: 'none', note: 'protected-capture-note',
+        context: { v: 1, source: 'main', hits: [1], nodes: [{ id: 1, parent: null, segment: 'div.p', text: 'context', children: [] }], partial: false, truncated: false },
+      });
+    }, png64);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    await save(w);
+    await w.frame.locator('.wsc-capture-remove').first().waitFor({ state: 'attached' });
+    await w.frame.evaluate(prefix => localStorage.setItem(prefix + 'livesession:dead-capture-peer', JSON.stringify({
+      v: 1, row: 'livesession', id: 'unload:dead-capture-peer:1', pageId: 'dead-capture-peer', at: Date.now() - 5000,
+      draft: { text: 'plain peer unload note', capsules: [], selections: [], mentions: [], answers: {}, chips: [], bmentions: [],
+        closeRequests: [], wpicks: [], wconsoles: [], refs: [], textRefs: [], lost: [], open: {}, tab: '' },
+      base: '', inFlight: [],
+    })), PREFIX);
+    await reload(w);
+    await w.frame.locator('.wsc-capture-remove').first().waitFor({ state: 'attached' });
+    await w.frame.waitForFunction(() => document.querySelector('#ctext').value.includes('plain peer unload note'));
+    assert.ok(await w.frame.locator('.wsc-capture-remove').count() >= 1);
+    const capsules = await w.frame.evaluate(() => JSON.stringify(document.querySelector('#ctext').wsc.snapshot()));
+    assert.ok(capsules.includes('protected-capture-note'), 'the capture capsule is kept: ' + capsules);
+    assert.deepEqual(await journal(w), []);
+    const values = await w.frame.evaluate(key => [localStorage.getItem(key) || '', ...Object.values(localStorage)], DRAFT);
+    for (const part of ['protected-capture-note', 'plain peer unload note']) {
+      assert.equal(values.some(value => value.includes(part)), false, part + ' stays out of localStorage');
+    }
+  },
 };
 
 // Scenario 10 counts journal writes across its reloads; 11 refuses them.

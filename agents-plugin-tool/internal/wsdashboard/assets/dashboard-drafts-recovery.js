@@ -35,6 +35,16 @@
     return { images: active && active.images || [], mine: active && Array.isArray(active.mine) ? new Set(active.mine) : null,
       textFiles: active && active.textFiles || [], textMine: active && Array.isArray(active.textMine) ? new Set(active.textMine) : null };
   }
+  // Whether the row's active version, not the legacy draft, is what restores.
+  // A stamped legacy draft is a new page's mirror, which may have landed
+  // after a newer window's: between new pages the row decides. An older
+  // page writes it without a stamp, and an edit it made shows as a
+  // projection matching neither the row's base nor its projection.
+  function draftUseActive(active, legacy, projection) {
+    var stampedLegacy = !!(legacy && typeof legacy.stamp === "string") &&
+      !(active && active.draft.captureTransfer && projection !== active.projection);
+    return !!(active && (stampedLegacy || projection === active.base || projection === active.projection));
+  }
   // Applies the entries of pages that are gone, while the editor is still
   // inert. One page at a time replays a row, against what is stored by then.
   // True when the editor is committed, so the boot save has nothing to do.
@@ -65,7 +75,7 @@
       if (stored.record) saved = draftUnloadNormalized(active && active.draft);
       else {
         var legacy = stored.regular.draft, projection = stored.regular.proof.projection;
-        var useActive = active && (legacy && typeof legacy.stamp === "string" || projection === active.base || projection === active.projection);
+        var useActive = draftUseActive(active, legacy, projection);
         var prepared = useActive ? active.draft : legacy;
         cancelReceipts(legacy).forEach(function (id) { receipts.add(id); });
         saved = draftUnloadNormalized(prepared);
@@ -96,7 +106,7 @@
         // the base, or a clear made over that save would look unchanged.
         var landed = !stored.record && Array.isArray(entry.inFlight) && entry.inFlight.indexOf(saved) >= 0;
         if (saved === norm || !landed && norm === base) { removeUnloadJournalKey(item.key, entry.id); continue; }
-        if (landed || !stored.record && saved === base) unloadApplyReplacement(entry.draft, parts);
+        if (landed || !stored.record && saved === base) unloadApplyReplacement(entry.draft, parts, saved);
         else if (!unloadMergeEntry(entry)) continue;
         // The receipt commits with the content, so a key that cannot be
         // removed never applies twice. A failed save leaves both to the retry,
@@ -111,6 +121,10 @@
         removeUnloadJournalKey(item.key, entry.id);
         if (!live()) return false;
         saved = draftUnloadNormalized(readDraft());
+        // A later entry replaces what was just committed, not what boot read.
+        var now = draftInputSnapshot(readDraft(), row);
+        var ids = function (list) { return new Set(list.map(function (p) { return p.id; })); };
+        parts = { images: now.images, mine: ids(now.images), textFiles: now.savedTFiles, textMine: ids(now.savedTFiles) };
         synced = true;
       }
       return synced;
@@ -268,13 +282,7 @@
         });
         active = Object.assign({}, active, { images: images });
       }
-      // A stamped legacy draft is a new page's mirror, which may have landed
-      // after a newer window's: between new pages the row decides. An older
-      // page writes it without a stamp, and an edit it made shows as a
-      // projection matching neither the row's base nor its projection.
-      var stampedLegacy = !!(legacy && typeof legacy.stamp === "string") &&
-        !(active && active.draft.captureTransfer && draftLegacy !== active.projection);
-      var useActive = active && (stampedLegacy || draftLegacy === active.base || draftLegacy === active.projection);
+      var useActive = draftUseActive(active, legacy, draftLegacy);
       var prepared = useActive ? active.draft : legacy;
       draftCancelDeferred = prepared && prepared.cancelDeferred || "";
       if (!ctext) {

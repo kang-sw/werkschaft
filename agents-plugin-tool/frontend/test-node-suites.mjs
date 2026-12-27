@@ -25,7 +25,7 @@ const dashboard = `
   conv-live-call-graft conv-reveal conv-sumi-behavior conv-turn-auto-collapse
   conv-turn-summary conversation-date-separator conversation-residency convo-scroll-lock convo-scroll-range
   convo-scroll-rest daemon-guide daemon-guide-intro daemon-guide-steps dashboard-cron
-  desktop-caps diagram-sheet dogfood-bridges dogfood-handoff draft-merge entries-floor
+  desktop-caps diagram-sheet dogfood-bridges dogfood-handoff draft-merge draft-unload entries-floor
   files-dblclick-open frame-cap frame-inline frontend-dump gallery-convo
   gallery-convo-glue gallery-cursor gallery-frame-wheel gallery-launch gallery-nav
   gallery-state gallery-tree gallery-view-state gallery-wheel git-graph-worktree-row
