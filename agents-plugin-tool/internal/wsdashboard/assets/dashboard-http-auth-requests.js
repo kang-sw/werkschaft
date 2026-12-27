@@ -1,4 +1,6 @@
-// --- lead secret request cards ------------------------------------------------
+// --- HTTP auth requests -------------------------------------------------------
+// Single-use approvals share the badge and popover, never the lead proposal
+// actions or IDs. They are readable even when the proposal store is down.
 // A top-level lead's http_auth.request_secret returns pending at once; the
 // owner answers here. Like session hire requests: a topbar badge (inserted
 // beside #d-hire-badge) counts pending requests, a request first seen after
@@ -32,6 +34,8 @@
     var M = env.model, win = env.win, doc = env.doc;
     var S = {
       list: [], seen: new Set(), loaded: false, failure: "", off: false, gen: 0, sig: null,
+      approvals: [], deciding: new Set(), decisionErrors: new Set(), unavailable: false,
+      loading: null, reload: false,
       rejecting: {}, errors: {}, toast: null, toastTimer: 0, pop: null, poll: 0, started: false, badge: null
     };
 
@@ -106,6 +110,7 @@
       var opts = body === undefined
         ? {headers: {"Accept": "application/json"}, credentials: "same-origin"}
         : {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json", "Accept": "application/json"}, body: JSON.stringify(body)};
+      if (body === undefined && win.AbortSignal && win.AbortSignal.timeout) opts.signal = win.AbortSignal.timeout(POLL_MS);
       return env.fetch(API + "/" + path, opts).then(function (res) {
         return res.json().catch(function () { return null; }).then(function (data) {
           if (res.ok && data) return data;
@@ -123,11 +128,15 @@
     }
 
     function load() {
-      if (S.off || !isLocalViewer(win, doc)) return Promise.resolve();
+      if (!S.started || S.off || !visible() || !isLocalViewer(win, doc)) return Promise.resolve();
+      if (S.loading) {
+        S.reload = true;
+        return S.loading;
+      }
       var gen = ++S.gen;
-      return request("requests").then(function (body) {
+      S.loading = request("requests").then(function (body) {
         if (gen !== S.gen) return;
-        apply(Array.isArray(body && body.requests) ? body.requests : []);
+        apply(body);
       }, function (err) {
         if (gen !== S.gen) return;
         // An older daemon (no route) or a viewer that is not the owner:
@@ -136,27 +145,48 @@
           S.off = true;
           stopPoll();
           S.list = [];
+          S.approvals = [];
+          toastHide();
           badge();
           closePop(false);
           return;
         }
+        // The daemon returns 503 for an unavailable proposal store only
+        // after the last in-memory approval has left the queue.
+        if (err.code === "requests_unavailable" && S.approvals.length) {
+          apply({requests_unavailable: true});
+          return;
+        }
         S.failure = err.code || "unknown";
         drawPop();
+      }).finally(function () {
+        S.loading = null;
+        if (S.reload) {
+          S.reload = false;
+          load();
+        }
       });
+      return S.loading;
     }
 
-    function apply(raw) {
+    function apply(body) {
       S.failure = "";
-      S.list = M.orderRequests(raw);
+      S.unavailable = !!body.requests_unavailable;
+      var previous = new Set(S.approvals.map(function (a) { return a.approval_id; }));
+      S.approvals = M.curlApprovals(body.approvals);
+      var pending = new Set(S.approvals.map(function (a) { return a.approval_id; }));
+      var arrivals = M.newArrivals(previous, pending, !S.loaded);
+      S.decisionErrors.forEach(function (id) { if (!pending.has(id)) S.decisionErrors.delete(id); });
+      S.list = M.orderRequests(Array.isArray(body.requests) ? body.requests : []);
       var ids = S.list.map(function (r) { return r.id; });
       var fresh = M.newArrivals(S.seen, ids, !S.loaded);
       S.loaded = true;
-      ids.forEach(function (id) { S.seen.add(id); });
+      if (!S.unavailable) S.seen = new Set(ids);
       Object.keys(S.rejecting).forEach(function (id) { if (!find(id)) delete S.rejecting[id]; });
       Object.keys(S.errors).forEach(function (id) { if (!find(id)) delete S.errors[id]; });
       badge();
-      if (fresh.length) toastShow(fresh);
-      else if (S.toast && !find(S.toast.id)) toastHide();
+      if (arrivals.length || fresh.length) toastShow(arrivals.length ? arrivals : fresh, arrivals.length > 0, arrivals.length + fresh.length);
+      else if (S.toast && !(S.toast.approval ? pending.has(S.toast.id) : find(S.toast.id))) toastHide();
       drawPop();
     }
 
@@ -179,45 +209,47 @@
     function badge() {
       var b = ensureBadge();
       if (!b) return;
-      var n = S.list.length;
-      var text = n ? wsTn("js.http_auth.requests.badge", n) : "";
+      var n = S.list.length + S.approvals.length;
+      var text = S.approvals.length ? tr("js.http_auth.approval.badge", n) : n ? wsTn("js.http_auth.requests.badge", n) : "";
       if (b.textContent !== text) b.textContent = text;
       if (b.hidden !== !n) b.hidden = !n;
       b.setAttribute("aria-expanded", String(!!S.pop));
     }
 
     // --- arrival toast ------------------------------------------------------------
-    function toastShow(ids) {
+    function toastShow(ids, approval, total) {
       toastHide();
-      var id = ids[ids.length - 1], r = find(id);
+      var id = ids[ids.length - 1];
+      var r = approval ? S.approvals.find(function (a) { return a.approval_id === id; }) : find(id);
       if (!r) return;
       var x = r.recipe || {};
       var t = mk("div", "d-hire-toast d-hq-toast");
       t.setAttribute("role", "status");
       t.setAttribute("aria-live", "polite");
       t.setAttribute("data-ws-dom-exclude", "1");
-      t.setAttribute("data-hq-id", id);
+      t.setAttribute(approval ? "data-hq-approval" : "data-hq-id", id);
       var hd = put(t, mk("div", "d-hire-toast-hd"));
       var title = put(hd, mk("b", "d-hire-toast-title"));
-      tr(M.isMutation(r) ? "js.http_auth.requests.toast.title_mutation" : "js.http_auth.requests.toast.title", "\uE000").split("\uE000").forEach(function (part, i) {
+      if (approval) title.textContent = tr("js.http_auth.approval.title");
+      else tr(M.isMutation(r) ? "js.http_auth.requests.toast.title_mutation" : "js.http_auth.requests.toast.title", "\uE000").split("\uE000").forEach(function (part, i) {
         if (i) putRequester(title, r.requester);
         put(title, doc.createTextNode(part));
       });
-      if (ids.length > 1) put(hd, mk("span", "d-hire-toast-more", wsTn("js.http_auth.requests.toast.more", ids.length - 1)));
+      if (total > 1) put(hd, mk("span", "d-hire-toast-more", wsTn("js.http_auth.requests.toast.more", total - 1)));
       var x1 = put(hd, btn("d-hire-x", "×", toastHide));
       x1.setAttribute("aria-label", tr("js.http_auth.requests.close"));
-      put(t, mk("div", "d-hire-toast-line", M.snippet((r.domain || x.target_url || "") + " · " + (x.slot || ""), TOAST_LINE_MAX)));
+      put(t, mk("div", "d-hire-toast-line", approval ? r.requester : M.snippet((r.domain || x.target_url || "") + " · " + (x.slot || ""), TOAST_LINE_MAX)));
       var acts = put(t, mk("div", "d-hq-toast-acts"));
       var rv = put(acts, btn("d-hire-toast-review", tr("js.http_auth.requests.toast.review"), function (e) {
         if (!e || !e.isTrusted) return;
         toastHide();
-        openPop(S.badge, id);
+        openPop(S.badge, id, approval);
       }));
       rv.setAttribute("data-hq-act", "toast-review");
       var later = put(acts, btn("d-hire-toast-review d-hq-later", tr("js.http_auth.requests.card.later"), toastHide));
       later.setAttribute("data-hq-act", "toast-later");
       doc.body.appendChild(t);
-      S.toast = {el: t, id: id};
+      S.toast = {el: t, id: id, approval: approval};
       S.toastTimer = env.setTimeout(toastHide, TOAST_MS);
     }
     function toastHide() {
@@ -228,7 +260,7 @@
     }
 
     // --- queue popover --------------------------------------------------------------
-    function openPop(anchor, focusId) {
+    function openPop(anchor, focusId, approval) {
       closePop(false);
       var p = mk("div", "d-hq-pop");
       p.setAttribute("role", "dialog");
@@ -236,18 +268,22 @@
       p.setAttribute("data-ws-dom-exclude", "1");
       p.tabIndex = -1;
       var hd = put(p, mk("div", "d-hq-pop-hd"));
-      put(hd, mk("b", "d-hq-pop-title", tr("js.http_auth.requests.title")));
-      put(hd, mk("span", "d-hq-pop-sub", tr("js.http_auth.requests.sub")));
+      var title = put(hd, mk("b", "d-hq-pop-title"));
+      var sub = put(hd, mk("span", "d-hq-pop-sub"));
       var x = put(hd, btn("d-hire-x", "×", function () { closePop(true); }));
       x.setAttribute("aria-label", tr("js.http_auth.requests.close"));
       var note = put(p, mk("p", "d-hq-note"));
-      var list = put(p, mk("div", "d-hq-list"));
+      var scroll = put(p, mk("div", "d-hq-list"));
+      var approvals = put(scroll, mk("div", "d-hq-group"));
+      approvals.setAttribute("role", "list");
+      var list = put(scroll, mk("div", "d-hq-group"));
       list.setAttribute("role", "list");
       p.addEventListener("keydown", function (e) {
         if (e.key === "Escape") { e.preventDefault(); closePop(true); }
       });
       doc.body.appendChild(p);
-      S.pop = {el: p, note: note, list: list, anchor: anchor || null, focusId: focusId || "", sig: null, ages: {}};
+      S.pop = {el: p, title: title, sub: sub, note: note, list: list, approvals: approvals, cards: new Map(),
+        anchor: anchor || null, focusId: approval ? "" : focusId, focusApproval: approval ? focusId : "", sig: null, ages: {}};
       badge();
       // Focus the dialog first so drawPop can move focus onto the card the
       // toast asked for.
@@ -267,12 +303,21 @@
     function drawPop() {
       var P = S.pop;
       if (!P) return;
+      var hasApprovals = S.approvals.length > 0;
+      var title = tr(hasApprovals ? "js.http_auth.approval.queue" : "js.http_auth.requests.title");
+      if (P.title.textContent !== title) {
+        P.title.textContent = title;
+        P.el.setAttribute("aria-label", title);
+        P.sub.textContent = tr(hasApprovals ? "js.http_auth.approval.hint" : "js.http_auth.requests.sub");
+      }
       var text = S.failure ? tr("js.http_auth.requests.load_failed", errText(S.failure))
+        : S.unavailable ? tr("js.http_auth.modal.err.requests_unavailable")
         : !S.loaded ? tr("js.http_auth.requests.loading")
-        : !S.list.length ? tr("js.http_auth.requests.empty") : "";
+        : !S.list.length && !hasApprovals ? tr("js.http_auth.requests.empty") : "";
       if (P.note.textContent !== text) P.note.textContent = text;
       P.note.hidden = !text;
-      P.note.setAttribute("role", S.failure ? "alert" : "status");
+      P.note.setAttribute("role", S.failure || S.unavailable ? "alert" : "status");
+      drawApprovals(P);
       var sig = M.requestSig(S.list) + "\n" + JSON.stringify(S.rejecting) + JSON.stringify(S.errors) +
         JSON.stringify(S.list.map(function (r) { return requesterLabel(r.requester); }));
       if (sig === P.sig) {
@@ -295,6 +340,117 @@
         if (target) P.focusId = "";
       }
       if (target && target.focus) target.focus();
+    }
+
+    // Broker IDs identify immutable requests. Keep unrelated cards mounted
+    // during polls, decisions and changes to the separate proposal list.
+    function drawApprovals(P) {
+      var pending = new Set(S.approvals.map(function (a) { return a.approval_id; }));
+      P.cards.forEach(function (entry, id) {
+        if (pending.has(id)) return;
+        if (entry.el.contains(doc.activeElement)) P.el.focus();
+        P.approvals.removeChild(entry.el);
+        P.cards.delete(id);
+      });
+      S.approvals.forEach(function (a, index) {
+        var id = a.approval_id, entry = P.cards.get(id);
+        if (!entry) {
+          entry = approvalCard(a);
+          P.cards.set(id, entry);
+          P.approvals.insertBefore(entry.el, P.approvals.children[index] || null);
+        }
+        var busy = S.deciding.has(id);
+        if (entry.allow.disabled !== busy) {
+          if (busy && entry.el.contains(doc.activeElement)) entry.el.focus();
+          entry.allow.disabled = entry.deny.disabled = busy;
+          entry.el.setAttribute("aria-busy", String(busy));
+        }
+        var failed = S.decisionErrors.has(id);
+        if (failed !== !entry.error.hidden) {
+          entry.error.hidden = !failed;
+          entry.error.textContent = failed ? tr("js.http_auth.approval.failed") : "";
+        }
+        if (id === P.focusApproval) {
+          P.focusApproval = "";
+          entry.el.focus();
+        }
+      });
+    }
+
+    function approvalCard(a) {
+      var id = a.approval_id, f = a.facts;
+      var c = mk("article", "d-hq-card d-hq-approval");
+      c.tabIndex = -1;
+      c.setAttribute("role", "listitem");
+      c.setAttribute("data-approval-id", id);
+      c.setAttribute("data-ws-dom-exclude", "1");
+      var hd = put(c, mk("div", "d-hq-hd"));
+      put(hd, mk("strong", "d-hq-title", tr("js.http_auth.approval.title")));
+      put(hd, mk("span", "d-hq-q", tr("js.http_auth.modal.lock.requester")));
+      put(hd, mk("code", "d-hq-who-id", a.requester));
+      put(hd, mk("span", "d-hq-q", tr("js.http_auth.approval.id")));
+      put(hd, mk("code", "d-hq-chip", id));
+      if (a.label) {
+        var label = put(c, mk("div", "d-hq-meta"));
+        put(label, mk("span", "d-hq-q", tr("js.http_auth.approval.label")));
+        put(label, mk("bdi", "d-hq-who-label", a.label));
+      }
+      var row = put(c, mk("div", "d-hq-target"));
+      put(row, mk("code", "d-hq-pill d-hq-tech", f.method));
+      put(row, mk("code", "d-hq-url", f.target));
+      if (f.target.startsWith("http:")) put(row, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.lan")));
+      var meta = put(c, mk("div", "d-hq-meta"));
+      put(meta, mk("bdi", "d-hq-slot", tr("js.http_auth.store.slot", f.slot_name)));
+      put(meta, mk("span", "d-hq-q", tr("js.http_auth.modal.lock.slot_id")));
+      put(meta, mk("code", "d-hq-chip", f.slot_id));
+      put(meta, mk("span", "", tr("js.http_auth.approval.generation", f.generation)));
+      var sizes = put(c, mk("div", "d-hq-meta"));
+      put(sizes, mk("span", "", tr("js.http_auth.approval.bytes", f.body_bytes, f.file_bytes)));
+      put(sizes, mk("span", "d-hq-pill", tr(f.has_query ? "js.http_auth.approval.query" : "js.http_auth.approval.no_query")));
+      put(sizes, mk("span", "d-hq-pill", tr(f.has_headers ? "js.http_auth.approval.headers" : "js.http_auth.approval.no_headers")));
+      var digest = put(c, mk("div", "d-hq-meta"));
+      put(digest, mk("span", "d-hq-q", tr("js.http_auth.approval.digest")));
+      put(digest, mk("code", "d-hq-chip d-hq-digest", a.digest));
+      if (f.metadata_unavailable) put(c, mk("p", "d-hq-interrupted", tr("js.http_auth.delegation.unavailable")));
+      var error = put(c, mk("p", "d-hq-err"));
+      error.setAttribute("role", "alert");
+      error.hidden = true;
+      var actions = put(c, mk("div", "d-hq-acts"));
+      function action(approve) {
+        var text = tr(approve ? "js.http_auth.approval.allow" : "js.http_auth.approval.deny");
+        var b = put(actions, btn("d-hq-btn" + (approve ? " d-hq-pri" : ""), text, function (e) {
+          if (!e || !e.isTrusted || !S.pop || !S.pop.approvals.contains(c) || !S.started || !visible() || !isLocalViewer(win, doc)) return;
+          decide(id, approve);
+        }));
+        b.setAttribute("data-hq-key", (approve ? "approve:" : "deny:") + id);
+        return b;
+      }
+      return {el: c, error: error, allow: action(true), deny: action(false)};
+    }
+
+    function decide(id, approve) {
+      if (S.deciding.has(id)) return;
+      S.deciding.add(id);
+      S.decisionErrors.delete(id);
+      drawPop();
+      function finish(failed) {
+        S.deciding.delete(id);
+        S.gen++; // Ignore a poll that began before this decision.
+        if (failed) {
+          if (S.approvals.some(function (a) { return a.approval_id === id; })) S.decisionErrors.add(id);
+        } else {
+          S.approvals = S.approvals.filter(function (a) { return a.approval_id !== id; });
+          if (S.toast && S.toast.approval && S.toast.id === id) toastHide();
+        }
+        if (!S.started) return;
+        badge();
+        drawPop();
+        load();
+      }
+      request("approval-nonce", {approval_id: id}).then(function (reg) {
+        if (typeof reg.nonce !== "string" || !reg.nonce) throw new Error("invalid_nonce");
+        return request("decide", {approval_id: id, approve: approve, nonce: reg.nonce});
+      }).then(function () { finish(false); }, function () { finish(true); });
     }
 
     function card(r) {
@@ -384,9 +540,10 @@
         return request("reject", {request_id: id, nonce: reg && reg.nonce});
       }).then(function () {
         delete S.rejecting[id];
+        S.gen++;
         S.list = S.list.filter(function (r) { return r.id !== id; });
         badge();
-        if (S.toast && S.toast.id === id) toastHide();
+        if (S.toast && !S.toast.approval && S.toast.id === id) toastHide();
         drawPop();
         load();
         return true;
@@ -402,19 +559,26 @@
     function visible() { return doc.visibilityState !== "hidden"; }
     function startPoll() {
       if (S.poll || S.off || !visible()) return;
-      S.poll = env.setInterval(load, POLL_MS);
+      S.poll = env.setInterval(function () { if (!S.loading) load(); }, POLL_MS);
     }
     function stopPoll() {
       if (S.poll) env.clearInterval(S.poll);
       S.poll = 0;
     }
+    function suspend() {
+      stopPoll();
+      toastHide();
+      S.gen++;
+      S.reload = false;
+    }
     function onVisibility() {
-      if (!visible()) { stopPoll(); return; }
+      if (!visible()) { suspend(); return; }
       load();
       startPoll();
     }
     function onChanged(e) {
       var d = e && e.detail || {};
+      S.gen++;
       if (d.request_id) { delete S.rejecting[d.request_id]; delete S.errors[d.request_id]; }
       load();
     }
@@ -430,8 +594,7 @@
       },
       stop: function () {
         S.started = false;
-        stopPoll();
-        toastHide();
+        suspend();
         closePop(false);
         win.removeEventListener("ws:http-auth-changed", onChanged);
         doc.removeEventListener("visibilitychange", onVisibility);

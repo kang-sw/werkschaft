@@ -6,7 +6,8 @@
  * rotate. Deletion is an inline strip with a 1.5s hold-confirm bar that only
  * fires from a trusted pointer or key gesture; it mints a single-use nonce
  * (POST registrations {slot_id}) and posts delete. The linked OpenRouter slot
- * is read-only and links to Account. Rules come from window.WsHTTPAuthModel
+ * links to Account for key edits. Delegation is a separate owner setting
+ * even for that linked slot. Rules come from window.WsHTTPAuthModel
  * (frontend/src/http-auth-requests-model.ts); without it the section stays
  * hidden. Loaded before dashboard-settings.js. */
 (function () {
@@ -27,7 +28,10 @@
     var doc = win.document;
     var fetchFn = ctx.fetch || function (url, opts) { return win.fetch(url, opts); };
     var now = ctx.now || function () { return Date.now(); };
-    var state = {filter: "all", query: "", slots: null, failure: "", notice: "", deleting: "", busy: "", delError: "", gen: 0, open: false, flash: ""};
+    var state = {
+      filter: "all", query: "", slots: null, failure: "", notice: "", deleting: "", busy: "", delError: "",
+      gen: 0, open: false, flash: "", delegation: null, toggling: false, toggleError: ""
+    };
 
     var root = el("div", "hs-store");
     root.setAttribute("data-http-auth-store", "");
@@ -100,6 +104,7 @@
           if (gen !== state.gen) return;
           if (res.ok && body && Array.isArray(body.slots)) {
             state.slots = body.slots;
+            state.delegation = body.delegation;
             state.failure = "";
           } else {
             state.failure = M.errorCode(res.status, body);
@@ -145,7 +150,7 @@
         showStatus(state.failure ? tr("js.http_auth.store.load_failed", errText(state.failure)) : tr("js.http_auth.store.loading"), !!state.failure);
         return;
       }
-      showStatus(state.failure ? tr("js.http_auth.store.load_failed", errText(state.failure)) : state.notice, !!state.failure);
+      showStatus(state.failure ? tr("js.http_auth.store.load_failed", errText(state.failure)) : state.toggleError || state.notice, !!(state.failure || state.toggleError));
       var rows = M.visibleSlots(state.slots, state.filter, state.query, methodLabel);
       if (!rows.length) {
         put(list, el("div", "hs-empty", tr(state.slots.length ? "js.http_auth.store.no_match" : "js.http_auth.store.empty")));
@@ -230,6 +235,9 @@
         clash.setAttribute("data-hs-same", String(same.length));
       }
 
+      var policy = state.failure ? null : M.delegationFor(state.delegation, s.id);
+      if (policy !== null) put(main, delegationControl(s, policy));
+
       var rot = tr(ROTATE_KEYS[M.rotateKind(s)]);
       var actions = put(row, el("div", "hs-row-acts"));
       actions.setAttribute("data-ws-dom-exclude", "1");
@@ -255,6 +263,47 @@
       }
       if (state.deleting === s.id && !linked) row.append(deleteStrip(s, t));
       return row;
+    }
+
+    function delegationControl(s, policy) {
+      var wrap = el("div", "hs-delegation");
+      wrap.setAttribute("data-ws-dom-exclude", "1");
+      var unavailable = policy === "unavailable";
+      var label = tr("js.http_auth.delegation.label");
+      var toggle = put(wrap, ctx.button("hs-delegate", label, function (e) {
+        if (!e || !e.isTrusted || !state.open || !list.contains(toggle) || toggle.disabled || state.toggling) return;
+        setDelegation(s.id, !policy);
+      }));
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("data-hs-key", "delegable:" + s.id);
+      toggle.setAttribute("aria-checked", String(!unavailable && policy === true));
+      toggle.setAttribute("aria-label", label + " · " + s.slot + " · " + s.target_url);
+      toggle.disabled = unavailable || state.toggling;
+      var help = tips.create(doc, tr("js.http_auth.delegation.help"), label);
+      put(wrap, help.el);
+      toggle.setAttribute("aria-describedby", help.q.getAttribute("aria-describedby"));
+      if (unavailable) put(wrap, pill("warn", tr("js.http_auth.delegation.unavailable")));
+      return wrap;
+    }
+
+    function setDelegation(id, enabled) {
+      state.toggling = true;
+      state.notice = state.toggleError = "";
+      showStatus("", false);
+      list.querySelectorAll(".hs-delegate").forEach(function (b) { b.disabled = true; });
+      // Read back even on a failed write. A lost response cannot tell us
+      // whether the setting changed, and the credential itself stays untouched.
+      function finish(failed) {
+        state.toggling = false;
+        if (!state.open) return;
+        state.toggleError = failed ? tr("js.http_auth.delegation.failed") : "";
+        state.delegation = null;
+        return load();
+      }
+      post("delegation-nonce", {slot_id: id}).then(function (reg) {
+        if (typeof reg.nonce !== "string" || !reg.nonce) throw new Error("invalid_nonce");
+        return post("delegation", {slot_id: id, delegable: enabled, nonce: reg.nonce});
+      }).then(function () { return finish(false); }, function () { return finish(true); });
     }
 
     function deleteStrip(s, t) {
@@ -329,6 +378,7 @@
       }).then(function () {
         state.busy = "";
         state.deleting = "";
+        state.toggleError = "";
         state.notice = tr("js.http_auth.store.deleted", s.slot);
         return load();
       }, function (err) {
@@ -341,6 +391,7 @@
     function onChanged(e) {
       var d = e && e.detail || {};
       state.flash = d.slot && d.slot.id ? d.slot.id : "";
+      state.toggleError = "";
       state.notice = "";
       if (state.open) load();
     }
@@ -365,6 +416,8 @@
         state.deleting = "";
         state.busy = "";
         state.gen++;
+        state.toggleError = "";
+        state.delegation = null;
         win.removeEventListener("ws:http-auth-changed", onChanged);
       },
       destroy: function () { this.teardown(); }

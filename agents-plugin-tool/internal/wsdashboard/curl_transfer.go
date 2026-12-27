@@ -28,7 +28,7 @@ var (
 )
 
 // curlTransfer is one request pinned to its target and slot. Everything except
-// ran and injected is fixed by prepareCurlTransfer, so check may run beside run.
+// the atomics is fixed by prepareCurlTransfer, so check may run beside run.
 type curlTransfer struct {
 	session CurlSession
 	req     CurlRequest
@@ -46,8 +46,10 @@ type curlTransfer struct {
 	audit     CurlAudit
 	redact    func(string) string
 
-	ran      atomic.Bool
-	injected atomic.Bool // the credential was read; its generation is final
+	preflighted atomic.Bool
+	payload     atomic.Pointer[curlPayload] // approved bytes that run sends
+	ran         atomic.Bool
+	injected    atomic.Bool // the credential was read; its generation is final
 }
 
 // prepareCurlTransfer validates req and pins the slot. It opens no session
@@ -194,6 +196,31 @@ func (x *curlTransfer) failure(fallback error) error {
 	return curlManagedFailure(x.target, fallback)
 }
 
+// payloadError explains a failed payload; authorize is the check it ran under.
+func (x *curlTransfer) payloadError(ctx context.Context, err error, authorize func() error) error {
+	if curlContextEnded(ctx) {
+		return curlContextError(ctx)
+	}
+	if denied := authorize(); denied != nil {
+		return x.label(denied)
+	}
+	return curlSafePayloadError(err)
+}
+
+// takePayload returns what run sends. An approved transfer sends the bytes its
+// preflight prepared and never opens the files again.
+func (x *curlTransfer) takePayload(ctx context.Context, work CurlSession) (*curlPayload, error) {
+	if !x.needsApproval() {
+		return prepareCurlPayload(ctx, work, x.req)
+	}
+	p := x.payload.Swap(nil)
+	if p == nil {
+		return nil, errHTTPAuthNotApproved
+	}
+	p.session = work
+	return p, nil
+}
+
 // run performs the transfer. Its deadline starts here, not at preparation.
 func (x *curlTransfer) run(ctx context.Context) (out CurlResponse, audit CurlAudit, err error) {
 	started := time.Now()
@@ -234,15 +261,9 @@ func (x *curlTransfer) run(ctx context.Context) (out CurlResponse, audit CurlAud
 	work := x.session
 	work.Authorize = x.authorize
 	network, target := x.network, x.target
-	p, prepErr := prepareCurlPayload(ctx, work, x.req)
+	p, prepErr := x.takePayload(ctx, work)
 	if prepErr != nil {
-		if curlContextEnded(ctx) {
-			return out, audit, curlContextError(ctx)
-		}
-		if err := x.authorize(); err != nil {
-			return out, audit, x.label(err)
-		}
-		return out, audit, curlSafePayloadError(prepErr)
+		return out, audit, x.payloadError(ctx, prepErr, x.authorize)
 	}
 	defer p.close()
 	if curlContextEnded(ctx) {
@@ -254,9 +275,7 @@ func (x *curlTransfer) run(ctx context.Context) (out CurlResponse, audit CurlAud
 	}
 	request.Header = x.headers
 	request.ContentLength = p.size
-	if p.contentType != "" && (request.Header.Get("Content-Type") == "" || strings.HasPrefix(p.contentType, "multipart/")) {
-		request.Header.Set("Content-Type", p.contentType)
-	}
+	p.setContentType(request.Header)
 	if target != nil {
 		// Caller and generated headers and the query are final here; a value
 		// at the slot's injection point is refused before any secret is read.

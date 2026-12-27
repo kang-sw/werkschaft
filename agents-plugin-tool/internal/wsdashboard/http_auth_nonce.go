@@ -9,20 +9,36 @@ import (
 )
 
 const (
-	// httpAuthNonceMax bounds outstanding registration nonces; minting past
-	// it evicts the oldest, so an abandoned form never pins memory.
+	// httpAuthNonceMax bounds outstanding nonces of every action; minting
+	// past it evicts the oldest, so an abandoned form never pins memory.
 	httpAuthNonceMax = 32
 	// httpAuthNonceTTL is how long the owner may take to fill one form.
 	httpAuthNonceTTL = 10 * time.Minute
 	httpAuthNonceLen = 24
 )
 
-// httpAuthNonceIntent is what one registration nonce authorizes: a decision
-// on one owner request (RequestID set), or a save or delete of one stored
-// slot (SlotID set), or a new slot (both empty). Requester and Target come
-// from the trusted request record; Generation is the target slot's
-// generation when the nonce was minted (0 for a new or missing slot).
+// httpAuthNonceAction separates the owner's writes: a nonce minted for one
+// action never authorizes another.
+type httpAuthNonceAction uint8
+
+const (
+	// httpAuthNonceRegistration covers save, delete, reject, and sign-in.
+	httpAuthNonceRegistration httpAuthNonceAction = iota
+	httpAuthNonceDelegation
+	httpAuthNonceApproval
+)
+
+// httpAuthNonceIntent is what one nonce authorizes. A registration nonce is a
+// decision on one owner request (RequestID set), or a save or delete of one
+// stored slot (SlotID set), or a new slot (both empty). Requester and Target
+// come from the trusted request record; Generation is the target slot's
+// generation when the nonce was minted (0 for a new or missing slot). A
+// delegation nonce binds SlotID at Generation and Change, and an approval
+// nonce binds ApprovalID.
 type httpAuthNonceIntent struct {
+	Action     httpAuthNonceAction
+	ApprovalID string
+	Change     uint64
 	RequestID  string
 	SlotID     string
 	Requester  string
@@ -37,7 +53,7 @@ type httpAuthNonce struct {
 }
 
 // httpAuthNonceStore is the in-memory, bounded, single-use nonce set behind
-// the owner's registration forms. Nonces never persist: a daemon restart
+// the owner's forms and decisions. Nonces never persist: a daemon restart
 // invalidates every open form, which must then mint a fresh nonce.
 type httpAuthNonceStore struct {
 	mu      sync.Mutex

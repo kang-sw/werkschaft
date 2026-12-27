@@ -14,7 +14,7 @@ import (
 
 // The owner's HTTP auth routes. Every route answers only a browser on this
 // machine; every write also needs the dashboard origin and a single-use
-// registration nonce. Responses carry slot metadata and request recipes but
+// nonce minted for that action. Responses carry slot metadata and request recipes but
 // never a secret, and errors are a fixed {"error": code} without detail.
 // ws/daemon.curl refuses the whole prefix for every method.
 const (
@@ -132,6 +132,10 @@ func (d *Daemon) handleHTTPAuth(w http.ResponseWriter, r *http.Request) {
 		"oauth/device/start": d.httpAuthOAuthStart(wshttpauth.ForgeGitHub),
 		"oauth/pkce/start":   d.httpAuthOAuthStart(wshttpauth.ForgeGitLab),
 		"oauth/cancel":       d.httpAuthOAuthCancel,
+		"delegation-nonce":   d.httpAuthDelegationNonce,
+		"delegation":         d.httpAuthDelegationSet,
+		"approval-nonce":     d.httpAuthApprovalNonce,
+		"decide":             d.httpAuthApprovalDecide,
 	}
 	read, isRead := reads[sub]
 	write, isWrite := writes[sub]
@@ -202,6 +206,8 @@ func (d *Daemon) httpAuthService() (*HTTPAuth, error) {
 	return d.httpAuth, nil
 }
 
+// httpAuthWriterOf returns the slot writer every owner save and delete uses.
+// Its writes end the approvals of the slot they change.
 func (d *Daemon) httpAuthWriterOf() (*HTTPAuth, httpAuthWriter, error) {
 	a, err := d.httpAuthService()
 	if err != nil {
@@ -211,7 +217,7 @@ func (d *Daemon) httpAuthWriterOf() (*HTTPAuth, httpAuthWriter, error) {
 	if !ok {
 		return nil, nil, httpAuthFail(http.StatusServiceUnavailable, "http_auth_unavailable")
 	}
-	return a, writer, nil
+	return a, httpAuthTrackedWriter{writer: writer, a: a}, nil
 }
 
 // httpAuthStoreError maps a store read failure; a missing slot stays
@@ -235,12 +241,20 @@ func (d *Daemon) httpAuthSlotsView() (any, error) {
 	if slots == nil {
 		slots = []wshttpauth.Slot{}
 	}
-	return map[string]any{"slots": slots}, nil
+	return map[string]any{"slots": slots, "delegation": a.delegationViews(slots)}, nil
 }
 
+// httpAuthRequestsView lists the durable secret requests beside the in-memory
+// approval queue. An unreadable request store must not hide approvals, which
+// expire within minutes: while any wait, the answer is an empty request list
+// marked unavailable instead of the plain failure.
 func (d *Daemon) httpAuthRequestsView() (any, error) {
+	approvals := d.httpAuthPendingApprovals()
 	pending, err := d.PendingHTTPAuthProposals()
 	if err != nil {
+		if len(approvals) > 0 {
+			return map[string]any{"requests": []HTTPAuthProposal{}, "requests_unavailable": true, "approvals": approvals}, nil
+		}
 		if errors.Is(err, errHTTPAuthRequestsUnavailable) {
 			return nil, err
 		}
@@ -249,7 +263,7 @@ func (d *Daemon) httpAuthRequestsView() (any, error) {
 	if pending == nil {
 		pending = []HTTPAuthProposal{}
 	}
-	return map[string]any{"requests": pending}, nil
+	return map[string]any{"requests": pending, "approvals": approvals}, nil
 }
 
 func (d *Daemon) pendingHTTPAuthProposal(id string) (HTTPAuthProposal, error) {
@@ -375,11 +389,24 @@ func interactiveOAuth(method string) bool {
 	return method == wshttpauth.Device || method == wshttpauth.PKCE
 }
 
-// consumeHTTPAuthNonce spends nonce and requires it to have been minted for
-// exactly requestID and slotID.
-func (d *Daemon) consumeHTTPAuthNonce(nonce, requestID, slotID string) (httpAuthNonceIntent, error) {
+// consumeHTTPAuthIntent spends nonce and requires it to have been minted for
+// action.
+func (d *Daemon) consumeHTTPAuthIntent(nonce string, action httpAuthNonceAction) (httpAuthNonceIntent, error) {
 	intent, ok := d.httpAuthNonces.consume(nonce)
-	if !ok || intent.RequestID != requestID || intent.SlotID != slotID {
+	if !ok || intent.Action != action {
+		return httpAuthNonceIntent{}, httpAuthFail(http.StatusForbidden, "invalid_nonce")
+	}
+	return intent, nil
+}
+
+// consumeHTTPAuthNonce spends a registration nonce and requires it to have
+// been minted for exactly requestID and slotID.
+func (d *Daemon) consumeHTTPAuthNonce(nonce, requestID, slotID string) (httpAuthNonceIntent, error) {
+	intent, err := d.consumeHTTPAuthIntent(nonce, httpAuthNonceRegistration)
+	if err != nil {
+		return httpAuthNonceIntent{}, err
+	}
+	if intent.RequestID != requestID || intent.SlotID != slotID {
 		return httpAuthNonceIntent{}, httpAuthFail(http.StatusForbidden, "invalid_nonce")
 	}
 	return intent, nil
@@ -576,8 +603,11 @@ func (d *Daemon) httpAuthReject(w http.ResponseWriter, r *http.Request) (any, er
 	if body.RequestID == "" {
 		return nil, httpAuthFail(http.StatusBadRequest, "request_required")
 	}
-	intent, ok := d.httpAuthNonces.consume(body.Nonce)
-	if !ok || intent.RequestID != body.RequestID {
+	intent, err := d.consumeHTTPAuthIntent(body.Nonce, httpAuthNonceRegistration)
+	if err != nil {
+		return nil, err
+	}
+	if intent.RequestID != body.RequestID {
 		return nil, httpAuthFail(http.StatusForbidden, "invalid_nonce")
 	}
 	p, err := d.RejectHTTPAuthProposal(body.RequestID)

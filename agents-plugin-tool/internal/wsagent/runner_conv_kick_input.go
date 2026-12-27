@@ -519,7 +519,7 @@ func (c *conv) kickInput() {
 					text = cmd.Line()
 				}
 			}
-			c.passiveTook = nil
+			c.passiveTook, c.restartDenialTook = nil, false
 			if ordinary {
 				text = c.turnInput(text)
 			}
@@ -538,7 +538,7 @@ func (c *conv) kickInput() {
 		// tried; a failed send clears turn below, and the loop step's sync
 		// drops it. A refused input never sets turn, so it never joins.
 		c.syncAwake()
-		c.passiveTook = nil
+		c.passiveTook, c.restartDenialTook = nil, false
 		if cmd == nil {
 			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n")))
 		} else if text, ok := c.playbookTurn(*cmd); ok {
@@ -571,6 +571,7 @@ func (c *conv) kickInput() {
 		if committed {
 			c.passive.ack(c.passiveTook)
 			c.passiveTook = nil
+			c.restartDenialAccepted()
 		}
 		if errors.Is(err, errDurableStopping) {
 			return
@@ -698,6 +699,7 @@ func (c *conv) kickInput() {
 		}
 		c.passive.ack(c.passiveTook)
 		c.passiveTook = nil
+		c.restartDenialAccepted()
 		if !c.compactNudge.standalone {
 			c.consumeCompactionNudge()
 		}

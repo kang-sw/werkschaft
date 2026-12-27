@@ -262,7 +262,8 @@ func newCurlE2EFixture(t *testing.T, stage ...func(*wshttpauth.Store)) *curlE2EF
 		SlotAuthPreflight: func(string, string) error { return nil },
 		WSMCP:             func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
 	})
-	f.daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: home, Agents: f.runner, ScratchCapture: true, PollInterval: time.Hour})
+	f.daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: home, Agents: f.runner, ScratchCapture: true, PollInterval: time.Hour,
+		Credentials: wscred.NewStore(filepath.Join(home, "credentials.json"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -930,15 +931,17 @@ func TestCurlE2EAuthorityMatrix(t *testing.T) {
 	})
 }
 
-// A writable subagent reaches loopback services but no stored credential and
-// never the daemon itself. A refused slot leaves no job behind.
+// A writable subagent reaches loopback services and never the daemon itself. A
+// request that needs a stored credential waits for an approval and leaves no job.
 func TestCurlE2EChildNetworkAndSlots(t *testing.T) {
 	secret := curlSyntheticSlot(t, "stored")
 	slotted := newCurlE2EUpstream(t)
 	ids := map[string]string{}
 	f := newCurlE2EFixture(t, func(store *wshttpauth.Store) {
-		for name, visibility := range map[string]string{"shared": wshttpauth.DefaultShared, "explicit": wshttpauth.ExplicitGrant} {
-			slot, err := store.Save(wshttpauth.Slot{Name: name, TargetURL: slotted.URL + "/" + name + "/", AllowHTTPPlaintext: true,
+		for name, visibility := range map[string]string{"shared": wshttpauth.DefaultShared, "explicit": wshttpauth.ExplicitGrant,
+			"twin": wshttpauth.DefaultShared, "twin-2": wshttpauth.DefaultShared} {
+			target := slotted.URL + "/" + strings.TrimSuffix(name, "-2") + "/"
+			slot, err := store.Save(wshttpauth.Slot{Name: name, TargetURL: target, AllowHTTPPlaintext: true,
 				Visibility: visibility, Method: wshttpauth.Bearer}, wshttpauth.Material{Value: wscred.NewSecret(secret)})
 			if err != nil {
 				t.Fatal(err)
@@ -959,37 +962,77 @@ func TestCurlE2EChildNetworkAndSlots(t *testing.T) {
 			}
 		}
 
-		rows := len(f.audit.curl())
-		refusals := []map[string]any{
+		// Each request that needs one stored slot waits for an approval. A
+		// repeat of the same request joins the one already waiting.
+		rows, asked := len(f.audit.curl()), 0
+		approvals := map[string]string{}
+		for _, args := range []map[string]any{
 			{"url": slotted.URL + "/shared/x"},
 			{"url": slotted.URL + "/shared/x", "slot": ids["shared"]},
 			{"url": slotted.URL + "/explicit/x"},
 			{"url": slotted.URL + "/explicit/x", "slot": "explicit"},
 			{"url": "https://openrouter.ai/api/v1/models"},
 			{"domain": "openrouter", "path": "/api/v1/models"},
+		} {
+			target, _ := args["url"].(string)
+			if args["domain"] != nil {
+				target = "https://openrouter.ai/api/v1/models"
+			}
+			for _, async := range []bool{false, true} {
+				args := maps.Clone(args)
+				args["async"] = async
+				got := child.ok(t, via, curlTool, args)
+				if got.State != wsagent.CurlJobPending || got.ApprovalID == "" || got.JobID != "" || got.Status != 0 || got.Body != "" || got.Error != "" {
+					t.Fatalf("%v: %+v", args, got)
+				}
+				if first := approvals[target]; first != "" && first != got.ApprovalID {
+					t.Fatalf("%v opened a second approval %s beside %s", args, got.ApprovalID, first)
+				}
+				approvals[target] = got.ApprovalID
+				asked++
+			}
+		}
+		if distinct := slices.Compact(slices.Sorted(maps.Values(approvals))); len(approvals) != 3 || len(distinct) != 3 {
+			t.Fatalf("approvals: %v", approvals)
+		}
+		if jobs := child.ok(t, via, curlListTool, nil).Jobs; len(jobs) != 0 {
+			t.Fatalf("pending requests left jobs: %+v", jobs)
+		}
+		pending := f.audit.curl()[rows:]
+		if len(pending) != 2*asked {
+			t.Fatalf("%d pending rows, want %d", len(pending), 2*asked)
+		}
+		for _, ev := range pending {
+			if ev.Meta["state"] != wsagent.CurlJobPending || ev.Meta["approval_id"] == nil || ev.Meta["curl_job_id"] != nil {
+				t.Fatalf("pending audit: %+v", ev.Meta)
+			}
+		}
+
+		// Without one certain slot there is nothing to approve.
+		rows = len(f.audit.curl())
+		refusals := []map[string]any{
+			{"url": slotted.URL + "/shared/x", "slot": "missing"},
+			{"url": slotted.URL + "/twin/x"},
 		}
 		for _, args := range refusals {
 			for _, async := range []bool{false, true} {
 				args := maps.Clone(args)
 				args["async"] = async
-				text := child.refused(t, via, curlTool, args, "available only to a top-level lead session")
-				curlE2ENoLeak(t, "refusal", text, "curl_job_id", secret)
+				text := child.refused(t, via, curlTool, args, "no single stored HTTP auth credential can be chosen")
+				curlE2ENoLeak(t, "refusal", text, "curl_job_id", "approval_id", secret)
 			}
-		}
-		if jobs := child.ok(t, via, curlListTool, nil).Jobs; len(jobs) != 0 {
-			t.Fatalf("refused requests left jobs: %+v", jobs)
 		}
 		refused := f.audit.curl()[rows:]
 		if len(refused) != 4*len(refusals) {
 			t.Fatalf("%d refusal rows, want %d", len(refused), 4*len(refusals))
 		}
 		for _, ev := range refused {
-			if ev.Meta["state"] != "refused" || ev.Meta["curl_job_id"] != nil {
+			if ev.Meta["state"] != "refused" || ev.Meta["curl_job_id"] != nil || ev.Meta["approval_id"] != nil {
 				t.Fatalf("refusal audit: %+v", ev.Meta)
 			}
 		}
 		if n := slotted.total(); via == curlE2EDirect && n != 0 {
-			t.Fatalf("a refused request was sent %d times", n)
+			t.Fatalf("an unapproved request was sent %d times", n)
 		}
 
 		// The same shared slot serves the lead, whose explicit one needs a grant.
@@ -1004,7 +1047,7 @@ func TestCurlE2EChildNetworkAndSlots(t *testing.T) {
 		}
 		curlAssertRefused(t, lead.invoke(via, curlTool, map[string]any{"url": slotted.URL + "/explicit/x"}))
 		if slotted.count("/shared/x")+slotted.count("/explicit/x") != 0 {
-			t.Fatal("a refused request was sent")
+			t.Fatal("a pending or refused request was sent")
 		}
 		curlE2ENoLeak(t, "audit", curlE2EJSON(t, f.audit.all()), secret)
 	})

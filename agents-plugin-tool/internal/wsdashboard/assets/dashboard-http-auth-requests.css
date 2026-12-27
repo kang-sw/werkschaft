@@ -16,8 +16,16 @@
 .d-hq-note { margin: 0; padding: 8px; border-radius: 7px; background: var(--wb-muted); color: var(--wb-muted-fg); font-size: 12px; }
 .d-hq-note[role="alert"] { background: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card)); color: var(--wb-fail); }
 .d-hq-note[hidden] { display: none; }
-.d-hq-list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.d-hq-list { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
+.d-hq-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.d-hq-group:empty { display: none; }
+.d-hq-approval { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.d-hq-approval:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
+.d-hq-approval .d-hq-title { color: var(--wb-warn-ink); }
+.d-hq-approval .d-hq-url { direction: ltr; unicode-bidi: isolate; }
+.d-hq-approval .d-hq-digest { user-select: all; }
+.d-hq-approval .d-hq-btn { min-height: 32px; height: auto; white-space: normal; line-height: 1.3; }
 .d-hq-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px 12px; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); }
 .d-hq-card.is-mut { background: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card)); }
 .d-hq-card.is-mut .d-hq-title { color: var(--wb-fail); }
