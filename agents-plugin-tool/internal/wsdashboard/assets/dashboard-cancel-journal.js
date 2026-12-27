@@ -462,6 +462,11 @@
           ids.forEach(function (id) { if (Object.hasOwn(entries, id)) failed.add(id); });
         }
       }
+      // An applied unload entry whose key remains still needs its receipt.
+      if (typeof unloadKeys === "function") unloadKeys(unloadJournalRowPrefix(row)).forEach(function (key) {
+        var entry = readUnloadEntryByKey(key);
+        if (entry && ids.indexOf(entry.id) >= 0 && !removeUnloadJournalKey(key, entry.id)) failed.add(entry.id);
+      });
       return ids.filter(function (id) { return !failed.has(id); });
     } catch (e) { return []; }
   }

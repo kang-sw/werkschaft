@@ -257,7 +257,7 @@
         else txtSeq = Math.max(txtSeq, f.n);
       });
       outbox.push({ id: m.entryID, recoveryID: m.id, recoveryState: m.state, body: m.body,
-        pics: m.pics, tfiles: m.tfiles, back: m.back, own: [], user: lastUserEntry(), paused: true, recoveryRestored: true, row: outboxRow(m) });
+        pics: m.pics, tfiles: m.tfiles, back: m.back, own: [], user: lastUserEntry(), paused: true, recoveryRestored: true, recoveryCommitted: true, row: outboxRow(m) });
     });
     showRecoveredDeliveries();
   }
