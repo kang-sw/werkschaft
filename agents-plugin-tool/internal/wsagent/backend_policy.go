@@ -250,6 +250,9 @@ type LifecyclePolicy struct {
 	LeadCompactionWSOnly bool
 	// WorkerCompactionWSOnly is the worker counterpart (werk).
 	WorkerCompactionWSOnly bool
+	// MaxMCPToolTimeout is the longest one ws MCP tool call may run on this
+	// backend before its harness gives up on it; 0 is unknown or unbounded.
+	MaxMCPToolTimeout time.Duration
 	// SingleHardCompactionSteer stops repeat ToolBoundary hard-compaction
 	// steers once compactHardSteered is set, for backends whose steer injects
 	// a full prompt turn instead of an in-turn steer RPC.
@@ -597,6 +600,20 @@ func LeadCompactionWSOnly(harness string, registries ...map[string]BackendRegist
 		return reg.Lifecycle.LeadCompactionWSOnly
 	}
 	return false
+}
+
+// MaxMCPToolTimeout is the longest ws MCP tool call harness's backend
+// descriptor allows; 0 is unknown or unbounded.
+func MaxMCPToolTimeout(harness string, registries ...map[string]BackendRegistration) time.Duration {
+	for _, regs := range registries {
+		if reg, ok := regs[harness]; ok {
+			return reg.Lifecycle.MaxMCPToolTimeout
+		}
+	}
+	if reg, ok := BuiltinBackendRegistrations()[harness]; ok {
+		return reg.Lifecycle.MaxMCPToolTimeout
+	}
+	return 0
 }
 
 // WorkerCompactionWSOnly reports whether harness's backend descriptor forces

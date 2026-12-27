@@ -16,12 +16,13 @@ type tierMissingTargetGuard struct {
 }
 
 // tierRolesAfterBundleMissingTargetGuards is deliberately limited to the
-// executor, decision, and file-editor: other after-bundle roles
+// executor, decision, prepare, and file-editor: other after-bundle roles
 // (ops-runner, prose-writer) keep their current acceptance of dangling
 // references.
 var tierRolesAfterBundleMissingTargetGuards = []tierMissingTargetGuard{
 	{role: executorTierRole, hint: "store a whiteboard-executor node before referencing it or use @lead.medium directly"},
 	{role: DecisionTierRole, hint: "store a decision node before referencing it"},
+	{role: PrepareTierRole, hint: "store a prepare node before referencing it"},
 	{role: fileEditorTierRole, hint: "store a file-editor node before referencing it or use implement:small directly"},
 }
 
@@ -44,7 +45,7 @@ func MissingGuardedTierTarget(name string, routing TierRouting) bool {
 }
 
 // missingGuardedTarget reports whether target names a guarded after-bundle
-// role (executor, decision, or file-editor) with no stored node or bundle
+// role (executor, decision, prepare, or file-editor) with no stored node or bundle
 // shadowing it, so
 // an older reader could not resolve the reference without a stored node.
 // A packaged parent edge never counts: it already names the built-in node.

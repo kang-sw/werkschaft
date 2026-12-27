@@ -20,7 +20,7 @@ func (r *Resolver) ListScalars(sessionKey, prefix string) ([]ScalarValue, error)
 	winners := map[string]ScalarValue{}
 	add := func(values map[string]string, scope Scope) {
 		for key, value := range values {
-			if !strings.HasPrefix(key, prefix) || (GlobalOnly(key) && scope != ScopeGlobal && scope != ScopeBuiltin) {
+			if !strings.HasPrefix(key, prefix) || (scope != ScopeBuiltin && !ScopeAllowed(key, scope)) {
 				continue
 			}
 			if _, taken := winners[key]; !taken {

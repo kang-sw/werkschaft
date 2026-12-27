@@ -111,6 +111,10 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 			// The ACP multiplexer suffixes ws tool names with a hash of
 			// the server's name, URL and Bearer token.
 			TokenBoundMCPNamespace: true,
+			// A hard cap, not configurable: AGY 1.6.4's ACP FromConfig zeroes
+			// TimeoutSeconds=0, so mcpcore.callToolMCP hardcodes a 180s
+			// context.WithTimeout. Accepted known limit (decision (9731)=a).
+			MaxMCPToolTimeout: 180 * time.Second,
 		},
 		// Native default mode asks before each run_command, and the daemon
 		// refuses it (agy 1.5.14 live probe: native auto and
