@@ -192,6 +192,36 @@
 }
 .tour-lang-tabs button:hover:not([aria-pressed="true"]) { color: var(--wb-fg); }
 
+.tour-cc-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--wb-mfg);
+  flex-wrap: wrap;
+}
+.tour-cc-lbl {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(231, 231, 228, 0.06);
+  color: var(--wb-fg);
+}
+.tour-cc-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--wb-mfg);
+  border: 1px solid transparent;
+}
+.tour-cc-btn[aria-pressed="true"] {
+  background: rgba(122, 162, 255, 0.14);
+  border-color: rgba(122, 162, 255, 0.30);
+  color: #dce7ff;
+}
+.tour-cc-btn:hover:not([aria-pressed="true"]) { color: var(--wb-fg); }
+
 .tour-frame {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -230,9 +260,128 @@
 .tour-meta { margin: 0; text-align: right; }
 .tour-ph-t { font-size: 16px; margin: 0; }
 .tour-ph-p { font-size: 13.5px; color: var(--wb-mfg); margin: 0 0 6px; max-width: 440px; text-wrap: balance; }
+
+.tour-frame.is-video {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  overflow: hidden;
+  background: var(--wb-bg);
+  box-shadow: 0 26px 76px rgba(0, 0, 0, 0.58);
+}
+.tour-frame.is-video:fullscreen { border-radius: 0; background: #000; }
+.tour-frame.is-video:-webkit-full-screen { border-radius: 0; background: #000; }
+.tour-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: pointer;
+}
+
+/* The box and controls stack in flow over the video, including in fullscreen. */
+.tour-caption-box {
+  position: relative;
+  pointer-events: none;
+  max-width: 78%;
+  margin-bottom: 4px;
+  background: rgba(10, 14, 24, 0.88);
+  color: #fff;
+  padding-block: 0.32em;
+  padding-inline: 1em;
+  border-radius: 6px;
+  font-size: clamp(13.5px, 1.5vw, 19px);
+  line-height: 1.48;
+  font-weight: 500;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  text-wrap: balance;
+}
+.tour-caption-box:lang(ko) {
+  font-family: "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  word-break: keep-all;
+}
+.tour-caption-box:lang(ja) {
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif;
+}
+.tour-caption-box:lang(zh-Hans) {
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+.tour-caption-box:lang(en) {
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+}
+.tour-controls {
+  position: relative;
+  width: 100%;
+  padding: 4px 14px 10px;
+  background: linear-gradient(to top, rgba(10, 12, 18, 0.94), rgba(10, 12, 18, 0.72) 75%, transparent);
+  color: #eef1f7;
+}
+.tour-ctrl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tour-controls input {
+  display: block;
+  margin: 0;
+  height: 24px;
+  min-width: 0;
+  accent-color: var(--wb-pri);
+  cursor: pointer;
+}
+.tour-seek { width: 100%; }
+.tour-volume { width: 90px; }
+.tour-controls button, .tour-cc {
+  flex: none;
+  height: 30px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tour-controls button { width: 30px; }
+.tour-controls button:hover { background: rgba(255, 255, 255, 0.14); }
+.tour-controls button svg { width: 18px; height: 18px; }
+.tour-time {
+  margin-right: auto;
+  font: 11.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tour-cc {
+  padding-inline: 5px;
+  cursor: pointer;
+  border: 0;
+  font: 600 12px var(--font-ui);
+  color: #dce7ff;
+  background: #283044;
+}
+.tour-cc:focus-visible { outline: 2px solid var(--wb-pri); outline-offset: 2px; }
+
+@media (max-width: 880px) {
+  .tour-lang-tabs button span.dur { display: none; }
+}
 @media (max-width: 600px) {
   .tour-frame.is-ph { aspect-ratio: auto; }
+  .tour-bar-top { justify-content: center; }
   .tour-lang-tabs button { padding-inline: 8px; }
+  .tour-cc-strip { gap: 3px; }
+  .tour-cc-btn { padding-inline: 6px; }
+  .tour-caption-box { max-width: 98%; font-size: clamp(12px, 3vw, 13.5px); line-height: 1.35; }
+  /* Leave room for the longest authored lines plus both 1em insets. */
+  .tour-caption-box:lang(ja) { font-size: clamp(10px, 2.77vw, 13.5px); }
+  .tour-caption-box:lang(ko) { font-size: clamp(11px, 3.15vw, 13.5px); }
+  .tour-controls { padding: 0 8px 6px; }
+  .tour-ctrl-row { gap: 3px; }
+  .tour-volume { width: 56px; }
+  .tour-time { font-size: 10.5px; }
+  .tour-cc { padding-inline: 2px; }
 }
 
 /* ==========================================================================
