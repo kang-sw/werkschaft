@@ -82,6 +82,16 @@ func newSource() source {
 	return &windowsSource{sampler: wsostelemetry.NewHostSampler()}
 }
 
+// available guards every direct call: LazyProc panics on a missing DLL or export.
+func available(procs ...*windows.LazyProc) bool {
+	for _, p := range procs {
+		if p.Find() != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *windowsSource) host(now time.Time) hostReading {
 	r := hostReading{aggregate: s.sampler.Sample(now, true)}
 	if s.closed {
@@ -100,7 +110,7 @@ func (s *windowsSource) host(now time.Time) hostReading {
 // the group of the calling thread. A partial list would shift the core numbers,
 // so any failure returns nil.
 func (s *windowsSource) readCores() []cpuTicks {
-	if taskNtQuerySystemInformationEx.Find() != nil {
+	if !available(taskNtQuerySystemInformationEx, taskGetActiveProcessorGroupCount) {
 		return nil
 	}
 	groups, _, _ := syscall.Syscall(taskGetActiveProcessorGroupCount.Addr(), 0, 0, 0, 0)
@@ -126,6 +136,9 @@ func (s *windowsSource) readCores() []cpuTicks {
 // readPagefiles reads pagefile usage itself. The page file fields of
 // GlobalMemoryStatusEx are the commit limit, which includes physical memory.
 func (s *windowsSource) readPagefiles() (total, used uint64, ok bool) {
+	if !available(taskEnumPageFiles) {
+		return 0, 0, false
+	}
 	s.pagefiles = winPagefiles{}
 	if r, _, _ := taskEnumPageFiles.Call(winPagefileCallback(), uintptr(unsafe.Pointer(&s.pagefiles))); r == 0 {
 		return 0, 0, false
@@ -134,6 +147,10 @@ func (s *windowsSource) readPagefiles() (total, used uint64, ok bool) {
 }
 
 func (s *windowsSource) readNetwork() (rx, tx uint64, ok bool) {
+	// Without the free call every table would leak.
+	if !available(taskGetIfTable2, taskFreeMibTable) {
+		return 0, 0, false
+	}
 	s.interfaces = nil
 	status, _, _ := taskGetIfTable2.Call(uintptr(unsafe.Pointer(&s.interfaces)))
 	if status != 0 || s.interfaces == nil {
@@ -148,6 +165,9 @@ func (s *windowsSource) readNetwork() (rx, tx uint64, ok bool) {
 }
 
 func (s *windowsSource) handles(process windows.Handle) (int, bool) {
+	if !available(taskGetProcessHandleCount) {
+		return 0, false
+	}
 	ok, _, _ := syscall.Syscall(taskGetProcessHandleCount.Addr(), 2, uintptr(process), uintptr(unsafe.Pointer(&s.handleCount)), 0)
 	if ok == 0 {
 		return 0, false
@@ -158,7 +178,7 @@ func (s *windowsSource) handles(process windows.Handle) (int, bool) {
 // threads walks only the threads of this process. Toolhelp would scan the whole
 // host on every host sample to give the same number.
 func (s *windowsSource) threads() (int, bool) {
-	if taskNtGetNextThread.Find() != nil {
+	if !available(taskNtGetNextThread) {
 		return 0, false
 	}
 	var current windows.Handle
@@ -251,14 +271,18 @@ func (s *windowsSource) readProcess(p *processReading, listing uint64) {
 	p.cpu, p.cpuOK = winCPUTime(
 		winFiletime(s.kernel.HighDateTime, s.kernel.LowDateTime),
 		winFiletime(s.user.HighDateTime, s.user.LowDateTime))
-	s.memory.cb = uint32(unsafe.Sizeof(s.memory))
-	if ok, _, _ := syscall.Syscall(taskGetProcessMemoryInfo.Addr(), 3, uintptr(h), uintptr(unsafe.Pointer(&s.memory)), uintptr(s.memory.cb)); ok != 0 {
-		p.rss, p.rssOK = uint64(s.memory.workingSetSize), true
+	if available(taskGetProcessMemoryInfo) {
+		s.memory.cb = uint32(unsafe.Sizeof(s.memory))
+		if ok, _, _ := syscall.Syscall(taskGetProcessMemoryInfo.Addr(), 3, uintptr(h), uintptr(unsafe.Pointer(&s.memory)), uintptr(s.memory.cb)); ok != 0 {
+			p.rss, p.rssOK = uint64(s.memory.workingSetSize), true
+		}
 	}
 	// Windows counts file, network and device transfers together. It has no
 	// per-process counter for disk bytes alone.
-	if ok, _, _ := syscall.Syscall(taskGetProcessIOCounters.Addr(), 2, uintptr(h), uintptr(unsafe.Pointer(&s.io)), 0); ok != 0 {
-		p.read, p.write, p.ioOK = s.io.ReadTransferCount, s.io.WriteTransferCount, true
+	if available(taskGetProcessIOCounters) {
+		if ok, _, _ := syscall.Syscall(taskGetProcessIOCounters.Addr(), 2, uintptr(h), uintptr(unsafe.Pointer(&s.io)), 0); ok != 0 {
+			p.read, p.write, p.ioOK = s.io.ReadTransferCount, s.io.WriteTransferCount, true
+		}
 	}
 	p.handles, p.handlesOK = s.handles(h)
 }

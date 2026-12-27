@@ -62,7 +62,7 @@ func winIfTable(rows ...winIfFixture) []byte {
 		for j, c := range r.alias {
 			binary.LittleEndian.PutUint16(row[28+2*j:], uint16(c))
 		}
-		binary.LittleEndian.PutUint32(row[1128:], r.kind)
+		binary.LittleEndian.PutUint32(row[winIfType:], r.kind)
 		row[winIfFlags] = r.flags
 		binary.LittleEndian.PutUint64(row[1192:], 1_000_000_000) // TransmitLinkSpeed
 		binary.LittleEndian.PutUint64(row[1200:], 1_000_000_000) // ReceiveLinkSpeed
@@ -80,20 +80,38 @@ func TestTaskWinNetwork(t *testing.T) {
 		hardware  = winIfHardware | 1<<2 // with ConnectorPresent
 		unplugged = hardware | 1<<4      // NotMediaConnected
 	)
-	virtual := []winIfFixture{
+	// Every host has rows like these, and they never count.
+	ignored := []winIfFixture{
 		{"Loopback Pseudo-Interface 1", 24, 0, 7, 7},
-		{"vEthernet (WSL)", 6, 0, 5 << 32, 6 << 32},
 		{"Teredo Tunneling Pseudo-Interface", 131, 0, 7, 7},
 		{"Ethernet-WFP Native MAC Layer LightWeight Filter-0000", 6, winIfFilter, 5 << 32, 6 << 32},
 		{"Ethernet-QoS Packet Scheduler-0000", 6, winIfFilter | winIfHardware, 5 << 32, 6 << 32},
 	}
-	table := winIfTable(append(slices.Clone(virtual),
+	// Virtual rows before and after the hardware rows must both lose.
+	table := winIfTable(append(slices.Clone(ignored),
+		winIfFixture{"vEthernet (WSL)", 6, 0, 3 << 32, 4 << 32},
 		winIfFixture{"Ethernet", 6, hardware, 5 << 32, 6 << 32},
 		winIfFixture{"Wi-Fi", 71, hardware, 1, 2},
 		winIfFixture{"Ethernet 2", 6, unplugged, 0, 0},
+		winIfFixture{"vEthernet (Default Switch)", 6, 0, 3 << 32, 4 << 32},
 	)...)
 	if rx, tx, ok := winNetwork(table); !ok || rx != 5<<32+1 || tx != 6<<32+2 {
 		t.Errorf("sum = %d, %d, %v", rx, tx, ok)
+	}
+	// A guest whose adapters are not marked as hardware.
+	guest := winIfTable(append(slices.Clone(ignored),
+		winIfFixture{"vEthernet (nat)", 6, 0, 3 << 32, 4 << 32},
+		winIfFixture{"Wi-Fi", 71, 0, 1, 2},
+	)...)
+	if rx, tx, ok := winNetwork(guest); !ok || rx != 3<<32+1 || tx != 4<<32+2 {
+		t.Errorf("guest = %d, %d, %v", rx, tx, ok)
+	}
+	// Idle hardware still wins over busy virtual rows.
+	idle := winIfTable(
+		winIfFixture{"vEthernet (WSL)", 6, 0, 3 << 32, 4 << 32},
+		winIfFixture{"Ethernet", 6, unplugged, 0, 0})
+	if rx, tx, ok := winNetwork(idle); !ok || rx != 0 || tx != 0 {
+		t.Errorf("idle hardware = %d, %d, %v", rx, tx, ok)
 	}
 	// An idle adapter is a measured zero.
 	if rx, tx, ok := winNetwork(winIfTable(winIfFixture{"Ethernet", 6, unplugged, 0, 0})); !ok || rx != 0 || tx != 0 {
@@ -102,7 +120,9 @@ func TestTaskWinNetwork(t *testing.T) {
 	for name, bad := range map[string][]byte{
 		"nil":              nil,
 		"empty table":      winIfTable(),
-		"no hardware":      winIfTable(virtual...),
+		"loopback only":    winIfTable(ignored[0]),
+		"tunnel only":      winIfTable(ignored[1]),
+		"nothing eligible": winIfTable(ignored...),
 		"cut row":          table[:len(table)-1],
 		"count over rows":  table[:len(table)-winIfRowSize],
 		"rows over count":  append(slices.Clone(table), make([]byte, winIfRowSize)...),

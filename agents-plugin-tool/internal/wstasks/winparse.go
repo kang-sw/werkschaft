@@ -20,12 +20,17 @@ const (
 	// MIB_IF_TABLE2 is a 32-bit count, aligned to 8 bytes, and MIB_IF_ROW2 rows.
 	winIfTableHeader = 8
 	winIfRowSize     = 1352
+	winIfType        = 1128
 	winIfFlags       = 1152 // InterfaceAndOperStatusFlags
 	winIfInOctets    = 1208
 	winIfOutOctets   = 1280
 
 	winIfHardware = 1 << 0 // HardwareInterface
 	winIfFilter   = 1 << 1 // FilterInterface
+
+	// ipifcons.h interface types.
+	winIfEthernet = 6
+	winIfWLAN     = 71
 )
 
 // winCores appends the processors of one processor group to cores.
@@ -47,8 +52,9 @@ func winCores(cores []cpuTicks, b []byte) ([]cpuTicks, bool) {
 
 // winNetwork adds the byte counters of the hardware interfaces. The table
 // repeats their traffic for each NDIS filter layer, team, virtual switch and
-// tunnel above them, so those rows are left out. A table without hardware rows
-// is unavailable and not a measured zero.
+// tunnel above them, so those rows are left out. Some virtual machines and
+// containers have no hardware row. Their Ethernet and WLAN rows count instead.
+// Without either kind the result is unavailable and not a measured zero.
 func winNetwork(b []byte) (rx, tx uint64, ok bool) {
 	if len(b) < winIfTableHeader {
 		return 0, 0, false
@@ -58,9 +64,22 @@ func winNetwork(b []byte) (rx, tx uint64, ok bool) {
 	if uint64(len(b)) != count*winIfRowSize {
 		return 0, 0, false
 	}
+	hardware := false
 	for ; len(b) > 0; b = b[winIfRowSize:] {
-		if b[winIfFlags]&(winIfHardware|winIfFilter) != winIfHardware {
+		flags := b[winIfFlags]
+		if flags&winIfFilter != 0 {
 			continue
+		}
+		if flags&winIfHardware != 0 {
+			if !hardware {
+				// Drop the virtual rows added so far.
+				rx, tx, hardware = 0, 0, true
+			}
+		} else {
+			kind := binary.LittleEndian.Uint32(b[winIfType:])
+			if hardware || kind != winIfEthernet && kind != winIfWLAN {
+				continue
+			}
 		}
 		rx += binary.LittleEndian.Uint64(b[winIfInOctets:])
 		tx += binary.LittleEndian.Uint64(b[winIfOutOctets:])

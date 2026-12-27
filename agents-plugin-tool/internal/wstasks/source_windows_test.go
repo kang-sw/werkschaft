@@ -24,6 +24,7 @@ import (
 // x/sys layout, so a cross-compile checks both architectures.
 var (
 	_ [winIfRowSize]byte   = [unsafe.Sizeof(windows.MibIfRow2{})]byte{}
+	_ [winIfType]byte      = [unsafe.Offsetof(windows.MibIfRow2{}.Type)]byte{}
 	_ [winIfFlags]byte     = [unsafe.Offsetof(windows.MibIfRow2{}.InterfaceAndOperStatusFlags)]byte{}
 	_ [winIfInOctets]byte  = [unsafe.Offsetof(windows.MibIfRow2{}.InOctets)]byte{}
 	_ [winIfOutOctets]byte = [unsafe.Offsetof(windows.MibIfRow2{}.OutOctets)]byte{}
@@ -68,6 +69,33 @@ func windowsStart(t *testing.T, pid int) uint64 {
 	return uint64(creation.HighDateTime)<<32 | uint64(creation.LowDateTime)
 }
 
+// hasWindowsNetwork looks for an Ethernet or WLAN adapter through a different
+// API than the source uses.
+func hasWindowsNetwork(t *testing.T) bool {
+	t.Helper()
+	for size := uint32(16 << 10); ; {
+		buf := make([]uint64, (size+7)/8)
+		size = uint32(len(buf) * 8)
+		first := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buf[0]))
+		err := windows.GetAdaptersAddresses(windows.AF_UNSPEC, 0, 0, first, &size)
+		if err == windows.ERROR_BUFFER_OVERFLOW {
+			continue // size now holds the required length
+		}
+		if err == windows.ERROR_NO_DATA {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for a := first; a != nil; a = a.Next {
+			if a.IfType == winIfEthernet || a.IfType == winIfWLAN {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func TestTaskWinHost(t *testing.T) {
 	t.Setenv("PATH", "")
 	s := newWindowsTestSource(t)
@@ -90,8 +118,9 @@ func TestTaskWinHost(t *testing.T) {
 	if !r.swapOK || r.swapUsed > r.swapTotal {
 		t.Errorf("swap: ok=%v used=%d total=%d", r.swapOK, r.swapUsed, r.swapTotal)
 	}
-	if !r.networkOK {
-		t.Error("network unavailable")
+	// GetIfTable2 also lists interfaces without IP, so only this direction holds.
+	if !r.networkOK && hasWindowsNetwork(t) {
+		t.Error("network unavailable although an Ethernet or WLAN adapter exists")
 	}
 	if !r.uptimeOK || r.uptimeSeconds == 0 {
 		t.Errorf("uptime: ok=%v %ds", r.uptimeOK, r.uptimeSeconds)
@@ -309,6 +338,31 @@ func TestTaskWinClose(t *testing.T) {
 	if r.aggregate.Status == wsostelemetry.StatusOK || r.aggregate.DiskUnavailableReason != wsostelemetry.DiskOpenFailed ||
 		r.cores != nil || r.swapOK || r.networkOK || r.uptimeOK || r.threadsOK || r.handlesOK {
 		t.Errorf("host after Close: %+v", r)
+	}
+}
+
+// A missing export makes its metric unavailable and must not panic.
+func TestTaskWinMissingExports(t *testing.T) {
+	for _, p := range []**windows.LazyProc{
+		&taskGetActiveProcessorGroupCount, &taskGetProcessHandleCount, &taskGetProcessIOCounters,
+		&taskGetProcessMemoryInfo, &taskEnumPageFiles, &taskNtQuerySystemInformationEx,
+		&taskNtGetNextThread, &taskGetIfTable2, &taskFreeMibTable,
+	} {
+		if err := (*p).Find(); err != nil {
+			t.Errorf("this Windows version lacks an export: %v", err)
+		}
+		original := *p
+		defer func() { *p = original }()
+		*p = taskKernel.NewProc("WSTaskMissingExport")
+	}
+	s := newWindowsTestSource(t)
+	r := s.host(time.Unix(1000, 0))
+	if r.cores != nil || r.swapOK || r.networkOK || r.threadsOK || r.handlesOK || !r.uptimeOK {
+		t.Errorf("host: %+v", r)
+	}
+	p, ok := findWindowsProcess(t, s, os.Getpid())
+	if !ok || p.start == 0 || !p.cpuOK || p.rssOK || p.ioOK || p.handlesOK {
+		t.Errorf("process: %+v (found=%v)", p, ok)
 	}
 }
 
