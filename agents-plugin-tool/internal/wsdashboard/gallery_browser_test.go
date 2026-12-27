@@ -29,8 +29,11 @@ import (
 // and open topics with
 // body and panel frames; "epsilon"'s last line, a reply, references item 1, so
 // a click on it navigates into "deep" wherever it stands. Logs fold into
-// 1-line runs, so replies (which never fold) keep "deep"'s history tall. closed closes
-// "gamma" as a later board update would.
+// 1-line runs, so replies (which never fold) keep "deep"'s history tall. The
+// page mounts only the bottom 1000px of history rows, so the replies after
+// item 1 must outgrow a docked pane yet stay under that window: a few
+// replies of short one-line paragraphs, whose height ignores pane width.
+// closed closes "gamma" as a later board update would.
 func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 	t.Helper()
 	st := &wswhiteboard.State{}
@@ -47,8 +50,8 @@ func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 
 Deep body frame.</wb:body><wb:add class="policy"><wb:title>Deep target policy</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	apply(`<wb:answer id="1" value="a">pick A</wb:answer>`)
-	for i := 0; i < 60; i++ {
-		apply(fmt.Sprintf(`<wb:topic name="deep"><wb:reply>deep reply %02d: a reasonably long line of text that gives the history real height</wb:reply></wb:topic>`, i))
+	for i := 0; i < 7; i++ {
+		apply(fmt.Sprintf("<wb:topic name=\"deep\"><wb:reply>deep reply %02d\n\nsecond line\n\nthird line\n\nfourth line</wb:reply></wb:topic>", i))
 	}
 	for _, name := range []string{"alpha", "beta", "gamma", "epsilon", "zeta"} {
 		apply(fmt.Sprintf(`<wb:topic name="%s" label="%s topic"><wb:body># %s body

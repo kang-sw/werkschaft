@@ -189,9 +189,10 @@ async function verifyInertia(page, list) {
   await page.evaluate(() => {
     const [vrm] = stageProbe.rig();
     const { settings } = [...vrm.springBoneManager.joints][0];
-    const original = vrm.update;
+    const springs = vrm.springBoneManager;
+    const original = springs.update;
     stageProbe.kick = 0;
-    vrm.update = function (dt) {
+    springs.update = function (dt) {
       const v = settings.gravityDir;
       const kick = Math.hypot(v.x * settings.gravityPower, v.y * settings.gravityPower + 0.3, v.z * settings.gravityPower);
       if (kick > 0.0001) stageProbe.kick = kick;

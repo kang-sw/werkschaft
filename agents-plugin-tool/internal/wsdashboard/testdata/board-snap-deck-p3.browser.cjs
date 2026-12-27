@@ -233,7 +233,12 @@ function buildBootstrapScript(opts = {}) {
     cardsJs,
     overviewJs,
     `(function () {
-      var doc = document, root = doc.documentElement, rid = "p3test", mode = "live", live = true, worktree = "", layoutMode = "", framed = false;
+      var doc = document, root = doc.documentElement, rid = "p3test", mode = "live", live = true, worktree = "", layoutMode = "", framed = false, shell = false;
+      function sessionCurrent() { return function () { return true; }; }
+      function shellMemo() { return null; }
+      var boardJsonActive = false, boardJsonLegacyApply = null;
+      function routerFrame() { return false; }
+      function routerFrameHeights() {}
       var shHidden = false, sseOn = true, cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var filesSheet = null, filesTab = null, fpane = null, chead = null, convo = $("convo"), grid = $("grid");
       var NEAR = "100%", FAR = "400%", mountList = [], mountTask = false, topicNear = {}, topicRO = null;

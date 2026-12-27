@@ -263,6 +263,9 @@ function buildBootstrapScript(savedCards) {
       var NEAR = "100%", FAR = "400%", mountList = [], mountTask = false, topicNear = {}, topicRO = null;
       var TL_REGIONS = {}, tlHeld = {}, LAYOUT_KEY = "ws.layout", cardIdentity = "t0512", shStage = null;
       function shellMemo() { return null; }
+      var boardJsonActive = false, boardJsonLegacyApply = null;
+      function routerFrame() { return false; }
+      function routerFrameHeights() {}
       var headHeld = null, railMinGen = 0, railRendered = null, railHoverUpdates = null;
       var TAB = { board: "board", entries: "convo", convlive: "convo" };
       function $(id) { return doc.getElementById(id); }
@@ -591,7 +594,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       const sec = document.getElementById(tid);
       const roots = window.WsBoardVirtual.searchRoots(tid);
       const gaps = [];
-      roots.forEach(r => r.querySelectorAll('.history-gap[data-lazy]').forEach(g => gaps.push({
+      roots.filter(r => r.nodeType === 1).forEach(r => r.querySelectorAll('.history-gap[data-lazy]').forEach(g => gaps.push({
         hasGapId: g.hasAttribute('data-gap-id'),
         count: g.getAttribute('data-count'),
         from: g.getAttribute('data-from'),
@@ -621,7 +624,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
         setTimeout(() => {
           const roots = window.WsBoardVirtual.searchRoots(tid);
           let lazyLeft = 0;
-          roots.forEach(r => { lazyLeft += r.querySelectorAll('.history-gap[data-lazy]').length; });
+          roots.filter(r => r.nodeType === 1).forEach(r => { lazyLeft += r.querySelectorAll('.history-gap[data-lazy]').length; });
           resolve({
             attempts: window.__failFetchCount,
             updated,
@@ -650,7 +653,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
           const gap2 = t13Rows.find(r => r.entry === 'e1304');
           const roots = window.WsBoardVirtual.searchRoots(tid);
           let lazyLeft = 0;
-          roots.forEach(r => { lazyLeft += r.querySelectorAll('.history-gap[data-lazy]').length; });
+          roots.filter(r => r.nodeType === 1).forEach(r => { lazyLeft += r.querySelectorAll('.history-gap[data-lazy]').length; });
           window.__gap2Match = gap2 || null;
           window.__gap1Match = gap1 || null;
           resolve({
@@ -1132,8 +1135,8 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       await window.__historyCompletion;
       const sec = document.getElementById(tid);
       const roots = window.WsBoardVirtual.searchRoots(tid);
-      const gap1Match = roots.some(r => r.querySelector('#e1300'));
-      const gap2Match = roots.some(r => r.querySelector('#e1304'));
+      const gap1Match = roots.some(r => r.nodeType === 1 && r.querySelector('#e1300'));
+      const gap2Match = roots.some(r => r.nodeType === 1 && r.querySelector('#e1304'));
       return {
         historyComplete: !!window.__historyCompletion,
         historyLoadEvents: window.__historyLoadEvents,
@@ -1170,7 +1173,7 @@ test('0.51.2 release-gate findings #8, #9, #10, #11, #12 in Chromium', async (t)
       const evicted = sec.hasAttribute('data-wb-virtual');
       finish([{ name: id, html }]);
       await completion;
-      return { live, evicted, entry: window.WsBoardVirtual.searchRoots(id).some(root => !!root.querySelector('#e1304')),
+      return { live, evicted, entry: window.WsBoardVirtual.searchRoots(id).some(root => root.nodeType === 1 && !!root.querySelector('#e1304')),
         stillEvicted: sec.hasAttribute('data-wb-virtual') };
 
     }, [id, topicHexId(29), buildTopicHtml(13, { twoGaps: true })]);
