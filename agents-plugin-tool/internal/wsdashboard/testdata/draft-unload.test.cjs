@@ -1,0 +1,666 @@
+// Offline VM contract only: node internal/wsdashboard/testdata/draft-unload.test.cjs
+// The unload journal of the per-session draft block: what a page that may go
+// away writes synchronously to localStorage, and how the next load applies it.
+// Pages are VMs over one fake localStorage, one fake Web Locks manager and one
+// fake IndexedDB "drafts" store. A page that reloads dies: whatever it still
+// had in flight never reaches storage.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
+
+const src = readAssetSource('wsdashboard', 'dashboard-drafts.js');
+const start = src.indexOf('  // --- per-session drafts ---');
+const end = src.indexOf('  if (draftStore) {\n    ["input"');
+assert.ok(start >= 0 && end > start, 'the draft block is found');
+const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
+const deliverySource = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
+const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(deliverySource)[0];
+const block = asset('dashboard-bundles.js') + '\n' + captureClassifier + '\n' + asset('dashboard-cancel-journal.js') + '\n' + src.slice(start, end);
+const railWindow = {};
+vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
+const WsRail = railWindow.WsRail;
+
+const PREFIX = 'ws.dashboard.draft-unload.';
+const DAY = 24 * 60 * 60 * 1000;
+const legacyKey = rid => 'ws.dashboard.draft.' + rid;
+const liveLock = pageId => 'ws.dashboard.unload-live.' + pageId;
+const journalKey = (row, pageId) => PREFIX + encodeURIComponent(row) + ':' + encodeURIComponent(pageId);
+const settle = async () => { for (let i = 0; i < 80; i++) await new Promise(r => setImmediate(r)); };
+
+// sharedStorage is one origin's localStorage. quota(key) makes setItem throw;
+// failRemove(key) makes removeItem throw.
+function sharedStorage() {
+  const map = new Map();
+  return {
+    map, quota: null, failRemove: null,
+    get length() { return map.size; },
+    key: i => Array.from(map.keys())[i] ?? null,
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    setItem(k, v) {
+      if (this.quota && this.quota(k)) { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; }
+      map.set(k, String(v));
+    },
+    removeItem(k) {
+      if (this.failRemove && this.failRemove(k)) throw new Error('blocked');
+      map.delete(k);
+    },
+  };
+}
+
+// sharedLocks is the origin's Web Locks manager (exclusive locks only).
+function sharedLocks() {
+  const held = new Map(), queues = new Map();
+  function grant(name, owner, callback) {
+    let release;
+    held.set(name, { owner, release: () => release() });
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = () => {
+        if (done) return false;
+        done = true;
+        held.delete(name);
+        const next = (queues.get(name) || []).shift();
+        if (next) next();
+        return true;
+      };
+      release = () => { if (finish()) resolve(); };
+      Promise.resolve().then(() => callback({ name })).then(
+        value => { if (finish()) resolve(value); },
+        error => { if (finish()) reject(error); });
+    });
+  }
+  return {
+    held,
+    for(owner) {
+      return {
+        request(name, options, callback) {
+          if (typeof options === 'function') { callback = options; options = {}; }
+          if (!held.has(name)) return grant(name, owner, callback);
+          if (options.ifAvailable) return Promise.resolve().then(() => callback(null));
+          return new Promise((resolve, reject) => {
+            if (!queues.has(name)) queues.set(name, []);
+            queues.get(name).push(() => grant(name, owner, callback).then(resolve, reject));
+          });
+        },
+      };
+    },
+    // A dead document's locks are released by the browser.
+    drop(owner) {
+      for (const [name, lock] of Array.from(held)) if (lock.owner === owner) { held.delete(name); const next = (queues.get(name) || []).shift(); if (next) next(); }
+    },
+  };
+}
+
+function keyedDB() {
+  const db = { rows: new Map() };
+  const copy = v => (v === undefined ? undefined : structuredClone(v));
+  db.transaction = () => {
+    let pending = null;
+    const tx = { error: null, abort() { tx.aborted = true; } };
+    tx.objectStore = () => ({
+      get(key) {
+        const req = {};
+        setImmediate(() => {
+          req.result = copy(db.rows.get(key));
+          if (req.onsuccess) req.onsuccess();
+          setImmediate(() => {
+            if (tx.aborted) { if (tx.onabort) tx.onabort(); return; }
+            if (pending) {
+              if (pending.del) db.rows.delete(pending.key); else db.rows.set(pending.key, pending.value);
+            }
+            if (tx.oncomplete) tx.oncomplete();
+          });
+        });
+        return req;
+      },
+      getAll() { return { result: [] }; },
+      put(value, key) { pending = { key, value: copy(value) }; },
+      delete(key) { pending = { key, del: true }; },
+    });
+    return tx;
+  };
+  return db;
+}
+
+const env = () => ({ storage: sharedStorage(), locks: sharedLocks(), db: keyedDB() });
+
+// page is one framed dashboard page showing rid. Its composer fields are
+// ctext.value plus ctx.fields, which readDraft projects as the dashboard does.
+function page(world, { rid = 'session', locks = true } = {}) {
+  const listeners = new Map();
+  const on = (type, fn) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); };
+  const owner = { dead: false };
+  const storage = {
+    get length() { return world.storage.length; },
+    key: i => world.storage.key(i),
+    getItem: k => world.storage.getItem(k),
+    setItem: (k, v) => { if (!owner.dead) world.storage.setItem(k, v); },
+    removeItem: k => { if (!owner.dead) world.storage.removeItem(k); },
+  };
+  const ctx = {
+    IDBKeyRange: { bound() {} }, Blob, URL, TextEncoder, structuredClone, crypto: globalThis.crypto,
+    setTimeout, clearTimeout,
+    warns: [],
+    console: { log() {}, info() {}, debug() {}, error() {}, warn: (...args) => ctx.warns.push(args) },
+    WsRail, localStorage: storage,
+    railStore: {
+      load: k => storage.getItem(k),
+      save: (k, v) => { try { if (v === null) storage.removeItem(k); else storage.setItem(k, v); return true; } catch (e) { return false; } },
+    },
+    navigator: locks ? { locks: world.locks.for(owner) } : {},
+    rid, shell: false, mode: 'live', live: false, framed: true, grid: { inert: false },
+    doc: { hidden: false, addEventListener: on },
+    addEventListener: on,
+    imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restoredLists: [], restoreOK: true,
+    ctext: { value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } },
+    cchips: null, ccmd: null, cmdSel: null, boardIncarnation: null, IMG_MAX: 8,
+    marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineRows: () => [], inlineEditor: () => null,
+    region: () => null, attachSrc: ref => ref,
+    splitSelectionText: text => ({ text, cuts: [], groups: [] }), selectionRanges: r => r,
+    liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, renderChips() {}, setTab() {}, restoreOpen() {},
+    deleteMarkers: n => { ctx.ctext.value = ctx.ctext.value.split('[Image #' + n + ']').join('').trim(); },
+    insertMarkers() {}, nextNum: () => ++ctx.imgSeq, wsT: k => k, noteWarn(m) { ctx.warnings.push(m); },
+    boardBoxes: () => [], writeAnswers() {}, commitOpenMention() {}, boardPopup: null,
+    restoreDeliveries(list) {
+      list.forEach(m => ctx.outbox.push({ recoveryID: m.id, recoveryState: m.state, body: m.body, back: m.back, pics: [], acked: false }));
+    },
+    // The composer's held-restore entry point: record what it is handed and
+    // append each returned text, as the dashboard's composer does.
+    restoreHeld(list) {
+      ctx.restoredLists.push(structuredClone(list));
+      if (!ctx.restoreOK) return false;
+      list.forEach(res => { if (res.text) ctx.ctext.value = ctx.ctext.value ? res.text + '\n\n' + ctx.ctext.value : res.text; });
+      return true;
+    },
+    composerVoiceInput: false, voiceInputDismissed: false,
+    recomputeVoiceInput() {},
+    sessionEpoch: 0,
+    fields: {},
+  };
+  ctx.sessionCurrent = () => () => true;
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(block, ctx);
+  ctx.readDraft = () => Object.assign({
+    text: ctx.ctext.value, capsules: [], selections: [], cmd: null, mentions: [], answers: {}, chips: [],
+    bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], refs: [], textRefs: [], lost: [], open: {}, tab: '',
+  }, structuredClone(ctx.fields));
+  vm.runInContext(src.slice(end), ctx);
+
+  const fire = (type, event = {}) => (listeners.get(type) || []).forEach(fn => fn(Object.assign({ type, preventDefault() {} }, event)));
+  const handle = {
+    ctx,
+    async load() {
+      ctx.draftDatabase = () => Promise.resolve(world.db);
+      ctx.startDraftRecovery();
+      await ctx.draftReady;
+      await settle();
+      return handle;
+    },
+    get text() { return ctx.ctext.value; },
+    type(value) { ctx.ctext.value = value; },
+    save: () => ctx.saveDraft(),
+    pagehide(persisted = false) { fire('pagehide', { persisted }); },
+    pageshow(persisted) { fire('pageshow', { persisted }); },
+    visibility(hidden) { ctx.doc.hidden = hidden; fire('visibilitychange'); },
+    // What a browser fires on a reload, after which the document is gone.
+    reload() {
+      fire('beforeunload');
+      fire('pagehide', { persisted: false });
+      ctx.doc.hidden = true;
+      fire('visibilitychange');
+      handle.die();
+    },
+    die() {
+      owner.dead = true;
+      clearTimeout(ctx.draftTimer);
+      world.locks.drop(owner);
+    },
+    // Hold every save at its protected-store gate until released.
+    holdSaves() {
+      const waiting = [];
+      const original = ctx.captureDatabase;
+      ctx.captureDatabase = () => new Promise(resolve => waiting.push(() => resolve(null)));
+      return () => { ctx.captureDatabase = original; waiting.splice(0).forEach(f => f()); };
+    },
+  };
+  return handle;
+}
+const boot = (world, options) => page(world, options).load();
+
+const journalKeys = world => Array.from(world.storage.map.keys()).filter(k => k.startsWith(PREFIX));
+const entries = world => journalKeys(world).map(k => JSON.parse(world.storage.getItem(k)));
+const savedText = (world, rid = 'session') => {
+  const raw = world.storage.getItem(legacyKey(rid));
+  return raw === null ? '' : JSON.parse(raw).text || '';
+};
+// landed writes the shared draft directly: another window's, or this page's
+// in-flight write, committing.
+const landed = (world, draft, rid = 'session') => world.storage.map.set(legacyKey(rid), JSON.stringify(draft));
+function plant(world, draft, { pageId = 'deadpage', seq = 1, at = Date.now(), row = 'session', base = '', inFlight = [] } = {}) {
+  const id = 'unload:' + pageId + ':' + seq;
+  world.storage.map.set(journalKey(row, pageId), JSON.stringify({ v: 1, row, id, pageId, at, draft, base, inFlight }));
+  return id;
+}
+function normalize(p, draft) {
+  assert.equal(typeof p.ctx.draftUnloadNormalized, 'function', 'draftUnloadNormalized is not implemented');
+  return p.ctx.draftUnloadNormalized(draft);
+}
+const onlyEntry = (world, message) => {
+  const all = entries(world);
+  assert.equal(all.length, 1, message || 'one unload entry is written');
+  return all[0];
+};
+
+test('normalization ignores view state and treats sparse and full drafts alike', async () => {
+  const p = await boot(env());
+  const sparse = { text: 'hello' };
+  const full = p.ctx.readDraft();
+  Object.assign(full, { text: 'hello', sel: [1, 2], stamp: 's', open: { x: true }, tab: 'board', cancelReceipts: ['c1'], captureTransfer: { id: 't' }, voiceInput: false, boardIncarnation: null, txtSeq: 3, binSeq: 4 });
+  assert.equal(normalize(p, full), normalize(p, sparse));
+  assert.notEqual(normalize(p, { text: 'hello!' }), normalize(p, sparse));
+  assert.notEqual(normalize(p, { text: 'hello', chips: [{ id: 'c' }] }), normalize(p, sparse));
+  assert.equal(normalize(p, p.ctx.readDraft()), '');
+  assert.equal(normalize(p, { open: { x: true }, tab: 'board', stamp: 's', sel: [0, 0] }), '');
+});
+
+test('a reload before any save commits keeps the typed text', async () => {
+  const world = env(), a = await boot(world);
+  a.holdSaves();
+  a.type('typed just now');
+  a.reload();
+  const entry = onlyEntry(world);
+  assert.equal(entry.v, 1);
+  assert.equal(entry.row, 'session');
+  assert.equal(entry.draft.text, 'typed just now');
+  assert.equal(entry.id.startsWith('unload:' + entry.pageId + ':'), true);
+  assert.equal(journalKeys(world)[0], journalKey('session', entry.pageId));
+  const b = await boot(world);
+  assert.equal(b.text, 'typed just now');
+  assert.equal(savedText(world), 'typed just now', 'the entry is committed as the draft');
+  assert.deepEqual(journalKeys(world), [], 'a committed entry is removed');
+});
+
+for (const [name, gate, lift] of [
+  ['before the draft is loaded', c => { c.draftLoaded = false; }, c => { c.draftLoaded = true; }],
+  ['while restoring', c => { c.restoring = true; }, c => { c.restoring = false; }],
+  ['once detached', c => { c.draftDetached = true; }, c => { c.draftDetached = false; }],
+  ['during a recovery action', c => { c.draftRecoveryAction = true; }, c => { c.draftRecoveryAction = false; }],
+]) {
+  test('no entry is written ' + name, async () => {
+    const world = env(), a = await boot(world);
+    a.holdSaves();
+    a.type('gated');
+    gate(a.ctx);
+    a.pagehide();
+    assert.deepEqual(journalKeys(world), []);
+    lift(a.ctx);
+    a.pagehide();
+    onlyEntry(world, 'the same page writes once the gate lifts');
+  });
+}
+
+test('no entry while a delivery awaits its first durable commit', async () => {
+  const world = env(), a = await boot(world);
+  a.type('message on its way');
+  await a.save();
+  const release = a.holdSaves();
+  // sendMessageNow: composer cleared, delivery queued, persistOutbox not yet committed.
+  const delivery = { id: 'e1', recoveryID: 'm1', recoveryState: 'queued', body: { text: 'message on its way' }, back: { text: 'message on its way' }, pics: [], acked: false };
+  a.type('');
+  a.ctx.outbox.push(delivery);
+  a.reload();
+  assert.deepEqual(journalKeys(world), [], 'an empty entry would wipe the draft and lose the message');
+  release();
+  await settle();
+  const b = await boot(world);
+  const recovered = b.ctx.outbox.some(m => m.body && m.body.text === 'message on its way');
+  assert.ok(b.text === 'message on its way' || recovered, 'the text survives as a draft or a delivery');
+
+  // A committed delivery no longer gates the journal.
+  b.ctx.outbox.splice(0, b.ctx.outbox.length, Object.assign({}, delivery, { acked: false, recoveryCommitted: true }));
+  b.holdSaves();
+  b.type('typed after the commit');
+  b.pagehide();
+  onlyEntry(world);
+});
+
+test('unchanged content writes nothing, so another window\'s send stays sent', async () => {
+  const world = env();
+  landed(world, { text: 'shared' });
+  const a = await boot(world), b = await boot(world);
+  assert.equal(a.text, 'shared');
+  // Positive control: an edit is journaled; undoing it removes the entry.
+  a.holdSaves();
+  a.type('shared, edited');
+  a.pagehide();
+  onlyEntry(world);
+  a.die();
+  world.storage.map.delete(journalKeys(world)[0]);
+  const c = await boot(world);
+  b.type('');
+  assert.equal(await b.save(), true);
+  c.reload();
+  assert.deepEqual(journalKeys(world), []);
+  assert.equal((await boot(world)).text, '');
+});
+
+test('a genuine clear writes an empty entry that empties the composer', async () => {
+  const world = env();
+  landed(world, { text: 'saved' });
+  const a = await boot(world);
+  a.holdSaves();
+  a.type('');
+  a.reload();
+  const entry = onlyEntry(world);
+  assert.equal(entry.draft.text, '');
+  assert.equal(entry.base, normalize(a, { text: 'saved' }));
+  const b = await boot(world);
+  assert.equal(b.text, '');
+  assert.equal(savedText(world), '');
+  assert.deepEqual(journalKeys(world), []);
+});
+
+test('a clear made while a save is in flight survives that save landing', async () => {
+  const world = env(), a = await boot(world);
+  a.holdSaves();
+  a.type('typed');
+  a.save();
+  await settle();
+  a.type('');
+  a.reload();
+  const entry = onlyEntry(world);
+  assert.equal(entry.draft.text, '');
+  assert.equal(entry.base, '');
+  assert.deepEqual(entry.inFlight, [normalize(a, { text: 'typed' })]);
+  landed(world, { text: 'typed' });
+  const b = await boot(world);
+  assert.equal(b.text, '', 'the in-flight match is checked before entry == base');
+  assert.equal(savedText(world), '');
+});
+
+test('commit keeps a matching own entry until the save succeeds', async () => {
+  const world = env(), a = await boot(world);
+  const release = a.holdSaves();
+  a.type('kept');
+  a.visibility(true);
+  onlyEntry(world);
+  a.save();
+  onlyEntry(world, 'entering a commit of the same content keeps the entry');
+  release();
+  await settle();
+  assert.equal(savedText(world), 'kept');
+  assert.deepEqual(journalKeys(world), [], 'the successful commit removes it');
+});
+
+test('commit removes a differing own entry synchronously', async () => {
+  const world = env(), a = await boot(world);
+  a.holdSaves();
+  a.type('typed');
+  a.visibility(true);
+  onlyEntry(world);
+  a.visibility(false);
+  a.type('');
+  a.save();
+  assert.deepEqual(journalKeys(world), [], 'removed before any await');
+  a.die();
+  assert.equal((await boot(world)).text, '');
+});
+
+test('discarding the session removes the own entry synchronously', async () => {
+  const world = env(), a = await boot(world);
+  a.holdSaves();
+  a.type('discarded');
+  a.visibility(true);
+  onlyEntry(world);
+  a.ctx.wsFinishSessionLeave();
+  assert.deepEqual(journalKeys(world), []);
+});
+
+test('wsSaveSessionDraft journals before the frame may be dropped', async () => {
+  const world = env(), a = await boot(world);
+  a.holdSaves();
+  a.type('switching away');
+  a.ctx.wsSaveSessionDraft();
+  assert.equal(onlyEntry(world).draft.text, 'switching away');
+});
+
+test('a concurrent save merges the entry through every restore field', async () => {
+  const world = env();
+  landed(world, { text: 'from the other window' });
+  const at = Date.now() - 1000;
+  const chips = [{ id: 'chip-1', note: 'chip note' }];
+  const draft = {
+    text: 'unsaved here', chips, closeRequests: [{ topic: 'review', reason: 'done' }],
+    bmentions: [{ topic: 'review', text: 'entry' }], wpicks: [{ selector: '#a', text: 'a' }],
+    wconsoles: [{ url: 'http://x', lines: ['l'] }],
+    refs: [{ id: 'ref:one.png', ref: 'one.png', name: 'one.png', n: 1 }],
+    textRefs: [{ n: 1, body: 'referenced body' }],
+    lost: [3], cmd: { name: 'go', args: 'now' },
+    answers: { 't:review': { note: 'topic note' }, 'item-1': { note: 'item note' } },
+    voiceInput: true,
+  };
+  const id = plant(world, draft);
+  const a = page(world);
+  const written = [];
+  Object.assign(a.ctx, {
+    serializeTextRefs: (text, list) => text + ' <' + list.map(r => r.body).join(',') + '>',
+    boardBoxes: () => ['box'],
+    writeAnswers: (box, answers) => written.push(structuredClone(answers)),
+  });
+  await a.load();
+  assert.equal(a.ctx.restoredLists.length, 1, 'the entry merges once through restoreHeld');
+  const list = a.ctx.restoredLists[0];
+  const back = list.find(item => !item.command);
+  assert.equal(back.text, 'unsaved here <referenced body>');
+  assert.equal(back.fromOutbox, true);
+  assert.equal(back.sentAt >= at, true);
+  assert.deepEqual(back.chips, chips);
+  assert.deepEqual(back.closeRequests, draft.closeRequests);
+  assert.deepEqual(back.mentions, draft.bmentions);
+  assert.deepEqual(back.picks, draft.wpicks);
+  assert.deepEqual(back.consoles, draft.wconsoles);
+  assert.deepEqual(back.images, ['one.png']);
+  assert.deepEqual(back.nums, [1]);
+  assert.equal(back.voiceInput, true);
+  assert.deepEqual(back.noteEntries.map(n => [n.key, n.note]), [['topic:review', 'topic note']]);
+  assert.deepEqual(list.filter(item => item.command).map(item => item.command), [draft.cmd], 'the command travels beside the text');
+  assert.equal(written.some(answers => 't:review' in answers), false, 'a topic note is never written twice');
+  assert.deepEqual(written, [{ 'item-1': { note: 'item note' } }]);
+  assert.match(a.text, /from the other window/);
+  assert.match(a.text, /unsaved here/);
+  assert.match(a.text, /\[item-1\] item note/, 'a note no board row took stays as text');
+  assert.ok(a.ctx.warnings.includes('js.draft.imgslost'), 'the image without a server ref is reported');
+  assert.match(savedText(world), /unsaved here/);
+  assert.deepEqual(journalKeys(world), []);
+  assert.ok(id);
+});
+
+test('a merge keeps inline capsules and selections', async () => {
+  const world = env();
+  landed(world, { text: 'other' });
+  const capsules = [{ start: 0, end: 4, kind: 'mention' }];
+  const selections = [{ key: 'sel-1', comment: 'memo', mentions: [], images: [] }];
+  plant(world, { text: 'mine', capsules, selections });
+  const a = page(world);
+  a.ctx.WsCapsules = { stripMarkers: (text, ranges) => ({ text, capsules: ranges, ranges }) };
+  await a.load();
+  assert.equal(a.ctx.restoredLists.length, 1);
+  assert.deepEqual(a.ctx.restoredLists[0][0].inline, { text: 'mine', capsules, selections });
+});
+
+test('a merge the composer cannot take keeps the entry', async () => {
+  const world = env();
+  landed(world, { text: 'other' });
+  plant(world, { text: 'mine' });
+  const a = page(world);
+  a.ctx.restoreOK = false;
+  await a.load();
+  assert.equal(a.ctx.restoredLists.length, 1, 'the merge was attempted');
+  assert.equal(journalKeys(world).length, 1);
+  assert.equal(savedText(world), 'other');
+});
+
+test('the entry replacing the draft keeps lost images only while the entry names them', async () => {
+  for (const [lost, expected] of [[[1], ['kept.png']], [[], []]]) {
+    const world = env(), base = { text: 'base', lost: [1] };
+    landed(world, base);
+    world.db.rows.set('session', { active: { draft: base, images: [{ id: 'i1', n: 1, name: 'kept.png', ref: '', blob: new Blob(['png'], { type: 'image/png' }) }] } });
+    const probe = await boot(env());
+    plant(world, { text: lost.length ? 'edited [Image #1]' : 'edited', lost }, { base: normalize(probe, base) });
+    const a = await boot(world);
+    assert.match(a.text, /edited/);
+    assert.deepEqual(Array.from(a.ctx.imgs, p => p.name), expected, 'a removed attachment is never put back');
+  }
+});
+
+test('an entry equal to the saved draft or to its base is dropped untouched', async () => {
+  const world = env();
+  landed(world, { text: 'saved' });
+  const probe = await boot(env());
+  plant(world, { text: 'saved' }, { pageId: 'same' });
+  plant(world, { text: 'old' }, { pageId: 'stale', base: normalize(probe, { text: 'old' }) });
+  const a = await boot(world);
+  assert.equal(a.text, 'saved');
+  assert.equal(a.ctx.restoredLists.length, 0);
+  assert.deepEqual(journalKeys(world), []);
+});
+
+test('a live page\'s entry is skipped until the page goes away', async () => {
+  const world = env(), a = await boot(world);
+  const liveNames = Array.from(world.locks.held.keys()).filter(name => name.startsWith(liveLock('')));
+  assert.equal(liveNames.length, 1, 'a live page holds its lock');
+  const pageId = liveNames[0].slice(liveLock('').length);
+  // The entry a hidden page leaves while it stays alive.
+  plant(world, { text: 'still alive' }, { pageId });
+  const b = await boot(world);
+  assert.equal(b.text, '');
+  onlyEntry(world, 'the live page keeps its entry');
+  b.die();
+
+  a.pagehide(true);
+  await settle();
+  assert.equal(world.locks.held.has(liveLock(pageId)), false, 'pagehide releases the lock');
+  a.pageshow(true);
+  await settle();
+  assert.ok(world.locks.held.has(liveLock(pageId)), 'a restored page takes it again');
+  plant(world, { text: 'still alive' }, { pageId, seq: 1000 });
+  const c = await boot(world);
+  assert.equal(c.text, '');
+  c.die();
+
+  a.die();
+  assert.equal((await boot(world)).text, 'still alive');
+  assert.deepEqual(journalKeys(world), []);
+});
+
+test('without Web Locks an entry applies, once, by its receipt', async () => {
+  const world = env();
+  const id = plant(world, { text: 'no locks' });
+  const a = await boot(world, { locks: false });
+  assert.equal(a.text, 'no locks');
+  assert.deepEqual(journalKeys(world), []);
+  a.type('');
+  await a.save();
+  assert.ok(id);
+  assert.equal((await boot(world, { locks: false })).text, '');
+});
+
+test('two pages reopening a dead page\'s entry apply it at most once', async () => {
+  const world = env();
+  plant(world, { text: 'once' });
+  const a = page(world), b = page(world);
+  await Promise.all([a.load(), b.load()]);
+  assert.equal(savedText(world), 'once', 'neither page overwrites the other\'s commit');
+  assert.equal(a.ctx.restoredLists.length + b.ctx.restoredLists.length, 0, 'no self-merge');
+  for (const p of [a, b]) assert.equal(p.text, 'once');
+  assert.deepEqual(journalKeys(world), []);
+});
+
+test('a failed removal keeps the receipt so the entry is not applied again', async () => {
+  const world = env();
+  world.storage.failRemove = k => k.startsWith(PREFIX);
+  const id = plant(world, { text: 'applied once' });
+  const a = await boot(world);
+  assert.equal(a.text, 'applied once');
+  assert.equal(journalKeys(world).length, 1);
+  assert.ok((JSON.parse(world.storage.getItem(legacyKey('session'))).cancelReceipts || []).includes(id),
+    'the receipt stays while the key remains');
+  a.type('');
+  await a.save();
+  a.die();
+  assert.equal((await boot(world)).text, '');
+});
+
+const captureGates = [
+  ['a window capture in the editor', c => { c.hasWindowCapture = () => true; }],
+  ['a protected draft', c => { c.draftCaptureProtected = true; }],
+  ['a capture row', c => { c.draftCaptureRow = { handoff: 'done' }; }],
+  ['an ambiguous active version', c => { c.draftActiveAmbiguity = {}; }],
+  ['a held exit', c => { c.draftExitHeld = true; }],
+  ['a recovery action', c => { c.draftRecoveryAction = true; }],
+  ['a pending protected cancel', c => vm.runInContext('pendingCancelRestores.set(rid, new Map([["c1", { payload: { windowCaptureCancelGroup: true }, saved: true }]]))', c)],
+  ['an observed capture read failure', c => { c.draftCaptureReadFailed = c.draftCaptureObserved = true; }],
+];
+for (const [name, gate] of captureGates) {
+  test('capture gate: ' + name + ' writes nothing and removes the own entry', async () => {
+    const world = env(), a = await boot(world);
+    a.holdSaves();
+    a.type('plain text');
+    a.visibility(true);
+    onlyEntry(world, 'ungated control');
+    gate(a.ctx);
+    a.type('plain text, then protected');
+    a.pagehide();
+    assert.deepEqual(journalKeys(world), []);
+  });
+}
+
+test('an observed capture read failure leaves entries unapplied on load', async () => {
+  const world = env();
+  plant(world, { text: 'must wait' });
+  const a = page(world);
+  a.ctx.captureDatabase = () => { a.ctx.draftCaptureObserved = true; return Promise.reject(new Error('capture store broken')); };
+  await a.load();
+  assert.equal(a.text, '');
+  assert.equal(journalKeys(world).length, 1);
+  // Positive control: the same entry applies once the store reads.
+  a.die();
+  assert.equal((await boot(world)).text, 'must wait');
+});
+
+test('entries are capped per origin, oldest first, and expire after seven days', async () => {
+  const world = env(), now = Date.now();
+  for (let i = 0; i < 60; i++) plant(world, { text: 'orphan ' + i }, { row: 'other-' + i, pageId: 'p' + i, at: now - 1000 * (60 - i) });
+  plant(world, { text: 'expired' }, { row: 'old', pageId: 'old', at: now - 8 * DAY });
+  const a = await boot(world);
+  assert.equal(journalKeys(world).includes(journalKey('old', 'old')), false, 'the expired entry is pruned');
+  a.holdSaves();
+  a.type('newest');
+  a.pagehide();
+  assert.equal(journalKeys(world).length, 50);
+  assert.ok(entries(world).some(e => e.draft.text === 'newest'));
+  assert.equal(journalKeys(world).includes(journalKey('other-0', 'p0')), false, 'the oldest is evicted');
+  assert.equal(journalKeys(world).includes(journalKey('other-59', 'p59')), true);
+});
+
+test('a full or blocked localStorage fails open with a diagnostic', async () => {
+  const world = env(), a = await boot(world);
+  world.storage.quota = k => k.startsWith(PREFIX);
+  a.type('no room for the journal');
+  assert.doesNotThrow(() => a.pagehide());
+  await settle();
+  assert.deepEqual(journalKeys(world), []);
+  assert.equal(savedText(world), 'no room for the journal', 'the normal save is unaffected');
+  const diagnosed = p => p.ctx.warns.some(args => args[0] === '[ws-draft] unload journal write failed:');
+  assert.ok(diagnosed(a), 'the failure is diagnosed');
+
+  const b = await boot(env());
+  Object.defineProperty(b.ctx, 'localStorage', { get() { throw Object.assign(new Error('denied'), { name: 'SecurityError' }); } });
+  b.type('storage denied');
+  assert.doesNotThrow(() => b.pagehide());
+  assert.ok(diagnosed(b));
+});
