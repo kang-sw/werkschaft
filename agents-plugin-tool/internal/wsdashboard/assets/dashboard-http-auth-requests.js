@@ -337,8 +337,6 @@
       if (inj && !M.isOAuth(x.auth_method)) put(meta, mk("code", "d-hq-chip", inj));
       var shared = x.visibility === "default-shared";
       var access = tr(shared ? "js.http_auth.requests.card.shared" : "js.http_auth.requests.card.explicit");
-      // Older English tables include the wire value in the proposal label.
-      if (access.includes("default-shared")) access = tr("js.http_auth.modal.vis.shared");
       put(meta, mk("span", "d-hq-pill " + (shared ? "d-hq-fail" : "d-hq-tech"), access));
       put(meta, win.WsInfoTip.create(doc, tr(shared ? "js.http_auth.modal.vis.shared_sub" : "js.http_auth.modal.vis.explicit_sub"), access).el);
       if (mut) put(c, mk("p", "d-hq-mut", tr("js.http_auth.requests.card.mutation_target", x.target_slot_id)));

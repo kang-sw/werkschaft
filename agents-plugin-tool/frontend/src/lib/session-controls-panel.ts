@@ -38,7 +38,6 @@ function attr(el: HTMLElement, name: string, value: string) {
 
 let hintId = 0;
 
-
 function selection(ids: readonly string[]) {
   return new Set(ids.map(id => id.trim()).filter(Boolean));
 }
@@ -571,16 +570,21 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     expand.addEventListener("click", () => { curlExpanded = !curlExpanded; sync(); resize(); }, { signal });
     sharedToggle.addEventListener("click", () => { curlSharedOpen = !curlSharedOpen; sync(); resize(); }, { signal });
     filter.addEventListener("input", () => { sync(); resize(); }, { signal });
-    // The first Escape clears a query; only the next one closes the panel.
-    filter.addEventListener("keydown", e => {
-      if (e.key !== "Escape" || !filter.value) return;
-      e.preventDefault();
-      e.stopPropagation();
+    function clearFilter() {
+      if (!filter.value) return false;
       filter.value = "";
       sync();
       resize();
+      return true;
+    }
+    // Rail and New Session consume Escape in window capture. The composer
+    // also handles it here when the search input has focus.
+    filter.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || e.defaultPrevented || !clearFilter()) return;
+      e.preventDefault();
+      e.stopPropagation();
     }, { signal });
-    return { dispose: () => events.abort(), expand, counts, missing, status, filter, list, sharedToggle, sharedCount, shared, collisions, searchable, sync };
+    return { dispose: () => events.abort(), clearFilter, expand, counts, missing, status, filter, list, sharedToggle, sharedCount, shared, collisions, searchable, sync };
   }
 
   function drawCurl(s: PanelState) {
@@ -618,7 +622,9 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     resized = true;
     const shared = slots.filter(x => x.visibility === "default-shared");
     const explicit = slots.filter(explicitSlot);
-    const known = new Set(explicit.map(x => x.id));
+    // Shared slots already appear in the automatic group. Incomplete
+    // private entries still need a revoke-only row for any held grant.
+    const known = new Set([...explicit, ...shared].map(x => x.id));
     const granted = explicit.filter(x => held.has(x.id));
 
     const rows: [string, CurlSlot | undefined][] = [
@@ -813,6 +819,9 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
 
   return {
     update,
+    back() {
+      return !signal.aborted && (tips.dismiss(root) || !!curlView?.clearFilter());
+    },
     focus() {
       if (!signal.aborted) (root.querySelector<HTMLButtonElement>("[data-control]:enabled") ?? close).focus();
     },

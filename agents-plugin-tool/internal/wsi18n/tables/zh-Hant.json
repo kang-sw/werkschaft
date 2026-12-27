@@ -9510,7 +9510,7 @@
   "js.http_auth.requests.card.lead": "提出請求的主控工作階段",
   "js.http_auth.requests.card.lan": "內部 HTTP",
   "js.http_auth.requests.card.pending": "待處理",
-  "js.http_auth.requests.card.shared": "提議設為預設共用",
+  "js.http_auth.requests.card.shared": "共用",
   "js.http_auth.requests.card.explicit": "明確授權",
   "js.http_auth.requests.card.reason_label": "主控工作階段提供的理由（未經驗證的智慧體文字）",
   "js.http_auth.requests.card.no_reason": "未提供理由。",

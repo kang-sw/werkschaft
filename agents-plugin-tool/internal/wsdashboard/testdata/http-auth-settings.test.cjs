@@ -196,6 +196,8 @@ test('delete strip holds 1.5s, requires a trusted gesture, and posts nonce then 
   });
   h.panel.open();
   await waitUntil('slots rendered', () => rows(h).length === 3);
+  click(h.key('delete:s-int'), false);
+  assert.equal(h.q('.hs-del'), null, 'a synthetic click cannot open the delete strip');
   click(h.key('delete:s-int'));
   const strip = h.q('.hs-del');
   assert.ok(strip, 'strip shown');

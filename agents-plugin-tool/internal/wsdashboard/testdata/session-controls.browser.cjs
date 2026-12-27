@@ -166,6 +166,13 @@ async function workflowCase(frame, S, tap, holdMode) {
         return route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } });
       }
       if (p === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: PLUGINS } });
+      if (p === '/api/http-auth/slots') {
+        const slots = Array.from({ length: 9 }, (_, i) => ({
+          id: 'immutable-' + i, slot: i === 8 ? 'other' : 'match-' + i,
+          target_url: 'https://api.example.org/' + i, auth_method: 'bearer', visibility: 'explicit-grant'
+        }));
+        return route.fulfill({ json: { slots } });
+      }
       if (p === '/agents/livesession' && m === 'GET') return route.fulfill({ json: S.state });
       if (p === '/agents/boardsession' && m === 'GET') return route.fulfill({ json: S.child });
       if (p === '/agents/livesession/settings' && m === 'POST') {
@@ -443,6 +450,42 @@ async function workflowCase(frame, S, tap, holdMode) {
       await page.keyboard.press('Escape');
       await tip.waitFor({ state: 'hidden' });
       assert.ok(await pop.isVisible());
+    }
+    async function checkCurlEscape(panel) {
+      const expand = panel.locator('.d-sc-curl-expand');
+      await expand.click();
+      const filter = panel.locator('.d-sc-curl-filter');
+      await filter.fill('match');
+      const rows = panel.locator('.d-sc-curl-list .d-sc-row:visible');
+      assert.equal(await rows.count(), 8);
+      const first = rows.first(), tip = first.locator('[role="tooltip"]');
+      await first.locator('.lmenu-q').hover();
+      await tip.waitFor();
+      assert.equal(await tip.textContent(), 'immutable-0');
+      await fitsViewport(tip);
+      assert.ok(await tip.evaluate(el => {
+        const list = el.closest('.d-sc-curl-list');
+        const box = el.getBoundingClientRect();
+        const bounds = list.getBoundingClientRect();
+        if (box.top >= bounds.top || list.scrollHeight <= list.clientHeight) return false;
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          if (getComputedStyle(p).maskImage !== 'none') return false;
+        }
+        return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the fixed slot ID is unobstructed above the scrolling list');
+
+      // Keep focus in the search field while the tooltip is hovered. These
+      // real keys go through the rail window capture listener first.
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'hidden' });
+      assert.ok(await panel.isVisible());
+      assert.equal(await filter.inputValue(), 'match');
+      await page.keyboard.press('Escape');
+      assert.ok(await panel.isVisible());
+      assert.equal(await filter.inputValue(), '');
+      assert.ok(await filter.evaluate(el => document.activeElement === el));
+      assert.equal(await rows.count(), 9);
+      await expand.click();
     }
     async function openRail() {
       const width = page.viewportSize().width;
@@ -729,6 +772,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     await waitChecked(page, 'rail', 'curlAccess', true);
     assert.equal(await composer.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
     assert.equal(await rail.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
+    await checkCurlEscape(rail);
 
     const hireResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/hiring');
     await activate(hiring);
@@ -1257,6 +1301,11 @@ async function workflowCase(frame, S, tap, holdMode) {
       await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     }, sentinel);
     assert.deepEqual(posts.slice(postsBeforeDraftClick), [sentinel], 'a draft change posts no live setting');
+    const draft = modal.locator('[data-surface="new"]');
+    await draft.locator('[data-control="curlAccess"]:enabled').click();
+    await checkCurlEscape(draft);
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
 
     assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late desktop workflow writes');
     assert.deepEqual(errors, [], 'page errors');

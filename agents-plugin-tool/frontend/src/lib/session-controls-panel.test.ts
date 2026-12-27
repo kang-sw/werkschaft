@@ -365,6 +365,20 @@ test('four pending badges share one stop action with held and safe paths', () =>
   assert.equal(noStop.root.querySelectorAll('[data-stop]')[0].disabled, true);
 });
 
+test('the shared stop cancels a ready hold when its pending permission changes', () => {
+  const h = mountPanel(baseState({ pending: ['dashboardControl', 'convHistory'] }));
+  const stop = h.root.querySelector('[data-stop="dashboardControl"]');
+  pointer(h.dom, stop, 'pointerdown');
+  fireTimer(h.dom, 1500);
+  assert.equal(stop.getAttribute('data-hold-state'), 'ready');
+  h.panel.update(baseState({ pending: ['convHistory'] }));
+  assert.equal(h.root.querySelector('[data-stop="convHistory"]'), stop);
+  assert.equal(stop.getAttribute('data-hold-state'), null);
+  release(h.dom);
+  assert.deepEqual(h.stops, []);
+  h.panel.destroy();
+});
+
 test('without WsHoldConfirm unsafe stops disable and safe stops still click', () => {
   const pending = ['dashboardControl'] as const;
   const h = mountPanel(baseState({ pending: [...pending] }), {}, { hold: false });
@@ -825,8 +839,8 @@ for (const action of ['wsflow', 'modeReset'] as const) {
         h.panel.update(workflowState(update));
         assert.equal(button.getAttribute('data-hold-state'), null);
         assert.equal(h.dom.timers.some((timer: any) => timer.ms === 500), false);
-        if (button.disabled) {
-          assert.equal(button.getAttribute('title'), null);
+        if (h.wsflow.disabled && h.vanilla.disabled && h.modeReset.disabled) {
+          assert.doesNotMatch(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
         }
         h.panel.update(workflowState());
         release(h.dom);
@@ -924,6 +938,9 @@ test('curl slot selector keeps a missing held grant revoke-only and flags collid
   assert.deepEqual(h.changes, [['curlSlotGrants', ['gh:ci', 'gh:ops']]], 'a missing grant can be revoked');
   const boxes = h.root.querySelectorAll('.d-sc-curl-collide');
   assert.equal(boxes.length, 1);
+  const body = h.root.querySelector('.d-sc-curl-body');
+  assert.equal(body.hidden, true);
+  assert.equal(body.contains(boxes[0]), false, 'collisions remain visible outside the fold');
   assert.equal(boxes[0].getAttribute('role'), 'status');
   assert.equal(boxes[0].querySelector('.d-sc-curl-collide-title').textContent, 'js.controls.curl_collision(api.github.com|2|ci, ops)');
 
@@ -1016,6 +1033,18 @@ test('curl summary bar reports a held grant whose slot is missing and keeps it r
   assert.equal(h.root.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 3, 1) + tr('js.controls.curl_missing', 1));
   trustedClick(h.root.querySelector('[data-curl-slot="gone"]'));
   assert.deepEqual(h.changes, [['curlSlotGrants', []]]);
+});
+
+test('a held slot that becomes default-shared appears only in the shared group', () => {
+  const slots = manyKeys(1);
+  const h = mountPanel(curlReady(slots, { curlSlotGrants: ['k0'] }));
+  assert.ok(h.root.querySelector('[data-curl-slot="k0"]'));
+  h.panel.update(curlReady([{ ...slots[0]!, visibility: 'default-shared' }], { curlSlotGrants: ['k0'], revision: 2 }));
+  assert.equal(h.root.querySelector('[data-curl-slot="k0"]'), null);
+  assert.equal(h.root.querySelectorAll('.d-sc-curl-chip').length, 1);
+  assert.equal(h.root.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 0, 0, 1));
+  assert.equal(h.root.querySelector('.d-sc-curl-missing').hidden, true);
+  assert.deepEqual(h.changes, []);
 });
 
 test('unconfigured slots only offer revocation for a held grant', () => {

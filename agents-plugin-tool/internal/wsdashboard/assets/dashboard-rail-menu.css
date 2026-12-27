@@ -10,13 +10,11 @@
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
   --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
   --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-  --lm-seg: var(--wb-shadow);
 }
 :root[data-theme="dark"] .rpop.lmenu-pop, :root[data-theme="dark"] .rpop.lmenu-solo {
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
   --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
   --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-  --lm-seg: var(--wb-shadow);
 }
 .rpop.lmenu-pop, .rpop.lmenu-pop *, .rpop.lmenu-pop *::before, .rpop.lmenu-pop *::after,
 .rpop.lmenu-solo, .rpop.lmenu-solo *, .rpop.lmenu-solo *::before, .rpop.lmenu-solo *::after { box-sizing: border-box; }
@@ -122,7 +120,6 @@
 /* the MCP card: one switch line each, a pending strip under it */
 .lmenu-setup .lmenu-tog-card { gap: 0; padding: 4px 12px; }
 .lmenu-setup .lmenu-tog-blk { display: grid; gap: 6px; min-width: 0; padding: 7px 0; }
-.lmenu-setup .lmenu-tog-blk[hidden] + .lmenu-tog-blk { border-top: 0; }
 .lmenu-setup .lmenu-tog-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 24px; }
 .lmenu-setup .lmenu-tog-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .lmenu-setup .lmenu-tog-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; color: var(--wb-fg); }

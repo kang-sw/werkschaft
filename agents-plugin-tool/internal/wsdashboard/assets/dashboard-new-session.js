@@ -1238,7 +1238,9 @@
       }
       if (read) leadChoices(arrived, arrived, live);
     };
-    P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };
+    P.back = function () {
+      return !!(panel?.back() || tierPick.close() || modelPicker?.close(true));
+    };
     P.focus = function () { (hbtn[P.harness] && !hbtn[P.harness].disabled ? hbtn[P.harness] : xBtn).focus(); };
     P.close = function () { disposeControls(); tierPick.close(); modelPicker?.close(); permFullDrop(); };
     return P;

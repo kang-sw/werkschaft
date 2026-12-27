@@ -446,7 +446,7 @@ test("monotonic data-wbonly-rev syncs coalesced multi-tab flips and ignores stal
     label: h.trigger.getAttribute("aria-label"),
     root: h.sandbox.root.hasAttribute("data-wb-only"),
     row: row.getAttribute("aria-checked"),
-    rowTitle: row.getAttribute("title"),
+    rowHint: row.parentNode.querySelector(".d-sc-hint").textContent,
   });
   const beforeStale = snapshot();
   h.clive.setAttribute("data-wbonly", "0");

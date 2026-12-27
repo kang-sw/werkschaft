@@ -572,8 +572,6 @@
       err.textContent = text;
       err.hidden = !text;
     };
-    // open takes the row's session (inRow; the head's menu is the viewed
-    // session's).
     // A row first shows only lifecycle actions. The standalone console
     // subscribes on demand, with a new generation to fence earlier reads.
     P.showControls = function (host) {
@@ -594,6 +592,8 @@
       var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
       leadChoices(redraw, redraw, function () { return P.live(gen); }, controls && controls.choices);
     }
+    // open takes the row's session (inRow; the head's menu is the viewed
+    // session's).
     P.open = function (id, quick) {
       var gen = ++P.gen;
       P.busy = false;
@@ -660,10 +660,9 @@
       if (hero) hero.focus();
       else if (rows.model.focus) rows.model.focus();
     };
-    // back closes the open model list, then the level list, then a shown
-    // tooltip; false when none is open (Escape then closes the menu).
     P.back = function () {
-      return !!((hero && hero.back()) || rows.picker?.close(true) || pddClose(true) || (typeof lmenuTipHide === "function" && lmenuTipHide()));
+      return !!((typeof lmenuTipHide === "function" && lmenuTipHide()) || controls?.back() ||
+        hero?.back() || rows.picker?.close(true) || pddClose(true));
     };
     P.close = function () {
       rows.picker?.close();

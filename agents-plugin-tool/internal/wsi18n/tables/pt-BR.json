@@ -9510,7 +9510,7 @@
   "js.http_auth.requests.card.lead": "Líder solicitante",
   "js.http_auth.requests.card.lan": "HTTP interno",
   "js.http_auth.requests.card.pending": "Pendente",
-  "js.http_auth.requests.card.shared": "Proposto como compartilhado por padrão",
+  "js.http_auth.requests.card.shared": "Compartilhado",
   "js.http_auth.requests.card.explicit": "Permissão explícita",
   "js.http_auth.requests.card.reason_label": "Motivo do líder (texto de agente não verificado)",
   "js.http_auth.requests.card.no_reason": "Nenhum motivo informado.",
