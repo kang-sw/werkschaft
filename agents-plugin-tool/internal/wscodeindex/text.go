@@ -73,7 +73,9 @@ var ErrTextIncomplete = errors.New("wscodeindex: text search incomplete")
 // without rows; a larger one is clamped to maxTextLimit. q.MatchIn and
 // q.Kinds are ignored. q.Scope narrows git's listing through a literal
 // pathspec, and q.SkipIndexed leaves out every Indexable regular file the
-// index would read (at most maxExtractSourceBytes), uncounted and unread.
+// index would read (at most maxExtractSourceBytes), uncounted and unread,
+// except the failed files Result.TextQuery put in q. Those are read only
+// when git lists them, through the same Include and guards as any other.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
 // collected so far, which are then lower bounds. Any other error returns
@@ -98,8 +100,8 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	}
 	s := &textScan{
 		ctx: ctx, root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
-		skipIndexed: q.SkipIndexed,
-		offset:      q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
+		skipIndexed: q.SkipIndexed, failed: q.failed,
+		offset: q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
 		br: bufio.NewReaderSize(nil, 64<<10), dirs: map[string]bool{},
 	}
 	if s.open == nil {
@@ -291,8 +293,9 @@ type textScan struct {
 	// skipIndexed leaves out every Indexable regular file of at most
 	// maxExtractSourceBytes, before any byte of it is read, as if Include
 	// excluded it. A larger one is never extracted, so the text tier keeps
-	// it.
+	// it, and one in failed has no symbols, so it is kept too.
 	skipIndexed bool
+	failed      failedPaths
 	open        func(string) (*os.File, error)
 	offset      int
 	limit       int
@@ -360,7 +363,7 @@ func (s *textScan) file(rel string) error {
 	}
 	// The size test mirrors the index's own (lsTree, readChanged), which
 	// never maps a larger file.
-	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) {
+	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) && !s.failed.has(rel) {
 		return nil
 	}
 	if li.Size() > s.lim.fileBytes {

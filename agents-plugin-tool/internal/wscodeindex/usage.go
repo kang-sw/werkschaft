@@ -102,7 +102,9 @@ type UsageResult struct {
 	Status                string
 	Notes                 []string
 	Incomplete            bool
-	failed                failedPaths
+	// failed holds the candidates that failed to parse, for
+	// Result.WithUsageFailures.
+	failed failedPaths
 }
 
 // SearchUsage answers the Group B/C kinds in q.Kinds (Group A kinds there
@@ -244,6 +246,7 @@ type usageRun struct {
 	skipped, oversize        int
 	capHit, budgetHit, early bool
 	textOnly, failed         int
+	failedPaths              failedPaths               // the candidates failed counts
 	pending                  map[string]map[string]int // status -> grammar -> files
 	stopped                  bool
 }
@@ -560,6 +563,7 @@ func (u *usageRun) merge(it *usageItem) {
 		u.pending[it.status][it.grammar]++
 	case it.failed:
 		u.failed++
+		u.failedPaths.add(it.rel)
 	}
 	for t := range it.rows {
 		u.counts[t] += it.counts[t]
@@ -577,7 +581,7 @@ func (u *usageRun) merge(it *usageItem) {
 var usageStatusRank = map[string]int{"": 0, grammarPartial: 1, grammarOffline: 2, grammarDownloading: 3}
 
 func (u *usageRun) result() UsageResult {
-	res := UsageResult{Confirmed: u.counts[0], Candidates: u.counts[1]}
+	res := UsageResult{Confirmed: u.counts[0], Candidates: u.counts[1], failed: u.failedPaths}
 	res.Rows = append(append(res.Rows, u.rows[0]...), u.rows[1]...)
 	var lower, partial []string
 	if u.capHit {
