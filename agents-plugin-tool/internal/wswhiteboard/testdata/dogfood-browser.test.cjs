@@ -141,7 +141,7 @@ test('maximized mixed panel keeps non-canvas views at natural height and floors 
    const srcdoc='<!doctype html><html><head><meta name="wb-doc-key" content="entry:e1"><link rel="stylesheet" href="'+base+'/frame.css"><link rel="stylesheet" href="'+base+'/view.css"></head><body class="doc-frame"><div class="doc-body md">'+body+'</div><script>function wbWatchChanges() {}</script><script src="'+base+'/mermaid.js"></script><script src="'+base+'/layout-phase.js"></script><script src="'+base+'/frame.js"></script><script src="'+base+'/init.js"></script><script src="'+base+'/chart.js"></script><script src="'+base+'/view.js"></script></body></html>';
    await page.evaluate(srcdoc=>{
     document.body.replaceChildren();
-    const panel=document.createElement('details');panel.className='entry-panel';panel.open=true;panel.innerHTML='<summary>Panel</summary><div class="doc-body entry-body framed"></div>';
+    const panel=document.createElement('div');panel.className='entry-panel';panel.setAttribute('data-open','');panel.innerHTML='<button type="button" class="entry-panel-head" aria-expanded="true"><span class="entry-recap">Panel</span></button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="doc-body entry-body framed"></div>';
     const f=document.createElement('iframe');f.className='doc-frame';f.setAttribute('sandbox','allow-scripts');f.dataset.docKey='entry:e1';f.srcdoc=srcdoc;
     panel.querySelector('.doc-body').append(f);document.body.append(panel);
     addEventListener('message',e=>{
@@ -154,7 +154,7 @@ test('maximized mixed panel keeps non-canvas views at natural height and floors 
   };
   const maximize=async(frame,on)=>{
    await page.evaluate(on=>{
-    document.querySelector('details').toggleAttribute('data-max',on);
+    document.querySelector('div.entry-panel').toggleAttribute('data-max',on);
     document.querySelector('iframe').contentWindow.postMessage({wbDoc:'size',docKey:'entry:e1',maximized:on},'*');
    },on);
    await frame.waitForFunction(on=>document.documentElement.hasAttribute('data-wb-max')===on,on);
