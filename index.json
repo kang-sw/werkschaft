@@ -517,7 +517,14 @@
       "registered_at": "2026-12-27T00:57:41Z"
     },
     "261227-bug-code-symbols-alternation-and-parsefail-fallback": {
-      "registered_at": "2026-12-27T08:32:19Z"
+      "registered_at": "2026-12-27T08:32:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T09:17:05Z"
+      }
     },
     "261227-bug-collapsed-rail-header-overflows-into-worktree-row": {
       "registered_at": "2026-12-27T00:57:29Z"
