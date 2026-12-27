@@ -59,7 +59,7 @@
     return row;
   }
   function readyHeight(row) {
-    var frames = Array.from(row.querySelectorAll('.entry-panel[open] .doc-frame, .entry-panel[data-open] .doc-frame'));
+    var frames = Array.from(row.querySelectorAll('.entry-panel[data-open] .doc-frame'));
     if (frames.some(function (f) {
       for (var p = f.parentElement; p && p !== row; p = p.parentElement) if (p.tagName === 'DETAILS' && !p.open || p.hidden) return false;
       return !f.classList.contains('mockup-frame') && !parseFloat(f.style.height);

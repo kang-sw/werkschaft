@@ -27,10 +27,11 @@
     if (id[0] === 'p') return node.matches('.entry-panel') && node.closest('.wb-entry[data-panel="' + id + '"]') ? node : null;
     return node.closest('.topic') || root.nodeType === 11 ? node : null;
   }
-  // Unpaired panels disclose through <details>; a paired card is a div whose
-  // header button owns data-open, aria-expanded, and the body's hidden flag.
-  // Its synthetic toggle is queued like the native one, so every capture
-  // listener (lazy body, panel state, frames, rail) sees one settled change.
+  // Every panel is a div.entry-panel: data-open, the body's hidden flag, and
+  // aria-expanded on the header and chevron buttons move together. Its
+  // synthetic toggle is queued like a native one, so every capture listener
+  // (lazy body, panel state, frames, rail) sees one settled change.
+  // Other keyed folds (runs, thread folds) are still native <details>.
   function isPanelOpen(p) { return !!p && (p.tagName === 'DETAILS' ? p.open : p.hasAttribute('data-open')); }
   function setPanelOpen(p, open) {
     if (!p) return;
@@ -39,8 +40,9 @@
     var body = p.querySelector(':scope > .entry-body');
     if (!body || p.hasAttribute('data-open') === open) return;
     p.toggleAttribute('data-open', open);
-    var head = p.querySelector(':scope > .entry-panel-head');
-    if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    p.querySelectorAll(':scope > .entry-panel-head, :scope > .entry-panel-tools > .pchev').forEach(function (b) {
+      b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
     body.hidden = !open;
     if (p._wbToggleQueued) return;
     p._wbToggleQueued = true;

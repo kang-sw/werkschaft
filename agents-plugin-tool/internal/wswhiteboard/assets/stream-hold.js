@@ -1,7 +1,7 @@
 // Connected history rows retained while a fullscreen target is confirmed.
   var heldRows = new Map(), holdSequence = 0;
   function foldProtected(node) {
-    var selector = 'details.entry-panel[data-max], [data-has-panel-max], [data-wb-held]';
+    var selector = '.entry-panel[data-max], [data-has-panel-max], [data-wb-held]';
     if (node.matches(selector) || node.querySelector(selector)) return true;
     var viewer = window.WsWhiteboardViewer, source = viewer && viewer.diagramSource && viewer.diagramSource();
     return !!(source && node.contains(source));
