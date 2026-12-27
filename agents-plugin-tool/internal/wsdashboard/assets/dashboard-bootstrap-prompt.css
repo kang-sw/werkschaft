@@ -25,3 +25,8 @@
 .bpcard.wmcard .wm-modes { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, transparent); font-size: 11.5px; font-weight: 600; color: var(--wb-fg, inherit); }
 .bpcard.wmcard .wm-err { font-size: 12px; line-height: 1.4; color: var(--wb-fail); }
 .bpcard.wmcard .wma { padding-top: 3px; }
+/* Clip the fill: scaling it squashes its corners past the pill's ends. */
+.bpcard.wmcard .bp-go.d-hold-btn { overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* The shared hold fill uses the failure color, which reads poorly on primary.
+   --wb-fg is opposite the label color in both themes, so the fill adds contrast. */
+.bpcard.wmcard .bp-go.d-hold-progress::before { background: color-mix(in srgb, var(--wb-fg) 35%, transparent); }

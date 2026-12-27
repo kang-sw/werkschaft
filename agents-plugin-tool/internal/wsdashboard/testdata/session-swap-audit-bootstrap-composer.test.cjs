@@ -185,6 +185,8 @@ test('audit spans and range paging discard stale success and error completions',
 function rowsHarness() {
   const h = harness();
   h.ctx.WsAudit = { syncSelection() {} };
+  const audit = source('dashboard-audit');
+  h.run(audit.slice(audit.indexOf('  function auLookupCall('), audit.indexOf('  function auAutoEventTab(')));
   h.run(source('dashboard-audit-plan') + '\n' + source('dashboard-audit-rows'));
   h.flushFrames(); h.flushFrames(); h.flushTimers();
   const boot = h.boot;
@@ -240,6 +242,7 @@ test('inline preview callbacks cannot clear or populate the new session pending 
   assert.equal(detail.hasAttribute('data-au-out-inflight'), true);
   assert.equal(c.auPreviewCache.size, 0);
   next.resolve(response({ call: null, events: [] })); await tick();
+  h.requests.at(-1).resolve(response({ call: null, events: [] })); await tick();
   assert.equal(c.auInlinePending.has(detail), false);
 });
 
@@ -547,6 +550,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   c.renderImgs = () => calls.push('render');
   c.dropImg = () => calls.push('drop'); c.release = () => calls.push('release');
   c.WsBoardVirtual = { markExemptDirty: () => calls.push('frame') };
+  h.run(readAssetSource('wswhiteboard', 'layout-phase.js'));
   h.run(source('dashboard-composer-selections'));
   const editor = h.doc.createElement('div'); h.doc.body.appendChild(editor);
   h.run(readAssetSource('wswhiteboard', 'board-popup-composer.js'));
@@ -558,7 +562,10 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
   const note = c.boardPopup.getTextarea();
   c.mbtn = editor; c.mnote = note; c.mimgs = c.boardPopup.getImagesContainer();
   c.mpend = { locked: true, rid: 's1', frame: {}, images: [1], ms: [{ topic: 'OLD', text: 'SECRET' }] };
-  c.mcomposing = true; c.mraf = c.requestAnimationFrame(() => assert.fail('old selection frame'));
+  c.mcomposing = true;
+  // A queued follow of the old selection belongs to the composer's own job.
+  c.wsReadPhase(() => assert.fail('old selection read'), c.mjob); h.run('mbits = MFOLLOW');
+  assert.equal(c.wsLayoutScheduler.pending().reads, 1);
   const resetSource = source('dashboard-session-reset');
   h.run('var boardSwapGen = 0;\n' + resetSource.slice(resetSource.indexOf('  function resetSession()'), resetSource.indexOf('  function resetSessionCommands()')));
   c.resetSessionDoc = c.resetSessionCommands = c.resetSessionState = () => {};
@@ -570,7 +577,7 @@ test('locked mention reset clears note, composing state, popup, voice and frame 
     c.imgs = []; c.bselections = [];
   };
   c.resetSession(); c.resetSession();
-  assert.equal(h.frames.size, 0); assert.equal(c.mraf, 0);
+  assert.equal(h.frames.size, 0); assert.equal(c.wsLayoutScheduler.pending().reads, 0); assert.equal(c.mbits, 0);
   assert.equal(c.mbtn, null); assert.equal(c.mimgs, null);
   assert.equal(calls.filter(s => s === 'voice/editor destroyed').length, 1);
   assert.equal(calls.filter(s => s === 'release').length, 1);

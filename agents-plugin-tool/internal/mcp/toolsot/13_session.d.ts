@@ -2,7 +2,7 @@
 declare namespace ws {
   namespace session {
     /**
-     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch.
+     * Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch. Attach one-shot or situational commands as command; standing, reusable ones belong to session.register_user_command.
      * @tier 2
      * @brief Summon the user. Top-level leads only.
      */
@@ -19,7 +19,7 @@ declare namespace ws {
       topic?: string;
       /** Alarm to disarm. */
       alarm_id?: string;
-      /** One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result. */
+      /** One inspectable one-shot bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result. */
       command?: { label: string; line: string; cwd?: string; description?: string };
       /** Compact text by default, JSON in Code Mode. Use lowercase text or json. */
       format?: "text" | "json";
@@ -75,6 +75,37 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
+     * Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root, or absolute inside it. A symlink as the final component and credential locations are refused. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.
+     * @returnsGo mcp.openCardResult
+     * @tier 2
+     * @brief Show the user a file or folder card.
+     */
+    function open_card(args: {
+      /** preview shows one file (path). explorer shows one directory (dir). */
+      kind: "preview" | "explorer";
+      /** File to preview. Required for preview. */
+      path?: string;
+      /** Directory to explore. Omit for the session root. */
+      dir?: string;
+      /**
+       * 1-based line to scroll to. Preview only.
+       * @minimum 1
+       */
+      line?: int;
+      /**
+       * Bring the card to the front.
+       * @default true
+       */
+      focus?: boolean;
+      /** Your ws session key. It never selects another session. */
+      session_key?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace session {
+    /**
      * Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running subagents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.
      * @returnsGo wsdashboard.SessionRosterRow[]
      * @tier 2
@@ -96,9 +127,9 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Hosted leads only. Register a reusable dashboard command as a persistent bash card by stable id. The user approves each run in the worktree or cwd. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use "$WS_MCP_BIN" lock [run] [--lane <lane>] [--profile <name>] -- <cmd>. The -- separator is required. Inspect with session.list_user_commands.
+     * Hosted leads only. Register a persistent bash card by stable id, only for standing, reusable workflow commands; one-shot or situational ones go via session.call_user command. The user approves each run. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use "$WS_MCP_BIN" lock [run] [--lane <lane>] [--profile <name>] -- <cmd>. The -- separator is required.
      * @tier 2
-     * @brief Upsert a hosted lead's command card. Users approve each run.
+     * @brief Upsert a persistent command card; one-shots use call_user.
      */
     function register_user_command(args: {
       /**
@@ -106,7 +137,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Stable command id. Reuse to update.
+       * Long-lived command id. Reuse to update.
        */
       id: string;
       /**

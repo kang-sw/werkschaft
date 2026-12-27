@@ -454,3 +454,158 @@ func TestCachedScanHasNoScanCap(t *testing.T) {
 		}
 	}
 }
+
+// oidRecordingSource is recordingSource that also forwards the OID source
+// extension, so literal-pathspec queries load only selected commits.
+type oidRecordingSource struct {
+	*recordingSource
+	oidServed int // guarded by recordingSource.mu
+}
+
+func (s *oidRecordingSource) CommitsByOIDs(ctx context.Context, root string, oids []string) ([]wsrationale.Commit, bool, error) {
+	inner := s.inner.(interface {
+		CommitsByOIDs(context.Context, string, []string) ([]wsrationale.Commit, bool, error)
+	})
+	commits, ok, err := inner.CommitsByOIDs(ctx, root, oids)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ok && err == nil {
+		s.oidServed++
+	}
+	if err != nil {
+		s.errs = append(s.errs, err)
+	}
+	return commits, ok, err
+}
+
+func (s *oidRecordingSource) counts() (whole, byOID int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.served, s.oidServed
+}
+
+func TestQueryParityCachedVsUncachedWithCorpusCache(t *testing.T) {
+	m := newTestManager(t, "", Options{DeltaLimit: 1000})
+	root := buildParityRepo(t)
+	src := &oidRecordingSource{recordingSource: &recordingSource{inner: m.Source(nil)}}
+	cache := wsrationale.NewCorpusCache(wsrationale.CorpusCacheLimits{})
+	t.Cleanup(cache.Clear)
+
+	cases := []wsrationale.Options{
+		{},
+		{Query: "cache"},
+		{Query: "caching ranking layer"},
+		{Paths: []string{"src"}},
+		{Paths: []string{"src/a.go"}},
+		{Paths: []string{"src/**"}},
+		{Paths: []string{"**/*.go"}},
+		{Paths: []string{"{src,docs}/*"}},
+		{Paths: []string{"src"}, Query: "cache"},
+		{Since: "2026-03-05"},
+		{Since: "2026-01-14", Query: "ranking"},
+		{Stems: []string{"260105-feat-alpha"}},
+		{ExcludeStem: "260105-feat-alpha"},
+		{Kinds: []string{"commit"}},
+		{Kinds: []string{"ticket"}},
+		{Order: "time", Limit: 1},
+	}
+	first := runQuery(t, root, wsrationale.Options{Order: "time", Limit: 1})
+	if first.NextBefore == "" {
+		t.Fatalf("fixture has no second page: %+v", first)
+	}
+	cases = append(cases, wsrationale.Options{Order: "time", Limit: 1, Before: first.NextBefore})
+
+	runAll := func(stage string) {
+		t.Helper()
+		for i, opts := range cases {
+			want := runQuery(t, root, opts)
+			cached := opts
+			cached.CommitSource = src
+			cached.CorpusCache = cache
+			for pass := 0; pass < 2; pass++ { // the second pass can hit the corpus cache
+				whole, byOID := src.counts()
+				got := runQuery(t, root, cached)
+				if wj, gj := wsrationale.FormatJSON(want), wsrationale.FormatJSON(got); wj != gj {
+					t.Fatalf("%s case %d pass %d (%+v): FormatJSON differs:\nuncached %s\ncached   %s", stage, i, pass, opts, wj, gj)
+				}
+				if want.ScannedCommits != got.ScannedCommits || want.Truncated != got.Truncated {
+					t.Fatalf("%s case %d pass %d (%+v): uncached %d/%v cached %d/%v", stage, i, pass, opts, want.ScannedCommits, want.Truncated, got.ScannedCommits, got.Truncated)
+				}
+				afterWhole, afterByOID := src.counts()
+				if afterWhole+afterByOID != whole+byOID+1 {
+					t.Fatalf("%s case %d pass %d (%+v): source did not serve (errs %v)", stage, i, pass, opts, src.errs)
+				}
+			}
+		}
+	}
+	probe := func() string {
+		t.Helper()
+		return wsrationale.FormatJSON(runQuery(t, root, wsrationale.Options{
+			Kinds: []string{"ticket"}, Detail: wsrationale.DetailFull, CommitSource: src, CorpusCache: cache,
+		}))
+	}
+
+	runAll("initial")
+	if whole, byOID := src.counts(); whole == 0 || byOID == 0 {
+		t.Fatalf("source served whole=%d byOID=%d, want both paths exercised", whole, byOID)
+	}
+	if counts := cache.Counters(); counts["hits"] == 0 || counts["stores"] == 0 {
+		t.Fatalf("corpus cache unused: %v", counts)
+	}
+	probe()
+
+	ticket := filepath.Join(root, "ai-docs", "tickets", "ready", "260105-feat-alpha.md")
+	edit := func(old, new string) {
+		t.Helper()
+		raw, err := os.ReadFile(ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := strings.Replace(string(raw), old, new, 1)
+		if next == string(raw) {
+			t.Fatalf("ticket does not contain %q", old)
+		}
+		if err := os.WriteFile(ticket, []byte(next), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before, err := os.Stat(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit("stays in memory", "stays on disk!!")
+	if err := os.Chtimes(ticket, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("same-size edit changed size or mtime")
+	}
+	if got := probe(); !strings.Contains(got, "stays on disk!!") {
+		t.Fatalf("stale ticket content: %s", got)
+	}
+	runAll("same_size_edit")
+
+	edit("as the entry point\n", "as the entry point\n- (3)=c appended caching decision\n")
+	if got := probe(); !strings.Contains(got, "appended caching decision") {
+		t.Fatalf("missing appended bullet: %s", got)
+	}
+	runAll("appended_bullet")
+
+	done := filepath.Join(root, "ai-docs", "tickets", ".done", "260105-feat-alpha.md")
+	if err := os.MkdirAll(filepath.Dir(done), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beforeMove := probe()
+	if err := os.Rename(ticket, done); err != nil {
+		t.Fatal(err)
+	}
+	if got := probe(); got == beforeMove || !strings.Contains(got, `"done"`) {
+		t.Fatalf("status move not reflected: %s", got)
+	}
+	runAll("moved_to_done")
+}

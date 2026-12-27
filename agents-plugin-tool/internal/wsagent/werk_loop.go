@@ -266,6 +266,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		Instructions:    instructions,
 		Endpoint:        endpoint,
 		SummarySecrets:  p.secrets,
+		LiveTokens:      spec.liveTokens,
 		Emit:            p.emit,
 		AfterToolBatch:  p.afterToolBatch,
 		WrapTurnContext: wrapTurn,

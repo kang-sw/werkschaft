@@ -11,9 +11,10 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     tab.setDefaultTimeout(budget);
     const errors = [];
     tab.on('pageerror', e => errors.push(e.message));
-    // Establish a real persisted reader fold before the unloaded panel exists.
+    // Establish a real persisted reader fold before the unloaded panel exists
+    // (v2 records are explicit reader folds only).
     await tab.addInitScript(({ panel, entry }) => {
-      localStorage.setItem('ws.whiteboard.panels', JSON.stringify([
+      localStorage.setItem('ws.whiteboard.panels.v2', JSON.stringify([
         { key: 'livesession/' + panel, folded: true, read: entry, seen: entry },
       ]));
     }, ids);
@@ -81,6 +82,17 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
       }, ids.entry)));
       throw err;
     });
+    // A visible panel can precede the jump's end: wait for paging to settle and
+    // the destination to be the mounted selection, then let viewport frames run.
+    await page.waitForFunction(() => {
+      const more = document.querySelector('button.closed-more[data-closed-next]');
+      const topic = document.querySelector('section.topic[data-topic="destination"]');
+      return (!more || (!more.disabled && !more.wbClosedLoad)) &&
+        window.WsBoardAnchor?.key() === 't:destination' && !!topic &&
+        !['data-wb-virtual', 'data-state-filtered', 'data-wb-offwindow'].some(a => topic.hasAttribute(a));
+    });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await page.evaluate(() => window.WsBoardAnchor.key()), 't:destination', 'selection survives the settled viewport');
     const landed = await panel.evaluate(p => {
       const r = p.getBoundingClientRect();
       return { folded: !p.open && !p.hasAttribute('data-open'),
@@ -89,7 +101,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
         paged: !!p.closest('.closed-page') };
     });
     assert.deepEqual(landed, { folded: true, topic: 'destination', inView: true, paged: true });
-    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('ws.whiteboard.panels')));
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('ws.whiteboard.panels.v2')));
     assert.equal(saved.find(r => r.key === 'livesession/' + ids.panel).folded, true, 'quiet landing preserves the persisted fold');
     assert.deepEqual(errors, []);
     console.log('two real closed responses fetched; target mounted, flashed and reached without unfolding');

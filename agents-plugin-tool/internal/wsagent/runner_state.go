@@ -129,6 +129,8 @@ type State struct {
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
 	// CurlAccess is the live top-level lead HTTP access opt-in.
 	CurlAccess bool `json:"curl_access,omitempty"`
+	// CurlSlotGrants are the lead's explicit-grant HTTP auth slot IDs.
+	CurlSlotGrants []string `json:"curl_slot_grants,omitempty"`
 	// ComputerUseAccessEffective is the immutable process-start discovery snapshot.
 	ComputerUseAccessEffective bool `json:"computer_use_access_effective,omitempty"`
 	// ComputerUseRemoteAccess and ComputerUseRemoteProfile mirror the live
@@ -238,6 +240,18 @@ type State struct {
 	WorkflowModeEffective string `json:"workflow_mode_effective,omitempty"`
 	WorkflowModeStale     bool   `json:"workflow_mode_stale,omitempty"`
 	WorkflowModeFallback  bool   `json:"workflow_mode_fallback,omitempty"`
+	// The live Session Controls inputs, settled with the fields above on a
+	// resident hosted lead and absent elsewhere. WorkflowPreferSubagent is the
+	// session's effective on|off posture; the Workspace values skip the
+	// session layer; WorkflowModePlainFolder reports a non-Git workspace; each
+	// SessionOverride flag reports this session's own entry, never one
+	// inherited from a parent session.
+	WorkflowModeWorkspace                 string `json:"workflow_mode_workspace,omitempty"`
+	WorkflowModePlainFolder               bool   `json:"workflow_mode_plain_folder,omitempty"`
+	WorkflowModeSessionOverride           bool   `json:"workflow_mode_session_override,omitempty"`
+	WorkflowPreferSubagent                string `json:"workflow_prefer_subagent,omitempty"`
+	WorkflowPreferSubagentWorkspace       string `json:"workflow_prefer_subagent_workspace,omitempty"`
+	WorkflowPreferSubagentSessionOverride bool   `json:"workflow_prefer_subagent_session_override,omitempty"`
 	// ActiveMs excludes the open segment. Only TurnStartedAt identifies a turn.
 	// LastTurnStartedAt persists the most recent genuine wakeup across settlement.
 	ActivityStartedAt int64 `json:"activity_started_at,omitempty"`
@@ -258,6 +272,7 @@ func (r *Runner) memoryClosedState(rec Record) State {
 		st.IsChild = isChild
 		st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
+		st.CurlSlotGrants = slices.Clone(st.CurlSlotGrants)
 		return st
 	}
 	if summary, ok := r.closedIndex[rec.ReplyID]; ok {
@@ -365,6 +380,8 @@ func closedState(rec Record) State {
 	st.PluginWarning = rec.PluginWarning
 	if rec.Lead && rec.Parent == nil {
 		st.CurlAccess = rec.topLevelInteractiveLead() && rec.CurlAccess
+		// Project the durable list as-is: purge scans closed summaries.
+		st.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 		st.ComputerUseAccess = rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = rec.ComputerUseAccess
 		st.ComputerUseRemoteAccess, st.ComputerUseRemoteProfile = rec.computerUseRemote()

@@ -235,6 +235,7 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 						"PATH=" + basePath,
 						"HOME=" + t.TempDir(),
 						standinOutEnv + "=" + outDir,
+						standinVersionEnv + "=" + codexWorkerSupportedVersion,
 					},
 				}
 				proc, err := (CodexBackend{}).Start(ctx, spec)

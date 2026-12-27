@@ -128,8 +128,10 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           return pop;
         }
         async function menu() {
-          await openWithChoices(row.locator('.rl'), { button: 'right' });
-          const pop = page.locator('.rpop.lmenu-pop:has(.pmstate)');
+          await railOpen();
+          await row.locator('.rl').click({ button: 'right' });
+          await openWithChoices(page.locator('.rmenu .lmenu-open-model'));
+          const pop = page.locator('.rpop.lmenu-solo:has(.pmstate)');
           // Wait for the rendered state as well as the catalog. Without
           // support the note distinguishes a final answer from a pending read.
           const harness = S.choices.harnesses.find(h => h.harness === S.state.backend);

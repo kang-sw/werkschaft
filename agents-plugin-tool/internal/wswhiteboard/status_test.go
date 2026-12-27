@@ -17,7 +17,7 @@ func statusEnv() Env {
 func statusBoard(t *testing.T) *State {
 	t.Helper()
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="work"><wb:panel name="plan" recap="Plan">steps</wb:panel></wb:topic>`+
+	mustApply(t, st, `<wb:topic name="work"><wb:panel name="plan" title="Plan">steps</wb:panel></wb:topic>`+
 		`<wb:topic name="done"><wb:log>finished</wb:log><wb:close result="ok"/></wb:topic>`)
 	return st
 }
@@ -37,7 +37,7 @@ func statusRefused(t *testing.T, st *State, commands, want string) {
 
 func TestStatusWriteAcceptsLogAndNewPanelWithAttribution(t *testing.T) {
 	st := statusBoard(t)
-	out, problems := Apply(st, `<wb:topic name="work"><wb:log>build green</wb:log><wb:panel name="report" recap="Phase result">all done</wb:panel><wb:panel recap="Unnamed">more</wb:panel></wb:topic>`, statusEnv())
+	out, problems := Apply(st, `<wb:topic name="work"><wb:log>build green</wb:log><wb:panel name="report" title="Phase result">all done</wb:panel><wb:panel title="Unnamed">more</wb:panel></wb:topic>`, statusEnv())
 	if len(problems) > 0 || out.Accepted != 3 {
 		t.Fatalf("status write: accepted %d, problems %v", out.Accepted, problems)
 	}
@@ -69,8 +69,8 @@ func TestStatusWriteRefusals(t *testing.T) {
 		{"ask", `<wb:topic name="work"><wb:add class="policy"><wb:title>t</wb:title></wb:add></wb:topic>`, "writes status only"},
 		{"body", `<wb:topic name="work"><wb:body>b</wb:body></wb:topic>`, "writes status only"},
 		{"close", `<wb:topic name="work"><wb:close result="r"/></wb:topic>`, "writes status only"},
-		{"panel id", `<wb:topic name="work"><wb:panel id="p1" recap="r">x</wb:panel></wb:topic>`, "omit id"},
-		{"existing panel name", `<wb:topic name="work"><wb:panel name="plan" recap="r">x</wb:panel></wb:topic>`, `panel "plan" already exists`},
+		{"panel id", `<wb:topic name="work"><wb:panel id="p1" title="r">x</wb:panel></wb:topic>`, "omit id"},
+		{"existing panel name", `<wb:topic name="work"><wb:panel name="plan" title="r">x</wb:panel></wb:topic>`, `panel "plan" already exists`},
 		{"panel patch", `<wb:topic name="work"><wb:panel name="plan"><wb:change><wb:old>steps</wb:old><wb:new>s</wb:new></wb:change></wb:panel></wb:topic>`, `panel "plan" already exists`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,11 +82,11 @@ func TestStatusWriteRefusals(t *testing.T) {
 // A panel name minted earlier in the same call is taken for later commands.
 func TestStatusWriteRefusesPanelNameMintedEarlierInCall(t *testing.T) {
 	st := statusBoard(t)
-	out, problems := Apply(st, `<wb:topic name="work"><wb:panel name="fresh" recap="a">one</wb:panel><wb:panel name="fresh" recap="b">two</wb:panel></wb:topic>`, statusEnv())
+	out, problems := Apply(st, `<wb:topic name="work"><wb:panel name="fresh" title="a">one</wb:panel><wb:panel name="fresh" title="b">two</wb:panel></wb:topic>`, statusEnv())
 	if out.Accepted != 1 || !hasProblem(problems, `panel "fresh" already exists`) {
 		t.Fatalf("accepted %d, problems %v; want the first panel accepted and the second refused", out.Accepted, problems)
 	}
-	if !strings.Contains(out.Failed, `recap="b"`) || strings.Contains(out.Failed, "[ticket-runner]") {
+	if !strings.Contains(out.Failed, `title="b"`) || strings.Contains(out.Failed, "[ticket-runner]") {
 		t.Fatalf("the failed retry payload must be the second panel as written: %q", out.Failed)
 	}
 }
@@ -94,7 +94,7 @@ func TestStatusWriteRefusesPanelNameMintedEarlierInCall(t *testing.T) {
 // Without StatusAuthor the same commands keep the lead's full grammar.
 func TestStatusAuthorEmptyKeepsLeadGrammar(t *testing.T) {
 	st := statusBoard(t)
-	mustApply(t, st, `<wb:topic name="work"><wb:panel name="plan" recap="Plan v2">steps 2</wb:panel><wb:log>lead line</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="work"><wb:panel name="plan" title="Plan v2">steps 2</wb:panel><wb:log>lead line</wb:log></wb:topic>`)
 	doc := st.Topics[st.topicDocIndex("work")]
 	last := doc.Entries[len(doc.Entries)-1]
 	if last.Text != "lead line" {

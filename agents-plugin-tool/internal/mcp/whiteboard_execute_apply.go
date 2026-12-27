@@ -224,6 +224,8 @@ func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, pro
 	if u.item.changed {
 		p.warning.Commit()
 	}
+	// Before the checkpoint below, which must already carry them.
+	p.addLeadNudgesLocked(out.LeadNudges)
 	if u.answerTimes != nil {
 		p.inputs = nil
 		p.answerTimes = u.answerTimes

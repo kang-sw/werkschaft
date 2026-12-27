@@ -3,7 +3,7 @@ declare namespace ws {
   /**
    * Map ai-docs and list active tickets for the session worktree, including a count of tickets hidden by sparse checkout when applicable.
    * @tier 2
-   * @brief Render the ws project document map and active ticket inventory.
+   * @brief Render the ws project doc map and active tickets.
    */
   function project_tree(args: {
     /**
@@ -18,7 +18,7 @@ declare namespace ws {
     /**
      * Load an infra document or bootstrap template from the bundled resources. Paths and stems containing '..' are rejected.
      * @tier 2
-     * @brief Read a bundled ws infra document by bare stem or filename.
+     * @brief Read a bundled ws infra doc by stem or filename.
      */
     function read(args: {
       /**
@@ -34,7 +34,7 @@ declare namespace ws {
     /**
      * Load a bundled convention by name. Paths are rejected. The aliases ticket, tickets and ticket-convention select ticket-conventions.
      * @tier 2
-     * @brief Read a bundled ws convention document by bare stem or filename.
+     * @brief Read a bundled ws convention by stem or filename.
      */
     function read(args: {
       /**

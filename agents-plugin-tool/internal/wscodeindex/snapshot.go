@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"sort"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const (
@@ -50,7 +52,7 @@ type fileStamp struct {
 }
 
 func statStamp(p string) fileStamp {
-	fi, err := os.Stat(p)
+	fi, err := wsstate.Stat(p)
 	if err != nil {
 		return fileStamp{}
 	}
@@ -59,10 +61,20 @@ func statStamp(p string) fileStamp {
 
 // overlayEntry remembers one status path. A read entry that was mapped
 // keeps its content oid and the file's size and mtime, so an unchanged
-// dirty file is not read again.
+// dirty file is not read again. untracked marks a "??" status path (absent
+// from git's index); an unmapped read entry records why when the reason is
+// transient: pending names the language whose grammar was unavailable,
+// failed marks a read error, and denied marks a file that existed but the
+// request's OpenDirty refused as not found, a verdict of that request's host
+// guard only. A path-targeted refresh carries these entries forward
+// verbatim, and with them the degradation or denial they report.
 type overlayEntry struct {
 	action      overlayAction
 	mapped      bool
+	untracked   bool
+	failed      bool
+	denied      bool
+	pending     string
 	oid         string
 	size, modNs int64
 	hashedNs    int64 // wall clock before the read
@@ -88,7 +100,25 @@ type overlayEntry struct {
 //     ran (head is "" while HEAD is unborn); checkedAt is snapshotNow() at
 //     the same moment, and config is the request configuration. A refresh
 //     returns this same pointer while all are unchanged and checkedAt is
-//     younger than snapshotTTL, running one git rev-parse and one stat.
+//     younger than snapshotTTL, or older while a healthy watcher vouches
+//     for it (see vouched). A path-targeted refresh keeps checkedAt, so it
+//     never extends the TTL without a git status.
+//   - detachedReadyAt: snapshotNow() when the git status refresh of a
+//     detached refresh completed (zero otherwise). Synchronous callers keep
+//     checkedAt; bounded searches measure the TTL from detachedReadyAt once
+//     observeWorktree confirms HEAD and .git/index, so a refresh slower than
+//     snapshotTTL still leaves the root warm. The accepted trade-off: an
+//     un-hinted external edit to a tracked file made mid-refresh may stay
+//     unobserved for up to the refresh duration plus snapshotTTL. Like
+//     checkedAt, only a git status refresh sets it; a warm hit or a
+//     path-targeted refresh carries it forward unchanged.
+//   - gitDir, indexPath, staticAt, heads: the static metadata git rev-parse
+//     last confirmed at staticAt and the HEAD ref stamps (see headStamps).
+//     While heads is valid and staticAt is younger than
+//     staticRevalidateInterval, the next refresh resolves HEAD in process
+//     with one to three lstat calls (HEAD; the loose ref; packed-refs only
+//     while the loose ref is absent) plus the index stat, and no git
+//     process; otherwise it runs rev-parse.
 //   - status: "" when every indexable file is mapped; otherwise
 //     disabled, downloading, offline, or partial, and notes explains each
 //     degradation for this request's own settings.
@@ -103,14 +133,34 @@ type overlayEntry struct {
 //     dirty-file fingerprints to the next full listing.
 //   - needsFull: a mapping could not be written; the next refresh lists the
 //     whole tree.
+//   - retry: a dirty file is unmapped for a transient reason (its grammar
+//     was unavailable or its read failed, or a denied entry did not fit in
+//     the overlay bound), so a watcher never vouches for the snapshot past
+//     snapshotTTL and the TTL refresh retries it.
+//   - denied: the sorted overlay paths whose entry is denied, nil when none
+//     (the common case, which costs a search one length check). The
+//     snapshot answers every caller, so a denial by one request's guard
+//     must not hide the file from a later one: a foreground search whose
+//     Query.Include admits one of these paths forces a git status refresh
+//     that reads it again through that search's own OpenDirty (see
+//     deniedAdmitted). At most maxOverlayPaths; a denied entry the bound
+//     dropped sets retry instead.
+//   - parseFailed, recoverableErrors: how many mapped files of the worktree
+//     have a blob whose parse had an error, without any symbol and with at
+//     least one, whichever refresh parsed the blob. Unlike the parse-failure
+//     note, they persist while the files stay mapped.
 type snapshot struct {
 	root, toplevel, commonDir string
+	gitDir, indexPath         string
+	staticAt                  time.Time
+	heads                     headStamps
 	worktreeID                int64
 	revision                  string
 	invalid                   bool
 	head, objectFormat        string
 	index                     fileStamp
 	checkedAt                 time.Time
+	detachedReadyAt           time.Time
 	config                    snapshotConfig
 	status                    string
 	notes                     []string
@@ -118,6 +168,10 @@ type snapshot struct {
 	overlay                   map[string]overlayEntry
 	overlayComplete           bool
 	needsFull                 bool
+	retry                     bool
+	denied                    []string
+	parseFailed               int
+	recoverableErrors         int
 }
 
 // headMarker is stored in worktrees.head_oid once a mapping is complete for
@@ -137,8 +191,32 @@ func (s *snapshot) invalidated() *snapshot {
 	return &c
 }
 
+// annotate completes a query's result with s's status, notes, and parse
+// counts, and the request's own grammar notes.
+func (s *snapshot) annotate(res Result, grammarNotes []string) Result {
+	res.Status = s.status
+	res.ParseFailures, res.RecoverableErrors = s.parseFailed, s.recoverableErrors
+	res.Notes = mergeNotes(s.notes, grammarNotes, res.Notes)
+	return res
+}
+
+// withHeadMetadata keeps a warm hit's HEAD metadata current: after a
+// rev-parse revalidation or a re-read of racy stamps the observation holds
+// newer staticAt and heads than s, and returning s unchanged would repeat
+// that work on every later refresh. Unchanged metadata returns s itself;
+// otherwise a shallow copy carries the new metadata and keeps checkedAt and
+// the mapping, so s stays immutable.
+func (s *snapshot) withHeadMetadata(obs worktreeState, info gitWorktreeInfo) *snapshot {
+	if s.staticAt.Equal(obs.staticAt) && s.heads == obs.heads && s.gitDir == info.gitDir && s.indexPath == info.indexPath {
+		return s
+	}
+	c := *s
+	c.staticAt, c.heads, c.gitDir, c.indexPath = obs.staticAt, obs.heads, info.gitDir, info.indexPath
+	return &c
+}
+
 // refresh returns a snapshot of the worktree at opts.Root whose mapping is
-// committed to db. A warm previous is returned unchanged (see snapshot).
+// committed to db. A warm hit reuses the mapping and updates only HEAD metadata.
 // Otherwise git status is overlaid on HEAD: at the same HEAD only the paths
 // in the previous and current status are revisited; else all of HEAD is
 // listed and diffed against the stored mapping. Missing blobs are read with
@@ -154,6 +232,72 @@ func (s *snapshot) invalidated() *snapshot {
 // Cancellation stops git, parsing, and the open transaction; committed
 // batches stay.
 func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options, previous *snapshot) (*snapshot, error) {
+	return refreshWith(ctx, db, loader, slots, opts, previous, refreshProbe{})
+}
+
+// refreshWith is refresh reporting git starts and in-process HEAD fallbacks
+// to probe; the manager supplies its own.
+func refreshWith(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options, previous *snapshot, probe refreshProbe) (*snapshot, error) {
+	return refreshWithHints(ctx, db, loader, slots, opts, previous, probe, refreshHints{})
+}
+
+// vouched reports whether s still answers warm for this observation without
+// git status: the same config, clone, HEAD, and index stamp, a clock that
+// has not moved backwards, and either a checkedAt younger than snapshotTTL
+// or a healthy watcher. A watcher never vouches for a snapshot that waits
+// on something no file event reports: a lost mapping (needsFull), a
+// pending grammar, or a transient dirty-file failure (retry). Those keep
+// the TTL, whose refresh repairs them. A query that found the row changed
+// (invalid) is never vouched for.
+func (s *snapshot) vouched(cfg snapshotConfig, info gitWorktreeInfo, stamp fileStamp, now time.Time, watching bool) bool {
+	return s.vouchedAt(cfg, info, stamp, now, watching, false)
+}
+
+// vouchedAt is vouched with the TTL measured from ttlAnchor(useDetached).
+func (s *snapshot) vouchedAt(cfg snapshotConfig, info gitWorktreeInfo, stamp fileStamp, now time.Time, watching, useDetached bool) bool {
+	if s.config != cfg || s.commonDir != info.commonDir || s.objectFormat != info.objectFormat ||
+		s.head != info.head || s.index != stamp {
+		return false
+	}
+	return s.canVouch(now, watching, useDetached)
+}
+
+// canVouch is the part of vouched that needs no worktree observation: false
+// means no observation could make s warm at now.
+func (s *snapshot) canVouch(now time.Time, watching, useDetached bool) bool {
+	if s.invalid || now.Before(s.checkedAt) {
+		return false
+	}
+	if s.ttlFresh(now, useDetached) {
+		return true
+	}
+	return watching && !s.needsFull && !s.retry && len(s.pending) == 0
+}
+
+// ttlAnchor is the instant snapshotTTL counts from: detachedReadyAt for a
+// bounded search (useDetached) when set, else checkedAt.
+func (s *snapshot) ttlAnchor(useDetached bool) time.Time {
+	if useDetached && !s.detachedReadyAt.IsZero() {
+		return s.detachedReadyAt
+	}
+	return s.checkedAt
+}
+
+func (s *snapshot) ttlFresh(now time.Time, useDetached bool) bool {
+	anchor := s.ttlAnchor(useDetached)
+	return !now.Before(anchor) && now.Sub(anchor) < snapshotTTL
+}
+
+// refreshWithHints is refreshWith given what the manager knows since
+// previous (see refreshHints). Without paths or full it is the warm hit or
+// the git status refresh of refreshWith, except that hints.watching lets a
+// vouched snapshot answer past snapshotTTL. With paths, a refresh that
+// would be warm and incremental re-reads just those paths with no git
+// process (see targetedChanges); anything it cannot prove falls back to
+// git status. Either way a hinted path's previous fingerprint is never
+// trusted.
+func refreshWithHints(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan struct{}, opts Options,
+	previous *snapshot, probe refreshProbe, hints refreshHints) (*snapshot, error) {
 	if db == nil || loader == nil {
 		return nil, errors.New("wscodeindex: refresh needs a store and a grammar loader")
 	}
@@ -168,25 +312,27 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		return &snapshot{root: root, config: cfg, checkedAt: now, status: snapshotDisabled, notes: mirrorNotes(cfg)}, nil
 	}
 	g := newCodeGit(root, opts.Env)
-	info, err := g.worktreeInfo(ctx)
+	g.spawn = probe.spawn
+	obs, err := observeWorktree(ctx, g, previous, root, now, probe)
 	if err != nil {
 		return nil, err
 	}
+	info, stamp := obs.info, obs.index
 	known := previous != nil && previous.root == root && previous.toplevel == info.toplevel
 	if !known && !sameDir(root, info.toplevel) {
 		return nil, fmt.Errorf("wscodeindex: %s is not a worktree root (top level %s)", root, info.toplevel)
 	}
-	stamp := statStamp(info.indexPath)
-	if known && !previous.invalid && previous.config == cfg && previous.commonDir == info.commonDir &&
-		previous.objectFormat == info.objectFormat && previous.head == info.head && previous.index == stamp &&
-		!now.Before(previous.checkedAt) && now.Sub(previous.checkedAt) < snapshotTTL {
-		return previous, nil
+	hinted := hints.full || len(hints.paths) > 0
+	vouched := known && previous.vouched(cfg, info, stamp, now, hints.watching)
+	if vouched && !hinted {
+		return previous.withHeadMetadata(obs, info), nil
 	}
 	r := &refresher{
 		ctx: ctx, db: db, loader: loader, slots: slots, opts: opts, git: g, info: info, root: root,
 		langs: map[string]*langState{},
 	}
 	defer r.releaseLanguages()
+	defer r.flushPhases(probe) // the parse workers have joined on every path
 	if r.slots == nil {
 		r.slots = make(chan struct{}, min(4, runtime.NumCPU()))
 	}
@@ -198,10 +344,37 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 		previous.worktreeID == r.worktreeID && previous.revision == r.revision &&
 		r.marker.Valid && r.marker.String == headMarker(info.head) &&
 		previous.overlayComplete && !previous.needsFull && !r.pendingLoaded(previous.pending)
-	changes, err := g.status(ctx)
+	if known {
+		r.distrust = distrustedPaths(previous.overlay, hints.paths, hints.distrustAll)
+	}
+	if vouched && incremental && !hints.full {
+		changes, carry, ok, err := r.targetedChanges(previous, hints.paths)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			r.carry = carry
+			if err := r.runIncremental(changes, previous); err != nil {
+				return nil, err
+			}
+			// No git status ran, so checkedAt and detachedReadyAt stay the
+			// previous ones.
+			snap := r.snapshot(obs, stamp, previous.checkedAt, cfg)
+			snap.detachedReadyAt = previous.detachedReadyAt
+			return snap, nil
+		}
+		r.existing = nil
+	}
+	if hints.admitStatus != nil && !hints.admitStatus() {
+		return nil, errStatusDeferred
+	}
+	statusStart := time.Now()
+	changes, untracked, err := g.status(ctx)
+	r.phases.observe(&r.phases.stats.GitStatus, statusStart)
 	if err != nil {
 		return nil, err
 	}
+	r.untracked = untracked
 	if incremental {
 		incremental = overlayUnion(changes, previous.overlay) <= maxOverlayPaths
 	}
@@ -217,13 +390,67 @@ func refresh(ctx context.Context, db *sql.DB, loader *grammarLoader, slots chan 
 	if err != nil {
 		return nil, err
 	}
+	snap := r.snapshot(obs, stamp, now, cfg)
+	if hints.detached {
+		if ready := snapshotNow(); !ready.Before(snap.checkedAt) {
+			snap.detachedReadyAt = ready
+		}
+	}
+	return snap, nil
+}
+
+// snapshot records the refresh's committed mapping, observed at checkedAt.
+func (r *refresher) snapshot(obs worktreeState, stamp fileStamp, checkedAt time.Time, cfg snapshotConfig) *snapshot {
+	info := r.info
 	s := &snapshot{
-		root: root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID, revision: r.revision,
-		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: now, config: cfg,
+		root: r.root, toplevel: info.toplevel, commonDir: info.commonDir, worktreeID: r.worktreeID, revision: r.revision,
+		gitDir: info.gitDir, indexPath: info.indexPath, staticAt: obs.staticAt, heads: obs.heads,
+		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: checkedAt, config: cfg,
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
+		retry:       len(r.dirtyPending) > 0 || r.readFailures > 0,
+		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors,
+	}
+	if r.deniedSeen > 0 {
+		for p, e := range r.overlay {
+			if e.denied {
+				s.denied = append(s.denied, p)
+			}
+		}
+		sort.Strings(s.denied)
+		// A denied path the overlay bound dropped is remembered nowhere, so
+		// no later search could recheck it; the TTL refresh reads it again.
+		if len(s.denied) < r.deniedSeen {
+			s.retry = true
+		}
 	}
 	s.status, s.notes = r.summary(cfg)
-	return s, nil
+	return s
+}
+
+// deniedAdmitted reports whether include, a foreground search's
+// Query.Include (nil admits every path), admits a path of s that an earlier
+// refresh's OpenDirty denied. Such a search must refresh with git status,
+// so the path is read again through its own OpenDirty instead of staying
+// hidden by another request's guard. A caller whose include rejects every
+// denied path keeps the warm or targeted refresh. include is called in
+// path order and only from the Search that supplied it; cancellation stops
+// the walk with ctx's cause.
+func (s *snapshot) deniedAdmitted(ctx context.Context, include func(string) bool) (bool, error) {
+	if s == nil || s.invalid || len(s.denied) == 0 {
+		return false, nil
+	}
+	if include == nil {
+		return true, nil
+	}
+	for _, p := range s.denied {
+		if err := context.Cause(ctx); err != nil {
+			return false, err
+		}
+		if include(p) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // overlayUnion counts the paths an incremental refresh revisits: the
@@ -324,7 +551,7 @@ func (r *refresher) summary(cfg snapshotConfig) (string, []string) {
 	partial(r.lost, "%d mappings lost their blob to a concurrent sweep; the next query re-indexes", r.lost)
 	partial(boolInt(r.truncated), "more than %d indexable files; the rest use text search", maxTreeEntries)
 	if r.parseFailures > 0 {
-		notes = append(notes, fmt.Sprintf("%d files failed to parse and have no symbols", r.parseFailures))
+		notes = append(notes, fmt.Sprintf("%d"+parseFailedNoteSuffix, r.parseFailures))
 	}
 	if len(notes) > maxSnapshotNotes {
 		notes = append(notes[:maxSnapshotNotes-1], fmt.Sprintf("%d more notes omitted", len(notes)-maxSnapshotNotes+1))

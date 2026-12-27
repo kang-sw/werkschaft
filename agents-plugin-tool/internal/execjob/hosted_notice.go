@@ -106,7 +106,7 @@ func (h *Hosted) scheduleRetryLocked() {
 // noticeText is a completion notice: what ended how, and its output tail.
 func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[ws exec] %s %s", row.ID, endText(row))
+	fmt.Fprintf(&b, "[ws exec] %s %s", row.ID, h.shownEnd(row))
 	if row.StartedAt > 0 && row.EndedAt >= row.StartedAt {
 		fmt.Fprintf(&b, " after %s", (time.Duration(row.EndedAt-row.StartedAt) * time.Millisecond).Round(100*time.Millisecond))
 	}
@@ -114,12 +114,16 @@ func (h *Hosted) noticeText(row HostedJobRow, j *hostedJob) string {
 	if advisory := row.CPUAdvisoryText(row.ExecLockedAvailable); advisory != "" {
 		fmt.Fprintf(&b, "cpu_advisory: %s\n", advisory)
 	}
-	if cmd := displayCommand(row); cmd != "" {
+	if cmd := h.shownCommand(row); cmd != "" {
 		fmt.Fprintf(&b, "command: %s\n", cmd)
 	}
 	if row.LockNotice != "" {
 		fmt.Fprintf(&b, "lock_notice: %s\n", row.LockNotice)
 	}
+	// race_cancelled: (winner) or race_failed: (all-fail) summary lines.
+	// raceDisp is written once under h.mu at the terminal transition, which
+	// deliverCompletion's h.mu section orders before this read.
+	b.WriteString(j.raceDisp.Extra)
 	h.writeOutputTail(&b, j)
 	fmt.Fprintf(&b, "Read more with exec.tail (exec_id %s).", row.ID)
 	return b.String()
@@ -168,7 +172,8 @@ func endText(row HostedJobRow) string {
 	return "ended"
 }
 
-// displayCommand is the command as a person reads it.
+// displayCommand is the command as a person reads it, with any live credential
+// in it. What leaves the daemon goes through shownCommand.
 func displayCommand(row HostedJobRow) string {
 	if row.Command != "" {
 		return row.Command

@@ -1,18 +1,31 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
+	"slices"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-// fs_symbol_search.go runs fs.grep's symbol mode: Tier 1 and 2 definitions
-// from the code index, then, when they do not fill the page, Tier 3 text
-// hits from wscodeindex.SearchText in the same scope ((41)b).
+// fs_symbol_search.go runs code.symbols: Tier 1 and 2 definitions
+// from the code index and Tier 1 and 2 usage and zone rows from
+// wscodeindex.SearchUsage, then, when they do not fill the page, Tier 3
+// text hits from wscodeindex.SearchText in the same scope ((41)b).
+//
+// Tier 3 is gated per path ((9123)): while the index is healthy (status
+// "", no lower-bound or parse-failure note) and respect_gitignore holds, it
+// reads only in-scope files the index does not extract (SkipIndexed: other
+// languages and files over 2 MiB); otherwise it keeps the full text
+// fallback; an outline (empty pattern) never runs it. Whenever Tier 3 is
+// narrowed or skipped by that policy a note points to fs.grep for raw
+// text. The static text-mode tip also names fs.grep, but JSON replies carry
+// no tip, so the note is the pointer both formats share.
 
 const (
 	fsSymbolNoteNoManager   = "code index is not available in this server process"
@@ -23,17 +36,74 @@ const (
 	fsSymbolNoteTextFailed  = "text search failed; text matches were not counted"
 	fsSymbolNoteTextPartial = "text search incomplete: some files were skipped (unreadable, changed, or over the size bound) or the scan budget was reached; text counts and rows are lower bounds"
 	fsSymbolNoteNoIgnore    = "respect_gitignore=false widens the text tier only; definitions follow git's tracked and untracked-not-ignored files"
+	// fsSymbolNoteOutline and fsSymbolNoteTextNarrowed are the (9123)
+	// fs.grep pointers of a skipped or narrowed text tier.
+	fsSymbolNoteOutline      = "outline lists definitions only, with no text tier; raw text: fs.grep"
+	fsSymbolNoteTextNarrowed = "text tier skips source files the code index parses (up to 2 MiB); raw text in them: fs.grep"
+
+	// Group B/C (usage and zone kinds) notes.
+	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
+	fsSymbolNoteRowsTextSkipped = "text matches not counted: classified rows filled the page"
+	fsSymbolNoteNoIgnoreMixed   = "respect_gitignore=false widens the text tier and usage and zone kinds only; definitions follow git's tracked and untracked-not-ignored files"
+	// fsSymbolNoteMatchInDefsOnly is the (50) note of a kind array mixing
+	// definition kinds with usage or zone kinds.
+	fsSymbolNoteMatchInDefsOnly = "match_in applied to definition kinds only"
+
+	// fsSymbolNoteOutlineRefreshing replaces "no matches." for an outline
+	// whose index refresh is still running or has failed.
+	fsSymbolNoteOutlineRefreshing = "index refreshing; retry outline"
+
+	// The completeness notes. Each is emitted only when everything it names
+	// was served, and none claims anything about raw text occurrences.
+	fsSymbolNoteCompleteDefs             = "complete: matching definitions counted in indexed files; raw text in them requires fs.grep"
+	fsSymbolNoteCompleteDefsRecoverable  = "complete: matching definitions counted in indexed files (some files had recoverable syntax errors); raw text in them requires fs.grep"
+	fsSymbolNoteCompleteUsage            = "complete: all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution)"
+	fsSymbolNoteCompleteMixed            = "complete: matching definitions counted in indexed files and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
+	fsSymbolNoteCompleteMixedRecoverable = "complete: matching definitions counted in indexed files (some files had recoverable syntax errors) and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
 )
 
-// fsGrepSymbol answers fs.grep with kind set. Every argument is validated
-// before any file, git, config, or index access.
-func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot, target string, guard *fsCacheGuard, lim fsLimits, args map[string]any) (string, error) {
+// The longest a code.symbols call waits for the index refresh before it
+// answers partial and leaves the refresh running. An outline has no text
+// tier to fall back on, so it waits longer.
+var (
+	fsSymbolPatternRefreshWait = 3 * time.Second
+	fsSymbolOutlineRefreshWait = 15 * time.Second
+)
+
+// fsSymbolRefreshFactory builds a search's detached refresh factory; tests
+// replace it to hold or fail that refresh.
+var fsSymbolRefreshFactory = fsSymbolRefreshFactoryFor
+
+// fsSymbolCompleteNote is the completeness note res has earned, or "".
+// usageComplete is read only for usage and zone kinds.
+func fsSymbolCompleteNote(res wscodeindex.Result, usage, defs, usageComplete bool) string {
+	if !res.ServedAll() || usage && !usageComplete {
+		return ""
+	}
+	recoverable := res.RecoverableErrors > 0
+	switch {
+	case usage && !defs:
+		return fsSymbolNoteCompleteUsage
+	case usage && recoverable:
+		return fsSymbolNoteCompleteMixedRecoverable
+	case usage:
+		return fsSymbolNoteCompleteMixed
+	case recoverable:
+		return fsSymbolNoteCompleteDefsRecoverable
+	default:
+		return fsSymbolNoteCompleteDefs
+	}
+}
+
+// codeSymbols answers code.symbols. Every argument is validated before any
+// file, git, config, or index access.
+func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, target string, guard *fsCacheGuard, lim fsLimits, args map[string]any) (string, error) {
 	a, err := parseFSSymbolArgs(args)
 	if err != nil {
 		return "", err
 	}
 	if entry.companionRole == CompanionRoleRigStudio {
-		return "", errors.New("kind is not available in a Rig Studio session; drop kind for raw text")
+		return "", errors.New("not available in a Rig Studio session; use fs.grep for raw text")
 	}
 	protection := newFSProtection(guard)
 	if err := protection.CheckPath(target); err != nil {
@@ -67,7 +137,22 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 		Literal: a.literal, CaseInsensitive: a.insensitive,
 		Offset: a.offset, Limit: a.limit, Include: sc.include,
 	}
-	res, err := s.fsSymbolDefinitions(ctx, sc, settings, q)
+	// Scope narrows what the index and git read (SQL path predicate,
+	// literal pathspec); Include stays the protection and glob authority.
+	// The root ("") is no scope.
+	if wscodeindex.LocalPath(sc.prefix) {
+		q.Scope, q.ScopeFile = sc.prefix, sc.file
+	}
+	usage := len(a.usageKinds) > 0
+	var res wscodeindex.Result
+	usageComplete := false
+	if usage {
+		var extra []string
+		res, extra, usageComplete, err = s.fsSymbolUsage(ctx, sc, settings, a, q)
+		notes = append(extra, notes...)
+	} else {
+		res, err = s.fsSymbolDefinitions(ctx, sc, settings, q)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -75,24 +160,48 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 		return "", err
 	}
 
-	page := fsSymbolPage{Query: q}
+	page := fsSymbolPage{Query: q, Usage: usage}
 	defs := len(res.Rows)
 	// tier3 holds the text tier's own completeness notices, which follow
 	// the index's lower-bound notes ahead of incidental ones.
 	var tier3 []string
-	if defs >= a.limit {
+	// (9123): a healthy index serves every indexed-language path, so the
+	// text tier reads only the rest; a degraded one keeps the full fallback.
+	// A stream cut short (a lower-bound note: the scoped row cap, or the
+	// usage candidate-file cap) did not serve every path either, nor did a
+	// reported parse failure, so either keeps the full fallback rather than
+	// answer a silent zero. Ignored files are never indexed, so
+	// respect_gitignore=false keeps it too (git's listing cannot tell an
+	// ignored path from an indexed one). SearchText itself keeps files too
+	// large for the index to extract.
+	narrowed := a.respectIgnore && res.ServedAll()
+	switch {
+	case a.outline:
+		// The index pages an outline itself (NextOffset zero at its end);
+		// no text tier follows it.
+		tier3 = append(tier3, fsSymbolNoteOutline)
+	case defs >= a.limit:
 		// (41)b: definitions fill the page; the text tier is not searched.
 		if res.NextOffset == 0 {
 			res.NextOffset = a.offset + defs
 		}
-		tier3 = append(tier3, fsSymbolNoteTextSkipped)
-	} else {
+		if usage {
+			tier3 = append(tier3, fsSymbolNoteRowsTextSkipped)
+		} else {
+			tier3 = append(tier3, fsSymbolNoteTextSkipped)
+		}
+		if narrowed {
+			// Later pages reach the narrowed text tier.
+			tier3 = append(tier3, fsSymbolNoteTextNarrowed)
+		}
+	default:
 		textOffset := max(0, a.offset-(res.Confirmed+res.Candidates))
 		rows, count, textErr := wscodeindex.SearchText(ctx,
 			wscodeindex.Options{Root: sc.root, Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openText},
 			wscodeindex.Query{
 				Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
 				Offset: textOffset, Limit: a.limit - defs, Include: sc.include,
+				Scope: q.Scope, ScopeFile: q.ScopeFile, SkipIndexed: narrowed,
 			}, a.respectIgnore)
 		if err := sc.err(); err != nil {
 			return "", err
@@ -108,15 +217,34 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 			if textErr != nil {
 				tier3 = append(tier3, fsSymbolNoteTextPartial)
 			}
+			if narrowed {
+				tier3 = append(tier3, fsSymbolNoteTextNarrowed)
+			}
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)
 		default:
 			// The error text can name paths; only the fact is reported.
 			tier3 = append(tier3, fsSymbolNoteTextFailed)
 		}
+		// Usage and zone kinds read the same widened file set as the text
+		// tier, so only definitions are left out by respect_gitignore=false.
 		if !a.respectIgnore {
-			notes = append(notes, fsSymbolNoteNoIgnore)
+			switch {
+			case !usage:
+				notes = append(notes, fsSymbolNoteNoIgnore)
+			case len(a.defKinds) > 0:
+				notes = append(notes, fsSymbolNoteNoIgnoreMixed)
+			}
 		}
+	}
+	// An outline has no text tier, so an unfinished or failed refresh must
+	// not read as an outline with nothing in it.
+	if a.outline && (res.RefreshPending || res.RefreshFailed) {
+		page.EmptyMessage = fsSymbolNoteOutlineRefreshing
+		tier3 = append(tier3, fsSymbolNoteOutlineRefreshing)
+	}
+	if note := fsSymbolCompleteNote(res, usage, len(a.defKinds) > 0, usageComplete); note != "" {
+		tier3 = append(tier3, note)
 	}
 	for i := range res.Rows {
 		res.Rows[i].Path = sc.display(res.Rows[i].Path)
@@ -126,10 +254,12 @@ func (s *Server) fsGrepSymbol(ctx context.Context, entry sessionEntry, grepRoot,
 	return formatFSSymbolPage(page, a.jsonFormat, lim)
 }
 
-// fsSymbolOrderNotes puts the index's lower-bound notes first, then the
-// text tier's completeness notices, then this call's settings and other
-// incidental notes, then the index's remaining notes, so bounded direct
-// text, which drops later notes, keeps every note that qualifies a count.
+// fsSymbolOrderNotes puts the index's lower-bound notes first (for usage
+// and zone kinds, index holds both the definition search's and SearchUsage's
+// notes), then the text tier's completeness notices, then this call's
+// settings and other incidental notes, then the index's remaining notes, so
+// bounded direct text, which drops later notes, keeps every note that
+// qualifies a count.
 func fsSymbolOrderNotes(index, tier3, incidental []string) []string {
 	out := make([]string, 0, len(index)+len(tier3)+len(incidental))
 	var rest []string
@@ -154,20 +284,156 @@ func (s *Server) fsSymbolDefinitions(ctx context.Context, sc *fsSymbolScope, set
 	if m == nil {
 		return wscodeindex.Result{Status: "offline", Notes: []string{fsSymbolNoteNoManager}}, nil
 	}
-	res, err := m.Search(ctx, wscodeindex.Options{
+	opts := wscodeindex.Options{
 		Root: sc.root, SharedDir: sc.layout.SharedDir, CacheRoot: sc.layout.CacheRoot,
 		Disabled: !settings.Enabled, MirrorURL: settings.MirrorURL, LocalDir: settings.LocalDir,
 		Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openIndexed,
-	}, q)
+	}
+	wait := fsSymbolPatternRefreshWait
+	if q.Pattern == "" {
+		wait = fsSymbolOutlineRefreshWait
+	}
+	opts.RefreshWait = wait
+	opts.RefreshFactory = fsSymbolRefreshFactory(sc, settings, opts.Env)
+	// Windows only: the subtree watcher refreshes in the background with a
+	// detached copy of this call's binding (fs_symbol_prefetch.go).
+	opts.WatchPrefetch = fsSymbolWatchPrefetchFor(sc, settings, opts.Env)
+	res, err := m.Search(ctx, opts, q)
 	if err == nil {
 		return res, nil
 	}
 	if ctx.Err() != nil {
 		return wscodeindex.Result{}, context.Cause(ctx)
 	}
+	// A refused worktree credential check fails the call, as the check
+	// before the search does.
+	var credErr *fsSymbolCredError
+	if errors.As(err, &credErr) {
+		return wscodeindex.Result{}, credErr.err
+	}
 	note := fsSymbolNoteManagerErr
 	if errors.Is(err, wscodeindex.ErrClosed) {
 		note = fsSymbolNoteManagerDown
 	}
 	return wscodeindex.Result{Status: "offline", Notes: []string{note}}, nil
+}
+
+// fsSymbolUsage answers a kind set holding usage or zone kinds (Group B/C),
+// with or without definition kinds (Group A). SearchUsage returns unpaged
+// per-tier prefixes; definitions, when requested, are fetched whole (offset
+// 0, RowCap rows) so the union can be sorted by (tier, path, start, end,
+// kind), deduplicated on (path, start, end, kind), and windowed at
+// [offset, offset+limit) exactly. extra holds the incidental notes the
+// call adds ahead of the settings notes: the (50) match_in note on a mixed
+// set and the possible_call caveat, which bounded direct text must not drop
+// behind the index's remaining notes. usageComplete reports that SearchUsage
+// classified every in-scope candidate file.
+func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, a fsSymbolArgs, q wscodeindex.Query) (res wscodeindex.Result, extra []string, usageComplete bool, err error) {
+	var defs wscodeindex.Result
+	if len(a.defKinds) > 0 {
+		dq := q
+		dq.Kinds, dq.Offset, dq.Limit = a.defKinds, 0, wscodeindex.RowCap
+		if defs, err = s.fsSymbolDefinitions(ctx, sc, settings, dq); err != nil {
+			return wscodeindex.Result{}, nil, false, err
+		}
+	}
+	uq := q
+	uq.Kinds, uq.MatchIn = a.usageKinds, ""
+	use, err := s.fsSymbolUsageRows(ctx, sc, settings, uq, a.respectIgnore)
+	if err != nil {
+		return wscodeindex.Result{}, nil, false, err
+	}
+
+	rows := make([]wscodeindex.Row, 0, len(defs.Rows)+len(use.Rows))
+	rows = append(append(rows, defs.Rows...), use.Rows...)
+	slices.SortStableFunc(rows, func(x, y wscodeindex.Row) int {
+		return cmp.Or(cmp.Compare(x.Tier, y.Tier), cmp.Compare(x.Path, y.Path),
+			cmp.Compare(x.Start, y.Start), cmp.Compare(x.End, y.End), cmp.Compare(x.Kind, y.Kind))
+	})
+	rows = slices.CompactFunc(rows, func(x, y wscodeindex.Row) bool {
+		return x.Path == y.Path && x.Start == y.Start && x.End == y.End && x.Kind == y.Kind
+	})
+	var window []wscodeindex.Row
+	if a.offset < len(rows) {
+		window = rows[a.offset:min(len(rows), a.offset+a.limit)]
+	}
+
+	if len(a.defKinds) > 0 {
+		extra = append(extra, fsSymbolNoteMatchInDefsOnly)
+	}
+	caveat := false
+	for _, k := range a.usageKinds {
+		caveat = caveat || k == wscodeindex.KindPossibleCall || k == wscodeindex.KindRef
+	}
+	if caveat {
+		extra = append(extra, wscodeindex.UsageNotePossibleCall)
+	}
+	useNotes := slices.DeleteFunc(slices.Clone(use.Notes), func(n string) bool { return n == wscodeindex.UsageNotePossibleCall })
+	return wscodeindex.Result{
+		Rows:       window,
+		Confirmed:  defs.Confirmed + use.Confirmed,
+		Exact:      defs.Exact,
+		Candidates: defs.Candidates + use.Candidates,
+		Status:     fsSymbolWorseStatus(defs.Status, use.Status),
+		Notes:      fsSymbolUnionNotes(defs.Notes, useNotes),
+
+		ParseFailures: defs.ParseFailures, RecoverableErrors: defs.RecoverableErrors,
+		RefreshPending: defs.RefreshPending, RefreshFailed: defs.RefreshFailed,
+	}, extra, !use.Incomplete, nil
+}
+
+// fsSymbolUsageRows runs SearchUsage. Like fsSymbolDefinitions, anything
+// short of the caller's own cancellation degrades to a visible offline
+// status with a generic note; the manager's error text is never shown.
+// Files are opened through the text tier's guarded opener: the classifier
+// reads live worktree files as the text tier does.
+func (s *Server) fsSymbolUsageRows(ctx context.Context, sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, q wscodeindex.Query, respectIgnore bool) (wscodeindex.UsageResult, error) {
+	m := s.codeIndexManager()
+	if m == nil {
+		return wscodeindex.UsageResult{Status: "offline", Notes: []string{fsSymbolNoteNoManager}, Incomplete: true}, nil
+	}
+	res, err := m.SearchUsage(ctx, wscodeindex.Options{
+		Root: sc.root, CacheRoot: sc.layout.CacheRoot,
+		Disabled: !settings.Enabled, MirrorURL: settings.MirrorURL, LocalDir: settings.LocalDir,
+		Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openText,
+	}, q, respectIgnore)
+	if err == nil {
+		return res, nil
+	}
+	if ctx.Err() != nil {
+		return wscodeindex.UsageResult{}, context.Cause(ctx)
+	}
+	note := fsSymbolNoteUsageErr
+	if errors.Is(err, wscodeindex.ErrClosed) {
+		note = fsSymbolNoteManagerDown
+	}
+	return wscodeindex.UsageResult{Status: "offline", Notes: []string{note}, Incomplete: true}, nil
+}
+
+// fsSymbolStatusRank orders index statuses by how much they withhold:
+// disabled answers nothing, then a refresh's downloading > offline >
+// partial ranking.
+var fsSymbolStatusRank = map[string]int{"": 0, "partial": 1, "offline": 2, "downloading": 3, "disabled": 4}
+
+// fsSymbolWorseStatus is the more degraded of two index statuses.
+func fsSymbolWorseStatus(x, y string) string {
+	if fsSymbolStatusRank[y] > fsSymbolStatusRank[x] {
+		return y
+	}
+	return x
+}
+
+// fsSymbolUnionNotes is the notes of both lists in order, each once.
+func fsSymbolUnionNotes(lists ...[]string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range lists {
+		for _, n := range list {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
 }

@@ -3,7 +3,7 @@
 package wsdashboard
 
 import (
-	"os"
+	"os/exec"
 	"testing"
 )
 
@@ -12,9 +12,14 @@ func TestMemoScript(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	harness, err := os.ReadFile("testdata/memo_test.cjs")
+	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Fatal(err)
+		t.Skip("node not installed; run testdata/memo_test.cjs locally")
 	}
-	runNode(t, "memo panel", string(harness))
+	// Run by path, not on stdin: the harness requires siblings relative to itself.
+	out, err := exec.Command(node, "testdata/memo_test.cjs").CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("memo panel: %v", err)
+	}
 }

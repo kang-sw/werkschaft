@@ -450,7 +450,7 @@ func TestWhiteboardSidecarRenderFeedback(t *testing.T) {
 	wswhiteboard.RecordRenderError(owner, "p41", "e42", "chart", 1, 2, "owner chart failure")
 	wswhiteboard.RecordRenderError(owner, "p41", "e42", "view", 1, 0, "owner view failure")
 	wswhiteboard.RecordRenderError(w.id, "p51", "e52", "view", 1, 0, "worker-only failure")
-	commands := `<wb:topic name="feedback"><wb:panel name="diagram" recap="Feedback"><wb:raw><ws:view><v:article><v:chart title="Spend">{bad json</v:chart></v:article></ws:view></wb:raw></wb:panel></wb:topic>`
+	commands := `<wb:topic name="feedback"><wb:panel name="diagram" title="Feedback"><wb:raw><ws:view><v:article><v:chart title="Spend">{bad json</v:chart></v:article></ws:view></wb:raw></wb:panel></wb:topic>`
 	first := mcpResearchText(t, w.update("plan", commands), false)
 	for _, want := range []string{
 		`warning: p41 (e42), view 1, chart 2 failed in the browser: owner chart failure. Correct the <v:chart> Vega-Lite specification in a new panel version.`,

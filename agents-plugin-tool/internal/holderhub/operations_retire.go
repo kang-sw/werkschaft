@@ -156,7 +156,7 @@ func (h *Hub) stopAllFenced(ignoreUnverifiedRemote bool) (wsholder.StopAllResult
 		c, client := g.liveClientLocked(), g.clients[harnessRole]
 		h.mu.Unlock()
 		ctx, cancel := h.callContext()
-		err := h.finalGenerationInventory(ctx, g, c)
+		_, err := h.finalGenerationInventory(ctx, g, c)
 		if err != nil && g.record.Kind == "shard" && (c == nil || c.Err() != nil) && shardRetired(ctx, g.record) {
 			cancel()
 			h.retireGeneration(id, g, client)
@@ -310,9 +310,11 @@ var (
 	errInventoryReserved = fmt.Errorf("%w: reservation remains", errInventoryLive)
 )
 
-func finalInventory(ctx context.Context, c *core.Client) error {
+// The legacy List path reports no pin set: parking diagnostics exist only for
+// tenant-capable Cores.
+func finalInventory(ctx context.Context, c *core.Client) (retirementPins, error) {
 	if c == nil {
-		return wsholder.ErrDetached
+		return retirementPins{}, wsholder.ErrDetached
 	}
 	if tenantCapable(c) {
 		return finalCoreShardInventory(ctx, c)
@@ -321,14 +323,14 @@ func finalInventory(ctx context.Context, c *core.Client) error {
 	for after := ""; ; {
 		inv, err := c.List(ctx, core.ListOptions{After: after})
 		if err != nil {
-			return err
+			return retirementPins{}, err
 		}
 		for _, st := range inv.Children {
 			if st.State == "reserved" {
 				continue
 			}
 			if st.State != "exited" {
-				return fmt.Errorf("%w: %s", errInventoryLive, mappedKind(c.Endpoint().Kind, st.ChildID))
+				return retirementPins{}, fmt.Errorf("%w: %s", errInventoryLive, mappedKind(c.Endpoint().Kind, st.ChildID))
 			}
 			if !st.Acked && unacked == "" {
 				unacked = mappedKind(c.Endpoint().Kind, st.ChildID)
@@ -336,9 +338,9 @@ func finalInventory(ctx context.Context, c *core.Client) error {
 		}
 		if inv.Next == "" {
 			if unacked != "" {
-				return fmt.Errorf("%w: %s", errInventoryUnacked, unacked)
+				return retirementPins{}, fmt.Errorf("%w: %s", errInventoryUnacked, unacked)
 			}
-			return nil
+			return retirementPins{}, nil
 		}
 		after = inv.Next
 	}
@@ -588,7 +590,7 @@ func (h *Hub) retireNamespace(shards bool) {
 			continue
 		}
 		ctx, cancel := h.callContext()
-		err := h.finalGenerationInventory(ctx, g, c)
+		pins, err := h.finalGenerationInventory(ctx, g, c)
 		if coreTenants && ((errors.Is(err, errInventoryLive) && !errors.Is(err, errInventoryReserved)) ||
 			errors.Is(err, errInventoryUnacked)) {
 			// Children still pin this superseded Core: close admission on its
@@ -605,9 +607,11 @@ func (h *Hub) retireNamespace(shards bool) {
 			cancel()
 			continue
 		}
-		if coreTenants && !h.coreShardReadyForShutdown(g, c, revision, err) {
-			cancel()
-			continue
+		if coreTenants {
+			if ready, _ := h.coreShardReadyForShutdown(g, c, revision, pins, err); !ready {
+				cancel()
+				continue
+			}
 		}
 		if err == nil {
 			stopped, shutdownErr := c.Shutdown(ctx, core.ShutdownOptions{})

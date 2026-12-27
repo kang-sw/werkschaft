@@ -48,6 +48,10 @@ func (c *conv) kickInput() {
 	if c.recycleStaleChild(released) {
 		return
 	}
+	// Nor on a shared host of a superseded Core.
+	if c.recycleSupersededSharedWorker(released) {
+		return
+	}
 	if released == "" && !c.quotaInjecting && c.sendCompactionNudge() {
 		return
 	}
@@ -163,6 +167,10 @@ func (c *conv) kickInput() {
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
+			// After the settlement, so its own record changes are not
+			// mistaken for new input: the startup scan's kick must not
+			// start this failed attempt a second time.
+			c.markFailedStart()
 			return
 		}
 		c.setStatus(func() { c.wakeRefused = false })
@@ -373,9 +381,6 @@ func (c *conv) kickInput() {
 		}
 	}
 	workerInstruction := strings.Join(workerInstructionParts, "\n\n")
-	// The sticky whiteboard-only state this turn's user input leaves; a turn
-	// woken by mail, reports or a notice keeps it as it was.
-	whiteboard := c.setWhiteboardOnly(whiteboardOnlyAfter(c.rec.WhiteboardOnly, inputs))
 	if !durable && cmd != nil && cmd.Name == "clear" && c.authenticatedPendingAccountSlot("clear") != "" {
 		// Intercept /clear before it reaches RunCommand (which codex does not
 		// support and claude would execute on the existing process), forcing a
@@ -500,6 +505,7 @@ func (c *conv) kickInput() {
 	// between it and the send, so the send is admitted against it once more
 	// (admitInput).
 	previousInputs, previousWarning := c.wbInputs, c.wbWarning
+	c.prepareLeadWake(cmd)
 	refusedBy := c.admitInput(func() {
 		if c.rec.Lead && c.rec.BoardSidecarEnabled {
 			c.noteBoardSidecarInputs(inputs)
@@ -515,7 +521,7 @@ func (c *conv) kickInput() {
 			}
 			c.passiveTook = nil
 			if ordinary {
-				text = c.turnInput(text, whiteboard)
+				text = c.turnInput(text)
 			}
 			interactive := c.rec.Lead && slices.ContainsFunc(queue[:len(queue)-len(rest)], func(input QueuedInput) bool { return input.Operator })
 			committed, err = c.admitDurableTurn(text, rest, mark, startedAt, len(mail) > 0, len(reports) > 0, false, interactive)
@@ -534,13 +540,13 @@ func (c *conv) kickInput() {
 		c.syncAwake()
 		c.passiveTook = nil
 		if cmd == nil {
-			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n"), whiteboard))
+			err = c.sendNativePrompt(c.turnInput(strings.Join(append(append(slices.Clone(parts), sentReports...), submitted...), "\n\n")))
 		} else if text, ok := c.playbookTurn(*cmd); ok {
 			// The runner expands a playbook command itself: the harness
 			// has no such command, and the turn carries the playbook's
 			// body.
 			ordinary = true
-			err = c.sendNativePrompt(c.turnInput(text, whiteboard))
+			err = c.sendNativePrompt(c.turnInput(text))
 		} else {
 			err = c.runCommand(*cmd)
 		}
@@ -553,6 +559,7 @@ func (c *conv) kickInput() {
 		c.mu.Unlock()
 	}
 	c.companionLiveSettled(refusedBy == "" && (err == nil || committed))
+	c.leadWakeSettled(ordinary && refusedBy == "" && (err == nil || committed))
 	if refusedBy != "" {
 		// Nothing was sent: the input stays queued (persisted above), as a
 		// refused start keeps it, and the idle process may sleep again.
@@ -605,6 +612,11 @@ func (c *conv) kickInput() {
 				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
+			if cmd != nil && cmd.Name == "compact" {
+				noteWSToolLossInternalTurnStart(rec)
+			} else {
+				noteWSToolLossTurnStart(rec)
+			}
 		})
 	}
 	if err != nil && cmd != nil && cmd.Name == "compact" {
@@ -709,6 +721,7 @@ func (c *conv) kickInput() {
 		c.owned.persistent.prompt = ""
 	}
 	c.turnMark, c.reply = mark, ""
+	c.resetWSToolLossTurn()
 	c.snapshotBoardRevision()
 	if !heldAgy && !durable {
 		// A held agy worker wrote all of this when its holder accepted
@@ -720,7 +733,10 @@ func (c *conv) kickInput() {
 			if startedAt > 0 {
 				rec.LastTurnStartedAt = startedAt
 			}
-			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.setTurnStartSeq(max(c.seq, c.lineOpen))
+			if ordinary {
+				rec.markCodexPrompt()
+			}
 			rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 			if len(mail) > 0 {
 				rec.Mail = nil
@@ -737,8 +753,14 @@ func (c *conv) kickInput() {
 				rec.TurnOpen = true
 				openActivitySegment(rec, startedAt)
 			}
+			if cmd != nil && cmd.Name == "compact" {
+				noteWSToolLossInternalTurnStart(rec)
+			} else {
+				noteWSToolLossTurnStart(rec)
+			}
 		})
 	}
+	c.deliverSupersededWSToolLoss()
 	// Clear derived holding when a turn starts; Turn 2 supersedes any
 	// earlier idle state without retaining an interim held turn. This
 	// runs only after the checkpoint above published TurnOpen (held and

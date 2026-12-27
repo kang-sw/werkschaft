@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -41,14 +42,26 @@ func (darwinCutoverBackend) List(ctx context.Context) ([]ProcInfo, error) {
 	for i := range kps {
 		p := darwinProcInfo(&kps[i])
 		// Fetch procargs for Python and family-shaped comm values,
-		// including the truncated form, so the actual executable
-		// path can replace the truncated comm before classification.
-		if isPythonImageName(p.Image) || matchCutoverImageName(p.Image) || isTruncatedCutoverImageName(p.Image) {
+		// including truncated forms, so the actual executable path
+		// can replace the truncated comm before classification.
+		if isPythonImageName(p.Image) || darwinFamilyShapedComm(p.Image) {
 			fillDarwinArgv(&p)
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// darwinFamilyShapedComm reports a comm that may name a ws-mcp family
+// executable. Every family name shares the "ws-mcp" prefix, and the
+// 16-byte P_comm truncates a staged starter ws-mcp-<16 hex> to
+// ws-mcp-<9 hex>, which neither the canonical nor the Linux 15-byte
+// truncation matcher recognizes; without procargs such a row keeps an
+// unverified truncated image and blocks the census instead of being
+// proven (or excluded) from its real executable path.
+func darwinFamilyShapedComm(image string) bool {
+	return matchCutoverImageName(image) || isTruncatedCutoverImageName(image) ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(image)), "ws-mcp")
 }
 
 func (darwinCutoverBackend) Inspect(ctx context.Context, pid int) (ProcInfo, bool, error) {

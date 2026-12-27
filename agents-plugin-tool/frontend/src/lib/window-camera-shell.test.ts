@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 import test from "node:test";
-import { FROZEN_MAX_PNG_BYTES, mountShellCamera, validFrozen } from "./window-camera.ts";
+import { FROZEN_MAX_PNG_BYTES, canCopyCapture, isWindowCamera, mountShellCamera, validFrozen } from "./window-camera.ts";
 import type { CameraPin, CameraState, FrozenDelivery, ShellCamera, ShellCameraHost } from "./window-camera.ts";
 import type { CaptureEvent, CaptureTarget, FrozenDOM, WindowCamera } from "./window-capture-contract.ts";
+
+// A WsDesktopCaps stand-in declaring exactly the listed features.
+const capsOf = (list: readonly string[]) => ({ present: () => true, has: (f: string) => list.includes(f) });
 
 const VALID_PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64");
 
@@ -109,6 +112,8 @@ type FixtureOptions = {
   armImpl?: (id: string, target: number) => Promise<boolean>;
   captureImpl?: (id: string, target: number) => Promise<boolean>;
   collectImpl?: () => Promise<FrozenDOM | null>;
+  caps?: string[];
+  copyImpl?: WindowCamera["copy"];
 };
 
 function createShellFixture(opts: FixtureOptions = {}) {
@@ -163,7 +168,7 @@ function createShellFixture(opts: FixtureOptions = {}) {
   let currentPin: CameraPin | null = opts.pin === undefined ? { rid: "sess-1", label: "Session 1" } : opts.pin;
   let pinAlive = true;
   const toasts: string[] = [];
-  const reviews: Array<{ pin: CameraPin; frozen: FrozenDelivery; close(reason: string): void; reasons: string[] }> = [];
+  const reviews: Array<{ pin: CameraPin; frozen: FrozenDelivery; close(reason: string): void; reasons: string[]; copies: string[] }> = [];
   const states: CameraState[] = [];
 
   const listCalls: number[] = [];
@@ -195,6 +200,7 @@ function createShellFixture(opts: FixtureOptions = {}) {
       return () => { if (collectListener === fn) collectListener = null; };
     },
   };
+  if (opts.copyImpl) camera.copy = opts.copyImpl;
   if (opts.withCapture !== false) {
     camera.capture = (id, target) => {
       captureCalls.push({ id, target, pickerInDom: body.querySelector("#wcam-pop") !== null });
@@ -209,8 +215,9 @@ function createShellFixture(opts: FixtureOptions = {}) {
     openReview(pin, frozen, onClose) {
       const reasons: string[] = [];
       const close = (reason: string) => { reasons.push(reason); onClose(reason); };
-      reviews.push({ pin, frozen, close, reasons });
-      return { layer: new NodeStub("dialog") as unknown as HTMLDialogElement, close };
+      const copies: string[] = [];
+      reviews.push({ pin, frozen, close, reasons, copies });
+      return { layer: new NodeStub("dialog") as unknown as HTMLDialogElement, close, copy: (mode) => { copies.push(mode); } };
     },
     toast: (text) => { toasts.push(text); },
   };
@@ -224,6 +231,7 @@ function createShellFixture(opts: FixtureOptions = {}) {
     host,
     t,
     mac: opts.mac ?? false,
+    caps: opts.caps ? capsOf(opts.caps) : undefined,
     onState: (s) => states.push(s),
     collect: async () => {
       collectCount++;
@@ -670,5 +678,90 @@ test("a failed dialog mount releases the frozen capture and returns to idle", as
     assert.equal(f.ctl.state(), "idle");
     assert.deepEqual(f.cancelCalls, [id]);
     assert.deepEqual(f.toasts, ["js.camera.failed"]);
+  } finally { f.cleanup(); }
+});
+
+async function enterReview(f: ReturnType<typeof createShellFixture>): Promise<string> {
+  f.ctl.capture(10, { rid: "sess-1", label: "Session 1" });
+  await flushMicrotasks();
+  const id = f.captureCalls.at(-1)!.id;
+  f.emitEvent({
+    type: "frozen",
+    frame: { id, target: 10, source: "main", viewport: { width: 640, height: 480 }, png_base64: VALID_PNG_B64, snapshot: null },
+  });
+  assert.equal(f.ctl.state(), "review");
+  return id;
+}
+
+test("canCopyCapture requires both capture.clipboard.v1 and a copy() method", () => {
+  const copy = () => Promise.resolve({ ok: true as const });
+  const caps = capsOf(["capture.clipboard.v1"]);
+  assert.equal(canCopyCapture({ copy }, caps), true);
+  assert.equal(canCopyCapture({ copy }, capsOf(["capture.window.v1"])), false, "missing capability");
+  assert.equal(canCopyCapture({}, caps), false, "older bridge without copy");
+  assert.equal(canCopyCapture({ copy: "nope" }, caps), false, "non-function copy");
+  assert.equal(canCopyCapture({ copy }, null), false);
+  assert.equal(canCopyCapture({ copy }, undefined), false);
+  assert.equal(canCopyCapture(null, caps), false);
+  assert.equal(canCopyCapture(undefined, caps), false);
+});
+
+test("isWindowCamera still accepts an older bridge without copy()", () => {
+  const f = createShellFixture({ withCapture: true });
+  try {
+    assert.equal("copy" in f.camera, false);
+    assert.equal(isWindowCamera(f.camera), true);
+    assert.equal(isWindowCamera({ ...f.camera, copy: () => Promise.resolve({ ok: true as const }) }), true);
+  } finally { f.cleanup(); }
+});
+
+test("review gets a copy bridge only with capability and copy(); the bridge forwards payloads unchanged", async () => {
+  const writes: unknown[] = [];
+  const copyImpl: NonNullable<WindowCamera["copy"]> = function (this: unknown, payload) {
+    writes.push(payload);
+    return Promise.resolve({ ok: true as const });
+  };
+  for (const [caps, impl, expect] of [
+    [["capture.clipboard.v1"], copyImpl, true],
+    [["capture.window.v1"], copyImpl, false],
+    [["capture.clipboard.v1"], undefined, false],
+    [undefined, copyImpl, false],
+  ] as const) {
+    const f = createShellFixture({ withCapture: true, mac: true, caps: caps ? [...caps] : undefined, copyImpl: impl });
+    try {
+      await enterReview(f);
+      const bridge = f.reviews[0]!.frozen.copy;
+      assert.equal(!!bridge, expect);
+      if (bridge) {
+        assert.equal(bridge.mac, true);
+        const png = new Uint8Array([1, 2, 3]);
+        assert.deepEqual(await bridge.write({ png, text: "x" }), { ok: true });
+        assert.deepEqual(writes.at(-1), { png, text: "x" });
+      }
+    } finally { f.cleanup(); }
+  }
+});
+
+test("relayed copy events reach only the open review with a matching id", async () => {
+  const f = createShellFixture({
+    withCapture: true, caps: ["capture.clipboard.v1"], copyImpl: () => Promise.resolve({ ok: true as const }),
+  });
+  try {
+    // No review yet: a relayed copy is dropped.
+    f.emitEvent({ type: "copy", id: "nothing", mode: "bundle" });
+    const id = await enterReview(f);
+    const review = f.reviews[0]!;
+    f.emitEvent({ type: "copy", id: "stale-" + id, mode: "bundle" });
+    assert.deepEqual(review.copies, [], "stale id ignored");
+    f.emitEvent({ type: "copy", id, mode: "bogus" } as unknown as CaptureEvent);
+    assert.deepEqual(review.copies, [], "unknown mode ignored");
+    f.emitEvent({ type: "copy", id, mode: "bundle" });
+    f.emitEvent({ type: "copy", id, mode: "image-only" });
+    assert.deepEqual(review.copies, ["bundle", "image-only"]);
+    assert.equal(f.ctl.state(), "review");
+    review.close("copied");
+    assert.equal(f.ctl.state(), "idle");
+    f.emitEvent({ type: "copy", id, mode: "bundle" });
+    assert.deepEqual(review.copies, ["bundle", "image-only"], "closed review ignores late relays");
   } finally { f.cleanup(); }
 });

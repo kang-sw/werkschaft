@@ -39,7 +39,12 @@ func TestWactBrowser(t *testing.T) {
 	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, "wact")), []wslive.RingEntry{{Kind: wslive.RingReply, Text: reply}}); err != nil {
 		t.Fatal(err)
 	}
-	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) { o.noGitBadge = true; o.Tracker = &fakeTracker{} })
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+		o.Config, _ = workflowModeTestBackend(t)
+	})
+	bindGalleryShellServices(t, f.d)
 	f.base = endpointURL(f.d.Endpoint(), "")
 	waitFor(t, "action session indexed", func() bool { _, ok := f.d.Index().Session("wact"); return ok })
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)

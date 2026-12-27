@@ -1,5 +1,5 @@
-import { holdConfirm } from "./hold-confirm.ts";
-import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RemoteProfile, RestartKey, Selections } from "./session-controls.ts";
+import { COMPACTION_HOLD_MS, holdConfirm, type HoldController } from "./hold-confirm.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, CurlSlot, PanelOptions, PanelState, RemoteProfile, RestartKey, Selections, WorkflowMode } from "./session-controls.ts";
 
 const permissionKeys = ["dashboardControl", "convHistory", "extChat", "computerUse", "computerUseRemote", "curlAccess", "hiring"] as const;
 type PermissionKey = typeof permissionKeys[number];
@@ -42,40 +42,104 @@ function button(parent: HTMLElement, cls: string, text?: string) {
   return el;
 }
 
+// The curl summary bar's "Manage store" link opens Settings → HTTP Auth Store.
+// Inside the dashboard shell wsOpenSettings shows Settings over the page, so a
+// composer or new-session draft survives; elsewhere a new tab keeps it.
+export const CURL_STORE_HREF = "/settings?section=http_auth";
+function openCurlStore(win: (Window & { wsOpenSettings?: (href: string) => unknown }) | null) {
+  if (!win) return;
+  if (typeof win.wsOpenSettings === "function") win.wsOpenSettings(CURL_STORE_HREF);
+  else win.open(CURL_STORE_HREF, "_blank", "noopener");
+}
+
 function attr(el: HTMLElement, name: string, value: string) {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
-function row(parent: HTMLElement, label: string, key?: ControlKey, kind = key === "extChat" ? "disclosure" : "switch") {
-  const el = button(parent, "row");
-  if (key) el.dataset.control = key;
-  if (kind !== "disclosure") el.setAttribute("role", kind);
-  el.setAttribute("aria-label", label);
-  const meta = add(el, "span", "meta");
-  const name = add(meta, "span", "name", label);
-  const hint = add(meta, "span", "hint");
-  const indicator = add(el, "span", kind);
-  indicator.setAttribute("aria-hidden", "true");
-  return { el, name, hint, indicator };
-}
-
-type Row = ReturnType<typeof row>;
-
-function column(parent: HTMLElement, label: string, note: string) {
-  const col = add(parent, "section", "column");
-  col.setAttribute("aria-label", label);
-  const head = add(col, "div", "heading");
-  const name = add(head, "span", "title", label);
-  add(head, "span", "note", note);
-  return { col, name };
-}
+let hintId = 0;
 
 function selection(ids: readonly string[]) {
   return new Set(ids.map(id => id.trim()).filter(Boolean));
 }
 
+interface CurlTarget { origin: string; host: string; path: string }
+
+function curlTarget(slot: CurlSlot): CurlTarget {
+  try {
+    const url = new URL(slot.target_url);
+    const path = url.pathname || "/";
+    return { origin: url.protocol + "//" + url.host, host: url.host, path: path.endsWith("/") ? path : path + "/" };
+  } catch {
+    return { origin: slot.target_url, host: slot.target_url, path: "/" };
+  }
+}
+
+const curlMethods: Record<string, string> = {
+  bearer: "js.controls.curl_method.bearer", header: "js.controls.curl_method.header",
+  basic: "js.controls.curl_method.basic", query: "js.controls.curl_method.query",
+  oauth2_client_credentials: "js.controls.curl_method.oauth2_client_credentials",
+  oauth2_device: "js.controls.curl_method.oauth2_device", oauth2_pkce: "js.controls.curl_method.oauth2_pkce",
+};
+
+// Slots several of which can match one request: ws/curl refuses an
+// unqualified call to them (fail-closed) until the caller names a slot.
+export function curlCollisions(slots: readonly CurlSlot[]): CurlSlot[][] {
+  const groups: CurlSlot[][] = [];
+  const seen = new Set<CurlSlot>();
+  const targets = new Map(slots.map(s => [s, curlTarget(s)]));
+  for (const a of slots) {
+    if (seen.has(a)) continue;
+    const ta = targets.get(a)!;
+    const group = [a];
+    for (const b of slots) {
+      if (b === a || seen.has(b)) continue;
+      const tb = targets.get(b)!;
+      if (ta.origin === tb.origin && (ta.path.startsWith(tb.path) || tb.path.startsWith(ta.path))) group.push(b);
+    }
+    if (group.length < 2) continue;
+    for (const s of group) seen.add(s);
+    groups.push(group);
+  }
+  return groups;
+}
+
+// Keep only display metadata: the slot view never carries secret material,
+// and nothing else of the answer is retained.
+export function curlSlotsFrom(data: unknown): CurlSlot[] | undefined {
+  const list = (data as { slots?: unknown } | null)?.slots;
+  if (!Array.isArray(list)) return undefined;
+  const out: CurlSlot[] = [];
+  for (const x of list as Record<string, unknown>[]) {
+    if (!x || typeof x.id !== "string" || !x.id || typeof x.slot !== "string" || typeof x.target_url !== "string") continue;
+    const text = (v: unknown) => typeof v === "string" && v ? v : undefined;
+    out.push({
+      id: x.id, slot: x.slot, target_url: x.target_url,
+      visibility: text(x.visibility) ?? "", auth_method: text(x.auth_method) ?? "",
+      alias: text(x.alias), git_host: text(x.git_host), provider_ref: text(x.provider_ref),
+      allow_http_plaintext: x.allow_http_plaintext === true,
+    });
+  }
+  return out;
+}
+
+// An incomplete entry cannot identify a configured credential. Treat any
+// existing grant for it like a missing slot until the list is complete.
+function explicitSlot(x: CurlSlot) {
+  return x.visibility === "explicit-grant" && !x.provider_ref && !!x.slot.trim()
+    && !!x.target_url.trim() && !!x.auth_method.trim();
+}
+
+// Slot grants are additive only for listed explicit-grant slots; a revoke of
+// any held ID (including a deleted slot) is always allowed.
+export function curlGrantAllowed(s: Pick<PanelState, "curlSlots" | "curlSlotGrants">, next: readonly string[]) {
+  const held = new Set(s.curlSlotGrants ?? []);
+  const explicit = new Set((s.curlSlots ?? []).filter(explicitSlot).map(x => x.id));
+  return next.every(id => held.has(id) || explicit.has(id));
+}
+
 export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const { tr, surface } = options;
+  const tips = window.WsInfoTip;
   const draft = surface === "new";
   const holds = draft ? undefined : holdConfirm(window);
   const listeners = new AbortController();
@@ -85,6 +149,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   let expanded = false;
   let resized = false;
   let preRouterChip: HTMLElement | undefined;
+  const compacting = new Map<HTMLButtonElement, HoldController>();
 
   const root = host.ownerDocument.createElement("div");
   root.className = "d-session-controls";
@@ -120,34 +185,66 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   // One segment per visible permission row; update() resizes it.
   const segments: HTMLElement[] = [];
 
+  function help(parent: HTMLElement, label: string, text: string) {
+    const tip = tips.create(parent.ownerDocument, text, label + " · " + tr("js.lmenu.help"));
+    parent.appendChild(tip.el);
+    return tip;
+  }
+
+  function row(parent: HTMLElement, label: string, key?: ControlKey, brief = "", kind = key === "extChat" ? "disclosure" : "switch") {
+    const wrap = add(parent, "div", "row");
+    const meta = add(wrap, "span", "meta");
+    const name = add(meta, "span", "name", label);
+    const hint = add(meta, "span", "hint");
+    hint.id = "d-sc-hint-" + ++hintId;
+    const tip = help(wrap, label, "");
+    const el = button(wrap, "toggle");
+    if (key) el.dataset.control = key;
+    if (kind !== "disclosure") el.setAttribute("role", kind);
+    el.setAttribute("aria-label", label);
+    el.setAttribute("aria-describedby", hint.id);
+    const indicator = add(el, "span", kind);
+    indicator.setAttribute("aria-hidden", "true");
+    return { wrap, meta, el, name, hint, brief, indicator, tip };
+  }
+  type Row = ReturnType<typeof row>;
+
   const columns = add(root, "div", "columns");
-  const modes = column(columns, tr("js.controls.modes"), tr("js.controls.remember")).col;
+  function column(label: string, note: string) {
+    const col = add(columns, "section", "column");
+    col.setAttribute("aria-label", label);
+    const head = add(col, "div", "heading");
+    const name = add(head, "span", "title", label);
+    return { col, name, note: help(head, label, note).el };
+  }
+  const { col: modes, note: remember } = column(tr("js.controls.modes"), tr("js.controls.footer_modes"));
   const unsupported = tr("js.controls.unsupported");
   const unavailable = add(modes, "div", "unavailable", unsupported);
-  const board = row(modes, tr("js.controls.whiteboard"), "whiteboardOnly");
+  const board = row(modes, tr("js.controls.whiteboard"), "whiteboardOnly", tr("js.controls.whiteboard_hint"));
   const sub = add(modes, "div", "sub");
   const sidecar = row(sub, tr("js.router.board"), "whiteboardSidecar");
+  const workflow = draft ? undefined : add(modes, "div", "workflow");
   const preRouter = row(modes, tr("js.controls.pre_router"), "userMessagePreRouter");
-  preRouter.el.classList.add("d-sc-pre-router");
+  preRouter.wrap.classList.add("d-sc-pre-router");
 
-  const rightsColumn = column(columns, permissions, tr("js.controls.reset"));
+  const rightsColumn = column(permissions, tr("js.controls.footer_permissions"));
   const rights = rightsColumn.col;
   const total = add(rightsColumn.name, "span", "total");
-  const dashboard = row(rights, tr("js.dc.short"), "dashboardControl");
-  const history = row(rights, tr("js.controls.history"), "convHistory");
-  const chat = row(rights, tr("js.lead.ext_chat"), "extChat");
+  const dashboard = row(rights, tr("js.dc.short"), "dashboardControl", tr("js.controls.dashboard_hint"));
+  const history = row(rights, tr("js.controls.history"), "convHistory", tr("js.controls.history_hint"));
+  const chat = row(rights, tr("js.lead.ext_chat"), "extChat", tr("js.controls.chat_hint"));
   const list = add(rights, "div", "sub");
   list.setAttribute("role", "group");
   list.setAttribute("aria-label", tr("js.lead.ext_chat"));
   const plugins = new Map<string, Row>();
-  const computer = row(rights, tr("js.computer_use.title"), "computerUse");
-  // A draft keeps the SSH profile choice inside the remote cell as a native
-  // select over the hint line, so the New Session grid stays three rows; a
-  // live session lists the profiles as radios below the row.
+  const computer = row(rights, tr("js.computer_use.title"), "computerUse", tr("js.controls.computer_hint"));
+  // A draft keeps the SSH profile choice inside the remote row's meta column
+  // as a native select below the name, so the New Session grid stays three
+  // rows; a live session lists the profiles as radios below the row.
   const remoteCell = draft ? add(rights, "div", "cell") : undefined;
-  const remote = row(remoteCell ?? rights, tr("js.controls.computer_remote"), "computerUseRemote");
+  const remote = row(remoteCell ?? rights, tr("js.controls.computer_remote"), "computerUseRemote", tr("js.controls.computer_remote_hint"));
   const profileLabel = tr("js.controls.computer_remote_profile");
-  const picker = remoteCell ? add(remoteCell, "select", "select") : undefined;
+  const picker = remoteCell ? add(remote.meta, "select", "select") : undefined;
   const profileGroup = picker ?? add(rights, "div", "sub");
   const profileList = picker ? undefined : profileGroup;
   profileGroup.setAttribute("aria-label", profileLabel);
@@ -160,16 +257,28 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   }
   const profiles = new Map<string, Row>();
   const choices = new Map<string, HTMLOptionElement>();
-  const curl = row(rights, tr("js.controls.curl"), "curlAccess");
+  const curl = row(rights, tr("js.controls.curl"), "curlAccess", tr("js.controls.curl_hint"));
+  // Grant surfaces stay outside agent DOM snapshots and synthetic clicks.
+  curl.wrap.dataset.wsDomExclude = "1";
+  curl.el.dataset.wsDomExclude = "1";
+  const curlSub = add(rights, "div", "sub");
+  curlSub.classList.add("d-sc-curl");
+  curlSub.dataset.wsDomExclude = "1";
+  curlSub.setAttribute("role", "group");
+  curlSub.setAttribute("aria-label", tr("js.controls.curl_slots"));
+  curlSub.hidden = true;
+  const curlKeys = new Map<string, Row>();
+  let curlDrawn = "";
+  // Disclosure and filter state are view-only and reset with curl access.
+  let curlView: ReturnType<typeof mountCurl> | undefined;
+  let curlExpanded = false;
+  let curlSharedOpen = false;
   // The grant needs a live session, so a draft never shows Hiring.
-  const hiring = draft ? undefined : row(rights, tr("js.hire.root.title"), "hiring");
+  const hiring = draft ? undefined : row(rights, tr("js.hire.root.title"), "hiring", tr("js.controls.hiring_hint"));
 
   const notice = add(root, "div", "notice");
   notice.setAttribute("role", "status");
   notice.setAttribute("aria-live", "polite");
-  const footer = add(root, "div", "footer");
-  add(footer, "span", "reminder", tr("js.controls.footer_modes"));
-  add(footer, "span", "reminder", tr("js.controls.footer_permissions"));
 
   function toggle(target: Row, key: Exclude<ControlKey, "extChat">) {
     if (state && !target.el.disabled) options.change(key, !state[key]);
@@ -183,15 +292,44 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   function bind(target: Row, key: Exclude<ControlKey, "extChat">) {
     target.el.addEventListener("click", () => toggle(target, key), { signal });
   }
+  // A live change compacts the session, so it needs a hold. A draft has
+  // nothing to compact and keeps the plain click.
+  function bindCompacting(el: HTMLButtonElement, confirm: () => void) {
+    if (draft) return el.addEventListener("click", confirm, { signal });
+    const controller = holds?.attach(el, {
+      duration: COMPACTION_HOLD_MS,
+      rejectText: tr("js.hold.hint"),
+      onConfirm: (_, held) => { if (held) confirm(); },
+    });
+    if (controller) compacting.set(el, controller);
+  }
   if (draft) bind(board, "whiteboardOnly");
-  bind(sidecar, "whiteboardSidecar");
+  bindCompacting(sidecar.el, () => toggle(sidecar, "whiteboardSidecar"));
   bind(preRouter, "userMessagePreRouter");
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
   bind(computer, "computerUse");
   bind(remote, "computerUseRemote");
-  bind(curl, "curlAccess");
+  curl.el.addEventListener("click", event => { if (event.isTrusted === true) toggle(curl, "curlAccess"); }, { signal });
   if (hiring) bind(hiring, "hiring");
+
+  curlSub.addEventListener("click", event => {
+    if (event.isTrusted !== true || !state || curlSub.hidden) return;
+    const el = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-curl-slot]") : null;
+    const id = el?.dataset.curlSlot;
+    if (!el || el.disabled || !id || curlKeys.get(id)?.el !== el) return;
+    const next = selection(state.curlSlotGrants ?? []);
+    if (!next.delete(id)) next.add(id);
+    const ids = [...next].sort();
+    if (curlGrantAllowed(state, ids)) options.change("curlSlotGrants", ids);
+  }, { signal });
+  curlSub.addEventListener("click", event => {
+    if (event.isTrusted !== true || curlSub.hidden) return;
+    const el = event.target instanceof Element ? event.target.closest("[data-curl-store]") : null;
+    if (!el) return;
+    if (options.openStore) options.openStore();
+    else openCurlStore(curlSub.ownerDocument.defaultView);
+  }, { signal });
 
   chat.el.addEventListener("click", () => {
     if (!state || chat.el.disabled) return;
@@ -225,6 +363,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
 
   function show(el: HTMLElement, visible: boolean) {
     if (el.hidden === !visible) return;
+    if (!visible) tips.dismiss(el);
     el.hidden = !visible;
     resized = true;
   }
@@ -235,21 +374,142 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     resized = true;
   }
 
-  function draw(target: Row, checked: boolean, disabled: boolean, hint: string, description = hint) {
+  function draw(target: Row, checked: boolean, disabled: boolean, hint: string, description: string) {
     const { el } = target;
+    if (disabled || el.getAttribute("aria-checked") !== String(checked)) compacting.get(el)?.cancel();
     if (el.disabled !== disabled) el.disabled = disabled;
     if (target !== chat) attr(el, "aria-checked", String(checked));
-    text(target.hint, hint);
-    attr(el, "title", description);
-    attr(el, "aria-description", description);
+    // Keep a short description for assistive technology when there is no
+    // visible status. aria-describedby also reads a directly referenced hidden node.
+    text(target.hint, hint || target.brief);
+    show(target.hint, !!hint);
+    target.tip.set(description);
+    attr(target.tip.q, "aria-label", el.getAttribute("aria-label") + " · " + tr("js.lmenu.help"));
+  }
+
+  function modeTitle(mode: WorkflowMode) {
+    return tr(mode === "wsflow" ? "js.workflow.mode.wsflow.title" : "js.workflow.mode.vanilla.title");
+  }
+
+  function workflowGroup(parent: HTMLElement, key: "mode" | "posture", label: string) {
+    const group = add(parent, "div", "workflow-" + key);
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    return group;
+  }
+
+  function resetButton(parent: HTMLElement, key: "mode" | "posture") {
+    const reset = button(parent, "workflow-reset");
+    reset.dataset.workflowReset = key;
+    return reset;
+  }
+
+  function mountMode(parent: HTMLElement) {
+    const label = tr("js.lead.workflow_mode.label");
+    const group = workflowGroup(parent, "mode", label);
+    group.dataset.control = "workflowMode";
+    const head = add(group, "div", "workflow-heading");
+    add(head, "span", "name", label);
+    help(head, label, (["wsflow", "vanilla"] as const).map(mode => modeTitle(mode) + " · " +
+      tr(mode === "wsflow" ? "js.workflow.mode.wsflow.summary" : "js.workflow.mode.vanilla.summary")).join("\n"));
+    const badge = add(head, "span", "workflow-override", tr("js.controls.workflow_override"));
+    const bar = add(group, "div", "workflow-options");
+    function bindMode(el: HTMLButtonElement, mode: WorkflowMode | "") {
+      bindCompacting(el, () => {
+        if (state && !el.disabled) options.workflow?.({ workflow_mode: mode });
+      });
+      return el;
+    }
+    const choices = (["wsflow", "vanilla"] as const).map(mode => {
+      const el = bindMode(button(bar, "workflow-option", modeTitle(mode)), mode);
+      el.dataset.workflowMode = mode;
+      return { el, mode };
+    });
+    const hint = add(group, "span", "hint");
+    hint.id = "d-sc-hint-" + ++hintId;
+    const reset = bindMode(resetButton(group, "mode"), "");
+    const chip = add(chips, "span", "chip");
+    let active: WorkflowMode | undefined;
+    let target: WorkflowMode | undefined;
+    return (s: PanelState, visible: boolean) => {
+      const changed = active !== s.workflowModeEffective || target !== s.workflowModeWorkspace;
+      active = s.workflowModeEffective;
+      target = s.workflowModeWorkspace;
+      show(group, visible);
+      show(chip, visible);
+      show(badge, visible && active !== target);
+      if (active) text(chip, modeTitle(active));
+      if (target) text(reset, tr("js.lead.workflow_mode.default", modeTitle(target)));
+      const warning = tr("js.controls.workflow_mode_hint");
+      const plain = tr("js.lead.workflow_mode.plain_hint");
+      const available = visible && !s.busy && !!options.workflow;
+      const canHold = available && compacting.has(reset) && (s.workflowModeSessionOverride || !s.workflowModePlainFolder);
+      text(hint, [s.workflowModePlainFolder ? plain : warning, canHold ? tr("js.hold.hint") : ""].filter(Boolean).join(" · "));
+      function action(el: HTMLButtonElement, blocked: boolean) {
+        const disabled = !available || blocked || !compacting.has(el);
+        if (disabled || changed) compacting.get(el)?.cancel();
+        if (el.disabled !== disabled) el.disabled = disabled;
+        attr(el, "aria-describedby", hint.id);
+      }
+      for (const { el, mode } of choices) {
+        attr(el, "aria-pressed", String(mode === active));
+        action(el, (mode === "wsflow" && !!s.workflowModePlainFolder) || mode === active);
+      }
+      action(reset, !s.workflowModeSessionOverride);
+    };
+  }
+
+  function mountPosture(parent: HTMLElement) {
+    const label = tr("js.lead.workflow_prefer_subagent.label");
+    const group = workflowGroup(parent, "posture", label);
+    const toggle = row(group, label);
+    toggle.el.dataset.control = "workflowPreferSubagent";
+    const badge = add(toggle.name, "span", "workflow-override", tr("js.controls.workflow_override"));
+    const reset = resetButton(group, "posture");
+    const description = tr("js.lead.workflow_prefer_subagent.description");
+    toggle.el.addEventListener("click", () => {
+      if (state && !toggle.el.disabled) {
+        options.workflow?.({ workflow_prefer_subagent: state.workflowPreferSubagent === "on" ? "off" : "on" });
+      }
+    }, { signal });
+    reset.addEventListener("click", () => {
+      if (!reset.disabled) options.workflow?.({ workflow_prefer_subagent: "" });
+    }, { signal });
+    return (s: PanelState, visible: boolean) => {
+      const disabled = !visible || s.busy || !options.workflow;
+      show(group, visible);
+      show(badge, visible && s.workflowPreferSubagent !== s.workflowPreferSubagentWorkspace);
+      draw(toggle, s.workflowPreferSubagent === "on", disabled, "", description);
+      const value = tr(s.workflowPreferSubagentWorkspace === "on" ? "js.dc.on" : "js.dc.off");
+      const title = tr("js.lead.workflow_mode.default", value);
+      text(reset, title);
+      const resetDisabled = disabled || !s.workflowPreferSubagentSessionOverride;
+      if (reset.disabled !== resetDisabled) reset.disabled = resetDisabled;
+    };
+  }
+
+  let drawMode: ReturnType<typeof mountMode> | undefined;
+  let drawPosture: ReturnType<typeof mountPosture> | undefined;
+
+  function drawWorkflow(s: PanelState) {
+    if (!workflow) return false;
+    const mode = s.capable && !!s.workflowModeSupported && !!s.workflowModeEffective && !!s.workflowModeWorkspace;
+    const posture = s.capable && !!s.workflowPreferSubagentSupported
+      && !!s.workflowPreferSubagent && !!s.workflowPreferSubagentWorkspace;
+    show(workflow, mode || posture);
+    show(remember, !mode && !posture);
+    if (mode) drawMode ??= mountMode(workflow);
+    if (posture) drawPosture ??= mountPosture(workflow);
+    drawMode?.(s, mode);
+    drawPosture?.(s, posture);
+    return mode;
   }
 
   function drawPlugins(s: PanelState) {
     const selected = selection(s.extChat);
     const empty = !selected.size && !s.plugins.length;
     if (empty) expanded = false;
-    draw(chat, false, empty, tr(empty ? "js.lead.ext_chat.empty" : "js.controls.chat_hint"),
-      tr(empty ? "js.lead.ext_chat.empty" : "js.lead.ext_chat.hint"));
+    draw(chat, false, empty, empty ? tr("js.lead.ext_chat.empty") : "", tr("js.lead.ext_chat.hint"));
     text(chat.indicator, selected.size ? String(selected.size) : tr("js.dc.off"));
     attr(chat.el, "aria-expanded", String(expanded));
     show(list, expanded);
@@ -270,7 +530,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const ids = new Set([...items.keys(), ...selected]);
     for (const [id, target] of plugins) {
       if (ids.has(id)) continue;
-      target.el.remove();
+      target.tip.hide();
+      target.wrap.remove();
       plugins.delete(id);
       resized = true;
     }
@@ -285,15 +546,15 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
         plugins.set(id, target);
         resized = true;
       }
-      if (cursor !== target.el) list.insertBefore(target.el, cursor);
-      cursor = target.el.nextElementSibling;
+      if (cursor !== target.wrap) list.insertBefore(target.wrap, cursor);
+      cursor = target.wrap.nextElementSibling;
       text(target.name, name);
       attr(target.el, "aria-label", name);
       const status = plugin?.status;
       const hint = !plugin ? tr("js.lead.ext_chat.status.unavailable")
         : status === "stopped" ? tr("js.lead.ext_chat.status.stopped")
         : status && status !== "ready" ? status : "";
-      draw(target, selected.has(id), s.busy, hint, [id, hint].filter(Boolean).join(" · "));
+      draw(target, selected.has(id), s.busy, hint, id);
     }
   }
 
@@ -313,7 +574,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     show(profileList, shown);
     for (const [name, target] of profiles) {
       if (names.has(name)) continue;
-      target.el.remove();
+      target.tip.hide();
+      target.wrap.remove();
       profiles.delete(name);
       resized = true;
     }
@@ -322,13 +584,13 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     for (const { name, profile } of items) {
       let target = profiles.get(name);
       if (!target) {
-        target = row(profileList, name, undefined, "radio");
+        target = row(profileList, name, undefined, "", "radio");
         target.el.dataset.remoteProfile = name;
         profiles.set(name, target);
         resized = true;
       }
-      if (cursor !== target.el) profileList.insertBefore(target.el, cursor);
-      cursor = target.el.nextElementSibling;
+      if (cursor !== target.wrap) profileList.insertBefore(target.wrap, cursor);
+      cursor = target.wrap.nextElementSibling;
       const where = profile ? [profile.host, profile.os].filter(Boolean).join(" · ") : tr("js.controls.computer_remote_gone");
       draw(target, name === (s.computerRemoteProfile || ""), locked || !profile, where, [name, where].filter(Boolean).join(" · "));
     }
@@ -346,6 +608,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     names: Set<string>, locked: boolean) {
     const shown = names.size > 0;
     show(select, shown);
+    if (shown) show(remote.hint, false);
     if (remoteCell) attr(remoteCell, "data-picker", String(Number(shown)));
     for (const [name, option] of choices) {
       if (names.has(name)) continue;
@@ -377,14 +640,226 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     attr(select, "title", label);
   }
 
+  function curlSummary(s: PanelState) {
+    if (!s.curlSupported || !s.curlAccess || s.curlSlotsStatus !== "ready") return "";
+    const slots = s.curlSlots ?? [];
+    const held = selection(s.curlSlotGrants ?? []);
+    const shared = slots.filter(x => x.visibility === "default-shared").length;
+    const granted = slots.filter(x => explicitSlot(x) && held.has(x.id)).length;
+    return tr("js.controls.curl_summary", shared, granted);
+  }
+
+  // The skeleton outlives redraws so the filter keeps focus and IME state.
+  function mountCurl() {
+    const events = new AbortController();
+    const signal = events.signal;
+    function describe(toggle: HTMLButtonElement, description: string) {
+      const hint = add(curlSub, "span", "hint", description);
+      hint.id = "d-sc-hint-" + ++hintId;
+      hint.hidden = true;
+      toggle.setAttribute("aria-describedby", hint.id);
+    }
+    const bar = add(curlSub, "div", "curl-bar");
+    const expand = button(bar, "curl-expand");
+    describe(expand, tr("js.controls.curl_new_slots"));
+    add(expand, "span", "curl-chevron").setAttribute("aria-hidden", "true");
+    const counts = add(expand, "span", "curl-counts");
+    const missing = add(expand, "span", "curl-missing");
+    const store = button(bar, "curl-store", tr("js.controls.curl_manage_store"));
+    store.dataset.curlStore = "";
+    store.setAttribute("data-ws-dom-exclude", "1");
+    const status = add(curlSub, "div", "curl-status");
+    const body = add(curlSub, "div", "curl-body");
+    const filter = add(body, "input", "curl-filter");
+    filter.type = "search";
+    filter.placeholder = tr("js.controls.curl_filter");
+    filter.setAttribute("aria-label", filter.placeholder);
+    filter.setAttribute("autocomplete", "off");
+    const list = add(body, "div", "curl-list");
+    list.setAttribute("role", "group");
+    list.setAttribute("aria-label", tr("js.controls.curl_explicit"));
+    const noMatch = add(body, "div", "curl-nomatch", tr("js.controls.curl_no_match"));
+    noMatch.setAttribute("role", "status");
+    const sharedToggle = button(body, "curl-shared-toggle");
+    describe(sharedToggle, tr("js.controls.curl_shared_title"));
+    add(sharedToggle, "span", "curl-chevron").setAttribute("aria-hidden", "true");
+    const sharedCount = add(sharedToggle, "span", "curl-counts");
+    const shared = add(body, "div", "curl-shared");
+    const collisions = add(curlSub, "div", "curl-collisions");
+    const searchable = new Map<string, string>();
+
+    function sync() {
+      show(body, curlExpanded && !expand.hidden);
+      attr(expand, "aria-expanded", String(curlExpanded));
+      attr(sharedToggle, "aria-expanded", String(curlSharedOpen));
+      show(shared, curlSharedOpen || !!sharedToggle.hidden);
+      const query = filter.hidden ? "" : (filter.value || "").trim().toLowerCase();
+      let matched = 0;
+      for (const [id, target] of curlKeys) {
+        const hit = !query || !!searchable.get(id)?.includes(query);
+        if (hit) matched++;
+        show(target.wrap, hit);
+      }
+      show(noMatch, !!query && !matched);
+    }
+    function resize() {
+      if (!resized) return;
+      resized = false;
+      options.resize?.();
+    }
+    expand.addEventListener("click", () => { curlExpanded = !curlExpanded; sync(); resize(); }, { signal });
+    sharedToggle.addEventListener("click", () => { curlSharedOpen = !curlSharedOpen; sync(); resize(); }, { signal });
+    filter.addEventListener("input", () => { sync(); resize(); }, { signal });
+    function clearFilter() {
+      if (!filter.value) return false;
+      filter.value = "";
+      sync();
+      resize();
+      return true;
+    }
+    // Rail and New Session consume Escape in window capture. The composer
+    // also handles it here when the search input has focus.
+    filter.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || e.defaultPrevented || !clearFilter()) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, { signal });
+    return { dispose: () => events.abort(), clearFilter, expand, counts, missing, status, filter, list, sharedToggle, sharedCount, shared, collisions, searchable, sync };
+  }
+
+  function drawCurl(s: PanelState) {
+    const visible = s.curlSupported && s.curlAccess;
+    show(curlSub, visible);
+    if (!visible) {
+      if (curlView) {
+        curlView.dispose();
+        curlSub.replaceChildren();
+        curlKeys.clear();
+        curlView = undefined;
+        curlDrawn = "";
+        curlExpanded = false;
+        curlSharedOpen = false;
+      }
+      return;
+    }
+    const slots = s.curlSlots ?? [];
+    const held = selection(s.curlSlotGrants ?? []);
+    const status = s.curlSlotsStatus ?? "idle";
+    const disabled = s.busy;
+    // Rebuild only when the inputs change so focus survives polling redraws.
+    const key = JSON.stringify([status, slots, [...held], disabled]);
+    if (key === curlDrawn) return;
+    const focused = (curlSub.ownerDocument.activeElement as HTMLElement | null)?.dataset?.curlSlot;
+    curlDrawn = key;
+    const view = curlView ??= mountCurl();
+    tips.dismiss(curlSub);
+    curlKeys.clear();
+    view.searchable.clear();
+    view.list.replaceChildren();
+    view.shared.replaceChildren();
+    view.status.replaceChildren();
+    view.collisions.replaceChildren();
+    resized = true;
+    const shared = slots.filter(x => x.visibility === "default-shared");
+    const explicit = slots.filter(explicitSlot);
+    // Shared slots already appear in the automatic group. Incomplete
+    // private entries still need a revoke-only row for any held grant.
+    const known = new Set([...explicit, ...shared].map(x => x.id));
+    const granted = explicit.filter(x => held.has(x.id));
+
+    const rows: [string, CurlSlot | undefined][] = [
+      ...explicit.map(x => [x.id, x] as [string, CurlSlot]),
+      // A held grant the list no longer offers stays visible so it can be revoked.
+      ...(status === "ready" ? [...held].filter(id => !known.has(id)).map(id => [id, undefined] as [string, undefined]) : []),
+    ];
+    for (const [id, x] of rows) {
+      const t = x ? curlTarget(x) : undefined;
+      const label = t ? t.host + (t.path !== "/" ? t.path.replace(/\/$/, "") : "") : id;
+      const target = row(view.list, label);
+      target.el.setAttribute("role", "checkbox");
+      target.el.dataset.curlSlot = id;
+      target.indicator.className = "d-sc-check";
+      target.name.replaceChildren();
+      add(target.name, "code", "curl-target", label);
+      add(target.name, "span", "curl-sep", " · ");
+      add(target.name, "span", "curl-slot", x?.slot ?? id);
+      const method = x ? curlMethods[x.auth_method] : undefined;
+      const hints = x ? [
+        method ? tr(method) : x.auth_method,
+        x.git_host ? tr("js.controls.curl_git_host", x.git_host) : "",
+        x.alias ? tr("js.controls.curl_alias", x.alias) : "",
+        x.allow_http_plaintext ? tr("js.controls.curl_http") : "",
+      ].filter(Boolean).join(" · ") : tr("js.controls.curl_slot_missing");
+      const on = held.has(id);
+      // A missing slot can only be revoked; it is never re-granted here.
+      target.el.setAttribute("aria-label", label + " · " + (x?.slot ?? id));
+      draw(target, on, disabled || (!x && !on), hints, id);
+      curlKeys.set(id, target);
+      view.searchable.set(id, [label, x?.slot ?? id, x?.alias ?? "", x?.git_host ?? ""].join("\n").toLowerCase());
+    }
+
+    // An unread list (no permission yet) offers nothing, like a failed read.
+    const unread = status === "loading" ? "js.controls.curl_loading"
+      : status !== "ready" ? "js.controls.curl_unavailable" : "";
+    if (unread) {
+      const hint = add(view.status, "div", "curl-empty", tr(unread));
+      if (status === "error") hint.setAttribute("role", "status");
+    } else if (!rows.length) add(view.list, "div", "curl-empty", tr("js.controls.curl_explicit_none"));
+
+    for (const x of shared) {
+      const t = curlTarget(x);
+      add(view.shared, "div", "curl-chip",
+        t.host + " · " + (x.provider_ref ? tr("js.controls.curl_linked") : x.slot));
+    }
+    if (!shared.length && status === "ready") add(view.shared, "div", "curl-empty", tr("js.controls.curl_shared_none"));
+
+    const gone = rows.filter(([, x]) => !x).length;
+    const countable = status === "ready" || rows.length > 0;
+    show(view.expand, countable);
+    text(view.counts, tr("js.controls.curl_counts", granted.length + gone, rows.length, shared.length));
+    show(view.missing, gone > 0);
+    text(view.missing, gone ? tr("js.controls.curl_missing", gone) : "");
+    const filtering = explicit.length >= 6;
+    if (!filtering) view.filter.value = "";
+    show(view.filter, filtering);
+    show(view.sharedToggle, shared.length > 0);
+    text(view.sharedCount, tr("js.controls.curl_shared") + " · " + shared.length);
+    view.sync();
+
+    for (const group of curlCollisions([...shared, ...granted])) {
+      const [first] = group;
+      const last = group.at(-1);
+      if (!first || !last) continue;
+      const box = add(view.collisions, "div", "curl-collide");
+      box.setAttribute("role", "status");
+      add(box, "b", "curl-collide-title", tr("js.controls.curl_collision", curlTarget(first).host, group.length,
+        group.map(x => x.slot).join(", ")));
+      add(box, "span", "curl-collide-fix", tr("js.controls.curl_collision_fix", last.slot));
+    }
+    if (focused) {
+      const target = curlKeys.get(focused);
+      if (target && !target.el.disabled) target.el.focus({ preventScroll: true });
+    }
+  }
+
+  // Pending badges describe individual changes. Stopping affects the entire
+  // session, so only the first pending change offers the action.
   function restart(key: RestartKey, target: Row) {
     const band = add(rights, "div", "restart");
-    target.el.after(band);
+    target.wrap.after(band);
     const badge = add(band, "span", "badge", tr("js.dc.pending.badge"));
+    return { key, band, badge };
+  }
+  function mountRestarts() {
+    const bands = [
+      restart("dashboardControl", dashboard), restart("convHistory", history),
+      restart("extChat", chat), restart("computerUse", computer), restart("computerUseRemote", remote),
+    ];
     const label = tr("js.dc.stop_now");
-    const stop = button(band, "stop", label);
+    const stop = button(rights, "stop", label);
+    let key: RestartKey | undefined;
     function confirm(held: boolean) {
-      if (!stop.disabled && state?.pending?.includes(key) && (held || state.safeStop)) options.stop?.(key, held);
+      if (key && !stop.disabled && state?.pending?.includes(key) && (held || state.safeStop)) options.stop?.(key, held);
     }
     const controller = holds?.attach(stop, {
       shouldHold: () => !state?.safeStop,
@@ -394,30 +869,32 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     return {
       controller,
       update(s: PanelState, revised: boolean) {
-        const pending = !!s.pending?.includes(key);
+        const first = bands.find(item => s.pending?.includes(item.key));
         const safe = !!s.safeStop;
-        const disabled = !pending || !options.stop || s.busy || (!safe && !controller);
-        const changed = stop.dataset.safe !== String(Number(safe)) || stop.disabled !== disabled;
-        show(band, pending);
-        if (pending) attr(badge, "data-restart", key);
-        else if (badge.hasAttribute("data-restart")) badge.removeAttribute("data-restart");
-        show(stop, !!options.stop);
-        if (changed || revised) {
+        const disabled = !first || !options.stop || s.busy || (!safe && !controller);
+        if (revised || key !== first?.key || stop.dataset.safe !== String(Number(safe)) || stop.disabled !== disabled) {
+          controller?.cancel();
+          key = first?.key;
+          if (first) {
+            if (stop.parentNode !== first.band) first.band.appendChild(stop);
+            attr(stop, "data-stop", first.key);
+          } else stop.removeAttribute("data-stop");
           stop.disabled = disabled;
-          attr(stop, "data-stop", key);
           attr(stop, "data-safe", String(Number(safe)));
-          const hint = safe ? label : label + " · " + tr("js.hold.hint");
-          attr(stop, "title", hint);
-          attr(stop, "aria-label", target.name.textContent + " · " + hint);
+          text(stop, safe || disabled ? label : label + " · " + tr("js.hold.hint"));
           controller?.sync();
+        }
+        show(stop, !!first && !!options.stop);
+        for (const item of bands) {
+          const pending = !!s.pending?.includes(item.key);
+          show(item.band, pending);
+          if (pending) attr(item.badge, "data-restart", item.key);
+          else if (item.badge.hasAttribute("data-restart")) item.badge.removeAttribute("data-restart");
         }
       },
     };
   }
-  const restarts = draft ? [] : [
-    restart("dashboardControl", dashboard), restart("convHistory", history),
-    restart("extChat", chat), restart("computerUse", computer), restart("computerUseRemote", remote),
-  ];
+  const restarts = draft ? undefined : mountRestarts();
   host.appendChild(root);
 
   function update(s: PanelState) {
@@ -430,8 +907,10 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const boardBusy = draft ? s.busy : (s.boardBusy ?? s.busy);
     const boardDisabled = boardBusy || !s.capable || (!draft && !boardHold);
     if (revised || boardDisabled || board.el.getAttribute("aria-checked") !== String(on)) boardHold?.cancel();
+    if (revised) for (const hold of compacting.values()) hold.cancel();
     show(root, true);
-    show(none, !on && !preRouterOn);
+    const workflowMode = drawWorkflow(s);
+    show(none, !on && !preRouterOn && !workflowMode);
     show(boardChip, on);
     show(sidecarChip, on && s.whiteboardSidecar);
     if (preRouterOn && !preRouterChip) {
@@ -450,20 +929,19 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     segments.forEach((segment, i) => segment.classList.toggle("is-on", i < n));
 
     show(unavailable, !s.capable);
-    show(board.el, s.capable);
-    show(preRouter.el, s.capable && s.preRouterSupported);
-    draw(preRouter, s.userMessagePreRouter, s.busy || !s.preRouterSupported,
-      tr("js.controls.pre_router_hint"), tr("js.controls.pre_router_hint"));
+    show(board.wrap, s.capable);
+    show(preRouter.wrap, s.capable && s.preRouterSupported);
+    draw(preRouter, s.userMessagePreRouter, s.busy || !s.preRouterSupported, "", tr("js.controls.pre_router_hint"));
     const holdHint = tr(on ? "js.wbonly.off.title" : "js.wbonly.on.title");
-    draw(board, on, boardDisabled, draft ? tr("js.controls.whiteboard_hint") : holdHint,
-      draft ? tr("js.lead.wb_only.hint") : holdHint);
+    draw(board, on, boardDisabled, draft || boardDisabled ? "" : holdHint, tr("js.lead.wb_only.hint"));
     show(sub, on);
-    draw(sidecar, on && s.whiteboardSidecar, !on || s.busy || !s.sidecarSupported || s.sidecarBusy,
-      !s.sidecarSupported ? unsupported : tr(s.sidecarBusy ? "js.controls.sidecar_busy" : "js.controls.sidecar_hint"));
-    draw(dashboard, s.dashboardControl, s.busy || !s.dashboardSupported,
-      s.dashboardSupported ? tr("js.controls.dashboard_hint") : unsupported,
-      s.dashboardSupported ? tr("js.dc.desc") : unsupported);
-    draw(history, s.convHistory, s.busy, tr("js.controls.history_hint"), tr("js.lead.conv_history.hint"));
+    // Hiding the parent only hides the row by inheritance, so disable it too.
+    const sidecarDisabled = !on || s.busy || !s.sidecarSupported || s.sidecarBusy || (!draft && !compacting.has(sidecar.el));
+    const sidecarHint = !s.sidecarSupported ? unsupported : s.sidecarBusy ? tr("js.controls.sidecar_busy")
+      : draft || sidecarDisabled ? "" : tr("js.hold.hint");
+    draw(sidecar, on && s.whiteboardSidecar, sidecarDisabled, sidecarHint, tr("js.controls.sidecar_hint"));
+    draw(dashboard, s.dashboardControl, s.busy || !s.dashboardSupported, s.dashboardSupported ? "" : unsupported, tr("js.dc.desc"));
+    draw(history, s.convHistory, s.busy, "", tr("js.lead.conv_history.hint"));
     drawPlugins(s);
     const readOnly = s.readOnly ? tr("js.computer_use.read_only") : "";
     const computerHint = !s.computerSupported ? unsupported : readOnly;
@@ -471,10 +949,10 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     const computerName = tr(remoteShown ? "js.controls.computer_local" : "js.computer_use.title");
     text(computer.name, computerName);
     attr(computer.el, "aria-label", computerName);
+    computer.brief = tr(remoteShown ? "js.controls.computer_local_hint" : "js.controls.computer_hint");
     draw(computer, s.computerUse, s.busy || !s.computerSupported,
-      computerHint || tr(remoteShown ? "js.controls.computer_local_hint" : "js.controls.computer_hint"),
-      computerHint || tr("js.computer_use.hint"));
-    show(remote.el, remoteShown);
+      computerHint, tr("js.computer_use.hint"));
+    show(remote.wrap, remoteShown);
     if (remoteCell) show(remoteCell, remoteShown);
     const choice = remoteChoice(s);
     const remoteOn = !!s.computerUseRemote;
@@ -488,17 +966,18 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       : !offered ? tr("js.controls.computer_remote_setup")
       : !choice ? tr("js.controls.computer_remote_pick") : readOnly;
     draw(remote, remoteOn, s.busy || (!remoteOn && (s.computerRemoteSupported !== true || !choice)),
-      remoteHint || tr("js.controls.computer_remote_hint"), remoteHint || tr("js.controls.computer_remote_desc"));
+      remoteHint, tr("js.controls.computer_remote_desc"));
     drawProfiles(s, remoteShown);
     const curlHint = !s.curlSupported ? unsupported : s.readOnly ? tr("js.controls.curl_read_only") : "";
     draw(curl, s.curlAccess, s.busy || !s.curlSupported,
-      curlHint || tr("js.controls.curl_hint"), curlHint || tr("js.controls.curl_desc"));
+      curlHint || curlSummary(s), tr("js.controls.curl_desc"));
+    drawCurl(s);
     if (hiring) {
       const hiringHint = s.hiringDisabled ? s.hiringReason || tr("js.hire.root.lock.unknown") : "";
       draw(hiring, s.hiring, s.busy || s.hiringDisabled,
-        hiringHint || tr("js.controls.hiring_hint"), hiringHint || tr("js.hire.root.desc"));
+        hiringHint, tr("js.hire.root.desc"));
     }
-    for (const item of restarts) item.update(s, revised);
+    restarts?.update(s, revised);
     text(notice, s.notice || "");
     if (resized) {
       resized = false;
@@ -508,13 +987,20 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
 
   return {
     update,
+    back() {
+      return !signal.aborted && (tips.dismiss(root) || !!curlView?.clearFilter());
+    },
     focus() {
       if (!signal.aborted) (root.querySelector<HTMLButtonElement>("[data-control]:enabled") ?? close).focus();
     },
     destroy() {
       listeners.abort();
+      curlView?.dispose();
       boardHold?.destroy();
-      for (const item of restarts) item.controller?.destroy();
+      for (const hold of compacting.values()) hold.destroy();
+      compacting.clear();
+      restarts?.controller?.destroy();
+      tips.dismiss(root);
       plugins.clear();
       profiles.clear();
       choices.clear();

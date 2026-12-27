@@ -49,7 +49,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"fs.read", "fs.grep", "fs.list", "fs.glob",
+		"fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols",
 		"whiteboard.query", "whiteboard.read_referenced",
 		"doc", "path.generate", "path.write", "tickets.query", "tickets.template", "convention.read",
 		"config.resolve_agent", "config.get", "config.list", "infra.read", "playbook.read", "note.query", "rationale.query", "git.log", "git.diff",
@@ -399,5 +399,34 @@ func TestWorkerWSToolsIncludeAgendaClearAndChildSafeExcludesIt(t *testing.T) {
 		if !slices.Contains(profile.WSTools, "agenda.clear") {
 			t.Errorf("%s hosted worker profile missing agenda.clear: %v", backend, profile.WSTools)
 		}
+	}
+}
+
+// TestCodeSymbolsReadAllowlists pins decision (9120): code.symbols is a
+// read-only fs tool admitted wherever fs.grep is, except the Rig Studio set.
+func TestCodeSymbolsReadAllowlists(t *testing.T) {
+	t.Parallel()
+	for name, list := range map[string][]string{
+		"ChildSafeWSTools":   ChildSafeWSTools,
+		"CodexReadWSTools":   CodexReadWSTools,
+		"routerExploreTools": routerExploreTools,
+	} {
+		if !slices.Contains(list, "fs.grep") || !slices.Contains(list, "code.symbols") {
+			t.Errorf("%s = %v; want fs.grep and code.symbols", name, list)
+		}
+	}
+	// code.symbols replaces no native tool, so the cutover requirement sets
+	// must not demand it from a profile allowlist.
+	for name, list := range map[string][]string{
+		"fsCutoverReplacement(read-only)":     fsCutoverReplacement(PermissionReadOnly),
+		"fsCutoverReplacement(workdir-write)": fsCutoverReplacement(PermissionWorkdirWrite),
+		"cutoverReplacement(exec-read)":       cutoverReplacement(LifecyclePolicy{ExecReadTools: true}),
+	} {
+		if !slices.Contains(list, "fs.grep") || slices.Contains(list, "code.symbols") {
+			t.Errorf("%s = %v; want fs.grep and no code.symbols", name, list)
+		}
+	}
+	if slices.Contains(RigStudioToolset, "code.symbols") {
+		t.Errorf("RigStudioToolset must not admit code.symbols: %v", RigStudioToolset)
 	}
 }

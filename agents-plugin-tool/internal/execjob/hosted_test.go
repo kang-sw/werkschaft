@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -485,6 +486,9 @@ type hostedFixture struct {
 	// now is the next open's HostedOptions.Now (nil: the wall clock).
 	now           func() time.Time
 	deadlineAfter func(time.Duration, func()) func() bool
+	// raceClock is the next open's HostedOptions.RaceClock (nil: real
+	// time).
+	raceClock wslockremote.Clock
 }
 
 func newHostedFixture(t *testing.T, window time.Duration) *hostedFixture {
@@ -506,7 +510,7 @@ func newFastRetireFixture(t *testing.T, window time.Duration) *hostedFixture {
 // open builds a Hosted over the fixture's store, as a daemon start does.
 func (fx *hostedFixture) open(window time.Duration) {
 	fx.t.Helper()
-	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now, DeadlineAfter: fx.deadlineAfter}
+	opts := HostedOptions{Holders: fx.holders, Store: fx.store, Sessions: fx.sessions, ExitDir: fx.exitDir, Window: window, OnRunning: fx.onRunning, Now: fx.now, DeadlineAfter: fx.deadlineAfter, RaceClock: fx.raceClock}
 	if fx.deadlineAfter != nil {
 		// This fixture records job deadlines only; cold sweeping has its own fixture.
 		opts.Ring.IdleTTL = -1

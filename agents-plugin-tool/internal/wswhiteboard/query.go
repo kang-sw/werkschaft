@@ -5,6 +5,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // Query depths: one line per topic, then one line per item under its topic,
@@ -26,6 +29,9 @@ var (
 // QueryTopic is one topic of a query result.
 type QueryTopic struct {
 	HeldCount int `json:"held_count,omitempty"`
+	// Snooze is the topic's exception from the stale-topic check in force:
+	// "pinned", its RFC 3339 UTC expiry, or "".
+	Snooze string `json:"snooze,omitempty"`
 	// Name is the topic's key; Stem repeats it for a stemmed topic and is
 	// "" for a stemless one. Label is the name the topic shows.
 	Name, Stem, Label string
@@ -45,7 +51,13 @@ type QueryTopic struct {
 	StateDiagnostic *StateDiagnostic `json:"state_diagnostic,omitempty"`
 	// LatestAgent remains the latest agent log line, never a panel or system event.
 	LatestAgent *Entry
-	// LatestSummary is the latest agent line or panel recap. Panel Text is omitted.
+	// Recap is the topic's stored recap (<wb:topic recap="...">), the summary
+	// line that wins over LatestSummary; RecapAt is its update time. Both are
+	// "" when the topic has none.
+	Recap   string `json:"recap,omitempty"`
+	RecapAt string `json:"recap_at,omitempty"`
+	// LatestSummary is the latest agent line or panel recap, the summary
+	// line's fallback when no Recap is stored. Panel Text is omitted.
 	LatestSummary *Entry
 	// Entries contain selected stream metadata/log text; panel Text is never
 	// populated here. Panels is discovery's latest matching version per pN.
@@ -364,6 +376,13 @@ func topicLine(t QueryTopic, refs ReferenceLookup) string {
 	if t.LastChange != "" {
 		parts = append(parts, "changed: "+t.LastChange)
 	}
+	switch t.Snooze {
+	case "":
+	case hygienePinned:
+		parts = append(parts, "snooze: pinned")
+	default:
+		parts = append(parts, "snooze: until "+t.Snooze)
+	}
 	if len(t.Tickets) > 0 {
 		parts = append(parts, "tickets: "+strings.Join(t.Tickets, " "))
 	}
@@ -399,6 +418,38 @@ func writeIndented(sb *strings.Builder, indent, line string) {
 	sb.WriteString(indent + strings.ReplaceAll(line, "\n", "\n"+indent) + "\n")
 }
 
+// plainRationaleReferences is plainHTMLReferences for an item's rationale,
+// except that each ws:view block prints as its trimmed source: stripping tags
+// would leave an attribute-only view blank.
+func plainRationaleReferences(s string, lookup ReferenceLookup) string {
+	if !strings.Contains(strings.ToLower(s), "<ws:view") {
+		return plainHTMLReferences(s, lookup)
+	}
+	src := []byte(s)
+	var parts []string
+	add := func(part string) {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	last := 0
+	_ = ast.Walk(panelDiffParser.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		v, ok := n.(*wsViewBlock)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+		add(plainHTMLReferences(s[last:v.Lines().At(0).Start], lookup))
+		add(v.source(src))
+		last = v.Lines().At(v.Lines().Len() - 1).Stop
+		return ast.WalkSkipChildren, nil
+	})
+	if last == 0 {
+		return plainHTMLReferences(s, lookup)
+	}
+	add(plainHTMLReferences(s[last:], lookup))
+	return strings.Join(parts, "\n")
+}
+
 // writeDetails writes an item's detail lines at depth full, the fields
 // selected (all for nil).
 func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2]string]int, refs ReferenceLookup) {
@@ -417,7 +468,7 @@ func writeDetails(sb *strings.Builder, item Item, fields []string, quoted map[[2
 		detail("recommendation", plainHTMLReferences(item.Recommendation, refs))
 	}
 	if want("rationale") {
-		detail("rationale", plainHTMLReferences(item.Rationale, refs))
+		detail("rationale", plainRationaleReferences(item.Rationale, refs))
 	}
 	if want("answer") {
 		detail("answer", plainReferences(item.Answer, refs))

@@ -61,7 +61,7 @@ func migrationFixture(t *testing.T) (*State, []MockupBundle) {
 		"card.css":   []byte("body{color:blue}"),
 	})
 	state := boardDBFixture()
-	out, probs := Apply(state, `<wb:topic name="UI"><wb:panel name="card" recap="Migration" src="mock/card/index.html"/></wb:topic>`,
+	out, probs := Apply(state, `<wb:topic name="UI"><wb:panel name="card" title="Migration" src="mock/card/index.html"/></wb:topic>`,
 		Env{Now: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), SourceRoot: root})
 	if len(probs) != 0 || len(out.MockupBundles) != 1 {
 		t.Fatalf("mockup fixture = %+v, %d bundles", probs, len(out.MockupBundles))

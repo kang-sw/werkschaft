@@ -28,11 +28,12 @@ type QueuedInput struct {
 	// older binary ignores the field (T0).
 	SystemNotice bool `json:"system_notice,omitempty"`
 	// WhiteboardFirst carries Entry.WhiteboardFirst through the queue, so a
-	// retried turn composes the same directive. An older binary ignores it.
+	// retried board steer replays the same board stamp. It never changes the
+	// whiteboard-only mode. An older binary ignores it.
 	WhiteboardFirst bool `json:"whiteboard_first,omitempty"`
 	// User marks a message the user typed (userOriginEntry), the only kind
-	// that clears the lead's sticky WhiteboardOnly when it is sent without the
-	// toggle. An older binary ignores it.
+	// for board sidecar input routing; it never changes the whiteboard-only
+	// mode. An older binary ignores it.
 	User bool `json:"user,omitempty"`
 	// After is the send coverage before this input's drain.
 	After uint64 `json:"after,omitempty"`
@@ -254,6 +255,9 @@ func (c *conv) prepareDrainedInput(durable bool, queue []QueuedInput, orphanClai
 			c.live.writeSnapshot()
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
+			// As kickInput's start failure: after the settlement, so the
+			// startup scan's kick does not start this attempt again.
+			c.markFailedStart()
 			return false
 		}
 		c.setStatus(func() { c.wakeRefused = false })

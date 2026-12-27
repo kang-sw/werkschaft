@@ -16,8 +16,6 @@ Call `{{.McpNamespace}}/session.call_user` (`{{.McpNamespace}}/doc`) when attent
 - **Roster and load (`{{.McpNamespace}}/session.roster`):** lists the sessions nested under you (`mailbox`, `harness`, `model`, `label`, idle/busy state, running subagents, last activity). Assign new work to the least-loaded peer, and rebalance when a peer has more than three unstarted items.
 - **Strengths:** no strengths field exists; when the owner tells you what a peer is good at, keep it in your own agenda (`{{.McpNamespace}}/agenda.set`).
 
-<!-- ws:full-only:start -->
 ### User commands
 
-On `<ws:ucmd-add>` or for repeatable shell commands, register or withdraw a dashboard command card via `{{.McpNamespace}}/session.register_user_command` or `unregister_user_command` (`{{.McpNamespace}}/doc`).
-<!-- ws:full-only:end -->
+Register a dashboard command card via `{{.McpNamespace}}/session.register_user_command` only on `<ws:ucmd-add>` or for standing, reusable workflow commands, and withdraw it via `unregister_user_command` (`{{.McpNamespace}}/doc`); never register one-shot or situational commands as cards: attach them to `call_user.command` instead.

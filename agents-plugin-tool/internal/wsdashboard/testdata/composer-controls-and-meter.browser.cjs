@@ -208,8 +208,8 @@ async function sideBySide(ctx, name, leftBuf, rightBuf, theme) {
     await iPage.addScriptTag({ content: ASSETS.pickerJs + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/generated/textfile-classic.mjs'), 'utf8') + '\n' + readAssetSource('wsdashboard', 'ws-input.js') + '\n' + fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8') + '\n' + ASSETS.dashJs });
 
     // Codex 5h top-bar pace & history popover check
-    await iPage.locator('.usage-toggle .usage-column').first().waitFor();
-    assert.equal(await iPage.locator('.usage-toggle .usage-column').count(), 2, 'Codex 5h and 7d in top bar');
+    await iPage.locator('.usage-toggle .usage-meter').first().waitFor();
+    assert.deepEqual(await iPage.locator('.usage-toggle .usage-meter').evaluateAll(els => els.map(e => e.dataset.kind)), ['five_hour', 'seven_day'], 'Codex 5h and 7d in top bar');
     await iPage.locator('.usage-toggle').click();
     await iPage.locator('.usage-pop .up-cpanel').first().waitFor();
     assert.equal(await iPage.locator('.usage-pop .up-cpanel').count(), 2, 'Codex 5h + 7d charts');

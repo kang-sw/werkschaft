@@ -33,6 +33,10 @@ function loadHireModel(dom: any) {
   return dom.window.WsSessionHireModel;
 }
 
+function trustedClick(el: any) {
+  el.dispatchEvent(fixture.makeEvent('click', { isTrusted: true, detail: 1 }));
+}
+
 function instrumentFetch(dom: any) {
   const textCalls: string[] = [];
   const base = dom.fetch;
@@ -164,7 +168,7 @@ test('composer binds shared whiteboard state, trigger summary, storage, and pane
   assert.equal(dom.trigger.getAttribute('data-wbonly'), '0');
   assert.equal(dom.root.hasAttribute('data-wb-only'), false);
   assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-a'), null);
-  assert.equal(dom.trigger.title, 'js.controls.trigger · js.controls.whiteboard js.dc.off');
+  assert.equal(dom.trigger.getAttribute('aria-label'), 'js.controls.trigger · js.controls.whiteboard js.dc.off');
   const badge = dom.trigger.querySelector('.d-sc-trigger-count');
   assert.ok(badge);
   assert.equal(badge.hidden, true);
@@ -174,8 +178,8 @@ test('composer binds shared whiteboard state, trigger summary, storage, and pane
   await flush();
   assert.equal(badge.hidden, false);
   assert.equal(badge.textContent, 'js.controls.count(1)');
-  assert.equal(dom.trigger.title, 'js.controls.trigger · js.controls.whiteboard js.dc.off · js.controls.count(1)');
-  assert.equal(dom.trigger.getAttribute('aria-label'), dom.trigger.title);
+  assert.equal(dom.trigger.getAttribute('aria-label'), 'js.controls.trigger · js.controls.whiteboard js.dc.off · js.controls.count(1)');
+  assert.equal(dom.trigger.hasAttribute('title'), false);
 
   const baseline = {
     doc: dom.document.listenerCount(),
@@ -480,6 +484,9 @@ test('composer and rail share one owner; rail closes on pagehide/reset and destr
   assert.equal(liveOwner.on, true);
   control.destroy();
   assert.notEqual(ownerFor('live-c'), owner, 'last unsubscribe releases the owner');
+  const reborn = ownerFor('live-c');
+  assert.equal(reborn.on, true, 'released owner state is seeded into its successor');
+  assert.equal(reborn.info().rev, 2);
   assert.equal(dom.trigger.listenerCount(), 0);
   assert.equal(dom.document.listenerCount(), base.doc);
   assert.equal(dom.window.listenerCount(), base.win);
@@ -532,7 +539,7 @@ test('panel discovery and settings write individual routes and update shared sta
 
   // Plugins expand and toggle grants.
   rowIn(pop, 'extChat').click();
-  const pluginList = rowIn(pop, 'extChat').parentNode.querySelector('.d-sc-sub[role="group"]');
+  const pluginList = rowIn(pop, 'extChat').parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
   assert.equal(pluginList.hidden, false);
   const p2 = pluginList.querySelector('[data-plugin-id="p2"]');
   p2.click();
@@ -550,8 +557,7 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.equal(control.on(), true);
   const sidecar = rowIn(pop, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, false);
-  sidecar.click();
-  await flush();
+  await holdRow(dom, sidecar, 500);
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { whiteboard_sidecar: true });
   assert.equal(rowIn(pop, 'whiteboardSidecar').getAttribute('aria-checked'), 'true');
@@ -564,14 +570,14 @@ test('panel discovery and settings write individual routes and update shared sta
   assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
 
   // Curl access writes through the generic settings route and toggles live without any restart band.
-  rowIn(pop, 'curlAccess').click();
+  trustedClick(rowIn(pop, 'curlAccess'));
   await flush();
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: true });
   assert.equal(rowIn(pop, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal([...pop.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false);
   // Turning curl access off accepts an omitempty response (curl_access omitted -> false).
-  rowIn(pop, 'curlAccess').click();
+  trustedClick(rowIn(pop, 'curlAccess'));
   await flush();
   settingsPosts = postCalls(dom, '/agents/live-d/settings');
   assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { curl_access: false });
@@ -627,11 +633,11 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   const bands = pop.querySelectorAll('.d-sc-restart').filter((band: any) => !band.hidden);
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((band: any) => band.querySelector('.d-sc-badge').getAttribute('data-restart')), pending);
-  const stops = pop.querySelectorAll('[data-stop]').filter((stop: any) => !stop.parentNode.hidden);
-  assert.deepEqual(stops.map((stop: any) => stop.getAttribute('data-stop')), pending);
+  const stops = pop.querySelectorAll('[data-stop]');
+  assert.deepEqual(stops.map((stop: any) => stop.getAttribute('data-stop')), [pending[0]]);
   for (const stop of stops) {
     assert.equal(stop.getAttribute('data-safe'), '0');
-    assert.equal(stop.title, 'js.dc.stop_now · js.hold.hint');
+    assert.equal(stop.textContent, 'js.dc.stop_now · js.hold.hint');
     assert.equal(stop.disabled, false);
   }
 
@@ -667,10 +673,10 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   safeControl.sync({ ...safeEnv.dom.agent });
   await flush();
   const safePop = await openPanel(safeEnv.dom);
-  const safeStop = rowIn(safePop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  const safeStop = rowIn(safePop, 'dashboardControl').parentNode.nextElementSibling.querySelector('[data-stop]');
   assert.ok(safeStop);
   assert.equal(safeStop.getAttribute('data-safe'), '1');
-  assert.equal(safeStop.title, 'js.dc.stop_now');
+  assert.equal(safeStop.textContent, 'js.dc.stop_now');
   safeStop.click();
   await flush();
   const [safePost] = postCalls(safeEnv.dom, '/agents/live-e2/stop');
@@ -695,16 +701,16 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   refused.sync({ ...refusedEnv.dom.agent });
   await flush();
   const refusedPop = await openPanel(refusedEnv.dom);
-  const refusedStop = rowIn(refusedPop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  const refusedStop = rowIn(refusedPop, 'dashboardControl').parentNode.nextElementSibling.querySelector('[data-stop]');
   assert.ok(refusedStop);
   refusedStop.click();
   await flush();
   assert.deepEqual(postCalls(refusedEnv.dom, '/agents/live-e3/stop')[0].body, { safe_only: true });
   assert.deepEqual(refusedEnv.hookState.markHold, [true]);
   assert.equal(refusedEnv.hookState.refresh, 2);
-  const retryStop = rowIn(refusedPop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  const retryStop = rowIn(refusedPop, 'dashboardControl').parentNode.nextElementSibling.querySelector('[data-stop]');
   assert.equal(retryStop.getAttribute('data-safe'), '0');
-  assert.equal(retryStop.title, 'js.dc.stop_now · js.hold.hint');
+  assert.equal(retryStop.textContent, 'js.dc.stop_now · js.hold.hint');
   assert.equal(refusedPop.querySelector('.d-sc-notice').textContent, 'js.hold.hint');
 });
 
@@ -724,7 +730,7 @@ test('live owner reconciles revision/SSE races, stale callbacks, and rollback', 
   const pop = await openPanel(dom);
   const snapshot = () => ({
     trigger: dom.trigger.getAttribute('data-wbonly'),
-    title: dom.trigger.title,
+    title: dom.trigger.getAttribute('aria-label'),
     root: dom.root.hasAttribute('data-wb-only'),
     storage: dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-f'),
   });
@@ -810,7 +816,7 @@ test('live owner reconciles revision/SSE races, stale callbacks, and rollback', 
   await flush();
   assert.equal(control.on(), true, 'failure rolls back to confirmed true');
   assert.deepEqual(hookState.warn, ['conversation closed']);
-  assert.equal(rowIn(pop, 'whiteboardOnly').parentNode.parentNode.parentNode.querySelector('.d-sc-notice').textContent, 'conversation closed');
+  assert.equal(pop.querySelector('.d-sc-notice').textContent, 'conversation closed');
 
   // A pending callback after destroy must not touch state or DOM.
   pointer(dom, rowIn(pop, 'whiteboardOnly'), 'pointerdown');
@@ -934,7 +940,7 @@ test('curlAccess requires strict SupportHarness.curl_access === true across disc
   const pop1 = await openPanel(stale.dom);
   assert.equal(rowIn(pop1, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal(rowIn(pop1, 'curlAccess').disabled, true, 'missing curl_access capability disables toggle');
-  assert.equal(rowIn(pop1, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(rowIn(pop1, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   ownerFor('live-curl-stale').change('curlAccess', false, tr);
   await flush();
   assert.equal(postCalls(stale.dom, '/agents/live-curl-stale/settings').length, 0, 'unsupported change refuses write');
@@ -966,7 +972,6 @@ test('curlAccess requires strict SupportHarness.curl_access === true across disc
   assert.equal(postCalls(live.dom, '/agents/live-curl-disc/settings').length, 0);
   c2.destroy();
 });
-
 const REMOTE_PROFILES = [
   { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
   { name: 'mac-mini', host: 'mini.lan' },
@@ -1034,13 +1039,13 @@ test('live remote control picks a profile locally, binds the pair in one write, 
   await flush();
   const pop = await openPanel(dom);
 
-  assert.equal(rowIn(pop, 'computerUse').querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
+  assert.equal(rowIn(pop, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
   let remote = rowIn(pop, 'computerUseRemote');
-  assert.equal(remote.hidden, false);
+  assert.equal(remote.parentNode.hidden, false);
   assert.equal(remote.disabled, true, 'two offered profiles: nothing is preselected');
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
   assert.deepEqual(profileRadios(pop).map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
-  assert.deepEqual(profileRadios(pop).map((r: any) => r.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
+  assert.deepEqual(profileRadios(pop).map((r: any) => r.parentNode.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
   assert.equal(pop.querySelector('.d-sc-count').textContent, '0 / 7');
 
   // A pick while off only selects.
@@ -1122,7 +1127,7 @@ test('stale live remote grant stays revocable when its profile vanishes or suppo
   const remote = rowIn(pop, 'computerUseRemote');
   assert.equal(remote.getAttribute('aria-checked'), 'true');
   assert.equal(remote.disabled, false);
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
   assert.deepEqual(profileRadios(pop).map((r: any) => [r.dataset.remoteProfile, r.getAttribute('aria-checked'), r.disabled]),
     [['wsl-build', 'false', false], ['gone-host', 'true', true]]);
   assert.deepEqual(remotePosts(dom, 'live-remote-stale'), [], 'opening never rebinds to another profile');
@@ -1146,7 +1151,7 @@ test('stale live remote grant stays revocable when its profile vanishes or suppo
   await flush();
   const pop2 = await openPanel(old.dom);
   const staleRow = rowIn(pop2, 'computerUseRemote');
-  assert.equal(staleRow.hidden, false);
+  assert.equal(staleRow.parentNode.hidden, false);
   assert.equal(staleRow.disabled, false);
   assert.equal(profileRadios(pop2)[0].disabled, true, 'without support a profile cannot be rebound');
   profileRadios(pop2)[0].click();
@@ -1156,7 +1161,7 @@ test('stale live remote grant stays revocable when its profile vanishes or suppo
   staleRow.click();
   await flush();
   assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), [{ computer_use_remote_access: false }]);
-  assert.equal(rowIn(pop2, 'computerUseRemote').hidden, true, 'revoked on an old daemon: the row hides again');
+  assert.equal(rowIn(pop2, 'computerUseRemote').parentNode.hidden, true, 'revoked on an old daemon: the row hides again');
   ownerFor('live-remote-old').change('computerUseRemote', true, tr);
   await flush();
   assert.deepEqual(remotePosts(old.dom, 'live-remote-old'), [{ computer_use_remote_access: false }], 'no grant without support');
@@ -1170,9 +1175,9 @@ test('old daemon hides remote control and never sends remote keys', async () => 
   control.sync({ ...dom.agent });
   await flush();
   const pop = await openPanel(dom);
-  assert.equal(rowIn(pop, 'computerUseRemote').hidden, true);
+  assert.equal(rowIn(pop, 'computerUseRemote').parentNode.hidden, true);
   assert.equal(pop.querySelector('[data-remote-profiles]').hidden, true);
-  assert.equal(rowIn(pop, 'computerUse').querySelector('.d-sc-name').textContent, 'js.computer_use.title');
+  assert.equal(rowIn(pop, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.computer_use.title');
   assert.equal(pop.querySelector('.d-sc-count').textContent, '0 / 6');
   ownerFor('live-remote-none').change('computerUseRemote', true, tr);
   ownerFor('live-remote-none').pickProfile('wsl-build', tr);
@@ -1182,4 +1187,414 @@ test('old daemon hides remote control and never sends remote keys', async () => 
   const bodies = postCalls(dom, '/agents/live-remote-none/settings').map((call: any) => call.body);
   assert.deepEqual(bodies, [{ computer_use_access: true }], 'local toggle writes only the local bit');
   control.destroy();
+});
+
+function listen(env: any, id: string) {
+  return ownerFor(id).subscribe({ ...env.hooks, id, draw() {} } as any);
+}
+
+const eligible = (id: string) => ({
+  id, backend: 'claude', status: 'idle', lead: true, can_control: true,
+});
+
+test('a released owner keeps its confirmed versioned state for the next owner', () => {
+  const env = setupLive({ id: 'live-mem' });
+  const first = ownerFor('live-mem');
+  const off = listen(env, 'live-mem');
+  first.page({ on: true, rev: 7, preRouter: { on: true, rev: 4 } });
+  off();
+
+  const next = ownerFor('live-mem');
+  assert.notEqual(next, first, 'the owner object is released');
+  assert.deepEqual(next.info(), { on: true, rev: 7, preRouter: { on: true, rev: 4 } });
+  assert.equal(next.on, true);
+  assert.equal(next.preRouterOn, true);
+  const offNext = next.subscribe({ ...env.hooks, draw() {} } as any);
+
+  next.page({ on: false, rev: 0, preRouter: { on: false, rev: 0 } });
+  next.page({ on: false, rev: 6 });
+  next.accept({ ...eligible('live-mem'), whiteboard_only: false, whiteboard_only_rev: 5 } as any);
+  assert.deepEqual(next.info(), { on: true, rev: 7, preRouter: { on: true, rev: 4 } },
+    'rev-0 and lower-rev state cannot roll the restored state back');
+  next.page({ on: false, rev: 8 });
+  assert.deepEqual(next.info(), { on: false, rev: 8, preRouter: { on: true, rev: 4 } },
+    'a higher revision applies, the pre-router axis stays');
+  offNext();
+
+  const again = ownerFor('live-mem');
+  assert.equal(again.info().rev, 8, 'the seed is consumed and re-recorded on the next release');
+});
+
+test('axes without a positive revision are not remembered', () => {
+  const env = setupLive({ id: 'live-axis' });
+  const off = listen(env, 'live-axis');
+  ownerFor('live-axis').page({ on: true, rev: 3 });
+  off();
+  assert.deepEqual(ownerFor('live-axis').info(), { on: true, rev: 3, preRouter: { on: false, rev: 0 } });
+
+  const unversioned = setupLive({ id: 'live-none' });
+  const offNone = listen(unversioned, 'live-none');
+  ownerFor('live-none').page({ on: true, rev: 0 });
+  offNone();
+  assert.deepEqual(ownerFor('live-none').info(), { on: false, rev: 0, preRouter: { on: false, rev: 0 } });
+});
+
+test('an in-flight optimistic value is never remembered', () => {
+  const env = setupLive({ id: 'live-opt' });
+  setGlobal('fetch', () => new Promise(() => {}));
+  const first = ownerFor('live-opt');
+  const off = listen(env, 'live-opt');
+  first.accept(eligible('live-opt') as any);
+  first.page({ on: false, rev: 2 });
+  first.change('whiteboardOnly', true, tr);
+  assert.equal(first.on, true, 'optimistic value is shown');
+  assert.equal(first.info().on, false, 'info reports the confirmed value');
+  off();
+
+  const next = ownerFor('live-opt');
+  assert.equal(next.on, false);
+  assert.deepEqual(next.info(), { on: false, rev: 2, preRouter: { on: false, rev: 0 } });
+});
+
+test('released state is bounded and evicts the oldest session', () => {
+  const env = setupLive({ id: 'live-cap' });
+  for (let i = 0; i < 40; i++) {
+    const id = 'live-cap-' + i;
+    const off = listen(env, id);
+    ownerFor(id).page({ on: true, rev: 1 });
+    off();
+  }
+  assert.equal(ownerFor('live-cap-0').info().rev, 0, 'oldest entry was evicted');
+  assert.equal(ownerFor('live-cap-7').info().rev, 0);
+  assert.equal(ownerFor('live-cap-8').info().rev, 1, 'the most recent 32 survive');
+  assert.equal(ownerFor('live-cap-39').info().rev, 1);
+});
+
+const workflowHarness = {
+  harness: 'claude', lead: true, available: true, computer_use_access: false,
+  workflow_mode: true, workflow_prefer_subagent: true,
+};
+
+const workflowAgent = {
+  workflow_mode_effective: 'wsflow', workflow_mode_workspace: 'wsflow',
+  workflow_prefer_subagent: 'on', workflow_prefer_subagent_workspace: 'on',
+} as const;
+
+async function openWorkflow(id: string, replies: unknown[] = [], support: object = workflowHarness) {
+  const path = '/agents/' + encodeURIComponent(id) + '/workflow-settings';
+  const env = setupLive({
+    id, model: false, agent: workflowAgent, support: [support],
+    fetchImpl: (url: string, _init: unknown, call: any) => {
+      if (call.method !== 'POST' || url !== path) return env.dom.route(call);
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+  });
+  const { dom, hooks } = env;
+  const control = composer(hooks, dom.trigger, { on: false, rev: 0 });
+  control.sync({ ...dom.agent });
+  const pop = await openPanel(dom);
+  const owner = ownerFor(id);
+  const posts = () => dom.fetchCalls.filter((call: any) => call.method === 'POST')
+    .map((call: any) => [call.url, call.body]);
+  return { ...env, control, owner, pop, path, posts };
+}
+
+test('live workflow actions post exactly one field each and reconcile the response before the next poll', async t => {
+  const { dom, control, owner, hookState, pop, path, posts } = await openWorkflow('live-workflow', [
+    { ok: true, workflow_mode: { status: 'queued', from_mode: 'wsflow', to_mode: 'vanilla' } },
+    { ok: true, workflow_prefer_subagent: 'off' },
+    // Clearing an own value can uncover a parent override instead of the workspace default.
+    { ok: true, workflow_mode: { status: 'already_applied', mode: 'vanilla' } },
+    { ok: true, workflow_prefer_subagent: 'off' },
+  ]);
+  t.after(() => control.destroy());
+  const vanilla = pop.querySelector('[data-workflow-mode="vanilla"]');
+  const posture = rowIn(pop, 'workflowPreferSubagent');
+  const modeReset = pop.querySelector('[data-workflow-reset="mode"]');
+  const postureReset = pop.querySelector('[data-workflow-reset="posture"]');
+  const before = hookState.refresh;
+  const oldRead = control.beginRead();
+  await holdRow(dom, vanilla, 500);
+  oldRead({ ...dom.agent });
+  assert.equal(vanilla.getAttribute('aria-pressed'), 'true');
+  assert.equal(modeReset.disabled, false);
+  assert.equal(postureReset.disabled, true);
+  posture.click();
+  await flush();
+  assert.equal(posture.getAttribute('aria-checked'), 'false');
+  assert.equal(postureReset.disabled, false);
+  await holdRow(dom, modeReset, 500);
+  assert.equal(modeReset.disabled, true);
+  assert.equal(vanilla.getAttribute('aria-pressed'), 'true');
+  assert.equal(postureReset.disabled, false);
+  postureReset.click();
+  await flush();
+  assert.equal(postureReset.disabled, true);
+  assert.equal(posture.getAttribute('aria-checked'), 'false');
+  assert.equal(hookState.saved.length, 4);
+  assert.equal(hookState.refresh, before + 4);
+  assert.deepEqual(hookState.warn, []);
+
+  await owner.workflow({ workflow_mode: '' }, tr);
+  await owner.workflow({ workflow_prefer_subagent: '' }, tr);
+  assert.deepEqual(posts(), [
+    [path, { workflow_mode: 'vanilla' }], [path, { workflow_prefer_subagent: 'off' }],
+    [path, { workflow_mode: '' }], [path, { workflow_prefer_subagent: '' }],
+  ]);
+  assert.equal(dom.fetchCalls.some((call: any) => call.url.startsWith('/api/config/')), false);
+
+  control.beginRead()({ ...dom.agent });
+  assert.equal(vanilla.getAttribute('aria-pressed'), 'false');
+  assert.equal(posture.getAttribute('aria-checked'), 'true');
+});
+
+test('live workflow rows require independent harness capabilities and effective and workspace evidence', async t => {
+  const { dom, control, owner, pop, posts } = await openWorkflow('workflow-support', [], {
+    harness: 'claude', lead: true, available: true, computer_use_access: false,
+  });
+  t.after(() => control.destroy());
+  assert.equal(pop.querySelector('[data-control="workflowMode"]'), null);
+  assert.equal(pop.querySelector('.d-sc-workflow-posture'), null);
+  await owner.workflow({ workflow_mode: 'vanilla' }, tr);
+  await owner.workflow({ workflow_prefer_subagent: 'off' }, tr);
+
+  function supported(mode: boolean, posture: boolean) {
+    const s = owner.view(tr);
+    assert.deepEqual([s.workflowModeSupported, s.workflowPreferSubagentSupported], [mode, posture]);
+  }
+  owner.support([{ ...workflowHarness, workflow_prefer_subagent: false }]);
+  supported(true, false);
+  const mode = rowIn(pop, 'workflowMode');
+  assert.equal(mode.hidden, false);
+  owner.support([{ ...workflowHarness, workflow_mode: false }]);
+  supported(false, true);
+  assert.equal(mode.hidden, true);
+  const posture = pop.querySelector('.d-sc-workflow-posture');
+  assert.equal(posture.hidden, false);
+  owner.support([workflowHarness]);
+  for (const field of ['workflow_mode_effective', 'workflow_mode_workspace']) {
+    control.sync({ ...dom.agent, [field]: undefined });
+    supported(false, true);
+    await owner.workflow({ workflow_mode: 'vanilla' }, tr);
+  }
+  for (const field of ['workflow_prefer_subagent', 'workflow_prefer_subagent_workspace']) {
+    control.sync({ ...dom.agent, [field]: undefined });
+    supported(true, false);
+    await owner.workflow({ workflow_prefer_subagent: 'off' }, tr);
+  }
+  control.sync({ ...dom.agent });
+  supported(true, true);
+  control.support(false);
+  supported(false, false);
+  assert.equal(mode.hidden, true);
+  assert.equal(posture.hidden, true);
+  assert.deepEqual(posts(), []);
+});
+
+test('workflow writes require an available lead harness and a top-level live lead', async t => {
+  const { dom, control, owner, posts } = await openWorkflow('workflow-eligibility');
+  t.after(() => control.destroy());
+  async function denied() {
+    const s = owner.view(tr);
+    assert.equal(s.workflowModeSupported, false);
+    assert.equal(s.workflowPreferSubagentSupported, false);
+    await owner.workflow({ workflow_mode: 'vanilla' }, tr);
+    await owner.workflow({ workflow_prefer_subagent: 'off' }, tr);
+    assert.deepEqual(posts(), []);
+  }
+  for (const change of [{ available: false }, { available: undefined }, { lead: false }, { harness: 'other' }]) {
+    owner.support([{ ...workflowHarness, ...change }]);
+    await denied();
+  }
+  owner.support([workflowHarness]);
+  for (const change of [
+    { lead: false }, { is_child: true }, { parent: {} }, { parent_id: 'other' },
+    { companion_role: 'sidecar' }, { status: 'closed' }, { status: 'handed_off' },
+  ]) {
+    control.sync({ ...dom.agent, ...change });
+    await denied();
+  }
+});
+
+test('workflow actions respect can_control, active values and plain folder restrictions', async t => {
+  const { dom, control, owner, pop, posts } = await openWorkflow('workflow-access');
+  t.after(() => control.destroy());
+  const state = {
+    ...dom.agent, workflow_mode_effective: 'vanilla', workflow_mode_workspace: 'vanilla',
+    workflow_mode_session_override: true, workflow_prefer_subagent_session_override: true,
+  };
+  control.sync({ ...state, can_control: false });
+  const wsflow = pop.querySelector('[data-workflow-mode="wsflow"]');
+  const posture = rowIn(pop, 'workflowPreferSubagent');
+  const modeReset = pop.querySelector('[data-workflow-reset="mode"]');
+  const postureReset = pop.querySelector('[data-workflow-reset="posture"]');
+  for (const button of [wsflow, posture, modeReset, postureReset]) assert.equal(button.disabled, true);
+  await owner.workflow({ workflow_mode: 'wsflow' }, tr);
+  await owner.workflow({ workflow_prefer_subagent: 'off' }, tr);
+  await owner.workflow({ workflow_mode: '' }, tr);
+  await owner.workflow({ workflow_prefer_subagent: '' }, tr);
+  control.sync({ ...state, workflow_mode_plain_folder: true });
+  assert.equal(wsflow.disabled, true);
+  for (const button of [posture, modeReset, postureReset]) assert.equal(button.disabled, false);
+  await owner.workflow({ workflow_mode: 'wsflow' }, tr);
+  await owner.workflow({ workflow_mode: 'vanilla' }, tr);
+  await owner.workflow({ workflow_prefer_subagent: 'on' }, tr);
+  assert.deepEqual(posts(), []);
+});
+
+test('a pending workflow write blocks duplicate actions and keeps unrelated changes from intervening polls', async t => {
+  let finish!: (response: unknown) => void;
+  const reply = new Promise(resolve => { finish = resolve; });
+  const { dom, control, owner, pop, posts, path } = await openWorkflow('workflow-busy', [reply]);
+  t.after(() => control.destroy());
+  const pending = owner.workflow({ workflow_mode: 'vanilla' }, tr);
+  const posture = rowIn(pop, 'workflowPreferSubagent');
+  assert.equal(posture.disabled, true);
+  await owner.workflow({ workflow_mode: 'vanilla' }, tr);
+  await owner.workflow({ workflow_prefer_subagent: 'off' }, tr);
+  control.beginRead()({ ...dom.agent, workflow_prefer_subagent: 'off' });
+  finish({ ok: true, workflow_mode: { status: 'queued', from_mode: 'wsflow', to_mode: 'vanilla' } });
+  await pending;
+  assert.equal(owner.view(tr).workflowModeEffective, 'vanilla');
+  assert.equal(posture.disabled, false);
+  assert.equal(posture.getAttribute('aria-checked'), 'false');
+  assert.deepEqual(posts(), [[path, { workflow_mode: 'vanilla' }]]);
+});
+
+test('failed workflow writes preserve confirmed values, map busy conflicts and request fresh state', async t => {
+  const { control, owner, hookState, pop, posts, path } = await openWorkflow('workflow-refused', [
+    { status: 409, body: 'conversation_busy\n' },
+    { status: 409, body: 'other_conflict' },
+    { status: 500, body: 'write failed' },
+    { ok: true },
+    new Error('offline'),
+  ]);
+  t.after(() => control.destroy());
+  const before = hookState.refresh;
+  const mode = { workflow_mode: 'vanilla' } as const;
+  const posture = { workflow_prefer_subagent: 'off' } as const;
+  const errors = [
+    'js.workflow_mode.banner.conflict_busy', 'other_conflict', 'write failed', 'HTTP 200', 'js.post.unreachable',
+  ];
+  for (const [i, patch] of [mode, posture, posture, mode, posture].entries()) {
+    await owner.workflow(patch, tr);
+    const s = owner.view(tr);
+    assert.equal(s.busy, false);
+    assert.equal(s.notice, errors[i]);
+    assert.equal(pop.querySelector('.d-sc-notice').textContent, errors[i]);
+    assert.equal(s.workflowModeEffective, 'wsflow');
+    assert.equal(s.workflowPreferSubagent, 'on');
+    assert.equal(s.workflowModeSessionOverride, false);
+    assert.equal(s.workflowPreferSubagentSessionOverride, false);
+  }
+  assert.deepEqual(hookState.warn, errors);
+  assert.deepEqual(hookState.saved, []);
+  assert.equal(hookState.refresh, before + errors.length);
+  assert.deepEqual(posts(), [mode, posture, posture, mode, posture].map(patch => [path, patch]));
+});
+
+const liveSlots = [
+  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },
+  { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
+  { id: 'gh:bot', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'header' },
+];
+
+function slotReads(dom: any) {
+  return dom.fetchCalls.filter((call: any) => call.method === 'GET' && String(call.url) === '/api/http-auth/slots').length;
+}
+
+test('live curl slot grants read owner metadata and write only trusted, listed grants', async () => {
+  let refuse = false;
+  const env = setupLive({
+    id: 'live-slots',
+    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    curlSlots: liveSlots,
+    fetchImpl: (_url: string, _init: any, call: any) => {
+      if (refuse && call.method === 'POST' && call.body && 'curl_slot_grants' in call.body) {
+        return env.dom.makeResponse(400, { error: 'unknown slot' });
+      }
+      return env.dom.route(call);
+    },
+  });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  assert.equal(slotReads(dom), 1, 'an eligible lead reads the slot list once on open');
+  const slot = (id: string) => pop.querySelector('[data-curl-slot="' + id + '"]');
+  assert.equal(slot('gh:ci').getAttribute('aria-checked'), 'true');
+  assert.equal(slot('gh:bot').getAttribute('aria-checked'), 'false');
+  assert.equal(slot('or'), null, 'default-shared slots stay read-only chips');
+
+  slot('gh:bot').click();
+  await flush();
+  assert.equal(postCalls(dom, '/agents/live-slots/settings').length, 0, 'a synthetic click never writes a grant');
+  trustedClick(slot('gh:bot'));
+  await flush();
+  let posts = postCalls(dom, '/agents/live-slots/settings');
+  assert.deepEqual(posts[posts.length - 1].body, { curl_slot_grants: ['gh:bot', 'gh:ci'] });
+  assert.equal(slot('gh:bot').getAttribute('aria-checked'), 'true');
+
+  // Unlisted or default-shared additions never reach the wire.
+  ownerFor('live-slots').change('curlSlotGrants', ['gh:bot', 'gh:ci', 'or'], tr);
+  ownerFor('live-slots').change('curlSlotGrants', ['gh:bot', 'gh:ci', 'nope'], tr);
+  await flush();
+  assert.equal(postCalls(dom, '/agents/live-slots/settings').length, posts.length);
+
+  // A refused write rolls back and re-reads the list.
+  refuse = true;
+  const before = slotReads(dom);
+  trustedClick(slot('gh:ci'));
+  await flush();
+  posts = postCalls(dom, '/agents/live-slots/settings');
+  assert.deepEqual(posts[posts.length - 1].body, { curl_slot_grants: ['gh:bot'] });
+  assert.equal(slot('gh:ci').getAttribute('aria-checked'), 'true', 'refused revoke rolls back');
+  assert.ok(slotReads(dom) > before, 'a refused grant write re-reads the slot list');
+  control.destroy();
+});
+
+test('live curl slot list is never read without control and a late answer after losing it is dropped', async () => {
+  const lan = setupLive({
+    id: 'live-slots-lan',
+    agent: { can_control: false, whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: ['gh:ci'] },
+    curlSlots: liveSlots,
+  });
+  const c1 = composer(lan.hooks as any, lan.dom.trigger as any, { on: false, rev: 1 });
+  c1.sync({ ...lan.dom.agent });
+  await flush();
+  const pop1 = await openPanel(lan.dom);
+  assert.equal(slotReads(lan.dom), 0, 'no slot read without can_control');
+  assert.equal(pop1.querySelector('[data-curl-slot]'), null);
+  ownerFor('live-slots-lan').change('curlSlotGrants', [], tr);
+  await flush();
+  assert.equal(postCalls(lan.dom, '/agents/live-slots-lan/settings').length, 0, 'no grant write without can_control');
+  c1.destroy();
+
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const late = setupLive({
+    id: 'live-slots-late',
+    agent: { whiteboard_only_rev: 1, process: true, curl_access: true, curl_slot_grants: [] },
+    curlSlots: liveSlots,
+    fetchImpl: (_url: string, _init: any, call: any) => String(call.url) === '/api/http-auth/slots'
+      ? gate.then(() => late.dom.route(call)) : late.dom.route(call),
+  });
+  const c2 = composer(late.hooks as any, late.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...late.dom.agent });
+  await flush();
+  const pop2 = await openPanel(late.dom);
+  assert.equal(slotReads(late.dom), 1);
+  assert.equal(pop2.querySelector('.d-sc-curl-empty').textContent, 'js.controls.curl_loading');
+  c2.sync({ ...late.dom.agent, can_control: false });
+  await flush();
+  release();
+  await flush();
+  assert.equal(pop2.querySelector('[data-curl-slot]'), null, 'a late slot list after losing control is discarded');
+  ownerFor('live-slots-late').change('curlSlotGrants', ['gh:ci'], tr);
+  await flush();
+  assert.equal(postCalls(late.dom, '/agents/live-slots-late/settings').length, 0);
+  c2.destroy();
 });

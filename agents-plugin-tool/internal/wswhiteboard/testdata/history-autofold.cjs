@@ -1,6 +1,8 @@
 // args: board.html shotdir. Topic "a" loads history above its fold, the owner
-// wheels until the whole card is above the viewport, and the loaded rows fold
-// back into the gap while a visible line in topic "b" stays put (< 2 px).
+// wheels until the whole card is above the viewport, and the mounted rows are
+// released into the scalar rolling cache (spacers; the gap keeps only its
+// unadmitted payload, 21a71e62cc) while a visible line in topic "b" stays put
+// (< 2 px); back in view the gap loads again.
 // Runs in the page scroller and in a nested one, then checks the dedicated
 // GitLab-diff tonal gap band and right-aligned action in both themes.
 const assert = require('node:assert/strict');
@@ -10,7 +12,9 @@ const [file, shots] = process.argv.slice(2);
 const state = (p) => p.evaluate(() => {
   const a = document.querySelector('.topic[data-topic="a"]');
   const gap = a.querySelector('.history-live > .history-gap');
-  return { rows: a.querySelectorAll('.history-live > .timeline-row').length, gaps: a.querySelectorAll('.history-live > .history-gap').length, count: gap && +gap.getAttribute('data-count') };
+  const spacers = [...a.querySelectorAll('.history-live > .wb-history-spacer')];
+  return { rows: a.querySelectorAll('.history-live > .timeline-row').length, gaps: a.querySelectorAll('.history-live > .history-gap').length, count: gap && +gap.getAttribute('data-count'),
+    cached: spacers.reduce((s, n) => s + (+n.getAttribute('data-count') || 0), 0) };
 });
 
 async function open(b, nested, scheme, width) {
@@ -84,16 +88,20 @@ async function run(b, nested) {
     const d = { sync: rec.sync - rec.before, painted: rec.painted - rec.before, later: rec.later - rec.before };
     console.log(`${key} fold anchor delta px ${JSON.stringify(d)}`);
     Object.entries(d).forEach(([k, v]) => { if (!(Math.abs(v) < 2)) fail.push(`${key}: visible line moved ${v}px (${k})`); });
-    if (!(s2.rows === s0.rows && s2.count === s0.count && s2.gaps === s0.gaps)) fail.push(`${key}: fold did not restore the initial window ${JSON.stringify([s0, s1, s2])}`);
+    // Every mounted row is released into the rolling cache; the gap keeps
+    // only its unadmitted payload.
+    if (!(s2.rows === 0 && s2.cached > s1.cached && s2.count === s1.count && s2.gaps === s1.gaps)) fail.push(`${key}: fold did not release the loaded rows into the cache ${JSON.stringify([s0, s1, s2])}`);
   }
-  // Back in view: the fold row is the initial one again and loads again.
+  // Back in view: the gap loads again.
   await up.scrollIntoViewIfNeeded();
   await p.waitForTimeout(300);
   if (!nested) await p.screenshot({ path: `${shots}/after-folded.png` });
-  await up.click(); await p.waitForTimeout(600);
+  const back = await state(p);
+  await up.click();
+  await p.waitForFunction(c => +document.querySelector('.topic[data-topic="a"] .history-live > .history-gap').getAttribute('data-count') < c, s2.count).catch(() => {});
   const s3 = await state(p);
-  if (!(s3.rows === s1.rows)) fail.push(`${key}: reload after fold admitted ${s3.rows} rows, first load ${s1.rows}`);
-  console.log(`${key} states ${JSON.stringify({ initial: s0, loaded: s1, folded: s2, reloaded: s3 })}`);
+  if (!(s3.count < s2.count && s3.rows > 0)) fail.push(`${key}: the gap did not load again after the fold ${JSON.stringify([s2, back, s3])}`);
+  console.log(`${key} states ${JSON.stringify({ initial: s0, loaded: s1, folded: s2, back, reloaded: s3 })}`);
   await p.close();
   return fail;
 }

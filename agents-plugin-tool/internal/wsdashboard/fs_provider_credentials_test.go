@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wshttpauth"
 	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -115,6 +116,69 @@ func TestProviderCredentialKeyringCommittedSymlinkTarget(t *testing.T) {
 	}
 	if err := guard.CheckGitWorktreeCredentials(); err == nil {
 		t.Error("git guard missed keyring symlink")
+	}
+}
+
+// TestProviderCredentialHTTPAuthStoreProtected mirrors the keyring guards for
+// the HTTP auth store and its staged write.
+func TestProviderCredentialHTTPAuthStoreProtected(t *testing.T) {
+	dir := filepath.Dir(keyringFixture(t))
+	for _, base := range []string{wshttpauth.FileName, wshttpauth.FileName + ".staged"} {
+		t.Run(base, func(t *testing.T) {
+			store := filepath.Join(dir, base)
+			if err := os.WriteFile(store, []byte("k"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Remove(store) })
+			alias := filepath.Join(t.TempDir(), "alias.txt")
+			if err := os.Link(store, alias); err != nil {
+				t.Skipf("hardlinks unavailable: %v", err)
+			}
+			for name, guard := range map[string]*ProviderCredentialProtection{
+				"provider": NewProviderCredentialProtection(),
+				"file":     NewFileCredentialProtection(),
+			} {
+				if !guard.DeniesName(store) {
+					t.Errorf("%s: store name not denied", name)
+				}
+				if err := guard.CheckPath(store); err == nil {
+					t.Errorf("%s: store path allowed", name)
+				}
+				f, err := os.Open(alias)
+				if err != nil {
+					t.Fatal(err)
+				}
+				info, _ := f.Stat()
+				if err := guard.CheckOpened(f, info); err == nil {
+					t.Errorf("%s: hardlink alias of store allowed", name)
+				}
+				f.Close()
+				if err := guard.CheckGitWorktreeCredentials(); err == nil {
+					t.Errorf("%s: git guard missed store hard link", name)
+				}
+			}
+		})
+	}
+}
+
+func TestProviderCredentialHTTPAuthStoreCommittedSymlinkTarget(t *testing.T) {
+	store := filepath.Join(filepath.Dir(keyringFixture(t)), wshttpauth.FileName)
+	target := filepath.Join(t.TempDir(), "real-store.json")
+	if err := os.WriteFile(target, []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, store); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	guard := NewProviderCredentialProtection()
+	f, err := os.Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, _ := f.Stat()
+	if err := guard.CheckOpened(f, info); err == nil {
+		t.Error("symlink target identity of the HTTP auth store allowed")
 	}
 }
 

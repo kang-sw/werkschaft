@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 import { createRequire } from 'node:module';
-import { mount, permissionCount } from './session-controls-panel.ts';
-import type { PanelOptions, PanelState } from './session-controls.ts';
+import { CURL_STORE_HREF, curlGrantAllowed, curlSlotsFrom, mount, permissionCount } from './session-controls-panel.ts';
+import type { PanelOptions, PanelState, WorkflowPatch } from './session-controls.ts';
 
 const require = createRequire(import.meta.url);
 const fixture = require('../../../internal/wsdashboard/testdata/session-controls-fixture.cjs');
@@ -100,6 +100,10 @@ function pointer(dom: any, el: any, type: string) {
   el.dispatchEvent(fixture.makeEvent(type, { button: 0, isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 }));
 }
 
+function trustedClick(el: any) {
+  el.dispatchEvent(fixture.makeEvent('click', { isTrusted: true, detail: 1 }));
+}
+
 function fireTimer(dom: any, ms: number) {
   const timer = dom.timers.find((entry: any) => entry.ms === ms);
   assert.ok(timer, ms + 'ms hold timer must be armed');
@@ -133,9 +137,11 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
     assert.ok(row(h, keyName), keyName + ' row must render');
   }
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
-  assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.on.title');
-  assert.equal(row(h, 'whiteboardOnly').querySelector('.d-sc-hint').textContent, 'js.wbonly.on.title');
-  assert.equal(h.root.querySelector('.d-sc-footer').querySelectorAll('.d-sc-reminder').length, 2);
+  assert.equal(h.root.querySelector('[title]'), null);
+  assert.equal(h.root.querySelector('[aria-description]'), null);
+  assert.equal(row(h, 'whiteboardOnly').parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.on.title');
+  assert.equal(h.root.querySelector('.d-sc-footer'), null);
+  assert.equal(h.root.querySelector('.lmenu-tooltip').textContent, 'js.controls.footer_modes');
   assert.equal(h.root.querySelector('.d-sc-notice').getAttribute('role'), 'status');
 });
 
@@ -158,9 +164,9 @@ test('permissionCount and summary meter count each enabled permission once', () 
   assert.equal(chips[0].hidden, true);
   assert.equal(chips[1].hidden, false);
   assert.equal(chips[2].hidden, false);
-  assert.equal(row(h, 'whiteboardSidecar').parentNode.hidden, false, 'sidecar sub row is visible');
+  assert.equal(row(h, 'whiteboardSidecar').parentNode.parentNode.hidden, false, 'sidecar sub row is visible');
   assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
-  assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.off.title');
+  assert.equal(row(h, 'whiteboardOnly').parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.off.title');
   assert.equal(row(h, 'extChat').querySelector('.d-sc-disclosure').textContent, '2');
   assert.equal(row(h, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal(row(h, 'hiring').getAttribute('aria-checked'), 'true');
@@ -172,8 +178,8 @@ test('draft surface toggles whiteboard instantly and excludes hiring/restart hol
   assert.equal(h.root.getAttribute('role'), 'group');
   const board = row(h, 'whiteboardOnly');
   assert.equal(board.disabled, false);
-  assert.equal(board.getAttribute('title'), 'js.lead.wb_only.hint');
-  assert.equal(board.querySelector('.d-sc-hint').textContent, 'js.controls.whiteboard_hint');
+  assert.equal(board.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.lead.wb_only.hint');
+  assert.equal(board.parentNode.querySelector('.d-sc-hint').hidden, true);
   board.click();
   assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
   assert.equal(row(h, 'hiring'), null, 'a draft never shows the Hiring row');
@@ -212,7 +218,7 @@ test('live whiteboardOnly uses 500ms ON and 1500ms OFF holds with silent OFF can
   h.panel.update(baseState({ whiteboardOnly: true, revision: 2 }));
   board = row(h, 'whiteboardOnly');
   assert.equal(board.getAttribute('aria-checked'), 'true');
-  assert.equal(board.getAttribute('title'), 'js.wbonly.off.title');
+  assert.equal(board.parentNode.querySelector('.d-sc-hint').textContent, 'js.wbonly.off.title');
 
   // OFF early release is silent (no badge) and leaves state untouched.
   pointer(h.dom, board, 'pointerdown');
@@ -252,24 +258,24 @@ test('sidecar gating, busy state, and unsupported hint', () => {
   const h = mountPanel(baseState());
   let sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, true, 'sidecar requires whiteboard-only ON');
-  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_hint');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, '');
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, revision: 2 }));
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, false);
   assert.equal(sidecar.getAttribute('aria-checked'), 'true');
-  sidecar.click();
+  holdPointer(h.dom, sidecar);
   assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarBusy: true, revision: 3 }));
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, true);
-  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_busy');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_busy');
 
   h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarSupported: false, revision: 4 }));
   sidecar = row(h, 'whiteboardSidecar');
   assert.equal(sidecar.disabled, true);
-  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   sidecar.click();
   assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
 });
@@ -283,7 +289,7 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   const chat = row(h, 'extChat');
   assert.equal(chat.getAttribute('aria-expanded'), 'false');
   assert.equal(chat.querySelector('.d-sc-disclosure').textContent, '2');
-  const list = chat.parentNode.querySelector('.d-sc-sub[role="group"]');
+  const list = chat.parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
   assert.equal(list.hidden, true);
   chat.click();
   assert.equal(chat.getAttribute('aria-expanded'), 'true');
@@ -293,13 +299,13 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   assert.deepEqual(rows.map((r: any) => r.dataset.pluginId), ['p1', 'p2', 'gone']);
   const gone = list.querySelector('[data-plugin-id="gone"]');
   assert.equal(gone.getAttribute('aria-checked'), 'true');
-  assert.equal(gone.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
+  assert.equal(gone.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
   const p1 = list.querySelector('[data-plugin-id="p1"]');
   assert.equal(p1.getAttribute('aria-checked'), 'true');
-  assert.equal(p1.querySelector('.d-sc-hint').textContent, '');
+  assert.equal(p1.parentNode.querySelector('.d-sc-hint').textContent, '');
   const p2 = list.querySelector('[data-plugin-id="p2"]');
   assert.equal(p2.getAttribute('aria-checked'), 'false');
-  assert.equal(p2.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.stopped');
+  assert.equal(p2.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.stopped');
   p2.click();
   assert.deepEqual(h.changes, [['extChat', ['gone', 'p1', 'p2']]]);
 
@@ -308,7 +314,7 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   const kept = list.querySelector('[data-plugin-id="p2"]');
   assert.ok(kept, 'disappeared grant row stays visible');
   assert.equal(kept.getAttribute('aria-checked'), 'true');
-  assert.equal(kept.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
+  assert.equal(kept.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
   kept.click();
   assert.deepEqual(h.changes, [['extChat', ['gone', 'p1', 'p2']], ['extChat', ['gone', 'p1']]]);
 
@@ -317,14 +323,14 @@ test('extChat expands plugins and preserves disappeared grants until revoked', (
   const collapsed = row(h, 'extChat');
   assert.equal(collapsed.getAttribute('aria-expanded'), 'false');
   assert.equal(collapsed.querySelector('.d-sc-disclosure').textContent, 'js.dc.off');
-  const collapsedList = collapsed.parentNode.querySelector('.d-sc-sub[role="group"]');
+  const collapsedList = collapsed.parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
   assert.equal(collapsedList.hidden, true);
   assert.equal(collapsedList.children.length, 0);
   assert.equal(collapsed.disabled, true);
-  assert.equal(collapsed.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
+  assert.equal(collapsed.parentNode.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
 });
 
-test('restart bands render all four pending keys with held and safe stop buttons', () => {
+test('four pending badges share one stop action with held and safe paths', () => {
   const pending = ['dashboardControl', 'convHistory', 'extChat', 'computerUse'] as const;
   const h = mountPanel(baseState({ pending: [...pending] }));
   const all = h.root.querySelectorAll('.d-sc-restart');
@@ -334,11 +340,11 @@ test('restart bands render all four pending keys with held and safe stop buttons
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), [...pending]);
   assert.equal(bands.every((b: any) => b.hidden === false), true);
-  const stops = h.root.querySelectorAll('[data-stop]').filter((s: any) => !s.parentNode.hidden);
-  assert.deepEqual(stops.map((s: any) => s.getAttribute('data-stop')), [...pending]);
+  const stops = h.root.querySelectorAll('[data-stop]');
+  assert.deepEqual(stops.map((s: any) => s.getAttribute('data-stop')), [pending[0]]);
   for (const stop of stops) {
     assert.equal(stop.getAttribute('data-safe'), '0');
-    assert.equal(stop.title, 'js.dc.stop_now · js.hold.hint');
+    assert.equal(stop.textContent, 'js.dc.stop_now · js.hold.hint');
     assert.equal(stop.disabled, false);
   }
 
@@ -349,6 +355,7 @@ test('restart bands render all four pending keys with held and safe stop buttons
   pointer(h.dom, stop, 'pointerdown');
   fireTimer(h.dom, 1500);
   h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  stop.click(); // Consume the trailing click from the confirmed pointer gesture.
   assert.deepEqual(h.stops, [['dashboardControl', true]]);
 
   // Safe stop activates on click and drops the hold hint.
@@ -356,15 +363,29 @@ test('restart bands render all four pending keys with held and safe stop buttons
   const safeStops = h.root.querySelectorAll('[data-stop]').filter((s: any) => !s.parentNode.hidden);
   for (const item of safeStops) {
     assert.equal(item.getAttribute('data-safe'), '1');
-    assert.equal(item.title, 'js.dc.stop_now');
+    assert.equal(item.textContent, 'js.dc.stop_now');
   }
-  safeStops[1].click();
-  assert.deepEqual(h.stops, [['dashboardControl', true], ['convHistory', false]]);
+  safeStops[0].click();
+  assert.deepEqual(h.stops, [['dashboardControl', true], ['dashboardControl', false]]);
 
-  // No stop callback disables every stop button.
+  // No stop callback disables the shared action.
   h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 3 }));
   const noStop = mountPanel(baseState({ pending: [...pending], safeStop: true }), { stop: undefined });
   assert.equal(noStop.root.querySelectorAll('[data-stop]')[0].disabled, true);
+});
+
+test('the shared stop cancels a ready hold when its pending permission changes', () => {
+  const h = mountPanel(baseState({ pending: ['dashboardControl', 'convHistory'] }));
+  const stop = h.root.querySelector('[data-stop="dashboardControl"]');
+  pointer(h.dom, stop, 'pointerdown');
+  fireTimer(h.dom, 1500);
+  assert.equal(stop.getAttribute('data-hold-state'), 'ready');
+  h.panel.update(baseState({ pending: ['convHistory'] }));
+  assert.equal(h.root.querySelector('[data-stop="convHistory"]'), stop);
+  assert.equal(stop.getAttribute('data-hold-state'), null);
+  release(h.dom);
+  assert.deepEqual(h.stops, []);
+  h.panel.destroy();
 });
 
 test('without WsHoldConfirm unsafe stops disable and safe stops still click', () => {
@@ -392,8 +413,8 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
   h.panel.update(baseState({ hiring: false, hiringDisabled: true, hiringReason: 'js.hire.root.lock.nested', revision: 2 }));
   hiring = row(h, 'hiring');
   assert.equal(hiring.disabled, true);
-  assert.equal(hiring.querySelector('.d-sc-hint').textContent, 'js.hire.root.lock.nested');
-  assert.equal(hiring.getAttribute('title'), 'js.hire.root.lock.nested');
+  assert.equal(hiring.parentNode.querySelector('.d-sc-hint').textContent, 'js.hire.root.lock.nested');
+  assert.equal(hiring.getAttribute('aria-describedby'), hiring.parentNode.querySelector('.d-sc-hint').id);
   hiring.click();
   assert.deepEqual(h.changes, [['hiring', true]]);
 
@@ -403,29 +424,32 @@ test('hiring toggle respects disabled reason, draft state, and capability', () =
     dashboardSupported: false, computerSupported: false, curlSupported: false, readOnly: true,
     revision: 3,
   }));
-  assert.equal(row(h, 'whiteboardOnly').hidden, true);
+  assert.equal(row(h, 'whiteboardOnly').parentNode.hidden, true);
   assert.equal(h.root.querySelector('.d-sc-unavailable').hidden, false);
   assert.equal(row(h, 'dashboardControl').disabled, true);
-  assert.equal(row(h, 'dashboardControl').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'dashboardControl').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'computerUse').disabled, true);
-  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'curlAccess').disabled, true);
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   assert.equal(row(h, 'whiteboardSidecar').disabled, true);
 
   h.panel.update(baseState({ computerSupported: true, curlSupported: true, readOnly: true, revision: 4 }));
-  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
   assert.equal(row(h, 'curlAccess').disabled, false, 'read-only still allows changing curlAccess toggle');
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
-  assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_read_only');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_read_only');
+  assert.equal(row(h, 'curlAccess').getAttribute('title'), null);
   row(h, 'curlAccess').click();
+  assert.deepEqual(h.changes, [['hiring', true]], 'a synthetic click never changes the curl grant');
+  trustedClick(row(h, 'curlAccess'));
   assert.deepEqual(h.changes, [['hiring', true], ['curlAccess', true]]);
+  assert.equal(row(h, 'curlAccess').getAttribute('data-ws-dom-exclude'), '1');
   assert.equal([...h.root.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'curlAccess'), false, 'curlAccess has no restart band');
 
   h.panel.update(baseState({ curlSupported: true, readOnly: false, revision: 5 }));
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-name').textContent, 'js.controls.curl');
-  assert.equal(row(h, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.curl_hint');
-  assert.equal(row(h, 'curlAccess').getAttribute('title'), 'js.controls.curl_desc');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-name').textContent, 'js.controls.curl');
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').hidden, true);
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.curl_desc');
 });
 
 test('busy state disables all controls and shows notice text', () => {
@@ -511,7 +535,6 @@ test('close, Escape, focus, resize, and destroy remove listeners and DOM', () =>
   h.panel.update(baseState({ notice: 'late', revision: 5 }));
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, noticeBefore);
 });
-
 const PROFILES = [
   { name: 'wsl-build', host: 'pc.lan', os: 'windows' },
   { name: 'mac-mini', host: 'mini.lan' },
@@ -523,10 +546,10 @@ function profileRows(h: Harness): any[] {
 
 test('old daemon hides the remote row and keeps the single Computer Use row and 6-row meter', () => {
   const h = mountPanel(baseState());
-  assert.equal(row(h, 'computerUseRemote').hidden, true);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, true);
   assert.equal(h.root.querySelector('[data-remote-profiles]').hidden, true);
-  assert.equal(row(h, 'computerUse').querySelector('.d-sc-name').textContent, 'js.computer_use.title');
-  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.controls.computer_hint');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-name').textContent, 'js.computer_use.title');
+  assert.equal(row(h, 'computerUse').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_hint');
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 6');
   assert.equal(h.root.querySelector('.d-sc-total').textContent, '6');
 });
@@ -537,15 +560,15 @@ test('supporting daemon splits local and remote rows, offers profile radios, and
     profile: name => { profiles.push(name); },
   });
   const local = row(h, 'computerUse');
-  assert.equal(local.querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
+  assert.equal(local.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_local');
   assert.equal(local.getAttribute('aria-label'), 'js.controls.computer_local');
-  assert.equal(local.querySelector('.d-sc-hint').textContent, 'js.controls.computer_local_hint');
+  assert.equal(local.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_local_hint');
   let remote = row(h, 'computerUseRemote');
-  assert.equal(remote.hidden, false);
+  assert.equal(remote.parentNode.hidden, false);
   assert.equal(remote.getAttribute('role'), 'switch');
-  assert.equal(remote.querySelector('.d-sc-name').textContent, 'js.controls.computer_remote');
+  assert.equal(remote.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.computer_remote');
   assert.equal(remote.disabled, true, 'no profile chosen yet: turning on is impossible');
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 7');
   assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 7);
   assert.equal(h.root.querySelector('.d-sc-total').textContent, '7');
@@ -557,7 +580,7 @@ test('supporting daemon splits local and remote rows, offers profile radios, and
   let radios = profileRows(h);
   assert.deepEqual(radios.map((r: any) => r.dataset.remoteProfile), ['wsl-build', 'mac-mini']);
   assert.deepEqual(radios.map((r: any) => r.getAttribute('role')), ['radio', 'radio']);
-  assert.deepEqual(radios.map((r: any) => r.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
+  assert.deepEqual(radios.map((r: any) => r.parentNode.querySelector('.d-sc-hint').textContent), ['pc.lan · windows', 'mini.lan']);
   assert.deepEqual(radios.map((r: any) => r.getAttribute('aria-checked')), ['false', 'false']);
 
   // Picking a profile only selects it; it never grants.
@@ -572,8 +595,9 @@ test('supporting daemon splits local and remote rows, offers profile radios, and
   assert.deepEqual(profiles, ['mac-mini'], 're-picking the current profile is a no-op');
   remote = row(h, 'computerUseRemote');
   assert.equal(remote.disabled, false);
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_hint');
-  assert.equal(remote.getAttribute('title'), 'js.controls.computer_remote_desc');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_hint');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').hidden, true);
+  assert.equal(remote.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.computer_remote_desc');
   remote.click();
   assert.deepEqual(h.changes, [['computerUseRemote', true]]);
 
@@ -584,7 +608,7 @@ test('supporting daemon splits local and remote rows, offers profile radios, and
   }));
   remote = row(h, 'computerUseRemote');
   assert.equal(remote.getAttribute('aria-checked'), 'true');
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_target');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_target');
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '2 / 7');
   assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 2);
 
@@ -600,9 +624,9 @@ test('supporting daemon splits local and remote rows, offers profile radios, and
 test('supporting daemon without configured profiles points at exec.lock_profiles setup', () => {
   const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: [] }));
   const remote = row(h, 'computerUseRemote');
-  assert.equal(remote.hidden, false);
+  assert.equal(remote.parentNode.hidden, false);
   assert.equal(remote.disabled, true);
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
   assert.equal(h.root.querySelector('[data-remote-profiles]').hidden, true);
 });
 
@@ -613,16 +637,16 @@ test('stale remote grant stays visible and revocable after its profile or suppor
     profile: name => { profiles.push(name); },
   });
   const remote = row(h, 'computerUseRemote');
-  assert.equal(remote.hidden, false, 'a granted remote row never disappears');
+  assert.equal(remote.parentNode.hidden, false, 'a granted remote row never disappears');
   assert.equal(remote.getAttribute('aria-checked'), 'true');
   assert.equal(remote.disabled, false, 'turning off stays possible');
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_missing(gone-host)');
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 7');
   const radios = profileRows(h);
   assert.deepEqual(radios.map((r: any) => r.dataset.remoteProfile), ['gone-host']);
   assert.equal(radios[0].getAttribute('aria-checked'), 'true');
   assert.equal(radios[0].disabled, true);
-  assert.equal(radios[0].querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_gone');
+  assert.equal(radios[0].parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_gone');
   radios[0].click();
   assert.deepEqual(profiles, []);
   remote.click();
@@ -643,7 +667,7 @@ test('stale remote grant stays visible and revocable after its profile or suppor
 test('draft surface with remote support counts six visible rows without Hiring', () => {
   const h = mountPanel(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, computerRemoteProfile: 'wsl-build', computerUseRemote: true }), { surface: 'new' });
   assert.equal(row(h, 'hiring'), null);
-  assert.equal(row(h, 'computerUseRemote').hidden, false);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, false);
   assert.equal(h.root.querySelector('.d-sc-count').textContent, '1 / 6');
   assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 6);
   assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
@@ -664,16 +688,15 @@ test('draft surface picks the SSH profile with a select inside the remote cell, 
   const select = h.root.querySelector('[data-remote-profiles]');
   assert.equal(select.tagName, 'SELECT');
   assert.equal(select.getAttribute('aria-label'), 'js.controls.computer_remote_profile');
-  assert.equal(remote.parentNode, cell, 'the switch row and the select share one cell');
-  assert.equal(select.parentNode, cell);
+  assert.equal(remote.parentNode.parentNode, cell, 'the switch row and the select share one cell');
+  assert.equal(select.parentNode, remote.parentNode.querySelector('.d-sc-meta'), 'the select sits in the row meta column beside the help tip and switch');
   assert.equal(select.closest('button'), null, 'the select is never nested in the switch button');
   assert.equal(remote.getAttribute('role'), 'switch');
   assert.equal(h.root.querySelectorAll('[role="radio"]').length, 0, 'the draft offers no radio list');
   assert.equal(cell.hidden, false);
   assert.equal(select.hidden, false);
   assert.equal(cell.getAttribute('data-picker'), '1');
-  assert.equal(remote.nextElementSibling, select);
-  assert.equal(cell.nextElementSibling, row(h, 'curlAccess'), 'curl follows the remote cell');
+  assert.equal(cell.nextElementSibling, row(h, 'curlAccess').parentNode, 'curl follows the remote cell');
   const options = select.children;
   assert.deepEqual(options.map((o: any) => o.value), ['', 'wsl-build', 'mac-mini']);
   assert.deepEqual(options.map((o: any) => o.textContent),
@@ -683,7 +706,8 @@ test('draft surface picks the SSH profile with a select inside the remote cell, 
   assert.equal(select.value, '', 'no pick shows the placeholder');
   assert.equal(select.getAttribute('title'), 'js.controls.computer_remote_profile');
   assert.equal(remote.disabled, true, 'two profiles and no pick');
-  assert.equal(remote.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_pick');
+  assert.equal(remote.parentNode.querySelector('.d-sc-hint').hidden, true, 'picker occupies the hint line');
 
   // Picking a profile only selects it; it never grants.
   pick(select, 'mac-mini');
@@ -733,7 +757,8 @@ test('draft select keeps a vanished bound profile unpickable and hides with zero
   assert.equal(select.hidden, true);
   assert.equal(cell.getAttribute('data-picker'), '0');
   assert.deepEqual(select.children.map((o: any) => o.value), ['']);
-  assert.equal(row(h, 'computerUseRemote').querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(row(h, 'computerUseRemote').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.computer_remote_setup');
+  assert.equal(row(h, 'computerUseRemote').parentNode.querySelector('.d-sc-hint').hidden, false);
 
   // A returning profile repopulates the select without a stale pick.
   h.panel.update(baseState({ computerRemoteSupported: true, computerRemoteProfiles: PROFILES, revision: 3 }));
@@ -744,7 +769,7 @@ test('draft select keeps a vanished bound profile unpickable and hides with zero
   // An old daemon hides the whole cell.
   h.panel.update(baseState({ revision: 4 }));
   assert.equal(cell.hidden, true);
-  assert.equal(row(h, 'computerUseRemote').hidden, true);
+  assert.equal(row(h, 'computerUseRemote').parentNode.hidden, true);
 });
 
 test('a pending remote grant shows its own restart band and safe stop', () => {
@@ -754,9 +779,589 @@ test('a pending remote grant shows its own restart band and safe stop', () => {
   }));
   const bands = h.root.querySelectorAll('.d-sc-restart').filter((b: any) => !b.hidden);
   assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), ['computerUseRemote']);
-  assert.equal(row(h, 'computerUseRemote').nextElementSibling, bands[0], 'the band follows the remote row');
+  assert.equal(row(h, 'computerUseRemote').parentNode.nextElementSibling, bands[0], 'the band follows the remote row');
   const stop = bands[0].querySelector('[data-stop]');
   assert.equal(stop.getAttribute('data-stop'), 'computerUseRemote');
   stop.click();
   assert.deepEqual(h.stops, [['computerUseRemote', false]]);
+});
+
+function release(dom: any) {
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+}
+
+function holdPointer(dom: any, el: any) {
+  pointer(dom, el, 'pointerdown');
+  fireTimer(dom, 500);
+  release(dom);
+}
+
+function keyUp(dom: any, keyName: string) {
+  dom.window.dispatchEvent(fixture.makeEvent('keyup', { key: keyName }));
+}
+
+const liveOn = (over: Partial<PanelState> = {}) =>
+  baseState({ whiteboardOnly: true, whiteboardSidecar: true, ...over });
+
+test('live sidecar ignores a click and an early release shows the hold hint', () => {
+  const h = mountPanel(liveOn());
+  const sidecar = row(h, 'whiteboardSidecar');
+  sidecar.click();
+  assert.deepEqual(h.changes, []);
+
+  pointer(h.dom, sidecar, 'pointerdown');
+  assert.equal(sidecar.getAttribute('data-hold-state'), 'holding');
+  release(h.dom);
+  sidecar.click();
+  assert.deepEqual(h.changes, []);
+  assert.equal(sidecar.getAttribute('data-hold-state'), null);
+  assert.equal(h.dom.body.querySelector('.d-hold-reject-badge').textContent, 'js.hold.hint');
+});
+
+for (const on of [true, false]) {
+  test('live sidecar confirms once after a 500ms pointer hold from ' + (on ? 'on' : 'off'), () => {
+    const h = mountPanel(liveOn({ whiteboardSidecar: on }));
+    const sidecar = row(h, 'whiteboardSidecar');
+    pointer(h.dom, sidecar, 'pointerdown');
+    fireTimer(h.dom, 500);
+    assert.equal(sidecar.getAttribute('data-hold-state'), 'ready');
+    assert.deepEqual(h.changes, [], 'readiness alone does not confirm');
+    release(h.dom);
+    sidecar.click();
+    assert.deepEqual(h.changes, [['whiteboardSidecar', !on]]);
+    assert.equal(sidecar.getAttribute('data-hold-state'), null);
+  });
+}
+
+for (const keyName of ['Enter', ' ']) {
+  test('live sidecar confirms once after a 500ms ' + (keyName === ' ' ? 'Space' : keyName) + ' hold', () => {
+    const h = mountPanel(liveOn());
+    const sidecar = row(h, 'whiteboardSidecar');
+    key(sidecar, keyName);
+    fireTimer(h.dom, 500);
+    key(sidecar, keyName, { repeat: true });
+    assert.equal(sidecar.getAttribute('data-hold-state'), 'ready');
+    assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false, 'a repeat does not rearm');
+    assert.deepEqual(h.changes, []);
+    keyUp(h.dom, keyName);
+    keyUp(h.dom, keyName);
+    assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+  });
+}
+
+const interruptions: Array<[string, (h: Harness, sidecar: any) => void]> = [
+  ['pointercancel', h => { h.dom.window.dispatchEvent(fixture.makeEvent('pointercancel', { pointerId: 1 })); }],
+  // The controller listens for element blur in the document's capture phase.
+  ['blur', (h, sidecar) => { h.dom.document.dispatchEvent(fixture.makeEvent('blur', { target: sidecar })); }],
+  ['window blur', h => { h.dom.window.dispatchEvent(fixture.makeEvent('blur')); }],
+  ['a disabling update', h => { h.panel.update(liveOn({ sidecarBusy: true })); }],
+  ['Whiteboard-only turning off', h => { h.panel.update(liveOn({ whiteboardOnly: false })); }],
+  ['a flipped sidecar value', h => { h.panel.update(liveOn({ whiteboardSidecar: false })); }],
+  ['a changed revision', h => { h.panel.update(liveOn({ revision: 2 })); }],
+  ['destroy()', h => { h.panel.destroy(); }],
+];
+
+for (const [name, interrupt] of interruptions) {
+  for (const phase of ['holding', 'ready']) {
+    test('live sidecar ' + phase + ' hold is dropped by ' + name, () => {
+      const h = mountPanel(liveOn());
+      const sidecar = row(h, 'whiteboardSidecar');
+      pointer(h.dom, sidecar, 'pointerdown');
+      if (phase === 'ready') fireTimer(h.dom, 500);
+      assert.equal(sidecar.getAttribute('data-hold-state'), phase);
+      interrupt(h, sidecar);
+      assert.equal(sidecar.getAttribute('data-hold-state'), null);
+      assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false);
+      release(h.dom);
+      assert.deepEqual(h.changes, []);
+    });
+  }
+}
+
+test('live sidecar hold survives an unrelated update and confirms once', () => {
+  for (const phase of ['holding', 'ready']) {
+    const h = mountPanel(liveOn());
+    const sidecar = row(h, 'whiteboardSidecar');
+    pointer(h.dom, sidecar, 'pointerdown');
+    if (phase === 'ready') fireTimer(h.dom, 500);
+    h.panel.update(liveOn({ notice: 'unrelated', dashboardControl: true }));
+    assert.equal(sidecar.getAttribute('data-hold-state'), phase);
+    if (phase === 'holding') fireTimer(h.dom, 500);
+    release(h.dom);
+    assert.deepEqual(h.changes, [['whiteboardSidecar', false]], phase);
+  }
+});
+
+test('live sidecar hold survives the curl slot list loading but not a grant being written', () => {
+  const curl = { curlSupported: true, curlAccess: true };
+  const slots = { ...curl, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' as const };
+
+  const loading = mountPanel(liveOn({ ...curl, curlSlotsStatus: 'loading' }));
+  const kept = row(loading, 'whiteboardSidecar');
+  pointer(loading.dom, kept, 'pointerdown');
+  loading.panel.update(liveOn(slots));
+  assert.equal(kept.getAttribute('data-hold-state'), 'holding');
+  fireTimer(loading.dom, 500);
+  release(loading.dom);
+  assert.deepEqual(loading.changes, [['whiteboardSidecar', false]]);
+
+  const writing = mountPanel(liveOn(slots));
+  const dropped = row(writing, 'whiteboardSidecar');
+  pointer(writing.dom, dropped, 'pointerdown');
+  writing.panel.update(liveOn({ ...slots, busy: true }));
+  assert.equal(dropped.getAttribute('data-hold-state'), null);
+  writing.panel.update(liveOn(slots));
+  release(writing.dom);
+  assert.deepEqual(writing.changes, []);
+});
+
+test('without WsHoldConfirm live sidecar fails closed', () => {
+  const h = mountPanel(liveOn(), {}, { hold: false });
+  const sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, true);
+  sidecar.click();
+  key(sidecar, ' ');
+  key(sidecar, 'Enter');
+  keyUp(h.dom, ' ');
+  keyUp(h.dom, 'Enter');
+  assert.deepEqual(h.changes, []);
+});
+
+test('only the live sidecar description carries the hold hint', () => {
+  const live = mountPanel(liveOn());
+  const sidecar = row(live, 'whiteboardSidecar');
+  assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, 'js.hold.hint');
+  assert.equal(sidecar.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.sidecar_hint');
+  const draft = mountPanel(liveOn(), { surface: 'new' });
+  assert.equal(row(draft, 'whiteboardSidecar').parentNode.querySelector('.d-sc-hint').textContent, '');
+});
+
+test('draft sidecar emits on a single click even with WsHoldConfirm installed', () => {
+  const h = mountPanel(liveOn(), { surface: 'new' });
+  assert.ok((h.dom.window as any).WsHoldConfirm);
+  row(h, 'whiteboardSidecar').click();
+  assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+});
+
+const draftInterruptions: Array<[string, (h: Harness) => void]> = [
+  ['a busy update', h => { h.panel.update(liveOn({ busy: true })); }],
+  ['destroy()', h => { h.panel.destroy(); }],
+];
+
+for (const [name, interrupt] of draftInterruptions) {
+  test('draft sidecar press interrupted by ' + name + ' emits nothing', () => {
+    const h = mountPanel(liveOn(), { surface: 'new' });
+    const sidecar = row(h, 'whiteboardSidecar');
+    assert.equal(sidecar.disabled, false);
+    pointer(h.dom, sidecar, 'pointerdown');
+    interrupt(h);
+    release(h.dom);
+    sidecar.click();
+    assert.deepEqual(h.changes, []);
+  });
+}
+
+const disabledSidecars: Array<[string, Partial<PanelState>, boolean, string]> = [
+  ['unsupported', { sidecarSupported: false }, true, 'js.controls.unsupported'],
+  ['busy', { sidecarBusy: true }, true, 'js.controls.sidecar_busy'],
+  ['missing WsHoldConfirm', {}, false, ''],
+];
+
+for (const [name, over, hold, description] of disabledSidecars) {
+  test('a live sidecar disabled by ' + name + ' does not advertise the hold', () => {
+    const enabled = row(mountPanel(liveOn()), 'whiteboardSidecar');
+    assert.equal(enabled.disabled, false);
+    const sidecar = row(mountPanel(liveOn(over), {}, { hold }), 'whiteboardSidecar');
+    assert.equal(sidecar.disabled, true);
+    assert.equal(enabled.parentNode.querySelector('.d-sc-hint').textContent, 'js.hold.hint');
+    assert.equal(sidecar.parentNode.querySelector('.d-sc-hint').textContent, description);
+  });
+}
+
+const workflowState = (over: Partial<PanelState> = {}) => baseState({
+  workflowModeSupported: true, workflowModeEffective: 'vanilla', workflowModeWorkspace: 'wsflow',
+  workflowModeSessionOverride: true, workflowPreferSubagentSupported: true,
+  workflowPreferSubagent: 'off', workflowPreferSubagentWorkspace: 'on',
+  workflowPreferSubagentSessionOverride: true, ...over,
+});
+
+function workflowPanel(over: Partial<PanelState> = {}, surface: PanelOptions['surface'] = 'composer', hold = true) {
+  const patches: WorkflowPatch[] = [];
+  const h = mountPanel(workflowState(over), { surface, workflow: patch => patches.push(patch) }, { hold });
+  return {
+    ...h, patches,
+    mode: row(h, 'workflowMode'),
+    wsflow: h.root.querySelector('[data-workflow-mode="wsflow"]'),
+    vanilla: h.root.querySelector('[data-workflow-mode="vanilla"]'),
+    modeReset: h.root.querySelector('[data-workflow-reset="mode"]'),
+    posture: h.root.querySelector('.d-sc-workflow-posture'),
+    toggle: row(h, 'workflowPreferSubagent'),
+    postureReset: h.root.querySelector('[data-workflow-reset="posture"]'),
+  };
+}
+
+test('draft omits live workflow controls even with both capabilities', () => {
+  const h = workflowPanel({}, 'new');
+  assert.equal(h.mode, null);
+  assert.equal(h.posture, null);
+  assert.equal(h.root.querySelector('[data-workflow-reset]'), null);
+});
+
+for (const surface of ['composer', 'rail'] as const) {
+  test(surface + ' shows effective workflow values and labels resets with workspace values', () => {
+    const h = workflowPanel({}, surface);
+    assert.equal(h.mode.hidden, false);
+    assert.equal(h.mode.querySelectorAll('[data-workflow-mode]').length, 2);
+    assert.equal(h.wsflow.textContent, 'js.workflow.mode.wsflow.title');
+    assert.equal(h.wsflow.getAttribute('aria-pressed'), 'false');
+    assert.equal(h.vanilla.getAttribute('aria-pressed'), 'true');
+    assert.equal(h.vanilla.disabled, true);
+    assert.equal(h.modeReset.textContent, tr('js.lead.workflow_mode.default', 'js.workflow.mode.wsflow.title'));
+    assert.equal(h.posture.hidden, false);
+    assert.equal(h.toggle.getAttribute('role'), 'switch');
+    assert.equal(h.toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(h.postureReset.textContent, tr('js.lead.workflow_mode.default', 'js.dc.on'));
+    assert.equal(h.root.querySelector('.d-sc-heading').querySelector('.lmenu-tip').hidden, true);
+  });
+}
+
+test('badges compare effective and workspace values while resets require an own override', () => {
+  const h = workflowPanel({ workflowModeSessionOverride: false, workflowPreferSubagentWorkspace: 'off' });
+  const modeBadge = h.mode.querySelector('.d-sc-workflow-override');
+  const postureBadge = h.posture.querySelector('.d-sc-workflow-override');
+  assert.equal(modeBadge.hidden, false, 'inherited difference');
+  assert.equal(h.modeReset.disabled, true);
+  assert.equal(postureBadge.hidden, true, 'own value matches workspace');
+  assert.equal(h.postureReset.disabled, false);
+
+  h.panel.update(workflowState({ workflowModeWorkspace: 'vanilla', workflowPreferSubagentSessionOverride: false }));
+  assert.equal(modeBadge.hidden, true);
+  assert.equal(h.modeReset.disabled, false);
+  assert.equal(postureBadge.hidden, false);
+  assert.equal(h.postureReset.disabled, true);
+  h.postureReset.click();
+  assert.deepEqual(h.patches, []);
+});
+
+test('plain folder blocks wsflow even when vanilla is an explicit override', () => {
+  const h = workflowPanel({ workflowModePlainFolder: true, workflowModeWorkspace: 'vanilla' });
+  assert.equal(h.wsflow.disabled, true);
+  assert.match(h.mode.querySelector('.d-sc-hint').textContent, /js\.lead\.workflow_mode\.plain_hint/);
+  assert.equal(h.modeReset.disabled, false);
+  assert.equal(h.toggle.disabled, false);
+});
+
+for (const action of ['wsflow', 'vanilla', 'modeReset'] as const) {
+  test(action + ' rejects a click and early release, then confirms once on release after 500ms', () => {
+    const state = workflowState(action === 'vanilla' ? { workflowModeEffective: 'wsflow' } : {});
+    const h = workflowPanel(state);
+    const button = h[action];
+    assert.equal(button.disabled, false);
+    assert.equal(button.getAttribute('aria-describedby'), h.mode.querySelector('.d-sc-hint').id);
+    assert.match(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
+    button.click();
+    pointer(h.dom, button, 'pointerdown');
+    release(h.dom);
+    button.click();
+    assert.deepEqual(h.patches, []);
+    assert.equal(h.dom.body.querySelector('.d-hold-reject-badge').textContent, 'js.hold.hint');
+
+    pointer(h.dom, button, 'pointerdown');
+    h.panel.update({ ...state, notice: 'unrelated' });
+    fireTimer(h.dom, 500);
+    assert.equal(button.getAttribute('data-hold-state'), 'ready');
+    assert.deepEqual(h.patches, []);
+    release(h.dom);
+    button.click();
+    assert.deepEqual(h.patches, [{ workflow_mode: action === 'modeReset' ? '' : action }]);
+    assert.deepEqual(h.changes, []);
+  });
+}
+
+const workflowInterruptions: Array<[string, Partial<PanelState>]> = [
+  ['busy', { busy: true }],
+  ['hidden', { workflowModeSupported: false }],
+  ['active mode changed', { workflowModeEffective: 'wsflow' }],
+  ['workspace target changed', { workflowModeWorkspace: 'vanilla' }],
+  ['revision changed', { revision: 2 }],
+];
+
+for (const action of ['wsflow', 'modeReset'] as const) {
+  for (const [reason, update] of workflowInterruptions) {
+    test(action + ' cancels a pending or ready hold when ' + reason, () => {
+      for (const phase of ['holding', 'ready']) {
+        const h = workflowPanel();
+        const button = h[action];
+        pointer(h.dom, button, 'pointerdown');
+        if (phase === 'ready') fireTimer(h.dom, 500);
+        assert.equal(button.getAttribute('data-hold-state'), phase);
+        h.panel.update(workflowState(update));
+        assert.equal(button.getAttribute('data-hold-state'), null);
+        assert.equal(h.dom.timers.some((timer: any) => timer.ms === 500), false);
+        if (h.wsflow.disabled && h.vanilla.disabled && h.modeReset.disabled) {
+          assert.doesNotMatch(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
+        }
+        h.panel.update(workflowState());
+        release(h.dom);
+        assert.deepEqual(h.patches, []);
+        h.panel.destroy();
+      }
+    });
+  }
+}
+
+test('without WsHoldConfirm mode controls fail closed and posture still toggles and resets by click', () => {
+  const h = workflowPanel({}, 'composer', false);
+  for (const button of [h.wsflow, h.vanilla, h.modeReset]) {
+    assert.equal(button.disabled, true);
+    assert.doesNotMatch(h.mode.querySelector('.d-sc-hint').textContent, /js\.hold\.hint/);
+    button.click();
+  }
+  h.toggle.click();
+  h.panel.update(workflowState({ workflowPreferSubagent: 'on' }));
+  assert.equal(h.toggle.getAttribute('aria-checked'), 'true');
+  h.toggle.click();
+  h.postureReset.click();
+  assert.deepEqual(h.patches, [
+    { workflow_prefer_subagent: 'on' }, { workflow_prefer_subagent: 'off' }, { workflow_prefer_subagent: '' },
+  ]);
+  assert.deepEqual(h.changes, []);
+});
+
+const curlSlotsFixture = [
+  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },
+  { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer', git_host: 'github.com' },
+  { id: 'gh:bot', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'header', alias: 'bot' },
+];
+
+test('curl slot selector renders only under granted curl access with chips, checkbox rows, and hints', () => {
+  const h = mountPanel(baseState({ curlSupported: true, curlAccess: false, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  const sub = h.root.querySelector('.d-sc-curl');
+  assert.ok(sub, 'curl slot group renders');
+  assert.equal(sub.hidden, true, 'hidden while curl access is off');
+  assert.equal(sub.getAttribute('data-ws-dom-exclude'), '1');
+  assert.equal(sub.getAttribute('role'), 'group');
+  assert.equal(sub.getAttribute('aria-label'), 'js.controls.curl_slots');
+
+  h.panel.update(baseState({ curlSupported: false, curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 2 }));
+  assert.equal(sub.hidden, true, 'hidden while curl is unsupported');
+
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', revision: 3 }));
+  assert.equal(sub.hidden, false);
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_summary(1|1)');
+  const chips = sub.querySelectorAll('.d-sc-curl-chip');
+  assert.equal(chips.length, 1);
+  assert.equal(chips[0].textContent, 'openrouter.ai · js.controls.curl_linked');
+  assert.equal(sub.querySelector('[data-curl-slot="or"]'), null, 'default-shared slots are read-only chips');
+  const ci = sub.querySelector('[data-curl-slot="gh:ci"]');
+  const bot = sub.querySelector('[data-curl-slot="gh:bot"]');
+  assert.equal(ci.getAttribute('role'), 'checkbox');
+  assert.equal(ci.getAttribute('aria-checked'), 'true');
+  assert.equal(bot.getAttribute('aria-checked'), 'false');
+  assert.equal(ci.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.bearer · js.controls.curl_git_host(github.com)');
+  assert.equal(bot.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_method.header · js.controls.curl_alias(bot)');
+  assert.equal(sub.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 2, 1));
+  assert.equal(sub.querySelectorAll('.lmenu-q').length, 2, 'help buttons belong to the two key rows only');
+  assert.doesNotMatch(sub.textContent, /default-shared|explicit-grant/);
+  assert.equal(sub.querySelector('.d-sc-curl-collide'), null, 'no overlapping granted targets');
+});
+
+test('curl slot grants change only on trusted clicks for listed explicit-grant slots', () => {
+  const h = mountPanel(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  const bot = () => h.root.querySelector('[data-curl-slot="gh:bot"]');
+  bot().click();
+  assert.deepEqual(h.changes, [], 'a synthetic click never grants a slot');
+  trustedClick(bot());
+  assert.deepEqual(h.changes, [['curlSlotGrants', ['gh:bot', 'gh:ci']]], 'trusted click emits sorted ids');
+  trustedClick(h.root.querySelector('[data-curl-slot="gh:ci"]'));
+  assert.deepEqual(h.changes[1], ['curlSlotGrants', []], 'revoking the last grant emits an empty list');
+
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready', busy: true, revision: 2 }));
+  assert.equal(bot().disabled, true, 'busy disables slot rows');
+  trustedClick(bot());
+  assert.equal(h.changes.length, 2, 'disabled rows ignore clicks');
+});
+
+test('curl slot selector keeps a missing held grant revoke-only and flags colliding targets', () => {
+  const overlap = [
+    ...curlSlotsFixture,
+    { id: 'gh:ops', slot: 'ops', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
+  ];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci', 'gh:ops', 'gone'], curlSlots: overlap, curlSlotsStatus: 'ready' }));
+  const gone = h.root.querySelector('[data-curl-slot="gone"]');
+  assert.ok(gone, 'a held grant missing from the list stays visible');
+  assert.equal(gone.disabled, false);
+  assert.equal(gone.getAttribute('aria-checked'), 'true');
+  assert.equal(gone.parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.curl_slot_missing');
+  trustedClick(gone);
+  assert.deepEqual(h.changes, [['curlSlotGrants', ['gh:ci', 'gh:ops']]], 'a missing grant can be revoked');
+  const boxes = h.root.querySelectorAll('.d-sc-curl-collide');
+  assert.equal(boxes.length, 1);
+  const body = h.root.querySelector('.d-sc-curl-body');
+  assert.equal(body.hidden, true);
+  assert.equal(body.contains(boxes[0]), false, 'collisions remain visible outside the fold');
+  assert.equal(boxes[0].getAttribute('role'), 'status');
+  assert.equal(boxes[0].querySelector('.d-sc-curl-collide-title').textContent, 'js.controls.curl_collision(api.github.com|2|ci, ops)');
+
+  // Once revoked, the missing id is no longer offered and cannot be re-granted.
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlots: overlap, curlSlotsStatus: 'ready', revision: 2 }));
+  assert.equal(h.root.querySelector('[data-curl-slot="gone"]'), null);
+});
+
+test('curl slot selector shows loading, unavailable, and empty hints without offering grants', () => {
+  const h = mountPanel(baseState({ curlAccess: true, curlSlotsStatus: 'loading' }));
+  const empty = () => [...h.root.querySelectorAll('.d-sc-curl-empty')].map((n: any) => n.textContent);
+  assert.deepEqual(empty(), ['js.controls.curl_loading']);
+  assert.equal(row(h, 'curlAccess').parentNode.querySelector('.d-sc-hint').hidden, true, 'no summary before the list is ready');
+  h.panel.update(baseState({ curlAccess: true, curlSlotGrants: ['gh:ci'], curlSlotsStatus: 'error', revision: 2 }));
+  assert.deepEqual(empty(), ['js.controls.curl_unavailable']);
+  assert.equal(h.root.querySelector('.d-sc-curl-empty').getAttribute('role'), 'status');
+  assert.equal(h.root.querySelector('[data-curl-slot="gh:ci"]'), null, 'an unread list offers no rows');
+  h.panel.update(baseState({ curlAccess: true, curlSlots: [], curlSlotsStatus: 'ready', revision: 3 }));
+  assert.deepEqual(empty(), ['js.controls.curl_explicit_none', 'js.controls.curl_shared_none']);
+});
+
+const manyKeys = (n: number) => Array.from({ length: n }, (_, i) => ({
+  id: 'k' + i, slot: 'slot' + i, target_url: `https://h${i}.example.test/`, visibility: 'explicit-grant', auth_method: 'bearer',
+}));
+const curlReady = (curlSlots: PanelState['curlSlots'], over: Partial<PanelState> = {}) =>
+  baseState({ curlAccess: true, curlSlots, curlSlotsStatus: 'ready', ...over });
+
+test('curl summary bar starts collapsed, toggles open, and keeps shared keys folded', () => {
+  const h = mountPanel(curlReady(curlSlotsFixture));
+  const q = (sel: string) => h.root.querySelector(sel);
+  assert.equal(q('.d-sc-curl-body').hidden, true);
+  assert.equal(q('.d-sc-curl-expand').getAttribute('aria-expanded'), 'false');
+  const resizes = h.counters.resizes;
+  q('.d-sc-curl-expand').click();
+  assert.equal(q('.d-sc-curl-body').hidden, false);
+  assert.equal(q('.d-sc-curl-expand').getAttribute('aria-expanded'), 'true');
+  assert.equal(h.counters.resizes, resizes + 1);
+  assert.equal(q('.d-sc-curl-shared').hidden, true, 'shared keys stay a count line');
+  assert.equal(q('.d-sc-curl-shared-toggle').textContent, 'js.controls.curl_shared · 1');
+  q('.d-sc-curl-shared-toggle').click();
+  assert.equal(q('.d-sc-curl-shared').hidden, false);
+  assert.equal(q('.d-sc-curl-shared').querySelector('[data-curl-slot]'), null);
+
+  h.panel.update(curlReady(curlSlotsFixture, { curlSlotGrants: ['gh:ci'], revision: 2 }));
+  assert.equal(q('.d-sc-curl-body').hidden, false, 'a redraw keeps the disclosure open');
+  assert.equal(q('.d-sc-curl-shared').hidden, false);
+  assert.equal(q('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 2, 1));
+  q('.d-sc-curl-expand').click();
+  assert.equal(q('.d-sc-curl-body').hidden, true);
+  assert.deepEqual(h.changes, []);
+});
+
+test('curl key filter appears from six explicit keys and narrows rows', () => {
+  const h = mountPanel(curlReady(manyKeys(5)));
+  const filter = h.root.querySelector('.d-sc-curl-filter');
+  const shown = () => [...h.root.querySelectorAll('[data-curl-slot]')]
+    .filter((el: any) => !el.parentNode.hidden).map((el: any) => el.dataset.curlSlot);
+  assert.equal(filter.hidden, true);
+  assert.equal(filter.placeholder, tr('js.controls.curl_filter'));
+  assert.equal(filter.getAttribute('aria-label'), filter.placeholder);
+  h.panel.update(curlReady(manyKeys(5), { curlSlotGrants: ['gone'] }));
+  assert.equal(filter.hidden, true, 'a missing grant is not an explicit key');
+  h.panel.update(curlReady(manyKeys(6)));
+  assert.equal(filter.hidden, false);
+  h.panel.update(curlReady(manyKeys(12), { revision: 2 }));
+  assert.equal(filter.hidden, false);
+  filter.value = 'SLOT1';
+  filter.dispatchEvent(fixture.makeEvent('input'));
+  assert.deepEqual(shown(), ['k1', 'k10', 'k11']);
+  h.panel.update(curlReady(manyKeys(12), { busy: true, revision: 3 }));
+  assert.equal(h.root.querySelector('.d-sc-curl-filter'), filter, 'the input survives redraws');
+  assert.deepEqual(shown(), ['k1', 'k10', 'k11']);
+  filter.value = 'nothing';
+  filter.dispatchEvent(fixture.makeEvent('input'));
+  assert.deepEqual(shown(), []);
+  assert.equal(h.root.querySelector('.d-sc-curl-nomatch').hidden, false);
+  assert.equal(h.root.querySelector('.d-sc-curl-nomatch').textContent, tr('js.controls.curl_no_match'));
+  key(filter, 'Escape');
+  assert.equal(filter.value, '');
+  assert.equal(h.counters.closes, 0, 'Escape clears the query before it closes the panel');
+  assert.equal(shown().length, 12);
+  filter.value = 'slot1';
+  h.panel.update(curlReady(manyKeys(5), { revision: 4 }));
+  assert.equal(filter.hidden, true);
+  assert.equal(shown().length, 5, 'a hidden filter never narrows the list');
+});
+
+test('curl summary bar reports a held grant whose slot is missing and keeps it revoke-only', () => {
+  const h = mountPanel(curlReady(curlSlotsFixture, { curlSlotGrants: ['gone'] }));
+  assert.equal(h.root.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 1, 3, 1) + tr('js.controls.curl_missing', 1));
+  trustedClick(h.root.querySelector('[data-curl-slot="gone"]'));
+  assert.deepEqual(h.changes, [['curlSlotGrants', []]]);
+});
+
+test('a held slot that becomes default-shared appears only in the shared group', () => {
+  const slots = manyKeys(1);
+  const h = mountPanel(curlReady(slots, { curlSlotGrants: ['k0'] }));
+  assert.ok(h.root.querySelector('[data-curl-slot="k0"]'));
+  h.panel.update(curlReady([{ ...slots[0]!, visibility: 'default-shared' }], { curlSlotGrants: ['k0'], revision: 2 }));
+  assert.equal(h.root.querySelector('[data-curl-slot="k0"]'), null);
+  assert.equal(h.root.querySelectorAll('.d-sc-curl-chip').length, 1);
+  assert.equal(h.root.querySelector('.d-sc-curl-expand').textContent, tr('js.controls.curl_counts', 0, 0, 1));
+  assert.equal(h.root.querySelector('.d-sc-curl-missing').hidden, true);
+  assert.deepEqual(h.changes, []);
+});
+
+test('unconfigured slots only offer revocation for a held grant', () => {
+  const slots = [{ ...manyKeys(1)[0]!, auth_method: '' }];
+  const h = mountPanel(curlReady(slots, { curlSlotGrants: ['k0'] }));
+  const toggle = () => h.root.querySelector('[data-curl-slot="k0"]');
+  assert.equal(toggle().getAttribute('aria-checked'), 'true');
+  trustedClick(toggle());
+  assert.deepEqual(h.changes, [['curlSlotGrants', []]]);
+  h.panel.update(curlReady(slots, { curlSlotGrants: [] }));
+  assert.equal(toggle(), null);
+  assert.equal(curlGrantAllowed({ curlSlots: slots }, ['k0']), false);
+});
+
+test('curlSlotsFrom keeps display metadata only and curlGrantAllowed refuses unlisted additions', () => {
+  assert.equal(curlSlotsFrom(null), undefined);
+  assert.equal(curlSlotsFrom({ slots: 'x' }), undefined);
+  const out = curlSlotsFrom({ slots: [
+    { id: 'a', slot: 's', target_url: 'https://x.test/', visibility: 'explicit-grant', auth_method: 'bearer', secret: 'nope', token: 'nope' },
+    { id: '', slot: 's', target_url: 'https://y.test/' },
+    { id: 'b', slot: 3, target_url: 'https://y.test/' },
+  ] });
+  assert.equal(out?.length, 1);
+  assert.deepEqual(Object.keys(out![0] ?? {}).filter(k => (out![0] as any)[k] !== undefined).sort(),
+    ['allow_http_plaintext', 'auth_method', 'id', 'slot', 'target_url', 'visibility']);
+  const s = { curlSlots: curlSlotsFixture, curlSlotGrants: ['zombie'] };
+  assert.equal(curlGrantAllowed(s, ['gh:ci', 'zombie']), true);
+  assert.equal(curlGrantAllowed(s, ['or']), false, 'default-shared slots are never granted');
+  assert.equal(curlGrantAllowed(s, ['unknown']), false);
+  assert.equal(curlGrantAllowed(s, []), true);
+});
+
+test('curl summary bar Manage store opens Settings HTTP Auth Store only on trusted clicks', () => {
+  const opened: string[] = [];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }));
+  h.dom.window.wsOpenSettings = (href: string) => { opened.push(href); };
+  const store = h.root.querySelector('[data-curl-store]');
+  assert.ok(store, 'Manage store link renders in the curl summary bar');
+  assert.equal(store.textContent, 'js.controls.curl_manage_store');
+  assert.equal(store.getAttribute('data-ws-dom-exclude'), '1');
+  assert.ok(h.root.querySelector('.d-sc-curl-bar').contains(store));
+  store.click();
+  assert.deepEqual(opened, [], 'synthetic clicks are ignored');
+  trustedClick(store);
+  assert.deepEqual(opened, [CURL_STORE_HREF]);
+  assert.equal(CURL_STORE_HREF, '/settings?section=http_auth');
+
+  delete h.dom.window.wsOpenSettings;
+  const tabs: unknown[][] = [];
+  h.dom.window.open = (...args: unknown[]) => { tabs.push(args); return null; };
+  trustedClick(h.root.querySelector('[data-curl-store]'));
+  assert.deepEqual(tabs, [[CURL_STORE_HREF, '_blank', 'noopener']], 'outside the shell a new tab keeps any draft');
+});
+
+test('curl summary bar Manage store prefers the openStore callback', () => {
+  const calls: number[] = [];
+  const h = mountPanel(baseState({ curlAccess: true, curlSlots: curlSlotsFixture, curlSlotsStatus: 'ready' }), { openStore: () => calls.push(1) });
+  h.dom.window.wsOpenSettings = () => { throw new Error('callback must win'); };
+  trustedClick(h.root.querySelector('[data-curl-store]'));
+  assert.deepEqual(calls, [1]);
 });

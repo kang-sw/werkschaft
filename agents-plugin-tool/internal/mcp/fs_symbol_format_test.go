@@ -107,7 +107,7 @@ query: "Close"
 kind: [fn, method]
 counts: {confirmed: 4, exact: 1, candidates: 1, text: 3}
 showing: "1..6 (confirmed, possible, text)"
-tip: "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: drop kind"
+tip: "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: fs.grep"
 ---
 @a/s.go
   10-14  S:: func (s *S) Close() error  [doc:2L]
@@ -445,7 +445,7 @@ func TestFSSymbolFormatDoBudgetFailsClosed(t *testing.T) {
 	page := fsSymbolManyPage(10, 0, 500)
 	for _, jsonFormat := range []bool{false, true} {
 		out, err := formatFSSymbolPage(page, jsonFormat, fsSymbolInDo(2048))
-		if out != "" || !errors.Is(err, wsdo.ErrPayloadCeiling) || !strings.Contains(err.Error(), "fs.grep") ||
+		if out != "" || !errors.Is(err, wsdo.ErrPayloadCeiling) || !strings.Contains(err.Error(), "code.symbols") ||
 			!strings.Contains(err.Error(), fsSymbolNarrowing) {
 			t.Fatalf("json=%v over ceiling: %q, %v", jsonFormat, out, err)
 		}
@@ -455,5 +455,117 @@ func TestFSSymbolFormatDoBudgetFailsClosed(t *testing.T) {
 	text := mustFormatFSSymbol(t, huge, false, fsSymbolInDo(0))
 	if !strings.Contains(text, huge.Result.Rows[1].Sig+"\n") || strings.Contains(text, "line cut") || strings.Contains(text, "[truncated") {
 		t.Fatalf("ws/do text cut a line")
+	}
+}
+
+// TestFSSymbolFormatCppMetaTags pins the C/C++ extractor's meta keys
+// (macro_masked, guarded, template) in the text tag list and the JSON meta
+// map.
+func TestFSSymbolFormatCppMetaTags(t *testing.T) {
+	t.Parallel()
+	page := fsSymbolPage{
+		Query: wscodeindex.Query{Pattern: "Init", Kinds: []string{"def"}, Limit: 20},
+		Result: wscodeindex.Result{
+			Rows: []wscodeindex.Row{
+				fsSymbolRow("w.h", "fn", "InitLib", "InitLib", "MYLIB_API int __cdecl InitLib(void)", 6, 6, 1, map[string]any{"decl": true, "macro_masked": true}),
+				fsSymbolRow("w.h", "fn", "InitGuard", "InitGuard", "int InitGuard()", 10, 10, 1, map[string]any{"guarded": true}),
+				fsSymbolRow("w.h", "fn", "InitT", "InitT", "template <typename T> T InitT()", 12, 12, 1, map[string]any{"template": true}),
+			},
+			Confirmed: 3, Exact: 0,
+		},
+		TextCounted: true,
+	}
+	text := mustFormatFSSymbol(t, page, false, fsSymbolDirect())
+	for _, want := range []string{
+		"  6-6  MYLIB_API int __cdecl InitLib(void)  [decl macro_masked]\n",
+		"  10-10  int InitGuard()  [guarded]\n",
+		"  12-12  template <typename T> T InitT()  [template]\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text reply lacks %q:\n%s", want, text)
+		}
+	}
+	_, raw := fsSymbolJSONReply(t, mustFormatFSSymbol(t, page, true, fsSymbolDirect()))
+	if got, want := string(raw["meta"]), `{"0":{"decl":true,"macro_masked":true},"1":{"guarded":true},"2":{"template":true}}`; got != want {
+		t.Errorf("meta = %s, want %s", got, want)
+	}
+}
+
+func fsSymbolFieldsPage(pattern, fields string) fsSymbolPage {
+	return fsSymbolPage{
+		Query: wscodeindex.Query{Pattern: pattern, Kinds: []string{"type"}, Limit: 100},
+		Result: wscodeindex.Result{
+			Rows: []wscodeindex.Row{
+				fsSymbolRow("a.go", "type", "S", "S", "type S struct", 3, 6, 1, map[string]any{"doc_lines": float64(2), "fields": fields}),
+				fsSymbolRow("a.go", "type", "T", "T", "type T struct", 8, 9, 1, map[string]any{"fields": "a int"}),
+			},
+			Confirmed: 2,
+		},
+		TextCounted: true,
+	}
+}
+
+func TestFSSymbolFormatFieldsPatternAndOutline(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("f int, ", 20) + "+3 more" // past the 64-byte tag cut
+
+	text := mustFormatFSSymbol(t, fsSymbolFieldsPage("S", long), false, fsSymbolDirect())
+	_, body := fsSymbolFrontmatter(t, text)
+	want := []string{
+		"@a.go",
+		"  3-6  type S struct  [doc:2L]",
+		"    fields: " + long,
+		"  8-9  type T struct",
+		"    fields: a int",
+		"+0 possible / +0 text",
+	}
+	if strings.Join(body, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("pattern body:\n%s", strings.Join(body, "\n"))
+	}
+	for _, lim := range []fsLimits{fsSymbolDirect(), fsSymbolInDo(0)} {
+		if out := mustFormatFSSymbol(t, fsSymbolFieldsPage("", long), false, lim); strings.Contains(out, "fields") {
+			t.Fatalf("outline text kept fields:\n%s", out)
+		}
+	}
+
+	out, _ := fsSymbolJSONReply(t, mustFormatFSSymbol(t, fsSymbolFieldsPage("S", long), true, fsSymbolDirect()))
+	if out.Meta["0"]["fields"] != long || out.Meta["1"]["fields"] != "a int" {
+		t.Fatalf("pattern meta = %v", out.Meta)
+	}
+
+	page := fsSymbolFieldsPage("", long)
+	out, _ = fsSymbolJSONReply(t, mustFormatFSSymbol(t, page, true, fsSymbolDirect()))
+	if len(out.Meta) != 1 || len(out.Meta["0"]) != 1 || out.Meta["0"]["doc_lines"] != float64(2) {
+		t.Fatalf("outline meta = %v", out.Meta)
+	}
+	if page.Result.Rows[0].Meta["fields"] != long || page.Result.Rows[1].Meta["fields"] != "a int" {
+		t.Fatalf("outline rendering mutated row meta: %v %v", page.Result.Rows[0].Meta, page.Result.Rows[1].Meta)
+	}
+	page.Result.Rows = page.Result.Rows[1:]
+	_, raw := fsSymbolJSONReply(t, mustFormatFSSymbol(t, page, true, fsSymbolDirect()))
+	if got, ok := raw["meta"]; ok {
+		t.Fatalf("fields-only outline meta = %s", got)
+	}
+}
+
+func TestFSSymbolFormatFieldsPagingKeepsRowWhole(t *testing.T) {
+	t.Parallel()
+	fields := strings.Repeat("x", 230)
+	page := fsSymbolFieldsPage("S", fields)
+	page.Result.Rows = nil
+	for i := range 40 {
+		page.Result.Rows = append(page.Result.Rows, fsSymbolRow("a.go", "type", "S", "S", fmt.Sprintf("type S%02d struct", i), i+1, i+1, 1, map[string]any{"fields": fields}))
+	}
+	page.Result.Confirmed = 40
+	text := mustFormatFSSymbol(t, page, false, fsSymbolDirect())
+	if len(text) > fsResultBudget {
+		t.Fatalf("reply is %d bytes", len(text))
+	}
+	rows := strings.Count(text, " struct\n")
+	if rows == 0 || rows == 40 || strings.Count(text, "    fields: "+fields+"\n") != rows {
+		t.Fatalf("%d rows with split previews:\n%s", rows, text)
+	}
+	if !strings.Contains(text, fmt.Sprintf("continue with offset=%d]", rows)) {
+		t.Fatalf("continuation:\n%s", text)
 	}
 }

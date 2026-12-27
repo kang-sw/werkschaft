@@ -573,6 +573,10 @@ function focusedHooks() {
       await shows('v1');
       await release();
       await focus.waitForFunction(()=>!window.__jsonTest.state().pending.length);
+      // The appended log joins alpha's closed 1-line fold run, which is not
+      // exposed; the reader expands it so the next append changes exposed rows.
+      const alphaStrips=focus.locator('section.topic[data-topic="alpha"] details.wb-lfold:not([open]) > summary');
+      while (await alphaStrips.count()) await alphaStrips.first().click();
       const stagedFrom=await focus.evaluate(()=>{
         window.__untouched=[...document.querySelectorAll('section.topic[data-topic^="untouched-"]')];
         window.__jsonTest.extraReads.length=0;
@@ -1229,6 +1233,11 @@ function focusedHooks() {
     });
     await update('fail');
     await page.waitForFunction(()=>window.__wsBoardJsonStats.downgrades>0);
+    // Every log lands in a closed 1-line fold run, which is not exposed. The
+    // reader expands the runs so the reset rewrites exposed log rows.
+    const strips=page.locator('section.topic[data-topic="alpha"] details.wb-lfold:not([open]) > summary');
+    while (await strips.count()) await strips.first().click();
+    await page.waitForFunction(()=>[...document.querySelectorAll('section.topic[data-topic="alpha"] details.wb-lfold')].every(d=>d.open));
     const resetMessages=await page.evaluate(()=>window.__messages.length);
     await update('reset');
     await page.waitForFunction(n=>window.__messages.slice(n).some(m=>

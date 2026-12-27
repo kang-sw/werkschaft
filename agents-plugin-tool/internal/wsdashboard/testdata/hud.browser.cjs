@@ -55,9 +55,12 @@ async function checkKeyedRebuild(frame) {
     const spinAnim = () => ring.getAnimations({ subtree: true }).find(a => a.animationName === 'ws-ring-chase');
     const animation = spinAnim();
     const delay = id => parseFloat(node(id).querySelector('.hud-ring').style.getPropertyValue('--ws-phase'));
-    const ringNames = ['h3', 'h5'].map(id => getComputedStyle(node(id).querySelector('.ws-ring-head')).animationName);
+    const ringNames = ['h3', 'h10'].map(id => getComputedStyle(node(id).querySelector('.ws-ring-head')).animationName);
     await new Promise(resolve => setTimeout(resolve, 65));
     project(source);
+    // h5 is compacting: a static track in its own tint, with no chase sweeps.
+    const compactingSweeps = h5.querySelectorAll('.ws-ring-head, .ws-ring-tail').length;
+    const compactingState = h5.getAttribute('data-state');
     const same = node('h3') === h3 && node('h4') === h4 && node('h5') === h5 &&
       node('h3').querySelector('.hud-ring') === ring && spinAnim() === animation;
     // In-place tool -> thinking -> tool keeps static rings and eases state colors over 0.5s.
@@ -113,7 +116,7 @@ async function checkKeyedRebuild(frame) {
     const remountedAnimationName = getComputedStyle(node('h4').querySelector('.ws-ring-head')).animationName;
     const remounted = node('h4') !== h4 && node('h3') === h3 && node('h5') === h5;
     carrier.textContent = original;
-    return { same, hasAnimation: !!animation, ringNames, reordered, updated, thinkingDelay, removed, remounted, remountedAnimationName,
+    return { same, hasAnimation: !!animation, ringNames, compactingState, compactingSweeps, reordered, updated, thinkingDelay, removed, remounted, remountedAnimationName,
       beforeToolArc, beforeToolTip, beforeToolBg, beforeToolDelay, beforeToolStamp,
       beforeToolTransition, beforeToolDuration,
       sameAnimThink, thinkDelayInPlace, thinkStampInPlace, thinkAnimName, activeTransitions,
@@ -125,6 +128,8 @@ async function checkKeyedRebuild(frame) {
   assert.equal(result.same, true, 'stable keys preserve buttons and static rings');
   assert.equal(result.hasAnimation, true, 'tool ring runs stepped chase');
   assert.deepEqual(result.ringNames, ['ws-ring-chase', 'ws-ring-chase'], 'all tool rings run stepped chase');
+  assert.equal(result.compactingState, 'compacting');
+  assert.equal(result.compactingSweeps, 0, 'a compacting ring is static');
   assert.equal(result.sameAnimThink, true, 'thinking introduces no ambient animation');
   assert.equal(result.sameAnimBackToTool, true, 'returning to tool introduces no ambient animation');
   assert.equal(result.thinkDelayInPlace, result.beforeToolDelay, 'tool -> thinking keeps identical animationDelay');
@@ -270,7 +275,7 @@ async function checkTierOverflow(b) {
       assert.equal(geom.idleOpacity, '0.42');
       assert.equal(geom.nodeCount, 12);
       assert.deepEqual(geom.harnesses, ['agy', 'claude', 'codex']);
-      assert.deepEqual(geom.states, ['failed', 'holding', 'idle', 'permission', 'thinking', 'tool']);
+      assert.deepEqual(geom.states, ['compacting', 'failed', 'holding', 'idle', 'permission', 'thinking', 'tool']);
       const shellNode = frame.locator('#agcompact .hud-node[data-id="h2"]');
       assert.equal(await shellNode.getAttribute('data-state'), 'holding');
       assert.match(await shellNode.getAttribute('aria-label'), /셸 종료 대기/);
@@ -449,7 +454,10 @@ async function checkTierOverflow(b) {
         assert.match(tt.hint, /트리 상세 열기/);
         if (shots) await tab.screenshot({ path: `${shots}/tooltip-dark.png` });
 
-        // Unlinked node click -> opens #agpop & focuses details summary
+        // Unlinked node click -> opens #agpop & focuses details summary. The
+        // agent card takes the pointer and lies over h1's children, so leave it.
+        await tab.mouse.move(0, 0);
+        await frame.locator('#hud-tooltip').waitFor({ state: 'hidden' });
         await frame.click('#agcompact .hud-node[data-id="h3"]');
         await frame.waitForTimeout(250);
         const popFocus = await frame.evaluate(() => ({
@@ -600,6 +608,8 @@ async function checkTierOverflow(b) {
       // SSE jitter regression: keep hovering while 5 live tree updates arrive over ~300ms
       await frame.locator('#agcompact').hover({ position: { x: 4, y: Math.round(rest.compactH / 2) } });
       await frame.waitForTimeout(50);
+      // The directly hovered node is lifted 1px; let it land before sampling.
+      await frame.waitForFunction(y => Math.abs(document.querySelector('#agcompact .hud-node').getBoundingClientRect().y - y) <= 0.5, rest.nodeY);
       await frame.evaluate(() => {
         window.__hudJitterSamples = [];
         window.__hudJitterStop = false;

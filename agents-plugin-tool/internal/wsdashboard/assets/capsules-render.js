@@ -14,6 +14,20 @@
     function isMeaningful(node) { return (node.nodeType === 1 && !node.hasAttribute("data-voice-span") && !node.hasAttribute("data-wsc-pin")) || (node.nodeType === 3 && node.nodeValue.length > 0); }
     function prevMeaningful(node) { for (var p = node.previousSibling; p; p = p.previousSibling) if (isMeaningful(p)) return p; return null; }
     function nextMeaningful(node) { for (var p = node.nextSibling; p; p = p.nextSibling) if (isMeaningful(p)) return p; return null; }
+    function isTrailingFillerBr(node, root) {
+      if (nextMeaningful(node)) return false;
+      var p = node.parentNode;
+      if (!p) return false;
+      if (p === root || /^(DIV|P)$/.test(p.nodeName)) return true;
+      for (var cur = p; cur && cur !== root; cur = cur.parentNode) {
+        if (cur.nodeType !== 1 || !isMeaningful(cur) || (cur.hasAttribute && cur.hasAttribute("data-wsc-kind"))) return false;
+        if (nextMeaningful(cur)) return false;
+        var parent = cur.parentNode;
+        if (!parent || parent === root) return false;
+        if (/^(DIV|P)$/.test(parent.nodeName)) return true;
+      }
+      return false;
+    }
     function read(root, endpoint) {
       var out = "", marks = [], units = [], position = 0;
       function walk(n) {
@@ -40,8 +54,10 @@
           units.push({ node: n, start: start, end: out.length, atomic: true }); return;
         }
         if (n.nodeName === "BR") {
-          // A trailing BR (with no meaningful following sibling) is the native caret filler, not another blank line.
-          if (!nextMeaningful(n) && (n.parentNode === root || /^(DIV|P)$/.test(n.parentNode.nodeName))) return;
+          if (isTrailingFillerBr(n, root)) {
+            if (endpoint && endpoint.node === n) position = start;
+            return;
+          }
           out += "\n"; units.push({ node: n, start: start, end: out.length, atomic: true }); return;
         }
         var block = n !== root && /^(DIV|P)$/.test(n.nodeName);
@@ -213,6 +229,30 @@
       else if (protectedRows) e.clipboardData.clearData("application/x-wsc-capsules+json");
       if (e.type === "cut") { var before = valid(s.text, s.ranges); ops.replace("", a, b); ops.notify(before, "remove"); }
     }
+    // One PNG plus exactly one slot-1 window capture block (an overlay copy)
+    // restores a native composer capsule. Any mismatch or refusal returns false
+    // before side effects, so the ordinary paste chain runs untouched.
+    function restoreCapture(dt) {
+      var codec = window.WsCaptureSerialization, composer = window.WsComposer;
+      if (!dt || field.id !== "ctext" || !codec || !composer || typeof composer.addPreviewRegionCapture !== "function" ||
+          typeof codec.returnedWindowCaptureSlots !== "function" || typeof codec.projectCaptureContext !== "function" ||
+          typeof codec.captureLineageState !== "function") return false;
+      var files = dt.files, items = Array.prototype.filter.call(dt.items || [], function (i) { return i.kind === "file"; });
+      if (!files || files.length !== 1 || items.length !== 1 || files[0].type !== "image/png") return false;
+      try {
+        var text = dt.getData("text/plain").replace(/\r\n/g, "\n").trim();
+        var found = codec.returnedWindowCaptureSlots({ text: text, images: ["clipboard.png"], nums: [1] });
+        var c = found.length === 1 && found[0].start === 0 && found[0].end === text.length ? found[0].capture : null;
+        if (!c || c.image !== 1 || !c.context) return false;
+        var projection = codec.projectCaptureContext(c.context);
+        var state = codec.captureLineageState(projection, { answered: !c.context.partial, hits: c.context.hits.length });
+        // The capsule insert replaces the same expanded selection a normal paste
+        // would (insertGeneric), and only once Apply has succeeded.
+        var r = composer.addPreviewRegionCapture({ card: "window", rect: c.rect, image: files[0], raster: "ok", lineage: null,
+          context: c.context, projection: projection, lineageState: state, note: c.note });
+        return !!(r && r.ok);
+      } catch (_) { return false; }
+    }
     function bindClipboard() {
       listen("paste", function (e) {
         e.stopPropagation();
@@ -229,6 +269,7 @@
           if (rich && Array.isArray(rich.ranges) && rich.ranges.some(windowCapture)) {
             e.preventDefault(); clipboardBlocked("paste"); return;
           }
+          if (!bypass && restoreCapture(e.clipboardData)) { e.preventDefault(); return; }
           var forward = new Event("paste", { bubbles: true, cancelable: true });
           Object.defineProperty(forward, "clipboardData", { value: e.clipboardData }); field.dispatchEvent(forward);
           e.preventDefault();

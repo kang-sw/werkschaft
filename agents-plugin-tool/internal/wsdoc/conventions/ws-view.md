@@ -2,6 +2,8 @@
 
 Start `<ws:view>` at column 0 (indented/fenced stays literal); in `<wb:panel>`, wrap in `<wb:raw>` with `<ws:view>` on its own line. Chat/whiteboard/Messenger render server-sanitized sandboxed auto-resizing frames: no `<script>`/`<iframe>`; keep Messenger ~300px compact.
 
+Whiteboard ask cards: `<wb:why>` renders `<ws:view>` on all four classes (`policy`, `technical`, `announced`, `check`); prefer compact `<v:deep>`/`<v:kv>`/`<v:callout>`. The column-0 rule applies after block-form dedent; an indented view stays literal and an unclosed one runs to the field's end. Lint warns on both but the write still succeeds. `<ws:act>` is disabled there (keep view actions in conversation replies). On `technical`/`announced`/`check` rows, all prose renders first in the row label and all views below, outside it (not interleaved), so clicking a view never toggles the checkbox.
+
 `?` = optional (drop `?` in XML); attrs take `="..."` except presence flags `dot`/`mono`/`open` (omit to disable; even `="false"` enables).
 
 ```xml

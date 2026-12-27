@@ -478,6 +478,8 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 			return el;
 		};
 		var lmenuHide = function () {};
+		var rpIds = 0;
+		var rpId = function () { return "rpop-" + (++rpIds); };
 		var rpPop = function () { return doc.createElement("div"); };
 		var railPopBtn = function () { return openerBtn; };
 		var railArchiveTarget = function (id, st, inRow) {
@@ -1255,6 +1257,10 @@ func newAuthRefreshGojaVM(t *testing.T) *goja.Runtime {
 		El.prototype.hasAttribute = function (k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); };
 		El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
 		El.prototype.appendChild = function (ch) { return this.insertBefore(ch, null); };
+		El.prototype.replaceChildren = function () {
+			while (this.children.length) this.children[0].remove();
+			for (var i = 0; i < arguments.length; i++) this.appendChild(arguments[i]);
+		};
 		El.prototype.insertBefore = function (ch, ref) {
 			if (ch.parentNode) ch.remove();
 			ch.parentNode = this;

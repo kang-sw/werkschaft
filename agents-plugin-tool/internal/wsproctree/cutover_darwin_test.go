@@ -280,3 +280,24 @@ func TestCutoverDarwinAmbiguousKinfoCommPaths(t *testing.T) {
 		t.Fatalf("verified lookalike: unverified=%v canonical=%v, want false false", lookalike.ImageTruncatedUnverified, canonicalFamilyImage(lookalike))
 	}
 }
+
+// A staged starter ws-mcp-<16 hex> fills the 16-byte P_comm as
+// ws-mcp-<9 hex>; every ws-mcp-prefixed comm must fetch procargs so a
+// relay-attested starter can be proven from its real executable path.
+func TestCutoverRelayDarwinFamilyShapedComm(t *testing.T) {
+	for _, comm := range []string{"ws-mcp", "ws-mcp-dashboard", "ws-mcp-dashboar", "ws-mcp-012345678", "WS-MCP-0123", " ws-mcp "} {
+		if !darwinFamilyShapedComm(comm) {
+			t.Errorf("darwinFamilyShapedComm(%q) = false, want true", comm)
+		}
+	}
+	for _, comm := range []string{"", "bash", "python3", "ws-mc", "xws-mcp", "launchd"} {
+		if darwinFamilyShapedComm(comm) {
+			t.Errorf("darwinFamilyShapedComm(%q) = true, want false", comm)
+		}
+	}
+	starter := ProcInfo{PID: 299, Image: "ws-mcp-012345678", ImageTruncatedUnverified: true}
+	applyDarwinProcArgs(&starter, "/x/bin/ws-mcp-0123456789abcdef", []string{"/x/bin/ws-mcp-0123456789abcdef", "daemon-start"})
+	if starter.ImageTruncatedUnverified || !canonicalFamilyImage(starter) {
+		t.Fatalf("procargs-proven staged starter: unverified=%v canonical=%v, want false true", starter.ImageTruncatedUnverified, canonicalFamilyImage(starter))
+	}
+}

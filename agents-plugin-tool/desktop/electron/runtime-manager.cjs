@@ -288,9 +288,11 @@ class RuntimeManager extends EventEmitter {
   async redeemDrag(ticket) { return recovery.redeemDrag.call(this, ticket); }
   async runningSessions() { return recovery.runningSessions.call(this); }
   async fullStop(options) { return recovery.fullStop.call(this, options); }
-  _logFullStopOutcome(outcome) { return recovery._logFullStopOutcome.call(this, outcome); }
+  _logFullStopOutcome(outcome, meta) { return recovery._logFullStopOutcome.call(this, outcome, meta); }
   async _rescueRemoteLocks(daemon, original, options) { return recovery._rescueRemoteLocks.call(this, daemon, original, options); }
   async _stopDaemon(daemon, options) { return recovery._stopDaemon.call(this, daemon, options); }
+  async _probeSuccessorOnce(daemon) { return recovery._probeSuccessorOnce.call(this, daemon); }
+  async _pollSuccessor(daemon) { return recovery._pollSuccessor.call(this, daemon); }
   async _cutoverFullStop(expectedDaemon, lc, callerVersion) { return recovery._cutoverFullStop.call(this, expectedDaemon, lc, callerVersion); }
 
   // ---- runtime update ----------------------------------------------------

@@ -10,6 +10,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Soft-deprecation notice lines both installers print, worded identically.
+NOTICE_LINES = (
+    "Deprecated: the standalone wsflow plugin for Claude Code and Codex may be removed in a future release.",
+    "Existing installs keep working. Werkschaft Desktop and its dashboard are the recommended way to run "
+    "wsflow: https://kang-sw.github.io/werkschaft/",
+)
 
 
 class InstallerFixtures(unittest.TestCase):
@@ -35,6 +41,8 @@ class InstallerFixtures(unittest.TestCase):
                 snapshot, settings, records = (blocks[k] for k in
                                                 ("snapshotCode", "settingsCode", "recordsCode"))
             self.assertNotIn("claude plugin install ws@", text)
+            for line in NOTICE_LINES:
+                self.assertEqual(text.count(line), 1, (suffix, line))
             self.assertIn("run manually after install: claude plugin install wsflow@", text)
             self.assertIn("run manually: claude plugin install wsflow@", text)
             for mode in ("fresh", "ws", "wsflow", "mixed"):
@@ -177,6 +185,8 @@ builtins.open = checked
                                 "fail-known": known, "fail-records": installed}[mode])
                             failed = subprocess.run(command, env=env, text=True, capture_output=True)
                             self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+                            for line in NOTICE_LINES:
+                                self.assertIn(line, failed.stdout + failed.stderr)
                             self.assertIn("fixture registration write denied", failed.stderr)
                             before = json.loads(installed.read_text())["plugins"]["ws@kang-sw-devenv"][0]
                             self.assertTrue(Path(before["installPath"]).is_dir())
@@ -185,6 +195,10 @@ builtins.open = checked
                         for repeat in range(2):
                             completed = subprocess.run(command, env=env, text=True, capture_output=True)
                             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                            # The notice is non-blocking: printed once, install still succeeds.
+                            for line in NOTICE_LINES:
+                                self.assertEqual((completed.stdout + completed.stderr).count(line), 1,
+                                                 completed.stdout + completed.stderr)
                             data = json.loads(settings.read_text())
                             self.assertEqual(data["enabledPlugins"], {"other@other": True,
                                                                      "wsflow@kang-sw-devenv": True})

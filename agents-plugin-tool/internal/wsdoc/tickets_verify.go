@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -205,7 +206,7 @@ func verifyTicketFile(env []string, root, path, status, stem string, result *Ver
 		if problem := ticketCloseDateFieldProblem(fm, status); problem != "" {
 			addFinding("close-date-field", problem)
 		}
-		if warning := ticketUnresolvedPhaseWarning(text); warning != "" {
+		if warning := ticketUnresolvedPhaseWarning(text, false); warning != "" {
 			addWarning("unresolved-phases", warning)
 		}
 	}
@@ -251,40 +252,41 @@ func ticketFrontmatterFenceProblem(raw string) string {
 // (ticket 260723 Phase 2): a closed ticket with an unresolved phase is very
 // likely a mistake, but it is a close/verify-time advisory, never a hard
 // block — unlike the ready-landing sage-posture guardrail, which stays HARD.
-// Reuses the same prefix-based line scan as ticketPhaseHeadingProblems
-// (single source of truth for what counts as a Phase/Result heading line) so
+// Uses scanTicketPhases (shared with ticketPhases; fence/quote aware) so
 // tickets.close's own tip (tickets_mutate.go) and tickets.verify's .done/
 // .dropped branch never re-scatter this logic.
-func ticketUnresolvedPhaseWarning(raw string) string {
-	var unresolved []string
-	var current string
-	var currentResolved bool
-	flush := func() {
-		if current != "" && !currentResolved {
-			unresolved = append(unresolved, current)
+func ticketUnresolvedPhaseWarning(raw string, repairHint bool) string {
+	scanned, _ := scanTicketPhases(raw)
+	var plain, nested []string
+	for _, ph := range scanned {
+		if ph.Dropped || ph.Resolved {
+			continue
 		}
-	}
-	for _, line := range strings.Split(raw, "\n") {
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(trimmed, "### Phase "):
-			flush()
-			if strings.Contains(trimmed, "[dropped]") {
-				current, currentResolved = "", false
-				continue
-			}
-			current, currentResolved = trimmed, false
-		case strings.HasPrefix(trimmed, "### Result"):
-			if current != "" {
-				currentResolved = true
-			}
+		if len(ph.Nested) == 0 {
+			plain = append(plain, ph.Heading)
+			continue
 		}
+		lines := make([]string, len(ph.Nested))
+		for i, n := range ph.Nested {
+			lines[i] = strconv.Itoa(n)
+		}
+		nested = append(nested, fmt.Sprintf("%s (nested `#### Result` at line %s is not a canonical `### Result`)", ph.Heading, strings.Join(lines, ", ")))
 	}
-	flush()
-	if len(unresolved) == 0 {
+	if len(plain) == 0 && len(nested) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("closed with unresolved phase heading(s) (no ### Result before close): %s", strings.Join(unresolved, "; "))
+	var parts []string
+	if len(plain) > 0 {
+		parts = append(parts, fmt.Sprintf("closed with unresolved phase heading(s) (no ### Result before close): %s", strings.Join(plain, "; ")))
+	}
+	if len(nested) > 0 {
+		msg := fmt.Sprintf("closed with unresolved phase heading(s) carrying a nested #### Result: %s", strings.Join(nested, "; "))
+		if repairHint {
+			msg += "; promote it to `### Result (<short-hash>) - YYYY-MM-DD` before committing the close"
+		}
+		parts = append(parts, msg)
+	}
+	return strings.Join(parts, " | ")
 }
 
 // ticketCloseDateFieldProblem checks the dated close field (completed for
@@ -308,11 +310,10 @@ func ticketCloseDateFieldProblem(fm map[string]any, status string) string {
 
 // ticketPhaseHeadingProblems runs a stricter well-formedness pass over
 // "### Phase ", "### Result", and "#### Edition" heading lines than
-// ticketPhases' lenient prefix-only match: any line with one of these
+// scanTicketPhases' lenient prefix-only match: any line with one of these
 // prefixes outside fenced code and quoted lines must fully match the
 // AGENTS.md commit-rule heading format.
-// ticketPhases itself is left untouched so its existing lenient callers
-// (ticket listing) are undisturbed; append-only ordering of phase/Result
+// Completion detection lives in scanTicketPhases (same fence/quote rules); append-only ordering of phase/Result
 // content is a diff-level property and out of scope here.
 func ticketPhaseHeadingProblems(raw string) []string {
 	var problems []string

@@ -36,7 +36,7 @@ Object.defineProperty(E.prototype,'tagName',{get:function(){return this.tag.toUp
 Object.defineProperty(E.prototype,'open',{get:function(){return this.hasAttribute('open');},set:function(v){if(v)this.setAttribute('open','');else this.removeAttribute('open');}});
 var storage={};
 window.document=document;
-window.localStorage={getItem:function(k){return storage[k]||null;},setItem:function(k,v){storage[k]=v;}};
+window.localStorage={getItem:function(k){return Object.prototype.hasOwnProperty.call(storage,k)?storage[k]:null;},setItem:function(k,v){storage[k]=v;},removeItem:function(k){delete storage[k];}};
 document.documentElement.setAttribute('data-wb-reply','session-a');
 document.on={};document.addEventListener=function(k,fn){(document.on[k]||(document.on[k]=[])).push(fn);};
 function fixture(panel,entry,older){
@@ -45,11 +45,26 @@ function fixture(panel,entry,older){
   return root.querySelector('.entry-panel[id]');
 }
 function pending(p){return !p.querySelector('.wb-panel-updated').hidden;}
-function userOpen(kit,p){document.on.click.at(-1)({type:'click',target:p.querySelector('.pmark'),preventDefault:function(){}});return kit.toggle(p);}
+function click(p){document.on.click.at(-1)({type:'click',target:p.querySelector('.pmark'),preventDefault:function(){}});}
+function userOpen(kit,p){click(p);return kit.toggle(p);}
+function userFold(kit,p){click(p);return kit.toggle(p);}
+function saved(){return JSON.parse(storage['ws.whiteboard.panels.v2']||'[]');}
 ` + source[helpersStart:helpersEnd] + source[start:end] + `
+// Pre-v2 records mixed auto-captured server defaults with reader folds.
+storage['ws.whiteboard.panels']=JSON.stringify([{key:'session-a/p1',folded:true,read:'e1',seen:'e1'}]);
+storage['ws.dashboard.panelshut']=JSON.stringify(['session-a/entry:e1']);
 var kit=panelStateKit(window), p=fixture('p1','e1');
-check('new pN retains default open',kit.restore(p)&&p.open&&!pending(p),true);
-p.open=false;kit.toggle(p);
+check('legacy v1 records are dropped once',storage['ws.whiteboard.panels'],undefined);
+check('legacy auto-captured fold is ignored; default open stands',[kit.restore(p),p.open,pending(p)],[true,true,false]);
+check('first sight writes no record',saved().length,0);
+p.open=false;check('a programmatic fold is not a reader choice',kit.toggle(p),false);
+check('programmatic fold writes nothing',saved().length,0);
+p=fixture('p1','e1');p.open=false;kit.restore(p);
+check('a server-closed panel stays as served and unrecorded',[p.open,saved().length],[false,0]);
+check('capture never records a server-closed panel',[kit.capture(root).length,saved().length],[0,0]);
+p=fixture('p1','e1');kit.restore(p);
+check('explicit fold control fold is accepted',userFold(kit,p),true);
+check('explicit fold persists',saved().map(function(r){return [r.key,r.folded];}),[['session-a/p1',true]]);
 for(var i=0;i<5;i++){
   p=fixture('p1','e1');kit.restore(p);
   check('stable entry unrelated update '+i+' stays folded without false update',[p.open,pending(p)],[false,false]);
@@ -59,6 +74,7 @@ check('same pN new eN stays folded and visibly updated',[p.open,pending(p)],[fal
 p.open=true;check('transient graft open is not reader acknowledgement',kit.toggle(p),false);
 kit.restore(p);check('transient graft toggle cannot clear unread mark',[p.open,pending(p)],[false,true]);
 var snapshot=kit.capture(root);
+check('capture carries the reader choice',snapshot.map(function(r){return [r.key,r.folded];}),[['session-a/p1',true]]);
 kit=panelStateKit(window);p=fixture('p1','e2','e1');kit.restore(p);
 check('reload preserves pending fold and badge',[p.open,pending(p)],[false,true]);
 p=fixture('p1','e3','e2');kit.restore(p);
@@ -67,26 +83,29 @@ check('dedicated fold control open is accepted',userOpen(kit,p),true);
 check('actual open clears badge exactly once',[p.open,pending(p)],[true,false]);
 kit=panelStateKit(window);p=fixture('p1','e3','e2');kit.restore(p);
 check('acknowledgement survives reload',[p.open,pending(p)],[true,false]);
-p.open=false;kit.toggle(p);
 var fresh=fixture('p2','e4');kit.restore(fresh);
 check('unrelated new pN keeps default, not another panel fold',[fresh.open,pending(fresh)],[true,false]);
 
-storage['ws.dashboard.panelshut']=JSON.stringify(['session-a/entry:e5']);
-var legacy=fixture('p3','e6','e5');kit.restore(legacy);
-check('legacy latest-entry fold migrates through known historical metadata',[legacy.open,pending(legacy)],[false,true]);
+// An explicit unfold of a server-folded panel persists too.
+var shut=fixture('p3','e6','e5');shut.open=false;kit.restore(shut);
+check('explicit unfold of a server-folded panel is accepted',userOpen(kit,shut),true);
+kit=panelStateKit(window);shut=fixture('p3','e6','e5');shut.open=false;kit.restore(shut);
+check('explicit unfold survives reload over the server fold',shut.open,true);
 var historical=root.querySelector('.historical .entry-panel');historical.open=true;
 check('historical-version fold is not the current identity record',kit.restore(historical),false);
 check('historical manual choice remains independent',historical.open,true);
-kit.opened(legacy);
-check('explicit deep-link open acknowledges the actual current panel',[legacy.open,pending(legacy)],[true,false]);
+// Navigation opens acknowledge an existing choice but never create one.
+var nav=fixture('p6','e12');nav.open=false;kit.restore(nav);kit.opened(nav);
+check('deep-link open of an unrecorded panel writes no record',[nav.open,saved().some(function(r){return r.key==='session-a/p6';})],[true,false]);
+p=fixture('p1','e3');kit.restore(p);userFold(kit,p);p=fixture('p1','e7','e3');kit.restore(p);
+check('folded panel republished is pending',[p.open,pending(p)],[false,true]);
+kit.opened(p);
+check('explicit deep-link open acknowledges the actual current panel',[p.open,pending(p),saved().find(function(r){return r.key==='session-a/p1';}).folded],[true,false,false]);
 
+// Old entry-key-only snapshots were whole-DOM states, not reader choices.
 var oldSnapshotPanel=fixture('p4','e9','e8');
 kit.snapshot(root,{folds:[['entry:e8',false]]});kit.restore(oldSnapshotPanel);
-check('legacy standalone snapshot migrates old entry fold',[oldSnapshotPanel.open,pending(oldSnapshotPanel)],[false,true]);
-// A historical-version-only choice must never migrate into latest pN state.
-var independent=fixture('p5','e11','e10');
-kit.snapshot(root,{folds:[['entry:e10:history',false]]});kit.restore(independent);
-check('historical-version key is not a latest-panel legacy fold',[independent.open,pending(independent)],[true,false]);
+check('legacy entry-key snapshot is ignored',[oldSnapshotPanel.open,pending(oldSnapshotPanel)],[true,false]);
 // A newer persisted acknowledgement outranks an older captured snapshot.
 p=fixture('p1','e3','e2');kit=panelStateKit(window);kit.snapshot(root,{panels:snapshot});kit.restore(p);
 check('stale snapshot cannot resurrect an acknowledged badge',pending(p),false);

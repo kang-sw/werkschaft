@@ -19,7 +19,7 @@ func TestComposerCaptureBrowser(t *testing.T) {
 	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	for _, scenario := range []string{"composer", "badge_history", "image_removed_history", "literal_history", "draft_empty", "draft_timeout", "draft_camera_era",
-		"draft_budget_excerpts", "draft_budget_context", "draft_budget_items"} {
+		"draft_budget_excerpts", "draft_budget_context", "draft_budget_items", "smart_paste"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))

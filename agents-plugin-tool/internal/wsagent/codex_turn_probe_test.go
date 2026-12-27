@@ -147,7 +147,7 @@ func exerciseCodexCausalRecovery(t *testing.T, h *leadHarness, id, holder, initi
 		t.Fatal("probe callback did not preserve the hold before mapped recovery")
 	}
 	eventually(t, "recovered turn followed by held input", func() bool {
-		return slices.Equal(codexUserInputs(h, holder), []string{h.envelope(initial), h.envelope("two")})
+		return slices.Equal(codexUserInputs(h, holder), []string{h.envelope(initial), withRejoinPosture(h.envelope("two"))})
 	})
 	codexApplied(t, h, id, holder)
 	var order []string

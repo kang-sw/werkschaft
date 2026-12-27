@@ -88,6 +88,7 @@ var topicReplyBarFiles = []string{
 var pillFiles = []string{
 	"pill.js",
 	"pill-ui.js",
+	"pill-pager.js",
 }
 
 func readPageSource(read func(string) ([]byte, error), name string) ([]byte, error) {
@@ -454,9 +455,15 @@ func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, err
 				}
 				return template.HTML(`<svg class="i" aria-hidden="true"><use href="#i-` + name + `"/></svg>`), nil
 			},
-			"waitingSummary": func(deps []DependencyView, ready bool, waiters int) string {
+			// dropped is variadic on purpose: the legacy fixture template
+			// (testdata/board-json-legacy/page.tmpl) still calls the 3-argument
+			// form, so do not make it a required fourth parameter.
+			"waitingSummary": func(deps []DependencyView, ready bool, waiters int, dropped ...bool) string {
 				if len(deps) == 0 {
 					return wsi18n.T(lang, "wb.waiting.reverse", waiters)
+				}
+				if ready && len(dropped) > 0 && dropped[0] {
+					return wsi18n.T(lang, "wb.waiting.ready") + " · " + wsi18n.T(lang, "wb.waiting.blockerDropped")
 				}
 				if ready {
 					return wsi18n.T(lang, "wb.waiting.ready") + " · " + wsi18n.T(lang, "wb.waiting.allResolved")

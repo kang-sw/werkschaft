@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -397,4 +398,64 @@ func TestDaemonStartPreparedSuccessorSplashGuard(t *testing.T) {
 			t.Fatalf("cli hook guard = %+v, want Allow=true", cliRes)
 		}
 	})
+}
+
+func TestDaemonStartDropsInheritedGoTmp(t *testing.T) {
+	const job = "/tmp/ws-gotmp-0123456789ab/exec_a"
+	for _, tc := range []struct {
+		name, value string
+		dropped     bool
+	}{
+		{"job value", job, true},
+		{"user value", "/tmp/user-gotmp", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Allocate every temporary path before GOTMPDIR turns synthetic:
+			// testing creates the first one beneath it.
+			root := t.TempDir()
+			t.Setenv("WS_CACHE_HOME", filepath.Join(root, "cache"))
+			t.Setenv("WS_CONFIG_HOME", filepath.Join(root, "config"))
+			captured, err := os.Create(filepath.Join(root, "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer captured.Close()
+			t.Setenv("GOTMPDIR", tc.value)
+			stderr := os.Stderr
+			os.Stderr = captured
+			defer func() { os.Stderr = stderr }()
+
+			called, set, value := false, false, ""
+			daemonStartWithEnsure(nil, func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error) {
+				called = true
+				value, set = os.LookupEnv("GOTMPDIR")
+				return wsdashboard.OutcomeRunning, nil
+			})
+			os.Stderr = stderr
+
+			if !called {
+				t.Fatal("Ensure not called")
+			}
+			if set == tc.dropped || (set && value != tc.value) {
+				t.Fatalf("GOTMPDIR seen by Ensure = %q, set %t", value, set)
+			}
+			raw, err := os.ReadFile(captured.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			for _, line := range strings.Split(string(raw), "\n") {
+				if strings.Contains(line, "GOTMPDIR") {
+					lines = append(lines, line)
+				}
+			}
+			var want []string
+			if tc.dropped {
+				want = []string{`ws-mcp: dropped inherited per-job GOTMPDIR "` + job + `"`}
+			}
+			if !slices.Equal(lines, want) {
+				t.Fatalf("log lines = %q, want %q", lines, want)
+			}
+		})
+	}
 }

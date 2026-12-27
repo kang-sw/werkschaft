@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+// ticketQueryJSONOnlyFields are TicketInfo keys deliberately left out of the
+// projection allowlist: they ride unprojected JSON rows (omitempty) only. The
+// allowlist's text is generated into the tickets.query catalog detail, which is
+// hash-pinned, so a new key lands here instead of widening the projection.
+var ticketQueryJSONOnlyFields = []string{"promoted"}
+
 // Explicit allowlist: projection never exposes newly added fields implicitly.
 var ticketQueryAllowedFields = []string{
 	"stem", "path", "status", "title", "parent", "related", "plans", "skeletons",

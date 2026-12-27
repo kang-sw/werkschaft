@@ -63,6 +63,8 @@ func TestDashboardConfirmation(t *testing.T) {
 		name := strings.TrimPrefix(f, "assets/")
 		sources = append(sources, assetSource{name: name, source: mustAsset(t, name)})
 	}
+	// The companion script is served only as the loader-order join of its parts.
+	sources = append(sources, assetSource{name: "dashboard-companion.js", source: mustAsset(t, "dashboard-companion.js")})
 	var parsed []string
 	var fragments []assetSource
 	for _, src := range sources {

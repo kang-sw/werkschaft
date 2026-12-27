@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -111,6 +112,15 @@ func writePrivateFile(dir, name string, data []byte) error {
 }
 
 func writePrivateFileWithRestrict(dir, name string, data []byte, restrict func(string) error) error {
+	return writePrivateFileStream(dir, name, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, restrict)
+}
+
+// writePrivateFileStream is writePrivateFileWithRestrict for content write
+// produces, so a large file is never held in memory.
+func writePrivateFileStream(dir, name string, write func(io.Writer) error, restrict func(string) error) error {
 	if restrict == nil {
 		restrict = wscred.RestrictPrivateFile
 	}
@@ -119,24 +129,27 @@ func writePrivateFileWithRestrict(dir, name string, data []byte, restrict func(s
 		return err
 	}
 	tmpName := tmp.Name()
+	published := false
+	// Deferred so that a panic in write leaves no open or stray file either.
+	defer func() {
+		if !published {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if err := restrict(tmpName); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return fmt.Errorf("restrict %s: %w", name, err)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+	if err := write(tmp); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := wsstate.AtomicReplaceFile(tmpName, filepath.Join(dir, name)); err != nil {
-		_ = os.Remove(tmpName)
 		return err
 	}
+	published = true
 	return nil
 }
 

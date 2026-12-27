@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,8 +44,9 @@ func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) 
 	if reportable && startedAt > 0 {
 		rec.LastTurnStartedAt = startedAt
 	}
-	rec.TurnStartSeq = max(c.seq, c.lineOpen)
+	rec.setTurnStartSeq(max(c.seq, c.lineOpen))
 	if reportable {
+		rec.markCodexPrompt()
 		// The union segment starts with this turn (existing segments from
 		// an overlapping wait keep their earlier start).
 		openActivitySegment(rec, startedAt)
@@ -478,6 +480,12 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		// An agent.spawn child delegates through agent.spawn only.
 		RemoveSubagents: RemovesSubagents(rec),
 	}
+	if attach && c.heldNativeAutoBinding(rec) {
+		// The record binds native auto to this very holder, so its init may
+		// report auto even once replay no longer holds it. ApprovalStrategy
+		// stays Manual; the runner flags follow the ownership match.
+		spec.HeldNativeAuto = true
+	}
 	if c.silent != nil {
 		spec.silentReport = true
 		spec.RemoveSubagents = true
@@ -511,6 +519,9 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 			spec.RecoveredSteers = append(spec.RecoveredSteers, steer.Text)
 		}
 	}
+	// association is the nonce persisted in place of this start's
+	// capability token, "" when it has none.
+	association := ""
 	if attach && len(def.WSTools) > 0 {
 		// The mapper needs the original ws tool surface, not a new bridge.
 		spec.WSMCP = &MCPCommand{}
@@ -550,16 +561,15 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		// A spawned conversation that may spawn gets this start's
 		// capability token (children.go); any other gets both blank, so
-		// none is inherited.
+		// none is inherited. The record gets only the association nonce.
 		env[EnvPiToken], env[EnvPiEndpoint] = "", ""
 		if mayHoldToken(rec, def) {
 			if !attach {
-				token, endpoint := c.r.issueToken(rec.ReplyID, env[EnvAllowedTools])
-				env[EnvPiToken], env[EnvPiEndpoint] = token, endpoint
+				env[EnvPiToken], env[EnvPiEndpoint], association = c.r.issueStartToken(rec.ReplyID, env[EnvAllowedTools])
 				if c.r.opts.Holders != nil {
-					c.update(func(rec *Record) { rec.Capability = token })
+					c.update(func(rec *Record) { rec.Capability = association })
 				}
-				rec.Capability = token
+				rec.Capability = association
 			}
 		}
 		if c.silent != nil {
@@ -747,16 +757,24 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	recorded := false
 	recordHolder := func(id string, pid int) {
 		recorded = true
-		c.seq, c.seqDirty, c.live.ringDirty = 0, false, false
+		c.seq, c.lineOpen, c.seqDirty, c.live.ringDirty = 0, 0, false, false
+		c.resetCodexTurn()
 		c.update(func(rec *Record) {
 			rec.resetHolder(id, pid)
+			rec.HolderNativeAutoID = cutoverHolder(strategy == ApprovalStrategyNativeAuto, id)
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
 			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 			rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 			rec.forgetMCP()
 			if s := spec.MCPSession; s != nil {
-				rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder = s.Token, s.URL, spec.WSMCP.Env, id
+				// The attached session shares spec.WSMCP.Env and needs the
+				// live token there, so only a copy takes the association.
+				env := maps.Clone(spec.WSMCP.Env)
+				if env[EnvPiToken] != "" {
+					env[EnvPiToken] = association
+				}
+				rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder = s.Token, s.URL, env, id
 			}
 		})
 	}
@@ -789,6 +807,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	c.setStatus(func() {
 		c.proc = proc
 		c.procGen++
+		c.failedStart = nil
 		c.startCredGen = startCredGen
 		c.workerApprovalProfile = &def
 		c.launchedNativeAuto = !attach && strategy == ApprovalStrategyNativeAuto
@@ -824,7 +843,10 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		id, pid, held := hp.HolderInfo()
 		if held {
 			if attach {
+				c.clearReplay()
 				c.replaying, c.seq = true, rec.HolderSeq
+				c.wsToolLoss = wsToolLossState{attachSeq: rec.HolderSeq}
+				c.resetCodexTurn()
 				// Hold runner events until ownership and downgrade reconciliation
 				// finish; Scan may already be delivering buffered output.
 				c.events = nil

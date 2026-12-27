@@ -8,6 +8,13 @@ Probed 2026-04-27 against `codex exec` (WSL2/Linux). Sources: https://developers
 
 ## Plugin Operations
 
+Standalone posture (2026-12-26): the standalone Codex and Claude Code `wsflow`
+plugins are soft-deprecated. Existing installs keep working; the launcher writes
+one stderr notice per standalone `serve --stdio` start (never on stdout, never in
+hosted sessions, which set `WS_MCP_HOSTED_PACKAGE=1`). Werkschaft Desktop and its
+dashboard, with hosted Codex over `codex app-server`, are the recommended path.
+Marketplace entries and installers stay until a separate sunset decision.
+
 Probed 2026-05-02, repo-local marketplace for `/Users/kang-sw/devenv`.
 
 ```bash
@@ -22,7 +29,7 @@ source = "/Users/kang-sw/devenv"
 - Marketplace registration does NOT install the plugin; user must install it once from the Codex Plugins UI.
 - No CLI plugin install/uninstall/update for local workflow. `codex plugin marketplace upgrade <name>` is Git-backed only; fails for `source_type = "local"`.
 - Iterating on local plugin: UI uninstall/install, or fresh Codex session after editing the registered source.
-- Skill invocation: `$<plugin-name>:<skill-name>` (here `$ws:<skill-name>`). Verified after reinstall: `$ws:lead-write-ticket`, `$ws:lead-discuss` (renamed `$ws:lead-ticket` in the 2026-09-09 lead-surface collapse). `$ws:lead-skill-authoring` was probed until 2026-07-28, then moved to `ai-docs/manuals/skill-authoring.md`.
+- Skill invocation: `$<plugin-name>:<skill-name>`, here `$wsflow:<skill-name>` (e.g. `$wsflow:lead-ticket`, `$wsflow:lead-run`); the plugin name comes from `agents-plugin-wsflow/.codex-plugin/plugin.json`. History: the retired `ws` plugin used `$ws:` (verified after reinstall: `$ws:lead-write-ticket`, `$ws:lead-discuss`, renamed `$ws:lead-ticket` in the 2026-09-09 lead-surface collapse). `$ws:lead-skill-authoring` was probed until 2026-07-28, then moved to `ai-docs/manuals/skill-authoring.md`.
 
 ## Plugin-Managed MCP
 
@@ -45,7 +52,7 @@ Plugin manifest: `{"skills": "./skills/", "mcpServers": "./.mcp.json"}`. `.mcp.j
 Probed 2026-11-17, `codex-cli 0.160.0` (macOS). Hosted Codex lead drives a sustained `codex app-server` (stdio, newline-delimited JSON-RPC, `jsonrpc` member omitted). Exact contract: `codex app-server generate-json-schema` / `generate-ts` of the installed binary. Recorded transcripts: `agents-plugin-tool/internal/wsagent/testdata/codex-<version>-*.jsonl`, pinned by `codex_fixture_test.go`. Capability matrix, admission evidence, known gaps: ticket `261115-feat-ws-hosted-codex-adapter-contract` Phase 1 Result.
 
 - `developerInstructions` on `thread/start` is additive and persists across `thread/resume` (unlike `model_instructions_file`, does not replace built-in instructions).
-- HTTP MCP server injected per thread via `config.mcp_servers.<name>.{url, bearer_token_env_var, required}`. Token/URL are not written to the rollout -> re-pass on resume.
+- HTTP MCP server injected per thread via `config.mcp_servers.<name>.{url, http_headers: {Authorization: "Bearer <token>"}, required}` on `codex-cli >= 0.177.1` (both sharded and dedicated launches, omitting `WS_MCP_SESSION_TOKEN` from the OS environment), falling back transparently to `{url, bearer_token_env_var: "WS_MCP_SESSION_TOKEN", required}` on `< 0.177.1` or unverifiable binaries. Token/URL are not written to the rollout -> re-pass on resume.
 - `config.agents.enabled=false` removes native subagent tools; `features.multi_agent=false` only makes spawning fail.
 - 0.170.0 (probed 2026-11-22): `thread/tokenUsage/updated` carries `tokenUsage.{total,last}` + `modelContextWindow` (unchanged since 0.160.0), arrives before `turn/completed`, followed by separate `account/rateLimits/updated`. A ws status event replaces the snapshot's whole usage, so the mapper re-publishes retained context with every limits event (and vice versa).
 - `turn/interrupt` can leave a tool item open; its `item/completed` may arrive during a later turn, still naming the interrupted `turnId`.

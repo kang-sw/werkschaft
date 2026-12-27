@@ -151,10 +151,10 @@ test('panel renders an independent pre-router card gated by capability and privi
   const modes = h.root.querySelectorAll('.d-sc-column')[0];
   const row = modes.querySelector('[data-control="userMessagePreRouter"]');
   assert.ok(row, 'pre-router row renders');
-  assert.equal(modes.lastElementChild, row, 'row sits at the bottom of the modes column');
-  assert.equal(row.querySelector('.d-sc-name').textContent, 'js.controls.pre_router');
-  assert.equal(row.querySelector('.d-sc-hint').textContent, 'js.controls.pre_router_hint');
-  assert.equal(row.hidden, false);
+  assert.equal(modes.lastElementChild, row.parentNode, 'row sits at the bottom of the modes column');
+  assert.equal(row.parentNode.querySelector('.d-sc-name').textContent, 'js.controls.pre_router');
+  assert.equal(row.parentNode.querySelector('.lmenu-tooltip').textContent, 'js.controls.pre_router_hint');
+  assert.equal(row.parentNode.hidden, false);
   assert.equal(row.getAttribute('aria-checked'), 'true');
   assert.equal(h.root.querySelector('.d-sc-empty').hidden, true, 'no empty mode label while router is on');
   const chips = h.root.querySelector('.d-sc-chips').children;
@@ -173,15 +173,15 @@ test('panel renders an independent pre-router card gated by capability and privi
   h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: true, boardBusy: false, busy: true, revision: 3 }));
   assert.equal(row.disabled, true, 'privileged busy gates pre-router');
   h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: false, capable: true, revision: 4 }));
-  assert.equal(row.hidden, true, 'unsupported harness hides the row');
+  assert.equal(row.parentNode.hidden, true, 'unsupported harness hides the row');
   h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: true, capable: false, revision: 5 }));
-  assert.equal(row.hidden, true, 'non-lead or companion session hides the row');
+  assert.equal(row.parentNode.hidden, true, 'non-lead or companion session hides the row');
 
   const draft = mountPanel(baseState({ userMessagePreRouter: false, preRouterSupported: true }), { surface: 'new' });
   const draftModes = draft.root.querySelectorAll('.d-sc-column')[0];
   const draftRow = draftModes.querySelector('[data-control="userMessagePreRouter"]');
   assert.ok(draftRow);
-  assert.equal(draftModes.lastElementChild, draftRow, 'new-session draft card sits at the bottom of modes');
+  assert.equal(draftModes.lastElementChild, draftRow.parentNode, 'new-session draft card sits at the bottom of modes');
   assert.equal(draftRow.disabled, false);
   draftRow.click();
   assert.deepEqual(draft.changes, [['userMessagePreRouter', true]], 'draft toggles pre-router instantly without a hold');
@@ -199,7 +199,7 @@ test('live pre-router toggles optimistically across panel, posts independently, 
   const pop = await openPanel(env.dom);
   const row = pop.querySelector('[data-control="userMessagePreRouter"]');
   assert.ok(row);
-  assert.equal(row.hidden, false);
+  assert.equal(row.parentNode.hidden, false);
 
   row.click();
   assert.equal(control.on(), false, 'whiteboard mode stays independent');
@@ -240,7 +240,7 @@ test('live pre-router toggles optimistically across panel, posts independently, 
   await flush();
   assert.equal(ownerFor('pre-router-a').preRouterOn, false, '404 rolls back optimistic state');
   assert.equal(ownerFor('pre-router-a').preRouterUnsupported, true);
-  assert.equal(row.hidden, true, '404 hides the pre-router row');
+  assert.equal(row.parentNode.hidden, true, '404 hides the pre-router row');
   assert.deepEqual(env.warn, ['pre-router unavailable'], 'latest 404 surfaces the daemon error');
   control.destroy();
 });
@@ -266,7 +266,7 @@ test('live pre-router ignores stale POST failures and stays capability and permi
   await flush();
   assert.equal(ownerFor('pre-router-b').preRouterOn, false, 'stale 404 does not undo the newer answer');
   assert.equal(ownerFor('pre-router-b').preRouterUnsupported, false, 'stale 404 does not hide a supported row');
-  assert.equal(row.hidden, false, 'supported row remains visible after stale 404');
+  assert.equal(row.parentNode.hidden, false, 'supported row remains visible after stale 404');
   assert.deepEqual(env.warn, [], 'stale 404 is not reported as the latest error');
   control.destroy();
 
@@ -280,7 +280,7 @@ test('live pre-router ignores stale POST failures and stays capability and permi
   await flush();
   const pop2 = await openPanel(unsupported.dom);
   const row2 = pop2.querySelector('[data-control="userMessagePreRouter"]');
-  assert.equal(row2.hidden, true, 'missing capability hides the row');
+  assert.equal(row2.parentNode.hidden, true, 'missing capability hides the row');
   ownerFor('pre-router-c').change('userMessagePreRouter', true, tr);
   await flush();
   assert.equal(unsupported.pending.length, 0, 'unsupported capability refuses the write');
@@ -344,7 +344,7 @@ test('Agy lead advertises and toggles the pre-router card like any other harness
   await flush();
   const pop = await openPanel(env.dom);
   const row = pop.querySelector('[data-control="userMessagePreRouter"]');
-  assert.equal(row.hidden, false, 'Agy mode exposes the pre-router card without a harness exclusion');
+  assert.equal(row.parentNode.hidden, false, 'Agy mode exposes the pre-router card without a harness exclusion');
   assert.equal(row.disabled, false);
   row.click();
   await flush();
@@ -434,7 +434,7 @@ test('whiteboard adapter reads data-pre-router independently of data-wbonly and 
   await h2.openPanel();
   const row2 = h2.row('userMessagePreRouter', h2.panel());
   assert.ok(row2, 'pre-router row renders without a data-wbonly attribute');
-  assert.equal(row2.hidden, false);
+  assert.equal(row2.parentNode.hidden, false);
   assert.equal(row2.getAttribute('aria-checked'), 'true');
   assert.equal(h2.wbOnlyOn(), false, 'whiteboard mode remains off');
   h2.reset();

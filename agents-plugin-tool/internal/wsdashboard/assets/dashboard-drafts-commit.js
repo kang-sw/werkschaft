@@ -174,19 +174,17 @@
     if (s.protectedMeta) s.writtenProtected = result;
     return result;
   }
-  function commitDraft(d) {
-    clearTimeout(draftTimer);
-    draftTimer = null;
-    var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
-    var previous = draftLegacy;
+  // Normalizes d in place into the draft a write stores, with the parts it
+  // carries. inputKey is the write's identity; contentKey also drops the
+  // caret, which is never content. restoreDraft seeds through this same
+  // serializer, so a restored editor and its re-save compare equal.
+  function draftInputSnapshot(d, row) {
     delete d.stamp;
     delete d.cancelReceipts;
     if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
     // Receipts retire after the prefix is durable. Keep the next ID with
     // that draft so a cold boot can distinguish a suffix from a new return.
     if (pendingCancelRestores.has(row) && draftCancelDeferred) d.cancelDeferred = draftCancelDeferred;
-    var projection = draftProjection(d);
-    var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
     var savedTFiles = ctext && typeof textFiles !== "undefined" ? savedDraftFiles() : draftRetainedTextFiles;
     var deliveries = outbox.filter(function (m) { return !m.acked && !m.recoveryConflict; }).map(function (m) {
@@ -202,11 +200,38 @@
     // Protected caret motion has no recovery content change. Regular drafts
     // keep persisting selection so their historical caret restore is intact.
     if (desktop || draftCaptureProtected) delete inputDraft.sel;
-    var inputKey = JSON.stringify([row, inputDraft, images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
-      savedTFiles.map(function (p) { return [p.id, p.binary, p.n, p.bytes]; }), deliveries]);
+    var sel = inputDraft.sel;
+    delete inputDraft.sel;
+    var parts = [images.map(function (p) { return [p.id, p.n, p.name, p.blob && p.blob.size]; }),
+      savedTFiles.map(function (p) { return [p.id, p.binary, p.n, p.bytes]; }), deliveries];
+    // Serialize the draft once (both keys are in-memory only): the input key
+    // is the content key plus the caret. JSON output never holds a raw
+    // newline, so the separator keeps the pair unambiguous.
+    var contentKey = JSON.stringify([row, inputDraft].concat(parts));
+    return { images: images, savedTFiles: savedTFiles, deliveries: deliveries, desktop: desktop,
+      inputKey: contentKey + "\n" + JSON.stringify(sel), contentKey: contentKey };
+  }
+  function commitDraft(d) {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
+    var previous = draftLegacy;
+    var input = draftInputSnapshot(d, row);
+    var projection = draftProjection(d);
+    var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+    var images = input.images, savedTFiles = input.savedTFiles, deliveries = input.deliveries, desktop = input.desktop;
+    var inputKey = input.inputKey, contentKey = input.contentKey;
+    // This page's unload entry goes at once when this commit outdates it (or
+    // must not be there); an equal one stays until the content is durable.
+    var unloadNorm = draftUnloadNormalized(d), unloadKey = unloadJournalKey(row, draftPageID), unloadToken = {};
+    var ownUnload = readUnloadEntryByKey(unloadKey);
+    if (ownUnload && (unloadCaptureState(desktop, row) || draftUnloadNormalized(ownUnload.draft) !== unloadNorm ||
+        inputKey === draftInputKey && !draftWrite && !draftUnsaved && unloadNorm === draftUnloadCommitted)) removeUnloadJournalKey(unloadKey);
     if (inputKey === draftInputKey && !draftWrite) return Promise.resolve(!draftUnsaved);
     if (draftWrite) {
       if (inputKey === draftWriteKey) return draftWrite;
+      // Newer content waits behind this write; it no longer settles the editor.
+      if (contentKey !== draftWriteContent) draftWriteContent = null;
       return draftWrite.then(function () { return live() ? saveDraft() : false; });
     }
     images.concat(savedTFiles).forEach(function (p) {
@@ -248,6 +273,20 @@
       heldWrite: null, writtenProtected: null, protectedBefore: null, firstEntry: false, uncertainExit: false,
       consumedClaims: new Map(), regularDeliveryMoves: new Map(), superseded: false
     };
+    // What the journal may remember as saved: never capture or protected
+    // content, and the editor's own version once a capture was removed.
+    function settledUnloadNorm() {
+      return (s.protectedMeta && !s.retiring || hasWindowCapture(s.ownSnapshot)) ? "" : draftUnloadNormalized(s.ownSnapshot);
+    }
+    function unloadSettled(settledNorm) {
+      var done = readUnloadEntryByKey(unloadKey);
+      if (done && (s.protectedMeta || draftUnloadNormalized(done.draft) === unloadNorm ||
+          (settledNorm && draftUnloadNormalized(done.draft) === settledNorm))) removeUnloadJournalKey(unloadKey);
+    }
+    // A capture commit keeps the journal gated until it settles, even after
+    // the editor no longer holds the capture.
+    var unloadFlight = { norm: unloadNorm, capture: !!(desktop || draftCaptureProtected || draftCaptureRow) };
+    draftUnloadInFlight.set(unloadToken, unloadFlight);
     // A session swap since leaves the write its own row and nothing else:
     // the tombstones and state it would settle are the next session's.
     var write = captureLock(s.row, function () {
@@ -256,6 +295,7 @@
       // need their digests ready before storing immutable attachment keys.
       var parts = s.desktop || draftCaptureProtected ? s.images.concat(s.savedTFiles, s.deliveries.flatMap(function (m) { return m.pics.concat(m.tfiles); })) : [];
       return Promise.all(parts.map(captureImageDigest)).then(function () { return draftCommitPrepareStore(s); }).then(function () {
+        if (s.protectedMeta) unloadFlight.capture = true;
         if (!s.protectedMeta) return;
         var prepared = [];
         captureMapParts({ active: s.record, deliveries: Object.fromEntries(s.deliveries.map(function (m) { return [m.id, m]; })) }, function (p) { prepared.push(p); return p; });
@@ -313,11 +353,15 @@
         return draftCommitFinishStore(s).then(function () { return merge; });
       });
     }).then(function (merge) {
+      draftUnloadInFlight.delete(unloadToken);
       // Overtaken by a swap, the committed row still gets its mirror (under
       // row), and nothing of the next session's changes.
-      if (!s.live()) return !merge.full;
+      if (!s.live()) {
+        if (!merge.full && !s.superseded && !s.uncertainExit && (s.protectedMeta || s.textSaved || rich)) unloadSettled(settledUnloadNorm());
+        return !merge.full;
+      }
       if (draftWrite !== write) return true;
-      draftWrite = null;
+      draftWrite = null; draftWriteContent = null;
       s.consumedClaims.forEach(function (claim, id) {
         var delivery = outbox.find(function (m) { return m.recoveryID === id; });
         if (delivery && delivery.recoveryClaim === claim) {
@@ -329,7 +373,11 @@
         var delivery = outbox.find(function (m) { return m.recoveryID === id; });
         if (delivery) delivery.recoveryConflict = true;
       });
-      if (merge.full) { draftUnsaved = true; return false; }
+      if (merge.full) { draftUnsaved = true; draftCommittedContent = null; return false; }
+      s.deliveries.forEach(function (dm) {
+        var delivery = outbox.find(function (m) { return m.recoveryID === dm.id; });
+        if (delivery && s.conflicts.indexOf(dm.id) < 0) delivery.recoveryCommitted = true;
+      });
       draftCommitted = key;
       draftInputKey = inputKey;
       draftCaptureProtected = !!(s.protectedMeta && !s.retiring);
@@ -362,19 +410,105 @@
         draftCaptureRefs = new Set((s.ownSnapshot.refs || []).map(function (p) { return p.id || "ref:" + p.ref; }));
       }
       // A superseded save's mirror would only be outranked by the row.
-      if (draftExitHeld) { draftInputKey = null; draftUnsaved = true; return false; }
+      if (draftExitHeld) { draftInputKey = null; draftUnsaved = true; draftCommittedContent = null; return false; }
       draftUnsaved = !s.protectedMeta && missingBlob || !s.protectedMeta && !s.superseded && !s.textSaved && !rich && s.hasDraft;
+      // Another window's stamp overtook the row: this content may not be its own.
+      draftCommittedContent = draftUnsaved || s.superseded ? null : contentKey;
+      if (!draftUnsaved && !s.superseded) {
+        var settledNorm = settledUnloadNorm();
+        draftUnloadBase = draftUnloadCommitted = settledNorm;
+        unloadSettled(settledNorm);
+      }
       return !draftUnsaved;
     }, function () {
+      draftUnloadInFlight.delete(unloadToken);
       if (draftWrite === write && s.live()) {
-        draftWrite = null;
+        draftWrite = null; draftWriteContent = null;
         draftDeliveryState = s.before;
         draftUnsaved = true;
+        draftCommittedContent = null;
         if (s.desktop || s.protectedMeta) noteWarn(wsT("js.delivery.savefailed"));
       }
       return false;
     });
     draftWrite = write;
     draftWriteKey = inputKey;
+    draftWriteContent = contentKey;
     return write;
+  }
+  // An entry that neither equals nor follows the saved draft joins it: its
+  // draft becomes a returned message (sendMessageNow's back) that restoreHeld
+  // puts ahead of the editor's own. False means the composer has no room.
+  function unloadMergeEntry(entry) {
+    var d = boardDraft(JSON.parse(JSON.stringify(entry.draft))), at = entry.at || Date.now();
+    var lost = d.lost || [], lostFiles = { text: d.lostTextFiles || [], binary: d.lostBinFiles || [] };
+    function filled(list) { return Array.isArray(list) && list.length > 0; }
+    // Pasted bytes are not in the journal; their markers would name nothing.
+    function clean(text, ranges) {
+      var out = WsRail.stripMarkers(text || "", [], lost).text, kept = ranges || [];
+      if (lost.length && window.WsCapsules) kept = window.WsCapsules.stripMarkers(text || "", kept, lost).ranges;
+      if (typeof stripLostTextMarkers !== "function") return { text: out, ranges: kept };
+      return { text: stripLostTextMarkers(out, [], lostFiles).text, ranges: stripLostTextCapsules(out, kept, lostFiles) };
+    }
+    var body = clean(d.text, d.capsules), notes = [], others = {};
+    var selections = (d.selections || []).map(function (s) {
+      return Object.assign({}, s, { images: (s.images || []).filter(function (n) { return lost.indexOf(n) < 0; }) });
+    });
+    Object.keys(d.answers || {}).forEach(function (key) {
+      var a = Object.assign({}, d.answers[key]);
+      if (a.note) {
+        var note = clean(a.note, a.capsules);
+        a.note = note.text;
+        if (a.capsules) a.capsules = note.ranges;
+      }
+      if (key.indexOf("t:") !== 0) { others[key] = a; return; }
+      var topic = key.slice(2);
+      if (a.note) notes.push({ key: "topic:" + topic, kind: "topic", topic: topic, boardTopic: topic, id: "", note: a.note, voiceInput: !!a.voiceInput });
+    });
+    function refs(list) { return (list || []).filter(function (p) { return p && p.ref; }); }
+    var images = refs(d.refs), inline = body.ranges.length || selections.length;
+    var back = {
+      text: filled(d.textRefs) && typeof serializeTextRefs === "function" ? serializeTextRefs(body.text, d.textRefs) : body.text,
+      inline: inline ? { text: body.text, capsules: body.ranges, selections: selections } : null,
+      chips: (d.chips || []).map(function (c) { return c.note ? Object.assign({}, c, { note: clean(c.note).text }) : c; }),
+      noteEntries: notes, closeRequests: d.closeRequests || [], voiceInput: !!d.voiceInput,
+      mentions: d.bmentions || [], picks: d.wpicks || [], consoles: d.wconsoles || [],
+      images: images.map(function (p) { return p.ref; }), nums: images.map(function (p) { return p.n; }),
+      textFiles: refs(d.textFiles), binFiles: refs(d.binFiles), sentAt: at, fromOutbox: true
+    };
+    var list = [back];
+    // restoreHeld takes these three only from a message without inline
+    // content, and nothing but the command from a message that has one.
+    if (inline && (filled(back.mentions) || filled(back.picks) || filled(back.consoles)))
+      list.push({ mentions: back.mentions, picks: back.picks, consoles: back.consoles, sentAt: at, fromOutbox: true });
+    if (d.cmd && d.cmd.name) {
+      if (!back.text && !inline && !Object.keys(back).some(function (key) { return filled(back[key]); })) list = [];
+      list.push({ command: d.cmd, sentAt: at, fromOutbox: true });
+    }
+    if (restoreHeld(list, false) === false) return false;
+    // Item and panel answers have no place in a returned message. Those the
+    // editor has no answer for go on the board; other notes stay as text.
+    var current = readDraft().answers || {}, absent = {}, stray = [];
+    function keep(key, held) {
+      var note = (others[key].note || "").trim();
+      if (note && !(held[key] && (held[key].note || "").indexOf(note) >= 0)) stray.push("[" + key + "] " + note);
+    }
+    Object.keys(others).forEach(function (key) { if (current[key]) keep(key, current); else absent[key] = others[key]; });
+    if (Object.keys(absent).length) {
+      boardBoxes().forEach(function (box) { writeAnswers(box, absent); });
+      if (window.wbForm) window.wbForm();
+      if (cchips) { syncChips(); renderChips(); }
+      current = readDraft().answers || {};
+      Object.keys(absent).forEach(function (key) { keep(key, current); });
+    }
+    if (stray.length) {
+      var ranges = inlineEditor() ? inlineEditor().snapshot() : null;
+      ctext.value += (ctext.value ? "\n\n" : "") + stray.join("\n");
+      if (ranges) inlineEditor().restore(ranges);
+      grow();
+    }
+    if (lost.length) noteWarn(wsT("js.draft.imgslost", lost.length));
+    if (lostFiles.text.length) noteWarn(wsT("js.draft.textfileslost", lostFiles.text.length));
+    if (lostFiles.binary.length) noteWarn(wsT("js.draft.binfileslost", lostFiles.binary.length));
+    return true;
   }

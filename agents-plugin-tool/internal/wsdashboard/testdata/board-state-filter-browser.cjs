@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, control, output, reference] = process.argv.slice(2);
+const [base, control, output, reference, project] = process.argv.slice(2);
 // Eight operational topics, one legacy topic, and no research topics or
 // framework roots. The asks filter counts topics, not individual items.
 const values = ['all', 'asks', 'open', 'researching', 'discussing', 'waiting', 'implementing', 'awaiting-confirmation', 'closed', 'cards', 'tickets'];
@@ -182,9 +182,10 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           };
         });
         measurements.push({ name, theme, ...result }); write('measurements', measurements);
-        const live = await page.locator('html').getAttribute('data-mode') === 'live';
-        assert.equal(result.actions.length, live ? 5 : 4, name + ' inherited actions (synthetic terminal capability; Files live-only)');
-        assert.equal(await page.locator('.board-files').count(), live ? 1 : 0, 'preserve baseline live-only Files gate');
+        // Live and saved-conversation pages carry Files; board-mode pages do not.
+        const files = ['live', 'history'].includes(await page.locator('html').getAttribute('data-mode'));
+        assert.equal(result.actions.length, files ? 5 : 4, name + ' inherited actions (synthetic terminal capability; Files on live and saved pages)');
+        assert.equal(await page.locator('.board-files').count(), files ? 1 : 0, name + ' Files gate (live and saved pages only)');
         for (const a of result.actions) {
           assert(a.rect.width > 0 && a.hit, name + ' action hit-testable: ' + a.label);
           assert(!a.clipped, name + ' action clipping: ' + a.label);
@@ -216,6 +217,15 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           assert.equal(await page.locator('.dgrid.history').count(), 1);
           assert.equal(await page.locator('#ctext,#composer').count(), 0, 'saved history has no invented adapter');
           assert((await page.locator('#convo').textContent()).includes('Saved history entry'), 'real AppendRing conversation is present');
+          const [listing] = await Promise.all([
+            tab.waitForResponse(r => new URL(r.url()).pathname === `/s/${id}/fs/list`),
+            page.locator('.board-files').click(),
+          ]);
+          assert.equal(listing.status(), 200, 'saved conversation project listing');
+          assert.equal((await listing.json()).root, project.split(path.sep).join('/'), 'Files lists the session project directory');
+          await page.locator('#toolbar-files').getByText('saved-project-sentinel.txt').waitFor();
+          await page.locator('.board-files').click();
+          await page.locator('#toolbar-files').waitFor({ state: 'hidden' });
         }
         if (id === 'filterlive' && theme === 'dark') {
           for (const lang of ['ko', 'en']) {
@@ -230,13 +240,18 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
               labels: [...n.querySelectorAll('.board-action .board-label')].map(n => ({ text: n.textContent, visible: !!n.getClientRects().length }))
             }));
             measurements.push({ name: 'default-split-1440', lang, ...layout }); write('measurements', measurements);
-            assert.equal(layout.labels.length, 5);
+            assert.deepEqual(layout.labels.map(l => l.text), lang === 'ko'
+              ? ['한 눈에 보기', '새 터미널', '웹 페이지', '다운로드', '파일', '전체 너비', '모두 보류']
+              : ['Overview', 'New terminal', 'Web page', 'Download', 'Files', 'Fill width', 'Hold all']);
             // Measured fitToolbar collapses action labels before wrapping at 804px
             // split width once all 10 filter segments are inline; assert single-row inline geometry.
             await geometry('default-split-1440-' + lang, true);
             await capture('filterlive-dark-1440' + (lang === 'en' ? '-en' : ''));
           }
           await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+          // Reload in the narrow layout so load() selects the board; shrinking
+          // a wide split would leave the conversation pane showing.
+          await tab.setViewportSize({ width: 900, height: 1000 });
           await load(id);
         }
         await width(800);
@@ -310,6 +325,52 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
         let shot = await capture(`${id}-${theme}-400-open`);
         await pair(`${id}-${theme}-400-open`, shot, refs[`v2-${theme}-1280`]);
         const current = () => page.locator('.board-state-option[aria-checked="true"]');
+        // Real keyboard events (page keyboard, not locator.press) must keep
+        // focus moving across the phased toolbar re-fit after each selection.
+        async function pressRealArrowAndWaitRefit(key) {
+          await page.evaluate(() => {
+            const tb = document.querySelector('.board-toolbar');
+            if (window.__wsTbFitObs) window.__wsTbFitObs.disconnect();
+            const st = { sawProbe: false, quiet: 0, done: false };
+            window.__wsTbFitState = st;
+            const fit = () => tb.getAttribute('data-toolbar-fit') || '';
+            const isNarrow = v => v === 'dropdown' || v === 'tight';
+            const obs = new MutationObserver(() => {
+              if (!isNarrow(fit())) st.sawProbe = true;
+              st.quiet = 0;
+            });
+            obs.observe(tb, { attributes: true, attributeFilter: ['data-toolbar-fit'] });
+            window.__wsTbFitObs = obs;
+            function check() {
+              if (st.done) return;
+              if (st.sawProbe && isNarrow(fit())) {
+                if (++st.quiet >= 3) { st.done = true; obs.disconnect(); return; }
+              } else st.quiet = 0;
+              requestAnimationFrame(check);
+            }
+            requestAnimationFrame(check);
+          });
+          try {
+            await tab.keyboard.press(key);
+            await until(() => page.evaluate(() => !!window.__wsTbFitState?.done), 'phased toolbar re-fit after real ' + key);
+          } finally {
+            await page.evaluate(() => {
+              if (window.__wsTbFitObs) { window.__wsTbFitObs.disconnect(); delete window.__wsTbFitObs; }
+              delete window.__wsTbFitState;
+            });
+          }
+        }
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'discussing', 'popover opens focused on discussing');
+        await pressRealArrowAndWaitRefit('ArrowDown');
+        assert.equal(await current().getAttribute('data-filter'), 'waiting', 'real ArrowDown 1 selects waiting');
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'waiting', 'real ArrowDown 1 keeps focus on waiting after phased re-fit');
+        await pressRealArrowAndWaitRefit('ArrowDown');
+        assert.equal(await current().getAttribute('data-filter'), 'implementing', 'real ArrowDown 2 selects implementing');
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'implementing', 'real ArrowDown 2 moves focus two options after phased re-fit');
+        await pressRealArrowAndWaitRefit('ArrowUp');
+        await pressRealArrowAndWaitRefit('ArrowUp');
+        assert.equal(await current().getAttribute('data-filter'), 'discussing');
+        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-filter')), 'discussing');
         for (const [key, value] of [['ArrowDown', 'waiting'], ['ArrowUp', 'discussing'], ['ArrowRight', 'waiting'], ['ArrowLeft', 'discussing'], ['ArrowUp', 'researching'], ['ArrowLeft', 'open'], ['ArrowLeft', 'asks'], ['ArrowLeft', 'all'], ['ArrowRight', 'asks'], ['ArrowRight', 'open'], ['ArrowRight', 'researching'], ['End', 'tickets'], ['ArrowUp', 'cards'], ['ArrowDown', 'tickets'], ['ArrowRight', 'all'], ['ArrowLeft', 'tickets'], ['Home', 'all'], ['ArrowUp', 'tickets'], ['ArrowDown', 'all']]) {
           await current().press(key);
           assert.equal(await current().getAttribute('data-filter'), value);
@@ -374,32 +435,39 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
           expectFloat ? 'toolbar floats in document scroller' : 'toolbar stays non-floating in bounded snap-deck scroller');
         await geometry(`${id}-${theme}-floating`, true); await capture(`${id}-${theme}-floating`);
         await width(800); await select('implementing');
-        await page.locator('.board-overview').click();
-        await until(async () => await page.evaluate(() => document.activeElement.matches('section.topic[data-state="implementing"]:not([data-state-filtered])')), 'Overview roves an eligible topic');
         const eligibleNames = await page.locator('section.topic:not([data-state-filtered])').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
+        await page.locator('.board-overview').click();
+        // 6b161698de moved Overview roving from in-column section.topic rows to .d-ov-card overlay items.
+        await until(async () => await page.evaluate(names => document.activeElement?.matches('.d-ov-card[data-ov-topic]') && names.includes(document.activeElement.dataset.ovTopic), eligibleNames), 'Overview roves an eligible topic');
+        assert.deepEqual(await page.locator('.d-ov-card[data-ov-topic]').evaluateAll(nodes => nodes.map(n => n.dataset.ovTopic)), eligibleNames, 'Overview lists only eligible topics');
         await tab.keyboard.press('ArrowDown');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), eligibleNames[1], 'Overview ArrowDown traverses only eligible nodes');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), eligibleNames[1], 'Overview ArrowDown traverses only eligible nodes');
         await tab.keyboard.press('ArrowUp');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), eligibleNames[0], 'Overview ArrowUp traverses only eligible nodes');
-        const overview = await page.evaluate(() => ({ pressed: document.querySelector('.board-overview').getAttribute('aria-pressed'), hiddenFocus: !!document.activeElement.closest('[data-state-filtered]') }));
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), eligibleNames[0], 'Overview ArrowUp traverses only eligible nodes');
+        const overview = await page.evaluate(() => {
+          const topic = document.activeElement?.dataset.ovTopic;
+          const live = topic && document.querySelector(`section.topic[data-topic="${topic}"]`);
+          return { pressed: document.querySelector('.board-overview').getAttribute('aria-pressed'), hiddenFocus: !live || live.hasAttribute('data-state-filtered') };
+        });
         assert.equal(overview.pressed, 'true'); assert.equal(overview.hiddenFocus, false, 'Overview keyboard excludes hidden topics');
         await select('awaiting-confirmation');
         assert.equal(await page.locator('.board-overview').getAttribute('aria-pressed'), 'true', 'filter keeps Overview pressed');
-        assert.equal(await page.locator('html').evaluate(n => n.hasAttribute('data-overview')), true, 'filter keeps one-line view');
+        assert.equal(await page.locator('html').evaluate(n => n.hasAttribute('data-overview')), true, 'filter keeps Overview open');
         await eligible('awaiting-confirmation');
         assert.equal(await page.locator('.board-state-radio[data-filter="awaiting-confirmation"]').evaluate(n => document.activeElement === n), true, 'filter retains control focus');
         const filteredNames = await page.locator('section.topic:not([data-state-filtered])').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
-        const roved = page.locator('section.topic[tabindex="0"]');
-        assert.equal(await roved.count(), 1, 'one eligible roving target after filter');
-        assert.equal(await roved.getAttribute('data-topic'), filteredNames[0]);
+        const roved = page.locator('.d-ov-card[tabindex="0"]');
+        const lastFiltered = filteredNames[filteredNames.length - 1];
+        await until(async () => await roved.count() === 1 && await roved.getAttribute('data-ov-topic') === lastFiltered, 'one eligible roving target after filter (last-entry fallback)');
+        assert.deepEqual(await page.locator('.d-ov-card[data-ov-topic]').evaluateAll(nodes => nodes.map(n => n.dataset.ovTopic)), filteredNames, 'filtered Overview lists only eligible topics');
         await roved.focus();
-        await tab.keyboard.press('ArrowDown');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), filteredNames[1], 'filtered Overview ArrowDown skips hidden rows');
         await tab.keyboard.press('ArrowUp');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), filteredNames[0], 'filtered Overview ArrowUp skips hidden rows');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), filteredNames[0], 'filtered Overview ArrowUp skips hidden rows');
+        await tab.keyboard.press('ArrowDown');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.ovTopic), lastFiltered, 'filtered Overview ArrowDown skips hidden rows');
         await tab.keyboard.press('Enter');
-        assert.equal(await page.locator('.board-overview').getAttribute('aria-pressed'), 'false', 'topic selection still exits Overview');
-        assert.equal(await page.evaluate(() => document.activeElement.dataset.topic), filteredNames[0], 'topic selection expands selected eligible row');
+        await until(async () => await page.locator('.board-overview').getAttribute('aria-pressed') === 'false', 'topic selection still exits Overview');
+        assert.equal(await page.evaluate(() => document.activeElement?.dataset.topic), lastFiltered, 'topic selection expands selected eligible row');
         checks.push({ theme, id, matrix: '800 all ten filters; 700 inline; 539 pop keyboard; 360 pill; reload; stream transition/close; real closed paging; floating; Overview' });
       }
       // Real rendered open check/policy/ack, assumed check, answered check, and open-ticket markers.
@@ -430,10 +498,18 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       await until(async () => await page.evaluate(() => document.documentElement.getAttribute('data-gal') === 'col'), 'wide 4-column gallery slot ready');
       await select('all');
       const pinTopic = page.locator('section.topic[data-topic="implementing0"]');
-      const pin = pinTopic.locator('.tpin');
-      await pin.click();
+      // Header action trays stay collapsed until hover or focus. Activate by
+      // keyboard: pinning reflows the board out from under a resting pointer.
+      // press() skips visibility checks, so require the focused tray to open first.
+      async function togglePin(topic) {
+        const pin = topic.locator('.tpin');
+        await pin.focus();
+        await pin.waitFor({ state: 'visible' });
+        await pin.press('Enter');
+      }
+      await togglePin(pinTopic);
       const secondPinTopic = page.locator('section.topic[data-topic="discussing1"]');
-      await secondPinTopic.locator('.tpin').click();
+      await togglePin(secondPinTopic);
       await until(async () => await page.locator('#bgal').isVisible(), 'wide gallery column appears');
       await pinTopic.evaluate(n => { n.pinnedIdentity = n; n.pinnedFrame = n.querySelector('iframe'); });
       const pinOrder = await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic));
@@ -444,9 +520,9 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       await select('all');
       assert.deepEqual(await page.locator('#bgal section.topic').evaluateAll(nodes => nodes.map(n => n.dataset.topic)), pinOrder, 'All restores multi-pin order');
       await capture(`wide-pins-${theme}`);
-      await secondPinTopic.locator('.tpin').click();
+      await togglePin(secondPinTopic);
       await until(async () => (await page.locator('#bgal .gal-dot.page').count()) === 1, 'second pin page removed');
-      await pin.click();
+      await togglePin(pinTopic);
       assert.deepEqual(errors, [], 'no production page errors'); assert.deepEqual(unexpected, [], 'requests isolated to owned listeners');
       console.log(`PASS ${theme}: ${JSON.stringify(checks.filter(c => c.theme === theme))}; wide pin identity/order`);
       await context.close(); context = null;

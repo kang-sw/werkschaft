@@ -146,6 +146,27 @@ func curlResponseUsage(raw []byte) *CurlUsage {
 	return u
 }
 
+// curlUsageMasked drops usage whose numbers spell a managed secret form (a
+// numeric credential echoed into a usage field); usage has no field to mask.
+func curlUsageMasked(u *CurlUsage, secrets *curlSecretSet) *CurlUsage {
+	if u == nil || secrets.empty() {
+		return u
+	}
+	for _, n := range []*int64{u.PromptTokens, u.CompletionTokens, u.TotalTokens} {
+		if n != nil && secrets.contains(strconv.FormatInt(*n, 10)) {
+			return nil
+		}
+	}
+	if u.Cost != nil {
+		for _, format := range []byte{'f', 'g', 'e'} {
+			if secrets.contains(strconv.FormatFloat(*u.Cost, format, -1, 64)) {
+				return nil
+			}
+		}
+	}
+	return u
+}
+
 // Media strings may be huge, but a huge number of tiny JSON nodes expands much
 // further than the wire size. Check depth and structural tokens before decoding.
 func curlMediaJSONComplexity(raw []byte) error {

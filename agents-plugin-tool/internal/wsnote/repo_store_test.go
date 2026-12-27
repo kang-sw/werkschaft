@@ -302,3 +302,33 @@ func TestRepoSetVisibleMissingKeyIsNoop(t *testing.T) {
 		t.Fatalf("RepoSetVisible on missing key mutated the store: %#v", loaded)
 	}
 }
+
+// TestSetRepoLockRootForTestRelocatesAndRestores is deliberately not parallel:
+// it swaps the package-wide lock root, which only resolves paths here (no lock
+// file is created), while no parallel test is running.
+func TestSetRepoLockRootForTestRelocatesAndRestores(t *testing.T) {
+	restoreSuite := SetRepoLockRootForTest("")
+	defer restoreSuite()
+	target := filepath.Join(t.TempDir(), "ai-docs", "ws-notes", "6b6579.json")
+	def, err := repoLockPath(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(os.TempDir(), "ws-notes-locks"); filepath.Dir(def) != want {
+		t.Fatalf("default lock dir = %q, want %q", filepath.Dir(def), want)
+	}
+
+	root := t.TempDir()
+	restore := SetRepoLockRootForTest(root)
+	got, err := repoLockPath(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, "ws-notes-locks", filepath.Base(def)); got != want {
+		t.Errorf("hooked lock path = %q, want %q", got, want)
+	}
+	restore()
+	if again, err := repoLockPath(target); err != nil || again != def {
+		t.Errorf("restored lock path = %q, %v; want %q", again, err, def)
+	}
+}

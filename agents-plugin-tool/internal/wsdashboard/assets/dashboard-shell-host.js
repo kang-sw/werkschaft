@@ -80,14 +80,18 @@
     try { window.parent.postMessage(m, location.origin); } catch (x) { /* the shell left */ }
   }
   function shParentDoc() { try { return window.parent.document; } catch (x) { return doc; } }
+  function shHashJump(hash) {
+    if (/^#entry=/.test(hash) && typeof entryJumpFromHash === "function") entryJumpFromHash(hash);
+    else if (/^#ws-topic=/.test(hash) && typeof topicJumpFromHash === "function") topicJumpFromHash(hash);
+    else return false;
+    return true;
+  }
   function go(href) {
     var u = new URL(href, location.href);
     if (shell) { shOpen(u.href, true); return; }
     if (typeof compact !== "undefined" && compact) {
       if (u.origin === location.origin && u.pathname === location.pathname && u.search === location.search && u.hash) {
-        if (/^#entry=/.test(u.hash) && typeof entryJumpFromHash === "function") entryJumpFromHash(u.hash);
-        else if (/^#ws-topic=/.test(u.hash) && typeof topicJumpFromHash === "function") topicJumpFromHash(u.hash);
-        else location.hash = u.hash;
+        if (!shHashJump(u.hash)) location.hash = u.hash;
         return;
       }
       window.open(u.href, "_blank", "noopener");
@@ -98,14 +102,7 @@
       else window.top.location.href = u.href;
       return;
     }
-    if (u.origin === location.origin && u.pathname === location.pathname && u.hash === location.hash && /^#entry=/.test(u.hash) && typeof entryJumpFromHash === "function") {
-      entryJumpFromHash(u.hash);
-      return;
-    }
-    if (u.origin === location.origin && u.pathname === location.pathname && u.hash === location.hash && /^#ws-topic=/.test(u.hash) && typeof topicJumpFromHash === "function") {
-      topicJumpFromHash(u.hash);
-      return;
-    }
+    if (u.origin === location.origin && u.pathname === location.pathname && u.hash === location.hash && shHashJump(u.hash)) return;
     location.href = u.href;
   }
   window.wsOpenSettings = function (href, opener) {
@@ -138,8 +135,15 @@
     m.wsShell = kind;
     try { ent.el.contentWindow.postMessage(m, location.origin); } catch (x) { /* unloading */ }
   }
+  function shSendTheme(ent) {
+    shSend(ent, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+  }
   function shSettingsView() {
     var r = region("rail");
+    function folderOf(node) {
+      var wt = node.closest(".rwt"), repo = wt && wt.querySelector("[data-scope-entry='repo']");
+      return repo ? repo.dataset.settingsTarget : "";
+    }
     var model = r ? q(".rws", r).map(function (ws) {
       var project = ws.querySelector(".wsbar [data-scope-entry='project']");
       return {
@@ -150,9 +154,11 @@
         }),
         sessions: q(".rs[data-rid]", ws).map(function (row) {
           var gear = q("[data-scope-entry='session']", row).filter(function (g) { return g.closest(".rs") === row; })[0];
-          var wt = row.closest(".rwt"), repo = wt && wt.querySelector("[data-scope-entry='repo']");
-          return {rid: row.getAttribute("data-rid"), live: !!gear, worktree: gear ? gear.dataset.settingsWorktree : repo ? repo.dataset.settingsTarget : ""};
-        })
+          return {rid: row.getAttribute("data-rid"), live: !!gear, worktree: gear ? gear.dataset.settingsWorktree : folderOf(row)};
+        }).concat((window.WsRail?.foldedSessions(ws) || []).map(function (s) {
+          // Folded rows are archived or ended, never live.
+          return {rid: s.rid, live: false, worktree: folderOf(s.box)};
+        }))
       };
     }) : [];
     return window.WsShell.settingsView(model, rid, location.pathname);
@@ -182,7 +188,7 @@
       var entry = { el: frame, href: dest.href, focus: focus };
       frame.addEventListener("load", function () {
         if (shSettingsEntry !== entry) return;
-        shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+        shSendTheme(entry);
         shSend(entry, "badge-style", { badgeStyle: root.getAttribute("data-hb-style") });
       });
       shSettingsEntry = entry;
@@ -227,7 +233,6 @@
     }
     railSettingsMark();
     if (shOn) shSend(shOn, "settings-closed");
-    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("settings-closed");
     shFrames.forEach(function (f) {
       try { f.el.contentWindow.dispatchEvent(new Event("ws-voice-capabilities-refresh")); } catch (x) {}
     });
@@ -328,6 +333,7 @@
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+    ent.docId = null;
     shCamBump(ent);
   }
   function shSwapped(ent, m) {
@@ -419,6 +425,11 @@
       shDrop(old);
     }
   }
+  function shApplyLateHash(ent) {
+    if (ent.lateHash === undefined) return;
+    try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
+    delete ent.lateHash;
+  }
   function shAdd(el, f) {
     var ent = { el: el, f: f, head: null, title: "", pincol: false, dim: 0, y: 0, loaded: false, ready: false, settingsSent: false, shownSent: false };
     el.addEventListener("load", function () {
@@ -428,10 +439,7 @@
       ent.loaded = true;
       ent.ready = true;
       if (camFresh) shCamBump(ent);
-      if (ent.lateHash !== undefined) {
-        try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
-        delete ent.lateHash;
-      }
+      shApplyLateHash(ent);
       if (!ent.settingsSent) { ent.settingsSent = true; shSettings(ent); if (typeof ideRailNotifyFrames === "function") ideRailNotifyFrames(ent); }
       if (shWant === ent) shShow(ent);
       else if (!ent.shownSent && !(shHandoff && shHandoff.ent === ent)) {
@@ -601,7 +609,6 @@
     rid = id;
     root.setAttribute("data-rid", id);
     railMarks();
-    if (typeof shWorkflowModeSync === "function") shWorkflowModeSync("route");
     doc.dispatchEvent(new CustomEvent("ws-shell-route", { detail: { rid: id, path: location.pathname } }));
   }
   function shShow(ent, from) {
@@ -632,10 +639,7 @@
       return;
     }
     shWant = null;
-    if (ent.lateHash !== undefined) {
-      try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
-      delete ent.lateHash;
-    }
+    shApplyLateHash(ent);
     // A rename in progress names the session it was started for.
     var sn = region("head") && region("head").querySelector(".sname");
     if (sn && labelEditing()) labelEnd(sn);
@@ -649,7 +653,7 @@
       ent.settingsSent = true;
       shSettings(ent);
       if (typeof ideRailNotifyFrames === "function") ideRailNotifyFrames(ent);
-      if (ent.cached) shSend(ent, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+      if (ent.cached) shSendTheme(ent);
       ent.cached = false;
     }
     var gen = ++shShowGen;
@@ -711,10 +715,8 @@
     window.WsSceneryManager?.beginSwap();
     if (!shOn) return;
     shCamBump(shOn);
-    shOn.loaded = false;
-    shOn.ready = false;
-    shOn.settingsSent = false;
-    shOn.shownSent = false;
+    shOn.docId = null;
+    shOn.loaded = shOn.ready = shOn.settingsSent = shOn.shownSent = false;
     try { shOn.el.contentWindow.location.reload(); } catch (x) { /* unloading */ }
   }
   // shHead shows the shown frame's header: its head region (none while the
@@ -793,7 +795,7 @@
     };
     window.WsShellHost = {
       activeLead: function () {
-        var ent = typeof shOn !== "undefined" ? shOn : null;
+        var ent = shOn;
         var fWin = null, fRid = "", fLabel = "";
         if (ent && ent.el) {
           try {
@@ -812,13 +814,11 @@
       },
       navigate: function (href, entryId) {
         var dest = entryId ? href + "#" + encodeURIComponent(entryId) : href;
-        if (typeof shOpen === "function") shOpen(dest, true);
-        else location.assign(dest);
+        shOpen(dest, true);
       },
       openSettings: function (section) {
         var url = new URL(section ? "/settings?section=" + encodeURIComponent(section) : "/settings", location.origin);
-        if (typeof shOpenSettings === "function") shOpenSettings(url);
-        else location.assign(url.href);
+        shOpenSettings(url);
       },
       toggleTheme: function () {
         var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
@@ -829,8 +829,7 @@
         if (window.WsIdeShell && typeof window.WsIdeShell.toggleCollapse === "function") window.WsIdeShell.toggleCollapse();
       },
       reloadFrame: function () {
-        if (typeof shReload === "function") shReload();
-        else if (shOn && shOn.el && shOn.el.contentWindow) try { shOn.el.contentWindow.location.reload(); } catch (e) {}
+        shReload();
       },
       goHome: function () {
         if (typeof railHome === "function") railHome();

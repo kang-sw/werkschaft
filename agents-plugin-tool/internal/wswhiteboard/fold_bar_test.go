@@ -5,13 +5,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // foldShape lists a topic's timeline rows in order: "[a b]" for one Fold Bar
 // B range holding entries a and b, a bare id for a shown row.
 func foldShape(tv TopicView) []string {
 	var out []string
-	for _, r := range allTimelineRows(tv) {
+	for _, r := range runTimelineRows(tv) {
 		for _, run := range r.Page.Runs {
 			if len(run.Systems) == 0 {
 				out = append(out, run.Entry.ID)
@@ -30,7 +31,7 @@ func foldShape(tv TopicView) []string {
 // foldedIDs reports which entries sit inside a fold.
 func foldedIDs(tv TopicView) map[string]bool {
 	out := map[string]bool{}
-	for _, r := range allTimelineRows(tv) {
+	for _, r := range runTimelineRows(tv) {
 		for _, run := range r.Page.Runs {
 			for _, e := range run.Systems {
 				out[e.ID] = true
@@ -70,8 +71,35 @@ func windowLine(topic string, i int) string {
 	return fmt.Sprintf(`<wb:topic name="%s"><wb:%s>%s %s %d: a reasonably long line of text for the history window</wb:%s></wb:topic>`, topic, kind, topic, kind, i, kind)
 }
 
-// Only the latest three logs per topic stay shown; every older log folds.
-func TestFoldBarKeepsLatestThreeLogs(t *testing.T) {
+// foldRows lists a topic's fold rows (one 1-line run row each).
+func foldRows(tv TopicView) []timelineRow {
+	var out []timelineRow
+	for _, r := range runTimelineRows(tv) {
+		if len(r.Members) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// splitRuns reports a part holding two adjacent run rows: consecutive
+// foldable events must share one run row. A run never crosses a timeline part
+// boundary (older history above, the latest live batch below).
+func splitRuns(tv TopicView) bool {
+	for _, p := range tv.Timeline {
+		for i := 1; i < len(p.Rows); i++ {
+			if len(p.Rows[i].Members) > 0 && len(p.Rows[i-1].Members) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Every log folds by default ((7595)=a, (8405)): the Current latest log
+// included, with no latest-three exemption, and consecutive events share one
+// run row.
+func TestFoldBarFoldsEveryLog(t *testing.T) {
 	for _, n := range []int{0, 1, 3, 4, 7} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			st := &State{}
@@ -79,19 +107,43 @@ func TestFoldBarKeepsLatestThreeLogs(t *testing.T) {
 			for i := 1; i <= n; i++ {
 				mustApply(t, st, logCommand("t", i))
 			}
-			folded := foldedIDs(topicView(t, st, LayoutFull, "t"))
-			logs := logIDs(st, "t")
-			for i, id := range logs {
-				if want := i < len(logs)-keptLogs; folded[id] != want {
-					t.Fatalf("log %d of %d folded=%v, shape %v", i+1, n, folded[id], foldShape(topicView(t, st, LayoutFull, "t")))
+			tv := topicView(t, st, LayoutFull, "t")
+			folded := foldedIDs(tv)
+			for i, id := range logIDs(st, "t") {
+				if !folded[id] {
+					t.Fatalf("log %d of %d shown, shape %v", i+1, n, foldShape(tv))
 				}
+			}
+			if splitRuns(tv) {
+				t.Fatalf("consecutive events not one run row: %v", foldShape(tv))
 			}
 		})
 	}
 }
 
-// Each topic counts its own latest three.
-func TestFoldBarCountsLogsPerTopic(t *testing.T) {
+// The Current latest agent log folds like any other log ((8405)).
+func TestFoldBarFoldsCurrentLog(t *testing.T) {
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="p">body</wb:panel><wb:log>only</wb:log></wb:topic>`)
+	tv := topicView(t, st, LayoutFull, "t")
+	current := ""
+	for _, r := range runTimelineRows(tv) {
+		for _, e := range timelineEntries(r.Page) {
+			if e.Current {
+				current = e.ID
+			}
+		}
+	}
+	if current == "" {
+		t.Fatalf("fixture has no Current log: %v", foldShape(tv))
+	}
+	if !foldedIDs(tv)[current] {
+		t.Fatalf("Current log %s shown: %v", current, foldShape(tv))
+	}
+}
+
+// Each topic folds only its own events.
+func TestFoldBarFoldsPerTopic(t *testing.T) {
 	st := &State{}
 	for i := 1; i <= 5; i++ {
 		mustApply(t, st, logCommand("a", i))
@@ -100,20 +152,24 @@ func TestFoldBarCountsLogsPerTopic(t *testing.T) {
 		}
 	}
 	a, b := foldedIDs(topicView(t, st, LayoutFull, "a")), foldedIDs(topicView(t, st, LayoutFull, "b"))
-	al, bl := logIDs(st, "a"), logIDs(st, "b")
-	if !a[al[0]] || !a[al[1]] || a[al[2]] || a[al[4]] {
-		t.Fatalf("topic a folds %v", foldShape(topicView(t, st, LayoutFull, "a")))
+	for _, id := range logIDs(st, "a") {
+		if !a[id] || b[id] {
+			t.Fatalf("topic a log %s: a=%v b=%v", id, a[id], b[id])
+		}
 	}
-	for _, id := range bl {
-		if b[id] {
-			t.Fatalf("topic b has two logs and folds %v", foldShape(topicView(t, st, LayoutFull, "b")))
+	for _, id := range logIDs(st, "b") {
+		if !b[id] || a[id] {
+			t.Fatalf("topic b log %s: a=%v b=%v", id, a[id], b[id])
 		}
 	}
 }
 
-// Panels, replies, asks, owner answers and owner-settled cards interrupt a
-// fold and are never inside one; assumed and withdrawn settlements fold.
-func TestFoldBarProtectsOwnerFacingRows(t *testing.T) {
+// Owner answers, owner-settled (answered/commented) events, ask-time lines
+// and every other system event fold ((8401) supersedes the owner-facing
+// exclusions); only panels and replies stay shown and interrupt a run. Ask
+// and answer rows keep their own templates as members of the run, and an
+// open ask's card still stacks outside the history.
+func TestFoldBarFoldsOwnerFacingEvents(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, `<wb:topic name="t"><wb:log>l1</wb:log><wb:log>l2</wb:log>`+
 		`<wb:add class="technical"><wb:title>Answered</wb:title></wb:add>`+
@@ -123,7 +179,7 @@ func TestFoldBarProtectsOwnerFacingRows(t *testing.T) {
 		`<wb:add class="technical"><wb:title>Still open</wb:title></wb:add></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:log>l3</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:answer id="1" value="yes">owner words</wb:answer>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>l4</wb:log><wb:panel recap="ctx">body</wb:panel><wb:log>l5</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>l4</wb:log><wb:panel title="ctx">body</wb:panel><wb:log>l5</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:answer id="3" value="go" assumed="true">guess</wb:answer>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:reply about="Why?">Because.</wb:reply><wb:log>l6</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:patch id="4" status="withdrawn"/>`)
@@ -151,10 +207,7 @@ func TestFoldBarProtectsOwnerFacingRows(t *testing.T) {
 		t.Fatal("fixture entry missing")
 		return ""
 	}
-	text := func(prefix string) string {
-		return find(func(e Entry) bool { return strings.HasPrefix(e.Text, prefix) })
-	}
-	answered := text("Item {{1}} answered [")
+	answered := find(func(e Entry) bool { return strings.HasPrefix(e.Text, "Item {{1}} answered [") })
 	assumed := find(func(e Entry) bool { return e.Kind == EntrySystem && e.ItemID == 3 && strings.Contains(e.Text, "assum") })
 	withdrawn := find(func(e Entry) bool {
 		return e.Kind == EntrySystem && e.ItemID == 4 && strings.Contains(e.Text, "withdrawn")
@@ -162,37 +215,62 @@ func TestFoldBarProtectsOwnerFacingRows(t *testing.T) {
 	reply := find(func(e Entry) bool { return e.IsReply() })
 	panel := find(func(e Entry) bool { return e.Kind == EntryPanel })
 	shape := foldShape(tv)
-	for name, id := range map[string]string{"answered": answered, "commented": comment.ID, "reply": reply, "panel": panel} {
-		if folded[id] {
-			t.Fatalf("%s %s folded: %v", name, id, shape)
-		}
-	}
-	for name, id := range map[string]string{"assumed": assumed, "withdrawn": withdrawn} {
+	for name, id := range map[string]string{"answered": answered, "commented": comment.ID, "assumed": assumed, "withdrawn": withdrawn} {
 		if !folded[id] {
 			t.Fatalf("%s %s shown: %v", name, id, shape)
 		}
 	}
-	logs := logIDs(st, "t")
-	for i, id := range logs {
-		if folded[id] != (i < len(logs)-keptLogs) {
-			t.Fatalf("log l%d folded=%v: %v", i+1, folded[id], shape)
+	for name, id := range map[string]string{"reply": reply, "panel": panel} {
+		if folded[id] {
+			t.Fatalf("%s %s folded: %v", name, id, shape)
 		}
 	}
-	// Asks and their open cards are rows of their own, never fold members.
-	for _, r := range allTimelineRows(tv) {
-		if (r.Ask || r.Answer) && len(r.Page.Runs) > 0 && len(r.Page.Runs[0].Systems) > 0 {
-			t.Fatalf("ask/answer row folded: %v", shape)
+	for i, id := range logIDs(st, "t") {
+		if !folded[id] {
+			t.Fatalf("log l%d shown: %v", i+1, shape)
 		}
 	}
-	// Protected rows interrupt ranges: l1..l5 cannot all share one fold.
-	folds := 0
-	for _, s := range shape {
-		if strings.HasPrefix(s, "[") {
-			folds++
+	// The panel and the reply split the older history into three runs; the
+	// latest live batch (l7..l9) is a run of its own part.
+	if runs := foldRows(tv); len(runs) != 4 || len(shape) != 6 || splitRuns(tv) {
+		t.Fatalf("runs %d, shape %v", len(runs), shape)
+	}
+	var asks, answers int
+	for _, r := range runTimelineRows(tv) {
+		if (r.Ask || r.Answer) && len(r.Members) == 0 {
+			t.Fatalf("ask/answer row %s outside a run: %v", r.Key, shape)
+		}
+		// Members mirror the run's events, in order.
+		var ids []string
+		for _, m := range r.Members {
+			ids = append(ids, m.Page.Runs[0].Entry.ID)
+			if m.Ask {
+				asks++
+			}
+			if m.Answer {
+				answers++
+			}
+		}
+		if len(r.Members) > 0 {
+			var want []string
+			for _, e := range r.Page.Runs[0].Systems {
+				want = append(want, e.ID)
+			}
+			if !reflect.DeepEqual(ids, want) {
+				t.Fatalf("members %v, systems %v", ids, want)
+			}
 		}
 	}
-	if folds < 3 {
-		t.Fatalf("interrupted ranges merged: %v", shape)
+	if asks == 0 || answers == 0 {
+		t.Fatalf("ask/answer members %d/%d", asks, answers)
+	}
+	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
+	// The open ask (item 5) keeps exactly one card owning its anchor, and the
+	// settled original question keeps its own inside the run.
+	for _, id := range []string{"item-5", "item-1"} {
+		if n := strings.Count(out, `id="`+id+`"`); n != 1 {
+			t.Fatalf("%s anchors %d", id, n)
+		}
 	}
 }
 
@@ -204,7 +282,9 @@ func TestFoldBarMarkup(t *testing.T) {
 	mustApply(t, st, `<wb:topic name="sys"><wb:body>b</wb:body><wb:state value="researching"/></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:log>first **bold**</wb:log></wb:topic>`)
 	mustApply(t, st, `<wb:topic name="t"><wb:state value="researching"/></wb:topic>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>`+strings.Repeat("long 雪 ", 60)+`</wb:log><wb:log>l3</wb:log><wb:log>l4</wb:log><wb:log>l5</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>l3</wb:log><wb:log>`+strings.Repeat("long 雪 ", 60)+`</wb:log></wb:topic>`)
+	// The latest batch is the live part's own run, below the older run.
+	mustApply(t, st, `<wb:topic name="t"><wb:log>l5</wb:log></wb:topic>`)
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
 	sys := out[strings.Index(out, `data-topic="sys"`):]
 	if end := strings.Index(sys, `data-topic="t"`); end > 0 {
@@ -213,7 +293,7 @@ func TestFoldBarMarkup(t *testing.T) {
 	topic := out[strings.Index(out, `data-topic="t"`):]
 	wantAll(t, sys, `<details class="system-run wb-lfold" data-key="system:`, `<summary aria-expanded="false">`, `<span class="wb-fpv wb-fpv-none">System events only</span>`)
 	wantNone(t, sys, `class="wb-fsys"`)
-	wantAll(t, topic, `<span class="lbl">4 events · `, `<button type="button" class="wb-fsys" aria-expanded="false">Show 2 system events</button>`,
+	wantAll(t, topic, `<span class="lbl">5 events · `, `<button type="button" class="wb-fsys" aria-expanded="false">Show 2 system events</button>`,
 		`<span class="wb-fpv">long 雪 long 雪`, `…</span>`, `<button type="button" class="wb-fall" aria-expanded="false">Expand all</button>`)
 	wantNone(t, out, `<span class="wb-fpv">first <b>`)
 	pv := topic[strings.Index(topic, `<span class="wb-fpv">`)+len(`<span class="wb-fpv">`):]
@@ -226,31 +306,37 @@ func TestFoldBarMarkup(t *testing.T) {
 	}
 }
 
-// The fourth log moves the previous third into the fold; the fold keeps the
-// first member's identity, and the moved log keeps its anchor.
-func TestFoldBarFourthLogMovesThird(t *testing.T) {
+// A live log append only extends the older run: it keeps its
+// system:<first entry> identity and gains the previous live batch, every
+// member keeps one anchor, and the new log is the live part's run.
+func TestFoldBarLiveAppendKeepsRunIdentity(t *testing.T) {
 	st := &State{}
 	for i := 1; i <= 3; i++ {
 		mustApply(t, st, logCommand("t", i))
 	}
-	logs := logIDs(st, "t")
-	if folded := foldedIDs(topicView(t, st, LayoutFull, "t")); folded[logs[0]] {
-		t.Fatal("three logs must all stay shown")
-	}
+	before := foldShape(topicView(t, st, LayoutFull, "t"))
 	mustApply(t, st, logCommand("t", 4))
 	tv := topicView(t, st, LayoutFull, "t")
-	if folded := foldedIDs(tv); !folded[logs[0]] || folded[logs[1]] {
-		t.Fatalf("fourth log did not fold the oldest: %v", foldShape(tv))
+	after := foldShape(tv)
+	first := strings.Fields(strings.Trim(before[0], "[]"))[0]
+	if len(before) != 2 || len(after) != 2 || !strings.HasPrefix(after[0], "["+first+" ") ||
+		len(strings.Fields(after[0])) != len(strings.Fields(before[0]))+1 || !foldedIDs(tv)[logIDs(st, "t")[3]] {
+		t.Fatalf("run identity moved: %v -> %v", before, after)
 	}
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
-	if strings.Count(out, `id="`+logs[0]+`"`) != 1 {
-		t.Fatal("folded log lost or duplicated its anchor")
+	if !strings.Contains(out, `data-key="system:`+first+`"`) || strings.Count(out, `data-key="system:`) != 2 {
+		t.Fatalf("run rows: %v", after)
+	}
+	for _, id := range logIDs(st, "t") {
+		if strings.Count(out, `id="`+id+`"`) != 1 {
+			t.Fatalf("folded log %s lost or duplicated its anchor", id)
+		}
 	}
 }
 
-// Latest-three is a whole-topic fact: across history pages and gaps only the
-// topic's three newest logs stay shown.
-func TestFoldBarLatestThreeAcrossPages(t *testing.T) {
+// Folding is a whole-topic rule: across history pages and gaps no log stays
+// outside a run.
+func TestFoldBarFoldsAcrossPages(t *testing.T) {
 	st := &State{}
 	for i := 1; i <= 130; i++ {
 		mustApply(t, st, logCommand("t", i))
@@ -260,19 +346,10 @@ func TestFoldBarLatestThreeAcrossPages(t *testing.T) {
 		t.Fatal("fixture must span several history pages")
 	}
 	folded := foldedIDs(tv)
-	logs := logIDs(st, "t")
-	var shown []string
-	for _, id := range logs {
+	for _, id := range logIDs(st, "t") {
 		if !folded[id] {
-			shown = append(shown, id)
+			t.Fatalf("log %s shown: %v", id, foldShape(tv))
 		}
-	}
-	if !reflect.DeepEqual(shown, logs[len(logs)-keptLogs:]) {
-		t.Fatalf("shown logs %v", shown)
-	}
-	facts := collectStreamFacts(st.Topics[0])
-	if !reflect.DeepEqual(facts.LatestLogs, logs[len(logs)-keptLogs:]) {
-		t.Fatalf("facts latest logs %v", facts.LatestLogs)
 	}
 }
 
@@ -285,11 +362,53 @@ func TestReplyCardMarkup(t *testing.T) {
 	mustApply(t, st, replyXML("", "plain"))
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"})))
 	wantAll(t, out, `<div class="wb-reply"><span class="evi lead" title="Reply">L</span><span class="rat"><time class="entry-at"`,
-		`<div class="wb-rabout"><svg class="wb-rqi"`, `<span class="wb-raq">Why &lt;b&gt;this&lt;/b&gt;?</span>`,
+		`<div class="wb-rabout"><svg class="wb-rqi"`, `<span class="wb-raq" title="Why &lt;b&gt;this&lt;/b&gt;?">Why &lt;b&gt;this&lt;/b&gt;?</span>`,
 		`<div class="wb-rbody md"><p>First <strong>bold</strong> `, `data-kind="topic"`, `<li>one</li>`,
 		`<div class="wb-reply wb-noabout">`)
 	wantNone(t, out, `<script>x`, `<b>this`, "오너 질의")
 	if folded := foldedIDs(topicView(t, st, LayoutFull, "a")); len(folded) > 0 && folded[lastReply(t, st).ID] {
 		t.Fatal("reply folded")
+	}
+}
+
+// The board JSON projection records a run row as one entry: every member it
+// folds (several coalesced ask articles included) names the run, and none of
+// them stays in the topic's entry order.
+func TestFoldBarProjectionFactsCoverMembers(t *testing.T) {
+	st := &State{}
+	mustApply(t, st, `<wb:topic name="t"><wb:log>before</wb:log><wb:add class="technical"><wb:title>One</wb:title></wb:add><wb:add class="technical"><wb:title>Two</wb:title></wb:add></wb:topic>`)
+	mustApply(t, st, `<wb:answer id="1" value="yes">owner words</wb:answer>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>after</wb:log></wb:topic>`)
+	// One live batch, so every row is a projected node rather than a gap.
+	for i := range st.Topics[0].Entries {
+		st.Topics[0].Entries[i].Seq = st.Seq
+	}
+	_, b, err := ProjectBoard(BuildView(st, ViewInput{ReplyID: "fixture", Location: time.UTC}), BoardJSONReuse{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range b.Topics {
+		order := map[string]bool{}
+		for _, id := range topic.EntriesOrder {
+			order[id] = true
+			if topic.Entries[id].Fold != "" {
+				t.Fatalf("folded member %s left in entry order %v", id, topic.EntriesOrder)
+			}
+		}
+		asks := 0
+		for id, fact := range topic.Entries {
+			if fact.Fold == "" {
+				continue
+			}
+			if !order[fact.Fold] || !strings.HasPrefix(fact.Fold, "system:") {
+				t.Fatalf("member %s names unknown run %q", id, fact.Fold)
+			}
+			if fact.Item != "" {
+				asks++
+			}
+		}
+		if asks < 2 {
+			t.Fatalf("ask members without run facts: %d, order %v", asks, topic.EntriesOrder)
+		}
 	}
 }

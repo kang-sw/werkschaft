@@ -21,6 +21,10 @@ type curlNetwork struct {
 	proxy     func(*http.Request) (*url.URL, error)
 	transport func(*http.Transport) http.RoundTripper
 	observe   func(*http.Response)
+	// managedDestination reports whether an unmanaged redirect hop names a
+	// stored HTTP auth slot's host or alias (HTTPAuth.managedDestination).
+	// Nil refuses every unmanaged redirect (fail closed).
+	managedDestination func(*url.URL) bool
 }
 
 func defaultCurlNetwork() curlNetwork {
@@ -147,7 +151,7 @@ func (n curlNetwork) client(selfPort int, session CurlSession, managed bool, res
 			if curlValidateURL(req.URL) != nil {
 				return errCurlTarget
 			}
-			if _, ok := curlManagedDomains[strings.ToLower(req.URL.Hostname())]; ok {
+			if n.managedDestination == nil || n.managedDestination(req.URL) {
 				return errors.New("HTTP redirects to managed providers require a separate authorized request")
 			}
 			if _, _, err := n.resolve(req.Context(), req.URL.Hostname(), curlURLPort(req.URL), selfPort); err != nil {

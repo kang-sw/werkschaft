@@ -1,8 +1,11 @@
 package wsagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -125,6 +128,11 @@ func TestCodexInstalledAcceptance(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": result})
 	}))
 	defer server.Close()
+	codexHome := codexHomeFromEnv(os.Environ())
+	if !filepath.IsAbs(codexHome) {
+		t.Fatal("unresolved CODEX_HOME")
+	}
+	started := time.Now()
 	h.startAt(server.URL)
 	id := h.lead(BackendCodex, LeadOptions{Effort: "low", PermissionMode: "read-only"}).ID
 	t.Cleanup(func() { _, _ = h.runner.CloseConversation(id) })
@@ -214,6 +222,8 @@ func TestCodexInstalledAcceptance(t *testing.T) {
 	if second.SessionID != first.SessionID || second.MCPToken == first.MCPToken || second.HolderID == first.HolderID {
 		t.Fatal("resume did not preserve thread identity and refresh transport credentials")
 	}
+	// Neither launch's bearer may show up in what the CLI printed or wrote.
+	capture.assertNoTokens(t, codexHome, first.SessionID, started, first.MCPToken, second.MCPToken)
 	models, efforts, err := (CodexBackend{}).Choices(context.Background())
 	if err != nil || len(models) == 0 || len(efforts) == 0 {
 		t.Fatalf("installed model/list choices: %d models %v efforts: %v", len(models), efforts, err)
@@ -235,6 +245,9 @@ type codexLiveCapture struct {
 	mu      sync.Mutex
 	lines   []string
 	invalid bool
+	// raw keeps the unsanitized output of both streams, in memory only, for
+	// the credential search. It is never saved or printed.
+	raw map[string]*bytes.Buffer
 }
 
 func (c *codexLiveCapture) Input(id string, data []byte, eof bool) error {
@@ -243,8 +256,83 @@ func (c *codexLiveCapture) Input(id string, data []byte, eof bool) error {
 }
 
 func (c *codexLiveCapture) HolderEvent(_ string, event wsholder.Event) {
-	if event.Event == "output" && event.Stream == "stdout" {
+	if event.Event != "output" {
+		return
+	}
+	c.mu.Lock()
+	if c.raw == nil {
+		c.raw = map[string]*bytes.Buffer{}
+	}
+	if c.raw[event.Stream] == nil {
+		c.raw[event.Stream] = &bytes.Buffer{}
+	}
+	c.raw[event.Stream].Write(event.Data)
+	c.mu.Unlock()
+	if event.Stream == "stdout" {
 		c.record("", event.Data)
+	}
+}
+
+// assertNoTokens searches the holder's stdout and stderr, and every file under
+// home written since the run began, including the thread's rollout.
+func (c *codexLiveCapture) assertNoTokens(t *testing.T, home, thread string, since time.Time, tokens ...string) {
+	t.Helper()
+	search := func(where string, data []byte) {
+		for i, token := range tokens {
+			if token == "" {
+				t.Fatalf("launch %d has no token to search for", i+1)
+			}
+			if bytes.Contains(data, []byte(token)) {
+				t.Errorf("%s holds the session token of launch %d", where, i+1)
+			}
+		}
+	}
+	c.mu.Lock()
+	for stream, data := range c.raw {
+		search(stream, data.Bytes())
+	}
+	if c.raw["stdout"] == nil {
+		t.Error("no captured stdout to search")
+	}
+	c.mu.Unlock()
+	// The home may be a symlink, which WalkDir would not enter.
+	root, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollouts := 0
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		info, err := entry.Info()
+		if errors.Is(err, fs.ErrNotExist) || err == nil && info.ModTime().Before(since) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if strings.HasSuffix(path, ".jsonl") && strings.Contains(path, thread) {
+			rollouts++
+		}
+		search(path, data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rollouts == 0 {
+		t.Error("the thread's rollout was not searched")
 	}
 }
 

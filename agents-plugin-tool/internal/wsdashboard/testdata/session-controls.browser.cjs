@@ -1,23 +1,27 @@
 // Run by TestSessionControlsBrowser against an isolated page fixture.
-// argv: <base> <shots dir|"">
+// argv: <base> <shots dir|""> <desktop|phone>
 // Exercises the shared Layout B session controls console across the composer
 // popover and rail right-click menu with synchronized live state, hold-to-
 // confirm whiteboard-only gestures (500ms ON / 1500ms OFF and cancellation),
 // sidecar gating and busy state, hiring, restart badges, Stop now, and cleanup.
+// Live Sidecar, workflow mode, mode reset and banner Apply need a 500ms hold.
+// Delegation, its reset and New Session draft changes take one click.
+// The same holds then run by touch at phone size (session-controls-touch.cjs).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { hold } = require('./hold-gestures.cjs');
-const [base, shots] = process.argv.slice(2);
+const { runPhoneTouch } = require('./session-controls-touch.cjs');
+const [base, shots, pass] = process.argv.slice(2);
 
 const LEVELS = ['read-only', 'workdir-write', 'full'];
 const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true,
     whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true,
-    user_message_pre_router: true,
+    user_message_pre_router: true, workflow_mode: true, workflow_prefer_subagent: true,
     // Realistic remote support: os is omitempty, so one profile omits it.
     computer_use_remote_access: true,
     computer_use_remote_profiles: [{ name: 'wsl-build', host: 'pc.lan', os: 'windows' }, { name: 'mac-mini', host: 'mini.lan' }],
@@ -37,8 +41,87 @@ const OFF_TITLE = '1.5초간 눌러 화이트보드 전용 끄기';
 const SIDECAR_BUSY = '세션과 보드가 유휴 상태일 때까지 기다리세요.';
 const RESTART_BADGE = '재시작 필요';
 const STOP_NOW = '지금 중지';
+const HOLD_HINT = '길게 눌러 실행';
+const SIDECAR_SEL = '[data-surface="composer"] [data-control="whiteboardSidecar"]';
+const RAIL_SIDECAR_SEL = '[data-surface="rail"] [data-control="whiteboardSidecar"]';
+const APPLY_SEL = '[data-workflow-mode-banner] button[data-wm-act="apply"]';
+const APPLY_PATH = '/agents/livesession/apply-workflow-mode';
+const WORKFLOW_PATH = '/agents/livesession/workflow-settings';
+const WORKFLOW_WRITES = [
+  { workflow_mode: 'vanilla' }, { workflow_prefer_subagent: 'off' },
+  { workflow_mode: '' }, { workflow_prefer_subagent: '' }
+];
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
+
+// Both passes drive the same live composer, with real mouse or touch input.
+// The banner takes its state from a fresh agent read after each write.
+async function workflowCase(frame, S, tap, holdMode) {
+  const panel = '[data-surface="composer"] ';
+  const mode = panel + '[data-control="workflowMode"]';
+  const vanilla = mode + ' [data-workflow-mode="vanilla"]';
+  const wsflow = mode + ' [data-workflow-mode="wsflow"]';
+  const resetMode = panel + '[data-workflow-reset="mode"]';
+  const posture = panel + '[data-control="workflowPreferSubagent"]';
+  const resetPosture = panel + '[data-workflow-reset="posture"]';
+  const banner = frame.locator('[data-workflow-mode-banner]');
+  const hint = frame.locator('.d-hold-reject-badge');
+  const otherWrites = () => [...S.posts, ...S.boardPosts, ...S.preRouterPosts];
+  const before = otherWrites();
+
+  async function checkControls(overridden) {
+    await frame.locator(wsflow + '[aria-pressed="' + !overridden + '"]').waitFor();
+    await frame.locator(vanilla + '[aria-pressed="' + overridden + '"]').waitFor();
+    await frame.locator(posture + '[aria-checked="' + !overridden + '"]:enabled').waitFor();
+    for (const selector of [resetMode, resetPosture]) {
+      const reset = frame.locator(selector + (overridden ? ':enabled' : ':disabled'));
+      await reset.waitFor();
+      assert.doesNotMatch(await reset.textContent(), /\bjs\.|\{0\}/, 'workspace default must be localized');
+    }
+    for (const group of [mode, panel + '.d-sc-workflow-posture']) {
+      assert.equal(await frame.locator(group + ' .d-sc-workflow-override').isVisible(), overridden, group);
+    }
+  }
+
+  await checkControls(false);
+  assert.equal(await banner.count(), 0);
+  for (const reset of [false, true]) {
+    const target = reset ? 'wsflow' : 'vanilla';
+    const selector = reset ? resetMode : vanilla;
+    const prior = WORKFLOW_WRITES.slice(0, reset ? 2 : 0);
+    await tap(selector);
+    await hint.waitFor();
+    assert.equal(await hint.textContent(), HOLD_HINT);
+    await frame.locator(selector).blur();
+    await hint.waitFor({ state: 'detached' });
+    assert.deepEqual(S.workflowPosts, prior, 'short press cannot change mode');
+    if (reset && shots) {
+      await frame.locator(panel + '.d-sc-workflow').scrollIntoViewIfNeeded();
+      await frame.page().screenshot({ path: out('workflow-' + pass + '-ko-dark.png') });
+    }
+    await holdMode(selector, prior);
+    await frame.locator(APPLY_SEL + ':disabled').waitFor();
+    assert.equal(await banner.getAttribute('data-workflow-mode-effective'), target);
+    assert.equal(await frame.locator(reset ? wsflow : vanilla).getAttribute('aria-pressed'), 'true');
+    assert.equal(await frame.locator(posture).getAttribute('aria-checked'), String(!reset), 'changing mode preserves posture');
+    assert.equal(await banner.getAttribute('data-workflow-mode-applied'), reset ? 'vanilla' : 'wsflow');
+    assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES.slice(0, prior.length + 1));
+    assert.deepEqual(S.applyPosts, [], 'the panel already queued rotation');
+
+    // Finish rotation in the fixture. The posture write triggers another
+    // authoritative read, which must retire the stale banner without Apply.
+    S.state.workflow_mode_applied = target;
+    delete S.state.workflow_mode_stale;
+    delete S.state.compacting;
+    await tap(reset ? resetPosture : posture);
+    await checkControls(!reset);
+    await banner.waitFor({ state: 'detached' });
+    assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES.slice(0, prior.length + 2));
+  }
+  assert.deepEqual(otherWrites(), before, 'workflow writes bypass ordinary settings');
+  assert.deepEqual(S.applyPosts, [], 'no automatic Apply requests');
+  console.log(pass + ' workflow-settings ' + JSON.stringify(S.workflowPosts));
+}
 
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -54,6 +137,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         model: 'claude-opus-4-7', effort: 'high', permission_mode: 'auto', active_mode: 'auto',
         permission_level: 'workdir-write', permission_source: 'explicit', permission_enforcement: 'partial',
         can_control: true, status: 'idle', process: true, safe_stop: true,
+        workflow_mode_applied: 'wsflow', workflow_mode_effective: 'wsflow', workflow_mode_workspace: 'wsflow',
+        workflow_prefer_subagent: 'on', workflow_prefer_subagent_workspace: 'on',
         whiteboard_only: false, whiteboard_only_rev: 1,
         user_message_pre_router: false, user_message_pre_router_rev: 1,
         whiteboard_sidecar: false, whiteboard_sidecar_busy: false,
@@ -68,10 +153,12 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       },
       hiring: { enabled: false, hired: false, locked: '' },
       preRouterStatus: 0,
-      posts: [], boardPosts: [], preRouterPosts: []
+      posts: [], boardPosts: [], preRouterPosts: [],
+      workflowPosts: [], applyPosts: [], applyGate: null
     };
     const posts = S.posts, boardPosts = S.boardPosts, preRouterPosts = S.preRouterPosts;
-    await context.route('**/*', async route => {
+    const sidecarPosts = () => posts.filter(item => 'whiteboard_sidecar' in item.body).map(item => item.body);
+    const serve = async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== base) return route.abort();
       const p = url.pathname, m = req.method();
@@ -82,6 +169,13 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         return route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } });
       }
       if (p === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: PLUGINS } });
+      if (p === '/api/http-auth/slots') {
+        const slots = Array.from({ length: 9 }, (_, i) => ({
+          id: 'immutable-' + i, slot: i === 8 ? 'other' : 'match-' + i,
+          target_url: 'https://api.example.org/' + i, auth_method: 'bearer', visibility: 'explicit-grant'
+        }));
+        return route.fulfill({ json: { slots } });
+      }
       if (p === '/agents/livesession' && m === 'GET') return route.fulfill({ json: S.state });
       if (p === '/agents/boardsession' && m === 'GET') return route.fulfill({ json: S.child });
       if (p === '/agents/livesession/settings' && m === 'POST') {
@@ -130,6 +224,31 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         else delete S.state.computer_use_remote_access_effective;
         return route.fulfill({ json: S.state });
       }
+      if (p === WORKFLOW_PATH && m === 'POST') {
+        const body = req.postDataJSON();
+        S.workflowPosts.push(body);
+        const st = S.state;
+        if ('workflow_mode' in body) {
+          const target = body.workflow_mode || st.workflow_mode_workspace;
+          st.workflow_mode_effective = target;
+          st.workflow_mode_session_override = !!body.workflow_mode;
+          st.workflow_mode_stale = st.compacting = true;
+          return route.fulfill({ json: { ok: true, workflow_mode: {
+            status: 'queued', from_mode: st.workflow_mode_applied, to_mode: target
+          } } });
+        }
+        st.workflow_prefer_subagent = body.workflow_prefer_subagent || st.workflow_prefer_subagent_workspace;
+        st.workflow_prefer_subagent_session_override = !!body.workflow_prefer_subagent;
+        return route.fulfill({ json: { ok: true, workflow_prefer_subagent: st.workflow_prefer_subagent } });
+      }
+      if (m === 'POST' && (p === '/api/config/set' || p === '/api/config/reset')) {
+        throw new Error('unexpected workflow config write: ' + p);
+      }
+      if (p === APPLY_PATH && m === 'POST') {
+        S.applyPosts.push(req.postDataJSON());
+        await S.applyGate;
+        return route.fulfill({ json: { ok: true, status: 'already_applied' } });
+      }
       if (p === '/s/livesession/whiteboard-only' && m === 'POST') {
         const body = req.postDataJSON();
         boardPosts.push({ path: p, body });
@@ -153,7 +272,15 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         return route.fulfill({ json: S.hiring });
       }
       return route.continue();
-    });
+    };
+    if (pass === 'phone') {
+      await context.close();
+      await runPhoneTouch({ base, shots, S, serve, APPLY_PATH, workflowCase });
+      assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late phone workflow writes');
+      console.log('session controls phone touch QA passed');
+      return;
+    }
+    await context.route('**/*', serve);
 
     const page = await context.newPage();
     applyDefaultTimeouts(page);
@@ -271,6 +398,37 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       }, geo.parentPoints);
       assert.deepEqual(blocked, [], `${label}: panel must not be covered by parent overlays`);
     }
+    // Stops an armed hold half way for inspection: the 500ms confirm timer is
+    // withheld and the fill animation paused, so a slow screenshot cannot race
+    // the confirmation. Leaving the control then cancels without confirming.
+    async function inspectMidHold(scope, selector, inspect) {
+      const button = scope.locator(selector), owner = button.page();
+      await scope.evaluate(() => {
+        const original = window.setTimeout;
+        window.setTimeout = (fn, delay, ...args) => delay === 500 ? 0 : original.call(window, fn, delay, ...args);
+        window.holdRestore = () => { window.setTimeout = original; delete window.holdRestore; };
+      });
+      try {
+        await button.hover();
+        await owner.mouse.down();
+        await waitAttr(scope, selector, 'data-hold-state', 'holding');
+        const fill = await button.evaluate(el => {
+          const animation = el.getAnimations({ subtree: true })
+            .find(a => a.effect.target === el && a.effect.pseudoElement === '::before');
+          animation.pause();
+          animation.currentTime = 250;
+          return new DOMMatrix(getComputedStyle(el, '::before').transform).a;
+        });
+        assert.ok(fill > .3 && fill < .7, `${selector} fill is half way: ${fill}`);
+        await inspect(button);
+        const box = await button.boundingBox();
+        await owner.mouse.move(box.x + box.width / 2, box.y + box.height + 8);
+        await waitAttr(scope, selector, 'data-hold-state', null);
+        await owner.mouse.up();
+      } finally {
+        await scope.evaluate(() => window.holdRestore());
+      }
+    }
     // The rail popover overlaps the frame; dispatch click on covered composer
     // controls so the shared live owner path runs without moving focus.
     async function activate(locator) {
@@ -283,16 +441,122 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       await frame.locator('#session-controls-popover [data-control="convHistory"]:not([disabled])').waitFor();
       return panel;
     }
+    const checkedWidths = new Set();
+    async function fitsViewport(locator) {
+      const fit = await locator.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
+          r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
+      });
+      assert.ok(fit, String(locator) + ' fits the viewport without horizontal overflow');
+    }
+    async function checkHelp(pop) {
+      assert.equal(await pop.locator('button button, [title], [aria-description]').count(), 0);
+      const toggle = pop.locator('[data-control="dashboardControl"]');
+      const row = toggle.locator('..');
+      const q = row.locator('.lmenu-q'), tip = row.locator('[role="tooltip"]');
+      assert.equal(await q.getAttribute('aria-describedby'), await tip.getAttribute('id'));
+      await q.hover();
+      await tip.waitFor();
+      await fitsViewport(tip);
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'hidden' });
+      assert.ok(await pop.isVisible());
+      await page.mouse.move(0, 0);
+      await toggle.focus();
+      await page.keyboard.press('Shift+Tab');
+      await tip.waitFor();
+      assert.ok(await q.evaluate(el => el.matches(':focus-visible')));
+      await q.click();
+      await page.mouse.move(0, 0);
+      await fitsViewport(tip);
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'hidden' });
+      assert.ok(await pop.isVisible());
+    }
+    async function checkCurlEscape(panel) {
+      const expand = panel.locator('.d-sc-curl-expand');
+      await expand.click();
+      const filter = panel.locator('.d-sc-curl-filter');
+      await filter.fill('match');
+      const rows = panel.locator('.d-sc-curl-list .d-sc-row:visible');
+      assert.equal(await rows.count(), 8);
+      const first = rows.first(), tip = first.locator('[role="tooltip"]');
+      await first.locator('.lmenu-q').hover();
+      await tip.waitFor();
+      assert.equal(await tip.textContent(), 'immutable-0');
+      await fitsViewport(tip);
+      assert.ok(await tip.evaluate(el => {
+        const list = el.closest('.d-sc-curl-list');
+        const box = el.getBoundingClientRect();
+        const bounds = list.getBoundingClientRect();
+        if (box.top >= bounds.top || list.scrollHeight <= list.clientHeight) return false;
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          if (getComputedStyle(p).maskImage !== 'none') return false;
+        }
+        return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the fixed slot ID is unobstructed above the scrolling list');
+
+      // Keep focus in the search field while the tooltip is hovered. These
+      // real keys go through the rail window capture listener first.
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'hidden' });
+      assert.ok(await panel.isVisible());
+      assert.equal(await filter.inputValue(), 'match');
+      await page.keyboard.press('Escape');
+      assert.ok(await panel.isVisible());
+      assert.equal(await filter.inputValue(), '');
+      assert.ok(await filter.evaluate(el => document.activeElement === el));
+      assert.equal(await rows.count(), 9);
+      await expand.click();
+    }
     async function openRail() {
+      const width = page.viewportSize().width;
+      const audit = !checkedWidths.has(width);
+      const issues = [];
+      const onConsole = msg => { if (msg.type() === 'error') issues.push(msg.text()); };
+      const onError = err => issues.push(err.message);
+      if (audit) {
+        page.on('console', onConsole);
+        page.on('pageerror', onError);
+      }
       if (!(await page.locator('html').evaluate(el => el.classList.contains('rail-open')))) {
         await page.locator('#railbtn').click();
       }
       const row = page.locator('.rail .rs[data-rid="livesession"] .rl');
       await row.waitFor({ state: 'visible' });
       await row.click({ button: 'right' });
+      const quick = page.locator('.rpop.rmenu:not([hidden])');
+      const launch = quick.locator('.lmenu-open-console');
+      await launch.waitFor();
+      assert.equal(await quick.locator('.d-session-controls, .lmenu-setup, [title], [aria-description]').count(), 0);
+      assert.equal(await quick.locator('.spact[data-safe]').count(), 1);
+      const original = await page.locator('html').getAttribute('data-theme');
+      if (audit) for (const theme of ['dark', 'light']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+        await fitsViewport(quick);
+      }
+      await launch.click();
+      await quick.waitFor({ state: 'hidden' });
       const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('[data-surface="rail"]') });
       await pop.waitFor({ state: 'visible' });
       await pop.locator('[data-surface="rail"] [data-control="dashboardControl"]:not([disabled])').waitFor();
+      if (audit) {
+        for (const theme of ['light', 'dark']) {
+          await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+          await fitsViewport(pop);
+          await checkHelp(pop);
+        }
+        await page.evaluate(theme => {
+          if (theme === null) document.documentElement.removeAttribute('data-theme');
+          else document.documentElement.dataset.theme = theme;
+        }, original);
+        page.off('console', onConsole);
+        page.off('pageerror', onError);
+        assert.deepEqual(issues, [], 'menu and console console.error or pageerror');
+        checkedWidths.add(width);
+        console.log('menu, console and tooltip passed at ' + width + 'px in light and dark, zero errors');
+      }
       return pop;
     }
     async function waitRailDrawerClosed() {
@@ -337,6 +601,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     const trigger = frame.locator('#session-controls-trigger');
     await trigger.waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#wbonly').count(), 0, 'standalone #wbonly is retired');
+    assert.equal(await trigger.getAttribute('title'), null);
     assert.equal(await trigger.getAttribute('data-wbonly'), '0');
     assert.equal(await trigger.getAttribute('data-pre-router'), '0');
     assert.equal(await trigger.getAttribute('data-pre-router-rev'), '1');
@@ -347,15 +612,16 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await frame.locator('#session-controls-trigger').getAttribute('aria-expanded'), 'true');
     assert.equal(await composer.getAttribute('role'), 'dialog');
     assert.match(await composer.locator('.d-sc-heading-text').textContent(), /세션 컨트롤 콘솔/);
+    assert.equal(await composer.locator('button button, [title], [aria-description]').count(), 0);
     const preCard = composer.locator('[data-control="userMessagePreRouter"]');
     await preCard.waitFor({ state: 'visible' });
     const prePlacement = await composer.evaluate(el => {
       const modes = el.querySelectorAll('.d-sc-column')[0];
-      const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+      const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]')?.parentElement;
       return {
         last: !!row && modes.lastElementChild === row,
         label: row && row.querySelector('.d-sc-name') ? row.querySelector('.d-sc-name').textContent : '',
-        hint: row && row.querySelector('.d-sc-hint') ? row.querySelector('.d-sc-hint').textContent : ''
+        hint: row && row.querySelector('.lmenu-tooltip') ? row.querySelector('.lmenu-tooltip').textContent : ''
       };
     });
     assert.equal(prePlacement.last, true, 'pre-router card sits at the bottom of the left modes column');
@@ -407,6 +673,16 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       return !!r && r.width <= 600 && r.right <= innerWidth + 1;
     });
     await waitFrames(frame, 2);
+    await workflowCase(frame, S, selector => frame.locator(selector).click(), async (selector, prior) => {
+      const button = frame.locator(selector);
+      await button.hover();
+      await page.mouse.down();
+      await waitAttr(frame, selector, 'data-hold-state', 'ready');
+      assert.equal(await button.evaluate(el => el.style.getPropertyValue('--d-hold-dur')), '500ms');
+      assert.deepEqual(S.workflowPosts, prior, 'no mode change before release');
+      await page.mouse.up();
+    });
+
     // Pre-router toggles independently while whiteboard-only stays OFF.
     await frame.waitForFunction(() => {
       const el = document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]');
@@ -435,6 +711,10 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       return !!el && !el.disabled;
     });
     assert.equal(await hiring.getAttribute('aria-checked'), 'false');
+    async function checkRowAlignment(child, parent) {
+      const right = el => el.getBoundingClientRect().right;
+      assert.equal(await child.evaluate(right), await parent.evaluate(right), 'sub-row right edge');
+    }
     const extChat = await waitRow(frame, 'composer', 'extChat');
     await extChat.click();
     await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="extChat"]').getAttribute('aria-expanded') === 'true');
@@ -442,12 +722,15 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     const slackPlugin = composer.locator('[data-plugin-id="slack"]');
     await mockPlugin.waitFor({ state: 'visible' });
     await slackPlugin.waitFor({ state: 'visible' });
-    assert.match(await slackPlugin.locator('.d-sc-hint').textContent(), /중지됨/);
+    await checkRowAlignment(slackPlugin, extChat);
+    assert.match(await slackPlugin.locator('..').locator('.d-sc-hint').textContent(), /중지됨/);
 
     // Open the rail right-click menu and verify the shared live owner mirrors both ways.
     let railPop = await openRail();
     let rail = railPop.locator('[data-surface="rail"]');
     await waitRow(page, 'rail', 'dashboardControl');
+    await rail.locator('[data-workflow-mode="wsflow"][aria-pressed="true"]').waitFor();
+    await waitChecked(page, 'rail', 'workflowPreferSubagent', true);
     const railPre = rail.locator('[data-control="userMessagePreRouter"]');
     await railPre.waitFor({ state: 'visible' });
     await waitChecked(page, 'rail', 'userMessagePreRouter', true);
@@ -512,6 +795,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await waitChecked(page, 'rail', 'curlAccess', true);
     assert.equal(await composer.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
     assert.equal(await rail.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
+    await checkCurlEscape(rail);
 
     const hireResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/hiring');
     await activate(hiring);
@@ -529,7 +813,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       assert.equal(await surface.locator('[data-restart="extChat"]').textContent(), RESTART_BADGE);
       assert.equal(await surface.locator('[data-restart="computerUse"]').textContent(), RESTART_BADGE);
       assert.equal(await surface.locator('[data-stop="dashboardControl"]').textContent(), STOP_NOW);
-      assert.equal(await surface.locator('[data-stop="convHistory"]').getAttribute('data-safe'), '1');
+      assert.equal(await surface.locator('[data-stop]').count(), 1);
+      assert.equal(await surface.locator('[data-stop]').getAttribute('data-safe'), '1');
     }
 
     // Remote Computer Use: a pick only selects, enable and rebind send the
@@ -543,9 +828,9 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       assert.equal(await surface.locator('[data-remote-profile][aria-checked="true"]').count(), 0, 'two profiles: none preselected');
       assert.equal(await surface.locator('[data-restart="computerUseRemote"]').count(), 0);
     }
-    assert.match(await rail.locator('[data-remote-profile="wsl-build"]').textContent(), /pc\.lan · windows/);
-    assert.match(await rail.locator('[data-remote-profile="mac-mini"]').textContent(), /mini\.lan/);
-    assert.doesNotMatch(await rail.locator('[data-remote-profile="mac-mini"]').textContent(), /undefined|null/);
+    assert.match(await rail.locator('[data-remote-profile="wsl-build"]').locator('..').textContent(), /pc\.lan · windows/);
+    assert.match(await rail.locator('[data-remote-profile="mac-mini"]').locator('..').textContent(), /mini\.lan/);
+    assert.doesNotMatch(await rail.locator('[data-remote-profile="mac-mini"]').locator('..').textContent(), /undefined|null/);
     const postsBeforePick = posts.length;
     await rail.locator('[data-remote-profile="mac-mini"]').click();
     await page.waitForFunction(() => document.querySelector('[data-surface="rail"] [data-remote-profile="mac-mini"]').getAttribute('aria-checked') === 'true');
@@ -564,7 +849,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     for (const surface of [composer, rail]) {
       await surface.locator('[data-restart="computerUseRemote"]').waitFor({ state: 'visible' });
       assert.equal(await surface.locator('[data-restart="computerUseRemote"]').textContent(), RESTART_BADGE);
-      assert.equal(await surface.locator('[data-stop="computerUseRemote"]').textContent(), STOP_NOW);
+      assert.equal(await surface.locator('[data-stop="dashboardControl"]').textContent(), STOP_NOW);
+      assert.equal(await surface.locator('[data-stop]').count(), 1);
     }
 
     const rebindResp = page.waitForResponse(settingsPost);
@@ -597,8 +883,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     // Whiteboard-only hold gestures in the live composer panel.
     const board = composer.locator('[data-control="whiteboardOnly"]');
     assert.equal(await board.getAttribute('aria-checked'), 'false');
-    assert.equal(await board.locator('.d-sc-hint').textContent(), ON_TITLE);
-    assert.equal(await board.getAttribute('title'), ON_TITLE);
+    assert.equal(await board.locator('..').locator('.d-sc-hint').textContent(), ON_TITLE);
+    assert.equal(await board.getAttribute('title'), null);
     const boardSel = '[data-surface="composer"] [data-control="whiteboardOnly"]';
     const boardPath = '/s/livesession/whiteboard-only';
 
@@ -632,26 +918,78 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.notEqual(await trigger.locator('.d-sc-dot').evaluate(el => getComputedStyle(el).display), 'none', 'dot shown while ON');
     await frame.waitForFunction(() => document.documentElement.hasAttribute('data-wb-only'));
     assert.equal(await frame.evaluate(() => localStorage.getItem('ws.dashboard.whiteboardFirst.livesession')), 'on');
-    assert.equal(await board.locator('.d-sc-hint').textContent(), OFF_TITLE);
+    assert.equal(await board.locator('..').locator('.d-sc-hint').textContent(), OFF_TITLE);
     await waitChecked(frame, 'composer', 'userMessagePreRouter', true);
     await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
     await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '4');
     assert.equal(await composer.locator('[data-restart="userMessagePreRouter"]').count(), 0, 'pre-router adds no restart badge');
     assert.equal(await composer.locator('.d-sc-restart').count(), 5, 'only the five permission restart bands exist');
     const sidecar = composer.locator('[data-control="whiteboardSidecar"]');
-    await sidecar.waitFor({ state: 'visible' });
-    await frame.waitForFunction(() => {
-      const el = document.querySelector('[data-surface="composer"] [data-control="whiteboardSidecar"]');
-      return !!el && !el.disabled;
-    });
+    const sidecarReady = () => frame.locator(SIDECAR_SEL + ':not([disabled])').waitFor();
+    await sidecarReady();
+    await checkRowAlignment(sidecar, board);
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(page, 'rail', 'whiteboardOnly', true);
+    await closeRail(railPop);
 
-    // Enable sidecar, then observe busy gating in both surfaces.
+    // Short click only shows the hold hint. Leave, blur and Escape abort an
+    // armed hold, from either hold state: 'holding' lasts only 500ms, so a
+    // loaded host may see 'ready' first. The exact POST list after the first
+    // real hold, below, also proves that none of these gestures posted late.
+    const sidecarArmed = () => frame.locator(SIDECAR_SEL + '[data-hold-state]').waitFor();
+    await sidecar.click();
+    const hint = frame.locator('.d-hold-reject-badge');
+    await hint.waitFor({ state: 'visible' });
+    assert.equal(await hint.textContent(), HOLD_HINT);
+    assert.deepEqual(sidecarPosts(), [], 'short click never posts');
+
+    await sidecar.hover();
+    await page.mouse.down();
+    await sidecarArmed();
+    const sidecarBox = await sidecar.boundingBox();
+    await page.mouse.move(sidecarBox.x + sidecarBox.width / 2, sidecarBox.y + sidecarBox.height + 8);
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
+    await page.mouse.up();
+    assert.deepEqual(sidecarPosts(), [], 'pointer leave never posts');
+    assert.equal(await hint.count(), 0, 'pointer leave is silent');
+
+    await sidecar.focus();
+    await page.mouse.move(0, 0);
+    await sidecar.hover();
+    await page.mouse.down();
+    await sidecarArmed();
+    await sidecar.blur();
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
+    await page.mouse.up();
+    assert.deepEqual(sidecarPosts(), [], 'blur never posts');
+
+    await sidecar.focus();
+    await page.keyboard.down('Space');
+    await sidecarArmed();
+    await page.keyboard.press('Escape');
+    await waitAttr(frame, SIDECAR_SEL, 'data-hold-state', null);
+    await page.keyboard.up('Space');
+    assert.deepEqual(sidecarPosts(), [], 'Escape never posts');
+    assert.equal(await composer.isVisible(), true, 'Escape during a hold leaves the panel open');
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.equal(await sidecar.getAttribute('aria-checked'), 'false');
+
+    await inspectMidHold(frame, SIDECAR_SEL, async button => {
+      if (!shots) return;
+      await page.screenshot({ path: out('hold-composer-sidecar-mid.png') });
+      await button.screenshot({ path: out('hold-composer-sidecar-mid-row.png'), animations: 'allow' });
+    });
+
+    // Hold the composer row to turn sidecar on, then observe busy gating in both surfaces.
     const sidecarResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
-    await activate(sidecar);
+    await hold(frame, SIDECAR_SEL, {
+      ready: async () => assert.deepEqual(sidecarPosts(), [], 'no POST before release')
+    });
     assert.deepEqual((await sidecarResp).request().postDataJSON(), { whiteboard_sidecar: true });
+    assert.deepEqual(sidecarPosts(), [{ whiteboard_sidecar: true }], 'one hold posts once');
+    railPop = await openRail();
+    rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(frame, 'composer', 'whiteboardSidecar', true);
     await waitChecked(page, 'rail', 'whiteboardSidecar', true);
     await frame.waitForFunction(() => document.querySelector('.d-sc-count').textContent === '6 / 7');
@@ -681,11 +1019,11 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     composer = await openComposer(trigger);
     await frame.waitForFunction(() => {
       const el = document.querySelector('[data-surface="composer"] [data-control="whiteboardSidecar"]');
-      return !!el && el.disabled && el.querySelector('.d-sc-hint')?.textContent === '세션과 보드가 유휴 상태일 때까지 기다리세요.';
+      return !!el && el.disabled && el.parentElement.querySelector('.d-sc-hint')?.textContent === '세션과 보드가 유휴 상태일 때까지 기다리세요.';
     });
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
-    assert.equal(await rail.locator('[data-control="whiteboardSidecar"] .d-sc-hint').textContent(), SIDECAR_BUSY);
+    assert.equal(await rail.locator('[data-control="whiteboardSidecar"]').locator('..').locator('.d-sc-hint').textContent(), SIDECAR_BUSY);
     assert.equal(await rail.locator('[data-control="whiteboardSidecar"]').isDisabled(), true);
 
     // Returning idle re-enables sidecar; turning it off posts its own single field.
@@ -701,12 +1039,35 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(page, 'rail', 'whiteboardSidecar', true);
+    await page.locator(RAIL_SIDECAR_SEL + ':not([disabled])').waitFor();
+    await inspectMidHold(page, RAIL_SIDECAR_SEL, async button => {
+      if (!shots) return;
+      await page.screenshot({ path: out('hold-rail-sidecar-mid.png') });
+      await button.screenshot({ path: out('hold-rail-sidecar-mid-row.png'), animations: 'allow' });
+    });
     const sidecarOffResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
-    await activate(composer.locator('[data-control="whiteboardSidecar"]'));
+    await hold(page, RAIL_SIDECAR_SEL, {
+      ready: async () => assert.deepEqual(sidecarPosts(), [{ whiteboard_sidecar: true }], 'no POST before release')
+    });
     assert.deepEqual((await sidecarOffResp).request().postDataJSON(), { whiteboard_sidecar: false });
     await waitChecked(frame, 'composer', 'whiteboardSidecar', false);
     await waitChecked(page, 'rail', 'whiteboardSidecar', false);
     await closeRail(railPop);
+
+    // Keyboard holds post once each, leaving sidecar off.
+    for (const [key, on] of [['Enter', true], ['Space', false]]) {
+      await sidecarReady();
+      const before = sidecarPosts();
+      const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
+      await hold(frame, SIDECAR_SEL, {
+        key, ready: async () => assert.deepEqual(sidecarPosts(), before, key + ' posts nothing before release')
+      });
+      assert.deepEqual((await response).request().postDataJSON(), { whiteboard_sidecar: on });
+      await waitChecked(frame, 'composer', 'whiteboardSidecar', on);
+    }
+    await sidecarReady();
+    assert.deepEqual(sidecarPosts(), [true, false, true, false].map(on => ({ whiteboard_sidecar: on })),
+      'each sidecar hold posted exactly once');
 
     // Silent OFF cancellation: leave cancels with no warning and no request.
     const board2 = composer.locator('[data-control="whiteboardOnly"]');
@@ -889,7 +1250,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     const pre404 = composer.locator('[data-control="userMessagePreRouter"]');
     await pre404.waitFor({ state: 'visible' });
     await pre404.click();
-    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.hidden === true);
+    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.parentElement.hidden === true);
     assert.equal(await frame.locator('[data-surface="composer"] .d-sc-notice').textContent(), 'pre-router unavailable');
     assert.equal(await trigger.getAttribute('data-pre-router'), '1', '404 rollback keeps the confirmed state');
     await frame.locator('[data-control="convHistory"]').press('Escape');
@@ -907,7 +1268,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await unsupTrigger.waitFor({ state: 'visible' });
     await activate(unsupTrigger);
     await unsupFrame.locator('#session-controls-popover [data-surface="composer"]').waitFor({ state: 'visible' });
-    await unsupFrame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.hidden === true);
+    await unsupFrame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.parentElement.hidden === true);
     assert.equal(await unsupFrame.locator('[data-surface="composer"] [data-control="userMessagePreRouter"]').isVisible(), false,
       'unsupported daemon hides the pre-router card');
 
@@ -922,6 +1283,116 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await page.locator('[data-surface="rail"] [data-control="userMessagePreRouter"]').count(), 0,
       'non-lead child session has no pre-router card');
 
+    // Stale lead state shows the workflow-mode mismatch banner, whose Apply
+    // button also needs a hold.
+    Object.assign(S.state, {
+      workflow_mode_applied: 'wsflow', workflow_mode_effective: 'vanilla', workflow_mode_stale: true
+    });
+    await page.goto(base + '/s/livesession');
+    await page.locator('iframe.sframe.on').waitFor();
+    const modeFrame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await modeFrame.waitForFunction(() => document.readyState === 'complete' && !!window.WsHoldConfirm);
+    const apply = modeFrame.locator(APPLY_SEL);
+    const card = modeFrame.locator('[data-workflow-mode-banner]');
+    await modeFrame.locator(APPLY_SEL + ':not([disabled])').waitFor();
+    assert.equal(await apply.getAttribute('title'), HOLD_HINT);
+    if (shots) {
+      await page.screenshot({ path: out('hold-banner-rest.png') });
+      await card.screenshot({ path: out('hold-banner-rest-card.png') });
+    }
+
+    await apply.click();
+    const applyHint = modeFrame.locator('.d-hold-reject-badge');
+    await applyHint.waitFor({ state: 'visible' });
+    assert.equal(await applyHint.textContent(), HOLD_HINT);
+    assert.deepEqual(S.applyPosts, [], 'short click never applies');
+    if (shots) await page.screenshot({ path: out('hold-banner-rejected.png') });
+
+    for (const theme of ['light', 'dark']) {
+      await modeFrame.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await inspectMidHold(modeFrame, APPLY_SEL, async button => {
+        const colors = await button.evaluate(el => {
+          const probe = el.appendChild(document.createElement('span'));
+          const resolve = value => { probe.style.background = value; return getComputedStyle(probe).backgroundColor; };
+          const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+          const luminance = (...layers) => {
+            for (const layer of layers) { ctx.fillStyle = layer; ctx.fillRect(0, 0, 1, 1); }
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), v => {
+              const c = v / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const fill = getComputedStyle(el, '::before').backgroundColor;
+          const label = luminance(resolve('var(--wb-primary-fg)'));
+          const filled = luminance(resolve('var(--wb-primary)'), fill);
+          const result = {
+            fill,
+            contrast: (Math.max(label, filled) + 0.05) / (Math.min(label, filled) + 0.05),
+            override: resolve('color-mix(in srgb, var(--wb-fg) 35%, transparent)'),
+            failure: resolve('color-mix(in srgb, var(--wb-fail, var(--rs-err)) 35%, transparent)')
+          };
+          probe.remove();
+          return result;
+        });
+        assert.equal(colors.fill, colors.override, theme + ' fill uses the primary button override');
+        assert.notEqual(colors.fill, colors.failure, theme + ' fill is not the failure color');
+        assert.ok(colors.contrast >= 4.5, `${theme} label stays readable on the fill: ${colors.contrast.toFixed(2)}:1`);
+        if (!shots) return;
+        await page.screenshot({ path: out(`hold-banner-mid-${theme}.png`) });
+        await card.screenshot({ path: out(`hold-banner-mid-${theme}-card.png`), animations: 'allow' });
+      });
+    }
+    assert.deepEqual(S.applyPosts, [], 'cancelled holds never apply');
+
+    let releaseApply;
+    S.applyGate = new Promise(resolve => { releaseApply = resolve; });
+    const applyRequest = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname === APPLY_PATH);
+    await hold(modeFrame, APPLY_SEL, {
+      ready: async () => assert.deepEqual(S.applyPosts, [], 'no POST before release')
+    });
+    await applyRequest;
+    // Back to a current mode before the daemon answers, so the re-read clears it.
+    delete S.state.workflow_mode_stale;
+    S.state.workflow_mode_applied = 'vanilla';
+    releaseApply();
+    await card.waitFor({ state: 'detached' });
+    assert.deepEqual(S.applyPosts, [{ expected_mode: 'vanilla' }], 'one hold applies exactly once');
+
+    // A New Session draft has nothing to compact: one click changes Sidecar.
+    if (!(await page.locator('html').evaluate(el => el.classList.contains('rail-open')))) {
+      await page.locator('#railbtn').click();
+    }
+    await page.locator('#rail .rnew').first().click();
+    const modal = page.locator('.rpop.ns-modal:not([hidden])');
+    await modal.waitFor();
+    await modal.evaluate(el => {
+      for (const tg of el.querySelectorAll('.ns-acc-tg[aria-expanded="false"]')) if (tg.getClientRects().length) tg.click();
+    });
+    const draftBoard = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
+    await draftBoard.waitFor();
+    assert.equal(await modal.locator('[data-surface="new"] [data-workflow-reset]').count(), 0);
+    if ((await draftBoard.getAttribute('aria-checked')) !== 'true') await draftBoard.click();
+    const draftSidecar = modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]');
+    await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"][aria-checked="true"]:not([disabled])').waitFor();
+    const postsBeforeDraftClick = posts.length;
+    await draftSidecar.click();
+    assert.equal(await draftSidecar.getAttribute('aria-checked'), 'false', 'draft sidecar changes on a single click');
+    assert.equal(await draftSidecar.getAttribute('data-hold-state'), null);
+    assert.equal(await page.locator('.d-hold-reject-badge').count(), 0, 'draft click shows no hold hint');
+    // A later POST from the same page closes the negative check.
+    const sentinel = { path: '/agents/livesession/settings', body: { sentinel: true } };
+    await page.evaluate(async ({ path, body }) => {
+      await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }, sentinel);
+    assert.deepEqual(posts.slice(postsBeforeDraftClick), [sentinel], 'a draft change posts no live setting');
+    const draft = modal.locator('[data-surface="new"]');
+    await draft.locator('[data-control="curlAccess"]:enabled').click();
+    await checkCurlEscape(draft);
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+
+    assert.deepEqual(S.workflowPosts, WORKFLOW_WRITES, 'no late desktop workflow writes');
     assert.deepEqual(errors, [], 'page errors');
     console.log('session controls console browser QA passed');
   } finally {

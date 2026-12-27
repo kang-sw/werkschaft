@@ -222,10 +222,16 @@ func (u *topicUpdates) summaries(before, after *State) []string {
 		waitingChanged := !slices.Equal(oldWaiting[t.key].Targets, waiting[t.key].Targets)
 		renamed := t.base != "" && (t.base != t.key || before.TopicLabel(t.base) != after.TopicLabel(t.key))
 		adopted := t.base != "" && !before.stemmed(t.base) && after.stemmed(t.key)
-		if len(net) == 0 && !stateChanged && !waitingChanged && !renamed && !adopted {
+		// The topic recap carries no effect (it is head text, not an event);
+		// compare it directly so a recap-only group still reports.
+		recapChanged := base.TopicRecap(t.key) != after.TopicRecap(t.key)
+		if len(net) == 0 && !stateChanged && !waitingChanged && !renamed && !adopted && !recapChanged {
 			continue
 		}
 		tags := summaryTags(t, net, base, after)
+		if recapChanged {
+			tags = append(tags, "recap")
+		}
 		if waitingChanged {
 			tags = append(tags, "waiting on")
 		}

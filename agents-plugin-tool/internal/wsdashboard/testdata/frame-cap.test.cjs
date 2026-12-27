@@ -101,7 +101,7 @@ function harness(noIO = false, opts = {}) {
   c.WsBoardSelection = selection;
   vm.createContext(c);
   const ledgerSrc = opts.ledger ? read('wb/residency-ledger.js') : '';
-  vm.runInContext(ledgerSrc + read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + ['frameShown', 'mountFrame', 'unmountFrame'].map(func).join(''), c);
+  vm.runInContext(ledgerSrc + read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + ['frameShown', 'frameUnband', 'mountFrame', 'unmountFrame'].map(func).join(''), c);
   function flush() { let left = 100; while (raf.length) { assert.ok(left--, 'no recurring idle frame'); raf.shift()(); } }
   function frame(parent = body, frameOpts) { return c.mountFrame(parent.appendChild(new El('div', { class: 'doc-frame', 'data-srcdoc': '<p>hello</p>', 'data-doc': 'd', 'data-sandbox': '' })), frameOpts); }
   const viewport = observers[0];

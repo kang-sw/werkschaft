@@ -185,4 +185,84 @@ function retentionChecks(first, current) {
   }));
 }
 
-module.exports = { assertScrollCeilings, scrollSchedulerFlushCheck, rangeVerdict, retentionChecks, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };
+// Host load ((4436)=a, (8845)). loadSample reads one os.loadavg() sample:
+// Windows has no load average (Node returns [0, 0, 0]), so it is detected by
+// platform, and a throwing or non-finite reading is unavailable. Any
+// unavailable source is a quiet host.
+function loadSample(platform, read) {
+  if (platform === 'win32') return { source: 'unavailable-win32', loadavg: null };
+  let v;
+  try { v = read(); } catch (e) { return { source: 'unavailable', loadavg: null }; }
+  if (!Array.isArray(v) || v.length < 1 || !v.every(Number.isFinite)) return { source: 'unavailable', loadavg: null };
+  return { source: 'os.loadavg', loadavg: v.slice(0, 3) };
+}
+
+// hostLoad is the busy verdict over the opted-in idle window ((8840),
+// (8841)): the larger 1-minute load of the samples taken before and after
+// the window exceeds cores * busyLoadPerCore. An unavailable sample, a
+// non-positive or non-numeric ratio, or an unknown core count makes the host
+// quiet, which keeps the strict frame-ms ceiling.
+function hostLoad(before, after, cores, busyLoadPerCore) {
+  const bad = [before, after].filter(s => !s || s.source !== 'os.loadavg' || !Array.isArray(s.loadavg) || !Number.isFinite(s.loadavg[0]));
+  const source = bad.length ? (bad[0] && typeof bad[0].source === 'string' && bad[0].source !== 'os.loadavg' ? bad[0].source : 'unavailable') : 'os.loadavg';
+  const sampled1m = bad.length ? null : Math.max(before.loadavg[0], after.loadavg[0]);
+  const ratioOk = typeof busyLoadPerCore === 'number' && Number.isFinite(busyLoadPerCore) && busyLoadPerCore > 0;
+  const coresOk = Number.isSafeInteger(cores) && cores > 0;
+  const threshold = ratioOk && coresOk ? cores * busyLoadPerCore : null;
+  return {
+    source, before: (before && before.loadavg) || null, after: (after && after.loadavg) || null, sampled1m,
+    cores: coresOk ? cores : null, busyLoadPerCore: ratioOk ? busyLoadPerCore : null, threshold,
+    busy: sampled1m !== null && threshold !== null && sampled1m > threshold,
+  };
+}
+
+// rafMsPerFrame is the normalized per-frame wall time of an idle window
+// (rafMs / raf, two decimals), null when no frame ran ((8845)).
+function rafMsPerFrame(rafMs, raf) {
+  return Number.isSafeInteger(raf) && raf > 0 && Number.isFinite(rafMs) ? Math.round(rafMs / raf * 100) / 100 : null;
+}
+
+// The one check a busy host may downgrade ((4435)=a), and the opted-in idle
+// frame checks that must still pass for it.
+const FRAME_MS_CHECK = { profile: 'optedIn', name: 'opted-in visible: frame callback ms per window' };
+const FRAME_GUARD_CHECKS = ['opted-in visible: animation stays alive', 'opted-in visible: max frame callback ms'];
+
+// frameMsDowngrade decides once, at the end of an enforced run, whether an
+// optedInFrameMsPerWindow breach becomes a warning ((4435)=a, (8843)). input:
+// { run, profiles, failureCount, load } where run is 'enforced' for a full
+// gated run (anything else: calibration, narrowed, SIGTERM-stopped), profiles
+// is report.profiles (check rows { name, ok, observed, limit } and error),
+// failureCount is failures.length and load is profiles.optedIn.idle.load.
+// It downgrades only when both profiles completed without error, the frame-ms
+// row is the sole failing row and the sole failure, the raf and maxRafMs
+// rows passed, and the sampled host load is busy. The result names the row
+// so the caller can annotate it.
+function frameMsDowngrade(input) {
+  const no = reason => ({ downgrade: false, reason });
+  const { run, profiles, failureCount, load } = input || {};
+  if (run !== 'enforced') return no('not an enforced full run: ' + run);
+  if (!profiles || !profiles.optedOut || !profiles.optedIn) return no('a profile did not run');
+  for (const [name, p] of Object.entries(profiles)) {
+    if (p.error) return no(name + ' profile aborted');
+    if (!Array.isArray(p.checks)) return no(name + ' profile has no checks');
+  }
+  const failing = Object.entries(profiles).flatMap(([profile, p]) => p.checks.filter(r => !r || r.ok !== true).map(row => ({ profile, row })));
+  if (failing.length !== 1 || failureCount !== 1) return no('failures besides the frame-ms check: ' + failing.length + ' rows, ' + failureCount + ' failures');
+  const { profile, row } = failing[0];
+  if (profile !== FRAME_MS_CHECK.profile || !row || row.name !== FRAME_MS_CHECK.name) return no('the failing check is not ' + FRAME_MS_CHECK.profile + ': ' + FRAME_MS_CHECK.name);
+  if (!Number.isFinite(row.observed) || !Number.isFinite(row.limit) || !(row.observed > row.limit)) return no('the frame-ms row is not a measured breach');
+  const rows = profiles.optedIn.checks;
+  for (const name of FRAME_GUARD_CHECKS) {
+    if (!rows.some(r => r.name === name && r.ok === true)) return no('opted-in idle check did not pass: ' + name);
+  }
+  // Re-derive the verdict from the sampled fields so a malformed load object
+  // stays quiet (strict).
+  const busy = !!load && load.busy === true && load.source === 'os.loadavg' && Number.isFinite(load.sampled1m) &&
+    Number.isFinite(load.threshold) && load.threshold > 0 && load.sampled1m > load.threshold;
+  if (!busy) return no('quiet host');
+  const reason = 'busy host: 1-minute loadavg ' + load.sampled1m + ' > ' + load.threshold + ' (' + load.cores + ' cores x ' + load.busyLoadPerCore +
+    ', ' + load.source + ' around the opted-in idle window); raf, maxRafMs and every deterministic check passed';
+  return { downgrade: true, row, warning: { profile, check: row.name, observed: row.observed, limit: row.limit, reason } };
+}
+
+module.exports = { assertScrollCeilings, scrollSchedulerFlushCheck, rangeVerdict, retentionChecks, loadSample, hostLoad, rafMsPerFrame, frameMsDowngrade, FRAME_MS_CHECK, FRAME_GUARD_CHECKS, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };

@@ -579,6 +579,8 @@ func nextTurn(queue []QueuedInput) (cmd *wsinbox.Command, inputs []QueuedInput, 
 
 // A startup slot rotation holds input in the ordinary queue while the pool
 // runs. Completion's kick retries delivery only after the new holder exists.
+// The callback runs in the loop: every pendingRotation.finish that runs
+// callbacks does so inside the conversation's loop.
 func (c *conv) holdPendingProcessStart(err error) bool {
 	if rotationPending(err) == nil {
 		return false
@@ -596,6 +598,9 @@ func (c *conv) holdPendingProcessStart(err error) bool {
 				c.live.writeSnapshot()
 				c.r.notify(c.rec.ReplyID, c.rec.Root)
 				c.settleOrRetry(TurnFailed, err.Error(), c.sendCount())
+				// As kickInput's start failure: after the settlement, so the
+				// startup scan's kick does not start this attempt again.
+				c.markFailedStart()
 			}
 		}
 		return err

@@ -65,8 +65,12 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     }
     for (const [action, marker] of [['log', 'New live log'], ['sibling', 'Sibling update']]) {
       await update(action);
-      const admitted = action === 'sibling' ? page.locator('#p2') : page;
-      await admitted.getByText(marker, { exact: true }).waitFor();
+      // A new log lands folded in a 1-line fold run, so its visible witness
+      // is the run's summary preview rather than the (hidden) log body.
+      const admitted = action === 'sibling'
+        ? page.locator('#p2').getByText(marker, { exact: true })
+        : page.locator('details.wb-lfold .wb-fpv').filter({ hasText: new RegExp('^' + marker + '$') });
+      await admitted.waitFor();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.deepEqual(await page.evaluate(() => ({
         shell: sheetProbe.shell === document.querySelector('#p1'),

@@ -669,3 +669,22 @@ test('plain platform CmdOrCtrl+R reloads a focused live native browser card once
     assert.equal(ops.filter(([op]) => op === 'reload').length, 2, platform);
   }
 });
+
+test('each card page is handed to the leave guard hook once; a throwing hook only logs', () => {
+  const attached = [];
+  const t = setup({ attachLeaveGuard: (wc) => attached.push(wc) });
+  t.open('a');
+  t.open('b');
+  assert.deepEqual(attached, t.views.map((view) => view.webContents));
+  t.run('navigate', { id: 'a', url: 'https://example.com/next' });
+  assert.equal(attached.length, 2, 'navigating an open card does not wire it again');
+
+  const failing = setup({ attachLeaveGuard: () => { throw new Error('boom'); } });
+  failing.open('a');
+  assert.deepEqual(failing.cards.ids(), ['a'], 'the card still opens');
+  assert.ok(failing.logs.some((line) => /leave guard failed: boom/.test(line)), failing.logs.join('\n'));
+
+  const plain = setup();
+  plain.open('a');
+  assert.deepEqual(plain.cards.ids(), ['a'], 'the hook is optional');
+});

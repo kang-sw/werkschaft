@@ -8,71 +8,102 @@
   // host-owned entry wrappers, never authored references or frame messages.
   // A selection outside entries retains the old topic/item-only behavior.
   function selectionMentions(range, ta, tf, text) {
-    var entries = boardQ("[data-entry]").filter(function (el) { return range.intersectsNode(el); });
-    if (!entries.length) {
-      if (boardQ(".wsv-cam-viewport").some(function (el) { return range.intersectsNode(el); })) {
-        // Read styles on live nodes: stylesheet visibility is lost in a clone.
-        // Copy only intersecting nodes, clipping text at the range endpoints.
-        var fragment = doc.createDocumentFragment(), root = range.commonAncestorContainer;
+    var start = range.startContainer, base = range.commonAncestorContainer, nodes = [];
+    if (base.nodeType === 3) base = base.parentNode;
+    // Visit only the range's own nodes: the start's ancestors and the
+    // document-order run from the start to the end. Every other board node
+    // lies wholly before or after the range, so board size adds no cost.
+    var first = start.nodeType === 1 ? start.childNodes[range.startOffset] : start;
+    if (!first) {
+      for (first = start; first && first !== base && !first.nextSibling; first = first.parentNode);
+      first = first && first !== base ? first.nextSibling : null;
+    }
+    if (first) {
+      var walk = doc.createTreeWalker(base, 5);
+      walk.currentNode = first;
+      for (var node = first; node; node = walk.nextNode()) {
+        if (node.nodeType !== 1 && node.nodeType !== 3) continue;
+        // Intersecting nodes are contiguous in document order after the start.
+        if (!range.intersectsNode(node)) { if (node === first) continue; break; }
+        nodes.push(node);
+      }
+    }
+    var startEl = start.nodeType === 1 ? start : start.parentNode;
+    // within reports a board element matching sel that intersects the range:
+    // an ancestor of the start or an element of the run.
+    function within(sel) {
+      var up = startEl && startEl.closest && startEl.closest(sel);
+      if (up && inBoard(up)) return true;
+      return nodes.some(function (n) { return n.nodeType === 1 && n.matches(sel) && inBoard(n); });
+    }
+    if (!within("[data-entry]")) {
+      if (within(".wsv-cam-viewport")) {
+        // Read styles on live nodes and copy only intersecting nodes as text,
+        // clipping text at the range endpoints.
+        var root = range.commonAncestorContainer, hidden = "script, style, template, noscript, [hidden], .wsv-cam-viewport";
         // A closed disclosure renders only its first direct summary branch.
         function closedDetailBody(node) {
           var parent = node.parentNode;
           return parent && parent.nodeType === 1 && parent.matches("details:not([open])") && node !== parent.querySelector(":scope > summary");
         }
-        function copySelected(node, parent) {
-          if (!range.intersectsNode(node) || closedDetailBody(node)) return;
+        // Rendered blocks and explicit breaks become line breaks.
+        function copySelected(node) {
+          if (!range.intersectsNode(node) || closedDetailBody(node)) return "";
           if (node.nodeType === 3) {
             var style = window.getComputedStyle(node.parentNode);
-            if (style.visibility === "hidden" || style.visibility === "collapse") return;
-            var start = node === range.startContainer ? range.startOffset : 0;
-            var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
-            parent.appendChild(doc.createTextNode(node.nodeValue.slice(start, end)));
-          } else if (node.nodeType === 1) {
-            if (node.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(node).display === "none") return;
-            var clone = node.cloneNode(false);
-            parent.appendChild(clone);
-            Array.prototype.forEach.call(node.childNodes, function (child) { copySelected(child, clone); });
+            if (style.visibility === "hidden" || style.visibility === "collapse") return "";
+            var from = node === range.startContainer ? range.startOffset : 0;
+            var to = node === range.endContainer ? range.endOffset : node.nodeValue.length;
+            return node.nodeValue.slice(from, to);
           }
+          if (node.nodeType !== 1 || node.matches(hidden) || window.getComputedStyle(node).display === "none") return "";
+          if (node.matches("br")) return "\n";
+          var inner = Array.prototype.map.call(node.childNodes, function (child) { return copySelected(child); }).join("");
+          return node.matches("p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6") ? "\n" + inner + "\n" : inner;
         }
-        // The common ancestor itself is not included by cloneContents either.
+        // The common ancestor itself is not copied, as with cloneContents.
         var ancestor = root.nodeType === 1 ? root : root.parentNode, excluded = false;
         for (var el = ancestor; el && el.nodeType === 1; el = el.parentNode) {
-          if (closedDetailBody(el) || el.matches("script, style, template, noscript, [hidden], .wsv-cam-viewport") || window.getComputedStyle(el).display === "none") { excluded = true; break; }
+          if (closedDetailBody(el) || el.matches(hidden) || window.getComputedStyle(el).display === "none") { excluded = true; break; }
         }
-        if (!excluded) Array.prototype.forEach.call(root.childNodes, function (child) { copySelected(child, fragment); });
-        // Detached textContent omits rendered block and explicit line breaks.
-        fragment.querySelectorAll("br, p, div, li, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6").forEach(function (el) {
-          el.parentNode.insertBefore(doc.createTextNode("\n"), el);
-          if (el.tagName.toLowerCase() !== "br") el.parentNode.insertBefore(doc.createTextNode("\n"), el.nextSibling);
-          else el.remove();
-        });
-        text = fragment.textContent.replace(/\n{3,}/g, "\n\n").trim();
+        var copied = excluded ? "" : Array.prototype.map.call(root.childNodes, function (child) { return copySelected(child); }).join("");
+        text = copied.split(/\n{3,}/).join("\n\n").trim();
       }
       var plain = ta === tf && mentionOf(ta.getAttribute("data-topic"), itemIdAt(range.startContainer), itemIdAt(range.endContainer), text);
       return plain ? [plain] : [];
     }
-    var base = range.commonAncestorContainer, parts = [], part = null;
-    if (base.nodeType === 3) base = base.parentNode;
-    var walk = doc.createTreeWalker(base, 4), node;
-    while ((node = walk.nextNode())) {
-      var el = selEl(node), topic = selectionContainer(el);
-      if (!topic || !inBoard(el) || !range.intersectsNode(node) || el.closest("script, style, template, [hidden], .wsv-cam-viewport")) continue;
-      if (el.getClientRects && !el.getClientRects().length) continue;
-      var start = node === range.startContainer ? range.startOffset : 0;
-      var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
-      if (end <= start) continue;
-      var entry = entryAt(node), id = entry ? entry.getAttribute("data-entry") : "", key = topic.getAttribute("data-topic");
-      if (!part || part.topic !== key || part.entry !== id) {
-        part = { topic: key, entry: id, text: "", block: null, startId: itemIdAt(node), endId: "" };
+    var parts = [], part = null, verdicts = new Map(), boardBase = inBoard(base);
+    // A text node's verdict depends only on its parent element.
+    function textVerdict(el) {
+      var topic = selectionContainer(el);
+      if (!topic || !(boardBase || inBoard(el)) || el.closest("script, style, template, [hidden], .wsv-cam-viewport")) return null;
+      if (el.getClientRects && !el.getClientRects().length) return null;
+      var entry = entryAt(el);
+      return {
+        key: topic.getAttribute("data-topic"), entry: entry ? entry.getAttribute("data-entry") : "", item: itemIdAt(el),
+        block: el.closest("p, li, div, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6")
+      };
+    }
+    for (var i = 0; i < nodes.length; i++) {
+      var text1 = nodes[i];
+      if (text1.nodeType !== 3) continue;
+      var parent = text1.parentNode, v = verdicts.get(parent);
+      if (v === undefined) { v = textVerdict(parent); verdicts.set(parent, v); }
+      if (!v) continue;
+      var from = text1 === range.startContainer ? range.startOffset : 0;
+      var to = text1 === range.endContainer ? range.endOffset : text1.nodeValue.length;
+      if (to <= from) continue;
+      if (!part || part.topic !== v.key || part.entry !== v.entry) {
+        part = { topic: v.key, entry: v.entry, text: "", block: null, startId: v.item, endId: "" };
         parts.push(part);
       }
       // Accumulate only clipped visible nodes. An enclosing Range.toString()
       // would reintroduce skipped collapsed entries, scripts, or templates.
-      var chunk = node.nodeValue.slice(start, end), block = el.closest("p, li, div, summary, article, section, pre, blockquote, h1, h2, h3, h4, h5, h6");
-      if (part.text && block !== part.block && !/\s$/.test(part.text) && !/^\s/.test(chunk)) part.text += "\n";
+      var chunk = text1.nodeValue.slice(from, to);
+      if (part.text && v.block !== part.block && !/\s$/.test(part.text) && !/^\s/.test(chunk)) part.text += "\n";
       part.text += chunk;
-      part.block = block;
-      part.endId = itemIdAt(node);
+      part.block = v.block;
+      part.endId = v.item;
     }
     return parts.map(function (p) {
       return mentionOf(p.topic, p.startId, p.endId, p.text, p.entry);
@@ -312,43 +343,51 @@
     if (cimgs) renderImgs();
   }
   function lockMention() { if (mpend) mpend.locked = true; }
+  // placeMention makes p the pending mention at once; the chip's geometry
+  // follows in the next keyed read/write phase pair (readHostMention).
   function placeMention(p) {
     if (mpend && mpend.locked && p !== mpend) return;
-    var x = p.x, y = p.y;
-    if (p.frame) {
-      if (doc.contains(p.frame)) { var fr = p.frame.getBoundingClientRect(); x += fr.left; y += fr.top; }
-      else if (p.locked) { x = p.screenX; y = p.screenY; }
-      else { hideMention(); return; }
-    }
-    if (!mbtn) {
-      mbtn = doc.createElement("div"); mbtn.className = "wbsel-chip";
-      mbtn.setAttribute("role", "group"); mbtn.setAttribute("aria-label", wsT("js.wbsel.aria"));
-      [{ action: "quote", label: wsT("js.wbsel.quote"), title: wsT("js.wbsel.quote.title") },
-       { action: "memo", label: wsT("js.wbsel.memo"), title: wsT("js.wbsel.memo.title") }].forEach(function (item) {
-        var action = item.action;
-        var button = doc.createElement("button"); button.type = "button";
-        button.setAttribute("data-wbsel-" + action, "");
-        button.textContent = item.label;
-        button.title = item.title;
-        button.addEventListener("mousedown", function (e) { e.preventDefault(); });
-        button.addEventListener("click", function () {
-          if (!mpend) return;
-          if (action === "memo") openSelectionMemo();
-          else addMention();
-        });
-        mbtn.appendChild(button);
+    if (p.frame && !doc.contains(p.frame) && !p.locked) { hideMention(); return; }
+    var stays = !!mbtn && !mbtn.hidden && p === mpend;
+    p = adoptMention(p);
+    // A chip that was hidden, or now shows another mention, stays invisible
+    // until it stands at its place.
+    if (!stays && !p.locked) mbtn.style.visibility = "hidden";
+    requestHostMention(MPLACE);
+  }
+  function ensureMentionChip() {
+    if (mbtn) return;
+    mbtn = doc.createElement("div"); mbtn.className = "wbsel-chip";
+    mbtn.setAttribute("role", "group"); mbtn.setAttribute("aria-label", wsT("js.wbsel.aria"));
+    [{ action: "quote", label: wsT("js.wbsel.quote"), title: wsT("js.wbsel.quote.title") },
+     { action: "memo", label: wsT("js.wbsel.memo"), title: wsT("js.wbsel.memo.title") }].forEach(function (item) {
+      var action = item.action;
+      var button = doc.createElement("button"); button.type = "button";
+      button.setAttribute("data-wbsel-" + action, "");
+      button.textContent = item.label;
+      button.title = item.title;
+      button.addEventListener("mousedown", function (e) { e.preventDefault(); });
+      button.addEventListener("click", function () {
+        if (!mpend) return;
+        if (action === "memo") openSelectionMemo();
+        else addMention();
       });
-      doc.body.appendChild(mbtn);
-    }
+      mbtn.appendChild(button);
+    });
+    doc.body.appendChild(mbtn);
+  }
+  // adoptMention makes p pending: a new mention replaces the old one with a
+  // copy owning its mentions and images, provisionally at its own point.
+  function adoptMention(p) {
+    ensureMentionChip();
     if (p !== mpend) {
       if (mpend) hideMention();
       p = Object.assign({}, p, { ms: validMentions(p.ms || [p.m]), rid: rid, images: (p.images || []).slice() });
+      p.screenX = p.x; p.screenY = p.y;
     }
-    p.screenX = x; p.screenY = y; mpend = p;
+    mpend = p;
     mbtn.hidden = !!p.locked;
-    var w = mbtn.offsetWidth, h = mbtn.offsetHeight;
-    mbtn.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, x + 4)) + "px";
-    mbtn.style.top = Math.max(4, Math.min(window.innerHeight - h - 4, y + 6)) + "px";
+    return p;
   }
   function openSelectionMemo() {
     var p = mpend;
@@ -410,12 +449,56 @@
     p.edit = saveMention(p, true).s;
     recomputeVoiceInput();
   }
-  function syncHostMention() {
-    mraf = 0;
-    if (mpend && mpend.locked) return;
-    var p = hostMention();
-    if (p) placeMention(p);
-    else if (mpend && !mpend.frame) hideMention();
+  // Host mention sync intents: a selection change, a scroll or resize
+  // follow, and a direct placement. Listeners only record intents; one keyed
+  // read phase per frame reads the selection and geometry, and its write
+  // phase applies them, so layout is never forced between a write and a read.
+  function requestHostMention(bits) {
+    mbits |= bits;
+    wsReadPhase(readHostMention, mjob);
+  }
+  function syncHostMention() { requestHostMention(MSYNC); }
+  // mentionPoint is where pending mention t stands on screen now: a frame's
+  // report moves with its frame, a locked one keeps its last point once its
+  // frame is gone, and an unlocked one without a frame has none (null).
+  function mentionPoint(t) {
+    if (!t.frame) return { x: t.x, y: t.y };
+    if (doc.contains(t.frame)) { var fr = t.frame.getBoundingClientRect(); return { x: t.x + fr.left, y: t.y + fr.top }; }
+    return t.locked ? { x: t.screenX, y: t.screenY } : null;
+  }
+  function readHostMention() {
+    var bits = mbits, p = mpend, locked = !!(p && p.locked), host = null, hide = false, pt = null;
+    mbits = 0;
+    if (!locked && ((bits & MSYNC) || ((bits & MFOLLOW) && p && !p.frame))) {
+      host = hostMention();
+      if (host) pt = { x: host.x, y: host.y };
+      else if (p && !p.frame) hide = true;
+    }
+    if (!host && !hide && p && (bits & (MFOLLOW | MPLACE))) {
+      pt = mentionPoint(p);
+      hide = !pt;
+    }
+    if (!host && !hide && !pt) return;
+    var size = pt && !locked && mbtn && !mbtn.hidden ? { w: mbtn.offsetWidth, h: mbtn.offsetHeight } : null;
+    var s = { bits: bits, p: p, locked: locked, host: host, hide: hide, pt: pt, size: size, vw: window.innerWidth, vh: window.innerHeight };
+    wsWritePhase(function () { writeHostMention(s); }, mjob);
+  }
+  function writeHostMention(s) {
+    // The pending mention or its lock changed since the read: read again.
+    if (mpend !== s.p || !!(mpend && mpend.locked) !== s.locked) { requestHostMention(s.bits); return; }
+    if (s.hide) { hideMention(); return; }
+    placeAt(s.host ? adoptMention(s.host) : mpend, s);
+  }
+  function placeAt(p, s) {
+    p.screenX = s.pt.x; p.screenY = s.pt.y;
+    mbtn.hidden = !!p.locked;
+    if (s.size) msize = s.size;
+    var size = p.locked ? { w: 0, h: 0 } : s.size || msize;
+    // A chip never measured yet waits invisible for the next read.
+    if (!size) { mbtn.style.visibility = "hidden"; requestHostMention(MPLACE); return; }
+    mbtn.style.left = Math.max(4, Math.min(s.vw - size.w - 4, s.pt.x + 4)) + "px";
+    mbtn.style.top = Math.max(4, Math.min(s.vh - size.h - 4, s.pt.y + 6)) + "px";
+    mbtn.style.visibility = "";
   }
   // A user save follows the composer's saved caret; restore rehydration passes
   // an explicit offset (at) so returned bundles keep their end-append order.
@@ -526,9 +609,7 @@
     else if (mpend && mpend.frame === f) hideMention();
   }
   if (cchips) {
-    doc.addEventListener("selectionchange", function () {
-      if (!mraf) mraf = requestAnimationFrame(syncHostMention);
-    });
+    doc.addEventListener("selectionchange", syncHostMention);
     // A press anywhere on this page leaves a frame's selection behind.
     doc.addEventListener("mousedown", hideSelectionActionOnOutside, true);
     doc.addEventListener("keydown", function (e) {
@@ -536,12 +617,9 @@
       if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && mpend && !mpend.locked) hideMention();
     });
     // The button follows its selection when the board scrolls or the
-    // window resizes.
+    // window resizes: the listener records the intent, the read phase reads.
     var follow = function () {
-      if (!mpend) return;
-      if (mpend.locked || mpend.frame) { placeMention(mpend); return; }
-      var p = hostMention();
-      if (p) placeMention(p); else hideMention();
+      if (mpend) requestHostMention(MFOLLOW);
     };
     window.addEventListener("scroll", follow, true);
     window.addEventListener("resize", follow);

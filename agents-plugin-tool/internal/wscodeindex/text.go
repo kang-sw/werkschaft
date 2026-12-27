@@ -71,7 +71,9 @@ var ErrTextIncomplete = errors.New("wscodeindex: text search incomplete")
 // in git's file order and line order, with Kind "text", Tier 3, and
 // Start = End = the one-based line number. A non-positive q.Limit counts
 // without rows; a larger one is clamped to maxTextLimit. q.MatchIn and
-// q.Kinds are ignored.
+// q.Kinds are ignored. q.Scope narrows git's listing through a literal
+// pathspec, and q.SkipIndexed leaves out every Indexable regular file the
+// index would read (at most maxExtractSourceBytes), uncounted and unread.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
 // collected so far, which are then lower bounds. Any other error returns
@@ -96,13 +98,51 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	}
 	s := &textScan{
 		ctx: ctx, root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
-		offset: q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
+		skipIndexed: q.SkipIndexed,
+		offset:      q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
 		br: bufio.NewReaderSize(nil, 64<<10), dirs: map[string]bool{},
 	}
 	if s.open == nil {
 		s.open = os.Open
 	}
-	g := newCodeGit(s.root, opts.Env)
+	if err := runTextGrep(ctx, s.root, opts.Env, tp, respectIgnore, q.Scope, s.consume, func() bool { return s.listed > 0 }); err != nil {
+		return nil, 0, err
+	}
+	return s.rows, s.count, s.incomplete()
+}
+
+// runTextGrep streams git grep's NUL-separated listing of the text files
+// holding tp's prefilter to consume, and maps its failures: a cancellation
+// (wrapping the context's cause), a malformed listing (errTextScan), or a
+// failed git run (textGitError). listed reports whether consume saw a file,
+// since git grep exits 1 when it lists none. A consume error of
+// wsgit.ErrStopStream stops the listing without an error. A non-empty scope
+// (a validated Query.Scope) narrows the listing to that file or directory.
+func runTextGrep(ctx context.Context, root string, env []string, tp textPattern, respectIgnore bool, scope string,
+	consume func(io.Reader) error, listed func() bool) error {
+	g := newCodeGit(root, env)
+	err := g.stream(ctx, nil, consume, textGrepArgs(tp, respectIgnore, scope)...)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		switch {
+		case errors.Is(err, errTextScan):
+			return err
+		case errors.As(err, &exit) && exit.ExitCode() == 1 && !listed():
+			// git grep exits 1 when it lists nothing.
+		case errors.As(err, &exit):
+			return &textGitError{code: exit.ExitCode(), err: err}
+		default:
+			return &textGitError{code: -1, err: err}
+		}
+	}
+	return nil
+}
+
+// textGrepArgs returns runTextGrep's git argv after the global options.
+func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 	args := []string{
 		"-c", "grep.fallbackToNoIndex=false", "-c", "grep.fullName=false",
 		"grep", "--untracked", "--no-recurse-submodules", "--no-textconv", "--no-color",
@@ -114,27 +154,19 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	if tp.fold {
 		args = append(args, "-i")
 	}
-	// -e keeps a literal that starts with '-' an operand, and the trailing
-	// -- ends options with no pathspec; -z output needs no unquoting.
+	// -e keeps a literal that starts with '-' an operand, and -- ends
+	// options (a bare -- when unscoped); -z output needs no unquoting.
 	args = append(args, "-e", tp.prefilter, "--")
-	err = g.stream(ctx, nil, s.consume, args...)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, 0, fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
+	if scope != "" {
+		// gitSafeEnv sets GIT_LITERAL_PATHSPECS=1, so the scope is matched
+		// literally (* ? [ and a leading ':' are plain runes, and no magic
+		// such as :(top) is parsed) and relative to the working directory,
+		// which is Root, the worktree's top level. git matches a pathspec as
+		// the whole path or a leading directory, so one spelling serves a
+		// file and a directory, and dir never matches dir2.
+		args = append(args, scope)
 	}
-	if err != nil {
-		var exit *exec.ExitError
-		switch {
-		case errors.Is(err, errTextScan):
-			return nil, 0, err
-		case errors.As(err, &exit) && exit.ExitCode() == 1 && s.listed == 0:
-			// git grep exits 1 when it lists nothing.
-		case errors.As(err, &exit):
-			return nil, 0, &textGitError{code: exit.ExitCode(), err: err}
-		default:
-			return nil, 0, &textGitError{code: -1, err: err}
-		}
-	}
-	return s.rows, s.count, s.incomplete()
+	return args
 }
 
 // textGitError reports a failed git grep without echoing its arguments or
@@ -177,6 +209,9 @@ type textPattern struct {
 func compileText(q Query) (textPattern, error) {
 	if q.Pattern == "" {
 		return textPattern{}, errors.New("wscodeindex: text search needs a pattern")
+	}
+	if err := validScope(q.Scope); err != nil {
+		return textPattern{}, err
 	}
 	expr := q.Pattern
 	if q.Literal {
@@ -253,10 +288,18 @@ type textScan struct {
 	root    string
 	re      *regexp.Regexp
 	include func(string) bool
-	open    func(string) (*os.File, error)
-	offset  int
-	limit   int
-	lim     textLimits
+	// skipIndexed leaves out every Indexable regular file of at most
+	// maxExtractSourceBytes, before any byte of it is read, as if Include
+	// excluded it. A larger one is never extracted, so the text tier keeps
+	// it.
+	skipIndexed bool
+	open        func(string) (*os.File, error)
+	offset      int
+	limit       int
+	lim         textLimits
+	// visit, when set, replaces scan for a file that passed every guard;
+	// SearchUsage reads files through the same guards with it.
+	visit func(rel string, f *os.File) error
 
 	br   *bufio.Reader
 	line []byte          // reused buffer for a line longer than br's buffer
@@ -315,6 +358,11 @@ func (s *textScan) file(rel string) error {
 	if !li.Mode().IsRegular() {
 		return nil
 	}
+	// The size test mirrors the index's own (lsTree, readChanged), which
+	// never maps a larger file.
+	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) {
+		return nil
+	}
 	if li.Size() > s.lim.fileBytes {
 		s.oversize++
 		return nil
@@ -335,6 +383,9 @@ func (s *textScan) file(rel string) error {
 	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
 		s.skipped++ // replaced between the check and the open
 		return nil
+	}
+	if s.visit != nil {
+		return s.visit(rel, f)
 	}
 	return s.scan(rel, f)
 }

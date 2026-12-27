@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -34,7 +35,9 @@ var liveBuilds struct {
 }
 
 func recordLiveBuildError(snap *wsdevassets.Snapshot, err error) {
-	if snap.Root == nil || err == nil {
+	// A hold is not a build failure: it clears by itself and is reported
+	// through held/hold_reason, while a recorded error would outlive it.
+	if snap.Root == nil || err == nil || errors.Is(err, wsdevassets.ErrHeld) {
 		return
 	}
 	liveBuilds.mu.Lock()
@@ -122,10 +125,16 @@ func writeDevLiteralPage(w http.ResponseWriter, status int, title, body, referre
 }
 
 // writeLiveAssetError reports only live failures; callers retain their exact
-// embedded response behavior when it returns false.
+// embedded response behavior when it returns false. A held live source
+// (wsdevassets.ErrHeld: the route has no last-good output while the tree is
+// mid Git operation or conflicted) answers 503 instead of 500.
 func writeLiveAssetError(w http.ResponseWriter, r *http.Request, snap *wsdevassets.Snapshot, err error, fullPage bool) bool {
 	if snap.Root == nil || err == nil {
 		return false
+	}
+	if errors.Is(err, wsdevassets.ErrHeld) {
+		writeLiveHoldError(w, r, err, fullPage)
+		return true
 	}
 	recordLiveBuildError(snap, err)
 	if !localViewer(r) {
@@ -133,18 +142,44 @@ func writeLiveAssetError(w http.ResponseWriter, r *http.Request, snap *wsdevasse
 	} else if !fullPage {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	} else {
-		label := "Revert live source and reload"
-		if devRecoveryKorean(r) {
-			label = "라이브 소스 복구하고 새로고침"
-		}
-		returnTo := r.URL.RequestURI()
-		if !validDevReturnTo(returnTo) {
-			returnTo = ""
-		}
-		body := "<pre>" + html.EscapeString(err.Error()) + `</pre><form method="POST" action="/dev/ems/revert"><input type="hidden" name="return_to" value="` + html.EscapeString(returnTo) + `"><button type="submit">` + label + `</button></form><p><a href="/dev/ems">Open emergency recovery</a></p>`
+		body := "<pre>" + html.EscapeString(err.Error()) + "</pre>" + liveRecoveryForm(r)
 		writeDevLiteralPage(w, http.StatusInternalServerError, "Live assets render failed", body, "no-referrer")
 	}
 	return true
+}
+
+// liveRecoveryForm is the revert-and-reload form plus the /dev/ems link
+// shared by the live failure and hold recovery pages; it returns to r's URL
+// when that is a valid return target.
+func liveRecoveryForm(r *http.Request) string {
+	label := "Revert live source and reload"
+	if devRecoveryKorean(r) {
+		label = "라이브 소스 복구하고 새로고침"
+	}
+	returnTo := r.URL.RequestURI()
+	if !validDevReturnTo(returnTo) {
+		returnTo = ""
+	}
+	return `<form method="POST" action="/dev/ems/revert"><input type="hidden" name="return_to" value="` + html.EscapeString(returnTo) + `"><button type="submit">` + label + `</button></form><p><a href="/dev/ems">Open emergency recovery</a></p>`
+}
+
+// writeLiveHoldError answers a held live source without last-good output. A
+// hold is not a build failure, so it is not recorded as last_error: status
+// readers see it through held/hold_reason, and it clears by itself once the
+// tree is clean, whereas a recorded error would outlive it.
+func writeLiveHoldError(w http.ResponseWriter, r *http.Request, err error, fullPage bool) {
+	if !localViewer(r) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "live source held", http.StatusServiceUnavailable)
+		return
+	}
+	if !fullPage {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	body := "<pre>" + html.EscapeString(err.Error()) + `</pre><p>The live source tree has a Git operation in progress or conflict markers, and this page has no last-good build to serve. It recovers automatically once the tree is clean; reload then, or revert to the embedded assets.</p>` + liveRecoveryForm(r)
+	writeDevLiteralPage(w, http.StatusServiceUnavailable, "Live source held", body, "no-referrer")
 }
 
 // Recovery must not initialize the locale asset loader, even on its first request.
@@ -199,7 +234,11 @@ func (d *Daemon) handleDevEMS(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("reverted") == "1" {
 		body = "<p>Reverted to embedded assets.</p>"
 	}
-	body += fmt.Sprintf("<dl><dt>Live source</dt><dd>%s</dd><dt>Path</dt><dd>%s</dd><dt>Generation</dt><dd>%d</dd><dt>Epoch</dt><dd>%d</dd><dt>Retiring</dt><dd>%d</dd><dt>Build</dt><dd>%s</dd></dl>", state, html.EscapeString(path), snap.Gen, status.Epoch, status.Retiring, devBuildKind(d.endpoint.Version))
+	hold := "no"
+	if status.Held {
+		hold = "held: " + status.HoldReason
+	}
+	body += fmt.Sprintf("<dl><dt>Live source</dt><dd>%s</dd><dt>Path</dt><dd>%s</dd><dt>Generation</dt><dd>%d</dd><dt>Epoch</dt><dd>%d</dd><dt>Retiring</dt><dd>%d</dd><dt>Build</dt><dd>%s</dd><dt>Held</dt><dd>%s</dd></dl>", state, html.EscapeString(path), snap.Gen, status.Epoch, status.Retiring, devBuildKind(d.endpoint.Version), html.EscapeString(hold))
 	if err := lastLiveBuildErrorFor(snap); err != nil {
 		body += fmt.Sprintf("<h2>Last live build error (generation %d)</h2><pre>%s</pre>", err.Generation, html.EscapeString(err.Message))
 	}
@@ -261,5 +300,6 @@ func (d *Daemon) devLiveSourceStatus(status wsdevassets.PublicationStatus, allow
 		"epoch": status.Epoch, "retiring": status.Retiring,
 		"build": devBuildKind(d.endpoint.Version), "swap_allowed": allowed,
 		"swap_refusal": refusal, "last_error": lastLiveBuildErrorFor(snap), "ems_url": "/dev/ems",
+		"held": status.Held, "hold_reason": status.HoldReason,
 	}
 }

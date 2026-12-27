@@ -52,10 +52,11 @@ func TestBoardHoldHeaderOverviewRailBrowser(t *testing.T) {
   <wb:add class="policy"><wb:title>Second session sole ask</wb:title><wb:option>Proceed</wb:option><wb:option>Defer</wb:option></wb:add>
 </wb:topic>
 `)
-	_, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{
+	d, base, _ := startHoldDaemonFixture(t, map[string]*wswhiteboard.BoardDB{
 		"sessone": b1,
 		"sesstwo": b2,
-	})
+	}, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
+	bindGalleryShellServices(t, d)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

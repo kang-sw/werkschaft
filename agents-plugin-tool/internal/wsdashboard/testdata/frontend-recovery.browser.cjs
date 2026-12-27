@@ -42,14 +42,28 @@ async function brokenBoot(page, authorized) {
       '<script>throw new Error("interrupted fixture token=recovery-canary")</script></head><body></body></html>' });
   }, { times: 1 });
   const accepted = kind => page.waitForResponse(r => r.url() === endpoint && r.request().postDataJSON().kind === kind);
-  const [error, boot] = await Promise.all([accepted('error'), accepted('boot'), page.goto(base + '/')]);
-  for (const response of [error, boot]) {
-    assert.equal(response.status(), 204);
-    assert.equal(response.request().method(), 'POST');
-    assert.doesNotMatch(response.request().postData(), /recovery-canary/);
+  if (authorized) {
+    const [error, boot] = await Promise.all([accepted('error'), accepted('boot'), page.goto(base + '/')]);
+    for (const response of [error, boot]) {
+      assert.equal(response.status(), 204);
+      assert.equal(response.request().method(), 'POST');
+      assert.doesNotMatch(response.request().postData(), /recovery-canary/);
+    }
+    assert.equal(error.request().postDataJSON().message, '[redacted]');
+    assert.ok(boot.request().postDataJSON().breadcrumbs.some(e => e.kind === 'error' && e.message === '[redacted]'));
+  } else {
+    const unauthorizedPosts = [];
+    const onReq = r => { if (r.url() === endpoint) unauthorizedPosts.push(r.postData()); };
+    page.on('request', onReq);
+    try {
+      await page.goto(base + '/');
+      await page.locator(banner).waitFor();
+      await page.waitForLoadState('load');
+      assert.deepEqual(unauthorizedPosts, [], 'non-local page without data-sysopen must not POST to /api/frontend-errors');
+    } finally {
+      page.off('request', onReq);
+    }
   }
-  assert.equal(error.request().postDataJSON().message, '[redacted]');
-  assert.ok(boot.request().postDataJSON().breadcrumbs.some(e => e.kind === 'error' && e.message === '[redacted]'));
   assert.equal(await page.evaluate(() => !!(window.wsI18n || window.frontendDumpTrigger || window.WsRecoveryDump)), false);
   const card = page.locator(banner);
   await card.waitFor();

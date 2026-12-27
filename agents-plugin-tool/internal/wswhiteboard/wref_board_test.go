@@ -177,7 +177,7 @@ func TestWrefSystemEventsHistoricalAndMissing(t *testing.T) {
 func TestWrefCommandBodyPassThrough(t *testing.T) {
 	for _, token := range []string{`<ws:wref q="123"/>`, `<ws:wref p="p3">paired 한글 &amp; label</ws:wref>`} {
 		t.Run(token, func(t *testing.T) {
-			command := `<wb:topic name="t"><wb:panel recap="panel">` + token + `</wb:panel><wb:log>` + token + `</wb:log><wb:add class="policy"><wb:title>` + token + `</wb:title><wb:option>` + token + `</wb:option><wb:option>other</wb:option><wb:why>` + token + `</wb:why><wb:recommend>a: ` + token + `</wb:recommend><wb:link>` + token + `</wb:link></wb:add></wb:topic>`
+			command := `<wb:topic name="t"><wb:panel title="panel">` + token + `</wb:panel><wb:log>` + token + `</wb:log><wb:add class="policy"><wb:title>` + token + `</wb:title><wb:option>` + token + `</wb:option><wb:option>other</wb:option><wb:why>` + token + `</wb:why><wb:recommend>a: ` + token + `</wb:recommend><wb:link>` + token + `</wb:link></wb:add></wb:topic>`
 			cmds := mustParse(t, command)
 			if len(cmds) != 3 {
 				t.Fatalf("enclosing boundaries: %+v", cmds)

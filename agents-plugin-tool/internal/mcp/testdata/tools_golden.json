@@ -756,7 +756,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Heavy local compute: cmd or exe+args, plus reason; no profile needed (builds, tests, installs, simulation, verification, rendering, batch compute). Light/thin ssh waits: exec.shell/run. Remote profile (exec.lock_profiles) required for sync/fetch/hold; hold runs locally, forbids sync/fetch/job_breakaway. Async wakes you; end turn. See ws/doc.",
+    "description": "Heavy local compute: cmd or exe+args plus reason; no profile needed (builds, tests, installs, simulation, verification, rendering, batch compute). Light/thin ssh waits: exec.shell/run. Sync/fetch/hold need profile (exec.lock_profiles); hold is local, no sync/fetch/job_breakaway. Async wakes you; end turn. See ws/doc.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -823,6 +823,9 @@
             "string",
             "null"
           ]
+        },
+        "race_group": {
+          "type": "string"
         },
         "reason": {
           "description": "Why this lock is needed; always pass.",
@@ -1017,7 +1020,7 @@
     "name": "fs.read"
   },
   {
-    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. kind lists indexed definitions (limit 20, match_in default name) as grouped line ranges or JSON rows; text matches fill short pages. See ws/doc for limits.",
+    "description": "RE2 search skipping binaries, .git and ignored paths. Direct text defaults to 100 matches (max 1000) in 4 KiB; scan stops may truncate JSON without next_offset. Symbols and outlines: code.symbols. See ws/doc.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -1040,55 +1043,14 @@
           "type": "string"
         },
         "glob": {
-          "description": "Without /: basenames; with /: from search root. Supports **, {a,b}, commas, !exclusions.",
+          "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
           "type": "string"
-        },
-        "kind": {
-          "anyOf": [
-            {
-              "enum": [
-                "def",
-                "fn",
-                "method",
-                "type",
-                "const",
-                "var",
-                "macro",
-                "test"
-              ],
-              "type": "string"
-            },
-            {
-              "items": {
-                "enum": [
-                  "def",
-                  "fn",
-                  "method",
-                  "type",
-                  "const",
-                  "var",
-                  "macro",
-                  "test"
-                ],
-                "type": "string"
-              },
-              "type": "array"
-            }
-          ]
         },
         "limit": {
           "type": "integer"
         },
         "literal": {
           "type": "boolean"
-        },
-        "match_in": {
-          "enum": [
-            "name",
-            "signature",
-            "all"
-          ],
-          "type": "string"
         },
         "mode": {
           "enum": [
@@ -1102,7 +1064,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "Path; absolute or root-relative unless split (refused; retry absolute).",
+          "description": "Absolute, or root-relative unless split.",
           "type": "string"
         },
         "pattern": {
@@ -3886,12 +3848,16 @@
     "name": "tickets.close"
   },
   {
-    "description": "Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. Direct MCP defaults to compact text.",
+    "description": "Read the review-watermark ledger frontier at HEAD as base..head and verdict with optional ref. From the latest bootstrap, only contiguous pass or concern slices advance it. Claimed, block and routed entries never advance it. A pass or concern with fix:\u003csha\u003e counts only when the fix is reachable. Text summarizes open claims and pending fixes. In JSON, claimed_head is the sweep cursor when claims extend beyond the frontier. open_claims lists unclosed claims. Nonempty pending_fix_heads means the frontier lacks those fixes and is unsafe as a standalone release cut. With candidate, JSON adds candidate, unreviewed_count (commits reachable from candidate but not the frontier, or all history without one) and eligible_cut (the frontier head when it is a pass or concern with no pending fixes and an ancestor of candidate, else absent); text adds a gate facts line. Direct MCP defaults to compact text.",
     "inputSchema": {
       "properties": {
         "bootstrap": {
           "description": "Opt in to creating a baseline at HEAD only for an empty ledger. Otherwise read only.",
           "type": "boolean"
+        },
+        "candidate": {
+          "description": "Release candidate revision for gate facts; resolved to a full SHA. Unresolvable fails.",
+          "type": "string"
         },
         "format": {
           "description": "\"json\" for structured output.",
@@ -4476,7 +4442,7 @@
     "name": "playbook.render"
   },
   {
-    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch.",
+    "description": "Top-level leads only. The dashboard daemon delivers the alert to connected clients or queues it for reconnect. Use alarm urgency for immediate attention. Set a topic to focus the discussion. A matching alarm_id disarms the alarm only after successful dispatch. Attach one-shot or situational commands as command; standing, reusable ones belong to session.register_user_command.",
     "inputSchema": {
       "properties": {
         "alarm_id": {
@@ -4484,7 +4450,7 @@
           "type": "string"
         },
         "command": {
-          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result.",
+          "description": "One inspectable one-shot bash command; open hosted leads only. The user holds Play for 1s to run it once. Its completion wakes you once with the result.",
           "properties": {
             "cwd": {
               "type": "string"
@@ -4593,6 +4559,48 @@
     "name": "session.request_hire"
   },
   {
+    "description": "Open top-level hosted leads only. Open a file preview or a directory explorer card in this session's own dashboard page so the user can see it. Paths are relative to the session root, or absolute inside it. A symlink as the final component and credential locations are refused. Status delivered means the request reached a connected page, not that the user saw it. Status queued is best effort: it opens when the session page next connects, unless it expires or newer requests displace it.",
+    "inputSchema": {
+      "properties": {
+        "dir": {
+          "description": "Directory to explore. Omit for the session root.",
+          "type": "string"
+        },
+        "focus": {
+          "default": true,
+          "description": "Bring the card to the front.",
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "preview shows one file (path). explorer shows one directory (dir).",
+          "enum": [
+            "preview",
+            "explorer"
+          ],
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based line to scroll to. Preview only.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "File to preview. Required for preview.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key. It never selects another session.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "name": "session.open_card"
+  },
+  {
     "description": "Any lead-scope session can inspect nested sessions in the dashboard rail hierarchy. Identify a peer by harness and label. Owner drag-to-nest or detach changes scope without granting control or authority. State is idle or busy. The direct-subagent count includes only running subagents. Contact peers by mailbox. JSON last_activity is the lead's last tool call in epoch milliseconds, or null if unknown. Unknown or stale observed models are null.",
     "inputSchema": {
       "properties": {
@@ -4613,7 +4621,7 @@
     "name": "session.roster"
   },
   {
-    "description": "Hosted leads only. Register a reusable dashboard command as a persistent bash card by stable id. The user approves each run in the worktree or cwd. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [run] [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e. The -- separator is required. Inspect with session.list_user_commands.",
+    "description": "Hosted leads only. Register a persistent bash card by stable id, only for standing, reusable workflow commands; one-shot or situational ones go via session.call_user command. The user approves each run. Results reach the next turn. Direct-click shells set $WS_MCP_BIN to the active ws-mcp binary. For serialized or remote runs use \"$WS_MCP_BIN\" lock [run] [--lane \u003clane\u003e] [--profile \u003cname\u003e] -- \u003ccmd\u003e. The -- separator is required.",
     "inputSchema": {
       "properties": {
         "command": {
@@ -4633,7 +4641,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Stable command id. Reuse to update.",
+          "description": "Long-lived command id. Reuse to update.",
           "type": "string"
         },
         "label": {
@@ -5365,6 +5373,7 @@
             "extensions",
             "profiles",
             "account",
+            "http_auth",
             "voice",
             "companion",
             "companion_avatars",
@@ -6937,6 +6946,10 @@
           "description": "Caller role key.",
           "type": "string"
         },
+        "slot": {
+          "description": "Auth slot when ambiguous.",
+          "type": "string"
+        },
         "timeout_sec": {
           "description": "Seconds; 0/default 30.",
           "maximum": 300,
@@ -6951,5 +6964,191 @@
       "type": "object"
     },
     "name": "curl"
+  },
+  {
+    "description": "Only for a read-only explorer answering a routed user request. Hands the request you are answering to your owning lead once, when it needs edits, decisions, execution or the lead's conversation context. The server attaches the user's original request; summary and note are optional context for the lead. status is sent on the first delivery, already_escalated on a repeat call (both with delivery_id), failed when the delivery could not be written, or unavailable when this request cannot be escalated. On failed or unavailable, answer the request yourself.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "description": "Short context for the lead: what the request needs and what you found.",
+          "type": "string"
+        },
+        "session_key": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "One-line gist for the lead.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "router.escalate_to_lead"
+  },
+  {
+    "description": "Tree-sitter symbols: omit pattern for a file/dir outline; with pattern find definitions, or AST-classified calls/imports/refs and code/comment/string zones. Line-range rows, limit 20 (outline 100). Raw text: fs.grep.",
+    "inputSchema": {
+      "properties": {
+        "case_insensitive": {
+          "type": "boolean"
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "type": "string"
+        },
+        "glob": {
+          "description": "Basenames, or with / from the search root; **, {a,b}, commas, !exclusions.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "def",
+                "fn",
+                "method",
+                "type",
+                "const",
+                "var",
+                "macro",
+                "test",
+                "possible_call",
+                "import",
+                "type_ref",
+                "ref",
+                "code",
+                "comment",
+                "string"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "def(default)|type|fn|...; possible_call|ref|import|type_ref need pattern"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "literal": {
+          "type": "boolean"
+        },
+        "match_in": {
+          "description": "definitions only",
+          "enum": [
+            "name",
+            "signature",
+            "all"
+          ],
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "path": {
+          "description": "File or directory; absolute, or root-relative unless split. Defaults to the session root.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "RE2 pattern; exact text if literal=true. Omit for an outline of path.",
+          "type": "string"
+        },
+        "respect_gitignore": {
+          "type": "boolean"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "code.symbols"
+  },
+  {
+    "description": "Top-level leads only. Propose non-secret auth recipe; owner enters secret. Returns pending; outcome by mail. See ws/doc.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "alias": {
+          "description": "Optional one-label host alias.",
+          "type": "string"
+        },
+        "auth_method": {
+          "description": "Suggested method; the owner may override it.",
+          "enum": [
+            "bearer",
+            "header",
+            "basic",
+            "query",
+            "oauth2_client_credentials"
+          ],
+          "type": "string"
+        },
+        "field": {
+          "description": "Header or query parameter name for header/query.",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "Header value prefix for header.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Owner-facing reason (required).",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller's top-level lead session key.",
+          "type": "string"
+        },
+        "slot": {
+          "description": "Slot name: 1-64 lowercase letters, digits, '.', '_' or '-'.",
+          "type": "string"
+        },
+        "target_slot_id": {
+          "description": "Stored slot ID (slt_...) to change.",
+          "type": "string"
+        },
+        "target_url": {
+          "description": "HTTP(S) URL scope: host and optional path prefix the credential applies to.",
+          "type": "string"
+        },
+        "token_endpoint": {
+          "description": "Token URL; required for oauth2_client_credentials.",
+          "type": "string"
+        },
+        "visibility": {
+          "description": "Suggested visibility; defaults to explicit-grant.",
+          "enum": [
+            "default-shared",
+            "explicit-grant"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "target_url",
+        "slot",
+        "auth_method",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "name": "http_auth.request_secret"
   }
 ]

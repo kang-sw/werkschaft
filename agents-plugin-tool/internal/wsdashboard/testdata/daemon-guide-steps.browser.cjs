@@ -70,6 +70,7 @@ async function stubRoutes(ctx) {
     });
     await stubRoutes(context);
     const page = await context.newPage();
+    page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) problems.push('pageerror: ' + (e.stack || e.message)); });
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });
 

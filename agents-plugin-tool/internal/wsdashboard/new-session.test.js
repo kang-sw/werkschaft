@@ -104,6 +104,7 @@ function labelEnv() {
   c.go = href => log.push(['go', href]);
   c.setTimeout = setTimeout; c.clearTimeout = clearTimeout;
   c.fetch = (url, opt) => {
+    if (String(url) === '/api/http-auth/slots') return Promise.resolve({ ok: true, json: async () => ({ slots: [] }) });
     if (String(url) === '/api/ext/chat/plugins') return Promise.resolve({ ok: true, json: async () => ({ plugins: [] }) });
     return new Promise(resolve => {
       labelCalls.push({ url, opt, resolve });
@@ -1032,7 +1033,7 @@ test('pre-router defaults OFF, toggles independently of whiteboard-only, and rem
   // An unsupported daemon hides the card and omits the create field.
   env.p.open('root', 'name', env.btn);
   answer([{ ...base, user_message_pre_router: false }]);
-  assert.equal(row('userMessagePreRouter').hidden, true, 'unsupported daemon hides the pre-router card');
+  assert.equal(row('userMessagePreRouter').parentNode.hidden, true, 'unsupported daemon hides the pre-router card');
   log.length = 0;
   env.start.events.click({ target: env.start });
   assert.equal(posts().length, 1);
@@ -1090,7 +1091,7 @@ test('Agy lead keeps the pre-router mode available and sends it on create', () =
   env.pickHarness('agy');
   env.typeModel('gemini-3-pro');
   const pre = env.panelRow('userMessagePreRouter');
-  assert.equal(pre.hidden, false, 'Agy mode shows the pre-router card');
+  assert.equal(pre.parentNode.hidden, false, 'Agy mode shows the pre-router card');
   assert.equal(pre.disabled, false);
   pre.events.click({ target: pre });
   assert.equal(pre.attrs['aria-checked'], 'true');
@@ -1271,7 +1272,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
     railPost(path, body, cb) { posts.push({ path, body, cb }); }
   });
   const row = k => env.panelRow(k);
-  const click = k => { const r = row(k); assert.ok(r, 'panel row ' + k); r.events.click({ target: r }); };
+  const click = k => { const r = row(k); assert.ok(r, 'panel row ' + k); r.events.click({ target: r, isTrusted: true }); };
   store.set('ws.dashboard.newSession', JSON.stringify({
     harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true,
     dashboardControl: true, convHistory: true, computerUse: true, curlAccess: true, extChat: ['plug-a']
@@ -1353,7 +1354,7 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   assert.equal(row('whiteboardSidecar').disabled, true);
   for (const key of ['dashboardControl', 'computerUse', 'curlAccess', 'whiteboardSidecar']) {
     const r = row(key);
-    r.events.click({ target: r });
+    r.events.click({ target: r, isTrusted: true });
     assert.equal(r.getAttribute('aria-checked'), 'false', key + ' refuses unsupported enable');
   }
   env.start.events.click({ target: env.start });
@@ -1382,7 +1383,7 @@ test('new session capability loss during confirmation clears grants and refuses 
     railPost(path, body, cb) { posts.push({ path, body, cb }); }
   });
   const row = k => env.panelRow(k);
-  const click = k => { const r = row(k); r.events.click({ target: r }); };
+  const click = k => { const r = row(k); r.events.click({ target: r, isTrusted: true }); };
   env.p.open('root', 'name', env.btn);
   pending.shift()(200, { harnesses: [supported], tiers: [] });
   await settle();
@@ -1428,7 +1429,7 @@ test('new session binds remote desktop control to an offered SSH profile and lau
   pending.shift()(200, { harnesses: hs, tiers: [] });
   await settle();
   assert.equal(row('hiring'), null, 'the New Session draft never shows Hiring');
-  assert.equal(row('computerUseRemote').hidden, false);
+  assert.equal(row('computerUseRemote').parentNode.hidden, false);
   assert.equal(row('computerUseRemote').getAttribute('aria-checked'), 'false', 'remote control resets OFF on open');
   assert.equal(row('computerUseRemote').disabled, true, 'two profiles and no pick');
   assert.equal(picker().tag, 'select', 'the draft picks the profile with a select');
@@ -1484,7 +1485,7 @@ test('new session on an old daemon hides remote control and omits its launch fie
   env.p.open('root', 'name', env.btn);
   pending.shift()(200, { harnesses: hs, tiers: [] });
   await settle();
-  assert.equal(row('computerUseRemote').hidden, true);
+  assert.equal(row('computerUseRemote').parentNode.hidden, true);
   row('computerUseRemote').events.click({ target: row('computerUseRemote') });
   row('computerUse').events.click({ target: row('computerUse') });
   env.start.events.click({ target: env.start });
@@ -1513,7 +1514,7 @@ test('Claude import is blocked while curlAccess is selected and keeps the select
   pending.shift()(200, { harnesses: hs });
   await settle();
   const curl = env.panelRow('curlAccess');
-  curl.events.click({ target: curl });
+  curl.events.click({ target: curl, isTrusted: true });
   assert.equal(curl.attrs['aria-checked'], 'true');
 
   importBtn.events.click();
@@ -1522,7 +1523,7 @@ test('Claude import is blocked while curlAccess is selected and keeps the select
   assert.equal(find(p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, 'js.controls.import_unsupported');
 
   const curl2 = env.panelRow('curlAccess');
-  curl2.events.click({ target: curl2 });
+  curl2.events.click({ target: curl2, isTrusted: true });
   assert.equal(curl2.attrs['aria-checked'], 'false');
   importBtn.events.click();
   assert.equal(docEvents.length, 1, 'turning curlAccess off restores Claude import');

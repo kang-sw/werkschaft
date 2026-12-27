@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // AcquireMode selects how an EphemeralPool slot manages conversation context
@@ -173,6 +174,9 @@ type EphemeralPoolOptions struct {
 	// MaxStateSessions caps retained session artifacts in a backend's isolated
 	// ephemeral state directory before bounded LRU pruning (0 -> DefaultEphemeralMaxStateSessions).
 	MaxStateSessions int
+	// LiveTokens supplies the live credentials masked by exact value in the
+	// call log. Nil masks by pattern only.
+	LiveTokens wsredact.LiveLookup
 	// Now overrides time.Now for deterministic tests.
 	Now func() time.Time
 }
@@ -391,6 +395,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		callLog: NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
 		slots:   make(map[ephemeralSlotKey]*ephemeralSlot),
 	}
+	p.callLog.liveTokens = opts.LiveTokens
 	sweepStaleEphemeralNamespaces(opts.ScratchRoot)
 	sweep := opts.SweepInterval
 	if sweep == 0 {

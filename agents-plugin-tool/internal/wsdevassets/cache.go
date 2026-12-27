@@ -94,47 +94,68 @@ func (c *Cache[T]) clearEpoch(fence uint64, fenced bool) {
 // report receives the build error even when fallback makes Load successful.
 // Different revisions can compile concurrently: an obsolete build never stalls
 // requests for the new mount or overwrites its last-good output.
+//
+// While snap's mount is held (guard.go) Load never builds: it joins an
+// existing entry, else returns the same-root last-good value or a
+// *HoldError. A build that starts while the watcher has unevaluated changes,
+// or overlaps a new change, is returned to its callers but neither memoized
+// nor promoted to last-good, so dirty disk content is never retained.
 func (c *Cache[T]) Load(snap *Snapshot, build func() (T, error), report func(error)) (T, error) {
+	live := snap.live
 	c.mu.Lock()
 	var e *cacheEntry[T]
-	created := false
+	if c.registered {
+		snap.memoMu.Lock()
+		// Entries predating a direct Clear are dropped; revert fences do
+		// not advance memoFloor, so caller-held snapshots keep their build.
+		if raw, ok := snap.memo[c]; ok && raw.(*cacheEntry[T]).epoch >= c.memoFloor {
+			e = raw.(*cacheEntry[T])
+		}
+		snap.memoMu.Unlock()
+	} else if c.curSnap == snap && c.curEntry != nil {
+		e = c.curEntry
+	} else if existing, ok := c.inflight[snap]; ok {
+		e = existing
+	}
+	if e != nil {
+		c.mu.Unlock()
+		<-e.done
+		return e.value, e.err
+	}
+	if reason, held := live.holdReason(); held && snap.Root != nil {
+		value, err := c.heldLocked(snap, reason)
+		c.mu.Unlock()
+		return value, err
+	}
+	e = &cacheEntry[T]{done: make(chan struct{}), epoch: c.epoch}
 	if c.registered {
 		snap.memoMu.Lock()
 		if snap.memo == nil {
 			snap.memo = make(map[any]any)
 		}
-		// Entries predating a direct Clear are dropped; revert fences do
-		// not advance memoFloor, so caller-held snapshots keep their build.
-		if raw, ok := snap.memo[c]; ok && raw.(*cacheEntry[T]).epoch >= c.memoFloor {
-			e = raw.(*cacheEntry[T])
-		} else {
-			e = &cacheEntry[T]{done: make(chan struct{}), epoch: c.epoch}
-			snap.memo[c] = e
-			created = true
-		}
+		snap.memo[c] = e
 		snap.memoMu.Unlock()
-	} else if c.curSnap == snap && c.curEntry != nil {
-		e = c.curEntry
 	} else {
 		if c.inflight == nil {
 			c.inflight = make(map[*Snapshot]*cacheEntry[T])
 		}
-		if existing, ok := c.inflight[snap]; ok {
-			e = existing
-		} else {
-			e = &cacheEntry[T]{done: make(chan struct{}), epoch: c.epoch}
-			c.inflight[snap] = e
-			created = true
-		}
+		c.inflight[snap] = e
 	}
 	c.mu.Unlock()
-	if !created {
-		<-e.done
-		return e.value, e.err
+	var seq0, settled0 uint64
+	if live != nil {
+		seq0, settled0 = live.seq.Load(), live.settled.Load()
 	}
 	value, err := build()
 	if report != nil {
 		report(err)
+	}
+	// stable: the watcher had evaluated every change before the build
+	// started, none arrived during it, and the mount is not held.
+	stable := true
+	if live != nil {
+		_, held := live.holdReason()
+		stable = seq0 == settled0 && live.seq.Load() == seq0 && !held
 	}
 	c.mu.Lock()
 	// A builder fenced by Clear (or, for a registered cache, by a revert
@@ -142,7 +163,24 @@ func (c *Cache[T]) Load(snap *Snapshot, build func() (T, error), report func(err
 	// its own result but resurrects nothing and takes no fallback.
 	fenced := e.epoch != c.epoch ||
 		(c.registered && c.fenced && snap.Gen <= c.fencedGen)
-	if !fenced {
+	switch {
+	case !stable:
+		// Unsettled build: forget the entry so later loads rebuild, and
+		// never let it become last-good. A hold that arrived meanwhile
+		// replaces the result with last-good or the hold error.
+		if c.registered {
+			snap.memoMu.Lock()
+			if snap.memo[c] == e {
+				delete(snap.memo, c)
+			}
+			snap.memoMu.Unlock()
+		}
+		if reason, held := live.holdReason(); held {
+			value, err = c.heldLocked(snap, reason)
+		} else if err != nil && !fenced && c.good.valid && c.goodRoot == snap.Root {
+			value, err = c.good.value, nil
+		}
+	case !fenced:
 		// Stale successes never overwrite a newer good (the Gen guard
 		// below); failures fall back to same-root good even when a newer
 		// good finished first, as before the epoch work.
@@ -169,4 +207,14 @@ func (c *Cache[T]) Load(snap *Snapshot, build func() (T, error), report func(err
 	close(e.done)
 	c.mu.Unlock()
 	return value, err
+}
+
+// heldLocked answers a load of a held mount without building: the same-root
+// last-good value, else a *HoldError. c.mu is held.
+func (c *Cache[T]) heldLocked(snap *Snapshot, reason string) (T, error) {
+	if c.good.valid && c.goodRoot == snap.Root {
+		return c.good.value, nil
+	}
+	var zero T
+	return zero, &HoldError{Reason: reason}
 }

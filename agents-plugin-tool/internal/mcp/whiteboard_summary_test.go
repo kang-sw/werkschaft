@@ -28,10 +28,10 @@ func TestWhiteboardUpdateSummariesPreservePrefixLinesAndEffectiveState(t *testin
 		t.Fatalf("prefix/value/summary compatibility: %s", text)
 	}
 	for _, tc := range []struct{ commands, want string }{
-		{`<wb:topic name="explicit"><wb:log>Start</wb:log><wb:state value="waiting"/></wb:topic>`, "topic added: explicit (state: waiting, explicit)"},
-		{`<wb:topic name="run"><wb:log>Start</wb:log><wb:state value="implementing" owner="executor" eta_minutes="40"/></wb:topic>`, "topic added: run (state: implementing, explicit)"},
+		{`<wb:topic name="explicit" recap="r"><wb:log>Start</wb:log><wb:state value="waiting"/></wb:topic>`, "topic added: explicit (state: waiting, explicit)"},
+		{`<wb:topic name="run" recap="r"><wb:log>Start</wb:log><wb:state value="implementing" owner="executor" eta_minutes="40"/></wb:topic>`, "topic added: run (state: implementing, explicit)"},
 		{`<wb:topic name="run"><wb:eta minutes="50" reason="More work"/></wb:topic>`, "topic updated: run (eta 50m)"},
-		{`<wb:topic name="explicit"><wb:state value="awaiting-confirmation"/></wb:topic>`, "topic updated: explicit (state: awaiting-confirmation)"},
+		{`<wb:topic name="explicit" recap="r"><wb:state value="awaiting-confirmation"/></wb:topic>`, "topic updated: explicit (state: awaiting-confirmation)"},
 	} {
 		text = f.update(t, tc.commands)
 		if got := whiteboardSummaryLines(text); !reflect.DeepEqual(got, []string{tc.want}) || strings.Contains(text, "ids: ") {

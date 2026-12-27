@@ -509,6 +509,7 @@
     scrollTrack: scrollTrack, scrollHide: scrollHide, scrollFill: scrollFill, scrollState: scrollState, scrollResume: scrollResume, scrollForget: scrollForget,
     frameBind: frameBind, frameUnbind: frameUnbind, frameRestore: frameRestore, frameState: frameState,
     viewLive: viewLive, viewRetarget: viewRetarget,
+    restoreMaxedFrame: restoreMaxedFrame,
     explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,
     cursor: function () { return G.normCursor(galCursor); },
@@ -687,6 +688,7 @@
       return c;
     },
     list: function (kind) { return cards.filter(function (c) { return !kind || c.kind === kind; }); },
+    finish: finishCard, // opens a restored card that still waits
     // mark is the open count now; fresh(kind, since, sync) is the most
     // recently opened card of kind opened after mark() returned since (sync:
     // and in the synchronous run asking), or null. A caller whose kind's

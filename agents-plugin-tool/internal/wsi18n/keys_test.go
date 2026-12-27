@@ -319,8 +319,8 @@ func TestEveryEnglishKeyIsUsed(t *testing.T) {
 	}
 }
 
-// The workflow-mode registry metadata and the workflow.mode settings
-// label/description must be present in every locale's own table. Table
+// The workflow-mode registry metadata, settings, and live controls
+// must be present in every locale's own table. Table
 // returns that table with no English fallback, so a missing translation
 // cannot pass by borrowing the English text the way a T lookup would.
 func TestWorkflowModeKeysInEveryLocaleTable(t *testing.T) {
@@ -330,14 +330,18 @@ func TestWorkflowModeKeysInEveryLocaleTable(t *testing.T) {
 		"js.lead.workflow_mode.label",
 		"js.lead.workflow_mode.default",
 		"js.lead.workflow_mode.plain_hint",
+		"js.lead.workflow_prefer_subagent.label",
+		"js.lead.workflow_prefer_subagent.description",
+		"js.controls.workflow_mode_hint",
+		"js.controls.workflow_override",
 		"head.workflow_mode.override_title",
 		"rail.workflow_mode.override_title",
 	}
 	for _, spec := range wsflowmode.List() {
 		keys = append(keys, spec.TitleKey, spec.SummaryKey, spec.BadgeKey)
 	}
-	if len(keys) != 13 {
-		t.Fatalf("workflow-mode key set = %d keys %q, want 13 (six registry keys, two catalog keys, plus five selector/badge keys)", len(keys), keys)
+	if len(keys) != 17 {
+		t.Fatalf("workflow-mode key set = %d keys %q, want 17 (six registry keys, two catalog keys, plus nine control/badge keys)", len(keys), keys)
 	}
 	langs := Languages()
 	if len(langs) != 11 {

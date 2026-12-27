@@ -14,8 +14,10 @@
     var sentHandle = null, sentActive, sentPresentation = null;
     var reducedQuery = W && W.matchMedia ? W.matchMedia("(prefers-reduced-motion: reduce)") : null;
     var reduced = !!(reducedQuery && reducedQuery.matches), stopReduced = null;
-    var mountedGroundId = "meadow", feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
+    var DEFAULT_GROUND = "pasture", grounds = null, mountedGroundId = DEFAULT_GROUND, feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
     var packGeneration = 0, packKey, appliedPack = null, explicitNull = false, overlay = null, overlayHost = null;
+    // The renderer resolves unknown ids the same way; without a registry holding the default the id stays as requested.
+    function groundOf(id) { id = id || DEFAULT_GROUND; return !grounds || grounds.has(id) || !grounds.has(DEFAULT_GROUND) ? id : DEFAULT_GROUND; }
     function keyOf(entry) { return entry ? entry.id + ":" + entry.layer + ":" + entry.rev : null; }
     // Pack status overlay: a sibling of the aria-hidden background, never inside it.
     function ensureOverlay() {
@@ -137,6 +139,8 @@
         if (el.classList.contains("gl-scenery-toggle")) action({action:"toggle"});
         else if (el.classList.contains("gl-scenery-reseed")) action({action:"reseed"});
         else if (el.classList.contains("gl-weather-hint")) action({action:"weather-hint"});
+        else if (el.hasAttribute("data-scenery-menu")) action({action:"ground-menu", menu:el.getAttribute("data-scenery-menu")});
+        else if (el.hasAttribute("data-menu")) action({action:"ground", menu:el.getAttribute("data-menu"), ground:el.getAttribute("data-" + el.getAttribute("data-menu"))});
         else if (el.classList.contains("gl-target-btn")) action({action:"target", target:el.getAttribute("data-target")});
         else if (el.classList.contains("gl-go")) action({action:"form-submit", form:formOf(el)});
         else if (el.hasAttribute("data-tool")) action({action:"launch", tool:el.getAttribute("data-tool")});
@@ -151,7 +155,7 @@
           action({action:e.key === "Enter" ? "form-submit" : "form-cancel", form:formOf(e.target), value:e.target.value});
         } else if (e.target.matches(".gl-target-btn") && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
           e.preventDefault(); action({action:"target", target:e.target.getAttribute("data-target") === "global" ? "session" : "global"});
-        }
+        } else if (e.key === "Escape" && e.target.closest(".gl-scenery-ground, .gl-scenery-city")) { e.preventDefault(); action({action:"ground-menu", open:false}); }
       });
       portal.addEventListener("dragover", function () { if (selected) setDrag(true,selected.slotId,selected.rid); });
 
@@ -159,6 +163,7 @@
         portal.addEventListener(name, function () { if (selected) selected.order = ++sequence; });
       });
     }
+    if (shellPortal && D.addEventListener) D.addEventListener("pointerdown", function (e) { if (portal && !portal.hidden && wrap.querySelector('[data-scenery-menu][aria-expanded="true"]') && !(e.target.closest && e.target.closest("#ws-scenery-portal .gl-scenery-ground, #ws-scenery-portal .gl-scenery-city"))) action({action:"ground-menu", open:false}); }, true);
     function makeBackground() {
       if (bg) return;
       bg = element("div", "gl-scenery-bg"); bg.setAttribute("aria-hidden", "true");
@@ -212,6 +217,9 @@
     }
     function ensureMounted(opts) {
       if (dead) return Promise.resolve(null);
+      if (opts && opts.groundId && mountedPromise && groundOf(opts.groundId) !== groundOf(mountOptions.groundId)) { var c = bg && bg.querySelector && bg.querySelector("canvas"); // a ground change remounts on a fresh canvas clone (a transferred canvas cannot be reused)
+        generation++; finishSpan(); stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; if (handle) handle.dispose();
+        handle = null; mountedPromise = null; ready = lost = false; resetSent(); if (c) c.replaceWith(c.cloneNode(false)); }
       mountOptions = Object.assign({}, mountOptions, opts);
       if (mountedPromise) return mountedPromise;
       failed = false;
@@ -224,13 +232,16 @@
           if (dead || epoch !== generation) return null;
           if (!engaged()) { mountedPromise = null; return null; }
           if (!mod || typeof mod.mount !== "function") throw new Error("scenery-module-unavailable");
+          grounds = mod.defaultGroundRegistry || null;
+          var requested = options.groundId || DEFAULT_GROUND, resolved = groundOf(requested);
+          if (requested !== resolved && typeof console !== "undefined") console.warn("scenery: unknown ground id \"" + requested + "\", showing \"" + resolved + "\"");
           makeBackground();
           var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher", reason:options.reason || "launcher", contextCount:contextCreations + 1});
           mountCount++; contextCreations++;
           if (reducedQuery) reduced = !!reducedQuery.matches;
           else if (W && W.matchMedia) reduced = !!W.matchMedia("(prefers-reduced-motion: reduce)").matches;
           var mounted = mod.mount({host:bg, t:options.t, reduced:reduced,
-            groundId:options.groundId || "meadow",
+            groundId:requested,
             externalPresentation:true, asyncInit:true,
             onInitStage:function (stage, ms) {
               if (epoch !== generation || dead) return;
@@ -245,7 +256,7 @@
           if (!mounted) throw new Error("scenery-mount-failed");
           if (dead || epoch !== generation) { mounted.dispose(); return null; }
           handle = mounted;
-          mountedGroundId = options.groundId || "meadow";
+          mountedGroundId = resolved;
           if (!mounted.isReady || mounted.isReady()) ready = true;
           if (selected && Object.prototype.hasOwnProperty.call(selected, "weather")) handle.applyWeatherState(selected.weather);
           sync(); return handle;
@@ -267,10 +278,12 @@
       var html = (s.dockHtml || "") + (s.barHtml || "") + (s.dropHtml || "");
       var replaced = surface._slot !== s.slotId || surface._html !== html;
       var focused = D.activeElement && wrap.contains(D.activeElement) && D.activeElement.matches(".gl-in") ? formOf(D.activeElement) : null;
+      var btns = wrap.querySelectorAll("button"), at = replaced && D.activeElement && wrap.contains(D.activeElement) && D.activeElement.closest(".gl-scenery-ground, .gl-scenery-city") ? [].indexOf.call(btns, D.activeElement) : -1, was = [].indexOf.call(btns, wrap.querySelector("[data-scenery-focus]"));
       if (replaced) {
         // Keep portal ids distinct from shell-owned controls and session form ids.
         wrap.innerHTML = html.replace(/\bid="([^"]*)"/g, 'id="ws-scenery-$1"').replace(/aria-controls="([^"]*)"/g, 'aria-controls="ws-scenery-$1"');
         surface._html = html; surface._slot = s.slotId;
+        if (at >= 0) { btns = wrap.querySelectorAll("button"); var mark = wrap.querySelector("[data-scenery-focus]"), to = mark && [].indexOf.call(btns, mark) !== was ? mark : btns[at]; if (to) to.focus({preventScroll:true}); } // a picker keeps focus; a menu transition moves it where the frame marked
       }
       ["web", "files"].forEach(function (kind) {
         var input = wrap.querySelector(kind === "files" ? ".gl-files-form .gl-in" : ".gl-form:not(.gl-files-form) .gl-in");

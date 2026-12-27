@@ -49,11 +49,28 @@ function setup(t, platform = 'linux') {
   const windows = [main, aux];
   const event = win => senderEvent(win.webContents);
   const cards = { suppressForCamera(value) { calls.push(value ? 'hide' : 'restore'); return true; } };
+  // Electron 45 shape: write() takes ClipboardItem[] and settles async.
+  class ClipboardItem {
+    constructor(record) { this.record = record; }
+  }
+  const clipboard = { writes: [], attempts: 0, fail: false, write(items) {
+    this.attempts++;
+    if (this.fail) return Promise.reject(new Error('clipboard busy'));
+    if (!Array.isArray(items) || !items.every(item => item instanceof ClipboardItem)) {
+      return Promise.reject(new TypeError('clipboard.write expects an array of ClipboardItem'));
+    }
+    this.writes.push(...items.map(item => item.record));
+    return Promise.resolve();
+  } };
+  const nativeImage = { empty: false, createFromBuffer(buf) {
+    const empty = this.empty;
+    return { bytes: Buffer.from(buf), isEmpty: () => empty };
+  } };
   const bridges = installNativeBridges({
     ipcMain: ipc, getMainWindow: () => main, getWindows: () => windows, getCards: () => cards,
     isDashboardSender: e => e.sender === main.webContents,
     isCaptureSender: e => windows.some(w => w.webContents === e.sender),
-    runtime, screen, timers, platform,
+    runtime, screen, timers, platform, clipboard, nativeImage, ClipboardItem,
   });
   t.after(() => bridges.dispose());
   const ready = win => ipc.deliver(C.CAMERA_READY, event(win));
@@ -73,8 +90,16 @@ function setup(t, platform = 'linux') {
   const reply = (win, data = snapshot, request = collect(win)) =>
     ipc.deliver(C.CAMERA_RESULT, event(win), { ...request, snapshot: JSON.stringify(data) });
   const events = () => main.webContents.sentOn(C.CAMERA_EVENT);
+  const copy = (payload, e = event(main)) => ipc.invoke(C.CAMERA_COPY, e, payload);
+  const review = async (win = main, id = 'a') => {
+    assert.equal(await capture(win, id), true);
+    prepare(win);
+    reply(win);
+    await tick();
+    assert.equal(events().at(-1).type, 'frozen');
+  };
   return { ipc, timers, runtime, screen, main, aux, windows, ready, arm, capture, cancel, key, prepare,
-    collect, reply, calls, event, events, cards, bridges };
+    collect, reply, calls, event, events, cards, bridges, clipboard, nativeImage, copy, review };
 }
 
 test('only eligible tracked documents can be listed and armed, and controls stay main-only', async t => {
@@ -651,6 +676,7 @@ test('instant capture enforces main-only gate, validation, active-stage refusal 
 
 test('review leaves Escape to the shell and only its current owner can release native suppression', async t => {
   const { main, aux, key, capture, prepare, reply, cancel, events, calls, timers } = setup(t, 'darwin');
+  const ownerBase = main.webContents.listenerCount('before-input-event');
   for (const target of [main, aux]) {
     const id = 'review-' + target.id;
     const baseline = target.webContents.listenerCount('before-input-event');
@@ -668,11 +694,14 @@ test('review leaves Escape to the shell and only its current owner can release n
     cancel(id, aux);
     assert.equal(key(main), 0);
     assert.equal(calls.length, count);
-    assert.equal(target.webContents.listenerCount('before-input-event'), baseline + 1);
+    // The target's capture listener plus the owner's review copy listener.
+    assert.equal(target.webContents.listenerCount('before-input-event'), baseline + (target === main ? 2 : 1));
+    assert.equal(main.webContents.listenerCount('before-input-event'), ownerBase + (target === main ? 2 : 1));
     cancel(id);
     cancel(id);
     assert.deepEqual(calls.slice(count), ['restore']);
     assert.equal(target.webContents.listenerCount('before-input-event'), baseline);
+    assert.equal(main.webContents.listenerCount('before-input-event'), ownerBase);
     assert.equal(timers.pending, 0);
   }
 });
@@ -705,4 +734,155 @@ test('persistent shortcut listeners detach on webContents destroyed and bridge d
   assert.equal(main.webContents.listenerCount('destroyed'), 0);
   assert.equal(key(main), 0);
   assert.deepEqual(events(), []);
+});
+
+test('copy needs the reviewing trusted shell and otherwise leaves the clipboard untouched', async t => {
+  const { main, aux, arm, capture, cancel, copy, review, clipboard, events } = setup(t);
+  const payload = () => ({ png: png(), text: 'ctx' });
+  const unavailable = { ok: false, code: 'unavailable' };
+  assert.deepEqual(await copy(payload()), unavailable);
+  assert.equal(await arm(aux), true);
+  assert.deepEqual(await copy(payload()), unavailable);
+  cancel();
+  assert.equal(await capture(main, 'c'), true);
+  assert.deepEqual(await copy(payload()), unavailable);
+  cancel('c');
+  await review(aux);
+  const wc = main.webContents;
+  for (const e of [senderEvent(aux.webContents), senderEvent(wc, { ...wc.mainFrame }),
+    senderEvent(wc, { ...wc.mainFrame, parent: wc.mainFrame }), senderEvent(new FakeWebContents(ORIGIN + '/s/abc'))]) {
+    assert.deepEqual(await copy(payload(), e), unavailable);
+  }
+  assert.equal(clipboard.writes.length, 0);
+  assert.deepEqual(await copy(payload()), { ok: true });
+  assert.equal(clipboard.writes.length, 1);
+  // An untrusted page in the owner is refused before any write.
+  wc.navigate(ORIGIN + '/?login=abc');
+  assert.deepEqual(await copy(payload()), unavailable);
+  wc.navigate(ORIGIN + '/s/abc');
+  cancel();
+  assert.deepEqual(await copy(payload()), unavailable);
+  assert.ok(!events().some(e => e.type === 'copy'));
+  await review(aux, 'b');
+  cancel('b');
+  assert.deepEqual(await copy(payload()), unavailable);
+  assert.equal(clipboard.writes.length, 1);
+});
+
+test('copy validates PNG bounds and text, then writes image-only without a text key', async t => {
+  const { aux, copy, review, clipboard, nativeImage } = setup(t);
+  await review(aux);
+  const big = Buffer.alloc(10 * 1024 * 1024 + 1);
+  png().copy(big);
+  const ten = big.subarray(0, 10 * 1024 * 1024);
+  for (const [request, code] of [
+    [null, 'invalid-png'], ['x', 'invalid-png'], [{}, 'invalid-png'], [{ png: 'abc' }, 'invalid-png'],
+    [{ png: [...png()] }, 'invalid-png'], [{ png: png(), extra: 1 }, 'invalid-png'],
+    [{ png: Buffer.alloc(33) }, 'invalid-png'], [{ png: png().subarray(0, 32) }, 'invalid-png'],
+    [{ png: png(0, 10) }, 'invalid-png'], [{ png: png(10, 0) }, 'invalid-png'],
+    [{ png: big }, 'too-large'], [{ png: png(16385, 1) }, 'too-large'], [{ png: png(1, 16385) }, 'too-large'],
+    [{ png: png(8192, 8192) }, 'too-large'],
+    [{ png: png(), text: 1 }, 'invalid-text'], [{ png: png(), text: null }, 'invalid-text'],
+    [{ png: png(), text: 'a\u0000b' }, 'invalid-text'], [{ png: png(), text: 'x'.repeat(65537) }, 'invalid-text'],
+    [{ png: png(), text: '가'.repeat(21846) }, 'invalid-text'],
+  ]) assert.deepEqual(await copy(request), { ok: false, code }, JSON.stringify(request)?.slice(0, 80));
+  assert.equal(clipboard.attempts, 0);
+  // An undecodable PNG never reaches write(): Electron would resolve it as a no-op.
+  nativeImage.empty = true;
+  assert.deepEqual(await copy({ png: png(), text: 'ctx' }), { ok: false, code: 'invalid-png' });
+  nativeImage.empty = false;
+  assert.equal(clipboard.attempts, 0);
+  clipboard.fail = true;
+  assert.deepEqual(await copy({ png: png(), text: 'ctx' }), { ok: false, code: 'write-failed' });
+  clipboard.fail = false;
+  assert.equal(clipboard.attempts, 1);
+  assert.equal(clipboard.writes.length, 0);
+
+  // Bounds are inclusive; a Uint8Array view keeps its own offset.
+  const padded = Buffer.concat([Buffer.alloc(5, 7), png()]);
+  const view = new Uint8Array(padded.buffer, padded.byteOffset + 5, 33);
+  const arrayBuffer = new ArrayBuffer(33);
+  new Uint8Array(arrayBuffer).set(png());
+  for (const request of [{ png: view, text: 'ctx' }, { png: ten, text: 'x'.repeat(65536) },
+    { png: png(16384, 2048), text: '' }, { png: arrayBuffer }, { png: png(), text: undefined }]) {
+    assert.deepEqual(await copy(request), { ok: true });
+  }
+  assert.equal(clipboard.writes.length, 5);
+  const bytes = async blob => Buffer.from(await blob.arrayBuffer());
+  const [bundle, sized, boundary, imageOnly, undefinedText] = clipboard.writes;
+  assert.deepEqual(Object.keys(bundle).sort(), ['image/png', 'text/plain']);
+  assert.equal(bundle['text/plain'], 'ctx');
+  assert.ok(bundle['image/png'] instanceof Blob);
+  assert.equal(bundle['image/png'].type, 'image/png');
+  assert.deepEqual(await bytes(bundle['image/png']), png(), 'view offset honored');
+  assert.equal(sized['image/png'].size, 10 * 1024 * 1024);
+  assert.equal(boundary['text/plain'], '');
+  for (const write of [imageOnly, undefinedText]) {
+    assert.deepEqual(Object.keys(write), ['image/png']);
+    assert.ok(!('text/plain' in write));
+  }
+  assert.deepEqual(await bytes(imageOnly['image/png']), png());
+});
+
+test('review copy chords relay bundle or image-only from the owner and detach on every exit', async t => {
+  for (const platform of ['linux', 'win32', 'darwin']) {
+    const h = setup(t, platform);
+    const { main, aux, key, events, cancel, capture, review } = h;
+    const mod = platform === 'darwin' ? { meta: true } : { control: true };
+    const other = platform === 'darwin' ? { control: true } : { meta: true };
+    const chord = { type: 'keyDown', key: 'c', code: 'KeyC', ...mod };
+    const owner = main.webContents;
+    const base = owner.listenerCount('before-input-event');
+    const copies = () => events().filter(e => e.type === 'copy');
+    for (const target of [main, aux]) {
+      const id = 'copy-' + target.id;
+      assert.equal(key(main, chord), 0);
+      assert.equal(await capture(target, id), true);
+      assert.equal(key(main, chord), 0);
+      cancel(id);
+      await review(target, id);
+      const listeners = owner.listenerCount('before-input-event');
+      assert.equal(listeners, base + (target === main ? 2 : 1));
+      const expect = [];
+      for (const [input, mode] of [
+        [chord, 'bundle'], [{ ...chord, key: 'C', shift: true }, 'image-only'],
+        [{ ...chord, key: 'ㅊ' }, 'bundle'], [{ ...chord, key: 'Unidentified', shift: true }, 'image-only'],
+        [{ ...chord, key: 'c', code: 'KeyQ' }, 'bundle'],
+      ]) {
+        assert.equal(key(main, input), 1, JSON.stringify(input));
+        expect.push({ type: 'copy', id, mode });
+      }
+      for (const input of [{ ...chord, isComposing: true }, { ...chord, isAutoRepeat: true }, { ...chord, alt: true },
+        { ...chord, type: 'keyUp' }, { ...chord, ...other }, { ...chord, ...mod, ...other }, { type: 'keyDown', key: 'c', code: 'KeyC' },
+        { ...chord, key: 'q', code: 'KeyC' }, { ...chord, key: 'ㅁ', code: 'KeyA' }]) {
+        assert.equal(key(main, input), 0, JSON.stringify(input));
+      }
+      if (target === aux) assert.equal(key(aux, chord), 0);
+      owner.isDevToolsFocused = () => true;
+      assert.equal(key(main, chord), 0);
+      owner.isDevToolsFocused = () => false;
+      assert.deepEqual(copies().slice(-expect.length), expect);
+      assert.equal(copies().length % expect.length, 0);
+      assert.equal(aux.webContents.sentOn(C.CAMERA_EVENT).length, 0);
+      assert.equal(owner.listenerCount('before-input-event'), listeners);
+      cancel(id);
+      const count = copies().length;
+      assert.equal(key(main, chord), 0);
+      assert.equal(copies().length, count);
+      assert.equal(owner.listenerCount('before-input-event'), base);
+    }
+    // destroyed also detaches the idle listener, so it runs last.
+    for (const exit of [() => main.emit('hide'), () => aux.emit('close'), () => h.runtime.emit('lost'),
+      () => owner.emit('destroyed')]) {
+      const before = owner.listeners('before-input-event');
+      await review(aux, 'exit');
+      const added = owner.listeners('before-input-event').filter(fn => !before.includes(fn));
+      assert.equal(added.length, 1);
+      exit();
+      assert.ok(!owner.listeners('before-input-event').includes(added[0]));
+      const count = copies().length;
+      assert.equal(key(main, chord), 0);
+      assert.equal(copies().length, count);
+    }
+  }
 });

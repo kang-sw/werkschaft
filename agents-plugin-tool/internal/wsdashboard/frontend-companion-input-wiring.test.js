@@ -103,7 +103,7 @@ function createRelayRuntime(opts = {}) {
   const doc = {
     documentElement: {
       getAttribute(k) { return k === "data-compact" && compact ? "1" : ""; },
-      hasAttribute: () => false
+      hasAttribute: k => k === "data-sysopen"
     },
     getElementById: () => null,
     body: {
@@ -190,6 +190,7 @@ function createRelayRuntime(opts = {}) {
   });
 
   if (opts.withVoice) {
+    vm.runInContext(readAssetSource("wsdashboard", "dashboard-frontend-capture.js"), context);
     vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice-ptt.js"), context);
     vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice.js"), context);
     vm.runInContext(readAsset("dashboard-voice-field.js"), context);

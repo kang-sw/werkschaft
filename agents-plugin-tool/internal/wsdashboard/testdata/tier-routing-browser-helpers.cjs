@@ -440,7 +440,7 @@ async function checkFloatingInspectors(ctx) {
         };
       }
     });
-    const surfaces = ['[data-node=implementer]', '[data-node=review]',
+    const surfaces = ['[data-node=delegate-implementer]', '[data-node=review]',
       '[data-node=lead-explore]', '.tr-add-group'];
     async function metrics(selector) {
       return card.evaluate((el, selector) => {
@@ -1003,11 +1003,11 @@ async function checkDynamicRouting(ctx) {
 
     // A defaulted role must keep an explicit pointer or omission would
     // restore its packaged default; the bypass toggle therefore locks ON.
-    await drag(card.locator('[data-node=implementer]'), card.locator('[data-id=caller]'));
+    await drag(card.locator('[data-node=delegate-implementer]'), card.locator('[data-id=caller]'));
     await save();
     proj = await view('project', 'codex', 'claude');
-    assert.equal(proj.stored.nodes.implementer['*'], '@caller.*');
-    await openEditor('[data-node=implementer]');
+    assert.equal(proj.stored.nodes['delegate-implementer']['*'], '@caller.*');
+    await openEditor('[data-node=delegate-implementer]');
     assert.equal(await panel.locator('.prow select').first().inputValue(), 'caller:');
     assert.equal(await bypass().isChecked(), true);
     assert.equal(await bypass().isDisabled(), true);
@@ -1056,7 +1056,7 @@ async function checkDynamicRouting(ctx) {
     await smallExceptionInput.selectOption('caller:@caller');
     await smallExceptionInput.waitForElementState('hidden');
     assert.match(await panel.locator('option[value="caller:@caller"]').first().textContent(), /Caller bundle or harness/);
-    assert.equal(await card.locator('[data-node=implementer] .pin[data-selector=small]').count(), 1);
+    assert.equal(await card.locator('[data-node=delegate-implementer] .pin[data-selector=small]').count(), 1);
     assert.match(await panel.locator('[data-via="@lead"]').first().textContent(), /@lead/);
     await card.locator('.wire.explicit-lead').first().waitFor({ state: 'attached' });
     await card.locator('.wire.explicit-caller').first().waitFor({ state: 'attached' });
@@ -1072,22 +1072,22 @@ async function checkDynamicRouting(ctx) {
     await drag(row('large').locator('.bn'), card.locator('[data-id="@lead"]'));
     await save();
     proj = await view('project', 'codex', 'claude');
-    assert.equal(proj.stored.nodes.implementer['*'], '@lead.large');
-    assert.equal(proj.stored.nodes.implementer.small, '@caller.*');
+    assert.equal(proj.stored.nodes['delegate-implementer']['*'], '@lead.large');
+    assert.equal(proj.stored.nodes['delegate-implementer'].small, '@caller.*');
     assert.equal(proj.stored.bare.small, '@caller.medium');
     assert.equal(proj.stored.bare.large, '@lead.*');
-    assert.match(traceOf(proj, 'implementer', 'large'), /claude.large \[@lead\]/);
-    assert.match(traceOf(proj, 'implementer', 'small'), /codex.small \[@caller\]/);
+    assert.match(traceOf(proj, 'delegate-implementer', 'large'), /claude.large \[@lead\]/);
+    assert.match(traceOf(proj, 'delegate-implementer', 'small'), /codex.small \[@caller\]/);
 
-    const exception = () => card.locator('[data-node=implementer] .tstrip.src .tseg[data-tier-grab=small]');
+    const exception = () => card.locator('[data-node=delegate-implementer] .tstrip.src .tseg[data-tier-grab=small]');
     await drag(exception(), card.locator('[data-id="@lead"]'));
     await save();
-    assert.equal((await view('project')).stored.nodes.implementer.small, '@lead.*', 'ring drag retains its selector');
+    assert.equal((await view('project')).stored.nodes['delegate-implementer'].small, '@lead.*', 'ring drag retains its selector');
     await drag(exception(), card.locator('[data-id=caller]'));
     await save();
     proj = await view('project');
-    assert.equal(proj.stored.nodes.implementer.small, '@caller.*', 'caller exception drop stays explicit');
-    assert.equal(proj.stored.nodes.implementer['*'], '@lead.large', 'exception drops leave the primary pointer intact');
+    assert.equal(proj.stored.nodes['delegate-implementer'].small, '@caller.*', 'caller exception drop stays explicit');
+    assert.equal(proj.stored.nodes['delegate-implementer']['*'], '@lead.large', 'exception drops leave the primary pointer intact');
 
     const exact = plain(proj.stored);
     await page.reload();
@@ -1099,7 +1099,7 @@ async function checkDynamicRouting(ctx) {
     await xlargeExceptionInput.waitForElementState('hidden');
     await save();
     const roundTrip = (await view('project')).stored;
-    assert.deepEqual(plain(roundTrip.nodes.implementer), exact.nodes.implementer);
+    assert.deepEqual(plain(roundTrip.nodes['delegate-implementer']), exact.nodes['delegate-implementer']);
     assert.deepEqual(plain(roundTrip.bare), exact.bare);
     assert.equal(roundTrip.nodes['lead-explore']['*'], undefined, 'unrelated save preserves omission');
 
@@ -1118,8 +1118,8 @@ async function checkDynamicRouting(ctx) {
     });
     assert.equal(t0.status(), 200, await t0.text());
     const explicitPreview = await t0.json();
-    assert.match(traceOf(explicitPreview, 'implementer', 'small'), /codex.small \[@caller\]/);
-    assert.match(traceOf(explicitPreview, 'implementer', 'large'), /claude.large \[@lead\]/);
+    assert.match(traceOf(explicitPreview, 'delegate-implementer', 'small'), /codex.small \[@caller\]/);
+    assert.match(traceOf(explicitPreview, 'delegate-implementer', 'large'), /claude.large \[@lead\]/);
     console.log('dynamic: unified caller drops, bypass toggle/lock, ring drags, exact persistence, neutral UI requests and optional T0 contexts');
 }
 

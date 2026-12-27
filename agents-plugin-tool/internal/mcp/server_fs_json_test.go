@@ -417,10 +417,10 @@ func TestFSJSONDocumentationAndDoParity(t *testing.T) {
 	}
 }
 
-// Direct text and tabular JSON answer the same fs.grep kind page: counts,
+// Direct text and tabular JSON answer the same code.symbols page: counts,
 // next_offset, files, spans, and the (41)b text marker agree on a page
 // filled by definitions, a page crossing into text, and a text-only page.
-func TestFSGrepSymbolTextAndJSONAgree(t *testing.T) {
+func TestCodeSymbolsTextAndJSONAgree(t *testing.T) {
 	t.Parallel()
 	fx := fsSymbolGoFixture(t)
 	mustWrite(t, fx.root, "e.go", "package e\n\ntype Hello struct{}\n\nfunc (h Hello) Hello() {}\n\nfunc HelloWorld() {}\n\nfunc SayHello() {}\n")
@@ -432,7 +432,7 @@ func TestFSGrepSymbolTextAndJSONAgree(t *testing.T) {
 			return map[string]any{"path": ".", "pattern": "Hello", "kind": "def", "offset": page.offset, "limit": page.limit}
 		}
 		js := fsSymbolCall(t, fx, args())
-		text, failed := fx.call("fs.grep", args())
+		text, failed := fx.call("code.symbols", args())
 		if failed {
 			t.Fatalf("page %+v text failed: %s", page, text)
 		}

@@ -248,7 +248,7 @@ func TestCurlResponseMetadataRedaction(t *testing.T) {
 
 func TestCurlBoundOutputWriter(t *testing.T) {
 	var out bytes.Buffer
-	guard := &curlOutputWriter{out: &out, limit: 6, secret: []byte("secret")}
+	guard := &curlOutputWriter{out: &out, limit: 6, scan: newCurlSecretSet("secret").scanner()}
 	if n, err := guard.Write([]byte("sec")); err != nil || n != 3 {
 		t.Fatalf("first chunk = %d, %v", n, err)
 	}

@@ -27,9 +27,13 @@ import (
 // board serves 30, the closed route the rest), a "deep" topic whose
 // answered policy (item 1) stands in its history far above its long log,
 // and open topics with
-// body and panel frames; "epsilon"'s last log line references item 1, so
-// a click on it navigates into "deep" wherever it stands. closed closes
-// "gamma" as a later board update would.
+// body and panel frames; "epsilon"'s last line, a reply, references item 1, so
+// a click on it navigates into "deep" wherever it stands. Logs fold into
+// 1-line runs, so replies (which never fold) keep "deep"'s history tall. The
+// page mounts only the bottom 1000px of history rows, so the replies after
+// item 1 must outgrow a docked pane yet stay under that window: a few
+// replies of short one-line paragraphs, whose height ignores pane width.
+// closed closes "gamma" as a later board update would.
 func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 	t.Helper()
 	st := &wswhiteboard.State{}
@@ -46,8 +50,8 @@ func galleryBoardState(t *testing.T, closed bool) *wswhiteboard.State {
 
 Deep body frame.</wb:body><wb:add class="policy"><wb:title>Deep target policy</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	apply(`<wb:answer id="1" value="a">pick A</wb:answer>`)
-	for i := 0; i < 60; i++ {
-		apply(fmt.Sprintf(`<wb:topic name="deep"><wb:log>deep log %02d: a reasonably long line of text that gives the history real height</wb:log></wb:topic>`, i))
+	for i := 0; i < 7; i++ {
+		apply(fmt.Sprintf("<wb:topic name=\"deep\"><wb:reply>deep reply %02d\n\nsecond line\n\nthird line\n\nfourth line</wb:reply></wb:topic>", i))
 	}
 	for _, name := range []string{"alpha", "beta", "gamma", "epsilon", "zeta"} {
 		apply(fmt.Sprintf(`<wb:topic name="%s" label="%s topic"><wb:body># %s body
@@ -61,7 +65,7 @@ Frame identity sentinel for %s.</wb:body><wb:panel recap="%s panel">Panel payloa
 		}
 		apply(fmt.Sprintf(`<wb:topic name="%s"><wb:state value="%s"%s/></wb:topic>`, row[0], row[1], attrs))
 	}
-	apply(`<wb:topic name="epsilon"><wb:log>the deep policy <ws:wref q="1"/> decides this</wb:log></wb:topic>`)
+	apply(`<wb:topic name="epsilon"><wb:reply>the deep policy <ws:wref q="1"/> decides this</wb:reply></wb:topic>`)
 	if closed {
 		apply(`<wb:topic name="gamma"><wb:close result="Done"/></wb:topic>`)
 	}
@@ -217,7 +221,7 @@ func TestGalleryLaunchBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	bindGalleryShellServices(t, f.d)
 	// Both launchers exercise real WebGL setup and rendering; software Chromium
 	// also runs the Center dark/light/reduced/unavailable matrix in this suite.
@@ -266,7 +270,7 @@ func TestGalleryGlobalPanelsBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t, lanMode)
+	f, _ := startGalleryFixture(t, lanMode, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	bindGalleryShellServices(t, f.d)
 	addLivePeer(t, f)
 

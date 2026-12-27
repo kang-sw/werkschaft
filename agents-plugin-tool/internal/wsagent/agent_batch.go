@@ -66,6 +66,9 @@ func (r *Runner) AgentSpawnBatch(caller AgentCaller, req AgentBatchRequest, rend
 	if err := req.validate(); err != nil {
 		return AgentBatchResult{}, err
 	}
+	if err := checkExploreBatch(caller); err != nil {
+		return AgentBatchResult{}, err
+	}
 	var group *spawnCollection
 	if req.Collect {
 		group = r.newSpawnCollection(caller.Parent, req.Mode, req.TimeoutSec)

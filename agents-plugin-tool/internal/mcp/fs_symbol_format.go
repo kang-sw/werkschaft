@@ -3,6 +3,8 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,7 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 )
 
-// fs_symbol_format.go renders one fsSymbolPage, the fs.grep symbol mode
+// fs_symbol_format.go renders one fsSymbolPage, the code.symbols
 // reply, as grouped text (YAML frontmatter, @path groups, footer) or as
 // interned tabular JSON.
 //
@@ -23,6 +25,12 @@ import (
 //
 // A Tier 3 row is one text hit: Start (and End) is its one-based line and
 // Sig is the line's text. Kind may be empty.
+//
+// A Tier 1 or 2 row of a usage or zone kind (wscodeindex.UsageKind) is one
+// classified match: Sig is its line and QName the callee or target
+// identifier. Text shows the line, never an owner prefix, tagged with its
+// kind; a possible_call row's [syntactic-call] or [possible-call] meta tag
+// names it instead.
 
 const (
 	fsSymbolTierConfirmed = 1
@@ -32,6 +40,14 @@ const (
 	// fsSymbolJSONFieldBytes cuts one direct JSON string field, as direct
 	// raw fs.grep JSON cuts a line.
 	fsSymbolJSONFieldBytes = 4096
+	// fsSymbolJSONBudget bounds a whole direct JSON reply (F2): rows are
+	// kept whole until the next would pass it. Four direct text budgets
+	// (16 KiB) hold a default 20-row page of long signatures, and typically a
+	// 100-row outline, while interned JSON stays far below the 100-700 KB
+	// replies an unbounded page produced. A reply always shows at least one
+	// row, so it exceeds the budget only when its first row alone does
+	// (string fields cut at fsSymbolJSONFieldBytes bound such a row).
+	fsSymbolJSONBudget = 4 * fsResultBudget
 	// Direct text frontmatter bounds. With fsLineBytes row and header cuts
 	// they leave room for at least one row in fsResultBudget.
 	fsSymbolQueryBytes  = 256
@@ -47,7 +63,7 @@ const (
 	// estimate and the final reply; a final pass enforces the budget.
 	fsSymbolSlack = 64
 
-	fsSymbolTip = "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: drop kind"
+	fsSymbolTip = "body: fs.read(path, offset: start-1, limit: end-start+1); raw text: fs.grep"
 )
 
 // fsSymbolNarrowing names symbol mode's narrowing arguments for a ws/do
@@ -73,7 +89,14 @@ func formatFSSymbolPage(page fsSymbolPage, jsonFormat bool, lim fsLimits) (strin
 func fsSymbolNotes(page fsSymbolPage) []string {
 	notes := make([]string, 0, len(page.Result.Notes)+1)
 	if status := page.Result.Status; status != "" {
-		notes = append(notes, fmt.Sprintf("code index %s: definitions may be missing; text matches are the fallback", status))
+		what := "definitions"
+		if page.Usage {
+			what = "classified rows"
+			if slices.ContainsFunc(page.Query.Kinds, func(k string) bool { return fsSymbolKindValues[k] }) {
+				what = "definitions or classified rows"
+			}
+		}
+		notes = append(notes, fmt.Sprintf("code index %s: %s may be missing; text matches are the fallback", status, what))
 	}
 	return append(notes, page.Result.Notes...)
 }
@@ -118,13 +141,60 @@ type fsSymbolJSONResult struct {
 	Notes       []string                  `json:"notes"`
 }
 
+// fsSymbolNoteJSONCut leads the note of a direct JSON reply cut at
+// fsSymbolJSONBudget; the note goes on with the budget, the rows shown and
+// the offset to continue at (also next_offset).
+const fsSymbolNoteJSONCut = "direct JSON reply cut at whole rows"
+
+// formatFSSymbolJSON renders page as interned JSON. Inside ws/do every row
+// is kept whole and lim.fit fails an oversized reply closed. A direct reply
+// keeps the longest row prefix (at least one row) that fits
+// fsSymbolJSONBudget, with next_offset at the first unshown row and a
+// fsSymbolNoteJSONCut note ((9121)); files and meta then reference only
+// the shown rows.
 func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
+	rows := len(page.Result.Rows)
+	data, err := fsSymbolJSONRender(page, lim, rows)
+	if err != nil {
+		return "", err
+	}
+	if lim.inDo || len(data) <= fsSymbolJSONBudget || rows <= 1 {
+		return lim.fit("code.symbols", string(data), fsSymbolNarrowing)
+	}
+	// The reply grows with each shown row, so the largest prefix that fits
+	// is found by bisection over [1, rows).
+	lo, hi := 1, rows-1
+	best := []byte(nil)
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cand, err := fsSymbolJSONRender(page, lim, mid)
+		if err != nil {
+			return "", err
+		}
+		if len(cand) <= fsSymbolJSONBudget {
+			best, lo = cand, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best == nil {
+		if best, err = fsSymbolJSONRender(page, lim, 1); err != nil {
+			return "", err
+		}
+	}
+	return string(best), nil
+}
+
+// fsSymbolJSONRender marshals the reply showing the page's first shown
+// rows; shown below the page's row count marks a budget cut.
+func fsSymbolJSONRender(page fsSymbolPage, lim fsLimits, shown int) ([]byte, error) {
 	res := page.Result
+	total := len(res.Rows)
 	out := fsSymbolJSONResult{
 		Counts:      fsSymbolJSONCounts{Confirmed: res.Confirmed, Exact: res.Exact, Candidates: res.Candidates},
 		Files:       []string{},
 		Cols:        fsSymbolCols,
-		Rows:        make([][]any, 0, len(res.Rows)),
+		Rows:        make([][]any, 0, shown),
 		NextOffset:  max(0, res.NextOffset),
 		TextCounted: page.TextCounted,
 		IndexStatus: res.Status,
@@ -143,7 +213,7 @@ func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
 		cut = true
 		return fsSymbolCut(s, fsSymbolJSONFieldBytes)
 	}
-	for i, r := range res.Rows {
+	for i, r := range res.Rows[:shown] {
 		fi, ok := fileIndex[r.Path]
 		if !ok {
 			fi = len(out.Files)
@@ -157,21 +227,37 @@ func formatFSSymbolJSON(page fsSymbolPage, lim fsLimits) (string, error) {
 		}
 		end := max(r.End, r.Start)
 		out.Rows = append(out.Rows, []any{fi, r.Start, end, field(kind), tier, field(r.QName), field(r.Sig)})
-		if len(r.Meta) > 0 {
+		meta := r.Meta
+		if page.Query.Pattern == "" {
+			meta = fsSymbolOutlineMeta(meta)
+		}
+		if len(meta) > 0 {
 			if out.Meta == nil {
 				out.Meta = map[string]map[string]any{}
 			}
-			out.Meta[strconv.Itoa(i)] = r.Meta
+			out.Meta[strconv.Itoa(i)] = meta
 		}
 	}
 	if cut {
 		out.Notes = append(out.Notes, fmt.Sprintf("long fields cut at %d bytes on a UTF-8 rune boundary; use ws/do for full text", fsSymbolJSONFieldBytes))
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
-		return "", err
+	if shown < total {
+		out.NextOffset = fsSymbolOffset(page) + shown
+		out.Notes = append(out.Notes, fmt.Sprintf("%s within the %d-byte budget after %d of %d rows; continue with offset=%d, or use ws/do",
+			fsSymbolNoteJSONCut, fsSymbolJSONBudget, shown, total, out.NextOffset))
 	}
-	return lim.fit("fs.grep", string(data), fsSymbolNarrowing)
+	return json.Marshal(out)
+}
+
+// fsSymbolOutlineMeta is meta without the member preview, which outline
+// replies omit; meta itself is not modified.
+func fsSymbolOutlineMeta(meta map[string]any) map[string]any {
+	if _, ok := meta["fields"]; !ok {
+		return meta
+	}
+	out := maps.Clone(meta)
+	delete(out, "fields")
+	return out
 }
 
 // fsSymbolTextState carries the grouping context between rendered rows.
@@ -180,6 +266,8 @@ type fsSymbolTextState struct {
 	tier    int
 	path    string
 	owner   string
+	// outline omits the member preview lines.
+	outline bool
 }
 
 // chunk renders r's lines: a tier section line when the tier changes, an
@@ -202,11 +290,25 @@ func (st *fsSymbolTextState) chunk(r wscodeindex.Row, n int) string {
 		b.WriteString(fsSymbolCut(fmt.Sprintf("  %d: %s", r.Start, fsSymbolEscape(r.Sig)), n) + "\n")
 		return b.String()
 	}
+	if wscodeindex.UsageKind(r.Kind) {
+		st.owner = ""
+		text := r.Sig
+		if text == "" {
+			text = r.QName
+		}
+		line := fmt.Sprintf("  %d-%d  %s  [%s]", r.Start, max(r.End, r.Start), fsSymbolEscape(text), fsSymbolUsageTags(r, n))
+		b.WriteString(fsSymbolCut(line, n) + "\n")
+		return b.String()
+	}
 	line := fmt.Sprintf("  %d-%d  %s", r.Start, max(r.End, r.Start), st.display(r))
 	if tags := fsSymbolMetaTags(r.Meta, n); tags != "" {
 		line += "  [" + tags + "]"
 	}
 	b.WriteString(fsSymbolCut(line, n) + "\n")
+	// The preview shares the row's chunk, so paging keeps both or neither.
+	if fields, ok := r.Meta["fields"].(string); ok && fields != "" && !st.outline {
+		b.WriteString(fsSymbolCut("    fields: "+fsSymbolEscape(fields), n) + "\n")
+	}
 	return b.String()
 }
 
@@ -244,6 +346,20 @@ func (st *fsSymbolTextState) display(r wscodeindex.Row) string {
 	return fsSymbolEscape(text)
 }
 
+// fsSymbolUsageTags is a usage or zone row's tag list: its kind, then its
+// meta tags, except that a possible_call row's meta tag alone
+// ([syntactic-call] or [possible-call]) already names it.
+func fsSymbolUsageTags(r wscodeindex.Row, n int) string {
+	tags := fsSymbolMetaTags(r.Meta, n)
+	if r.Kind == wscodeindex.KindPossibleCall && tags != "" {
+		return tags
+	}
+	if tags == "" {
+		return r.Kind
+	}
+	return r.Kind + " " + tags
+}
+
 // fsSymbolOwner splits a "::"-qualified name into owner and leaf.
 func fsSymbolOwner(qname string) (string, string) {
 	if i := strings.LastIndex(qname, "::"); i > 0 {
@@ -260,6 +376,9 @@ func fsSymbolMetaTags(meta map[string]any, n int) string {
 	}
 	keys := make([]string, 0, len(meta))
 	for k := range meta {
+		if k == "fields" {
+			continue // rendered on its own line
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -316,12 +435,12 @@ func formatFSSymbolText(page fsSymbolPage, lim fsLimits) (string, error) {
 	for i, r := range rows {
 		l.tiers[i] = fsSymbolTier(r.Tier)
 	}
-	var st fsSymbolTextState
+	st := fsSymbolTextState{outline: page.Query.Pattern == ""}
 	if lim.inDo {
 		for _, r := range rows {
 			l.chunks = append(l.chunks, st.chunk(r, 0))
 		}
-		return lim.fit("fs.grep", l.render(len(rows)), fsSymbolNarrowing)
+		return lim.fit("code.symbols", l.render(len(rows)), fsSymbolNarrowing)
 	}
 	// Estimate the fixed parts at their largest, then add whole rows.
 	offset := fsSymbolOffset(page)
@@ -364,7 +483,11 @@ func (l *fsSymbolTextLayout) render(shown int) string {
 		b.WriteString(c)
 	}
 	if rows == 0 {
-		b.WriteString("no matches.\n")
+		if l.page.EmptyMessage != "" {
+			b.WriteString(l.page.EmptyMessage + "\n")
+		} else {
+			b.WriteString("no matches.\n")
+		}
 	}
 	b.WriteString(l.footer(shown))
 	if truncated {

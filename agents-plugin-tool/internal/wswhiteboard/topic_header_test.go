@@ -14,7 +14,7 @@ import (
 // Closed topics show their latest recap in the head on both board layouts.
 func TestClosedTopicRendersLatestRecap(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="t"><wb:log>Earlier line</wb:log><wb:panel recap="Latest recap">Panel content</wb:panel><wb:close/></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:log>Earlier line</wb:log><wb:panel title="Latest recap">Panel content</wb:panel><wb:close/></wb:topic>`)
 	for _, layout := range layouts() {
 		out := render(t, BuildView(st, ViewInput{Layout: layout, ReplyID: "r"}))
 		wantAll(t, out, `<span class="tname" title="t">t</span>`, `Latest recap`, `class="tsub"`)

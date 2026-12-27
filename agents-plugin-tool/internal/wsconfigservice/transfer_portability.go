@@ -46,6 +46,7 @@ var transferPortableKeys = map[string]string{
 	"agent.quota_continuation":                    "agents",
 	"mcp.code_mode":                               "agents",
 	"exec.native_tool_removal":                    "agents",
+	"exec.race_group_max_siblings":                "agents",
 	"fs.native_tool_removal":                      "agents",
 	"agent.worker_supervisor":                     "agents",
 	"agent.worker_supervisor_cooldown_minutes":    "agents",
@@ -149,6 +150,8 @@ func TransferClassification(key string) (category, disposition string) {
 	}
 	switch key {
 	case "dashboard.enabled":
+		return "adapters", "skip"
+	case "dashboard.harness_update_check_enabled":
 		return "adapters", "skip"
 	case "dashboard.mailbox_undelivered_minutes":
 		return "adapters", "skip"

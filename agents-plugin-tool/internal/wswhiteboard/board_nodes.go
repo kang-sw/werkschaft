@@ -91,6 +91,8 @@ func (p *pageData) Node(name string, data any) (template.HTML, error) {
 	parent := b.parent
 	key, kind, match := nodeIdentity(name, data)
 	children := &nodeChildren{key: key}
+	// mark: where this node's children start recording entry facts.
+	mark := len(b.topic.EntriesOrder)
 	if shell {
 		b.parent = children
 		_, err := p.nodeTemplate("children-"+name, data)
@@ -136,7 +138,7 @@ func (p *pageData) Node(name string, data any) (template.HTML, error) {
 	} else {
 		b.topic.Root = key
 	}
-	p.recordNodeFacts(key, name, data)
+	p.recordNodeFacts(key, name, data, mark)
 	return "", nil
 }
 

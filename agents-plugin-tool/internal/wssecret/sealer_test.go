@@ -399,6 +399,33 @@ func TestSealerPurposeSubkeysSeparate(t *testing.T) {
 	}
 }
 
+// The HTTP auth purpose seals with its own AEAD subkey: it round-trips under
+// the spec subkey and neither direction opens across the credentials purpose.
+func TestPurposeHTTPAuthSealsUnderItsOwnSubkey(t *testing.T) {
+	if kind, ok := purposes[PurposeHTTPAuth]; !ok || kind != kindAEAD || PurposeHTTPAuth != "http-auth" {
+		t.Fatalf("purpose %q kind = %v, %v", PurposeHTTPAuth, kind, ok)
+	}
+	k, _ := mintedKeyring(t, smokeProtector())
+	httpAuth, cred := mustSealer(t, k, PurposeHTTPAuth), mustSealer(t, k, PurposeCredentials)
+	plain, aad := []byte("http-auth-document"), []byte("werkschaft/http-auth.json/v1")
+	env, err := httpAuth.SealEnvelope(plain, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := specGCM(t, specSubkey(t, k.loaded().dek, PurposeHTTPAuth)).Open(nil, env.Nonce, env.Ciphertext, aad)
+	if err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("spec open = %q, %v", got, err)
+	}
+	_, err = cred.OpenEnvelope(env, aad)
+	mustKind(t, "credentials opens http-auth", err, ErrAuthFailed)
+	credEnv, err := cred.SealEnvelope(plain, aad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = httpAuth.OpenEnvelope(credEnv, aad)
+	mustKind(t, "http-auth opens credentials", err, ErrAuthFailed)
+}
+
 // LookupMAC is HMAC-SHA256 under the lookup subkey: deterministic per keyring,
 // distinct across keyrings and inputs, and the lookup purpose cannot seal.
 func TestLookupMACKeyedPerKeyring(t *testing.T) {

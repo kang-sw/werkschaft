@@ -252,14 +252,37 @@ func TestUserCommandToolDescriptionsAreShippedText(t *testing.T) {
 
 	for _, tool := range userCommandTools() {
 		description, _ := tool["description"].(string)
-		for _, leak := range []string{"ws/", "wsflow", "ws:", "agents-plugin", "ai-docs", "ticket", "devenv", "scripts/install-claude-plugin.sh"} {
-			if strings.Contains(description, leak) {
-				t.Errorf("%v description contains %q", tool["name"], leak)
-			}
+		assertShippedToolDescription(t, fmt.Sprint(tool["name"]), description)
+	}
+}
+
+func assertShippedToolDescription(t *testing.T, name, description string) {
+	t.Helper()
+	for _, leak := range []string{"ws/", "wsflow", "ws:", "agents-plugin", "ai-docs", "ticket", "devenv", "scripts/install-claude-plugin.sh"} {
+		if strings.Contains(description, leak) {
+			t.Errorf("%s description contains %q", name, leak)
 		}
-		if regexp.MustCompile(`\b26\d{4}-|\b[0-9a-f]{7,40}\b`).MatchString(description) {
-			t.Errorf("%v description cites a ticket stem or commit", tool["name"])
+	}
+	if regexp.MustCompile(`\b26\d{4}-|\b[0-9a-f]{7,40}\b`).MatchString(description) {
+		t.Errorf("%s description cites a ticket stem or commit", name)
+	}
+}
+
+func TestUserCommandRegisterDescriptionNamesOneShotRoute(t *testing.T) {
+	t.Parallel()
+
+	var description string
+	for _, tool := range userCommandTools() {
+		if tool["name"] == registerUserCommandTool {
+			description, _ = tool["description"].(string)
+			break
 		}
+	}
+	if !strings.Contains(description, sessionCallUserTool) {
+		t.Fatalf("register_user_command description does not name %s: %q", sessionCallUserTool, description)
+	}
+	if !strings.Contains(description, "persistent") && !strings.Contains(description, "standing") && !strings.Contains(description, "reusable") {
+		t.Fatalf("register_user_command description lacks a persistent-only marker: %q", description)
 	}
 }
 

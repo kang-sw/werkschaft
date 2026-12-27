@@ -599,14 +599,15 @@ func (p *pageData) renderTopicHTML(t TopicView) (template.HTML, error) {
 	return template.HTML(html[:at] + ` data-th="` + hex.EncodeToString(sum[:8]) + `"` + html[at:]), nil
 }
 
-// RecapHTML renders the topic's recap through itemField, as an item's block
-// fields render, salted with the topic's key.
+// RecapHTML renders the topic's summary line: a stored recap through
+// itemField, as an item's block fields render, salted with the topic's key;
+// otherwise the head entry's summary inline.
 func (p *pageData) RecapHTML(t TopicView) template.HTML {
 	if f, ok := p.bodySlots["recap:"+t.Name]; ok {
 		return fragmentSlot(f)
 	}
 	p.observeRender("render/inline-body")
-	if t.Head != nil {
+	if t.SummaryHead() != nil {
 		return p.Inline(t.Head.Summary())
 	}
 	return p.itemField(t.Recap, "topic/"+t.Name+"/recap")
@@ -632,6 +633,8 @@ type itemData struct {
 	// there (the ask-time line) through the shared fragment navigation.
 	AskEntry                                 string
 	PreviousID, PreviousQuote, PreviousClock string
+	// RationaleSurface scopes ws:view frame keys across repeated item surfaces.
+	RationaleSurface string
 }
 
 // ItemOf pairs an item with the page for the item templates.
@@ -639,7 +642,7 @@ func (p *pageData) ItemOf(iv ItemView) itemData { return itemData{ItemView: iv, 
 
 // AskOf is an open ask's bottom card: the item with its ask-time line.
 func (p *pageData) AskOf(a openAsk) itemData {
-	return itemData{ItemView: a.Item, Page: p, AskEntry: a.Entry, AskClock: a.Clock, AskAt: a.At, AskMs: a.Ms, AskStamp: a.Stamp, AskReasked: a.Reasked, PreviousID: a.PreviousID, PreviousQuote: a.PreviousQuote, PreviousClock: a.PreviousClock}
+	return itemData{ItemView: a.Item, Page: p, AskEntry: a.Entry, AskClock: a.Clock, AskAt: a.At, AskMs: a.Ms, AskStamp: a.Stamp, AskReasked: a.Reasked, PreviousID: a.PreviousID, PreviousQuote: a.PreviousQuote, PreviousClock: a.PreviousClock, RationaleSurface: "card"}
 }
 
 // Num is the item's number as its label shows it, without the parentheses;
@@ -683,15 +686,52 @@ func (d itemData) Expandable() bool {
 	return d.TimelineCheck() || len(d.Options) > 0 || d.Rationale != ""
 }
 
-// OptionHTML, RationaleHTML, and RecHTML render the item's block fields
-// through itemField, each salted with its place on the page so identical
-// texts never share a footnote or SVG id prefix.
+// OptionHTML and RecHTML render through itemField; RationaleHTML renders
+// through rationaleField so ask-card wb:why supports sandboxed <ws:view>
+// frames with per-surface unique data-doc-key values and ws:act disabled.
 func (d itemData) OptionHTML(o OptionView) template.HTML {
 	return d.Page.itemField(o.Text, fmt.Sprintf("%d/option/%s", d.ID, o.Letter))
 }
 
+func (d itemData) rationaleSurface() string {
+	if d.RationaleSurface != "" {
+		return d.RationaleSurface
+	}
+	if d.History != nil {
+		if d.History.ID != "" {
+			return "history:" + d.History.ID
+		}
+		return "history:ask"
+	}
+	if d.Status == StatusOpen {
+		return "card"
+	}
+	return "srow"
+}
+
+func (d itemData) rationaleViewKey() string {
+	return fmt.Sprintf("item:%d:why:%s", d.ID, d.rationaleSurface())
+}
+
 func (d itemData) RationaleHTML() template.HTML {
-	return d.Page.itemField(d.Rationale, fmt.Sprintf("%d/why", d.ID))
+	return d.Page.rationaleField(d.Rationale, fmt.Sprintf("%d/why", d.ID), d.rationaleViewKey())
+}
+
+// RationaleLines returns the non-view inline prose lines for open technical,
+// announced, and check rows so <ws:view> blocks render outside <label>.
+func (d itemData) RationaleLines() []string {
+	prose, _ := splitRationaleViews(d.Rationale)
+	return rationaleLines(prose)
+}
+
+// RationaleViewsHTML renders any column-0 <ws:view> blocks extracted from an
+// open technical, announced, or check row's wb:why outside its <label>.
+func (d itemData) RationaleViewsHTML() template.HTML {
+	_, views := splitRationaleViews(d.Rationale)
+	if views == "" {
+		return ""
+	}
+	return d.Page.rationaleField(views, fmt.Sprintf("%d/why", d.ID), d.rationaleViewKey())
 }
 
 func (d itemData) RecHTML() template.HTML {

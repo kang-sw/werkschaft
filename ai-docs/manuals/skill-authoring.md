@@ -42,6 +42,10 @@ Exempt: text rendered verbatim into a delegate prompt (`playbook.render`
 payloads, template blocks): its reader has no session context, so apply the
 layouts below to it, not this test.
 
+Tests for a prompt change assert structure, mode branching, or tool contracts,
+never wording: see
+[`testing.md`](testing.md#no-verbatim-prose-pin-tests).
+
 Move logic into a tool only when deterministic (git range, directory move,
 stamp). Never move judgment into a model-prepopulated tool input: that adds a
 fact-gathering turn and grows routing surfaces.

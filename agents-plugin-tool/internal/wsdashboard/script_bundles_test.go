@@ -203,7 +203,7 @@ func priorFrameInspectionSource(t *testing.T, built *dashboardAssets) []scriptPa
 		usageParts:    readParts(embeddedDashboardAsset, usageScriptFiles, ""),
 		overviewParts: overviewParts,
 		cardsParts:    append(append(append([]scriptPart(nil), cardsLead...), scriptPart{content: "\n;\n"}), cardsFrag...),
-		filesParts:    readParts(wordRead, append([]string{filesSortGroupModule}, filesScriptFiles...), ""),
+		filesParts:    readParts(wordRead, append([]string{filesSortGroupModule, cardOpenModule}, filesScriptFiles...), ""),
 		data:          built.data,
 	}
 	var source []scriptPart

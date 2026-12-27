@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wshttpauth"
 	"github.com/kang-sw/devenv/internal/wssecret"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -29,9 +30,14 @@ func providerCredentialPaths(cacheHome string) (dirs, files []string, err error)
 	current := filepath.Dir(path)
 	legacy := filepath.Join(filepath.Dir(filepath.Dir(current)), filepath.Base(current))
 	committed, retiring, staged := wscred.GenerationPaths(path)
-	// The keyring lives only beside the current store; legacy roots never held one.
+	// The keyring and the sealed HTTP auth store live only beside the current
+	// store; legacy roots never held either.
 	keyring := filepath.Join(current, wssecret.KeyringName)
-	return []string{current, legacy}, []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName), keyring}, nil
+	files = []string{committed, retiring, staged, filepath.Join(legacy, wscred.FileName), keyring}
+	for _, name := range httpAuthStoreNames() {
+		files = append(files, filepath.Join(current, name))
+	}
+	return []string{current, legacy}, files, nil
 }
 
 var errProviderCredentialPath = errors.New("the provider credential store is protected")
@@ -70,16 +76,73 @@ func NewFileCredentialProtection() *ProviderCredentialProtection {
 }
 
 func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
+	return newCredentialProtectionFor(includeNative, "")
+}
+
+// newCredentialProtectionFor protects the store of the primary cache home
+// ("" is the process default) and of each extra cache root. Only the primary
+// lookup is required: an extra root that does not resolve adds nothing. A
+// cache spelled like one already looked up is looked up once.
+func newCredentialProtectionFor(includeNative bool, primary string, extra ...string) *ProviderCredentialProtection {
+	return newCredentialProtectionLenient(includeNative, false, primary, extra...)
+}
+
+// newCredentialProtectionLenient is newCredentialProtectionFor; with
+// skipUnusable, a credential file of a secondary root (extra or the home
+// cache) whose path runs through a non-directory is treated as absent instead
+// of failing identity verification. The primary's files and every other
+// lookup error stay strict.
+func newCredentialProtectionLenient(includeNative, skipUnusable bool, primary string, extra ...string) *ProviderCredentialProtection {
 	deny := &denySet{loaded: true}
-	bases, files, err := providerCredentialPaths("")
+	bases, files, err := providerCredentialPaths(primary)
 	p := &ProviderCredentialProtection{deny: deny, identityErr: err}
+	primaryFiles := map[string]bool{}
+	for _, name := range files {
+		primaryFiles[name] = true
+	}
+	cacheKey := func(cache string) string {
+		if cache == "" {
+			return ""
+		}
+		return filepath.Clean(cache)
+	}
+	homeCache := ""
 	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		homeDirs, homeFiles, homeErr := providerCredentialPaths(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName))
+		homeCache = filepath.Join(home, ".cache", wsstate.DefaultCacheDirName)
+	}
+	// The home cache is looked up last, where its failure is reported.
+	looked := map[string]bool{cacheKey(primary): true}
+	if homeCache != "" {
+		looked[homeCache] = true
+	}
+	for _, cache := range extra {
+		if looked[cacheKey(cache)] {
+			continue
+		}
+		looked[cacheKey(cache)] = true
+		if dirs, names, err := providerCredentialPaths(cache); err == nil {
+			bases = append(bases, dirs...)
+			files = append(files, names...)
+		}
+	}
+	secondaryFiles := map[string]bool{}
+	for _, name := range files {
+		if !primaryFiles[name] {
+			secondaryFiles[name] = true
+		}
+	}
+	if homeCache != "" && homeCache != cacheKey(primary) {
+		homeDirs, homeFiles, homeErr := providerCredentialPaths(homeCache)
 		if homeErr != nil && p.identityErr == nil {
 			p.identityErr = homeErr
 		}
 		bases = append(bases, homeDirs...)
 		files = append(files, homeFiles...)
+		for _, name := range homeFiles {
+			if !primaryFiles[name] {
+				secondaryFiles[name] = true
+			}
+		}
 	}
 	fileSet := make(map[string]bool)
 	for _, path := range files {
@@ -95,10 +158,14 @@ func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 		if !fileSet[path] {
 			return os.Stat(path)
 		}
-		// wssecret.Open follows a committed keyring symlink as it does credentials.json.
-		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName {
+		// wssecret.Open follows a committed keyring symlink as it does
+		// credentials.json, and the HTTP auth store opens its committed name.
+		if base := filepath.Base(path); base == wscred.FileName || base == wssecret.KeyringName || base == wshttpauth.FileName {
 			file, info, err := wscred.OpenCredentialFileForRead(path)
 			if err != nil {
+				if skipUnusable && secondaryFiles[path] && !primaryFiles[path] && errors.Is(err, syscall.ENOTDIR) {
+					return nil, os.ErrNotExist
+				}
 				if p.identityErr == nil {
 					p.identityErr = err
 				}
@@ -112,6 +179,9 @@ func newCredentialProtection(includeNative bool) *ProviderCredentialProtection {
 		}
 		file, err := wscred.OpenCredentialFile(path)
 		if err != nil {
+			if skipUnusable && secondaryFiles[path] && !primaryFiles[path] && errors.Is(err, syscall.ENOTDIR) {
+				return nil, os.ErrNotExist
+			}
 			return nil, err
 		}
 		defer file.Close()

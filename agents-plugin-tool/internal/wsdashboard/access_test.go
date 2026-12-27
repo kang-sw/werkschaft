@@ -232,6 +232,14 @@ func guardedRoutes() []struct{ method, path, body string } {
 		// fixture knows no holder, so a passing stop ends nothing.
 		{http.MethodGet, "/holders", ""},
 		{http.MethodPost, "/holders/guardtest/stop", ""},
+		// The harness update routes. The fixture has no update host (no
+		// remote check) and knows no guardtest harness, so a passing request
+		// stops and updates nothing. GET /api/updates refuses an Origin-less
+		// request without Sec-Fetch-Site, so its matrix lives in
+		// TestUpdatesRoutesAccessMatrix.
+		{http.MethodPost, "/api/updates/check", `{}`},
+		{http.MethodPost, "/api/harness/guardtest/stop", `{"dry_run":true}`},
+		{http.MethodPost, "/api/harness/guardtest/update", `{}`},
 		// The terminal routes, the emulator script, and its symbols font,
 		// served when the fixture's holder host can run terminals. No
 		// request starts a shell: the folder is refused and the terminal

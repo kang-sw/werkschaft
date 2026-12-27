@@ -131,6 +131,7 @@ type fakeHolders struct {
 	mu      sync.Mutex
 	sinks   []wsholder.Sink
 	holders map[string]*fakeHolder
+	stopped map[string]bool
 	order   []string
 	// streams is every delivery stream made, for drain.
 	streams []*fakeStream
@@ -203,7 +204,7 @@ func newFakeHolders(t testing.TB) *fakeHolders {
 			deadline = d.Add(-100 * time.Millisecond)
 		}
 	}
-	return &fakeHolders{callScale: scale, callDeadline: deadline, t: t, holders: map[string]*fakeHolder{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
+	return &fakeHolders{callScale: scale, callDeadline: deadline, t: t, holders: map[string]*fakeHolder{}, stopped: map[string]bool{}, callTimeout: 5 * time.Second, refuse: map[string]string{}, bodies: map[string]string{}, failInput: map[string]int{}}
 }
 
 // failInputs makes the next n inputs of type kind fail (failInput).
@@ -350,6 +351,7 @@ func (f *fakeHolders) newLocked(session json.RawMessage, attached bool) *fakeHol
 		h.stream = f.newStreamLocked()
 	}
 	f.holders[h.id] = h
+	delete(f.stopped, h.id)
 	f.order = append(f.order, h.id)
 	return h
 }
@@ -620,17 +622,24 @@ func (f *fakeHolders) Stop(id string) error {
 		h.stream.kill()
 	}
 	delete(f.holders, id)
+	f.stopped[id] = true
 	return nil
 }
 
 // out is one line the holder's child wrote to its output.
 func (f *fakeHolders) out(id string, lines ...string) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	h := f.holders[id]
 	if h == nil {
-		panic("no holder " + id)
+		stopped := f.stopped[id]
+		f.mu.Unlock()
+		if stopped {
+			return
+		}
+		f.t.Errorf("fakeHolders.out: unknown holder %q (never created)", id)
+		return
 	}
+	defer f.mu.Unlock()
 	for _, line := range lines {
 		f.appendLocked(h, wsholder.Event{Event: "output", Stream: "stdout", Data: []byte(line + "\n")})
 	}
@@ -1213,6 +1222,9 @@ func (b *logBuffer) String() string {
 // fake holder host: nothing is executed, and the test writes the harness's
 // output lines itself.
 type leadHarness struct {
+	// whiteboardDefault keeps the production default (new leads start in
+	// whiteboard-only mode) instead of the harness' mode-off default.
+	whiteboardDefault bool
 	endpoint string
 	// execJobs, when set, is bound as the hosted exec jobs of every runner
 	// the harness starts.
@@ -1229,6 +1241,9 @@ type leadHarness struct {
 	syncs    int
 	// notes counts the runner's page notifications.
 	notes atomic.Int64
+	// onScanned, when set, becomes the onScanned hook of every runner the
+	// harness starts (see gateScanned).
+	onScanned func()
 }
 
 // leadDaemonEnv is the daemon's own environment in a lead test: a harness
@@ -1349,6 +1364,7 @@ func leadLauncherPlugin(t *testing.T, argv []string) string {
 // daemon start does.
 func (h *leadHarness) start() *leadHarness {
 	h.runner = NewRunner(h.opts)
+	h.runner.onScanned = h.onScanned
 	if h.endpoint != "" {
 		h.runner.SetEndpoint(h.endpoint)
 	}
@@ -1377,6 +1393,19 @@ func (h *leadHarness) gateScan() (entered <-chan struct{}, release func()) {
 	return in, func() { released.Do(func() { close(gate) }) }
 }
 
+// gateScanned holds the next runner's startup goroutine right after
+// markScanned, before the startup scan's reconcile pass and its
+// processless kicks, until release is called; entered is closed once it
+// waits. Call it before the harness starts the runner. A test defers
+// release, so a failure before it does not leave the runner's Close
+// waiting on the startup goroutine.
+func (h *leadHarness) gateScanned() (entered <-chan struct{}, release func()) {
+	in, gate := make(chan struct{}), make(chan struct{})
+	var first, released sync.Once
+	h.onScanned = func() { first.Do(func() { close(in); <-gate }) }
+	return in, func() { released.Do(func() { close(gate) }) }
+}
+
 // wait fails the test unless ch is closed within a few seconds.
 func wait(t *testing.T, what string, ch <-chan struct{}) {
 	t.Helper()
@@ -1393,6 +1422,13 @@ func (h *leadHarness) restart() {
 
 func (h *leadHarness) lead(backend string, opts LeadOptions) State {
 	h.t.Helper()
+	if opts.WhiteboardFirst == nil && !opts.WhiteboardSidecar && !h.whiteboardDefault {
+		// Whiteboard-only mode now changes only through the explicit toggle,
+		// so tests that expect plain turn input start with the mode off; those
+		// exercising the mode pass WhiteboardFirst explicitly.
+		off := false
+		opts.WhiteboardFirst = &off
+	}
 	st, err := h.runner.CreateLead(backend, h.root, opts)
 	if err != nil {
 		h.t.Fatalf("CreateLead(%s): %v", backend, err)
@@ -1612,7 +1648,11 @@ func (h *leadHarness) runLead(text string) (id, holder string) {
 	id = h.lead(BackendClaude, LeadOptions{}).ID
 	h.send(id, text)
 	holder = h.holder(id)
-	eventually(h.t, "the first message", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes(text)) })
+	want := h.envelopes(text)
+	if h.whiteboardDefault && len(want) == 1 {
+		want = []string{want[0] + "\n\n" + ambientBlock(whiteboardFirstDirective)}
+	}
+	eventually(h.t, "the first message", func() bool { return slices.Equal(h.userInputs(holder), want) })
 	return id, holder
 }
 

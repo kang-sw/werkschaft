@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsharnessupdate"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmailarchive"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
@@ -160,6 +161,9 @@ type DaemonOptions struct {
 	// lazy backfill only after that pass, and closes it in Close. On a start
 	// error the caller still owns it. nil runs no warm-up.
 	RationaleCache *wsrationalecache.Manager
+	// RationaleCorpusCache reports the counters of the in-RAM rationale corpus
+	// cache for /api/self/metrics. The caller keeps ownership; nil reports none.
+	RationaleCorpusCache CounterSource
 	// rationaleWarmer, rationaleRunner, and rationaleWarmAfter replace the
 	// warm-up's cache, git runner, and delay timer (tests).
 	rationaleWarmer    rationaleWarmer
@@ -206,7 +210,13 @@ type DaemonOptions struct {
 	Holders HolderHost
 	// Pprof serves net/http/pprof under /debug/pprof/ to loopback viewers
 	// only (pprof_route.go; PprofEnv); false serves no such route.
+	// It also turns on automatic heap captures under Dir/profiles.
 	Pprof bool
+	// ProfileCalls snapshots the MCP calls a heap capture's sidecar lists;
+	// nil lists none. It is called on the sampling goroutine, so it must not
+	// block or do I/O, and the caller owns the returned slices. Pprof off
+	// never calls it.
+	ProfileCalls func() ProfileCalls
 	// WorkspacesFile is the stored workspace list's file (workspaces.go),
 	// which belongs in the config home; empty keeps no stored workspace and
 	// serves no workspace route (workspace_routes.go).
@@ -392,6 +402,9 @@ type DaemonOptions struct {
 	OnCacheGC func(context.Context)
 	// OnSessionGC is optional and requires a reliable session census.
 	OnSessionGC SessionGC
+	// devGoCache injects the development-build Go cache pruner's root,
+	// clock, ticks, limits, and removal in tests; empty in release builds.
+	devGoCache devGoCacheOptions
 	// sessionPruneEvery overrides the hourly registration prune tick in tests.
 	sessionPruneEvery time.Duration
 }
@@ -647,7 +660,11 @@ type Daemon struct {
 	cron cronState
 	// credentials is DaemonOptions.Credentials (or a test's
 	// credentialSource), nil without one.
-	credentials               credentialStore
+	credentials credentialStore
+	// httpAuth is the one HTTP auth service (http_auth.go) over the auth
+	// directory, bound at startup to the listening port; nil without a
+	// state directory.
+	httpAuth                  *HTTPAuth
 	accountSlots              *wscred.AccountSlotRegistry
 	accountSignIn             accountSignIn
 	slotSignIn                accountSlotSignIn
@@ -803,6 +820,17 @@ type Daemon struct {
 	planUsage         *planUsageStore // daemon-private account usage, never credentials
 	// harnesses is DaemonOptions.Harnesses.
 	harnesses HarnessTraitSet
+	// updates is the harness remote update check cache (updates_cache.go);
+	// its zero value is ready and Close shuts it down.
+	updates updatesCache
+	// harnessOps serializes harness-scoped stop and update work per
+	// harness (updates_routes.go); its zero value is ready.
+	harnessOps harnessOpGate
+	// harnessUpdatePlatform and harnessUpdateRun are per-daemon test seams
+	// of the update routes: "" uses runtime.GOOS, nil uses
+	// wsharnessupdate.Run.
+	harnessUpdatePlatform string
+	harnessUpdateRun      func(ctx context.Context, name, binaryPath string, preflight func() error) wsharnessupdate.Result
 	// pprof serves the pprof routes (pprofHandler).
 	pprof bool
 	// buildTime is the build time /health reports; zero is unknown.
@@ -817,6 +845,9 @@ type Daemon struct {
 	onCacheGC         func(context.Context)
 	onSessionGC       SessionGC
 	sessionPruneEvery time.Duration
+	// devGoCache is the development-build Go cache pruner loop's state,
+	// decided before Serve and joined by Close; empty in release builds.
+	devGoCache devGoCacheState
 	// Only the serialized cache GC loop advances this ephemeral hot-catalog cursor.
 	childGC struct {
 		after     int64
@@ -833,6 +864,9 @@ type Daemon struct {
 	rationaleCache      rationaleWarmer
 	rationaleWarmCancel context.CancelFunc
 	rationaleWarmDone   chan struct{}
+	// rationaleCorpusCache is the caller-owned corpus cache's counters (nil
+	// without one).
+	rationaleCorpusCache CounterSource
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on
@@ -890,6 +924,15 @@ type Daemon struct {
 	hireInLoop    bool // guarded by hireMu
 	hireWake      chan struct{}
 	hireDone      chan struct{}
+	// httpAuthProposals holds durable HTTP auth secret requests
+	// (http_auth_proposals.go).
+	httpAuthProposals httpAuthProposalQueue
+	// httpAuthNonces holds the owner's single-use registration nonces
+	// (http_auth_nonce.go).
+	httpAuthNonces httpAuthNonceStore
+	// httpAuthOAuth holds the owner's in-memory interactive OAuth sign-ins
+	// (http_auth_oauth_flow.go).
+	httpAuthOAuth httpAuthOAuthFlows
 	pollDone      chan struct{}
 	// beforeUnlock is DaemonOptions.BeforeUnlock.
 	beforeUnlock func()
@@ -904,6 +947,7 @@ type Daemon struct {
 	holders           HolderHost
 	boardAuditBackend BoardAuditBackend
 	boardAudits       boardAuditHub
+	cardOpens         cardOpenHub
 	// ephemeralCalls is the in-memory EphemeralPool call log source, nil when
 	// not wired (ephemeral_calls.go).
 	accountChangedHook func()

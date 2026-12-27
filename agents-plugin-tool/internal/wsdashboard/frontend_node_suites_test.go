@@ -151,3 +151,31 @@ func TestFrontendClockChipContainmentContracts(t *testing.T) {
 func TestFrontendUpdateFailedDetailContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/update-failed-detail.test.cjs")
 }
+
+func TestHTTPAuthModalContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("standalone Node suite runs in frontend verify")
+	}
+	runNodeTestSuite(t, "testdata/http-auth-modal.test.cjs")
+}
+
+func TestHTTPAuthRequestCardContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("standalone Node suite runs in frontend verify")
+	}
+	runNodeTestSuite(t, "testdata/http-auth-requests.test.cjs")
+}
+
+func TestHTTPAuthSettingsStoreContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("standalone Node suite runs in frontend verify")
+	}
+	runNodeTestSuite(t, "testdata/http-auth-settings.test.cjs")
+}
+
+func TestHTTPRedactionContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("standalone Node suite runs in frontend verify")
+	}
+	runNodeTestSuite(t, "testdata/http-redaction.test.cjs")
+}

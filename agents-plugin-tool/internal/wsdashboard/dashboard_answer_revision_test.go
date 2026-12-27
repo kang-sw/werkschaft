@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,10 +16,15 @@ import (
 type answerRevisionRecorder struct {
 	SessionSource
 	ids chan string
+	// targets, when set, receives each answer's item IDs and topic names.
+	targets chan [2][]string
 }
 
-func (r *answerRevisionRecorder) RecordDashboardAnswer(reg Registration, id string, _ time.Time) error {
+func (r *answerRevisionRecorder) RecordDashboardAnswer(reg Registration, id string, _ time.Time, items, topics []string) error {
 	if reg.ReplyID == "livesession" {
+		if r.targets != nil {
+			r.targets <- [2][]string{items, topics}
+		}
 		r.ids <- id
 	}
 	return nil
@@ -58,7 +64,7 @@ type blockedAnswerRecorder struct {
 	record func() error
 }
 
-func (r blockedAnswerRecorder) RecordDashboardAnswer(Registration, string, time.Time) error {
+func (r blockedAnswerRecorder) RecordDashboardAnswer(Registration, string, time.Time, []string, []string) error {
 	return r.record()
 }
 
@@ -141,8 +147,9 @@ func TestAnswerReplayDropsPermanentIdentityError(t *testing.T) {
 
 func TestDashboardAnswerSendRecordsRevision(t *testing.T) {
 	ids := make(chan string, 4)
+	targets := make(chan [2][]string, 4)
 	f := startPageFixture(t, func(o *DaemonOptions) {
-		o.Sessions = &answerRevisionRecorder{SessionSource: o.Sessions, ids: ids}
+		o.Sessions = &answerRevisionRecorder{SessionSource: o.Sessions, ids: ids, targets: targets}
 	})
 	f.send(t, `{"text":"ordinary message"}`)
 	select {
@@ -150,7 +157,7 @@ func TestDashboardAnswerSendRecordsRevision(t *testing.T) {
 		t.Fatalf("ordinary message recorded as answer: %s", id)
 	default:
 	}
-	id, _ := f.send(t, `{"chips":[{"id":"03","answer":"a"}]}`)
+	id, _ := f.send(t, `{"chips":[{"id":"03","answer":"a"},{"id":"04","note":"why"}],"topics":[{"topic":"plan","note":"look"}]}`)
 	select {
 	case got := <-ids:
 		if got != id {
@@ -158,5 +165,8 @@ func TestDashboardAnswerSendRecordsRevision(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("answer revision was not recorded")
+	}
+	if got, want := <-targets, [2][]string{{"03", "04"}, {"plan"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("answer targets %v, want %v", got, want)
 	}
 }

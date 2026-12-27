@@ -83,15 +83,19 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 			return nil
 		}
 	}
+	// The parent already has a reported turn's result, even while its
+	// checkpoint is pending.
+	reportedMark, reported := c.reportedMarkLocked()
+	settledMark := max(c.settled.mark, reportedMark)
 	cancelled := reason == "cancelled"
 	var eligible bool
 	var cancelledMark uint64
 	if cancelled {
 		// voidCancelled already advanced c.voided = c.sends before calling us.
 		cancelledMark = c.voided
-		eligible = cancelledMark > c.settled.mark
+		eligible = cancelledMark > settledMark
 	} else {
-		eligible = rec.TurnOpen || c.sends > max(c.settled.mark, c.voided)
+		eligible = rec.TurnOpen && !reported || c.sends > max(settledMark, c.voided)
 	}
 	c.mu.Unlock()
 

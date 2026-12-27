@@ -124,7 +124,7 @@ async function behaviour(browser) {
 
     // Menu Archive is immediate for an asleep lead.
     const archItem = await openRowArchive(page, 'reviewer');
-    assert.match(await archItem.getAttribute('aria-description'), /리뷰어.*하위 세션/);
+    assert.match(await archItem.locator('.gs').textContent(), /리뷰어.*하위 세션/);
     await archItem.click();
     await page.locator('#wstoasts .wstoast', { hasText: /리뷰어.*보관했습니다.*하위 세션/ }).waitFor();
     assert.equal(await page.locator('dialog.ws-confirm[open]').count(), 0);
@@ -337,7 +337,7 @@ async function capture(browser) {
         await shoot('row-hover-archive-action');
         await page.mouse.move(5, 999);
         await page.locator(row('reviewer') + ' .rl').click({ button: 'right' });
-        await page.locator('.rpop.rmenu .lmenu-setup:not([hidden])').waitFor();
+        await page.locator('.rpop.rmenu .lmenu-life:not([hidden])').waitFor();
         const a = await rail.boundingBox(), m = await page.locator('.rpop.rmenu').boundingBox();
         const x = Math.max(0, Math.min(a.x, m.x) - 8), y = Math.max(0, Math.min(a.y, m.y) - 8);
         const clip = { x, y, width: Math.max(a.x + a.width, m.x + m.width) + 8 - x, height: Math.min(1000, Math.max(a.y + a.height, m.y + m.height) + 8) - y };

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Backend starts one harness's headless process. A backend owns the
@@ -55,6 +57,12 @@ type StartSpec struct {
 	lookPath           func(string) (string, error)
 	binaryResolver     *wsexec.HarnessResolver
 	ApprovalStrategy   ApprovalStrategy
+	// HeldNativeAuto marks a holder reattach (ApprovalStrategy stays Manual)
+	// whose record proves the held worker launched under native auto
+	// (Record.heldNativeAuto). The Claude mapper then checks that process's
+	// replayed and live init permission mode against native auto; every
+	// other init check stays as for the spec.
+	HeldNativeAuto bool
 	// NativeAutoAllowedTools contains the authorized worker MCP catalog split.
 	NativeAutoAllowedTools []string
 	// DaemonVersion identifies the ws runtime on hosted lead and worker launches.
@@ -132,6 +140,11 @@ type StartSpec struct {
 	SessionState bool
 	// Holder selects durable transport independently of lead privileges.
 	Holder *holderChild
+	// shardVersions and shardLog supply the runner's binary-version cache and
+	// diagnostic log even for fresh launches without a holder (for example,
+	// silent report workers or holderless direct workers).
+	shardVersions *shardVersionCache
+	shardLog      io.Writer
 	// PermissionLevel is the explicit authority of this launch: a lead's
 	// selection, or the level an agent.spawn child was spawned with. Empty
 	// keeps legacy native settings. It does not grant tools; a backend reads
@@ -165,6 +178,7 @@ type StartSpec struct {
 	summarizeCompaction     compactionSummaryFunc
 	priorSummary            func(context.Context) *wscompact.LeadSummary
 	sessionSecret           string
+	liveTokens              wsredact.LiveLookup
 	modelContextWindow      func(string) int64
 	normalizeWerkEffort     func(model, effort string) (string, bool)
 	onWerkEffortUnsupported func(model, requested string, supported []string)
@@ -342,9 +356,18 @@ type recoveryStreamSettlementOwner interface {
 	recoveryStreamOwnsSettlement() bool
 }
 
+// turnStartDependent marks a harness whose mapper drops a turn's items unless
+// it saw that turn start. A steer can promote a running internal turn after
+// its start, so losing records before the boundary can still lose the reply.
+type turnStartDependent interface {
+	replayNeedsTurnStart()
+}
+
 // workerRecoverer reconciles a worker's saved messages after a replay gap.
 // This is separate from turnProber: knowing a harness is idle alone cannot
-// recover a child's final reply or which steered messages it took.
+// recover a child's final reply or which steered messages it took. A Codex
+// worker has none: its saved turn arrives on the mapped stream, which alone
+// settles it (codexTurnRead).
 type workerRecoverer interface {
 	turnProber
 	recoveryReply(startedAt int64) (message, turnErr string, taken []string, err error)
@@ -571,13 +594,28 @@ type Event struct {
 	// ReplayGap (no other part): records left the holder's ring before
 	// they reached this daemon, at this point of the stream.
 	ReplayGap bool
+	// lossBeforeTurn accompanies ReplayLost or ReplayGap when every lost
+	// record precedes the open worker turn. False makes no such claim. The
+	// loss itself is still reported: mappers and summaries depend on it.
+	lossBeforeTurn bool
 	// TurnStart: the harness began a turn. A lead's backend sends it for
 	// every turn, since a turn may start with no send (a background task's
 	// completion, a compaction, a pushed batch); the runner starts one
 	// unless its own send already did.
 	TurnStart bool
+	// TurnStartCompact marks a TurnStart emitted by a harness-originated
+	// compaction status before CompactStart arrives, so turn-start hooks
+	// recognize the turn as internal compaction.
+	TurnStartCompact bool
 	// TurnID correlates a durable boundary or reply to its admitted input.
 	TurnID string
+	// codexTurnID is the Codex turn a TurnStart began or a UserTaken belongs
+	// to. It is separate from TurnID, which filters events against a durable
+	// turn.
+	codexTurnID string
+	// codexRead is the answer to a worker's read of its open Codex turn. It
+	// comes alone first. A finished turn's TurnEnd then carries it again.
+	codexRead *codexTurnRead
 	// Approval is a tool permission prompt now waiting; ApprovalDone names
 	// one (by request id) that is settled: withdrawn by the harness, or its
 	// tool call returned.
@@ -640,6 +678,11 @@ type Event struct {
 	// MCPRefresh targets a server whose tool table must be refreshed even
 	// when the transport still reports connected. Internal stream intent only.
 	MCPRefresh string
+	// MCPFailedServer names the MCP server whose tool invocation returned an
+	// error result (riding on an MCPCheck event). Used to detect ws tool loss
+	// during turns that span a daemon rejoin without widening ordinary
+	// non-rejoin tool errors. Internal stream intent only.
+	MCPFailedServer string
 	// MCPToolsAvailable reports a successful tool invocation, independently
 	// of transport status, to release the tool-table restart bound.
 	MCPToolsAvailable string
@@ -721,6 +764,7 @@ type Event struct {
 	SteerAnswer    *SteerAnswer
 	UserTaken      string
 	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	userItemID     string        // the UserTaken message's Codex item id
 	durableSteerID string
 	// answeredSteers identifies durable receipts included in this model request.
 	answeredSteers    []string
@@ -810,6 +854,8 @@ func hasReportedCost(c wsmeta.ReportedCost) bool {
 type SteerAnswer struct {
 	Refusal string
 	Text    string
+	// request is the id of the Codex request this answers.
+	request string
 }
 
 // compactSteerReply acknowledges guidance without accounting for a report.

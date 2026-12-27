@@ -187,3 +187,62 @@ func TestArticleMathAndStickyHostsBrowser(t *testing.T) {
 		t.Fatalf("article math and sticky hosts Chromium acceptance: %v (artifacts %s)", err, artifacts)
 	}
 }
+
+// Escape inside a sandboxed article restores only the maximized panel holding it.
+func TestArticleEscapeRestoreBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Chromium fixture")
+	}
+	wstestutil.RequirePlaywright(t)
+	ensurePlaywrightBrowsersPath(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	wsdevassets.Revert()
+	article, err := os.ReadFile("../wswhiteboard/testdata/ws-view-orbital-article.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
+	const id = "articlehosts"
+	register(t, f.dir, id, f.project, time.Now())
+	st := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{Name: "orbital", Body: "Board introduction before the article.", Entries: []wswhiteboard.Entry{
+		{ID: "e1", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "Orbital article", Text: string(article)},
+		{ID: "e2", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p2", Recap: "Content after article", Text: strings.Repeat("Board content after the article.\n\n", 80)},
+	}}}}
+	board, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.src.boards[id] = st
+	f.src.setPage(id, PageContent{HasBoard: true, Seq: 1, Board: board, References: wswhiteboard.NewReferenceLookup(st), BoardTargets: BoardNavigationTargets(st)})
+	if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.dir, id)), []wslive.RingEntry{
+		{Kind: wslive.RingUser, Text: "Read the article"},
+		{Kind: wslive.RingReply, Text: "Plain reply"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backend := companionSettingsBackend(t, CompanionConfig{Enabled: true, Director: "rules"})
+	f.d = startIndexedDaemon(t, f.dir, f.src, time.Hour, func(o *DaemonOptions) {
+		o.noGitBadge = true
+		o.Tracker = &fakeTracker{}
+		o.Config = backend
+	})
+	f.base = endpointURL(f.d.Endpoint(), "")
+	wstestutil.Wait(t, "article escape session indexed", func() (bool, string) {
+		_, ok := f.d.Index().Session(id)
+		return ok, "articlehosts session in daemon index"
+	})
+	artifacts := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/article-escape-restore.browser.cjs", f.base, artifacts).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("article Escape restore Chromium acceptance: %v (artifacts %s)", err, artifacts)
+	}
+}

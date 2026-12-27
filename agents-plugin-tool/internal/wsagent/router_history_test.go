@@ -283,17 +283,17 @@ func TestRouterPassiveNoWakeAndUTF8Excerpt(t *testing.T) {
 	if len(c.inboxC)+len(c.mailC)+len(c.reqs) != 0 || c.turn || c.rec.Sends != 0 || c.proc != nil {
 		t.Fatal("passive publication woke the idle lead")
 	}
-	input := c.turnInput("follow-up", false)
+	input := c.turnInput("follow-up")
 	if !utf8.ValidString(input) || !strings.Contains(input, prefix+"\n") || strings.Contains(input, "界retained") ||
 		!strings.Contains(input, "history ID "+card.ID) || strings.Count(input, card.Query) != 2 ||
 		!strings.Contains(input, cites[routerMaxCitations-1]) || len(c.passiveTook) != 2 {
 		t.Fatal("expected both stages with an intact query, UTF-8 excerpt, history ID and citations")
 	}
-	if c.turnInput("follow-up", false) != input {
+	if c.turnInput("follow-up") != input {
 		t.Fatal("composition consumed unaccepted context")
 	}
 	c.passive.ack(c.passiveTook)
-	if strings.Contains(c.turnInput("later", false), "<ws-router>") {
+	if strings.Contains(c.turnInput("later"), "<ws-router>") {
 		t.Fatal("accepted context repeated")
 	}
 }

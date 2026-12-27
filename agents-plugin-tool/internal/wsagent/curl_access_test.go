@@ -182,7 +182,7 @@ func TestCurlAccessAmbientAndSupport(t *testing.T) {
 	if hint := c.curlAccessAmbient(); !strings.Contains(c.appendAmbient("turn", false), hint) || len(strings.Split(hint, "\n")) != 3 {
 		t.Fatalf("live hint: %q", hint)
 	}
-	if got := c.steerWithDirective("steer", nil); got != "steer" {
+	if got := c.steerWithDirective("steer"); got != "steer" {
 		t.Fatalf("steering: %s", got)
 	}
 	c.rec.Parent = &ParentRef{ReplyID: "parent"}

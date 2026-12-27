@@ -17,6 +17,9 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // Hosted runs the exec jobs of hosted sessions: one holder per job, so a
@@ -27,6 +30,7 @@ import (
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
 	scriptRemove    func(string) error // Unexported test seam; nil uses os.Remove.
+	dev             devHostedState     // Build-tag launch env state; empty in release builds.
 	outputHook      func()             // Test seam: after an append releases outputMu, before h.mu.
 	remoteCleanupMu sync.Mutex         // Serializes cleanup-proof persistence and retry.
 	hudLockMu       sync.Mutex         // Serializes source reconciliation, never lifecycle tracking.
@@ -86,6 +90,8 @@ type Hosted struct {
 	// close fence neither grants nor revokes an agent fence. Under mu.
 	agentFences map[string][]*agentFenceHold
 	rootFences  map[string]*rootFence
+	// race is the exec.locked race_group coordinator and grant server.
+	race hostedRace
 }
 
 // tombstone is a dropped job whose row delete has not succeeded.
@@ -133,6 +139,10 @@ type HostedOptions struct {
 	Now    func() time.Time
 	// Ring replaces RAM geometry; JobBytes bounds the stderr parse tail.
 	Ring RingOptions
+	// LiveTokens supplies the daemon's live credentials, masked by exact value
+	// in the output every reader and notice gets; the stores keep raw bytes.
+	// Nil leaves Ring.LiveTokens in effect.
+	LiveTokens wsredact.LiveLookup
 	// TotalBytes is a legacy RAM budget test seam.
 	JobBytes, TotalBytes int64
 	// RetireRetryMin and RetireRetryMax replace the bounds of the delay
@@ -149,6 +159,13 @@ type HostedOptions struct {
 	// before the exit path saves the row. Calls can overlap and run without
 	// h.mu or h.lockMu held. The callback must return promptly.
 	OnRunning func()
+	// RaceClock drives the race_group tie-break window; nil uses real time.
+	RaceClock wslockremote.Clock
+	// RaceScore rates a race_group candidate host's congestion (lower keeps
+	// the candidate); nil scores every candidate equal. It runs under the
+	// race coordinator's lock, so it must be cheap and must not call back
+	// into Hosted.
+	RaceScore func(profile, lane string) float64
 }
 
 // stopAttempt is one in-flight stop of a job: its owner asks the holder and
@@ -180,7 +197,16 @@ type hostedJob struct {
 	durableRemoteUnverifiedTerminal atomic.Bool
 
 	remoteCancelAddress, remoteCancelToken string
-	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
+	// raceToken and raceAddress are a race_group sibling's memory-only grant
+	// secret and endpoint (never stored). raceLostWinner marks a sibling
+	// the coordinator lost before its gate (OnLose). raceEnded and raceDisp
+	// record its one coordinator End and the notice Disposition it returned.
+	// All under h.mu.
+	raceToken, raceAddress string
+	raceLostWinner         string
+	raceEnded              bool
+	raceDisp               wsracegroup.Disposition
+	lastOutputAt           int64 // Memory-only activity time; restored jobs fall back to their start.
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
 	// row), the tie-break of equal EndedAt.
 	endSeq uint64
@@ -222,6 +248,9 @@ type hostedJob struct {
 	origin string
 	// scriptPath is a spilled Bash script; Start restores it from the script directory.
 	scriptPath string
+	// dev is a build-tag artifact claimed with scriptPath under scriptCleaning;
+	// empty in release builds.
+	dev devJobState
 	// stopIntent: the stop that set stopping was the user's (stopByUser).
 	// The first stop to set stopping decides it; it clears with stopping
 	// when the holder did not go. userStopped commits it where the job
@@ -350,11 +379,16 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	if opts.Ring.RAMBytes == 0 && opts.TotalBytes > 0 {
 		opts.Ring.RAMBytes = opts.TotalBytes
 	}
+	if opts.LiveTokens != nil {
+		opts.Ring.LiveTokens = opts.LiveTokens
+	}
 	opts.Ring.Cold = opts.ColdStore
 	opts.Ring.Logf = func(format string, args ...any) { fmt.Fprintf(opts.Log, "exec: "+format+"\n", args...) }
 	opts.Ring.Hydrate = hostedHydrator(opts)
 	h := &Hosted{opts: opts, rings: NewOutputRings(opts.Ring), jobs: map[string]*hostedJob{}, byHolder: map[string]*hostedJob{}, deleting: map[string]*tombstone{}, retiring: map[string]int{}, quit: make(chan struct{})}
 	h.initHUD()
+	h.devInit()
+	h.race = newHostedRace(h)
 	if _, err := rand.Read(h.hud.secret[:]); err != nil {
 		h.rings.CloseCold()
 		return nil, fmt.Errorf("initialize exec HUD cursor: %w", err)
@@ -533,6 +567,7 @@ func (h *Hosted) scanExecHolders() wsholder.Listing {
 func (h *Hosted) Start() {
 	h.syncLockJobs()
 	h.sweepScripts()
+	h.devStart()
 	listing := h.scanExecHolders()
 	// An incomplete listing may omit a holder that still runs: a job whose
 	// holder it omits is only ended by an exit copy, never lost on the
@@ -1234,6 +1269,15 @@ func (h *Hosted) endAtLocked(j *hostedJob, stoppedAt string) *scriptCleanup {
 	if j.row.Notify && (!j.stopping || j.row.State == HostedTimedOut) && j.row.Notice == NoticeNone {
 		j.row.Notice = NoticePending
 	}
+	if j.raceDisp.Suppress {
+		// A race_group sibling that lost, or failed before its gate while
+		// others race on, sends no separate mail of either kind (decisions
+		// (8082), (8091)); exec.list and exec.tail carry its outcome.
+		if j.row.Notice == NoticePending {
+			j.row.Notice = NoticeSuppressed
+		}
+		j.stopOwed = false
+	}
 	// Any observer can reread all owners before this job reaches the
 	// session. Replace its running contribution under the same lock.
 	if !h.closed && (j.row.Notice == NoticePending || j.stopOwed) {
@@ -1312,7 +1356,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 			var tails [3][]byte
 			covered := true
 			for s := range tails {
-				sl := j.out.TailResident(Stream(s), HostedPreviewBytes)
+				sl := j.out.rawTail(Stream(s), HostedPreviewBytes, true)
 				if !previewCovered(sl) {
 					covered = false
 					break
@@ -1327,7 +1371,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 				err = lazy.PutMeta(row)
 			} else {
 				for s := range row.Tails {
-					row.Tails[s] = j.out.Tail(Stream(s), HostedPreviewBytes).Data
+					row.Tails[s] = j.out.rawTail(Stream(s), HostedPreviewBytes, false).Data
 				}
 				wroteTails = true
 				err = h.opts.Store.Put(row)
@@ -1371,7 +1415,7 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
 		if row.LockDomain != "" {
-			f := lockFinish(row, row.LockSync, row.LockFetch)
+			f := h.lockFinish(row)
 			finish = &f
 		}
 		if j.exitCopyOwed {
@@ -1673,6 +1717,7 @@ func (h *Hosted) Close() error {
 			h.retry.Stop()
 		}
 		h.mu.Unlock()
+		raceErr := h.closeRace()
 		h.background.Wait()
 		var lockErr error
 		if closer, ok := h.opts.Locks.(io.Closer); ok {
@@ -1683,7 +1728,7 @@ func (h *Hosted) Close() error {
 		if h.opts.ColdStore != nil {
 			coldErr = h.opts.ColdStore.Close()
 		}
-		h.closeErr = errors.Join(coldErr, h.opts.Store.Close(), lockErr)
+		h.closeErr = errors.Join(coldErr, h.opts.Store.Close(), lockErr, raceErr)
 	})
 	// Only owner counts changed. The lock projector is already closed.
 	if released && h.opts.OnRunning != nil {

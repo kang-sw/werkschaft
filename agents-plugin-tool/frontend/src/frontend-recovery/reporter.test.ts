@@ -38,6 +38,7 @@ type Options = {
   href?: string;
   parent?: RecoveryWindow;
   rid?: string;
+  sysopen?: boolean;
   mirror?: boolean;
   storage?: ReturnType<typeof storage>;
   extras?: Record<string, unknown>;
@@ -62,6 +63,7 @@ function browser(t: TestContext) {
 
   function page(options: Options = {}) {
     const attrs = new Map([["data-mode", "index"], ["data-assets", "current"]]);
+    if (options.sysopen !== false) attrs.set("data-sysopen", "1");
     if (options.rid) {
       attrs.set("data-frame", "1");
       attrs.set("data-rid", options.rid);
@@ -240,6 +242,11 @@ test("LAN never posts and a 404 or rejected fetch neither recurses nor disables 
   emit(lan.w, "error");
   assert.equal(lan.banners(), 1);
   assert.equal(lan.posts.length, 0);
+  const proxiedLan = page({ sysopen: false });
+  emit(proxiedLan.doc, "DOMContentLoaded");
+  emit(proxiedLan.w, "error");
+  assert.equal(proxiedLan.banners(), 1);
+  assert.equal(proxiedLan.posts.length, 0);
   for (const response of [async () => ({ status: 404 }), async () => { throw new Error("offline"); }]) {
     const p = page({ response });
     p.boot();

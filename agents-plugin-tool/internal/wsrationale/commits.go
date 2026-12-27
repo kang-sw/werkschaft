@@ -6,6 +6,7 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -241,40 +242,74 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 // stems (every ticket stem its whole body mentions) attach to each record in
 // canonical priority order (see prioritizeStems).
 func commitRecords(c rawCommit) []Record {
-	c.body = stripTrailerBlock(c.body)
-	date := sourceDate(c.date)
-	if date == "" {
-		c.committerUnix = 0
-	}
-	stems := extractStems(c.body)
-	if len(stems) > 1 {
-		touched := map[string]bool{}
-		for _, p := range c.paths {
-			if stem := ticketDocStem(p); stem != "" {
-				touched[stem] = true
-			}
-		}
-		stems = prioritizeStems(stems, c.body, touched)
-	}
-	var records []Record
+	b := newRecordBuilder()
+	b.addCommit(c)
+	return b.records()
+}
+
+// addCommit appends one commit's records and notes its paths for the tickets
+// that it mentions. Everything retained in the records is detached from c.
+func (b *recordBuilder) addCommit(c rawCommit) {
+	body := stripTrailerBlock(c.body)
+	donates := c.donatesPaths()
+	hasSection := false
 	for _, sec := range commitSections {
-		for _, block := range collectSections(c.body, exactOrPrefixHeading(sec.heading), sec.prefix) {
-			for _, text := range splitRecords(block.lines) {
-				records = append(records, Record{
-					Kind:          "commit",
-					Hash:          c.hash,
-					ParentCount:   c.parentCount,
-					Date:          date,
-					committerUnix: c.committerUnix,
-					Subject:       c.subject,
-					Text:          text,
-					Paths:         c.paths,
-					Stems:         stems,
-				})
+		hasSection = hasSection || strings.Contains(body, sec.heading)
+	}
+	if !donates && !hasSection {
+		return
+	}
+	stems := extractStems(body)
+	if donates {
+		for _, stem := range stems {
+			b.donors[stem] = append(b.donors[stem], c.paths)
+		}
+		// Trailers are no rationale, but a stem in them still links the paths.
+		for _, stem := range extractStems(c.body[len(body):]) {
+			if !slices.Contains(stems, stem) {
+				b.donors[stem] = append(b.donors[stem], c.paths)
 			}
 		}
 	}
-	return records
+	if !hasSection {
+		return
+	}
+
+	b.lines.reset(body)
+	var rec Record
+	emit := func(text string) {
+		if rec.Kind == "" { // the commit's first record
+			rec = Record{
+				Kind:          "commit",
+				Hash:          strings.Clone(c.hash),
+				ParentCount:   c.parentCount,
+				Date:          b.strings.intern(sourceDate(c.date)),
+				committerUnix: c.committerUnix,
+				Subject:       strings.Clone(c.subject),
+				Paths:         b.detach(c.paths),
+			}
+			if rec.Date == "" {
+				rec.committerUnix = 0
+			}
+			if len(stems) > 1 {
+				touched := map[string]bool{}
+				for _, p := range c.paths {
+					if stem := ticketDocStem(p); stem != "" {
+						touched[stem] = true
+					}
+				}
+				stems = prioritizeParsedStems(stems, &b.lines, touched)
+			}
+			rec.Stems = b.detach(stems)
+		}
+		rec.Text = text
+		b.out.add(rec)
+	}
+	for _, sec := range commitSections {
+		b.lines.eachSection(exactOrPrefixHeading(sec.heading), headingPrefixLevel(sec.prefix), func(_ string, lines []string) {
+			b.split.each(lines, emit)
+		})
+	}
 }
 
 func ticketDocStem(p string) string {
@@ -292,6 +327,12 @@ func ticketDocStem(p string) string {
 // first-mention order. Touched-ticket-first keeps a related stem cited early
 // in `## AI Context` from capturing the record.
 func prioritizeStems(stems []string, body string, touched map[string]bool) []string {
+	var lines parsedLines
+	lines.reset(body)
+	return prioritizeParsedStems(stems, &lines, touched)
+}
+
+func prioritizeParsedStems(stems []string, body *parsedLines, touched map[string]bool) []string {
 	mentioned := make(map[string]bool, len(stems))
 	for _, stem := range stems {
 		mentioned[stem] = true
@@ -310,11 +351,13 @@ func prioritizeStems(stems []string, body string, touched map[string]bool) []str
 		}
 	}
 	if len(out) < len(stems) {
-		for _, sec := range collectSections(body, exactOrPrefixHeading("## Ticket Updates"), "## ") {
-			for _, stem := range extractStems(strings.Join(sec.lines, "\n")) {
-				place(stem)
+		body.eachSection(exactOrPrefixHeading("## Ticket Updates"), 2, func(_ string, lines []string) {
+			for _, line := range lines { // a stem never spans lines
+				for _, stem := range extractStems(line) {
+					place(stem)
+				}
 			}
-		}
+		})
 	}
 	for _, stem := range stems {
 		place(stem)

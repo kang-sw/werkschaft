@@ -89,7 +89,7 @@ func TestReplyRefusalsPreserveOrderedSiblingLogContract(t *testing.T) {
 		"entity sentinel": replyXML("", "reserved &#64976;"),
 		"change":          replyXML("", `<wb:change><wb:old>x</wb:old><wb:new>y</wb:new></wb:change>`),
 		"chat":            replyXML("", `<wb:chat>answer</wb:chat>`),
-		"panel":           replyXML("", `<wb:panel recap="x">answer</wb:panel>`),
+		"panel":           replyXML("", `<wb:panel title="x">answer</wb:panel>`),
 		"view":            replyXML("", `<ws:view src="x"/>`),
 		"indented view":   replyXML("", "    <ws:view/>"),
 		"non-wref":        replyXML("", `<ws:other>answer</ws:other>`),
@@ -288,7 +288,7 @@ func TestReplyExactCapsAndAuditMetadata(t *testing.T) {
 func TestReplyWrefRawActiveEscapedInert(t *testing.T) {
 	render := func(body string) (Entry, string) {
 		st := &State{}
-		mustApply(t, st, `<wb:topic name="a"><wb:panel name="state" recap="r">draft</wb:panel><wb:reply>`+body+`</wb:reply></wb:topic>`)
+		mustApply(t, st, `<wb:topic name="a"><wb:panel name="state" title="r">draft</wb:panel><wb:reply>`+body+`</wb:reply></wb:topic>`)
 		e := lastReply(t, st)
 		p := &pageData{View: View{References: NewReferenceLookup(st)}}
 		return e, string(p.EntryOf(EntryView{Entry: e}).ReplyHTML())

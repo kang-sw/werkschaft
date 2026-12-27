@@ -317,7 +317,7 @@ func TestFolderPanelNamesThroughV050Writer(t *testing.T) {
 		if got.Topics[0].Body != folderFixture().Topics[0].Body || got.Topics[0].Entries[0].Text != folderFixture().Topics[0].Recap {
 			t.Fatal("new reader lost old data")
 		}
-		historicalCall(t, binary, dir, "update", panelXML("Old", "old recap", "old panel"), false)
+		historicalCall(t, binary, dir, "update", `<wb:topic name="Old"><wb:panel recap="old recap">old panel</wb:panel></wb:topic>`, false)
 		got = folderOpen(t, dir, nil)
 		mustApply(t, got, `<wb:topic name="Old"><wb:panel id="p2" recap="new recap">new full panel</wb:panel><wb:body>alpha</wb:body><wb:edit><wb:old>alpha</wb:old><wb:new>beta</wb:new></wb:edit></wb:topic>`)
 		if got.TopicBody("Old") != "beta" || queryResult(t, got, `{"panel":"p2"}`).Direct.Entry.Text != "new full panel" {

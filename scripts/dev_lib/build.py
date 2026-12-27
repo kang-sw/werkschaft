@@ -44,7 +44,7 @@ def build_local(dev, launcher, scratch):
     os_name = launcher.host_os()
     build_env = launcher.local_devenv_build_env(os_name)
     proc = dev.subprocess.run(
-        [go, "build", "-trimpath", "-o", str(out), "./cmd/ws-mcp"],
+        [go, "build", "-trimpath", "-tags", "wsdev", "-o", str(out), "./cmd/ws-mcp"],
         cwd=str(dev.TOOL_DIR),
         env=build_env,
         check=False,
@@ -84,9 +84,14 @@ def build_remote(dev, launcher, scratch):
     """Cross-build for this host on the sys_lock remote and fetch the binary back.
 
     The remote is Linux, so GOOS/GOARCH are this host's. The flags match the
-    launcher's own source build (no ldflags): the daemon then reports the
-    same source version as a launcher-built daemon. This command builds only
-    the daemon; Electron app packages use desktop's build:package script.
+    launcher's own source build (no ldflags) so the daemon reports the same
+    source version as a launcher-built daemon, with one intentional
+    divergence: dev builds (this and build_local) add `-tags wsdev`, which
+    enables dev-only local Go cache and temp hygiene. The shipped launcher's
+    own source build stays untagged, so a launcher-repaired daemon does not
+    carry that mitigation until the next `scripts/dev.py rerun daemon`.
+    This command builds only the daemon; Electron app packages use
+    desktop's build:package script.
     """
     name = dev.binary_name(launcher)
     goos, goarch = launcher.host_os(), launcher.host_arch()
@@ -99,7 +104,7 @@ def build_remote(dev, launcher, scratch):
         'bundle="internal/wsdashboard/assets/generated/$module.mjs"; '
         '[ -s "$bundle" ] || { echo "error: missing or empty frontend bundle: $bundle" >&2; exit 1; }; '
         "done && python3 scripts/generate-package-assets.py && mkdir -p dist-x && "
-        f"CGO_ENABLED=0 GOOS={goos} GOARCH={goarch} go build -o dist-x/{name} ./cmd/ws-mcp && "
+        f"CGO_ENABLED=0 GOOS={goos} GOARCH={goarch} go build -tags wsdev -o dist-x/{name} ./cmd/ws-mcp && "
         f"python3 scripts/write-runtime-metadata.py dist-x/{name}"
     )
     argv = [

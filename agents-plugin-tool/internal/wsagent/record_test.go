@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,6 +176,150 @@ func TestRecordUnknownMembersRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// holder_native_auto_id is a T0 additive member bound to holder_id: it
+// round-trips, is omitted when empty, is cleared by every holder rebinding,
+// and authorizes nothing once holder_id moves on (an older writer preserves
+// it as an unknown member while relaunching under a new holder).
+func TestRecordHolderNativeAutoIDT0RoundTrip(t *testing.T) {
+	t.Parallel()
+	const base = `"schema_version":1,"reply_id":"heldauto","profile":"p","backend":"claude","root":"/tmp","ws_session_key":"k","created_at":"2026-12-26T00:00:00Z"`
+	decode := func(t *testing.T, raw string) Record {
+		t.Helper()
+		var rec Record
+		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	members := func(t *testing.T, rec Record) map[string]json.RawMessage {
+		t.Helper()
+		out, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(out, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	bound := decode(t, `{`+base+`,"holder_id":"holder-1","host_pid":42,"holder_native_auto_id":"holder-1"}`)
+	if bound.HolderNativeAutoID != "holder-1" || !bound.heldNativeAuto() {
+		t.Fatalf("bound record: id=%q held=%v", bound.HolderNativeAutoID, bound.heldNativeAuto())
+	}
+	if got := string(members(t, bound)["holder_native_auto_id"]); got != `"holder-1"` {
+		t.Fatalf("holder_native_auto_id re-encoded as %s", got)
+	}
+	// The file store keeps it too.
+	dir := filepath.Join(t.TempDir(), "heldauto")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(dir, bound); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := readRecord(dir); err != nil || back.HolderNativeAutoID != "holder-1" || !back.heldNativeAuto() {
+		t.Fatalf("file round-trip: %+v, %v", back, err)
+	}
+
+	legacy := decode(t, `{`+base+`,"holder_id":"holder-1"}`)
+	if legacy.HolderNativeAutoID != "" || legacy.heldNativeAuto() {
+		t.Fatal("legacy record claims native auto")
+	}
+	if _, ok := members(t, legacy)["holder_native_auto_id"]; ok {
+		t.Fatal("empty holder_native_auto_id was written")
+	}
+
+	reset := bound
+	reset.resetHolder("holder-2", 7)
+	if reset.HolderID != "holder-2" || reset.HolderNativeAutoID != "" || reset.heldNativeAuto() {
+		t.Fatalf("resetHolder kept the binding: %+v", reset)
+	}
+	if _, ok := members(t, reset)["holder_native_auto_id"]; ok {
+		t.Fatal("cleared holder_native_auto_id was written")
+	}
+	reset.resetHolder("", 0)
+	if reset.heldNativeAuto() {
+		t.Fatal("unbound record claims native auto")
+	}
+
+	// An older daemon rebinds holder_id and preserves the member unchanged.
+	stale := decode(t, `{`+base+`,"holder_id":"holder-3","holder_native_auto_id":"holder-1"}`)
+	if stale.heldNativeAuto() {
+		t.Fatal("stale binding authorized native auto")
+	}
+	if got := string(members(t, stale)["holder_native_auto_id"]); got != `"holder-1"` {
+		t.Fatalf("stale member not preserved: %s", got)
+	}
+	if cleared := decode(t, `{`+base+`,"holder_native_auto_id":"holder-1"}`); cleared.heldNativeAuto() {
+		t.Fatal("binding without a holder authorized native auto")
+	}
+	if lead := decode(t, `{`+base+`,"lead":true,"holder_id":"holder-1","holder_native_auto_id":"holder-1"}`); !lead.Lead || lead.heldNativeAuto() {
+		t.Fatalf("lead record: lead=%v held=%v", lead.Lead, lead.heldNativeAuto())
+	}
+}
+
+// TestRecordTurnStartBindingT0RoundTrip: the replay boundary's holder binding
+// and the Codex prompt marker are optional members an older writer keeps
+// unread, so a value it left stale must prove nothing.
+func TestRecordTurnStartBindingT0RoundTrip(t *testing.T) {
+	t.Parallel()
+	seed := Record{ReplyID: "r", Backend: BackendCodex, HolderID: "h1"}
+	if raw := string(mustJSON(t, seed)); strings.Contains(raw, "turn_start_holder_id") || strings.Contains(raw, "turn_prompt_seq") {
+		t.Fatalf("empty members were written: %s", raw)
+	}
+	seed.setTurnStartSeq(7)
+	seed.markCodexPrompt()
+	if seed.TurnStartHolderID != "h1" || !seed.codexStartPending() {
+		t.Fatalf("stamped record: bound=%q marker=%d", seed.TurnStartHolderID, seed.TurnPromptSeq)
+	}
+
+	olderWrite := func(edit func(*preSidecarRecord)) Record {
+		t.Helper()
+		var old preSidecarRecord
+		if err := json.Unmarshal(mustJSON(t, seed), &old); err != nil {
+			t.Fatal(err)
+		}
+		edit(&old)
+		var next Record
+		if err := json.Unmarshal(mustJSON(t, old), &next); err != nil {
+			t.Fatal(err)
+		}
+		if next.TurnStartHolderID != "h1" || next.TurnPromptSeq != 7 {
+			t.Fatalf("older rewrite dropped members: bound=%q marker=%d", next.TurnStartHolderID, next.TurnPromptSeq)
+		}
+		return next
+	}
+	if next := olderWrite(func(old *preSidecarRecord) { old.Label = "edited" }); !next.codexStartPending() {
+		t.Fatal("an unrelated older rewrite invalidated the marker")
+	}
+	if next := olderWrite(func(old *preSidecarRecord) { old.TurnStartSeq = 9 }); next.codexStartPending() {
+		t.Fatal("marker of an earlier boundary trusted")
+	}
+	if next := olderWrite(func(old *preSidecarRecord) { old.HolderID = "h2" }); next.codexStartPending() {
+		t.Fatal("marker of an earlier holder trusted")
+	}
+
+	// A new sequence, a new holder and the turn's end each clear the marker.
+	// TurnStartSeq stays: it is also the task's identity.
+	restamped, moved, ended := seed, seed, seed
+	restamped.setTurnStartSeq(7)
+	moved.resetHolder("h2", 2)
+	clearActiveTurn(&ended)
+	for name, rec := range map[string]Record{"new stamp": restamped, "new holder": moved, "turn end": ended} {
+		if rec.TurnPromptSeq != 0 || rec.codexStartPending() || rec.TurnStartSeq != 7 || rec.TurnStartHolderID != "h1" {
+			t.Errorf("%s: marker=%d boundary=%d bound=%q", name, rec.TurnPromptSeq, rec.TurnStartSeq, rec.TurnStartHolderID)
+		}
+	}
+	other := Record{Backend: BackendClaude, HolderID: "h1"}
+	other.setTurnStartSeq(7)
+	other.markCodexPrompt()
+	if other.TurnPromptSeq != 0 {
+		t.Fatal("another harness got a Codex marker")
 	}
 }
 

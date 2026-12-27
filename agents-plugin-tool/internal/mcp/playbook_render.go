@@ -310,6 +310,13 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 			return "", "", err
 		}
 	}
+	// A scoped leaf playbook (explore) selects its delegating or leaf form
+	// from the resolved size and the caller, before substitution so that
+	// caller-injected text is never re-parsed for markers.
+	delegateScope := s.delegateScopeMarker(pb.Meta, name, recommendedTier, callerKey, selfExecuted, daemonAgents, inline)
+	if pb.Body, err = selectDelegateScopeBlocks(pb.Body, delegateScope != ""); err != nil {
+		return "", "", fmt.Errorf("%s: %w", name, err)
+	}
 
 	if name == "fresh-reader-audit" && slices.Contains(pb.Meta.Variables, "AuditScope") {
 		if v, ok := callerContext["AuditScope"]; !ok || strings.TrimSpace(v) == "" {
@@ -413,6 +420,11 @@ func renderPlaybookBodyGrouped(s *Server, callerKey, profile string, rsrcRoot fs
 	}
 
 	if !selfExecuted && !pb.Meta.Delegates {
+		// The legacy line stays first so an older runner still strips every
+		// spawn tool; a newer runner reads the scoped line beside it.
+		if delegateScope != "" {
+			body = delegateScope + "\n" + body
+		}
 		body = wsagent.PlaybookNoDelegatesMarker + "\n" + body
 	}
 	if !selfExecuted && !pb.Meta.Mailbox {

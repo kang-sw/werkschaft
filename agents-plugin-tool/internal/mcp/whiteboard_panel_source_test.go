@@ -23,7 +23,7 @@ func TestPooledPanelSourceSnapshotsAndReleaseReservation(t *testing.T) {
 		}
 		state := &wswhiteboard.State{}
 		env := wswhiteboard.Env{Now: time.Now(), SourceRoot: root, ResolvePanelSource: s.panelSourceResolver(key, root)}
-		out, problems := wswhiteboard.Apply(state, fmt.Sprintf(`<wb:topic name="t"><wb:panel recap="saved" src="%s"/></wb:topic>`, filepath.ToSlash(path)), env)
+		out, problems := wswhiteboard.Apply(state, fmt.Sprintf(`<wb:topic name="t"><wb:panel title="saved" src="%s"/></wb:topic>`, filepath.ToSlash(path)), env)
 		if len(problems) > 0 || out.Accepted != 1 {
 			t.Fatalf("%v %+v", problems, out)
 		}
@@ -99,7 +99,7 @@ func TestPooledPanelSourceDescendantBundleSurvivesRelease(t *testing.T) {
 	}
 	state := &wswhiteboard.State{}
 	env := wswhiteboard.Env{Now: time.Now(), SourceRoot: root, ResolvePanelSource: s.panelSourceResolver(key, root)}
-	out, problems := wswhiteboard.Apply(state, fmt.Sprintf(`<wb:topic name="t"><wb:panel recap="bundle" src="%s"/></wb:topic>`, filepath.ToSlash(path)), env)
+	out, problems := wswhiteboard.Apply(state, fmt.Sprintf(`<wb:topic name="t"><wb:panel title="bundle" src="%s"/></wb:topic>`, filepath.ToSlash(path)), env)
 	if len(problems) > 0 || len(out.MockupBundles) != 1 {
 		t.Fatalf("bundle: %v %+v", problems, out)
 	}

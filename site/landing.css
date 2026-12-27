@@ -1,0 +1,403 @@
+/* Natural document order is the no-script, narrow, short and reduced-motion layout. */
+.stage-layer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.stage-1 {
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: calc(var(--hdr-h) + 32px) 16px 48px;
+}
+.stage-2 { padding: 20px 12px 44px; }
+.stage-3 { padding: 24px 16px 56px; }
+.scroll-cue { display: none; }
+
+.choreo-active .choreo-runway {
+  position: relative;
+  height: 300vh;
+}
+.choreo-active .choreo-sticky {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: clip;
+}
+.choreo-active .stage-layer {
+  position: absolute;
+  inset: 0;
+  padding: var(--hdr-h) 0 0;
+}
+.choreo-active .stage-layer[inert] { pointer-events: none; }
+.choreo-active .scroll-cue { display: block; }
+.choreo-active .stage-1[inert] .scroll-cue::after { animation-play-state: paused; }
+
+/* ==========================================================================
+   Stage 1 — Ultra-Minimal Centered Title (CI + 3 Balanced Buttons ONLY)
+   ========================================================================== */
+.stage-1 {
+  background:
+    radial-gradient(ellipse 56% 42% at 50% 45%, rgba(59, 116, 240, 0.11), transparent 72%),
+    var(--site-bg);
+}
+.hero-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 20px;
+  max-width: 720px;
+  width: 100%;
+}
+.hero-ci-wrap {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hero-ci-svg {
+  width: min(440px, 82vw);
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 12px 36px rgba(0, 0, 0, 0.42));
+}
+.hero-actions {
+  margin-top: 40px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.scroll-cue {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1px;
+  height: 36px;
+  background: linear-gradient(to bottom, rgba(122, 162, 255, 0), rgba(162, 166, 173, 0.55));
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+.scroll-cue::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: -2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--wb-pri);
+  opacity: 0.72;
+  animation: cue-pulse 2.4s ease-in-out infinite;
+}
+@keyframes cue-pulse {
+  0%, 100% { transform: translateY(-10px); opacity: 0.2; }
+  50% { transform: translateY(0); opacity: 0.85; }
+}
+
+/* ==========================================================================
+   Stage 2 — Verbatim Real Werkschaft Dashboard Frame (Isolated Fixture Dump)
+   ========================================================================== */
+.stage-2 {
+  background:
+    radial-gradient(ellipse 68% 48% at 50% 48%, rgba(37, 99, 235, 0.075), transparent 72%),
+    var(--site-bg);
+}
+.app-frame {
+  width: min(1380px, calc(100vw - 32px));
+  height: min(812px, calc(100vh - 76px));
+  border-radius: 14px;
+  background: var(--wb-bg);
+  border: 1px solid rgba(231, 231, 228, 0.11);
+  box-shadow:
+    0 28px 80px rgba(0, 0, 0, 0.62),
+    0 0 0 1px rgba(122, 162, 255, 0.07);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.ws-live-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: var(--wb-bg);
+}
+@media (max-width: 767px), (max-height: 639px) {
+  .app-frame {
+    width: 100%;
+    height: 660px;
+    border-radius: 12px;
+  }
+}
+
+/* ==========================================================================
+   Stage 3 — Large 16:9 Tour Video Stage (#tour) & Single AABB Captions
+   ========================================================================== */
+.stage-3 {
+  background:
+    radial-gradient(ellipse 64% 48% at 50% 44%, rgba(37, 99, 235, 0.08), transparent 72%),
+    var(--site-bg);
+}
+.tour-shell {
+  width: min(1100px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tour-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Reserve space for the controls above and below the 16:9 frame. */
+.choreo-active .tour-shell { max-width: calc((100vh - 200px) * 16 / 9); }
+.tour-lang-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--wb-card);
+  border: 1px solid var(--site-rim);
+  flex-wrap: wrap;
+}
+.tour-lang-tabs button {
+  padding: 6px 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--wb-mfg);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 140ms ease, color 140ms ease;
+}
+.tour-lang-tabs button span.dur {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.72;
+}
+.tour-lang-tabs button[aria-pressed="true"] {
+  background: #283044;
+  color: #f2f5ff;
+}
+.tour-lang-tabs button:hover:not([aria-pressed="true"]) { color: var(--wb-fg); }
+
+.tour-cc-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--wb-mfg);
+  flex-wrap: wrap;
+}
+.tour-cc-lbl {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(231, 231, 228, 0.06);
+  color: var(--wb-fg);
+}
+.tour-cc-btn {
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--wb-mfg);
+  border: 1px solid transparent;
+}
+.tour-cc-btn[aria-pressed="true"] {
+  background: rgba(122, 162, 255, 0.14);
+  border-color: rgba(122, 162, 255, 0.30);
+  color: #dce7ff;
+}
+.tour-cc-btn:hover:not([aria-pressed="true"]) { color: var(--wb-fg); }
+
+.tour-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+}
+.tour-frame.is-ph { display: flex; }
+.tour-ph {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 24px 16px;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 50% 35%, #1e2b44, var(--d-stage-bg) 72%);
+}
+.tour-ph-ic {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  color: var(--wb-pri);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow);
+}
+.tour-ph-ic svg { width: 24px; height: 24px; }
+.tour-ph-chip, .tour-meta {
+  color: var(--wb-mfg);
+  font: 12px var(--font-mono);
+}
+.tour-meta { margin: 0; text-align: right; }
+.tour-ph-t { font-size: 16px; margin: 0; }
+.tour-ph-p { font-size: 13.5px; color: var(--wb-mfg); margin: 0 0 6px; max-width: 440px; text-wrap: balance; }
+
+.tour-frame.is-video {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  overflow: hidden;
+  background: var(--wb-bg);
+  box-shadow: 0 26px 76px rgba(0, 0, 0, 0.58);
+}
+.tour-frame.is-video:fullscreen { border-radius: 0; background: #000; }
+.tour-frame.is-video:-webkit-full-screen { border-radius: 0; background: #000; }
+.tour-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: pointer;
+}
+
+/* The box and controls stack in flow over the video, including in fullscreen. */
+.tour-caption-box {
+  position: relative;
+  pointer-events: none;
+  max-width: 78%;
+  margin-bottom: 4px;
+  background: rgba(10, 14, 24, 0.88);
+  color: #fff;
+  padding-block: 0.32em;
+  padding-inline: 1em;
+  border-radius: 6px;
+  font-size: clamp(13.5px, 1.5vw, 19px);
+  line-height: 1.48;
+  font-weight: 500;
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  text-wrap: balance;
+}
+.tour-caption-box:lang(ko) {
+  font-family: "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  word-break: keep-all;
+}
+.tour-caption-box:lang(ja) {
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif;
+}
+.tour-caption-box:lang(zh-Hans) {
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+.tour-caption-box:lang(en) {
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+}
+.tour-controls {
+  position: relative;
+  width: 100%;
+  padding: 4px 14px 10px;
+  background: linear-gradient(to top, rgba(10, 12, 18, 0.94), rgba(10, 12, 18, 0.72) 75%, transparent);
+  color: #eef1f7;
+}
+.tour-ctrl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tour-controls input {
+  display: block;
+  margin: 0;
+  height: 24px;
+  min-width: 0;
+  accent-color: var(--wb-pri);
+  cursor: pointer;
+}
+.tour-seek { width: 100%; }
+.tour-volume { width: 90px; }
+.tour-controls button, .tour-cc {
+  flex: none;
+  height: 30px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tour-controls button { width: 30px; }
+.tour-controls button:hover { background: rgba(255, 255, 255, 0.14); }
+.tour-controls button svg { width: 18px; height: 18px; }
+.tour-time {
+  margin-right: auto;
+  font: 11.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tour-cc {
+  padding-inline: 5px;
+  cursor: pointer;
+  border: 0;
+  font: 600 12px var(--font-ui);
+  color: #dce7ff;
+  background: #283044;
+}
+.tour-cc:focus-visible { outline: 2px solid var(--wb-pri); outline-offset: 2px; }
+
+@media (max-width: 880px) {
+  .tour-lang-tabs button span.dur { display: none; }
+}
+@media (max-width: 600px) {
+  .tour-frame.is-ph { aspect-ratio: auto; }
+  .tour-bar-top { justify-content: center; }
+  .tour-lang-tabs button { padding-inline: 8px; }
+  .tour-cc-strip { gap: 3px; }
+  .tour-cc-btn { padding-inline: 6px; }
+  .tour-caption-box { max-width: 98%; font-size: clamp(12px, 3vw, 13.5px); line-height: 1.35; }
+  /* Leave room for the longest authored lines plus both 1em insets. */
+  .tour-caption-box:lang(ja) { font-size: clamp(10px, 2.77vw, 13.5px); }
+  .tour-caption-box:lang(ko) { font-size: clamp(11px, 3.15vw, 13.5px); }
+  .tour-controls { padding: 0 8px 6px; }
+  .tour-ctrl-row { gap: 3px; }
+  .tour-volume { width: 56px; }
+  .tour-time { font-size: 10.5px; }
+  .tour-cc { padding-inline: 2px; }
+}
+
+/* ==========================================================================
+   Stage 4 — Integrated Installation (Build from Source + OS Binaries + #security)
+   ========================================================================== */
+.stage-4 {
+  position: relative;
+  z-index: 5;
+  min-height: 100vh;
+  background: var(--site-bg);
+  padding: 84px 20px 72px;
+}
+.dl-wrap {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}

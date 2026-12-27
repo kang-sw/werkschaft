@@ -25,7 +25,7 @@ import (
 //   - sparse_paths, spec_stem, and whiteboard.update's payload are retired
 //     names whose handlers answer with a specific migration hint (profile,
 //     ticket_stem, commands) that a generic unknown-argument refusal would
-//     lose.
+//     lose. fs.grep's kind and match_in likewise moved to code.symbols.
 //
 // Add a name here only for one of those reasons; a real caller-facing
 // input belongs in the tool's inputSchema instead.
@@ -40,6 +40,7 @@ var handlerOwnedArguments = map[string][]string{
 	"tickets.sage_stamp":   {"spec_stem"},
 	"tickets.verify":       {"spec_stem"},
 	"whiteboard.update":    {"payload"},
+	"fs.grep":              {"kind", "match_in"},
 }
 
 // handlerGuidedRequired lists, per tool, required properties whose absence
@@ -151,6 +152,11 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 				continue
 			}
 			unknown = append(unknown, argument)
+		}
+		if len(unknown) > 0 && s.targetsHTTPAuthRequest(name, arguments) {
+			for i, argument := range unknown {
+				unknown[i] = httpAuthRequestArgumentName(argument)
+			}
 		}
 		sort.Strings(unknown)
 	}

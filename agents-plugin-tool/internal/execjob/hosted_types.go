@@ -85,6 +85,13 @@ type HostedJobRow struct {
 	// CallReason is optional caller-supplied intent persisted on the row,
 	// separate from completion notices, LockNotice, and LockOutcome.
 	CallReason string
+	// RaceGroup is the exec.locked race_group token this locked job raced
+	// under ("" when not raced). RaceOutcome is its settled race outcome
+	// (wsracegroup.OutcomeWinner, wsracegroup.OutcomeLost) or "" (undecided
+	// while running, or a pre-acquire failure); views fill a running
+	// member's outcome live from the coordinator.
+	RaceGroup   string
+	RaceOutcome string
 	// CPUAdvisory is zero until the holder reports an unlocked CPU trip.
 	// ExecLockedAvailable captures the owner's launch-time eligibility for
 	// completion notices, independent of the reader of a later tail.

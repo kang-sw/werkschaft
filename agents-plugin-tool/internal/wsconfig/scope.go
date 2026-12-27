@@ -3,6 +3,7 @@ package wsconfig
 import (
 	"errors"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
 	"strings"
 )
 
@@ -357,6 +358,8 @@ const (
 
 func init() {
 	RegisterGlobalOnly(wslockremote.ProfilesConfigKey)
+	// The exec.locked race_group sibling cap is a machine-wide fan-out policy.
+	RegisterGlobalOnly(wsracegroup.ConfigKey)
 	RegisterDefaultScope(wslockremote.SyncExcludesConfigKey, ScopeProject)
 	RegisterGlobalOnly(HostedPluginPackageKey)
 	RegisterDefaultScope(ItemHostedLeadIdleTimeoutSeconds, ScopeGlobal)

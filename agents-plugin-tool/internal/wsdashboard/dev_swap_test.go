@@ -229,7 +229,7 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 			t.Fatal(err)
 		}
 		snap := wsdevassets.Current()
-		if snap.Gen != before+1 || len(state) != 10 || state["active"] != true || state["path"] != snap.Root.Dir() || state["generation"] != float64(snap.Gen) || state["epoch"] != float64(wsdevassets.CurrentStatus().Epoch) || state["build"] != "dev" || state["swap_allowed"] != true || state["swap_refusal"] != "" || state["ems_url"] != "/dev/ems" {
+		if snap.Gen != before+1 || len(state) != 12 || state["held"] != false || state["hold_reason"] != "" || state["active"] != true || state["path"] != snap.Root.Dir() || state["generation"] != float64(snap.Gen) || state["epoch"] != float64(wsdevassets.CurrentStatus().Epoch) || state["build"] != "dev" || state["swap_allowed"] != true || state["swap_refusal"] != "" || state["ems_url"] != "/dev/ems" {
 			t.Fatalf("swap status = %s", w.Body.String())
 		}
 		if _, present := state["last_error"]; !present {

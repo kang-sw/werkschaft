@@ -51,6 +51,7 @@ func TestAgySilentRouterAllow(t *testing.T) {
 		{"wrapper ws board", replyID, boardSidecarPrivateWSTools, wrapper("ws", "whiteboard.update"), true},
 		{"wrapper exact alias server", replyID, routerExploreTools, wrapper(alias, "fs.read"), true},
 		{"wrapper lowercase fields", replyID, routerExploreTools, ApprovalRequest{Tool: "call_mcp_tool", Input: json.RawMessage(`{"serverName":"ws","toolName":"fs.grep"}`)}, true},
+		{"wrapper code symbols", replyID, routerExploreTools, wrapper("ws", "code.symbols"), true},
 		{"direct bare canonical refused", replyID, routerExploreTools, ApprovalRequest{Tool: "fs.read"}, false},
 		{"direct bare sanitized refused", replyID, routerExploreTools, ApprovalRequest{Tool: "fs_read"}, false},
 		{"direct sanitized prefixed", replyID, routerExploreTools, ApprovalRequest{Tool: "mcp_ws_fs_read", Kind: "execute"}, true},

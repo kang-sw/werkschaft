@@ -99,10 +99,12 @@ function start(root: HTMLElement): void {
       post("hash", { hash });
     }
   };
+  // docId tells the shell a repeated ready from this document from a new one.
+  const docId = String(Math.random());
   // announce sends the frame's opening messages: at boot, and again on the
   // shell's sync when it may have listened only after the boot ones.
   const announce = (): void => {
-    post("ready");
+    post("ready", { docId });
     post("head", { html: null, qs: "", pad: 0, top: 0 });
     post("title", { title: document.title });
     postedHash = null;

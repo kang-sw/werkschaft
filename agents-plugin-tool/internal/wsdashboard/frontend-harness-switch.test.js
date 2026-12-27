@@ -796,3 +796,12 @@ test('session badges warn once from a single global snapshot fetch and restore o
   assert.equal(directPi.getAttribute('aria-label'), 'Pi aria');
   assert.equal(codex.getAttribute('title'), null);
 });
+
+test('non-local viewer without data-sysopen skips /api/config/snapshot?scope=global badge bootstrap', () => {
+  const env = makeEnv({ local: false, supChoices: { harnesses: [] } });
+  vm.runInContext(badgeSlice, env.ctx);
+  env.ctx.wsBootstrapDisabledHarnessBadges();
+  env.ctx.wsBootstrapDisabledHarnessBadges();
+  const snapshots = env.fetches.filter(f => f.route === '/api/config/snapshot?scope=global');
+  assert.equal(snapshots.length, 0, 'non-local viewer must not fetch /api/config/snapshot?scope=global');
+});

@@ -268,6 +268,7 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool, migrationHold bool) *conv {
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	if rec.silent != nil {
 		dir = rec.silent.dir
@@ -503,6 +504,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
 	c.restoreSendCoverage()
+	c.restoreReported()
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
 		// whatever its last turn says (interrupted settles a turn left

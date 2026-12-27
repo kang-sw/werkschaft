@@ -1,6 +1,8 @@
 'use strict';
 // Safari stopped painting .wb-asks policy cards once data-wbcv put them under
-// content-visibility: auto; cvWatch must never stamp them.
+// content-visibility: auto; cvWatch must never stamp them. The open-question
+// jump bar (.wb-pg-bar, a client-only sibling right before .wb-asks) sticks
+// to the scroller and is never cv-managed either.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -66,4 +68,23 @@ test('a late RO report on .wb-asks is ignored', () => {
   const asks = el(['tbody', 'wb-asks']);
   run([], [asks]);
   assert.equal('data-wbcv' in asks.attrs, false);
+});
+
+test('cvWatch never observes or stamps the .wb-pg-bar jump bar', () => {
+  const head = el(['tophead']), bar = el(['wb-pg-bar', 'wb-pg-ui']), asks = el(['tbody', 'wb-asks']);
+  const stream = el(['tbody', 'topic-stream']);
+  const observed = run([head, stream, bar, asks]);
+  assert.ok(!observed.includes(bar), '.wb-pg-bar never observed');
+  assert.ok(observed.includes(stream));
+  assert.equal('data-wbcv' in bar.attrs, false, '.wb-pg-bar never stamped');
+  assert.equal(stream.attrs['data-wbcv'], '');
+});
+
+test('a .wb-pg-bar already carrying data-wbcv is cleared, and a late RO report on it is ignored', () => {
+  const stale = el(['wb-pg-bar', 'wb-pg-ui'], { 'data-wbcv': '' });
+  assert.equal(run([stale], []).length, 0);
+  assert.equal('data-wbcv' in stale.attrs, false);
+  const bar = el(['wb-pg-bar', 'wb-pg-ui']);
+  run([], [bar]);
+  assert.equal('data-wbcv' in bar.attrs, false);
 });

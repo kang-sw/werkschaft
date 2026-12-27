@@ -215,6 +215,7 @@ function makeFakeTimers() {
 
 function makeVoiceEnv(opts = {}) {
   const root = new ElementStub('html');
+  root.setAttribute('data-sysopen', '1');
   const body = new ElementStub('body');
   root.appendChild(body);
   const composer = new ElementStub('div', 'composer', 'composer');
@@ -348,6 +349,7 @@ function makeVoiceEnv(opts = {}) {
   const origGet = doc.getElementById;
   doc.getElementById = () => null;
   windowObj.__wsVoiceNativeNoAuto = true;
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-frontend-capture.js'), ctx);
   vm.runInContext(voicePttJS, ctx);
   vm.runInContext(voiceJS, ctx);
   vm.runInContext(voiceNativeJS, ctx);

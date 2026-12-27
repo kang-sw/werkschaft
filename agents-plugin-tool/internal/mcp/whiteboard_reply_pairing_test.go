@@ -16,7 +16,7 @@ func TestWhiteboardReplyPairingWarningsAndCommittedCarrier(t *testing.T) {
 	if strings.Contains(plain, "warning:") {
 		t.Fatalf("panel-less reply warned: %s", plain)
 	}
-	text := wb.update(t, `<wb:topic name="a"><wb:reply panel="missing">pending answer</wb:reply><wb:panel recap="lint"><wb:raw><ws:view><v:unknown/></ws:view></wb:raw></wb:panel></wb:topic>`)
+	text := wb.update(t, `<wb:topic name="a"><wb:reply panel="missing">pending answer</wb:reply><wb:panel title="lint"><wb:raw><ws:view><v:unknown/></ws:view></wb:raw></wb:panel></wb:topic>`)
 	if !strings.Contains(text, "warning: reply ") || !strings.Contains(text, `panel selector "missing" unresolved`) || !strings.Contains(text, "ws:view") {
 		t.Fatalf("pairing/view warnings missing from MCP response: %s", text)
 	}
@@ -42,7 +42,7 @@ func TestWhiteboardReplyPairingWarningsAndCommittedCarrier(t *testing.T) {
 	if !found {
 		t.Fatal("reply not committed")
 	}
-	wb.update(t, `<wb:topic name="a"><wb:reply panel="detail">paired answer</wb:reply><wb:panel name="detail" recap="detail">payload</wb:panel></wb:topic>`)
+	wb.update(t, `<wb:topic name="a"><wb:reply panel="detail">paired answer</wb:reply><wb:panel name="detail" title="detail">payload</wb:panel></wb:topic>`)
 	records = effectsRecords(t, f, f.replyA)
 	effects, ok = wslive.DecodeWhiteboardEffects(records[2].RingEntry)
 	if !ok {

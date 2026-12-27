@@ -29,11 +29,11 @@ func panelVersionsState(t *testing.T) *State {
 		commands string
 	}{
 		{0, `<wb:topic name="auth-profile" label="권한 프로필"><wb:log>백엔드 계약 정리 시작</wb:log></wb:topic>`},
-		{5, panelCommandXML("auth-profile", `name="implementation" recap="구현 현황"`, "### 구현 현황\n\n- 지원 계약: 완료\n- 생성 UI: 대기\n- 설정 UI: 대기\n")},
+		{5, panelCommandXML("auth-profile", `name="implementation" title="구현 현황"`, "### 구현 현황\n\n- 지원 계약: 완료\n- 생성 UI: 대기\n- 설정 UI: 대기\n")},
 		{12, logXML("auth-profile", "생성 폼 기본값을 정해야 함") + addXML(ClassCheck, "auth-profile", "생성 기본값을 '기본(기존 동작)'으로 둘까요?")},
 		{30, `<wb:answer id="1" value="ok">ok</wb:answer>`},
 		{41, logXML("auth-profile", "기본값 확정, 생성 UI 작업 진행")},
-		{55, panelCommandXML("auth-profile", `name="implementation" recap="생성 UI 완료"`, "### 구현 현황\n\n- 지원 계약: 완료\n- 생성 UI: 완료\n- 설정 UI: 진행 중\n")},
+		{55, panelCommandXML("auth-profile", `name="implementation" title="생성 UI 완료"`, "### 구현 현황\n\n- 지원 계약: 완료\n- 생성 UI: 완료\n- 설정 UI: 진행 중\n")},
 		{62, logXML("auth-profile", "설정 UI 목업 리뷰 대기")},
 	} {
 		env := testEnv()

@@ -287,9 +287,10 @@ func TestReadUsageWindowsUnavailableStates(t *testing.T) {
 		want   string
 	}{
 		{"closed", &windowsDomain{closed: true}, UsageNoHandle},
-		{"job_gone", &windowsDomain{jobGone: true}, UsageNoHandle},
-		{"access_denied", &windowsDomain{jobErr: windows.ERROR_ACCESS_DENIED}, UsageAccessDenied},
-		{"other_job_error", &windowsDomain{jobErr: windows.ERROR_INVALID_HANDLE}, UsageNoHandle},
+		{"closed_peer", &windowsDomain{peer: true, closed: true, openJob: peerJobOpenErr(windows.ERROR_ACCESS_DENIED)}, UsageNoHandle},
+		{"job_gone", &windowsDomain{peer: true, openJob: peerJobOpenErr(windows.ERROR_FILE_NOT_FOUND)}, UsageNoHandle},
+		{"access_denied", &windowsDomain{peer: true, openJob: peerJobOpenErr(windows.ERROR_ACCESS_DENIED)}, UsageAccessDenied},
+		{"other_job_error", &windowsDomain{peer: true, openJob: peerJobOpenErr(windows.ERROR_INVALID_HANDLE)}, UsageNoHandle},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

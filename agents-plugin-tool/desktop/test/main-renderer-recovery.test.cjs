@@ -5,7 +5,7 @@
 // Timers run on the harness FakeClock; `tick` only drains settled microtasks.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { PIN, startApp, crashWindow } = require('./main-harness.cjs');
+const { PIN, startApp, crashWindow, leaveDialogs: leaveDialogsOf } = require('./main-harness.cjs');
 const { tick } = require('./e1-fakes.cjs');
 const { TRAY, MENU } = require('../electron/tray-menu.cjs');
 const { UNRESPONSIVE_THRESHOLD_MS: LIMIT } = require('../electron/renderer-recovery.cjs');
@@ -227,15 +227,18 @@ test('tray Force Reload and Reopen Window recover without exiting or touching th
       assert.deepEqual(s.exitCalls, [], platform);
       assert.equal(daemon.recover, 0, platform);
     };
-    // Healthy: the healthyReload seam, no kill, no dialog, no draftReady query.
+    // Healthy (8149): the shared guard path asks the page for its drafts
+    // (ready here), then force-reloads; no kill, no dialog.
     s.hooks.menuAction(TRAY.FORCE_RELOAD);
+    assert.ok(s.main.calls.some(([name]) => name === 'show'), 'the window is revealed');
+    assert.deepEqual(s.draftReadyCalls.map((options) => options.requester), ['page'], platform);
+    await tick();
     assert.deepEqual(s.main.reloads, ['force'], platform);
     assert.equal(s.main.kills, 0);
-    assert.ok(s.main.calls.some(([name]) => name === 'show'), 'the window is revealed');
     assert.equal(s.dialogCalls.length, 0);
     assert.deepEqual(s.contents.scripts, []);
-    assert.deepEqual(s.draftReadyCalls, [], platform);
     quiet();
+    s.draftReadyCalls.length = 0;
     // Unhealthy: kill the hung renderer, still without any renderer query.
     s.main.emit('unresponsive');
     s.hooks.menuAction(TRAY.FORCE_RELOAD);
@@ -371,24 +374,29 @@ test('healthy tray Reopen Window asks the draft guard once and reopens after it 
   assert.deepEqual(s.exitCalls, []);
 });
 
-test('a healthy Reopen Window the draft guard refuses keeps the live window unless it turned unhealthy', async (ctx) => {
+test('a healthy Reopen Window with unsaved drafts asks Leave/Stay; Stay keeps the live window unless it turned unhealthy', async (ctx) => {
   const s = await startApp(ctx);
   const old = s.main;
+  const leaveDialogs = () => leaveDialogsOf(s);
   s.answerDrafts(async () => false);
   s.hooks.menuAction(TRAY.REOPEN_WINDOW);
   await tick();
+  assert.equal(leaveDialogs().length, 1, 'never a silent cancel (8151)');
   assert.equal(s.windows.length, 1);
   assert.equal(old.destroyed, false);
   assert.equal(s.hooks.state.main.window, old);
-  assert.ok(s.logs.some((line) => /Reopen Window cancelled/.test(line)), s.logs.join('\n'));
+  assert.equal(s.logs.filter((line) => /reopen cancelled \(stay\)/.test(line)).length, 1, s.logs.join('\n'));
   assert.ok(old.calls.some(([name]) => name === 'show'), 'the live page is revealed');
+  assert.deepEqual(s.releaseDraftsCalls.map((options) => options.requester), ['page'], 'not left inert');
 
   s.answerDrafts(async () => { throw new Error('guard failed'); });
   s.hooks.menuAction(TRAY.REOPEN_WINDOW);
   await tick();
-  assert.equal(s.windows.length, 1, 'a failing guard aborts as well');
+  assert.equal(leaveDialogs().length, 2, 'a failing guard asks as well');
+  assert.equal(s.windows.length, 1);
   assert.equal(old.destroyed, false);
   assert.equal(s.draftReadyCalls.length, 2);
+  assert.equal(s.releaseDraftsCalls.length, 2);
 
   // Hung while the guard was asked: the user's request is consent.
   let release;
@@ -398,8 +406,67 @@ test('a healthy Reopen Window the draft guard refuses keeps the live window unle
   release(false);
   await tick();
   assert.equal(s.draftReadyCalls.length, 3);
+  assert.equal(leaveDialogs().length, 2, 'the unhealthy hand-off never asks');
   assert.equal(s.windows.length, 2);
   assert.equal(old.destroyed, true);
+});
+
+test('a healthy Reopen Window from the tray reveals the hidden main window before asking Leave/Stay', async (ctx) => {
+  // darwin with a tray hides on close; win32 without a tray minimizes. A
+  // darwin sheet parented to a hidden window would never show.
+  for (const [platform, trayPresent, closeStep] of [['darwin', true, 'hide'], ['win32', false, 'minimize']]) {
+    let s;
+    s = await startApp(ctx, { platform, trayPresent, dialogResponder: async () => { s.main.calls.push(['dialog']); return { response: 0 }; } });
+    s.main.emit('close', { preventDefault() {} });
+    assert.equal(s.main.calls.at(-1)[0], closeStep, platform);
+    s.main.calls.length = 0;
+    if (closeStep === 'minimize') s.main.minimized = true;
+    s.answerDrafts(async () => false);
+    s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+    await tick();
+    const order = s.main.calls.map(([name]) => name);
+    assert.equal(leaveDialogsOf(s).length, 1, platform);
+    assert.ok(order.indexOf('show') >= 0 && order.indexOf('show') < order.indexOf('dialog'), `${platform}: ${order}`);
+    if (closeStep === 'minimize') assert.ok(order.indexOf('restore') >= 0 && order.indexOf('restore') < order.indexOf('show'), `${platform}: ${order}`);
+    // Stay: the window stays revealed; no second reveal after the answer.
+    assert.equal(order.filter((name) => name === 'show').length, 1, `${platform}: ${order}`);
+    assert.equal(s.windows.length, 1);
+  }
+});
+
+test('Leave on a healthy Reopen Window with unsaved drafts reopens once', async (ctx) => {
+  const s = await startApp(ctx, { dialogResponder: async () => ({ response: 1 }) });
+  const old = s.main;
+  s.answerDrafts(async () => false);
+  s.hooks.menuAction(TRAY.REOPEN_WINDOW);
+  await tick();
+  assert.equal(s.dialogCalls.length, 1);
+  assert.equal(s.windows.length, 2);
+  assert.equal(old.destroyed, true);
+  assert.equal(s.hooks.state.main.window, s.windows[1]);
+  assert.deepEqual(s.releaseDraftsCalls, []);
+  assert.deepEqual(s.exitCalls, []);
+});
+
+test('healthy tray Force Reload with unsaved drafts asks; Leave force-reloads without a second dialog, Stay keeps the page', async (ctx) => {
+  const s = await startApp(ctx, { dialogResponder: async () => ({ response: 1 }) });
+  s.answerDrafts(async () => false);
+  s.hooks.menuAction(TRAY.FORCE_RELOAD);
+  await tick();
+  assert.equal(s.dialogCalls.length, 1);
+  assert.deepEqual(s.main.reloads, ['force']);
+  let proceeded = 0;
+  s.contents.emit('will-prevent-unload', { preventDefault() { proceeded++; } });
+  assert.equal(proceeded, 1);
+  assert.equal(s.syncDialogCalls.length, 0);
+
+  answer(s, 0);
+  s.hooks.menuAction(TRAY.FORCE_RELOAD);
+  await tick();
+  assert.equal(s.dialogCalls.length, 2);
+  assert.deepEqual(s.main.reloads, ['force']);
+  assert.equal(s.releaseDraftsCalls.length, 1);
+  assert.equal(s.main.kills, 0);
 });
 
 test('Reopen Window on an unhealthy dashboard never asks the draft guard and keeps the normal geometry', async (ctx) => {

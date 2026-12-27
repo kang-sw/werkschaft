@@ -9,7 +9,7 @@ const capturesDir = process.env.WS_GALLERY_GLOBAL_CAPTURES || '';
 const { runSelectionScenarios } = require('./gallery-global-cursor.browser.cjs');
 const STORE_PREFIX = 'ws.dashboard.cards.';
 const TID = 'term-gal-global-1';
-const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]/;
+const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|frame-ancestors.*\[::1\]/;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, label, ms = 12000) {
   const end = Date.now() + ms;
@@ -53,6 +53,7 @@ async function waitFrame(tab) {
 }
 async function openShell(ctx, origin, rid) {
   const tab = await ctx.newPage(), errors = [];
+  tab.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
   tab.on('pageerror', e => errors.push('pageerror: ' + e.message));
   tab.on('console', m => { if (badConsole(m)) errors.push('console: ' + m.text() + ' ' + ((m.location && m.location().url) || '')); });
   await tab.goto(origin + '/s/' + encodeURIComponent(rid), { waitUntil: 'domcontentloaded' });

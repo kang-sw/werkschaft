@@ -256,7 +256,7 @@ func (f *executeFixture) checkDelivery(t *testing.T, w *executeWorker, count int
 	return mail
 }
 
-const executeCommands = `<wb:floor id="40"/><wb:topic name="design"><wb:add class="check"><wb:title>First</wb:title></wb:add><wb:panel name="plan" recap="Steps">Plan</wb:panel></wb:topic>`
+const executeCommands = `<wb:floor id="40"/><wb:topic name="design"><wb:add class="check"><wb:title>First</wb:title></wb:add><wb:panel name="plan" title="Steps">Plan</wb:panel></wb:topic>`
 
 func executeArgs() map[string]any {
 	return map[string]any{"intents": map[string]string{"plan": "Add a check and panel."}, "format": "json"}

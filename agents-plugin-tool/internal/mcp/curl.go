@@ -5,9 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
@@ -20,7 +25,15 @@ func (s *Server) curlAccessRefusal(name string) string {
 	if name != curlTool {
 		return ""
 	}
-	deny := func(why string) string { return "curl: permission denied: " + why }
+	_, why := s.curlAccessRecord()
+	return why
+}
+
+// curlAccessRecord returns the bound conversation's current record only when
+// every live curl gate admits it; the record is a single snapshot so slot
+// grants are read from the same state the gates approved.
+func (s *Server) curlAccessRecord() (wsagent.Record, string) {
+	deny := func(why string) (wsagent.Record, string) { return wsagent.Record{}, "curl: permission denied: " + why }
 	if s.conversation == "" || s.curlHost == nil || s.curlAccessReader == nil || s.recordReader == nil {
 		return deny("HTTP access requires a dashboard-hosted top-level lead")
 	}
@@ -44,7 +57,35 @@ func (s *Server) curlAccessRefusal(name string) string {
 	if why := s.curlAccessReader.CurlAccessRefusal(s.conversation); why != "" {
 		return deny(why)
 	}
-	return ""
+	return rec, ""
+}
+
+// curlSlotGranted reports a live explicit slot grant for the bound
+// conversation. Identity comes only from the authenticated connection; the
+// slot ID is matched exactly, and any refused gate or blank ID fails closed.
+func (s *Server) curlSlotGranted(slotID string) bool {
+	if slotID == "" {
+		return false
+	}
+	rec, why := s.curlAccessRecord()
+	return why == "" && slices.Contains(rec.CurlSlotGrants, slotID)
+}
+
+// maxCurlSlotArgBytes bounds the caller slot selector (an ID or a name).
+const maxCurlSlotArgBytes = 256
+
+// curlSlotArgValid refuses blank, padded, control-bearing, invalid UTF-8, or
+// oversized selectors before the host sees them. Errors never echo the value.
+func curlSlotArgValid(slot string) bool {
+	if slot == "" || len(slot) > maxCurlSlotArgBytes || !utf8.ValidString(slot) || strings.TrimSpace(slot) != slot {
+		return false
+	}
+	for _, r := range slot {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) curlToolsListed() bool { return s.curlAccessRefusal(curlTool) == "" }
@@ -122,6 +163,13 @@ func (s *Server) handleCurl(ctx context.Context, id json.RawMessage, args map[st
 	if err = json.Unmarshal(raw, &req); err != nil {
 		return curlResponse(id, wsdashboard.CurlResponse{}, errors.New("curl: invalid request types"))
 	}
+	// Validate the caller's raw value: JSON re-encoding would launder invalid
+	// UTF-8 into replacement runes.
+	if v, present := args["slot"]; present {
+		if slot, ok := v.(string); !ok || !curlSlotArgValid(slot) || slot != req.Slot {
+			return curlResponse(id, wsdashboard.CurlResponse{}, errors.New("curl: slot must be a non-blank HTTP auth slot ID or name"))
+		}
+	}
 	// Bind the authorization closure to this authenticated connection; arguments
 	// (including session_key) cannot select a different lead or authority.
 	session := wsdashboard.CurlSession{Files: s.fileWrites, Authorize: func() error {
@@ -129,7 +177,7 @@ func (s *Server) handleCurl(ctx context.Context, id json.RawMessage, args map[st
 			return errors.New(why)
 		}
 		return nil
-	}}
+	}, Granted: s.curlSlotGranted}
 	if inner != nil && inner.HasBudget {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, inner.RemainingBudget)

@@ -6,6 +6,7 @@ role: implementer
 tier: medium
 tier-role: implementer
 tier-parent: implement:*
+tier-hidden: true
 variables:
   - RoleModel
   - PlanPath

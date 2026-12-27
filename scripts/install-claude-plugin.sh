@@ -46,6 +46,10 @@ case "${1:-}" in
     ;;
 esac
 
+# Soft deprecation: a notice only. The install itself and its exit code are unchanged.
+warn "Deprecated: the standalone wsflow plugin for Claude Code and Codex may be removed in a future release."
+warn "Existing installs keep working. Werkschaft Desktop and its dashboard are the recommended way to run wsflow: https://kang-sw.github.io/werkschaft/"
+
 has python3 || die "python3 is required on PATH"
 [[ -d "$REPO_DIR/agents-plugin-wsflow" ]] || die "agents-plugin-wsflow not found under $REPO_DIR"
 [[ -f "$REPO_DIR/agents-plugin-wsflow/.claude-plugin/plugin.json" ]] || die "plugin.json not found under $REPO_DIR/agents-plugin-wsflow"

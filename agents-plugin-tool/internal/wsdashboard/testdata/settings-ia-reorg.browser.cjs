@@ -36,14 +36,15 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     });
     assert.equal(seed.status(), 200);
     await page.goto(origin + '/settings');
-    await nav(enabled === 'true' ? 'account' : 'tiers').and(frame().locator('[aria-current=true]')).waitFor();
+    await nav(enabled === 'true' ? 'account' : 'http_auth').and(frame().locator('[aria-current=true]')).waitFor();
     await open('workflow');
     await shot('live-1440-workflow.png');
-    const sections = ['account','voice','tiers','tier_routing','agents','workflow','execution','compaction','review','prompts','appearance','scenery','companion','companion_avatars','companion_soul','hosted','adapters','extensions','about'];
+    const sections = ['account','http_auth','voice','tiers','tier_routing','agents','workflow','execution','compaction','review','prompts','appearance','scenery','companion','companion_avatars','companion_soul','hosted','adapters','extensions','about'];
     const present = enabled === 'true' ? sections : sections.filter(s => s !== 'account' && s !== 'voice');
     assert.deepEqual(await frame().locator('[data-settings-section]').evaluateAll(ns => ns.map(n => n.dataset.settingsSection)), present);
-    assert.equal(await frame().locator('.snav-group-lbl').count(), enabled === 'true' ? 6 : 5);
-    assert.deepEqual(await frame().locator('[data-settings-nav-group]').evaluateAll(ns => ns.map(n => n.dataset.settingsNavGroup).slice(0, 3)), enabled === 'true' ? ['account-auth', 'agents-models', 'workflow'] : ['agents-models', 'workflow', 'appearance']);
+    // The HTTP Auth Store has its own file, so its group stays without account credentials.
+    assert.equal(await frame().locator('.snav-group-lbl').count(), 6);
+    assert.deepEqual(await frame().locator('[data-settings-nav-group]').evaluateAll(ns => ns.map(n => n.dataset.settingsNavGroup).slice(0, 3)), ['account-auth', 'agents-models', 'workflow']);
     await open('appearance');
     await nav('appearance').and(frame().locator('[aria-current=true]')).waitFor();
     assert.equal(await frame().locator('.sec-head h2').textContent(), 'Appearance');
@@ -78,7 +79,9 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
       assert.match(await frame().locator('.subtab[aria-pressed=true]').textContent(), key.startsWith('dashboard') ? /Dashboard/ : /Claude/);
     }
     await jump('dashboard.lang_seeded');
-    assert.equal(await frame().locator('.subtab[aria-pressed=true] .scnt').textContent(), '17');
+    const dashboardCount = await frame().locator('body').evaluate(() =>
+      window.WsSettingsCatalog.filter(spec => spec.section === 'dashboard' && !spec.surface).length);
+    assert.equal(await frame().locator('.subtab[aria-pressed=true] .scnt').textContent(), String(dashboardCount));
     await frame().locator('[data-subgroup=dash-notify] [data-config-key="dashboard.lang_seeded"]').waitFor();
     assert.equal(await frame().locator('[data-config-key^="dashboard.voice_"],[data-config-key="dashboard.extension_sources"]').count(), 0);
     await jump('dashboard.extension_sources');

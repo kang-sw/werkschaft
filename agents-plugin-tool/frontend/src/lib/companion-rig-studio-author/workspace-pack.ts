@@ -105,6 +105,9 @@ export function createWorkspacePack(ctx: WorkspacePackContext) {
     };
     if (asset.duration >= .1) entry.duration_s = asset.duration;
     else delete entry.duration_s;
+    // Catalog entries carry these as values derived from the clip key; the server refuses them in a PUT.
+    delete entry.kind;
+    delete entry.file;
     echoes.begin(item.key, item.clip);
     return { clip: item.clip, entry };
   }

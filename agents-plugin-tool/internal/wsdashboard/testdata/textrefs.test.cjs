@@ -751,6 +751,10 @@ test('draft save/restore round-trips textRefs and preserves txtSeq gaps', () => 
       ccmd: null,
       liveMention: () => false,
       mentionWas: '',
+      // draftSeedRestored (committed-content seed) is out of scope here: a
+      // held exit makes it return early, so its snapshot helpers stay unloaded.
+      draftExitHeld: true,
+      draftActiveAmbiguity: null,
       paintMentions() {},
       restoreOpen() {},
       restoreDraftMarkers() {},

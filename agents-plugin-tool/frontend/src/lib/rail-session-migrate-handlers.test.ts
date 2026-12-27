@@ -150,6 +150,7 @@ function harness(kind: Row = "lead", opts: { plain?: boolean } = {}) {
     RAIL_SCROLL_KEY: "", load: () => null, region: () => railEl, $: () => railEl,
     q: (selector: string, node: Element) => node.querySelectorAll(selector),
     wsT: (key: string) => key, railName: () => "Lead A", toast() {},
+    rpPop: () => mk("div", "rpop"),
     rpBtn: (cls: string) => mk("button", cls), rpId: () => "menu",
     gIcon: () => mk("span", "i"),
     rpSessMake: () => ({ el: mk("div"), life: mk("div"), open() {}, close() {} }),

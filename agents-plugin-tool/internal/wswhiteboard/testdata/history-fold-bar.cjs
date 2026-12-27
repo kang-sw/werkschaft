@@ -2,7 +2,7 @@
 // the R1-a reply card (history_fold_bar_browser_test.go): window accounting
 // at the expanded height (also across resizes), keyboard toggles with
 // aria-expanded, expand/collapse all, the system toggle, jump reveal, swap
-// restore, the fourth-log move, the reply rails and clock gutter, plus
+// restore, the live-tail run, the reply rails and clock gutter, plus
 // measurements of each toggle and load.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -47,11 +47,12 @@ async function measure(b, p, act) {
   return { mutations, forcedLayouts: forced(trace), requests: reqs.length };
 }
 
-// Tags the live folds (B, C) and returns the topic's shape.
+// Tags the live folds (B, C and the live tail's run L) and returns the
+// topic's shape.
 const shape = p => p.evaluate(sel => {
   const t = document.querySelector(sel), live = t.querySelector('.history-live');
   const folds = [...live.querySelectorAll('details.wb-lfold')];
-  folds.forEach((f, i) => f.setAttribute('data-tf', 'BC'[i + 2 - folds.length] || 'X'));
+  folds.forEach((f, i) => f.setAttribute('data-tf', 'BCL'[i + 3 - folds.length] || 'X'));
   const fall = t.querySelector('.wb-fall');
   return {
     folds: folds.map(f => ({ tf: f.getAttribute('data-tf'), open: f.open, aria: f.querySelector('summary').getAttribute('aria-expanded'), n: f.querySelectorAll('.wb-entry').length,
@@ -96,7 +97,12 @@ async function rails(p) {
     const replies = [...document.querySelectorAll(sel + ' .history-live .wb-reply')];
     const about = replies.find(n => n.querySelector('.wb-rabout')), plain = replies.find(n => !n.querySelector('.wb-rabout'));
     const card = r(about.querySelector('.wb-rcard')), body = about.querySelector('.wb-rbody'), raq = about.querySelector('.wb-raq');
-    const log = [...document.querySelectorAll(sel + ' .history-live > .timeline-row .wb-entry.agent')].filter(e => !e.closest('details')).pop();
+    // Every log folds into a run, so the gutter reference is the live
+    // tail's log measured with its run open.
+    const tail = document.querySelector(sel + ' details[data-tf="L"]'), was = tail.open;
+    tail.open = true;
+    const log = tail.querySelector('.wb-entry.agent'), logAt = r(log.querySelector('.entry-at')).left;
+    tail.open = was;
     const pcard = r(plain.querySelector('.wb-rcard'));
     return {
       pad: getComputedStyle(about.querySelector('.wb-rcard')).paddingLeft,
@@ -105,7 +111,7 @@ async function rails(p) {
       right: card.right - r(body).right,
       plain: r(plain.querySelector('.wb-rbody')).left - pcard.left,
       plainRight: pcard.right - r(plain.querySelector('.wb-rbody')).right,
-      clock: r(about.querySelector('.rat .entry-at')).left - r(log.querySelector('.entry-at')).left,
+      clock: r(about.querySelector('.rat .entry-at')).left - logAt,
       italic: getComputedStyle(raq).fontStyle,
       aboutText: raq.textContent, aboutMarkup: raq.children.length,
       aboutKids: [...about.querySelector('.wb-rabout').children].map(n => n.tagName.toLowerCase()),
@@ -122,12 +128,14 @@ async function rails(p) {
       const res = out[scheme] = {};
       let p = await open(b, three, scheme);
       // Structure: B fills the window at its expanded height, so A and R0
-      // stay in the gap; only the latest three logs show outside a fold.
+      // stay in the gap; every log folds (no latest logs show outside a
+      // fold): C holds the older part's logs, L the live batch's tail.
       const s = await shape(p);
-      assert.deepEqual(s.folds.map(f => [f.tf, f.open, f.aria, f.n, f.sys]), [['B', false, 'false', 61, true], ['C', false, 'false', 3, false]], scheme + ' live folds ' + JSON.stringify(s));
+      assert.deepEqual(s.folds.map(f => [f.tf, f.open, f.aria, f.n, f.sys]), [['B', false, 'false', 61, true], ['C', false, 'false', 5, false], ['L', false, 'false', 1, false]], scheme + ' live folds ' + JSON.stringify(s));
       assert(s.gapRows >= 2, scheme + ': fold A and R0 stay in the gap');
-      assert.deepEqual(s.shown, ['log 104', 'log 105', 'log 106'], scheme + ': the latest three logs show');
-      assert(/^3 events · /.test(s.folds[1].lbl) && s.folds[1].pv.startsWith('log 103: '), scheme + ' fold C bar ' + JSON.stringify(s.folds[1]));
+      assert.deepEqual(s.shown, [], scheme + ': no log shows outside a fold');
+      assert(/^5 events · /.test(s.folds[1].lbl) && s.folds[1].pv.startsWith('log 105: '), scheme + ' fold C bar ' + JSON.stringify(s.folds[1]));
+      assert(/^1 events · /.test(s.folds[2].lbl) && s.folds[2].pv.startsWith('log 106: '), scheme + ' live tail bar ' + JSON.stringify(s.folds[2]));
       assert.deepEqual(s.fall, { text: 'Expand all', aria: 'false', shown: true }, scheme + ' expand-all control');
       const w = res.window = await windowed(p);
       assert(w.full >= 1000 && w.full - w.top < 1000 && w.collapsed < 1000, scheme + ' window cut at expanded heights ' + JSON.stringify(w));
@@ -161,14 +169,14 @@ async function rails(p) {
       res.expandAll = await measure(b, p, () => p.click(T + ' .wb-fall'));
       const all = () => p.evaluate(sel => ({ open: [...document.querySelectorAll(sel + ' .history-live details.wb-lfold')].map(f => f.open && f.querySelector('summary').getAttribute('aria-expanded') === 'true'),
         text: document.querySelector(sel + ' .wb-fall').textContent, aria: document.querySelector(sel + ' .wb-fall').getAttribute('aria-expanded') }), T);
-      assert.deepEqual(await all(), { open: [true, true], text: 'Collapse all', aria: 'true' }, scheme + ': expand all');
+      assert.deepEqual(await all(), { open: [true, true, true], text: 'Collapse all', aria: 'true' }, scheme + ': expand all');
       if (shots) await p.locator(T + ' details[data-tf="C"]').screenshot({ path: path.join(shots, `fold-open-${scheme}.png`) });
       await p.click(T + ' .wb-fall');
-      assert.deepEqual(await all(), { open: [false, false], text: 'Expand all', aria: 'false' }, scheme + ': collapse all');
+      assert.deepEqual(await all(), { open: [false, false, false], text: 'Expand all', aria: 'false' }, scheme + ': collapse all');
       // Load older: fold A and R0 come in, A counted at its expanded height.
       res.loadOlder = await measure(b, p, () => p.click(T + ' .history-gap [data-load="up"]'));
       const loaded = await shape(p);
-      assert(loaded.folds.length === 3 && loaded.gapRows === 0, scheme + ' load older admits fold A ' + JSON.stringify(loaded));
+      assert(loaded.folds.length === 4 && loaded.gapRows === 0, scheme + ' load older admits fold A ' + JSON.stringify(loaded));
       // The R1-a card (both replies now live): 14px padding, ? icon / prose on
       // the 26px rail, the same space on the right, the clock in the gutter.
       const rl = res.rails = await rails(p);
@@ -199,7 +207,7 @@ async function rails(p) {
       await settle(p);
       await shape(p);
       const back = await p.evaluate(() => [...document.querySelectorAll('details[data-tf]')].map(f => [f.getAttribute('data-tf'), f.open, f.querySelector('summary').getAttribute('aria-expanded'), f.classList.contains('wb-show-sys')]));
-      assert.deepEqual(back.filter(r => r[0] !== 'X'), [['B', true, 'true', true], ['C', true, 'true', false]], scheme + ' restore ' + JSON.stringify(back));
+      assert.deepEqual(back.filter(r => r[0] !== 'X'), [['B', true, 'true', true], ['C', true, 'true', false], ['L', false, 'false', false]], scheme + ' restore ' + JSON.stringify(back));
       await p.close();
       // A jump into a folded log, then into a folded system event.
       for (const [what, find] of [['log', e => e.matches('.agent') && /log 5:/.test(e.textContent)], ['system', e => e.matches('.system')]]) {
@@ -222,11 +230,11 @@ async function rails(p) {
         assert.deepEqual(at, { live: true, visible: true, open: true, aria: 'true' }, `${scheme} ${what} jump reveals ${id}`);
         await p.close();
       }
-      // The fourth log folds the prior third.
+      // A further log becomes the live tail's run; the prior tail joins C.
       p = await open(b, four, scheme);
       const s4 = await shape(p);
-      assert.deepEqual(s4.shown, ['log 105', 'log 106', 'log 107'], scheme + ': a fourth log folds the prior third');
-      assert(s4.folds.some(f => f.n === 4 && f.pv.startsWith('log 104: ')), scheme + ' log 104 moved into fold C ' + JSON.stringify(s4.folds));
+      assert.deepEqual(s4.shown, [], scheme + ': a further log folds too');
+      assert.deepEqual(s4.folds.slice(-2).map(f => [f.n, f.pv.slice(0, 9)]), [[6, 'log 106: '], [1, 'log 107: ']], scheme + ' log 106 moved into fold C ' + JSON.stringify(s4.folds));
       await p.close();
       // Mockup references (v3 padding, rail guide off).
       if (shots) {

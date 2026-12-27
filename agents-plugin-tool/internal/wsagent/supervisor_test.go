@@ -132,7 +132,7 @@ func shippedTierRoleNodes(t *testing.T) []wsconfig.TierRole {
 	}
 	roles := make([]wsconfig.TierRole, 0, len(declared))
 	for _, d := range declared {
-		roles = append(roles, wsconfig.TierRole{Name: d.Role, Parent: d.Parent, Size: wsconfig.NormalizedTier(d.Size)})
+		roles = append(roles, TierRoleFromPlaybook(d))
 	}
 	return roles
 }

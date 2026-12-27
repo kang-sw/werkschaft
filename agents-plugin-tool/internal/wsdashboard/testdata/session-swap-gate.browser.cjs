@@ -58,6 +58,7 @@ const [base] = process.argv.slice(2);
         if (blocker === 'popup') {
           const shared = w.BoardPopupComposer.shared();
           shared.isOpen = () => true;
+          shared.currentTarget = () => ({topic: 'gate'});
         }
         if (blocker === 'preview') w.WsPreview = {hasDirty:() => true};
         // A failed delivery is retained by the real outbox; override its

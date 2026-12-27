@@ -173,6 +173,12 @@ func TestTicketsQueryAssignedToMeOmitsOthers(t *testing.T) {
 	if !strings.Contains(filtered, "260101-feat-mine") || !strings.Contains(filtered, "260103-feat-anyone") {
 		t.Fatalf("assigned_to_me dropped a self/assign-any ticket: %s", filtered)
 	}
+	// The unstarted-ready footer applies the same omission: the (legacy,
+	// stale) visible tickets are named, the omitted one never is.
+	if !strings.Contains(filtered, "tip: unstarted-ready (soft): 2 unstarted >= 3d: 260101-feat-mine") ||
+		!strings.Contains(filtered, "260103-feat-anyone (created:") {
+		t.Fatalf("assigned_to_me advisory must cover exactly the listed tickets: %s", filtered)
+	}
 
 	// Without the filter the others'-assigned ticket stays visible AND carries
 	// the warning token in the discovery-listing compact text (visibility split).

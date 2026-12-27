@@ -125,3 +125,24 @@ test("stored projections are copied, validated and re-fitted while lineage state
     assert.equal(boundedWindowCapture({ ...capture(), projection: bad }), null);
   assert.equal(boundedWindowCapture({ ...capture(), projection: null })!.projection, null);
 });
+
+test("classic WsCaptureSerialization entry carries the codec plus the projection pair like preview-region-capture", async () => {
+  const g = globalThis as { window?: unknown };
+  const prev = g.window;
+  const win: Record<string, unknown> = {};
+  g.window = win;
+  try {
+    await import("../capture-serialization.ts");
+    const bound = win.WsCaptureSerialization as Record<string, unknown>;
+    assert.ok(bound);
+    for (const name of ["boundedCaptureContext", "boundedWindowCapture", "captureJSON", "windowCaptureBlock", "returnedWindowCaptureSlots"]) {
+      assert.equal(typeof bound[name], "function", name);
+    }
+    const rebound = await import("../preview-region-capture.ts");
+    assert.equal(bound.projectCaptureContext, rebound.projectCaptureContext);
+    assert.equal(bound.captureLineageState, rebound.captureLineageState);
+    assert.equal(bound.windowCaptureBlock, windowCaptureBlock);
+  } finally {
+    if (prev === undefined) delete g.window; else g.window = prev;
+  }
+});

@@ -110,11 +110,14 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 			out = append(out, m.batches.endCall(b.ToolUseID, b.IsError, len(resText), now)...)
 			if b.IsError && strings.HasPrefix(name, "mcp__") {
 				// A failed MCP tool call may be a server that went away.
-				refresh := ""
-				if strings.Contains(strings.ToLower(resText), "no such tool available") {
-					refresh = claudeMCPServer(name)
+				server, refresh := claudeMCPServer(name), ""
+				if server == ReservedMCPServer && !m.offeredWSTool(name) {
+					// The model named a tool this process never had.
+					server = ""
+				} else if isClaudeMissingToolError(resText, name) {
+					refresh = server
 				}
-				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh})
+				out = append(out, Event{MCPCheck: true, MCPRefresh: refresh, MCPFailedServer: server})
 			}
 			if !b.IsError && strings.HasPrefix(name, "mcp__") && !strings.HasSuffix(name, claudeReconnectLever) {
 				out = append(out, Event{MCPToolsAvailable: claudeMCPServer(name)})
@@ -129,6 +132,64 @@ func (m *claudeMapper) toolResults(raw json.RawMessage, now int64) []Event {
 		}
 	}
 	return out
+}
+
+// isClaudeMissingToolError reports the harness's own missing-tool answer for
+// the call of name. A tool's own error that quotes the phrase is not one.
+// The harness wraps its answer in an error tag and may add a hint after the
+// name.
+func isClaudeMissingToolError(resText, name string) bool {
+	text := strings.TrimSpace(resText)
+	if inner, ok := strings.CutPrefix(text, "<tool_use_error>"); ok {
+		text = strings.TrimSpace(strings.TrimSuffix(inner, "</tool_use_error>"))
+	}
+	if inner, ok := strings.CutPrefix(text, "Error:"); ok {
+		text = strings.TrimSpace(inner)
+	}
+	const phrase = "no such tool available"
+	if len(text) < len(phrase) || !strings.EqualFold(text[:len(phrase)], phrase) {
+		return false
+	}
+	rest := text[len(phrase):]
+	if rest == "" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(rest, ":")
+	if !ok || name == "" {
+		return false
+	}
+	rest = strings.TrimSpace(rest)
+	return rest == name || strings.HasPrefix(rest, name+". ")
+}
+
+// offeredWSTool reports whether this process was given ws tool name, as far
+// as its inits and its launch tell. With no evidence either way it was.
+func (m *claudeMapper) offeredWSTool(name string) bool {
+	if claudeMCPServer(name) != ReservedMCPServer {
+		return false
+	}
+	if m.initWSToolsSeen[name] {
+		return true
+	}
+	if m.lead() {
+		return len(m.initWSToolsSeen) == 0 && (m.spec.MCPSession != nil || m.spec.WSMCP != nil)
+	}
+	known := false
+	for _, rule := range claudeAllowedRules(m.spec) {
+		if claudeMCPServer(rule) == ReservedMCPServer {
+			if rule == name {
+				return true
+			}
+			known = true
+		}
+	}
+	if known {
+		return false
+	}
+	// A rejoined process has no launch rules, only its profile's list.
+	return len(m.spec.Profile.WSTools) == 0 || slices.ContainsFunc(m.spec.Profile.WSTools, func(tool string) bool {
+		return claudeMCPToolName(ReservedMCPServer, tool) == name
+	})
 }
 
 // resultTool is resultTool under the name the attached ws-mcp's server has

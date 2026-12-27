@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/kang-sw/devenv/internal/wsprovenance"
@@ -19,16 +20,20 @@ import (
 const (
 	defaultCorpusCacheMaxEntries = 4
 	defaultCorpusCacheMaxBytes   = 256 << 20
+	defaultCorpusCacheIdleTTL    = 5 * time.Minute
 )
 
 // CorpusCacheLimits bounds a CorpusCache. A zero (or negative) field selects
 // the documented default: MaxEntries defaults to 4 and MaxBytes to 256 MiB
 // (256<<20). MaxBytes bounds the total accounted retained bytes across all
-// entries (validation snapshots, records, and BM25 statistics); an entry
-// whose accounted size alone exceeds MaxBytes is never retained.
+// entries (records and BM25 statistics); an entry
+// whose accounted size alone exceeds MaxBytes is never retained. IdleTTL
+// (default 5 minutes) is how long an entry is retained without being looked
+// up or stored again.
 type CorpusCacheLimits struct {
 	MaxEntries int
 	MaxBytes   int64
+	IdleTTL    time.Duration
 }
 
 // CorpusCache is a bounded process-local LRU over queryScan corpora: built
@@ -36,27 +41,51 @@ type CorpusCacheLimits struct {
 // candidate key is (root, scanSince, effective sinceUnix, scanPathspecs,
 // scanCap); a hit additionally requires the freshly acquired commits
 // (order, every field, paths), truncation, and the exact live ticket
-// listing and bytes to match the retained validation snapshot. Pickaxe and
+// listing and bytes to match the retained SHA-256 content digests. Pickaxe and
 // site scans never consult it, and a nil *CorpusCache disables caching
 // entirely (the legacy uncached path).
 //
 // The mutex is held only for brief map/LRU/counter work — never across
-// commit acquisition, ticket reads, validation compares, or scoring.
-// Retained snapshots are immutable after store (the optional stats pointer
+// commit acquisition, ticket reads, digests, or scoring.
+// Retained records are immutable after store (the optional stats pointer
 // is guarded by mu), so hit validation and assembly run lock-free on them.
 //
-// Observable state for in-package tests: hits, misses, stores, bypasses and
-// evictions count cumulative events (Clear drops entries and accounted
-// bytes but preserves the counters); entries/accountedBytes report the
-// current working set; entry.size is the accounted byte cost of one entry.
+// Concurrent misses on one key share a single build (see acquire in
+// corpus_flight.go), and at most one build runs at a time across all keys
+// (see withBuildSlot).
+//
+// Counters reports current entries and accounted bytes. Clear preserves
+// the cumulative counters. Evictions count capacity removals only and
+// idle_evictions count idle expiry only. Each caller reaching a build
+// counts one miss, including waiters even if they build again. Only a
+// waiter that validates and reuses a shared result counts toward
+// singleflight_shared. A successful entry recheck before joining counts
+// as a hit. Cancellation during warm validation counts neither. Bypasses
+// count once per refused shared build, not per waiter that then builds
+// for itself.
 type CorpusCache struct {
 	mu sync.Mutex
 
 	maxEntries int
 	maxBytes   int64
+	idleTTL    time.Duration
+
+	// afterFunc arms idle timers; tests replace it with a fake clock. It is
+	// called with mu held, so it must not run the callback synchronously.
+	afterFunc func(time.Duration, func()) interface{ Stop() bool }
+	// generation identifies each timer arming across the whole cache and is
+	// never reset, so a late callback cannot expire a newer entry.
+	generation uint64
 
 	entries map[corpusCacheKey]*list.Element // every element Value is *corpusCacheEntry
 	order   *list.List                       // front = most recently used, back = LRU
+
+	inflight map[corpusCacheKey]*corpusFlight // builds a miss may still join
+
+	// buildSlot holds one token while a corpus build runs. It is created once
+	// and never replaced, not even by Clear: a build that outlives Clear still
+	// holds the slot.
+	buildSlot chan struct{}
 
 	accountedBytes int64
 	hits           uint64
@@ -64,12 +93,40 @@ type CorpusCache struct {
 	stores         uint64
 	bypasses       uint64 // entries never retained because they alone exceed MaxBytes
 	evictions      uint64
+	idleEvictions  uint64
+	shared         uint64
+	// buildWaits counts builds that found buildSlot taken: once per build, when
+	// it starts to wait, and also if its context ends before it gets the slot.
+	// Hits and callers that only join a flight never count. Clear keeps it.
+	buildWaits uint64
+}
+
+// Counters returns an independent snapshot for the daemon's self metrics.
+// A nil cache has no counters.
+func (c *CorpusCache) Counters() map[string]int64 {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]int64{
+		"entries":             int64(len(c.entries)),
+		"bytes":               c.accountedBytes,
+		"stores":              int64(c.stores),
+		"evictions":           int64(c.evictions),
+		"idle_evictions":      int64(c.idleEvictions),
+		"hits":                int64(c.hits),
+		"misses":              int64(c.misses),
+		"bypasses":            int64(c.bypasses),
+		"singleflight_shared": int64(c.shared),
+		"build_waits":         int64(c.buildWaits),
+	}
 }
 
 // NewCorpusCache returns a cache honoring limits; zero limits select the
 // defaults documented on CorpusCacheLimits.
 func NewCorpusCache(limits CorpusCacheLimits) *CorpusCache {
-	c := &CorpusCache{maxEntries: limits.MaxEntries, maxBytes: limits.MaxBytes}
+	c := &CorpusCache{maxEntries: limits.MaxEntries, maxBytes: limits.MaxBytes, idleTTL: limits.IdleTTL}
 	c.mu.Lock()
 	c.ensureInitLocked()
 	c.mu.Unlock()
@@ -77,14 +134,17 @@ func NewCorpusCache(limits CorpusCacheLimits) *CorpusCache {
 }
 
 // Clear drops every retained entry and resets accounted bytes. Cumulative
-// counters (hits, misses, stores, bypasses, evictions) are preserved.
+// counters are preserved. Builds already in flight still serve their own
+// callers but are detached: they retain nothing, and later misses start a
+// new build.
 func (c *CorpusCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitLocked()
-	c.entries = map[corpusCacheKey]*list.Element{}
-	c.order.Init()
-	c.accountedBytes = 0
+	for c.order.Len() > 0 {
+		c.removeLocked(c.order.Front())
+	}
+	clear(c.inflight)
 }
 
 func (c *CorpusCache) ensureInitLocked() {
@@ -94,11 +154,25 @@ func (c *CorpusCache) ensureInitLocked() {
 	if c.maxBytes <= 0 {
 		c.maxBytes = defaultCorpusCacheMaxBytes
 	}
+	if c.idleTTL <= 0 {
+		c.idleTTL = defaultCorpusCacheIdleTTL
+	}
+	if c.afterFunc == nil {
+		c.afterFunc = func(d time.Duration, f func()) interface{ Stop() bool } {
+			return time.AfterFunc(d, f)
+		}
+	}
 	if c.entries == nil {
 		c.entries = map[corpusCacheKey]*list.Element{}
 	}
 	if c.order == nil {
 		c.order = list.New()
+	}
+	if c.inflight == nil {
+		c.inflight = map[corpusCacheKey]*corpusFlight{}
+	}
+	if c.buildSlot == nil {
+		c.buildSlot = make(chan struct{}, 1)
 	}
 }
 
@@ -129,35 +203,91 @@ func encodeScanPathspecs(specs []string) string {
 	return b.String()
 }
 
-// corpusCacheEntry is one retained corpus. commits is an owned snapshot
-// detached from caller/git backing, tickets are the owned live-read files,
-// and records are built once over those two, so slices shared by a commit's
-// or ticket's records (Paths, Stems) stay shared. Records are immutable
-// after store and never carry Provenance (the caller attaches it after
-// Query returns), so provenance is neither cloned nor charged beyond its
-// nil size. stats is guarded by CorpusCache.mu and, once set, its map is
-// read-only.
+// corpusCacheEntry is one retained corpus. The digests identify the exact
+// commits (with truncation) and ticket files that records were built from, so
+// no raw input is kept to validate a hit. Records own all their strings and
+// are immutable after store. Slices shared by a commit's or ticket's records
+// (Paths, Stems) stay shared. They never carry Provenance (the caller attaches
+// it after Query returns), so provenance is neither cloned nor charged beyond
+// its nil size. stats is guarded by CorpusCache.mu and, once set, its map is
+// read-only. timer and generation are also guarded by CorpusCache.mu.
 type corpusCacheEntry struct {
-	key         corpusCacheKey
-	commits     []rawCommit
-	truncatedAt int
-	tickets     []liveTicketFile
+	key          corpusCacheKey
+	commitDigest corpusDigest
+	ticketDigest corpusDigest
+	// unstoreable marks a corpus whose tickets changed between its caller's
+	// digest and the read it was built from. It answers that caller's query, but it is neither
+	// stored nor shared.
+	unstoreable bool
 	records     []Record
 	stats       *bm25
 	size        int64 // accounted bytes, including stats once present
+
+	timer      interface{ Stop() bool } // armed idle timer while retained
+	generation uint64                   // arming that timer belongs to
 }
 
-// lookup returns the candidate entry for key (promoted to MRU), or nil.
-func (c *CorpusCache) lookup(key corpusCacheKey) *corpusCacheEntry {
+// lookupOrInflight returns the candidate entry for key (promoted to MRU with a
+// fresh idle deadline), or nil, and whether a build of key is in flight. The
+// answer may be outdated on return, so it only selects how the caller reads the
+// tickets. acquire checks both again.
+func (c *CorpusCache) lookupOrInflight(key corpusCacheKey) (entry *corpusCacheEntry, hasFlight bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ensureInitLocked()
-	el, ok := c.entries[key]
-	if !ok {
-		return nil
+	if el, ok := c.entries[key]; ok {
+		entry = c.touchLocked(el)
 	}
+	_, hasFlight = c.inflight[key]
+	return entry, hasFlight
+}
+
+// touchLocked promotes a retained element to MRU, restarts its idle deadline
+// and returns its entry. The caller holds mu.
+func (c *CorpusCache) touchLocked(el *list.Element) *corpusCacheEntry {
+	entry := el.Value.(*corpusCacheEntry)
 	c.order.MoveToFront(el)
-	return el.Value.(*corpusCacheEntry)
+	c.armIdleLocked(entry)
+	return entry
+}
+
+// armIdleLocked replaces entry's idle timer. The callback captures only the
+// key and generation, so a pending timer never pins a removed corpus.
+func (c *CorpusCache) armIdleLocked(entry *corpusCacheEntry) {
+	entry.stopIdleLocked()
+	c.generation++
+	key, generation := entry.key, c.generation
+	entry.generation = generation
+	entry.timer = c.afterFunc(c.idleTTL, func() { c.expireIdle(key, generation) })
+}
+
+func (e *corpusCacheEntry) stopIdleLocked() {
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+}
+
+func (c *CorpusCache) expireIdle(key corpusCacheKey, generation uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.entries[key]
+	if !ok || el.Value.(*corpusCacheEntry).generation != generation {
+		return
+	}
+	c.removeLocked(el)
+	c.idleEvictions++
+}
+
+// removeLocked is the only way an entry leaves the cache: it disarms the idle
+// timer and releases the accounted bytes. The caller holds mu and counts the
+// removal.
+func (c *CorpusCache) removeLocked(el *list.Element) {
+	entry := el.Value.(*corpusCacheEntry)
+	entry.stopIdleLocked()
+	c.order.Remove(el)
+	delete(c.entries, entry.key)
+	c.accountedBytes -= entry.size
 }
 
 func (c *CorpusCache) recordHit() {
@@ -166,15 +296,21 @@ func (c *CorpusCache) recordHit() {
 	c.mu.Unlock()
 }
 
-func (c *CorpusCache) recordMiss() {
+func (c *CorpusCache) recordShared() {
 	c.mu.Lock()
-	c.misses++
+	c.shared++
 	c.mu.Unlock()
 }
 
 func (c *CorpusCache) recordBypass() {
 	c.mu.Lock()
 	c.bypasses++
+	c.mu.Unlock()
+}
+
+func (c *CorpusCache) recordBuildWait() {
+	c.mu.Lock()
+	c.buildWaits++
 	c.mu.Unlock()
 }
 
@@ -185,47 +321,15 @@ func (c *CorpusCache) byteLimit() int64 {
 	return c.maxBytes
 }
 
-// preflight reports whether a corpus acquired from commits/tickets can
-// possibly be retained within the byte bound, sizing from lengths alone
-// (no clones, no record build) with an early cutoff once the running total
-// passes the limit. The estimate charges the key, both snapshots, and a
-// body-length allowance per source for the record texts built from it;
-// shared Paths/Stems slices are charged once, as the retained records
-// share them. Admission is an estimate only: corpusEntrySize at store
-// time (enforced by put) is authoritative. Cancellation checkpoints use
-// the commit/ticket scan strides.
-func (c *CorpusCache) preflight(ctx context.Context, key corpusCacheKey, commits []rawCommit, tickets []liveTicketFile) (bool, error) {
+// preflight reports whether any corpus for key can be retained within the byte
+// bound, charging only what every entry costs. It keeps waiters from queueing
+// behind a build that can never be shared. The size of the records is not
+// estimated: corpusEntrySize at store time (enforced by put) is authoritative.
+func (c *CorpusCache) preflight(ctx context.Context, key corpusCacheKey) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	limit := c.byteLimit()
-	size := corpusKeySize(key)
-	if size > limit {
-		return false, nil
-	}
-	for i, cm := range commits {
-		if i%ctxCheckStride == 0 {
-			if err := ctx.Err(); err != nil {
-				return false, err
-			}
-		}
-		size += rawCommitSize(cm) + int64(len(cm.body))
-		if size > limit {
-			return false, nil
-		}
-	}
-	for i, t := range tickets {
-		if i%ticketScanCtxStride == 0 {
-			if err := ctx.Err(); err != nil {
-				return false, err
-			}
-		}
-		size += liveTicketSize(t) + int64(len(t.body))
-		if size > limit {
-			return false, nil
-		}
-	}
-	return true, nil
+	return corpusBaseSize(key) <= c.byteLimit(), nil
 }
 
 // put retains entry as most-recently-used, replacing any same-key entry and
@@ -234,21 +338,26 @@ func (c *CorpusCache) preflight(ctx context.Context, key corpusCacheKey, commits
 func (c *CorpusCache) put(entry *corpusCacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.putLocked(entry)
+}
+
+// putLocked is put for a caller already holding mu. It reports whether the
+// entry was admitted.
+func (c *CorpusCache) putLocked(entry *corpusCacheEntry) bool {
 	c.ensureInitLocked()
 	if entry.size > c.maxBytes {
 		c.bypasses++
-		return
+		return false
 	}
 	if el, ok := c.entries[entry.key]; ok {
-		old := el.Value.(*corpusCacheEntry)
-		c.accountedBytes -= old.size
-		c.order.Remove(el)
-		delete(c.entries, entry.key)
+		c.removeLocked(el)
 	}
 	c.entries[entry.key] = c.order.PushFront(entry)
 	c.accountedBytes += entry.size
 	c.stores++
+	c.armIdleLocked(entry)
 	c.evictLocked()
+	return true
 }
 
 // statsSnapshot returns a copy of the entry stats struct (the idf map is
@@ -287,106 +396,16 @@ func (c *CorpusCache) evictLocked() {
 		if back == nil {
 			return
 		}
-		entry := back.Value.(*corpusCacheEntry)
-		c.order.Remove(back)
-		delete(c.entries, entry.key)
-		c.accountedBytes -= entry.size
+		c.removeLocked(back)
 		c.evictions++
 	}
 }
 
-// validateCorpus reports whether the freshly acquired commits/truncation/
-// tickets exactly match the retained snapshot: commit order and every
-// field (including body and paths) plus the ticket listing and bytes.
-// Cancellation checkpoints mirror the scans they replace.
-func validateCorpus(ctx context.Context, entry *corpusCacheEntry, commits []rawCommit, truncatedAt int, tickets []liveTicketFile) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	if entry.truncatedAt != truncatedAt || len(entry.commits) != len(commits) || len(entry.tickets) != len(tickets) {
-		return false
-	}
-	for i := range commits {
-		if i%ctxCheckStride == 0 && ctx.Err() != nil {
-			return false
-		}
-		if !equalRawCommit(entry.commits[i], commits[i]) {
-			return false
-		}
-	}
-	for i := range tickets {
-		if i%ticketScanCtxStride == 0 && ctx.Err() != nil {
-			return false
-		}
-		a, b := entry.tickets[i], tickets[i]
-		if a.stem != b.stem || a.status != b.status || a.body != b.body {
-			return false
-		}
-	}
-	return true
-}
-
-func equalRawCommit(a, b rawCommit) bool {
-	return a.hash == b.hash && a.date == b.date && a.committerUnix == b.committerUnix &&
-		a.parentCount == b.parentCount && a.subject == b.subject && a.body == b.body &&
-		equalStrings(a.paths, b.paths)
-}
-
-func equalStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// --- deep clones: cache-owned copies, detached from caller/git backing ---
-
-func cloneStrings(in []string) []string {
-	if in == nil {
-		return nil
-	}
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = strings.Clone(s)
-	}
-	return out
-}
-
-// snapshotRawCommits returns an owned copy of the acquired commits:
-// every string detached from caller/git backing and every paths slice
-// rebuilt once per commit, so records built over the snapshot share the
-// snapshot's slices instead of aliasing the caller's. Cancellation
-// checkpoints use the commit scan stride.
-func snapshotRawCommits(ctx context.Context, in []rawCommit) ([]rawCommit, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if in == nil {
-		return nil, nil
-	}
-	out := make([]rawCommit, len(in))
-	for i, c := range in {
-		if i%ctxCheckStride == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		out[i] = rawCommit{
-			hash:          strings.Clone(c.hash),
-			date:          strings.Clone(c.date),
-			committerUnix: c.committerUnix,
-			parentCount:   c.parentCount,
-			subject:       strings.Clone(c.subject),
-			body:          strings.Clone(c.body),
-			paths:         cloneStrings(c.paths),
-		}
-	}
-	return out, nil
+// validateCorpus reports whether the freshly acquired commits/truncation and
+// tickets, given by their digests, are exactly those the entry was built from.
+// It is false if ctx has ended.
+func validateCorpus(ctx context.Context, entry *corpusCacheEntry, commits, tickets corpusDigest) bool {
+	return ctx.Err() == nil && entry.commitDigest == commits && entry.ticketDigest == tickets
 }
 
 // detachPageRecords clones the mutable slices of the records actually
@@ -422,20 +441,17 @@ func detachPageRecords(res *Result) {
 
 // --- accounted sizes (computed once at store; maintained incrementally) ---
 
-func stringsSize(in []string) int64 {
-	n := int64(len(in)) * int64(unsafe.Sizeof(""))
-	for _, s := range in {
-		n += int64(len(s))
-	}
-	return n
+// roundUp16 approximates the allocator's size classes.
+func roundUp16(n int64) int64 {
+	return (n + 15) &^ 15
 }
 
-func rawCommitSize(c rawCommit) int64 {
-	return int64(unsafe.Sizeof(rawCommit{})) + int64(len(c.hash)+len(c.date)+len(c.subject)+len(c.body)) + stringsSize(c.paths)
-}
-
-func liveTicketSize(t liveTicketFile) int64 {
-	return int64(unsafe.Sizeof(liveTicketFile{})) + int64(len(t.stem)+len(t.status)+len(t.body))
+// allocSize is the accounted heap cost of an n-byte string or slice backing.
+// The allocator rounds requests up to size classes, which adds slack above the
+// raw length, so about 6.25% is added to keep the accounted size at or above
+// the live heap.
+func allocSize(n int64) int64 {
+	return roundUp16(n + n/16)
 }
 
 func provenanceSize(p *wsprovenance.Provenance) int64 {
@@ -445,13 +461,6 @@ func provenanceSize(p *wsprovenance.Provenance) int64 {
 	return int64(unsafe.Sizeof(wsprovenance.Provenance{})) +
 		int64(len(p.Harness)+len(p.Model)+len(p.Provider)+len(p.Effort)+len(p.Tier)+
 			len(p.Playbook)+len(p.WT)+len(p.ReplyID)+len(p.Branch)+len(p.Kind)+len(p.CreatedAt))
-}
-
-func recordSize(r Record) int64 {
-	return int64(unsafe.Sizeof(Record{})) +
-		int64(len(r.Kind)+len(r.Hash)+len(r.Stem)+len(r.Section)+len(r.Status)+len(r.Date)+len(r.Subject)+len(r.Text)) +
-		stringsSize(r.Paths) + stringsSize(r.Stems) + stringsSize(r.OtherStems) +
-		provenanceSize(r.Provenance)
 }
 
 // bm25Size accounts the idf map: each term's key bytes plus a per-entry
@@ -468,35 +477,57 @@ func corpusKeySize(key corpusCacheKey) int64 {
 	return int64(len(key.root)+len(key.scanSince)+len(key.pathspecs)) + int64(unsafe.Sizeof(corpusCacheKey{}))
 }
 
-// corpusEntrySize is the exact accounted cost of a retained entry. Slice
-// fields shared by several records (a commit's or ticket's Paths/Stems)
-// are charged once via sliceID, matching the shared retention; scalar
-// strings are charged per record exactly as recordSize charges them.
-func corpusEntrySize(key corpusCacheKey, commits []rawCommit, tickets []liveTicketFile, records []Record, stats *bm25) int64 {
-	size := corpusKeySize(key)
-	for _, c := range commits {
-		size += rawCommitSize(c)
+// corpusBaseSize is what an entry costs before any record.
+func corpusBaseSize(key corpusCacheKey) int64 {
+	return corpusKeySize(key) + int64(unsafe.Sizeof(corpusCacheEntry{}))
+}
+
+// stringSpan identifies a string's backing without comparing its contents.
+type stringSpan struct {
+	ptr *byte
+	len int
+}
+
+// corpusEntrySize is the accounted cost of a retained entry. Slices shared by
+// several records and interned strings are charged once per backing, matching
+// the retention. Record texts are never shared and are charged directly.
+func corpusEntrySize(key corpusCacheKey, records []Record, stats *bm25) int64 {
+	size := corpusBaseSize(key) + int64(cap(records))*int64(unsafe.Sizeof(Record{}))
+	spans := map[stringSpan]struct{}{}
+	chargeString := func(s string) {
+		if s == "" {
+			return
+		}
+		span := stringSpan{unsafe.StringData(s), len(s)}
+		if _, ok := spans[span]; !ok {
+			spans[span] = struct{}{}
+			size += allocSize(int64(len(s)))
+		}
 	}
-	for _, t := range tickets {
-		size += liveTicketSize(t)
-	}
-	seen := map[stringSlice]bool{}
-	chargeSlice := func(in []string) int64 {
+	slicesSeen := map[stringSlice]struct{}{}
+	chargeSlice := func(in []string) {
 		if len(in) == 0 {
-			return 0
+			return
 		}
 		id := sliceID(in)
-		if seen[id] {
-			return 0
+		if _, ok := slicesSeen[id]; ok {
+			return
 		}
-		seen[id] = true
-		return stringsSize(in)
+		slicesSeen[id] = struct{}{}
+		size += allocSize(int64(cap(in)) * int64(unsafe.Sizeof("")))
+		for _, s := range in {
+			chargeString(s)
+		}
 	}
-	for _, r := range records {
-		size += int64(unsafe.Sizeof(Record{})) +
-			int64(len(r.Kind)+len(r.Hash)+len(r.Stem)+len(r.Section)+len(r.Status)+len(r.Date)+len(r.Subject)+len(r.Text)) +
-			provenanceSize(r.Provenance) +
-			chargeSlice(r.Paths) + chargeSlice(r.Stems) + chargeSlice(r.OtherStems)
+	for i := range records {
+		r := &records[i]
+		size += allocSize(int64(len(r.Text))) + provenanceSize(r.Provenance)
+		for _, s := range [...]string{r.Kind, r.Hash, r.Stem, r.Section, r.Status, r.Date, r.Subject} {
+			chargeString(s)
+		}
+		chargeSlice(r.Paths)
+		chargeSlice(r.Stems)
+		chargeSlice(r.OtherStems)
 	}
 	if stats != nil {
 		size += bm25Size(*stats)

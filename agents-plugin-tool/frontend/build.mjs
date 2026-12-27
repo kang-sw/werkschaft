@@ -100,12 +100,15 @@ function pruneStale(entries) {
   keep.add("command-modal-classic.mjs");
   keep.add("harness-binary-picker-classic.mjs");
   keep.add("files-sort-group-classic.mjs");
+  keep.add("card-open-classic.mjs");
   keep.add("hud-exec-badges-classic.mjs");
   keep.add("exec-hud-model-classic.mjs");
   keep.add("bundle-badge-classic.mjs");
   keep.add("tier-pins-classic.mjs");
   keep.add("model-picker-classic.mjs");
   keep.add("session-hire-model-classic.mjs");
+  keep.add("http-auth-modal-classic.mjs");
+  keep.add("http-auth-requests-model-classic.mjs");
   keep.add("cron-capsule-model-classic.mjs");
   keep.add("router-stack-classic.mjs");
   keep.add("hud-card-classic.mjs");
@@ -239,7 +242,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "workflow-mode-banner-classic.mjs", "workflow-mode-ui-classic.mjs", "conv-motion-classic.mjs", "conv-date-separator-classic.mjs", "session-controls-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "http-auth-modal-classic.mjs", "http-auth-requests-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "card-open-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs", "model-picker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -354,6 +357,15 @@ const filesSortGroupOptions = {
   globalName: "window.WsFilesSortGroup",
 };
 
+// The session page hands agent card opens (ws/session.open_card) to this
+// handler; it loads with Files, ahead of the dashboard stream fragments.
+const cardOpenOptions = {
+  ...options,
+  entryPoints: { "card-open-classic": path.join(srcDir, "card-open.ts") },
+  format: "iife",
+  globalName: "window.WsCardOpen",
+};
+
 // Settings -> Account consumes the typed CLI binary picker model helpers ahead
 // of its classic account binary fragment.
 const harnessBinaryPickerOptions = {
@@ -425,6 +437,26 @@ const sessionHireModelOptions = {
   entryPoints: { "session-hire-model-classic": path.join(srcDir, "session-hire-model.ts") },
   format: "iife",
   globalName: "window.WsSessionHireModel",
+};
+
+// Shared owner HTTP auth registration modal (Settings, Forge, lead request
+// cards) as a classic global; it also installs window.openHTTPAuthRegistration.
+const httpAuthModalOptions = {
+  ...options,
+  entryPoints: { "http-auth-modal-classic": path.join(srcDir, "http-auth-modal.ts") },
+  format: "iife",
+  globalName: "WsHTTPAuthModal",
+  footer: { js: 'if (typeof window !== "undefined") window.WsHTTPAuthModal = WsHTTPAuthModal;' },
+};
+
+// HTTP auth store list and lead request queue rules (filters, ordering,
+// arrivals) for the Settings store panel and dashboard request cards.
+const httpAuthRequestsModelOptions = {
+  ...options,
+  entryPoints: { "http-auth-requests-model-classic": path.join(srcDir, "http-auth-requests-model.ts") },
+  format: "iife",
+  globalName: "WsHTTPAuthModel",
+  footer: { js: 'if (typeof window !== "undefined") window.WsHTTPAuthModel = WsHTTPAuthModel;' },
 };
 
 // Composer cron capsule job text, ordering and fetch/delete state for
@@ -576,6 +608,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(commandModalOptions)).watch();
     await harnessBinaryPicker.watch();
     await (await esbuild.context(filesSortGroupOptions)).watch();
+    await (await esbuild.context(cardOpenOptions)).watch();
     await (await esbuild.context(hudExecBadgesOptions)).watch();
     await (await esbuild.context(execHudModelOptions)).watch();
     await (await esbuild.context(hudCardOptions)).watch();
@@ -585,6 +618,8 @@ if (args.has("--watch")) {
     await (await esbuild.context(tierPinsOptions)).watch();
     await (await esbuild.context(modelPickerOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
+    await (await esbuild.context(httpAuthModalOptions)).watch();
+    await (await esbuild.context(httpAuthRequestsModelOptions)).watch();
     await (await esbuild.context(cronCapsuleModelOptions)).watch();
     await (await esbuild.context(routerStackOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
@@ -617,6 +652,7 @@ if (args.has("--watch")) {
     commandModalOptions,
     harnessBinaryPickerOptions,
     filesSortGroupOptions,
+    cardOpenOptions,
     hudExecBadgesOptions,
     execHudModelOptions,
     hudCardOptions,
@@ -627,6 +663,8 @@ if (args.has("--watch")) {
     modelPickerOptions,
     companionLauncherOptions,
     sessionHireModelOptions,
+    httpAuthModalOptions,
+    httpAuthRequestsModelOptions,
     cronCapsuleModelOptions,
     routerStackOptions,
     authRefreshOptions,

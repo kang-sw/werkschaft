@@ -17,7 +17,7 @@ func TestWorkflowManualAndStateReportWhiteboardReadErrors(t *testing.T) {
 				if err := f.s.sessions.enterMode(f.key, "recovery", json.RawMessage(`{"marker":"agenda-survives"}`), []todoItem{{Key: "recover", Title: "todo-survives", Status: todoWip}}); err != nil {
 					t.Fatal(err)
 				}
-				f.update(t, `<wb:topic name="recovery"><wb:panel recap="stored panel">panel payload</wb:panel><wb:log>board-survives</wb:log></wb:topic>`)
+				f.update(t, `<wb:topic name="recovery"><wb:panel title="stored panel">panel payload</wb:panel><wb:log>board-survives</wb:log></wb:topic>`)
 
 				var want string
 				path := filepath.Join(f.pageDir(), ".board.sqlite")

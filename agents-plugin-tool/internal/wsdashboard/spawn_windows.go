@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/kang-sw/devenv/internal/childenv"
 )
 
 // startDetached starts exe in its own process group with its own hidden
@@ -33,7 +35,12 @@ func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout
 	return startDetachedWithEnvironment(exe, args, dir, stdin, stdout, mode, nil)
 }
 
+// startDetachedWithEnvironment starts exe with env, or with this process's
+// environment without an ended job's GOTMPDIR when env is nil.
 func startDetachedWithEnvironment(exe string, args []string, dir string, stdin, stdout *os.File, mode detachMode, env []string) (*exec.Cmd, error) {
+	if env == nil {
+		env = childenv.ScrubInheritedGoTmp(os.Environ(), true)
+	}
 	start := func(flags uint32) (*exec.Cmd, error) {
 		cmd := exec.Command(exe, args...)
 		cmd.Dir = dir

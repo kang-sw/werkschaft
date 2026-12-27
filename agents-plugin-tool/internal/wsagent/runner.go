@@ -3,6 +3,7 @@ package wsagent
 import (
 	"container/list"
 	"context"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -226,6 +227,11 @@ type Runner struct {
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
 	scratchCacheOnce sync.Once
 	scratchCacheRoot string
+
+	// curlGrantMu orders session curl slot grant writers (read side) against
+	// PurgeCurlSlot (write side); see curl_grants.go for the lock order.
+	curlGrantMu       sync.RWMutex
+	curlSlotValidator func(string) bool // under curlGrantMu
 
 	coldApproval coldApprovalParents
 	// Test seam after the post-submit root observation.
@@ -507,6 +513,11 @@ type Runner struct {
 	// initial !publicationReady() check and kickDeferred.Store(true) to exercise
 	// the store-then-recheck boundary deterministically.
 	onDeferKick func()
+	// onScanned, when non-nil in tests, runs in the holder startup
+	// goroutine between markScanned and the startup scan's reconcile pass
+	// (and its processless kicks), to open that window deterministically.
+	// Set before Start; never written afterwards.
+	onScanned func()
 	// playbookCmds is Options.PlaybookCommands' list, read once
 	// (playbookCommands) under playbookMu.
 	playbookMu     sync.Mutex
@@ -539,6 +550,9 @@ type Runner struct {
 	endpoint string
 	tokens   map[string]workerToken
 	tokenOf  map[string]string
+	// random is the source of capability tokens and association nonces
+	// (drawSecret); nil is crypto/rand. Set it before Start.
+	random io.Reader
 	// mcpTokens are the hosted ws-mcp session tokens (mcp_session.go) by
 	// token, and mcpTokenOf by conversation id.
 	mcpTokens  map[string]*mcpToken
@@ -553,6 +567,9 @@ type Runner struct {
 	// Guarded by mu.
 	mcpPending     map[string]*mcpPendingRecovery
 	mcpPendingByID map[string]string
+	// liveTokens publishes the values of tokens, mcpTokens and mcpPending for
+	// exact-value redaction (live_tokens.go).
+	liveTokens liveTokenState
 	// mcpWaitMisses correlates early timeouts with later worker restoration.
 	// It holds only bounded, ephemeral digests under mu.
 	mcpWaitMisses map[[32]byte]struct{}

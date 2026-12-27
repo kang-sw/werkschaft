@@ -47,13 +47,14 @@ async function getJSON(url) {
       await page.goto(base + '/s/leadsess');
       const sessFrame = page.frameLocator('iframe.sframe.on');
       await sessFrame.locator('#convo .centries [data-entry]').first().waitFor();
-      // Hosted session controls live in the rail right-click menu.
+      // Open session controls from the rail menu.
       if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
         await page.locator('#railbtn').click();
       }
       await page.locator('.rail .rs[data-rid="leadsess"] .rl').click({ button: 'right' });
+      await page.locator('.rmenu .lmenu-open-console').click();
 
-      const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
+      const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.d-session-controls') });
       const railPanel = pop.locator('[data-surface="rail"]');
       const convSw = railPanel.locator('[data-control="convHistory"]');
       const banner = railPanel.locator('.d-sc-restart:has([data-restart="convHistory"])');

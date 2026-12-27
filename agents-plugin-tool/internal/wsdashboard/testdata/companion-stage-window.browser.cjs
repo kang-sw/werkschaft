@@ -118,6 +118,10 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     const adapter = 'function setScrollBounce(next) {';
     assert.ok(html.includes(adapter), 'shell is missing the VRM scroll adapter');
     html = html.replace(adapter, adapter + ' stageProbe.rig ??= () => [S.vrm, S.scrollBounceY];');
+    // Test seam: age the last VRM activity past the product's 90 s idle window.
+    const activity = 'function markVrmActivity(fromWindowScroll = false) {';
+    assert.ok(html.includes(activity), 'shell is missing the VRM activity clock');
+    html = html.replace(activity, activity + ' stageProbe.rest = () => { S.lastVrmActivityAt = performance.now() - 90000; };');
     html = html.replace('function hitTestVrmPoint(clientX, clientY) {',
       'stageProbe.hitTest = hitTestVrmPoint; function hitTestVrmPoint(clientX, clientY) {')
       .replace('setScrollBounce(bounce);', 'const phoneY = stageProbe.readPhone?.(S); setScrollBounce(bounce);')
@@ -163,12 +167,15 @@ async function paused(page, reason) {
 }
 
 async function verifyInertia(page, list) {
-  const idle = () => page.waitForFunction(() => WsCompanion.debugStage()?.vrmTargetFps === 6);
+  const idle = () => page.waitForFunction(() => {
+    stageProbe.rest();
+    return WsCompanion.debugStage()?.vrmTargetFps === 6;
+  });
   const move = delta => list.evaluate((el, delta) => {
     el.scrollTop += delta;
     el.dispatchEvent(new Event('scroll'));
   }, delta);
-  const settled = () => page.waitForFunction(() => stageProbe.rig()[1] === 0);
+  const settled = () => page.waitForFunction(() => stageProbe.rig()[1] === 0 && stageProbe.lastKick <= 0.0001);
   const readPulse = () => page.evaluate(() => {
     const [vrm, bounce] = stageProbe.rig();
     const { settings } = [...vrm.springBoneManager.joints][0];
@@ -182,19 +189,22 @@ async function verifyInertia(page, list) {
   await page.evaluate(() => {
     const [vrm] = stageProbe.rig();
     const { settings } = [...vrm.springBoneManager.joints][0];
-    const original = vrm.update;
+    const springs = vrm.springBoneManager;
+    const original = springs.update;
     stageProbe.kick = 0;
-    vrm.update = function (dt) {
+    stageProbe.lastKick = 0;
+    springs.update = function (dt) {
       const v = settings.gravityDir;
       const kick = Math.hypot(v.x * settings.gravityPower, v.y * settings.gravityPower + 0.3, v.z * settings.gravityPower);
+      stageProbe.lastKick = kick;
       if (kick > 0.0001) stageProbe.kick = kick;
       return original.call(this, dt);
     };
   });
   await move(180);
-  await page.waitForFunction(() => stageProbe.rig()[1] < -0.001 && stageProbe.kick > 0.01);
+  await page.waitForFunction(() => stageProbe.kick > 0.005);
   const down = await readPulse();
-  assert.ok(down.bounce < 0 && down.bounce >= -0.012 && down.kick <= 0.234);
+  assert.ok(down.bounce === 0 && down.kick > 0.005 && down.kick <= 0.07);
   assert.deepEqual(down.authored, [0.3, 0, -1, 0]);
   assert.equal(down.fps, 30);
   await settled();
@@ -343,8 +353,8 @@ async function verifyInertia(page, list) {
     await page.waitForFunction(() => stageProbe.gl.canvas.__wsCompanionStageStats?.preset === 'ocean');
     assert.equal(await page.evaluate(() => stageProbe.contexts), 3);
 
-    const waitForIdleTimer = () => page.waitForFunction(() => WsCompanion.debugStage()?.vrmIdleMode &&
-      stageProbe.timers.size === 1 && stageProbe.timerDelay > 70, null, { timeout: 10000 })
+    const waitForIdleTimer = () => page.waitForFunction(() => (stageProbe.rest(), WsCompanion.debugStage()?.vrmIdleMode &&
+      stageProbe.timers.size === 1 && stageProbe.timerDelay > 70), null, { timeout: 10000 })
       .catch(async cause => {
         const state = await page.evaluate(() => {
           const { vrmIdleMode, vrmRailVisible, vrmTargetFps } = WsCompanion.debugStage();

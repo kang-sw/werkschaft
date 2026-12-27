@@ -226,7 +226,8 @@ func tierTokenNode(token string) string {
 	return name
 }
 
-// tierListedTokens is every bundle and route token agent.tiers lists.
+// tierListedTokens is every bundle and route token agent.tiers lists;
+// RouteTokens already omits hidden roles.
 func tierListedTokens(graph *wsconfig.TierGraph) []string {
 	return append(append(graph.BundleTokens(), graph.BareTokens()...), graph.RouteTokens()...)
 }
@@ -309,7 +310,7 @@ func tierRoutingTuningKnobIn(rsrcRoot fs.FS, configOpts wsconfig.Options, tierCt
 	}
 	routing := graph.Routing()
 	_, scope, shadowed, _ := wsconfig.LoadTierRoutingScoped(configOpts)
-	current := tierRoutingCurrent{Routing: routing, Scope: scope, ShadowedGlobal: shadowed, Nodes: graph.Nodes(), Traces: []string{}}
+	current := tierRoutingCurrent{Routing: routing, Scope: scope, ShadowedGlobal: shadowed, Nodes: graph.ListedNodes(), Traces: []string{}}
 	knob.Current = current
 	if err := graph.Err(); err != nil {
 		knob.Error = err.Error()

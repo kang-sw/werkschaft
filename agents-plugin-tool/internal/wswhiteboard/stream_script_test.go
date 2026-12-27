@@ -165,6 +165,14 @@ check('initial result geometry is one read per history',initialReads,8);
 check('server anchors remain unchanged by batched init',batchHistories.map(liveIDs),Array.from({length:8},function(){return ['e11'];}));
 window.wbHistory.init(document);check('bound histories never capture again',keeps.length-initialKeeps,2);
 check('every actual capture applies once',keeps.every(function(k){return k.applied===1;}),true);
+// A filtered topic has no usable layout slot until its caller reveals it;
+// loading must still land and flash the target without asking the viewport to jump.
+h=board(gap(rows(1,20,400),true)+row(21,20));window.wbHistory.init(document);
+var filteredTopic=h.closest('.topic');filteredTopic.setAttribute('data-state-filtered','');var jumpCount=jumps.length;
+var filteredTarget=window.wbHistory.loadTarget(document,'e10',reveal);
+check('filtered target materializes, flashes, and skips jump',[filteredTarget&&filteredTarget.id,filteredTarget&&filteredTarget.classList.contains('flash'),jumps.length],['e10',true,jumpCount]);
+filteredTopic.removeAttribute('data-state-filtered');window.wbHistory.navigate(filteredTarget,{behavior:'instant'});
+check('visible target navigates after filter removal',jumps.length,jumpCount+1);
 if(bad.length)throw Error(bad.join('\n'));
 `
 	if out, err := nodeScript(node, script).CombinedOutput(); err != nil {

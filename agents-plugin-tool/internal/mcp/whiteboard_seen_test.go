@@ -20,7 +20,7 @@ func (c *whiteboardCompactionCounter) CompactionCount(string) (int, bool) {
 	return int(c.count.Load()), true
 }
 
-const staleAskPanel = `<wb:topic name="t"><wb:panel recap="progress">progress</wb:panel></wb:topic>`
+const staleAskPanel = `<wb:topic name="t"><wb:panel title="progress">progress</wb:panel></wb:topic>`
 const staleAskSeed = `<wb:topic name="t"><wb:add class="technical"><wb:title>First ask</wb:title></wb:add><wb:add class="technical"><wb:title>Second ask</wb:title></wb:add></wb:topic>`
 
 func staleAskLine(t *testing.T, text string) string {

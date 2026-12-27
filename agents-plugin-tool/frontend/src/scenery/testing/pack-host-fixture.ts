@@ -22,7 +22,7 @@ export function packHostFixture() {
   const frames = new Map<number, FrameRequestCallback>(), order: string[] = [];
   const record = (name: string) => { order.push(name); r.calls.push({ name, args: [] }); };
   const ground: GroundAdapter = {
-    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+    id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0,
     resize() { record('resize'); }, update() { record('update'); },
     render(c, s) { camera = c; sky = s as typeof sky; record('ground'); return { drawCalls: 0, grassInstances: 0 }; },
@@ -30,7 +30,7 @@ export function packHostFixture() {
   };
   const gl = new Proxy(r.gl, { get(target, key) { return key === 'canvas' ? canvas : Reflect.get(target, key); } });
   const options = { host: canvas as unknown as HTMLElement, externalPresentation: true,
-    registry: createGroundRegistry({ meadow: () => ground }), glFactory: () => gl,
+    registry: createGroundRegistry({ pasture: () => ground }), glFactory: () => gl,
     raf(fn: FrameRequestCallback) { frames.set(++serial, fn); return serial; },
     cancelRaf(id: number) { frames.delete(id); }, now: () => new Date(2024, 6, 15, 12) };
   return { r, gl, canvas, doc, options, frames, order, ground, record,

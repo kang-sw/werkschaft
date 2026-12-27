@@ -239,11 +239,13 @@ type settingsRequest struct {
 	CurlAccess             *bool `json:"curl_access"`
 	ConvHistoryAccess      *bool `json:"conv_history_access"`
 	DashboardControlAccess *bool `json:"dashboard_control_access"`
-
 	// ComputerUseRemoteAccess and ComputerUseRemoteProfile change the remote
 	// desktop-control grant as a pair (ValidateComputerUseRemoteAccess).
 	ComputerUseRemoteAccess  *bool   `json:"computer_use_remote_access"`
 	ComputerUseRemoteProfile *string `json:"computer_use_remote_profile"`
+	// CurlSlotGrants replaces the explicit-grant slot list; nil leaves it
+	// unchanged and an empty list clears it.
+	CurlSlotGrants *[]string `json:"curl_slot_grants"`
 }
 
 type dashboardControlRequest struct {
@@ -269,6 +271,7 @@ type leadRequest struct {
 	ExtChatAccess          []string `json:"ext_chat_access"`
 	ComputerUseAccess      bool     `json:"computer_use_access"`
 	CurlAccess             bool     `json:"curl_access"`
+	CurlSlotGrants         []string `json:"curl_slot_grants"`
 	ConvHistoryAccess      bool     `json:"conv_history_access"`
 	DashboardControlAccess bool     `json:"dashboard_control_access"`
 	WhiteboardFirst        *bool    `json:"whiteboard_first,omitempty"`
@@ -335,7 +338,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return st
 	}
-	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "grants/revoke" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
+	if req.Method == http.MethodPost && (id == leadsRoute || id == sleepIdleRoute || action == "settings" || action == "settings/permission" || action == "settings/dashboard-control" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "companion-choice" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "workflow-settings" || action == "grants/revoke" || leadMove(action) || (r.IsLead(id) && leadControl(action))) {
 		if !local {
 			http.Error(w, "unknown agent route", http.StatusNotFound)
 			return
@@ -382,7 +385,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "computer_use_remote_access", "computer_use_remote_profile", "curl_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "workflow_prefer_subagent", "tier_bundle", "tier_bundle_tier") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "computer_use_remote_access", "computer_use_remote_profile", "curl_access", "curl_slot_grants", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "workflow_mode", "workflow_prefer_subagent", "tier_bundle", "tier_bundle_tier") {
 			return
 		}
 		sidecar, err := body.sidecarEnabled()
@@ -410,7 +413,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
-		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode, WorkflowPreferSubagent: preferSubagent}
+		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, CurlSlotGrants: slices.Clone(body.CurlSlotGrants), ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode, WorkflowPreferSubagent: preferSubagent}
 		if body.ComputerUseRemoteAccess != nil && *body.ComputerUseRemoteAccess {
 			opts.ComputerUseRemoteAccess = true
 			opts.ComputerUseRemoteProfile = *body.ComputerUseRemoteProfile
@@ -524,6 +527,22 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		result, err := r.ApplyWorkflowMode(id, expected, hasExpected)
 		writeAnswer(w, http.StatusOK, result, err)
+	case action == "workflow-settings":
+		if r.IsChild(id) {
+			http.Error(w, "child session settings are fixed at spawn", http.StatusForbidden)
+			return
+		}
+		var body workflowSettingsRequest
+		if !decodeStrictFields(w, req, &body, "workflow_mode", "workflow_prefer_subagent") {
+			return
+		}
+		changes, err := body.changes()
+		if err != nil {
+			writeAnswer(w, 0, nil, err)
+			return
+		}
+		result, err := r.changeWorkflowSettings(id, changes)
+		writeAnswer(w, http.StatusOK, result, err)
 	case action == "close-preview":
 		var body struct{}
 		if !decode(w, req, &body) {
@@ -573,7 +592,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "settings/permission":
 		var body settingsRequest
-		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "computer_use_remote_access", "computer_use_remote_profile", "curl_access", "ext_chat_access", "dashboard_control_access") {
+		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "computer_use_remote_access", "computer_use_remote_profile", "curl_access", "curl_slot_grants", "ext_chat_access", "dashboard_control_access") {
 			return
 		}
 		level, ack, err := body.selection()
@@ -598,6 +617,12 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				err = &requestError{status: http.StatusForbidden, msg: "curl_access applies to top-level lead sessions only"}
 			}
 		}
+		if err == nil && body.CurlSlotGrants != nil {
+			_, err = normalizeCurlSlotGrants(*body.CurlSlotGrants)
+			if rec, ok := r.recordOf(id); err == nil && ok && !rec.topLevelInteractiveLead() {
+				err = curlSlotGrantsRefusal()
+			}
+		}
 		if err == nil && r.IsChild(id) && body.ComputerUseAccess != nil {
 			err = &requestError{status: http.StatusForbidden, msg: "computer_use_access applies to top-level lead sessions only"}
 		}
@@ -614,10 +639,21 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		var st State
+		if err == nil && body.CurlSlotGrants != nil {
+			// Grant writers lock outside the loop; see curl_grants.go.
+			release := r.lockCurlSlotGrants()
+			defer release()
+		}
 		if err == nil {
 			st, err = r.companionChoiceAct(req.Context(), id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
+				}
+				// Refuse an unknown or deleted grant before any setting commits.
+				if body.CurlSlotGrants != nil {
+					if err := c.precheckCurlSlotGrants(*body.CurlSlotGrants); err != nil {
+						return err
+					}
 				}
 				if save != nil && (body.Model != nil || body.Effort != nil) {
 					if err := c.checkCompanionPermission(body, level, strategy, ack, true, true); err != nil {
@@ -645,6 +681,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				}
 				if body.CurlAccess != nil {
 					if err := c.setCurlAccess(*body.CurlAccess); err != nil {
+						return err
+					}
+				}
+				if body.CurlSlotGrants != nil {
+					if err := c.commitCurlSlotGrants(*body.CurlSlotGrants, true); err != nil {
 						return err
 					}
 				}
@@ -692,6 +733,17 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 		}
+		if body.CurlSlotGrants != nil {
+			if rec, ok := r.recordOf(id); ok && !rec.topLevelInteractiveLead() {
+				writeAnswer(w, 0, nil, curlSlotGrantsRefusal())
+				return
+			}
+			// Reject a malformed list before committing any other setting.
+			if _, err := normalizeCurlSlotGrants(*body.CurlSlotGrants); err != nil {
+				writeAnswer(w, 0, nil, err)
+				return
+			}
+		}
 		if body.present() {
 			writeAnswer(w, 0, nil, badRequest("permission selection requires settings/permission"))
 			return
@@ -706,7 +758,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			// Rotation owns a single settings transaction. Never commit
 			// unrelated changes before finding that the session is busy.
 			if body.Model != nil || body.Effort != nil || body.PermissionMode != nil || body.ExtChatAccess != nil ||
-				body.CurlAccess != nil || body.ComputerUseAccess != nil || body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil ||
+				body.CurlAccess != nil || body.CurlSlotGrants != nil || body.ComputerUseAccess != nil || body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil ||
 				body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
 				writeAnswer(w, 0, nil, badRequest("change whiteboard_sidecar separately"))
 				return
@@ -743,10 +795,22 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		var st State
+		if err == nil && body.CurlSlotGrants != nil {
+			// Hold the grant writers' side from the precheck below through
+			// publication, so a checked slot cannot be purged in between.
+			release := r.lockCurlSlotGrants()
+			defer release()
+		}
 		if err == nil {
 			st, err = r.companionChoiceAct(req.Context(), id, body.Model != nil || body.Effort != nil, func(c *conv, save func(string, *wsconfig.CompanionModelChoice) error) error {
 				if body.DashboardControlAccess != nil && !c.rec.Lead {
 					return badRequest("dashboard_control_access applies to a lead session only")
+				}
+				// Refuse an unknown or deleted grant before any setting commits.
+				if body.CurlSlotGrants != nil {
+					if err := c.precheckCurlSlotGrants(*body.CurlSlotGrants); err != nil {
+						return err
+					}
 				}
 				if save != nil && (body.Model != nil || body.Effort != nil) {
 					if err := c.checkCompanionPermission(body, "", "", false, false, local && own); err != nil {
@@ -787,6 +851,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && body.CurlAccess != nil {
 			st, err = r.SetCurlAccess(id, *body.CurlAccess)
+		}
+		if err == nil && body.CurlSlotGrants != nil {
+			// Prechecked above under the grant writers' lock still held here;
+			// SetCurlSlotGrants would re-take it.
+			st, err = r.act(id, func(c *conv) error { return c.commitCurlSlotGrants(*body.CurlSlotGrants, true) })
 		}
 		if err == nil && body.ComputerUseAccess != nil {
 			st, err = r.SetComputerUseAccess(id, *body.ComputerUseAccess)
@@ -864,7 +933,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 // leadControl reports whether action is one of a lead session's control
 // writes, which take the trusted gate; send and interrupt do not.
 func leadControl(action string) bool {
-	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "grants/revoke" || strings.HasPrefix(action, "approvals/")
+	return action == "stop" || action == "restart" || action == "auth-refresh" || action == "apply-workflow-mode" || action == "workflow-settings" || action == "close" || action == "close-preview" || action == "close-outcome" || action == "settings" || action == "quota-continuation" || action == "quota-continuation/cancel" || action == "harness" || action == "grants/revoke" || strings.HasPrefix(action, "approvals/")
 }
 
 // leadMove reports whether action moves a lead session between the daemon

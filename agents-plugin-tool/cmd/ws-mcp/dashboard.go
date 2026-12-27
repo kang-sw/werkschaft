@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -62,6 +63,27 @@ type dashboardServeHooks struct {
 func dashboardCommand(args []string) {
 	if code := dashboardServeCommand(args, dashboardServeHooks{}); code != 0 {
 		os.Exit(code)
+	}
+}
+
+// The surfaces find the lookup by type assertion, which would fail silently.
+var _ wsdashboard.AgentLiveTokenHost = (*wsagent.Runner)(nil)
+
+// daemonEphemeralPoolOptions binds the daemon's ephemeral pool to its runner.
+func daemonEphemeralPoolOptions(agents *wsagent.Runner, accountSlots *wscred.AccountSlotRegistry, onTokenUsage func(wsagent.TokenUsageDelta), scratchRoot string) wsagent.EphemeralPoolOptions {
+	backends := make(map[string]wsagent.Backend)
+	for name, reg := range agents.BackendRegistrations() {
+		if reg.Backend != nil {
+			backends[name] = reg.Backend
+		}
+	}
+	return wsagent.EphemeralPoolOptions{
+		Backends:            backends,
+		OnTokenUsage:        onTokenUsage,
+		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
+		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
+		ScratchRoot:         scratchRoot,
+		LiveTokens:          agents.LiveTokens,
 	}
 }
 
@@ -355,19 +377,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
 	labels.agents.Store(agents)
-	poolBackends := make(map[string]wsagent.Backend)
-	for name, reg := range agents.BackendRegistrations() {
-		if reg.Backend != nil {
-			poolBackends[name] = reg.Backend
-		}
-	}
-	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends:            poolBackends,
-		OnTokenUsage:        callHarnessTokenUsage,
-		ResolveAccountSlot:  agents.ResolveEphemeralAccountSlot,
-		ActiveAccountSlotID: func(harness string) string { id, _ := accountSlots.ActiveSlotState(harness); return id },
-		ScratchRoot:         companionScratchRoot(dir, logw),
-	})
+	ephemeralPool := wsagent.NewEphemeralPool(daemonEphemeralPoolOptions(agents, accountSlots, callHarnessTokenUsage, companionScratchRoot(dir, logw)))
 	if stage, err := mcp.PackagedCompactionSummaryStage(); err != nil {
 		fmt.Fprintf(logw, "dashboard: compaction summary resource unavailable: %v\n", err)
 	} else {
@@ -386,6 +396,13 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
 	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
+	// Set before anything can serve: hosted servers copy the pointer.
+	pprofEnabled := wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv))
+	var profileCalls func() wsdashboard.ProfileCalls
+	if pprofEnabled {
+		host.callTracker = mcp.NewCallTracker()
+		profileCalls = host.callTracker.Snapshot
+	}
 	// The worker supervisor uses the pool only for opted-in worker harnesses.
 	agents.SetSupervisor(wsagent.SupervisorWiring{
 		Pool:          ephemeralPool,
@@ -483,7 +500,8 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		LogUnderLock:      logw.begin,
 		OnStartupProgress: progress.report,
 		Proxy:             host,
-		Pprof:             wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv)),
+		Pprof:             pprofEnabled,
+		ProfileCalls:      profileCalls,
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
 		BoardExecutionActive: boards.ExecutionActiveForReplyID,
@@ -492,8 +510,10 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Config:               settings,
 		// Warmed after a post-boot delay, then closed by the daemon.
 		RationaleCache: rationaleCache,
-		Worktrees:      sessions,
-		MailWake:       wswake.Mailbox,
+		// Cleared by this function, not by the daemon.
+		RationaleCorpusCache: rationaleCorpusCache,
+		Worktrees:            sessions,
+		MailWake:             wswake.Mailbox,
 		// Best-effort badge data: reads an existing do-state.db only and
 		// never creates one.
 		CommitProvenance: func(ctx context.Context, root string, oids []string) map[string]wsprovenance.Provenance {
@@ -880,6 +900,16 @@ func (a companionPoolAdapter) SupportsHarness(harness string) bool {
 	return a.pool != nil && a.pool.SupportsHarness(harness)
 }
 
+// InvalidateHarness evicts only harness's warm pool slots for the harness
+// update stop. An empty harness evicts nothing here: the pool reads it as
+// every harness, which the update helper must never request.
+func (a companionPoolAdapter) InvalidateHarness(harness string) int {
+	if a.pool == nil || strings.TrimSpace(harness) == "" {
+		return 0
+	}
+	return a.pool.InvalidateHarness(harness)
+}
+
 func (a companionPoolAdapter) Execute(ctx context.Context, req wsdashboard.CompanionEphemeralRequest) (string, error) {
 	mode := wsagent.PureOneShot
 	if req.Mode == wsdashboard.CompanionModeBoundedRotation {
@@ -1124,7 +1154,7 @@ func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, e
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
 	var hub *holderhub.Hub
-	onExit := execLink.onExit(persistHolderExit(dir, func() wsholder.Listing {
+	onExit := execLink.onExit(persistHolderExit(dir, logw, func() wsholder.Listing {
 		if hub == nil {
 			return wsholder.Listing{}
 		}

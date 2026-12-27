@@ -16,6 +16,12 @@ func (a sessionConfigAdapter) GetOverride(sessionKey, itemKey string) (string, b
 	return a.s.getOverride(sessionKey, itemKey)
 }
 
+// OwnOverride returns the value sessionKey's own record holds for itemKey,
+// ignoring anything inherited from an ancestor session.
+func (a sessionConfigAdapter) OwnOverride(sessionKey, itemKey string) (string, bool) {
+	return a.s.ownOverride(sessionKey, itemKey)
+}
+
 // SetOverride implements wsconfig.SessionWriter.
 func (a sessionConfigAdapter) SetOverride(sessionKey, itemKey, value string) error {
 	defer webResearchConfigGeneration.Add(1)

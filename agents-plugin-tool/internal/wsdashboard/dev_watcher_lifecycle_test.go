@@ -26,7 +26,7 @@ func TestDevAssetsDaemonCloseReleasesWatcher(t *testing.T) {
 	}
 	// Close is idempotent and never rearms the source.
 	inactive := wsdevassets.Current()
-	if _, running := second.swapDevAssets(snap.Root); running || wsdevassets.Current() != inactive {
+	if _, running := second.swapDevAssets(wsdevassets.Probe(snap.Root)); running || wsdevassets.Current() != inactive {
 		t.Fatal("late swap rearmed the watcher after Close")
 	}
 	second.Close()

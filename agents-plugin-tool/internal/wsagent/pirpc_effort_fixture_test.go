@@ -260,6 +260,8 @@ type piEffortFixture struct {
 	failSeq                                   atomic.Int64
 	secondPromptEntered, abortEntered         chan struct{}
 	promptAckGate, abortGate                  <-chan struct{}
+	promptAckDone                             chan struct{}
+	asyncWG                                   sync.WaitGroup
 	releaseSecondPromptAck, releaseAbort      func()
 }
 
@@ -300,6 +302,7 @@ func newPiEffortFixture(t *testing.T, o piEffortFixtureOptions) *piEffortFixture
 		restoreEntered: make(chan struct{}, 16), thinkingEntered: make(chan struct{}, 16),
 		abortCh: make(chan struct{}, 16), rapidEmitted: make(chan struct{}, 16),
 		secondPromptEntered: make(chan struct{}, 16), abortEntered: make(chan struct{}, 16),
+		promptAckDone: make(chan struct{}),
 	}
 	reg := h.opts.Backends[BackendPiRPC]
 	reg.Backend = PiRPCBackend{Command: fakeHarness("pi"), efforts: cache}
@@ -313,7 +316,17 @@ func newPiEffortFixture(t *testing.T, o piEffortFixtureOptions) *piEffortFixture
 	f.releaseSecondPromptAck, f.releaseAbort = releaseSecondPromptAck, releaseAbort
 	f.restoreGate, f.thinkingGate, f.rapidGate = restoreGate, thinkingGate, rapidGate
 	f.promptAckGate, f.abortGate = promptAckGate, abortGate
-	t.Cleanup(func() { releaseRestore(); releaseThinking(); releaseRapid(); releaseSecondPromptAck(); releaseAbort() })
+	releaseAll := func() {
+		releaseRestore()
+		releaseThinking()
+		releaseRapid()
+		releaseSecondPromptAck()
+		releaseAbort()
+	}
+	// Release gates and join async onInput goroutines both before h.start()
+	// (safety net if startup fails or Close emits a late input) and after
+	// h.start() (so LIFO cleanup unblocks and joins them before drain/Close).
+	t.Cleanup(func() { releaseAll(); f.asyncWG.Wait() })
 	_ = fakePiDegenerationTimer(t)
 	h.holders.onInput = f.onInput
 	h.opts.ChildMail = h.recordChildMail(f.mail)
@@ -321,6 +334,7 @@ func newPiEffortFixture(t *testing.T, o piEffortFixtureOptions) *piEffortFixture
 		t.Fatal(err)
 	}
 	h.start()
+	t.Cleanup(func() { releaseAll(); f.asyncWG.Wait() })
 	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
 	child, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "original task with earlier history", Tier: BackendPiRPC + ".small", Authority: "workdir-write"})
 	if err != nil {
@@ -395,7 +409,10 @@ func (f *piEffortFixture) onInput(holder string, raw []byte, eof bool) {
 			}
 			f.secondPromptEntered <- struct{}{}
 			gate := f.promptAckGate
+			f.asyncWG.Add(1)
 			go func() {
+				defer f.asyncWG.Done()
+				defer close(f.promptAckDone)
 				<-gate
 				respond(true, "")
 			}()
@@ -424,7 +441,9 @@ func (f *piEffortFixture) onInput(holder string, raw []byte, eof bool) {
 		if f.opts.blockAbort {
 			gate := f.abortGate
 			fail := f.opts.failAbort
+			f.asyncWG.Add(1)
 			go func() {
+				defer f.asyncWG.Done()
 				<-gate
 				if fail {
 					respond(false, "fixture abort refused")
@@ -522,6 +541,11 @@ func (f *piEffortFixture) settleAbort() {
 	f.t.Helper()
 	f.holders.out(f.holderID, `{"type":"turn_end"}`, `{"type":"agent_end","messages":[]}`, `{"type":"agent_settled","aborted":true}`)
 	f.quiesce(f.id)
+}
+
+func (f *piEffortFixture) waitSecondPromptAck() {
+	f.t.Helper()
+	wstestutil.WaitSignal(f.t, "second prompt ack written", f.promptAckDone)
 }
 
 // emitSecondAgentStart delivers the held re-send's agent_start (used
@@ -780,16 +804,29 @@ func newPiEffortSilentFixture(t *testing.T, effort string, holdRestore bool) *pi
 	if s.lead.Backend != BackendPiRPC {
 		t.Fatalf("fixture lead backend=%s", s.lead.Backend)
 	}
-	id, receipt, err := s.runner.runRouterExplore(s.lead.ReplyID, s.lead.OpenGen, "", "which file?")
+	id, receipt, err := s.runner.runRouterExplore(s.lead.ReplyID, s.lead.OpenGen, "", "", "which file?")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.c, f.receipt = s.runner.resident(id), receipt
+	var early *TurnResult
 	wstestutil.Wait(t, "silent prompt captured", func() (bool, string) {
+		select {
+		case res := <-f.receipt:
+			early = &res
+			return true, ""
+		default:
+		}
+		if f.c == nil {
+			return false, "resident missing"
+		}
 		ok := false
 		f.c.doLoop(func() { ok = f.c.proc == f.p && f.p.promptSnapshot().valid && f.p.promptSnapshot().text != "" })
 		return ok && f.prompts.Load() >= 1, fmt.Sprintf("prompts=%d", f.prompts.Load())
 	})
+	if early != nil {
+		t.Fatalf("silent explorer settled before prompt capture: %+v", *early)
+	}
 	f.barrier()
 	return f
 }

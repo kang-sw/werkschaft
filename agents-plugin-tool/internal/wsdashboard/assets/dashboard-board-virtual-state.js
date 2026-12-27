@@ -4,7 +4,7 @@
   function anchorStoreKey() { return "ws.dashboard.board-card." + location.pathname + location.search.replace(/&anchor=[^&]*/, ""); }
   var ANCHOR_STORE = anchorStoreKey();
   var ANCHOR_BOT = 6;
-  var anchorSized = { w: 0, h: 0, bar: 0, reply: 0, padTop: 0, inset: 0, bounded: false };
+  var anchorSized = { w: 0, h: 0, bar: 0, reply: 0, dock: 0, padTop: 0, inset: 0, bounded: false };
   var anchorCache = null, anchorUserScroll = 0;
 
   var VIRTUAL_NEAR_DEFAULT = 2, virtualNearSlots = VIRTUAL_NEAR_DEFAULT;

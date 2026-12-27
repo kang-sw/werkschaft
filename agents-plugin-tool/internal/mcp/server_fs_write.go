@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,14 @@ import (
 
 type FileWriteSession = wsfs.FileWriteSession
 type FileWriteCall = wsfs.FileCall
+
+// failedFileProtection refuses every write when the daemon state directory
+// cannot be resolved.
+type failedFileProtection struct{ err error }
+
+func (f failedFileProtection) CheckPath(string) error { return f.err }
+
+func (f failedFileProtection) CheckOpened(*os.File, os.FileInfo) error { return f.err }
 
 func isFSWriteTool(name string) bool { return name == "fs.edit" || name == "fs.write" }
 
@@ -90,21 +99,48 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		released = true
 		releaseWrite()
 	}
-	files := wsfs.Files{Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() }}
+	// protection builds a fresh guard per inspection and apply, over the
+	// connection's own cache and home, the dashboard directory and the one
+	// scratch folder the admitted call may write (none for Studio). The
+	// authority pinned for the boundary selects how a multiply linked
+	// destination is judged: only a full write mutates it in place.
+	protection := func(level wsfs.Authority, scratchBase, scratchWriteRoot string) func() wsfs.FileProtection {
+		scoped := level == wsfs.AuthorityWorkdirWrite || level == wsfs.AuthorityReadOnly
+		return func() wsfs.FileProtection {
+			opts := wsdashboard.ModelFileWriteOptions{
+				State: s.stateOptions(), Home: s.getenv("HOME"),
+				ScratchBase: scratchBase, ScratchWriteRoot: scratchWriteRoot,
+				ScopedReplacement: scoped,
+			}
+			dir, err := s.dashboard.stateDir()
+			if err != nil {
+				return failedFileProtection{fmt.Errorf("resolve daemon state directory: %w", err)}
+			}
+			opts.StateDir = dir
+			return wsdashboard.NewModelFileWriteProtectionFor(opts)
+		}
+	}
+	// Each branch below pins files' authority and its protection together.
+	var files wsfs.Files
+	// hinted is the committed mutation's canonical target for the code
+	// index write hint; Rig Studio writes never hint.
+	hinted := ""
 	if rigStudio && s.fileWrites == nil {
 		// A Studio session without a durable write binding writes directly,
 		// confined to its pack Root.
 		files.Root, files.Cwd, files.Authority = entry.root, entry.root, wsfs.AuthorityWorkdirWrite
+		files.Protection = protection(files.Authority, "", "")
 	} else {
 		binding := s.fileWrites
 		boundary := func(level wsfs.Authority) wsfs.Files {
-			b := wsfs.Files{Protection: func() wsfs.FileProtection { return wsdashboard.NewModelFileWriteProtection() }, Root: binding.Root, Cwd: binding.Cwd, Authority: level, ExtraWriteRoots: binding.CurrentGrants().WriteRoots}
+			b := wsfs.Files{Root: binding.Root, Cwd: binding.Cwd, Authority: level, ExtraWriteRoots: binding.CurrentGrants().WriteRoots}
 			if rigStudio {
 				b.Root, b.Cwd = entry.root, entry.root
 			} else {
 				b.ScratchWriteRoot = binding.Scratch.WriteRoot(level)
 				b.ScratchBase = binding.Scratch.CacheRoot
 			}
+			b.Protection = protection(level, b.ScratchBase, b.ScratchWriteRoot)
 			return b
 		}
 
@@ -177,6 +213,15 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 					}
 				}
 			}
+			// Compose the write hint after scratch tracking: it only records
+			// the target, and the hint runs once authority is released.
+			scratchWritten := files.Written
+			files.Written = func(target string, delta int64) {
+				if scratchWritten != nil {
+					scratchWritten(target, delta)
+				}
+				hinted = target
+			}
 		}
 		if binding.Record != nil {
 			files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
@@ -204,6 +249,12 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 	// closeDurableIf). Deferred releaseNow above remains the safety net for
 	// every early/error return and is a no-op after this call.
 	releaseNow()
+	// Mark the code index dirty for the written path so a same-script
+	// fs.grep sees it; this never creates a manager or indexes a cold root.
+	if hinted != "" {
+		key, _ := args["session_key"].(string)
+		s.hintCodeIndexWrite(hinted, key)
+	}
 	// Refresh the Studio pack snapshot synchronously so same-turn (including
 	// same ws/do script) inspect and preview calls observe the write right
 	// away. Non-Rig-Studio writes skip this entirely. A nil studio or an

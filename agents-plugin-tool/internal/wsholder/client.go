@@ -472,13 +472,16 @@ func (c *Client) callBefore(cancel <-chan struct{}, deadline time.Time, op strin
 }
 
 // spawnEnvironment is the explicit environment a spawn request carries: env
-// when not nil, else the daemon's base environment, without daemon-only
-// lifetime permissions. Entries with an empty key (the Windows hidden
-// per-drive "=C:=C:\dir" entries of os.Environ) are not variables and are
-// dropped, so the holder never receives an empty environment name.
+// when not nil, else the daemon's base environment without an ended job's
+// GOTMPDIR; either way without daemon-only lifetime permissions. Entries
+// with an empty key (the Windows hidden per-drive "=C:=C:\dir" entries of
+// os.Environ) are not variables and are dropped, so the holder never
+// receives an empty environment name.
 func spawnEnvironment(base []string, env map[string]string, windows bool) map[string]string {
-	entries := base
-	if env != nil {
+	var entries []string
+	if env == nil {
+		entries = childenv.ScrubInheritedGoTmp(base, windows)
+	} else {
 		entries = make([]string, 0, len(env))
 		for key, value := range env {
 			entries = append(entries, key+"="+value)

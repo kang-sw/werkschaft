@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-const preExistingSeed = `<wb:topic name="t"><wb:add class="technical"><wb:title>First ask</wb:title></wb:add><wb:add class="technical"><wb:title>Second ask</wb:title></wb:add><wb:panel name="plan" recap="draft">old text</wb:panel><wb:state value="implementing" owner="lead" eta_minutes="30"/></wb:topic>`
-const preExistingPanel = `<wb:topic name="t"><wb:panel recap="update">new text</wb:panel></wb:topic>`
+const preExistingSeed = `<wb:topic name="t"><wb:add class="technical"><wb:title>First ask</wb:title></wb:add><wb:add class="technical"><wb:title>Second ask</wb:title></wb:add><wb:panel name="plan" title="draft">old text</wb:panel><wb:state value="implementing" owner="lead" eta_minutes="30"/></wb:topic>`
+const preExistingPanel = `<wb:topic name="t"><wb:panel title="update">new text</wb:panel></wb:topic>`
 
 func TestPreExistingOpenAsksTriggers(t *testing.T) {
 	for _, tc := range []struct {
@@ -14,7 +14,7 @@ func TestPreExistingOpenAsksTriggers(t *testing.T) {
 		trigger        bool
 	}{
 		{"new panel", preExistingPanel, true},
-		{"panel patch", `<wb:topic name="t"><wb:panel name="plan" recap="revised"><wb:change><wb:old>old text</wb:old><wb:new>revised text</wb:new></wb:change></wb:panel></wb:topic>`, true},
+		{"panel patch", `<wb:topic name="t"><wb:panel name="plan" title="revised"><wb:change><wb:old>old text</wb:old><wb:new>revised text</wb:new></wb:change></wb:panel></wb:topic>`, true},
 		{"add", `<wb:topic name="t"><wb:add class="technical"><wb:title>New ask</wb:title></wb:add></wb:topic>`, true},
 		{"log", `<wb:topic name="t"><wb:log>progress</wb:log></wb:topic>`, false},
 		{"state", `<wb:topic name="t"><wb:state value="researching" eta_minutes="20"/></wb:topic>`, false},
@@ -79,13 +79,13 @@ func TestPreExistingOpenAsksExclusions(t *testing.T) {
 func TestPreExistingOpenAsksAcceptedParticipationAndSorting(t *testing.T) {
 	st := &State{}
 	applyAt(t, st, `<wb:topic name="z"><wb:add class="technical"><wb:title>Z</wb:title></wb:add></wb:topic><wb:topic name="a"><wb:add class="technical"><wb:title>A</wb:title></wb:add></wb:topic>`, testNow)
-	out := applyAt(t, st, `<wb:topic name="z"><wb:panel recap="one">one</wb:panel><wb:panel recap="two">two</wb:panel></wb:topic><wb:topic name="a"><wb:panel recap="one">one</wb:panel></wb:topic>`, testNow)
+	out := applyAt(t, st, `<wb:topic name="z"><wb:panel title="one">one</wb:panel><wb:panel title="two">two</wb:panel></wb:topic><wb:topic name="a"><wb:panel title="one">one</wb:panel></wb:topic>`, testNow)
 	want := []TopicOpenAsks{{"a", []OpenAsk{{2, "A"}}}, {"z", []OpenAsk{{1, "Z"}}}}
 	if !reflect.DeepEqual(out.PreExistingOpenAsks, want) {
 		t.Fatalf("%+v", out.PreExistingOpenAsks)
 	}
 	// A failed patch neither excludes nor marks the old ask seen.
-	out, problems := Apply(st, `<wb:patch id="1" status="invalid"/><wb:topic name="z"><wb:panel recap="three">three</wb:panel></wb:topic>`, testEnv())
+	out, problems := Apply(st, `<wb:patch id="1" status="invalid"/><wb:topic name="z"><wb:panel title="three">three</wb:panel></wb:topic>`, testEnv())
 	if len(problems) == 0 || len(out.PreExistingOpenAsks) != 1 || len(out.SeenIDs) != 0 {
 		t.Fatalf("out=%+v problems=%v", out, problems)
 	}
@@ -104,7 +104,7 @@ func TestPreExistingOpenAsksAcceptedParticipationAndSorting(t *testing.T) {
 func TestPreExistingOpenAsksTopicAdoption(t *testing.T) {
 	st := &State{}
 	applyAt(t, st, `<wb:topic name="Long title"><wb:add class="technical"><wb:title>Keep this ask</wb:title></wb:add></wb:topic>`, testNow)
-	out := applyAt(t, st, `<wb:topic name="Long title"><wb:panel recap="progress">progress</wb:panel></wb:topic><wb:topic name="short" label="Long title"/>`, testNow)
+	out := applyAt(t, st, `<wb:topic name="Long title"><wb:panel title="progress">progress</wb:panel></wb:topic><wb:topic name="short" label="Long title"/>`, testNow)
 	want := []TopicOpenAsks{{"short", []OpenAsk{{1, "Keep this ask"}}}}
 	if !reflect.DeepEqual(out.PreExistingOpenAsks, want) {
 		t.Fatalf("adopted topic lost edit participation: %+v", out.PreExistingOpenAsks)

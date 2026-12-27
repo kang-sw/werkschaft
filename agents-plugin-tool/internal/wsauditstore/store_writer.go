@@ -297,7 +297,7 @@ func (s *Store) account(info *sessionInfo) {
 }
 
 func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsaudit.SourceID, checkpoint bool) error {
-	ev, err := prepare(raw, s.limits)
+	ev, err := prepare(raw, s.limits, s.opts.LiveTokens)
 	if err != nil {
 		s.dropped.Add(1)
 		s.logf("drop %s event of session %s: %v", raw.Kind, raw.Session, err)

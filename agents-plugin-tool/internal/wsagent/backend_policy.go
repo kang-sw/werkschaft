@@ -235,6 +235,13 @@ type LifecyclePolicy struct {
 	// own with no runner send (the harness's internal prompt), so the runner
 	// stamps its request boundary and a replay adopts that turn.
 	InternalTurns bool
+	// WorkerTurnIdentity marks a backend whose harness names every turn at its
+	// start and in its own saved history. The runner then records the open
+	// worker turn's id and whether its prompt still awaits that start
+	// (Record.WorkerTurn, Record.TurnPromptSeq), so a rejoin that lost records
+	// can find the turn in that history. Without it neither is written nor
+	// trusted.
+	WorkerTurnIdentity bool
 	// WorkerLog marks a backend whose each hosted process writes its own worker
 	// log the daemon locates afresh at every lead start.
 	WorkerLog bool
@@ -280,6 +287,12 @@ type LifecyclePolicy struct {
 	// absent: its slotCredGen composes the key-change-only OpenRouter generation
 	// and OpenRouterKeyChanged drains its shards and wakes stale leads.
 	SharedOpenRouterFallback bool
+	// WSToolLossRecovery marks a backend whose turns can settle cleanly after
+	// losing the reserved ws MCP server's tools across a daemon reload. The
+	// runner holds reportable TurnDone mail, restarts the process, sends at
+	// most one automatic continuation per outage, and appends a daemon warning
+	// on fallback delivery.
+	WSToolLossRecovery bool
 }
 
 // supervisorIneligible reports whether harness's backend registration (the
@@ -289,6 +302,14 @@ func supervisorIneligible(backends map[string]BackendRegistration, harness strin
 		return reg.Lifecycle.SupervisorIneligible
 	}
 	return builtinRegistration(harness).Lifecycle.SupervisorIneligible
+}
+
+// identifiesWorkerTurns reads LifecyclePolicy.WorkerTurnIdentity from the
+// built-in declaration, not a runner's registration: a Record is also
+// interpreted where no runner is at hand. It takes the name alone because the
+// conversation loop may read Record.Backend, but not copy its Record, unlocked.
+func identifiesWorkerTurns(backend string) bool {
+	return BuiltinLifecycle(backend).WorkerTurnIdentity
 }
 
 // ExecOptIn names an exec-cutover opt-in: the config Key that must say on and

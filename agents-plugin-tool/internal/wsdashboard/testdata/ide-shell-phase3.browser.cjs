@@ -105,7 +105,7 @@ function makeUsagePayload() {
       // 1. Git-backed session across 1200x800, 1440x900, 1920x1080.
       await page.goto(base + '/s/gitsess');
       await page.frameLocator('.sframe.on').locator('#grid').waitFor();
-      await page.locator('#shell-bottom .usage-number').first().waitFor();
+      await page.locator('#shell-bottom .usage-meter').first().waitFor();
       await page.locator('.top-left .worktree-branch').waitFor({ state: 'visible' });
       // Wait for tracker handles to mount in the active frame.
       await page.frameLocator('.sframe.on').locator('#tkhandles .tk-handle').first().waitFor({ state: 'visible' });
@@ -194,7 +194,7 @@ function makeUsagePayload() {
         assert.equal(m.memoBottom, '38px', `${theme}/${vp.width}: #memo-pad clears 26px bottom bar (26 + 12 = 38px)`);
 
         // Bottom-bar cluster contents.
-        assert.deepEqual(m.botLeftKids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle']);
+        assert.deepEqual(m.botLeftKids, ['bot-btn rail-home', 'bot-btn memo-count', 'bot-btn r-config-global', 'bot-btn settings-toggle', 'bot-btn up-toggle', 'bot-btn camera-toggle']);
         assert.equal(m.botRightUsage, true, `${theme}/${vp.width}: usage-toggle in bottom-right`);
         if (vp.wide) {
           assert.equal(m.curAfterW, '2.5px', `${theme}/${vp.width}: active rail row accent bar`);

@@ -28,7 +28,7 @@ func TestFolderCommitObservationUsesDurableIntentNotCallbackOrFinalError(t *test
 			commits, publishes := 0, 0
 			callbackSucceeded := false
 			err := f.UpdateAndPublishObserved(nil, func(s *State) error {
-				mustApply(t, s, `<wb:topic name="one"><wb:panel recap="New">New panel</wb:panel><wb:log>New log</wb:log><wb:body>After</wb:body></wb:topic>`)
+				mustApply(t, s, `<wb:topic name="one"><wb:panel title="New">New panel</wb:panel><wb:log>New log</wb:log><wb:body>After</wb:body></wb:topic>`)
 				if stage == "callback" {
 					return folderCrash
 				}
@@ -86,7 +86,7 @@ func TestFolderCommitObservationUsesDurableIntentNotCallbackOrFinalError(t *test
 func TestFolderCommitObservationPreservesStoreBytesAndShape(t *testing.T) {
 	plain, observed := FolderStore{Dir: t.TempDir()}, FolderStore{Dir: t.TempDir()}
 	apply := func(s *State) error {
-		mustApply(t, s, `<wb:topic name="shape" label="Shape"><wb:add class="check"><wb:title>Same bytes</wb:title></wb:add><wb:panel recap="Detail">Panel</wb:panel><wb:log>Log</wb:log></wb:topic>`)
+		mustApply(t, s, `<wb:topic name="shape" label="Shape"><wb:add class="check"><wb:title>Same bytes</wb:title></wb:add><wb:panel title="Detail">Panel</wb:panel><wb:log>Log</wb:log></wb:topic>`)
 		return nil
 	}
 	if err := plain.UpdateAndPublish(nil, apply, nil); err != nil {

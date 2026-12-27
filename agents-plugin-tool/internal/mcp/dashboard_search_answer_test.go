@@ -14,8 +14,8 @@ import (
 func TestDashboardSearchAnswerSnapshotRetainedHistory(t *testing.T) {
 	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
 	f := newWhiteboardFixture(t)
-	f.update(t, `<wb:topic name="open"><wb:body>current open topic</wb:body><wb:add class="technical"><wb:title>retained question</wb:title></wb:add><wb:log>immutable old log</wb:log><wb:panel recap="old panel">old panel payload</wb:panel><wb:panel id="p2" recap="new panel">new panel payload</wb:panel></wb:topic>`)
-	f.update(t, `<wb:topic name="closed"><wb:body>closed topic body</wb:body><wb:log>closed immutable log</wb:log><wb:panel recap="closed panel">closed panel payload</wb:panel><wb:close result="retained close result"/></wb:topic>`)
+	f.update(t, `<wb:topic name="open"><wb:body>current open topic</wb:body><wb:add class="technical"><wb:title>retained question</wb:title></wb:add><wb:log>immutable old log</wb:log><wb:panel title="old panel">old panel payload</wb:panel><wb:panel id="p2" title="new panel">new panel payload</wb:panel></wb:topic>`)
+	f.update(t, `<wb:topic name="closed"><wb:body>closed topic body</wb:body><wb:log>closed immutable log</wb:log><wb:panel title="closed panel">closed panel payload</wb:panel><wb:close result="retained close result"/></wb:topic>`)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	root, data, err := src.SearchAnswerSnapshot(reg)

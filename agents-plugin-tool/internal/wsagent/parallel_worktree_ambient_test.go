@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -41,11 +40,12 @@ func TestAmbientSteerWithParallelWorktreeDirective(t *testing.T) {
 	if strings.Contains(c.ambient, ParallelWorktreeDirective) || !strings.Contains(c.ambient, "Korean") {
 		t.Fatalf("c.ambient must contain only per-turn language: %q", c.ambient)
 	}
-	if got := c.steerWithDirective("steer message", []wsinbox.Record{{}}); !strings.Contains(got, ParallelWorktreeDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
+	if got := c.steerWithDirective("steer message"); !strings.Contains(got, ParallelWorktreeDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
 		t.Fatalf("steerWithDirective ON = %q", got)
 	}
 	c.compactionAmbientSettled(true)
-	if got := c.steerWithDirective("steer message", []wsinbox.Record{{Entry: wsinbox.Entry{WhiteboardFirst: true}}}); strings.Contains(got, ParallelWorktreeDirective) || !strings.Contains(got, whiteboardFirstDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
+	c.rec.Lead, c.rec.WhiteboardOnly = true, true
+	if got := c.steerWithDirective("steer message"); strings.Contains(got, ParallelWorktreeDirective) || !strings.Contains(got, whiteboardFirstDirective) || strings.Count(got, "<"+ambientBlockName+">") != 1 {
 		t.Fatalf("steerWithDirective ON+whiteboard = %q", got)
 	}
 
@@ -60,7 +60,7 @@ func TestAmbientSteerWithParallelWorktreeDirective(t *testing.T) {
 	if strings.Contains(c.ambient, ParallelWorktreeDirective) {
 		t.Fatalf("c.ambient retained directive after disable: %q", c.ambient)
 	}
-	if got := c.steerWithDirective("steer message", []wsinbox.Record{{}}); !strings.Contains(got, parallelWorktreeInactiveDirective) {
+	if got := c.steerWithDirective("steer message"); !strings.Contains(got, parallelWorktreeInactiveDirective) {
 		t.Fatalf("steerWithDirective OFF = %q, want revocation", got)
 	}
 }

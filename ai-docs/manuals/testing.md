@@ -1,5 +1,5 @@
 ---
-summary: Before changing Go tests/support code - unified waits, ratchet, OS/CI-parity guards, lanes
+summary: Before changing Go/Python tests/support code - unified waits, ratchet, OS/CI-parity guards, no prose pins, lanes
 ---
 
 # Testing
@@ -229,10 +229,42 @@ env -u WS_MCP_NAMESPACE go test -count=1 -v -run '^TestTestwaitInventory$' ./int
 - **Go toolchain:** match `agents-plugin-tool/go.mod` (`go 1.23.0`; CI installs
   via `go-version-file`). No Go 1.24+ APIs (e.g. `t.Context()`).
 
+## No verbatim prose-pin tests
+
+Applies to Go and Python tests, including `agents-plugin-wsflow/tests/`. Never
+assert that playbook, skill, prompt, manual, or guidance text contains, omits,
+or repeats a specific sentence, phrase, heading, or label. Such a pin checks no
+behavior, yet every compression or clarification either breaks an unrelated
+test or keeps a legacy clause alive to satisfy it (Owner precedent
+`84b1f825f5`: a doctrine-phrase pin relaxed to frontmatter-only inspection).
+
+Assert the contract instead; only these categories may name text:
+
+- **Option, config, and mode branching:** the token or block a mode, config
+  value, or capability selects is present or absent (review `lite`/`full`/
+  `none`, override precedence, capability gating); pin the shortest
+  distinguishing token, not its surrounding sentence.
+- **Rendering and template substitution:** variables expand, no `{{` survives,
+  spliced namespaces, credentials, paths, and interpolated values appear.
+- **Regenerable harness goldens:** whole-output goldens refreshed by a
+  documented regenerate command (`internal/mcp/testdata/harness-wording/`).
+- **Structural, manifest, i18n, and tier parity:** frontmatter fields, section
+  presence, non-emptiness, or non-duplication, manifest checks, locale parity,
+  tier and role tables.
+- **Security and tool-name guards:** required tool names (`fs.grep`,
+  `fs.read`), banned calls (`ws.exec.shell` in read-only review, `\brg\b`),
+  hosted-only boundaries, MCP response schema fields, and protocol tokens that
+  callers parse (`merge_confirm:`, `unresolved:`).
+
+When a check mixes a guard token with prose, keep only the token. When retiring
+a pin, delete it rather than rewrite it as a weaker pin; never replace a heading
+pin with a check that re-pins the heading text. Before adding a structural
+assertion, reuse existing parity tests instead of duplicating them.
+
 ## Commands and lanes
 
 Run from `agents-plugin-tool/`. Review-sweep full suite, in order (step 5 = three
-gap-free `lite` shards):
+gap-free `lite` shards, step 6 = the `wsdev` lane):
 
 ```bash
 node frontend/build.mjs --install
@@ -242,6 +274,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite wsdashboard+ws-mcp+wsagent+rest
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 0 2
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
+env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 ./internal/execjob
+env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuardedFS$' ./internal/mcp
 ```
 
 - `CI_TEST_SHARD_PREPARED_ASSETS=1`: shards only confirm the assets step 3
@@ -255,6 +289,11 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 
   shard's `2400s`. `verify_shards` checks package coverage and CI partitions
   (`mcp` 6, `wsdashboard` 3 and 6, `ws-mcp` 2, `wsagent` 4), not the local
   two-way `mcp` split.
+- Step 6 runs selected `//go:build wsdev` tests, which no shard lane selects:
+  the dev-build Go env hooks in `internal/execjob` (`dev_go_wsdev*_test.go`)
+  and the ws exec `GOTMPDIR` guarded-fs regression test in `internal/mcp`.
+  Other wsdev-tagged tests (e.g. `internal/wsdashboard`) stay outside every
+  lane. It is sweep-only; `scripts/ci-test-shard.sh` and CI stay unchanged.
 - One `ws/exec.locked` call per shard (`policy.exec-locked-discipline`). GitHub
   Actions (`.github/workflows/ws-mcp-ci.yml`) runs `lite all`; changing that
   requires `scripts/ci-test-shard.sh` and `internal/wsrsrc/ci_contract_test.go`
@@ -553,11 +592,13 @@ names one, else omit `profile`. Never a hardcoded machine name.
 
 ```sh
 WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
-  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+  go test -tags browser -count=1 -v -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
 ```
 
 - `-timeout 25m`: a full run outlasts 10m; the browser subprocess clamps to the
   test deadline so partial reports still print.
+- `-v`: keeps a busy-host `optedInFrameMsPerWindow` caveat visible on a passing
+  run (frontend-authoring.md section 7).
 - The `wsdashboard` `TestMain` scrubs `WS_*` vars not on its allowlist
   (`fixture_env_test.go`); add new gate controls there or they are ignored.
 - `WS_REQUIRE_BROWSER_GATE=1` turns prerequisite skips (no

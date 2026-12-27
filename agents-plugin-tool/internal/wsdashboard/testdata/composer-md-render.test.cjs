@@ -299,6 +299,88 @@ function collectElements(root, out = []) {
   return out;
 }
 
+function makeTrailingBrTree(doc, kind) {
+  const root = doc.createElement('div');
+  const text = (parent, value) => { const node = doc.createTextNode(value); parent.appendChild(node); return node; };
+  const span = (parent, className) => { const node = doc.createElement('span'); if (className) node.className = className; if (parent) parent.appendChild(node); return node; };
+  const block = (tag, child) => { const node = doc.createElement(tag); root.appendChild(node); node.appendChild(child); return node; };
+  const endpoint = [];
+  if (kind === 'cloned') {
+    text(span(root), 'abc');
+    const line = span(null, 'wsmd-line'); block('div', line);
+    const br = line.appendChild(doc.createElement('br'));
+    endpoint.push([root.childNodes[1], 0], [line, 0], [br, 0], [line, 1], [root.childNodes[1], 1]);
+  } else if (kind === 'nested-div') {
+    text(span(root), 'abc');
+    const line = span(null, 'wsmd-line');
+    const marker = span(line, 'wsmd-marker');
+    const br = marker.appendChild(doc.createElement('br'));
+    block('div', line); endpoint.push([br, 0]);
+  } else if (kind === 'nested-p') {
+    text(span(root), 'abc');
+    const line = span(null, 'wsmd-line');
+    const br = line.appendChild(doc.createElement('br'));
+    block('p', line); endpoint.push([br, 0]);
+  } else if (kind === 'double') {
+    text(span(root), 'abc');
+    const line = span(null, 'wsmd-line');
+    line.appendChild(doc.createElement('br'));
+    const br = line.appendChild(doc.createElement('br'));
+    block('div', line); endpoint.push([br, 0]);
+  } else if (kind === 'meaningful') {
+    const div = doc.createElement('div'); root.appendChild(div);
+    const line = span(div, 'wsmd-line'); text(line, 'hello');
+    const br = line.appendChild(doc.createElement('br'));
+    text(span(div), 'world'); endpoint.push([line, 1]);
+  } else if (kind === 'ignored') {
+    const div = doc.createElement('div'); root.appendChild(div);
+    const line = span(div, 'wsmd-line'); text(line, 'hello');
+    const br = line.appendChild(doc.createElement('br'));
+    const pin = span(div); pin.setAttribute('data-wsc-pin', '1'); div.appendChild(doc.createTextNode(''));
+    endpoint.push([line, 1]);
+  } else if (kind === 'capsule') {
+    const line = span(root, 'wsmd-line'); text(line, 'see ');
+    const capsule = span(line); capsule.setAttribute('data-wsc-kind', 'topic'); capsule.setAttribute('data-wsc-id', 't1'); capsule.setAttribute('data-wsc-label', 't1');
+    line.appendChild(doc.createElement('br')); endpoint.push([line, 2]);
+  } else {
+    text(span(root), 'abc'); endpoint.push([root.appendChild(doc.createElement('br')), 0]);
+  }
+  return { root, endpoint };
+}
+
+test('canonical capsule and markdown readers agree on wrapped trailing BRs and caret positions', () => {
+  const cases = [
+    ['cloned', 'abc\n', 4], ['nested-div', 'abc\n', 4], ['nested-p', 'abc\n', 4],
+    ['double', 'abc\n\n', 5], ['meaningful', 'hello\nworld', 5], ['ignored', 'hello', 5],
+    ['capsule', 'see [t1]\n', 8], ['root-br', 'abc', 3],
+  ];
+  for (const [kind, expectedText, expectedPosition] of cases) {
+    const { win, doc, selection } = createDomEnv();
+    const field = doc.createElement('textarea'); field.value = '';
+    doc.body.appendChild(field);
+    const wsc = win.WsCapsules.attach(field);
+    const capsuleTree = makeTrailingBrTree(doc, kind);
+    const mdTree = makeTrailingBrTree(doc, kind);
+    wsc.editor.appendChild(capsuleTree.root.firstChild);
+    while (capsuleTree.root.firstChild) wsc.editor.appendChild(capsuleTree.root.firstChild);
+    wsc.editor.dispatchEvent(new win.Event('input'));
+    const [capsuleNode, capsuleOffset] = capsuleTree.endpoint[0];
+    selection.setBaseAndExtent(capsuleNode, capsuleOffset, capsuleNode, capsuleOffset);
+    const capsuleResult = { text: field.value, position: field.selectionStart, end: field.selectionEnd };
+    const [mdNode, mdOffset] = mdTree.endpoint[0];
+    const mdResult = win.WsMdEditor.readEditorDom(mdTree.root, { node: mdNode, offset: mdOffset });
+    assert.deepEqual(capsuleResult, { text: expectedText, position: expectedPosition, end: expectedPosition }, kind + ' capsule reader result');
+    assert.deepEqual({ text: mdResult.text, position: mdResult.position }, { text: expectedText, position: expectedPosition }, kind + ' markdown reader result');
+    assert.deepEqual({ text: capsuleResult.text, position: capsuleResult.position }, { text: mdResult.text, position: mdResult.position }, kind + ' reader parity');
+    if (kind === 'cloned') {
+      for (const [node, offset] of capsuleTree.endpoint) {
+        selection.setBaseAndExtent(node, offset, node, offset);
+        assert.equal(field.selectionStart, 4, 'all cloned-span capsule endpoints share the block boundary');
+      }
+    }
+  }
+});
+
 test('capsules mount prefilled text synchronously without probing focus after a DOM write', () => {
   const { win, doc } = createDomEnv();
   const field = doc.createElement('textarea');

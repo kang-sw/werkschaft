@@ -196,7 +196,7 @@ func TestComputerUseAmbientLiveThreeLinesAndSteering(t *testing.T) {
 		if !strings.Contains(got, hint) || strings.Count(got, "<ws-ambient>") != 1 {
 			t.Fatalf("ambient composition: %s", got)
 		}
-		if got := c.steerWithDirective("steer", nil); got != "steer" {
+		if got := c.steerWithDirective("steer"); got != "steer" {
 			t.Fatalf("steering changed: %s", got)
 		}
 	}

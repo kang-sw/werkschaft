@@ -23,7 +23,7 @@ func TestWorkerMCPRecovery(t *testing.T) {
 			name = "in stream"
 		}
 		t.Run(name, func(t *testing.T) {
-			h, _ := workerRecoveryHarness(t, BackendClaude)
+			h, got := workerRecoveryHarness(t, BackendClaude)
 			id, holder := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 			h.holders.out(holder, workerMCPInit(MCPConnected))
 			status := `{"mcpServers":[{"name":"ws","status":"failed"}]}`
@@ -56,9 +56,7 @@ func TestWorkerMCPRecovery(t *testing.T) {
 				}
 				return
 			}
-			eventually(t, "worker restarted", func() bool { return h.holders.opCount("launch") == 2 && h.holder(id) != holder })
-			second := h.holder(id)
-			h.send(id, "continue")
+			second := waitForWSContinuation(t, h, id, holder)
 			h.holders.out(second, stateLine(HarnessRunning), workerMCPInit(MCPFailed))
 			eventually(t, "second failure settled", func() bool {
 				ready := false
@@ -68,8 +66,11 @@ func TestWorkerMCPRecovery(t *testing.T) {
 			completeRecoveryWorker(t, h, BackendClaude, second)
 			h.idle(id)
 			h.quiesce(id)
-			if h.holders.opCount("launch") != 2 {
+			if h.holders.opCount("launch") != 2 || len(h.userInputs(second)) != 1 {
 				t.Fatal("worker entered restart loop")
+			}
+			if mails := got.list(); len(mails) != 1 || !strings.Contains(mails[0].env.Content, wsToolLossWarningHeader) {
+				t.Fatalf("parent mail = %+v, want one with the warning", mails)
 			}
 			if len(h.state(id).MCPBroken) != 0 {
 				t.Fatal("worker exposed MCP failure")
@@ -165,10 +166,8 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 					t.Fatal("restart before idle")
 				}
 				completeRecoveryWorker(t, h, BackendClaude, holder)
-				eventually(t, "idle restart", func() bool { return h.holders.opCount("launch") == 2 })
-				second := h.holder(id)
+				second := waitForWSContinuation(t, h, id, holder)
 				h.holders.setControl("mcp_reconnect", "replacement still unavailable", "")
-				h.send(id, "continue")
 				if tc.name == "connected missing tool" {
 					holder = second
 					h.holders.setControl("mcp_reconnect", "", "")
@@ -193,6 +192,9 @@ func TestWorkerMCPToolTableRecovery(t *testing.T) {
 				h.quiesce(id)
 				if h.holders.opCount("launch") != 2 {
 					t.Fatal("restart loop")
+				}
+				if n := len(h.userInputs(second)); n != 1 {
+					t.Fatalf("automatic continuations = %d, want 1", n)
 				}
 				if tc.name == "connected missing tool" {
 					// A real successful tool result releases the tool-table bound.

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ws/curl HTTP 인증 저장소 · 시크릿 등록 모달 · 인터랙티브 목업</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Mockup workbench (not product UI): surface switcher + scenario triggers -->
+  <header class="wbx-bar" aria-label="목업 워크벤치">
+    <div class="wbx-brand">
+      <b>ws/curl 인증 저장소 · 시크릿 모달</b>
+      <span class="wbx-tag">261225 · interactive-mock</span>
+    </div>
+    <nav class="wbx-tabs" role="tablist" aria-label="표면 전환" id="wbx-tabs">
+      <button class="wbx-tab" role="tab" data-view="all" aria-selected="true">전체</button>
+      <button class="wbx-tab" role="tab" data-view="settings" aria-selected="false">① 설정 · HTTP 인증 저장소</button>
+      <button class="wbx-tab" role="tab" data-view="modal" aria-selected="false">② 시크릿 등록 모달</button>
+      <button class="wbx-tab" role="tab" data-view="requests" aria-selected="false">③ 비동기 요청 카드</button>
+      <button class="wbx-tab" role="tab" data-view="session" aria-selected="false">④ 세션 제어 · 슬롯 허용</button>
+    </nav>
+    <div class="wbx-actions">
+      <button class="wbx-btn pri" id="wbx-add-req" type="button">+ 새 모의 리드 요청 추가</button>
+      <div class="wbx-menu-wrap">
+        <button class="wbx-btn" id="wbx-scn" type="button" aria-haspopup="menu" aria-expanded="false">시나리오 ▾</button>
+        <div class="wbx-menu" id="wbx-scn-menu" role="menu" hidden>
+          <button role="menuitem" data-scn="child">하위 워커가 등록 요청 시도<small>(7264)c 거부 — MCP 오류 즉시 반환, 카드 없음</small></button>
+          <button role="menuitem" data-scn="synthetic">에이전트 합성 클릭으로 저장 시도<small>모달이 열린 상태에서 element.click() → isTrusted 거부</small></button>
+          <button role="menuitem" data-scn="fail">다음 저장 실패 주입<small>암호화 저장소 쓰기 오류 상태 확인</small></button>
+          <button role="menuitem" data-scn="reset">상태 초기화<small>시드 슬롯 · 요청 카드 · 세션 허용 복원</small></button>
+        </div>
+      </div>
+      <button class="wbx-btn" id="wbx-log-btn" type="button" aria-pressed="false">API 호출 로그</button>
+      <button class="wbx-btn" id="wbx-theme" type="button" aria-pressed="false">라이트 테마</button>
+    </div>
+  </header>
+
+  <!-- Simulated Werkschaft Variant D shell -->
+  <div class="d-shell">
+    <div class="d-top">
+      <span class="logo"><i aria-hidden="true"></i>Werkschaft</span>
+      <span class="crumb" id="d-crumb">devenv · 대시보드</span>
+      <span class="sp"></span>
+      <button class="d-hire-badge" id="d-req-badge" type="button" hidden></button>
+      <button class="ibtn" type="button" id="d-open-settings" title="설정 · HTTP 인증 저장소" aria-label="설정">
+        <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+    <aside class="rail" id="d-rail" aria-label="세션 레일"></aside>
+    <main class="stage" id="d-stage">
+      <div class="stage-in" id="d-stage-in"></div>
+    </main>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <section class="wbx-log" id="wbx-log" hidden aria-label="모의 API 호출 로그">
+    <div class="wbx-log-hd">모의 API 호출 로그 <span>mock-api.js · 시크릿 필드는 기록 전 제거</span><span class="sp"></span><button type="button" id="wbx-log-close" aria-label="닫기">×</button></div>
+    <div class="wbx-log-list" id="wbx-log-list"></div>
+  </section>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

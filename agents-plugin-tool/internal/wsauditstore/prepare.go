@@ -31,8 +31,8 @@ const metaRequestKey = "request"
 // identifiers normalized, every body redacted in full, model-seen bounds
 // carried through masking, each body capped to head and tail, and the
 // metadata bounded. Store-owned fields (redactions, stored_trunc) are
-// recomputed.
-func prepare(ev wsaudit.Envelope, lim Limits) (wsaudit.Envelope, error) {
+// recomputed. A nil live applies the pattern rules only.
+func prepare(ev wsaudit.Envelope, lim Limits, live wsredact.LiveLookup) (wsaudit.Envelope, error) {
 	if ev.V == 0 {
 		ev.V = wsaudit.SchemaVersion
 	}
@@ -45,9 +45,9 @@ func prepare(ev wsaudit.Envelope, lim Limits) (wsaudit.Envelope, error) {
 	}
 	var trunc wsaudit.StoredTrunc
 	var err error
-	ev.In, seen.In, trunc.In, ev.Redactions = prepareBody(wsaudit.FieldIn, ev.In, seen.In, lim.BodyBytes, ev.Redactions)
-	ev.Out, seen.Out, trunc.Out, ev.Redactions = prepareBody(wsaudit.FieldOut, ev.Out, seen.Out, lim.BodyBytes, ev.Redactions)
-	ev.Raw, _, trunc.Raw, ev.Redactions = prepareBody(wsaudit.FieldRaw, ev.Raw, nil, lim.BodyBytes, ev.Redactions)
+	ev.In, seen.In, trunc.In, ev.Redactions = prepareBody(wsaudit.FieldIn, ev.In, seen.In, lim.BodyBytes, ev.Redactions, live)
+	ev.Out, seen.Out, trunc.Out, ev.Redactions = prepareBody(wsaudit.FieldOut, ev.Out, seen.Out, lim.BodyBytes, ev.Redactions, live)
+	ev.Raw, _, trunc.Raw, ev.Redactions = prepareBody(wsaudit.FieldRaw, ev.Raw, nil, lim.BodyBytes, ev.Redactions, live)
 	ev.Seen = nil
 	if !seen.IsEmpty() {
 		ev.Seen = &seen
@@ -67,11 +67,11 @@ func prepare(ev wsaudit.Envelope, lim Limits) (wsaudit.Envelope, error) {
 // prepareBody redacts body in full, maps its seen bound into the redacted
 // body, then applies the per-body cap and maps the bound into the stored
 // body. Redaction offsets stay in the redacted body before the cap.
-func prepareBody(field, body string, seen *int, capBytes int64, reds []wsaudit.Redaction) (string, *int, *wsaudit.BodyTrunc, []wsaudit.Redaction) {
+func prepareBody(field, body string, seen *int, capBytes int64, reds []wsaudit.Redaction, live wsredact.LiveLookup) (string, *int, *wsaudit.BodyTrunc, []wsaudit.Redaction) {
 	if body == "" {
 		return "", nil, nil, reds
 	}
-	masked, matches := wsredact.Redact(body)
+	masked, matches := live.Redact(body)
 	for _, m := range matches {
 		if m.Length > 0 {
 			reds = append(reds, wsaudit.Redaction{Field: field, Offset: m.Offset, Rule: m.Rule, Length: m.Length})

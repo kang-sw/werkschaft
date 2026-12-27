@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 const compactionCaptureDrainBudget = 2 * time.Second
@@ -78,6 +79,13 @@ func (r *Runner) readCompactionAudit(ctx context.Context, session string, lim ws
 	}
 	if err != nil || !w.Available {
 		return compactionAuditCapture{tools: set}
+	}
+	// The store masked what was live when it wrote. An older row can hold a value
+	// known only now, so mask again before any cut. The window is this read's own.
+	live := wsredact.LiveLookup(r.LiveTokens)
+	for i := range w.Events {
+		ev := &w.Events[i]
+		ev.In, ev.Out = live.Mask(ev.In), live.Mask(ev.Out)
 	}
 	for _, ev := range w.Events {
 		if ev.Kind != wsaudit.KindToolCall && ev.Kind != wsaudit.KindToolResult {
@@ -338,10 +346,10 @@ func addCutLinkMeta(meta map[string]any, prevCutID string, pass int, omitted *ws
 	meta["omitted_count"] = omitted.Count
 }
 
-func scrubRotationProse(summary *wscompact.LeadSummary) []string {
+func scrubRotationProse(summary *wscompact.LeadSummary, live wsredact.LiveLookup) []string {
 	prose := make([]string, len(summary.Prose))
 	for i, text := range summary.Prose {
-		prose[i] = wscompact.Scrub(text)
+		prose[i] = wscompact.Scrub(live.Mask(text))
 	}
 	return prose
 }
@@ -356,8 +364,8 @@ func rotationFallback(records []wslive.RingRecord, rec Record, tr *wscompact.Tra
 
 // buildRotationCheckpoint constructs the compaction checkpoint text together
 // with the scrubbed prose and effective reread paths recorded on the cut.
-func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, workerRotation int, omitLeadChildren bool) (checkpoint string, prose, effectivePaths []string) {
-	prose = wscompact.WithCarryoverUnavailableNote(scrubRotationProse(in.summary), in.carryoverUnavailable)
+func buildRotationCheckpoint(in externalRotationInput, live wsredact.LiveLookup, noExplicitLead bool, workerRotation int, omitLeadChildren bool) (checkpoint string, prose, effectivePaths []string) {
+	prose = wscompact.WithCarryoverUnavailableNote(scrubRotationProse(in.summary, live), in.carryoverUnavailable)
 	// <dialog> is only a safety net for the mechanical fallback (pool disabled
 	// or incomplete fold). A complete fold sets summaryPass >= 1, and
 	// zero-delta or explicit (req.lead) rotations carry authored/prior prose.
@@ -387,6 +395,7 @@ func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, work
 		OmittedNotice:       notice(in.omitted),
 		Hint:                in.hint,
 		Secrets:             []string{in.rec.WSKey},
+		LiveTokens:          live,
 	})
-	return checkpoint, prose, effectivePaths
+	return checkpoint, prose, wscompact.MaskAll(effectivePaths, live)
 }

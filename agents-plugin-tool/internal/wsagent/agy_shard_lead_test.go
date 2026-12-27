@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/acpshard"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -602,5 +606,69 @@ func TestAgyShardLeadAuthRefreshAcrossSlotsAndLoginQueueRestartIfDue(t *testing.
 	completeLatestPrompt(leadB.ID, holderB1, 1)
 	if h.record(leadB.ID).HolderID != holderB1 {
 		t.Fatalf("post-refresh turn unexpectedly restarted leadB from %q to %q", holderB1, h.record(leadB.ID).HolderID)
+	}
+}
+
+func TestAgyShardRoleSplitPools(t *testing.T) {
+	t.Parallel()
+
+	sharedHome := wstestutil.CanonicalTempDir(t)
+	h, _, shardHost, _ := newAgyShardHarness(t, true, func(opts *Options) {
+		opts.environ = func() []string {
+			return []string{
+				"PATH=/usr/bin",
+				"HOME=" + sharedHome,
+				wsharnessenv.WorkerMarker + "=1",
+				wsharnessenv.WorkerToken + "=private",
+				EnvMCPSessionToken + "=private",
+				"WS_HOSTED_SESSION_KEY=private",
+			}
+		}
+	})
+
+	lead := func() (string, string) {
+		rec := h.lead(BackendAgy, LeadOptions{})
+		h.send(rec.ID, "lead work")
+		holder := h.holder(rec.ID)
+		wstestutil.Wait(t, "agy lead prompt", func() (bool, string) {
+			n := len(agyPromptIDs(h, holder))
+			return n == 1, fmt.Sprintf("prompts=%d", n)
+		})
+		return rec.ID, holder
+	}
+	lead1, leadHolder1 := lead()
+	lead2, leadHolder2 := lead()
+	worker1, workerHolder1 := spawnAgyShardWorker(t, h, leadParent.ReplyID)
+	worker2, workerHolder2 := spawnAgyShardWorker(t, h, leadParent.ReplyID)
+
+	pid := func(id string) int { return h.record(id).HostPID }
+	if pid(lead1) == 0 || pid(lead1) != pid(lead2) || pid(worker1) == 0 || pid(worker1) != pid(worker2) || pid(lead1) == pid(worker1) {
+		t.Fatalf("host PIDs: leads %d %d, workers %d %d", pid(lead1), pid(lead2), pid(worker1), pid(worker2))
+	}
+
+	for holder, isLead := range map[string]bool{leadHolder1: true, leadHolder2: true, workerHolder1: false, workerHolder2: false} {
+		spawn := shardHost.spawned(holder)
+		env := make([]string, 0, len(spawn.Env))
+		for name, value := range spawn.Env {
+			env = append(env, name+"="+value)
+		}
+		checkShardRoleEnv(t, env, isLead)
+		neutral := wstestutil.CanonicalTempDir(t)
+		checkShardRoleEnv(t, shardProcessEnv(t, func(native wsholdergo.Starter) wsholdergo.ShardStarter {
+			return acpshard.New(native, neutral, io.Discard)
+		}, spawn.Argv, env), isLead)
+	}
+}
+
+// The runner's own filter drops an inherited marker before the shard sees it,
+// so the role filter is also checked against one that survived.
+func TestAgyShardEnvRoleMarker(t *testing.T) {
+	t.Parallel()
+	for role, lead := range map[string]bool{shardRoleLead: true, shardRoleWorker: false, "": false} {
+		env := agyShardEnv([]string{"Ws_Mcp_Worker=1", wsharnessenv.WorkerMarker + "=0", "KEEP=1"}, role)
+		checkShardRoleEnv(t, env, lead)
+		if !slices.Contains(env, "KEEP=1") {
+			t.Fatalf("role %q lost inherited env: %q", role, env)
+		}
 	}
 }

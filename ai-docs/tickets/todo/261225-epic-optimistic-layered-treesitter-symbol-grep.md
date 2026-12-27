@@ -5,6 +5,7 @@ related:
   261203-epic-local-file-indexer-werk-sandbox: sibling local document/FTS indexer (separate DB boundary per performance.md)
   261225-feat-code-index-rust-3tier-extractor: Rust extractor split out of Slice 3 per (55)=a (todo/)
   261225-bug-wsruntime-loadlanguage-postdecode-repairs: urgent standalone P0 grammar loader fix per (67)=a
+  261226-feat-code-symbols-tool-split-and-fixes: dedicated ws/code.symbols tool split out of fs.grep plus benchmark-7683 fixes per (7706)=a / (7708)=a (todo/)
 sage-review-design: completed
 sage-review-design-reviewed: d1959d1d0054def6
 ---
@@ -37,9 +38,11 @@ sage-review-design-reviewed: d1959d1d0054def6
    - Status: `ready/` (landed on `develop` `57229b62`). Additively extends `kind` with Group B (`possible_call`, `import`, `type_ref`, `ref`) and Group C (`code`, `comment`, `string`) via the hybrid prefilter + on-demand AST path.
 3. Slice 3 — `261225-feat-code-index-cpp-rust-3tier-extractor`
    - Promoted to `ready/` on `docs/261225-slice3-ready` (populated `## Prior Decisions` / `## Route Facts`), narrowed to C/C++ only per `(55)=a` (stem kept to preserve sibling links and `git log --grep` continuity); the Deferral Gate is satisfied by the Office PC C++ benchmark and Slice 4's `ready/` promotion (`0e10ff2a52`, landed on `develop` by `e34b2d09`). Scope per `(62)`-`(64)=a`: unconditional `.h`/`.H` -> `cpp` override in hand-written `grammar.go`, dedicated `extract_cpp.go` (`reference_declarator` fix for the `T& foo()` 0/18 blind spot, header function/method prototypes, templates/namespaces/`typedef`, file-wrapping header guard exemption), length-preserving macro-masked retry emitting Tier 1 with `macro_masked`, and a per-language `parser_version` revision (T0, Row 88 note).
-   - Rust split (`(55)=a`): `261225-feat-code-index-rust-3tier-extractor` (`todo/`), gated on the urgent standalone P0 loader bugfix `261225-bug-wsruntime-loadlanguage-postdecode-repairs` (`(67)=a`) and a clean post-P0 Office Rust re-measurement; remaining known scope is R4b macro-wrapped items (0/6).
+   - Rust split (`(55)=a`): `261225-feat-code-index-rust-3tier-extractor` (`todo/`; promoted to `ready/` on 2026-12-26, then parked back in `todo/` the same day per `(7706)=a` until `261226-feat-code-symbols-tool-split-and-fixes` lands and a re-benchmark proves positive ROI), gated on the urgent standalone P0 loader bugfix `261225-bug-wsruntime-loadlanguage-postdecode-repairs` (`(67)=a`) and a clean post-P0 Office Rust re-measurement; remaining known scope is R4b macro-wrapped items (0/6).
 4. Slice 4 — `261225-feat-code-index-warm-refresh-and-win-v3-verify`
    - Office PC Windows V3 benchmarks satisfied the `(48)=a` deferral gate; promoted to `ready/` (`0e10ff2a52`, landed on `develop` by `e34b2d09`) ahead of Slice 3 per `(54)=a`, with decisions `(60)=a` and `(61)=a` settled in the ticket. Scope per `(56)`-`(58)=a`: in-process warm HEAD fast path, two-stage T0 SQLite optimization, cross-platform `ws` dirty-hint/prefetch with a Windows-only subtree watcher, and native Windows V3 verification.
+5. Slice 5 — `261226-feat-code-symbols-tool-split-and-fixes` (`todo/`, promoting to `ready/`)
+   - Per `(7706)=a` / `(7708)=a`: moves symbol search out of `ws/fs.grep` (`kind` / `match_in` removed cleanly; T0-exempt because Row 88 is unreleased as of `v0.56.2`) into the dedicated `@tier 2` tool `ws/code.symbols` with an optional-`pattern` outline mode; fixes the benchmark-7683 defects (forced whole-repo text backfill and per-clone serial queue, unbounded direct JSON size, dotted `possible_call` receiver classification); adds a 2-line `explore` routing rule. Supersedes the `fs.grep`-hosted surface of `(07)=a` / `(29)=a` as the public entry point; the 15-kind enum and output formats carry over. The Rust child stays parked in `todo/` until this lands and a re-benchmark proves positive ROI.
 
 ## Cross-Child Decisions
 

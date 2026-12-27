@@ -67,8 +67,8 @@ func TestDashboardTopicHistoryMemo(t *testing.T) {
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	writeTicket(t, f.root, "todo", "261126-feat-memo", "Memo")
 	mustWrite(t, f.root, "shots/a.png", "image-one")
-	f.update(t, `<wb:topic name="A" tickets="261126-feat-memo"><wb:body>![shot](shots/a.png)</wb:body><wb:panel recap="plan">a-first</wb:panel><wb:log>a-log</wb:log></wb:topic><wb:topic name="B"><wb:panel recap="plan">b-first</wb:panel><wb:log>b-log</wb:log></wb:topic>`)
-	f.update(t, `<wb:topic name="A"><wb:panel id="p1" recap="plan">a-second</wb:panel></wb:topic><wb:topic name="B"><wb:log>b-later</wb:log></wb:topic>`)
+	f.update(t, `<wb:topic name="A" tickets="261126-feat-memo"><wb:body>![shot](shots/a.png)</wb:body><wb:panel title="plan">a-first</wb:panel><wb:log>a-log</wb:log></wb:topic><wb:topic name="B"><wb:panel title="plan">b-first</wb:panel><wb:log>b-log</wb:log></wb:topic>`)
+	f.update(t, `<wb:topic name="A"><wb:panel id="p1" title="plan">a-second</wb:panel></wb:topic><wb:topic name="B"><wb:log>b-later</wb:log></wb:topic>`)
 
 	same := func(label string, names ...string) map[string]string {
 		t.Helper()
@@ -188,7 +188,7 @@ func TestDashboardTopicHistoryMemoFileIO(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		stem := fmt.Sprintf("261126-feat-io-%02d", i)
 		writeTicket(t, f.root, []string{"todo", ".done"}[i%2], stem, "IO")
-		fmt.Fprintf(&cmds, `<wb:topic name="t%02d" tickets="%s"><wb:panel recap="plan">v1</wb:panel><wb:log>line</wb:log></wb:topic>`, i, stem)
+		fmt.Fprintf(&cmds, `<wb:topic name="t%02d" tickets="%s"><wb:panel title="plan">v1</wb:panel><wb:log>line</wb:log></wb:topic>`, i, stem)
 		names = append(names, fmt.Sprintf("t%02d", i))
 	}
 	f.update(t, cmds.String())
@@ -251,7 +251,7 @@ func TestDashboardTopicHistoryMemoConcurrent(t *testing.T) {
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
-	f.update(t, `<wb:topic name="A"><wb:panel recap="plan">a0</wb:panel><wb:log>x</wb:log></wb:topic><wb:topic name="B"><wb:panel recap="plan">b0</wb:panel><wb:log>y</wb:log></wb:topic>`)
+	f.update(t, `<wb:topic name="A"><wb:panel title="plan">a0</wb:panel><wb:log>x</wb:log></wb:topic><wb:topic name="B"><wb:panel title="plan">b0</wb:panel><wb:log>y</wb:log></wb:topic>`)
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for g := 0; g < 6; g++ {
@@ -280,7 +280,7 @@ func TestDashboardTopicHistoryMemoConcurrent(t *testing.T) {
 		}(g)
 	}
 	for i := 1; i <= 6; i++ {
-		f.update(t, fmt.Sprintf(`<wb:topic name="%s"><wb:panel recap="plan">rev-%d</wb:panel></wb:topic>`, []string{"A", "B"}[i%2], i))
+		f.update(t, fmt.Sprintf(`<wb:topic name="%s"><wb:panel title="plan">rev-%d</wb:panel></wb:topic>`, []string{"A", "B"}[i%2], i))
 	}
 	close(stop)
 	wg.Wait()
@@ -329,7 +329,7 @@ func TestDashboardTopicHistoryMemoTiming(t *testing.T) {
 	var cmds strings.Builder
 	for i := 0; i < 120; i++ {
 		writeTicket(t, f.root, "todo", fmt.Sprintf("261126-feat-time-%03d", i), "Time")
-		fmt.Fprintf(&cmds, "<wb:topic name=\"t%03d\" tickets=\"261126-feat-time-%03d\"><wb:body>## Topic %d\n\n%s</wb:body><wb:panel recap=\"plan\">- one\n- two\n- three</wb:panel><wb:log>line</wb:log></wb:topic>", i, i, i, strings.Repeat("Some *markdown* text with `code`. ", 20))
+		fmt.Fprintf(&cmds, "<wb:topic name=\"t%03d\" tickets=\"261126-feat-time-%03d\"><wb:body>## Topic %d\n\n%s</wb:body><wb:panel title=\"plan\">- one\n- two\n- three</wb:panel><wb:log>line</wb:log></wb:topic>", i, i, i, strings.Repeat("Some *markdown* text with `code`. ", 20))
 	}
 	f.update(t, cmds.String())
 	f.update(t, strings.ReplaceAll(cmds.String(), "- three", "- three\n- four"))

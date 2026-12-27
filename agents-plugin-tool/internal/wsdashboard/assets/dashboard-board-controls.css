@@ -1,7 +1,7 @@
 /* Board infrastructure: compact 2-row toolbar (50px face + 6px margin = 56px slot).
    Left full-height Overview anchor (38x44px); right 2-row grid stack with
    compact actions + meta pills on Row 1 and B-2 color-tinted powerline chevrons on Row 2. */
-.board-toolbar { flex: none; position: sticky; top: var(--toolbar-top, 0px); z-index: 4; min-width: 0; height: var(--toolbar-reserved, auto); margin-bottom: 6px; pointer-events: none; }
+.board-toolbar { flex: none; position: sticky; top: var(--toolbar-top, 0px); z-index: 5; min-width: 0; height: var(--toolbar-reserved, auto); margin-bottom: 6px; pointer-events: none; }
 .board-toolbar-face { container: board-toolbar / inline-size; position: relative; min-width: 0; border: 0; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); padding: 3px 6px; pointer-events: auto; }
 .board-tools { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .board-action { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 20px; padding: 0 6px; border: 0; border-radius: 5px; background: var(--wb-muted); color: var(--wb-fg); font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; flex: none; }
@@ -202,9 +202,12 @@
 .dgrid:is(.live, .history, .worktree) > #bcol::-webkit-scrollbar { display: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol .board-toolbar .board-toolbar-face::before { content: ""; position: absolute; inset: calc(-12px - var(--toolbar-top, 0px)) 0 0; background: var(--wb-bg); z-index: -1; pointer-events: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] { overflow-anchor: none; }
-.dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] > .r-board { position: relative; }
+.dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] > .r-board { position: relative; display: flex; flex-direction: column; }
+/* Absolute cards leave the reply next to the toolbar in normal flow. Push it
+   to the modeled end so bottom stickiness can lift it into the scrollport. */
+.dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] > .r-board > .reply { margin-top: auto; margin-bottom: 10px; }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board .closed-page { position: static; }
-.dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card], [data-overview-placeholder]):not([data-max]) { position: absolute; left: 0; right: 0; margin-bottom: 0; contain: layout style; }
+.dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card], [data-overview-placeholder]):not([data-max]) { position: absolute; left: 0; right: 0; margin-bottom: 0; contain: style; }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board section.topic[data-topic]:not([data-max])[data-has-panel-max] { contain: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card], [data-overview-placeholder])[data-wb-offwindow="hidden"]:not([data-max]):not([data-has-panel-max]) { display: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board :is(section.topic[data-topic], .bcard[data-card], [data-overview-placeholder])[data-wb-offwindow="parked"]:not([data-max]):not([data-has-panel-max]) { left: -200vw; right: auto; width: 100%; top: 0 !important; visibility: hidden; pointer-events: none; }

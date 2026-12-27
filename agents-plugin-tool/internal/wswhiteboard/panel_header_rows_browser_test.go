@@ -26,11 +26,11 @@ func panelHeaderRowsState(t *testing.T) *State {
 		commands string
 	}{
 		{0, `<wb:topic name="wb-panel-rows" label="화이트보드 패널 헤더 2행 레이아웃"><wb:log>초안 구조 설계 완료</wb:log></wb:topic>`},
-		{10, panelCommandXML("wb-panel-rows", `name="mockup-v2" recap="p55 · 인터랙티브 HTML 목업 v1 초안 (agy.medium) — 1차 시안 및 구조 검토"`, "### 1차 시안\n\n- 기본 구조 정리\n- 반응형 그리드 초안\n")},
+		{10, panelCommandXML("wb-panel-rows", `name="mockup-v2" title="p55 · 인터랙티브 HTML 목업 v1 초안 (agy.medium) — 1차 시안 및 구조 검토"`, "### 1차 시안\n\n- 기본 구조 정리\n- 반응형 그리드 초안\n")},
 		{25, logXML("wb-panel-rows", "사용자가 타이틀 우선 2행 레이아웃(Option A) 확정")},
-		{35, panelCommandXML("wb-panel-rows", `name="mockup-v2" recap="p55 · 인터랙티브 HTML 목업 v2 완성 (agy.medium) — 타이틀 우선 2행 헤더 및 메타데이터 바 분리"`, "### 구현 완료\n\n- Row 1: 전체 너비 패널 타이틀 + 우측 접기/펼치기 셰브론\n- Row 2: 패널 ID · 타임스탬프 · 버전 · 액션 바\n"+strings.Repeat("\n\nPanel body preservation line", 90))},
-		{42, panelCommandXML("wb-panel-rows", `name="collapsed-long" recap="p56 · 접힌 상태 긴 한국어 패널 제목 테스트 — 좁은 도킹 창(420px)에서도 제목이 3~4줄로 찌그러지지 않고 자연스럽게 2줄 이내로 줄바꿈"`, "### 접힌 패널 본문\n\n- 확인용 본문\n")},
-		{48, panelCommandXML("wb-panel-rows", `recap="p57 · 본문 없는 리캡 전용 패널(.msg) — 2행 메타데이터 바 정렬 확인"`, "")},
+		{35, panelCommandXML("wb-panel-rows", `name="mockup-v2" title="p55 · 인터랙티브 HTML 목업 v2 완성 (agy.medium) — 타이틀 우선 2행 헤더 및 메타데이터 바 분리"`, "### 구현 완료\n\n- Row 1: 전체 너비 패널 타이틀 + 우측 접기/펼치기 셰브론\n- Row 2: 패널 ID · 타임스탬프 · 버전 · 액션 바\n"+strings.Repeat("\n\nPanel body preservation line", 90))},
+		{42, panelCommandXML("wb-panel-rows", `name="collapsed-long" title="p56 · 접힌 상태 긴 한국어 패널 제목 테스트 — 좁은 도킹 창(420px)에서도 제목이 3~4줄로 찌그러지지 않고 자연스럽게 2줄 이내로 줄바꿈"`, "### 접힌 패널 본문\n\n- 확인용 본문\n")},
+		{48, panelCommandXML("wb-panel-rows", `title="p57 · 본문 없는 리캡 전용 패널(.msg) — 2행 메타데이터 바 정렬 확인"`, "")},
 	} {
 		env := testEnv()
 		env.Now = day.Add(time.Duration(step.minute) * time.Minute)

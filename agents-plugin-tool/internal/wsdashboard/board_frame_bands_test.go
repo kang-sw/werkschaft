@@ -51,7 +51,10 @@ func TestBoardTopicSkipKeepsHeadsAndSheets(t *testing.T) {
 }
 
 // Safari stopped painting .wb-asks inside the virtualized runway once it was
-// under content-visibility: auto / contain: paint; no rule may reach it.
+// under content-visibility: auto / contain: paint; no rule may reach it. The
+// open-question jump bar (.wb-pg-bar, pill-pager.js) is a sticky sibling of
+// .wb-asks: a skipped or contained bar would not stick, so no rule may reach
+// it either.
 func TestBoardAsksNeverSkippedOrContained(t *testing.T) {
 	css, err := dashboardTestAsset("assets/dashboard.css")
 	if err != nil {
@@ -68,10 +71,15 @@ func TestBoardAsksNeverSkippedOrContained(t *testing.T) {
 		if skips && !strings.Contains(sel, ":not(.wb-asks)") {
 			t.Errorf("%q can reach .wb-asks", strings.TrimSpace(sel))
 		}
+		if skips && !strings.Contains(sel, ":not(.wb-pg-bar)") {
+			t.Errorf("%q can reach .wb-pg-bar", strings.TrimSpace(sel))
+		}
 	}
-	want := "section.topic[data-topic] > .wb-asks { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }"
-	if !strings.Contains(s, want) {
-		t.Errorf("dashboard.css lacks explicit .wb-asks override %q", want)
+	for _, part := range []string{".wb-asks", ".wb-pg-bar"} {
+		want := "section.topic[data-topic] > " + part + " { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }"
+		if !strings.Contains(s, want) {
+			t.Errorf("dashboard.css lacks explicit %s override %q", part, want)
+		}
 	}
 	if strings.Contains(s, ":has(") && strings.Contains(s, "wb-asks:has(") {
 		t.Error("wb-asks must not rely on :has(")

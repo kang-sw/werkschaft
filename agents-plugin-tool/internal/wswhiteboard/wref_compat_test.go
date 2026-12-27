@@ -86,7 +86,7 @@ func historicalBoard(t *testing.T) func(*testing.T, string, ...string) historica
 func TestWrefHistoricalCompatibility(t *testing.T) {
 	old := historicalBoard(t)
 	const refs = `<ws:wref q="123"/> <ws:wref p="1">panel 한글</ws:wref> <ws:wref topic="plan"/> <ws:wref e="1"/> {{123}} {{p1}}`
-	command := `<wb:topic name="plan"><wb:panel recap="panel">` + refs + `</wb:panel><wb:log>log ` + refs + `</wb:log><wb:add id="123" class="technical"><wb:title>target</wb:title></wb:add><wb:add id="124" class="policy"><wb:title>title ` + refs + `</wb:title><wb:option>option ` + refs + `</wb:option><wb:option>other</wb:option><wb:why>why ` + refs + `</wb:why><wb:recommend>a: rec ` + refs + `</wb:recommend><wb:link>link ` + refs + `</wb:link></wb:add></wb:topic>`
+	command := `<wb:topic name="plan"><wb:panel title="panel">` + refs + `</wb:panel><wb:log>log ` + refs + `</wb:log><wb:add id="123" class="technical"><wb:title>target</wb:title></wb:add><wb:add id="124" class="policy"><wb:title>title ` + refs + `</wb:title><wb:option>option ` + refs + `</wb:option><wb:option>other</wb:option><wb:why>why ` + refs + `</wb:why><wb:recommend>a: rec ` + refs + `</wb:recommend><wb:link>link ` + refs + `</wb:link></wb:add></wb:topic>`
 	// Compare only the authored data under test. An unrelated update may append
 	// its own topic and system events, but must preserve these source bytes.
 	projection := func(s *State) any {

@@ -985,8 +985,8 @@ func TestWorkflowStateHostedOmitsRedundantNotes(t *testing.T) {
 }
 
 func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
-	if n := len(whiteboardXMLQuickCard); n < 400 || n > 700 {
-		t.Fatalf("whiteboardXMLQuickCard byte length = %d, want 400..700", n)
+	if n := len(whiteboardXMLQuickCard); n < 400 || n > 760 {
+		t.Fatalf("whiteboardXMLQuickCard byte length = %d, want 400..760", n)
 	}
 
 	f := newWhiteboardFixture(t)
@@ -1008,7 +1008,7 @@ func TestRenderHostedRestoreBundleWhiteboardQuickCard(t *testing.T) {
 	for _, want := range []string{
 		`<wb:topic name="<stem>"`,
 		`NOT ` + "`id=`",
-		`<wb:panel name="..." recap="...">`,
+		`<wb:panel name="..." title="...">`,
 		`<wb:change><wb:old>...</wb:old><wb:new>...</wb:new></wb:change>`,
 		`<wb:log>`,
 		`<wb:add class="policy|technical|announced|check">`,

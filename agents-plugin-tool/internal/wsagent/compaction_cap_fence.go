@@ -205,7 +205,7 @@ func (c *conv) applyCapAbortFence(pending []wsinbox.Record) bool {
 		rec.Drained, rec.Voided = c.drained, c.voided
 	})
 	if !c.turn {
-		c.armIdle()
+		c.armCompactionSettledIdle()
 	}
 	return true
 }

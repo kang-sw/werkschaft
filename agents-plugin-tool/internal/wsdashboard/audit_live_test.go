@@ -160,7 +160,7 @@ func TestAuditLiveRingCutAndStaleCursors(t *testing.T) {
 }
 
 // TestAuditLiveStoredTruncBody pins a body the live store capped to head and
-// tail: the summary's out_bytes is the stored length, the envelope carries
+// tail: the summary's out_bytes is the original length, the envelope carries
 // stored_trunc, range offsets end at the stored bytes, and search does not
 // find text from the omitted middle.
 func TestAuditLiveStoredTruncBody(t *testing.T) {
@@ -168,16 +168,16 @@ func TestAuditLiveStoredTruncBody(t *testing.T) {
 	body := "HEADWORD\n" + strings.Repeat("h", 100<<10) + "\nMIDDLEWORD\n" + strings.Repeat("t", 100<<10) + "\nTAILWORD"
 	liveAppend(t, store, 1, 1, body)
 	p := auditJSON[pageOut](t, d, "/s/sess/audit/events", 200)
-	stored := int(p.Events[0]["out_bytes"].(float64))
-	if stored >= len(body) || stored > 64<<10 {
-		t.Fatalf("out_bytes = %d of a %d-byte body", stored, len(body))
+	if got := int(p.Events[0]["out_bytes"].(float64)); got != len(body) {
+		t.Fatalf("out_bytes = %d of a %d-byte body", got, len(body))
 	}
 	type envOut struct {
 		Out         string              `json:"out"`
 		StoredTrunc wsaudit.StoredTrunc `json:"stored_trunc"`
 	}
 	env := auditJSON[envOut](t, d, "/s/sess/audit/event/e1", 200)
-	if tr := env.StoredTrunc.Out; tr == nil || tr.OriginalBytes != len(body) || tr.HeadBytes+tr.TailBytes != stored || len(env.Out) != stored {
+	stored := len(env.Out)
+	if tr := env.StoredTrunc.Out; tr == nil || stored >= len(body) || stored > 64<<10 || tr.OriginalBytes != len(body) || tr.HeadBytes+tr.TailBytes != stored {
 		t.Fatalf("stored_trunc = %+v, out %d", env.StoredTrunc.Out, len(env.Out))
 	}
 	r := auditJSON[rangeOut](t, d, fmt.Sprintf("/s/sess/audit/event/e1?part=out&offset=%d", stored-8), 200)

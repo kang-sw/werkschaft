@@ -12,7 +12,7 @@ func TestCheckpointFailedToolsLargeSecretSafeWindow(t *testing.T) {
 		"safe head\n-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("private-key-data\n", 200000) + "-----END PRIVATE KEY-----\nsafe tail",
 	} {
 		var out strings.Builder
-		writeFailedTools(&out, []ToolEvidence{{Kind: ToolEvidenceResult, Tool: "exec", Failed: true, Body: body}}, []string{secret})
+		writeFailedTools(&out, []ToolEvidence{{Kind: ToolEvidenceResult, Tool: "exec", Failed: true, Body: body}}, nil, []string{secret})
 		text := out.String()
 		for _, forbidden := range []string{"private-material-", "secret-start-", "secret-end", "private-key-data", "PRIVATE KEY", "</transcript>"} {
 			if strings.Contains(text, forbidden) {

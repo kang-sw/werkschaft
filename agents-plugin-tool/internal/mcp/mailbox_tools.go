@@ -48,6 +48,7 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 		return toolTextResponse(id, "", err)
 	}
 	if fanOut != nil {
+		fanOut.content = s.liveTokens.Mask(fanOut.content)
 		return s.handleMailboxFanOut(id, args, sessionKey, entry, fanOut)
 	}
 	to, err := stringArg(tool, "to", args)
@@ -63,7 +64,7 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 
-	content = stampSenderNote(content, entry, s.currentHarness(), s.runtimeNamespace())
+	content = stampSenderNote(s.liveTokens.Mask(content), entry, s.currentHarness(), s.runtimeNamespace())
 	now := mailboxNowString()
 	d, err := s.deliverMailboxCopy(sessionKey, entry, s.mailboxSendIdentity(sessionKey, entry), addr, content, now)
 	if err != nil {

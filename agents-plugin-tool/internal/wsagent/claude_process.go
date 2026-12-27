@@ -36,13 +36,17 @@ func (p claudeProcess) injectedPromptBytes() int { return p.promptBytes }
 
 func (p claudeProcess) processControls() processControls {
 	c := processControls{Process: p, steer: p}
-	// Workers keep permission controls disabled but recover MCP in-stream,
-	// preserving their running turn and background work.
+	// Only a lead changes its permission mode. A hosted worker still answers
+	// can_use_tool on its own input: native-auto workers (and reattached held
+	// ones) launch with --permission-prompt-tool stdio, and their prompts fold
+	// to the root or are denied on the child (runner_approval_fold.go). Manual
+	// dontAsk workers emit no prompt, so their answerer stays unused.
+	// Ephemeral and web-research-only workers get neither control.
 	if p.lead {
 		c.approval, c.mode = p, p
 	}
 	if p.supportsMCPRecovery() {
-		c.mcp = p
+		c.approval, c.mcp = p, p
 	}
 	if p.ephemeral {
 		c.reset = p

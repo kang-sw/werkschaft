@@ -18,7 +18,10 @@ import (
 // openAsksState is one topic whose history folds around an answered policy
 // (1), an open check (2) and an open policy (3), each far enough from the
 // others and from the latest line (which references (1)) that a jump to one
-// leaves folds on both sides.
+// leaves folds on both sides. Every log, ask line and answer folds into
+// 1-line runs, so every tenth line is a reply (which never folds) to keep
+// enough whole rows around each target; the latest line is a reply so its
+// reference stays clickable outside a run.
 func openAsksState(t *testing.T) *State {
 	t.Helper()
 	st := &State{}
@@ -26,7 +29,11 @@ func openAsksState(t *testing.T) *State {
 	logs := func(n int) {
 		for i := 0; i < n; i++ {
 			seq++
-			mustApply(t, st, fmt.Sprintf(`<wb:topic name="t"><wb:log>log %d: a reasonably long line of text for the history window</wb:log></wb:topic>`, seq))
+			kind := "log"
+			if seq%10 == 0 {
+				kind = "reply"
+			}
+			mustApply(t, st, fmt.Sprintf(`<wb:topic name="t"><wb:%s>%s %d: a reasonably long line of text for the history window</wb:%s></wb:topic>`, kind, kind, seq, kind))
 		}
 	}
 	logs(30)
@@ -41,9 +48,9 @@ func openAsksState(t *testing.T) *State {
 	// panel, which never folds, splits this range so a row still stays in the
 	// gap between the policy's ask line and the latest window.
 	logs(75)
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="ctx">between the folds</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="ctx">between the folds</wb:panel></wb:topic>`)
 	logs(75)
-	mustApply(t, st, `<wb:topic name="t"><wb:log>the earlier pick <ws:wref q="1"/> still holds</wb:log></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:reply>the earlier pick <ws:wref q="1"/> still holds</wb:reply></wb:topic>`)
 	return st
 }
 

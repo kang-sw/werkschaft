@@ -49,8 +49,8 @@ func TestLiteralR5CDATAAttributesRefuseWithoutPanic(t *testing.T) {
 
 func literalR5Crossings() []string {
 	return []string{
-		"<wb:topic name=\"t\"><wb:panel name=\"p\" recap=\"r\">`<wb:change><wb:old>x</wb:panel>y</wb:old></wb:change>``<wb:change><wb:old>``z</wb:panel>w</wb:old></wb:change>`</wb:panel></wb:topic>",
-		"<wb:topic name=\"t\"><wb:panel name=\"p\" recap=\"r\">`<wb:change><wb:old>x</wb:panel>y</wb:old></wb:change>``<wb:change/>``</wb:panel><wb:log>`</wb:log></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel name=\"p\" title=\"r\">`<wb:change><wb:old>x</wb:panel>y</wb:old></wb:change>``<wb:change><wb:old>``z</wb:panel>w</wb:old></wb:change>`</wb:panel></wb:topic>",
+		"<wb:topic name=\"t\"><wb:panel name=\"p\" title=\"r\">`<wb:change><wb:old>x</wb:panel>y</wb:old></wb:change>``<wb:change/>``</wb:panel><wb:log>`</wb:log></wb:topic>",
 		"<wb:topic name=\"t\"><wb:panel>``</wb:panel><wb:panel>`<wb:change><wb:old>`</wb:old><wb:new><wb:change>``</wb:new></wb:change></wb:panel></wb:topic>",
 	}
 }
@@ -100,7 +100,7 @@ func literalR5StructuredInput(rng *rand.Rand) string {
 	var b strings.Builder
 	b.WriteString(`<wb:topic name="t">`)
 	for n := 1 + rng.Intn(3); n > 0; n-- {
-		b.WriteString(`<wb:panel name="p" recap="r">`)
+		b.WriteString(`<wb:panel name="p" title="r">`)
 		b.WriteString(body(raw))
 		for m := rng.Intn(4); m > 0; m-- {
 			b.WriteString(`<wb:change><wb:old>` + body(operand) + `</wb:old><wb:new>` + body(operand) + `</wb:new></wb:change>`)

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>화이트보드 룩 리워크 — A/B 비교 (wb-look-thread-rework)</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="tool" role="toolbar" aria-label="목업 보기 설정">
+    <div class="tool-title">
+      <span class="tool-mark">wb</span>
+      <span class="tool-name">화이트보드 룩 리워크</span>
+      <span class="tool-sub">wb-look-thread-rework · 시안 비교</span>
+    </div>
+    <div class="seg" id="viewSeg" role="group" aria-label="보기 전환">
+      <button type="button" data-view="ab" aria-pressed="true">나란히 비교 (A vs B)</button>
+      <button type="button" data-view="a" aria-pressed="false">A안: 미니멀 스레드</button>
+      <button type="button" data-view="b" aria-pressed="false">B안: 컴팩트 카드 스레드</button>
+      <button type="button" data-view="cur" aria-pressed="false">현재 UI 비교</button>
+    </div>
+    <div class="tool-right">
+      <button type="button" class="tgl" id="ovToggle" aria-pressed="false" title="개요 그리드에서 .trecap이 어떻게 보이는지 미리 봅니다">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="5" height="4.5" rx="1.2"/><rect x="2" y="9" width="5" height="4.5" rx="1.2"/><rect x="9" y="9" width="5" height="4.5" rx="1.2"/></svg>
+        <span>개요 카드 미리보기</span>
+      </button>
+      <div class="seg seg-sm" id="themeSeg" role="group" aria-label="테마">
+        <button type="button" data-theme-set="dark" aria-pressed="true">다크</button>
+        <button type="button" data-theme-set="light" aria-pressed="false">라이트</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="ovstrip" id="ovStrip" hidden aria-label="개요 카드 미리보기">
+    <div class="ov-lbl"><b id="ovLblMode">제안</b><span id="ovLblText">개요 카드 본문 = <code>&lt;wb:topic recap="…"&gt;</code> 전용 1–2줄 (자동 연결 없음)</span></div>
+    <div class="ov-grid" id="ovGrid"></div>
+  </section>
+
+  <main class="stage" id="stage" data-view="ab">
+    <section class="pane" data-pane="a" aria-label="A안 미니멀 스레드">
+      <div class="pane-label"><span class="pl-key">A</span><span class="pl-name">미니멀 스레드</span><span class="pl-desc">캔버스 위 답변 · 패널 본문만 톤 컨테이너 · 26px 이벤트 스트립</span></div>
+      <div class="topic v-a" data-scroller></div>
+    </section>
+    <section class="pane" data-pane="b" aria-label="B안 컴팩트 카드 스레드">
+      <div class="pane-label"><span class="pl-key">B</span><span class="pl-name">컴팩트 카드 스레드</span><span class="pl-desc">턴 = 하나의 톤 카드 · 패널은 내부 톤 섹션 · 고밀도</span></div>
+      <div class="topic v-b" data-scroller></div>
+    </section>
+    <section class="pane" data-pane="cur" aria-label="현재 UI 참고" hidden>
+      <div class="pane-label"><span class="pl-key cur">현재</span><span class="pl-name">현재 UI (참고)</span><span class="pl-desc" id="curLegend"></span></div>
+      <div class="topic v-cur" data-scroller></div>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</div>
+<script src="./app.js"></script>
+</body>
+</html>

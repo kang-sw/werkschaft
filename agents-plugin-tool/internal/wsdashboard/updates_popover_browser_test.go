@@ -1,0 +1,49 @@
+//go:build browser
+
+package wsdashboard
+
+import (
+	"context"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// TestUpdatesPopoverBrowser pins the harness CLI part of the unified Updates
+// popover: the header count covers only available updates, the Windows
+// stop-and-update runs only from an explicit click on the dry-run plan and
+// confirms exactly the planned external processes, failures render inline
+// and retry only through a fresh plan, manual and macOS rows copy their
+// command, and refresh and partial or failed loads render softly. Every
+// update route is faked in the browser, so nothing reaches the network or
+// stops anything. Uses a disposable fixture daemon, never the shared one;
+// UPDATES_SHOTS, when set, names a directory for the rev3 comparison
+// captures (live-{1100,420}-{dark,light}-{available,plan}.png).
+func TestUpdatesPopoverBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	wstestutil.RequirePlaywright(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	wsdevassets.Revert()
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Port = 0
+		o.LAN = false
+		o.bindHost = "127.0.0.1"
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/updates-popover.browser.cjs", f.base).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium updates popover acceptance: %v", err)
+	}
+}

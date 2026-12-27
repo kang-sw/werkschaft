@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsracegroup"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -27,6 +28,10 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			return nil, errors.New("exec.locked: mode must be run or hold")
 		}
 		mode = value
+	}
+	raceGroup, raceMax, err := lockedRaceGroup(args, mode)
+	if err != nil {
+		return nil, err
 	}
 	if mode == wslockremote.ModeHold {
 		if profile, _ := args["profile"].(string); profile == "" {
@@ -196,7 +201,38 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		Exclusive:    exclusive,
 		Priority:     priority,
 		JobBreakaway: jobBreakaway,
+		RaceGroup:    raceGroup,
+		RaceGroupMax: raceMax,
 	}, nil
+}
+
+// lockedRaceGroup validates the optional race_group envelope: a valid token,
+// run mode and async true. Only a present race_group reads the global sibling
+// cap; an invalid configured cap rejects the launch.
+func lockedRaceGroup(args map[string]any, mode string) (string, int, error) {
+	raw, present := args["race_group"]
+	if !present {
+		return "", 0, nil
+	}
+	group, ok := raw.(string)
+	if !ok {
+		return "", 0, errors.New("exec.locked: race_group must be a string")
+	}
+	if err := wsracegroup.ValidateToken(group); err != nil {
+		return "", 0, fmt.Errorf("exec.locked: %w", err)
+	}
+	if mode == wslockremote.ModeHold {
+		return "", 0, errors.New("exec.locked: race_group is not permitted with mode \"hold\"")
+	}
+	if !boolArgument(args["async"]) {
+		return "", 0, errors.New("exec.locked: race_group requires async: true")
+	}
+	configured, _ := wsconfig.GlobalOverride(wsconfig.Options{}, wsracegroup.ConfigKey)
+	limit, err := wsracegroup.ParseMaxSiblings(configured)
+	if err != nil {
+		return "", 0, fmt.Errorf("exec.locked: %w", err)
+	}
+	return group, limit, nil
 }
 
 // normalizeLockedReason collapses whitespace, control, and Unicode format runes
@@ -254,6 +290,12 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView, launch bool) {
 				fmt.Fprintf(b, "fetch_error: %s\n", v.FetchStatus.Error)
 			}
 		}
+	}
+	if v.RaceGroup != "" {
+		fmt.Fprintf(b, "race_group: %s\n", v.RaceGroup)
+	}
+	if v.RaceOutcome != "" {
+		fmt.Fprintf(b, "race_outcome: %s\n", v.RaceOutcome)
 	}
 	if v.LockNotice != "" {
 		fmt.Fprintf(b, "lock_notice: %s\n", v.LockNotice)

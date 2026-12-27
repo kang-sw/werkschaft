@@ -117,6 +117,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		}
 	}
 	stageTurnSettlement(&next, answer, now, answerInterim)
+	c.applyWSToolLossSettlement(&next)
 	settleActivityIfWaitsInactive(&next, now.UnixMilli(), waitsInactive)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	protectedRetained := false
@@ -152,6 +153,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	}
 	c.mu.Lock()
 	c.rec.Drained = next.Drained
+	c.rec.TurnPromptSeq, c.rec.WorkerTurn = next.TurnPromptSeq, next.WorkerTurn
 	c.rec.UnansweredInputs, c.rec.PendingCompaction = next.UnansweredInputs, next.PendingCompaction
 	c.rec.ActiveMs, c.rec.ActivityStartedAt, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.ActivityStartedAt, next.TurnStartedAt, next.TurnOpen
 	if next.isBoardSidecar() {
@@ -165,6 +167,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		c.rec.Queued = next.Queued
 	}
 	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
+	c.rec.WSToolLoss = next.WSToolLoss
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
 		c.rec.Queued, c.rec.Reports = next.Queued, next.Reports

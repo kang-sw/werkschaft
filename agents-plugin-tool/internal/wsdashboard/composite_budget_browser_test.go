@@ -198,11 +198,15 @@ func TestCompositeRetentionBrowser(t *testing.T) {
 // panel, open asks, a draft, hide/reveal and an A -> B -> A switch, all in one
 // shell with its session frame and doc frames. The script enforces the frozen
 // ceilings in testdata/composite-budget.json and fails with a report that
-// carries the observed values and the deployed identity.
+// carries the observed values and the deployed identity. On a busy host
+// (sampled 1-minute load above cores * measurement.busyLoadPerCore) an
+// optedInFrameMsPerWindow breach that is the run's only failure is reported
+// as a COMPOSITE-BUDGET WARN line instead ((4435)=a); this test re-logs it as
+// a busy-host caveat, which -v keeps visible on a passing run.
 //
 // Designated invocation (fails closed on missing prerequisites):
 //
-//	WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+//	WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright> go test -tags browser -count=1 -v -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
 //
 // The two profiles can outlast go test's default 10m alarm on a loaded host;
 // the script is stopped 30s before the test deadline so its report survives.
@@ -375,6 +379,11 @@ func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
+	for _, line := range strings.Split(string(out), "\n") {
+		if warn, ok := strings.CutPrefix(strings.TrimSpace(line), "COMPOSITE-BUDGET WARN "); ok {
+			t.Logf("busy-host caveat: %s", warn)
+		}
+	}
 	if err != nil {
 		t.Fatalf("composite accumulation budget gate: %v", err)
 	}

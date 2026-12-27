@@ -282,7 +282,7 @@ func (d *Daemon) transcriptAuditScan(ctx context.Context, sc transcriptScope, ba
 					return res, ErrTranscriptBadCursor
 				}
 			case newest:
-				p, err = sc.audit.ReadPage(ctx, sc.id, base)
+				p, err = readWholeHistory(ctx, sc.audit, sc.id, base)
 			default:
 				oldest, found, cut, oerr := auditOldest(ctx, sc.audit, sc.id, base)
 				if oerr != nil {
@@ -362,7 +362,7 @@ func (d *Daemon) transcriptCuts(ctx context.Context, sc transcriptScope) []trans
 	if sc.audit != nil {
 		q := transcriptAuditQuery(1024)
 		q.Kinds = []wsaudit.Kind{wsaudit.KindCompaction}
-		if p, err := sc.audit.ReadPage(ctx, sc.id, q); err == nil {
+		if p, err := readWholeHistory(ctx, sc.audit, sc.id, q); err == nil {
 			for _, ev := range p.Events {
 				auditCuts = append(auditCuts, transcriptCutMark{at: ev.At, id: auditEventID(&ev)})
 			}

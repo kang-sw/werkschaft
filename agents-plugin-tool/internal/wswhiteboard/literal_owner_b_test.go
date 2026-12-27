@@ -54,12 +54,12 @@ func TestLiteralOwnerBStructuralReadingAndGuidance(t *testing.T) {
 		name, input string
 		guidance    bool
 	}{
-		{"clean-legacy-split", "<wb:topic name=\"t\"><wb:panel recap=\"a\">a `</wb:panel><wb:panel recap=\"b\">b `</wb:panel></wb:topic>", false},
-		{"own-close-example", "<wb:topic name=\"t\"><wb:panel recap=\"r\">`</wb:panel>` tail</wb:panel></wb:topic>", true},
-		{"fatal-structure", "<wb:topic name=\"t\"><wb:panel recap=\"r\">`</wb:panel>`<wb:panel recap='", true},
-		{"unrelated-later-problem", "<wb:topic name=\"t\"><wb:panel recap=\"a\">a `</wb:panel><wb:panel recap=\"b\">b `</wb:panel></wb:topic><wb:unknown/>", false},
-		{"CDATA-own-close", "<wb:topic name=\"t\"><wb:panel recap=\"r\">`<![CDATA[</wb:panel>]]>`</wb:panel></wb:topic>", false},
-		{"raw-own-close", "<wb:topic name=\"t\"><wb:panel recap=\"r\">`<wb:raw></wb:panel></wb:raw>`</wb:panel></wb:topic>", false},
+		{"clean-legacy-split", "<wb:topic name=\"t\"><wb:panel title=\"a\">a `</wb:panel><wb:panel title=\"b\">b `</wb:panel></wb:topic>", false},
+		{"own-close-example", "<wb:topic name=\"t\"><wb:panel title=\"r\">`</wb:panel>` tail</wb:panel></wb:topic>", true},
+		{"fatal-structure", "<wb:topic name=\"t\"><wb:panel title=\"r\">`</wb:panel>`<wb:panel title='", true},
+		{"unrelated-later-problem", "<wb:topic name=\"t\"><wb:panel title=\"a\">a `</wb:panel><wb:panel title=\"b\">b `</wb:panel></wb:topic><wb:unknown/>", false},
+		{"CDATA-own-close", "<wb:topic name=\"t\"><wb:panel title=\"r\">`<![CDATA[</wb:panel>]]>`</wb:panel></wb:topic>", false},
+		{"raw-own-close", "<wb:topic name=\"t\"><wb:panel title=\"r\">`<wb:raw></wb:panel></wb:raw>`</wb:panel></wb:topic>", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g0 := grammar
@@ -88,7 +88,7 @@ func TestLiteralOwnerBStructuralReadingAndGuidance(t *testing.T) {
 }
 
 func TestLiteralOwnerBCDATASplitAndLocalWrapperStayInert(t *testing.T) {
-	input := "<wb:topic name=\"t\"><wb:panel name=\"p\" recap=\"r\">`<wb:change/>` <![CDATA[A]]]]><![CDATA[>B </wb:panel>]]></wb:panel></wb:topic>"
+	input := "<wb:topic name=\"t\"><wb:panel name=\"p\" title=\"r\">`<wb:change/>` <![CDATA[A]]]]><![CDATA[>B </wb:panel>]]></wb:panel></wb:topic>"
 	for _, ordered := range []bool{false, true} {
 		p := &problems{}
 		var got []command

@@ -105,9 +105,14 @@ for (const address of [base, updates]) {
 
     const hash = () => frame.locator('#r-panels').getAttribute('data-h');
     const waitHash = h => frame.waitForFunction(h => document.getElementById('r-panels').getAttribute('data-h') !== h, h);
+    const post = async (op, value) => {
+      const url = updates + '?' + new URLSearchParams({ op, value });
+      const { status } = await fetch(url);
+      assert.equal(status, 204, 'HTTP ' + status + ' from ' + url);
+    };
     const update = async (op, value) => {
       const count = events.length;
-      assert.equal((await fetch(updates + '?' + new URLSearchParams({ op, value: value || '' }))).status, 204);
+      await post(op, value || '');
       await eventually(() => events.length > count, op + ' event');
       return events.slice(count);
     };
@@ -137,7 +142,7 @@ for (const address of [base, updates]) {
       agenda.scrollTop = 85; todo.scrollTop = 60; summary.focus({ preventScroll: true });
       window.panelRefs = { agenda, todo, todoChild: todo.querySelector('li'), tickets: document.getElementById('p-tickets'),
         entries: document.getElementById('r-entries').firstElementChild, board: document.getElementById('r-board').firstElementChild,
-        frames: Array.from(document.querySelectorAll('iframe.doc-frame')), sheet: document.getElementById('drsheet'),
+        frames: Array.from(document.querySelectorAll('iframe.doc-frame')),
         agendaTop: agenda.scrollTop, todoTop: todo.scrollTop, agendaY: agenda.getBoundingClientRect().top };
       panelRefs.windows = panelRefs.frames.map(n => n.contentWindow);
       window.panelFrameLoads = 0;
@@ -156,7 +161,7 @@ for (const address of [base, updates]) {
         scroll: agenda.scrollTop === panelRefs.agendaTop, siblingScroll: panelRefs.todo.scrollTop === panelRefs.todoTop,
         geometry: agenda.getBoundingClientRect().top === panelRefs.agendaY,
         nativeOpen: Array.from(document.querySelectorAll('#r-panels > details.panel')).every(n => n.open),
-        pageKept: panelRefs.entries.isConnected && panelRefs.board.isConnected && panelRefs.sheet.isConnected,
+        pageKept: panelRefs.entries.isConnected && panelRefs.board.isConnected,
         framesKept: panelRefs.frames.length > 0 && panelFrameLoads === 0 && panelRefs.frames.every((n, i) => n.isConnected && n.contentWindow === panelRefs.windows[i]) };
     }), { agendaReplaced: true, todoKept: true, descendantKept: true, ticketsKept: true, openFold: true, closedFold: true, focus: true,
       scroll: true, siblingScroll: true, geometry: true, nativeOpen: true, pageKept: true, framesKept: true });
@@ -192,7 +197,7 @@ for (const address of [base, updates]) {
     // cd1c99614: a cached (hidden) frame stops its main stream, so no event
     // arrives while hidden; daemon state accumulates and the frame resyncs
     // from the full snapshot when shown again.
-    const quiet = async (op, value) => assert.equal((await fetch(updates + '?' + new URLSearchParams({ op, value }))).status, 204);
+    const quiet = post;
     const hiddenStart = events.length;
     await quiet('agenda', 'hidden agenda');
     await quiet('todo', 'hidden task');

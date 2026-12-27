@@ -574,9 +574,9 @@ func TestFSGlobDepthPruning(t *testing.T) {
 	}
 }
 
-// Raw fs.grep is unchanged by the kind surface: an absent or null kind and
-// an ignored match_in give byte-identical text and JSON with the 100-match
-// default page, and never reach the code index.
+// Raw fs.grep is unchanged by the code.symbols split: an absent or null kind
+// gives byte-identical text and JSON with the 100-match default page, and
+// never reaches the code index.
 func TestFSGrepRawModeUnchangedWithoutKind(t *testing.T) {
 	t.Parallel()
 	fx := newParallelFSFixture(t, "codex")
@@ -590,7 +590,7 @@ func TestFSGrepRawModeUnchangedWithoutKind(t *testing.T) {
 
 	for _, format := range []string{"text", "json"} {
 		var replies []string
-		for _, extra := range []map[string]any{{}, {"kind": nil}, {"match_in": "all"}, {"kind": nil, "match_in": "signature"}} {
+		for _, extra := range []map[string]any{{}, {"kind": nil}, {"kind": nil, "match_in": nil}} {
 			args := map[string]any{"path": ".", "pattern": "needle", "format": format}
 			for k, v := range extra {
 				args[k] = v

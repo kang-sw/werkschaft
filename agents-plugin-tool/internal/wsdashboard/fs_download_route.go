@@ -108,7 +108,7 @@ func lanSecretName(root, path string) bool {
 			return true
 		}
 		switch p {
-		case ".netrc", ".npmrc", ".pypirc", ".htpasswd", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", "secret-keyring.json":
+		case ".netrc", ".npmrc", ".pypirc", ".htpasswd", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", "secret-keyring.json", "http-auth.json", "http-auth.json.staged":
 			return true
 		}
 		switch filepath.Ext(p) {

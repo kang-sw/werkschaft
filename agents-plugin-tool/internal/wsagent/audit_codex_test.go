@@ -50,6 +50,7 @@ func TestCodexAuditCapturesEveryKindFromRecordings(t *testing.T) {
 		}
 	}
 	calls := map[string]bool{}
+	accepted := 0
 	for _, ev := range evs {
 		if err := ev.Validate(); err != nil {
 			t.Fatalf("%+v: %v", ev, err)
@@ -57,11 +58,24 @@ func TestCodexAuditCapturesEveryKindFromRecordings(t *testing.T) {
 		if ev.Harness != BackendCodex {
 			t.Fatalf("harness = %q", ev.Harness)
 		}
-		// Decision 7: the app-server stream reports per-request usage
-		// (thread/tokenUsage/updated) but no model request ID, so no event
-		// carries meta.request.
-		if _, ok := ev.Meta[wsaudit.MetaRequest]; ok {
-			t.Fatalf("codex event carries a request without a request ID: %+v", ev)
+		// The stream names no request, so only tool calls (provisional, no
+		// context size) and accepted usage reports carry a synthetic one.
+		req, ok := ev.Meta[wsaudit.MetaRequest].(map[string]any)
+		switch {
+		case ev.Kind == wsaudit.KindToolCall:
+			if !ok || req["id"] == "" || req["ctx"] != nil {
+				t.Fatalf("tool call request = %+v", ev)
+			}
+		case ev.Subkind == "thread/tokenUsage/updated":
+			// Zero-input and repeated reports carry none.
+			if ok {
+				if ctx, _ := req["ctx"].(int64); ctx <= 0 || req["id"] == "" {
+					t.Fatalf("usage request = %+v", ev)
+				}
+				accepted++
+			}
+		case ok:
+			t.Fatalf("unexpected request on %+v", ev)
 		}
 		if ev.Kind == wsaudit.KindToolCall {
 			if ev.CallID == "" || ev.Subkind == "" {
@@ -69,6 +83,9 @@ func TestCodexAuditCapturesEveryKindFromRecordings(t *testing.T) {
 			}
 			calls[ev.CallID] = true
 		}
+	}
+	if accepted == 0 {
+		t.Error("no usage report carries a request")
 	}
 	for _, ev := range find(evs, ofKind(wsaudit.KindToolResult)) {
 		if !calls[ev.CallID] {

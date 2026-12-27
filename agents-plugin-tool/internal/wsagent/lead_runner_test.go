@@ -233,6 +233,7 @@ const leadManualOnly = "At session start, call the workflow_manual tool with thi
 func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	t.Parallel()
 	h := newLeadHarness(t)
+	h.whiteboardDefault = true
 	manual := &leadManualRender{text: "\n# Workflow Manual\n\n## Session Key\nrendered\n\n"}
 	h.opts.LeadManual = manual.render
 	const sessionState = "## Session State\n\n### Todos\n- [ ] {first} Deliver first-turn state"
@@ -261,7 +262,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 		}
 	}
 	check(h.holders.spawned(holder).Argv, true)
-	if got, want := h.userInputs(holder), []string{sessionState + "\n\n" + h.envelope("one")}; !slices.Equal(got, want) {
+	if got, want := h.userInputs(holder), []string{sessionState + "\n\n" + h.envelope("one") + "\n\n" + ambientBlock(whiteboardFirstDirective)}; !slices.Equal(got, want) {
 		t.Fatalf("first input = %q, want %q", got, want)
 	}
 	calls := manual.list()
@@ -271,8 +272,11 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)
-	if h.record(id).WhiteboardOnly {
-		t.Fatal("plain user input must clear whiteboard-only mode")
+	if !h.record(id).WhiteboardOnly {
+		t.Fatal("plain user input must not clear whiteboard-only mode")
+	}
+	if _, err := h.runner.SetWhiteboardOnly(id, false); err != nil {
+		t.Fatal(err)
 	}
 	h.restart()
 	if h.record(id).WhiteboardOnly {
@@ -283,7 +287,7 @@ func TestClaudeLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	}
 	h.send(id, "two")
 	eventually(t, "the second message", func() bool { return len(h.userInputs(holder)) == 2 })
-	if got := h.userInputs(holder)[1]; got != h.envelope("two") {
+	if got := h.userInputs(holder)[1]; got != withRejoinPosture(h.envelope("two")) {
 		t.Fatalf("second input repeated startup state: %q", got)
 	}
 	if n := len(manual.list()); n != 1 {
@@ -321,6 +325,7 @@ func TestLeadPromptWithoutAManualKeepsTheKeySentence(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newLeadHarness(t)
+			h.whiteboardDefault = true
 			h.opts.LeadManual = manual.render
 			h.start()
 			id, holder := h.runLead("one")
@@ -692,7 +697,7 @@ func TestLeadMailWaitsForTheRejoin(t *testing.T) {
 	}
 	h.holders.out(holder, replyLine("u1", "first"), resultLine(), stateLine(HarnessIdle))
 	eventually(t, "the mail turn", func() bool {
-		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), "From a@x: ping\n\nFrom b@x: more"})
+		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), withRejoinPosture("From a@x: ping\n\nFrom b@x: more")})
 	})
 	if h.holders.opCount("launch") != 1 || h.holders.opCount("spawn") != 1 || h.holders.opCount("stop") != 0 {
 		t.Fatalf("the session keeps its one process: %v", h.holders.opList())

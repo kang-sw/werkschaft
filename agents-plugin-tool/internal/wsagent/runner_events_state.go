@@ -245,6 +245,25 @@ func (c *conv) closeIfPermitted(done func() bool) (bool, error) {
 // runs in the loop.
 func (c *conv) closeIf(done func() bool) bool {
 	selection := c.r.permissionSlot(c.rec.ReplyID, c.dir)
+	if wl := c.rec.WSToolLoss; wl != nil && wl.Mail != nil {
+		// A refused close must leave the recovery untouched.
+		if done != nil {
+			selection.admission.Lock()
+			c.wmu.Lock()
+			c.mu.Lock()
+			permitted := done()
+			c.mu.Unlock()
+			c.wmu.Unlock()
+			selection.admission.Unlock()
+			if !permitted {
+				return false
+			}
+		}
+		// Before the new open generation, which would refuse the held report.
+		if !c.deliverHeldWSToolLossMail() && done != nil {
+			return false
+		}
+	}
 	selection.admission.Lock()
 	c.wmu.Lock()
 	c.mu.Lock()
@@ -260,11 +279,12 @@ func (c *conv) closeIf(done func() bool) bool {
 	c.rec.ClosedAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 	// The completion fence (AdmitCompletion): a notice admitted under an
 	// earlier generation never reaches the conversation again, revived or not.
+	_, reported := c.reportedMarkLocked()
 	c.rec.OpenGen++
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = nil
 	c.rec.UnansweredInputs = nil
-	c.closed = true
+	c.closed, c.reported.closed = true, reported
 	c.syncStateLocked()
 	rec := c.rec
 	c.mu.Unlock()

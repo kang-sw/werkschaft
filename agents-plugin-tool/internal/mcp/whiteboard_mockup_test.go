@@ -28,7 +28,7 @@ func TestWhiteboardMockupPrunedBundleRerendersFallbackOnRefresh(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mockDir, "index.html"), []byte(`<!DOCTYPE html><html><body><h1>Prune</h1></body></html>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.update(t, `<wb:topic name="Old"><wb:panel name="shot" recap="Pruned mockup" src="ai-docs/assets/mockups/261126/prune/index.html" /><wb:close result="done"/></wb:topic>`+
+	f.update(t, `<wb:topic name="Old"><wb:panel name="shot" title="Pruned mockup" src="ai-docs/assets/mockups/261126/prune/index.html" /><wb:close result="done"/></wb:topic>`+
 		`<wb:topic name="Live"><wb:log>keeps its memo unit</wb:log></wb:topic>`)
 
 	src := NewDashboardSessionSource(f.s.sessions.boards)
@@ -88,7 +88,7 @@ func TestWhiteboardMockupEndToEndMCPAndDashboardSource(t *testing.T) {
 
 	resp := f.call(t, "whiteboard.update", map[string]any{
 		"session_key": f.key,
-		"commands":    `<wb:topic name="Design"><wb:panel name="e2e" recap="E2E mockup" src="ai-docs/assets/mockups/261126/e2e/index.html" /></wb:topic>`,
+		"commands":    `<wb:topic name="Design"><wb:panel name="e2e" title="E2E mockup" src="ai-docs/assets/mockups/261126/e2e/index.html" /></wb:topic>`,
 	})
 	if isToolError(resp) {
 		t.Fatalf("whiteboard.update failed: %s", toolText(t, resp))

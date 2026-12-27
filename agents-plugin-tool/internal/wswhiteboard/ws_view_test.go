@@ -743,7 +743,7 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
 
 	// Path 1: <wb:raw><ws:view>...</ws:view></wb:raw> -> Apply -> renderPanel
 	st := &State{}
-	mustApply(t, st, `<wb:topic name="t"><wb:panel name="p" recap="r"><wb:raw>`+"\n"+source+"\n"+`</wb:raw></wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel name="p" title="r"><wb:raw>`+"\n"+source+"\n"+`</wb:raw></wb:panel></wb:topic>`)
 	if len(st.Topics) != 1 || len(st.Topics[0].Entries) == 0 || st.Topics[0].Entries[0].Kind != EntryPanel {
 		t.Fatalf("unexpected state: %+v", st.Topics)
 	}

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -183,7 +182,7 @@ func TestBoardSidecarProcesslessAdvisory(t *testing.T) {
 			t.Fatal(err)
 		}
 		var input string
-		c.do(func() { input = c.turnInput("wake", false); c.passive.ack(c.passiveTook) })
+		c.do(func() { input = c.turnInput("wake"); c.passive.ack(c.passiveTook) })
 		if strings.Count(input, boardAdvisory(on)) != 1 || strings.Contains(input, boardAdvisory(!on)) || c.passive.advisoryPending() {
 			t.Fatalf("wrong one-shot guidance on toggle %v: %q", on, input)
 		}
@@ -263,7 +262,7 @@ func TestBoardSidecarIdleRefresh(t *testing.T) {
 			return err == nil && state.Status == StatusIdle, string(state.Status)
 		})
 		var reminder string
-		c.do(func() { reminder = c.turnInput("wake", false); c.passive.ack(c.passiveTook) })
+		c.do(func() { reminder = c.turnInput("wake"); c.passive.ack(c.passiveTook) })
 		if strings.Count(reminder, boardAdvisory(on)) != 1 || strings.Contains(reminder, boardAdvisory(!on)) {
 			t.Errorf("new no-write reminder after toggle %v: %q", on, reminder)
 		}
@@ -283,9 +282,9 @@ func TestBoardSidecarAmbient(t *testing.T) {
 					t.Fatalf("unexpected guidance: %q", got)
 				}
 			}
-			check(c.turnInput("input", true))
+			check(c.turnInput("input"))
 			c.compactionAmbientSettled(true)
-			check(c.steerWithDirective("steer", []wsinbox.Record{{Entry: wsinbox.Entry{EventID: "event"}}}))
+			check(c.steerWithDirective("steer"))
 			if c.r.durableProcess(backend) {
 				return
 			}

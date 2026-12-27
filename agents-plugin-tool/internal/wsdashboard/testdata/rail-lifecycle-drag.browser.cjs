@@ -201,9 +201,9 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     const childClose = await menuClose('kidrow');
     const childArchive = menu.locator('.spact.archive-child');
     assert.ok(await childArchive.isDisabled());
-    const reason = await childArchive.getAttribute('title');
+    const reason = await childArchive.locator('.gs').textContent();
     assert.match(reason, /Only hosted lead sessions.*Children stay attached/);
-    assert.equal(await childArchive.getAttribute('aria-description'), reason);
+    assert.equal(await childArchive.getAttribute('aria-describedby'), await childArchive.locator('.gs').getAttribute('id'));
     await childArchive.locator('.gs').waitFor();
     assert.equal(await childArchive.locator('.gs').innerText(), reason);
     await capture(page, 'child-archive-reason');
@@ -215,7 +215,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     assert.ok(await page.locator(row('kidrow') + ' .rl').evaluate(el => el === document.activeElement));
 
     const parentClose = await menuClose('kidsrow');
-    assert.match(await menu.locator('.spact[data-hidden="false"]').getAttribute('title'), /Parent Lead.*Children stay attached/);
+    assert.match(await menu.locator('.spact[data-hidden="false"] .gs').textContent(), /Parent Lead.*Children stay attached/);
     await parentClose.click();
     await preview(page, plans.kidsrow);
     await capture(page, 'parent-confirm');

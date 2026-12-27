@@ -87,7 +87,7 @@ func TestReplyStructureApply(t *testing.T) {
 		{"blockquote reply", replyXML("", "> quoted answer\n\nSupporting sentence."), "a", "> quoted answer\n\nSupporting sentence.", "reply", 1},
 		{"fenced code reply", replyXML("", "```go\nfmt.Println(1)\n```"), "a", "```go\nfmt.Println(1)\n```", "reply", 1},
 		{"long multi-reason reply", replyXML("", strings.Repeat("word ", 120)+"\n\n- one\n- two"), "a", strings.Repeat("word ", 120) + "\n\n- one\n- two", "reply", 1},
-		{"structured panel", panelXML("a", "Recap", blocky), "a", blocky, "panel", 0},
+		{"structured panel", panelXML("a", "Recap", blocky) + recapGroupXML("a", "r"), "a", blocky, "panel", 0},
 		{"long inline log", logXML("a", "**status** "+strings.Repeat("a", 600)), "a", "**status** " + strings.Repeat("a", 600), "log", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,6 +248,7 @@ func TestReplyStructureWarningsNotStarvedByViewWarningsInOneApply(t *testing.T) 
 		commands.WriteString("<wb:reply>" + long + "</wb:reply>")
 	}
 	commands.WriteString(`</wb:topic>`)
+	commands.WriteString(recapGroupXML("diagrams", "r"))
 
 	st := &State{}
 	out := mustApply(t, st, commands.String())

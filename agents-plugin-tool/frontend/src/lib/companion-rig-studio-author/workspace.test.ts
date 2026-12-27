@@ -201,6 +201,17 @@ test("new agent draft PUT refreshes compiled duration/loop and preserves submitt
   assert.equal(f.workspace.buildPayload(item).entry.duration_s, 2, "loop range extends inferred duration");
 });
 
+test("v2 PUT entry drops catalog-derived kind/file and keeps unknown fields", async () => {
+  const f = await fixture();
+  const item = f.get();
+  item.rawEntry = { key: "hips", kind: "clip-v2", file: "clips-v2/hips.clip2.json", future: { keep: true } };
+  const { entry } = f.workspace.buildPayload(item);
+  assert.equal("kind" in entry, false);
+  assert.equal("file" in entry, false);
+  assert.deepEqual(entry.future, { keep: true });
+  assert.equal(item.rawEntry.kind, "clip-v2", "the studio's own catalog copy is left alone");
+});
+
 test("v1 restore stays manual; v2 autosave excludes legacy/calibration while before-chat drains all", async () => {
   const f = await fixture();
   const legacy = { key: "legacy", kind: "clip", clip: null, v2Asset: null, dirty: true };

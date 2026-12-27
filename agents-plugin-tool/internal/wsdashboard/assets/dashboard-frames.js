@@ -131,6 +131,7 @@
       if (p.wbGrow) f.wbGrow = true;
       if (isMockup && mockupObserver) mockupObserver.unobserve(p);
       if (p.parentNode) p.parentNode.replaceChild(f, p);
+      frameUnband(p);
       convoFrameSwap(p, f);
       if (window.WsPanelCard) window.WsPanelCard.frameLifecycle(f, false);
       if (isMockup) trackMockup(f);
@@ -188,7 +189,9 @@
       while (mountList.length && performance.now() - t < 8) {
         var p = mountList.shift();
         if (frameShown(p) && frameNear(p)) { mountFrame(p); jCount++; }
-        else boardLandingRetire(p);
+        // A frame awaiting its own first band report (frameOwnNear) stays
+        // pending for the landing; that report mounts or retires it.
+        else if (!(p.wbFrameBand && p.wbFrameNear === undefined)) boardLandingRetire(p);
       }
       mountTask = mountList.length > 0;
       if (mountTask) mountTimer = setTimeout(mountSlice, 0);
@@ -226,10 +229,39 @@
     // the viewport NEAR band below, plus the anchor card and its two
     // neighbors each side (a frame mounted later, inside a part
     // content-visibility already skips, reports no height until seen).
-    if (window.WsBoardVirtual && window.WsBoardVirtual.isNear && window.WsBoardVirtual.isNear(t, 2)) return true;
+    if (window.WsBoardVirtual && window.WsBoardVirtual.isNear && window.WsBoardVirtual.isNear(t, 2)) return frameOwnNear(f, t);
     bandTopic(t);
     var near = t.wbNear !== undefined ? t.wbNear : topicNear[t.getAttribute("data-topic")] === true;
-    return near;
+    return near && frameOwnNear(f, t);
+  }
+  // frameOwnNear: a document frame of a near topic mounts only inside its
+  // own NEAR band too. Every latest panel of an open topic is open, so a
+  // tall topic would otherwise mount all its frames at once. The placeholder
+  // is watched on first ask and dropped once mounted or disconnected; until
+  // its first report it counts as far, and that report mounts it (paced).
+  // Unmounting stays the topic's FAR band (unmountFrames).
+  function frameOwnNear(f, t) {
+    if (f.tagName === "IFRAME" || !f.hasAttribute("data-srcdoc")) return true;
+    if (!f.wbFrameBand) f.wbFrameBand = window.wbHistory.watch(f, { margin: NEAR, onChange: function (r) { frameBand(f, t, r); } });
+    return f.wbFrameNear === true;
+  }
+  function frameUnband(f) {
+    if (!f.wbFrameBand) return;
+    f.wbFrameBand.unwatch(); f.wbFrameBand = null;
+    delete f.wbFrameNear;
+  }
+  function frameBand(f, t, r) {
+    if (!f.isConnected || f.tagName === "IFRAME") { frameUnband(f); boardLandingRetire(f); return; }
+    var was = f.wbFrameNear;
+    f.wbFrameNear = r.visible && !!r.rect && !!(r.rect.width || r.rect.height);
+    if (!f.wbFrameNear) { if (was === undefined) boardLandingRetire(f); return; }
+    if (typeof WsPanelFreeze !== "undefined" && WsPanelFreeze.defer(t, "topicBand:" + (t.getAttribute("data-topic") || ""), function () { topicProject(t); })) return;
+    if (shHidden || (typeof shStaged !== "undefined" && shStaged)) return;
+    // One observer callback reports a whole batch of placeholders: queue
+    // each and arm the shared slice in its own task, so the batch shares
+    // the per-task budget instead of mounting every frame now.
+    mountList.push(f);
+    if (!mountTask) { mountTask = true; mountTimer = setTimeout(mountSlice, 0); }
   }
   // bandBoard puts the board's topic sections under root (root itself
   // included) under the bands, once each; frameNear bands a topic it meets
@@ -248,19 +280,22 @@
   // (frameGraft) and lays it out in full; the bandBoard after the graft
   // watches it again.
   var cvPending = [], cvFrame = 0;
+  // The open asks (.wb-asks) and their client-only jump bar (.wb-pg-bar,
+  // pill-pager.js, which sticks to the scroller) are never cv-managed.
+  function cvSkip(c) { return c.classList.contains("wb-asks") || c.classList.contains("wb-pg-bar"); }
   function cvFlush() {
     cvFrame = 0;
     var nodes = cvPending;
     cvPending = [];
     for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i] && nodes[i].isConnected && !nodes[i].classList.contains("wb-asks")) nodes[i].setAttribute("data-wbcv", "");
+      if (nodes[i] && nodes[i].isConnected && !cvSkip(nodes[i])) nodes[i].setAttribute("data-wbcv", "");
     }
   }
   var cvRO = window.ResizeObserver ? new ResizeObserver(function (list) {
     list.forEach(function (e) {
       if (!e.contentRect.height || cvHeld(e.target)) return;
       cvRO.unobserve(e.target);
-      if (e.target.classList.contains("wb-asks")) return;
+      if (cvSkip(e.target)) return;
       if (typeof requestAnimationFrame !== "function") { e.target.setAttribute("data-wbcv", ""); return; }
       cvPending.push(e.target);
     });
@@ -271,7 +306,7 @@
   function cvWatch(t) {
     if (!cvRO) return;
     Array.prototype.forEach.call(t.children, function (c) {
-      if (c.classList.contains("wb-asks")) { c.removeAttribute("data-wbcv"); return; }
+      if (cvSkip(c)) { c.removeAttribute("data-wbcv"); return; }
       if (!c.classList.contains("tophead") && !c.hasAttribute("data-wbcv")) cvRO.observe(c);
     });
   }
@@ -378,6 +413,9 @@
       t.wbBand.forEach(function (handle) { handle.unwatch(); });
       t.wbBand = null;
     });
+    // Placeholder bands go with their topics' (a removed placeholder's
+    // band leaves with the view kit's sweep or reset).
+    q("div.doc-frame[data-srcdoc]").forEach(frameUnband);
 
     // Clear the cap as a unit before retiring landing candidates. Releasing
     // the last landing lease must not schedule another eviction pass.

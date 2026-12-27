@@ -140,7 +140,9 @@ async function hold(scope, selector, { key, ready, duration = 500, progress } = 
   assert.equal(timing.state, 'holding', selector);
   assert.equal(timing.duration, duration + 'ms');
   if (!timing.reduced) {
-    assert.equal(timing.animation, selector === '#wbonly' || selector.includes('whiteboardOnly') ? 'd-hold-bar' : 'd-hold-progress');
+    // Session Controls rows fill a bar; every other control keeps the shared fill.
+    const bar = selector === '#wbonly' || /whiteboard(Only|Sidecar)/.test(selector);
+    assert.equal(timing.animation, bar ? 'd-hold-bar' : 'd-hold-progress');
     assert.equal(timing.seconds, duration / 1000 + 's');
   }
   if (progress && process.env.WS_HOLD_SHOTS) {

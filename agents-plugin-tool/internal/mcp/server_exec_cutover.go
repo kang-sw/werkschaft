@@ -18,11 +18,11 @@ import (
 // launch and reader names stay callable everywhere but are never listed.
 var cutoverExecTools = []string{"exec.locked", "exec.run", "exec.shell", "exec.stop", "exec.tail", "exec.list", "exec.write"}
 
-// fsReadToolNames are the read-only fs.* tools offered to cutover sessions
-// whose backend supplies this read surface.
-var fsReadToolNames = []string{"fs.read", "fs.grep", "fs.list", "fs.glob"}
+// fsReadToolNames are the read-only fs.* tools, plus code.symbols, offered to
+// cutover sessions whose backend supplies this read surface.
+var fsReadToolNames = []string{"fs.read", "fs.grep", "fs.list", "fs.glob", "code.symbols"}
 
-// isFSReadTool reports whether name is one of the fs.* read tools.
+// isFSReadTool reports whether name is one of the fs.* read tools or code.symbols.
 func isFSReadTool(name string) bool { return slices.Contains(fsReadToolNames, name) }
 
 var errNoFSReadTools = errors.New("direct file reads require a dashboard-hosted session with daemon read tools enabled; use ws/do on a code-mode connection or your harness's file tools")

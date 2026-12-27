@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
@@ -42,7 +43,9 @@ const (
 	maxExtractSymbols         = 20_000
 	maxSigBytes               = 240
 	maxNameBytes              = 200
-	maxDocSiblings            = 512
+	// maxFieldsBytes caps a type's Meta["fields"] member preview.
+	maxFieldsBytes = 240
+	maxDocSiblings = 512
 )
 
 var (
@@ -62,10 +65,13 @@ var extractSkipGrammars = map[string]bool{
 // inclusive one-based line spans, ordered by start line with owners before
 // members. Tier 1 rows come from error-free definition nodes; definitions
 // touching a parse error, and keyword-led fragments inside ERROR gaps, are
-// Tier 2 candidates. hasError
-// reports a parse error, an early parse stop, or an extraction bound that left
-// the list incomplete. Panics in parsing, traversal, or release become errors.
-// The returned strings and maps never alias data or parser memory.
+// Tier 2 candidates. A C/C++ parse with errors is retried once with export
+// and calling-convention macros blanked (cppMaskedRetry); the retry's tree
+// replaces the first only when it has strictly fewer ERROR nodes. hasError
+// reports a parse error in the tree used, an early parse stop, or an
+// extraction bound that left the list incomplete. Panics in parsing,
+// traversal, or release become errors. The returned strings and maps never
+// alias data or parser memory.
 func extract(lang string, language *gotreesitter.Language, data []byte) (symbols []Symbol, hasError bool, err error) {
 	if language == nil {
 		return nil, false, fmt.Errorf("extract %s: %w", lang, errExtractNoLang)
@@ -76,28 +82,39 @@ func extract(lang string, language *gotreesitter.Language, data []byte) (symbols
 	if extractSkipGrammars[lang] {
 		return nil, false, nil
 	}
+	var tree *gotreesitter.Tree
 	defer func() {
 		if r := recover(); r != nil {
 			symbols, hasError, err = nil, true, fmt.Errorf("extract %s: panic: %v", lang, r)
 		}
 	}()
-	parser := gotreesitter.NewParser(language)
-	parser.SetMemoryBudgetBytes(extractParseMemoryBytes)
-	parser.SetTimeoutMicros(extractParseTimeoutMicros)
-	tree, err := parser.Parse(data)
+	// Runs before the recover above, so a release panic also becomes an error.
+	defer func() {
+		if tree != nil {
+			tree.Release()
+		}
+	}()
+	memory, timeout := extractParseBudget(lang, false)
+	tree, err = parseWithBudget(language, data, memory, timeout)
 	if err != nil {
 		return nil, true, fmt.Errorf("extract %s: parse: %w", lang, err)
 	}
 	if tree == nil {
 		return nil, true, fmt.Errorf("extract %s: parse returned no tree", lang)
 	}
-	defer tree.Release()
 	root := tree.RootNode()
 	if root == nil {
 		return nil, true, fmt.Errorf("extract %s: parse returned no root", lang)
 	}
 	stopped := tree.ParseStoppedEarly()
 	x := &extractor{lang: lang, language: language, src: data}
+	if isCFamily(lang) && !stopped && (root.HasError() || root.IsError()) {
+		if masked, ok := x.cppMaskedRetry(root); ok {
+			tree.Release()
+			tree = masked
+			root = tree.RootNode()
+		}
+	}
 	x.visit(root, scope{})
 	// A gap's token candidates are emitted after its structured definitions.
 	sort.SliceStable(x.out, func(i, j int) bool { return x.out[i].Start < x.out[j].Start })
@@ -109,6 +126,28 @@ func extract(lang string, language *gotreesitter.Language, data []byte) (symbols
 	return x.out, stopped || x.truncated || root.HasError() || root.IsError(), nil
 }
 
+// extractParseBudget returns the parser memory budget and backstop timeout
+// for one parse of lang. C and C++ get a shorter backstop, and their
+// macro-masked retry a smaller budget, since the retry is a second parse of
+// the same bytes.
+func extractParseBudget(lang string, maskedRetry bool) (memoryBytes int64, timeoutMicros uint64) {
+	switch {
+	case isCFamily(lang) && maskedRetry:
+		return cppMaskedParseMemoryBytes, cppMaskedParseTimeoutMicros
+	case isCFamily(lang):
+		return extractParseMemoryBytes, cppParseTimeoutMicros
+	default:
+		return extractParseMemoryBytes, extractParseTimeoutMicros
+	}
+}
+
+func parseWithBudget(language *gotreesitter.Language, data []byte, memoryBytes int64, timeoutMicros uint64) (*gotreesitter.Tree, error) {
+	parser := gotreesitter.NewParser(language)
+	parser.SetMemoryBudgetBytes(memoryBytes)
+	parser.SetTimeoutMicros(timeoutMicros)
+	return parser.Parse(data)
+}
+
 type extractor struct {
 	lang      string
 	language  *gotreesitter.Language
@@ -116,6 +155,12 @@ type extractor struct {
 	out       []Symbol
 	visited   int
 	truncated bool
+	// masks are the byte ranges blanked by an accepted C/C++ macro-masked
+	// retry, ascending; the tree was parsed from the masked copy while src
+	// keeps the original bytes at identical offsets.
+	masks []byteRange
+	// content caches cppContentSpan(src) for C/C++ guard checks.
+	content *byteRange
 }
 
 // scope is the traversal context handed to children by value.
@@ -124,7 +169,10 @@ type scope struct {
 	class  bool   // direct function children are methods
 	inFunc bool   // inside a function or test body: locals are skipped
 	err    bool   // inside an ERROR node: every definition is a candidate
-	depth  int
+	// guarded is inside a root-level C/C++ header-guard ERROR whose error
+	// alone does not demote its clean definitions.
+	guarded bool
+	depth   int
 }
 
 func (s scope) child() scope {
@@ -167,6 +215,8 @@ func (x *extractor) visit(n *gotreesitter.Node, s scope) {
 		x.visitJS(n, s)
 	case "python":
 		x.visitPython(n, s)
+	case "c", "cpp":
+		x.visitCpp(n, s)
 	default:
 		x.visitGeneric(n, s)
 	}
@@ -185,6 +235,10 @@ func (x *extractor) visitChildren(n *gotreesitter.Node, s scope) {
 // visitError visits a parse gap's structured children as candidates, then
 // scans its tokens for keyword-led definitions they missed.
 func (x *extractor) visitError(n *gotreesitter.Node, s scope) {
+	if isCFamily(x.lang) {
+		x.cppVisitError(n, s)
+		return
+	}
 	s.err = true
 	mark := len(x.out)
 	x.visitChildren(n, s)
@@ -400,6 +454,12 @@ type def struct {
 	prefix     string             // prepended to the signature, e.g. a grouped keyword
 	decl       bool               // declaration without a body
 	docLines   int                // language-specific docs, e.g. a docstring; 0 scans comments
+	// lenient judges a container's tier by its header only: children before
+	// body, plus a present closing delimiter, so errors inside the body (which
+	// demote the members they touch) do not demote the container itself.
+	lenient bool
+	tags    []string // meta flags set to true
+	fields  string   // bounded member preview of a type
 }
 
 // emit records d and returns its qualified name, or "" when it has no usable
@@ -423,8 +483,12 @@ func (x *extractor) emit(d def, s scope) string {
 			to = d.body.StartByte()
 		}
 	}
+	nodeErr := d.node.HasError()
+	if d.lenient && d.body != nil {
+		nodeErr = x.headerHasError(anchor, d.node, d.body)
+	}
 	tier := tierConfirmed
-	if s.err || d.node.HasError() || d.node.IsMissing() || anchor.IsError() {
+	if s.err || nodeErr || d.node.IsMissing() || anchor.IsError() {
 		tier = tierCandidate
 	}
 	var meta map[string]any
@@ -440,6 +504,18 @@ func (x *extractor) emit(d def, s scope) string {
 			meta = map[string]any{}
 		}
 		meta["decl"] = true
+	}
+	for _, tag := range d.tags {
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta[tag] = true
+	}
+	if d.fields != "" {
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["fields"] = d.fields
 	}
 	qname := qualify(s.owner, d.name)
 	start := int(anchor.StartPoint().Row) + 1
@@ -540,6 +616,160 @@ func (x *extractor) sig(prefix string, from, to uint32) string {
 		return out + "…"
 	}
 	return strings.TrimSpace(strings.TrimSuffix(out, ";"))
+}
+
+// formatFieldsPreview joins member entries with ", " into at most
+// maxFieldsBytes of valid UTF-8, collapsing whitespace. Entries that do not
+// all fit are cut on an entry boundary and counted as ", +N more"; a first
+// entry that alone exceeds the budget is cut on a rune boundary with "…".
+func formatFieldsPreview(items []string) string {
+	clean := make([]string, 0, len(items))
+	total := 0
+	for _, item := range items {
+		if item = strings.Join(strings.Fields(strings.ToValidUTF8(item, "�")), " "); item != "" {
+			clean = append(clean, item)
+			total += len(item) + 2
+		}
+	}
+	if total-2 <= maxFieldsBytes {
+		return strings.Join(clean, ", ")
+	}
+	more := func(n int) string {
+		if n == 0 {
+			return ""
+		}
+		return fmt.Sprintf(", +%d more", n)
+	}
+	used, shown := 0, 0
+	for i, item := range clean {
+		add := len(item)
+		if i > 0 {
+			add += 2
+		}
+		if used+add+len(more(len(clean)-i-1)) > maxFieldsBytes {
+			break
+		}
+		used, shown = used+add, i+1
+	}
+	if shown > 0 {
+		return strings.Join(clean[:shown], ", ") + more(len(clean)-shown)
+	}
+	const ellipsis = "…"
+	suffix := more(len(clean) - 1)
+	end := min(len(clean[0]), maxFieldsBytes-len(ellipsis)-len(suffix))
+	for end > 0 && end < len(clean[0]) && !utf8.RuneStart(clean[0][end]) {
+		end--
+	}
+	return clean[0][:end] + ellipsis + suffix
+}
+
+// fieldText returns the source of n from its start to the end of through
+// (nil means n), with comments removed, inline Go struct and interface
+// bodies collapsed, and whitespace runs collapsed. Output stops shortly past
+// maxFieldsBytes, which formatFieldsPreview then marks as cut.
+func (x *extractor) fieldText(n, through *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	if through == nil {
+		through = n
+	}
+	w := fieldWriter{src: x.src, pos: n.StartByte()}
+	x.fieldWalk(&w, n, 0)
+	w.copyTo(through.EndByte())
+	return w.out.String()
+}
+
+func (x *extractor) fieldWalk(w *fieldWriter, n *gotreesitter.Node, depth int) {
+	if w.full() || n.StartByte() < w.pos {
+		return
+	}
+	typ := x.typ(n)
+	switch {
+	case strings.Contains(typ, "comment"):
+		w.replace(n, " ")
+		return
+	case x.lang == "go" && (typ == "struct_type" || typ == "interface_type"):
+		open := "struct"
+		if typ == "interface_type" {
+			open = "interface"
+		}
+		// An empty body such as struct{} stays as written.
+		if x.hasMembers(n) {
+			w.replace(n, open+"{...}")
+			return
+		}
+	}
+	// Past the depth bound the node is elided, since copying it raw could
+	// carry comments.
+	if depth >= maxExtractDepth {
+		w.replace(n, "…")
+		return
+	}
+	for i, count := 0, n.ChildCount(); i < count && !w.full(); i++ {
+		if c := n.Child(i); c != nil {
+			x.fieldWalk(w, c, depth+1)
+		}
+	}
+}
+
+// hasMembers reports a Go struct or interface type with at least one member.
+func (x *extractor) hasMembers(n *gotreesitter.Node) bool {
+	for i, count := 0, n.ChildCount(); i < count; i++ {
+		c := n.Child(i)
+		if c == nil || !c.IsNamed() || x.typ(c) == "comment" {
+			continue
+		}
+		if x.typ(c) != "field_declaration_list" {
+			return true
+		}
+		return len(x.namedChildren(c, "field_declaration")) > 0
+	}
+	return false
+}
+
+// fieldWriter copies source ranges with whitespace runs collapsed.
+type fieldWriter struct {
+	src   []byte
+	pos   uint32 // first source byte not yet consumed
+	out   strings.Builder
+	space bool
+}
+
+func (w *fieldWriter) full() bool { return w.out.Len() > maxFieldsBytes }
+
+func (w *fieldWriter) copyTo(end uint32) {
+	if int(end) > len(w.src) {
+		end = uint32(len(w.src))
+	}
+	if end <= w.pos {
+		return
+	}
+	w.write(string(w.src[w.pos:end]))
+	w.pos = end
+}
+
+func (w *fieldWriter) replace(n *gotreesitter.Node, with string) {
+	w.copyTo(n.StartByte())
+	w.write(with)
+	w.pos = n.EndByte()
+}
+
+func (w *fieldWriter) write(s string) {
+	for _, r := range s {
+		if w.full() {
+			return
+		}
+		if unicode.IsSpace(r) {
+			w.space = w.out.Len() > 0
+			continue
+		}
+		if w.space {
+			w.out.WriteByte(' ')
+			w.space = false
+		}
+		w.out.WriteRune(r)
+	}
 }
 
 // docComments counts the lines of contiguous comments directly above anchor.

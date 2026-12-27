@@ -144,15 +144,17 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 		if label == "" {
 			label = topic.Name
 		}
+		// A stored topic recap wins; the latest panel recap or log line is the
+		// fallback, then the body.
 		summary := topic.Recap
 		if summary == "" {
 			summary = topic.Body
-		}
-		for _, e := range topic.Entries {
-			if e.Recap != "" {
-				summary = e.Recap
-			} else if e.IsLog() {
-				summary = e.Text
+			for _, e := range topic.Entries {
+				if e.Recap != "" {
+					summary = e.Recap
+				} else if e.IsLog() {
+					summary = e.Text
+				}
 			}
 		}
 		status := "open"

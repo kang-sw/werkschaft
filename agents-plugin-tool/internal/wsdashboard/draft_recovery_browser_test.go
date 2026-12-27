@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"context"
+	"html/template"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,37 @@ func TestDraftRecoveryMerge(t *testing.T) {
 		t.Fatalf("draft merge fixture: %v\n%s", err, out)
 	}
 	t.Log(string(out))
+}
+
+func TestDraftUnloadJournal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command(node, "testdata/draft-unload.test.cjs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("draft unload fixture: %v\n%s", err, out)
+	}
+	t.Log(string(out))
+}
+
+// TestDashboardDraftUnloadBrowser needs a board on livesession for its
+// selection memo scenarios.
+func TestDashboardDraftUnloadBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/draft-unload.browser.cjs", func(f *pageFixture) {
+		board := boardRegions(t, "Draft unload selection text")
+		board.Board = template.HTML(`<section class="topic" data-topic="review" data-changed="1"><div class="tophead"><div class="tbar"><b>Review</b></div></div><div class="topic-stream"><div class="entry" data-entry="e7" data-entry-item="3"><p id="quote-first">First immutable quote</p></div><div class="entry" data-entry="e8"><p id="quote-next">Second immutable quote</p></div></div></section>`) + board.Board
+		f.src.setPage("livesession", PageContent{HasBoard: true, Seq: 10, Board: board})
+		f.d.Index().Refresh()
+	})
+}
+
+func TestDashboardDraftSwapReloadBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/draft-swap-reload.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
 }
 
 func TestDashboardDraftRecoveryBrowser(t *testing.T) {

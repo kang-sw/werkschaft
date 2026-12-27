@@ -34,6 +34,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       ' images: function () { return imgs.map(function (p) { return {n:p.n,name:p.name}; }); },',
       ' addWindow: function (blob) { var result=addPreviewRegionCapture({card:"window",rect:{x:1,y:2,width:20,height:30},image:blob,raster:"ok",lineage:null,lineageState:"none",note:"private window note",context:{v:1,source:"main",hits:[1],nodes:[{id:1,parent:null,segment:"button#private-window-dom",children:[]}],partial:false,truncated:false}}); if (!result.ok) throw new Error("Window fixture Apply refused: "+result.reason); return inlineRows("capture").find(function (r) { return r.key===result.key; }); },',
       ' draftReady: function () { return draftLoaded; },',
+      ' loadCaptureModule: function () { return captureModule(); },',
       ' setSession: function (s) { rid = s; },',
       ' clear: function () { holdSync=true; imgs.forEach(release); Object.keys(imgTrash).forEach(function(k){release(imgTrash[k]);}); imgs=[]; imgTrash={}; ctext.value=""; bselections=[]; imgSeq=0; textRefs=[]; textFiles=[]; txtSeq=0; cmdSel=null; holdSync=false; renderImgs(); },',
       ' snapshot: function () { return {d:JSON.parse(JSON.stringify(readDraft())),images:imgs.map(savedImage)}; },',
@@ -81,6 +82,12 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
       const size={width:bitmap.width,height:bitmap.height}; bitmap.close(); return size;
     }),{width:1,height:1},'the PNG fixture decodes to real pixels');
     const scenario = process.argv[3] || 'composer';
+    if (scenario === 'smart_paste') {
+      await require('./composer-capture-smart-paste.cjs')(tab, page);
+      assert.deepEqual(errors, []);
+      console.log('PASS ' + scenario);
+      return;
+    }
     if (scenario !== 'composer') {
       await envelopeScenario(tab, page, scenario);
       assert.deepEqual(errors, []);

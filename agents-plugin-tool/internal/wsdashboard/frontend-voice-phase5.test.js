@@ -75,9 +75,11 @@ function loadComposerEnv(opts = {}) {
   const docListeners = Object.create(null);
   const winListeners = Object.create(null);
   let ready = false;
+  const html = new StubEl("html", "", "");
+  if (opts.local !== false) html.setAttribute("data-sysopen", "1");
   const doc = {
     hidden: false,
-    documentElement: new StubEl("html", "", ""),
+    documentElement: html,
     getElementById(id) {
       if (!ready) return null;
       return { composer, ctext, csend, "cvox-cap": cap, cvox: btn, "cvox-slot": slot }[id] || null;
@@ -107,6 +109,7 @@ function loadComposerEnv(opts = {}) {
     setTimeout,
     clearTimeout
   });
+  vm.runInContext(readAssetSource("wsdashboard", "dashboard-frontend-capture.js"), ctx);
   vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice-ptt.js"), ctx);
   vm.runInContext(readAssetSource("wsdashboard", "dashboard-voice.js"), ctx);
   ready = true;
@@ -211,6 +214,28 @@ test("ws-voice-capabilities-refresh transitions #cvox from unconfigured to idle 
   await new Promise(r => setImmediate(r));
   assert.equal(env.btn.getAttribute("data-state"), null);
   assert.equal(env.btn.getAttribute("aria-label"), "js.voice.start");
+  handle.destroy();
+});
+
+test("non-local viewer without data-sysopen skips /api/voice/capabilities on boot and refresh", async () => {
+  let fetches = 0;
+  const env = loadComposerEnv({ local: false });
+  const handle = env.win.WsVoiceInput.attachComposer({
+    window: env.win,
+    document: env.doc,
+    fetch: async () => {
+      fetches++;
+      return { ok: true, json: async () => ({ order: ["groq"], backends: [] }) };
+    }
+  });
+  await new Promise(r => setImmediate(r));
+  await handle.controller.refreshCapabilities();
+  env.win.dispatchEvent({ type: "ws-voice-capabilities-refresh" });
+  env.doc.dispatchEvent({ type: "ws-account-changed" });
+  await new Promise(r => setImmediate(r));
+  assert.equal(fetches, 0, "non-local page must not fetch /api/voice/capabilities");
+  assert.equal(env.btn.hidden, true);
+  assert.equal(env.slot.hidden, true);
   handle.destroy();
 });
 

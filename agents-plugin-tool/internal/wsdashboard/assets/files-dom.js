@@ -694,9 +694,17 @@
     };
   }
 
-  function openCard(location) {
-    var c = cards.open("explorer", location || {});
-    if (c) c.show();
+  // o.reuse takes the card that already shows location instead of adding one;
+  // o.show === false leaves the board as it stands.
+  function openCard(location, o) {
+    var want = location || {}, c = o && o.reuse ? cards.list("explorer").filter(function (e) {
+      cards.finish(e);
+      var at = e.explorer && e.explorer.location();
+      return !!at && (at.root || "") === (want.root || "") && at.dir === (want.dir || "");
+    })[0] : null;
+    if (c && o.show !== false) c.fold(false);
+    c = c || cards.open("explorer", want);
+    if (c && !(o && o.show === false)) c.show();
     return c;
   }
   if (cards.register) cards.register("explorer", {

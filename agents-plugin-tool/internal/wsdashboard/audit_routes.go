@@ -68,7 +68,10 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 		auditError(w, http.StatusServiceUnavailable, "audit store unavailable")
 		return
 	}
+	r = withReadCollector(w, r)
 	var err error
+	// incomplete marks a "not retained" answer the scan budget cannot vouch for.
+	incomplete := false
 	switch {
 	case rest == "events":
 		err = serveAuditEventsRead(w, r, reader, replyID)
@@ -94,6 +97,7 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 			page, err = reader.ReadPage(r.Context(), replyID, wsauditstore.EventReadQuery{IncludeArchived: true, EventID: id, MaxRecords: 1})
 			err = auditReadError(err)
 			if err == nil {
+				incomplete = page.Incomplete
 				err = serveAuditEvent(w, r, page.View, id)
 			}
 		}
@@ -112,6 +116,11 @@ func (d *Daemon) handleAudit(w http.ResponseWriter, r *http.Request, replyID, re
 	case errors.Is(err, wsauditstore.ErrUnavailable), errors.Is(err, wsauditstore.ErrClosed):
 		auditError(w, http.StatusServiceUnavailable, "audit data temporarily unavailable")
 	case errors.Is(err, errAuditNotFound):
+		if incomplete {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error(), "incomplete": true})
+			break
+		}
 		auditError(w, http.StatusNotFound, err.Error())
 	default:
 		fmt.Fprintf(d.log, "dashboard: audit %s: %v\n", replyID, err)
@@ -197,64 +206,6 @@ func auditTime(q url.Values, key string) (*time.Time, error) {
 	}
 	t = t.UTC()
 	return &t, nil
-}
-
-// serveAuditEvents serves /audit/events: a page of event summaries, or with
-// call=<call id> that call's summary and its attached events.
-func serveAuditEvents(w http.ResponseWriter, r *http.Request, v wsauditstore.View) error {
-	q, err := auditQuery(r)
-	if err != nil {
-		return err
-	}
-	if call, ok := q["call"]; ok {
-		// The call join is by ID alone: no paging, kinds, or time bounds.
-		for _, key := range []string{"before", "after", "n", "kinds", "since", "until"} {
-			if _, set := q[key]; set {
-				return auditBadRequest("call cannot be combined with " + key)
-			}
-		}
-		if call[0] == "" {
-			return auditBadRequest("call must name a call ID")
-		}
-		if err := auditID("call", call[0]); err != nil {
-			return err
-		}
-		writeAuditJSON(w, lookupCall(v.Events, call[0]))
-		return nil
-	}
-	c := auditCursor{before: q.Get("before"), after: q.Get("after")}
-	if c.before != "" && c.after != "" {
-		return auditBadRequest("before and after cannot be combined")
-	}
-	if err := auditID("before", c.before); err != nil {
-		return err
-	}
-	if err := auditID("after", c.after); err != nil {
-		return err
-	}
-	n, err := auditCount(q, "n", auditPageDefault, auditPageMax)
-	if err != nil {
-		return err
-	}
-	var f auditFilter
-	if f.kinds, _, err = auditKinds(q); err != nil {
-		return err
-	}
-	if f.since, err = auditTime(q, "since"); err != nil {
-		return err
-	}
-	if f.until, err = auditTime(q, "until"); err != nil {
-		return err
-	}
-	if f.since != nil && f.until != nil && f.since.After(*f.until) {
-		return auditBadRequest("since is after until")
-	}
-	page, err := pageEvents(v.Events, v.Cut, f, c, n)
-	if err != nil {
-		return err
-	}
-	writeAuditJSON(w, page)
-	return nil
 }
 
 // auditPattern parses the query parameters the search and the event route's

@@ -19,18 +19,18 @@ func TestMockupFrameMountUnmountReuseAndSearch(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "trackMockup", "frameUnband", "mountFrame", "mountFrames", "unmountFrame", "unmountFrames", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext")
 	runNode(t, "mockup frame lifecycle", frameDOM+`
 var mockupChanges = null;
 function isFrame(n, kind) { return n.classList.contains("doc-frame") && (!kind || n.tagName === kind); }
-function entry(n) { return /^entry:/.test(n.getAttribute("data-doc-key") || ""); }
+function entryOrItem(n) { return /^(entry|item):/.test(n.getAttribute("data-doc-key") || ""); }
 SEL[".doc-frame:not(.doc-frame-next)"] = function (n) { return isFrame(n) && !n.classList.contains("doc-frame-next"); };
 SEL[".doc-frame"] = function (n) { return isFrame(n); };
 SEL["div.doc-frame[data-srcdoc], div.doc-frame[data-mockup-src]"] = function (n) { return isFrame(n, "DIV") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); };
 SEL["iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src]"] = function (n) { return isFrame(n, "IFRAME") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); };
 	SEL["iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame"] = function (n) { return isFrame(n, "IFRAME") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src") || n.classList.contains("mockup-frame")); };
-SEL['iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)'] = function (n) { return isFrame(n, "IFRAME") && entry(n) && !n.classList.contains("doc-frame-next"); };
-SEL['div.doc-frame[data-doc-key^="entry:"]'] = function (n) { return isFrame(n, "DIV") && entry(n); };
+SEL['iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next), iframe.doc-frame[data-doc-key^="item:"]:not(.doc-frame-next)'] = function (n) { return isFrame(n, "IFRAME") && entryOrItem(n) && !n.classList.contains("doc-frame-next"); };
+SEL['div.doc-frame[data-doc-key^="entry:"], div.doc-frame[data-doc-key^="item:"]'] = function (n) { return isFrame(n, "DIV") && entryOrItem(n); };
 function frames(n) { return (n.tagName === "IFRAME" ? [n] : []).concat(walk(n, []).filter(function (c) { return c.tagName === "IFRAME"; })); }
 var rawRemove = El.prototype.removeChild, rawInsert = El.prototype.insertBefore;
 El.prototype.removeChild = function (c) { if (c.isConnected) frames(c).forEach(function (f) { f.dropped = true; }); return rawRemove.call(this, c); };

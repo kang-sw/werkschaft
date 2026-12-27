@@ -8,15 +8,50 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 )
 
 // workerForwardTimeout bounds a forwarded call.
 const workerForwardTimeout = 60 * time.Second
+
+// scrubbedWorkerToken reports whether this connection carries the exec
+// placeholder instead of an issued capability. A bound worker never reads
+// its environment's token, so it is never scrubbed.
+func (s *Server) scrubbedWorkerToken() bool {
+	return s.workerMCP == nil && strings.TrimSpace(s.getenv(wsharnessenv.WorkerToken)) == wsharnessenv.WorkerTokenSentinel
+}
+
+// nestedWorkerRefusal refuses a runner-backed tool called by a ws-mcp nested
+// in a worker's exec job, whose environment holds no usable capability. An
+// issued token, a conversation-bound connection, and a server the daemon
+// granted a runner keep their own routes.
+func (s *Server) nestedWorkerRefusal(name string) string {
+	if !isAgentTool(name) && !isPiTool(name) && name != "compact" {
+		return ""
+	}
+	if s.conversation != "" || s.workerMCP != nil {
+		return ""
+	}
+	if !s.scrubbedWorkerToken() {
+		if s.agents != nil || strings.TrimSpace(s.getenv(wsharnessenv.WorkerToken)) != "" {
+			return ""
+		}
+		env := os.Environ()
+		if s.env != nil {
+			env = s.env.list
+		}
+		if !wsharnessenv.IsWorker(env) {
+			return ""
+		}
+	}
+	return name + ": not available to a ws-mcp command started from a worker's shell or exec job. Nothing was sent or changed. Call " + name + " through this session's own MCP tools instead"
+}
 
 // workerForwardCredentials looks up a forwarding worker's current
 // capability and endpoint from its token-resolved binding. It runs per
@@ -114,8 +149,12 @@ func definiteDaemonRefusal(err error) bool {
 }
 
 // workerCall posts one forwarded call to the token route and decodes its
-// answer into out; a non-2xx answer is a *daemonRefusal.
+// answer into out; a non-2xx answer is a *daemonRefusal. The exec
+// placeholder is refused here, before endpoint discovery, and never sent.
 func (s *Server) workerCall(ctx context.Context, op string, body any, timeout time.Duration, out any) error {
+	if s.scrubbedWorkerToken() {
+		return errors.New("this command runs in a worker's exec job, which holds no worker credential; use this session's own MCP tools instead")
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	token, endpoint, ok := s.workerForward()

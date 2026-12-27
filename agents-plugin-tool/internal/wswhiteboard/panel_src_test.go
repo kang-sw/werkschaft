@@ -36,7 +36,7 @@ func (b srcBoard) write(t *testing.T, rel, content string) string {
 }
 
 func srcPanelXML(attrs string) string {
-	return fmt.Sprintf(`<wb:topic name="t"><wb:panel recap="Mockup" %s/></wb:topic>`, attrs)
+	return fmt.Sprintf(`<wb:topic name="t"><wb:panel title="Mockup" %s/></wb:topic>`, attrs)
 }
 
 // refuse applies commands that must be refused whole and returns the problems.
@@ -159,7 +159,7 @@ func TestPanelSrcRefusals(t *testing.T) {
 	})
 	t.Run("one source per post", func(t *testing.T) {
 		st := &State{}
-		inline := `<wb:topic name="t"><wb:panel recap="x" src="mock/ok.html">inline</wb:panel></wb:topic>`
+		inline := `<wb:topic name="t"><wb:panel title="x" src="mock/ok.html">inline</wb:panel></wb:topic>`
 		_, problems := Apply(st, inline, b.env)
 		wantProblems(t, problems, "two sources")
 		if len(st.Topics) != 0 {
@@ -168,7 +168,7 @@ func TestPanelSrcRefusals(t *testing.T) {
 	})
 	t.Run("src with change bundles", func(t *testing.T) {
 		st := &State{}
-		mustApply(t, st, panelCommandXML("t", `name="work" recap="Original"`, "abc"))
+		mustApply(t, st, panelCommandXML("t", `name="work" title="Original"`, "abc"))
 		before := mustMarshal(t, st)
 		xml := `<wb:topic name="t"><wb:panel name="work" src="mock/ok.html">` + panelChangeXML("abc", "x") + `</wb:panel></wb:topic>`
 		_, problems := Apply(st, xml, b.env)
@@ -179,7 +179,7 @@ func TestPanelSrcRefusals(t *testing.T) {
 	})
 	t.Run("batch keeps other commands", func(t *testing.T) {
 		st := &State{}
-		xml := `<wb:topic name="t"><wb:panel recap="Bad" src="mock/none.html"/><wb:log>kept</wb:log></wb:topic>`
+		xml := `<wb:topic name="t"><wb:panel title="Bad" src="mock/none.html"/><wb:log>kept</wb:log></wb:topic>`
 		out, problems := Apply(st, xml, b.env)
 		wantProblems(t, problems, "no such file")
 		if out.Accepted != 1 || !strings.Contains(out.Failed, "mock/none.html") {
@@ -240,7 +240,7 @@ func TestPanelSrcIsOptionalAndHiddenFromNoOneElse(t *testing.T) {
 	// Without src the command is unchanged, and an unknown attribute is still refused.
 	st := &State{}
 	mustApply(t, st, panelXML("t", "Inline", "body"))
-	wantProblems(t, refused(t, &State{}, `<wb:topic name="t"><wb:panel recap="x" path="a.md">b</wb:panel></wb:topic>`), "unknown attribute path", "src")
+	wantProblems(t, refused(t, &State{}, `<wb:topic name="t"><wb:panel title="x" path="a.md">b</wb:panel></wb:topic>`), "unknown attribute path", "src")
 }
 
 func TestPanelSrcTOCTOUSymlinkSwapRefused(t *testing.T) {

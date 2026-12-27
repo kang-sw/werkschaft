@@ -135,13 +135,10 @@ func selectRun(runs []outputRun, written, offset int64, tail bool) readPlan {
 
 // Unbounded plans serve search readers and deliberately bypass cache promotion.
 func (j *JobOutput) plan(s Stream, offset int64, tail bool) readPlan {
-	return j.windowPlan(s, offset, tail, -1, false, false)
+	return j.windowPlan(s, offset, tail, -1, 0, false, false)
 }
 func (j *JobOutput) planRange(s Stream, offset int64, tail bool, limit int64) readPlan {
-	return j.windowPlan(s, offset, tail, limit, false, true)
-}
-func (j *JobOutput) residentPlanRange(s Stream, offset int64, tail bool, limit int64) readPlan {
-	return j.windowPlan(s, offset, tail, limit, true, true)
+	return j.windowPlan(s, offset, tail, limit, j.rings.liveMargin(), false, true)
 }
 func (j *JobOutput) Evicted(s Stream) int64 {
 	if !s.valid() {
@@ -153,24 +150,35 @@ func (j *JobOutput) Evicted(s Stream) int64 {
 	r.sweepLocked()
 	return selectRun(j.runsLocked(s, false, nil), j.written[s], 0, true).run.start
 }
-func (j *JobOutput) Tail(s Stream, maxBytes int) Slice         { return j.tail(s, maxBytes, false) }
-func (j *JobOutput) TailResident(s Stream, maxBytes int) Slice { return j.tail(s, maxBytes, true) }
-func (j *JobOutput) tail(s Stream, maxBytes int, resident bool) Slice {
+func (j *JobOutput) Tail(s Stream, maxBytes int) Slice { return j.tail(s, maxBytes, false, false) }
+func (j *JobOutput) TailResident(s Stream, maxBytes int) Slice {
+	return j.tail(s, maxBytes, true, false)
+}
+
+// rawTail is Tail or TailResident without masking, for the job store only.
+func (j *JobOutput) rawTail(s Stream, maxBytes int, resident bool) Slice {
+	return j.tail(s, maxBytes, resident, true)
+}
+func (j *JobOutput) tail(s Stream, maxBytes int, resident, raw bool) Slice {
 	if !s.valid() {
 		return Slice{Stream: s}
 	}
 	if maxBytes <= 0 {
 		maxBytes = InlineBudget
 	}
-	var p readPlan
-	if resident {
-		p = j.residentPlanRange(s, 0, true, int64(maxBytes)+utf8.UTFMax-1)
-	} else {
-		p = j.planRange(s, 0, true, int64(maxBytes)+utf8.UTFMax-1)
+	var margin int64
+	if !raw {
+		margin = j.rings.liveMargin()
 	}
+	p := j.windowPlan(s, 0, true, int64(maxBytes)+utf8.UTFMax-1, margin, resident, true)
 	start := max(p.run.start, p.written-int64(maxBytes))
 	pre := max(p.run.start, start-(utf8.UTFMax-1))
-	buf := p.run.copy(pre, p.run.end)
+	var buf []byte
+	if raw {
+		buf = p.run.copy(pre, p.run.end)
+	} else {
+		buf = j.copyMasked(p, s, pre, p.run.end)
+	}
 	lead := int(start - pre)
 	skip := runeAlign(buf, lead, start > 0)
 	return Slice{Stream: s, Data: buf[lead+skip:], Start: start + int64(skip), End: p.written, Written: p.written, Evicted: p.run.start, Below: p.below}
@@ -201,18 +209,26 @@ func (j *JobOutput) ReadWithin(s Stream, offset, limit, ceiling int64) Slice {
 	limit = readLimitWithin(limit, ceiling)
 	p := j.planRange(s, offset, false, limit)
 	end := p.start + min(limit, p.run.end-p.start)
-	return Slice{Stream: s, Data: p.run.copy(p.start, end), Start: p.start, End: end, Written: p.written, Evicted: p.run.start, Below: p.below}
+	return Slice{Stream: s, Data: j.copyMasked(p, s, p.start, end), Start: p.start, End: end, Written: p.written, Evicted: p.run.start, Below: p.below}
 }
 func (j *JobOutput) ReadSegments(offset, limit int64, holdPartial bool) SegmentRead {
 	p := j.planRange(StreamCombined, offset, false, readLimit(limit))
 	end := p.start + min(readLimit(limit), p.run.end-p.start)
 	out := SegmentRead{Start: p.start, End: end, Written: p.written, Evicted: p.run.start}
+	// The masks are found in the merged bytes, then cut along the segments.
+	var masked []byte
+	if j.rings.opts.LiveTokens.Enabled() {
+		masked = j.copyMasked(p, StreamCombined, p.start, end)
+	}
 	for _, part := range p.run.parts {
 		a, b := max(p.start, part.start), min(end, part.start+int64(len(part.data)))
 		if a >= b {
 			continue
 		}
 		data := part.data[a-part.start : b-part.start]
+		if masked != nil {
+			data, masked = masked[:len(data)], masked[len(data):]
+		}
 		if n := len(out.Segments); n > 0 && out.Segments[n-1].Stream == part.stream {
 			out.Segments[n-1].Data = append(out.Segments[n-1].Data, data...)
 		} else {

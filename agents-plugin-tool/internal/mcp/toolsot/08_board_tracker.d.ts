@@ -139,7 +139,7 @@ declare namespace ws {
      * Use one key per topic for a single prose brief, or one key per item or action when per-ask attribution matters. Include the topic, known IDs, the facts to record and any presentation hint. For example, {"ask":"Ask which release to ship in topic rollout","log":"Log the build result in rollout"}.
      * Request-bound inbox inputs (chips, comments, mentions, picks) are attached for verbatim quoting, so do not re-quote those; quote any other original user text needed to record an answer in the intent itself. Missing text is unavailable for quotation: include it yourself or on retry.
      * Match replies by request_id. An in_flight reply means the executor is still working. Wait for completion mail instead of resubmitting. Inline results have no duplicate mail.
-     * Terminal results map each key to completed, noop, failed or partial. Completed requires a confirmed write. Noop means no committed change for that key: check the optional report for the reason and any issues before retrying. A dispatched turn that commits nothing for a key despite failure evidence reports that key failed with optional failure_reason: unmatched_update_header (executor writes matched no intent), tool_failures_without_commit (executor tool calls failed) or no_board_tool_calls (executor never touched the board). retryable stays absent because the intents were dispatched; inspect report and the board, then follow the error's recovery hint. Older servers omit failure_reason. Inspect per-key errors and committed item, panel and entry IDs before retrying partial work. Interrupted turns can retain committed IDs.
+     * Terminal results map each key to completed, noop, failed or partial. Completed requires a confirmed write. Noop means no committed change for that key: check the optional report for the reason and any issues before retrying. A dispatched turn that commits nothing for a key despite failure evidence reports that key failed with optional failure_reason: unmatched_update_header (executor writes matched no intent), tool_failures_without_commit (executor tool calls failed) or no_board_tool_calls (executor never touched the board). retryable stays absent because the intents were dispatched; inspect report and the board, then follow the error's recovery hint. Older servers omit failure_reason. Inspect per-key errors and committed item, panel and entry IDs before retrying partial work. Interrupted turns can retain committed IDs. Top-level info lines are board notices raised by this request's writes. A key's snoozes name each topic whose stale-check exception changed and its new value; a key that changes nothing else completes with snoozes and no item, panel or entry IDs.
      * Optional report is the executor's scrubbed Markdown prose, max 4096 bytes (JSON and text). Optional board_index is metadata-only, max 15 topics and 4096 bytes: detailed touched topics (panel IDs/titles, open item IDs/kinds/titles) plus one-line other open topics. Use board_index for topic routing; it carries no panel or entry bodies.
      * @wireDesc Opted-in hosted leads only. Delegate board changes to a persistent executor. You own facts and topic routing; busy requests fail without queuing unless replace_executor is used for recovery. Match by request_id and intent key. Optional report/board_index follow terminal results; check report on noop and failure_reason on failed. Inspect errors and committed IDs before retrying partial work.
      * @returnsGo mcp.boardExecuteResult
@@ -174,7 +174,7 @@ declare namespace ws {
      * A top-level lead or its executor can delegate broad searches of the board and cited files to a small read-only explorer. The English report includes a summary, exact lookup commands and gaps. Prefer direct reads for known IDs when available. Waits up to wait_sec, then returns async with agent_id and delivers the report by mail. Sync calls block ws/do. Call directly or use async: true when batching.
      * @returnShape { status: "completed"; agent_id: string; report: string } | { status: "async"; agent_id: string; note: string } | { status: "failed"; agent_id: string; error: string }
      * @tier 2
-     * @brief Delegate read-only searches across the board and cited files.
+     * @brief Delegate read-only board and cited-file searches.
      */
     function explore(args: {
       /**
@@ -243,7 +243,7 @@ declare namespace ws {
     /**
      * Lead-only. Replace your whiteboard with a board zip downloaded from the dashboard board toolbar; the previous board is kept as a backup folder beside it.
      * @tier 2
-     * @brief Restore a board zip with backup. Inspect the result with whiteboard.query.
+     * @brief Restore a board zip with backup. Verify with whiteboard.query.
      */
     function load(args: {
       /**
@@ -263,7 +263,7 @@ declare namespace ws {
     /**
      * For a top-level lead, or a store's support conversation, whose writes go to its own store only. Read the `tracker` playbook (ws/playbook.read) before first use; it defines the commands.
      * @tier 2
-     * @brief Apply events as a top-level lead or as support for your own store only.
+     * @brief Apply events. Top-level leads or own-store support only.
      */
     function update(args: {
       /**
@@ -399,7 +399,7 @@ declare namespace ws {
      * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Recovery lists replaced tips. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
-     * @brief Search an authorized wiki or inspect page history. Top-level lead or store support only.
+     * @brief Search a wiki or its page history. Top-level leads or store support only.
      */
     function query(args: {
       /**
@@ -456,7 +456,7 @@ declare namespace ws {
      * Signed edits for top-level leads or store support. Conflicts since base return both texts and tip. Other edits merge and return the next base.
      * @returnShape { wiki: string; op: string; path: string; commit: string; merged: boolean; created: boolean; images: { oid: string; name?: string }[]; warnings: { ref: string; kind: string; detail: string }[] }
      * @tier 2
-     * @brief Write, rename, delete or restore pages as a top-level lead or support for your own store.
+     * @brief Write, rename, delete or restore pages. Top-level leads or own-store support.
      */
     function update(args: {
       /**

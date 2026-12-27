@@ -38,7 +38,7 @@ func archiveSource(t *testing.T, dir string) FolderStore {
 	t.Helper()
 	f := FolderStore{Dir: dir}
 	archiveUpdate(t, f, archiveApply(`<wb:topic name="handoff" label="Handoff">
-<wb:panel recap="Design">Full panel payload</wb:panel>
+<wb:panel title="Design">Full panel payload</wb:panel>
 <wb:log>Ready for takeover</wb:log>
 <wb:add class="check"><wb:title>Verify the handoff</wb:title></wb:add>
 </wb:topic>

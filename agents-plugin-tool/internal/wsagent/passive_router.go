@@ -23,6 +23,16 @@ func (p *passiveInput) stageRouterLocked(e *routerEntry) {
 		}
 		return
 	}
+	if e.esc == routerEscSent {
+		// The Lead already holds the original verbatim; a second ambient
+		// copy would duplicate it. A pending T1 take keeps pinning until
+		// its ack, and a running card until it settles.
+		if e.pending == 0 && e.card.Status != "running" {
+			p.router.pinnedBytes -= e.bytes
+			heap.Push(&p.router.eligible, e)
+		}
+		return
+	}
 	p.ver++
 	e.pending++
 	p.router.pending = append(p.router.pending, passiveTake{
@@ -36,13 +46,20 @@ var routerEscape = strings.NewReplacer(
 )
 
 func (h *routerHistory) renderLocked(b *strings.Builder, takes []passiveTake, held map[uint64]bool) []passiveTake {
-	start := len(takes)
+	rendered := false
 	esc := routerEscape.Replace
 	for _, t := range h.pending {
 		if held[t.ver] {
 			continue
 		}
-		if len(takes) == start {
+		// An escalated card is taken, so its ack releases the entry, but
+		// it renders nothing: the Lead holds the original already.
+		if h.entries[t.routerID].esc == routerEscSent {
+			takes = append(takes, t)
+			continue
+		}
+		if !rendered {
+			rendered = true
 			if b.Len() > 0 {
 				b.WriteString("\n\n")
 			}
@@ -63,7 +80,7 @@ func (h *routerHistory) renderLocked(b *strings.Builder, takes []passiveTake, he
 		}
 		takes = append(takes, t)
 	}
-	if len(takes) > start {
+	if rendered {
 		b.WriteString("</ws-router>")
 	}
 	return takes

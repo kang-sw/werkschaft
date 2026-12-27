@@ -189,6 +189,21 @@
     return null;
   }
 
+  function isTrailingFillerBr(node, root) {
+    if (nextMeaningful(node)) return false;
+    var p = node.parentNode;
+    if (!p) return false;
+    if (p === root || /^(DIV|P)$/.test(p.nodeName)) return true;
+    for (var cur = p; cur && cur !== root; cur = cur.parentNode) {
+      if (cur.nodeType !== 1 || !isMeaningful(cur) || (cur.hasAttribute && cur.hasAttribute("data-wsc-kind"))) return false;
+      if (nextMeaningful(cur)) return false;
+      var parent = cur.parentNode;
+      if (!parent || parent === root) return false;
+      if (/^(DIV|P)$/.test(parent.nodeName)) return true;
+    }
+    return false;
+  }
+
   // Canonical DOM reader matching capsules.js read() rules, also collecting existing capsule nodes.
   function readEditorDom(root, endpoint) {
     var out = "", capsules = [], capsuleNodes = [], units = [], position = 0;
@@ -225,7 +240,10 @@
         return;
       }
       if (n.nodeName === "BR") {
-        if (!nextMeaningful(n) && (n.parentNode === root || /^(DIV|P)$/.test(n.parentNode.nodeName))) return;
+        if (isTrailingFillerBr(n, root)) {
+          if (endpoint && endpoint.node === n) position = start;
+          return;
+        }
         out += "\n";
         units.push({ node: n, start: start, end: out.length, atomic: true });
         return;

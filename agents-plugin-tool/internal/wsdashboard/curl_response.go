@@ -33,13 +33,18 @@ func (r curlBase64ErrorReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *CurlResponse, redact func(string) string, secret string) (err error) {
+// receive reads resp into out. active lists every managed credential value
+// injected into this request (raw values plus any header-value, Basic or
+// escaped forms the caller knows); their query/path/JSON-escaped and Basic
+// forms are derived here as well. Every published field is masked before it
+// is truncated, and a saved or decoded file is refused, never transformed,
+// when any form appears in it, across any chunk boundary.
+func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *CurlResponse, redact func(string) string, active ...string) (err error) {
 	out.Body, out.Hint, out.OutputPath = "", "", ""
 	out.Truncated, out.Binary, out.Bytes, out.Usage = false, false, 0, nil
+	secrets := newCurlSecretSet(active...)
 	scrub := func(s string) string {
-		if secret != "" {
-			s = strings.ReplaceAll(s, secret, curlRedactedSentinel)
-		}
+		s = secrets.scrub(s)
 		if redact != nil {
 			s = redact(s)
 		}
@@ -52,6 +57,7 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 		out.OutputPath = scrub(out.OutputPath)
 		out.ManagedProvider = scrub(out.ManagedProvider)
 		out.Headers = curlRedactHeaders(out.Headers, scrub)
+		out.Usage = curlUsageMasked(out.Usage, secrets)
 		if err != nil {
 			err = errors.New(scrub(curlSafePayloadError(err).Error()))
 		}
@@ -65,10 +71,10 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 	// Errors and managed redirects are useful HTTP envelopes; never publish them
 	// into a requested output path, including in extraction mode.
 	if p.output == "" || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return curlReceiveInline(ctx, resp, out, secret)
+		return curlReceiveInline(ctx, resp, out, secrets)
 	}
 	if p.req.ExtractBase64Path != "" {
-		return p.receiveExtract(ctx, resp, out, scrub, secret)
+		return p.receiveExtract(ctx, resp, out, scrub, secrets)
 	}
 	files, err := p.checkOutput(nil)
 	if err != nil {
@@ -76,7 +82,7 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 	}
 	var preview bytes.Buffer
 	n, err := files.WriteStream(ctx, p.output, func(w io.Writer) error {
-		guard := &curlOutputWriter{out: w, limit: curlFileCap, secret: []byte(secret)}
+		guard := &curlOutputWriter{out: w, limit: curlFileCap, scan: secrets.scanner()}
 		reader := io.TeeReader(curlContextReader{ctx, resp.Body}, curlPreviewWriter{&preview})
 		if _, err := io.Copy(guard, reader); err != nil {
 			return err
@@ -94,8 +100,13 @@ func (p *curlPayload) receive(ctx context.Context, resp *http.Response, out *Cur
 	return nil
 }
 
-func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlResponse, secret string) error {
-	lookahead := len(secret)
+func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlResponse, secrets *curlSecretSet) error {
+	// Read one longest form past the cap, so a form starting inside the
+	// preview is whole when masked.
+	lookahead := 0
+	if secrets != nil {
+		lookahead = secrets.maxLen
+	}
 	if lookahead < utf8.UTFMax {
 		lookahead = utf8.UTFMax
 	}
@@ -118,18 +129,11 @@ func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlRespon
 		out.Usage = curlResponseUsage(raw)
 	}
 	text := string(raw)
-	if out.Truncated && secret != "" {
+	if out.Truncated {
 		// Redaction can shrink a preview enough to expose its read-edge suffix.
 		// Hide any incomplete active-secret suffix before the final truncation.
-		start := len(text) - len(secret) + 1
-		if start < 0 {
-			start = 0
-		}
-		for i := start; i < len(text); i++ {
-			if strings.HasPrefix(secret, text[i:]) {
-				text = text[:i] + curlRedactedSentinel
-				break
-			}
+		if cut := secrets.partialEdge(text); cut >= 0 {
+			text = text[:cut] + curlRedactedSentinel
 		}
 	}
 	// Receive's defer performs the single scrub and final inline cap pass.
@@ -137,7 +141,7 @@ func curlReceiveInline(ctx context.Context, resp *http.Response, out *CurlRespon
 	return nil
 }
 
-func (p *curlPayload) receiveExtract(ctx context.Context, resp *http.Response, out *CurlResponse, scrub func(string) string, secret string) error {
+func (p *curlPayload) receiveExtract(ctx context.Context, resp *http.Response, out *CurlResponse, scrub func(string) string, secrets *curlSecretSet) error {
 	if resp.ContentLength > curlJSONCap {
 		return errors.New("media JSON response exceeds the 140 MiB cap")
 	}
@@ -172,20 +176,21 @@ func (p *curlPayload) receiveExtract(ctx context.Context, resp *http.Response, o
 		return err
 	}
 	usage := curlResponseUsage(raw)
-	// Redact decoded JSON keys and string values before serializing; receive's
-	// defer runs the single final pass on the bounded serialized preview.
+	// Redact decoded JSON keys and string values before serializing, then mask
+	// the whole serialization before the cap (a form could span JSON syntax);
+	// receive's defer runs the single final pass on the bounded preview.
 	root = curlScrubJSON(root, scrub)
 	metadata, err := curlMarshalJSONNoEscape(root)
 	if err != nil {
 		return errors.New("cannot encode extracted media metadata")
 	}
-	body, truncated := curlInlineText(string(metadata), false)
+	body, truncated := curlInlineText(secrets.mask(string(metadata)), false)
 	files, err := p.checkOutput(nil)
 	if err != nil {
 		return err
 	}
 	n, err := files.WriteStream(ctx, p.output, func(w io.Writer) error {
-		guard := &curlOutputWriter{out: w, limit: curlFileCap, secret: []byte(secret)}
+		guard := &curlOutputWriter{out: w, limit: curlFileCap, scan: secrets.scanner()}
 		if _, err := io.Copy(guard, curlContextReader{ctx, curlBase64ErrorReader{decoded}}); err != nil {
 			return err
 		}
@@ -287,52 +292,78 @@ func (w curlPreviewWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Hold the last len(secret)-1 bytes so an active secret spanning any chunk
-// boundary is detected before publication. Raw/decoded file bytes are never
-// redacted or otherwise transformed.
+// Withhold only the stream suffix that could still begin a managed form, so a
+// form spanning any chunk boundary is detected before publication. Raw and
+// decoded file bytes are never redacted or otherwise transformed. Matching is
+// incremental (KMP state per form), and held bytes live in one compacting
+// buffer, so tiny writes against long secrets stay linear.
 type curlOutputWriter struct {
 	out     io.Writer
 	limit   int64
 	written int64
-	secret  []byte
-	tail    []byte
+	scan    *curlSecretScanner // nil: no managed credential to refuse
+	held    []byte
+	heldAt  int // held[heldAt:] is the withheld suffix
 }
 
 func (w *curlOutputWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > w.limit-w.written {
 		return 0, errors.New("HTTP output exceeds the 100 MiB cap")
 	}
-	data := p
-	if len(w.secret) != 0 {
-		data = make([]byte, len(w.tail)+len(p))
-		copy(data, w.tail)
-		copy(data[len(w.tail):], p)
-		if bytes.Contains(data, w.secret) {
-			return 0, errors.New("refusing to save a response containing the managed credential")
+	size := len(p)
+	if w.scan == nil {
+		if err := w.emit(p); err != nil {
+			return 0, err
 		}
-		keep := len(w.secret) - 1
-		if keep > len(data) {
-			keep = len(data)
+		w.written += int64(size)
+		return size, nil
+	}
+	if w.scan.feed(p) {
+		return 0, errors.New("refusing to save a response containing the managed credential")
+	}
+	// Every match state grows by at most one per byte, so keep never exceeds
+	// the previously withheld bytes plus p.
+	held := w.held[w.heldAt:]
+	if flush := len(held) + len(p) - w.scan.pending(); flush > 0 {
+		fromHeld := flush
+		if fromHeld > len(held) {
+			fromHeld = len(held)
 		}
-		w.tail = append(w.tail[:0], data[len(data)-keep:]...)
-		data = data[:len(data)-keep]
+		if err := w.emit(held[:fromHeld]); err != nil {
+			return 0, err
+		}
+		w.heldAt += fromHeld
+		if err := w.emit(p[:flush-fromHeld]); err != nil {
+			return 0, err
+		}
+		p = p[flush-fromHeld:]
+	}
+	if live := len(w.held) - w.heldAt; w.heldAt > 0 && w.heldAt >= live {
+		// Copy at most as many bytes as were already released.
+		w.held = w.held[:copy(w.held, w.held[w.heldAt:])]
+		w.heldAt = 0
+	}
+	w.held = append(w.held, p...)
+	w.written += int64(size)
+	return size, nil
+}
+
+func (w *curlOutputWriter) emit(data []byte) error {
+	if len(data) == 0 {
+		return nil
 	}
 	n, err := w.out.Write(data)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if n != len(data) {
-		return 0, io.ErrShortWrite
+		return io.ErrShortWrite
 	}
-	w.written += int64(len(p))
-	return len(p), nil
+	return nil
 }
 
 func (w *curlOutputWriter) finish() error {
-	n, err := w.out.Write(w.tail)
-	if err == nil && n != len(w.tail) {
-		err = io.ErrShortWrite
-	}
-	w.tail = nil
+	err := w.emit(w.held[w.heldAt:])
+	w.held, w.heldAt = nil, 0
 	return err
 }

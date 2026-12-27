@@ -60,6 +60,7 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 			LeadHTTPMCP:                 true,
 			ExecReadTools:               true,
 			PerTurnWriteGrants:          codexWritableRootsSupported,
+			WorkerTurnIdentity:          true,
 		},
 		// No OneShot, probed 2026-11-22 with codex-cli 0.170.0: `codex exec
 		// --ignore-user-config --ephemeral -s read-only -c
@@ -111,11 +112,15 @@ func (b CodexBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	return b.hostedChoicesContext(ctx)
 }
 
-// codexEnv removes parent-session identities, but keeps the harness-owned
-// CODEX_HOME and authentication. When spec.AccountConfigDir is set, it binds
-// CODEX_HOME to that isolated slot directory. Dedicated launches carry the HTTP MCP
-// bearer here. Shared launches remove it and authenticate each thread instead.
-func codexEnv(spec StartSpec) []string {
+// codexEnvForCarrier removes parent-session identities, but keeps the
+// harness-owned CODEX_HOME and authentication. When spec.AccountConfigDir is
+// set, it binds CODEX_HOME to that isolated slot directory. When staticHeaders
+// is true (sharded launches and dedicated launches verified >= 0.177.1),
+// WS_MCP_SESSION_TOKEN is omitted from the OS environment and travels only in
+// per-thread http_headers.Authorization. When staticHeaders is false (fallback
+// for < 0.177.1 or unverifiable CLI versions, or reattach env reconstruction),
+// WS_MCP_SESSION_TOKEN is injected for bearer_token_env_var.
+func codexEnvForCarrier(spec StartSpec, staticHeaders bool) []string {
 	set := map[string]string{}
 	if spec.Lead != nil {
 		for name, value := range spec.Lead.Env {
@@ -125,11 +130,20 @@ func codexEnv(spec StartSpec) []string {
 	if dir := strings.TrimSpace(spec.AccountConfigDir); dir != "" {
 		set["CODEX_HOME"] = filepath.Clean(dir)
 	}
-	if spec.MCPSession != nil {
+	if staticHeaders {
+		delete(set, EnvMCPSessionToken)
+	} else if spec.MCPSession != nil {
 		set[EnvMCPSessionToken] = spec.MCPSession.Token
 	}
 	drop := []string{"CLAUDE", "CODEX_", "PI_", "ORCA_", "WS_PI_"}
 	return harnessEnv(wsharnessenv.Drop(spec.Env), drop, map[string]bool{"CODEX_HOME": true}, set)
+}
+
+// codexEnv builds the fallback environment carrier (with WS_MCP_SESSION_TOKEN
+// when spec.MCPSession is set). Fresh launches select the carrier once in Start
+// via codexEnvForCarrier.
+func codexEnv(spec StartSpec) []string {
+	return codexEnvForCarrier(spec, false)
 }
 
 // Start initializes and opens a new process before returning. A holder
@@ -169,8 +183,8 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
-	env := codexEnv(spec)
-	args := append(pre, "app-server")
+	env := codexEnvForCarrier(spec, true)
+	args := append(slices.Clone(pre), "app-server")
 	var disableMCP []string
 	if spec.Ephemeral || spec.WebResearchOnly || boardExplorerSpec(spec) || (spec.Lead != nil && spec.Lead.RigStudio) {
 		// Disable plugin MCP servers, codex_apps connectors, and every user
@@ -187,18 +201,33 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
 	cmd.Env = harnessBinaryEnvironmentFor(env, resolvedBinary, spec.binaryResolver)
-	release, err := prepareCodexShard(ctx, spec, cmd, resolvedBinary.Path)
+	release, probed, err := prepareCodexShardWithProbe(ctx, spec, cmd, resolvedBinary.Path)
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
 	if release != nil {
 		defer release()
 	}
+	staticHeaders := release != nil
+	if !staticHeaders && !probed && !attach && !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession != nil {
+		staticHeaders, err = codexDedicatedStaticHeaders(ctx, spec, cmd, pre, resolvedBinary.Path)
+		if err != nil {
+			return nil, fmt.Errorf("codex backend: %w", err)
+		}
+	}
+	if release == nil && !staticHeaders && spec.MCPSession != nil {
+		cmd.Env = harnessBinaryEnvironmentFor(codexEnvForCarrier(spec, false), resolvedBinary, spec.binaryResolver)
+	}
 	mapper := newCodexMapper(spec.SessionID)
 	mapper.codexHome = codexHomeFromEnv(cmd.Env)
 	mapper.readOnlyWorker = spec.Lead == nil && policy == "never"
 	mapper.worker = spec.Lead == nil
 	mapper.rigStudio = spec.Lead != nil && spec.Lead.RigStudio
+	if attach && mapper.worker {
+		// Before the replay starts, so that it can map this turn's items
+		// although its start left the ring.
+		mapper.seedWorkerTurn(spec.Holder.codexWorkerTurnID)
+	}
 	if attach {
 		// The holder may have dropped a reply the earlier daemon already
 		// wrote. Read its durable identity once at reattach; steady-state
@@ -221,7 +250,8 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		streamProcess: stream, m: mapper, epoch: newMCPToken(),
 		model: spec.Model, effort: spec.Effort, mode: mode, policy: policy, worker: spec.Lead == nil,
 		ephemeral: spec.Ephemeral, ephemeralSpec: spec, ephemeralDisableMCP: disableMCP,
-		grants: spec.CapabilityGrants,
+		staticMCPHeaders: staticHeaders,
+		grants:           spec.CapabilityGrants,
 	}
 	holder, pid, _ := stream.HolderInfo()
 	if p.worker && cmd.Process != nil {
@@ -277,7 +307,11 @@ type codexProcess struct {
 	ephemeral           bool
 	ephemeralSpec       StartSpec
 	ephemeralDisableMCP []string
-	promptBytes         int
+	// staticMCPHeaders records the single per-launch carrier choice: when true,
+	// WS_MCP_SESSION_TOKEN was omitted from the child OS environment and
+	// thread/start / thread/resume pass http_headers.Authorization instead.
+	staticMCPHeaders bool
+	promptBytes      int
 }
 
 func (p *codexProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -298,14 +332,22 @@ func (p *codexProcess) call(kind, method string, params map[string]any) (json.Ra
 }
 
 func (p *codexProcess) callContext(ctx context.Context, kind, method string, params map[string]any) (json.RawMessage, error) {
-	id := "wsc/" + kind + "/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+	return p.requestIDContext(ctx, p.requestID(kind), method, params)
+}
+
+func (p *codexProcess) requestID(kind string) string {
+	return "wsc/" + kind + "/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+}
+
+func (p *codexProcess) requestIDContext(ctx context.Context, id, method string, params map[string]any) (json.RawMessage, error) {
 	return p.requestBodyIDContext(ctx, id, method, map[string]any{"method": method, "params": params}, codexRequestTimeout)
 }
 
 func (p *codexProcess) threadParams(spec StartSpec) (map[string]any, error) {
+	staticHeaders := p.staticMCPHeaders || (spec.Holder != nil && spec.Holder.shardKey != nil)
 	params := map[string]any{
 		"cwd":    spec.workDir(),
-		"config": codexThreadConfigWithDisabledMCP(spec, p.ephemeralDisableMCP),
+		"config": codexThreadConfigWithCarrier(spec, p.ephemeralDisableMCP, staticHeaders),
 	}
 	if spec.Ephemeral || spec.silentReport {
 		params["ephemeral"] = true
@@ -431,6 +473,10 @@ func codexThreadConfig(spec StartSpec) map[string]any {
 }
 
 func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[string]any {
+	return codexThreadConfigWithCarrier(spec, disableMCP, spec.Holder != nil && spec.Holder.shardKey != nil)
+}
+
+func codexThreadConfigWithCarrier(spec StartSpec, disableMCP []string, staticHeaders bool) map[string]any {
 	if spec.Ephemeral || spec.WebResearchOnly {
 		// Isolated helpers disable plugin/user MCP servers, apps, subagents,
 		// and shell tools. Only web-research helpers enable native web search.
@@ -459,7 +505,7 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 		}
 	}
 	server := map[string]any{"url": spec.MCPSession.URL, "required": true}
-	if spec.Holder != nil && spec.Holder.shardKey != nil {
+	if staticHeaders {
 		server["http_headers"] = map[string]string{"Authorization": "Bearer " + spec.MCPSession.Token}
 	} else {
 		server["bearer_token_env_var"] = EnvMCPSessionToken
@@ -777,7 +823,7 @@ func (p *codexProcess) Steer(text string) error {
 		})
 		return err
 	}
-	id := "wsc/control/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+	id := p.requestID("control")
 	return p.writeLine(map[string]any{"id": id, "method": "turn/steer", "params": map[string]any{
 		"threadId": session, "expectedTurnId": turn, "input": codexInput(text),
 	}})
@@ -788,7 +834,7 @@ func (p *codexProcess) steerCompaction(text string) (string, error) {
 	if turn == "" {
 		return "", ErrUnsupported
 	}
-	id := "wsc/compactSteer/" + p.epoch + "/" + strconv.FormatUint(p.seq.Add(1), 10)
+	id := p.requestID("compactSteer")
 	return id, p.writeLine(codexProtocol{}.requestLine(id, map[string]any{"method": "turn/steer", "params": map[string]any{
 		"threadId": session, "expectedTurnId": turn, "input": codexInput(text),
 	}}))
@@ -803,7 +849,8 @@ func (p *codexProcess) Interrupt() error {
 	if turn == "" {
 		return nil
 	}
-	_, err := p.call("control", "turn/interrupt", map[string]any{"threadId": session, "turnId": turn})
+	// Not a "control" request: its answer is no steer's.
+	_, err := p.call("interrupt", "turn/interrupt", map[string]any{"threadId": session, "turnId": turn})
 	return err
 }
 
@@ -858,10 +905,14 @@ func (p *codexProcess) RunCommand(command wsinbox.Command) error {
 
 // TurnRunning reconciles a ring gap in stream order. The mapper emits the
 // recovered final answer before TurnEnd, and the probe result is coordinated
-// with that mapped settlement by the runner.
+// with that mapped settlement by the runner. An open worker turn is read by
+// readTurn instead.
 func (p *codexProcess) TurnRunning() (bool, error) {
-	session := p.m.session()
-	raw, err := p.call("recover", "thread/read", map[string]any{"threadId": session, "includeTurns": true})
+	session, id := p.m.session(), p.requestID("recover")
+	if p.worker {
+		p.m.expectIdleRead(id)
+	}
+	raw, err := p.readThread(id)
 	if err != nil {
 		return true, err
 	}
@@ -874,10 +925,20 @@ func (p *codexProcess) TurnRunning() (bool, error) {
 	return codexTurnRunning(response.Thread, session)
 }
 
+// readThread asks for the thread's whole history under a request id the mapper
+// knows.
+func (p *codexProcess) readThread(id string) (json.RawMessage, error) {
+	return p.requestIDContext(context.Background(), id, "thread/read", map[string]any{"threadId": p.m.session(), "includeTurns": true})
+}
+
 // recoveryStreamOwnsSettlement marks Codex's FIFO mapped thread/read stream
 // as the sole owner of an idle recovery settlement. The RPC callback must not
 // independently race the mapped recovered reply and TurnEnd.
 func (*codexProcess) recoveryStreamOwnsSettlement() bool { return true }
+
+// replayNeedsTurnStart: codexMapper drops items of any turn but turnID, which
+// only turn/started sets.
+func (*codexProcess) replayNeedsTurnStart() {}
 
 func codexEscalationAdapter() EscalationAdapterDescriptor {
 	return EscalationAdapterDescriptor{Name: "codex", Wired: false, Kinds: []EscalationKind{EscalationPendingOperation}}

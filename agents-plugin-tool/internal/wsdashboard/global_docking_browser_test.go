@@ -20,7 +20,7 @@ func TestGlobalDockingBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := startGalleryFixture(t)
+	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
 	bindGalleryShellServices(t, f.d)
 	addLivePeer(t, f)
 

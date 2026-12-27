@@ -148,7 +148,7 @@ var WsSceneryShell = (function () {
         var rect = {left:fr.left+r.left, top:fr.top+r.top, width:r.width, height:r.height};
         var clip = {left:left, top:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
         manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:measured && p.visible && clip.width>0 && clip.height>0}), {
-          options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation"},
+          options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation", groundId:p.groundId},
           notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});},
           action:function (action) {if (ent === current() && ent.f.rid === m.rid && !ent.swapping) send(ent,"scenery-action",{rid:m.rid,slotId:m.slotId,payload:action});}
         });

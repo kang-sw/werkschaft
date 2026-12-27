@@ -210,6 +210,9 @@
     if (edge.kind === "@lead") return "@lead";
     if (edge.kind === "@caller" || edge.kind === "caller") return "caller";
     if (edge.dangling) return "missing:" + edge.to;
+    // A hidden packaged role (stored pointer at a deprecated redirect role)
+    // has no card: the edge keeps its raw-target label and draws no wire.
+    if (edge.hidden_target) return "hidden:" + edge.to;
     if (edge.pin) return "h:" + edge.pin.harness;
     if (edge.kind === "node") return "n:" + edge.to;
     if (edge.kind === "harness") return "h:" + edge.to;

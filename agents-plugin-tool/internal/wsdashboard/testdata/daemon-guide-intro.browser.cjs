@@ -53,6 +53,7 @@ async function stubRoutes(ctx) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'en-US', serviceWorkers: 'block' });
     await stubRoutes(context);
     const page = await context.newPage();
+    page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
     const theme = v => page.locator(`#gmenu [data-theme-set="${v}"]`).dispatchEvent('click');
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) problems.push('pageerror: ' + (e.stack || e.message)); });
     page.on('console', m => { if (m.type() === 'error') problems.push('console.error: ' + m.text()); });

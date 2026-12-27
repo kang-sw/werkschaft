@@ -39,6 +39,13 @@ func sourceStateUntil(root *Root, starts []string, stop <-chan struct{}) (string
 }
 
 func sourceStateWalk(root *Root, starts []string, stop <-chan struct{}, walkDir func(string, fs.WalkDirFunc) error) (string, []string) {
+	return sourceStateCollect(root, starts, stop, walkDir, nil)
+}
+
+// sourceStateCollect is sourceStateWalk that also appends every regular file
+// it visits (including confined symlink targets) to files when non-nil, so
+// the conflict scan reuses the fingerprint walk instead of walking again.
+func sourceStateCollect(root *Root, starts []string, stop <-chan struct{}, walkDir func(string, fs.WalkDirFunc) error, files *[]fileMeta) (string, []string) {
 	var state strings.Builder
 	var links []string
 	seen := make(map[string]bool)
@@ -79,6 +86,9 @@ func sourceStateWalk(root *Root, starts []string, stop <-chan struct{}, walkDir 
 				fmt.Fprintf(&state, "%s:%d;", path, info.Mode())
 			} else {
 				fmt.Fprintf(&state, "%s:%d:%d:%d;", path, info.ModTime().UnixNano(), info.Size(), info.Mode())
+				if files != nil && info.Mode().IsRegular() {
+					*files = append(*files, fileMeta{path: path, mtimeNs: info.ModTime().UnixNano(), size: info.Size(), mode: uint32(info.Mode())})
+				}
 			}
 			if info.Mode()&fs.ModeSymlink != 0 {
 				links = append(links, path)

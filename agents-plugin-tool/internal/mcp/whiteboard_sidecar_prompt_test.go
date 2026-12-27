@@ -440,7 +440,7 @@ func TestWhiteboardSidecarExecutorPromptContract(t *testing.T) {
 		"reserve same-panel updates for revising the same artifact or an explicit single live state board",
 		"more detail inside the current checkpoint is not a new sub-step",
 		"keep `<wb:reply>` to 1–2 short sentences (~1 short paragraph; no bullet lists/multi-part breakdowns)",
-		"longer/structured/multi-part → `<wb:panel>` (`recap`) + brief `<wb:reply>` citing `<ws:wref p=\"...\"/>`, even if a lead intent loosely writes `\"reply\"`",
+		"longer/structured/multi-part → `<wb:panel>` (`title`) + brief `<wb:reply>` citing `<ws:wref p=\"...\"/>`, even if a lead intent loosely writes `\"reply\"`",
 		"Accepted immutable `wb:reply` length/structure warning: never resend/rewrite/duplicate to clear.",
 		"Author unsent content panel-first.",
 		"Report unresolved warnings under `## Issues`.",
@@ -542,6 +542,46 @@ func TestWhiteboardTopicSplittingRules(t *testing.T) {
 	} {
 		if !strings.Contains(executor, want) {
 			t.Errorf("executor prompt lost routing warning %q", want)
+		}
+	}
+}
+
+// TestWhiteboardStateTicketHygieneRules pins the restored topic-state and
+// ready/ parking rules and the executor's structural-warning relay, which a
+// prompt split once dropped silently.
+func TestWhiteboardStateTicketHygieneRules(t *testing.T) {
+	resources, err := wsrsrc.PackageResources("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(p string) string {
+		b, err := fs.ReadFile(resources, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for p, wants := range map[string][]string{
+		"lead-workflow-manual/whiteboard-execute.md": {
+			"Keep ticketed topics open through discussion, ticketing, and `ready/` promotion",
+			"never park an unstarted `ready/` ticket in state `waiting` without an open ask",
+			"move the topic to `awaiting-confirmation` with a final `check`",
+		},
+		"lead-workflow-manual/vanilla-whiteboard-execute.md": {
+			"never park an unstarted `ready/` ticket in state `waiting` without an open ask",
+		},
+		"whiteboard-executor/whiteboard-executor.md": {
+			"`warning:` and `info:` lines",
+			"`waiting_ready_unstarted`): relay verbatim under `## Issues`",
+			"a topic tied to an unstarted `ready/` ticket set to `waiting` without an open ask",
+			"relayed structural warnings, state/ticket mismatches",
+		},
+	} {
+		text := read(p)
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lost state/ticket hygiene clause %q", p, want)
+			}
 		}
 	}
 }

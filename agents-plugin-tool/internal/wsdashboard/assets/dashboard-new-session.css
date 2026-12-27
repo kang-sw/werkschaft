@@ -41,7 +41,7 @@
   color: var(--wb-fg);
   border-radius: 16px;
   padding: 0;
-  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+  box-shadow: var(--wb-shadow-hi);
   font-size: 13px;
   line-height: 1.45;
   display: flex;
@@ -434,7 +434,7 @@
   overflow: auto;
   background: var(--wb-card);
   border-radius: 12px;
-  box-shadow: var(--wb-shadow-hi), 0 0 0 1px var(--wb-line);
+  box-shadow: var(--wb-shadow-hi);
 }
 .rpop.ns-modal .ns-cb-list.ns-cb-up {
   top: auto;
@@ -1017,10 +1017,8 @@
 /* The session controls console sits flat inside its card, laid out like
    the mockup: heading with the high-impact meter on one row, the modes list
    full width, then high-impact rights as a two-column grid of compact
-   tonal tiles. Row hints clamp to one line (each row keeps the full text
-   in its title and aria-description); the status chips and footer
-   reminders repeat the switch states and column notes, so they are hidden
-   here only. */
+   tonal tiles. Status hints wrap as needed. The status chips repeat the
+   switch states, so they are hidden here only. */
 .rpop.ns-modal .d-session-controls {
   --sc-well: transparent;
   display: grid;
@@ -1034,8 +1032,7 @@
 .rpop.ns-modal .d-session-controls .d-sc-header { margin: 0; min-width: 0; }
 .rpop.ns-modal .d-session-controls .d-sc-eyebrow,
 .rpop.ns-modal .d-session-controls .d-sc-close,
-.rpop.ns-modal .d-session-controls .d-sc-chips,
-.rpop.ns-modal .d-session-controls .d-sc-footer { display: none; }
+.rpop.ns-modal .d-session-controls .d-sc-chips { display: none; }
 .rpop.ns-modal .d-session-controls .d-sc-heading-text { font: 700 12.5px/1.3 var(--wb-sans); color: var(--ns-fg-hi); }
 .rpop.ns-modal .d-session-controls .d-sc-summary { margin: 0; padding: 0; background: none; }
 .rpop.ns-modal .d-session-controls .d-sc-counter { font-size: 10.5px; color: var(--wb-muted-fg); }
@@ -1044,18 +1041,16 @@
 .rpop.ns-modal .d-session-controls .d-sc-heading { margin: 0 2px 2px; }
 .rpop.ns-modal .d-session-controls .d-sc-row {
   min-height: 28px;
-  padding: 3px 6px;
+  padding: 1px 6px;
   border-radius: 8px;
 }
 .rpop.ns-modal .d-session-controls .d-sc-name { font-size: 12px; color: var(--ns-fg-hi); }
 .rpop.ns-modal .d-session-controls .d-sc-hint {
   margin-top: 0;
   line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
-.rpop.ns-modal .d-session-controls .d-sc-sub { margin: 0 2px 2px 14px; padding: 2px; background: var(--ns-s2); }
+.rpop.ns-modal .d-session-controls .d-sc-sub { margin: 0 0 2px 14px; padding: 2px 0 2px 2px; background: var(--ns-s2); }
 .rpop.ns-modal .d-session-controls .d-sc-pre-router { margin-top: 2px; }
 .rpop.ns-modal .d-session-controls .d-sc-column:last-child {
   display: grid;
@@ -1064,12 +1059,10 @@
 }
 .rpop.ns-modal .d-session-controls .d-sc-column:last-child > :not(.d-sc-row):not(.d-sc-cell) { grid-column: 1 / -1; }
 .rpop.ns-modal .d-session-controls .d-sc-column:last-child > :is(.d-sc-row, .d-sc-cell) { background: var(--ns-s2); }
-.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row:enabled:hover,
-.rpop.ns-modal .d-session-controls .d-sc-cell > .d-sc-row:enabled:hover { background: var(--ns-input-hover); }
-/* The remote cell is one tile beside curl; its profile select sits on the
-   hint line, inside the compact row padding. */
+.rpop.ns-modal .d-session-controls .d-sc-column:last-child > .d-sc-row > .d-sc-toggle:enabled:hover,
+.rpop.ns-modal .d-session-controls .d-sc-cell > .d-sc-row > .d-sc-toggle:enabled:hover { background: var(--ns-input-hover); }
+/* The remote cell is one tile beside curl. */
 .rpop.ns-modal .d-session-controls .d-sc-cell { border-radius: 8px; }
-.rpop.ns-modal .d-session-controls .d-sc-select { margin-bottom: 3px; }
 
 /* Narrow: one column; workflow and session controls become accordions,
    and the footer wraps onto two rows (import, then name + Start). */

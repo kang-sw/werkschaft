@@ -61,8 +61,9 @@
     shCamBtn.title = label;
     shCamBtn.setAttribute("aria-label", label);
   }
-  function shCamToast(text) {
-    if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
+  // Camera notices are failures by default; a completed copy says "info".
+  function shCamToast(text, kind) {
+    if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: kind === "info" ? "info" : "warn" });
   }
   // The shell permits one Apply at a time. A queued postMessage cannot
   // outlive this synchronous check on the same-origin frame element, even
@@ -156,7 +157,7 @@
     shCamLoading = import(url).then(function (mod) {
       shCamCtl = mod.mountShellCamera({
         collect: function (target, guards) { return dcCollectCamera(mod, target, guards); },
-        doc: doc, button: shCamBtn, camera: window.wsWindowCamera, t: wsT,
+        doc: doc, button: shCamBtn, camera: window.wsWindowCamera, caps: window.WsDesktopCaps || null, t: wsT,
         mac: typeof isMacPlatform !== "undefined" && !!isMacPlatform,
         onState: function (state) { if (state === "idle") shCamSync(); },
         host: {
@@ -225,55 +226,10 @@
   }) : null;
   function shSceneryMessage(ent, m) { shScenery?.message(ent, m); }
 
-  // --- workflow.mode non-Git fallback badge integration --------
-  // Lives in the same dashboard IIFE concatenation scope right after
-  // dashboard-shell-host.js; defers init via microtask because
-  // workflow-mode-ui-classic.mjs is concatenated later in dashboardScriptFiles.
-  var shWorkflowModeEnabled = !!(shell && root && typeof root.hasAttribute === "function" && root.hasAttribute("data-sysopen"));
-  var shWorkflowModeCtrl = null;
-  function ensureWorkflowModeCtrl() {
-    if (shWorkflowModeCtrl || !shWorkflowModeEnabled) return shWorkflowModeCtrl;
-    var W = window.WsWorkflowModeUI;
-    if (!W || typeof W.createWorkspaceFallbackBadgeController !== "function") return null;
-    shWorkflowModeCtrl = W.createWorkspaceFallbackBadgeController({
-      doc: doc,
-      getRailRoot: function () { return region("rail") || (typeof railEl !== "undefined" ? railEl : null); },
-      getRoute: function () { return { pathname: location.pathname, rid: rid || "" }; },
-      getBaseWorkspace: function (d) { return window.WsShell && typeof window.WsShell.railActiveWorkspace === "function" ? window.WsShell.railActiveWorkspace(d) : null; },
-      fetchSnapshot: function (url) {
-        return fetch(url, { credentials: "same-origin", cache: "no-store" })
-          .then(function (res) { return res.ok ? res.json() : null; })
-          .catch(function () { return null; });
-      },
-      t: function () { return typeof wsT === "function" ? wsT.apply(null, arguments) : arguments[0]; },
-      isHomeManaged: function (pathname, activeRid) {
-        return pathname === "/" && !activeRid;
-      }
-    });
-    return shWorkflowModeCtrl;
-  }
-  function shWorkflowModeSync(kind, msg, fromSettings) {
-    if (!shWorkflowModeEnabled) return;
-    var ctrl = ensureWorkflowModeCtrl();
-    if (!ctrl) return;
-    if (kind === "message") ctrl.onMessage(msg, fromSettings);
-    else if (kind === "route") ctrl.onRouteChange();
-    else if (kind === "settings-closed") ctrl.onSettingsClosed();
-    else if (kind === "rail") ctrl.onRailMutated();
-    else ctrl.sync();
-  }
-  if (shWorkflowModeEnabled) {
-    window.addEventListener("message", function (e) {
-      if (e.origin !== location.origin) return;
-      var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
-      if (!m || m.wsShell !== "workflow-mode-state") return;
-      var fromSettings = !!(shSettingsEntry && e.source === shSettingsEntry.el.contentWindow);
-      var fromActive = !!(shOn && e.source === shOn.el.contentWindow);
-      if (!fromSettings && !fromActive) return;
-      shWorkflowModeSync("message", m, fromSettings);
-    });
+  // Apply initial selected-worktree marking on direct /w/ loads under the
+  // same data-sysopen gate used by shell rail interactions.
+  if (shell && root && typeof root.hasAttribute === "function" && root.hasAttribute("data-sysopen")) {
     Promise.resolve().then(function () {
       if (location.pathname.indexOf("/w/") === 0 && typeof railMarks === "function") railMarks();
-      shWorkflowModeSync("init");
     });
   }

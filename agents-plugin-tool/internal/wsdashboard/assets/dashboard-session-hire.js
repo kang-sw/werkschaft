@@ -677,6 +677,8 @@
     b.hidden = true;
     var pill = b.appendChild(mk("span", "d-hire-mi-sw"));
     var why = b.appendChild(mk("span", "d-hire-mi-why"));
+    why.id = rpId();
+    b.setAttribute("aria-describedby", why.id);
     function draw() {
       var v = HIRE_MODEL.toggleView(meta);
       b.setAttribute("aria-checked", String(v.checked));
@@ -684,8 +686,8 @@
       pill.setAttribute("data-on", String(v.checked));
       if (v.disabled) b.setAttribute("aria-disabled", "true");
       else b.removeAttribute("aria-disabled");
-      b.title = v.disabled ? wsT(v.reasonKey) : wsT("js.hire.root.desc");
-      why.textContent = v.disabled ? wsT(v.reasonKey) : "";
+      b.setAttribute("aria-label", wsT("js.hire.root.title"));
+      why.textContent = wsT(v.disabled ? v.reasonKey : "js.hire.root.desc");
       why.hidden = !v.disabled;
     }
     hireFlag(rid, undefined, function (status, m) {

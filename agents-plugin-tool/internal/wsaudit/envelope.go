@@ -37,6 +37,17 @@ const (
 	// MetaCompactionSummary stores one bounded, structured compaction summary
 	// snapshot (prose fields and reread paths) on a KindCompaction envelope.
 	MetaCompactionSummary = "compaction_summary"
+	// MetaOrigInBytes and MetaOrigOutBytes record pre-preview byte lengths for
+	// inner ws/do calls whose stored In/Out bodies are previews. Absent means
+	// unknown.
+	MetaOrigInBytes  = "orig_in_bytes"
+	MetaOrigOutBytes = "orig_out_bytes"
+	// MetaImageCount and MetaImageBytes record the count of image blocks seen
+	// on a tool result and the sum of their inline encoded (Base64) payload
+	// lengths. Written only when at least one image block was seen;
+	// MetaImageBytes is omitted when any counted image has no inline payload.
+	MetaImageCount = "image_count"
+	MetaImageBytes = "image_bytes"
 )
 
 // Kind identifies the harness-neutral audit event category.

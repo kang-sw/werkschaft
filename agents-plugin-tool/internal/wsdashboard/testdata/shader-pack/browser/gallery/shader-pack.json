@@ -1,6 +1,6 @@
 {
   "schema": "ws-shader-pack/v1",
-  "id": "meadow",
+  "id": "pasture",
   "name": "Browser gallery",
   "slots": [
     "gallery"

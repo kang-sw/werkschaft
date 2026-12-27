@@ -116,6 +116,7 @@ async function run(browser, { width, theme, shot }) {
   const queries = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('response', r => { if (r.status() >= 400) console.log('HTTP ' + r.status() + ' ' + r.url()); });
   await page.route('**/api/insights/overview?*', async (route) => {
     const q = new URL(route.request().url()).searchParams;
     queries.push(q.toString());

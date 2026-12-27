@@ -73,7 +73,7 @@ Classify the request before delegating:
    - Wait for completion without polling.
 3. **Present, review, and track.**
    - **HTML modes:** mount the returned entry with
-     `<wb:panel name="..." recap="..." src="ai-docs/assets/mockups/YYMMDD/<topic>/index.html"/>`,
+     `<wb:panel name="..." title="..." src="ai-docs/assets/mockups/YYMMDD/<topic>/index.html"/>`,
      and commit the tracked text mockup files explicitly by path (never
      `git add -A`) immediately after each return and revision (exploratory
      drafts included); keep raster captures gitignored.

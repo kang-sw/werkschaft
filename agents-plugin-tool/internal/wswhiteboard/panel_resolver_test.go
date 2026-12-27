@@ -47,7 +47,7 @@ func TestPanelResolverReservationCoversBundleAndFailures(t *testing.T) {
 				}, nil
 			}}
 			st := &State{}
-			out, problems := Apply(st, fmt.Sprintf(`<wb:topic name="t"><wb:panel recap="snapshot" src="%s"/></wb:topic>`, filepath.ToSlash(filepath.Join(dir, "index.html"))), env)
+			out, problems := Apply(st, fmt.Sprintf(`<wb:topic name="t"><wb:panel title="snapshot" src="%s"/></wb:topic>`, filepath.ToSlash(filepath.Join(dir, "index.html"))), env)
 			if err := os.RemoveAll(dir); err != nil {
 				t.Fatal(err)
 			}

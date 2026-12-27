@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -477,6 +478,8 @@ func moveIntoPoolTrash(dir, poolRoot string) (string, error) {
 		return "", fmt.Errorf("worktree.remove: name a trash entry for %s: %v", dir, err)
 	}
 	aside := filepath.Join(trash, name)
+	// Windows cannot rename a directory while a config watcher holds a handle inside it.
+	wsconfig.ForgetRoot(dir)
 	if err := renameWorktreeAside(dir, aside); err != nil {
 		return "", fmt.Errorf("worktree.remove could not move %s aside to %s (%v); a process outside ws may still have a file or its working directory open inside it (close it, then remove again)", dir, aside, err)
 	}

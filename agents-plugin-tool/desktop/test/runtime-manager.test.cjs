@@ -839,7 +839,20 @@ test('fullStop: stopped and unsupported outcomes are logged even though the help
   s.logs.length = 0;
   const stopped = await s.manager.fullStop();
   assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
-  assert.ok(s.logs.includes('full-stop outcome (kind=stopped exited=true)'));
+  // The fake world's 202 carries no proxy_sessions (an older daemon).
+  assert.ok(s.logs.includes('full-stop outcome (kind=stopped exited=true successorProbe=unknown)'));
+});
+
+test('fullStop: the daemon\'s proxy_sessions wire field drives the bounded successor poll end to end', async (t) => {
+  const s = setup(t);
+  await s.manager.connect();
+  s.world.shutdown = () => ({ status: 202, body: { shutting_down: true, remaining: [], proxy_sessions: 1 }, stop: true });
+  s.logs.length = 0;
+  const begun = s.clock.now();
+  const stopped = await s.manager.fullStop();
+  assert.deepEqual(stopped, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.ok(s.logs.includes('full-stop outcome (kind=stopped exited=true successorProbe=polled)'));
+  assert.ok(s.clock.now() - begun >= 25000, 'no successor: the whole bounded window was observed');
 });
 
 test('fullStop: a request-not-sent throw is certain, other failures stay uncertain, and raw error text never surfaces', async (t) => {
@@ -2393,7 +2406,7 @@ test('ordinary Full Quit rescue: modern 409 shows a bounded safe prompt, resumes
     assert.equal(text.includes('SECRET_PROFILE_VALUE'), false);
   }
   for (const line of ['remote-lock rescue warning shown', 'remote-lock rescue confirmed',
-    'remote-lock rescue resume requested', 'full-stop outcome (kind=stopped exited=true)']) {
+    'remote-lock rescue resume requested', 'full-stop outcome (kind=stopped exited=true successorProbe=unknown)']) {
     assert.ok(s.logs.includes(line), line);
   }
 });
@@ -2575,4 +2588,180 @@ test('legacy explicit cutover direct stop: no rescue authority is ever inferred 
     assert.equal(s.logs.join('\n').includes(RESCUE_HASH), false);
     assert.equal(s.logs.some(line => line.includes('remote-lock rescue')), false);
   }
+});
+
+// ---- successor probe timing (bounded poll per the external-client count) ---
+
+// A pinned fake daemon whose stop answer is `stopAnswer` and whose
+// successor record appears `appearAfterMs` after the confirmed exit (null:
+// never). Each successor read is timed relative to that exit. exitDelayMs
+// advances the fake clock inside waitStopped (a slow exit); onRead(index)
+// runs before each read answers and may throw or step the clock.
+function successorDaemon(s, { stopAnswer = { kind: 'stopped' }, appearAfterMs = null, version = '0.57.1', exitDelayMs = 0, onRead = null } = {}) {
+  const calls = { stop: 0, wait: 0, reads: [], exitAt: null };
+  const daemon = {
+    version: '0.57.0',
+    endpoint: { pid: 4343, port: 41001 },
+    calls,
+    async fullStop() { calls.stop++; return typeof stopAnswer === 'function' ? stopAnswer() : { ...stopAnswer }; },
+    async waitStopped() { calls.wait++; if (exitDelayMs) s.clock.advance(exitDelayMs); calls.exitAt = s.clock.now(); return true; },
+    async successor() {
+      const since = s.clock.now() - calls.exitAt;
+      calls.reads.push(since);
+      if (onRead) onRead(calls.reads.length - 1);
+      return appearAfterMs !== null && since >= appearAfterMs ? { version } : null;
+    },
+    async isHealthy() { return true; },
+    equals(other) { return other === daemon; },
+  };
+  return daemon;
+}
+
+function probeModes(s) {
+  return s.logs.flatMap(line => {
+    const match = /^full-stop outcome \(.* successorProbe=(\w+)\)$/.exec(line);
+    return match ? [match[1]] : [];
+  });
+}
+
+test('Full Quit with external launcher clients polls until a late successor appears', async t => {
+  const s = setup(t);
+  const daemon = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 2 }, appearAfterMs: 4000 });
+  pinFakeDaemon(s, daemon);
+  s.logs.length = 0;
+  const outcome = await s.manager.fullStop();
+  assert.equal(outcome.kind, 'stopped');
+  assert.equal(outcome.exited, true);
+  assert.deepEqual(outcome.successor, { version: '0.57.1' });
+  assert.match(outcome.message, /new, empty background service \(version 0\.57\.1\)/);
+  // One read per second from the confirmed exit, stopping at the first hit.
+  assert.deepEqual(daemon.calls.reads, [1000, 2000, 3000, 4000]);
+  assert.deepEqual(probeModes(s), ['polled']);
+  assert.equal(s.logs.some(line => /proxy|sessions=2/i.test(line)), false, 'the raw count is never logged');
+});
+
+test('Full Quit with external launcher clients and no successor ends at the bounded window', async t => {
+  const s = setup(t);
+  const daemon = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 1 } });
+  pinFakeDaemon(s, daemon);
+  s.logs.length = 0;
+  const outcome = await s.manager.fullStop();
+  assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.equal(daemon.calls.reads.length, 25);
+  assert.equal(daemon.calls.reads.at(-1), 25000);
+  assert.ok(s.clock.now() - daemon.calls.exitAt <= 25000, 'never past the window');
+  assert.deepEqual(probeModes(s), ['polled']);
+});
+
+test('Full Quit without a trustworthy external-client count keeps the single short probe', async t => {
+  const cases = [
+    ['no clients', { kind: 'stopped', proxySessions: 0 }, 'short'],
+    ['older daemon without the field', { kind: 'stopped' }, 'unknown'],
+    ['malformed string', { kind: 'stopped', proxySessions: '3' }, 'unknown'],
+    ['malformed negative', { kind: 'stopped', proxySessions: -1 }, 'unknown'],
+    ['malformed fraction', { kind: 'stopped', proxySessions: 1.5 }, 'unknown'],
+  ];
+  for (const [label, stopAnswer, mode] of cases) {
+    const s = setup(t);
+    // The successor appears after +3 s: the short probe at +1.5 s misses it.
+    const daemon = successorDaemon(s, { stopAnswer, appearAfterMs: 3000 });
+    pinFakeDaemon(s, daemon);
+    s.logs.length = 0;
+    const outcome = await s.manager.fullStop();
+    assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null }, label);
+    assert.deepEqual(daemon.calls.reads, [1500], label);
+    assert.deepEqual(probeModes(s), [mode], label);
+  }
+});
+
+test('Full Quit successor poll window starts at the confirmed exit, not at the stop request', async t => {
+  const s = setup(t);
+  // The exit takes 15 s to confirm; the 25 s window still runs in full after it.
+  const daemon = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 1 }, exitDelayMs: 15000 });
+  pinFakeDaemon(s, daemon);
+  const outcome = await s.manager.fullStop();
+  assert.equal(outcome.successor, null);
+  assert.equal(daemon.calls.reads.length, 25);
+  assert.equal(daemon.calls.reads.at(-1), 25000);
+});
+
+test('Full Quit successor probes treat a throwing successor read as no successor', async t => {
+  // Polled: two failed reads, then the successor is still found and reported.
+  const s = setup(t);
+  const polled = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 1 }, appearAfterMs: 3000,
+    onRead: index => { if (index < 2) throw new Error('endpoint read failed'); } });
+  pinFakeDaemon(s, polled);
+  s.logs.length = 0;
+  const found = await s.manager.fullStop();
+  assert.equal(found.kind, 'stopped');
+  assert.deepEqual(found.successor, { version: '0.57.1' });
+  assert.deepEqual(polled.calls.reads, [1000, 2000, 3000]);
+  assert.deepEqual(probeModes(s), ['polled']);
+  // Short: the single read throws; the stop still reports a clean exit.
+  const s2 = setup(t);
+  const short = successorDaemon(s2, { stopAnswer: { kind: 'stopped', proxySessions: 0 }, appearAfterMs: 0,
+    onRead: () => { throw new Error('endpoint read failed'); } });
+  pinFakeDaemon(s2, short);
+  s2.logs.length = 0;
+  const missed = await s2.manager.fullStop();
+  assert.deepEqual(missed, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.deepEqual(short.calls.reads, [1500]);
+  assert.deepEqual(probeModes(s2), ['short']);
+});
+
+test('Full Quit successor poll stays bounded when the wall clock steps backward', async t => {
+  const s = setup(t);
+  // Every read steps the clock back 5 s, so the wall-clock deadline is never
+  // reached; the read count alone ends the poll.
+  const daemon = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 1 }, onRead: () => s.clock.advance(-5000) });
+  pinFakeDaemon(s, daemon);
+  const outcome = await s.manager.fullStop();
+  assert.equal(outcome.successor, null);
+  assert.equal(daemon.calls.reads.length, 25);
+});
+
+test('Full Quit short probe still reports a successor already present', async t => {
+  const s = setup(t);
+  const daemon = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 0 }, appearAfterMs: 0 });
+  pinFakeDaemon(s, daemon);
+  const outcome = await s.manager.fullStop();
+  assert.deepEqual(outcome.successor, { version: '0.57.1' });
+  assert.deepEqual(daemon.calls.reads, [1500]);
+});
+
+test('Full Quit rescue: the replacement outcome decides the successor probe', async t => {
+  for (const [label, resumed, mode, reads] of [
+    // A replacement without the count (it does not come from a 202 the
+    // daemon answered with proxy_sessions) degrades to the short probe.
+    ['resumed without a count', { kind: 'stopped' }, 'unknown', [1500]],
+    // The resumed stop's own 202 count drives the poll.
+    ['resumed with a count', { kind: 'stopped', proxySessions: 1 }, 'polled', [1000, 2000, 3000]],
+  ]) {
+    const s = setup(t);
+    const daemon = rescueDaemon({ plan: modernRescuePlan(), resumed });
+    const late = successorDaemon(s, { appearAfterMs: 3000 });
+    daemon.waitStopped = late.waitStopped;
+    daemon.successor = late.successor;
+    pinFakeDaemon(s, daemon);
+    s.logs.length = 0;
+    const outcome = await s.manager.fullStop({ confirmRemoteLockRescue: async () => true });
+    assert.equal(outcome.kind, 'stopped', label);
+    assert.equal(daemon.calls.resume, 1, label);
+    assert.deepEqual(late.calls.reads, reads, label);
+    assert.equal(outcome.successor === null, mode !== 'polled', label);
+    assert.deepEqual(probeModes(s), [mode], label);
+  }
+});
+
+test('the shared stop path keeps its single probe unless ordinary Full Quit asks to poll', async t => {
+  // Only ordinary Full Quit passes pollSuccessor; any other _stopDaemon
+  // caller (and the cutover stop, which never reaches this probe) keeps
+  // the single SUCCESSOR_GRACE_MS read even with a positive count.
+  const s = setup(t);
+  const daemon = successorDaemon(s, { stopAnswer: { kind: 'stopped', proxySessions: 3 }, appearAfterMs: 3000 });
+  s.logs.length = 0;
+  const outcome = await s.manager._stopDaemon(daemon, { stopWatch: true });
+  assert.deepEqual(outcome, { kind: 'stopped', exited: true, successor: null, message: null });
+  assert.deepEqual(daemon.calls.reads, [1500]);
+  assert.deepEqual(probeModes(s), ['short']);
 });

@@ -68,6 +68,13 @@ type CommitSource interface {
 	Commits(ctx context.Context, root string, q CommitQuery) (set CommitSet, ok bool, err error)
 }
 
+// oidCommitSource is an optional package-internal extension implemented by
+// wsrationalecache's CommitSource so literal-pathspec queries load only the
+// Git-selected OIDs from SQLite rather than materializing full HEAD history.
+type oidCommitSource interface {
+	CommitsByOIDs(ctx context.Context, root string, oids []string) (commits []Commit, ok bool, err error)
+}
+
 // CommitLogArgs returns git log arguments (without revisions or pathspecs)
 // whose output ParseCommitLog reads into Commit values. Per-commit fields and
 // path lists match the uncached scan's (--date=short,
@@ -203,6 +210,11 @@ func sourceCommits(ctx context.Context, src CommitSource, runner wsgit.Runner, r
 // sourceCommitsQuery is sourceCommits with the caller's already-resolved
 // CommitQuery boundary and scan-cap snapshot.
 func sourceCommitsQuery(ctx context.Context, src CommitSource, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, capN int) ([]rawCommit, int, bool) {
+	if len(pathspecs) > 0 {
+		if oidSrc, ok := src.(oidCommitSource); ok {
+			return oidSourceCommits(ctx, oidSrc, runner, root, q, pathspecs, capN)
+		}
+	}
 	set, ok, err := src.Commits(ctx, root, q)
 	if err != nil || !ok {
 		return nil, 0, false
@@ -224,6 +236,40 @@ func sourceCommitsQuery(ctx context.Context, src CommitSource, runner wsgit.Runn
 	return out, set.TruncatedAt, true
 }
 
+// oidSourceCommits selects OIDs with Git first, like selectPathCommitsQuery,
+// and then reads only those commits from src.
+func oidSourceCommits(ctx context.Context, src oidCommitSource, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, capN int) ([]rawCommit, int, bool) {
+	fields, ok := selectPathOIDs(ctx, runner, root, q, pathspecs, capN)
+	if !ok {
+		return nil, 0, false
+	}
+	if len(fields) == 0 {
+		return nil, 0, true
+	}
+	oids := make([]string, len(fields))
+	for i, oid := range fields {
+		oids[i] = string(oid)
+	}
+	commits, ok, err := src.CommitsByOIDs(ctx, root, oids)
+	if err != nil || !ok || len(commits) != len(oids) {
+		return nil, 0, false
+	}
+	out := make([]rawCommit, len(commits))
+	for i := range commits {
+		if i%ctxCheckStride == 0 && ctx.Err() != nil {
+			return nil, 0, false
+		}
+		if commits[i].Hash != oids[i] || commits[i].Date == "" {
+			return nil, 0, false
+		}
+		out[i] = commits[i].raw()
+	}
+	if len(out) > capN {
+		return out[:capN], capN, true
+	}
+	return out, 0, true
+}
+
 func (c Commit) raw() rawCommit {
 	return rawCommit{hash: c.Hash, date: c.Date, committerUnix: c.CommitterUnix, parentCount: c.ParentCount, subject: c.Subject, body: c.Body, paths: c.Paths}
 }
@@ -239,21 +285,27 @@ func selectPathCommits(ctx context.Context, runner wsgit.Runner, root, since str
 	return selectPathCommitsQuery(ctx, runner, root, q, pathspecs, commits, scanCap)
 }
 
+// selectPathOIDs lists the commits Git selects for pathspecs, newest first: at
+// most capN+1 fixed-width OIDs, even for large commit bodies.
+func selectPathOIDs(ctx context.Context, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, capN int) ([][]byte, bool) {
+	args, err := scanLogArgsQuery([]string{"log", "--no-patch", "--format=%H"}, "", q, pathspecs, capN)
+	if err != nil {
+		return nil, false
+	}
+	data, err := runner.RunGit(ctx, root, args...)
+	if err != nil || ctx.Err() != nil {
+		return nil, false
+	}
+	oids := bytes.Fields(data)
+	return oids, len(oids) <= capN+1
+}
+
 // selectPathCommitsQuery is selectPathCommits with the caller's resolved
 // boundary and cap snapshot; Git OID selection uses the same @<unix>
 // boundary as every other queryScan acquisition.
 func selectPathCommitsQuery(ctx context.Context, runner wsgit.Runner, root string, q CommitQuery, pathspecs []string, commits []Commit, capN int) ([]rawCommit, int, bool) {
-	args, err := scanLogArgsQuery([]string{"log", "--no-patch", "--format=%H"}, "", q, pathspecs, capN)
-	if err != nil {
-		return nil, 0, false
-	}
-	// At most capN+1 fixed-width OIDs, even for large commit bodies.
-	data, err := runner.RunGit(ctx, root, args...)
-	if err != nil || ctx.Err() != nil {
-		return nil, 0, false
-	}
-	oids := bytes.Fields(data)
-	if len(oids) > capN+1 {
+	oids, ok := selectPathOIDs(ctx, runner, root, q, pathspecs, capN)
+	if !ok {
 		return nil, 0, false
 	}
 	if len(oids) == 0 {

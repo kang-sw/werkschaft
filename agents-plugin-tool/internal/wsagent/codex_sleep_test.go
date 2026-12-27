@@ -64,8 +64,8 @@ func TestCodexSleepVisibility(t *testing.T) {
 				t.Fatal(timeline.String())
 			}
 			a := newCodexAudit("thread")
-			calls := a.item(item.auditItem(), false, at)
-			results := a.item(item.auditItem(), true, at.Add(30*time.Second))
+			calls := a.item(item.auditItem(), "", false, at)
+			results := a.item(item.auditItem(), "", true, at.Add(30*time.Second))
 			if len(calls) != 1 || calls[0].ev.Kind != wsaudit.KindToolCall || calls[0].ev.In != want || calls[0].ev.Subkind != "sleep" {
 				t.Fatalf("calls: %+v", calls)
 			}

@@ -18,7 +18,7 @@ func TestProcessControlsMatchTheLaunchedProcess(t *testing.T) {
 		proc Process
 		want []string
 	}{
-		{"claude worker", claudeProcess{}, []string{"mcp", "steer"}},
+		{"claude worker", claudeProcess{}, []string{"approval", "mcp", "steer"}},
 		{"claude ephemeral", claudeProcess{ephemeral: true}, []string{"steer"}},
 		{"claude research", claudeProcess{streamProcess: newStreamProcess(newClaudeMapper(StartSpec{WebResearchOnly: true}), claudeProtocol{})}, []string{"steer"}},
 		{"claude lead", claudeProcess{lead: true}, []string{"approval", "mode", "mcp", "steer"}},
@@ -45,6 +45,24 @@ func TestProcessControlsMatchTheLaunchedProcess(t *testing.T) {
 				t.Fatalf("controls = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// A hosted Claude worker exposes an approval answerer (claudeProcess
+// processControls). It must stay reachable only through the fold/deny paths
+// and a user's answer: pin that the builtin registration declares no worker
+// auto-answer hook.
+func TestClaudeRegistrationDeclaresNoWorkerAutoAnswer(t *testing.T) {
+	t.Parallel()
+	name, reg := ClaudeBackend{}.registration()
+	if name != BackendClaude {
+		t.Fatalf("registration name %q", name)
+	}
+	if reg.WorkerAutoApprove {
+		t.Fatal("Claude registration auto-approves worker prompts")
+	}
+	if cut := reg.ExecCutover; cut != nil && (cut.AutoApprove != nil || cut.SilentRouterAllow != nil || len(cut.RejectTools) != 0 || cut.LaunchMode != "") {
+		t.Fatalf("Claude exec cutover answers prompts: %+v", *cut)
 	}
 }
 

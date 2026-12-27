@@ -7,6 +7,10 @@ import "github.com/kang-sw/devenv/internal/wsfs"
 type CurlSession struct {
 	Files     *wsfs.FileWriteSession
 	Authorize func() error
+	// Granted reports whether the bound session currently holds an explicit
+	// grant for the immutable HTTP auth slot ID. It reads live state on every
+	// call; a nil func, blank ID, or unavailable session means not granted.
+	Granted func(slotID string) bool
 }
 
 // CurlRequest contains only caller-supplied HTTP and media options.
@@ -21,6 +25,8 @@ type CurlRequest struct {
 	OutputPath        string            `json:"output_path,omitempty"`
 	ExtractBase64Path string            `json:"extract_base64_path,omitempty"`
 	TimeoutSec        float64           `json:"timeout_sec,omitempty"`
+	// Slot names the stored HTTP auth slot (ID or name) when several match.
+	Slot string `json:"slot,omitempty"`
 }
 
 type CurlFile struct {

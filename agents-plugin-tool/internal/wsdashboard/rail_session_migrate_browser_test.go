@@ -322,6 +322,7 @@ func TestRailSessionMigrateBrowser(t *testing.T) {
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.noGitBadge = true
 		o.SessionMigration = bridge
+		seedPostCutoverFloor(t, o)
 	})
 	for _, root := range []string{sourceRoot, crossRoot} {
 		if _, err := d.workspaces.add(root, false); err != nil {

@@ -26,6 +26,137 @@ import {
 
 const REDACTED_TOKEN_RE = /(\[REDACTED(?::[^\]]+)?\]|\*\*\*)/g;
 
+export interface EncodedRange {
+  start: number;
+  end: number;
+  kind: "data" | "bare";
+}
+
+function isBase64Code(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 43 || c === 47 || c === 45 || c === 95;
+}
+
+// Where the payload starts when colon ends the "data" of a base64 data: URL.
+function dataPayloadStart(s: string, colon: number): number {
+  if (s.slice(Math.max(0, colon - 4), colon).toLowerCase() !== "data") return -1;
+  let head = s.slice(colon + 1, colon + 257);
+  const comma = head.indexOf(",");
+  head = head.slice(0, comma);
+  if (comma < 0 || /[\s"'`]/.test(head) || head.slice(-7).toLowerCase() !== ";base64") return -1;
+  const parts = head.slice(0, -7).split(";");
+  if (!/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(parts[0] ?? "")) return -1;
+  for (let i = 1; i < parts.length; i++) if ((parts[i] ?? "").indexOf("=") < 1) return -1;
+  return colon + comma + 2;
+}
+
+// Encoded payloads (data: URL bodies of 128+ chars, bare Base64 runs of 1024+)
+// as UTF-16 ranges. One linear pass; keep in step with auEncodedRanges in
+// internal/wsdashboard/assets/dashboard-audit-window.js (shared test vectors).
+export function encodedPayloadRanges(s: string): EncodedRange[] {
+  const out: EncodedRange[] = [];
+  const n = s.length;
+  let i = 0;
+  let url = false;
+  if (n < 128) return out;
+  while (i < n) {
+    let c = s.charCodeAt(i);
+    if (isBase64Code(c)) {
+      let j = i;
+      let upper = 0, lower = 0, digit = 0, plus = 0, slash = 0, dash = 0, under = 0;
+      for (; j < n && isBase64Code((c = s.charCodeAt(j))); j++) {
+        if (c >= 65 && c <= 90) upper++;
+        else if (c >= 97 && c <= 122) lower++;
+        else if (c <= 57 && c >= 48) digit++;
+        else if (c === 43) plus++;
+        else if (c === 47) slash++;
+        else if (c === 45) dash++;
+        else under++;
+      }
+      let end = j;
+      while (s.charCodeAt(end) === 61) end++;
+      // "=" followed by more payload characters is a separator, not padding.
+      const pad = isBase64Code(s.charCodeAt(end)) ? 0 : Math.min(end - j, 2);
+      const len = j - i + pad;
+      if (!url && len >= 1024 && upper && lower && digit) {
+        const sep = dash + under;
+        // Paths and word-separated identifiers stay readable.
+        const path = (slash >= 4 && !plus && !pad) || (s.charAt(i) === "/" && /[.~]/.test(s.charAt(i - 1)));
+        const name = sep && (plus || slash || sep * 16 > len || ((!dash || !under) && sep * 32 > len));
+        if (!path && !name) out.push({ start: i, end: i + len, kind: "bare" });
+      }
+      i = end;
+      continue;
+    }
+    if (c === 58) {
+      const p = dataPayloadStart(s, i);
+      if (p >= 0) {
+        let q = p;
+        while (q < n && isBase64Code(s.charCodeAt(q))) q++;
+        let stop = q;
+        while (stop < q + 2 && s.charCodeAt(stop) === 61) stop++;
+        if (stop - p >= 128) {
+          out.push({ start: p, end: stop, kind: "data" });
+          url = false;
+          i = stop;
+          continue;
+        }
+      }
+      if (s.charCodeAt(i + 1) === 47 && s.charCodeAt(i + 2) === 47) url = true;
+    } else if (c === 92 && /[nrt]/.test(s.charAt(i + 1))) {
+      url = false;
+      i += 2;
+      continue;
+    } else if (c <= 32 || "\"'`<>()[]{},|".indexOf(s.charAt(i)) >= 0) {
+      url = false;
+    }
+    i++;
+  }
+  return out;
+}
+
+function encodedLabel(t: EphemeralTranslate, length: number, open: boolean): string {
+  const key = open ? "js.ep.au.b64.hide" : "js.ep.au.b64.show";
+  const size = formatBytes(length);
+  const label = t(key, size);
+  return label.startsWith(key) ? `base64 · ${size} · ${open ? "hide" : "show"}` : label;
+}
+
+// Appends text with each encoded run behind a chip. Display only.
+function appendCollapsed(doc: Document, t: EphemeralTranslate, container: HTMLElement, text: string): void {
+  let at = 0;
+  for (const r of encodedPayloadRanges(text)) {
+    if (r.start > at) container.appendChild(doc.createTextNode(text.slice(at, r.start)));
+    const box = doc.createElement("span");
+    box.className = "au-b64";
+    box.setAttribute("data-au-b64", "collapsed");
+    const btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "au-red au-b64-chip";
+    btn.setAttribute("data-au-b64-toggle", "");
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("data-au-b64-alt", encodedLabel(t, r.end - r.start, true));
+    btn.textContent = encodedLabel(t, r.end - r.start, false);
+    const raw = doc.createElement("span");
+    raw.className = "au-b64-raw";
+    raw.hidden = true;
+    raw.textContent = text.slice(r.start, r.end);
+    box.append(btn, raw);
+    container.appendChild(box);
+    at = r.end;
+  }
+  if (at < text.length) container.appendChild(doc.createTextNode(text.slice(at)));
+}
+
+function toggleEncoded(btn: HTMLElement): void {
+  const open = btn.getAttribute("aria-expanded") !== "true";
+  const other = btn.getAttribute("data-au-b64-alt") ?? "";
+  btn.setAttribute("data-au-b64-alt", btn.textContent ?? "");
+  btn.textContent = other;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  (btn.parentNode as HTMLElement).setAttribute("data-au-b64", open ? "expanded" : "collapsed");
+  (btn.nextSibling as HTMLElement).hidden = !open;
+}
+
 export interface AuditPopupContext {
   doc: Document;
   win: Window;
@@ -129,12 +260,17 @@ function buildAuditBanners(
 
 function appendRedactedLine(
   doc: Document,
+  t: EphemeralTranslate,
   container: HTMLElement,
   line: string,
   highlightRedactions: boolean,
 ): void {
-  if (!highlightRedactions || !line) {
-    container.textContent = line || " ";
+  if (!line) {
+    container.textContent = " ";
+    return;
+  }
+  if (!highlightRedactions) {
+    appendCollapsed(doc, t, container, line);
     return;
   }
   REDACTED_TOKEN_RE.lastIndex = 0;
@@ -144,7 +280,7 @@ function appendRedactedLine(
   while ((m = REDACTED_TOKEN_RE.exec(line)) !== null) {
     matched = true;
     if (m.index > last) {
-      container.appendChild(doc.createTextNode(line.slice(last, m.index)));
+      appendCollapsed(doc, t, container, line.slice(last, m.index));
     }
     const chip = doc.createElement("span");
     chip.className = "au-red";
@@ -153,15 +289,15 @@ function appendRedactedLine(
     last = m.index + m[0].length;
   }
   if (!matched) {
-    container.textContent = line;
+    appendCollapsed(doc, t, container, line);
     return;
   }
   if (last < line.length) {
-    container.appendChild(doc.createTextNode(line.slice(last)));
+    appendCollapsed(doc, t, container, line.slice(last));
   }
 }
 
-function buildCodeBody(
+export function buildCodeBody(
   doc: Document,
   t: EphemeralTranslate,
   body: EphemeralBody | null,
@@ -182,6 +318,10 @@ function buildCodeBody(
   }
   const code = doc.createElement("div");
   code.className = wrapLines ? "au-code au-wrap" : "au-code";
+  code.addEventListener("click", (e) => {
+    const btn = (e.target as Element | null)?.closest<HTMLElement>("[data-au-b64-toggle]");
+    if (btn) toggleEncoded(btn);
+  });
   const lines = body.text.split("\n");
   const om = truncationOmission(body);
   const gapAfter = om ? truncationSplitLineIndex(lines, om.keptBytes) : -1;
@@ -195,7 +335,7 @@ function buildCodeBody(
     num.textContent = String(i + 1);
     const txt = doc.createElement("span");
     txt.className = "au-ltxt";
-    appendRedactedLine(doc, txt, lines[i] ?? "", highlightRedactions);
+    appendRedactedLine(doc, t, txt, lines[i] ?? "", highlightRedactions);
     row.append(num, txt);
     code.appendChild(row);
 

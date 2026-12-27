@@ -340,6 +340,7 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 		return PlaybookMeta{Mailbox: true, Extra: map[string]any{}}
 	}
 	meta := PlaybookMeta{Mailbox: true, Extra: map[string]any{}}
+	var delegateMinTier, delegateTarget string
 	for k, v := range fm {
 		switch k {
 		case "description":
@@ -353,6 +354,14 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 		case "delegates":
 			if s, ok := v.(string); ok {
 				meta.Delegates = s == "true"
+			}
+		case "delegate-min-tier":
+			if s, ok := v.(string); ok {
+				delegateMinTier = s
+			}
+		case "delegate-target":
+			if s, ok := v.(string); ok {
+				delegateTarget = s
 			}
 		case "mailbox":
 			if s, ok := v.(string); ok {
@@ -378,6 +387,10 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 			if s, ok := v.(string); ok {
 				meta.TierParent = s
 			}
+		case "tier-hidden":
+			if s, ok := v.(string); ok {
+				meta.TierHidden = s == "true"
+			}
 		case "includes":
 			if list, ok := v.([]string); ok {
 				meta.Includes = list
@@ -402,7 +415,32 @@ func metaFromFrontmatter(fm map[string]any) PlaybookMeta {
 			meta.Extra[k] = v
 		}
 	}
+	meta.DelegateScope = parseDelegateScope(delegateMinTier, delegateTarget)
 	return meta
+}
+
+// parseDelegateScope builds a DelegateScope only when both keys are
+// well-formed: a first-class minimum size and a <stem>:<size> target. Any
+// other shape (including a lone key or the token "true") leaves the
+// playbook leaf-only.
+func parseDelegateScope(minTier, target string) *DelegateScope {
+	minTier, target = strings.TrimSpace(minTier), strings.TrimSpace(target)
+	if !delegateScopeSize(minTier) {
+		return nil
+	}
+	stem, size, ok := strings.Cut(target, ":")
+	if !ok || stem == "" || strings.ContainsAny(stem, ":/\\ \t") || !delegateScopeSize(size) {
+		return nil
+	}
+	return &DelegateScope{MinTier: minTier, Target: target}
+}
+
+func delegateScopeSize(size string) bool {
+	switch size {
+	case "small", "medium", "large", "xlarge":
+		return true
+	}
+	return false
 }
 
 // validateFrontmatterModes rejects a declared `modes:` field that is not a

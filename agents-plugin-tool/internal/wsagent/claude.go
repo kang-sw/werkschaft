@@ -58,6 +58,7 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			// via unconfirmed stdin, reports session state, and its exec
 			// cutover is opt-in.
 			WorkerSessionState: true,
+			WSToolLossRecovery: true,
 			ExecOptIn:          ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
 		},
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330

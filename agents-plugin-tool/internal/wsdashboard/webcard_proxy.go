@@ -840,8 +840,12 @@ func (l *webListener) serveInject(w http.ResponseWriter, r *http.Request) {
 	if !readMethod(w, r) {
 		return
 	}
-	src, err := webAsset("webinject.js")
+	snap := wsdevassets.Current()
+	src, err := webAssetFor(snap, "webinject.js")
 	if err != nil {
+		if errors.Is(err, wsdevassets.ErrHeld) && writeLiveAssetError(w, r, snap, err, false) {
+			return
+		}
 		http.Error(w, "the web card script is missing", http.StatusInternalServerError)
 		return
 	}
@@ -956,13 +960,31 @@ func (c *webTrackedConn) Close() error {
 	return c.Conn.Close()
 }
 
-// webAsset reads a web card asset the daemon serves outside the page: from
-// the working tree with dev assets on, else the embedded copy.
-func webAsset(name string) ([]byte, error) {
-	if root := wsdevassets.Current().Root; root != nil {
-		return root.ReadFile(devAssetDir + "/" + name)
+// Live web card scripts share one read per source revision (registered in
+// devassets.go), so a held tree serves its last-good bytes or a hold error.
+// Cached bytes are shared: callers copy before changing them.
+var liveWebFrameScript, liveWebInjectScript wsdevassets.Cache[[]byte]
+
+// webAssetFor reads a web card asset the daemon serves outside the page: from
+// snap's working tree with dev assets on, else the embedded copy. The result
+// is shared and must not be modified.
+func webAssetFor(snap *wsdevassets.Snapshot, name string) ([]byte, error) {
+	root := snap.Root
+	if root == nil {
+		return dashboardFS.ReadFile("assets/" + name)
 	}
-	return dashboardFS.ReadFile("assets/" + name)
+	var cache *wsdevassets.Cache[[]byte]
+	switch name {
+	case "webframe.js":
+		cache = &liveWebFrameScript
+	case "webinject.js":
+		cache = &liveWebInjectScript
+	default:
+		return nil, fmt.Errorf("unknown web card asset %q", name)
+	}
+	return cache.Load(snap, func() ([]byte, error) {
+		return root.ReadFile(devAssetDir + "/" + name)
+	}, liveBuildReporter(snap))
 }
 
 // webCardDenied retains the static web-card dot and gitignore policy.

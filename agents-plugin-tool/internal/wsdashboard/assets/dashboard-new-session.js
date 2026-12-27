@@ -575,7 +575,7 @@
       if (draft) {
         // Revoke grants even during preflight without unlocking the form or
         // changing the whiteboard preferences or the immutable launch snapshot.
-        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [] });
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, curlSlotGrants: [], extChat: [] });
       }
       P.iso = "default";
       P.autoPre = true;
@@ -923,6 +923,8 @@
         whiteboardSidecar: controls.whiteboardSidecar,
         computerUseAccess: controls.computerUse,
         curlAccess: controls.curlAccess,
+        // Per-session explicit slot grants; the snapshot keeps none without curl access.
+        curlSlotGrants: controls.curlAccess && controls.curlSlotGrants ? controls.curlSlotGrants.slice() : [],
         extChatAccess: controls.extChat,
         dashboardControl: controls.dashboardControl
       };
@@ -1018,7 +1020,7 @@
           post(gen, snap);
         }, lifetime.signal);
       }
-      if (grants.extChat.length) draft.discover().then(verify);
+      if (grants.extChat.length || (grants.curlSlotGrants && grants.curlSlotGrants.length)) draft.discover().then(verify);
       else verify(true);
     }
     function post(gen, snap) {
@@ -1250,7 +1252,9 @@
       }
       if (read) leadChoices(arrived, arrived, live);
     };
-    P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };
+    P.back = function () {
+      return !!(panel?.back() || tierPick.close() || modelPicker?.close(true));
+    };
     P.focus = function () { (hbtn[P.harness] && !hbtn[P.harness].disabled ? hbtn[P.harness] : xBtn).focus(); };
     P.close = function () { disposeControls(); tierPick.close(); modelPicker?.close(); permFullDrop(); };
     return P;

@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://kang-sw.github.io/werkschaft/"><strong>Official Website &amp; Download</strong></a> ·
-  <a href="https://kang-sw.github.io/werkschaft/docs.html"><strong>Conceptual Guide</strong></a> ·
+  <a href="https://kang-sw.github.io/werkschaft/#tour"><strong>Video Tour</strong></a> ·
   <a href="https://kang-sw.github.io/werkschaft/changelog.html"><strong>Changelog</strong></a> ·
   <a href="https://github.com/kang-sw/werkschaft/releases"><strong>Releases</strong></a> ·
   <a href="SECURITY.md"><strong>Security &amp; Signing</strong></a>
@@ -53,34 +53,56 @@ reviewers** check the result, and the lead carries it to merge and release.
   decision cards next to live drafts and mockups, so you settle design on a
   board instead of scrolling an endless chat.
 - **Multi-Harness Orchestration** — bring your own Claude Code, Codex CLI,
-  Antigravity, and Pi. Tier routing sends each task to the right model, and
-  reviews run on an independent model, not the one that wrote the code.
-- **In-App Onboarding** — the desktop app opens with a 7-chapter Home Tutorial
-  Hub for interactive setup, plus embedded Release Notes in 11 languages.
+  Antigravity, and Pi, or run the built-in **Werk** harness against OpenAI,
+  OpenRouter, or a local model server. Tier routing sends each task to the
+  right model, and reviews run on an independent model, not the one that
+  wrote the code.
+- **Pre-Router Sidecar** — an optional per-session pre-router answers
+  read-only questions, and whiteboard requests when the sidecar is on,
+  before waking the lead, so the main conversation stays focused.
 - **Ticket-Driven Workflow (`wsflow`) & Isolated Worktrees** — work lives in
   `ai-docs/tickets/` and moves `idea/ → todo/ → ready/ → .done/`; workers run
   in parallel, isolated Git worktrees. Plain non-Git folders work too, with
   built-in `git init` promotion from the rail.
+- **Tracker & Wiki** — Git-backed tracker stores with labels, assignments, and
+  wiki branches. A store can live on this machine only or be shared through a
+  Git remote you choose.
+- **In-App Onboarding** — the desktop app opens with a 7-chapter Home Tutorial
+  Hub for interactive setup, plus embedded Release Notes in 11 languages.
 - **Local-First & Private by Design** — the daemon listens on `127.0.0.1`
-  only: zero telemetry, zero cloud relay. Optional 3D VRM ambient companion.
+  only, with zero telemetry. Opt-in extras stay under your control: Remote
+  Chat through a relay you deploy to your own Cloudflare account, desktop
+  control (computer use) through the optional `gotto-hando` helper, and an
+  optional 3D VRM ambient companion.
 
 ## Supported Harnesses & Platforms
 
-| Harness | Desktop App | CLI Plugin (`wsflow`) |
-|---|:---:|:---:|
-| **Claude Code** | ✅ | ✅ marketplace / install script |
-| **Codex CLI** | ✅ | ✅ `.agents/plugins/` |
-| **Antigravity** (`agy`) | ✅ | — (driven by the `ws` runtime) |
-| **Pi** | ✅ | — (driven by the `ws` runtime) |
+Every harness runs as a hosted session inside the Werkschaft desktop app and
+its dashboard. Install the CLIs you want to use and sign in with your own
+accounts; Werkschaft drives them locally.
+
+| Harness | Runs as | You provide |
+|---|---|---|
+| **Claude Code** | Hosted lead, worker, and reviewer sessions | Claude Code CLI and your Anthropic account |
+| **Codex CLI** | Hosted sessions over `codex app-server` | Codex CLI and your OpenAI account |
+| **Antigravity** (`agy`) | Hosted sessions over ACP | Antigravity CLI and your account |
+| **Werk** | Built-in agent harness inside the `ws` daemon | ChatGPT plan sign-in, an OpenRouter API key, or a local model server |
+| **Pi** | Hosted sessions over Pi RPC | Pi CLI and your provider credentials |
+
+The desktop app ships for Windows x64, macOS Apple Silicon, and Linux x64.
+The standalone Claude Code and Codex CLI plugins are deprecated; see
+[Deprecated / Legacy](#deprecated--legacy-standalone-claude-code--codex-plugins).
 
 ## Install the Desktop App
 
-**[Choose a desktop download →](https://kang-sw.github.io/werkschaft/#download)**
+**[Choose a desktop download →](https://kang-sw.github.io/werkschaft/install.html)**
 
-The download page shows formats available in the same
-[GitHub Latest release](https://github.com/kang-sw/werkschaft/releases/latest),
-including file sizes and SHA-256 digests. The app bundles the local daemon and
-workflow package. Bring your existing AI CLI installations and subscriptions.
+Downloads come from the
+[GitHub Latest release](https://github.com/kang-sw/werkschaft/releases/latest)
+(currently `v0.56.2`). The desktop app is an Electron shell that bundles the
+local `ws` daemon, the dashboard, and the `wsflow` workflow package, and it
+updates itself from GitHub Releases. Bring your existing AI CLI installations
+and subscriptions.
 
 | Platform | First install | Other formats |
 |---|---|---|
@@ -88,42 +110,68 @@ workflow package. Bring your existing AI CLI installations and subscriptions.
 | macOS Apple Silicon | `Werkschaft-darwin-arm64.dmg` | `.app.tar.gz` is reserved for in-app updates |
 | Linux x64 | `Werkschaft-linux-x64.AppImage` | — |
 
-**Current availability:** Latest `v0.54.2` includes Windows setup and MSI.
-The DMG, portable ZIP, and AppImage are not published in that release; the
-website marks them unavailable until Latest includes them. Linux ARM64 and
-Intel Macs have no desktop package in this download set.
+Linux ARM64 and Intel Macs have no desktop package.
 
 - **Windows:** run the setup installer and open Werkschaft from the Start menu.
-  MSI is an alternative installer. When available, extract the portable ZIP
-  before running its executable; its default data is shared with installed
-  Werkschaft. Create `portable-data/` next to the portable executable to opt
-  into self-contained data. An explicit `WS_CACHE_HOME` takes precedence for
-  the runtime cache.
-- **macOS:** when the DMG is available, open it and drag Werkschaft into
-  Applications. Current builds are unsigned and not notarized; Gatekeeper may
-  block first launch. After verifying the digest, use **System Settings →
-  Privacy & Security → Open Anyway**.
-- **Linux:** when the AppImage is available, allow it to execute in file
-  properties and open it.
+  MSI is an alternative installer. Extract the portable ZIP before running its
+  executable; its default data is shared with installed Werkschaft. Create
+  `portable-data/` next to the portable executable to opt into
+  self-contained data. An explicit `WS_CACHE_HOME` takes precedence for the
+  runtime cache.
+- **macOS:** open the DMG and drag Werkschaft into Applications. Current
+  builds are unsigned and not notarized; Gatekeeper may block first launch.
+  After verifying the digest, use **System Settings → Privacy & Security →
+  Open Anyway**.
+- **Linux:** allow the AppImage to execute in file properties and open it.
 
 Windows builds are currently unsigned, so SmartScreen may warn on first
-launch. Before opening a download, compare its SHA-256 with the digest on the
-download page or the asset in that same GitHub release:
+launch. Before opening a download, compare its SHA-256 with the digest in the
+same GitHub release:
 
 ```powershell
 Get-FileHash .\Werkschaft-win32-x64-setup.exe -Algorithm SHA256
 ```
 
 ```sh
-shasum -a 256 Werkschaft-darwin-arm64.dmg    # macOS, when published
-sha256sum Werkschaft-linux-x64.AppImage      # Linux, when published
+shasum -a 256 Werkschaft-darwin-arm64.dmg    # macOS
+sha256sum Werkschaft-linux-x64.AppImage      # Linux
 ```
 
-`Werkschaft-SHA256SUMS`, when published, covers desktop payloads, their `.sig`
-files, and the updater feed. `v0.54.2` does not include this checksum list;
-use the published per-asset digests. The separate native-runtime `SHA256SUMS`
+`Werkschaft-SHA256SUMS` in each release covers the desktop payloads, their
+`.sig` files, and the updater feed. The separate native-runtime `SHA256SUMS`
 is not a desktop checksum list. See
 [Verifying downloads](SECURITY.md#verifying-downloads).
+
+## Build from source
+
+Prerequisites:
+
+- **Go 1.23+** ([`agents-plugin-tool/go.mod`](agents-plugin-tool/go.mod) declares `go 1.23.0` and `toolchain go1.23.12`)
+- **Node 24+**
+- **Python 3**
+- **Electron 45.3.2** (pinned in [`agents-plugin-tool/desktop/package.json`](agents-plugin-tool/desktop/package.json), the source of truth)
+
+Build the native `ws-mcp` binary from `agents-plugin-tool/` (where `go.mod` lives). Run the two generator steps first to populate the embedded dashboard frontend and workflow package (this is why Node 24+ and Python 3 are prerequisites), and set `version`:
+
+```sh
+cd agents-plugin-tool
+node frontend/build.mjs --install
+python3 scripts/generate-package-assets.py
+version=0.57.0-dev
+go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
+```
+
+```powershell
+cd agents-plugin-tool
+node frontend/build.mjs --install
+python scripts/generate-package-assets.py
+$version = '0.57.0-dev'
+go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
+```
+
+This is the release-style build: do **not** pass `-tags wsdev`, and it is separate from the repo-internal `scripts/dev.py` workflow.
+
+For full macOS and Windows Desktop packaging steps, see [`agents-plugin-tool/desktop/README.md`](agents-plugin-tool/desktop/README.md).
 
 ## How It Works (`wsflow`)
 
@@ -144,19 +192,24 @@ Release:        ship <project> -> release gate -> execute
   file (such as Claude Code's `CLAUDE.md`) get a shim that points at it.
 - **Host-neutral.** The same skills run on every harness through the `ws`
   MCP tools.
+- **Hosted vs. standalone.** Agent spawning, exec, the dashboard, whiteboard,
+  and sidecar run in hosted Werkschaft sessions. A standalone plugin install
+  is agentless (`WS_MCP_NO_AGENT=1`): it keeps the ticket, document, and Git
+  tools but has no agent spawning or exec.
 
-Full concepts and architecture diagrams:
-**[Conceptual Guide →](https://kang-sw.github.io/werkschaft/docs.html)**
+Watch the 4-language video tour:
+**[Video Tour →](https://kang-sw.github.io/werkschaft/#tour)**
 
 ## Security, Privacy & Code Signing
 
 > [!NOTE]
 > Werkschaft runs entirely on your machine. The `ws` daemon binds to
 > `127.0.0.1` only; there is no telemetry, no analytics, no account, and no
-> cloud relay. Werkschaft transfers no information to other networked systems
-> unless you request it — running your own AI harnesses (which talk to their
-> own providers under your accounts), enabling an optional external service,
-> or checking GitHub Releases for updates.
+> Werkschaft-operated cloud service or relay. Werkschaft transfers no
+> information to other networked systems unless you request it — running your
+> own AI harnesses (which talk to their own providers under your accounts),
+> enabling an optional external service such as Remote Chat on your own
+> Cloudflare account, or checking GitHub Releases for updates.
 >
 > Read [SECURITY.md](SECURITY.md) for the privacy policy and vulnerability
 > reporting instructions.
@@ -195,18 +248,23 @@ directory, `manuals/` for procedures, `ref/` for static references,
 | [`agents-plugin-wsflow/`](agents-plugin-wsflow/) | `wsflow`: workflow skills, hooks, shared resources, and MCP wiring with conservative defaults |
 | [`agents-plugin-tool/`](agents-plugin-tool/) | Go source of the native `ws-mcp` runtime and tooling, plus the Electron desktop app ([`desktop/`](agents-plugin-tool/desktop/)) and TypeScript dashboard frontend ([`frontend/`](agents-plugin-tool/frontend/)) |
 
-## Advanced: CLI and Plugin Installation
+## Deprecated / Legacy: Standalone Claude Code & Codex Plugins
 
-The GUI app is the primary installation path. Standalone plugin and native
-runtime installation remain available for terminal-based workflows.
+> [!WARNING]
+> The standalone `wsflow` plugins for Claude Code and Codex CLI are on a soft
+> deprecation path and may be removed in a future release. Existing installs
+> keep working for now; the installers and the plugin's MCP launcher print a
+> deprecation notice. Use the [Werkschaft desktop app](#install-the-desktop-app)
+> and its dashboard instead: every harness above runs there with agent
+> orchestration, the whiteboard, and the sidecar.
 
 <details>
-<summary><strong>CLI Plugin (<code>wsflow</code>) for Claude Code &amp; Codex</strong></summary>
+<summary><strong>Legacy install notes for existing standalone users</strong></summary>
 
-`wsflow` provides workflow skills with conservative defaults. Standalone CLI
-installs are agentless; agent spawning and exec are available in hosted
-Werkschaft sessions. Optional Claude Code features can be enabled through
-lead-tune or `~/.ws/config.json`.
+Standalone installs are agentless (`WS_MCP_NO_AGENT=1`): they provide the
+workflow skills and ticket, document, and Git tools with conservative
+defaults, but no agent spawning or exec. Optional Claude Code features can be
+enabled through lead-tune or `~/.ws/config.json`.
 
 **Claude Code** — via the GitHub marketplace:
 
@@ -222,18 +280,20 @@ Or from a local clone:
 pwsh -NoProfile -File scripts\install-claude-plugin.ps1    # Windows
 ```
 
-The installers migrate their previous ws registration to wsflow. For marketplace
-installs, see the migration steps in [the changelog](CHANGELOG.md#unreleased).
+The installers migrate their previous ws registration to wsflow. For
+marketplace installs, see the plugin migration steps in
+[the changelog](CHANGELOG.md).
 
 **Codex** — install from the repository marketplace entries under
 [`.agents/plugins/`](.agents/plugins/marketplace.json), which expose `wsflow`.
+Invoke skills as `$wsflow:<skill-name>`.
 
 </details>
 
 Native `ws-mcp` binaries for additional architectures are listed in
 [GitHub Releases](https://github.com/kang-sw/werkschaft/releases/latest).
-For manual runtime setup, see the
-[conceptual guide](https://kang-sw.github.io/werkschaft/docs.html).
+For building `ws-mcp` yourself, see
+[Build from source](#build-from-source).
 
 ## Contributing
 

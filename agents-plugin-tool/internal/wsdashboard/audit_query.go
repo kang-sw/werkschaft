@@ -1,5 +1,5 @@
-// audit_query.go holds the audit query API's selection, paging, summary,
-// search, and byte-range logic over one session's retained audit events
+// audit_query.go holds the audit query API's answer types, and its summary,
+// search and byte-range logic over one session's retained audit events
 // (wsauditstore.View). It is pure: the routes in audit_routes.go parse the
 // request and write the answer.
 
@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 )
 
 const (
@@ -57,21 +58,26 @@ var errStaleCursor = errors.New("stale_cursor")
 
 // auditSummary is one event of an events page or a call lookup.
 type auditSummary struct {
-	Archived      bool              `json:"archived,omitempty"`
-	Generation    string            `json:"generation,omitempty"`
-	ID            string            `json:"id"`
-	Seq           uint64            `json:"seq"`
-	At            string            `json:"at"`
-	Kind          wsaudit.Kind      `json:"kind"`
-	Subkind       string            `json:"subkind"`
-	CallID        string            `json:"call_id"`
-	ParentID      string            `json:"parent_id"`
-	AgentID       string            `json:"agent_id"`
-	ModelSeen     bool              `json:"model_seen"`
-	Estimated     bool              `json:"estimated,omitempty"`
-	Title         string            `json:"title"`
-	InBytes       int               `json:"in_bytes"`
-	OutBytes      int               `json:"out_bytes"`
+	Archived   bool         `json:"archived,omitempty"`
+	Generation string       `json:"generation,omitempty"`
+	ID         string       `json:"id"`
+	Seq        uint64       `json:"seq"`
+	At         string       `json:"at"`
+	Kind       wsaudit.Kind `json:"kind"`
+	Subkind    string       `json:"subkind"`
+	CallID     string       `json:"call_id"`
+	ParentID   string       `json:"parent_id"`
+	AgentID    string       `json:"agent_id"`
+	ModelSeen  bool         `json:"model_seen"`
+	Estimated  bool         `json:"estimated,omitempty"`
+	Title      string       `json:"title"`
+	InBytes    int          `json:"in_bytes"`
+	OutBytes   int          `json:"out_bytes"`
+	// What capture measured before rewriting the bodies; absent when unknown.
+	OrigInBytes   *int64            `json:"orig_in_bytes,omitempty"`
+	OrigOutBytes  *int64            `json:"orig_out_bytes,omitempty"`
+	ImageCount    *int64            `json:"image_count,omitempty"`
+	ImageBytes    *int64            `json:"image_bytes,omitempty"`
 	Attached      []string          `json:"attached"`
 	SignatureOnly bool              `json:"signature_only,omitempty"`
 	Incomplete    bool              `json:"incomplete,omitempty"`
@@ -110,39 +116,31 @@ type auditPage struct {
 	After          string         `json:"after"`
 	End            bool           `json:"end"`
 	Cut            bool           `json:"cut"`
+	// Incomplete is an archive scan stopped by its budget: Before, or After on
+	// a forward page, then holds the cursor that continues it.
+	Incomplete bool `json:"incomplete,omitempty"`
+	// CursorPosition is set with Incomplete only. Sent back as cursor_position
+	// beside that cursor, it keeps the walk in place where another generation
+	// reuses the event ID.
+	CursorPosition string `json:"cursor_position,omitempty"`
 }
 
 // auditCallAnswer is the call lookup's answer: the call's own summary (null
-// when it is not retained) and its attached events, oldest first.
+// when it is not retained) and its attached events, oldest first. Two fields say
+// that something may be missing from it, and both are absent otherwise:
+//
+//   - incomplete alone: the archive scan stopped early. The same request reads
+//     further each time, so the call and older events may still turn up.
+//   - incomplete and truncated: the scan is done, but the oldest events were left
+//     out for size. The call, if retained, is there. Asking again never helps.
+//
+// An answer that is both stopped early and cut reports only the first until a
+// later request finishes the scan.
 type auditCallAnswer struct {
-	Call   *auditSummary  `json:"call"`
-	Events []auditSummary `json:"events"`
-}
-
-// auditFilter is an events request's selection: kinds (all when empty) and
-// the UTC interval since <= at < until (each bound optional).
-type auditFilter struct {
-	kinds map[wsaudit.Kind]bool
-	since *time.Time
-	until *time.Time
-}
-
-func (f auditFilter) match(ev *wsaudit.Envelope) bool {
-	if len(f.kinds) > 0 && !f.kinds[ev.Kind] {
-		return false
-	}
-	if f.since != nil && ev.At.Before(*f.since) {
-		return false
-	}
-	if f.until != nil && !ev.At.Before(*f.until) {
-		return false
-	}
-	return true
-}
-
-// auditCursor is an events request's event-ID cursor.
-type auditCursor struct {
-	before, after string
+	Call       *auditSummary  `json:"call"`
+	Events     []auditSummary `json:"events"`
+	Incomplete bool           `json:"incomplete,omitempty"`
+	Truncated  bool           `json:"truncated,omitempty"`
 }
 
 // indexOfID is the position of the retained event whose ID is id, or -1.
@@ -155,97 +153,10 @@ func indexOfID(evs []wsaudit.Envelope, id string) int {
 	return -1
 }
 
-// pageEvents selects the events page: the filter first, then the cursor and
-// n, as /s/<id>/history pages its entries. A cursor naming an event no
-// longer retained is stale while the session still has events; with none,
-// the page is empty.
-func pageEvents(evs []wsaudit.Envelope, cut bool, f auditFilter, c auditCursor, n int) (auditPage, error) {
-	page := auditPage{Events: []auditSummary{}}
-	var pos int
-	switch {
-	case c.before != "":
-		pos = indexOfID(evs, c.before)
-	case c.after != "":
-		pos = indexOfID(evs, c.after)
-	}
-	if pos < 0 {
-		if len(evs) > 0 {
-			return page, errStaleCursor
-		}
-		page.End, page.Cut = true, cut
-		return page, nil
-	}
-	var sel []int
-	for i := range evs {
-		if f.match(&evs[i]) {
-			sel = append(sel, i)
-		}
-	}
-	var start, stop int
-	switch {
-	case c.before != "":
-		stop = sort.SearchInts(sel, pos) // first selected at or after the cursor
-		start = max(stop-n, 0)
-	case c.after != "":
-		start = sort.SearchInts(sel, pos+1) // first selected after the cursor
-		stop = min(start+n, len(sel))
-	default:
-		stop = len(sel)
-		start = max(stop-n, 0)
-	}
-	idx := sel[start:stop]
-	page.Events = summarize(evs, idx)
-	if len(idx) > 0 {
-		page.Before = evs[idx[0]].ID
-		page.After = evs[idx[len(idx)-1]].ID
-	}
-	page.End = start == 0
-	page.Cut = page.End && cut
-	return page, nil
-}
-
-// lookupCall answers ?call=<call id>: the oldest retained call event with
-// that call ID, and every other event tied to it (its call ID or its parent
-// ID), oldest first.
-func lookupCall(evs []wsaudit.Envelope, callID string) auditCallAnswer {
-	ans := auditCallAnswer{Events: []auditSummary{}}
-	call := -1
-	var tied []int
-	for i := range evs {
-		ev := &evs[i]
-		if ev.CallID != callID && ev.ParentID != callID {
-			continue
-		}
-		if call < 0 && ev.CallID == callID && isAuditCall(ev) {
-			call = i
-			continue
-		}
-		tied = append(tied, i)
-	}
-	if call >= 0 {
-		s := summarize(evs, []int{call})[0]
-		ans.Call = &s
-	}
-	ans.Events = summarize(evs, tied)
-	return ans
-}
-
 // isAuditCall reports whether ev is a tool call others attach to: a
 // tool_call, or a native subagent's own tool use.
 func isAuditCall(ev *wsaudit.Envelope) bool {
-	if ev.CallID == "" {
-		return false
-	}
-	switch ev.Kind {
-	case wsaudit.KindToolCall:
-		return true
-	case wsaudit.KindSubagent:
-		switch ev.Subkind {
-		case "tool_use", "server_tool_use", "mcp_tool_use":
-			return true
-		}
-	}
-	return false
+	return wsauditstore.IsCallEvent(ev.CallID, ev.Kind, ev.Subkind)
 }
 
 // isAuditResult reports whether ev is a call's result.
@@ -287,6 +198,32 @@ func metaInt(v any) (int64, bool) {
 	return 0, false
 }
 
+// auditStoredTrunc is the store's truncation record of each body, nil for a
+// body the store kept whole.
+func auditStoredTrunc(ev *wsaudit.Envelope) (in, out, raw *wsaudit.BodyTrunc) {
+	if t := ev.StoredTrunc; t != nil {
+		return t.In, t.Out, t.Raw
+	}
+	return nil, nil, nil
+}
+
+// auditBodyBytes is a body's length before the store truncated it.
+func auditBodyBytes(body string, trunc *wsaudit.BodyTrunc) int {
+	if trunc != nil && trunc.OriginalBytes > len(body) {
+		return trunc.OriginalBytes
+	}
+	return len(body)
+}
+
+// auditMetaCount is the meta integer at key when it is at least least, else nil:
+// an absent value stays unknown rather than zero.
+func auditMetaCount(ev *wsaudit.Envelope, key string, least int64) *int64 {
+	if n, ok := metaInt(ev.Meta[key]); ok && n >= least {
+		return &n
+	}
+	return nil
+}
+
 // summarize builds the summaries of evs[idx...], in idx order. One pass over
 // the whole snapshot finds what a page's calls need from outside the page:
 // their attached events, their results' times, and the request that follows
@@ -300,9 +237,15 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 		out[k] = auditSummary{
 			ID: ev.ID, Seq: ev.Seq, At: ev.At.UTC().Format(wsaudit.TimestampLayout),
 			Kind: ev.Kind, Subkind: ev.Subkind, CallID: ev.CallID, ParentID: ev.ParentID, AgentID: ev.AgentID,
-			ModelSeen: ev.ModelSeen, InBytes: len(ev.In), OutBytes: len(ev.Out),
-			Attached: []string{},
+			ModelSeen: ev.ModelSeen,
+			Attached:  []string{},
 		}
+		in, outTrunc, _ := auditStoredTrunc(ev)
+		out[k].InBytes, out[k].OutBytes = auditBodyBytes(ev.In, in), auditBodyBytes(ev.Out, outTrunc)
+		out[k].OrigInBytes = auditMetaCount(ev, wsaudit.MetaOrigInBytes, 0)
+		out[k].OrigOutBytes = auditMetaCount(ev, wsaudit.MetaOrigOutBytes, 0)
+		out[k].ImageCount = auditMetaCount(ev, wsaudit.MetaImageCount, 1)
+		out[k].ImageBytes = auditMetaCount(ev, wsaudit.MetaImageBytes, 0)
 		out[k].setDisplay(ev)
 		if ev.Kind == wsaudit.KindCompaction {
 			est, _ := ev.Meta[wsaudit.MetaEstimated].(bool)
@@ -319,9 +262,13 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 	}
 	attached := map[string][]int{}
 	resultAt := map[string]time.Time{}
-	// ctxAfter maps a request to the ctx of the first event naming it as
-	// prev_id, nil when that event carries no ctx.
-	ctxAfter := map[string]*int64{}
+	// next maps a request to the first request naming it as prev_id. ctxByID
+	// holds the first ctx seen for each of those and of the page's requests:
+	// the event carrying it need not be the request's first (Codex reports
+	// usage after the request's tool calls).
+	next := map[string]string{}
+	successors := map[string]bool{}
+	ctxByID := map[string]*int64{}
 	// The scan is skipped when the page has no call or request to resolve;
 	// its tool_calls still carry their (null) call fields below.
 	scan := len(calls) > 0 || len(requests) > 0
@@ -340,14 +287,13 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 			attached[ev.ParentID] = append(attached[ev.ParentID], i)
 		}
 		if len(requests) > 0 {
-			if _, prev, ctx, ok := auditRequest(ev); prev != "" && requests[prev] {
-				if _, seen := ctxAfter[prev]; !seen {
-					if ok {
-						ctxAfter[prev] = &ctx
-					} else {
-						ctxAfter[prev] = nil
-					}
-				}
+			id, prev, ctx, ok := auditRequest(ev)
+			if id != "" && requests[prev] && next[prev] == "" {
+				next[prev] = id
+				successors[id] = true
+			}
+			if ok && (requests[id] || successors[id]) && ctxByID[id] == nil {
+				ctxByID[id] = &ctx
 			}
 		}
 	}
@@ -372,8 +318,10 @@ func summarize(evs []wsaudit.Envelope, idx []int) []auditSummary {
 			cf.RequestID = &id
 			if hasCtx {
 				cf.CtxBefore = &ctx
+			} else {
+				cf.CtxBefore = ctxByID[id]
 			}
-			cf.CtxAfter = ctxAfter[id]
+			cf.CtxAfter = ctxByID[next[id]]
 		} else if hasCtx {
 			cf.CtxBefore = &ctx
 		}
@@ -461,8 +409,9 @@ func headUTF8(body string, n int) string {
 }
 
 // auditEnvelopeExtra is what the full-envelope route adds to the stored
-// envelope: the stored body lengths, and for each body longer than one
-// response its range follow-up start.
+// envelope: the pre-truncation body lengths (range.total stays the stored
+// length), and for each body longer than one response its range follow-up
+// start.
 type auditEnvelopeExtra struct {
 	InBytes   int                         `json:"in_bytes"`
 	OutBytes  int                         `json:"out_bytes"`
@@ -483,7 +432,8 @@ type auditRangeFollow struct {
 // envelopeAnswer encodes the full envelope, each body capped at
 // auditBodyMax with its range follow-up, store-level stored_trunc unchanged.
 func envelopeAnswer(ev wsaudit.Envelope, matches map[string]auditBodyMatches) ([]byte, error) {
-	extra := auditEnvelopeExtra{InBytes: len(ev.In), OutBytes: len(ev.Out), RawBytes: len(ev.Raw), Matches: matches}
+	in, outTrunc, raw := auditStoredTrunc(&ev)
+	extra := auditEnvelopeExtra{InBytes: auditBodyBytes(ev.In, in), OutBytes: auditBodyBytes(ev.Out, outTrunc), RawBytes: auditBodyBytes(ev.Raw, raw), Matches: matches}
 	for _, p := range []struct {
 		name string
 		body *string

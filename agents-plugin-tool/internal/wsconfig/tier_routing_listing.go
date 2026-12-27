@@ -8,11 +8,13 @@ import (
 )
 
 // Nodes lists every node, sorted: groups, then roles, then user nodes.
+// Hidden roles are included and flagged; discovery listings use
+// ListedNodes instead.
 func (g *TierGraph) Nodes() []TierNodeInfo {
 	order := map[TierNodeKind]int{TierNodeGroup: 0, TierNodeRole: 1, TierNodeUser: 2}
 	out := make([]TierNodeInfo, 0, len(g.nodes))
 	for name, node := range g.nodes {
-		info := TierNodeInfo{Name: name, Kind: node.kind, Size: node.size}
+		info := TierNodeInfo{Name: name, Kind: node.kind, Size: node.size, Hidden: node.hidden}
 		if node.kind == TierNodeRole && len(node.modes) > 0 {
 			info.Modes = append([]string(nil), node.modes...)
 		}
@@ -33,6 +35,21 @@ func (g *TierGraph) Nodes() []TierNodeInfo {
 	return out
 }
 
+// ListedNodes is Nodes without hidden roles: what discovery surfaces
+// (agent.tiers, config tier-routing listings, the dashboard tier view)
+// show. A hidden role stays in the graph, so it still resolves, validates
+// stored overlays and pointers, and routes renders.
+func (g *TierGraph) ListedNodes() []TierNodeInfo {
+	nodes := g.Nodes()
+	out := nodes[:0]
+	for _, node := range nodes {
+		if !node.Hidden {
+			out = append(out, node)
+		}
+	}
+	return out
+}
+
 // Bundles lists the named bundles by name.
 func (g *TierGraph) Bundles() map[string]TierBundle {
 	out := make(map[string]TierBundle, len(g.bundles))
@@ -46,10 +63,10 @@ func (g *TierGraph) Bundles() map[string]TierBundle {
 // RouteTokens is the routed tier set the resolution traces list, in
 // Nodes order: each role at the size its playbook declares (all four when
 // it declares none) and each group and user node at all four sizes.
-// Bundles are listed by Bundles.
+// Hidden roles are omitted (ListedNodes). Bundles are listed by Bundles.
 func (g *TierGraph) RouteTokens() []string {
 	var out []string
-	for _, node := range g.Nodes() {
+	for _, node := range g.ListedNodes() {
 		if node.Kind == TierNodeRole && node.Size != "" {
 			out = append(out, node.Name+":"+node.Size)
 			continue

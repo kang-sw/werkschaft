@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 const ringChunkMax = 64 << 10
@@ -23,6 +25,9 @@ type RingOptions struct {
 	QueueBytes             int64
 	Logf                   func(string, ...any)
 	Hydrate                func(string) (ColdHydration, error)
+	// LiveTokens supplies the live credentials masked in every read; the kept
+	// bytes stay raw. Nil masks nothing. It is never called under a ring lock.
+	LiveTokens wsredact.LiveLookup
 }
 
 type coldState uint8

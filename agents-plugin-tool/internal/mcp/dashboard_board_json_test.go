@@ -23,7 +23,7 @@ func TestDashboardBoardJSONMutationReuseAndParity(t *testing.T) {
 	counts := map[string]int{}
 	src.boards.observe = func(stage string) { counts[stage]++ }
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
-	f.update(t, `<wb:topic name="active"><wb:body>Stable document</wb:body><wb:panel name="design" recap="first">First body</wb:panel><wb:panel name="design" recap="second">Second body</wb:panel><wb:log>Initial log</wb:log><wb:add class="policy"><wb:title>Question</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add></wb:topic><wb:topic name="other"><wb:body>Other document</wb:body></wb:topic>`)
+	f.update(t, `<wb:topic name="active"><wb:body>Stable document</wb:body><wb:panel name="design" title="first">First body</wb:panel><wb:panel name="design" title="second">Second body</wb:panel><wb:log>Initial log</wb:log><wb:add class="policy"><wb:title>Question</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add></wb:topic><wb:topic name="other"><wb:body>Other document</wb:body></wb:topic>`)
 	read := func() wsdashboard.PageContent {
 		t.Helper()
 		p, ok, err := src.ReadPageBoardJSON(reg, "ko", nil)

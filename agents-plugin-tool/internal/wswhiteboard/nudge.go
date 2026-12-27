@@ -9,8 +9,8 @@ import (
 )
 
 // The stale-topic nudge: leads rarely close finished topics, so an update
-// result reminds them, at most once an hour, when the board has many open
-// topics and some have sat untouched with nothing waiting on the user.
+// result reminds them, at most once per board revision, when the board has many
+// open topics and some have sat untouched with nothing waiting on the user.
 const (
 	// staleNudgeTopics is how many open (not closed) topics the board needs
 	// before the nudge considers it crowded.

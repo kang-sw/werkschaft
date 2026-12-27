@@ -22,6 +22,8 @@ func TestResetPathsListKeyringAndEveryGeneration(t *testing.T) {
 		filepath.Join(daemonDir, "remote-bridge.sqlite"),
 		filepath.Join(daemonDir, "remote-bridge.sqlite-wal"),
 		filepath.Join(daemonDir, "remote-bridge.sqlite-shm"),
+		filepath.Join(authDir, "http-auth.json"),
+		filepath.Join(authDir, "http-auth.json.staged"),
 	}
 	if got := ResetPaths(authDir); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ResetPaths = %q, want %q", got, want)
@@ -56,7 +58,7 @@ func TestRegistryRowsAreWellFormed(t *testing.T) {
 			files[rel] = true
 		}
 	}
-	for _, s := range []Store{StoreCredentials, StoreBridge} {
+	for _, s := range []Store{StoreCredentials, StoreBridge, StoreHTTPAuth} {
 		if !seen[s] {
 			t.Fatalf("store %q missing from the registry", s)
 		}
@@ -115,6 +117,56 @@ func TestSealedCredentialMarkers(t *testing.T) {
 				t.Fatalf("caller exclusion: %v", err)
 			}
 		})
+	}
+}
+
+// The HTTP auth store is sealed from schema_version 1, in either generation,
+// and judges itself: its own exclusion clears only its findings.
+func TestSealedHTTPAuthMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, content string
+		reason              string // "" = unsealed
+	}{
+		{"blank", "http-auth.json", "\n", ""},
+		{"no version", "http-auth.json", `{"slots":[]}`, ""},
+		{"v1", "http-auth.json", `{"schema_version":1,"envelope":{}}`, "schema_version 1"},
+		{"v1 staged", "http-auth.json.staged", `{"schema_version":1,"envelope":{}}`, "schema_version 1"},
+		{"newer", "http-auth.json", `{"schema_version":4}`, "schema_version 4"},
+		{"torn", "http-auth.json.staged", `{"schema_version":1,"envelope":{"ciphertext":"`, "invalid JSON; treated as sealed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			authDir, _ := fixtureDirs(t)
+			path := filepath.Join(authDir, tc.file)
+			writeFile(t, path, tc.content)
+			if tc.reason == "" {
+				mustNotSealed(t, authDir)
+				return
+			}
+			sealed := mustSealedAt(t, authDir, path, tc.reason)
+			if got := sealed.stores(); !reflect.DeepEqual(got, []Store{StoreHTTPAuth}) {
+				t.Fatalf("stores = %v", got)
+			}
+			if err := checkSealedStores(authDir, StoreHTTPAuth); err != nil {
+				t.Fatalf("caller exclusion: %v", err)
+			}
+			if err := checkSealedStores(authDir, StoreCredentials); err == nil {
+				t.Fatal("credentials mint ignored a sealed HTTP auth store")
+			}
+		})
+	}
+}
+
+// A sealed HTTP auth file alone blocks minting a keyring for any other store.
+func TestSealedHTTPAuthBlocksSiblingMint(t *testing.T) {
+	authDir, _ := fixtureDirs(t)
+	writeFile(t, filepath.Join(authDir, "http-auth.json"), `{"schema_version":1,"envelope":{}}`)
+	k, err := OpenWithProtector(authDir, smokeProtector())
+	if !errors.Is(err, ErrAbsent) {
+		t.Fatalf("open = %v, want ErrAbsent", err)
+	}
+	mustKind(t, "EnsureFor(credentials)", k.EnsureFor(StoreCredentials), ErrMintRefused)
+	if _, err := os.Stat(filepath.Join(authDir, KeyringName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("keyring minted despite a sealed HTTP auth store: %v", err)
 	}
 }
 

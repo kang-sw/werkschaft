@@ -9,6 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -16,7 +20,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -542,4 +549,224 @@ func TestMuxFrameValidation(t *testing.T) {
 	peer := f.start(t, "peer")
 	writeMux(t, peer.Stdin(), "open\n")
 	f.expect(t, "peer", "open", "open")
+}
+
+// Runs the real bundled host behind both Go environment filters. They drop
+// every WS_MCP_* variable, so only the --mux role argument can select the
+// worker marker that reaches the native shell.
+func TestBundledHostRoleSelectsWorkerMarker(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	opts := wspiruntime.SystemOptions()
+	opts.CacheRoot = wstestutil.CanonicalTempDir(t)
+	st, err := wspiruntime.NewManager(opts).Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		args   []string
+		worker bool
+	}{
+		{"worker", []string{"--mux", "worker"}, true},
+		{"lead", []string{"--mux", "lead"}, false},
+		{"missing", []string{"--mux"}, true},
+		{"unknown", []string{"--mux", "unknown"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			shell := bundledShellEnv(t, st, c.args)
+			var marker []string
+			for _, line := range strings.Split(shell, "\n") {
+				key, value, ok := strings.Cut(strings.TrimRight(line, "\r"), "=")
+				if !ok {
+					continue
+				}
+				key = strings.ToUpper(key)
+				switch {
+				case key == wsharnessenv.WorkerMarker:
+					marker = append(marker, value)
+				case strings.HasPrefix(key, "WS_MCP_"), strings.HasPrefix(key, "WS_HOSTED_"):
+					t.Errorf("native shell received %s", key)
+				}
+			}
+			if strings.Contains(shell, "private-canary") {
+				t.Error("native shell received a private value")
+			}
+			if c.worker && (len(marker) != 1 || marker[0] != "1") || !c.worker && len(marker) != 0 {
+				t.Errorf("worker marker = %q, want worker=%t", marker, c.worker)
+			}
+		})
+	}
+}
+
+// Opens one virtual session against local model and MCP stubs, has the model
+// call bash with env, and returns the tool result.
+func bundledShellEnv(t *testing.T, st wspiruntime.RuntimeStatus, args []string) string {
+	t.Helper()
+	root := wstestutil.CanonicalTempDir(t)
+	agentDir, cwd := filepath.Join(root, "slot"), filepath.Join(root, "work")
+	sessions, neutral := filepath.Join(root, "sessions"), filepath.Join(root, "shards")
+	for _, dir := range []string{agentDir, cwd, sessions, neutral} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shell := make(chan string, 1)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Context struct {
+				Messages []struct {
+					Role    string
+					Content json.RawMessage
+				}
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Context.Messages) == 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		events := []map[string]any{{"type": "start"}}
+		reason := "stop"
+		if last := req.Context.Messages[len(req.Context.Messages)-1]; last.Role == "toolResult" {
+			var content []struct{ Text string }
+			if json.Unmarshal(last.Content, &content) == nil && len(content) != 0 {
+				select {
+				case shell <- content[0].Text:
+				default:
+				}
+			}
+			events = append(events, map[string]any{"type": "text_start", "contentIndex": 0},
+				map[string]any{"type": "text_delta", "contentIndex": 0, "delta": "done"},
+				map[string]any{"type": "text_end", "contentIndex": 0, "content": "done"})
+		} else {
+			reason = "toolUse"
+			call := map[string]any{"type": "toolCall", "name": "bash", "id": "call-0", "arguments": map[string]string{"command": "env"}}
+			events = append(events, map[string]any{"type": "toolcall_start", "contentIndex": 0, "id": "call-0", "toolName": "bash"},
+				map[string]any{"type": "toolcall_delta", "contentIndex": 0, "delta": `{"command":"env"}`},
+				map[string]any{"type": "toolcall_end", "contentIndex": 0, "toolCall": call})
+		}
+		events = append(events, map[string]any{"type": "done", "reason": reason, "usage": map[string]any{
+			"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2,
+			"cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0},
+		}})
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range events {
+			data, _ := json.Marshal(event)
+			fmt.Fprintf(w, "data: %s\n\n", data)
+		}
+	}))
+	t.Cleanup(model.Close)
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+			Params struct{ ProtocolVersion string }
+		}
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&req) != nil {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		result := map[string]any{"tools": []any{}}
+		if req.Method == "initialize" {
+			result = map[string]any{"protocolVersion": req.Params.ProtocolVersion, "capabilities": map[string]any{"tools": map[string]any{}},
+				"serverInfo": map[string]string{"name": "ws", "version": "1"}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(mcp.Close)
+	for name, value := range map[string]any{
+		"models.json": map[string]any{"providers": map[string]any{"fixture": map[string]any{
+			"baseUrl": model.URL, "api": "pi-messages", "models": []any{map[string]any{"id": "test"}}}}},
+		"auth.json":     map[string]any{"fixture": map[string]string{"type": "api_key", "key": "fixture-key"}},
+		"settings.json": map[string]any{"retry": map[string]any{"enabled": false}, "cacheWarming": "off"},
+	} {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(agentDir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "USERPROFILE=" + root,
+		"TMPDIR=" + root, "TMP=" + root, "TEMP=" + root, "PI_CODING_AGENT_DIR=" + agentDir,
+		"WS_MCP_SESSION_TOKEN=private-canary", "WS_MCP_PI_TOKEN=private-canary",
+		"WS_HOSTED_SESSION=private-canary", wsharnessenv.WorkerMarker + "=inherited"}
+	for _, key := range []string{"SystemRoot", "ComSpec", "PATHEXT", "ProgramFiles"} {
+		if value := os.Getenv(key); value != "" {
+			env = append(env, key+"="+value)
+		}
+	}
+	spec, err := physicalSpec(wsholdergo.SpawnSpec{
+		ChildID: "a", Kind: "lead", Mode: "pipe", Cwd: cwd,
+		Argv: append([]string{st.BinaryPath, st.EntryPath}, args...), Env: st.Env(env),
+	}, neutral)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(spec.Argv[2:], args) {
+		t.Fatalf("shard adapter changed host arguments: %q", spec.Argv)
+	}
+
+	ctx, cancel := wstestutil.WaitContext(t)
+	cmd := wsexec.HideWindow(exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...))
+	cmd.Dir, cmd.Env = spec.Cwd, spec.Env
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	var exitErr error
+	go func() {
+		defer close(exited)
+		exitErr = cmd.Wait()
+	}()
+	defer func() {
+		cancel()
+		<-exited
+	}()
+
+	open, err := json.Marshal(map[string]any{"type": "open", "cwd": cwd, "agentDir": agentDir,
+		"mcp": map[string]string{"url": mcp.URL, "token": "fixture-token"},
+		"args": []string{"--mode", "rpc", "-ne", "-e", "builtin:mcp", "-e", "builtin:ws-bridge", "--session-dir", sessions,
+			"-ns", "-np", "--no-themes", "-na", "-nc", "--model", "fixture/test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoder := json.NewEncoder(stdin)
+	for _, frame := range []map[string]string{
+		{"vchild": "a", "stream": "open", "line": string(open)},
+		{"vchild": "a", "stream": "stdin", "line": `{"id":"1","type":"prompt","message":"env"}`},
+	} {
+		if err := encoder.Encode(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case result := <-shell:
+		return result
+	case <-exited:
+		// The buffers are safe to read once Wait has returned.
+		t.Fatalf("host exited early: %v\nstdout: %s\nstderr: %s", exitErr, stdout.String(), stderr.String())
+	case <-ctx.Done():
+		cancel()
+		<-exited
+		t.Fatalf("no shell result\nstdout: %s\nstderr: %s", stdout.String(), stderr.String())
+	}
+	return ""
 }

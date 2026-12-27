@@ -23,6 +23,7 @@ function createRecovery(deps = {}) {
   const { sanitizeDiagnostics } = daemonRecover;
   const {
     WATCH_MS, RECOVERY_WINDOW_MS, RECOVERY_BURST, WAIT_STOPPED_MS, SUCCESSOR_GRACE_MS,
+    SUCCESSOR_POLL_WINDOW_MS, SUCCESSOR_POLL_MS, SUCCESSOR_PROBE_MODES,
     safeFullStopKind, safeFailureCategory, ownValue, validRescueOwnerProof,
     sameOwnerProofValues, validateRescuePlan, buildRemoteLockRescuePrompt,
     floorBelowCutover, floorBelowMinor, versionBelowMinor, notice, fullStopMessage,
@@ -194,7 +195,7 @@ function createRecovery(deps = {}) {
         }
         return true;
       };
-      return this._stopDaemon(daemon, { stopWatch: true, confirmRemoteLockRescue: confirm, verifyOwner });
+      return this._stopDaemon(daemon, { stopWatch: true, pollSuccessor: true, confirmRemoteLockRescue: confirm, verifyOwner });
     }
     const expectedDaemon = options.daemon || null;
     const lifecycle = options.lifecycle || null;
@@ -212,14 +213,17 @@ function createRecovery(deps = {}) {
   // first so the helper's total/logged/omitted summary stays last;
   // kinds the helper says nothing about (stopped, unsupported, ...)
   // still get this record. No raw outcome, message or error is logged.
-  function _logFullStopOutcome(outcome) {
+  // successorProbe (when the stop reached the successor probe) is one
+  // closed-set mode token: polled | short | unknown.
+  function _logFullStopOutcome(outcome, { successorProbe = null } = {}) {
     const kind = safeFullStopKind(outcome);
     let exited = false;
     try { exited = !!outcome && outcome.exited === true; } catch { exited = false; }
     let rescued = false;
     try { rescued = !!outcome && outcome.rescuedLegacy === true; } catch { rescued = false; }
     const category = safeFailureCategory(outcome);
-    this.log(`full-stop outcome (kind=${kind} exited=${exited}${category ? ` failureCategory=${category}` : ''}${rescued ? ' rescuedLegacy=true' : ''})`);
+    const probe = typeof successorProbe === 'string' && SUCCESSOR_PROBE_MODES.has(successorProbe) ? successorProbe : null;
+    this.log(`full-stop outcome (kind=${kind} exited=${exited}${category ? ` failureCategory=${category}` : ''}${rescued ? ' rescuedLegacy=true' : ''}${probe ? ` successorProbe=${probe}` : ''})`);
     logFullStopOutcome(line => this.log(line), outcome);
   }
 
@@ -301,7 +305,10 @@ function createRecovery(deps = {}) {
   // POST /shutdown/all, wait for exit, clear a pin naming this daemon, then
   // report any successor. Full Quit also stops the watch; cutover leaves it
   // running (the connect wrapper restores it on every exit regardless).
-  async function _stopDaemon(daemon, { stopWatch = false, legacyCutover = false, callerVersion = null, verifyOwner = null, confirmRemoteLockRescue = null } = {}) {
+  // pollSuccessor (ordinary Full Quit only) widens the successor probe to
+  // a bounded poll when the stop's answer reported external launcher
+  // clients; every other caller keeps the single SUCCESSOR_GRACE_MS probe.
+  async function _stopDaemon(daemon, { stopWatch = false, pollSuccessor = false, legacyCutover = false, callerVersion = null, verifyOwner = null, confirmRemoteLockRescue = null } = {}) {
     let outcome;
     try { outcome = await daemon.fullStop(); } catch (error) {
       // daemon.fullStop throws only before anything was sent, carrying a
@@ -356,8 +363,16 @@ function createRecovery(deps = {}) {
       return result;
     }
     if (this._pinned && sameDaemon(this._pinned.daemon, daemon)) this._pinned = null;
-    await delay(this.timers, SUCCESSOR_GRACE_MS);
-    const successor = await daemon.successor();
+    // The count rides only on the final stopped answer; a replacement
+    // outcome without it (legacy rescue, ordinary recheck marker, an older
+    // daemon, a malformed value) reads as unknown and keeps the short probe.
+    const proxySessions = ownValue(outcome, 'proxySessions');
+    const known = Number.isSafeInteger(proxySessions) && proxySessions >= 0;
+    const successorProbe = !pollSuccessor ? 'short' : !known ? 'unknown' : proxySessions > 0 ? 'polled' : 'short';
+    const successor = successorProbe === 'polled'
+      ? await this._pollSuccessor(daemon)
+      : await this._probeSuccessorOnce(daemon);
+    const logMeta = { successorProbe };
     if (!successor) {
       const result = { kind: 'stopped', exited: true, successor: null, message: null };
       if (rescuedLegacyProof) {
@@ -365,7 +380,7 @@ function createRecovery(deps = {}) {
         result.rescueOwnerProof = rescuedLegacyProof;
       }
       if (rescueRecheckStopped) result.rescueRecheckStopped = true;
-      this._logFullStopOutcome(result);
+      this._logFullStopOutcome(result, logMeta);
       return result;
     }
     const suffix = successor.version ? this.t('fullStop.successorSuffix', { version: successor.version }) : '';
@@ -376,8 +391,31 @@ function createRecovery(deps = {}) {
       result.rescueOwnerProof = rescuedLegacyProof;
     }
     if (rescueRecheckStopped) result.rescueRecheckStopped = true;
-    this._logFullStopOutcome(result);
+    this._logFullStopOutcome(result, logMeta);
     return result;
+  }
+
+  // The single short successor probe: one read after SUCCESSOR_GRACE_MS.
+  async function _probeSuccessorOnce(daemon) {
+    await delay(this.timers, SUCCESSOR_GRACE_MS);
+    try { return (await daemon.successor()) || null; } catch { return null; }
+  }
+
+  // The bounded successor poll: one read every SUCCESSOR_POLL_MS through
+  // the injected timers, stopping at the first successor or once
+  // SUCCESSOR_POLL_WINDOW_MS has passed since the confirmed exit. The read
+  // count also caps the window, so a backward wall-clock step cannot stretch it.
+  async function _pollSuccessor(daemon) {
+    const deadline = this.now() + SUCCESSOR_POLL_WINDOW_MS;
+    const reads = Math.ceil(SUCCESSOR_POLL_WINDOW_MS / SUCCESSOR_POLL_MS);
+    for (let read = 0; read < reads; read++) {
+      await delay(this.timers, SUCCESSOR_POLL_MS);
+      let successor = null;
+      try { successor = (await daemon.successor()) || null; } catch { successor = null; }
+      if (successor) return successor;
+      if (this.now() >= deadline) return null;
+    }
+    return null;
   }
 
   // One-step direct stop of the verified prior-minor owner for cutover
@@ -506,7 +544,7 @@ function createRecovery(deps = {}) {
   return {
     _finish, _sourceOf, _fail, allowRecovery, recover, startWatch, stopWatch,
     loginLink, redeemDrag, runningSessions, fullStop, _logFullStopOutcome,
-    _rescueRemoteLocks, _stopDaemon, _cutoverFullStop,
+    _rescueRemoteLocks, _stopDaemon, _probeSuccessorOnce, _pollSuccessor, _cutoverFullStop,
   };
 }
 

@@ -159,7 +159,9 @@ func TestLeadRejoinDoesNotStallBehindALongReplay(t *testing.T) {
 	}
 	release()
 	h.send(id, "two")
-	eventually(t, "the rejoin to end and take the message", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two")) })
+	eventually(t, "the rejoin to end and take the message", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
+	})
 	if n := h.holders.timedOut(); n != 0 {
 		t.Fatalf("%d holder calls waited out their timeout during the rejoin", n)
 	}
@@ -294,7 +296,9 @@ func TestLeadShutdownDuringTheFirstScanEndsNoHolder(t *testing.T) {
 	h.holders.restart()
 	h.start()
 	h.send(id, "two")
-	eventually(t, "the next daemon to rejoin the process", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two")) })
+	eventually(t, "the next daemon to rejoin the process", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
+	})
 	if h.holders.opCount("launch") != 1 || h.holders.opCount("stop") != 0 {
 		t.Fatalf("the session keeps its one process: %v", h.holders.opList())
 	}
@@ -324,7 +328,9 @@ func TestLeadRejoinWaitsForTheFirstScan(t *testing.T) {
 		t.Fatalf("a process started before the first scan: record holder %q, holder calls %v", rec.HolderID, h.holders.opList())
 	}
 	release()
-	eventually(t, "the rejoin to take the message", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two")) })
+	eventually(t, "the rejoin to take the message", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
+	})
 	if h.holders.opCount("launch") != 1 || h.holders.opCount("stop") != 0 {
 		t.Fatalf("the session keeps its one process: %v", h.holders.opList())
 	}

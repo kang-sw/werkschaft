@@ -33,6 +33,8 @@ type Snapshot struct {
 	// Revision increases for in-place edits; Gen advances on every publication.
 	Revision uint64
 	problem  atomic.Pointer[error]
+	// live is the mount's guard state (nil while inactive); see guard.go.
+	live *liveState
 	// changed is closed when a newer snapshot replaces this one. The pinned
 	// Embedded snapshot has none, so its Changed channel never fires.
 	changed chan struct{}
@@ -83,10 +85,13 @@ func Swap(root *Root) *Snapshot {
 
 // PublicationStatus describes one instant of the live-source publication.
 // Epoch fences watcher callbacks across mounts and reverts. Gen also advances on edits.
+// Held and HoldReason mirror the current mount's guard state (guard.go).
 type PublicationStatus struct {
-	Snapshot *Snapshot
-	Epoch    uint64
-	Retiring int
+	Snapshot   *Snapshot
+	Epoch      uint64
+	Retiring   int
+	Held       bool
+	HoldReason string
 }
 
 // CurrentStatus pairs the active or embedded generation with watcher state.
@@ -97,16 +102,23 @@ func CurrentStatus() PublicationStatus {
 }
 
 // SwapWithStatus captures the result of Swap before a subsequent publication
-// can change the generation or its watcher diagnostics.
+// can change the generation or its watcher diagnostics. A non-nil root is
+// probed (Probe) before the publication lock is taken, so a dirty root mounts
+// already held; see SwapProbed.
 func SwapWithStatus(root *Root) PublicationStatus {
+	if root != nil {
+		return SwapProbed(Probe(root))
+	}
 	publication.Lock()
 	defer publication.Unlock()
-	publishLocked(root)
+	publishLocked(nil, nil)
 	return statusLocked()
 }
 
 func statusLocked() PublicationStatus {
-	return PublicationStatus{Snapshot: current.Load(), Epoch: publication.epoch, Retiring: publication.retiring}
+	snap := current.Load()
+	reason, held := snap.HoldReason()
+	return PublicationStatus{Snapshot: snap, Epoch: publication.epoch, Retiring: publication.retiring, Held: held, HoldReason: reason}
 }
 
 // Revert publishes {nil, prev.Gen+1} when a root is active and returns it.
@@ -117,8 +129,10 @@ func Revert() *Snapshot {
 }
 
 // RecordError retains a live build or watcher error for recovery/status readers.
+// A hold (ErrHeld) is not a build failure and is never retained: it clears by
+// itself once the tree is clean and is reported through HoldReason instead.
 func (s *Snapshot) RecordError(err error) {
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrHeld) {
 		s.problem.Store(&err)
 	}
 }
@@ -131,7 +145,11 @@ func (s *Snapshot) BuildError() error {
 	return nil
 }
 
-func publishLocked(root *Root) {
+// publishLocked publishes root (nil reverts). pre is root's preflight
+// verdict, computed outside the lock: a new mount starts held when it is
+// dirty, before the snapshot is stored. A same-root forced refresh that keeps
+// its live watcher keeps that mount's guard state and ignores pre.
+func publishLocked(root *Root, pre *Preflight) {
 	prev := current.Load()
 	if root == nil && prev.Root == nil {
 		return
@@ -148,14 +166,28 @@ func publishLocked(root *Root) {
 			retireWatcherLocked(publication.stop)
 			publication.stop = nil
 		}
-		if root != nil && publication.retiring < maxRetiringWatchers {
-			epoch := publication.epoch
-			stop, err := newRootWatcher(root, func() { contentChanged(root, epoch) })
-			snap.RecordError(err)
-			publication.stop = stop
-		} else if root != nil {
-			snap.RecordError(errors.New("dev assets: watcher retirement backlog; remount after cleanup completes"))
+		if root != nil {
+			live := &liveState{}
+			var seed scanMemo
+			if pre != nil && pre.root == root {
+				live.gitDir = pre.gitDir
+				live.setHold(pre.reason)
+				seed, pre.scan = pre.scan, nil
+			}
+			snap.live = live
+			if publication.retiring < maxRetiringWatchers {
+				epoch := publication.epoch
+				m := &watchMount{root: root, live: live, memo: seed}
+				m.apply = func(v verdict) { applyVerdict(root, epoch, live, v) }
+				stop, err := newRootWatcher(m)
+				snap.RecordError(err)
+				publication.stop = stop
+			} else {
+				snap.RecordError(errors.New("dev assets: watcher retirement backlog; remount after cleanup completes"))
+			}
 		}
+	} else if root != nil {
+		snap.live = prev.live
 	}
 	if prev.Root != nil && root == nil {
 		// Revert-to-nil (Swap(nil) while active, Revert, owner Close via
@@ -201,7 +233,7 @@ func (o WatchOwner) closeUntil(deadline <-chan time.Time) {
 		return
 	}
 	publication.owner++
-	publishLocked(nil)
+	publishLocked(nil, nil)
 	drained := publication.drained
 	publication.Unlock()
 	if drained != nil {

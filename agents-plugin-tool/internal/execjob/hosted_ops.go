@@ -44,7 +44,7 @@ func (h *Hosted) stop(j *hostedJob, cause stopCause) error {
 	// Terminal holder state is not containment proof. Local locked rows can
 	// still own survivors, including after an earlier fence failed.
 	terminal := j.row.Terminal()
-	if terminal && j.scriptPath != "" {
+	if terminal && (j.scriptPath != "" || devPendingLocked(j)) {
 		defer h.finishScriptCleanup(h.claimScriptLocked(j))
 	}
 	if terminal && (j.row.LockDomain == "" || j.row.LockProfile != "") {
@@ -438,6 +438,7 @@ func (h *Hosted) List(owner string) ([]HostedView, int) {
 		views = views[:HostedListMax]
 	}
 	for i, v := range views {
+		v.HostedJobRow = h.shownRow(v.HostedJobRow)
 		if v.Terminal() {
 			if j := h.job(v.ID); j != nil {
 				v.Tails = h.previewTails(j)
@@ -516,6 +517,7 @@ func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	h.mu.Lock()
 	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
 	h.mu.Unlock()
+	v.HostedJobRow = h.shownRow(v.HostedJobRow)
 	if v.Terminal() {
 		v.Tails = h.previewTails(j)
 	}
@@ -571,7 +573,7 @@ func (h *Hosted) previewStreams(j *hostedJob, streams ...Stream) [3]Slice {
 		if tails, err := lazy.LoadTails(j.row.ID); err == nil {
 			for s, miss := range missing {
 				if miss {
-					out[s] = previewSlice(Stream(s), tails[s], out[s].Written)
+					out[s] = h.rings.maskStored(previewSlice(Stream(s), tails[s], out[s].Written))
 				}
 			}
 			return out

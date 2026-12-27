@@ -94,7 +94,7 @@ func TestRouterBoardLegacyReopen(t *testing.T) {
 			g := newGate(t, func() {})
 			if tc == "published-pre" {
 				f.runner.SetUserRouter(f.pool, func(id string) {
-					if _, rev := f.runner.RouterRevision(id); rev == 2 {
+					if _, rev := f.runner.RouterRevision(id); rev == 3 {
 						g.wait()
 					}
 				})
@@ -115,8 +115,14 @@ func TestRouterBoardLegacyReopen(t *testing.T) {
 				}
 			case "published-pre":
 				report = f.spy.report
+				if h := f.runner.RouterHistory(f.c.id); len(h.Cards) != 1 || h.Cards[0].Dismissed {
+					t.Fatalf("running pre card hidden: %+v", h)
+				}
 				w.p.reply("unverified model prose")
 				g.awaitEntered(t)
+				if h := f.runner.RouterHistory(f.c.id); h.Revision != 3 || len(h.Cards) != 1 || !h.Cards[0].Dismissed {
+					t.Fatalf("notify before dismissal: %+v", h)
+				}
 				if err := f.spy.request.Checkpoint("duplicate interruption"); !errors.Is(err, wsinbox.ErrGone) {
 					t.Fatalf("late checkpoint %v", err)
 				}

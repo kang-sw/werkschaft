@@ -42,7 +42,7 @@ func (p *curlFileProtection) CheckPath(path string) error {
 	}
 	for _, segment := range strings.Split(strings.ToLower(filepath.ToSlash(path)), "/") {
 		switch segment {
-		case "credentials.json", "secret-keyring.json", "lan-token", "localhost-secret", "endpoint.json":
+		case "credentials.json", "secret-keyring.json", "http-auth.json", "http-auth.json.staged", "lan-token", "localhost-secret", "endpoint.json":
 			return errCurlPath
 		}
 	}

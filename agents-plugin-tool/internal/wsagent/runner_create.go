@@ -166,8 +166,11 @@ type LeadOptions struct {
 	ComputerUseRemoteAccess  bool
 	ComputerUseRemoteProfile string
 	// CurlAccess opts only a new top-level interactive lead into HTTP access.
-	CurlAccess    bool
-	ExtChatAccess []string
+	CurlAccess bool
+	// CurlSlotGrants are explicit-grant HTTP auth slot IDs for a new top-level
+	// interactive lead only; each must pass the registered slot validator.
+	CurlSlotGrants []string
+	ExtChatAccess  []string
 	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
 	// creation so pre-chat wake turns run in whiteboard-only mode. Nil
 	// defaults to true for non-companion hosted leads; explicit false turns it
@@ -481,7 +484,16 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 			return c.r.loadPriorCompactionSummary(ctx, replyID)
 		}
 		spec.sessionSecret = c.rec.WSKey
+		spec.liveTokens = c.r.LiveTokens
 		spec.sessionConfig = c.sessionConfigProvider()
+	}
+	if !attach {
+		if spec.shardVersions == nil {
+			spec.shardVersions = &c.r.shardVersions
+		}
+		if spec.shardLog == nil {
+			spec.shardLog = c.r.opts.Log
+		}
 	}
 	if !attach && spec.Holder != nil {
 		// Fresh holder starts observe runner cancellation between admission

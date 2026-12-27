@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsgocache"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
@@ -104,7 +105,7 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 	}
 	if effective("WS_LOCK_DISABLE_TRIMPATH") != "1" {
 		flags := effective("GOFLAGS")
-		if !remoteGoFlagsTrimpath(flags) {
+		if !wsgocache.GoFlagsTrimpath(flags) {
 			flags = strings.TrimSpace(flags)
 			if flags != "" {
 				flags += " "
@@ -141,51 +142,6 @@ func remoteEnv(base []string, overrides map[string]string, root, common, work st
 		out = append(out, key+"="+values[key])
 	}
 	return out
-}
-
-func remoteGoFlagsTrimpath(flags string) bool {
-	var tokens []string
-	var buf strings.Builder
-	inToken := false
-	var quote byte
-	for i := 0; i < len(flags); i++ {
-		c := flags[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			} else {
-				buf.WriteByte(c)
-			}
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote = c
-			inToken = true
-			continue
-		}
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			if inToken {
-				tokens = append(tokens, buf.String())
-				buf.Reset()
-				inToken = false
-			}
-			continue
-		}
-		buf.WriteByte(c)
-		inToken = true
-	}
-	if quote != 0 {
-		tokens = strings.Fields(flags)
-	} else if inToken {
-		tokens = append(tokens, buf.String())
-	}
-	for _, token := range tokens {
-		if token == "-trimpath" || token == "--trimpath" ||
-			strings.HasPrefix(token, "-trimpath=") || strings.HasPrefix(token, "--trimpath=") {
-			return true
-		}
-	}
-	return false
 }
 
 func remoteLockCode(err error) string {

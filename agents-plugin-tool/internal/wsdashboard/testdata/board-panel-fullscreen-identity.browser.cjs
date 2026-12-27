@@ -52,7 +52,18 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
             // The initial fill can win the explicit load. A released hold is
             // always an ordinary loaded row, using the production lifecycle.
             window.wbHistory.hold(row, {}); window.wbHistory.release(row);
-            window.foldProbe = { source, row, section, history: row.closest('.wb-history'), exits: 0, visible: false };
+            const rowKey = row.dataset.row;
+            window.foldProbe = { source, row, rowKey, section, history: row.closest('.wb-history'), exits: 0, visible: false, folded: false, foldKind: null };
+            const checkFold = () => {
+              const live = foldProbe.history.querySelector('.history-live');
+              const sp = live && live.querySelector('.wb-history-spacer[data-row="' + rowKey + '"]');
+              if (sp) { foldProbe.folded = true; foldProbe.foldKind = 'spacer'; return; }
+              if ([...foldProbe.history.querySelectorAll('template[data-history-gap]')].some(t => !!t.content.querySelector('.timeline-row[data-row="' + rowKey + '"]'))) {
+                foldProbe.folded = true; foldProbe.foldKind = 'gap';
+              }
+            };
+            foldProbe.obs = new MutationObserver(() => checkFold());
+            foldProbe.obs.observe(foldProbe.history, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-row', 'class'] });
             window.wbHistory.watch(section, {
               onChange(r) { foldProbe.visible = r.visible; },
               onOut() { foldProbe.exits++; },
@@ -72,7 +83,7 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
             console.error('scroll exit', await page.evaluate(() => ({ top: document.querySelector('#bcol').scrollTop, height: document.querySelector('#bcol').scrollHeight,
               source: foldProbe.section.getBoundingClientRect().toJSON(), visible: foldProbe.visible, exits: foldProbe.exits }))); throw e;
           });
-          assert.equal(await page.evaluate(() => foldProbe.row.isConnected && foldProbe.row.parentElement.matches('.history-live') && !foldProbe.history._wbHistoryFoldRetry), true, 'protected exit does not fold or arm a retry');
+          assert.equal(await page.evaluate(() => foldProbe.row.isConnected && foldProbe.row.parentElement.matches('.history-live') && !foldProbe.history._wbHistoryFoldRetry && !foldProbe.folded), true, 'protected exit does not fold or arm a retry');
           if (kind === 'sheet') {
             assert.equal(await panel.getAttribute('data-max'), '');
             await panel.locator('summary > .d-min').evaluate(b => b.click());
@@ -84,19 +95,35 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           // Focusout reaches the existing retry callback while the card is out.
           // It must remain live until another visible -> out transition.
           await page.evaluate(() => { document.activeElement.blur(); return new Promise(r => setTimeout(r, 0)); });
-          assert.equal(await page.evaluate(() => foldProbe.row.parentElement.matches('.history-live')), true, 'close does not retry the consumed exit');
+          assert.equal(await page.evaluate(() => foldProbe.row.parentElement.matches('.history-live') && !foldProbe.folded), true, 'close does not retry the consumed exit');
           await page.evaluate(() => window.WsBoardAnchor.select(foldProbe.section, { smooth: false }));
           await page.waitForFunction(() => foldProbe.visible);
           await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('section[data-topic="unrelated"]'), { smooth: false }));
           await page.locator('#bcol').evaluate(col => { col.scrollTop = col.scrollHeight; });
           await page.waitForFunction(() => foldProbe.exits >= 2 && !foldProbe.row.isConnected).catch(async e => {
             console.error('later exit', await page.evaluate(() => ({ exits: foldProbe.exits, visible: foldProbe.visible,
-              connected: foldProbe.row.isConnected, out: foldProbe.history._wbHistoryOut, retry: foldProbe.history._wbHistoryFoldRetry,
+              connected: foldProbe.row.isConnected, folded: foldProbe.folded, foldKind: foldProbe.foldKind,
+              virtual: foldProbe.section.hasAttribute('data-wb-virtual'),
+              out: foldProbe.history._wbHistoryOut, retry: foldProbe.history._wbHistoryFoldRetry,
               loaded: window.wbHistory.capture(foldProbe.section), pending: foldProbe.history._wbHistoryPending?.map(p => ({ loaded: p.loaded, row: p.row?.dataset.row })),
               guards: foldProbe.section.querySelectorAll('[data-max], [data-has-panel-max], [data-wb-held]').length,
               source: !!window.WsWhiteboardViewer.diagramSource(), focus: document.activeElement?.outerHTML.slice(0, 200) }))); throw e;
           });
-          assert.equal(await page.evaluate(() => [...foldProbe.history.querySelectorAll('template[data-history-gap]')].some(t => t.content.contains(foldProbe.row))), true, 'later exit folds back into the gap');
+          // Prove the row was actually folded (into a scalar spacer or gap)
+          // rather than merely detached by topic virtualization.
+          assert.equal(await page.evaluate(() => {
+            foldProbe.obs.disconnect();
+            return { folded: foldProbe.folded, foldKind: foldProbe.foldKind, virtual: foldProbe.section.hasAttribute('data-wb-virtual'), rowConnected: foldProbe.row.isConnected };
+          }).then(s => { if (!s.folded) console.error('unfolded later exit', s); return s.folded; }), true, 'later exit folds the released row into a spacer or gap');
+          // The offscreen topic may be stored as HTML and rebuilt, so scroll
+          // back and find the row by its key instead of the old DOM nodes.
+          await page.evaluate(() => window.WsBoardAnchor.select(foldProbe.section, { smooth: false }));
+          // The row survives the later exit: refilled live, or folded in a gap template.
+          await page.waitForFunction(() => {
+            const sel = '.timeline-row[data-row="' + foldProbe.rowKey + '"]';
+            return !foldProbe.section.hasAttribute('data-wb-virtual') && (!!foldProbe.section.querySelector(sel) ||
+              [...foldProbe.section.querySelectorAll('template[data-history-gap]')].some(t => !!t.content.querySelector(sel)));
+          });
         } else {
           await page.locator('#p1 > summary > .d-max').evaluate(b => b.click());
           await page.evaluate(() => {

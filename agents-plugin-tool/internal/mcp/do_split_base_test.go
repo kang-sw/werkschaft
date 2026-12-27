@@ -456,3 +456,88 @@ func TestDoSplitBaseForeignKeyRelativeWriteRefused(t *testing.T) {
 		})
 	}
 }
+
+// An acquired-worktree key on the outer ws/do call must reach inner
+// fs.write/fs.edit, so a relative path is refused instead of silently
+// landing in the connection root checkout.
+func TestDoSplitBaseOuterWorkerKeyInheritedByWriteAndEdit(t *testing.T) {
+	fixture := func(t *testing.T) (s *Server, workerKey, connRoot, worktree string) {
+		t.Helper()
+		s, _, connRoot, _ = doSplitBaseFixture(t)
+		s.fileWrites.Cwd = connRoot
+		worktree = t.TempDir()
+		workerKey, err := s.sessions.mintCwd(worktree, roleLead, "", worktree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{connRoot, worktree} {
+			if err := os.WriteFile(filepath.Join(dir, "edit.txt"), []byte("before\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s, workerKey, connRoot, worktree
+	}
+	assertContent := func(t *testing.T, path, want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Fatalf("%s = %q, want %q", path, got, want)
+		}
+	}
+	const edits = `edits: [{oldText: "before", newText: "after"}]`
+
+	refused := []struct {
+		name, tool, code string
+	}{
+		{"write literal", "fs.write", `ws.fs_write({path: "new.txt", content: "hi"}); return 1;`},
+		{"write dynamic", "fs.write", `const p = "new" + ".txt"; ws.fs_write({path: p, content: "hi"}); return 1;`},
+		{"edit literal", "fs.edit", `ws.fs_edit({path: "edit.txt", ` + edits + `}); return 1;`},
+		{"edit dynamic", "fs.edit", `const p = "edit" + ".txt"; ws.fs_edit({path: p, ` + edits + `}); return 1;`},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name+" relative refused", func(t *testing.T) {
+			s, workerKey, connRoot, worktree := fixture(t)
+			resp := runDoSplitBase(t, s, workerKey, tc.code, false)
+			assertDoSplitBaseRefusal(t, s, workerKey, resp, splitBaseForeignWant(tc.tool, worktree, connRoot))
+			if _, err := os.Stat(filepath.Join(connRoot, "new.txt")); !os.IsNotExist(err) {
+				t.Fatalf("refused script wrote into the connection root (stat err %v)", err)
+			}
+			assertContent(t, filepath.Join(connRoot, "edit.txt"), "before\n")
+		})
+	}
+
+	t.Run("absolute worktree paths succeed", func(t *testing.T) {
+		s, workerKey, connRoot, worktree := fixture(t)
+		code := fmt.Sprintf("ws.fs_write({path: %q, content: \"hi\"});\nws.fs_edit({path: %q, %s});\nreturn 1;",
+			filepath.Join(worktree, "new.txt"), filepath.Join(worktree, "edit.txt"), edits)
+		// The fixture binding only admits writes under the connection root.
+		s.fileWrites.Authority = wsfs.AuthorityFull
+		resp := runDoSplitBase(t, s, workerKey, code, false)
+		if responseIsError(resp) {
+			t.Fatalf("absolute retry failed: %q", doResponseText(resp))
+		}
+		assertContent(t, filepath.Join(worktree, "new.txt"), "hi")
+		assertContent(t, filepath.Join(worktree, "edit.txt"), "after\n")
+		if _, err := os.Stat(filepath.Join(connRoot, "new.txt")); !os.IsNotExist(err) {
+			t.Fatalf("absolute retry touched the connection root (stat err %v)", err)
+		}
+		assertContent(t, filepath.Join(connRoot, "edit.txt"), "before\n")
+	})
+
+	t.Run("same-root relative write succeeds", func(t *testing.T) {
+		s, _, connRoot, _ := fixture(t)
+		key, err := s.sessions.mintCwd(connRoot, roleLead, "", connRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := runDoSplitBase(t, s, key, `ws.fs_write({path: "new.txt", content: "hi"}); ws.fs_edit({path: "edit.txt", `+edits+`}); return 1;`, false)
+		if responseIsError(resp) {
+			t.Fatalf("same-root relative write failed: %q", doResponseText(resp))
+		}
+		assertContent(t, filepath.Join(connRoot, "new.txt"), "hi")
+		assertContent(t, filepath.Join(connRoot, "edit.txt"), "after\n")
+	})
+}

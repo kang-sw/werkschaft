@@ -65,11 +65,29 @@ function tailCollector(limit = STDERR_TAIL) {
   };
 }
 
+// The per-daemon root of an exec job's Go temp directories.
+const JOB_GOTMP_ROOT = /^ws-gotmp-[0-9a-f]{12}$/;
+
+// A GOTMPDIR naming a per-job root or its direct child is removed when that job
+// ends: <temp>/ws-gotmp-<12 hex>[/<job>], or the older
+// <dir>/exec-exits/gotmp[/<job>]. Mirrors the Go childenv rule.
+function isJobGoTmp(value, windows) {
+  let text = String(value ?? '');
+  if (windows) text = text.toLowerCase().replaceAll('\\', '/');
+  const clean = path.posix.normalize(text);
+  const isRoot = dir => {
+    const name = path.posix.basename(dir);
+    return JOB_GOTMP_ROOT.test(name) || (name === 'gotmp' && path.posix.basename(path.posix.dirname(dir)) === 'exec-exits');
+  };
+  return isRoot(clean) || isRoot(path.posix.dirname(clean));
+}
+
 function scrubbedEnv(env, platform) {
   const out = { ...env };
+  const windows = platform === 'win32';
   for (const key of Object.keys(out)) {
-    const name = platform === 'win32' ? key.toUpperCase() : key;
-    if (SCRUBBED_ENV.includes(name)) delete out[key];
+    const name = windows ? key.toUpperCase() : key;
+    if (SCRUBBED_ENV.includes(name) || (name === 'GOTMPDIR' && isJobGoTmp(out[key], windows))) delete out[key];
   }
   return out;
 }

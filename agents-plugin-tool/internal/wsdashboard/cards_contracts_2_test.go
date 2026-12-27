@@ -329,6 +329,52 @@ process.stdout.write(bad.join("\n"));
 `)
 }
 
+// grabEndChecks drives, on one width handle e saved under key, every way a held
+// drag ends besides its release: each reverts live() to orig without saving. A
+// drag of dx shows moved, and its release saves saved.
+const grabEndChecks = `
+function grabEnds(name, e, key, live, dx, orig, moved, saved) {
+  function blurs() { return (page.win.listeners.blur || []).length; }
+  function stored() { return store[key] === undefined ? null : store[key]; }
+  function other(x) { return { button: 0, clientX: x, pointerId: 2, preventDefault: function () {} }; }
+  var was = stored(), writes = page.writes.length;
+  function snap() { return [e.classList.contains("drag"), live(), stored(), page.writes.length - writes, blurs()]; }
+  var held = [true, moved, was, 0, 1], idle = [false, orig, was, 0, 0];
+  function hold() {
+    e.fire("pointerdown", ev(1000)); e.fire("pointermove", ev(1000 + dx));
+    check(name + " holds a live unsaved drag with a blur listener", snap(), held);
+  }
+  hold(); e.fire("lostpointercapture", { pointerId: 1 });
+  check(name + " lostpointercapture cancels", snap(), idle);
+  e.fire("pointerup", ev(1000 + dx));
+  check(name + " a late release after a cancel changes nothing", snap(), idle);
+  hold(); page.win.fire("blur", {});
+  check(name + " window blur cancels", snap(), idle);
+  hold();
+  var applied = false;
+  e.fire("pointermove", { pointerId: 1, buttons: 0, get clientX() { applied = true; return 1000 + 2 * dx; } });
+  check(name + " a move with no button held cancels", snap(), idle);
+  check(name + " a move with no button held is not applied", applied, false);
+  hold();
+  e.fire("pointerdown", other(500)); e.fire("pointermove", other(1000 + 3 * dx));
+  check(name + " ignores another pointer's down and move", snap(), held);
+  e.fire("pointerup", other(1000)); e.fire("pointercancel", other(1000)); e.fire("lostpointercapture", other(1000));
+  check(name + " ignores another pointer's up, cancel and lost capture", snap(), held);
+  e.fire("pointermove", { pointerId: 1, buttons: 1, clientX: 1000 + dx });
+  check(name + " keeps its own press origin", snap(), held);
+  e.fire("pointercancel", ev(1000));
+  check(name + " pointercancel cancels", snap(), idle);
+  hold(); e.fire("pointerdown", ev(1000));
+  check(name + " a second press of the same pointer reverts the lost drag first", snap(), [true, orig, was, 0, 1]);
+  e.fire("pointercancel", ev(1000));
+  check(name + " the second drag started from the reverted width", snap(), idle);
+  e.releasePointerCapture = function (id) { e.fire("lostpointercapture", { pointerId: id }); };
+  hold(); e.fire("pointerup", ev(1000 + dx)); e.fire("lostpointercapture", { pointerId: 1 });
+  check(name + " a release saves once and the lost capture after it changes nothing", [e.classList.contains("drag"), live(), stored(), page.writes.slice(writes).filter(function (k) { return k === key; }).length, blurs()], [false, moved, saved, 1, 0]);
+  delete e.releasePointerCapture;
+}
+`
+
 // TestPinnedColumnWidth pins the always-open gallery width handle (.bp-edge in
 // cards.js): dragging left widens --bgal-w (RAF-throttled) and dragging right
 // narrows it, clamped to >= 350px up to dynamic available width (default 540px;
@@ -348,7 +394,7 @@ func TestPinnedColumnWidth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runNode(t, "pinned column width", "var CARDS = "+string(src)+";\n"+cardsDOM+`
+	runNode(t, "pinned column width", "var CARDS = "+string(src)+";\n"+cardsDOM+grabEndChecks+`
 var store = {}, colW = 540, frames = [];
 function served() { return [topic("a", 300), reply()]; }
 function start() {
@@ -405,6 +451,10 @@ check("widening back to 2560px restores effective width to 1200px", [bgalw(), bg
 store = { cards: JSON.stringify({ cards: [], topics: [], w: 640, bw: 900, bb: 800 }) };
 start();
 check("legacy w/bw/bb fields are ignored and default 540px applies", [bgalw(), page.doc.documentElement.style.props["--boardw"] || null], ["540px", null]);
+store = {}; colW = 540;
+start();
+// The fixture never runs a frame, so a relayout applies the dragged width.
+grabEnds(".bp-edge", page.col.querySelector(".bp-edge"), "ws.dashboard.bgal.w", function () { page.W.relayout(); return bgalw(); }, -100, "540px", "640px", "640");
 process.stdout.write(bad.join("\n"));
 `)
 }
@@ -431,7 +481,7 @@ func TestConversationSplitWidth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runNode(t, "conversation split width", "var CARDS = "+string(src)+";\n"+cardsDOM+`
+	runNode(t, "conversation split width", "var CARDS = "+string(src)+";\n"+cardsDOM+grabEndChecks+`
 var store = {};
 function served() { return [topic("a", 300), reply()]; }
 function start() { boot(store, served, { split: true }); page.gridCols = "840px 1036px"; }
@@ -472,6 +522,9 @@ drag(e, -40);
 release(e);
 start();
 check("a reload brings the width back", [convow(), flagged()], ["800px", true]);
+store = {};
+start();
+grabEnds(".dcv-edge", page.split.querySelector(".dcv-edge"), "ws.dashboard.convow", convow, 100, null, "940px", "940");
 process.stdout.write(bad.join("\n"));
 `)
 }

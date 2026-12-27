@@ -1,0 +1,311 @@
+WEBVTT
+
+00:00:00.320 --> 00:00:03.600
+From everything so far,
+the model predicts one token.
+
+00:00:03.600 --> 00:00:06.960
+Token. Token. Again.
+
+00:00:06.960 --> 00:00:10.460
+Each time, useful replies,
+failed tool calls,
+
+00:00:10.460 --> 00:00:13.220
+idle chat, all feed the next token.
+
+00:00:13.220 --> 00:00:16.060
+Long inputs cost us twice.
+
+00:00:16.060 --> 00:00:21.070
+First, accuracy. Too much context
+can muddy clear choices.
+
+00:00:21.070 --> 00:00:27.490
+Then money. Ten times the uncached input,
+ten times the charge.
+
+00:00:27.490 --> 00:00:30.450
+Same tiny tool call.
+
+00:00:30.450 --> 00:00:34.690
+So we tidy up.
+Summarise what matters. Bin the rest.
+
+00:00:34.690 --> 00:00:36.620
+That’s context compaction.
+
+00:00:37.173 --> 00:00:39.563
+It’s lossy, of course.
+
+00:00:39.563 --> 00:00:44.173
+Hard-won lessons, even
+vital rules, can disappear.
+
+00:00:44.173 --> 00:00:48.543
+So write them down
+in the project’s AGENTS.md.
+
+00:00:48.543 --> 00:00:52.013
+The harness reloads it
+after every compaction.
+
+00:00:52.583 --> 00:00:56.423
+Every other week, it seems,
+a new frontier model
+
+00:00:56.423 --> 00:01:01.183
+solves in hours what seemed
+unthinkable a few years ago.
+
+00:01:01.183 --> 00:01:04.053
+It’s also remarkably
+good at listing files.
+
+00:01:04.053 --> 00:01:08.953
+And printing ‘OK’ in a terminal.
+At extraordinary expense.
+
+00:01:08.953 --> 00:01:11.463
+Other models are available.
+
+00:01:11.463 --> 00:01:14.533
+They vary in ability and price.
+
+00:01:14.533 --> 00:01:18.103
+Set the brands aside. Four tiers will do.
+
+00:01:18.103 --> 00:01:21.203
+Rename a file? The cheapest will do.
+
+00:01:21.203 --> 00:01:24.483
+Missing null check? One tier up is plenty.
+
+00:01:24.483 --> 00:01:28.363
+Tracing a race takes rather more thought.
+
+00:01:28.363 --> 00:01:33.873
+Proving a queue is lock-free?
+I’d pay for the best.
+
+00:01:33.873 --> 00:01:39.093
+Fifteen jobs, properly
+matched, cost $0.606.
+
+00:01:39.093 --> 00:01:44.693
+Under a quarter
+of the $2.48 for six chores.
+
+00:01:45.240 --> 00:01:48.240
+Compact the context.
+Save the rules to disk.
+
+00:01:48.240 --> 00:01:51.650
+Match the model to the job. Simple enough.
+
+00:01:51.650 --> 00:01:55.150
+With one thread,
+you can do all three by hand
+
+00:01:55.150 --> 00:01:57.150
+and still get some programming done.
+
+00:01:57.150 --> 00:01:59.520
+Open a second and you’re
+trying to remember
+
+00:01:59.520 --> 00:02:03.420
+which one you told about the timeout.
+
+00:02:03.420 --> 00:02:05.600
+Soon you’re spinning plates.
+
+00:02:05.600 --> 00:02:08.240
+Slip once and you lose a rule,
+
+00:02:08.240 --> 00:02:11.800
+or pay top rates to print ‘OK’.
+
+00:02:11.800 --> 00:02:16.290
+Good engineering really shouldn’t
+depend on how quick your reflexes are.
+
+00:02:16.290 --> 00:02:21.280
+So we built those three habits
+into the system. Meet Werkschaft.
+
+00:02:21.840 --> 00:02:25.640
+Give one lead agent
+on your machine a clear brief.
+
+00:02:25.640 --> 00:02:27.860
+Leave the terminals alone.
+
+00:02:27.860 --> 00:02:32.440
+The runtime handles compaction,
+saves decisions, switches models
+
+00:02:32.440 --> 00:02:34.570
+and keeps the Git branches in order.
+
+00:02:34.570 --> 00:02:37.760
+Tickets track progress,
+layered notes preserve instructions,
+
+00:02:37.760 --> 00:02:39.720
+and the Whiteboard records decisions.
+
+00:02:39.720 --> 00:02:44.040
+All three survive compaction and restarts.
+
+00:02:44.040 --> 00:02:49.800
+Playbooks ask for small,
+medium, large or xlarge.
+
+00:02:49.800 --> 00:02:55.610
+You can switch between Claude, Codex
+and Gemini as needs or quotas change.
+
+00:02:55.610 --> 00:03:01.320
+Each worker gets a Git worktree,
+its own branch and fresh context.
+
+00:03:01.320 --> 00:03:04.580
+Nobody needs a colleague’s
+entire debugging history.
+
+00:03:04.580 --> 00:03:09.880
+Independent, read-only reviewers
+check every branch before merge.
+
+00:03:09.880 --> 00:03:13.000
+Whether we still support
+version one, though, is up to you.
+
+00:03:13.563 --> 00:03:18.413
+You probably don’t need to be consulted
+on whether an apple is a fruit.
+
+00:03:18.413 --> 00:03:20.833
+The lead simply records it.
+
+00:03:20.833 --> 00:03:23.453
+A hundred trees to fell by Friday?
+
+00:03:23.453 --> 00:03:29.633
+The lead picks the chainsaw
+over the axe and records why.
+
+00:03:29.633 --> 00:03:32.813
+Strawberries or bananas on your parfait?
+
+00:03:32.813 --> 00:03:34.893
+The lead recommends strawberries.
+
+00:03:34.893 --> 00:03:38.813
+Matters of taste, like priorities,
+are yours to settle.
+
+00:03:38.813 --> 00:03:42.893
+In chat, answering three
+questions may take seconds.
+
+00:03:42.893 --> 00:03:45.133
+Finding them in eight hundred lines
+
+00:03:45.133 --> 00:03:49.113
+of diffs and test logs
+takes rather longer.
+
+00:03:49.113 --> 00:03:53.773
+So the live Whiteboard keeps
+open questions together by topic,
+
+00:03:53.773 --> 00:03:58.653
+alongside a running summary
+of what you’ve already agreed.
+
+00:03:58.653 --> 00:04:00.733
+You can settle all three at a glance.
+
+00:04:00.733 --> 00:04:04.333
+The lead gets on with it.
+No archaeology required.
+
+00:04:04.897 --> 00:04:09.187
+The best model for a job
+can change in weeks.
+
+00:04:09.187 --> 00:04:12.247
+That’s why the routing graph is live.
+
+00:04:12.247 --> 00:04:18.467
+Suppose one writes clearer prose
+and another spots subtler bugs in review.
+
+00:04:18.467 --> 00:04:23.367
+Change each route once
+and every playbook inherits the choice.
+
+00:04:23.367 --> 00:04:27.347
+‘Refactor token refresh
+and check for races.’
+
+00:04:27.347 --> 00:04:29.937
+The lead puts a team together.
+
+00:04:29.937 --> 00:04:31.987
+While one agent explores the code,
+
+00:04:31.987 --> 00:04:36.547
+others write patches,
+run tests or review independently.
+
+00:04:36.547 --> 00:04:38.917
+Each has its own context.
+
+00:04:38.917 --> 00:04:42.787
+Your local cockpit shows
+each provider’s token usage,
+
+00:04:42.787 --> 00:04:46.447
+cache hit rate and time
+until the next quota reset.
+
+00:04:46.447 --> 00:04:49.587
+We build Werkschaft with Werkschaft.
+
+00:04:49.587 --> 00:04:55.347
+In one 35-day window we logged
+82.7 billion tokens
+
+00:04:55.347 --> 00:04:58.147
+at a 95.3% cache hit rate.
+
+00:04:58.707 --> 00:05:01.467
+There’s no YAML pipeline to nurse along.
+
+00:05:01.467 --> 00:05:06.737
+Ask in plain language.
+The first check is always read-only.
+
+00:05:06.737 --> 00:05:10.187
+Before changing settings,
+merging or shipping,
+
+00:05:10.187 --> 00:05:12.667
+the lead shows you the exact diff
+
+00:05:12.667 --> 00:05:15.207
+and waits for your explicit approval.
+
+00:05:15.207 --> 00:05:17.547
+Let the system look after the mechanics.
+
+00:05:17.547 --> 00:05:21.687
+Keep your best hours for deciding
+what’s worth building.
+
+00:05:21.687 --> 00:05:28.267
+Werkschaft. A local-first, multi-agent
+cockpit for working software engineers.

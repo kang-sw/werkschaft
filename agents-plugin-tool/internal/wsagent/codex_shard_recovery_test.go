@@ -18,9 +18,9 @@ func TestCodexShardRecoveryCredentialDrain(t *testing.T) {
 	for _, cause := range []string{"sign_in", "login_failure"} {
 		t.Run(cause, func(t *testing.T) {
 			f := newCodexShardHarness(t)
-			lead, worker := f.startLead("slot-a"), f.startWorker()
-			if lead.HostPID != worker.HostPID {
-				t.Fatal("expected sibling worker on initial shard")
+			lead, sibling, worker := f.startLead("slot-a"), f.startLead("slot-a"), f.startWorker()
+			if lead.HostPID != sibling.HostPID || lead.HostPID == worker.HostPID {
+				t.Fatal("expected a sibling lead on the lead shard and the worker on its own")
 			}
 			var generation uint64
 			if cause == "sign_in" {
@@ -47,9 +47,15 @@ func TestCodexShardRecoveryCredentialDrain(t *testing.T) {
 				t.Fatalf("drains = %+v, want %+v", got, want)
 			}
 			key, _ := f.host.shardKeyFor(fresh.HolderID)
-			if key.CredGen != generation || fresh.HostPID == worker.HostPID || f.host.opCount("stop "+worker.HolderID) != 0 || !f.turnOpen(worker.ReplyID) {
-				t.Fatal("refresh reused the drained shard or interrupted its active worker")
+			if key.CredGen != generation || fresh.HostPID == sibling.HostPID || fresh.HostPID == worker.HostPID {
+				t.Fatal("refresh reused a drained shard")
 			}
+			for _, active := range []Record{sibling, worker} {
+				if f.host.opCount("stop "+active.HolderID) != 0 || !f.turnOpen(active.ReplyID) {
+					t.Fatal("refresh interrupted an active conversation")
+				}
+			}
+			f.checkHello(sibling)
 			f.checkHello(worker)
 			f.endTurn(worker, "")
 			eventually(t, "draining worker completed", func() bool { return len(f.mailLog.lead()) == 1 })
@@ -60,15 +66,16 @@ func TestCodexShardRecoveryCredentialDrain(t *testing.T) {
 
 func TestCodexShardRecoveryCrashNoReplay(t *testing.T) {
 	f := newCodexShardHarness(t)
-	lead, worker := f.startLead("slot-a"), f.startWorker()
-	if lead.HostPID != worker.HostPID {
-		t.Fatal("expected shared host before crash")
+	lead, sibling, worker := f.startLead("slot-a"), f.startLead("slot-a"), f.startWorker()
+	if lead.HostPID != sibling.HostPID || lead.HostPID == worker.HostPID {
+		t.Fatal("expected a shared lead host and a separate worker host before crash")
 	}
 	// Model the adapter's exit fan-out at the holder boundary.
 	f.host.exit(lead.HolderID, 1)
+	f.host.exit(sibling.HolderID, 1)
 	f.host.exit(worker.HolderID, 1)
 	eventually(t, "failed worker report", func() bool { return len(f.mailLog.lead()) == 1 })
-	for _, before := range []Record{lead, worker} {
+	for _, before := range []Record{lead, sibling, worker} {
 		id := before.ReplyID
 		eventually(t, "crashed virtual process retired", func() bool { return !f.state(id).Process })
 		f.quiesce(id)
@@ -81,7 +88,7 @@ func TestCodexShardRecoveryCrashNoReplay(t *testing.T) {
 		}
 	}
 	assertSettledOpenTurnChild(t, f.leadHarness, f.mailLog, worker.ReplyID, TurnFailed, "", "")
-	if len(f.host.launches()) != 2 || f.host.opCount("spawn ") != 2 || f.host.opCount("launch ") != 0 {
+	if len(f.host.launches()) != 3 || f.host.opCount("spawn ") != 3 || f.host.opCount("launch ") != 0 {
 		t.Fatalf("crash relaunched work: %v", f.host.opList())
 	}
 }
@@ -90,9 +97,9 @@ func TestCodexShardRecoveryRestart(t *testing.T) {
 	for _, scan := range []string{"complete", "pending_worker"} {
 		t.Run(scan, func(t *testing.T) {
 			f := newCodexShardHarness(t)
-			lead, worker := f.startLead("slot-a"), f.startWorker()
-			if lead.HostPID != worker.HostPID || worker.HolderSeq == 0 {
-				t.Fatal("missing shared PID or worker replay cursor")
+			lead, sibling, worker := f.startLead("slot-a"), f.startLead("slot-a"), f.startWorker()
+			if lead.HostPID != sibling.HostPID || lead.HostPID == worker.HostPID || worker.HolderSeq == 0 {
+				t.Fatal("missing shared lead PID, separate worker PID or worker replay cursor")
 			}
 			f.runner.Close()
 			f.host.restart()
@@ -104,7 +111,7 @@ func TestCodexShardRecoveryRestart(t *testing.T) {
 				generation, _, _ := strings.Cut(strings.TrimPrefix(worker.HolderID, "gs-"), "-")
 				census.setState(true, worker.HolderID, wsholder.Info{ID: generation, PID: 6301})
 				f.opts.Holders = census
-				f.opts.Alive = func(pid int) bool { return pid == lead.HostPID || pid == 6301 }
+				f.opts.Alive = func(pid int) bool { return pid == lead.HostPID || pid == worker.HostPID || pid == 6301 }
 				f.opts.heartbeat = time.Hour
 			}
 			f.startRunner()
@@ -128,7 +135,7 @@ func TestCodexShardRecoveryRestart(t *testing.T) {
 				}
 			}
 			f.checkHello(worker)
-			for _, old := range []Record{lead, worker} {
+			for _, old := range []Record{lead, sibling, worker} {
 				waitRejoinedReplayFinished(t, f.leadHarness, old.ReplyID, "replayed Codex shard output")
 				codexApplied(t, f.leadHarness, old.ReplyID, old.HolderID)
 				rec := f.record(old.ReplyID)
@@ -148,7 +155,7 @@ func TestCodexShardRecoveryRestart(t *testing.T) {
 			f.endTurn(worker, "")
 			eventually(t, "rejoined child result", func() bool { return len(f.mailLog.lead()) == 1 })
 			assertSettledOpenTurnChild(t, f.leadHarness, f.mailLog, worker.ReplyID, TurnDone, "done "+worker.HolderID, "")
-			if f.host.opCount("spawn ") != 2 || f.host.opCount("stop ") != 0 {
+			if f.host.opCount("spawn ") != 3 || f.host.opCount("stop ") != 0 {
 				t.Fatalf("rejoin disrupted held children: %v", f.host.opList())
 			}
 		})

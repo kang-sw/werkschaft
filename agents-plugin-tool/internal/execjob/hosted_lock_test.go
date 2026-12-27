@@ -117,10 +117,10 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 func TestHostedLockOmitsEmptyOwner(t *testing.T) {
 	h := &Hosted{opts: HostedOptions{LockBinary: "ws-mcp"}}
 	row := HostedJobRow{LockDomain: uuid.NewString(), LockLane: "default"}
-	got := h.lockedArgv(row, []string{"tool", "--owner", "payload"}, &LockSpec{})
+	got, err := h.lockedArgv(row, []string{"tool", "--owner", "payload"}, &LockSpec{}, "", "")
 	want := []string{"ws-mcp", "lock", "--domain", row.LockDomain, "--lane", "default", "--", "tool", "--owner", "payload"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("argv=%q want=%q", got, want)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("argv=%q err=%v want=%q", got, err, want)
 	}
 }
 

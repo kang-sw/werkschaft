@@ -49,3 +49,15 @@ var safeBuiltins = words(`
 `)
 
 var globalGeometry = words("scrollX scrollY pageXOffset pageYOffset innerHeight innerWidth")
+
+// Receiver proofs (receiver.go) may exempt only these mutationMethods, and only
+// when the receiver provably holds the listed non-DOM kind.
+var nonDOMMethodKind = map[string]string{"add": "set", "replace": "string"}
+var setConstructors = words("Set WeakSet")
+
+// String.prototype methods that return a string when the receiver is one.
+var stringMethods = words(`
+ replace replaceAll toLowerCase toUpperCase toLocaleLowerCase toLocaleUpperCase
+ trim trimStart trimEnd padStart padEnd slice substring substr concat repeat normalize
+`)
+var globalObjects = words("window globalThis self")

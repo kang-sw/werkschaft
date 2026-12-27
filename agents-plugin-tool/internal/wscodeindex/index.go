@@ -4,7 +4,9 @@ package wscodeindex
 
 import (
 	"os"
+	"slices"
 	"strings"
+	"time"
 )
 
 // RowCap bounds the scoped SQL candidate stream before RE2 and pagination.
@@ -14,10 +16,57 @@ const RowCap = 50000
 // RowCap adds to Result.Notes.
 const rowCapNotePrefix = "scoped row cap "
 
-// LowerBoundNote reports whether note is the row cap notice that makes a
-// result's counts and pages lower bounds. Result.Notes lists it first; a
-// caller that adds, reorders, or bounds notes keeps it ahead of the rest.
-func LowerBoundNote(note string) bool { return strings.HasPrefix(note, rowCapNotePrefix) }
+// LowerBoundNote reports whether note is a notice that makes a result's
+// counts and pages lower bounds: the definition row cap, or a SearchUsage
+// candidate file cap, early exit, or usage row cap notice. Result.Notes and
+// UsageResult.Notes list them first; a caller that adds, reorders, or
+// bounds notes keeps them ahead of the rest.
+func LowerBoundNote(note string) bool {
+	for _, prefix := range [...]string{rowCapNotePrefix, usageFileCapNotePrefix, usageEarlyExitNotePrefix, usageRowCapNotePrefix} {
+		if strings.HasPrefix(note, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// Parse-failure note suffixes: a refresh's count of files whose parse failed
+// (stored with no symbols), and SearchUsage's count of candidate files whose
+// classification parse failed.
+const (
+	parseFailedNoteSuffix      = " files failed to parse and have no symbols"
+	usageParseFailedNoteSuffix = " candidate files failed to parse; their matches are left to text search"
+)
+
+// parseFailureNote reports whether note is a notice that some indexable
+// files failed to parse, so the index served no rows for them although
+// Status stays "": a refresh's parse-failure note or SearchUsage's.
+func parseFailureNote(note string) bool {
+	return strings.HasSuffix(note, parseFailedNoteSuffix) || strings.HasSuffix(note, usageParseFailedNoteSuffix)
+}
+
+// Notes of a bounded Manager.Search (Options.RefreshWait) that answered
+// without rows because the worktree's refresh was not done.
+const (
+	// RefreshPartialNote accompanies Result.RefreshPending.
+	RefreshPartialNote = "code index refreshing in background"
+	// RefreshOfflineNote accompanies Result.RefreshFailed.
+	RefreshOfflineNote = "code index refresh failed; retrying in background"
+)
+
+// ServedAll reports whether r answered for every in-scope file the index
+// maps: Status "", no ParseFailures, no LowerBoundNote, and no
+// parse-failure note. Only then may a caller narrow the text fallback with
+// Query.SkipIndexed. SearchUsage parses its candidates on every search, so
+// its parse-failure note is exact; a refresh notes only the files it parsed
+// itself, since a failed blob is stored and never parsed again, and
+// ParseFailures keeps counting them. RecoverableErrors do not matter: those
+// files' extracted definitions are served.
+func (r Result) ServedAll() bool {
+	return r.Status == "" && r.ParseFailures == 0 && !slices.ContainsFunc(r.Notes, func(n string) bool {
+		return LowerBoundNote(n) || parseFailureNote(n)
+	})
+}
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
 // strictly beneath a root (never ".") that names nothing inside .git: the
@@ -42,17 +91,73 @@ type Options struct {
 	// revealing it. Any other error marks the result partial with a generic
 	// note that names no path and carries no error text.
 	OpenDirty func(string) (*os.File, error)
+	// WatchPrefetch, when supplied, lets a manager whose subtree watcher
+	// (Windows only) vouches for Root refresh it in the background after a
+	// watcher event, so the next Search answers warm. Search retains it only
+	// while that watcher is armed for Root, replaces it with each Search's
+	// value, and drops it with the watcher. The manager calls it outside
+	// every lock, once per background refresh, which owns the returned
+	// Options until it returns; Close joins it. Each call must return
+	// independently owned Options for the same Root and SharedDir with a
+	// fresh OpenDirty host guard and a cloned Env, built only from detached,
+	// immutable inputs: never this request's OpenDirty, Query.Include, or any
+	// other request-scoped callback, context, or server object. ok false, a
+	// nil OpenDirty, Disabled, or another Root or SharedDir skips the refresh
+	// and the root stays dirty for the next Search. Its own WatchPrefetch is
+	// ignored. It must return promptly and must not call the manager.
+	WatchPrefetch func() (Options, bool)
+	// RefreshWait bounds how long Manager.Search waits for the clone queue
+	// and a refresh when RefreshFactory is set; past it the Search answers
+	// Status partial with RefreshPending while the refresh goes on in the
+	// background. Zero, or a nil RefreshFactory, refreshes synchronously
+	// inside Search, bounded only by its context.
+	RefreshWait time.Duration
+	// RefreshFactory supplies the Options of a background refresh a bounded
+	// Search starts. Search calls it on its own goroutine, outside every
+	// lock, only when it is about to start one (never for a warm answer),
+	// and keeps no reference to it. Like WatchPrefetch it must return
+	// independently owned Options for the same Root, SharedDir, and grammar
+	// settings with a fresh OpenDirty host guard and a cloned Env, never a
+	// request-scoped callback; the refresh owns them until it returns, and
+	// Close joins it. Its error fails the Search, as do Options that are
+	// Disabled, unguarded, or for another worktree or settings; no refresh
+	// starts then. The returned Options' own WatchPrefetch, RefreshFactory,
+	// and RefreshWait are ignored. It must return promptly and must not call
+	// the manager.
+	RefreshFactory func() (Options, error)
 }
 
 // Query applies Include to slash-separated paths relative to Root, before
 // counting or paging. An empty MatchIn means name. Kind def selects all
 // definitions, including those with a more specific kind.
+//
+// An empty Pattern on Manager.Search selects outline mode: every scoped
+// definition, ordered by (path, start_line) across both tiers rather than
+// tier first, read without a trigram prefilter. Tier counts stay exact.
+// SearchText and SearchUsage still require a non-empty Pattern.
 type Query struct {
 	Pattern, MatchIn         string
 	Kinds                    []string
 	Literal, CaseInsensitive bool
 	Offset, Limit            int
 	Include                  func(string) bool
+	// Scope, when non-empty, is a LocalPath-shaped root-relative slash path
+	// that narrows what is read: ScopeFile selects exactly that file,
+	// otherwise the directory and everything beneath it. Manager.Search
+	// applies it as a SQL path predicate; SearchText and SearchUsage pass it
+	// to git grep as a literal, top-anchored pathspec. It only narrows:
+	// Include stays the protection and glob authority, and an empty Scope
+	// searches the whole worktree.
+	Scope     string
+	ScopeFile bool
+	// SkipIndexed, honored by SearchText only, leaves out every regular
+	// file Indexable reports true that is small enough for the index to
+	// extract (maxExtractSourceBytes), so the text tier answers only files
+	// the index does not extract definitions from. It does not tell mapped
+	// from unmapped paths: a caller sets it only for a file set the index
+	// maps (never respectIgnore false) and only while Result.ServedAll
+	// holds. Other searches ignore it.
+	SkipIndexed bool
 }
 
 // Symbol holds a body-elided declaration with an inclusive, one-based span.
@@ -75,4 +180,18 @@ type Result struct {
 	NextOffset                   int // zero at end
 	Status                       string
 	Notes                        []string
+	// ParseFailures counts the worktree's mapped files that failed to parse
+	// and have no symbols, and RecoverableErrors those with a syntax error
+	// whose definitions were still extracted. Both cover every mapped file,
+	// not just the query's scope, for as long as it stays mapped.
+	ParseFailures, RecoverableErrors int
+	// RefreshPending reports that Options.RefreshWait expired while a refresh
+	// goes on in the background: Status is partial, Notes has
+	// RefreshPartialNote, and there are no rows.
+	RefreshPending bool
+	// RefreshFailed reports that the worktree's last background refresh
+	// failed: Status is offline, Notes has RefreshOfflineNote, and there are
+	// no rows. The next bounded Search starts one retry when none runs, and
+	// answers this way until a refresh succeeds.
+	RefreshFailed bool
 }

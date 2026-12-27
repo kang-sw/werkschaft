@@ -158,7 +158,7 @@ func TestToolsGeneratedFreshness(t *testing.T) {
 	}
 }
 
-const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
+const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp code.symbols"
 
 // The two lead variants share one ceiling. Allow roughly 2-3% growth over
 // the measured catalogs with all 30 generic core returns projected.
@@ -211,8 +211,8 @@ func TestToolCatalogCoreReturnCoverage(t *testing.T) {
 			}
 		}
 	}
-	if core != 49 || projected != 30 {
-		t.Fatalf("core=%d generic=%d, want 49/30", core, projected)
+	if core != 50 || projected != 30 {
+		t.Fatalf("core=%d generic=%d, want 50/30", core, projected)
 	}
 
 	// Generation resolves auto to TypeScript, so verify the binding split at source.
@@ -268,7 +268,7 @@ func TestExtChatConversationKindParity(t *testing.T) {
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 181 || len(entries) != len(defs) {
+	if len(defs) != 185 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -294,7 +294,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		}
 	}
 	slices.Sort(gotCore)
-	if len(core) != 49 || !slices.Equal(gotCore, core) {
+	if len(core) != 50 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
 	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
@@ -304,6 +304,9 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		t.Fatalf("direct: got %v want %v", direct, wantDirect)
 	}
 	for _, name := range append(slices.Clone(fsReadToolNames), "web.fetch", extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool) {
+		if name == "code.symbols" {
+			continue // Tier 1: listed in coreCatalogNames.
+		}
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.Tier != ToolTierOnDemand {
 			t.Fatalf("%s must remain on-demand", name)
@@ -433,7 +436,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
 		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
 		board, _, _ = strings.Cut(board, "\n  }")
-		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; report?: string; board_index?: Record<string, unknown> };"
+		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean; replace_executor?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string; retryable?: boolean; failure_reason?: string; info?: string[]; report?: string; board_index?: Record<string, unknown> };"
 		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
 			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
 		}
@@ -477,7 +480,11 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 				t.Fatalf("%s.%s lost rules", detail.Name, param.Name)
 			}
 			wantParamDesc, hasWireDesc := wireProp["description"].(string)
-			if staticParam, ok := catalogStaticParam(entry.Params, param.Name); ok && staticParam.WireOmit {
+			staticParam, isStatic := catalogStaticParam(entry.Params, param.Name)
+			if isStatic && staticParam.WireDesc != "" && wantParamDesc == staticParam.WireDesc {
+				wantParamDesc = staticParam.Description
+			}
+			if isStatic && staticParam.WireOmit {
 				if _, keyPresent := wireProp["description"]; !keyPresent {
 					wantParamDesc = staticParam.Description
 				} else if !hasWireDesc {
@@ -493,6 +500,34 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 	if _, ok := ToolCatalogDetailForTool(unknown, BriefCatalogOptions{}); ok {
 		t.Fatal("unknown details")
 	}
+
+	t.Run("param wireDesc restoration and runtime rewrite precedence", func(t *testing.T) {
+		entry := ToolCatalogEntry{
+			Name: "fixture.param", TSPath: "ws.fixture.param", Tier: ToolTierCore,
+			Brief: "Param wire fixture.", ReturnType: "string",
+			Params: []ToolCatalogParam{{Name: "kind", TSType: "string", Optional: true, Description: "Full ws/param prose.", WireDesc: "Short ws/param."}},
+		}
+		lookup := func(string) (ToolCatalogEntry, bool) { return entry, true }
+		for _, tc := range []struct{ namespace, visible, want string }{
+			{"ws", "Short ws/param.", "Full ws/param prose."},
+			{"wsflow", "Short ws/param.", "Full wsflow/param prose."},
+			{"wsflow", "Short wsflow/param.", "Full wsflow/param prose."},
+			{"ws", "Runtime rewrite.", "Runtime rewrite."},
+			{"ws", "", ""},
+		} {
+			visible := map[string]any{"name": entry.Name, "inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"kind": map[string]any{"type": "string", "description": tc.visible}},
+			}}
+			detail, ok := toolCatalogDetailWith(visible, BriefCatalogOptions{Namespace: tc.namespace}, lookup)
+			if !ok || len(detail.Parameters) != 1 {
+				t.Fatalf("detail = %+v ok=%v", detail, ok)
+			}
+			if got := detail.Parameters[0]; got.Description != tc.want || got.WireDesc != "Short ws/param." || got.WireOmit {
+				t.Errorf("%s visible %q: param = %+v, want description %q", tc.namespace, tc.visible, got.ToolCatalogParam, tc.want)
+			}
+		}
+	})
 
 	t.Run("wireDesc and wireOmit enrichment with runtime override precedence", func(t *testing.T) {
 		entry := ToolCatalogEntry{
@@ -764,7 +799,7 @@ void picked;
 func TestToolCatalogJSONReturnContracts(t *testing.T) {
 	t.Parallel()
 
-	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker review.receipt todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction ext.chat.list_linked_mail_drafts ext.chat.get_linked_mail_draft ext.chat.propose_mail_draft_edit")
+	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker review.receipt todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.open_card session.roster http_auth.request_secret session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction ext.chat.list_linked_mail_drafts ext.chat.get_linked_mail_draft ext.chat.propose_mail_draft_edit")
 	for _, name := range structured {
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.ReturnType == "string" {
@@ -908,10 +943,10 @@ func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
 		{"description", desc},
 		{"brief", meta.Brief},
 	} {
-		if !strings.Contains(field.text, "compaction") {
-			t.Fatalf("compact %s missing compaction text: %q", field.label, field.text)
+		if field.text == "" {
+			t.Fatalf("compact %s is empty", field.label)
 		}
-		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
+		if strings.Contains(strings.ToLower(field.text), "agenda") {
 			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
 		}
 	}

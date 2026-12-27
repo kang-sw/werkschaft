@@ -38,16 +38,26 @@ func readUsage(peers []usagePeer, readings []UsageReading) {
 
 // readUsage keeps the borrowed job handle under mu for ALL queries, including
 // PID enumeration and working sets. Close zeroes job under the same mu before
-// releasing it, so no query can race a closed or recycled handle.
+// releasing it, so no query can race a closed or recycled handle. Peers open
+// the named Job transiently and close it before mu is released.
 func (d *windowsDomain) readUsage() UsageReading {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := UsageReading{}
-	if d.job == 0 {
-		r.Unavailable = UsageNoHandle
-		if !d.closed && !d.jobGone {
-			r.Unavailable = jobUsageReason(d.jobErr)
+	job := d.job
+	if d.peer && !d.closed {
+		h, gone, err := d.openPeerJobLocked()
+		if err != nil {
+			r.Unavailable = jobUsageReason(err)
+			return r
 		}
+		if !gone {
+			defer windows.CloseHandle(h)
+			job = h
+		}
+	}
+	if job == 0 {
+		r.Unavailable = UsageNoHandle
 		return r
 	}
 	var accounting struct {
@@ -57,7 +67,7 @@ func (d *windowsDomain) readUsage() UsageReading {
 		ReadBytes, WriteBytes, OtherBytes      uint64
 	}
 	const jobBasicAndIO = 8
-	err := windows.QueryInformationJobObject(d.job, jobBasicAndIO,
+	err := windows.QueryInformationJobObject(job, jobBasicAndIO,
 		uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil)
 	available := err == nil
 	if available {
@@ -68,7 +78,7 @@ func (d *windowsDomain) readUsage() UsageReading {
 		r.Unavailable = jobUsageReason(err)
 	}
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	if err := windows.QueryInformationJobObject(d.job, windows.JobObjectExtendedLimitInformation,
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)), nil); err == nil {
 		// Breakaway flags describe potentially partial accounting. Keep usable
 		// counters and flag them rather than replacing them with job_breakaway.
@@ -81,7 +91,7 @@ func (d *windowsDomain) readUsage() UsageReading {
 	// Bound retries if the job is forking faster than its PID list can be read.
 	for retry := 0; retry < 8; retry++ {
 		b := *buf
-		err := windows.QueryInformationJobObject(d.job, jobBasicPIDList,
+		err := windows.QueryInformationJobObject(job, jobBasicPIDList,
 			uintptr(unsafe.Pointer(&b[0])), uint32(len(b)*int(unsafe.Sizeof(b[0]))), nil)
 		header := (*struct{ Assigned, Listed uint32 })(unsafe.Pointer(&b[0]))
 		if errors.Is(err, windows.ERROR_MORE_DATA) {
@@ -137,18 +147,26 @@ func usageWorkingSet(pid uint32) uint64 {
 func (d *windowsDomain) JobProcessIDs() ([]uint32, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed || d.jobGone {
+	if d.closed {
 		return nil, os.ErrClosed
 	}
-	if d.job == 0 {
-		if d.jobErr != nil {
-			return nil, d.jobErr
+	job := d.job
+	if d.peer {
+		h, gone, err := d.openPeerJobLocked()
+		if err != nil {
+			return nil, err
 		}
+		if !gone {
+			defer windows.CloseHandle(h)
+			job = h
+		}
+	}
+	if job == 0 {
 		return nil, os.ErrClosed
 	}
 	buf := make([]uintptr, 64)
 	for retry := 0; retry < 8; retry++ {
-		err := windows.QueryInformationJobObject(d.job, 3, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
+		err := windows.QueryInformationJobObject(job, 3, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf)*int(unsafe.Sizeof(buf[0]))), nil)
 		header := (*struct{ Assigned, Listed uint32 })(unsafe.Pointer(&buf[0]))
 		if errors.Is(err, windows.ERROR_MORE_DATA) {
 			buf = make([]uintptr, jobPIDBufferWords(len(buf), int(header.Assigned), int(unsafe.Sizeof(buf[0]))))

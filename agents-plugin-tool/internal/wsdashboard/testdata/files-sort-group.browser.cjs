@@ -311,6 +311,8 @@ onSelection:function(s){window.lastSelection=s;}});api.shown();</script></body><
     const persisted = await groups();
     await page.reload();
     await row('apple.txt').waitFor();
+    // The deleted gone.txt, alone in Unspecified, arrives with the git overlay after the listing.
+    await page.locator('section.fgroup[data-group="unknown"]').waitFor();
     assert.deepEqual(await ariaSorts(), { name: 'none', mtime: 'none', type: 'none', size: 'ascending' }, 'sort survives reload');
     assert.deepEqual((await groups()).map(g => g[0]), persisted.map(g => g[0]), 'grouping survives reload');
     assert.equal(await page.locator('section.fgroup[data-collapsed="true"]').count(), 0, 'collapsed groups reopen after reload');

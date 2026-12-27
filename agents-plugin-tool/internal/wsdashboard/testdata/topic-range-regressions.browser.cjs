@@ -76,16 +76,19 @@ const SEL = 'section.topic[data-topic="range"]';
         const h = document.querySelector(sel + ' .wb-history'), op = h._wbHistoryPending[0];
         return op && !op.busy && !op.done && op.row && op.row.querySelector('.doc-frame:not([style])');
       }, SEL);
-      const lifecycle = await page.evaluate(sel => {
+      const lifecycle = await page.evaluate(({ sel, key }) => {
         const section = document.querySelector(sel), h = section.querySelector('.wb-history');
         const gap = h.querySelector('.history-gap'), op = h._wbHistoryPending[0];
-        // Real dashboard virtualization retains and reattaches the same nodes.
+        // Real dashboard virtualization serializes the body and rebuilds it.
+        // Focus on the clicked button would retain the body, so move it out.
+        document.activeElement.blur();
         const collapsed = window.WsBoardVirtual.collapse(section, { isTopic: true });
         const detached = !h.isConnected;
         const hydrated = window.WsBoardVirtual.hydrate(section, { immediate: true });
-        return { collapsed, detached, hydrated, sameGap: section.querySelector('.history-gap') === gap, released: op.done && !h._wbHistoryPending.includes(op) };
-      }, SEL);
-      assert.deepEqual(lifecycle, { collapsed: true, detached: true, hydrated: true, sameGap: true, released: true }, 'F2: virtual collapse releases the waiting admission');
+        const next = section.querySelector('.history-gap template[data-history-gap]');
+        return { collapsed, detached, hydrated, nextRowKept: !!next?.content.querySelector('.timeline-row[data-row="' + key + '"]'), released: op.done && !h._wbHistoryPending.includes(op) };
+      }, { sel: SEL, key: expected });
+      assert.deepEqual(lifecycle, { collapsed: true, detached: true, hydrated: true, nextRowKept: true, released: true }, 'F2: virtual collapse releases the waiting admission');
       await button().click();
       await page.waitForFunction(({ sel, key }) => !!document.querySelector(sel + ' .history-live > .timeline-row[data-row="' + key + '"]'), { sel: SEL, key: expected });
       console.log('F2: same gap loads its next row after real collapse/hydrate with an unready frame');
@@ -162,9 +165,9 @@ const SEL = 'section.topic[data-topic="range"]';
         await page.waitForFunction(sel => !document.querySelector(sel + ' .history-gap[data-gap-dir="both"]'), SEL);
       }
     } else if (finding === 'FOLD') {
-      // The latest batch is one long log run, folded but for the latest
-      // three. A closed fold counts at its expanded height, so the initial
-      // fill reads no range page, instead of every page until 1000 collapsed px.
+      // The latest batch is one long log run, folded whole into a 1-line run
+      // (no latest-three tail since the 1-line fold runs). A closed fold
+      // counts at its expanded height, so the initial fill reads no range page, instead of every page until 1000 collapsed px.
       const m = await page.evaluate(sel => {
         const h = document.querySelector(sel + ' .wb-history'), f = h.querySelector('.history-live details.wb-lfold');
         if (!f) return null;
@@ -184,7 +187,7 @@ const SEL = 'section.topic[data-topic="range"]';
         const row = live.querySelector('[id="e140"]').closest('.timeline-row');
         return { row: row.getAttribute('data-row'), count: row.getAttribute('data-count'), key: f.getAttribute('data-key'), n: f.querySelectorAll('.wb-entry').length, lbl: f.querySelector('.lbl').textContent };
       }, SEL);
-      assert.deepEqual([loaded.row, loaded.count, loaded.key, loaded.n, loaded.lbl.split(' ')[0]], ['e101', '40', 'system:e141', 47, '47'], 'FOLD: eager rows after the load ' + JSON.stringify(loaded));
+      assert.deepEqual([loaded.row, loaded.count, loaded.key, loaded.n, loaded.lbl.split(' ')[0]], ['e101', '40', 'system:e141', 50, '50'], 'FOLD: eager rows after the load ' + JSON.stringify(loaded));
     } else throw new Error('unknown finding ' + finding);
     await settled();
     assert.deepEqual(errors, [], 'no browser errors');

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>[Document Title]</title>
+<meta name="viewport" content="width=1280">
+<style>
+/* ===== Swiss SVG Motion-Graphics — shared CSS (1280x720 slides) ===== */
+:root {
+  --paper: #F3F2EE;      /* light surface */
+  --card: #FFFEFB;       /* light raised plate */
+  --ink: #141B2D;        /* light-surface ink */
+  --ink-2: #3A4050;
+  --ink-3: #8B8476;      /* muted label */
+  --ink-4: #A39C8F;
+  --hair: rgba(20,27,45,.13);
+  --accent: #2563EB;     /* cobalt */
+  --ok: #059669;
+  --warn: #B45309;
+  --bad: #DC2626;
+  --night: #111318;      /* dark surface */
+  --night-1: #181C26;
+  --night-2: #1E2433;
+  --night-ink: #F8FAFC;
+  --night-ink-2: #94A3B8;
+  --night-ink-3: #64748B;
+  --night-hair: rgba(148,163,184,.17);
+  --night-accent: #60A5FA;
+  --night-ok: #34D399;
+  --night-warn: #F2BB4A;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial,
+          "Noto Sans KR", "Noto Sans JP", "Noto Sans SC", "Apple SD Gothic Neo",
+          "Malgun Gothic", "Hiragino Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  /* locale stacks (verified on macOS headless Chromium: no tofu) */
+  --sans-ko: "Apple SD Gothic Neo", AppleGothic, "Malgun Gothic", "Noto Sans KR", Inter, "SF Pro Display", system-ui, sans-serif;
+  --sans-ja: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", Inter, "SF Pro Display", system-ui, sans-serif;
+  --sans-zh: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Inter, "SF Pro Display", system-ui, sans-serif;
+}
+/* Locale-aware sans: keep these BEFORE class rules so .mono/.eyebrow (var(--mono)) still win. */
+:lang(ko) { --sans: var(--sans-ko); font-family: var(--sans-ko); }
+:lang(ja) { --sans: var(--sans-ja); font-family: var(--sans-ja); }
+:lang(zh) { --sans: var(--sans-zh); font-family: var(--sans-zh); }
+:lang(ko) .mono, :lang(ja) .mono, :lang(zh) .mono { font-family: var(--mono); }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { background: #0B0E14; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+
+/* ----- page block ----- */
+.page {
+  position: relative; width: 1280px; height: 720px; overflow: hidden;
+  margin: 0 auto 24px; background: var(--paper); color: var(--ink);
+  print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+.page.dark { background: var(--night); color: var(--night-ink); }
+.pgn { position: absolute; right: 56px; bottom: 36px; font: 600 10.5px/1 var(--mono); letter-spacing: .18em; color: var(--ink-3); }
+.dark .pgn { color: var(--night-ink-3); }
+
+/* ----- shared type ----- */
+.eyebrow { font: 600 11px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--ink-3); }
+.dark .eyebrow { color: var(--night-ink-2); }
+.hero { font: 600 96px/.98 var(--sans); letter-spacing: -.035em; margin: 0; }
+.h1 { font: 600 56px/1.04 var(--sans); letter-spacing: -.03em; margin: 0; }
+.h2 { font: 600 32px/1.15 var(--sans); letter-spacing: -.02em; margin: 0; }
+.lead { font: 400 20px/1.5 var(--sans); color: var(--ink-2); margin: 0; }
+.dark .lead { color: var(--night-ink-2); }
+.num { font: 600 72px/1 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+.accent { color: var(--accent); }
+.dark .accent { color: var(--night-accent); }
+.rule { height: 1px; background: var(--hair); border: 0; margin: 0; }
+.dark .rule { background: var(--night-hair); }
+.mask-line { display: block; overflow: hidden; padding-bottom: .1em; margin-bottom: -.1em; }
+
+/* ----- chrome: top/bottom Swiss rails ----- */
+.rail-top { position: absolute; left: 56px; right: 56px; top: 36px; display: flex; justify-content: space-between; }
+.rail-bot { position: absolute; left: 56px; bottom: 36px; }
+
+/* ----- surfaces ----- */
+.plate { background: var(--card); box-shadow: inset 0 0 0 1px var(--hair), 0 30px 54px -36px rgba(48,38,22,.42); }
+.tonal { background: var(--night-1); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--night-hair), inset 0 1px 0 rgba(255,255,255,.04); }
+.tonal-2 { background: linear-gradient(180deg, var(--night-2), var(--night-1)); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--night-hair); }
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 11px; border-radius: 999px; font: 500 12px/1 var(--mono); }
+.chip.light { color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
+.chip.night { color: #CBD5E1; box-shadow: inset 0 0 0 1px rgba(148,163,184,.22); }
+.chip.ok { color: var(--night-ok); background: rgba(16,185,129,.08); box-shadow: inset 0 0 0 1px rgba(52,211,153,.4); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+/* ----- motion hooks (static in print; screen-only gentle loops) ----- */
+@media screen {
+  .amb { animation: mg-float 4.2s ease-in-out infinite; }
+  .draw { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+@keyframes mg-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+
+/* ===== per-kind layout (prefixed) ===== */
+/* cover */
+.cv-title { position: absolute; left: 56px; top: 190px; width: 960px; }
+.cv-sub { position: absolute; left: 56px; top: 452px; width: 620px; }
+.cv-meta { position: absolute; left: 56px; bottom: 36px; display: flex; gap: 32px; }
+.cv-mark { position: absolute; right: 56px; top: 120px; width: 200px; height: 200px; }
+/* part divider */
+.pd-no { position: absolute; left: 56px; top: 150px; font: 600 220px/1 var(--sans); letter-spacing: -.05em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.dark .pd-no { color: var(--night-accent); }
+.pd-title { position: absolute; left: 56px; top: 440px; width: 900px; }
+.pd-sub { position: absolute; left: 56px; top: 560px; width: 640px; }
+.pd-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; background: var(--accent); }
+.dark .pd-bar { background: var(--night-accent); }
+/* svg-motion-stage */
+.sm-head { position: absolute; left: 56px; top: 84px; width: 700px; }
+.sm-stage { position: absolute; left: 56px; top: 190px; width: 1168px; height: 400px; }
+.sm-stage svg { width: 100%; height: 100%; display: block; }
+.sm-cap { position: absolute; left: 56px; bottom: 56px; width: 900px; }
+/* living-ui-stage */
+.lu-head { position: absolute; left: 56px; top: 76px; width: 800px; }
+.lu-win { position: absolute; left: 56px; top: 170px; width: 1168px; height: 470px; overflow: hidden; }
+.lu-side { position: absolute; left: 0; top: 0; bottom: 0; width: 240px; padding: 22px 18px; border-right: 1px solid var(--night-hair); }
+.lu-side .item { height: 34px; display: flex; align-items: center; padding: 0 12px; border-radius: 8px; font: 500 13px/1 var(--sans); color: var(--night-ink-2); margin-bottom: 4px; }
+.lu-side .item.on { background: rgba(96,165,250,.12); color: var(--night-ink); box-shadow: inset 0 0 0 1px rgba(96,165,250,.35); }
+.lu-main { position: absolute; left: 240px; top: 0; right: 0; bottom: 0; padding: 26px 30px; }
+.lu-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 20px; }
+.lu-card { height: 150px; padding: 18px; position: relative; background: rgba(24,28,38,.78); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--night-hair); }
+.lu-card .v { position: absolute; left: 18px; bottom: 18px; font: 600 34px/1 var(--sans); letter-spacing: -.02em; }
+.lu-row { margin-top: 16px; height: 120px; padding: 18px; border-radius: 12px; background: rgba(24,28,38,.46); box-shadow: inset 0 0 0 1px rgba(148,163,184,.12); }
+/* comparison-telemetry */
+.ct-head { position: absolute; left: 56px; top: 84px; width: 900px; }
+.ct-col { position: absolute; top: 190px; width: 556px; height: 400px; padding: 32px; }
+.ct-col.l { left: 56px; } .ct-col.r { left: 668px; }
+.ct-col .num { margin: 22px 0 6px; }
+.ct-row { display: flex; justify-content: space-between; align-items: center; height: 40px; border-top: 1px solid var(--hair); font: 500 14px/1 var(--sans); color: var(--ink-2); }
+.ct-row b { font: 600 14px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.ct-bar { height: 6px; background: rgba(20,27,45,.08); margin-top: 18px; position: relative; }
+.ct-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
+.ct-col.r .ct-bar i { background: var(--accent); }
+/* closing */
+.cl-title { position: absolute; left: 0; right: 0; top: 230px; text-align: center; }
+.cl-sub { position: absolute; left: 0; right: 0; top: 400px; text-align: center; }
+.cl-cta { position: absolute; left: 50%; top: 490px; transform: translateX(-50%); height: 52px; padding: 0 28px; display: flex; align-items: center; gap: 12px; border-radius: 999px; background: var(--night-accent); color: #0B0E14; font: 600 16px/1 var(--sans); }
+.cl-lock { position: absolute; left: 0; right: 0; bottom: 56px; display: flex; justify-content: center; align-items: center; gap: 12px; }
+.cl-lock .mk { width: 22px; height: 22px; border-radius: 6px; background: var(--night-ink); }
+
+/* ----- screen: single-page isolation (?s=N), presentation ----- */
+@media screen {
+  body.single { background: transparent; }
+  body.single .page { display: none; margin: 0; }
+  body.single .page.is-single { display: block; position: absolute; left: 0; top: 0; }
+  body.presenting { background: #000; overflow: hidden; }
+  body.presenting .page { display: none; position: fixed; left: 50%; top: 50%; margin: 0; transform: translate(-50%, -50%) scale(var(--fit, 1)); }
+  body.presenting .page.is-current { display: block; }
+}
+
+/* ----- print / PDF ----- */
+@page { size: 1280px 720px; margin: 0; }
+@media print {
+  html, body { margin: 0; padding: 0; background: none; }
+  .page { margin: 0; box-shadow: none; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always;
+          print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .page:last-of-type { break-after: auto; page-break-after: auto; }
+}
+</style>
+</head>
+<body>
+
+<!-- 1. cover -->
+<section class="page" data-kind="cover">
+  <div class="rail-top"><span class="eyebrow">[Series / Organization]</span><span class="eyebrow">[Edition · Date]</span></div>
+  <svg class="cv-mark" viewBox="0 0 200 200" aria-hidden="true">
+    <circle cx="100" cy="100" r="96" fill="none" stroke="#141B2D" stroke-opacity=".13"/>
+    <circle cx="100" cy="100" r="62" fill="none" stroke="#141B2D" stroke-opacity=".13"/>
+    <line x1="4" y1="100" x2="196" y2="100" stroke="#141B2D" stroke-opacity=".13"/>
+    <circle cx="162" cy="100" r="9" fill="#2563EB"/>
+  </svg>
+  <div class="cv-title"><h1 class="hero"><span class="mask-line">[Cover Title</span><span class="mask-line">Line Two]</span></h1></div>
+  <div class="cv-sub"><p class="lead">[One-sentence thesis that states what this document proves or proposes.]</p></div>
+  <div class="cv-meta"><span class="eyebrow">[Author]</span><span class="eyebrow">[Audience]</span><span class="eyebrow">[Version]</span></div>
+  <div class="pgn">01</div>
+</section>
+
+<!-- 2a. part-divider (light) -->
+<section class="page" data-kind="part-divider">
+  <div class="pd-bar"></div>
+  <div class="rail-top" style="left:96px"><span class="eyebrow">[Act / Part Label]</span><span class="eyebrow">[Section Range]</span></div>
+  <div class="pd-no" style="left:96px">01</div>
+  <div class="pd-title" style="left:96px"><h2 class="h1">[Chapter Title]</h2></div>
+  <div class="pd-sub" style="left:96px"><p class="lead">[One line describing what this chapter covers.]</p></div>
+  <div class="pgn">02</div>
+</section>
+
+<!-- 2b. part-divider (dark transition variant) -->
+<section class="page dark" data-kind="part-divider">
+  <div class="pd-bar"></div>
+  <div class="rail-top" style="left:96px"><span class="eyebrow">[Act / Part Label]</span><span class="eyebrow">[Section Range]</span></div>
+  <div class="pd-no" style="left:96px">02</div>
+  <div class="pd-title" style="left:96px"><h2 class="h1">[Chapter Title]</h2></div>
+  <div class="pd-sub" style="left:96px"><p class="lead">[One line describing what this chapter covers.]</p></div>
+  <div class="pgn">03</div>
+</section>
+
+<!-- 3. svg-motion-stage -->
+<section class="page" data-kind="svg-motion-stage">
+  <div class="rail-top"><span class="eyebrow">[Chapter Label]</span><span class="eyebrow">[Step 1 / N]</span></div>
+  <div class="sm-head"><h2 class="h2">[Stage Headline]</h2></div>
+  <div class="sm-stage plate">
+    <svg viewBox="0 0 1168 400" role="img" aria-label="[Stage Diagram]">
+      <g fill="none" stroke="#141B2D" stroke-opacity=".13">
+        <line x1="40" y1="200" x2="1128" y2="200"/>
+        <line x1="584" y1="30" x2="584" y2="370"/>
+      </g>
+      <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11" letter-spacing="2" fill="#8B8476">
+        <text x="40" y="34">[AXIS LABEL]</text>
+        <text x="1128" y="34" text-anchor="end">[AXIS LABEL]</text>
+      </g>
+      <g stroke="#141B2D" stroke-width="1.5" fill="none">
+        <path class="draw" pathLength="1" d="M180 200 C 300 90, 440 90, 584 200 S 868 310, 988 200"/>
+      </g>
+      <g>
+        <circle cx="180" cy="200" r="22" fill="#141B2D"/>
+        <circle cx="584" cy="200" r="22" fill="#2563EB"/>
+        <circle class="amb" cx="988" cy="200" r="22" fill="#FFFEFB" stroke="#141B2D" stroke-width="1.5"/>
+      </g>
+      <g font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#141B2D" text-anchor="middle">
+        <text x="180" y="256">[Node A]</text>
+        <text x="584" y="256">[Node B]</text>
+        <text x="988" y="256">[Node C]</text>
+      </g>
+    </svg>
+  </div>
+  <div class="sm-cap"><p class="lead">[Kinetic caption: one sentence that narrates this beat.]</p></div>
+  <div class="pgn">04</div>
+</section>
+
+<!-- 4. living-ui-stage -->
+<section class="page dark" data-kind="living-ui-stage">
+  <div class="rail-top"><span class="eyebrow">[Chapter Label]</span><span class="eyebrow">[Step 1 / N]</span></div>
+  <div class="lu-head"><h2 class="h2">[UI Showcase Headline]</h2></div>
+  <div class="lu-win tonal-2">
+    <div class="lu-side">
+      <div class="eyebrow" style="margin-bottom:16px">[App Name]</div>
+      <div class="item on">[Nav Item Active]</div>
+      <div class="item">[Nav Item]</div>
+      <div class="item">[Nav Item]</div>
+      <div class="item">[Nav Item]</div>
+    </div>
+    <div class="lu-main">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div class="h2" style="font-size:22px">[UI Panel Title]</div>
+        <span class="chip ok"><i class="dot"></i>[Status]</span>
+      </div>
+      <div class="lu-grid">
+        <div class="lu-card"><span class="eyebrow">[Metric Label]</span><div class="v">[00]</div></div>
+        <div class="lu-card"><span class="eyebrow">[Metric Label]</span><div class="v">[00]</div></div>
+        <div class="lu-card"><span class="eyebrow">[Metric Label]</span><div class="v">[00]</div></div>
+      </div>
+      <div class="lu-row"><span class="eyebrow">[List / Log Heading]</span>
+        <div style="display:flex;gap:8px;margin-top:16px"><span class="chip night">[tag]</span><span class="chip night">[tag]</span><span class="chip night">[tag]</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="pgn">05</div>
+</section>
+
+<!-- 5. comparison-telemetry -->
+<section class="page" data-kind="comparison-telemetry">
+  <div class="rail-top"><span class="eyebrow">[Chapter Label]</span><span class="eyebrow">[Source / Period]</span></div>
+  <div class="ct-head"><h2 class="h2">[Comparison Headline]</h2></div>
+  <div class="ct-col l plate">
+    <span class="eyebrow">[Before / Option A]</span>
+    <div class="num">[00.0]<span class="mono" style="font-size:18px;color:var(--ink-3)"> [unit]</span></div>
+    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
+    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
+    <div class="ct-bar"><i style="width:60%"></i></div>
+  </div>
+  <div class="ct-col r plate">
+    <span class="eyebrow accent">[After / Option B]</span>
+    <div class="num accent">[00.0]<span class="mono" style="font-size:18px;color:var(--ink-3)"> [unit]</span></div>
+    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
+    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
+    <div class="ct-bar"><i style="width:30%"></i></div>
+  </div>
+  <div class="pgn">06</div>
+</section>
+
+<!-- 6. closing-lockup -->
+<section class="page dark" data-kind="closing-lockup">
+  <div class="rail-top"><span class="eyebrow">[Closing Label]</span><span class="eyebrow">[Contact / URL]</span></div>
+  <div class="cl-title"><h2 class="hero" style="font-size:80px">[Closing Statement]</h2></div>
+  <div class="cl-sub"><p class="lead">[One-line takeaway or invitation.]</p></div>
+  <div class="cl-cta">[Call To Action] <span aria-hidden="true">→</span></div>
+  <div class="cl-lock"><span class="mk"></span><span class="eyebrow" style="color:var(--night-ink)">[Brand Name]</span></div>
+  <div class="pgn">07</div>
+</section>
+
+<script>
+(function () {
+  var pages = Array.prototype.slice.call(document.querySelectorAll('.page'));
+  var s = parseInt(new URLSearchParams(location.search).get('s') || '', 10);
+  if (s >= 1 && s <= pages.length) { document.body.classList.add('single'); pages[s - 1].classList.add('is-single'); }
+  var cur = 0;
+  function fit() { document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1280, innerHeight / 720)); }
+  function show() { pages.forEach(function (p, i) { p.classList.toggle('is-current', i === cur); }); }
+  function present(on) { document.body.classList.toggle('presenting', on); if (on) { fit(); show(); } }
+  addEventListener('resize', fit);
+  addEventListener('keydown', function (e) {
+    var on = document.body.classList.contains('presenting');
+    if (e.key === 'f' || e.key === 'F' || (e.key === 'Enter' && !on)) present(true);
+    else if (e.key === 'Escape') present(false);
+    else if (on && (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ')) { cur = Math.min(cur + 1, pages.length - 1); show(); }
+    else if (on && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) { cur = Math.max(cur - 1, 0); show(); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1271,11 +1271,11 @@ func TestWhiteboardUpdateHeldPatchInfo(t *testing.T) {
 	if got := resultLine(t, text, "info: patched items on user hold"); "patched items on user hold"+got != want {
 		t.Fatalf("hold line = %q, want %q\n%s", "patched items on user hold"+got, want, text)
 	}
-	text = f.update(t, `<wb:topic name="t"><wb:panel recap="progress">progress</wb:panel></wb:topic><wb:patch id="1"><wb:why>more context</wb:why></wb:patch>`)
+	text = f.update(t, `<wb:topic name="t"><wb:panel title="progress">progress</wb:panel></wb:topic><wb:patch id="1"><wb:why>more context</wb:why></wb:patch>`)
 	if got := resultLine(t, text, "info: patched items on user hold: "); got != "(01) hold kept (non-question edit)." {
 		t.Fatalf("second hold line = %q\n%s", got, text)
 	}
-	if line := staleAskLine(t, f.update(t, `<wb:topic name="t"><wb:panel recap="again">again</wb:panel></wb:topic>`)); strings.Contains(line, "(01)") || !strings.Contains(line, "(02)") {
+	if line := staleAskLine(t, f.update(t, `<wb:topic name="t"><wb:panel title="again">again</wb:panel></wb:topic>`)); strings.Contains(line, "(01)") || !strings.Contains(line, "(02)") {
 		t.Fatalf("kept hold leaked into the stale-ask nudge: %s", line)
 	}
 }

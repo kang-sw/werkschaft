@@ -22,7 +22,6 @@
     d.setAttribute("aria-selected", String(sel === r.path));
     d.setAttribute("data-path", r.path);
     d.tabIndex = cur === r.path ? 0 : -1;
-    paintMarksState(d, lists[r.dir]);
     d.title = r.path;
     d.draggable = !directoriesOnly && !e.gone;
     if (opens(e)) d.setAttribute("aria-expanded", String(r.open));
@@ -40,13 +39,17 @@
     ic.innerHTML = e.dir ? licon(r.open ? "folder-open" : "folder") : e.link ? licon("file-symlink") : licon(kindIcon(e.name));
     d.appendChild(ic);
     d.appendChild(mk("span", "fn", e.name));
-    if (e.st) {
-      var m = mk("span", e.st === "*" ? "gmk dot" : "gmk", e.st === "*" ? "" : e.st);
-      m.title = stTitle(e.st);
-      d.appendChild(m);
-      d.setAttribute("aria-description", stTitle(e.st));
-    }
+    paintMarksState(d, lists[r.dir]);
+    appendMark(d, e.st);
     return d;
+  }
+  // appendMark draws the git mark st, when there is one, at the end of a row.
+  function appendMark(row, st) {
+    if (!st) return;
+    var m = mk("span", st === "*" ? "gmk dot" : "gmk", st === "*" ? "" : st);
+    m.title = stTitle(st);
+    row.appendChild(m);
+    row.setAttribute("aria-description", stTitle(st));
   }
   function stTitle(s) {
     if (s === "M") return wsT("js.files.st.m");
@@ -179,7 +182,7 @@
   }
   function directoryEntry(e, folder, column) {
     var p = joinRel(folder, e.name), selected = (column ? sel === p : sels.indexOf(p) >= 0) || !!(column && opens(e) && (dir === p || dir.indexOf(p + "/") === 0));
-    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.dir ? " fdir" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
+    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.dir ? " fdir" : "") + (e.ign ? " ign" : "") + (e.st ? " gm" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
     row.setAttribute("data-entry", p); row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(selected)); row.tabIndex = 0;
     var ic = mk("span", "fi");
     ic.innerHTML = licon(e.dir ? "folder" : e.link ? "file-symlink" : kindIcon(e.name));
@@ -202,6 +205,7 @@
       var ch = mk("span", "fcolumn-chevron"); ch.innerHTML = licon("chevron-right"); row.appendChild(ch);
     }
     paintMarksState(row, lists[folder]);
+    appendMark(row, e.st);
     row.title = p;
     function choose(ev) {
       if (column && (opens(e) || folder !== dir)) { navigate(opens(e) ? p : folder, p, p); return; }

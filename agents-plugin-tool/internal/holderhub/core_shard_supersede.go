@@ -18,6 +18,18 @@ import (
 // identityOnce-cached; it is read before taking Hub.mu, so no file I/O ever
 // runs under the Hub lock and steady-state calls perform none at all.
 func (h *Hub) HolderSuperseded(id string) bool {
+	_, superseded := h.HolderCoreState(id)
+	return superseded
+}
+
+// HolderCoreState reports whether holder id is an entry of a current Core
+// generation (known) and, if so, whether that generation is superseded under
+// HolderSuperseded's predicate. Unknown ids, non-Core generations and
+// generations no longer current report known=false, superseded=false; a
+// caller that must fail closed (the superseded-Core recycle's exec scope)
+// treats !known as blocking. Memory only: the expected hash is read before
+// Hub.mu exactly as in HolderSuperseded, and no RPC is made (unlike Status).
+func (h *Hub) HolderCoreState(id string) (known, superseded bool) {
 	var expected string
 	if h.opts.Core != nil {
 		if identity, err := h.opts.Core.ExpectedExecutable(); err == nil {
@@ -28,16 +40,16 @@ func (h *Hub) HolderSuperseded(id string) bool {
 	defer h.mu.Unlock()
 	e := h.entries[id]
 	if e == nil || e.generation == nil {
-		return false
+		return false, false
 	}
 	g := e.generation
 	if g.record.Kind != "core" || h.generations[g.record.ID] != g {
-		return false
+		return false, false
 	}
 	if h.drainOnly[g.record.ID] {
-		return true
+		return true, true
 	}
-	return expected != "" && g.record.BinaryHash != "" && g.record.BinaryHash != expected
+	return true, expected != "" && g.record.BinaryHash != "" && g.record.BinaryHash != expected
 }
 
 // errCoreShardTenantDrain marks a failed superseded-tenant drain attempt. It

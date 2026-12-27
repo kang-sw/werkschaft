@@ -227,8 +227,10 @@ async function runTheme(browser, theme) {
   await frame.evaluate(() => {
     const h = window.wbHistory, navigate = h.navigate;
     window.__statusVisits = [];
+    window.__statusBehaviors = [];
     h.navigate = function(target, opts) {
       window.__statusVisits.push(target.id);
+      window.__statusBehaviors.push(opts && opts.behavior);
       return navigate.call(this, target, opts);
     };
   });
@@ -255,6 +257,8 @@ async function runTheme(browser, theme) {
     await badge.click();
     await frame.waitForFunction(() => document.querySelector('#bcol .topic[data-topic="design"]').dataset.size !== 'fold');
     assert.equal(await frame.evaluate(() => window.__statusVisits.at(-1)), target);
+    // Header chips jump instantly; only the open-question bar scrolls smoothly.
+    assert.equal(await frame.evaluate(() => window.__statusBehaviors.at(-1)), 'instant', `${kind} chip jumps instantly`);
     assert.equal(await frame.evaluate(() => document.activeElement.id), target);
     assert.deepEqual(await answerState(), before);
   }
@@ -315,7 +319,8 @@ async function runTheme(browser, theme) {
       const boxRect = box.getBoundingClientRect();
       const titleRect = title.getBoundingClientRect();
       return {
-        panelWidth: Math.round(panel.getBoundingClientRect().width),
+        // The panel also spans the related-agents gutter; its backdrop is --ov-width wide.
+        panelWidth: Math.round(panel.querySelector('.d-ov-panel-bg').getBoundingClientRect().width),
         boxOverflow: box.scrollWidth > box.clientWidth + 1,
         titleWidth: titleRect.width,
         titleClearOfBadges: titleRect.right <= boxRect.left + 1,

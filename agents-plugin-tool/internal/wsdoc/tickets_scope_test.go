@@ -543,6 +543,54 @@ func TestScopedGitMoveFailureNoticeAssertsOnlyThisCallsWrites(t *testing.T) {
 		}
 		requireContains(t, result.PartialMutationNotice, "sage review posture:")
 	})
+
+	t.Run("move names its promoted stamp, not untouched postures", func(t *testing.T) {
+		f := newGraphFixture(t)
+		// Terminal postures re-persist byte-identically; only the ready-landing
+		// promoted: stamp changes the file, so the notice must name that write
+		// and must not claim the postures.
+		f.ticket("todo", "260101-feat-a", "sage-review-design: skipped", "sage-review-completeness: skipped")
+		f.ticket("idea", "260102-feat-hidden")
+		f.scope([]string{"idea"})
+
+		result, err := TicketsMove(f.root, failMoveRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready", Today: "2026-12-25"})
+		if err == nil {
+			t.Fatal("TicketsMove succeeded with a failing git mv")
+		}
+		requireContains(t, result.PartialMutationNotice, "promoted: 2026-12-25 written.")
+		if strings.Contains(result.PartialMutationNotice, "sage review posture") {
+			t.Fatalf("PartialMutationNotice = %q claims postures this call re-persisted byte-identically", result.PartialMutationNotice)
+		}
+	})
+
+	t.Run("move names both writes when both changed", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.ticket("todo", "260101-feat-a")
+		f.ticket("idea", "260102-feat-hidden")
+		f.scope([]string{"idea"})
+
+		result, err := TicketsMove(f.root, failMoveRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready", Today: "2026-12-25"})
+		if err == nil {
+			t.Fatal("TicketsMove succeeded with a failing git mv")
+		}
+		requireContains(t, result.PartialMutationNotice, "sage review posture:")
+		requireContains(t, result.PartialMutationNotice, "promoted: 2026-12-25 written.")
+	})
+
+	t.Run("move with a current promoted stamp stays silent", func(t *testing.T) {
+		f := newGraphFixture(t)
+		f.ticket("todo", "260101-feat-a", "sage-review-design: skipped", "sage-review-completeness: skipped", "promoted: 2026-12-25")
+		f.ticket("idea", "260102-feat-hidden")
+		f.scope([]string{"idea"})
+
+		result, err := TicketsMove(f.root, failMoveRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready", Today: "2026-12-25"})
+		if err == nil {
+			t.Fatal("TicketsMove succeeded with a failing git mv")
+		}
+		if result.PartialMutationNotice != "" {
+			t.Fatalf("PartialMutationNotice = %q, want empty: every write was byte-identical", result.PartialMutationNotice)
+		}
+	})
 }
 
 // TestGateDefersWhenWorktreeConfigDisagreesWithRepositoryConfig pins the

@@ -10,7 +10,7 @@ import (
 )
 
 func panelXML(topic, recap, payload string) string {
-	return fmt.Sprintf(`<wb:topic name=%q><wb:panel recap=%q>%s</wb:panel></wb:topic>`, topic, recap, payload)
+	return fmt.Sprintf(`<wb:topic name=%q><wb:panel title=%q>%s</wb:panel></wb:topic>`, topic, recap, payload)
 }
 
 func logXML(topic, line string) string {
@@ -55,7 +55,7 @@ func TestEntryStreamPanelsLogsAndDurableIDs(t *testing.T) {
 	if !reflect.DeepEqual(st, &loaded) {
 		t.Fatal("entry state did not round-trip")
 	}
-	mustApply(t, &loaded, `<wb:topic name="a"><wb:panel id="p1" recap="Later"/><wb:panel id="p1" recap="Later"/></wb:topic>`+panelXML("b", "Third", ""))
+	mustApply(t, &loaded, `<wb:topic name="a"><wb:panel id="p1" title="Later"/><wb:panel id="p1" title="Later"/></wb:topic>`+panelXML("b", "Third", ""))
 	got := entries(t, &loaded, "a")
 	if !reflect.DeepEqual(got[:4], want) || got[4].ID != "e8" || got[6].ID != "e10" || got[4].PanelID != "p1" || got[6].PanelID != "p1" || got[4].Text != "" {
 		t.Fatalf("re-post must append independent full versions, including identical re-posts: %+v", got)
@@ -72,14 +72,14 @@ func TestEntryCommandRefusalsAreAtomic(t *testing.T) {
 	st := &State{}
 	mustApply(t, st, panelXML("a", "First", ""))
 	for name, tc := range map[string]struct{ command, problem string }{
-		"panel scope":       {`<wb:panel recap="x"/>`, "goes inside"},
+		"panel scope":       {`<wb:panel title="x"/>`, "goes inside"},
 		"log scope":         {`<wb:log>x</wb:log>`, "goes inside"},
-		"missing recap":     {`<wb:topic name="a"><wb:panel/></wb:topic>`, "recap: required"},
-		"empty recap":       {`<wb:topic name="a"><wb:panel recap=" "/></wb:topic>`, "recap: must be non-empty"},
-		"bad id":            {`<wb:topic name="a"><wb:panel id="p0" recap="x"/></wb:topic>`, "existing panel ID"},
-		"noncanonical id":   {`<wb:topic name="a"><wb:panel id="p01" recap="x"/></wb:topic>`, "existing panel ID"},
-		"unknown id":        {`<wb:topic name="a"><wb:panel id="p99" recap="x"/></wb:topic>`, "does not exist"},
-		"other topic":       {`<wb:topic name="b"><wb:panel id="p1" recap="x"/></wb:topic>`, "belongs to topic"},
+		"missing recap":     {`<wb:topic name="a"><wb:panel/></wb:topic>`, "title: required"},
+		"empty recap":       {`<wb:topic name="a"><wb:panel title=" "/></wb:topic>`, "title: must be non-empty"},
+		"bad id":            {`<wb:topic name="a"><wb:panel id="p0" title="x"/></wb:topic>`, "existing panel ID"},
+		"noncanonical id":   {`<wb:topic name="a"><wb:panel id="p01" title="x"/></wb:topic>`, "existing panel ID"},
+		"unknown id":        {`<wb:topic name="a"><wb:panel id="p99" title="x"/></wb:topic>`, "does not exist"},
+		"other topic":       {`<wb:topic name="b"><wb:panel id="p1" title="x"/></wb:topic>`, "belongs to topic"},
 		"panel edit":        {`<wb:topic name="a"><wb:edit panel="p1"><wb:old>x</wb:old><wb:new>y</wb:new></wb:edit></wb:topic>`, "unknown attribute panel"},
 		"removed recap":     {`<wb:topic name="a"><wb:recap>x</wb:recap></wb:topic>`, "unknown command"},
 		"superseded append": {`<wb:topic name="a"><wb:append>x</wb:append></wb:topic>`, "unknown command"},
@@ -104,19 +104,19 @@ func panelChangeXML(old, next string) string {
 
 func TestPanelNamedVersionsAndSelectors(t *testing.T) {
 	st := &State{}
-	mustApply(t, st, panelCommandXML("a", `name="status" recap="First"`, "alpha"))
+	mustApply(t, st, panelCommandXML("a", `name="status" title="First"`, "alpha"))
 	before := st.clone()
 	later := testNow.Add(time.Hour)
-	applyAt(t, st, panelCommandXML("a", `name="status" recap="Second"`, "beta"), later)
-	mustApply(t, st, panelCommandXML("a", `id="p1" recap="Legacy"`, "legacy"))
+	applyAt(t, st, panelCommandXML("a", `name="status" title="Second"`, "beta"), later)
+	mustApply(t, st, panelCommandXML("a", `id="p1" title="Legacy"`, "legacy"))
 	// Reconstruct the binding from retained entries, past an unnamed id repost.
 	var loaded State
 	if err := json.Unmarshal(mustMarshal(t, st), &loaded); err != nil {
 		t.Fatal(err)
 	}
 	mustApply(t, &loaded, panelCommandXML("a", `name="status"`, panelChangeXML("legacy", "patched")))
-	mustApply(t, &loaded, panelCommandXML("a", `id="p1" name="status" recap="Agreed"`, "full replacement"))
-	mustApply(t, &loaded, panelCommandXML("b", `name="status" recap="Other topic"`, "independent"))
+	mustApply(t, &loaded, panelCommandXML("a", `id="p1" name="status" title="Agreed"`, "full replacement"))
+	mustApply(t, &loaded, panelCommandXML("b", `name="status" title="Other topic"`, "independent"))
 	got := entries(t, &loaded, "a")
 	if !reflect.DeepEqual(got[:3], before.Topics[0].Entries) || !reflect.DeepEqual(got[:7], entries(t, st, "a")) {
 		t.Fatal("reposts mutated retained versions")
@@ -156,14 +156,14 @@ func TestPanelChangesUseSequentialWorkingPayload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &State{}
-			mustApply(t, st, panelCommandXML("t", `name="work" recap="Inherited"`, tc.initial))
+			mustApply(t, st, panelCommandXML("t", `name="work" title="Inherited"`, tc.initial))
 			before := st.clone()
 			applyAt(t, st, panelCommandXML("t", `name="work"`, "\n"+tc.changes+"\n"), testNow.Add(time.Minute))
 			got := entries(t, st, "t")
 			if !reflect.DeepEqual(got[:3], entries(t, before, "t")) || len(got) != 5 || got[3].ID != "e4" || got[3].PanelID != "p1" || got[3].At != testNow.Add(time.Minute).Format(time.RFC3339) || got[3].Text != tc.want || got[3].Recap != "Inherited" || st.PanelCounter != 1 {
 				t.Fatalf("patch must append one dated immutable result: %+v", got)
 			}
-			mustApply(t, st, panelCommandXML("t", `name="work" recap="Explicit"`, panelChangeXML(tc.want, "replacement")))
+			mustApply(t, st, panelCommandXML("t", `name="work" title="Explicit"`, panelChangeXML(tc.want, "replacement")))
 			if got := entries(t, st, "t")[5]; got.Text != "replacement" || got.Recap != "Explicit" {
 				t.Fatalf("explicit patch recap = %+v", got)
 			}
@@ -190,25 +190,25 @@ func TestPanelChangeRefusalsLeaveStateUntouched(t *testing.T) {
 		{"stray suffix", `name="work"`, change + "stray", "only change wrappers"},
 		{"mixed HTML", `name="work"`, change + "<b>full payload</b>", "only change wrappers"},
 		{"stray inside wrapper", `name="work"`, `<wb:change>stray<wb:old>abc</wb:old><wb:new>x</wb:new></wb:change>`, "outside its field tags"},
-		{"id only patch", `id="p1" recap="Unsafe"`, change, "patches require name"},
+		{"id only patch", `id="p1" title="Unsafe"`, change, "patches require name"},
 		{"unknown name patch", `name="unknown"`, change, "post a full payload first"},
-		{"empty name", `name=" " recap="x"`, "full", "must be non-empty"},
-		{"unknown id and name", `name="work" id="p99" recap="x"`, "full", "same existing panel"},
-		{"unknown name with id", `name="unknown" id="p1" recap="x"`, "full", "same existing panel"},
-		{"disagreeing selectors", `name="other" id="p1" recap="x"`, "full", "same existing panel"},
+		{"empty name", `name=" " title="x"`, "full", "must be non-empty"},
+		{"unknown id and name", `name="work" id="p99" title="x"`, "full", "same existing panel"},
+		{"unknown name with id", `name="unknown" id="p1" title="x"`, "full", "same existing panel"},
+		{"disagreeing selectors", `name="other" id="p1" title="x"`, "full", "same existing panel"},
 		{"disagreeing patch selectors", `name="other" id="p1"`, change, "same existing panel"},
-		{"full missing recap", `name="work"`, "full", "recap: required"},
-		{"patch blank recap", `name="work" recap=" "`, change, "recap: must be non-empty"},
+		{"full missing recap", `name="work"`, "full", "title: required"},
+		{"patch blank recap", `name="work" title=" "`, change, "title: must be non-empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &State{}
-			mustApply(t, st, panelCommandXML("t", `name="work" recap="Original"`, "abc aaa")+panelCommandXML("t", `name="other" recap="Other"`, "other"))
+			mustApply(t, st, panelCommandXML("t", `name="work" title="Original"`, "abc aaa")+panelCommandXML("t", `name="other" title="Other"`, "other"))
 			mustApply(t, st, `<wb:topic name="t"><wb:close result="done"/></wb:topic>`)
 			// Only the failing panel is submitted; this does not specify partial-batch policy.
 			wantProblems(t, refused(t, st, panelCommandXML("t", tc.attrs, tc.body)), tc.problem)
 		})
 	}
-	for _, attrs := range []string{`name="new"`, `name="new" id="p1" recap="x"`} {
+	for _, attrs := range []string{`name="new"`, `name="new" id="p1" title="x"`} {
 		wantProblems(t, refused(t, &State{}, panelCommandXML("new-topic", attrs, change)), "post a full payload first")
 	}
 }
@@ -221,7 +221,7 @@ func TestPanelPatchValidatesFinalPayload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &State{}
-			mustApply(t, st, panelCommandXML("t", `name="work" recap="Original"`, "anchor"))
+			mustApply(t, st, panelCommandXML("t", `name="work" title="Original"`, "anchor"))
 			wantProblems(t, refused(t, st, panelCommandXML("t", `name="work"`, panelChangeXML("anchor", tc.replacement))), tc.problem)
 		})
 	}
@@ -312,7 +312,7 @@ func TestEntryOnlyTopicsSurviveCloseReopenAndAdoption(t *testing.T) {
 		if st.topicClosed("adopted") {
 			t.Fatal("panel activity must reopen a topic")
 		}
-		mustApply(t, st, `<wb:topic name="adopted"><wb:panel id="p1" recap="version after adoption"/></wb:topic>`)
+		mustApply(t, st, `<wb:topic name="adopted"><wb:panel id="p1" title="version after adoption"/></wb:topic>`)
 		got = entries(t, st, "adopted")
 		if got[len(got)-2].PanelID != "p1" || got[len(got)-2].Recap != "version after adoption" {
 			t.Fatal("panel identity did not survive topic adoption")

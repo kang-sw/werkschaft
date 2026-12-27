@@ -18,6 +18,11 @@ const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel
 const delivery = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const captureClassifier = /  function hasWindowCapture\(.*?\n  \}/s.exec(delivery)[0];
 const block = fs.readFileSync(path.join(__dirname, '../assets/dashboard-bundles.js'), 'utf8') + '\n' + captureClassifier + '\n' + journal + '\n' + lifecycle.slice(start, end);
+// The page's beforeunload veto (its listener is registered past the block):
+// compiled in a renderer's context, it reads that renderer's draft state.
+const guardSource = /window\.addEventListener\("beforeunload", WsRail\.leaveGuard\((function \(\) \{[\s\S]*?\n    \})\)\);/.exec(lifecycle);
+assert.ok(guardSource, 'the beforeunload guard is found');
+const leaveGuard = ctx => vm.runInContext('(' + guardSource[1] + ')', ctx);
 const railWindow = {};
 vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: railWindow });
 const WsRail = railWindow.WsRail;
@@ -112,7 +117,8 @@ function renderer(db, legacy = new Map()) {
   vm.runInContext(block, ctx);
   // As the dashboard's readDraft: the legacy projection lists every pasted
   // image's number as lost (its bytes live only in the recovery row).
-  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: ctx.imgs.filter(p => !p.ref).map(p => p.n), refs: [], open: {}, tab: '' });
+  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: ctx.imgs.filter(p => !p.ref).map(p => p.n), refs: [],
+    selections: [], capsules: [], mentions: [], open: {}, tab: '' });
   ctx.draftDB = db;
   ctx.draftLoaded = true;
   ctx.save = () => ctx.saveDraft();
@@ -265,6 +271,24 @@ const bytesOf = db => Promise.all(stored(db).map(p => p.blob.text()));
     assert.match(d.ctext.value, /^Latest text of the second window \[Image #1\]/, 'B\'s newer draft is restored: ' + d.ctext.value);
     assert.deepEqual(d.imgs.find(p => p.n === 1).name, 'b.png');
     assert.deepEqual(d.imgs.map(p => p.name).sort(), ['a.png', 'b.png', 'old.png']);
+
+    // 261216: the superseded clean completion commits no content of A's, so
+    // A's same-content re-save still vetoes while it is in flight; once that
+    // re-save commits un-superseded, the next one passes.
+    assert.equal(a.draftUnsaved, false);
+    assert.equal(a.draftCommittedContent, null, 'a superseded completion commits no content');
+    const resave = () => {
+      a.draftInputKey = null;
+      const saving = a.save();
+      assert.deepEqual([!!a.draftWrite, a.draftUnsaved], [true, true], 'the same-content re-save is in flight');
+      return [leaveGuard(a)(), saving];
+    };
+    const [vetoed, first] = resave();
+    assert.equal(vetoed, true, 'a same-content re-save after a superseded completion vetoes');
+    assert.equal(await first, true);
+    const [vetoedAgain, second] = resave();
+    assert.equal(vetoedAgain, false, 'a re-save of cleanly committed content passes');
+    assert.equal(await second, true);
   }
 
   // 7. A's write commits but its completion reaches A only after B, opened
@@ -334,6 +358,43 @@ const bytesOf = db => Promise.all(stored(db).map(p => p.blob.text()));
     assert.equal(await b.save(), true);
     assert.equal(b.outbox[0].recoveryConflict, true);
     assert.deepEqual(Object.keys(db.row.deliveries), ['retry']);
+  }
+  // A held version's text and binary attachments count by their bytes,
+  // whoever owns them (textMine is empty for another window's version); one
+  // whose bytes are gone is still refused. Driven through the held card's
+  // own action, stopped where the version would be installed.
+  for (const binary of [false, true]) {
+    for (const bytes of [true, false]) {
+      const db = fakeDB(), a = renderer(db);
+      const part = { id: 'foreign', n: 1, name: 'other', ref: '', bytes: 5, blob: bytes ? new Blob(['other']) : null };
+      if (binary) part.binary = true;
+      const draft = { text: 'held', [binary ? 'lostBinFiles' : 'lostTextFiles']: [1], open: {}, tab: '' };
+      const record = { stamp: 'held', held: [], deliveries: {},
+        active: { draft, images: [], textFiles: [part], mine: [], textMine: [] } };
+      db.row = clone(record);
+      let act, installed;
+      const settled = new Promise(resolve => {
+        a.draftCaptureModule = { captureKeys: () => [], renderHeldRecovery(_doc, _items, options) {
+          if (act) { resolve(); return { dispose() {} }; }
+          act = options.onAction;
+          return { dispose() {} };
+        } };
+      });
+      a.ctext.focus = () => {};
+      a.ctext.closest = () => ({ inert: false, parentNode: { insertBefore() {} }, appendChild() {} });
+      a.captureEvidence = () => null;
+      a.savedDraftFiles = () => [];
+      a.outboxInFlight = () => false;
+      a.mpend = null;
+      a.TextEncoder = TextEncoder;
+      a.captureInstallVersion = version => { installed = version; throw new Error('stop at install'); };
+      a.captureShowHeld(record, 'session', () => true);
+      act('active:held', 'edit');
+      await settled;
+      const label = (binary ? 'binary' : 'text') + ' file ' + (bytes ? 'with' : 'without') + ' bytes';
+      assert.equal(!!installed, bytes, label + ': ' + a.warnings.join('; '));
+      assert.match(a.warnings.join('; '), bytes ? /stop at install/ : /Recovery attachment bytes unavailable/, label);
+    }
   }
   console.log('draft-merge: ok');
 })().catch(e => { console.error(e); process.exit(1); });

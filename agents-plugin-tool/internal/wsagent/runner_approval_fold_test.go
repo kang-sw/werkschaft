@@ -497,3 +497,124 @@ func TestClaudeChildNativeAutoWorkerDirectProjection(t *testing.T) {
 		})
 	}
 }
+
+// claudeWireAnswer is one can_use_tool answer a Claude child read on its input.
+type claudeWireAnswer struct{ id, behavior, message string }
+
+// claudeWireAnswers reads the can_use_tool answers written to a Claude
+// holder's child input, oldest first.
+func claudeWireAnswers(h *leadHarness, holder string) []claudeWireAnswer {
+	var out []claudeWireAnswer
+	for _, line := range h.holders.inputs(holder, "control_response") {
+		var d struct {
+			Response struct {
+				RequestID string `json:"request_id"`
+				Response  struct {
+					Behavior string `json:"behavior"`
+					Message  string `json:"message"`
+				} `json:"response"`
+			} `json:"response"`
+		}
+		if json.Unmarshal([]byte(line), &d) == nil && d.Response.Response.Behavior != "" {
+			out = append(out, claudeWireAnswer{d.Response.RequestID, d.Response.Response.Behavior, d.Response.Response.Message})
+		}
+	}
+	return out
+}
+
+// waitClaudeWireAnswers waits until the holder's child has read exactly n
+// can_use_tool answers and returns them.
+func waitClaudeWireAnswers(t *testing.T, h *leadHarness, holder string, n int) []claudeWireAnswer {
+	t.Helper()
+	var answers []claudeWireAnswer
+	wstestutil.Wait(t, fmt.Sprintf("%d approval answers on the child's input", n), func() (bool, string) {
+		answers = claudeWireAnswers(h, holder)
+		return len(answers) == n, fmt.Sprintf("answers %+v ops %v", answers, h.holders.opList())
+	})
+	return answers
+}
+
+// realWorkerFoldHarness is rootFoldHarness with the child's own Claude
+// process turned into a worker's instead of wrapped in rootFoldProc: every
+// approval answer reaches the child's holder input through the worker's
+// real process controls, as a hosted worker's does.
+func realWorkerFoldHarness(t *testing.T) (*leadHarness, *conv, *conv, string) {
+	t.Helper()
+	h, root, child, wrapped, _ := rootFoldHarness(t)
+	child.do(func() {
+		inner, ok := wrapped.Process.(claudeProcess)
+		if !ok {
+			t.Errorf("child process %T is not a claudeProcess", wrapped.Process)
+			return
+		}
+		inner.lead = false
+		child.setStatus(func() { child.proc = inner })
+		if c := controlsFor(child.proc); c.approval == nil || c.mode != nil {
+			t.Errorf("worker controls: approval=%v mode=%v", c.approval != nil, c.mode != nil)
+		}
+	})
+	holder := child.record().HolderID
+	if holder == "" {
+		t.Fatal("child has no holder")
+	}
+	return h, root, child, holder
+}
+
+// A folded prompt on a real Claude worker process is answered on that
+// worker's own input: the root's allow, a deny when no root can take it,
+// and a failed write stops the worker (fail-closed) instead of leaving its
+// harness waiting.
+func TestRootEscalationRunnerRealWorkerAnswersOnChildInput(t *testing.T) {
+	t.Parallel()
+	const fixture = "claude-2.1.332-classifier-can-use-tool.jsonl"
+	t.Run("root-allow", func(t *testing.T) {
+		t.Parallel()
+		h, root, child, holder := realWorkerFoldHarness(t)
+		rootFoldFixture(t, child, fixture, false)
+		a := rootFoldPending(t, h, root)
+		if got := claudeWireAnswers(h, holder); len(got) != 0 {
+			t.Fatalf("answered before the root decided: %+v", got)
+		}
+		if got := rootFoldHTTP(h, root.id, a.ID, a.Nonce); got != 200 {
+			t.Fatalf("root answer status %d", got)
+		}
+		answers := waitClaudeWireAnswers(t, h, holder, 1)
+		if answers[0].id != a.ID || answers[0].behavior != "allow" {
+			t.Fatalf("child answer %+v, want allow %s", answers[0], a.ID)
+		}
+		if n := h.holders.opCount("stop " + holder); n != 0 || child.lastError() != "" {
+			t.Fatalf("worker stopped after its answer: ops %v lastError %q", h.holders.opList(), child.lastError())
+		}
+	})
+	t.Run("root-unavailable", func(t *testing.T) {
+		t.Parallel()
+		h, root, child, holder := realWorkerFoldHarness(t)
+		root.do(func() { root.setStatus(func() { root.closed = true }) })
+		rootFoldFixture(t, child, fixture, false)
+		answers := waitClaudeWireAnswers(t, h, holder, 1)
+		if answers[0].id != "classifier-third-denial" || answers[0].behavior != "deny" || answers[0].message != "The root session is unavailable." {
+			t.Fatalf("child answer %+v", answers[0])
+		}
+		if n := h.holders.opCount("stop " + holder); n != 0 || child.lastError() != "" {
+			t.Fatalf("worker stopped after its deny: ops %v lastError %q", h.holders.opList(), child.lastError())
+		}
+		if st := h.state(child.id); len(st.Approvals) != 0 {
+			t.Fatalf("denied prompt published on the worker: %+v", st.Approvals)
+		}
+		root.do(func() { root.setStatus(func() { root.closed = false }) })
+	})
+	t.Run("write-failure", func(t *testing.T) {
+		t.Parallel()
+		h, root, child, holder := realWorkerFoldHarness(t)
+		rootFoldFixture(t, child, fixture, false)
+		a := rootFoldPending(t, h, root)
+		h.holders.failInputs("control_response", 1)
+		if got := rootFoldHTTP(h, root.id, a.ID, a.Nonce); got != 200 {
+			t.Fatalf("root answer status %d", got)
+		}
+		wstestutil.Wait(t, "the worker stopped on its failed answer", func() (bool, string) {
+			return h.holders.opCount("stop "+holder) == 1 && strings.Contains(child.lastError(), "broken pipe"),
+				fmt.Sprintf("ops %v lastError %q", h.holders.opList(), child.lastError())
+		})
+	})
+}

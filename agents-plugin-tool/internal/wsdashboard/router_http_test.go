@@ -670,6 +670,38 @@ func TestRouterHTTPDiagnosticsSkips(t *testing.T) {
 	})
 }
 
+// TestRouterHTTPHistoryEscalationStateJSON pins the additive card key: it is
+// emitted only for a live sending, sent or failed state.
+func TestRouterHTTPHistoryEscalationStateJSON(t *testing.T) {
+	for _, state := range []string{"", "sending", "sent", "failed"} {
+		t.Run("state "+state, func(t *testing.T) {
+			h := &routerStreamHost{history: RouterSnapshot{
+				Generation: "gen", Revision: 3,
+				Cards: []RouterCard{{ID: "card", Status: "running", EscalationState: state}},
+			}}
+			f := routerStreamFixture(t, h, true)
+			res := composerGet(f.d, routerHistoryPath)
+			if res.Code != http.StatusOK {
+				t.Fatalf("history GET = %d %s", res.Code, res.Body)
+			}
+			var raw struct {
+				Cards []map[string]any `json:"cards"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil || len(raw.Cards) != 1 {
+				t.Fatalf("decode %v body=%s", err, res.Body)
+			}
+			got, present := raw.Cards[0]["escalation_state"]
+			if state == "" {
+				if present {
+					t.Fatalf("empty state leaked: %s", res.Body)
+				}
+			} else if !present || got != state {
+				t.Fatalf("escalation_state = %v present=%v", got, present)
+			}
+		})
+	}
+}
+
 // TestRouterHTTPHistorySubReasonJSON pins the additive wire contract of
 // RouterRuntimeFailure.sub_reason on GET /s/<id>/router: a classified
 // failure carries the closed-enum code, and an unclassified failure omits

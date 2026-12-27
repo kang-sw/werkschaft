@@ -280,6 +280,7 @@ function boundarySource(opts = {}) {
     function restoreScroll(){} function scrollState(){return [];}
     function postTheme(){} function forgetOpen(){}
     function convoFrame(){return false;} function convoFrameSwap(){} function convoFrameHeights(){}
+    function routerFrame(){return false;} function routerFrameHeights(){}
     function convoFramesSync(){} function docHidden(){return false;}
     var deferred=null,boardOverviewHeld=null,boardDragHeld=null,ctext=null,mpend=null;
     var TAB={},TL_REGIONS={},mountList=[],mountTask=false;

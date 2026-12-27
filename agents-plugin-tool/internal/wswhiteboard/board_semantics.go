@@ -50,7 +50,9 @@ func topicSemantics(t TopicView) TopicProjection {
 	return p
 }
 
-func (p *pageData) recordNodeFacts(key, name string, data any) {
+// recordNodeFacts records a node's projection facts after its children; mark
+// is len(EntriesOrder) before those children recorded theirs.
+func (p *pageData) recordNodeFacts(key, name string, data any, mark int) {
 	t := &p.projection.topic
 	switch d := data.(type) {
 	case entryData:
@@ -92,18 +94,19 @@ func (p *pageData) recordNodeFacts(key, name string, data any) {
 		}
 	case rowData:
 		if name == "fold" {
-			// Replace the consecutive children with their visible fold-run identity.
-			n := len(d.Systems)
-			if n <= len(t.EntriesOrder) {
-				t.EntriesOrder = t.EntriesOrder[:len(t.EntriesOrder)-n]
+			// Replace the children with their visible fold-run identity. A
+			// member ask row can record several ask articles for one event,
+			// so trim by what the children recorded, not by len(Systems).
+			if mark > len(t.EntriesOrder) {
+				mark = len(t.EntriesOrder)
 			}
-			t.EntriesOrder = append(t.EntriesOrder, key)
-			t.Entries[key] = EntryProjection{Node: key, Kind: "system"}
-			for _, e := range d.Systems {
-				fact := t.Entries[e.ID]
+			for _, id := range t.EntriesOrder[mark:] {
+				fact := t.Entries[id]
 				fact.Fold = key
-				t.Entries[e.ID] = fact
+				t.Entries[id] = fact
 			}
+			t.EntriesOrder = append(t.EntriesOrder[:mark], key)
+			t.Entries[key] = EntryProjection{Node: key, Kind: "system"}
 		}
 	case itemData:
 		t.ItemsOrder = append(t.ItemsOrder, key)

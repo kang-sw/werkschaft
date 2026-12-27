@@ -26,7 +26,7 @@ async function whole(locator) {
    await tab.route('**/tracker/stores', route => route.fulfill({json: {stores: []}}));
    await tab.route('**/api/companion/studio/context', route => route.fulfill({json: {}}));
    await tab.route('**/api/companion/studio/events', route => route.fulfill({contentType: 'text/event-stream', body: ': ready\n\n'}));
-   await tab.route('**/api/locks', route => route.fulfill({json: {hosts: [], active: [], recent: []}}));
+   await tab.route(/\/api\/locks(\?.*)?$/, route => route.fulfill({json: {hosts: [], active: [], recent: []}}));
    await tab.route('**/api/alerts/history**', route => route.fulfill({json: {rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: []}}));
    await tab.goto(base + (kind === 'studio' ? '/companion/studio?pack=overlay-broker-no-pack' : kind === 'shell' ? '/s/livesession' : '/'));
    await tab.waitForFunction(() => !!window.WsOverlayBroker && !!window.WsWhiteboardViewer);

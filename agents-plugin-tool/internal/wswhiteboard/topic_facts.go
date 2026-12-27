@@ -10,14 +10,18 @@ import (
 // builder can be a selection; none of these folds run against that selection.
 // Exported fields make the disposable facts JSON serializable.
 type topicFacts struct {
-	Stream        streamFacts
-	Timeline      timelineFacts
-	State         TopicStateView
-	Waiting       waitingDeclaration
-	Agents        map[string]string
-	Relations     []TopicRelation
-	Head          *Entry
-	UpdatedAt     string
+	Stream    streamFacts
+	Timeline  timelineFacts
+	State     TopicStateView
+	Waiting   waitingDeclaration
+	Agents    map[string]string
+	Relations []TopicRelation
+	Head      *Entry
+	UpdatedAt string
+	// ActivityAt is the time of the newest entry that records lead or user
+	// work on the topic (topicActivityEntry); "" when none has a valid time.
+	// Item, body and recap change times live in the board metadata instead.
+	ActivityAt    string
 	LegacyContent bool
 	Inputs        map[int][]inputHeader
 	ImagePaths    []string
@@ -40,10 +44,6 @@ type streamFacts struct {
 	Transitions                 map[int]string
 	LatestAgent                 *Entry
 	Total, Lines, PanelVersions int
-	// LatestLogs names the topic's last keptLogs actual log entries in
-	// durable order over its complete history, so every history page, range
-	// answer and projection folds the same older logs.
-	LatestLogs []string
 	// Replies maps every reply entry carrying a panel selector to its pairing,
 	// resolved over the topic's complete history (display-time binding of a
 	// dangling stem included), so tail, range and query reads agree.
@@ -63,9 +63,6 @@ type replyPairFact struct {
 	Entry  string `json:"e,omitempty"`
 	Paired bool   `json:"b,omitempty"`
 }
-
-// keptLogs is how many of a topic's latest logs Fold Bar B leaves expanded.
-const keptLogs = 3
 
 // timelineSpan summarizes a contiguous gap or live run. At values are raw
 // immutable event times, formatted in the reader's location by the builder.
@@ -149,7 +146,6 @@ func cloneRetainedTopicFacts(f *topicFacts) {
 	f.Stream.Panels = maps.Clone(f.Stream.Panels)
 	f.Stream.Transitions = maps.Clone(f.Stream.Transitions)
 	f.Stream.LatestAgent = cloneEntryPtr(f.Stream.LatestAgent)
-	f.Stream.LatestLogs = slices.Clone(f.Stream.LatestLogs)
 	f.Timeline.Anchors = maps.Clone(f.Timeline.Anchors)
 	f.Timeline.Spans = slices.Clone(f.Timeline.Spans)
 	f.Timeline.FirstAsk = maps.Clone(f.Timeline.FirstAsk)
@@ -222,6 +218,14 @@ func renderableEntry(e Entry) bool {
 	return !panelEvent(e) && !staleReceipt(e) && !internalRevisionMarker(e)
 }
 
+// topicActivityEntry reports whether e records lead or user work on its topic:
+// every authored entry, a declared state or wait, and a reopen. Receipts,
+// answer markers and other bookkeeping are not activity; edits they accompany
+// carry their own change time in the board metadata.
+func topicActivityEntry(e Entry) bool {
+	return e.Kind != EntrySystem || len(e.TopicState) > 0 || len(e.WaitingOn) > 0 || e.Text == topicReopenedText
+}
+
 func collectStreamFacts(doc TopicDoc) streamFacts {
 	f := streamFacts{Panels: map[string]panelFact{}, Versions: map[string]panelVersionFact{}, Transitions: map[int]string{}}
 	if e, ok := doc.LatestAgent(); ok {
@@ -249,11 +253,6 @@ func collectStreamFacts(doc TopicDoc) streamFacts {
 			continue
 		}
 		f.Total++
-		if e.IsLog() {
-			if f.LatestLogs = append(f.LatestLogs, e.ID); len(f.LatestLogs) > keptLogs {
-				f.LatestLogs = f.LatestLogs[1:]
-			}
-		}
 		if e.Kind != EntryPanel {
 			f.Lines++
 			continue
@@ -380,12 +379,18 @@ func collectTopicFactsFromFold(state *State, tail int, states map[string]TopicSt
 		}
 		hidden := pairedReplies(f.Stream)
 		var all []EntryView
-		var latest time.Time
+		var latest, active time.Time
 		for _, e := range doc.Entries {
 			if !staleReceipt(e) && !internalRevisionMarker(e) {
 				if at, err := time.Parse(time.RFC3339, e.At); err == nil && at.After(latest) {
 					latest = at
 					f.UpdatedAt = e.At
+				}
+			}
+			if topicActivityEntry(e) {
+				if at, err := time.Parse(time.RFC3339, e.At); err == nil && at.After(active) {
+					active = at
+					f.ActivityAt = e.At
 				}
 			}
 			if !renderableEntry(e) || hidden[e.ID] {

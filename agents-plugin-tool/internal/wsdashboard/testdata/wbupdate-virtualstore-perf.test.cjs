@@ -800,7 +800,7 @@ test('P1-5: dashboard-audit MutationObserver coalesces onto rAF and filters to u
   convo.appendChild(newRow);
 
   const observerFn = auditSrc.match(/\n  if \(window\.MutationObserver && \$\("convo"\)\) \{[\s\S]*?\n  \}\n/)[0];
-  const fns = ['auCallElements', 'auSyncSelectedMarks', 'auApplyHydration', 'auHasUnhydratedRows', 'auScheduleHydration']
+  const fns = ['auCallElements', 'auSyncSelectedMarks', 'auFormatEstLabel', 'auApplyHydration', 'auHasUnhydratedRows', 'auScheduleHydration']
     .map(n => extractFn(auditSrc, n)).join('\n');
 
   let observerCb = null;
@@ -862,7 +862,7 @@ test('P1-5: dashboard-audit MutationObserver coalesces onto rAF and filters to u
 
   timers.flushRaf();
   assert.equal(newRow.getAttribute('data-au-hydrated'), '1', 'coalesced rAF hydrates unhydrated row');
-  assert.equal(newTok.textContent, '4000B');
+  assert.equal(newTok.textContent, '~4000B est.');
   assert.equal(oldTok.textContent, '', 'already-hydrated row was NOT rescanned/rewritten during incremental pass');
   assert.ok(
     querySelectors.some(s => s.includes('.au-row[data-call]:not([data-au-hydrated])')),

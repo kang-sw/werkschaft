@@ -41,8 +41,8 @@ function fixture(options: { frames?: boolean; gl?: boolean; pack?: boolean } = {
     clearTimeout(id) { timers.delete(id); },
     now: () => now,
   };
-  const registry = createGroundRegistry({ meadow: () => ({
-    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
+  const registry = createGroundRegistry({ pasture: () => ({
+    id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0, dispose() {},
     renderFrame(_camera, _sky, input) { if (input) inputs.push({ ...input }); return { drawCalls: 0, grassInstances: 0 }; },
     render() { return { drawCalls: 0, grassInstances: 0 }; },
@@ -51,7 +51,7 @@ function fixture(options: { frames?: boolean; gl?: boolean; pack?: boolean } = {
   function send(command: SceneryWorkerCommand) { runtime.receive(command); }
   function init(extra: Partial<Extract<SceneryWorkerCommand, { type: 'init' }>> = {}) {
     send({ type: 'init', canvas: canvas as unknown as OffscreenCanvas, width: 0, height: 0, dpr: 1, hidden: false, active: true,
-      weather: null, options: { groundId: 'meadow', reduced: false, shaderPack: null }, ...extra });
+      weather: null, options: { groundId: 'pasture', reduced: false, shaderPack: null }, ...extra });
   }
   return {
     canvas, replies, rafs, timers, contexts, send, init, inputs, calls: base.calls,
@@ -190,7 +190,7 @@ test('dispose releases the context, acknowledges, closes and ignores later comma
 test('static presentation resizes publish the final snapshot within the protocol interval with one draw', t => {
   t.mock.method(performance, 'now', () => 1000);
   const f = fixture();
-  f.init({ options: { groundId: 'meadow', reduced: true, shaderPack: null } });
+  f.init({ options: { groundId: 'pasture', reduced: true, shaderPack: null } });
   f.send({ type: 'presentation', presentation: { visible: true, width: 380, height: 190 } });
   for (let i = 1; i <= 200 && f.rafs.size; i++) f.frame(i * 200);
   assert.equal(f.lastSnapshot()!.looping, false, 'initial sky transition settled');

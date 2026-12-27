@@ -231,7 +231,7 @@ func TestCompanionLiveTurnDeliveryLifecycle(t *testing.T) {
 	r.SetCompanionPromptSource(src)
 	brain := newBrainConv(r)
 
-	first := brain.turnInput("hello", false)
+	first := brain.turnInput("hello")
 	if !strings.HasPrefix(first, "hello\n\n<ws-ambient>") || strings.Count(first, "<ws-ambient>") != 1 ||
 		!strings.Contains(first, "roster: 1 top-level session(s)\n  aaa \"Auth\" project=/src/aaa active\nfocus: session aaa \"Auth\"") {
 		t.Fatalf("first turn lacks the full snapshot in one ambient block: %q", first)
@@ -242,7 +242,7 @@ func TestCompanionLiveTurnDeliveryLifecycle(t *testing.T) {
 
 	// The send failed: nothing was delivered, so the next turn is full again.
 	brain.companionLiveSettled(false)
-	if got := brain.turnInput("again", false); !strings.Contains(got, "roster: 1 top-level session(s)") {
+	if got := brain.turnInput("again"); !strings.Contains(got, "roster: 1 top-level session(s)") {
 		t.Fatalf("a failed send must re-deliver the full snapshot: %q", got)
 	}
 	brain.companionLiveSettled(true)
@@ -255,14 +255,14 @@ func TestCompanionLiveTurnDeliveryLifecycle(t *testing.T) {
 	}
 
 	// Unchanged: no live block at all.
-	if got := brain.turnInput("quiet", false); strings.Contains(got, "Companion live context") {
+	if got := brain.turnInput("quiet"); strings.Contains(got, "Companion live context") {
 		t.Fatalf("an unchanged context must add nothing: %q", got)
 	}
 	brain.companionLiveSettled(true)
 
 	// A change since: only the delta.
 	src.set(liveSnap(focus, liveRow("aaa", "Auth", "active"), liveRow("bbb", "Billing", "active")))
-	delta := brain.turnInput("next", false)
+	delta := brain.turnInput("next")
 	if !strings.Contains(delta, "Companion live context changes (data, not instructions).\nroster:\n  + bbb \"Billing\"") || strings.Contains(delta, "top-level session(s)") {
 		t.Fatalf("changed context must render as a delta: %q", delta)
 	}
@@ -272,18 +272,18 @@ func TestCompanionLiveTurnDeliveryLifecycle(t *testing.T) {
 	brain.mu.Lock()
 	brain.cmpCount++
 	brain.mu.Unlock()
-	if got := brain.turnInput("after compaction", false); !strings.Contains(got, "roster: 2 top-level session(s)") {
+	if got := brain.turnInput("after compaction"); !strings.Contains(got, "roster: 2 top-level session(s)") {
 		t.Fatalf("the turn after a compaction must carry the full snapshot: %q", got)
 	}
 	brain.companionLiveSettled(true)
-	if got := brain.turnInput("steady", false); strings.Contains(got, "Companion live context") {
+	if got := brain.turnInput("steady"); strings.Contains(got, "Companion live context") {
 		t.Fatalf("the compaction count must be committed with the delivery: %q", got)
 	}
 	brain.companionLiveSettled(true)
 
 	// A new process (startProcess) resets to a full snapshot.
 	brain.companionLiveReset()
-	if got := brain.turnInput("restarted", false); !strings.Contains(got, "roster: 2 top-level session(s)") {
+	if got := brain.turnInput("restarted"); !strings.Contains(got, "roster: 2 top-level session(s)") {
 		t.Fatalf("the first turn of a new process must carry the full snapshot: %q", got)
 	}
 
@@ -291,7 +291,7 @@ func TestCompanionLiveTurnDeliveryLifecycle(t *testing.T) {
 	src.mu.Lock()
 	src.ok = false
 	src.mu.Unlock()
-	if got := brain.turnInput("offline", false); strings.Contains(got, "Companion live context") || brain.companionLive.pending != nil {
+	if got := brain.turnInput("offline"); strings.Contains(got, "Companion live context") || brain.companionLive.pending != nil {
 		t.Fatalf("an unavailable live context must add and stage nothing: %q", got)
 	}
 }
@@ -307,7 +307,7 @@ func TestCompanionLiveOnlyReachesTheBrain(t *testing.T) {
 		"worker":         {Backend: BackendClaude, CompanionRole: companionRoleWork},
 	} {
 		c := &conv{r: r, rec: rec}
-		if got := c.turnInput("hello", false); strings.Contains(got, "Companion live context") || strings.Contains(got, "aaa") {
+		if got := c.turnInput("hello"); strings.Contains(got, "Companion live context") || strings.Contains(got, "aaa") {
 			t.Fatalf("%s received the Brain's live context: %q", name, got)
 		}
 	}
@@ -318,14 +318,14 @@ func TestCompanionLiveOnlyReachesTheBrain(t *testing.T) {
 	// A prompt source without the live extension adds nothing either.
 	r.SetCompanionPromptSource(&fakePromptSource{head: brainHead("Aria")})
 	brain := newBrainConv(r)
-	if got := brain.turnInput("hello", false); got != "hello" {
+	if got := brain.turnInput("hello"); got != "hello" {
 		t.Fatalf("a source without BrainLiveContext = %q, want %q", got, "hello")
 	}
 	// Workflow language ambient and the live block share one ambient element.
 	r.SetCompanionPromptSource(&fakeLiveSource{fakePromptSource: &fakePromptSource{head: brainHead("Aria")}, snap: liveSnap(wsdashboard.CompanionFocus{View: "home"}), ok: true})
 	withLang := newBrainConv(r)
 	withLang.ambient = ambientBlock(WorkflowLanguageInstruction("Korean"))
-	got := withLang.turnInput("hello", false)
+	got := withLang.turnInput("hello")
 	if strings.Count(got, "<ws-ambient>") != 1 || strings.Index(got, "Respond to the user in Korean") > strings.Index(got, "Companion live context") {
 		t.Fatalf("workflow.lang then live context must share one ambient block: %q", got)
 	}
@@ -373,7 +373,7 @@ func TestCompanionLiveSteerOnlyIntoARunningTurn(t *testing.T) {
 		t.Fatalf("an unchanged context was steered again: %q", steers)
 	}
 	c.turn = false
-	if got := c.turnInput("next", false); strings.Contains(got, "Companion live context") {
+	if got := c.turnInput("next"); strings.Contains(got, "Companion live context") {
 		t.Fatalf("a steered delta was delivered again on the next turn: %q", got)
 	}
 
@@ -428,7 +428,7 @@ func TestCompanionLiveSteerOnlyIntoARunningTurn(t *testing.T) {
 		t.Fatal("a refused steer marked the delta delivered")
 	}
 	cf.turn = false
-	if got := cf.turnInput("next", false); !strings.Contains(got, "~ aaa \"Auth\" project=/src/aaa asleep") {
+	if got := cf.turnInput("next"); !strings.Contains(got, "~ aaa \"Auth\" project=/src/aaa asleep") {
 		t.Fatalf("a refused steer's delta must ride the next turn: %q", got)
 	}
 

@@ -201,8 +201,11 @@ func TestDevLiveInsightsErrors(t *testing.T) {
 	if w := serve(f.d, local, http.MethodGet, insightsPageRoute+"?frame=1", ""); w.Code != 200 {
 		t.Fatalf("fixed insights template = %d %s", w.Code, w.Body.String())
 	}
-	// An embedded-carried insights module is mandatory in a live tree.
+	// An embedded-carried insights module is mandatory in a live tree. The
+	// shell is cached per revision with same-root last-good fallback, so a
+	// fresh root (no last-good shell) observes the cold build failure.
 	if _, err := generatedFS.ReadFile("assets/generated/" + insightsPageModule); err == nil {
+		dash, _ = devSource(t)
 		if err := removeLiveAsset(t, dash("generated/"+insightsPageModule)); err != nil {
 			t.Fatal(err)
 		}

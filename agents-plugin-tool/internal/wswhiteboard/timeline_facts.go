@@ -115,11 +115,15 @@ func assembleTimeline(rows []timelineRow, facts timelineFacts, locClock func(str
 	return out
 }
 
+// appendTimelineRow merges consecutive fold rows into one run row: its
+// identity stays its first member's (system:<first entry>), so a live append
+// only extends the run. An owner-input header starts a new run.
 func appendTimelineRow(p *timelinePart, r timelineRow) {
 	if len(p.Rows) > 0 && len(r.Inputs) == 0 && len(r.Page.Runs) > 0 && len(r.Page.Runs[0].Systems) > 0 {
 		prev := &p.Rows[len(p.Rows)-1]
 		if len(prev.Page.Runs) > 0 && len(prev.Page.Runs[0].Systems) > 0 {
 			prev.Page.Runs[0].Systems = append(prev.Page.Runs[0].Systems, r.Page.Runs[0].Systems...)
+			prev.Members = append(prev.Members, r.Members...)
 			prev.Page.Count += r.Count()
 			prev.To = r.To
 			return

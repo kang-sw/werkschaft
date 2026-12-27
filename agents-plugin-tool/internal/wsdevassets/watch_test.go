@@ -12,12 +12,33 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+// replaceWatcher installs a fixture watcher. Its changed callback delivers a
+// clean publishing verdict for the mount, like a real watcher's edit.
 func replaceWatcher(t *testing.T, watcher func(*Root, func()) (watcherStop, error)) {
+	t.Helper()
+	replaceMountWatcher(t, func(m *watchMount) (watcherStop, error) {
+		return watcher(m.root, func() { m.deliver(verdict{seq: m.live.seq.Load(), publish: true}) })
+	})
+}
+
+func replaceMountWatcher(t *testing.T, watcher func(*watchMount) (watcherStop, error)) {
 	t.Helper()
 	Revert()
 	previous := newRootWatcher
 	newRootWatcher = watcher
 	t.Cleanup(func() { Revert(); newRootWatcher = previous })
+}
+
+// watchRootWith runs the real watcher loop for root outside any publication;
+// changed runs for every publishing verdict.
+func watchRootWith(root *Root, changed func(), native func(*Root, func()) (watcherStop, error)) (watcherStop, error) {
+	m := &watchMount{root: root, live: &liveState{}}
+	m.apply = func(v verdict) {
+		if v.publish {
+			changed()
+		}
+	}
+	return watchMountWith(m, native)
 }
 
 // closedStop is an already-complete watcher stop for fixtures.
@@ -59,8 +80,8 @@ func linkSource(t *testing.T, target, path string) {
 
 func TestLiveAssetWatcherNativeFailureFallsBack(t *testing.T) {
 	fault := errors.New("injected native watcher exhaustion")
-	replaceWatcher(t, func(root *Root, changed func()) (watcherStop, error) {
-		return watchRootWith(root, changed, func(*Root, func()) (watcherStop, error) { return nil, fault })
+	replaceMountWatcher(t, func(m *watchMount) (watcherStop, error) {
+		return watchMountWith(m, func(*Root, func()) (watcherStop, error) { return nil, fault })
 	})
 	root := openTree(t)
 	rel := filepath.Join(AssetDirs[0], "page.css")

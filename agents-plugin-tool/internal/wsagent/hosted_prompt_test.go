@@ -191,6 +191,7 @@ func TestPlaybookCommandTurnText(t *testing.T) {
 func TestHostedLeadPlaybookCommands(t *testing.T) {
 	t.Parallel()
 	h := newLeadHarness(t)
+	h.whiteboardDefault = true
 	setNativeLeadCompaction(t, h)
 	reg := h.opts.Backends[BackendClaude]
 	reg.Catalog, reg.PlaybookCommands = ClaudeCatalog(), true
@@ -240,16 +241,20 @@ func TestHostedLeadPlaybookCommands(t *testing.T) {
 	}
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)
+	if _, err := h.runner.SetWhiteboardOnly(id, false); err != nil {
+		t.Fatal(err)
+	}
+	one := h.envelope("one") + "\n\n" + ambientBlock(whiteboardFirstDirective)
 
 	h.sendCommand(id, "lead-run", "ticket-x")
 	run := playbookCommandTurn(wsinbox.Command{Name: "lead-run", Args: "ticket-x"}, "# Lead Run\nbody")
-	eventually(t, "the playbook turn", func() bool { return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), run}) })
+	eventually(t, "the playbook turn", func() bool { return slices.Equal(h.userInputs(holder), []string{one, run}) })
 	h.holders.out(holder, turnLines("sess-1", "u2", "ran")...)
 	h.idle(id)
 
 	h.sendCommand(id, "review", "")
 	pointer := playbookCommandTurn(wsinbox.Command{Name: "review"}, "")
-	eventually(t, "the pointer turn", func() bool { return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), run, pointer}) })
+	eventually(t, "the pointer turn", func() bool { return slices.Equal(h.userInputs(holder), []string{one, run, pointer}) })
 	h.holders.out(holder, turnLines("sess-1", "u3", "read")...)
 	h.idle(id)
 	if !strings.Contains(h.log.String(), "/review: playbook not rendered, the turn points at it: render broke") {
@@ -258,7 +263,7 @@ func TestHostedLeadPlaybookCommands(t *testing.T) {
 
 	h.sendCommand(id, "compact", "")
 	eventually(t, "the harness command", func() bool {
-		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), run, pointer, "/compact"})
+		return slices.Equal(h.userInputs(holder), []string{one, run, pointer, "/compact"})
 	})
 	h.holders.out(holder, turnLines("sess-1", "u4", "compacted")...)
 	h.idle(id)

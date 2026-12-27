@@ -217,18 +217,47 @@ type windowsDomain struct {
 	// IOCP watcher on owned domains (nil on peer domains opened via openDomain).
 	notices chan string
 
+	// peer marks domains attached by openDomain. Immutable after construction.
+	// A peer never retains a Job handle between calls: KILL_ON_JOB_CLOSE fires
+	// only when the LAST handle closes, so a long-lived observer (Lock.peers,
+	// the daemon projector) caching one would keep the owner's containment
+	// alive after the controller exits. Empty, fence, readUsage and
+	// JobProcessIDs open the named Job transiently under mu instead; only the
+	// FILETIME-verified SYNCHRONIZE process handle stays cached.
+	peer bool
+	// openJob overrides openNamedJob for peer transient opens (tests only).
+	openJob func(string) (windows.Handle, error)
+
 	mu               sync.Mutex
-	job              windows.Handle
+	job              windows.Handle // owned domains only; always 0 on peers
 	proc             windows.Handle
 	watcher          *jobEcoQoSWatcher
 	ecoQoSNotice     string
 	elasticQoSNotice string
-	jobGone          bool
-	jobErr           error
 	procDead         bool
 	procUnknown      bool
 	closed           bool
 	emptyProven      bool
+}
+
+// openPeerJobLocked opens the peer's named Job for the current call only.
+// gone reports ERROR_FILE_NOT_FOUND (no handle left anywhere), which is never
+// a death signal by itself. Callers hold mu, must close a non-zero handle
+// before releasing mu (fence: before returning), and must not store it.
+func (d *windowsDomain) openPeerJobLocked() (job windows.Handle, gone bool, err error) {
+	open := d.openJob
+	if open == nil {
+		open = openNamedJob
+	}
+	job, err = open(d.identity.Domain)
+	switch {
+	case err == nil:
+		return job, false, nil
+	case errors.Is(err, windows.ERROR_FILE_NOT_FOUND):
+		return 0, true, nil
+	default:
+		return 0, false, err
+	}
 }
 
 // Notices returns the domain's asynchronous notice channel (nil for peer
@@ -410,8 +439,9 @@ func startDomainWithOptions(cmd *exec.Cmd, id string, opts StartDomainOptions) (
 	return d, strings.Join(notices, "; "), nil
 }
 
-// openDomain attaches to an existing peer's named Global Job Object and opens a
-// SYNCHRONIZE handle to its supervisor verified by exact raw FILETIME match.
+// openDomain attaches to an existing peer's named Global Job Object identity and
+// opens a SYNCHRONIZE handle to its supervisor verified by exact raw FILETIME
+// match. The Job itself is opened only transiently per call (see peer).
 func openDomain(identity Identity) (Domain, error) {
 	if identity.PID <= 0 || identity.Start == 0 || identity.Domain == "" {
 		return nil, fmt.Errorf("%w: incomplete Windows identity", ErrProtocol)
@@ -420,17 +450,7 @@ func openDomain(identity Identity) (Domain, error) {
 		return nil, err
 	}
 
-	d := &windowsDomain{identity: identity}
-
-	job, err := openNamedJob(identity.Domain)
-	switch {
-	case err == nil:
-		d.job = job
-	case errors.Is(err, windows.ERROR_FILE_NOT_FOUND):
-		d.jobGone = true
-	default:
-		d.jobErr = err
-	}
+	d := &windowsDomain{identity: identity, peer: true}
 
 	proc, err := windows.OpenProcess(
 		windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE,
@@ -500,29 +520,42 @@ func (d *windowsDomain) Empty() (bool, error) {
 	if d.closed {
 		return false, os.ErrClosed
 	}
-	if d.job != 0 {
-		active, err := jobActiveProcesses(d.job)
+	job := d.job
+	if d.peer {
+		h, gone, err := d.openPeerJobLocked()
 		if err != nil {
 			return false, err
 		}
-		return active == 0, nil
+		if gone {
+			// Fail closed: a vanished Job proves nothing until the cached
+			// FILETIME-verified process handle proves the supervisor exited.
+			if d.probeLocked() == Dead {
+				d.emptyProven = true
+				return true, nil
+			}
+			return false, ErrDomainNotEmpty
+		}
+		defer windows.CloseHandle(h)
+		job = h
 	}
-	if d.jobErr != nil {
-		return false, d.jobErr
+	if job == 0 {
+		return false, ErrDomainNotEmpty
 	}
-	if d.jobGone && d.probeLocked() == Dead {
-		d.emptyProven = true
-		return true, nil
+	active, err := jobActiveProcesses(job)
+	if err != nil {
+		return false, err
 	}
-	return false, ErrDomainNotEmpty
+	return active == 0, nil
 }
 
 func (d *windowsDomain) Fence(ctx context.Context) error {
-	return d.fence(ctx, windows.TerminateJobObject, d.Empty)
+	return d.fence(ctx, windows.TerminateJobObject, nil)
 }
 
 // fence keeps the kernel operations injectable so both rundown orderings can
 // be exercised deterministically without changing process identity state.
+// A nil emptyJob checks the handle that was terminated: Empty on owned
+// domains, the call's single transient Job handle on peers.
 func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle, uint32) error, emptyJob func() (bool, error)) (result error) {
 	defer func() { result = classifyAccessDenied(result) }()
 	if ctx == nil {
@@ -533,27 +566,49 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 		d.mu.Unlock()
 		return os.ErrClosed
 	}
-	if d.job == 0 {
-		jobErr := d.jobErr
-		jobGone := d.jobGone
-		live := d.probeLocked()
-		// Latch emptyProven only on proven exit (mirroring Darwin/Linux proveEmpty)
-		// so a late Lease.ReleaseContext after Close reuses the proof.
-		if jobErr == nil && jobGone && live == Dead {
-			d.emptyProven = true
+	job := d.job
+	jobGone := false
+	if d.peer {
+		// Hold ONE transient handle across terminate and the whole drain loop:
+		// once the owner is gone it is the last handle, so reopening per tick
+		// could race the Job's destruction between ticks.
+		var openErr error
+		job, jobGone, openErr = d.openPeerJobLocked()
+		if openErr != nil {
+			d.mu.Unlock()
+			return openErr
 		}
+		if job != 0 {
+			defer func() {
+				d.mu.Lock()
+				_ = windows.CloseHandle(job)
+				d.mu.Unlock()
+			}()
+		}
+	} else if job == 0 {
 		d.mu.Unlock()
-		if jobErr != nil {
-			return jobErr
-		}
-		if jobGone && live == Dead {
-			_ = d.stopWatcher()
-			return nil
-		}
 		return fmt.Errorf("wslock: cannot fence domain %s without job handle: %w", d.identity.Domain, ErrDomainNotEmpty)
 	}
-	termErr := terminate(d.job, 1)
+	var termErr error
+	if job != 0 {
+		termErr = terminate(job, 1)
+	}
 	d.mu.Unlock()
+
+	if emptyJob == nil {
+		emptyJob = d.Empty
+		if d.peer {
+			emptyJob = func() (bool, error) { return d.peerFenceEmpty(job) }
+		}
+	}
+	// A peer whose Job already vanished stays pending (never an error) until
+	// the cached process handle proves exit; on ctx expiry name that state.
+	pending := func(err error) error {
+		if !jobGone {
+			return err
+		}
+		return fmt.Errorf("wslock: domain %s job is gone but supervisor exit is unproven: %w", d.identity.Domain, errors.Join(ErrDomainNotEmpty, err))
+	}
 
 	if termErr != nil {
 		empty, emptyErr := emptyJob()
@@ -568,7 +623,7 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return pending(err)
 		}
 		empty, err := emptyJob()
 		if err != nil {
@@ -605,10 +660,31 @@ func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return pending(ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+// peerFenceEmpty checks emptiness on fence's transient peer handle (0 when the
+// Job was already gone at fence entry, which stays pending until exit).
+func (d *windowsDomain) peerFenceEmpty(job windows.Handle) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.emptyProven {
+		return true, nil
+	}
+	if d.closed {
+		return false, os.ErrClosed
+	}
+	if job == 0 {
+		return d.probeLocked() == Dead, nil
+	}
+	active, err := jobActiveProcesses(job)
+	if err != nil {
+		return false, err
+	}
+	return active == 0, nil
 }
 
 func (d *windowsDomain) Close() error {

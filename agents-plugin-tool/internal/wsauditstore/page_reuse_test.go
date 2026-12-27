@@ -53,7 +53,7 @@ func testPageContextReuseBudget(t *testing.T, cap int, fits bool) {
 	}
 	// Calibrate the inspect reader site without publishing segment metadata.
 	before := wsstate.FileIOCounters()
-	if err := s.inspectArchive(context.Background(), archive, func(readMetadata, recordRef) (bool, error) { return true, nil }); err != nil {
+	if err := s.inspectArchive(context.Background(), archive, nil, func(readMetadata, recordRef) (bool, error) { return true, nil }); err != nil {
 		t.Fatal(err)
 	}
 	baseline := wsstate.FileIOCounters()

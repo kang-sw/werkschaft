@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -51,11 +52,7 @@ func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_VARIANTS_QA_SHOTS must be absolute")
 	}
-	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			t.Setenv("PLAYWRIGHT_BROWSERS_PATH", filepath.Join(home, "Library", "Caches", "ms-playwright"))
-		}
-	}
+	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	cfgHome := t.TempDir()
 	t.Setenv("HOME", home)
@@ -126,6 +123,19 @@ func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
 		o.WorkspacesFile = wsFile
 	})
 	bindTestAlertHistory(t, f.d)
+	// The dashboard shell reads the lock projection on load; without a bound
+	// lock service /api/locks answers 503.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f.d.SetLockService(wakeLockService{projection})
 	now := time.Now()
 	for i := 1; i <= 3; i++ {
 		rid := fmt.Sprintf("alpha%02d", i)

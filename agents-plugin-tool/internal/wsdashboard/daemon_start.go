@@ -315,6 +315,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		mailWake:                   opts.MailWake,
 		commitProvenance:           opts.CommitProvenance,
 		tracker:                    opts.Tracker,
+		rationaleCorpusCache:       opts.RationaleCorpusCache,
 		broker:                     newBroker(stats),
 		stats:                      stats,
 		refreshInterval:            opts.refreshInterval,
@@ -351,6 +352,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		clipboard:                  opts.clipboard,
 		hireWake:                   make(chan struct{}, 1),
 		hireDone:                   make(chan struct{}),
+		httpAuthProposals:          httpAuthProposalQueue{wake: make(chan struct{}, 1), done: make(chan struct{})},
 		meta:                       metaStore,
 		metaSnap:                   metaSnap,
 		screenshotPlaywrightModule: opts.ScreenshotPlaywrightModule,
@@ -441,6 +443,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		d.planUsage.seedSlots()
 		startPricing(d.planUsage)
 	}
+	// One HTTP auth service per daemon, bound to the port actually listening.
+	// d.credentials is already a nil interface without a store.
+	d.httpAuth = newDaemonHTTPAuth(opts.Dir, listener.Addr().(*net.TCPAddr).Port, d.credentials, opts.Agents)
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
 	if hooks.afterStartupResources != nil {
@@ -759,6 +764,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 			d.gcDone = make(chan struct{})
 		}
 	}
+	// The development-build Go cache pruner publishes its done channel here
+	// for the same reason; release builds compile this to nothing.
+	d.prepareDevGoCache(opts.Dir, opts.devGoCache)
 	// The rationale cache warm-up's join channel and cancel likewise exist
 	// before Serve; it only waits (initial refresh, then the post-boot delay)
 	// before any git, so it never delays startup or InitialRefreshDone.
@@ -776,6 +784,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		audit = s.Counters
 	}
 	d.selfMetrics = newSelfMetricsManager(wsostelemetry.NewSelfCollector(), audit, realLockMetricsClock())
+	if opts.Pprof {
+		d.selfMetrics.capture = newSelfMetricsCapture(d.selfMetrics, opts.Dir, opts.Version, opts.BuildTime, opts.ProfileCalls, logw)
+	}
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(d.log, "dashboard: serve: %v\n", err)
@@ -783,6 +794,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		}
 	}()
 	go d.hireLoop()
+	go d.httpAuthProposalLoop()
 	go d.lockMetrics.run(d.stop)
 	go d.selfMetrics.run(d.stop)
 	if d.index != nil {
@@ -797,6 +809,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	if gcCfg != nil {
 		go d.cacheGCLoop(*gcCfg)
 	}
+	d.startDevGoCache()
 	// The holder scans start only now, under the single-instance lock: a
 	// predecessor has let go of its holders before this daemon attaches.
 	if d.holders != nil {

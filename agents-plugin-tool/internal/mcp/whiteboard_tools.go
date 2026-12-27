@@ -254,9 +254,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			}
 		}
 	}
+	// applyRoot is the board's project root, captured under the apply lock
+	// so the post-apply lease lookup needs no lock of its own.
+	var applyRoot string
 	batch := whiteboardBatch{
 		commands: commands,
 		env: func(rec *sessionRecord) wswhiteboard.Env {
+			applyRoot = rec.Root
 			env := wswhiteboard.Env{
 				Now:            time.Now(),
 				RelatableAgent: s.relatableAgent(key),
@@ -265,10 +269,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 				SourceRoot:         rec.Root,
 				ResolvePanelSource: sourceResolver,
 				ResolveChartSource: s.chartSourceResolver(rec.Root, chartResolver),
+				Tickets:            &whiteboardTickets{root: rec.Root},
 			}
 			if sublead != nil && !sidecar {
 				env.StatusAuthor = sublead.author
 			}
+			// A private routed execution has no completion the lead reads.
+			env.SkipLeadNudges = sidecar && update.execution.route != nil
 			return env
 		},
 	}
@@ -287,6 +294,13 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	outcome, problems, err := s.sessions.applyWhiteboardObserved(key, batch, &observed)
 	if sidecar {
 		err = update.finish(outcome, observed.Committed, problems, err)
+	}
+	// The lease view behind waiting_ready_unstarted costs local git reads,
+	// so it runs here, after every session, board and request lock is
+	// released, and only for a response that prints the warning (a sub-lead
+	// status write's result never carries Info).
+	if observed.Committed && err == nil && (sublead == nil || sidecar) {
+		s.appendWaitingReadyWarning(&outcome, applyRoot)
 	}
 	// The board commit and conversation projection are separate. Project
 	// accepted commands once; board recovery never recreates ring entries.
@@ -318,7 +332,7 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		text := fmt.Sprintf("%s: %v\n", tool, err)
 		if observed.Committed {
-			text += whiteboardAcceptedResult(outcome)
+			text += whiteboardCommittedErrorResult(outcome, sublead == nil)
 		}
 		for _, problem := range problems {
 			text += "- " + problem + "\n"
@@ -336,6 +350,11 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	}
 	if sidecar {
 		sb.WriteString(whiteboardAcceptedResult(outcome))
+		// Structural warnings only, for the executor to relay; the stale
+		// and transition nudges stay lead-only.
+		for _, line := range outcome.StructuralWarnings {
+			sb.WriteString("info: " + line + "\n")
+		}
 		sb.WriteString(whiteboardHeldPatchInfo(outcome.HeldPatches))
 		if len(problems) != 0 {
 			return toolErrorTextResponse(id, sb.String()+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
@@ -457,6 +476,17 @@ func whiteboardAcceptedResult(out wswhiteboard.Outcome) string {
 	return text
 }
 
+// whiteboardCommittedErrorResult is the accepted part of an error result for a
+// batch that did commit. The direct lead also gets the info line, whose nudges
+// are not repeated later; a sub-lead or executor result never carries it.
+func whiteboardCommittedErrorResult(out wswhiteboard.Outcome, directLead bool) string {
+	text := whiteboardAcceptedResult(out)
+	if directLead && out.Info != "" {
+		text += "info: " + out.Info + "\n"
+	}
+	return text
+}
+
 // whiteboardAppliedInfo accompanies committed, successfully published updates.
 const whiteboardAppliedInfo = "info: applied to the whiteboard; the user sees this content there. In whiteboard mode, do not repeat or summarize it in the conversation; write there only what the board does not carry."
 
@@ -500,7 +530,7 @@ func (s *Server) whiteboardQueryResponse(ctx context.Context, id json.RawMessage
 			payload = flat
 		}
 	}
-	var opts wswhiteboard.QueryOptions
+	opts := wswhiteboard.QueryOptions{Snoozes: rec.boardSnoozes}
 	budget, inDo := wsdo.CallBudgetFrom(ctx)
 	if inDo {
 		opts.MaxBytesCeiling = budget.Max()

@@ -101,6 +101,9 @@ type inlinePlaybookRender struct {
 	topLevelLead    bool
 	boardPlaybook   string // only the two dedicated board handlers set this
 	group           string // explicit tier group from the spec; "" keeps the playbook's role
+	// callerPlaybook is the spawning holder's own playbook stem ("" for a
+	// lead); a holder of the same scoped playbook only renders leaves.
+	callerPlaybook string
 }
 
 // groupRecommendedTier is roleRecommendedTier with an explicit tier group: a
@@ -179,7 +182,7 @@ func (s *Server) renderInlinePlaybook(caller wsagent.AgentCaller, ref wsagent.Ag
 		}
 	}
 	entry, found := s.lookupSession(key)
-	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead(), boardPlaybook: boardPlaybook}
+	inline := inlinePlaybookRender{resolve: resolve, group: ref.Group, topLevelLead: found && entry.isTopLevelLead(), boardPlaybook: boardPlaybook, callerPlaybook: caller.HolderPlaybook()}
 	body, _, err := renderPlaybookBodyForCaller(s, key, profile, resources, ref.Stem, context,
 		caller.Config, "", "", lang.Value, overrides, ref.Size, false, &inline)
 	if err != nil {

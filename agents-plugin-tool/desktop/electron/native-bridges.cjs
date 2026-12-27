@@ -8,7 +8,7 @@
 //
 // installNativeBridges({ ipcMain, isDashboardSender, getMainWindow, runtime,
 //   updater, cards, speech, audioDuck, Notification, clipboard, shell, dialog,
-//   nativeImage, app, platform, aumid, paths, log, timers,
+//   nativeImage, ClipboardItem, app, platform, aumid, paths, log, timers,
 //   getWindows, getCards, screen, onTheme?, replaceDaemon?, now?, fs?, iconPath? })
 //   -> { dispose(), camera, speechTeardown(reason), audioDuckRestore(reason), notifier, capturer, dragger }
 
@@ -69,7 +69,7 @@ function installNativeBridges(options = {}) {
   const {
     ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, isCaptureSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
     Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
-    nativeImage, onTheme, replaceDaemon, now, fs, iconPath, traceCapture,
+    nativeImage, ClipboardItem, onTheme, replaceDaemon, now, fs, iconPath, traceCapture,
   } = options;
   if (!ipcMain || typeof isDashboardSender !== 'function') throw new TypeError('installNativeBridges needs ipcMain and isDashboardSender');
   const say = logger(log);
@@ -190,11 +190,12 @@ function installNativeBridges(options = {}) {
   // and replies from the exact collecting frame may come from a secondary.
   const camera = createWindowCamera({
     mainWindow, pinned, platform, timers, screen: options.screen, getCards: options.getCards,
-    getWindows: options.getWindows, isTracked: isCaptureSender,
+    getWindows: options.getWindows, isTracked: isCaptureSender, clipboard, nativeImage, ClipboardItem,
   });
   handle(DASHBOARD.CAMERA_LIST, () => [], camera.list);
   handle(DASHBOARD.CAMERA_ARM, false, camera.arm);
   handle(DASHBOARD.CAMERA_CAPTURE, false, camera.capture);
+  handle(DASHBOARD.CAMERA_COPY, () => ({ ok: false, code: 'unavailable' }), camera.copy);
   on(DASHBOARD.CAMERA_CANCEL, camera.cancel);
   subscribe(ipcMain, DASHBOARD.CAMERA_READY, camera.ready);
   subscribe(ipcMain, DASHBOARD.CAMERA_PREPARED, camera.prepared);

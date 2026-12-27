@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -21,7 +22,38 @@ const (
 	shardWakeJitterMin = 10 * time.Millisecond
 	shardWakeJitterMax = 50 * time.Millisecond
 	maxShardSlotGates  = 1024
+
+	shardRoleLead   = "lead"
+	shardRoleWorker = "worker"
 )
+
+// shardRole classifies a shared-host launch as lead only when StartSpec.Lead is
+// set; any unclassified launch defaults to worker so accidental authority fails
+// closed.
+func shardRole(spec StartSpec) string {
+	if spec.Lead != nil {
+		return shardRoleLead
+	}
+	return shardRoleWorker
+}
+
+// shardRoleEnv strips any case-variant worker marker and appends
+// WS_MCP_WORKER=1 for non-lead shards. Call after the host's scrub and before
+// hashing the shard profile so lead shards never inherit the marker.
+func shardRoleEnv(env []string, role string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, wsharnessenv.WorkerMarker) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if role != shardRoleLead {
+		out = append(out, wsharnessenv.WorkerMarker+"=1")
+	}
+	return out
+}
 
 type shardGateEntry struct {
 	sem  chan struct{}
@@ -51,17 +83,18 @@ type shardProfileDrainer interface {
 }
 
 // Track only enabled launches. The root scopes change detection, never
-// sharing. An always-off repo must not recycle another repo's pool.
+// sharing. An always-off repo must not recycle another repo's pool. Each role
+// has its own entry, so lead and worker launches never drain each other.
 type shardProfiles struct {
 	mu     sync.Mutex
 	active map[[32]byte]string
 }
 
-func (p *shardProfiles) observe(host wsholder.ShardHost, root, harness, slot, profile string) {
+func (p *shardProfiles) observe(host wsholder.ShardHost, root, harness, slot, role, profile string) {
 	if p == nil {
 		return
 	}
-	k := sha256.Sum256([]byte(harness + "\x00" + slot + "\x00" + root))
+	k := shardProfileKey(harness, slot, root, role)
 	p.mu.Lock()
 	previous := p.active[k]
 	if profile == "" {
@@ -91,7 +124,50 @@ func (p *shardProfiles) observe(host wsholder.ShardHost, root, harness, slot, pr
 	}
 }
 
-func shardProfile(argv []string, slotHome string, env []string) string {
+// clearRoles forgets both roles' profiles for a root that stopped sharing and
+// drains whatever they had launched.
+func (p *shardProfiles) clearRoles(host wsholder.ShardHost, root, harness, slot string) {
+	if p == nil {
+		return
+	}
+	var previous []string
+	p.mu.Lock()
+	for _, role := range []string{shardRoleLead, shardRoleWorker} {
+		k := shardProfileKey(harness, slot, root, role)
+		if profile := p.active[k]; profile != "" {
+			previous = append(previous, profile)
+			delete(p.active, k)
+		}
+	}
+	p.mu.Unlock()
+	if len(previous) == 0 {
+		return
+	}
+	if d, ok := host.(shardProfileDrainer); ok {
+		for _, profile := range previous {
+			d.DrainShardProfile(harness, slot, profile)
+		}
+	} else {
+		// A slot-wide drain covers both roles.
+		host.DrainShards(harness, slot, 0)
+	}
+}
+
+// normalizeShardRole treats any role other than lead as worker.
+func normalizeShardRole(role string) string {
+	if role != shardRoleLead {
+		return shardRoleWorker
+	}
+	return role
+}
+
+func shardProfileKey(harness, slot, root, role string) [32]byte {
+	return sha256.Sum256([]byte(harness + "\x00" + slot + "\x00" + root + "\x00" + normalizeShardRole(role)))
+}
+
+// shardProfile digests a shared launch. The role is an explicit input so lead
+// and worker shards stay apart even if the environments were ever equal.
+func shardProfile(role string, argv []string, slotHome string, env []string) string {
 	envMap := make(map[string]string, len(env))
 	for _, kv := range env {
 		name, val, ok := strings.Cut(kv, "=")
@@ -126,6 +202,7 @@ func shardProfile(argv []string, slotHome string, env []string) string {
 		}
 	}
 
+	writeLenString(normalizeShardRole(role))
 	writeLenStringSlice(argv)
 	writeLenString(slotHome)
 	writeLenStringSlice(sortedEnv)

@@ -48,7 +48,9 @@ func insightsPageAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
 // insightsPageShell is everything a page request needs except the per-request
 // language, theme and nonce: the parsed template, the inlined stylesheet and
 // the module URL. Built once from embedded assets (RAM), so a page request
-// touches no file; with dev assets on it is rebuilt per request instead.
+// touches no file; with dev assets on it is built once per source revision
+// (liveInsightsShells), so a held tree serves its last-good shell or a hold
+// error.
 type insightsPageShell struct {
 	tmpl      *template.Template
 	css       template.CSS
@@ -57,11 +59,17 @@ type insightsPageShell struct {
 
 var insightsPageShellOnce = sync.OnceValues(func() (insightsPageShell, error) { return loadInsightsPageShellFor(wsdevassets.Embedded()) })
 
+// liveInsightsShells is registered in devassets.go. The shell is immutable
+// once built, so every request of a revision shares it.
+var liveInsightsShells wsdevassets.Cache[insightsPageShell]
+
 func insightsShell() (insightsPageShell, error) { return insightsShellFor(wsdevassets.Current()) }
 
 func insightsShellFor(snap *wsdevassets.Snapshot) (insightsPageShell, error) {
 	if snap.Root != nil {
-		return loadInsightsPageShellFor(snap)
+		return liveInsightsShells.Load(snap, func() (insightsPageShell, error) {
+			return loadInsightsPageShellFor(snap)
+		}, liveBuildReporter(snap))
 	}
 	return insightsPageShellOnce()
 }

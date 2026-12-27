@@ -309,12 +309,12 @@ func TestReadOnlyEnvironmentIsAllowlisted(t *testing.T) {
 	got := strings.Join(readOnlyEnvironment(in), "\n")
 	for _, bad := range []string{"BASH_ENV", "ENV=", "GIT_EXTERNAL_DIFF", "less", "LD_PRELOAD", "DYLD_", "WS_MCP", "FOO", "core.pager", "GIT_CONFIG_COUNT=3", "GIT_CONFIG_GLOBAL", "RIPGREP_CONFIG_PATH", "ripgrep_config_path"} {
 		if strings.Contains(got, bad) {
-			t.Errorf("environment keeps %s:\n%s", bad, got)
+			t.Errorf("environment keeps %s", bad)
 		}
 	}
 	for _, want := range []string{"GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=diff.autoRefreshIndex", "GIT_CONFIG_VALUE_0=false", "GIT_CONFIG_KEY_1=log.diffMerges", "GIT_CONFIG_VALUE_1=separate", "PATH=/bin", "HOME=/h", "LC_ALL=C", "LANG=C", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "PAGER=cat"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("environment lacks %s:\n%s", want, got)
+			t.Errorf("environment lacks %s", want)
 		}
 	}
 }

@@ -55,7 +55,9 @@ func TestBand3BoardWidthDoesNotLeakBrowser(t *testing.T) {
 		o.Port = 0
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
+		o.Config, _ = workflowModeTestBackend(t)
 	})
+	bindGalleryShellServices(t, f.d)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/band3-boardw.browser.cjs", f.base, shots).CombinedOutput()

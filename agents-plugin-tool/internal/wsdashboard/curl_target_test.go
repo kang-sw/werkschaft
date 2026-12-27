@@ -8,10 +8,9 @@ func TestCurlTargetValidation(t *testing.T) {
 		"https://example.test/#frag", "https://example.test/#", "https://example.test./a", "https://example..test/a",
 		"https://-bad.test/a", "https://bad_.test/a", "https://[example.test]/a", "http://host:/", "http://host:0/",
 		"http://host:65536/", "http://host:bad/", "http://host%2fexample/", "http://host\\evil/a", "https:///a",
-		"http://openrouter.ai/a", "https://openrouter.ai:444/a", "https://openrouter:8443/a",
 	} {
 		t.Run(raw, func(t *testing.T) {
-			if _, _, err := curlTarget(CurlRequest{URL: raw}); err == nil {
+			if _, err := curlTarget(CurlRequest{URL: raw}); err == nil {
 				t.Fatalf("accepted invalid target %q", raw)
 			}
 		})
@@ -24,28 +23,34 @@ func TestCurlTargetValidation(t *testing.T) {
 		{Domain: "example.test", Path: "https://evil.test"},
 		{Domain: "example.test"},
 	} {
-		if _, _, err := curlTarget(req); err == nil {
+		if _, err := curlTarget(req); err == nil {
 			t.Fatalf("accepted invalid forms %+v", req)
 		}
 	}
-	for _, req := range []CurlRequest{
-		{Domain: "openrouter", Path: "/api/v1/models?x=1"},
-		{Domain: "OPENROUTER.AI", Path: "/api/v1/credits"},
-		{URL: "https://OPENROUTER.AI:443/api/v1/models"},
+	// The domain+path form builds https; aliases and managed hosts are left
+	// for the HTTP auth service (TestCurlManaged*).
+	for _, tc := range []struct {
+		req  CurlRequest
+		want string
+	}{
+		{CurlRequest{Domain: "openrouter", Path: "/api/v1/models?x=1"}, "https://openrouter/api/v1/models?x=1"},
+		{CurlRequest{Domain: "OPENROUTER.AI", Path: "/api/v1/credits"}, "https://OPENROUTER.AI/api/v1/credits"},
+		{CurlRequest{URL: "https://OPENROUTER.AI:443/api/v1/models"}, "https://OPENROUTER.AI:443/api/v1/models"},
+		{CurlRequest{Domain: "jira", Path: "/rest/api/2/issue"}, "https://jira/rest/api/2/issue"},
+		{CurlRequest{URL: "http://127.0.0.1:8080/a"}, "http://127.0.0.1:8080/a"},
+		{CurlRequest{URL: "http://[::1]:8080/a"}, "http://[::1]:8080/a"},
+		{CurlRequest{URL: "http://[::ffff:127.0.0.1]:8080/a"}, "http://[::ffff:127.0.0.1]:8080/a"},
+		{CurlRequest{URL: "http://[fe80::1%25en0]:8080/a"}, "http://[fe80::1%25en0]:8080/a"},
+		{CurlRequest{URL: "http://192.168.0.1/a"}, "http://192.168.0.1/a"},
+		{CurlRequest{URL: "https://openrouter.ai.evil.test/a"}, "https://openrouter.ai.evil.test/a"},
+		{CurlRequest{URL: "https://example.test/path?x=y"}, "https://example.test/path?x=y"},
+		{CurlRequest{URL: "https://openrouter.ai:444/a"}, "https://openrouter.ai:444/a"},
+		{CurlRequest{URL: "http://openrouter.ai/a"}, "http://openrouter.ai/a"},
+		{CurlRequest{URL: "https://openrouter:8443/a"}, "https://openrouter:8443/a"},
 	} {
-		u, managed, err := curlTarget(req)
-		if err != nil || managed == nil || u.Host != "openrouter.ai" {
-			t.Fatalf("managed target = %v, %+v, %v", u, managed, err)
-		}
-	}
-	for _, raw := range []string{
-		"http://127.0.0.1:8080/a", "http://[::1]:8080/a", "http://[::ffff:127.0.0.1]:8080/a",
-		"http://[fe80::1%25en0]:8080/a", "http://192.168.0.1/a", "https://openrouter.ai.evil.test/a",
-		"https://example.test/path?x=y",
-	} {
-		u, managed, err := curlTarget(CurlRequest{URL: raw})
-		if err != nil || managed != nil {
-			t.Fatalf("ordinary target = %v, %+v, %v", u, managed, err)
+		u, err := curlTarget(tc.req)
+		if err != nil || u.String() != tc.want {
+			t.Fatalf("target %+v = %v, %v; want %s", tc.req, u, err, tc.want)
 		}
 	}
 }

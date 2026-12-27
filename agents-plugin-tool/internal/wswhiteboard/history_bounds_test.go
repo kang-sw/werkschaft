@@ -89,7 +89,10 @@ func TestHistoryTailSpansRandomDifferential(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					row := `class="timeline-row" data-row="` + lastID + `"`
+					// The row folds into the live tail's run ((8405)), which
+					// takes the current agent line's identity; its entry
+					// article still renders inside the run.
+					row := `data-entry="` + lastID + `"`
 					if len(fragments) != 1 || !strings.Contains(string(fragments[0].HTML), row) {
 						t.Fatalf("cap %d: newest renderable .timeline-row %s missing from lazy tail", cap, lastID)
 					}
@@ -134,7 +137,7 @@ func TestHistoryGapSpanBoundsItemOnly(t *testing.T) {
 }
 
 func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
-	for _, format := range []int{1, 2, 3, 4, 5, 6} {
+	for _, format := range []int{1, 2, 3, 4, 5, 6, 7} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			s := displayDBFixture(true)
 			dir := createDisplayDB(t, s)
@@ -162,7 +165,7 @@ func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
 			if err := b.db.QueryRow("SELECT payload FROM display_summary WHERE topic_dir='$stamp'").Scan(&payload); err != nil {
 				t.Fatal(err)
 			}
-			if err := json.Unmarshal(payload, &stamp); err != nil || stamp.Format != 7 {
+			if err := json.Unmarshal(payload, &stamp); err != nil || stamp.Format != summaryFormat {
 				t.Fatalf("rebuilt stamp %+v: %v", stamp, err)
 			}
 			after, err := b.ExportArchive()

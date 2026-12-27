@@ -148,6 +148,9 @@ func edgeLanded(edge BlockedByEdge, prereq TicketInfo, found bool) (bool, string
 		return true, ""
 	}
 	if edge.Phase == 0 {
+		if prereq.Status == ".dropped" {
+			return false, fmt.Sprintf("blocked-by prerequisite %s is in .dropped/ (dropped, will never land); repoint or remove this ticket's blocked-by: edge, or drop/re-scope this dependent ticket", edge.Stem)
+		}
 		return false, fmt.Sprintf("blocked-by prerequisite %s is in %s/, not .done/", edge.Stem, prereq.Status)
 	}
 	present, result := phaseResultPresent(prereq.Phases, edge.Phase)

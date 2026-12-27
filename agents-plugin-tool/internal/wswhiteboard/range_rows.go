@@ -217,24 +217,15 @@ func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
 		}
 	}
 	t.PanelRecaps, t.Stream, t.Older = streamViewFacts(doc, t.Closed, in.Location, settled, f.Stream)
-	// Expansion is board-wide within the topic's current panel set, never
-	// relative to which of those panels happened to be in this slice.
-	var latest []string
-	for _, panel := range f.Stream.Panels {
-		latest = append(latest, panel.Latest.ID)
-	}
-	slices.SortFunc(latest, func(a, b string) int { return folderNumber(a, "e") - folderNumber(b, "e") })
-	expanded := map[string]bool{}
-	for _, id := range latest[max(0, len(latest)-3):] {
-		expanded[id] = !t.Closed
-	}
+	// streamViewFacts already opened every latest panel version of an open
+	// topic from the whole-history panel facts ((8291)), so a slice agrees
+	// with the full view.
 	filter := func(page EntryPage) EntryPage {
 		out := EntryPage{}
 		for _, e := range timelineEntries(page) {
 			if e.Kind == "item" || !wanted[e.ID] {
 				continue
 			}
-			e.Open = expanded[e.ID]
 			out.Count++
 			out.Runs = append(out.Runs, EntryRun{Entry: e})
 		}

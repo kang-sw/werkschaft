@@ -27,6 +27,13 @@ type PlaybookMeta struct {
 	Kind string
 	// Delegates indicates whether this playbook delegates to a sub-agent.
 	Delegates bool
+	// DelegateScope is the bounded one-depth sub-delegation scope declared
+	// by the additive delegate-min-tier and delegate-target frontmatter keys;
+	// nil unless both are well-formed. It never sets Delegates: a scoped
+	// playbook keeps `delegates: false`, which older binaries read as
+	// leaf-only (T0). The renderer and the runner's admission decide when a
+	// render actually delegates.
+	DelegateScope *DelegateScope
 	// Mailbox allows mailbox tools; omitted frontmatter defaults to true.
 	Mailbox bool
 	// NoRepoContext suppresses ambient repository context (worker notes and
@@ -49,6 +56,11 @@ type PlaybookMeta struct {
 	// TierParent is the role node's packaged default pointer (frontmatter
 	// tier-parent), such as implement:*. Meaningful only with TierRole.
 	TierParent string
+	// TierHidden (frontmatter tier-hidden: true) keeps the TierRole node in
+	// the routing graph for resolution, validation and render routing while
+	// tier discovery listings omit it, as for a deprecated redirect playbook.
+	// Meaningful only with TierRole; omitted frontmatter defaults to false.
+	TierHidden bool
 	// Includes is the ordered list of bare text-dep names to auto-include.
 	Includes []string
 	// Modes is the declared workflow-mode visibility from a YAML block-list
@@ -61,6 +73,16 @@ type PlaybookMeta struct {
 	// Extra holds any additional frontmatter fields not covered above, plus
 	// the raw `modes` value (see Modes) for legacy readers.
 	Extra map[string]any
+}
+
+// DelegateScope bounds a leaf playbook's sub-delegation: a render whose
+// resolved size is at least MinTier may spawn only Target children.
+type DelegateScope struct {
+	// MinTier is the smallest resolved size (small|medium|large|xlarge)
+	// whose render may delegate.
+	MinTier string
+	// Target is the only child spec, <stem>:<size> (e.g. explore:small).
+	Target string
 }
 
 // EffectiveModes returns a clone of the declared Modes, or the default

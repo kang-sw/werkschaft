@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // The web card's dashboard routes (the proxy is webcard_proxy.go), all
@@ -264,8 +266,19 @@ func (d *Daemon) serveWebFrame(w http.ResponseWriter, r *http.Request, replyID, 
 	// and the script's dashboard origin all use that same host name, so the
 	// card and its proxy stay same-site.
 	proxy := "http://" + net.JoinHostPort(host, strconv.Itoa(port))
-	frame, err := webAsset("webframe.js")
+	snap := wsdevassets.Current()
+	frame, err := webAssetFor(snap, "webframe.js")
 	if err != nil {
+		if errors.Is(err, wsdevassets.ErrHeld) {
+			// Framed inside its card, so answer with a framable wrapper
+			// rather than the DENY-framed literal recovery page.
+			msg := "live source held"
+			if localViewer(r) {
+				msg = err.Error()
+			}
+			writeWebFrame(w, http.StatusServiceUnavailable, "", `<p class="err">`+html.EscapeString(msg)+` — <a href="/dev/ems" target="_top">Open emergency recovery</a></p>`)
+			return
+		}
 		http.Error(w, "the web card frame script is missing", http.StatusInternalServerError)
 		return
 	}

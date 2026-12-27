@@ -24,6 +24,8 @@ const (
 	routerStageBoard     = "board"
 	routerStageExplore   = "explore"
 	routerStageAdmission = "admission"
+	// After an Explore escalation is durably queued for the Lead.
+	routerStageEscalation = "escalation"
 )
 
 // Fixed skip reason codes. HTTP-layer codes are the shared contract with the
@@ -60,6 +62,9 @@ const (
 	routerSkipCardUnavailable       = "card_unavailable"
 	// A classifier steer the conservative gate delivered as follow_up.
 	routerSkipSteerDowngraded = "steer_downgraded"
+	// An escalation was queued but the Lead's wake was refused; the entry
+	// stays queued for its next wake and no sender is told.
+	routerSkipEscalationWakeRefused = "escalation_wake_refused"
 )
 
 // ErrRouterBoardBusy marks an ordinary board-executor decline (busy or
@@ -155,12 +160,13 @@ var routerSkipReasons = map[string]bool{
 	routerSkipBoardReserveFailed: true, routerSkipBoardAdmissionFailed: true,
 	routerSkipAdmissionStale: true, routerSkipAdmissionInputChanged: true,
 	routerSkipAdmissionNoRecord: true, routerSkipCardUnavailable: true,
-	routerSkipSteerDowngraded: true,
+	routerSkipSteerDowngraded: true, routerSkipEscalationWakeRefused: true,
 }
 
 var routerSkipStages = map[string]bool{
 	routerStageHTTP: true, routerStageInput: true, routerStageClassify: true,
 	routerStageBoard: true, routerStageExplore: true, routerStageAdmission: true,
+	routerStageEscalation: true,
 }
 
 // Genuine pre-card failures that publish a runtime_failure marker. Ordinary

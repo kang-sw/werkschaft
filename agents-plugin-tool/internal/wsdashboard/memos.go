@@ -426,6 +426,7 @@ func (d *Daemon) AddGlobalMemo(ctx context.Context, text, sourceWorkspace string
 	if text == "" || len(text) > maxMemoBytes {
 		return GlobalMemo{}, nil, ErrMemoValidation
 	}
+	text = d.liveTokens().Mask(text)
 	sourceWorkspace = strings.TrimSpace(sourceWorkspace)
 	var (
 		created GlobalMemo
@@ -499,6 +500,7 @@ func (d *Daemon) EditGlobalMemo(ctx context.Context, id, text string) (GlobalMem
 	if text == "" || len(text) > maxMemoBytes {
 		return GlobalMemo{}, nil, ErrMemoValidation
 	}
+	text = d.liveTokens().Mask(text)
 	var (
 		updated GlobalMemo
 		all     []GlobalMemo

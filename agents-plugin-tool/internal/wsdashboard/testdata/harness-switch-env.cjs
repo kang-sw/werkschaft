@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const asset = name => fs.readFileSync(path.join(__dirname, '..', 'assets', name), 'utf8');
-const leadPermSrc = asset('dashboard-lead-permissions.js');
+const leadPermSrc = readAssetSource('wsdashboard', 'dashboard-lead-permissions.js');
 const leadMenuSrc = asset('dashboard-lead-menu.js');
 const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
 const switchSrc = asset('dashboard-harness-switch.js');
@@ -145,6 +145,7 @@ function makeEnv(opts = {}) {
       return c;
     }
     append(...items) { items.forEach(item => this.appendChild(item)); }
+    replaceChildren(...items) { this.textContent = ''; this.append(...items); }
     insertBefore(c, ref) {
       if (typeof c === 'string') c = new Node('#text', '', c);
       if (c.parentNode) c.parentNode.removeChild(c);
@@ -336,10 +337,12 @@ function makeEnv(opts = {}) {
   currentDoc = doc;
   body.ownerDocument = doc;
   doc.documentElement = new Node('html');
+  if (opts.local !== false) doc.documentElement.setAttribute('data-sysopen', '1');
   doc.documentElement.clientWidth = 1280;
   doc.documentElement.clientHeight = 800;
   doc.documentElement.append(doc.body);
   const win = {
+    document: doc,
     fetch() {},
     addEventListener() {},
     removeEventListener() {},
@@ -437,6 +440,9 @@ function makeEnv(opts = {}) {
     extractSlice(leadsSrc, '  var quotaState = { busy: false, sig: "" };', '  // leadKey is the conversation') +
     (opts.composer ? extractSlice(leadsSrc, '  // The footer trigger stays outside swapped regions.', '  if (typeof onSessionReset === "function") onSessionReset(function () {') : '');
 
+  const capWin = { document: doc, addEventListener() {} };
+  vm.runInContext(asset('dashboard-frontend-capture.js'), vm.createContext({ window: capWin, document: { documentElement: doc.documentElement, addEventListener() {} } }));
+  win.wsIsLocalViewer = capWin.wsIsLocalViewer;
   vm.runInContext(sessAndGone + '\n' + switchSrc, ctx);
   // The popover places itself with layout reads the fake DOM lacks.
   if (opts.composer) ctx.lmenuFloat = () => {};

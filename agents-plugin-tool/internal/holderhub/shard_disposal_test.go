@@ -290,7 +290,7 @@ func TestShardDisposalRejectsUnownedCoreWithoutRetiringTenant(t *testing.T) {
 		}
 	}
 	check("reserved", 0)
-	if err := f.h.finalGenerationInventory(ctx, f.g, f.g.clients[harnessRole]); !errors.Is(err, errInventoryReserved) {
+	if _, err := f.h.finalGenerationInventory(ctx, f.g, f.g.clients[harnessRole]); !errors.Is(err, errInventoryReserved) {
 		t.Fatalf("reservation no longer pins Core: %v", err)
 	}
 	proc := coreShardSpawn(t, f, f.h, id)

@@ -451,7 +451,9 @@ function createExitController({
     let successor = outcome.successor;
     if (successor === undefined && typeof runtime.successor === 'function') {
       // A client still running outside the stopped sessions may start a new,
-      // empty background through its normal recovery.
+      // empty background through its normal recovery. A runtime that did not
+      // probe carries no trustworthy external-client count, so this fallback
+      // stays the single short probe; the bounded poll lives in the runtime.
       await delay(SUCCESSOR_DELAY_MS);
       try { successor = await runtime.successor(); } catch { successor = null; }
     }

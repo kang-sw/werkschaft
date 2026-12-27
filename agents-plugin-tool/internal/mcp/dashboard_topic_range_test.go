@@ -18,7 +18,7 @@ func TestDashboardTopicRangeMemoDependencies(t *testing.T) {
 	q := wsdashboard.TopicRangeQuery{Before: true, Cursor: 1000, Limit: 7}
 	writeTicket(t, f.root, "todo", "261206-feat-range", "Range")
 	mustWrite(t, f.root, "shots/range.png", "image-one")
-	f.update(t, `<wb:topic name="A" tickets="261206-feat-range"><wb:panel recap="plan">first ![image](shots/range.png)</wb:panel><wb:log>latest</wb:log></wb:topic>`)
+	f.update(t, `<wb:topic name="A" tickets="261206-feat-range"><wb:panel title="plan">first ![image](shots/range.png)</wb:panel><wb:log>latest</wb:log></wb:topic>`)
 	read := func() wsdashboard.TopicRange {
 		t.Helper()
 		out, ok := src.ReadTopicRange(reg, "en", "A", q)

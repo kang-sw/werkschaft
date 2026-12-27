@@ -128,7 +128,7 @@ func TestWhiteboardTopicStateCutoverAndAtomicRefusal(t *testing.T) {
 func TestWhiteboardCreateAndCloseInOneBatch(t *testing.T) {
 	t.Parallel()
 	f := newParallelWhiteboardFixture(t)
-	out := f.update(t, `<wb:topic name="report" label="Report"><wb:panel recap="Status breakdown">Three tickets done.</wb:panel><wb:close result="All done."/></wb:topic>`)
+	out := f.update(t, `<wb:topic name="report" label="Report"><wb:panel title="Status breakdown">Three tickets done.</wb:panel><wb:close result="All done."/></wb:topic>`)
 	if strings.Contains(strings.ToLower(out), "error") {
 		t.Fatalf("create+close refused: %s", out)
 	}

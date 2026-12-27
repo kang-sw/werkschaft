@@ -28,6 +28,10 @@ $InstalledRec = Join-Path $ClaudeHome 'plugins\installed_plugins.json'
 
 function Info($m) { Write-Host "  $m" }
 
+# Soft deprecation: a notice only. The install itself and its exit code are unchanged.
+Write-Warning 'Deprecated: the standalone wsflow plugin for Claude Code and Codex may be removed in a future release.'
+Write-Warning 'Existing installs keep working. Werkschaft Desktop and its dashboard are the recommended way to run wsflow: https://kang-sw.github.io/werkschaft/'
+
 # --- prerequisites ------------------------------------------------------------
 $go = Get-Command go -ErrorAction SilentlyContinue
 if (-not $go) { throw 'go not found on PATH; install Go to enable the local source build.' }

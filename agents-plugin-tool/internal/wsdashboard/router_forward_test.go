@@ -261,8 +261,8 @@ func TestRouterForwardBoardReferences(t *testing.T) {
 	}
 }
 
-// Bare whiteboard_first (the composer's sticky mode stamp with no structured
-// board fields) must use generic Commit+Admit, while structured payloads and
+// Bare whiteboard_first (decoded for T0 compatibility with older pages; it no
+// longer changes lead mode) must use generic Commit+Admit, while structured payloads and
 // journal-only sends whose answers normalized away stay on CommitBoard and
 // fall back to the Lead with WhiteboardFirst preserved ((6475)-(6478)).
 func TestRouterHTTPWhiteboardFirstBareStructuredAndJournalOnly(t *testing.T) {

@@ -65,8 +65,11 @@ func (c *conv) passiveSteer(text string, recs []wsinbox.Record) (string, *passiv
 		if !e.Steer || e.SystemNotice || !userOriginEntry(e) || e.Text() == "" {
 			continue
 		}
-		if block, takes := c.passiveForSend(c.rec.WhiteboardOnly, false); block != "" {
-			return block + "\n\n" + text, &passiveReservation{takes: takes}
+		if block, takes := c.passiveForSend(c.rec.WhiteboardOnly, false); block != "" || len(takes) > 0 {
+			if block != "" {
+				text = block + "\n\n" + text
+			}
+			return text, &passiveReservation{takes: takes}
 		}
 		break
 	}

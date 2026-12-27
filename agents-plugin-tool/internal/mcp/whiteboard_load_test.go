@@ -18,7 +18,7 @@ import (
 func TestWhiteboardLoadReplacesTheCallersBoard(t *testing.T) {
 	t.Parallel()
 	f := newParallelWhiteboardFixture(t)
-	f.update(t, `<wb:topic name="handoff" label="Handoff"><wb:panel recap="Design">payload</wb:panel><wb:log>ready</wb:log><wb:add class="check"><wb:title>Verify</wb:title></wb:add></wb:topic>`)
+	f.update(t, `<wb:topic name="handoff" label="Handoff"><wb:panel title="Design">payload</wb:panel><wb:log>ready</wb:log><wb:add class="check"><wb:title>Verify</wb:title></wb:add></wb:topic>`)
 	data := exportTestWhiteboard(t, f, f.key)
 	zipPath := filepath.Join(t.TempDir(), "board.zip")
 	if err := os.WriteFile(zipPath, data, 0o644); err != nil {

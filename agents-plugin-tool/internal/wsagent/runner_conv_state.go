@@ -166,6 +166,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	if c.rec.Lead && c.rec.Parent == nil {
 		st.CurlAccess = c.rec.topLevelInteractiveLead() && c.rec.CurlAccess
+		st.CurlSlotGrants = slices.Clone(c.rec.CurlSlotGrants)
 		st.ComputerUseAccess = c.rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = c.rec.ComputerUseAccess
 		st.ComputerUseRemoteAccess, st.ComputerUseRemoteProfile = c.rec.computerUseRemote()
@@ -229,6 +230,12 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	st.WorkflowModeEffective = c.workflowMode.effective
 	st.WorkflowModeStale = c.workflowMode.stale && !c.closed
 	st.WorkflowModeFallback = c.workflowMode.fallback
+	st.WorkflowModeWorkspace = c.workflowMode.workspace
+	st.WorkflowModePlainFolder = c.workflowMode.plainFolder
+	st.WorkflowModeSessionOverride = c.workflowMode.ownMode
+	st.WorkflowPreferSubagent = c.workflowMode.posture
+	st.WorkflowPreferSubagentWorkspace = c.workflowMode.postureWorkspace
+	st.WorkflowPreferSubagentSessionOverride = c.workflowMode.ownPosture
 	if c.observed != nil {
 		observed := *c.observed
 		st.Observed = &observed
@@ -299,6 +306,7 @@ func (c *conv) record() Record {
 	rec := c.rec
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
+	rec.CurlSlotGrants = slices.Clone(rec.CurlSlotGrants)
 	return rec
 }
 

@@ -107,7 +107,7 @@ func TestBoardPerfServe(t *testing.T) {
 		for p := 0; p < panels; p++ {
 			nextPanel++
 			ids = append(ids, nextPanel)
-			fmt.Fprintf(&b, `<wb:panel recap="%s panel %d">%s`, name, p, panelBody(name, p, 0))
+			fmt.Fprintf(&b, `<wb:panel title="%s panel %d">%s`, name, p, panelBody(name, p, 0))
 			b.WriteString(`</wb:panel>`)
 		}
 		for i := 0; i < lines; i++ {
@@ -119,7 +119,7 @@ func TestBoardPerfServe(t *testing.T) {
 		cut()
 		for v := 1; v < versions; v++ {
 			for p, id := range ids {
-				fmt.Fprintf(&b, `<wb:panel id="p%d" recap="%s panel %d v%d">%s</wb:panel>`, id, name, p, v, panelBody(name, p, v))
+				fmt.Fprintf(&b, `<wb:panel id="p%d" title="%s panel %d v%d">%s</wb:panel>`, id, name, p, v, panelBody(name, p, v))
 			}
 		}
 		if closeIt {

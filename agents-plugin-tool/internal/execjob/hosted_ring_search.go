@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
@@ -21,6 +22,7 @@ type scanPlan struct {
 	chunks       []scanChunk
 	preview      []byte
 	previewStart int64
+	live         bool // live values are masked in what the scan shows
 }
 
 type scanChunk struct {
@@ -33,7 +35,6 @@ func (j *JobOutput) scanPlan(s Stream) scanPlan {
 	j.hydrateRead()
 	r := j.rings
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	p := scanPlan{j: j, s: s, written: j.written[s], runs: j.runsLocked(s, false, nil)}
 	j.eachChunkLocked(func(c *outChunk) {
 		p.chunks = append(p.chunks, scanChunk{
@@ -46,12 +47,15 @@ func (j *JobOutput) scanPlan(s Stream) scanPlan {
 	})
 	p.preview = j.preview[s]
 	p.previewStart = j.previewEnd[s] - int64(len(p.preview))
+	r.mu.Unlock()
+	// Asked after the capture: every value it can hold is published by now.
+	p.live = r.opts.LiveTokens.Enabled()
 	return p
 }
 
 // visit borrows resident bytes at captured lengths or owns exactly one decoded
 // chunk until f returns. Neither resident nor cold scans touch recency.
-func (p *scanPlan) visit(w scanChunk, from, to int64, f func(int64, []byte) bool) bool {
+func (p *scanPlan) visit(w scanChunk, from, to int64, f func(readPart) bool) bool {
 	if w.first >= to || w.end <= from {
 		return true
 	}
@@ -82,14 +86,14 @@ func (p *scanPlan) visit(w scanChunk, from, to int64, f func(int64, []byte) bool
 			start = rec.CStart
 		}
 		a, b := max(from, start), min(to, start+int64(len(rec.Data)))
-		if a < b && !f(a, rec.Data[a-start:b-start]) {
+		if a < b && !f(readPart{start: a, data: rec.Data[a-start : b-start], stream: rec.Stream}) {
 			return false
 		}
 	}
 	return true
 }
 
-func (p *scanPlan) bytes(run outputRun, from int64, f func(int64, []byte) bool) {
+func (p *scanPlan) bytes(run outputRun, from int64, f func(readPart) bool) {
 	visitRange := func(a, b int64) bool {
 		for _, w := range p.chunks {
 			if !p.visit(w, a, b, f) {
@@ -107,7 +111,7 @@ func (p *scanPlan) bytes(run outputRun, from int64, f func(int64, []byte) bool) 
 	if !visitRange(from, a) {
 		return
 	}
-	if !f(a, p.preview[a-p.previewStart:b-p.previewStart]) {
+	if !f(readPart{start: a, data: p.preview[a-p.previewStart : b-p.previewStart], stream: StreamCombined}) {
 		return
 	}
 	visitRange(b, run.end)
@@ -117,6 +121,14 @@ type scanLine struct {
 	start, end, next int64
 	number           int
 	raw              []byte // borrowed until the callback returns
+
+	// The rest is masking context, borrowed too and set only on a live plan.
+	// before holds the bytes preceding a line that starts at a cut, spans
+	// attributes a combined line's raw bytes, and split says that the line
+	// goes on in the next fragment.
+	before []byte
+	spans  []streamSpan
+	split  bool
 }
 
 // lines joins records/chunks and carries UTF-8 through fragment boundaries.
@@ -127,21 +139,41 @@ func (p *scanPlan) lines(run outputRun, from int64, number int, cursor int64, f 
 	buf := make([]byte, 0, 4096)
 	start, pos := from, from
 	stopped := false
-	emit := func(next int64) bool {
-		ok := f(scanLine{start: start, end: start + int64(len(buf)), next: next, number: number, raw: buf})
+	var before []byte
+	var spans []streamSpan
+	// cut empties buf; context is what a line continuing at the cut follows.
+	cut := func(context []byte) {
+		buf, spans, before = buf[:0], spans[:0], context
+	}
+	emit := func(next int64, split bool) bool {
+		ok := f(scanLine{start: start, end: start + int64(len(buf)), next: next, number: number, raw: buf, before: before, spans: spans, split: split})
+		var context []byte
+		if split && p.live {
+			context = trailing(before, buf)
+		}
 		start = next
-		buf = buf[:0]
+		cut(context)
 		return ok
 	}
-	p.bytes(run, from, func(at int64, b []byte) bool {
+	attribute := func(s Stream) {
+		if p.live && p.s == StreamCombined && len(buf) > 0 {
+			spans = appendSpan(spans, len(buf), s)
+		}
+	}
+	p.bytes(run, from, func(part readPart) bool {
+		at, b := part.start, part.data
 		if at != pos { // A failed cold load is a hole, never a line join.
-			buf = buf[:0]
+			cut(nil)
 			start = at
 			pos = at
 		}
 		for len(b) > 0 {
 			if pos == cursor && start < cursor {
-				buf = buf[:0]
+				var context []byte
+				if p.live {
+					context = trailing(before, buf)
+				}
+				cut(context)
 				start = cursor
 			}
 			n := len(b)
@@ -153,10 +185,13 @@ func (p *scanPlan) lines(run outputRun, from int64, number int, cursor int64, f 
 				n = min(n, int(cursor-pos))
 			}
 			buf = append(buf, b[:n]...)
+			if n > 0 {
+				attribute(part.stream)
+			}
 			b = b[n:]
 			pos += int64(n)
 			if len(b) > 0 && b[0] == '\n' {
-				if !emit(pos + 1) {
+				if !emit(pos+1, false) {
 					stopped = true
 					return false
 				}
@@ -165,28 +200,29 @@ func (p *scanPlan) lines(run outputRun, from int64, number int, cursor int64, f 
 				number++
 			} else if len(buf) == searchLineFragment && len(b) > 0 {
 				// Keep a split rune's bytes for the next fragment.
-				cut := len(buf)
+				keep := len(buf)
 				for k := 1; k < utf8.UTFMax && k <= len(buf); k++ {
 					if utf8.RuneStart(buf[len(buf)-k]) {
 						if !utf8.FullRune(buf[len(buf)-k:]) {
-							cut = len(buf) - k
+							keep = len(buf) - k
 						}
 						break
 					}
 				}
-				carry := append([]byte(nil), buf[cut:]...)
-				buf = buf[:cut]
-				if !emit(start + int64(cut)) {
+				carry := append([]byte(nil), buf[keep:]...)
+				buf = buf[:keep]
+				if !emit(start+int64(keep), true) {
 					stopped = true
 					return false
 				}
 				buf = append(buf, carry...)
+				attribute(part.stream)
 			}
 		}
 		return true
 	})
 	if !stopped && len(buf) > 0 {
-		emit(pos)
+		emit(pos, false)
 	}
 }
 
@@ -254,7 +290,7 @@ type contextLine struct {
 	next              int64
 	selected, invalid bool
 	index             int
-	display           []byte
+	text              lineCopy
 }
 
 // Search scans the retained bytes of s for matches of re and returns the
@@ -267,6 +303,7 @@ type contextLine struct {
 // is guaranteed even on a single over-long matching line, which is shown
 // truncated rather than blocking the cursor. Invalid UTF-8 decodes as
 // U+FFFD (InvalidUTF8 reports it); the raw bytes stay untouched in the ring.
+// re matches the raw bytes; live values are masked in the returned lines only.
 func (j *JobOutput) Search(s Stream, re *regexp.Regexp, fromByte int64, contextLines, maxBytes int) SearchResult {
 	return j.SearchWithin(s, re, fromByte, contextLines, maxBytes, textreader.MaxReadLimit)
 }
@@ -307,7 +344,7 @@ func (j *JobOutput) SearchWithin(s Stream, re *regexp.Regexp, fromByte int64, co
 		if hunk > 0 && v.index > lastSelected+1 {
 			sep = 3
 		}
-		v.line.Text, _ = DecodeText(v.display)
+		v.line.Text, _ = DecodeText(p.shown(&v.text))
 		prefix := len(strconv.Itoa(v.line.Line)) + 2
 		cost := prefix + len(v.line.Text) + 1 + sep
 		v.line.Hunk = hunk
@@ -371,23 +408,21 @@ func (j *JobOutput) SearchWithin(s Stream, re *regexp.Regexp, fromByte int64, co
 			after--
 		}
 		slot := &pending[(head+count)%slots]
-		display := slot.display[:0]
 		invalid := false
 		if contextLines > 0 || selected {
 			// Already cut display lines bound the context ring independently of raw
 			// fragment size; raw offsets still cover the whole fragment.
-			raw := l.raw
-			if len(raw) > maxBytes {
-				cut := maxBytes
-				for cut > 0 && cut < len(raw) && !utf8.RuneStart(raw[cut]) {
-					cut--
+			size := len(l.raw)
+			if size > maxBytes {
+				size = maxBytes
+				for size > 0 && !utf8.RuneStart(l.raw[size]) {
+					size--
 				}
-				raw = raw[:cut]
 			}
-			display = append(display, raw...)
+			p.copyLine(&slot.text, plan.run, l, size)
 			invalid = !utf8.Valid(l.raw)
 		}
-		*slot = contextLine{line: SearchLine{Line: l.number, Match: match, Start: l.start, End: l.end}, next: l.next, selected: selected, invalid: invalid, index: index, display: display}
+		*slot = contextLine{line: SearchLine{Line: l.number, Match: match, Start: l.start, End: l.end}, next: l.next, selected: selected, invalid: invalid, index: index, text: slot.text}
 		count++
 		index++
 		if count > contextLines {
@@ -427,25 +462,13 @@ func (j *JobOutput) Grep(s Stream, pattern string, before, after, maxMatches int
 	after = min(max(after, 0), SearchMaxContextLines)
 	p := j.scanPlan(s)
 	for _, run := range p.runs {
-		var history [SearchMaxContextLines][]byte
+		var history [SearchMaxContextLines]lineCopy
+		var line lineCopy
 		historyHead, historyCount := 0, 0
 		active := make([]int, 0, after)
 		p.lines(run, run.start, int(run.lines)+1, run.start, func(l scanLine) bool {
 			raw := bytes.TrimSuffix(l.raw, []byte{'\r'})
-			display := raw
-			if len(display) > textreader.MaxReadLimit {
-				display = display[:textreader.MaxReadLimit]
-			}
-			for _, i := range active {
-				out.Matches[i].After = append(out.Matches[i].After, string(display))
-			}
-			kept := active[:0]
-			for _, i := range active {
-				if len(out.Matches[i].After) < after {
-					kept = append(kept, i)
-				}
-			}
-			active = kept
+			contextSize := min(len(raw), textreader.MaxReadLimit)
 			matched := false
 			if !out.Truncated {
 				if regex {
@@ -454,10 +477,25 @@ func (j *JobOutput) Grep(s Stream, pattern string, before, after, maxMatches int
 					matched = bytes.Contains(raw, []byte(pattern))
 				}
 			}
+			text := raw
+			if p.live && (matched || len(active) > 0) {
+				p.copyLine(&line, run, l, len(raw))
+				text = p.shown(&line)
+			}
+			for _, i := range active {
+				out.Matches[i].After = append(out.Matches[i].After, string(text[:contextSize]))
+			}
+			kept := active[:0]
+			for _, i := range active {
+				if len(out.Matches[i].After) < after {
+					kept = append(kept, i)
+				}
+			}
+			active = kept
 			if matched {
-				m := textreader.GrepMatch{Line: l.number, Text: string(raw)}
+				m := textreader.GrepMatch{Line: l.number, Text: string(text)}
 				for k := 0; k < historyCount; k++ {
-					m.Before = append(m.Before, string(history[(historyHead+k)%before]))
+					m.Before = append(m.Before, string(p.shown(&history[(historyHead+k)%before])))
 				}
 				out.Matches = append(out.Matches, m)
 				if after > 0 {
@@ -475,7 +513,7 @@ func (j *JobOutput) Grep(s Stream, pattern string, before, after, maxMatches int
 				} else {
 					historyCount++
 				}
-				history[slot] = append(history[slot][:0], display...)
+				p.copyLine(&history[slot], run, l, contextSize)
 			}
 			return !out.Truncated || len(active) > 0
 		})
@@ -504,8 +542,10 @@ func (j *JobOutput) TailLines(s Stream, lines int) string {
 	end := plan.run.end
 	count := 0
 	var suffix []byte
+	var parts []readPart // the suffix's pieces, newest first; live plans only
 	byteCut := false
-	consume := func(at int64, b []byte) bool {
+	consume := func(part readPart) bool {
+		at, b := part.start, part.data
 		room := searchLineFragment - 1 - len(suffix)
 		if len(b) > room {
 			at += int64(len(b) - room)
@@ -516,10 +556,14 @@ func (j *JobOutput) TailLines(s Stream, lines int) string {
 			if b[i] == '\n' && at+int64(i) != end-1 {
 				count++
 				if count == lines {
+					at += int64(i + 1)
 					b = b[i+1:]
 					break
 				}
 			}
+		}
+		if p.live && len(b) > 0 {
+			parts = append(parts, readPart{start: at, data: b, stream: part.stream})
 		}
 		joined := make([]byte, 0, len(b)+len(suffix))
 		joined = append(joined, b...)
@@ -529,13 +573,13 @@ func (j *JobOutput) TailLines(s Stream, lines int) string {
 	}
 	visitRange := func(from, to int64) {
 		for i := len(p.chunks) - 1; i >= 0 && count < lines && len(suffix) < searchLineFragment-1; i-- {
-			var parts []readPart
-			p.visit(p.chunks[i], from, to, func(at int64, b []byte) bool {
-				parts = append(parts, readPart{start: at, data: b})
+			var visited []readPart
+			p.visit(p.chunks[i], from, to, func(part readPart) bool {
+				visited = append(visited, part)
 				return true
 			})
-			for k := len(parts) - 1; k >= 0 && count < lines && len(suffix) < searchLineFragment-1; k-- {
-				consume(parts[k].start, parts[k].data)
+			for k := len(visited) - 1; k >= 0 && count < lines && len(suffix) < searchLineFragment-1; k-- {
+				consume(visited[k])
 			}
 		}
 	}
@@ -543,13 +587,26 @@ func (j *JobOutput) TailLines(s Stream, lines int) string {
 	if a < b {
 		visitRange(b, end)
 		if count < lines && len(suffix) < searchLineFragment-1 {
-			consume(a, p.preview[a-p.previewStart:b-p.previewStart])
+			consume(readPart{start: a, data: p.preview[a-p.previewStart : b-p.previewStart], stream: StreamCombined})
 		}
 		visitRange(plan.run.start, a)
 	} else {
 		visitRange(plan.run.start, end)
 	}
-	if byteCut || len(suffix) == searchLineFragment-1 {
+	atCap := byteCut || len(suffix) == searchLineFragment-1
+	if len(parts) > 0 {
+		slices.Reverse(parts)
+		var context []byte
+		if from := parts[0].start; atCap {
+			if context = p.peek(plan.run, from-liveContext, from); len(context) > 0 {
+				parts = slices.Insert(parts, 0, readPart{start: from - int64(len(context)), data: context, stream: StreamCombined})
+				suffix = slices.Concat(context, suffix)
+			}
+		}
+		maskParts(p.j.rings.opts.LiveTokens, suffix, s, parts)
+		suffix = suffix[len(context):]
+	}
+	if atCap {
 		skip := 0
 		for skip < len(suffix) && skip < utf8.UTFMax-1 && !utf8.RuneStart(suffix[skip]) {
 			skip++

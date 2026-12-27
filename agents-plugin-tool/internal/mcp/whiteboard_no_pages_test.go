@@ -29,7 +29,7 @@ func TestWhiteboardUpdatesCommitWithoutDerivedFiles(t *testing.T) {
 	if excludeEntries(t, f.root) != 0 {
 		t.Fatal("refused first update changed the git exclusion")
 	}
-	text := f.update(t, "<wb:topic name=\"t\"><wb:panel recap=\"diagram\">```mermaid\ngraph LR\nA-->B\n```</wb:panel></wb:topic>")
+	text := f.update(t, "<wb:topic name=\"t\"><wb:panel title=\"diagram\">```mermaid\ngraph LR\nA-->B\n```</wb:panel></wb:topic>")
 	if resultLine(t, text, "full: ") != "page not yet served" {
 		t.Fatal(text)
 	}

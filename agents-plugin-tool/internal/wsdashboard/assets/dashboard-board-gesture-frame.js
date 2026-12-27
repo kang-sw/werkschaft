@@ -12,7 +12,7 @@ function measureFrame() {
     padTop = parseFloat(style.paddingTop) || 0;
     viewH = bounded ? col.clientHeight : 0; // the one viewport-height source
   }
-  if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; }
+  if (viewSizes) { if (isNum(viewSizes.bar)) sized.bar = viewSizes.bar; if (isNum(viewSizes.reply)) sized.reply = viewSizes.reply; if (isNum(viewSizes.dock)) sized.dock = viewSizes.dock; }
   viewSizes = null;
   var top = !board || bounded || isFree || (flags & SCROLLED) || jump ? col.scrollTop || 0 : sampledTop;
   if (flags & SCROLLED) {
@@ -57,6 +57,14 @@ function measureFrame() {
   if (!hidden && bounded && !isFree) for (var n of list) { var k = anchorId(n), h = k && !skipsMeasure(n) && !heightCache.has(k) ? vpElH(n) : 0; if (h > 0) firstSizes.set(k, h); }
   Object.assign(sized, { h: viewH, bounded, padTop, inset });
   var nextFree = bounded && viewH > 0 && list.length > 0;
+  // A board morph can replace the reply independently of the cards. Seed its
+  // new size before computing the extent, then let the column observer track it.
+  var reply = vpReplyEl;
+  if (!hidden && nextFree && (!isFree || (flags & ORDER))) {
+    reply = board.querySelector(":scope > .reply");
+    if (!isFree || reply !== vpReplyEl || !vpColRO) sized.reply = vpElH(reply);
+  }
+  var replyH = nextFree ? Math.ceil(sized.reply || 0) : 0;
   if (!hidden && !nextFree) dropDest();
   var reindex = (flags & ORDER) || list !== nodes || m.count !== list.length, keys = m.keys;
   if (reindex) {
@@ -64,7 +72,8 @@ function measureFrame() {
     list.forEach((n, i) => { nodeByKey.set(keys[i], n); keyByNode.set(n, keys[i]); });
     m.setItems(keys, k => { var h = firstSizes.get(k); if (h) heightCache.set(k, h); return h || heightCache.get(k) || 0; });
   }
-  m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
+  m.setLayout({ boardOriginY: layout.boardOriginY, topPadding: layout.topPadding, bottomPadding: VP_BOT_PAD + replyH,
+    minBoardHeight: replyH ? viewH - layout.boardOriginY : 0, moreHeight: layout.moreHeight, moreVisible: !!layout.more, railInset: inset, viewPad: padTop, viewH });
   if (nextFree && isFree && !hidden && (reindex || remeasure)) BoardViewportDOM.measureMounted(list, keys, mounted, mountStart, mountEnd, reindex, pending, gen, keyOf, skipsMeasure);
   remeasure = false;
   var live = nextFree && isFree && !hidden, hold = held && !jump && !dest && live ? measureHeld() : null;
@@ -130,6 +139,11 @@ function measureFrame() {
     var wasFree = isFree;
     applying = true;
     try {
+      if (reply !== vpReplyEl && vpColRO) {
+        if (vpReplyEl) vpColRO.unobserve(vpReplyEl);
+        vpReplyEl = reply;
+        if (reply) vpColRO.observe(reply);
+      }
       anchorApplySizes(col);
       if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
       else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
@@ -274,6 +288,9 @@ function reset() {
   if (col || board) BoardViewportDOM.reset(col, board, window.WsCards?.toolbar?.(), nodes);
   resetCol = col;
   clearRuntime(); pending.clear(); forgetEcho();
+  // The stuck jump bar's reserve belongs to the board it sat on: the next board
+  // reports its own (pill-pager re-delivers on its first scan).
+  anchorSized.dock = 0; if (viewSizes) delete viewSizes.dock;
   cancelSmooth = false; selected = reading = lastWhy = null; maxHint = NaN;
   depth = dirty = sampledTop = lastTop = mountStart = visStart = 0; mountEnd = visEnd = -1; epoch++;
   nodes = []; nodeByKey = new Map(); keyByNode = new WeakMap(); mounted = new Set();
@@ -364,7 +381,8 @@ var viewport = {
     if (depth > 0 && --depth === 0 && !inFlush) { remeasure = true; dirty |= GEOMETRY; runFrame(); }
   },
   reset, flush, invalidate, recordCardSizes, select, restore, windowInfo,
-  recordViewportSizes(sizes) { if (!isDead(false)) { viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); } },
+  // false: a dead viewport dropped the sizes (the caller reports again later).
+  recordViewportSizes(sizes) { if (isDead(false)) return false; viewSizes = Object.assign(viewSizes || {}, sizes); dirty |= VIEWPORT; settle(); return true; },
   releaseNode(n, opts) {
     if (!n) return;
     BoardViewportDOM.release(n); vpUnobserveNode(n); mounted.delete(n);

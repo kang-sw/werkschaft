@@ -13,6 +13,7 @@ summary: Canonical Werkschaft/ws terms - session identity, workspace boundaries,
 <ws:session-address repo="project" branch="develop" mailbox="id:replyid" label="Discussion"/>
 <ws:session-address repo="project" mailbox="id:replyid" label="Discussion"/>
 <ws:session-address dir="folder" mailbox="id:replyid"/>
+<ws:session-address repo="project" mailbox="id:childreply" parent="id:parentreply" note="mailbox is your own address; parent is your parent, send reports there"/>
 ```
 
 Git workspace uses `repo` (repository root folder name); `branch` omitted for
@@ -21,6 +22,8 @@ detached HEAD. Plain directory uses `dir` (folder name) and omits `branch`.
 empty/whitespace-only. Attribute values escape XML characters; legacy double
 quotes are stripped. Emitted on the first turn or steer of each compaction window,
 and the next turn or steer after a repo, directory, branch, or label change.
+`parent` (`id:<parent reply id>`) and the fixed `note` appear only when the session
+has a parent and may call `mailbox.send`.
 Identity changes neither wake idle sessions nor inject interrupting steers into
 running turns. Failed delivery leaves the address eligible for retry.
 

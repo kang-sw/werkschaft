@@ -272,6 +272,9 @@ function harness(bundles, opts = {}) {
     wsT: (k) => (k === "js.audit.tab.out" ? "Output" : k),
     auIsResultSummary: (ev, id) => !!ev && ev.call_id === id && ev.kind === "tool_result",
     auFmtSpan: (ms) => ms + "ms",
+    auHydratedSessions: {},
+    auSessionRid: () => rid,
+    auHasCtx: (s) => !!s && typeof s.ctx_before === "number" && typeof s.ctx_after === "number",
     auEstContextText: (inB, outB) => (inB || outB ? "+" + (inB + outB) + "B" : ""),
     auEstContextTitle: (inB, outB) => inB + "/" + outB,
     $: (id) => (id === "convo" ? convo : null),
@@ -294,6 +297,7 @@ function harness(bundles, opts = {}) {
     sliceBetween(auditSrc, "    function auRenderedEntries(box) {", "\n    function auRenderedOwners(") + "\n" +
     sliceBetween(auditSrc, "    doc.addEventListener(\"ws-history-reset\", function () {", "\n    doc.addEventListener(\"ws-approval-rows-changed\"") + "\n" +
     sliceBetween(convSrc, "  function entryKeys(box) {", "\n  // gapped reports") + "\n" +
+    sliceBetween(auditViewSrc, "  function auLookupCall(", "\n  function auAutoEventTab(") +
     sliceBetween(auditViewSrc, "  function auApplyHydration(summaries, markChecked, opts) {", "\n  function auGetHydrationState(") +
     sliceBetween(navSrc, "  function entryText(msg) {", "  function copyEntry(msg) {") +
     foldSrc +

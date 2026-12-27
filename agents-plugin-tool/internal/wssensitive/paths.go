@@ -9,7 +9,7 @@ import "github.com/kang-sw/devenv/internal/wsstate"
 // user's home; they are not globally forbidden basenames.
 func HomeRelative() []string {
 	return []string{
-		".ssh", ".gnupg", ".aws", ".config/gh", ".netrc", ".docker",
+		".ssh", ".gnupg", ".aws", ".config/gh", ".config/glab-cli", ".netrc", ".docker",
 		".kube", ".git-credentials", ".codex/auth.json", ".claude/.credentials.json", ".pi/agent/auth.json",
 		".config/gcloud", ".azure", ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
 		".vault-token", ".password-store", "Library/Keychains",

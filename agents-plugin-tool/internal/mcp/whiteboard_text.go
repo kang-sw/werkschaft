@@ -95,7 +95,8 @@ func executeLeadTemplate(name, body string) string {
 	case "lead-mockup":
 		body = strings.NewReplacer(
 			"`wb:panel src`", "`{{.McpNamespace}}/whiteboard.execute`",
-			"`<wb:panel name=\"...\" recap=\"...\" src=\"ai-docs/assets/mockups/YYMMDD/<topic>/index.html\"/>`", "`{{.McpNamespace}}/whiteboard.execute` with the panel name, recap and `ai-docs/assets/mockups/YYMMDD/<topic>/index.html` path",
+			"`<wb:panel name=\"...\" title=\"...\" src=\"ai-docs/assets/mockups/YYMMDD/<topic>/index.html\"/>`", "`{{.McpNamespace}}/whiteboard.execute` with the panel name, title and `ai-docs/assets/mockups/YYMMDD/<topic>/index.html` path",
+			"`<wb:panel name=\"...\" recap=\"...\" src=\"ai-docs/assets/mockups/YYMMDD/<topic>/index.html\"/>`", "`{{.McpNamespace}}/whiteboard.execute` with the panel name, title and `ai-docs/assets/mockups/YYMMDD/<topic>/index.html` path",
 			"`wb:add` item", "board item",
 			"re-post\n     `<wb:panel src=\"...\"/>` after every edit (`wb:change` is refused on mockup\n     panels).", "ask the executor to remount the entry from its path after every edit.",
 		).Replace(body)

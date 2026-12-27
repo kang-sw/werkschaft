@@ -430,8 +430,18 @@ type Outcome struct {
 	// non-question edit) and whether the item is still open. Only
 	// BoardDB.Apply fills it.
 	HeldPatches []HeldPatch
+	// Snoozes holds every topic exception the commit changed, in command
+	// order; Summaries carries a line for each. Only the board store fills it.
+	Snoozes []TopicSnooze
+	// snoozes is the batch's planned exceptions, and snoozeOnly reports that
+	// no other command was accepted, so there is no board change to commit.
+	snoozes    snoozePlan
+	snoozeOnly bool
 	// patched holds accepted wb:patch target IDs in command order.
 	patched []int
+	// recap tracks, for its warnings, the topics this batch moved
+	// (panel version, state, close) and the topics whose group carried recap.
+	recap recapWatch
 	// Withdrawn holds the ID of every item a wb:close withdrew, in command
 	// order.
 	Withdrawn []int
@@ -439,6 +449,20 @@ type Outcome struct {
 	// "" when the batch carries none. It is for the caller's
 	// tool result only; no page shows it.
 	Info string
+	// StructuralWarnings holds the structural warning lines Info also
+	// carries (discussing_without_open_items, waiting_without_implementing),
+	// so a host can relay them without the lead-oriented nudges. Go-only:
+	// Outcome is never serialized.
+	StructuralWarnings []string
+	// LeadNudges holds the stale and transition nudge lines Info also carries,
+	// so an executor host can hand exactly those to the lead. Empty when
+	// Env.SkipLeadNudges is set. Go-only.
+	LeadNudges []string
+	// WaitingReady holds the waiting_ready_unstarted candidates, sorted by
+	// topic. Info never carries that warning: the host renders it with
+	// WaitingReadyUnstartedWarning after the board locks are released and
+	// appends it to Info and StructuralWarnings itself. Go-only.
+	WaitingReady []WaitingReadyCandidate
 	// MockupBundles carries the binary snapshot zips captured by accepted
 	// full-HTML wb:panel src commands in this batch so BoardDB can commit them
 	// in the same transaction without putting binary blobs into State.

@@ -13,12 +13,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestDesktopUpdateBrowser pins the desktop shell's update UI: a browser tab
-// (no window.werkschaftDesktop) shows no settings row and no toast; a page
-// with a stub of the shell's preload bridge shows the row, its phase line,
-// and the bottom-right available / ready / up-to-date toasts, each calling
-// back into the bridge. Uses a disposable fixture daemon, never the shared
-// one; SHOTS, when set, names a directory for review screenshots.
+// TestDesktopUpdateBrowser pins the Desktop Shell part of the unified
+// Updates popover: a browser tab (no window.werkschaftDesktop) shows no
+// Desktop card, Settings pointer, or toast; a page with a stub of the
+// shell's preload bridge shows the Desktop card (stable primary row, one-shot
+// canary disclosure, Back to stable while a canary runs), the single Settings
+// pointer, and the bottom-right toasts, each calling back into the bridge from
+// its own click. Update routes are faked in the browser, so nothing reaches
+// the network. Uses a disposable fixture daemon, never the shared one; SHOTS,
+// CANARY_SHOTS and TAURI_SHOTS, when set, name directories for review
+// screenshots.
 func TestDesktopUpdateBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -35,7 +39,7 @@ func TestDesktopUpdateBrowser(t *testing.T) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/desktop-update.browser.cjs", f.base).CombinedOutput()
 	t.Log(string(out))

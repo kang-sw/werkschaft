@@ -10,6 +10,8 @@ export {
 } from "./capture-context.ts";
 export type { CollectGuards } from "./capture-context.ts";
 import type { FrozenOverlay } from "./window-camera-overlay.ts";
+import type { CopyBridge } from "./window-camera-copy.ts";
+export type { CopyBridge } from "./window-camera-copy.ts";
 export { CAMERA_ACK_TIMEOUT_MS, openFrozenOverlay } from "./window-camera-overlay.ts";
 export type {
   CameraApply, CameraReply, CameraReviewHost, CaptureSpec, FrozenOverlay, FrozenOverlayOptions,
@@ -26,6 +28,7 @@ export const FROZEN_MAX_PNG_BYTES = 64 * 1024 * 1024;
 export const CAPTURE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const CAPTURE_WINDOW_CAP = "capture.window.v1";
 export const CAPTURE_CONTEXT_CAP = "capture.region-context.v1";
+export const CAPTURE_CLIPBOARD_CAP = "capture.clipboard.v1";
 export const CHROME_RESTORE_MS = 4000;
 // --- capability -------------------------------------------------------------
 
@@ -76,6 +79,14 @@ export function cameraAvailability(caps: CapsLike | null | undefined, camera: un
   return present || desktop ? "unavailable" : "absent";
 }
 
+// canCopyCapture: the review offers clipboard copy only when the host
+// declares capture.clipboard.v1 and exposes the optional copy(); an older
+// Desktop keeps the camera "ready" without either.
+export function canCopyCapture(camera: unknown, caps: CapsLike | null | undefined): boolean {
+  if (!caps || typeof caps.has !== "function" || !caps.has(CAPTURE_CLIPBOARD_CAP)) return false;
+  return typeof camera === "object" && camera !== null && typeof (camera as Record<string, unknown>).copy === "function";
+}
+
 export function freezeShortcut(mac: boolean): string {
   return mac ? "⌘⇧A" : "Ctrl+Shift+A";
 }
@@ -122,6 +133,8 @@ function validTargets(raw: unknown): CaptureTarget[] {
 export type CameraPin = { rid: string; label: string };
 export type FrozenDelivery = {
   id: string; source: WindowSource; label: string; viewport: Size; png: Blob; snapshot: FrozenDOM | null;
+  // Present only when canCopyCapture holds for this review.
+  copy?: CopyBridge;
 };
 export type ShellCameraHost = {
   // The pinned receiver at entry: the shown session, or null without one.
@@ -139,6 +152,8 @@ export type ShellCameraOptions = {
   t: Translate;
   mac: boolean;
   collect?: (doc: Document, guards: CollectGuards) => Promise<FrozenDOM | null>;
+  // Desktop capabilities (WsDesktopCaps); without them reviews offer no copy.
+  caps?: CapsLike | null;
   // Told after every state change (the shell re-derives availability).
   onState?: (state: CameraState) => void;
 };
@@ -384,6 +399,11 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
   // Host events --------------------------------------------------------------
   const offEvent = camera.onEvent((ev: CaptureEvent) => {
     if (!record(ev) || ev.type === "shortcut") return;
+    // Main relays the review-stage copy chord; only the open review's id counts.
+    if (ev.type === "copy") {
+      if (review && ev.id === review.id && (ev.mode === "bundle" || ev.mode === "image-only")) review.overlay?.copy?.(ev.mode);
+      return;
+    }
     if (ev.type === "frozen") {
       if (!armed || !record(ev.frame) || ev.frame.id !== armed.id) return; // stale or foreign
       const a = armed, p = pin;
@@ -397,9 +417,12 @@ export function mountShellCamera(o: ShellCameraOptions): ShellCamera {
       const current: NonNullable<typeof review> = { id: frame.id };
       review = current;
       set("review");
+      const write = canCopyCapture(camera, o.caps) ? camera.copy : undefined;
+      const copy: CopyBridge | undefined = write ? { write: (payload) => write.call(camera, payload), mac: o.mac } : undefined;
       try {
         const overlay = host.openReview(p, {
           id: frame.id, source: frame.source, label: a.label, viewport: frame.viewport, png, snapshot: frame.snapshot,
+          ...(copy ? { copy } : {}),
         }, () => {
           if (review !== current) return;
           review = null;

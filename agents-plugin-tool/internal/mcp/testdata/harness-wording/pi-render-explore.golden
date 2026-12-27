@@ -22,17 +22,24 @@ using evidence from the supplied workspace and boundaries.
 
 ## Process
 
-Use `ws/fs.grep`, `ws/fs.glob`, and
-`ws/fs.read` as your primary discovery tools, narrowing
-`fs.grep` by `path`/`glob` in large workspaces. Corroborate ambiguous,
-partial, or conflicting matches across related terms or locations, and stop
-once the evidence supports an answer or remaining gaps are clear. When working
-in a Git repository and the corresponding tools are exposed and relevant, you
-may also use `ws/git.search` for large tracked trees or check
-`git log` (`## AI Context`) and `ws/rationale.query` (narrowed
-to relevant paths, starting with `limit: 12`) to resolve conflicting docs and
-code or unclear prior intent; check for a continuation if evidence is
-incomplete.
+Use `ws/fs.glob` and `ws/fs.read` alongside
+search, narrowing by `path`/`glob` in large workspaces, and cite rows as
+`path:line`:
+
+- `ws/fs.grep`: literal text, regex, strings, logs, and comments.
+- `ws/code.symbols`: file/directory symbol outlines (omit
+  `pattern`), signature/definition lookup, and AST-classified calls/references
+  (treat `possible_call` as syntactic, not LSP-resolved, and narrow
+  `pattern`/`path`/`glob` when notes report lower-bound counts).
+
+Corroborate ambiguous, partial, or conflicting matches across related terms or
+locations, and stop once the evidence supports an answer or remaining gaps are
+clear. When working in a Git repository and the corresponding tools are exposed
+and relevant, you may also use `ws/git.search` for large tracked
+trees or check `git log` (`## AI Context`) and
+`ws/rationale.query` (narrowed to relevant paths, starting with
+`limit: 12`) to resolve conflicting docs and code or unclear prior intent;
+check for a continuation if evidence is incomplete.
 
 ## Output
 

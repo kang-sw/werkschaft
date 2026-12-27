@@ -173,7 +173,7 @@ func (rr *routerRoster) remove(slot *routerSlot) bool {
 // turn through the idle TTL and must not keep picked text or console lines.
 func (u *userRouter) runExplore(c *conv, gen uint64, card wsdashboard.RouterCard, slot *routerSlot, reuseID string, in *routerExploreInput) {
 	r := c.r
-	childID, receipt, err := r.launchRouterExplore(c.id, gen, reuseID, *in)
+	childID, receipt, err := r.launchRouterExplore(c.id, gen, reuseID, card.ID, *in)
 	*in = routerExploreInput{}
 	var child *conv
 	var res TurnResult

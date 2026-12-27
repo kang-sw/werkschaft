@@ -140,8 +140,10 @@ func TestStreamViewOrderFoldsAndLatestAgent(t *testing.T) {
 			t.Fatal("the original p1 slot must remain a folded historical version")
 		}
 	}
-	if !reflect.DeepEqual(expanded, []string{"e7", "e8", "e9"}) {
-		t.Fatalf("expanded %v, want latest three distinct current panel versions", expanded)
+	// Every distinct current panel version of an open topic opens ((8291);
+	// (8406) supersedes the latest-three cap); historical e3 never does.
+	if !reflect.DeepEqual(expanded, []string{"e6", "e7", "e8", "e9"}) {
+		t.Fatalf("expanded %v, want every distinct current panel version", expanded)
 	}
 	if string(before) != string(mustMarshal(t, st)) {
 		t.Fatal("view construction changed durable state")
@@ -176,12 +178,12 @@ func TestPanelVersionsKeepWriteOrderAndLinks(t *testing.T) {
 			t.Fatalf("Apply(%s) refused: %v", commands, problems)
 		}
 	}
-	at(0, `<wb:topic name="t"><wb:panel name="plan" recap="Plan draft">PLAN-V1</wb:panel>`+
+	at(0, `<wb:topic name="t"><wb:panel name="plan" title="Plan draft">PLAN-V1</wb:panel>`+
 		`<wb:add class="policy"><wb:title>Pick a plan</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
 	at(5, `<wb:topic name="t"><wb:log>between versions</wb:log></wb:topic>`)
-	at(10, panelCommandXML("t", `id="p1" recap="Plan revised"`, "PLAN-V2")) // id-only, as legacy reposts are
-	at(15, panelCommandXML("t", `recap="Other"`, "OTHER-V1"))
-	at(20, panelCommandXML("t", `name="plan" recap="Plan final"`, "PLAN-V3"))
+	at(10, panelCommandXML("t", `id="p1" title="Plan revised"`, "PLAN-V2")) // id-only, as legacy reposts are
+	at(15, panelCommandXML("t", `title="Other"`, "OTHER-V1"))
+	at(20, panelCommandXML("t", `name="plan" title="Plan final"`, "PLAN-V3"))
 	at(25, `<wb:topic name="t"><wb:log>latest agent line</wb:log></wb:topic>`)
 	var ids []string
 	events := 0
@@ -477,13 +479,13 @@ func TestStreamSegmentsNeverFoldRuns(t *testing.T) {
 		return out
 	}
 	segs := page.Segments()
-	if got := fmt.Sprint(shape(segs)); got != "[rows:4 panel:p rows:5]" {
+	if got := fmt.Sprint(shape(segs)); got != "[rows:4 panel:p rows:3]" {
 		t.Fatalf("segments %s", got)
 	}
-	// s3 | owner | s4: the owner answer splits the chips around it.
+	// [s3 owner s4]: the owner answer folds with its neighbours ((8401)).
 	last := segs[2]
-	if len(last.Rows[0].Systems) != 1 || last.Rows[0].Systems[0].ID != "s3" || last.Rows[1].Entry.ID != "o" || !last.Rows[1].Owner() || len(last.Rows[2].Systems) != 1 || last.Rows[2].Systems[0].ID != "s4" {
-		t.Fatal("an owner answer is not its own row between system chips")
+	if ids := fmt.Sprint(entryIDs(last.Rows[0].Systems)); ids != "[s3 o s4]" {
+		t.Fatalf("owner answer split the run: %s", ids)
 	}
 }
 
@@ -537,8 +539,8 @@ func TestBidirectionalHistoryGapTwoRowLayout(t *testing.T) {
 	// and a newer tail panel, producing a middle bidirectional gap (Above: true ->
 	// data-gap-dir="both").
 	mustApply(t, st, `<wb:topic name="t"><wb:log>current agent anchor</wb:log></wb:topic>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="older panel">older body</wb:panel></wb:topic>`)
-	mustApply(t, st, `<wb:topic name="t"><wb:panel recap="latest panel">latest body</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="older panel">older body</wb:panel></wb:topic>`)
+	mustApply(t, st, `<wb:topic name="t"><wb:panel title="latest panel">latest body</wb:panel></wb:topic>`)
 	out := markup(render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r", Location: time.UTC})))
 	// Single-sided top gap stays data-gap-dir="up" with down hidden; middle gap
 	// renders data-gap-dir="both" with both buttons visible and .gap-info outside
@@ -564,4 +566,12 @@ func TestBidirectionalHistoryGapTwoRowLayout(t *testing.T) {
 		`.history-gap[data-gap-dir="both"] .gap-actions button { display: flex; align-items: center; width: 100%; min-height: 25px;`,
 		`.history-gap[data-gap-dir="both"] .gap-actions button[data-load="down"] { border-top: 1px solid color-mix(in srgb, var(--wb-fg) 8%, transparent); }`,
 	)
+}
+
+func entryIDs(es []EntryView) []string {
+	var out []string
+	for _, e := range es {
+		out = append(out, e.ID)
+	}
+	return out
 }

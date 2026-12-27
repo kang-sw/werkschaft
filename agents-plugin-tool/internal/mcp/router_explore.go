@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -97,6 +98,49 @@ func (s *Server) routerExploreAttachmentLead(key string) string {
 func (s *Server) routerExploreActive() bool {
 	_, ok := s.routerExploreSession()
 	return ok
+}
+
+const routerEscalateTool = wsagent.RouterEscalateTool
+
+// routerEscalateHost is the runner's one-shot Lead hand-off for a plain
+// explorer. Only the daemon's caller binding answers it.
+type routerEscalateHost interface {
+	RouterEscalate(callerID, callerKey, note, summary string) wsagent.RouterEscalationResult
+}
+
+// handleRouterEscalate hands the request a plain explorer is answering to its
+// owning Lead. The caller is the connection's token-bound conversation and its
+// own key (transcriptCaller), never an argument; the runner resolves the Lead,
+// the card and the user's original request from that live binding, and treats
+// note and summary as untrusted text only.
+func (s *Server) handleRouterEscalate(id json.RawMessage, args map[string]any) response {
+	if !s.routerExplore || s.routerBoard != nil {
+		return toolErrorTextResponse(id, "tool unavailable to this session: "+routerEscalateTool)
+	}
+	var text [2]string
+	for i, field := range []string{"note", "summary"} {
+		raw, present := args[field]
+		if !present || raw == nil {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok {
+			return toolErrorTextResponse(id, routerEscalateTool+": "+field+" must be a string")
+		}
+		text[i] = value
+	}
+	unavailable := wsagent.RouterEscalationResult{Status: wsagent.RouterEscalationUnavailable}
+	// Re-prove the live binding here as well as at admission: a worker
+	// revoked between the two must not reach the runner.
+	if !s.routerExploreActive() {
+		return toolJSONResponse(id, unavailable, nil)
+	}
+	host, ok := s.callerBinding.(routerEscalateHost)
+	caller, key := s.transcriptCaller()
+	if !ok || caller == "" || key == "" {
+		return toolJSONResponse(id, unavailable, nil)
+	}
+	return toolJSONResponse(id, host.RouterEscalate(caller, key, text[0], text[1]), nil)
 }
 
 // Never delegate exploration from a private request. The persistent

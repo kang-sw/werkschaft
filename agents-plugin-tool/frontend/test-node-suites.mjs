@@ -25,11 +25,12 @@ const dashboard = `
   conv-live-call-graft conv-reveal conv-sumi-behavior conv-turn-auto-collapse
   conv-turn-summary conversation-date-separator conversation-residency convo-scroll-lock convo-scroll-range
   convo-scroll-rest daemon-guide daemon-guide-intro daemon-guide-steps dashboard-cron
-  desktop-caps diagram-sheet dogfood-bridges dogfood-handoff draft-merge entries-floor
+  desktop-caps diagram-sheet dogfood-bridges dogfood-handoff draft-merge draft-unload entries-floor
   files-dblclick-open frame-cap frame-inline frontend-dump gallery-convo
   gallery-convo-glue gallery-cursor gallery-frame-wheel gallery-launch gallery-nav
   gallery-state gallery-tree gallery-view-state gallery-wheel git-graph-worktree-row
-  global-shortcuts hold-confirm holders-popup html-preview-zoom jank-recorder
+  global-shortcuts hold-confirm holders-popup html-preview-zoom http-auth-modal http-auth-requests
+  http-auth-settings http-redaction jank-recorder
   layout-phase lead-popover link-folder-preview loaf-hotfix loaf-phase4-assets
   loaf-phase4-attribution locks-helpers login-gate notifications onboarding
   onboarding-companion onboarding-release-notes onboarding-tour panel-freeze

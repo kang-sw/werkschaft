@@ -98,6 +98,12 @@ func (d *Daemon) handleCompanionStateMachineSandbox(w http.ResponseWriter, r *ht
 	}
 }
 
+// liveStateMachineReference shares one read of the live reference script per
+// source revision (registered in devassets.go), so a held tree serves its
+// last-good bytes or a hold error. A missing live script stays a 404, not a
+// recorded build error.
+var liveStateMachineReference wsdevassets.Cache[[]byte]
+
 // handleCompanionStateMachineReference serves the built-in reference script
 // Studio seeds a new pack script from.
 func (d *Daemon) handleCompanionStateMachineReference(w http.ResponseWriter, r *http.Request) {
@@ -106,9 +112,15 @@ func (d *Daemon) handleCompanionStateMachineReference(w http.ResponseWriter, r *
 		return
 	}
 	data := companionStateMachineReference
-	if root := wsdevassets.Current().Root; root != nil {
-		dev, err := root.ReadFile(devAssetDir + "/companion/state-machine/reference.js")
+	if snap := wsdevassets.Current(); snap.Root != nil {
+		root := snap.Root
+		dev, err := liveStateMachineReference.Load(snap, func() ([]byte, error) {
+			return root.ReadFile(devAssetDir + "/companion/state-machine/reference.js")
+		}, nil)
 		if err != nil {
+			if errors.Is(err, wsdevassets.ErrHeld) && writeLiveAssetError(w, r, snap, err, false) {
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}

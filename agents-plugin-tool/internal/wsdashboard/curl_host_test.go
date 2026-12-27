@@ -57,6 +57,17 @@ func curlTestResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+// runCurl drives runCurlAuth through an HTTP auth service holding only the
+// linked OpenRouter slot over source (a nil source means no service), with
+// the same network for the request and the service.
+func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source wscred.Source, port int, network curlNetwork) (CurlResponse, CurlAudit, error) {
+	var auth *HTTPAuth
+	if source != nil {
+		auth = newHTTPAuth(newHTTPAuthTestStore(), source, port, network, nil)
+	}
+	return runCurlAuth(ctx, session, req, auth, port, network)
+}
+
 func TestCurlHostOrdinaryHTTP(t *testing.T) {
 	session, _ := curlFixture(t)
 	var mu sync.Mutex

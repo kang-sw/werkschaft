@@ -57,12 +57,12 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 	}{
 		{backend: BackendClaude, terminal: true, strictSlot: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, LeadStdioFallback: true, RestoreUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true,
-				WorkerSessionState: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
+				WorkerSessionState: true, WSToolLossRecovery: true, ExecOptIn: ExecOptIn{Key: "claude.exec_cutover_enabled", Label: "Claude"}},
 			modes: map[PermissionLevel]string{PermissionReadOnly: "plan", PermissionWorkdirWrite: "acceptEdits", PermissionFull: "bypassPermissions"},
 			legacy: map[string]PermissionLevel{"plan": PermissionReadOnly, "bypassPermissions": PermissionFull, "": PermissionWorkdirWrite,
 				"auto": PermissionWorkdirWrite, "default": PermissionWorkdirWrite, "acceptEdits": PermissionWorkdirWrite, "dontAsk": PermissionWorkdirWrite}},
 		{backend: BackendCodex, live: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true, ReadOnlyLeadWriteApproval: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, PerTurnWriteGrants: true, ReadOnlyLeadWriteApproval: true, WorkerTurnIdentity: true},
 			modes:     map[PermissionLevel]string{PermissionReadOnly: "read-only", PermissionWorkdirWrite: "workspace-write", PermissionFull: "danger-full-access"},
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "danger-full-access": PermissionFull}},
 		{backend: BackendAgy, terminal: true, admitter: true,
@@ -431,7 +431,7 @@ func TestResidualPolicyDrivesCommonCode(t *testing.T) {
 	if runner.internalPrompt(stamped) {
 		t.Error("an open turn is an internal prompt")
 	}
-	if got := cutoverReplacement(runner.lifecycle("fixture")); !slices.Equal(got, append([]string{"exec.shell"}, CodexReadWSTools...)) {
+	if got := cutoverReplacement(runner.lifecycle("fixture")); !slices.Equal(got, []string{"exec.shell", "fs.read", "fs.grep", "fs.list"}) {
 		t.Errorf("replacement = %v", got)
 	}
 	if got := cutoverReplacement(LifecyclePolicy{}); !slices.Equal(got, []string{"exec.shell"}) {

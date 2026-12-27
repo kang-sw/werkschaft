@@ -79,7 +79,8 @@ ticket-scoped execution to spawned playbooks:
   caller's `WorkDir` when set, and otherwise against the caller's session root.
 - **Split-session refusals:** When `cwd` differs from the session root,
   pre-handler guards refuse relative `fs.read`, `fs.list`, `fs.grep`,
-  `fs.write`, and `fs.edit` paths, relative or omitted `fs.glob` `path` values,
+  `fs.write`, and `fs.edit` paths, relative or omitted `fs.glob` or
+  `code.symbols` `path` values,
   and omitted or relative working directories on local `exec.run`, `exec.shell`,
   and `exec.locked` (including `hold` mode), legacy `exec.spawn`, and legacy
   `exec.shell` `command` calls. Each refusal names both `session root` and `cwd`
@@ -99,6 +100,72 @@ ticket-scoped execution to spawned playbooks:
   the session root require a `write` path grant. A `read` grant leaves external
   `fs.write` and `fs.edit` denied. Legacy `exec.spawn` and legacy `exec.shell`
   `command` calls stay confined to the session root regardless of path grants.
+
+## Code Search (`code.symbols`)
+
+`code.symbols` (tier 1) searches the session worktree's Tree-sitter code
+index. Use `fs.grep` for literal text, regex, strings, logs, and comments
+(`fs.grep` is pure text search and does not accept `kind` or `match_in`).
+
+- **Outline mode (omit or empty `pattern`):** outlines definitions under
+  `path` (`glob` narrows a directory) in path and line order. Accepts Group A
+  definition kinds only (`kind` defaults to `def`), default `limit` 100 (max
+  1000), and runs no tier 3 text scan. Group B and Group C kinds require
+  `pattern`.
+- **Pattern mode (`pattern` as RE2; `literal` and `case_insensitive` honored):**
+  default `limit` 20 (max 1000); `offset`/`next_offset` page exactly over
+  tier 1 confirmed, tier 2 candidate, then tier 3 text rows.
+- **Group A — definitions (code index):** `def` (matches every definition
+  kind), `fn`, `method`, `type`, `const`, `var`, `macro`, `test`. Optional
+  `match_in`: `name` (default; name and qualified name), `signature`, or `all`.
+- **Group B — usages (pattern required; hybrid live-file):** `possible_call`,
+  `import`, `type_ref`, `ref`. Each hit takes one kind by priority
+  `possible_call` > `import` > `type_ref` > `ref`, and `ref` matches all four.
+  `possible_call` rows are `[syntactic-call]` (tier 1: direct call
+  expressions) or `[possible-call]` (tier 2: indirect, callback, macro, or
+  `ERROR`-touching), syntactic rather than LSP-resolved; a dotted match such
+  as `obj\.Method` classifies its final identifier.
+- **Group C — zones (pattern required; hybrid live-file):** `code`, `comment`,
+  or `string` (the zone of the match's start byte, or of its final identifier
+  for a dotted match).
+- **`match_in` and mixed arrays:** `match_in` applies to Group A only. Without
+  a definition kind, `signature` and `all` are argument errors and `name` is a
+  no-op. Arrays may mix groups: rows are unioned, sorted by tier, path, start,
+  end, and kind, and deduplicated; `match_in` applies to definitions only, with
+  a note.
+- **Hybrid execution, tier-3 gating, and bounds:** Groups B and C run a text
+  prefilter (`git grep`) plus on-demand AST classification of up to 200
+  candidate files in path order, stopping early once tier 1 rows pass
+  `offset+limit`. Tuned languages are Go, TypeScript, TSX, JavaScript, and
+  Python; other code grammars classify generically; other files are searched
+  as text only. With a pattern, tier 3 text matches fill a short page only for
+  in-scope files the index does not extract (other languages, files over
+  2 MiB), or for every in-scope file while the index is degraded
+  (`index_status`: `downloading`, `offline`, `disabled`, or `partial`), reports
+  a parse failure, or `respect_gitignore=false` holds; when tier 3 is skipped
+  or narrowed, a note points to `fs.grep` for raw text. When classified rows fill the page,
+  the text tier is skipped (`text: not_counted`; JSON omits `counts.text` and
+  sets `text_counted: false`). Counts become lower bounds, with a leading note,
+  when scoped definitions or usage rows reach the 50000-row cap, usage/zone
+  kinds reach the 200 candidate-file cap or stop early once tier 1 rows pass
+  `offset+limit`, or the text scan skips files (over 8 MiB, unreadable, or
+  changed) or stops at its 256 MiB budget—narrow `pattern`, `path`, or `glob`.
+  `respect_gitignore=false` widens the text tier and usage/zone candidates,
+  never definitions, to ignored untracked files. `code.symbols` needs the
+  session root's git worktree and refuses paths outside it, inside `.git`, or
+  in nested repositories.
+- **Output shape:** Text replies have YAML frontmatter (`query`, `kind`,
+  `counts`, `showing`, `next_offset`, `index_status` when degraded, `notes`,
+  `tip`), `@path` groups of `start-end` signature lines (usage and zone rows
+  show the line tagged with their kind or `[syntactic-call]`/`[possible-call]`;
+  text hits as `line: text`), and a `+N possible / +M text` footer.
+  `format: "json"` returns `counts`, `files`, `cols` (`fi`, `s`, `e`, `k`, `t`,
+  `qname`, `sig`), `rows`, `meta` keyed by row index, `next_offset`,
+  `text_counted`, `index_status`, and `notes`. Text-hit lines are capped at
+  1024 bytes plus an ellipsis even in `do`; otherwise direct text stops at
+  whole rows within 4 KiB and direct JSON stops at whole rows within its byte
+  budget, both with `next_offset` and a note, while `do` keeps rows whole and
+  fails oversized replies.
 
 ## Whiteboard and Interactive Views
 

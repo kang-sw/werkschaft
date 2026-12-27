@@ -205,6 +205,7 @@ func (r *Runner) revokeCapabilityForParked(id string, parked *mcpToken) bool {
 	}
 	r.revokeCapabilityLocked(id)
 	r.clearPendingMCPRecoveryByIDLocked(id)
+	r.publishLiveTokensLocked()
 	return true
 }
 
@@ -498,7 +499,7 @@ func (c *conv) tryWorkerMCPPark(reason string) (parked *mcpToken, busy bool) {
 	proc := c.proc
 	c.mu.Unlock()
 	if closed || quitting || turn || lastErr != "" || rec.Lead || rec.Parent == nil || rec.WebResearchOnly ||
-		rec.CloseAfterReport || rec.SessionID == "" || rec.TurnOpen || rec.ClosedAt != "" ||
+		rec.CloseAfterReport || rec.WSToolLoss != nil || rec.SessionID == "" || rec.TurnOpen || rec.ClosedAt != "" ||
 		(rec.LastTurn != nil && rec.LastTurn.Result.Status != TurnDone) ||
 		!c.r.lifecycle(rec.Backend).RetainIdleShardMCP || c.r.stopping.Load() {
 		return nil, false
@@ -583,6 +584,7 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string, 
 	proven := tupleOK && pid > 0 && tuple.pid == pid
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer r.publishLiveTokensLocked()
 	staged := r.mcpTokens[session.Token]
 	if staged == nil {
 		return false
@@ -615,6 +617,7 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string, 
 	}
 	if match {
 		delete(r.mcpTokens, staged.token)
+		r.touchLiveTokenLocked(staged.token)
 		close(staged.void)
 		// Exact policy and tuple match: keep the candidate's own marks
 		// and fileWrites untouched. Snapshot equality already proves the
@@ -633,6 +636,7 @@ func (r *Runner) finalizeWorkerMCPSession(session *MCPSession, holderID string, 
 		close(candidate.void)
 	}
 	delete(r.mcpTokens, candidate.token)
+	r.touchLiveTokenLocked(candidate.token)
 	r.mcpTokens[staged.token] = staged
 	r.mcpTokenOf[staged.id] = staged.token
 	if proven && staged.binding != nil {

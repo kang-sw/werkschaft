@@ -13,7 +13,7 @@
   // One floating layer (the model list or the permission list) is open at
   // a time; a press outside it and its anchor, a scroll outside it, or a
   // resize closes it. Tooltips hide on a scroll or resize.
-  var lmenuLayer = null, lmenuTipOn = null, lmenuDocOn = false;
+  var lmenuLayer = null, lmenuDocOn = false;
   function lmenuDocInit() {
     if (lmenuDocOn || typeof document === "undefined" || !document.addEventListener) return;
     lmenuDocOn = true;
@@ -25,12 +25,10 @@
     document.addEventListener("scroll", function (e) {
       var L = lmenuLayer;
       if (L && !inside(L.el, e.target)) L.close(false);
-      lmenuTipHide();
     }, true);
     if (typeof window !== "undefined" && window.addEventListener) {
       window.addEventListener("resize", function () {
         if (lmenuLayer) lmenuLayer.close(false);
-        lmenuTipHide();
       });
     }
   }
@@ -66,58 +64,11 @@
     pop.style.top = Math.round(up ? Math.max(m, a.top - gap - h) : Math.max(m, Math.min(a.bottom + gap, vh - h - m))) + "px";
   }
 
-  // lmenuTip is a "?" button whose tooltip shows on hover or focus, and
-  // stays on a click until the next one; set(text) replaces its text.
-  // lmenuTipHide hides the open tooltip and reports whether it was one the
-  // user opened (clicked or focused): a tooltip shown only by the hovering
-  // pointer is not a layer an Escape or ArrowLeft should stop at.
   function lmenuTipHide() {
-    var T = lmenuTipOn;
-    lmenuTipOn = null;
-    if (!T) return false;
-    var held = T.pinned || (typeof document !== "undefined" && document.activeElement === T.q);
-    T.hide();
-    return !!held;
+    return window.WsInfoTip.dismiss(document);
   }
   function lmenuTip(text) {
-    var T = { el: mk("span", "lmenu-tip"), pinned: false };
-    var q = T.q = T.el.appendChild(rpBtn("lmenu-q", "?"));
-    q.setAttribute("aria-label", wsT("js.lmenu.help"));
-    var tip = T.el.appendChild(mk("span", "lmenu-tooltip", text));
-    tip.setAttribute("role", "tooltip");
-    tip.id = rpId();
-    tip.hidden = true;
-    q.setAttribute("aria-describedby", tip.id);
-    T.show = function () {
-      if (lmenuTipOn !== T) lmenuTipHide();
-      lmenuTipOn = T;
-      lmenuDocInit();
-      tip.hidden = false;
-      if (typeof q.getBoundingClientRect !== "function" || typeof window === "undefined" || !window.innerWidth) return;
-      var a = q.getBoundingClientRect(), vw = window.innerWidth, m = 8;
-      var w = Math.min(236, vw - 2 * m);
-      tip.style.width = w + "px";
-      var h = tip.offsetHeight || 0, top = a.top - h - 6;
-      if (top < m) top = a.bottom + 6;
-      tip.style.left = Math.round(Math.max(m, Math.min(a.left - 12, vw - w - m))) + "px";
-      tip.style.top = Math.round(top) + "px";
-    };
-    T.hide = function () {
-      T.pinned = false;
-      tip.hidden = true;
-      if (lmenuTipOn === T) lmenuTipOn = null;
-    };
-    T.set = function (t) { if (tip.textContent !== t) tip.textContent = t; };
-    q.addEventListener("pointerenter", function () { T.show(); });
-    q.addEventListener("pointerleave", function () { if (!T.pinned) T.hide(); });
-    q.addEventListener("focus", function () { T.show(); });
-    q.addEventListener("blur", function () { T.hide(); });
-    q.addEventListener("click", function () {
-      if (T.pinned) { T.hide(); return; }
-      T.show();
-      T.pinned = true;
-    });
-    return T;
+    return window.WsInfoTip.create(document, text, wsT("js.lmenu.help"));
   }
 
   // lmenuEffort is the effort field's track: dots on a line with a thumb
@@ -680,7 +631,7 @@
       picker?.close(false);
       items = [];
       if (!model.disabled) model.disabled = true;
-      if (lmenuTipOn === tTip) tTip.hide();
+      tTip.hide();
       clearTarget();
       H.err = "";
       H.backend = "";

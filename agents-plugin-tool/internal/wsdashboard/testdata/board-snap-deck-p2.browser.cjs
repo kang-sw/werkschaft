@@ -146,7 +146,7 @@ window.wbToast = function () {};
 }
 
 function buildBootstrapScript(opts = {}) {
-  const galleryJs = readAsset(WSD, 'gallery.js');
+  const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAssetSource('wswhiteboard', 'pill.js');
@@ -207,6 +207,8 @@ function buildBootstrapScript(opts = {}) {
         if (leadBc) leadBc.removeAttribute('data-rail');
       }
       anchorInit();
+      // The bounded layout is measured after init; settle syncs the dial, as in p3.
+      window.WsBoardAnchor.settle();
       window.__setPending = function (on) { if (on) boardPending["t:topic-1"] = true; else delete boardPending["t:topic-1"]; };
       window.__dialSync = boardDialSync;
     })();`,

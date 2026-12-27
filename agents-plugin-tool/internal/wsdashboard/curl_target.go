@@ -6,53 +6,35 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/kang-sw/devenv/internal/wscred"
 )
-
-type curlManaged struct {
-	host           string
-	provider       wscred.ProviderID
-	header, scheme string
-}
-
-// Aliases are canonicalized before URL validation and credential lookup.
-var curlManagedDomains = map[string]curlManaged{
-	"openrouter":    {"openrouter.ai", wscred.ProviderOpenRouter, "Authorization", "Bearer "},
-	"openrouter.ai": {"openrouter.ai", wscred.ProviderOpenRouter, "Authorization", "Bearer "},
-}
 
 var errCurlTarget = errors.New("HTTP target must be a valid http or https URL without userinfo or fragment")
 
-func curlTarget(req CurlRequest) (*url.URL, *curlManaged, error) {
+// curlTarget builds and validates the caller's request URL. It applies no
+// credential policy: aliases (such as openrouter), managed hosts, and slot
+// selection are resolved afterwards by the daemon's HTTP auth service
+// (HTTPAuth.resolveSession), which owns every managed destination.
+func curlTarget(req CurlRequest) (*url.URL, error) {
 	raw := req.URL
 	if raw != "" {
 		if req.Domain != "" || req.Path != "" {
-			return nil, nil, errCurlTarget
+			return nil, errCurlTarget
 		}
 	} else {
 		if req.Domain == "" || !strings.HasPrefix(req.Path, "/") || strings.HasPrefix(req.Path, "//") ||
 			strings.ContainsAny(req.Domain, "/\\?#@") {
-			return nil, nil, errCurlTarget
+			return nil, errCurlTarget
 		}
 		raw = "https://" + req.Domain + req.Path
 	}
 	if strings.Contains(raw, "#") {
-		return nil, nil, errCurlTarget
+		return nil, errCurlTarget
 	}
 	u, err := url.Parse(raw)
 	if err != nil || curlValidateURL(u) != nil {
-		return nil, nil, errCurlTarget
+		return nil, errCurlTarget
 	}
-	var managed *curlManaged
-	if entry, ok := curlManagedDomains[strings.ToLower(u.Hostname())]; ok {
-		if u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") {
-			return nil, nil, errors.New("managed HTTP providers require HTTPS on port 443")
-		}
-		u.Host = entry.host
-		managed = &entry
-	}
-	return u, managed, nil
+	return u, nil
 }
 
 func curlValidateURL(u *url.URL) error {

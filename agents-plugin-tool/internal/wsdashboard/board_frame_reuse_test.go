@@ -6,27 +6,29 @@ import "testing"
 
 // TestBoardKeepsUnchangedEntryFrames pins keyed frame reuse (dashboard.js
 // morphBoard, frameKeep, frameKept): inside a changed topic, an incoming
-// entry placeholder (entry:eN) with the old frame's data-doc-key and
+// entry or ask-card item placeholder (entry:eN or item:N:why:surface) with the old frame's data-doc-key and
 // data-srcdoc takes that old frame, the same element, moved (moveBefore)
 // rather than detached, so it never reloads; one whose data-srcdoc changed
 // stays a placeholder for the mount pass; a changed topic-body frame (topic:)
 // still takes frameGraft's double buffer; a panel-only topic's first frame
-// takes keyed reuse too; duplicate keys pair off once each; and without
-// moveBefore nothing is kept. The cases execute under node
+// takes keyed reuse too; duplicate keys pair off once each; an item frame with
+// the same key and bytes is kept while changed bytes leave its incoming div
+// placeholder for mounting; and without moveBefore nothing is kept. The cases
+// execute under node
 // when it is installed.
 func TestBoardKeepsUnchangedEntryFrames(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "keepTopicHead", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext", "mountFrame")
+	src := dashboardFuncs(t, "keepTopicHead", "openKey", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "boardSheetGraftable", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft", "frameNext", "mountFrame", "frameUnband")
 	runNode(t, "keyed frame reuse", frameDOM+`
 function isFrame(n, kind) { return n.classList.contains("doc-frame") && (!kind || n.tagName === kind); }
-function entry(n) { return /^entry:/.test(n.getAttribute("data-doc-key") || ""); }
+function entryOrItem(n) { return /^(entry|item):/.test(n.getAttribute("data-doc-key") || ""); }
 SEL[".doc-frame:not(.doc-frame-next)"] = function (n) { return isFrame(n) && !n.classList.contains("doc-frame-next"); };
 SEL[".doc-frame"] = function (n) { return isFrame(n); };
-SEL['iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)'] = function (n) { return isFrame(n, "IFRAME") && entry(n) && !n.classList.contains("doc-frame-next"); };
-SEL['div.doc-frame[data-doc-key^="entry:"]'] = function (n) { return isFrame(n, "DIV") && entry(n); };
+SEL['iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next), iframe.doc-frame[data-doc-key^="item:"]:not(.doc-frame-next)'] = function (n) { return isFrame(n, "IFRAME") && entryOrItem(n) && !n.classList.contains("doc-frame-next"); };
+SEL['div.doc-frame[data-doc-key^="entry:"], div.doc-frame[data-doc-key^="item:"]'] = function (n) { return isFrame(n, "DIV") && entryOrItem(n); };
 // Detaching a connected frame drops its document: putting it back reloads
 // it. moveBefore between connected nodes keeps it.
 function frames(n) { return (n.tagName === "IFRAME" ? [n] : []).concat(walk(n, []).filter(function (c) { return c.tagName === "IFRAME"; })); }
@@ -69,8 +71,8 @@ function topic(th, bodyFrame, runs) {
 function setup() {
   var board = new El("div", { id: "r-board" });
   body.appendChild(board);
-  var o = { body: mounted("topic:A", "B1"), e1: mounted("entry:e1", "S1"), e2: mounted("entry:e2", "S2"), d1: mounted("entry:e9", "D"), d2: mounted("entry:e9", "D") };
-  o.sec = topic("h1", o.body, [o.e1, o.e2, o.d1, o.d2]);
+  var o = { body: mounted("topic:A", "B1"), e1: mounted("entry:e1", "S1"), e2: mounted("entry:e2", "S2"), item: mounted("item:2:why:card:0", "I1"), d1: mounted("entry:e9", "D"), d2: mounted("entry:e9", "D") };
+  o.sec = topic("h1", o.body, [o.e1, o.e2, o.item, o.d1, o.d2]);
   board.appendChild(o.sec);
   boardSeen = { "t:A": "h1" };
   o.board = board;
@@ -79,17 +81,22 @@ function setup() {
 function inBoard(o, n) { for (; n; n = n.parentNode) if (n === o.board) return true; return false; }
 
 var o = setup();
-var p1 = holder("entry:e1", "S1"), p2 = holder("entry:e2", "S2 changed"), p3 = holder("entry:e3", "S3"), pd1 = holder("entry:e9", "D"), pd2 = holder("entry:e9", "D"), pd3 = holder("entry:e9", "D");
-morphBoard(o.board, [topic("h2", holder("topic:A", "B2"), [p1, p2, p3, pd1, pd2, pd3])]);
+var p1 = holder("entry:e1", "S1"), p2 = holder("entry:e2", "S2 changed"), p3 = holder("entry:e3", "S3"), pi = holder("item:2:why:card:0", "I1"), pd1 = holder("entry:e9", "D"), pd2 = holder("entry:e9", "D"), pd3 = holder("entry:e9", "D");
+morphBoard(o.board, [topic("h2", holder("topic:A", "B2"), [p1, p2, p3, pi, pd1, pd2, pd3])]);
 check("the changed topic keeps its section (frameGraft)", o.board.childNodes[0] === o.sec);
 var bf = walk(o.sec, []).filter(function (n) { return n.classList.contains("doc-frame") && /^topic:/.test(n.getAttribute("data-doc-key")); });
 check("the topic-body frame takes the double buffer: old kept, new mounted beside it, pending", bf.length === 2 && bf[0] === o.body && bf[1].tagName === "IFRAME" && bf[1].getAttribute("srcdoc") === "B2" && bf[1].wbNext === true);
 check("an unchanged entry frame is the same element, on the board, never reloaded", inBoard(o, o.e1) && !o.e1.reloads && !p1.parentNode);
 check("it stands in the admitted whole-item timeline row", o.e1.parentNode && o.e1.parentNode.parentNode && o.e1.parentNode.parentNode.parentNode && o.e1.parentNode.parentNode.parentNode.classList.contains("timeline-row") && o.e1.parentNode.childNodes.length === 1);
 check("a changed data-srcdoc is replaced: the placeholder stays for the mount pass", !inBoard(o, o.e2) && inBoard(o, p2) && p2.tagName === "DIV");
+check("an unchanged ask-card item frame is the same element, on the board, never reloaded", inBoard(o, o.item) && !o.item.reloads && !pi.parentNode);
 check("a new entry stays a placeholder", inBoard(o, p3));
 check("duplicate keys pair off once each", inBoard(o, o.d1) && inBoard(o, o.d2) && !pd1.parentNode && !pd2.parentNode && inBoard(o, pd3) && !o.d1.reloads && !o.d2.reloads);
 check("the holder is gone", body.childNodes.length === 1);
+
+var changedItem = holder("item:2:why:card:0", "I2");
+morphBoard(o.board, [topic("h3", null, [changedItem])]);
+check("a changed ask-card item data-srcdoc drops the old iframe and leaves the placeholder for mounting", !inBoard(o, o.item) && inBoard(o, changedItem) && changedItem.tagName === "DIV");
 
 // With no topic body, the first panel must not take the body double buffer.
 o = setup();

@@ -3,6 +3,8 @@ package wscompact
 import (
 	"math"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // MaxFoldInputBytes bounds serialized fold input, including fixed content.
@@ -241,6 +243,7 @@ func (c foldCaps) byTokens(total, totalTok int) bool {
 type FoldInput struct {
 	marker  string
 	records []foldRecord
+	live    wsredact.LiveLookup // Masks live values that a preview cut splits.
 }
 
 type foldRecord struct {
@@ -267,6 +270,18 @@ func (s *FlatSpan) FoldInput() *FoldInput {
 		in.records[i] = newFoldRecord(item.event.Text, group)
 	}
 	return in
+}
+
+// WithLiveTokens returns a copy of in that shares its records and masks the
+// parts of live values that preview cuts leave. Whole values in the stream stay
+// for the caller to mask, and budgets and window plans do not change.
+func (in *FoldInput) WithLiveTokens(live wsredact.LiveLookup) *FoldInput {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.live = live
+	return &out
 }
 
 // Len counts events, excluding the evidence marker and group wrappers.
@@ -398,7 +413,7 @@ func (in *FoldInput) render(start, maxEnd, budgetBytes int, c foldCaps, minEnd, 
 		}
 		group.transition(&out, next)
 		if preview.OmittedBytes > 0 {
-			preview.write(&out)
+			preview.maskLive(record.text, in.live).write(&out)
 		} else {
 			out.WriteString(record.text)
 		}

@@ -388,6 +388,7 @@ func (a *claudeAudit) assistant(l claudeAuditLine, at time.Time) []wsaudit.Envel
 				// A server tool's result block (web search, web fetch).
 				ev := a.env(wsaudit.KindToolResult, at)
 				ev.Subkind, ev.CallID, ev.Out = b.Type, b.ToolUseID, compactJSON(b.Content)
+				attachAuditImageMeta(&ev, countAuditImages(b.Content))
 				out = append(out, ev)
 				continue
 			}
@@ -419,6 +420,7 @@ func (a *claudeAudit) subagentBlock(parent string, b claudeAuditBlockIn, raw jso
 		if b.IsError {
 			setMeta(&ev, "is_error", true)
 		}
+		attachAuditImageMeta(&ev, countAuditImages(b.Content))
 	default:
 		ev.Out = compactJSON(raw)
 	}
@@ -481,6 +483,7 @@ func (a *claudeAudit) user(l claudeAuditLine, at time.Time) []wsaudit.Envelope {
 			if b.IsError {
 				setMeta(&ev, "is_error", true)
 			}
+			attachAuditImageMeta(&ev, countAuditImages(b.Content))
 			out = append(out, ev)
 		case "text":
 			kind := wsaudit.KindUser

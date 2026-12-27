@@ -3,6 +3,7 @@ package wscodeindex
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,14 +34,34 @@ const parserVersionPrefix = "gotreesitter@" + grammarModuleVersion + "+" + extra
 
 // parserVersion keys extraction output for one grammar. The language suffix
 // keeps identical bytes at a .ts and a .js path apart, since each grammar
-// yields different symbols for the same blob.
-func parserVersion(lang string) string { return parserVersionPrefix + lang }
+// yields different symbols for the same blob. A per-language revision
+// (parserRevisions) follows it, so one language's extractor change
+// re-extracts only that language's blobs.
+func parserVersion(lang string) string { return parserVersionPrefix + lang + parserRevisions[lang] }
+
+// parserRevisions is "+r<N>" for a language whose extraction changed since
+// generation 1 (the empty suffix) under the current extractorVersion. Bump a
+// language here instead of extractorVersion when no other language changed.
+var parserRevisions = map[string]string{
+	"c":   "+r2", // dedicated C/C++ extractor
+	"cpp": "+r2",
+	// Type rows carry Meta["fields"].
+	"go":         "+r2",
+	"javascript": "+r2",
+	"rust":       "+r2",
+	"tsx":        "+r2",
+	"typescript": "+r2",
+}
 
 const (
 	storeBusyTimeoutMillis = 5000
 	storeJournalSizeLimit  = 64 << 20
 	storeMaxOpenConns      = 4
 	storeMaxIdleConns      = 2
+	// storeCacheSizeKiB is each connection's page cache in KiB (a negative
+	// cache_size). The 2 MB default thrashes on FTS scans of a large index;
+	// at storeMaxOpenConns the bound is about 80 MiB per clone store.
+	storeCacheSizeKiB = 20000
 )
 
 var errStoreNewerSchema = errors.New("code index was written by a newer ws version")
@@ -139,10 +160,46 @@ WHERE blob_oid <> excluded.blob_oid OR parser_version <> excluded.parser_version
 // contending process; _txlock=immediate takes the write lock at BEGIN, so a
 // writer never fails a read-to-write upgrade against another process.
 // temp_store=MEMORY keeps the query's bounded top-N sorter off temp files.
+// cache_size keeps hot FTS and mapping pages resident per connection;
+// mmap_size stays at its default so no file mapping is held open.
 func storeDSN(path string) string {
 	return wssqlite.FileURI(path) + fmt.Sprintf(
-		"?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)&_txlock=immediate",
-		storeBusyTimeoutMillis, storeJournalSizeLimit)
+		"?_pragma=busy_timeout(%d)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-%d)&_txlock=immediate",
+		storeBusyTimeoutMillis, storeJournalSizeLimit, storeCacheSizeKiB)
+}
+
+// checkpointStore runs one best-effort wal_checkpoint(TRUNCATE) outside any
+// transaction, so a bulk write does not leave a large WAL that every later
+// read must search. It runs with busy_timeout 0 on its own connection: a
+// reader or writer in any process makes it return busy at once instead of
+// holding the write lock while it waits, and a busy or failed checkpoint is
+// ignored (the WAL is then reset by a later automatic checkpoint). The
+// connection's busy_timeout is restored before it returns to the pool, or
+// the connection is discarded.
+func checkpointStore(ctx context.Context, db *sql.DB) {
+	if ctx.Err() != nil {
+		return
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 0`); err != nil {
+		discardConn(conn)
+		return
+	}
+	var busy, log, done int
+	_ = conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &log, &done)
+	if _, err := conn.ExecContext(context.Background(), fmt.Sprintf(`PRAGMA busy_timeout = %d`, storeBusyTimeoutMillis)); err != nil {
+		discardConn(conn)
+	}
+}
+
+// discardConn marks conn bad so database/sql closes it instead of pooling it
+// with altered pragmas.
+func discardConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
 // openStore opens (creating when absent) sharedDir/code-index.sqlite. The

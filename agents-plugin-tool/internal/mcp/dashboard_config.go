@@ -25,10 +25,13 @@ func (s *Server) writeScalarTune(resolver *wsconfig.Resolver, opts wsconfig.Opti
 
 func (s *Server) notifyScalarTune(key string, opts wsconfig.Options) {
 	notifyCompactionTune(key)
-	if key == wsconfig.ItemWorkflowMode {
+	// The delegation posture reaches running leads through both the ambient
+	// line and the re-settled projection.
+	posture := key == wsconfig.ItemWorkflowPreferSubagent
+	if key == wsconfig.ItemWorkflowMode || posture {
 		s.refreshAgentWorkflowModes()
 	}
-	if key == wsconfig.ItemWorkflowLang {
+	if key == wsconfig.ItemWorkflowLang || posture {
 		s.refreshAgentAmbient()
 	}
 	// The daemon holds these global keys in memory; the notification only
@@ -86,7 +89,7 @@ const (
 // registered key as ws-mcp's own, so it skips these.
 var manifestGlobalOnlyKeys = map[string]struct{}{
 	wsdashboard.ConfigKeyWeatherEnabled: {}, wsdashboard.ConfigKeyWeatherLocationMode: {}, wsdashboard.ConfigKeyWeatherCity: {}, wsdashboard.ConfigKeyWeatherCoords: {}, wsdashboard.ConfigKeyWeatherProvider: {},
-	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {}, wsdashboard.ConfigKeyDevSourceSwapEnabled: {},
+	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {}, wsdashboard.ConfigKeyDevSourceSwapEnabled: {}, wsdashboard.ConfigKeyHarnessUpdateCheckEnabled: {},
 	wsdashboard.CompanionLevelKey: {}, wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
 	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {}, wsdashboard.CompanionStageSceneViewKey: {}, wsdashboard.CompanionMessengerThemeKey: {}, wsdashboard.CompanionWindowModeKey: {}, wsdashboard.CompanionStageSceneTodKey: {}, wsdashboard.CompanionStageSceneQualityKey: {},
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},

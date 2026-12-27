@@ -1,7 +1,11 @@
 package wsredact
 
 import (
+	crand "crypto/rand"
+	"encoding/json"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -253,7 +257,11 @@ func TestRulePrerequisitesPreserveSpans(t *testing.T) {
 		"paſſword=abc --paſſword abc", // Go's Unicode case folding includes long s.
 		"\xff password=abc \xffghp_abcdefghij", "xghp_abcdefghij", "a-password=abc",
 	)
-	for _, ru := range rules {
+	inputs = append(inputs,
+		"PRIVATE-TOKEN: abc private_token='a b' Private-Token=\"x\"", "x?token=abc&login=def token=abc",
+		"bearer abcdefghij BEARER x", "ws_dashboard_localhost=abc ws_dashboard_token=def", "sk-abcdefghijklmnopq",
+	)
+	for _, ru := range append(append([]rule(nil), rules...), credentialOnlyRules...) {
 		t.Run(ru.name, func(t *testing.T) {
 			for _, in := range inputs {
 				got, want := ru.spans(in), groupSpans(ru.re, in)
@@ -305,4 +313,237 @@ func BenchmarkRedactLargeOrdinaryBody(b *testing.B) {
 			Redact(body)
 		}
 	})
+}
+
+// credentialFixture is testdata/http_redaction.json, shared with the
+// dashboard's Go and browser redaction tests.
+type credentialFixture struct {
+	Mask       string `json:"mask"`
+	Charset    string `json:"charset"`
+	Generators map[string]struct {
+		Prefix string `json:"prefix"`
+		Length int    `json:"length"`
+	} `json:"generators"`
+	Cases []struct {
+		Name   string   `json:"name"`
+		Input  string   `json:"input"`
+		Want   string   `json:"want"`
+		Active []string `json:"active"`
+	} `json:"cases"`
+}
+
+// filledCase is one fixture case with its placeholders filled by fresh
+// synthetic values.
+type filledCase struct {
+	name, input, want string
+	active            []string
+	values            map[string]string
+}
+
+var fixturePlaceholder = regexp.MustCompile(`\{\{([a-z_]+)\}\}`)
+
+func loadCredentialFixture(t *testing.T) []filledCase {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "http_redaction.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f credentialFixture
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Mask != CredentialMask || f.Charset == "" || len(f.Cases) == 0 {
+		t.Fatalf("fixture header: mask %q, charset %d bytes, %d cases", f.Mask, len(f.Charset), len(f.Cases))
+	}
+	var out []filledCase
+	for _, c := range f.Cases {
+		fc := filledCase{name: c.Name, want: c.Want, values: map[string]string{}}
+		fc.input = fixturePlaceholder.ReplaceAllStringFunc(c.Input, func(m string) string {
+			name := m[2 : len(m)-2]
+			if v, ok := fc.values[name]; ok {
+				return v
+			}
+			gen, ok := f.Generators[name]
+			if !ok || gen.Length <= 0 {
+				t.Fatalf("%s: unknown generator %q", c.Name, name)
+			}
+			v := gen.Prefix + syntheticChars(t, f.Charset, gen.Length)
+			fc.values[name] = v
+			return v
+		})
+		for _, name := range c.Active {
+			v, ok := fc.values[name]
+			if !ok {
+				t.Fatalf("%s: active %q names no placeholder", c.Name, name)
+			}
+			fc.active = append(fc.active, v)
+		}
+		out = append(out, fc)
+	}
+	return out
+}
+
+// syntheticChars draws n characters from charset at runtime.
+func syntheticChars(t *testing.T, charset string, n int) string {
+	t.Helper()
+	buf := make([]byte, n)
+	if _, err := crand.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range buf {
+		buf[i] = charset[int(b)%len(charset)]
+	}
+	return string(buf)
+}
+
+// conceal puts generated values back as placeholders and hides any partial
+// run of one, so a failure message never prints synthetic secret material.
+func (c filledCase) conceal(s string) string {
+	for name, v := range c.values {
+		s = strings.ReplaceAll(s, v, "{{"+name+"}}")
+	}
+	return regexp.MustCompile(`[A-Za-z0-9_-]{6,}`).ReplaceAllStringFunc(s, func(run string) string {
+		for _, v := range c.values {
+			if strings.Contains(v, run) {
+				return "<partial>"
+			}
+		}
+		return run
+	})
+}
+
+// leaked names each generated value still present in s.
+func (c filledCase) leaked(s string) []string {
+	var names []string
+	for name, v := range c.values {
+		if strings.Contains(s, v) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// TestCredentialsRedactSharedFixture pins Credentials against the shared
+// fixture its browser mirrors also pass.
+func TestCredentialsRedactSharedFixture(t *testing.T) {
+	for _, c := range loadCredentialFixture(t) {
+		got := Credentials(c.input, c.active...)
+		if got != c.want {
+			t.Errorf("%s: Credentials = %q, want %q", c.name, c.conceal(got), c.want)
+		}
+		if names := c.leaked(got); len(names) != 0 {
+			t.Errorf("%s: leaked %v", c.name, names)
+		}
+		if again := Credentials(got, c.active...); again != got {
+			t.Errorf("%s: a second pass changed %q to %q", c.name, c.conceal(got), c.conceal(again))
+		}
+	}
+}
+
+// TestRedactPrivateTokenHeaderRule pins the named GitLab PRIVATE-TOKEN rule
+// in Redact's report and its masking in Secrets and Credentials.
+func TestRedactPrivateTokenHeaderRule(t *testing.T) {
+	token := "glab" + syntheticChars(t, "abcdefghijklmnopqrstuvwxyz0123456789", 20)
+	for _, c := range []struct{ in, want string }{
+		{"PRIVATE-TOKEN: " + token, "PRIVATE-TOKEN: ***"},
+		{"private-token=" + token + "&x=1", "private-token=***&x=1"},
+		{`{"PRIVATE_TOKEN": "` + token + `"}`, `{"PRIVATE_TOKEN": "***"}`},
+	} {
+		got, matches := Redact(c.in)
+		if got != c.want || len(matches) != 1 || matches[0].Rule != RulePrivateTokenHeader || matches[0].Length != len(token) {
+			t.Errorf("Redact(%q) = %q %+v, want %q by %s", concealSynthetic(c.in, token), concealSynthetic(got, token), matches, c.want, RulePrivateTokenHeader)
+		}
+		if strings.Contains(Credentials(c.in), token) {
+			t.Errorf("Credentials kept the PRIVATE-TOKEN value in %q", concealSynthetic(c.in, token))
+		}
+	}
+}
+
+// concealSynthetic replaces each runtime value in s with a placeholder and
+// hides any run of 4+ characters taken from one, so a failure message never
+// prints synthetic secret material, whole or partial.
+func concealSynthetic(s string, values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			s = strings.ReplaceAll(s, v, "<value>")
+		}
+	}
+	return regexp.MustCompile(`[A-Za-z0-9_-]{4,}`).ReplaceAllStringFunc(s, func(run string) string {
+		for _, v := range values {
+			if strings.Contains(v, run) {
+				return "<partial>"
+			}
+		}
+		return run
+	})
+}
+
+// TestCredentialsActiveOverlapUnion pins that overlapping occurrences of active
+// values (one value against itself, or several against each other) mask
+// their whole union, so no suffix of a later occurrence survives; adjacent
+// occurrences keep one mask each, and a value covering an emitted mask
+// absorbs it.
+func TestCredentialsActiveOverlapUnion(t *testing.T) {
+	const charset = "abcdefghijklmnopqrstuvwxyz"
+	x := syntheticChars(t, charset, 7)
+	y := syntheticChars(t, charset, 9)
+	z := syntheticChars(t, charset, 8)
+	self := x + y + x // a later occurrence starts inside an earlier one
+	first, second := x+y, y+z
+	for _, c := range []struct {
+		name, in, want string
+		active         []string
+	}{
+		{"self-overlap", "< " + x + y + x + y + x + " >", "< " + CredentialMask + " >", []string{self}},
+		{"chained-self-overlap", x + y + x + y + x + y + x, CredentialMask, []string{self}},
+		{"cross-overlap", "a " + x + y + z + " b", "a " + CredentialMask + " b", []string{first, second}},
+		{"cross-overlap-short-first", "a " + x + y + z + " b", "a " + CredentialMask + " b", []string{second, first}},
+		{"contained", "a " + x + y + z + " b", "a " + CredentialMask + " b", []string{y, x + y + z}},
+		{"adjacent", x + y + x + y, CredentialMask + CredentialMask, []string{x + y}},
+		{"covers-mask", "a " + x + CredentialMask + z + " b", "a " + CredentialMask + " b", []string{x + CredentialMask + z}},
+		{"straddles-mask", CredentialMask + z + " " + y + x, CredentialMask + z + " " + CredentialMask, []string{"ED]" + z, y + x}},
+	} {
+		values := append([]string{x, y, z}, c.active...)
+		got := Credentials(c.in, c.active...)
+		if got != c.want {
+			t.Errorf("%s: Credentials = %q, want %q", c.name, concealSynthetic(got, values...), concealSynthetic(c.want, values...))
+		}
+		if again := Credentials(got, c.active...); again != got {
+			t.Errorf("%s: a second pass changed %d bytes to %d", c.name, len(got), len(again))
+		}
+	}
+	// A long self-overlapping value stays linear and leaves no remainder.
+	run := strings.Repeat("a", 4096)
+	if got := Credentials("< "+strings.Repeat("a", 1<<18)+" >", run+"a"); got != "< "+CredentialMask+" >" {
+		t.Fatalf("long self-overlapping run left %d bytes", len(got))
+	}
+}
+
+// TestCredentialsSentinelsStayAtomic pins that an active value overlapping
+// an emitted sentinel neither nests nor splits it, that empty active values
+// mask nothing, and that Credentials keeps no state between calls.
+func TestCredentialsSentinelsStayAtomic(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		active   []string
+	}{
+		{"[REDACTED]x", "[REDACTED]x", []string{"ED]x"}},
+		{"[REDACTED] tail", "[REDACTED] tail", []string{"REDACTED", "[", ""}},
+		{"plain text", "plain text", []string{""}},
+		{"ab abc", "ab [REDACTED]", []string{"abc", "[REDACTED]"}},
+	} {
+		if got := Credentials(c.in, c.active...); got != c.want {
+			t.Errorf("Credentials(%q, %q) = %q, want %q", c.in, c.active, got, c.want)
+		}
+	}
+	secret := syntheticChars(t, "abcdefghijklmnopqrstuvwxyz0123456789", 24)
+	if Credentials("v "+secret, secret) != "v [REDACTED]" {
+		t.Fatal("active secret not masked")
+	}
+	if Credentials("v "+secret) != "v "+secret {
+		t.Fatal("an earlier call's active secret leaked into a later call")
+	}
+	if Secrets("Authorization: Bearer [REDACTED]") != "Authorization: Bearer ***" || Credentials("x") != "x" || Credentials("") != "" {
+		t.Fatal("mask selection crossed between Secrets and Credentials")
+	}
 }

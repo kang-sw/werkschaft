@@ -16,7 +16,8 @@ async function show(page, pathname) {
   await page.frameLocator(on).locator('#grid').waitFor();
 }
 async function openRail(page) {
-  if (!await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) await page.locator('#railbtn').click();
+  // Home docks the rail open and hides #railbtn (data-home-rail).
+  if (!await page.locator('html').evaluate(el => el.classList.contains('rail-open') || el.hasAttribute('data-home-rail'))) await page.locator('#railbtn').click();
   await page.locator('#rlist').waitFor({ state: 'visible' });
 }
 
@@ -67,7 +68,8 @@ async function openRail(page) {
         assert.equal(await home.evaluate(el => el.nextElementSibling.className), 'bot-btn memo-count');
         assert.equal(await home.evaluate(el => el.nextElementSibling.nextElementSibling.className), 'bot-btn r-config-global');
         assert.equal(await home.evaluate(el => el.nextElementSibling.nextElementSibling.nextElementSibling.id), 'gear');
-        assert.equal(await page.locator('#gear').evaluate(el => el.nextElementSibling && el.nextElementSibling.id), 'camera', 'the window camera sits right of #gear');
+        assert.equal(await page.locator('#gear').evaluate(el => el.nextElementSibling && el.nextElementSibling.id), 'upbtn', 'the Updates button sits right of #gear');
+        assert.equal(await page.locator('#upbtn').evaluate(el => el.nextElementSibling && el.nextElementSibling.id), 'camera', 'the window camera sits right of #upbtn');
         assert.equal(await page.locator('#camera').evaluate(el => el.hidden === !(window.WsDesktopCaps.present() || window.werkschaftDesktop)), true, 'the camera shows only in a Desktop host');
         assert.equal(await home.locator('use').getAttribute('href'), '#l-house');
         const gearBox = await page.locator('#gear').boundingBox(), homeBox = await home.boundingBox();

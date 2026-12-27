@@ -14,7 +14,11 @@ type ToolCatalogParam struct {
 	Name        string
 	TSType      string
 	Optional    bool
-	Description string // Full .d.ts prose, also when WireOmit drops it from tools/list.
+	Description string // Full .d.ts prose, also when WireOmit or WireDesc changes tools/list.
+	// WireDesc is a parameter's static @wireDesc tools/list schema description;
+	// ws/doc restores Description while the visible schema still carries it (any
+	// other visible description is a runtime rewrite and wins).
+	WireDesc string
 	// WireOmit marks a @wireOmit parameter: tools/list omits its schema
 	// description, while ws/doc restores Description when the visible schema
 	// still lacks one (any visible description is a runtime rewrite and wins).

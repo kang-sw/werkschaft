@@ -99,7 +99,9 @@ func TestLeadRejoinsItsProcessAfterADaemonRestart(t *testing.T) {
 		return slices.Equal(ringTexts(h.ring(id), wslive.RingReply), []string{"first", "second"})
 	})
 	h.send(id, "three")
-	eventually(t, "the next turn after the rejoin", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two", "three")) })
+	eventually(t, "the next turn after the rejoin", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one", "two"), withRejoinPosture(h.envelope("three"))))
+	})
 	if st := h.state(id); len(st.Approvals) != 0 || st.Status != StatusRunning || st.Error != "" {
 		t.Fatalf("after the second rejoin: %+v", st)
 	}
@@ -202,7 +204,7 @@ func TestLeadRejoinOfAWrappedRingHoldsInput(t *testing.T) {
 
 	h.holders.out(holder, replyLine("u2", "second"), resultLine(), stateLine(HarnessIdle))
 	eventually(t, "the held input as the next turn", func() bool {
-		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), h.envelope("two"), h.envelope("three") + "\n\nFrom a@x: ping"})
+		return slices.Equal(h.userInputs(holder), []string{h.envelope("one"), h.envelope("two"), withRejoinPosture(h.envelope("three") + "\n\nFrom a@x: ping")})
 	})
 	h.sync(id, holder)
 	if got := h.userInputs(holder); len(got) != 3 || h.state(id).Held != 0 {
@@ -255,7 +257,7 @@ func TestLeadRejoinOfARingThatWrappedWhileAttachedHoldsInput(t *testing.T) {
 
 	h.holders.out(holder, replyLine("u2", "second"), resultLine(), stateLine(HarnessIdle))
 	eventually(t, "the held message as the next turn", func() bool {
-		return slices.Equal(h.userInputs(holder), h.envelopes("one", "two", "three"))
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one", "two"), withRejoinPosture(h.envelope("three"))))
 	})
 	h.sync(id, holder)
 	if got := h.userInputs(holder); len(got) != 3 || h.state(id).Held != 0 {
@@ -282,7 +284,9 @@ func TestLeadRejoinOfAWrappedRingTrustsATurnBoundary(t *testing.T) {
 		return st.Process && st.Status == StatusIdle
 	})
 	h.send(id, "two")
-	eventually(t, "the message to go at once", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two")) })
+	eventually(t, "the message to go at once", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
+	})
 	if log := h.log.String(); !strings.Contains(log, "the turn state is the one the records after them show") || strings.Contains(log, "with no turn boundary after them") {
 		t.Fatalf("the loss should be logged as covered by a turn boundary:\n%s", log)
 	}
@@ -324,7 +328,9 @@ func TestLeadRejoinGapHoldsInputAndDropsAPartialLine(t *testing.T) {
 		t.Fatalf("the loss should be logged once, logged %d times:\n%s", n, h.log.String())
 	}
 	h.holders.out(holder, replyLine("u2", "second"), resultLine(), stateLine(HarnessIdle))
-	eventually(t, "the held message as the next turn", func() bool { return slices.Equal(h.userInputs(holder), h.envelopes("one", "two")) })
+	eventually(t, "the held message as the next turn", func() bool {
+		return slices.Equal(h.userInputs(holder), append(h.envelopes("one"), withRejoinPosture(h.envelope("two"))))
+	})
 }
 
 // piHeldRejoin runs a pi lead through one turn, restarts the daemon while

@@ -5,6 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wshttpauth"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // assertOrdinaryLocalReads pins that path stays readable for the owner and
@@ -100,9 +105,9 @@ func TestFSLocalDeniedRelocatedCredentials(t *testing.T) {
 		key, child string
 		directory  bool
 	}{
-		{"GH_CONFIG_DIR", "", true},
-		{"XDG_CONFIG_HOME", "gh", true}, {"XDG_CONFIG_HOME", "gcloud", true},
-		{"APPDATA", "GitHub CLI", true}, {"APPDATA", "gcloud", true},
+		{"GH_CONFIG_DIR", "", true}, {"GLAB_CONFIG_DIR", "", true},
+		{"XDG_CONFIG_HOME", "gh", true}, {"XDG_CONFIG_HOME", "glab-cli", true}, {"XDG_CONFIG_HOME", "gcloud", true},
+		{"APPDATA", "GitHub CLI", true}, {"APPDATA", "glab-cli", true}, {"APPDATA", "gcloud", true},
 		{"CODEX_HOME", "auth.json", false}, {"CLAUDE_CONFIG_DIR", ".credentials.json", false},
 		{"AWS_SHARED_CREDENTIALS_FILE", "", false}, {"AWS_CONFIG_FILE", "", false},
 	} {
@@ -151,10 +156,54 @@ func TestFSLocalDeniedKubeConfigList(t *testing.T) {
 	assertOrdinaryLocalReads(t, o, o.write(t, o.away, "ordinary.txt", "ORDINARY"))
 }
 
+func TestFSLocalDeniedGlabCLIHome(t *testing.T) {
+	o := startOutsideFixture(t)
+	t.Setenv("GLAB_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	secret := o.write(t, o.home, ".config/glab-cli/config.yml", "DENIED-GLAB")
+	assertSensitiveReadsRefused(t, o, secret)
+	assertSensitiveDirRefused(t, o, filepath.Dir(secret))
+}
+
 func TestFSLocalDeniedHomeRelativeEnvironment(t *testing.T) {
 	o := startOutsideFixture(t)
 	secret := o.write(t, o.home, "relocated-gh/secret.png", "DENIED")
 	t.Setenv("GH_CONFIG_DIR", "~/relocated-gh")
 	assertSensitiveReadsRefused(t, o, secret)
 	assertSensitiveDirRefused(t, o, filepath.Dir(secret))
+}
+
+// TestFSLocalDeniedHTTPAuthStore mirrors the keyring protection for the HTTP
+// auth store and its staged write, under the default and a relocated cache.
+func TestFSLocalDeniedHTTPAuthStore(t *testing.T) {
+	home := wstestutil.CanonicalTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for name, cacheHome := range map[string]string{"default": "", "relocated": filepath.Join(wstestutil.CanonicalTempDir(t), "cache")} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(wsstate.EnvCacheHome, cacheHome)
+			credPath, err := wscred.DefaultPath("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, base := range []string{wshttpauth.FileName, wshttpauth.FileName + ".staged"} {
+				store := filepath.Join(filepath.Dir(credPath), base)
+				writeCredentialFile(t, store, "fixture store")
+				if !newDenySet().denied(store) {
+					t.Fatalf("%s is readable", base)
+				}
+				alias := filepath.Join(wstestutil.CanonicalTempDir(t), "store.png")
+				if err := os.Link(store, alias); err != nil {
+					t.Skipf("hardlinks unavailable: %v", err)
+				}
+				info, err := os.Stat(alias)
+				if err != nil || !newDenySet().opened(info) {
+					t.Fatalf("an opened %s hardlink is not denied: %v", base, err)
+				}
+				if root := t.TempDir(); !lanSecretName(root, filepath.Join(root, "x", base)) {
+					t.Fatalf("LAN download admits %s", base)
+				}
+			}
+		})
+	}
 }

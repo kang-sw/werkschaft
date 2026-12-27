@@ -17,6 +17,14 @@ func TestTicketQueryProjectionAllowlist(t *testing.T) {
 	for i := 0; i < typ.NumField(); i++ {
 		keys[strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]] = true
 	}
+	// JSON-row-only keys are TicketInfo fields that are deliberately not
+	// projectable; every other key must be on the allowlist.
+	for _, key := range ticketQueryJSONOnlyFields {
+		if !keys[key] {
+			t.Fatalf("JSON-only key %q is not a TicketInfo field", key)
+		}
+		delete(keys, key)
+	}
 	if len(keys) != len(ticketQueryAllowedFields) {
 		t.Fatal("TicketInfo allowlist drift")
 	}

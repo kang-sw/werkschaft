@@ -2,13 +2,13 @@ import {
   MIN_SELECTION, adjustRect, captureScale, imageContentRect, intersectRect, intrinsicCrop, outwardInt, rectFromPoints,
 } from "../preview-region-capture.ts";
 import type { Handle, Rect, Size } from "../preview-region-capture.ts";
-import { compositeStrokesOnCanvas } from "./capture-annotation.ts";
 import { createAnnotationOverlay } from "./capture-annotation-ui.ts";
 import type { AnnotationLayoutSnapshot } from "./capture-annotation-ui.ts";
 import { regionContext } from "./capture-context.ts";
 import { projectCaptureContext, captureLineageState } from "./capture-projection.ts";
 import type { CaptureProjection } from "./capture-projection.ts";
-import type { CaptureContext, CaptureLineageState } from "./window-capture-contract.ts";
+import type { CaptureContext, CaptureLineageState, CopyMode } from "./window-capture-contract.ts";
+import { copyButton, copyCapture, copyDoneKey, copyKeyBlocked, copyKeyMode, encodeCrop } from "./window-camera-copy.ts";
 import { CAPTURE_IMAGE_MAX_BYTES, newCaptureId } from "./window-camera.ts";
 import type { FrozenDelivery, Translate } from "./window-camera.ts";
 
@@ -32,10 +32,12 @@ export type FrozenOverlayOptions = {
   recipient: string;
   host: CameraReviewHost;
   t: Translate;
-  toast(text: string): void;
+  toast(text: string, kind?: "info" | "warn"): void;
   onClose(reason: string): void;
 };
-export type FrozenOverlay = { close(reason: string): void; layer: HTMLDialogElement };
+// copy is the review's clipboard entry point (host relay and buttons); it is
+// a silent no-op without a copy bridge or while the overlay is busy.
+export type FrozenOverlay = { close(reason: string): void; layer: HTMLDialogElement; copy?(mode: CopyMode): void };
 type Result = { rect: Rect; crop: Rect; image: Blob; context: CaptureContext; density: { sx: number; sy: number } };
 
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -121,7 +123,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   const full = mk("button", "wcam-full", t("js.camera.overlay.full"));
   full.type = "button";
   full.disabled = true;
+  const copier = frozen.copy;
+  const copyBtns = copier ? (["bundle", "image-only"] as const).map((m) => bar.appendChild(copyButton(doc, t, m, copier.mac))) : [];
   bar.appendChild(full);
+  const lock = (on: boolean): void => { full.disabled = on; copyBtns.forEach((b) => { b.disabled = on; }); };
   const x = mk("button", "wcam-x");
   x.type = "button";
   x.title = t("js.camera.overlay.close");
@@ -169,7 +174,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   let result: Result | null = null, resultAt = -1, resultSeq = 0, pending: Promise<void> | null = null, invalid = false;
   // An Apply that arrives mid-drag waits for the drag's own crop.
   let applyAfterDrag: (() => void) | null = null;
-  let retry: CameraApply | null = null, sending: AbortController | null = null;
+  let retry: CameraApply | null = null, sending: AbortController | null = null, copying = false;
   const pngURL = URL.createObjectURL(frozen.png);
   const cleanups: (() => void)[] = [];
   const listen = (target: EventTarget, type: string, fn: (e: Event) => void, opts?: AddEventListenerOptions | boolean): void => {
@@ -225,7 +230,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     return { x: Math.max(content.x, Math.min(content.x + content.width, x)), y: Math.max(content.y, Math.min(content.y + content.height, y)) };
   }
   function onDown(e: PointerEvent): void {
-    if (!ready || drag || sending || pending || (e.target as Element | null)?.closest(".desktop-caps")) return;
+    if (!ready || drag || sending || pending || copying || (e.target as Element | null)?.closest(".desktop-caps")) return;
     if (annotate.handlePointerDown(e)) return;
     if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     const tgt = e.target as Element | null;
@@ -285,10 +290,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (waiting) waiting();
   }
   function completeCapture(): void {
-    if (closed || !ready || drag || sending || pending) return;
+    if (closed || !ready || drag || sending || pending || copying) return;
     feedback.textContent = "";
     annotate.setProducing(true);
-    full.disabled = true;
+    lock(true);
     layer.setAttribute("aria-busy", "true");
     if (result && resultAt === resultSeq) {
       // Reuse the existing cropped result and timeout retry request when
@@ -299,10 +304,10 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     void produce();
   }
   function selectFull(): void {
-    if (closed || !ready || drag || sending || pending) return;
+    if (closed || !ready || drag || sending || pending || copying) return;
     feedback.textContent = "";
     annotate.setProducing(true);
-    full.disabled = true;
+    lock(true);
     layer.setAttribute("aria-busy", "true");
     if (fullSelected && result && resultAt === resultSeq && !annotate.isActive() && !annotate.hasStrokes()) {
       // Reuse the unchanged full-window result and retry identity (Decision 6720).
@@ -344,7 +349,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (!keepProducing && !sending) {
       layer.removeAttribute("aria-busy");
       annotate.setProducing(false);
-      full.disabled = !ready;
+      lock(!ready);
     }
   }
   // produce crops the frozen PNG for the settled selection; only the latest
@@ -364,23 +369,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     pending = p;
     return p;
   }
-  async function crop(): Promise<Result | null> {
-    const client = selClient();
-    if (!client || !sel) return null;
-    const selection = cssRect(sel);
-    const c = intrinsicCrop(client, content, natural);
+  // crop renders a region (PNG px; default the selection) with its strokes
+  // and context, without publishing it as the Apply result.
+  async function crop(region: Rect | null = sel): Promise<Result | null> {
+    if (!region || !ready) return null;
+    const selection = cssRect(region);
+    const c = intrinsicCrop(toClient(region), content, natural);
     if (!c || c.width < 1 || c.height < 1) return null;
-    const cv = doc.createElement("canvas");
-    cv.width = c.width;
-    cv.height = c.height;
-    const ctx = cv.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(img, c.x, c.y, c.width, c.height, 0, 0, c.width, c.height);
-    if (annotate.strokes().length > 0) {
-      compositeStrokesOnCanvas(ctx, annotate.strokes(), c, { width: c.width, height: c.height });
-    }
-    const image = await new Promise<Blob | null>((resolve) => cv.toBlob(resolve, "image/png"));
-    if (!image || image.type !== "image/png" || !image.size) return null;
+    const image = await encodeCrop(doc, img, c, annotate.strokes());
+    if (!image) return null;
     return { rect: outwardInt(cssRect(c)), crop: c, image, context: regionContext(frozen.snapshot, selection, frozen.source), density: captureScale(frozen.viewport, natural) };
   }
   function setResult(res: Result | null): void {
@@ -390,17 +387,36 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (!res) {
       layer.removeAttribute("aria-busy");
       annotate.setProducing(false);
-      full.disabled = !ready;
+      lock(!ready);
       render();
       return;
     }
     render();
     apply("", false);
   }
+  // copy writes the settled annotated selection, or the whole frozen window
+  // before any selection, to the clipboard; Apply state stays untouched.
+  function copy(mode: CopyMode): void {
+    if (!copier || closed || !ready || drag || sending || pending || copying) return;
+    copying = true;
+    feedback.textContent = "";
+    annotate.setProducing(true);
+    lock(true);
+    layer.setAttribute("aria-busy", "true");
+    void crop(sel ?? { x: 0, y: 0, width: natural.width, height: natural.height })
+      .then((res) => res ? copyCapture(copier, mode, res) : "js.camera.copy.failed", () => "js.camera.copy.failed")
+      .then((failure) => {
+        copying = false;
+        if (closed) return;
+        if (failure) { refuse(failure); return; }
+        close("copied");
+        o.toast(t(copyDoneKey(mode)), "info");
+      });
+  }
   function refuse(key: string, ...args: number[]): void {
     layer.removeAttribute("aria-busy");
     annotate.setProducing(false);
-    full.disabled = !ready;
+    lock(!ready);
     feedback.textContent = t(key, ...args);
     try { layer.focus({ preventScroll: true }); } catch { /* detached */ }
   }
@@ -420,7 +436,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   async function attach(request: CameraApply, sendAndSteer: boolean): Promise<void> {
     const attempt = sending = new AbortController();
     annotate.setProducing(true);
-    full.disabled = true;
+    lock(true);
     layer.setAttribute("aria-busy", "true");
     layer.focus({ preventScroll: true });
     // Aborting also withdraws permission to consume a queued postMessage.
@@ -453,7 +469,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       if (!res) {
         layer.removeAttribute("aria-busy");
         annotate.setProducing(false);
-        full.disabled = !ready;
+        lock(!ready);
         invalid = true;
         render();
         return;
@@ -537,6 +553,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   listen(layer, "selectstart", (e) => e.preventDefault());
   listen(layer, "dragstart", (e) => e.preventDefault());
   listen(full, "click", (e) => { e.preventDefault(); selectFull(); });
+  copyBtns.forEach((b) => listen(b, "click", (e) => { e.preventDefault(); copy(b.getAttribute("data-copy") as CopyMode); }));
   listen(x, "click", (e) => { e.preventDefault(); close("cancel"); });
   listen(view, "resize", () => { if (!ready) return; fit(); schedule(); });
   listen(layer, "cancel", (e) => { e.preventDefault(); close("cancel"); });
@@ -557,6 +574,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     }
     if (annotate.handleKeyDown(event)) {
       event.stopImmediatePropagation();
+      return;
+    }
+    // Fallback where the host's input interception does not run; a relayed
+    // copy and this key share the in-flight guard.
+    const mode = copier ? copyKeyMode(event, copier.mac) : null;
+    if (mode && !copyKeyBlocked(doc, event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      copy(mode);
       return;
     }
     if (
@@ -580,7 +606,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     natural = { width: img.naturalWidth, height: img.naturalHeight };
     if (!natural.width || !natural.height) { o.toast(t("js.camera.failed")); close("decode"); return; }
     ready = true;
-    full.disabled = false;
+    lock(false);
     fit();
     layer.setAttribute("data-ready", "");
     render();
@@ -596,5 +622,5 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     close("failed");
     o.toast(t("js.camera.failed"));
   }
-  return { close, layer };
+  return { close, layer, copy };
 }

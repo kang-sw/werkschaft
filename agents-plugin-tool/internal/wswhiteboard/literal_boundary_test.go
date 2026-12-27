@@ -12,22 +12,22 @@ import (
 // structural interpretation rather than licensing any raw-close crossing.
 func literalBoundaryRepros() map[string]string {
 	topic := func(s string) string { return `<wb:topic name="t">` + s + `</wb:topic>` }
-	panel := func(s string) string { return `<wb:panel recap="r">` + s + `</wb:panel>` }
+	panel := func(s string) string { return `<wb:panel title="r">` + s + `</wb:panel>` }
 	first := panel("see `<b title='")
-	second := `<wb:panel recap="s">it's > two ` + "`" + ` end</wb:panel>`
+	second := `<wb:panel title="s">it's > two ` + "`" + ` end</wb:panel>`
 	return map[string]string{
 		"CA-cdata-end":      topic(panel("``") + panel("`<![CDATA[`</wb:panel>]]>``")),
 		"CA-cdata-baseline": topic(panel("``") + panel("`<![CDATA[`</wb:panel>]]>")),
 		"CA-panel":          topic(first + second),
 		"CA-third-panel":    topic(first + second + panel("three")),
-		"CA-double-quote":   topic(panel("see `<div class=\"") + `<wb:panel recap="s">say " > two ` + "`" + ` end</wb:panel>`),
+		"CA-double-quote":   topic(panel("see `<div class=\"") + `<wb:panel title="s">say " > two ` + "`" + ` end</wb:panel>`),
 		"CA-known-name":     topic(panel("see `<wb:log x='") + second),
-		"CA-fence":          topic(panel("```\n<b title='\n") + `<wb:panel recap="s">it's > two` + "\n```\nend</wb:panel>"),
+		"CA-fence":          topic(panel("```\n<b title='\n") + `<wb:panel title="s">it's > two` + "\n```\nend</wb:panel>"),
 		"CA-panel-log":      topic(first + "<wb:log>it's > two ` end</wb:log>"),
 		"CA-body-panel":     topic("<wb:body>x `<a href='</wb:body>" + second),
 		"CA-why-link":       topic("<wb:add class=\"technical\"><wb:title>x</wb:title><wb:why>see `<b c='</wb:why><wb:link>it's > l ` m</wb:link></wb:add>"),
 		"CA-old-new":        topic("<wb:edit><wb:old>a `<i x='</wb:old><wb:new>it's > b ` c</wb:new></wb:edit>"),
-		"CA-new-topic":      topic(first) + `<wb:topic name="next"><wb:panel recap="s">it's > two ` + "`" + ` end</wb:panel></wb:topic>`,
+		"CA-new-topic":      topic(first) + `<wb:topic name="next"><wb:panel title="s">it's > two ` + "`" + ` end</wb:panel></wb:topic>`,
 		"CA-root-answer":    topic(first) + "<wb:answer id=\"1\" value=\"ok\">it's > two ` end</wb:answer>",
 		"CA-rejected-group": "<wb:topic name=\"bad\">junk `<i a='</wb:topic><wb:topic name=\"ok\"><wb:log>it's > keep ` it</wb:log></wb:topic>",
 		"CB-log":            topic(panel("a `") + "<wb:log>``</wb:log>`` y ` z</wb:log>" + panel("two")),
@@ -40,8 +40,8 @@ func literalBoundaryRepros() map[string]string {
 type literalAmbiguityCase struct{ name, input string }
 
 func literalAmbiguityTransitions() []literalAmbiguityCase {
-	prefix := `<wb:topic name="t"><wb:panel recap="r">`
-	next := `</wb:panel><wb:panel recap="s">`
+	prefix := `<wb:topic name="t"><wb:panel title="r">`
+	next := `</wb:panel><wb:panel title="s">`
 	suffix := `</wb:panel></wb:topic>`
 	return []literalAmbiguityCase{
 		{"two-to-one-before", prefix + "``" + next + "`</wb:panel>`" + suffix},
@@ -119,7 +119,7 @@ func TestLiteralWalkResumesDelimitersAfterCDATA(t *testing.T) {
 	// CDATA remains atomic; the later quote of a raw panel close is now
 	// structural, so compare the complete result and Apply outcome to fallback.
 	body := "`<![CDATA[`]]>``</wb:panel>`` y ``` z"
-	input := "<wb:topic name=\"t\"><wb:panel recap=\"r\">```a</wb:panel><wb:panel recap=\"s\">" + body + "</wb:panel></wb:topic>"
+	input := "<wb:topic name=\"t\"><wb:panel title=\"r\">```a</wb:panel><wb:panel title=\"s\">" + body + "</wb:panel></wb:topic>"
 	assertLiteralOwnerBReading(t, input)
 	assertLiteralOwnerBApply(t, input)
 }

@@ -204,9 +204,12 @@ for (const address of [base, updates]) {
 
     // Effect/deep-link navigation keeps its existing validated target/focus
     // owner; a later conversation delta cannot steal that board position.
-    const jump = frame.locator('#r-entries .wbupdate-topic a[data-wb-jump]').first();
-    const target = await jump.getAttribute('data-wb-jump');
-    await jump.click();
+    // A log row carries no separate jump link: the row itself is the link.
+    // The fixture board holds no element for the row, so the jump focuses its topic.
+    const topicCard = frame.locator('#r-entries .wbupdate-topic[data-wb-topic]')
+      .filter({ has: frame.locator('.wbupdate-log[data-wb-element]') }).first();
+    const target = await topicCard.getAttribute('data-wb-topic');
+    await topicCard.locator('.wbupdate-log[data-wb-element]').first().click();
     await frame.waitForFunction(id => document.activeElement?.id === id, target);
     const boardState = await frame.evaluate(id => ({ top: document.getElementById('bcol').scrollTop, y: document.getElementById(id).getBoundingClientRect().top }), target);
     oldHash = await hash();

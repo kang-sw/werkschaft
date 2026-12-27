@@ -20,27 +20,15 @@ import (
 // never run in parallel.
 func devSource(t *testing.T) (dashboard func(name string) string, whiteboard func(name string) string) {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("copies and rebuilds the dashboard and whiteboard asset trees")
-	}
-	root := wstestutil.CanonicalTempDir(t)
-	dash := filepath.Join(root, "internal", "wsdashboard", "assets")
+	root, dashboard := copyLiveTree(t)
 	wb := filepath.Join(root, "internal", "wswhiteboard", "assets")
-	for _, c := range []struct{ dst, src string }{{dash, "assets"}, {wb, filepath.Join("..", "wswhiteboard", "assets")}} {
-		if err := os.MkdirAll(filepath.Dir(c.dst), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.CopyFS(c.dst, os.DirFS(c.src)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	src, err := wsdevassets.Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wsdevassets.Swap(src)
 	t.Cleanup(func() { wsdevassets.Revert() })
-	return func(name string) string { return filepath.Join(dash, name) }, func(name string) string { return filepath.Join(wb, name) }
+	return dashboard, func(name string) string { return filepath.Join(wb, name) }
 }
 
 // writeLiveAsset waits for publication, rather than assuming scheduler speed

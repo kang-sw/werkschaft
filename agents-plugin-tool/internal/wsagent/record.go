@@ -105,13 +105,12 @@ type Record struct {
 	// plain folder), and the fields
 	// below apply.
 	Lead bool `json:"lead,omitempty"`
-	// WhiteboardOnly is the lead's sticky whiteboard-only state: set by a user
-	// message sent with the composer's whiteboard toggle, cleared by a user
-	// message sent without it, and left alone by every other wake (mail, child
-	// reports, exec notices, restores). While set, every turn carries the
-	// whiteboard-first directive. Additive top-level member (T0): an older
-	// daemon keeps it as an unknown member and its next whiteboard message
-	// sets it again.
+	// WhiteboardOnly is the lead's whiteboard-only mode: changed only by the
+	// explicit toggle (SetWhiteboardOnly) and lead creation; no message input
+	// or other wake (mail, child reports, exec notices, restores) changes it.
+	// While set, every turn carries the whiteboard-first directive. Additive
+	// top-level member (T0): an older daemon keeps it as an unknown member and
+	// does not change its mode from this field.
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
 	// UserMessagePreRouter opts this lead into classification independently of whiteboard mode.
 	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`
@@ -150,6 +149,10 @@ type Record struct {
 	CurlAccess bool `json:"curl_access,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
+	// CurlSlotGrants are the immutable HTTP auth slot IDs this top-level lead
+	// may use through ws/curl beyond default-shared slots: sorted, unique, and
+	// omitted when empty. Slot deletion purges its ID (T0 additive).
+	CurlSlotGrants []string `json:"curl_slot_grants,omitempty"`
 	// CompanionRole marks a daemon-managed companion hosted session
 	// ("companion-body" or "companion-work"). Companion sessions stay unlisted
 	// from the session rail, roster, idle-lead sleep list, and mail
@@ -359,9 +362,14 @@ type Record struct {
 	LastTurn *lastTurn `json:"last_turn,omitempty"`
 	// CloseAfterReport retains an owned spawn's ephemeral lifecycle across
 	// restart, when the in-process waiter no longer exists. Additive (T0).
-	CloseAfterReport bool   `json:"close_after_report,omitempty"`
-	Capability       string `json:"capability_secret,omitempty"`
-	Sends            uint64 `json:"sends,omitempty"`
+	CloseAfterReport bool `json:"close_after_report,omitempty"`
+	// Capability associates a held worker with its holder, whose metadata
+	// carries this value's hash (workerHolderMatches). It is a random nonce,
+	// never the live capability token, which stays in memory; a record an
+	// older daemon wrote holds that daemon's token, read the same way. Keep
+	// it private: a daemon up to v0.56.2 accepts it as a live token.
+	Capability string `json:"capability_secret,omitempty"`
+	Sends      uint64 `json:"sends,omitempty"`
 	// OpenGen counts the explicit closes of this conversation (closeIf): a
 	// revival keeps the count, so an exec job admitted before a close can
 	// tell its owner was closed since and drop its completion notice.
@@ -379,8 +387,14 @@ type Record struct {
 	// reads. Holder matching prevents a later older-daemon launch from
 	// inheriting this discovery fact. Older writers preserve it as unknown.
 	NativeReadsRemovedHolder string `json:"native_reads_removed_holder_id,omitempty"`
-	Drained                  uint64 `json:"drained,omitempty"`
-	TurnMark                 uint64 `json:"turn_mark,omitempty"`
+	// HolderNativeAutoID is the holder of a worker process this daemon
+	// launched under the native auto permission mode (--permission-mode
+	// auto). It counts only while it equals HolderID (heldNativeAuto), so a
+	// later older-daemon launch, which preserves it as an unknown member but
+	// rebinds HolderID, never inherits it; resetHolder clears it.
+	HolderNativeAutoID string `json:"holder_native_auto_id,omitempty"`
+	Drained            uint64 `json:"drained,omitempty"`
+	TurnMark           uint64 `json:"turn_mark,omitempty"`
 	// An agy worker can also have a prompt outstanding with TurnOpen false:
 	// an internal compaction prompt has no result to report to its parent.
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
@@ -394,7 +408,8 @@ type Record struct {
 	// accepts the token it still sends. MCPURL is the route the process
 	// sends it to, which that daemon may no longer serve; MCPEnv the ws-mcp
 	// entry's environment its hello was built from (the bundle the process
-	// loaded, whatever is selected now); MCPHolder the holder the token was
+	// loaded, whatever is selected now), with Capability in place of the
+	// capability token; MCPHolder the holder the token was
 	// drawn for, so a token a later start (by a daemon that keeps the
 	// members without knowing them) left behind is told from a live one.
 	MCPToken  string            `json:"mcp_token_secret,omitempty"`
@@ -419,11 +434,22 @@ type Record struct {
 	// ActiveMs counts settled child activity once, including overlapping waits.
 	// ActivityStartedAt is the open segment's epoch millisecond start. Only
 	// TurnStartedAt identifies the child's own turn.
-	ActivityStartedAt int64           `json:"activity_started_at,omitempty"`
-	ActiveMs          int64           `json:"active_ms,omitempty"`
-	TurnStartSeq      uint64          `json:"turn_start_seq,omitempty"`
-	Voided            uint64          `json:"voided,omitempty"`
-	Steered           []steeredReport `json:"steered_reports,omitempty"`
+	ActivityStartedAt int64  `json:"activity_started_at,omitempty"`
+	ActiveMs          int64  `json:"active_ms,omitempty"`
+	TurnStartSeq      uint64 `json:"turn_start_seq,omitempty"`
+	// TurnStartSeq also identifies the task across holder changes. Only
+	// its original holder can use that sequence as a replay boundary.
+	TurnStartHolderID string `json:"turn_start_holder_id,omitempty"`
+	// TurnPromptSeq equals TurnStartSeq while an ordinary Codex prompt
+	// sent at that boundary has shown no turn start, so records lost
+	// through it cannot include one (codexStartPending).
+	TurnPromptSeq uint64 `json:"turn_prompt_seq,omitempty"`
+	// WorkerTurn names the open worker turn in Codex's own history.
+	// Read it through codexWorkerTurnID: an older writer keeps it unread, so
+	// it can outlive its holder or boundary. Replace it, never mutate it.
+	WorkerTurn *codexWorkerTurn `json:"worker_turn,omitempty"`
+	Voided     uint64           `json:"voided,omitempty"`
+	Steered    []steeredReport  `json:"steered_reports,omitempty"`
 	// UnansweredInputs and its referenced bodies are top-level members
 	// so older writers preserve both when rebuilding their steer queues.
 	UnansweredInputs *unansweredJournal `json:"unanswered_inputs,omitempty"`
@@ -452,6 +478,11 @@ type Record struct {
 	// once a turn carrying it is accepted (compactionAmbientSettled(true)),
 	// so it survives a daemon restart before that first turn. Additive (T0).
 	MigrationNotice *MigrationNotice `json:"migration_notice,omitempty"`
+	// WSToolLoss tracks an active ws-tool-loss recovery outage (held worker
+	// mail, continuation attempt, or pending fallback delivery). Additive
+	// optional top-level member: an older writer preserves it as unknown (T0).
+	// Never mutate the pointed struct in place; always replace with a copy.
+	WSToolLoss *WSToolLossRecovery `json:"ws_tool_loss,omitempty"`
 
 	// unknown holds newer writers' top-level members across read-modify-write.
 	// It is immutable after decoding, so value copies of Record can share it.

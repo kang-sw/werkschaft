@@ -74,7 +74,7 @@ func TestCodexLeadSyntheticGapDoesNotRepeatPersistedReply(t *testing.T) {
 				t.Fatalf("input must remain held through recovery: %q", got)
 			}
 			release()
-			wantInputs = append(wantInputs, h.envelope("follow-up"))
+			wantInputs = append(wantInputs, withRejoinPosture(h.envelope("follow-up")))
 			eventually(t, "one follow-up after recovery", func() bool {
 				return slices.Equal(codexUserInputs(h, holder), wantInputs)
 			})

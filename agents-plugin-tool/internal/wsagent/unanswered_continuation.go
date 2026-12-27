@@ -141,17 +141,26 @@ func (c *conv) compactNativeContinue() bool {
 	// Publish consumption and the new holder boundary in one record. A
 	// failed write leaves the live transition dirty for flush, never a
 	// second live submission. A crash before flush retries the saved cut.
+	replaced := c.rec.WSToolLoss != nil && c.wsToolLossReplaced(c.rec.WSToolLoss)
+	sentAt := c.r.now().UnixMilli()
 	err = c.update(func(rec *Record) {
 		if !input.current(rec) {
 			return
 		}
 		if c.compactCutResume && rec.Parent != nil && rec.TurnOpen {
-			rec.TurnStartSeq = max(c.seq, c.lineOpen)
+			rec.setTurnStartSeq(max(c.seq, c.lineOpen))
+			rec.markCodexPrompt()
 		} else if startedAt != 0 {
 			c.setPromptBoundary(rec, startedAt, true)
 		}
+		if rec.Lead {
+			c.adoptWSToolLossContinuation(rec, replaced, sentAt)
+		} else {
+			noteWSToolLossTurnStart(rec)
+		}
 		input.consume(rec)
 	})
+	c.deliverSupersededWSToolLoss()
 	if input.journal != nil {
 		c.unansweredSavePending = err != nil || !c.unansweredSaved()
 	}

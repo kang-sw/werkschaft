@@ -410,7 +410,7 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 	isAgy := backend == wsagent.BackendAgy
 	wantNames := map[string]struct{}{}
 	if codeModeOff {
-		// The exec and fs.* tools are on the allowlist but listed only
+		// The exec, fs.* and code.symbols tools are on the allowlist but listed only
 		// on a trusted binding to a conversation started under the exec
 		// cutover; this launcher connection has none. Referenced-file
 		// reads also stay hidden because this worker is not a board explorer.
@@ -419,7 +419,7 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		// The deprecated batch tools stay callable but are hidden from
 		// discovery through 0.55.x.
 		for _, canonical := range wsagent.AgentWSTools {
-			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
+			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "code.symbols" || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
 				canonical == wsagent.AgentSpawnBatchTool || canonical == wsagent.AgentCollectionReleaseTool {
 				continue
 			}
@@ -472,7 +472,7 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		}
 	}
 	for _, canonical := range wsagent.AgentWSTools {
-		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
+		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "code.symbols" || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
 			canonical == wsagent.AgentSpawnBatchTool || canonical == wsagent.AgentCollectionReleaseTool {
 			continue
 		}

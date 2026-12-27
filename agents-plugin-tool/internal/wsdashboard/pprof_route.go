@@ -12,7 +12,8 @@ import (
 // /debug/pprof/ on the daemon, so its CPU use can be profiled at function
 // level and its waits attributed: with it on, the daemon also records the
 // mutex and block profiles (enableContentionProfiles), which are otherwise
-// empty. It is read by `ws-mcp dashboard` only; 1/true/yes/on turns it on, and
+// empty, and saves heap profiles on its own under profiles/ in its state
+// directory (selfMetricsCapture). It is read by `ws-mcp dashboard` only; 1/true/yes/on turns it on, and
 // anything else (or unset) serves no such route.
 const PprofEnv = "WS_MCP_DASHBOARD_PPROF"
 

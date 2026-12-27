@@ -199,8 +199,13 @@ test("initial empty ID resolves Brain before enabling", async (t) => {
 
 // Load the entire classic fragment so these checks exercise the HTTP-to-bridge
 // error contract used by the toggle, including rcSetBinding's actual parser.
-async function actualBridgeFixture(t: TestContext, failures: number, nonJSON = false) {
+async function actualBridgeFixture(t: TestContext, failures: number, nonJSON = false, local = true) {
   const f = await fixture(t, "known");
+  const docEl = { hasAttribute: (name: string) => local && name === "data-sysopen" };
+  const bridgeDoc = Object.assign(f.doc, { documentElement: docEl });
+  const captureWin = Object.assign(f.win, { document: bridgeDoc, addEventListener: () => {} });
+  const captureSource = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-frontend-capture.js", import.meta.url), "utf8");
+  runInContext(captureSource, createContext({ window: captureWin, document: { documentElement: docEl, addEventListener: () => {} } }), { filename: "dashboard-frontend-capture.js" });
   const puts: { path: string; binding: Binding }[] = [];
   const directoryReads: string[] = [];
   const originalFetch = globalThis.fetch;
@@ -224,7 +229,7 @@ async function actualBridgeFixture(t: TestContext, failures: number, nonJSON = f
     }
     return originalFetch(input, init);
   }) as typeof fetch;
-  const context = createContext({ window: f.win, shell: false, fetch: globalThis.fetch });
+  const context = createContext({ window: f.win, doc: bridgeDoc, shell: false, fetch: globalThis.fetch });
   const source = readFileSync(new URL("../../internal/wsdashboard/assets/dashboard-remote-chat.js", import.meta.url), "utf8");
   runInContext(source, context, { filename: "dashboard-remote-chat.js" });
   runInContext('rcDirectory([{session_reply_id:"known",binding_mode:"unbound"}])', context);
@@ -271,4 +276,10 @@ test("actual classic bridge handles non-JSON HTTP failure without retry or respo
   assert.equal(f.directoryReads.length, 0);
   assert.equal(f.button.disabled, false);
   assert.equal(f.doc.body.children.at(-1)?.textContent, "js.companion.remote.error");
+});
+
+test("actual classic binding bridge skips /api/remote/sessions directory refresh for non-local viewers", async (t) => {
+  const f = await actualBridgeFixture(t, 0, false, false);
+  await f.win.wsRemoteBinding.refresh(true);
+  assert.equal(f.directoryReads.length, 0);
 });

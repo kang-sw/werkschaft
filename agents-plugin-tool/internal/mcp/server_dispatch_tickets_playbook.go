@@ -163,6 +163,17 @@ func (s *Server) handleTicketsQuery(ctx context.Context, id json.RawMessage, arg
 	}
 	if !resolve {
 		text += ticketScopeAnnotation(root, effectiveTicketStatuses(args))
+		for _, st := range effectiveTicketStatuses(args) {
+			if st == "ready" {
+				// The listing's caller-omission filters apply so the footer never
+				// names a ticket the listing deliberately omitted; the text
+				// query/mentions filters stay board-level (decision 8003).
+				if line := s.unstartedReadyAdvisory(root, ownership, assignedToEmail, excludeOwned); line != "" {
+					text += "tip: " + line + "\n"
+				}
+				break
+			}
+		}
 	}
 	return toolTextResponse(id, text, err)
 }
@@ -218,6 +229,9 @@ func (s *Server) handleTicketsClose(ctx context.Context, id json.RawMessage, arg
 		caller = s.captureIndexCaller(ctx, root)
 	}
 	unlock()
+	if deps, derr := wsdoc.FindOpenReverseDependents(root, s.environ(), strings.TrimSuffix(filepath.Base(result.NewPath), ".md")); derr == nil {
+		result.ReverseDependents = deps
+	}
 	text := formatTicketMutate("closed", result)
 	if reviewGate != nil {
 		text += reviewGate.text()
@@ -245,6 +259,19 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 		return toolTextResponse(id, "", err)
 	}
 	ctx := context.Background()
+	// Resolve the candidate before any bootstrap write so an unresolvable
+	// candidate never creates a ledger.
+	candidateSHA := ""
+	if v, present := args["candidate"]; present && v != nil {
+		if _, ok := v.(string); !ok {
+			return toolTextResponse(id, "", fmt.Errorf("review.marker: candidate must be a revision string, got %T", v))
+		}
+	}
+	if raw, _ := args["candidate"].(string); strings.TrimSpace(raw) != "" {
+		if candidateSHA, err = resolveReviewMarkerCandidate(ctx, s.gitRunner(), root, strings.TrimSpace(raw)); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
 	created := false
 	if boolArgument(args["bootstrap"]) {
 		if _, created, err = wsreview.BootstrapWith(ctx, s.gitRunner(), root); err != nil {
@@ -262,10 +289,25 @@ func (s *Server) handleReviewMarker(id json.RawMessage, args, meta map[string]an
 	if foldErr != nil {
 		return toolTextResponse(id, "", fmt.Errorf("review ledger fold failed at HEAD: %w; frontier, open claims, and pending fix witnesses are unknown", foldErr))
 	}
+	var facts *reviewGateFacts
+	if candidateSHA != "" {
+		f, err := computeReviewGateFacts(ctx, s.gitRunner(), root, state, candidateSHA)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		facts = &f
+	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, reviewMarkerJSONValue(state), nil)
+		v := reviewMarkerJSONValue(state)
+		if facts != nil {
+			facts.applyJSON(&v)
+		}
+		return toolJSONResponse(id, v, nil)
 	}
 	claims := reviewMarkerClaimText(state)
+	if facts != nil {
+		claims += facts.text()
+	}
 	if !state.Found {
 		return toolTextResponse(id, "review ledger has no entry yet; call review.marker(bootstrap: true) to establish a baseline\n"+claims, nil)
 	}
@@ -377,6 +419,7 @@ func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args
 		TicketStem: stem,
 		To:         to,
 		SageReview: sageReview,
+		Today:      time.Now().Format("2006-01-02"),
 		Plain:      plain,
 	})
 	if err != nil {
@@ -393,6 +436,10 @@ func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args
 		caller = s.captureIndexCaller(ctx, root)
 	}
 	unlock()
+	if strings.TrimSpace(to) == "ready" {
+		// Reuses the guard's ownership view: the move changed no lease.
+		result.Tip = wsdoc.AppendTip(result.Tip, s.unstartedReadyAdvisory(root, guard.view, "", nil))
+	}
 	return toolTextResponse(id, formatTicketMutate("moved", result)+guard.text()+s.indexPiggyback(ctx, root, wsindex.OpRegister, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override, caller), nil)
 }
 

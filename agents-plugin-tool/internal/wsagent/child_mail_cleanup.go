@@ -125,6 +125,9 @@ func (r *Runner) reconcileChildAdmissions(all []Record, privateLoaded bool) {
 		if !wsdashboard.ValidReplyID(rec.Parent.ReplyID) || (rec.Parent.Kind != ParentLead && rec.Parent.Kind != ParentConversation) {
 			return
 		}
+		if wl := rec.WSToolLoss; wl != nil && wl.Mail != nil {
+			delete(stale, wl.Mail.Key)
+		}
 		if rec.TurnOpen || rec.DurableTurn != nil {
 			delete(stale, r.childTurnKey(*rec))
 		}

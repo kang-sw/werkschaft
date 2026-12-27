@@ -161,11 +161,18 @@ const draftSource = [
 ].map(name => readFileSync(new URL("../../../internal/wsdashboard/assets/" + name, import.meta.url), "utf8")).join("");
 const journalSource = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-cancel-journal.js", import.meta.url), "utf8");
 function productionFunction(source: string, name: string): string {
-  const start = source.indexOf("  function " + name + "(");
+  const start = Math.max(source.indexOf("  function " + name + "("), source.indexOf("  async function " + name + "("));
   assert.ok(start >= 0, name);
   const end = source.indexOf("\n  }\n", start);
   assert.ok(end > start, name + " closing brace");
   return source.slice(start,end+4);
+}
+function productionDeclaration(source: string, name: string): string {
+  const start = source.indexOf("  var " + name + " =");
+  assert.ok(start >= 0, name);
+  const end = source.indexOf(";\n", start);
+  assert.ok(end > start, name + " semicolon");
+  return source.slice(start,end+1);
 }
 type Meta = { row: string; at: number; pinned: boolean; hasDraft: boolean; dataPinned: boolean; cancels: string[] };
 function indexedFixture(entries: Meta[]) {
@@ -317,6 +324,7 @@ function bootFixture() {
         classifiers.push({proof,token});return "held";
       }
     }),
+    pruneUnloadJournal:() => {},readUnloadJournal:() => [],
     readLocalCancels:(_row: string,entries: Map<string,unknown>) => entries,
     pendingCancelRestores:new Map(),flushCancelRestores:() => {},protectedCancelPayload:() => false,applyCancelRestores:() => {},
     captureKeepVersion:() => {},captureShowHeld:() => {},captureHoldSnapshot:async (record: unknown) => ({record,changed:false}),boardDraft:(d: unknown) => d,
@@ -324,7 +332,8 @@ function bootFixture() {
     wsT:(key: string) => key,noteWarn:() => {},
   };
   vm.createContext(context);
-  vm.runInContext(["captureProof","captureReadRegular","startDraftRecovery"].map(n => productionFunction(draftSource,n)).join("\n"),context);
+  vm.runInContext([productionDeclaration(draftSource,"UNLOAD_LISTS"),
+    ...["captureProof","captureReadRegular","draftUnloadNormalized","draftUseActive","unloadActiveParts","replayUnloadJournal","startDraftRecovery"].map(n => productionFunction(draftSource,n))].join("\n"),context);
   return {
     start() { vm.runInContext("startDraftRecovery()",context); },
     ready:() => context.draftReady as Promise<void> | null,

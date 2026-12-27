@@ -60,13 +60,12 @@ func TestBoardTopicMaximizeBrowser(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/s/wbmax", func(w http.ResponseWriter, r *http.Request) {
+	render := func() (SessionView, regionSet, error) {
 		wbView := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "wbmax"})
 		wbView.Lang = "en"
 		wbReg, err := wswhiteboard.RenderRegions(wbView)
 		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
+			return SessionView{}, nil, err
 		}
 		hView := historyView(ring, "", PageContent{}, sessionLookup{})
 		v := SessionView{
@@ -84,6 +83,10 @@ func TestBoardTopicMaximizeBrowser(t *testing.T) {
 			Theme:            "dark",
 		}
 		regions, err := renderSessionRegions(v, nil)
+		return v, regions, err
+	}
+	mux.HandleFunc("/s/wbmax", func(w http.ResponseWriter, r *http.Request) {
+		v, regions, err := render()
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
@@ -95,6 +98,19 @@ func TestBoardTopicMaximizeBrowser(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, page)
+	})
+	// Stubbed or evicted topic bodies load back through the topics route.
+	mux.HandleFunc("/s/wbmax/board/topics", func(w http.ResponseWriter, r *http.Request) {
+		_, regions, err := render()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		pr := pageRender{ok: true, regions: regions, board: splitBoardTopics(string(regions[regionBoard].HTML))}
+		status, raw := boardTopicsAnswer(pr, r.URL.Query()["name"])
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		w.Write(raw)
 	})
 	mux.Handle("/s/wbmax/events", websocket.Handler(func(c *websocket.Conn) {
 		var msg string

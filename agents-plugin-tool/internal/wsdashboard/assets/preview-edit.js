@@ -575,6 +575,9 @@
       changed(card);
       load(card);
     },
+    // Only an explicit close or removal ends a remembered watch; close below
+    // also runs for unmount teardown.
+    removed: trackForget,
     close: function (card) { stop(card); if (sessionActive) doc.dispatchEvent(new Event("ws-file-cards")); },
     pinned: function (card) { card.preview = false; changed(card); }
   });
@@ -649,6 +652,7 @@
     setup: function (h) {
       hooks = h || {};
       if (hooks.renderDiff) lastRenderDiff = hooks.renderDiff;
+      if (typeof hooks.isHidden === "function") trackIsHidden = hooks.isHidden;
       unloadAllowed = false;
       sessionActive = true;
       regionSessionBack();
@@ -680,6 +684,7 @@
     mountGlobal: mountGlobal,
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,
+    pruneTracking: pruneTracking,
     isDirty: function (card) { return isCardDirty(card && card._pvEdit); },
     isEditing: isCardEditing,
     hasDirty: hasDirtyPreview,
@@ -828,6 +833,12 @@
       var data = sessionPreviewData(path, o);
       if (o.answer) answers.set(data, o.answer);
       var card = findSessionPreview(data);
+      // quiet (an agent's open) leaves an edited preview's content alone and
+      // never asks; show: false leaves the board as it stands.
+      if (o.quiet && card && (isCardEditing(card) || (card._pvEdit && card._pvEdit.loadingSource))) {
+        if (o.show !== false) { card.fold(false); card.show(); }
+        return card;
+      }
       function finishOpen(target) {
         if (!target) return null;
         if (o.zoom > 0) {
@@ -838,6 +849,7 @@
         changed(target);
         cards.relayout();
         target.mediaError = o.mediaError || null;
+        if (o.show === false) return target;
         target.fold(false);
         target.show();
         return target;

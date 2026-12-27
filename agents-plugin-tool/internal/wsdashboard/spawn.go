@@ -37,8 +37,11 @@ const stagedBinDir = "bin"
 // It returns once the process has started and reaps it in the background if
 // it exits while the caller lives.
 //
-// On macOS dashboard starts retain the starter as their OS parent. Other
-// non-strict starts first try launchd to escape inherited utility QoS.
+// On macOS non-strict starts run the published image through a per-launch
+// launchd relay job (ProcessType Interactive) so an inherited utility QoS
+// clamp does not reach the daemon; the relay hands the daemon an attested
+// starter ancestry for cutover. A relay failure before its handoff falls
+// back to the direct start.
 func SpawnDetached(exe string, args []string, dir string) error {
 	return SpawnDetachedContext(context.Background(), exe, args, dir, false)
 }
@@ -56,21 +59,13 @@ func SpawnDetachedContext(ctx context.Context, exe string, args []string, dir st
 }
 
 // SpawnDetachedContextWithExit is SpawnDetachedContext plus the child's exit
-// signal: on a live-cmd launch a single reaper goroutine calls cmd.Wait()
-// exactly once and sends its result (nil on exit code 0) on a cap-1 buffered
+// signal: a single reaper delivers exactly one value on a cap-1 buffered
 // channel that is never closed, so a fast exit cannot be lost before the
 // caller starts watching and a later exit cannot block the reaper after the
-// caller has stopped watching. A launchd launch has no Cmd handle and
-// returns (nil, nil); callers fall back to readiness polling.
+// caller has stopped watching. A direct child delivers its Wait result (nil
+// on exit code 0); a relay-launched daemon, which the starter cannot reap,
+// delivers a non-nil error once its exit-notify pipe reaches EOF.
 func SpawnDetachedContextWithExit(ctx context.Context, exe string, args []string, dir string, strict bool) (<-chan error, error) {
-	// Cutover eligibility is decided under the child's dashboard.lock.
-	// Even an unflagged cold start can census. Keep the starter in the
-	// kernel parent chain for both Census and ForceStop. launchd's shell
-	// would make it an unrelated, potentially killable ws-mcp instead.
-	dashboard := len(args) > 0 && args[0] == "dashboard"
-	if !strict && !dashboard && launchdSpawn(exe, args, dir) == nil {
-		return nil, nil
-	}
 	mode := detachCold
 	if strict {
 		mode = detachStrict
@@ -79,9 +74,7 @@ func SpawnDetachedContextWithExit(ctx context.Context, exe string, args []string
 	if err != nil {
 		return nil, err
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	return done, nil
+	return launchDone(cmd), nil
 }
 
 // PrepareDetachedSuccessor launches a detached dashboard and waits for its
@@ -112,7 +105,7 @@ func PrepareDetachedSuccessor(ctx context.Context, exe string, args []string, di
 		admit.Close()
 		return nil, err
 	}
-	go func() { _ = cmd.Wait() }()
+	_ = launchDone(cmd) // reaped in the background
 	result := make(chan error, 1)
 	go func() {
 		var signal [1]byte

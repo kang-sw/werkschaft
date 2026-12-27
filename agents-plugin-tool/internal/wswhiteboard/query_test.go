@@ -396,6 +396,23 @@ func TestQueryPrintsItemFieldHTMLAsText(t *testing.T) {
 	wantText(t, "summary", summary, []string{"answer: a: see shot"}, []string{"<", "s()"})
 }
 
+func TestQueryPrintsItemRationaleViewSource(t *testing.T) {
+	const kv = `<ws:view><v:kv k="A" v="1"/></ws:view>`
+	const deep = "<ws:view>\n<v:deep summary=\"more\">\n\n<v:kv k=\"B\" v=\"2\"/>\n</v:deep>\n</ws:view>"
+	st := &State{Items: []Item{
+		{ID: 1, Class: ClassPolicy, Topic: "h", Title: "only", Status: StatusOpen, Rationale: kv},
+		{ID: 2, Class: ClassPolicy, Topic: "h", Title: "mixed", Status: StatusOpen,
+			Rationale: "<b>before</b>\n\n" + deep + "\n\n<i>after</i> `<x>`"},
+	}}
+	for _, depth := range []string{"summary", "full"} {
+		text := queryText(t, st, `{"depth": "`+depth+`"}`)
+		wantText(t, depth, text, []string{
+			"rationale: " + kv + "\n",
+			"rationale: before\n    <ws:view>\n    <v:deep summary=\"more\">\n    \n    <v:kv k=\"B\" v=\"2\"/>\n    </v:deep>\n    </ws:view>\n    after `<x>`\n",
+		}, []string{"<b>", "<i>"})
+	}
+}
+
 func TestPlainHTML(t *testing.T) {
 	for in, want := range map[string]string{
 		"no tags, R&D":                                  "no tags, R&D",

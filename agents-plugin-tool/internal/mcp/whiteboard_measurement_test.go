@@ -100,7 +100,7 @@ func TestWhiteboardUpdateMeasurement(t *testing.T) {
 	before := whiteboardMeasurementScopes(t, rootDir, pageDir)
 	walBefore := whiteboardMeasurementReadWAL(t, pageDir)
 	rows := make([]whiteboardMeasurementRow, 0, n)
-	const commands = `<wb:topic name="measurement"><wb:panel name="status" recap="Realistic update">Panel body</wb:panel><wb:log>Steady update</wb:log></wb:topic>`
+	const commands = `<wb:topic name="measurement"><wb:panel name="status" title="Realistic update">Panel body</wb:panel><wb:log>Steady update</wb:log></wb:topic>`
 	for i := 0; i < n; i++ {
 		countersBefore := wsstate.FileIOCounters()
 		started := time.Now()
@@ -459,7 +459,7 @@ func TestWhiteboardCheckpointResetMeasurement(t *testing.T) {
 		t.Skip("opt-in measurement")
 	}
 	f := newWhiteboardFixture(t)
-	const commands = `<wb:topic name="measurement"><wb:panel name="status" recap="Realistic update">Panel body</wb:panel><wb:log>Steady update</wb:log></wb:topic>`
+	const commands = `<wb:topic name="measurement"><wb:panel name="status" title="Realistic update">Panel body</wb:panel><wb:log>Steady update</wb:log></wb:topic>`
 	f.update(t, commands)
 	const samples = 10
 	steady, reset := make([]int64, 0, samples), make([]int64, 0, samples)

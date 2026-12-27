@@ -45,7 +45,7 @@ func (p *pageData) prepareProjectionBodies(t TopicView) error {
 	}
 	if t.Head != nil || t.Recap != "" {
 		kind := FragmentBlock
-		if t.Head != nil {
+		if t.SummaryHead() != nil {
 			kind = FragmentInline
 		}
 		f, err := p.projectionBody("recap:"+t.Name, kind, struct{ Name, Source string }{t.Name, t.Summary()}, []string{t.Summary()}, func() template.HTML { return p.RecapHTML(t) })

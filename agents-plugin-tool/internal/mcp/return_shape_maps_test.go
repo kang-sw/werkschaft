@@ -87,7 +87,7 @@ func (s *returnShapeSamples) value(name string, v any, expected ...int) {
 func (s *returnShapeSamples) finish() {
 	s.t.Helper()
 	names := []string{
-		"fs.read", "fs.grep", "fs.list", "fs.glob", "fs.edit", "fs.write", whiteboardReadReferencedTool,
+		"fs.read", "fs.grep", "code.symbols", "fs.list", "fs.glob", "fs.edit", "fs.write", whiteboardReadReferencedTool,
 		"runtime.read", "session.children", "git.resolve_impl_branch", "studio.view_attachment",
 		"mailbox.lookup_peers", "mailbox.recipients", "session.request_hire",
 		"memo.add", "memo.edit", "memo.delete", "daemon.tabs",
@@ -107,8 +107,8 @@ func (s *returnShapeSamples) finish() {
 			}
 		}
 	}
-	if len(s.seen) != 36 {
-		s.t.Errorf("explicit contract tool coverage=%d, want 36", len(s.seen))
+	if len(s.seen) != 37 {
+		s.t.Errorf("explicit contract tool coverage=%d, want 37", len(s.seen))
 	}
 }
 func TestReturnShapeExplicitContracts(t *testing.T) {
@@ -327,10 +327,10 @@ func returnShapeFileHandlers(t *testing.T, samples *returnShapeSamples) {
 	}{
 		{"fs.list", map[string]any{"path": "."}, nil},
 		{"fs.glob", map[string]any{"pattern": "*.txt"}, nil},
-		// fs.grep root is TextGrep | SymbolGrep: branch 0 is text, 1 is kind search.
-		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "context_lines": 1}, []int{0}},
-		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "mode": "count"}, []int{0}},
-		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "kind": "fn"}, []int{1}},
+		// fs.grep's root is TextGrep and code.symbols' is SymbolGrep.
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "context_lines": 1}, nil},
+		{"fs.grep", map[string]any{"path": "sample.txt", "pattern": "needle", "mode": "count"}, nil},
+		{"code.symbols", map[string]any{"path": "sample.txt", "pattern": "needle", "kind": "fn"}, nil},
 	} {
 		tc.args["format"] = "json"
 		raw, failed := fx.call(tc.name, tc.args)

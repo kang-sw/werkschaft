@@ -258,7 +258,9 @@ async function run(browser) {
   async function sample(theme, kind, ids) {
     const before = layers.length;
     peak = before;
-    await update(kind === 'entry' ? 'append' : 'motion-edit', ids);
+    // A new log lands inside a closed 1-line fold run, which the motion
+    // watcher skips (details:not([open])); a reply arrival stays exposed.
+    await update(kind === 'entry' ? 'reply-append' : 'motion-edit', ids);
     const sample = await page.evaluate(() => {
       const target = document.querySelector('[data-wb-motion]');
       const style = getComputedStyle(target), pseudo = getComputedStyle(target, '::after');
@@ -272,7 +274,7 @@ async function run(browser) {
         primary: style.getPropertyValue('--wb-primary').trim(), opacity: Number(style.opacity),
         dy: new DOMMatrix(style.transform).m42, overlay: Number(pseudo.opacity), color: pseudo.backgroundColor,
         dots: (pseudo.backgroundImage.match(/radial-gradient/g) || []).length,
-        row: target.matches('.wb-entry.agent.current'), card: target.matches('.card.policy'),
+        row: target.matches('.wb-entry.agent') && !!target.querySelector('.wb-reply'), card: target.matches('.card.policy'),
         text: target.textContent.trim(), pointer: pseudo.pointerEvents };
     });
     console.log(theme, kind, JSON.stringify(sample));
@@ -416,9 +418,12 @@ async function run(browser) {
     }));
     console.log('cancellation layers', { baseline, peak, after: layers.length, targetLayers: targetLayers().length });
 
-    // The fourth log moves an exposed older row behind a fold. This is
-    // the history slow path, distinct from a failed patch. The keyed owner
-    // commits the arrival once. Releasing the held revision cannot replay it.
+    // Every log folds into a closed 1-line run ((7595)=a, (8405)), so a new
+    // log no longer moves an exposed older row behind a fold: it opens a
+    // fresh run after the replies, patched in place with no history slow
+    // path and no hold. The keyed owner commits the folded arrival once (a
+    // new fold-run member counts as an arrival for unread/follow); its one
+    // motion watch stops without playing, since the row is folded.
     await page.evaluate(() => {
       const s = WsBoardScroll, commit = s.commitUpdate;
       motion.commits = [];
@@ -427,24 +432,23 @@ async function run(browser) {
         return commit.apply(this, arguments);
       };
     });
+    const historyBefore = await page.evaluate(() => __wsBoardJsonStats.slowReasons.history);
     await publish('append');
     await page.waitForFunction(n => __wsBoardJsonStats.deltas > n && motion.commits.length, final.deltas);
     await settled();
     const held = await state();
-    assert.deepEqual([held.slow - final.slow, held.fallback - final.fallback, held.pending], [1, 0, 1]);
-    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slowReasons.history), 1);
+    console.log('folded log arrival', { slow: held.slow - final.slow, fallback: held.fallback - final.fallback,
+      pending: held.pending, commits: await page.evaluate(() => motion.commits) });
+    assert.deepEqual([held.slow - final.slow, held.fallback - final.fallback, held.pending], [0, 0, 0]);
+    assert.equal(await page.evaluate(() => __wsBoardJsonStats.slowReasons.history), historyBefore);
     assert.deepEqual(await page.evaluate(() => motion.commits), [1]);
-    await page.evaluate(() => wbPill.apply());
-    await page.waitForFunction(() => !wbPill.pending && motion.commits.length === 2);
-    await settled();
-    assert.deepEqual(await page.evaluate(() => motion.commits), [1, 0]);
-    assert.equal(await alpha.locator('.wb-entry.current').count(), 1);
-    assert.match(await alpha.locator('.wb-entry.current').innerText(), /Append \d+/);
+    const newest = alpha.locator('details.wb-lfold').last();
+    assert.equal(await newest.evaluate(d => d.open), false, 'the new log lands in a closed fold run');
+    assert.match(await newest.locator('.wb-fpv').innerText(), /Append \d+/);
+    assert.equal(await newest.locator('.wb-entry.current').count(), 1);
     assert.equal(await alpha.locator('.system-run #e1').count(), 1);
-    const folded = await clean('history release', expected);
-    assert.equal(folded.observes, final.observes);
-    console.log('fold release', { slow: folded.slow, fallback: folded.fallback, pending: folded.pending,
-      history: await page.evaluate(() => __wsBoardJsonStats.slowReasons.history) });
+    const folded = await clean('folded log arrival', expected);
+    assert.equal(folded.observes, final.observes + 1);
     await page.evaluate(() => console.timeStamp('board-motion-end'));
     const traced = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
     await cdp.send('Tracing.end');
@@ -461,7 +465,7 @@ async function run(browser) {
       layouts: layouts.length, scriptLayouts: forced.length, motionLayouts: motionLayouts.length }));
     // Each animation, each observer and its pagehide listener, plus both
     // detached targets from topic eviction and session reset.
-    assert.equal(weak.total, final.ids.length + 2 * final.observes + 2);
+    assert.equal(weak.total, folded.ids.length + 2 * folded.observes + 2);
     assert.deepEqual(weak.retained, []);
     assert.deepEqual(errors, []);
   } catch (error) {

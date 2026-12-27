@@ -58,6 +58,41 @@ func TestTierRolesReadsBasePlaybookFrontmatter(t *testing.T) {
 	}
 }
 
+// tier-hidden: true parses into PlaybookMeta.TierHidden and rides onto the
+// role declaration; absent or any other value is false, and the key never
+// leaks into Extra.
+func TestTierRolesCarriesTierHidden(t *testing.T) {
+	root := writeTierRoleFixture(t, map[string]string{
+		"legacy/legacy.md":   "---\nkind: render\ntier: medium\ntier-role: legacy\ntier-parent: implement:*\ntier-hidden: true\n---\nbody\n",
+		"current/current.md": "---\nkind: render\ntier: medium\ntier-role: current\ntier-parent: implement:*\n---\nbody\n",
+		"falsy/falsy.md":     "---\nkind: render\ntier: small\ntier-role: falsy\ntier-hidden: false\n---\nbody\n",
+	})
+	roles, err := TierRoles(os.DirFS(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := map[string]bool{}
+	for _, role := range roles {
+		hidden[role.Role] = role.Hidden
+	}
+	if !reflect.DeepEqual(hidden, map[string]bool{"current": false, "falsy": false, "legacy": true}) {
+		t.Fatalf("hidden = %v", hidden)
+	}
+	pb, err := Load(root, "legacy", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pb.Meta.TierHidden || pb.Meta.TierRole != "legacy" || pb.Meta.Tier != "medium" {
+		t.Fatalf("meta = %+v", pb.Meta)
+	}
+	if _, leaked := pb.Meta.Extra["tier-hidden"]; leaked {
+		t.Fatalf("tier-hidden leaked into Extra: %v", pb.Meta.Extra)
+	}
+	if metaFromFrontmatter(nil).TierHidden {
+		t.Fatal("absent frontmatter must not hide")
+	}
+}
+
 func TestTierRolesRejectsDuplicates(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"declared by both": {
@@ -135,14 +170,23 @@ func TestShippedPlaybooksDeclareTierRoles(t *testing.T) {
 			t.Fatalf("%s: %v", dir, err)
 		}
 		got := map[string][2]string{}
+		var hidden []string
 		for _, r := range roles {
 			got[r.Role] = [2]string{r.Parent, r.Size}
+			if r.Hidden {
+				hidden = append(hidden, r.Role)
+			}
 			if strings.TrimSpace(r.Description) == "" {
 				t.Errorf("%s: %s has no description", dir, r.Playbook)
 			}
 			if r.Role != r.Playbook && r.Role != "playbook-"+r.Playbook {
 				t.Errorf("%s: playbook %s declares role %q", dir, r.Playbook, r.Role)
 			}
+		}
+		// Only the deprecated implementer redirect is hidden from discovery;
+		// it keeps its role, parent and size for resolution and render routing.
+		if !reflect.DeepEqual(hidden, []string{"implementer"}) {
+			t.Errorf("%s: hidden roles = %v, want [implementer]", dir, hidden)
 		}
 		if len(got) != len(shippedTierRoleInventory) {
 			t.Errorf("%s: roles = %v, want %v", dir, got, shippedTierRoleInventory)

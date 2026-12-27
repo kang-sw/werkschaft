@@ -159,6 +159,20 @@ func formatRouterHandoff(card RouterCard, attachDir string) string {
 		left -= len(cite)
 		fmt.Fprintf(&b, "- %s\n", cite)
 	}
+	if attachments := RouterHandoffAttachments(card, attachDir); attachments != "" {
+		b.WriteString(attachments)
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// RouterHandoffAttachments lists the card's staged attachment paths of the
+// original message, each marked when the file was swept. Only files directly
+// inside attachDir are listed. It returns "" when none qualify and carries no
+// surrounding newline, so the full handoff and a running-card escalation
+// share one list.
+func RouterHandoffAttachments(card RouterCard, attachDir string) string {
+	var b strings.Builder
 	listed := 0
 	for _, a := range card.Attachments {
 		if listed == handoffMaxAttachments {

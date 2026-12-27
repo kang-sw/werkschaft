@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -538,6 +539,36 @@ func TestManagerMergeNotes(t *testing.T) {
 	}
 }
 
+// ServedAll holds only for a healthy result whose notes report no unserved
+// file: each note comes from its real producer, so a reworded note that the
+// check no longer recognizes fails here.
+func TestResultServedAll(t *testing.T) {
+	_, parseNotes := (&refresher{parseFailures: 2}).summary(snapshotConfig{})
+	usageNotes := (&usageRun{failed: 1, loader: &grammarLoader{}}).result().Notes
+	capNotes := (&pager{plan: &queryPlan{}, capped: true, rowCap: 7}).result().Notes
+	if len(parseNotes) != 1 || len(usageNotes) != 1 || len(capNotes) != 1 {
+		t.Fatalf("producer notes: refresh %q usage %q cap %q", parseNotes, usageNotes, capNotes)
+	}
+	_, healthy := (&refresher{}).summary(snapshotConfig{})
+	for _, tc := range []struct {
+		name string
+		res  Result
+		want bool
+	}{
+		{"healthy", Result{Notes: append(healthy, "an incidental note")}, true},
+		{"degraded", Result{Status: grammarPartial}, false},
+		{"row cap", Result{Notes: capNotes}, false},
+		{"persistent parse failure", Result{ParseFailures: 1}, false},
+		{"recoverable syntax error", Result{RecoverableErrors: 1}, true},
+		{"refresh parse failure", Result{Notes: parseNotes}, false},
+		{"usage parse failure", Result{Notes: append([]string{"an incidental note"}, usageNotes...)}, false},
+	} {
+		if got := tc.res.ServedAll(); got != tc.want {
+			t.Errorf("%s: ServedAll() = %v, want %v (notes %q)", tc.name, got, tc.want, tc.res.Notes)
+		}
+	}
+}
+
 // The row cap note leads the merged notes however many snapshot and grammar
 // notes precede it, so the bound never drops it.
 func TestManagerMergeNotesKeepsRowCapFirst(t *testing.T) {
@@ -772,4 +803,76 @@ func TestManagerParseCapIsProcessWideAcrossClones(t *testing.T) {
 	got := rowNames(h.search(runs[victim].opts, "^C[0-9]F"))
 	sort.Strings(got)
 	assertStrings(t, "recovered clone", got, runs[victim].want...)
+}
+
+// TestManagerWarmSearchSpawnsNoGitAndCountsFallbacks pins the manager seams
+// of the warm HEAD path: a warm search of a supported layout starts no git
+// process and no rev-parse even after the TTL, while an unsupported layout
+// runs exactly one rev-parse per search and FallbackCounts counts each one
+// and returns a copy.
+func TestManagerWarmSearchSpawnsNoGitAndCountsFallbacks(t *testing.T) {
+	clock := useFakeClock(t)
+	var mu sync.Mutex
+	var spawns []string
+	take := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := spawns
+		spawns = nil
+		return out
+	}
+	h := newManagerHarness(t, managerConfig{hooks: managerHooks{gitSpawn: func(sub string) {
+		mu.Lock()
+		spawns = append(spawns, sub)
+		mu.Unlock()
+	}}}, "go")
+
+	repo := newGitRepo(t, map[string]string{"a.go": "package a\n\nfunc Alpha() {}\n"})
+	opts := h.opts(repo)
+	assertStrings(t, "cold", rowNames(h.search(opts, "Alpha")), "a.go:Alpha")
+	if cold := take(); countSub(cold, "rev-parse") != 1 {
+		t.Fatalf("cold search git %q, want one rev-parse", cold)
+	}
+	for i := 0; i < 2; i++ {
+		assertStrings(t, "warm", rowNames(h.search(opts, "Alpha")), "a.go:Alpha")
+		if got := take(); len(got) != 0 {
+			t.Fatalf("warm search %d started git %q", i, got)
+		}
+	}
+	clock.advance(snapshotTTL)
+	assertStrings(t, "after TTL", rowNames(h.search(opts, "Alpha")), "a.go:Alpha")
+	got := take()
+	if countSub(got, "rev-parse") != 0 {
+		t.Fatalf("search after TTL git %q, want no rev-parse", got)
+	}
+	t.Logf("search after TTL started git %q", got)
+	if counts := h.m.FallbackCounts(); len(counts) != 0 {
+		t.Fatalf("supported layout counted fallbacks %v", counts)
+	}
+
+	// A reftable directory makes HEAD unsupported: every search resolves it
+	// with exactly one rev-parse and counts one fallback.
+	other := newGitRepo(t, map[string]string{"a.go": "package a\n\nfunc Alpha() {}\n"})
+	_, common := other.gitDirs()
+	if err := os.Mkdir(filepath.Join(common, "reftable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	otherOpts := h.opts(other)
+	otherOpts.SharedDir = filepath.Join(t.TempDir(), "other-shared")
+	for i := 1; i <= 3; i++ {
+		assertStrings(t, "fallback", rowNames(h.search(otherOpts, "Alpha")), "a.go:Alpha")
+		got := take()
+		if (i == 1 && countSub(got, "rev-parse") != 1) || (i > 1 && !reflect.DeepEqual(got, []string{"rev-parse"})) {
+			t.Fatalf("fallback search %d git %q, want one rev-parse", i, got)
+		}
+		counts := h.m.FallbackCounts()
+		if !reflect.DeepEqual(counts, map[string]uint64{fallbackHeadReftable: uint64(i)}) {
+			t.Fatalf("fallback counts after search %d = %v", i, counts)
+		}
+		counts[fallbackHeadReftable] = 100
+		counts["injected"] = 1
+	}
+	if counts := h.m.FallbackCounts(); !reflect.DeepEqual(counts, map[string]uint64{fallbackHeadReftable: 3}) {
+		t.Fatalf("FallbackCounts aliases internal state: %v", counts)
+	}
 }

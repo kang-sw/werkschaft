@@ -17,6 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wssqlite"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -972,4 +973,114 @@ func TestHolderCutoverPlanMalformedAndFutureRegistrationSchema(t *testing.T) {
 			t.Fatalf("future-schema registration rewritten by repair:\nbefore %s\nafter  %s", futureReg, after)
 		}
 	})
+}
+
+func TestHolderCutoverRegistrationLifecycle(t *testing.T) {
+	const old = "2020-01-01T00:00:00Z"
+	for _, tc := range []struct {
+		name             string
+		fields           map[string]any
+		noRecord, worker bool
+		wantEnded        string
+		wantReason       string
+		wantStamp        string // "new", empty, or a retained timestamp
+		wantLifecycle    SessionLifecycle
+	}{
+		{name: "clean", wantReason: "idle_timeout", wantStamp: "new", wantLifecycle: SessionAsleep},
+		{name: "stale-exit", fields: map[string]any{"host_exit_reason": "child_exited", "host_exit_code": 1, "host_exit_signal": 9}, wantReason: "idle_timeout", wantStamp: "new", wantLifecycle: SessionAsleep},
+		{name: "stale-stop-time", fields: map[string]any{"host_stopped_at": old}, wantReason: "idle_timeout", wantStamp: "new", wantLifecycle: SessionAsleep},
+		{name: "invalid-end", fields: map[string]any{"ended_at": "invalid"}, wantReason: "idle_timeout", wantStamp: "new", wantLifecycle: SessionAsleep},
+		{name: "explicit-stop", fields: map[string]any{"host_stopped": true, "host_exit_reason": "stop", "host_stopped_at": old}, wantReason: "stop", wantStamp: old, wantLifecycle: SessionAsleep},
+		{name: "never-started", fields: map[string]any{"host_stopped": true}, wantLifecycle: SessionAsleep},
+		{name: "invalid-stop", fields: map[string]any{"host_stopped": true, "host_stopped_at": "invalid"}, wantStamp: "new", wantLifecycle: SessionStopped},
+		{name: "crashed", fields: map[string]any{"host_stopped": true, "host_exit_reason": "child_exited", "host_exit_code": 1, "host_exit_signal": 9, "host_stopped_at": old}, wantReason: "child_exited", wantStamp: old, wantLifecycle: SessionStopped},
+		{name: "ended-only", fields: map[string]any{"ended_at": old}, wantEnded: old, wantLifecycle: SessionPendingDeletion},
+		{name: "worker", worker: true, wantStamp: "new", wantLifecycle: SessionPendingDeletion},
+		{name: "no-record", noRecord: true, wantStamp: "new", wantLifecycle: SessionStopped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			const id = "alpha"
+			record := holderCutoverRecordJSON(t, id, map[string]any{"lead": !tc.worker})
+			if tc.noRecord {
+				record = ""
+			}
+			// A stale PID also forces repair for rows with existing stop proof.
+			fields := map[string]any{"hosted": !tc.worker, "agent": tc.worker, "host_pid": 77}
+			for k, v := range tc.fields {
+				fields[k] = v
+			}
+			holderCutoverWriteSession(t, dir, id, record, holderCutoverRegJSON(t, id, fields))
+			plan, err := planHolderCutoverRecords(context.Background(), dir, true)
+			if err != nil || len(plan.repairs) != 1 {
+				t.Fatalf("plan=%+v err=%v", plan, err)
+			}
+			before := time.Now().Truncate(time.Second)
+			var log bytes.Buffer
+			if err := plan.reconcileRegistrations(dir, &log); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			members, raw := holderCutoverPlanReadRegMap(t, dir, id)
+			var reg Registration
+			if err := json.Unmarshal([]byte(raw), &reg); err != nil {
+				t.Fatal(err)
+			}
+			var typed holderCutoverRegistration
+			if err := json.Unmarshal([]byte(raw), &typed); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateHolderCutoverAssociation(id, holderCutoverRecord{Lead: !tc.worker}, typed); err != nil {
+				t.Error(err)
+			}
+			lifecycle := DeriveSessionLifecycle(reg, false, now)
+			if lifecycle != tc.wantLifecycle || reg.HostExitReason != tc.wantReason {
+				t.Errorf("lifecycle=%s reason=%q, want %s %q", lifecycle, reg.HostExitReason, tc.wantLifecycle, tc.wantReason)
+			}
+			if tc.wantStamp == "new" {
+				at, err := time.Parse(time.RFC3339, reg.HostStoppedAt)
+				if err != nil || at.Before(before) || at.After(now) {
+					t.Errorf("expected fresh stop time, got %q", reg.HostStoppedAt)
+				}
+			} else if reg.HostStoppedAt != tc.wantStamp {
+				t.Errorf("stop time=%q want %q", reg.HostStoppedAt, tc.wantStamp)
+			}
+			if reg.HostStopped != (tc.wantEnded == "") || reg.EndedAt != tc.wantEnded {
+				t.Errorf("unexpected stop or end: %v", members)
+			}
+			if tc.wantReason == "child_exited" && (members["host_exit_code"] != float64(1) || members["host_exit_signal"] != float64(9)) {
+				t.Errorf("lost crash details: %v", members)
+			}
+			if tc.wantReason == "idle_timeout" {
+				for _, k := range []string{"host_exit_code", "host_exit_signal"} {
+					if _, ok := members[k]; ok {
+						t.Errorf("retained %s", k)
+					}
+				}
+				session := Session{Registration: reg, Lifecycle: lifecycle}
+				facts := archiveFacts{Session: session, Runtime: ArchiveRuntimeFacts{Known: true, Lead: true}}
+				if tier, why := classifyArchiveTier(facts, now); tier != 5 {
+					t.Errorf("immediately archivable: tier=%d %s", tier, why)
+				}
+				f, h, _ := companionRemoteFixture(t)
+				h.recordsMu.Lock()
+				h.records[id] = AgentRecordSnapshot{ReplyID: id, Lead: true}
+				h.recordsMu.Unlock()
+				remotePutSession(f.d, session)
+				if err := f.mail.SetBinding(id, wsremote.RemoteBound); err != nil {
+					t.Fatal(err)
+				}
+				if !f.d.RemoteSessionWakeable(id) {
+					t.Error("remote-bound repaired lead cannot wake")
+				}
+			}
+			log.Reset()
+			if err := plan.reconcileRegistrations(dir, &log); err != nil {
+				t.Fatal(err)
+			}
+			if _, again := holderCutoverPlanReadRegMap(t, dir, id); again != raw || !strings.Contains(log.String(), "already_reconciled") {
+				t.Errorf("second repair changed registration: %s", log.String())
+			}
+		})
+	}
 }

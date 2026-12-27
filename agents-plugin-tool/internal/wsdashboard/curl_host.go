@@ -12,21 +12,33 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/kang-sw/devenv/internal/wscred"
 )
 
 // RunCurl executes a structured HTTP request using trusted session authority.
-// The MCP caller appends the returned scrubbed metadata to its audit sink.
+// Managed credentials, aliases, and the unmanaged-redirect refusal come only
+// from the daemon's HTTP auth service; a daemon without one refuses every
+// request. The MCP caller appends the returned scrubbed metadata to its audit
+// sink.
 func (d *Daemon) RunCurl(ctx context.Context, session CurlSession, req CurlRequest) (CurlResponse, CurlAudit, error) {
-	return runCurl(ctx, session, req, d.credentials, d.Endpoint().Port, defaultCurlNetwork())
+	auth := d.HTTPAuth()
+	network := defaultCurlNetwork()
+	if auth != nil {
+		network = auth.network
+	}
+	return runCurlAuth(ctx, session, req, auth, d.Endpoint().Port, network)
 }
 
-func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source wscred.Source, port int, network curlNetwork) (out CurlResponse, audit CurlAudit, err error) {
+// runCurlAuth sends one ws/curl request. auth resolves the governing slot;
+// network carries the per-invocation DNS, dial, proxy, and transport seams
+// (in production the service's own network).
+func runCurlAuth(ctx context.Context, session CurlSession, req CurlRequest, auth *HTTPAuth, port int, network curlNetwork) (out CurlResponse, audit CurlAudit, err error) {
 	started := time.Now()
 	var sent, received atomic.Int64
-	secret := ""
-	redact := curlRedactor(req, secret)
+	// active lists every injected credential form plus proxy userinfo; the
+	// redactor and the response receiver derive their escaped variants.
+	var active []string
+	redact := curlRedactor(req, "")
+	var target *httpAuthTarget
 	receivedRedacted := false
 	out.Headers = map[string]string{}
 	defer func() {
@@ -58,8 +70,8 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	if port < 1 || port > 65535 {
 		return out, audit, errors.New("HTTP daemon port is unavailable")
 	}
-	if source == nil {
-		return out, audit, errors.New("HTTP credential store is unavailable")
+	if auth == nil {
+		return out, audit, errHTTPAuthUnavailable
 	}
 	if session.Authorize == nil {
 		return out, audit, errors.New("HTTP session authorization is unavailable")
@@ -67,9 +79,19 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	if session.Authorize() != nil {
 		return out, audit, errors.New("HTTP access is not authorized")
 	}
-	u, managed, targetErr := curlTarget(req)
+	requested, targetErr := curlTarget(req)
 	if targetErr != nil {
 		return out, audit, targetErr
+	}
+	u, slotTarget, resolveErr := auth.resolveSession(requested, req.Slot, session)
+	if resolveErr != nil {
+		return out, audit, resolveErr
+	}
+	target = slotTarget
+	if target != nil {
+		if err := curlManagedAuthority(u, target.slot); err != nil {
+			return out, audit, curlManagedError(target, err)
+		}
 	}
 	audit.Host, audit.Path = u.Host, u.Path
 	if audit.Path == "" {
@@ -92,47 +114,38 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 		case "host", "content-length", "transfer-encoding", "connection", "trailer", "upgrade", "proxy-authorization":
 			return out, audit, errors.New("HTTP routing and framing headers cannot be supplied")
 		}
-		if managed != nil && strings.EqualFold(key, "Authorization") {
-			return out, audit, errors.New("caller Authorization is forbidden for managed HTTP providers")
-		}
 		canonical := http.CanonicalHeaderKey(key)
 		if _, ok := headers[canonical]; ok {
 			return out, audit, errors.New("HTTP headers must not repeat a name with different casing")
 		}
 		headers.Set(key, value)
 	}
-	if managed != nil {
-		out.ManagedProvider = string(managed.provider)
-		credential, credErr := source.Credential(ctx, wscred.Request{Provider: managed.provider, AgentSession: true})
-		if credErr != nil || credential.Secret.IsZero() {
-			if ctx.Err() != nil {
-				return out, audit, curlContextError(ctx)
-			}
-			return out, audit, errors.New("managed HTTP provider credential is unavailable; configure it in Settings Account")
+	// work is the session the payload, dial, redirect, round-trip, and
+	// output checks consult: for a managed request it is the slot pin, which
+	// re-runs the live session gate and grant and re-reads the store.
+	work := session
+	if target != nil {
+		out.ManagedProvider = curlManagedProvider(target.slot)
+		if strings.EqualFold(method, http.MethodConnect) {
+			return out, audit, curlManagedError(target, errCurlManagedConnect)
 		}
-		secret = credential.Secret.Reveal()
-		redact = curlRedactor(req, secret)
-		if !curlHeaderText(secret) {
-			return out, audit, errors.New("managed HTTP provider credential is invalid")
-		}
-		headers.Set(managed.header, managed.scheme+secret)
+		work.Authorize = target.authorize
+		network = target.Network(network)
 	}
-	p, prepErr := prepareCurlPayload(ctx, session, req)
+	network.managedDestination = auth.managedDestination
+	p, prepErr := prepareCurlPayload(ctx, work, req)
 	if prepErr != nil {
 		if ctx.Err() != nil {
 			return out, audit, curlContextError(ctx)
+		}
+		if target != nil && target.authorize() != nil {
+			return out, audit, curlManagedFailure(target, prepErr)
 		}
 		return out, audit, curlSafePayloadError(prepErr)
 	}
 	defer p.close()
 	if ctx.Err() != nil {
 		return out, audit, curlContextError(ctx)
-	}
-	if _, _, resolveErr := network.resolve(ctx, u.Hostname(), curlURLPort(u), port); resolveErr != nil {
-		if ctx.Err() != nil {
-			return out, audit, curlContextError(ctx)
-		}
-		return out, audit, resolveErr
 	}
 	request, requestErr := http.NewRequestWithContext(ctx, method, u.String(), p.body)
 	if requestErr != nil {
@@ -142,6 +155,29 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	request.ContentLength = p.size
 	if p.contentType != "" && (headers.Get("Content-Type") == "" || strings.HasPrefix(p.contentType, "multipart/")) {
 		request.Header.Set("Content-Type", p.contentType)
+	}
+	if target != nil {
+		// Caller and generated headers and the query are final here; a value
+		// at the slot's injection point is refused before any secret is read.
+		if err := target.CheckCaller(request.Header, request.URL.RawQuery); err != nil {
+			return out, audit, err
+		}
+		credential, credErr := target.Credential(ctx)
+		if credErr != nil {
+			if ctx.Err() != nil {
+				return out, audit, curlContextError(ctx)
+			}
+			return out, audit, curlManagedError(target, credErr)
+		}
+		active = credential.Masks()
+		redact = curlRedactor(req, "", active...)
+		credential.Apply(request)
+	}
+	if _, _, resolveErr := network.resolve(ctx, u.Hostname(), curlURLPort(u), port); resolveErr != nil {
+		if ctx.Err() != nil {
+			return out, audit, curlContextError(ctx)
+		}
+		return out, audit, curlManagedError(target, resolveErr)
 	}
 	if request.Body != nil {
 		request.Body = &curlCountReader{ReadCloser: request.Body, count: &sent}
@@ -155,15 +191,14 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 			}
 		}
 	}
-	proxySecrets := []string{}
 	selectProxy := network.proxy
 	network.proxy = func(request *http.Request) (*url.URL, error) {
 		proxy, proxyErr := selectProxy(request)
 		if proxy != nil && proxy.User != nil {
 			username := proxy.User.Username()
 			password, _ := proxy.User.Password()
-			proxySecrets = append(proxySecrets, username, password, base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
-			redact = curlRedactor(req, secret, proxySecrets...)
+			active = append(active, username, password, base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+			redact = curlRedactor(req, "", active...)
 		}
 		return proxy, proxyErr
 	}
@@ -172,7 +207,7 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 		out.StatusText = http.StatusText(resp.StatusCode)
 		out.Headers = curlResponseHeaders(resp.Header, redact)
 	}
-	client, transport := network.client(port, session, managed != nil, &received)
+	client, transport := network.client(port, work, target != nil, &received)
 	defer transport.CloseIdleConnections()
 	resp, sendErr := client.Do(request)
 	if sendErr != nil {
@@ -182,7 +217,7 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 		if ctx.Err() != nil {
 			return out, audit, curlContextError(ctx)
 		}
-		return out, audit, errors.New("HTTP request failed destination, redirect, authorization, or transport validation")
+		return out, audit, curlManagedFailure(target, errors.New("HTTP request failed destination, redirect, authorization, or transport validation"))
 	}
 	defer resp.Body.Close()
 	out.Status = resp.StatusCode
@@ -190,11 +225,16 @@ func runCurl(ctx context.Context, session CurlSession, req CurlRequest, source w
 	out.StatusText = http.StatusText(resp.StatusCode)
 	out.Headers = curlResponseHeaders(resp.Header, redact)
 	receivedRedacted = true
-	if receiveErr := p.receive(ctx, resp, &out, redact, secret); receiveErr != nil {
+	if receiveErr := p.receive(ctx, resp, &out, redact, active...); receiveErr != nil {
 		if ctx.Err() != nil {
 			return out, audit, curlContextError(ctx)
 		}
-		return out, audit, curlSafePayloadError(receiveErr)
+		if target != nil && target.authorize() != nil {
+			return out, audit, curlManagedFailure(target, receiveErr)
+		}
+		// A wire-side failure of a managed request names its slot; a nil target
+		// leaves the fixed message unchanged.
+		return out, audit, curlManagedError(target, curlSafePayloadError(receiveErr))
 	}
 	return out, audit, nil
 }

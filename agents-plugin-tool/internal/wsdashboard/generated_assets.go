@@ -88,7 +88,17 @@ func generatedAssetFor(snap *wsdevassets.Snapshot, name string) ([]byte, error) 
 	defer modules.mu.Unlock()
 	result, ok := modules.modules[name]
 	if !ok {
+		// This lazy read runs outside any Cache build, so it consults the
+		// mount's in-memory hold itself: a held tree is never read, a read
+		// that a hold overtook is discarded, and neither refusal is stored,
+		// so the module loads once the hold clears.
+		if err := snap.HoldErr(); err != nil {
+			return nil, err
+		}
 		result.raw, result.err = generatedAssetFrom(snap.Root, name)
+		if err := snap.HoldErr(); err != nil {
+			return nil, err
+		}
 		modules.modules[name] = result
 	}
 	// Readers own their bytes; preserving this contract keeps module consumers

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // Reuse the Puppeteer's live shell/VRM harness, but publish through the daemon
@@ -21,6 +23,19 @@ func TestCompanionDirectorLayersPopBrowser(t *testing.T) {
 		t.Skip("heavy browser fixture")
 	}
 	fx := startCompanionVrmBrowserFixture(t, "director")
+	// The dashboard shell reads the lock projection on load; without a bound
+	// lock service /api/locks answers 503.
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		fx.d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	fx.d.SetLockService(wakeLockService{projection})
 	dir := filepath.Join(fx.packs, fx.vrm1ID)
 	if err := os.MkdirAll(filepath.Join(dir, "clips-v2"), 0o755); err != nil {
 		t.Fatal(err)

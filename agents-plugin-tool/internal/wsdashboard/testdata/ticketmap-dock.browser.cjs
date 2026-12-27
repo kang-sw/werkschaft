@@ -41,6 +41,11 @@ const sheet = fr => fr.evaluate(() => {
 const active = fr => fr.evaluate(() => document.activeElement && (document.activeElement.id || document.activeElement.tagName));
 const modalOpen = fr => fr.evaluate(() => { const b = document.getElementById('tmback'); return !!b && !b.hidden; });
 
+async function closeCommandPopup(page) {
+  await page.locator('#cq-modal .cq-close').click();
+  await page.locator('#cq-back').waitFor({ state: 'hidden' });
+}
+
 // overflow measures the docked pane: the root, both toolbar rows and the
 // matrix scroll nothing sideways, and no shown toolbar part leaves the pane.
 function overflow(fr) {
@@ -97,11 +102,18 @@ async function dockSession(browser, theme, galW) {
   });
   const page = await context.newPage();
   const tracker = u => new URL(u).pathname === '/tracker/stores';
+  // The fixture's framed session hosts no mini-assistant and no dashboard
+  // commands, which the command popup asks for when it opens.
+  const unbacked = new Map([['/s/livesession/mini-chat', 503], ['/s/livesession/user-commands', 404]]);
+  const unbackedURL = new Set();
   const errors = [];
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' && !(m.location().url && tracker(m.location().url))) errors.push('console: ' + m.text()); });
+  page.on('console', m => { if (m.type() === 'error' && !(m.location().url && (tracker(m.location().url) || unbackedURL.has(m.location().url)))) errors.push('console: ' + m.text() + ' ' + (m.location().url || '')); });
   page.on('requestfailed', r => { if (new URL(r.url()).origin === base) errors.push('requestfailed: ' + r.url() + ' ' + (r.failure() || {}).errorText); });
-  page.on('response', r => { if (r.status() >= 400 && !(r.status() === 404 && tracker(r.url()))) errors.push(`response ${r.status()}: ${r.url()}`); });
+  page.on('response', r => {
+    if (unbacked.get(new URL(r.url()).pathname) === r.status()) { unbackedURL.add(r.url()); return; }
+    if (r.status() >= 400 && !(r.status() === 404 && tracker(r.url()))) errors.push(`response ${r.status()}: ${r.url()}`);
+  });
   let graphReqs = 0;
   page.on('request', r => { if (new URL(r.url()).pathname.endsWith('/tickets/graph')) graphReqs++; });
 
@@ -186,8 +198,13 @@ async function dockSession(browser, theme, galW) {
   assert.equal((await st(fr)).view, 'C', `${tag}: 2 shows View C`);
   await page.keyboard.press('1');
   assert.equal((await st(fr)).view, 'B', `${tag}: 1 shows View B`);
+  // A bare / is the global command popup's, also from inside the pane; the
+  // shell owns that popup, so it opens in the top page.
   await page.keyboard.press('/');
-  assert.equal(await active(fr), 'tmq', `${tag}: '/' focuses the search`);
+  await page.locator('#cq-modal').waitFor({ state: 'visible' });
+  await closeCommandPopup(page);
+  await fr.locator('#tmq').click();
+  assert.equal(await active(fr), 'tmq', `${tag}: a click focuses the search`);
   await page.keyboard.type('orchard');
   await page.waitForTimeout(80);
   assert.equal((await st(fr)).q, 'orchard', `${tag}: typing in the search`);
@@ -219,12 +236,8 @@ async function dockSession(browser, theme, galW) {
   }
   await fr.evaluate(() => { document.getElementById('ctext').value = ''; });
   // A bare / outside the pane and outside a text field is the page's own:
-  // the search palette opened for it closes again.
-  if (await fr.evaluate(() => { const p = document.getElementById('tkqpop'); return !!p && !p.hidden; })) {
-    await fr.focus('#tkqin');
-    await page.keyboard.press('Escape');
-    await fr.waitForFunction(() => document.getElementById('tkqpop').hidden);
-  }
+  // a command popup opened for it closes again.
+  if (await page.locator('#cq-modal').isVisible()) await closeCommandPopup(page);
 
   // 6. A View C star click opens the sheet; Esc closes it before the
   // selection.

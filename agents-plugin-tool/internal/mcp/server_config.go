@@ -24,6 +24,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemCodeIndexGrammarMirrorURL:            codeIndexGrammarMirrorURLKey.Default,
 		wsconfig.ItemCodeIndexGrammarLocalDir:             codeIndexGrammarLocalDirKey.Default,
 		wsconfig.ItemHostedLeadIdleTimeoutSeconds:         leadIdleTimeoutKey.Default,
+		raceGroupMaxSiblingsKey.Key:                       raceGroupMaxSiblingsKey.Default,
 		wsconfig.HostedPluginPackageKey:                   "wsflow",
 		wsconfig.ItemWorkflowPreferSubagent:               "on",
 		wsconfig.ItemWorkflowWhiteboardEnabled:            "off",
