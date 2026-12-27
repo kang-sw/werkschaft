@@ -610,6 +610,9 @@ func TestDetachedRefreshKeepsHintsAndWatchPrefetch(t *testing.T) {
 	}
 	assertServed(t, "cold", r.h.search(opts, "Alpha"), "a.go:AlphaOld")
 	assertCalls(t, "cold", calls, 1)
+	if err := r.refreshed("cold refresh"); err != nil {
+		t.Fatal(err)
+	}
 
 	repo.write("a.go", goFunc("AlphaNew"))
 	r.h.m.HintWrite(filepath.Join(repo.root, "a.go"), nil)
@@ -643,9 +646,6 @@ func TestDetachedRefreshKeepsHintsAndWatchPrefetch(t *testing.T) {
 
 	assertServed(t, "next", r.h.search(opts, "Alpha|Beta|Gamma"), "a.go:AlphaNew", "b.go:BetaNew", "c.go:GammaNew")
 	assertStrings(t, "next opens", gate.opener.take(repo.root), "b.go", "c.go")
-	if err := r.refreshed("next refresh"); err != nil { // the cold one's result is still queued
-		t.Fatal(err)
-	}
 	if err := r.refreshed("next refresh"); err != nil {
 		t.Fatal(err)
 	}
