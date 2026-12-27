@@ -603,9 +603,6 @@
     "261227-chore-board-state-filter-test-rest-after-files-action": {
       "registered_at": "2026-12-26T23:35:24Z"
     },
-    "261227-chore-browser-test-stale-expectations-batch-2": {
-      "registered_at": "2026-12-26T18:35:39Z"
-    },
     "261227-chore-browser-test-stale-expectations-batch-3": {
       "registered_at": "2026-12-26T19:33:29Z",
       "lease": {
