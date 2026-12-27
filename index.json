@@ -644,19 +644,6 @@
     "261227-epic-scenery-any-place-on-earth": {
       "registered_at": "2026-12-27T10:00:24Z"
     },
-    "261227-feat-project-scope-concrete-model-pins": {
-      "registered_at": "2026-12-27T14:22:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T16:54:47Z",
-        "impl": {
-          "branch": "impl/develop/issue-limb-yummy"
-        }
-      }
-    },
     "261227-feat-recursive-parent-approval-and-curl-delegation": {
       "registered_at": "2026-12-27T11:56:14Z",
       "lease": {
@@ -714,7 +701,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-27T06:16:41Z",
         "impl": {
           "branch": "impl/develop/plug-party-shy"
