@@ -499,9 +499,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Log:               logw,
 		LogUnderLock:      logw.begin,
 		OnStartupProgress: progress.report,
-		Proxy:             host,
-		Pprof:             pprofEnabled,
-		ProfileCalls:      profileCalls,
+		// OnMetaReady opens the bridge below.
+		RemoteBridgeEnabled: true,
+		Proxy:               host,
+		Pprof:               pprofEnabled,
+		ProfileCalls:        profileCalls,
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
 		BoardExecutionActive: boards.ExecutionActiveForReplyID,
@@ -673,6 +675,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return fail(err)
 	}
+	progress.bindDaemon(daemon)
 	progress.report(wssplash.StageIndex)
 	postStartDone := make(chan struct{})
 	stopReadyBarrier := startStartupReadyBarrier(

@@ -422,8 +422,9 @@ func startEarlyHTTPServer(dir, bootID string, listener net.Listener, status *sta
 }
 
 func (e *earlyHTTPServer) serveLoop(logw io.Writer) {
+	// Serve returns as soon as Shutdown begins, while requests still drain, so
+	// the request base context is never canceled here (see stop).
 	defer close(e.serveDone)
-	defer e.baseCancel()
 	err := e.server.Serve(e.listener)
 	if err == nil || errors.Is(err, http.ErrServerClosed) {
 		return
@@ -492,14 +493,82 @@ func (e *earlyHTTPServer) stop(drainProxy func()) {
 		}
 		<-shutdownDone
 		cancel()
+		e.baseCancel()
 		if shutdownErr != nil {
-			e.baseCancel()
 			_ = e.server.Close()
 		}
 		_ = e.listener.Close()
 		<-e.serveDone
 		removeStartupHintIfOwned(e.dir, e.bootID)
 	})
+}
+
+// ReportStartupProgress records a startup stage reached after StartDaemon
+// returned ("index", "ready") for /api/daemon/startup-status.
+func (d *Daemon) ReportStartupProgress(stage string) {
+	d.startupStatus.setStage(stage)
+}
+
+// startupStatusSnapshot is the full handler's startup status, always ready. A
+// daemon StartDaemon did not build reports the final stage.
+func (d *Daemon) startupStatusSnapshot() StartupStatus {
+	if d.startupStatus != nil {
+		return d.startupStatus.snapshot(true)
+	}
+	pid := d.endpoint.PID
+	if pid == 0 {
+		pid = os.Getpid()
+	}
+	return StartupStatus{
+		Ready:        true,
+		Stage:        wssplash.StageReady,
+		Seq:          wssplash.TotalStages,
+		Total:        wssplash.TotalStages,
+		Label:        wssplash.LabelForStage(wssplash.StageReady),
+		PID:          pid,
+		BootID:       d.bootID,
+		RemoteBridge: d.remoteBridgeHealth(),
+	}
+}
+
+// remoteBridgeHealth reads the bridge state from atomics only, never the
+// bridge store; nil when no bridge lifecycle is wired.
+func (d *Daemon) remoteBridgeHealth() *RemoteBridgeHealth {
+	if d.startupStatus != nil {
+		return d.startupStatus.remoteBridgeHealth()
+	}
+	if b := d.remoteBridge.Load(); b != nil {
+		return &RemoteBridgeHealth{State: remoteBridgeStateFromTransport(b.ConnectionState())}
+	}
+	if d.remoteSecretsBlocked.Load() {
+		return &RemoteBridgeHealth{State: RemoteBridgeStateSecretsBlocked}
+	}
+	switch d.remoteBridgePhase.Load() {
+	case remoteBridgePhasePending:
+		return &RemoteBridgeHealth{State: RemoteBridgeStatePending}
+	case remoteBridgePhaseSecretsBlocked:
+		return &RemoteBridgeHealth{State: RemoteBridgeStateSecretsBlocked}
+	case remoteBridgePhaseUnavailable:
+		return &RemoteBridgeHealth{State: RemoteBridgeStateUnavailable}
+	}
+	return nil
+}
+
+// handleStartupStatus serves StartupStatusPath after the handler swap, to
+// loopback callers without a login.
+func (d *Daemon) handleStartupStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !localViewer(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, d.startupStatusSnapshot())
 }
 
 // ReadStartupHint reads dir's startup.json loopback hint. Unknown fields are ignored.
