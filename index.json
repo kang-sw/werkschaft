@@ -571,7 +571,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T05:17:28Z"
+        "touched_at": "2026-12-27T05:18:23Z",
+        "impl": {
+          "branch": "impl/develop/line-jinx-swell"
+        }
       }
     },
     "261227-bug-docked-preview-card-stays-scroll-hidden-after-boot": {
