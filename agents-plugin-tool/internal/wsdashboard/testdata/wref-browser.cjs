@@ -89,7 +89,11 @@ async function until(check, why) {
     async function source(surface, target) {
       await tab(surface === 'chat' || surface === 'update' || surface === 'preview' ? 'chat' : 'board');
       const suffix = `.wbref[data-wb-nav="${target}"]`;
-      if (surface === 'board') return page.locator('#e200 .entry-text ' + suffix).first();
+      if (surface === 'board') {
+        // Log entries fold into one-line system runs; open the run holding #e200.
+        await page.locator('details.system-run:has(#e200)').evaluateAll(runs => runs.forEach(d => { d.open = true; }));
+        return page.locator('#e200 .entry-text ' + suffix).first();
+      }
       if (surface === 'chat') return page.locator('.fromlead .bub ' + suffix).first();
       if (surface === 'update') return page.locator('.wbupdate-log ' + suffix).first();
       if (surface === 'preview') return page.locator('.wbupdate-panel-body ' + suffix).first();

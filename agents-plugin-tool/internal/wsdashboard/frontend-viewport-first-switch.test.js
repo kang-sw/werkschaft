@@ -96,13 +96,15 @@ function framesCtx(opts = {}) {
   });
   const mkFrame = (topic, id) => ({
     id, wbParked: false,
+    // A mounted frame: frameOwnNear keeps it, so only the topic band decides.
+    tagName: 'IFRAME', hasAttribute: k => k === 'data-srcdoc',
     parentNode: { closest: () => topic },
     posted: [],
   });
   const ctx = {
     // This fixture isolates band dispatch; the cap permits every mount.
     frameCapBand() {},
-    posts, bands, mounted, shHidden: false, topicNear: {},
+    posts, bands, mounted, shHidden: false, topicNear: {}, NEAR: '100% 0px',
     mountTimer: 0, mountList: [], mountTask: false, mountGen: 0, frameSizeFrame: 0, frameSizes: new Map(), clearTimeout() {}, cancelAnimationFrame() {},
     frameInOverviewPreview: () => false,
     root: { hasAttribute: () => false },
@@ -121,7 +123,7 @@ function framesCtx(opts = {}) {
     mkTopic, mkFrame,
   };
   vm.createContext(ctx);
-  const code = ['syncMockupFrames', 'frameNear', 'pauseDocFrames', 'wakeFrames', 'topicProject', 'topicBand', 'boardBands'].map(n => extractFunc(framesSrc, n)).join('');
+  const code = ['syncMockupFrames', 'frameNear', 'frameOwnNear', 'pauseDocFrames', 'wakeFrames', 'topicProject', 'topicBand', 'boardBands'].map(n => extractFunc(framesSrc, n)).join('');
   vm.runInContext(code, ctx);
   return ctx;
 }
