@@ -111,18 +111,23 @@ func (p *fsSymbolPrefetchSpec) optionsWithErr() (wscodeindex.Options, error) {
 }
 
 // fsSymbolRefreshFactoryFor is the RefreshFactory code.symbols passes for
-// sc's root on every OS, or nil with the index disabled or no protection. It
-// prepares Options with the request's own settings, as the manager requires,
-// and holds none of the request's callbacks. env is copied here.
+// sc's root on every OS, or nil with the index disabled or no protection.
+// Manager.Search calls RefreshFactory synchronously on its own goroutine
+// only when launching a detached refresh (never on warm hits) and never
+// retains the closure, so the detached spec (and session lineage resolution)
+// is built lazily when invoked, handing the detached refresh independently
+// owned Options with none of the request's callbacks. env is copied here.
 func fsSymbolRefreshFactoryFor(sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, env []string) func() (wscodeindex.Options, error) {
-	if !settings.Enabled || sc.protection == nil {
+	if !settings.Enabled || sc.protection == nil || sc.protection.guard == nil {
 		return nil
 	}
-	spec := newFSSymbolPrefetchSpec(sc.root, sc.layout.SharedDir, sc.layout.CacheRoot, settings, slices.Clone(env), sc.protection.guard)
-	if spec == nil {
-		return nil
+	root, sharedDir, cacheRoot := sc.root, sc.layout.SharedDir, sc.layout.CacheRoot
+	guard := sc.protection.guard
+	envCopy := slices.Clone(env)
+	return func() (wscodeindex.Options, error) {
+		spec := newFSSymbolPrefetchSpec(root, sharedDir, cacheRoot, settings, envCopy, guard)
+		return spec.optionsWithErr()
 	}
-	return spec.optionsWithErr
 }
 
 // fsSymbolWatchPrefetchFor is the WatchPrefetch factory code.symbols passes for

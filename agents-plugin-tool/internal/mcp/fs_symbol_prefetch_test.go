@@ -343,12 +343,26 @@ func TestFSSymbolPrefetchOptionsAreGuardedAndDetached(t *testing.T) {
 		t.Fatalf("watch prefetch factory present=%v on %s", factory != nil, runtime.GOOS)
 	}
 	// The bounded search's factory exists on every OS, with the request's
-	// settings and none of its callbacks or Env.
+	// settings and none of its callbacks or Env, and builds its detached spec
+	// lazily so warm hits do not invoke the session lineage callback.
 	full := wsconfig.CodeIndexSettings{Enabled: true, MirrorURL: "https://mirror.invalid/", LocalDir: t.TempDir()}
 	env := fsSymbolGitEnv(fx.s.environ(), sc.root)
-	refresh := fsSymbolRefreshFactoryFor(sc, full, env)
+	lineageCalls := 0
+	lazyGuard := fx.s.newFSCacheGuard(fx.key)
+	lazyGuard.lineage = func() []string {
+		lineageCalls++
+		return []string{"parent-id"}
+	}
+	lazyScope, err := fx.s.newFSSymbolScope(fx.root, fx.root, true, "", newFSProtection(lazyGuard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := fsSymbolRefreshFactoryFor(lazyScope, full, env)
 	if refresh == nil {
 		t.Fatal("no refresh factory")
+	}
+	if lineageCalls != 0 {
+		t.Fatalf("fsSymbolRefreshFactoryFor resolved lineage eagerly (%d calls)", lineageCalls)
 	}
 	for i := range env {
 		env[i] = "GIT_DIR=/elsewhere"
@@ -356,6 +370,9 @@ func TestFSSymbolPrefetchOptionsAreGuardedAndDetached(t *testing.T) {
 	refreshOpts, err := refresh()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if lineageCalls != 1 {
+		t.Fatalf("refresh() called lineage %d times, want 1", lineageCalls)
 	}
 	checkOpts("refresh", refreshOpts, sc.layout.CacheRoot)
 	if refreshOpts.MirrorURL != full.MirrorURL || refreshOpts.LocalDir != full.LocalDir ||

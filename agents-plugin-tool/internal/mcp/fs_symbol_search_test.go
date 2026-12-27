@@ -23,11 +23,26 @@ import (
 // a local directory holding the pinned module's blob, and .txt has no
 // grammar, so no test ever fetches a grammar over the network.
 
+// Capture the production defaults before init() extends them for the test
+// binary, so TestFSSymbolDefaultRefreshWaits still asserts them.
+var (
+	fsSymbolDefaultPatternRefreshWait = fsSymbolPatternRefreshWait
+	fsSymbolDefaultOutlineRefreshWait = fsSymbolOutlineRefreshWait
+)
+
 // The production refresh waits are short enough for a loaded or -race run to
 // expire on a healthy fixture, so tests wait long enough to see the refreshed
 // answer; the bounded-wait tests shorten the wait themselves.
 func init() {
 	fsSymbolPatternRefreshWait, fsSymbolOutlineRefreshWait = 10*time.Minute, 10*time.Minute
+}
+
+func TestFSSymbolDefaultRefreshWaits(t *testing.T) {
+	t.Parallel()
+	if fsSymbolDefaultPatternRefreshWait != 3*time.Second || fsSymbolDefaultOutlineRefreshWait != 15*time.Second {
+		t.Fatalf("default refresh waits = (%v, %v), want (3s, 15s)",
+			fsSymbolDefaultPatternRefreshWait, fsSymbolDefaultOutlineRefreshWait)
+	}
 }
 
 func fsSymbolSetConfig(t *testing.T, fx *fsFixture, key, value string) {
