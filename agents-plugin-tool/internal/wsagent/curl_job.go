@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -44,7 +43,6 @@ const (
 	curlNoticeRetryMin = 2 * time.Second
 	curlNoticeRetryMax = time.Minute
 	curlStopWait       = 10 * time.Second
-	curlNoticeErrorCap = 300
 )
 
 // The states of a curl job.
@@ -60,17 +58,33 @@ const (
 // reason, so it never reveals another conversation's job.
 var ErrCurlJobLost = errors.New("curl job is lost: its ID is unknown here, or its result expired, was evicted, or ended with a daemon restart. The request was not sent again; it may already have reached the server")
 
-// curlCancel is why the runner ended a transfer, and the state that gives it.
-type curlCancel struct{ state, text string }
+// curlCancel is why the runner ended a transfer or withheld its response, and
+// the state that gives it. text is the runner's own, so notices and audits may
+// quote it; revoked is the transfer's refusal, which only the result carries.
+type curlCancel struct {
+	state, text string
+	revoked     error
+}
 
-func (e *curlCancel) Error() string { return e.text }
-func (e *curlCancel) Unwrap() error { return context.Canceled }
+func (e *curlCancel) Error() string {
+	if e.revoked != nil {
+		return e.text + ": " + e.revoked.Error()
+	}
+	return e.text
+}
+
+func (e *curlCancel) Unwrap() error {
+	if e.revoked != nil {
+		return e.revoked
+	}
+	return context.Canceled
+}
 
 var (
-	errCurlStopped  = &curlCancel{CurlJobStopped, "the HTTP request was stopped"}
-	errCurlCall     = &curlCancel{CurlJobStopped, "the HTTP request was stopped because its tool call ended"}
-	errCurlShutdown = &curlCancel{CurlJobFailed, "the daemon shut down during the HTTP request; it was not sent again and may already have reached the server"}
-	errCurlFinished = &curlCancel{CurlJobStopped, "the HTTP request ended"}
+	errCurlStopped  = &curlCancel{state: CurlJobStopped, text: "the HTTP request was stopped"}
+	errCurlCall     = &curlCancel{state: CurlJobStopped, text: "the HTTP request was stopped because its tool call ended"}
+	errCurlShutdown = &curlCancel{state: CurlJobFailed, text: "the daemon shut down during the HTTP request; it was not sent again and may already have reached the server"}
+	errCurlFinished = &curlCancel{state: CurlJobStopped, text: "the HTTP request ended"}
 )
 
 // curlJobState owns the in-memory jobs. open and retained are hard-bounded by
@@ -104,8 +118,7 @@ type curlJob struct {
 	// Under curlJobState.mu.
 	detached   bool // the caller got the ID, so a notice is owed
 	terminal   bool
-	suppressed bool // a stop or a close withdrew the notice
-	quiet      bool // CurlStop's reply reports the end instead of a notice
+	suppressed bool // a tree stop or a close withdrew the notice
 	dropped    bool // the owner's open generation is over
 	meta       CurlJobMetadata
 	encoded    []byte // the retained result, charged as it is held
@@ -156,6 +169,10 @@ func (r *Runner) RunCurlJob(ctx context.Context, req CurlJobRequest) (CurlJobRes
 	if transfer.Check == nil || transfer.Run == nil {
 		return CurlJobResult{}, errors.New("curl transfer is unavailable")
 	}
+	// The call may have ended while it prepared: then nothing is sent.
+	if err := ctx.Err(); err != nil {
+		return CurlJobResult{}, err
+	}
 	wait := min(max(req.Wait, 0), curlMaxWait)
 	j, err := r.admitCurlJob(req.Owner, req.OpenGen, wait == 0)
 	if err != nil {
@@ -179,7 +196,8 @@ func (r *Runner) RunCurlJob(ctx context.Context, req CurlJobRequest) (CurlJobRes
 				r.notifyWebResearchChanged()
 				return j.runningResult(r.opts.Now()), nil
 			}
-			// It settled or was canceled meanwhile: done follows.
+			// It settled, or its conversation may no longer be given the
+			// job: done follows.
 			window = nil
 		case <-ctx.Done():
 			select {
@@ -242,13 +260,17 @@ func (r *Runner) admitCurlJob(owner string, gen uint64, detached bool) (*curlJob
 	return j, nil
 }
 
-// detachCurlJob gives the job to its conversation, unless it already settled
-// or is being canceled; the waiting call then reports that end itself.
+// detachCurlJob gives the job to its conversation, unless it already settled,
+// a stop or close withdrew it, or the conversation may not use curl now; the
+// waiting call then reports the end itself. An ended j.ctx is no obstacle: the
+// transfer may still unwind, and its last check or audit may be slow, longer
+// than the call agreed to wait.
 func (r *Runner) detachCurlJob(j *curlJob) bool {
+	owner, refusal := r.curlAuthority(j.owner)
 	s := &r.curlJobs
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if j.terminal || j.ctx.Err() != nil {
+	if refusal != "" || owner.rec.OpenGen != j.gen || j.terminal || j.suppressed {
 		return false
 	}
 	j.detached = true
@@ -278,7 +300,15 @@ func (r *Runner) transferCurlJob(j *curlJob, transfer wsdashboard.CurlTransfer, 
 		// Metadata only, so no callback can record what a server returned.
 		report := res
 		report.JobID, report.Headers, report.Body, report.Hint = j.id, nil, "", ""
+		report.Error = curlMetadataError(err)
 		audit(report, sent)
+		if err == nil && revoked == nil {
+			// The audit may take long. It told how the transfer ended; a
+			// revocation meanwhile still withholds the response.
+			if revoked = transfer.Check(); revoked != nil {
+				res, err = curlOutcome(out, nil, cause, revoked)
+			}
+		}
 	}
 	r.settleCurlJob(j, res, err)
 }
@@ -294,7 +324,7 @@ func (r *Runner) watchCurlAuthority(j *curlJob, check func() error) {
 			return
 		case <-tick:
 			if err := check(); err != nil {
-				j.cancel(&curlCancel{CurlJobFailed, "the HTTP request was ended: " + err.Error()})
+				j.cancel(&curlCancel{state: CurlJobFailed, text: "the HTTP request was ended because its authorization changed", revoked: err})
 				return
 			}
 		}
@@ -303,29 +333,53 @@ func (r *Runner) watchCurlAuthority(j *curlJob, check func() error) {
 
 // curlOutcome classifies an ended transfer. The transfer's own success wins
 // over a cancellation that lost the race: a published file is reported as
-// completed, never as stopped.
+// completed, never as stopped. Only a successful transfer whose authorization
+// held throughout hands over what the server sent, an HTTP error included.
 func curlOutcome(out wsdashboard.CurlResponse, err, cause, revoked error) (CurlJobResult, error) {
+	var why *curlCancel
+	canceled := errors.As(cause, &why)
+	if canceled && revoked == nil {
+		// Access that came back since does not undo the revocation.
+		revoked = why.revoked
+	}
 	res := CurlJobResult{CurlResponse: out, State: CurlJobCompleted}
-	if err == nil && (revoked == nil || out.OutputPath != "") {
+	if err == nil && revoked == nil {
 		return res, nil
 	}
-	var why *curlCancel
+	res.Headers, res.Body, res.Hint = map[string]string{}, "", ""
 	switch {
+	case err == nil && out.OutputPath != "":
+		return res, nil
 	case err == nil:
-		// The request took effect, so say so, but hand its response to
-		// nobody.
+		// The request took effect, so say so.
 		res.State = CurlJobFailed
-		res.Headers, res.Body, res.Hint = map[string]string{}, "", ""
-		err = fmt.Errorf("the server answered with HTTP status %d, but the response is withheld: %w", out.Status, revoked)
+		err = &curlCancel{state: CurlJobFailed, revoked: revoked,
+			text: fmt.Sprintf("the server answered with HTTP status %d, but the response is withheld because the request's authorization changed", out.Status)}
 	case errors.Is(err, context.DeadlineExceeded):
 		res.State = CurlJobTimedOut
-	case errors.Is(err, context.Canceled) && errors.As(cause, &why):
+	case canceled && errors.Is(err, context.Canceled):
 		res.State, err = why.state, why
 	default:
 		res.State = CurlJobFailed
 	}
 	res.Error = err.Error()
 	return res, err
+}
+
+// curlMetadataError is the reason notices and audits give. It never quotes the
+// transfer's own error, which only the result carries.
+func curlMetadataError(err error) string {
+	var why *curlCancel
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &why):
+		return why.text
+	case errors.Is(err, context.DeadlineExceeded):
+		return "the HTTP request timed out"
+	default:
+		return "the HTTP request failed"
+	}
 }
 
 func (r *Runner) settleCurlJob(j *curlJob, res CurlJobResult, err error) {
@@ -348,7 +402,7 @@ func (r *Runner) settleCurlJob(j *curlJob, res CurlJobResult, err error) {
 	if encodeErr != nil {
 		fmt.Fprintf(r.opts.Log, "%s: retain result: %v\n", j.id, encodeErr)
 	}
-	notice := curlNoticeText(res)
+	notice := curlNoticeText(res, curlMetadataError(err))
 	now := r.opts.Now()
 	s.mu.Lock()
 	j.terminal = true
@@ -404,9 +458,9 @@ func (r *Runner) deliverCurlNotice(j *curlJob, notice string) bool {
 	delay, last := curlNoticeRetryMin, false
 	for {
 		s.mu.Lock()
-		dropped, silent := j.dropped, j.suppressed || j.quiet
+		dropped, suppressed := j.dropped, j.suppressed
 		s.mu.Unlock()
-		if dropped || silent {
+		if dropped || suppressed {
 			return !dropped
 		}
 		out, err := r.AdmitCompletion(j.owner, j.gen, wsinbox.ExecEventPrefix+j.id+":exit", notice)
@@ -436,11 +490,7 @@ func (r *Runner) deliverCurlNotice(j *curlJob, notice string) bool {
 
 // curlNoticeText is metadata only: a response can carry new credentials, and
 // the inbox is persisted.
-func curlNoticeText(res CurlJobResult) string {
-	reason := strings.ToValidUTF8(res.Error, "")
-	if len(reason) > curlNoticeErrorCap {
-		reason = strings.ToValidUTF8(reason[:curlNoticeErrorCap], "") + "..."
-	}
+func curlNoticeText(res CurlJobResult, reason string) string {
 	raw, _ := json.Marshal(struct {
 		CurlJobMetadata
 		OutputPath string `json:"output_path,omitempty"`
@@ -558,10 +608,10 @@ func (r *Runner) CurlList(owner string, gen uint64) ([]CurlJobMetadata, error) {
 }
 
 // CurlStop cancels a running job and returns its resulting state: completed
-// when the transfer (a published file included) ended first. Its reply takes
-// the notice's place, unless the transfer is still unwinding after
-// curlStopWait: the reply then says running and the notice follows. A terminal
-// job is returned unchanged.
+// when the transfer (a published file included) ended first, running when it
+// still unwinds after curlStopWait. The job's one notice follows either way:
+// it is what ends the conversation's hold and starts the result's lifetime. A
+// terminal job is returned unchanged.
 func (r *Runner) CurlStop(owner string, gen uint64, id string) (CurlJobMetadata, error) {
 	s := &r.curlJobs
 	s.mu.Lock()
@@ -573,7 +623,6 @@ func (r *Runner) CurlStop(owner string, gen uint64, id string) (CurlJobMetadata,
 		}
 		return j.meta, nil
 	}
-	j.quiet = true
 	j.cancel(errCurlStopped)
 	s.mu.Unlock()
 	late, stop := r.opts.Timer(curlStopWait)
@@ -585,9 +634,6 @@ func (r *Runner) CurlStop(owner string, gen uint64, id string) (CurlJobMetadata,
 	now := r.opts.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !j.terminal {
-		j.quiet = false
-	}
 	return j.metadataLocked(now), nil
 }
 
@@ -745,6 +791,15 @@ func (r *Runner) cancelCurlJobsForShutdown() {
 }
 
 // finishCurlJobs returns once every canceled request unwound (its staged file
-// removed) and its notice was offered. Close calls it after
-// cancelCurlJobsForShutdown, while conversations still accept notices.
-func (r *Runner) finishCurlJobs() { r.curlJobs.wg.Wait() }
+// removed) and its notice was offered, then frees the retained results. Close
+// calls it after cancelCurlJobsForShutdown, while conversations still accept
+// notices.
+func (r *Runner) finishCurlJobs() {
+	s := &r.curlJobs
+	s.wg.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range slices.Clone(s.retained) {
+		s.evictLocked(j)
+	}
+}

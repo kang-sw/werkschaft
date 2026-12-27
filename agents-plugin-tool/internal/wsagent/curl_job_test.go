@@ -739,6 +739,9 @@ func TestCurlJobStopReportsTheRealEnd(t *testing.T) {
 			if n := f.r.ExecLiveCounts()["a"]; n != 0 {
 				t.Fatalf("live count after stop = %d", n)
 			}
+			if n := len(f.notices("a", id)); n != 1 {
+				t.Fatalf("notices after two stops = %d", n)
+			}
 		})
 	}
 }
@@ -813,7 +816,7 @@ func TestCurlJobStopRacesCompletion(t *testing.T) {
 			t.Fatalf("audit = %s, stop = %s", audit.State, a.State)
 		}
 		x.requireNoAudit(t, "one completion")
-		if n := len(f.notices("a", id)); n > 1 {
+		if n := len(f.notices("a", id)); n != 1 {
 			t.Fatalf("notices = %d", n)
 		}
 	}
