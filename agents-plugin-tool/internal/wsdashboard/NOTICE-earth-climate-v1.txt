@@ -5,30 +5,42 @@ This notice accompanies the separate machine-readable climate and elevation
 table served on demand by the program at /s/earth-climate-v1.bin (this notice
 is served at /s/earth-climate-v1.txt).
 
-STATUS BEFORE PUBLIC DISTRIBUTION
+LICENCE READING AND MACHINE-READABLE COPY
 --------------------------------------------------------------------------------
-PENDING REVIEW / UNCLEARED: Do not assume public-distribution clearance from
-this notice alone. Two licence questions remain open and unresolved:
+Upstream CRU licence pages disagree:
 
-1. Upstream CRU TS v4.09 pages disagree: the TS 4.09 page and the CEDA 4.09
-   record both specify Open Government Licence v3.0 (OGL v3.0), while the CRU
-   High-Resolution Gridded Datasets general overview page specifies the Open
-   Database License (ODbL) 1.0 and Database Contents License (DbCL) 1.0 under
-   Attribution and Share-Alike.
+1. The CRU TS v4.09 page and the CEDA CRU TS v4.09 record both specify Open
+   Government Licence v3.0 (OGL v3.0), while the CRU High-Resolution Gridded
+   Datasets general overview page specifies the Open Database License (ODbL) 1.0
+   and Database Contents License (DbCL) 1.0 under Attribution and Share-Alike.
 2. CRU CL 2.0 is listed on that CRU general overview page, while neither the
    CRU ten-minute climatology listing nor its readme.txt states a separate
    licence. Do not assume CRU TS v4.09's OGL v3.0 covers CRU CL 2.0.
 
-No licence resolution is claimed here. While review remains pending, this
-separate derived database is conservatively treated under ODbL 1.0.
+Applying the stricter reading, this derived database is treated under the Open
+Database License (ODbL) 1.0 (https://opendatacommons.org/licenses/odbl/1-0/) and
+its contents under the Database Contents License (DbCL) 1.0
+(https://opendatacommons.org/licenses/dbcl/1-0/). This is our reading, not legal
+advice or assurance. All upstream credits, rights notices, and terms—including
+OGL v3.0 and CC0 1.0—are retained below.
 
-Pre-distribution plan (not yet fulfilled):
+Repository copy of the decoded readable table (CSV) and documentation (the links
+below point to the develop branch; these paths must not move because shipped
+versions link to them):
+- CSV path: agents-plugin-tool/frontend/earth-climate-v1/climate.csv
+  (must not move because shipped versions link to it)
+  Raw URL: https://raw.githubusercontent.com/kang-sw/werkschaft/develop/agents-plugin-tool/frontend/earth-climate-v1/climate.csv
+  Size: 8,848,815 bytes (67,420 land rows + header; LF line endings)
+  SHA-256: 4d08151eef73c71b41912ce96110af8a04b181899e0f4859038d1848d267b225
+- README path: agents-plugin-tool/frontend/earth-climate-v1/README.md
+  (must not move because shipped versions link to it)
+  URL: https://github.com/kang-sw/werkschaft/blob/develop/agents-plugin-tool/frontend/earth-climate-v1/README.md
+
+Requirements kept with this table:
 - Keep this notice and all upstream rights notices and links with the table.
 - Include linked credit with public outputs that use this table.
-- Publish a free, unrestricted online machine-readable copy of this derived
-  database together with the format information below so every recipient can
-  obtain it independently of the local program. No standalone public URL has
-  been assigned or published yet.
+- Provide this machine-readable copy and the format information below so every
+  recipient can obtain the table independently of the local program.
 
 CONTENTS AND FORMAT OF /s/earth-climate-v1.bin
 --------------------------------------------------------------------------------
@@ -162,14 +174,15 @@ https://doi.org/10.1038/s41597-020-0453-3
 Treatment of this derived database:
 Because the CRU TS 4.09 page and CEDA record state OGL v3.0 while the CRU
 general overview page states ODbL 1.0 + DbCL 1.0 (and lists CRU CL 2.0 without
-a separate licence on the ten-minute listing or readme), no licence resolution
-is claimed. This separate derived database is conservatively treated as
-licensed under Open Database License (ODbL) 1.0
-(https://opendatacommons.org/licenses/odbl/1-0/), with all upstream links,
-credits, and rights notices retained. Individual contents retain their
-respective upstream licence terms (see Sections 2 and 3 for elevation sources).
-See STATUS BEFORE PUBLIC DISTRIBUTION above regarding the planned free online
-machine-readable copy and format information.
+a separate licence on the ten-minute listing or readme), this project
+explicitly applies the stricter reading: Open Database License (ODbL) 1.0
+(https://opendatacommons.org/licenses/odbl/1-0/) for this derived database and
+Database Contents License (DbCL) 1.0
+(https://opendatacommons.org/licenses/dbcl/1-0/) for its contents. This is our
+reading, not legal advice or assurance. All upstream links, credits, and rights
+notices—including OGL v3.0 and CC0 1.0—are retained (see Sections 2 and 3 for
+elevation sources). See LICENCE READING AND MACHINE-READABLE COPY above for the
+repository paths and URLs of the decoded CSV copy and its README.
 
 No implied endorsement:
 Use of these datasets does not imply endorsement by the Climatic Research Unit,
@@ -203,15 +216,16 @@ https://doi.org/10.3354/cr021001
 Credit: CRU / University of Oxford / International Water Management Institute
 (CRU/Oxford/IWMI). See readme.txt above for dataset description and units.
 
-Licensing status (no resolution claimed):
+Licensing basis:
 CRU CL 2.0 is listed on the CRU High-Resolution Gridded Datasets general
 overview page (https://crudata.uea.ac.uk/cru/data/hrg/), which specifies
 Attribution and Share-Alike under Open Database License (ODbL) 1.0
 (https://opendatacommons.org/licenses/odbl/1-0/) and Database Contents License
 (DbCL) 1.0 (https://opendatacommons.org/licenses/dbcl/1-0/). No separate
 licence is stated on the ten-minute climatology listing or in readme.txt. Do
-not assume CRU TS v4.09's OGL v3.0 covers CRU CL 2.0. Public distribution
-remains pending review and uncleared.
+not assume CRU TS v4.09's OGL v3.0 covers CRU CL 2.0. Applying the stricter
+reading, this project treats the derived database under ODbL 1.0 and its
+contents under DbCL 1.0. This is our reading, not legal advice or assurance.
 
 No implied endorsement:
 Use of CRU CL 2.0 does not imply endorsement by the Climatic Research Unit, the
