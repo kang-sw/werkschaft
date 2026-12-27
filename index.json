@@ -572,6 +572,9 @@
     "261227-bug-expired-exec-notice-keeps-view-output-button": {
       "registered_at": "2026-12-26T23:37:54Z"
     },
+    "261227-bug-gallery-narrow-deeplink-scroll-clamped-above-pane": {
+      "registered_at": "2026-12-27T00:57:46Z"
+    },
     "261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch": {
       "registered_at": "2026-12-27T00:05:50Z"
     },
