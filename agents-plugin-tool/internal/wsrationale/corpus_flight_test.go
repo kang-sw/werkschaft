@@ -25,6 +25,21 @@ func flightInputs() corpusInputs {
 	for _, c := range corpusCommits() {
 		in.commits = append(in.commits, c.raw())
 	}
+	return flightDigest(in)
+}
+
+// flightDigest returns in with the digests of its commits and tickets, which a
+// caller that changed either must recompute.
+func flightDigest(in corpusInputs) corpusInputs {
+	commits, err := digestCommits(context.Background(), in.commits, in.truncatedAt)
+	if err != nil {
+		panic(err)
+	}
+	tickets, err := digestLiveTickets(context.Background(), in.tickets)
+	if err != nil {
+		panic(err)
+	}
+	in.commitDigest, in.ticketDigest = commits, tickets.digest
 	return in
 }
 
@@ -246,6 +261,7 @@ func flightQueryFixture(t *testing.T) (root string, c *CorpusCache, leader *flig
 	}
 	in := flightInputs()
 	in.key, in.tickets = corpusCacheKey{root: root, scanCap: scanCap}, tickets
+	in = flightDigest(in)
 	c = flightCache(t, CorpusCacheLimits{})
 	return root, c, flightLead(t, c, "leader", &flightCall{in: in})
 }
@@ -315,7 +331,7 @@ func TestCorpusCacheFlightSharesWithQuery(t *testing.T) {
 			if ok != tc.wantStats {
 				t.Fatalf("shared corpus has stats = %v, want %v", ok, tc.wantStats)
 			}
-			if got, want := c.Counters()["bytes"], corpusEntrySize(leader.entry.key, leader.entry.commits, leader.entry.tickets, leader.entry.records, stats); got != want {
+			if got, want := c.Counters()["bytes"], corpusEntrySize(leader.entry.key, leader.entry.records, stats); got != want {
 				t.Fatalf("accounted bytes = %d, want %d", got, want)
 			}
 			for i := range opts {
@@ -393,7 +409,7 @@ func TestCorpusCacheFlightWithoutSharedCorpus(t *testing.T) {
 	boom := errors.New("boom")
 	fail := func(context.Context, bool) (*corpusCacheEntry, error) { return nil, boom }
 	explode := func(context.Context, bool) (*corpusCacheEntry, error) { panic("boom") }
-	// Admitted by the preflight estimate, refused by the exact size.
+	// Admitted by preflight, refused by the exact size.
 	tight := CorpusCacheLimits{MaxBytes: flightEntry(t, flightInputs()).size - 1}
 	for _, tc := range []struct {
 		name      string
@@ -646,6 +662,7 @@ func TestCorpusCacheFlightRecheck(t *testing.T) {
 	in := flightInputs()
 	outdatedIn := flightInputs()
 	outdatedIn.commits = outdatedIn.commits[1:]
+	outdatedIn = flightDigest(outdatedIn)
 	valid, outdated := flightEntry(t, in), flightEntry(t, outdatedIn)
 
 	// What a caller finds in the cache when it re-checks after its lookup.

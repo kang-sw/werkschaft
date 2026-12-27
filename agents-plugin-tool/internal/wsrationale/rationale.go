@@ -32,7 +32,7 @@ const (
 	maxQuotesPerThread = 3
 
 	// highFanoutPaths: a commit touching more paths than this (integration
-	// merges, mechanical sweeps) donates none of them to stemCommitPaths.
+	// merges, mechanical sweeps) donates none of them to the tickets it mentions.
 	highFanoutPaths = 50
 
 	// CompactByteCeiling bounds compact text and compact JSON output in both
@@ -126,12 +126,6 @@ func (r Record) Pointer() string {
 		return r.Hash
 	}
 	return r.Stem + "#" + r.Section
-}
-
-// docTokens returns the ranking document: the record text plus the commit
-// subject or ticket title (carried on Subject for both — see buildRecords).
-func (r Record) docTokens() []string {
-	return tokenize(r.Text + " " + r.Subject)
 }
 
 // threadKeys returns every thread stem a record matches for the stems filter.
@@ -410,8 +404,9 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 		return Result{}, err
 	}
 
+	scanned := len(commits) // finish must not keep the commits alive
 	finish := func(res Result) Result {
-		res.ScannedCommits = len(commits)
+		res.ScannedCommits = scanned
 		// Truncated ORs the scan window with assemble's limit cut; NextBefore never
 		// derives from either flag.
 		res.Truncated = res.Truncated || truncatedAt > 0
@@ -436,25 +431,51 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 		}
 		return finish(res), nil
 	}
-	return queryScanCached(ctx, root, opts, since, until, commits, truncatedAt,
+	return queryScanCached(ctx, root, opts, since, until, commits, truncatedAt, pathspecs,
 		corpusCacheKey{root: root, scanSince: scanFrom, sinceUnix: q.SinceUnix, pathspecs: encodeScanPathspecs(pathspecs), scanCap: capN}, finish)
 }
 
 // queryScanCached is queryScan with a corpus cache. Commits were already
-// acquired by the caller (the cache never skips acquisition); tickets are
-// live-read here so a hit can be validated against exact current bytes
-// while skipping ticket parsing and record/BM25 construction. A miss goes
-// through CorpusCache.acquire, which shares one build between concurrent
-// misses, and every build takes the cache's build slot. No lock is held
-// across reads, validation, sizing, snapshot, or assembly.
-func queryScanCached(ctx context.Context, root string, opts Options, since, until string, commits []rawCommit, truncatedAt int, key corpusCacheKey, finish func(Result) Result) (Result, error) {
+// acquired by the caller (the cache never skips acquisition). Their digest and
+// that of the live ticket files validate a hit against the exact current
+// content while skipping record and BM25 construction. A miss goes through
+// CorpusCache.acquire, which shares one build between concurrent misses, and
+// every build takes the cache's build slot.
+//
+// The ticket files are always read outside the slot. If no corpus can be
+// reused, one walk both digests and parses them. Otherwise they are only
+// digested, and parsed by a second walk if the query must build after all. No
+// lock is held across reads, digests, sizing, or assembly. A read error or
+// cancellation before acquire counts nothing.
+func queryScanCached(ctx context.Context, root string, opts Options, since, until string, commits []rawCommit, truncatedAt int, pathspecs []string, key corpusCacheKey, finish func(Result) Result) (Result, error) {
 	cache := opts.CorpusCache
-	entry := cache.lookup(key)
-	liveTickets, err := readTicketFiles(ctx, root)
+	entry, hasFlight := cache.lookupOrInflight(key)
+	commitDig, err := digestCommits(ctx, commits, truncatedAt)
 	if err != nil {
 		return Result{}, err
 	}
-	if entry != nil && validateCorpus(ctx, entry, commits, truncatedAt, liveTickets) {
+	in := corpusInputs{
+		key:              key,
+		commits:          commits,
+		truncatedAt:      truncatedAt,
+		commitDigest:     commitDig,
+		ticketRoot:       root,
+		pathspecPrefixes: pathspecLiteralPrefixes(pathspecs),
+	}
+	var preParsed *parsedTicketBatch
+	if entry == nil && !hasFlight {
+		if preParsed, err = in.readTickets(ctx); err != nil {
+			return Result{}, err
+		}
+		in.ticketDigest = preParsed.digest
+	} else {
+		tickets, err := digestTicketFiles(ctx, root)
+		if err != nil {
+			return Result{}, err
+		}
+		in.ticketDigest = tickets.digest
+	}
+	if entry != nil && validateCorpus(ctx, entry, in.commitDigest, in.ticketDigest) {
 		cache.recordHit()
 	} else {
 		if entry != nil {
@@ -464,11 +485,17 @@ func queryScanCached(ctx context.Context, root string, opts Options, since, unti
 				return Result{}, err
 			}
 		}
-		in := corpusInputs{key: key, commits: commits, truncatedAt: truncatedAt, tickets: liveTickets}
 		needStats := len(tokenize(opts.Query)) > 0
 		entry, err = cache.acquire(ctx, in, entry, func(ctx context.Context, retain bool) (*corpusCacheEntry, error) {
+			tickets := preParsed
+			if tickets == nil {
+				var err error
+				if tickets, err = in.readTickets(ctx); err != nil {
+					return nil, err
+				}
+			}
 			return cache.withBuildSlot(ctx, func() (*corpusCacheEntry, error) {
-				return buildCorpus(ctx, in, needStats, retain)
+				return buildCorpusParsed(ctx, in, tickets, needStats, retain)
 			})
 		})
 		if err != nil {
@@ -482,38 +509,65 @@ func queryScanCached(ctx context.Context, root string, opts Options, since, unti
 	return finish(res), nil
 }
 
-// buildCorpus parses the tickets and builds the records, plus the BM25
-// statistics when the query needs them. With retain set the records are built
-// over an owned commit snapshot (detached from caller/git backing) and the
-// owned live ticket files, so the entry can be retained as-is with its shared
-// slices intact. Otherwise they alias in and the entry carries no snapshot.
-func buildCorpus(ctx context.Context, in corpusInputs, needStats, retain bool) (*corpusCacheEntry, error) {
-	tickets, err := parseLiveTicketsCtx(ctx, in.tickets)
-	if err != nil {
+// readTickets reads and parses the live tickets of in.ticketRoot that its
+// commits and prefixes select.
+func (in corpusInputs) readTickets(ctx context.Context) (*parsedTicketBatch, error) {
+	return readParsedTickets(ctx, in.ticketRoot, in.pathspecPrefixes, pathMatchedCommitStems(in.commits, in.pathspecPrefixes))
+}
+
+// buildCorpusParsed builds the records, plus the BM25 statistics when the query
+// needs them, from in's commits and the already parsed tickets. It does no I/O,
+// since it runs under the build slot. Records own all of their data, so neither
+// the commits nor the ticket bytes stay reachable through the entry. The entry
+// carries the digest of the very bytes behind its ticket records. If that is not
+// the digest the caller validated with, the entry is unstoreable. tickets is not
+// modified, but its interner is extended.
+func buildCorpusParsed(ctx context.Context, in corpusInputs, tickets *parsedTicketBatch, needStats, retain bool) (*corpusCacheEntry, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	commits := in.commits
-	if retain {
-		commits, err = snapshotRawCommits(ctx, commits)
-		if err != nil {
-			return nil, err
+	b := newRecordBuilder()
+	b.strings = tickets.interner // commits and tickets share their small strings
+	for i, c := range in.commits {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		b.addCommit(c)
+	}
+	records := b.out.flatten(tickets.records)
+	for i, t := range tickets.tickets {
+		if i%ticketScanCtxStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		paths := b.ticketPaths(t.stem, t.paths)
+		for _, rec := range t.records {
+			rec.Paths = paths
+			records = append(records, rec)
 		}
 	}
-	records, err := buildRecords(ctx, commits, tickets)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	entry := &corpusCacheEntry{key: in.key, records: records}
+	entry := &corpusCacheEntry{
+		key:          in.key,
+		commitDigest: in.commitDigest,
+		ticketDigest: tickets.digest,
+		unstoreable:  tickets.digest != in.ticketDigest,
+		records:      records,
+	}
 	if needStats {
-		stats, err := newBM25(ctx, records)
+		stats, err := newBM25(ctx, entry.records)
 		if err != nil {
 			return nil, err
 		}
 		entry.stats = &stats
 	}
-	if retain {
-		entry.commits, entry.truncatedAt, entry.tickets = commits, in.truncatedAt, in.tickets
-		entry.size = corpusEntrySize(in.key, commits, in.tickets, records, entry.stats)
+	if retain && !entry.unstoreable {
+		entry.size = corpusEntrySize(in.key, entry.records, entry.stats)
 	}
 	return entry, nil
 }

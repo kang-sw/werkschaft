@@ -256,3 +256,10 @@ type source struct {
 func (s source) Commits(ctx context.Context, root string, q wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
 	return s.m.commits(ctx, s.runner, root, q)
 }
+
+// CommitsByOIDs serves literal-pathspec queries: the commits of the
+// Git-selected oids, in that order, or ok=false when any of them cannot be
+// served. It implements wsrationale's optional OID source extension.
+func (s source) CommitsByOIDs(ctx context.Context, root string, oids []string) ([]wsrationale.Commit, bool, error) {
+	return s.m.commitsByOIDs(ctx, s.runner, root, oids)
+}

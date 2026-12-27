@@ -702,6 +702,37 @@ func (s *store) load(ctx context.Context, st headState, filter bool, sinceUnix i
 	return out, true, nil
 }
 
+// loadByOIDs returns the commits of oids, in that order, from one snapshot.
+// pos is orderIndex(oids) without duplicates. ok is false with a nil error
+// when the shallow fingerprint is not fp or any OID is absent. Budget
+// refusals retain their distinct sentinels.
+func (s *store) loadByOIDs(ctx context.Context, fp string, oids []string, pos map[string]int, maxDBBytes int64) (out []wsrationale.Commit, ok bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	err = s.read(ctx, func(conn *sql.Conn) error {
+		if maxDBBytes > 0 {
+			live, _, err := snapshotPageBytes(ctx, conn)
+			if err != nil {
+				return err
+			}
+			if live > maxDBBytes {
+				return errPageBound
+			}
+		}
+		if same, err := checkShallow(ctx, conn, fp); err != nil || !same {
+			return err
+		}
+		var err error
+		out, ok, err = loadAll(ctx, conn, oids, pos, &loadBudget{maxBytes: maxDBBytes})
+		return err
+	})
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
 const commitColumns = "oid, parent_count, author_date, committer_ts, committer_tz, subject, body, path_ids"
 
 // scanCommits streams commit rows; ids is the raw path_ids blob (a copy).
@@ -890,7 +921,17 @@ func readPaths(ctx context.Context, conn *sql.Conn, budget *loadBudget, dict map
 }
 
 func decodePaths(ctx context.Context, ids []byte, dict map[uint64]string, budget *loadBudget) ([]string, error) {
-	var out []string
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// Each uvarint ends at its one byte below 0x80.
+	count := 0
+	for _, b := range ids {
+		if b < 0x80 {
+			count++
+		}
+	}
+	out := make([]string, 0, count)
 	for k := 0; len(ids) > 0; k++ {
 		if k%ctxCheckStride == 0 {
 			if err := ctx.Err(); err != nil {
