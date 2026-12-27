@@ -426,7 +426,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T08:05:08Z"
+        "touched_at": "2026-12-27T08:06:46Z",
+        "impl": {
+          "branch": "impl/develop/gray-rogue-rival"
+        }
       }
     },
     "261226-feat-scenery-auto-new-location-button": {
