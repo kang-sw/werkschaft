@@ -107,6 +107,139 @@ func (m *Manager) commits(ctx context.Context, runner wsgit.StdinStreamRunner, r
 	return wsrationale.CommitSet{Commits: out, TruncatedAt: st.truncatedAt}, true, nil
 }
 
+// oidRefusalScope separates OID-load refusal checks from the date scopes of
+// pathless scans in the lazy refusal memo.
+const oidRefusalScope = "oids"
+
+// commitsByOIDs returns exactly the requested commits in oids order. A cache
+// that already holds them answers from one read snapshot without listing
+// history or writing. Otherwise it syncs like commits and loads again; a
+// capped history never takes that second step to a result.
+func (m *Manager) commitsByOIDs(ctx context.Context, runner wsgit.StdinStreamRunner, root string, oids []string) ([]wsrationale.Commit, bool, error) {
+	checkOpen := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.closed {
+			return ErrClosed
+		}
+		return nil
+	}
+	if len(oids) == 0 {
+		if err := checkOpen(); err != nil {
+			return nil, false, err
+		}
+		return nil, true, nil
+	}
+	pos := orderIndex(oids)
+	if len(pos) != len(oids) {
+		return nil, false, nil
+	}
+	for _, oid := range oids {
+		if !isOID(oid) {
+			return nil, false, nil
+		}
+	}
+	dir, err := wsstate.CloneProjectDir(m.opts.State, root)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := checkOpen(); err != nil {
+		return nil, false, err
+	}
+	if m.oversized(dir) {
+		return nil, false, ctx.Err()
+	}
+	head, shallowPath, err := resolveHead(ctx, runner, root)
+	if err != nil {
+		return nil, false, err
+	}
+	fp, err := shallowFingerprint(shallowPath)
+	if err != nil {
+		return nil, false, err
+	}
+	h, err := m.acquire(ctx, dir)
+	if err != nil {
+		return nil, false, err
+	}
+	out, ok, err := h.st.loadByOIDs(ctx, fp, oids, pos, m.opts.MaxDBBytes)
+	m.release(h)
+	pagePressure := errors.Is(err, errPageBound)
+	if pagePressure || errors.Is(err, errLoadBound) {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if pagePressure {
+			m.onIncomplete(root, runner)
+		} else {
+			key := m.refusalKey(dir, head, oidRefusalScope)
+			m.startLazy(root, runner, &key, nil, false)
+		}
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if ok {
+		return out, true, nil
+	}
+
+	// A commit is absent or the shallow boundary changed.
+	st, release, err := m.syncHead(ctx, runner, root, m.opts.DeltaLimit)
+	if err != nil {
+		return nil, false, err
+	}
+	if release == nil {
+		return nil, false, nil
+	}
+	defer release()
+	if st.incomplete {
+		m.onIncomplete(root, runner)
+		return nil, false, nil
+	}
+	if st.truncatedAt != 0 {
+		if st.trimKey != nil {
+			m.startLazy(root, runner, nil, st.trimKey, st.stale)
+		}
+		return nil, false, nil
+	}
+	out, ok, err = st.store.loadByOIDs(ctx, st.fp, oids, pos, st.maxDBBytes)
+	pagePressure = errors.Is(err, errPageBound)
+	if pagePressure || errors.Is(err, errLoadBound) {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if pagePressure || !st.complete {
+			m.onIncomplete(root, runner)
+		} else {
+			key := m.refusalKey(st.dir, st.head, oidRefusalScope)
+			m.startLazy(root, runner, &key, nil, false)
+		}
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		if st.complete {
+			if err := st.store.dropTip(ctx, st.head); err != nil {
+				fmt.Fprintf(m.opts.Log, "wsrationalecache: drop stale tip %s: %v\n", st.head, err)
+			}
+		}
+		m.onIncomplete(root, runner)
+		return nil, false, nil
+	}
+	if !st.complete {
+		// recordTip rechecks the whole window, not only the loaded OIDs.
+		if err := st.store.recordTip(ctx, st.head, st.fp, st.pos, m.opts.Now()); err != nil {
+			fmt.Fprintf(m.opts.Log, "wsrationalecache: record tip %s: %v\n", st.head, err)
+		}
+	}
+	return out, true, nil
+}
+
 // syncHead resolves root's HEAD and shallow state, syncs the shallow
 // fingerprint, lists rev-list order, and fetches missing commits inline when
 // at most limit are missing (limit < 0: no limit). The returned release
