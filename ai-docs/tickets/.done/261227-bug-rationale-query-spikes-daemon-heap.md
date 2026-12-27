@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: a4b6715705401371
 sage-review-completeness-reviewed: a4b6715705401371
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Rationale search spikes daemon heap with per-query loads and cache churn
@@ -258,3 +259,81 @@ Code: `agents-plugin-tool/internal/wsrationale/`, `agents-plugin-tool/internal/w
       Git/ticket reads stay outside `buildSlot` per `(8687)`).
   - Parity tests (`TestQueryParityCachedVsUncached` plus a fixed query set covering text,
     `paths:`, `since:`, `stems:`, and ticket edits) proving identical hits, order, and text.
+
+### Result (a0a5da4fc9) - 2026-12-27
+
+Landed on `impl/develop/gonad-hedge-tried` across 6 code commits (`d4cb6bd25f..a0a5da4fc9`):
+
+- `14b3451d30`: added real-repo `//go:build timing` measurement harnesses (`TestMeasureCorpusBuildBreakout` in `internal/wsrationale/measure_timing_test.go` and `TestMeasureRationaleHeapScenarios` in `internal/wsrationalecache/measure_timing_test.go`).
+- `7f26fe5203`: added length-delimited SHA-256 content digest spine (`internal/wsrationale/corpus_digest.go`) and optional unexported `oidCommitSource` interface (`internal/wsrationale/source.go`).
+- `1b61188ba5`: refactored `internal/wsrationale` to validate `CorpusCache` entries by SHA-256 digests instead of retained raw ticket/commit snapshots, detach and intern all retained record strings, filter ticket records by literal pathspec prefixes when `len(pathspecs) > 0`, use `oidCommitSource` on path-filtered queries, and eliminate hot-path regex/split/tokenization allocations (`collapse`, single-pass ticket section/path parsing, streaming `newBM25`/`bm25.score`, `stripTrailerBlock`).
+- `88216b5870`: implemented `CommitsByOIDs` on `internal/wsrationalecache` (`manager.go`, `sync.go`, `store.go`, `oids_test.go`) with exact-capacity `decodePaths` so path-filtered queries load only git-matched OIDs from SQLite without scanning all ~32k commits.
+- `54b0c57dd4`: calibrated `corpusEntrySize` (`allocSize` matching Go runtime size classes) and `preflight` against post-GC live heap, and added `internal/wsrationale/corpus_digest_test.go` plus expanded `internal/wsrationalecache/parity_test.go`.
+- `a0a5da4fc9`: Round 1 performance review repair — moved all ticket disk I/O outside `buildSlot` per `(8687)` (cold misses with no flight perform a single `readParsedTickets` walk outside the slot; stale/waiter rebuilds re-read outside the slot before `withBuildSlot`; `buildCorpusParsed` performs zero disk I/O), unified `tokenize` onto `forEachToken`, removed unused helpers/fields, and added `IOOutsideBuildSlot`, `SecondReadError`, tokenizer/collapse parity, and trailer-only stem path donation tests.
+
+#### SHA-256 Content-Digest Coverage & Invariants `(8686)`
+
+Every field previously compared by `validateCorpus` is covered by length-delimited SHA-256 digests:
+
+- **Commit digest (`wsrationale.commits.v1`, `digestCommits`):** domain separator string, `truncatedAt` (`int64`, encoding truncation/completeness), commit count (`uint64`), and in exact commit order for every `rawCommit`: `hash`, `date`, `committerUnix` (`int64`), `parentCount` (`int64`), `subject`, `body`, `len(paths)` (`uint64`), and each path string in order.
+- **Ticket digest (`wsrationale.tickets.v1`, `walkTicketFiles` / `digestTicketFiles` / `ticketBatcher`):** domain separator string, then in canonical `ticketStatusDirs` (`idea/`, `todo/`, `ready/`, `.done/`, `.dropped/`) and `os.ReadDir` lexical order for each `.md` file: file entry tag (`1`), `statusDir`, `status`, filename `name`, `stem`, and raw file bytes; terminated by end-of-stream sentinel tag (`0`), total file count (`uint64`), and total raw byte length (`int64`).
+- **Same-bytes build provenance (invariant 2):** `parsedTicketBatch.digest` is computed over the exact bytes parsed into `parsedTicketBatch.tickets`. When a stale-entry or waiter rebuild reads tickets a second time outside `buildSlot`, `buildCorpusParsed` sets `entry.unstoreable = (tickets.digest != in.ticketDigest)`, refusing to store or share a mismatched build.
+- **Uncovered errors (invariant 3):** context cancellation, non-`ErrNotExist` `ReadDir` errors, and file open/read errors abort immediately and return the error without storing, sharing, or matching.
+
+#### Before vs After `//go:build timing` Measurements (Home Mac, real repo)
+
+Repository state: 2,533 live ticket files (45.86 MiB raw), 32,037 baseline / 32,043 after SQLite commits, 20,000 git-capped commits. Commands run uncontended locally with `env -u WS_MCP_NAMESPACE -u GOTMPDIR WS_RATIONALE_MEASURE_ROOT=<worktree>`.
+
+**End-to-end scenarios (`TestMeasureRationaleHeapScenarios`):**
+
+| Scenario | Baseline Peak Live | After (`a0a5da4`) Peak Live | Peak Live Delta | Baseline Retained After GC | After (`a0a5da4`) Retained After GC | Retained Delta | Baseline Wall | After (`a0a5da4`) Wall | Wall Ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `breakout_sqlite_load` | 55.80 MiB | 51.37 MiB | -7.9% | 53.39 MiB | 51.37 MiB | -3.8% | 282.69 ms | 235.92 ms | 0.83x |
+| `cold_default_1entry` | 285.76 MiB | 142.06 MiB | -50.3% | 214.46 MiB | 95.90 MiB | **-55.3%** | 3.314 s | 0.847 s | 0.26x |
+| `cold_text_1entry` | 279.71 MiB | 148.08 MiB | -47.1% | 220.01 MiB | 100.98 MiB | **-54.1%** | 5.387 s | 1.237 s | 0.23x |
+| `warm_same_key` | 97.11 MiB | 47.68 MiB | -50.9% | +0.01 MiB | +0.00 MiB | — | 1.241 s | 0.548 s | 0.44x |
+| `seq_distinct_paths_6` | 263.10 MiB | 112.50 MiB | -57.2% | 200.55 MiB | 76.94 MiB | -61.6% | 20.116 s | 5.106 s | 0.25x |
+| `concurrent_4_same_key` | 585.95 MiB | 382.28 MiB | -34.8% | 219.96 MiB | 100.85 MiB | -54.2% | 11.465 s | 1.976 s | 0.17x |
+| `concurrent_4_distinct_paths` | 408.78 MiB | 120.13 MiB | **-70.6%** | 141.30 MiB (1 entry) | 102.03 MiB (4 entries) | -27.8% | 7.472 s | 1.897 s | 0.25x |
+
+**`corpusEntrySize` vs post-GC live-heap cross-check:**
+
+| Measurement | Baseline Live | Baseline `corpusEntrySize` (Ratio) | After (`a0a5da4`) Live | After `corpusEntrySize` (Ratio) |
+|---|---:|---:|---:|---:|
+| `buildCorpus(retain=true,bm25=true)` | 179.81 MiB (188,543,952 B) | 205.20 MiB (215,165,164 B, 1.14) | 79.50 MiB (83,360,264 B) | 82.23 MiB (86,225,966 B, 1.03) |
+| `cold_default_1entry` | 214.46 MiB (224,876,264 B) | 248.60 MiB (260,681,117 B, 1.16) | 95.90 MiB (100,560,752 B) | 98.32 MiB (103,095,350 B, 1.03) |
+| `cold_text_1entry` | 220.01 MiB (230,694,936 B) | 254.82 MiB (267,195,674 B, 1.16) | 100.98 MiB (105,885,336 B) | 104.53 MiB (109,611,258 B, 1.04) |
+
+**Build breakout (`TestMeasureCorpusBuildBreakout`):**
+
+| Step | Baseline Alloc / Retained / Wall | After (`a0a5da4`) Alloc / Retained / Wall |
+|---|---|---|
+| `readTicketFiles` (uncached ref) | 100.69 MiB / 49.48 MiB / 98.50 ms warm (391.03 ms cold) | 51.20 MiB / 49.47 MiB / 70.73 ms |
+| `parseLiveTicketsCtx` (uncached ref) | 77.95 MiB / — / 548.67 ms | 2.58 MiB / — / 34.80 ms |
+| `digestTicketFiles` (new cached path) | n/a | 1.57 MiB / 0.00 MiB / 56.70 ms |
+| `digestCommits` (new cached path) | n/a (replaced `snapshotRawCommits`: 52.64 MiB / 52.64 MiB / 17.32 ms) | 0.00 MiB / 0.00 MiB / 23.45 ms |
+| `buildRecords` (~121.2k records) | 514.04 MiB / 72.35 MiB / 1.630 s | 109.29 MiB / 74.72 MiB / 259.97 ms |
+| `newBM25` (~100.7k terms) | 831.47 MiB / 5.28 MiB / 971.79 ms | 19.28 MiB / 4.79 MiB / 243.51 ms |
+| `buildCorpus(retain=true,bm25=true)` | 1480.18 MiB / 179.81 MiB / 3.123 s | 141.54 MiB / 79.50 MiB / 596.92 ms |
+
+**Pass condition `(8701)`:** all three criteria pass with wide margin — (a) `concurrent_4_distinct_paths` peak live heap `-70.6%` (target `>=40%`), (b) single-entry post-GC retained heap `-55.3%` default / `-54.1%` text with `corpusEntrySize`/live ratio `1.03–1.04` (target `>=40%`, no under-counting), (c) wall time `0.17x–0.83x` across all scenarios (target `<=1.2x`).
+
+#### Verification & Review
+
+- `gofmt -l internal/wsrationale internal/wsrationalecache`: clean (empty)
+- `go vet ./internal/wsrationale/... ./internal/wsrationalecache/... ./internal/mcp/...`: exit 0
+- `go vet -tags timing ./internal/wsrationale/... ./internal/wsrationalecache/...`: exit 0
+- `GOOS=windows go build ./internal/wsrationale ./internal/wsrationalecache`: exit 0
+- `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: PASS (6.91s)
+- `go test -count=1 -run '^Test.*Rationale' ./internal/mcp`: PASS (10.61s)
+- `go test -race -count=1 ./internal/wsrationale`: PASS (29.43s, Home Mac)
+- `go test -race -count=1 ./internal/wsrationalecache`: PASS (39.67s, `wsl-build`)
+- Pre-review (`full`, `d4cb6bd25f..a0a5da4fc9`): Round 1 (`d4cb6bd25f..54b0c57dd4`) `correctness:large` clean (2 minor), `fit:medium` clean (5 minor, clamped from `:large` under Codex outage `(8702)`), `test:medium` clean (3 minor, clamped under `(8702)`), `performance:large` 1 Important (ticket re-read inside `buildSlot`, fixed in `a0a5da4fc9`). Round 2 (`54b0c57dd4..a0a5da4fc9`): fresh `performance:large` clean (1 minor, receipt recorded at `a0a5da4fc9`) and fresh `correctness:large` clean (1 minor, receipt recorded at `a0a5da4fc9`). Zero escalation signals.
+
+#### Decisions & Known Limits
+
+- **Unlistable ticket status directory (`walkTicketFiles`):** `walkTicketFiles` skips only `os.ErrNotExist` and now returns non-`ErrNotExist` `os.ReadDir` errors (such as `EACCES`/`ENOTDIR`) instead of silently ignoring them as base `readTicketFiles` did. This enforces invariant 3 (never return or cache a partial ticket set on read error) and is pinned by `TestCorpusCacheUncoveredErrors/readdir_error`.
+- **`SinceFilterUnix` H:M:S key drift:** left unchanged (not needed to meet `(8701)` targets and avoids changing exact `since:` cutoff semantics).
+- **Same-key cold concurrency peak (`382.28 MiB`):** moving all ticket I/O outside `buildSlot` means 4 simultaneous cold arrivals that all observe `entry == nil && !hasFlight` before any reaches `acquire` each parse tickets once concurrently before 3 join the leader's flight. Peak live heap is still 34.8% below baseline (585.95 MiB) and 5.8x faster (1.98s vs 11.47s).
+- **Remaining optional Minor items from review:** `rationale.go:466` still performs a second ticket walk on a retained stale entry whose `commitDigest` already differs; stale comments remain in `rationale_test.go` and `deadline_test.go`; and `wsrationalecache/sync.go` has a small duplicated refusal-handling block.
+
