@@ -40,7 +40,7 @@
 .d-tm-segb:disabled { opacity: .45; cursor: not-allowed; }
 .d-tm-search { position: relative; flex: 0 0 220px; }
 .d-tm-search > svg { position: absolute; left: 9px; top: 9px; width: 12px; height: 12px; color: var(--wb-muted-fg); }
-.d-tm-search input { width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--wb-line); background: var(--wb-card); color: var(--wb-fg); padding: 0 70px 0 28px; font: 12.5px var(--wb-sans); outline: none; box-sizing: border-box; }
+.d-tm-search input { width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--wb-line); background: var(--wb-card); color: var(--wb-fg); padding: 0 50px 0 28px; font: 12.5px var(--wb-sans); outline: none; box-sizing: border-box; }
 .d-tm-search input:focus { border-color: var(--wb-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 22%, transparent); }
 .d-tm-hc { position: absolute; right: 8px; top: 7px; font: 600 10.5px var(--wb-mono); color: var(--wb-primary); display: flex; gap: 5px; align-items: center; pointer-events: none; }
 .d-tm-pills { display: flex; gap: 4px; flex: none; }
@@ -107,7 +107,7 @@
 .d-tm-docked .d-tm-r2 { height: 30px; gap: 8px; border-top: 1px solid color-mix(in srgb, var(--wb-line) 60%, transparent); }
 .d-tm-docked .d-tm-brand, .d-tm-docked .d-tm-spacer, .d-tm-docked .d-tm-stats, .d-tm-docked #tmclose, .d-tm-docked #tmfinsp { display: none; }
 .d-tm-docked .d-tm-search { flex: 1 1 0; min-width: 72px; }
-.d-tm-docked .d-tm-search input { height: 28px; padding-right: 52px; }
+.d-tm-docked .d-tm-search input { height: 28px; padding-right: 34px; }
 .d-tm-docked .d-tm-search > svg { top: 8px; }
 .d-tm-docked .d-tm-hc { top: 6px; }
 .d-tm-docked #tmrefresh { width: 28px; padding: 0; justify-content: center; }
@@ -120,7 +120,7 @@
 .d-tm-docked .d-tm-full { padding: 10px; }
 .d-tm-docked .d-tm-fbox { max-height: 100%; }
 @container tm-pane (max-width: 560px) { .d-tm-docked .d-tm-pl { display: none; } }
-@container tm-pane (max-width: 470px) { .d-tm-docked #tmclusters > span, .d-tm-docked .d-tm-scl, .d-tm-docked .d-tm-hc > .d-tm-kbd { display: none; } .d-tm-docked .d-tm-search input { padding-right: 34px; } }
+@container tm-pane (max-width: 470px) { .d-tm-docked #tmclusters > span, .d-tm-docked .d-tm-scl { display: none; } }
 @container tm-pane (max-width: 410px) { .d-tm-docked .d-tm-segb > span, .d-tm-docked .d-tm-sck { display: none; } .d-tm-docked .d-tm-r1 { gap: 4px; padding: 0 6px; } .d-tm-docked .d-tm-r2 { padding: 0 6px; } }
 
 /* stage: the views and the inspector */
