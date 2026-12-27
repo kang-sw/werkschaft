@@ -645,7 +645,14 @@
       "registered_at": "2026-12-27T10:00:24Z"
     },
     "261227-feat-erouter-decision-reason-and-observability": {
-      "registered_at": "2026-12-27T12:37:50Z"
+      "registered_at": "2026-12-27T12:37:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T15:53:09Z"
+      }
     },
     "261227-feat-project-scope-concrete-model-pins": {
       "registered_at": "2026-12-27T14:22:07Z"
