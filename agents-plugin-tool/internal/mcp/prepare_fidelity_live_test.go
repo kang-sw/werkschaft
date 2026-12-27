@@ -27,11 +27,14 @@ import (
 //
 // WS_PREPARE_FIDELITY_MODELS picks models, such as "claude.small,codex.small".
 // WS_PREPARE_FIDELITY_TRIALS sets the trials per model.
+// WS_PREPARE_FIDELITY_MODEL_CONCURRENCY bounds concurrent trial runs per
+// provider (default 1, so at most 1 active CLI process per provider).
 
 const (
-	prepareFidelityTrials       = 3
-	prepareFidelityMinModels    = 2
-	prepareFidelityProbeTimeout = 45 * time.Second
+	prepareFidelityTrials           = 3
+	prepareFidelityMinModels        = 2
+	prepareFidelityModelConcurrency = 1
+	prepareFidelityProbeTimeout     = 45 * time.Second
 	// prepareFidelityMaxLost is how many turns of a trial may go without a model
 	// answer on either side before the trial says nothing about the model.
 	prepareFidelityMaxLost = prepareFidelityTurns / 10
@@ -40,9 +43,10 @@ const (
 // TestMain removes WS_* variables and redirects the config home, so these are
 // read before it runs.
 var (
-	prepareFidelityModelsEnv  = os.Getenv("WS_PREPARE_FIDELITY_MODELS")
-	prepareFidelityTrialsEnv  = os.Getenv("WS_PREPARE_FIDELITY_TRIALS")
-	prepareFidelityConfigHome = os.Getenv("WS_CONFIG_HOME")
+	prepareFidelityModelsEnv           = os.Getenv("WS_PREPARE_FIDELITY_MODELS")
+	prepareFidelityTrialsEnv           = os.Getenv("WS_PREPARE_FIDELITY_TRIALS")
+	prepareFidelityModelConcurrencyEnv = os.Getenv("WS_PREPARE_FIDELITY_MODEL_CONCURRENCY")
+	prepareFidelityConfigHome          = os.Getenv("WS_CONFIG_HOME")
 )
 
 // prepareFidelityModel is what the gate learned about one model.
@@ -62,6 +66,14 @@ func TestPrepareFidelityLive(t *testing.T) {
 			t.Fatalf("WS_PREPARE_FIDELITY_TRIALS = %q, want a positive number", prepareFidelityTrialsEnv)
 		}
 		trials = n
+	}
+	modelConcurrency := prepareFidelityModelConcurrency
+	if prepareFidelityModelConcurrencyEnv != "" {
+		n, err := strconv.Atoi(prepareFidelityModelConcurrencyEnv)
+		if err != nil || n < 1 {
+			t.Fatalf("WS_PREPARE_FIDELITY_MODEL_CONCURRENCY = %q, want a positive number", prepareFidelityModelConcurrencyEnv)
+		}
+		modelConcurrency = n
 	}
 	configHome := prepareFidelityConfigHome
 	if configHome == "" {
@@ -93,7 +105,7 @@ func TestPrepareFidelityLive(t *testing.T) {
 		for _, model := range models {
 			t.Run(model.name, func(t *testing.T) {
 				t.Parallel()
-				model.evaluate(t, fx, host, trials)
+				model.evaluate(t, fx, host, trials, modelConcurrency)
 			})
 		}
 	})
@@ -118,7 +130,7 @@ func TestPrepareFidelityLive(t *testing.T) {
 	}
 }
 
-func (m *prepareFidelityModel) evaluate(t *testing.T, fx *prepareFidelityFixture, host wsconfig.Options, trials int) {
+func (m *prepareFidelityModel) evaluate(t *testing.T, fx *prepareFidelityFixture, host wsconfig.Options, trials, modelConcurrency int) {
 	harness := strings.TrimSuffix(m.name, ".small")
 	backend, model, effort, _, err := wsconfig.ResolveAgentTierForHarness(host, "small", harness)
 	if err != nil || backend == "" || model == "" {
@@ -126,41 +138,58 @@ func (m *prepareFidelityModel) evaluate(t *testing.T, fx *prepareFidelityFixture
 		return
 	}
 	m.binding = wsconfig.AgentTier{Backend: backend, Model: model, Effort: effort}
-	if err := m.probe(newPrepareFidelityPool(t, host)); err != nil {
-		m.unverified = fmt.Sprintf("%s %s: %v", backend, model, err)
+	probePool := newPrepareFidelityPool(t, host)
+	probeErr := m.probe(probePool)
+	_ = probePool.Close()
+	if probeErr != nil {
+		m.unverified = fmt.Sprintf("%s %s: %v", backend, model, probeErr)
 		return
 	}
 
 	type trial struct {
 		servers  []*prepareFidelityServer
-		pool     *wsagent.EphemeralPool
 		v1, v2   map[string]PrepareResponse
 		failures map[string]error
 	}
-	// Each trial has its own pool. A pool keeps one process per system prompt,
-	// so V1 and V2 never wait for each other.
 	runs := make([]*trial, trials)
 	for i := range runs {
-		run := &trial{servers: openPrepareFidelityServers(t, fx), pool: newPrepareFidelityPool(t, host)}
+		run := &trial{servers: openPrepareFidelityServers(t, fx)}
 		for _, server := range run.servers {
 			if err := server.pin(harness, m.binding); err != nil {
 				m.unverified = err.Error()
 				return
 			}
-			server.s.ephemeralPool = run.pool
 		}
 		runs[i] = run
 	}
+	// Cap concurrent trial executions (and active ephemeral pools) per provider
+	// so full N=3 runs do not burst 18 simultaneous CLI processes.
+	sem := make(chan struct{}, modelConcurrency)
 	t.Run("trials", func(t *testing.T) {
 		for i, run := range runs {
 			t.Run(fmt.Sprintf("v1-%d", i+1), func(t *testing.T) {
 				t.Parallel()
+				sem <- struct{}{}
+				pool := newPrepareFidelityPool(t, host)
+				defer func() {
+					_ = pool.Close()
+					<-sem
+				}()
 				run.v1, run.failures = runPrepareFidelityV1(fx, run.servers, func(_ prepareFidelityTurn, system, prompt string) (string, error) {
-					return m.ask(run.pool, system, prompt, prepareFidelityV1Schema, DefaultPrepareTimeout)
+					return m.ask(pool, system, prompt, prepareFidelityV1Schema, DefaultPrepareTimeout)
 				})
 			})
 			t.Run(fmt.Sprintf("v2-%d", i+1), func(t *testing.T) {
 				t.Parallel()
+				sem <- struct{}{}
+				pool := newPrepareFidelityPool(t, host)
+				for _, server := range run.servers {
+					server.s.ephemeralPool = pool
+				}
+				defer func() {
+					_ = pool.Close()
+					<-sem
+				}()
 				run.v2 = runPrepareFidelityV2(t, run.servers, nil)
 			})
 		}
