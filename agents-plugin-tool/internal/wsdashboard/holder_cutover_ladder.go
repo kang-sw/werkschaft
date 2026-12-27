@@ -78,7 +78,7 @@ import (
 //     union of intent IDs is persisted before settlement mutations.
 //
 // All process access goes through the injected census/forceStop hooks.
-// Production delegates to wsproctree.Census/ForceStop; tests inject
+// Production uses wsproctree with ScopeCacheIsolated; tests inject
 // synthetic backends. The ladder logs every quarantine batch path and
 // attaches sub_reason/survivors/quarantine_path diagnostics to errors;
 // the detached successor handoff (ensure.go) is unaffected.
@@ -321,7 +321,7 @@ func (l *cutoverLadder) census(ctx context.Context) ([]wsproctree.Survivor, erro
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return l.hooks.census(ctx, l.dir)
+	return l.hooks.census(withCutoverLadderAudit(ctx, cutoverAuditAction, l.logw), l.dir)
 }
 
 func (l *cutoverLadder) forceStop(ctx context.Context) ([]wsproctree.Survivor, error) {
@@ -330,7 +330,7 @@ func (l *cutoverLadder) forceStop(ctx context.Context) ([]wsproctree.Survivor, e
 	}
 	fctx, cancel := context.WithTimeout(ctx, cutoverForceStopTimeout)
 	defer cancel()
-	return l.hooks.forceStop(fctx, l.dir)
+	return l.hooks.forceStop(withCutoverLadderAudit(fctx, cutoverAuditAction, l.logw), l.dir)
 }
 
 // requireZeroProof verifies OS zero survivors by census. Force-stop is
@@ -379,7 +379,7 @@ func (l *cutoverLadder) requireZeroProof(ctx context.Context, allowForce bool) e
 // targeted stop retires only under its own proof rules, and force-stop
 // is the census-verified termination path.
 func (l *cutoverLadder) targetedStopAndZeroProof(ctx context.Context) error {
-	sctx := withCutoverCandidateVersion(ctx, l.candidate)
+	sctx := withCutoverLadderAudit(withCutoverCandidateVersion(ctx, l.candidate), cutoverAuditAction, l.logw)
 	serr := l.hooks.stopPriorMinorHolders(sctx, l.dir)
 	survivors, cerr := l.census(ctx)
 	if serr == nil && cerr == nil && len(survivors) == 0 {
@@ -687,7 +687,7 @@ func pristineCutoverDir(dir string) bool {
 	}
 	defer d.Close()
 	// More than the complete allowlist. Never enumerate history.
-	const limit = 16
+	const limit = 24
 	entries, err := d.ReadDir(limit)
 	if (err != nil && err != io.EOF) || len(entries) == limit {
 		return false
@@ -704,7 +704,8 @@ func pristineCutoverDir(dir string) bool {
 				return false
 			}
 		case lockFileName, "launcher-start.lock", "dashboard.log", "dashboard.stderr.log", "dashboard.crash.log",
-			"dashboard.log.1", "dashboard.stderr.log.1", "dashboard.crash.log.1":
+			"dashboard.log.1", "dashboard.stderr.log.1", "dashboard.crash.log.1",
+			wsproctree.CutoverAuditLogFileName, wsproctree.CutoverAuditLogRotatedName:
 			if !entry.Type().IsRegular() {
 				return false
 			}
@@ -737,8 +738,9 @@ func emptyCompanionScratch(dir string) bool {
 func (l *cutoverLadder) crossingNoConsent(ctx context.Context, carryIDs []string) (cutoverLadderResult, error) {
 	perr := l.hooks.preflight(ctx, l.dir)
 	if perr == nil && l.mayBePristine && pristineCutoverDir(l.dir) {
-		// A global same-user process list cannot attribute an unrelated
-		// daemon to a cache that has never had a predecessor.
+		// On the real default root the census also counts processes with
+		// no cache-root marker, and none of those can belong to a cache
+		// that has never had a predecessor.
 		return cutoverLadderResult{crossing: true}, nil
 	}
 	survivors, cerr := l.census(ctx)

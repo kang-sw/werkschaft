@@ -171,10 +171,14 @@ const (
 	cutoverTestOtherUser = "uid:502"
 )
 
+// installCutoverFake installs f and treats every state directory as the
+// user's real default cache root, where unmarked ws-mcp processes are in
+// scope. Isolation tests override that with installCutoverNonDefault.
 func installCutoverFake(t *testing.T, f *cutoverFakeBackend) {
 	t.Helper()
 	restore := InstallCutoverBackend(f)
 	t.Cleanup(restore)
+	t.Cleanup(installCutoverDefaultRoot(cutoverDefaultRootSeam{matches: func(string) bool { return true }}))
 }
 
 func cutoverFakeProc(pid, ppid int, image, uid string) ProcInfo {

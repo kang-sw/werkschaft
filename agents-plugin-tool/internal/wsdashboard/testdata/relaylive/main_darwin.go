@@ -219,11 +219,17 @@ func scopedForceStop(c *ctl, m msg) msg {
 	snap[sib.PID] = sib
 	b := &scopedBackend{self: os.Getpid(), user: fmt.Sprintf("uid:%d", os.Geteuid()), snap: snap, allow: sib, ctl: c}
 	wsproctree.InstallCutoverBackend(b)
-	out.Census, err = wsproctree.Census(ctx, dir)
+	// This harness tests relay attestation, not cache-root isolation. The
+	// sibling runs <top>/tool/ws-mcp, which names no cache root, and dir is a
+	// non-default temp directory, so the default cache-isolated scope would
+	// spare it as Unknown. The global scope is safe here: the backend knows
+	// only the snapshotted test processes and may end only the sibling.
+	opts := wsproctree.CutoverOptions{Scope: wsproctree.ScopeGlobalSameUser, Action: "relaylive"}
+	out.Census, err = wsproctree.CensusWithOptions(ctx, dir, opts)
 	out.CensusErr = errString(err)
-	out.Survivors, err = wsproctree.ForceStop(ctx, dir)
+	out.Survivors, err = wsproctree.ForceStopWithOptions(ctx, dir, opts)
 	out.ForceErr = errString(err)
-	out.After, err = wsproctree.Census(ctx, dir)
+	out.After, err = wsproctree.CensusWithOptions(ctx, dir, opts)
 	out.AfterErr = errString(err)
 	b.mu.Lock()
 	out.Terminated, out.Denied = b.terminated, b.denied
