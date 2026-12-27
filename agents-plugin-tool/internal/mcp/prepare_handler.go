@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 const prepareTool = "prepare"
+
+// prepareModeMemoMax bounds the prepare.mode memo of one connection.
+const prepareModeMemoMax = 256
 
 // prepareModeMemo is the last resolved prepare.mode of one session and the
 // config generation it was read at.
@@ -30,7 +34,11 @@ func (s *Server) prepareMode(sessionKey string) string {
 	if s.codeCatalog.prepareModes == nil {
 		s.codeCatalog.prepareModes = map[string]prepareModeMemo{}
 	}
-	s.codeCatalog.prepareModes[strings.TrimSpace(sessionKey)] = prepareModeMemo{mode: mode, generation: generation}
+	key := strings.TrimSpace(sessionKey)
+	if _, known := s.codeCatalog.prepareModes[key]; !known && len(s.codeCatalog.prepareModes) >= prepareModeMemoMax {
+		clear(s.codeCatalog.prepareModes) // a miss only resolves again
+	}
+	s.codeCatalog.prepareModes[key] = prepareModeMemo{mode: mode, generation: generation}
 	return mode
 }
 
@@ -80,14 +88,198 @@ func (s *Server) prepareDisabledRefusal(args map[string]any) string {
 	if s.prepareEnabled(key) {
 		return ""
 	}
+	return s.prepareDisabledText()
+}
+
+func (s *Server) prepareDisabledText() string {
 	return fmt.Sprintf("prepare_disabled: %s/prepare is off for this session. A lead can turn it on by setting prepare.mode to shadow with config.tune.", s.runtimeNamespace())
 }
 
 // handlePrepare answers a prepare call. Dispatch already refuses it in off
 // mode; the check here covers direct callers.
-func (s *Server) handlePrepare(_ context.Context, id json.RawMessage, args map[string]any) response {
-	if refusal := s.prepareDisabledRefusal(args); refusal != "" {
-		return toolErrorTextResponse(id, refusal)
+func (s *Server) handlePrepare(ctx context.Context, id json.RawMessage, args map[string]any) response {
+	text := func(name string) string {
+		value, _ := args[name].(string)
+		return strings.TrimSpace(value)
 	}
-	return toolErrorTextResponse(id, "prepare_unavailable: the prepare engine is not available in this build; continue without it.")
+	key := text("session_key")
+	mode := s.prepareMode(key)
+	if mode == PrepareModeOff {
+		return toolErrorTextResponse(id, s.prepareDisabledText())
+	}
+	call := prepareCall{key: key, intent: text("intent"), step: text("step")}
+	if call.intent == "" {
+		return toolErrorTextResponse(id, "prepare: intent is required")
+	}
+	if call.key == "" {
+		call.key = s.connectionSessionKey()
+	}
+	call.force, _ = args["force_redeliver"].(bool)
+	if mode == PrepareModeEnforce {
+		call.diagnostics = append(call.diagnostics, PrepareEnforceNotEnforcedWarning)
+	}
+	resp, err := s.runPrepare(ctx, call)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	data, err := json.Marshal(resp)
+	return toolTextResponse(id, string(data), err)
 }
+
+// prepareCall is one validated prepare call.
+type prepareCall struct {
+	key, intent, step string
+	force             bool
+	diagnostics       []string
+}
+
+// runPrepare answers one call within its budget, which starts now and covers
+// rendering the palette and waiting for the session's previous call. A failing
+// or late Selector falls back to the keyword rules; only a canceled caller, an
+// unknown session, or a render or storage failure is an error.
+func (s *Server) runPrepare(ctx context.Context, call prepareCall) (PrepareResponse, error) {
+	clock := s.prepareClock
+	if clock == nil {
+		clock = realPrepareClock{}
+	}
+	entered := clock.Now()
+	caller := s.resolvePrepareCaller(call.key)
+	budget, notice := s.prepareBudget(call.key, caller)
+	deadline := entered.Add(budget)
+	if notice != "" {
+		call.diagnostics = append(call.diagnostics, notice)
+	}
+
+	palette, err := s.buildPreparePalette(call.key)
+	if err != nil {
+		return PrepareResponse{}, err
+	}
+	match := matchPrepareKeywordRules(call.intent, call.step, palette)
+	turn, err := s.prepareTurns().acquire(ctx, clock, deadline, call.key)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if turn != nil {
+			turn.release(clock.Now())
+		}
+		return PrepareResponse{}, ctxErr
+	}
+	var selected PrepareSelectorOutput
+	if err == nil {
+		defer func() { turn.release(clock.Now()) }()
+		ledger, _, loadErr := s.sessions.loadPrepareLedger(call.key)
+		if loadErr != nil {
+			return PrepareResponse{}, fmt.Errorf("prepare: %w", loadErr)
+		}
+		history := turn.begin(ledger.Epoch)
+		if s.prepareHasSelector() {
+			selected, err = s.selectPrepare(ctx, clock, deadline, prepareSelection{
+				key: call.key, epoch: ledger.Epoch, intent: call.intent, step: call.step,
+				palette: palette, match: match, history: history, caller: caller,
+			})
+		}
+	}
+	// A canceled caller never sees the reply, so nothing may count as delivered.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return PrepareResponse{}, ctxErr
+	}
+	fallback := PrepareFallbackNone
+	switch {
+	case !s.prepareHasSelector():
+		fallback = PrepareFallbackNoPool
+	case err != nil:
+		fallback = PrepareFallbackExhausted
+		s.debugEvent("prepare.fallback", map[string]any{"error": err.Error()})
+	}
+	if fallback != PrepareFallbackNone {
+		selected = deterministicPrepareSelection(call.intent, call.step, palette, match)
+	}
+
+	var resp PrepareResponse
+	if _, err := s.sessions.updatePrepareLedger(call.key, func(ledger *PrepareLedger) (err error) {
+		resp, err = injectPrepareResponse(ledger, prepareInjection{
+			Palette: palette, Selection: selected, FallbackMode: fallback,
+			Intent: call.intent, Step: call.step, ForceRedeliver: call.force, Diagnostics: call.diagnostics,
+		})
+		return err
+	}); err != nil {
+		return PrepareResponse{}, fmt.Errorf("prepare: %w", err)
+	}
+	if turn != nil {
+		turn.record(resp.Epoch, prepareHistoryEntry(call, selected, resp))
+	}
+	return resp, nil
+}
+
+func (s *Server) prepareHasSelector() bool {
+	return s.ephemeralPool != nil || s.prepareExecutor != nil
+}
+
+// prepareHistoryEntry is what later Selector runs learn about a turn.
+func prepareHistoryEntry(call prepareCall, selected PrepareSelectorOutput, resp PrepareResponse) string {
+	step := call.step
+	if step == "" {
+		step = selected.CurrentStep
+	}
+	var rules []string
+	for _, rule := range resp.RulesVerbatim {
+		rules = append(rules, rule.ID)
+	}
+	line := func(text string) string {
+		return clipPrepareEncoded(strings.Join(strings.Fields(text), " "), prepareHistoryTurnMaxByte/4)
+	}
+	return fmt.Sprintf("%s intent=%q step=%q rules=%s tools=%s", resp.IntentStatus, line(call.intent), line(step),
+		strings.Join(rules, ","), strings.Join(resp.UnlockedTools, ","))
+}
+
+// prepareCaller is what is known about the backend behind a prepare call.
+type prepareCaller struct {
+	harness   string            // "" when unknown
+	self      *PrepareCandidate // nil for a session without a recorded model
+	lookupErr error             // set only when it left harness unknown
+}
+
+func (s *Server) resolvePrepareCaller(key string) prepareCaller {
+	var caller prepareCaller
+	rec, ok, err := s.callerRecord(key)
+	if err == nil && ok {
+		caller.harness = strings.TrimSpace(rec.Backend)
+		if caller.harness != "" && strings.TrimSpace(rec.Model) != "" {
+			caller.self = &PrepareCandidate{
+				Step: PrepareStepCallerSelf, Backend: rec.Backend, Provider: rec.Provider,
+				Model: rec.Model, Effort: rec.Effort, Trace: PrepareStepCallerSelf,
+			}
+		}
+	}
+	if caller.harness == "" {
+		caller.harness = strings.TrimSpace(s.playbookHarness())
+	}
+	if caller.harness == "" {
+		caller.lookupErr = err
+	}
+	return caller
+}
+
+// prepareBudget is the call's total budget: prepare.timeout_sec, lowered to
+// stay PrepareClientCapHeadroom under the caller's own tool-call timeout so
+// the reply arrives before the client gives up. notice tells the caller when
+// it was lowered or when that timeout could not be looked up.
+func (s *Server) prepareBudget(key string, caller prepareCaller) (budget time.Duration, notice string) {
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	budget, warnings, err := ResolvePrepareTimeout(&resolver, key)
+	if len(warnings) > 0 || err != nil {
+		s.debugEvent("prepare.timeout", map[string]any{"warnings": warnings, "error": fmt.Sprint(err)})
+	}
+	if caller.lookupErr != nil {
+		s.debugEvent("prepare.caller_lookup", map[string]any{"error": caller.lookupErr.Error()})
+		return budget, fmt.Sprintf("Client MCP tool-call cap unknown: caller lookup failed, so the %s/prepare deadline stays at %s.",
+			s.runtimeNamespace(), prepareSeconds(budget))
+	}
+	limit := s.lifecycleOf(caller.harness).MaxMCPToolTimeout
+	if limit <= PrepareClientCapHeadroom || budget <= limit-PrepareClientCapHeadroom {
+		return budget, ""
+	}
+	clamped := limit - PrepareClientCapHeadroom
+	return clamped, fmt.Sprintf("Client MCP tool-call cap %s: effective %s/prepare deadline clamped to %s (configured %s).",
+		prepareSeconds(limit), s.runtimeNamespace(), prepareSeconds(clamped), prepareSeconds(budget))
+}
+
+func prepareSeconds(d time.Duration) string { return fmt.Sprintf("%ds", int64(d/time.Second)) }

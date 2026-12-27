@@ -395,7 +395,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), prepareRunner: mcp.NewPrepareRunner(), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
 	// Set before anything can serve: hosted servers copy the pointer.
 	pprofEnabled := wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv))
 	var profileCalls func() wsdashboard.ProfileCalls
