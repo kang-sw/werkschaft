@@ -254,6 +254,17 @@ function morphAttributes3Way(
   return mutations;
 }
 
+/** A whiteboard document frame: the server's `div.doc-frame` placeholder, or
+ * the iframe the dashboard mounted in its place. */
+function isDocFrame(el: Element): boolean {
+  return splitClasses(el.getAttribute("class")).includes("doc-frame") && !!el.getAttribute("data-doc-key");
+}
+
+function isMountedFrameOf(live: Element, server: Element): boolean {
+  return live.tagName === "IFRAME" && server.tagName === "DIV" && isDocFrame(live) && isDocFrame(server) &&
+    live.getAttribute("data-doc-key") === server.getAttribute("data-doc-key");
+}
+
 function childIdentityKey(node: Node, ordinalBySig: Map<string, number>): string {
   if (node.nodeType === 3) {
     const idx = ordinalBySig.get("#text") ?? 0;
@@ -275,6 +286,14 @@ function childIdentityKey(node: Node, ordinalBySig: Map<string, number>): string
   const tag = el.tagName;
   const id = el.getAttribute("id");
   if (id) return `id:${tag}:${id}`;
+
+  // Placeholder and mounted iframe share one identity.
+  if (isDocFrame(el)) {
+    const sig = `frame:${el.getAttribute("data-doc-key")}`;
+    const idx = ordinalBySig.get(sig) ?? 0;
+    ordinalBySig.set(sig, idx + 1);
+    return `${sig}:${idx}`;
+  }
 
   const keyedAttrs = [
     "data-opt",
@@ -374,7 +393,8 @@ function morphChildList3Way(
     const lv = liveServerNodes[i]!;
     const ov = oldChildren[i]!;
     if (lv.nodeType !== ov.nodeType) return "diverged";
-    if (lv.nodeType === 1 && (lv as Element).tagName !== (ov as Element).tagName) {
+    if (lv.nodeType === 1 && (lv as Element).tagName !== (ov as Element).tagName &&
+        !isMountedFrameOf(lv as Element, ov as Element)) {
       return "diverged";
     }
   }
@@ -495,6 +515,18 @@ export function morphElement3Way(
   newEl: Element,
   skipAttrs?: ReadonlySet<string>,
 ): MorphOutcome {
+  // A mounted srcdoc frame stays as it is while its document and sandbox do:
+  // moving or replacing it would reload it. Otherwise the new placeholder
+  // replaces it, to be mounted again.
+  if (isMountedFrameOf(liveEl, oldEl) && newEl.tagName === "DIV") {
+    const srcdoc = newEl.getAttribute("data-srcdoc");
+    if (srcdoc === null || !isMountedFrameOf(liveEl, newEl) || liveEl.getAttribute("data-srcdoc") !== srcdoc ||
+        oldEl.getAttribute("data-sandbox") !== newEl.getAttribute("data-sandbox")) {
+      return "diverged";
+    }
+    ctx.mutations += morphAttributes3Way(liveEl, oldEl, newEl, skipAttrs);
+    return "ok";
+  }
   if (liveEl.tagName !== oldEl.tagName || oldEl.tagName !== newEl.tagName) {
     return "diverged";
   }

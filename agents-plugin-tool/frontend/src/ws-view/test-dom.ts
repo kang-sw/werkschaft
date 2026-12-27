@@ -36,8 +36,8 @@ export class TestElement {
   set id(value: string) { this.setAttribute("id", value); }
   get className(): string { return this.getAttribute("class") || ""; }
   set className(value: string) { this.setAttribute("class", value); }
-  get classList(): { contains: (name: string) => boolean; remove: (name: string) => void } {
-    return { contains: name => this.className.split(/\s+/).includes(name), remove: name => { this.className = this.className.split(/\s+/).filter(c => c !== name).join(" "); } };
+  get classList(): { contains: (name: string) => boolean; add: (name: string) => void; remove: (name: string) => void } {
+    return { contains: name => this.className.split(/\s+/).includes(name), add: name => { if (!this.className.split(/\s+/).includes(name)) this.className = (this.className + " " + name).trim(); }, remove: name => { this.className = this.className.split(/\s+/).filter(c => c !== name).join(" "); } };
   }
   get childNodes(): TestElement[] { return this.children; }
   get firstChild(): TestElement | null { return this.children[0] || null; }

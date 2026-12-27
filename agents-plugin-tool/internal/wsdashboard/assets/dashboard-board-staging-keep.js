@@ -1,6 +1,7 @@
   // --- keyed frame reuse: a changed topic keeps its unchanged entry frames --
-  // An entry frame (data-doc-key entry:eN) is immutable per entry, so inside
-  // a changed topic an incoming entry placeholder takes the old topic's
+  // An entry frame (data-doc-key entry:eN) is immutable per entry, and an item
+  // frame (item:N:why:surface) is keyed per surface, so inside
+  // a changed topic an incoming entry or item placeholder takes the old topic's
   // mounted frame of the same data-doc-key and the same data-srcdoc (the
   // same key need not mean the same document: image inlining and relay
   // lists change it); each old frame pairs once, so duplicate keys pair off
@@ -33,7 +34,7 @@
         var panel = f.closest(".entry-panel");
         return panel && /^p[1-9][0-9]*$/.test(panel.id) ? panel.id : "";
       }
-      q('iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)', c.old).forEach(function (f) {
+      q('iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next), iframe.doc-frame[data-doc-key^="item:"]:not(.doc-frame-next)', c.old).forEach(function (f) {
         if (f === held || (sheet && sheet.contains(f))) return;
         if (f.wbViewState) {
           var id = livePanel(f);
@@ -44,7 +45,7 @@
         if (!k) return;
         (olds[k] = olds[k] || []).push(f);
       });
-      q('div.doc-frame[data-doc-key^="entry:"]', c.n).forEach(function (p) {
+      q('div.doc-frame[data-doc-key^="entry:"], div.doc-frame[data-doc-key^="item:"]', c.n).forEach(function (p) {
         if (c.g && (p === c.g.nc[0] || (c.g.sheet && c.g.sheet.next.contains(p)))) return;
         // Scope the handoff to the changed topic and the current panel.
         // Its former eN can also be present in the historical row.

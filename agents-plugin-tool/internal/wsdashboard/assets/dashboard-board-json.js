@@ -132,7 +132,10 @@
     mermaid([n]); math([n]);
     restoreOpen(n); fmtTimes(n); sweepOutImgs(n); watchBoard(n);
     if (window.wbHistory) window.wbHistory.init(n);
-    mountFrames(n);
+    // mountFrames skips its own root, and the patcher may still move a frame
+    // placeholder replaced on its own: mount it once the patch is done.
+    if (n.matches && n.matches("div.doc-frame")) queueMicrotask(function () { if (n.isConnected) mountFrames(n.parentNode); });
+    else mountFrames(n);
   }
   // Bind notes by item, panel or reply key, never by ancestor topic.
   function boardJsonDraft(card) {
