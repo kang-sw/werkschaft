@@ -193,14 +193,17 @@ type routerTarget struct {
 type routerTargets map[string]routerTarget
 
 type pageRoute struct {
-	c        *conv
-	router   *userRouter
-	gen      uint64
-	input    routerQuery
-	target   routerTarget
-	admitted sync.Once
-	started  sync.Once
-	run      func()
+	c      *conv
+	router *userRouter
+	gen    uint64
+	input  routerQuery
+	target routerTarget
+	// routeReason is the classifier's sanitized rationale, empty when it
+	// gave no usable one.
+	routeReason string
+	admitted    sync.Once
+	started     sync.Once
+	run         func()
 }
 
 // Only a target that durably forwards the original may accept board input.
