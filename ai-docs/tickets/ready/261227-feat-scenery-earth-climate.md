@@ -239,6 +239,50 @@ Verification: a table test for w01–w15 on the four dates in (10022), including
 - `npm run verify` passed with 8,609 passing tests, six unrelated skips (alert DOM, telemetry, remote chat palette and three Chromium controls), no failures and zero warnings. Package generation and `--check` passed. Seven `TestGallerySceneryAsset` and `TestSceneryClimate*` tests passed. `node frontend/build.mjs` built 106 entries. Only `gallery-scenery.mjs` changed (2,167,538 to 2,192,903 bytes), and only it references the table URL. All 18 offline place exports and the additional Yeongwol target agreed with the independent cell selection. The survey tests cover all four dates, neighbouring cells, daily transitions and the southern ocean.
 - The lead selected one full review over both phases after Phase 2.
 
+#### Edition (ab1334676b) - 2026-12-28
+
+**Reference height for temperature.** This decision supersedes the z3 input and credit requirements in Constraints and Local build inputs for the climate table only. No Mapterhorn height remains in that table. Runtime terrain, spot heights, TS monthly data, land mask and WECT v1 format stay unchanged (T0).
+
+The [TS 4.06 release notes](https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.06/Release_Notes_CRU_TS_4.06.txt) describe the new baseline used to convert anomalies to absolute temperatures. [4.07](https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.07/Release_Notes_CRU_TS_4.07.txt) identifies it as CL 1.1 and reverts only cloud. [4.08](https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.08/Release_Notes_CRU_TS_4.08.txt) and [4.09](https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/Release_Notes_CRU_TS_4.09.txt) record no further temperature baseline change. [CRU's technical note, p. 2](https://crudata.uea.ac.uk/cru/data/hrg/cru_cl_1.1/Technical_note_CRU_CL_v1.1.pdf#page=2) describes averaging nine CL 2.0 ten-minute cells for each half degree. [New et al. (2002), pp. 7, 10 and 22](https://crudata.uea.ac.uk/cru/data/hrg/tmc/new_et_al_10minute_climate_CR.pdf#page=7) used elevation in the interpolation, with lapse rates varying across the grid. The ten-minute elevation averages 100–400 GLOBE land points. Boxes below 25% land count as ocean.
+
+CRU documents no corresponding half-degree elevation field or treatment of empty groups in that note. Our proxy takes the plain mean of the one to nine available [CL 2.0 elevations](https://crudata.uea.ac.uk/cru/data/hrg/tmc/) for 66,462 cells, including zero and negative heights. For the other 958 cells it averages all 900 [NOAA ETOPO 2022](https://doi.org/10.25921/fd45-gt74) 60″ ice-surface samples, counting each negative as zero. Only the final value rounds to 25 m. The offline builder verifies both files and the gap set by SHA-256.
+
+The full-cell average limits the effect of isolated false peaks. A coastline check found 948 gaps under 25% land and only six over 50%, all on Hawaiʻi or Kerguelen. Of the 61 gaps with old heights above 100 m, the highest contains [Mauna Loa](https://www.usgs.gov/volcanoes/mauna-loa) (157008, 1,375 → 1,175 m). The southern edge of Ulleungdo (183501, outside the fixed Korean sites) goes from 125 to 0 m. Only 49 gaps differ by over 100 m. Across all 67,420 cells, 58,265 stay within 25 m, 63,013 within 50 m and 65,793 within 100 m. The two largest changes, Venezuela 136308 and 137026, both increase by 1,175 m. Each uses all nine CL 2.0 heights. At the old ground heights the estimates rise from 21.0 and 19.5 °C to 28.6 and 27.1 °C. This measures disagreement between the temperature reference and terrain, with no independent validation at those two points.
+
+**Station check.** Signed error in °C uses the equal-month mean of the 12 decoded temperatures plus 0.0065 × (reference metres − station metres), less the published annual normal. These are checks of the fixed correction on selected islands. Periods vary, including 1981–2010 in the Canaries and 1999–2020 for Pierrefonds. Fernando uses an [airport elevation proxy](https://pesquisa.icea.decea.mil.br/media/posts_study_climatological/pas_22_2016.pdf).
+
+| Station | Cell | Old error | New error |
+|---|---:|---:|---:|
+| [El Hierro](https://www.aemet.es/es/serviciosclimaticos/datosclimatologicos/valoresclimatologicos?l=C929I) | 169524 | −2.379 | +0.871 |
+| [Tenerife Sur](https://www.aemet.es/es/serviciosclimaticos/datosclimatologicos/valoresclimatologicos?l=C429I) | 170246 | −0.891 | +0.897 |
+| [La Palma](https://www.aemet.es/es/serviciosclimaticos/datosclimatologicos/valoresclimatologicos?l=C139E) | 170964 | −0.544 | +1.406 |
+| [Santa Cruz](https://www.aemet.es/es/serviciosclimaticos/datosclimatologicos/valoresclimatologicos?l=C449C) | 170247 | −1.184 | −0.047 |
+| [Gran Canaria](https://www.aemet.es/es/serviciosclimaticos/datosclimatologicos/valoresclimatologicos?l=C649I) | 169529 | +0.619 | +0.619 |
+| [Funchal](https://www.ipma.pt/bin/file.data/climate-normal/cn_91-20_FUNCHAL.pdf) | 176726 | −0.848 | +0.940 |
+| [Angra](https://www.ipma.pt/bin/file.data/climate-normal/cn_91-20_ANGRA_DO_HEROISMO_OBSERVATORIO.pdf#page=1) | 185345 | −0.423 | +0.065 |
+| [Gillot](https://donneespubliques.meteofrance.fr/FichesClim/FICHECLIM_97418110.pdf) | 99831 | −0.381 | +0.594 |
+| [Pierrefonds](https://donneespubliques.meteofrance.fr/FichesClim/FICHECLIM_97416463.pdf) | 99110 | −0.637 | +0.664 |
+| [Fernando de Noronha](https://www.apac.pe.gov.br/images/meteorologia/atlas/AtlasClimatologicodePernambuco.pdf) (gap, 9.47 → 0 m) | 124135 | −0.794 | −0.794 |
+| [Rikitea](https://donneespubliques.meteofrance.fr/FichesClim/FICHECLIM_98719005.pdf) (gap, 12.97 → 25 m) | 95850 | −1.217 | −1.054 |
+| **Mean absolute error, 11 stations** | | **0.9013** | **0.7227** |
+
+The nine covered stations alone improve from 0.8783 to 0.6779 °C. As a separate lowland check, [Puerto Ayacucho, WMO 80457](https://www.ncei.noaa.gov/data/oceans/archive/arc0216/0253808/6.6/data/0-data/Region-3-WMO-Normals-9120/Venezuela/CSV/Pto_Ayacucho_80457.csv) reports 27.0 °C for 1991–2020 at 68 m, 05°37′12″ N 067°36′32″ W. Its own cell 137744 stays at 75 m. The decoded 28.75 °C gives an error of +1.796 °C with either table. This check cannot resolve the neighbouring cells’ large changes.
+
+- ETOPO on mapped land with sea-connected negatives counted as zero increased the 11-station error to 0.9396 °C.
+- Dropping those samples increased it to 1.1021 °C and raised Gwangalli’s reference by 25 m. Neither experiment contributes a mask or lake rule to the builder.
+
+**Expected values.** CL 2.0 means of 2.78, 301.44 and 887.11 m lower the references of w01, w04 and w07 by one 25 m step. Means of 254.67 and 2,460.67 m raise w03 and w10 by one step. Each step moves monthly temperature and T30 by 0.1625 °C at fixed ground height. The dryness ratio follows its temperature-dependent denominator. At w07 March crosses the 5 °C cutoff, lowering Rw from 197.1 to 153.6 mm. Cooler temperatures also change the snow balance and April vegetation. At w10 the nonpositive dryness limit still gives A = 100. The independent trial equations supplied the renewed seasonal values. No test threshold changed.
+
+**Rights.** The [CRU overview](https://crudata.uea.ac.uk/cru/data/hrg/) lists CL 2.0 under ODbL and DbCL. The [TS page](https://crudata.uea.ac.uk/cru/data/hrg/cru_ts_4.09/) and [CEDA record](https://catalogue.ceda.ac.uk/uuid/9cf07e92afaa405da4f40b6733f362d3/) specify OGL v3 for TS. [NOAA's ETOPO record](https://www.ncei.noaa.gov/metadata/geoportal/rest/metadata/item/gov.noaa.ngdc.mgg.dem%3Aetopo_2022/html) specifies CC0. Retain credits and rights notices with the separate share-alike database, link to its notice and offer every recipient a free machine-readable copy with format information independently of the program. **Public distribution remains uncleared** pending resolution of CRU terms.
+
+**Verification at `ab1334676b`.** Two offline builds and an independent calculation matched the shipped gzip byte for byte (536,800 bytes, 1,717,932 expanded, SHA-256 `d48bdd146a617950fcef1d29a96d0fdc0ebd53d80627a24a05db43db2acf0327`).
+
+- The 84 offline pairs and 76 survey runs retained their classes, tree eligibility and fit, field and paddy decisions. Snow lines on 27 January, April, July and December moved down 25 m at w01, w04 and w07 and up 25 m at w03 and w10 (24 m for w10 in December after rounding). Both sweeps across all 67,420 cells found zero errors. Whitehorse remains the only miss among eleven vegetation controls.
+- All 24 Korean results matched exactly. In December Donggang and Gwangalli retain 3,500 m lines. Gwangalli stays snow-free on every date. The Yeongwol target retains 3,304 m, still above the maximum sampled height of 1,540 m.
+- `npm run verify` passed (8,689 passes including the final TAP test, six existing skips for alert DOM, telemetry, chat palette and three Chromium controls). All 106 JavaScript bundles matched the previous build, with the same two size warnings for gallery scenery and remote chat. The remaining checks emitted zero warnings.
+- Package and notice generator checks, 29 notice tests, 14 dashboard tests and the release staging test passed. A local CGO-free build embedded the exact table, 13,748-byte source notice and 77,638-byte compressed notices. The table was absent from the JavaScript bundles.
+- One independent large correctness review of `89b4c2c4e9..ab1334676b` found no issues and recorded a clean receipt. Phase 3 remains open.
+
 ### Phase 2: What covers the land
 
 After Phase 1, extend its shared answers with the complete place inputs for local cover. Return ground kind, plant shares, tree eligibility, snow, ice, field and paddy eligibility, land and water colours, and snow and ice conditions for buildings.
