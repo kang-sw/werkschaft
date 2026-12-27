@@ -63,6 +63,7 @@ type ProcessStatus struct {
 type Process struct {
 	PID        int           `json:"pid"`
 	PPID       int           `json:"ppid"`
+	Root       bool          `json:"root,omitempty"` // no listed row is its parent, even one whose pid equals ppid
 	Name       string        `json:"name"`
 	State      string        `json:"state"`
 	Role       string        `json:"role"`
