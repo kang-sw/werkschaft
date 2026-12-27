@@ -41,9 +41,6 @@ func (s *Server) curlAccessRecord() (wsagent.Record, string) {
 	if !ok || !rec.Lead || rec.Parent != nil || rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.CompanionRole != "" || rec.WebResearchOnly {
 		return deny("HTTP access requires an open top-level interactive lead")
 	}
-	if !rec.CurlAccess {
-		return deny("Curl access is disabled for this session")
-	}
 	if s.readOnlyAuthority() {
 		return deny("HTTP access requires writable live authority")
 	}
@@ -69,6 +66,13 @@ func (s *Server) curlSlotGranted(slotID string) bool {
 	}
 	rec, why := s.curlAccessRecord()
 	return why == "" && slices.Contains(rec.CurlSlotGrants, slotID)
+}
+
+// curlManagedAllowed admits stored credential slots only while the live gates
+// admit the bound top-level interactive lead.
+func (s *Server) curlManagedAllowed() bool {
+	_, why := s.curlAccessRecord()
+	return why == ""
 }
 
 // maxCurlSlotArgBytes bounds the caller slot selector (an ID or a name).
@@ -177,7 +181,7 @@ func (s *Server) handleCurl(ctx context.Context, id json.RawMessage, args map[st
 			return errors.New(why)
 		}
 		return nil
-	}, Granted: s.curlSlotGranted}
+	}, Granted: s.curlSlotGranted, ManagedAllowed: s.curlManagedAllowed}
 	if inner != nil && inner.HasBudget {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, inner.RemainingBudget)

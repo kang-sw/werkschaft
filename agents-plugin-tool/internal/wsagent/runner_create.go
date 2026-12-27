@@ -165,8 +165,6 @@ type LeadOptions struct {
 	// remote bit is off.
 	ComputerUseRemoteAccess  bool
 	ComputerUseRemoteProfile string
-	// CurlAccess opts only a new top-level interactive lead into HTTP access.
-	CurlAccess bool
 	// CurlSlotGrants are explicit-grant HTTP auth slot IDs for a new top-level
 	// interactive lead only; each must pass the registered slot validator.
 	CurlSlotGrants []string

@@ -186,7 +186,6 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 				Conversation: rec.ReplyID, ConvHistoryAccess: rec.ConvHistoryAccess,
 				WorkflowMode:           mode,
 				DashboardControlAccess: rec.DashboardControlAccess,
-				CurlAccess:             rec.CurlAccess,
 				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
 				// The remote bit only counts with a bound profile (fail closed).
 				ComputerUseRemoteAccess: rec.ComputerUseRemoteAccess && rec.ComputerUseRemoteProfile != "",

@@ -47,11 +47,20 @@ func (h *curlTestHost) RunCurl(ctx context.Context, session wsdashboard.CurlSess
 	}
 	return h.result, h.audit, h.err
 }
+
+// curlTestReadOnlyRefusal stands for the runner's live permission gate.
+const curlTestReadOnlyRefusal = "read-only permission level"
+
+// curlTestServer binds a top-level lead whose live permission is writable (on)
+// or read-only.
 func curlTestServer(t *testing.T, on bool) (*Server, string, *curlTestHost, *testRecordReader) {
 	t.Helper()
 	s, key := newParallelDoTestServer(t)
 	h := &curlTestHost{result: wsdashboard.CurlResponse{Status: 201, StatusText: "Created", Headers: map[string]string{"X-Result": "response-header-private"}, Body: "response-body-private", Bytes: 21, DurationMS: 7}, audit: wsdashboard.CurlAudit{Method: "POST", Host: "example.test", Path: "/clean", ReqBytes: 11, RespBytes: 21}}
-	rec := wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude, CurlAccess: on}
+	if !on {
+		h.refusal = curlTestReadOnlyRefusal
+	}
+	rec := wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude}
 	reader := newTestRecordReader(rec)
 	s.conversation, s.recordReader, s.curlHost, s.curlAccessReader = rec.ReplyID, reader, h, h
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
@@ -65,11 +74,11 @@ func curlInvoke(t *testing.T, s *Server, key string, args map[string]any) respon
 	}
 	return s.callTool(context.Background(), doRequest(json.RawMessage("1"), curlTool, cloned, nil))
 }
-func curlSet(t *testing.T, s *Server, r *testRecordReader, on bool) {
-	t.Helper()
-	rec, _ := r.RecordByReplyID(s.conversation)
-	rec.CurlAccess = on
-	r.Set(rec)
+func curlSet(h *curlTestHost, on bool) {
+	h.refusal = ""
+	if !on {
+		h.refusal = curlTestReadOnlyRefusal
+	}
 }
 func curlAssertRefused(t *testing.T, resp response) {
 	t.Helper()
@@ -82,10 +91,10 @@ func TestCurlDiscoveryAndExecutionLiveHotCache(t *testing.T) {
 	t.Parallel()
 	for _, start := range []bool{false, true} {
 		t.Run(fmt.Sprint(start), func(t *testing.T) {
-			s, key, h, r := curlTestServer(t, start)
+			s, key, h, _ := curlTestServer(t, start)
 			ordinaryToolInventory(t, s)
 			for _, on := range []bool{start, true, false, true} {
-				curlSet(t, s, r, on)
+				curlSet(h, on)
 				if got := listToolNames(t, s)[curlTool]; got != on {
 					t.Fatalf("list=%v want %v", got, on)
 				}
@@ -134,17 +143,17 @@ func TestCurlTier2AndTrustedHello(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"curl_access":true}`), &hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello.CurlAccess {
-		t.Fatal("wire hello granted access")
+	if !reflect.DeepEqual(hello, wsdashboard.ProxyHello{}) {
+		t.Fatalf("wire hello kept the removed toggle: %+v", hello)
 	}
-	s, key, host, r := curlTestServer(t, false)
-	wired := NewServerWithOptions(ServerOptions{Root: s.root, Env: s.environ(), Conversation: s.conversation, RecordReader: r, CurlHost: host, CurlAccessReader: host, FileWrites: s.fileWrites})
+	s, key, h, r := curlTestServer(t, false)
+	wired := NewServerWithOptions(ServerOptions{Root: s.root, Env: s.environ(), Conversation: s.conversation, RecordReader: r, CurlHost: h, CurlAccessReader: h, FileWrites: s.fileWrites})
 	t.Cleanup(wired.Close)
-	if wired.curlHost != host || wired.curlAccessReader != host {
+	if wired.curlHost != h || wired.curlAccessReader != h {
 		t.Fatal("options did not wire independent host/reader seams")
 	}
 	// The hello's start-off snapshot is never a permanent discovery ceiling.
-	curlSet(t, s, r, true)
+	curlSet(h, true)
 	meta, ok := ToolCatalogMetadata(curlTool)
 	if !ok || meta.Tier != ToolTierOnDemand || shouldAutoInjectJSONFormat(curlTool) {
 		t.Fatalf("tier/format: %+v", meta)
@@ -155,20 +164,18 @@ func TestCurlTier2AndTrustedHello(t *testing.T) {
 	assertDocVisibility(t, s, key, curlTool, true)
 	// Warm both code-mode surfaces, revoke, and query the same key again.
 	_ = docList(t, s, key, nil)
-	curlSet(t, s, r, false)
+	curlSet(h, false)
 	assertDocVisibility(t, s, key, curlTool, false)
 	curlAssertRefused(t, runDo(t, s, key, `return ws.curl({url:"https://example.test/"});`))
 }
 
 func TestCurlRefusalBoundAuthorityAndKeyCannotElevate(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []string{"disabled", "child", "worker", "closed", "handed-off", "research-only", "companion-body", "companion-work", "rig-studio", "mini-assistant", "unbound", "missing-record", "no-host", "no-reader", "no-files", "runner-refusal", "read-only", "current-read-only", "current-revoked", "per-call-read-only", "per-call-revoked"} {
+	for _, tc := range []string{"child", "worker", "closed", "handed-off", "research-only", "companion-body", "companion-work", "rig-studio", "mini-assistant", "unbound", "missing-record", "no-host", "no-reader", "no-files", "runner-refusal", "read-only", "current-read-only", "current-revoked", "per-call-read-only", "per-call-revoked"} {
 		t.Run(tc, func(t *testing.T) {
 			s, key, h, r := curlTestServer(t, true)
 			rec, _ := r.RecordByReplyID(s.conversation)
 			switch tc {
-			case "disabled":
-				rec.CurlAccess = false
 			case "child":
 				rec.Parent = &wsagent.ParentRef{ReplyID: "parent"}
 			case "worker":
@@ -240,9 +247,9 @@ func TestCurlExplicitAllowlistsAndChildKeys(t *testing.T) {
 	curlAssertRefused(t, curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"}))
 	curlAssertRefused(t, runDo(t, s, key, `return ws.curl({url:"https://example.test/"});`))
 	assertDocVisibility(t, s, key, curlTool, false)
-	// An explicit allowlist cannot elevate a disabled lead either.
+	// An explicit allowlist cannot elevate a refused lead either.
 	s.env = newProcEnv(append(s.environ(), envAllowedTools+"=curl,doc,do"))
-	h.refusal = "disabled at runner"
+	h.refusal = "refused at runner"
 	curlAssertRefused(t, curlInvoke(t, s, key, map[string]any{"url": "https://example.test/"}))
 	if h.calls != 0 {
 		t.Fatal("key/allowlist bypassed gate")
@@ -287,16 +294,16 @@ func TestCurlStructuredInputAndNestedSchema(t *testing.T) {
 
 func TestCurlAuthorizationRechecksLiveAuthorityAndBoundIdentity(t *testing.T) {
 	t.Parallel()
-	s, key, h, r := curlTestServer(t, true)
+	s, key, h, _ := curlTestServer(t, true)
 	h.run = func(_ context.Context, session wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
-		if err := session.Authorize(); err != nil {
-			t.Fatal(err)
+		if err := session.Authorize(); err != nil || !session.ManagedAllowed() {
+			t.Fatalf("admitted lead: %v", err)
 		}
-		curlSet(t, s, r, false)
-		if err := session.Authorize(); err == nil {
-			t.Fatal("authorization cached grant")
+		curlSet(h, false)
+		if err := session.Authorize(); err == nil || session.ManagedAllowed() {
+			t.Fatal("authorization cached the live permission")
 		}
-		curlSet(t, s, r, true)
+		curlSet(h, true)
 		s.fileWrites.PerCallAuthority = func(bool) (wsfs.Authority, func()) { return "", func() {} }
 		if err := session.Authorize(); err == nil {
 			t.Fatal("authorization cached authority")
@@ -456,15 +463,15 @@ func TestCurlSlotGrantedReadsLiveBoundGrants(t *testing.T) {
 	// revokes grant visibility even while the grant list still names the slot.
 	setGrants(granted)
 	check(granted, true)
-	for _, tc := range []string{"disabled", "child", "closed", "runner-refusal", "read-only", "missing-record"} {
+	for _, tc := range []string{"child", "closed", "handed-off", "runner-refusal", "read-only", "missing-record"} {
 		rec, _ := r.RecordByReplyID("lead-curl")
 		switch tc {
-		case "disabled":
-			rec.CurlAccess = false
 		case "child":
 			rec.Parent = &wsagent.ParentRef{ReplyID: "parent"}
 		case "closed":
 			rec.ClosedAt = "closed"
+		case "handed-off":
+			rec.HandedOffAt = "handoff"
 		case "runner-refusal":
 			h.refusal = "live permission refused"
 		case "read-only":
@@ -473,13 +480,16 @@ func TestCurlSlotGrantedReadsLiveBoundGrants(t *testing.T) {
 			s.conversation = "missing"
 		}
 		r.Set(rec)
-		if session := h.session; session.Granted(granted) {
-			t.Fatalf("%s: grant survived a refused gate", tc)
+		if h.session.Granted(granted) || h.session.ManagedAllowed() {
+			t.Fatalf("%s: stored slots survived a refused gate", tc)
 		}
 		// Restore the admitted baseline for the next case.
 		s.conversation, h.refusal, s.fileWrites.CurrentAuthority = "lead-curl", "", nil
-		r.Set(wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude, CurlAccess: true, CurlSlotGrants: []string{granted}})
+		r.Set(wsagent.Record{ReplyID: "lead-curl", Lead: true, Backend: wsagent.BackendClaude, CurlSlotGrants: []string{granted}})
 		check(granted, true)
+		if !h.session.ManagedAllowed() {
+			t.Fatalf("%s: restored lead lost its stored slots", tc)
+		}
 	}
 	for _, id := range h.ids {
 		if id != "lead-curl" {
@@ -583,10 +593,10 @@ func TestCurlAuditSanitizedDirectAndDoSuccessFailure(t *testing.T) {
 
 func TestCurlDeniedAuditAndSideEffectFreePreflight(t *testing.T) {
 	t.Parallel()
-	s, key, h, r := curlTestServer(t, true)
+	s, key, h, _ := curlTestServer(t, true)
 	var events []wsaudit.Envelope
 	s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { events = append(events, ev); return nil })
-	curlSet(t, s, r, false)
+	curlSet(h, false)
 	req := doRequest(json.RawMessage("1"), curlTool, map[string]any{"session_key": key, "url": "https://example.test/", "body": "private"}, nil)
 	curlAssertRefused(t, s.preDispatchCheck(context.Background(), req))
 	if len(events) != 0 || h.calls != 0 {
@@ -603,9 +613,9 @@ func TestCurlDeniedAuditAndSideEffectFreePreflight(t *testing.T) {
 	events = nil
 	// Dynamic runtime revoke after a successful first step must not use the
 	// surface cached at preflight or the beginning of this script.
-	curlSet(t, s, r, true)
+	curlSet(h, true)
 	h.run = func(_ context.Context, _ wsdashboard.CurlSession, _ wsdashboard.CurlRequest) (wsdashboard.CurlResponse, wsdashboard.CurlAudit, error) {
-		curlSet(t, s, r, false)
+		curlSet(h, false)
 		return h.result, h.audit, nil
 	}
 	resp := runDo(t, s, key, `const target="https://example.test/"; ws.curl({url:target}); try {ws.curl({url:target});return false;} catch(e){return true;}`)
