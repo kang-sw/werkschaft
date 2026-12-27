@@ -118,6 +118,7 @@ func (d *Daemon) Handler() http.Handler {
 	d.registerCompanionPackRoutes(mux)
 	d.registerCatalogRoutes(mux)
 	d.registerSceneryPackRoutes(mux)
+	d.registerSceneryPlaceRoutes(mux)
 	d.registerExtensionRoutes(mux)
 	d.registerExtChatRoutes(mux)
 	d.registerComputerUseRoutes(mux)

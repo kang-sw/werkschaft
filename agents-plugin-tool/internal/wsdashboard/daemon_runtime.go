@@ -493,6 +493,9 @@ func (d *Daemon) Close() {
 			d.leadNudges.Close()
 		}
 		d.acks.close()
+		// Ends the searches and the reads of saved places, so that neither a
+		// waiting batch nor a slow reader holds up the HTTP drain.
+		d.closeSceneryPlaces()
 		setupMS := time.Since(phaseStart).Milliseconds()
 		phaseStart = time.Now()
 		// Shutdown closes the listener at once, so no new session or page
