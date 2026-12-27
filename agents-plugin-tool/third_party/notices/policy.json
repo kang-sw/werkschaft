@@ -206,6 +206,13 @@
   },
   "vendored": [
     {
+      "path": "agents-plugin-tool/internal/wsdashboard/NOTICE-earth-climate-v1.txt",
+      "component": "Earth climate table (earth-climate-v1): CRU TS v4.09 climate and Mapterhorn elevation data",
+      "spdx": "NOASSERTION",
+      "covers": "agents-plugin-tool/internal/wsdashboard/earth-climate-v1.bin.gz",
+      "note": "Data with mixed source terms. The CRU pages state different licences, and the CRU and regional elevation rights are unresolved and pending review."
+    },
+    {
       "path": "agents-plugin-tool/internal/wsdashboard/assets/lucide/LICENSE",
       "component": "Lucide icons (lucide-static)",
       "spdx": "ISC AND MIT",

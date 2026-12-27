@@ -65,7 +65,7 @@ func TestSceneryClimateResponses(t *testing.T) {
 		}
 		return body
 	}
-	packed, notice := read("earth-climate-v1.bin.gz"), read("earth-climate-v1.txt")
+	packed, notice := read("earth-climate-v1.bin.gz"), read("NOTICE-earth-climate-v1.txt")
 	zr, err := gzip.NewReader(bytes.NewReader(packed))
 	if err != nil {
 		t.Fatal(err)

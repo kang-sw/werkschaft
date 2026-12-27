@@ -28,7 +28,7 @@ const (
 //go:embed earth-climate-v1.bin.gz
 var sceneryClimateTable []byte
 
-//go:embed earth-climate-v1.txt
+//go:embed NOTICE-earth-climate-v1.txt
 var sceneryClimateNotice []byte
 
 var (
