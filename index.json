@@ -508,7 +508,14 @@
       }
     },
     "261226-feat-scenery-world-rounds-solver": {
-      "registered_at": "2026-12-26T12:36:10Z"
+      "registered_at": "2026-12-26T12:36:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "closed",
+        "touched_at": "2026-12-27T10:04:52Z"
+      }
     },
     "261226-feat-scenery-world-street-patterns": {
       "registered_at": "2026-12-26T12:36:15Z"
