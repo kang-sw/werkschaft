@@ -274,6 +274,22 @@ test("reload and full lifecycle installs bind fold sources to current worktree o
   assert.equal(live.root.querySelectorAll(".rs").length, 2);
 });
 
+test("foldedSessions names cold rows and their rows box without materializing them", () => {
+  const { doc, parses, R } = world();
+  const raw = '<div class="rws"><div class="wsbody"><div class="rsessions">' + row("a") +
+    '<div class="rended" data-k="arch"><div class="rsessions">' + row("b", "", "", "B", "archived") + '</div></div>' +
+    '<div class="rended" data-k="del"><div class="rsessions">' + row("c", "", "", "C", "ended") + '</div></div>' +
+    '</div></div></div>';
+  const root = parse(doc, raw), box = root.querySelector(".rsessions");
+  R.hoverUpdates(root);
+  parses.length = 0;
+  const found = Array.from(R.foldedSessions(root));
+  assert.deepEqual(found.map(s => s.rid), ["b", "c"], "a plain folder's folds are covered");
+  assert.ok(found.every(s => s.box === box));
+  assert.equal(parses.length, 0);
+  assert.equal(root.querySelector(".rended"), null);
+});
+
 // Inspect every value, including any template.content or detached subtree a
 // regression stores. Document queries alone cannot establish DOM residency.
 function assertColdValues(caches) {
