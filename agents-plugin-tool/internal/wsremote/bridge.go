@@ -139,6 +139,10 @@ type Bridge struct {
 	dirTimerWake                   chan struct{}
 	directoryImmediate             atomic.Bool
 	directoryStructural            atomic.Bool
+	connState                      atomic.Int32
+	nextRemoteGen                  atomic.Uint64
+	activeRemoteGen                atomic.Uint64
+	remoteHasCallback              atomic.Bool
 	pushJobs                       chan bridgePush
 	pushResults                    chan bridgePushResult
 	workers                        sync.WaitGroup
@@ -235,6 +239,19 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 func (b *Bridge) String() string   { return "Bridge{credentials redacted}" }
 func (b *Bridge) GoString() string { return b.String() }
 
+// ConnectionState returns the bridge's current remote transport state via an
+// atomic read without acquiring locks or scanning persistent stores.
+func (b *Bridge) ConnectionState() ConnectionState {
+	if b == nil {
+		return ConnDisconnected
+	}
+	return connectionStateFromInt32(b.connState.Load())
+}
+
+func (b *Bridge) setConnState(state ConnectionState) {
+	b.connState.Store(connectionStateToInt32(state))
+}
+
 func (b *Bridge) Start(ctx context.Context) error {
 	b.lifecycle.Lock()
 	defer b.lifecycle.Unlock()
@@ -300,6 +317,9 @@ func (b *Bridge) Close() error {
 		return nil
 	}
 	b.closed = true
+	b.activeRemoteGen.Store(0)
+	b.remoteHasCallback.Store(false)
+	b.setConnState(ConnDisconnected)
 	started = b.started
 	if b.cancel != nil {
 		b.cancel()
@@ -377,18 +397,32 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	var remote RemoteTransport
 	var relay *RelayHTTPClient
 	var err error
+	var candGen uint64
+	var sawStateCallback atomic.Bool
 	if c.TransportKind != TransportLocalOnly {
 		relay, err = NewRelayHTTPClient(c.RelayURL, c.HostID, c.HostToken, b.opts.HTTPClient)
 		if err != nil {
 			return err
 		}
 		key := bridgeWatermarkKey(c)
+		candGen = b.nextRemoteGen.Add(1)
 		remote, err = b.opts.RemoteFactory(RelayWSTransportOptions{RelayURL: c.RelayURL, HostID: c.HostID, HostToken: c.HostToken,
-			AfterSeq: func() uint64 { return b.opts.Store.Watermark(key) }, HTTPClient: b.opts.HTTPClient, Logf: b.opts.Logf})
+			AfterSeq: func() uint64 { return b.opts.Store.Watermark(key) },
+			OnStateChange: func(state ConnectionState) {
+				sawStateCallback.Store(true)
+				if b.activeRemoteGen.Load() == candGen {
+					b.remoteHasCallback.Store(true)
+					b.setConnState(state)
+				}
+			},
+			HTTPClient: b.opts.HTTPClient, Logf: b.opts.Logf})
 		if err != nil {
 			return err
 		}
 	}
+	b.activeRemoteGen.Store(0)
+	b.remoteHasCallback.Store(false)
+	b.setConnState(ConnDisconnected)
 	b.mu.Lock()
 	old := b.remote
 	b.remote, b.relay = nil, nil
@@ -405,9 +439,19 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	b.pairRecoveryAt = time.Time{}
 	b.retries = map[int64]bridgeRetry{}
 	if remote != nil {
+		b.remoteHasCallback.Store(false)
+		b.activeRemoteGen.Store(candGen)
 		if err = remote.Connect(b.ctx); err != nil {
+			b.activeRemoteGen.Store(0)
+			b.remoteHasCallback.Store(false)
+			b.setConnState(ConnDisconnected)
 			_ = remote.Close()
 			return err
+		}
+		if !sawStateCallback.Load() && b.activeRemoteGen.Load() == candGen {
+			if st := remote.Status().State; st != "" {
+				b.setConnState(st)
+			}
 		}
 	}
 	b.mu.Lock()
@@ -476,6 +520,9 @@ func (b *Bridge) run() {
 			if ok {
 				b.accountRemoteEvent(ev)
 			} else {
+				b.activeRemoteGen.Store(0)
+				b.remoteHasCallback.Store(false)
+				b.setConnState(ConnDisconnected)
 				b.mu.Lock()
 				b.remote = nil
 				b.online = map[string]bool{}
