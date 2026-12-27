@@ -701,7 +701,14 @@
       "registered_at": "2026-12-26T17:14:10Z"
     },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
-      "registered_at": "2026-12-27T01:05:11Z"
+      "registered_at": "2026-12-27T01:05:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T06:14:40Z"
+      }
     },
     "261227-feat-ws-prepare-progressive-unlock-and-proactive-core": {
       "registered_at": "2026-12-27T02:59:59Z"
