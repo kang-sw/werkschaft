@@ -521,7 +521,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T04:11:12Z"
+        "touched_at": "2026-12-27T04:12:37Z",
+        "impl": {
+          "branch": "impl/develop/film-spry-study"
+        }
       }
     },
     "261226-refactor-daemon-steady-ram-darwin-watcher-and-gogc": {
