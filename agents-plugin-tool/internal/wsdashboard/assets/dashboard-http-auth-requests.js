@@ -258,6 +258,7 @@
     function closePop(refocus) {
       var P = S.pop;
       if (!P) return;
+      win.WsInfoTip.dismiss(P.el);
       S.pop = null;
       if (P.el.parentNode) P.el.parentNode.removeChild(P.el);
       badge();
@@ -284,6 +285,7 @@
       }
       P.sig = sig;
       var focusedAct = doc.activeElement && P.list.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-hq-key") : "";
+      win.WsInfoTip.dismiss(P.list);
       P.list.textContent = "";
       P.ages = {};
       S.list.forEach(function (r) { P.list.appendChild(card(r)); });
@@ -312,7 +314,8 @@
         hb.setAttribute("aria-hidden", "true");
       }
       putRequester(put(who, mk("span", "d-hq-who-name")), r.requester);
-      who.title = tr("js.http_auth.requests.card.lead");
+      who.setAttribute("role", "group");
+      who.setAttribute("aria-label", tr("js.http_auth.requests.card.lead"));
       if (mut) put(hd, mk("span", "d-hq-pill d-hq-fail", tr("js.http_auth.requests.card.mutation_pill")));
       if (t && t.scheme === "http") put(hd, mk("span", "d-hq-pill d-hq-warn", tr("js.http_auth.requests.card.lan")));
       put(hd, mk("span", "d-hq-pill d-hq-warn d-hq-dot", tr("js.http_auth.requests.card.pending")));
@@ -321,7 +324,6 @@
 
       var row = put(c, mk("div", "d-hq-target"));
       var code = put(row, mk("code", "d-hq-url"));
-      code.title = x.target_url || "";
       if (t) {
         put(code, mk("span", t.scheme === "http" ? "d-hq-scheme d-hq-http" : "d-hq-scheme", t.scheme + "://"));
         put(code, mk("span", "", t.host + t.path));
@@ -333,7 +335,12 @@
       put(meta, mk("span", "d-hq-pill", methodLabel(x.auth_method)));
       var inj = injection(x);
       if (inj && !M.isOAuth(x.auth_method)) put(meta, mk("code", "d-hq-chip", inj));
-      put(meta, mk("span", "d-hq-pill d-hq-tech", tr(x.visibility === "default-shared" ? "js.http_auth.requests.card.shared" : "js.http_auth.requests.card.explicit")));
+      var shared = x.visibility === "default-shared";
+      var access = tr(shared ? "js.http_auth.requests.card.shared" : "js.http_auth.requests.card.explicit");
+      // Older English tables include the wire value in the proposal label.
+      if (access.includes("default-shared")) access = tr("js.http_auth.modal.vis.shared");
+      put(meta, mk("span", "d-hq-pill " + (shared ? "d-hq-fail" : "d-hq-tech"), access));
+      put(meta, win.WsInfoTip.create(doc, tr(shared ? "js.http_auth.modal.vis.shared_sub" : "js.http_auth.modal.vis.explicit_sub"), access).el);
       if (mut) put(c, mk("p", "d-hq-mut", tr("js.http_auth.requests.card.mutation_target", x.target_slot_id)));
 
       var why = put(c, mk("p", "d-hq-reason"));
@@ -353,6 +360,7 @@
         if (!e || !e.isTrusted) return;
         var open = env.open();
         if (!open) { S.errors[r.id] = "unavailable"; drawPop(); return; }
+        win.WsInfoTip.dismiss(c);
         open({request_id: r.id, entry: "lead"});
       }));
       review.setAttribute("data-hq-key", "review:" + r.id);

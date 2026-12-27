@@ -168,7 +168,7 @@ test('composer binds shared whiteboard state, trigger summary, storage, and pane
   assert.equal(dom.trigger.getAttribute('data-wbonly'), '0');
   assert.equal(dom.root.hasAttribute('data-wb-only'), false);
   assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-a'), null);
-  assert.equal(dom.trigger.title, 'js.controls.trigger · js.controls.whiteboard js.dc.off');
+  assert.equal(dom.trigger.getAttribute('aria-label'), 'js.controls.trigger · js.controls.whiteboard js.dc.off');
   const badge = dom.trigger.querySelector('.d-sc-trigger-count');
   assert.ok(badge);
   assert.equal(badge.hidden, true);
@@ -178,8 +178,8 @@ test('composer binds shared whiteboard state, trigger summary, storage, and pane
   await flush();
   assert.equal(badge.hidden, false);
   assert.equal(badge.textContent, 'js.controls.count(1)');
-  assert.equal(dom.trigger.title, 'js.controls.trigger · js.controls.whiteboard js.dc.off · js.controls.count(1)');
-  assert.equal(dom.trigger.getAttribute('aria-label'), dom.trigger.title);
+  assert.equal(dom.trigger.getAttribute('aria-label'), 'js.controls.trigger · js.controls.whiteboard js.dc.off · js.controls.count(1)');
+  assert.equal(dom.trigger.hasAttribute('title'), false);
 
   const baseline = {
     doc: dom.document.listenerCount(),
@@ -539,7 +539,7 @@ test('panel discovery and settings write individual routes and update shared sta
 
   // Plugins expand and toggle grants.
   rowIn(pop, 'extChat').click();
-  const pluginList = rowIn(pop, 'extChat').parentNode.querySelector('.d-sc-sub[role="group"]');
+  const pluginList = rowIn(pop, 'extChat').parentNode.parentNode.querySelector('.d-sc-sub[role="group"]');
   assert.equal(pluginList.hidden, false);
   const p2 = pluginList.querySelector('[data-plugin-id="p2"]');
   p2.click();
@@ -633,10 +633,10 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   assert.equal(bands.length, 4);
   assert.deepEqual(bands.map((band: any) => band.querySelector('.d-sc-badge').getAttribute('data-restart')), pending);
   const stops = pop.querySelectorAll('[data-stop]');
-  assert.deepEqual(stops.map((stop: any) => stop.getAttribute('data-stop')), pending);
+  assert.deepEqual(stops.map((stop: any) => stop.getAttribute('data-stop')), [pending[0]]);
   for (const stop of stops) {
     assert.equal(stop.getAttribute('data-safe'), '0');
-    assert.equal(stop.title, 'js.dc.stop_now · js.hold.hint');
+    assert.equal(stop.textContent, 'js.dc.stop_now · js.hold.hint');
     assert.equal(stop.disabled, false);
   }
 
@@ -672,10 +672,10 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   safeControl.sync({ ...safeEnv.dom.agent });
   await flush();
   const safePop = await openPanel(safeEnv.dom);
-  const safeStop = rowIn(safePop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  const safeStop = rowIn(safePop, 'dashboardControl').parentNode.nextElementSibling.querySelector('[data-stop]');
   assert.ok(safeStop);
   assert.equal(safeStop.getAttribute('data-safe'), '1');
-  assert.equal(safeStop.title, 'js.dc.stop_now');
+  assert.equal(safeStop.textContent, 'js.dc.stop_now');
   safeStop.click();
   await flush();
   const [safePost] = postCalls(safeEnv.dom, '/agents/live-e2/stop');
@@ -700,16 +700,16 @@ test('stop buttons send held and safe_only bodies and mark holds on refusal', as
   refused.sync({ ...refusedEnv.dom.agent });
   await flush();
   const refusedPop = await openPanel(refusedEnv.dom);
-  const refusedStop = rowIn(refusedPop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  const refusedStop = rowIn(refusedPop, 'dashboardControl').parentNode.nextElementSibling.querySelector('[data-stop]');
   assert.ok(refusedStop);
   refusedStop.click();
   await flush();
   assert.deepEqual(postCalls(refusedEnv.dom, '/agents/live-e3/stop')[0].body, { safe_only: true });
   assert.deepEqual(refusedEnv.hookState.markHold, [true]);
   assert.equal(refusedEnv.hookState.refresh, 2);
-  const retryStop = rowIn(refusedPop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  const retryStop = rowIn(refusedPop, 'dashboardControl').parentNode.nextElementSibling.querySelector('[data-stop]');
   assert.equal(retryStop.getAttribute('data-safe'), '0');
-  assert.equal(retryStop.title, 'js.dc.stop_now · js.hold.hint');
+  assert.equal(retryStop.textContent, 'js.dc.stop_now · js.hold.hint');
   assert.equal(refusedPop.querySelector('.d-sc-notice').textContent, 'js.hold.hint');
 });
 
@@ -729,7 +729,7 @@ test('live owner reconciles revision/SSE races, stale callbacks, and rollback', 
   const pop = await openPanel(dom);
   const snapshot = () => ({
     trigger: dom.trigger.getAttribute('data-wbonly'),
-    title: dom.trigger.title,
+    title: dom.trigger.getAttribute('aria-label'),
     root: dom.root.hasAttribute('data-wb-only'),
     storage: dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-f'),
   });
@@ -815,7 +815,7 @@ test('live owner reconciles revision/SSE races, stale callbacks, and rollback', 
   await flush();
   assert.equal(control.on(), true, 'failure rolls back to confirmed true');
   assert.deepEqual(hookState.warn, ['conversation closed']);
-  assert.equal(rowIn(pop, 'whiteboardOnly').parentNode.parentNode.parentNode.querySelector('.d-sc-notice').textContent, 'conversation closed');
+  assert.equal(pop.querySelector('.d-sc-notice').textContent, 'conversation closed');
 
   // A pending callback after destroy must not touch state or DOM.
   pointer(dom, rowIn(pop, 'whiteboardOnly'), 'pointerdown');
@@ -939,7 +939,7 @@ test('curlAccess requires strict SupportHarness.curl_access === true across disc
   const pop1 = await openPanel(stale.dom);
   assert.equal(rowIn(pop1, 'curlAccess').getAttribute('aria-checked'), 'true');
   assert.equal(rowIn(pop1, 'curlAccess').disabled, true, 'missing curl_access capability disables toggle');
-  assert.equal(rowIn(pop1, 'curlAccess').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(rowIn(pop1, 'curlAccess').parentNode.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
   ownerFor('live-curl-stale').change('curlAccess', false, tr);
   await flush();
   assert.equal(postCalls(stale.dom, '/agents/live-curl-stale/settings').length, 0, 'unsupported change refuses write');

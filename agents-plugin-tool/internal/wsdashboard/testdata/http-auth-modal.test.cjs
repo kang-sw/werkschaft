@@ -80,7 +80,7 @@ class FakeNode {
 }
 
 function makeDoc() {
-  const doc = { activeElement: null };
+  const doc = { activeElement: null, defaultView: { WsInfoTip: require('../../../frontend/src/lib/info-tooltip.ts').infoTip } };
   doc.createElement = (tag) => new FakeNode(doc, tag);
   doc.createTextNode = (text) => new FakeNode(doc, '', text);
   doc.body = new FakeNode(doc, 'body');

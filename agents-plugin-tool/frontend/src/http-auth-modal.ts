@@ -799,6 +799,7 @@ type Child = Node | string | null | undefined | false | Child[];
 
 export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   const doc = env.doc;
+  const tips = doc.defaultView!.WsInfoTip;
   const T = (key: string, ...args: unknown[]) => env.t(key, ...args);
   let st: HTTPAuthState | null = null;
   let opts: HTTPAuthOpenOptions = {};
@@ -827,6 +828,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         else n.setAttribute(k, v === true ? "" : String(v));
       }
     }
+    if (pendingRefocus && attrs?.["data-ha"] === pendingRefocus && !attrs.disabled) els.focus = n;
     append(n, kids);
     return n;
   }
@@ -837,7 +839,17 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       else n.appendChild(typeof k === "string" ? doc.createTextNode(k) : k);
     }
   }
+  function help(label: string, text: string): HTMLElement {
+    return tips.create(doc, text, label).el;
+  }
+  function unmount() {
+    if (!root) return;
+    tips.dismiss(root);
+    root.parentNode?.removeChild(root);
+    root = null;
+  }
   function clear(n: Node) {
+    tips.dismiss(n);
     while (n.firstChild) n.removeChild(n.firstChild);
   }
 
@@ -939,8 +951,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       void api("POST", "/oauth/cancel", { flow_id: cur.forge.flow.flow_id });
     }
     wipeSecrets();
-    if (root && root.parentNode) root.parentNode.removeChild(root);
-    root = null;
+    unmount();
     els = {};
     st = null;
   }
@@ -1031,6 +1042,13 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const scrim = h("div", { class: "d-ha-scrim", "data-ws-dom-exclude": "1" });
     const modal = h("div", { class: "d-ha-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "d-ha-m-title", "data-ws-dom-exclude": "1", tabIndex: -1 });
     scrim.appendChild(modal);
+    // Native checkbox/radio activation can emit trusted change events even
+    // for a scripted click. Cancel that activation before change is dispatched.
+    scrim.addEventListener("click", e => {
+      if (!e.isTrusted && (e.target as Element).matches('input[type="checkbox"], input[type="radio"], label, label *')) {
+        e.preventDefault();
+      }
+    }, true);
     scrim.addEventListener("keydown", (e: Event) => {
       if ((e as KeyboardEvent).key === "Escape") {
         e.preventDefault();
@@ -1041,7 +1059,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   }
 
   function renderFailure(code: string) {
-    if (root && root.parentNode) root.parentNode.removeChild(root);
+    unmount();
     const { scrim, modal } = scrimShell();
     append(modal, [
       h("div", { class: "d-ha-m-hd" }, h("h3", { id: "d-ha-m-title", text: T("js.http_auth.modal.title.error") }), h("span", { class: "d-ha-sp" }), closeX()),
@@ -1059,7 +1077,6 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     return h("button", {
       class: "d-ha-x", type: "button", "data-ha": "close",
       "aria-label": T(lead ? "js.http_auth.modal.close_pending" : "js.http_auth.modal.close"),
-      title: T(lead ? "js.http_auth.modal.close_pending" : "js.http_auth.modal.close"),
       onclick: () => close(),
     }, "×");
   }
@@ -1118,9 +1135,11 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       field.appendChild(inp);
       return field;
     }
+    // A redraw creates a new, unpressed reveal button for the retained input.
+    inp.type = "password";
     const el = inp;
     const eye = h("button", {
-      class: "d-ha-ibtn", type: "button", "aria-pressed": "false", "aria-label": T("js.http_auth.modal.secret.reveal"), title: T("js.http_auth.modal.secret.reveal"),
+      class: "d-ha-ibtn", type: "button", "aria-pressed": "false", "aria-label": T("js.http_auth.modal.secret.reveal"),
       onclick: trusted(() => {
         const show = el.type === "password";
         el.type = show ? "text" : "password";
@@ -1133,7 +1152,6 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
 
   function textField(labelKey: string, value: string, set: (v: string) => void, o: { placeholder?: string; readOnly?: boolean; optKey?: string; ha?: string } = {}): HTMLElement {
     const inp = h("input", { class: "d-ha-inp mono", value, readOnly: !!o.readOnly, spellcheck: "false", "aria-label": T(labelKey), placeholder: o.placeholder || "", "data-ha": o.ha || null }) as HTMLInputElement;
-    if (o.ha) els["in:" + o.ha] = inp;
     inp.addEventListener("input", (e: Event) => {
       if (!e || e.isTrusted !== true) {
         inp.value = value;
@@ -1169,9 +1187,8 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   function render(refocus?: string) {
     const s = st;
     if (!s) return;
-    const first = !root;
-    pendingRefocus = refocus || "";
-    if (root && root.parentNode) root.parentNode.removeChild(root);
+    pendingRefocus = refocus || doc.activeElement?.getAttribute("data-ha") || "";
+    unmount();
     const { scrim, modal } = scrimShell();
     els = { scrim, modal };
     const lead = isLead(s);
@@ -1187,18 +1204,16 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       renderDone(s, body);
       modal.appendChild(body);
       modal.appendChild(h("div", { class: "d-ha-m-ft" }, h("span", { class: "why" }), h("button", { class: "d-ha-btn pri", type: "button", "data-ha": "done-close", onclick: () => close(), text: T("js.http_auth.modal.close") })));
-      mount(scrim, first);
+      mount(scrim);
       return;
     }
     if (lead && s.request && s.request.save_interrupted) {
       body.appendChild(note("warn", [h("b", { text: T("js.http_auth.modal.interrupted.title") }), " ", T("js.http_auth.modal.interrupted.body")]));
     }
-    if (s.mode === "lead-mutation") body.appendChild(mutationSection(s));
     els.lock = h("section", { class: "d-ha-lock", "aria-label": T("js.http_auth.modal.lock.aria") });
     body.appendChild(els.lock);
     if (lead && s.request) {
       body.appendChild(h("p", { class: "d-ha-reason" }, h("span", { class: "q", text: T("js.http_auth.modal.reason") }), h("span", { class: "txt", text: s.request.recipe.reason || "—" })));
-      body.appendChild(h("div", { class: "d-ha-hint", text: T("js.http_auth.modal.lead_locked_hint") }));
     } else if (s.method !== "forge") {
       body.appendChild(targetSection(s));
     } else if (s.mode === "user-new" || s.mode === "user-edit") {
@@ -1212,29 +1227,31 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         refresh();
       }, "optin"), h("span", { text: T("js.http_auth.modal.optin.check") })));
     body.appendChild(els.optin);
-    body.appendChild(methodSection(s));
+    const credentials = methodSection(s);
     els.fields = h("div", { class: "d-ha-fields" });
     buildFields(s, els.fields);
-    body.appendChild(els.fields);
+    credentials.appendChild(els.fields);
+    body.appendChild(credentials);
     body.appendChild(visibilitySection(s));
+    if (s.mode === "lead-mutation") body.appendChild(mutationSection(s));
+    if (s.mode === "user-edit") {
+      els.diffTbl = h("div", { class: "d-ha-diff-tbl", role: "table", "aria-label": T("js.http_auth.modal.diff.aria") });
+      els.editDiff = h("section", { class: "d-ha-diff", hidden: true }, els.diffTbl);
+      body.appendChild(els.editDiff);
+    }
     modal.appendChild(body);
     modal.appendChild(footer(s));
     modal.appendChild(h("div", { class: "d-ha-foot-trust", text: T("js.http_auth.modal.trust_footer") }));
-    mount(scrim, first);
+    mount(scrim);
   }
 
-  function mount(scrim: HTMLElement, first: boolean) {
+  function mount(scrim: HTMLElement) {
     root = scrim;
     mountRoot().appendChild(scrim);
     refresh();
-    const again = pendingRefocus ? els["in:" + pendingRefocus] : undefined;
+    if (scrim !== root) return;
     pendingRefocus = "";
-    if (again) {
-      els.focus = again;
-      focusModal();
-    } else if (first) {
-      focusModal();
-    }
+    focusModal();
   }
 
   function renderDone(s: HTTPAuthState, body: HTMLElement) {
@@ -1286,7 +1303,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       els.diffTbl,
       h("div", { class: "d-ha-diff-confirm" },
         h("label", { class: "d-ha-chk" }, ack, h("span", { text: T("js.http_auth.modal.mut.ack") })),
-        h("div", { class: "sub", style: s.mut.ack ? null : "opacity:.5" },
+        h("div", { class: "sub" },
           h("label", { class: "d-ha-chk" }, rNew, h("span", null, h("b", { text: T("js.http_auth.modal.mut.new") }), " ", T("js.http_auth.modal.mut.new_hint"))),
           h("label", { class: "d-ha-chk" }, rKeep, els.keepLbl),
           els.reuseWrap)));
@@ -1299,7 +1316,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }, { placeholder: "https://api.example.com/v1", ha: "url", readOnly: interactiveEdit(s) });
     els.url = url.lastChild as HTMLElement;
     return h("section", { class: "d-ha-sec" },
-      h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.target.section") }), h("span", { class: "d-ha-hint", text: T("js.http_auth.modal.target.hint") })),
+      h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.target.section") }), help(T("js.http_auth.modal.target.section"), T("js.http_auth.modal.target.hint"))),
       url,
       h("div", { class: "d-ha-grid2" },
         textField("js.http_auth.modal.slot.name", s.slot, (v) => {
@@ -1329,18 +1346,21 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       const disabled = leadForge || (lockedEdit && key !== "forge") || s.settled;
       box.appendChild(h("button", {
         class: "d-ha-method", type: "button", role: "radio", "aria-checked": String(s.method === key), disabled,
-        title: leadForge ? T("js.http_auth.modal.method.forge_lead_disabled") : null, "data-ha": "method-" + key,
+        "data-ha": "method-" + key,
         onclick: trusted(() => {
           s.method = key;
           if (key === "forge" && s.mode === "user-new" && !s.slot) s.slot = s.forge.provider;
           render();
         }),
-      }, h("b", null, T(methodLabelKey(key)), isLead(s) && s.proposedMethod === key ? h("span", { class: "req", text: " · " + T("js.http_auth.modal.method.requested") }) : null),
-      h("span", { text: T(METHOD_SUB_KEYS[key] || "js.http_auth.modal.method.unknown") })));
+      }, h("b", null, T(methodLabelKey(key)), isLead(s) && s.proposedMethod === key ? h("span", { class: "req", text: " · " + T("js.http_auth.modal.method.requested") }) : null)));
     }
-    return h("section", { class: "d-ha-sec" },
-      h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.method.section") }), h("span", { class: "d-ha-sp" }),
-        h("span", { class: "d-ha-hint", text: isLead(s) ? T("js.http_auth.modal.method.lead_hint") : s.forcedReplace ? T("js.http_auth.modal.method.forced_hint") : "" })),
+    const hints = METHOD_KEYS.map(key => T(methodLabelKey(key)) + " · " + T(METHOD_SUB_KEYS[key]!));
+    if (isLead(s)) hints.push(T("js.http_auth.modal.method.forge_lead_disabled"));
+    const label = T("js.http_auth.modal.method.section");
+    return h("section", { class: "d-ha-sec d-ha-credentials" },
+      h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: label }), help(label, hints.join("\n")),
+        isLead(s) ? h("span", { class: "d-ha-hint", text: T("js.http_auth.modal.method.lead_hint") }) : null,
+        s.forcedReplace ? h("span", { class: "d-ha-change", text: T("js.http_auth.modal.method.forced_hint") }) : null),
       box);
   }
 
@@ -1421,7 +1441,6 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const tabs = h("div", { class: "d-ha-seg", role: "tablist", "aria-label": T("js.http_auth.modal.forge.tabs") },
       h("button", {
         type: "button", role: "tab", "aria-selected": String(o.tab === "browser"), disabled: blocked || busyFlow || (edit && !interactiveEdit(s)), "data-ha": "tab-browser",
-        title: blocked ? T("js.http_auth.modal.forge.github_unconfigured") : null,
         onclick: trusted(() => {
           o.tab = "browser";
           render();
@@ -1625,17 +1644,20 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       ["explicit-grant", "js.http_auth.modal.vis.explicit", "js.http_auth.modal.vis.explicit_sub"],
     ];
     for (const [v, label, sub] of opts2) {
-      vis.appendChild(h("button", {
+      vis.appendChild(h("div", { class: "d-ha-option" }, h("button", {
         type: "button", role: "radio", "aria-checked": String(s.visibility === v), "data-ha": "vis-" + v, disabled: s.settled,
         onclick: trusted(() => {
           s.visibility = v;
           if (v !== "explicit-grant") s.grantSession = false;
           render();
         }),
-      }, h("b", null, T(label), h("code", { class: "d-ha-hint", text: v })), h("span", { text: T(sub) })));
+      }, T(label)), help(T(label), T(sub))));
     }
     const sec = h("section", { class: "d-ha-sec" }, h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.vis.section") })), vis);
-    if (isLead(s) && s.visibility === "default-shared") sec.appendChild(note("warn", [T("js.http_auth.modal.vis.lead_shared_warn")]));
+    if (s.visibility === "default-shared") {
+      const proposed = isLead(s) && s.request?.recipe.visibility === "default-shared";
+      sec.appendChild(note("fail", [T(proposed ? "js.http_auth.modal.vis.lead_shared_warn" : "js.http_auth.modal.vis.shared_sub")]));
+    }
     if (s.mode === "lead-new" && s.visibility === "explicit-grant" && s.request) {
       sec.appendChild(h("label", { class: "d-ha-chk" }, checkbox(s.grantSession, (v) => {
         s.grantSession = v;
@@ -1655,7 +1677,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         onclick: trusted(() => void reject()),
         text: T(s.mode === "lead-mutation" ? "js.http_auth.modal.reject_recommended" : "js.http_auth.modal.reject"),
       }));
-      ft.appendChild(h("button", { class: "d-ha-btn d-ha-ghost", type: "button", "data-ha": "later", title: T("js.http_auth.modal.close_pending"), onclick: () => close(), text: T("js.http_auth.modal.later") }));
+      ft.appendChild(h("button", { class: "d-ha-btn d-ha-ghost", type: "button", "data-ha": "later", onclick: () => close(), text: T("js.http_auth.modal.later") }));
     } else {
       ft.appendChild(h("button", { class: "d-ha-btn d-ha-ghost", type: "button", "data-ha": "cancel", onclick: () => close(), text: T("js.http_auth.modal.cancel") }));
     }
@@ -1699,10 +1721,12 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       append(els.map, m ? [T("js.http_auth.modal.forge.map", s.forge.host), " ", h("code", { text: m.target_url }), " · api_host ", h("code", { text: m.api_host })] : [T("js.http_auth.modal.forge.map_empty")]);
     }
     if (els.flow) flowSection(s, els.flow);
-    if (s.mode === "lead-mutation") renderDiff(s, p);
+    if (els.diffTbl) renderDiff(s, p);
     const b = blockers(s, p, filledSecrets());
     const save = els.save;
     if (save) {
+      const danger = s.mode === "lead-mutation" || !!(els.editDiff && !els.editDiff.hidden);
+      save.className = "d-ha-btn " + (danger ? "danger" : "pri");
       (save as HTMLButtonElement).disabled = s.busy || b.length > 0;
       save.textContent = T(s.busy ? "js.http_auth.modal.saving" : s.mode === "lead-mutation" ? "js.http_auth.modal.save_mutation" : s.mode === "user-edit" ? "js.http_auth.modal.save_edit" : isLead(s) ? "js.http_auth.modal.save_lead" : "js.http_auth.modal.save");
     }
@@ -1740,13 +1764,14 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     if (s.existing && s.existing.id) append(kv, [h("span", { text: T("js.http_auth.modal.lock.slot_id") }), h("code", { text: s.existing.id })]);
     if (isLead(s) && s.request) append(kv, [h("span", { text: T("js.http_auth.modal.lock.requester") }), h("span", null, requesterIdentity())]);
     lock.appendChild(kv);
-    const guards = h("div", { class: "d-ha-guards" },
-      h("span", { class: "d-ha-pill", text: T("js.http_auth.modal.guard.no_redirect") }),
-      h("span", { class: "d-ha-pill", text: T("js.http_auth.modal.guard.exact_scope") }),
-      h("span", { class: "d-ha-pill", text: T("js.http_auth.modal.guard.conflict") }));
+    const guards = h("div", { class: "d-ha-guards" });
+    const head = lock.firstChild!;
+    const policy = [T("js.http_auth.modal.guard.no_redirect"), T("js.http_auth.modal.guard.exact_scope"), T("js.http_auth.modal.guard.conflict")];
+    if (isLead(s)) policy.push(T("js.http_auth.modal.lead_locked_hint"));
+    head.appendChild(help(T("js.http_auth.modal.lock.aria"), policy.join("\n")));
     if (cls.code === "http_private") guards.appendChild(h("span", { class: "d-ha-pill warn", text: T(s.httpOptin ? "js.http_auth.modal.guard.plaintext_ok" : "js.http_auth.modal.guard.plaintext") }));
     if (p.auth_method === "query") guards.appendChild(h("span", { class: "d-ha-pill pri", text: T("js.http_auth.modal.guard.query_mask") }));
-    lock.appendChild(guards);
+    if (guards.firstChild) lock.appendChild(guards);
   }
 
   // diffCell shows method and visibility by their labels; diffRows compares
@@ -1772,7 +1797,23 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       h("div", { class: "h", role: "columnheader", text: T("js.http_auth.modal.diff.current") }),
       h("div", { class: "h", role: "columnheader", text: T("js.http_auth.modal.diff.proposed") }),
     ]);
-    for (const r of diffRows(s, p)) {
+    const rows = diffRows(s, p);
+    const ex = s.existing;
+    function change(label: string, old: string, now: string) {
+      if (old !== now) rows.push({ label, old: old || "—", now: now || "—", changed: true });
+    }
+    change("js.http_auth.modal.field.client_id", ex.client_id || "", p.client_id || "");
+    const scopes = forgeBrowser(s) ? s.forge.flow?.scopes ?? s.forge.scopes : p.scopes;
+    change("js.http_auth.modal.field.scopes", (ex.scopes || []).join(", "), (scopes || []).join(", "));
+    if (needsNewSecret(s) || oauthSave(s)) {
+      change("js.http_auth.modal.field.secret", T("js.http_auth.modal.secret.stored"), T("js.http_auth.modal.secret.replace"));
+    }
+    if (els.editDiff) {
+      els.editDiff.hidden = !rows.some(r => r.changed);
+      if (els.editDiff.hidden) return;
+    }
+    for (const r of rows) {
+      if (els.editDiff && !r.changed) continue;
       append(tbl, [h("div", { class: "f", text: r.literal ? r.label : T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, diffCell(r.label, r.old)), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, diffCell(r.label, r.now))]);
     }
     const allowed = keepAllowed(s, p);

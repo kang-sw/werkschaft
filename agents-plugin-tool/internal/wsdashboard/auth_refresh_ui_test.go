@@ -478,6 +478,8 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 			return el;
 		};
 		var lmenuHide = function () {};
+		var rpIds = 0;
+		var rpId = function () { return "rpop-" + (++rpIds); };
 		var rpPop = function () { return doc.createElement("div"); };
 		var railPopBtn = function () { return openerBtn; };
 		var railArchiveTarget = function (id, st, inRow) {

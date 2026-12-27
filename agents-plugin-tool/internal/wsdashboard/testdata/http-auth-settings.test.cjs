@@ -33,6 +33,8 @@ function harness(routes, extra) {
   const doc = makeDoc();
   const win = makeWin();
   win.WsHTTPAuthModal = Modal;
+  win.document = doc;
+  win.WsInfoTip = require('../../../frontend/src/lib/info-tooltip.ts').infoTip;
   const calls = [];
   const fetch = async (url, init) => {
     const method = (init && init.method) || 'GET';
@@ -139,7 +141,13 @@ test('rows show the full target, the API host, and slots that share a scope', as
   const row = (id) => h.q('[data-slot-id="' + id + '"]');
   assert.equal(row('a').querySelector('.hs-host').textContent, 'https://api.github.com/');
   assert.match(row('a').textContent, /git host github\.com → api\.github\.com/);
-  for (const id of ['a', 'b']) assert.match(row(id).querySelector('[data-hs-same="2"]').textContent, /default, bot/);
+  for (const id of ['a', 'b']) {
+    const badge = row(id).querySelector('[data-hs-same="2"]');
+    assert.equal(badge.textContent, EN['js.http_auth.store.overlap'].replace('{0}', '2'));
+    assert.ok(badge.parentNode.querySelector('[role="tooltip"]').textContent.includes(EN['js.http_auth.store.overlap_help']));
+    assert.match(badge.parentNode.querySelector('[role="tooltip"]').textContent, /default, bot/);
+    assert.ok(badge.parentNode.querySelector('button.lmenu-q'));
+  }
   for (const id of ['c', 'd']) assert.equal(row(id).querySelector('[data-hs-same]'), null, 'sibling paths do not share a scope');
 });
 

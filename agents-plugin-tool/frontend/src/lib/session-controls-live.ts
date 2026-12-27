@@ -777,8 +777,8 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
     if (badge && badge.hidden !== !count) badge.hidden = !count;
     const title = [tr("js.controls.trigger"), tr("js.controls.whiteboard") + " " + tr(on ? "js.dc.on" : "js.dc.off"), label]
       .filter(Boolean).join(" · ");
-    if (trigger.title !== title) {
-      trigger.title = title;
+    if (trigger.hasAttribute("title")) trigger.removeAttribute("title");
+    if (trigger.getAttribute("aria-label") !== title) {
       trigger.setAttribute("aria-label", title);
     }
   });

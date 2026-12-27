@@ -411,16 +411,86 @@ async function workflowCase(frame, S, tap, holdMode) {
       await frame.locator('#session-controls-popover [data-control="convHistory"]:not([disabled])').waitFor();
       return panel;
     }
+    const checkedWidths = new Set();
+    async function fitsViewport(locator) {
+      const fit = await locator.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
+          r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
+      });
+      assert.ok(fit, String(locator) + ' fits the viewport without horizontal overflow');
+    }
+    async function checkHelp(pop) {
+      assert.equal(await pop.locator('button button, [title], [aria-description]').count(), 0);
+      const toggle = pop.locator('[data-control="dashboardControl"]');
+      const row = toggle.locator('..');
+      const q = row.locator('.lmenu-q'), tip = row.locator('[role="tooltip"]');
+      assert.equal(await q.getAttribute('aria-describedby'), await tip.getAttribute('id'));
+      await q.hover();
+      await tip.waitFor();
+      await fitsViewport(tip);
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'hidden' });
+      assert.ok(await pop.isVisible());
+      await page.mouse.move(0, 0);
+      await toggle.focus();
+      await page.keyboard.press('Shift+Tab');
+      await tip.waitFor();
+      assert.ok(await q.evaluate(el => el.matches(':focus-visible')));
+      await q.click();
+      await page.mouse.move(0, 0);
+      await fitsViewport(tip);
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'hidden' });
+      assert.ok(await pop.isVisible());
+    }
     async function openRail() {
+      const width = page.viewportSize().width;
+      const audit = !checkedWidths.has(width);
+      const issues = [];
+      const onConsole = msg => { if (msg.type() === 'error') issues.push(msg.text()); };
+      const onError = err => issues.push(err.message);
+      if (audit) {
+        page.on('console', onConsole);
+        page.on('pageerror', onError);
+      }
       if (!(await page.locator('html').evaluate(el => el.classList.contains('rail-open')))) {
         await page.locator('#railbtn').click();
       }
       const row = page.locator('.rail .rs[data-rid="livesession"] .rl');
       await row.waitFor({ state: 'visible' });
       await row.click({ button: 'right' });
+      const quick = page.locator('.rpop.rmenu:not([hidden])');
+      const launch = quick.locator('.lmenu-open-console');
+      await launch.waitFor();
+      assert.equal(await quick.locator('.d-session-controls, .lmenu-setup, [title], [aria-description]').count(), 0);
+      assert.equal(await quick.locator('.spact[data-safe]').count(), 1);
+      const original = await page.locator('html').getAttribute('data-theme');
+      if (audit) for (const theme of ['dark', 'light']) {
+        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+        await fitsViewport(quick);
+      }
+      await launch.click();
+      await quick.waitFor({ state: 'hidden' });
       const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('[data-surface="rail"]') });
       await pop.waitFor({ state: 'visible' });
       await pop.locator('[data-surface="rail"] [data-control="dashboardControl"]:not([disabled])').waitFor();
+      if (audit) {
+        for (const theme of ['light', 'dark']) {
+          await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+          await fitsViewport(pop);
+          await checkHelp(pop);
+        }
+        await page.evaluate(theme => {
+          if (theme === null) document.documentElement.removeAttribute('data-theme');
+          else document.documentElement.dataset.theme = theme;
+        }, original);
+        page.off('console', onConsole);
+        page.off('pageerror', onError);
+        assert.deepEqual(issues, [], 'menu and console console.error or pageerror');
+        checkedWidths.add(width);
+        console.log('menu, console and tooltip passed at ' + width + 'px in light and dark, zero errors');
+      }
       return pop;
     }
     async function waitRailDrawerClosed() {
@@ -465,6 +535,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     const trigger = frame.locator('#session-controls-trigger');
     await trigger.waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#wbonly').count(), 0, 'standalone #wbonly is retired');
+    assert.equal(await trigger.getAttribute('title'), null);
     assert.equal(await trigger.getAttribute('data-wbonly'), '0');
     assert.equal(await trigger.getAttribute('data-pre-router'), '0');
     assert.equal(await trigger.getAttribute('data-pre-router-rev'), '1');
@@ -475,15 +546,16 @@ async function workflowCase(frame, S, tap, holdMode) {
     assert.equal(await frame.locator('#session-controls-trigger').getAttribute('aria-expanded'), 'true');
     assert.equal(await composer.getAttribute('role'), 'dialog');
     assert.match(await composer.locator('.d-sc-heading-text').textContent(), /세션 컨트롤 콘솔/);
+    assert.equal(await composer.locator('button button, [title], [aria-description]').count(), 0);
     const preCard = composer.locator('[data-control="userMessagePreRouter"]');
     await preCard.waitFor({ state: 'visible' });
     const prePlacement = await composer.evaluate(el => {
       const modes = el.querySelectorAll('.d-sc-column')[0];
-      const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+      const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]')?.parentElement;
       return {
         last: !!row && modes.lastElementChild === row,
         label: row && row.querySelector('.d-sc-name') ? row.querySelector('.d-sc-name').textContent : '',
-        hint: row && row.querySelector('.d-sc-hint') ? row.querySelector('.d-sc-hint').textContent : ''
+        hint: row && row.querySelector('.lmenu-tooltip') ? row.querySelector('.lmenu-tooltip').textContent : ''
       };
     });
     assert.equal(prePlacement.last, true, 'pre-router card sits at the bottom of the left modes column');
@@ -573,6 +645,10 @@ async function workflowCase(frame, S, tap, holdMode) {
       return !!el && !el.disabled;
     });
     assert.equal(await hiring.getAttribute('aria-checked'), 'false');
+    async function checkRowAlignment(child, parent) {
+      const right = el => el.getBoundingClientRect().right;
+      assert.equal(await child.evaluate(right), await parent.evaluate(right), 'sub-row right edge');
+    }
     const extChat = await waitRow(frame, 'composer', 'extChat');
     await extChat.click();
     await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="extChat"]').getAttribute('aria-expanded') === 'true');
@@ -580,7 +656,8 @@ async function workflowCase(frame, S, tap, holdMode) {
     const slackPlugin = composer.locator('[data-plugin-id="slack"]');
     await mockPlugin.waitFor({ state: 'visible' });
     await slackPlugin.waitFor({ state: 'visible' });
-    assert.match(await slackPlugin.locator('.d-sc-hint').textContent(), /중지됨/);
+    await checkRowAlignment(slackPlugin, extChat);
+    assert.match(await slackPlugin.locator('..').locator('.d-sc-hint').textContent(), /중지됨/);
 
     // Open the rail right-click menu and verify the shared live owner mirrors both ways.
     let railPop = await openRail();
@@ -669,15 +746,16 @@ async function workflowCase(frame, S, tap, holdMode) {
       assert.equal(await surface.locator('[data-restart="extChat"]').textContent(), RESTART_BADGE);
       assert.equal(await surface.locator('[data-restart="computerUse"]').textContent(), RESTART_BADGE);
       assert.equal(await surface.locator('[data-stop="dashboardControl"]').textContent(), STOP_NOW);
-      assert.equal(await surface.locator('[data-stop="convHistory"]').getAttribute('data-safe'), '1');
+      assert.equal(await surface.locator('[data-stop]').count(), 1);
+      assert.equal(await surface.locator('[data-stop]').getAttribute('data-safe'), '1');
     }
     await closeRail(railPop);
 
     // Whiteboard-only hold gestures in the live composer panel.
     const board = composer.locator('[data-control="whiteboardOnly"]');
     assert.equal(await board.getAttribute('aria-checked'), 'false');
-    assert.equal(await board.locator('.d-sc-hint').textContent(), ON_TITLE);
-    assert.equal(await board.getAttribute('title'), ON_TITLE);
+    assert.equal(await board.locator('..').locator('.d-sc-hint').textContent(), ON_TITLE);
+    assert.equal(await board.getAttribute('title'), null);
     const boardSel = '[data-surface="composer"] [data-control="whiteboardOnly"]';
     const boardPath = '/s/livesession/whiteboard-only';
 
@@ -711,7 +789,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     assert.notEqual(await trigger.locator('.d-sc-dot').evaluate(el => getComputedStyle(el).display), 'none', 'dot shown while ON');
     await frame.waitForFunction(() => document.documentElement.hasAttribute('data-wb-only'));
     assert.equal(await frame.evaluate(() => localStorage.getItem('ws.dashboard.whiteboardFirst.livesession')), 'on');
-    assert.equal(await board.locator('.d-sc-hint').textContent(), OFF_TITLE);
+    assert.equal(await board.locator('..').locator('.d-sc-hint').textContent(), OFF_TITLE);
     await waitChecked(frame, 'composer', 'userMessagePreRouter', true);
     await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
     await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '4');
@@ -720,6 +798,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     const sidecar = composer.locator('[data-control="whiteboardSidecar"]');
     const sidecarReady = () => frame.locator(SIDECAR_SEL + ':not([disabled])').waitFor();
     await sidecarReady();
+    await checkRowAlignment(sidecar, board);
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(page, 'rail', 'whiteboardOnly', true);
@@ -811,11 +890,11 @@ async function workflowCase(frame, S, tap, holdMode) {
     composer = await openComposer(trigger);
     await frame.waitForFunction(() => {
       const el = document.querySelector('[data-surface="composer"] [data-control="whiteboardSidecar"]');
-      return !!el && el.disabled && el.querySelector('.d-sc-hint')?.textContent === '세션과 보드가 유휴 상태일 때까지 기다리세요.';
+      return !!el && el.disabled && el.parentElement.querySelector('.d-sc-hint')?.textContent === '세션과 보드가 유휴 상태일 때까지 기다리세요.';
     });
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
-    assert.equal(await rail.locator('[data-control="whiteboardSidecar"] .d-sc-hint').textContent(), SIDECAR_BUSY);
+    assert.equal(await rail.locator('[data-control="whiteboardSidecar"]').locator('..').locator('.d-sc-hint').textContent(), SIDECAR_BUSY);
     assert.equal(await rail.locator('[data-control="whiteboardSidecar"]').isDisabled(), true);
 
     // Returning idle re-enables sidecar; turning it off posts its own single field.
@@ -1042,7 +1121,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     const pre404 = composer.locator('[data-control="userMessagePreRouter"]');
     await pre404.waitFor({ state: 'visible' });
     await pre404.click();
-    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.hidden === true);
+    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.parentElement.hidden === true);
     assert.equal(await frame.locator('[data-surface="composer"] .d-sc-notice').textContent(), 'pre-router unavailable');
     assert.equal(await trigger.getAttribute('data-pre-router'), '1', '404 rollback keeps the confirmed state');
     await frame.locator('[data-control="convHistory"]').press('Escape');
@@ -1060,7 +1139,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     await unsupTrigger.waitFor({ state: 'visible' });
     await activate(unsupTrigger);
     await unsupFrame.locator('#session-controls-popover [data-surface="composer"]').waitFor({ state: 'visible' });
-    await unsupFrame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.hidden === true);
+    await unsupFrame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.parentElement.hidden === true);
     assert.equal(await unsupFrame.locator('[data-surface="composer"] [data-control="userMessagePreRouter"]').isVisible(), false,
       'unsupported daemon hides the pre-router card');
 

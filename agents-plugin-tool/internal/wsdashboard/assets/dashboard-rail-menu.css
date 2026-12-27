@@ -1,52 +1,32 @@
-/* class prefix: lmenu- (the rail row's context menu and the hosted session
-   menu; dashboard-rail-popovers.js rpRowMake, dashboard-lead-menu.js
-   rpSessMake, dashboard-lead-hero.js). A hosted row the viewer controls
-   gets two columns: actions (identity, row actions, session controls) on
-   the left and the setup cards (hero: model and effort or the harness
-   switch; permission; session controls) on the right; at 720px and below they
-   stack in one column. The model list, the level list, and the "?" tips
-   are fixed layers placed against their anchors, inside the menu's DOM. */
+/* class prefix: lmenu- (rail quick actions and standalone session dialogs) */
 .rpop.lmenu-pop, .rpop.lmenu-solo {
   --lm-s2: var(--wb-muted);
   --lm-s3: var(--wb-card);
   --lm-well: color-mix(in srgb, var(--wb-muted) 58%, var(--wb-bg));
   --lm-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
-  --lm-tip-bg: color-mix(in srgb, var(--wb-fg) 92%, var(--wb-bg));
-  --lm-tip-fg: var(--wb-bg);
-  --lm-seg: 0 1px 3px rgb(0 0 0 / .10), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent);
+  --lm-seg: var(--wb-shadow);
 }
 :root:not([data-theme="light"]) .rpop.lmenu-pop, :root:not([data-theme="light"]) .rpop.lmenu-solo {
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
   --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
   --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-  --lm-tip-bg: var(--wb-bg);
-  --lm-tip-fg: var(--wb-fg);
-  --lm-seg: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
+  --lm-seg: var(--wb-shadow);
 }
 :root[data-theme="dark"] .rpop.lmenu-pop, :root[data-theme="dark"] .rpop.lmenu-solo {
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
   --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
   --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-  --lm-tip-bg: var(--wb-bg);
-  --lm-tip-fg: var(--wb-fg);
-  --lm-seg: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
+  --lm-seg: var(--wb-shadow);
 }
 .rpop.lmenu-pop, .rpop.lmenu-pop *, .rpop.lmenu-pop *::before, .rpop.lmenu-pop *::after,
 .rpop.lmenu-solo, .rpop.lmenu-solo *, .rpop.lmenu-solo *::before, .rpop.lmenu-solo *::after { box-sizing: border-box; }
 
-/* the frame: one column (a row with no session setup), two once the setup shows */
-.rpop.rmenu.lmenu-pop { width: 260px; max-width: calc(100vw - 16px); padding: 6px; gap: 6px; border-radius: 12px; line-height: 1.4; }
-.rpop.rmenu.lmenu-pop.lmenu-two { width: 868px; grid-template-columns: 232px minmax(0, 1fr); align-items: stretch; gap: 12px; padding: 12px; border-radius: 16px; }
-.lmenu-pop .lmenu-col-act { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.lmenu-pop.lmenu-two .lmenu-col-act { gap: 10px; padding: 10px; border-radius: 12px; background: var(--lm-well); }
-.lmenu-pop .lmenu-col-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; align-content: start; min-width: 0; }
+.rpop.rmenu.lmenu-pop { width: 284px; min-width: 0; max-width: calc(100vw - 16px); padding: 10px; border-radius: 14px; line-height: 1.4; }
+.lmenu-pop .lmenu-col-act { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.lmenu-pop .rmi .rmt { white-space: normal; overflow-wrap: anywhere; }
+.lmenu-pop .rmi.lmenu-open-console { margin-top: 4px; background: var(--lm-well); }
+.lmenu-pop .rmi.lmenu-open-console .i { color: var(--wb-primary); }
 @media (max-width: 720px) {
-  .rpop.rmenu.lmenu-pop.lmenu-two { width: min(620px, calc(100vw - 16px)); grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px; }
-  .lmenu-pop.lmenu-two .lmenu-col-act { display: contents; }
-  .lmenu-pop.lmenu-two .lmenu-id { order: 1; }
-  .lmenu-pop.lmenu-two .lmenu-act-group { order: 2; padding: 6px; border-radius: 12px; background: var(--lm-well); }
-  .lmenu-pop.lmenu-two .lmenu-col-setup { order: 3; }
-  .lmenu-pop.lmenu-two .lmenu-life { order: 4; margin-top: 0; padding: 8px; border-top: 0; border-radius: 12px; background: var(--lm-well); }
   .lmenu-setup .lmenu-hs-bar { border-radius: 14px; }
 }
 
@@ -64,7 +44,7 @@
 .lmenu-pop .lmenu-status.is-ended::before { background: transparent; box-shadow: inset 0 0 0 1.2px currentColor; }
 .lmenu-pop .lmenu-leader-pill { display: inline-flex; align-items: center; gap: 3px; flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap; background: color-mix(in srgb, var(--sq-gold, #f0b940) 16%, var(--wb-card)); color: color-mix(in srgb, var(--sq-gold, #f0b940) 88%, var(--wb-fg)); }
 .lmenu-pop .lmenu-leader-pill .i { width: 10px; height: 10px; stroke-width: 1.9; flex: none; }
-.lmenu-pop .lmenu-id-rid { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10.5px var(--wb-mono); color: var(--wb-muted-fg); opacity: .85; }
+.lmenu-pop .lmenu-id-rid { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10.5px var(--wb-mono); color: var(--wb-muted-fg); }
 .lmenu-pop .lmenu-sec-lbl, .lmenu-setup .lmenu-sec-lbl { padding: 0 4px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--wb-muted-fg); }
 .lmenu-pop .lmenu-act-group { display: grid; gap: 4px; min-width: 0; }
 
@@ -77,12 +57,12 @@
 .lmenu-pop .rmi:hover:not([aria-disabled="true"]) .i { color: var(--wb-fg); }
 .lmenu-pop .rmi[aria-disabled="true"] { cursor: not-allowed; }
 .lmenu-pop .rmi .i.rmgo { margin-left: auto; }
-.lmenu-pop .rmsub { margin: 2px 0 4px 10px; padding: 4px; border-left: 0; border-radius: 9px; background: var(--wb-card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-line) 70%, transparent); max-height: 160px; }
+.lmenu-pop .rmsub { margin: 2px 0 4px 10px; padding: 4px; border-left: 0; border-radius: 9px; background: var(--lm-well); max-height: 160px; }
 .lmenu-pop .rmsub .rmi { min-height: 28px; padding: 0 7px; border-radius: 6px; font-size: 12px; }
 
 /* session controls: stop, restart, archive, close */
 .lmenu-life { display: grid; gap: 4px; min-width: 0; }
-.lmenu-pop .lmenu-life { margin-top: auto; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--wb-line) 50%, transparent); }
+.lmenu-pop .lmenu-life { margin-top: auto; padding-top: 8px; }
 .lmenu-life .spacts { gap: 3px; padding-top: 0; border-top: 0; }
 .lmenu-life .spact { width: 100%; align-items: flex-start; gap: 8px; min-height: 33px; padding: 7px 8px; border-radius: 8px; font-size: 12.5px; font-weight: 700; color: var(--wb-fg); transition: background-color .1s, color .1s; }
 .lmenu-life .spact:hover:not(:disabled) { background: var(--lm-s2); }
@@ -95,8 +75,9 @@
 .lmenu-life .spact.danger .gs { color: color-mix(in srgb, var(--wb-fail) 82%, var(--wb-fg)); }
 .lmenu-life .spact .gs > .gs-ready { color: var(--wb-fail); font-weight: 800; }
 
-/* the setup column (and the head's own session menu) */
+/* Standalone setup and console dialogs */
 .rpop.lmenu-solo { width: 624px; gap: 9px; padding: 12px; border-radius: 14px; }
+.rpop.lmenu-solo.lmenu-console { padding: 0; }
 .lmenu-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; align-content: start; min-width: 0; }
 .lmenu-setup .lmenu-card { display: grid; gap: 8px; min-width: 0; padding: 12px; border-radius: 12px; background: var(--lm-well); }
 .lmenu-setup .lmenu-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -106,7 +87,7 @@
 .lmenu-setup > .spnote.err { padding: 0 4px; }
 
 
-.lmenu-setup .lmenu-dd { position: fixed; z-index: 5; display: grid; gap: 5px; min-width: 0; padding: 6px; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); overflow: hidden; }
+.lmenu-setup .lmenu-dd { position: fixed; z-index: 5; display: grid; gap: 5px; min-width: 0; padding: 6px; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi); overflow: hidden; }
 
 /* the permission card: one row, its "Advanced" tray below */
 .lmenu-setup .lmenu-perm-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -127,7 +108,7 @@
 .lmenu-setup .lmenu-adv-btn:focus-visible { outline: 1.5px solid var(--wb-primary); }
 .lmenu-setup .lmenu-ar { display: inline-block; transition: transform .12s; }
 .lmenu-setup .lmenu-adv-btn[aria-expanded="true"] .lmenu-ar { transform: rotate(180deg); }
-.lmenu-setup .lmenu-perm-adv { display: grid; gap: 6px; min-width: 0; padding-top: 7px; border-top: 1px solid color-mix(in srgb, var(--wb-line) 45%, transparent); }
+.lmenu-setup .lmenu-perm-adv { display: grid; gap: 6px; min-width: 0; padding-top: 7px; }
 .lmenu-setup .lmenu-perm-row[hidden] + .lmenu-perm-adv, .lmenu-setup .lmenu-perm-adv:first-child { padding-top: 0; border-top: 0; }
 .lmenu-setup .lmenu-perm-info { display: grid; gap: 3px; min-width: 0; }
 .lmenu-setup .lmenu-perm-adv .spopts { padding-top: 0; border-top: 0; }
@@ -136,12 +117,11 @@
 .lmenu-setup .lmenu-dd .pmseg button:hover:not(:disabled) { background: var(--lm-wash); }
 .lmenu-setup .lmenu-dd .pmseg button[aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); color: var(--wb-primary); box-shadow: none; }
 .lmenu-setup .lmenu-dd .pmseg button.full { color: var(--wb-fail); }
-.lmenu-setup .lmenu-dd .pmseg button.full[aria-checked="true"] { background: color-mix(in srgb, var(--wb-fail) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fail) 45%, transparent); }
+.lmenu-setup .lmenu-dd .pmseg button.full[aria-checked="true"] { background: color-mix(in srgb, var(--wb-fail) 14%, transparent); box-shadow: none; }
 
 /* the MCP card: one switch line each, a pending strip under it */
 .lmenu-setup .lmenu-tog-card { gap: 0; padding: 4px 12px; }
 .lmenu-setup .lmenu-tog-blk { display: grid; gap: 6px; min-width: 0; padding: 7px 0; }
-.lmenu-setup .lmenu-tog-blk + .lmenu-tog-blk { border-top: 1px solid color-mix(in srgb, var(--wb-line) 45%, transparent); }
 .lmenu-setup .lmenu-tog-blk[hidden] + .lmenu-tog-blk { border-top: 0; }
 .lmenu-setup .lmenu-tog-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 24px; }
 .lmenu-setup .lmenu-tog-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
@@ -183,16 +163,50 @@
 .lmenu-setup .lmenu-extchat-empty { margin: 0; padding: 2px 0; font-size: 11.5px; color: var(--wb-muted-fg); }
 .lmenu-setup .lmenu-extchat-eff { margin: 0; padding: 4px 8px; border-radius: 7px; background: var(--lm-well); font-size: 11px; font-weight: 600; line-height: 1.35; color: var(--wb-muted-fg); }
 
-/* "?" help buttons and their tooltips (fixed layers) */
-.lmenu-setup .lmenu-tip { display: inline-flex; align-items: center; flex: none; }
-.lmenu-setup .lmenu-q { display: inline-grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%; background: var(--lm-s2); color: var(--wb-muted-fg); font: 800 10.5px/1 var(--wb-sans); cursor: pointer; transition: background-color .1s, color .1s; }
-.lmenu-setup .lmenu-q:hover, .lmenu-setup .lmenu-q:focus-visible { outline: none; background: color-mix(in srgb, var(--wb-primary) 22%, var(--lm-s2)); color: var(--wb-primary); }
-.lmenu-setup .lmenu-tooltip { position: fixed; z-index: 6; width: 236px; padding: 8px 10px; border-radius: 10px; background: var(--lm-tip-bg); color: var(--lm-tip-fg); font-size: 11.5px; font-weight: 500; line-height: 1.42; text-transform: none; letter-spacing: 0; white-space: normal; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); pointer-events: none; }
+/* WsInfoTip stays inside its host popover for outside-click handling. */
+.lmenu-tip { display: inline-flex; align-items: center; flex: none; }
+.lmenu-tip .lmenu-q {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  color: var(--wb-fg);
+  font: 700 12px/1 var(--wb-sans);
+  cursor: pointer;
+  transition: background-color .1s;
+}
+.lmenu-tip .lmenu-q:enabled:hover, .lmenu-tip .lmenu-q:focus-visible {
+  background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-muted));
+  color: var(--wb-fg);
+}
+.lmenu-tip .lmenu-tooltip {
+  position: fixed;
+  z-index: calc(var(--z-popovers, 60) + 1);
+  box-sizing: border-box;
+  width: min(264px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-fg) 92%, var(--wb-bg));
+  color: var(--wb-bg);
+  font: 500 12px/1.45 var(--wb-sans);
+  text-transform: none;
+  text-align: start;
+  letter-spacing: 0;
+  white-space: pre-line;
+  box-shadow: var(--wb-shadow-hi);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .lmenu-pop .rmi, .lmenu-life .spact, .lmenu-setup .lmenu-hs-pill, .lmenu-setup .lmenu-model-trig,
   .lmenu-setup .lmenu-knob, .lmenu-setup .lmenu-kdot, .lmenu-setup .lmenu-kthumb, .lmenu-setup .lmenu-eff-stop,
-  .lmenu-setup .lmenu-hs-go, .lmenu-setup .lmenu-sel, .lmenu-setup .lmenu-ar, .lmenu-setup .lmenu-sw i, .lmenu-setup .lmenu-sw i::after, .lmenu-setup .lmenu-extchat-item, .lmenu-setup .lmenu-extchat-sw, .lmenu-setup .lmenu-extchat-sw::after, .lmenu-setup .lmenu-q { transition: none; }
+  .lmenu-setup .lmenu-hs-go, .lmenu-setup .lmenu-sel, .lmenu-setup .lmenu-ar, .lmenu-setup .lmenu-sw i, .lmenu-setup .lmenu-sw i::after, .lmenu-setup .lmenu-extchat-item, .lmenu-setup .lmenu-extchat-sw, .lmenu-setup .lmenu-extchat-sw::after, .lmenu-tip .lmenu-q { transition: none; }
 }
 /* external directory grants: every path in full on the grant approval card
    and in the session menu's grant rows, each row with its own Revoke */

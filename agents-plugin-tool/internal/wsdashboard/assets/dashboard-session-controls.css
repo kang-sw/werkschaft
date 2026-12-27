@@ -14,6 +14,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.d-session-controls *, .d-session-controls *::before, .d-session-controls *::after { box-sizing: border-box; }
+:root:not([data-theme="light"]) .d-session-controls {
+  background: color-mix(in srgb, var(--wb-fg) 5%, var(--wb-card));
+}
 /* A fixed host escapes the composer well and follows the footer trigger. */
 .d-sc-popover {
   position: fixed;
@@ -94,7 +98,6 @@
 .d-session-controls .d-sc-header,
 .d-session-controls .d-sc-heading,
 .d-session-controls .d-sc-summary,
-.d-session-controls .d-sc-footer,
 .d-session-controls .d-sc-restart {
   display: flex;
   align-items: center;
@@ -137,7 +140,7 @@
 .d-session-controls .d-sc-count { color: var(--wb-fg); white-space: nowrap; }
 .d-session-controls .d-sc-meter { display: flex; gap: 3px; margin-inline-start: 3px; }
 .d-session-controls .d-sc-segment { width: 11px; height: 4px; border-radius: 2px; background: var(--wb-muted); }
-.d-session-controls .d-sc-segment.is-on { background: var(--wb-warn); }
+.d-session-controls .d-sc-segment.is-on { background: var(--wb-primary); }
 
 .d-session-controls .d-sc-columns {
   display: grid;
@@ -166,18 +169,26 @@
   background: var(--wb-muted);
   font-size: 9.5px;
 }
-.d-session-controls .d-sc-note { font-size: 10px; }
 .d-session-controls .d-sc-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-height: 36px;
-  padding: 6px;
+  padding: 2px 6px;
   text-align: start;
 }
 .d-session-controls .d-sc-meta { flex: 1; min-width: 0; }
-.d-session-controls .d-sc-row[aria-checked="true"] .d-sc-name { font-weight: 600; }
+.d-session-controls .d-sc-name { font-weight: 600; color: var(--wb-fg); }
+.d-session-controls .d-sc-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  min-height: 32px;
+  padding: 3px;
+  flex: none;
+}
 .d-session-controls .d-sc-hint,
 .d-session-controls .d-sc-unavailable {
   display: block;
@@ -187,52 +198,76 @@
 }
 .d-session-controls .d-sc-unavailable { padding: 6px; }
 .d-session-controls .d-sc-hint:empty { display: none; }
-.d-session-controls :disabled .d-sc-hint { color: var(--wb-warn-ink); }
+/* No inline-end inset: child controls share the parent rows' right axis. */
 .d-session-controls .d-sc-sub {
-  margin: 2px 4px 4px 18px;
-  padding: 4px;
+  margin: 2px 0 4px 18px;
+  padding: 4px 0 4px 4px;
   border-radius: 8px;
   background: var(--wb-card);
 }
 .d-session-controls .d-sc-sub .d-sc-row { min-height: 30px; padding: 4px 6px; font-size: 11.5px; }
 .d-session-controls .d-sc-sub .d-sc-hint { font-size: 10px; }
-/* curl HTTP auth slots: shared chips, explicit-grant checkboxes, collisions. */
-.d-session-controls .d-sc-curl { display: grid; gap: 2px; padding: 6px; }
-.d-session-controls .d-sc-curl-label {
+/* curl HTTP auth slots: summary bar, explicit-grant checkboxes, shared keys, collisions. */
+.d-session-controls .d-sc-curl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 4px 0 4px 4px; }
+.d-session-controls .d-sc-curl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding-right: 6px; }
+.d-session-controls .d-sc-curl-expand,
+.d-session-controls .d-sc-curl-shared-toggle {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
-  padding: 4px 6px 2px;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .04em;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 6px;
+  text-align: start;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.d-session-controls .d-sc-curl-expand { flex: 1 1 auto; }
+.d-session-controls .d-sc-curl-shared-toggle { color: var(--wb-muted-fg); font-weight: 600; }
+.d-session-controls .d-sc-curl-chevron {
+  flex: none;
+  width: 0;
+  height: 0;
+  border-block: 3.5px solid transparent;
+  border-inline-start: 5px solid var(--wb-muted-fg);
+}
+.d-session-controls [aria-expanded="true"] > .d-sc-curl-chevron { transform: rotate(90deg); }
+.d-session-controls .d-sc-curl-counts { min-width: 0; }
+.d-session-controls .d-sc-curl-missing { color: var(--wb-warn-ink); }
+.d-session-controls .d-sc-curl-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.d-session-controls .d-sc-curl-filter {
+  box-sizing: border-box;
+  width: calc(100% - 6px);
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+  font: 500 11.5px var(--wb-sans);
+}
+.d-session-controls .d-sc-curl-filter:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+/* A scrollbar would push these checkboxes off the parent rows' right axis, so
+   the list hides it and fades its lower edge to show there is more. */
+.d-session-controls .d-sc-curl-list {
+  max-height: 216px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding-bottom: 14px;
+  margin-bottom: -10px;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 14px), transparent);
+}
+.d-session-controls .d-sc-curl-shared { display: grid; gap: 1px; padding: 0 6px 2px 17px; }
+.d-session-controls .d-sc-curl-chip {
+  font: 500 10.5px/1.5 var(--wb-mono);
+  overflow-wrap: anywhere;
   color: var(--wb-muted-fg);
 }
-.d-session-controls .d-sc-curl-code {
-  flex: none;
-  white-space: nowrap;
-  padding: 0 5px;
-  border-radius: 4px;
-  font: 600 9.5px/1.5 var(--wb-mono);
-  letter-spacing: 0;
-  background: var(--wb-muted);
-}
-.d-session-controls .d-sc-curl-n { flex: none; margin-left: auto; white-space: nowrap; letter-spacing: 0; font-variant-numeric: tabular-nums; }
-.d-session-controls .d-sc-curl-shared { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 6px 4px; }
-.d-session-controls .d-sc-curl-chip {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  min-height: 20px;
-  padding: 3px 8px;
-  border-radius: 10px;
-  font: 600 10.5px/1.35 var(--wb-mono);
-  overflow-wrap: anywhere;
-  color: var(--wb-ok);
-  background: color-mix(in srgb, var(--wb-ok) 14%, var(--wb-card));
-}
-.d-session-controls .d-sc-curl-empty { padding: 2px 6px 4px; font-size: 10.5px; color: var(--wb-muted-fg); }
+.d-session-controls .d-sc-curl-empty,
+.d-session-controls .d-sc-curl-nomatch { padding: 2px 6px 4px; font-size: 10.5px; color: var(--wb-muted-fg); }
 /* Long targets wrap; a slot name moves to the next line whole before it breaks. */
 .d-session-controls .d-sc-curl .d-sc-name { display: block; min-width: 0; line-height: 1.45; white-space: normal; overflow-wrap: anywhere; }
 .d-session-controls .d-sc-curl-target { padding: 0; background: none; font: inherit; font-family: var(--wb-mono); font-size: 11px; }
@@ -270,9 +305,7 @@
   background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card));
 }
 .d-session-controls .d-sc-curl-collide-title { color: var(--wb-warn-ink); }
-.d-session-controls .d-sc-curl-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 6px 2px; font-size: 10.5px; color: var(--wb-muted-fg); }
-.d-session-controls .d-sc-curl-foot-note { flex: 1 1 auto; min-width: 0; }
-.d-session-controls .d-sc-curl-store { flex: none; margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--wb-primary); font: inherit; font-weight: 700; cursor: pointer; }
+.d-session-controls .d-sc-curl-store { flex: none; margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--wb-primary); font-size: 10.5px; font-weight: 700; cursor: pointer; }
 .d-session-controls .d-sc-curl-store:hover, .d-session-controls .d-sc-curl-store:focus-visible { text-decoration: underline; outline: none; }
 .d-session-controls .d-sc-workflow {
   display: grid;
@@ -335,7 +368,6 @@
 .d-session-controls .d-sc-workflow-reset:enabled:hover { text-decoration: underline; }
 .d-session-controls .d-sc-pre-router {
   margin-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--wb-muted-fg) 18%, transparent);
   border-radius: 0 0 7px 7px;
 }
 .d-session-controls .d-sc-switch {
@@ -384,7 +416,6 @@
 }
 .d-session-controls .d-sc-stop { color: var(--wb-fail); background: var(--wb-muted); padding: 4px 7px; }
 .d-session-controls .d-sc-notice:not(:empty) { margin: 8px 2px 0; color: var(--wb-warn-ink); }
-.d-session-controls .d-sc-footer { margin: 9px 2px 0; font-size: 10.5px; color: var(--wb-muted-fg); }
 
 /* WsHoldConfirm supplies the duration and cancels on leave or lost focus. */
 .d-session-controls .d-hold-btn { position: relative; overflow: hidden; isolation: isolate; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
