@@ -1,5 +1,5 @@
 /* ===== board column ===== */
-.r-board .reply { position: sticky; bottom: 10px; z-index: 2; }
+.r-board .reply { position: sticky; bottom: 10px; z-index: 1; }
 /* Hide copy-answers bar when composer is active (composer still reads #reply-text). */
 .dgrid[data-has-composer] > .bcol .reply { display: none; }
 
@@ -32,7 +32,7 @@
 .bcard { margin-bottom: 16px; }
 .bc-in { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); overflow: hidden; overflow: clip; display: flex; flex-direction: column; }
 /* Sticky rail card header; .bc-in clips overflow without creating a scroll container. */
-.wb-rail .bcard:not([data-max]) .bc-hd { position: sticky; top: var(--wb-rail-top, 0px); z-index: 1; background: var(--wb-card); }
+.wb-rail .bcard:not([data-max]) .bc-hd { position: sticky; top: var(--wb-rail-top, 0px); z-index: 2; background: var(--wb-card); }
 .wb-rail .bcard:not([data-max]) .bc-hd.wb-stuck { box-shadow: var(--wb-shadow), 0 -6px 0 6px var(--wb-bg); }
 .bc-hd { display: flex; align-items: center; gap: 7px; padding: 4px 6px 4px 12px; min-height: 32px; font-size: 12.5px; min-width: 0; }
 .bc-hd:hover .ibtn { opacity: .9; }

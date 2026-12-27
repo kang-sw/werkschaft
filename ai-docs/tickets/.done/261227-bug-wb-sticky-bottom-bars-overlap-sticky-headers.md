@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 14ee66fd2cb6032c
 sage-review-completeness-reviewed: 14ee66fd2cb6032c
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Fix whiteboard sticky bottom bars overlapping sticky headers on scroll
@@ -112,3 +113,13 @@ Reported by the Owner on 2026-12-27 with a live capture of `#bcol.bcol.wb-rail`.
   - **Whiteboard harness** (`wswhiteboard/testdata/ask-pager.browser.cjs`): confirms via computed stacking / `elementFromPoint` on downward scroll in a constrained viewport that `.tophead` (`2`) paints above `.wb-pg-bar` (`1`) AND `.wb-pg-bar` (`1`) paints above scrolled `.entry-body` (`0`).
   - **Dashboard full-asset harness** (reusing `wsdashboard/testdata/board-hold-scroll.browser.cjs` or a sibling dashboard Playwright suite loading real dashboard + whiteboard CSS/JS, NOT the whiteboard-only `ask-pager` fixture): confirms via computed stacking / `elementFromPoint` in a constrained viewport across standard rail and free-canvas mode (without `data-has-composer`, e.g., `.worktree` mode) that (1) `.board-toolbar` (`5`) paints above `.oq-wrap.wb-oq-bot` (`4`), (2) `.banner` (`6`) paints above `.board-toolbar` (`5`), (3) in free-canvas mode `.r-board .reply` is anchored at the viewport bottom (not sitting directly under `.board-toolbar` at `scrollTop = 0`), remains visible/clickable over topic bodies, paints below `.tophead` (`2`), `.bcard .bc-hd` (`2`), and `.board-toolbar` (`5`) across downward scroll, and leaves the end of the last card / `button[data-closed-next]` reachable above `.reply` at maximum scroll, and (4) in standard rail mode `.r-board .reply` (`1`) paints below `.tophead` (`2`) and `.bcard .bc-hd` (`2`).
 - Existing frontend static/idle guards (`node --test agents-plugin-tool/internal/wsdashboard/frontend-idle.test.js`, covering `#L97-L98` `#bcol` containment/`:has(` and `#L169-L287` `findForbiddenHas`) stay green with zero new `:has()` violations.
+
+### Result (1041e8b99f) - 2026-12-27
+
+- Implemented the T0 layer order in both board modes. Topic and card headers paint above the pager and reply, the toolbar clears the lower pill, and the banner stays above the toolbar. Top unread pill behavior is unchanged.
+- Free-canvas topics and cards use style containment. A flex auto margin places the reply at the board end. The viewport reserves 48px plus the visible reply height, extends short boards to the viewport height and rebinds the column observer after reply replacement.
+- Headless Chromium passed both browser-tagged suites without skips. `TestBoardScrollP1FixesBrowser` passed 3/3, including both rail modes, actual overlap hits, reply resize, composer hiding and last-card/More reachability. `TestAskJumpBarBrowser` confirmed header over pager over body and 70px clearance across both themes and device sizes. Against archived 37a6067c6c, the new dashboard hit test caught the reply covering the card header.
+- The lead approved four fixture corrections reproduced on base. Compare geometry reads with a still-selection control, check exact panel insets, use a preview-stage clone and refresh remounted asks before clicking the open segment. The corrected integration case passed against base assets with the original containment pin. The clone checks CSS outside the full overview lifecycle, where default containment can also be none.
+- Passed frontend verify (six optional skips), anchor and viewport suites (32/32), script metadata, 12 CSS and render checks, frontendcontract including the JS wait ratchet, Go wait and Windows guards, browser-tagged vet and diff checks. Removed seven obsolete timeout baseline rows and added zero.
+- All three CSS files passed the 30 KiB and selector checks. The separate `#bcol` guards passed. The full `frontend-idle.test.js` run had the same 7 passes and 3 failures on base and candidate (rail animation, voice LED and eight forbidden selectors in five untouched files).
+- Full pre-review of 37a6067c6c..1041e8b99f returned four clean receipts with no Critical or Important findings. Minor suggestions concerned observer ownership, shared browser timeout defaults and the preview clone limitation.

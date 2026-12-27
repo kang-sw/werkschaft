@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
@@ -33,6 +34,7 @@ function buildFixtureHtml(opts = {}) {
     readAsset(WSD, 'dashboard-user-alert.css'),
     readAssetSource('wsdashboard', 'dashboard-layout.css'),
     readAssetSource('wsdashboard', 'dashboard-board.css'),
+    readAssetSource('wsdashboard', 'dashboard-overview.css'),
   ].join('\n');
 
   const sprite = readAsset(WSW, 'sprite.svg');
@@ -151,7 +153,7 @@ window.wbToast = function () {};
 </html>`;
 }
 
-function buildBootstrapScript() {
+function buildBootstrapScript({ free = true, filter = 'open' } = {}) {
   const galleryJs = require('./scheduler-source.cjs')() + String.fromCharCode(10) + readAsset(WSD, 'gallery.js');
   const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const pillJs = readAssetSource('wswhiteboard', 'pill.js');
@@ -183,6 +185,7 @@ function buildBootstrapScript() {
           }
         });
         var mem = {
+          "board-scroll-fixture.state-filter": ${JSON.stringify(filter)},
           "board-scroll-fixture": JSON.stringify({
             topics: [{ n: "topic-2", f: true }],
             cards: [{ id: "term-1", kind: "testcard", at: 1e15, data: {} }]
@@ -197,7 +200,7 @@ function buildBootstrapScript() {
           toolbar: { overview: function () {} }
         });
       }
-      anchorInit();
+      ${free ? 'anchorInit();' : ''}
       window.addEventListener("message", function (e) {
         if (!e.data || e.data.wbDoc !== "wheel") return;
         var frames = doc.querySelectorAll("iframe.doc-frame");
@@ -221,36 +224,24 @@ async function waitFrames(page, n = 4) {
   }), n);
 }
 
-async function waitForScrollSettle(page, timeoutMs = 1500) {
-  await page.evaluate(maxMs => new Promise(resolve => {
-    const col = document.getElementById('bcol');
-    let timer = null, maxTimer = null, settled = false;
-    function finish() {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearTimeout(maxTimer);
-      col.removeEventListener('scroll', bump);
-      col.removeEventListener('scrollend', onEnd);
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
+async function waitForScrollSettle(page, target) {
+  await waitUntil('board scroll settled', () => page.evaluate(async selector => {
+    const col = document.getElementById('bcol'), top = col.scrollTop;
+    const scroll = window.WsBoardScroll;
+    const idle = () => scroll.ready() && !scroll.active() && !scroll.scrolling() && !scroll.keeping();
+    if (!idle()) return false;
+    // A preceding instant scroll can report idle before smooth motion starts.
+    if (selector) {
+      const r = document.querySelector(selector).getBoundingClientRect(), c = col.getBoundingClientRect();
+      if (!r.height || r.bottom <= c.top || r.top >= c.bottom) return false;
     }
-    function bump() {
-      clearTimeout(timer);
-      timer = setTimeout(finish, 180);
-    }
-    function onEnd() {
-      clearTimeout(timer);
-      timer = setTimeout(finish, 80);
-    }
-    col.addEventListener('scroll', bump, { passive: true });
-    col.addEventListener('scrollend', onEnd, { passive: true });
-    timer = setTimeout(finish, 260);
-    maxTimer = setTimeout(finish, maxMs);
-  }), timeoutMs);
-  await waitFrames(page, 4);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return idle() && col.scrollTop === top;
+  }, target));
 }
 
-test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + zero non-current geometry reads', async () => {
+test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + zero extra non-current geometry reads', async () => {
   if (SHOTS_DIR) fs.mkdirSync(SHOTS_DIR, { recursive: true });
   let executablePath;
   if (!fs.existsSync(chromium.executablePath())) {
@@ -285,8 +276,7 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     await page.evaluate(() => {
       window.WsBoardAnchor.select(document.getElementById('topic-4'), { smooth: false });
     });
-    await page.waitForTimeout(180);
-    await waitFrames(page, 6);
+    await waitForScrollSettle(page);
 
     const t4TopMetrics = await page.evaluate(() => {
       const bcol = document.getElementById('bcol');
@@ -376,12 +366,11 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     await page.evaluate(() => {
       window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: false });
     });
-    await page.waitForTimeout(120);
-    await waitFrames(page, 4);
+    await waitForScrollSettle(page);
     await page.evaluate(() => {
       window.WsBoardAnchor.select(document.getElementById('topic-3'), { smooth: true });
     });
-    await waitForScrollSettle(page);
+    await waitForScrollSettle(page, '#topic-3');
     const t3Landed = await landing('topic-3');
     assert.equal(t3Landed.key, 't:topic-3', 'jumping to Topic 3 after folded Topic 2 must land without snapping back');
     assert.equal(t3Landed.currentAttr, true);
@@ -392,7 +381,7 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     await page.evaluate(() => {
       window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: true });
     });
-    await waitForScrollSettle(page);
+    await waitForScrollSettle(page, '#topic-1');
     const t1Landed = await landing('topic-1');
     assert.equal(t1Landed.key, 't:topic-1', 'jumping back must land cleanly on t:topic-1');
 
@@ -404,12 +393,11 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
       const standOn = cards[idx >= 2 ? idx - 2 : Math.min(cards.length - 1, idx + 2)];
       window.WsBoardAnchor.select(standOn, { smooth: false });
     });
-    await page.waitForTimeout(200);
-    await waitFrames(page, 4);
+    await waitForScrollSettle(page);
     await page.evaluate(() => {
       window.WsBoardAnchor.select(document.querySelector('.bcard[data-card="term-1"]'), { smooth: true });
     });
-    await waitForScrollSettle(page);
+    await waitForScrollSettle(page, '.bcard[data-card="term-1"]');
     const termLanded = await landing('term-1');
     assert.equal(termLanded.key, 'c:term-1', '.bcard jump must route through WsBoardAnchor.select');
     assert.ok(termLanded.scrollTop === 0 || Math.abs(termLanded.gap) <= 3,
@@ -417,8 +405,9 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
 
     if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, '04-bcard-jump.png') });
 
-    // Phase 1 invariant: non-current card DOM/size update performs ZERO outer-board geometry reads
-    const geomCounts = await page.evaluate(() => {
+    // anchorSelect commits a viewport frame even for a still selection. Count
+    // its origin read separately from any reads the non-current update adds.
+    const geomCounts = mutate => page.evaluate(mutate => {
       const orig = Element.prototype.getBoundingClientRect;
       const bcol = document.getElementById('bcol');
       const t2 = document.getElementById('topic-2');
@@ -432,17 +421,19 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
         const extra = document.createElement('div');
         extra.className = 'log-line';
         extra.textContent = 'Non-current streamed line';
-        t2.querySelector('.tbody').appendChild(extra);
+        if (mutate) t2.querySelector('.tbody').appendChild(extra);
         window.WsBoardAnchor.select(document.querySelector('.bcard[data-card="term-1"]'), { still: true });
       } finally {
         Element.prototype.getBoundingClientRect = orig;
       }
       return { outerReads, otherReads };
-    });
-    assert.deepEqual(geomCounts, { outerReads: 0, otherReads: 0 }, 'non-current card update must perform zero geometry reads');
+    }, mutate);
+    const control = await geomCounts(false);
+    assert.ok(control.outerReads <= 1 && control.otherReads === 0, JSON.stringify(control));
+    assert.deepEqual(await geomCounts(true), control, 'non-current update adds no geometry reads');
 
     // Designated-Y free-canvas assertions: no CSS scroll-snap, hidden scrollbar,
-    // contain: layout style (no contain: strict) with entry-panel[data-max] &
+    // contain: style (no stacking context) with entry-panel[data-max] &
     // overview lifts, visible .bcard .bc-grip, and .oq-pill 2-level offscreen
     // jump back to Topic 1's #item-1.
     await page.locator('#topic-4').evaluate(n => window.WsBoardAnchor.select(n, { smooth: false }));
@@ -474,7 +465,14 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
       if (origKind === null) card.removeAttribute('data-kind'); else card.setAttribute('data-kind', origKind);
       document.documentElement.setAttribute('data-overview', '');
       const ovSnap = getComputedStyle(bcol).scrollSnapType;
-      const ovContain = getComputedStyle(t4).contain;
+      // Overview lifts containment on the preview stage, while the original
+      // board keeps its free-canvas rules behind the overview.
+      const stage = document.createElement('div');
+      stage.className = 'overview-preview-stage';
+      stage.append(t4.cloneNode(false));
+      document.body.append(stage);
+      const ovContain = getComputedStyle(stage.firstElementChild).contain;
+      stage.remove();
       document.documentElement.removeAttribute('data-overview');
       return {
         freeAttr: bcol.hasAttribute('data-board-free'),
@@ -505,11 +503,11 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     assert.ok(freeCanvas.t1H > 0, `topic keeps natural height (${freeCanvas.t1H})`);
     assert.equal(freeCanvas.cardScrollMarginTop, '0px', 'free-canvas slot 0 uses no CSS scroll-margin-top');
     assert.equal(freeCanvas.t1ScrollMarginTop, '0px', 'free-canvas slot 1 uses no CSS scroll-margin-top');
-    assert.equal(freeCanvas.t4Contain, 'layout style', 'free-canvas topic uses contain: layout style (never strict/paint)');
+    assert.equal(freeCanvas.t4Contain, 'style', 'free-canvas headers share the reply stacking context');
     assert.equal(freeCanvas.t4ContainMax, 'none', 'entry-panel[data-max] lifts containment via data-has-panel-max');
+    // The compact toolbar can leave more usable height than the fixed sheet.
     assert.ok(Math.abs(freeCanvas.epRect.top - 52) <= 1 && Math.abs(freeCanvas.epRect.left - 16) <= 1 &&
-      Math.abs(freeCanvas.epRect.width - (freeCanvas.vw - 32)) <= 2 && Math.abs(freeCanvas.epRect.height - (freeCanvas.vh - 64)) <= 2 &&
-      freeCanvas.epRect.height > freeCanvas.usable,
+      Math.abs(freeCanvas.epRect.width - (freeCanvas.vw - 32)) <= 2 && Math.abs(freeCanvas.epRect.height - (freeCanvas.vh - 64)) <= 2,
       `entry-panel[data-max] fills viewport unclipped by #bcol: ${JSON.stringify(freeCanvas.epRect)} usable=${freeCanvas.usable} vs ${freeCanvas.vw}x${freeCanvas.vh}`);
     assert.equal(freeCanvas.webBodyOverflow, 'hidden', 'web .bcard .bc-body preserves overflow: hidden inside #bcol');
     assert.equal(freeCanvas.ovSnap, 'none', 'overview keeps scroll-snap-type: none');
@@ -524,8 +522,9 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
       window.WsBoardAnchor.select(document.getElementById('topic-4'), { smooth: false });
     });
     await waitForScrollSettle(page);
-    await page.evaluate(() => { if (window.wbPill && window.wbPill.update) window.wbPill.update(); });
-    await waitFrames(page, 4);
+    // A virtual remount replaces the ask node. Refresh the inventory as a
+    // dashboard board swap does, so the segment targets the current element.
+    await page.evaluate(() => window.wbPill.refresh());
     const pillTop = page.locator('.wb-oq-top .oq-pill');
     assert.equal(await pillTop.isVisible(), true, 'top .oq-pill visible when Topic 1 ask is offscreen above');
     await page.locator('#item-1').evaluate(el => {
@@ -535,8 +534,9 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
         return scrollIntoView.call(this, options);
       };
     });
-    await pillTop.click();
-    await waitForScrollSettle(page);
+    // The arrow returns home. The open-ask segment navigates to the item.
+    await pillTop.locator('.oq-seg[data-k="open"]').click();
+    await waitForScrollSettle(page, '#item-1');
     const jumped = await page.evaluate(() => {
       const bcol = document.getElementById('bcol').getBoundingClientRect();
       const item = document.getElementById('item-1').getBoundingClientRect();
@@ -652,7 +652,7 @@ test('Chromium free-canvas virtual scroll: tall uncached and lazy-expanded cards
     });
     assert.ok(t17Height > 700, `expanded #topic-17 height (${t17Height}) must exceed 700px`);
     await waitFrames(page, 6);
-    await waitForScrollSettle(page, 2500);
+    await waitForScrollSettle(page);
     await checkMountedOrder('after-lazy-expand-topic-17');
 
     // Scroll all the way to trailing uncached cards (topic-18..topic-22) and verify settled layout.
@@ -666,10 +666,125 @@ test('Chromium free-canvas virtual scroll: tall uncached and lazy-expanded cards
       await waitFrames(page, 4);
       await checkMountedOrder(`tail-step-${step}`);
     }
-    await waitForScrollSettle(page, 2500);
+    await waitForScrollSettle(page);
     const tailReport = await checkMountedOrder('settled-tail');
     assert.equal(tailReport.info.end, 21, 'reached final card index 21');
     assert.deepEqual(errors, [], `unexpected browser errors: ${errors.join('; ')}`);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('sticky headers win actual overlaps and the free board reserves its reply', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    for (const free of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 620 }, reducedMotion: 'reduce' });
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      await page.setContent(buildFixtureHtml({
+        buildBoard: ({ topicHtml }) => topicHtml(1, 'Last topic', { tall: true }) +
+          '<button class="closed-more" data-closed-next="2">More</button>' +
+          '<div class="reply solo"><textarea readonly></textarea><button>Copy</button></div>',
+      }));
+      for (const content of buildBootstrapScript({ free, filter: 'all' })) await page.addScriptTag({ content });
+      await page.waitForFunction(free => {
+        const col = document.querySelector('#bcol.wb-rail');
+        return col && col.hasAttribute('data-board-free') === free &&
+          parseFloat(col.querySelector('.bc-hd')?.style.getPropertyValue('--wb-rail-top')) > 0 &&
+          parseFloat(col.querySelector('.tophead')?.style.getPropertyValue('--wb-rail-top')) > 0 &&
+          (!free || window.WsBoardViewport.model().moreVisible);
+      }, free);
+
+      // Sample the intersections synchronously, while both cards are mounted.
+      // Use the real sticky offsets to make each pair collide in a short rail.
+      const hits = await page.evaluate(() => {
+        const col = document.querySelector('#bcol'), board = document.querySelector('#r-board');
+        const rect = el => el.getBoundingClientRect();
+        const reply = board.querySelector('.reply'), toolbar = board.querySelector('.board-toolbar');
+        const face = toolbar.querySelector('.board-toolbar-face');
+        const check = (a, b) => {
+          const r = rect(a), s = rect(b);
+          const x = (Math.max(r.left, s.left) + Math.min(r.right, s.right)) / 2;
+          const y = (Math.max(r.top, s.top) + Math.min(r.bottom, s.bottom)) / 2;
+          const hit = document.elementFromPoint(x, y);
+          if (!a.contains(hit) || !document.elementsFromPoint(x, y).some(n => b.contains(n))) {
+            throw Error(JSON.stringify({ above: a.className, below: b.className, r, s, hit: hit?.className, scroll: col.scrollTop }));
+          }
+        };
+        const start = { scroll: col.scrollTop, gap: rect(col).bottom - rect(reply).bottom };
+        const heads = [...board.querySelectorAll('.bc-hd, .tophead')];
+        const stops = [];
+        for (const head of heads) {
+          const card = head.closest('.bcard, .topic');
+          col.scrollTop += rect(card).top - rect(col).top + 80;
+          const body = card.querySelector('.bc-body, .tbody');
+          col.style.height = '260px';
+          check(reply.querySelector('button'), body);
+          col.style.height = Math.round(rect(head).bottom - rect(col).top + rect(reply).height) + 'px';
+          check(head, reply);
+          stops.push(col.scrollTop);
+        }
+        col.style.height = Math.round(rect(face).bottom - rect(col).top + rect(reply).height) + 'px';
+        check(face, reply);
+        // Force the visible bottom capsule state independently of ask tracking.
+        col.insertAdjacentHTML('beforeend', '<div class="oq-wrap wb-oq-bot"><button class="oq-pill">Open</button></div>');
+        const bot = col.lastElementChild;
+        col.style.height = Math.round(rect(face).bottom - rect(col).top + 10) + 'px';
+        check(face, bot.firstElementChild);
+        col.insertAdjacentHTML('afterbegin', '<div class="banner show">Update</div>');
+        const banner = col.firstElementChild;
+        check(banner, face);
+        const z = [reply, ...heads, bot, toolbar, banner].map(el => getComputedStyle(el).zIndex);
+        banner.remove();
+        bot.remove();
+        col.style.height = '';
+        return { start, stops, z };
+      });
+      assert.deepEqual(hits.z, ['1', '2', '2', '4', '5', '6']);
+      assert.ok(hits.stops[1] > hits.stops[0] && hits.stops[0] > 0, JSON.stringify(hits));
+      assert.equal(hits.start.scroll, 0);
+      assert.ok(Math.abs(hits.start.gap - 10) <= 1, JSON.stringify(hits));
+
+      if (free) {
+        // Morph the reply, then grow the replacement to exercise its observer.
+        await page.locator('.reply').evaluate(el => el.replaceWith(el.cloneNode(true)));
+        await waitForScrollSettle(page);
+        await page.locator('.reply').evaluate(el => { el.style.height = '100px'; });
+        await page.waitForFunction(() => window.WsBoardViewport.model().bottomPadding === 48 + document.querySelector('.reply').offsetHeight);
+        await page.locator('#bcol').evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await waitForScrollSettle(page);
+        const end = await page.evaluate(() => {
+          const col = document.querySelector('#bcol'), m = window.WsBoardViewport.model();
+          const box = sel => col.querySelector(sel).getBoundingClientRect();
+          const more = box('[data-closed-next]');
+          return { height: col.scrollHeight, extent: m.extent(), top: col.scrollTop, max: m.maxScroll(),
+            card: box('#topic-1').bottom, more, reply: box('.reply').top,
+            reachable: !!document.elementFromPoint(more.x + more.width / 2, more.y + more.height / 2)?.closest('[data-closed-next]') };
+        });
+        assert.ok(Math.abs(end.height - end.extent) <= 1 && Math.abs(end.top - end.max) <= 1, JSON.stringify(end));
+        assert.ok(end.card <= end.more.top && end.more.bottom <= end.reply && end.reachable, JSON.stringify(end));
+        await page.locator('#grid').evaluate(el => el.setAttribute('data-has-composer', ''));
+        await page.waitForFunction(() => window.WsBoardViewport.model().bottomPadding === 48);
+
+        // A board shorter than the scrollport must still put the reply at its foot.
+        await page.evaluate(() => {
+          document.querySelector('.bcard').remove();
+          document.querySelector('#topic-1 .tbody').remove();
+          document.querySelector('[data-closed-next]').remove();
+          document.querySelector('#grid').removeAttribute('data-has-composer');
+        });
+        await page.waitForFunction(() => {
+          const m = window.WsBoardViewport.model();
+          return m.count === 1 && m.bottomPadding > 48 && m.maxScroll() === 0;
+        });
+        const gap = await page.locator('#bcol').evaluate(col =>
+          col.getBoundingClientRect().bottom - col.querySelector('.reply').getBoundingClientRect().bottom);
+        assert.ok(Math.abs(gap - 10) <= 1, 'short board reply gap ' + gap);
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
   } finally {
     await browser.close();
   }

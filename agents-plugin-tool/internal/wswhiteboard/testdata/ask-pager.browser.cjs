@@ -163,10 +163,41 @@ const dotStates = m => m.dots.map(d => d.state);
 const answer = (p, sel) => p.click(`${TOPIC} > .wb-asks ${sel}`);
 const lum = bg => { const m = bg.match(/[\d.]+/g); return m ? (Number(m[0]) + Number(m[1]) + Number(m[2])) / 3 : -1; };
 
+async function checkRailOverlap(browser) {
+  const p = await browser.newPage({ viewport: { width: 960, height: 300 } });
+  await p.goto(url);
+  await stuckAtTop(p, 'rail overlap');
+  await p.evaluate(TOPIC => {
+    document.querySelector('#bcol').classList.add('wb-rail');
+    document.querySelector(TOPIC + ' > .tophead').insertAdjacentHTML('afterend',
+      '<details class="entry-panel" open><summary>Panel</summary><div class="entry-body" style="height:800px">Body</div></details>');
+  }, TOPIC);
+  await scrollDoc(p, 180);
+  const hit = () => p.evaluate(() => {
+    const head = document.querySelector('.tophead'), body = document.querySelector('.entry-body');
+    const bar = document.querySelector('.wb-pg-bar'), r = bar.getBoundingClientRect();
+    const x = r.left + 48, y = r.top + r.height / 2;
+    const nodes = document.elementsFromPoint(x, y);
+    return { layers: [body, bar, head].map(n => getComputedStyle(n).zIndex),
+      front: document.elementFromPoint(x, y).closest('.tophead, .wb-pg-bar')?.className,
+      overBody: nodes.includes(body), overBar: nodes.includes(bar),
+      shortHeight: Math.round(innerHeight - y + head.getBoundingClientRect().bottom - 8) };
+  });
+  const tall = await hit();
+  assert.deepEqual(tall.layers, ['0', '1', '2']);
+  assert.ok(tall.overBody && tall.front?.includes('wb-pg-bar'), JSON.stringify(tall));
+  await p.setViewportSize({ width: 960, height: tall.shortHeight });
+  await scrollDoc(p, 220);
+  const short = await hit();
+  assert.ok(short.overBar && short.front?.includes('tophead'), JSON.stringify(short));
+  await p.close();
+}
+
 (async () => {
   const b = await chromium.launch();
   const errors = [], out = {};
   try {
+    await checkRailOverlap(b);
     for (const theme of ['dark', 'light']) for (const [device, size] of [['desktop', { width: 1280, height: 800 }], ['mobile', { width: 390, height: 844 }]]) {
       const tag = `${theme}-${device}`;
       const p = await b.newPage({ viewport: size, colorScheme: theme, reducedMotion: 'no-preference' });
