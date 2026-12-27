@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 85b088f5aa19d2f9
 sage-review-design-reviewed: 85b088f5aa19d2f9
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # At the top of the conversation, the text jumps when the older page lands
