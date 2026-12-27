@@ -115,7 +115,11 @@ func doArguments(canonical string, args map[string]any, outerKey string) map[str
 	if args == nil {
 		args = map[string]any{}
 	}
-	if blankDoArgument(args["session_key"]) && strings.TrimSpace(outerKey) != "" && toolDeclaresSessionKey(canonical) {
+	// fs.write/fs.edit declare no session_key, but the split-base guard needs
+	// the caller key to refuse a relative path that would land in another root.
+	// invokeDoTool removes it again before the write itself.
+	if blankDoArgument(args["session_key"]) && strings.TrimSpace(outerKey) != "" &&
+		(toolDeclaresSessionKey(canonical) || canonical == "fs.write" || canonical == "fs.edit") {
 		args["session_key"] = outerKey
 	}
 	if blankDoArgument(args["format"]) && shouldAutoInjectJSONFormat(canonical) {
@@ -742,6 +746,17 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	} else {
 		parentID = ""
 	}
+	// An inherited fs.write/fs.edit key only drives the split-base guard: the
+	// handler, approval preview and audit see the arguments the script passed.
+	var inheritedRefusal string
+	if isFSWriteTool(canonical) && blankDoArgument(req.Args["session_key"]) {
+		if key, _ := args["session_key"].(string); key != "" {
+			entry, found := s.lookupSession(key)
+			inheritedRefusal = s.splitBaseRefusalText(canonical, args, key, entry, found)
+			args = maps.Clone(args)
+			delete(args, "session_key")
+		}
+	}
 	innerKey, _ := args["session_key"].(string)
 	preview := "curl: HTTP request"
 	// The pre-preview input length, known only when the preview is built
@@ -802,7 +817,12 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	// strictArgSchema is set by callToolInternal only at its
 	// strictDoArguments failure point; never inferred from refusal text.
 	var strictArgSchema *wsdo.InputSchema
-	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, curlAuditSeq: seq, suppressPiggyback: true, inner: &req, doCall: state, strictArgSchema: &strictArgSchema})
+	var resp response
+	if inheritedRefusal != "" {
+		resp = splitBaseRefusalResponse(id, inheritedRefusal)
+	} else {
+		resp = s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, curlAuditSeq: seq, suppressPiggyback: true, inner: &req, doCall: state, strictArgSchema: &strictArgSchema})
+	}
 	for _, images := range collectors {
 		images.collect(resp)
 	}
