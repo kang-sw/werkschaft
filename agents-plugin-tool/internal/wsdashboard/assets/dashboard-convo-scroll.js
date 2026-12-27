@@ -28,11 +28,43 @@
       wsReadPhase(function () {
         if (ep !== epoch || capFrame !== -1) return;
         capFrame = 0;
+        // An earlier wheel read can still be queued when the page lands.
+        // Preserve the body until the date write. Compensation includes input.
+        if (anchor && anchor.olderKey && anchor.olderKey === convoOlderAnchorKey) return;
         if (mode === READING && now() >= anchorUntil) captureWith(null, snap());
       }, { owner: jobOwner, key: "capture" });
     }
+    function firstPlaced(el) {
+      for (; el; el = el.nextElementSibling) if (placed(el)) return el;
+      return null;
+    }
     // A swap or merge is about to change the DOM: remember how to put it back.
-    function captureAnchor() {
+    function captureAnchor(olderBox) {
+      if (olderBox && mode === READING && shown()) {
+        // While the oldest date is visible, pick can stop at the row or
+        // the date itself. Resize must follow the body when the date moves
+        // to the prepended page, retaining the usual keyed fallbacks.
+        var y = edge(), row = olderBox.firstElementChild;
+        // A hidden mail or tool marker can own the cursor but never the date.
+        while (row && (!row.getAttribute("data-entry") || shut(row) || !sized(row))) row = row.nextElementSibling;
+        var date = row && convoDateHeaderOf(row);
+        if (date && date.getBoundingClientRect().bottom > y) {
+          var child = firstPlaced(date.nextElementSibling);
+          // A date wrapper disappears on unwrap. A joined topic loses its
+          // bar and changes padding. Only their inner content stays put.
+          if (child && child.classList.contains(CONVO_DATE_BODY_CLASS)) {
+            child = firstPlaced(child.firstElementChild);
+          } else if (child && child.classList.contains("wbupdate-topic")) {
+            var body = childByClass(child, "wbupdate-rows");
+            if (body) child = firstPlaced(body.firstElementChild) || child;
+          }
+          if (child) {
+            var key = row.getAttribute("data-entry");
+            anchor = { top: convo.scrollTop, refs: refs(child, y), olderKey: key };
+            return { m: mode, olderKey: key };
+          }
+        }
+      }
       if (mode === READING && !anchor && convo) capture(null);
       return { m: mode };
     }

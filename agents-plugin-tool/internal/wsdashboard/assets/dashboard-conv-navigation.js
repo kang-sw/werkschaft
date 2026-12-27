@@ -110,9 +110,10 @@
       // Keep what the user was reading in place: the prepended height goes
       // above the reading anchor, which the controller moves back under it.
       var mergeTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("history", "conv-history:merge", true) : null;
-      var tok = ConvoScroll.captureAnchor(), added;
+      var tok = ConvoScroll.captureAnchor(residencyLoad ? null : box), added;
       try {
         added = mergeEntries(box, frag(res.html || ""));
+        if (added.length && tok.olderKey) convoOlderAnchorKey = tok.olderKey;
         added.forEach(sweepOutImgs);
         ConvoScroll.restoreAnchor(tok, true);
       } finally { if (mergeTok) WsJank.end(mergeTok, { count: added ? added.length : 0, generation: epoch }); }
