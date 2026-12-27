@@ -48,10 +48,10 @@ export async function readPlace(input: Look, read: TileReader, { signal, adapter
     await held(signal, () => onSketch(sketch));
   }
 
-  const plan = planPlace(view, tiles.known, services.limits.lookRequests - tiles.spent);
+  const plan = planPlace(view, tiles.known, services.limits.lookRequests - tiles.spent, !look.view);
   await tiles.load([...plan.far, ...plan.heights, ...plan.near], services.limits.lookRequests, plan.near);
   return checkPlace({
-    stage: 'complete', version: 1, generation, point, view, credits: tiles.credits(),
+    stage: 'complete', version: 1, generation, point, view: plan.view, credits: tiles.credits(),
     grids: tiles.grids(eye), ...joinShapes(tiles.shapes(plan.near), tiles.shapes(plan.far), eye),
   } satisfies Place);
 }

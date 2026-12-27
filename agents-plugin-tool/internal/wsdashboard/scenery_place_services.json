@@ -5,6 +5,7 @@
     "template": "https://tiles.openfreemap.org/planet/{revision}/{z}/{x}/{y}.pbf",
     "minZoom": 0,
     "maxZoom": 14,
+    "nearTileMetres": 650,
     "credit": "OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright)"
   },
   "height": {

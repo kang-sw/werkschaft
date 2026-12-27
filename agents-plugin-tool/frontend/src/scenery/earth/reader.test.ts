@@ -11,7 +11,7 @@ import type { Adapters, Fragments, Tile, TileData, TileReader } from './tiles.ts
 
 // A made-up service: each tile is its own numbers as text, so the adapter can
 // draw a road, a lake and level heights without knowing any real format.
-const retrieved = '2026-12-27T04:00:00.000Z', side = 4, noData = -32768;
+const retrieved = '2026-12-27T04:00:00.000Z', side = 64, noData = -32768;
 const bytesOf = (tile: Tile) => new TextEncoder().encode(keyOf(tile));
 const parse = (bytes: Uint8Array) => new TextDecoder().decode(bytes).split('/').slice(1).map(Number) as [number, number, number];
 const none = (): Fragments => ({ roads: [], railways: [], waterLines: [], waterAreas: [], land: [], buildings: [], places: [] });
@@ -55,6 +55,19 @@ const planned = (look: Look) => {
   const first = sketchTiles(look), known = new Set(first.map(keyOf)), plan = planPlace(look.view!, known, services.limits.lookRequests - 1 - first.length);
   return { first, plan, total: 1 + first.length + unasked([...plan.near, ...plan.far, ...plan.heights], known).length };
 };
+/** How many of the tiles there are at each zoom. */
+const zooms = (tiles: readonly Tile[]) => tiles.reduce<Record<number, number>>((count, { z }) => ({ ...count, [z]: (count[z] ?? 0) + 1 }), {});
+const above = (tile: Tile, by = 1): Tile => ({ ...tile, z: tile.z - by, x: tile.x >> by, y: tile.y >> by });
+/** Tiles that would stand in for the coarse heights all round if none of these exist. */
+const standIns = (heights: readonly Tile[]) => {
+  const coarsest = Math.min(...heights.map(({ z }) => z));
+  return new Set(heights.filter(({ z }) => z === coarsest).map(tile => keyOf(canonical(above(tile))))).size;
+};
+/** Finest near tile over a spot, given in metres from the eye. */
+const nearAt = (near: ReadonlySet<string>, eye: Point, east: number, north: number) => [14, 13].map((z): Tile => {
+  const { x, y, width } = locate(eye, z);
+  return { service: 'map', z, x: Math.floor(x + east / width), y: Math.floor(y - north / width) };
+}).find(tile => near.has(keyOf(tile)));
 /** A promise that the test settles itself. */
 function gate<T = void>(): { opened: Promise<T>; open: (value: T) => void } {
   let open!: (value: T) => void;
@@ -64,44 +77,94 @@ function gate<T = void>(): { opened: Promise<T>; open: (value: T) => void } {
 
 test('the sector takes exactly the tiles it overlaps', () => {
   for (const [eye, bearing, halfAngle] of [[town, 0, 44], [siberia, 45, 41], [{ lat: -33.4, lon: -70.6 }, 200, 10], [town, 300, 120]] as const) {
-    const look = lookAt(eye, { bearing, halfAngle }), { near } = planned(look).plan, { z } = near[0]!, { x, y, width } = locate(eye, z);
+    const look = lookAt(eye, { bearing, halfAngle }), { near } = planned(look).plan;
     const got = new Set(near.map(keyOf)), hit = new Set<string>();
     const put = (angle: number, distance: number) => {
-      const east = Math.sin(angle * Math.PI / 180) * distance / width, south = -Math.cos(angle * Math.PI / 180) * distance / width;
-      hit.add(keyOf({ service: 'map', z, x: Math.floor(x + east), y: Math.floor(y + south) }));
+      const tile = nearAt(got, eye, Math.sin(angle * Math.PI / 180) * distance, Math.cos(angle * Math.PI / 180) * distance);
+      // Every sampled spot is planned.
+      assert.ok(tile, `nothing ${distance} m towards ${angle}`);
+      hit.add(keyOf(tile));
     };
     for (let i = 0; i <= 720; i++) for (let j = 1; j < 200; j++) {
       put(i / 2, trialReach.nearRound * j / 200);
       put(bearing - halfAngle + halfAngle * i / 360, trialReach.near * j / 200);
     }
-    // Every sampled tile is planned. A planned tile that no sample met is a sliver at most.
-    for (const key of hit) assert.ok(got.has(key), key);
+    // A planned tile that no sample met is a sliver at most.
     assert.ok(got.size - hit.size <= 1, `${got.size} planned, ${hit.size} met`);
   }
 });
 
-test('zooms follow the latitude and near tiles get coarser first', () => {
+test('zooms follow the latitude and outer near tiles get coarser first', () => {
   const stored = planned(lookAt(siberia, { halfAngle: 41, near: 3980, nearRound: 1290, far: 29_600 }));
-  assert.deepEqual([stored.total, stored.plan.near[0]!.z, stored.plan.far[0]!.z], [57, 14, 11]);
+  assert.deepEqual([stored.total, zooms(stored.plan.near), zooms(stored.plan.far)], [57, { 14: 20 }, { 11: 15 }]);
   const wide = planned(lookAt(siberia));
-  assert.deepEqual([wide.plan.near[0]!.z, wide.plan.far[0]!.z], [13, 11]);
-  const north = planned(lookAt({ lat: 78.27743, lon: -47.19233 }));
-  assert.deepEqual([north.plan.near[0]!.z, north.plan.far[0]!.z], [13, 9]);
+  assert.deepEqual([wide.total, zooms(wide.plan.near), zooms(wide.plan.far)], [57, { 13: 2, 14: 14 }, { 11: 17 }]);
+  // The two lie ahead, further out than all others.
+  const { x, y, width } = locate(siberia, 13), ahead = (tile: Tile) => Math.hypot(tile.x + 0.5 - x, tile.y + 0.5 - y) * width;
+  assert.ok(wide.plan.near.filter(({ z }) => z === 13).every(tile => ahead(tile) > trialReach.nearRound));
+  const north = planned(lookAt({ lat: 78.27743, lon: -47.19233 }, { bearing: 270 }));
+  assert.deepEqual([zooms(north.plan.near), zooms(north.plan.far)], [{ 13: 28 }, { 9: 8 }]);
+  // Buildings start at zoom 13, so villages this far north keep it at every heading.
+  for (const eye of [{ lat: 76.4194, lon: -82.8942 }, { lat: 76.0194, lon: -65.1125 }]) for (let bearing = 0; bearing < 360; bearing += 45) {
+    assert.deepEqual(Object.keys(zooms(planned(lookAt(eye, { bearing })).plan.near)), ['13']);
+  }
+});
+
+test('every usual look keeps its inner circle fine and spares requests for missing heights', () => {
+  const eyes: Point[] = [{ lat: -54.8, lon: -68.3 }, { lat: -16.8, lon: 179.99 }, { lat: 66, lon: -179.99 }];
+  for (let lat = 0; lat <= 70; lat++) for (const lon of [0, 4.7, 4.95, 39.1234, 86.53626, 110.5, -67.491, 179.9999]) eyes.push({ lat: lat % 2 ? -lat : lat, lon });
+  for (const eye of eyes) for (let bearing = 0; bearing < 360; bearing += 45) {
+    const { plan, total } = planned(lookAt(eye, { bearing })), near = new Set(plan.near.map(keyOf)), at = `${eye.lat}, ${eye.lon} towards ${bearing}`;
+    assert.ok(total + Math.max(1, standIns(plan.heights)) <= services.limits.lookRequests, `${total} at ${at}`);
+    for (let angle = 0; angle < 360; angle += 10) {
+      const east = Math.sin(angle * Math.PI / 180), north = Math.cos(angle * Math.PI / 180);
+      for (const distance of [650, 1299]) assert.equal(nearAt(near, eye, east * distance, north * distance)?.z, 14, at);
+      if (Math.abs((angle - bearing + 540) % 360 - 180) <= 44) for (const distance of [2000, 3000, 3999]) assert.ok(nearAt(near, eye, east * distance, north * distance), at);
+    }
+  }
+  // The south is planned like the north, seen in a mirror.
+  for (const lat of [54.8, 67, 78]) for (const bearing of [0, 45, 90]) {
+    const [north, south] = [planned(lookAt({ lat, lon: 12.3456 }, { bearing })), planned(lookAt({ lat: -lat, lon: 12.3456 }, { bearing: 180 - bearing }))];
+    assert.deepEqual([south.total, zooms(south.plan.near), zooms(south.plan.far)], [north.total, zooms(north.plan.near), zooms(north.plan.far)]);
+  }
+});
+
+test('close to a pole only a view that nobody chose gets a shorter near sector', async () => {
+  for (const lat of [82, -82, 84, 84.6, -84.6]) {
+    const point = { lat, lon: 4.7 }, { read, keys } = service();
+    let shown: View | undefined;
+    const { view, buildings } = await readPlace({ generation: 1, point }, read, { ...options(), onSketch: sketch => { shown = sketch.view; } });
+    assert.ok(view.near >= view.nearRound && view.near < trialReach.near, `${view.near} m at ${lat}`);
+    assert.deepEqual({ ...view, near: 0, nearRound: 0, far: 6000, farRound: 6000 }, shown);
+    assert.deepEqual({ ...view, near: trialReach.near }, { ...viewAt(point), altitude: view.altitude, bearing: view.bearing });
+    assert.ok(buildings.length > 0 && 1 + keys().length <= services.limits.lookRequests);
+    // The file covers what it says.
+    const near = new Set(keys());
+    for (let angle = view.bearing - 44; angle <= view.bearing + 44; angle += 4) {
+      const east = Math.sin(angle * Math.PI / 180) * (view.near - 1), north = Math.cos(angle * Math.PI / 180) * (view.near - 1);
+      assert.ok(nearAt(near, point, east, north), `${angle} at ${lat}`);
+    }
+    await assert.rejects(readPlace({ generation: 1, point, view: viewAt(point, { bearing: view.bearing }) }, () => assert.fail('asked'), options()), /more than 60 requests/);
+  }
 });
 
 test('every look on the map fits the budgets, in small batches and without repeats', async () => {
   for (let lat = -84; lat <= 84; lat += 6) for (const [lon, bearing] of [[-179.99, 270], [12.3456, 45], [180, 100]] as const) {
-    const look = lookAt({ lat, lon }, { bearing }), { read, batches, keys } = service();
-    let atSketch = 0;
-    await readPlace(look, read, { ...options(), onSketch: () => { atSketch = keys().length; } });
-    assert.ok(1 + atSketch <= services.limits.sketchRequests, `${atSketch} for the sketch at ${lat}`);
-    assert.ok(1 + keys().length <= services.limits.lookRequests, `${keys().length} at ${lat}`);
-    assert.ok(batches.every(batch => batch.length >= 1 && batch.length <= services.limits.batchTiles));
-    assert.equal(new Set(keys()).size, keys().length);
-    assert.deepEqual(keys().slice(0, atSketch), sketchTiles(look).map(keyOf));
-    for (const key of keys()) {
-      const [z, x, y] = key.split('/').slice(1).map(Number) as [number, number, number];
-      assert.ok(x >= 0 && x < 2 ** z && y >= 0 && y < 2 ** z, key);
+    // A chosen view is kept or refused. Without one any point with a map gets a place.
+    for (const look of [...Math.abs(lat) <= 78 ? [lookAt({ lat, lon }, { bearing })] : [], { generation: 7, point: { lat, lon } } as Look]) {
+      const { read, batches, keys } = service();
+      let atSketch = 0;
+      const { view } = await readPlace(look, read, { ...options(), onSketch: () => { atSketch = keys().length; } });
+      if (look.view) assert.deepEqual(view, look.view);
+      assert.ok(1 + atSketch <= services.limits.sketchRequests, `${atSketch} for the sketch at ${lat}`);
+      assert.ok(1 + keys().length <= services.limits.lookRequests, `${keys().length} at ${lat}`);
+      assert.ok(batches.every(batch => batch.length >= 1 && batch.length <= services.limits.batchTiles));
+      assert.equal(new Set(keys()).size, keys().length);
+      assert.deepEqual(keys().slice(0, atSketch), sketchTiles(look).map(keyOf));
+      for (const key of keys()) {
+        const [z, x, y] = key.split('/').slice(1).map(Number) as [number, number, number];
+        assert.ok(x >= 0 && x < 2 ** z && y >= 0 && y < 2 ** z, key);
+      }
     }
   }
 });
@@ -122,8 +185,9 @@ test('a view that cannot fit or leaves the map is refused before any request', a
     assert.equal(batches.length, 0);
   }
   // Far ahead counts only where the view looks: 100 km south of here is still map.
-  assert.ok(planSketch(lookAt({ lat: 84, lon: 0 }, { bearing: 180, halfAngle: 20, far: 100_000 })).map.length > 0);
-  assert.throws(() => planSketch(lookAt({ lat: 84, lon: 0 }, { bearing: 0, halfAngle: 20, far: 200_000 })), /edge of the map/);
+  const near = trialReach.nearRound;
+  assert.ok(planSketch(lookAt({ lat: 84, lon: 0 }, { bearing: 180, halfAngle: 20, near, far: 100_000 })).map.length > 0);
+  assert.throws(() => planSketch(lookAt({ lat: 84, lon: 0 }, { bearing: 0, halfAngle: 20, near, far: 200_000 })), /edge of the map/);
 });
 
 test('the date line changes the numbers asked for, not the ground', async () => {
@@ -220,10 +284,9 @@ test('a map that is really empty gives a place without shapes', async () => {
 
 test('missing heights come from the next coarser tile and are asked for once', async () => {
   const look = lookAt(town), ground = sketchTiles(look).filter(tile => tile.service === 'height'), [lost] = ground;
-  const up = (tile: Tile, by: number): Tile => ({ ...tile, z: tile.z - by, x: tile.x >> by, y: tile.y >> by });
-  const { read, keys } = service(missing(keyOf(lost!), keyOf(up(lost!, 1))));
+  const { read, keys } = service(missing(keyOf(lost!), keyOf(above(lost!))));
   const place = await readPlace(look, read, options()), height = heightSampler(place.grids);
-  for (const by of [0, 1, 2]) assert.equal(keys().filter(key => key === keyOf(up(lost!, by))).length, 1);
+  for (const by of [0, 1, 2]) assert.equal(keys().filter(key => key === keyOf(above(lost!, by))).length, 1);
   const { x, y, width } = locate(town, 11), east = (lost!.x + 0.5 - x) * width, north = (y - lost!.y - 0.5) * width;
   assert.equal(height(east, north), 9);
   // A tile with nothing but gaps is as good as none.
@@ -266,6 +329,24 @@ test('fallbacks stay in the budget and end with an error, never with 0', async (
   const bare = service(tile => tile.service === 'height' && tile.z < 11 ? { bytes: null } : undefined);
   await assert.rejects(readPlace(lookAt(town), bare.read, options()), /missing/);
   assert.ok(1 + bare.keys().length <= services.limits.lookRequests);
+});
+
+test('a nearly full look over open sea still gets the next coarser heights', async () => {
+  const eye = { lat: 59, lon: 4.7 }, look = lookAt(eye, { bearing: 270 }), { plan, total } = planned(look), { x, y, width } = locate(eye, 8);
+  const lost = [75, 76].map((row): Tile => ({ service: 'height', z: 8, x: 130, y: row })), parents = lost.map(tile => keyOf(above(tile)));
+  assert.equal(total, 58);
+  assert.ok(lost.every(tile => plan.heights.some(other => keyOf(other) === keyOf(tile))) && parents[0] !== parents[1]);
+  const levels = (place: Place) => lost.map(tile => heightSampler(place.grids)((tile.x + 0.5 - x) * width, (y - tile.y - 0.5) * width));
+  const gap = service(missing(...lost.map(keyOf)));
+  assert.deepEqual(levels(await readPlace(look, gap.read, options())), [7, 7]);
+  assert.deepEqual(gap.keys().slice(-2).sort(), parents.sort());
+  // Over a real sea the fine tiles are missing too. Then everything has to share the few requests left.
+  const sea = service(tile => tile.service === 'height' && tile.z >= 8 && lost.some(other => keyOf(above(tile, tile.z - 8)) === keyOf(other)) ? { bytes: null } : undefined);
+  for (const level of levels(await readPlace(look, sea.read, options()))) assert.ok(level !== undefined && level < 8);
+  for (const { keys } of [gap, sea]) {
+    assert.ok(1 + keys().length <= services.limits.lookRequests);
+    assert.equal(new Set(keys()).size, keys().length);
+  }
 });
 
 test('without a view the open heading wins, with one it stays', async () => {
