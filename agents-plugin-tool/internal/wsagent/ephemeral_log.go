@@ -135,10 +135,11 @@ type EphemeralCallList struct {
 // EphemeralCallDetail is the detail view returned by Get.
 type EphemeralCallDetail struct {
 	EphemeralCallSummary
-	SystemPrompt *EphemeralCallBody `json:"system_prompt"`
-	Prompt       *EphemeralCallBody `json:"prompt"`
-	Output       *EphemeralCallBody `json:"output"`
-	Error        *EphemeralCallBody `json:"error"`
+	SystemPrompt  *EphemeralCallBody         `json:"system_prompt"`
+	Prompt        *EphemeralCallBody         `json:"prompt"`
+	Output        *EphemeralCallBody         `json:"output"`
+	Error         *EphemeralCallBody         `json:"error"`
+	RouterVerdict *wsdashboard.RouterVerdict `json:"router_verdict,omitempty"`
 }
 
 type ephemeralActiveEntry struct {

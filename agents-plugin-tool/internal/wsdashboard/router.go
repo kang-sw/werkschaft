@@ -31,14 +31,15 @@ type routerDiagnosticsHost interface {
 
 // RouterCard keeps its send position from dispatch through completion.
 type RouterCard struct {
-	ID         string `json:"id"`
-	Route      string `json:"route"`
-	Agent      string `json:"agent"`
-	Query      string `json:"query"`
-	SentAt     int64  `json:"sent_at"`
-	Status     string `json:"status"` // running, done, failed or interrupted
-	Answer     string `json:"answer,omitempty"`
-	AnswerHTML string `json:"answer_html,omitempty"`
+	ID          string `json:"id"`
+	Route       string `json:"route"`
+	RouteReason string `json:"route_reason,omitempty"`
+	Agent       string `json:"agent"`
+	Query       string `json:"query"`
+	SentAt      int64  `json:"sent_at"`
+	Status      string `json:"status"` // running, done, failed or interrupted
+	Answer      string `json:"answer,omitempty"`
+	AnswerHTML  string `json:"answer_html,omitempty"`
 	// Attachments stay in the owning Lead's history for handoff.
 	Attachments []wsinbox.RouterAttachment `json:"-"`
 	Citations   []string                   `json:"citations,omitempty"`
