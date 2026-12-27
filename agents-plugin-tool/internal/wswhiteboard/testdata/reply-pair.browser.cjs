@@ -400,8 +400,13 @@ async function clickChip(p, from, jump) {
       await p.keyboard.press('Escape');
       assert.equal((await card(p, ids.v2)).open, true, 'header tools never toggle the card');
 
-      // The header button folds the body; the reply stays.
-      await p.locator(`#${ids.v2} .entry-panel-head`).click();
+      // The open header body never folds: it keeps the card open and scrolls
+      // it to the top. The chevron folds the body; the reply stays.
+      await p.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+      await p.locator(`#${ids.v2} .entry-panel-head .entry-recap`).click();
+      await waitUntil(`${tag}: open header scrolls the card to the top`, () => p.evaluate(id => Math.abs(document.getElementById(id).getBoundingClientRect().top) <= document.querySelector('.topic[data-topic="pair"] > .tophead').offsetHeight + 24, ids.v2));
+      assert.equal((await card(p, ids.v2)).open, true, 'header body never folds an open card');
+      await p.locator(`#${ids.v2} .entry-panel-head .pchev`).click();
       await p.waitForTimeout(100);
       v2 = await card(p, ids.v2);
       assert(!v2.open && v2.expanded === 'false' && v2.hidden && v2.bodyHeight === 0 && v2.band.height > 0 && v2.band.display !== 'none' && v2.notes === 0, `folded: ${JSON.stringify(v2)}`);
@@ -413,7 +418,7 @@ async function clickChip(p, from, jump) {
       assert(v2.open && v2.expanded === 'true' && !v2.hidden && v2.bodyHeight > 0, `keyboard reopens: ${JSON.stringify(v2)}`);
 
       // re:#pN to a loaded card: scrolls and flashes it, leaves it folded.
-      await p.locator(`#${ids.v2} .entry-panel-head`).click();
+      await p.locator(`#${ids.v2} .entry-panel-head .pchev`).click();
       await clearFlash(p);
       await clickChip(p, ids.second, ids.v2);
       v2 = await card(p, ids.v2);
@@ -448,9 +453,16 @@ async function clickChip(p, from, jump) {
         window.WsBoardNotes.set(slot.getAttribute('data-bpc-key'), { text: '' });
         window.WsBoardNotes.syncPills(document);
       }, ids.notes);
+      // The mail mark is header body: it opens a closed panel and never folds
+      // an open one. Only the chevron toggles.
+      await p.locator(`#${ids.notes} .pmark`).click();
+      assert.equal((await card(p, ids.notes)).open, true, 'unpaired mail mark opens or keeps open');
       await p.locator(`#${ids.notes} .pmark`).click();
       await p.waitForTimeout(100);
-      assert.equal((await card(p, ids.notes)).open, !served, 'unpaired details toggles');
+      assert.equal((await card(p, ids.notes)).open, true, 'unpaired mail mark never folds');
+      await p.locator(`#${ids.notes} .pchev`).click();
+      assert.equal((await card(p, ids.notes)).open, false, 'unpaired chevron folds');
+      if (served) await p.locator(`#${ids.notes} .pchev`).click();
 
       // The pending chip is inert.
       await clearFlash(p);
@@ -468,7 +480,7 @@ async function clickChip(p, from, jump) {
       await p.waitForTimeout(300);
       let v1 = await card(p, ids.v1);
       assert(v1 && v1.open && v1.flash && !v1.hidden, `#eN opens the pair: ${JSON.stringify(v1)}`);
-      await p.locator(`#${ids.v1} .entry-panel-head`).click();
+      await p.locator(`#${ids.v1} .entry-panel-head .pchev`).click();
       await p.waitForTimeout(100);
       v1 = await card(p, ids.v1);
       assert(!v1.open && v1.hidden && v1.band.height > 0 && v1.notes === 0, `historical fold: ${JSON.stringify(v1)}`);

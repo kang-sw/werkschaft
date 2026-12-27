@@ -133,7 +133,7 @@ async function tab(b, width) {
 
 
       // Expanding the earlier version recovers its own payload in place.
-      await p.locator(`#${v1.id} .pmark`).click();
+      await p.locator(`#${v1.id} .pchev`).click();
       await p.waitForTimeout(200);
       const old = await p.evaluate(id => {
         const a = document.getElementById(id), d = a.querySelector('.entry-panel');
@@ -144,7 +144,12 @@ async function tab(b, width) {
       old.body = await p.frameLocator(`#${v1.id} iframe.doc-frame`).locator('.doc-body').innerText();
       assert(old.open && old.note === '이전 버전 v1 · 09:05의 내용입니다. 최신은 v2 · 09:55 ↓' && old.body.includes('생성 UI: 대기'), JSON.stringify(old));
       await shot(p, `mixed-expanded-dark-${width}`);
+      // The mail mark is header body and never folds; the chevron does.
+      const earlierOpen = () => p.evaluate(id => document.getElementById(id).querySelector('.entry-panel').open, v1.id);
       await p.locator(`#${v1.id} .pmark`).click();
+      assert.equal(await earlierOpen(), true, 'the mail mark keeps the earlier version open');
+      await p.locator(`#${v1.id} .pchev`).click();
+      assert.equal(await earlierOpen(), false, 'the chevron folds the earlier version');
 
       assert.equal(await p.locator('.pflink, .pfmenu').count(), 0);
 

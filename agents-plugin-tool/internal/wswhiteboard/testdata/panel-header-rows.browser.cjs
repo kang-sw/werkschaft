@@ -665,19 +665,32 @@ async function assertPointerGeometry(page) {
       await page.mouse.click(empty.x, empty.y);
       assert.equal(await p2.evaluate(p => p.open), true, sc.name + ': empty closed header expands');
       await p2.evaluate(p => { p.open = false; });
-      for (const control of ['.pmark', '.pchev']) {
-        const button = page.locator('#p2 > summary ' + control);
-        await button.click();
-        assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: ${control} click opens`);
-        await button.click();
-        assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: ${control} click closes`);
-        for (const key of ['Enter', 'Space']) {
-          await button.focus();
-          await page.keyboard.press(key);
-          assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: ${control} ${key} opens once`);
-          await page.keyboard.press(key);
-          assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: ${control} ${key} closes once`);
-        }
+      // The mail mark is header body: it opens and never folds.
+      const mark = page.locator('#p2 > summary .pmark');
+      await mark.click();
+      assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: .pmark click opens`);
+      await mark.click();
+      assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: .pmark click never folds`);
+      for (const key of ['Enter', 'Space']) {
+        await p2.evaluate(p => { p.open = false; });
+        await mark.focus();
+        await page.keyboard.press(key);
+        assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: .pmark ${key} opens`);
+        await page.keyboard.press(key);
+        assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: .pmark ${key} never folds`);
+      }
+      await p2.evaluate(p => { p.open = false; });
+      const chevron = page.locator('#p2 > summary .pchev');
+      await chevron.click();
+      assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: .pchev click opens`);
+      await chevron.click();
+      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: .pchev click closes`);
+      for (const key of ['Enter', 'Space']) {
+        await chevron.focus();
+        await page.keyboard.press(key);
+        assert.equal(await p2.evaluate(el => el.open), true, `${sc.name}: .pchev ${key} opens once`);
+        await page.keyboard.press(key);
+        assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: .pchev ${key} closes once`);
       }
       await assertStickyPanel(page, sc.name);
       await assertInvariantScroll(page, sc.name);

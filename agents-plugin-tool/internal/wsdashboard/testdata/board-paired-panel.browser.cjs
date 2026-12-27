@@ -138,10 +138,14 @@ async function assertDashboardPairedLongNote(page, card) {
     await page.waitForFunction(sel => document.querySelector(sel + ' > .entry-body iframe.doc-frame'), card);
     console.log('open paired card: tools carry d-max and zoom; the body frame mounts while shown');
 
-    await page.locator(card + ' > .entry-panel-head').click();
+    // The open head body never folds; only its chevron does.
+    await page.locator(card + ' > .entry-panel-head > .entry-recap').click();
+    s = await state(page);
+    assert.deepEqual([s.open, s.aria, s.body], [true, 'true', true], 'the open head body keeps the card open');
+    await page.locator(card + ' > .entry-panel-head > .pchev').click();
     await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('data-open'), card);
     s = await state(page);
-    assert.deepEqual([s.open, s.aria, s.body, s.band, s.zoom, s.dmax], [false, 'false', false, true, false, true], 'the head folds the body and zoom; the reply band and d-max stay');
+    assert.deepEqual([s.open, s.aria, s.body, s.band, s.zoom, s.dmax], [false, 'false', false, true, false, true], 'the chevron folds the body and zoom; the reply band and d-max stay');
     // Fold the unpaired panel through its summary chevron, the details way
     // (its header body only opens a closed panel).
     if (!(await plainOpen(page))) await page.locator(plain + ' > summary .entry-recap').click();

@@ -41,11 +41,11 @@ document.documentElement.setAttribute('data-wb-reply','session-a');
 document.on={};document.addEventListener=function(k,fn){(document.on[k]||(document.on[k]=[])).push(fn);};
 function fixture(panel,entry,older){
   // An earlier version is a sibling row written before the latest one.
-  root=parse('<div class="wb-history">'+(older?'<article class="wb-entry panel historical" data-panel="'+panel+'" data-entry="'+older+'"><details class="entry-panel" data-key="entry:'+older+':history"><summary>old recap</summary></details></article><div class="wb-entry system" data-entry="e99"></div>':'')+'<article class="wb-entry panel" data-panel="'+panel+'" data-entry="'+entry+'"><details class="entry-panel" id="'+panel+'" data-key="entry:'+entry+'" open><summary><span class="pmark" role="button" tabindex="0">fold</span>recap<span class="wb-panel-updated" hidden>UPDATED</span></summary></details></article></div>');
+  root=parse('<div class="wb-history">'+(older?'<article class="wb-entry panel historical" data-panel="'+panel+'" data-entry="'+older+'"><details class="entry-panel" data-key="entry:'+older+':history"><summary>old recap</summary></details></article><div class="wb-entry system" data-entry="e99"></div>':'')+'<article class="wb-entry panel" data-panel="'+panel+'" data-entry="'+entry+'"><details class="entry-panel" id="'+panel+'" data-key="entry:'+entry+'" open><summary><span class="pmark" role="button" tabindex="0">mail</span>recap<span class="wb-panel-updated" hidden>UPDATED</span><span class="pchev" role="button" tabindex="0">fold</span></summary></details></article></div>');
   return root.querySelector('.entry-panel[id]');
 }
 function pending(p){return !p.querySelector('.wb-panel-updated').hidden;}
-function click(p){document.on.click.at(-1)({type:'click',target:p.querySelector('.pmark'),preventDefault:function(){}});}
+function click(p,control){document.on.click.at(-1)({type:'click',target:p.querySelector(control||'.pchev'),preventDefault:function(){}});}
 function userOpen(kit,p){click(p);return kit.toggle(p);}
 function userFold(kit,p){click(p);return kit.toggle(p);}
 function saved(){return JSON.parse(storage['ws.whiteboard.panels.v2']||'[]');}
@@ -101,6 +101,15 @@ p=fixture('p1','e3');kit.restore(p);userFold(kit,p);p=fixture('p1','e7','e3');ki
 check('folded panel republished is pending',[p.open,pending(p)],[false,true]);
 kit.opened(p);
 check('explicit deep-link open acknowledges the actual current panel',[p.open,pending(p),saved().find(function(r){return r.key==='session-a/p1';}).folded],[true,false,false]);
+
+// The mail mark is header body: it opens a closed panel as a reader choice.
+var marked=fixture('p7','e13');marked.open=false;kit.restore(marked);click(marked,'.pmark');
+check('mail mark opens a closed panel and records it unfolded',[marked.open,kit.toggle(marked),saved().find(function(r){return r.key==='session-a/p7';}).folded],[true,true,false]);
+// On an open panel it only scrolls: no fold, no new choice.
+var scrolled=0;globalThis.getComputedStyle=function(){return {overflowY:'auto',paddingTop:'0',getPropertyValue:function(){return '';}};};
+E.prototype.getBoundingClientRect=function(){return {top:0};};E.prototype.scrollTo=function(){scrolled++;};
+var records7=JSON.stringify(saved());click(marked,'.pmark');
+check('mail mark on an open panel scrolls without folding',[marked.open,scrolled,JSON.stringify(saved())===records7],[true,1,true]);
 
 // Old entry-key-only snapshots were whole-DOM states, not reader choices.
 var oldSnapshotPanel=fixture('p4','e9','e8');
