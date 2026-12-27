@@ -422,6 +422,16 @@ then a second round on the repair a59653ac41.
   fixtures use short real-time limits. No fixture covers a missing verdict in
   retry mode.
 
+#### Edition (b091626045) - 2026-12-27
+
+- `scripts/browser-allow-list.txt` now holds 74 entries under 14 open tickets.
+  Removed, because their tickets closed on develop: `TestBoardStateFilterBrowser`
+  (0d3f816069), `TestCaptureHeldBrowser` (92b79a5211) and `TestSelectionNoteBrowser`
+  (2ce918fba4). Those fixes are not on this branch, so the lane shows the three as
+  unlisted reds here until the merge.
+- The lead asked for one more review from a59653ac41 to the final head, which also
+  covers 364e9a6775. Its outcome is in the report to the lead.
+
 ### Phase 3: Hosted GHA CI Playwright/Chromium adoption
 
 Depends on the lane and budgets from Phases 1 and 2.
