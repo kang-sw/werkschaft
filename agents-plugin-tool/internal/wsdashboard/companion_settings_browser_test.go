@@ -91,6 +91,12 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 		o.Config = backend
 	})
 	bindTestAlertHistory(t, f.d)
+	// The shell reads the lock projection on load; unbound it answers 503.
+	bindCompanionStateMachineLockService(t, f.d)
+	// Settings opens the mounted chat, which asks for the Brain.
+	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+		return CompanionBrainInfo{ReplyID: "boardsession", PersonaName: "Aria", Ready: true}, nil
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-settings-qa.browser.cjs", f.base, qaShots, companionBrowserSource).CombinedOutput()
@@ -161,6 +167,8 @@ func TestCompanionEmptyStateBrowser(t *testing.T) {
 		o.Config = backend
 	})
 	bindTestAlertHistory(t, f.d)
+	// The shell reads the lock projection on load; unbound it answers 503.
+	bindCompanionStateMachineLockService(t, f.d)
 	// Settings now opens the mounted chat automatically. Supply the Brain that
 	// this empty-pack fixture previously never needed to request.
 	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
