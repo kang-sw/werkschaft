@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -67,6 +68,78 @@ func TestRouterContextBoundaries(t *testing.T) {
 		if v.Query != routerTestCard(i+2).Query || v.Route != "explore_new" || v.Agent != "reader" || v.Status != TurnDone || !strings.HasPrefix(v.Answer, fmt.Sprintf("answer%d ", i+2)) || len(v.Answer) > 768 {
 			t.Fatalf("report %d: %+v", i, v)
 		}
+	}
+}
+
+// The prompt marks structured board input with board=true and leaves the key
+// out otherwise. Replies are scripted, so this covers the offered targets and
+// what each verdict does, not how a model reads the instructions.
+func TestRouterContextBoardInput(t *testing.T) {
+	answers := func(chips ...wsinbox.Chip) wsinbox.Entry {
+		return wsinbox.Entry{User: true, Operator: true, WhiteboardFirst: true, Chips: chips}
+	}
+	ok := answers(wsinbox.Chip{ID: "42", Answer: "ok"})
+	batch := answers(wsinbox.Chip{ID: "42", Answer: "ok"}, wsinbox.Chip{ID: "43", Answer: "b"}, wsinbox.Chip{ID: "44", Note: "revisit"})
+	boardOnly := []string{"lead", boardPre}
+	plain := []string{"lead", "explore_new", boardPre, boardDirect}
+	high := func(route string) string { return routerDelivery(route, "high", false, routerDeliveryFollowUp) }
+	for _, tc := range []struct {
+		name    string
+		entry   wsinbox.Entry
+		busy    bool
+		reply   string
+		targets []string
+		board   bool
+		away    bool
+	}{
+		{"structured ok", ok, false, high(boardPre), boardOnly, true, true},
+		{"batch", batch, false, high(boardPre), boardOnly, true, true},
+		{"markup", routerQuestion("<wb:answers>42=ok</wb:answers>"), false, high(boardPre), boardOnly, true, true},
+		{"batch to lead", batch, false, high("lead"), boardOnly, true, false},
+		{"mixed batch", batch, false, routerDelivery(boardPre, "high", true, routerDeliveryFollowUp), boardOnly, true, false},
+		{"medium batch", batch, false, routerDelivery(boardPre, "medium", false, routerDeliveryFollowUp), boardOnly, true, false},
+		{"low ok", ok, false, routerDelivery(boardPre, "low", false, routerDeliveryFollowUp), boardOnly, true, false},
+		{"busy ok", ok, true, high("lead"), []string{"lead"}, true, false},
+		{"plain ok", routerQuestion("ok"), false, high("lead"), plain, false, false},
+		{"plain yes", bareWhiteboardFirstQuestion("yes, go ahead"), false, high("lead"), plain, false, false},
+		{"low plain ok", routerQuestion("ok"), false, routerDelivery(boardDirect, "low", false, routerDeliveryFollowUp), plain, false, false},
+		{"busy plain ok", routerQuestion("ok"), true, high("lead"), []string{"lead", "explore_new"}, false, false},
+		{"question", routerQuestion(boardQuestion), false, high(boardDirect), plain, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBoardRunner(t)
+			if tc.busy {
+				setRouterLeadState(t, f.c, true, false)
+			}
+			f.pool.script("haiku", supervisorPoolReply{text: tc.reply})
+			route := f.runner.ClassifyPageInput(context.Background(), f.c.id, tc.entry)
+			if len(f.pool.requests()) != 1 {
+				t.Fatalf("classifier calls = %d", len(f.pool.requests()))
+			}
+			req := f.pool.requests()[0]
+			checkRouterSchema(t, req, slices.Clone(tc.targets)...)
+			var prompt map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil {
+				t.Fatal(err)
+			}
+			if raw, present := prompt["board"]; present != tc.board || present && string(raw) != "true" {
+				t.Fatalf("board = %s, present %t, want %t", raw, present, tc.board)
+			}
+			want, _ := routerInput(tc.entry, true)
+			if got := readRouterPrompt(t, req.Prompt); got.Query != want || got.LeadBusy != tc.busy {
+				t.Fatalf("query %q busy=%t, want %q", got.Query, got.LeadBusy, want)
+			}
+			if !tc.away {
+				if lead, ok := route.(*leadRoute); !ok || lead.steer {
+					t.Fatalf("route %T, want Lead follow-up", route)
+				}
+			} else if page, ok := route.(*pageRoute); !ok || !strings.Contains(tc.reply, `"`+page.target.board+`"`) {
+				t.Fatalf("route %T, want the scripted board target", route)
+			}
+			if f.spy.attempts != 0 || f.backend.startCount() != 0 || len(f.runner.RouterHistory(f.c.id).Cards) != 0 {
+				t.Fatal("classification dispatched work")
+			}
+		})
 	}
 }
 

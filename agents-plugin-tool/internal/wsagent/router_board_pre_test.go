@@ -328,7 +328,6 @@ func TestRouterVoiceBoardPre(t *testing.T) {
 	t.Run("declined", func(t *testing.T) {
 		f := newBoardRunner(t)
 		route, m := f.candidate(t, boardPre, voiceBoard())
-		f.readyReceiver(t)
 		want := m.Entry()
 		if !want.VoiceInput {
 			t.Fatalf("staged voice board entry lost VoiceInput: %+v", want)
@@ -337,6 +336,8 @@ func TestRouterVoiceBoardPre(t *testing.T) {
 			if rev, err := f.runner.SetUserMessagePreRouter(f.c.id, false); err != nil || rev <= 0 {
 				t.Errorf("pre-router opt-out after reservation = (%d, %v)", rev, err)
 			}
+			// The opt-out needs the loop, so hold it only from here on.
+			f.holdAdmission(t)
 		}
 		// CommitBoard directly (not via PageInput/wmu) so the opt-out queued
 		// on the Lead loop can acquire wmu; mirrors the admission-decline

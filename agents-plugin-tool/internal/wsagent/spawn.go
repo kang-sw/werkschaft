@@ -929,11 +929,10 @@ func (c *conv) activeForParent(ref ParentRef) bool {
 // activeForParentBoth reports one child's activity in a single scan,
 // preserving real and broad independently: broad is exactly the
 // historical predicate (residentWorkLocked or any ownsLiveExec,
-// including the pre-bind sentinel, or a mail signal) for holding and
-// the router board, so a stored segment alone never makes a child
-// broad-active. Real is the same shared predicate trusting only
-// holdingGenuine, plus a genuinely observed exec job, a nonzero
-// persisted ActivityStartedAt, or a proven/unproven mail signal;
+// including the pre-bind sentinel, or a mail signal) for holding, so
+// a stored segment alone never makes a child broad-active. Real is the
+// same shared predicate trusting only holdingGenuine, plus a genuinely
+// observed exec job, a nonzero persisted ActivityStartedAt, or a proven/unproven mail signal;
 // sentinel-derived or grace-only cached holding counts for broad
 // only. The stored segment counts for real unconditionally (never
 // broad): it opens only from real sources, it is read under c.mu,
@@ -1016,6 +1015,75 @@ func (c *conv) residentKids(ref ParentRef) []*conv {
 	}
 	r.mu.Unlock()
 	return kids
+}
+
+// residentDescendants snapshots the resident conversations below c at any
+// depth and through both parent kinds. It walks resident edges, never the
+// retained history in childrenIndex. A child can wake while its parent stays
+// parked or closed, so one pass first links such gaps to the nearest resident
+// ancestor. Callers inspect each result under its own lock, as with
+// residentKids.
+func (c *conv) residentDescendants() []*conv {
+	r := c.r
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.residentChildren) == 0 {
+		return nil
+	}
+	gaps := r.gapEdgesLocked()
+	var out []*conv
+	seen := map[string]bool{c.id: true}
+	ids := []string{c.id}
+	for i := 0; i < len(ids); i++ {
+		for _, kind := range parentKinds {
+			for id, k := range r.residentChildren[ParentRef{Kind: kind, ReplyID: ids[i]}] {
+				if !seen[id] {
+					seen[id] = true
+					ids, out = append(ids, id), append(out, k)
+				}
+			}
+		}
+		for _, id := range gaps[ids[i]] {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return out
+}
+
+// gapEdgesLocked maps a parent ID to its children that have no loop but lead
+// down to a resident one. It climbs from each resident parent bucket without a
+// loop and reads each such ID's parent once, so shared ancestry and cycles end
+// a climb. It returns nil without gaps. Caller holds r.mu.
+func (r *Runner) gapEdgesLocked() map[string][]string {
+	var edges map[string][]string
+	var climbed map[string]bool
+	for ref := range r.residentChildren {
+		for id := ref.ReplyID; r.convs[id] == nil && !climbed[id]; {
+			if climbed == nil {
+				climbed = map[string]bool{}
+			}
+			climbed[id] = true
+			parent := r.closedIndex[id].state.Parent
+			if parent == nil {
+				parent = r.closed[id].Parent
+			}
+			if parent == nil {
+				break
+			}
+			if edges == nil {
+				edges = map[string][]string{}
+			}
+			edges[parent.ReplyID] = append(edges[parent.ReplyID], id)
+			id = parent.ReplyID
+		}
+	}
+	return edges
 }
 
 func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
