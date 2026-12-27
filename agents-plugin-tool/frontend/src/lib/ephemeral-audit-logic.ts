@@ -52,6 +52,14 @@ export interface EphemeralCallDetail extends EphemeralCallSummary {
   prompt: EphemeralBody | null;
   output: EphemeralBody | null;
   error: EphemeralBody | null;
+  // Effective classifier decision before admission. Raw output may be rejected or truncated.
+  router_verdict?: {
+    route: string;
+    confidence: string;
+    mixed: boolean;
+    override_reason?: ("mixed" | "non_high_confidence")[];
+    route_reason?: string;
+  };
 }
 
 export interface EphemeralCallList {
@@ -265,7 +273,7 @@ export function pickDefaultTab(detail: EphemeralCallDetail | null | undefined): 
   if (detail.status === "timed_out" || detail.status === "cancelled") {
     return "meta";
   }
-  if (detail.output && detail.output.text) {
+  if (detail.router_verdict || detail.output?.text) {
     return "output";
   }
   return "prompt";

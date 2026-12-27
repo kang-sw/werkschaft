@@ -715,6 +715,49 @@ test("router-stack baselines silently on mount, generation change, and same-gen 
   }
 });
 
+test("router-stack keeps full plain-text reasons on Explore and Board badges, captions and history", async () => {
+  const reason = '<img src=x onerror="boom()"> ' + "검토".repeat(44);
+  const board = "This is a structured board reply.";
+  const cards = [
+    card("old", "done"),
+    card("blank", "done", { route_reason: "  " }),
+    card("board", "running", { route: "sidecar-pre", agent: "sidecar", route_reason: board }),
+    card("explore", "done", { route_reason: reason }),
+  ];
+  const snap = { generation: "g1", revision: 1, cards };
+  assert.equal(validSnapshot(snap), true);
+  assert.equal(validSnapshot({ ...snap, cards: [card("bad", "done", { route_reason: {} })] }), false);
+  const h = setupRouterHarness(async () => Response.json(snap));
+  try {
+    h.ctl.wake("rev-1");
+    await h.flush();
+    if (h.byId("sidecar-hist-pop").hidden) h.byId("scbadge").dispatch("click", {});
+    for (const list of [h.scroll, h.byId("spop-list")]) {
+      const row = (id: string) => list.children.find(n => n.dataset.id === id)!;
+      for (const id of ["old", "blank"]) {
+        assert.equal(row(id).querySelector(".route-reason"), null);
+        assert.equal(row(id).querySelector(".route-badge")!.title, "explore-a · explore_new");
+      }
+      for (const [id, value] of [["explore", reason], ["board", board]] as const) {
+        const caption = row(id).querySelector(".route-reason")!;
+        assert.equal(caption.textContent, h.bridge.t("js.router.reason", value));
+        assert.equal(caption.children.length, 0);
+        assert.equal(caption.title, caption.textContent);
+        assert.ok(row(id).querySelector(".route-badge")!.title.includes(caption.textContent));
+      }
+    }
+    const explore = h.scroll.children.find(n => n.dataset.id === "explore")!;
+    const badge = explore.querySelector(".route-badge")!;
+    assert.equal(explore.classList.contains("is-collapsed"), false);
+    h.scroll.dispatch("click", { target: badge });
+    assert.equal(explore.classList.contains("is-collapsed"), true);
+    assert.ok(badge.title.includes(reason));
+    assert.equal(explore.querySelector(".ecard-bar")!.querySelector(".route-reason"), null);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test("router-stack mounts rich answer frames once per settled render and releases them on collapse, change, eviction, generation and dispose", async () => {
   const mounted: FakeElement[] = [];
   const released: FakeElement[] = [];
@@ -744,11 +787,14 @@ test("router-stack mounts rich answer frames once per settled render and release
     assert.equal(gistNode.textContent, "Opening prose closing prose", "view DSL never reaches the summary");
 
     // Same render on later revisions and stream reconnects: no remount, no rebuild.
-    await publish({ generation: "g1", revision: 3, cards: [rich(html1, { citations: [] })] }, "rev-3");
+    const toggle = act("r1", "toggle");
+    await publish({ generation: "g1", revision: 3, cards: [rich(html1, { citations: [], route_reason: "read-only" })] }, "rev-3");
     h.ctl.reconnect();
     h.ctl.wake("rev-3");
     await h.flush();
     assert.equal(answerNode("r1"), first, "an unchanged render keeps its body");
+    assert.equal(act("r1", "toggle"), toggle);
+    assert.ok(cardNode("r1")!.querySelector(".route-reason")!.title.includes("read-only"));
     assert.equal(mounted.length, 1);
     assert.equal(released.length, 0);
 
@@ -758,7 +804,7 @@ test("router-stack mounts rich answer frames once per settled render and release
     h.scroll.dispatch("click", { target: act("r1", "handoff") });
     assert.equal(refs.length, 1);
     assert.equal(refs[0]!.id, "r1");
-    assert.doesNotMatch(refs[0]!.gist, /ws:view|v:tabs|@lead/);
+    assert.doesNotMatch(refs[0]!.gist, /ws:view|v:tabs|@lead|read-only/);
     assert.match(refs[0]!.gist, /Opening prose closing prose/);
 
     // Collapse releases; expanding again mounts a fresh scope.
@@ -772,6 +818,8 @@ test("router-stack mounts rich answer frames once per settled render and release
 
     // A changed render releases the old scope before refilling.
     await publish({ generation: "g1", revision: 4, cards: [rich(html2)] }, "rev-4");
+    assert.equal(cardNode("r1")!.querySelector(".route-reason"), null);
+    assert.equal(cardNode("r1")!.querySelector(".route-badge")!.title, "explore-a · explore_new");
     const third = answerNode("r1")!;
     assert.equal((third as unknown as { innerHTML: string }).innerHTML, html2);
     assert.deepEqual(released, [first, second]);

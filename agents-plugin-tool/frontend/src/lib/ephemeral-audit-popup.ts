@@ -258,6 +258,33 @@ function buildAuditBanners(
   return frag;
 }
 
+function buildRouterSummary(
+  doc: Document,
+  t: EphemeralTranslate,
+  verdict: NonNullable<EphemeralCallDetail["router_verdict"]>,
+): HTMLElement {
+  const summary = doc.createElement("div");
+  summary.className = "ep-au-router";
+  const field = (name: string, value: string) => {
+    const span = doc.createElement("span");
+    span.className = "ep-au-router-" + name;
+    span.textContent = value;
+    summary.appendChild(span);
+  };
+  field("route", t("js.ep.au.router.route", verdict.route));
+  field("confidence", t("js.ep.au.router.confidence", verdict.confidence));
+  field("mixed", verdict.mixed ? t("js.ep.au.router.mixed.yes") : t("js.ep.au.router.mixed.no"));
+  const causes: string[] = [];
+  for (const code of verdict.override_reason ?? []) {
+    if (code === "mixed") causes.push(t("js.ep.au.router.override.mixed"));
+    if (code === "non_high_confidence") causes.push(t("js.ep.au.router.override.non_high_confidence"));
+  }
+  if (causes.length) field("override", t("js.ep.au.router.override", causes.join(" · ")));
+  const reason = verdict.route_reason?.trim();
+  field("reason", reason ? t("js.ep.au.router.reason", reason) : t("js.ep.au.router.no_reason"));
+  return summary;
+}
+
 function appendRedactedLine(
   doc: Document,
   t: EphemeralTranslate,
@@ -641,6 +668,9 @@ export function renderAuditPopup(ctx: AuditPopupContext, preserveScroll = false)
       setText(auTbarInfo, t("js.ep.au.tbar.empty"));
     }
     auPanel.appendChild(buildAuditBanners(doc, t, d, body));
+    if (auditTab === "output" && d.router_verdict) {
+      auPanel.appendChild(buildRouterSummary(doc, t, d.router_verdict));
+    }
     auPanel.appendChild(buildCodeBody(doc, t, body, isOnStatus(d.status), wrapLines));
   }
 
