@@ -451,7 +451,7 @@ func TestBoundedRefreshOwnSearchKeepsPostStartHint(t *testing.T) {
 	if o.err != nil {
 		t.Fatal(o.err)
 	}
-	assertServed(t, "own", o.res, "a.go:AlphaNew", "b.go:BetaOld")
+	assertServed(t, "own", o.res, "b.go:BetaOld", "a.go:AlphaNew")
 	assertCalls(t, "own", calls, 2)
 	if err := r.refreshed("own refresh"); err != nil {
 		t.Fatal(err)
@@ -459,7 +459,7 @@ func TestBoundedRefreshOwnSearchKeepsPostStartHint(t *testing.T) {
 	_, _, pending, _ := r.state(repo)
 	assertStrings(t, "pending hints", pending, "b.go")
 
-	assertServed(t, "next", r.h.search(opts, "Alpha|Beta"), "a.go:AlphaNew", "b.go:BetaNew")
+	assertServed(t, "next", r.h.search(opts, "Alpha|Beta"), "b.go:BetaNew", "a.go:AlphaNew")
 	assertCalls(t, "next", calls, 3)
 	if err := r.refreshed("next refresh"); err != nil {
 		t.Fatal(err)
@@ -635,7 +635,7 @@ func TestBoundedRefreshSeesEarlierHint(t *testing.T) {
 	if o.err != nil {
 		t.Fatal(o.err)
 	}
-	assertServed(t, "later", o.res, "a.go:AlphaNew", "b.go:BetaNew")
+	assertServed(t, "later", o.res, "b.go:BetaNew", "a.go:AlphaNew")
 	assertCalls(t, "later", calls, 3)
 }
 
@@ -818,7 +818,7 @@ func TestDetachedRefreshKeepsHintsAndWatchPrefetch(t *testing.T) {
 		t.Fatal("the detached refresh dropped WatchPrefetch")
 	}
 
-	assertServed(t, "next", r.h.search(opts, "Alpha|Beta|Gamma"), "a.go:AlphaNew", "b.go:BetaNew", "c.go:GammaNew")
+	assertServed(t, "next", r.h.search(opts, "Alpha|Beta|Gamma"), "b.go:BetaNew", "a.go:AlphaNew", "c.go:GammaNew")
 	assertStrings(t, "next opens", gate.opener.take(repo.root), "b.go", "c.go")
 	if err := r.refreshed("next refresh"); err != nil {
 		t.Fatal(err)
