@@ -186,6 +186,7 @@ var harnessNameAllowlist = func() []nameSite {
 
 	// internal/wsdashboard
 	add(
+		site("internal/wsdashboard/task_attribution.go", "pi-worker", 1, classPersisted, "holder kind an older daemon wrote into a still-running holder's descriptor", "TestTaskAttributionAgents"),
 		site("internal/wsdashboard/fs_denied.go", "CODEX_HOME", 1, classExternal, "the provider's credential directory variable", credentials),
 		site("internal/wsdashboard/fs_denied.go", "CLAUDE_CONFIG_DIR", 1, classExternal, "the provider's credential directory variable", credentials),
 		site("internal/wsdashboard/fs_denied.go", "PI_CODING_AGENT_DIR", 1, classExternal, "the provider's credential directory variable", credentials),
