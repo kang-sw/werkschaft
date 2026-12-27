@@ -684,6 +684,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		}
 		earlySrv.stop(d.drainProxy)
 		d.stopRationaleWarm()
+		if d.leadNudges != nil {
+			d.leadNudges.Close()
+		}
 		d.closeDevAssets()
 		if d.lockMetrics != nil {
 			d.lockMetrics.close()

@@ -353,7 +353,25 @@ func (s *daemonHandlerSwitcher) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// heldBodyReadAhead bounds how much of a held request's body is buffered.
+const heldBodyReadAhead = 1 << 20
+
+// holdMCPSession holds r until swap, abort or client disconnect. It buffers the
+// body first: net/http watches for a disconnect only once the body is read to
+// its end. A body over heldBodyReadAhead is still forwarded whole, but its
+// client's disconnect goes unnoticed until the hold ends.
 func (s *daemonHandlerSwitcher) holdMCPSession(w http.ResponseWriter, r *http.Request) {
+	head, err := io.ReadAll(io.LimitReader(r.Body, heldBodyReadAhead+1))
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	held := *r
+	held.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+	r = &held
 	select {
 	case <-s.swapped:
 		if s.abortedFlag.Load() {
