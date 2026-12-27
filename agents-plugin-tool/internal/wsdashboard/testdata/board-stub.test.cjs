@@ -1183,28 +1183,227 @@ test('more than 20 protected bodies leave room for an unprotected wanted fetch a
   assert.equal(w.ctx.virtualStore.has('t0'), true, 'open-ask bodies stay retained');
 });
 
-test('missing successful responses stop per-revision retries and resume on stream reconnect or changed hash', async () => {
+test('wanted omissions stop after four fetches and resume on stream reconnect or changed hash', async () => {
   const w = world(['missing'], 0);
   delete w.server.missing;
   const sec = w.nodes[0];
   w.ctx.boardStubWant(sec);
   await flush();
+  w.runTimers(); // initial idle callback and first retry
+  await flush();
+  assert.equal(w.calls.fetches.length, 2);
   for (let i = 0; i < 6; i++) {
     w.ctx.virtualHydrate(sec);
     w.runTimers();
     await w.ctx.boardStubLoadAll();
     await flush();
   }
-  assert.equal(w.calls.fetches.length, 1, 'missing topic cannot cause a refetch loop');
+  assert.equal(w.calls.fetches.length, 4, 'missing topic cannot cause a refetch loop');
+  assert.equal(w.calls.timers.length, 0);
+  assertFailed(sec);
+  assert.equal(w.ctx.WsBoardStubAvailability([sec]).unavailable, 1);
   w.ctx.boardStubStreamOpen();
+  assertFailed(sec, false);
   w.runTimers(); await flush();
-  assert.equal(w.calls.fetches.length, 2, 'reconnect permits one retry');
+  assert.equal(w.calls.fetches.length, 5, 'reconnect permits one retry');
   sec.setAttribute('data-th', 'v2'); w.server.missing = 'v2';
   w.ctx.boardStubWant(sec); await flush();
-  assert.equal(w.calls.fetches.length, 3, 'new revision retries immediately');
+  assert.equal(w.calls.fetches.length, 6, 'new revision retries immediately');
   assert.equal(stub(sec) || collapsed(sec), false);
 });
 
+
+function assertFailed(sec, failed = true) {
+  assert.equal(sec.hasAttribute('data-wb-stub-failed'), failed);
+  assert.equal(sec.querySelectorAll('.wb-residency-load').length, Number(failed));
+  assert.equal(sec.hasAttribute('data-wb-residency-paused'), false);
+  return sec.querySelector('.wb-residency-load');
+}
+
+test('only the last jump release can resume a still-stubbed topic', async () => {
+  const w = world(['held'], 0), c = w.ctx, sec = w.nodes[0];
+  c.boardQ = s => w.board.querySelectorAll(s);
+  const release = c.virtualHoldTarget('held'), nested = c.virtualHoldTarget('held');
+  delete w.server.held;
+  w.markNear(0);
+  w.runTimers();
+  assert.equal(w.calls.fetches.length, 0);
+  assert.equal(await c.boardStubTarget('held', {}), null);
+  nested();
+  assert.equal(w.calls.fetches.length, 1);
+  w.server.held = 'v1';
+  release();
+  await flush();
+  assert.equal(w.calls.fetches.length, 2);
+  assert.equal(stub(sec) || collapsed(sec), false);
+  assert.ok(sec.querySelector('.tdoc'));
+});
+
+test('cancelling a far jump leaves the unrequested stub loadable on scroll', async () => {
+  const w = world(['far'], 0), c = w.ctx, sec = w.nodes[0];
+  const info = c.BoardViewport.windowInfo;
+  c.BoardViewport.windowInfo = () => ({...info(), active:true, indexOf:()=>1, visStart:0, visEnd:0});
+  const release = c.virtualHoldTarget('far');
+  w.runTimers();
+  release();
+  assert.equal(w.calls.fetches.length, 0);
+  assert.equal(c.stubSt().unavailable.has('far'), false);
+  assertFailed(sec, false);
+  c.BoardViewport.windowInfo = info;
+  w.markNear(0);
+  await flush();
+  assert.equal(w.calls.fetches.length, 1);
+  assert.ok(sec.querySelector('.tdoc'));
+});
+
+test('a wanted stub outside the viewport still shares transport retries', async () => {
+  const w = world(['away'], 0, {failures:1}), c = w.ctx, sec = w.nodes[0];
+  const info = c.BoardViewport.windowInfo;
+  c.BoardViewport.windowInfo = () => ({...info(), active:true, indexOf:()=>1, visStart:0, visEnd:0});
+  c.boardStubWant(sec);
+  w.runTimers(); await flush();
+  assert.deepEqual(w.calls.timers.map(t => t.ms), [2000]);
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 2);
+  assert.equal(stub(sec), false);
+  assertFailed(sec, false);
+});
+
+test('transport failures between omissions count toward the same four attempts', async () => {
+  const opts = {}, w = world(['bad'], 0, opts), sec = w.nodes[0];
+  delete w.server.bad;
+  w.ctx.boardStubWant(sec);
+  w.runTimers(); await flush();
+  opts.failures = 1;
+  for (let i = 0; i < 4; i++) { w.runTimers(); await flush(); }
+  assert.equal(w.calls.fetches.length, 4);
+  assert.equal(w.calls.timers.length, 0);
+  assertFailed(sec);
+});
+
+test('stale wanted hash backs off independently and a manual click renews its budget', async () => {
+  const w = world(['bad', 'good'], 0, {server:{bad:'other'}, ledger:true});
+  const c = w.ctx, [bad, good] = w.nodes;
+  c.boardStubWant(bad);
+  w.runTimers();
+  await flush();
+  assert.equal(stub(good), false);
+  for (const delay of [2000, 4000, 6000]) {
+    assert.deepEqual(w.calls.timers.map(t => t.ms), [delay]);
+    c.virtualHydrate(bad);
+    assert.equal(await c.boardStubLoadAll(), 0);
+    w.runTimers(); await flush();
+  }
+  assert.equal(w.calls.fetches.length, 4);
+  assert.equal(c.wsResidencyLedger.canAutoExpand('board'), true);
+  c.boardResidencyPaused(bad, false);
+  w.runFrame();
+  assertFailed(bad).listeners.click[0]();
+  w.runFrame();
+  assert.equal(c.stubSt().unavailable.has('bad'), false);
+  await flush();
+  assert.deepEqual(w.calls.timers.map(t => t.ms), [2000]);
+  w.server.bad = 'v1';
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 6);
+  assertFailed(bad, false);
+  assert.ok(bad.querySelector('.tdoc'));
+});
+
+test('offscreen retry skips the fetch and leaves a working control on return', async () => {
+  const w = world(['away'], 0), c = w.ctx, sec = w.nodes[0];
+  delete w.server.away;
+  c.boardStubWant(sec);
+  w.runTimers(); await flush();
+  const info = c.BoardViewport.windowInfo;
+  c.BoardViewport.windowInfo = () => ({...info(), active:true, indexOf:()=>1, visStart:0, visEnd:0});
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 1);
+  c.BoardViewport.windowInfo = info;
+  w.markNear(0);
+  w.server.away = 'v1';
+  assertFailed(sec).listeners.click[0]();
+  w.runFrame(); await flush();
+  assert.equal(w.calls.fetches.length, 2);
+  assert.ok(sec.querySelector('.tdoc'));
+});
+
+test('invalid HTML fails closed immediately and a revision change removes the control', async () => {
+  for (const html of ['', fullTopic('wrong').outerHTML, fullTopic('bad').outerHTML + '<div></div>']) {
+    const w = world(['bad'], 0), c = w.ctx, sec = w.nodes[0];
+    c.fetch = () => Promise.resolve({ok:true,json:()=>({topics:[{name:'bad',hash:'v1',html}]})});
+    c.boardStubWant(sec);
+    w.runTimers(); await flush(); w.runFrame();
+    assert.equal(w.calls.timers.length, 0);
+    assertFailed(sec);
+    c.virtualSyncAttrs(sec, stubTopic('bad', 'v2'));
+    assertFailed(sec, false);
+    assert.equal(c.stubSt().unavailable.size, 0);
+  }
+});
+
+test('generation reset and stream replacement invalidate pending retry callbacks', async () => {
+  for (const reset of [true, false]) {
+    const w = world(['bad'], 0), c = w.ctx, sec = w.nodes[0];
+    delete w.server.bad;
+    c.boardStubWant(sec);
+    w.runTimers(); await flush();
+    assert.equal(w.calls.timers.length, 1);
+    if (reset) {
+      const gen = c.BoardViewport.generation();
+      c.BoardViewport.generation = () => gen + 1;
+      c.stubSession();
+    } else c.virtualSyncAttrs(sec, stubTopic('bad', 'v2'));
+    w.runTimers(); await flush();
+    assert.equal(w.calls.fetches.length, 1);
+    assertFailed(sec, false);
+  }
+});
+
+test('a stopped flow only loads the clicked stub and stays stopped through settlement', async () => {
+  const w = world(['one','two'], 0, {ledger:true}), c = w.ctx, [one,two] = w.nodes;
+  c.anchorSized.bounded = false;
+  c.stubSession().fails = 4;
+  for (const s of w.nodes) {
+    const k = c.topicKey(s);
+    c.virtualStore.set(k, {excluded:true, revision:'v1'});
+    c.virtualHydrate(s, {fromReconcile:true});
+  }
+  c.virtualReconcile({full:true});
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 0);
+  assertFailed(one).listeners.click[0]();
+  w.runFrame();
+  assert.equal(c.stubSt().unavailable.has('one'), false);
+  await flush();
+  assert.ok(one.querySelector('.tdoc'));
+  assertFailed(one, false);
+  assertFailed(two);
+  assert.equal(c.stubSt().fails, 4);
+  assert.equal(w.calls.timers.length, 0);
+  assert.deepEqual(w.calls.fetches, ['/s/sess/board/topics?name=one']);
+  c.boardStubStreamOpen();
+  assertFailed(two, false);
+  w.runTimers(); await flush();
+  assert.ok(two.querySelector('.tdoc'));
+});
+
+test('insertion-evicted oversized unfiltered flow bodies remain demand-only', async () => {
+  const w = world(['big'], 0, {ledger:true}), c = w.ctx, sec = w.nodes[0];
+  c.anchorSized.bounded = false;
+  c.wsResidencyLedger.configure({cacheBytes:1});
+  c.virtualEvictedMeta.set('big', {excluded:true, revision:'v1'});
+  w.runTimers(); await flush();
+  assert.equal(c.virtualEvictedMeta.get('big').oversized, 'v1');
+  c.virtualReconcile({full:true});
+  w.runTimers(); await flush();
+  assert.equal(w.calls.fetches.length, 1);
+  assert.ok(stub(sec));
+  c.boardStubWant(sec, {manual:true});
+  await flush();
+  assert.equal(w.calls.fetches.length, 2);
+  assert.ok(sec.querySelector('.tdoc'));
+});
 
 test('incremental panel insertion binds eagerly even when another topic triggers legacy fallback', () => {
   const w = world(['patch', 'missing'], 2);

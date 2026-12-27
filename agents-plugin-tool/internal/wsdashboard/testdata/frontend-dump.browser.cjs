@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, downloads] = process.argv.slice(2);
 assert.ok(downloads, 'usage: frontend-dump.browser.cjs <base> <downloads dir the daemon saves into>');
@@ -43,9 +44,10 @@ async function openGear(page) {
 }
 
 async function prepare(page, errors) {
+  applyDefaultTimeouts(page);
   page.on('pageerror', (e) => { if (!/E2E (rejection|uncaught) marker/.test(e.message)) errors.push(e.message); });
   await page.goto(base + '/s/livesession');
-  await page.waitForFunction(() => { const f = document.querySelector('#frames iframe.on'); try { return f && f.contentDocument && f.contentDocument.readyState === 'complete' && f.contentDocument.querySelector('#convo, #r-board, .topic, body'); } catch (e) { return false; } }, null, { timeout: 20000 });
+  await page.waitForFunction(() => { const f = document.querySelector('#frames iframe.on'); try { return f && f.contentDocument && f.contentDocument.readyState === 'complete' && f.contentDocument.querySelector('#convo, #r-board, .topic, body'); } catch (e) { return false; } });
   const frame = page.frames().find((f) => f !== page.mainFrame() && f.url().includes('/s/livesession'));
   assert.ok(frame, 'session iframe is present');
   // Errors the dump must have captured before it was ever opened.
@@ -57,6 +59,13 @@ async function prepare(page, errors) {
     document.cookie = 'e2e_cookie=' + secret + '; path=/';
   }, SECRET);
   await frame.evaluate(() => {
+    // Keep this diagnostic fixture outside the board's live update region.
+    const sec = document.createElement('section');
+    sec.className = 'topic';
+    Object.assign(sec.dataset, {topic:'dump-private-slug', th:'dump-private-rev', wbVirtual:'1', wbStub:'1', wbStubFailed:'1'});
+    sec.textContent = 'dump-private-text';
+    sec.style.minHeight = '416px';
+    document.body.appendChild(sec);
     console.error('E2E frame error marker');
     const img = document.createElement('img');
     img.src = '/s/e2e-missing-asset.png?token=SECRETQUERY';
@@ -64,7 +73,12 @@ async function prepare(page, errors) {
     Promise.reject(new Error('E2E rejection marker'));
     setTimeout(() => { throw new Error('E2E uncaught marker'); }, 0);
   });
-  await page.waitForTimeout(400);
+  await frame.waitForFunction(() => {
+    const entries = window.WsFrontendLog.snapshot().entries;
+    return entries.some(e => e.kind === 'resource-error' && e.url?.includes('e2e-missing-asset')) &&
+      entries.some(e => e.kind === 'unhandledrejection' && e.msg.includes('E2E rejection marker')) &&
+      entries.some(e => e.kind === 'error' && e.msg.includes('E2E uncaught marker'));
+  });
   return frame;
 }
 
@@ -95,6 +109,14 @@ function validate(files, label) {
   assert.ok(perf.shell.resources.total > 0 && perf.shell.navigation.length === 1, 'shell resource/navigation timings');
   assert.ok(perf.frames.length >= 1 && perf.frames[0].data.resources.entries.some((r) => r.name.includes('e2e-missing-asset') && (r.status === 404 || r.suspect)), 'frame resource timings include the failed asset');
   const frames = JSON.parse(files['frames.json']);
+  const {counts, keyElements, topic_hydration: topics} = frames.frames[0].inner;
+  const selector = 'section.topic[data-topic]';
+  assert.ok(keyElements[selector].found && counts[selector] >= 1);
+  assert.equal(topics.total, counts[selector]);
+  assert.equal(typeof topics.unavailable, 'number', 'live frame exposes its read-only probe');
+  assert.ok(topics.samples.length <= 32 && topics.samples.some(s => s.stub && s.virtual && !s.paused && s.rect && s.style));
+  assert.doesNotMatch(JSON.stringify(topics), /dump-private-|data-topic|data-th|attrs/);
+  assert.ok(frames.shell.topic_hydration);
   assert.ok(frames.cache && frames.cache.cacheLimit >= 1 && frames.cache.lruOldestFirst.length >= 1, 'shell iframe cache snapshot');
   assert.ok(frames.frames[0].inner.doc.readyState && frames.frames[0].inner.keyElements['#composer'] !== undefined, 'frame inner inspection');
   assert.ok(frames.shell.keyElements['#gear'].found && frames.shell.keyElements['#frames'].found, 'shell key element rects');
@@ -159,7 +181,7 @@ function validate(files, label) {
     const look = await page.evaluate(() => ['jank-open', 'fdump-open'].map((id) => { const s = getComputedStyle(document.getElementById(id)); return [s.display, s.borderRadius, s.paddingLeft, s.fontSize, s.backgroundColor, s.borderTopWidth].join('|'); }));
     assert.equal(look[0], look[1], 'row styled like the UI stall log row');
     if (shots) await page.screenshot({ path: path.join(shots, 'frontend-dump-menu.png') });
-    const [saveResp] = await Promise.all([page.waitForResponse((r) => SAVE_ROUTE.test(r.url()) && r.request().method() === 'POST', { timeout: 30000 }), btn.click()]);
+    const [saveResp] = await Promise.all([page.waitForResponse((r) => SAVE_ROUTE.test(r.url()) && r.request().method() === 'POST'), btn.click()]);
     assert.equal(saveResp.status(), 200, 'the daemon save answered 200');
     const saved = await saveResp.json();
     assert.match(saved.name, /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
@@ -169,7 +191,7 @@ function validate(files, label) {
     assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'exactly one zip landed on disk');
     assert.equal(fs.statSync(file).size, saved.bytes, 'the file on disk is the byte count the daemon reported');
     // The toast names the real file: "Saved: <path tail>", not the blind "Download started".
-    await page.waitForFunction(() => /^Path copied: /.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 5000 });
+    await page.waitForFunction(() => /^Path copied: /.test(document.querySelector('#fdump-open .gs').innerText));
     const toast = (await page.locator('#fdump-open .gs').innerText()).replace(/\s+/g, ' ');
     assert.ok(toast.includes(saved.name), 'the toast names the saved file: ' + toast);
     assert.doesNotMatch(toast, /Download started|Saved to Downloads|failed/i);
@@ -179,7 +201,7 @@ function validate(files, label) {
     // The honest "Saved: <path tail>" toast is longer than the idle caption and may wrap to one more
     // line in the narrow card; it must not grow past that, and the card settles back once it resets.
     assert.ok(after.height - before.height <= 24 && rowAfter.height - rowBefore.height <= 24, 'at most one extra line while the saved path shows');
-    await page.waitForFunction(() => /^Save a diagnostics zip/.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 8000 });
+    await page.waitForFunction(() => /^Save a diagnostics zip/.test(document.querySelector('#fdump-open .gs').innerText));
     const settled = await page.locator('#gmenu .gmenu').first().boundingBox(), rowSettled = await btn.boundingBox();
     assert.ok(Math.abs(before.height - settled.height) <= 1 && Math.abs(rowBefore.height - rowSettled.height) <= 1, 'no layout jump once the toast resets to idle');
     const files = parseZip(fs.readFileSync(file));
@@ -272,11 +294,11 @@ function validate(files, label) {
     bpage.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/frontend-dump')) bposts.push(r.url()); });
     await prepare(bpage, []);
     await openGear(bpage);
-    const [download] = await Promise.all([bpage.waitForEvent('download', { timeout: 20000 }), bpage.locator('#fdump-open').click()]);
+    const [download] = await Promise.all([bpage.waitForEvent('download'), bpage.locator('#fdump-open').click()]);
     assert.match(download.suggestedFilename(), /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
     const bfile = path.join(tmp, download.suggestedFilename());
     await download.saveAs(bfile);
-    await bpage.waitForFunction(() => /Saved to Downloads/.test(document.getElementById('fdump-open').innerText), null, { timeout: 5000 });
+    await bpage.waitForFunction(() => /Saved to Downloads/.test(document.getElementById('fdump-open').innerText));
     validate(parseZip(fs.readFileSync(bfile)), 'browser');
     assert.ok(bposts.length === 1 && SAVE_ROUTE.test(bposts[0]), 'a declined save falls back to a blob without the echo post: ' + bposts);
     assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'a declined save writes nothing to Downloads');
@@ -291,7 +313,7 @@ function validate(files, label) {
     dpage.on('request', (r) => { if (r.url().includes('/api/frontend-dump')) dposts.push(r.method() + ' ' + r.url().replace(base, '')); });
     await prepare(dpage, []);
     await openGear(dpage);
-    const [ddl] = await Promise.all([dpage.waitForEvent('download', { timeout: 20000 }), dpage.locator('#fdump-open').click()]);
+    const [ddl] = await Promise.all([dpage.waitForEvent('download'), dpage.locator('#fdump-open').click()]);
     assert.ok(ddl.url().startsWith(base + '/api/frontend-dump?id='), 'desktop download is a dashboard-origin URL, got ' + ddl.url());
     assert.match(ddl.suggestedFilename(), /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
     const dfile = path.join(tmp, 'desktop-' + ddl.suggestedFilename());
