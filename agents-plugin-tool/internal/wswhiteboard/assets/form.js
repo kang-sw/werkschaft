@@ -131,7 +131,10 @@
       if (ack) return false;
       return want === "ans" ? answered : want === "held" ? held && !answered : !answered && !held;
     }) || asks;
-    for (var p = target; p && p !== topic; p = p.parentElement) if (p.tagName === "DETAILS") p.open = true;
+    for (var p = target; p && p !== topic; p = p.parentElement) {
+      if (p.tagName === "DETAILS") p.open = true;
+      else if (p.classList && p.classList.contains("entry-panel") && window.wbPanel) window.wbPanel.setOpen(p, true);
+    }
     var how = behavior === "smooth" ? "smooth" : "instant";
     if (window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target, { behavior: how });
     else if (target.scrollIntoView) target.scrollIntoView({ behavior: how, block: "start" });
@@ -366,7 +369,10 @@
         if (!el) return;
         e.preventDefault();
         if (/^p[1-9]/.test(id) && history.loadTarget && history.loadTarget(doc, id)) return;
-        for (var d = el.parentElement; d; d = d.parentElement) if (d.tagName === "DETAILS") d.open = true;
+        for (var d = el.parentElement; d; d = d.parentElement) {
+          if (d.tagName === "DETAILS") d.open = true;
+          else if (d.classList && d.classList.contains("entry-panel") && window.wbPanel) window.wbPanel.setOpen(d, true);
+        }
         history.navigate(el, { behavior: "instant" });
         el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
       });

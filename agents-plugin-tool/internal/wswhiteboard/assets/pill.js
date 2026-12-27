@@ -61,6 +61,7 @@
     for (var p = el.parentElement || el.parentNode; p && p !== topic; p = p.parentElement || p.parentNode) {
       var tag = (p.tagName || p.tag || "").toUpperCase();
       if (tag === "DETAILS" && (typeof p.open === "boolean" ? !p.open : !(p.hasAttribute && p.hasAttribute("open")))) return true;
+      if (p.classList && p.classList.contains("entry-panel") && !p.classList.contains("msg") && !(p.hasAttribute && p.hasAttribute("data-open"))) return true;
     }
     return false;
   }

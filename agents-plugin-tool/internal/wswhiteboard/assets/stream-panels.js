@@ -19,7 +19,7 @@
     // was aimed at the control: it must not open or scroll the panel.
     function besideTools(e, panel, head) {
       var rects = [];
-      panel.querySelectorAll(':scope > .entry-panel-tools :is(.ppin,.d-zoom-grp,.d-max,.d-min,.pfmention)').forEach(function (b) {
+      panel.querySelectorAll(':scope > .entry-panel-tools > :not(.pchev)').forEach(function (b) {
         var r = b.getBoundingClientRect();
         if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden') rects.push(r);
       });
