@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { crc32, deflateSync, gzipSync } from 'node:zlib';
 import { inlandBelowZero, landHeights, tileHeights } from '../../../earth-climate-etopo.ts';
 import type { HeightRows } from '../../../earth-climate-etopo.ts';
-import { landRings, landShares, minutesAcross, ringOf, sineSpan } from '../../../earth-climate-land.ts';
+import { centresInside, landRings, landShares, minutesAcross, ringOf, sineSpan } from '../../../earth-climate-land.ts';
 import { buildClimate, monthlyMeans } from '../../../earth-climate.ts';
 import { climateScale, decodeClimateGrid, encodeClimateGrid } from './climate-codec.ts';
 import type { ClimateCells } from './climate-codec.ts';
@@ -233,13 +233,25 @@ const world = (base: number, ...changes: [number, number, number][]): HeightRows
 });
 const isSet = (bits: Uint8Array, x: number, y: number) => (bits[(y * minutesAcross + x) >> 3]! >> ((y * minutesAcross + x) & 7) & 1) === 1;
 
-test('the sea ends at pixels that touch it by a corner only, and goes on across the date line', () => {
-  const wall = (x: number, y: number): [number, number, number] => [x, y, 5];
-  // One pixel closed in on its four sides, and one with a way out over the date line.
-  const inland = inlandBelowZero(world(-10, wall(0, 99), wall(0, 101), wall(1, 100), wall(500, 99), wall(500, 101), wall(499, 100), wall(501, 100)));
-  assert.equal(isSet(inland, 500, 100), true);
-  assert.equal(inland.reduce((n, byte) => n + (byte ? 1 : 0), 0), 1);
-  assert.throws(() => inlandBelowZero(world(0)), /no sea/);
+test('a pixel is inside by its centre, with holes left out', () => {
+  // The slope passes x 103 and 101 at the centres of its two rows, and the hole takes one pixel out.
+  const slope = ring(100, 4770, 104, 4770, 100, 4772), hole = ring(200, 4771, 200, 4772, 201, 4772, 201, 4771), around = box(198.4, 4770, 202.4, 4773);
+  const inside = centresInside([slope, around, hole, box(21598.6, 4770, 21600, 4771)], 4770, 4773);
+  const columns = (row: number) => [...inside.subarray(row * minutesAcross, (row + 1) * minutesAcross).entries()].filter(([, value]) => value).map(([column]) => column);
+  assert.deepEqual([slope.isHole, around.isHole, hole.isHole], [false, false, true]);
+  assert.deepEqual([0, 1, 2].map(columns), [[100, 101, 102, 198, 199, 200, 201, 21599], [100, 198, 199, 201], [198, 199, 200, 201]]);
+  assert.deepEqual(centresInside([slope, around, hole], 4771, 4772), inside.subarray(minutesAcross, 2 * minutesAcross));
+});
+
+test('the sea is what lies off the coast and what it reaches side by side, also across the date line', () => {
+  const closed = (x: number, y: number): [number, number, number][] => [[x, y - 1, 5], [x, y + 1, 5], [x - 1, y, 5], [x + 1, y, 5]];
+  const lake = ring(300, 90, 300, 110, 310, 110, 310, 90), land = [box(0, 50, 600, 150), lake, box(307, 95, 309, 97)];
+  // Closed on four sides: a pixel ashore, one in the hole of the land, one on an island in that hole and one off the coast.
+  // The pixel at the west end is open to the west.
+  const inland = inlandBelowZero(land, world(-10, ...closed(500, 100), ...closed(305, 100), ...closed(308, 96), ...closed(800, 100), ...closed(0, 100).filter(([x]) => x >= 0)));
+  assert.deepEqual([500, 305, 800, 0].map(x => isSet(inland, x, 100)), [true, true, false, false]);
+  assert.equal(isSet(inland, 308, 96), true);
+  assert.equal(inland.reduce((n, byte) => n + (byte ? 1 : 0), 0), 3);
 });
 
 test('a mean height weighs land by its area, with the sea at 0 and other ground at its height', () => {

@@ -7,7 +7,7 @@ import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync, inflateSync } from 'node:zlib';
 import type { CellHeights } from './earth-climate.ts';
-import { landRings, landShares, minutesAcross, minutesDown, sineSpan } from './earth-climate-land.ts';
+import { centresInside, landRings, landShares, minutesAcross, minutesDown, sineSpan } from './earth-climate-land.ts';
 import type { Ring } from './earth-climate-land.ts';
 import { climateFormat } from './src/scenery/earth/climate.ts';
 
@@ -55,7 +55,7 @@ export type LandHeights = {
 };
 
 export function etopoCells(folder: string, wanted: Uint8Array): LandHeights {
-  return withSources(folder, (rings, rows) => landHeights(wanted, rings, rows, inlandBelowZero(rows)));
+  return withSources(folder, (rings, rows) => landHeights(wanted, rings, rows, inlandBelowZero(rings, rows)));
 }
 
 /** Checks and opens the input files for as long as use runs. */
@@ -75,18 +75,26 @@ export function withSources<T>(folder: string, use: (rings: Ring[], rows: Height
 export type HeightRows = { rowsPerRead: number; read(first: number, end: number): Float32Array };
 
 /**
- * One bit per pixel, lowest first, for heights below 0 that are not the sea. The sea is all
- * that a path from the open Pacific reaches over pixels below 0, side by side, also across 180 W.
+ * One bit per pixel, lowest first, for heights below 0 that are not the sea. The sea is every
+ * pixel below 0 with its centre off the coast, and all that a path from there reaches over
+ * pixels below 0, side by side, also across 180 W. A hole in the land is no sea: the only
+ * one is the Caspian. Seas behind a strait narrower than a pixel need no path.
  */
-export function inlandBelowZero(rows: HeightRows): Uint8Array {
-  const below = new Uint8Array(minutesAcross * minutesDown / 8), start = pixelAt(5400, 2400); // 0 N, 140 W
+export function inlandBelowZero(rings: readonly Ring[], rows: HeightRows): Uint8Array {
+  const below = new Uint8Array(minutesAcross * minutesDown / 8), holes = rings.filter(ring => ring.isHole), open: number[] = [];
   for (let first = 0; first < minutesDown; first += rows.rowsPerRead) {
-    const heights = rows.read(first, Math.min(first + rows.rowsPerRead, minutesDown)), offset = first * minutesAcross;
-    for (let i = 0; i < heights.length; i++) if (heights[i]! < 0) below[offset + i >> 3]! |= 1 << (offset + i & 7);
+    const end = Math.min(first + rows.rowsPerRead, minutesDown), offset = first * minutesAcross;
+    const heights = rows.read(first, end), ashore = centresInside(rings, first, end), inHole = centresInside(holes, first, end);
+    for (let i = 0, wasSea = false; i < heights.length; i++) {
+      const isBelow = heights[i]! < 0, isSea = isBelow && !ashore[i] && !inHole[i];
+      if (isBelow) below[offset + i >> 3]! |= 1 << (offset + i & 7);
+      // The first pixel of a run is enough to reach the others.
+      if (isSea && (!wasSea || i % minutesAcross === 0)) open.push(offset + i);
+      wasSea = isSea;
+    }
   }
-  if (!hasBit(below, start)) throw new Error('no sea in the open Pacific');
   // Takes the sea out run by run. Every run looks for others in the rows beside it.
-  for (const open = [start]; open.length > 0;) {
+  while (open.length > 0) {
     const pixel = open.pop()!;
     if (!hasBit(below, pixel)) continue;
     const row = Math.floor(pixel / minutesAcross), column = pixel % minutesAcross;
