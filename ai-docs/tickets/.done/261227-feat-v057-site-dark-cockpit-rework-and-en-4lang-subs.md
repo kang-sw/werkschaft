@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 255dfbc38902d100
 sage-review-completeness-reviewed: 255dfbc38902d100
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # v0.57.0 Public Site Dark Cockpit 4-Stage Rework, Stage 2 Real HTML, AABB Captions, and EN 4-Language VTTs
