@@ -554,6 +554,9 @@
     "261227-bug-conversation-text-jumps-when-older-page-lands-at-top": {
       "registered_at": "2026-12-26T19:33:23Z"
     },
+    "261227-bug-cutover-repair-lead-wake-reason": {
+      "registered_at": "2026-12-27T04:33:41Z"
+    },
     "261227-bug-docked-preview-card-stays-scroll-hidden-after-boot": {
       "registered_at": "2026-12-27T00:05:55Z"
     },
