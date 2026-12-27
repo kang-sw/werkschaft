@@ -212,7 +212,7 @@ func TestToolCatalogCoreReturnCoverage(t *testing.T) {
 		}
 	}
 	if core != 50 || projected != 30 {
-		t.Fatalf("core=%d generic=%d, want 49/30", core, projected)
+		t.Fatalf("core=%d generic=%d, want 50/30", core, projected)
 	}
 
 	// Generation resolves auto to TypeScript, so verify the binding split at source.

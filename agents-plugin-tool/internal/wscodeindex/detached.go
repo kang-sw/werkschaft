@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"path/filepath"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdirwatch"
 )
 
 // Bounded searches. A Search with RefreshWait and RefreshFactory never
@@ -50,7 +52,10 @@ type boundedSearch struct {
 	// up to it must be visible in the answer; later ones are concurrent.
 	startGen uint64
 	joined   *detachedRefresh // the last refresh waited for, succeeded
-	attempt  int
+	// joinedOwn is true iff this Search itself started joined. Only then may
+	// it answer from joined's snapshot without observing the worktree.
+	joinedOwn bool
+	attempt   int
 	// full asks the next refresh for git status because of a denied path;
 	// deniedSpent records that this Search already started that one refresh,
 	// so a path its own guard still denies is not retried.
@@ -76,12 +81,13 @@ func (m *Manager) searchBounded(ctx context.Context, c *cloneState, opts Options
 	}
 	m.mu.Unlock()
 	var started *detachedRefresh
+	var startedOwn bool
 	for {
 		if err := context.Cause(ctx); err != nil {
 			return Result{}, err
 		}
-		dr := started
-		started = nil
+		dr, drOwn := started, startedOwn
+		started, startedOwn = nil, false
 		if dr == nil {
 			var failed bool
 			if dr, failed = m.detachedState(c, s.root); failed {
@@ -92,7 +98,7 @@ func (m *Manager) searchBounded(ctx context.Context, c *cloneState, opts Options
 			if res, joined, err := m.joinDetached(ctx, s, dr); !joined || err != nil {
 				return res, err
 			}
-			s.joined = dr
+			s.joined, s.joinedOwn = dr, drOwn
 		}
 		acquired, err := m.lockBounded(ctx, c, searchOp, expiry)
 		if err != nil {
@@ -112,13 +118,12 @@ func (m *Manager) searchBounded(ctx context.Context, c *cloneState, opts Options
 		case step == boundedRecheck:
 			continue
 		}
-		var own bool
-		if started, own, err = m.startDetached(c, s.root, opts, s.full); err != nil {
+		if started, startedOwn, err = m.startDetached(c, s.root, opts, s.full); err != nil {
 			return Result{}, err
 		}
 		// A refresh another Search started ran under that Search's guard,
 		// so only an own one spends the denied retry.
-		s.deniedSpent = s.deniedSpent || own && s.full
+		s.deniedSpent = s.deniedSpent || startedOwn && s.full
 		s.full = false
 	}
 }
@@ -136,6 +141,9 @@ func (m *Manager) detachedState(c *cloneState, root string) (*detachedRefresh, b
 // otherwise the Search returns res and err.
 func (m *Manager) joinDetached(ctx context.Context, s *boundedSearch, dr *detachedRefresh) (res Result, joined bool, err error) {
 	expired := false
+	if h := m.cfg.hooks.joining; h != nil {
+		h()
+	}
 	select {
 	case <-dr.done: // prefer a finished refresh over an expired wait
 	default:
@@ -173,21 +181,17 @@ func (m *Manager) answerFailed(s *boundedSearch, running *detachedRefresh) (Resu
 }
 
 // expireQueued answers a Search whose wait expired on the clone queue. A
-// root that needs a refresh gets one queued, so it is warm once the queue
-// clears.
+// pending partial answer always has a detached refresh behind it: the one
+// running, or one queued here, so the root is warm once the queue clears.
 func (m *Manager) expireQueued(ctx context.Context, s *boundedSearch) (Result, error) {
 	if err := context.Cause(ctx); err != nil {
 		return Result{}, err
 	}
-	m.mu.Lock()
-	e, dr := s.c.dirty[s.root], s.c.detached[s.root]
-	failed := e != nil && e.lastErr != nil
-	stale := e == nil || !e.warm || e.full || len(e.paths) > 0
-	m.mu.Unlock()
+	dr, failed := m.detachedState(s.c, s.root)
 	if failed {
 		return m.answerFailed(s, dr)
 	}
-	if stale && dr == nil {
+	if dr == nil {
 		if _, _, err := m.startDetached(s.c, s.root, s.opts, false); err != nil {
 			return Result{}, err
 		}
@@ -201,7 +205,7 @@ func (m *Manager) expireQueued(ctx context.Context, s *boundedSearch) (Result, e
 func (m *Manager) boundedLocked(ctx context.Context, s *boundedSearch) (Result, boundedStep, error) {
 	c, root, opts := s.c, s.root, s.opts
 	prev := c.snapshot(root)
-	own := s.joined != nil && prev == s.joined.snap
+	own := s.joinedOwn && s.joined != nil && prev == s.joined.snap
 	if dr, failed := m.detachedState(c, root); failed || dr != nil && !own {
 		return Result{}, boundedRecheck, nil
 	}
@@ -241,14 +245,18 @@ func (m *Manager) boundedLocked(ctx context.Context, s *boundedSearch) (Result, 
 		return m.boundedQuery(ctx, s, prev)
 	case usable && !hinted && (!watched || vouch):
 		watching := watched && (opts.OpenDirty != nil || len(prev.denied) == 0)
+		now := snapshotNow()
+		// A snapshot no observation could vouch for is not worth one.
+		if !prev.canVouch(now, watching, true) {
+			break
+		}
 		g := newCodeGit(root, opts.Env)
 		g.spawn = m.cfg.hooks.gitSpawn
-		now := snapshotNow()
 		obs, err := observeWorktree(ctx, g, prev, root, now, m.probe())
 		if cause := context.Cause(ctx); cause != nil {
 			return Result{}, boundedAnswered, cause
 		}
-		if err == nil && prev.toplevel == obs.info.toplevel && prev.vouched(cfg, obs.info, obs.index, now, watching) {
+		if err == nil && prev.toplevel == obs.info.toplevel && prev.vouchedAt(cfg, obs.info, obs.index, now, watching, true) {
 			snap := prev.withHeadMetadata(obs, obs.info)
 			c.putSnapshot(root, snap)
 			return m.boundedQuery(ctx, s, snap)
@@ -268,7 +276,7 @@ func (m *Manager) boundedQuery(ctx context.Context, s *boundedSearch, snap *snap
 		m.putSnapshot(s.c, s.root, snap.invalidated(), takenHints{})
 		if s.attempt < maxSearchAttempts {
 			s.attempt++
-			s.joined = nil
+			s.joined, s.joinedOwn = nil, false
 			return Result{}, boundedRefresh, nil
 		}
 	}
@@ -347,6 +355,7 @@ func (m *Manager) detachedLocked(c *cloneState, root string, opts Options, dr *d
 		e := m.prepareDetachedRoot(c, root)
 		prev := c.snapshot(root)
 		t := m.takeHints(e)
+		t.hints.detached = true
 		if dr.full {
 			t.hints.full = true
 		}
@@ -366,12 +375,14 @@ func (m *Manager) detachedLocked(c *cloneState, root string, opts Options, dr *d
 // settleDetached ends dr with err: it records a failure other than Close as
 // root's lastErr, removes dr from the clone, and wakes its waiters.
 func (m *Manager) settleDetached(c *cloneState, root string, dr *detachedRefresh, err error) {
+	var dead []wsdirwatch.Subtree
+	logErr := false
 	m.mu.Lock()
 	if err != nil && !errors.Is(err, ErrClosed) && m.stop.Err() == nil {
-		e, dead := m.rootLocked(c, root)
+		var e *dirtyRoot
+		e, dead = m.rootLocked(c, root)
 		e.lastErr = err
-		defer m.closeWatchers(dead) // after m.mu is released
-		slog.Debug("wscodeindex: background refresh failed", "root", root, "error", err)
+		logErr = true
 	}
 	if c.detached[root] == dr {
 		delete(c.detached, root)
@@ -379,6 +390,10 @@ func (m *Manager) settleDetached(c *cloneState, root string, dr *detachedRefresh
 	dr.err = err
 	close(dr.done)
 	m.mu.Unlock()
+	m.closeWatchers(dead)
+	if logErr {
+		slog.Debug("wscodeindex: background refresh failed", "root", root, "error", err)
+	}
 }
 
 func partialRefreshingResult(opts Options) Result {

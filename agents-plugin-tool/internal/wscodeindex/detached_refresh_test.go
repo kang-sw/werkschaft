@@ -59,6 +59,7 @@ type boundedRig struct {
 	expired atomic.Bool
 	timers  atomic.Int32
 	stopped atomic.Int32
+	joins   atomic.Int32 // searches that began waiting for a refresh
 
 	mu    sync.Mutex
 	queue *refreshGate // holds the next detached refresh before its queue turn
@@ -71,6 +72,7 @@ func newBoundedRig(t *testing.T, watched bool) *boundedRig {
 		hooks: managerHooks{
 			gitSpawn:     r.log.add,
 			waiting:      r.waiting,
+			joining:      func() { r.joins.Add(1) },
 			detachedDone: func(_ string, err error) { r.done <- err },
 			prefetched:   func(_ string, err error) { r.fetched <- err },
 		},
@@ -321,6 +323,178 @@ func TestBoundedRefreshQueueExpiry(t *testing.T) {
 	}
 	assertServed(t, "warm", r.expiredSearch(opts, "Alpha"), "a.go:Alpha")
 	assertCalls(t, "warm", calls, 1)
+}
+
+// A search that joins a refresh another search started observes the worktree
+// itself: a HEAD the refresh did not see makes it start its own.
+func TestBoundedRefreshJoinerDetectsHEADChange(t *testing.T) {
+	useFakeClock(t)
+	r := newBoundedRig(t, false)
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("Alpha")})
+	repo.write("a.go", goFunc("AlphaDirty"))
+	gate := newPrefetchGate(t)
+	opts, calls := r.boundedOpts(repo, gate.openDirty)
+
+	assertPartial(t, "cold", r.expiredSearch(opts, "Alpha"))
+	wstestutil.WaitSignal(t, "refresh reading a.go", gate.entered)
+	repo.write("b.go", goFunc("BetaOnNewHead"))
+	repo.git("add", "b.go")
+	repo.git("commit", "-q", "-m", "b")
+	before := r.joins.Load()
+	joiner := r.goSearch(context.Background(), opts, "BetaOnNewHead")
+	wstestutil.Wait(t, "the joining search waits for the refresh", func() (bool, string) {
+		return r.joins.Load() == before+1, "waiting for its join"
+	})
+	assertCalls(t, "joined", calls, 1)
+	gate.open()
+	if err := r.refreshed("cold refresh"); err != nil {
+		t.Fatal(err)
+	}
+	o := r.outcome("joining search", joiner)
+	if o.err != nil {
+		t.Fatal(o.err)
+	}
+	assertServed(t, "joining", o.res, "b.go:BetaOnNewHead")
+	assertCalls(t, "joining", calls, 2)
+	if err := r.refreshed("joiner's refresh"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A refresh that outlasts snapshotTTL still warms bounded searches for
+// snapshotTTL from its completion, subject to HEAD and the index, while
+// synchronous searches keep counting from its start.
+func TestBoundedRefreshSlowCompletionWarmsWithinTTL(t *testing.T) {
+	// slow runs a cold refresh that ends boundedWait+1s after it began and
+	// leaves the clock snapshotTTL/2 past its completion.
+	slow := func(t *testing.T) (*boundedRig, *gitRepo, Options, *atomic.Int32, *fakeClock) {
+		t.Helper()
+		clock := useFakeClock(t)
+		r := newBoundedRig(t, false)
+		repo := newGitRepo(t, map[string]string{"a.go": goFunc("Alpha")})
+		opts, calls := r.boundedOpts(repo, os.Open)
+		gate := r.holdStatus()
+		assertPartial(t, "cold", r.expiredSearch(opts, "Alpha"))
+		wstestutil.WaitSignal(t, "refresh reached git status", gate.entered)
+		clock.advance(boundedWait + time.Second)
+		gate.open()
+		if err := r.refreshed("slow refresh"); err != nil {
+			t.Fatal(err)
+		}
+		clock.advance(snapshotTTL / 2)
+		r.log.take()
+		return r, repo, opts, calls, clock
+	}
+
+	t.Run("bounded", func(t *testing.T) {
+		r, repo, opts, calls, clock := slow(t)
+		assertServed(t, "warm", r.expiredSearch(opts, "Alpha"), "a.go:Alpha")
+		assertCalls(t, "warm", calls, 1)
+		if got := r.log.take(); countSub(got, "status") != 0 {
+			t.Fatalf("warm search started git %q", got)
+		}
+
+		repo.write("b.go", goFunc("Beta"))
+		repo.git("add", "b.go")
+		repo.git("commit", "-q", "-m", "b")
+		assertServed(t, "new HEAD", r.h.search(opts, "Beta"), "b.go:Beta")
+		assertCalls(t, "new HEAD", calls, 2)
+		if err := r.refreshed("new HEAD refresh"); err != nil {
+			t.Fatal(err)
+		}
+
+		// Past both the TTL and the static revalidation interval, a search
+		// that observed the worktree would add a rev-parse of its own.
+		clock.advance(staticRevalidateInterval + 2*snapshotTTL)
+		r.log.take()
+		assertServed(t, "expired", r.h.search(opts, "Beta"), "b.go:Beta")
+		assertCalls(t, "expired", calls, 3)
+		if err := r.refreshed("expired refresh"); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.log.take(); countSub(got, "rev-parse") != 1 {
+			t.Fatalf("expired search started git %q, want the refresh's one rev-parse", got)
+		}
+	})
+
+	t.Run("synchronous", func(t *testing.T) {
+		r, repo, _, calls, _ := slow(t)
+		assertServed(t, "synchronous", r.h.search(r.h.opts(repo), "Alpha"), "a.go:Alpha")
+		assertCalls(t, "synchronous", calls, 1)
+		if got := r.log.take(); countSub(got, "status") != 1 {
+			t.Fatalf("synchronous search started git %q, want one status", got)
+		}
+	})
+}
+
+// The search that started a refresh answers from it although a newer hint
+// arrived meanwhile; that hint stays pending for the next search.
+func TestBoundedRefreshOwnSearchKeepsPostStartHint(t *testing.T) {
+	useFakeClock(t)
+	r := newBoundedRig(t, false)
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("AlphaOld"), "b.go": goFunc("BetaOld")})
+	gate := newPrefetchGate(t)
+	opts, calls := r.boundedOpts(repo, gate.openDirty)
+	assertServed(t, "cold", r.h.search(opts, "Alpha"), "a.go:AlphaOld")
+	if err := r.refreshed("cold refresh"); err != nil {
+		t.Fatal(err)
+	}
+
+	repo.write("a.go", goFunc("AlphaNew"))
+	r.h.m.HintWrite(filepath.Join(repo.root, "a.go"), nil)
+	own := r.goSearch(context.Background(), opts, "Alpha|Beta")
+	wstestutil.WaitSignal(t, "refresh reading a.go", gate.entered)
+	repo.write("b.go", goFunc("BetaNew"))
+	r.h.m.HintWrite(filepath.Join(repo.root, "b.go"), nil)
+	gate.open()
+	o := r.outcome("own search", own)
+	if o.err != nil {
+		t.Fatal(o.err)
+	}
+	assertServed(t, "own", o.res, "a.go:AlphaNew", "b.go:BetaOld")
+	assertCalls(t, "own", calls, 2)
+	if err := r.refreshed("own refresh"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, pending, _ := r.state(repo)
+	assertStrings(t, "pending hints", pending, "b.go")
+
+	assertServed(t, "next", r.h.search(opts, "Alpha|Beta"), "a.go:AlphaNew", "b.go:BetaNew")
+	assertCalls(t, "next", calls, 3)
+	if err := r.refreshed("next refresh"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A wait that expires on the clone queue of a warm but expired root, with no
+// pending hint, still queues the refresh its pending answer promises.
+func TestBoundedRefreshQueueExpiryWarmStale(t *testing.T) {
+	clock := useFakeClock(t)
+	r := newBoundedRig(t, false)
+	repo := newGitRepo(t, map[string]string{"a.go": goFunc("Alpha")})
+	opts, calls := r.boundedOpts(repo, os.Open)
+	assertServed(t, "cold", r.h.search(opts, "Alpha"), "a.go:Alpha")
+	if err := r.refreshed("cold refresh"); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(2 * snapshotTTL)
+
+	c := r.h.m.acquire(filepath.Clean(r.h.shared))
+	defer r.h.m.release(c)
+	if err := r.h.m.lock(context.Background(), c, gcOp); err != nil {
+		t.Fatal(err)
+	}
+	assertPartial(t, "queue expiry", r.expiredSearch(opts, "Alpha"))
+	assertCalls(t, "queue expiry", calls, 2)
+	if running, _, _, _ := r.state(repo); !running {
+		t.Fatal("no refresh queued behind the pending answer")
+	}
+	r.h.m.unlock(c, gcOp)
+	if err := r.refreshed("queued refresh"); err != nil {
+		t.Fatal(err)
+	}
+	assertServed(t, "warm", r.expiredSearch(opts, "Alpha"), "a.go:Alpha")
+	assertCalls(t, "warm", calls, 2)
 }
 
 // A caller that cancels while it waits gets its own cause, never a partial

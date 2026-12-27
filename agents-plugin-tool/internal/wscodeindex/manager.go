@@ -119,6 +119,8 @@ type managerConfig struct {
 // managerHooks are causal test seams; nil hooks are skipped. op is searchOp,
 // refreshOp, prefetchOp, or gcOp.
 type managerHooks struct {
+	// joining runs just before a bounded Search waits for a detached refresh.
+	joining func()
 	// waiting runs before op blocks on a clone queue; acquired runs once op
 	// holds it, and released just before op lets it go.
 	waiting, acquired, released func(op string)
