@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b3bfe673f7cb527e
 sage-review-completeness-reviewed: b3bfe673f7cb527e
 promoted: 2026-12-27
+completed: 2026-12-28
 ---
 
 # Task Manager V1 `#bgal` Docked/Floating Panel and Canvas 2D UI
@@ -164,3 +165,90 @@ Port the confirmed high-density v2 Task Manager mockup (`ai-docs/assets/mockups/
     6. `TestCompositeAccumulationBudgetBrowser` passes with unchanged frozen ceilings in `composite-budget.json`. Follow `ai-docs/manuals/frontend-authoring.md#L326-L342` for the calibrated run with `WS_REQUIRE_BROWSER_GATE=1`, `WS_PLAYWRIGHT_MODULE`, `-timeout 25m` and `-run '^TestCompositeAccumulationBudgetBrowser$'`.
   - Live-UI Canary acceptance (`(167)=a`): Repeat the isolated comparison from `261227-feat-task-manager-backend-collector-and-api` gate 9. Record the pre-UI build with the backend landed and the UI candidate by commit. Compare closed workloads on both builds and report incremental costs for the live docked candidate (2s/4s) separately, alongside the backend's authenticated polling run. On the same host and workload use equal recorded steady-state windows covering multiple 4s cycles after warm-up and idle release for closed runs. Compare idle rAF, timers, nodes, layout, JS heap, RSS, CPU, FDs/handles, goroutines, file I/O and latency. Repeat noisy measurements and fail any reproducible closed-state regression.
   - Side-by-side visual acceptance: capture the live rendered panel against `ai-docs/assets/mockups/261227/task-manager-panel/index.html` across 540px docked (expanded & detail-collapsed), anchored float drawer, narrow compact width, and dark & light themes under (186) (headless Chromium on Home Mac / GPU captures on `wsl-build`).
+
+### Result (90c03c54b8) - 2026-12-28
+
+The local gallery picker now opens or focuses one Task Manager. The renderer loads on visible use. Dock/Float and hide/show preserve controls on the handle. Unmount clears them. Only the identity `tasks` with `host_id: "local"` persists in panel data. The view includes a bounded process tree, a read-only detail strip, timestamped Canvas charts, and localized controls in all 11 locales. The shared 540px gallery default is unchanged.
+
+- Each active interval requests history on the first eligible pull, spaces starts by at least 2s even over transitions, and alternates full and host-only samples. The lease aborts pending work on release. A 10s timeout follows the transient failure path. A 401, 403 or 404 stops the handle until a fresh mount. Missing values and gaps remain visible.
+- The extension hub now narrows adoption to chat and mail before accessing `drawer_id`. The stylesheet assembly test follows the four new entries in the dashboard bundle. The i18n keys use `other_used` to avoid the plural suffix and a compact search hint with the full accessible label.
+- The release scenario sheet covers the T1 panel identity against shipped v0.57.0 in row 134. Older galleries preserve the identity and show an unavailable placeholder. Row 133 covers the separate T0 snapshot API.
+
+#### Verification
+
+Local non-exclusive checks on the Home Mac used headless Chromium, isolated fixtures and no live-source swap. No new baselines. Zero warnings.
+
+- `node frontend/build.mjs --install` and `--check` passed for 107 bundles. Package asset generation and its check passed. `npm run --prefix frontend verify` passed typecheck, 5,839 unit tests, 2,717 + 57 + 1 Node tests, the source contract and JS wait ratchet. The three Chromium cases skipped in the default Node runner passed in the separate 21/21 composer suite. Ext-chat, global and tracker docking browser tests all passed with zero skips.
+- All 11 locales passed `go test -count=1 ./internal/wsi18n`. The Go wait ratchet, Windows static guards, CSS collision, source assembly, embed and dev-root, script line metadata, global docking placement, lazy Tasks assets and route checks passed. `TestTaskSnapshotHistoryNativeBuckets` verified the populated ring through HTTP, including all 12 native 5s buckets over 60s. Native and Windows vet passed for wsdashboard and wsi18n. Browser-tagged vet passed for wsdashboard.
+- `TestTasksPanelBrowser` passed both subtests with zero skips. Gate 1 released all Tasks work and canvas backing stores while inactive. Gate 2 observed five starts at 0/2/4/6/8s with one request at a time, five chart draws and no idle frames. Gate 3 issued no requests while paused. Gate 4 rendered the 32-core fixture with 200 selected entries from a total of 300, with the unit test separately enforcing the cap for 300 returned rows. The browser observed zero forced layouts over 3,000px of scrolling.
+
+#### Gate 5
+
+| Dock/Float and hide/show | Connected peak | Renderer / Tasks listeners | Detached Tasks | Post-GC heap B | Compiled code B | Retained JS data B |
+|---|---|---|---|---|---|---|
+| Warm-up | 10360 | 2150 / 21 | 0 | 21133916 | 10455744 | 7110604 |
+| 1 | 10360 | 2150 / 21 | 0 | 21186692 | 10568908 | 7110276 |
+| 2 | 10360 | 2150 / 21 | 0 | 21259508 | 10643276 | 7110216 |
+| 3 | 10360 | 2150 / 21 | 0 | 21346348 | 10722112 | 7110624 |
+
+Total heap includes V8 compilation and grew 159656 bytes over the measured cycles. Code grew 153204 bytes. Retained application data showed no monotonic growth. The separate strong-reference walk after clearing the dashboard latency log excludes V8 AllocationSite transition_info and Chromium PerformanceLongAnimationFrameTiming bookkeeping edges. Objects also held by the app still count.
+
+#### Gate 6
+
+The lead accepted Gate 6 as delta-clean on the paired evidence below. The existing .topic-stream failure remains on both builds.
+
+Non-exclusive local exec.locked TestCompositeAccumulationBudgetBrowser -timeout 25m (0 skips, 0 warnings, unmodified ceilings). Base d842abdb2a88 exited 1 after 900.09s with 18 failures. Candidate 28dc18a98e exited 1 after 923.57s with 19. All 16 traversal failures recur by stream count with profiles reversed. All 3 candidate revisit deltas involve only #r-board topics and board entries. Baseline 1 and 3 differ by livesession topic 10 and 2 entries, revisits 1/2/3 in candidate differ in these same sets. No new failing category, one more occurrence of the same residency variation at revisit 2.
+
+| Check | Base opted out | UI opted out | Base opted in | UI opted in |
+|---|---|---|---|---|
+| .topic-stream roots | 14/16/18 | 13/14/15 | 13/14/15 | 14/16/18 |
+| .topic-stream listeners | 24/48/72 | 12/24/36 | 12/24/36 | 24/48/72 |
+| Unexplained nodes | 9918/12752/15599 | 8559/9975/11293 | 8500/9917/11347 | 9896/12730/15577 |
+| Successive growth | 2834/2847 | 1416/1318 | 1417/1430 | 2834/2847 |
+| DOM peaks | 16197/15156/15159 | 14986/16035/16038 | 15238/16287/16290 | Within 3% |
+| Topics + board differ on revisits | 1,3 | 1,2,3 | none | none |
+
+The candidate console report truncated before opted-in peaks. Its full failure list gives the opted-in initial unexplained count as 12730−2834. Out profile settled 11276→11279→11253 vs 11332→11335→11309 is a constant +56 with an extra sandboxed topic document (1→2, 32 nodes/document), session frame +24 and shell identical 1345. Out listeners 1885/1909/1933 vs 1937/1949/1961 increase by exactly the .topic-stream counts in both. The paired profiles total the same three detached roots and 36 listeners per cycle. No tasks-panel assets or leases in recorded candidate data, no docked/hosts/frames changes on revisits (composite-budget.browser.cjs:1237–1247,1369–1374,1604–1641). Also reproduced on be1bc26b13 per .done/261227-bug-wb-panel-header-collapse-unify.md:220.
+
+#### Visual comparison
+
+Compared `tasks-comparison-{docked-540,collapsed-540,float,compact-420,drawer-420,drawer-320}.png` vs `ai-docs/assets/mockups/261227/task-manager-panel/index.html` in both dashboard themes. The layout matches the approved reference with the following adaptations.
+
+- The real gallery supplies the rail and header actions. The fixture shows English labels, grouped processes, availability notices, and the current status during transfers. The reference uses Korean sample data and a simulator. No simulator or permanent footer metrics ship.
+- At 420px the search hint fits beside both notices. The tightest search field uses the magnifier with the full accessible label. At panel widths up to 400px the FD count remains in the selected row detail. Checked 132 localized header combinations.
+- User/system CPU, total host threads, cache, device names, network interface and link speed have no matching fields and are omitted. Unsupported metrics stay explicit. The light palette follows dashboard tokens.
+
+#### Isolated live-panel Canary
+
+Four alternating pairs on the same Home Mac ran CGO-free wsdev daemons from d842abdb2a88 (SHA-256 prefix c8a2526f2c78) and 1eba403d54 (2de50fbe9572). Each used a fresh canonical home, ephemeral loopback port, seeded dashboard session and headless Chromium. Medians below cover 32s steady windows after startup, after six completed pulls, and after closing and waiting 31s for collector release. Base open used authenticated loopback pulls. UI open used the real docked gallery. Separate identical loopback clients measured full and host-only latency outside the window. All eight runs had clean exits and removed their homes, with zero page or console errors.
+
+| Metric | Base closed | UI closed | Base polling | UI docked | Base released | UI released |
+|---|---|---|---|---|---|---|
+| rAF / timer callbacks / live timers | 0 / 114 / 7 | 0 / 114 / 7 | 0 / 114 / 7 | 16 / 130 / 8 | 0 / 114 / 7 | 0 / 114 / 7 |
+| Nodes / connected | 4161 / 3270 | 4186 / 3282 | 4161 / 3270 | 7800 / 6434 | 4161 / 3270 | 4214 / 3295 |
+| Listeners | 1465 | 1466 | 1465 | 1498 | 1465 | 1466 |
+| Layouts / ms | 16 / 2.92 | 16 / 2.80 | 16 / 2.88 | 40 / 32.57 | 16 / 3.09 | 16 / 2.86 |
+| JS heap MiB | 12.97 | 13.00 | 12.98 | 14.22 | 13.00 | 14.08 |
+| RSS / peak MiB | 384.8 / 384.9 | 415.3 / 415.5 | 385.3 / 385.3 | 416.0 / 416.0 | 385.4 / 385.4 | 416.1 / 416.1 |
+| CPU % of one core | 0.4610 | 0.4506 | 0.6504 | 0.5568 | 0.4240 | 0.3673 |
+| FDs / goroutines | 147 / 138 | 147 / 137.8 | 148 / 137.5 | 147 / 136 | 144 / 133.5 | 144 / 133 |
+| File operations | 13.5 | 13.5 | 19 | 19 | 13 | 12.5 |
+| Physical read / write bytes | 0 / 9535488 | 0 / 9535488 | 0 / 0 | 0 / 16384 | 0 / 0 | 0 / 0 |
+| Self probe ms | 0.155 | 0.257 | 0.276 | 0.161 | 0.231 | 0.163 |
+| Full / host probe ms | — | — | 5.817 / 0.658 | 3.829 / 0.490 | — | — |
+
+The real panel showed 144–152 process rows. Each UI open window had eight full and eight host-only requests, no overlap, no repeated history, a minimum start gap of 2000.6ms on the UI and exactly 16 sample draws. Paired medians for opening the UI over its own closed state were +0.703 MiB RSS, +0.114 CPU percentage points, +1.220 MiB JS heap, +29.7ms layout, +571.6ms style recalculation and +831ms browser task time over 32s. Base polling added 0.656 MiB and 0.149 CPU points. The backend ticket's separate daemon-only run reported +5.13 MiB and +0.104 points with full / host requests at 3.896 / 0.520ms. Its lighter workload lacked this seeded browser session.
+
+Closed RSS deltas were −17.61, +66.95, −31.31 and +20.02 MiB (paired median +1.20 MiB). CPU and self latency also changed sign. Neither closed window issued Tasks requests or held a Tasks lease, pending frame or panel host.
+
+Before first use, the UI added 25 CDP nodes, one listener and 0.028 MiB of JS heap. A separate DOM census found exactly one picker entry (12 connected nodes), three icon shadow nodes and 10 nodes unexposed by the DOM tools. The generic gallery preview added the same 13 connected nodes on both builds after visiting the picker. The first open loaded the 61,760-byte renderer and added another 10 unexposed nodes in the census. After release, the UI retained 1.078 MiB more JS heap than its own initial state.
+
+A separate 16-cycle full reopen check kept 4,220 nodes and 1,466 listeners after every close, with no Tasks hosts or leases. No detached root contained Tasks elements in the three-cycle census. The last seven reopen cycles added about 10 KiB of heap per cycle with resource timing enabled, compared with about 1 KiB for picker visits alone.
+
+A second 16-cycle comparison cleared resource timings, marks and measures in both frames before each GC. All post-clear counts were zero. From cycles 9 to 16 the open/close heap grew 79.1 KiB. Compiled code rose from 8,310,312 to 8,382,032 bytes (+70.0 KiB) while strong JS data fell from 5,396,384 to 5,395,648 bytes (−0.7 KiB). Picker-only data grew 32 bytes. The same DOM and listener counts held across all 16 closes. These two snapshots show no growth in retained Tasks data. They do not establish a ceiling for compiled code.
+
+#### Review
+
+Four independent read-only large reviewers covered `d842abdb2a881a448d1c217877b5244c6211dca9..90c03c54b84d855a4bac406f48e14a695f2ab701` on the implementation branch. Correctness, fit, test and performance recorded clean receipts. No Critical or Important findings or escalation requests. No repair round.
+
+Minor follow-ups include sharing small DOM helpers, cleaning browser-test imports, citing the docking definitions in scenario row 134, reducing row moves after a sort change, and strengthening tests for heap trends, compact layout, import failures, refused close, width restoration and dismissal. The lead reserved any scenario renumbering for integration.
