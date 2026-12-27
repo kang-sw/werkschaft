@@ -77,13 +77,15 @@ func TestTaskAttributionAgents(t *testing.T) {
 		{ID: "job", PID: 40, Session: taskSession("exec"), Child: runningChild(40, 0)},
 		{ID: "terminal", PID: 50, Session: taskSession("terminal"), Child: runningChild(50, 0)},
 		{ID: "unnamed", PID: 60},
+		{ID: "older", PID: 70, Session: taskSession("pi-worker"), Child: runningChild(71, 0)},
+		{ID: "stale", PID: 80, Session: taskSession("pi-worker"), Child: &wsholder.ChildStatus{State: "exited", PID: 81}},
 	}}
 	pids, degraded := taskAgents(listing, []int{30})
-	if want := []int{10, 11, 20}; !reflect.DeepEqual(pids, want) || degraded {
+	if want := []int{10, 11, 20, 70, 71, 80}; !reflect.DeepEqual(pids, want) || degraded {
 		t.Fatalf("agents=%v degraded=%v, want %v", pids, degraded, want)
 	}
 	listing.Holders[0].Child = nil
-	if pids, degraded = taskAgents(listing, []int{30}); !reflect.DeepEqual(pids, []int{10, 20}) || !degraded {
+	if pids, degraded = taskAgents(listing, []int{30}); !reflect.DeepEqual(pids, []int{10, 20, 70, 71, 80}) || !degraded {
 		t.Fatalf("detached agent: %v degraded=%v", pids, degraded)
 	}
 	if _, degraded = taskAgents(wsholder.Listing{Incomplete: true}, nil); !degraded {

@@ -67,7 +67,12 @@ func (d *Daemon) taskAttribution() wstasks.Attribution {
 	return tags
 }
 
-// taskAgents returns the private processes of the holders that run agents.
+// taskAgents returns the private processes of the holders that run agents. A
+// child's pid counts only while the child runs: the holder manager keeps the
+// pid after an exit, when it may already be reused.
+//
+// Retained name check: an older daemon wrote the "pi-worker" holder kind into
+// the descriptor of a holder that may still be running.
 func taskAgents(listing wsholder.Listing, shared []int) (pids []int, degraded bool) {
 	degraded = listing.Incomplete
 	private := privatePIDs(shared)
@@ -88,7 +93,7 @@ func taskAgents(listing wsholder.Listing, shared []int) (pids []int, degraded bo
 		}
 		if h.Child == nil {
 			degraded = true // detached, so its child is unknown
-		} else if pid := private(h.Child.PID); pid != 0 && pid != h.PID {
+		} else if pid := private(h.Child.PID); h.Child.State == "running" && pid != 0 && pid != h.PID {
 			pids = append(pids, pid)
 		}
 	}

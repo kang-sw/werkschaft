@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -202,6 +203,14 @@ func TestTaskSnapshotPublicHandler(t *testing.T) {
 			if f.d.Handler().ServeHTTP(rec, r); rec.Code != http.StatusUnauthorized {
 				t.Fatalf("screenshot: %d %s", rec.Code, rec.Body)
 			}
+
+			// Host-only keeps process data out of the answer.
+			response, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: http.MethodGet, Path: TaskSnapshotPath,
+				Query: map[string]string{"processes": "0"}})
+			if err != nil || response.Status != http.StatusOK {
+				t.Fatalf("curl=%+v err=%v", response, err)
+			}
+			wantTaskKeys(t, "curl", []byte(response.Body), "capabilities", "host")
 
 			f.d.Close()
 			w := httptest.NewRecorder()

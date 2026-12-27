@@ -240,11 +240,11 @@ func toolhelpThreads(t *testing.T) int {
 func TestTaskWinThreadCount(t *testing.T) {
 	s := newWindowsTestSource(t)
 	const locked = 16
-	stop, stopped, started := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	stop, stopped, started := make(chan struct{}), make(chan struct{}, locked), make(chan struct{}, locked)
 	defer func() {
 		close(stop)
 		for i := 0; i < locked; i++ {
-			<-stopped
+			wstestutil.WaitSignal(t, "locked thread stopped", stopped)
 		}
 	}()
 	for i := 0; i < locked; i++ {
@@ -257,7 +257,7 @@ func TestTaskWinThreadCount(t *testing.T) {
 		}()
 	}
 	for i := 0; i < locked; i++ {
-		<-started
+		wstestutil.WaitSignal(t, "locked thread started", started)
 	}
 	wstestutil.Wait(t, "thread walk agrees with Toolhelp", func() (bool, string) {
 		got, ok := s.threads()
