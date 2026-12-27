@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -167,6 +168,7 @@ var cardPathRefusals = []struct {
 	{name: "dotdot file", kind: CardOpenPreview, path: "../secret.txt", want: errCardPathOutside},
 	{name: "nested dotdot file", kind: CardOpenPreview, path: "sub/../../secret.txt", want: errCardPathOutside},
 	{name: "dotdot dir", kind: CardOpenExplorer, path: "..", want: errCardPathOutside},
+	{name: "dotdot device name", kind: CardOpenPreview, path: "../CON", want: errCardPathOutside},
 	{name: "absolute file outside", kind: CardOpenPreview, path: "AWAY/secret.txt", want: errCardPathOutside},
 	{name: "absolute dir outside", kind: CardOpenExplorer, path: "AWAY", want: errCardPathOutside},
 	{name: "final symlink to a file outside", kind: CardOpenPreview, path: "link", setup: cardLink("AWAY/secret.txt", "link"), want: errCardPathSymlink},
@@ -211,6 +213,35 @@ func TestCardOpenTargetRefusals(t *testing.T) {
 				t.Fatalf("target = %q, %v, want %v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// Only the resolved path decides whether ".." leaves the root. On Windows either
+// separator traverses, and a device name is refused only inside the root.
+func TestCardOpenTargetTraversal(t *testing.T) {
+	f := cardFiles(t, wstestutil.CanonicalTempDir(t))
+	if got, err := cardOpenTarget(f.project, CardOpenPreview, "../"+filepath.Base(f.project)+"/sub/a.txt"); err != nil || got != "sub/a.txt" {
+		t.Errorf("out and back = %q, %v, want sub/a.txt", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	for path, want := range map[string]error{
+		`..\secret.txt`:        errCardPathOutside,
+		`sub\..\..\secret.txt`: errCardPathOutside,
+		`sub/..\../secret.txt`: errCardPathOutside,
+		`..\CON`:               errCardPathOutside,
+		`C:\Windows\win.ini`:   errCardPathOutside,
+		`\Windows\win.ini`:     errCardPathOutside,
+		`CON`:                  errCardPathDenied,
+		`con.txt`:              errCardPathDenied,
+		`sub\NUL`:              errCardPathDenied,
+		`..\` + filepath.Base(f.project) + `\CON`: errCardPathDenied,
+		`\\server\share\a.txt`:                    errCardPathDenied,
+	} {
+		if got, err := cardOpenTarget(f.project, CardOpenPreview, path); !errors.Is(err, want) {
+			t.Errorf("target %q = %q, %v, want %v", path, got, err, want)
+		}
 	}
 }
 
