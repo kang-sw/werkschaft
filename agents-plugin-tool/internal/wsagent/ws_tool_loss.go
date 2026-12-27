@@ -717,10 +717,18 @@ func (c *conv) continueWSToolLoss() {
 		return
 	}
 	prompt := wsToolLossContinuePrompt(!c.rec.Lead)
-	if err := c.sendStandalonePrompt(true, func() error { return c.sendNativePrompt(prompt) }); err != nil {
+	// After a restart this can be the child's first input, so it carries the
+	// owed notice; the displayed entry keeps the prompt alone.
+	var denial bool
+	if err := c.sendStandalonePrompt(true, func() error {
+		var input string
+		input, denial = c.continuationDenial(prompt)
+		return c.sendNativePrompt(input)
+	}); err != nil {
 		c.fallbackWSToolLoss("continuation send failed: " + err.Error())
 		return
 	}
+	c.restartDenialCarried(denial)
 	if c.rec.WSToolLoss == nil {
 		return
 	}
