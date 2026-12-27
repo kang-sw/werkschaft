@@ -500,7 +500,13 @@ function alive(pid) { try { process.kill(pid, 0); return true; } catch (_) { ret
       const pinTopic = page.locator('section.topic[data-topic="implementing0"]');
       // Header action trays stay collapsed until hover or focus. Activate by
       // keyboard: pinning reflows the board out from under a resting pointer.
-      const togglePin = topic => topic.locator('.tpin').press('Enter');
+      // press() skips visibility checks, so require the focused tray to open first.
+      async function togglePin(topic) {
+        const pin = topic.locator('.tpin');
+        await pin.focus();
+        await pin.waitFor({ state: 'visible' });
+        await pin.press('Enter');
+      }
       await togglePin(pinTopic);
       const secondPinTopic = page.locator('section.topic[data-topic="discussing1"]');
       await togglePin(secondPinTopic);
