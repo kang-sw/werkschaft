@@ -8,6 +8,10 @@ related:
   261227-chore-browser-test-stale-expectations-batch-4: the same for shard 3
   261227-bug-conversation-text-jumps-when-older-page-lands-at-top: holds (8684); the scroll item of shard 3 waits for it
   261227-bug-escape-in-article-does-not-restore-maximized-panel: probably settles the second half of TestOverlayBrokerPairedBrowser
+  261227-bug-composer-text-lost-on-quick-reload: product fault split from settling run item 1 (SelectionNote); now ready/
+  261227-bug-held-capture-draft-cannot-be-kept-from-another-window: product fault split from settling run item 2 (CaptureHeld); now ready/
+  261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch: product fault split from settling run item 3 (TestGalleryViewStateBrowser)
+  261227-bug-docked-preview-card-stays-scroll-hidden-after-boot: product fault split from settling run item 10 (TestFileCardScrollBrowser)
 ---
 
 # Browser reds with an open cause
@@ -101,7 +105,16 @@ Waiting for another decision:
 
 ### Verified Findings
 
-None yet.
+Settling run (`id:overfilluncleuntreatedcider`, 2026-12-26T23:44:02Z, logs under `scratch/chemoupstairsicypreachy/settling-2`, zero product/test edits):
+- **Item 1 (`SelectionNote`) & Item 2 (`CaptureHeld`):** Confirmed product faults; split and promoted to `ready/` (`261227-bug-composer-text-lost-on-quick-reload`, `261227-bug-held-capture-draft-cannot-be-kept-from-another-window`).
+- **Item 3 (`TestGalleryViewStateBrowser`):** Confirmed product fault (`cards-view-state.js` `viewSnapshot` skips non-`viewLive` off-page bodies after `bb14b71586` removed `viewLeavePage`). Split to `261227-bug-gallery-pinned-topic-loses-reading-position-on-session-switch`.
+- **Item 4 (`TestFileCardThreeStateBrowser`):** Red is a stale test (opens `/w/...?frame=1` top-level; passes without `?frame=1`); behind it sits a harmless console error from `dashboard.js:16` calling hoisted `wsLayoutFlush` before `wsLayoutInstance` is assigned on top-level `?frame=1` redirect (`99400971f82` removed the `lpReads` guard).
+- **Item 5 (`TestCompanionRigStudioMarkupBrowser`):** Stale test artifact (`failedUpload.catch(() => {})` reveals canvas readback hash shift between 1st and 2nd `getImageData` reads with 0 pixel diff; 2nd read as baseline passes).
+- **Item 6 (`TestCenterNavigationBrowser`):** Stale test fixture (`center_navigation_browser_test.go:39` writes retired `{{15}}` instead of `<ws:wref q="15"/>`, retired in `5c86032ee5`).
+- **Item 7 (`TestDashboardLatencyBrowser`):** Stale test (`d113374763` defers off-screen topic fill in `stream-hydrate.js`; waiting only for on-screen histories passes in 3.4 s).
+- **Item 8 (`TestSessionSwapLoafBrowser`):** Still open, leaning stale (31 stubs all off-screen with `evicted: []`, `canAutoExpand: true`, `stubState: idle`; scroll-into-view fill not yet measured).
+- **Item 9 (`TestCommandShortcutAndMiniFrameBrowser`):** Step `:488` is stale (`data-settings-search` is hidden under `[hidden]`); skipping `:488` let `:574` pass once with a 500 ms probe wait (timing fault not excluded), then `:653` failed on 503 `/api/locks` & `/cron` and 404 `/exec/changes` (fixture gaps).
+- **Item 10 (`TestFileCardScrollBrowser`):** Confirmed product fault (`cards-scroll.js` `_scrollHidden` stays `true` on a docked preview card after `contentvisibilityautostatechange` `skipped=true` at boot, `6c0544b386`; Refresh restore failed 7/7). Split to `261227-bug-docked-preview-card-stays-scroll-hidden-after-boot`.
 
 ### Confirmed Decisions
 
