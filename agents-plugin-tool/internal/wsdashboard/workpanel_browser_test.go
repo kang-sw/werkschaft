@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscron"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wsusercmd"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -46,6 +48,15 @@ func (s *workpanelNotes) ReadNotes(reg Registration, refresh bool) ([]NotesLayer
 		{Layer: wsnote.LayerClone, Notes: []wsnote.Record{{Key: "clone.cache", Value: "clone-wide cache note", WrittenAt: at, Visible: true}}},
 		{Layer: wsnote.LayerMachine, Notes: []wsnote.Record{{Key: "machine.path", Value: "machine-local toolchain path", WrittenAt: at, Visible: true}}},
 	}, nil
+}
+
+type workpanelAgents struct{ stubWhiteboardAgentHost }
+
+func (*workpanelAgents) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"backend":"claude","status":"running","can_control":true,"process":true}`))
+	})
 }
 
 // workpanelPublish renders livesession's working memory: a todo list with
@@ -115,6 +126,41 @@ func TestWorkpanelBrowser(t *testing.T) {
 		o.Holders = &stateFilterTerminalHost{newFakeHolders()}
 		notes = &workpanelNotes{pageFake: o.Sessions.(*pageFake)}
 		o.Sessions = notes
+		// A hosted lead's page also reads /agents/<id>.
+		o.Agents = &workpanelAgents{stubWhiteboardAgentHost{project: "", meta: map[string]AgentSessionMeta{"livesession": {Hosted: true}}}}
+		o.Config, _ = workflowModeTestBackend(t)
+	})
+	bindGitPageServices(t, f)
+	// A hosted page also reads the composer jobs, user commands and cron list.
+	f.d.SetComposerExec(&composerFake{jobs: map[string]ComposerJob{}})
+	sched := openCronScheduler(t, filepath.Join(t.TempDir(), wscron.StoreName), &cronTestClock{now: cronTestStart})
+	t.Cleanup(func() {
+		sched.SetOnChange(nil)
+		_ = sched.Close()
+	})
+	sched.SetOnChange(f.d.CronChanged)
+	f.d.SetCron(cronTestService{s: sched})
+	commands, err := wsusercmd.Open(filepath.Join(t.TempDir(), wsusercmd.StoreName), f.d.UserCommandsChanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = commands.Close() })
+	f.d.SetUserCommands(&usercmdFake{root: f.project, reg: commands})
+	// The /exec routes answer only for a hosted lead with a bound service.
+	f.d.SetExecJobs(&changesBrowserSvc{jobs: map[string]changesBrowserJob{}, counts: map[string]int{}, held: map[string]int{}, barriers: map[string]*changesBrowserBarrier{},
+		gates: map[string]chan struct{}{}, taken: map[string]bool{}, from: map[string][]int64{}, quit: make(chan struct{})})
+	reg, err := ReadRegistration(f.dir, "livesession")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Hosted = true
+	if err := WriteRegistration(f.dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	f.d.Index().Refresh()
+	waitFor(t, "the hosted registration", func() bool {
+		s, ok := f.d.Index().Session("livesession")
+		return ok && s.Hosted
 	})
 	manuals := filepath.Join(f.project, "ai-docs", "manuals")
 	if err := os.MkdirAll(manuals, 0o755); err != nil {
