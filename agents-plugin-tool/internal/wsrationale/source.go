@@ -68,6 +68,13 @@ type CommitSource interface {
 	Commits(ctx context.Context, root string, q CommitQuery) (set CommitSet, ok bool, err error)
 }
 
+// oidCommitSource is an optional package-internal extension implemented by
+// wsrationalecache's CommitSource so literal-pathspec queries load only the
+// Git-selected OIDs from SQLite rather than materializing full HEAD history.
+type oidCommitSource interface {
+	CommitsByOIDs(ctx context.Context, root string, oids []string) (commits []Commit, ok bool, err error)
+}
+
 // CommitLogArgs returns git log arguments (without revisions or pathspecs)
 // whose output ParseCommitLog reads into Commit values. Per-commit fields and
 // path lists match the uncached scan's (--date=short,
