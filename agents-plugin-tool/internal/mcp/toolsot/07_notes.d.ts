@@ -63,7 +63,7 @@ declare namespace ws {
     /**
      * Mute notes by key as a top-level lead. Sets visible=false, freeing workflow_manual space for other notes. Idempotent. Preserves written_at. With format=json, returns trimmed input keys including unchanged ones.
      * @tier 2
-     * @brief Hide notes from the ambient manual, not from note.query.
+     * @brief Hide notes from the ambient manual only.
      */
     function mute(args: {
       /**

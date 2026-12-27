@@ -547,3 +547,37 @@ test('Settings workflow.mode supports repo proposal, project, and session scopes
   assert.equal(sessRow.querySelector('[data-workflow-mode-effective="vanilla"]').textContent, 'Effective · vanilla');
   assert.equal(sessRow.querySelector('[data-workflow-mode-source="session"]').textContent, 'Configured (Session) · vanilla');
 });
+
+test('Settings prepare.mode offers off and shadow, and marks a stored enforce as not enforced yet', async () => {
+  const mountMode = async (value) => {
+    const env = mountSettings({
+      url: 'http://127.0.0.1:7777/settings?section=agents&frame=1&modal=1',
+      onFetch: () => ({
+        scope: 'global',
+        target: '',
+        context: { worktree: '', session: '' },
+        modes: MODES,
+        entries: [makeEntry('prepare.mode', value, { enum: ['off', 'shadow'], defaultVal: 'off', sourceScope: 'global', selectedScope: 'global' })]
+      })
+    });
+    await flushMicrotasks();
+    const row = env.content.querySelector('[data-config-key="prepare.mode"]');
+    assert.ok(row, 'prepare.mode row rendered');
+    return row;
+  };
+
+  const shadow = await mountMode('shadow');
+  assert.deepEqual(shadow.querySelectorAll('[data-settings-option]').map(o => o.dataset.settingsOption), ['off', 'shadow']);
+  assert.equal(shadow.querySelector('[data-prepare-enforce-hint]'), null);
+
+  const enforce = await mountMode('enforce');
+  const hint = enforce.querySelector('[data-prepare-enforce-hint="1"]');
+  assert.equal(hint.textContent, 'js.settings.prepare_mode.enforce_hint');
+  assert.equal(hint.getAttribute('role'), 'status');
+  const options = enforce.querySelector('select').children;
+  assert.deepEqual(options.filter(o => !o.disabled).map(o => o.value), ['off', 'shadow']);
+  const stored = options.filter(o => o.disabled);
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].selected, true);
+  assert.match(stored[0].textContent, /enforce/);
+});

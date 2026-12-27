@@ -55,7 +55,7 @@ func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName str
 	if isBoardExplorerTool(canonicalName) && s.isCodeModeTier0Tool(canonicalName) {
 		return true
 	}
-	return (canonicalName == computerUseTool && s.computerUseToolsListed()) || canonicalName == "call" || canonicalName == "doc" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName)) || (isExtChatTool(canonicalName) && s.extChatToolsListed())
+	return (canonicalName == computerUseTool && s.computerUseToolsListed()) || canonicalName == "call" || canonicalName == "doc" || canonicalName == "prepare" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName)) || (isExtChatTool(canonicalName) && s.extChatToolsListed())
 }
 
 func rigStudioAllowsTool(name string) bool {

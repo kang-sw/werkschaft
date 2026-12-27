@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp/toolgen"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // compactHintDescription is the exact advertised hint description (D5 f1).
@@ -268,7 +269,7 @@ func TestExtChatConversationKindParity(t *testing.T) {
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 185 || len(entries) != len(defs) {
+	if len(defs) != 186 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -297,10 +298,10 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 	if len(core) != 50 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
-	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
+	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "prepare", "whiteboard.update", "web.research")
 	slices.Sort(wantDirect)
 	slices.Sort(direct)
-	if len(direct) != 13 || !slices.Equal(direct, wantDirect) {
+	if len(direct) != 14 || !slices.Equal(direct, wantDirect) {
 		t.Fatalf("direct: got %v want %v", direct, wantDirect)
 	}
 	for _, name := range append(slices.Clone(fsReadToolNames), "web.fetch", extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool) {
@@ -422,6 +423,37 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			if again := f.server.renderBriefCatalogForTools(tc.visible, tc.tiers...); again != catalog {
 				t.Fatal("nondeterministic render")
 			}
+		}
+
+		// Prepare costs nothing while off, never enters Tier 1, and the full
+		// catalogs stay in budget once it is on.
+		if discoveryToolNames(lead)[prepareTool] || discoveryToolNames(fullLead)[prepareTool] {
+			t.Fatal("prepare is listed while off")
+		}
+		setPrepareMode(t, f.server, f.key, PrepareModeShadow, wsconfig.ScopeGlobal)
+		shadowFull := f.server.callDiscoveryTools(f.key, sessionEntry{scope: roleLead, root: f.root}, true)
+		shadowWorker := f.server.callDiscoveryTools("", sessionEntry{scope: roleLeaf, root: f.root}, false)
+		prepareDef := generatedToolDefsByNames(prepareTool)[0]
+		shadowStandard := append(slices.Clone(lead), prepareDef)
+		if !discoveryToolNames(shadowFull)[prepareTool] || !discoveryToolNames(shadowWorker)[prepareTool] {
+			t.Fatal("prepare is not listed in shadow mode")
+		}
+		for _, tc := range []struct {
+			name    string
+			visible []map[string]any
+			max     int
+		}{{"standard lead in shadow", shadowStandard, 24000}, {"full lead in shadow", shadowFull, 32000}} {
+			catalog := f.server.renderBriefCatalogForTools(tc.visible)
+			t.Logf("%s: %d bytes, %d bytes spare", tc.name, len(catalog), tc.max-len(catalog))
+			if !strings.Contains(catalog, "function prepare(") || len(catalog) > tc.max {
+				t.Errorf("%s catalog is %d bytes, cap %d", tc.name, len(catalog), tc.max)
+			}
+		}
+		if off, on := f.server.renderBriefCatalogForTools(fullLead, ToolTierCore), f.server.renderBriefCatalogForTools(shadowFull, ToolTierCore); off != on {
+			t.Error("shadow mode changes the lead Tier 1 catalog")
+		}
+		if off, on := f.server.renderBriefCatalogForTools(worker, ToolTierCore), f.server.renderBriefCatalogForTools(shadowWorker, ToolTierCore); off != on {
+			t.Error("shadow mode changes the worker Tier 1 catalog")
 		}
 	})
 	t.Run("opted-in hosted Tier 1 lead", func(t *testing.T) {

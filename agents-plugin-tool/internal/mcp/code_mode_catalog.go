@@ -34,7 +34,7 @@ type codeCatalogKey struct {
 	NativeAuto, ImmutableReadOnly                                      bool
 	ExecCutover                                                        string
 	FSRead, FSWrite, ExecListed, RefuseReadOnlyExec                    bool
-	TranscriptListed, OpenCardListed                                   bool
+	TranscriptListed, OpenCardListed, PrepareEnabled                   bool
 	Namespace, AliasKey, ExplicitAllowedKey, BuildVersion              string
 	TrackerSupportKey                                                  string
 }
@@ -46,6 +46,7 @@ type codeSurfaceKey struct {
 	DaemonControlEffective, DaemonGuideEffective, DaemonControlLive                   bool
 	CurlAccessLive                                                                    bool
 	ComputerUseLive                                                                   bool
+	PrepareEnabled                                                                    bool
 	ExtChatLiveKey, TrackerSupportKey                                                 string
 }
 type codeCatalogValue struct{ block, hash string }
@@ -60,6 +61,7 @@ type codeModeCatalogCache struct {
 	whiteboard         map[string]bool
 	explorer           map[string]bool
 	whiteboardPrepared map[string]bool
+	prepareModes       map[string]prepareModeMemo
 	renderCount        uint64
 }
 
@@ -82,6 +84,7 @@ func (s *Server) codeModeBypassEntry(entry sessionEntry) bool {
 func (s *Server) prepareCodeModeAuthority(key string, entry sessionEntry) {
 	s.initCodeModeConnection()
 	s.webResearchToolsForRole(entry)
+	s.prepareMode(key)
 	s.codeCatalog.whiteboardMu.Lock()
 	s.codeCatalog.mu.RLock()
 	whiteboardPrepared := s.codeCatalog.whiteboardPrepared[key]
@@ -152,6 +155,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 			commands = host.Lead(s.conversation) == nil
 		}
 	}
+	prepareEnabled := s.prepareListed(key)
 	ck := codeCatalogKey{
 		Board: board,
 		Role:  entry.scope, TopLevelLead: entry.isTopLevelLead(), WhiteboardAllowed: whiteboardAllowed, BoardExplorer: explorer,
@@ -164,6 +168,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
 		TranscriptListed:   s.transcriptListed(),
 		OpenCardListed:     s.openCardListed(key, entry),
+		PrepareEnabled:     prepareEnabled,
 		NativeAuto:         s.isNativeAuto(),
 		ImmutableReadOnly:  s.immutableReadOnlyWorker(),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
@@ -173,6 +178,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 	}
 	sk := codeSurfaceKey{
 		AuthorityKey:    stableCodeModeKey(ck),
+		PrepareEnabled:  prepareEnabled,
 		CurlAccessLive:  s.curlAccessRefusal(curlTool) == "",
 		ComputerUseLive: s.computerUseAccessRefusal(computerUseTool) == "",
 		WebResearch:     s.webResearchListed.Load(),
@@ -253,6 +259,9 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 			continue
 		}
 		if name == sessionOpenCardTool && !ck.OpenCardListed {
+			continue
+		}
+		if name == prepareTool && !ck.PrepareEnabled {
 			continue
 		}
 		if isDaemonControlTool(name) && !ck.TopLevelLead || name == whiteboardLoadTool && !ck.TopLevelLead {

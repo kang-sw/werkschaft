@@ -399,7 +399,7 @@ declare namespace ws {
      * Read Markdown or .html tracker wikis and history as a top-level lead or store support. Recovery lists replaced tips. Use the read commit as wiki.update base. Link with [text](wiki:<name>/<path>).
      * @returnShape { store: string; wikis: { name: string; tip: string; unpushed: boolean }[] } | { wiki: string; commit: string; pages: string[] } | { wiki: string; path: string; kind: string; commit: string; content: string } | { wiki: string; commit: string; total: number; matches: { path: string; line: number; text: string }[] } | { wiki: string; path: string; commits: { oid: string; short: string; time: string; author: string; verified: boolean; signer?: string; unverified?: string; subject: string; message: string; parents: string[] }[] } | { wiki: string; path: string; from: string; to: string; patch: string } | { points: { wiki: string; oid: string; time: string; subject: string }[] }
      * @tier 2
-     * @brief Search a wiki or its page history. Top-level leads or store support only.
+     * @brief Search a wiki or its history. Top-level leads or store support only.
      */
     function query(args: {
       /**
@@ -531,7 +531,7 @@ declare namespace ws {
     /**
      * Show one item of your store as a card in your store's chat; the user can open it. For a store's support conversation only. An item of another store comes back as text, with no card.
      * @tier 2
-     * @brief Store support conversation only. Show an item card in chat or text for another store.
+     * @brief Store support only. Show an item card in chat or text for another store.
      */
     function show(args: {
       /**
@@ -554,7 +554,7 @@ declare namespace ws {
      * Send UI commands last. On narrow screens search, scope and view hide chat and later commands are lost, so use at most one of those operations.
      * @wireDesc For a store's support conversation only. Changes only your store's view while the chat is open. Find IDs with tracker.query. Send UI commands last with at most one search, scope or view. On narrow screens these hide chat and later commands are lost.
      * @tier 2
-     * @brief Store support conversation only. Search, focus or switch views. Find IDs with tracker.query.
+     * @brief Store support only. Search, focus or switch views. IDs: tracker.query.
      */
     function ui(args: {
       /**
