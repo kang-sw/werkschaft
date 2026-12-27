@@ -130,11 +130,11 @@ function createRecovery(deps = {}) {
   async function checkWatch() {
     if (this._watchChecking) { this._watchCheckQueued = true; return; }
     const pin = this._pinned;
-    if (!pin || this._connecting || this._applying) return;
+    if (!pin || this._connecting || this._applying || this._forceQuitting) return;
     this._watchChecking = true;
     try {
-      // A stopWatch() meanwhile (Full Quit) makes the answer expected, not a loss.
-      if (!(await pin.daemon.isHealthy()) && this._watch && this._pinned === pin) {
+      // A stopWatch() or forceQuitAll() meanwhile makes the answer expected, not a loss.
+      if (!(await pin.daemon.isHealthy()) && this._watch && !this._forceQuitting && this._pinned === pin) {
         this._lastKnownPort = pin.daemon.endpoint?.port || this._lastKnownPort;
         this._lastKnownRoot = pin.daemon.root || this._lastKnownRoot;
         this._pinned = null;
@@ -145,7 +145,7 @@ function createRecovery(deps = {}) {
     }
     const queued = this._watchCheckQueued;
     this._watchCheckQueued = false;
-    if (queued && this._watch && this._pinned && !this._connecting && !this._applying) await checkWatch.call(this);
+    if (queued && this._watch && this._pinned && !this._connecting && !this._applying && !this._forceQuitting) await checkWatch.call(this);
   }
 
   // shell.rs watch: every 8 s, a pinned daemon that stopped answering is lost.
@@ -208,7 +208,7 @@ function createRecovery(deps = {}) {
   // A hint that the pinned daemon may have gone: checks its health soon. Hints
   // are coalesced and rate-limited, and a healthy daemon ignores them.
   function nudgeWatch() {
-    if (!this._watch || !this._pinned || this._connecting || this._applying || this._reloadProbe) return;
+    if (!this._watch || !this._pinned || this._connecting || this._applying || this._forceQuitting || this._reloadProbe) return;
     if (this._watchSignalTimer !== null) return;
     // A backward wall-clock step must not stretch the cooldown.
     const since = Math.max(0, this.now() - this._lastWatchSignalCheck);
@@ -261,8 +261,8 @@ function createRecovery(deps = {}) {
     };
     this._reloadProbe = loop;
     const live = () => !loop.cancelled && this._reloadProbe === loop;
-    // Another connect or a runtime apply owns the daemon meanwhile.
-    const busy = () => !!(this._connecting || this._applying);
+    // Another connect, runtime apply, or force-quit helper owns the daemon meanwhile.
+    const busy = () => !!(this._connecting || this._applying || this._forceQuitting);
 
     const setState = ({ mode, stage = null, seq = null, total = null, reason = null }) => {
       if (!live()) return;

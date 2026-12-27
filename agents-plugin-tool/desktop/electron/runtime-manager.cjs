@@ -34,7 +34,7 @@ const { createUpdates } = require('./runtime-manager-updates.cjs');
 
 const helpers = createHelpers({ daemonVersion, fullStopDiagnostics, remoteLockRescue, i18n });
 const cutover = createCutover({ path, fs, lkg, daemonConnect, daemonVersion, daemonRecover, helpers });
-const recovery = createRecovery({ path, fs, lkg, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fullStopDiagnostics, cutoverProcess, daemonRecover, helpers });
+const recovery = createRecovery({ path, lkg, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fullStopDiagnostics, cutoverProcess, daemonRecover, helpers });
 const updates = createUpdates({ path, fs, lkg, candidates, daemonEndpoint, daemonConnect, diagnostics, daemonVersion, fetcher, updateFeed, pruner, helpers });
 const {
   WATCH_MS, QUARANTINE_CAP, POST_FLOOR_RETAIN_MESSAGE,
@@ -80,6 +80,7 @@ class RuntimeManager extends EventEmitter {
     this._pending = null;
     this._dismissed = null;
     this._applying = false;
+    this._forceQuitting = 0;
     this._error = null;
     this._streak = 0;
     this._fetchDisabled = false;
@@ -258,7 +259,13 @@ class RuntimeManager extends EventEmitter {
     const candidate = options && typeof options === 'object' ? (options.candidate || null) : null;
     const cache = options && typeof options === 'object' ? (options.cache || null) : null;
     const pinAtStart = this._pinned;
-    const result = await this._runDaemonRecover('full-quit', { candidate, cache });
+    this._forceQuitting++;
+    let result;
+    try {
+      result = await this._runDaemonRecover('full-quit', { candidate, cache });
+    } finally {
+      this._forceQuitting--;
+    }
     const out = { ok: result.ok === true };
     if (out.ok) this.stopReloadProbe();
     if (result.sub_reason) out.sub_reason = result.sub_reason;

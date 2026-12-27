@@ -3042,7 +3042,7 @@ test('reload probe: passive polling backs off to the watch cadence after two min
 // The endpoint-directory watcher and nudgeWatch() ask for a health check long
 // before the WATCH_MS timer. The watcher is a fake; the clock is manual.
 
-async function watchSetup(t) {
+async function watchSetup(t, extra = {}) {
   const watchers = [], clock = manualClock();
   const watchDir = (dir, listener) => {
     const watcher = Object.assign(new EventEmitter(), {
@@ -3051,7 +3051,7 @@ async function watchSetup(t) {
     watchers.push(watcher);
     return watcher;
   };
-  const s = setup(t, { clock, manager: { watchDir } });
+  const s = setup(t, { clock, manager: { watchDir, ...(extra.manager || {}) } });
   s.world.run({ version: '0.57.0' });
   await s.manager.connect();
   t.after(() => s.manager.stopWatch());
@@ -3199,4 +3199,43 @@ test('the endpoint watcher follows the pinned root and fails open to the timer',
   await refused.clock.fireNext();
   assert.deepEqual(refused.events.at(-1), ['lost', 'Dashboard stopped responding']);
   refused.manager.stopWatch();
+});
+
+test('forceQuitAll suspends watch nudges and timer loss while the helper runs', async t => {
+  let resolveHelper;
+  const s = await watchSetup(t, {
+    manager: { daemonRecover: () => new Promise(resolve => { resolveHelper = resolve; }) },
+  });
+  const quitting = s.manager.forceQuitAll();
+  s.world.stop();
+  s.watchers[0].fire('endpoint.json');
+  s.manager.nudgeWatch();
+  assert.deepEqual(s.waits(), [WATCH_MS], 'no signal timer armed while forceQuitAll runs');
+  await s.clock.fireNext();
+  assert.equal(s.lost(), 0, 'watch tick muted during forceQuitAll');
+  assert.ok(s.manager.pinned(), 'pin preserved until helper outcome is known');
+  resolveHelper({ ok: true });
+  const outcome = await quitting;
+  assert.equal(outcome.ok, true);
+  assert.equal(s.manager.pinned(), null);
+  assert.equal(s.lost(), 0);
+  assert.deepEqual(s.waits(), []);
+
+  // On failure, watch resumes and detects a dead daemon on the next signal.
+  let resolveFail;
+  const s2 = await watchSetup(t, {
+    manager: { daemonRecover: () => new Promise(resolve => { resolveFail = resolve; }) },
+  });
+  const failed = s2.manager.forceQuitAll();
+  s2.world.stop();
+  s2.watchers[0].fire('endpoint.json');
+  assert.equal(s2.lost(), 0);
+  resolveFail({ ok: false, sub_reason: 'helper_failed' });
+  const failOut = await failed;
+  assert.equal(failOut.ok, false);
+  assert.ok(s2.manager.pinned());
+  s2.watchers[0].fire('endpoint.json');
+  await s2.clock.fireNext();
+  assert.equal(s2.lost(), 1);
+  s2.manager.stopWatch();
 });
