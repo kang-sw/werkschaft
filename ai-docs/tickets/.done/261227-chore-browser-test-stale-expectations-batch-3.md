@@ -15,6 +15,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 453d4387367fdd3c
 sage-review-completeness-reviewed: 453d4387367fdd3c
 promoted: 2026-12-27
+completed: 2026-12-27
 ---
 
 # Repair stale browser tests and fixture gaps, third batch
@@ -113,6 +114,18 @@ of `ai-docs/ref/261227-browser-red-diagnosis-shard2.md`.
 | `TestCompanionClipV2BrowserSpawn` (`companion_clip_mark_spawn_browser_test.go:57`), `TestCompanionPuppeteerCompactMessengerBrowser` (`companion_puppeteer_browser_test.go:30`) | Bind the lock service per test on `fx.d` (without mutating shared `startCompanionVrmBrowserFixture`) |
 | `TestOnboardingSettingsCompactionBrowser` (`onboarding_browser_test.go:165`) | Bind locks and alerts; the file is in `package wsdashboard_test` (`:3`), so the helpers need a test export |
 
+### Result (0c030d78e6) - 2026-12-27
+
+- **Landed (commits `09d0dd3c4b`, `00ac7df978`, `937ef5851a`, `fad8abacfa`, `40886c394b`, `8394506eaf`, `bcef788fd4`, `0439706485`, `0c030d78e6`; tests/fixtures only per `(8635)`, T0):**
+  - Seeded post-cutover floor (`seedPostCutoverFloor`) in `TestConvSumiVisualBrowser`, `TestReplySplitBrowser`, `TestRemoteChatE2EBrowser`, and `TestRailLifecycleDragBrowser` (also resolved Playwright cache path before overriding `HOME` in `rail_lifecycle_drag_browser_test.go`).
+  - Bound config (`workflowModeTestBackend`) and gallery shell services (locks/alerts) in `TestWhiteboardEffectsViewPreviewBrowser` (`whiteboard_effects_browser_test.go` +2 lines, `whiteboard-view-preview-browser.cjs` +1 line to keep Batch 2 overlap minimal), `TestConvoCrossZoneBrowser` (with 0.1px geometry tolerance matching its existing `<= 22.1` wait), `TestUnifiedCardPageZeroBrowser` (added HTTP `>= 400` URL logging per `(8637)`), `TestCompactThinkingSpinnerBrowser`, `TestInsightsPageBrowser`, and `TestOnboardingSettingsCompactionBrowser` (via browser-tag-only test export `onboarding_export_test.go` in `wsdashboard` with `t.Cleanup` ordering before `d.Close`).
+  - Bound lock service per test on `fx.d` in `TestCompanionClipV2BrowserSpawn` and `TestCompanionPuppeteerCompactMessengerBrowser` without mutating shared `startCompanionVrmBrowserFixture`.
+  - Follow-up test-only repairs uncovered after `TestRemoteChatE2EBrowser` reached its assertions: on-demand `site/remote/app.mjs` build + config/shell service binding (`937ef5851a`); localized `ko-KR` push copy (`768bd19c3f`/`223a421972`) and condition-based SW activation wait replacing unawaited stale v3 cache wait (`8394506eaf`); Chromium 1255 headless SW crash stubs (`getNotifications`, `setAppBadge`, `clearAppBadge` added in `54a2ca748b`/`2494403337`, restored in `finally`, `bcef788fd4`, `0439706485`, `0c030d78e6`); Serve-tab selectors updated for the account-shared relay card prepended by `d74bde6017` (`.rc-serve-advanced:not(.rc-acct-join)` in `remote-chat-redesign.browser.cjs:169` and scanning `.rc-serve-progress` in `remote-chat-e2e.browser.cjs:543,545`); and non-digit boundary regex `/(?<![0-9])1:1(?![0-9])/` in `remote-chat-redesign.browser.cjs:40` to avoid clock-dependent false positives on ISO timestamps in device `last_seen_at` (e.g. `00:41:14Z`).
+- **Verification (11/12 PASS, 1/12 RED on confirmed product fault):**
+  - PASS: `TestConvSumiVisualBrowser`, `TestReplySplitBrowser`, `TestRemoteChatE2EBrowser` (27.03s on `0c030d78e6`), `TestRailLifecycleDragBrowser`, `TestWhiteboardEffectsViewPreviewBrowser`, `TestConvoCrossZoneBrowser` (9.01s on `40886c394b`), `TestCompactThinkingSpinnerBrowser`, `TestInsightsPageBrowser`, `TestCompanionClipV2BrowserSpawn`, `TestCompanionPuppeteerCompactMessengerBrowser`, `TestOnboardingSettingsCompactionBrowser`.
+  - RED (product fault #1, stays red per `(8635)`): `TestUnifiedCardPageZeroBrowser` — fails with 7 HTTP 404 responses on `/s/livesession/exec/bg/changes` and `/s/livesession/exec/bg/jobs`. `startPageFixture` sets `Hosted: false` (`pages_test.go:172`); `exec_hud.go:218` and `exec_hud_changes.go:96,141` reject `!Hosted` with 404; `bgExecFetchList` (`assets/dashboard-bg-exec-monitor-state.js:482`) fetches exec HUD routes without checking `data-hosted`. (The `937ef5851a` exec-jobs binding did not affect the 404 and was reverted in `fad8abacfa`.)
+- **Allow-list:** `261226-feat-browser-playwright-sweep-lane-and-skip-visibility` is still in `ready/` with no completed phases; its browser allow-list has not landed yet.
+
 ### Phase 2: Stale expectations
 
 | Tests | Repair |
@@ -155,3 +168,44 @@ Verification for both phases (run from `agents-plugin-tool/`):
   has landed, remove the entries of the repaired tests and move any test that stays red to its
   owning ticket (filing a follow-up ticket and noting it in the Result if no existing ticket owns
   the exposed product fault; otherwise note in the Result that the allow-list has not landed yet).
+
+### Result (0c030d78e6) - 2026-12-27
+
+- **Landed (commits `937ef5851a`, `1126896337`, `720d823ee2`, `fad8abacfa`, `40886c394b`, `8394506eaf`, `bcef788fd4`, `0439706485`; tests, fixtures, and `-1` stale `jstestwait-baseline.tsv` row only per `(8635)`, scroll product code untouched per `(2038)=a`, T0):**
+  - `TestBoardCenterAnchorBrowser` & `TestBoardScrollUpdateBoundaryBrowser`: stubbed `routerFrameHeights`/`routerFrame` (`9a7131ae84`) in shared `testdata/board-scroll-update-boundary-fixture.cjs` (`937ef5851a`).
+  - `TestBoardFrameBands` & `TestBoardFramesMountLazily`: added `frameUnband`/`frameOwnNear`/`frameBand` (`684dc15936`) (`937ef5851a`).
+  - `TestBoardSnapDeckP3Browser` & `TestBoardSnapDeck0512Browser`: stubbed `desktopShell` (`7b895d479a`/`f43f9a7dc2`), router-frame/board-JSON globals, `boardJsonEditorTarget` (`40886c394b`, `bcef788fd4`); updated Overview async card mount waits (`6d6d7a932b`, `8394506eaf`, `0439706485`), popup edit-hold & Exemption (c) hold-then-release (`7e8b2eae37`, `8394506eaf`, `bcef788fd4`), `WsBoardPaletteBridge.pick` migration after `paletteHistory` removal (`e5fd4b2c80`, `8394506eaf`), rAF `wbhistoryload` settle (`0e0ad7d3ad`/`f7e2ed0061`, `8394506eaf`), Important #5 live section + history-gap template lookup (`bcef788fd4`), and removed 1 stale `setTimeout(60)` row from `testdata/jstestwait-baseline.tsv` (`bcef788fd4`).
+  - `TestConversationPresentationMergePreservesIdentityAndDisclosures`: extracted `convoWBIndex` and helpers (`d9be74b83a`, `937ef5851a`).
+  - `TestCompactComposerBrowser` & `TestWrefHoverBrowser`: loaded `layout-phase.js` first (`7fd4c492ed`/`d6ec863d75`, `1f0a984928`, `937ef5851a`).
+  - `TestBoardHoldHeaderOverviewRailBrowser`: measured `.d-ov-panel-bg` (`d246cb8288`, `1126896337`) and updated group-header expectations (`17b3b3abf1`, `fad8abacfa`).
+  - `TestEntryRowsBrowser`: clicked log row directly and read `data-wb-element` (`a2fb619322`, `1126896337`, `fad8abacfa`).
+  - `TestGalleryBrowser`: replaced folded log lines (`0cbc03abad`) with 7 multi-paragraph replies + epsilon reply in `galleryBoardState` (`1126896337`, `40886c394b`); temporary deep-link scroll-trace diagnostic added in `bcef788fd4` and removed in `0439706485`.
+  - `TestBand3BoardWidthDoesNotLeakBrowser`: asserted legacy `bb` has no effect and `ws.dashboard.convow` updates (`cf6f2564ee`, `1126896337`, `fad8abacfa`).
+  - `TestConvOlderScrollBrowser` & `TestConvOlderScrollTurnsBrowser`: measured row text below `.conv-date-sep` strictly when `before.st > 0` (`a4f8cf6afe`/`42a85c4aca`, `1126896337`), leaving `before.st === 0` (`near` cycle 1 and `edge`) on the existing box-edge probe and keeping conversation scroll product code untouched per `(2038)=a`.
+  - `TestTierRoutingUIBrowser`: switched from hidden `implementer` role (`08cf841411`) to `delegate-implementer` (`720d823ee2`, `fad8abacfa`).
+  - `TestShellVanishBrowser`: computed expected light/dark scrim color from current `--wb-bg` `color-mix` (`6d6d7a932b`, `720d823ee2`).
+  - `TestRailWorktreeFoldBrowser`: updated idle `.rnew` visibility and gear-line checks for `b3d1078137` while preserving the `.gs` heading-overflow assertion (`720d823ee2`, `fad8abacfa`).
+  - `TestCompanionSettingsBrowser`: updated throttle-knob geometry (`b2eea148fe`), moved scene row expectations (`99b9201e72`), and bound lock projection (`720d823ee2`, `fad8abacfa`, `40886c394b`).
+  - `TestCompanionRigStudioPhoneParityBrowser`: allowed clip-owned phone prop visibility while keeping `idle_parity_qa` strict (`e182c97aa5`, `720d823ee2`).
+  - `TestCompanionStageWindowBrowser`: added route-injected `markVrmActivity` clock-aging seam (`b57800ec23`), updated inertia probe for `springBoneManager.update` and damped kick settle (`89da5a7b86`/`ee844fdf99`, `720d823ee2`, `fad8abacfa`, `40886c394b`, `8394506eaf`).
+  - `TestAuditRowsBoundBrowser`: counted rows outside closed session banner and verified banner holds 1 row (`89cb558686`/`c510df7482`, `720d823ee2`).
+  - `TestFrontendSettingsNav`: compared surface-less rows against catalog panel keys (`5eb093ba57`) and updated `http_auth` section expectations (`7ae4daeccd`, `720d823ee2`).
+  - `TestIdeShellPhase2Browser`: rerun-verified (already repaired on `develop` in `0d26007f5d`).
+- **Verification (20/24 PASS — 19/23 Phase 2 + 1/1 rerun; 4/24 RED on confirmed product faults):**
+  - PASS (Node/unit 4/4): `TestBoardFrameBands`, `TestBoardFramesMountLazily`, `TestConversationPresentationMergePreservesIdentityAndDisclosures`, `TestFrontendSettingsNav`.
+  - PASS (Chromium 16/20): `TestBoardCenterAnchorBrowser`, `TestBoardScrollUpdateBoundaryBrowser` (28/28), `TestCompactComposerBrowser`, `TestConvOlderScrollBrowser` (both `near` and `edge` passed), `TestConvOlderScrollTurnsBrowser`, `TestIdeShellPhase2Browser`, `TestWrefHoverBrowser`, `TestAuditRowsBoundBrowser`, `TestCompanionRigStudioPhoneParityBrowser`, `TestShellVanishBrowser`, `TestBand3BoardWidthDoesNotLeakBrowser` (3.53s on `fad8abacfa`), `TestBoardHoldHeaderOverviewRailBrowser` (8.72s on `fad8abacfa`), `TestEntryRowsBrowser` (8.11s on `fad8abacfa`), `TestTierRoutingUIBrowser` (55.30s on `fad8abacfa`), `TestCompanionSettingsBrowser` (31.16s on `40886c394b`), `TestBoardSnapDeckP3Browser` (5/5 PASS, 4.21s on `0439706485`).
+  - Note on unchanged-base pre-runs: pre-repair base failures for `TestBoardScrollUpdateBoundaryBrowser` (4/28 cases at `:102`) and `TestConvOlderScrollBrowser`/`TestConvOlderScrollTurnsBrowser` were taken from the static Shard-2/Shard-3 diagnoses (`ai-docs/ref/261227-browser-red-diagnosis-shard2.md` at `2d53052bf9` and Shard-3 Part A §2) rather than an extra unchanged-base Chromium run; after repair all 28/28 boundary cases and both older-scroll tests (`near` and `edge`) passed.
+  - RED (4 confirmed product faults, stay red per `(8635)`):
+    1. `TestRailWorktreeFoldBrowser` (product fault #2): `.gs` (`275.11..289.72`) overflows `.wthd` (`8..272`) by `17.7px` at collapsed idle — `b3d1078137` removed `display:none` on `.rnew` and `.r-config-gear` at `assets/dashboard-rail-leads-compact.css:215-219`.
+    2. `TestCompanionStageWindowBrowser` (product fault #3): restoring scroll after `#rlist` swap perturbs spring gravity (`kick 0.00488 !== 0` at `companion-stage-window.browser.cjs:229`) — `66cc86c1d7` changed `bindScrollMotion` at `assets/dashboard-companion-stage.js:6-12` from synchronous `scrollTop = next?.scrollTop ?? 0` to `scrollTop = 0` + deferred `wsReadPhase`, while attaching `onRailScroll` synchronously so restored `scrollTop` computes delta `savedTop - 0`.
+    3. `TestBoardSnapDeck0512Browser` (product fault #4): 7/11 subtests PASS on `bcef788fd4` (Finding #8, #9, #10, #11, 0.51.3 Important #1, Important #5, Important #7&#8); 3 genuine product regressions stay red:
+       - Finding #12: `fullReconciles 6 !== 0` — `e333fc2733` added `dirty |= ORDER | NAV` at `assets/dashboard-board-gesture-frame.js:219`, triggering full reconcile on every `anchor.step(1)`.
+       - Important #4: `decorateScoped 8 !== 1` — sliding-window hydration decorates 8 cards instead of 1 on stashed-topic entry.
+       - Evicted-history reply: `entry: false` — `e5fd4b2c80` removed `virtualSearchParsed` write-back in `virtualSearchRoots` at `assets/dashboard-board-virtual-reconcile.js:228-236`, returning a throwaway `<template>` so `wbHistory.hydrateAll` mutations are discarded.
+    4. `TestGalleryBrowser` (product fault #5): narrow deep-link check (`gallery.browser.cjs:403`) fails with `item-1` above pane (`top: -16.78, head: 117.22, bTop: 117.22, scrolled: 279`). Diagnostic run (`exec_ambiance-galleria-rehydrate` on `bcef788fd4`, removed in `0439706485`) captured `itemClass: "srow wb-hitem original-question policy flash"`, `inHistory: true`, `scrolls: [0, 279]`, `beforeBottom: 279`: Chromium clamps off-page `.gal-pbody.scrollTop` to `0` while `deep` is at `dot(-1)`, `kit.jump` sets `position = 0`, then Chromium restores `scrollTop = 279` on repaint and `stream-view-owner.js:322-331` `align()` compares content-space `measure()` against `position (0)` and skips re-scroll. Scroll product code is frozen per `(2038)=a`.
+- **Final-head contract checks (`0c030d78e6`) & review:**
+  - `WS_REQUIRE_FRONTEND_BUILD=1 go test -v -count=1 ./internal/wsdashboard -run '^(TestBoardJSONGoldenParity|TestCSSClassesDoNotCollideAcrossModules|TestScriptLineStartMetadata)$'`: PASS (`0.16s`, `0.04s`, `0.45s`; `TestScriptLineStartMetadata` ran, compact source map `353836 bytes`, not skipped).
+  - `go vet -tags browser ./internal/wsdashboard`: PASS.
+  - `TestJSTestwaitRatchet` (`./internal/frontendcontract`): 0 violations and 0 stale rows in all 48 touched files (1432 frozen baseline rows, down from 1433; remaining failures are exclusively pre-existing untouched `exec-hud.browser.cjs` and `exec-hud-review.browser.cjs`).
+  - Pre-review: lead-approved `lite` (`code-review-lite`, tier `medium`) over `042c236194..0c030d78e6` — clean verdict (0 Critical, 0 Important, 4 Minor, no `escalation:` signal), receipt recorded on `0c030d78e627648cfa23dcbc6ebfd3d081203b52`.
+- **Allow-list:** `261226-feat-browser-playwright-sweep-lane-and-skip-visibility` is still in `ready/` with no completed phases; its browser allow-list has not landed yet.
