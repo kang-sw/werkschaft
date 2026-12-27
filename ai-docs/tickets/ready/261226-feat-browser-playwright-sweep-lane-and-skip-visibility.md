@@ -398,6 +398,30 @@ the earlier runs of the other shards still count.
   tests in `internal/wsrsrc`, `TestJSTestwaitRatchet` and `ci-test-shard.sh verify` pass.
 - Not run: steps 1 to 6 of the review sweep. Only the browser step was measured.
 
+#### Edition (364e9a6775) - 2026-12-27
+
+Full review (correctness, fit, test, performance) of d414de6f69..70df92aa0a,
+then a second round on the repair a59653ac41.
+
+- **Fixed, Important:** a listed test that panicked or hit its Go timeout left
+  its child processes (node, Chromium) running. Listed tests now run once
+  through `ci_go_retry.py`, which kills the process group after every run. The
+  new fixture check fails with the old script.
+- **Fixed, minor:** the browser lane rejects `-args` and `-exec`, which skipped
+  the preflight and the allow-list; a ticket stem with both an open and a closed
+  file is a bad entry; the manuals name the lane's one retry and the frontend
+  build. The round 2 minor (log file order) is fixed in 364e9a6775, which had no
+  review of its own.
+- **Checks on 364e9a6775:** `test_ci_test_shard.py` 90 of 90, `TestCI*` in
+  `internal/wsrsrc`, `ci-test-shard.sh verify`, `TestJSTestwaitRatchet`, and the
+  real `browser mcp` lane (exit 0, 72 s). The other seven lane shards were not
+  repeated after the repair.
+- **Open, minor:** `test_ci_test_shard.py` takes about 6 minutes on the Mac and
+  also runs in the hosted `lite` job (25-minute cap); its hosted time is not
+  measured. `ci_contract_test.go` compares a budget constant with itself. Some
+  fixtures use short real-time limits. No fixture covers a missing verdict in
+  retry mode.
+
 ### Phase 3: Hosted GHA CI Playwright/Chromium adoption
 
 Depends on the lane and budgets from Phases 1 and 2.
