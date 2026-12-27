@@ -290,7 +290,7 @@ export class ExtDockHub implements ControllerHub, AdapterHub, NoticeHost {
   // --- placement ---------------------------------------------------------------------
   drawerHost(): DrawerHost | null { return this.disposed ? null : this.floatingSheet.host(); }
   adopt(target: DockSpec): TargetController {
-    const controller = target.kind === 'tracker' ? null : this.ensure(target.data.drawer_id);
+    const controller = target.kind === 'ext-chat' || target.kind === 'ext-mail' ? this.ensure(target.data.drawer_id) : null;
     if (!controller) throw new Error('Unknown extension drawer'); return controller;
   }
   hosted(controller: TargetController, host: DockHost): void {

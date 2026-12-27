@@ -377,6 +377,53 @@ function fixture(t: TestContext, initial: Panel[] = [], trackerAdapter: "stub" |
     register, observer, activate, deliver, drained, installTrackerDocking: win.installTrackerDocking! };
 }
 
+test("Tasks picker shares a single local owner without persisting its translated label", async t => {
+  const { dock, api, ui, entries, register, state, shell } = fixture(t, [
+    { id: "malformed", kind: "tasks", data: { drawer_id: "local" } },
+  ]);
+  const tasks = { kind: "tasks", data: { host_id: "local" } } as const;
+  assert.ok(dock.handles("tasks"));
+  assert.ok(dock.registerGlobalKind("tasks", { ...ui.adapter, pickerLabel: "Localized title" }));
+  for (const data of [null, [], { drawer_id: "local" }, { store_id: "local" }, Object.create(tasks.data),
+    { host_id: "LOCAL" }, { host_id: " local" }, { host_id: "remote" }, { host_id: 1 }]) {
+    const bad = { kind: "tasks", data } as DockSpec;
+    assert.equal(dock.registerGlobalTarget(bad), false);
+    assert.equal(await dock.focusOrCreateGlobal(bad), false);
+  }
+  register(tasks);
+  assert.equal(shell("malformed").firstChild?.tagName, "UNAVAILABLE");
+  assert.equal(dock.registerGlobalTarget(tasks), false);
+  const [entry] = entries.values();
+  assert.ok(entry?.global && entry.globalOnly && entry.ready());
+  assert.equal(entry.label, "Localized title");
+  assert.equal(entry.id, "dock-tasks-006c006f00630061006c");
+  const launched: boolean[] = [];
+  const launch = () => entry.launch({ done(_, ok) { launched.push(ok); } });
+  state.remote = true;
+  assert.ok(!entry.ready());
+  await launch();
+  state.remote = false;
+  state.history = true;
+  assert.ok(!entry.ready());
+  await launch();
+  state.history = false;
+  assert.equal(api.writes.length, 0);
+  await launch();
+  await launch();
+  assert.deepEqual(launched, [false, false, true, true]);
+  assert.equal(api.writes.length, 1);
+  assert.equal(ui.mounts.length, 1);
+  const saved = api.persisted()[1]!;
+  assert.equal(saved.title, undefined);
+  assert.deepEqual(saved.data, tasks.data);
+  assert.equal(state.active, saved.id);
+  assert.ok(await dock.floatGlobal(tasks));
+  await launch();
+  assert.equal(ui.drawers.size, 1);
+  assert.equal(ui.mounts.length, 1);
+  assert.equal(api.writes.length, 2);
+});
+
 test("picker and rapid opens coalesce by kind and target, including a reloaded duplicate", async t => {
   const { dock, api, ui, entries, register, state } = fixture(t);
   register(chat);

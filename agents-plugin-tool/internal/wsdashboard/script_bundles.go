@@ -18,6 +18,9 @@ type ScriptPart struct {
 
 const globalDockingModule = "global-docking-classic.mjs"
 
+// Loaded by the docking adapter on first visible use, outside the classic bundle.
+const tasksPanelModule = "tasks-panel.mjs"
+
 var dashboardMentionScriptFiles = []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules-helpers.js", "capsules-render.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input-helpers.js", "ws-input.js", bundleBadgeModule, tierPinsModule, modelPickerModule, sessionHireModelModule, cronCapsuleModelModule, routerStackModule, "dashboard-compact-composer.js"}
 var dashboardOverviewLeadScriptFiles = []string{overviewAgentsModule, hudExecBadgesModule, execHudModelModule, hudCardModule}
 var dashboardWebScriptFiles = []string{"webcard-native.js", "webcard.js"}
