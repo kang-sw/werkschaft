@@ -55,17 +55,21 @@ export const climateValues = {
     dryWinterShare: [0.13, 0.07] as Ramp, warmHalf: [0.45, 0.55] as Ramp,
   },
 
-  /** Whether trees can stand by themselves. Each gate lies in the middle of its transition. */
+  /**
+   * Whether trees can stand by themselves. Each need is met half in the middle of its
+   * transition, and trees stand where every need is met at least half: 10 °C in the warmest
+   * month, 1 for A, 150 mm in the warm months and the least rain of a year.
+   */
   trees: {
-    warmest: 10, humidity: 1, growthRain: 150,
     warmestRamp: [8.5, 11.5] as Ramp, humidityRamp: [0.8, 1.2] as Ramp, growthRainRamp: [100, 200] as Ramp,
     /**
      * Least rain of a year in mm: the first at a biotemperature up to the first, the second
      * from the second on, and evenly between. The biotemperature is the mean of the months,
-     * each held within the range. The idea is from the life zones of Holdridge, but these
-     * numbers are provisional and not checked against a source. No class depends on them.
+     * each held within the range. The idea is from the life zones of Holdridge, but the two
+     * biotemperatures and the two amounts are provisional and not values of his that were
+     * checked. No class depends on them.
      */
-    leastRain: { range: [0, 30], biotemperature: [4.25, 8.5], rain: [250, 500] },
+    leastRain: { range: [0, 30], biotemperature: [6, 8.5], rain: [150, 500] },
     /** Rain of a year over that least. */
     rainRamp: [0.85, 1.15] as Ramp,
   },

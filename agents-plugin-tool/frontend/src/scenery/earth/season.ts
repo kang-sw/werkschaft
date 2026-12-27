@@ -42,9 +42,10 @@ export type Season = {
   /** 0 to 1: how well trees are supplied by rootWater. */
   moisture: number;
 
-  /** Whether trees can stand without help, and the same as 0 to 1 by the need that is met least. */
-  trees: boolean;
+  /** 0 to 1: how well trees can stand without help, by the need that is met least. */
   treeFit: number;
+  /** Whether they can, which is a treeFit of 0.5 or more and nothing else. */
+  trees: boolean;
   /** Whether the climate allows fields where the map has none. Slope and settlement are not looked at. */
   fields: boolean;
   /** Whether rice can stand in water, by climate and part of the world. It does not include fields, as mapped farmland needs no guess. */
@@ -93,9 +94,8 @@ export function seasonOf(climate: Climate, point: Point, date: Date): Season {
   const A = aridityOf(climate), humidity = humidityOf(climate), name = classOf(climate), drySummer = drySummerOf(climate);
   const Rw = sum(rain.filter((_, month) => t[month]! > values.growth.month));
   const growthRain = sum(rain.map((value, month) => value * ramp(values.growth.monthRamp, t[month]!)));
-  const rainForTrees = rainForTreesOf(climate);
-  const trees = Tmax >= values.trees.warmest && A >= values.trees.humidity && Rw >= values.trees.growthRain && rainForTrees >= 1;
-  const treeFit = Math.min(ramp(values.trees.warmestRamp, Tmax), aridityFitOf(climate), ramp(values.trees.growthRainRamp, growthRain), ramp(values.trees.rainRamp, rainForTrees));
+  const treeFit = Math.min(ramp(values.trees.warmestRamp, Tmax), aridityFitOf(climate), ramp(values.trees.growthRainRamp, growthRain), ramp(values.trees.rainRamp, rainForTreesOf(climate)));
+  const trees = treeFit >= 0.5;
   const group = groupOf(name, trees);
 
   const stored = (decay: number) => sumBefore(values.soilDays, i => days.rain[i]! * Math.exp(-(i - 1) / decay));
@@ -110,7 +110,7 @@ export function seasonOf(climate: Climate, point: Point, date: Date): Season {
   return {
     climate, class: name, group,
     T30, R60, Tmax, Tmin, A, humidity, Rw, growthRain, dry: dryMonths(rain, days.month[0]!), drySummer, topWater, rootWater, moisture,
-    trees, treeFit,
+    treeFit, trees,
     fields: !values.fields.never.includes(group) && A > values.fields.humidity && Tmax > values.fields.warmest,
     paddy: canFlood(climate, point),
     green: ramp(values.grass.warmth, T30) * ramp(values.grass.water, topWater) * (1 - winter),

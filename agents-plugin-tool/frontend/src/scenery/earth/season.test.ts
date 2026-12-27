@@ -97,35 +97,60 @@ test('ground without enough warmth or rain for trees is steppe', () => {
   assert.deepEqual([at(raised(monsoon, line - 1)).trees, at(raised(monsoon, line + 1)).trees], [true, false]);
 });
 
-// Six cold months, and a biotemperature of 4.25 and 8.5.
-const cold = [-20, -20, -20, -20], cool = climate([...cold, 0, 6, 12, 15, 12, 6, ...cold.slice(2)], [0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 0, 0]);
+// Six cold months, a biotemperature of 4.25, 7.25 and 8.5 and just the least rain for each.
+const cold = [-25, -25, -25, -25], cool = climate([...cold, 0, 6, 12, 15, 12, 6, ...cold.slice(2)], [0, 0, 0, 0, 0, 30, 30, 30, 30, 30, 0, 0]);
+const middling = climate([...cold, 12, 15, 18, 18, 12, 12, ...cold.slice(2)], [0, 0, 0, 0, 50, 50, 60, 60, 55, 50, 0, 0]);
 const milder = climate([...cold, 12, 18, 21, 21, 18, 12, ...cold.slice(2)], [0, 0, 0, 0, 85, 85, 80, 80, 85, 85, 0, 0]);
 
 test('the least rain for trees grows with the warmth, held to 0 to 30 degrees in each month', () => {
   const least = (t: readonly number[]) => 1200 / rainForTreesOf(climate(t, every(100)));
-  assert.deepEqual([-10, 0, 4.25, 6.375, 8.5, 30].map(t => least(every(t))), [250, 250, 250, 375, 500, 500]);
-  assert.deepEqual([cool, milder].map(rainForTreesOf), [1, 1]);
-  const hot = [...every(0).slice(2), 30, 30];
-  assert.equal(least([...every(-40).slice(2), 45, 45]), least(hot));
-  near(least(hot), 250 + 250 * (5 - 4.25) / 4.25, 1e-9);
+  [[-10, 150], [0, 150], [6, 150], [7.25, 325], [8.5, 500], [30, 500]].forEach(([t, rain]) => near(least(every(t!)), rain!, 1e-9, `at ${t}`));
+  assert.deepEqual([cool, middling, milder].map(rainForTreesOf), [1, 1, 1]);
+  const hot = [...every(0).slice(3), 30, 30, 30];
+  assert.equal(least([...every(-40).slice(3), 45, 45, 45]), least(hot));
+  near(least(hot), 150 + 350 * (7.5 - 6) / 2.5, 1e-9);
 });
 
 test('trees need that rain of a year too, and the class does not', () => {
-  for (const [c, name, forest] of [[cool, 'Dwc', 2], [milder, 'Dwb', 3]] as const) {
+  for (const [c, name, forest] of [[cool, 'Dwc', 2], [middling, 'Dwb', 3], [milder, 'Dwb', 3]] as const) {
     const limit = at(c), below = at(wetter(c, 0.999));
-    assert.ok(below.A >= 1 && below.Rw >= 150 && below.Tmax >= 10);
+    // At 150 mm in a year the rain of the warm months is at its own limit too.
+    assert.ok(below.A > 1 && below.Tmax > 10 && (c === cool || below.Rw > 200));
     assert.deepEqual([limit.class, limit.trees, limit.group], [name, true, forest]);
     assert.deepEqual([below.class, below.trees, below.group], [name, false, 7]);
     near(limit.treeFit, 0.5, 1e-9);
     assert.ok(below.treeFit < 0.5);
     near(at(wetter(c, 0.85)).treeFit, 0, 1e-9);
-    near(at(wetter(c, 1.15)).treeFit, 1, 1e-9);
+    near(at(wetter(c, 1.4)).treeFit, 1, 1e-9);
     assertGradual(Array.from({ length: 101 }, (_, i) => at(wetter(c, 0.8 + i * 0.004), july)), 0.03, name);
   }
 });
 
+test('the same little rain is enough for a northern forest and not for a warmer steppe', () => {
+  const year = (c: Climate, rain: number) => at(wetter(c, rain / c.rain.reduce((total, value) => total + value, 0)), july);
+  const [taiga, steppe] = [year(cool, 210), year(milder, 210)];
+  assert.deepEqual([taiga.trees, taiga.treeFit, taiga.group], [true, 1, 2]);
+  assert.ok(taiga.leaf > 0.9);
+  assert.deepEqual([steppe.trees, steppe.treeFit, steppe.group, steppe.leaf], [false, 0, 7, 0]);
+  // Not dry by class with 420 mm, and still grass.
+  const { A, Rw, class: name, group, trees } = year(milder, 420);
+  assert.ok(A > 1.5 && Rw > 400);
+  assert.deepEqual([name, group, trees], ['Dwb', 7, false]);
+});
+
+test('trees have one truth: where Rw and the rain without jumps disagree, the latter counts', () => {
+  // Two months beside 5 degrees, where Rw counts all or nothing and growthRain a part.
+  const beside = (t: number, warm: number, edge: number) => at(climate([...cold, t, 12, 15, 14, 9, t, ...cold.slice(2)], [20, 20, 0, 0, edge, warm / 4, warm / 4, warm / 4, warm / 4, edge, 0, 0]), july);
+  const over = beside(5.5, 60, 50), under = beside(4.5, 140, 40);
+  assert.deepEqual([over.Rw, under.Rw], [160, 140]);
+  near(over.growthRain, 60 + 100 * 0.84375, 1e-9);
+  near(under.growthRain, 140 + 80 * 0.15625, 1e-9);
+  assert.ok(over.treeFit < 0.5 && under.treeFit > 0.5);
+  assert.deepEqual([over.trees, over.group, under.trees, under.group], [false, 7, true, 2]);
+});
+
 test('the need that is met least decides about trees, and needs do not add up', () => {
-  // At the limit of warmth and at that of rain.
+  // At the limit of warmth and at both of rain.
   const both = at({ ...cool, t: [...cold, 1, 10, 10, 10, 10, 10, ...cold.slice(2)] });
   assert.equal(both.trees, true);
   near(both.treeFit, 0.5, 1e-9);

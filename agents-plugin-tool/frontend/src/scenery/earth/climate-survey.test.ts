@@ -30,19 +30,23 @@ const mix = (from: number, to: number, part: number) => from + (to - from) * par
  * How much of the accepted winter look holds on the four dates, 0 where not listed. Its
  * transitions are smooth steps: over 18 to 22 °C of the warmest month, which is 18.60 at
  * w12, and over 11 to 7 °C of T30, which is 9.41 and 10.60 at the two spots of ywtown in
- * April. At w05, with 19.53 °C, it does not count as no trees stand there.
+ * April. At w05 it is 0.326 by the 19.53 °C of the warmest month, times the 0.296 by which
+ * trees fit there.
  */
 const winterShare: Readonly<Record<string, readonly [number, number, number, number]>> = {
-  w12: [0.061, 0.061, 0, 0.061],
+  w05: [0.0967, 0.0967, 0, 0.0967], w12: [0.061, 0.061, 0, 0.061],
   f1t: [1, 0, 0, 1], ywtownt: [1, 0.349, 0, 1], 'ywtown-at': [1, 0.027, 0, 1], 'gwsea-at': [1, 0, 0, 1],
 };
 
 const step = (from: number, to: number, x: number) => { const part = (x - from) / (to - from); return part * part * (3 - 2 * part); };
 /**
- * How far trees fit where the trial had them in full. At w15 545.24 mm fall in a year and 500
- * are the least, on a smooth step from 85 to 115 %. At w07 it is too little.
+ * How far trees fit where the trial had them in full or not at all: the rain of a year over
+ * the least for trees, on a smooth step from 85 to 115 %. With a biotemperature of 7.39 the
+ * least is 344.6 mm at w05. At w07 it is 500 mm, and 417.68 are too little.
  */
-const treeShare: Readonly<Record<string, number>> = { w07: 0, w15: step(0.85, 1.15, 545.24 / 500) };
+const treeShare: Readonly<Record<string, number>> = { w05: step(0.85, 1.15, 330.2 / 344.6), w07: 0, w15: step(0.85, 1.15, 545.24 / 500) };
+/** The trial had no trees at w05. Any there have leaves in July and none in the cold. */
+const fullLeaf: Readonly<Record<string, readonly number[]>> = { w05: [0, 0, 1, 0] };
 
 test('the table has the means of 1991 to 2020 for all land in at most 0.6 MB', () => {
   assert.deepEqual([grid.from, grid.to, grid.count], [1991, 2020, 67_420]);
@@ -73,14 +77,14 @@ test('every site has its season on the four dates', () => {
     const winter = winterShare[spot.id]?.[date] ?? 0;
     near(season.winter, winter, 0.002, `${what} winter`);
     near(season.green, green * (1 - winter), 0.007, `${what} green`);
-    near(season.leaf, leaf * (treeShare[spot.id] ?? 1) * (1 - winter), 0.007, `${what} leaf`);
+    near(season.leaf, (fullLeaf[spot.id]?.[date] ?? leaf) * (treeShare[spot.id] ?? 1) * (1 - winter), 0.007, `${what} leaf`);
     // Over deep snow the accepted line does not count, and between 14 and 25 mm there is a test of its own.
     if (winter === 0 || snowWater >= 25) near(season.snowLine, snowLine, 1.5, `${what} snow line`);
     else if (snowWater <= 14) near(season.snowLine, mix(snowLine, 3500, winter), 6, `${what} snow line`);
   });
 });
 
-test('trees by their four limits: 10 degrees, A of 1, 150 mm in the warm months and 250 to 500 mm in a year', () => {
+test('trees by their four limits: 10 degrees, A of 1, 150 mm in the warm months and 150 to 500 mm in a year', () => {
   const trees: Record<string, boolean> = {
     w01: true, w02: false, w03: true, w04: true, w05: false, w06: false, w07: false, w08: false, w09: false, w10: false,
     w11: true, w12: true, w13: false, w14: true, w15: true, f1t: true, ywtownt: true, 'ywtown-at': true, 'gwsea-at': true,
