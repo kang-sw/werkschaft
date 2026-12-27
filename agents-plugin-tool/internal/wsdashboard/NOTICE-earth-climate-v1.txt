@@ -55,11 +55,32 @@ Contents:
   - 958 land cells without a CRU CL 2.0 value: plain mean over all 900
     60″ NOAA ETOPO 2022 ice surface samples in the cell, counting every
     negative sample as zero.
-- Encoding (little-endian WECT v1): 28-byte header (magic, version 1, width
-  720, height 360, land cell count, first year 1991, last year 2020), land
-  bitmask, 25 spatial-difference-encoded byte columns modulo 256 (12
-  temperatures, 12 precipitation totals, 1 mean elevation), and trailing
-  CRC-32 checksum.
+- Encoding (little-endian WECT v1):
+  - Header (28 bytes): 7 little-endian uint32 fields — magic bytes "WECT"
+    (0x54434557), version (1), width (720), height (360), land cell count
+    (67,420), first year (1991), and last year (2020).
+  - Land bitmask (32,400 bytes): one bit per cell in grid order (row * 720 +
+    column), least-significant bit first within each byte; set bits mark land
+    cells, numbered 0 to count - 1 in ascending grid order.
+  - Encoded columns (25 * count bytes): 25 columns in order — 12 monthly
+    temperatures (Jan-Dec), 12 monthly precipitation totals (Jan-Dec), and
+    1 mean elevation — each storing one byte per land cell in ascending grid
+    order (non-land cells omitted). Encoded bytes are residuals modulo 256
+    from a prediction built from already-decoded values of this cell and its
+    immediate west (column - 1) and south (row - 1) land neighbours, with no
+    wrapping across grid edges. Decode in column then grid order as
+    (stored + predicted) mod 256, taking the west land neighbour when present,
+    else the south land neighbour when present (call it beside). For January
+    temperature, January precipitation, and elevation (the first column of each
+    kind): if both west and south are land cells, predicted is
+    floor((west + south) / 2); if only one is land, predicted is beside's value
+    in that column; otherwise predicted is 128. For February-December
+    temperature and precipitation: predicted is this cell's decoded value in
+    the previous month, plus (beside's current-month value minus beside's
+    previous-month value) when beside exists.
+  - Checksum (4 bytes): trailing little-endian uint32 CRC-32 (gzip/PNG
+    convention, reflected polynomial 0xedb88320) over all preceding expanded
+    bytes (header, bitmask, and encoded columns). Nothing follows.
 - Quantization:
   - Temperature (deg C): -65 + 0.5 * byte (range -65 to 62.5 deg C; max
     rounding error 0.25 deg C).
