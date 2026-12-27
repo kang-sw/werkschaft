@@ -1133,7 +1133,8 @@ class BrowserSkipFixture(unittest.TestCase):
                      "ci_browser_allow_list.py"):
             shutil.copyfile(SCRIPT.with_name(name), scripts / name)
         self.allow = scripts / "browser-allow-list.txt"
-        shutil.copyfile(SCRIPT.with_name("browser-allow-list.txt"), self.allow)
+        # Not the real list: its tickets and tests do not exist in this module.
+        self.allow.write_text("# no entries\n\n")
         self.tickets = self.root.parent / "ai-docs/tickets"
         for state, stem in (("idea", "t-idea"), ("todo", "t-todo"), ("ready", "t-ready"),
                             (".done", "t-done"), (".dropped", "t-dropped")):
