@@ -408,15 +408,19 @@ function* cellsBetween(id: string, north: number, east: number, height: number, 
   }
 }
 /** No jumps in what is drawn, and whole shares of the ground and the plants. Snow follows its line, over 200 m and at most 1.5 times as steep as evenly. */
-function assertGradual(climates: Iterable<PlaceClimate>, parts: Partial<Site>, most: number, what: string): void {
-  let last: Map<string, number> | undefined, line = NaN;
+function assertGradual(climates: Iterable<PlaceClimate>, parts: Partial<Site>, most: number, what: string, leafMost?: (before: PlaceClimate, after: PlaceClimate) => number): void {
+  let last: Map<string, number> | undefined, before: PlaceClimate | undefined, line = NaN;
   for (const climate of climates) {
     const cover = levelAt(climate, parts), next = numbersOf(cover);
     near(groundKinds.reduce((sum, kind) => sum + cover.ground.value[kind], 0), 1, 1e-12, `${what} ground`);
     for (const stand of ['wood', 'riverside', 'open'] as const) near(sharesOf(cover.plants.value[stand]).reduce((sum, share) => sum + share, 0), 1, 1e-12, `${what} ${stand}`);
     const { snowLine } = climate.season, snowMost = 1.5 * Math.abs(snowLine - line) / 200 + 1e-9;
-    if (last) for (const [path, value] of next) near(value, last.get(path)!, path.endsWith('.snow.value') ? snowMost : most, `${what} ${path}`);
+    if (last) for (const [path, value] of next) {
+      const bound = path.endsWith('.snow.value') ? snowMost : path === '.leaf.value' && leafMost ? leafMost(before!, climate) : most;
+      near(value, last.get(path)!, bound, `${what} ${path}`);
+    }
     last = next;
+    before = climate;
     line = snowLine;
   }
 }
@@ -447,10 +451,17 @@ test('real neighbours of another class look alike on the way between them', () =
   }
 });
 
+/**
+ * Leaves come on a smooth step over 6 degrees, which treeFit does not thin out, so a warming day moves them
+ * further than other numbers. moisture and winter move them by no more than they change themselves.
+ */
+const leafStep = ({ season: before }: PlaceClimate, { season }: PlaceClimate) =>
+  1.5 * Math.abs(season.T30 - before.T30) / 6 + Math.abs(season.moisture - before.moisture) + Math.abs(season.winter - before.winter) + 1e-9;
+
 test('the year has no jump in what stands and lies at a site', () => {
   for (const { id } of spots) {
     const place = places.get(id)!, year = Array.from({ length: 366 }, (_, i) => climateOfPlace(table, place, new Date(Date.UTC(2026, 0, 1 + i)))!);
-    assertGradual(year, { slope: 0.35, waterDistance: 30 }, 0.06, id);
+    assertGradual(year, { slope: 0.35, waterDistance: 30 }, 0.06, id, leafStep);
     const [first] = year, still = ({ plants, palette }: PlaceClimate) => [plants, palette.weights, palette.cover, palette.land.earth, palette.water];
     for (const climate of year) assert.deepEqual(still(climate), still(first!), id);
   }
