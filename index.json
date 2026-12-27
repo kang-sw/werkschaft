@@ -605,19 +605,6 @@
     "261227-bug-document-scroll-board-stubs-never-refill": {
       "registered_at": "2026-12-27T00:12:33Z"
     },
-    "261227-bug-erouter-sidecar-idle-and-board-alignment": {
-      "registered_at": "2026-12-27T11:30:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T12:00:17Z",
-        "impl": {
-          "branch": "impl/develop/blah-yeah-quilt"
-        }
-      }
-    },
     "261227-bug-exec-stop-ssh-profile-leaves-remote-processes": {
       "registered_at": "2026-12-26T17:01:07Z"
     },
@@ -638,19 +625,6 @@
     },
     "261227-bug-scenery-portal-browser-stays-visible-after-swap-hold": {
       "registered_at": "2026-12-27T00:05:44Z"
-    },
-    "261227-bug-wb-panel-header-collapse-unify": {
-      "registered_at": "2026-12-27T05:24:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T07:20:43Z",
-        "impl": {
-          "branch": "impl/develop/comma-molar-wavy"
-        }
-      }
     },
     "261227-bug-wref-effectjump-closed-board-virtual-collapse": {
       "registered_at": "2026-12-27T07:17:56Z"
@@ -677,7 +651,14 @@
       "registered_at": "2026-12-27T14:22:07Z"
     },
     "261227-feat-recursive-parent-approval-and-curl-delegation": {
-      "registered_at": "2026-12-27T11:56:14Z"
+      "registered_at": "2026-12-27T11:56:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-27T15:52:59Z"
+      }
     },
     "261227-feat-review-handler-branch-size-split": {
       "registered_at": "2026-12-26T17:14:10Z"
@@ -701,19 +682,6 @@
     "261227-feat-scenery-earth-light": {
       "registered_at": "2026-12-27T13:47:32Z"
     },
-    "261227-feat-scenery-earth-place-data": {
-      "registered_at": "2026-12-27T10:00:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T10:28:21Z",
-        "impl": {
-          "branch": "impl/develop/only-elbow-cozy"
-        }
-      }
-    },
     "261227-feat-scenery-earth-trees": {
       "registered_at": "2026-12-27T13:47:37Z"
     },
@@ -722,19 +690,6 @@
     },
     "261227-feat-task-manager-bgal-docked-panel": {
       "registered_at": "2026-12-27T12:51:17Z"
-    },
-    "261227-feat-ws-curl-async-job-model": {
-      "registered_at": "2026-12-27T11:56:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T12:31:15Z",
-        "impl": {
-          "branch": "impl/develop/thus-ramp-smith"
-        }
-      }
     },
     "261227-feat-ws-prepare-engine-and-read-time-memory": {
       "registered_at": "2026-12-27T01:05:11Z",
