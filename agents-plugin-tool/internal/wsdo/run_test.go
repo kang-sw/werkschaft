@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -888,4 +889,89 @@ func TestRunHeapWatchdogGCConfirmation(t *testing.T) {
 			t.Fatalf("expected CPU slice precedence, got reason=%q needGC=%v", reason, needGC)
 		}
 	})
+}
+
+func TestCallableNamespaceExecutesInAnyOrder(t *testing.T) {
+	orders := map[string][]string{
+		"parent first":   {"curl", "curl.list", "curl.result", "curl.stop", "curl.result.tail"},
+		"children first": {"curl.result.tail", "curl.stop", "curl.result", "curl.list", "curl"},
+	}
+	for name, paths := range orders {
+		t.Run(name, func(t *testing.T) {
+			listed := append([]string(nil), paths...)
+			var called []string
+			invoke := func(_ context.Context, req CallRequest) CallResult {
+				called = append(called, req.Path)
+				return CallResult{Value: req.Path}
+			}
+			r := Run(context.Background(), RunOptions{ToolPaths: paths, Invoke: invoke,
+				Code: `return [ws.curl({url:'u'}), ws.curl.list(), ws.curl.result({id:'j'}), ws.curl.stop({id:'j'}), ws.curl.result.tail()];`})
+			if r.Err != nil {
+				t.Fatal(r.Formatted)
+			}
+			want := []string{"curl", "curl.list", "curl.result", "curl.stop", "curl.result.tail"}
+			if !reflect.DeepEqual(called, want) || !reflect.DeepEqual(r.Value, []any{"curl", "curl.list", "curl.result", "curl.stop", "curl.result.tail"}) {
+				t.Fatalf("called %v, value %v", called, r.Value)
+			}
+			if len(r.Trace) != len(want) {
+				t.Fatalf("trace: %+v", r.Trace)
+			}
+			if !reflect.DeepEqual(paths, listed) {
+				t.Fatalf("caller's ToolPaths reordered: %v", paths)
+			}
+			called = nil
+			r = Run(context.Background(), RunOptions{ToolPaths: paths, Invoke: invoke, Code: `ws.curl(); ws.curl.missing();`})
+			if !r.StaticRefused || len(called) != 0 {
+				t.Fatalf("unknown child must refuse before any call: %v %s", called, r.Formatted)
+			}
+		})
+	}
+}
+
+func TestCallableNamespaceRejectsCollisions(t *testing.T) {
+	cases := [][]string{
+		{"curl", "curl", "curl.list"},
+		{"curl", "curl.list", "curl.list"},
+		{"curl", "curl."},
+		{"blob", "blob.list"},
+		{"local", "local.list"},
+		{"global", "global.list"},
+	}
+	for _, child := range []string{"name", "length", "caller", "arguments", "call", "apply", "bind", "toString", "hasOwnProperty", "prototype", "constructor", "__proto__"} {
+		cases = append(cases, []string{"curl", "curl." + child})
+	}
+	for _, paths := range cases {
+		reversed := append([]string(nil), paths...)
+		slices.Reverse(reversed)
+		for _, order := range [][]string{paths, reversed} {
+			r := Run(context.Background(), RunOptions{Code: `return 1;`, ToolPaths: order})
+			if r.Err == nil || r.HasValue {
+				t.Errorf("%v: accepted: %s", order, r.Formatted)
+			}
+		}
+	}
+}
+
+func TestCallableNamespaceIsFrozen(t *testing.T) {
+	// Preflight forbids using ws as a value, so inspect the bound VM directly.
+	vm := goja.New()
+	if err := harden(vm, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	bridge := &hostBridge{vm: vm}
+	if err := bridge.bind([]string{"curl.list", "curl", "curl.stop"}); err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := vm.RunString(`Object.isFrozen(ws) && Object.isFrozen(ws.curl) && typeof ws.curl === 'function' && typeof ws.curl.list === 'function'`)
+	if err != nil || !frozen.ToBoolean() {
+		t.Fatalf("frozen=%v err=%v", frozen, err)
+	}
+	for _, mutation := range []string{
+		`ws.curl = 1`, `ws.curl.list = 1`, `ws.curl.extra = 1`, `delete ws.curl.stop`,
+		`Object.defineProperty(ws.curl, 'extra', {value: 1})`, `Object.setPrototypeOf(ws.curl, null)`,
+	} {
+		if _, err := vm.RunString(`'use strict'; ` + mutation); err == nil {
+			t.Errorf("mutation succeeded: %s", mutation)
+		}
+	}
 }
