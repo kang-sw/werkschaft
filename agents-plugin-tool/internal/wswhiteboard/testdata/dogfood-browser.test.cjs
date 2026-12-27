@@ -211,5 +211,32 @@ test('maximized mixed panel keeps non-canvas views at natural height and floors 
   const tall=await measure(frame);
   t.diagnostic('tall standalone canvas maximized '+JSON.stringify(tall));
   assert(tall.shell.height>=300 && tall.shell.bottom<=tall.viewport && tall.scrollHeight<=tall.clientHeight,'tall canvas '+JSON.stringify(tall));
+  await maximize(frame,false);
+
+  // On a short landscape frame a lone canvas shrinks below the mixed-document floor.
+  await page.setViewportSize({width:844,height:390});
+  await maximize(frame,true);
+  const landscape=await measure(frame);
+  t.diagnostic('landscape lone canvas maximized '+JSON.stringify(landscape));
+  assert(landscape.shell.height>0 && landscape.shell.bottom<=landscape.viewport && landscape.scrollHeight<=landscape.clientHeight,'landscape canvas '+JSON.stringify(landscape));
+  await maximize(frame,false);
+  frame=await open(script(canvasLead)+prose,'.wsv-mmd-svg svg');
+  await maximize(frame,true);
+  const short=await measure(frame);
+  t.diagnostic('landscape mixed canvas maximized '+JSON.stringify(short));
+  assert(short.shell.height>=300 && noOverlap(short),'landscape mixed canvas '+JSON.stringify(short));
+  await maximize(frame,false);
+
+  // Inside v:row the canvas shares the row width; its height basis must not become a width.
+  await page.setViewportSize({width:560,height:900});
+  frame=await open(script('<ws:view><v:row><v:card title="Side">Side note</v:card><v:mermaid height="700">flowchart LR\nA[Start] --> B[End]\n</v:mermaid></v:row></ws:view>'),'.wsv-card');
+  await maximize(frame,true);
+  await frame.locator('.wsv-mmd-svg svg').waitFor();
+  const row=await frame.evaluate(()=>{
+   const box=s=>document.querySelector(s).getBoundingClientRect(),card=box('.wsv-card'),shell=box('.wsv-canvas-shell'),row=box('.wsv-row');
+   return {cardTop:card.top,cardBottom:card.bottom,cardRight:card.right,shellTop:shell.top,shellBottom:shell.bottom,shellLeft:shell.left,shellRight:shell.right,rowRight:row.right};
+  });
+  t.diagnostic('row canvas maximized '+JSON.stringify(row));
+  assert(row.shellLeft>=row.cardRight && row.shellTop<row.cardBottom && row.shellRight<=row.rowRight+1,'row canvas '+JSON.stringify(row));
  } finally {if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 });

@@ -478,6 +478,10 @@
    basis is capped so a tall canvas still fits the frame with the view chrome
    around it; growth then fills whatever is left. */
 :is([data-max], :root[data-wb-max]) .wsv-canvas-shell { flex: 1 0 min(var(--wsv-canvas-h, 360px), calc(100vh - 128px)); min-height: 300px; height: min(var(--wsv-canvas-h, 360px), calc(100vh - 128px)); max-height: none; }
+/* A document holding only views has no prose to protect: the canvas may go below
+   the floor to fit a short frame. In a v:row the basis would act as a width. */
+:is([data-max], :root[data-wb-max]) .doc-body:not(:has(> :not(script, .wsv-mount))) .wsv-canvas-shell { min-height: 0; }
+:is([data-max], :root[data-wb-max]) .wsv-row > .wsv-canvas-shell { flex: 1 1 0; }
 :is([data-max], :root[data-wb-max]) .wsv-canvas-shell:not(.wsv-has-beats) { grid-template-rows: minmax(0, 1fr); }
 :is([data-max], :root[data-wb-max]) .wsv-canvas-main { min-height: 0; height: 100%; }
 :is([data-max], :root[data-wb-max]) .wsv-art-root .wsv-canvas-shell { flex: none; min-height: 0; height: auto; }
