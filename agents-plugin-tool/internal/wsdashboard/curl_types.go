@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "github.com/kang-sw/devenv/internal/wsfs"
+import (
+	"context"
+
+	"github.com/kang-sw/devenv/internal/wsfs"
+)
 
 // CurlSession comes from the authenticated MCP connection. Recheck access
 // before dispatch and before committing a download after a long transfer.
@@ -11,6 +15,16 @@ type CurlSession struct {
 	// grant for the immutable HTTP auth slot ID. It reads live state on every
 	// call; a nil func, blank ID, or unavailable session means not granted.
 	Granted func(slotID string) bool
+	// ManagedAllowed checks live top-level lead authority even for shared slots.
+	// A missing check permits only unmanaged requests.
+	ManagedAllowed func() bool
+}
+
+// CurlTransfer pins the target and its credential binding before detachment.
+// Check revalidates the pin without sending. Run performs the single transfer.
+type CurlTransfer struct {
+	Check func() error
+	Run   func(context.Context) (CurlResponse, CurlAudit, error)
 }
 
 // CurlRequest contains only caller-supplied HTTP and media options.
