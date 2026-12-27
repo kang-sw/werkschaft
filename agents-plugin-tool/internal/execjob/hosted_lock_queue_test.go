@@ -37,11 +37,13 @@ func TestExclusiveWaitLaunchObservation(t *testing.T) {
 		if len(p.reads) != 1 || p.reads[0] != [3]string{"target", "requested", "job"} {
 			t.Fatalf("queue lookups = %v", p.reads)
 		}
+		got.LockHosts = []LockHost{{Profile: "local", Fresh: true}, {Profile: "target"}}
 		encoded, err := json.Marshal(got)
 		if err != nil {
 			t.Fatal(err)
 		}
 		got.LockQueue = LockQueueCounts{}
+		got.LockHosts = nil
 		withoutCounts, err := json.Marshal(got)
 		if err != nil || !bytes.Equal(encoded, withoutCounts) {
 			t.Fatalf("in-memory counts changed view JSON: %s vs %s, err=%v", encoded, withoutCounts, err)

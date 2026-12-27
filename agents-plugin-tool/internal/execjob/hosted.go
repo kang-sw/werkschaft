@@ -120,6 +120,8 @@ type HostedOptions struct {
 	// LockSSHProgram overrides SSH only for controller integration fixtures.
 	LockSSHProgram string
 	Locks          LockProjector
+	// LockHosts reads configured queue totals from RAM, even if Locks is nil.
+	LockHosts func() []LockHost
 	// LockFinished runs once after a locked job's terminal row is persisted,
 	// with no Hosted mutex held. It must return promptly. Restored terminal
 	// rows have already finished and are not emitted again.
@@ -1655,6 +1657,7 @@ type HostedView struct {
 	LockState     string
 	QueuePosition int
 	LockQueue     LockQueueCounts `json:"-"`
+	LockHosts     []LockHost      `json:"-"`
 	FetchStatus   *wslock.FetchStatus
 }
 
