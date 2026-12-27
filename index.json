@@ -691,7 +691,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-27T22:42:17Z"
+        "touched_at": "2026-12-27T22:43:55Z",
+        "impl": {
+          "branch": "impl/develop/bok-croak-bust"
+        }
       }
     }
   }
