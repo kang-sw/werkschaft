@@ -20,17 +20,19 @@
 .wb-pair-reply > .wb-pair-time { display: none; }
 .wb-paired-b > .entry-panel > .pfprev { margin: 4px 0 6px 12px; }
 /* Compact padding and bounded panel-name width on narrow docked/split panes.
-   The action icons keep row 1 beside the title; the version chips wrap to a
-   row below them. Their width is 0 but their flex base is their content, so
-   the tools column stays as wide as the icons and never squeezes the title. */
+   The action icons keep row 1 beside the title; the version chips wrap to the
+   bottom row, beside .pmeta and clear of a title that takes several lines.
+   Their flex base is their content but they add no width of their own, so the
+   tools column stays as wide as the icons and never squeezes the title. */
 @container (max-width: 440px) {
   .entry-panel > .entry-panel-head { padding: 5px 3px 4px 8px; column-gap: 3px; }
-  .entry-panel > .entry-panel-tools { padding: 5px 6px 4px 3px; gap: 0 3px; }
+  .entry-panel > .entry-panel-tools { align-content: space-between; padding: 5px 6px 4px 3px; gap: 0 3px; }
   .entry-panel > .entry-panel-tools::after { content: ""; order: 1; flex: 1 0 100%; height: 0; }
   .entry-panel > .entry-panel-tools > :is(.pdg-chip, .pfnewer, .mref) { order: 2; box-sizing: border-box; flex: 0 0 max-content; margin-top: 3px; }
   /* Row 2 must not widen the icons' column: it reaches left over the space .pmeta reserves. */
   .entry-panel > .entry-panel-tools > .mref { width: 0; min-width: 0; }
-  .entry-panel > .entry-panel-tools > :is(.pdg-chip, .pfnewer) { margin-inline-start: -56px; }
+  /* The definite width only sizes the column (content still sets the flex base): 53px less the 56px margin cancels the item's own 3px gap. */
+  .entry-panel > .entry-panel-tools > :is(.pdg-chip, .pfnewer) { width: 53px; min-width: 0; margin-inline-start: -56px; }
   .entry-panel:not(.msg) > .entry-panel-head:not(.wb-panel-stuck) > .pmeta { padding-inline-end: 36px; }
   .historical > .entry-panel:not(.msg) > .entry-panel-head:not(.wb-panel-stuck) > .pmeta { padding-inline-end: 84px; }
   .entry-panel > .entry-panel-head.wb-panel-stuck ~ .entry-panel-tools::after { display: none; }

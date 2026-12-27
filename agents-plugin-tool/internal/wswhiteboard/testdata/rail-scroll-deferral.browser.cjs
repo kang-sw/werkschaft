@@ -22,16 +22,17 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
         .topic{min-height:1800px;position:relative}
         .tophead{position:sticky;top:0;height:42px}
         .tbody{padding:18px 20px}.card.policy{height:64px;margin-bottom:24px}
-        details.entry-panel{margin-top:12px}
-        summary{height:54px;padding:12px;box-sizing:border-box}
-        summary.wb-panel-stuck{height:48px}
-        details.entry-panel>div{height:650px}
+        .entry-panel{display:grid;grid-template-columns:minmax(0,1fr) auto;margin-top:12px}
+        .entry-panel-head{width:100%;height:54px;padding:12px;box-sizing:border-box}
+        .entry-panel-head.wb-panel-stuck{height:48px}
+        .entry-panel-tools{align-self:start;height:22px}
+        .entry-panel>.entry-body{grid-column:1/-1;height:650px}
         .oq-wrap{position:sticky;height:0}
       </style><body><div id="bcol"><section class="topic" data-topic="first">
         <div class="tophead">Topic</div><div class="tbody">
         <div class="card policy" id="item-1">Pending</div>
-        <div class="panel-owner"><details class="entry-panel" open><summary>Header one</summary><div>Body</div></details></div>
-        <div class="panel-owner"><details class="entry-panel" open><summary>Header two</summary><div>Body</div></details></div>
+        <div class="panel-owner"><div class="entry-panel" data-open><button type="button" class="entry-panel-head" aria-expanded="true">Header one</button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="entry-body">Body</div></div></div>
+        <div class="panel-owner"><div class="entry-panel" data-open><button type="button" class="entry-panel-head" aria-expanded="true">Header two</button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="entry-body">Body</div></div></div>
       </div></section></div></body></html>`);
       const result = await page.evaluate(({pill, rail, phase, doubleInstall}) => {
         let id = 0, clock = 0;
@@ -54,8 +55,8 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
           callbacks.forEach(fn => fn(++clock));
         };
         for (let i = 0; i < 4; i++) pump(false);
-        const panel = board.querySelector('.entry-panel'), head = panel.querySelector('summary');
-        const second = board.querySelectorAll('.entry-panel > summary')[1];
+        const panel = board.querySelector('.entry-panel'), head = panel.querySelector('.entry-panel-head');
+        const second = board.querySelectorAll('.entry-panel > .entry-panel-head')[1];
         const pillNode = board.querySelector('.wb-oq-top > .oq-pill');
         const state = () => ({stuck: head.classList.contains('wb-panel-stuck'),
           second: second.classList.contains('wb-panel-stuck'),
@@ -66,8 +67,8 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
         let reads = 0, probeReads = 0;
         const rect = Element.prototype.getBoundingClientRect;
         Element.prototype.getBoundingClientRect = function () {
-          if (this.matches('.entry-panel')) reads++;
-          if (this.matches('[data-wb-rail-probe] > summary')) probeReads++;
+          if (this.matches('[data-wb-rail-probe]')) probeReads++;
+          else if (this.matches('.entry-panel')) reads++;
           return rect.call(this);
         };
         const observer = new MutationObserver(() => {});

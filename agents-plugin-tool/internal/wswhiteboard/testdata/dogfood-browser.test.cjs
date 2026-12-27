@@ -25,7 +25,8 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   '/frame.js':fs.readFileSync(path.join(assets,'doc-frame.js')),
   '/view.css':Buffer.from(readAssetSource('wswhiteboard','ws-view.css'),'utf8'),
   '/mermaid.js':fs.readFileSync(path.join(assets,'mermaid/mermaid.min.js')),
-  '/board.css':Buffer.from(readAssetSource('wsdashboard','dashboard-board.css'),'utf8')
+  // The maximized panel sheet builds on the panel grid from the whiteboard page.
+  '/board.css':Buffer.from(readAssetSource('wswhiteboard','page.css')+'\n'+readAssetSource('wsdashboard','dashboard-board.css'),'utf8')
  };
  const server=http.createServer((req,res)=>{
   if(files[req.url]) {res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(files[req.url]);}
@@ -42,7 +43,7 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   const source='<ws:view state="tab=flow"><v:tabs state="tab"><v:tab value="flow" label="Flow"><v:mermaid height="460" title="&lt;ws:view&gt; &amp; notes">flowchart LR\n A[Alpha] --> B[Beta]\n<v:beat title="First" focus="A">Before <code>inline</code> after <strong>bold</strong>.</v:beat><v:beat title="Second" focus="B"><p>Paragraph</p><ul><li>List</li></ul></v:beat></v:mermaid></v:tab></v:tabs></ws:view>';
   const makeDoc=source=>'<!doctype html><html><head><meta name="wb-doc-key" content="entry:e1"><link rel="stylesheet" href="'+base+'/view.css"><style>html,body{margin:0}.doc-body{padding:12px;box-sizing:border-box}</style></head><body><div class="doc-body"><script type="text/ws-view" data-wsv-escape="~LT~">'+source.replace(/</g,'~LT~')+'</script></div><script>function wbWatchChanges() {}</script><script src="'+base+'/mermaid.js"></script><script src="'+base+'/layout-phase.js"></script><script src="'+base+'/frame.js"></script><script src="'+base+'/init.js"></script><script src="'+base+'/view.js"></script></body></html>';
   await page.evaluate(srcdoc=>{
-   const panel=document.createElement('details');panel.className='entry-panel';panel.open=true;panel.innerHTML='<summary>Panel</summary><div class="doc-body entry-body"></div>';
+   const panel=document.createElement('div');panel.className='entry-panel';panel.setAttribute('data-open','');panel.innerHTML='<button type="button" class="entry-panel-head" aria-expanded="true"><span class="entry-recap">Panel</span></button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="doc-body entry-body"></div>';
    const f=document.createElement('iframe');f.className='doc-frame';f.setAttribute('sandbox','allow-scripts');f.dataset.docKey='entry:e1';f.srcdoc=srcdoc;f.style.cssText='width:100%;height:500px;border:0';
    panel.querySelector('.doc-body').append(f);document.body.append(panel);
    window.errors=[];window.heights=[];
@@ -59,7 +60,7 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
   assert.equal(await frame.locator('.wsv-beat-body').first().evaluate(n=>getComputedStyle(n).display),'block');
   assert.equal(await frame.locator('.wsv-beat-body code').evaluate(n=>getComputedStyle(n).display),'inline');
   const maximize=async on=>page.evaluate(on=>{
-   const panel=document.querySelector('details');panel.toggleAttribute('data-max',on);
+   const panel=document.querySelector('div.entry-panel');panel.toggleAttribute('data-max',on);
    document.querySelector('iframe').contentWindow.postMessage({wbDoc:'size',docKey:'entry:e1',maximized:on},'*');
   },on);
   for(const width of [1440,560]){

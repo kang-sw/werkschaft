@@ -57,8 +57,8 @@ func TestPanelRecapInlineFlattensInteractiveControls(t *testing.T) {
 				t.Fatalf("RenderRegions: %v", err)
 			}
 			out := string(regions.Board)
-			if strings.Contains(out, "<details class=\"entry-panel") {
-				t.Fatalf("legacy details.entry-panel rendered: %s", out)
+			if strings.Contains(out, "<details") || strings.Contains(out, "<summary") {
+				t.Fatalf("native disclosure rendered: %s", out)
 			}
 
 			heads := pairNodes(t, out, "class", "entry-panel-head")

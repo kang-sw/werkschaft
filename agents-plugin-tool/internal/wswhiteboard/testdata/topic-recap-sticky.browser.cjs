@@ -1,6 +1,6 @@
 // args: base-url [shots-dir]. The sticky stacking invariant: the topic recap
 // bar lives inside .tophead (clamped to two lines) so the rail's
-// --wb-topic-head-h covers it, and a stuck unpaired summary or paired
+// --wb-topic-head-h covers it, and a stuck unpaired or paired
 // head/tools row sits directly below the topic head with its designed stuck
 // actions visible. The topic holds an open question, so its jump bar
 // (pill-pager.js) makes the topic overflow: clip: neither sticky head may be
@@ -47,7 +47,7 @@ async function open(b, theme, size) {
     const frames = [...document.querySelectorAll('.entry-panel iframe.doc-frame')];
     return { rail: !!document.querySelector('.wb-rail .topic > .tophead'), frames: frames.map(f => f.style.height),
       placeholders: document.querySelectorAll('.entry-panel div.doc-frame').length,
-      panels: [...document.querySelectorAll('.entry-panel')].map(n => n.tagName + '#' + n.id + (n.open || n.hasAttribute('data-open') ? ':open' : ':closed')) };
+      panels: [...document.querySelectorAll('.entry-panel')].map(n => n.tagName + '#' + n.id + (window.wbPanel.isOpen(n) ? ':open' : ':closed')) };
   });
   try {
     await waitUntil('rail installed and panel frames sized', async () => {
@@ -67,7 +67,7 @@ async function open(b, theme, size) {
 async function settle(p) {
   await p.evaluate(async () => {
     const els = () => [document.querySelector('.topic > .tophead'),
-      ...document.querySelectorAll('.entry-panel > summary, .entry-panel > .entry-panel-head, .entry-panel > .entry-panel-tools')];
+      ...document.querySelectorAll('.entry-panel > .entry-panel-head, .entry-panel > .entry-panel-tools')];
     let last = '', stable = 0;
     for (let i = 0; i < 240; i++) {
       await new Promise(requestAnimationFrame);
@@ -89,17 +89,19 @@ async function capture(p, name) {
   await p.screenshot({ path: path.join(shots, name + '.png') });
 }
 
+const PANEL = {
+  unpaired: '.wb-entry:not(.wb-paired-b) > div.entry-panel:not(.msg)',
+  paired: '.wb-paired-b > div.entry-panel:not(.msg)',
+};
+
 // Geometry and action visibility for one card's head row.
 function probe(p, which) {
-  return p.evaluate(which => {
+  return p.evaluate(sel => {
     const topic = document.querySelector('.topic[data-topic="s"]');
     const head = topic.querySelector(':scope > .tophead');
     const tsub = head.querySelector(':scope > .tsub'), recap = tsub && tsub.querySelector(':scope > .trecap');
-    const panel = which === 'paired'
-      ? topic.querySelector('.wb-paired-b > div.entry-panel')
-      : [...topic.querySelectorAll('details.entry-panel:not(.msg)')].find(d => !d.closest('.wb-paired-b'));
-    const sum = panel.querySelector(which === 'paired' ? ':scope > .entry-panel-head' : ':scope > summary');
-    const tools = which === 'paired' ? panel.querySelector(':scope > .entry-panel-tools') : sum;
+    const panel = topic.querySelector(sel);
+    const sum = panel.querySelector(':scope > .entry-panel-head'), tools = panel.querySelector(':scope > .entry-panel-tools');
     const rect = n => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; };
     const shown = n => {
       if (!n) return false;
@@ -115,13 +117,13 @@ function probe(p, which) {
       head: rect(head), tsub: tsub && rect(tsub), recap: recap && rect(recap), recapLine: lh,
       recapClamped: !!recap && recap.scrollHeight > recap.clientHeight + 1,
       sum: rect(sum), tools: rect(tools), stuck: sum.classList.contains('wb-panel-stuck'),
-      stuckBg: [...new Set([sum, tools])].map(n => getComputedStyle(n).backgroundColor),
+      stuckBg: [sum, tools].map(n => getComputedStyle(n).backgroundColor),
       headH: parseFloat(getComputedStyle(sum).getPropertyValue('--wb-topic-head-h')) || 0,
       present: ['.pfmention', '.mref', '.pchev'].filter(s => panel.querySelector(s)),
       visible: ['.pmark', '.pfmention', '.pchev', '.mref', '.pdg-chip', '.d-zoom-grp']
         .filter(s => shown(sum.querySelector(s)) || shown(tools.querySelector(s))),
     };
-  }, which);
+  }, PANEL[which]);
 }
 
 // Computed colors serialize alpha as `/ a)` (oklab, color()) or rgba(..., a).
@@ -132,19 +134,16 @@ function opaque(bg) {
 }
 
 async function stick(p, which) {
-  await p.evaluate(which => {
+  await p.evaluate(sel => {
     const topic = document.querySelector('.topic[data-topic="s"]');
     const head = topic.querySelector(':scope > .tophead');
-    const panel = which === 'paired'
-      ? topic.querySelector('.wb-paired-b > div.entry-panel')
-      : [...topic.querySelectorAll('details.entry-panel:not(.msg)')].find(d => !d.closest('.wb-paired-b'));
+    const panel = topic.querySelector(sel);
     // Place the panel start 150px above the topic head's bottom edge.
     const y = scrollY + panel.getBoundingClientRect().top - head.getBoundingClientRect().height + 150;
     window.scrollTo({ top: y, behavior: 'instant' });
-  }, which);
-  const sel = which === 'paired' ? '.wb-paired-b > div.entry-panel > .entry-panel-head' : 'details.entry-panel:not(.msg) > summary';
+  }, PANEL[which]);
   await waitUntil(which + ' head stuck', () => p.evaluate(sel =>
-    [...document.querySelectorAll(sel)].some(n => n.classList.contains('wb-panel-stuck')), sel));
+    document.querySelector('.topic[data-topic="s"]').querySelector(sel + ' > .entry-panel-head').classList.contains('wb-panel-stuck'), PANEL[which]));
   await settle(p);
 }
 
@@ -198,10 +197,9 @@ async function stick(p, which) {
           assert.ok(Math.abs(r.head.top) <= 1, `${label} ${which}: topic head pinned at the top ${JSON.stringify(r)}`);
           assert.ok(Math.abs(r.headH - r.head.height) <= 1, `${label} ${which}: --wb-topic-head-h covers the recap bar ${JSON.stringify(r)}`);
           assert.ok(r.sum.top >= r.head.bottom - 1 && r.sum.top <= r.head.bottom + 1, `${label} ${which}: stuck head directly below the topic head ${JSON.stringify(r)}`);
-          assert.ok(r.tools.top >= r.head.bottom - 1, `${label} ${which}: stuck tools below the topic head ${JSON.stringify(r)}`);
+          assert.ok(Math.abs(r.tools.top - r.sum.top) <= 1, `${label} ${which}: stuck tools share the head row ${JSON.stringify(r)}`);
           assert.ok(r.recap.bottom <= r.sum.top + 0.5, `${label} ${which}: recap bar not covered ${JSON.stringify(r)}`);
-          const want = which === 'paired' ? ['.pfmention', '.pchev'] : ['.pmark', '.pfmention', '.pchev'];
-          for (const s of want) assert.ok(r.visible.includes(s), `${label} ${which}: ${s} visible while stuck ${JSON.stringify(r.visible)}`);
+          for (const s of ['.pmark', '.pfmention', '.pchev']) assert.ok(r.visible.includes(s), `${label} ${which}: ${s} visible while stuck ${JSON.stringify(r.visible)}`);
           for (const s of ['.mref', '.pdg-chip', '.d-zoom-grp']) assert.ok(!r.visible.includes(s), `${label} ${which}: ${s} compacts away while stuck`);
           assert.deepEqual(r.present, ['.pfmention', '.mref', '.pchev'], `${label} ${which}: stuck keeps the action nodes`);
           // The stuck row must cover the scrolled body at once: an opaque
