@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,11 +24,69 @@ import (
 const codexWorkerTestEnv = "WSAGENT_CODEX_WORKER_LOG"
 const codexWorkerForceApprovalEnv = "WSAGENT_CODEX_WORKER_FORCE_APPROVAL"
 
+// codexWorkerVersionEnv selects the stand-in's --version answer: empty is a
+// supported version, "fail" exits non-zero and anything else is printed as is.
+const codexWorkerVersionEnv = "WSAGENT_CODEX_WORKER_VERSION"
+const codexWorkerSupportedVersion = "codex-cli 0.180.0"
+
+// codexWorkerProbe is what one --version call saw. Probes are recorded in a
+// file of their own so the launch log starts with the app-server launch.
+type codexWorkerProbe struct {
+	Argv []string `json:"argv"`
+	Env  []string `json:"env"`
+	Cwd  string   `json:"cwd"`
+}
+
+func codexWorkerProbeAnswer(path string) {
+	f, err := os.OpenFile(path+".probe", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		os.Exit(2)
+	}
+	cwd, _ := os.Getwd()
+	err = json.NewEncoder(f).Encode(codexWorkerProbe{Argv: os.Args[1:], Env: os.Environ(), Cwd: cwd})
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		os.Exit(2)
+	}
+	switch version := os.Getenv(codexWorkerVersionEnv); version {
+	case "":
+		fmt.Println(codexWorkerSupportedVersion)
+	case "fail":
+		fmt.Println("private-probe-output")
+		os.Exit(1)
+	default:
+		fmt.Println(version)
+	}
+}
+
+func codexWorkerProbes(t *testing.T, path string) []codexWorkerProbe {
+	t.Helper()
+	data, err := os.ReadFile(path + ".probe")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probes []codexWorkerProbe
+	for dec := json.NewDecoder(bytes.NewReader(data)); dec.More(); {
+		var probe codexWorkerProbe
+		if err := dec.Decode(&probe); err != nil {
+			t.Fatal(err)
+		}
+		probes = append(probes, probe)
+	}
+	return probes
+}
+
 // codexWorkerStandin is the test binary's app-server mode, with no provider
 // access. It logs every input line and behaves as Codex does where the
 // worker's sandbox matters: thread/start connects the ws MCP server it is
 // given, and a turn asks for an approval unless approvalPolicy is never.
 func codexWorkerStandin(path string) {
+	if len(os.Args) > 1 && os.Args[len(os.Args)-1] == "--version" {
+		codexWorkerProbeAnswer(path)
+		return
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		os.Exit(2)
@@ -52,8 +111,10 @@ func codexWorkerStandin(path string) {
 				ApprovalPolicy string `json:"approvalPolicy"`
 				Config         struct {
 					MCPServers map[string]struct {
-						URL    string `json:"url"`
-						Bearer string `json:"bearer_token_env_var"`
+						URL     string            `json:"url"`
+						Bearer  string            `json:"bearer_token_env_var"`
+						Headers map[string]string `json:"http_headers"`
+						Enabled *bool             `json:"enabled"`
 					} `json:"mcp_servers"`
 				} `json:"config"`
 			} `json:"params"`
@@ -67,13 +128,20 @@ func codexWorkerStandin(path string) {
 			reply(msg.ID, map[string]any{"codexHome": "/synthetic/codex-home"})
 		case "thread/start", "thread/resume":
 			server := msg.Params.Config.MCPServers["ws"]
-			req, _ := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{}`))
-			req.Header.Set("Authorization", "Bearer "+os.Getenv(server.Bearer))
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				os.Exit(5)
+			// Isolated helpers are given no ws server.
+			if server.URL != "" && (server.Enabled == nil || *server.Enabled) {
+				req, _ := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{}`))
+				auth := server.Headers["Authorization"]
+				if server.Bearer != "" {
+					auth = "Bearer " + os.Getenv(server.Bearer)
+				}
+				req.Header.Set("Authorization", auth)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					os.Exit(5)
+				}
+				_ = resp.Body.Close()
 			}
-			_ = resp.Body.Close()
 			if sid = msg.Params.ThreadID; sid == "" {
 				sid = "codex-worker-session"
 			}
@@ -198,8 +266,11 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			first := agyWorkerLog(t, path)[0]
 			var argv []string
 			_ = json.Unmarshal(first["argv"], &argv)
-			if !slices.Equal(argv, []string{"app-server"}) || string(first["token"]) != "true" {
+			if !slices.Equal(argv, []string{"app-server"}) || string(first["token"]) != "false" {
 				t.Fatalf("launch: argv %q, token %s", argv, first["token"])
+			}
+			if probes := codexWorkerProbes(t, path); len(probes) != 1 || !slices.Equal(probes[0].Argv, []string{"--version"}) {
+				t.Fatalf("version probes: %+v", probes)
 			}
 
 			open := codexWorkerCalls(t, path, "thread/start")
@@ -213,6 +284,7 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 				t.Fatalf("thread/start: %v", params)
 			}
 			assertCodexWorkerSafeTools(t, "thread/start", params, PermissionLevel(tc.authority), true)
+			assertCodexStaticBearer(t, "thread/start", params)
 			text, _ := params["developerInstructions"].(string)
 			for _, want := range []string{"WORKER-SPINE", "spawn_agent", "agent.spawn", rec.WSKey} {
 				if !strings.Contains(text, want) {
@@ -268,8 +340,28 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 				t.Fatalf("resumed worker state: %+v", st)
 			}
 			assertCodexWorkerSafeTools(t, "thread/resume", resumed[0], PermissionLevel(tc.authority), true)
+			assertCodexStaticBearer(t, "thread/resume", resumed[0])
+			if probes := codexWorkerProbes(t, path); len(probes) != 1 {
+				t.Fatalf("the resume probed the same binary again: %d probes", len(probes))
+			}
 		})
 	}
+}
+
+// assertCodexStaticBearer checks the ws server authenticates through its
+// static header alone and returns the token it carries.
+func assertCodexStaticBearer(t *testing.T, method string, params map[string]any) string {
+	t.Helper()
+	cfg, _ := params["config"].(map[string]any)
+	servers, _ := cfg["mcp_servers"].(map[string]any)
+	server, _ := servers["ws"].(map[string]any)
+	headers, _ := server["http_headers"].(map[string]any)
+	auth, _ := headers["Authorization"].(string)
+	token, ok := strings.CutPrefix(auth, "Bearer ")
+	if _, env := server["bearer_token_env_var"]; env || !ok || token == "" {
+		t.Fatalf("%s ws authentication is not the static header alone", method)
+	}
+	return token
 }
 
 func assertCodexWorkerSafeTools(t *testing.T, method string, params map[string]any, level PermissionLevel, scratch bool) {

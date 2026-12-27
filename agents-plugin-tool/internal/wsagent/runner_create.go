@@ -481,6 +481,14 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		spec.liveTokens = c.r.LiveTokens
 		spec.sessionConfig = c.sessionConfigProvider()
 	}
+	if !attach {
+		if spec.shardVersions == nil {
+			spec.shardVersions = &c.r.shardVersions
+		}
+		if spec.shardLog == nil {
+			spec.shardLog = c.r.opts.Log
+		}
+	}
 	if !attach && spec.Holder != nil {
 		// Fresh holder starts observe runner cancellation between admission
 		// attempts through the existing shardStartErr hook; shard backends

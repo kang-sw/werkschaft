@@ -97,7 +97,7 @@ func TestWorkerExecMarkerRealLaunch(t *testing.T) {
 					spec.ephemeralStateDir = t.TempDir()
 				}
 				spec.MCPSession = &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "tok"}
-				spec.Env = withWorkerIdentity([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), outEnv})
+				spec.Env = withWorkerIdentity([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), outEnv, standinVersionEnv + "=" + codexWorkerSupportedVersion})
 
 				// The stand-in never answers a handshake, so cancel once it has
 				// recorded its environment.

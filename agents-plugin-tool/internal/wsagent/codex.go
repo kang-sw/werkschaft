@@ -112,11 +112,15 @@ func (b CodexBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	return b.hostedChoicesContext(ctx)
 }
 
-// codexEnv removes parent-session identities, but keeps the harness-owned
-// CODEX_HOME and authentication. When spec.AccountConfigDir is set, it binds
-// CODEX_HOME to that isolated slot directory. Dedicated launches carry the HTTP MCP
-// bearer here. Shared launches remove it and authenticate each thread instead.
-func codexEnv(spec StartSpec) []string {
+// codexEnvForCarrier removes parent-session identities, but keeps the
+// harness-owned CODEX_HOME and authentication. When spec.AccountConfigDir is
+// set, it binds CODEX_HOME to that isolated slot directory. When staticHeaders
+// is true (sharded launches and dedicated launches verified >= 0.177.1),
+// WS_MCP_SESSION_TOKEN is omitted from the OS environment and travels only in
+// per-thread http_headers.Authorization. When staticHeaders is false (fallback
+// for < 0.177.1 or unverifiable CLI versions, or reattach env reconstruction),
+// WS_MCP_SESSION_TOKEN is injected for bearer_token_env_var.
+func codexEnvForCarrier(spec StartSpec, staticHeaders bool) []string {
 	set := map[string]string{}
 	if spec.Lead != nil {
 		for name, value := range spec.Lead.Env {
@@ -126,11 +130,20 @@ func codexEnv(spec StartSpec) []string {
 	if dir := strings.TrimSpace(spec.AccountConfigDir); dir != "" {
 		set["CODEX_HOME"] = filepath.Clean(dir)
 	}
-	if spec.MCPSession != nil {
+	if staticHeaders {
+		delete(set, EnvMCPSessionToken)
+	} else if spec.MCPSession != nil {
 		set[EnvMCPSessionToken] = spec.MCPSession.Token
 	}
 	drop := []string{"CLAUDE", "CODEX_", "PI_", "ORCA_", "WS_PI_"}
 	return harnessEnv(wsharnessenv.Drop(spec.Env), drop, map[string]bool{"CODEX_HOME": true}, set)
+}
+
+// codexEnv builds the fallback environment carrier (with WS_MCP_SESSION_TOKEN
+// when spec.MCPSession is set). Fresh launches select the carrier once in Start
+// via codexEnvForCarrier.
+func codexEnv(spec StartSpec) []string {
+	return codexEnvForCarrier(spec, false)
 }
 
 // Start initializes and opens a new process before returning. A holder
@@ -170,8 +183,8 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
-	env := codexEnv(spec)
-	args := append(pre, "app-server")
+	env := codexEnvForCarrier(spec, true)
+	args := append(slices.Clone(pre), "app-server")
 	var disableMCP []string
 	if spec.Ephemeral || spec.WebResearchOnly || boardExplorerSpec(spec) || (spec.Lead != nil && spec.Lead.RigStudio) {
 		// Disable plugin MCP servers, codex_apps connectors, and every user
@@ -188,12 +201,22 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
 	cmd.Env = harnessBinaryEnvironmentFor(env, resolvedBinary, spec.binaryResolver)
-	release, err := prepareCodexShard(ctx, spec, cmd, resolvedBinary.Path)
+	release, probed, err := prepareCodexShardWithProbe(ctx, spec, cmd, resolvedBinary.Path)
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
 	if release != nil {
 		defer release()
+	}
+	staticHeaders := release != nil
+	if !staticHeaders && !probed && !attach && !spec.Ephemeral && !spec.WebResearchOnly && spec.MCPSession != nil {
+		staticHeaders, err = codexDedicatedStaticHeaders(ctx, spec, cmd, pre, resolvedBinary.Path)
+		if err != nil {
+			return nil, fmt.Errorf("codex backend: %w", err)
+		}
+	}
+	if release == nil && !staticHeaders && spec.MCPSession != nil {
+		cmd.Env = harnessBinaryEnvironmentFor(codexEnvForCarrier(spec, false), resolvedBinary, spec.binaryResolver)
 	}
 	mapper := newCodexMapper(spec.SessionID)
 	mapper.codexHome = codexHomeFromEnv(cmd.Env)
@@ -227,7 +250,8 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		streamProcess: stream, m: mapper, epoch: newMCPToken(),
 		model: spec.Model, effort: spec.Effort, mode: mode, policy: policy, worker: spec.Lead == nil,
 		ephemeral: spec.Ephemeral, ephemeralSpec: spec, ephemeralDisableMCP: disableMCP,
-		grants: spec.CapabilityGrants,
+		staticMCPHeaders: staticHeaders,
+		grants:           spec.CapabilityGrants,
 	}
 	holder, pid, _ := stream.HolderInfo()
 	if p.worker && cmd.Process != nil {
@@ -283,7 +307,11 @@ type codexProcess struct {
 	ephemeral           bool
 	ephemeralSpec       StartSpec
 	ephemeralDisableMCP []string
-	promptBytes         int
+	// staticMCPHeaders records the single per-launch carrier choice: when true,
+	// WS_MCP_SESSION_TOKEN was omitted from the child OS environment and
+	// thread/start / thread/resume pass http_headers.Authorization instead.
+	staticMCPHeaders bool
+	promptBytes      int
 }
 
 func (p *codexProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -316,9 +344,10 @@ func (p *codexProcess) requestIDContext(ctx context.Context, id, method string, 
 }
 
 func (p *codexProcess) threadParams(spec StartSpec) (map[string]any, error) {
+	staticHeaders := p.staticMCPHeaders || (spec.Holder != nil && spec.Holder.shardKey != nil)
 	params := map[string]any{
 		"cwd":    spec.workDir(),
-		"config": codexThreadConfigWithDisabledMCP(spec, p.ephemeralDisableMCP),
+		"config": codexThreadConfigWithCarrier(spec, p.ephemeralDisableMCP, staticHeaders),
 	}
 	if spec.Ephemeral || spec.silentReport {
 		params["ephemeral"] = true
@@ -444,6 +473,10 @@ func codexThreadConfig(spec StartSpec) map[string]any {
 }
 
 func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[string]any {
+	return codexThreadConfigWithCarrier(spec, disableMCP, spec.Holder != nil && spec.Holder.shardKey != nil)
+}
+
+func codexThreadConfigWithCarrier(spec StartSpec, disableMCP []string, staticHeaders bool) map[string]any {
 	if spec.Ephemeral || spec.WebResearchOnly {
 		// Isolated helpers disable plugin/user MCP servers, apps, subagents,
 		// and shell tools. Only web-research helpers enable native web search.
@@ -472,7 +505,7 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 		}
 	}
 	server := map[string]any{"url": spec.MCPSession.URL, "required": true}
-	if spec.Holder != nil && spec.Holder.shardKey != nil {
+	if staticHeaders {
 		server["http_headers"] = map[string]string{"Authorization": "Bearer " + spec.MCPSession.Token}
 	} else {
 		server["bearer_token_env_var"] = EnvMCPSessionToken
