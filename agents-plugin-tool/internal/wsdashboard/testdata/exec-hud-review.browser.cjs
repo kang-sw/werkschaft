@@ -398,7 +398,10 @@ async function run(browser, { lang, scheme }) {
     await page.keyboard.press('Enter');
     await view.waitForSelector('.xconf');
     await post('/patch', { id: 'exec_f2', state: 'exited', exit_code: 0 });
-    await view.waitForSelector('.xconf', { state: 'detached' });
+    // The tab dot and the panel redraw land in one call, so the confirmation is
+    // already gone here; waiting for it would be satisfied by its own timeout.
+    await view.waitForSelector('.xp-tab[data-xtab="exec_f2"] .xp-dot[data-st="ok"]', { state: 'attached' });
+    assert.equal(await view.locator('.xconf').count(), 0, 'I5: the job ending dismisses the confirmation');
     fi = await focusInfo(view);
     assert.ok(fi.inPeek && fi.visible, 'I5: focus stays in the panel when the job ends under the confirmation: ' + JSON.stringify(fi));
     await page.keyboard.press('Escape');
