@@ -701,6 +701,9 @@
     "261227-feat-task-manager-backend-collector-and-api": {
       "registered_at": "2026-12-27T12:51:11Z"
     },
+    "261227-feat-task-manager-bgal-docked-panel": {
+      "registered_at": "2026-12-27T12:51:17Z"
+    },
     "261227-feat-ws-curl-async-job-model": {
       "registered_at": "2026-12-27T11:56:08Z",
       "lease": {
