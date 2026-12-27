@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // StructuredValue is one resolved structured (JSON-object) item: the winning
@@ -172,10 +173,8 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			return nil
 		})
 	}
-	var globalPath string
 	if itemKey == ItemAgentTierRouting && scope == ScopeProject {
-		var err error
-		globalPath, err = GlobalPath(r.opts)
+		globalPath, err := GlobalPath(r.opts)
 		if err != nil {
 			return err
 		}
@@ -187,17 +186,11 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 		}
 		defer unlockGlobal()
 	}
-	// One uncached Global read per write, made only when a check needs it.
-	var globalCfg Config
-	var globalErr error
-	globalRead := false
-	readGlobal := func() (Config, error) {
-		if !globalRead {
-			globalCfg, globalErr = readConfigFresh(globalPath)
-			globalRead = true
-		}
-		return globalCfg, globalErr
-	}
+	// One uncached Global read and parse per write, made only when a check
+	// needs it.
+	readGlobal := sync.OnceValues(func() (TierRouting, error) {
+		return ReadGlobalTierRoutingFresh(r.opts)
+	})
 	_, err = updateConfigFile(path, func(cfg *Config) error {
 		if check != nil {
 			if err := check(*cfg); err != nil {
@@ -217,14 +210,7 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 				if !IsTierPin(name, bundle) {
 					return fmt.Errorf("%w: %s: bundle %q can only be added or changed in Global scope", ErrTierRoutingWrite, itemKey, name)
 				}
-				var global TierRouting
-				fresh, err := readGlobal()
-				if err == nil {
-					global, err = ParseTierRouting(fresh.StructuredOverrides[itemKey])
-				}
-				if err == nil {
-					err = ValidateTierRoutingScope(global, ScopeGlobal)
-				}
+				global, err := readGlobal()
 				if err != nil {
 					return fmt.Errorf("%w: %s: bundle %q cannot be added or changed while Global routing is unreadable: %w", ErrTierRoutingWrite, itemKey, name, err)
 				}
@@ -240,9 +226,7 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			// first Project edit inherits Global); validation runs either way.
 			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
 			if _, stored := cfg.StructuredOverrides[itemKey]; !stored && singleSlotPriorRelevant(tierRouting) {
-				if fresh, err := readGlobal(); err == nil {
-					prior, _ = ParseTierRouting(fresh.StructuredOverrides[itemKey])
-				}
+				prior, _ = readGlobal()
 			}
 			if err := ValidateSingleSlotPointers(tierRouting, prior); err != nil {
 				return err

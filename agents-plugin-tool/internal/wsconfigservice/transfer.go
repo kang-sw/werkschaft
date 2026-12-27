@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
@@ -386,79 +387,131 @@ func transferCurrent(cfg wsconfig.Config, r TransferRecord, m Mutation) json.Raw
 	return raw
 }
 
-func checkTransferRouting(opts wsconfig.Options, scope wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+// prepareTransferRouting validates one agent.tier_routing import against the
+// destination and returns the payload to show, check, and store. Preview and
+// apply share it; apply runs it again under the config locks, so a preview's
+// view of Global never decides what is written. Only a Project import can
+// differ from raw: bundles equal to Global's are dropped and their pointers
+// resolve through the Global overlay.
+func prepareTransferRouting(opts wsconfig.Options, scope wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) (json.RawMessage, error) {
 	routing, err := wsconfig.ParseTierRouting(raw)
 	if err != nil {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
 	if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
+	storedRaw, stored := current.StructuredOverrides[wsconfig.ItemAgentTierRouting]
+	prior, _ := wsconfig.ParseTierRouting(storedRaw)
+	// One fresh Global read per call, made only when a check needs it.
+	readGlobal := sync.OnceValues(func() (wsconfig.TierRouting, error) {
+		return wsconfig.ReadGlobalTierRoutingFresh(opts)
+	})
 	// Single-slot roles author only "*" on transfer too, under the same
 	// changed-selector rule as the structured writers: unchanged legacy
 	// per-size selectors against the destination prior are retained. A
 	// Project destination storing nothing inherits Global, so Global is
-	// its effective prior (first-edit copying). The Project branch below
-	// always reads Global for its bundle checks; read it once here and
-	// reuse that read for both. Its error is still reported at the same
-	// point in the Project branch as before.
-	priorForPointers, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-	var global wsconfig.Config
-	var globalErr error
-	if scope == wsconfig.ScopeProject {
-		global, _, globalErr = wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
-		if globalErr == nil {
-			if _, stored := current.StructuredOverrides[wsconfig.ItemAgentTierRouting]; !stored {
-				priorForPointers, _ = wsconfig.ParseTierRouting(global.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-			}
-		}
+	// its effective prior (first-edit copying).
+	priorForPointers := prior
+	if scope == wsconfig.ScopeProject && !stored {
+		priorForPointers, _ = readGlobal()
 	}
 	if err := wsconfig.ValidateSingleSlotPointers(routing, priorForPointers); err != nil {
-		return err
+		return nil, err
 	}
 	if scope == wsconfig.ScopeProject {
-		prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-		for name, bundle := range routing.Bundles {
-			old, ok := prior.Bundles[name]
-			if !ok || !reflect.DeepEqual(old, bundle) {
-				return errors.New("project_bundle")
-			}
-		}
-
-		if globalErr != nil {
-			return globalErr
-		}
-		globalRouting, err := wsconfig.ParseTierRouting(global.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-		if err != nil && len(global.StructuredOverrides[wsconfig.ItemAgentTierRouting]) != 0 {
-			return errors.New("project_bundle")
-		}
-		for name := range routing.Bundles {
-			if len(routing.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
-				if _, ok := globalRouting.Bundles[name]; !ok {
-					return errors.New("project_bundle")
-				}
-			}
-		}
-	} else {
-		prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-		projectConfig, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeProject)
-		if err != nil {
-			return err
-		}
-		project, err := wsconfig.ParseTierRouting(projectConfig.StructuredOverrides[wsconfig.ItemAgentTierRouting])
-		if err == nil {
-			err = wsconfig.ValidateTierRoutingScope(project, wsconfig.ScopeProject)
-		}
-		if err != nil {
-			return err
-		}
-		for name := range prior.Bundles {
-			if _, ok := routing.Bundles[name]; !ok && !project.ShadowsBundle(name) && len(project.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
-				return errors.New("project_bundle")
-			}
+		return prepareProjectTransferBundles(raw, routing, prior, readGlobal)
+	}
+	projectConfig, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeProject)
+	if err != nil {
+		return nil, err
+	}
+	project, err := wsconfig.ParseTierRouting(projectConfig.StructuredOverrides[wsconfig.ItemAgentTierRouting])
+	if err == nil {
+		err = wsconfig.ValidateTierRoutingScope(project, wsconfig.ScopeProject)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for name := range prior.Bundles {
+		if _, ok := routing.Bundles[name]; !ok && !project.ShadowsBundle(name) && len(project.BundleReferences(wsconfig.ScopeProject, name)) != 0 {
+			return nil, errors.New("project_bundle")
 		}
 	}
-	return nil
+	return raw, nil
+}
+
+// prepareProjectTransferBundles settles each bundle of a Project import by its
+// normalized content, in this order: keep one the Project already stores
+// unchanged, even if it shadows Global; drop one identical to Global's; accept
+// a new or changed concrete model pin whose name Global does not use. Anything
+// else is refused.
+func prepareProjectTransferBundles(raw json.RawMessage, routing, prior wsconfig.TierRouting, readGlobal func() (wsconfig.TierRouting, error)) (json.RawMessage, error) {
+	inherited := map[string]bool{}
+	for name, bundle := range routing.Bundles {
+		if old, ok := prior.Bundles[name]; ok && reflect.DeepEqual(old, bundle) {
+			if wsconfig.IsTierPin(name, bundle) || len(routing.BundleReferences(wsconfig.ScopeProject, name)) == 0 {
+				continue
+			}
+			// A referenced ordinary bundle must still exist in Global. An
+			// unreadable Global cannot show that, and alone does not refuse
+			// what the Project already stores.
+			if global, err := readGlobal(); err == nil {
+				if _, ok := global.Bundles[name]; !ok {
+					return nil, errors.New("project_bundle")
+				}
+			}
+			continue
+		}
+		global, err := readGlobal()
+		if err != nil {
+			return nil, err
+		}
+		shared, taken := global.Bundles[name]
+		switch {
+		case taken && reflect.DeepEqual(shared, bundle):
+			inherited[name] = true
+		case taken || !wsconfig.IsTierPin(name, bundle):
+			return nil, errors.New("project_bundle")
+		}
+	}
+	return dropTransferBundles(raw, inherited)
+}
+
+// dropTransferBundles removes the named bundles from a parsed-valid routing
+// value and leaves every other member as imported. The bundles member goes too
+// once nothing is left in it.
+func dropTransferBundles(raw json.RawMessage, names map[string]bool) (json.RawMessage, error) {
+	if len(names) == 0 {
+		return raw, nil
+	}
+	var value map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, ErrInvalid
+	}
+	for member, content := range value {
+		// The routing decoder matches member names without regard to case.
+		if !strings.EqualFold(member, "bundles") {
+			continue
+		}
+		var bundles map[string]json.RawMessage
+		if err := json.Unmarshal(content, &bundles); err != nil {
+			return nil, ErrInvalid
+		}
+		for name := range names {
+			delete(bundles, name)
+		}
+		if len(bundles) == 0 {
+			delete(value, member)
+			continue
+		}
+		kept, err := json.Marshal(bundles)
+		if err != nil {
+			return nil, err
+		}
+		value[member] = kept
+	}
+	return json.Marshal(value)
 }
 
 func transferCandidate(r TransferRecord, scope wsconfig.Scope) (TransferRecord, bool) {
@@ -482,9 +535,11 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 	if err != nil {
 		return TransferPreview{}, err
 	}
-	global, _, err := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
-	if err != nil {
-		return TransferPreview{}, err
+	// Global endpoints only inform the missing_provider warning, so a Project
+	// preview fails on an unreadable Global only when a row needs them.
+	global, _, globalErr := wsconfig.ReadStoredConfig(opts, wsconfig.ScopeGlobal)
+	if globalErr != nil && scope != wsconfig.ScopeProject {
+		return TransferPreview{}, globalErr
 	}
 	endpoints, _ := wsconfig.ParseWerkEndpoints(global.Overrides[wsconfig.ItemWerkEndpoints])
 	preview := TransferPreview{Rows: []TransferRow{}, Revision: revision, Diagnostics: bundle.Diagnostics}
@@ -520,9 +575,13 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 				}
 			} else {
 				if r.Key == wsconfig.ItemAgentTierRouting {
-					err = checkTransferRouting(opts, scope, r.Value, cfg)
+					var routing json.RawMessage
+					routing, err = prepareTransferRouting(opts, scope, r.Value, cfg)
 					if err == nil && m.checkObject != nil {
-						err = m.checkObject(opts, scope, r.Value, cfg)
+						err = m.checkObject(opts, scope, routing, cfg)
+					}
+					if err == nil {
+						r.Value, row.Value = routing, routing
 					}
 				}
 				if err != nil {
@@ -546,6 +605,9 @@ func (c *Catalog) PreviewTransfer(opts wsconfig.Options, scope wsconfig.Scope, b
 						var tier wsconfig.AgentTier
 						_ = json.Unmarshal(r.Value, &tier)
 						if wsconfig.IsLocalWerkProvider(tier.Provider) {
+							if globalErr != nil {
+								return TransferPreview{}, globalErr
+							}
 							if _, ok := endpoints[strings.TrimPrefix(tier.Provider, "local/")]; !ok {
 								row.Warnings = append(row.Warnings, "missing_provider")
 							}
@@ -670,7 +732,7 @@ func (c *Catalog) ApplyTransfer(opts wsconfig.Options, scope wsconfig.Scope, bun
 				return err
 			}
 			if r.Key == wsconfig.ItemAgentTierRouting {
-				if err := checkTransferRouting(opts, scope, r.Value, *current); err != nil {
+				if r.Value, err = prepareTransferRouting(opts, scope, r.Value, *current); err != nil {
 					return err
 				}
 				if m.checkObject != nil {
