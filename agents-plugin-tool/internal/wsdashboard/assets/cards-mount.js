@@ -805,4 +805,5 @@
     floatGlobal: globalDocking.floatGlobal,
     refreshGlobalMenu: globalDocking.refreshGlobalMenu
   });
+  if (globalDocking && window.installTasksDocking) window.installTasksDocking(window.WsCards, doc, wsT);
 })();

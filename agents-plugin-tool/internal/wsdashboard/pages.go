@@ -413,6 +413,10 @@ var dashboardStyleFiles = []string{
 	"dashboard-bootstrap-prompt.css",
 	"dashboard-gallery.css",
 	"dashboard-gallery-dock.css",
+	"dashboard-tasks-panel.css",
+	"dashboard-tasks-processes.css",
+	"dashboard-tasks-performance.css",
+	"dashboard-tasks-drawer.css",
 	"dashboard-gallery-launch.css",
 	"dashboard-shader-pack-overlay.css",
 	"dashboard-gallery-global.css",
@@ -806,6 +810,7 @@ type pageAssetsData struct {
 	AlarmCommandFile       string
 	PreviewRegionFile      string
 	AlertHistoryFile       string
+	TasksPanelFile         string
 	EphemeralAuditFile     string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -1060,6 +1065,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
 	previewRegionName, _ := asset(previewRegionAssetFor(snap))
 	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
+	tasksPanelName, _ := asset(tasksPanelAssetFor(snap))
 	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
 	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
 	contextBarName, _ := asset(contextBarAssetFor(snap))
@@ -1275,6 +1281,7 @@ window.WsRecoveryDump = { run: function () {
 			AlarmCommandFile:        alarmCommandName,
 			PreviewRegionFile:       previewRegionName,
 			AlertHistoryFile:        alertHistoryName,
+			TasksPanelFile:          tasksPanelName,
 			WrefHoverFile:           wrefHoverName,
 			TopbarGitDiffFile:       topbarGitDiffName,
 			ContextBarFile:          contextBarName,

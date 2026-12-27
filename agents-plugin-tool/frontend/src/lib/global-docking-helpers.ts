@@ -59,17 +59,21 @@ export type Target = { spec: DockSpec; unregister(): void };
 export type Request = { current(): boolean; canFocus(): boolean };
 
 export function handles(kind: string): kind is DockKind {
-  return kind === "ext-chat" || kind === "ext-mail" || kind === "tracker";
+  return kind === "ext-chat" || kind === "ext-mail" || kind === "tracker" || kind === "tasks";
 }
 
 export function valid(spec: { kind: string; data?: unknown }): spec is DockSpec {
   if (!spec || !handles(spec.kind) || !spec.data || typeof spec.data !== "object" || Array.isArray(spec.data)) return false;
+  if (spec.kind === "tasks") {
+    return Object.hasOwn(spec.data, "host_id") && (spec.data as Record<string, unknown>).host_id === "local";
+  }
   const field = spec.kind === "tracker" ? "store_id" : "drawer_id";
   const id = (spec.data as Record<string, unknown>)[field];
   return Object.hasOwn(spec.data, field) && typeof id === "string" && !!id.trim();
 }
 
 export function identity(spec: DockSpec): string {
+  if (spec.kind === "tasks") return spec.data.host_id;
   return spec.kind === "tracker" ? spec.data.store_id : spec.data.drawer_id;
 }
 
