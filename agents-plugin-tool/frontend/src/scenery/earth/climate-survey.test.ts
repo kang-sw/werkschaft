@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { brotliDecompressSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 import { decodeClimateGrid } from './climate-codec.ts';
 import { surveyDates, surveySites } from './climate-survey-fixture.ts';
 import type { SurveySite } from './climate-survey-fixture.ts';
@@ -13,8 +13,8 @@ import type { Season } from './season.ts';
 
 // The table that ships, at real places. Made-up climates are in season.test.ts and
 // made-up tables in climate-table.test.ts.
-const packed = readFileSync(new URL('../../../../internal/wsdashboard/earth-climate-v1.bin.br', import.meta.url));
-const file = brotliDecompressSync(packed), grid = decodeClimateGrid(file), result = climateTable(file);
+const packed = readFileSync(new URL('../../../../internal/wsdashboard/earth-climate-v1.bin.gz', import.meta.url));
+const file = gunzipSync(packed), grid = decodeClimateGrid(file), result = climateTable(file);
 assert.ok(result.status === 'available');
 const { table } = result;
 

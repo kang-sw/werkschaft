@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { brotliCompressSync, constants, gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { dwebpPixels } from './earth-place.ts';
 import { climateFormat } from './src/scenery/earth/climate.ts';
 import { encodeClimateGrid } from './src/scenery/earth/climate-codec.ts';
@@ -15,7 +15,7 @@ const usage = `node earth-climate.ts --input <folder> --out <new file>
   --input  folder with cru_ts4.09.<years>.tmp.dat.gz and .pre.dat.gz for 1991.2000,
            2001.2010 and 2011.2020, and height-z3/3/<x>/<y>.webp for x 0-7 and y 0-5.
            An empty <y>.webp.none says that the service has no such tile
-  --out    the packed table, compressed with brotli
+  --out    the packed table, compressed with gzip
 
 Needs dwebp on the PATH. Prints what it made as JSON.`;
 
@@ -43,7 +43,7 @@ export async function buildClimate(input: string, cellHeights: CellHeights, star
   const t = read('tmp'), rain = read('pre');
   const land = Uint8Array.from(t[0]!, value => Number.isNaN(value) ? 0 : 1);
   const table = encodeClimateGrid({ from, to, t, rain, height: await cellHeights(land) });
-  const file = brotliCompressSync(table, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: table.length } });
+  const file = gzipSync(table, { level: 9 });
   if (file.length > maxBytes) throw new Error(`the table takes ${file.length} bytes, more than ${maxBytes}`);
   return { file, stats: { from, to, cells: land.reduce((n, value) => n + value, 0), expandedBytes: table.length, bytes: file.length } };
 }
