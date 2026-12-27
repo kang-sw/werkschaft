@@ -155,6 +155,18 @@ func TestCutoverOrdinaryLeadInterruptedAfterHolderVanishes(t *testing.T) {
 	h.holders.restart()
 	h.holders.vanish(holder)
 
+	// The dashboard has already repaired the registration before runner startup.
+	row, err := wsdashboard.ReadRegistrationFresh(h.dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.HostPID, row.HostStopped = 0, true
+	row.HostStoppedAt, row.HostExitReason = "2026-01-01T12:00:00Z", "idle_timeout"
+	row.HostExitCode, row.HostExitSignal = nil, nil
+	if err := wsdashboard.WriteRegistration(h.dir, row); err != nil {
+		t.Fatal(err)
+	}
+
 	_, serving := startCutoverRunner(t, h, []string{id})
 
 	rec := h.record(id)
@@ -167,6 +179,13 @@ func TestCutoverOrdinaryLeadInterruptedAfterHolderVanishes(t *testing.T) {
 	h.quiesce(id)
 	if st := h.state(id); st.Status == StatusRunning || st.Process {
 		t.Fatalf("lead still running after cutover settlement: %+v", st)
+	}
+	after, err := wsdashboard.ReadRegistrationFresh(h.dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !historicalStoppedRegistrationProof(rec, after) || after.HostStoppedAt != row.HostStoppedAt || after.HostExitReason != "idle_timeout" || after.HostExitCode != nil || after.HostExitSignal != nil {
+		t.Fatalf("settlement lost repaired stop: %+v", after)
 	}
 	if got := h.holders.opCount("launch"); got != launchesBefore {
 		t.Fatalf("fresh launch before serving: %d -> %d", launchesBefore, got)

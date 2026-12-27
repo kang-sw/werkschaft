@@ -45,6 +45,12 @@ func parserVersion(lang string) string { return parserVersionPrefix + lang + par
 var parserRevisions = map[string]string{
 	"c":   "+r2", // dedicated C/C++ extractor
 	"cpp": "+r2",
+	// Type rows carry Meta["fields"].
+	"go":         "+r2",
+	"javascript": "+r2",
+	"rust":       "+r2",
+	"tsx":        "+r2",
+	"typescript": "+r2",
 }
 
 const (

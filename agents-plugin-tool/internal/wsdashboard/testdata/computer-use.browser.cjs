@@ -114,19 +114,20 @@ function deferred() {
       await page.waitForFunction(() => document.documentElement.classList.contains("rail-open"));
     }
     await page.locator('.rs[data-rid="livesession"] .rl:visible').first().click({ button: "right" });
-    const railPanel = page.locator('.lmenu-pop [data-surface="rail"]');
+    await page.locator('.rmenu .lmenu-open-console').click();
+    const railPanel = page.locator('.lmenu-console [data-surface="rail"]');
     const toggle = railPanel.locator('[data-control="computerUse"]');
     await toggle.waitFor({ state: "visible" });
     await page.waitForFunction(() => {
-      const el = document.querySelector('.lmenu-pop [data-surface="rail"] [data-control="computerUse"]');
+      const el = document.querySelector('.lmenu-console [data-surface="rail"] [data-control="computerUse"]');
       return !!el && !el.disabled;
     });
     assert.equal(await toggle.isEnabled(), true, "read-only toggle stays settable");
-    assert.match(await toggle.locator(".d-sc-hint").innerText(), /Unavailable under read-only/);
+    assert.match(await toggle.locator("..").locator(".d-sc-hint").innerText(), /Unavailable under read-only/);
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await toggle.click();
     await page.waitForFunction(() =>
-      document.querySelector(".lmenu-pop [data-surface=\"rail\"] [data-control=\"computerUse\"]")?.getAttribute("aria-checked") === "false");
+      document.querySelector(".lmenu-console [data-surface=\"rail\"] [data-control=\"computerUse\"]")?.getAttribute("aria-checked") === "false");
     assert.equal(settings.at(-1).computer_use_access, false);
     console.log("PASS: rendered read-only menu remains settable");
 

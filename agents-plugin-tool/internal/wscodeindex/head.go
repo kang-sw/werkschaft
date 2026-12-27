@@ -106,6 +106,8 @@ type headStamps struct {
 type refreshProbe struct {
 	spawn    func(sub string)
 	fallback func(reason string)
+	// phases receives the refresh's phase timings once, as it returns.
+	phases func(RefreshPhaseStats)
 }
 
 func (p refreshProbe) record(reason string) {

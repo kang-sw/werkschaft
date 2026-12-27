@@ -418,7 +418,7 @@ func TestExtractParseBudgetPerLanguage(t *testing.T) {
 // are swept once re-extracted, while other languages' rows stay current.
 func TestStoreParserVersionCppRevision(t *testing.T) {
 	for lang, want := range map[string]string{
-		"c": parserVersionPrefix + "c+r2", "cpp": parserVersionPrefix + "cpp+r2", "go": parserVersionPrefix + "go",
+		"c": parserVersionPrefix + "c+r2", "cpp": parserVersionPrefix + "cpp+r2", "go": parserVersionPrefix + "go+r2",
 	} {
 		if got := parserVersion(lang); got != want {
 			t.Errorf("parserVersion(%q) = %q, want %q", lang, got, want)
@@ -428,7 +428,7 @@ func TestStoreParserVersionCppRevision(t *testing.T) {
 	wt := seedWorktree(t, db, "/w/a")
 	for _, row := range []struct{ path, oid, version string }{
 		{"a.cpp", "ocpp", parserVersionPrefix + "cpp"},
-		{"a.go", "ogo", parserVersionPrefix + "go"},
+		{"a.go", "ogo", parserVersion("go")},
 	} {
 		seedRawBlob(t, db, row.oid, row.version, sym(kindFn, "Old", "Old", "", 1, 1, tierConfirmed))
 		if _, err := db.Exec(`INSERT INTO worktree_files VALUES (?, ?, ?, ?, 0)`, wt, row.path, row.oid, row.version); err != nil {

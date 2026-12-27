@@ -13,7 +13,7 @@
       : (typeof window !== "undefined" ? window.WsConvDateSeparator : null);
     return c && typeof c.planDateHeaders === "function" && typeof c.parseTimestamp === "function" ? c : null;
   })();
-  var convoDateScan = true;
+  var convoDateScan = true, convoOlderAnchorKey = "";
   var CONVO_DATE_CLASS = "conv-date-sep";
   var CONVO_DATE_BODY_CLASS = "conv-date-body";
   function convoDateRowTime(row) {
@@ -252,7 +252,7 @@
       convoResidencyLedger.deleteSurfaceItemNodes("conversation", "~spacers");
     }
     convoResidencyRows.clear(); convoSpacers.clear(); convoDirty.clear(); convoLeased.clear();
-    convoScan = true; convoSpacerNodes = 0; convoDateScan = true;
+    convoScan = true; convoSpacerNodes = 0; convoDateScan = true; convoOlderAnchorKey = "";
   }
   // sel, when given, is the read pass's set of selected rows.
   function convoEntryProtection(row, sel) {

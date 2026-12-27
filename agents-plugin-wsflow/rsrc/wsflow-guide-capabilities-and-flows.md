@@ -103,7 +103,7 @@ ticket-scoped execution to spawned playbooks:
 
 ## Code Search (`code.symbols`)
 
-`code.symbols` (tier 2) searches the session worktree's Tree-sitter code
+`code.symbols` (tier 1) searches the session worktree's Tree-sitter code
 index. Use `fs.grep` for literal text, regex, strings, logs, and comments
 (`fs.grep` is pure text search and does not accept `kind` or `match_in`).
 

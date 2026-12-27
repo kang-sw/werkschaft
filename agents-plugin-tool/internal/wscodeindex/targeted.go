@@ -32,6 +32,8 @@ import (
 //     false stops the refresh with errStatusDeferred before it writes any
 //     mapping, and the manager keeps previous and every hint. A warm hit
 //     or a path-targeted refresh never calls it.
+//   - detached: this is a detached refresh of a bounded search; a git status
+//     refresh then also stamps snapshot.detachedReadyAt when it completes.
 //   - paths: every worktree path written through this manager (fs.write,
 //     fs.edit) or reported by the watcher since previous, as clean
 //     '/'-separated paths relative to the root, spelled exactly as written
@@ -50,6 +52,7 @@ import (
 // previous, as for refresh, and keeps the hints or sets full.
 type refreshHints struct {
 	watching, full, distrustAll bool
+	detached                    bool
 	paths                       []string
 	admitStatus                 func() bool
 }

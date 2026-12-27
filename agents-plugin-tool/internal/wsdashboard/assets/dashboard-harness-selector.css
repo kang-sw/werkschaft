@@ -4,24 +4,18 @@
   --lm-s3: var(--wb-card);
   --lm-well: color-mix(in srgb, var(--wb-muted) 58%, var(--wb-bg));
   --lm-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
-  --lm-tip-bg: color-mix(in srgb, var(--wb-fg) 92%, var(--wb-bg));
-  --lm-tip-fg: var(--wb-bg);
   --lm-seg: 0 1px 3px rgb(0 0 0 / .10), 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent);
 }
 :root:not([data-theme="light"]) .lmenu-hero {
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
   --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
   --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-  --lm-tip-bg: var(--wb-bg);
-  --lm-tip-fg: var(--wb-fg);
   --lm-seg: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
 }
 :root[data-theme="dark"] .lmenu-hero {
   --lm-s2: color-mix(in srgb, var(--wb-muted) 88%, var(--wb-card));
   --lm-s3: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-muted));
   --lm-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
-  --lm-tip-bg: var(--wb-bg);
-  --lm-tip-fg: var(--wb-fg);
   --lm-seg: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 60%, transparent);
 }
 
@@ -62,10 +56,6 @@
 
 .lmenu-hero .lmenu-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .lmenu-hero .lmenu-card-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 800; color: var(--wb-fg); }
-.lmenu-hero .lmenu-tip { display: inline-flex; align-items: center; flex: none; }
-.lmenu-hero .lmenu-q { display: inline-grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%; background: var(--lm-s2); color: var(--wb-muted-fg); font: 800 10.5px/1 var(--wb-sans); cursor: pointer; transition: background-color .1s, color .1s; }
-.lmenu-hero .lmenu-q:hover, .lmenu-hero .lmenu-q:focus-visible { outline: none; background: color-mix(in srgb, var(--wb-primary) 22%, var(--lm-s2)); color: var(--wb-primary); }
-.lmenu-hero .lmenu-tooltip { position: fixed; z-index: 6; width: 236px; padding: 8px 10px; border-radius: 10px; background: var(--lm-tip-bg); color: var(--lm-tip-fg); font-size: 11.5px; font-weight: 500; line-height: 1.42; text-transform: none; letter-spacing: 0; white-space: normal; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); pointer-events: none; }
 /* The shared picker owns the popup and writes a plain label here. */
 .lmenu-hero .lmenu-model-trig { position: relative; display: block; width: 100%; min-width: 0; height: 36px; padding: 0 30px 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; border-radius: 10px; background: var(--lm-s2); color: var(--wb-fg); font: 600 12.5px var(--wb-sans); text-align: left; cursor: pointer; transition: background-color .1s, box-shadow .1s; }
 .lmenu-hero .lmenu-model-trig::after { content: ""; position: absolute; right: 13px; top: 14px; width: 7px; height: 7px; border: solid var(--wb-muted-fg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }

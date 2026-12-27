@@ -9,10 +9,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -339,10 +342,218 @@ func TestFSSymbolPrefetchOptionsAreGuardedAndDetached(t *testing.T) {
 	if factory := fsSymbolWatchPrefetchFor(sc, settings, reqEnv); (factory != nil) != (runtime.GOOS == "windows") {
 		t.Fatalf("watch prefetch factory present=%v on %s", factory != nil, runtime.GOOS)
 	}
+	// The bounded search's factory exists on every OS, with the request's
+	// settings and none of its callbacks or Env, and builds its detached spec
+	// lazily so warm hits do not invoke the session lineage callback.
+	full := wsconfig.CodeIndexSettings{Enabled: true, MirrorURL: "https://mirror.invalid/", LocalDir: t.TempDir()}
+	env := fsSymbolGitEnv(fx.s.environ(), sc.root)
+	lineageCalls := 0
+	lazyGuard := fx.s.newFSCacheGuard(fx.key)
+	lazyGuard.lineage = func() []string {
+		lineageCalls++
+		return []string{"parent-id"}
+	}
+	lazyScope, err := fx.s.newFSSymbolScope(fx.root, fx.root, true, "", newFSProtection(lazyGuard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := fsSymbolRefreshFactoryFor(lazyScope, full, env)
+	if refresh == nil {
+		t.Fatal("no refresh factory")
+	}
+	if lineageCalls != 0 {
+		t.Fatalf("fsSymbolRefreshFactoryFor resolved lineage eagerly (%d calls)", lineageCalls)
+	}
+	for i := range env {
+		env[i] = "GIT_DIR=/elsewhere"
+	}
+	refreshOpts, err := refresh()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lineageCalls != 1 {
+		t.Fatalf("refresh() called lineage %d times, want 1", lineageCalls)
+	}
+	checkOpts("refresh", refreshOpts, sc.layout.CacheRoot)
+	if refreshOpts.MirrorURL != full.MirrorURL || refreshOpts.LocalDir != full.LocalDir ||
+		refreshOpts.RefreshFactory != nil || refreshOpts.RefreshWait != 0 {
+		t.Fatalf("refresh options %+v", refreshOpts)
+	}
+	if fsSymbolRefreshFactoryFor(sc, wsconfig.CodeIndexSettings{}, env) != nil {
+		t.Fatal("a disabled index prepared a refresh factory")
+	}
 	if spec := newFSSymbolPrefetchSpec(sc.root, sc.layout.SharedDir, sc.layout.CacheRoot, wsconfig.CodeIndexSettings{}, nil, guard); spec != nil {
 		t.Fatal("a disabled index prepared a refresh")
 	}
 	if spec := newFSSymbolPrefetchSpec(sc.root, sc.layout.SharedDir, sc.layout.CacheRoot, settings, nil, nil); spec != nil {
 		t.Fatal("a refresh without a guard was prepared")
+	}
+}
+
+// fsSymbolWrapRefresh passes every detached refresh's Options through wrap
+// until the test ends. The caller must not be parallel.
+func fsSymbolWrapRefresh(t *testing.T, wrap func(*wscodeindex.Options)) {
+	t.Helper()
+	prev := fsSymbolRefreshFactory
+	t.Cleanup(func() { fsSymbolRefreshFactory = prev })
+	fsSymbolRefreshFactory = func(sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, env []string) func() (wscodeindex.Options, error) {
+		factory := prev(sc, settings, env)
+		if factory == nil {
+			return nil
+		}
+		return func() (wscodeindex.Options, error) {
+			opts, err := factory()
+			if err == nil {
+				wrap(&opts)
+			}
+			return opts, err
+		}
+	}
+}
+
+// fsSymbolHoldRefresh blocks every detached refresh at its first dirty file
+// open until release is called.
+func fsSymbolHoldRefresh(t *testing.T) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	fsSymbolWrapRefresh(t, func(opts *wscodeindex.Options) {
+		open := opts.OpenDirty
+		opts.OpenDirty = func(path string) (*os.File, error) {
+			<-gate
+			return open(path)
+		}
+	})
+	// Runs before the manager's Close, which joins the held refresh.
+	t.Cleanup(release)
+	return release
+}
+
+// fsSymbolShortWait shortens one refresh wait until restore or the test ends.
+func fsSymbolShortWait(t *testing.T, wait *time.Duration) (restore func()) {
+	t.Helper()
+	prev := *wait
+	restore = func() { *wait = prev }
+	t.Cleanup(restore)
+	*wait = 50 * time.Millisecond
+	return restore
+}
+
+// fsSymbolBoundedFixture holds one committed and one untracked Go file; the
+// untracked one makes a refresh open a file.
+func fsSymbolBoundedFixture(t *testing.T) *fsFixture {
+	t.Helper()
+	fx := fsSymbolGoFixture(t)
+	mustWrite(t, fx.root, "a.go", "package a\n\nfunc HelloKept() {}\n")
+	fsSymbolCommit(t, fx.root)
+	mustWrite(t, fx.root, "fresh.go", "package a\n\nfunc HelloFresh() {}\n")
+	return fx
+}
+
+func TestFSSymbolBoundedPatternWaitExpiry(t *testing.T) {
+	// Not parallel: replaces the package's refresh wait and factory.
+	fx := fsSymbolBoundedFixture(t)
+	release := fsSymbolHoldRefresh(t)
+	restore := fsSymbolShortWait(t, &fsSymbolPatternRefreshWait)
+
+	out := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn"))
+	if out.IndexStatus != "partial" || out.Counts.Confirmed != 0 || !fsSymbolHasNote(out, wscodeindex.RefreshPartialNote) ||
+		!slices.Equal(fsSymbolTextFiles(out), []string{"a.go", "fresh.go"}) || fsSymbolHasNote(out, fsSymbolNoteOutlineRefreshing) {
+		t.Fatalf("expired pattern search: %+v", out)
+	}
+	fsSymbolWantComplete(t, "expired", out, "")
+
+	// The next search joins the released refresh or finds its snapshot.
+	restore()
+	release()
+	warm := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn"))
+	if warm.IndexStatus != "" || warm.Counts.Confirmed != 2 {
+		t.Fatalf("after the refresh: %+v", warm)
+	}
+	fsSymbolWantComplete(t, "after the refresh", warm, fsSymbolNoteCompleteDefs)
+}
+
+// fsSymbolWantRefreshingOutline requires both formats of an outline with no
+// refreshed index to say so instead of "no matches.".
+func fsSymbolWantRefreshingOutline(t *testing.T, fx *fsFixture, status string) {
+	t.Helper()
+	text := fsSymbolMustCall(t, fx, "code.symbols", map[string]any{"path": "."})
+	if !strings.Contains(text, "index_status: "+status+"\n") || strings.Contains(text, "no matches.") ||
+		!strings.Contains(text, "\n"+fsSymbolNoteOutlineRefreshing+"\n") {
+		t.Fatalf("%s outline text:\n%s", status, text)
+	}
+	out := fsSymbolCall(t, fx, map[string]any{"path": "."})
+	if out.IndexStatus != status || len(out.Rows) != 0 || !fsSymbolHasNote(out, fsSymbolNoteOutlineRefreshing) {
+		t.Fatalf("%s outline: %+v", status, out)
+	}
+	fsSymbolWantComplete(t, status+" outline", out, "")
+}
+
+func TestFSSymbolBoundedOutlineWaitExpiry(t *testing.T) {
+	// Not parallel: replaces the package's refresh wait and factory.
+	fx := fsSymbolBoundedFixture(t)
+	release := fsSymbolHoldRefresh(t)
+	restore := fsSymbolShortWait(t, &fsSymbolOutlineRefreshWait)
+	fsSymbolWantRefreshingOutline(t, fx, "partial")
+
+	restore()
+	release()
+	out := fsSymbolCall(t, fx, map[string]any{"path": "."})
+	if out.IndexStatus != "" || len(out.Rows) != 2 || fsSymbolHasNote(out, fsSymbolNoteOutlineRefreshing) {
+		t.Fatalf("after the refresh: %+v", out)
+	}
+}
+
+func TestFSSymbolBoundedOutlineRecordedFailureIsOffline(t *testing.T) {
+	// Not parallel: replaces the package's refresh factory.
+	fx := fsSymbolBoundedFixture(t)
+	// Git refuses a malformed global config, so every detached refresh fails.
+	home := t.TempDir()
+	mustWrite(t, home, ".gitconfig", "[broken\n")
+	fsSymbolWrapRefresh(t, func(opts *wscodeindex.Options) {
+		opts.Env = append(opts.Env, "HOME="+home, "XDG_CONFIG_HOME="+home)
+	})
+	fsSymbolWantRefreshingOutline(t, fx, "offline")
+}
+
+// A credential link that appears after the search's own check is refused by
+// the detached refresh's factory, and the call fails rather than degrade.
+func TestFSSymbolBoundedRefreshCredentialRefusalFailsTheCall(t *testing.T) {
+	// Not parallel: the credential deny set reads the process environment,
+	// and the package's refresh factory is replaced.
+	fx := newFSFixture(t, "codex")
+	fsSymbolInjectManager(t, fx, nil)
+	mustWrite(t, fx.root, "public.txt", "public-hit\n")
+	fsSymbolCommit(t, fx.root)
+	credential, err := wscred.DefaultPath(os.Getenv("WS_CACHE_HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Dir(credential), filepath.Base(credential), "private-hit")
+	alias := filepath.Join(fx.root, "alias.txt")
+
+	prev := fsSymbolRefreshFactory
+	t.Cleanup(func() { fsSymbolRefreshFactory = prev })
+	fsSymbolRefreshFactory = func(sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, env []string) func() (wscodeindex.Options, error) {
+		factory := prev(sc, settings, env)
+		return func() (wscodeindex.Options, error) {
+			if err := os.Link(credential, alias); err != nil {
+				t.Errorf("link: %v", err)
+			}
+			return factory()
+		}
+	}
+	for label, args := range map[string]map[string]any{
+		"pattern": {"path": ".", "pattern": "hit", "kind": "fn"},
+		"outline": {"path": "."},
+		"mixed":   {"path": ".", "pattern": "hit", "kind": []any{"fn", "comment"}},
+	} {
+		text, failed := fx.call("code.symbols", args)
+		if !failed || !strings.Contains(text, "extra hard link") || strings.Contains(text, "private-hit") {
+			t.Fatalf("%s: %v %s", label, failed, text)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatalf("%s: the factory did not run: %v", label, err)
+		}
 	}
 }

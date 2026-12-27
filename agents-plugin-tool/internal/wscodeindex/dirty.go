@@ -17,7 +17,15 @@ import (
 // hint or a watcher event is recorded synchronously while a refresh holds
 // the queue. A record is registered before the first refresh of its root
 // starts git, so a write racing that cold git status is kept for the next
-// refresh instead of being lost; a hint never starts a cold index.
+// refresh instead of being lost.
+//
+// Two kinds of background refresh exist. A hint (a host write or a watcher
+// batch) starts a prefetch, only for a root that is already warm: a hint
+// never starts a cold index. A bounded search starts a detached refresh (see
+// detached.go), cold or not. While any detached refresh of the clone is in
+// flight, hints are recorded as usual but start no prefetch, and a queued
+// prefetch of the same root yields before taking them, so they stay pending
+// for the detached refresh or the one after it.
 //
 // A refresh detaches the pending set (taken) under Manager.mu just before it
 // starts and hands it to refreshWithHints. Hints recorded after that land in
@@ -58,6 +66,9 @@ const (
 //     invalidated. Only a warm root is prefetched.
 //   - detached: the record left the registry (snapshot or clone eviction,
 //     Close); late watcher callbacks ignore it.
+//   - lastErr: the error of the last detached refresh, kept while a retry
+//     runs and cleared only when a refresh of any kind succeeds or the
+//     record is detached.
 //   - watcher fields: see watch.go.
 type dirtyRoot struct {
 	root, alias string
@@ -70,6 +81,7 @@ type dirtyRoot struct {
 	hasSnap     bool
 	warm        bool
 	detached    bool
+	lastErr     error
 
 	w       wsdirwatch.Subtree
 	armSeq  uint64
@@ -96,8 +108,9 @@ type takenHints struct {
 
 // rootLocked returns c's record for root, registering it when absent. A
 // registration beyond maxCloneSnapshots records detaches every record
-// without a snapshot (other than root's); their watchers are returned for
-// the caller to close outside Manager.mu. The caller holds Manager.mu.
+// without a snapshot, other than root's and those a detached refresh is
+// about to fill; their watchers are returned for the caller to close outside
+// Manager.mu. The caller holds Manager.mu.
 func (m *Manager) rootLocked(c *cloneState, root string) (*dirtyRoot, []wsdirwatch.Subtree) {
 	if e, ok := c.dirty[root]; ok {
 		return e, nil
@@ -107,7 +120,7 @@ func (m *Manager) rootLocked(c *cloneState, root string) (*dirtyRoot, []wsdirwat
 	var dead []wsdirwatch.Subtree
 	if len(c.dirty) > maxCloneSnapshots {
 		for _, old := range c.dirty {
-			if old != e && !old.hasSnap {
+			if old != e && !old.hasSnap && c.detached[old.root] == nil {
 				dead = append(dead, m.detachLocked(c, old)...)
 			}
 		}
@@ -125,7 +138,7 @@ func (m *Manager) detachLocked(c *cloneState, e *dirtyRoot) []wsdirwatch.Subtree
 	if c.dirty[e.root] == e {
 		delete(c.dirty, e.root)
 	}
-	e.factory = nil
+	e.factory, e.lastErr = nil, nil
 	if e.w == nil {
 		return nil
 	}
@@ -240,6 +253,9 @@ func (m *Manager) putSnapshot(c *cloneState, root string, s *snapshot, t takenHi
 	m.mu.Lock()
 	if e := c.dirty[root]; e != nil {
 		e.hasSnap, e.warm = true, !s.invalid
+		if !s.invalid {
+			e.lastErr = nil
+		}
 		if s.toplevel != "" {
 			if alias := filepath.Clean(s.toplevel); alias != root {
 				e.alias = alias
@@ -283,11 +299,11 @@ func (m *Manager) dropSnapshot(c *cloneState, root string, t takenHints) {
 // it tracked), so a write through the host is visible to the next Search on
 // every OS, regardless of snapshotTTL.
 //
-// When a matching root holds a warm snapshot and its clone runs no
-// prefetch, HintWrite calls prepare(root, sharedDir) synchronously, outside
-// every manager lock, for the deepest such root of each clone (sharedDir is
-// the cleaned clone key), and starts one background refresh with the
-// returned Options. prepare must return independently owned Options built
+// When a matching root holds a warm snapshot and its clone runs no prefetch
+// and no detached refresh, HintWrite calls prepare(root, sharedDir)
+// synchronously, outside every manager lock, for the deepest such root of
+// each clone (sharedDir is the cleaned clone key), and starts one background
+// refresh with the returned Options. prepare must return independently owned Options built
 // from the writing session's binding: a fresh OpenDirty host guard, a
 // cloned Env, and the resolved settings, for that same Root and SharedDir.
 // The background refresh owns them until it returns and Close joins it; the
@@ -324,7 +340,7 @@ func (m *Manager) HintWrite(abs string, prepare func(root, sharedDir string) (Op
 				best, depth = e, n
 			}
 		}
-		if best != nil && prepare != nil && !c.prefetching {
+		if best != nil && prepare != nil && !c.prefetching && len(c.detached) == 0 {
 			cands = append(cands, candidate{c: c, root: best.root})
 		}
 	}
@@ -421,12 +437,12 @@ type prefetchJob struct {
 	factory func() (Options, bool)
 }
 
-// startPrefetchLocked starts job as c's single background refresh unless
-// one already runs (the hint then stays pending for the next refresh), the
-// manager is closing, or c left the manager. The job holds one clone
-// reference and one wg count. The caller holds Manager.mu.
+// startPrefetchLocked starts job as c's single prefetch unless one or a
+// detached refresh already runs (the hint then stays pending for the next
+// refresh), the manager is closing, or c left the manager. The job holds one
+// clone reference and one wg count. The caller holds Manager.mu.
 func (m *Manager) startPrefetchLocked(c *cloneState, job prefetchJob) bool {
-	if m.closed || c.prefetching {
+	if m.closed || c.prefetching || len(c.detached) > 0 {
 		return false
 	}
 	if el, ok := m.clones[c.key]; !ok || el.Value != c {
@@ -469,8 +485,9 @@ func (m *Manager) runPrefetch(c *cloneState, job prefetchJob) error {
 
 // prefetchLocked refreshes root's warm snapshot with its pending hints, so
 // the next Search answers warm. A root that is no longer warm, whose
-// snapshot was made under another configuration, or that has no pending
-// hint is left alone. It runs on c's queue.
+// snapshot was made under another configuration, that has no pending hint,
+// or that a detached refresh is about to refresh is left alone. It runs on
+// c's queue.
 //
 // A watcher-started refresh (watcher) may run git status once per root
 // between foreground refreshes: the first spends the root's allowance just
@@ -486,9 +503,9 @@ func (m *Manager) prefetchLocked(ctx context.Context, c *cloneState, root string
 		return nil
 	}
 	m.mu.Lock()
-	e := c.dirty[root]
+	e, yield := c.dirty[root], c.detached[root] != nil
 	m.mu.Unlock()
-	if e == nil {
+	if e == nil || yield {
 		return nil
 	}
 	m.drain(e)

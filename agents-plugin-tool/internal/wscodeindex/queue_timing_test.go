@@ -153,4 +153,5 @@ func TestTimingWarmSearchQueueHold(t *testing.T) {
 			tc.name, median(searches), median(queriesOnly), hold, 100*float64(median(queriesOnly))/float64(hold),
 			ratios(managed), ratios(direct))
 	}
+	t.Logf("refresh phases: %+v", h.m.RefreshPhaseStats())
 }

@@ -173,8 +173,15 @@ func toolCatalogDetailWith(visibleTool map[string]any, opts BriefCatalogOptions,
 	for _, name := range names {
 		prop := catalogSchemaMap(props[name])
 		paramDesc, hasDesc := prop["description"].(string)
-		wireOmit := false
-		if staticParam, ok := catalogStaticParam(entry.Params, name); ok && staticParam.WireOmit {
+		wireOmit, wireDesc := false, ""
+		staticParam, ok := catalogStaticParam(entry.Params, name)
+		if ok && staticParam.WireDesc != "" {
+			wireDesc = staticParam.WireDesc
+			if paramDesc == wireDesc || paramDesc == namespaceText(wireDesc, ns) {
+				paramDesc = namespaceText(staticParam.Description, ns)
+			}
+		}
+		if ok && staticParam.WireOmit {
 			wireOmit = true
 			if _, keyPresent := prop["description"]; !keyPresent {
 				paramDesc = namespaceText(staticParam.Description, ns)
@@ -189,6 +196,7 @@ func toolCatalogDetailWith(visibleTool map[string]any, opts BriefCatalogOptions,
 				Optional:    !slices.Contains(required, name),
 				Description: paramDesc,
 				WireOmit:    wireOmit,
+				WireDesc:    wireDesc,
 			},
 			Schema: prop,
 		})

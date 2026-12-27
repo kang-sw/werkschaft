@@ -16,9 +16,9 @@
   // list, then the menu, the focus back on the row's link. The items are
   // made at each open, from the row as it was then; each one acts on the
   // row as the rail shows it when picked.
-  // Its left column (or its only one) heads the items with the row's
-  // identity (badge, name, status, reply-id); the session's controls end
-  // it, and the session's setup cards fill a right column once shown.
+  // Settings replace the quick menu in a sibling dialog. Keep the row's
+  // anchor and generation so swaps, outside clicks and focus return still
+  // belong to this same rail popover.
   var RM_HOLD = 500, rmHold = null, rmHeld = false;
   function rpRowMake() {
     var P = { gen: 0, rid: "", sess: null };
@@ -30,8 +30,24 @@
     grp.appendChild(mk("div", "lmenu-sec-lbl", wsT("js.lmenu.actions")));
     var list = grp.appendChild(mk("div", "rmlist")), under = null, sub = null;
     list.setAttribute("role", "menu");
-    var colSetup = el.appendChild(mk("div", "lmenu-col-setup"));
-    colSetup.hidden = true;
+    var dialog = rpPop(wsT("js.controls.title"));
+    dialog.classList.add("lmenu-solo");
+    function openDialog(controls, label) {
+      if (!P.sess || P.sess.life.hidden || P.el !== el) return;
+      if (sub) subShow(false);
+      el.hidden = true;
+      P.el = dialog;
+      dialog.replaceChildren();
+      dialog.classList.toggle("lmenu-console", controls);
+      dialog.setAttribute("aria-label", label);
+      doc.body.appendChild(dialog);
+      dialog.hidden = false;
+      if (controls) P.sess.showControls(dialog);
+      else P.sess.showSetup(dialog);
+      railPopPlace();
+      if (controls) dialog.querySelector(".d-sc-close")?.focus();
+      else P.sess.focus();
+    }
     // idDraw heads the menu with row as the rail shows it.
     function idDraw(id, row) {
       idBox.textContent = "";
@@ -41,7 +57,13 @@
       if (badgeSrc) {
         var b = top.appendChild(badgeSrc.cloneNode(true));
         b.removeAttribute("id");
+        b.removeAttribute("title");
+        b.removeAttribute("aria-description");
         if (b.querySelectorAll) {
+          Array.prototype.forEach.call(b.querySelectorAll("[title], [aria-description]"), function (n) {
+            n.removeAttribute("title");
+            n.removeAttribute("aria-description");
+          });
           Array.prototype.forEach.call(b.querySelectorAll(".remote-dot"), function (n) { n.remove(); });
           Array.prototype.forEach.call(b.querySelectorAll("[id]"), function (n) { n.removeAttribute("id"); });
         }
@@ -57,13 +79,14 @@
         pill.appendChild(gIcon("squad-leader"));
         pill.appendChild(mk("span", "", wsT("js.rail.menu.squad_leader")));
       }
-      var r = meta.appendChild(mk("span", "lmenu-id-rid", id));
-      r.title = id;
+      meta.appendChild(mk("span", "lmenu-id-rid", id));
     }
-    // setupShow shows the session's setup column beside the items.
-    function setupShow(on) {
-      el.classList.toggle("lmenu-two", on);
-      colSetup.hidden = !on;
+    function reason(button, text) {
+      if (!text) return;
+      var note = button.appendChild(mk("span", "rm-reason", text));
+      note.hidden = true;
+      note.id = rpId();
+      button.setAttribute("aria-describedby", note.id);
     }
     function rowNow() {
       var r = region("rail");
@@ -77,7 +100,11 @@
       b.appendChild(icon ? gIcon(icon) : mk("span", "i"));
       b.appendChild(mk("span", "rmt", text));
       b.addEventListener("click", function () {
-        if (b.getAttribute("aria-disabled") === "true") { if (b.title) toast(b.title); return; }
+        if (b.getAttribute("aria-disabled") === "true") {
+          var why = b.querySelector(".rm-reason, .d-hire-mi-why");
+          if (why) toast(why.textContent);
+          return;
+        }
         var row = rowNow();
         if (row) fn(row);
         else railPopClose(false);
@@ -170,7 +197,7 @@
             if (entry.checked) vb.setAttribute("aria-checked", "true");
             if (entry.disabled) {
               vb.setAttribute("aria-disabled", "true");
-              vb.title = entry.reason || "";
+              reason(vb, entry.reason);
             }
           });
           var vToggle = item(list, "repo", wsT("js.rail.virtual.group_menu"), function () {
@@ -204,11 +231,11 @@
         subShow(false);
         u.rows.forEach(function (k) {
           var pid = k.getAttribute("data-rid") || "";
-          item(sub, "", railName(k), function (r) { moveUnder(r, pid); }).title = pid;
+          item(sub, "", railName(k), function (r) { moveUnder(r, pid); }).setAttribute("aria-label", railName(k) + " · " + pid);
         });
         if (!u.rows.length) {
           under.setAttribute("aria-disabled", "true");
-          under.title = wsT(u.refusal ? WsRail.layoutRefusal(u.refusal) : "js.rail.menu.nounder");
+          reason(under, wsT(u.refusal ? WsRail.layoutRefusal(u.refusal) : "js.rail.menu.nounder"));
         }
       }
       if (d.live && d.parent) item(list, "back", wsT("js.rail.menu.detach"), function (r) {
@@ -234,18 +261,27 @@
           railPopClose(true);
           if (b) railRevive(b);
         });
-        if (rev.title) rb.title = rev.title;
+        if (rev.title) reason(rb, rev.title);
         if (rev.getAttribute("aria-disabled") === "true") rb.setAttribute("aria-disabled", "true");
       }
-      setupShow(false);
       if (row.classList.contains("hosted-row") || !!row.querySelector('.drgrip[data-host="1"]')) {
         if (!P.sess) {
           P.sess = rpSessMake(true);
-          P.sess.shown = setupShow;
-          colSetup.appendChild(P.sess.el);
           colAct.appendChild(P.sess.life);
         }
-        P.sess.open(id);
+        var title = wsT("js.controls.title"), model = wsT("js.lmenu.hero.model") + " · " + wsT("js.lmenu.perm");
+        var controlItem = item(list, "gear", title, function () { openDialog(true, title); });
+        var modelItem = item(list, "lock", model, function () { openDialog(false, model); });
+        controlItem.classList.add("lmenu-open-console");
+        modelItem.classList.add("lmenu-open-model");
+        controlItem.setAttribute("aria-haspopup", "dialog");
+        modelItem.setAttribute("aria-haspopup", "dialog");
+        P.sess.shown = function (can, lead) {
+          modelItem.hidden = !can;
+          controlItem.hidden = !lead;
+          if (P.el === dialog && (!can || (!lead && dialog.classList.contains("lmenu-console")))) railPopClose(true);
+        };
+        P.sess.open(id, true);
       } else {
         if (P.sess) P.sess.close();
         // A CLI lead's "can request sessions" switch (dashboard-session-hire.js).
@@ -285,7 +321,9 @@
       P.gen++;
       if (sub) subShow(false);
       if (P.sess) P.sess.close();
-      setupShow(false);
+      dialog.hidden = true;
+      dialog.remove();
+      P.el = el;
     };
     return P;
   }

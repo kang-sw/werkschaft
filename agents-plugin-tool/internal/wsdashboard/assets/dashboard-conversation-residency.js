@@ -90,9 +90,19 @@
     } else if (convoDateScan) {
       convoDateScan = false;
     }
+    var olderKey = convoOlderAnchorKey;
     if (restore.length || dateLayout || evict.length) {
       if (restore.length) while (t) t = nextTop();
       top = pane.scrollTop;
+      // A prepended row can now peek into the gap above the reader's
+      // original row. Hold the same reading body as the resize observer
+      // for the pass that takes the date off that original row.
+      var older = olderKey && dateLayout && top > 0 && !dateWork.want[olderKey] && rows.get(olderKey);
+      if (older && convoDateHeaderOf(older.node)) {
+        if (!view) view = pane.getBoundingClientRect();
+        var rect = older.node.getBoundingClientRect();
+        if (rect.bottom > view.top && rect.top < view.bottom) pass.anchor = { node: older.node, rect: rect };
+      }
       if ((dateLayout || evict.length) && top > 0 && !pass.anchor) {
         if (!view) view = pane.getBoundingClientRect();
         if (view && view.bottom > view.top) pass.anchor = convoDateAnchor(box, view);
@@ -100,7 +110,7 @@
       if (pass.anchor) pass.anchor.offset = convoReadingAnchorFlow(pass.anchor.node);
     }
     var exhausted = !!ledger && !ledger.canAutoExpand("conversation");
-    if (!acct.length && !gone.length && !leases.length && !evict.length && !restore.length &&
+    if (!olderKey && !acct.length && !gone.length && !leases.length && !evict.length && !restore.length &&
         !wbInitial && !(dateWork && dateWork.ops.length) &&
         exhausted === !!convoManualLoad && convoSpacers.size === convoSpacerNodes) return;
     // Evict in document order so runs append to their neighbouring spacer.
@@ -108,6 +118,7 @@
     var anchor = pass.anchor;
     wsWritePhase(function () {
       if (epoch !== convoResidencyEpoch || box.isConnected === false) return;
+      if (olderKey === convoOlderAnchorKey) convoOlderAnchorKey = "";
       // Records pending before this write come from other writers; records
       // after it are this pass's own replacements and are discarded below.
       var external = convoResidencyObserver ? convoResidencyObserver.takeRecords().length : 0;

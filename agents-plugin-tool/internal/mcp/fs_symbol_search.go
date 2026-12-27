@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -47,7 +48,52 @@ const (
 	// fsSymbolNoteMatchInDefsOnly is the (50) note of a kind array mixing
 	// definition kinds with usage or zone kinds.
 	fsSymbolNoteMatchInDefsOnly = "match_in applied to definition kinds only"
+
+	// fsSymbolNoteOutlineRefreshing replaces "no matches." for an outline
+	// whose index refresh is still running or has failed.
+	fsSymbolNoteOutlineRefreshing = "index refreshing; retry outline"
+
+	// The completeness notes. Each is emitted only when everything it names
+	// was served, and none claims anything about raw text occurrences.
+	fsSymbolNoteCompleteDefs             = "complete: matching definitions counted in indexed files; raw text in them requires fs.grep"
+	fsSymbolNoteCompleteDefsRecoverable  = "complete: matching definitions counted in indexed files (some files had recoverable syntax errors); raw text in them requires fs.grep"
+	fsSymbolNoteCompleteUsage            = "complete: all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution)"
+	fsSymbolNoteCompleteMixed            = "complete: matching definitions counted in indexed files and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
+	fsSymbolNoteCompleteMixedRecoverable = "complete: matching definitions counted in indexed files (some files had recoverable syntax errors) and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
 )
+
+// The longest a code.symbols call waits for the index refresh before it
+// answers partial and leaves the refresh running. An outline has no text
+// tier to fall back on, so it waits longer.
+var (
+	fsSymbolPatternRefreshWait = 3 * time.Second
+	fsSymbolOutlineRefreshWait = 15 * time.Second
+)
+
+// fsSymbolRefreshFactory builds a search's detached refresh factory; tests
+// replace it to hold or fail that refresh.
+var fsSymbolRefreshFactory = fsSymbolRefreshFactoryFor
+
+// fsSymbolCompleteNote is the completeness note res has earned, or "".
+// usageComplete is read only for usage and zone kinds.
+func fsSymbolCompleteNote(res wscodeindex.Result, usage, defs, usageComplete bool) string {
+	if !res.ServedAll() || usage && !usageComplete {
+		return ""
+	}
+	recoverable := res.RecoverableErrors > 0
+	switch {
+	case usage && !defs:
+		return fsSymbolNoteCompleteUsage
+	case usage && recoverable:
+		return fsSymbolNoteCompleteMixedRecoverable
+	case usage:
+		return fsSymbolNoteCompleteMixed
+	case recoverable:
+		return fsSymbolNoteCompleteDefsRecoverable
+	default:
+		return fsSymbolNoteCompleteDefs
+	}
+}
 
 // codeSymbols answers code.symbols. Every argument is validated before any
 // file, git, config, or index access.
@@ -99,9 +145,10 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	}
 	usage := len(a.usageKinds) > 0
 	var res wscodeindex.Result
+	usageComplete := false
 	if usage {
 		var extra []string
-		res, extra, err = s.fsSymbolUsage(ctx, sc, settings, a, q)
+		res, extra, usageComplete, err = s.fsSymbolUsage(ctx, sc, settings, a, q)
 		notes = append(extra, notes...)
 	} else {
 		res, err = s.fsSymbolDefinitions(ctx, sc, settings, q)
@@ -190,6 +237,15 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 			}
 		}
 	}
+	// An outline has no text tier, so an unfinished or failed refresh must
+	// not read as an outline with nothing in it.
+	if a.outline && (res.RefreshPending || res.RefreshFailed) {
+		page.EmptyMessage = fsSymbolNoteOutlineRefreshing
+		tier3 = append(tier3, fsSymbolNoteOutlineRefreshing)
+	}
+	if note := fsSymbolCompleteNote(res, usage, len(a.defKinds) > 0, usageComplete); note != "" {
+		tier3 = append(tier3, note)
+	}
 	for i := range res.Rows {
 		res.Rows[i].Path = sc.display(res.Rows[i].Path)
 	}
@@ -233,6 +289,12 @@ func (s *Server) fsSymbolDefinitions(ctx context.Context, sc *fsSymbolScope, set
 		Disabled: !settings.Enabled, MirrorURL: settings.MirrorURL, LocalDir: settings.LocalDir,
 		Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openIndexed,
 	}
+	wait := fsSymbolPatternRefreshWait
+	if q.Pattern == "" {
+		wait = fsSymbolOutlineRefreshWait
+	}
+	opts.RefreshWait = wait
+	opts.RefreshFactory = fsSymbolRefreshFactory(sc, settings, opts.Env)
 	// Windows only: the subtree watcher refreshes in the background with a
 	// detached copy of this call's binding (fs_symbol_prefetch.go).
 	opts.WatchPrefetch = fsSymbolWatchPrefetchFor(sc, settings, opts.Env)
@@ -242,6 +304,12 @@ func (s *Server) fsSymbolDefinitions(ctx context.Context, sc *fsSymbolScope, set
 	}
 	if ctx.Err() != nil {
 		return wscodeindex.Result{}, context.Cause(ctx)
+	}
+	// A refused worktree credential check fails the call, as the check
+	// before the search does.
+	var credErr *fsSymbolCredError
+	if errors.As(err, &credErr) {
+		return wscodeindex.Result{}, credErr.err
 	}
 	note := fsSymbolNoteManagerErr
 	if errors.Is(err, wscodeindex.ErrClosed) {
@@ -258,22 +326,22 @@ func (s *Server) fsSymbolDefinitions(ctx context.Context, sc *fsSymbolScope, set
 // [offset, offset+limit) exactly. extra holds the incidental notes the
 // call adds ahead of the settings notes: the (50) match_in note on a mixed
 // set and the possible_call caveat, which bounded direct text must not drop
-// behind the index's remaining notes.
-func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, a fsSymbolArgs, q wscodeindex.Query) (wscodeindex.Result, []string, error) {
+// behind the index's remaining notes. usageComplete reports that SearchUsage
+// classified every in-scope candidate file.
+func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, a fsSymbolArgs, q wscodeindex.Query) (res wscodeindex.Result, extra []string, usageComplete bool, err error) {
 	var defs wscodeindex.Result
 	if len(a.defKinds) > 0 {
 		dq := q
 		dq.Kinds, dq.Offset, dq.Limit = a.defKinds, 0, wscodeindex.RowCap
-		var err error
 		if defs, err = s.fsSymbolDefinitions(ctx, sc, settings, dq); err != nil {
-			return wscodeindex.Result{}, nil, err
+			return wscodeindex.Result{}, nil, false, err
 		}
 	}
 	uq := q
 	uq.Kinds, uq.MatchIn = a.usageKinds, ""
 	use, err := s.fsSymbolUsageRows(ctx, sc, settings, uq, a.respectIgnore)
 	if err != nil {
-		return wscodeindex.Result{}, nil, err
+		return wscodeindex.Result{}, nil, false, err
 	}
 
 	rows := make([]wscodeindex.Row, 0, len(defs.Rows)+len(use.Rows))
@@ -290,7 +358,6 @@ func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings 
 		window = rows[a.offset:min(len(rows), a.offset+a.limit)]
 	}
 
-	var extra []string
 	if len(a.defKinds) > 0 {
 		extra = append(extra, fsSymbolNoteMatchInDefsOnly)
 	}
@@ -309,7 +376,10 @@ func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings 
 		Candidates: defs.Candidates + use.Candidates,
 		Status:     fsSymbolWorseStatus(defs.Status, use.Status),
 		Notes:      fsSymbolUnionNotes(defs.Notes, useNotes),
-	}, extra, nil
+
+		ParseFailures: defs.ParseFailures, RecoverableErrors: defs.RecoverableErrors,
+		RefreshPending: defs.RefreshPending, RefreshFailed: defs.RefreshFailed,
+	}, extra, !use.Incomplete, nil
 }
 
 // fsSymbolUsageRows runs SearchUsage. Like fsSymbolDefinitions, anything
@@ -320,7 +390,7 @@ func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings 
 func (s *Server) fsSymbolUsageRows(ctx context.Context, sc *fsSymbolScope, settings wsconfig.CodeIndexSettings, q wscodeindex.Query, respectIgnore bool) (wscodeindex.UsageResult, error) {
 	m := s.codeIndexManager()
 	if m == nil {
-		return wscodeindex.UsageResult{Status: "offline", Notes: []string{fsSymbolNoteNoManager}}, nil
+		return wscodeindex.UsageResult{Status: "offline", Notes: []string{fsSymbolNoteNoManager}, Incomplete: true}, nil
 	}
 	res, err := m.SearchUsage(ctx, wscodeindex.Options{
 		Root: sc.root, CacheRoot: sc.layout.CacheRoot,
@@ -337,7 +407,7 @@ func (s *Server) fsSymbolUsageRows(ctx context.Context, sc *fsSymbolScope, setti
 	if errors.Is(err, wscodeindex.ErrClosed) {
 		note = fsSymbolNoteManagerDown
 	}
-	return wscodeindex.UsageResult{Status: "offline", Notes: []string{note}}, nil
+	return wscodeindex.UsageResult{Status: "offline", Notes: []string{note}, Incomplete: true}, nil
 }
 
 // fsSymbolStatusRank orders index statuses by how much they withhold:

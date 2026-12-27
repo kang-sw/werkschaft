@@ -158,7 +158,7 @@ func TestToolsGeneratedFreshness(t *testing.T) {
 	}
 }
 
-const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
+const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp code.symbols"
 
 // The two lead variants share one ceiling. Allow roughly 2-3% growth over
 // the measured catalogs with all 30 generic core returns projected.
@@ -211,8 +211,8 @@ func TestToolCatalogCoreReturnCoverage(t *testing.T) {
 			}
 		}
 	}
-	if core != 49 || projected != 30 {
-		t.Fatalf("core=%d generic=%d, want 49/30", core, projected)
+	if core != 50 || projected != 30 {
+		t.Fatalf("core=%d generic=%d, want 50/30", core, projected)
 	}
 
 	// Generation resolves auto to TypeScript, so verify the binding split at source.
@@ -294,7 +294,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		}
 	}
 	slices.Sort(gotCore)
-	if len(core) != 49 || !slices.Equal(gotCore, core) {
+	if len(core) != 50 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
 	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
@@ -304,6 +304,9 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		t.Fatalf("direct: got %v want %v", direct, wantDirect)
 	}
 	for _, name := range append(slices.Clone(fsReadToolNames), "web.fetch", extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool) {
+		if name == "code.symbols" {
+			continue // Tier 1: listed in coreCatalogNames.
+		}
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.Tier != ToolTierOnDemand {
 			t.Fatalf("%s must remain on-demand", name)
@@ -477,7 +480,11 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 				t.Fatalf("%s.%s lost rules", detail.Name, param.Name)
 			}
 			wantParamDesc, hasWireDesc := wireProp["description"].(string)
-			if staticParam, ok := catalogStaticParam(entry.Params, param.Name); ok && staticParam.WireOmit {
+			staticParam, isStatic := catalogStaticParam(entry.Params, param.Name)
+			if isStatic && staticParam.WireDesc != "" && wantParamDesc == staticParam.WireDesc {
+				wantParamDesc = staticParam.Description
+			}
+			if isStatic && staticParam.WireOmit {
 				if _, keyPresent := wireProp["description"]; !keyPresent {
 					wantParamDesc = staticParam.Description
 				} else if !hasWireDesc {
@@ -493,6 +500,34 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 	if _, ok := ToolCatalogDetailForTool(unknown, BriefCatalogOptions{}); ok {
 		t.Fatal("unknown details")
 	}
+
+	t.Run("param wireDesc restoration and runtime rewrite precedence", func(t *testing.T) {
+		entry := ToolCatalogEntry{
+			Name: "fixture.param", TSPath: "ws.fixture.param", Tier: ToolTierCore,
+			Brief: "Param wire fixture.", ReturnType: "string",
+			Params: []ToolCatalogParam{{Name: "kind", TSType: "string", Optional: true, Description: "Full ws/param prose.", WireDesc: "Short ws/param."}},
+		}
+		lookup := func(string) (ToolCatalogEntry, bool) { return entry, true }
+		for _, tc := range []struct{ namespace, visible, want string }{
+			{"ws", "Short ws/param.", "Full ws/param prose."},
+			{"wsflow", "Short ws/param.", "Full wsflow/param prose."},
+			{"wsflow", "Short wsflow/param.", "Full wsflow/param prose."},
+			{"ws", "Runtime rewrite.", "Runtime rewrite."},
+			{"ws", "", ""},
+		} {
+			visible := map[string]any{"name": entry.Name, "inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"kind": map[string]any{"type": "string", "description": tc.visible}},
+			}}
+			detail, ok := toolCatalogDetailWith(visible, BriefCatalogOptions{Namespace: tc.namespace}, lookup)
+			if !ok || len(detail.Parameters) != 1 {
+				t.Fatalf("detail = %+v ok=%v", detail, ok)
+			}
+			if got := detail.Parameters[0]; got.Description != tc.want || got.WireDesc != "Short ws/param." || got.WireOmit {
+				t.Errorf("%s visible %q: param = %+v, want description %q", tc.namespace, tc.visible, got.ToolCatalogParam, tc.want)
+			}
+		}
+	})
 
 	t.Run("wireDesc and wireOmit enrichment with runtime override precedence", func(t *testing.T) {
 		entry := ToolCatalogEntry{

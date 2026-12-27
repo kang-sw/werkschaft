@@ -3,10 +3,12 @@ package wscodeindex
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -488,5 +490,33 @@ func TestStoreBulkRefreshTruncatesWAL(t *testing.T) {
 	}
 	if walSize(t, smallOpts.SharedDir) == 0 {
 		t.Fatal("small cold refresh checkpointed the WAL")
+	}
+}
+
+func TestStoreParserVersionFieldsRevisionAndMetaRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, lang := range []string{"go", "typescript", "tsx", "javascript", "rust"} {
+		if got, want := parserVersion(lang), parserVersionPrefix+lang+"+r2"; got != want {
+			t.Errorf("parserVersion(%q) = %q, want %q", lang, got, want)
+		}
+	}
+	if got, want := parserVersion("python"), parserVersionPrefix+"python"; got != want {
+		t.Errorf("parserVersion(python) = %q, want %q", got, want)
+	}
+
+	db := openTestStore(t)
+	row := sym(kindType, "S", "S", "type S struct", 1, 3, 1)
+	row.Meta = map[string]any{"fields": "a int, b []struct{...}, +2 more"}
+	seedBlob(t, db, "oid", "go", row)
+	var raw string
+	if err := db.QueryRow(`SELECT meta FROM symbols WHERE blob_oid = 'oid'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, row.Meta) {
+		t.Fatalf("meta = %v, want %v", got, row.Meta)
 	}
 }

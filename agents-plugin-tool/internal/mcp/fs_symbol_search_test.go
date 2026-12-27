@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscodeindex"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -21,6 +22,28 @@ import (
 // The fixtures below hold only .go and .txt files: Go's grammar comes from
 // a local directory holding the pinned module's blob, and .txt has no
 // grammar, so no test ever fetches a grammar over the network.
+
+// Capture the production defaults before init() extends them for the test
+// binary, so TestFSSymbolDefaultRefreshWaits still asserts them.
+var (
+	fsSymbolDefaultPatternRefreshWait = fsSymbolPatternRefreshWait
+	fsSymbolDefaultOutlineRefreshWait = fsSymbolOutlineRefreshWait
+)
+
+// The production refresh waits are short enough for a loaded or -race run to
+// expire on a healthy fixture, so tests wait long enough to see the refreshed
+// answer; the bounded-wait tests shorten the wait themselves.
+func init() {
+	fsSymbolPatternRefreshWait, fsSymbolOutlineRefreshWait = 10*time.Minute, 10*time.Minute
+}
+
+func TestFSSymbolDefaultRefreshWaits(t *testing.T) {
+	t.Parallel()
+	if fsSymbolDefaultPatternRefreshWait != 3*time.Second || fsSymbolDefaultOutlineRefreshWait != 15*time.Second {
+		t.Fatalf("default refresh waits = (%v, %v), want (3s, 15s)",
+			fsSymbolDefaultPatternRefreshWait, fsSymbolDefaultOutlineRefreshWait)
+	}
+}
 
 func fsSymbolSetConfig(t *testing.T, fx *fsFixture, key, value string) {
 	t.Helper()
@@ -445,5 +468,141 @@ func TestFSSymbolOrderNotesKeepsLowerBoundsVisible(t *testing.T) {
 	}
 	if strings.Contains(text, index[len(index)-1]) {
 		t.Fatalf("direct text kept every note; the bound was not exercised:\n%s", text)
+	}
+}
+
+// fsSymbolCompleteNotes is out's completeness notes.
+func fsSymbolCompleteNotes(out fsSymbolJSONResult) []string {
+	var notes []string
+	for _, n := range out.Notes {
+		if strings.HasPrefix(n, "complete: ") {
+			notes = append(notes, n)
+		}
+	}
+	return notes
+}
+
+// fsSymbolWantComplete requires exactly the completeness note want, or none
+// when want is empty.
+func fsSymbolWantComplete(t *testing.T, label string, out fsSymbolJSONResult, want string) {
+	t.Helper()
+	var wanted []string
+	if want != "" {
+		wanted = []string{want}
+	}
+	if got := fsSymbolCompleteNotes(out); !slices.Equal(got, wanted) {
+		t.Fatalf("%s: completeness notes %q, want %q (status %q notes %q)", label, got, wanted, out.IndexStatus, out.Notes)
+	}
+}
+
+func TestFSSymbolCompletenessNotes(t *testing.T) {
+	t.Parallel()
+	fx := fsSymbolGoFixture(t)
+	mustWrite(t, fx.root, "a.go", "package a\n\n// Hello greets.\nfunc Hello() { HelloTwo() }\n\nfunc HelloTwo() {}\n")
+	mustWrite(t, fx.root, "notes.txt", "other words\n")
+	fsSymbolCommit(t, fx.root)
+
+	defs := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn"))
+	fsSymbolWantComplete(t, "definitions", defs, fsSymbolNoteCompleteDefs)
+	if !fsSymbolHasNote(defs, fsSymbolNoteTextNarrowed) {
+		t.Fatalf("narrowed note missing beside completeness: %q", defs.Notes)
+	}
+	paged := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn", "limit", 1))
+	fsSymbolWantComplete(t, "paged definitions", paged, fsSymbolNoteCompleteDefs)
+	if paged.Counts.Confirmed != 2 || paged.NextOffset != 1 {
+		t.Fatalf("paged: %+v", paged)
+	}
+	outline := fsSymbolCall(t, fx, map[string]any{"path": "."})
+	fsSymbolWantComplete(t, "outline", outline, fsSymbolNoteCompleteDefs)
+	if !fsSymbolHasNote(outline, fsSymbolNoteOutline) || fsSymbolHasNote(outline, fsSymbolNoteOutlineRefreshing) {
+		t.Fatalf("healthy outline notes %q", outline.Notes)
+	}
+	fsSymbolWantComplete(t, "usage", fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "possible_call")), fsSymbolNoteCompleteUsage)
+	mixed := []any{"fn", "possible_call"}
+	fsSymbolWantComplete(t, "mixed", fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", mixed)), fsSymbolNoteCompleteMixed)
+
+	mustWrite(t, fx.root, "rec.go", "package a\n\nfunc HelloKept() {}\n\nfunc (((\n")
+	fsSymbolCommit(t, fx.root)
+	// A commit moves HEAD, so the next search refreshes.
+	fsSymbolWantComplete(t, "recoverable definitions", fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", "fn")), fsSymbolNoteCompleteDefsRecoverable)
+	fsSymbolWantComplete(t, "recoverable mixed", fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", mixed)), fsSymbolNoteCompleteMixedRecoverable)
+}
+
+// A file the index serves nothing for withholds completeness from the refresh
+// that parsed it and from every warm search after it.
+func TestFSSymbolCompletenessAbsentOnPersistentParseFailure(t *testing.T) {
+	t.Parallel()
+	fx := fsSymbolGoFixture(t)
+	mustWrite(t, fx.root, "a.go", "package a\n\nfunc Hello() {}\n")
+	mustWrite(t, fx.root, "bad.go", "}}}} ((((\n")
+	fsSymbolCommit(t, fx.root)
+	for _, call := range []string{"first", "second"} {
+		for label, args := range map[string]map[string]any{
+			"definitions": fsSymbolQ("Hello", "kind", "fn"),
+			"outline":     {"path": "."},
+			"mixed":       fsSymbolQ("Hello", "kind", []any{"fn", "possible_call"}),
+		} {
+			out := fsSymbolCall(t, fx, args)
+			if out.IndexStatus != "" || len(out.Rows) == 0 {
+				t.Fatalf("%s %s: %+v", call, label, out)
+			}
+			fsSymbolWantComplete(t, call+" "+label, out, "")
+		}
+	}
+}
+
+func TestFSSymbolCompletenessAbsentWhenDegraded(t *testing.T) {
+	t.Parallel()
+	disabled := newParallelFSFixture(t, "codex")
+	fsSymbolSetConfig(t, disabled, wsconfig.ItemCodeIndexEnabled, "false")
+	offline := newParallelFSFixture(t, "codex")
+	offline.s.codeIndexMu.Lock()
+	offline.s.codeIndexHosted = true
+	offline.s.codeIndexMu.Unlock()
+	for status, fx := range map[string]*fsFixture{"disabled": disabled, "offline": offline} {
+		mustWrite(t, fx.root, "a.go", "package a\n\nfunc Hello() {}\n")
+		fsSymbolCommit(t, fx.root)
+		for _, kind := range []any{"fn", "possible_call", []any{"fn", "possible_call"}} {
+			out := fsSymbolCall(t, fx, fsSymbolQ("Hello", "kind", kind))
+			if out.IndexStatus != status {
+				t.Fatalf("%s %v: %+v", status, kind, out)
+			}
+			fsSymbolWantComplete(t, status, out, "")
+		}
+	}
+
+	// A usage search that left a candidate unclassified, while the index
+	// itself is healthy.
+	textOnly := fsSymbolGoFixture(t)
+	mustWrite(t, textOnly.root, "a.go", "package a\n\nfunc Hello() {}\n")
+	mustWrite(t, textOnly.root, "notes.txt", "Hello\n")
+	fsSymbolCommit(t, textOnly.root)
+
+	capped := fsSymbolGoFixture(t)
+	for i := range wscodeindex.UsageFileCap + 1 {
+		mustWrite(t, capped.root, fmt.Sprintf("f%03d.go", i), fmt.Sprintf("package a\n\nfunc f%d() { run(Hello) }\n", i))
+	}
+	fsSymbolCommit(t, capped.root)
+
+	early := fsSymbolGoFixture(t)
+	for i := range 4 {
+		mustWrite(t, early.root, fmt.Sprintf("f%d.go", i), fmt.Sprintf("package a\n\nfunc f%d() { Hello() }\n", i))
+	}
+	fsSymbolCommit(t, early.root)
+
+	for label, tc := range map[string]struct {
+		fx   *fsFixture
+		args map[string]any
+	}{
+		"text only":  {textOnly, fsSymbolQ("Hello", "kind", "ref")},
+		"mixed":      {textOnly, fsSymbolQ("Hello", "kind", []any{"fn", "ref"})},
+		"file cap":   {capped, fsSymbolQ("Hello", "kind", "possible_call")},
+		"early exit": {early, fsSymbolQ("Hello", "kind", "possible_call", "limit", 1)},
+	} {
+		out := fsSymbolCall(t, tc.fx, tc.args)
+		if out.IndexStatus != "" {
+			t.Fatalf("%s: %+v", label, out)
+		}
+		fsSymbolWantComplete(t, label, out, "")
 	}
 }

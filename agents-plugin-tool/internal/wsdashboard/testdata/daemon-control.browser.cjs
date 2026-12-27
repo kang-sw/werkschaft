@@ -318,7 +318,8 @@ const CHOICES_WITH_DC = {
     // --- Part 3: Existing-session popover toggle, inline restart badge, and Stop now.
     await openRail();
     await page2.locator('.rail .rs.cur .rl').click({ button: 'right' });
-    const sessPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.pmstate') });
+    await page2.locator('.rmenu .lmenu-open-console').click();
+    const sessPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.d-session-controls') });
     await sessPop.waitFor();
     const railPanel = sessPop.locator('[data-surface="rail"]');
     const dcToggle = railPanel.locator('[data-control="dashboardControl"]');
