@@ -1206,7 +1206,7 @@ run_browser_shard() {
   done
 
   local go_args=(-count=1 -timeout "$browser_go_timeout" ${lane_tag:+"$lane_tag"} "$@")
-  local test_args=(-test.paniconexit0) timeout="$browser_listed_go_timeout" verbose=0
+  local test_args=(-test.paniconexit0) timeout="" verbose=0
   parse_test_args "${go_args[@]}"
   (( report_skips == 0 )) || report_skips=2
   compile_test_binary "$pkg" "${go_args[@]}" || exit $?
@@ -1238,14 +1238,21 @@ run_browser_shard() {
     listed_watchdog="${WS_SHARD_LISTED_TIMEOUT_SEC:-$(( listed_timeout_s + 60 ))}"
     # Whatever the unlisted run used, every entry can reach its own watchdog.
     shard_deadline=$(( $(date +%s) + ${#listed[@]} * (listed_watchdog + 30) + 60 ))
-    local i log rc entry verdict
+    local i log driver_log rc entry verdict
     for i in "${!listed[@]}"; do
       name="${listed[$i]}"
       entry="$name (ticket ${stems[$i]})"
       log="$log_dir/listed-${pkg##*/}-$name.log"
+      driver_log="${log%.log}-driver.log"
+      : >"$log"
       track_test_log "$log"
       rc=0
-      supervise "$pkg listed $name" "$listed_watchdog" "$log" run_binary "$pkg" "$shard_bin" \
+      # The driver runs the test once and then kills its process group: a Go
+      # timeout or panic skips the cleanup that stops node and Chromium. Its own
+      # deadline is later than supervise's, which reports the timeout.
+      supervise "$pkg listed $name" "$listed_watchdog" "$driver_log" \
+        env WS_TEST_MAX_RETRIES=0 "$PYTHON_BIN" scripts/ci_go_retry.py --mode binary \
+        --cwd "$pkg" --log "$log" --deadline "$((shard_deadline + 60))" -- "$shard_bin" \
         "${test_args[@]}" -test.timeout="$browser_listed_go_timeout" -test.count=1 -test.v=true \
         -test.run="^$name\$" || rc=$?
       if (( SUPERVISE_TIMED_OUT && $(date +%s) >= shard_deadline )); then
@@ -1256,7 +1263,8 @@ run_browser_shard() {
       if ! grep -aqE "=== RUN +$name[[:space:]]*\$" "$log"; then
         broken=$((broken + 1))
         shard_note "listed failure: $entry: never started"
-        (( SUPERVISE_TIMED_OUT )) || tail -n 40 "$log"
+        tail -n 40 "$driver_log"
+        tail -n 40 "$log"
         continue
       fi
       verdict="$(grep -aoE -e "--- (PASS|FAIL|SKIP): $name \(" "$log" | tail -n 1 || true)"
@@ -1281,11 +1289,8 @@ run_browser_shard() {
         *)
           red=$((red + 1))
           shard_note "listed excused red: $entry: ${verdict:-no verdict}"
-          # A watchdog kill has already printed the log.
-          if (( ! SUPERVISE_TIMED_OUT )); then
-            print_failure_summary "$log"
-            tail -n 40 "$log"
-          fi
+          print_failure_summary "$log"
+          tail -n 40 "$log"
           ;;
       esac
     done
@@ -1475,7 +1480,7 @@ for arg in "$@"; do
   esac
   if (( browser_lane )); then
     case "${name%%=*}" in
-      short|run|skip)
+      short|run|skip|args|exec)
         echo "the browser lane selects its own tests; remove $arg" >&2
         exit 2
         ;;

@@ -21,15 +21,13 @@ STEM = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 
 def ticket_problem(tickets, stem):
     """None for exactly one open ticket file, else what is wrong with it."""
-    found = [state for state in OPEN if (tickets / state / (stem + '.md')).is_file()]
-    if len(found) == 1:
-        return None
-    if found:
+    closed = dict(CLOSED)
+    found = [state for state in (*OPEN, *closed) if (tickets / state / (stem + '.md')).is_file()]
+    if not found:
+        return 'does not exist'
+    if len(found) > 1:
         return 'has a file in more than one of ' + ', '.join(found)
-    for state, label in CLOSED:
-        if (tickets / state / (stem + '.md')).is_file():
-            return 'is ' + label
-    return 'does not exist'
+    return 'is ' + closed[found[0]] if found[0] in closed else None
 
 
 def check(lines, tickets, selector, inventory):

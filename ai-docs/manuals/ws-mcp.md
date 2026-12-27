@@ -214,6 +214,7 @@ Level 1 (routine Go/MCP; pair with `go test -short -race` on changed behavior):
 
 ```bash
 cd agents-plugin-tool
+node frontend/build.mjs --install
 WS_REQUIRE_FRONTEND_BUILD=1 bash scripts/ci-test-shard.sh lite all   # -tags=browser -short
 # Node-only host: WS_REQUIRE_FRONTEND_BUILD=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 bash scripts/ci-test-shard.sh lite all
 # Only when requested: bash scripts/ci-test-shard.sh long

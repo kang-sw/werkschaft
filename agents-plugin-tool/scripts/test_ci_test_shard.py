@@ -1726,6 +1726,14 @@ exports.chromium = { launch: %s };
         self.assertFalse((self.root / "launch").exists())
         self.assertNotIn("browser skips:", out.stderr)
 
+    def test_flags_that_bypass_the_lane_are_rejected(self):
+        for flags in (("-args", "x"), ("-exec", "env"), ("-exec=env",)):
+            with self.subTest(flags=flags):
+                out = self.shard("browser", "wsagent", *flags, WS_PLAYWRIGHT_MODULE=str(self.module))
+                self.assertCode(out, 2)
+                self.assertIn("remove " + flags[0], out.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_failed_discovery_fails_the_lane(self):
         self.logs.mkdir()
         (self.logs / "selected-tests.log").write_text("TestOfAnEarlierShard\n")
@@ -1744,6 +1752,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1773,11 +1783,22 @@ func TestOk(t *testing.T) {
 
 func TestUnended(t *testing.T)   { fmt.Print("no newline") }
 func TestFails(t *testing.T)     { t.Error("red") }
-func TestPanics(t *testing.T)    { panic("boom") }
 func TestHangs(t *testing.T)     { time.Sleep(time.Hour) }
 func TestSkips(t *testing.T)     { t.Skip("not here") }
 func TestPasses(t *testing.T)    {}
 func TestLeaksExit(t *testing.T) {}
+
+// Like a browser test's node process, the child outlives the panic.
+func TestPanics(t *testing.T) {
+	if path := os.Getenv("FIXTURE_CHILD"); path != "" {
+		child := exec.Command("sleep", "3600")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(path, []byte(strconv.Itoa(child.Process.Pid)), 0600)
+	}
+	panic("boom")
+}
 """
 
 
@@ -1815,7 +1836,10 @@ class BrowserAllowListTest(BrowserSkipFixture):
 
     def test_listed_reds_are_excused_and_every_outcome_is_named(self):
         self.list_tests(*self.LISTED)
-        out = self.lane()
+        child = self.root / "child"
+        out = self.lane(FIXTURE_CHILD=str(child))
+        if os.name == "posix":
+            self.assertGone(int(child.read_text()))
         self.assertCode(out, 0)
         self.assertEqual(sorted(self.notes(out, "listed excused red: ")), [
             "TestFails (ticket t-ready): failed",
@@ -1831,6 +1855,18 @@ class BrowserAllowListTest(BrowserSkipFixture):
         for name in ("TestOk", "TestUnended"):
             self.assertIn("--- PASS: %s (" % name, batch)
         self.assertEqual(self.skips(out).split()[0], "total=1")
+
+    def assertGone(self, pid):
+        """A killed orphan stays visible until init reaps it."""
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.02)
+        os.kill(pid, signal.SIGKILL)
+        self.fail("the listed test's child is still running")
 
     def test_unlisted_reds_fail_after_the_listed_tests_ran(self):
         self.list_tests(*self.LISTED)
@@ -1897,7 +1933,10 @@ wsagent TestPasses t-todo
 other TestOk t-ready
 wsagent TestOk
 mcp TestNotCheckedHere t-idea
+mcp TestReopened t-both
 """)
+        for state in ("ready", ".done"):
+            (self.tickets / state / "t-both.md").write_text("")
         out = self.lane()
         self.assertCode(out, 1)
         self.assertEqual(self.notes(out, "browser allow-list: "), [
@@ -1907,7 +1946,8 @@ mcp TestNotCheckedHere t-idea
             "line 4: TestAbsent is not in the wsagent browser-lane inventory",
             "line 6: duplicate of line 5: wsagent TestPasses",
             "line 7: unknown selector other",
-            "line 8: malformed entry (want `<selector> <TestName> <ticket-stem>`): wsagent TestOk"])
+            "line 8: malformed entry (want `<selector> <TestName> <ticket-stem>`): wsagent TestOk",
+            "line 10: mcp TestReopened: ticket t-both has a file in more than one of ready, .done"])
         self.assertEqual([p.name for pattern in ("batch-*", "listed-*", "compilation-*")
                           for p in self.logs.glob(pattern)], [])
         self.allow.unlink()

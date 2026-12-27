@@ -366,9 +366,9 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
 - **Allow-list:** `scripts/browser-allow-list.txt` excuses known reds, one
   `<selector> <TestName> <ticket-stem>` per line. The ticket must be in
   `ai-docs/tickets/` `idea`, `todo` or `ready`; a closed, dropped or missing
-  ticket, or a test name the package's lane does not have, fails the lane before
-  any test. When you close a ticket named there, remove its entries in the same
-  change.
+  ticket, a stem with files in two states, or a test name the package's lane
+  does not have, fails the lane before any test. When you close a ticket named
+  there, remove its entries in the same change.
 - **Listed tests** run after the others, each alone and once, with
   `-timeout 10m` and an 11-minute watchdog. A failure, panic or timeout is
   printed as `listed excused red` and does not change the exit code; a
@@ -381,7 +381,7 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
 - **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. Excludes
   `internal/wspiruntime`, `timing`-tagged files, and (named in output)
   `TestCompositeAccumulationBudgetBrowser`. Rejects `-run`, `-skip`, `-short`,
-  `-tags`; run one test via `go test` (`## Browser tests`).
+  `-args`, `-exec`, `-tags`; run one test via `go test` (`## Browser tests`).
 - **Preflight & env:** forces `WS_ALLOW_PLAYWRIGHT_SKIP=0` and
   `WS_REQUIRE_FRONTEND_BUILD=1`; `scripts/ci_browser_preflight.cjs` fails
   pre-test if `node`, Playwright, or default headless Chromium is unusable (does
@@ -444,7 +444,8 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
   (default `5` → up to 6 attempts; stops at first pass). `0` disables (use for
   local flake debugging). Non-integer → `ci-test-shard.sh` / `ci_retry.py`
   exit `2`. Retries keep `-race`, tags, cwd, and `-count=1`; never `-count=5`
-  (requires all runs to pass). Local review-sweep commands inherit `5`.
+  (requires all runs to pass). Local review-sweep commands inherit `5`;
+  the browser lane defaults to `1`.
 - **Go shards (`ci-test-shard.sh` + `scripts/ci_go_retry.py`):** selective,
   top-level. Reruns only failed/unfinished top-level tests of each failing
   package (whole-package: `go test -json -count=1 -run '^Name$'`; batched: the
