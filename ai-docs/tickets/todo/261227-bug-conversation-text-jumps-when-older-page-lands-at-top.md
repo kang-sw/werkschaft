@@ -38,17 +38,15 @@ is the only one.
 `TestConvOlderScrollBrowser` misses it: its at-top case passes, because it compares the box edge
 and not the text.
 
+## Decisions
+
+- (8684) (Owner WB `(9584)=a`, 2026-12-27 09:35 KST): Repair only this 50.9 px top-jump case despite the `(2038)=a` scroll-code freeze. The scroll code changes only where the fixed point is chosen at the top of the pane.
+  Rejected: `b` (keep the code frozen and only record the case).
+
 ## Open Decision Queue
 
 Last ID: (8685)
 
-- (8684) [open] [policy] May this one case be repaired although the scroll code is frozen by
-  (2038)=a?
-  - a: Repair only this case. The scroll code changes only where the fixed point is chosen at
-    the top of the pane.
-  - b: Keep the code frozen and record the case.
-  - Recommendation: a. (2038)=a waits for a reproduction, this is one with exact numbers, and a
-    test can hold the result.
 - (8685) [open] [technical] When the pane stands at the top, take the first message that was
   visible before the landing as the fixed point and hold its text, over giving the date line a
   row of its own - the second changes the row structure that the folding, the search and the
@@ -56,7 +54,7 @@ Last ID: (8685)
 
 ## Constraints
 
-- No change to the scroll code before (8684) is answered with a.
+- Conversation scroll code remains frozen by `(2038)=a` except for the scoped top-of-pane fixed-point repair approved under `(8684)=a`.
 - The middle of the page keeps its behavior; it is correct today.
 
 ## Phases
@@ -65,7 +63,7 @@ Last ID: (8685)
 
 - First make the at-top case of `TestConvOlderScrollBrowser` measure the text below
   `.conv-date-sep` and see it fail by about 51 px. Name the code that writes the last +51 px.
-- Repair as in (8685).
+- Repair as in (8685) once confirmed.
 - Verification: the text moves by at most 1 px in these cases: same day, other day, two pages in
   a row, a page that lands while the reader is still moving the wheel, and a phone-size pane.
   The mid-page case stays as it is.
