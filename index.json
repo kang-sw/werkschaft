@@ -385,7 +385,14 @@
       }
     },
     "261226-bug-scenery-world-river-course-between-plan-points": {
-      "registered_at": "2026-12-26T13:40:08Z"
+      "registered_at": "2026-12-26T13:40:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "santa-shawl-said",
+        "phase": "closed",
+        "touched_at": "2026-12-27T10:04:23Z"
+      }
     },
     "261226-bug-scenery-world-river-lake-join": {
       "registered_at": "2026-12-26T13:08:28Z",
