@@ -329,7 +329,7 @@ func holderCutoverNeedsRegistrationRepair(entry holderCutoverCandidateEntry) boo
 // idempotent (an already-reconciled registration is not rewritten), preserve
 // every unknown registration member and all history fields except the stale
 // binding evidence being reconciled (host_pid, conflicting shared_holder_id,
-// an invalid ended_at, and the host_stopped stamp), and never touch agent
+// an invalid ended_at, and stale stop/exit fields), and never touch agent
 // records — holder bindings stay in place for wsagent lifecycle settlement.
 // Each repair writes one audit line naming only the reply-id, reason codes
 // and actions; no record or registration contents are logged.
@@ -399,17 +399,26 @@ func (p holderRecordPlan) reconcileRegistrations(dir string, logw io.Writer) err
 			typed.EndedAt = ""
 			actions = append(actions, "clear_invalid_ended_at")
 		}
-		stopped := typed.EndedAt != "" || typed.HostStopped
-		if !stopped || typed.HostStoppedAt == "" || !validHolderCutoverTimestamp(typed.HostStoppedAt) {
-			if !typed.HostStopped {
-				members["host_stopped"] = json.RawMessage("true")
-				actions = append(actions, "mark_host_stopped")
-			}
-			if typed.HostStoppedAt == "" || !validHolderCutoverTimestamp(typed.HostStoppedAt) {
-				encoded, _ := json.Marshal(nowStamp)
-				members["host_stopped_at"] = encoded
-				actions = append(actions, "stamp_host_stopped_at")
-			}
+		running := !typed.stopped()
+		wakeable := running && typed.Hosted && !typed.Agent && rep.hasRecord && rep.lead
+		if running {
+			members["host_stopped"] = json.RawMessage("true")
+			actions = append(actions, "mark_host_stopped")
+		}
+		if wakeable {
+			// A cutover retires the process but leaves the lead available for
+			// remote mail. Exit details may belong to a previous launch.
+			members["host_exit_reason"] = json.RawMessage(`"idle_timeout"`)
+			delete(members, "host_exit_code")
+			delete(members, "host_exit_signal")
+			actions = append(actions, "record_idle_timeout")
+		}
+		// An empty stop time can identify a never-started lead. Preserve it
+		// on settled rows, but replace malformed nonempty timestamps.
+		if wakeable || (running && typed.HostStoppedAt == "") || !validHolderCutoverTimestamp(typed.HostStoppedAt) {
+			encoded, _ := json.Marshal(nowStamp)
+			members["host_stopped_at"] = encoded
+			actions = append(actions, "stamp_host_stopped_at")
 		}
 		if len(actions) == 0 {
 			fmt.Fprintf(logw, "holder-cutover reconcile: reply_id=%s reasons=%s action=none result=already_reconciled\n", rep.id, codes)

@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -12,7 +14,7 @@ import (
 )
 
 // persistHolderExit records lead-holder exits without creating or taking over a row.
-func persistHolderExit(dir string, listings ...func() wsholder.Listing) func(wsholder.Descriptor, wsholder.Exit) error {
+func persistHolderExit(dir string, logw io.Writer, listings ...func() wsholder.Listing) func(wsholder.Descriptor, wsholder.Exit) error {
 	return func(desc wsholder.Descriptor, exit wsholder.Exit) error {
 		var session struct {
 			Kind    string `json:"kind"`
@@ -40,6 +42,20 @@ func persistHolderExit(dir string, listings ...func() wsholder.Listing) func(wsh
 		}
 		if !row.Hosted {
 			return nil
+		}
+		// Cleanup can report an exit after cutover repaired this row. Only
+		// a known earlier start proves the exit belongs to the old holder:
+		// a restarted lead can inherit the same idle stop.
+		oldTime, oldErr := time.Parse(time.RFC3339Nano, row.HostStoppedAt)
+		if row.HostStopped && row.HostExitReason == "idle_timeout" && oldErr == nil && desc.StartedAt > 0 {
+			// Match holderhub.persistExit rounding for equal fractional timestamps.
+			stopSeconds := float64(oldTime.UnixNano()) / float64(time.Second)
+			if desc.StartedAt < stopSeconds {
+				if logw != nil {
+					fmt.Fprintf(logw, "holder exit skipped: reply_id=%s holder_id=%q reason=started_before_idle_stop\n", session.ReplyID, desc.ID)
+				}
+				return nil
+			}
 		}
 		// A restarted lead has a newer holder even before that holder has
 		// exited. Do not attach an old holder's outcome to that process.
@@ -75,7 +91,6 @@ func persistHolderExit(dir string, listings ...func() wsholder.Listing) func(wsh
 			}
 		}
 		// An older holder must not replace a newer recorded exit.
-		oldTime, oldErr := time.Parse(time.RFC3339Nano, row.HostStoppedAt)
 		newTime, newErr := time.Parse(time.RFC3339Nano, exit.StoppedAt)
 		if oldErr == nil && (newErr != nil || oldTime.After(newTime)) {
 			return nil

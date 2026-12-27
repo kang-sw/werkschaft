@@ -1154,7 +1154,7 @@ func newDashboardHolders(dir string, logw io.Writer, execLink *hostedExecLink, e
 
 func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExecLink, opts wsholdergo.EnsureOptions) *holderhub.Hub {
 	var hub *holderhub.Hub
-	onExit := execLink.onExit(persistHolderExit(dir, func() wsholder.Listing {
+	onExit := execLink.onExit(persistHolderExit(dir, logw, func() wsholder.Listing {
 		if hub == nil {
 			return wsholder.Listing{}
 		}

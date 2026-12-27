@@ -49,7 +49,7 @@ func TestDaemonRegistrationWiringAndHolderExit(t *testing.T) {
 	code := 9
 	desc := wsholder.Descriptor{Session: json.RawMessage(`{"kind":"lead","reply_id":"daemonexit"}`)}
 	exit := wsholder.Exit{ExitCode: &code, Reason: "child_exit", StoppedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	if err := persistHolderExit(dir, func() wsholder.Listing { return wsholder.Listing{} })(desc, exit); err != nil {
+	if err := persistHolderExit(dir, nil, func() wsholder.Listing { return wsholder.Listing{} })(desc, exit); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := d.Index().Registration(row.ReplyID); !ok || got.HostExitCode == nil || *got.HostExitCode != code || got.HostExitReason != exit.Reason {
