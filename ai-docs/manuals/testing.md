@@ -264,7 +264,7 @@ assertion, reuse existing parity tests instead of duplicating them.
 ## Commands and lanes
 
 Run from `agents-plugin-tool/`. Review-sweep full suite, in order (step 5 = three
-gap-free `lite` shards, step 6 = the `wsdev` lane):
+gap-free `lite` shards, step 6 = the `wsdev` lane, step 7 = the browser lane):
 
 ```bash
 node frontend/build.mjs --install
@@ -276,6 +276,7 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_REQUIRE_FRONTEND_BUILD=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
 env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 ./internal/execjob
 env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuardedFS$' ./internal/mcp
+# step 7: all eight shards of "Browser lane" below; every one must exit 0
 ```
 
 - `CI_TEST_SHARD_PREPARED_ASSETS=1`: shards only confirm the assets step 3
@@ -346,11 +347,11 @@ env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./int
 - Local repeated/race runs are correctness evidence; they do not reproduce
   loaded Windows/Ubuntu CI.
 
-### Browser lane (report-only)
+### Browser lane
 
-Report-only: outside the ordered sweep above; record reds with a ticket (does
-not block a clearing stamp). From `agents-plugin-tool/`, one `ws/exec.locked`
-per shard, headless only:
+Blocking step 7 of the review sweep above: a shard that exits nonzero blocks the
+clearing stamp. Fix a new red or give it an open ticket and an allow-list entry.
+From `agents-plugin-tool/`, one `ws/exec.locked` per shard, headless only:
 
 ```bash
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE=<playwright module dir> PLAYWRIGHT_BROWSERS_PATH=<browser cache> WS_SHARD_LOG_DIR=<fresh dir> bash scripts/ci-test-shard.sh browser wsdashboard 0 4
