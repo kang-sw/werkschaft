@@ -514,19 +514,6 @@
     "261226-feat-unified-updates-popover-daemon-and-companion-packs": {
       "registered_at": "2026-12-26T06:29:34Z"
     },
-    "261226-feat-ws-prepare-timeout-and-config-foundation": {
-      "registered_at": "2026-12-26T13:41:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T04:12:37Z",
-        "impl": {
-          "branch": "impl/develop/film-spry-study"
-        }
-      }
-    },
     "261226-refactor-daemon-steady-ram-darwin-watcher-and-gogc": {
       "registered_at": "2026-12-26T12:59:28Z"
     },
