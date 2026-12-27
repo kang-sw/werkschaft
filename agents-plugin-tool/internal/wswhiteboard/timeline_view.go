@@ -549,6 +549,24 @@ func (r timelineData) ItemData() itemData {
 		d.AskClock, d.AskAt, d.AskReasked = r.Clock, r.At, r.Reasked
 		d.AskMs, d.AskStamp = r.Ms, r.Stamp
 	}
+	switch {
+	case r.Answer:
+		if r.Key != "" {
+			d.RationaleSurface = "answer:" + r.Key
+		} else if id := r.Event().ID; id != "" {
+			d.RationaleSurface = "answer:" + id
+		} else {
+			d.RationaleSurface = "answer"
+		}
+	case r.Ask:
+		if id := r.Event().ID; id != "" {
+			d.RationaleSurface = "ask:" + id
+		} else if r.Key != "" {
+			d.RationaleSurface = "ask:" + r.Key
+		} else {
+			d.RationaleSurface = "ask"
+		}
+	}
 	return d
 }
 func (r timelineData) CreatedRows() []timelineData {
