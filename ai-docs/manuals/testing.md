@@ -394,7 +394,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   for tests outside the allow-list. On the Home Mac (2026-12-27) the slowest
   `wsdashboard` shard took about 1720 s for those tests and 1984 s in all.
 - **Allow-list:** `scripts/browser-allow-list.txt` excuses known reds, one
-  `<selector> <TestName> <ticket-stem>` per line. The ticket must be in
+  `<selector> <TestName> <ticket-stem>` per line (currently 71 entries:
+  70 `wsdashboard` + 1 `wswhiteboard`). The ticket must be in
   `ai-docs/tickets/` `idea`, `todo` or `ready`; a closed, dropped or missing
   ticket, a stem with files in two states, or a test name the package's lane
   does not have, fails the lane before any test. When you close a ticket named
@@ -408,8 +409,12 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   `timeout_sec`.
 - **Tests outside the list** fail the lane on a failure, panic, timeout, or
   missing result; `no verdict: <TestName>` names each one without a result.
-- **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. Excludes
-  `internal/wspiruntime`, `timing`-tagged files, and (named in output)
+- **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. After
+  retiring 196 duplicate pure-Node Go wrappers
+  (`261213-chore-wire-pure-node-dashboard-tests-into-verify`), the lane runs
+  Go-fixture, inline-JS `runNode`, and Chromium/Playwright wrappers
+  (`wsdashboard` 651, `wswhiteboard` 39, `ws-mcp` 2, `mcp` 1, `wsagent` 3).
+  Excludes `internal/wspiruntime`, `timing`-tagged files, and (named in output)
   `TestCompositeAccumulationBudgetBrowser`. Rejects `-run`, `-skip`, `-short`,
   `-args`, `-exec`, `-tags`; run one test via `go test` (`## Browser tests`).
 - **Preflight & env:** forces `WS_ALLOW_PLAYWRIGHT_SKIP=0` and
@@ -509,7 +514,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
     (`TestSceneryPortalBrowser` leg 5, `TestBgExecMonitorBrowser` leg 6,
     `TestSessionUsageModalBrowser` leg 10) were added to
     `scripts/browser-allow-list.txt` (`69 -> 72`, `9f3fbaa9b4`, Home Main
-    Option A `(9369)`).
+    Option A `(9369)`; subsequently reduced to `71` — `70` `wsdashboard` + `1`
+    `wswhiteboard` — when the duplicate pure-Node wrapper was retired).
     Each leg checks out `needs.prep.outputs.checkout_sha`
     (`fetch-depth: 0` for `ws-mcp`, `1` otherwise), passes
     `needs.prep.outputs.run_started_at` and `needs.prep.outputs.retry_deadline`
@@ -771,11 +777,14 @@ independent of filenames).
 The opt-in `browser` tag gates Playwright `*_browser_test.go` and Node-client
 tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
 `cmd/ws-mcp`; default `go test` runs none. Pure-Node/VM suites run in
-`npm run test:node` (inside `npm run verify`) with `WS_PLAYWRIGHT_MODULE`
-stripped and no Chromium; Playwright/Chromium suites (`*.browser.cjs`,
-`*_browser_test.go`, and the excluded browser-only `composer-bang.test.cjs` /
-`dogfood-browser.test.cjs`) stay behind `//go:build browser`. Target one from
-the module root:
+`npm run test:node` (inside `npm run verify`, executed in Ubuntu-only CI
+`prep` per decision `(8559)`) with `WS_PLAYWRIGHT_MODULE` stripped and no
+Chromium, rather than repeatedly via Go browser wrappers (196 duplicate
+pure-Node wrappers retired). Surviving `//go:build browser` wrappers retain
+Go-fixture, inline-JS `runNode`, and Playwright/Chromium suites (`*.browser.cjs`,
+`*_browser_test.go`, `files-workspace-picker.test.cjs` via `files_browser_test.go`,
+and the excluded browser-only `composer-bang.test.cjs` /
+`dogfood-browser.test.cjs`). Target one from the module root:
 `go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`
 (add `heavy,browser` when also `heavy`). Fixtures isolating `HOME` need
 `PLAYWRIGHT_BROWSERS_PATH`; export the absolute browser cache path if unset.
