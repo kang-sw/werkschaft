@@ -24,6 +24,7 @@ import (
 // httpAuthOAuthForgeCall is one request the fake forge received.
 type httpAuthOAuthForgeCall struct {
 	method, host, path, contentType string
+	authorization                   string
 	form                            url.Values
 }
 
@@ -37,9 +38,13 @@ type httpAuthOAuthForge struct {
 
 func (p *httpAuthOAuthForge) network() curlNetwork {
 	return curlFakeNetwork(func(r *http.Request) (*http.Response, error) {
-		raw, _ := io.ReadAll(r.Body)
+		var raw []byte
+		if r.Body != nil {
+			raw, _ = io.ReadAll(r.Body)
+		}
 		form, _ := url.ParseQuery(string(raw))
-		c := httpAuthOAuthForgeCall{method: r.Method, host: r.URL.Host, path: r.URL.Path, contentType: r.Header.Get("Content-Type"), form: form}
+		c := httpAuthOAuthForgeCall{method: r.Method, host: r.URL.Host, path: r.URL.Path, contentType: r.Header.Get("Content-Type"),
+			authorization: r.Header.Get("Authorization"), form: form}
 		p.mu.Lock()
 		p.calls = append(p.calls, c)
 		n, reply := len(p.calls), p.reply
