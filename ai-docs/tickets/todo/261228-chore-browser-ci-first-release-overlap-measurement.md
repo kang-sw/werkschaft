@@ -17,8 +17,13 @@ ticket; this task measures the actual release cycle.
 
 - The review-sweep lead owns the measurement, including identifying both runs
   and recording the result below. There are no open design decisions.
-- The browser matrix cap is `strategy.max-parallel: 4`. Phase 3 records its
-  qualifying-PR calibration and run IDs before this prerequisite closes.
+- The interim browser matrix cap is `strategy.max-parallel: 2`
+  (`8ffe035893af`, conservative provisional pending v0.57.1 stabilization and
+  final measured calibration; standalone run `52207779806` baseline `33m59s`
+  with `long_tests=true`, no browser, is red, so the `<= 30m` final overlap
+  assessment waits for stabilization and is not proof of browser contention).
+  Phase 3 records its final calibration and run IDs before this prerequisite
+  closes.
 - The 30-minute cycle includes targeted preflight, push and the regular
   `ws-mcp CI verdict`. Browser completion is independent and adds no release
   gate. This task does not hold the prerequisite ticket open.

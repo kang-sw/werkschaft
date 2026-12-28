@@ -453,9 +453,13 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
     retention).
   - **Matrix, cap, and budgets:** 20 Ubuntu legs (`ubuntu-24.04`,
     `fail-fast: false`): `wsdashboard 0 15`..`14 15`, `wswhiteboard 0 2`..`1 2`,
-    `ws-mcp`, `mcp`, and `wsagent`. Initial `max-parallel: 4` (leaves 16 of 20
-    hosted concurrent slots for regular CI) remains provisional; calibration is
-    pending standalone run `52207779806`. Each leg checks out `needs.prep.outputs.checkout_sha`
+    `ws-mcp`, `mcp`, and `wsagent`. Interim `max-parallel: 2` (leaves 18 of 20
+    hosted concurrent slots for regular CI; `8ffe035893af`) is a conservative
+    provisional cap pending v0.57.1 stabilization and final measured calibration,
+    not a final calibrated cap. Standalone run `52207779806` (baseline `33m59s`
+    with `long_tests=true`, no browser) is red, so the `<= 30m` final overlap
+    assessment waits for stabilization and is not proof of browser contention.
+    Each leg checks out `needs.prep.outputs.checkout_sha`
     (`fetch-depth: 0` for `ws-mcp`, `1` otherwise), passes
     `needs.prep.outputs.run_started_at` and `needs.prep.outputs.retry_deadline`
     to `ci_retry.py deadline --job-minutes 35` (a leg starting past the cutoff
