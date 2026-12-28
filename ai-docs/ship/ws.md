@@ -53,13 +53,7 @@ the main checkout. The sublead acquires, owns and releases its worktree with
 - **Merge release target:** after sanity passes, if
   `git merge-base --is-ancestor origin/main <cut>` fails, run
   `git merge --no-ff origin/main` in this worktree before resolving the version.
-- Frozen scope: the reviewed cut, prescribed main integration, version edits,
-  and multilingual release notes. Once frozen, never re-cut or merge new
-  features onto `release/<version>`. Use Fix handoff for release-blocking
-  failures; for CI failures, first apply the mandatory two-branch gate below.
-  Cherry-pick only independently reviewed minimal production fixes after they
-  land on `develop`; test/fixture/CI-harness hygiene stays on `develop`. Never
-  merge moving `develop` to repair a gate failure.
+- **Immediate branch cut & scoped cherry-picks (Owner 2026-12-28 policy):** cut `release/<version>` immediately at the shipping decision point so `develop` is never frozen for next-version merges; merge `release/<version>` back to `develop` post-ship. Frozen scope is the reviewed cut, prescribed main integration, version edits, multilingual release notes, plus only independently reviewed commits that have already landed on `develop` and fall into one of three narrow categories: (1) minimal release-blocking production fixes (Branch B below), (2) explicit Owner-approved release additions, or (3) explicit Owner-approved CI-unblocking test/shard stabilization fixes when the Owner elects to clear CI rather than ship under Branch A's `force_skip_ci_gate=true` exception. Every cherry-pick records a new `<release-head>`, re-verifies exact-SHA CI, passes Lead delta review, and requires fresh Owner Final Gate approval. Never merge moving `develop` into `release/<version>` or pick unapproved next-version work.
 - After a surgical fix, rerun affected Pre-flight checks, record a new
   `<release-head>`, re-verify CI, and obtain Final Gate approval for that SHA.
 - Resolve integration conflicts in the release worktree: take the higher
@@ -151,8 +145,9 @@ the main checkout. The sublead acquires, owns and releases its worktree with
 
 ## Fix handoff
 
-For a pre-flight failure needing a fix, or a post-cut CI failure admitted by
-Branch B below (confirmed production defect only):
+For a pre-flight failure needing a fix, a post-cut CI failure admitted by
+Branch B below, or an explicit Owner-approved release addition or CI-unblocking
+test/shard stabilization fix:
 
 1. Acquire a separate pooled fix worktree on `impl/develop/<fix>` based on
    freshly fetched `origin/develop`. Delegate implementation to
@@ -165,13 +160,14 @@ Branch B below (confirmed production defect only):
    SHA`, `review report path`, `verification summary`. The launching Lead
    lands it if Main Lead, otherwise forwards it to Main Lead and relays the
    confirmation on this same sublead handle. Keep the release checkout.
-3. Once Main Lead confirms the fix landed on `develop`, fetch and cherry-pick
-   only the confirmed, independently reviewed minimal fix commits onto the
-   frozen `release/<version>`. Record the new `<release-head>`, rerun affected
-   Pre-flight checks, push the release branch and re-verify exact-SHA CI.
-   Before freezing, instead revalidate the cut and repeat Pre-flight step 4.
-   Any previous Final Gate approval is void. Never merge into `develop`
-   yourself or merge moving `develop` into the frozen release.
+3. Once Main Lead confirms the approved fix or addition landed on `develop`,
+   fetch and cherry-pick only the confirmed, independently reviewed commits in
+   that approved scope onto `release/<version>`. Record the new
+   `<release-head>`, rerun affected Pre-flight checks, push the release branch
+   and re-verify exact-SHA CI. Before freezing, instead revalidate the cut and
+   repeat Pre-flight step 4. Any previous Final Gate approval is void. Never
+   merge into `develop` yourself or merge moving `develop` into the frozen
+   release.
 
 ## Pre-Final-Gate CI
 
@@ -276,13 +272,15 @@ time** (i.e., targeted preflight verification + push + GHA CI run execution
        (`io.Discard`) test server recorded completion, or because a subsequent
        run cannot retroactively observe an earlier aborted request.
      - **Branch A — Test-only / Fixture-only / CI-harness-only (DEFAULT PRIORITY
-       PATH): STOP IMMEDIATELY. Do NOT cherry-pick test fixes onto
+       PATH): STOP IMMEDIATELY. Do NOT autonomously cherry-pick test fixes onto
        `release/<version>` and do NOT launch another CI rerun.** Escalate
        straight to Final Gate with the `explore:xlarge` report attached for
        explicit Owner approval to ship via `force_skip_ci_gate=true`
-       (NEVER auto-bypass Final Gate). Route worthwhile test/fixture/budget
-       hygiene fixes strictly to `develop` separately; they never hold the
-       release hostage.
+       (NEVER auto-bypass Final Gate). A CI-unblocking test/shard stabilization
+       fix may be cherry-picked onto `release/<version>` only on explicit Owner
+       instruction, after it lands on `develop` and receives independent review;
+       routine test/fixture/budget hygiene stays strictly on `develop`; they
+       never hold the release hostage.
      - **Branch B — Confirmed Production Defect ONLY:** only when
        `explore:xlarge` identifies a genuine shipped production binary/runtime
        defect (or an unexplained crash/panic/assertion failure in non-test
