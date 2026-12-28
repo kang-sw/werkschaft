@@ -1,7 +1,8 @@
 {
  "what": "Tiles that workers of the TypeScript land light would fetch, on the whole of one real place. Counts only, no times.",
- "command": "cd agents-plugin-tool/frontend && nice -n 10 taskset -c 0-3 node land-light-trial/tile-trace.mjs ../../tt.run land-light-trial/tile-counts.json",
+ "command": "cd agents-plugin-tool/frontend && nice -n 10 node --max-old-space-size=2048 land-light-trial/tile-trace.mjs --no-native <root> land-light-trial/tile-counts.json",
  "node": "v25.9.0",
+ "host": "darwin arm64",
  "options": {
   "place": "ywtown",
   "heights": [2304, 1248],
@@ -12,6 +13,9 @@
   "payloadBytes": { "sun": 40460, "gather": 58956 },
   "slotBytes": 65536,
   "slots": [24, 48, 64, 96, 130],
+  "batchReceivers": 1024,
+  "receiverBytes": 128,
+  "stripRows": 16,
   "levelOrder": { "sun": [3, 2, 1, 0], "gather": [0, 1, 2, 3] },
   "sourceCacheEntries": 32768
  },
@@ -26,6 +30,12 @@
   "Gather starts when the sun of all bands is done, because tiles hold the finished sun. All sources of bounce light come from sourceAt(), none from levelSources().",
   "A block without any cell to gather is left out without a fetch: its helper saw the work bits in the sun phase (work.emptyBlocks, all levels).",
   "Not counted: preparation, sending back the sun and the bytes of a band, the first message, the last step that fills cells without own light from the level before (not split, not committed yet), headers of messages.",
+  "Direction by direction (gateByDirection, bandsByDirection, layoutsByDirection): the sun and the blocks stay as they are. In a block all anchors go first, those of the row past the band included, then the checks of fit, then the cells that fit no anchor. Walks go in batches of at most batchReceivers: one batch of up to 1,024 anchors, and one to three of the other cells.",
+  "In a batch the direction is outermost, then the distance step (the n-th sample of each walk), then the walks still going, grouped by the tile of that sample. Groups go in the order they come up, walks in a group too. Each walk keeps its own sums and does the same arithmetic in the same order, so all bytes stay equal.",
+  "receiverBytes is an estimate of what a solver would hold for each walk of a batch, not measured. Not counted: that memory, the lists of the groups and the work to group. The tiles of levels asked again because of a missing height do not take part in the grouping, but their uses are counted.",
+  "work.distanceSteps: distance steps of all batches and directions. work.tileGroups: groups of all distance steps. sourcesRebuilt differs between the orders, because the cache of sources is asked in another order.",
+  "summary: gather only, all levels together. unique is the first use in the phase, PerUnique is fetched / unique.",
+  "strips: band 0-624 only, 39 strips of 16 rows from the top, lists by level in work. Each step counts for the row of the cell that is worked on, not for the time it is done, so the steps are exact and the same in both orders. tiles: different tiles used by the cells of a strip, over all levels read, with the tile of each cell looked at.",
   "Whole-place counts read whole packed levels and note addresses only. Results of every band are compared with the run without a split all the same."
  ],
  "gate": {
@@ -168,11 +178,178 @@
    }
   ]
  },
- "referenceAgainstNative": [
-  { "level": 0, "compared": 809190, "differing": 0, "most": 0 },
-  { "level": 1, "compared": 2716550, "differing": 0, "most": 0 },
-  { "level": 2, "compared": 1764066, "differing": 0, "most": 0 },
-  { "level": 3, "compared": 2687760, "differing": 0, "most": 0 }
+ "gateByDirection": {
+  "differing": 0,
+  "bytes": 184320,
+  "sunValues": 36864,
+  "cellsWithOwnGather": 29505,
+  "nonZeroBytes": 147391,
+  "cuts": [
+   {
+    "name": "real place",
+    "bands": [
+     {
+      "rows": [304, 312],
+      "compared": { "cells": 9216, "sunValues": 9216, "bytes": 46080, "gatheredCells": 7308, "sunCells": 7308, "nonZeroBytes": 36487, "differing": 0 },
+      "sun": {
+       "steps": 548574,
+       "extraRowSteps": 38421,
+       "coarserSteps": 43847,
+       "gapSteps": 0,
+       "stepsByLevelRead": [0, 52, 43795, 504727],
+       "gapStepsByLevelRead": [0, 0, 0, 0],
+       "unique": 88,
+       "fetched": 88,
+       "bytes": 3560480,
+       "reads": { "heights": 2294644, "heightsInRim": 19877, "validBits": 0, "validBitsInRim": 0, "missing": 0, "flags": 13824, "flagsInRim": 136, "sun": 0, "sunInRim": 0 },
+       "work": { "walked": 7787, "extraRowWalked": 576 }
+      },
+      "gather": {
+       "steps": 578978,
+       "extraRowSteps": 99332,
+       "coarserSteps": 71973,
+       "gapSteps": 0,
+       "stepsByLevelRead": [10928, 15698, 45347, 507005],
+       "gapStepsByLevelRead": [0, 0, 0, 0],
+       "unique": 388,
+       "fetched": 8113,
+       "bytes": 478310028,
+       "reads": { "heights": 2884198, "heightsInRim": 23974, "validBits": 0, "validBitsInRim": 0, "missing": 0, "flags": 106877, "flagsInRim": 128, "sun": 322697, "sunInRim": 1090 },
+       "work": { "anchors": 1825, "fitted": 5068, "walked": 415, "extraRowAnchors": 462, "emptyBlocks": 2, "sourcesRebuilt": 153278, "batches": 30, "receivers": 2702, "largestBatch": 160, "distanceSteps": 6658, "tileGroups": 22360 }
+      }
+     },
+     {
+      "rows": [312, 320],
+      "compared": { "cells": 9216, "sunValues": 9216, "bytes": 46080, "gatheredCells": 7450, "sunCells": 7450, "nonZeroBytes": 37236, "differing": 0 },
+      "sun": {
+       "steps": 583414,
+       "extraRowSteps": 40057,
+       "coarserSteps": 44998,
+       "gapSteps": 0,
+       "stepsByLevelRead": [0, 45, 44953, 538416],
+       "gapStepsByLevelRead": [0, 0, 0, 0],
+       "unique": 88,
+       "fetched": 157,
+       "bytes": 6352220,
+       "reads": { "heights": 2435292, "heightsInRim": 40383, "validBits": 0, "validBitsInRim": 0, "missing": 0, "flags": 13824, "flagsInRim": 1271, "sun": 0, "sunInRim": 0 },
+       "work": { "walked": 7894, "extraRowWalked": 576 }
+      },
+      "gather": {
+       "steps": 604779,
+       "extraRowSteps": 101166,
+       "coarserSteps": 75629,
+       "gapSteps": 0,
+       "stepsByLevelRead": [10871, 16028, 48730, 529150],
+       "gapStepsByLevelRead": [0, 0, 0, 0],
+       "unique": 388,
+       "fetched": 14072,
+       "bytes": 829628832,
+       "reads": { "heights": 3019311, "heightsInRim": 81321, "validBits": 0, "validBitsInRim": 0, "missing": 0, "flags": 111675, "flagsInRim": 1136, "sun": 340603, "sunInRim": 1180 },
+       "work": { "anchors": 1860, "fitted": 5099, "walked": 491, "extraRowAnchors": 471, "emptyBlocks": 4, "sourcesRebuilt": 161464, "batches": 58, "receivers": 2822, "largestBatch": 128, "distanceSteps": 12857, "tileGroups": 39734 }
+      }
+     }
+    ]
+   },
+   {
+    "name": "with missing heights",
+    "bands": [
+     {
+      "rows": [304, 312],
+      "compared": { "cells": 9216, "sunValues": 9216, "bytes": 46080, "gatheredCells": 7303, "sunCells": 7303, "nonZeroBytes": 36462, "differing": 0 },
+      "sun": {
+       "steps": 548520,
+       "extraRowSteps": 38314,
+       "coarserSteps": 44443,
+       "gapSteps": 682,
+       "stepsByLevelRead": [0, 345, 44098, 504077],
+       "gapStepsByLevelRead": [0, 293, 389, 0],
+       "unique": 91,
+       "fetched": 91,
+       "bytes": 3681860,
+       "reads": { "heights": 2294363, "heightsInRim": 20055, "validBits": 41104, "validBitsInRim": 358, "missing": 1574, "flags": 13824, "flagsInRim": 136, "sun": 0, "sunInRim": 0 },
+       "work": { "walked": 7782, "extraRowWalked": 575 }
+      },
+      "gather": {
+       "steps": 578675,
+       "extraRowSteps": 99153,
+       "coarserSteps": 72042,
+       "gapSteps": 128,
+       "stepsByLevelRead": [10918, 15734, 45390, 506633],
+       "gapStepsByLevelRead": [0, 44, 84, 0],
+       "unique": 391,
+       "fetched": 8150,
+       "bytes": 480491400,
+       "reads": { "heights": 2882055, "heightsInRim": 23824, "validBits": 297, "validBitsInRim": 25, "missing": 297, "flags": 106769, "flagsInRim": 128, "sun": 322427, "sunInRim": 1090 },
+       "work": { "anchors": 1824, "fitted": 5064, "walked": 415, "extraRowAnchors": 461, "emptyBlocks": 2, "sourcesRebuilt": 153143, "batches": 30, "receivers": 2700, "largestBatch": 160, "distanceSteps": 6658, "tileGroups": 22358 }
+      }
+     },
+     {
+      "rows": [312, 320],
+      "compared": { "cells": 9216, "sunValues": 9216, "bytes": 46080, "gatheredCells": 7444, "sunCells": 7444, "nonZeroBytes": 37206, "differing": 0 },
+      "sun": {
+       "steps": 582802,
+       "extraRowSteps": 39896,
+       "coarserSteps": 45330,
+       "gapSteps": 433,
+       "stepsByLevelRead": [0, 251, 45079, 537472],
+       "gapStepsByLevelRead": [0, 206, 227, 0],
+       "unique": 91,
+       "fetched": 160,
+       "bytes": 6473600,
+       "reads": { "heights": 2432775, "heightsInRim": 40476, "validBits": 40441, "validBitsInRim": 1139, "missing": 1073, "flags": 13824, "flagsInRim": 1271, "sun": 0, "sunInRim": 0 },
+       "work": { "walked": 7888, "extraRowWalked": 575 }
+      },
+      "gather": {
+       "steps": 604780,
+       "extraRowSteps": 100972,
+       "coarserSteps": 75814,
+       "gapSteps": 216,
+       "stepsByLevelRead": [10863, 16121, 48830, 528966],
+       "gapStepsByLevelRead": [0, 96, 120, 0],
+       "unique": 391,
+       "fetched": 14210,
+       "bytes": 837764760,
+       "reads": { "heights": 3018346, "heightsInRim": 81056, "validBits": 592, "validBitsInRim": 58, "missing": 592, "flags": 111593, "flagsInRim": 1136, "sun": 340404, "sunInRim": 1180 },
+       "work": { "anchors": 1859, "fitted": 5093, "walked": 492, "extraRowAnchors": 470, "emptyBlocks": 4, "sourcesRebuilt": 161367, "batches": 59, "receivers": 2821, "largestBatch": 128, "distanceSteps": 13069, "tileGroups": 39916 }
+      }
+     }
+    ],
+    "holes": { "column": 192, "missing": [0, 0, 48, 23] }
+   }
+  ]
+ },
+ "referenceAgainstNative": "Omitted in this run (--no-native), the native files were not on this host. Before, at commit 4c117bc17a on linux x64, the run without a split was equal to native in all 7,977,566 compared bytes.",
+ "summary": [
+  { "rows": [0, 624], "slots": 24, "unique": 666, "fetchedByCell": 17118299, "byCellPerUnique": 25703.152, "fetchedByDirection": 169507, "byDirectionPerUnique": 254.515 },
+  { "rows": [0, 624], "slots": 48, "unique": 666, "fetchedByCell": 12800018, "byCellPerUnique": 19219.246, "fetchedByDirection": 145451, "byDirectionPerUnique": 218.395 },
+  { "rows": [0, 624], "slots": 64, "unique": 666, "fetchedByCell": 10169472, "byCellPerUnique": 15269.477, "fetchedByDirection": 130407, "byDirectionPerUnique": 195.806 },
+  { "rows": [0, 624], "slots": 96, "unique": 666, "fetchedByCell": 6816767, "byCellPerUnique": 10235.386, "fetchedByDirection": 114069, "byDirectionPerUnique": 171.275 },
+  { "rows": [0, 624], "slots": 130, "unique": 666, "fetchedByCell": 2312818, "byCellPerUnique": 3472.7, "fetchedByDirection": 110533, "byDirectionPerUnique": 165.965 },
+  { "rows": [0, 312], "slots": 24, "unique": 640, "fetchedByCell": 4665162, "byCellPerUnique": 7289.316, "fetchedByDirection": 50659, "byDirectionPerUnique": 79.155 },
+  { "rows": [0, 312], "slots": 48, "unique": 640, "fetchedByCell": 3341389, "byCellPerUnique": 5220.92, "fetchedByDirection": 45459, "byDirectionPerUnique": 71.03 },
+  { "rows": [0, 312], "slots": 64, "unique": 640, "fetchedByCell": 2590082, "byCellPerUnique": 4047.003, "fetchedByDirection": 39697, "byDirectionPerUnique": 62.027 },
+  { "rows": [0, 312], "slots": 96, "unique": 640, "fetchedByCell": 1785845, "byCellPerUnique": 2790.383, "fetchedByDirection": 33471, "byDirectionPerUnique": 52.298 },
+  { "rows": [0, 312], "slots": 130, "unique": 640, "fetchedByCell": 639093, "byCellPerUnique": 998.583, "fetchedByDirection": 31946, "byDirectionPerUnique": 49.916 },
+  { "rows": [312, 624], "slots": 24, "unique": 633, "fetchedByCell": 12491138, "byCellPerUnique": 19733.235, "fetchedByDirection": 128826, "byDirectionPerUnique": 203.517 },
+  { "rows": [312, 624], "slots": 48, "unique": 633, "fetchedByCell": 9491888, "byCellPerUnique": 14995.084, "fetchedByDirection": 108942, "byDirectionPerUnique": 172.104 },
+  { "rows": [312, 624], "slots": 64, "unique": 633, "fetchedByCell": 7607836, "byCellPerUnique": 12018.698, "fetchedByDirection": 99042, "byDirectionPerUnique": 156.464 },
+  { "rows": [312, 624], "slots": 96, "unique": 633, "fetchedByCell": 5053660, "byCellPerUnique": 7983.665, "fetchedByDirection": 88407, "byDirectionPerUnique": 139.664 },
+  { "rows": [312, 624], "slots": 130, "unique": 633, "fetchedByCell": 1680904, "byCellPerUnique": 2655.457, "fetchedByDirection": 86042, "byDirectionPerUnique": 135.927 },
+  { "rows": [0, 208], "slots": 24, "unique": 583, "fetchedByCell": 2385979, "byCellPerUnique": 4092.588, "fetchedByDirection": 32475, "byDirectionPerUnique": 55.703 },
+  { "rows": [0, 208], "slots": 48, "unique": 583, "fetchedByCell": 1542411, "byCellPerUnique": 2645.645, "fetchedByDirection": 29154, "byDirectionPerUnique": 50.007 },
+  { "rows": [0, 208], "slots": 64, "unique": 583, "fetchedByCell": 1157457, "byCellPerUnique": 1985.346, "fetchedByDirection": 24760, "byDirectionPerUnique": 42.47 },
+  { "rows": [0, 208], "slots": 96, "unique": 583, "fetchedByCell": 640418, "byCellPerUnique": 1098.487, "fetchedByDirection": 21119, "byDirectionPerUnique": 36.225 },
+  { "rows": [0, 208], "slots": 130, "unique": 583, "fetchedByCell": 238268, "byCellPerUnique": 408.693, "fetchedByDirection": 19600, "byDirectionPerUnique": 33.619 },
+  { "rows": [208, 416], "slots": 24, "unique": 652, "fetchedByCell": 6100539, "byCellPerUnique": 9356.655, "fetchedByDirection": 69415, "byDirectionPerUnique": 106.465 },
+  { "rows": [208, 416], "slots": 48, "unique": 652, "fetchedByCell": 4820692, "byCellPerUnique": 7393.699, "fetchedByDirection": 60835, "byDirectionPerUnique": 93.305 },
+  { "rows": [208, 416], "slots": 64, "unique": 652, "fetchedByCell": 3911638, "byCellPerUnique": 5999.445, "fetchedByDirection": 56250, "byDirectionPerUnique": 86.273 },
+  { "rows": [208, 416], "slots": 96, "unique": 652, "fetchedByCell": 2823609, "byCellPerUnique": 4330.689, "fetchedByDirection": 47708, "byDirectionPerUnique": 73.172 },
+  { "rows": [208, 416], "slots": 130, "unique": 652, "fetchedByCell": 956003, "byCellPerUnique": 1466.262, "fetchedByDirection": 46348, "byDirectionPerUnique": 71.086 },
+  { "rows": [416, 624], "slots": 24, "unique": 610, "fetchedByCell": 8728066, "byCellPerUnique": 14308.305, "fetchedByDirection": 91248, "byDirectionPerUnique": 149.587 },
+  { "rows": [416, 624], "slots": 48, "unique": 610, "fetchedByCell": 6514807, "byCellPerUnique": 10680.011, "fetchedByDirection": 76727, "byDirectionPerUnique": 125.782 },
+  { "rows": [416, 624], "slots": 64, "unique": 610, "fetchedByCell": 5165454, "byCellPerUnique": 8467.957, "fetchedByDirection": 69463, "byDirectionPerUnique": 113.874 },
+  { "rows": [416, 624], "slots": 96, "unique": 610, "fetchedByCell": 3398226, "byCellPerUnique": 5570.862, "fetchedByDirection": 63369, "byDirectionPerUnique": 103.884 },
+  { "rows": [416, 624], "slots": 130, "unique": 610, "fetchedByCell": 1131887, "byCellPerUnique": 1855.552, "fetchedByDirection": 61922, "byDirectionPerUnique": 101.511 }
  ],
  "bands": {
   "0-624": {
@@ -414,6 +591,182 @@
     "misses": { "24": [79, 1249831, 3164027, 4314129], "48": [48, 132478, 2152616, 4229665], "64": [48, 17280, 1582272, 3565854], "96": [48, 659, 436168, 2961351], "130": [48, 616, 159079, 972144] },
     "work": { "anchors": 181450, "fitted": 443634, "walked": 100587, "extraRowAnchors": 0, "emptyBlocks": 59, "sourcesRebuilt": 3487402 }
    }
+  }
+ },
+ "bandsByDirection": {
+  "0-624": {
+   "rows": [0, 624],
+   "compared": { "sunValues": [718848, 718848, 718848, 718848], "bytes": [3594240, 3594240, 3594240, 3594240], "gatheredCells": [161838, 522828, 327944, 537552], "differing": [0, 0, 0, 0] },
+   "gather": {
+    "steps": [18305905, 44075841, 21083630, 33383305],
+    "extraRowSteps": [0, 0, 0, 0],
+    "coarserSteps": [0, 2457489, 2189800, 5432459],
+    "gapSteps": [0, 0, 0, 0],
+    "stepsByLevelRead": [
+     [18305905, 0, 0, 0],
+     [2457489, 41618352, 0, 0],
+     [75517, 2114283, 18893830, 0],
+     [516350, 1056801, 3859308, 27950846]
+    ],
+    "cellVisits": [262144, 621312, 445312, 588416],
+    "tileSwitches": [82880, 256417, 197714, 296893],
+    "tilesUsed": [126, 228, 333, 419],
+    "unique": [126, 180, 180, 180],
+    "misses": { "24": [449, 25166, 49258, 94634], "48": [351, 21492, 40045, 83563], "64": [189, 13625, 38137, 78456], "96": [128, 1696, 37404, 74841], "130": [126, 1518, 34880, 74009] },
+    "work": { "anchors": 387262, "fitted": 893436, "walked": 269464, "extraRowAnchors": 0, "emptyBlocks": 239, "sourcesRebuilt": 7639104, "batches": 1069, "receivers": 656726, "largestBatch": 1024, "distanceSteps": 207987, "tileGroups": 853795 }
+   }
+  },
+  "0-312": {
+   "rows": [0, 312],
+   "compared": { "sunValues": [359424, 359424, 359424, 359424], "bytes": [1797120, 1797120, 1797120, 1797120], "gatheredCells": [89220, 186799, 28098, 189938], "differing": [0, 0, 0, 0] },
+   "gather": {
+    "steps": [10086353, 15609914, 1740959, 11557095],
+    "extraRowSteps": [44905, 51880, 17130, 99332],
+    "coarserSteps": [0, 597094, 149315, 1513169],
+    "gapSteps": [0, 0, 0, 0],
+    "stepsByLevelRead": [
+     [10086353, 0, 0, 0],
+     [597094, 15012820, 0, 0],
+     [37612, 111703, 1591644, 0],
+     [238879, 418257, 856033, 10043926]
+    ],
+    "cellVisits": [158848, 264960, 100064, 230400],
+    "tileSwitches": [46550, 99074, 28579, 103903],
+    "tilesUsed": [105, 206, 273, 389],
+    "unique": [105, 175, 180, 180],
+    "misses": { "24": [277, 10253, 7883, 32246], "48": [244, 8922, 6691, 29602], "64": [153, 5425, 6509, 27610], "96": [107, 788, 6291, 26285], "130": [105, 687, 5241, 25913] },
+    "work": { "anchors": 123364, "fitted": 266845, "walked": 103846, "extraRowAnchors": 1171, "emptyBlocks": 171, "sourcesRebuilt": 2602781, "batches": 424, "receivers": 228381, "largestBatch": 1024, "distanceSteps": 80098, "tileGroups": 289508 }
+   }
+  },
+  "312-624": {
+   "rows": [312, 624],
+   "compared": { "sunValues": [359424, 359424, 359424, 359424], "bytes": [1797120, 1797120, 1797120, 1797120], "gatheredCells": [72618, 336029, 299846, 347614], "differing": [0, 0, 0, 0] },
+   "gather": {
+    "steps": [8264457, 28517807, 19359801, 21925542],
+    "extraRowSteps": [0, 0, 0, 0],
+    "coarserSteps": [0, 1862782, 2041336, 3931785],
+    "gapSteps": [0, 0, 0, 0],
+    "stepsByLevelRead": [
+     [8264457, 0, 0, 0],
+     [1862782, 26655025, 0, 0],
+     [37983, 2003353, 17318465, 0],
+     [279314, 641253, 3011218, 17993757]
+    ],
+    "cellVisits": [102784, 355840, 345408, 358528],
+    "tileSwitches": [42022, 165823, 172412, 211639],
+    "tilesUsed": [73, 220, 332, 419],
+    "unique": [73, 194, 185, 181],
+    "misses": { "24": [221, 16177, 42495, 69933], "48": [153, 13715, 34426, 60648], "64": [73, 8914, 32683, 57372], "96": [73, 1080, 32156, 55098], "130": [73, 1017, 30328, 54624] },
+    "work": { "anchors": 263898, "fitted": 626591, "walked": 165618, "extraRowAnchors": 0, "emptyBlocks": 99, "sourcesRebuilt": 5120391, "batches": 723, "receivers": 429516, "largestBatch": 1024, "distanceSteps": 143019, "tileGroups": 604141 }
+   }
+  },
+  "0-208": {
+   "rows": [0, 208],
+   "compared": { "sunValues": [239616, 239616, 239616, 239616], "bytes": [1198080, 1198080, 1198080, 1198080], "gatheredCells": [35250, 112518, 14660, 106068], "differing": [0, 0, 0, 0] },
+   "gather": {
+    "steps": [3987082, 9693258, 984290, 6034494],
+    "extraRowSteps": [26187, 69481, 8737, 73858],
+    "coarserSteps": [0, 359000, 109055, 842055],
+    "gapSteps": [0, 0, 0, 0],
+    "stepsByLevelRead": [
+     [3987082, 0, 0, 0],
+     [359000, 9334258, 0, 0],
+     [28085, 80970, 875235, 0],
+     [127493, 260360, 454202, 5192439]
+    ],
+    "cellVisits": [90880, 179136, 61568, 127616],
+    "tileSwitches": [23903, 73164, 19126, 62631],
+    "tilesUsed": [75, 174, 247, 371],
+    "unique": [75, 148, 180, 180],
+    "misses": { "24": [173, 7661, 5321, 19320], "48": [159, 6590, 4623, 17782], "64": [75, 3412, 4506, 16767], "96": [75, 551, 4370, 16123], "130": [75, 457, 3312, 15756] },
+    "work": { "anchors": 66982, "fitted": 149068, "walked": 52446, "extraRowAnchors": 984, "emptyBlocks": 148, "sourcesRebuilt": 1489109, "batches": 296, "receivers": 120412, "largestBatch": 1024, "distanceSteps": 56112, "tileGroups": 188131 }
+   }
+  },
+  "208-416": {
+   "rows": [208, 416],
+   "compared": { "sunValues": [239616, 239616, 239616, 239616], "bytes": [1198080, 1198080, 1198080, 1198080], "gatheredCells": [110068, 170694, 83365, 191868], "differing": [0, 0, 0, 0] },
+   "gather": {
+    "steps": [12500547, 13885619, 5297828, 12565544],
+    "extraRowSteps": [28531, 97912, 90066, 123947],
+    "coarserSteps": [0, 486159, 283610, 1605770],
+    "gapSteps": [0, 0, 0, 0],
+    "stepsByLevelRead": [
+     [12500547, 0, 0, 0],
+     [486159, 13399460, 0, 0],
+     [32652, 250958, 5014218, 0],
+     [242486, 345767, 1017517, 10959774]
+    ],
+    "cellVisits": [131328, 203584, 142656, 219968],
+    "tileSwitches": [54230, 89492, 64946, 125361],
+    "tilesUsed": [103, 215, 299, 402],
+    "unique": [103, 189, 180, 180],
+    "misses": { "24": [280, 9923, 18277, 40935], "48": [238, 9176, 14754, 36667], "64": [139, 7375, 14382, 34354], "96": [103, 845, 13961, 32799], "130": [103, 779, 12886, 32580] },
+    "work": { "anchors": 138830, "fitted": 300734, "walked": 116431, "extraRowAnchors": 1820, "emptyBlocks": 77, "sourcesRebuilt": 2930753, "batches": 461, "receivers": 257081, "largestBatch": 1024, "distanceSteps": 88610, "tileGroups": 343792 }
+   }
+  },
+  "416-624": {
+   "rows": [416, 624],
+   "compared": { "sunValues": [239616, 239616, 239616, 239616], "bytes": [1198080, 1198080, 1198080, 1198080], "gatheredCells": [16520, 239616, 229919, 239616], "differing": [0, 0, 0, 0] },
+   "gather": {
+    "steps": [1872994, 20664357, 14900315, 14981072],
+    "extraRowSteps": [0, 0, 0, 0],
+    "coarserSteps": [0, 1617640, 1802999, 3012427],
+    "gapSteps": [0, 0, 0, 0],
+    "stepsByLevelRead": [
+     [1872994, 0, 0, 0],
+     [1617640, 19046717, 0, 0],
+     [15284, 1787715, 13097316, 0],
+     [150208, 456447, 2405772, 11968645]
+    ],
+    "cellVisits": [40448, 239616, 237632, 239616],
+    "tileSwitches": [11752, 116078, 134679, 143521],
+    "tilesUsed": [48, 198, 332, 419],
+    "unique": [48, 180, 201, 181],
+    "misses": { "24": [78, 10768, 32781, 47621], "48": [48, 8773, 26802, 41104], "64": [48, 4943, 25448, 39024], "96": [48, 658, 25075, 37588], "130": [48, 618, 24051, 37205] },
+    "work": { "anchors": 181450, "fitted": 443634, "walked": 100587, "extraRowAnchors": 0, "emptyBlocks": 59, "sourcesRebuilt": 3493433, "batches": 481, "receivers": 282037, "largestBatch": 1024, "distanceSteps": 96546, "tileGroups": 413758 }
+   }
+  }
+ },
+ "strips": {
+  "sun": {
+   "steps": [
+    [147885, 145816, 145517, 150066, 149507, 149009, 171087, 244806, 315382, 317322, 322893, 322752, 312231, 302545, 304672, 298575, 420306, 446062, 427785, 414874, 395505, 390421, 383327, 364264, 339290, 331718, 312619, 285825, 264618, 191683, 155985, 158313, 161139, 163471, 162787, 163276, 163719, 159011, 107445],
+    [209899, 222435, 245744, 311497, 449270, 551019, 627714, 705050, 816270, 798324, 778759, 802291, 817966, 808037, 822623, 879625, 880316, 882152, 832497, 894786, 908785, 851939, 867344, 848618, 826855, 845252, 875138, 926496, 920037, 846353, 795680, 779160, 836959, 844229, 866854, 855656, 856648, 832156, 823165],
+    [347453, 338062, 326119, 342139, 352288, 397947, 457022, 472348, 490134, 516218, 552838, 622194, 665053, 698622, 662562, 666027, 679620, 697917, 722731, 734291, 738904, 754354, 710923, 705275, 776108, 850216, 897337, 935074, 996939, 1012849, 1011255, 959041, 1024424, 1060760, 1104440, 1161724, 1074055, 1161719, 1138768],
+    [449894, 433786, 466131, 461623, 476237, 541041, 522210, 543019, 655356, 694505, 719165, 747326, 789618, 817065, 835948, 848271, 886600, 915804, 953506, 1053510, 1157020, 1143946, 1202784, 1320160, 1305537, 1237365, 1210289, 1183082, 1171348, 1139065, 1159850, 1168384, 1141700, 1107726, 1111740, 1162436, 1119688, 1123834, 1172617]
+   ],
+   "tiles": [
+    [18, 18, 29, 36, 18, 18, 31, 36, 18, 18, 34, 36, 18, 18, 30, 36, 18, 18, 31, 36, 18, 18, 33, 36, 18, 18, 33, 36, 18, 18, 36, 36, 18, 18, 36, 36, 18, 18, 18],
+    [35, 38, 38, 38, 33, 37, 38, 38, 34, 39, 40, 40, 38, 38, 38, 38, 36, 37, 38, 38, 34, 38, 40, 40, 37, 38, 38, 38, 33, 37, 38, 38, 35, 38, 40, 45, 27, 26, 25],
+    [40, 49, 55, 56, 45, 53, 55, 56, 45, 53, 55, 56, 51, 55, 56, 57, 52, 53, 56, 57, 54, 55, 56, 57, 53, 53, 59, 59, 54, 55, 56, 64, 46, 46, 54, 57, 39, 40, 40],
+    [68, 75, 79, 86, 70, 77, 83, 89, 74, 77, 84, 88, 71, 80, 87, 89, 74, 83, 86, 89, 76, 83, 87, 90, 76, 79, 79, 81, 64, 71, 73, 77, 59, 59, 62, 63, 43, 53, 52]
+   ],
+   "tilesSharedWithStripBefore": [
+    [0, 18, 18, 29, 18, 18, 18, 31, 18, 18, 18, 34, 18, 18, 18, 30, 18, 18, 18, 31, 18, 18, 18, 33, 18, 18, 18, 33, 18, 18, 18, 36, 18, 18, 18, 36, 18, 18, 18],
+    [0, 34, 37, 38, 20, 33, 37, 38, 20, 34, 39, 40, 22, 37, 37, 38, 20, 36, 37, 38, 20, 34, 38, 40, 22, 36, 37, 38, 20, 33, 37, 38, 20, 35, 38, 40, 27, 26, 25],
+    [0, 40, 49, 54, 38, 45, 53, 55, 38, 44, 53, 54, 38, 51, 54, 56, 39, 51, 53, 55, 39, 54, 54, 56, 39, 52, 53, 57, 40, 53, 55, 56, 46, 45, 46, 53, 39, 39, 39],
+    [0, 67, 74, 79, 66, 69, 76, 83, 71, 73, 76, 84, 69, 69, 80, 87, 71, 73, 82, 86, 69, 74, 83, 87, 71, 75, 78, 79, 62, 62, 71, 73, 59, 58, 58, 62, 43, 42, 52]
+   ]
+  },
+  "gather": {
+   "steps": [
+    [0, 0, 0, 0, 3053, 0, 75542, 391578, 687368, 714643, 710692, 678698, 699321, 668883, 631079, 616057, 1157876, 1231364, 1192527, 1151486, 1108404, 1052138, 1013102, 964886, 882892, 801322, 708120, 570905, 436979, 156990, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 54422, 141638, 232226, 463724, 755678, 902784, 1117923, 1257784, 1199041, 1213174, 1151125, 1134258, 1069536, 1039749, 1001595, 921498, 806894, 725518, 732656, 746805, 718865, 1386556, 1518106, 1537260, 1582669, 1602470, 1590078, 1610044, 1636920, 1671214, 1611454, 1531235, 1616931, 1600724, 1533684, 1525528, 1509798, 1624277],
+    [190478, 140488, 6177, 4017, 13657, 46383, 57357, 75095, 65629, 87539, 97645, 114012, 77076, 93752, 89029, 96958, 101512, 129054, 159192, 166058, 182547, 708905, 732972, 789846, 993575, 964362, 1010242, 1096417, 1207195, 1195857, 1185877, 1193723, 1167398, 1142231, 1190319, 1177340, 1081093, 1081814, 1170809],
+    [354558, 362090, 368944, 371754, 377717, 382747, 388307, 417464, 475628, 527319, 586559, 636217, 711332, 765488, 759101, 806925, 869311, 900992, 915664, 983259, 1068663, 1071944, 1083881, 1102314, 1058713, 1055342, 1088003, 1125176, 1130921, 1116960, 1146449, 1145292, 1202206, 1174942, 1153247, 1171729, 1199055, 1180732, 1146360]
+   ],
+   "tiles": [
+    [0, 0, 0, 10, 19, 10, 36, 47, 54, 62, 59, 54, 53, 59, 58, 54, 58, 63, 65, 53, 52, 61, 57, 46, 44, 50, 46, 37, 30, 27, 6, 6, 0, 0, 0, 0, 0, 0, 0],
+    [6, 59, 63, 91, 102, 136, 142, 150, 154, 166, 169, 170, 169, 185, 186, 185, 189, 196, 199, 195, 198, 197, 206, 194, 187, 186, 188, 178, 170, 168, 176, 161, 156, 156, 156, 141, 136, 136, 137],
+    [192, 189, 118, 103, 174, 189, 206, 223, 219, 221, 235, 231, 228, 230, 244, 259, 261, 262, 267, 271, 279, 287, 285, 287, 295, 298, 299, 311, 321, 320, 319, 318, 318, 321, 319, 312, 314, 314, 314],
+    [327, 325, 329, 333, 334, 336, 344, 351, 350, 355, 368, 369, 370, 375, 375, 379, 382, 384, 384, 389, 387, 388, 393, 396, 396, 398, 401, 404, 400, 400, 397, 401, 401, 402, 403, 402, 403, 410, 416]
+   ],
+   "tilesSharedWithStripBefore": [
+    [0, 0, 0, 0, 10, 10, 10, 36, 44, 52, 59, 51, 52, 51, 54, 51, 52, 53, 63, 52, 51, 51, 57, 46, 44, 42, 46, 37, 30, 25, 6, 6, 0, 0, 0, 0, 0, 0, 0],
+    [0, 6, 59, 63, 91, 102, 136, 142, 150, 154, 166, 169, 168, 169, 184, 185, 185, 187, 193, 193, 192, 194, 197, 194, 187, 186, 186, 178, 169, 168, 168, 161, 156, 156, 156, 141, 136, 136, 135],
+    [0, 187, 118, 87, 100, 167, 185, 205, 213, 211, 219, 229, 218, 220, 225, 244, 259, 260, 262, 265, 269, 279, 285, 284, 287, 295, 296, 298, 311, 319, 319, 317, 317, 317, 313, 312, 312, 312, 313],
+    [0, 321, 322, 323, 326, 328, 332, 342, 343, 350, 354, 367, 368, 370, 373, 375, 379, 381, 382, 383, 387, 382, 387, 393, 395, 395, 397, 401, 400, 399, 397, 397, 400, 399, 401, 402, 402, 402, 410]
+   ]
   }
  },
  "layouts": [
@@ -992,6 +1345,376 @@
    ]
   }
  ],
+ "layoutsByDirection": [
+  {
+   "name": "W2: primary fills 64 slots itself, helper 96",
+   "workers": [
+    {
+     "role": "primary",
+     "rows": [0, 312],
+     "slots": 64,
+     "gather": {
+      "steps": 38994321,
+      "fetched": 39697,
+      "unique": 640,
+      "refetched": 39057,
+      "waits": 0,
+      "bytes": 2340376332,
+      "byLevel": { "steps": [10086353, 15609914, 1740959, 11557095], "fetched": [153, 5425, 6509, 27610], "refetched": [48, 5250, 6329, 27430], "waits": [0, 0, 0, 0], "bytes": [9020268, 319836300, 383744604, 1627775160] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [312, 624],
+     "slots": 96,
+     "gather": {
+      "steps": 78067607,
+      "fetched": 88407,
+      "unique": 633,
+      "refetched": 87774,
+      "waits": 88407,
+      "bytes": 5212123092,
+      "byLevel": { "steps": [8264457, 28517807, 19359801, 21925542], "fetched": [73, 1080, 32156, 55098], "refetched": [0, 886, 31971, 54917], "waits": [73, 1080, 32156, 55098], "bytes": [4303788, 63672480, 1895789136, 3248357688] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "TS3: primary reads the grid, two helpers 24",
+   "workers": [
+    {
+     "role": "primary",
+     "rows": [0, 208],
+     "slots": null,
+     "gather": {
+      "steps": 20699124,
+      "fetched": 0,
+      "unique": 0,
+      "refetched": 0,
+      "waits": 0,
+      "bytes": 0,
+      "byLevel": { "steps": [3987082, 9693258, 984290, 6034494], "fetched": [0, 0, 0, 0], "refetched": [0, 0, 0, 0], "waits": [0, 0, 0, 0], "bytes": [0, 0, 0, 0] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [208, 416],
+     "slots": 24,
+     "gather": {
+      "steps": 44249538,
+      "fetched": 69415,
+      "unique": 652,
+      "refetched": 68763,
+      "waits": 69415,
+      "bytes": 4092430740,
+      "byLevel": { "steps": [12500547, 13885619, 5297828, 12565544], "fetched": [280, 9923, 18277, 40935], "refetched": [177, 9734, 18097, 40755], "waits": [280, 9923, 18277, 40935], "bytes": [16507680, 585020388, 1077538812, 2413363860] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [416, 624],
+     "slots": 24,
+     "gather": {
+      "steps": 52418738,
+      "fetched": 91248,
+      "unique": 610,
+      "refetched": 90638,
+      "waits": 91248,
+      "bytes": 5379617088,
+      "byLevel": { "steps": [1872994, 20664357, 14900315, 14981072], "fetched": [78, 10768, 32781, 47621], "refetched": [30, 10588, 32580, 47440], "waits": [78, 10768, 32781, 47621], "bytes": [4598568, 634838208, 1932636636, 2807543676] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "TS3: primary reads the grid, two helpers 48",
+   "workers": [
+    {
+     "role": "primary",
+     "rows": [0, 208],
+     "slots": null,
+     "gather": {
+      "steps": 20699124,
+      "fetched": 0,
+      "unique": 0,
+      "refetched": 0,
+      "waits": 0,
+      "bytes": 0,
+      "byLevel": { "steps": [3987082, 9693258, 984290, 6034494], "fetched": [0, 0, 0, 0], "refetched": [0, 0, 0, 0], "waits": [0, 0, 0, 0], "bytes": [0, 0, 0, 0] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [208, 416],
+     "slots": 48,
+     "gather": {
+      "steps": 44249538,
+      "fetched": 60835,
+      "unique": 652,
+      "refetched": 60183,
+      "waits": 60835,
+      "bytes": 3586588260,
+      "byLevel": { "steps": [12500547, 13885619, 5297828, 12565544], "fetched": [238, 9176, 14754, 36667], "refetched": [135, 8987, 14574, 36487], "waits": [238, 9176, 14754, 36667], "bytes": [14031528, 540980256, 869836824, 2161739652] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [416, 624],
+     "slots": 48,
+     "gather": {
+      "steps": 52418738,
+      "fetched": 76727,
+      "unique": 610,
+      "refetched": 76117,
+      "waits": 76727,
+      "bytes": 4523517012,
+      "byLevel": { "steps": [1872994, 20664357, 14900315, 14981072], "fetched": [48, 8773, 26802, 41104], "refetched": [0, 8593, 26601, 40923], "waits": [48, 8773, 26802, 41104], "bytes": [2829888, 517220988, 1580138712, 2423327424] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "TS3: primary reads the grid, two helpers 64",
+   "workers": [
+    {
+     "role": "primary",
+     "rows": [0, 208],
+     "slots": null,
+     "gather": {
+      "steps": 20699124,
+      "fetched": 0,
+      "unique": 0,
+      "refetched": 0,
+      "waits": 0,
+      "bytes": 0,
+      "byLevel": { "steps": [3987082, 9693258, 984290, 6034494], "fetched": [0, 0, 0, 0], "refetched": [0, 0, 0, 0], "waits": [0, 0, 0, 0], "bytes": [0, 0, 0, 0] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [208, 416],
+     "slots": 64,
+     "gather": {
+      "steps": 44249538,
+      "fetched": 56250,
+      "unique": 652,
+      "refetched": 55598,
+      "waits": 56250,
+      "bytes": 3316275000,
+      "byLevel": { "steps": [12500547, 13885619, 5297828, 12565544], "fetched": [139, 7375, 14382, 34354], "refetched": [36, 7186, 14202, 34174], "waits": [139, 7375, 14382, 34354], "bytes": [8194884, 434800500, 847905192, 2025374424] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [416, 624],
+     "slots": 64,
+     "gather": {
+      "steps": 52418738,
+      "fetched": 69463,
+      "unique": 610,
+      "refetched": 68853,
+      "waits": 69463,
+      "bytes": 4095260628,
+      "byLevel": { "steps": [1872994, 20664357, 14900315, 14981072], "fetched": [48, 4943, 25448, 39024], "refetched": [0, 4763, 25247, 38843], "waits": [48, 4943, 25448, 39024], "bytes": [2829888, 291419508, 1500312288, 2300698944] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "TS3: primary reads the grid, two helpers 96",
+   "workers": [
+    {
+     "role": "primary",
+     "rows": [0, 208],
+     "slots": null,
+     "gather": {
+      "steps": 20699124,
+      "fetched": 0,
+      "unique": 0,
+      "refetched": 0,
+      "waits": 0,
+      "bytes": 0,
+      "byLevel": { "steps": [3987082, 9693258, 984290, 6034494], "fetched": [0, 0, 0, 0], "refetched": [0, 0, 0, 0], "waits": [0, 0, 0, 0], "bytes": [0, 0, 0, 0] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [208, 416],
+     "slots": 96,
+     "gather": {
+      "steps": 44249538,
+      "fetched": 47708,
+      "unique": 652,
+      "refetched": 47056,
+      "waits": 47708,
+      "bytes": 2812672848,
+      "byLevel": { "steps": [12500547, 13885619, 5297828, 12565544], "fetched": [103, 845, 13961, 32799], "refetched": [0, 656, 13781, 32619], "waits": [103, 845, 13961, 32799], "bytes": [6072468, 49817820, 823084716, 1933697844] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [416, 624],
+     "slots": 96,
+     "gather": {
+      "steps": 52418738,
+      "fetched": 63369,
+      "unique": 610,
+      "refetched": 62759,
+      "waits": 63369,
+      "bytes": 3735982764,
+      "byLevel": { "steps": [1872994, 20664357, 14900315, 14981072], "fetched": [48, 658, 25075, 37588], "refetched": [0, 478, 24874, 37407], "waits": [48, 658, 25075, 37588], "bytes": [2829888, 38793048, 1478321700, 2216038128] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "TS3: primary reads the grid, two helpers 130",
+   "workers": [
+    {
+     "role": "primary",
+     "rows": [0, 208],
+     "slots": null,
+     "gather": {
+      "steps": 20699124,
+      "fetched": 0,
+      "unique": 0,
+      "refetched": 0,
+      "waits": 0,
+      "bytes": 0,
+      "byLevel": { "steps": [3987082, 9693258, 984290, 6034494], "fetched": [0, 0, 0, 0], "refetched": [0, 0, 0, 0], "waits": [0, 0, 0, 0], "bytes": [0, 0, 0, 0] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [208, 416],
+     "slots": 130,
+     "gather": {
+      "steps": 44249538,
+      "fetched": 46348,
+      "unique": 652,
+      "refetched": 45696,
+      "waits": 46348,
+      "bytes": 2732492688,
+      "byLevel": { "steps": [12500547, 13885619, 5297828, 12565544], "fetched": [103, 779, 12886, 32580], "refetched": [0, 590, 12706, 32400], "waits": [103, 779, 12886, 32580], "bytes": [6072468, 45926724, 759707016, 1920786480] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [416, 624],
+     "slots": 130,
+     "gather": {
+      "steps": 52418738,
+      "fetched": 61922,
+      "unique": 610,
+      "refetched": 61312,
+      "waits": 61922,
+      "bytes": 3650673432,
+      "byLevel": { "steps": [1872994, 20664357, 14900315, 14981072], "fetched": [48, 618, 24051, 37205], "refetched": [0, 438, 23850, 37024], "waits": [48, 618, 24051, 37205], "bytes": [2829888, 36434808, 1417950756, 2193457980] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Primary only serves, two helpers 64",
+   "workers": [
+    {
+     "role": "helper",
+     "rows": [0, 312],
+     "slots": 64,
+     "gather": {
+      "steps": 38994321,
+      "fetched": 39697,
+      "unique": 640,
+      "refetched": 39057,
+      "waits": 39697,
+      "bytes": 2340376332,
+      "byLevel": { "steps": [10086353, 15609914, 1740959, 11557095], "fetched": [153, 5425, 6509, 27610], "refetched": [48, 5250, 6329, 27430], "waits": [153, 5425, 6509, 27610], "bytes": [9020268, 319836300, 383744604, 1627775160] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [312, 624],
+     "slots": 64,
+     "gather": {
+      "steps": 78067607,
+      "fetched": 99042,
+      "unique": 633,
+      "refetched": 98409,
+      "waits": 99042,
+      "bytes": 5839120152,
+      "byLevel": { "steps": [8264457, 28517807, 19359801, 21925542], "fetched": [73, 8914, 32683, 57372], "refetched": [0, 8720, 32498, 57191], "waits": [73, 8914, 32683, 57372], "bytes": [4303788, 525533784, 1926858948, 3382423632] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Primary only serves, two helpers 96",
+   "workers": [
+    {
+     "role": "helper",
+     "rows": [0, 312],
+     "slots": 96,
+     "gather": {
+      "steps": 38994321,
+      "fetched": 33471,
+      "unique": 640,
+      "refetched": 32831,
+      "waits": 33471,
+      "bytes": 1973316276,
+      "byLevel": { "steps": [10086353, 15609914, 1740959, 11557095], "fetched": [107, 788, 6291, 26285], "refetched": [2, 613, 6111, 26105], "waits": [107, 788, 6291, 26285], "bytes": [6308292, 46457328, 370892196, 1549658460] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [312, 624],
+     "slots": 96,
+     "gather": {
+      "steps": 78067607,
+      "fetched": 88407,
+      "unique": 633,
+      "refetched": 87774,
+      "waits": 88407,
+      "bytes": 5212123092,
+      "byLevel": { "steps": [8264457, 28517807, 19359801, 21925542], "fetched": [73, 1080, 32156, 55098], "refetched": [0, 886, 31971, 54917], "waits": [73, 1080, 32156, 55098], "bytes": [4303788, 63672480, 1895789136, 3248357688] }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Primary only serves, two helpers 130",
+   "workers": [
+    {
+     "role": "helper",
+     "rows": [0, 312],
+     "slots": 130,
+     "gather": {
+      "steps": 38994321,
+      "fetched": 31946,
+      "unique": 640,
+      "refetched": 31306,
+      "waits": 31946,
+      "bytes": 1883408376,
+      "byLevel": { "steps": [10086353, 15609914, 1740959, 11557095], "fetched": [105, 687, 5241, 25913], "refetched": [0, 512, 5061, 25733], "waits": [105, 687, 5241, 25913], "bytes": [6190380, 40502772, 308988396, 1527726828] }
+     }
+    },
+    {
+     "role": "helper",
+     "rows": [312, 624],
+     "slots": 130,
+     "gather": {
+      "steps": 78067607,
+      "fetched": 86042,
+      "unique": 633,
+      "refetched": 85409,
+      "waits": 86042,
+      "bytes": 5072692152,
+      "byLevel": { "steps": [8264457, 28517807, 19359801, 21925542], "fetched": [73, 1017, 30328, 54624], "refetched": [0, 823, 30143, 54443], "waits": [73, 1017, 30328, 54624], "bytes": [4303788, 59958252, 1788017568, 3220412544] }
+     }
+    }
+   ]
+  }
+ ],
+ "memory": { "limitMiB": 4096, "peakMiB": 719, "peakAt": "band 0-312 direction by direction: sun level 3 rows 0-16", "samples": 96462, "peakOfSystemMiB": 719 },
  "sha256": {
   "inputs": {
    "full/ywtown/meta.txt": "cdc7a969eae8b40ec1637391efa4d3e7d2f6fff6f546e77c8aab6cbf01218c14",
@@ -1003,11 +1726,7 @@
    "full/ywtown/d2.f32": "0741a50286c1492d2de9e35908ce357600ee0fcd836f02403ffd35cfb665542a",
    "full/ywtown/w2.u8": "f8fc82f5f8740c97c7f062cd5520ea9f5ab9f2371d0f59b74a3f482a9514b937",
    "full/ywtown/d3.f32": "0812c1e6a8ce42552b792f04566fef062caf009eccd6b8036207f3d6d83d8c90",
-   "full/ywtown/w3.u8": "68a1e66f1a4b7fa6893e0d23aec2f17705180554ae06516b4d1b4992c0c15076",
-   "diagnosis/t9ab/ywtown/hl0.bin": "2597e4a0d082c22f9c94b28911ca70c2b8f24873fc9670436e8b0e63891174c6",
-   "diagnosis/t9ab/ywtown/hl1.bin": "c3b90114210a2ca44be8e694fd0a450bc80cb6b4e208ee25cc30d80f96db7cf5",
-   "diagnosis/t9ab/ywtown/hl2.bin": "5c5e0c9bdd8fc8811f46aa7f4e368304b0a61864aafcbd07cb5a8650b6d33a9b",
-   "diagnosis/t9ab/ywtown/hl3.bin": "35bd26b7a83ea7565f0cab7f94770312383e8ee628b4c4cef6b968af1e66a309"
+   "full/ywtown/w3.u8": "68a1e66f1a4b7fa6893e0d23aec2f17705180554ae06516b4d1b4992c0c15076"
   },
   "sources": {
    "src/scenery/earth/land-light-heights.ts": "8186a2aaebb3a9726272a28e0b8b08dd710f64fccc4627d4a8a0a7b605a5d0ef",
@@ -1016,8 +1735,9 @@
    "src/scenery/earth/land-light-prepare.ts": "4325dfb726c878d16860151195ea89d97ac7f32d8d62acf0da3c142979d3bb00",
    "src/scenery/earth/land-light-gather.ts": "af53ae049e6e464e92149e82d7799617457fd5fff528d36016664ea2c4973e20",
    "src/scenery/earth/land-light-sun.ts": "a0887936e438fc221ecde6125452b3607eda085d56556625ee084003668bcc69",
-   "land-light-trial/tile-trace.ts": "b97bf8dc5dd091a47c7082f687fce0d801ef69967cf3fe2003aaac5732ec1cc1",
-   "land-light-trial/tile-trace.mjs": "128797b0d6c13e0a976ab364b6470e25518698a7bb4ee603fe83bdd1869fd9dc"
+   "land-light-trial/tile-direction.ts": "9897b93f84451877a6df6bd764a6b68ac953be133543ba63ef60739228e83f1b",
+   "land-light-trial/tile-trace.ts": "bcd54ec8d6944b4275401ee3280b570b6f9c357c8956d3cb22af736c2be9141e",
+   "land-light-trial/tile-trace.mjs": "b5a74a7b3f51c242bfcb41af06d8924e46e5b401e3b5086ac6281d641d473f28"
   }
  }
 }

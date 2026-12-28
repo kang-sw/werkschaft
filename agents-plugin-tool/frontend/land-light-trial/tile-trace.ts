@@ -1,6 +1,7 @@
 // Counts the ground tiles that workers of the land light would fetch if each did a band of rows and had no grid
-// of its own. A diagnosis by hand, run by tile-trace.mjs, which bundles this file twice: once as it is for the
-// reference without a split, once with calls of `landTiles` put into the loops of land-light-{cells,sun,gather}.ts.
+// of its own. A diagnosis by hand, run by tile-trace.mjs, which bundles this file three times: once as it is for the
+// reference without a split, once with calls of `landTiles` put into the loops of land-light-{cells,sun,gather}.ts,
+// and once more with a queue that gathers direction by direction (tile-direction.ts).
 // No solver is copied here, only the order of the blocks and a pool of tiles.
 import { levelSources } from '../src/scenery/earth/land-light-bounce.ts';
 import { makeCells, needsGather, needsSun, viewHeights } from '../src/scenery/earth/land-light-cells.ts';
@@ -14,6 +15,7 @@ import type { PreparedLandLight } from '../src/scenery/earth/land-light-prepare.
 import { shadeSun, shadeSunLevels } from '../src/scenery/earth/land-light-sun.ts';
 import type { ShadedSun } from '../src/scenery/earth/land-light-sun.ts';
 import type { LandLightInput, Levels } from '../src/scenery/earth/land-light-types.ts';
+import { batchReceivers, nextDirection, receiverBytes, ReceiverQueue } from './tile-direction.ts';
 
 const f = Math.fround;
 /** Light cells of a tile, without and with the rim of two cells, and the same in heights. */
@@ -23,6 +25,8 @@ const validAt = 2 * heightSide ** 2, flagsAt = validAt + heightSide ** 2 / 8, su
 export const payloadBytes = { sun: sunAt, gather: sunAt + 4 * side ** 2 } as const;
 export const slotBytes = 65536, capacities = [24, 48, 64, 96, 130] as const;
 const cacheEntries = 32768;
+/** Rows of light cells in a strip of the counts by the row of the cell that is worked on. */
+export const stripRows = 16;
 
 export type Phase = keyof typeof payloadBytes;
 /** Half-open rows of light cells, the first one even. */
@@ -158,9 +162,13 @@ class TilePool {
  */
 class LandTiles {
   pool: TilePool | null = null;
+  queue: ReceiverQueue | null = null; // Only in the bundle that gathers direction by direction.
+  readonly nextDirection = nextDirection;
   shade = nowhere; // Cells of shadeCells() and anchorRow().
   fill = nowhere; // Cells of fillBetween() and betweenRow().
   extra = false; // In the row past the band.
+  strip = 0; // Of the cell in work.
+  watch: ((where: string, isNew: boolean) => void) | null = null; // Looks at the memory of the process. Ends it if that is too much.
   homeX = 0; // The tile of the block in work.
   homeY = 0;
   // By level in work, then by level of the sample.
@@ -172,6 +180,10 @@ class LandTiles {
   touched = zeros();
   cold = zeros();
   depths: Uint32Array[] = [];
+  private stripSteps: number[][] = [];
+  private stripTiles: Uint8Array[] = []; // By level in work: strip after strip, 1 for each tile used.
+  private reached = new Set<number>(); // Strips by level in work that the watch was told of.
+  private phase: Phase = 'sun';
   private level = 0;
   private last = -1;
   private size = 0;
@@ -181,8 +193,10 @@ class LandTiles {
   private recent = new Int32Array(0);
   private lastLevel = new Int8Array(0);
 
-  start(grids: readonly LightCells[], pool: TilePool | null): void {
+  start(phase: Phase, grids: readonly LightCells[], pool: TilePool | null): void {
     let tiles = 0;
+    this.phase = phase;
+    this.reached.clear();
     this.pool = pool;
     this.grids = grids;
     this.columns = grids.map(({ nx }) => Math.ceil(nx / core));
@@ -190,40 +204,66 @@ class LandTiles {
     this.recent = new Int32Array(tiles);
     this.lastLevel = new Int8Array(tiles).fill(-1);
     this.depths = grids.map(() => new Uint32Array(tiles));
+    const strips = Math.ceil(Math.max(...grids.map(({ ny }) => ny)) / stripRows);
+    this.stripSteps = grids.map(() => new Array<number>(strips).fill(0));
+    this.stripTiles = grids.map(() => new Uint8Array(strips * tiles));
     this.steps = grids.map(zeros);
     this.fallbacks = grids.map(zeros);
     [this.extraSteps, this.homes, this.switches, this.touched, this.cold] = [zeros(), zeros(), zeros(), zeros(), zeros()];
     this.size = 0;
   }
-  startLevel(level: number): void { this.level = level; this.last = -1; }
+  startLevel(level: number): void { this.level = level; this.last = -1; this.strip = -1; }
+  /** At each change of the strip, and in the queue before each direction of a batch. */
+  look(): void {
+    const { phase, level, strip, reached } = this, key = strip * 4 + level, isNew = !reached.has(key);
+    if (isNew) reached.add(key);
+    this.watch?.(`${phase} level ${level} rows ${strip * stripRows}-${(strip + 1) * stripRows}`, isNew);
+  }
 
-  /** A cell of the block in work begins. */
-  home(): void {
+  /** A cell of the block in work begins, in row y. */
+  home(y: number): void {
+    const strip = Math.floor(y / stripRows);
+    if (strip !== this.strip) { this.strip = strip; this.look(); }
     this.homes[this.level]!++;
     this.use(this.level, this.homeX, this.homeY);
   }
   /** A walk reads the ground at a point of level m. */
   step(m: number, u: number, v: number): void {
     this.steps[this.level]![m]!++;
+    this.stripSteps[this.level]![this.strip]!++;
     if (this.extra) this.extraSteps[this.level]!++;
     this.useAt(m, u, v);
   }
   /** A level before is asked because a height was missing. */
   fallback(m: number, u: number, v: number): void {
     this.fallbacks[this.level]![m]!++;
+    this.stripSteps[this.level]![this.strip]!++;
     if (this.extra) this.extraSteps[this.level]!++;
     this.useAt(m, u, v);
+  }
+  /** By level in work, then by strip: steps, different tiles, and those of them that the strip before used too. */
+  strips(): { steps: number[][]; tiles: number[][]; tilesSharedWithStripBefore: number[][] } {
+    const count = this.recent.length, of = (pick: (tiles: Uint8Array, at: number) => number) => this.stripTiles.map((tiles, l) => this.stripSteps[l]!.map((_, strip) => {
+      let sum = 0;
+      for (let id = 0; id < count; id++) sum += pick(tiles, strip * count + id);
+      return sum;
+    }));
+    return { steps: this.stripSteps, tiles: of((tiles, at) => tiles[at]!), tilesSharedWithStripBefore: of((tiles, at) => at < count ? 0 : tiles[at]! & tiles[at - count]!) };
   }
   /** Tiles that a pool of so many slots did not hold, by level in work. */
   misses(slots: number): number[] { return this.cold.map((cold, l) => this.depths[l]!.reduce((sum, count, depth) => depth >= slots ? sum + count : sum, cold)); }
 
+  /** The tile that step() will use at a point, without a use of it. */
+  tileAt(m: number, u: number, v: number): number { return this.idOf(m, this.columnAt(m, u), this.rowAt(m, v)); }
+
   /** The tile is that of the light cell around the point, as in cellAt(). */
-  private useAt(m: number, u: number, v: number): void {
-    const { u0, v0, perMetre } = this.grids[m]!;
-    this.use(m, (f(f(u - u0) * perMetre) | 0) >> 6, (f(f(v - v0) * perMetre) | 0) >> 6);
-  }
+  private columnAt(m: number, u: number): number { const { u0, perMetre } = this.grids[m]!; return (f(f(u - u0) * perMetre) | 0) >> 6; }
+  private rowAt(m: number, v: number): number { const { v0, perMetre } = this.grids[m]!; return (f(f(v - v0) * perMetre) | 0) >> 6; }
+  private idOf(m: number, x: number, y: number): number { return this.firstTile[m]! + y * this.columns[m]! + x; }
+  private useAt(m: number, u: number, v: number): void { this.use(m, this.columnAt(m, u), this.rowAt(m, v)); }
   private use(m: number, x: number, y: number): void {
-    const id = this.firstTile[m]! + y * this.columns[m]! + x;
+    const id = this.idOf(m, x, y);
+    this.stripTiles[this.level]![this.strip * this.recent.length + id] = 1;
     if (id !== this.last) { this.last = id; this.note(id); }
     if (this.pool !== null) this.pool.open(id, m, x, y);
   }
@@ -240,12 +280,22 @@ class LandTiles {
 }
 export const landTiles = new LandTiles();
 
+/** Only in the bundle whose trace() pauses. */
+export function gatherByDirection(): { batchReceivers: number; receiverBytes: number } {
+  landTiles.queue = new ReceiverQueue(landTiles);
+  return { batchReceivers, receiverBytes };
+}
+
 /** A finished place without a split, as the committed code does it. */
 export type Job = { readonly input: LandLightInput; readonly prepared: PreparedLandLight; readonly cells: Levels<LightCells>; readonly shaded: ShadedSun; readonly bytes: Uint8Array[] };
 
 /** Only in the bundle without calls. The sun of all levels, then the rows of `band` on `levels`, row after row, from the grid of the caller. */
 export function unsplit(input: LandLightInput, levels: readonly number[], band?: Band): Job {
-  const prepared = prepareLandLight(input), cells = makeCells(prepared), shaded = shadeSun(input, prepared, cells), { bounce } = prepared.storage;
+  const look = (where: string) => landTiles.watch?.(where, true);
+  look('before the preparation');
+  const prepared = prepareLandLight(input), cells = makeCells(prepared);
+  look('before the sun');
+  const shaded = shadeSun(input, prepared, cells), { bounce } = prepared.storage;
   const gather = startGather(input, prepared, cells, shaded, cacheEntries), counts = { anchors: 0, fitted: 0, walked: 0 }, bytes = cells.map(({ nx, ny }) => new Uint8Array(channels * nx * ny));
   for (const l of levels) {
     openLevel(gather, l);
@@ -253,6 +303,7 @@ export function unsplit(input: LandLightInput, levels: readonly number[], band?:
     const walk = walkOf(gather, l, cells.map((_, m) => m === l ? bounce : null)), { ny } = cells[l]!, [from, to] = band ?? [0, ny], out = bytes[l]!;
     let [above, below] = gather.rows;
     for (let y = from; y < ny && y <= to; y += 2) {
+      if (y % stripRows === 0) look(`gather level ${l} from row ${y}`);
       [above, below] = [below, above];
       anchorRow(walk, y, below, out, counts);
       if (y > from) betweenRow(walk, y - 1, above, below, out, counts);
@@ -304,7 +355,7 @@ type Source = { readonly pool: TilePool | null; readonly views: readonly HeightV
 function sunOfBand({ prepared, cells: whole, shaded }: Job, { pool, views, cells }: Source, band: Band, levels: readonly number[]): { counts: PhaseCounts; out: Float32Array[] } {
   const out = whole.map(({ nx, ny }) => new Float32Array(nx * ny));
   let walked = 0, extraWalked = 0;
-  landTiles.start(whole, pool);
+  landTiles.start('sun', whole, pool);
   for (const l of levels) {
     landTiles.startLevel(l);
     const run = (shade: Window, fill: Window) => { landTiles.shade = shade; landTiles.fill = fill; return shadeSunLevels(views, cells, shaded.direction, prepared.top, out, l, l); };
@@ -324,8 +375,10 @@ function gatherOfBand({ input, prepared, cells: whole, shaded }: Job, { pool, vi
   views.forEach((view, l) => { gather.views[l] = view; });
   // Anchors of one row of blocks and the row before.
   const rows = Array.from({ length: core / 2 + 1 }, (): AnchorRow => ({ values: gather.rows[0].values.slice(), used: gather.rows[0].used.slice() })), rowOf = (y: number) => rows[(y >> 1) % rows.length]!;
+  const { queue } = landTiles;
   let emptyBlocks = 0;
-  landTiles.start(whole, pool);
+  landTiles.start('gather', whole, pool);
+  queue?.start();
   for (const l of levels) {
     const own = whole[l]!, { nx, ny } = own, walk = walkOf(gather, l, cells.map(() => null)), into = out[l]!, [from, to] = band;
     landTiles.startLevel(l);
@@ -340,30 +393,40 @@ function gatherOfBand({ input, prepared, cells: whole, shaded }: Job, { pool, vi
         emptyBlocks++;
         return;
       }
-      for (let y = shade.y0; y < end; y += 2) {
+      const anchors = (y: number) => {
         landTiles.extra = y === to;
         anchorRow(walk, y, rowOf(y), into, y === to ? extraCounts : counts);
         landTiles.extra = false;
+      }, between = (y: number) => {
         if (y > from) betweenRow(walk, y - 1, rowOf(y - 2), rowOf(y), into, counts);
         if (y < to) betweenRow(walk, y, rowOf(y), null, into, counts);
+      };
+      if (queue === null) for (let y = shade.y0; y < end; y += 2) { anchors(y); between(y); }
+      else {
+        // The cells between need the light of the anchors around them, so all anchors of the block go first.
+        for (let y = shade.y0; y < end; y += 2) anchors(y);
+        queue.flush();
+        for (let y = shade.y0; y < end; y += 2) between(y);
       }
       if (fill.y1 === ny && ny % 2 === 0) betweenRow(walk, ny - 1, rowOf(ny - 2), null, into, counts);
+      queue?.flush();
     });
   }
   landTiles.pool = null;
-  return { counts: countsOf({ ...counts, extraRowAnchors: extraCounts.anchors, emptyBlocks, sourcesRebuilt: gather.cache.rebuilt }), out };
+  return { counts: countsOf({ ...counts, extraRowAnchors: extraCounts.anchors, emptyBlocks, sourcesRebuilt: gather.cache.rebuilt, ...queue?.counts }), out };
 }
 
 const byteOf = (sun: number): number => f(f(sun * 255) + 0.5) | 0;
-/** Compares the float32 sun bit by bit and all five bytes of the cells of a band. A cell without work of its own has 0 for it. Throws at the first difference. */
+/** Compares the float32 sun bit by bit and all five bytes of the cells of a band. A cell without work of its own has 0 for it. Throws after the band if anything differs. */
 function compare(job: Job, l: number, [from, to]: Band, sun: Float32Array, bytes: Uint8Array) {
   const cells = job.cells[l]!, { nx } = cells, expected = job.shaded.sun[l]!, own = new Uint32Array(1), other = new Uint32Array(1), a = new Float32Array(own.buffer), b = new Float32Array(other.buffer);
-  const result = { cells: 0, sunValues: 0, bytes: 0, gatheredCells: 0, sunCells: 0, nonZeroBytes: 0, differing: 0 };
+  const result = { cells: 0, sunValues: 0, bytes: 0, gatheredCells: 0, sunCells: 0, nonZeroBytes: 0, differing: 0 }, byChannel = new Array<number>(channels).fill(0);
+  let suns = 0, most = 0, firstDifference = '';
   for (let k = from * nx; k < to * nx; k++) {
     const flags = flagsOf(cells, k), where = `level ${l}, light cell ${k % nx}, ${Math.floor(k / nx)}`;
     a[0] = sun[k]!;
     b[0] = expected[k]!;
-    if (own[0] !== other[0]) throw new Error(`DIFFERENT ${where}: sun ${sun[k]} instead of ${expected[k]}`);
+    if (own[0] !== other[0]) { suns++; firstDifference ||= `${where}: sun ${sun[k]} instead of ${expected[k]}`; }
     result.cells++;
     result.sunValues++;
     if (flags & needsGather) result.gatheredCells++;
@@ -371,11 +434,17 @@ function compare(job: Job, l: number, [from, to]: Band, sun: Float32Array, bytes
     for (let c = 0; c < channels; c++) {
       const isSun = c === channels - 1, at = channels * k + c;
       const mine = isSun ? flags & needsSun ? byteOf(sun[k]!) : 0 : bytes[at]!, theirs = isSun ? flags & needsSun ? byteOf(expected[k]!) : 0 : job.bytes[l]![at]!;
-      if (mine !== theirs) throw new Error(`DIFFERENT ${where}, channel ${c}: ${mine} instead of ${theirs}`);
+      if (mine !== theirs) {
+        result.differing++;
+        byChannel[c]!++;
+        most = Math.max(most, Math.abs(mine - theirs));
+        firstDifference ||= `${where}, channel ${c}: ${mine} instead of ${theirs}`;
+      }
       result.bytes++;
       if (mine > 0) result.nonZeroBytes++;
     }
   }
+  if (firstDifference) throw new Error(`DIFFERENT level ${l}, rows ${from}-${to}: ${result.differing} of ${result.bytes} bytes (by channel ${byChannel.join(', ')}), at most by ${most}, and ${suns} sun values. First at ${firstDifference}`);
   return result;
 }
 
@@ -437,9 +506,10 @@ export function countBand(job: Job, band: Band) {
     return viewHeights(heights, codes, valid);
   });
   const source: Source = { pool: null, views, cells, sun: shaded.sun };
-  const sun = sunOfBand(job, source, band, [3, 2, 1, 0]), gathered = gatherOfBand(job, source, band, [0, 1, 2, 3], cacheEntries);
+  const sun = sunOfBand(job, source, band, [3, 2, 1, 0]), sunStrips = landTiles.strips();
+  const gathered = gatherOfBand(job, source, band, [0, 1, 2, 3], cacheEntries), strips = { sun: sunStrips, gather: landTiles.strips() };
   const compared = cells.map((_, l) => compare(job, l, band, sun.out[l]!, gathered.out[l]!));
-  return { rows: band, compared: { sunValues: compared.map(c => c.sunValues), bytes: compared.map(c => c.bytes), gatheredCells: compared.map(c => c.gatheredCells), differing: compared.map(c => c.differing) }, sun: sun.counts, gather: gathered.counts };
+  return { rows: band, compared: { sunValues: compared.map(c => c.sunValues), bytes: compared.map(c => c.bytes), gatheredCells: compared.map(c => c.gatheredCells), differing: compared.map(c => c.differing) }, sun: sun.counts, gather: gathered.counts, strips };
 }
 
 /** How far the reference is from native bytes, for the cells with work of their own. */
