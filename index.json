@@ -672,7 +672,14 @@
       }
     },
     "261227-feat-scenery-earth-trees": {
-      "registered_at": "2026-12-27T13:47:37Z"
+      "registered_at": "2026-12-27T13:47:37Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "docs/261228-drop-earth-landscape-tickets",
+        "phase": "closed",
+        "touched_at": "2026-12-28T13:41:31Z"
+      }
     },
     "261227-feat-ws-prepare-progressive-unlock-and-proactive-core": {
       "registered_at": "2026-12-27T02:59:59Z"
