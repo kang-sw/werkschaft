@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 1b4a6e67aa6307d7
 sage-review-completeness-reviewed: 480defb1e62050f5
 promoted: 2026-12-26
+completed: 2026-12-28
 ---
 
 # Dedicated local browser/Playwright sweep lane, loud skip visibility, and staged GHA CI adoption
