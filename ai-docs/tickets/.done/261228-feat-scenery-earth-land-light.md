@@ -10,6 +10,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 722bff26b3639d5b
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 # Earth scenery: light of the land in TypeScript
 
