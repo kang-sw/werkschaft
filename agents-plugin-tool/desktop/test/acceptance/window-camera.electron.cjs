@@ -22,6 +22,7 @@ const ARM_ONLY = 'f32d55100d'; // last preload before instant capture
 const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const { deriveSecondaryCrop, compareSecondaryCrop } = require('./window-camera-geometry.cjs');
+const { sessionComposer } = require('./window-camera-composer.cjs');
 const { browserPages, checkBrowserCards, checkLegacyPreload } = require('./browser-cards.electron.cjs');
 
 if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
@@ -1213,7 +1214,7 @@ async function runElectron() {
       await until(label + ' ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       registered(secondary);
       await step(label + ' decorate', () => decorate(secondary.webContents));
-      await until(label + ' composer ready', () => js(secondary.webContents, `!!${receiver}.querySelector('#grid:not([inert]) #ctext')`));
+      await composer.ready(secondary, label + ' composer ready');
       return secondary;
     }
     const interactive = target => js(target, `document.documentElement.inert===false && ${receiver}.documentElement.inert!==true`);
@@ -1223,17 +1224,9 @@ async function runElectron() {
     // the guard. The click queues a debounced draft save; it is settled
     // before the scenario sets its own content (with no input event).
     const activated = target => js(target, receiver + '.defaultView.navigator.userActivation.hasBeenActive');
+    const composer = sessionComposer({ js, until, activated, raise: win => { app.focus({ steal: true }); win.focus(); } });
     async function activateSession(target, label) {
-      const point = await js(target, `(()=>{const f=document.querySelector('iframe.sframe.on'),d=f.contentDocument;
-        const e=[d.querySelector('#ctext'),d.querySelector('#ctext + .wsc-editor')].find(x=>x&&x.getBoundingClientRect().width>0);
-        if(!e)return null;const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();
-        return {x:o.x+f.clientLeft+r.x+r.width/2,y:o.y+f.clientTop+r.y+r.height/2}})()`);
-      assert(point, label + ': the session composer has a laid-out rect');
-      const zoom = target.getZoomFactor(), x = Math.round(point.x * zoom), y = Math.round(point.y * zoom);
-      target.sendInputEvent({ type: 'mouseMove', x, y });
-      target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-      target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
-      await until(label + ' session frame activated', () => activated(target));
+      await composer.activate(BrowserWindow.fromWebContents(target), label);
       await sessionSaved(target);
     }
     const assertActivated = async (target, label) =>
@@ -1306,7 +1299,7 @@ async function runElectron() {
       pass('7.leave-guard-held-navigation-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => d.message) });
 
       // Leave the shared session draft clean for later runs.
-      await until('leave-guard navigated composer ready', () => js(nav, `!!${receiver}.querySelector('#grid:not([inert]) #ctext')`));
+      await composer.ready(secondary, 'leave-guard navigated composer ready');
       await setComposer(nav, '');
       await sessionSaved(nav);
       assert.equal(await js(nav, `${draftField}.value`), '');
