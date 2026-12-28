@@ -1,7 +1,8 @@
 // Overlay yield signals and the shell-side scenery bridge. Loads before
 // dashboard-scenery-manager.js, which resolves these helpers from here.
 var WsSceneryShell = (function () {
-  var OVERLAY_SELECTOR = 'dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim, .d-ov-layer, [data-overview]';
+  // Camera and rail popovers can use modal semantics without covering the scene.
+  var OVERLAY_SELECTOR = 'dialog[open]:not(.wcam-layer):not(.rpop), [aria-modal="true"]:not([hidden]):not(.wcam-layer):not(.rpop), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim, .d-ov-layer, [data-overview]';
   var overlaySignals = typeof WeakMap !== "undefined" ? new WeakMap() : null;
   function visibleOverlay(doc) {
     if (!doc) return false;
@@ -164,12 +165,13 @@ var WsSceneryShell = (function () {
     }
     function shSceneryYield(ent) {
       var popoverYield = ent && (typeof ent.popoverOverlap === "boolean" ? ent.popoverOverlap : ent.popover);
-      var shellYield = !!(ent && (ent.dim > 0 || popoverYield || ent.toastOverlap));
-      if (overlaySignal) overlaySignal.setShell(shellYield);
-      var manager = window.WsSceneryManager;
-      if (manager && typeof manager.setOverlayYield === "function") {
-        manager.setOverlayYield(overlaySignal ? overlaySignal.current() : shellYield);
-      }
+      var dim = !!(ent && ent.dim > 0), covered = !!(dim || popoverYield || ent && ent.toastOverlap);
+      var manager = window.WsSceneryManager, canYield = manager && typeof manager.setOverlayYield === "function";
+      // Establish frame coverage before releasing a dim, so a remaining popup
+      // cannot briefly resume the gallery. Only dim reaches the companion.
+      if (canYield && covered) manager.setOverlayYield(true, true);
+      overlaySignal.setShell(dim);
+      if (canYield && !covered) manager.setOverlayYield(overlaySignal.current(), false);
     }
     function onResize() {
       window.WsSceneryManager?.beginSwap();
@@ -178,7 +180,7 @@ var WsSceneryShell = (function () {
     if (window && typeof window.addEventListener === "function") window.addEventListener("resize", onResize);
     return {message:shSceneryMessage, yieldOverlay:shSceneryYield, dispose:function () {
       if (window && typeof window.removeEventListener === "function") window.removeEventListener("resize", onResize);
-      if (overlaySignal) overlaySignal.setShell(false);
+      shSceneryYield(null);
     }};
   }
   return { bindShell: bindShell, ensureOverlaySignal: ensureOverlaySignal };

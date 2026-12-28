@@ -59,8 +59,14 @@
       }
       return {rect:rect, clip:{left:l, top:top, width:Math.max(0,right-l), height:Math.max(0,bottom-top)}};
     }
+    var yielded = false;
+    function syncWeather() {
+      if (weatherBridge) weatherBridge.sync(on && !yielded && awake() && !!lastState && lastState.visible, weatherHandle);
+    }
     function receive(s) {
       if (dead || !scheduler) return;
+      // Stop the feed immediately, even if the queued write is later cancelled.
+      if (yielded !== s.yielded) { yielded = s.yielded; syncWeather(); }
       function applyReceived() {
         if (dead) return;
         var portal = remote && s.portalOwner === slotId && on;
@@ -144,8 +150,8 @@
             options:{url:root().getAttribute("data-gallery-scenery-module") || "", loadScenery:o.loadScenery, t:t, groundId:state.groundId}});
         }
       }
-      if (weatherBridge) weatherBridge.sync(on && state.visible, weatherHandle);
-      // The shell drops its slots, weather included, before it asks for a new presentation.
+      syncWeather();
+      // Restore live weather after the shell asks for a new presentation.
       if (resend) { resend = false; if (weatherBridge) weatherBridge.refresh(); }
     }
     function measure() {

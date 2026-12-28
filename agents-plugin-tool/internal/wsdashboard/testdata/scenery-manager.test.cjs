@@ -49,7 +49,7 @@ function fixture({browser=false,portal=true,win=new El('window'),mount}={}) {
   win.performance = {now:()=>100}; win.WsJank = {begin:(k,m)=>(events.push(['begin',k,m]),{}), end:()=>events.push(['end']), stage:(...v)=>events.push(['stage',...v])};
   let mounts=0, imports=0, disposed=0, options, ready=false;
   const handle = {setActive:v=>active.push(v), setPresentation:v=>presentations.push(v), setPointer:(...p)=>pointers.push(p),
-    applyWeatherState:v=>weather.push(v), dispose:()=>disposed++, reseed:()=>{}, isReady:()=>ready,
+    applyWeatherState:v=>weather.push(v), repaintStill:()=>{}, dispose:()=>disposed++, reseed:()=>{}, isReady:()=>ready,
     getInitStats:()=>({maxTaskMs:12, parallelCompile:true, taskCount:2, stages:[{name:'ground',ms:12}]})};
   const loadScenery = async()=>{
     imports++;
@@ -82,8 +82,9 @@ test('one context and mounted promise survive OFF/ON, swap, handover, hide and o
   f.publish('conv-plus',{rid:'r2'}); assert.equal(f.manager.diagnostics().activeSlot,'conv-plus');
   f.publish('board-gallery',{rid:'r2',activate:true}); assert.equal(f.manager.diagnostics().activeSlot,'board-gallery');
   assert.equal(f.notices.at(-1).portalOwner,'board-gallery');
-  f.manager.setOverlayYield(true); assert.equal(f.portal().hidden,true); assert.equal(f.active.at(-1),false);
-  assert.equal(f.notices.at(-1).portalOwner,''); assert.equal(f.notices.at(-1).yielded,true);
+  f.manager.setOverlayYield(true); assert.equal(f.portal().hidden,false); assert.equal(f.active.at(-1),true);
+  assert.equal(f.presentations.at(-1).paused,true); assert.equal(f.manager.diagnostics().active,false);
+  assert.equal(f.notices.at(-1).portalOwner,'board-gallery'); assert.equal(f.notices.at(-1).yielded,true);
   f.manager.setOverlayYield(false); assert.equal(f.portal().hidden,false);
   f.doc.hidden=true; f.doc.fire('visibilitychange'); assert.equal(f.active.at(-1),false);
   f.doc.hidden=false; f.doc.fire('visibilitychange'); assert.equal(f.active.at(-1),true);
@@ -211,7 +212,7 @@ for (const render of ['worker','main']) {
         assert.equal(scheduler.jobs.length,1);
       }
       setGate(true);
-      assert.equal(f.portal().hidden,['overlay','off','hidden'].includes(gate));
+      assert.equal(f.portal().hidden,['off','hidden'].includes(gate));
       if (gate==='overlay') assert.equal(manager.diagnostics().portalYielded,true);
       if (gate==='dragging') assert.equal(presentation.calls.at(-1).arguments[0].dragging,true);
       if (win.worker) {
@@ -222,7 +223,11 @@ for (const render of ['worker','main']) {
       }
       const before = calls();
       const resize = gate==='overlay' || gate==='hidden';
-      if (resize) assert.equal(presentation.calls.at(-1).arguments[0].visible,false);
+      if (resize) {
+        const suspended = presentation.calls.at(-1).arguments[0];
+        assert.equal(suspended.visible,gate==='overlay');
+        assert.equal(suspended.paused,true);
+      }
       const portalWrites = t.mock.method(f.portal(),'setAttribute').mock;
       mutate();
       assert.equal(portalWrites.callCount(),0,'an unrelated shell mutation does not refresh the portal');
@@ -234,7 +239,11 @@ for (const render of ['worker','main']) {
         if (gate==='hidden' || gate==='dragging') blur();
         else doc.fire('pointerleave');
       }
-      assert.deepEqual(calls(),before,'no host calls or worker messages from suspended input and shell changes');
+      if (gate==='overlay') {
+        before.presentation++;
+        if (win.worker) before.messages+=2; // Paused size and one still.
+      }
+      assert.deepEqual(calls(),before,'only a visible paused resize reaches the renderer');
       assert.equal(scheduler.jobs.length,0);
       setGate(false); mutate(); setGate(false);
       assert.equal(f.portal().hidden,false);
@@ -245,8 +254,12 @@ for (const render of ['worker','main']) {
         assert.equal(presentation.callCount(),before.presentation+1);
         const resumed = presentation.calls.at(-1).arguments[0];
         assert.deepEqual([resumed.visible,resumed.width,resumed.height,resumed.theme],[true,720,450,'light']);
-        if (win.worker) assert.deepEqual(win.worker.messages('presentation').filter(m=>m.presentation.width===720),
-          [{type:'presentation',presentation:resumed}]);
+        assert.equal(resumed.paused,false);
+        if (win.worker) {
+          const expected = [{type:'presentation',presentation:resumed}];
+          if (gate==='overlay') expected.unshift({type:'presentation',presentation:{...resumed,paused:true}});
+          assert.deepEqual(win.worker.messages('presentation').filter(m=>m.presentation.width===720),expected);
+        }
       }
       scheduler.flush();
       assert.deepEqual(delivered(),[[.5,.5],[null,null]]);
@@ -384,7 +397,7 @@ test('shell accepts an unmeasured presentation as invisible and recovers on meas
   assert.equal(calls.at(-1).visible,true); assert.equal(reads,1);
 });
 
-test('passive rail hover cards do not yield scenery, while interactive popovers do',async()=>{
+test('passive rail hover cards and interactive popovers leave scenery playing while modals pause it',async()=>{
   const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
   let cards = [{tag:'div',classes:['rpop','shp'],hidden:false}];
   function matchesSimple(el, sel) {
@@ -438,8 +451,8 @@ test('passive rail hover cards do not yield scenery, while interactive popovers 
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.portal().hidden,false);
   cards=[{tag:'div',classes:['rpop'],hidden:false}]; bridge.yieldOverlay(ent);
-  assert.equal(f.manager.diagnostics().portalYielded,true);
-  assert.equal(f.portal().hidden,true);
+  assert.equal(f.manager.diagnostics().portalYielded,false);
+  assert.equal(f.portal().hidden,false);
   cards=[{tag:'div',classes:['rpop'],hidden:true}]; bridge.yieldOverlay(ent);
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.portal().hidden,false);
@@ -526,7 +539,8 @@ test('canvas restoration reenables engaged init before ready and preserves suspe
     f.options.host.children[0].fire('webglcontextrestored');
     assert.equal(f.manager.diagnostics().contextLost,false,gate);
     assert.equal(f.manager.diagnostics().ready,false); assert.equal(f.portal().hidden,true);
-    assert.equal(f.active.at(-1),gate==='engaged',gate);
+    assert.equal(f.active.at(-1),gate==='engaged'||gate==='overlay',gate);
+    if (gate==='overlay') assert.equal(f.presentations.at(-1).paused,true);
     if (gate==='off'||gate==='swap') f.publish();
     if (gate==='hidden') {f.doc.hidden=false; f.doc.fire('visibilitychange');}
     if (gate==='overlay') f.manager.setOverlayYield(false);
@@ -599,7 +613,7 @@ test('shared overlay signal seeds once per document and honors root overview, hi
   assert.equal(signal.current(),true,'one remaining overlay keeps yield active');
   nodes=[]; observers[0].emit();
   assert.equal(signal.current(),false,'final overlay release clears yield');
-  // Shell dim/popoverOverlap/toast share the same signal and combine with DOM overlays.
+  // Only frame dim combines with DOM overlays on the shared signal.
   win.WsSceneryManager=manager;
   const ent={f:{rid:'r1'}};
   const bridge=mod.bindShell({window:win,document:doc,current:()=>ent,t:k=>k,send(){}});
@@ -609,18 +623,21 @@ test('shared overlay signal seeds once per document and honors root overview, hi
   assert.equal(signal.current(),false,'non-overlapping popover does not assert wsOverlayYield');
   assert.equal(events.at(-1),false,'companion stage subscriber stays unpaused on non-overlapping popover');
   ent.popoverOverlap=true; bridge.yieldOverlay(ent);
-  assert.equal(signal.current(),true,'overlapping popover asserts wsOverlayYield');
-  assert.equal(events.at(-1),true);
+  assert.equal(signal.current(),false,'overlapping popover affects only the gallery');
+  assert.equal(events.at(-1),false);
+  assert.equal(manager.diagnostics().portalYielded,true);
   ent.popoverOverlap=false; bridge.yieldOverlay(ent);
   assert.equal(signal.current(),false,'releasing overlap clears wsOverlayYield even while non-overlapping popover stays open');
   // Legacy omitted popoverOverlap with popover:true fails safe to yielding.
   delete ent.popoverOverlap; ent.popover=true; bridge.yieldOverlay(ent);
-  assert.equal(signal.current(),true,'omitted popoverOverlap with popover:true fails safe');
+  assert.equal(signal.current(),false);
+  assert.equal(manager.diagnostics().portalYielded,true,'omitted popoverOverlap with popover:true hides the gallery');
   ent.popover=false; bridge.yieldOverlay(ent);
   assert.equal(signal.current(),false,'clearing legacy popover releases yield');
   for (const key of ['dim','toastOverlap']) {
     ent[key]=key==='dim' ? 0.5 : true; bridge.yieldOverlay(ent);
-    assert.equal(signal.current(),true,key);
+    assert.equal(signal.current(),key==='dim',key);
+    assert.equal(manager.diagnostics().portalYielded,true,key);
     ent[key]=key==='dim' ? 0 : false; bridge.yieldOverlay(ent);
     assert.equal(signal.current(),false,key+' release');
   }
@@ -663,13 +680,13 @@ test('non-overlapping popover keeps portal live and companion unpaused while pre
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.manager.diagnostics().active,true);
   assert.equal(companionYields.at(-1),false,'companion stage window stays unpaused');
-  // (b) Overlapping popover: portal hides and companion yields.
+  // (b) Overlapping popover hides only the portal.
   ent.popoverOverlap=true;
   shLayout(ent);
   assert.equal(root.hasAttribute('data-fpopover'),true);
   assert.equal(f.portal().hidden,true,'portal hides on overlapping popover');
   assert.equal(f.manager.diagnostics().portalYielded,true);
-  assert.equal(companionYields.at(-1),true);
+  assert.equal(companionYields.at(-1),false);
   // (c) Return to non-overlapping popover: portal resumes immediately, data-fpopover stays active.
   ent.popoverOverlap=false;
   shLayout(ent);

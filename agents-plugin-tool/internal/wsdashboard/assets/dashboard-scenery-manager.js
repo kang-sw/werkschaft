@@ -11,7 +11,8 @@
     var portal = null, surface = null, bg = null, wrap = null, localParent = null, mountOptions = {};
     var active = true, swapping = false, yielded = false, ready = false, lost = false, failed = false, dead = false;
     var pendingFocus = null, pendingRecenter = false;
-    var sentHandle = null, sentActive, sentPresentation = null;
+    var sentHandle = null, sentActive, sentPresentation = null, presentedSize = null, presentedDpr;
+    var frameCovered = false, wasReady = false, pausedWeather = null, resolutionQuery = null;
     var reducedQuery = W && W.matchMedia ? W.matchMedia("(prefers-reduced-motion: reduce)") : null;
     var reduced = !!(reducedQuery && reducedQuery.matches), stopReduced = null;
     var DEFAULT_GROUND = "pasture", grounds = null, mountedGroundId = DEFAULT_GROUND, feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
@@ -106,13 +107,15 @@
       var v = handle && handle.getInitStats ? handle.getInitStats() : stats;
       return Object.assign({ maxTaskMs: 0, parallelCompile: false, stages: [], taskCount: 0 }, v, { ready:ready, failed:failed, contextLost:lost, contextCreations:contextCreations });
     }
-    function engaged() { return !!(selected && selected.on && selected.visible && active && !swapping && !yielded && !lost && !failed && !dead && !D.hidden); }
-    function visible() { return engaged() && ready; }
+    function presentable() { return !!(selected && selected.on && selected.visible && active && !swapping && !frameCovered && !lost && !failed && !dead && !D.hidden); }
+    function engaged() { return presentable() && !yielded; }
+    function visible() { return presentable() && ready; }
     function diagnostics() {
-      return {contextCreations: contextCreations, mountCount: mountCount, ready: ready, active: visible(),
+      var playing = engaged() && ready;
+      return {contextCreations: contextCreations, mountCount: mountCount, ready: ready, active: playing,
         contextLost: lost, failed: failed, portalVisible: visible(), portalYielded: yielded,
         activeSlot: selected && selected.slotId || null, activeRid: selected && selected.rid || null,
-        initStats: initStats(), suspended: !visible()};
+        initStats: initStats(), suspended: !playing};
     }
     function notify() {
       var state = {state: lost ? "context-lost" : failed ? "fallback" : ready ? "ready" : "loading",
@@ -125,7 +128,7 @@
       slots.forEach(function (s) { if (s.notify) s.notify(Object.assign({slotId:s.slotId, rid:s.rid}, state)); });
     }
     function action(payload) {
-      if (!selected || !visible() || selected.dragging || selected.dropOver) return;
+      if (!selected || !visible() || yielded || selected.dragging || selected.dropOver) return;
       if (payload.action === "form-submit" || payload.action === "form-cancel") pendingFocus = payload;
       if (selected.action) selected.action(Object.assign({rid:selected.rid, slotId:selected.slotId}, payload));
     }
@@ -209,7 +212,7 @@
     function fail(reason) {
       failed = true; ready = false; lost = false; generation++; finishSpan();
       stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null; explicitNull = false;
-      slots.forEach(function (s) {s.on = false;}); selected = null;
+      slots.forEach(function (s) {s.on = false;}); selected = pausedWeather = null;
       if (handle) handle.dispose(); handle = null; mountedPromise = null; modulePromise = null;
       pendingRecenter = false; resetSent();
       sync(); removeSurface(); notify();
@@ -256,6 +259,14 @@
           if (!mounted) throw new Error("scenery-mount-failed");
           if (dead || epoch !== generation) { mounted.dispose(); return null; }
           handle = mounted;
+          // The worker proxy must see a tab become visible before we request
+          // the one still for a size or DPR change that happened while hidden.
+          if (D.removeEventListener) {
+            ["visibilitychange", "ws-page-visibility"].forEach(function (name) {
+              D.removeEventListener(name, visibility);
+              D.addEventListener(name, visibility);
+            });
+          }
           mountedGroundId = resolved;
           if (!mounted.isReady || mounted.isReady()) ready = true;
           if (selected && Object.prototype.hasOwnProperty.call(selected, "weather")) handle.applyWeatherState(selected.weather);
@@ -298,7 +309,7 @@
       surface._formOpen = !!openForm; pendingFocus = null;
     }
 
-    function resetSent() { sentHandle = null; sentActive = undefined; sentPresentation = null; }
+    function resetSent() { sentHandle = sentPresentation = presentedSize = null; sentActive = undefined; wasReady = false; }
     function sendActive(value) {
       value = !!value;
       if (!handle) return;
@@ -313,7 +324,7 @@
       if (!want && sentPresentation && !sentPresentation.visible) return;
       var next = {
         visible: want, width: selected.rect.width, height: selected.rect.height,
-        theme: selected.theme, dragging: !!(selected.dragging || selected.dropOver), paused: !want
+        theme: selected.theme, dragging: !!(selected.dragging || selected.dropOver), paused: !want || yielded
       };
       if (sentPresentation && sentPresentation.visible === next.visible && sentPresentation.width === next.width &&
           sentPresentation.height === next.height && sentPresentation.theme === next.theme &&
@@ -321,17 +332,39 @@
       sentPresentation = next;
       handle.setPresentation(next);
     }
+    // Moving to a different display can change DPR without a window resize.
+    function watchResolution(enabled, dpr) {
+      if (resolutionQuery && (!enabled || dpr !== presentedDpr)) {
+        resolutionQuery.removeEventListener("change", sync);
+        resolutionQuery = null;
+      }
+      if (enabled && !resolutionQuery && W && W.matchMedia) {
+        var query = W.matchMedia("(resolution: " + dpr + "dppx)");
+        if (query && query.addEventListener) { resolutionQuery = query; query.addEventListener("change", sync); }
+      }
+    }
     function sync() {
-      var want = engaged(), live = want && ready;
-      if (want && !handle && !mountedPromise) ensureMounted(selected.options || {});
+      var live = visible(), dpr = W && W.devicePixelRatio || 1;
+      watchResolution(live && yielded, dpr);
+      if (engaged() && !handle && !mountedPromise) ensureMounted(selected.options || {});
       if (handle) {
+        // A retained renderer needs its paused presentation even in restore
+        // capture, before it can announce readiness again. Cold init must wait.
+        if (ready) wasReady = true;
+        var want = presentable() && (!yielded || wasReady);
         if (!want) sendActive(false);
         sendPresentation(want);
-        if (want) sendActive(true);
+        if (want) {
+          sendActive(true);
+          var size = selected.rect;
+          var resized = presentedSize && (size.width !== presentedSize.width || size.height !== presentedSize.height || dpr !== presentedDpr);
+          presentedSize = sentPresentation; presentedDpr = dpr;
+          if (yielded && ready && resized) handle.repaintStill();
+        }
       }
       syncPointer();
       syncPacks();
-      placeOverlay(live);
+      placeOverlay(live && !yielded);
       if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
       else if (bg) {
         // Reattaching a launcher clears its host while retaining this renderer.
@@ -350,25 +383,37 @@
       if ((selected && selected.slotId) !== (previous && previous.slotId) || (selected && selected.rid) !== (previous && previous.rid)) {
         lastNotice = "";
         if (handle) sendActive(false);
+        if (yielded && selected && selected.weather) rememberWeather();
         if (selected && handle && handle.applyWeatherState) handle.applyWeatherState(selected.weather || null);
       }
-      if (selected) ensureMounted(selected.options || {});
+      if (selected && !yielded) ensureMounted(selected.options || {});
       sync();
     }
     function setPresentation(state, opts) {
       if (dead) return;
       var key = state.rid + ":" + state.slotId, old = slots.get(key);
       var next = Object.assign({}, old, state, opts);
+      if (!old) lastNotice = "";
+      if (!next.on) delete next.weather;
+      if (pausedWeather && pausedWeather.rid !== next.rid) pausedWeather = null;
+      if (pausedWeather && pausedWeather.slotId === next.slotId) {
+        if (!next.on) pausedWeather = null;
+        else if (!old) next.weather = pausedWeather.payload;
+      }
       next.order = old ? old.order : 0;
       if (state.activate || state.visible && (!old || !old.visible) || state.on && (!old || !old.on)) next.order = ++sequence;
       slots.set(key, next); swapping = false; choose();
     }
-    function unregister(rid, slotId) { slots.delete(rid + ":" + slotId); choose(); }
+    function unregister(rid, slotId) {
+      if (pausedWeather && pausedWeather.rid === rid && pausedWeather.slotId === slotId) pausedWeather = null;
+      slots.delete(rid + ":" + slotId); choose();
+    }
     function beginSwap() { swapping = true; slots.clear(); selected = null; lastNotice = ""; sync(); }
     function setWeatherState(payload, slotId, rid) {
       var s = slots.get((rid || "") + ":" + slotId);
-      if (!s) return;
+      if (!s || !s.on) return;
       s.weather = payload;
+      if (yielded && s === selected) rememberWeather();
       if (s === selected && handle) { handle.applyWeatherState(payload); notify(); }
     }
     function acceptsPointer() { return engaged() && !reduced && !selected.dragging && !selected.dropOver; }
@@ -392,7 +437,21 @@
       if (r.width <= 0 || r.height <= 0 || e.clientX < r.left || e.clientX > r.left+r.width || e.clientY < r.top || e.clientY > r.top+r.height) setPointer(null, null);
       else setPointer((e.clientX-r.left)/r.width*2-1, 1-(e.clientY-r.top)/r.height*2);
     }
-    function setOverlayYieldValue(v) { v = !!v; if (v === yielded) return; yielded = v; sync(); }
+    // A resize clears the slots while their weather feeds are suspended.
+    // Keep only the owner's payload, without retaining the slot or its frame.
+    function rememberWeather() {
+      pausedWeather = selected && selected.weather ? {rid:selected.rid, slotId:selected.slotId, payload:selected.weather} : null;
+    }
+    function setOverlayYieldValue(v, covered) {
+      if (covered === undefined) covered = frameCovered;
+      v = !!v || covered;
+      if (v === yielded && covered === frameCovered) return;
+      if (v && !yielded) rememberWeather();
+      if (!v) pausedWeather = null;
+      yielded = v; frameCovered = covered;
+      if (engaged() && handle) ensureMounted(selected.options || {});
+      sync();
+    }
     if (overlaySignal) stopOverlaySignal = overlaySignal.subscribe(setOverlayYieldValue);
     function setDrag(value, slotId, rid) {
       var s = slots.get((rid || "") + ":" + slotId);
@@ -416,7 +475,8 @@
       if (handle) handle.dispose(); handle = null; mountedPromise = modulePromise = null;
       pendingRecenter = false; resetSent();
       slots.clear(); removeSurface();
-      selected = null;
+      selected = pausedWeather = null;
+      watchResolution(false);
       if (stopReduced) { stopReduced(); stopReduced = null; }
       if (W && W.removeEventListener) { W.removeEventListener("pagehide", dispose); W.removeEventListener("blur", resetPointer); }
       if (D.removeEventListener) { D.removeEventListener("visibilitychange", visibility); D.removeEventListener("ws-page-visibility", visibility); D.removeEventListener("pointermove", pointer); D.removeEventListener("pointerleave", resetPointer); D.removeEventListener("dragend", finishDrag); D.removeEventListener("drop", finishDrag); }
