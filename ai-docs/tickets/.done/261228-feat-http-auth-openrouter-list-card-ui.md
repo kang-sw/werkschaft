@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 8039289bb816f9fb
 sage-review-design-reviewed: 8039289bb816f9fb
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # HTTP Auth List Dashed-Card 1-Second Hold Registration for Shared OpenRouter Key
@@ -169,3 +170,11 @@ Run the `go test` commands from `agents-plugin-tool/`.
     4. Existing linked slot row Edit still works secretlessly and updates path prefix/visibility.
     5. Collision with an existing manual `openrouter` slot shows an inline error on the dashed card.
   - Run targeted only (per frontend fast-verify policy): `go test -tags browser ./internal/wsdashboard -run TestHTTPAuthCaptureBrowser`
+
+### Result (01cae2c21e) - 2026-12-28
+
+- Moved shared OpenRouter registration to a dashed HTTP Auth list card. The Account chip focuses the card after loading. With no Account key the card links back to Account. A trusted release after a one-second hold requests a nonce and saves the fixed `openrouter` slot. Success emits one change event. Failure keeps the inline error across the slots readback.
+- Removed the Add Slot toggle and its locale key. Linked Edit remains secretless. Updated 11 locales using the existing `{0}` placeholder convention and changed only the wording of Compatibility Ledger Row 139 (T0, v0.57.2). No Go, API or schema changes.
+- Built 107 bundles and verified generated package assets. Frontend verify including typecheck passed (8,847 Node passes, 3 skips). Direct Settings suites passed 86 with no skips. The lead-approved focused Go checks passed 76 top-level tests with no skips, including locale, manifest, HTTP Auth and all five static guards. Tagged `TestHTTPAuthCaptureBrowser` passed separately in headless Chromium (79 posts, 230 API responses checked, no skips). Darwin, Linux and Windows vet passed on the affected packages. Two existing size warnings came from gallery-scenery and remote-chat. No test warnings.
+- Used the lead-approved local CPU fallback after the remote worker disconnected. The separate section-order assertion in `frontend-settings.test.js:1807` also fails on 310a963d8b and remains with `261213-chore-wire-pure-node-dashboard-tests-into-verify`.
+- Full review of `310a963d8b..01cae2c21e` returned four clean read-only receipts. Minor follow-ups cover keyboard focus after a redraw or hold, a nonempty search during registration, and Account chip coverage without the modal opener.
