@@ -29,19 +29,35 @@ function macBundlePath(execPath) {
   return bundle;
 }
 
-// The per-user key the Tauri MSI (v0.54.0) wrote; the NSIS layout is told
-// apart by its uninstaller instead.
+// The per-user key the Tauri MSI (v0.54.0) wrote, with the directory it
+// installed to in `InstallDir`; the NSIS layout is told apart by its
+// uninstaller instead.
 const LEGACY_MSI_KEY = 'HKCU\\Software\\werkschaft\\Werkschaft';
 
-// Whether a registry key exists (`reg query` exits 0). Only on a Windows
-// host; anything else, or any failure, is false.
-function registryKeyExists(key, { execFileSync = childProcess.execFileSync, env = process.env, hostPlatform = process.platform } = {}) {
-  if (hostPlatform !== 'win32') return false;
-  const reg = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'reg.exe');
+// The key's `InstallDir` value, or null. Only on a Windows host; a missing
+// value or any failure is null. `reg query` prints in the console code page,
+// which garbles non-ASCII paths, so PowerShell returns the value as base64
+// UTF-8. `key` is a fixed HKCU constant, never user input.
+function registryInstallDir(key, { execFileSync = childProcess.execFileSync, env = process.env, hostPlatform = process.platform } = {}) {
+  if (hostPlatform !== 'win32') return null;
+  const powershell = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows',
+    'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `$v = (Get-ItemProperty -LiteralPath '${key.replace(/^HKCU/, 'HKCU:')}' -Name InstallDir -ErrorAction Stop).InstallDir; ` +
+    '[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v))';
   try {
-    execFileSync(reg, ['query', key], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
-    return true;
-  } catch { return false; }
+    const out = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 5000 });
+    return Buffer.from(String(out).trim(), 'base64').toString('utf8') || null;
+  } catch { return null; }
+}
+
+// Whether a recorded install directory is `dir`, as Windows compares paths:
+// either separator, any case, with or without a trailing one. A value without
+// a drive or UNC root names no particular directory and never matches.
+function sameWindowsDir(recorded, dir) {
+  if (typeof recorded !== 'string' || !/^([a-z]:[\\/]|[\\/]{2})/i.test(recorded)) return false;
+  const canonical = (value) => path.win32.normalize(value).replace(/\\+$/, '').toLowerCase();
+  return canonical(recorded) === canonical(dir);
 }
 
 // Tauri baked the bundle type into the binary at bundling time. The Electron
@@ -50,10 +66,10 @@ function registryKeyExists(key, { execFileSync = childProcess.execFileSync, env 
 // while execPath belongs to its temporary mount. For legacy installs,
 // a macOS `.app` layout counts as `app`, a Windows
 // install with the NSIS uninstaller beside the exe counts as `nsis`, and one
-// without it counts as `msi` when the Tauri MSI's HKCU key exists
-// (`registryKey`, injectable). Anything else (development runs, unknown
+// without it counts as `msi` when the Tauri MSI's HKCU key records this exe's
+// directory (`installDir`, injectable). Anything else (development runs, unknown
 // layouts) has no updater.
-function detectBundleType({ platform, execPath, resourcesDir = process.resourcesPath, env = process.env, fs = nodeFs, registryKey = registryKeyExists }) {
+function detectBundleType({ platform, execPath, resourcesDir = process.resourcesPath, env = process.env, fs = nodeFs, installDir = registryInstallDir }) {
   const read = (file) => {
     try { return fs.readFileSync(file, 'utf8').trim(); } catch { return null; }
   };
@@ -71,7 +87,7 @@ function detectBundleType({ platform, execPath, resourcesDir = process.resources
     if (marker !== null) return null;
     const exists = (name) => { try { return fs.existsSync(path.win32.join(dir, name)); } catch { return false; } };
     if (exists('uninstall.exe') || exists(`Uninstall ${identity.PRODUCT_NAME}.exe`)) return 'nsis';
-    return registryKey(LEGACY_MSI_KEY) ? 'msi' : null;
+    return sameWindowsDir(installDir(LEGACY_MSI_KEY), dir) ? 'msi' : null;
   }
   if (platform === 'linux' && resourcesDir && appImagePath({ env, fs })) {
     return read(path.posix.join(resourcesDir, 'bundle-type')) === 'appimage' ? 'appimage' : null;
@@ -340,6 +356,6 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
 module.exports = {
   macBundlePath, detectBundleType, plistExecutable, validateMacApp, privilegedSwapScript, installMac, relaunchMac,
   escapeNsisArg, escapeMsiArg, nsisParameters, msiParameters, installerArgv0, installWindows,
-  LEGACY_MSI_KEY, registryKeyExists,
+  LEGACY_MSI_KEY, registryInstallDir,
   installPortable, installAppImage,
 };
