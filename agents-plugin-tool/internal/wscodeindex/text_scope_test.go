@@ -2,6 +2,7 @@ package wscodeindex
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"slices"
 	"sort"
@@ -193,6 +194,107 @@ func TestSearchTextSkipIndexed(t *testing.T) {
 	// Without SkipIndexed every file answers.
 	if _, all := searchTextT(t, textOpts(repo), Query{Pattern: "hello", Limit: 100}, true); all != len(files) {
 		t.Fatalf("unfiltered count %d, want %d", all, len(files))
+	}
+}
+
+// exactNameRepo holds, for the names Name, A and B: a failed C++ file, an
+// oversized one, a healthy one, and markdown. Line 1 of each names them inside
+// a longer line, line 2 is Name alone, and the failed file adds longer names.
+func exactNameRepo(t *testing.T) *gitRepo {
+	t.Helper()
+	body := "void Name(); int A; x->B();\nName\n"
+	big := body + strings.Repeat("// padding line\n", maxExtractSourceBytes/16+1)
+	if len(big) <= maxExtractSourceBytes {
+		t.Fatal("big.h is not oversized; fixture assumption broken")
+	}
+	for p, want := range map[string]bool{"failed.cpp": true, "healthy.cpp": true, "big.h": true, "doc.md": false} {
+		if Indexable(p) != want {
+			t.Fatalf("Indexable(%s) != %v; fixture assumption broken", p, want)
+		}
+	}
+	return newGitRepo(t, map[string]string{
+		"failed.cpp":  body + "void NameLong(); int xName, AB, B2;\n",
+		"big.h":       big,
+		"healthy.cpp": body,
+		"doc.md":      body,
+	})
+}
+
+// exactNameQuery is the narrowed query of an index that did not serve
+// failed.cpp.
+func exactNameQuery(pattern string) Query {
+	q := Query{Pattern: pattern, Limit: 100, SkipIndexed: true, ExactName: true}
+	q.failed.add("failed.cpp")
+	return q
+}
+
+func searchLinesT(t *testing.T, repo *gitRepo, q Query) []string {
+	t.Helper()
+	rows, n := searchTextT(t, textOpts(repo), q, true)
+	if n != len(rows) {
+		t.Fatalf("%q: count %d, rows %d", q.Pattern, n, len(rows))
+	}
+	var got []string
+	for _, r := range rows {
+		got = append(got, fmt.Sprintf("%s:%d", r.Path, r.Start))
+	}
+	sort.Strings(got)
+	return got
+}
+
+func TestSearchTextExactNameUnservedFiles(t *testing.T) {
+	repo := exactNameRepo(t)
+	// Name matches as a word in unserved code files only. Longer names never
+	// match, the healthy file is not read, and markdown keeps its anchors.
+	assertStrings(t, "single name", searchLinesT(t, repo, exactNameQuery("^Name$")),
+		"big.h:1", "big.h:2", "doc.md:2", "failed.cpp:1", "failed.cpp:2")
+	// No line is A or B alone, so markdown has no row.
+	assertStrings(t, "alternation", searchLinesT(t, repo, exactNameQuery("^(A|B)$")),
+		"big.h:1", "failed.cpp:1")
+}
+
+func TestSearchTextExactNameKeepsWholeLines(t *testing.T) {
+	repo := exactNameRepo(t)
+	degraded := exactNameQuery("^Name$")
+	degraded.SkipIndexed = false
+	assertStrings(t, "full fallback", searchLinesT(t, repo, degraded),
+		"big.h:2", "doc.md:2", "failed.cpp:2", "healthy.cpp:2")
+	plain := exactNameQuery("^Name$")
+	plain.ExactName = false
+	assertStrings(t, "ExactName false", searchLinesT(t, repo, plain),
+		"big.h:2", "doc.md:2", "failed.cpp:2")
+
+	repo.write("failed.cpp", "void Name();\n// ^Name$\n")
+	literal := exactNameQuery("^Name$")
+	literal.Literal = true
+	assertStrings(t, "literal", searchLinesT(t, repo, literal), "failed.cpp:2")
+}
+
+func TestSearchTextExactNameCaseInsensitive(t *testing.T) {
+	repo := newGitRepo(t, map[string]string{
+		"failed.cpp": "void NAME();\nvoid name();\nvoid NameLong();\n",
+		"doc.md":     "void NAME();\nnAmE\n",
+	})
+	q := exactNameQuery("^Name$")
+	assertStrings(t, "case sensitive", searchLinesT(t, repo, q))
+	q.CaseInsensitive = true
+	assertStrings(t, "case folded", searchLinesT(t, repo, q), "doc.md:2", "failed.cpp:1", "failed.cpp:2")
+}
+
+func TestSearchTextExactNameExcludedAndPaged(t *testing.T) {
+	repo := newGitRepo(t, map[string]string{
+		"failed.cpp": "void Name();\nName();\nint NameLong;\nreturn Name;\nName\n",
+	})
+	q := exactNameQuery("^Name$")
+	// A classified row already shows line 2.
+	q.textExcluded = map[rowLine]struct{}{{"failed.cpp", 2}: {}}
+	for offset, want := range []string{"failed.cpp:1:void Name();", "failed.cpp:4:return Name;", "failed.cpp:5:Name"} {
+		q.Offset, q.Limit = offset, 1
+		rows, n := searchTextT(t, textOpts(repo), q, true)
+		assertStrings(t, fmt.Sprintf("page %d", offset), textHits(rows), want)
+		if n != 3 {
+			t.Fatalf("page %d: count %d, want 3", offset, n)
+		}
 	}
 }
 
