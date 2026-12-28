@@ -63,10 +63,15 @@ func TestRequestApprovalCapsUndeliveredDenialsPerRequester(t *testing.T) {
 		t.Fatalf("duplicate at the ceiling = %s, want %s", again, active[0])
 	}
 	f.pending("sibling", "0")
+	// Every prompt is out, sibling's too, so the approval is the next event of
+	// its goroutine and leaves no wake that would skip the first retry wait.
+	f.timers.awaitArmed(t, approvalAncestorWait, len(active)+1)
 	// An approval can still be used, and its end makes room.
 	if err := f.r.DecideAncestorApproval("lead", 0, active[0], true); err != nil {
 		t.Fatal(err)
 	}
+	// Its notice is stuck too, so the use has to end a waiting retry.
+	f.timers.awaitArmed(t, curlNoticeRetryMin, denied+1)
 	f.granted("child", "0")
 	awaitApprovalOver(t, f.r, active[0])
 	f.pending("child", "after use")

@@ -440,6 +440,10 @@ func (r *Runner) noticeApproval(rec *approvalRecord, stage approvalStage, reason
 		if err == nil || errors.Is(err, errNoticeWithdrawn) {
 			return
 		}
+		// A delivery can fail before it asks whether the notice is still due.
+		if !s.at(rec, stage) {
+			return
+		}
 		now, known := r.memoryRecordOf(rec.requester)
 		if !known || now.ClosedAt != "" || now.OpenGen != rec.gen {
 			return
