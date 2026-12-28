@@ -378,7 +378,7 @@ async function until(predicate, label, ms = 8000) {
         assert.equal(await check(key).isDisabled(), true);
         assert.equal(await check(key).isChecked(), false);
       }
-      assert.match(await leaf('agent.tier_routing').textContent(), /Import required bundles into Global first/);
+      assert.match(await leaf('agent.tier_routing').textContent(), /Define named and multi-slot bundles in Global/);
       assert.match(await leaf('agent.tier_aliases').textContent(), /requires a Global target/);
       assert.doesNotMatch(JSON.stringify(snapshot), /NEVER_(UNKNOWN|ENDPOINT|UNSAFE)_SECRET/);
       assert.doesNotMatch(await dialog.textContent(), /NEVER_(UNKNOWN|ENDPOINT|UNSAFE)_SECRET/);
