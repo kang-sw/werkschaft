@@ -25,15 +25,13 @@ updated: 2026-12-28
 - `(9941)` Cut `v0.57.1` from `develop` once the release gate clears, deferring in-flight `v0.57.2` work (`a`).
 - `(9954)` Exclude `long-ubuntu` / `long-windows` long-tests (`long_tests=false`) from the `v0.57.1` release gate (`a`).
 - `(9973)` Keep `v0.57.1` on linear `develop` atop verified `460a7bc3ffa2` (+ Docs `site/` + this stabilization change), holding `v0.57.2` merges off `develop` until `v0.57.1` cuts (`a`).
-
-## Open Decision Queue
-
-Last ID: (10021)
-
-- (10018) [open] [technical] Fix `noticeApproval` stage-exit check in product (`agents-plugin-tool/internal/wsagent/request_approval.go:440-442`, `if !s.at(rec, stage) { return }`) plus deterministic fake-timer wait (`request_approval_limits_test.go:69-70`) over a test-only workaround (which cannot free `requesterOpenCap` while fenced and would leave a real minor lingering-approval production defect in `v0.57.1`).
-- (10019) [open] [technical] Keep `WS_SHARD_DEADLINE_SEC=840`, add an explicit `Download Go modules` step (`ci_retry.py run go-mod-download -- go mod download`, `timeout-minutes: 5`) + `WS_SHARD_DISCOVERY_TIMEOUT_SEC=360` compile headroom, split Ubuntu `lite` into a 4-leg matrix (`mcp`, `wsagent`, `wsdashboard`, `ws-mcp+rest`) preserving job id `lite` (gating `wsdev`/python/fixtures/race on `matrix.lite == 'rest'`), and expand Windows shards `22->27` (`mcp 6->8`, `wsagent 5->7`, `ws-mcp 2->3`, `rest 3->4` with a real 4-way pinned `rest` map) over raising the `840s` deadline (which conflicts with locked `18m` step / `25m` job / `30m` retry contracts in `ci_contract_test.go`).
-- (10020) [open] [technical] Fold all 12 verified pre-existing `TEST_ONLY` fixes (5 deterministic Windows, 5 Go race/contention, 2 browser sync S01+S02) into this single stabilization ticket over deferring non-Windows flakes (since Ubuntu `lite` and browser reds block or flake the same `v0.57.1` release tag CI verdict).
-- (10021) [open] [announced] Track as standalone 3-phase bug ticket `261228-bug-v0571-ci-test-and-shard-stabilization` (T0 transparent: internal approval-notice stage exit, test fixes, and CI workflow/shard wiring only; no cross-version MCP/wire/store/manifest contract change), promoted locally to `ready/` on Office PC and handed off to Home Main `구현 B` (Slot 3 reserved) + ThinkPad Windows native verify per `(9973)`.
+- `(10018)` Fix `noticeApproval` stage-exit check in product (`agents-plugin-tool/internal/wsagent/request_approval.go:440-442`, `if !s.at(rec, stage) { return }`) plus deterministic fake-timer wait (`request_approval_limits_test.go:69-70`) (`ok`).
+  - Rejected: a test-only workaround, which cannot free `requesterOpenCap` while fenced and would leave a real minor lingering-approval production defect in `v0.57.1`.
+- `(10019)` Keep `WS_SHARD_DEADLINE_SEC=840`, add an explicit `Download Go modules` step (`ci_retry.py run go-mod-download -- go mod download`, `timeout-minutes: 5`) + `WS_SHARD_DISCOVERY_TIMEOUT_SEC=360` compile headroom, split Ubuntu `lite` into a 4-leg matrix (`mcp`, `wsagent`, `wsdashboard`, `ws-mcp+rest`) preserving job id `lite` (gating `wsdev`/python/fixtures/race on `matrix.lite == 'rest'`), and expand Windows shards `22->27` (`mcp 6->8`, `wsagent 5->7`, `ws-mcp 2->3`, `rest 3->4` with a real 4-way pinned `rest` map) (`ok`).
+  - Rejected: raising the `840s` shard deadline, which conflicts with locked `18m` step / `25m` job / `30m` retry contracts in `ci_contract_test.go`.
+- `(10020)` Fold all 12 verified pre-existing `TEST_ONLY` fixes (5 deterministic Windows, 5 Go race/contention, 2 browser sync S01+S02) into this single stabilization ticket (`ok`).
+  - Rejected: deferring non-Windows flakes, since Ubuntu `lite` and browser reds block or flake the same `v0.57.1` release tag CI verdict.
+- `(10021)` Track as standalone 3-phase bug ticket `261228-bug-v0571-ci-test-and-shard-stabilization` (compatibility tier: **T0 transparent** — internal approval-notice stage exit, test fixes, and CI workflow/shard wiring only; no cross-version MCP/wire/store/manifest contract change), promoted locally to `ready/` on Office PC and handed off to Home Main `구현 B` (Slot 3 reserved) + ThinkPad Windows native verify per `(9973)` (`ok`).
 
 ## Constraints
 
