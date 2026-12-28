@@ -688,7 +688,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T08:36:28Z"
+        "touched_at": "2026-12-28T08:37:50Z",
+        "impl": {
+          "branch": "impl/develop/banjo-humid-voice"
+        }
       }
     },
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
