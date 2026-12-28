@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,66 @@ func setRubberStamp(t *testing.T, s *Server, root, key, topic, quote string, on 
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// queryStamps returns the standing quotes whiteboard.query prints under its
+// topic headers, the only stamp a lead without board_index reads.
+func queryStamps(t *testing.T, f *whiteboardFixture, args map[string]any) []string {
+	t.Helper()
+	resp := f.call(t, "whiteboard.query", args)
+	text := toolText(t, resp)
+	if isToolError(resp) {
+		t.Fatalf("whiteboard.query %v: %s", args, text)
+	}
+	var quotes []string
+	for _, line := range strings.Split(text, "\n") {
+		encoded, found := strings.CutPrefix(line, "  rubber_stamp: on; standing quote: ")
+		if !found {
+			continue
+		}
+		quote, err := strconv.Unquote(encoded)
+		if err != nil {
+			t.Fatalf("quote line %q: %v", line, err)
+		}
+		quotes = append(quotes, quote)
+	}
+	return quotes
+}
+
+// wantStampParity checks that the whole-board query and each topic's own query
+// show just the standing quotes in quotes, and that board_index marks the same
+// topics. topics names every open topic of the board.
+func wantStampParity(t *testing.T, f *whiteboardFixture, step string, quotes map[string]string, topics ...string) {
+	t.Helper()
+	got := queryStamps(t, f, map[string]any{})
+	slices.Sort(got)
+	if want := slices.Sorted(maps.Values(quotes)); !slices.Equal(got, want) {
+		t.Fatalf("%s: query shows quotes %q, want %q", step, got, want)
+	}
+	for _, topic := range topics {
+		var want []string
+		if quote, on := quotes[topic]; on {
+			want = []string{quote}
+		}
+		if got := queryStamps(t, f, map[string]any{"topic": topic}); !slices.Equal(got, want) {
+			t.Fatalf("%s: query of %s shows quotes %q, want %q", step, topic, got, want)
+		}
+	}
+	var index wswhiteboard.BoardIndex
+	if err := f.s.sessions.boards.use(f.root, f.key, nil, true, func(slot *whiteboardSlot) error {
+		index = slot.board.BoardIndex(nil)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(index.Topics) != len(topics) {
+		t.Fatalf("%s: index %+v, want topics %q", step, index.Topics, topics)
+	}
+	for _, topic := range index.Topics {
+		if _, on := quotes[topic.Topic]; !slices.Contains(topics, topic.Topic) || topic.RubberStamp != on {
+			t.Fatalf("%s: index marks %s %v beside quotes %q", step, topic.Topic, topic.RubberStamp, quotes)
+		}
 	}
 }
 
@@ -136,16 +197,13 @@ func TestRubberStampLeadUpdateAndQuery(t *testing.T) {
 	f := newParallelWhiteboardFixture(t)
 	encoded := strconv.Quote(stampQuote)
 	f.update(t, `<wb:topic name="design"><wb:log>x</wb:log></wb:topic><wb:topic name="other"><wb:log>x</wb:log></wb:topic>`)
-	query := func(args map[string]any) string { return toolText(t, f.call(t, "whiteboard.query", args)) }
 
 	setRubberStamp(t, f.s, f.root, f.key, "design", stampQuote, true)
-	for _, args := range []map[string]any{{}, {"topic": "design"}, {"depth": "topics"}, {"topic": "design", "entries": "all"}} {
-		if text := query(args); strings.Count(text, encoded) != 1 || strings.Contains(text, stampQuote) {
-			t.Fatalf("query %v:\n%s", args, text)
+	wantStampParity(t, f, "ON", map[string]string{"design": stampQuote}, "design", "other")
+	for _, args := range []map[string]any{{"depth": "topics"}, {"topic": "design", "entries": "all"}} {
+		if got := queryStamps(t, f, args); !slices.Equal(got, []string{stampQuote}) {
+			t.Fatalf("query %v shows quotes %q", args, got)
 		}
-	}
-	if text := query(map[string]any{"topic": "other"}); strings.Contains(text, encoded) {
-		t.Fatalf("another topic shows the quote:\n%s", text)
 	}
 
 	out := f.update(t, stampAskable)
@@ -163,11 +221,9 @@ func TestRubberStampLeadUpdateAndQuery(t *testing.T) {
 	}
 
 	setRubberStamp(t, f.s, f.root, f.key, "design", "", false)
+	wantStampParity(t, f, "OFF", nil, "design", "other")
 	if out := f.update(t, stampAskable); strings.Contains(out, encoded) {
 		t.Fatalf("nudge after OFF:\n%s", out)
-	}
-	if text := query(map[string]any{}); strings.Contains(text, encoded) {
-		t.Fatalf("query after OFF:\n%s", text)
 	}
 }
 

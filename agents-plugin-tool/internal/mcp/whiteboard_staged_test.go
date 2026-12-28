@@ -516,23 +516,14 @@ func (f *stagedStoreFixture) wantSettled(t *testing.T) {
 	}
 }
 
-// wantUsable writes and reads the board, whose index must mark just the topics
-// with a quote the lead sees.
+// wantUsable writes and reads the board, whose index and query headers must mark
+// just the topics with a quote the lead sees.
 func (f *stagedStoreFixture) wantUsable(t *testing.T, step string) {
 	t.Helper()
 	f.update(t, `<wb:topic name="alpha"><wb:log>`+step+`</wb:log></wb:topic>`)
-	f.withBoard(t, func(board *wswhiteboard.BoardDB) {
-		quotes := board.RubberStampQuotes()
-		topics := board.BoardIndex(nil).Topics
-		if len(topics) != 2 {
-			t.Fatalf("%s: index %+v", step, topics)
-		}
-		for _, topic := range topics {
-			if topic.RubberStamp != (quotes[topic.Topic] != "") {
-				t.Fatalf("%s: index marks %s %v beside quotes %q", step, topic.Topic, topic.RubberStamp, quotes)
-			}
-		}
-	})
+	var quotes map[string]string
+	f.withBoard(t, func(board *wswhiteboard.BoardDB) { quotes = board.RubberStampQuotes() })
+	wantStampParity(t, f.whiteboardFixture, step, quotes, "alpha", "beta")
 }
 
 // drain is an inbox pass of a session without a runner.
@@ -570,6 +561,8 @@ func TestWhiteboardStagedUnreadableMarker(t *testing.T) {
 			f.pages.Store(0)
 			for _, step := range []string{"cold open", "second cold open"} {
 				f.evict(t)
+				// The query itself opens the board onto the unreadable marker.
+				wantStampParity(t, f.whiteboardFixture, step, nil, "alpha", "beta")
 				f.want(t, step, nil, "alpha", "beta")
 				f.wantUsable(t, step)
 				f.drain(t)
@@ -616,14 +609,18 @@ func TestWhiteboardStagedFailedWriteKeepsOthers(t *testing.T) {
 	t.Parallel()
 	f := newParallelStagedStore(t, "alpha", "beta")
 	f.deliver(t, f.prepared(t, "ship it", f.stamp("alpha", true), f.stamp("beta", true)))
+	wantStampParity(t, f.whiteboardFixture, "committed", map[string]string{"alpha": "ship it", "beta": "ship it"}, "alpha", "beta")
 	id := f.accepted(t, "stop", f.stamp("alpha", false))
 	f.evict(t)
 	f.fail.Store(true)
+	// The query itself opens the board and meets the failed write.
+	wantStampParity(t, f.whiteboardFixture, "write fails", map[string]string{"beta": "ship it"}, "alpha", "beta")
 	f.want(t, "write fails", map[string]string{"beta": "ship it"}, "alpha", "beta")
 	f.wantFailures(t, "write fails", waitingOff(id, "alpha"))
 	f.fail.Store(false)
 	f.deliver(t)
 	f.want(t, "stored", map[string]string{"beta": "ship it"}, "beta")
+	wantStampParity(t, f.whiteboardFixture, "stored", map[string]string{"beta": "ship it"}, "alpha", "beta")
 	f.wantSettled(t)
 }
 
