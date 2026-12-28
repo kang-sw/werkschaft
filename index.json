@@ -720,7 +720,14 @@
       "registered_at": "2026-12-28T05:39:29Z"
     },
     "261228-feat-site-tour-player-autohide-and-11-locale-cc": {
-      "registered_at": "2026-12-28T12:26:46Z"
+      "registered_at": "2026-12-28T12:26:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T12:58:19Z"
+      }
     }
   }
 }
