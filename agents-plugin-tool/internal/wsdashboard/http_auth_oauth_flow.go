@@ -370,11 +370,11 @@ func (d *Daemon) httpAuthOAuthPlan(a *HTTPAuth, forge string, body httpAuthOAuth
 		f.method, f.tokenEndpoint = wshttpauth.PKCE, f.origin+"/oauth/token"
 	}
 	if f.slotID != "" {
-		slot, _, gen, err := a.store.Lookup(f.slotID)
+		slot, _, gen, err := a.ownerLookup(f.slotID)
 		switch {
 		case err != nil:
 			return nil, httpAuthStoreError(err)
-		case slot.ProviderRef != "":
+		case slot.Linked:
 			return nil, wshttpauth.ErrReadOnly
 		case gen != f.generation:
 			return nil, wshttpauth.ErrStale
@@ -878,7 +878,7 @@ func (m *httpAuthOAuthFlows) candidate(f *httpAuthOAuthFlow, prof wshttpauth.Slo
 	if locked(prof.ID, c.ID) || locked(prof.TargetURL, c.TargetURL) || locked(prof.GitHost, c.GitHost) ||
 		locked(prof.APIHost, c.APIHost) || locked(prof.Method, c.Method) || locked(prof.TokenEndpoint, c.TokenEndpoint) ||
 		locked(prof.ClientID, c.ClientID) || prof.Field != "" || prof.Prefix != "" || prof.AllowHTTPPlaintext ||
-		prof.ProviderRef != "" || !prof.ExpiresAt.IsZero() || (len(prof.Scopes) > 0 && strings.Join(prof.Scopes, " ") != strings.Join(c.Scopes, " ")) {
+		prof.Linked || !prof.ExpiresAt.IsZero() || (len(prof.Scopes) > 0 && strings.Join(prof.Scopes, " ") != strings.Join(c.Scopes, " ")) {
 		return wshttpauth.Slot{}, wshttpauth.Material{}, httpAuthFail(http.StatusBadRequest, "locked_field")
 	}
 	if f.access.IsZero() {
@@ -926,7 +926,7 @@ func (d *Daemon) httpAuthOAuthSave(ctx context.Context, writer httpAuthWriter, i
 	}
 	prof := body.Profile
 	if prof.Name == "" && f.slotID != "" {
-		if old, _, _, err := a.store.Lookup(f.slotID); err == nil {
+		if old, _, _, err := a.ownerLookup(f.slotID); err == nil {
 			prof.Name = old.Name
 		}
 	}
