@@ -827,7 +827,7 @@ test("Account OpenRouter chip follows key and link changes and opens only on tru
   env.win.openHTTPAuthRegistration = opts => opened.push({ ...opts });
   const controller = env.win.WsSettingsAccount.create({
     el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
-    showTiers() {}, onChange() {}, selectSection: name => sections.push(name),
+    showTiers() {}, onChange() {}, selectSection: (...args) => sections.push(args),
     endpointSpec: { label: "js.settings.key.agent.werk_endpoints.label", description: "js.settings.key.agent.werk_endpoints.description" },
     request: async url => {
       if (url === "/api/config/snapshot?scope=global") return { entries: [{ key: "agent.werk_endpoints", value: "{}" }] };
@@ -846,16 +846,16 @@ test("Account OpenRouter chip follows key and link changes and opens only on tru
   assert.equal(chip().dataset.accountCurlChip, "unset");
   assert.equal(chip().disabled, true);
   trusted();
-  assert.equal(opened.length, 0);
+  assert.equal(sections.length, 0);
 
   configured = true;
   await controller.refreshStatus();
   assert.equal(chip().dataset.accountCurlChip, "create");
   assert.equal(chip().getAttribute("data-ws-dom-exclude"), "1");
   chip().click();
-  assert.equal(opened.length, 0);
+  assert.equal(sections.length, 0);
   trusted();
-  assert.deepEqual(opened, [{ entry: "settings", linked_provider: "openrouter" }]);
+  assert.deepEqual(sections, [["http_auth", "openrouter"]]);
   slots = [link];
   changed("saved");
   await flushAccount();
@@ -865,8 +865,8 @@ test("Account OpenRouter chip follows key and link changes and opens only on tru
   await controller.refreshStatus();
   assert.equal(chip().dataset.accountCurlChip, "missing");
   trusted();
-  assert.deepEqual(sections, ["http_auth", "http_auth"]);
-  assert.equal(opened.length, 1);
+  assert.deepEqual(sections, Array(3).fill(["http_auth", "openrouter"]));
+  assert.equal(opened.length, 0, "the chip never opens the registration modal");
 
   slots = [];
   changed("deleted");
