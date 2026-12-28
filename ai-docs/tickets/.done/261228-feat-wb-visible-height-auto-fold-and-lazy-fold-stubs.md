@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: e3ff2936a086945a
 sage-review-design-reviewed: e3ff2936a086945a
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Whiteboard Topic Card Visible-Height Auto-Fold and Lazy 1-Unit Range Fold Stubs
@@ -135,6 +136,12 @@ This two-phase ticket fixes both layers in sequence:
 - Go unit & Node script tests: `go test ./internal/wswhiteboard/... ./internal/frontendcontract/...` and `go test ./internal/wsdashboard -run 'TestFrontendHistoryBoundedContracts|TestFrontendLoafPhase2Contracts'`
 - Targeted browser tests (`-tags browser -run` per fast-verify policy): `TestHistoryFoldBarBrowser|TestHistoryInitialWindowBrowser|TestHistoryFoldRuleBrowser|TestHistoryLoadAnchorBrowser|TestHistoryAutoFoldBrowser` in `./internal/wswhiteboard` , `TestTopicRangeGapBrowser` in `./internal/wsdashboard`, and `TestDashboardHistoryWaterfallBrowser` in `./internal/mcp` (record omitted unfiltered browser suites in Result).
 
+### Result (fc066f5eef) - 2026-12-28
+
+- Initial and manual history fills now count the visible height of closed folds. Open folds contribute their current height. Each binding or click stops at 1,000 px, exhaustion, residency pressure or four 50-unit pages. A click always starts with one page and preserves the reading position. Restore still makes at most one request clamped to 50..200. Live updates leave the window intact.
+- On `wsl-build`, the frontend build, `npm run --prefix frontend verify`, package asset generation and `--check`, whiteboard and frontend contract suites, bounded history and LoAF contracts, wait ratchets and Windows static guards passed. Chromium passed FoldBar, InitialWindow, FoldRule, LoadAnchor, AutoFold, RangeStickyFocus, TopicRangeGap and DashboardHistoryWaterfall. Removed 11 stale JS wait baseline rows and added none.
+- Enlarged the AutoFold fixture to leave two windows of visible content after the height change. Kept the anchor and reload checks. Used targeted browser runs as planned. Both phases share the final review and verification below.
+
 ### Phase 2: Range-only lazy 1-unit fold stubs, on-demand expansion, and 800-row benchmark
 
 **Depends on:** Phase 1 (visible-height accounting and the multi-page ceiling).
@@ -174,3 +181,13 @@ This two-phase ticket fixes both layers in sequence:
 - Go unit & compat tests: `go test ./internal/wswhiteboard/... ./internal/wsdashboard/... ./internal/frontendcontract/...` and `go test ./internal/mcp -run 'TestDashboardTopic'` (covering eager/stub/expansion cache separation, fold state restore after the older end is cut and after one fold returns as several stubs, separate segment fetches for a merged stub, 200-member stub cap, raw `eN` cursor continuity, `/range?fold=&through=` validation & error bounds, a full 200-member stub with interleaved topics and hidden records, the `(9988)` marker and its absence, byte-identical eager responses without the `(9990)` opt-in, legacy no-range path preservation, seam merge, jump/search auto-expand, toggle rekeying, expand-all concurrency cap).
 - Run the new 800-row cold & resident benchmark (`go test -bench=... -benchmem`) and record exact numbers in `### Result`.
 - Targeted browser tests (`-tags browser -run`): `TestTopicRangeGapBrowser`, `TestDashboardHistoryWaterfallBrowser` in `./internal/mcp` + new stub expansion, link-jump into stub, server-search landing into stub, and snapshot-restore no-shift browser tests (record omitted unfiltered browser suites in Result).
+
+### Result (f96d86f5ea) - 2026-12-28
+
+- Opted-in `/range` pages count a run of up to 200 members as one unit within the 800-raw-row scan limit. Live rows and non-opted-in pages stay eager. Expansion verifies the returned bounds, board incarnation and exact membership before insertion. Sparse entry and item metadata allow cuts and jumps across page seams. Merged segments keep their original fetch bounds.
+- At most three expansion requests run at once. An open stub whose topic hash or history image stamp changes during a queued or active read now offers Retry and rejects the stale response. Restored disclosures use overlapping ranges and cached members. The cache holds at most 1,600 members and 2 MiB per topic, with 32 topics and 8 MiB overall under the ledger. An expanded fold remains one row and leaves as a unit. Heavy explicit expansion can pause automatic fills at the connected-node ceiling.
+- T0 transparent against `v0.57.0`. No SQLite or live board JSON schema changes. Recorded ledger row 141 (next 142) after the lead reassigned 139 and 140. Kept the status styles dashboard-only to preserve the frame hash. Local find cannot match unloaded text. Server search and entry or item links materialize the target.
+- `go test -run '^$' -bench '^BenchmarkTopicRangeFold800$' -benchmem -count=3 ./internal/wswhiteboard` on nonexclusive `wsl-build` (Linux/amd64, AMD Ryzen 7 9800X3D, Go 1.23.12) measured reading 800 rows and rendering four 200-member stubs. Column medians for cold SQLite were 9,806,211 ns/op, 21,496,836 B/op and 58,083 allocs/op. Resident medians were 3,317,193 ns/op, 17,858,664 B/op and 13,814 allocs/op. Cold reopens the DB per iteration. Open, snapshot, close and validation are outside the timer. The OS file cache may be warm.
+- On `wsl-build`, 29 dashboard topic checks and two targeted race checks for memo and in-flight separation passed. The combined Go run passed whiteboard and frontend contracts but exited 1 after the companion directory update timed out at `wsdashboard/companion_remote_test.go:150`. This was the only failure. That untouched path calls `refreshCompanion` and does not read topic ranges. It passed 3/3 isolated. Of 17 skips, the tracker fixture passed separately after syncing the mockup.
+- After repair, `wsl-build` passed the 107-bundle build, package assets `--check`, frontend verify (8,794 passed, five skipped for dwebp or optional Chromium), 125 static and parity checks including all four named guards and the unchanged board JSON golden, whiteboard (3,700 passed including subtests, six optional historical or fixture skips), and 27 targeted browser and contract checks including fold retry, jump, restore, budget, gap, palette and waterfall. Node history passed 63/63. Zero test warnings. The job reported two existing bundle size flags and one SSH transport warning. Unfiltered browser and race suites were outside the targeted plan.
+- Full review covered `47efe3cb910b..c105da795f` and a second round checked the two-file retry repair through `f96d86f5ea`. Independent correctness, fit, test and performance reviewers recorded clean receipts. Minor limits include a palette seek that may need repeating after a concurrent topic change, and cache pressure when many folds are expanded together.
