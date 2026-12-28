@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 9e29dccf62847bb8
 sage-review-completeness-reviewed: 9e29dccf62847bb8
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Fix Whiteboard "Load More Above" Refusal and Silent Drop for Bundled Asks Inside System Folds
@@ -95,3 +96,25 @@ promoted: 2026-12-28
 - `cd agents-plugin-tool && go test -count=1 -run "TestFrontendHistoryBoundedContracts" ./internal/wsdashboard` (runs `frontend-history-bounded.test.js` and `frontend-history-gap-click.test.js`, which pin fold cut, merge, count and label behavior)
 - The Node-backed Go tests skip under `-short` or when `node` is missing; a skip is not a pass.
 - `cd agents-plugin-tool && go test -count=1 -run "TestFrontendSourceContract|TestJSTestwaitRatchet" ./internal/frontendcontract`
+
+### Result (7cce9bd72b) - 2026-12-28
+
+**Re-grounded baseline.** `261228-feat-wb-visible-height-auto-fold-and-lazy-fold-stubs` (`wb-auto-fold`, cd7fbdac1204) landed first, so this phase was built on its `primaryIDs` / `entryGroups` / stub code, and the line numbers above predate it. On that base, fold rows already list only `eN` ids. The mid-fold refusal, the end-of-fold silent drop, the numeric `data-count` and the numeric label count were therefore already correct; the new tests pin them.
+
+**Landed** (e150a8b827, 7cce9bd72b):
+- `stream-range.js` `rangeRows`: already-held `ask:M` siblings are removed from multi-entry folds, and a fold with a leading ownerless ask that would fill the gap is refused as `orphan ask`.
+- `stream-range-read.js` `rangeLabel`: the label counts numeric `eN` members only; the range's end time and the logs-only toggle check read every mounted sibling. `entryTime` is shared with `foldMembers`.
+- `history_range_click.test.cjs`: seven cases covering direct click and gap hydration, end-of-fold retention, both seam cuts, merge labels with `data-at`/`data-stamp`, duplicate dedup, orphan refusal inside and outside the gap, and palette seek.
+
+**Verification** (`wsl-build`, head 7cce9bd72b, no skips):
+- `node --test history_range_click.test.cjs`: 70 pass, 0 fail.
+- `-tags browser` `TestHistoryRangeStickyFocusBrowser`: pass.
+- `TestHistoryRangeClickRegressions|TestHistoryResidencyRollingUnderNode`: pass.
+- `TestPageSourceIncludesAllEmbeddedStreamScripts|TestPageSourceAssembly`: pass.
+- `TestFrontendHistoryBoundedContracts`: pass with `-tags browser`. The command in Verification above omits the tag and runs no test.
+- `TestFrontendSourceContract|TestJSTestwaitRatchet`: pass.
+- `TestTestwaitRatchet|TestWindowsTestStaticGuards`: pass, no new baseline rows.
+
+**Review:** full four-lens review of 9d6939bc35..7cce9bd72b, all clean (reviewers ran at `medium`, clamped from `large`). Minor, left as is: the new test helper `same` duplicates `must`; the fixtures give asks their entry's time, so no case tells the last sibling's time from its entry's.
+
+**Scope note:** the `wbFold.sys` toggle count stayed out of scope. The Phase 1 concern about it no longer applies on this base: `stream-events.js` `sys` already excludes `ask:` siblings.
