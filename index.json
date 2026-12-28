@@ -723,7 +723,17 @@
       }
     },
     "261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions": {
-      "registered_at": "2026-12-28T02:04:33Z"
+      "registered_at": "2026-12-28T02:04:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T03:07:08Z",
+        "impl": {
+          "branch": "impl/develop/game-fifth-iron"
+        }
+      }
     },
     "261228-feat-wb-visible-height-auto-fold-and-lazy-fold-stubs": {
       "registered_at": "2026-12-28T02:21:56Z"
