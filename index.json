@@ -706,19 +706,6 @@
     "261228-feat-companion-werkschaft-self-knowledge-and-product-guide": {
       "registered_at": "2026-12-28T12:23:56Z"
     },
-    "261228-feat-electron-browser-card-compositing-zoom-and-ux": {
-      "registered_at": "2026-12-28T05:08:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T05:57:29Z",
-        "impl": {
-          "branch": "impl/develop/cramp-amino-anvil"
-        }
-      }
-    },
     "261228-feat-electron-browser-card-in-card-tab-bar": {
       "registered_at": "2026-12-28T05:39:29Z"
     },
