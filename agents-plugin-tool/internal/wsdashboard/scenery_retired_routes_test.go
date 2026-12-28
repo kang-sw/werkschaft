@@ -22,7 +22,11 @@ func TestSceneryRetiredRoutesAreNotFound(t *testing.T) {
 	d := authFixture(t)
 	cookie := authCookie(t, d)
 	for _, route := range retiredSceneryRoutes {
-		for _, method := range []string{http.MethodGet, http.MethodHead} {
+		methods := []string{http.MethodGet, http.MethodHead}
+		if route.path == "/api/scenery/place" || route.path == "/api/scenery/place/0123456789abcdef" {
+			methods = append(methods, http.MethodPost)
+		}
+		for _, method := range methods {
 			serve := func(path string) (int, string) {
 				r := authRequest(method, path, "")
 				r.AddCookie(cookie)
@@ -88,9 +92,9 @@ func TestSceneryRetiredRoutesLeavePlaceCache(t *testing.T) {
 	if err := os.Mkdir(cache, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// The retired cache removed unfinished files when it opened, so an
-	// arbitrary name is a sentinel for any reuse of it.
-	sentinel := filepath.Join(cache, "sentinel.tmp")
+	// The retired cache removed unfinished files when it opened, so a matching
+	// unfinished filename is a sentinel for any reuse of it.
+	sentinel := filepath.Join(cache, "0123456789abcdef0123456789abcdef.v1.part")
 	if err := os.WriteFile(sentinel, []byte("kept"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +103,7 @@ func TestSceneryRetiredRoutesLeavePlaceCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "sentinel.tmp" {
+	if len(entries) != 1 || entries[0].Name() != "0123456789abcdef0123456789abcdef.v1.part" {
 		t.Errorf("the place cache holds %v, want only the sentinel", entries)
 	}
 	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "kept" {
