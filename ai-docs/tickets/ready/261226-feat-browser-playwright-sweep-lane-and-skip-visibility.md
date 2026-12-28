@@ -7,7 +7,7 @@ related:
   261215-refactor-browser-playwright-helper-and-fail-loud: predecessor (done); introduced RequirePlaywright and WS_ALLOW_PLAYWRIGHT_SKIP
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 480defb1e62050f5
+sage-review-design-reviewed: 1b4a6e67aa6307d7
 sage-review-completeness-reviewed: 480defb1e62050f5
 promoted: 2026-12-26
 ---
@@ -16,10 +16,9 @@ promoted: 2026-12-26
 
 ## Background
 
-Playwright browser tests run in no automatic gate today. A skipped run looks
-like a passing run, so a broken browser test can ship.
-
-Two independent skips cause this:
+Before Phase 1, no automatic gate ran Playwright browser tests. A skipped
+run looked like a passing run, so a broken browser test could ship. The two
+skip paths below describe that baseline.
 
 1. **Local `full-suite:`.** `AGENTS.md` (`full-suite: ai-docs/manuals/testing.md`)
    points at the manual's `## Commands and lanes`, which runs only `lite`
@@ -149,6 +148,74 @@ unlocked under heavy host load.
   fails the lane.
   - Rejected (b): allowing only tests waiting on Art or a third party; blocking
     might start much later.
+- **(9900)=a — separate hosted browser workflow** (Owner, Office WB
+  `7297=a`, 2026-12-28 09:19 KST). This refines (9368) for Phase 3. Adding
+  20 Ubuntu Chromium legs to the 29 regular matrix legs put roughly 50 jobs
+  behind one verdict. With 20 concurrent runners, the combined run exceeded
+  the 30-minute develop CI budget. Move all 20 browser legs out of
+  `ws-mcp-ci.yml` and its `verdict.needs`. Run them independently on pushes
+  to `main` and `release/*`, nightly, on manual dispatch and on PRs touching
+  frontend or browser paths. Land both Ubuntu fixture fixes from `8cb06e45df`
+  immediately, ahead of or with the split.
+  - Rejected (b) — keep all 20 legs in the main verdict and raise the CI
+    budget to 45–50 minutes on every push.
+  - Rejected (c) — put 2–4 smoke legs in the main verdict and reserve the
+    full 20 for nightly and release runs.
+  - Rejected (d) — land only the fixture fixes and drop hosted Chromium,
+    relying solely on local and `wsl-build` sweeps.
+
+- **(9914) [technical] First hosted evidence.** Use a qualifying pull request
+  to exercise the new workflow before it reaches the default branch. Measure
+  regular CI separately because a matching PR can start several workflows.
+  - Rejected: relying on early manual dispatch or using a throwaway release
+    branch for the browser baseline.
+- **(9916) [technical] PR coverage.** Match the frontend, browser suites,
+  their CI scripts and the new workflow. Include the workflow file in both
+  PR filters so changes to that file alone exercise its contract tests.
+  - Rejected: a frontend-only filter that misses fixture and workflow changes.
+
+The Owner confirmed (9917)–(9920) on the Office whiteboard on 2026-12-28
+at 09:37 KST.
+
+- **(9917)=a — limit browser concurrency.** Keep all 20 legs and use
+  `strategy.max-parallel` to leave capacity for the regular release run.
+  Measure the release cycle during overlap and adjust the cap. If no cap
+  fits 30 minutes, escalate to the Owner before changing the trigger.
+  - Rejected (b) — unrestricted parallelism can queue the release gate.
+- **(9918)=a — test one nightly develop revision.** Resolve `develop` once
+  in `prep` and use that SHA for the assets and all 20 browser legs.
+  - Rejected (b) — retesting `main` nightly misses changes between releases.
+- **(9919)=a — share the retry cutoff.** Keep (4590) and (4594) from
+  `261216-feat-ci-flaky-test-auto-retry`. Browser retries expire 30 minutes
+  after the originating run starts or at an earlier applicable deadline.
+  Legs starting after expiry still get their first attempt.
+  - Rejected (b) — restarting the retry window per browser leg loses time
+    already spent in the queue.
+- **(9920)=a — review-sweep lead owns follow-up.** The lead checks independent
+  browser runs, including nightly runs, and files or updates tracking tickets
+  for unresolved failures. The release gate stays unchanged.
+  - Rejected (b) — individual run initiators alone leave nightly failures
+    without an assigned reviewer.
+- **(9925) [technical] Calibrate on the qualifying PR.** Use the regular
+  verdict time while the browser matrix runs to size the cap before landing.
+  The review-sweep lead records the first real release overlap after landing.
+  - Rejected: holding this ticket and dependent work open until a release.
+- **(9926) [technical] Cancel superseded browser runs.** Group PR runs and
+  `release/*` pushes by browser workflow, event and ref. The matrix cap
+  applies to each run separately.
+  - Rejected: letting multiple revisions of the same PR or release branch
+    consume separate runner allocations simultaneously.
+- **(9927) [technical] Nightly diagnosis.** Document both the workflow
+  revision from `main` and the tested revision from `develop`.
+  - Rejected: attributing a failure to the tested code alone when workflow
+    and script versions can differ.
+- **(9928) [technical] Shared helper coverage.** Include
+  `agents-plugin-tool/internal/wstestutil/**` in the browser PR filter.
+  - Rejected: matching only callers, which misses changes to
+    `playwright.go` and its resolution helpers.
+- **(9929) [technical] Record release timing in a linked follow-up ticket.**
+  This gives the review-sweep lead a place to record (9925) after closure.
+  - Rejected: reopening the completed browser lane ticket for measurements.
 
 ## Constraints
 
@@ -157,8 +224,8 @@ unlocked under heavy host load.
   race step, `shard_budget=840` with `-timeout 8m`
   (`TestCIWaitBudgetTimeoutAlignment`), and `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` in
   the `test`, `lite`, `long-ubuntu` and `long-windows` jobs
-  (`TestCIPlaywrightSkipWiring`). Change it together with `ci-test-shard.sh`,
-  `ws-mcp-ci.yml` and `ai-docs/manuals/testing.md`.
+  (`TestCIPlaywrightSkipWiring`). Keep these checks in sync with the shard
+  script, both CI workflows and `ai-docs/manuals/testing.md`.
 - **Skip resolution.** `agents-plugin-tool/internal/wstestutil/playwright.go`
   resolves `WS_PLAYWRIGHT_MODULE`, then `NODE_PATH`. `RequirePlaywright` skips
   when `WS_ALLOW_PLAYWRIGHT_SKIP=1` and otherwise calls `t.Fatal`.
@@ -167,12 +234,14 @@ unlocked under heavy host load.
 - **CI default re-enables skipping.** `ci-test-shard.sh` runs
   `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"` when `CI` is
   truthy, so an unset *or empty* value becomes `1` there.
-- **Skips are not visible in runner output today.** With retries enabled, a
-  successful phase strips `---` and indented lines before printing; with
-  `WS_TEST_MAX_RETRIES=0`, non-verbose `go test` prints no `--- SKIP` lines.
-  Counting cannot rely on console output of the current invocation.
-- **Retries.** `WS_TEST_MAX_RETRIES` defaults to `5`, which turns a flake that
-  passes on retry into a green shard with a "recovered flake" line.
+- **Skip evidence.** The runner filters successful test output. Use the
+  (9361) summaries from retained logs. Neither `unknown` nor a partial count
+  establishes zero Playwright skips.
+- **Retries.** Ordinary shards default to five retries. The browser lane
+  allows one retry for unlisted tests and runs each listed test once.
+  `agents-plugin-tool/scripts/ci_retry.py` computes the cutoff from the run
+  start, any earlier input and the job budget. The shard deadline can
+  shorten it further (9919).
 - **Keep the `browser` build tags.** `TestWindowsTestStaticGuards` flags Node
   tooling in a default-buildable test that has neither the tag nor a skip for a
   missing tool.
@@ -181,8 +250,9 @@ unlocked under heavy host load.
   (`OK: full:`, `OK: lite:`), and `test_playwright_skip_ci_opt_in` pins the CI
   skip default. The Go contract test drops only output lines that start with
   `[ci-test-shard]`, and `-list` / `verify` stdout must carry no such line.
-- **Selector gap.** `internal/wswhiteboard` and `internal/wspiruntime` have no
-  selector of their own; both run inside `rest`.
+- **Selector coverage.** The browser lane uses the `wswhiteboard` selector
+  added in Phase 1. Ordinary `rest` still includes `internal/wswhiteboard`
+  and `internal/wspiruntime`.
 - **Existing budgets are too small for some browser tests.** Batches use
   `-timeout 8m` in an `840s` shard. Many browser tests allow their subprocess 8
   minutes or more: `board_json_metrics_browser_test.go` 35m,
@@ -196,10 +266,21 @@ unlocked under heavy host load.
 - **Full Chromium.** `testdata/preview-pdf.browser.cjs` launches
   `channel: 'chromium'` headless and never falls back to
   `chrome-headless-shell`, so a headless-shell-only install fails that test.
-- **Hosted CI pins for Phase 3.** `TestCIPrepWiring` fixes the job set that runs
-  `ci-test-shard.sh` and rejects `cache:`, `run: npm ` and frontend builds in
-  those jobs. `verdict` must list every job in `needs`. `ai-docs/ship/ws.md`
-  limits a CI cycle to 30 minutes.
+- **Hosted CI boundary (9900).** The release workflow checks the
+  `ws-mcp CI verdict` in `ws-mcp-ci.yml`. Its `needs` must still cover every
+  other job in that file. The separate browser workflow supplies its own
+  assets and retry deadline. A browser failure does not block publication.
+  The local review-sweep browser lane remains blocking.
+- **Timing.** (9900) preserves the 30-minute develop CI cap.
+  `ai-docs/ship/ws.md` also limits the release cycle to 30 minutes including
+  targeted preflight, push and hosted CI. The release branch push precedes
+  the regular CI dispatch or reuse of a successful exact-SHA run. Both
+  workflows share runner capacity even with independent verdicts (9917).
+- **First run.** `origin/HEAD` points to `main`. GitHub requires the workflow
+  file on the default branch for [scheduled runs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+  and [manual dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
+  Changes under `agents-plugin-tool/**` also match the PR filters in
+  `ws-mcp-ci.yml` and `ws-mcp-release.yml`.
 - **(9365) Out of scope:** counting non-browser `heavy` and `-short` skips. CI's full
   matrix already runs those tests without `-short`.
 - **Per-ticket rule stays.** `ai-docs/manuals/testing.md` forbids unfiltered
@@ -247,17 +328,17 @@ unlocked under heavy host load.
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | ci-test-shard.sh, test_ci_test_shard.py, ci_contract_test.go, testing.md, ws-mcp-ci.yml |
-| scope.surface | cross-module | shard script selector consumed by CI workflow, contract tests and the review sweep |
-| scope.new_public_symbol | no | no exported Go symbol; one new shard-script selector |
+| scope.span | multi-file | .github/workflows/ws-mcp-ci.yml, .github/workflows/ws-mcp-browser-ci.yml, ci_contract_test.go, testing.md and the two wsdashboard fixtures in 8cb06e45df |
+| scope.surface | cross-module | both workflows consume ci-test-shard.sh and are checked by internal/wsrsrc |
+| scope.new_public_symbol | no | no exported Go symbol |
 | scope.new_type_contract | no | none |
-| scope.test_surface | existing | internal/wsrsrc/ci_contract_test.go, scripts/test_ci_test_shard.py |
-| complexity.reuse_points | confirmed | lite modifier, run_test_batches, list_pkg_tests, ci_go_retry.py decoded logs |
-| complexity.side_effect_risk | moderate | Phase 2 makes the lane block every review-sweep clearing stamp |
-| risk.correctness | moderate | skip classification and fail-loud preflight must not report a false zero |
-| risk.fit | moderate | argv, verify output and workflow text are pinned by two test suites |
-| risk.test | high | 45-60 minute browser set, load-sensitive tests, known environment-broken reds |
-| risk.security_or_contract | moderate | Phase 3 edits the workflow whose verdict job gates releases |
+| scope.test_surface | existing | internal/wsrsrc/ci_contract_test.go, TestDaemonReloadToastBrowser and TestAutoPermissionUIBrowser |
+| complexity.reuse_points | confirmed | existing 20-leg Ubuntu matrix, prepared assets, browser selector and scripts/browser-allow-list.txt |
+| complexity.side_effect_risk | moderate | moving the matrix changes which jobs feed the release verdict and when Chromium runs |
+| risk.correctness | moderate | a moving develop ref can mix assets and test revisions across queued legs |
+| risk.fit | moderate | ci_contract_test.go pins prep, retry deadlines, skip flags and verdict dependencies |
+| risk.test | high | hosted evidence covers 20 browser legs, an isolated regular run and overlap during a release cycle |
+| risk.security_or_contract | moderate | ws-mcp-release.yml reads the regular CI verdict on the tagged commit |
 
 ## Phases
 
@@ -449,25 +530,99 @@ then a second round on the repair a59653ac41.
 - `ci_retry.py` calls `killpg` in the same way and is unchanged. The browser lane does not
   use it.
 
-### Phase 3: Hosted GHA CI Playwright/Chromium adoption
+### Phase 3: Run hosted Chromium in a separate GitHub Actions workflow
 
-Depends on the lane and budgets from Phases 1 and 2.
+Depends on the browser lane and allow-list from Phases 1 and 2. Apply (9368)
+as refined by (9900).
 
-- Add a dedicated Ubuntu-only sharded browser job (9368) to
-  `.github/workflows/ws-mcp-ci.yml` that runs the `browser` lane with the Phase 2
-  allow-list. It consumes the `prep` assets like the other shard jobs and is listed
-  in the `verdict` job's `needs`.
-- Install and cache Playwright with full headless Chromium in that job;
-  `chrome-headless-shell` alone is not enough (see Constraints).
-- Treat the job's first hosted run, on the implementation branch, as the Ubuntu
-  baseline. Fix each Ubuntu-only red or allow-list it with an open ticket (9369)
-  before this phase lands, because `verdict` gates releases on the new job.
-- Keep `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` in the existing `test`, `lite`,
-  `long-ubuntu` and `long-windows` jobs, whose skip counts stay visible. The new
-  job does not set it.
-- Update `TestCIPrepWiring`, `TestCIPlaywrightSkipWiring` and `TestCIVerdict` in
-  lockstep, and the CI boundary text in `ai-docs/manuals/testing.md`.
+- Preserve both Ubuntu fixture repairs from `8cb06e45df` in
+  `agents-plugin-tool/internal/wsdashboard/daemon_reload_browser_test.go` and
+  `agents-plugin-tool/internal/wsdashboard/testdata/auto-permission-ui.browser.cjs`.
+  Land them ahead of or with the split. Keep both tests off the allow-list.
+- Move the entire `browser` job from `.github/workflows/ws-mcp-ci.yml` to
+  `.github/workflows/ws-mcp-browser-ci.yml` and remove it from `verdict.needs`.
+  Keep `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` and visible skip summaries in `test`,
+  `lite`, `long-ubuntu` and `long-windows`. Leave the regular verdict and
+  release checks independent of the browser run.
+- Trigger the new workflow on pushes to `main` and `release/*`, a nightly
+  `schedule`, `workflow_dispatch` and `pull_request` filtered to frontend or
+  browser changes. Exclude ordinary `develop` pushes.
+- For (9916), include `.github/workflows/ws-mcp-browser-ci.yml` in both
+  workflows' PR paths. In the browser workflow also cover the following
+  paths under `agents-plugin-tool/`.
+  - `frontend/**`, `internal/wsdashboard/**`, `internal/wswhiteboard/**`
+    and `internal/wstestutil/**` (9928).
+  - Browser tests and fixtures in `cmd/ws-mcp`, `internal/mcp` and
+    `internal/wsagent`.
+  - `scripts/ci-test-shard.sh`, `scripts/ci_retry.py`, `scripts/ci_go_retry.py`,
+    `scripts/ci_browser_*` and `scripts/browser-allow-list.txt`.
+- In the browser workflow's `prep`, check out `develop` for scheduled runs
+  and the triggering revision otherwise. Export the checked-out commit SHA,
+  build the frontend and embedded package assets once, and give every leg
+  those assets and that exact checkout SHA (9918). Retain the full history
+  checkout for `ws-mcp` and the dashboard legs' `esbuild` dependencies.
+- Use a browser workflow `concurrency` group keyed by workflow, event and
+  ref for PRs and `release/*` pushes. Cancel superseded runs in the same
+  group (9926). Give other events distinct run keys so a manual, nightly
+  or `main` run cannot cancel another run.
+- Set `strategy.max-parallel` on the browser matrix (9917). Pass the browser
+  run's original start time and absolute retry cutoff to all legs (9919),
+  independently of the regular workflow's `test-matrix` and `prep`. Preserve
+  the hosted timeouts and per-leg retry and shard logs.
+- Keep all 20 Ubuntu-only legs, with 15 for `wsdashboard`, two for
+  `wswhiteboard` and one each for `ws-mcp`, `mcp` and `wsagent`. Install and
+  cache Playwright and full headless Chromium (`install --with-deps chromium`)
+  for `preview-pdf.browser.cjs`. Run `scripts/ci-test-shard.sh browser` with
+  each leg's arguments, `WS_ALLOW_PLAYWRIGHT_SKIP: "0"`,
+  `WS_REQUIRE_FRONTEND_BUILD: "1"` and the Phase 2
+  `scripts/browser-allow-list.txt`. Fix other Ubuntu failures or track them
+  under (9369) before landing.
+- Update `agents-plugin-tool/internal/wsrsrc/ci_contract_test.go` and
+  `ai-docs/manuals/testing.md` together. In `TestCIPrepWiring`,
+  `TestCIPlaywrightSkipWiring` and `TestCIVerdict`, pin the four regular
+  shard consumers, their skip opt-ins and the complete regular verdict
+  without a browser dependency. Move the browser assertions in
+  `TestCIBrowserJob` and `TestCIRetryDeadlinePropagationAndLogs` to the new
+  workflow. Check its triggers and PR filters, concurrency groups and
+  cancellation scope, shared checkout SHA and assets, exact matrix and
+  parallelism cap, installation and cache, required Playwright, retry cutoff,
+  timeouts and logs.
+- Document the independent hosted check, blocking local sweep and skip
+  behavior in the manual. Update its retry deadline input list and log
+  artifact table. Name the review-sweep lead as responsible for checking
+  each browser run, including nightly runs, and filing or updating tracking
+  tickets for unresolved failures (9920). Explain that nightly runs use
+  workflow steps, matrix and Playwright version from `main` against the
+  pinned `develop` code. Check both revisions for drift when diagnosing
+  failures (9927). Include the post-landing timing check below (9925).
 
-Verification: a hosted run shows green sharded browser execution in the new job,
-with zero Playwright-unavailable skips there, the matrix jobs' skip counts
-printed, and the CI cycle within its 30-minute limit.
+**Verification**
+
+- Record the separate workflow's first hosted run on a matching PR (9914).
+  All 20 Ubuntu legs must pass, each with a complete skip summary showing
+  `playwright=0`. Confirm that `TestDaemonReloadToastBrowser` and
+  `TestAutoPermissionUIBrowser` both ran and passed without an allowance.
+- On that PR, record the browser cap, overlap with regular CI and time to
+  the regular verdict. Use these measurements to calibrate the cap before
+  landing (9925), allowing time for release preflight and push.
+- Time a separate full regular CI dispatch for the develop change with
+  no concurrent browser run. Record a successful `ws-mcp CI verdict` within
+  30 minutes. Check that no browser leg feeds that verdict and that
+  `test`, `lite` and both long jobs print browser skip counts when run.
+- The `TestCI*` contract tests in `agents-plugin-tool/internal/wsrsrc` pass.
+  The browser workflow assertions cover a PR changing only the Playwright
+  helper (9928) and cancellation of superseded browser runs only on the same
+  PR or `release/*` ref (9926). They catch nightly legs resolving `develop`
+  again after prep or a queued leg restarting its retry clock. A leg that
+  starts past the cutoff gets only its first attempt.
+
+**Post-landing check (9917, 9925)**
+
+At closure, link a follow-up ticket for the first real `release/*` push with
+overlapping browser and regular CI runs (9929). The review-sweep lead records
+both run IDs, the release SHA, the cap and elapsed time from targeted preflight
+through the regular verdict in that ticket. Check the 30-minute cycle. Land
+any cap adjustment on `develop` for the next release, keeping the current
+release branch unchanged (`ai-docs/ship/ws.md`, Pre-Final-Gate CI). If no
+cap fits, escalate to the Owner before changing the trigger. This check
+does not hold ticket closure or add a release gate.
