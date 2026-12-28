@@ -691,7 +691,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T13:15:56Z"
+        "touched_at": "2026-12-28T13:17:21Z",
+        "impl": {
+          "branch": "impl/develop/visa-used-tried"
+        }
       }
     },
     "261228-chore-browser-ci-first-release-overlap-measurement": {
