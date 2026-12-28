@@ -37,7 +37,7 @@
   }
   function requestStamp(button) {
     var topic = button.closest("section.topic");
-    if (button.hidden || !topic || topic.classList.contains("closed")) return;
+    if (button.hidden || button.disabled || !topic || topic.classList.contains("closed")) return;
     var id = identity(), name = topic.getAttribute("data-topic");
     if (!id.rid || id.incarnation === null || !name) return;
     var title = topic.querySelector(":scope > .tophead > .tbar .tname");

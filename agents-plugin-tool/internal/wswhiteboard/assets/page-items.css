@@ -107,18 +107,6 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
   box-shadow: inset 3px 0 0 var(--rs-on-glow);
   background: color-mix(in srgb, var(--rs-on-glow) 8%, var(--wb-topic));
 }
-.wb-stamp-active:not([hidden]) {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 60%;
-  height: 19px; padding: 0 7px 0 5px; border-radius: 999px;
-  background: var(--rs-on-bg-strong); color: var(--rs-on); box-shadow: inset 0 0 0 1px var(--rs-on-ring);
-  font-size: 10.5px; font-weight: 700; line-height: 1; white-space: nowrap;
-}
-.wb-stamp-active > span { overflow: hidden; text-overflow: ellipsis; }
-.wb-stamp-active::before {
-  content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--rs-on-glow);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--rs-on-glow) 28%, transparent);
-}
-
 /* item card: filled role header + plain body */
 .card { border-radius: 10px; overflow: hidden; background: var(--wb-bg); }
 /* Float the actions before the title so later lines use the full width. */

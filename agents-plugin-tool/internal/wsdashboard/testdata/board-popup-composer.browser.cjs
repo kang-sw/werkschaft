@@ -126,10 +126,9 @@ async function verifyVoiceGeometry(page) {
           const head = page.locator('.tophead').first();
           await head.hover();
           await page.waitForFunction(() => {
-            const actions = document.querySelector('.wb-tbar-actions');
-            return !actions || actions.getBoundingClientRect().width > 30;
+            const note = document.querySelector('.tnote-toggle');
+            return note && note.getBoundingClientRect().width >= 24 && getComputedStyle(note).pointerEvents === 'auto';
           });
-          await head.locator('.wb-tbar-actions').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished))).catch(() => {});
         }
         await page.locator(selector).first().click();
         await pop.waitFor({state:'visible'});
@@ -279,6 +278,9 @@ async function verifyVoiceGeometry(page) {
 
       await open(topic); await outside();
       if (live) {
+        // Reopening attaches a fresh voice handle. The no-voice layout has
+        // zero indent until this handle reports its capability.
+        await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({state:'visible'});
         // Native text range gives the first glyph's actual optical position.
         await editor.fill('First line');
         const optical = await editor.evaluate(el => {

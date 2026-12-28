@@ -96,20 +96,18 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 /* Return the tray's space to the title in one step. Clip the reveal from
    the right, collapsing the hit box only after the exit has finished. */
 .wb-tbar-actions {
-  display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px;
-  flex: 0 1 var(--tray-width, 144px); min-width: 0; margin-left: calc(-1 * var(--tray-width, 144px)); height: 24px;
+  display: inline-flex; align-items: center; justify-content: safe flex-end; gap: 6px;
+  flex: 0 1 176px; min-width: 0; margin-left: -176px; height: 24px;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   opacity: 0; pointer-events: none; clip-path: inset(0 0 0 100%); transform: scaleX(0);
   transition: clip-path .2s ease, opacity .2s ease, transform 0s .2s;
 }
-/* Five 24px actions, the 26px stamp and five gaps when decorated.
-   A narrow tray must scroll to both ends, including the pin at the start. */
-.wb-tbar-actions:has(> .wb-topic-rubber-stamp:not([hidden])) { --tray-width: 176px; justify-content: safe flex-end; }
 .wb-tbar-actions::-webkit-scrollbar { display: none; }
 .wb-tbar-actions > button { flex: none; width: 24px; min-width: 24px; height: 24px; padding: 0; }
 .wb-tbar-actions > .wb-topic-rubber-stamp {
   position: relative; width: 26px; border-radius: 7px; background: transparent; color: var(--wb-muted-fg); opacity: .78;
 }
+.wb-topic-rubber-stamp:disabled { cursor: default; }
 .wb-topic-rubber-stamp[hidden] { display: none; }
 .wb-topic-rubber-stamp .i { width: 15px; height: 15px; }
 .wb-topic-rubber-stamp:hover { background: var(--wb-wash); color: var(--wb-fg); opacity: 1; }
@@ -146,13 +144,40 @@ mark.wb-find-hit.wb-find-cur { background: color-mix(in srgb, #f59e0b 78%, trans
 .wb-topic-rubber-stamp[data-stamp-committed="on"]:not([data-stamp-pending]) .wb-stamp-body { transform: translateY(1.15px); }
 @media (prefers-reduced-motion: reduce) { .wb-stamp-body { transition: none; } }
 .wb-tbar-toggle { flex: none; width: 18px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: .55; cursor: pointer; }
-.tophead:is(.wb-tbar-open, :has(.wb-tbar-actions :focus, .wb-topic-close[aria-expanded="true"], .tnote-toggle[aria-expanded="true"])) .wb-tbar-actions { margin-left: 0; opacity: 1; pointer-events: auto; clip-path: inset(0); transform: scaleX(1); transition-delay: 0s; }
-.tophead:is(.wb-tbar-open, :has(.wb-tbar-actions :focus, .wb-topic-close[aria-expanded="true"], .tnote-toggle[aria-expanded="true"])) .wb-tbar-toggle { width: 0; opacity: 0; overflow: hidden; pointer-events: none; }
+/* Touch focus precedes the synthesized click. Moving a resting stamp on
+   focus would send that click to the tray instead of the button. */
+.tophead:is(.wb-tbar-open, :has(.wb-tbar-actions :focus-visible, .wb-topic-close[aria-expanded="true"], .tnote-toggle[aria-expanded="true"])) .wb-tbar-actions {
+  flex-basis: auto; margin-left: 0; opacity: 1; pointer-events: auto; clip-path: inset(0); transform: scaleX(1); transition-delay: 0s;
+  --tray-gap: 6px; --action-size: 24px; --action-opacity: 1; --action-events: auto; --action-delay: .2s;
+}
+.tophead:is(.wb-tbar-open, :has(.wb-tbar-actions :focus-visible, .wb-topic-close[aria-expanded="true"], .tnote-toggle[aria-expanded="true"])) .wb-tbar-toggle { width: 0; opacity: 0; overflow: hidden; pointer-events: none; }
 @media (hover: hover) {
-  .tophead:is(:focus-within, :hover:not([data-wb-phased-trays] *), [data-wb-phased-trays] .wb-tbar-hover) .wb-tbar-actions { margin-left: 0; opacity: 1; pointer-events: auto; clip-path: inset(0); transform: scaleX(1); transition-delay: 0s; }
+  .tophead:is(:focus-within, :hover:not([data-wb-phased-trays] *), [data-wb-phased-trays] .wb-tbar-hover) .wb-tbar-actions {
+    flex-basis: auto; margin-left: 0; opacity: 1; pointer-events: auto; clip-path: inset(0); transform: scaleX(1); transition-delay: 0s;
+    --tray-gap: 6px; --action-size: 24px; --action-opacity: 1; --action-events: auto; --action-delay: .2s;
+  }
   .tophead:is(:focus-within, :hover:not([data-wb-phased-trays] *), [data-wb-phased-trays] .wb-tbar-hover) .wb-tbar-toggle { width: 0; opacity: 0; overflow: hidden; pointer-events: none; }
 }
-@media (prefers-reduced-motion: reduce) { .wb-tbar-actions { transition: none; } }
+
+/* A resting stamp keeps its native slot. Only its siblings shrink, so
+   pin/max/min keep their own display rules and remain keyboard reachable.
+   Close and Hold cross the old hit target. Enable them after the shift,
+   and cut hit testing immediately on the way back. */
+.wb-tbar-actions:has(> .wb-topic-rubber-stamp:is([data-stamp-committed="on"], [data-stamp-pending]):not([hidden])) {
+  flex-basis: auto; min-width: 26px; margin-left: 0; gap: var(--tray-gap, 0px);
+  opacity: 1; pointer-events: auto; clip-path: none; transform: none;
+  transition: gap .2s ease;
+  & > button:not(.wb-topic-rubber-stamp) {
+    width: var(--action-size, 0px); min-width: var(--action-size, 0px);
+    overflow: hidden; opacity: var(--action-opacity, 0); pointer-events: var(--action-events, none);
+    transition: width .2s ease, min-width .2s ease, opacity .2s ease,
+                pointer-events 0s var(--action-delay, 0s) allow-discrete;
+  }
+  & + .wb-tbar-toggle { overflow: hidden; transition: width .2s ease, opacity .2s ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-tbar-actions, .wb-tbar-actions > button, .wb-tbar-toggle { transition: none !important; }
+}
 
 .topic-state, .wb-topic-fold { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .wb-topic-fold { flex: none; border: 0; padding: 0; background: transparent; color: inherit; }

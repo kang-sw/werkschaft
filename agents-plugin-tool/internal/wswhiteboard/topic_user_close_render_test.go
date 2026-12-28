@@ -22,9 +22,8 @@ func TestTopicUserCloseHeaderAndAskCount(t *testing.T) {
 	wantAll(t, out, `class="btn mini wb-topic-close" data-open-ask-count="3"`, `aria-haspopup="dialog" aria-expanded="false"`)
 	note := strings.Index(out, `class="btn mini tnote-toggle"`)
 	close := strings.Index(out, `class="btn mini wb-topic-close"`)
-	barEnd := strings.Index(out[close:], "</button></span></div>")
-	if note < 0 || close <= note || barEnd < 0 {
-		t.Fatal("direct close must be the last topic-bar control after the note")
+	if note < 0 || close <= note || !strings.Contains(out[close:], `</button></span><button type="button" class="wb-tbar-toggle"`) {
+		t.Fatal("direct close must be the last action before the chevron")
 	}
 	wantNone(t, out, "t-close-request", "wb-topic-audit", "t-raise", "t-fold")
 	wantAll(t, out, `class="topic-state wb-topic-fold" aria-expanded="true"`)
@@ -100,15 +99,15 @@ func TestTopicRubberStampHeader(t *testing.T) {
 				}
 				return
 			}
-			if len(buttons) != 1 || len(pills) != 1 {
+			if len(buttons) != 1 || len(pills) != 0 {
 				t.Fatalf("got %d buttons, %d pills", len(buttons), len(pills))
 			}
-			b, pill := buttons[0], pills[0]
+			b := buttons[0]
 			has := func(n *xhtml.Node, attr string) bool {
 				return slices.ContainsFunc(n.Attr, func(a xhtml.Attribute) bool { return a.Key == attr })
 			}
-			if b.Data != "button" || elementAttr(b, "type") != "button" || !has(b, "hidden") || has(b, "disabled") || has(b, "data-stamp-pending") {
-				t.Fatalf("expected a hidden, enabled native button without a pending action: %v", b.Attr)
+			if b.Data != "button" || elementAttr(b, "type") != "button" || has(b, "hidden") == tc.committed || has(b, "disabled") != tc.committed || has(b, "data-stamp-pending") {
+				t.Fatalf("unexpected SSR stamp visibility, availability or pending state: %v", b.Attr)
 			}
 			if !askViewClass(b.Parent, "wb-tbar-actions") || b.PrevSibling == nil || !askViewClass(b.PrevSibling, "tnote-toggle") ||
 				b.NextSibling == nil || !askViewClass(b.NextSibling, "wb-topic-hold") {
@@ -116,14 +115,11 @@ func TestTopicRubberStampHeader(t *testing.T) {
 			}
 			state, title := "off", wsi18n.T("ko", "js.wb.stamp.enable")
 			if tc.committed {
-				state, title = "on", wsi18n.T("ko", "js.wb.stamp.disable")
+				state, title = "on", wsi18n.T("ko", "js.wb.stamp.active")
 			}
 			if elementAttr(b, "data-stamp-committed") != state || elementAttr(b, "aria-pressed") != strconv.FormatBool(tc.committed) ||
 				elementAttr(b, "title") != title || elementAttr(b, "aria-label") != title {
 				t.Fatalf("wrong stamp state or label: %v", b.Attr)
-			}
-			if has(pill, "hidden") == tc.committed || askViewText(pill) != wsi18n.T("ko", "js.wb.stamp.active") {
-				t.Fatalf("wrong committed indicator: %v", pill.Attr)
 			}
 		})
 	}

@@ -225,8 +225,8 @@
     if (el.classList.contains("bpc-pill-slot") && name === "data-bpc-kind") return true;
     if (el.hasAttribute("data-bpc-trigger") && (name === "data-bpc-has-note" || name === "aria-expanded")) return true;
     if (name === "data-th") return el.matches("section.topic");
-    if (el.classList.contains("wb-stamp-active") && name === "hidden") return true;
-    if (el.classList.contains("wb-topic-rubber-stamp") && (name === "data-stamp-committed" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
+    if (el.classList.contains("wb-topic-rubber-stamp") && (name === "hidden" || name === "disabled" ||
+        name === "data-stamp-committed" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.classList.contains("wb-topic-hold") && (name === "disabled" || name === "data-hold-action" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
@@ -261,11 +261,16 @@
     if (stamp && incoming && stamp.getAttribute("data-stamp-committed") !== incoming.getAttribute("data-stamp-committed")) {
       stamp.setAttribute("data-stamp-committed", incoming.getAttribute("data-stamp-committed"));
       stamp.setAttribute("aria-pressed", incoming.getAttribute("aria-pressed"));
-      live.querySelector(".wb-stamp-active").hidden = next.querySelector(".wb-stamp-active").hidden;
-      // The composer owns the live label while a change is staged or queued.
-      if (!stamp.hasAttribute("data-stamp-pending")) {
+      // Only a registered composer exposes an enabled button. Keep its
+      // pending pose and action label across echoes, even during delivery.
+      if (stamp.hidden || stamp.disabled) {
+        stamp.hidden = incoming.hidden;
+        stamp.disabled = incoming.disabled;
         stamp.title = incoming.title;
         stamp.setAttribute("aria-label", incoming.getAttribute("aria-label"));
+      } else if (!stamp.hasAttribute("data-stamp-pending")) {
+        stamp.title = incoming.hidden ? incoming.title : wsT("js.wb.stamp.disable");
+        stamp.setAttribute("aria-label", stamp.title);
       }
     }
     var at = {};
