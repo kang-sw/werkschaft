@@ -284,6 +284,28 @@ env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuar
 - `WS_REQUIRE_FRONTEND_BUILD=1`: a missing frontend build fails the tests that
   need it instead of skipping them, as in CI. Set it on standalone shard calls
   too, after `node frontend/build.mjs --install`.
+- **Routine frontend verification (`frontend/package.json`):** run
+  `node frontend/build.mjs --install` before `npm run --prefix frontend verify`
+  whenever `package.json`, `package-lock.json`, OS, or CPU changes
+  `.ws-install-stamp` (so `npm ci` refreshes `node_modules` and
+  `src/build.test.ts` passes). `verify` runs `typecheck`, `npm test` (including
+  `test-node-suites.test.mjs`, 7 tests), `npm run test:node`, and `contract`.
+  `frontend/test-node-suites.mjs` runs only pure-Node/VM suites (never
+  Chromium): it globs `*.test.js` / `*.test.cjs` in
+  `internal/{wsdashboard,wswhiteboard}` root + `testdata/` (404 discovered /
+  401 runnable snapshot at `66b6a5a25b`), applies 3 reasoned `EXCLUDED` entries
+  (`composer-bang.test.cjs`, `files-workspace-picker.test.cjs`,
+  `dogfood-browser.test.cjs`), runs an independent recursive orphan audit plus
+  stale `EXCLUDED` / `TOP_LEVEL_SCRIPTS` (19 scripts) checks, strips
+  `WS_PLAYWRIGHT_MODULE` and `WS_REQUIRE_FRONTEND_BUILD` case-insensitively
+  and forces `WS_REQUIRE_FRONTEND_BUILD=1` (missing bundles fail globally),
+  executes one process per file with package cwd via `node:test` `run()`, and
+  checks vacuity from runtime per-file results (not `-- --list`, which runs the
+  selection/orphan/stale audit once without executing suites). New suites need
+  no registration except reasoned `EXCLUDED` or `TOP_LEVEL_SCRIPTS` entries.
+  Loaded-Mac caps: `test:node` <= 60 s and `verify` <= 240 s (measured 29 s /
+  111 s at `66b6a5a25b`). See [frontend-authoring.md](frontend-authoring.md)
+  section 7.
 - Unset `WS_RSRC_DEV_CHECKOUT` keeps live dev-daemon overrides out of
   golden/playbook tests. `WS_SHARD_DEADLINE_SEC=2400` extends past the 840s CI
   shard default. `WS_ALLOW_PLAYWRIGHT_SKIP=1` lets local runs skip missing
@@ -357,6 +379,8 @@ env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./int
 
 Blocking step 7 of the review sweep above: a shard that exits nonzero blocks the
 clearing stamp. Fix a new red or give it an open ticket and an allow-list entry.
+This lane is separate from `npm run test:node` (which runs pure-Node/VM suites
+only and never spawns Chromium).
 From `agents-plugin-tool/`, one `ws/exec.locked` per shard, headless only:
 
 ```bash
@@ -746,7 +770,12 @@ independent of filenames).
 
 The opt-in `browser` tag gates Playwright `*_browser_test.go` and Node-client
 tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
-`cmd/ws-mcp`; default `go test` runs none. Target one from the module root:
+`cmd/ws-mcp`; default `go test` runs none. Pure-Node/VM suites run in
+`npm run test:node` (inside `npm run verify`) with `WS_PLAYWRIGHT_MODULE`
+stripped and no Chromium; Playwright/Chromium suites (`*.browser.cjs`,
+`*_browser_test.go`, and the excluded browser-only `composer-bang.test.cjs` /
+`dogfood-browser.test.cjs`) stay behind `//go:build browser`. Target one from
+the module root:
 `go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`
 (add `heavy,browser` when also `heavy`). Fixtures isolating `HOME` need
 `PLAYWRIGHT_BROWSERS_PATH`; export the absolute browser cache path if unset.
