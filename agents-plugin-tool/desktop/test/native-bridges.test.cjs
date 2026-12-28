@@ -12,7 +12,7 @@ const { FakeIpcMain, FakeWebContents, FakeWindow, FakeNotification, FakeClock, s
 
 const ORIGIN = 'http://127.0.0.1:39417';
 const INVOKE = ['CAMERA_LIST', 'CAMERA_ARM', 'CAMERA_CAPTURE', 'DUMP_COPY', 'NOTIFY', 'CAPTURE', 'DRAG', 'SPEECH', 'AUDIO_DUCK', 'RUNTIME_STATE', 'RUNTIME_APPLY', 'LOGIN_COPY', 'DAEMON_INFO', 'DAEMON_REPLACE'];
-const SEND = ['CAMERA_READY', 'CAMERA_CANCEL', 'CAMERA_PREPARED', 'CAMERA_RESULT', 'BROWSER', 'THEME', 'UPDATE', 'RUNTIME_DISMISS', 'NOTIFY_CLEAR_ATTENTION'];
+const SEND = ['CAMERA_READY', 'CAMERA_CANCEL', 'CAMERA_PREPARED', 'CAMERA_RESULT', 'BROWSER', 'THEME', 'UPDATE', 'UPDATE_NOTICE_READY', 'UPDATE_NOTICE_ACK', 'RUNTIME_DISMISS', 'NOTIFY_CLEAR_ATTENTION'];
 
 function setup(overrides = {}) {
   const ipcMain = new FakeIpcMain();
@@ -196,6 +196,62 @@ test('update commands, status pushes only to the shown dashboard', () => {
   s.runtime.pin = null;
   s.updater.emit('status', { state: 'checking' });
   assert.equal(s.contents.sentOn(DASHBOARD.UPDATE_STATUS).length, 1);
+});
+
+function noticeSetup() {
+  const s = setup();
+  const held = new Map();
+  s.updater.notices = () => [...held].map(([id, status]) => ({ id, status }));
+  s.updater.acknowledgeNotice = id => held.delete(id);
+  return Object.assign(s, { held, report(id) { held.set(id, { state: 'apply-error', message: id }); s.updater.emit('notice'); },
+    notices: (contents = s.contents) => contents.sentOn(DASHBOARD.UPDATE_NOTICE).map(notice => notice.id) });
+}
+
+test('an update notice waits for a dashboard subscriber and is dropped only on its acknowledgement', () => {
+  const s = noticeSetup();
+  s.report('n1');
+  assert.deepEqual(s.notices(), [], 'no subscriber yet');
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, s.event, 'n1');
+  assert.equal(s.held.size, 1, 'an unsent notice cannot be acknowledged');
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, s.event);
+  assert.deepEqual(s.notices(), ['n1']);
+  assert.equal(s.held.size, 1, 'sending is not an acknowledgement');
+  s.report('n2');
+  assert.deepEqual(s.notices(), ['n1', 'n2'], 'n1 is not repeated to the same document');
+  for (const bad of ['n3', '', null, 7, { id: 'n1' }]) s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, s.event, bad);
+  assert.equal(s.held.size, 2);
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, s.event, 'n1');
+  assert.deepEqual([...s.held.keys()], ['n2']);
+  // The document went away without confirming n2: the next one gets it.
+  s.contents.emit('did-navigate', {}, ORIGIN + '/', 200);
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, s.event, 'n2');
+  assert.deepEqual([...s.held.keys()], ['n2']);
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, s.event);
+  assert.deepEqual(s.notices(), ['n1', 'n2', 'n2']);
+});
+
+test('foreign, unsubscribed and navigated pages never get or acknowledge a notice', () => {
+  const s = noticeSetup();
+  const other = new FakeWebContents('https://evil.test/'), stranger = senderEvent(other);
+  s.report('n1');
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, stranger);
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, s.event, { extra: 1 });
+  assert.deepEqual([s.notices(other), s.notices()], [[], []]);
+  // The subscriber's window now shows a page that is not the dashboard.
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, s.event);
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, stranger, 'n1');
+  assert.equal(s.held.size, 1);
+  s.contents.navigate('file:///ui/index.html');
+  s.report('n2');
+  assert.deepEqual(s.notices(), ['n1']);
+  s.contents.emit('did-navigate', {}, 'file:///ui/index.html', 200);
+  s.contents.navigate(ORIGIN + '/');
+  s.report('n3');
+  assert.deepEqual(s.notices(), ['n1'], 'the next document has to subscribe first');
+  s.ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, s.event);
+  s.bridges.dispose();
+  assert.equal(s.updater.listenerCount('notice'), 0);
+  assert.equal(s.contents.listenerCount('did-navigate'), 0);
 });
 
 test('runtime update state, apply, dismiss and change pushes', async () => {
