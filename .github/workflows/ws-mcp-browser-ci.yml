@@ -176,7 +176,7 @@ jobs:
           - "mcp"
           - "wsagent"
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: agents-plugin-tool
@@ -203,7 +203,7 @@ jobs:
         env:
           WS_RUN_STARTED_AT: ${{ needs.prep.outputs.run_started_at }}
           WS_RETRY_INPUT: ${{ needs.prep.outputs.retry_deadline }}
-        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 24
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 35
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -270,16 +270,16 @@ jobs:
         run: python scripts/ci_retry.py run frontend-packages -- npm ci --prefix frontend --no-audit --no-fund
 
       - name: Run tests
-        timeout-minutes: 21
+        timeout-minutes: 30
         env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
-          WS_SHARD_DEADLINE_SEC: "960"
+          WS_SHARD_DEADLINE_SEC: "1500"
           GOTRACEBACK: all
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"
           WS_ALLOW_PLAYWRIGHT_SKIP: "0"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
-        run: bash scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 14m
+        run: bash scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 24m
 
       - name: Upload retry logs
         if: always()

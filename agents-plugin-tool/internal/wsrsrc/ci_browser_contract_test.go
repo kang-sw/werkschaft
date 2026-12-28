@@ -613,11 +613,11 @@ func TestCIBrowserJob(t *testing.T) {
 	// slack fit the shard deadline, which fits the step and job timeouts.
 	run := ciStepBlock(t, job, "Run tests")
 	for key, want := range map[string]string{
-		"timeout-minutes": "        timeout-minutes: 21\n",
-		"run":             "        run: bash scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 14m\n",
+		"timeout-minutes": "        timeout-minutes: 30\n",
+		"run":             "        run: bash scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 24m\n",
 		"env": `        env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
-          WS_SHARD_DEADLINE_SEC: "960"
+          WS_SHARD_DEADLINE_SEC: "1500"
           GOTRACEBACK: all
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"

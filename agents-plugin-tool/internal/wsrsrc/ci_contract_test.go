@@ -2836,7 +2836,7 @@ func TestCIRetryDeadlinePropagationAndLogs(t *testing.T) {
 		{"ws-mcp-ci.yml", "long-ubuntu", "test-matrix", "25", true},
 		{"ws-mcp-ci.yml", "long-windows", "test-matrix", "25", true},
 		{"ws-mcp-browser-ci.yml", "prep", "", "15", false},
-		{"ws-mcp-browser-ci.yml", "browser", "prep", "24", true},
+		{"ws-mcp-browser-ci.yml", "browser", "prep", "35", true},
 		{"ws-canary.yml", "plan", "", "10", false},
 		{"ws-canary.yml", "windows-smoke", "plan", "15", false},
 		{"ws-mcp-release.yml", "build", "", "20", false},
