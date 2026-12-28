@@ -1,12 +1,13 @@
 ---
-guide_summary: Core workflow flows, child authority and config boundaries, whiteboard and interactive views, tracker and wiki scopes, and capability diagnosis.
+guide_summary: Workflow, child authority and config, HTTP requests (ws/curl) with stored-slot approval and credentials (ws/http_auth.request_secret), whiteboard and interactive views, tracker and wiki scopes, and capability diagnosis.
 ---
 
 # Workflow Capabilities, Permissions, and Flows
 
-Reference for core workflow flows, child authority boundaries, whiteboard and
-interactive views, tracker and wiki scopes, and live capability diagnosis.
-Prefer calling `doc` and `config.list` to verify live schemas and settings.
+Reference for core workflows, child authority boundaries, HTTP requests
+and credentials, whiteboard and interactive views, tracker and wiki scopes, and
+live capability diagnosis. Prefer calling `doc` and `config.list` to verify
+live schemas and settings.
 
 ## Core Workflow Flows
 
@@ -209,6 +210,65 @@ index. Use `fs.grep` for literal text, regex, strings, logs, and comments
 - **Wikis (`wiki.query`, `wiki.update`):** Markdown or HTML pages stored in
   tracker stores, linked via `[text](wiki:<name>/<path>)`. Same top-level lead
   and store-support boundary as trackers.
+
+## HTTP Requests and Credentials
+
+`ws/curl` sends HTTP(S) requests from the daemon outside the shell's network
+sandbox. It requires an open, writable hosted lead or subagent session.
+Companion, board sidecar and web research sessions are excluded. A permission
+denial reflects a live check. If `ws/doc` cannot find the tool, check live
+authority first, since restrictions can hide it. Then check the daemon version
+with `ws/runtime.read`. `v0.57.0` first exposed `ws/curl` to opted-in writable
+top-level leads. `v0.57.1` removed that opt-in and added writable subagent
+access and job tools.
+
+- **Jobs.** By default the call waits up to 15 seconds for a direct response.
+  Slower requests continue in the background. Use `async: true` or `wait_sec: 0`
+  to detach immediately. After the completion notice, use the `curl_job_id` with
+  `ws/curl.result` to read the response. Use `ws/curl.list` to find this
+  session's jobs and `ws/curl.stop` to cancel a running job.
+- **Files.** Set each file's `as` to `multipart` for form fields. For `data_url`
+  or `base64`, supply a matching body placeholder (see `ws/doc`).
+  The limits are 100 MiB total raw file input and 140 MiB for the encoded
+  request body. Even with full authority, files
+  stay within the workspace, session scratchpad or live path grants. Read
+  grants cover uploads only. Protected credential files and hard links are refused.
+
+### Using a Stored Slot
+
+A slot is a stored credential scoped to a target. If several match, select
+one by name or ID with `slot`. Requests without stored credentials skip
+slot approval.
+
+Only top-level interactive leads can directly use `default-shared` slots and
+slots granted to their own session. Children cannot receive slot grants.
+Every child request that uses a stored slot needs approval, even for a shared
+slot or one granted to its lead. A valid initial call returns `pending` with
+an `approval_id` before sending anything or starting a job.
+
+If the slot allows delegation, the daemon first asks the nearest top-level
+lead above the child with live access to that slot. The lead has 90 seconds
+to answer with `ws/agent.decide_approval`. A denial is final. The daemon asks
+the user if delegation is off, no lead qualifies, delivery fails, or the
+lead loses access or times out before deciding. Parentless sessions ineligible
+for direct slot access cannot request approval or use stored slots.
+
+After `pending`, end your turn. A system notice tells you the decision.
+If approved, repeat the identical call once within 90 seconds of approval.
+Once you use that approval or it expires, you need fresh approval.
+
+### Requesting Credentials
+
+Only top-level interactive leads can use `ws/http_auth.request_secret` to propose
+non-interactive authentication for any service allowed by HTTP auth policy,
+including services beyond GitHub and GitLab. Propose a slot with non-secret
+metadata only. A pending proposal creates no credential. The owner enters
+secrets in the dashboard and the decision arrives by mailbox message.
+
+Interactive sign-in starts only in Dashboard Settings and currently supports
+GitHub Device Flow and GitLab PKCE. A daemon build without a built-in GitHub
+client ID disables github.com Device sign-in. Personal access tokens (PATs),
+GitHub Enterprise with an owner-supplied client ID and GitLab remain available.
 
 ## Runtime Capability Diagnosis
 
