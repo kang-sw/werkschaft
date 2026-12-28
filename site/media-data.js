@@ -49,10 +49,10 @@ window.WS_MEDIA = {
         key: 'ko',
         label: '한국어',
         htmlLang: 'ko',
-        src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.1/werkschaft-tour-ko.mp4',
+        src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.2/werkschaft-tour-ko.mp4',
         type: 'video/mp4',
         poster: './posters/werkschaft-tour-ko.jpg',
-        durationSec: 340,
+        durationSec: 325,
         tracks: [
           { src: './captions/werkschaft-tour-ko-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: true },
           { src: './captions/werkschaft-tour-ko-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }

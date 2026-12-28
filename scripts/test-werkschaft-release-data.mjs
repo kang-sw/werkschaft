@@ -1262,7 +1262,7 @@ test('tour media manifest keeps four languages with pending or https sources', (
   assertTourConsumerRoundTrip(tour);
 
   assert.deepEqual(tour.languages.map((l) => [l.key, l.src]), ['en', 'ko', 'ja', 'zh-Hans']
-    .map((key) => [key, `${REPO_URL}/releases/download/v0.57.1/werkschaft-tour-${key}.mp4`]));
+    .map((key) => [key, `${REPO_URL}/releases/download/${key === 'ko' ? 'v0.57.2' : 'v0.57.1'}/werkschaft-tour-${key}.mp4`]));
 
   // Both release states are validated in memory: published sources can return
   // to pending, and a release-cut edit publishes them again, without touching
@@ -1343,7 +1343,7 @@ function validateVtt(source, { maxLine, durationSec }) {
 test('all ten tour captions are strict WebVTT within line and duration bounds', () => {
   const bounds = { en: 45, ko: 34, ja: 34, 'zh-Hans': 34 };
   // Measured MP4 lengths: the rounded manifest values may exceed them.
-  const measured = { en: 299.867, ko: 339.833, ja: 374.600, 'zh-Hans': 321.600 };
+  const measured = { en: 299.867, ko: 325.333, ja: 374.600, 'zh-Hans': 321.600 };
   const results = {};
   for (const l of shippedTour().languages) {
     assert.equal(l.durationSec, Math.round(measured[l.key]), `${l.key} durationSec`);
