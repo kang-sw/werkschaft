@@ -740,6 +740,9 @@
           "branch": "impl/develop/dish-remix-blast"
         }
       }
+    },
+    "261228-feat-ws-curl-raw-and-byte-range-upload": {
+      "registered_at": "2026-12-28T12:59:22Z"
     }
   }
 }
