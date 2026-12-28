@@ -48,8 +48,9 @@ const (
 	MetaPossibleCall  = "possible-call"
 )
 
-// UsageFileCap bounds the candidate files (files with at least one line
-// matching the pattern, taken in path order) one SearchUsage classifies.
+// UsageFileCap bounds the candidate files (classifiable code files with at
+// least one line matching the pattern, taken in path order) one SearchUsage
+// classifies.
 const UsageFileCap = 200
 
 // Lower-bound notice prefixes of SearchUsage; LowerBoundNote recognizes
@@ -109,32 +110,38 @@ type UsageResult struct {
 
 // SearchUsage answers the Group B/C kinds in q.Kinds (Group A kinds there
 // are ignored; q.MatchIn is ignored) over the live files of the worktree at
-// opts.Root, reading files exactly as SearchText does (git grep --untracked
-// prefilter narrowed by q.Scope, respectIgnore, q.Include, opts.OpenDirty,
-// symlink and .git guards, NUL sniff, 8 MiB file bound, 256 MiB scan
-// budget; q.SkipIndexed is ignored). Candidate files
-// are processed in path order up to UsageFileCap; each candidate whose
-// grammar is available and whose size is within the extraction bound is
-// parsed on demand, holding one of the manager's shared parse slots, and
-// each RE2 match on each line is classified by the smallest named node
-// enclosing its start byte. Classification stops early once Tier 1 rows
-// alone reach q.Offset+q.Limit+1. opts.SharedDir is not used and nothing is
-// written to any store. opts.Disabled classifies nothing and reports status
-// disabled.
+// opts.Root, listing and guarding files exactly as SearchText does (git grep
+// --untracked prefilter narrowed by q.Scope, respectIgnore, the
+// textBinaryExts exclusion with q.OnBinaryExclusion, q.Include,
+// opts.OpenDirty, symlink and .git guards, NUL sniff, 256 MiB scan budget;
+// q.SkipIndexed is ignored). Only classifiable code files are read: those
+// with a Core98 code grammar outside extractSkipGrammars and at most
+// maxExtractSourceBytes. Candidate files are processed in path order up to
+// UsageFileCap; each candidate whose grammar is available is parsed on
+// demand, holding one of the manager's shared parse slots, and each RE2
+// match on each line is classified by the smallest named node enclosing its
+// start byte. Classification stops early at the next candidate once Tier 1
+// rows alone reach q.Offset+q.Limit+1. opts.SharedDir is not used and nothing
+// is written to any store. opts.Disabled classifies nothing and reports
+// status disabled.
 //
 // Details callers and docs rely on:
 //   - A non-positive q.Limit means defaultQueryLimit; each tier retains at
 //     most min(q.Offset+q.Limit, RowCap) rows.
-//   - Files are listed by git, then sorted by path; a file is a candidate
-//     only when one of its lines matches the RE2 pattern. Parses run on at
-//     most cap(m.slots) workers while files are read serially, and their
-//     rows merge in path order, so the answer does not depend on timing.
+//   - Files are listed by git, then sorted by path; a code file is a
+//     candidate only when one of its lines matches the RE2 pattern. Parses
+//     run on at most cap(m.slots) workers while files are read serially, and
+//     their rows merge in path order, so the answer does not depend on timing.
+//   - Every other listed file (no such grammar, or too large) is only
+//     counted, never read, so it takes nothing from UsageFileCap or the scan
+//     budget. It still passes every guard, opts.OpenDirty included, so a
+//     denied file is not counted. Files without a grammar come after all code
+//     files, and neither an early exit nor the file cap reaches them.
 //   - Status is the worst grammar status among candidates left to text
 //     search, ranked partial < offline < downloading as a refresh ranks
 //     them; each status adds one note counting its files.
-//   - Candidates without a classifiable grammar (no Core98 code grammar, a
-//     data grammar in extractSkipGrammars, or more than maxExtractSourceBytes)
-//     and candidates whose parse failed add one note each; skipped,
+//   - The unread files, which git's prefilter lists but no RE2 match
+//     confirms, and candidates whose parse failed add one note each; skipped,
 //     unreadable, oversize, or budget-stopped files add one partial note.
 //     None of these is a LowerBoundNote, and none changes Status.
 //   - Notes are ordered: lower-bound notes, status and partial notes, the
@@ -205,14 +212,13 @@ type usageItem struct {
 	// final marks the end of the listing; capHit and budgetHit say why it
 	// ended early.
 	final, capHit, budgetHit bool
-	// skipped and oversize are the reader's running guard tallies when the
-	// item was emitted, covering every listed path up to idx.
-	skipped, oversize int
+	// skipped, oversize and textOnly are the reader's running tallies when
+	// the item was emitted, covering every code path up to idx.
+	skipped, oversize, textOnly int
 
-	textOnly bool   // no classifiable grammar, or over the parse bound
-	status   string // grammar status that left the file to text search
-	grammar  string
-	failed   bool // parse failed
+	status  string // grammar status that left the file to text search
+	grammar string
+	failed  bool // parse failed
 
 	// Parse input, dropped once classified.
 	lang     string
@@ -238,6 +244,7 @@ type usageRun struct {
 	langs     map[string]*langState
 	ts        *textScan
 	paths     []string
+	textPaths []string   // the paths without a classifiable grammar, for countTextOnly
 	cur       *usageItem // set by visit for a matching file
 
 	// Merged state, in path order.
@@ -245,7 +252,8 @@ type usageRun struct {
 	counts                   [2]int
 	skipped, oversize        int
 	capHit, budgetHit, early bool
-	textOnly, failed         int
+	textOnly                 int // files counted but not read
+	failed                   int
 	failedPaths              failedPaths               // the candidates failed counts
 	pending                  map[string]map[string]int // status -> grammar -> files
 	stopped                  bool
@@ -308,6 +316,7 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 	u.ts = &textScan{
 		ctx: runCtx, root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
 		lim: lim, dirs: map[string]bool{}, visit: u.visit,
+		unread: func(rel string, size int64) bool { return size > maxExtractSourceBytes || usageGrammar(rel) == "" },
 	}
 	if u.ts.open == nil {
 		u.ts.open = os.Open
@@ -318,6 +327,11 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 	sort.Strings(u.paths)
 	if err := u.pipeline(); err != nil {
 		return UsageResult{}, err
+	}
+	if !u.early && !u.capHit {
+		if err := u.countTextOnly(); err != nil {
+			return UsageResult{}, err
+		}
 	}
 	if err := context.Cause(ctx); err != nil {
 		return UsageResult{}, fmt.Errorf("wscodeindex: usage search: %w", err)
@@ -340,14 +354,24 @@ func (u *usageRun) list(r io.Reader) error {
 	}
 }
 
-// visit reads one guarded file whole and records its matching lines in
+// usageGrammar is the code grammar that classifies rel, or "" when it has
+// none or only a data grammar.
+func usageGrammar(rel string) string {
+	name := grammarName(rel)
+	if extractSkipGrammars[name] {
+		return ""
+	}
+	return name
+}
+
+// visit reads one guarded code file whole and records its matching lines in
 // u.cur. A file over the bound, unreadable, or binary is not a candidate.
 func (u *usageRun) visit(rel string, f *os.File) error {
 	s := u.ts
-	data, err := io.ReadAll(io.LimitReader(f, s.lim.fileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, min(s.lim.fileBytes, maxExtractSourceBytes)+1))
 	s.scanned += int64(len(data))
-	if err != nil {
-		s.skipped++
+	if err != nil || len(data) > maxExtractSourceBytes {
+		s.skipped++ // unreadable, or grew past the parse bound after the check
 		return nil
 	}
 	if int64(len(data)) > s.lim.fileBytes {
@@ -459,8 +483,11 @@ func (u *usageRun) pipeline() error {
 	return nil
 }
 
-// produce reads the sorted listing serially (OpenDirty is never called
-// concurrently) and emits one item per candidate, then a final item.
+// produce reads the code files of the sorted listing serially (OpenDirty is
+// never called concurrently) and emits one item per candidate, then a final
+// item. It leaves the paths without a grammar to countTextOnly untouched: the
+// reader runs ahead of the merger, so here it could open many of them after
+// the page filled.
 func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}) error {
 	seq := 0
 	emit := func(it *usageItem, ch chan<- *usageItem) error {
@@ -471,12 +498,17 @@ func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}
 		}
 		it.seq = seq
 		seq++
-		it.skipped, it.oversize = u.ts.skipped, u.ts.oversize
+		it.skipped, it.oversize, it.textOnly = u.ts.skipped, u.ts.oversize, u.ts.unreadCount
 		return send(u.ctx, ch, it)
 	}
 	final := &usageItem{final: true, idx: len(u.paths)}
 	candidates := 0
 	for i, rel := range u.paths {
+		name := usageGrammar(rel)
+		if name == "" {
+			u.textPaths = append(u.textPaths, rel)
+			continue
+		}
 		u.cur = nil
 		err := u.ts.file(rel)
 		if errors.Is(err, wsgit.ErrStopStream) {
@@ -496,10 +528,7 @@ func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}
 			break
 		}
 		it.idx = i
-		name := grammarName(rel)
-		if name == "" || extractSkipGrammars[name] || len(it.data) > maxExtractSourceBytes {
-			it.textOnly = true
-		} else if st := u.language(name); st.lang == nil {
+		if st := u.language(name); st.lang == nil {
 			it.status, it.grammar = st.status, name
 		} else {
 			it.lang, it.language = name, st.lang
@@ -515,6 +544,19 @@ func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}
 		}
 	}
 	return emit(final, results)
+}
+
+// countTextOnly counts the guarded files among textPaths without reading
+// them. It runs once pipeline has joined the reader, so OpenDirty stays
+// serial.
+func (u *usageRun) countTextOnly() error {
+	for _, rel := range u.textPaths {
+		if err := u.ts.file(rel); err != nil {
+			return err
+		}
+	}
+	u.skipped, u.oversize, u.textOnly = u.ts.skipped, u.ts.oversize, u.ts.unreadCount
+	return nil
 }
 
 // work classifies jobs, holding one of the manager's parse slots per file.
@@ -542,20 +584,24 @@ func (u *usageRun) work(jobs <-chan *usageItem, results chan<- *usageItem) {
 	}
 }
 
-// merge folds one item into the result in path order, and stops the search
-// once Tier 1 rows alone exceed the page while unread paths remain.
+// merge folds one item into the result in path order. Once Tier 1 rows alone
+// exceed the page, the next candidate stops the search, as does a reader that
+// ended before its last code path; without either the counts are exact.
 func (u *usageRun) merge(it *usageItem) {
 	if u.stopped {
 		return
 	}
-	u.skipped, u.oversize = it.skipped, it.oversize
+	if u.counts[0] >= u.threshold && (!it.final || it.capHit || it.budgetHit) {
+		u.early, u.stopped = true, true
+		u.cancel(errUsageEarlyExit)
+		return
+	}
+	u.skipped, u.oversize, u.textOnly = it.skipped, it.oversize, it.textOnly
 	if it.final {
 		u.capHit, u.budgetHit, u.stopped = it.capHit, it.budgetHit, true
 		return
 	}
 	switch {
-	case it.textOnly:
-		u.textOnly++
 	case it.status != "":
 		if u.pending[it.status] == nil {
 			u.pending[it.status] = map[string]int{}
@@ -570,10 +616,6 @@ func (u *usageRun) merge(it *usageItem) {
 		if room := u.retain - len(u.rows[t]); room > 0 {
 			u.rows[t] = append(u.rows[t], it.rows[t][:min(room, len(it.rows[t]))]...)
 		}
-	}
-	if u.counts[0] >= u.threshold && it.idx+1 < len(u.paths) {
-		u.early, u.stopped = true, true
-		u.cancel(errUsageEarlyExit)
 	}
 }
 
@@ -611,7 +653,7 @@ func (u *usageRun) result() UsageResult {
 			s, strings.Join(names, ", "), files))
 	}
 	if u.textOnly > 0 {
-		partial = append(partial, fmt.Sprintf("%d candidate files have no classifiable code grammar or exceed %d MiB; their matches are left to text search",
+		partial = append(partial, fmt.Sprintf("%d files not read (no classifiable code grammar, or over %d MiB) may hold matches; they are left to text search",
 			u.textOnly, maxExtractSourceBytes>>20))
 	}
 	if u.failed > 0 {

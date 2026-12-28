@@ -395,7 +395,8 @@ type textScan struct {
 	// skipIndexed leaves out every Indexable regular file of at most
 	// maxExtractSourceBytes, before any byte of it is read, as if Include
 	// excluded it. A larger one is never extracted, so the text tier keeps
-	// it, and one in failed has no symbols, so it is kept too.
+	// it, and the index lacks some or all symbols of one in failed (it failed
+	// to parse or its extraction was truncated), so that is kept too.
 	skipIndexed bool
 	failed      failedPaths
 	open        func(string) (*os.File, error)
@@ -405,19 +406,24 @@ type textScan struct {
 	// visit, when set, replaces scan for a file that passed every guard;
 	// SearchUsage reads files through the same guards with it.
 	visit func(rel string, f *os.File) error
+	// unread, when set, picks by path and size the files to count in
+	// unreadCount instead of reading. They pass the same guards, opening
+	// included, but no byte of them is read or held to lim.
+	unread func(rel string, size int64) bool
 
 	br   *bufio.Reader
 	line []byte          // reused buffer for a line longer than br's buffer
 	dirs map[string]bool // verified parent directories (true: real directory)
 
-	listed    int // files git listed
-	scanned   int64
-	count     int
-	rows      []Row
-	skipped   int // unreadable, denied, changed, or unsafe
-	oversize  int
-	budgetHit bool
-	timeHit   bool
+	listed      int // files git listed
+	scanned     int64
+	count       int
+	rows        []Row
+	skipped     int // unreadable, denied, changed, or unsafe
+	oversize    int
+	unreadCount int
+	budgetHit   bool
+	timeHit     bool
 }
 
 func (s *textScan) consume(r io.Reader) error {
@@ -469,13 +475,10 @@ func (s *textScan) file(rel string) error {
 	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) && !s.failed.has(rel) {
 		return nil
 	}
-	if li.Size() > s.lim.fileBytes {
-		s.oversize++
-		return nil
-	}
-	if s.scanned+li.Size() > s.lim.scanBytes {
-		s.budgetHit = true
-		return wsgit.ErrStopStream
+	if s.unread == nil || !s.unread(rel, li.Size()) {
+		if ok, err := s.fits(li.Size()); !ok {
+			return err
+		}
 	}
 	f, err := s.open(abs)
 	if err != nil || f == nil {
@@ -490,10 +493,35 @@ func (s *textScan) file(rel string) error {
 		s.skipped++ // replaced between the check and the open
 		return nil
 	}
+	if s.unread != nil {
+		// The file can have grown or shrunk since the Lstat, so the size of
+		// the opened one decides.
+		if s.unread(rel, fi.Size()) {
+			s.unreadCount++
+			return nil
+		}
+		if ok, err := s.fits(fi.Size()); !ok {
+			return err
+		}
+	}
 	if s.visit != nil {
 		return s.visit(rel, f)
 	}
 	return s.scan(rel, f)
+}
+
+// fits holds a file of size bytes to the file bound, which skips it, and to
+// the scan budget, which stops the listing with the error it returns.
+func (s *textScan) fits(size int64) (bool, error) {
+	if size > s.lim.fileBytes {
+		s.oversize++
+		return false, nil
+	}
+	if s.scanned+size > s.lim.scanBytes {
+		s.budgetHit = true
+		return false, wsgit.ErrStopStream
+	}
+	return true, nil
 }
 
 // scan matches every line of f, stopping at the file bound or, keeping the

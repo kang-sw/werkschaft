@@ -326,6 +326,19 @@ func TestSearchUsageFileCap(t *testing.T) {
 	}
 	assertStrings(t, "retained rows", usageLines(res), want...)
 
+	// The cap keeps the full text fallback, which reaches the files past it.
+	text := func(repo *gitRepo, res UsageResult) ([]Row, int) {
+		t.Helper()
+		q := Result{Status: res.Status, Notes: res.Notes}.WithUsageFailures(res).TextQuery(Query{Pattern: "TgCb", Offset: UsageFileCap, Limit: 10}, true)
+		return searchTextT(t, h.usageOpts(repo), q, true)
+	}
+	rows, n := text(repo, res)
+	assertStrings(t, "text fallback past the cap", textHits(rows),
+		"f200.go:4:\trun(TgCb)", "f201.go:4:\trun(TgCb)", "f202.go:4:\trun(TgCb)", "f203.go:4:\trun(TgCb)", "f204.go:4:\trun(TgCb)")
+	if n != UsageFileCap+5 {
+		t.Fatalf("text fallback count %d, want %d", n, UsageFileCap+5)
+	}
+
 	// Exactly UsageFileCap matching files is not capped.
 	under := newGitRepo(t, usageCallFiles(UsageFileCap, "run(TgCb)"))
 	full := h.usage(h.usageOpts(under), Query{Pattern: "TgCb", Kinds: []string{KindPossibleCall}, Limit: 1})
@@ -339,6 +352,9 @@ func TestSearchUsageFileCap(t *testing.T) {
 		if LowerBoundNote(n) {
 			t.Fatalf("uncapped notes %q", full.Notes)
 		}
+	}
+	if rows, n := text(under, full); len(rows) != 0 || n != 0 {
+		t.Fatalf("uncapped search kept the full text fallback: %q, count %d", textHits(rows), n)
 	}
 }
 
@@ -452,7 +468,7 @@ func TestSearchUsageGrammarUnavailable(t *testing.T) {
 	}
 	assertStrings(t, "offline notes", res.Notes,
 		"grammar offline for python: 2 candidate files left to text search",
-		"1 candidate files have no classifiable code grammar or exceed 2 MiB; their matches are left to text search",
+		"1 files not read (no classifiable code grammar, or over 2 MiB) may hold matches; they are left to text search",
 		UsageNotePossibleCall)
 	if !res.Incomplete {
 		t.Fatal("offline grammar and text-only candidates reported complete")
