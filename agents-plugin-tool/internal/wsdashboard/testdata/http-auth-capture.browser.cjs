@@ -63,11 +63,12 @@ async function ctl(p, method = 'GET') {
         if (leaked(req.url()) && url.pathname !== API + '/oauth/callback') problems.push('secret in a request URL: ' + url.pathname);
         if (req.method() !== 'POST') return;
         posts.push(url.pathname);
+        if ((req.postData() || '').includes(seed.held.account)) problems.push('Account key in POST ' + url.pathname);
         if (leaked(req.postData() || '') && url.pathname !== API + '/save') problems.push('secret posted to ' + url.pathname);
       });
       context.on('response', res => {
         const p = new URL(res.url()).pathname;
-        if (!p.startsWith(API) && !p.startsWith('/agents/')) return;
+        if (!p.startsWith(API) && !p.startsWith('/agents/') && !p.startsWith('/api/account/')) return;
         // The page sees the stub consent page here, which carries the forge's
         // code; the route below checks the dashboard's own redirect.
         if (p.startsWith(API + '/oauth/authorize/')) return;
@@ -274,18 +275,58 @@ async function ctl(p, method = 'GET') {
 
     // --- 1. Settings store ----------------------------------------------------
     let store = await openSettings(page);
-    assert.equal(await store.locator('.hs-row').count(), 8, 'seven stored slots and the linked OpenRouter slot');
+    assert.equal(await store.locator('.hs-row').count(), 7, 'only the seven seeded slots');
+    assert.equal(await store.locator('.hs-row[data-linked]').count(), 0, 'an Account key alone creates no slot');
     real.settings = await shot(store.locator('.hs-store'), 'real-settings-ko');
     await measure(store.locator('.hs-store'), 'settings ko 1440');
     await fits(store.locator('.hs-store'), 'settings ko 1440', STORE);
-    for (const [filter, rows] of [['shared', 1], ['explicit', 7], ['oauth', 3], ['all', 8]]) {
+    for (const [filter, rows] of [['shared', 1], ['explicit', 6], ['oauth', 3], ['all', 7]]) {
       await store.locator(`[data-hs-filter="${filter}"]`).click();
       await store.waitForFunction(n => document.querySelectorAll('.hs-row').length === n, rows);
     }
     await store.locator('[data-hs-search]').fill('jira');
     await store.waitForFunction(() => document.querySelectorAll('.hs-row').length === 1);
     await store.locator('[data-hs-search]').fill('');
-    await store.waitForFunction(() => document.querySelectorAll('.hs-row').length === 8);
+    await store.waitForFunction(() => document.querySelectorAll('.hs-row').length === 7);
+
+    // Account opens the same Settings form, with no grant or key copy.
+    await store.locator('[data-settings-section="account"]').click();
+    const create = '[data-account-curl-chip="create"]';
+    const manage = '[data-account-curl-chip="manage"]';
+    const beforeLink = count('/save');
+    await clickToOpenModal(store, create);
+    assert.equal(count('/save'), beforeLink);
+    assert.equal(await store.locator(ha('link-openrouter')).isChecked(), true);
+    assert.equal(await store.locator(ha('url')).isEditable(), false);
+    assert.equal(await store.locator(ha('url')).inputValue(), 'https://openrouter.ai');
+    assert.equal(await store.locator('.d-ha-modal .d-ha-method, .d-ha-modal [data-ha-secret]').count(), 0);
+    const [linkRequest] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' && req.url() === base + API + '/save'),
+      save(store),
+    ]);
+    const body = linkRequest.postDataJSON();
+    assert.deepEqual(Object.keys(body).sort(), ['linked_provider', 'nonce', 'profile']);
+    assert.equal(body.linked_provider, 'openrouter');
+    assert.deepEqual(body.profile, {
+      slot: 'openrouter', alias: 'openrouter', visibility: 'explicit-grant',
+      auth_method: 'bearer', target_url: 'https://openrouter.ai/',
+    });
+    const linked = (await ctl('/state')).slots.find(s => s.slot === 'openrouter');
+    assert.match(linked.id, /^slt_/);
+    assert.equal(linked.visibility, 'explicit-grant');
+    await store.locator(manage).click();
+    const linkedRow = store.locator(slotRow(linked.id) + '[data-linked]');
+    await linkedRow.waitFor();
+    assert.equal(await store.locator('.hs-row').count(), 8);
+    await clickToOpenModal(store, `[data-hs-key="edit:${linked.id}"]`);
+    assert.equal(await store.locator(ha('link-openrouter')).count(), 0);
+    assert.equal(await store.locator('.d-ha-modal [data-ha-secret]').count(), 0);
+    await store.locator(ha('path')).fill('/api');
+    await save(store);
+    await linkedRow.locator('.hs-host', { hasText: 'https://openrouter.ai/api' }).waitFor();
+    await linkedRow.locator('[data-hs-account]').click();
+    await store.locator(manage).waitFor();
+    assert.equal(leaked(await store.content()), false, 'no secret in the Account DOM');
 
     // --- 2. Session slot grants -------------------------------------------------
     let { frame, panel } = await openSession(page);
@@ -297,6 +338,8 @@ async function ctl(p, method = 'GET') {
     assert.equal(posts.filter(p => p === '/agents/livesession/settings').length, 0, 'a scripted click grants nothing');
     assert.equal(await panel.locator('.d-sc-curl [data-curl-slot]').count(), 7);
     const grants = async () => ((await ctl('/state')).grants.livesession || []).slice().sort();
+    assert.deepEqual(await grants(), []);
+    seed.slots.openrouter = linked.id;
     async function toggle(key, on) {
       const el = panel.locator(`[data-curl-slot="${seed.slots[key]}"]:not([disabled])`);
       assert.equal(await el.getAttribute('aria-checked'), String(!on));
@@ -304,6 +347,7 @@ async function ctl(p, method = 'GET') {
       await panel.locator(`[data-curl-slot="${seed.slots[key]}"][aria-checked="${on}"]:not([disabled])`).waitFor();
       assert.equal((await grants()).includes(seed.slots[key]), on, `${key} grant on the server`);
     }
+    await toggle('openrouter', true);
     await toggle('github', true);
     await toggle('release-bot', true);
     real.session = await shot(panel, 'real-session-ko');
@@ -311,7 +355,7 @@ async function ctl(p, method = 'GET') {
     await slotsClear(panel, 'session ko');
     await toggle('webhook-q', true);
     await toggle('release-bot', false);
-    assert.deepEqual(await grants(), [seed.slots.github, seed.slots['webhook-q']].sort());
+    assert.deepEqual(await grants(), [seed.slots.github, seed.slots['webhook-q'], linked.id].sort());
 
     await panel.locator('.d-sc-curl-bar button.d-sc-curl-store').click();
     await waitUntil('the store link to open Settings', async () => {
@@ -501,6 +545,21 @@ async function ctl(p, method = 'GET') {
     await store.locator(secretIn('value')).fill(T.gitlab_pat);
     await save(store);
     await store.locator(row('gl-pat')).waitFor();
+
+    // Unlinking purges the granted slot and restores the Account shortcut.
+    await store.locator(`[data-hs-key="delete:${linked.id}"]`).click();
+    const unlink = `[data-hs-key="hold:${linked.id}"]`;
+    await store.locator(unlink).hover();
+    await page.mouse.down();
+    await store.locator(unlink + '[data-hold-state="ready"]').waitFor();
+    await page.mouse.up();
+    await store.locator(slotRow(linked.id)).waitFor({ state: 'detached' });
+    state = await ctl('/state');
+    assert.equal(state.slots.some(s => s.id === linked.id), false);
+    assert.ok(state.purged.includes(linked.id) && !state.grants.livesession.includes(linked.id));
+    await store.locator('[data-settings-section="account"]').click();
+    await store.locator(create).waitFor();
+    await store.locator('[data-settings-section="http_auth"]').click();
 
     // Hold to delete also withdraws the session grant.
     const hook = seed.slots['webhook-q'];
