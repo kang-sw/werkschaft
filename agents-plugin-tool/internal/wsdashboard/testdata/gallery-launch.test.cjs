@@ -962,9 +962,18 @@ test('framed gallery replays local weather after a pause when the feed delivers 
   const flush=()=>global.window.wsLayoutScheduler.flush();
   const state={state:'ready',ready:true,contextLost:false,portalOwner:'board-gallery'};
   const pause=yielded=>{receive({...state,yielded}); flush();};
-  host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click(); flush();
+  const toggle=()=>{host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click(); flush();};
+  toggle();
   assert.equal(weather().length,1);
   pause(false); assert.equal(weather().length,1,'an unchanged sync does not re-apply');
+
+  sends.length=0; toggle();
+  assert.equal(live.size,0); assert.equal(weather().length,0,'nothing is applied while off');
+  sends.length=0; toggle();
+  assert.equal(weather().length,1,'turning scenery back on replays the local weather');
+  assert.equal(weather()[0].utcOffsetMin,0);
+  const ops=sends.map(s=>s[0]);
+  assert.ok(ops.indexOf('presentation')>=0 && ops.indexOf('presentation')<ops.indexOf('weather'),'the slot is on again before its weather arrives');
 
   sends.length=0; pause(true); assert.equal(weather().length,0,'nothing is applied while paused');
   pause(false); assert.equal(weather().length,1,'closing the overlay replays the local weather');
