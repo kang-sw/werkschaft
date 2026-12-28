@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: f263c85eb64d6ba5
 sage-review-completeness-reviewed: f263c85eb64d6ba5
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Companion Agent & Vanilla Lead Werkschaft Self-Knowledge and Product Guide
@@ -175,3 +176,44 @@ Static codebase investigation identified four interlocking causes:
 - Verify the prepare code-lookup bundle still delivers the self-help lookup rule and its fidelity scenario references remain valid after fragment changes.
 - At landing, reconcile the shared manual/manifest/golden baseline with `261227-feat-ws-prepare-progressive-unlock-and-proactive-core` if it landed first.
 - Verify downstream shipped-surface boundary (zero `ai-docs/manuals/` paths, ticket stems, or repo-only references in shipped `rsrc/` or Brain prompt).
+
+
+### Result (972956b646) - 2026-12-28
+
+- Landed two auto-indexed shipped guides for the Werkschaft product map and Companion/VRM replacement, with live config/tool discovery as the source of exact schemas and defaults. The product map covers canonical catalog sections, actual navigation destinations, and source-derived Companion destination groups.
+- Exposed `companion-pack-authoring-guide` (optional `.md`) through MCP `infra.read` using the existing dashboard embed, byte-identical to the HTTP authoring route. Generic infra loading and malformed-name rejection remain intact.
+- Shared `guide-lookups` now reaches wsflow and vanilla leads once, and the prepare `code-lookup` bundle still delivers it. Compact Brain routing names the shipped guides, live lookups, and matching Settings sections; stage choreography remains denied and config writes remain approval-gated.
+- Added ten independently runnable behavior/structural tests, including actual Settings JavaScript execution and negative drift cases. Intentionally refreshed manifest hashes, three harness-wording goldens, assembled-byte pins, and the Python include-order fixture. Review repairs corrected navigation facts and made the tested authoring stem independent of the production constant.
+
+verification:
+- Final code HEAD: `972956b646dd30805f7c2a60efa95e6e1bb4541d`; complete code range: `d54d3c45fac2af567d94d5b556f0bb69bb9f491d..972956b646dd30805f7c2a60efa95e6e1bb4541d`.
+- Final focused Go verification compiled and exercised `internal/mcp`, `internal/wsdashboard`, `internal/wsrsrc`, `internal/wsdoc`, `internal/wsagent`, and `internal/wstestutil`: 87 passing test events, zero failures/skips/warnings. This includes all ten new tests, `TestHarnessWordingGolden`, `TestLegacyWorkflowManualAssembledBytesPinned`, prepare fidelity, permission boundaries, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestCommonCodeHasNoHarnessNameBranch`, and `TestConvRecStaticGuard`.
+- Python dispatch contracts: 27 passed; downstream shipped-boundary contracts: 11 passed. `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `git diff --check`: exit 0, zero warnings. `ws/tickets.verify`: passed.
+- Exact commands, exit statuses, and counts are retained in `.verification.local/companion-final-972956b646.log`; raw Go JSON is in `.verification.local/companion-final-972956b646-go-contracts.log`. Earlier full `wsrsrc` and `wsdoc` package runs also passed; changed-input guide/manifest contracts were rerun at the final code HEAD.
+- Compatibility: T0, Compat Ledger Row 145; Rows 139–144 remain byte-identical to the base and next row is 146. No schema, config-manifest, hello, or durable-store change; zero new ratchet baseline rows.
+
+review:
+- Completed scope: full, all four independent read-only `:large` lenses. Round 1 reviewed the full base..`f1c32c6bcb` range; fresh round 2 reviewed all repairs through the exact final code HEAD. Final counts: zero Critical, zero Important, one optional fit Minor; no emitted escalation in any of the eight artifacts.
+- All findings artifacts are under clone-local `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@91a1a227/review-paths/`:
+  - Round 1 correctness: `bf3ee86d-01-findings.md`; fit: `a89b1492-01-findings.md`; test: `70cca077-01-findings.md`; performance: `f9c7fc6d-01-findings.md`.
+  - Round 2 correctness: `5857c146-01-findings.md`; fit: `945806c5-01-findings.md`; test: `7c4f8030-01-findings.md`; performance: `e9cdb99c-01-findings.md`.
+- Four same-daemon clean read-only large receipts cover the exact final code HEAD and complete code range. The receipt API returns no separate ID; identities are `reviewer_reply_id` plus `created_at`:
+  - correctness: `bondingcursiveoctanezestfully`, `2026-12-28T13:35:18Z`.
+  - fit: `scorpionfootericyunstaffed`, `2026-12-28T13:35:08Z`.
+  - test: `enzymemyselfthumbmortician`, `2026-12-28T13:35:13Z`.
+  - performance: `lushnessexaltedporridgelyricist`, `2026-12-28T13:34:50Z`.
+
+decisions:
+- Kept the existing dependency join at MCP dispatch instead of introducing an import cycle, registry, or duplicate authoring document.
+- Retained the optional duplicate Companion destination table: both maps are structurally checked; consolidation would expand this repair into a test-contract refactor. This is the one remaining Minor and has no behavior defect.
+- The final commit is ticket-only after the reviewed code HEAD. The implementation branch and worktree are retained for the lead; no merge, push, or explicit lease release was performed.
+
+dogfood_surprises:
+- Parent `exec.tail` could not read a completed child-reported exec ID (`exec job not found`). Retained shared verification logs and explicit parent final verification supplied inspectable evidence instead; reported to the lead.
+
+known_limits:
+- Structural drift tests cover Settings topology, Companion destination families, discovery, single-source parity, lookup delivery, and permissions; they do not prove every descriptive guide sentence against future UI changes.
+- One optional duplicate-table Minor remains. No live UI/GUI or native Windows/Linux acceptance was performed for this nonvisual documentation/prompt/read-accessor change.
+
+omitted:
+- Unfiltered mega-package, race, browser, and release suites were not run: the affected surface changes no concurrency, scheduling, storage, or rendered UI. Focused affected-package contracts and the small document/resource packages cover the change.

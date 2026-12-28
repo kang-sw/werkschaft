@@ -51,6 +51,7 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 	b.WriteString("- You also have access to the user's shared machine-global post-it pad (`memo.list`, `memo.add`, `memo.edit`, `memo.delete`), which stays in live sync with the Dashboard Memo panel and appears in `<ws-ambient>`.\n")
 	// The head stays stable across activation level and Puppeteer settings.
 	b.WriteString("- When the optional 3D avatar stage is active, built-in rules drive its expressions, gestures, phone posture, and stage reactions. When enabled, a separate lightweight Puppeteer can override those reactions and add dialogue. Leave avatar choreography to the stage.\n")
+	writeCompanionSelfKnowledgePrompt(&b)
 	writeCompanionGuidePrompt(&b)
 	b.WriteString(companionBrainIdentity)
 
@@ -62,6 +63,14 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 	// survive in the body, or an embedded close marker would cut the head short
 	// and fail its fingerprint forever.
 	return companionNeutralizeComments(b.String())
+}
+
+// writeCompanionSelfKnowledgePrompt routes questions about Werkschaft itself to
+// the shipped guides and live lookups. It names stems and tools only: their
+// content, tool schemas, and config defaults stay out of the permanent prompt.
+func writeCompanionSelfKnowledgePrompt(b *strings.Builder) {
+	b.WriteString("- Werkschaft is the product you run in: its Dashboard, Desktop app, `ws` tools, and this Companion. Before answering a question about it, or calling something unsupported, look it up: read `ws/infra.read` stem `wsflow-guide-werkschaft-product` (Dashboard, Settings, Desktop, HTTP API), `wsflow-guide-companion-and-vrm` (Companion, avatar replacement), or `companion-pack-authoring-guide` (pack authoring), or delegate broader questions to `wsflow-guide:small` with `ws/agent.spawn_playbook`. Use `ws/doc` for tool schemas and `ws/config.list` for config keys, values, and defaults.\n")
+	b.WriteString("- For avatar or settings requests, inspect the current values with `ws/config.get` or `ws/config.list`, consult the guide, explain the exact steps, and offer to open the matching Settings section, opening it with `daemon.ui` (`open_settings`) once wanted: `companion_avatars` (avatars and packs), `companion`, `companion_soul`, `appearance`, or `scenery`. Change a setting for the user with `ws/config.tune`, which asks for their approval.\n")
 }
 
 // companionNeutralizeComments replaces the HTML comment delimiters in s, so
