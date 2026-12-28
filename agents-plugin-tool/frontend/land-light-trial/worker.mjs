@@ -1,15 +1,20 @@
 // The browser worker of prepare.mjs, which bundles it with esbuild. It loads one real place over fetch,
-// times the preparation of the land light, then compares the result with the native files of tt.diag/prepare.py.
+// times one task on the land light, then compares the result with native files: `prepare` with those of
+// tt.diag/prepare.py, `sun` with the sun bytes of the native t9ab.
 // Another measurement of the same place belongs in `tasks` and can start from loadInput().
 //
 // Message in:  { task, place, base }   base ends in "/" and serves full/, diagnosis/ and sun
 // Message out: { result } or { error, input }, input true for data that is missing or of the wrong size
+import { makeCells, needsSun, todoOf } from '../src/scenery/earth/land-light-cells.ts';
 import { metresOf, packLevel, prepareLandLight } from '../src/scenery/earth/land-light-prepare.ts';
+import { shadeSun } from '../src/scenery/earth/land-light-sun.ts';
 
 // The real places have no missing samples. No height on Earth is this low.
 const NO_DATA = -32768;
 const LEVELS = [0, 1, 2, 3];
 const FINE_LEVELS = [2, 3];
+// A native light cell is bounce red, green and blue, open sky and sun.
+const NATIVE_BYTES = 5, SUN_BYTE = 4;
 
 class InputError extends Error {}
 
@@ -127,7 +132,69 @@ async function prepare(base) {
   };
 }
 
-const tasks = { prepare };
+/** The sun bytes of the cells that need their own sun. A cell without a sun value counts as differing. */
+function compareSun(sun, cells, native) {
+  const f = Math.fround;
+  let compared = 0, differing = 0, invalid = 0, maxDelta = 0, overOne = 0;
+  for (let k = 0; k < sun.length; k++) {
+    if (!(todoOf(cells, k) & needsSun)) continue;
+    compared++;
+    const value = sun[k];
+    if (value !== value) {
+      invalid++;
+      differing++;
+      continue;
+    }
+    const delta = Math.abs(Math.floor(f(f(value * 255) + 0.5)) - native[NATIVE_BYTES * k + SUN_BYTE]);
+    if (delta === 0) continue;
+    differing++;
+    if (delta > 1) overOne++;
+    maxDelta = Math.max(maxDelta, delta);
+  }
+  return { compared, differing, overOne, invalid, maxDelta, total: sun.length };
+}
+
+async function sun(base) {
+  const input = await loadInput(base);
+
+  // Timed: preparation, the two bits of work per light cell and one call for the sun of all levels.
+  const start = performance.now();
+  const prepared = prepareLandLight(input);
+  const preparedAt = performance.now();
+  const cells = makeCells(prepared);
+  const markedAt = performance.now();
+  const shaded = shadeSun(input, prepared, cells);
+  const shadedAt = performance.now();
+
+  // Not timed. The sun lies in the arena and nothing touches that until it is compared.
+  const levels = [];
+  for (const level of LEVELS) {
+    const own = cells[level];
+    const native = await arrayOf(Uint8Array, `${base}diagnosis/hl${level}.bin`, NATIVE_BYTES * own.nx * own.ny);
+    levels.push({ level, ...compareSun(shaded.sun[level], own, native) });
+  }
+
+  const { width, height } = input.grids[0];
+  return {
+    grid: { width, height, spacings: input.grids.map(grid => grid.spacing) },
+    sun: input.sun,
+    yaw: input.yaw,
+    direction: shaded.direction,
+    ms: {
+      prepare: preparedAt - start,
+      todo: markedAt - preparedAt,
+      pack: shaded.stats.packMs,
+      sun: shaded.stats.shadeMs,
+      sunCall: shadedAt - markedAt,
+      total: shadedAt - start,
+    },
+    walked: shaded.stats.walked,
+    scratchBytes: prepared.scratchBytes,
+    levels,
+  };
+}
+
+const tasks = { prepare, sun };
 
 self.onmessage = async ({ data: { task, place, base } }) => {
   try {
