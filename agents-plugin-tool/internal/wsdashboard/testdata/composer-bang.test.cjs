@@ -31,7 +31,7 @@ var doc = document, root = doc.documentElement, $ = id => doc.getElementById(id)
 var T = ${JSON.stringify(en)};
 function wsT(k) { var s = T[k] || k; for (var i = 1; i < arguments.length; i++) s = s.replace("{" + (i - 1) + "}", arguments[i]); return s; }
 function wsTn(k, n) { return wsT(k + (n === 1 ? ".one" : ".other"), n); }
-var composer = $("composer"), ctext = $("ctext"), inputMode = "enter", mention = null, slash = null, cmdSel = null, binFiles = [];
+var composer = $("composer"), ctext = $("ctext"), inputMode = "enter", mention = null, slash = null, cmdSel = null, binFiles = [], stagedActions = [];
 var xhPeekEl = null; function xhPeekOpen() { return false; } function xhPeekId() { return ""; } function xhOpenPeek() {} function xhClosePeek() {} function xhAskStop() {} function xhPeekSync() {} function xhPeekJobsChanged() {} function xhStopSettle() {} function xhPeekDestroy() {}
 if (window.WsCapsules) window.WsCapsules.attach(ctext);
 function grow() {} function clearMentions() {} function saveDraft() {} function queueDraft() {} function noteWarn(m) { window.__warn = m; } function noteOk(m) { window.__ok = m; } function post(r, b, d) { d(true, {}); }

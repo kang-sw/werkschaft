@@ -59,6 +59,9 @@ type boardDisplayCache struct {
 	// indexHoldRev is the holdRev the memos were built under; hold writes
 	// keep this cache, so a mismatch drops the memos (items carry Held).
 	indexHoldRev uint64 `json:"-"`
+	// indexRubberStampRev is the same for rubberStampRev (topics carry
+	// RubberStamp).
+	indexRubberStampRev uint64 `json:"-"`
 }
 
 type seqInputOverride struct {

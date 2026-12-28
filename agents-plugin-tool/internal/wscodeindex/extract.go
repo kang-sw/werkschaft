@@ -161,6 +161,8 @@ type extractor struct {
 	masks []byteRange
 	// content caches cppContentSpan(src) for C/C++ guard checks.
 	content *byteRange
+	// cppScanned charges lexical span scans against one per-file byte budget.
+	cppScanned int
 }
 
 // scope is the traversal context handed to children by value.
@@ -172,7 +174,10 @@ type scope struct {
 	// guarded is inside a root-level C/C++ header-guard ERROR whose error
 	// alone does not demote its clean definitions.
 	guarded bool
-	depth   int
+	// cleanClass is directly inside a C++ class body whose header parsed
+	// without an error, so the owner's name can be trusted.
+	cleanClass bool
+	depth      int
 }
 
 func (s scope) child() scope {
@@ -181,7 +186,7 @@ func (s scope) child() scope {
 }
 
 func (s scope) member(owner string, class bool) scope {
-	s.owner, s.class = owner, class
+	s.owner, s.class, s.cleanClass = owner, class, false
 	s.depth++
 	return s
 }
@@ -454,6 +459,7 @@ type def struct {
 	prefix     string             // prepended to the signature, e.g. a grouped keyword
 	decl       bool               // declaration without a body
 	docLines   int                // language-specific docs, e.g. a docstring; 0 scans comments
+	endLine    int                // trusted inclusive end override; 0 keeps node/anchor bounds
 	// lenient judges a container's tier by its header only: children before
 	// body, plus a present closing delimiter, so errors inside the body (which
 	// demote the members they touch) do not demote the container itself.
@@ -519,10 +525,14 @@ func (x *extractor) emit(d def, s scope) string {
 	}
 	qname := qualify(s.owner, d.name)
 	start := int(anchor.StartPoint().Row) + 1
+	end := max(lineEnd(d.node), lineEnd(anchor), start)
+	if d.endLine > 0 {
+		end = max(d.endLine, start)
+	}
 	x.add(Symbol{
 		Kind: d.kind, Name: leafName(d.name), QName: qname,
 		Sig:   x.sig(d.prefix, from.StartByte(), to),
-		Start: start, End: max(lineEnd(d.node), lineEnd(anchor), start),
+		Start: start, End: end,
 		Tier: tier, Meta: meta,
 	})
 	return qname

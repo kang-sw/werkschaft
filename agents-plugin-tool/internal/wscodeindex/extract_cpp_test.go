@@ -114,7 +114,7 @@ int h();
 #endif
 `, true, []string{
 		"macro t1 2-2 H2_H | #define H2_H | map[guarded:true]",
-		"type t2 4-11 A | class A",
+		"type t2 4-9 A | class A",
 		"type t1 6-9 A | class A : public B | map[guarded:true]",
 		"method t1 8-8 A::f | void f() | map[decl:true guarded:true]",
 		"fn t1 10-10 h | int h() | map[decl:true guarded:true]",
@@ -182,7 +182,7 @@ int bad(int a b) { return a; }
 int h();
 #endif
 `, []string{
-		"type t2 3-11 A | class A",
+		"type t2 3-8 A | class A",
 		"type t1 5-8 A | class A : public B | map[guarded:true]",
 		"method t1 7-7 A::f | void f() | map[decl:true guarded:true]",
 		"fn t2 9-9 bad | int bad(int a b) | map[guarded:true]",
@@ -207,7 +207,7 @@ int h();
 #endif // LIC_H
 `, []string{
 		"macro t1 6-6 LIC_H | #define LIC_H | map[guarded:true]",
-		"type t2 8-15 A | class A",
+		"type t2 8-13 A | class A",
 		"type t1 10-13 A | class A : public B | map[guarded:true]",
 		"method t1 12-12 A::f | void f() | map[decl:true guarded:true]",
 		"fn t1 14-14 h | int h() | map[decl:true guarded:true]",
@@ -244,7 +244,7 @@ BEGIN_MESSAGE_MAP(CApp, CWinApp)
 END_MESSAGE_MAP()
 int tail(void) { return 0; }
 `, []string{
-		"fn t2 2-13 split | void split(int a)",
+		"fn t2 2-9 split | void split(int a)",
 		"fn t1 4-9 split | void split(int a, int b) | map[guarded:true]",
 		"fn t1 13-13 tail | int tail(void) | map[guarded:true]",
 	}},
@@ -258,7 +258,7 @@ STDMETHOD(A)(int x, int y) {
 }
 int tail(void) { return 0; }
 `, []string{
-		"fn t2 2-8 A | STDMETHOD(A)(int x)",
+		"fn t2 2-7 A | STDMETHOD(A)(int x)",
 		"fn t1 4-7 A | STDMETHOD(A)(int x, int y) | map[guarded:true]",
 		"fn t1 8-8 tail | int tail(void) | map[guarded:true]",
 	}},
@@ -418,7 +418,7 @@ func TestExtractParseBudgetPerLanguage(t *testing.T) {
 // are swept once re-extracted, while other languages' rows stay current.
 func TestStoreParserVersionCppRevision(t *testing.T) {
 	for lang, want := range map[string]string{
-		"c": parserVersionPrefix + "c+r3", "cpp": parserVersionPrefix + "cpp+r3", "go": parserVersionPrefix + "go+r3",
+		"c": parserVersionPrefix + "c+r4", "cpp": parserVersionPrefix + "cpp+r5", "go": parserVersionPrefix + "go+r3",
 	} {
 		if got := parserVersion(lang); got != want {
 			t.Errorf("parserVersion(%q) = %q, want %q", lang, got, want)

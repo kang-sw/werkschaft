@@ -189,7 +189,7 @@ function flushHarness() {
   const calls = [], warnings = [], resets = [];
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
-    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
+    bselections: [], bmentions: [], closeRequests: [], stagedActions: [], validStagedActions: x => x || [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
     textRefs: [], textFiles: [], binFiles: [], chipList: () => [], topicNotes: () => [],
     held: 0, heldButton: {}, doc: { querySelector: () => null, querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
     steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
@@ -274,7 +274,7 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
   const calls = [];
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
-    bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
+    bselections: [], bmentions: [], closeRequests: [], stagedActions: [], validStagedActions: x => x || [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
     textRefs: [], textFiles: [], binFiles: [], chipList: () => [], topicNotes: () => [],
     imgSeq: 0, txtSeq: 0, binSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
     doc: { querySelector: () => null, querySelectorAll: () => [] },
@@ -497,7 +497,7 @@ test("non-live flush sends only a draft", () => {
   ctx.sendAndSteerAll();
   assert.deepEqual(calls, [{ kind: "message", steer: false }]);
 });
-for (const field of ["bselections", "bmentions", "closeRequests", "wpicks", "wconsoles", "imgs", "textRefs", "textFiles"]) {
+for (const field of ["bselections", "bmentions", "closeRequests", "stagedActions", "wpicks", "wconsoles", "imgs", "textRefs", "textFiles"]) {
   test("flush recognizes draft " + field, () => {
     const { ctx, calls } = flushHarness();
     ctx[field].push({});

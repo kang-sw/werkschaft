@@ -170,6 +170,7 @@ function historySource(on) {
     var foldEpoch = 0, gaps = function () { return []; }, arm = function () {};
     var histories = function () { return q('.wb-history'); };
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
+    var rollingHosts = new Map();
     var resume = function () {}, fillLater = function () {};
     function trackRolling() {} function rollingSweep() {}
     function queueRolling() {} function releasePending() {}

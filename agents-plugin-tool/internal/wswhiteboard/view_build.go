@@ -35,6 +35,10 @@ type ViewInput struct {
 	Location *time.Location
 	// Held lists item IDs currently held on the daemon board DB.
 	Held []int
+	// RubberStamps lists the topics stored as on rubber-stamp, sorted
+	// (BoardDB.RubberStampTopics): what the user set, not what the lead may
+	// currently act on.
+	RubberStamps []string
 }
 
 // ClosedWindow selects capped closed topics by index in close order, the
@@ -121,6 +125,9 @@ func buildViewFactsWithTimelineCache(state *State, in ViewInput, facts map[strin
 			block = &TopicView{
 				Name: topic, Label: state.TopicLabel(topic), Closed: state.topicClosed(topic),
 				State: current.State, StateDiagnostic: current.Diagnostic,
+			}
+			if !block.Closed {
+				_, block.RubberStamp = slices.BinarySearch(in.RubberStamps, topic)
 			}
 			blocks[topic] = block
 			order = append(order, topic)

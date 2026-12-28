@@ -100,7 +100,7 @@ function restoreTopics(list) {
   });
   return stray;
 }
-var cmdSel = null, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false;
+var cmdSel = null, bmentions = [], closeRequests = [], stagedActions = [], wpicks = [], wconsoles = [], voiceInput = false;
 var bselections = [], mpend = null, mnote = null, mimgs = null;
 var popupField = new El("textarea", "bpc-input"), popupImages = new El("div", "bpc-imgs"), popupEl = new El("div", "bpc-pop"), popupKey = "";
 var boardPopup = {

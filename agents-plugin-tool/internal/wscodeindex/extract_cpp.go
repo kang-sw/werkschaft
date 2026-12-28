@@ -29,6 +29,10 @@ const (
 	// cppGapMaxSteps bounds the tokens between a gap candidate's name and
 	// its "{" or ";".
 	cppGapMaxSteps = 24
+	// cppMaxRecoveryDepth and cppMaxRecoveryNodes bound the search of a
+	// declaration's ERROR nodes for a stray "}". Past either, the row is kept.
+	cppMaxRecoveryDepth = 8
+	cppMaxRecoveryNodes = 256
 )
 
 // Meta flags the C/C++ extractor sets.
@@ -142,10 +146,10 @@ func (x *extractor) cppFunctionDef(n, tmpl *gotreesitter.Node, s scope) {
 			x.visitChildren(body, cand.member(qname, true))
 			return
 		}
-		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body}, tmpl, cand)
+		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body, endLine: x.cppClampedEnd(n, tmpl)}, tmpl, cand)
 		return
 	}
-	x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body}, tmpl, s)
+	x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body, endLine: x.cppClampedEnd(n, tmpl)}, tmpl, s)
 	x.recoverBody(n, body, s)
 }
 
@@ -158,21 +162,116 @@ func (x *extractor) cppFuncKind(name string, s scope) string {
 
 // cppDeclaration emits the function and method prototypes of a declaration
 // or field declaration, and the type it defines inline ("struct S {...} s;").
-// Data members, variables, and function-pointer variables are skipped.
+// Data members, variables, function-pointer variables, and macro calls in a
+// class body are skipped.
 func (x *extractor) cppDeclaration(n, tmpl *gotreesitter.Node, s scope) {
 	if t := x.field(n, "type"); t != nil && isCppTypeSpec(x.typ(t)) {
 		x.cppTypeSpec(t, nil, s)
 	}
+	// The stray-brace search covers the whole declaration, so it runs at most
+	// once however many declarators there are.
+	var scanned, stray bool
 	for i, count := 0, n.ChildCount(); i < count && !x.truncated; i++ {
 		if n.FieldNameForChild(i, x.language) != "declarator" {
 			continue
 		}
 		name := x.cppFunctionName(n.Child(i))
-		if name == "" {
+		if name == "" || x.cppIsMacroCall(n, n.Child(i), name, s) {
 			continue
+		}
+		if x.cppMayBeRecoveryMacro(n, n.Child(i), name, s) {
+			if !scanned {
+				scanned, stray = true, x.cppHasStrayBrace(n)
+			}
+			if stray {
+				continue
+			}
 		}
 		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, decl: true}, tmpl, s)
 	}
+}
+
+// cppIsMacroCall reports a class-body declarator that can only be a macro
+// call, such as "DECLARE_MESSAGE_MAP();": without a type, C++ allows only a
+// constructor, a destructor, or a conversion operator there. A class whose
+// header holds an error is left alone, since its name, and so its
+// constructors, may be misread. STDMETHOD(name)(...) is no plain name.
+// Outside a class body the shape may be a C prototype returning an implicit
+// int, so it is kept there, though the grammar reads most file-scope macros
+// such as IMPLEMENT_DYNAMIC(...) as expressions.
+func (x *extractor) cppIsMacroCall(n, declarator *gotreesitter.Node, name string, s scope) bool {
+	if x.lang != "cpp" || !s.class || !s.cleanClass || x.field(n, "type") != nil ||
+		x.typ(declarator) != "function_declarator" {
+		return false
+	}
+	switch x.typ(x.field(declarator, "declarator")) {
+	case "identifier", "field_identifier":
+		return name != leafName(s.owner)
+	}
+	return false
+}
+
+// cppMayBeRecoveryMacro reports a declarator that is a macro call if its
+// declaration holds a stray "}" (cppHasStrayBrace), as when a semicolon-less
+// macro before an access specifier and another before the end of a class make
+// the first one swallow the class's "}". The class is then an ERROR node, so
+// neither s.class nor s.cleanClass can be required and the owner is empty. A
+// real constructor ends at its own ";" and holds no such brace.
+//
+// Body-bearing macros such as DECLARE_INTERFACE_(IFoo, IUnknown) { ... } are
+// function_definitions and stay as rows on purpose: their signature is often
+// the only trace of the declared name, and TEST(...) blocks and constructors
+// with a lost owner have the same shape.
+func (x *extractor) cppMayBeRecoveryMacro(n, declarator *gotreesitter.Node, name string, s scope) bool {
+	return x.lang == "cpp" && x.field(n, "type") == nil && x.typ(declarator) == "function_declarator" &&
+		x.typ(x.field(declarator, "declarator")) == "identifier" && name != leafName(s.owner)
+}
+
+// cppHasStrayBrace reports a "}" that closes no "{" among a declaration's own
+// tokens and those of its ERROR nodes, read in source order. Every other child,
+// bodies included, pairs its own braces and is not entered. The search stops
+// without a report past cppMaxRecoveryDepth nested ERRORs or
+// cppMaxRecoveryNodes children.
+func (x *extractor) cppHasStrayBrace(decl *gotreesitter.Node) bool {
+	if !decl.HasError() {
+		return false
+	}
+	open, budget := 0, cppMaxRecoveryNodes
+	// scan returns done once the answer is known: a stray brace or a bound.
+	var scan func(p *gotreesitter.Node, depth int) (stray, done bool)
+	scan = func(p *gotreesitter.Node, depth int) (bool, bool) {
+		for i, count := 0, p.ChildCount(); i < count; i++ {
+			if budget == 0 {
+				return false, true
+			}
+			budget--
+			c := p.Child(i)
+			if c == nil || c.IsMissing() {
+				continue
+			}
+			if c.IsError() {
+				if depth == cppMaxRecoveryDepth {
+					return false, true
+				}
+				if stray, done := scan(c, depth+1); done {
+					return stray, true
+				}
+				continue
+			}
+			switch x.typ(c) {
+			case "{":
+				open++
+			case "}":
+				if open == 0 {
+					return true, true
+				}
+				open--
+			}
+		}
+		return false, false
+	}
+	stray, _ := scan(decl, 0)
+	return stray
 }
 
 // cppTemplate emits the templated definition anchored on the outermost
@@ -226,7 +325,9 @@ func (x *extractor) cppTypeSpec(n, tmpl *gotreesitter.Node, s scope) string {
 	}
 	qname := x.cppEmit(def{kind: kindType, name: name, node: n, body: body, lenient: true}, tmpl, s)
 	if typ != "enum_specifier" && qname != "" {
-		x.visitChildren(body, s.member(qname, true))
+		members := s.member(qname, true)
+		members.cleanClass = !x.headerHasError(n, n, body)
+		x.visitChildren(body, members)
 	}
 	return qname
 }

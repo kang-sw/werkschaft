@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -50,7 +52,10 @@ const (
 	fsSymbolNoteTextNarrowed = "text tier skips indexed files up to 2 MiB except for parse failures and, in definition searches, files with truncated extraction. Use fs.grep for raw text"
 	// fsSymbolNoteBinaryExcluded states the listing policy, not that any
 	// such file exists.
-	fsSymbolNoteBinaryExcluded = "text and usage listings exclude common binary extensions such as .dll, .png and .zip. Use fs.grep for raw text in those files"
+	fsSymbolNoteBinaryExcluded = "text and usage listings exclude common binary extensions such as .dll, .png and .zip. fs.grep searches such a file only if it holds text, not binary data"
+	// fsSymbolNoteBinaryFile answers a path that names one binary file. No
+	// completeness note accompanies it ((9994)).
+	fsSymbolNoteBinaryFile = "file is binary; not searched"
 
 	// Group B/C (usage and zone kinds) notes.
 	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
@@ -111,6 +116,19 @@ func fsSymbolCompleteNote(res wscodeindex.Result, usage, defs, usageComplete boo
 	}
 }
 
+// fsSymbolSniffBinary judges the head of sc's single target file through the
+// text tier's guarded opener. withhold reports that the call may not claim
+// completeness: the file is binary, or a visible error left it unread. A
+// denied file reads as missing and changes nothing, so it stays undisclosed.
+// err is the scope's own failure, which ends the call.
+func fsSymbolSniffBinary(sc *fsSymbolScope) (binary, withhold bool, err error) {
+	binary, openErr := wscodeindex.BinaryHead(sc.openText, filepath.Join(sc.root, filepath.FromSlash(sc.prefix)))
+	if err := sc.err(); err != nil {
+		return false, true, err
+	}
+	return binary, binary || openErr != nil && !errors.Is(openErr, fs.ErrNotExist), nil
+}
+
 // codeSymbols answers code.symbols. Every argument is validated before any
 // file, git, config, or index access.
 func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, target string, guard *fsCacheGuard, lim fsLimits, args map[string]any) (string, error) {
@@ -152,6 +170,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		Pattern: a.pattern, MatchIn: a.matchIn, Kinds: a.kinds,
 		Literal: a.literal, CaseInsensitive: a.insensitive,
 		Offset: a.offset, Limit: a.limit, Include: sc.include,
+		// A definition-name search lets the text tier read an exact-name
+		// pattern as a name in files the index did not fully serve.
+		ExactName: len(a.defKinds) > 0 && (a.matchIn == "" || a.matchIn == "name"),
 	}
 	// Scope narrows what the index and git read (SQL path predicate,
 	// literal pathspec); Include stays the protection and glob authority.
@@ -187,8 +208,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	// of incidental ones. The truncation leads ((9924)): it is why the
 	// completeness note is missing. Usage-only results never carry one.
 	var tier3 []string
-	if note := res.TruncationNote(); note != "" {
-		tier3 = append(tier3, note)
+	truncationNote := res.TruncationNoteFor(sc.display)
+	if truncationNote != "" {
+		tier3 = append(tier3, truncationNote)
 	}
 	// (9123): a healthy index serves every indexed-language path, so the
 	// text tier reads only the rest; a degraded one keeps the full fallback.
@@ -203,7 +225,7 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	text := res.TextQuery(wscodeindex.Query{
 		Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
 		Include: sc.include, Scope: q.Scope, ScopeFile: q.ScopeFile,
-		OnBinaryExclusion: q.OnBinaryExclusion,
+		OnBinaryExclusion: q.OnBinaryExclusion, ExactName: q.ExactName,
 	}, a.respectIgnore)
 	narrowed := text.SkipIndexed
 	switch {
@@ -238,6 +260,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		case counted:
 			page.TextCounted, page.TextCount = true, count
 			res.Rows = append(res.Rows, rows...)
+			// Read the rows before their paths are rewritten for display.
+			// These follow the notes that make a count a lower bound.
+			textNotes = append(textNotes, text.TextFallbackNotes(res.Rows, truncationNote != "")...)
 			res.NextOffset = fsSymbolTextNext(a.offset+defs, text.Offset, len(rows), count)
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)
@@ -260,8 +285,23 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		page.EmptyMessage = fsSymbolNoteOutlineRefreshing
 		tier3 = append(tier3, fsSymbolNoteOutlineRefreshing)
 	}
-	if note := fsSymbolCompleteNote(res, usage, len(a.defKinds) > 0, usageComplete); note != "" {
-		tier3 = append(tier3, note)
+	complete := fsSymbolCompleteNote(res, usage, len(a.defKinds) > 0, usageComplete)
+	// git's listing silently drops a binary file, so a call naming one would
+	// read as a complete search without matches. Text rows prove it is not.
+	if sc.file && info.Mode().IsRegular() && !wscodeindex.Indexable(sc.prefix) && page.TextCount == 0 {
+		binary, withhold, err := fsSymbolSniffBinary(sc)
+		if err != nil {
+			return "", err
+		}
+		if binary {
+			tier3 = append(tier3, fsSymbolNoteBinaryFile)
+		}
+		if withhold {
+			complete = ""
+		}
+	}
+	if complete != "" {
+		tier3 = append(tier3, complete)
 	}
 	if binaryExcluded {
 		tier3 = append(tier3, fsSymbolNoteBinaryExcluded)

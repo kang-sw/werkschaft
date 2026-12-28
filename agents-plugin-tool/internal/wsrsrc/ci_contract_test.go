@@ -1049,16 +1049,27 @@ func TestCIPlaywrightSkipWiring(t *testing.T) {
 	if !strings.Contains(string(script), `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`) {
 		t.Error(`ci-test-shard.sh missing WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"`)
 	}
+
+	// Only those four opt in.
+	for id, job := range jobs {
+		optedIn := id == "test" || id == "lite" || id == "long-ubuntu" || id == "long-windows"
+		if !optedIn && strings.Contains(job, "WS_ALLOW_PLAYWRIGHT_SKIP") {
+			t.Errorf("%s job must not set WS_ALLOW_PLAYWRIGHT_SKIP", id)
+		}
+	}
+	// The browser legs require Playwright: the workflow says so and the lane
+	// forces it over the CI default.
+	if !strings.Contains(string(script), "export WS_ALLOW_PLAYWRIGHT_SKIP=0 WS_REQUIRE_FRONTEND_BUILD=1\n") {
+		t.Error("the browser lane must force Playwright to be required")
+	}
+	browser := ciStripComments(ciReadWorkflow(t, "ws-mcp-browser-ci.yml"))
+	if strings.Count(browser, "WS_ALLOW_PLAYWRIGHT_SKIP") != 1 ||
+		!strings.Contains(ciStepBlock(t, ciWorkflowJobs(t, browser)["browser"], "Run tests"), "          WS_ALLOW_PLAYWRIGHT_SKIP: \"0\"\n") {
+		t.Error("only the browser legs may set WS_ALLOW_PLAYWRIGHT_SKIP, and only to 0")
+	}
 }
 
 func TestCIVerdict(t *testing.T) {
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash unavailable")
-	}
-	if _, err := exec.LookPath("jq"); err != nil {
-		t.Skip("jq unavailable")
-	}
 	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -1078,6 +1089,12 @@ func TestCIVerdict(t *testing.T) {
 	if got := ciJobNeeds(t, verdict); !reflect.DeepEqual(got, required) {
 		t.Fatalf("verdict needs %v, want all other jobs %v", got, required)
 	}
+	// Since every job feeds the verdict, a browser leg here would gate releases.
+	for id, job := range jobs {
+		if strings.Contains(job, "ci-test-shard.sh browser") {
+			t.Errorf("%s runs the browser lane, which belongs to ws-mcp-browser-ci.yml", id)
+		}
+	}
 	for _, want := range []string{
 		"name: ws-mcp CI verdict", "NEEDS: ${{ toJSON(needs) }}",
 		"FULL_MATRIX: ${{ needs.test-matrix.outputs.full }}",
@@ -1089,6 +1106,14 @@ func TestCIVerdict(t *testing.T) {
 		}
 	}
 	script := ciStepScript(t, verdict, "Require every job of a full run")
+	// The wiring above needs no tools; only running the script does.
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq unavailable")
+	}
 	success := func() map[string]map[string]string {
 		needs := map[string]map[string]string{}
 		for _, id := range required {
@@ -2752,6 +2777,7 @@ func TestCIRetryWorkflowCommands(t *testing.T) {
 	}{
 		{"ws-mcp-ci.yml", "prep", "Verify and build the TypeScript frontend", "python scripts/ci_retry.py run frontend-verify -- npm run --prefix frontend verify"},
 		{"ws-mcp-ci.yml", "prep", "Generate and verify embedded workflow packages", "python scripts/ci_retry.py run package-assets -- python -m unittest discover -s scripts -p test_generate_package_assets.py -v"},
+		{"ws-mcp-browser-ci.yml", "prep", "Build the TypeScript frontend", "python scripts/ci_retry.py run frontend-build -- node frontend/build.mjs --install"},
 		{"ws-mcp-ci.yml", "test", "Download Go modules", "python scripts/ci_retry.py run go-mod-download -- go mod download"},
 		{"ws-mcp-ci.yml", "lite", "Download Go modules", "python scripts/ci_retry.py run go-mod-download -- go mod download"},
 		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v"},
@@ -2863,6 +2889,8 @@ func TestCIRetryDeadlinePropagationAndLogs(t *testing.T) {
 		{"ws-mcp-ci.yml", "desktop", "test-matrix", "40", false},
 		{"ws-mcp-ci.yml", "long-ubuntu", "test-matrix", "25", true},
 		{"ws-mcp-ci.yml", "long-windows", "test-matrix", "25", true},
+		{"ws-mcp-browser-ci.yml", "prep", "", "15", false},
+		{"ws-mcp-browser-ci.yml", "browser", "prep", "35", true},
 		{"ws-canary.yml", "plan", "", "10", false},
 		{"ws-canary.yml", "windows-smoke", "plan", "15", false},
 		{"ws-mcp-release.yml", "build", "", "20", false},
@@ -2896,7 +2924,8 @@ func TestCIRetryDeadlinePropagationAndLogs(t *testing.T) {
 				if !strings.Contains(origin, `actions/runs/$GITHUB_RUN_ID" --jq .run_started_at`) || !strings.Contains(origin, `echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"`) {
 					t.Error("deadline origin must come from the run, not the delayed job start")
 				}
-				if tt.workflow != "pages.yml" && tt.workflow != "ws-mcp-release.yml" && !strings.Contains(deadline, "WS_RETRY_INPUT: ${{ inputs.retry_deadline }}") {
+				// These three take no retry_deadline input.
+				if tt.workflow != "pages.yml" && tt.workflow != "ws-mcp-release.yml" && tt.workflow != "ws-mcp-browser-ci.yml" && !strings.Contains(deadline, "WS_RETRY_INPUT: ${{ inputs.retry_deadline }}") {
 					t.Error("dispatch/reusable input cutoff must reach the origin job")
 				}
 			}

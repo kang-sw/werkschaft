@@ -480,6 +480,8 @@ function tree(tag, attrs, ...kids) {
     nodeType: 1, tagName: tag.toUpperCase(), parentNode: null, childNodes: [], attrs: Object.assign({}, attrs),
     get attributes() { return Object.keys(el.attrs).map(name => ({ name, value: el.attrs[name] })); },
     get id() { return el.attrs.id || ''; },
+    get hidden() { return el.hasAttribute('hidden'); },
+    set hidden(v) { if (v) el.attrs.hidden = ''; else delete el.attrs.hidden; },
     get title() { return el.attrs.title || ''; },
     set title(v) { el.attrs.title = String(v); },
     getAttribute: k => (k in el.attrs ? el.attrs[k] : null),
@@ -501,6 +503,7 @@ function tree(tag, attrs, ...kids) {
       throw new Error('unexpected selector ' + sel);
     },
     querySelector(sel) {
+      if (sel === '.wb-topic-rubber-stamp' || sel === '.wb-stamp-active') return el.all().find(n => n.classList.contains(sel.slice(1))) || null;
       if (sel === '.wb-hold-toggle') return el.all().find(n => n.classList.contains('wb-hold-toggle')) || null;
       throw new Error('unexpected selector ' + sel);
     },
@@ -526,6 +529,9 @@ function renderedTopic(held, opts = {}) {
   const chip = (kind, count) => tree('button', Object.assign({ type: 'button', class: 'chip', 'data-tbar-ask': kind, 'data-status-label': kind, 'data-status-count': String(count), title: kind + ' · ' + count, 'aria-label': kind + ' · ' + count }, count ? {} : { hidden: '' }), {open:'?', held:'..'}[kind]);
   return tree('section', { class: 'topic', id: 'topic-a', 'data-topic': 'a', 'data-th': 'th-' + held.join('-') },
     tree('div', { class: 'tophead' }, tree('div', { class: 'tbar' }, chip('open', 2 - held.length), chip('held', held.length),
+      tree('span', { class: 'wb-stamp-active', ...(!opts.stamp && { hidden: '' }) }),
+      tree('button', { class: 'btn wb-topic-rubber-stamp', hidden: '', 'data-stamp-committed': opts.stamp ? 'on' : 'off',
+        'aria-pressed': String(!!opts.stamp), title: opts.stamp ? 'disable' : 'enable', 'aria-label': opts.stamp ? 'disable' : 'enable' }),
       tree('button', { class: 'btn wb-topic-hold' + (held.length === 2 ? ' wb-hold-held' : ''), 'data-hold-action': held.length === 2 ? 'resume' : 'hold', 'aria-pressed': String(held.length === 2), title: held.length === 2 ? 'Resume topic' : 'Hold topic', 'aria-label': held.length === 2 ? 'Resume topic' : 'Hold topic' }, tree('span', {class: 'wb-hold-pause'}, tree('svg', {'aria-hidden': 'true'})), tree('span', {class: 'wb-hold-play'}, tree('svg', {'aria-hidden': 'true'}))),
       tree('span', { class: 'n' }, opts.count || '7'))),
     tree('div', { class: 'tdoc' }, opts.body || 'Body'),
@@ -566,6 +572,36 @@ test('holdOnly tells a hold-only topic echo from any other change, and adoptHold
   assert.equal(two.classList.contains('wb-held'), true);
   assert.equal(two.querySelector('.wb-hold-toggle').getAttribute('aria-pressed'), 'true');
   assert.equal(two.querySelector('.wb-hold-toggle').getAttribute('aria-label'), 'js.pill.unhold');
+});
+
+test('stamp echoes adopt committed state in place without changing composer-owned state', () => {
+  const h = makePillHarness([{ id: 1, dataId: '1', top: -100 }]);
+  const { holdOnly, adoptHolds } = h.win.wbPill;
+  const off = renderedTopic([]), on = renderedTopic([2], { stamp: true });
+  assert.equal(holdOnly(off, on), true);
+  assert.equal(holdOnly(on, off), true);
+  const live = renderedTopic([]), button = live.querySelector('.wb-topic-rubber-stamp');
+  const pill = live.querySelector('.wb-stamp-active');
+  button.hidden = false;
+  button.setAttribute('data-stamp-pending', 'held-on');
+  button.title = 'held';
+  button.setAttribute('aria-label', 'held');
+  adoptHolds(live, on);
+  assert.equal(live.querySelector('.wb-topic-rubber-stamp'), button);
+  assert.equal(button.hidden, false);
+  assert.equal(button.getAttribute('data-stamp-committed'), 'on');
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.equal(button.getAttribute('data-stamp-pending'), 'held-on');
+  assert.equal(button.title, 'held');
+  assert.equal(button.getAttribute('aria-label'), 'held');
+  assert.equal(pill.hidden, false);
+  delete button.attrs['data-stamp-pending'];
+  adoptHolds(live, off);
+  assert.equal(button.getAttribute('data-stamp-committed'), 'off');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.equal(button.title, 'enable');
+  assert.equal(button.getAttribute('aria-label'), 'enable');
+  assert.equal(pill.hidden, true);
 });
 
 test('pill.js contains zero browser-local hold machinery or localStorage access', () => {

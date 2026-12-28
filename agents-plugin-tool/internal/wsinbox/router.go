@@ -56,6 +56,7 @@ func (m *StagedMessage) Entry() Entry {
 	e.Topics = slices.Clone(e.Topics)
 	e.Mentions = slices.Clone(e.Mentions)
 	e.CloseRequests = slices.Clone(e.CloseRequests)
+	e.StagedActions = cloneStagedActions(e.StagedActions)
 	e.Picks = slices.Clone(e.Picks)
 	e.Images = slices.Clone(e.Images)
 	e.ImageNums = slices.Clone(e.ImageNums)
@@ -105,6 +106,10 @@ func (m *StagedMessage) CommitBoard(dir string, canSteer bool, admit func(Record
 	}
 	record := m.record
 	record.Entry.Steer = record.Entry.Steer && canSteer
+	// A staged action takes effect only on a turn the Lead receives.
+	if len(record.Entry.StagedActions) != 0 {
+		admit = nil
+	}
 	// If normalization dropped every answer, the candidate no longer
 	// carries the evidence for the journal decision. Fall back to Lead
 	// with the original journal policy intact.

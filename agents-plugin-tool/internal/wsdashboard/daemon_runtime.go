@@ -39,6 +39,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 			// hooks run on full hydration, even when its presentation is unchanged.
 			if !pending {
 				d.scheduleAnswerReplay(session.Registration)
+				d.scheduleStagedReplay(session.Registration)
 				if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
 					d.pushClaudeFromSession(session, d.snapshotClock())
 				}
@@ -53,6 +54,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 			d.entryFiles.drop(replyID)
 			d.railMsgs.drop(replyID)
 			d.live.drop(replyID)
+			d.stagedReplays.forget(replyID)
 			d.snapshots.Forget(d.dir, replyID)
 			forgetRegistration(RegistrationPath(d.dir, replyID))
 			wslive.DropRing(wslive.RingDir(SessionDir(d.dir, replyID)))
@@ -81,6 +83,7 @@ func (d *Daemon) sessionChanged(replyID string) {
 func (d *Daemon) sessionHydrated(replyID string) {
 	if session, ok := d.index.PeekSession(replyID); ok {
 		d.scheduleAnswerReplay(session.Registration)
+		d.scheduleStagedReplay(session.Registration)
 		if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
 			d.pushClaudeFromSession(session, d.snapshotClock())
 		}
@@ -577,6 +580,9 @@ func (d *Daemon) Close() {
 		if d.index != nil {
 			d.index.Close()
 		}
+		// Only index hooks start these replays, and they use the boards that
+		// BeforeUnlock closes.
+		d.stagedReplays.close()
 		indexPhase.Log(d.log, "dashboard", "shutdown_index")
 		indexMS := time.Since(phaseStart).Milliseconds()
 		phaseStart = time.Now()

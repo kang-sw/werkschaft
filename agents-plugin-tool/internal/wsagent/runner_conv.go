@@ -388,6 +388,9 @@ type conv struct {
 	// set by turnInput in the loop and acknowledged when that send succeeds.
 	passive     passiveInput
 	passiveTook []passiveTake
+	// staged follows the staged board actions of claimed input
+	// (staged_delivery.go); loop-owned.
+	staged stagedDelivery
 	// restartDenialTook marks that the input being built carries the restart
 	// notice (request_approval_recovery.go); loop-owned, settled with
 	// passiveTook.
@@ -1165,6 +1168,7 @@ func (c *conv) loop() {
 	}
 	beat := time.NewTicker(c.r.opts.heartbeat)
 	defer beat.Stop()
+	c.recoverStaged()
 	// Settle the predecessor before inbox signals (including nested reports)
 	// can start a genuinely new turn.
 	c.recoverBoardSidecar()
@@ -1309,6 +1313,7 @@ func (c *conv) loop() {
 			// it was made did, as when sends ran in the loop.
 			select {
 			case <-inboxC:
+				c.retryStaged()
 				c.inboxChanged()
 			default:
 			}
@@ -1316,6 +1321,7 @@ func (c *conv) loop() {
 		case target := <-c.worktreeCloseC:
 			c.closeDeletedWorktree(target)
 		case <-inboxC:
+			c.retryStaged()
 			c.inboxChanged()
 		case <-mailC:
 			c.mailChanged()
@@ -1492,6 +1498,7 @@ func (c *conv) settle() bool {
 	if c.isForeign() && !c.closedMirror.Load() {
 		c.release()
 	}
+	c.settleStaged()
 	c.mu.Lock()
 	ended := c.closed || c.parkedOut
 	c.mu.Unlock()

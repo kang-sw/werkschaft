@@ -101,7 +101,10 @@ var ErrTextTimeLimit = errors.New("scan stopped at its time limit")
 // index would read (at most maxExtractSourceBytes), uncounted and unread,
 // except the failed or truncated files Result.TextQuery put in q. Those are
 // read only when git lists them, through the same Include and guards as any
-// other.
+// other. Lines that Result.TextQuery left out of q, because a classified row
+// already shows them, are neither counted nor returned. With q.ExactName and
+// q.SkipIndexed, an exact-name pattern matches as a word-bounded name in
+// Indexable files; every other file still matches it against the whole line.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
 // collected so far, which are then lower bounds; it also wraps
@@ -128,9 +131,15 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	if tp.impossible {
 		return nil, 0, nil
 	}
+	// The prefilter stays tp's: its literals are the names themselves.
+	var names *regexp.Regexp
+	if q.ExactName && q.SkipIndexed {
+		names = usageNamePattern(q)
+	}
 	s := &textScan{
-		root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
-		skipIndexed: q.SkipIndexed, failed: q.failed,
+		names: names,
+		root:  filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
+		skipIndexed: q.SkipIndexed, failed: q.failed, excluded: q.textExcluded,
 		offset: q.Offset, limit: min(max(q.Limit, 0), maxTextLimit), lim: lim,
 		br: bufio.NewReaderSize(nil, 64<<10), dirs: map[string]bool{},
 	}
@@ -386,11 +395,29 @@ func asciiRuns(s string) []string {
 	return out
 }
 
+// BinaryHead reports whether the file open returns for abs is binary, as
+// SearchText judges it: a NUL byte within its first textBinarySniff bytes. It
+// opens the file once, and an error from the open or the read is no verdict.
+func BinaryHead(open func(string) (*os.File, error), abs string) (bool, error) {
+	f, err := open(abs)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, textBinarySniff))
+	if err != nil {
+		return false, err
+	}
+	return bytes.IndexByte(head, 0) >= 0, nil
+}
+
 // textScan matches the files git lists, one at a time while git streams.
 type textScan struct {
-	ctx     context.Context
-	root    string
-	re      *regexp.Regexp
+	ctx  context.Context
+	root string
+	re   *regexp.Regexp
+	// names, when non-nil, replaces re for Indexable files.
+	names   *regexp.Regexp
 	include func(string) bool
 	// skipIndexed leaves out every Indexable regular file of at most
 	// maxExtractSourceBytes, before any byte of it is read, as if Include
@@ -399,6 +426,7 @@ type textScan struct {
 	// to parse or its extraction was truncated), so that is kept too.
 	skipIndexed bool
 	failed      failedPaths
+	excluded    map[rowLine]struct{} // lines hit leaves out; read-only
 	open        func(string) (*os.File, error)
 	offset      int
 	limit       int
@@ -544,6 +572,10 @@ func (s *textScan) scan(rel string, f *os.File) error {
 			s.line = nil
 		}
 	}()
+	re := s.re
+	if s.names != nil && Indexable(rel) {
+		re = s.names
+	}
 	unchecked := 0 // bytes read since s.ctx was last checked
 	for lineNo := 1; ; lineNo++ {
 		line, err := s.br.ReadSlice('\n')
@@ -577,7 +609,7 @@ func (s *textScan) scan(rel string, f *os.File) error {
 				return context.Cause(s.ctx)
 			}
 		}
-		if s.re.Match(bytes.TrimRight(line, "\r\n")) {
+		if re.Match(bytes.TrimRight(line, "\r\n")) {
 			s.hit(rel, lineNo, bytes.TrimRight(line, "\r\n"))
 		}
 		if err == io.EOF {
@@ -587,6 +619,9 @@ func (s *textScan) scan(rel string, f *os.File) error {
 }
 
 func (s *textScan) hit(rel string, lineNo int, text []byte) {
+	if _, ok := s.excluded[rowLine{rel, lineNo}]; ok {
+		return
+	}
 	idx := s.count
 	s.count++
 	if idx < s.offset || idx >= s.offset+s.limit {

@@ -67,12 +67,17 @@ func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration
 // topicHistoryBoard keys the board a history render reads: its root, the
 // open board instance (wswhiteboard.BoardDB.Instance: a reopened or
 // recreated board gets a new one), its content revision, and its sorted
-// held item IDs (hold writes do not advance the board revision).
-func topicHistoryBoard(root string, instance, revision uint64, held []int) string {
-	if len(held) == 0 {
-		return fmt.Sprintf("%s\x00%d\x00%d", root, instance, revision)
+// held item IDs and rubber-stamp topics (neither write advances the board
+// revision).
+func topicHistoryBoard(root string, instance, revision uint64, held []int, stamped []string) string {
+	key := fmt.Sprintf("%s\x00%d\x00%d", root, instance, revision)
+	if len(held) > 0 {
+		key += fmt.Sprintf("\x00%v", held)
 	}
-	return fmt.Sprintf("%s\x00%d\x00%d\x00%v", root, instance, revision, held)
+	if len(stamped) > 0 {
+		key += fmt.Sprintf("\x00stamped\x00%q", stamped)
+	}
+	return key
 }
 
 // peekHistoryBoard resolves reg's session as lookupRecord does (a known
@@ -99,12 +104,14 @@ func (src *DashboardSessionSource) peekHistoryBoard(reg wsdashboard.Registration
 	}
 	var instance, revision uint64
 	var held []int
+	var stamped []string
 	if !src.store.boards.peekHeld(identity.Root, keys[0], func(b *wswhiteboard.BoardDB) {
 		instance, revision, held = b.Instance(), b.Revision(), b.HeldIDs()
+		stamped = b.RubberStampTopics()
 	}) {
 		return "", "", false
 	}
-	return identity.Root, topicHistoryBoard(identity.Root, instance, revision, held), true
+	return identity.Root, topicHistoryBoard(identity.Root, instance, revision, held, stamped), true
 }
 
 // historyImageSrc is servedViewInput's ImageSrc with the file's version read

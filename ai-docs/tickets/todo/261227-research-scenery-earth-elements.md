@@ -86,7 +86,7 @@ Erosion, rock layers, crest hold and debris belonged to the invented world and a
 ## Light version: sizes and gaps
 
 - Grown trees above 60 pixels at the wooded slope: about 275 at 1032 x 600, 705 at 1652 x 960, 1,777 at 2623 x 1524, against 28,436 today (scaled). So the number of triangles is fixed by a budget, not by a distance.
-- Memory: the last one-place figure of the invented world was 117.9 MiB, about 13 MiB of it its own ground. With 54 MiB of new scene and 30 MiB for workers the peak is about 189 MiB (scaled). The 201.3 MiB came after 42 changes of place.
+- Memory: the last one-place figure of the invented world was 117.9 MiB, about 13 MiB of it its own ground. With 54 MiB of new scene and 30 MiB for workers the peak is about 189 MiB (scaled). Outdated since 2026-12-28: the land light may use 120 MiB while it calculates, (376)=b, so the opening peak has to be measured anew. The 201.3 MiB came after 42 changes of place.
 - The present 1.3 ms limit of the old epic covers only processor time for handing over the drawing.
 
 ### After the trial of the kept picture (2026-12-27)
@@ -149,7 +149,7 @@ The limits in triangles and milliseconds below were set for drawing in every fra
 
 ### Light calculation in TypeScript
 
-Written: `261227-feat-scenery-earth-light`. That ticket decides, the notes stay as its source.
+Written: `261228-feat-scenery-earth-land-light` for the calculation, `261227-feat-scenery-earth-light` for the kept picture and the time of day. Those tickets decide, the notes stay as their source. The two fallbacks and the 1 % rule below were replaced on 2026-12-28: the port follows the `t9ab` method, at most 0.05 % of the pixels of the finished picture may differ visibly from the full calculation, (365)=a, and three TypeScript workers may use 120 MiB while they calculate, (376)=b.
 
 - Sun shadow, open sky and bounce light without Rust. Limit 5 s in the slowest run.
 - Fallback 1: 8 directions instead of 16. Fallback 2: open sky on a grid half as fine, bounce light by formula. A stored open sky is no way out, because nothing is prepared before release.
@@ -244,7 +244,7 @@ Written: `261227-feat-scenery-earth-trees`. That ticket decides. The order of fo
 
 ### Open Questions
 
-- Does the light calculation hold in TypeScript (T2)? `261228-feat-scenery-earth-land-light` measures it.
+- Does the light calculation hold in TypeScript (T2)? Not on one worker. On three workers yes, see the Result of `261228-feat-scenery-earth-land-light` (at most 3.85 s, limit 5 s).
 - Does the kept picture fit into the memory limit? Phase 2 of the trees child measures it.
 - What do the towns lose without lanes, storeys and bridge structure outside Korea?
 - How do the times on the RTX 5080 translate to a Mac, a small computer or a phone?

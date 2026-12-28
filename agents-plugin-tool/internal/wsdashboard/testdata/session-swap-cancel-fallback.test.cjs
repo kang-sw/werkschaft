@@ -173,7 +173,7 @@ function page(state, rid = 'A') {
   function resetComposer() {
     Object.assign(c, {
       imgs: [], imgSeq: 0, outbox: [], bselections: [], mentions: [], bmentions: [], wpicks: [], wconsoles: [], voiceInput: false,
-      closeRequests: [], chips: {}, chipOrder: [], cmdSel: null,
+      closeRequests: [], stagedActions: [], validStagedActions: x => x || [], chips: {}, chipOrder: [], cmdSel: null,
       ctext: { value: '', focus: noop, selectionStart: 0, selectionEnd: 0, setSelectionRange: noop }
     });
   }

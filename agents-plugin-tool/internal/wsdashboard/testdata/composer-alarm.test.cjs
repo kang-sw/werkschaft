@@ -80,7 +80,7 @@ function setup(opts = {}) {
     wpicks: [],
     wconsoles: [],
     voiceInput: false,
-    closeRequests: [],
+    closeRequests: [], stagedActions: [], validStagedActions: x => x || [],
     boardOwn: {},
     closeTopicNotes: () => {},
     clearTrash: () => {},

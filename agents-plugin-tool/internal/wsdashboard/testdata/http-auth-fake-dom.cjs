@@ -82,6 +82,8 @@ class FakeNode {
     for (const l of ls.filter((x) => !x.capture)) l.fn(ev);
   }
   focus() { this.ownerDocument.activeElement = this; }
+  // No layout: only record that an asset asked for the node to be shown.
+  scrollIntoView() { this.scrollCount = (this.scrollCount || 0) + 1; }
   get textContent() { return this.nodeType === 3 ? this._text : this.children.map((c) => c.textContent).join(''); }
   set textContent(v) {
     for (const c of this.children) c.parentNode = null;

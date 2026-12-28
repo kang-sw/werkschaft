@@ -522,6 +522,47 @@ test('a concurrent save merges the entry through every restore field', async () 
   assert.ok(id);
 });
 
+test('staged topic actions survive a reload only on the board they were staged on', async () => {
+  const staged = [{ kind: 'topic_rubber_stamp', topic: 'review', on: true, title: 'Review' }];
+  const outcome = async (token, now) => {
+    const world = env(), a = await boot(world);
+    a.ctx.fields = { stagedActions: staged, boardIncarnation: token };
+    a.reload();
+    assert.deepEqual(onlyEntry(world).draft.stagedActions, staged, 'an action alone is unsaved work');
+    const b = page(world), taken = [];
+    Object.assign(b.ctx, { boardIncarnation: now, cchips: {}, chips: {}, chipOrder: [], bmentions: [], closeRequests: [], stagedActions: [],
+      wpicks: [], wconsoles: [], syncChips() {}, validMentions: () => [], validPicks: () => [], validConsoles: () => [],
+      validCloseRequests: () => [], validStagedActions: list => { taken.push(structuredClone(list || [])); return list || []; } });
+    await b.load();
+    assert.ok(taken.length, 'the restore reached the staged actions');
+    return structuredClone(b.ctx.stagedActions);
+  };
+  assert.deepEqual(await outcome('board-1', 'board-1'), staged);
+  assert.deepEqual(await outcome('', ''), staged, 'an empty token names a board');
+  assert.deepEqual(await outcome('board-1', 'board-2'), []);
+  assert.deepEqual(await outcome(null, 'board-1'), [], 'a draft naming no board has no claim');
+});
+
+test('a concurrent save hands staged actions and their board to restoreHeld', async () => {
+  const world = env();
+  landed(world, { text: 'from the other window' });
+  const stagedActions = [{ kind: 'topic_rubber_stamp', topic: 'review', on: false, title: 'Review' }];
+  plant(world, { text: '', stagedActions, boardIncarnation: 'board-1' });
+  const a = page(world);
+  a.ctx.boardIncarnation = 'board-1';
+  await a.load();
+  const back = a.ctx.restoredLists.flat().find(item => item.stagedActions && item.stagedActions.length);
+  assert.deepEqual(back.stagedActions, stagedActions);
+  assert.equal(back.boardIncarnation, 'board-1');
+});
+
+test('a draft from a page without staged actions equals one with none', async () => {
+  const a = await boot(env());
+  assert.equal(normalize(a, { text: 'same' }), normalize(a, { text: 'same', stagedActions: [] }));
+  assert.notEqual(normalize(a, { text: 'same' }),
+    normalize(a, { text: 'same', stagedActions: [{ kind: 'topic_rubber_stamp', topic: 'review', on: true }] }));
+});
+
 test('a merge keeps inline capsules and selections', async () => {
   const world = env();
   landed(world, { text: 'other' });

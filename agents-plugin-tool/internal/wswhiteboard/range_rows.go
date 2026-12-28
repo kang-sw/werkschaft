@@ -9,9 +9,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
-// rangeScanBudget bounds raw rows decoded per request. The client allows two
-// asks (RANGE_ASKS = 2) per explicit click, so one click crosses up to 1,600
-// hidden rows, exceeding the 1,000-row interaction guarantee.
+// rangeScanBudget bounds raw rows decoded per request, hidden rows included.
+// The client separately bounds the requests one fill or click may make.
 const rangeScanBudget = 4 * RangeLimitMax
 
 // TopicRangeRows owns a raw-entry span accumulated up to the requested
@@ -24,6 +23,8 @@ type TopicRangeRows struct {
 	projection        *BoardDisplayProjection
 	name              string
 	atStart           bool
+	starts            map[string]bool // TopicRangeStubs: the oldest member of each stub
+	members           []string        // TopicFoldRange: the validated member IDs
 }
 
 func (r *TopicRangeRows) Metadata() *State { return r.projection.Metadata() }
@@ -35,6 +36,10 @@ func (r *TopicRangeRows) Metadata() *State { return r.projection.Metadata() }
 // below cursor; otherwise it selects oldest rows above cursor. It never loads
 // full history.
 func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*TopicRangeRows, uint64, []int, error) {
+	return b.topicRange(topic, cursor, limit, before, false)
+}
+
+func (b *BoardDB) topicRange(topic string, cursor, limit int, before, stubs bool) (*TopicRangeRows, uint64, []int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	gen, held := uint64(b.generation), b.heldIDsLocked()
@@ -56,6 +61,11 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 	var entries []Entry
 	var facts topicFacts
 	pageLimit, scanned, renderable := limit, 0, 0
+	var walk *foldWalk
+	if stubs {
+		walk = newFoldWalk(limit, before, topicItems(meta.Items, topic))
+		out.starts = walk.starts
+	}
 	for {
 		page, err := b.topicEntryRangeLocked(topic, after, upper, pageLimit, before)
 		if err != nil {
@@ -69,26 +79,41 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 			return nil, gen, held, err
 		}
 		hidden := pairedReplies(pageFacts.Stream)
-		rawCount := len(page)
+		rawCount, filled := len(page), false
 		scanned += rawCount
 		// Walk in the request direction; retain only through the limit-th
-		// renderable entry, even if its raw page extends farther.
+		// renderable entry, even if its raw page extends farther. A stub page
+		// retains everything before the unit after its limit-th one.
 		for i := 0; i < rawCount; i++ {
 			index := i
 			if before {
 				index = rawCount - 1 - i
 			}
-			if renderableEntry(page[index]) && !hidden[page[index].ID] {
-				renderable++
-				if renderable == limit {
-					if before {
-						page = page[index:]
-					} else {
-						page = page[:index+1]
-					}
-					break
-				}
+			if !renderableEntry(page[index]) || hidden[page[index].ID] {
+				continue
 			}
+			taken := true
+			if walk != nil {
+				taken = walk.add(page[index], pageFacts)
+				filled = !taken || walk.full()
+			} else {
+				renderable++
+				filled = renderable == limit
+			}
+			if !filled {
+				continue
+			}
+			switch {
+			case before && taken:
+				page = page[index:]
+			case before:
+				page = page[index+1:]
+			case taken:
+				page = page[:index+1]
+			default:
+				page = page[:index]
+			}
+			break
 		}
 		// Reuse the bounded facts read for rendering; suppression must not
 		// double the number of fact rows decoded on ordinary range requests.
@@ -102,7 +127,7 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 		} else {
 			entries = append(entries, page...)
 		}
-		if renderable == limit || rawCount < pageLimit || scanned == rangeScanBudget {
+		if filled || rawCount < pageLimit || scanned == rangeScanBudget {
 			break
 		}
 		if before {
@@ -245,13 +270,20 @@ func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
 			t.Timeline[i].Rows = slices.DeleteFunc(t.Timeline[i].Rows, func(row timelineRow) bool { return strings.HasPrefix(row.Key, "item-") })
 		}
 	}
+	if r.starts != nil {
+		for i := range t.Timeline {
+			t.Timeline[i].Rows = stubFoldRows(t.Timeline[i].Rows, r.starts)
+		}
+	}
 	return view, t
 }
 
 // RenderRangeRows uses the eager timelinerow template and renders only rows
 // covered by the raw slice. System folds are page-local: a run crossing a page
 // seam yields adjacent folds, whose entry bodies are byte-identical to eager
-// history. The client merges those folds using js.wb.fold.count.
+// history. The client merges those folds using js.wb.fold.count. Rows from
+// TopicRangeStubs render folds as stubs, and rows from TopicFoldRange render
+// only that fold's members.
 func RenderRangeRows(rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
 	return RenderRangeRowsFor(wsdevassets.Current(), rows, in, lang)
 }
@@ -269,6 +301,9 @@ func RenderRangeRowsFor(snap *wsdevassets.Snapshot, rows *TopicRangeRows, in Vie
 	view.Lang = lang
 	p := pageDataBase(view, a)
 	p.prepareTopic(t, a)
+	if rows.members != nil {
+		return p.foldMembersHTML(t, rows.members)
+	}
 	var out strings.Builder
 	for _, part := range t.Timeline {
 		for _, row := range part.Rows {

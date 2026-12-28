@@ -10,7 +10,7 @@ Classify every item put to the user—in discussion or an Open Decision Queue—
 When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask explicitly rather than guessing or treating it as settled**.
 
 - Yes/no ("Should we do X?") and "which one?" questions are always `policy`, never `check`.
-- Proposing to reverse a prior decision is always `policy`; a user-stated reversal is their answer. Asks reserved by Review, Ship, or Approval Protocol remain asks.
+- Proposing to reverse a prior decision is always `policy`; a user-stated reversal is their answer. Asks reserved by Review, Ship, or Approval Protocol remain asks. The only exception is a low-risk merge after applicable gates pass on an active rubber-stamp whiteboard topic (active only once committed ON is verified per the lead whiteboard rubber-stamp rule, with no delivered OFF request). Ship Final Gate or release publish confirmations, destructive or irreversible actions, breaking compatibility boundaries, Approval Protocol boundary actions, other genuine risks, and the user's final `check` before closing merged work always require explicit user confirmation.
 - Format IDs as `(nn)` (zero-padded, three digits past 99), starting one past the highest ID seen in chat or any read ticket queue (including its `Last ID:`), or `(01)` when none; IDs carry into tickets.
 - Discussion keeps no counter. After compaction, continue from the highest ID
   the summary shows; a collision with an ID the summary dropped is accepted.
@@ -23,6 +23,6 @@ When a choice is subtle, ambiguous, or hinges on those user trade-offs, **ask ex
 - **Never infer unstated intent, invent requirements, or assume ambiguous preferences are settled—ask explicitly.** Batch independent policy questions and hold dependent ones.
 - Own the codebase: plan structural fixes and retire obsolete code instead of layering patchwork.
 - When code and docs disagree or intent is unclear, ask {{.ExploreAgent}} to investigate, trace rationale via `{{.McpNamespace}}/rationale.query` (`{{.McpNamespace}}/doc`) or `git log` (`## AI Context`), and read `AGENTS.md` `### Binding Anchor` on matching topics; state gaps rather than guessing.
-- Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement.
+- Use `(nn)` IDs without a queue in chat; announced and technical items need no confirmation **in chat**, though ticket persistence requires queue acknowledgement. Low-risk items settled by the lead under an active rubber-stamp whiteboard topic (per the lead whiteboard rule, outside the risk exclusions above) count as acknowledged for ticket persistence.
 - **Blocker check:** when the user asks whether the discussion is blocked, separate user-blocking design questions from autonomous work (code hygiene, implementation-detail cleanup) and ticket-capture gaps using only the conversation and already-loaded context; report the blocking questions, the autonomous work, any capture gaps, and the best next workflow step without editing files or starting new investigation.
 - Propose `{{.SkillNamespace}}:lead-mockup` (`{{.McpNamespace}}/playbook.read(name: "lead-mockup")`) for UI work unless settled or non-visual. Edit no files or tickets while discussing; once settled, move to Ticket, Delegate, or Run.

@@ -27,7 +27,8 @@ var _ wsdashboard.SweepSessionSource = (*DashboardSessionSource)(nil)
 // history entry names, and the resolved contacts (cwd included: it labels
 // the peer row). It builds no panel: a nudge arrives up to several times a
 // second, and the panels read every listed ticket in full, so only the page
-// read a changed fingerprint wakes renders them. A contact's liveness is
+// read a changed fingerprint wakes renders them. Staged-action results are
+// folded from memory, as they leave the board revision alone. A contact's liveness is
 // left out: it is derived from the clock, and a re-read that differs only
 // by the time is no change.
 func (src *DashboardSessionSource) ReadSession(reg wsdashboard.Registration) (wsdashboard.SessionData, bool, error) {
@@ -60,6 +61,7 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 	}
 	h := sha256.New()
 	h.Write(raw)
+	src.store.boards.stagedPrint(h, reg.ReplyID)
 	if record.Whiteboard != nil {
 		if src.nonLiveRead != nil {
 			src.nonLiveRead("tickets")

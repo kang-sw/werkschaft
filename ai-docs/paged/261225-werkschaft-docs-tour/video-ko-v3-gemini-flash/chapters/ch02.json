@@ -1,0 +1,77 @@
+{
+  "chapter": "1-2",
+  "sourceSha256": "45d4e97ade5eacdb35dc6bf07a6be39a9a0dfbb5afec3aa36f6f089c5b2c2194",
+  "alignmentSha256": "f4809eba8d8187cb1c439d352a659724c68b2da0110c99fbf32822aa8ce4c4c8",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s16.1",
+      "step": 16,
+      "spokenKo": "물론 압축엔 손실이 따릅니다.",
+      "sourceStartMs": 0,
+      "sourceEndMs": 2273,
+      "startSample": 1928000,
+      "endSample": 2037104,
+      "startMs": 40167,
+      "endMs": 42440
+    },
+    {
+      "key": "s17.1",
+      "step": 17,
+      "spokenKo": "애써 얻은 교훈도,",
+      "sourceStartMs": 2906,
+      "sourceEndMs": 4350,
+      "startSample": 2067488,
+      "endSample": 2136800,
+      "startMs": 43073,
+      "endMs": 44517
+    },
+    {
+      "key": "s18.1",
+      "step": 18,
+      "spokenKo": "꼭 지켜야 할 지침도 요약에서 빠질 수 있죠.",
+      "sourceStartMs": 4708,
+      "sourceEndMs": 7771,
+      "startSample": 2153984,
+      "endSample": 2301008,
+      "startMs": 44875,
+      "endMs": 47938
+    },
+    {
+      "key": "s19.1",
+      "step": 19,
+      "spokenKo": "그러니 잊으면 안 될 내용은 따로 적어 둡니다.",
+      "sourceStartMs": 8619,
+      "sourceEndMs": 11854,
+      "startSample": 2341712,
+      "endSample": 2496992,
+      "startMs": 48786,
+      "endMs": 52021
+    },
+    {
+      "key": "s20.1",
+      "step": 20,
+      "spokenKo": "채팅 밖, 디스크에 파일로 남기는 거죠.",
+      "sourceStartMs": 12590,
+      "sourceEndMs": 15581,
+      "startSample": 2532320,
+      "endSample": 2675888,
+      "startMs": 52757,
+      "endMs": 55748
+    },
+    {
+      "key": "s21.1",
+      "step": 21,
+      "spokenKo": "그러면 압축할 때마다 다시 불러옵니다.",
+      "sourceStartMs": 16347,
+      "sourceEndMs": 19290,
+      "startSample": 2712656,
+      "endSample": 2853920,
+      "startMs": 56514,
+      "endMs": 59457
+    }
+  ]
+}

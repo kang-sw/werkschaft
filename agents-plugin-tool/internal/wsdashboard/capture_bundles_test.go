@@ -202,7 +202,7 @@ func TestCaptureClientRestoreAllCards(t *testing.T) {
 const assert = require('node:assert/strict');
 var window = {}, crypto = require('node:crypto'), rows = [];
 `+composerFilePrelude+`
-var ctext={value:''}, imgSeq=8, imgs=[], bselections=[], bmentions=[], closeRequests=[], wpicks=[], wconsoles=[];
+var ctext={value:''}, imgSeq=8, imgs=[], bselections=[], bmentions=[], closeRequests=[], stagedActions=[], wpicks=[], wconsoles=[];
 var chips={}, chipOrder=[], cmdSel=null, voiceInput=false;
 var composerVoiceInput=false,voiceInputDismissed=false;
 var MARKER='\\[Image #([1-9][0-9]{0,5})\\]';

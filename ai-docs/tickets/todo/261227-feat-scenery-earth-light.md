@@ -17,7 +17,7 @@ The eye stands still per place (319), so the heavy scene is drawn once and kept 
 
 That makes light the one part that has to stay alive for everything: ground, water, woods, houses, live plants and passing things. This ticket defines how light is kept in the picture, and renews it when the sun moves and clouds pass.
 
-**The light of the land itself is calculated in `261228-feat-scenery-earth-land-light` (trial T2), which has no result yet.** All times below for the land light come from the old WASM version.
+**The light of the land itself is calculated in `261228-feat-scenery-earth-land-light` (trial T2), on three TypeScript workers since (376)=b. It is accepted and on develop at `75bc8080ea`, but nothing calls it yet.** Times below for the land light come from the old WASM version unless they say TypeScript.
 
 ## Decisions
 
@@ -42,7 +42,7 @@ That makes light the one part that has to stay alive for everything: ground, wat
 ## Constraints
 
 - Colours of the accepted pictures hold within 3 %.
-- The limits of the land light (5 s, 30 MiB) stand in `261228-feat-scenery-earth-land-light`. The epic's 200 MiB hold for everything together.
+- The limits of the land light (5 s, and 120 MiB of working memory only while it calculates, (376)=b) stand in `261228-feat-scenery-earth-land-light`. The epic's 200 MiB hold for everything together.
 - The kept picture's memory is an open number of the whole epic, not of this ticket alone. See the trees child. Extra bytes proposed here count there.
 - Whole frame at most 1.5 ms at 1652 x 960 on the RTX 5080 (limit of the trial), with cloud and movement on.
 - No step on the page thread longer than 7.9 ms. Work on the graphics card is cut into slices, so that a renewal is never seen as a stutter.
@@ -66,6 +66,7 @@ Measured on the RTX 5080 at 1652 x 960 in two views, a wooded slope (`t2`) and a
 | Drifting cloud | no cost that shows above the noise | 32f426e6fa |
 | Land light in WASM, one thread, invented places | 1.55 to 2.04 s, sun shadow alone 0.10 to 0.40 s | `light_step()`, `sim/main.rs` on the old branch |
 
+- The land light in TypeScript on three workers, measured on 2026-12-28 with 9 cold starts per computer at Donggang, Sils and Yeongwol: 2.8 to 3.8 s on the Apple M3 Max, 2.9 to 3.8 s on the Ryzen 7 9800X3D. The sun shadow alone takes 0.52 to 1.59 s of it. Working memory 112 MiB, about 180 MiB with the original grids and the result. No slower computer was measured.
 - Later sun, cloud shadow and a turned eye were shown as still pictures. A sun that moves for an hour, dusk, night and moonlight were never drawn.
 - A new sun number needs the heavy plant shapes again for their shadows. That is the only reason they stay in memory (449 MB).
 
@@ -90,6 +91,14 @@ Needs Phase 1 of the ground child.
 - Light results of the land in a form the ground child can draw: sun shadow apart from open sky and bounce.
 - Contact light.
 - One set of functions for key, sky, cloud and haze, for baked and live parts.
+
+Carried over from the land light child (facts and minor review findings):
+
+- `landLightWorkers` has to be called from a worker, never from the page thread.
+- Larger grids and places with missing heights were not measured. Measure again when Phase 2 feeds real place data.
+- The wall strip at Yeongwol that differs between the two calculations is a fault of the wall shader, not of the land light.
+- `check-output.test.mjs`, the exact check of the saved outputs, is not part of `npm run verify`. The small fixture in the normal tests allows one step of difference.
+- The shared Blob helper of the workers differs from the existing one in its errors and its URL handling. A timing diagnostic and a repeated cache default remain in the gather step.
 
 Verification: the kept picture, lit again with the same sun, differs from the full scene no more than in the accepted trial (0.22 % and 0.53 % of pixels by more than 16 of 255). Ground tones within 3 % at Donggang, Yeongwol and Gwangalli. Graphics time on both computers.
 
@@ -127,7 +136,7 @@ Verification: a shadow edge that crosses from a baked tree to a live one and ove
 ## Running cost, as far as known
 
 - **Every frame:** 0.70 to 1.17 ms with everything moving (measured). At 60 frames per second that is 42 to 70 ms of graphics time per second on the RTX 5080 (calculated). On a Mac it is unknown.
-- **Every renewal of the sun:** at least 0.10 to 0.15 s for contact light (measured) and 0.10 to 0.40 s for the land shadow in WASM (measured, TypeScript unknown), plus the plant and house shadows, whose method is open.
+- **Every renewal of the sun:** at least 0.10 to 0.15 s for contact light (measured) and 0.52 to 1.59 s for the land shadow in TypeScript on three workers (measured; WASM took 0.10 to 0.40 s on invented places), plus the plant and house shadows, whose method is open.
 - **So the average load comes from the frames, not from the sun.** Even one second of work every five minutes is 0.3 %. The risk of a renewal is a stutter, not its sum.
 - How far shadows move: a 10 m tree with the sun 30 degrees high throws a shadow of 17 m. In five minutes its tip moves about 0.4 m, which is about 18 pixels at 30 m distance (calculated for a picture angle of 60 degrees). At 10 degrees of height it is about three times as much.
 

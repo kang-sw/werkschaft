@@ -3,6 +3,7 @@
 package wscodeindex
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -69,18 +70,46 @@ func (r Result) ServedAll() bool {
 	})
 }
 
-// TruncationNote is the disclosure for an incomplete definition extraction.
-// The caller places it alongside the text-tier notices so it survives the
-// direct reply's note budget. Neither case discloses a path.
-func (r Result) TruncationNote() string {
+// truncationBound names the bounds an extraction can stop at. The first is
+// maxExtractSymbols.
+const truncationBound = "20,000 symbols or nesting/node bound"
+
+// maxTruncationNotePaths is how many files TruncationNoteFor names.
+const maxTruncationNotePaths = 3
+
+// TruncationNote is the disclosure for an incomplete definition extraction,
+// or "" when there is none. It names no path; TruncationNoteFor does.
+func (r Result) TruncationNote() string { return r.TruncationNoteFor(nil) }
+
+// TruncationNoteFor is TruncationNote naming the first truncated files, each
+// as display shows its root-relative path. They are files the query's Scope
+// and Include admit. An overflowed set knows no path, so its note names none.
+// The caller places the note alongside the text-tier notices so it survives
+// the direct reply's note budget, and the paths come last because that reply
+// cuts a long note at its end.
+func (r Result) TruncationNoteFor(display func(string) string) string {
+	const lead = "definition extraction was truncated at the per-file bound (" + truncationBound + ")"
 	switch {
 	case r.truncated.overflow:
-		return "definition extraction was truncated and the path tracking limit was exceeded. In-scope definitions may be missing"
-	case len(r.truncated.paths) != 0:
-		return "definition extraction was truncated in this scope. Some definitions may be missing"
-	default:
+		return lead + " and the path tracking limit was exceeded. In-scope definitions may be missing"
+	case len(r.truncated.paths) == 0:
 		return ""
+	case display == nil:
+		return lead + ". Some definitions may be missing"
 	}
+	paths := sortedKeys(r.truncated.paths)
+	more := len(paths) - maxTruncationNotePaths
+	if more > 0 {
+		paths = paths[:maxTruncationNotePaths]
+	}
+	for i, p := range paths {
+		paths[i] = display(p)
+	}
+	note := lead + ". Some definitions may be missing: " + strings.Join(paths, ", ")
+	if more > 0 {
+		note += fmt.Sprintf(" (+%d more)", more)
+	}
+	return note
 }
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
@@ -177,8 +206,23 @@ type Query struct {
 	// with failed or truncated files, which are still searched. Other
 	// searches ignore it.
 	SkipIndexed bool
+	// ExactName lets SearchText interpret an exact-name pattern as word-bounded
+	// text in Indexable files only when SkipIndexed is true. Definition callers
+	// set it for name matching; other searches and full fallback ignore it.
+	ExactName bool
 	// failed is SkipIndexed's exception set, shared read-only.
 	failed failedPaths
+	// truncated scopes the pager's bounded matched-line tracking.
+	truncated failedPaths
+	// textExcluded is an immutable, per-query AST/usage line set. SearchText
+	// applies it before counting or paging; other searches ignore it.
+	textExcluded map[rowLine]struct{}
+}
+
+// rowLine identifies one source line before text-tier counting and paging.
+type rowLine struct {
+	path string
+	line int
 }
 
 // failedPaths is the exception set for a narrowed text scan. Once a snapshot
@@ -229,6 +273,9 @@ type Result struct {
 	// Overflow is worktree-wide. Keep these separate from failed so they
 	// cannot mask an incomplete set of parse failures.
 	truncated failedPaths
+	// matchedLines holds at most RowCap matched AST/usage source lines from
+	// truncated files, including matches outside this result page.
+	matchedLines map[rowLine]struct{}
 	// RefreshPending reports that Options.RefreshWait expired while a refresh
 	// goes on in the background: Status is partial, Notes has
 	// RefreshPartialNote, and there are no rows.

@@ -2,10 +2,10 @@
 // Run through TestDashboardHistoryWaterfallBrowser against its temporary
 // daemon. Session switches (cold, then warm) through the real shell rail
 // never click ▲: every automatic /topic read must be bounded (before+limit,
-// tail or entry), its answer within 200 entries per topic or one body, and
+// tail or entry), its answer within 200 logical units per topic or one body, and
 // L8's counters must show no snapshot, full-board view or full-entry scan.
 // Then the explicit flows: earlier panel body (entry=), deferred reveal
-// (tail=), fill (one page), restore (one clamped page), and the target jump,
+// (tail=), fill (up to four pages), restore (one clamped page), and the target jump,
 // remote panel card on the legacy whole-topic shape; the Ctrl+K palette
 // asks GET /board/search and reads no /topic or /board/topics.
 const assert = require('node:assert/strict');
@@ -16,19 +16,35 @@ const counts = async () => (await fetch(side + '/__l8_counts')).json();
 const reset = () => fetch(side + '/__l8_reset', {method: 'POST'});
 const table = [], log = [];
 // The "fill" topic (waterfallBoard): e5801..e7210 in batches of fillRun
-// (30); each batch opens with an owner input, its 22nd entry is an agent
-// reply, and fill row 7 is the deep-history needle.
-const FILL_FIRST = 2100 + 1200 + 1200 + 1300 + 1, FILL_LAST = FILL_FIRST + 1409, FILL_RUN = 30;
-const fillKind = id => {
-  const j = id - FILL_FIRST, k = j % FILL_RUN;
-  return j === 7 || k === 21 ? 'agent' : k === 0 ? 'input' : 'system';
-};
+// (15). Each batch starts with an owner input. The live batch ends
+// with a reply outside the fold. Row 7 is the deep-history needle.
+const FILL_FIRST = 2100 + 1200 + 1200 + 1300 + 1, FILL_LAST = FILL_FIRST + 1409, FILL_RUN = 15;
+const unitsIn = html => (html.match(/class="timeline-row"/g) || []).length;
+const membersIn = html => entriesIn(html) + [...html.matchAll(/\bdata-entries="([^"]+)"/g)]
+  .reduce((n, match) => n + match[1].split(' ').length, 0);
 const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="e\d+"/g) || []).length;
 
 (async () => {
   const browser = await chromium.launch({headless: true});
   try {
     const context = await browser.newContext({viewport: {width: 1440, height: 1000}, locale: 'en-US', reducedMotion: 'reduce'});
+    // A cached topic can remount without a board/topics fetch. Observe
+    // the history host at dispatch so only a real remount resets a cursor.
+    await context.addInitScript(() => {
+      const fetch = window.fetch;
+      window.fetch = function (url, init) {
+        if (typeof url === 'string' && /^\/s\/[^/]+\/topic\?.*&before=/.test(url)) {
+          const name = new URL(url, location.href).searchParams.get('name');
+          const host = document.querySelector('.wb-history[data-history="' + CSS.escape(name) + '"]');
+          if (host?._wbRollingOwner) {
+            const headers = new Headers(init?.headers);
+            headers.set('X-Test-History', host._wbRollingOwner);
+            init = { ...init, headers };
+          }
+        }
+        return fetch.call(this, url, init);
+      };
+    });
     await context.addCookies([JSON.parse(process.env.WS_WHITEBOARD_TEST_COOKIE)]);
     const tab = await context.newPage(), errors = [];
     tab.on('pageerror', e => errors.push(e.message));
@@ -39,6 +55,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       inflight++; last = Date.now();
       const u = new URL(r.url());
       r._rec = {path: u.pathname, query: u.search.slice(1), kind: u.pathname.replace(/^\/s\/[^/]+\//, ''), rid: u.pathname.split('/')[2], start: Date.now()};
+      r._rec.owner = r.headers()['x-test-history'];
       log.push(r._rec);
     });
     const finish = async (r, failed) => {
@@ -109,6 +126,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     const topicReads = list => list.filter(r => r.kind === 'topic');
     const shape = r => {
       const q = new URLSearchParams(r.query), keys = [...new Set(q.keys())].sort().join(',');
+      if (q.has('fold')) return 'fold';
       if (q.has('entry')) return 'entry';
       if (q.has('tail')) return 'tail';
       if (q.has('before') && q.has('limit')) return 'before';
@@ -116,14 +134,19 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       if (q.has('target')) return 'target';
       return keys === 'name' ? 'full' : 'other:' + keys;
     };
-    // Answer bound: a page or tail section holds at most 200 entries per
-    // topic; an entry answer is one body.
+    // The eager tail is bounded in entries. A range is bounded in
+    // logical units, each stub accounting for at most 200 members.
     function bounded(r) {
       const b = r.body || {};
       switch (shape(r)) {
         case 'entry': return typeof b.body_html === 'string' && !b.topics && !b.rows_html;
         case 'tail': return Array.isArray(b.topics) && b.topics.every(t => entriesIn(t.html) <= 200);
-        case 'before': case 'after': return typeof b.rows_html === 'string' && entriesIn(b.rows_html) <= Math.min(200, +new URLSearchParams(r.query).get('limit'));
+        case 'before': case 'after': {
+          const q = new URLSearchParams(r.query), html = b.rows_html;
+          return q.get('stubs') === '1' && !b.fold && typeof html === 'string' &&
+            unitsIn(html) <= Math.min(200, +q.get('limit')) && membersIn(html) <= 800 &&
+            [...html.matchAll(/\bdata-entries="([^"]+)"/g)].every(m => m[1].split(' ').length <= 200);
+        }
         default: return false;
       }
     }
@@ -136,21 +159,70 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       if (c.rows['topic-entries-read']) bad.push('topic-entries-read=' + c.rows['topic-entries-read']);
       assert.deepEqual(bad, [], phase + ': no snapshot, full-board view or full-entry scan ' + JSON.stringify(c));
     }
+    function checkFill(pages, name, phase) {
+      assert(pages.length > 0 && pages.length <= 4, phase + ': ' + name + ' page ceiling');
+      let before, units = 0;
+      for (const page of pages) {
+        const q = new URLSearchParams(page.query);
+        assert.equal(q.get('name'), name);
+        assert.equal(shape(page), 'before');
+        assert.equal(q.get('limit'), '50');
+        assert.equal(page.status, 200);
+        assert(bounded(page), phase + ': bounded response');
+        if (before !== undefined) assert.equal(+q.get('before'), before, 'next request follows the raw cursor');
+        before = page.body.first_seq;
+        assert(before > 0 && before < +q.get('before'), 'page advances the raw cursor');
+        units += unitsIn(page.body.rows_html);
+      }
+      assert(units <= 200, phase + ': logical unit ceiling');
+    }
+    const filled = new Set();
     function automatic(list, phase) {
       for (const r of topicReads(list)) {
         assert(['entry', 'tail', 'before'].includes(shape(r)), `${phase}: automatic /topic is bounded: ${r.query}`);
         assert.equal(r.status, 200, `${phase}: ${r.query} answered`);
         assert(bounded(r), `${phase}: ${r.query} answer within its bound`);
       }
-      const pages = new Map();
-      for (const r of topicReads(list).filter(r => shape(r) === 'before')) {
-        const name = new URLSearchParams(r.query).get('name');
-        pages.set(name, (pages.get(name) || 0) + 1);
+      // Scrolling can evict and remount a topic in the same phase.
+      // Each unit has its own fill budget. A remounted topic can instead
+      // restore its previously loaded entries in one clamped request.
+      const pages = new Map(), remounted = new Set();
+      function check(name) {
+        const reads = pages.get(name);
+        if (!reads) return;
+        pages.delete(name);
+        const limit = +new URLSearchParams(reads[0].query).get('limit');
+        if (phase === 'restore' || (limit !== 50 && remounted.has(name) && filled.has(name))) {
+          assert.equal(reads.length, 1, phase + ': one restore page for ' + name);
+          assert(limit >= 50 && limit <= 200, phase + ': clamped restore for ' + name);
+          return;
+        }
+        checkFill(reads, name, phase);
+        if (reads.length > 1) filled.add(name);
       }
-      for (const [name, n] of pages) assert(n <= 1, `${phase}: ${name} asked ${n} fill pages for one reveal`);
+      for (const r of list) {
+        const q = new URLSearchParams(r.query);
+        if (r.kind === 'board/topics') {
+          for (const name of q.getAll('name')) {
+            check(name);
+            remounted.add(name);
+          }
+        } else if (r.kind === 'topic' && shape(r) === 'before') {
+          const name = q.get('name');
+          const prior = pages.get(name)?.at(-1);
+          if (prior?.owner && r.owner && prior.owner !== r.owner) {
+            console.log('REMOUNT', name, prior.owner, r.owner, prior.query, r.query);
+            check(name);
+            remounted.add(name);
+          }
+          if (!pages.has(name)) pages.set(name, []);
+          pages.get(name).push(r);
+        }
+      }
+      for (const name of pages.keys()) check(name);
     }
     const record = (phase, list) => list.forEach(r => table.push({phase, kind: r.kind, query: r.query, status: r.status, ttfb: r.ttfb, total: r.total, bytes: r.bytes, wire: r.wire, serverTiming: r.serverTiming,
-      answer: r.kind === 'topic' ? (r.body && r.body.topics ? r.body.topics.map(t => t.name + ':' + entriesIn(t.html)).join(' ') : r.body && r.body.rows_html !== undefined ? 'rows:' + entriesIn(r.body.rows_html) : r.body && r.body.body_html !== undefined ? 'body:' + String(r.body.body_html).length : '') : ''}));
+      answer: r.kind === 'topic' ? (r.body && r.body.topics ? r.body.topics.map(t => t.name + ':' + entriesIn(t.html)).join(' ') : r.body && r.body.rows_html !== undefined ? 'units:' + unitsIn(r.body.rows_html) + ',members:' + membersIn(r.body.rows_html) : r.body && r.body.body_html !== undefined ? 'body:' + String(r.body.body_html).length : '') : ''}));
 
     // Start on the small session; then the measured session, cold.
     await tab.goto(base + '/s/' + B, {waitUntil: 'domcontentloaded'});
@@ -204,7 +276,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     assert(tails.every(r => new URLSearchParams(r.query).get('tail') === '50' && new URLSearchParams(r.query).getAll('name').length <= 256), 'tail=50, at most 256 names');
     assert.equal(await page.evaluate(() => document.querySelectorAll('template[data-history-topic][data-lazy]').length), 0, 'deferred templates materialized');
 
-    // Fill: the "fill" topic, revealed, asks one before page at most.
+    // Fill: the "fill" topic, revealed, fills to visible height or its ceiling.
     await reset();
     mark = log.length;
     await toTopic('fill');
@@ -212,12 +284,13 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     record('fill-reveal', fillReveal);
     automatic(fillReveal, 'fill reveal');
     zero(await counts(), 'fill reveal');
-    const fillPages = topicReads(cold.concat(warm, reveal, fillReveal)).filter(r => shape(r) === 'before' && new URLSearchParams(r.query).get('name') === 'fill');
-    assert(fillPages.length >= 1, 'the bottom window reached the fill gap and asked a page');
-    assert(fillPages.every(r => new URLSearchParams(r.query).get('limit') === '50'), 'fill pages are 50 rows');
+    assert(filled.has('long-a') || filled.has('long-b'), 'short summaries continue past one 800-row scan in a single fill');
+    assert(topicReads(cold.concat(warm, reveal, fillReveal)).some(r => shape(r) === 'before' &&
+      new URLSearchParams(r.query).get('name') === 'fill' && unitsIn(r.body.rows_html) === 50 &&
+      membersIn(r.body.rows_html) === 50 * FILL_RUN), 'a 50-unit fill represents 750 entries');
     // Earlier panel version: entry= only. The served tail holds anchors
     // (the current line, the latest panel); the reader's ▲ brings the earlier
-    // versions in one before= page, with lazy bodies.
+    // versions in bounded before= pages, with lazy bodies.
     await reset();
     mark = log.length;
     await toTopic('panels');
@@ -231,10 +304,14 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     await settle();
     const up = log.slice(mark);
     record('panels-up', up);
-    assert.deepEqual(topicReads(up).map(shape), ['before'], '▲ reads one page: ' + up.map(r => r.query).join(' | '));
-    assert(bounded(topicReads(up)[0]), '▲ page within its bound');
+    checkFill(topicReads(up), 'panels', '▲');
     zero(await counts(), 'panels ▲');
     await reset();
+    // v1 came from the explicit range (eager panel markup). Scroll back
+    // to the served tail for lazy v2, which may now be in a row spacer.
+    assert(topicReads(up).some(r => r.body.rows_html.includes('id="e5621"')));
+    await page.locator('section.topic[data-topic="panels"] .history-live').evaluate(n => n.scrollIntoView({block: 'end'}));
+    await page.locator('#e5799 .entry-body[data-lazy]').waitFor({state: 'attached'});
     const lazyBodies = await page.evaluate(() => document.querySelectorAll('section.topic[data-topic="panels"] .entry-body[data-lazy]').length);
     assert(lazyBodies >= 1, 'earlier panel versions render lazy bodies');
     const fold = page.locator('section.topic[data-topic="panels"] div.entry-panel:has(> .entry-body[data-lazy]) > .entry-panel-head').first();
@@ -246,6 +323,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     const opened = log.slice(mark);
     record('panel-version', opened);
     assert.deepEqual(topicReads(opened).map(shape), ['entry'], 'opening an earlier version reads only its entry body: ' + opened.map(r => r.query).join(' | '));
+    assert.equal(topicReads(opened)[0].query, 'name=panels&entry=e5799');
     assert(bounded(topicReads(opened)[0]), 'one body');
     assert.equal(await page.evaluate(() => {
       const d = [...document.querySelectorAll('section.topic[data-topic="panels"] div.entry-panel[data-open]')].find(d => d.querySelector(':scope > .entry-body'));
@@ -256,16 +334,28 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
 
     // Back at the fill topic: the reader reads its bottom when the write lands.
     await toTopic('fill');
+    // The pending pill guards exposed entries. A collapsed summary alone
+    // does not expose the reply that the write will move behind the gap.
+    const tail = page.locator('section.topic[data-topic="fill"] .history-live');
+    const reply = tail.locator('.wb-entry.agent').last();
+    const closed = reply.locator('xpath=ancestor::details[not(@open)]/summary');
+    if (await closed.count()) await closed.first().click();
+    await reply.waitFor({state: 'visible'});
+    await reply.evaluate(el => el.scrollIntoView({block: 'center'}));
+    await settle();
     const fillState = () => page.evaluate(() => {
       const s = document.querySelector('section.topic[data-topic="fill"]');
       const live = s.querySelector('.history-live');
-      return {entries: [...live.querySelectorAll('.wb-entry[id]')].map(n => n.id),
+      return {entries: [...live.querySelectorAll('details[data-stub="1"], .wb-entry[id]')]
+          .flatMap(n => n.dataset.entries ? n.dataset.entries.split(' ') : n.closest('[data-stub]') ? [] : [n.id]),
         rows: [...live.children].filter(n => n.matches('.timeline-row')).map(n => n.getAttribute('data-row')),
         gap: (g => g && [g.getAttribute('data-before'), g.hasAttribute('data-lazy')])(live.querySelector(':scope > .history-gap')),
         bottom: [...live.children].filter(n => n.matches('.timeline-row')).slice(-3).map(n => n.getAttribute('data-row'))};
     });
     const beforeUpdate = await fillState();
-    assert(beforeUpdate.gap && beforeUpdate.gap[1], 'a gap still lazy after one page stays the ▲ affordance');
+    assert.equal(beforeUpdate.entries.length, 51 * FILL_RUN, '50 stubs plus the live batch');
+    assert.equal(new Set(beforeUpdate.entries).size, beforeUpdate.entries.length);
+    assert(beforeUpdate.gap && beforeUpdate.gap[1], 'a gap still lazy after bounded fill stays the ▲ affordance');
 
     // Restore: one committed board write re-renders the board; the reader's
     // loaded rows come back through one clamped before page.
@@ -294,7 +384,18 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     const limit = +new URLSearchParams(restorePages[0].query).get('limit');
     assert(shape(restorePages[0]) === 'before' && limit >= 50 && limit <= 200, 'restore page is before= with limit clamped to [50,200]: ' + restorePages[0].query);
     const afterUpdate = await fillState();
+    assert.equal(new Set(afterUpdate.entries).size, afterUpdate.entries.length, 'no duplicates on restore');
     const lost = beforeUpdate.entries.filter(id => !afterUpdate.entries.includes(id));
+    if (lost.length) {
+      const {first_seq, last_seq, remaining, rows_html, incarnation} = restorePages[0].body;
+      console.error('RESTORE ' + JSON.stringify({query: restorePages[0].query, first_seq, last_seq, remaining,
+        returned: membersIn(rows_html), incarnation, afterUpdate, errors, live: await page.evaluate(() => {
+          const h = document.querySelector('section.topic[data-topic="fill"] .wb-history');
+          return {incarnation: document.documentElement.getAttribute('data-board-incarnation'),
+            count: h.querySelectorAll('.wb-entry').length, filling: h._wbHistoryFilling, settled: h._wbRangeSettled,
+            auto: h._wbRangeAuto, pending: h._wbFillPending, gap: h.querySelector('.history-gap')?.outerHTML.slice(0, 500)};
+        })}));
+    }
     assert.deepEqual(lost, [], 'restored loaded rows within the cap render again');
     // The bottom window renders as before: the old last rows stand in order,
     // and only rows the write added follow them.
@@ -314,7 +415,7 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
 
     // Explicit flows keep the legacy whole-topic shape and complete results.
     // Target jump into the older, missing part of the system run the
-    // automatic pages cut: the complete answer places every entry once and
+    // restore scan cut: the complete answer places every entry once and
     // the run reads as the server's one fold.
     const goTo = id => page.evaluate(id => {
       const a = document.createElement('a');
@@ -328,10 +429,9 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
       const n = g && g.nextElementSibling, f = n && n.firstElementChild;
       return g && {before: +g.getAttribute('data-before'), row: n.getAttribute('data-row'), fold: !!f && f.matches('details.system-run')};
     });
-    assert(seam && seam.row === 'e' + seam.before && seam.fold && fillKind(seam.before) === 'system' && fillKind(seam.before - 1) !== 'agent',
-      'an automatic page cut a system run at the lazy gap: ' + JSON.stringify(seam));
-    let runFrom = seam.before - 1;
-    while (fillKind(runFrom) === 'system' && fillKind(runFrom - 1) !== 'agent') runFrom--;
+    assert(seam && seam.row === 'e' + seam.before && seam.fold && (seam.before - FILL_FIRST) % FILL_RUN > 0,
+      'the restore scan cut a system run at the lazy gap: ' + JSON.stringify(seam));
+    const runFrom = seam.before - (seam.before - FILL_FIRST) % FILL_RUN;
     const missingId = 'e' + (seam.before - 1);
     await reset();
     mark = log.length;
@@ -340,9 +440,19 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     await settle();
     const seamJump = topicReads(log.slice(mark));
     record('target-jump', log.slice(mark));
-    assert(seamJump.length >= 1 && seamJump.every(r => ['target', 'full'].includes(shape(r))), 'target jump reads the legacy whole-topic shape: ' + seamJump.map(r => r.query).join(' | '));
+    const topicJump = seamJump.filter(r => shape(r) !== 'fold');
+    assert(topicJump.length >= 1 && topicJump.every(r => ['target', 'full'].includes(shape(r))), 'target jump reads the legacy whole-topic shape: ' + seamJump.map(r => r.query).join(' | '));
+    // Joining the missing eager prefix to the retained stub leaves only
+    // its original suffix to expand for the landing.
+    const end = runFrom + FILL_RUN - 1;
+    assert.deepEqual(seamJump.filter(r => shape(r) === 'fold').map(r => r.query),
+      [`name=fill&fold=e${seam.before}&through=e${end}&before=${end + 1}&limit=200`]);
     const placed = await page.evaluate(() => {
-      const out = [], walk = r => { r.querySelectorAll('.wb-entry[data-entry]').forEach(e => out.push(e.getAttribute('data-entry'))); r.querySelectorAll('template').forEach(t => walk(t.content)); };
+      const out = [], walk = r => {
+        r.querySelectorAll('details[data-stub="1"]').forEach(f => out.push(...f.dataset.entries.split(' ')));
+        r.querySelectorAll('.wb-entry[data-entry]').forEach(e => { if (!e.closest('[data-stub]')) out.push(e.dataset.entry); });
+        r.querySelectorAll('template').forEach(t => walk(t.content));
+      };
       const s = document.querySelector('section.topic[data-topic="fill"]');
       walk(s);
       return {ids: out, lazy: s.querySelectorAll('.history-gap[data-lazy]').length};

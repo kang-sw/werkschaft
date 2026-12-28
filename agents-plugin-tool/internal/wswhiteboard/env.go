@@ -23,8 +23,9 @@ type Env struct {
 	// is stored behind the attribution prefix naming StatusAuthor.
 	StatusAuthor string
 	// SkipLeadNudges marks a write whose result cannot reach the lead. The
-	// stale and transition nudges are then not evaluated at all, so no stale
-	// receipt is consumed and the next lead-visible write still carries them.
+	// stale, transition and rubber-stamp nudges are then not evaluated at all,
+	// so no stale receipt is consumed and the next lead-visible write still
+	// carries it.
 	SkipLeadNudges bool
 	// Tickets, when non-nil, resolves the status of the ticket:<stem>
 	// targets of waiting topics into Outcome.WaitingReady candidates. It is

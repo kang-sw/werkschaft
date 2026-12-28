@@ -210,7 +210,7 @@ func TestInsightsComposerCommand(t *testing.T) {
 
 	mention, dash := pageScripts(t)
 	runNode(t, "insights command", selectionCodecSource(t)+slashDOM+mention+slashPrelude+`var bselections = [], mpend = null, navigated = [];
-var bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], chips = {};
+var bmentions = [], closeRequests = [], stagedActions = [], wpicks = [], wconsoles = [], chips = {};
 var boardPopup = null, composerVoiceInput = false, voiceInputDismissed = false;
 function allNums() { return {}; }
 function recomputeVoiceInput() {}
@@ -267,7 +267,7 @@ func TestSlashCommandRestoresAsSelection(t *testing.T) {
 var boardPopup = null, composerVoiceInput = false, voiceInputDismissed = false;
 function commitOpenMention() {}
 function recomputeVoiceInput() { voiceInput = !voiceInputDismissed && !!composerVoiceInput; }
-var imgSeq = 0, chips = {}, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, holdSync = false, MARKER = "\\[Image #([1-9][0-9]{0,5})\\]";
+var imgSeq = 0, chips = {}, bmentions = [], closeRequests = [], stagedActions = [], wpicks = [], wconsoles = [], voiceInput = false, holdSync = false, MARKER = "\\[Image #([1-9][0-9]{0,5})\\]";
 function allNums() { return markerNums(ctext.value); } function syncMarkers() {}
 function markerNums(text) { var out = {}, re = new RegExp(MARKER, "g"), m; while ((m = re.exec(text))) out[+m[1]] = true; return out; }
 function marker(n) { return "[Image #" + n + "]"; }
