@@ -48,7 +48,8 @@ function setup(t, platform = 'linux') {
   const main = window(1, '/s/abc'), aux = window(2, '/companion/studio?pack=user');
   const windows = [main, aux];
   const event = win => senderEvent(win.webContents);
-  const cards = { suppressForCamera(value) { calls.push(value ? 'hide' : 'restore'); return true; } };
+  const cards = { captureForCamera: () => [],
+    suppressForCamera(value) { calls.push(value ? 'hide' : 'restore'); return true; } };
   // Electron 45 shape: write() takes ClipboardItem[] and settles async.
   class ClipboardItem {
     constructor(record) { this.record = record; }

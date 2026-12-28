@@ -1,14 +1,18 @@
 'use strict';
 // One short-lived generation. The renderer owns the review and its crops,
-// the host owns target identity, keyboard input and the one native readback.
+// the host owns target identity, keyboard input and the native readbacks: one
+// of the target, and for the main window one of each browser card above it.
 const { randomUUID } = require('node:crypto');
 const { DASHBOARD } = require('./ipc-channels.cjs');
-const { currentUrl, isDashboardUrl, onlyKeys, pinOrigin, safeSend } = require('./bridge-util.cjs');
+const { currentUrl, isDashboardUrl, logger, onlyKeys, pinOrigin, safeSend } = require('./bridge-util.cjs');
 const { PNG_MAGIC } = require('./capture.cjs');
+const { translate } = require('./i18n.cjs');
+const { awaitCards, composeCards } = require('./window-camera-cards.cjs');
 
 const COLLECT_MS = 750;
 const ARM_MS = 120000;
 const CAPTURE_MS = 2500; // finish before the shell restores chrome at 4 s
+const COMPOSE_MS = 1500; // of CAPTURE_MS, kept free of card waits to draw and encode
 const MAX_EDGE = 16384;
 const MAX_PIXELS = 32 * 1024 * 1024;
 const MAX_PNG = 64 * 1024 * 1024;
@@ -123,8 +127,10 @@ function snapshotOf(json, viewport) {
 
 function createWindowCamera({
   mainWindow, getWindows, getCards, isTracked, pinned, platform, screen, clipboard, nativeImage, ClipboardItem,
+  log, locale,
   timers = { setTimeout, clearTimeout }, now = timers.now || (() => performance.now()),
 }) {
+  const say = logger(log);
   const documents = new WeakMap();
   const shortcuts = new Map();
   let active = null;
@@ -419,13 +425,22 @@ function createWindowCamera({
     if (remaining <= 0) return end(s, 'timeout', 'failed');
     s.captureTimer = timers.setTimeout(() => end(s, 'timeout', 'failed'), remaining);
     try {
-      // Start the single readback as soon as controls are hidden. A slow
-      // frame can delay review, but cannot change pixels already captured.
-      const [image, json] = await Promise.all([s.wc.capturePage(), s.metadata]);
+      // Start every readback as soon as controls are hidden. A slow frame can
+      // delay review, but cannot change pixels already captured. Only the main
+      // window hosts cards, and a stuck one gives up before the frame does.
+      const cards = s.target === s.main && getCards?.()?.captureForCamera() || [];
+      const pictures = cards.length ? awaitCards(cards, Math.max(0, remaining - COMPOSE_MS), timers) : null;
+      if (pictures) s.cleanup.push(pictures.stop);
+      const [image, json, images] = await Promise.all([s.wc.capturePage(), s.metadata, pictures?.done]);
       if (!valid(s)) return;
       if (now() >= captureDeadline) return end(s, 'timeout', 'failed');
-      const png = image.toPNG();
-      if (!validPng(png, s.geometry)) return end(s, 'pixels', 'failed');
+      const composed = pictures ? composeCards({
+        image, cards, images, scale: s.geometry.scale, nativeImage, withinPixels,
+        label: translate(locale, 'camera.cardUnavailable'), log: say,
+      }) : { png: image.toPNG(), stills: [] };
+      if (!composed || !validPng(composed.png, s.geometry)) return end(s, 'pixels', 'failed');
+      if (pictures && now() >= captureDeadline) return end(s, 'timeout', 'failed');
+      const { png, stills } = composed;
       const frame = {
         id: s.id, target: s.target.id, source: s.target === s.main ? 'main' : 'secondary',
         viewport, png_base64: png.toString('base64'), snapshot: s.viewport ? snapshotOf(json, viewport) : null,
@@ -439,6 +454,8 @@ function createWindowCamera({
         s.reviewKeys = true;
         watch(s, s.owner, 'before-input-event', (e, key) => reviewInput(s, e, key));
       }
+      // The slots show these pictures while the views are hidden for review.
+      cards.forEach((card, i) => card.publish(stills[i]));
       s.cards = getCards?.();
       if (s.cards && !s.cards.suppressForCamera(true)) return end(s, 'cards', 'failed');
       s.main.focus();

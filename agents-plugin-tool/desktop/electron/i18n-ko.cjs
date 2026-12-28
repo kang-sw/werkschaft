@@ -197,6 +197,8 @@ module.exports = {
   'main.traceFailed': 'Perfetto 추적 캡처에 실패했습니다. 진단에서 현재 녹음 상태를 확인하세요.',
   'main.traceRecording': 'Perfetto 추적을 녹음하는 중입니다. 진단 또는 Ctrl+F9를 사용해 중지하고 저장하세요.',
   'main.tracePrefix': '[Perfetto 추적 {phase}] ',
+  // Drawn with the glyphs of window-camera-cards.cjs.
+  'camera.cardUnavailable': '카드 ×',
   'splash.connectingTitle': '대시보드에 연결하는 중…',
   'splash.connectingCopy': '백그라운드 서비스가 준비되기를 기다리는 중입니다.',
   'splash.startingTitle': '대시보드를 시작하는 중',
