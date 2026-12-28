@@ -271,7 +271,7 @@ func (m *Manager) boundedLocked(ctx context.Context, s *boundedSearch) (Result, 
 // boundedQuery answers from snap on the clone queue. A mapping another
 // writer changed asks for a full refresh, within maxSearchAttempts.
 func (m *Manager) boundedQuery(ctx context.Context, s *boundedSearch, snap *snapshot) (Result, boundedStep, error) {
-	res, err := search(ctx, s.c.db, snap.ref(), s.q)
+	res, err := search(ctx, s.c.db, snap.ref(), snap.scoped(s.q))
 	if errors.Is(err, errWorktreeChanged) {
 		m.putSnapshot(s.c, s.root, snap.invalidated(), takenHints{})
 		if s.attempt < maxSearchAttempts {

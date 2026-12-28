@@ -75,7 +75,7 @@
         stopWatchingLinks();
         return;
       }
-      if (watchingLinks || !selectSection || typeof window.openHTTPAuthRegistration !== "function") return;
+      if (watchingLinks || !selectSection) return;
       watchingLinks = true;
       window.addEventListener("ws:http-auth-changed", refreshLinks);
       search?.addEventListener("input", onSearch);

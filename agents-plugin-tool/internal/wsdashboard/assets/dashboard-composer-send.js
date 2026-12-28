@@ -204,7 +204,7 @@
   if (typeof onSessionReset === "function") onSessionReset(cancelComposerFlush);
   function composerHasDraft() {
     return !!(ctext.value.trim() || cmdSel || chipList().length || topicNotes().length ||
-      bselections.length || bmentions.length || closeRequests.length || wpicks.length ||
+      bselections.length || bmentions.length || closeRequests.length || stagedActions.length || wpicks.length ||
       wconsoles.length || imgs.length || (typeof textRefs !== "undefined" && textRefs.length) ||
       (typeof textFiles !== "undefined" && textFiles.length) || binFiles.length);
   }
@@ -366,10 +366,11 @@
     var pics = imgs.filter(function (p) { return owned[p.n] && (!mpend || (mpend.images || []).indexOf(p.n) < 0 || committed[p.n]); });
     var wp = inlineData ? inlineData.picks : wpicks.slice(), wc = inlineData ? inlineData.consoles : wconsoles.slice();
     var closing = closeRequests.map(function (r) { return { ref: r, topic: r.topic, reason: strip && r.mentions && r.mentions.length ? strip(r.reason, r.mentions) : r.reason }; });
+    var staged = validStagedActions(stagedActions);
     var txtAttachments = typeof textRefs !== "undefined" ? textRefs.slice() : [];
     var sendFiles = textFiles.concat(binFiles);
     var handoff = inlineData && inlineData.handoff || "";
-    if (!t && !handoff && !list.length && !pics.length && !txtAttachments.length && !sendFiles.length && !notes.length && !said.length && !wp.length && !wc.length && !closing.length) { noteWarn(wsT("js.send.empty")); return; }
+    if (!t && !handoff && !list.length && !pics.length && !txtAttachments.length && !sendFiles.length && !notes.length && !said.length && !wp.length && !wc.length && !closing.length && !staged.length) { noteWarn(wsT("js.send.empty")); return; }
     if (pics.some(function (p) { return !p.ref && !p.blob && p.data === null; })) { noteWarn(wsT("js.send.reading")); return; }
     var plannedBytes = null;
     if (typeof planSendTextBudget === "function") {
@@ -416,6 +417,8 @@
       if (gp) body.text = gp + t;
     }
     if (closing.length) body.closeRequests = closing.map(function (r) { return { topic: r.topic, reason: r.reason }; });
+    // The title is this page's label. The daemon takes the board token beside it.
+    if (staged.length) body.stagedActions = staged.map(function (a) { return { kind: a.kind, topic: a.topic, on: a.on }; });
     if (wp.length) body.picks = wp;
     if (wc.length) body.consoles = wc;
     // The voice marker rides only with real content; alone it never sends.
@@ -457,7 +460,7 @@
       sentHints[c.id] = { openEl: itemEl, staged: null, skipVirtual: true };
     });
     if (sentIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(sentIds, sentHints);
-    bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; composerVoiceInput = voiceInputDismissed = voiceInput = false;
+    bmentions = []; bselections = []; closeRequests = []; stagedActions = []; wpicks = []; wconsoles = []; composerVoiceInput = voiceInputDismissed = voiceInput = false;
     notes.forEach(function (n) { clearTopicNote(n.key || n.topic); });
     closeTopicNotes();
     if (typeof boardJsonRetry === "function") boardJsonRetry();
@@ -472,7 +475,8 @@
       back: {
         text: t, chips: list, topics: body.topics,
         noteEntries: notes.map(function (n) { return { key: n.key || "", kind: n.kind || "topic", topic: n.topic, boardTopic: n.boardTopic || n.topic, id: n.id || "", note: n.value.trim(), voiceInput: !!n.voiceInput }; }),
-        mentions: said, closeRequests: body.closeRequests, picks: wp, consoles: wc, inline: inlineBack, voiceInput: hadVoiceInput, sentAt: Date.now(),
+        mentions: said, closeRequests: body.closeRequests, stagedActions: staged.length ? staged : undefined,
+        boardIncarnation: staged.length ? boardIncarnation : undefined, picks: wp, consoles: wc, inline: inlineBack, voiceInput: hadVoiceInput, sentAt: Date.now(),
         router_card_id: handoff || undefined
       }
     });

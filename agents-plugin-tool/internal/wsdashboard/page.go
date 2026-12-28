@@ -4,6 +4,7 @@ import (
 	"html/template"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -165,6 +166,10 @@ type PageContent struct {
 	// mailbox history still holds. Sources may share this immutable map across
 	// concurrent renders; consumers must only read it.
 	MailBodies map[string]string
+	// StagedActionFailures are the board changes staged with messages that did
+	// not take effect, oldest first and bounded by the source. A session can
+	// have them without a board.
+	StagedActionFailures []wsinbox.StagedActionFailure `json:",omitempty"`
 	// Watch names every file and directory the read took page content from
 	// that a writer may change without a nudge, so no session fingerprint
 	// catches it within a stream's refresh interval: the ticket directories

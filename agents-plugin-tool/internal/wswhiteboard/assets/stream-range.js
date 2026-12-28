@@ -15,6 +15,9 @@
     h.querySelectorAll('.timeline-row[data-row], .wb-entry[data-entry]').forEach(function (n) {
       present.add(n.getAttribute(n.matches('.timeline-row') ? 'data-row' : 'data-entry'));
     });
+    h.querySelectorAll('details.system-run[data-stub="1"]').forEach(function (fold) {
+      stubIDs(fold).forEach(function (id) { present.add(id); });
+    });
     function inside(id) {
       var m = /^e([1-9][0-9]*)$/.exec(id || '');
       return !!m && +m[1] > after && +m[1] < before && !present.has(id);
@@ -24,9 +27,15 @@
       var held = heldCopy(row, h);
       if (held) { arriveRow(row, held); return; }
       var key = row.getAttribute('data-row') || '';
-      var ids = Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
+      var fold = rangeSystem(row), ids = fold ? rowEntryIDs(row) : Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
+      // An ask ahead of every entry in a fold has no owner to travel with.
+      // Only a fold that would fill this gap refuses it.
+      var orphan = !!fold && rangeEntries(fold).slice(0, 1).some(function (e) { return /^ask:/.test(e.getAttribute('data-entry')); });
       if (!ids.length) {
-        if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) { present.add(key); out.push(row); }
+        if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) {
+          if (orphan) { refused = 'orphan ask'; return; }
+          present.add(key); out.push(row);
+        }
         return;
       }
       // CreatedRows emits one numeric entry plus ask siblings for the same
@@ -43,6 +52,12 @@
       var keep = ids.filter(function (id) { return inside(id) || asks && /^ask:[1-9][0-9]*$/.test(id) && !present.has(id); });
       if (asks) ids = keep.slice();
       if (!keep.length) return;
+      if (orphan) { refused = 'orphan ask'; return; }
+      // A fold's ids name entries only, so held asks leave by node.
+      if (fold) rangeEntries(fold).forEach(function (e) {
+        var id = e.getAttribute('data-entry');
+        if (/^ask:/.test(id) && present.has(id)) e.remove();
+      });
       if (keep.length < ids.length) {
         var lo = ids.indexOf(keep[0]);
         if (!keep.every(function (id, i) { return ids[lo + i] === id; })) { refused = 'misplaced cut'; return; }
@@ -62,13 +77,20 @@
   // rangeCut copies fold row to its entries [lo, hi), or null when row is not
   // a system fold of exactly those entries.
   function rangeCut(row, ids, lo, hi) {
-    var fold = rangeSystem(row), entries = fold ? rangeEntries(fold) : [];
-    if (entries.length !== ids.length || entries.some(function (e, i) { return e.getAttribute('data-entry') !== ids[i]; })) return null;
-    function clock(e) { var t = e.querySelector('.entry-at'); return t ? (t.textContent || '').trim() : ''; }
-    var from = lo > 0 ? clock(entries[lo]) : row.getAttribute('data-from') || '';
-    var to = hi < ids.length ? clock(entries[hi - 1]) : row.getAttribute('data-to') || '';
-    var copy = row.cloneNode(true), cf = rangeSystem(copy);
-    rangeEntries(cf).forEach(function (e, i) { if (i < lo || i >= hi) e.remove(); });
+    var fold = rangeSystem(row), members = fold ? foldMembers(fold) : [];
+    if (members.length !== ids.length || members.some(function (m, i) { return m.id !== ids[i]; })) return null;
+    var from = lo > 0 ? members[lo].clock : row.getAttribute('data-from') || '';
+    var to = hi < ids.length ? members[hi - 1].clock : row.getAttribute('data-to') || '';
+    var copy = row.cloneNode(true), cf = rangeSystem(copy), kept = members.slice(lo, hi);
+    var keep = new Set(ids.slice(lo, hi));
+    entryGroups(rangeEntries(cf)).forEach(function (group) {
+      if (!keep.has(group.id)) group.nodes.forEach(function (e) { e.remove(); });
+    });
+    if (isStub(cf)) {
+      cf.removeAttribute('data-loading');
+      foldStatus(cf);
+      writeStub(cf, kept, from, to);
+    }
     if (lo > 0) {
       Array.from(copy.children).filter(function (n) { return n.matches('.owner-input'); }).forEach(function (n) { n.remove(); });
       cf.setAttribute('data-key', 'system:' + ids[lo]);
@@ -78,7 +100,7 @@
     copy.setAttribute('data-count', hi - lo);
     copy.setAttribute('data-from', from);
     copy.setAttribute('data-to', to);
-    rangeLabel(cf, from, to);
+    rangeLabel(cf, from, to, kept);
     return copy;
   }
   // The answer's rows, in order: every complete gap's payload and the live
@@ -133,6 +155,10 @@
     if (!gap.isConnected || gap.closest('.wb-history') !== h || !lazy(gap) || rangeIdentity(gap) !== state) return;
     if (res.topic !== name || live !== null && res.incarnation !== live || typeof res.rows_html !== 'string') return;
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before');
+    // A page with more history must narrow its cursor, even if all scanned
+    // entries were hidden. Never move the gap backwards on a stale answer.
+    if (res.remaining > 0 && (!Number.isSafeInteger(res.first_seq) || !Number.isSafeInteger(res.last_seq) ||
+        res.first_seq <= 0 || res.first_seq > res.last_seq || (up ? res.first_seq >= before : res.last_seq <= after))) return;
     var tpl = document.createElement('template');
     tpl.innerHTML = res.rows_html;
     var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
@@ -154,17 +180,23 @@
     // A forced apply (input, possibly with frames withheld) flushes the
     // queued phases without waiting for a frame; without a scheduler they
     // run in order now.
+    function capture() {
+      return pageCapture(h, gap, rows, explicit && flight);
+    }
     function insert() {
-      var check = pageInsert(h, gap, up, res, rows, added);
+      var check = pageInsert(h, gap, up, res, rows, added, flight && flight.budget.saved);
       if (flight) {
         flight.applied = true;
         flight.spent = !gap.isConnected;
+        // Virtualization can serialize the inserted rows before the scroll
+        // settle. Only automatic admission latches the serialized binding.
+        if (!explicit) h._wbRangeSettled = flight.binding;
       }
       return check;
     }
     var lp = window.wsLayoutScheduler;
     if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
-      var held = pageCapture(h, gap);
+      var held = capture();
       var check = insert();
       var hold = pageSettle(held, h);
       if (hold) hold();
@@ -187,7 +219,7 @@
       lp.readPhase(function () {
         ran = true;
         if (!live()) { lp.writePhase(cancel, job); return; }
-        held = pageCapture(h, gap);
+        held = capture();
         lp.writePhase(function () {
           if (!live()) { cancel(); return; }
           var check = insert();
@@ -231,18 +263,42 @@
       if (!ran() && --left > 0) window.setTimeout(next, 0);
     })();
   }
+  // Count only the click's new visible height from page rows mounted after
+  // merging and the change to existing folds at the two gap edges.
+  function pageHeight(parent, rows) {
+    return rows.reduce(function (sum, row) {
+      if (row.parentElement !== parent) return sum;
+      var height = readyHeight(row);
+      return sum + (height === null ? row.getBoundingClientRect().height : height);
+    }, 0);
+  }
   // Hold the first row the reader saw (the gap when no row shows) in place.
   // The board's keep is one center-anchor batch that suppresses its frames
   // until it closes, so it is not opened here: held open across the phases
   // it would also span every other writer of the same flush (a swap's or a
   // reading restore's scroll) and close by undoing them. The board batch
   // opens and closes around this page's settle instead (pageSettle).
-  function pageCapture(h, gap) {
+  function pageCapture(h, gap, rows, flight) {
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement, scroller = inspect && inspect.scroller;
     var b = window.WsBoardScroll, board = !!(scroller && b && b.owns && b.owns(scroller));
-    var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
-      (inspect.visible(gap) ? gap : null);
+    // A prepended fold can gain an owner header on the next page. Keep
+    // the reader's row for this click only, measuring its current position
+    // each time. A detached handoff carries the budget but not the node.
+    var budget = flight && flight.budget, anchor = flight && flight.anchor;
+    if (!anchor || anchor.parentElement !== parent || !inspect.visible(anchor)) {
+      anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); });
+      if (flight) flight.anchor = anchor;
+    }
+    if (!anchor && inspect.visible(gap)) anchor = gap;
+    var growth;
+    if (budget && budget.left && rows.length) {
+      var edges = [gap.previousElementSibling, gap.nextElementSibling].filter(function (row) {
+        return ownsRangeRow(gap, row) && rangeSystem(row);
+      });
+      growth = { budget: budget, parent: parent, rows: rows.concat(edges), before: pageHeight(parent, edges) };
+    }
     return {
+      growth: growth,
       inspect: inspect, anchor: anchor, board: board, from: board ? scroller.scrollTop : null,
       pin: anchor ? kit.pin(anchor) : null, kept: board ? null : kit.keep(h), top: anchor && anchor.getBoundingClientRect().top
     };
@@ -264,6 +320,8 @@
   // in order equal settling one page at a time, the last hold of a shared
   // scroller winning.
   function pageSettle(held, h) {
+    var growth = held.growth;
+    if (growth) growth.budget.pixels += pageHeight(growth.parent, growth.rows) - growth.before;
     var scroller = held.inspect && held.inspect.scroller;
     if (held.board) {
       // Another writer moved the board between capture and settle (a swap
@@ -299,7 +357,7 @@
       .filter(Boolean);
     return writes.length ? function () { writes.forEach(function (write) { write(); }); } : null;
   }
-  function pageInsert(h, gap, up, res, rows, added) {
+  function pageInsert(h, gap, up, res, rows, added, saved) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
     var seam = up ? gap.nextElementSibling : gap.previousElementSibling;
     rows.forEach(function (row) {
@@ -318,6 +376,8 @@
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
       rangeCount(gap, Math.max(1, count));
     }
+    // Cache hits must contribute to this page's post-write anchor read.
+    if (saved && rows.length) restoreSystems(h, new Map(saved.folds || []));
     if (rows.length) admitted(h);
     return check;
   }
@@ -329,9 +389,14 @@
   // One row from the gap's own cursor; the page's flight stays busy until it
   // settles. A failed or outdated answer keeps the gap: never lose rows.
   function rangeProbe(name, up, cursor) {
-    return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1';
+    return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1&stubs=1';
   }
   function rangeCheck(h, gap, up, name, explicit, flight) {
+    // At the request ceiling leave the uncertain gap available for input.
+    if (flight) {
+      if (!flight.budget.left || !autoHistory()) return;
+      flight.budget.left--;
+    }
     var state = rangeIdentity(gap);
     var query = rangeProbe(name, up, rangeCursor(gap, up ? 'data-before' : 'data-after'));
     var read = flight ? flightRead(flight, query, h._wbRollingOwner) : rangeRead(query, h._wbRollingOwner);
@@ -411,7 +476,7 @@
       if (cut) seekSplit(h, gap, seq, cut);
       return locate();
     }
-    return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE, place);
+    return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE + '&stubs=1', place);
   }
   // Renderable rows the history holds below gap. A held row whose
   // authoritative copy still sits in a lazy gap is in that gap's count.
@@ -433,7 +498,7 @@
     tpl.innerHTML = typeof res.rows_html === 'string' ? res.rows_html : '';
     var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
     if (!rows) { rangeWarn(h, gap, result.reason); return null; }
-    if (!rows.some(function (row) { return ids.some(function (id) { return !!row.querySelector('[id="' + id + '"]'); }); })) return null;
+    if (!rows.some(function (row) { return ids.some(function (id) { return !!row.querySelector('[id="' + id + '"]') || !!stubTarget(row, id); }); })) return null;
     var left = rows.reduce(function (sum, row) { return sum - (+row.getAttribute('data-count') || 1); }, +gap.getAttribute('data-count') || 0);
     var up = res.remaining > 0 && res.first_seq > after + 1, down = seq + 1 < before, newer = down ? Math.max(0, left) : 0;
     if (up && down) {

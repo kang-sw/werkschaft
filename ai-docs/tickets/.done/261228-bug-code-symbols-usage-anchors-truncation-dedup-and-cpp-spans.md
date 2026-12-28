@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 6ee1ce413905c4ba
 sage-review-design-reviewed: 6ee1ce413905c4ba
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # code.symbols Usage Anchors, Truncation Dedup, Binary Disclosure, and C/C++ Span/Macro Accuracy
@@ -29,9 +30,11 @@ Under the Owner's dedicated focus-management directive for `ws/code.symbols` (`(
 
 ## Decisions
 
+- **Implementation dispatch (2026-12-28):** Deliver both phases together for `v0.57.2+` on `develop`, based on `33a77ed322d6d9f57997ede1f23e551421855c6c`. Compatibility Ledger Row **142** is reserved for this ticket and advances the next row to **143**. This supersedes the original Row 141 reservation; Rows 139–141 belong to parallel work. Keep SQLite schema version 1 and combine all C/C++ extraction changes under one `+r4` invalidation.
+
 - **(9966) Immediate `ready/` focus-managed follow-up with tool-purpose & trade-off discipline (2026-12-28):** Treat `ws/code.symbols` as a dedicated focus-managed tool and move immediately to a `ready/` follow-up ticket for the legacy C++ codebase benchmark findings, explicitly evaluating tool purpose and engineering trade-offs for each change rather than applying blind workarounds.
   - Rejected: Parking these findings in `todo/` backlog (`a`) or closing without follow-up (`c`).
-- **(9979)=ok Ticket placement, scope, and T0 compatibility (2026-12-28):** Standalone two-phase bug ticket (`todo/` -> `ready/`), stem `261228-bug-code-symbols-usage-anchors-truncation-dedup-and-cpp-spans`, Compatibility Tier **T0 Transparent** vs `v0.57.0` (`c`/`cpp` `+r2` -> `+r4` in Phase 2, zero SQLite schema version bump, additive `span_open` meta; records Compatibility Ledger Row `141` — or next free row at merge time), splitting the unrelated `ws/fs.read` CP949 JSON error-hint item out of `code.symbols` into `dogfood-followups`.
+- **(9979)=ok Ticket placement, scope, and T0 compatibility (2026-12-28):** Standalone two-phase bug ticket (`todo/` -> `ready/`), stem `261228-bug-code-symbols-usage-anchors-truncation-dedup-and-cpp-spans`, Compatibility Tier **T0 Transparent** vs `v0.57.0` (`c`/`cpp` `+r2` -> `+r4` in Phase 2, zero SQLite schema version bump, additive `span_open` meta; records Compatibility Ledger Row `142`, reserved by the implementation dispatch), splitting the unrelated `ws/fs.read` CP949 JSON error-hint item out of `code.symbols` into `dogfood-followups`.
 - **(9980)=ok Phase 1 query, truncation-dedup, and explicit-binary disclosure (zero parser reparse) (2026-12-28):**
   1. *Anchored / leading-whitespace usage patterns:* skip leading spaces/tabs inside each line match before picking the AST classify byte (`usage_classify.go:108,220`); for a fully anchored simple literal or literal alternation (`^X$` / `^(A|B)$`) on Group B usage kinds (`possible_call`, `ref`, `type_ref`, `import`), line-scan using the existing literal/git prefilter and retain rows whose classified callee/identifier matches `X` (zero extra V3 syscalls); for any other anchored usage pattern returning 0 rows, emit a diagnostic note explaining that usage kinds match source lines rather than symbol names (and document this in the `pattern` parameter schema).
   2. *Truncation dedup & disclosure:* collect matched AST `(path, start_line)` pairs for truncated files in the pager (bounded by `RowCap`, memory-only) and pass them as an exclude set to `SearchText` (`mcp/fs_symbol_search.go:240`) so truncated files do not emit duplicate `confirmed` + `text` rows or inflate `counts.text`; enrich the truncation note (`index.go:75-85`) to list up to 3 visible relative truncated file paths and state the actual bound (`20,000 symbols or nesting/node bound`).
@@ -70,7 +73,7 @@ Under the Owner's dedicated focus-management directive for `ws/code.symbols` (`(
   - Baseline is tagged `v0.57.0` (`c`/`cpp` at `+r2` in `store.go:46-47`; `+r3` exists only on unreleased `develop` per Row `138`).
   - Phase 2 bumps `c` and `cpp` parser revisions to `+r4` once (covering both #2 and #4) adds additive `span_open` metadata on gap-scanner open spans, and only ever shortens `End` on error-recovered function rows (10014).
   - Zero SQLite `storeSchemaVersion` bump (`store.go:278-279` refuses newer schema versions). `blobs` is keyed by `(blob_oid, parser_version)` (`store.go:93-103`) with `ON CONFLICT DO NOTHING` (`:335-336`); older daemons treat mismatched revisions cleanly as a remap/cache miss in the regenerable `code-index.sqlite` cache without data corruption.
-  - Record a Compatibility Ledger row in `ai-docs/manuals/release-compatibility.md` (reserved Row `141` — adjust to next free row at merge time if another change lands first).
+  - Record a Compatibility Ledger row in `ai-docs/manuals/release-compatibility.md` (reserved Row `142`; Rows `139`–`141` are reserved by parallel work).
 - Convention: `ai-docs/manuals/performance.md` — Preserve AhnLab V3 syscall budgets:
   - Phase 1 adds zero extra disk I/O for anchored usage matching and truncation dedup, and performs at most one 8,000-byte guarded open strictly on explicit single-file non-indexable targets.
   - Phase 2 bundles both C/C++ extractor fixes under a **single** `c`/`cpp` `+r4` revision bump so existing C/C++ caches incur at most one reparse.
@@ -144,6 +147,16 @@ Under the Owner's dedicated focus-management directive for `ws/code.symbols` (`(
   - Denied and unreadable explicit files: no binary note, no disclosure of the denied path, no `complete:` on a visible read error.
 - `TestToolsGeneratedFreshness`, `TestToolsGoldenParity`, and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` after the `pattern` description changes.
 
+### Result (adf84afa67) - 2026-12-28
+
+- Landed anchored/indented usage matching, Group B exact-name filtering before kind dedup, unchanged Group C line matching, total-count zero-hit diagnostics, and regenerated schema/golden/return-document surfaces.
+- Landed bounded, request-owned truncated-file line exclusions across both pager paths and mixed usage rows, applied before text counts/paging. Truncation notes show the bound before up to three visible display paths; overflow names none.
+- Landed guarded explicit-file binary disclosure (one extra open, at most 8,000 bytes), suppression of all completeness variants for binary/read errors, and accurate extension-exclusion guidance. Directory scans gain no file I/O.
+- Integrated verification: `go test -count=1 ./internal/wscodeindex/...` passed (291 top-level passes, one Git reftable capability skip); `go test -count=1 ./internal/mcp/...` passed (3,848 top-level passes, 11 existing platform/opt-in skips). Required focused usage, dedup, binary, paging and scope tests pass.
+- `go generate ./internal/mcp`, package-asset generation and `--check`, tool freshness/golden/return-shape/schema-cap checks and both catalog TypeScript syntax checks passed (31 surface tests, zero skips). The intended pattern-description change required refreshing only two code.symbols return-document hashes. Initial missing generated embedded assets were repaired before recompiling; the full MCP rerun passed. `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed.
+- Shared final review: four fresh read-only large lenses covered `33a77ed322d6d9f57997ede1f23e551421855c6c..86707d5ebe822835281e6d9091e62dd0c8e88cb4`, with zero Critical/Important findings. A stale shipped-guide minor was corrected with its manifest; fresh targeted fit review cleared `86707d5ebe..adf84afa67` and recorded a clean cumulative receipt through `adf84afa6731d84bc268353607b88d6bfacef679`. All findings artifacts were inspected; no escalation signal.
+- Compatibility reservation is **Row 142**, **Next 143**, for both phases together on `v0.57.2+` develop. Rows 139–141 remain reserved for parallel work. No schema-version or argument/reply-shape change.
+
 ### Phase 2: C/C++ gap-scanner preprocessor stack, `span_open`, error-recovered function clamp, class-body macro filter, and single `+r4` bump
 
 **Goal:** Eliminate preprocessor `#if/#else` brace-split span overruns, clamp overrunning error-recovered function spans when that is certain, and remove class-body type-less macro phantom definitions in C/C++ using general language rules under a single T0 `c`/`cpp` `+r4` parser-revision bump.
@@ -184,10 +197,21 @@ Under the Owner's dedicated focus-management directive for `ws/code.symbols` (`(
 3. **Single `c`/`cpp` `+r4` revision bump & T0 compatibility verification (`agents-plugin-tool/internal/wscodeindex/store.go`, `ai-docs/manuals/release-compatibility.md`):**
    - Bump `cpp` and `c` `parserRevisions` to `+r4` once (`store.go:58-59`), keeping `storeSchemaVersion = 1` unchanged, and update the `c+r3`/`cpp+r3` pins in `TestStoreParserVersionCppRevision` (`extract_cpp_test.go:419-425`).
    - Add a migration/mixed-revision store test (modeled on `TestStoreTruncatedColumnMigration`) seeding a `v0.57.0`-era `+r2` store row and verifying clean re-extraction to `+r4` with zero errors and no data corruption.
-   - Record the T0 Compatibility Ledger row in `ai-docs/manuals/release-compatibility.md` (reserved Row `141` or next free row at merge time). State that a shorter function span can also surface same-name candidates the gap scanner used to drop inside it (`extract_cpp_gap.go:484`).
+   - Record the T0 Compatibility Ledger row in `ai-docs/manuals/release-compatibility.md` (reserved Row `142`). State that a shorter function span can also surface same-name candidates the gap scanner used to drop inside it (`extract_cpp_gap.go:484`).
 
 **Verification:**
 - `go test ./internal/wscodeindex/... ./internal/mcp/...`
 - Verify `extract_cpp_test.go` (updated split-span test + new `#ifndef/#else` brace-split, `span_open`, function clamp and its bail-outs, class-body macro filter, constructor-with-export-macro, `STDMETHOD`, `RET_MACRO`, and `+r2 -> +r4` store migration tests) all pass.
 - Add an `internal/mcp` assertion that `span_open` renders in text and JSON output through `fsSymbolMetaTags` (`fs_symbol_format.go:373`).
 - Confirm `ai-docs/manuals/release-compatibility.md` records the T0 row accurately against tagged `v0.57.0` (`+r2`).
+
+### Result (adf84afa67) - 2026-12-28
+
+- Landed one conditional-directive state machine with first-branch depth semantics and suspended pending spans, plus additive `span_open` metadata. Corrected all five approved pinned spans. Overlay runs against the prior scanner demonstrated failures for shared-close, nested-conditional and else-if fixtures before the fix; brace-neutral and separately closed branches remain correct.
+- Landed the error-recovered function clamp using the trusted whole-span override and a four-source-length per-file scan budget. Clean functions perform no lexical scan; uncertain header/body/literal/conditional/brace cases retain the parser span. Type spans and the two approved narrow wrong-clamp cases remain documented limits. Template overruns and direct helper bail-outs are covered; the broken-function and macro fixtures fail against the old implementation.
+- Landed the general clean-class type-less macro filter preserving constructors, destructors, operators, STDMETHOD and typed return macros. Existing recovery behavior in classes with garbled headers remains unchanged.
+- Bumped `c` and `cpp` once from unreleased `+r3` to **`+r4`**, with **schema version 1** unchanged. Migration tests cover both languages from tagged v0.57.0-era `+r2`, cold/warm extraction, an intervening old writer, retained immutable old rows, integrity and FTS checks.
+- Verification shared with Phase 1: complete index and MCP suites passed. `go test -race -count=1 ./internal/wscodeindex/...` passed (291 passes, one Git reftable capability skip); affected MCP race selector `^(TestFSSymbol.*|TestCodeSymbols.*|TestFSGrepSchema.*)$` passed (90 passes, zero skips), including a final rerun after preparing embedded assets. Linux `go vet ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./...` passed. No Go/test warnings; remote transport emitted its existing SSH key-exchange advisory. Heavy jobs used the configured remote non-exclusive profile; no local builds/suites or live-daemon access.
+- Verification receipts: full correctness `barneuphemismmolluskwhooping`, fit `buddypasscodenurserycause`, test `navigatordeodorizebaritonegong`, performance `stratushunchbackendangerstriving` at `86707d5ebe`; targeted documentation closure `outletworseningsilencereleven` at final candidate `adf84afa67`. All are independent same-daemon read-only large reviewers and clean, with zero Critical/Important. No production code changed after full review.
+- Minor follow-up from test review: filtered class macros retain pre-existing definition-site suppression in usage classification (`usage_classify.go`, `cppDefinition`); deciding whether to emit possible-call rows is outside this ticket. Zone/raw-text searches remain available. No additional edge-case round was needed.
+- Compatibility Ledger **Row 142 / Next 143** records the T0 direction analysis, shared `+r4` invalidation and remaining limitations. Both phases are delivered together. Package assets and manifest checks pass after the guide synchronization. No dogfood surprises remain.

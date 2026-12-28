@@ -364,8 +364,10 @@
           return r.start >= cut.end ? Object.assign({}, r, { start: r.start - (cut.end - cut.start), end: r.end - (cut.end - cut.start) }) : r;
         });
       });
-      return Object.assign({}, d, { boardIncarnation: boardIncarnation, text: text, capsules: ranges, selections: [], answers: {}, chips: [], bmentions: [], closeRequests: [] });
+      return Object.assign({}, d, { boardIncarnation: boardIncarnation, text: text, capsules: ranges, selections: [], answers: {}, chips: [], bmentions: [], closeRequests: [], stagedActions: [] });
     }
+    // An action needs the board it was staged on. A draft naming none has no claim.
+    if (d && d.stagedActions && typeof d.boardIncarnation !== "string") return Object.assign({}, d, { stagedActions: [] });
     return d;
   }
   // Foreign attachments restore under fresh marker numbers.
@@ -445,6 +447,11 @@
       if (cchips && !closeRequests.length && validCloseRequests(d.closeRequests).length) {
         closeRequests = validCloseRequests(d.closeRequests);
         recomputeVoiceInput({ skipRender: true, skipDraft: true });
+        renderChips();
+      }
+      var staged = cchips && !stagedActions.length ? validStagedActions(d.stagedActions) : [];
+      if (staged.length) {
+        stagedActions = staged;
         renderChips();
       }
       if (cchips && !bmentions.length && validMentions(d.bmentions).length) {

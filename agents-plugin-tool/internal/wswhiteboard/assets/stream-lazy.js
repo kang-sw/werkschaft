@@ -299,6 +299,7 @@
     var have = new Set(record.rows || []);
     (record.evicted || []).forEach(function (n) { have.add(n.key); });
     return Object.assign({}, record, { shown: record.shown || prev.shown, rows: union(prev.rows, record.rows), entries: union(prev.entries, record.entries),
+      entryCount: Math.max(prev.entryCount || 0, record.entryCount),
       loaded: union(prev.loaded, record.loaded), order: union(prev.order, record.order), evicted: (record.evicted || []).concat((prev.evicted || []).filter(function (r) {
         return !have.has(r.key);
       })), folds: Array.from(folds) });

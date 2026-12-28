@@ -113,7 +113,7 @@ func normalizeCron(e Entry) (Entry, error) {
 		return Entry{}, err
 	}
 	if e.Interrupt || e.Command != nil || len(e.Chips) > 0 || len(e.Topics) > 0 || len(e.Mentions) > 0 ||
-		len(e.CloseRequests) > 0 || len(e.Picks) > 0 || len(e.Consoles) > 0 || len(e.Images) > 0 {
+		len(e.CloseRequests) > 0 || len(e.StagedActions) > 0 || len(e.Picks) > 0 || len(e.Consoles) > 0 || len(e.Images) > 0 {
 		return Entry{}, fmt.Errorf("%w: a scheduled prompt carries text alone", ErrInvalid)
 	}
 	out := Entry{SchemaVersion: SchemaVersion, SentAt: e.SentAt, UTCOffsetMinutes: e.UTCOffsetMinutes, Steer: e.Steer, Cron: &mark}

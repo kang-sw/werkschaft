@@ -1,0 +1,1028 @@
+{
+  "chapter": "2-5",
+  "sourceUnit": "seconds from original Daniel take",
+  "timelineUnit": "milliseconds from video start",
+  "timeScale": 1.0,
+  "words": [
+    {
+      "step": 66,
+      "text": "And",
+      "spoken": "And",
+      "sourceStart": 0,
+      "sourceEnd": 0.16,
+      "startMs": 262105,
+      "endMs": 262193,
+      "measuredOnsetMs": 72
+    },
+    {
+      "step": 66,
+      "text": "there’s",
+      "spoken": "there’s",
+      "sourceStart": 0.2,
+      "sourceEnd": 0.4,
+      "startMs": 262233,
+      "endMs": 262433
+    },
+    {
+      "step": 66,
+      "text": "much",
+      "spoken": "much",
+      "sourceStart": 0.56,
+      "sourceEnd": 0.8,
+      "startMs": 262593,
+      "endMs": 262833
+    },
+    {
+      "step": 66,
+      "text": "more",
+      "spoken": "more",
+      "sourceStart": 0.88,
+      "sourceEnd": 1.04,
+      "startMs": 262913,
+      "endMs": 263073
+    },
+    {
+      "step": 66,
+      "text": "inside—",
+      "spoken": "inside",
+      "sourceStart": 1.32,
+      "sourceEnd": 1.6,
+      "startMs": 263353,
+      "endMs": 263633
+    },
+    {
+      "step": 67,
+      "text": "ticket",
+      "spoken": "ticket",
+      "sourceStart": 2.293,
+      "sourceEnd": 2.4,
+      "startMs": 264326,
+      "endMs": 264433
+    },
+    {
+      "step": 67,
+      "text": "maps,",
+      "spoken": "maps,",
+      "sourceStart": 2.48,
+      "sourceEnd": 2.96,
+      "startMs": 264513,
+      "endMs": 264993
+    },
+    {
+      "step": 67,
+      "text": "commit",
+      "spoken": "commit",
+      "sourceStart": 3.04,
+      "sourceEnd": 3.28,
+      "startMs": 265073,
+      "endMs": 265313
+    },
+    {
+      "step": 67,
+      "text": "graphs,",
+      "spoken": "graphs,",
+      "sourceStart": 3.36,
+      "sourceEnd": 4.08,
+      "startMs": 265393,
+      "endMs": 266113
+    },
+    {
+      "step": 68,
+      "text": "live",
+      "spoken": "live",
+      "sourceStart": 4.16,
+      "sourceEnd": 4.48,
+      "startMs": 266193,
+      "endMs": 266513
+    },
+    {
+      "step": 68,
+      "text": "file",
+      "spoken": "file",
+      "sourceStart": 4.56,
+      "sourceEnd": 4.8,
+      "startMs": 266593,
+      "endMs": 266833
+    },
+    {
+      "step": 68,
+      "text": "previews,",
+      "spoken": "previews,",
+      "sourceStart": 4.88,
+      "sourceEnd": 5.6,
+      "startMs": 266913,
+      "endMs": 267633
+    },
+    {
+      "step": 68,
+      "text": "lock",
+      "spoken": "lock",
+      "sourceStart": 5.68,
+      "sourceEnd": 5.92,
+      "startMs": 267713,
+      "endMs": 267953
+    },
+    {
+      "step": 68,
+      "text": "timelines,",
+      "spoken": "timelines,",
+      "sourceStart": 6,
+      "sourceEnd": 6.8,
+      "startMs": 268033,
+      "endMs": 268833
+    },
+    {
+      "step": 69,
+      "text": "trackers,",
+      "spoken": "trackers,",
+      "sourceStart": 6.96,
+      "sourceEnd": 7.6,
+      "startMs": 268993,
+      "endMs": 269633
+    },
+    {
+      "step": 69,
+      "text": "wikis,",
+      "spoken": "wikis,",
+      "sourceStart": 7.68,
+      "sourceEnd": 8.32,
+      "startMs": 269713,
+      "endMs": 270353
+    },
+    {
+      "step": 69,
+      "text": "terminals,",
+      "spoken": "terminals,",
+      "sourceStart": 8.44,
+      "sourceEnd": 9.04,
+      "startMs": 270473,
+      "endMs": 271073
+    },
+    {
+      "step": 69,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 9.12,
+      "sourceEnd": 9.2,
+      "startMs": 271153,
+      "endMs": 271233
+    },
+    {
+      "step": 69,
+      "text": "more.",
+      "spoken": "more.",
+      "sourceStart": 9.36,
+      "sourceEnd": 9.92,
+      "startMs": 271393,
+      "endMs": 271953
+    },
+    {
+      "step": 70,
+      "text": "You",
+      "spoken": "You",
+      "sourceStart": 10.16,
+      "sourceEnd": 10.2,
+      "startMs": 272193,
+      "endMs": 272233
+    },
+    {
+      "step": 70,
+      "text": "don’t",
+      "spoken": "don’t",
+      "sourceStart": 10.24,
+      "sourceEnd": 10.4,
+      "startMs": 272273,
+      "endMs": 272433
+    },
+    {
+      "step": 70,
+      "text": "need",
+      "spoken": "need",
+      "sourceStart": 10.48,
+      "sourceEnd": 10.56,
+      "startMs": 272513,
+      "endMs": 272593
+    },
+    {
+      "step": 70,
+      "text": "to",
+      "spoken": "to",
+      "sourceStart": 10.64,
+      "sourceEnd": 10.72,
+      "startMs": 272673,
+      "endMs": 272753
+    },
+    {
+      "step": 70,
+      "text": "memorize",
+      "spoken": "memorize",
+      "sourceStart": 10.8,
+      "sourceEnd": 11.28,
+      "startMs": 272833,
+      "endMs": 273313
+    },
+    {
+      "step": 70,
+      "text": "menus",
+      "spoken": "menus",
+      "sourceStart": 11.36,
+      "sourceEnd": 11.84,
+      "startMs": 273393,
+      "endMs": 273873
+    },
+    {
+      "step": 70,
+      "text": "or",
+      "spoken": "or",
+      "sourceStart": 11.88,
+      "sourceEnd": 11.92,
+      "startMs": 273913,
+      "endMs": 273953
+    },
+    {
+      "step": 70,
+      "text": "config",
+      "spoken": "config",
+      "sourceStart": 12.08,
+      "sourceEnd": 12.48,
+      "startMs": 274113,
+      "endMs": 274513
+    },
+    {
+      "step": 70,
+      "text": "files.",
+      "spoken": "files.",
+      "sourceStart": 12.56,
+      "sourceEnd": 13.12,
+      "startMs": 274593,
+      "endMs": 275153
+    },
+    {
+      "step": 71,
+      "text": "The",
+      "spoken": "The",
+      "sourceStart": 13.52,
+      "sourceEnd": 13.6,
+      "startMs": 275553,
+      "endMs": 275633
+    },
+    {
+      "step": 71,
+      "text": "agent",
+      "spoken": "agent",
+      "sourceStart": 13.68,
+      "sourceEnd": 14.08,
+      "startMs": 275713,
+      "endMs": 276113
+    },
+    {
+      "step": 71,
+      "text": "knows",
+      "spoken": "knows",
+      "sourceStart": 14.16,
+      "sourceEnd": 14.36,
+      "startMs": 276193,
+      "endMs": 276393
+    },
+    {
+      "step": 71,
+      "text": "Werkschaft",
+      "spoken": "Workshaft",
+      "sourceStart": 14.4,
+      "sourceEnd": 15.04,
+      "startMs": 276433,
+      "endMs": 277073
+    },
+    {
+      "step": 71,
+      "text": "best—just",
+      "spoken": "best just",
+      "sourceStart": 15.12,
+      "sourceEnd": 16.16,
+      "startMs": 277153,
+      "endMs": 278193
+    },
+    {
+      "step": 71,
+      "text": "ask:",
+      "spoken": "ask:",
+      "sourceStart": 16.24,
+      "sourceEnd": 16.64,
+      "startMs": 278273,
+      "endMs": 278673
+    },
+    {
+      "step": 72,
+      "text": "‘Make",
+      "spoken": "‘Make",
+      "sourceStart": 17.04,
+      "sourceEnd": 17.28,
+      "startMs": 279125,
+      "endMs": 279361,
+      "measuredOnsetMs": 17092
+    },
+    {
+      "step": 72,
+      "text": "review",
+      "spoken": "review",
+      "sourceStart": 17.48,
+      "sourceEnd": 17.68,
+      "startMs": 279361,
+      "endMs": 279733,
+      "measuredOnsetMs": 17328
+    },
+    {
+      "step": 72,
+      "text": "lighter",
+      "spoken": "lighter",
+      "sourceStart": 17.76,
+      "sourceEnd": 18.08,
+      "startMs": 279733,
+      "endMs": 280127,
+      "measuredOnsetMs": 17700
+    },
+    {
+      "step": 72,
+      "text": "for",
+      "spoken": "for",
+      "sourceStart": 18.16,
+      "sourceEnd": 18.24,
+      "startMs": 280127,
+      "endMs": 280353,
+      "measuredOnsetMs": 18094
+    },
+    {
+      "step": 72,
+      "text": "docs,",
+      "spoken": "docs,",
+      "sourceStart": 18.32,
+      "sourceEnd": 18.8,
+      "startMs": 280353,
+      "endMs": 280842,
+      "measuredOnsetMs": 18320
+    },
+    {
+      "step": 72,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 19.04,
+      "sourceEnd": 19.12,
+      "startMs": 281113,
+      "endMs": 281195,
+      "measuredOnsetMs": 19080
+    },
+    {
+      "step": 72,
+      "text": "show",
+      "spoken": "show",
+      "sourceStart": 19.28,
+      "sourceEnd": 19.36,
+      "startMs": 281195,
+      "endMs": 281448,
+      "measuredOnsetMs": 19162
+    },
+    {
+      "step": 72,
+      "text": "me",
+      "spoken": "me",
+      "sourceStart": 19.44,
+      "sourceEnd": 19.52,
+      "startMs": 281448,
+      "endMs": 281569,
+      "measuredOnsetMs": 19415
+    },
+    {
+      "step": 72,
+      "text": "what",
+      "spoken": "what",
+      "sourceStart": 19.6,
+      "sourceEnd": 19.68,
+      "startMs": 281569,
+      "endMs": 281713,
+      "measuredOnsetMs": 19536
+    },
+    {
+      "step": 72,
+      "text": "else",
+      "spoken": "else",
+      "sourceStart": 19.8,
+      "sourceEnd": 19.92,
+      "startMs": 281713,
+      "endMs": 281985,
+      "measuredOnsetMs": 19680
+    },
+    {
+      "step": 72,
+      "text": "I",
+      "spoken": "I",
+      "sourceStart": 19.96,
+      "sourceEnd": 20,
+      "startMs": 281985,
+      "endMs": 282095,
+      "measuredOnsetMs": 19952
+    },
+    {
+      "step": 72,
+      "text": "can",
+      "spoken": "can",
+      "sourceStart": 20.08,
+      "sourceEnd": 20.24,
+      "startMs": 282121,
+      "endMs": 282281,
+      "measuredOnsetMs": 20088
+    },
+    {
+      "step": 72,
+      "text": "tune.’",
+      "spoken": "tune.’",
+      "sourceStart": 20.32,
+      "sourceEnd": 20.747,
+      "startMs": 282281,
+      "endMs": 282813,
+      "measuredOnsetMs": 20248
+    },
+    {
+      "step": 73,
+      "text": "Compaction,",
+      "spoken": "Compaction,",
+      "sourceStart": 21.76,
+      "sourceEnd": 22.56,
+      "startMs": 284915,
+      "endMs": 285793,
+      "measuredOnsetMs": 21682
+    },
+    {
+      "step": 73,
+      "text": "routing,",
+      "spoken": "routing,",
+      "sourceStart": 22.64,
+      "sourceEnd": 23.36,
+      "startMs": 285873,
+      "endMs": 286593
+    },
+    {
+      "step": 73,
+      "text": "notes,",
+      "spoken": "notes,",
+      "sourceStart": 23.6,
+      "sourceEnd": 24.08,
+      "startMs": 286833,
+      "endMs": 287313
+    },
+    {
+      "step": 73,
+      "text": "follow-ups—the",
+      "spoken": "follow-ups the",
+      "sourceStart": 24.2,
+      "sourceEnd": 25.2,
+      "startMs": 287433,
+      "endMs": 288433
+    },
+    {
+      "step": 73,
+      "text": "cockpit",
+      "spoken": "cockpit",
+      "sourceStart": 25.32,
+      "sourceEnd": 25.6,
+      "startMs": 288553,
+      "endMs": 288833
+    },
+    {
+      "step": 73,
+      "text": "handles",
+      "spoken": "handles",
+      "sourceStart": 25.68,
+      "sourceEnd": 26.08,
+      "startMs": 288913,
+      "endMs": 289313
+    },
+    {
+      "step": 73,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 26.12,
+      "sourceEnd": 26.16,
+      "startMs": 289353,
+      "endMs": 289393
+    },
+    {
+      "step": 73,
+      "text": "routine.",
+      "spoken": "routine.",
+      "sourceStart": 26.44,
+      "sourceEnd": 26.8,
+      "startMs": 289673,
+      "endMs": 290033
+    },
+    {
+      "step": 74,
+      "text": "You",
+      "spoken": "You",
+      "sourceStart": 27.28,
+      "sourceEnd": 27.44,
+      "startMs": 290456,
+      "endMs": 290673,
+      "measuredOnsetMs": 27223
+    },
+    {
+      "step": 74,
+      "text": "stay",
+      "spoken": "stay",
+      "sourceStart": 27.52,
+      "sourceEnd": 27.84,
+      "startMs": 290753,
+      "endMs": 291073
+    },
+    {
+      "step": 74,
+      "text": "on",
+      "spoken": "on",
+      "sourceStart": 27.92,
+      "sourceEnd": 28,
+      "startMs": 291153,
+      "endMs": 291233
+    },
+    {
+      "step": 74,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 28.08,
+      "sourceEnd": 28.16,
+      "startMs": 291313,
+      "endMs": 291393
+    },
+    {
+      "step": 74,
+      "text": "actual",
+      "spoken": "actual",
+      "sourceStart": 28.32,
+      "sourceEnd": 28.8,
+      "startMs": 291553,
+      "endMs": 292033
+    },
+    {
+      "step": 74,
+      "text": "work.",
+      "spoken": "work.",
+      "sourceStart": 28.88,
+      "sourceEnd": 29.36,
+      "startMs": 292113,
+      "endMs": 292593
+    },
+    {
+      "step": 75,
+      "text": "Werkschaft.",
+      "spoken": "Workshaft.",
+      "sourceStart": 29.84,
+      "sourceEnd": 30.72,
+      "startMs": 293073,
+      "endMs": 293953
+    },
+    {
+      "step": 75,
+      "text": "A",
+      "spoken": "A",
+      "sourceStart": 30.88,
+      "sourceEnd": 30.96,
+      "startMs": 294113,
+      "endMs": 294193
+    },
+    {
+      "step": 75,
+      "text": "local-first,",
+      "spoken": "local first,",
+      "sourceStart": 31.04,
+      "sourceEnd": 31.92,
+      "startMs": 294273,
+      "endMs": 295153
+    },
+    {
+      "step": 75,
+      "text": "multi-agent",
+      "spoken": "multi-agent",
+      "sourceStart": 32,
+      "sourceEnd": 32.64,
+      "startMs": 295233,
+      "endMs": 295873
+    },
+    {
+      "step": 75,
+      "text": "cockpit",
+      "spoken": "cockpit",
+      "sourceStart": 32.72,
+      "sourceEnd": 33.2,
+      "startMs": 295953,
+      "endMs": 296433
+    },
+    {
+      "step": 75,
+      "text": "for",
+      "spoken": "for",
+      "sourceStart": 33.36,
+      "sourceEnd": 33.44,
+      "startMs": 296593,
+      "endMs": 296673
+    },
+    {
+      "step": 75,
+      "text": "working",
+      "spoken": "working",
+      "sourceStart": 33.6,
+      "sourceEnd": 33.92,
+      "startMs": 296833,
+      "endMs": 297153
+    },
+    {
+      "step": 75,
+      "text": "software",
+      "spoken": "software",
+      "sourceStart": 34,
+      "sourceEnd": 34.4,
+      "startMs": 297233,
+      "endMs": 297633
+    },
+    {
+      "step": 75,
+      "text": "engineers.",
+      "spoken": "engineers.",
+      "sourceStart": 34.48,
+      "sourceEnd": 35.44,
+      "startMs": 297713,
+      "endMs": 298593
+    }
+  ],
+  "sourceWords": [
+    {
+      "text": "And",
+      "start": 0,
+      "end": 0.16
+    },
+    {
+      "text": "there’s",
+      "start": 0.2,
+      "end": 0.4
+    },
+    {
+      "text": "much",
+      "start": 0.56,
+      "end": 0.8
+    },
+    {
+      "text": "more",
+      "start": 0.88,
+      "end": 1.04
+    },
+    {
+      "text": "inside",
+      "start": 1.32,
+      "end": 1.6
+    },
+    {
+      "text": "ticket",
+      "start": 2.293,
+      "end": 2.4
+    },
+    {
+      "text": "maps,",
+      "start": 2.48,
+      "end": 2.96
+    },
+    {
+      "text": "commit",
+      "start": 3.04,
+      "end": 3.28
+    },
+    {
+      "text": "graphs,",
+      "start": 3.36,
+      "end": 4.08
+    },
+    {
+      "text": "live",
+      "start": 4.16,
+      "end": 4.48
+    },
+    {
+      "text": "file",
+      "start": 4.56,
+      "end": 4.8
+    },
+    {
+      "text": "previews,",
+      "start": 4.88,
+      "end": 5.6
+    },
+    {
+      "text": "lock",
+      "start": 5.68,
+      "end": 5.92
+    },
+    {
+      "text": "timelines,",
+      "start": 6,
+      "end": 6.8
+    },
+    {
+      "text": "trackers,",
+      "start": 6.96,
+      "end": 7.6
+    },
+    {
+      "text": "wikis,",
+      "start": 7.68,
+      "end": 8.32
+    },
+    {
+      "text": "terminals,",
+      "start": 8.44,
+      "end": 9.04
+    },
+    {
+      "text": "and",
+      "start": 9.12,
+      "end": 9.2
+    },
+    {
+      "text": "more.",
+      "start": 9.36,
+      "end": 9.92
+    },
+    {
+      "text": "You",
+      "start": 10.16,
+      "end": 10.2
+    },
+    {
+      "text": "don’t",
+      "start": 10.24,
+      "end": 10.4
+    },
+    {
+      "text": "need",
+      "start": 10.48,
+      "end": 10.56
+    },
+    {
+      "text": "to",
+      "start": 10.64,
+      "end": 10.72
+    },
+    {
+      "text": "memorize",
+      "start": 10.8,
+      "end": 11.28
+    },
+    {
+      "text": "menus",
+      "start": 11.36,
+      "end": 11.84
+    },
+    {
+      "text": "or",
+      "start": 11.88,
+      "end": 11.92
+    },
+    {
+      "text": "config",
+      "start": 12.08,
+      "end": 12.48
+    },
+    {
+      "text": "files.",
+      "start": 12.56,
+      "end": 13.12
+    },
+    {
+      "text": "The",
+      "start": 13.52,
+      "end": 13.6
+    },
+    {
+      "text": "agent",
+      "start": 13.68,
+      "end": 14.08
+    },
+    {
+      "text": "knows",
+      "start": 14.16,
+      "end": 14.36
+    },
+    {
+      "text": "Workshaft",
+      "start": 14.4,
+      "end": 15.04
+    },
+    {
+      "text": "best",
+      "start": 15.12,
+      "end": 15.52
+    },
+    {
+      "text": "just",
+      "start": 16,
+      "end": 16.16
+    },
+    {
+      "text": "ask:",
+      "start": 16.24,
+      "end": 16.64
+    },
+    {
+      "text": "‘Make",
+      "start": 17.04,
+      "end": 17.28
+    },
+    {
+      "text": "review",
+      "start": 17.48,
+      "end": 17.68
+    },
+    {
+      "text": "lighter",
+      "start": 17.76,
+      "end": 18.08
+    },
+    {
+      "text": "for",
+      "start": 18.16,
+      "end": 18.24
+    },
+    {
+      "text": "docs,",
+      "start": 18.32,
+      "end": 18.8
+    },
+    {
+      "text": "and",
+      "start": 19.04,
+      "end": 19.12
+    },
+    {
+      "text": "show",
+      "start": 19.28,
+      "end": 19.36
+    },
+    {
+      "text": "me",
+      "start": 19.44,
+      "end": 19.52
+    },
+    {
+      "text": "what",
+      "start": 19.6,
+      "end": 19.68
+    },
+    {
+      "text": "else",
+      "start": 19.8,
+      "end": 19.92
+    },
+    {
+      "text": "I",
+      "start": 19.96,
+      "end": 20
+    },
+    {
+      "text": "can",
+      "start": 20.08,
+      "end": 20.24
+    },
+    {
+      "text": "tune.’",
+      "start": 20.32,
+      "end": 20.747
+    },
+    {
+      "text": "Compaction,",
+      "start": 21.76,
+      "end": 22.56
+    },
+    {
+      "text": "routing,",
+      "start": 22.64,
+      "end": 23.36
+    },
+    {
+      "text": "notes,",
+      "start": 23.6,
+      "end": 24.08
+    },
+    {
+      "text": "follow-ups",
+      "start": 24.2,
+      "end": 24.64
+    },
+    {
+      "text": "the",
+      "start": 25.147,
+      "end": 25.2
+    },
+    {
+      "text": "cockpit",
+      "start": 25.32,
+      "end": 25.6
+    },
+    {
+      "text": "handles",
+      "start": 25.68,
+      "end": 26.08
+    },
+    {
+      "text": "the",
+      "start": 26.12,
+      "end": 26.16
+    },
+    {
+      "text": "routine.",
+      "start": 26.44,
+      "end": 26.8
+    },
+    {
+      "text": "You",
+      "start": 27.28,
+      "end": 27.44
+    },
+    {
+      "text": "stay",
+      "start": 27.52,
+      "end": 27.84
+    },
+    {
+      "text": "on",
+      "start": 27.92,
+      "end": 28
+    },
+    {
+      "text": "the",
+      "start": 28.08,
+      "end": 28.16
+    },
+    {
+      "text": "actual",
+      "start": 28.32,
+      "end": 28.8
+    },
+    {
+      "text": "work.",
+      "start": 28.88,
+      "end": 29.36
+    },
+    {
+      "text": "Workshaft.",
+      "start": 29.84,
+      "end": 30.72
+    },
+    {
+      "text": "A",
+      "start": 30.88,
+      "end": 30.96
+    },
+    {
+      "text": "local",
+      "start": 31.04,
+      "end": 31.28
+    },
+    {
+      "text": "first,",
+      "start": 31.36,
+      "end": 31.92
+    },
+    {
+      "text": "multi-agent",
+      "start": 32,
+      "end": 32.64
+    },
+    {
+      "text": "cockpit",
+      "start": 32.72,
+      "end": 33.2
+    },
+    {
+      "text": "for",
+      "start": 33.36,
+      "end": 33.44
+    },
+    {
+      "text": "working",
+      "start": 33.6,
+      "end": 33.92
+    },
+    {
+      "text": "software",
+      "start": 34,
+      "end": 34.4
+    },
+    {
+      "text": "engineers.",
+      "start": 34.48,
+      "end": 35.44
+    }
+  ],
+  "pauseEdits": [
+    {
+      "sourceSeconds": 21.2,
+      "addedSamples": 57600,
+      "peakDbfs": -86.09
+    }
+  ]
+}

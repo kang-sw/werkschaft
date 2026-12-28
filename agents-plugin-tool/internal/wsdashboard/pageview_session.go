@@ -348,6 +348,7 @@ func buildSessionView(in pageInputs) SessionView {
 		Mermaid:           in.Page.Board.Mermaid,
 		Math:              in.Page.Board.Math,
 	}
+	v.StagedActionFailures = in.Page.StagedActionFailures
 	if v.WhiteboardCapable {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev
 	}

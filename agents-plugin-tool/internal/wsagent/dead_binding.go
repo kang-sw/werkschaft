@@ -493,6 +493,7 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 	snapshot.restoreReported()
 	notify := snapshot.prepareDeadBindingNotice(refusal)
 	now := r.opts.Now()
+	staged := rec.undeliveredStagedIDs()
 	closeDeadRecord(&rec, now, refusal)
 	r.rememberDeadBinding(rec, binding.root, binding.cwd, refusal, false)
 	if rec.HolderID == "" {
@@ -518,6 +519,7 @@ func (r *Runner) closeDeadAtStart(rec Record, refusal *admissionRefusal, binding
 		}
 		_, _ = wsinbox.DrainInterrupt(inbox)
 		r.discardDeadClaims(inbox, rec)
+		r.discardClosedStaged(rec.ReplyID, inbox, staged)
 	}
 	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, now)); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: registration write: %v\n", rec.ReplyID, err)

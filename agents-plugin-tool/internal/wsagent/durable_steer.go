@@ -21,6 +21,8 @@ type durableSteer struct {
 	// Board IDs travel in the top-level queue stamp, keyed by ID. Older
 	// record writers rebuild this nested struct and would lose new fields.
 	board *boardSteerStamp
+	// stagedIDs names the entries whose staged actions wait for this text.
+	stagedIDs *stagedIDList
 	// RAM-only receipt ownership. Retry submits the same journaled Text.
 	passive *passiveReservation
 }
@@ -87,6 +89,7 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 			return
 		}
 		orderInboxClaims(recs)
+		c.prepareStaged(recs)
 		c.cutoverInstructionLeft(recs)
 		names := steerClaimNames(recs)
 		var queued []QueuedInput
@@ -95,6 +98,7 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		}
 		parts := recordParts(recs)
 		steer := c.directedSteer(partsText(parts), recs, covered)
+		steer.stagedIDs = newStagedIDList(stagedRecordIDs(recs))
 		if ids := c.boardSteerIDs(recs); len(ids) > 0 {
 			steer.board = &boardSteerStamp{IDs: ids, WhiteboardFirst: c.rec.WhiteboardOnly}
 		}
@@ -249,6 +253,8 @@ func (c *conv) acceptDurableSteer(id string) {
 		return
 	}
 	steer := c.rec.DurableSteers[pos]
+	// Ahead of the receipt write, which drops the link to these actions.
+	c.acceptStaged(steer.stagedIDs.list())
 	var mark uint64
 	var ids, delivered []string
 	if steer.board != nil {
@@ -284,8 +290,8 @@ func requeueDurableSteers(rec *Record) {
 	if len(rec.DurableSteers) == 0 {
 		return
 	}
-	rec.Reports = slices.Clone(rec.Reports)
 	var queued []QueuedInput
+	var reports reportBatch
 	for _, steer := range rec.DurableSteers {
 		text := steer.Text
 		if steer.Clean != "" {
@@ -302,18 +308,24 @@ func requeueDurableSteers(rec *Record) {
 			// Preserve its IDs through the ordinary queue and keep exec
 			// notices separate, as in the report fallback.
 			ids := steer.board.IDs
-			for _, part := range reportParts(parts) {
+			live := reportParts(parts)
+			linked := stagedPart(live)
+			for i, part := range live {
 				in := QueuedInput{Text: part.Text, Exec: part.Exec, After: rec.TurnMark}
 				if !part.Exec && len(ids) > 0 {
 					in.User, in.WhiteboardFirst = true, steer.board.WhiteboardFirst
 					in.boardInboxIDs, ids = ids, nil
 				}
+				if i == linked {
+					in.stagedIDs = steer.stagedIDs.list()
+				}
 				queued = append(queued, in)
 			}
 			continue
 		}
-		rec.Reports = append(rec.Reports, parts...)
+		reports.add(parts, steer.stagedIDs.list())
 	}
+	rec.appendReportBatch(reports)
 	if len(queued) > 0 {
 		rec.Queued = slices.Concat(rec.Queued, queued)
 	}

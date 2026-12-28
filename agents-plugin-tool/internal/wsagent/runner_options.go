@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -42,6 +43,21 @@ type Options struct {
 
 	// RemoteMail observes only trusted mail submitted to the active model turn.
 	RemoteMail RemoteMailHooks
+
+	// StagedActions applies the board changes the user staged with messages.
+	// accepted lists, in order, the inbox entry IDs whose text the harness just
+	// took: the callback accepts them (wsinbox.AcceptStagedActions) and replays
+	// the journal. unprepared holds the actions of taken entries the journal
+	// could not store; accepted leaves their IDs out. The callback owns them from
+	// then on, also when it returns an error (wsinbox.StagedFallbacks.Replay).
+	//
+	// An error repeats the call on the next inbox pass with the same IDs, so a
+	// repeated ID must be harmless, and without unprepared. The callback returns
+	// one while StagedFallbacks.Pending. Both arguments are nil for a call that
+	// only asks for a replay: after such an error, or when an inbox pass finds
+	// actions an earlier replay left. It runs on c.loop with no runner lock held
+	// and must not re-enter c.do. Nil only accepts and drops unprepared.
+	StagedActions func(replyID string, accepted []string, unprepared []wsinbox.StagedDelivery) error
 
 	// ParentHarness reads an external CLI lead's harness from the daemon's
 	// in-memory session index. It must not read session files.

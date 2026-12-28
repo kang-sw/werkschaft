@@ -18,6 +18,7 @@ const HINT = {
   ko: '이 빌드에는 GitHub.com 기기 로그인이 구성되어 있지 않습니다. 대신 개인 액세스 토큰을 사용하세요.',
   de: 'Die GitHub.com-Geräteanmeldung ist in diesem Build nicht konfiguriert. Verwenden Sie stattdessen ein persönliches Zugriffstoken.'
 };
+const CONFLICT = 'openrouter 이름 또는 별칭을 사용하는 슬롯이 이미 있습니다. 충돌하는 슬롯을 삭제하거나, 별칭만 겹치면 별칭을 변경하세요.';
 const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true, whiteboard_sidecar: true, dashboard_control: true,
@@ -166,7 +167,8 @@ async function ctl(p, method = 'GET') {
       }, controls);
       assert.deepEqual(bad, [], name + ' layout');
     }
-    const STORE = ['[data-hs-sign-in]', '[data-hs-add]', '[data-hs-filter]', '[data-hs-search]', '.hs-slot', '.hs-ibtn'];
+    const CARD = '[data-hs-openrouter]', REGISTER = CARD + ' [data-hs-register]';
+    const STORE = ['[data-hs-sign-in]', '[data-hs-add]', '[data-hs-filter]', '[data-hs-search]', '.hs-slot', '.hs-ibtn', CARD, REGISTER];
     const MODAL = ['[data-ha="close"]', '[data-ha="save"]', '.d-ha-method', '.d-ha-vis button'];
     const QUEUE = ['.d-hire-x', '.d-hq-slot', '.d-hq-btn', '.d-hq-age'];
     // The curl keys start folded behind the summary bar and the shared count line.
@@ -237,6 +239,42 @@ async function ctl(p, method = 'GET') {
       await page.locator(ha('save') + ':enabled').click();
       await page.locator('.d-ha-scrim').waitFor({ state: 'detached' });
     }
+    async function focused(store, selector, what) {
+      await waitUntil(what + ' to take focus', () => store.locator(selector).evaluateAll(nodes =>
+        nodes.length === 1 && nodes[0] === document.activeElement));
+      assert.equal(await store.locator('.d-ha-scrim').count(), 0, what + ' opens no modal');
+    }
+    async function pressUntilReady(page, store, selector) {
+      await store.locator(selector + ':enabled').hover();
+      await page.mouse.down();
+      await store.locator(selector + '[data-hold-state="ready"]').waitFor();
+    }
+    // One real hold on the dashed card: nothing is sent before the release,
+    // then exactly one nonce and the save that spends it.
+    async function register(page, store) {
+      const minted = count('/registrations'), saved = count('/save');
+      const ids = async () => (await ctl('/state')).slots.map(s => s.id).sort();
+      const held = await ids();
+      await pressUntilReady(page, store, REGISTER);
+      assert.deepEqual(await ids(), held, 'nothing is stored before the release');
+      assert.deepEqual([count('/registrations'), count('/save')], [minted, saved], 'nothing is sent before the release');
+      const answer = p => page.waitForResponse(res => res.request().method() === 'POST' && res.url() === base + API + p);
+      const [mint, save] = await Promise.all([answer('/registrations'), answer('/save'), page.mouse.up()]);
+      assert.deepEqual(mint.request().postDataJSON(), {});
+      const { nonce } = await mint.json();
+      assert.ok(typeof nonce === 'string' && nonce, 'the registration mints a nonce');
+      assert.deepEqual(save.request().postDataJSON(), {
+        nonce, linked_provider: 'openrouter',
+        profile: {
+          slot: 'openrouter', alias: 'openrouter', visibility: 'explicit-grant',
+          auth_method: 'bearer', target_url: 'https://openrouter.ai/',
+        },
+      });
+      return {
+        status: save.status(),
+        once: () => assert.deepEqual([count('/registrations'), count('/save')], [minted + 1, saved + 1], 'one hold registers once'),
+      };
+    }
     const row = name => `.hs-row:has(.hs-slot:text-matches("(^|[^a-z0-9-])${name}$"))`;
     const slotRow = id => `.hs-row[data-slot-id="${id}"]`;
     async function openSettings(page) {
@@ -269,6 +307,30 @@ async function ctl(p, method = 'GET') {
     await require('./http-auth-surfaces.cjs')({
       open, base, seed, openSettings, openQueue, clickToOpenModal, cardKey, ha, secretIn, fits, count,
     });
+    // --- 0. No Account key: the card only points at Account -----------------------
+    // The Go test needs the Account key unchanged, so only this read is altered.
+    const guided = await open('ko');
+    const gp = await guided.newPage();
+    await gp.route(url => url.pathname === API + '/slots', async route => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...await res.json(), linked_key_configured: false } });
+    });
+    const beforeGuided = count('/registrations');
+    const guide = await openSettings(gp);
+    await guide.locator(CARD).waitFor();
+    assert.equal(await guide.locator('[data-hs-register]').count(), 0, 'no registration without an Account key');
+    await fits(guide.locator(CARD), 'guided card ko', ['[data-hs-account]']);
+    await guide.locator(CARD + ' [data-hs-account]').click();
+    await guide.locator('[data-settings-section="account"][aria-current="true"]').waitFor();
+    const unset = guide.locator('[data-account-curl-chip="unset"]');
+    await unset.waitFor();
+    assert.equal(await unset.isDisabled(), true);
+    assert.ok(await unset.evaluate(chip => document.activeElement !== document.body && document.activeElement.contains(chip)),
+      'the jump lands on the Account OpenRouter row');
+    assert.equal(count('/registrations'), beforeGuided);
+    await gp.unrouteAll({ behavior: 'wait' });
+    await guided.close();
+
     const real = {};
     const ko = await open('ko');
     const page = await ko.newPage();
@@ -284,45 +346,115 @@ async function ctl(p, method = 'GET') {
       await store.locator(`[data-hs-filter="${filter}"]`).click();
       await store.waitForFunction(n => document.querySelectorAll('.hs-row').length === n, rows);
     }
+    assert.equal(await store.locator(CARD).count(), 1, 'the segment filters never hide the card');
     await store.locator('[data-hs-search]').fill('jira');
     await store.waitForFunction(() => document.querySelectorAll('.hs-row').length === 1);
+    assert.equal(await store.locator(CARD).count(), 0, 'an unrelated search hides the card');
     await store.locator('[data-hs-search]').fill('');
     await store.waitForFunction(() => document.querySelectorAll('.hs-row').length === 7);
 
-    // Account opens the same Settings form, with no grant or key copy.
-    await store.locator('[data-settings-section="account"]').click();
+    // Add Slot offers no link. An ordinary openrouter slot on the same domain blocks the card.
+    await clickToOpenModal(store, '[data-hs-add]');
+    assert.equal(await store.locator(ha('link-openrouter')).count(), 0);
+    assert.equal(await store.locator(ha('url')).isEditable(), true);
+    await store.locator(ha('url')).fill('https://openrouter.ai/');
+    await store.locator(ha('slot')).fill('openrouter');
+    await store.locator(secretIn('value')).fill(T.bearer);
+    await save(store);
+    const manual = (await ctl('/state')).slots.find(s => s.slot === 'openrouter');
+    await store.locator(slotRow(manual.id)).waitFor();
+    const clash = await register(page, store);
+    assert.equal(clash.status, 409);
+    const alert = store.locator(CARD + ' [role="alert"]');
+    await alert.waitFor();
+    assert.equal(await alert.textContent(), CONFLICT);
+    await store.locator(REGISTER + ':enabled').waitFor();
+    assert.equal(await alert.textContent(), CONFLICT, 'the reload keeps the error');
+    assert.equal(await store.locator(REGISTER).getAttribute('data-hold-state'), null);
+    await fits(store.locator(CARD), 'conflict card ko', ['[data-hs-register]']);
+    assert.equal(await store.locator('.hs-row[data-linked]').count(), 0);
+    clash.once();
+    await store.locator(`[data-hs-key="delete:${manual.id}"]`).click();
+    await pressUntilReady(page, store, `[data-hs-key="hold:${manual.id}"]`);
+    await page.mouse.up();
+    await store.locator(slotRow(manual.id)).waitFor({ state: 'detached' });
+
+    // The Account chip lands on the card, even one that a search had hidden.
     const create = '[data-account-curl-chip="create"]';
     const manage = '[data-account-curl-chip="manage"]';
-    const beforeLink = count('/save');
-    await clickToOpenModal(store, create);
-    assert.equal(count('/save'), beforeLink);
-    assert.equal(await store.locator(ha('link-openrouter')).isChecked(), true);
-    assert.equal(await store.locator(ha('url')).isEditable(), false);
-    assert.equal(await store.locator(ha('url')).inputValue(), 'https://openrouter.ai');
-    assert.equal(await store.locator('.d-ha-modal .d-ha-method, .d-ha-modal [data-ha-secret]').count(), 0);
-    const [linkRequest] = await Promise.all([
-      page.waitForRequest(req => req.method() === 'POST' && req.url() === base + API + '/save'),
-      save(store),
-    ]);
-    const body = linkRequest.postDataJSON();
-    assert.deepEqual(Object.keys(body).sort(), ['linked_provider', 'nonce', 'profile']);
-    assert.equal(body.linked_provider, 'openrouter');
-    assert.deepEqual(body.profile, {
-      slot: 'openrouter', alias: 'openrouter', visibility: 'explicit-grant',
-      auth_method: 'bearer', target_url: 'https://openrouter.ai/',
-    });
+    await store.locator('[data-hs-search]').fill('jira');
+    await store.locator(CARD).waitFor({ state: 'detached' });
+    await store.locator('[data-settings-section="account"]').click();
+    await store.locator(create).click();
+    await focused(store, CARD, 'the dashed card');
+    assert.equal(await store.locator('[data-hs-search]').inputValue(), '');
+    assert.equal(await alert.count(), 0, 'leaving the section drops the old error');
+
+    // A scripted press, a short click, leaving the button, and Escape send nothing.
+    const beforeLink = [count('/registrations'), count('/save')];
+    assert.equal(await store.locator(REGISTER).evaluate(el => {
+      const init = { bubbles: true, button: 0, isPrimary: true, pointerId: 1 };
+      el.dispatchEvent(new PointerEvent('pointerdown', init));
+      const held = el.getAttribute('data-hold-state');
+      el.dispatchEvent(new PointerEvent('pointerup', init));
+      el.click();
+      return held;
+    }), null, 'a scripted press starts no hold');
+    const idle = store.locator(REGISTER + ':enabled:not([data-hold-state])');
+    await store.locator(REGISTER).click();
+    await idle.waitFor();
+    await pressUntilReady(page, store, REGISTER);
+    await page.mouse.move(1, 1);
+    await idle.waitFor();
+    await page.mouse.up();
+    await store.locator(REGISTER).focus();
+    await page.keyboard.down('Enter');
+    await store.locator(REGISTER + '[data-hold-state="ready"]').waitFor();
+    await page.keyboard.press('Escape');
+    await idle.waitFor();
+    await page.keyboard.up('Enter');
+    assert.equal((await ctl('/state')).slots.some(s => s.slot === 'openrouter'), false);
+    assert.deepEqual([count('/registrations'), count('/save')], beforeLink, 'a cancelled hold sends nothing');
+
+    const link = await register(page, store);
+    assert.equal(link.status, 200);
     const linked = (await ctl('/state')).slots.find(s => s.slot === 'openrouter');
     assert.match(linked.id, /^slt_/);
     assert.equal(linked.visibility, 'explicit-grant');
-    await store.locator(manage).click();
     const linkedRow = store.locator(slotRow(linked.id) + '[data-linked]');
     await linkedRow.waitFor();
+    assert.equal(await store.locator(CARD).count(), 0, 'the linked row replaces the card');
     assert.equal(await store.locator('.hs-row').count(), 8);
-    await clickToOpenModal(store, `[data-hs-key="edit:${linked.id}"]`);
-    assert.equal(await store.locator(ha('link-openrouter')).count(), 0);
-    assert.equal(await store.locator('.d-ha-modal [data-ha-secret]').count(), 0);
-    await store.locator(ha('path')).fill('/api');
-    await save(store);
+    assert.deepEqual([count('/registrations'), count('/save')], beforeLink.map(n => n + 1), 'only the full hold registers');
+
+    // The linked chip lands on the row, even one that a filter had hidden.
+    await store.locator('[data-hs-filter="shared"]').click();
+    await linkedRow.waitFor({ state: 'detached' });
+    await store.locator('[data-settings-section="account"]').click();
+    await store.locator(manage).click();
+    await focused(store, slotRow(linked.id) + '[data-linked]', 'the linked row');
+    assert.equal(await store.locator('[data-hs-filter="all"]').getAttribute('aria-checked'), 'true');
+    link.once();
+
+    // Editing the link never asks for a secret. The grant checks below need it explicit again.
+    for (const visibility of ['default-shared', 'explicit-grant']) {
+      await clickToOpenModal(store, `[data-hs-key="edit:${linked.id}"]`);
+      assert.equal(await store.locator(ha('link-openrouter')).count(), 0);
+      assert.equal(await store.locator('.d-ha-modal .d-ha-method, .d-ha-modal [data-ha-secret]').count(), 0);
+      assert.equal(await store.locator(ha('url')).isEditable(), false);
+      assert.equal(await store.locator(ha('url')).inputValue(), 'https://openrouter.ai');
+      await store.locator(ha('path')).fill('/api');
+      await store.locator(ha('vis-' + visibility)).click();
+      const [edit] = await Promise.all([
+        page.waitForRequest(req => req.method() === 'POST' && req.url() === base + API + '/save'),
+        save(store),
+      ]);
+      const body = edit.postDataJSON();
+      assert.deepEqual(Object.keys(body).sort(), ['nonce', 'profile', 'slot_id']);
+      assert.equal(body.slot_id, linked.id);
+      const stored = (await ctl('/state')).slots.find(s => s.id === linked.id);
+      assert.deepEqual([stored.target_url, stored.visibility], ['https://openrouter.ai/api', visibility]);
+    }
     await linkedRow.locator('.hs-host', { hasText: 'https://openrouter.ai/api' }).waitFor();
     await linkedRow.locator('[data-hs-account]').click();
     await store.locator(manage).waitFor();
@@ -546,7 +678,7 @@ async function ctl(p, method = 'GET') {
     await save(store);
     await store.locator(row('gl-pat')).waitFor();
 
-    // Unlinking purges the granted slot and restores the Account shortcut.
+    // Unlinking purges the granted slot and restores the card and the Account shortcut.
     await store.locator(`[data-hs-key="delete:${linked.id}"]`).click();
     const unlink = `[data-hs-key="hold:${linked.id}"]`;
     await store.locator(unlink).hover();
@@ -557,6 +689,7 @@ async function ctl(p, method = 'GET') {
     state = await ctl('/state');
     assert.equal(state.slots.some(s => s.id === linked.id), false);
     assert.ok(state.purged.includes(linked.id) && !state.grants.livesession.includes(linked.id));
+    await store.locator(REGISTER + ':enabled').waitFor();
     await store.locator('[data-settings-section="account"]').click();
     await store.locator(create).waitFor();
     await store.locator('[data-settings-section="http_auth"]').click();

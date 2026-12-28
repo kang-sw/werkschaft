@@ -350,8 +350,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	}
 	if sidecar {
 		sb.WriteString(whiteboardAcceptedResult(outcome))
-		// Structural warnings only, for the executor to relay; the stale
-		// and transition nudges stay lead-only.
+		// Structural warnings only, for the executor to relay; the stale,
+		// transition and rubber-stamp nudges stay lead-only.
 		for _, line := range outcome.StructuralWarnings {
 			sb.WriteString("info: " + line + "\n")
 		}
@@ -530,7 +530,7 @@ func (s *Server) whiteboardQueryResponse(ctx context.Context, id json.RawMessage
 			payload = flat
 		}
 	}
-	opts := wswhiteboard.QueryOptions{Snoozes: rec.boardSnoozes}
+	opts := wswhiteboard.QueryOptions{Snoozes: rec.boardSnoozes, RubberStamps: rec.boardRubberStamps}
 	budget, inDo := wsdo.CallBudgetFrom(ctx)
 	if inDo {
 		opts.MaxBytesCeiling = budget.Max()

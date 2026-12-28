@@ -10,7 +10,8 @@ import (
 // BoardIndex is a detached, metadata-only projection of one board: topics
 // by canonical key and label, current state, the latest version of each
 // panel (ID + cached name), and open items (ID + class + title). It carries
-// no panel or entry bodies. Open items on user hold carry Held.
+// no panel or entry bodies. Open items on user hold carry Held, and topics
+// the user put on rubber-stamp carry RubberStamp, never its quote.
 type BoardIndex struct {
 	Topics        []IndexTopic
 	OmittedTopics int
@@ -20,6 +21,7 @@ type IndexTopic struct {
 	Topic            string
 	Title            string
 	State            string
+	RubberStamp      bool
 	Panels           []IndexPanel
 	OpenItems        []IndexItem
 	OmittedPanels    int
@@ -50,7 +52,11 @@ const (
 )
 
 func indexTopicCost(t IndexTopic) int {
-	return len(t.Topic) + len(t.Title) + len(t.State) + 3
+	n := len(t.Topic) + len(t.Title) + len(t.State) + 3
+	if t.RubberStamp {
+		n += len("rubber-stamp") + 1
+	}
+	return n
 }
 
 func indexPanelCost(p IndexPanel) int { return len(p.ID) + len(p.Title) + 2 }
@@ -92,11 +98,11 @@ func (b *BoardDB) BoardIndex(touched map[string]bool) BoardIndex {
 		b.display = b.buildBoardDisplayLocked()
 	}
 	display := b.display
-	if display.indexHoldRev != b.holdRev {
-		// Hold writes leave the display cache in place; drop memos built
-		// under an older held set.
+	if display.indexHoldRev != b.holdRev || display.indexRubberStampRev != b.rubberStampRev {
+		// Hold and rubber-stamp writes leave the display cache in place;
+		// drop memos built under an older held or stamped set.
 		display.indexBase, display.indexTouchedKey, display.indexTouched = nil, nil, nil
-		display.indexHoldRev = b.holdRev
+		display.indexHoldRev, display.indexRubberStampRev = b.holdRev, b.rubberStampRev
 	}
 
 	// Canonicalize touched keys (a label resolves to its stem) once; the
@@ -284,9 +290,10 @@ func (b *BoardDB) buildBoardIndexLocked(touchedSet map[string]bool) BoardIndex {
 	cost := 0
 	for _, cand := range kept {
 		topic := IndexTopic{
-			Topic: cand.key,
-			Title: state.TopicLabel(cand.key),
-			State: indexTopicState(cand.state, cand.closed),
+			Topic:       cand.key,
+			Title:       state.TopicLabel(cand.key),
+			State:       indexTopicState(cand.state, cand.closed),
+			RubberStamp: !cand.closed && b.rubberStampQuoteLocked(cand.key) != "",
 		}
 		cost += indexTopicCost(topic)
 		out.Topics = append(out.Topics, topic)

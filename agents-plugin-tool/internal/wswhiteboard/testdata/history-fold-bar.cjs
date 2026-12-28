@@ -1,6 +1,6 @@
 // args: three.html four.html resize.html mockup.html [shots]. Fold Bar B and
 // the compact reply card (history_fold_bar_browser_test.go): window accounting
-// at the expanded height (also across resizes), keyboard toggles with
+// at the visible height (also across resizes), keyboard toggles with
 // aria-expanded, expand/collapse all, the system toggle, jump reveal, swap
 // restore, the live-tail run, the reply insets and inline clocks, plus
 // measurements of each toggle and load.
@@ -47,12 +47,12 @@ async function measure(b, p, act) {
   return { mutations, forcedLayouts: forced(trace), requests: reqs.length };
 }
 
-// Tags the live folds (B, C and the live tail's run L) and returns the
+// Tags the live folds (A, B, C and the live tail's run L) and returns the
 // topic's shape.
 const shape = p => p.evaluate(sel => {
   const t = document.querySelector(sel), live = t.querySelector('.history-live');
   const folds = [...live.querySelectorAll('details.wb-lfold')];
-  folds.forEach((f, i) => f.setAttribute('data-tf', 'BCL'[i + 3 - folds.length] || 'X'));
+  folds.forEach((f, i) => f.setAttribute('data-tf', 'ABCL'[i + 4 - folds.length] || 'X'));
   const fall = t.querySelector('.wb-fall');
   return {
     folds: folds.map(f => ({ tf: f.getAttribute('data-tf'), open: f.open, aria: f.querySelector('summary').getAttribute('aria-expanded'), n: f.querySelectorAll('.wb-entry').length,
@@ -64,19 +64,12 @@ const shape = p => p.evaluate(sel => {
   };
 }, T);
 
-// The live rows with closed folds at their expanded height (the window's
-// own accounting), and the cut rule: whole rows to >= 1000px, no more.
-const windowed = p => p.evaluate(sel => {
-  const live = document.querySelector(sel + ' .history-live');
-  const shut = [...live.querySelectorAll('details.wb-lfold:not([open])')];
-  shut.forEach(f => { f.open = true; });
-  const rows = [...live.children].filter(n => n.matches('.timeline-row')).map(n => n.getBoundingClientRect().height);
-  shut.forEach(f => { f.open = false; });
-  const collapsed = [...live.children].filter(n => n.matches('.timeline-row')).reduce((s, n) => s + n.getBoundingClientRect().height, 0);
-  return { full: rows.reduce((s, h) => s + h, 0), top: rows[0], collapsed };
-}, T);
+const ready = p => p.waitForFunction(() => {
+  const h = document.querySelector('.wb-history');
+  return h?._wbHistoryBound && !h._wbHistoryFilling && !h._wbHistoryPending.length;
+});
 
-async function open(b, file, scheme) {
+async function open(b, file, scheme, tall = false) {
   const p = await b.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
   p.__errors = [];
   p.on('pageerror', e => p.__errors.push(e.message));
@@ -85,9 +78,16 @@ async function open(b, file, scheme) {
     window.__raf = 0;
     window.requestAnimationFrame = fn => { window.__raf++; return raf(fn); };
   });
+  // For jump tests leave an older fold behind the gap even at closed
+  // heights. The ordinary fixture below uses the unmodified stylesheet.
+  if (tall) await p.addInitScript(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('.timeline-row:has(.wb-fsys) { min-height: 1000px }');
+    document.adoptedStyleSheets = [sheet];
+  });
   await p.goto(pathToFileURL(file).href);
   await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme);
-  await p.waitForTimeout(600);
+  await ready(p);
   return p;
 }
 
@@ -127,18 +127,20 @@ async function rails(p) {
     for (const scheme of ['dark', 'light']) {
       const res = out[scheme] = {};
       let p = await open(b, three, scheme);
-      // Structure: B fills the window at its expanded height, so A and R0
-      // stay in the gap; every log folds (no latest logs show outside a
-      // fold): C holds the older part's logs, L the live batch's tail.
+      // A and B hold over 100 entries, but the entire closed history fits.
       const s = await shape(p);
-      assert.deepEqual(s.folds.map(f => [f.tf, f.open, f.aria, f.n, f.sys]), [['B', false, 'false', 61, true], ['C', false, 'false', 5, false], ['L', false, 'false', 1, false]], scheme + ' live folds ' + JSON.stringify(s));
-      assert(s.gapRows >= 2, scheme + ': fold A and R0 stay in the gap');
+      assert.deepEqual(s.folds.map(f => [f.tf, f.open, f.aria, f.n, f.sys]),
+        [['A', false, 'false', 42, true], ['B', false, 'false', 61, true], ['C', false, 'false', 5, false], ['L', false, 'false', 1, false]],
+        scheme + ' live folds ' + JSON.stringify(s));
+      assert.equal(s.gapRows, 0);
       assert.deepEqual(s.shown, [], scheme + ': no log shows outside a fold');
-      assert(/^5 events · /.test(s.folds[1].lbl) && s.folds[1].pv.startsWith('log 105: '), scheme + ' fold C bar ' + JSON.stringify(s.folds[1]));
-      assert(/^1 events · /.test(s.folds[2].lbl) && s.folds[2].pv.startsWith('log 106: '), scheme + ' live tail bar ' + JSON.stringify(s.folds[2]));
+      const [, , c, tail] = s.folds;
+      assert(/^5 events · /.test(c.lbl) && c.pv.startsWith('log 105: '), scheme + ' fold C bar ' + JSON.stringify(c));
+      assert(/^1 events · /.test(tail.lbl) && tail.pv.startsWith('log 106: '), scheme + ' live tail bar ' + JSON.stringify(tail));
       assert.deepEqual(s.fall, { text: 'Expand all', aria: 'false', shown: true }, scheme + ' expand-all control');
-      const w = res.window = await windowed(p);
-      assert(w.full >= 1000 && w.full - w.top < 1000 && w.collapsed < 1000, scheme + ' window cut at expanded heights ' + JSON.stringify(w));
+      res.window = await p.evaluate(sel => [...document.querySelectorAll(sel + ' .history-live > .timeline-row')]
+        .reduce((sum, r) => sum + r.getBoundingClientRect().height, 0), T);
+      assert(res.window > 0 && res.window < 1000, scheme + ' short visible window ' + res.window);
       if (shots) {
         await p.mouse.move(0, 0);
         await p.locator(T + ' .history-live').screenshot({ path: path.join(shots, `fold-bar-${scheme}.png`) });
@@ -169,14 +171,10 @@ async function rails(p) {
       res.expandAll = await measure(b, p, () => p.click(T + ' .wb-fall'));
       const all = () => p.evaluate(sel => ({ open: [...document.querySelectorAll(sel + ' .history-live details.wb-lfold')].map(f => f.open && f.querySelector('summary').getAttribute('aria-expanded') === 'true'),
         text: document.querySelector(sel + ' .wb-fall').textContent, aria: document.querySelector(sel + ' .wb-fall').getAttribute('aria-expanded') }), T);
-      assert.deepEqual(await all(), { open: [true, true, true], text: 'Collapse all', aria: 'true' }, scheme + ': expand all');
+      assert.deepEqual(await all(), { open: [true, true, true, true], text: 'Collapse all', aria: 'true' }, scheme + ': expand all');
       if (shots) await p.locator(T + ' details[data-tf="C"]').screenshot({ path: path.join(shots, `fold-open-${scheme}.png`) });
       await p.click(T + ' .wb-fall');
-      assert.deepEqual(await all(), { open: [false, false, false], text: 'Expand all', aria: 'false' }, scheme + ': collapse all');
-      // Load older: fold A and R0 come in, A counted at its expanded height.
-      res.loadOlder = await measure(b, p, () => p.click(T + ' .history-gap [data-load="up"]'));
-      const loaded = await shape(p);
-      assert(loaded.folds.length === 4 && loaded.gapRows === 0, scheme + ' load older admits fold A ' + JSON.stringify(loaded));
+      assert.deepEqual(await all(), { open: [false, false, false, false], text: 'Expand all', aria: 'false' }, scheme + ': collapse all');
       // Prose aligns with the icon centre. The clock leads the quote or plain text.
       const rl = res.rails = await rails(p);
       assert.equal(rl.pad, '12px', scheme + ' card padding');
@@ -219,11 +217,11 @@ async function rails(p) {
       await settle(p);
       await shape(p);
       const back = await p.evaluate(() => [...document.querySelectorAll('details[data-tf]')].map(f => [f.getAttribute('data-tf'), f.open, f.querySelector('summary').getAttribute('aria-expanded'), f.classList.contains('wb-show-sys')]));
-      assert.deepEqual(back.filter(r => r[0] !== 'X'), [['B', true, 'true', true], ['C', true, 'true', false], ['L', false, 'false', false]], scheme + ' restore ' + JSON.stringify(back));
+      assert.deepEqual(back, [['A', false, 'false', false], ['B', true, 'true', true], ['C', true, 'true', false], ['L', false, 'false', false]], scheme + ' restore ' + JSON.stringify(back));
       await p.close();
       // A jump into a folded log, then into a folded system event.
       for (const [what, find] of [['log', e => e.matches('.agent') && /log 5:/.test(e.textContent)], ['system', e => e.matches('.system')]]) {
-        p = await open(b, three, scheme);
+        p = await open(b, three, scheme, true);
         const id = await p.evaluate(src => {
           const find = eval(src);
           for (const tpl of document.querySelectorAll('.history-gap template')) {
@@ -234,7 +232,7 @@ async function rails(p) {
         }, find.toString());
         assert(id, `${scheme} ${what}: a folded target in the gap`);
         await p.evaluate(id => window.wbHistory.loadTarget(document, id), id);
-        await p.waitForTimeout(300);
+        await p.waitForFunction(id => document.getElementById(id)?.getBoundingClientRect().height > 0, id);
         const at = await p.evaluate(id => {
           const n = document.getElementById(id), f = n && n.closest('details.wb-lfold');
           return n && { live: !!n.closest('.history-live'), visible: n.getBoundingClientRect().height > 0, open: !!f && f.open, aria: f && f.querySelector('summary').getAttribute('aria-expanded') };
@@ -260,36 +258,50 @@ async function rails(p) {
         await m.close();
       }
     }
-    // Width transitions: the initial fill (and each load) caches expanded
-    // heights on rows it hands back to the gap. Narrow, load older, widen,
-    // load older: each load's rows meet the whole-row 1000px cut at fresh
-    // expanded geometry, so no height cached at the old width decided it.
+    // Resize between loads and measure each new set of whole rows using
+    // the visible boxes at that width.
     {
       const p = await open(b, resize, 'dark');
       const cut = () => p.evaluate(sel => {
         const live = document.querySelector(sel + ' .history-live');
-        const shut = [...live.querySelectorAll('details.wb-lfold:not([open])')];
-        shut.forEach(f => { f.open = true; });
         const rows = [...live.children].filter(n => n.matches('.timeline-row') && !n.hasAttribute('data-pre')).map(n => n.getBoundingClientRect().height);
         const width = live.getBoundingClientRect().width;
-        shut.forEach(f => { f.open = false; });
         live.querySelectorAll(':scope > .timeline-row').forEach(n => n.setAttribute('data-pre', ''));
         const gapRows = [...live.querySelectorAll('.history-gap template')].reduce((s, tpl) => s + tpl.content.querySelectorAll('.timeline-row').length, 0);
-        return { n: rows.length, full: rows.reduce((s, h) => s + h, 0), top: rows[0], width, gapRows };
+        return { n: rows.length, visible: rows.reduce((s, h) => s + h, 0), top: rows[0], width, gapRows };
       }, T);
       const first = await cut();
-      assert(first.full >= 1000 && first.full - first.top < 1000 && first.gapRows > 0, 'resize fixture initial window ' + JSON.stringify(first));
+      assert(first.visible >= 1000 && first.visible - first.top < 1000 && first.gapRows > 0, 'resize fixture initial window ' + JSON.stringify(first));
       out.resize = [first];
       for (const width of [640, 1280]) {
         await p.setViewportSize({ width, height: 900 });
         await settle(p);
-        await p.click(T + ' .history-gap [data-load="up"]');
-        await p.waitForTimeout(300);
-        await settle(p);
+        const load = await measure(b, p, () => p.click(T + ' .history-gap [data-load="up"]'));
+        await ready(p);
         const c = await cut();
-        out.resize.push(c);
-        assert(c.gapRows > 0 && c.full >= 1000 && c.full - c.top < 1000, `load older after resizing to ${width}px cuts at fresh expanded heights ${JSON.stringify(out.resize)}`);
+        out.resize.push({ ...c, load });
+        assert(c.gapRows > 0 && c.visible >= 1000 && c.visible - c.top < 1000, `load older after resizing to ${width}px cuts at fresh visible heights ${JSON.stringify(out.resize)}`);
       }
+      // A live append on this bound host must leave the user's open fold,
+      // loaded nodes and remaining gap in place, even after a size change.
+      await p.evaluate(() => {
+        const live = document.querySelector('.history-live');
+        const fold = live.querySelector('details.wb-lfold');
+        fold.open = true;
+        const prior = [...live.children], gap = live.querySelector('.history-gap');
+        const count = gap.dataset.count;
+        const added = document.createElement('div');
+        added.className = 'timeline-row';
+        added.dataset.row = 'live-append';
+        added.style.height = '1200px';
+        live.append(added);
+        window.wbHistory.init(document);
+        window.__retained = () => fold.open && gap.dataset.count === count &&
+          prior.every((n, i) => live.children[i] === n) && live.lastElementChild === added;
+      });
+      await settle(p);
+      await ready(p);
+      assert(await p.evaluate(() => window.__retained()), 'live append preserves the visible window and open rows');
       assert(out.resize[1].width < out.resize[0].width && out.resize[2].width > out.resize[1].width, 'the live column narrowed then widened ' + JSON.stringify(out.resize));
       assert.deepEqual(p.__errors, [], 'resize: browser errors');
       await p.close();

@@ -59,29 +59,28 @@ function foldedRow(n) {
   return rowHtml(n, 20).replace('</article>', '<details class="wb-lfold" data-key="f' + n + '"><summary>Log</summary><div>Expanded</div></details></article>');
 }
 
-test('fill never opens or measures closed-fold rows above the lower-bound stop', () => {
+test('fill never opens or measures closed-fold rows above the visible window', () => {
   const h = createHarness(), cost = instrument(h);
   const rows = Array.from({length: 100}, (_, i) => foldedRow(i + 1)).join('');
   const board = h.mount('<div id="bcol">' + topicHtml('tail', {noGap: true}).replace(rowHtml(100), rows) + '</div>');
   h.window.wbHistory.init(board);
   flushRollingEdges(h, board, cost);
-  const expanded = new Set(), probed = new Set();
+  const probed = new Set();
   let frames = 0;
   do {
     cost.clear(); h.stepFrame();
     assert.ok(cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length <= 64);
-    cost.opened.forEach(row => expanded.add(row));
+    assert.equal(cost.opened.size, 0);
     cost.measured.forEach(row => probed.add(row));
-    assert.ok(++frames < 20, 'lower-bound discovery and expansion converge');
+    assert.ok(++frames < 20, 'visible scan converges');
   } while (h.rafQueue.size);
   const liveRows = board.querySelectorAll('.timeline-row');
   for (const row of liveRows.slice(0, 50)) {
-    assert.equal(expanded.has(row), false, row.getAttribute('data-row') + ' above lower-bound cut stays closed');
-    assert.equal(probed.has(row), false, 'no geometry read above lower-bound cut');
+    assert.equal(probed.has(row), false, 'no geometry read above the visible cut');
   }
-  assert.equal(expanded.size, 50, 'only the last 1000px of closed lower bounds are probed');
+  assert.equal(probed.size, 50, 'the last 1000px of closed rows are measured');
   assert.equal(board.querySelector('.wb-history')._wbHistoryFilling, false);
-  assert.ok(liveRows.every(r => !r.querySelector('details').open), 'measurement restores every fold');
+  assert.ok(liveRows.every(r => !r.querySelector('details').open), 'measurement leaves folds closed');
 });
 
 test('automatic histories share 64 measurement rows per frame and converge to whole-row windows', async () => {
@@ -108,24 +107,35 @@ test('automatic histories share 64 measurement rows per frame and converge to wh
   }
 });
 
-test('closed-fold fill shares the frame budget and retains expanded-height windows', () => {
+test('interrupted fills share the frame budget and measure each visible fold once', () => {
   const h = createHarness(), cost = instrument(h);
   const rows = Array.from({length: 100}, (_, i) => foldedRow(i + 1)).join('');
   const board = h.mount('<div id="bcol">' + Array.from({length: 5}, (_, i) =>
     topicHtml('fold-budget' + i, {noGap: true}).replace(rowHtml(100), rows)).join('') + '</div>');
   h.window.wbHistory.init(board);
+  const histories = board.querySelectorAll('.wb-history');
+  // One deliberately opened tail row costs as much as five summaries.
+  for (const history of histories) history.querySelectorAll('details').at(-1).open = true;
   flushRollingEdges(h, board, cost);
   let frames = 0;
+  const reads = [];
   do {
     cost.clear(); h.stepFrame();
-    assert.ok(cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row')).length <= 64, 'closed and expanded probes share the cap');
+    const batch = cost.trace.filter(e => e[0] === 'read' && e[1].matches('.timeline-row'));
+    assert.ok(batch.length <= 64);
+    assert.equal(cost.opened.size, 0);
+    reads.push(...batch.map(e => e[1]));
     assert.ok(++frames < 20, 'fold fill converges');
   } while (h.rafQueue.size);
-  for (const history of board.querySelectorAll('.wb-history')) {
+  assert.ok(frames >= 4, '230 reads need multiple frames');
+  for (const history of histories) {
     assert.equal(history._wbHistoryFilling, false);
-    const tail = history.querySelectorAll('.timeline-row').slice(-10);
-    assert.equal(tail.reduce((sum, r) => sum + r._wbFullH.h, 0), 1000, 'closed fold counts at its expanded height');
-    assert.ok(history.querySelectorAll('details').every(f => !f.open));
+    const rows = history.querySelectorAll('.timeline-row');
+    const tail = reads.filter(r => r.closest('.wb-history') === history);
+    assert.deepEqual(tail.map(r => r.getAttribute('data-row')),
+      Array.from({length: 46}, (_, i) => 'e' + (100 - i)), '100px open plus 45 closed summaries');
+    assert.equal(rows.at(-1).querySelector('details').open, true);
+    assert.ok(rows.slice(0, -1).every(r => !r.querySelector('details').open));
   }
 });
 
@@ -257,7 +267,7 @@ test('complete cached history waits for reveal and reserves the new live height 
 });
 
 for (const outcome of ['fill', 'detach', 'reset']) {
-  test('skipped cached gap resumes a single folded probe on unskip then ' + outcome, () => {
+  test('skipped cached gap measures a closed row once on unskip then ' + outcome, () => {
     const h = createHarness(), history = h.window.wbHistory, cost = instrument(h);
     const topic = h.mount(topicHtml('fold', {gapRows: makeRowsRange(1, 12, 100), gapCount: 12, anchor: 13})
       .replace(rowHtml(13), foldedRow(13))).querySelector('.topic');
@@ -287,24 +297,19 @@ for (const outcome of ['fill', 'detach', 'reset']) {
     }
     assert.equal(host._wbCachedHeightPending, false);
     assert.ok(h.watches.some(w => w.node === row && !w.unwatched));
-    const probe = h.document.body.querySelector('.history-live');
-    assert.ok(probe && probe.inert && probe.querySelector('details').open);
-    assert.equal(row.querySelector('details').open, false, 'live disclosure stays closed');
+    assert.equal(cost.opened.size, 0);
+    assert.equal(row.querySelector('details').open, false);
     assert.equal(live.querySelectorAll('.timeline-row').length, 1);
-    assert.equal(scheduler.pending().reads, 1, 'probe measures in the following frame');
+    assert.ok(h.rafQueue.size, 'admission is pending after the rolling read');
     cost.clear();
     if (outcome === 'detach') { topic.remove(); history.sweep(); }
     if (outcome === 'reset') history.reset();
     if (outcome === 'fill') {
-      const copy = probe.querySelector('.timeline-row');
       h.stepFrame();
-      assert.deepEqual(cost.trace.filter(e => e[1] === copy).map(e => e[2]), ['read']);
-      assert.equal(row._wbFullH.h, 100);
-      assert.equal(h.document.body.children.length, 0, 'probe removed in the measurement frame');
-      if (host._wbHistoryFilling) h.stepFrame();
+      assert.equal(cost.measured.has(row), false, 'admission reuses the rolling read');
       assert.equal(row.querySelector('details').open, false);
       assert.deepEqual(Array.from(live.querySelectorAll('.timeline-row'), n => n.getAttribute('data-row')),
-        Array.from({length: 10}, (_, i) => 'e' + (4 + i)), 'expanded height sets the whole-row cut');
+        Array.from({length: 11}, (_, i) => 'e' + (3 + i)), '20px summary needs ten more 100px rows');
       assert.equal(host._wbHistoryFilling, false);
       h.stepFrame();
     } else {

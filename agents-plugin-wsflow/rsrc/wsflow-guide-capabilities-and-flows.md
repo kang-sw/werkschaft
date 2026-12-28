@@ -122,13 +122,16 @@ index. Use `fs.grep` for literal text, regex, strings, logs, and comments
 - **Group B — usages (pattern required; hybrid live-file):** `possible_call`,
   `import`, `type_ref`, `ref`. Each hit takes one kind by priority
   `possible_call` > `import` > `type_ref` > `ref`, and `ref` matches all four.
+  Simple exact-name patterns (`^Name$` or `^(A|B)$`) match classified callee or
+  identifier names; other patterns match source lines as regex.
   `possible_call` rows are `[syntactic-call]` (tier 1: direct call
   expressions) or `[possible-call]` (tier 2: indirect, callback, macro, or
   `ERROR`-touching), syntactic rather than LSP-resolved; a dotted match such
   as `obj\.Method` classifies its final identifier.
 - **Group C — zones (pattern required; hybrid live-file):** `code`, `comment`,
-  or `string` (the zone of the match's start byte, or of its final identifier
-  for a dotted match).
+  or `string`. Zones always match the original source-line regex, and
+  classification skips leading spaces/tabs within the match before selecting
+  the AST byte (or its final identifier for a dotted match).
 - **`match_in` and mixed arrays:** `match_in` applies to Group A only. Without
   a definition kind, `signature` and `all` are argument errors and `name` is a
   no-op. Arrays may mix groups: rows are unioned, sorted by tier, path, start,

@@ -792,6 +792,7 @@ type Daemon struct {
 	inboxMu       sync.Mutex
 	answerReplay  sync.Map                  // reply-id -> one active replay/retry loop
 	answerPending map[string]bool           // inboxMu; absent means not yet checked at startup
+	stagedReplays stagedReplays             // startup replays of staged actions (staged_actions.go)
 	ackChecks     map[string]ackCheckRecord // inboxMu; SQLite-backed ack-check cache when meta != nil
 	// attachPins counts in-flight staged sends' attachment names per inbox
 	// dir, spared by every sweep (router_staging.go); inboxMu.

@@ -1,77 +1,103 @@
-# motion-graphics — Swiss SVG Motion-Graphics Template
-
-## Format
-- 16:9 landscape slides, `1280x720` px per page. `@page { size: 1280px 720px; margin: 0; }`.
-- Page numbers are stamped in markup (`.pgn`); renumber after inserting pages.
-- `?s=N` isolates page N at (0, 0) on screen only; `F`/`Enter` presents, arrows navigate, `Esc` exits.
-
-## Look source
-Refined editorial Swiss look (Act 1) plus a dark living-UI look (Act 2), distilled from a finished
-narrated motion-graphics project. Tokens live in `:root` of `template.html`:
-- Light: paper `#F3F2EE`, raised plate `#FFFEFB`, ink `#141B2D`, muted `#8B8476`, hairline `rgba(20,27,45,.13)`, accent cobalt `#2563EB`.
-- Dark: night `#111318`, tonal surfaces `#181C26` / `#1E2433` (borderless: inset 1px hairline instead of outlines), ink `#F8FAFC`, accent `#60A5FA`, ok `#34D399`, warn `#F2BB4A`.
-- Type: sans 600 with tight tracking (hero 96/.98, h1 56, h2 32); mono 600 10.5–11px, `letter-spacing:.18em`, uppercase for eyebrows/labels; tabular numerals for metrics.
-- Layout: 56px outer margin, top rail (eyebrow left/right), page number bottom-right.
+# Motion graphics v3
+## Format and look source
+- Source: narrated motion-graphics reference. Light Swiss Editorial (mechanism) → dark Living UI Cockpit (action in working layout).
+- Bundled files: `template.html` (standalone), `template.md` (this guide, keep alongside), `video-pipeline.md` (video only; keep, not a stale asset). Copy HTML; keep shared style/script; copy/remove whole sections; unique IDs.
+- Six sample pages = placeholder copy, illustrative geometry: replace bracketed labels, accessible descriptions, proportions, counters with approved material.
+- **Bundled assets** — None: all inline, installed system fonts, zero external requests.
 
 ## Page kinds
-| kind | surface | use |
+
+| `data-kind` | Surface | Use / motion |
 |---|---|---|
-| `cover` | light | Thesis cover: eyebrow rails, big kinetic title (`.mask-line` per line), one-sentence thesis, meta row. |
-| `part-divider` | light or `.dark` | Chapter/Act divider with huge number and title. Use the dark variant for Act 1→Act 2 transition. |
-| `svg-motion-stage` | light | Plate holding one deterministic inline SVG diagram (nodes, drawn path, axis labels) with a one-sentence caption. |
-| `living-ui-stage` | `.dark` | Window-like tonal UI mock built from real HTML/CSS (sidebar, metric cards, chips, log row) for product showcase. |
-| `comparison-telemetry` | light | Two plates (before/after) with a hero number, metric rows, and a bar. |
-| `closing-lockup` | `.dark` | Closing statement, CTA pill, brand lockup. |
+| `cover` | Light | Masked hero line → connector → thesis |
+| `svg-motion-stage` | Light | Node graph, converging/diverging wires → axis, proportional meter, counter |
+| `comparison-telemetry` | Light | Baseline holds left; alternative enters right; SVG bars share scale/units |
+| `closing-lockup` | Light | Takeaway + one CTA; move last to close |
+| `part-divider` | Dark; light without `.dark` | Act cut, masked title |
+| `living-ui-stage` | Dark | Press, type, card + chip, detail panel, state cut + final trace |
 
-All text is placeholder in `[Brackets]`; replace it, never leave it. Add pages by copying a skeleton and
-bumping `.pgn`. Per-kind layout classes are prefixed (`cv-`, `pd-`, `sm-`, `lu-`, `ct-`, `cl-`).
+## Geometry and tokens
+- `.page` 1280×720 px; `data-safe="48"` on each; rails 64px from sides; 48px margin clear on all sides, camera moves included. Page numbers follow DOM order.
+- Bleed: `<div class="mg-bg mg-bleed"><div data-bleed>…</div></div>`. Mark decoration only (whole subtree bounds-exempt, clipped by wrapper); no meaningful content inside; siblings and enclosing geometry stay gated.
+- Light → `.dark`: `--paper` #f3f2ee → `--night` #10131a; `--card` #fffefb → #1b2130; `--ink` #141b2d → #f5f8ff; `--accent` #245ee7 → `--night-accent` #84baff.
+- `--muted` supporting copy; `--hair` fine rules; `--sans` text; `--mono` labels; tabular counter digits; balanced headings/captions.
+- Kind-scoped classes: `cv-`, `sm-`, `ct-`, `cl-`, `pd-`, `lu-`.
+- Layers, bottom up: `.mg-bg` `.mg-mid` `.mg-svg` `.mg-fg` `.mg-type` `.mg-fx`.
+- Camera: `--cam-x`/`--cam-y` (px), `--cam-z` (unitless); headings/rails outside `.mg-camera`; zoom inside clipped viewport (see cockpit).
+- `lang` on root and mixed-language runs. CJK: `:lang(ko)`/`:lang(ja)`/`:lang(zh)` → regional fonts, letter-spacing 0, line-height 1.45; `zh` covers `zh`, `zh-Hans`, `zh-CN` (Simplified stack). Mono falls back to regional sans (Hangul for Korean). Korean keeps words intact. Leave mask room for tall glyphs.
 
-## Bundled assets
-None. Fonts are system stacks (Inter if installed, then system-ui, then CJK fallbacks); graphics are inline SVG/CSS.
-Base `--sans` keeps a clean generic fallback chain. Locale stacks activate via `:lang(ko|ja|zh)` (set `lang` on
-`<html>` or on any mixed-language block); mono/numeric spans keep `"JetBrains Mono", "SF Mono", ui-monospace, monospace`.
-Verified on macOS headless Chromium (Pretendard and Noto Sans KR/JP/SC are NOT installed there; the first families below render with zero tofu):
-- `:lang(ko)`: `"Apple SD Gothic Neo", AppleGothic, Inter, "SF Pro Display", system-ui, sans-serif`
-- `:lang(ja)`: `"Hiragino Sans", "Hiragino Kaku Gothic ProN", Inter, "SF Pro Display", system-ui, sans-serif`
-- `:lang(zh)` (Simplified): `"PingFang SC", "Hiragino Sans GB", Inter, "SF Pro Display", system-ui, sans-serif`
-The template stacks additionally append Windows/Noto fallbacks (Malgun Gothic, Yu Gothic, Microsoft YaHei, Noto Sans KR/JP/SC) for other hosts; those are unverified here.
-Also: avoid negative letter-spacing on CJK runs (set `letter-spacing:0` there), and check line breaks with
-`word-break: keep-all` for Korean. Lang rules sit before class rules in the CSS so `.mono`/`.eyebrow` keep the mono stack.
+## Presentation and print
+- Base URL: scrollable overview, settled; native scroll keys.
+- Present: **F** (fullscreen) / **Enter** (window). Next: **Enter** **Space** **→** **↓** **PageDown**. Back: **←** **↑** **PageUp**. First/last: **Home** **End**.
+- Page boundaries cut; deck ends hold. Fit: `min(innerWidth / 1280, innerHeight / 720)`.
+- **Esc**: to overview, re-entry from first beat; if opened isolated, stays on beat, re-entry replays it.
 
-## Authoring workflow (reusable lessons)
+URL: `?s=N&step=K&instant=1&capture=1`, any subset.
 
-### Visual posture
-- Refined Swiss SVG motion graphics: flat fills, hairlines, generous margins, one accent colour per scene.
-- Deterministic physics (closed-form positions as a function of time, no free-running simulation) and kinetic
-  typography (masked line reveals, counters that tween in closed form).
-- Act 2 switches to living HTML/CSS UI on dark tonal surfaces, borderless (inset hairlines, no heavy strokes).
-- Banned: cartoon clipart, egghead/stick figures, heavy outlines, PPT-style chrome (bullets, template footers),
-  and fake crossfades that hide missing choreography. Cut or move; do not dissolve.
+| Flag | Effect |
+|---|---|
+| `s=N` | Page N (1-based), top-left fit; alone → last settled step |
+| `step=K` | Local step (0-based, clamped); page 1 if no `s` |
+| `instant=1` | Settled, zero transitions, ambient frozen; `?instant=1` alone → page 1 final beat. Omit for video |
+| `capture=1` | Suppresses HUD, built-in captions, page numbers; no autoplay; first beat if no page selector |
 
-### Deterministic step-driven animation engine
-When the deck becomes a video, drive it from a step engine instead of wall-clock animation:
-- Scene = ordered steps. Elements carry `data-step="N"`; they gain `.is-on` when the current step >= N.
-- Expose `window.__gotoStep(i, frac)` (settle to step `i`, `frac` in 0..1 inside the step) and
-  `window.__setTime(ms)` (absolute timeline seek). Same input must give byte-identical frames.
-- Emit `narration-manifest.json`: per step id, hold duration, narration text, chapter markers.
-- Provide an "instant" mode (all durations 0) that renders each step's settled state for stills and checks.
-- Capture headlessly with Playwright: `chromium.launch()` (headless), viewport 1280x720, device scale factor 1.5
-  → 1920x1080, step the engine frame by frame at 30 fps, pipe PNGs to ffmpeg (1080p30).
-- Capture mode `?capture=1` removes HUD, transport, and caption overlays; preview mode may show them.
-- Gate every scene with automated checks: no overflow/clipping, deterministic re-seek equality, no console errors.
+Print (base URL, after ready):
+- `@page { size: 1280px 720px; margin: 0; }`; CSS page size, background graphics on, browser headers/footers off; screen isolation/fit/presentation rules don't apply.
+- Settled state: final camera/panels; `data-until` expired gone; full counters/text; animations at base end styles; HUD/preview captions off.
+- Final page break `auto`; verify one PDF sheet/page; inspect typesetting.
 
-### Loose-flow voiceover and mastering
-- Never time-stretch voice (no `rubberband`, `atempo`, or similar). Generate narration at natural 1.00x speed.
-- Sync visual beats to the natural voice timing; absorb drift by adding small, quiet-gap pauses between
-  sentences rather than changing the voice.
-- Master the mix to EBU R128: integrated `-16.0 LUFS`, true peak `<= -2.0 dBTP`; verify with a loudnorm
-  measurement pass before muxing.
-- Subtitles: write an SRT per language (English plus any target languages), mux as `mov_text` into the MP4.
+## Visual blocking
+- Continuous canvas, dense beats, visible action every step. Voiced deck: holds 0.75–6.8s, ~135 wpm draft script.
+- Connector lands before its label.
+- Act 1: flat SVG fills, hairlines, one accent/scene; `pathLength="1"` + `stroke-dashoffset` 1→0; trajectories from elapsed time; no clipart/heavy strokes.
+- Act 2: cursor press → words form request → layout changes; cut unrelated states; no blur/fake crossfade.
+- `visualSettleMs` = last meaningful entrance end (delays, typing, counters; not loops); keep within step hold.
 
-### i18n
-- One manifest/narration source per language; visuals use the shared font stack above so CJK glyphs never fall
-  to tofu. Keep text containers wide enough for the longest language and re-run overflow checks per language.
+## Clock authoring
+- Page: `data-chapter`, inclusive `data-max-step`. Local steps 0-based, contiguous; exactly one entering anchor/step (unique `id`, positive `data-hold-ms`); others may share `data-step`.
+- `data-step="N"` enters at N; `data-until="N"` exits at N (exclusive; after entry, same page). Omit start → visible initially; omit end → persists to print.
+- `.is-on` = active; `.is-enter` = fresh entry during motion. Settled pose in base CSS.
+- Animate: `.mg-pop` `.mg-drop` `.mg-rise` `.mg-wipe`, `.mask-line` + inner span, `.mg-draw` (normalized SVG path). `.mg-float` on separate wrapper (transform conflict). Reflow/camera: explicit start keyframes, never previous frame.
+- Counter: `data-count` on empty span with own `data-step`; units outside; plain decimal, no grouping. Authored decimals kept, incl. trailing zeros (`2.40`), in motion, settle, print.
+- Typing: `data-timeline` on empty stepped span: `{"words":[{"text":"[One","atMs":80},{"text":" phrase]","atMs":460}]}`. Ordered `atMs` in `[0, hold)`; spaces inside fragments; full prefix rebuilt per sample; keep complete text for print.
 
-## Customising
-- Swap the accent by editing `--accent` / `--night-accent`.
-- Remove unused page kinds from `template.html`; keep the shared CSS and the print/`?s=N`/presentation blocks.
+## Engine API: `window.__mg`
+Await `window.__mg.ready` (fonts, image decode) first. Indices global 0-based unless "local"; page numbers 1-based.
+
+| Member | Contract |
+|---|---|
+| `manifest()` | Fresh `{stepCount, totalMs, steps}`; step `{id, page, chapter, localStep, holdMs, startMs}`. Startup validates cue ranges, contiguity, one anchor/step, unique IDs, word timelines, DOM count, finite positive holds/total, strictly increasing contiguous time ranges |
+| `goStep(i, {instant: true})` | Settled immediately. No options: preview plays once from 0; capture parks at 0 |
+| `seek(i, localMs)` | Stops playback; synchronous sample; ms clamped to hold; bad index/nonfinite throws |
+| `setTime(ms)` | Nominal deck clock; boundary → next step; clamped to first/last frame |
+| `checkOverflow()` | `{page, element, reason}[]`: visible `scrollWidth`/`scrollHeight` overflow, safe-margin bounds (logical px), SVG text (spans included) outside owning viewport. Require `[]` per page/step |
+| `state()` | Manifest entry + `{step, localMs, instant, capture}`; pre-isolation `{overview: true, capture}` |
+
+Sweep (no instant mode; also inspect stills via `goStep(i, {instant: true})`):
+
+```js
+const mg = window.__mg;
+await mg.ready;
+const { steps } = mg.manifest();
+for (const [i, step] of steps.entries()) {
+  for (const t of [0, step.holdMs / 2, step.holdMs]) {
+    mg.seek(i, t);
+    const errors = mg.checkOverflow();
+    if (errors.length) throw new Error(JSON.stringify({ id: step.id, t, errors }));
+  }
+}
+```
+
+- Seek pauses `page.getAnimations({subtree: true})` and sets `currentTime` = beat-local ms; `mg-float` runs on ms since page entry (phase carries across beats); only preview uses wall time.
+- Custom reversible CSS animations: `animation-fill-mode: both` (or `forwards`), so `getAnimations()` still finds completed ones on backward seek.
+- Recompute custom text/position/style on every seek (earlier/repeated included). **Banned:** timers, randomness, cumulative simulation, document selector patches.
+
+## Video (after the deck is built)
+Read `video-pipeline.md` ONLY then, for localization/pinning, TTS, `sync-manifest.json`, audio mastering, subtitles, offline capture/encode, video gates.
+
+## Release gates (HTML deck)
+Rerun affected gates after any fix.
+
+- [ ] Seek determinism: identical PNG bytes on repeat/out-of-order seeks (far jumps, typing, reflow, camera).
+- [ ] All languages: zero overflow, page/console errors, external requests.
+- [ ] Human, frames: every step (entry, peak, settled), CJK shapes, cut continuity.

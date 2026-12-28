@@ -138,6 +138,8 @@ type sessionRecord struct {
 	boardInstance        uint64
 	boardHeld            []int
 	boardSnoozes         map[string]string // full reads only
+	boardRubberStamps    map[string]string // standing quotes by topic key; full reads only
+	boardStampedTopics   []string          // sorted topics stored as ON, masked or not; every board read
 	boardUnavailable     bool
 	boardMockups         map[string]string
 	pendingMockupBundles []wswhiteboard.MockupBundle

@@ -3,7 +3,8 @@
 // Behavior tests for Settings -> HTTP Auth Store
 // (assets/dashboard-settings-http-auth.js with the classic model
 // frontend/src/http-auth-requests-model.ts): filter counts and search, the
-// linked OpenRouter row, trusted-only modal opens, the inline
+// linked OpenRouter row, the dashed OpenRouter registration card (1s hold
+// guards, save payload, failure readback, focus), trusted-only modal opens, the inline
 // 1.5s hold-confirm delete strip (trusted gesture, DOM exclusion, single-use
 // nonce then delete), failure reporting, refresh on ws:http-auth-changed, and
 // the per-slot approval delegation switch.
@@ -73,7 +74,11 @@ function harness(routes, extra) {
     // The asset runs in its own vm realm; JSON round-trips normalize prototypes.
     opener: (opts) => { opened.push(JSON.parse(JSON.stringify(opts))); return Promise.resolve(true); },
     selectSection: (name, provider) => sections.push([name, provider]),
-    hold: { attach: (node, opts) => { holds.push({ node, opts }); return { detach() {} }; } },
+    hold: { attach: (node, opts) => {
+      const record = { node, opts, destroyed: false };
+      holds.push(record);
+      return { destroy() { record.destroyed = true; } };
+    } },
   }, extra || {});
   const sb = loadAsset('dashboard-settings-http-auth.js', { WsHTTPAuthModel: Model });
   const panel = sb.WsSettingsHTTPAuth.create(ctx);
@@ -477,5 +482,554 @@ test('switches and failures render from every active locale table', async () => 
     const text = all(h.root).map((n) => n.textContent + ' ' + Object.values(n.attrs).join(' ')).join('\n');
     assert.ok(text.includes(table['js.http_auth.delegation.unavailable']), file);
     assert.doesNotMatch(text, /\{[0-9]+\}|undefined|js\.http_auth/, file);
+  }
+});
+
+// --- shared OpenRouter registration card -----------------------------------
+
+const OR = (name, table = EN) => table['js.http_auth.store.openrouter.' + name];
+const errorText = (code, table = EN) => table[Modal.errorKey(code)].replace('{0}', code);
+const failedText = (code) => OR('failed').replace('{0}', errorText(code));
+const linkedSlot = () => slots()[2];
+const unlinked = () => slots().slice(0, 2);
+const listing = (list, configured = true) => ({ data: { slots: list, linked_key_configured: configured } });
+const card = (h) => h.q('[data-hs-openrouter]');
+const register = (h) => h.q('[data-hs-register]');
+const cardError = (h) => card(h) && card(h).querySelector('[role="alert"]');
+const linkedRow = (h) => h.q('.hs-row[data-linked]');
+const filter = (h, name) => click(h.q('[data-hs-filter="' + name + '"]'));
+const searchFor = (h, value) => {
+  const search = h.q('[data-hs-search]');
+  search.value = value;
+  search.fire('input', ev(true));
+};
+const releaseListeners = (h) => [h.win.count('pointerup'), h.win.count('keyup')];
+// Fetch mocks are promise-only, so one macrotask turn drains every continuation
+// of an already-resolved response before a negative assertion.
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function gate() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+// The fake controller follows hold-confirm.js: canStart gates the press,
+// onStart follows it, and on a full hold onConfirm runs first in the window
+// capture phase of the very release that the card's own capture listener sees.
+function press(h, type = 'pointerdown') {
+  const hold = h.lastHold();
+  assert.equal(hold.node, register(h), 'the live register button owns the latest controller');
+  assert.equal(hold.destroyed, false);
+  hold.node.fire(type, ev(true));
+  assert.equal(hold.opts.canStart(hold.node), true);
+  hold.opts.onStart(hold.node);
+  return hold;
+}
+
+function release(h, type = 'pointerup', trusted = true) {
+  h.win.listeners.filter((l) => l.type === type).forEach((l) => l.fn(ev(trusted)));
+}
+
+function holdThrough(h, down = 'pointerdown', up = 'pointerup') {
+  const hold = press(h, down);
+  hold.opts.onConfirm(hold.node, true);
+  release(h, up);
+  return hold;
+}
+
+// Routes for an unlinked, configured store; `reads` answer GET /slots in order
+// and the last one repeats.
+function cardHarness(reads, routes, extra) {
+  const queue = reads || [listing(unlinked())];
+  const h = harness(Object.assign({
+    'GET /slots': () => queue.length > 1 ? queue.shift() : queue[0],
+    'POST /registrations': { data: { nonce: 'link-1' } },
+    'POST /save': { data: { slot: linkedSlot() } },
+  }, routes), extra);
+  h.changes = [];
+  h.win.addEventListener('ws:http-auth-changed', (e) => h.changes.push(e.detail));
+  return h;
+}
+
+const readbackDone = (h, reads) => waitUntil('readback drawn', () =>
+  h.count('GET', '/slots') === reads && !!register(h) && !register(h).disabled);
+
+test('a configured key renders one dashed card with a 1s hold, including in an empty list', async () => {
+  for (const list of [[], unlinked()]) {
+    const h = cardHarness([listing(list)]);
+    await h.panel.open();
+    assert.equal(h.root.querySelectorAll('[data-hs-openrouter]').length, 1);
+    assert.equal(card(h).className.split(' ').includes('hs-row'), false);
+    assert.equal(card(h).tabIndex, -1);
+    assert.equal(card(h).getAttribute('data-ws-dom-exclude'), '1');
+    assert.ok(card(h).textContent.includes(OR('title')));
+    assert.ok(card(h).textContent.includes(OR('description')));
+    assert.ok(card(h).textContent.includes(OR('hold')));
+    assert.equal(rows(h).length, list.length);
+    assert.equal(!!h.q('.hs-empty'), list.length === 0);
+    assert.equal(register(h).textContent, OR('register'));
+    assert.equal(register(h).disabled, false);
+    assert.equal(register(h).getAttribute('data-ws-dom-exclude'), '1');
+    assert.equal(h.lastHold().node, register(h));
+    assert.equal(h.lastHold().opts.duration, 1000);
+    assert.equal(h.lastHold().opts.mode, 'bar');
+    assert.equal(card(h).querySelector('[data-hs-account]'), null);
+    assert.equal(cardError(h), null);
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+  }
+});
+
+test('the card waits for a successful load and never joins an already linked list', async () => {
+  const pending = gate();
+  const h = cardHarness([pending.promise]);
+  const opened = h.panel.open();
+  assert.equal(card(h), null, 'no card while loading');
+  pending.resolve(listing([]));
+  await opened;
+  assert.ok(card(h));
+
+  for (const status of [401, 403, 404]) {
+    const denied = cardHarness([{ status, data: { error: 'forbidden' } }]);
+    await denied.panel.open();
+    assert.equal(card(denied), null, String(status));
+  }
+  for (const configured of [true, false]) {
+    const done = cardHarness([listing(slots(), configured)]);
+    await done.panel.open();
+    assert.equal(card(done), null);
+    assert.ok(linkedRow(done));
+  }
+});
+
+test('search can hide the card but the segment filters never do', async () => {
+  const h = cardHarness();
+  await h.panel.open();
+  for (const name of ['shared', 'explicit', 'oauth', 'all']) {
+    filter(h, name);
+    assert.ok(card(h), name);
+  }
+  for (const query of ['openrouter', 'OpenRouter', OR('title')]) {
+    searchFor(h, query);
+    assert.ok(card(h), query);
+    assert.deepEqual(rows(h), []);
+    assert.equal(h.q('.hs-empty'), null, 'a visible card is a match');
+  }
+  searchFor(h, 'nothing-matches');
+  assert.equal(card(h), null);
+  assert.equal(h.q('.hs-empty').textContent, EN['js.http_auth.store.no_match']);
+  assert.equal(h.lastHold().destroyed, true);
+});
+
+test('an unconfigured key shows guidance and a trusted-only Account jump, with no hold', async () => {
+  for (const list of [[], unlinked()]) {
+    const h = cardHarness([listing(list, false)]);
+    await h.panel.open();
+    assert.ok(card(h).textContent.includes(OR('hint')));
+    assert.equal(register(h), null);
+    assert.equal(h.holds.length, 0);
+    const jump = card(h).querySelector('[data-hs-account]');
+    assert.equal(jump.textContent, OR('account'));
+    click(jump, false);
+    assert.deepEqual(h.sections, []);
+    click(jump);
+    assert.deepEqual(h.sections, [['account', 'openrouter']]);
+
+    filter(h, 'all');
+    jump.fire('click', ev(true));
+    const retained = card(h).querySelector('[data-hs-account]');
+    h.panel.teardown();
+    retained.fire('click', ev(true));
+    assert.equal(h.sections.length, 1, 'redrawn and closed buttons are inert');
+    assert.deepEqual(posted(h), []);
+  }
+  const stuck = cardHarness([listing([], false)], {}, { selectSection: undefined });
+  await stuck.panel.open();
+  assert.equal(card(stuck).querySelector('[data-hs-account]').disabled, true);
+});
+
+test('a missing hold controller disables registration and says why', async () => {
+  for (const hold of [undefined, {}]) {
+    const h = cardHarness(undefined, {}, { hold });
+    await h.panel.open();
+    assert.equal(register(h).disabled, true);
+    assert.ok(card(h).textContent.includes(EN['js.http_auth.store.unavailable']));
+    register(h).fire('pointerdown', ev(true));
+    register(h).fire('click', ev(true));
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    assert.deepEqual(posted(h), []);
+  }
+});
+
+test('a completed pointer or key hold posts the exact payload once and swaps the card for the linked row', async () => {
+  for (const [down, up] of [['pointerdown', 'pointerup'], ['keydown', 'keyup']]) {
+    const h = cardHarness([listing(unlinked()), listing(slots())]);
+    await h.panel.open();
+    const hold = press(h, down);
+    hold.opts.onConfirm(hold.node, true);
+    assert.deepEqual(posted(h), [], 'reaching 1s does not save before the release');
+    release(h, up);
+    assert.equal(register(h).disabled, true);
+    assert.equal(register(h).textContent, OR('busy'));
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    await waitUntil(down + ' linked row', () => !!linkedRow(h));
+    await flush();
+    assert.deepEqual(posted(h), [
+      { method: 'POST', path: '/registrations', body: {} },
+      { method: 'POST', path: '/save', body: {
+        nonce: 'link-1', linked_provider: 'openrouter',
+        profile: { slot: 'openrouter', alias: 'openrouter', visibility: 'explicit-grant', auth_method: 'bearer', target_url: 'https://openrouter.ai/' },
+      } },
+    ]);
+    assert.equal(card(h), null);
+    assert.equal(h.count('GET', '/slots'), 2);
+    assert.equal(h.changes.length, 1);
+    assert.equal(h.changes[0].action, 'saved');
+    assert.equal(h.changes[0].slot.id, 'slt_or');
+    assert.equal(h.changes[0].slot.linked_provider, 'openrouter');
+    assert.ok(linkedRow(h).className.includes('is-new'));
+    assert.equal(hold.destroyed, true);
+  }
+});
+
+test('a registered link is not hidden by the active filter or search', async () => {
+  const h = cardHarness([listing(unlinked()), listing(slots())]);
+  await h.panel.open();
+  filter(h, 'oauth');
+  holdThrough(h);
+  await waitUntil('linked row revealed', () => !!linkedRow(h));
+  assert.equal(h.q('[data-hs-filter="all"]').getAttribute('aria-checked'), 'true');
+  assert.equal(h.q('[data-hs-search]').value, '');
+});
+
+test('cancelled and synthetic gestures never register and leave no release listeners', async () => {
+  const h = cardHarness();
+  await h.panel.open();
+  const idle = () => {
+    release(h, 'pointerup');
+    release(h, 'keyup');
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    assert.deepEqual(posted(h), []);
+  };
+
+  // Early release, leave, Escape, blur, and hidden all arrive as onCancel.
+  for (const reason of ['early-release', 'leave', 'escape', 'blur', 'hidden']) {
+    const hold = press(h);
+    assert.deepEqual(releaseListeners(h), [1, 1]);
+    hold.opts.onCancel(hold.node, reason);
+    assert.deepEqual(releaseListeners(h), [0, 0], reason);
+    hold.opts.onConfirm(hold.node, true);
+    idle();
+  }
+
+  const hold = h.lastHold();
+  const node = hold.node;
+  for (const type of ['pointerdown', 'keydown']) {
+    node.fire(type, ev(false));
+    assert.equal(hold.opts.canStart(node), false, type);
+    hold.opts.onStart(node);
+    hold.opts.onConfirm(node, true);
+    idle();
+  }
+  // A synthetic event on the button revokes a hold that started for real.
+  for (const type of ['pointerdown', 'keydown', 'pointerup', 'keyup', 'click']) {
+    press(h);
+    node.fire(type, ev(false));
+    assert.equal(hold.opts.canStart(node), false, type);
+    hold.opts.onConfirm(node, true);
+    idle();
+  }
+  // A synthetic release sent to window consumes the confirmation.
+  for (const [down, up] of [['pointerdown', 'pointerup'], ['keydown', 'keyup']]) {
+    press(h, down);
+    hold.opts.onConfirm(node, true);
+    release(h, up, false);
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    idle();
+  }
+  // An immediate (not held) confirm, a confirm with no start, and a bare click.
+  press(h);
+  hold.opts.onConfirm(node, false);
+  idle();
+  node.fire('pointerdown', ev(true));
+  hold.opts.onConfirm(node, true);
+  idle();
+  node.fire('click', ev(true));
+  idle();
+
+  holdThrough(h);
+  assert.equal(h.count('POST', '/registrations'), 1, 'a real hold still works afterwards');
+  await waitUntil('registration saved', () => h.count('POST', '/save') === 1);
+});
+
+test('a redraw or teardown retires the old button, controller, and release listeners', async () => {
+  const h = cardHarness();
+  await h.panel.open();
+  for (const retire of [() => filter(h, 'all'), () => h.panel.refresh(), () => h.panel.teardown()]) {
+    const old = press(h);
+    old.opts.onConfirm(old.node, true);
+    await retire();
+    assert.equal(old.destroyed, true);
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    assert.equal(old.opts.canStart(old.node), false);
+    old.node.fire('pointerdown', ev(true));
+    old.opts.onStart(old.node);
+    old.opts.onConfirm(old.node, true);
+    release(h);
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    assert.deepEqual(posted(h), []);
+  }
+  await h.panel.open();
+  assert.equal(h.holds.filter((r) => !r.destroyed).length, 1);
+  assert.equal(register(h).disabled, false);
+});
+
+test('registration stays locked through redraws until the latest readback, so it cannot duplicate', async () => {
+  const nonce = gate();
+  const readback = gate();
+  const h = cardHarness([listing(unlinked()), listing(unlinked()), readback.promise], { 'POST /registrations': () => nonce.promise });
+  await h.panel.open();
+  const hold = holdThrough(h);
+  const attached = h.holds.length;
+  const locked = () => {
+    assert.equal(register(h).disabled, true);
+    assert.equal(register(h).textContent, OR('busy'));
+    assert.equal(h.holds.length, attached, 'a locked button gets no controller');
+    assert.equal(hold.opts.canStart(hold.node), false);
+    hold.node.fire('pointerdown', ev(true));
+    hold.opts.onStart(hold.node);
+    hold.opts.onConfirm(hold.node, true);
+    release(h);
+    assert.deepEqual(releaseListeners(h), [0, 0]);
+    assert.equal(h.count('POST', '/registrations'), 1);
+  };
+  locked();
+  filter(h, 'all');
+  locked();
+  h.win.emit('ws:http-auth-changed', { action: 'saved', slot: { id: 's-gh' } });
+  await waitUntil('unrelated reload', () => h.count('GET', '/slots') === 2);
+  await flush();
+  locked();
+  nonce.resolve({ data: { nonce: 'link-1' } });
+  await waitUntil('readback requested', () => h.count('GET', '/slots') === 3);
+  filter(h, 'all');
+  locked();
+  readback.resolve(listing(slots()));
+  await waitUntil('linked row', () => !!linkedRow(h));
+  assert.equal(card(h), null);
+  assert.equal(h.count('POST', '/save'), 1);
+});
+
+test('a name collision reads back once and keeps the inline error until the next hold starts', async () => {
+  const h = cardHarness(undefined, { 'POST /save': { status: 409, data: { error: 'conflict' } } });
+  await h.panel.open();
+  holdThrough(h);
+  await readbackDone(h, 2);
+  await flush();
+  assert.equal(h.count('GET', '/slots'), 2);
+  assert.equal(cardError(h).textContent, OR('conflict'));
+  assert.equal(register(h).textContent, OR('register'));
+  assert.deepEqual(h.changes, []);
+  filter(h, 'explicit');
+  await h.panel.refresh();
+  assert.equal(cardError(h).textContent, OR('conflict'), 'redraws keep the error');
+  register(h).fire('pointerdown', ev(false));
+  h.lastHold().opts.onStart(register(h));
+  assert.ok(cardError(h), 'a synthetic press does not clear it');
+  const hold = press(h);
+  assert.equal(cardError(h), null);
+  hold.opts.onCancel(hold.node, 'early-release');
+  filter(h, 'all');
+  assert.equal(cardError(h), null);
+  assert.equal(h.count('POST', '/save'), 1);
+});
+
+test('each failed request reports inline, reads back once, and allows a retry', async () => {
+  const cases = [
+    { registrations: { status: 403, data: { error: 'forbidden' } }, code: 'forbidden' },
+    { registrations: 'network', code: 'network' },
+    { registrations: { data: {} }, code: 'invalid_nonce' },
+    { save: { status: 500, data: { error: 'save_failed' } }, code: 'save_failed' },
+    { save: 'network', code: 'network' },
+    { save: { data: { slot: slots()[1] } }, code: 'unknown' },
+  ];
+  for (const c of cases) {
+    const routes = {};
+    if (c.registrations) routes['POST /registrations'] = c.registrations;
+    if (c.save) routes['POST /save'] = c.save;
+    const h = cardHarness(undefined, routes);
+    await h.panel.open();
+    holdThrough(h);
+    await readbackDone(h, 2);
+    assert.equal(cardError(h).textContent, failedText(c.code), c.code);
+    assert.equal(h.count('POST', '/save'), c.save ? 1 : 0, 'no save without a nonce');
+    assert.deepEqual(h.changes, [], 'failures announce nothing');
+    holdThrough(h);
+    assert.equal(h.count('POST', '/registrations'), 2);
+    await readbackDone(h, 3);
+  }
+});
+
+test('a vanished Account key turns the card guided and keeps the error', async () => {
+  const h = cardHarness([listing(unlinked()), listing(unlinked(), false)],
+    { 'POST /save': { status: 409, data: { error: 'linked_key_missing' } } });
+  await h.panel.open();
+  holdThrough(h);
+  await waitUntil('guided card', () => !register(h) && !!card(h).querySelector('[data-hs-account]'));
+  assert.ok(card(h).textContent.includes(OR('hint')));
+  assert.equal(cardError(h).textContent, failedText('linked_key_missing'));
+});
+
+test('a saved link whose response was lost appears from the readback instead of a second offer', async () => {
+  const h = cardHarness([listing(unlinked()), listing(slots())], { 'POST /save': 'network' });
+  await h.panel.open();
+  holdThrough(h);
+  await waitUntil('linked row', () => !!linkedRow(h));
+  await flush();
+  assert.equal(card(h), null);
+  assert.equal(h.root.querySelectorAll('[role="alert"]').filter((n) => !n.hidden).length, 0);
+  assert.equal(h.count('GET', '/slots'), 2);
+  assert.equal(h.count('POST', '/save'), 1);
+});
+
+test('a failed readback keeps a failure retryable but never re-offers a successful save', async () => {
+  const failed = cardHarness([listing(unlinked()), 'network'], { 'POST /save': { status: 409, data: { error: 'conflict' } } });
+  await failed.panel.open();
+  holdThrough(failed);
+  await readbackDone(failed, 2);
+  assert.equal(cardError(failed).textContent, OR('conflict'));
+
+  const saved = cardHarness([listing(unlinked()), 'network']);
+  await saved.panel.open();
+  holdThrough(saved);
+  await waitUntil('load failure', () => saved.count('GET', '/slots') === 2 && saved.q('.hs-status').getAttribute('role') === 'alert');
+  assert.equal(card(saved), null);
+  assert.deepEqual(rows(saved), []);
+  assert.equal(saved.changes.length, 1);
+});
+
+test('closing the section during registration drops its error and skips the readback', async () => {
+  for (const outcome of [{ data: { slot: linkedSlot() } }, { status: 409, data: { error: 'conflict' } }]) {
+    const save = gate();
+    const h = cardHarness(undefined, { 'POST /save': () => save.promise });
+    await h.panel.open();
+    holdThrough(h);
+    await waitUntil('save sent', () => h.count('POST', '/save') === 1);
+    h.panel.teardown();
+    save.resolve(outcome);
+    await flush();
+    assert.equal(h.count('GET', '/slots'), 1);
+    assert.equal(h.changes.length, outcome.data.slot ? 1 : 0, 'other views still hear of a save');
+    await h.panel.open();
+    assert.equal(cardError(h), null);
+    assert.equal(register(h).disabled, false);
+  }
+
+  // Failing after the section reopened reads back without showing a stale error.
+  const save = gate();
+  const h = cardHarness(undefined, { 'POST /save': () => save.promise });
+  await h.panel.open();
+  holdThrough(h);
+  await waitUntil('save sent', () => h.count('POST', '/save') === 1);
+  h.panel.teardown();
+  await h.panel.open();
+  assert.equal(register(h).disabled, true, 'the earlier write is still in flight');
+  save.resolve({ status: 409, data: { error: 'conflict' } });
+  await readbackDone(h, 3);
+  assert.equal(cardError(h), null);
+});
+
+test('closing the section clears a shown registration error', async () => {
+  const h = cardHarness(undefined, { 'POST /save': { status: 409, data: { error: 'conflict' } } });
+  await h.panel.open();
+  holdThrough(h);
+  await readbackDone(h, 2);
+  h.panel.teardown();
+  await h.panel.open();
+  assert.equal(cardError(h), null);
+});
+
+test('focus("openrouter") is queued until the load renders and applies once', async () => {
+  for (const [list, find] of [[unlinked(), card], [slots(), linkedRow]]) {
+    const pending = gate();
+    const h = cardHarness([pending.promise, listing(list)]);
+    const opened = h.panel.open();
+    h.panel.focus('openrouter');
+    assert.equal(h.doc.activeElement, null);
+    pending.resolve(listing(list));
+    await opened;
+    assert.equal(h.doc.activeElement, find(h));
+    assert.equal(find(h).tabIndex, -1);
+    assert.equal(find(h).scrollCount, 1);
+    h.doc.activeElement = null;
+    await h.panel.refresh();
+    assert.equal(h.doc.activeElement, null, 'a later load does not steal focus');
+    assert.equal(find(h).scrollCount, undefined);
+    h.panel.focus('openrouter');
+    assert.equal(h.doc.activeElement, find(h), 'a loaded panel focuses at once');
+  }
+});
+
+test('focus resets a search or filter only when it hides the target', async () => {
+  const unlinkedPanel = cardHarness();
+  await unlinkedPanel.panel.open();
+  filter(unlinkedPanel, 'oauth');
+  unlinkedPanel.panel.focus('openrouter');
+  assert.equal(unlinkedPanel.q('[data-hs-filter="oauth"]').getAttribute('aria-checked'), 'true');
+  assert.equal(unlinkedPanel.doc.activeElement, card(unlinkedPanel));
+  searchFor(unlinkedPanel, 'nothing-matches');
+  unlinkedPanel.panel.focus('openrouter');
+  assert.equal(unlinkedPanel.q('[data-hs-search]').value, '');
+  assert.equal(unlinkedPanel.q('[data-hs-filter="all"]').getAttribute('aria-checked'), 'true');
+  assert.equal(unlinkedPanel.doc.activeElement, card(unlinkedPanel));
+
+  for (const hide of [(h) => filter(h, 'oauth'), (h) => searchFor(h, 'nothing-matches')]) {
+    const h = cardHarness([listing(slots())]);
+    await h.panel.open();
+    hide(h);
+    assert.equal(linkedRow(h), null);
+    h.panel.focus('openrouter');
+    assert.equal(h.q('[data-hs-search]').value, '');
+    assert.equal(h.q('[data-hs-filter="all"]').getAttribute('aria-checked'), 'true');
+    assert.equal(h.doc.activeElement, linkedRow(h));
+  }
+});
+
+test('a pending focus survives a failed load but not leaving the section', async () => {
+  const h = cardHarness(['network', listing(unlinked())]);
+  const opened = h.panel.open();
+  h.panel.focus('openrouter');
+  await opened;
+  assert.equal(h.doc.activeElement, null);
+  await h.panel.refresh();
+  assert.equal(h.doc.activeElement, card(h));
+
+  const left = cardHarness(['network', listing(unlinked())]);
+  const first = left.panel.open();
+  left.panel.focus('openrouter');
+  await first;
+  left.panel.teardown();
+  await left.panel.open();
+  assert.equal(left.doc.activeElement, null);
+
+  const ignored = cardHarness();
+  ignored.panel.focus('openrouter');
+  await ignored.panel.open();
+  ignored.panel.focus('github');
+  assert.equal(ignored.doc.activeElement, null, 'closed panels and other targets are ignored');
+});
+
+test('the card and its errors render from every locale table', async () => {
+  const dir = path.join(__dirname, '../../wsi18n/tables');
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const h = cardHarness(undefined, { 'POST /save': { status: 409, data: { error: 'conflict' } } }, { table });
+    await h.panel.open();
+    assert.equal(register(h).textContent, OR('register', table), file);
+    if (file === 'ko.json') assert.equal(register(h).textContent, '계정의 공용 OpenRouter 키 등록하기');
+    holdThrough(h);
+    await readbackDone(h, 2);
+    assert.equal(cardError(h).textContent, OR('conflict', table), file);
+    assert.doesNotMatch(card(h).textContent, /\{[0-9]+\}|undefined|js\.http_auth/, file);
   }
 });

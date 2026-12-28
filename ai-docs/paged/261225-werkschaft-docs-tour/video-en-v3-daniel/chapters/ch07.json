@@ -1,0 +1,1224 @@
+{
+  "chapter": "2-4",
+  "sourceUnit": "seconds from original Daniel take",
+  "timelineUnit": "milliseconds from video start",
+  "timeScale": 1.0,
+  "words": [
+    {
+      "step": 60,
+      "text": "Remember",
+      "spoken": "Remember",
+      "sourceStart": 0,
+      "sourceEnd": 0.32,
+      "startMs": 219716,
+      "endMs": 219987,
+      "measuredOnsetMs": 49
+    },
+    {
+      "step": 60,
+      "text": "those",
+      "spoken": "those",
+      "sourceStart": 0.4,
+      "sourceEnd": 0.56,
+      "startMs": 220067,
+      "endMs": 220227
+    },
+    {
+      "step": 60,
+      "text": "four",
+      "spoken": "four",
+      "sourceStart": 0.72,
+      "sourceEnd": 0.88,
+      "startMs": 220387,
+      "endMs": 220547
+    },
+    {
+      "step": 60,
+      "text": "tiers?",
+      "spoken": "tiers?",
+      "sourceStart": 1.04,
+      "sourceEnd": 1.6,
+      "startMs": 220707,
+      "endMs": 221267
+    },
+    {
+      "step": 60,
+      "text": "Every",
+      "spoken": "Every",
+      "sourceStart": 2.08,
+      "sourceEnd": 2.32,
+      "startMs": 221747,
+      "endMs": 221987
+    },
+    {
+      "step": 60,
+      "text": "playbook",
+      "spoken": "playbook",
+      "sourceStart": 2.4,
+      "sourceEnd": 2.8,
+      "startMs": 222067,
+      "endMs": 222467
+    },
+    {
+      "step": 60,
+      "text": "asks",
+      "spoken": "asks",
+      "sourceStart": 2.88,
+      "sourceEnd": 3.28,
+      "startMs": 222547,
+      "endMs": 222947
+    },
+    {
+      "step": 60,
+      "text": "for",
+      "spoken": "for",
+      "sourceStart": 3.32,
+      "sourceEnd": 3.36,
+      "startMs": 222987,
+      "endMs": 223027
+    },
+    {
+      "step": 60,
+      "text": "small,",
+      "spoken": "small,",
+      "sourceStart": 3.52,
+      "sourceEnd": 4.16,
+      "startMs": 223187,
+      "endMs": 223827
+    },
+    {
+      "step": 60,
+      "text": "medium,",
+      "spoken": "medium,",
+      "sourceStart": 4.24,
+      "sourceEnd": 4.88,
+      "startMs": 223907,
+      "endMs": 224547
+    },
+    {
+      "step": 60,
+      "text": "large,",
+      "spoken": "large,",
+      "sourceStart": 5.08,
+      "sourceEnd": 5.44,
+      "startMs": 224747,
+      "endMs": 225107
+    },
+    {
+      "step": 60,
+      "text": "or",
+      "spoken": "or",
+      "sourceStart": 5.52,
+      "sourceEnd": 5.6,
+      "startMs": 225187,
+      "endMs": 225267
+    },
+    {
+      "step": 60,
+      "text": "xlarge—never",
+      "spoken": "extra large never",
+      "sourceStart": 5.76,
+      "sourceEnd": 7.52,
+      "startMs": 225427,
+      "endMs": 227187
+    },
+    {
+      "step": 60,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 7.6,
+      "sourceEnd": 7.68,
+      "startMs": 227267,
+      "endMs": 227347
+    },
+    {
+      "step": 60,
+      "text": "hardcoded",
+      "spoken": "hardcoded",
+      "sourceStart": 7.76,
+      "sourceEnd": 8.32,
+      "startMs": 227427,
+      "endMs": 227987
+    },
+    {
+      "step": 60,
+      "text": "model.",
+      "spoken": "model.",
+      "sourceStart": 8.4,
+      "sourceEnd": 8.8,
+      "startMs": 228067,
+      "endMs": 228467
+    },
+    {
+      "step": 61,
+      "text": "The",
+      "spoken": "The",
+      "sourceStart": 9.28,
+      "sourceEnd": 9.32,
+      "startMs": 228947,
+      "endMs": 228987
+    },
+    {
+      "step": 61,
+      "text": "live",
+      "spoken": "live",
+      "sourceStart": 9.36,
+      "sourceEnd": 9.6,
+      "startMs": 229027,
+      "endMs": 229267
+    },
+    {
+      "step": 61,
+      "text": "routing",
+      "spoken": "routing",
+      "sourceStart": 9.68,
+      "sourceEnd": 9.92,
+      "startMs": 229347,
+      "endMs": 229587
+    },
+    {
+      "step": 61,
+      "text": "graph",
+      "spoken": "graph",
+      "sourceStart": 10,
+      "sourceEnd": 10.32,
+      "startMs": 229667,
+      "endMs": 229987
+    },
+    {
+      "step": 61,
+      "text": "wires",
+      "spoken": "wires",
+      "sourceStart": 10.4,
+      "sourceEnd": 10.72,
+      "startMs": 230067,
+      "endMs": 230387
+    },
+    {
+      "step": 61,
+      "text": "each",
+      "spoken": "each",
+      "sourceStart": 10.8,
+      "sourceEnd": 11.04,
+      "startMs": 230467,
+      "endMs": 230707
+    },
+    {
+      "step": 61,
+      "text": "tier",
+      "spoken": "tier",
+      "sourceStart": 11.12,
+      "sourceEnd": 11.44,
+      "startMs": 230787,
+      "endMs": 231107
+    },
+    {
+      "step": 61,
+      "text": "across",
+      "spoken": "across",
+      "sourceStart": 11.52,
+      "sourceEnd": 11.84,
+      "startMs": 231187,
+      "endMs": 231507
+    },
+    {
+      "step": 61,
+      "text": "Claude,",
+      "spoken": "Claude,",
+      "sourceStart": 11.92,
+      "sourceEnd": 12.56,
+      "startMs": 231587,
+      "endMs": 232227
+    },
+    {
+      "step": 61,
+      "text": "Codex,",
+      "spoken": "Codex,",
+      "sourceStart": 12.68,
+      "sourceEnd": 13.2,
+      "startMs": 232347,
+      "endMs": 232867
+    },
+    {
+      "step": 61,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 13.24,
+      "sourceEnd": 13.28,
+      "startMs": 232907,
+      "endMs": 232947
+    },
+    {
+      "step": 61,
+      "text": "Gemini.",
+      "spoken": "Gemini.",
+      "sourceStart": 13.44,
+      "sourceEnd": 14.2,
+      "startMs": 233107,
+      "endMs": 233867
+    },
+    {
+      "step": 62,
+      "text": "Which",
+      "spoken": "Which",
+      "sourceStart": 14.4,
+      "sourceEnd": 14.56,
+      "startMs": 234067,
+      "endMs": 234227
+    },
+    {
+      "step": 62,
+      "text": "model",
+      "spoken": "model",
+      "sourceStart": 14.64,
+      "sourceEnd": 14.88,
+      "startMs": 234307,
+      "endMs": 234547
+    },
+    {
+      "step": 62,
+      "text": "writes",
+      "spoken": "writes",
+      "sourceStart": 14.96,
+      "sourceEnd": 15.2,
+      "startMs": 234627,
+      "endMs": 234867
+    },
+    {
+      "step": 62,
+      "text": "clearer",
+      "spoken": "clearer",
+      "sourceStart": 15.28,
+      "sourceEnd": 15.68,
+      "startMs": 234947,
+      "endMs": 235347
+    },
+    {
+      "step": 62,
+      "text": "prose",
+      "spoken": "prose",
+      "sourceStart": 15.84,
+      "sourceEnd": 16.24,
+      "startMs": 235507,
+      "endMs": 235907
+    },
+    {
+      "step": 62,
+      "text": "or",
+      "spoken": "or",
+      "sourceStart": 16.32,
+      "sourceEnd": 16.4,
+      "startMs": 235987,
+      "endMs": 236067
+    },
+    {
+      "step": 62,
+      "text": "catches",
+      "spoken": "catches",
+      "sourceStart": 16.48,
+      "sourceEnd": 16.88,
+      "startMs": 236147,
+      "endMs": 236547
+    },
+    {
+      "step": 62,
+      "text": "subtler",
+      "spoken": "subtler",
+      "sourceStart": 16.96,
+      "sourceEnd": 17.28,
+      "startMs": 236627,
+      "endMs": 236947
+    },
+    {
+      "step": 62,
+      "text": "bugs",
+      "spoken": "bugs",
+      "sourceStart": 17.44,
+      "sourceEnd": 17.76,
+      "startMs": 237107,
+      "endMs": 237427
+    },
+    {
+      "step": 62,
+      "text": "shifts",
+      "spoken": "shifts",
+      "sourceStart": 18.08,
+      "sourceEnd": 18.56,
+      "startMs": 237747,
+      "endMs": 238227
+    },
+    {
+      "step": 62,
+      "text": "every",
+      "spoken": "every",
+      "sourceStart": 18.64,
+      "sourceEnd": 18.88,
+      "startMs": 238307,
+      "endMs": 238547
+    },
+    {
+      "step": 62,
+      "text": "few",
+      "spoken": "few",
+      "sourceStart": 18.96,
+      "sourceEnd": 19.12,
+      "startMs": 238627,
+      "endMs": 238787
+    },
+    {
+      "step": 62,
+      "text": "weeks—or",
+      "spoken": "weeks or",
+      "sourceStart": 19.2,
+      "sourceEnd": 20.24,
+      "startMs": 238867,
+      "endMs": 239907
+    },
+    {
+      "step": 62,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 20.32,
+      "sourceEnd": 20.4,
+      "startMs": 239987,
+      "endMs": 240067
+    },
+    {
+      "step": 62,
+      "text": "quota",
+      "spoken": "quota",
+      "sourceStart": 20.48,
+      "sourceEnd": 20.8,
+      "startMs": 240147,
+      "endMs": 240467
+    },
+    {
+      "step": 62,
+      "text": "runs",
+      "spoken": "runs",
+      "sourceStart": 20.96,
+      "sourceEnd": 21.12,
+      "startMs": 240627,
+      "endMs": 240787
+    },
+    {
+      "step": 62,
+      "text": "thin.",
+      "spoken": "thin.",
+      "sourceStart": 21.2,
+      "sourceEnd": 21.76,
+      "startMs": 240867,
+      "endMs": 241427
+    },
+    {
+      "step": 63,
+      "text": "Rewire",
+      "spoken": "Rewire",
+      "sourceStart": 22,
+      "sourceEnd": 22.48,
+      "startMs": 241667,
+      "endMs": 242147
+    },
+    {
+      "step": 63,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 22.56,
+      "sourceEnd": 22.6,
+      "startMs": 242227,
+      "endMs": 242267
+    },
+    {
+      "step": 63,
+      "text": "route",
+      "spoken": "route",
+      "sourceStart": 22.64,
+      "sourceEnd": 22.88,
+      "startMs": 242307,
+      "endMs": 242547
+    },
+    {
+      "step": 63,
+      "text": "once,",
+      "spoken": "once,",
+      "sourceStart": 22.96,
+      "sourceEnd": 23.52,
+      "startMs": 242627,
+      "endMs": 243187
+    },
+    {
+      "step": 63,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 23.6,
+      "sourceEnd": 23.84,
+      "startMs": 243267,
+      "endMs": 243507
+    },
+    {
+      "step": 63,
+      "text": "every",
+      "spoken": "every",
+      "sourceStart": 23.92,
+      "sourceEnd": 24.16,
+      "startMs": 243587,
+      "endMs": 243827
+    },
+    {
+      "step": 63,
+      "text": "playbook",
+      "spoken": "playbook",
+      "sourceStart": 24.24,
+      "sourceEnd": 24.64,
+      "startMs": 243907,
+      "endMs": 244307
+    },
+    {
+      "step": 63,
+      "text": "inherits",
+      "spoken": "inherits",
+      "sourceStart": 24.72,
+      "sourceEnd": 25.2,
+      "startMs": 244387,
+      "endMs": 244867
+    },
+    {
+      "step": 63,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 25.24,
+      "sourceEnd": 25.28,
+      "startMs": 244907,
+      "endMs": 244947
+    },
+    {
+      "step": 63,
+      "text": "change.",
+      "spoken": "change.",
+      "sourceStart": 25.36,
+      "sourceEnd": 26.24,
+      "startMs": 245027,
+      "endMs": 245907
+    },
+    {
+      "step": 64,
+      "text": "One",
+      "spoken": "One",
+      "sourceStart": 26.32,
+      "sourceEnd": 26.48,
+      "startMs": 245987,
+      "endMs": 246147
+    },
+    {
+      "step": 64,
+      "text": "cockpit",
+      "spoken": "cockpit",
+      "sourceStart": 26.56,
+      "sourceEnd": 26.96,
+      "startMs": 246227,
+      "endMs": 246627
+    },
+    {
+      "step": 64,
+      "text": "tracks",
+      "spoken": "tracks",
+      "sourceStart": 27.04,
+      "sourceEnd": 27.44,
+      "startMs": 246707,
+      "endMs": 247107
+    },
+    {
+      "step": 64,
+      "text": "every",
+      "spoken": "every",
+      "sourceStart": 27.52,
+      "sourceEnd": 27.68,
+      "startMs": 247187,
+      "endMs": 247347
+    },
+    {
+      "step": 64,
+      "text": "provider’s",
+      "spoken": "provider’s",
+      "sourceStart": 27.84,
+      "sourceEnd": 28.32,
+      "startMs": 247507,
+      "endMs": 247987
+    },
+    {
+      "step": 64,
+      "text": "usage,",
+      "spoken": "usage,",
+      "sourceStart": 28.4,
+      "sourceEnd": 29.12,
+      "startMs": 248067,
+      "endMs": 248787
+    },
+    {
+      "step": 64,
+      "text": "cache",
+      "spoken": "cache",
+      "sourceStart": 29.28,
+      "sourceEnd": 29.44,
+      "startMs": 248947,
+      "endMs": 249107
+    },
+    {
+      "step": 64,
+      "text": "hits,",
+      "spoken": "hits,",
+      "sourceStart": 29.6,
+      "sourceEnd": 29.92,
+      "startMs": 249267,
+      "endMs": 249587
+    },
+    {
+      "step": 64,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 29.96,
+      "sourceEnd": 30,
+      "startMs": 249627,
+      "endMs": 249667
+    },
+    {
+      "step": 64,
+      "text": "quota",
+      "spoken": "quota",
+      "sourceStart": 30.16,
+      "sourceEnd": 30.4,
+      "startMs": 249827,
+      "endMs": 250067
+    },
+    {
+      "step": 64,
+      "text": "resets.",
+      "spoken": "resets.",
+      "sourceStart": 30.48,
+      "sourceEnd": 31.52,
+      "startMs": 250147,
+      "endMs": 251187
+    },
+    {
+      "step": 65,
+      "text": "We",
+      "spoken": "We",
+      "sourceStart": 31.64,
+      "sourceEnd": 31.76,
+      "startMs": 251307,
+      "endMs": 251427
+    },
+    {
+      "step": 65,
+      "text": "build",
+      "spoken": "build",
+      "sourceStart": 31.88,
+      "sourceEnd": 32,
+      "startMs": 251547,
+      "endMs": 251667
+    },
+    {
+      "step": 65,
+      "text": "Werkschaft",
+      "spoken": "Workshaft",
+      "sourceStart": 32.08,
+      "sourceEnd": 32.8,
+      "startMs": 251747,
+      "endMs": 252467
+    },
+    {
+      "step": 65,
+      "text": "with",
+      "spoken": "with",
+      "sourceStart": 32.96,
+      "sourceEnd": 33.2,
+      "startMs": 252627,
+      "endMs": 252867
+    },
+    {
+      "step": 65,
+      "text": "Werkschaft—logging",
+      "spoken": "Workshaft logging",
+      "sourceStart": 33.36,
+      "sourceEnd": 34.8,
+      "startMs": 253027,
+      "endMs": 254467
+    },
+    {
+      "step": 65,
+      "text": "82.7",
+      "spoken": "eighty-two point seven",
+      "sourceStart": 34.92,
+      "sourceEnd": 35.84,
+      "startMs": 254587,
+      "endMs": 255507
+    },
+    {
+      "step": 65,
+      "text": "billion",
+      "spoken": "billion",
+      "sourceStart": 36.16,
+      "sourceEnd": 36.56,
+      "startMs": 255827,
+      "endMs": 256227
+    },
+    {
+      "step": 65,
+      "text": "tokens",
+      "spoken": "tokens",
+      "sourceStart": 36.8,
+      "sourceEnd": 37.04,
+      "startMs": 256467,
+      "endMs": 256707
+    },
+    {
+      "step": 65,
+      "text": "over",
+      "spoken": "over",
+      "sourceStart": 37.12,
+      "sourceEnd": 37.36,
+      "startMs": 256787,
+      "endMs": 257027
+    },
+    {
+      "step": 65,
+      "text": "35",
+      "spoken": "thirty-five",
+      "sourceStart": 37.4,
+      "sourceEnd": 37.92,
+      "startMs": 257067,
+      "endMs": 257587
+    },
+    {
+      "step": 65,
+      "text": "days",
+      "spoken": "days",
+      "sourceStart": 38,
+      "sourceEnd": 38.64,
+      "startMs": 257667,
+      "endMs": 258307
+    },
+    {
+      "step": 65,
+      "text": "at",
+      "spoken": "at",
+      "sourceStart": 38.72,
+      "sourceEnd": 38.8,
+      "startMs": 258387,
+      "endMs": 258467
+    },
+    {
+      "step": 65,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 38.88,
+      "sourceEnd": 39.04,
+      "startMs": 258547,
+      "endMs": 258707
+    },
+    {
+      "step": 65,
+      "text": "95.3%",
+      "spoken": "ninety-five point three per cent",
+      "sourceStart": 39.08,
+      "sourceEnd": 40.56,
+      "startMs": 258747,
+      "endMs": 260227
+    },
+    {
+      "step": 65,
+      "text": "cache",
+      "spoken": "cache",
+      "sourceStart": 40.72,
+      "sourceEnd": 41.04,
+      "startMs": 260387,
+      "endMs": 260707
+    },
+    {
+      "step": 65,
+      "text": "hit",
+      "spoken": "hit",
+      "sourceStart": 41.16,
+      "sourceEnd": 41.28,
+      "startMs": 260827,
+      "endMs": 260947
+    },
+    {
+      "step": 65,
+      "text": "rate.",
+      "spoken": "rate.",
+      "sourceStart": 41.44,
+      "sourceEnd": 41.84,
+      "startMs": 261107,
+      "endMs": 261427
+    }
+  ],
+  "sourceWords": [
+    {
+      "text": "Remember",
+      "start": 0,
+      "end": 0.32
+    },
+    {
+      "text": "those",
+      "start": 0.4,
+      "end": 0.56
+    },
+    {
+      "text": "four",
+      "start": 0.72,
+      "end": 0.88
+    },
+    {
+      "text": "tiers?",
+      "start": 1.04,
+      "end": 1.6
+    },
+    {
+      "text": "Every",
+      "start": 2.08,
+      "end": 2.32
+    },
+    {
+      "text": "playbook",
+      "start": 2.4,
+      "end": 2.8
+    },
+    {
+      "text": "asks",
+      "start": 2.88,
+      "end": 3.28
+    },
+    {
+      "text": "for",
+      "start": 3.32,
+      "end": 3.36
+    },
+    {
+      "text": "small,",
+      "start": 3.52,
+      "end": 4.16
+    },
+    {
+      "text": "medium,",
+      "start": 4.24,
+      "end": 4.88
+    },
+    {
+      "text": "large,",
+      "start": 5.08,
+      "end": 5.44
+    },
+    {
+      "text": "or",
+      "start": 5.52,
+      "end": 5.6
+    },
+    {
+      "text": "extra",
+      "start": 5.76,
+      "end": 6
+    },
+    {
+      "text": "large",
+      "start": 6.08,
+      "end": 6.48
+    },
+    {
+      "text": "never",
+      "start": 7.12,
+      "end": 7.52
+    },
+    {
+      "text": "a",
+      "start": 7.6,
+      "end": 7.68
+    },
+    {
+      "text": "hardcoded",
+      "start": 7.76,
+      "end": 8.32
+    },
+    {
+      "text": "model.",
+      "start": 8.4,
+      "end": 8.8
+    },
+    {
+      "text": "The",
+      "start": 9.28,
+      "end": 9.32
+    },
+    {
+      "text": "live",
+      "start": 9.36,
+      "end": 9.6
+    },
+    {
+      "text": "routing",
+      "start": 9.68,
+      "end": 9.92
+    },
+    {
+      "text": "graph",
+      "start": 10,
+      "end": 10.32
+    },
+    {
+      "text": "wires",
+      "start": 10.4,
+      "end": 10.72
+    },
+    {
+      "text": "each",
+      "start": 10.8,
+      "end": 11.04
+    },
+    {
+      "text": "tier",
+      "start": 11.12,
+      "end": 11.44
+    },
+    {
+      "text": "across",
+      "start": 11.52,
+      "end": 11.84
+    },
+    {
+      "text": "Claude,",
+      "start": 11.92,
+      "end": 12.56
+    },
+    {
+      "text": "Codex,",
+      "start": 12.68,
+      "end": 13.2
+    },
+    {
+      "text": "and",
+      "start": 13.24,
+      "end": 13.28
+    },
+    {
+      "text": "Gemini.",
+      "start": 13.44,
+      "end": 14.2
+    },
+    {
+      "text": "Which",
+      "start": 14.4,
+      "end": 14.56
+    },
+    {
+      "text": "model",
+      "start": 14.64,
+      "end": 14.88
+    },
+    {
+      "text": "writes",
+      "start": 14.96,
+      "end": 15.2
+    },
+    {
+      "text": "clearer",
+      "start": 15.28,
+      "end": 15.68
+    },
+    {
+      "text": "prose",
+      "start": 15.84,
+      "end": 16.24
+    },
+    {
+      "text": "or",
+      "start": 16.32,
+      "end": 16.4
+    },
+    {
+      "text": "catches",
+      "start": 16.48,
+      "end": 16.88
+    },
+    {
+      "text": "subtler",
+      "start": 16.96,
+      "end": 17.28
+    },
+    {
+      "text": "bugs",
+      "start": 17.44,
+      "end": 17.76
+    },
+    {
+      "text": "shifts",
+      "start": 18.08,
+      "end": 18.56
+    },
+    {
+      "text": "every",
+      "start": 18.64,
+      "end": 18.88
+    },
+    {
+      "text": "few",
+      "start": 18.96,
+      "end": 19.12
+    },
+    {
+      "text": "weeks",
+      "start": 19.2,
+      "end": 19.6
+    },
+    {
+      "text": "or",
+      "start": 20.16,
+      "end": 20.24
+    },
+    {
+      "text": "a",
+      "start": 20.32,
+      "end": 20.4
+    },
+    {
+      "text": "quota",
+      "start": 20.48,
+      "end": 20.8
+    },
+    {
+      "text": "runs",
+      "start": 20.96,
+      "end": 21.12
+    },
+    {
+      "text": "thin.",
+      "start": 21.2,
+      "end": 21.76
+    },
+    {
+      "text": "Rewire",
+      "start": 22,
+      "end": 22.48
+    },
+    {
+      "text": "a",
+      "start": 22.56,
+      "end": 22.6
+    },
+    {
+      "text": "route",
+      "start": 22.64,
+      "end": 22.88
+    },
+    {
+      "text": "once,",
+      "start": 22.96,
+      "end": 23.52
+    },
+    {
+      "text": "and",
+      "start": 23.6,
+      "end": 23.84
+    },
+    {
+      "text": "every",
+      "start": 23.92,
+      "end": 24.16
+    },
+    {
+      "text": "playbook",
+      "start": 24.24,
+      "end": 24.64
+    },
+    {
+      "text": "inherits",
+      "start": 24.72,
+      "end": 25.2
+    },
+    {
+      "text": "the",
+      "start": 25.24,
+      "end": 25.28
+    },
+    {
+      "text": "change.",
+      "start": 25.36,
+      "end": 26.24
+    },
+    {
+      "text": "One",
+      "start": 26.32,
+      "end": 26.48
+    },
+    {
+      "text": "cockpit",
+      "start": 26.56,
+      "end": 26.96
+    },
+    {
+      "text": "tracks",
+      "start": 27.04,
+      "end": 27.44
+    },
+    {
+      "text": "every",
+      "start": 27.52,
+      "end": 27.68
+    },
+    {
+      "text": "provider’s",
+      "start": 27.84,
+      "end": 28.32
+    },
+    {
+      "text": "usage,",
+      "start": 28.4,
+      "end": 29.12
+    },
+    {
+      "text": "cache",
+      "start": 29.28,
+      "end": 29.44
+    },
+    {
+      "text": "hits,",
+      "start": 29.6,
+      "end": 29.92
+    },
+    {
+      "text": "and",
+      "start": 29.96,
+      "end": 30
+    },
+    {
+      "text": "quota",
+      "start": 30.16,
+      "end": 30.4
+    },
+    {
+      "text": "resets.",
+      "start": 30.48,
+      "end": 31.52
+    },
+    {
+      "text": "We",
+      "start": 31.64,
+      "end": 31.76
+    },
+    {
+      "text": "build",
+      "start": 31.88,
+      "end": 32
+    },
+    {
+      "text": "Workshaft",
+      "start": 32.08,
+      "end": 32.8
+    },
+    {
+      "text": "with",
+      "start": 32.96,
+      "end": 33.2
+    },
+    {
+      "text": "Workshaft",
+      "start": 33.36,
+      "end": 34
+    },
+    {
+      "text": "logging",
+      "start": 34.667,
+      "end": 34.8
+    },
+    {
+      "text": "eighty-two",
+      "start": 34.92,
+      "end": 35.28
+    },
+    {
+      "text": "point",
+      "start": 35.36,
+      "end": 35.68
+    },
+    {
+      "text": "seven",
+      "start": 35.76,
+      "end": 35.84
+    },
+    {
+      "text": "billion",
+      "start": 36.16,
+      "end": 36.56
+    },
+    {
+      "text": "tokens",
+      "start": 36.8,
+      "end": 37.04
+    },
+    {
+      "text": "over",
+      "start": 37.12,
+      "end": 37.36
+    },
+    {
+      "text": "thirty-five",
+      "start": 37.4,
+      "end": 37.92
+    },
+    {
+      "text": "days",
+      "start": 38,
+      "end": 38.64
+    },
+    {
+      "text": "at",
+      "start": 38.72,
+      "end": 38.8
+    },
+    {
+      "text": "a",
+      "start": 38.88,
+      "end": 39.04
+    },
+    {
+      "text": "ninety-five",
+      "start": 39.08,
+      "end": 39.6
+    },
+    {
+      "text": "point",
+      "start": 39.76,
+      "end": 40
+    },
+    {
+      "text": "three",
+      "start": 40.08,
+      "end": 40.16
+    },
+    {
+      "text": "per",
+      "start": 40.24,
+      "end": 40.4
+    },
+    {
+      "text": "cent",
+      "start": 40.48,
+      "end": 40.56
+    },
+    {
+      "text": "cache",
+      "start": 40.72,
+      "end": 41.04
+    },
+    {
+      "text": "hit",
+      "start": 41.16,
+      "end": 41.28
+    },
+    {
+      "text": "rate.",
+      "start": 41.44,
+      "end": 41.84
+    }
+  ],
+  "pauseEdits": []
+}

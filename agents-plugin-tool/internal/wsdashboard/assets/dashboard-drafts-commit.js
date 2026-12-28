@@ -471,7 +471,8 @@
       text: filled(d.textRefs) && typeof serializeTextRefs === "function" ? serializeTextRefs(body.text, d.textRefs) : body.text,
       inline: inline ? { text: body.text, capsules: body.ranges, selections: selections } : null,
       chips: (d.chips || []).map(function (c) { return c.note ? Object.assign({}, c, { note: clean(c.note).text }) : c; }),
-      noteEntries: notes, closeRequests: d.closeRequests || [], voiceInput: !!d.voiceInput,
+      noteEntries: notes, closeRequests: d.closeRequests || [],
+      stagedActions: d.stagedActions || [], boardIncarnation: d.boardIncarnation, voiceInput: !!d.voiceInput,
       mentions: d.bmentions || [], picks: d.wpicks || [], consoles: d.wconsoles || [],
       images: images.map(function (p) { return p.ref; }), nums: images.map(function (p) { return p.n; }),
       textFiles: refs(d.textFiles), binFiles: refs(d.binFiles), sentAt: at, fromOutbox: true

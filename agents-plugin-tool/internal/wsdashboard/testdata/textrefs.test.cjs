@@ -359,7 +359,7 @@ function buildComposerFixture() {
     wpicks: [],
     wconsoles: [],
     voiceInput: false,
-    closeRequests: [],
+    closeRequests: [], stagedActions: [], validStagedActions: x => x || [],
     mpend: null,
     mimgs: null,
     mnote: null,

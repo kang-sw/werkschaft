@@ -75,7 +75,7 @@ const ackNudgeFormat = "Dashboard answer check: the owner's answers to %s reache
 // IsAnswerCheckNudge recognizes only a plain generated check, never an
 // owner message carrying other content. Keep recognition beside its format.
 func IsAnswerCheckNudge(e wsinbox.Entry) bool {
-	if len(e.Parts) != 1 || len(e.Chips)+len(e.Topics)+len(e.Mentions)+len(e.Images)+len(e.Picks)+len(e.Consoles) != 0 || e.Command != nil || e.Interrupt {
+	if len(e.Parts) != 1 || len(e.Chips)+len(e.Topics)+len(e.Mentions)+len(e.Images)+len(e.Picks)+len(e.Consoles)+len(e.StagedActions) != 0 || e.Command != nil || e.Interrupt {
 		return false
 	}
 	prefix, suffix, _ := strings.Cut(ackNudgeFormat, "%s")

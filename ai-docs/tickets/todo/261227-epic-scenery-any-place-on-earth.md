@@ -18,7 +18,7 @@ The user picks a point on land. The app fetches map shapes and heights for it, a
 - Every day another place is shown, from those already on disk and a small set shipped with the app.
 - The entry is `자동` in the scene picker. The hand-made scenes stay.
 
-Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now the land light child (5a) and without a result. W1 is the test on 12 random places.
+Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now the land light child (5a). Its first result: one TypeScript worker misses 5 s, so the Owner chose three workers with (376)=b. W1 is the test on 12 random places.
 
 This epic replaces the epic of the invented world, (236)=a. The old tickets are not on develop. Read them on branch `impl/santa-shawl-said/gusto-spill-wife` at commit `62cde278ea`: the old epic `261225-epic-scenery-world-engine` and 17 more in `ai-docs/tickets/.dropped/`, and `261227-refactor-scenery-world-direct-rustc-build` in `ai-docs/tickets/todo/`. The last one stays open until T2. If T2 passes, no Rust is left and it is dropped.
 
@@ -63,7 +63,7 @@ Written:
 3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need 5a, Phase 2 is drawn into the kept picture of 5 Phase 2, and Phase 3 needs 2 Phase 2.
 4. `261227-research-scenery-earth-elements` - the measured elements of the accepted pictures, the results of W1, and notes for the children below.
 5. `261227-feat-scenery-earth-light` - one light for kept and live parts, time of day, cloud shadow and their running cost. Phase 1 moved to 5a. Phase 2 waits for 5a and 3 Phase 1.
-   - 5a. `261228-feat-scenery-earth-land-light` - the light of the land in TypeScript (T2): port, comparison with the Rust version, measurement. Waits for nothing.
+   - 5a. `261228-feat-scenery-earth-land-light` - the light of the land in TypeScript (T2): port on three workers, comparison with the native reference and the finished picture, measurement. Waits for nothing.
 6. `261227-feat-scenery-earth-trees` - trees, far woods and near plants, the layers of the kept picture, wind, and things that pass. Phase 1 waits for 2 Phase 2, Phase 2 for 5 Phase 2. It holds the memory check of the whole epic.
 
 Not written yet, title only:
@@ -75,7 +75,7 @@ Not written yet, title only:
 11. Planned: Picking a place, search by position and direction, settling, cancellation, soft replacement, camera and missing data. Map, coordinates and capital list after 1. Show and verify sketch search after ground Phase 1. Final camera after 3 and 6 to 10.
 12. Planned: Switch on the real screen, measurement on real machines. After all others.
 
-**Land-light start record (2026-12-28).** Owner (361)=a confirmed the nine technical items in `261228-feat-scenery-earth-land-light` and approved its promotion and start. That child has no implementation prerequisite; ground Phase 1 pictures and light Phase 2 consume its result. The climate branch `impl/develop/gills-area-mop` records Phase 1 at `00d4fce343` and Phase 2 at `91b7f08c44`, with Phase 3 still waiting for W1 round 2; those branch results are not landed on this review base (`cc98bb88f0`). They are not inputs to land light. The land-light Result still needs both CPU host measurements; Mac work waits for the lead's word. Evidence: the land-light Decisions and Phase 1; this epic's children 3, 5 and 5a; climate branch ticket Results.
+**Land-light start record (2026-12-28).** Owner (361)=a confirmed the nine technical items in `261228-feat-scenery-earth-land-light` and approved its promotion and start. That child has no implementation prerequisite; ground Phase 1 pictures and light Phase 2 consume its result. The climate branch `impl/develop/gills-area-mop` records Phase 1 at `00d4fce343` and Phase 2 at `91b7f08c44`, with Phase 3 still waiting for W1 round 2; those branch results are not landed on this review base (`cc98bb88f0`). They are not inputs to land light. The land-light Result still needs both CPU host measurements; Mac work waits for the lead's word. Evidence: the land-light Decisions and Phase 1; this epic's children 3, 5 and 5a; climate branch ticket Results. Later the same day: climate Phases 1 and 2 landed on `develop` at `c54ab36912`, and land light was revised for (376)=b at `848a5a2971` on `impl/develop/bok-croak-bust`.
 
 T1 decided the method. The heavy scene is drawn once from the fixed eye, kept as a picture in layers and only lit again in every frame. Near plants, water and passing things stay live. Its memory does not fit yet. Phase 2 of the trees child settles that before children 7 to 10 fix their budgets.
 
@@ -139,7 +139,7 @@ What follows: climate decides what every other land child draws, and it is the l
 Older decisions that still hold:
 
 - (79): the hand-made scenes stay as they are. (80): another place every day. (157)=b: about every other day an inhabited one, now chosen under (313).
-- (84), (89): 200 MiB hard limit, including the work while a scene opens; 150 MiB is the aim. (85): first screen in about 10 s. Preserve the ability to attach GPU acceleration to generation later without structural change (old epic at `62cde278ea`, line 115). Test that boundary in the land light child (5a). The old whole-world generation time has no counterpart here.
+- (84), (89): 200 MiB hard limit, including the work while a scene opens; 150 MiB is the aim. Owner, 2026-12-28 16:12 KST, with (376)=b: "메모리 제약은 일시적인 스파이크는 널널하게 ㅇㅋ". Lead's reading, not a new number: short peaks while a place is made may be generous, the steady limit stays. The land light alone is expected to hold about 180 MiB for its few seconds, original grids and result included (calculated). The memory check in Phase 2 of the trees child measures the opening peak, and a peak above 200 MiB goes to the Owner with the measured number. (85): first screen in about 10 s. Preserve the ability to attach GPU acceleration to generation later without structural change (old epic at `62cde278ea`, line 115). Test that boundary in the land light child (5a). The old whole-world generation time has no counterpart here.
 - (86): the altitude-aware sky applies only to `자동`.
 - (155): tunnels show only dark mouths, bridges come from a few real patterns.
 - (180), (181), (214): real sizes, nothing enlarged. Camera distance: town up to 200 m, bridge about 200 m, interchange about 500 m, valley about 1.5 km. 60 m only once grass, stones and trees exist. (323)=a adds standing points 15 to 40 m from a wall.
@@ -150,9 +150,9 @@ Open with the Owner (does not block place data, scheduled under (317)=a on 2026-
 - (335) How often is the moving picture drawn while nobody touches it? Waits for the figure of the Mac. In the trees child.
 - (336) What gives way first if the memory does not fit? Waits for the memory result of the trial and is asked with pictures. In the trees child.
 
-Held until the T2 result, outside place data:
+Settled by the T2 result:
 
-- (91), (93), (95), the Rust rules of the old epic: raised with the Owner after T2, because without Rust they have no subject.
+- (91), (93), (95), the Rust rules of the old epic, have no subject any more. The Owner was asked after T2 and chose TypeScript on three workers, (376)=b, 2026-12-28 16:12 KST. Rejected: Rust as WASM on two workers with 90 MiB, and one TypeScript worker with a limit of 10 s.
 
 ### Technical decisions (lead)
 
@@ -189,7 +189,7 @@ Measure from the last user action, including settling delay. Report the time to 
 | Fetch | about 10 s with three places at a time (measured in W1) | 4 s | 2 to 4 s for one place at 50 Mbit/s (estimate) |
 | Read and join | not listed apart in W1 | 1 s | |
 | Mountains, near ground | 1.4 to 1.7 s (measured) | 1.5 s | |
-| Light | 1.6 to 2.0 s in WASM (measured), TypeScript unknown | 5 s | T2, land light child (5a) |
+| Light | 1.6 to 2.0 s in WASM (measured); 2.8 to 3.9 s in TypeScript on three workers (diagnostic on the Mac, one start per place), acceptance open | 5 s | T2, land light child (5a). At most 120 MiB of working memory while it runs, (376)=b |
 | Making the kept picture | 2.2 to 2.9 s on the RTX 5080 (measured), Mac unknown | none yet | needs all shapes first, so little of it can overlap |
 | Water, river bed | 5 s for the bed (measured) | 1 s | |
 | Tree map, placing | about 9 s and 0.6 to 1.6 s (measured) | 1 s | only the visible part |
@@ -262,7 +262,7 @@ User-Agent: product name and version, no contact address. The services receive t
 5. Town memory: 55 to 172 MB today against 12.
 6. Two free services without a promise to stay. Accepted by the Owner: the adapter is changed, or new places wait until the service is back.
 7. The camera rule. Accepted pictures had cameras chosen by hand.
-8. The land light in TypeScript. Not tried, limit 5 s. If it fails, the question of Rust comes back to the Owner.
+8. The land light in TypeScript. One worker is too slow. Three workers stayed under 5 s in one diagnostic run per place on the Mac; the acceptance on both computers is open. If it fails there, the child stops and reports, and Rust does not come back by itself.
 9. Night, dusk and leaves in wind. No picture of them exists.
 
 ## Completion Criteria

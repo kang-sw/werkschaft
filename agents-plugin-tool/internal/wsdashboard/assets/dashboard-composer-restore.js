@@ -94,6 +94,14 @@
       return out;
     });
   }
+  // returnedStagedActions keeps a returned message's actions only for the board
+  // they were staged on. A local copy names that board once. The daemon names
+  // it on each action and leaves out an empty token.
+  function returnedStagedActions(res) {
+    return validStagedActions((Array.isArray(res.stagedActions) ? res.stagedActions : []).filter(function (a) {
+      return a && (typeof res.boardIncarnation === "string" ? res.boardIncarnation : a.incarnation || "") === boardIncarnation;
+    }));
+  }
   // restoreHeld puts held messages a cancel or an interrupt took back into
   // the composer, in the order given (an interrupt's queue order: steered
   // first, then the rest, oldest first), ahead of the draft: their texts joined as
@@ -153,9 +161,10 @@
     list = list.map(function (res) {
       if (typeof boardIncarnation === "string" && +res.sentAt < Date.parse(boardIncarnation)) {
         // A cancelled pre-load send must not reattach its reused IDs.
-        res = Object.assign({}, res, { chips: [], topics: [], mentions: [], closeRequests: [] });
+        res = Object.assign({}, res, { chips: [], topics: [], mentions: [], closeRequests: [], stagedActions: [] });
         noteWarn(wsT("js.send.fail", "board-replaced"));
       }
+      if (res.stagedActions && res.stagedActions.length && !returnedStagedActions(res).length) noteWarn(wsT("js.send.fail", "board-replaced"));
       var c = res.command;
       if (!c || !c.name) return res;
       if (!cmdSel && !cmd) { cmd = c; return {}; }
@@ -305,6 +314,10 @@
       if (i < 0) requests.push(r); else requests[i] = r;
     });
     closeRequests = requests;
+    // The newest send's decision for a topic wins, and the draft's own is newer still.
+    var actions = [];
+    list.slice().sort(function (a, b) { return (+a.sentAt || 0) - (+b.sentAt || 0); }).forEach(function (res) { actions = actions.concat(returnedStagedActions(res)); });
+    if (actions.length) stagedActions = validStagedActions(actions.concat(stagedActions));
     // So do their picked elements and console blocks.
     var hp = [], hc = [];
     list.forEach(function (res) { if (!res.inline) { hp = hp.concat(validPicks(res.picks)); hc = hc.concat(validConsoles(res.consoles)); } });

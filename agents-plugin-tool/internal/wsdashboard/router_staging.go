@@ -36,6 +36,8 @@ type messageInput struct {
 	files  []messageFile // text files, then binary files
 }
 
+const errCommandStagedActions = "a slash command carries no staged actions"
+
 // checkMessage runs every check that needs no lock. A nonzero status
 // answers the request: a refusal, or a slash command's outcome.
 func (d *Daemon) checkMessage(dir, replyID string, req *messageRequest, local bool, now time.Time) (messageInput, int, any) {
@@ -56,8 +58,15 @@ func (d *Daemon) checkMessage(dir, replyID string, req *messageRequest, local bo
 	if status != http.StatusOK {
 		return in, status, msg
 	}
+	if req.Command != "" && len(req.StagedActions) != 0 {
+		return in, http.StatusBadRequest, errCommandStagedActions
+	}
+	typed := req.Text
 	if status, answer := d.companionOptimizeCommand(replyID, req, local); status != 0 {
 		return in, status, answer
+	}
+	if req.Text != typed && len(req.StagedActions) != 0 { // typed as "/name", expanded above
+		return in, http.StatusBadRequest, errCommandStagedActions
 	}
 	if req.Command != "" {
 		status, answer := d.sendCommand(dir, replyID, *req, local, now)

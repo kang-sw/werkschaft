@@ -1,0 +1,25 @@
+* {word-break:keep-all}
+.mg-captions span {max-width:1120px;text-wrap:balance}
+.mg-captions span.ko {font-size:14px}
+.mg-hud button:last-child {width:28px;text-align:center}
+.s01 .tk.big {font-size:26px}
+#s01b-chat .pc.ro {letter-spacing:.015em}
+#s01b-chat .pc.pre, #s01b-chat .pc.post {letter-spacing:0}
+#s01b-chat .rw.u .pc.pre {font-size:11px}
+.s01 .tk.wall[data-i="21"] {font-size:18px}
+.s01 .tk.wall[data-i="27"],.s01 .tk.wall[data-i="71"] {font-size:16px}
+.s01 .tk.wall[data-i="59"] {font-size:17px}
+#s01-ctr .cn,#s01-inst .num,.s01 .tk.big[data-i="6"],#s02-ctr .v,.s01 .pv,.s01 .pc .vs b,.mg-hud .mg-count {font-family:LATMONO}
+#s01-cam .lb[data-x="0"] {font-size:11px;letter-spacing:.04em}
+#s01-cam .lb[data-x="0"] b {margin-left:35px}
+#s02-pay .pc b,#s02-led .row,#s02-rt b,#s02 .s02k .cm,#s02 .s02p .bx,#s01b-sch .fp .pa,#s01b-chat .bdg,#s01-inst .ruler span,#s01-ctr .cp,#s03-hud .v,#s03-sum .ix,.mg-hud button.ch {font-family:LATMONO}
+#s02-pay .pv {font-family:KRSANS;font-weight:650}
+#s02-pay .pp {font-family:KRSANS;letter-spacing:-.01em}
+#s03-recap .ln span {letter-spacing:-.017em}
+/* The 2-1 to 2-2 cut holds this line still, so both scenes use one box. */
+#s03-dark .tg {letter-spacing:.14em}
+#s04-werkschaft-auto #tg4 {left:0;width:1280px;box-sizing:border-box;padding-left:16px;text-align:center;font-size:12.5px;letter-spacing:.14em}
+/* Act 2: Hangul is wider than the short English labels it replaces. */
+.s5b .ln em {width:38px}
+#s05a-governance-whiteboard #qf .w5 {font-size:100px;letter-spacing:.06em;text-indent:.06em}
+#s06-just-ask-finale .q6l {letter-spacing:-.022em}
