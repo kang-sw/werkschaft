@@ -1,9 +1,9 @@
   // Bounded history reads: lazy-gap pages (stream-navigation.js calls
   // rangeLoad first), automatic fill/restore pages, tail= and entry= reads.
-  /* Explicit clicks page bounded history, asking at most twice across
-     hidden raw runs (two requests total). Busy clicks keep one last-direction
-     intent. Replaced gaps hand off only within the same board/session; image-only changes
-     retry once. Automatic pages keep one request and never hydrate a topic.
+  /* A fill or click asks at most four pages, including retries. Busy clicks
+     keep one last-direction intent. Replaced gaps hand off only within the
+     same board/session; image-only changes retry once per page. Automatic
+     pages never hydrate a topic.
      Counts remain renderable counts, never the server's raw remaining.
      Page folds merge only with rows this gap admitted, preserving SSR seams.
      Range rows participate in scalar rolling eviction; lazy gaps retain
@@ -21,7 +21,7 @@
     var token = gap._wbRangeToken;
     return !!token && !!row && row._wbRangeToken === token;
   }
-  var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 2;
+  var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 4;
   // A collapse releases removed children immediately. A swap can instead
   // reach the same teardown via the rolling host sweep.
   function releasePending(root) {
@@ -42,6 +42,7 @@
     h._wbHistoryPending = [];
     h._wbHistoryFilling = h._wbFillPending = false;
     h._wbFillBounds = null;
+    h._wbRangeLeft = 0;
     resumeHistories.delete(h);
     if (h._wbFlights) h._wbFlights.forEach(function (flight) { flight.cancel(); });
     if (h._wbClearUnfilled) h._wbClearUnfilled();
@@ -150,8 +151,8 @@
     }
     return ranging.get(key);
   }
-  function rangeLoad(h, gap, direction) {
-    return !rangeRefused.has(gap) && rangePage(h, gap, direction === 'up', RANGE_PAGE, null, true);
+  function rangeLoad(h, gap, direction, budget) {
+    return !rangeRefused.has(gap) && rangePage(h, gap, direction === 'up', RANGE_PAGE, null, true, budget);
   }
   function rangeBoard() {
     var root = document.documentElement;
@@ -162,14 +163,14 @@
     return rangeBoard() + '\n' + (topic && topic.getAttribute('data-th') || '');
   }
   // Keep only the click and its cursors while the original transport drains.
-  function deferHandoff(transport, board, key, after, before, up, limit) {
+  function deferHandoff(transport, board, key, after, before, intent) {
     transport.then(function () {
-      if (board === rangeBoard()) rangeHandoff(key, after, before, up, limit);
+      if (board === rangeBoard()) rangeHandoff(key, after, before, intent);
     });
   }
   // Never reuse a detached answer. Find the same history and re-query an
   // equivalent or containing live gap, preferring exact request cursors.
-  function rangeHandoff(key, after, before, up, limit) {
+  function rangeHandoff(key, after, before, intent) {
     var h = histories(document).find(function (n) { return n.getAttribute('data-history') === key; });
     if (!h) return;
     var list = Array.from(h.querySelectorAll('.history-gap[data-lazy]'));
@@ -178,17 +179,22 @@
       var a = rangeCursor(g, 'data-after'), b = rangeCursor(g, 'data-before');
       return a >= 0 && (b > a || a === 0 && b === 0) && a <= after && (b || Infinity) >= before;
     });
-    if (target && !rangePage(h, target, up, limit, null, true)) gapFallback(h, target, up ? 'up' : 'down');
+    if (target) replayClick(h, target, intent);
   }
-  function rangePage(h, gap, up, limit, settle, explicit) {
+  function replayClick(h, gap, intent) {
+    var direction = intent.up ? 'up' : 'down';
+    if (!rangeLoad(h, gap, direction, intent.budget)) gapFallback(h, gap, direction);
+  }
+  function rangePage(h, gap, up, limit, settle, explicit, budget) {
     if (!explicit && !autoHistory()) return false;
     var topic = h.closest('.topic'), name = topic && topic.getAttribute('data-topic');
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before');
     if (!bounded() || !name || after < 0 || before <= after) return false;
+    budget = budget || { left: explicit ? RANGE_ASKS : 1, pixels: 0 };
     if (rangeBusy.has(gap)) {
       if (explicit) {
         var pending = rangeFlights.get(gap);
-        pending.intent = up;
+        pending.intent = { up: up, budget: budget };
         if (pending.action) forceResume(h, pending.action);
         // The answer may already have queued its layout steps (an automatic
         // resume frame ran the action): input settles those without frames.
@@ -196,8 +202,8 @@
       }
       return true;
     }
-    var flight = { intent: null, action: null }, board = rangeBoard(), key = h.getAttribute('data-history');
-    var binding = rangeBinding(h);
+    var flight = { intent: null, action: null, budget: budget }, board = rangeBoard(), key = h.getAttribute('data-history');
+    if (!explicit) flight.binding = rangeBinding(h);
     flight.cancel = function () { done(true); };
     startFlight(h, gap, flight);
     function current() { return rangeFlights.get(gap) === flight && board === rangeBoard(); }
@@ -206,27 +212,32 @@
       if (!endFlight(h, gap, flight)) return;
       var same = board === rangeBoard(), detached = !attached() && !flight.spent;
       var live = !cancelled && same && !detached && h.isConnected !== false;
-      if (live && flight.applied) h._wbRangeSettled = binding;
-      if (settle) settle(live);
-      if (same && detached && (flight.intent !== null || explicit && !flight.applied)) {
-        deferHandoff(flight.transport, board, key, after, before, flight.intent !== null ? flight.intent : up, explicit ? limit : RANGE_PAGE);
-      } else if (live && flight.intent !== null && gap.isConnected && lazy(gap)) {
-        if (!rangeLoad(h, gap, flight.intent ? 'up' : 'down')) gapFallback(h, gap, flight.intent ? 'up' : 'down');
+      if (settle) settle(live, flight.more);
+      var intent = flight.intent;
+      if (same && detached) {
+        if (!intent && explicit && !flight.applied && budget.left) intent = { up: up, budget: budget };
+        if (intent) deferHandoff(flight.transport, board, key, after, before, intent);
+      } else if (live && intent && gap.isConnected && lazy(gap)) {
+        replayClick(h, gap, intent);
+      } else if (live && explicit && h._wbHistoryFilling) {
+        // A click may have owned the gap when the initial fill reached it.
+        resume(h);
       }
     }
-    function ask(left) {
+    function ask() {
       after = rangeCursor(gap, 'data-after');
       before = rangeCursor(gap, 'data-before');
       flight.applied = false;
       var images = imageStamp, state = rangeIdentity(gap);
       var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + before : '&after=' + after) + '&limit=' + limit;
       function read(retry) {
+        budget.left--;
         return flightRead(flight, query, h._wbRollingOwner).then(function (res) {
           if (rangeFlights.get(gap) === flight && h.isConnected === false) releasePending(h);
           if (!current() || !attached()) return;
           // rangeRead removes its settled promise before this continuation,
           // so an image retry makes a fresh host call for the same query.
-          if (explicit && retry && gap.isConnected && images !== imageStamp && rangeIdentity(gap, images) === state) {
+          if (explicit && retry && budget.left && gap.isConnected && images !== imageStamp && rangeIdentity(gap, images) === state) {
             images = imageStamp; state = rangeIdentity(gap);
             return read(false);
           }
@@ -236,10 +247,14 @@
             // A queued click forces this apply too: it settles without frames.
             var added = res && rangeApply(h, gap, up, name, state, res, explicit, explicit || flight.intent !== null, flight);
             function more(added) {
-              // 2 x server raw-scan budget 800 = 1,600 >= 1,000 hidden rows.
-              // Longer runs keep the count and advanced cursor for next click.
-              if (current() && explicit && added === 0 && left > 1 && attached() && lazy(gap) && res.remaining > 0 &&
-                (up ? rangeCursor(gap, 'data-before') < before : rangeCursor(gap, 'data-after') > after)) return ask(left - 1);
+              // Empty scans also advance the raw cursor. A failed, stale or
+              // non-advancing answer must leave the next request to input.
+              if (typeof added !== 'number' || !budget.left || !current() || !attached() ||
+                  !lazy(gap) || !(res.remaining > 0) || !autoHistory()) return;
+              var a = rangeCursor(gap, 'data-after'), b = rangeCursor(gap, 'data-before');
+              if (a < 0 || b <= a || (up ? b >= before : a <= after)) return;
+              if (!explicit) flight.more = true;
+              else if (!flight.intent && budget.pixels < WINDOW_PX) return ask();
             }
             if (added && added.then) return added.then(more);
             return more(added);
@@ -250,15 +265,14 @@
       return read(true);
     }
     function finish() { done(false); }
-    ask(RANGE_ASKS).then(finish, finish);
+    ask().then(finish, finish);
     return true;
   }
   /* Bounded automatic hydration. Nothing a page load or session switch
      starts without a click asks a topic's whole history:
-     - the bottom-window fill measures the served rows first and, when it
-       reaches a lazy gap uncovered, asks one before= page of RANGE_PAGE rows,
-       once per history binding (rangeFill); a gap still lazy afterwards
-       stays the ▲ affordance;
+     - the bottom-window fill measures the served rows first, then rechecks
+       the visible window after each advancing before= page (rangeFill).
+       Any remaining gap stays available for the next click;
      - a restore asks one before= page sized to the entries the reader had
        but the new render left behind its newest lazy gap, clamped to
        [RANGE_PAGE, 200] (rangeRestore); rows past the cap stay behind it;
@@ -269,20 +283,28 @@
      back to a whole-topic read. Restored range rows, like ▲ rows, are not
      auto-folded. */
   function rangeAuto(h, gap, limit, after) {
-    if (rangeBusy.has(gap) || !rangePage(h, gap, true, limit, function (live) {
+    var budget = { left: after ? 1 : RANGE_ASKS };
+    if (!after && h._wbRangeAuto) {
+      if (h._wbRangeSettled !== rangeBinding(h)) return false;
+      budget.left = h._wbRangeLeft;
+    }
+    if (!budget.left || rangeBusy.has(gap) || !rangePage(h, gap, true, limit, function (live, more) {
+      h._wbRangeLeft = live && more ? budget.left : 0;
       if (after) after(live);
       h._wbFillPending = false;
       clearPlaceholder(h, !live);
       h._wbHistoryFilling = live;
       if (live) resume(h);
-    })) return false;
+    }, false, budget)) return false;
     h._wbRangeAuto = true;
+    h._wbRangeLeft = 0;
     h._wbFillPending = true;
     mountPlaceholder(h);
     return true;
   }
   function rangeFill(h, gap) {
-    if (rangeBusy.has(gap) || !h._wbRangeAuto && rangeAuto(h, gap, RANGE_PAGE)) return;
+    if (rangeBusy.has(gap) || rangeAuto(h, gap, RANGE_PAGE)) return;
+    h._wbRangeLeft = 0;
     h._wbHistoryFilling = false;
     if (!h._wbHistoryPending.length) { h._wbFillPending = false; clearPlaceholder(h, false); }
   }

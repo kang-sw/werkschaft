@@ -133,6 +133,10 @@
     if (!gap.isConnected || gap.closest('.wb-history') !== h || !lazy(gap) || rangeIdentity(gap) !== state) return;
     if (res.topic !== name || live !== null && res.incarnation !== live || typeof res.rows_html !== 'string') return;
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before');
+    // A page with more history must narrow its cursor, even if all scanned
+    // entries were hidden. Never move the gap backwards on a stale answer.
+    if (res.remaining > 0 && (!Number.isSafeInteger(res.first_seq) || !Number.isSafeInteger(res.last_seq) ||
+        res.first_seq <= 0 || res.first_seq > res.last_seq || (up ? res.first_seq >= before : res.last_seq <= after))) return;
     var tpl = document.createElement('template');
     tpl.innerHTML = res.rows_html;
     var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
@@ -154,17 +158,23 @@
     // A forced apply (input, possibly with frames withheld) flushes the
     // queued phases without waiting for a frame; without a scheduler they
     // run in order now.
+    function capture() {
+      return pageCapture(h, gap, rows, explicit && flight && flight.budget);
+    }
     function insert() {
       var check = pageInsert(h, gap, up, res, rows, added);
       if (flight) {
         flight.applied = true;
         flight.spent = !gap.isConnected;
+        // Virtualization can serialize the inserted rows before the scroll
+        // settle. Only automatic admission latches the serialized binding.
+        if (!explicit) h._wbRangeSettled = flight.binding;
       }
       return check;
     }
     var lp = window.wsLayoutScheduler;
     if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
-      var held = pageCapture(h, gap);
+      var held = capture();
       var check = insert();
       var hold = pageSettle(held, h);
       if (hold) hold();
@@ -187,7 +197,7 @@
       lp.readPhase(function () {
         ran = true;
         if (!live()) { lp.writePhase(cancel, job); return; }
-        held = pageCapture(h, gap);
+        held = capture();
         lp.writePhase(function () {
           if (!live()) { cancel(); return; }
           var check = insert();
@@ -231,18 +241,35 @@
       if (!ran() && --left > 0) window.setTimeout(next, 0);
     })();
   }
+  // Count only the click's new visible height from page rows mounted after
+  // merging and the change to existing folds at the two gap edges.
+  function pageHeight(parent, rows) {
+    return rows.reduce(function (sum, row) {
+      if (row.parentElement !== parent) return sum;
+      var height = readyHeight(row);
+      return sum + (height === null ? row.getBoundingClientRect().height : height);
+    }, 0);
+  }
   // Hold the first row the reader saw (the gap when no row shows) in place.
   // The board's keep is one center-anchor batch that suppresses its frames
   // until it closes, so it is not opened here: held open across the phases
   // it would also span every other writer of the same flush (a swap's or a
   // reading restore's scroll) and close by undoing them. The board batch
   // opens and closes around this page's settle instead (pageSettle).
-  function pageCapture(h, gap) {
+  function pageCapture(h, gap, rows, budget) {
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement, scroller = inspect && inspect.scroller;
     var b = window.WsBoardScroll, board = !!(scroller && b && b.owns && b.owns(scroller));
     var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
       (inspect.visible(gap) ? gap : null);
+    var growth;
+    if (budget && budget.left && rows.length) {
+      var edges = [gap.previousElementSibling, gap.nextElementSibling].filter(function (row) {
+        return ownsRangeRow(gap, row) && rangeSystem(row);
+      });
+      growth = { budget: budget, parent: parent, rows: rows.concat(edges), before: pageHeight(parent, edges) };
+    }
     return {
+      growth: growth,
       inspect: inspect, anchor: anchor, board: board, from: board ? scroller.scrollTop : null,
       pin: anchor ? kit.pin(anchor) : null, kept: board ? null : kit.keep(h), top: anchor && anchor.getBoundingClientRect().top
     };
@@ -264,6 +291,8 @@
   // in order equal settling one page at a time, the last hold of a shared
   // scroller winning.
   function pageSettle(held, h) {
+    var growth = held.growth;
+    if (growth) growth.budget.pixels += pageHeight(growth.parent, growth.rows) - growth.before;
     var scroller = held.inspect && held.inspect.scroller;
     if (held.board) {
       // Another writer moved the board between capture and settle (a swap
@@ -332,6 +361,11 @@
     return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1';
   }
   function rangeCheck(h, gap, up, name, explicit, flight) {
+    // At the request ceiling leave the uncertain gap available for input.
+    if (flight) {
+      if (!flight.budget.left || !autoHistory()) return;
+      flight.budget.left--;
+    }
     var state = rangeIdentity(gap);
     var query = rangeProbe(name, up, rangeCursor(gap, up ? 'data-before' : 'data-after'));
     var read = flight ? flightRead(flight, query, h._wbRollingOwner) : rangeRead(query, h._wbRollingOwner);

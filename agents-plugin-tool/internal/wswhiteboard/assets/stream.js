@@ -56,7 +56,7 @@
   var rowLedger = window.wsResidencyLedger;
   var rowHTML = rowLedger ? rowLedger.createByteCache('whiteboard', { name: 'whiteboard-row-html', droppable: false }) : new Map();
   var rowRecords = new Map(), rollingHosts = new Map(), rollingSequence = 0, composingRow = null;
-  var rollingAnchors = new Map(), liveOwners = new Set(), fillProbes = new Set();
+  var rollingAnchors = new Map(), liveOwners = new Set();
   var historyNotifications = new Map();
   var ROLL_MARGIN = 200;
   function autoHistory() { return !rowLedger || rowLedger.canAutoExpand('whiteboard'); }
@@ -208,9 +208,8 @@
     if (!rec) return;
     var paused = pagePaused() && !opt.force, blocked = topicBlocked(topic) && !opt.offscreenTopic;
     if (paused || blocked) {
-      if (rec.probe || opt.fill) window.wsWritePhase(function () {
+      if (opt.fill) window.wsWritePhase(function () {
         if (rollingHosts.get(h) !== rec) return;
-        dropFillProbe(rec);
         if (!h._wbHistoryFilling) return;
         if (blocked) fillLater(h);
         else if (opt.fill) resume(h);
@@ -251,18 +250,15 @@
       }, { owner: h._wbRollingOwner, key: 'pending-resume' });
     }
     var fill = near && opt.fill && h._wbHistoryFilling && !h._wbHistoryPending.length && autoHistory();
-    if (rec.probe && !fill) window.wsWritePhase(function () { dropFillProbe(rec); }, { owner: h._wbRollingOwner, key: 'fold-probe' });
     if (near && live && (h._wbMeasureLive || fill)) {
       if (!topicVisible(h, kit.snapshot())) {
         window.wsWritePhase(function () {
           if (rollingHosts.get(h) !== rec || h.isConnected === false) return;
-          dropFillProbe(rec);
           if (h._wbHistoryFilling || h._wbMeasureLive) fillLater(h, !h._wbHistoryFilling);
         }, { owner: h._wbRollingOwner, key: 'fill-watch' });
       } else {
         if (h._wbMeasureLive) {
           var rect = live.getBoundingClientRect();
-          h._wbLiveW = rect.width;
           h._wbHistoryHeight = Math.ceil(rect.height);
           h._wbMeasureLive = h._wbCachedHeightPending = false;
           if (!h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
@@ -433,7 +429,6 @@
     rollingHosts.delete(h);
     rec.clear = null;
     if (rec.placeholderKeep) rec.placeholderKeep.end();
-    dropFillProbe(rec);
     // Both watches observe the topic, which may outlive this history.
     dropWatch(h._wbFoldWatch); dropWatch(h._wbFillWatch);
     h._wbFoldWatch = h._wbFillWatch = null;
@@ -479,9 +474,6 @@
     rollingHosts.forEach(dropHost);
     // admitted() can also publish on a topic without a rolling host.
     historyNotifications.forEach(function (_, h) { cancelHistoryNotification(h); });
-    // Orphaned measurement boxes share their class with live histories.
-    fillProbes.forEach(function (box) { box.remove(); });
-    fillProbes.clear();
     rollingHosts.clear(); rowRecords.clear(); rowHTML.clear(); composingRow = null;
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner('history-residency');
   }

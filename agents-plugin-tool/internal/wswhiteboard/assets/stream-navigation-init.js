@@ -8,8 +8,9 @@
         return;
       }
       h._wbHistoryBound = true;
-      // A failed or interrupted attempt also sets _wbRangeAuto on a live
-      // binding. Only an admitted page spends the restored binding's page.
+      // Only an admitted automatic page spends a restored binding's fill.
+      // Unused requests belong to the current live fill, never its snapshot.
+      h._wbRangeLeft = 0;
       h._wbRangeAuto = !!h._wbRangeSettled && h._wbRangeSettled === rangeBinding(h);
       if (!h._wbRangeAuto) h._wbRangeSettled = null;
       h._wbHistoryPending = [];
@@ -97,12 +98,14 @@
     });
     fresh.forEach(function (h) {
       if (typeof ResizeObserver !== 'undefined') {
-        var observer = new ResizeObserver(function (entries) {
+        var observer = new ResizeObserver(function () {
           if (h._wbHistoryObserver !== observer) return;
           if (h.isConnected === false) { releasePending(h); return; }
-          var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
-          if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
-          h._wbLiveW = w;
+          // Discard only unfinished geometry. A resize never re-cuts a
+          // settled window or starts another automatic fill.
+          h._wbFillBounds = null;
+          var rec = rollingHosts.get(h);
+          if (rec) rec.plan = null;
           queueRolling(h);
           if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
           resume(h);
