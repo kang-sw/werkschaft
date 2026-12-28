@@ -5,7 +5,7 @@
 // events, a maximized card's sheet, another card's sheet, and the file preview.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { plain, el, relay, frame, BOX } = require('./webcard-native-harness.cjs');
+const { plain, el, relay, frame, connected, jpeg, decoded, BOX } = require('./webcard-native-harness.cjs');
 
 // The narrow layout's tree: the Main Board (board, inert while a docked page
 // shows over it) and the gallery (.bgal) beside it, each page of which is
@@ -298,6 +298,16 @@ for (const side of ['top', 'owner']) {
     dialog.modal = false; h.mutate(dialog, 'open'); h.cover(false);
   });
 
+  test(side + ' a popover toggled in place changes cover without a DOM change', () => {
+    const h = active(side), pop = el({ attrs: { popover: '' }, rects: [] });
+    h.change(pop, true); h.frames();
+    // The relay drops a place that changes nothing, the owner leaves that to it.
+    assert.equal(h.calls.some(call => call.at(-1) === true), false, 'a closed popover covers nothing');
+    h.calls.length = 0;
+    pop.rects = [1]; h.fireDoc('toggle', pop); h.cover(true);
+    pop.rects = []; h.fireDoc('toggle', pop); h.cover(false);
+  });
+
   test(side + ' unrelated churn and static cards do no placement work', () => {
     const h = active(side), other = el();
     h.mutate(other, 'style'); h.mutate(other); h.fireDoc('scroll', other);
@@ -403,4 +413,146 @@ test('the sheet remains live above its scrim while the underlying card is covere
   f.change(el({ className: 'gwin-back' }), true);
   f.frames();
   assert.deepEqual(f.calls.slice(2).map(call => call[3]), [true, true]);
+});
+
+// The card stands at 100..500 x 50..250 in its frame, and at 300..700 x 150..350 in the top page.
+const OVER = { left: 480, top: 230, right: 600, bottom: 400 }, FAR = { left: 900, top: 700, right: 950, bottom: 750 };
+for (const [name, side, over, covered] of [
+  ['a menu of the frame over a corner', 'owner', { attrs: { role: 'menu' }, box: OVER }, true],
+  ['a menu of the frame that only touches', 'owner', { attrs: { role: 'menu' }, box: { ...OVER, left: 500 } }, false],
+  ['a popover of the frame elsewhere', 'owner', { className: 'rpop', box: FAR }, false],
+  ['a transparent popover', 'owner', { className: 'rpop', box: OVER, style: { opacity: '0' } }, false],
+  ['a dim of the frame, wherever its box is', 'owner', { className: 'gwin-back', box: FAR }, true],
+  ['a modal of the frame beside the card', 'owner', { attrs: { 'aria-modal': 'true' }, box: FAR }, true],
+  ['a popover of the top page over a corner', 'top', { className: 'rpop', box: { left: 690, top: 340, right: 800, bottom: 400 } }, true],
+  ['a popover over the card\'s numbers in the wrong viewport', 'top', { className: 'rpop', box: { left: 110, top: 60, right: 290, bottom: 140 } }, false],
+  ['a toast of the top page over the card', 'top', { parentElement: el({ className: 'wstoasts' }), box: { left: 310, top: 160, right: 400, bottom: 200 } }, true],
+  ['a toast of the top page elsewhere', 'top', { parentElement: el({ className: 'wstoasts' }), box: FAR }, false],
+  ['a dim of the top page', 'top', { className: 'tk-iwin-back', box: FAR }, true],
+  ['an alert of the top page', 'top', { attrs: { role: 'alertdialog' }, box: FAR }, true],
+]) {
+  test(name + (covered ? ' covers it' : ' leaves it live') + ', and never hides it', () => {
+    const h = connected(), c = h.view(), tools = side === 'top' ? h.page : h, layer = el(over);
+    h.page.calls.length = 0;
+    tools.change(layer, true);
+    h.settle();
+    assert.deepEqual(h.page.calls, covered ? [['cover', c.gid, true]] : []);
+    h.page.calls.length = 0;
+    tools.change(layer, false);
+    h.settle();
+    assert.deepEqual(h.page.calls, covered ? [['cover', c.gid, false]] : []);
+  });
+}
+
+test('a popover covers only the card under it, a modal every card', () => {
+  const h = connected(), a = h.view(), b = h.view({ box: { left: 100, top: 300, right: 500, bottom: 500 } });
+  const covers = () => h.page.calls.splice(0).map(([op, id, value]) => [op, id === a.gid ? 'a' : id === b.gid && 'b', value]);
+  covers();
+  h.change(el({ className: 'xpeek', box: { left: 200, top: 260, right: 300, bottom: 320 } }), true);
+  h.settle();
+  assert.deepEqual(covers(), [['cover', 'b', true]]);
+  h.page.change(el({ tagName: 'DIALOG', modal: true, attrs: { open: '' }, box: FAR }), true);
+  h.settle();
+  assert.deepEqual(covers(), [['cover', 'a', true]], 'the other one is covered already');
+});
+
+test('a maximized card is covered by what stands above its sheet, not by what lies below', () => {
+  const h = connected(), panel = el({ className: 'bc-in', style: { zIndex: '70' } });
+  h.ctx.document.body.appendChild(el({ attrs: { 'data-max': '' } })).appendChild(panel);
+  h.attrs.add('data-board-max');
+  const c = h.view({ parent: panel });
+  assert.equal(h.lastOpen()[6], false);
+  h.page.calls.length = 0;
+  for (const [name, layer, covered] of [
+    ['its own scrim', { className: 'bc-scrim' }, false],
+    ['a popover of the page below', { className: 'rpop', box: OVER, style: { zIndex: '60' } }, false],
+    ['the same one in the top layer', { className: 'rpop', box: OVER, style: { zIndex: '60' }, popoverOpen: true }, true],
+    ['a float above the sheet', { className: 'rpop', box: OVER, style: { zIndex: '80' } }, true],
+    ['its own menu', { attrs: { role: 'menu' }, box: OVER, style: { zIndex: '1' }, parentElement: panel }, true],
+    ['another scrim', { className: 'gwin-back', box: FAR }, true],
+  ]) {
+    const over = el(layer);
+    for (const on of [true, false]) {
+      h.change(over, on);
+      h.settle();
+      assert.deepEqual(h.page.calls.splice(0), covered ? [['cover', c.gid, on]] : [], name);
+    }
+  }
+});
+
+// Where a still lies in its slot, in percent of the slot.
+const inset = img => Object.fromEntries(img.style.cssText.split(';').map(rule => {
+  const [name, value] = rule.split(':');
+  assert.match(value, /%$/);
+  return [name, Math.round(parseFloat(value) * 100) / 100];
+}));
+
+test('a still fills just the part of the slot the native view had, through both clips and a scaled frame', async () => {
+  const h = connected(), pane = el({ style: { overflowX: 'hidden', overflowY: 'hidden' }, box: { left: 0, top: 0, right: 400, bottom: 600 } });
+  h.ctx.document.body.appendChild(pane);
+  h.frameElement.box = { left: -150, top: 100, width: 800, height: 600 };
+  const c = h.view({ parent: pane });
+  assert.deepEqual(h.lastOpen()[3], { x: 0, y: 150, w: 250, h: 200 }, 'cut by its pane on the right, by the window on the left');
+  c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  h.settle();
+  const still = c.slot.children[0];
+  assert.deepEqual(inset(still), { left: 12.5, top: 0, width: 62.5, height: 100 });
+  // The same still follows every later clip.
+  pane.box = { left: 0, top: 100, right: 600, bottom: 600 };
+  h.resize(pane);
+  h.settle();
+  assert.deepEqual(inset(still), { left: 12.5, top: 25, width: 87.5, height: 75 });
+  pane.box = { left: 0, top: 0, right: 400, bottom: 600 };
+  h.resize(pane);
+  h.frameElement.box = { left: -100, top: 100, width: 400, height: 300 };
+  h.page.resize(h.frameElement);
+  h.settle();
+  assert.deepEqual(h.page.calls.filter(([op]) => op === 'bounds').at(-1)[2], { x: 0, y: 125, w: 100, h: 100 });
+  assert.deepEqual(inset(still), { left: 25, top: 0, width: 50, height: 100 }, 'a half-size frame');
+  assert.deepEqual([c.slot.children.length, h.images.length], [1, 1]);
+});
+
+test('a still going in or out of its slot asks for no new measurement', async () => {
+  const h = connected(), c = h.view();
+  c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  h.settle();
+  h.children(c.slot, [h.images[0]]);
+  h.children(c.slot, [], [h.images[0]]);
+  assert.equal(h.pending(), 0);
+  h.children(c.body, [el()]);
+  assert.equal(h.pending(), 1, 'any other child of the card can move the slot');
+});
+
+test('a hidden page leaves no timer, frame or menu listener behind the still and the zoom controls', async () => {
+  const h = connected(), c = h.view(), ui = c.v.c.zoom.ui, badge = ui.querySelector('.wc-zoom-badge');
+  const listeners = () => ['pointerdown', 'focusin', 'keydown'].reduce((n, t) => n + (h.docListeners[t] || []).length, 0);
+  const zoomed = zoomPercent => c.say({ event: 'state', zoomPercent });
+  c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  h.settle();
+  zoomed(125);
+  ui.querySelector('.wc-more').fire('click');
+  c.say({ event: 'reveal', gen: 2 });
+  assert.deepEqual([h.timers(), listeners(), c.stills().length], [2, 3, 1]);
+  h.page.calls.length = 0;
+  const visibility = hidden => {
+    for (const side of [h, h.page]) { side.ctx.document.hidden = hidden; side.fireDoc('visibilitychange'); }
+  };
+  visibility(true);
+  const quiet = () => [h.timers(), listeners(), h.pending(), h.page.pending(), c.stills().length, badge.hidden];
+  assert.deepEqual(quiet(), [0, 0, 0, 0, 0, true]);
+  assert.deepEqual(h.page.calls, [['visible', c.gid, false]]);
+  // Late words of the shell are kept as state and draw nothing.
+  zoomed(150);
+  c.say({ event: 'snapshot', gen: 3, dataUrl: jpeg(3) });
+  assert.deepEqual(quiet(), [0, 0, 0, 0, 0, true]);
+  assert.equal(h.images.length, 1);
+  assert.equal(ui.querySelector('.wc-zoom-chip').textContent, '150%');
+  visibility(false);
+  h.settle();
+  assert.deepEqual(h.page.calls.at(-1), ['visible', c.gid, true]);
+  zoomed(175);
+  assert.equal(badge.hidden, false, 'the badge works again');
 });

@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { read, plain, el, relay, frame, BOX } = require('./webcard-native-harness.cjs');
+const { read, plain, el, relay, frame, connected, jpeg, decoded, BOX } = require('./webcard-native-harness.cjs');
 
 test('a box moves up through the frame element into the top window and is cut to it', () => {
   const { host } = relay();
@@ -556,8 +556,9 @@ test('the view follows the child: history buttons, record, blocked notice, error
 });
 
 // ---- the card in webcard.js ---------------------------------------------------------------
-function card({ bridge = true } = {}) {
-  const f = frame({ bridge }), posts = [], opened = [], kinds = {}, list = [];
+// v2 joins the card to the real relay of a browser.v2 shell; t.page has its bridge calls.
+function card({ bridge = true, v2 = false } = {}) {
+  const f = v2 ? connected() : frame({ bridge }), posts = [], opened = [], kinds = {}, list = [];
   const WsCards = {
     icon: n => '<svg>' + n + '</svg>', register: (n, k) => { kinds[n] = k; }, list: kind => list.filter(c => !kind || c.kind === kind),
     open: (kind, data) => { const c = make(kind, data); kinds[kind].open(c); return c; },
@@ -643,6 +644,398 @@ test('closing the card, and reloading a card whose child was evicted', () => {
   assert.equal(u.calls.at(-1)[0], 'open');
   assert.notEqual(u.calls.at(-1)[1], first);
   assert.equal(d.w.note.textContent, '');
+});
+
+// ---- browser.v2: the still in the slot ----------------------------------------------------
+const acks = h => h.page.calls.filter(([op]) => op === 'snapshotReady');
+const part = (c, name) => c.v.c.zoom.ui.querySelector('.' + name);
+function click(button) {
+  assert.equal(button.disabled || button.hidden, false, button.className + ' can be clicked');
+  button.fire('click');
+}
+// withStill opens a view whose slot holds the still of generation 1.
+async function withStill() {
+  const h = connected(), c = h.view();
+  c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  h.settle();
+  assert.deepEqual(c.stills(), [jpeg(1)]);
+  h.page.calls.length = 0;
+  return { h, c };
+}
+
+test('only a declared browser.v2 shell gets v2 words, an older one keeps the exact v1 messages', () => {
+  const at = { x: 300, y: 150, w: 400, h: 200 };
+  const old = connected({ v2: false }), c = old.view();
+  assert.deepEqual(old.page.calls, [['open', c.gid, 'https://example.com/', at, true]]);
+  old.page.calls.length = 0;
+  c.say({ event: 'state', url: 'https://example.com/', zoomPercent: 125 });
+  for (const [gen, event] of ['snapshot', 'reveal', 'shown', 'snapshot-cleared'].entries()) c.say({ event, gen: gen + 1, dataUrl: jpeg(1) });
+  assert.equal(old.images.length, 0, 'no still is drawn');
+  assert.equal(c.row.querySelector('.wc-zoom'), undefined, 'no zoom controls');
+  c.v.c.setPageZoom(125);
+  c.v.c.resetPageZoom();
+  old.attrs.add('data-lifted');
+  old.mutate(undefined, 'data-lifted');
+  old.settle();
+  c.say({ event: 'closed', reason: 'idle' });
+  c.v.stop(true);
+  assert.deepEqual(old.page.calls, [['visible', c.gid, false]], 'a popover hides, and nothing else is said');
+
+  const h = connected(), k = h.view();
+  assert.match(k.key, /^[A-Za-z0-9_-]{1,64}$/);
+  assert.deepEqual(h.page.calls, [['open', k.gid, 'https://example.com/', at, true, k.key, false]]);
+});
+
+test('a still enters the slot only once decoded, in a write phase, and only then is acknowledged', async () => {
+  const h = connected(), c = h.view();
+  h.page.calls.length = 0;
+  c.say({ event: 'snapshot', gen: 3, dataUrl: jpeg(3) });
+  h.settle();
+  assert.deepEqual([c.stills(), acks(h)], [[], []], 'not while it decodes');
+  await decoded(h.images[0]);
+  assert.deepEqual([c.stills(), acks(h)], [[], []], 'not outside a write phase');
+  h.settle();
+  assert.deepEqual(c.stills(), [jpeg(3)]);
+  assert.equal(c.slot.children[0].className, 'wc-snapshot');
+  assert.deepEqual(h.page.calls, [['snapshotReady', c.gid, 3]]);
+});
+
+test('the newest still wins whichever decode ends first', async () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const h = connected(), c = h.view();
+    c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+    c.say({ event: 'snapshot', gen: 2, dataUrl: jpeg(2) });
+    for (const i of order) {
+      await decoded(h.images[i]);
+      h.settle();
+    }
+    assert.deepEqual(c.stills(), [jpeg(2)], 'order ' + order);
+    assert.deepEqual(acks(h), [['snapshotReady', c.gid, 2]]);
+  }
+  // A newer one can also arrive between the decode and the write phase.
+  const h = connected(), c = h.view();
+  c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  await decoded(h.images[0]);
+  c.say({ event: 'snapshot', gen: 2, dataUrl: jpeg(2) });
+  h.settle();
+  assert.deepEqual([c.stills(), acks(h)], [[], []]);
+  await decoded(h.images[1]);
+  h.settle();
+  assert.deepEqual([c.stills(), acks(h)], [[jpeg(2)], [['snapshotReady', c.gid, 2]]]);
+});
+
+test('a corrupt, stale or foreign still leaves the last good one in the slot', async () => {
+  const { h, c } = await withStill();
+  c.say({ event: 'snapshot', gen: 2, dataUrl: jpeg(2) });
+  await decoded(h.images[1], false);
+  h.settle();
+  assert.deepEqual(c.stills(), [jpeg(1)]);
+  for (const event of [
+    { gen: 2, dataUrl: jpeg(2) }, { gen: 1, dataUrl: jpeg(9) }, { gen: 0, dataUrl: jpeg(9) }, { gen: '9', dataUrl: jpeg(9) },
+    { gen: 3, dataUrl: 'https://example.com/still.jpg' }, { gen: 4, dataUrl: 'data:image/svg+xml,<svg/>' }, { gen: 5 },
+  ]) c.say({ event: 'snapshot', ...event });
+  h.settle();
+  assert.equal(h.images.length, 2, 'none of them is even decoded');
+  assert.deepEqual([c.stills(), acks(h)], [[jpeg(1)], []]);
+});
+
+test('a navigation clears the still and the one on its way, and no older one comes back', async () => {
+  const { h, c } = await withStill();
+  c.say({ event: 'snapshot', gen: 2, dataUrl: jpeg(2) });
+  c.say({ event: 'snapshot-cleared', gen: 3 });
+  assert.deepEqual(c.stills(), []);
+  await decoded(h.images[1]);
+  c.say({ event: 'snapshot', gen: 2, dataUrl: jpeg(2) });
+  h.settle();
+  assert.deepEqual([c.stills(), acks(h), h.images.length], [[], [], 2]);
+  c.say({ event: 'snapshot', gen: 4, dataUrl: jpeg(4) });
+  await decoded(h.images[2]);
+  h.settle();
+  assert.deepEqual([c.stills(), acks(h)], [[jpeg(4)], [['snapshotReady', c.gid, 4]]]);
+  c.say({ event: 'state', url: 'https://example.com/' });
+  assert.deepEqual(c.stills(), [jpeg(4)], 'a state of the same page keeps it');
+  c.say({ event: 'state', url: 'https://example.com/next' });
+  assert.deepEqual(c.stills(), [], 'a new address does not');
+});
+
+test('a reveal keeps the still until its own shown', async () => {
+  const { h, c } = await withStill();
+  c.say({ event: 'shown', gen: 1 });
+  assert.deepEqual(c.stills(), [jpeg(1)], 'shown without a reveal');
+  c.say({ event: 'reveal', gen: 2 });
+  c.say({ event: 'shown', gen: 1 });
+  c.say({ event: 'shown', gen: 3 });
+  assert.deepEqual(c.stills(), [jpeg(1)], 'shown for another reveal');
+  c.say({ event: 'shown', gen: 2 });
+  assert.deepEqual([c.stills(), h.timers()], [[], 0]);
+  assert.deepEqual(h.page.calls, []);
+});
+
+test('a reveal whose shown never comes clears the still after a second, unless a new cover came first', async () => {
+  const { h, c } = await withStill();
+  c.say({ event: 'reveal', gen: 2 });
+  h.advance(999);
+  assert.deepEqual(c.stills(), [jpeg(1)]);
+  h.advance(1);
+  assert.deepEqual([c.stills(), h.timers()], [[], 0]);
+
+  const again = await withStill();
+  again.c.say({ event: 'reveal', gen: 2 });
+  again.h.advance(500);
+  again.c.say({ event: 'snapshot', gen: 3, dataUrl: jpeg(3) });
+  again.c.say({ event: 'shown', gen: 2 });
+  again.h.advance(1000);
+  assert.deepEqual(again.c.stills(), [jpeg(1)], 'the cover is back, and so is the need for a still');
+  await decoded(again.h.images[1]);
+  again.h.settle();
+  assert.deepEqual([again.c.stills(), acks(again.h)], [[jpeg(3)], [['snapshotReady', again.c.gid, 3]]]);
+
+  // A reveal that overtakes the first still leaves nothing to draw.
+  const quick = connected(), q = quick.view();
+  q.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+  q.say({ event: 'reveal', gen: 2 });
+  await decoded(quick.images[0]);
+  quick.settle();
+  assert.deepEqual([q.stills(), acks(quick), quick.timers()], [[], [], 0]);
+});
+
+const TEARDOWN = [
+  ['card close', (h, c) => c.v.stop(true)],
+  ['idle retirement', (h, c) => c.say({ event: 'closed', reason: 'idle' })],
+  ['eviction', (h, c) => c.say({ event: 'closed', reason: 'evicted' })],
+  ['renderer crash', (h, c) => c.say({ event: 'error', code: 'renderer-crashed' })],
+  ['page unload', h => h.fireWindow('pagehide')],
+  ['hidden session frame', h => h.WN.frameHidden(true)],
+  ['hidden document', h => { h.ctx.document.hidden = true; h.fireDoc('visibilitychange'); }],
+  ['detached slot', (h, c) => c.slot.remove()],
+];
+for (const [name, end] of TEARDOWN) {
+  test(name + ' while a still decodes, or waits for its write phase, drops it unacknowledged', async () => {
+    for (const late of [false, true]) {
+      const h = connected(), c = h.view();
+      c.say({ event: 'snapshot', gen: 1, dataUrl: jpeg(1) });
+      if (late) await decoded(h.images[0]);
+      end(h, c);
+      if (!late) await decoded(h.images[0]);
+      h.settle();
+      assert.deepEqual([c.stills(), acks(h), h.timers()], [[], [], 0], late ? 'decoded' : 'decoding');
+      assert.equal(h.images[0].src, '', 'the image data is let go');
+    }
+  });
+}
+
+// ---- browser.v2: page zoom ----------------------------------------------------------------
+test('the zoom chip, badge and stepper follow the zoom the shell reports', () => {
+  const h = connected(), c = h.view();
+  const [chip, more, badge, value] = ['wc-zoom-chip', 'wc-more', 'wc-zoom-badge', 'wc-zoom-value'].map(n => part(c, n));
+  const zoomed = zoomPercent => c.say({ event: 'state', url: 'https://example.com/', zoomPercent });
+  assert.equal(more.disabled, true, 'nothing to zoom before the first state');
+  h.page.calls.length = 0;
+  zoomed(100);
+  assert.deepEqual([more.disabled, chip.hidden, badge.hidden], [false, true, true], 'the default is not news');
+  zoomed(125);
+  assert.deepEqual([chip.hidden, chip.textContent, badge.hidden, badge.textContent, value.textContent], [false, '125%', false, '125%', '125%']);
+  h.advance(700);
+  zoomed(150);
+  h.advance(1199);
+  assert.deepEqual([badge.hidden, badge.textContent], [false, '150%'], 'each change starts the badge\'s time again');
+  h.advance(1);
+  assert.deepEqual([badge.hidden, chip.hidden, h.timers()], [true, false, 0]);
+  zoomed(150);
+  zoomed(151);
+  zoomed(undefined);
+  assert.deepEqual([badge.hidden, chip.textContent], [true, '150%'], 'the same zoom, or one off the ladder, changes nothing');
+  click(chip);
+  assert.deepEqual(h.page.calls, [['resetPageZoom', c.gid]]);
+  assert.equal(chip.textContent, '150%', 'the shell has the last word');
+  zoomed(100);
+  assert.deepEqual([chip.hidden, badge.hidden, badge.textContent], [true, false, '100%']);
+  c.say({ event: 'error', code: 'renderer-crashed' });
+  assert.deepEqual([more.disabled, badge.hidden, h.timers()], [true, true, 0], 'a crashed page has no zoom');
+  c.v.stop(true);
+  assert.equal(c.row.querySelector('.wc-zoom'), undefined);
+});
+
+test('the stepper walks the shell\'s own ladder and stops at its ends', () => {
+  const { PAGE_ZOOM } = require('../../../desktop/electron/browser-msg.cjs');
+  const h = connected(), c = h.view(), last = PAGE_ZOOM.length - 1;
+  const out = part(c, 'wc-zoom-out'), plus = part(c, 'wc-zoom-in');
+  c.say({ event: 'state', zoomPercent: 100 });
+  click(part(c, 'wc-more'));
+  PAGE_ZOOM.forEach((zoomPercent, i) => {
+    c.say({ event: 'state', zoomPercent });
+    assert.deepEqual([out.disabled, plus.disabled], [i === 0, i === last], zoomPercent + '%');
+    h.page.calls.length = 0;
+    if (i > 0) click(out);
+    if (i < last) click(plus);
+    assert.deepEqual(h.page.calls, [PAGE_ZOOM[i - 1], PAGE_ZOOM[i + 1]].filter(Boolean).map(next => ['setPageZoom', c.gid, next]));
+  });
+  h.page.calls.length = 0;
+  click(part(c, 'wc-zoom-reset'));
+  assert.deepEqual(h.page.calls, [['resetPageZoom', c.gid]]);
+});
+
+// focusOn compares by identity: a printed difference of two elements would walk both documents.
+const focusOn = (doc, target, message) => assert.ok(doc.activeElement === target, message || 'the focus is on ' + target.className);
+// tab moves the focus as the Tab key does: through the native buttons and inputs that show.
+function tab(h, back) {
+  const stops = [];
+  (function walk(n) {
+    if (n.hidden) return;
+    if (/^(BUTTON|INPUT)$/.test(n.tagName) && !n.disabled && n.tabIndex !== -1 && n.getAttribute('tabindex') !== '-1') stops.push(n);
+    n.children.forEach(walk);
+  })(h.ctx.document.body);
+  stops[stops.indexOf(h.ctx.document.activeElement) + (back ? -1 : 1)].focus();
+}
+const menuListeners = h => ['pointerdown', 'focusin', 'keydown'].map(t => (h.docListeners[t] || []).length).concat((h.windowListeners.blur || []).length);
+
+test('Tab reaches every stepper button, and leaving the controls closes them', () => {
+  const h = connected(), c = h.view(), doc = h.ctx.document;
+  const after = doc.body.appendChild(doc.createElement('button'));
+  const [more, menu, out, plus, reset] = ['wc-more', 'wc-overflow', 'wc-zoom-out', 'wc-zoom-in', 'wc-zoom-reset'].map(n => part(c, n));
+  c.say({ event: 'state', zoomPercent: 100 });
+  more.focus();
+  click(more);
+  assert.deepEqual([menu.hidden, more.getAttribute('aria-expanded')], [false, 'true']);
+  const seen = [doc.activeElement];
+  for (let i = 0; i < 2; i++) { tab(h); seen.push(doc.activeElement); }
+  assert.ok([out, plus, reset].every((b, i) => b === seen[i] && b.type === 'button'), 'out, in, reset');
+  for (let i = 0; i < 3; i++) tab(h, true);
+  focusOn(doc, more);
+  assert.equal(menu.hidden, false, 'the menu\'s own button is part of the controls');
+  for (let i = 0; i < 4; i++) tab(h);
+  focusOn(doc, after, 'the focus goes where Tab took it');
+  assert.deepEqual([menu.hidden, more.getAttribute('aria-expanded')], [true, 'false']);
+  assert.deepEqual(menuListeners(h), [0, 0, 0, 0]);
+});
+
+test('Escape closes the stepper and gives the focus back, a click or focus elsewhere only closes it', () => {
+  const h = connected(), c = h.view(), doc = h.ctx.document;
+  const [more, menu, plus] = ['wc-more', 'wc-overflow', 'wc-zoom-in'].map(n => part(c, n));
+  c.say({ event: 'state', zoomPercent: 100 });
+  const taken = [], key = (key, isComposing = false) => h.fireDoc('keydown', plus, {
+    key, isComposing, preventDefault: () => taken.push('default'), stopPropagation: () => taken.push('propagation'),
+  });
+  click(more);
+  plus.focus();
+  key('a');
+  key('Escape', true);
+  h.fireDoc('pointerdown', plus);
+  assert.deepEqual([menu.hidden, taken], [false, []], 'other keys, an IME\'s Escape and a press inside pass by');
+  key('Escape');
+  assert.deepEqual([menu.hidden, taken], [true, ['default', 'propagation']]);
+  focusOn(doc, more);
+  key('Escape');
+  assert.equal(taken.length, 2, 'a closed menu takes no key');
+  for (const leave of [() => h.fireDoc('pointerdown', c.slot), () => h.fireWindow('blur'), () => click(more)]) {
+    click(more);
+    plus.focus();
+    leave();
+    assert.equal(menu.hidden, true);
+    focusOn(doc, plus, 'the focus is not pulled back');
+    assert.deepEqual(menuListeners(h), [0, 0, 0, 0]);
+  }
+});
+
+test('a zoom that takes a focused control away hands its focus to one that stays', () => {
+  const h = connected(), c = h.view(), doc = h.ctx.document;
+  const [chip, more, out, plus, reset] = ['wc-zoom-chip', 'wc-more', 'wc-zoom-out', 'wc-zoom-in', 'wc-zoom-reset'].map(n => part(c, n));
+  const zoomed = zoomPercent => c.say({ event: 'state', zoomPercent });
+  zoomed(125);
+  chip.focus();
+  zoomed(100);
+  focusOn(doc, more, 'the chip hides at 100%');
+  click(more);
+  plus.focus();
+  zoomed(500);
+  focusOn(doc, reset, 'no further in');
+  out.focus();
+  zoomed(25);
+  focusOn(doc, reset, 'no further out');
+  click(more);
+  click(more);
+  focusOn(doc, plus, 'the menu opens on a step that works');
+});
+
+test('an unfinished address and its selection survive the zoom controls, and nothing else', () => {
+  const t = card({ v2: true }), c = t.api.open({ url: 'https://example.com/a' });
+  t.settle();
+  const id = t.lastOpen()[1], bar = c.w.bar, ui = c.w.ext.c.zoom.ui, more = ui.querySelector('.wc-more');
+  const say = event => t.page.emit({ id, event: 'state', url: 'https://example.com/a', zoomPercent: 100, ...event });
+  say();
+  // Writing the value, even the same one, would drop the selection.
+  let value = bar.value, writes = 0;
+  Object.defineProperty(bar, 'value', { get: () => value, set(v) { value = v; writes++; } });
+  const edit = () => { bar.focus(); value = 'example.org/unfin'; writes = 0; };
+  edit();
+  more.focus();
+  click(more);
+  click(ui.querySelector('.wc-zoom-in'));
+  say({ zoomPercent: 110 });
+  say({ zoomPercent: 110, title: 'Loaded' });
+  t.fireDoc('keydown', more, { key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  bar.focus();
+  assert.deepEqual([value, writes], ['example.org/unfin', 0]);
+  assert.deepEqual(t.page.calls.at(-1), ['setPageZoom', id, 110]);
+  bar.blur();
+  assert.equal(value, 'https://example.com/a', 'leaving for anywhere else drops the edit');
+  edit();
+  more.focus();
+  say({ url: 'https://example.com/b' });
+  assert.equal(value, 'https://example.com/b', 'the page moved on');
+});
+
+// ---- browser.v2: what a close forgets -----------------------------------------------------
+test('an explicit close discards a retired card by key, a live one by its close, disposal neither', () => {
+  const retire = reason => (h, c) => { c.say({ event: 'closed', reason }); };
+  const reopen = (h, c) => { retire('idle')(h, c); h.settle(); c.gid = h.lastOpen()[1]; };
+  const cases = [
+    ['live', () => {}, ['close']],
+    ['idle, out of view', (h, c) => { c.slot.rects = []; h.resize(c.slot); h.settle(); retire('idle')(h, c); h.settle(); }, ['discard']],
+    ['evicted', retire('evicted'), ['discard']],
+    ['idle, its reopen not yet sent', (h, c) => { retire('idle')(h, c); h.frames(); assert.equal(c.v.live(), true); }, ['discard']],
+    ['reopened, not yet confirmed', reopen, ['close', 'discard']],
+    ['reopened and confirmed', (h, c) => { reopen(h, c); c.say({ event: 'state', url: 'https://example.com/' }); }, ['close']],
+  ];
+  for (const [name, arrange, want] of cases) for (const terminal of [true, false]) {
+    const h = connected(), c = h.view(), inner = c.v.c;
+    c.say({ event: 'state', url: 'https://example.com/' });
+    arrange(h, c);
+    h.page.calls.length = 0;
+    c.v.stop(terminal);
+    inner.close(terminal);
+    h.settle();
+    const said = { close: ['close', c.gid], discard: ['discard', c.key] };
+    assert.deepEqual(h.page.calls, want.filter(op => terminal || op !== 'discard').map(op => said[op]), name + ', terminal ' + terminal);
+    assert.equal(h.page.host.count(), 0, name);
+  }
+});
+
+test('only the user\'s own closing of a web card forgets its retired page', () => {
+  const evicted = open => {
+    const t = card({ v2: true }), c = open(t);
+    t.settle();
+    const [, id, , , , key] = t.lastOpen();
+    t.page.emit({ id, event: 'closed', reason: 'evicted' });
+    t.page.calls.length = 0;
+    return { t, c, key };
+  };
+  const board = t => t.api.open({ url: 'https://example.com/a' });
+  const panel = t => t.api.mountGlobal({ id: 'g1', body: el(), data: { url: 'https://example.com/a' } }).card;
+  for (const [name, open, end, forgets] of [
+    ['board card closed', board, (t, c) => t.kinds.web.close(c), true],
+    ['board card disposed', board, (t, c) => t.kinds.web.dispose(c), false],
+    ['session switched', board, t => t.api.unmount(), false],
+    ['panel removed', panel, (t, c) => { c.disposed = true; t.api.unmountGlobal(c); }, true],
+    ['panel mounted again', panel, (t, c) => t.api.unmountGlobal(c), false],
+    ['page unloading', panel, (t, c) => { t.fireWindow('pagehide', { persisted: false }); c.disposed = true; t.api.unmountGlobal(c); }, false],
+    ['page kept for a return', panel, (t, c) => { t.fireWindow('pagehide', { persisted: true }); c.disposed = true; t.api.unmountGlobal(c); }, true],
+  ]) {
+    const { t, c, key } = evicted(open);
+    end(t, c);
+    assert.deepEqual(t.page.calls, forgets ? [['discard', key]] : [], name);
+  }
 });
 
 // ---- the shell's hooks --------------------------------------------------------------------
