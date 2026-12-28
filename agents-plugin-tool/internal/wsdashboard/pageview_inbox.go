@@ -38,6 +38,8 @@ type HeldView struct {
 	// after the answer capsules.
 	Mentions      []wsinbox.Mention
 	CloseRequests []wsinbox.CloseRequest
+	// StagedActions are the board changes that commit with this message.
+	StagedActions []wsinbox.StagedAction
 	// Picks and Consoles are the picked page elements and attached console
 	// errors, shown as capsules after the mentions.
 	Picks    []wsinbox.Pick
