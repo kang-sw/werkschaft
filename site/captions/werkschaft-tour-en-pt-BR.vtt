@@ -60,7 +60,7 @@ não pode ser esquecido.
 Direto no disco, fora do chat.
 
 00:00:46.540 --> 00:00:48.780
-Recarregado após cada compactação.
+Isso recarrega após cada compactação.
 
 00:00:49.439 --> 00:00:51.960
 A cada duas semanas, parece,
@@ -95,14 +95,15 @@ Renomear arquivo?
 O mais barato resolve.
 
 00:01:15.480 --> 00:01:18.360
-Falta checagem de nulo?
+Falta uma verificação de null?
 Um nível acima basta.
 
 00:01:18.440 --> 00:01:21.080
-Rastrear uma corrida exige mais fôlego.
+Depurar uma condição de corrida
+exige bem mais raciocínio.
 
 00:01:21.160 --> 00:01:24.680
-Provar que uma fila é sem bloqueio?
+Provar que uma fila é lock-free?
 Aí eu pago pelo melhor.
 
 00:01:24.760 --> 00:01:26.760
@@ -155,7 +156,8 @@ Conheça o Werkschaft.
 Só três papéis para conhecer:
 
 00:02:07.573 --> 00:02:10.653
-você, seu líder e os executores atrás.
+você, seu líder e os agentes
+que trabalham por trás.
 
 00:02:10.933 --> 00:02:14.453
 Você só diz ao líder o que criar,
@@ -165,7 +167,8 @@ em palavras simples,
 como falando com um colega.
 
 00:02:16.373 --> 00:02:19.253
-Compactação, notas, divisão de tarefas,
+Compactação, notas,
+divisão de tarefas,
 
 00:02:19.333 --> 00:02:23.733
 checagens independentes: o líder
@@ -184,12 +187,12 @@ O que importa é passar com clareza
 o que está na sua cabeça.
 
 00:02:35.773 --> 00:02:40.813
-Cada cartão do líder tem três tipos,
+Há três tipos de cartões do líder,
 mais uma conferência final.
 
 00:02:41.053 --> 00:02:45.613
 “Vou classificar maçãs como fruta”:
-fatos pacíficos são só registrados.
+fatos já definidos são registrados.
 
 00:02:46.013 --> 00:02:48.133
 Cem árvores para derrubar até sexta?
@@ -212,8 +215,8 @@ Gosto e prioridades são seus.
 Hoje, vamos de bananas.
 
 00:03:03.613 --> 00:03:07.213
-E quando o trabalho chega,
-vem um último cartão de revisão:
+E quando o trabalho é entregue,
+chega um último cartão de revisão:
 
 00:03:07.253 --> 00:03:09.693
 “Você recebeu seu parfait
@@ -259,8 +262,8 @@ small, medium, large ou xlarge —
 nunca um modelo fixo no código.
 
 00:03:48.947 --> 00:03:53.867
-O grafo de roteamento liga os níveis
-entre Claude, Codex e Gemini.
+O grafo de roteamento conecta
+cada nível a Claude, Codex e Gemini.
 
 00:03:54.067 --> 00:03:57.427
 Qual modelo escreve com mais clareza
@@ -271,16 +274,16 @@ muda a cada poucas semanas —
 ou uma cota aperta.
 
 00:04:01.667 --> 00:04:05.907
-Refaça uma rota uma vez,
+Ajuste uma rota uma única vez,
 e todo playbook herda a mudança.
 
 00:04:05.987 --> 00:04:11.187
-Um cockpit acompanha cada provedor:
-uso, cache e reinício de cotas.
+Um cockpit mede por provedor: uso,
+acertos de cache e reinício de cotas.
 
 00:04:11.307 --> 00:04:14.467
-Construímos o Werkschaft com o
-Werkschaft, registrando
+Construímos o Werkschaft
+com o Werkschaft, registrando
 
 00:04:14.587 --> 00:04:18.307
 82,7 bilhões de tokens em 35 dias
@@ -322,5 +325,5 @@ pendências: o cockpit cuida da rotina.
 Você foca no trabalho de verdade.
 
 00:04:53.073 --> 00:04:58.593
-Werkschaft. Um cockpit multiagente
-local para engenheiros de software.
+Werkschaft. Local-first, multiagente:
+cockpit para engenheiros de software.

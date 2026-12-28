@@ -34,7 +34,8 @@ Diez veces la entrada,
 diez veces el costo.
 
 00:00:26.647 --> 00:00:28.327
-La misma mínima llamada a herramienta.
+La misma pequeña llamada
+a una herramienta.
 
 00:00:28.727 --> 00:00:30.007
 Así que ordenamos.
@@ -96,14 +97,15 @@ Bastan cuatro niveles.
 Basta el más barato.
 
 00:01:15.480 --> 00:01:18.360
-¿Falta un chequeo de nulos?
-Un nivel más basta.
+¿Falta una comprobación de null?
+Con un nivel más basta.
 
 00:01:18.440 --> 00:01:21.080
-Rastrear una carrera exige más cabeza.
+Depurar una condición de carrera
+requiere mucho más análisis.
 
 00:01:21.160 --> 00:01:24.680
-¿Probar una cola sin bloqueos?
+¿Demostrar que la cola es lock-free?
 Pagaría por el mejor.
 
 00:01:24.760 --> 00:01:26.760
@@ -139,7 +141,8 @@ al día se vuelve pesado.
 Y con decenas de tareas en paralelo,
 
 00:01:52.640 --> 00:01:55.440
-gestionar todo a mano se desmorona.
+gestionarlo todo a mano
+se vuelve insostenible.
 
 00:01:55.760 --> 00:01:59.920
 La buena ingeniería no debe
@@ -156,7 +159,8 @@ Conoce Werkschaft.
 Solo tres roles que conocer:
 
 00:02:07.573 --> 00:02:10.653
-tú, tu líder y los trabajadores detrás.
+tú, tu líder y los agentes
+que operan detrás.
 
 00:02:10.933 --> 00:02:14.453
 Le dices al líder qué quieres crear,
@@ -166,7 +170,8 @@ en palabras sencillas,
 como hablando con un colega.
 
 00:02:16.373 --> 00:02:19.253
-Compactación, notas, reparto de tareas,
+Compactación, notas,
+reparto de tareas,
 
 00:02:19.333 --> 00:02:23.733
 revisiones independientes: el líder
@@ -185,8 +190,8 @@ Lo más importante es transmitir
 con claridad lo que tienes en mente.
 
 00:02:35.773 --> 00:02:40.813
-Cada tarjeta del líder es de
-tres tipos, más una revisión final.
+Hay tres tipos de tarjetas
+del líder, más una revisión final.
 
 00:02:41.053 --> 00:02:45.613
 «Clasificaré manzanas como fruta»:
@@ -214,8 +219,8 @@ El gusto y la prioridad son tuyos.
 Hoy, vayamos con plátanos.
 
 00:03:03.613 --> 00:03:07.213
-Y cuando llega el trabajo,
-aparece una tarjeta de control:
+Y una vez entregado el trabajo,
+llega una última tarjeta de control:
 
 00:03:07.253 --> 00:03:09.693
 «¿Recibiste tu parfait
@@ -232,7 +237,7 @@ Genial, respondiste las preguntas.
 Mientras tanto, el líder siguió…
 
 00:03:18.733 --> 00:03:20.853
-…y espera, ¿dónde estaba esa respuesta?
+…espera, ¿dónde estaba esa respuesta?
 
 00:03:21.133 --> 00:03:25.493
 Subir y bajar por ochocientas líneas
@@ -243,7 +248,7 @@ Para eso está la Pizarra en vivo.
 
 00:03:28.173 --> 00:03:32.173
 Preguntas abiertas y acuerdos
-conviven juntos por tema,
+se agrupan por tema,
 
 00:03:32.253 --> 00:03:34.093
 junto a un resumen actualizado.
@@ -262,7 +267,7 @@ nunca un modelo fijo.
 
 00:03:48.947 --> 00:03:53.867
 El grafo de rutas conecta cada nivel
-entre Claude, Codex y Gemini.
+con Claude, Codex y Gemini.
 
 00:03:54.067 --> 00:03:57.427
 Qué modelo redacta mejor o detecta
@@ -273,12 +278,12 @@ cambia cada pocas semanas,
 o se agota una cuota.
 
 00:04:01.667 --> 00:04:05.907
-Recablea una ruta una sola vez
+Cambia una ruta una sola vez
 y cada playbook hereda el cambio.
 
 00:04:05.987 --> 00:04:11.187
-Una cabina sigue uso por proveedor,
-aciertos de caché y reset de cuota.
+Una cabina mide el uso por proveedor,
+aciertos de caché y reinicio de cuota.
 
 00:04:11.307 --> 00:04:14.467
 Creamos Werkschaft
@@ -325,5 +330,5 @@ se ocupa de la rutina.
 Tú te quedas en el trabajo real.
 
 00:04:53.073 --> 00:04:58.593
-Werkschaft. Cabina multiagente local
-para ingenieros de software.
+Werkschaft. Local-first, multiagente:
+cabina para ingenieros de software.

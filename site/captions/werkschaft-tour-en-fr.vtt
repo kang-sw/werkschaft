@@ -30,7 +30,8 @@ les choix simples.
 Ensuite, le coût.
 
 00:00:23.447 --> 00:00:26.407
-Dix fois l’entrée, dix fois la facture.
+Dix fois l’entrée,
+dix fois la facture.
 
 00:00:26.647 --> 00:00:28.327
 Pour le même petit appel d’outil.
@@ -59,7 +60,7 @@ ne faut jamais oublier.
 Sur le disque, hors du chat.
 
 00:00:46.540 --> 00:00:48.780
-Rechargé après chaque compactage.
+Cela se recharge à chaque compactage.
 
 00:00:49.439 --> 00:00:51.960
 Toutes les deux semaines, dirait-on,
@@ -70,11 +71,11 @@ résout en heures ce qui semblait
 impensable il y a quelques années.
 
 00:00:55.680 --> 00:00:59.960
-Il réussit les appels simples —
-lister des fichiers, écrire « OK » —
+Il excelle sur les appels simples —
+lister des fichiers, afficher « OK »
 
 00:01:00.600 --> 00:01:03.160
-et tout autant pour résoudre
+— et résout tout aussi bien
 un problème du Millénaire.
 
 00:01:03.425 --> 00:01:05.720
@@ -96,15 +97,15 @@ Renommer un fichier ?
 Le moins cher suffit.
 
 00:01:15.480 --> 00:01:18.360
-Test nul manquant ?
+Vérification de null manquante ?
 Un cran au-dessus suffit.
 
 00:01:18.440 --> 00:01:21.080
-Traquer une course
-demande plus de réflexion.
+Traquer une condition de concurrence
+demande bien plus de réflexion.
 
 00:01:21.160 --> 00:01:24.680
-Prouver une file sans verrou ?
+Prouver qu’une file est lock-free ?
 Là, je paie pour le meilleur.
 
 00:01:24.760 --> 00:01:26.760
@@ -142,7 +143,7 @@ Et quand des dizaines de tâches
 tournent en parallèle,
 
 00:01:52.640 --> 00:01:55.440
-tout gérer à la main finit par céder.
+tout gérer à la main ne tient plus.
 
 00:01:55.760 --> 00:01:59.920
 La bonne ingénierie ne doit pas
@@ -150,7 +151,7 @@ dépendre de vos réflexes.
 
 00:02:00.040 --> 00:02:03.360
 Nous avons donc intégré ces trois
-réflexes dans le système.
+habitudes dans le système.
 
 00:02:03.480 --> 00:02:04.720
 Voici Werkschaft.
@@ -190,8 +191,8 @@ L’essentiel est de transmettre
 clairement ce que vous avez en tête.
 
 00:02:35.773 --> 00:02:40.813
-Chaque carte du lead suit trois
-types, plus un contrôle final.
+Il y a trois types de cartes
+du lead, plus un contrôle final.
 
 00:02:41.053 --> 00:02:45.613
 « Je classe la pomme en fruit » :
@@ -219,7 +220,7 @@ Aujourd’hui, prenons les bananes.
 
 00:03:03.613 --> 00:03:07.213
 Et une fois le travail livré,
-une dernière carte arrive :
+vient une carte de contrôle finale :
 
 00:03:07.253 --> 00:03:09.693
 « Avez-vous reçu votre parfait
@@ -262,31 +263,31 @@ Chaque playbook demande
 
 00:03:43.187 --> 00:03:48.467
 small, medium, large ou xlarge —
-jamais un modèle figé.
+jamais un modèle codé en dur.
 
 00:03:48.947 --> 00:03:53.867
-Le graphe de routage câble chaque
-niveau sur Claude, Codex et Gemini.
+Le graphe de routage relie chaque
+niveau à Claude, Codex et Gemini.
 
 00:03:54.067 --> 00:03:57.427
-Quel modèle écrit le plus clair
-ou repère les bugs subtils
+Le modèle qui écrit plus clairement
+ou repère les bugs les plus subtils
 
 00:03:57.747 --> 00:04:01.427
 change toutes les quelques semaines,
 ou un quota s’épuise.
 
 00:04:01.667 --> 00:04:05.907
-Recâblez une route une seule fois,
-et chaque playbook en hérite.
+Modifiez une route une seule fois,
+et tous les playbooks en héritent.
 
 00:04:05.987 --> 00:04:11.187
-Un cockpit suit chaque fournisseur :
-usage, cache et resets de quotas.
+Un cockpit suit l’usage par fournisseur,
+succès de cache et resets de quotas.
 
 00:04:11.307 --> 00:04:14.467
-Nous bâtissons Werkschaft avec
-Werkschaft, enregistrant
+Nous bâtissons Werkschaft
+avec Werkschaft, enregistrant
 
 00:04:14.587 --> 00:04:18.307
 82,7 milliards de tokens en 35 jours
@@ -311,8 +312,8 @@ Inutile de mémoriser
 menus ou fichiers de config.
 
 00:04:35.553 --> 00:04:38.673
-L’agent connaît Werkschaft mieux :
-demandez-lui :
+Personne ne connaît mieux Werkschaft
+que l’agent — demandez-lui :
 
 00:04:39.125 --> 00:04:42.813
 « Allège la revue pour la doc
@@ -328,5 +329,5 @@ suivis : le cockpit gère la routine.
 Vous restez sur le vrai travail.
 
 00:04:53.073 --> 00:04:58.593
-Werkschaft. Un cockpit multi-agents
-local pour les ingénieurs logiciels.
+Werkschaft. Un cockpit local-first,
+multi-agent, pour ingénieurs logiciel.

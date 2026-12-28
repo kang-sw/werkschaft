@@ -40,7 +40,8 @@ La stessa piccola chiamata a un tool.
 Quindi facciamo ordine.
 
 00:00:30.407 --> 00:00:32.887
-Riassumi ciò che conta. Butta il resto.
+Riassumi ciò che conta.
+Butta il resto.
 
 00:00:33.367 --> 00:00:35.287
 Questa è compattazione del contesto.
@@ -96,18 +97,20 @@ Rinominare un file?
 Basta il più economico.
 
 00:01:15.480 --> 00:01:18.360
-Manca un controllo null?
+Manca un controllo su null?
 Un livello sopra basta.
 
 00:01:18.440 --> 00:01:21.080
-Tracciare una race richiede più testa.
+Diagnosticare una race condition
+richiede molta più riflessione.
 
 00:01:21.160 --> 00:01:24.680
-Dimostrare una coda lock-free?
+Dimostrare che una coda è lock-free?
 Qui pago per il migliore.
 
 00:01:24.760 --> 00:01:26.760
-Abbina il modello giusto a ogni compito
+Abbina il modello giusto
+a ogni compito
 
 00:01:26.840 --> 00:01:30.600
 e svolgi lo stesso identico lavoro
@@ -156,7 +159,8 @@ Ecco Werkschaft.
 Solo tre ruoli da conoscere:
 
 00:02:07.573 --> 00:02:10.653
-tu, il tuo lead e gli agenti dietro.
+tu, il tuo lead e gli agenti
+che eseguono il lavoro.
 
 00:02:10.933 --> 00:02:14.453
 Dici al lead cosa vuoi costruire,
@@ -166,11 +170,12 @@ in parole semplici,
 come parlando a un collega.
 
 00:02:16.373 --> 00:02:19.253
-Compattazione, note, divisione lavoro,
+Compattazione, note,
+suddivisione del lavoro,
 
 00:02:19.333 --> 00:02:23.733
 verifiche indipendenti: il lead
-gestisce tutto sotto la superficie.
+gestisce tutto dietro le quinte.
 
 00:02:23.853 --> 00:02:26.933
 Tutto ciò che devi fare
@@ -185,8 +190,8 @@ La cosa più importante è trasmettere
 con chiarezza ciò che hai in mente.
 
 00:02:35.773 --> 00:02:40.813
-Ogni scheda del lead è di tre tipi,
-più una verifica finale.
+Ci sono tre tipi di schede
+del lead, più una verifica finale.
 
 00:02:41.053 --> 00:02:45.613
 «Classifico le mele come frutta»:
@@ -222,8 +227,8 @@ un’ultima scheda di verifica:
 con le banane sopra?»
 
 00:03:09.773 --> 00:03:13.533
-Verifichi di aver ottenuto quanto
-chiesto prima che nulla si chiuda.
+Verifichi di aver ricevuto quanto
+chiesto, prima di chiudere il tutto.
 
 00:03:13.933 --> 00:03:16.213
 Ottimo, hai risposto alle domande.
@@ -261,8 +266,8 @@ small, medium, large o xlarge —
 mai un modello fisso nel codice.
 
 00:03:48.947 --> 00:03:53.867
-Il grafo di routing collega i
-livelli tra Claude, Codex e Gemini.
+Il grafo di routing collega
+i livelli a Claude, Codex e Gemini.
 
 00:03:54.067 --> 00:03:57.427
 Quale modello scriva più chiaro
@@ -273,12 +278,12 @@ cambia ogni poche settimane —
 oppure una quota si assottiglia.
 
 00:04:01.667 --> 00:04:05.907
-Ricabla una rotta una volta sola
+Cambia una rotta una volta sola
 e ogni playbook eredita la modifica.
 
 00:04:05.987 --> 00:04:11.187
-Un cockpit traccia per ogni provider
-uso, cache hit e reset di quota.
+Un cockpit monitora ogni provider:
+uso, cache hit e reset delle quote.
 
 00:04:11.307 --> 00:04:14.467
 Costruiamo Werkschaft
@@ -325,5 +330,5 @@ gestisce la routine.
 Tu resti sul lavoro vero.
 
 00:04:53.073 --> 00:04:58.593
-Werkschaft. Un cockpit multi-agente
-locale per ingegneri software.
+Werkschaft. Cockpit local-first
+multi-agente per ingegneri software.
