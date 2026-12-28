@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -178,10 +179,12 @@ func railStoppedLiveChildPropagation(t *testing.T) {
 		{Session: workingChild, Snapshot: liveSnap(testNow, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseThinking}})},
 		{Session: stoppedChild, Snapshot: subagentSnap},
 	}
-	repos := map[string]railRepo{"/project": {Read: true, Entries: []railWorktreeEntry{{Path: "/project", Branch: "main"}}}}
+	// The rail view cleans the project path, which changes the separators on Windows.
+	project := filepath.FromSlash("/project")
+	repos := map[string]railRepo{project: {Read: true, Entries: []railWorktreeEntry{{Path: project, Branch: "main"}}}}
 	view := buildRailView(sessions, repos, nil, testNow)
 	doc := emptyLayout()
-	doc.Workspaces["/project"] = &railLayoutWS{Children: map[string][]string{
+	doc.Workspaces[project] = &railLayoutWS{Children: map[string][]string{
 		parent.Registration.ReplyID: {workingChild.Registration.ReplyID, stoppedChild.Registration.ReplyID},
 	}}
 	orderRailView(&view, doc, railFactsOf(view))

@@ -128,7 +128,19 @@ func (d *placeTestDisk) read(t *testing.T) (map[string]string, int64) {
 	}
 	files, total := map[string]string{}, int64(0)
 	for _, entry := range entries {
-		data, err := os.ReadFile(filepath.Join(d.path, entry.Name()))
+		path := filepath.Join(d.path, entry.Name())
+		if filepath.Ext(path) == ".part" {
+			// Windows refuses to read a file the writer holds open, and its
+			// directory entry can report an old size.
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[entry.Name()] = ""
+			total += info.Size()
+			continue
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
