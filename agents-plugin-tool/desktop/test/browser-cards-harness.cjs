@@ -1,6 +1,6 @@
 'use strict';
 // Fake Electron objects and a fake clock for the BrowserCards suites
-// (browser-cards.test.cjs, browser-cards-v2.test.cjs).
+// (browser-cards.test.cjs, browser-cards-v2.test.cjs, browser-history.test.cjs).
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { BrowserCards } = require('../electron/browser-cards.cjs');
@@ -39,7 +39,7 @@ function clock() {
 }
 
 class FakeWC extends EventEmitter {
-  constructor(ops) {
+  constructor(ops, env) {
     super();
     this.ops = ops;
     this.url = '';
@@ -53,9 +53,16 @@ class FakeWC extends EventEmitter {
     this.captures = [];
     this.entries = [];
     this.activeIndex = -1;
+    this.restores = [];
     this.navigationHistory = {
-      getAllEntries: () => this.entries, getActiveIndex: () => this.activeIndex,
-      restore: (history) => { this.ops.push(['restore', history]); return Promise.resolve(); },
+      getAllEntries: () => { if (this.destroyed) throw new Error('destroyed'); return this.entries; },
+      getActiveIndex: () => this.activeIndex,
+      /** Stays open until its test settles it through `restores`. */
+      restore: (history) => {
+        this.ops.push(['restore', history]);
+        if (env.failRestore) throw env.failRestore;
+        return new Promise((resolve, reject) => { this.restores.push({ resolve, reject }); });
+      },
       canGoBack: () => this.back, canGoForward: () => this.forward,
       goBack: () => this.ops.push(['goBack']), goForward: () => this.ops.push(['goForward']),
     };
@@ -90,13 +97,13 @@ function setup(extra = {}) {
   const trace = [];
   const logs = [];
   const views = [];
-  const env = { failBuild: false, failAdd: false };
+  const env = { failBuild: false, failAdd: false, failRestore: null };
   class FakeView {
     constructor(opts) {
       if (env.failBuild) throw new Error('no view');
       this.opts = opts;
       this.ops = [];
-      this.webContents = new FakeWC(this.ops);
+      this.webContents = new FakeWC(this.ops, env);
       this.failVisible = false;
       this.onHide = null;
       this.name = `v${views.length}`;
@@ -143,4 +150,26 @@ function setup(extra = {}) {
   return { c, cards, states, take, trace, logs, views, env, ses, sessionApi, dash, win, run, open, bounds };
 }
 
-module.exports = { setup };
+/** Opens a keyed card and answers its view; its own events move to `t.opened`, older ones are dropped. */
+function card(t, id, fields = {}) {
+  t.take();
+  t.run('open', { id, url: 'https://example.com/', bounds: t.bounds(), visible: true, cardKey: `key-${id}`, ...fields });
+  const view = t.views.at(-1);
+  t.opened = t.take();
+  t.trace.length = 0;
+  return view;
+}
+
+/** Lets every promise already settled reach main. */
+const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+const mainNavigation = (wc, isSameDocument = false) => wc.emit('did-start-navigation', { isMainFrame: true, isSameDocument });
+
+/** What the engine reports while only a frame inside the page moves. */
+function subframeMoves(wc) {
+  wc.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+  wc.emit('did-start-navigation', {}, 'https://example.org/frame', false, false);
+  wc.emit('did-navigate-in-page', {}, 'https://example.org/frame#part', false);
+  wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://example.org/frame', false);
+}
+
+module.exports = { setup, card, settle, mainNavigation, subframeMoves };

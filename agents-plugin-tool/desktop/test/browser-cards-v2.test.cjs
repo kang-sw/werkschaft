@@ -1,27 +1,20 @@
 'use strict';
 // Cards opened with a `cardKey` (browser.v2): covers and their stills, the
-// camera seam, page zoom, and what survives a retirement. Page reads stay open
-// until a test settles them, and time moves only through the fake clock.
+// camera seam, page zoom, failed loads, the dashboard's menu, keys, and the zoom
+// that survives a retirement (its page history: browser-history.test.cjs). Page
+// reads stay open until a test settles them, and time moves only through the
+// fake clock.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TICK } = require('../electron/browser-cards.cjs');
+const { TICK, KEYED_IDLE_TTL } = require('../electron/browser-cards.cjs');
 const { COVER_TIMEOUT, MAX_JPEG } = require('../electron/browser-snapshots.cjs');
-const { setup } = require('./browser-cards-harness.cjs');
+const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+const { MAX_URL } = require('../electron/browser-guard.cjs');
+const { setup, card, settle, mainNavigation, subframeMoves } = require('./browser-cards-harness.cjs');
 
 const LADDER = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Opens a keyed card and answers its view; its own events move to `t.opened`, older ones are dropped. */
-function card(t, id, fields = {}) {
-  t.take();
-  t.run('open', { id, url: 'https://example.com/', bounds: t.bounds(), visible: true, cardKey: `key-${id}`, ...fields });
-  const view = t.views.at(-1);
-  t.opened = t.take();
-  t.trace.length = 0;
-  return view;
-}
-
-const settle = () => new Promise((resolve) => { setImmediate(resolve); });
 const traced = (t) => t.trace.splice(0);
 const cover = (t, id, covered = true) => t.run('setCover', { id, covered });
 const ack = (t, id, gen) => t.run('snapshotReady', { id, gen });
@@ -48,8 +41,6 @@ async function freeze(t, id, view, name) {
   assert.equal(view.visible, false);
   return still.gen;
 }
-
-const mainNavigation = (wc, isSameDocument = false) => wc.emit('did-start-navigation', { isMainFrame: true, isSameDocument });
 
 test('a cover hides the view only once its slot drew the still, and a reveal is announced around the show', async () => {
   const t = setup();
@@ -278,15 +269,24 @@ test('moves that keep the page keep its still', async () => {
   t.take();
   const wc = v.webContents;
   mainNavigation(wc, true);
-  wc.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
-  wc.emit('did-navigate-in-page', {}, 'https://example.com/#part', false);
+  subframeMoves(wc);
   wc.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://example.com/', true);
-  wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://example.org/', false);
   assert.deepEqual(t.take().filter((s) => s.event !== 'state'), []);
   cover(t, 'a', false);
   cover(t, 'a');
   await read(v, null);
   assert.equal(t.take().at(-1).dataUrl, jpegUrl('kept'));
+
+  const u = setup();
+  const w = card(u, 'a');
+  cover(u, 'a');
+  subframeMoves(w.webContents);
+  await read(w, 'waiting');
+  const still = u.take().at(-1);
+  assert.equal(still.dataUrl, jpegUrl('waiting'), 'a cover still waiting goes on');
+  subframeMoves(w.webContents);
+  ack(u, 'a', still.gen);
+  assert.deepEqual(traced(u), ['a:snapshot', 'v0 hide']);
 });
 
 test('a page change of an uncovered card says nothing about stills', () => {
@@ -956,6 +956,461 @@ test('the camera and a waiting cover share one generation', async () => {
   assert.deepEqual(traced(x), ['v0 hide', 'a:snapshot'], 'without a camera still the running read fills the slot');
 });
 
+// --- failed loads ------------------------------------------------------------------
+
+const DOWN = 'https://example.org/down';
+const fail = (wc, url = DOWN, code = -105, description = 'ERR_NAME_NOT_RESOLVED') => wc.emit('did-fail-load', {}, code, description, url, true);
+const failures = (states) => states.filter((s) => s.event === 'load-failed');
+/** What the view's page was asked to do since the last call, without placements. */
+const asks = (view) => view.ops.splice(0).filter(([op]) => op !== 'bounds' && op !== 'visible');
+
+test('only a main-frame failure is told, and it takes the error page off the screen', () => {
+  const t = setup();
+  const v = card(t, 'a');
+  const wc = v.webContents;
+  wc.focused = true;
+  subframeMoves(wc);
+  fail(wc, DOWN, -3, 'ERR_ABORTED');
+  assert.deepEqual([t.take(), v.visible], [[], true], 'a frame or an aborted load');
+  wc.emit('did-navigate', {}, 'https://example.com/missing', 404, 'Not Found');
+  assert.deepEqual(t.take().map((s) => s.event), ['state'], 'an HTTP error page is a page');
+  assert.equal(v.visible, true);
+  traced(t);
+
+  fail(wc);
+  assert.deepEqual(traced(t), ['a:state', 'a:load-failed', 'v0 hide']);
+  const [state, failed] = t.take();
+  assert.equal(state.loading, false);
+  assert.deepEqual(failed, { id: 'a', event: 'load-failed', url: DOWN, code: -105, description: 'ERR_NAME_NOT_RESOLVED' });
+  assert.equal(t.dash.focusCalls, 1, 'the hidden card gives the keyboard back');
+});
+
+test('a failure tells a bounded description and never a shortened address', () => {
+  const t = setup();
+  const { webContents: wc } = card(t, 'a');
+  fail(wc, `https://example.org/${'a'.repeat(MAX_URL)}`, 'odd', `line\r\n\x00two ${'x'.repeat(5000)}`);
+  const [failed] = failures(t.take());
+  assert.deepEqual([failed.url, failed.code], ['', 0]);
+  assert.ok(failed.description.startsWith('line two x'));
+  assert.ok(failed.description.length <= 200);
+  fail(wc, undefined, -2, undefined);
+  assert.deepEqual(failures(t.take()).map((s) => [s.url, s.description]), [[DOWN, 'ERR_NAME_NOT_RESOLVED']]);
+  fail(wc, null, -2, null);
+  assert.deepEqual(failures(t.take()).map((s) => [s.url, s.description]), [['', '']]);
+});
+
+test('a failed card stays hidden, unread and open until a page commits', async () => {
+  const t = setup();
+  const v = card(t, 'a');
+  const wc = v.webContents;
+  fail(wc);
+  t.take();
+  traced(t);
+  cover(t, 'a');
+  cover(t, 'a', false);
+  t.cards.suppressForCamera(true);
+  t.cards.suppressForCamera(false);
+  t.run('setBounds', { id: 'a', bounds: t.bounds(30) });
+  t.run('setVisible', { id: 'a', visible: false });
+  t.run('setVisible', { id: 'a', visible: true });
+  assert.deepEqual(t.cards.captureForCamera(), []);
+  t.c.advance(KEYED_IDLE_TTL * 2);
+  assert.deepEqual([traced(t), wc.captures.length, t.cards.ids()], [[], 0, ['a']]);
+
+  wc.emit('did-navigate', {}, DOWN);
+  assert.deepEqual(traced(t), ['a:state', 'a:reveal', 'v0 show', 'a:shown']);
+
+  fail(wc);
+  cover(t, 'a');
+  traced(t);
+  wc.emit('did-navigate', {}, DOWN);
+  assert.equal(v.visible, false, 'the page came back under an overlay');
+  assert.ok(!traced(t).includes('a:reveal'));
+  cover(t, 'a', false);
+  assert.deepEqual(traced(t), ['a:reveal', 'v0 show', 'a:shown']);
+  await freeze(t, 'a', v, 'the new page');
+});
+
+test('a retry reloads the failed address, or loads it when the engine still names another page', () => {
+  for (const [op, reload] of [['reload', 'reload'], ['hardReload', 'reloadIgnoringCache']]) {
+    const t = setup();
+    const v = card(t, 'a');
+    const wc = v.webContents;
+    asks(v);
+    t.run(op, { id: 'a' });
+    assert.deepEqual(asks(v), [[reload]], `${op} of a page that loaded`);
+    wc.url = 'https://example.com/before';
+    fail(wc);
+    t.run(op, { id: 'a' });
+    assert.deepEqual(asks(v), [['load', DOWN]], op);
+    wc.url = DOWN;
+    t.run(op, { id: 'a' });
+    assert.deepEqual(asks(v), [[reload]], op);
+
+    wc.url = 'https://example.com/before';
+    fail(wc, 'http://127.0.0.1:3000/');
+    t.run(op, { id: 'a' });
+    assert.deepEqual(asks(v), [[reload]], `${op}: a refused address is not loaded`);
+    assert.equal(v.visible, false);
+  }
+});
+
+test('a retry the user stops tells the failure again, a failing one once, a loaded one never', () => {
+  const t = setup();
+  const v = card(t, 'a');
+  const wc = v.webContents;
+  fail(wc);
+  wc.emit('did-stop-loading');
+  const [first, ...more] = failures(t.take());
+  assert.deepEqual(more, [], 'the end of the failed load repeats nothing');
+
+  wc.emit('did-start-loading');
+  assert.deepEqual(t.take().map((s) => [s.event, s.loading]), [['state', true]]);
+  asks(v);
+  t.run('stop', { id: 'a' });
+  assert.deepEqual(asks(v), [['stop']]);
+  fail(wc, DOWN, -3, 'ERR_ABORTED');
+  assert.deepEqual(t.take(), []);
+  wc.emit('did-stop-loading');
+  const stopped = t.take();
+  assert.deepEqual(stopped.map((s) => s.event), ['state', 'load-failed']);
+  assert.equal(stopped[0].loading, false);
+  assert.deepEqual(stopped[1], first);
+  assert.equal(v.visible, false);
+
+  wc.emit('did-start-loading');
+  fail(wc, DOWN, -106, 'ERR_INTERNET_DISCONNECTED');
+  wc.emit('did-stop-loading');
+  assert.deepEqual(failures(t.take()).map((s) => s.code), [-106]);
+
+  wc.emit('did-start-loading');
+  wc.emit('did-navigate', {}, DOWN);
+  wc.emit('did-stop-loading');
+  assert.deepEqual(failures(t.take()), []);
+  assert.equal(v.visible, true);
+});
+
+// --- the dashboard's menu ------------------------------------------------------------
+
+const rightClick = (wc, params = {}) => wc.emit('context-menu', {}, {
+  x: 10, y: 10, linkURL: '', pageURL: 'https://example.com/', selectionText: '', isEditable: false, ...params,
+});
+
+/** The menu one right click asks for, and nothing else. */
+function menu(t, view, params) {
+  t.take();
+  rightClick(view.webContents, params);
+  const [told, ...more] = t.take();
+  assert.deepEqual([told?.event, more], ['context-menu', []]);
+  return told;
+}
+
+test('a right click tells the dashboard its place in dashboard CSS pixels and what the menu needs', () => {
+  const t = setup({ contentOffset: () => ({ x: 0, y: 32 }) });
+  t.dash.zoom = 1.25;
+  const v = card(t, 'a');
+  v.webContents.back = true;
+  t.run('setPageZoom', { id: 'a', zoomPercent: 200 });
+  assert.deepEqual(menu(t, v, {
+    x: 125, y: 50, linkURL: 'HTTPS://Example.ORG/a b', pageURL: 'https://example.com/page?q=1', selectionText: 'some\ntext', isEditable: true,
+    frameURL: 'https://example.net/', misspelledWord: 'x',
+  }), {
+    id: 'a', event: 'context-menu', x: 100, y: 40, linkUrl: 'https://example.org/a%20b', pageUrl: 'https://example.com/page?q=1',
+    selectionText: 'some text', isEditable: true, canGoBack: true, canGoForward: false,
+  }, 'from the view, whatever its place, the title bar or the page zoom');
+  t.cards.setZoom(2);
+  v.webContents.back = false;
+  v.webContents.forward = true;
+  const { x, y, canGoBack, canGoForward } = menu(t, v, { x: 125, y: 50 });
+  assert.deepEqual([x, y, canGoBack, canGoForward], [62.5, 25, false, true]);
+  for (const [params, place] of [[{ x: -5, y: 1e9 }, [0, 200]], [{ x: 1e9, y: -5 }, [300, 0]], [{ x: NaN, y: '7' }, [0, 0]]]) {
+    const at = menu(t, v, params);
+    assert.deepEqual([at.x, at.y], place, 'kept inside the card');
+  }
+});
+
+test('page text in the menu is bounded and well formed, and refused addresses are left out whole', () => {
+  const t = setup();
+  const v = card(t, 'a');
+  for (const text of ['x'.repeat(5000), '\u{1f600}'.repeat(3000), `a${'\u{1f600}'.repeat(3000)}`, '\ud800'.repeat(3000), 'a\x00\x1b\u0085b'.repeat(3000)]) {
+    const { selectionText } = menu(t, v, { selectionText: text });
+    assert.ok(selectionText.length > 0 && Array.from(selectionText).length <= 1024);
+    assert.ok(selectionText.isWellFormed());
+    assert.doesNotMatch(selectionText, /[\x00-\x1f\x7f-\x9f]/);
+  }
+  const odd = menu(t, v, { selectionText: { toString: () => 'x' }, isEditable: 1 });
+  assert.deepEqual([odd.selectionText, odd.isEditable], ['', false]);
+  for (const url of ['http://127.0.0.1:49015/s/abc', 'http://localhost/', 'https://example.com:49015/', 'https://user:pw@example.com/',
+    'javascript:alert(1)', 'file:///etc/passwd', 'about:blank', `https://example.com/${'a'.repeat(MAX_URL)}`,
+    // Short as written, too long once escaped.
+    `https://example.com/${' x'.repeat(900)}`, '', undefined, 7]) {
+    const { linkUrl, pageUrl } = menu(t, v, { linkURL: url, pageURL: url });
+    assert.deepEqual([linkUrl, pageUrl], ['', ''], String(url).slice(0, 40));
+  }
+});
+
+test('a menu is asked for only by a live view on screen, and its own cover asks for no other', async () => {
+  const silent = (t, view, label) => {
+    t.take();
+    rightClick(view.webContents);
+    assert.deepEqual(t.take(), [], label);
+  };
+  const t = setup();
+  const v = card(t, 'a');
+  v.webContents.emit('context-menu', {}, undefined);
+  assert.deepEqual(t.take(), []);
+  menu(t, v);
+  cover(t, 'a');
+  silent(t, v, 'while the page is read');
+  await read(v, 'under the menu');
+  const { gen } = t.take().at(-1);
+  silent(t, v, 'while the slot draws');
+  ack(t, 'a', gen);
+  silent(t, v, 'hidden');
+  t.c.advance(COVER_TIMEOUT * 4);
+  assert.deepEqual(t.take(), []);
+  assert.equal(v.webContents.captures.length, 1, 'one read for one menu');
+  cover(t, 'a', false);
+  menu(t, v);
+  t.cards.suppressForCamera(true);
+  silent(t, v, 'suppressed');
+  t.cards.suppressForCamera(false);
+  fail(v.webContents);
+  silent(t, v, 'failed');
+  v.webContents.emit('did-navigate', {}, DOWN);
+  v.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+  silent(t, v, 'crashed');
+  t.run('close', { id: 'a' });
+  silent(t, v, 'closed');
+});
+
+const REFUSED_LINKS = [['http://127.0.0.1:49015/s/abc', 'dashboard_port'], ['http://10.0.0.1/', 'private_address'], ['http://localhost/', 'local_name'],
+  ['https://user:pw@example.com/', 'credentials'], ['file:///etc/passwd', 'scheme'], ['javascript:alert(1)', 'scheme']];
+
+test('a menu link opens in the card or the system browser only past the guard', async () => {
+  const sent = [];
+  const t = setup({ openExternal: (url) => { sent.push(url); } });
+  const v = card(t, 'a');
+  asks(v);
+  t.run('navigate', { id: 'a', url: 'https://example.org/a b' });
+  t.run('openExternal', { id: 'a', url: 'https://example.org/a b' });
+  assert.deepEqual([asks(v), sent.splice(0)], [[['load', 'https://example.org/a%20b']], ['https://example.org/a%20b']]);
+  for (const [url, code] of REFUSED_LINKS) {
+    t.take();
+    t.run('navigate', { id: 'a', url });
+    t.run('openExternal', { id: 'a', url });
+    assert.deepEqual(t.take(), [{ id: 'a', event: 'error', code }, { id: 'a', event: 'blocked', url, code }], url);
+    await settle();
+  }
+  t.run('openExternal', { id: 'nobody', url: 'https://example.org/' });
+  assert.deepEqual([asks(v), sent], [[], []]);
+});
+
+test('a system browser that fails is logged without the address', async () => {
+  const address = 'https://example.org/?token=private-part';
+  for (const openExternal of [() => { throw new Error(`no handler for ${address}`); }, () => Promise.reject(new Error(address))]) {
+    const t = setup({ openExternal });
+    card(t, 'a');
+    t.run('openExternal', { id: 'a', url: address });
+    await settle();
+    assert.equal(t.logs.length, 1);
+    assert.doesNotMatch(t.logs[0], /private-part/);
+    assert.deepEqual(t.take(), []);
+  }
+});
+
+/** Card `a` hidden under a menu, beside a live card `b`. */
+function underMenu() {
+  const t = setup({ platform: 'linux' });
+  const a = card(t, 'a');
+  const b = card(t, 'b');
+  cover(t, 'a');
+  t.c.advance(COVER_TIMEOUT);
+  assert.equal(a.visible, false);
+  asks(a);
+  asks(b);
+  return { t, a, b };
+}
+
+const edit = (t, id, action) => t.run('edit', { id, action });
+
+test('an edit from the menu waits for the card, then focuses it before it acts', () => {
+  for (const action of ['copy', 'cut', 'paste', 'focus']) {
+    const wanted = action === 'focus' ? [['focus']] : [['focus'], [action]];
+    const { t, a, b } = underMenu();
+    edit(t, 'a', action);
+    assert.deepEqual(asks(a), [], `${action}: nothing under the menu`);
+    subframeMoves(a.webContents);
+    t.c.advance(1000);
+    a.webContents.focus = () => { assert.equal(a.visible, true); a.ops.push(['focus']); };
+    cover(t, 'a', false);
+    assert.deepEqual(asks(a), wanted, action);
+    cover(t, 'a');
+    t.c.advance(COVER_TIMEOUT);
+    cover(t, 'a', false);
+    assert.deepEqual(asks(a), [], `${action}: once`);
+    edit(t, 'a', action);
+    assert.deepEqual(asks(a), wanted, `${action}: at once when nothing covers the card`);
+    assert.deepEqual(asks(b), []);
+    assert.equal(t.win.windowFocusCalls, 0);
+  }
+  const { t, a } = underMenu();
+  edit(t, 'a', 'cut');
+  edit(t, 'a', 'paste');
+  cover(t, 'a', false);
+  assert.deepEqual(asks(a), [['focus'], ['paste']], 'the last one asked');
+});
+
+const EDIT_ENDS = {
+  ...PAGE_CHANGES,
+  'focus in another card': (t, _wc, b) => b.webContents.emit('focus'),
+  'a click in another card that has the keyboard': (t, _wc, b) => {
+    b.webContents.focused = true;
+    input(b.webContents, 'before-mouse-event', { type: 'mouseDown' });
+  },
+  'the address key in another card': (t, _wc, b) => {
+    b.webContents.focused = true;
+    assert.equal(press(b.webContents, 'l', { control: true }), true);
+  },
+  'a real hide': (t) => { t.run('setVisible', { id: 'a', visible: false }); t.run('setVisible', { id: 'a', visible: true }); },
+  'the camera': (t) => { t.cards.suppressForCamera(true); t.cards.suppressForCamera(false); },
+  'its time': (t) => t.c.advance(1001),
+  'a window that lost focus': (t) => { t.win.focused = false; },
+  'a close': (t) => { t.run('close', { id: 'a' }); card(t, 'a', { covered: true }); },
+  closeAll: (t) => { t.cards.closeAll(); card(t, 'a', { covered: true }); },
+  eviction: (t) => {
+    for (const id of ['c', 'd']) card(t, id);
+    assert.ok(!t.cards.ids().includes('a'));
+    card(t, 'a', { covered: true });
+  },
+};
+
+for (const [name, end] of Object.entries(EDIT_ENDS)) {
+  test(`a waiting edit is dropped by ${name}`, () => {
+    const { t, a, b } = underMenu();
+    edit(t, 'a', 'paste');
+    end(t, a.webContents, b);
+    cover(t, 'a', false);
+    if (name === 'a failed load') a.webContents.emit('did-navigate', {}, DOWN);
+    const shown = t.views.findLast((v) => !v.webContents.destroyed && t.win.contentView.children.includes(v) && v !== b && v.visible);
+    assert.ok(shown, 'the card is back on screen');
+    for (const v of t.views) assert.deepEqual(v.ops.filter(([op]) => op === 'focus' || op === 'paste'), []);
+  });
+}
+
+test('an edit never reaches a card that is failed, crashed, hidden or unknown', () => {
+  for (const [name, spoil] of Object.entries({
+    failed: (t, wc) => fail(wc),
+    crashed: (t, wc) => wc.emit('render-process-gone', {}, { reason: 'crashed' }),
+    hidden: (t) => t.run('setVisible', { id: 'a', visible: false }),
+    suppressed: (t) => t.cards.suppressForCamera(true),
+    closed: (t) => t.run('close', { id: 'a' }),
+  })) {
+    const t = setup();
+    const v = card(t, 'a');
+    spoil(t, v.webContents);
+    asks(v);
+    edit(t, 'a', 'paste');
+    assert.deepEqual(asks(v), [], name);
+  }
+});
+
+test('going into a card on screen is told, so that a menu elsewhere can close', () => {
+  const t = setup();
+  const a = card(t, 'a');
+  const b = card(t, 'b');
+  b.webContents.focus();
+  assert.deepEqual(t.take(), [{ id: 'b', event: 'focus' }]);
+  const click = (v, type = 'mouseDown') => input(v.webContents, 'before-mouse-event', { type });
+  assert.equal(click(b), false, 'the page still gets the click');
+  assert.deepEqual(t.take(), [{ id: 'b', event: 'focus' }], 'a click in the card that already has the keyboard');
+  for (const type of ['mouseUp', 'mouseMove', 'mouseEnter']) click(b, type);
+  click(a);
+  assert.deepEqual(t.take(), [], 'an unfocused card tells through its focus');
+  t.run('setVisible', { id: 'b', visible: false });
+  t.take();
+  b.webContents.emit('focus');
+  click(b);
+  assert.deepEqual(t.take(), [], 'hidden');
+  t.run('close', { id: 'a' });
+  t.take();
+  a.webContents.emit('focus');
+  assert.deepEqual(t.take(), [], 'closed');
+});
+
+// --- keys ------------------------------------------------------------------------------
+
+test('Ctrl/Cmd+L gives the dashboard the keyboard before it asks for the address field', () => {
+  for (const [platform, mod, other] of [['darwin', 'meta', 'control'], ['win32', 'control', 'meta'], ['linux', 'control', 'meta']]) {
+    const t = setup({ platform });
+    const { webContents: wc } = card(t, 'a');
+    t.dash.focus = () => t.trace.push('dashboard focus');
+    const key = { [mod]: true };
+    assert.equal(press(wc, 'l', key), false, `${platform}: an unfocused card`);
+    wc.focused = true;
+    assert.equal(press(wc, 'l', key), true, platform);
+    assert.deepEqual(traced(t), ['dashboard focus', 'a:focus-address'], platform);
+    assert.deepEqual(t.take(), [{ id: 'a', event: 'focus-address' }]);
+    assert.equal(press(wc, 'l', { ...key, isAutoRepeat: true }), true, `${platform}: held`);
+    assert.deepEqual(traced(t), [], `${platform}: a held key acts once`);
+    assert.equal(press(wc, '\u3163', { ...key, code: 'KeyL' }), true, `${platform}: under an input method`);
+    assert.deepEqual(traced(t), ['dashboard focus', 'a:focus-address'], platform);
+    for (const fields of [{}, { [other]: true }, { ...key, [other]: true }, { ...key, shift: true }, { ...key, alt: true }, { ...key, type: 'keyUp' }]) {
+      assert.equal(press(wc, 'l', fields), false, `${platform}: ${JSON.stringify(fields)}`);
+    }
+    assert.deepEqual(traced(t), [], platform);
+  }
+});
+
+test('Back and Forward follow the platform, and Option+arrows stay with the page on macOS', () => {
+  const arrows = [['ArrowLeft', { alt: true }], ['ArrowRight', { alt: true }]];
+  const brackets = (mod) => [['[', { [mod]: true }], [']', { [mod]: true }]];
+  for (const [platform, keys, untouched] of [
+    ['darwin', brackets('meta'), [...arrows, ...brackets('control')]],
+    ['win32', arrows, [...brackets('control'), ...brackets('meta')]],
+    ['linux', arrows, [...brackets('control'), ...brackets('meta')]],
+  ]) {
+    const t = setup({ platform });
+    const v = card(t, 'a');
+    const wc = v.webContents;
+    asks(v);
+    const [back, forward] = keys;
+    assert.equal(press(wc, ...back), false, `${platform}: an unfocused card`);
+    wc.focused = true;
+    assert.deepEqual([press(wc, ...back), press(wc, ...forward)], [true, true], platform);
+    assert.deepEqual(asks(v), [['goBack'], ['goForward']], platform);
+    assert.equal(press(wc, back[0], { ...back[1], isAutoRepeat: true }), true);
+    assert.deepEqual(asks(v), [], `${platform}: a held key acts once`);
+    for (const [key, fields] of untouched) assert.equal(press(wc, key, fields), false, `${platform}: ${key} ${JSON.stringify(fields)}`);
+    for (const extra of ['shift', 'control', 'meta', 'alt'].filter((m) => !back[1][m])) {
+      assert.equal(press(wc, back[0], { ...back[1], [extra]: true }), false, `${platform}: with ${extra}`);
+    }
+    cover(t, 'a');
+    t.c.advance(COVER_TIMEOUT);
+    assert.equal(press(wc, ...back), false, `${platform}: hidden`);
+    assert.deepEqual(asks(v), [], platform);
+  }
+});
+
+test('a keyed card keeps the reload and companion keys as they were', () => {
+  for (const [platform, mod] of [['darwin', { meta: true }], ['win32', { control: true }], ['linux', { control: true }]]) {
+    const t = setup({ platform });
+    const v = card(t, 'a');
+    const sent = [];
+    t.dash.send = (channel) => sent.push(channel);
+    const wc = v.webContents;
+    wc.focused = true;
+    asks(v);
+    assert.equal(press(wc, 'r', mod), true);
+    assert.deepEqual(asks(v), [['reload']], platform);
+    assert.equal(press(wc, 'R', { ...mod, shift: true }), false, `${platform}: the menu reloads its focused view`);
+    assert.equal(t.cards.focusedContents(), wc);
+    assert.equal(press(wc, '1', { control: true, code: 'Digit1' }), true);
+    assert.deepEqual(sent, [DASHBOARD.COMPANION_SHORTCUT]);
+    assert.deepEqual([asks(v), t.take(), t.dash.focusCalls], [[], [], 0], platform);
+  }
+});
+
 // --- the rest of the protocol -----------------------------------------------------
 
 test('stop halts the load of a live keyed card', () => {
@@ -972,7 +1427,8 @@ test('stop halts the load of a live keyed card', () => {
 
 test('a card opened without a key behaves the same whether or not browser.v2 input reaches it', async () => {
   const story = async (v2) => {
-    const t = setup({ platform: 'linux' });
+    const sent = [];
+    const t = setup({ platform: 'linux', openExternal: (url) => sent.push(url) });
     t.open('a');
     const v = t.views[0];
     const wc = v.webContents;
@@ -989,6 +1445,14 @@ test('a card opened without a key behaves the same whether or not browser.v2 inp
       assert.equal(press(wc, '=', { control: true }), false, 'the menu keeps its zoom keys');
       assert.equal(wheel(wc, { wheelTicksY: 1 }), false);
       wc.emit('zoom-changed', {}, 'in');
+      t.run('hardReload', { id: 'a' });
+      for (const action of ['copy', 'cut', 'paste', 'focus']) t.run('edit', { id: 'a', action });
+      t.run('openExternal', { id: 'a', url: 'https://example.org/' });
+      assert.equal(press(wc, 'l', { control: true }), false, 'the page keeps its keys');
+      assert.equal(press(wc, 'ArrowLeft', { alt: true }), false);
+      wc.emit('context-menu', {}, { x: 1, y: 1, linkURL: '', pageURL: '', selectionText: '' });
+      wc.emit('focus');
+      input(wc, 'before-mouse-event', { type: 'mouseDown' });
       for (const entry of t.cards.captureForCamera()) entry.publish(image('camera'));
       await settle();
     };
@@ -996,6 +1460,8 @@ test('a card opened without a key behaves the same whether or not browser.v2 inp
     t.run('navigate', { id: 'a', url: 'https://example.org/' });
     mainNavigation(wc);
     wc.emit('did-navigate', {}, 'https://example.org/');
+    wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://example.org/', true);
+    assert.equal(v.visible, true, 'its dashboard has nothing to draw in place of the error page');
     await extra();
     t.cards.suppressForCamera(true);
     await extra();
@@ -1007,7 +1473,7 @@ test('a card opened without a key behaves the same whether or not browser.v2 inp
     await extra();
     wc.emit('render-process-gone', {}, { reason: 'crashed' });
     t.run('close', { id: 'a' });
-    return { states: t.states, ops: v.ops, trace: t.trace, focus: t.dash.focusCalls };
+    return { states: t.states, ops: v.ops, trace: t.trace, focus: t.dash.focusCalls, sent };
   };
   const plain = await story(false);
   assert.deepEqual(await story(true), plain);
