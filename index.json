@@ -747,19 +747,6 @@
           "branch": "impl/develop/game-fifth-iron"
         }
       }
-    },
-    "261228-feat-wb-visible-height-auto-fold-and-lazy-fold-stubs": {
-      "registered_at": "2026-12-28T02:21:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T03:09:09Z",
-        "impl": {
-          "branch": "impl/develop/corny-comma-those"
-        }
-      }
     }
   }
 }
