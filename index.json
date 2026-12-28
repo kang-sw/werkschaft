@@ -684,6 +684,9 @@
     "261228-bug-hosted-ubuntu-browser-state-lifecycle-reds": {
       "registered_at": "2026-12-28T02:21:27Z"
     },
+    "261228-bug-m18-sweep-test-harness-stubs-and-contracts": {
+      "registered_at": "2026-12-28T10:50:55Z"
+    },
     "261228-chore-browser-ci-first-release-overlap-measurement": {
       "registered_at": "2026-12-28T01:10:33Z"
     },
