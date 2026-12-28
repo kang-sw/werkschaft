@@ -675,19 +675,6 @@
         }
       }
     },
-    "261228-feat-http-auth-generic-interactive-oauth2": {
-      "registered_at": "2026-12-28T12:59:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:46:55Z",
-        "impl": {
-          "branch": "impl/develop/sushi-dress-womb"
-        }
-      }
-    },
     "261228-feat-wb-topic-header-rubber-stamp-icon": {
       "registered_at": "2026-12-28T13:20:08Z",
       "lease": {
