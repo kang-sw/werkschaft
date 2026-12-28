@@ -1,7 +1,8 @@
 // Overlay yield signals and the shell-side scenery bridge. Loads before
 // dashboard-scenery-manager.js, which resolves these helpers from here.
 var WsSceneryShell = (function () {
-  var OVERLAY_SELECTOR = 'dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim, .d-ov-layer, [data-overview]';
+  // Camera and rail popovers can use modal semantics without covering the scene.
+  var OVERLAY_SELECTOR = 'dialog[open]:not(.wcam-layer):not(.rpop), [aria-modal="true"]:not([hidden]):not(.wcam-layer):not(.rpop), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim, .d-ov-layer, [data-overview]';
   var overlaySignals = typeof WeakMap !== "undefined" ? new WeakMap() : null;
   function visibleOverlay(doc) {
     if (!doc) return false;
@@ -91,7 +92,7 @@ var WsSceneryShell = (function () {
       ensureObserver: attach,
       setShell: function (value) {
         value = !!value;
-        if (value === shellYielded) return;
+        if (value === shellYielded && observerAttached) return;
         shellYielded = value;
         notify();
       },
@@ -149,27 +150,18 @@ var WsSceneryShell = (function () {
         var clip = {left:left, top:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
         manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:measured && p.visible && clip.width>0 && clip.height>0}), {
           options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation", groundId:p.groundId},
-          notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});},
-          action:function (action) {if (ent === current() && ent.f.rid === m.rid && !ent.swapping) send(ent,"scenery-action",{rid:m.rid,slotId:m.slotId,payload:action});}
+          notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});}
         });
       } else if (m.op === "weather") manager.setWeatherState(p.weather,m.slotId,m.rid);
       else if (m.op === "pointer") {if (manager.getDiagnostics().activeSlot === m.slotId) manager.setPointer(p.nx,p.ny);}
       else if (m.op === "reseed") {if (manager.getDiagnostics().activeSlot === m.slotId) manager.reseed();}
       else if (m.op === "unregister") manager.unregister(m.rid,m.slotId);
       else if (m.op === "drag") {
-        // The next settled snapshot carries native drag state too. Hide controls
-        // immediately so a native drop keeps its original DataTransfer in the frame.
         manager.setDrag(p.dragging,m.slotId,m.rid);
       }
     }
     function shSceneryYield(ent) {
-      var popoverYield = ent && (typeof ent.popoverOverlap === "boolean" ? ent.popoverOverlap : ent.popover);
-      var shellYield = !!(ent && (ent.dim > 0 || popoverYield || ent.toastOverlap));
-      if (overlaySignal) overlaySignal.setShell(shellYield);
-      var manager = window.WsSceneryManager;
-      if (manager && typeof manager.setOverlayYield === "function") {
-        manager.setOverlayYield(overlaySignal ? overlaySignal.current() : shellYield);
-      }
+      overlaySignal.setShell(!!(ent && ent.dim > 0));
     }
     function onResize() {
       window.WsSceneryManager?.beginSwap();
@@ -178,7 +170,7 @@ var WsSceneryShell = (function () {
     if (window && typeof window.addEventListener === "function") window.addEventListener("resize", onResize);
     return {message:shSceneryMessage, yieldOverlay:shSceneryYield, dispose:function () {
       if (window && typeof window.removeEventListener === "function") window.removeEventListener("resize", onResize);
-      if (overlaySignal) overlaySignal.setShell(false);
+      shSceneryYield(null);
     }};
   }
   return { bindShell: bindShell, ensureOverlaySignal: ensureOverlaySignal };

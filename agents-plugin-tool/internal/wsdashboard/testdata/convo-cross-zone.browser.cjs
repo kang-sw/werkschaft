@@ -118,7 +118,7 @@ const convo = page => page.evaluate(() => {
     assert.equal((await convo(page)).active, '+');
 
     // The conversation + page owns the whole conversation viewport, including
-    // its launcher wrapper/backdrop. The same dimensions and rail-sized dots
+    // its launcher wrapper. The same dimensions and rail-sized dots
     // are asserted against the vertical pinned gallery before cross-zone work.
     await page.locator('#bgal .gal-dot.empty').click();
     await tab.mouse.move(1, 1);
@@ -142,7 +142,6 @@ const convo = page => page.evaluate(() => {
         viewport,
         plus: box('#conv-plus'),
         wrap: box('#conv-plus > .gl-wrap'),
-        backdrop: box('#conv-plus > .gl-scenery-bg'),
         convPlus: box('#conv-tab-add'),
         railPlus: box('#bgal .gal-dot.empty'),
         convMain: box('#conv-sys-group [data-tab-id="main"]'),
@@ -159,8 +158,6 @@ const convo = page => page.evaluate(() => {
       'conversation + spans the conversation viewport: ' + JSON.stringify(launchAndDots));
     assert.ok(launchAndDots.wrap.height >= launchAndDots.viewport.height * 0.95,
       'conversation launcher wrapper spans the conversation viewport: ' + JSON.stringify(launchAndDots));
-    assert.ok(!launchAndDots.backdrop || launchAndDots.backdrop.height >= launchAndDots.viewport.height * 0.95,
-      'conversation scenery backdrop spans the conversation viewport: ' + JSON.stringify(launchAndDots));
     assert.ok(launchAndDots.convPlus.height >= 23.5 && launchAndDots.convPlus.height <= 24.5,
       'active conversation + keeps the rail active height: ' + JSON.stringify(launchAndDots));
     await page.locator('#bgal .gal-dot.main').click();
@@ -275,15 +272,24 @@ const convo = page => page.evaluate(() => {
     const portal = tab.locator('#ws-scenery-portal');
     await portal.waitFor({state:'visible'});
     assert.equal(await page.locator('#conv-plus canvas').count(), 0, 'Conversation keeps no framed WebGL canvas');
-    assert.equal(await page.locator('#conv-plus').getAttribute('data-scenery-portal'), '1');
-    const dockDrop = await center(portal.locator('.gl-dock'));
+    const launcher = page.locator('#conv-plus[data-scenery-portal="1"]');
+    await launcher.waitFor();
+    const backdrop = await portal.locator('.gl-scenery-bg').boundingBox();
+    const viewport = await page.locator('#conv-viewport').boundingBox();
+    assert.ok(backdrop.height >= viewport.height * 0.95, 'shell scenery backdrop spans the conversation viewport');
+    const dockDrop = await center(launcher.locator('.gl-dock'));
     await drag(await center(page.locator('#bgal .gal-rail .gal-dot[data-pos="0"]')), dockDrop, async () => {
-      await until(() => portal.locator('.gl-drop').isVisible(), 'shell drop highlight appears');
+      const highlight = launcher.locator('.gl-drop');
+      await highlight.waitFor();
       for (const control of ['.gl-dock', '.gl-scenery-bar']) {
-        assert.equal(await portal.locator(control).evaluate(el => getComputedStyle(el).pointerEvents), 'none', control+' yields native drag to the frame');
+        assert.equal(await launcher.locator(control).evaluate(el => getComputedStyle(el).pointerEvents), 'none', control+' yields to the drop target');
       }
-      assert.equal(await page.locator('#conv-plus').evaluate(el => el.classList.contains('drop')), true, 'frame launcher receives drag over shell dock');
-      assert.equal(await portal.evaluate(el => getComputedStyle(el.querySelector('.gl-drop')).outlineStyle), 'dashed', 'portal draws the drop target');
+      assert.ok(await launcher.evaluate(el => el.classList.contains('drop')), 'frame launcher receives drag over its dock');
+      assert.equal(await highlight.evaluate(el => getComputedStyle(el).outlineStyle), 'dashed', 'frame draws the drop target');
+      await tab.locator('#ws-scenery-portal.drop').waitFor();
+      for (const kind of ['dock', 'bar']) assert.ok(await portal.locator('[data-plate="'+kind+'"]').evaluate(el =>
+        el.inert && getComputedStyle(el).pointerEvents === 'none' && +getComputedStyle(el).opacity < 1
+      ), kind + ' glass dims and leaves the drag to the frame');
     });
     await portal.waitFor({state:'hidden'});
     await page.locator('#conv-plus .gl-scenery-toggle').evaluate(el => el.click());
