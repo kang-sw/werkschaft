@@ -9,13 +9,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// TestPanelFreezeContracts runs the WsPanelFreeze controller fixture: freeze
-// and thaw on visibility, page activation, conversation tabs and hidden tabs,
-// keep-awake exclusions, forced thaw, and scroll-offset honesty.
-func TestPanelFreezeContracts(t *testing.T) {
-	runNodeTestSuite(t, "testdata/panel-freeze.test.cjs")
-}
-
 // TestPanelFreezeBrowser checks a docked topic across a real Chromium skip.
 func TestPanelFreezeBrowser(t *testing.T) {
 	runPageBrowser(t, "testdata/panel-freeze.browser.cjs", func(f *pageFixture) {

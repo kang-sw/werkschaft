@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource: asset } = require('./asset-source.cjs');
-const { world, landed } = require('./board-scroll-stability.test.cjs');
+const { world, landed, fakeClock } = require('./board-scroll-stability.test.cjs');
 const { boardControllerSource } = require('./board-controller-source.cjs');
 
 function clockWorld() {
@@ -114,24 +114,51 @@ test('zero-content ResizeObserver deliveries distinguish hidden and padded clien
   assert.equal(bcol.style.getPropertyValue('--board-pad-top'), '8.4px');
 });
 
-test('swap boot places the mounting selection before the next nested geometry reader', () => {
-  const { ctx, board, nodes, bcol } = world(10);
+// Mount a selection in one read round and sample its geometry in the next.
+function mountingSelection(clock) {
+  const { ctx, board, nodes, bcol } = world(10, 800, clock);
   const viewport = ctx.BoardViewport;
   viewport.reset();
   nodes.forEach(n => board.appendChild(n));
   viewport.bind(bcol);
   ctx.swapBoot = true;
-  let snapshot;
+  const seen = { bcol, scheduler: ctx.wsLayoutScheduler, snapshot: undefined };
   ctx.wsReadPhase(() => {
     viewport.select(nodes[5], { force: true });
     // The pill samples geometry in the next read round of the same pass.
     ctx.wsReadPhase(() => {
-      snapshot = [ctx.wsLayoutScheduler.phase(), viewport.ready(), bcol.scrollTop];
+      seen.snapshot = [ctx.wsLayoutScheduler.phase(), viewport.ready(), bcol.scrollTop];
     });
   });
   ctx.wsLayoutFlush();
+  return seen;
+}
+
+test('swap boot places the mounting selection before the next nested geometry reader', () => {
+  const { bcol, snapshot } = mountingSelection();
   assert.ok(bcol.scrollTop > 0);
   assert.deepEqual(snapshot, ['read', true, bcol.scrollTop]);
+});
+
+test('a clock past the read budget defers the mounting selection until time stops jumping', () => {
+  const clock = fakeClock(9); // READ_BUDGET_MS is 8
+  const seen = mountingSelection(clock), { bcol, scheduler } = seen;
+  assert.ok(clock.reads > 1, 'the scheduler reads the world clock');
+  assert.equal(seen.snapshot, undefined, 'the budget ends the pass before the next read round');
+  assert.ok(scheduler.pending().reads > 0, 'the nested reader waits for a later pass');
+  assert.equal(bcol.scrollTop, 0, 'the selection has no geometry to land on yet');
+  clock.step = 0;
+  scheduler.flush();
+  assert.ok(bcol.scrollTop > 0);
+  assert.deepEqual(seen.snapshot, ['read', true, bcol.scrollTop]);
+});
+
+test('host clock jumps cannot reach the read budget of a world', () => {
+  const real = Date.now;
+  let host = 0, seen;
+  Date.now = () => host += 9;
+  try { seen = mountingSelection(); } finally { Date.now = real; }
+  assert.deepEqual(seen.snapshot, ['read', true, seen.bcol.scrollTop]);
 });
 
 test('teardown between measure and apply cancels board writes and preserves sibling jobs', () => {
@@ -152,7 +179,6 @@ test('teardown between measure and apply cancels board writes and preserves sibl
 
 function correctionWorld(delta = 60) {
   const w = world(10), { ctx, bcol, nodes } = w, log = [];
-  ctx.Date = { now: () => 0 };
   ctx.WsBoardAnchor.select(nodes[4], { smooth: false });
   w.flushRaf();
   w.fire('scroll'); // Consume the selection echo before testing the resize.

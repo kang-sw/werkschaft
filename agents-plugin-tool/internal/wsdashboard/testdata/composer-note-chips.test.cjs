@@ -12,6 +12,12 @@ let rebuilds = 0;
 class El {
   constructor(tag = 'span') { this.tagName = tag; this.childNodes = []; this.attrs = {}; this.listeners = {}; }
   appendChild(node) { node.parentNode = this; this.childNodes.push(node); return node; }
+  removeChild(node) {
+    assert.equal(node.parentNode, this);
+    this.childNodes.splice(this.childNodes.indexOf(node), 1);
+    node.parentNode = null;
+    return node;
+  }
   get children() { return this.childNodes.filter(n => n.tagName !== '#text'); }
   get firstChild() { return this.childNodes[0]; }
   set textContent(value) { if (this === strip) rebuilds++; this.childNodes = []; if (value) this.appendChild(text(value)); }
@@ -142,6 +148,7 @@ function testStampComposer() {
   assert.deepEqual(Array.from(valid, a => a.on), [false]);
   click();
   assert.equal(pending(), 'staged-on');
+  assert.equal(chips.hidden, false, 'a staged action alone opens the strip');
   assert.equal(button.getAttribute('data-stamp-committed'), 'off');
   assert.equal(chips.querySelector('.rs-cap-topic').textContent, label.textContent);
   assert.equal(chips.querySelector('[data-remove-action]').getAttribute('data-remove-action'), 'a');
@@ -154,6 +161,7 @@ function testStampComposer() {
   click();
   assert.equal(pending(), null);
   assert.equal(chips.children.length, 0);
+  assert.equal(chips.hidden, true, 'unstaging the only action closes the strip');
   function readOnly() {
     assert.equal(button.hidden, false);
     assert.equal(button.disabled, true);
@@ -213,6 +221,58 @@ function testStampComposer() {
   assert.equal(notices.length, 4);
 }
 testStampComposer();
+
+function testCompactRows() {
+  const chips = new El(), images = new El(), field = new El('textarea');
+  const nodes = { ctext: field, cchips: chips, cimgs: images };
+  const host = vm.createContext({
+    window: {}, doc: { ...doc, activeElement: null, querySelector: () => null },
+    $: id => nodes[id], wsT: k => k, topicNoteEntries: () => [], heldAct: () => null,
+    cimgs: images, mimgs: new El(), boardPopup: null, imgs: [], boardNotes: () => [],
+    imgHomes: () => host.imgs.map(() => host.home), home: -1,
+    imgRenderSignature: '', imgRenderTargets: []
+  });
+  vm.runInContext(composer + func('renderImgs') + func('resetSessionComposer') + func('outboxBubble'), host);
+  host.renderChips();
+  assert.equal(chips.hidden, true);
+  assert.equal(images.hidden, true);
+  host.imgs.push({ n: 1, name: 'preview', url: '/preview' });
+  host.renderImgs();
+  assert.equal(images.hidden, false);
+  host.home = -2;
+  host.renderImgs();
+  assert.equal(host.mimgs.children.length, 1);
+  assert.equal(images.hidden, true, 'an image in the popup reserves no composer row');
+
+  host.voiceInput = true;
+  host.renderChips();
+  assert.equal(chips.hidden, false);
+  assert.ok(chips.querySelector('[data-voice-input-chip]'));
+  field.wsc = { insertCapsule() {}, setPin(pin) { this.pin = pin; } };
+  assert.equal(host.updateNoteChips(), true);
+  assert.ok(field.wsc.pin);
+  assert.equal(chips.children.length, 0);
+  assert.equal(chips.hidden, true, 'inline pin removes the last chip without a rebuild');
+
+  field.wsc = null;
+  host.home = -1;
+  host.renderChips();
+  assert.equal(chips.hidden, false);
+  assert.equal(images.hidden, false);
+  host.resetSessionComposer();
+  assert.equal(chips.children.length, 0);
+  assert.equal(images.children.length, 0);
+  assert.equal(chips.hidden, true);
+  assert.equal(images.hidden, true);
+
+  for (const note of ['', ' ', 'a\nb']) {
+    const bubble = host.outboxBubble({ id: 'held', pics: [], back: { topics: [{ topic: 'a', note }] } });
+    const chip = bubble.querySelector('.tchip');
+    assert.equal(chip.hasAttribute('title'), !!note);
+    assert.equal(chip.querySelector('.anote')?.textContent, note || undefined);
+  }
+}
+testCompactRows();
 // Rules outside the grid read the mirrored layout, never a body :has()
 // scanning unrelated mutations.
 const css = readAssetSource('wsdashboard', 'dashboard.css');

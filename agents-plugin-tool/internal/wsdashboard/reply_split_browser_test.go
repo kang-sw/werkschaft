@@ -14,10 +14,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestReplySplitNodeSuite(t *testing.T) {
-	runNodeTestSuite(t, "testdata/reply-split.test.cjs")
-}
-
 // A disposable daemon serves the real page, live stream and Copy route. The
 // control listener lets the browser advance the reply one observable tick at a time.
 func TestReplySplitBrowser(t *testing.T) {

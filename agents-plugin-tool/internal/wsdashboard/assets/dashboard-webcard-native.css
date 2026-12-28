@@ -22,7 +22,7 @@
 .wc-zoom button:disabled { opacity: .3; cursor: default; background: transparent; }
 .wc-more { font: 700 18px/1 var(--wb-sans); }
 .wc-more[aria-expanded="true"] { color: var(--wb-primary); background: var(--wb-muted); }
-.wc-bar .wc-url:has(+ .wc-zoom .wc-zoom-chip:not([hidden])) { padding-inline-end: 54px; }
+.wc-bar:has(> .wc-zoom .wc-zoom-chip:not([hidden])) .wc-url { padding-inline-end: 54px; }
 .wc-zoom-chip, .wc-zoom-value, .wc-zoom-badge { font: 700 11.5px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wc-zoom-chip { width: 46px; height: 20px; border: 0; padding: 0; margin-inline-start: -56px; border-radius: 999px; cursor: pointer; color: var(--wb-primary); background: var(--wb-card); }
 .wc-zoom-chip:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }

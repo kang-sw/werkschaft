@@ -7,12 +7,53 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+// Offline reports must switch variants even when the renderer has no runtime.
+func TestInsightsReportOfflineVariantsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Chromium fixture")
+	}
+	wstestutil.RequirePlaywright(t)
+	doc := reportTestDocument()
+	doc.Preset = "shareable"
+	doc.Sections = []string{"01"}
+	raw, _, _, err := renderInsightsReport(doc, insightsReportPrivacy{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNode(t, "offline report variants", `
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ javaScriptEnabled: false });
+    await page.setContent(`+strconv.Quote(string(raw))+`);
+    const toggle = page.locator('#d-report-shareable');
+    const snapshot = page.locator('details');
+    assert.ok(await toggle.isChecked());
+    assert.ok(await snapshot.isHidden());
+    await page.locator('label').click();
+    assert.ok(await snapshot.isVisible());
+    assert.ok(await page.locator('[data-report-private]').isHidden());
+    await toggle.check();
+    await page.emulateMedia({ media: 'print' });
+    assert.ok(await toggle.isHidden());
+    assert.ok(await snapshot.isHidden());
+    assert.ok(await page.locator('[data-section="01"]').isVisible());
+  } finally {
+    await browser.close();
+  }
+})().catch(err => { console.error(err); process.exitCode = 1; });
+`)
+}
 
 // TestInsightsPageBrowser drives /insights in cached Chromium through the
 // real shell, with a fixture overview (testdata/insights.browser.cjs); report

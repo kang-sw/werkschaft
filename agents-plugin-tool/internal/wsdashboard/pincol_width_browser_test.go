@@ -112,13 +112,3 @@ check("wide cancels the pending narrow placement", [cancels, galFrame], [1, null
 process.stdout.write(bad.join("\n"));
 `)
 }
-
-// TestBgalWidthContracts runs the Band 4 #bgal width expansion and dynamic
-// viewport-clamp unit suite without a browser.
-func TestBgalWidthContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/bgal-width.test.cjs")
-}

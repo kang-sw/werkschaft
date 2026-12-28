@@ -168,13 +168,6 @@ func compositeConversation(t *testing.T, dir, id string, n int) {
 	}
 }
 
-// TestCompositeClassifierCases pins the gate's pure flush classification
-// (testdata/composite-classify.cjs): only a flush made entirely of the shell
-// rail.js botOver refit counts toward ambientRefitFlush ((4985)=a).
-func TestCompositeClassifierCases(t *testing.T) {
-	runNodeTestSuite(t, "testdata/composite-classify.test.cjs")
-}
-
 // TestCompositeRetentionBrowser runs the real Chromium/CDP microfixture for
 // the direct post-GC retention collector and its assertions
 // (testdata/composite-retention.browser.cjs). It is browser-only and follows

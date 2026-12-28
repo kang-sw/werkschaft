@@ -405,7 +405,8 @@ test("relay reads no finish from evicted native rows or a skipped transition", (
 });
 
 test("relay reconciles both report orders, holding, resume, terminal and stale reports", () => {
-  const f = relayFixture(), child = state => [{id: "c", state}];
+  // The HUD projects turnStartedAtMs only for an open turn; held and closed rows omit it.
+  const f = relayFixture(), child = state => [{id: "c", state, ...(state === "thinking" && {turnStartedAtMs: f.now()})}];
   f.children = child("holding"); f.update(); assert.equal(f.events().filter(e => e.kind === "subagent.spawn").length, 0);
   f.children = child("thinking"); f.update(); assert.equal(f.events().filter(e => e.kind === "subagent.spawn").length, 1);
   const first = f.now();
@@ -425,13 +426,14 @@ test("relay reconciles both report orders, holding, resume, terminal and stale r
 });
 
 test("relay attributes delayed reports to the prior turn without consuming the resumed turn", () => {
-  const f = relayFixture(), child = (state, start = 0) => [{id: "c", state, activeSince: start, elapsedMs: 100}];
+  // The display clock (activeSince + elapsedMs) predates both turns, so only turnStartedAtMs can separate them.
+  const f = relayFixture(), child = (state, turnStartedAtMs) => [{id: "c", state, activeSince: 9000, elapsedMs: 100, turnStartedAtMs}];
   const done = () => f.events().filter(e => e.kind === "subagent.done").map(e => e.token);
   f.children = child("thinking"); f.update(); done();
   f.children = child("holding"); f.update(); assert.deepEqual(done(), []);
   const priorStamp = f.now();
   const resumedStamp = priorStamp + 80;
-  f.children = child("thinking", resumedStamp - 100); f.update(); done();
+  f.children = child("thinking", resumedStamp); f.update(); done();
   f.rows = [relayRow("01", "mailline recv child-report", {childId: "c"})]; f.update();
   assert.deepEqual(done(), []);
   f.rows.push(relayRow("02", "mailline recv child-report", {childId: "c", ms: priorStamp})); f.update();

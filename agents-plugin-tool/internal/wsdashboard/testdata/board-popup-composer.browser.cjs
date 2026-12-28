@@ -133,6 +133,9 @@ async function verifyVoiceGeometry(page) {
         await page.locator(selector).first().click();
         await pop.waitFor({state:'visible'});
         assert.equal(await pop.count(), 1, 'one shared popup');
+        // A fresh voice handle reports its initial state asynchronously. Wait
+        // before measuring the mic or simulating a recording it could reset.
+        if (live) await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({state:'visible'});
       }
       async function close() {
         await page.locator('.bpc-close').click();
@@ -179,8 +182,6 @@ async function verifyVoiceGeometry(page) {
       // Five triggers, Option C controls, direct switching and pending previews.
       await open(topic);
       if (live) {
-        // Async /api/voice/capabilities must settle before the mic box is measured.
-        await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({ state: 'visible' });
         await verifyVoiceGeometry(page);
       }
       assert.equal(await pop.getAttribute('data-has-text'),'0');
@@ -278,9 +279,6 @@ async function verifyVoiceGeometry(page) {
 
       await open(topic); await outside();
       if (live) {
-        // Reopening attaches a fresh voice handle. The no-voice layout has
-        // zero indent until this handle reports its capability.
-        await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({state:'visible'});
         // Native text range gives the first glyph's actual optical position.
         await editor.fill('First line');
         const optical = await editor.evaluate(el => {

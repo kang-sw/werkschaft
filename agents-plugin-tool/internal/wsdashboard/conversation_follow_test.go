@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -96,20 +95,4 @@ userScroll(600); cmdSel = { name: "compact", args: null }; imgs = [{ ref: "", da
 check("command image guard does not re-arm", state(), [600, false]);
 process.stdout.write(bad.join("\n"));
 `)
-}
-
-func TestConversationScrollLockClient(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; run testdata/convo-scroll-lock.test.cjs locally")
-	}
-	out, err := exec.Command(node, "--test", "testdata/convo-scroll-lock.test.cjs", "testdata/convo-scroll-rest.test.cjs", "testdata/convo-scroll-range.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("convo scroll-lock cases: %v\n%s", err, out)
-	}
-	t.Log(string(out))
 }

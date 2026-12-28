@@ -772,7 +772,7 @@ test('shipped global mount handles dispatch preview/web/explorer exactly once', 
       Object.assign(c, { globalPreviews: [], normGlobalData: d => d });
       run(c, functions('preview-edit.js', ['mountGlobal']));
     } else if (kind === 'web') {
-      Object.assign(c, { globalCards: [], build() {}, str: s => String(s || ''), isActive: () => true,
+      Object.assign(c, { WN: null, globalCards: [], build() {}, str: s => String(s || ''), isActive: () => true,
         register(u, target, forced) { assert.equal(u, card); assert.equal(forced, true); calls.push('web'); } });
       card.w = {};
       run(c, functions('webcard.js', ['reload', 'mountGlobal']));

@@ -15,25 +15,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// The Auto choice, the folded escalation card, and their old-daemon and
-// unsupported cases against the dashboard's own scripts in a fake DOM.
-func TestAutoPermissionControls(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node not installed")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/auto-permission-controls.test.cjs")
-	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("auto permission controls: %v\n%s", err, out)
-	}
-}
-
 // Auto in the creation popover and the session menu, the native
 // classifier's refusal as a conversation notice, and a folded child
 // escalation card with its countdown, nonce, late answer and expiry, on a

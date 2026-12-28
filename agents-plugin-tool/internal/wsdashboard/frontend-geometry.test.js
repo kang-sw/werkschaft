@@ -23,7 +23,16 @@ test('the search-only drawer runs no card grid fill', () => {
 });
 
 test('lifecycle post coalesces on rAF and reads layout before lifting the frame', () => {
-  const source = section(readAssetSource('wsdashboard', 'dashboard-shell-bridge.js'), '    function post() {', '    if (typeof compact === "undefined" || !compact) {');
+  const bridge = readAssetSource('wsdashboard', 'dashboard-shell-bridge.js');
+  // The real overlay-owner registry, popover check and post; send and dim stay fakes that record.
+  const source = section(bridge, '    var shOwners = new Map();', '    function send(') +
+    section(bridge, '    function shIsDialogOpen(', '    // dim is the alpha') +
+    section(bridge, '    function shVisiblePopover(', '    if (typeof compact === "undefined" || !compact) {');
+  const popover = {
+    isConnected: true, classList: { contains() { return false; } }, hasAttribute() { return false; }, closest() { return null; },
+    matches(sel) { return sel.split(', ').includes('.lmenu'); },
+    getClientRects() { events.push('read:rects'); return [{ left: 0, top: 0, right: 10, bottom: 10 }]; }
+  };
   const frames = [], events = [], messages = [];
   const top = { offsetHeight: 42 }, head = { innerHTML: 'header' }, qs = {};
   const attrs = new Set(['data-pincol']);
@@ -39,15 +48,15 @@ test('lifecycle post coalesces on rAF and reads layout before lifting the frame'
     region() { return head; },
     $(id) { return id === 'qsslot' ? qs : null; },
     inline() { return 'search'; },
-    window: { innerWidth: 1000 },
+    window: { innerWidth: 1000, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }, cancelAnimationFrame() {} },
+    setTimeout,
     getComputedStyle() { events.push('read:style'); return { paddingRight: '5px' }; },
-    q() { return [{ classList: { contains() { return false; } }, getClientRects() { events.push('read:rects'); return [1]; } }]; },
     dim() { events.push('read:dim'); return 0.5; },
-    send(kind, value) { messages.push([kind, value]); },
-    requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
+    send(kind, value) { messages.push([kind, value]); }
   };
   vm.createContext(context);
-  vm.runInContext(source, context);
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + source, context);
+  assert.equal(context.shRegisterOwner(popover), true);
   context.queue(); context.queue();
   assert.equal(frames.length, 1);
   assert.deepEqual(events, []);

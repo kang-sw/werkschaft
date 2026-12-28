@@ -141,7 +141,10 @@
     if (typeof voiceInput !== "undefined") composerVoiceInput = voiceInputDismissed = voiceInput = false;
     resettingVoiceInput = false;
     if (typeof ctext !== "undefined" && ctext && ctext.wsc && typeof ctext.wsc.setPin === "function") ctext.wsc.setPin(null);
-    if (typeof cchips !== "undefined" && cchips) cchips.textContent = "";
+    if (typeof cchips !== "undefined" && cchips) {
+      cchips.textContent = "";
+      cchips.hidden = true;
+    }
     if (typeof outbox !== "undefined") { outbox = []; outboxPosting = false; outboxRows = recoveredRows = null; }
   }
   // resetSessionState starts the region, board, view and lead state over,

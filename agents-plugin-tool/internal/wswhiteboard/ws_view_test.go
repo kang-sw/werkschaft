@@ -6,7 +6,6 @@ import (
 	"html/template"
 	"io/fs"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -159,18 +158,6 @@ func TestWSViewDiffSnapshot(t *testing.T) {
 		t.Fatalf("snapshot lost source: %q", plain)
 	}
 	wantAll(t, snapshot, "&lt;ws:view&gt;", "old")
-}
-
-func TestWSViewRuntime(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node unavailable")
-	}
-	out, err := exec.Command(node, "--test", "testdata/ws-view.test.cjs").CombinedOutput()
-	t.Logf("%s", out)
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 // replyViewFrames inspects only host markup: srcdoc contents are inert attrs.

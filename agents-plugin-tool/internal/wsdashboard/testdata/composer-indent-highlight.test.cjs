@@ -17,6 +17,13 @@ const indentBlock = slice(dashboardJS, '  function indentLines(out) {', '    // 
 const highlightBlock = slice(dashboardJS, '  var mdComposing = false, mdEditor = null;', '// Composer board selection mentions.');
 const inlineSendBlock = slice(dashboardJS, '  function inlineSend() {', '  // --- outbox');
 
+// The send guard runs whole, so a plain draft is cleared by production code.
+const sendGuardBlock = ['inlineRows', 'hasWindowCapture', 'composerWindowSendError'].map(name => {
+  const source = dashboardJS.match(new RegExp('\\n  function ' + name + '\\((?:[^\\n]*\\}\\n|[\\s\\S]*?\\n  \\}\\n)'));
+  assert(source, 'production function exists: ' + name);
+  return source[0];
+}).join('');
+
 function makeField() {
   const listeners = Object.create(null);
   return {
@@ -75,6 +82,10 @@ function createKeyboardHarness({ inputMode = 'mod', bang = false } = {}) {
     bselections: [],
     bmentions: [],
     imgs: [],
+    textFiles: [],
+    binFiles: [],
+    allNums: () => ({}),
+    composerComputerUseIntercept: () => false,
     mpend: null,
     wpicks: [],
     wconsoles: [],
@@ -86,7 +97,6 @@ function createKeyboardHarness({ inputMode = 'mod', bang = false } = {}) {
     sendText: () => ctext.value,
     selectionPrefix: () => '',
     chipList: () => [],
-    topicNotes: () => [],
     noteWarn(msg) { warned.push(msg); },
     wsT: k => k,
     saveDraft() {},
@@ -111,7 +121,9 @@ function createKeyboardHarness({ inputMode = 'mod', bang = false } = {}) {
   vm.createContext(ctx);
   ctx.document = ctx.doc;
   vm.runInContext(readAssetSource('wsdashboard', 'ws-input.js'), ctx);
-  vm.runInContext(inlineSendBlock + '\n' + indentBlock + '\n  }\n', ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-bundles.js'), ctx);
+  vm.runInContext(require('./composer-note-source.cjs'), ctx);
+  vm.runInContext(sendGuardBlock + inlineSendBlock + '\n' + indentBlock + '\n  }\n', ctx);
 
   function setState(value, a = value.length, b = a) {
     ctext.value = value;
