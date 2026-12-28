@@ -26,14 +26,9 @@ Verified root cause (`develop@460a7bc3ffa2`):
 ## Decisions
 
 - `(10010)` Schedule as a shared structural `<ws:view>` fix ticket drafted and promoted locally for the `v0.57.2+` execution queue, keeping the `v0.57.1` cutline untouched (`a`).
-
-## Open Decision Queue
-
-Last ID: (10013)
-
-- (10011) [open] [technical] Wrap consecutive non-whitespace phrasing/inline runs into a `<p>` block element in the `<ws:view>` compiler for column-flex prose hosts (`v:card` `.wsv-card-body`, `v:deep` `.wsv-deep-body`, editorial `.wsv-beat-prose-box`, `v:when` `.wsv-when`, `v:drawer` `.wsv-drawer-inner`) while keeping block children as direct flex siblings and leaving layout hosts (`v:row`, `v:stack`, tabs, metric rows) unwrapped over CSS-only `:not(:has(block))` (which fails whenever a card mixes inline prose with a block child such as `<ul>`, `<v:kv>`, `<v:callout>`, or `<v:stack>`) or global `.wbref { align-self: flex-start }` (which fails to stop row splitting and disturbs `.wsv-row` `align-items: center`).
-- (10012) [open] [technical] Retire the duplicate inline-only CSS workaround in `agents-plugin-tool/frontend/src/remote-chat/view-frame.ts:150-155` in the same change once the shared `<ws:view>` compiler guarantees phrasing-run wrapping across both whiteboard and remote-chat frames over keeping two diverging mechanisms.
-- (10013) [open] [announced] Track as standalone single-phase bug ticket `261228-bug-wsview-inline-phrasing-run-wrapping` (T0 transparent: internal DOM phrasing wrapper only, no wire/MCP/store/manifest contract change) promoted directly to `ready/` for `v0.57.2+` execution per `(10010)` and `AGENTS.md` workflow rules.
+- `(10011)` Wrap consecutive non-whitespace phrasing/inline runs into a `<p>` block element in the `<ws:view>` compiler for column-flex prose hosts (`v:card` `.wsv-card-body`, `v:deep` `.wsv-deep-body`, editorial `.wsv-beat-prose-box`, `v:when` `.wsv-when`, `v:drawer` `.wsv-drawer-inner`) while keeping block children as direct flex siblings and leaving layout hosts (`v:row`, `v:stack`, tabs, metric rows) unwrapped (`ok`). Rejected: CSS-only `:not(:has(block))` (fails whenever a card mixes inline prose with a block child such as `<ul>`, `<v:kv>`, `<v:callout>`, or `<v:stack>`); global `.wbref { align-self: flex-start }` (fails to stop row splitting and disturbs `.wsv-row` `align-items: center`).
+- `(10012)` Retire the duplicate inline-only CSS workaround in `agents-plugin-tool/frontend/src/remote-chat/view-frame.ts:150-155` in the same change once the shared `<ws:view>` compiler guarantees phrasing-run wrapping across both whiteboard and remote-chat frames (`ok`). Rejected: keeping two diverging mechanisms across whiteboard and remote-chat frames.
+- `(10013)` Track as standalone single-phase bug ticket `261228-bug-wsview-inline-phrasing-run-wrapping` (T0 transparent: internal DOM phrasing wrapper only, no wire/MCP/store/manifest contract change) promoted directly to `ready/` for `v0.57.2+` execution per `(10010)` and `AGENTS.md` workflow rules (`ok`).
 
 ## Constraints
 
