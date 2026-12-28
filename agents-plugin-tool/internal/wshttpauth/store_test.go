@@ -140,7 +140,7 @@ func TestStoreLifecycleSealsWholeDocument(t *testing.T) {
 	authDir := fixture(t)
 	s := New(authDir, testSelfPort, noPurge)
 	list, err := s.List()
-	if err != nil || len(list) != 1 || list[0].ID != LinkedOpenRouterID {
+	if err != nil || len(list) != 0 {
 		t.Fatalf("empty List = %+v, %v", list, err)
 	}
 	if _, err := os.Stat(filepath.Join(authDir, wssecret.KeyringName)); !errors.Is(err, fs.ErrNotExist) {
@@ -209,7 +209,7 @@ func TestStoreAllMethodsRoundTrip(t *testing.T) {
 	}
 	reopened := New(authDir, testSelfPort, noPurge)
 	list, err := reopened.List()
-	if err != nil || len(list) != len(cases)+1 {
+	if err != nil || len(list) != len(cases) {
 		t.Fatalf("List = %d slots, %v", len(list), err)
 	}
 	for i, tc := range cases {
@@ -231,36 +231,330 @@ func TestStoreAllMethodsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestStoreLinkedOpenRouterIsReadOnly(t *testing.T) {
+func linkSlot(name, target string) Slot {
+	return Slot{Name: name, TargetURL: target, Method: Bearer, Linked: true}
+}
+
+// sealFile writes plaintext as the store file of authDir, as another version
+// holding the same keyring would.
+func sealFile(t *testing.T, authDir, plaintext string) {
+	t.Helper()
+	k, err := wssecret.OpenWithProtector(authDir, testProtector)
+	if err != nil && !errors.Is(err, wssecret.ErrAbsent) {
+		t.Fatal(err)
+	}
+	if err := k.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	sealer, err := k.Sealer(wssecret.PurposeHTTPAuth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := sealer.SealEnvelope([]byte(plaintext), []byte(envelopeAAD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(outerDoc{SchemaVersion: schemaVersion, Envelope: &env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(authDir, FileName), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// No slot is built in: the reserved ID is unknown to every call, and the name
+// and alias it used to hold are free for an ordinary slot.
+func TestStoreHasNoBuiltInOpenRouterSlot(t *testing.T) {
+	s := New(fixture(t), testSelfPort, noPurge)
+	if slot, _, _, err := s.Lookup(LinkedOpenRouterID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Lookup(reserved) = %+v, %v", slot, err)
+	}
+	if err := s.Delete(LinkedOpenRouterID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Delete(reserved) = %v", err)
+	}
+	if err := s.Rotate(LinkedOpenRouterID, 0, synth(t, "a"), wscred.Secret{}, time.Time{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Rotate(reserved) = %v", err)
+	}
+	reserved := bearerSlot("x", "https://openrouter.ai/")
+	reserved.ID = LinkedOpenRouterID
+	if _, err := s.Save(reserved, Material{Value: synth(t, "v")}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Save(reserved) = %v", err)
+	}
+	own := bearerSlot("default", "https://openrouter.ai/api/v1")
+	own.Alias = "openrouter"
+	secret := synth(t, "v")
+	saved := mustSave(t, s, own, Material{Value: secret})
+	slot, m, _, err := s.Lookup(saved.ID)
+	if err != nil || slot.Linked || m.Value.Reveal() != secret.Reveal() {
+		t.Fatalf("ordinary openrouter.ai slot = %+v, %v", slot, err)
+	}
+}
+
+func TestStoreLinkedSlotCreate(t *testing.T) {
 	authDir := fixture(t)
 	s := New(authDir, testSelfPort, noPurge)
-	slot, m, gen, err := s.Lookup(LinkedOpenRouterID)
-	if err != nil || !m.IsZero() || gen != 0 || slot.ProviderRef != ProviderOpenRouter || slot.Visibility != DefaultShared || slot.Alias != "openrouter" {
-		t.Fatalf("linked Lookup = %+v gen %d err %v", slot, gen, err)
-	}
-	if _, err := s.Save(slot, Material{Value: synth(t, "v")}); !errors.Is(err, ErrReadOnly) {
-		t.Fatalf("Save(linked) = %v", err)
-	}
-	if _, err := s.Save(Slot{Name: "x", TargetURL: "https://x.example/", Method: Bearer, ProviderRef: "openrouter"}, Material{Value: synth(t, "v")}); !errors.Is(err, ErrReadOnly) {
-		t.Fatalf("Save(provider_ref) = %v", err)
-	}
-	if err := s.Delete(LinkedOpenRouterID); !errors.Is(err, ErrReadOnly) {
-		t.Fatalf("Delete(linked) = %v", err)
-	}
-	if err := s.Rotate(LinkedOpenRouterID, 0, synth(t, "a"), wscred.Secret{}, time.Time{}); !errors.Is(err, ErrReadOnly) {
-		t.Fatalf("Rotate(linked) = %v", err)
-	}
-	for _, cand := range []Slot{
-		{Name: "default", TargetURL: "https://openrouter.ai/api/v1", Method: Bearer},
-		{Name: "mine", Alias: "openrouter", TargetURL: "https://other.example/", Method: Bearer},
+	unlinked := bearerSlot("or", "https://openrouter.ai/")
+	for name, tc := range map[string]struct {
+		slot Slot
+		m    Material
+		want error
+	}{
+		"not asked to link": {unlinked, Material{}, ErrSecretRequired},
+		"with a secret":     {linkSlot("or", "https://openrouter.ai/"), Material{Value: synth(t, "v")}, ErrReadOnly},
+		"other secret":      {linkSlot("or", "https://openrouter.ai/"), Material{Password: synth(t, "p")}, ErrReadOnly},
+		"other host":        {linkSlot("or", "https://evil.example/"), Material{}, ErrInvalid},
+		"subdomain":         {linkSlot("or", "https://api.openrouter.ai/"), Material{}, ErrInvalid},
+		"suffix host":       {linkSlot("or", "https://openrouter.ai.evil.example/"), Material{}, ErrInvalid},
+		"userinfo":          {linkSlot("or", "https://openrouter.ai@evil.example/"), Material{}, ErrInvalid},
+		"other port":        {linkSlot("or", "https://openrouter.ai:8443/"), Material{}, ErrInvalid},
+		"plaintext":         {linkSlot("or", "http://openrouter.ai:443/"), Material{}, ErrInvalid},
+		"other method":      {Slot{Name: "or", TargetURL: "https://openrouter.ai/", Method: Header, Field: "X-Key", Linked: true}, Material{}, ErrInvalid},
 	} {
-		if _, err := s.Save(cand, Material{Value: synth(t, "v")}); !errors.Is(err, ErrConflict) {
-			t.Fatalf("Save(%s) colliding with the linked slot = %v", cand.Name, err)
+		if got, err := s.Save(tc.slot, tc.m); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: Save = %+v, %v; want %v", name, got, err, tc.want)
 		}
 	}
-	mustSave(t, s, bearerSlot("second", "https://openrouter.ai/api/v1"), Material{Value: synth(t, "v")})
-	if bytes.Contains(openFile(t, authDir), []byte(ProviderOpenRouter+`"`)) || bytes.Contains(openFile(t, authDir), []byte("provider_ref")) {
-		t.Fatal("linked provider slot was persisted")
+	if _, err := os.Stat(s.Path()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a refused create wrote the store: %v", err)
+	}
+
+	cand := linkSlot("openrouter", "HTTPS://OpenRouter.ai:443/api/v1/")
+	cand.Alias = "openrouter"
+	if _, err := s.SaveIfGeneration(cand, Material{}, 1); !errors.Is(err, ErrStale) {
+		t.Fatalf("create at a nonzero generation = %v", err)
+	}
+	saved, err := s.SaveIfGeneration(cand, Material{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.Linked || !strings.HasPrefix(saved.ID, idPrefix) || saved.TargetURL != "https://openrouter.ai/api/v1" || saved.Visibility != ExplicitGrant {
+		t.Fatalf("linked slot = %+v", saved)
+	}
+	if !s.Grantable(saved.ID) {
+		t.Fatal("linked slot is not grantable")
+	}
+	// The flag needs no reload to be visible, and survives one.
+	for name, st := range map[string]*Store{"live": s, "reopened": New(authDir, testSelfPort, noPurge)} {
+		slot, m, gen, err := st.Lookup(saved.ID)
+		if err != nil || !slot.Linked || !m.IsZero() || gen != 1 {
+			t.Fatalf("%s Lookup = %+v gen %d, %v", name, slot, gen, err)
+		}
+		if list, err := st.List(); err != nil || len(list) != 1 || !list[0].Linked {
+			t.Fatalf("%s List = %+v, %v", name, list, err)
+		}
+	}
+
+	// Only members every reader of this schema version knows reach the disk.
+	var doc struct {
+		Slots []map[string]json.RawMessage `json:"slots"`
+	}
+	if err := json.Unmarshal(openFile(t, authDir), &doc); err != nil || len(doc.Slots) != 1 {
+		t.Fatalf("sealed document: %d slots, %v", len(doc.Slots), err)
+	}
+	known := map[string]bool{"id": true, "slot": true, "alias": true, "target_url": true, "visibility": true,
+		"auth_method": true, "expires_at": true, "generation": true, "secrets": true}
+	for member := range doc.Slots[0] {
+		if !known[member] {
+			t.Fatalf("linked slot stores member %q", member)
+		}
+	}
+	if got := string(doc.Slots[0]["secrets"]); got != "{}" {
+		t.Fatal("linked slot stores a secret member")
+	}
+}
+
+func TestStoreLinkedSlotEdit(t *testing.T) {
+	authDir := fixture(t)
+	s := New(authDir, testSelfPort, noPurge)
+	saved := mustSave(t, s, linkSlot("openrouter", "https://openrouter.ai/api"), Material{})
+
+	// A caller that does not know the flag keeps the link.
+	plain := saved
+	plain.Linked = false
+	before := readFile(t, s.Path())
+	for _, same := range []Slot{saved, plain} {
+		if got := mustSave(t, s, same, Material{}); !got.Linked {
+			t.Fatal("unchanged edit lost the link")
+		}
+	}
+	if _, _, gen, _ := s.Lookup(saved.ID); gen != 1 || !bytes.Equal(before, readFile(t, s.Path())) {
+		t.Fatalf("unchanged edit wrote or bumped: gen %d", gen)
+	}
+
+	for name, mutate := range map[string]func(*Slot){
+		"host":   func(x *Slot) { x.TargetURL = "https://evil.example/api" },
+		"port":   func(x *Slot) { x.TargetURL = "https://openrouter.ai:8443/api" },
+		"method": func(x *Slot) { x.Method, x.Field = Header, "X-Key" },
+		"query":  func(x *Slot) { x.Method, x.Field = Query, "key" },
+	} {
+		for _, from := range []Slot{saved, plain} {
+			cand := from
+			mutate(&cand)
+			for _, m := range []Material{{}, {Value: synth(t, "v")}} {
+				if _, err := s.Save(cand, m); !errors.Is(err, ErrReadOnly) {
+					t.Fatalf("%s change (linked %v, secret %v) = %v", name, from.Linked, !m.IsZero(), err)
+				}
+			}
+		}
+	}
+	scheme := saved
+	scheme.TargetURL = "http://openrouter.ai:443/api"
+	if _, err := s.Save(scheme, Material{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("scheme change = %v", err)
+	}
+	for _, from := range []Slot{saved, plain} {
+		if _, err := s.Save(from, Material{Value: synth(t, "v")}); !errors.Is(err, ErrReadOnly) {
+			t.Fatalf("secret entry (linked %v) = %v", from.Linked, err)
+		}
+	}
+	if err := s.Rotate(saved.ID, 1, synth(t, "a"), wscred.Secret{}, time.Time{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Rotate(linked) = %v", err)
+	}
+	if !bytes.Equal(before, readFile(t, s.Path())) {
+		t.Fatal("a refused edit wrote the store")
+	}
+
+	// Narrowing, widening, and metadata need no secret; each is one generation.
+	gen := uint64(1)
+	for _, target := range []string{"https://openrouter.ai/api/v1", "https://openrouter.ai/", "https://openrouter.ai/other"} {
+		cand := plain
+		cand.TargetURL, cand.Alias, cand.Visibility = target, "openrouter", DefaultShared
+		if _, err := s.SaveIfGeneration(cand, Material{}, gen+1); !errors.Is(err, ErrStale) {
+			t.Fatalf("edit at a future generation = %v", err)
+		}
+		if _, err := s.SaveIfGeneration(cand, Material{}, gen); err != nil {
+			t.Fatalf("path %s: %v", target, err)
+		}
+		gen++
+		slot, m, got, err := s.Lookup(saved.ID)
+		if err != nil || got != gen || !slot.Linked || !m.IsZero() || slot.TargetURL != target || slot.Alias != "openrouter" || slot.Visibility != DefaultShared {
+			t.Fatalf("path %s: %+v gen %d, %v", target, slot, got, err)
+		}
+	}
+	if slot, _, got, err := New(authDir, testSelfPort, noPurge).Lookup(saved.ID); err != nil || !slot.Linked || got != gen {
+		t.Fatalf("reopened = %+v gen %d, %v", slot, got, err)
+	}
+
+	if err := s.DeleteIfGeneration(saved.ID, gen); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.Lookup(saved.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted linked slot = %v", err)
+	}
+}
+
+func TestStoreOrdinarySlotIsNeverConverted(t *testing.T) {
+	s := New(fixture(t), testSelfPort, noPurge)
+	secret := synth(t, "v")
+	saved := mustSave(t, s, bearerSlot("or", "https://openrouter.ai/api"), Material{Value: secret})
+	cand := saved
+	cand.Linked = true
+	for _, m := range []Material{{}, {Value: synth(t, "v")}} {
+		if _, err := s.Save(cand, m); !errors.Is(err, ErrReadOnly) {
+			t.Fatalf("link in place (secret %v) = %v", !m.IsZero(), err)
+		}
+	}
+	slot, m, gen, err := s.Lookup(saved.ID)
+	if err != nil || slot.Linked || gen != 1 || m.Value.Reveal() != secret.Reveal() {
+		t.Fatalf("refused conversion changed the slot: %+v gen %d, %v", slot, gen, err)
+	}
+}
+
+// Several linked slots may share the origin, each under its own name.
+func TestStoreLinkedSlotsFollowOrdinaryConflicts(t *testing.T) {
+	s := New(fixture(t), testSelfPort, noPurge)
+	first := linkSlot("openrouter", "https://openrouter.ai/")
+	first.Alias = "openrouter"
+	mustSave(t, s, first, Material{})
+	mustSave(t, s, linkSlot("second", "https://openrouter.ai/api"), Material{})
+	aliased := linkSlot("third", "https://openrouter.ai/")
+	aliased.Alias = "openrouter"
+	for _, cand := range []Slot{linkSlot("openrouter", "https://openrouter.ai/api"), aliased} {
+		if _, err := s.Save(cand, Material{}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("Save(%s) = %v, want ErrConflict", cand.Name, err)
+		}
+	}
+}
+
+// An empty Bearer slot is linked only on the linked origin, judged on the
+// parsed target. Anywhere else reading it fails by name, other slots keep
+// working, and the owner can repair or delete it.
+func TestStoreEmptyBearerOutsideLinkedShape(t *testing.T) {
+	authDir := fixture(t)
+	secret := synth(t, "v")
+	entry := func(id, name, target, secrets string) string {
+		return fmt.Sprintf(`{"id":%q,"slot":%q,"target_url":%q,"visibility":"explicit-grant","auth_method":"bearer","generation":3,"secrets":%s}`, id, name, target, secrets)
+	}
+	sealFile(t, authDir, `{"slots":[`+strings.Join([]string{
+		entry("slt_linked", "linked", "https://OpenRouter.ai:443/api", `{}`),
+		entry("slt_good", "good", "https://good.example/", fmt.Sprintf(`{"value":%q}`, secret.Reveal())),
+		entry("slt_host", "bad-host", "https://bad.example/", `{}`),
+		entry("slt_port", "bad-port", "https://openrouter.ai:8443/", `{}`),
+		entry("slt_scheme", "bad-scheme", "http://openrouter.ai:443/", `{}`),
+		entry("slt_target", "bad-target", "https://u@openrouter.ai/", `{}`),
+		entry("slt_other", "bad-other", "https://openrouter.ai/", fmt.Sprintf(`{"password":%q}`, secret.Reveal())),
+	}, ",")+`]}`)
+	s := New(authDir, testSelfPort, noPurge)
+	if list, err := s.List(); err != nil || len(list) != 7 {
+		t.Fatalf("List = %d slots, %v", len(list), err)
+	}
+	if slot, m, gen, err := s.Lookup("slt_linked"); err != nil || !slot.Linked || !m.IsZero() || gen != 3 {
+		t.Fatalf("linked = %+v gen %d, %v", slot, gen, err)
+	}
+	if slot, m, _, err := s.Lookup("slt_good"); err != nil || slot.Linked || m.Value.Reveal() != secret.Reveal() {
+		t.Fatalf("good = %+v, %v", slot, err)
+	}
+	for id, name := range map[string]string{"slt_host": "bad-host", "slt_port": "bad-port", "slt_scheme": "bad-scheme", "slt_target": "bad-target", "slt_other": "bad-other"} {
+		slot, m, gen, err := s.Lookup(id)
+		if !errors.Is(err, ErrNoSecret) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), id) {
+			t.Fatalf("Lookup(%s) = %v, want ErrNoSecret naming it", id, err)
+		}
+		if slot.ID != id || slot.Linked || !m.IsZero() || gen != 3 {
+			t.Fatalf("Lookup(%s) = %+v gen %d", id, slot, gen)
+		}
+		mustNotLeak(t, id+" error", err.Error(), secret)
+	}
+
+	bad, _, gen, _ := s.Lookup("slt_host")
+	if _, err := s.SaveIfGeneration(bad, Material{}, gen); !errors.Is(err, ErrSecretRequired) {
+		t.Fatalf("unchanged edit of an empty slot = %v", err)
+	}
+	moved := bad
+	moved.TargetURL = "https://openrouter.ai/"
+	if _, err := s.SaveIfGeneration(moved, Material{}, gen); !errors.Is(err, ErrSecretRequired) {
+		t.Fatalf("empty slot moved to the linked origin = %v", err)
+	}
+	moved.Linked = true
+	if _, err := s.SaveIfGeneration(moved, Material{}, gen); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("empty slot linked in place = %v", err)
+	}
+	if _, err := s.SaveIfGeneration(bad, Material{Value: secret}, gen); err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	if _, m, got, err := s.Lookup("slt_host"); err != nil || got != gen+1 || m.Value.Reveal() != secret.Reveal() {
+		t.Fatalf("repaired slot: gen %d, %v", got, err)
+	}
+	if err := s.DeleteIfGeneration("slt_port", 3); err != nil {
+		t.Fatalf("delete an empty slot: %v", err)
+	}
+}
+
+// A sealed slot under the reserved ID, or with a member this schema version
+// never had, refuses the whole document.
+func TestStoreRejectsReservedSealedSlots(t *testing.T) {
+	for name, slot := range map[string]string{
+		"reserved id":  `{"id":"provider:openrouter","slot":"default","target_url":"https://openrouter.ai/","visibility":"default-shared","auth_method":"bearer","generation":1,"secrets":{}}`,
+		"provider_ref": `{"id":"slt_a","slot":"a","target_url":"https://openrouter.ai/","visibility":"explicit-grant","auth_method":"bearer","provider_ref":"openrouter","generation":1,"secrets":{}}`,
+		"linked":       `{"id":"slt_a","slot":"a","target_url":"https://openrouter.ai/","visibility":"explicit-grant","auth_method":"bearer","linked":true,"generation":1,"secrets":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			authDir := fixture(t)
+			sealFile(t, authDir, `{"slots":[`+slot+`]}`)
+			if list, err := New(authDir, testSelfPort, noPurge).List(); !errors.Is(err, wssecret.ErrAuthFailed) {
+				t.Fatalf("List = %+v, %v", list, err)
+			}
+		})
 	}
 }
 
@@ -416,7 +710,7 @@ func TestStoreGrantableHidesPendingDeletion(t *testing.T) {
 		t.Fatal("stored slots not grantable")
 	}
 	if s.Grantable(LinkedOpenRouterID) || s.Grantable("") || s.Grantable(idPrefix+"missing") {
-		t.Fatal("linked, empty, or unknown slot grantable")
+		t.Fatal("reserved, empty, or unknown slot grantable")
 	}
 	fail = true
 	if err := s.Delete(saved.ID); err == nil {
@@ -677,7 +971,7 @@ func TestStoreBoundedSlots(t *testing.T) {
 	if _, err := s.Save(bearerSlot("over", "https://bound.example/"), Material{Value: synth(t, "v")}); !errors.Is(err, ErrFull) {
 		t.Fatalf("Save beyond MaxSlots = %v", err)
 	}
-	if list, _ := s.List(); len(list) != MaxSlots+1 {
+	if list, _ := s.List(); len(list) != MaxSlots {
 		t.Fatalf("List = %d", len(list))
 	}
 }
