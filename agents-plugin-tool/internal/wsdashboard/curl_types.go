@@ -62,6 +62,10 @@ type CurlFile struct {
 	Field       string `json:"field,omitempty"`
 	MIME        string `json:"mime,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
+	// Raw uploads default to offset zero and the rest of the file. A present
+	// zero length sends an empty body. Other modes reject either field.
+	Offset *int64 `json:"offset,omitempty"`
+	Length *int64 `json:"length,omitempty"`
 }
 
 // CurlUsage preserves the distinction between missing and zero-cost usage.
