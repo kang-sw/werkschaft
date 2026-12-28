@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 6ee1ce413905c4ba
 sage-review-design-reviewed: 6ee1ce413905c4ba
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # code.symbols Usage Anchors, Truncation Dedup, Binary Disclosure, and C/C++ Span/Macro Accuracy
