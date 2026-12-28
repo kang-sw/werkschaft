@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
 	"sync"
@@ -27,9 +28,10 @@ import (
 // hit carries exactly one canonical kind, by priority KindPossibleCall >
 // KindImport > KindTypeRef > KindRef; the query kind KindRef is the Group B
 // umbrella that matches all four, while the narrower ones match only their
-// own canonical kind. A Group C hit carries the zone of the match's start
-// byte. The two groups are independent: one match can yield one Group B row
-// and one Group C row, never two rows of one group.
+// own canonical kind. A Group C hit carries the zone of the byte the match
+// is classified at (qualifiedFinal). The two groups are independent: one
+// match can yield one Group B row and one Group C row, never two rows of one
+// group.
 const (
 	KindPossibleCall = "possible_call"
 	KindImport       = "import"
@@ -71,6 +73,10 @@ const (
 // UsageNotePossibleCall is the honest caveat SearchUsage adds whenever
 // KindPossibleCall (directly or through KindRef) is requested.
 const UsageNotePossibleCall = "possible_call is syntactic, not LSP-resolved: indirect/callback/macro calls may be missed or over-reported"
+
+// UsageNoteAnchored is added when a line-anchored pattern, other than an
+// exact-name one, found no Tier 1 or Tier 2 row at all (whatever q.Offset is).
+const UsageNoteAnchored = `no usage or zone rows for this anchored pattern: these kinds match source lines, not symbol names, so ^ and $ are line ends; use \bName\b, or ^Name$ with usage kinds for an exact name`
 
 // UsageKind reports whether k is a Group B or Group C query kind.
 func UsageKind(k string) bool {
@@ -120,12 +126,17 @@ type UsageResult struct {
 // UsageFileCap; each candidate whose grammar is available is parsed on
 // demand, holding one of the manager's shared parse slots, and each RE2
 // match on each line is classified by the smallest named node enclosing its
-// start byte. Classification stops early at the next candidate once Tier 1
-// rows alone reach q.Offset+q.Limit+1. opts.SharedDir is not used and nothing
-// is written to any store. opts.Disabled classifies nothing and reports
-// status disabled.
+// first byte after leading spaces and tabs, or its final identifier for a
+// dotted match (qualifiedFinal). Classification stops early at the next
+// candidate once Tier 1 rows alone reach q.Offset+q.Limit+1. opts.SharedDir
+// is not used and nothing is written to any store. opts.Disabled classifies
+// nothing and reports status disabled.
 //
 // Details callers and docs rely on:
+//   - An exact-name pattern (^Name$, ^(A|B)$; see usageNamePattern) selects
+//     Group B rows by callee or target name anywhere in a line. Every other
+//     pattern, and every Group C kind, matches source lines, where ^ and $
+//     are the line's ends.
 //   - A non-positive q.Limit means defaultQueryLimit; each tier retains at
 //     most min(q.Offset+q.Limit, RowCap) rows.
 //   - Files are listed by git, then sorted by path; a code file is a
@@ -145,8 +156,9 @@ type UsageResult struct {
 //     unreadable, oversize, or budget-stopped files add one partial note.
 //     None of these is a LowerBoundNote, and none changes Status.
 //   - Notes are ordered: lower-bound notes, status and partial notes, the
-//     mirror and grammar notes of this request's settings, then
-//     UsageNotePossibleCall when KindPossibleCall or KindRef is requested.
+//     mirror and grammar notes of this request's settings, UsageNoteAnchored
+//     when it applies, then UsageNotePossibleCall when KindPossibleCall or
+//     KindRef is requested.
 //
 // Kinds outside Group B/C are ignored; with none left the result is empty.
 // Cancellation, or Close, returns an error and no rows.
@@ -235,7 +247,9 @@ type usageRun struct {
 	ctx       context.Context // canceled with errUsageEarlyExit once the page fills
 	cancel    context.CancelCauseFunc
 	opts      Options
-	re        *regexp.Regexp
+	re        *regexp.Regexp // selects a file's lines; every pass matches only lines it selects
+	passes    []usagePass
+	anchored  bool // UsageNoteAnchored applies when no row is found
 	want      usageWant
 	retain    int // rows kept per tier
 	threshold int // Tier 1 rows that stop classification
@@ -287,8 +301,27 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 		}
 	}
 	want := usageWantOf(q.Kinds)
-	if want.empty() || tp.impossible {
-		return UsageResult{Notes: usageTailNotes(want)}, nil
+	if want.empty() {
+		return UsageResult{}, nil
+	}
+	// An exact-name pattern matches names for Group B only; Group C keeps the
+	// caller's line pattern. Any line that pattern matches holds one of the
+	// names, so names selects the lines of both passes, and tp's prefilter,
+	// derived from the same literals, still lists every candidate file.
+	lineRE, passes := tp.re, []usagePass{{re: tp.re, b: true, c: true}}
+	var names *regexp.Regexp
+	if len(want.b) > 0 {
+		names = usageNamePattern(q)
+	}
+	if names != nil {
+		lineRE, passes = names, []usagePass{{re: names, name: tp.re, b: true}}
+		if len(want.c) > 0 {
+			passes = append(passes, usagePass{re: tp.re, c: true})
+		}
+	}
+	anchored := names == nil && usageLineAnchored(q)
+	if tp.impossible {
+		return UsageResult{Notes: usageTailNotes(want, anchored)}, nil
 	}
 	limit := q.Limit
 	if limit <= 0 {
@@ -305,7 +338,7 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 	defer runCancel(nil)
 
 	u := &usageRun{
-		m: m, ctx: runCtx, cancel: runCancel, opts: opts, re: tp.re, want: want,
+		m: m, ctx: runCtx, cancel: runCancel, opts: opts, re: lineRE, passes: passes, anchored: anchored, want: want,
 		retain: min(q.Offset+limit, RowCap), threshold: q.Offset + limit + 1,
 		loader: m.grammarLoader(), langs: map[string]*langState{}, pending: map[string]map[string]int{},
 	}
@@ -313,7 +346,7 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 	// parse worker before returning, so no parse still uses a language.
 	defer u.releaseLanguages()
 	u.ts = &textScan{
-		ctx: runCtx, root: filepath.Clean(opts.Root), re: tp.re, include: q.Include, open: opts.OpenDirty,
+		ctx: runCtx, root: filepath.Clean(opts.Root), re: lineRE, include: q.Include, open: opts.OpenDirty,
 		lim: lim, dirs: map[string]bool{}, visit: u.visit,
 		unread: func(rel string, size int64) bool { return size > maxExtractSourceBytes || usageGrammar(rel) == "" },
 	}
@@ -675,15 +708,97 @@ func (u *usageRun) result() UsageResult {
 	if len(parts) > 0 {
 		partial = append(partial, fmt.Sprintf("usage search incomplete (%s); usage counts are lower bounds", strings.Join(parts, ", ")))
 	}
-	res.Notes = mergeNotes(lower, partial, mirrorNotes(configOf(u.opts)), u.loader.grammarNotes(u.opts), usageTailNotes(u.want))
+	res.Notes = mergeNotes(lower, partial, mirrorNotes(configOf(u.opts)), u.loader.grammarNotes(u.opts),
+		usageTailNotes(u.want, u.anchored && res.Confirmed+res.Candidates == 0))
 	res.Incomplete = u.capHit || u.early || (u.retain == RowCap && max(u.counts[0], u.counts[1]) > RowCap) ||
 		res.Status != "" || u.failed > 0 || u.skipped > 0 || u.oversize > 0 || u.budgetHit || u.textOnly > 0
 	return res
 }
 
-func usageTailNotes(w usageWant) []string {
-	if w.ref || w.b[KindPossibleCall] {
-		return []string{UsageNotePossibleCall}
+// usageTailNotes is the notes that end every answer; anchored adds
+// UsageNoteAnchored.
+func usageTailNotes(w usageWant, anchored bool) []string {
+	var notes []string
+	if anchored {
+		notes = append(notes, UsageNoteAnchored)
 	}
-	return nil
+	if w.ref || w.b[KindPossibleCall] {
+		notes = append(notes, UsageNotePossibleCall)
+	}
+	return notes
+}
+
+// usagePass is one matching pass over a candidate's lines: the matches of re
+// give Group B rows (b), Group C rows (c), or both. A non-nil name keeps only
+// Group B hits whose callee or target name it matches.
+type usagePass struct {
+	re, name *regexp.Regexp
+	b, c     bool
+}
+
+// usageExactNames matches an exact-name pattern: one identifier, or a group
+// of alternative identifiers, between ^ and $. An identifier holds letters,
+// digits, _ and an escaped $. The alternatives need the group, because
+// ^A|B$ anchors each side once.
+var usageExactNames = func() *regexp.Regexp {
+	const ident = `(?:[\p{L}_]|\\\$)(?:[\p{L}\p{M}\p{Nd}_]|\\\$)*`
+	return regexp.MustCompile(`^\^(?:(` + ident + `)|\((?:\?:)?(` + ident + `(?:\|` + ident + `)*)\))\$$`)
+}()
+
+// usageNamePattern returns the matcher that finds the names of an exact-name
+// pattern anywhere in a line, or nil when q.Pattern is not one or is literal.
+// It only over-selects: the caller still compares each classified name with
+// the pattern itself, which carries q.CaseInsensitive. A name's ASCII word
+// ends sit at word boundaries, so files holding only longer names do not use
+// up UsageFileCap.
+func usageNamePattern(q Query) *regexp.Regexp {
+	if q.Literal {
+		return nil
+	}
+	m := usageExactNames.FindStringSubmatch(q.Pattern)
+	if m == nil {
+		return nil
+	}
+	boundary := func(b byte) string {
+		if b != '$' && b != '\\' && b < 0x80 {
+			return `\b`
+		}
+		return ""
+	}
+	names := strings.Split(m[1]+m[2], "|")
+	for i, n := range names {
+		names[i] = boundary(n[0]) + n + boundary(n[len(n)-1])
+	}
+	expr := strings.Join(names, "|")
+	if q.CaseInsensitive {
+		expr = "(?i)" + expr
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil // fall back to plain line matching
+	}
+	return re
+}
+
+// usageLineAnchored reports whether q.Pattern anchors to a line's start or
+// end anywhere.
+func usageLineAnchored(q Query) bool {
+	if q.Literal {
+		return false
+	}
+	tree, err := syntax.Parse(q.Pattern, syntax.Perl)
+	return err == nil && holdsLineAnchor(tree)
+}
+
+func holdsLineAnchor(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText:
+		return true
+	}
+	for _, sub := range re.Sub {
+		if holdsLineAnchor(sub) {
+			return true
+		}
+	}
+	return false
 }

@@ -11,7 +11,8 @@ import (
 )
 
 // usage_classify.go classifies each RE2 match of a candidate file by the
-// smallest named AST node enclosing its start byte (Decision (57)).
+// smallest named AST node enclosing its first byte after leading spaces and
+// tabs, or its final identifier for a dotted match (qualifiedFinal).
 //
 // usageTunedGrammars have hand-written node-type rules: go, typescript, tsx,
 // javascript, and python. Every other Core98 code grammar (not in
@@ -64,8 +65,9 @@ var usageTunedGrammars = map[string]string{
 }
 
 // classify parses one candidate under its slot and fills its rows: each
-// line's hits deduplicated on kind (the first match by column wins), sorted
-// by kind, the first u.retain of each tier kept and all of them counted.
+// line's hits deduplicated on kind (the first match by column wins, among
+// those whose name fits an exact-name pass), sorted by kind, the first
+// u.retain of each tier kept and all of them counted.
 func (u *usageRun) classify(it *usageItem) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -101,29 +103,31 @@ func (u *usageRun) classify(it *usageItem) (err error) {
 		clear(seen)
 		line = line[:0]
 		sig := ""
-		for _, loc := range u.re.FindAllIndex(text, -1) {
-			if loc[0] == loc[1] {
-				continue
-			}
-			h := c.classify(uint32(ln.off + qualifiedFinal(text, loc[0], loc[1])))
-			if sig == "" {
-				sig = clipTextLine(bytes.TrimSpace(text))
-			}
-			if u.want.wantB(h.kind) && !seen[h.kind] {
-				seen[h.kind] = true
-				row := Row{Path: it.rel, Symbol: Symbol{Kind: h.kind, Name: h.name, QName: h.name, Sig: sig, Start: ln.no, End: ln.no, Tier: h.tierB}}
-				if h.kind == KindPossibleCall {
-					meta := MetaPossibleCall
-					if h.tierB == tierConfirmed {
-						meta = MetaSyntacticCall
-					}
-					row.Meta = map[string]any{meta: true}
+		for _, p := range u.passes {
+			for _, loc := range p.re.FindAllIndex(text, -1) {
+				if loc[0] == loc[1] {
+					continue
 				}
-				line = append(line, row)
-			}
-			if u.want.wantC(h.zone) && !seen[h.zone] {
-				seen[h.zone] = true
-				line = append(line, Row{Path: it.rel, Symbol: Symbol{Kind: h.zone, Sig: sig, Start: ln.no, End: ln.no, Tier: h.tierC}})
+				h := c.classify(uint32(ln.off + qualifiedFinal(text, loc[0], loc[1])))
+				if sig == "" {
+					sig = clipTextLine(bytes.TrimSpace(text))
+				}
+				if p.b && u.want.wantB(h.kind) && (p.name == nil || p.name.MatchString(h.name)) && !seen[h.kind] {
+					seen[h.kind] = true
+					row := Row{Path: it.rel, Symbol: Symbol{Kind: h.kind, Name: h.name, QName: h.name, Sig: sig, Start: ln.no, End: ln.no, Tier: h.tierB}}
+					if h.kind == KindPossibleCall {
+						meta := MetaPossibleCall
+						if h.tierB == tierConfirmed {
+							meta = MetaSyntacticCall
+						}
+						row.Meta = map[string]any{meta: true}
+					}
+					line = append(line, row)
+				}
+				if p.c && u.want.wantC(h.zone) && !seen[h.zone] {
+					seen[h.zone] = true
+					line = append(line, Row{Path: it.rel, Symbol: Symbol{Kind: h.zone, Sig: sig, Start: ln.no, End: ln.no, Tier: h.tierC}})
+				}
 			}
 		}
 		sort.Slice(line, func(a, b int) bool { return line[a].Kind < line[b].Kind })
@@ -143,8 +147,17 @@ func (u *usageRun) classify(it *usageItem) (err error) {
 // the match begins with when that final lies inside the match, so a dotted
 // pattern such as proc\.Close classifies the member, not its receiver. A
 // match starting at a separator (\.Close) classifies the identifier after
-// it. Any other match, including a single identifier, keeps its start.
+// it. Any other match, including a single identifier, keeps its start. Leading
+// spaces and tabs of the match are skipped first, so ^\s+Foo\( classifies Foo
+// rather than the enclosing block; a blank match keeps its start.
 func qualifiedFinal(text []byte, start, end int) int {
+	lead := start
+	for lead < end && (text[lead] == ' ' || text[lead] == '\t') {
+		lead++
+	}
+	if lead < end {
+		start = lead
+	}
 	i, final := start, start
 	if n := qualifiedSep(text, i); n > 0 && i+n < end && identByte(text[i+n]) {
 		i += n

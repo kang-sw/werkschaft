@@ -67,13 +67,33 @@ func (f failedPaths) union(o failedPaths) failedPaths {
 	return f.update(nil, sortedKeys(o.paths))
 }
 
+// addRowLine records line of path in lines, a set the caller still owns, when
+// truncated names path. At RowCap it stops adding: the text tier then repeats
+// a line, but never loses one. An overflowed set names no path.
+func addRowLine(lines *map[rowLine]struct{}, truncated failedPaths, path string, line int) {
+	if _, ok := truncated.paths[path]; !ok || len(*lines) >= RowCap {
+		return
+	}
+	if *lines == nil {
+		*lines = map[rowLine]struct{}{}
+	}
+	(*lines)[rowLine{path, line}] = struct{}{}
+}
+
 // WithUsageFailures returns r with the candidate files use failed to parse
-// added to the files TextQuery keeps in the text tier. It changes nothing
-// else: the caller merges rows, counts, status, and notes. A caller merging
-// both results must start from the definition result, whose own failed files
-// only a copy carries.
+// added to the files TextQuery keeps in the text tier, and the lines of use's
+// rows in r's truncated files added to those it leaves out. It changes nothing
+// else, and neither r nor use: the caller merges rows, counts, status, and
+// notes. A caller merging both results must start from the definition result,
+// whose own failed and truncated files only a copy carries.
 func (r Result) WithUsageFailures(use UsageResult) Result {
 	r.failed = r.failed.union(use.failed)
+	if len(r.truncated.paths) != 0 && len(use.Rows) != 0 {
+		r.matchedLines = maps.Clone(r.matchedLines)
+		for _, row := range use.Rows {
+			addRowLine(&r.matchedLines, r.truncated, row.Path, row.Start)
+		}
+	}
 	return r
 }
 
@@ -109,8 +129,10 @@ func (f failedPaths) inScope(ctx context.Context, q Query) (failedPaths, error) 
 // files within the failedPaths bounds. Otherwise, or when respectIgnore is
 // false (ignored files are never mapped), the whole scope is searched. Unlike
 // ServedAll it tolerates such files, so it says nothing about completeness.
+// Either way SearchText leaves out the lines of truncated files that r's
+// matched rows, on any page, already show.
 func (r Result) TextQuery(q Query, respectIgnore bool) Query {
-	q.SkipIndexed, q.failed = false, failedPaths{}
+	q.SkipIndexed, q.failed, q.textExcluded = false, failedPaths{}, r.matchedLines
 	// ParseFailures beyond the known paths would be skipped silently. Truncated
 	// paths join only after this check, so they cannot stand in for one.
 	if respectIgnore && r.Status == "" && !r.failed.overflow && r.ParseFailures <= len(r.failed.paths) &&

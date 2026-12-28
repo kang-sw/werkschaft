@@ -198,6 +198,14 @@ func (s *snapshot) invalidated() *snapshot {
 	return &c
 }
 
+// scoped returns q with s's truncated paths, whose matched lines the pager
+// then records. The paths are not filtered: the pager sees only rows that
+// q.Scope and q.Include admit.
+func (s *snapshot) scoped(q Query) Query {
+	q.truncated = s.truncatedPaths
+	return q
+}
+
 // annotate completes q's result with s's status, notes, parse counts, and
 // failed paths, the truncated paths q.Scope and q.Include admit, and the
 // request's own grammar notes. It calls q.Include, so only the Search that

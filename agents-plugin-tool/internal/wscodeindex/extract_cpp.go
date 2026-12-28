@@ -142,10 +142,10 @@ func (x *extractor) cppFunctionDef(n, tmpl *gotreesitter.Node, s scope) {
 			x.visitChildren(body, cand.member(qname, true))
 			return
 		}
-		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body}, tmpl, cand)
+		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body, endLine: x.cppClampedEnd(n, tmpl)}, tmpl, cand)
 		return
 	}
-	x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body}, tmpl, s)
+	x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, body: body, endLine: x.cppClampedEnd(n, tmpl)}, tmpl, s)
 	x.recoverBody(n, body, s)
 }
 
@@ -158,7 +158,8 @@ func (x *extractor) cppFuncKind(name string, s scope) string {
 
 // cppDeclaration emits the function and method prototypes of a declaration
 // or field declaration, and the type it defines inline ("struct S {...} s;").
-// Data members, variables, and function-pointer variables are skipped.
+// Data members, variables, function-pointer variables, and macro calls in a
+// class body are skipped.
 func (x *extractor) cppDeclaration(n, tmpl *gotreesitter.Node, s scope) {
 	if t := x.field(n, "type"); t != nil && isCppTypeSpec(x.typ(t)) {
 		x.cppTypeSpec(t, nil, s)
@@ -168,11 +169,31 @@ func (x *extractor) cppDeclaration(n, tmpl *gotreesitter.Node, s scope) {
 			continue
 		}
 		name := x.cppFunctionName(n.Child(i))
-		if name == "" {
+		if name == "" || x.cppIsMacroCall(n, n.Child(i), name, s) {
 			continue
 		}
 		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, decl: true}, tmpl, s)
 	}
+}
+
+// cppIsMacroCall reports a class-body declarator that can only be a macro
+// call, such as "DECLARE_MESSAGE_MAP();": without a type, C++ allows only a
+// constructor, a destructor, or a conversion operator there. A class whose
+// header holds an error is left alone, since its name, and so its
+// constructors, may be misread. STDMETHOD(name)(...) is no plain name.
+// Outside a class body the shape may be a C prototype returning an implicit
+// int, so it is kept there, though the grammar reads most file-scope macros
+// such as IMPLEMENT_DYNAMIC(...) as expressions.
+func (x *extractor) cppIsMacroCall(n, declarator *gotreesitter.Node, name string, s scope) bool {
+	if x.lang != "cpp" || !s.class || !s.cleanClass || x.field(n, "type") != nil ||
+		x.typ(declarator) != "function_declarator" {
+		return false
+	}
+	switch x.typ(x.field(declarator, "declarator")) {
+	case "identifier", "field_identifier":
+		return name != leafName(s.owner)
+	}
+	return false
 }
 
 // cppTemplate emits the templated definition anchored on the outermost
@@ -226,7 +247,9 @@ func (x *extractor) cppTypeSpec(n, tmpl *gotreesitter.Node, s scope) string {
 	}
 	qname := x.cppEmit(def{kind: kindType, name: name, node: n, body: body, lenient: true}, tmpl, s)
 	if typ != "enum_specifier" && qname != "" {
-		x.visitChildren(body, s.member(qname, true))
+		members := s.member(qname, true)
+		members.cleanClass = !x.headerHasError(n, n, body)
+		x.visitChildren(body, members)
 	}
 	return qname
 }

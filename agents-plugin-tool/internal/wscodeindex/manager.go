@@ -322,7 +322,7 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 			}
 			return Result{}, err
 		}
-		res, err := search(ctx, c.db, snap.ref(), q)
+		res, err := search(ctx, c.db, snap.ref(), snap.scoped(q))
 		if errors.Is(err, errWorktreeChanged) {
 			// Keep only the dirty-file fingerprints; the next round lists
 			// the whole tree.

@@ -54,9 +54,10 @@ const defaultParserRevision = "+r2"
 // often than defaultParserRevision under the current extractorVersion. Bump
 // a language here instead of extractorVersion when no other language changed.
 var parserRevisions = map[string]string{
-	// +r2 was the dedicated C/C++ extractor, +r3 records blobs.truncated.
-	"c":   "+r3",
-	"cpp": "+r3",
+	// +r2 was the dedicated C/C++ extractor, +r3 records blobs.truncated, +r4
+	// ends spans at their own "}" and drops class-body macro calls.
+	"c":   "+r4",
+	"cpp": "+r4",
 	// +r2 added Meta["fields"] to type rows, +r3 records blobs.truncated.
 	"go":         "+r3",
 	"javascript": "+r3",
