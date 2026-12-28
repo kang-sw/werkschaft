@@ -13,6 +13,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 28443fc8d6220629
 sage-review-completeness-reviewed: 58dc1e41d4c20661
 promoted: 2026-12-27
+completed: 2026-12-28
 ---
 
 # Wire Non-Browser Dashboard and Whiteboard Pure-Node Test Suites into `npm run verify`
@@ -307,3 +308,8 @@ Decisions and handoff:
 - Overlap: shared dashboard template/composer/CSS and camera assets intersect Slot 3; the forward merge includes its landed Row 143 changes. No Slot 2 daemon-reload files were edited.
 - Omitted: full unfiltered browser/race suites and real Electron (outside the affected verification surface); Node 24 was not separately exercised (runner regressions cover Node 22.19 and local Node 25 passes); the approved unchanged dashboard evidence was reused after the one-line test repair. Existing unrelated shell comments and two testdata comments naming retired wrappers were left untouched.
 - Dogfood surprise: one transient `exec.locked` HTTP transport error during daemon graceful reload, recovered by one retry; no persistent workflow failure.
+
+
+## Resolution (2026-12-28)
+
+Full pre-review cleared 392636a5dceced94448a34db23629675cb90d650..052d4aa28b8aee5b8dc6fa827e60dc9aa9ab886b with four fresh large read-only reviewers and exact-HEAD clean receipts (correctness, fit, test, performance); Critical 0, Important 0. All findings artifacts were inspected, including clean reports; no escalation signals. Five minor follow-ups deferred per lead review discipline: stale locks-helpers wrapper comment; duplicated/volatile manual inventory prose; initial hidden template attributes lack a dedicated assertion; runner empty/unreported failure paths lack dedicated regression cases; optional runner hang timeout. Known limits: Node24 not separately tested; untouched shell.js85,132 and login-gate comment drift. Composite dashboard verification reuse was lead-approved; see Phase3Result. Findings artifacts: 412fed8c-01-findings.md,10c0100b-01-findings.md,c84a32ec-01-findings.md,c66d37ce-01-findings.md under clone-local review-paths. Implementation branch retained for lead integration; no merge or push performed.
