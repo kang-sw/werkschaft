@@ -677,6 +677,7 @@ test('draft validate requires the remote pair against a fresh catalog', () => {
 const draftSlots = [
   { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer' },
   { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer', secret: 'never-kept' },
+  { id: 'slt_or', slot: 'openrouter', target_url: 'https://openrouter.ai/', visibility: 'explicit-grant', auth_method: 'bearer', linked_provider: 'openrouter' },
 ];
 
 function slotFetch(answers: Array<() => Promise<Response>>) {
@@ -700,7 +701,7 @@ test('draft curl slot grants require fresh metadata and lead slot support', asyn
   assert.equal(await pending, true);
   assert.ok(urls.includes('/api/http-auth/slots'));
   assert.equal(draft.state.curlSlotsStatus, 'ready');
-  assert.deepEqual((draft.state.curlSlots ?? []).map(x => x.id), ['or', 'gh:ci']);
+  assert.deepEqual((draft.state.curlSlots ?? []).map(x => x.id), ['or', 'gh:ci', 'slt_or']);
   assert.equal('secret' in (draft.state.curlSlots?.[1] ?? {}), false, 'secret-like fields are never retained');
 
   const modern = harness({ approval_capabilities: {}, curl_slots: true });
@@ -711,6 +712,10 @@ test('draft curl slot grants require fresh metadata and lead slot support', asyn
   draft.change('curlSlotGrants', ['or']);
   draft.change('curlSlotGrants', ['missing']);
   assert.deepEqual(draft.state.curlSlotGrants, [], 'default-shared and unlisted slots are refused');
+  assert.equal(draft.state.curlSlots?.[2]?.linked_provider, 'openrouter');
+  draft.change('curlSlotGrants', ['slt_or']);
+  assert.deepEqual(draft.state.curlSlotGrants, ['slt_or']);
+  assert.equal(draft.validate(draft.snapshot(), modern, [], '', undefined), '');
   draft.change('curlSlotGrants', ['gh:ci', 'gh:ci']);
   assert.deepEqual(draft.state.curlSlotGrants, ['gh:ci']);
   assert.deepEqual([...draft.snapshot().curlSlotGrants], ['gh:ci']);

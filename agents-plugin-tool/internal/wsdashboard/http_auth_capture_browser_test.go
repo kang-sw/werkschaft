@@ -125,7 +125,7 @@ func (a *httpAuthCaptureAgents) Handler() http.Handler {
 	})
 }
 
-// TestHTTPAuthCaptureBrowser drives the four HTTP auth surfaces (Settings
+// TestHTTPAuthCaptureBrowser drives the HTTP auth surfaces (Settings Account,
 // store, registration modal, lead request cards, session slot grants) with
 // real clicks in headless Chromium against an in-process fixture daemon. The
 // slot store uses a fixed test keyring, the forge is fake, and the built-in
@@ -162,10 +162,13 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	account := &openRouterKeyTestStore{Store: wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))}
 	agents := &httpAuthCaptureAgents{grants: map[string][]string{}}
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.Agents = agents
+		// Mount Account without exposing the store's network usage probes.
+		o.credentialSource = struct{ browserCredentialStore }{account}
 		o.Worktrees = permUIWorktrees{}
 		o.Config = &ConfigBackend{
 			Catalog: catalog, Options: wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()},
@@ -203,7 +206,7 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 	for _, k := range []string{"bearer", "github_pat", "gitlab_pat", "linear", "lan", "recovered", "pkce_code"} {
 		typed[k] = httpAuthSecret(t, "")
 	}
-	for _, k := range []string{"seed", "device_code", "ghe_access", "gitlab_access", "gitlab_refresh"} {
+	for _, k := range []string{"seed", "account", "device_code", "ghe_access", "gitlab_access", "gitlab_refresh"} {
 		held[k] = httpAuthSecret(t, "")
 	}
 
@@ -219,7 +222,11 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 	port := f.d.Endpoint().Port
 	store := wshttpauth.NewWithKeyring(authDir, port, agents.PurgeCurlSlot, keyring)
 	forge := &httpAuthOAuthForge{}
-	f.d.httpAuth = newHTTPAuth(store, nil, port, forge.network(), nil)
+	if _, err := account.Apply(wscred.Change{Op: wscred.OpSet, Provider: wscred.ProviderOpenRouter, APIKey: wscred.NewSecret(held["account"])}); err != nil {
+		t.Fatal(err)
+	}
+	keyGeneration := account.OpenRouterKeyGeneration()
+	f.d.httpAuth = newHTTPAuth(store, account, port, forge.network(), nil)
 	agents.SetCurlSlotValidator(f.d.httpAuth.explicitGrantable)
 	approved := make(chan struct{})
 	approve := sync.OnceFunc(func() { close(approved) })
@@ -251,7 +258,9 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 	slotIDs := map[string]string{}
 	add := func(key string, slot wshttpauth.Slot, m wshttpauth.Material) {
 		t.Helper()
-		slot.Visibility = wshttpauth.ExplicitGrant
+		if slot.Visibility == "" {
+			slot.Visibility = wshttpauth.ExplicitGrant
+		}
 		if slot.GitHost != "" {
 			provider := wshttpauth.ForgeGitHub
 			if strings.HasPrefix(slot.GitHost, "gitlab") {
@@ -278,7 +287,7 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 		wshttpauth.Material{Username: wscred.NewSecret("svc-werkschaft"), Password: seed})
 	add("local-dev", wshttpauth.Slot{Name: "local-dev", TargetURL: "http://127.0.0.1:8088/api", AllowHTTPPlaintext: true, Method: wshttpauth.Header, Field: "X-Dev-Key"},
 		wshttpauth.Material{Value: seed})
-	add("metrics-m2m", wshttpauth.Slot{Name: "metrics-m2m", TargetURL: "https://metrics.corp.local/", Method: wshttpauth.ClientCredentials,
+	add("metrics-m2m", wshttpauth.Slot{Name: "metrics-m2m", Visibility: wshttpauth.DefaultShared, TargetURL: "https://metrics.corp.local/", Method: wshttpauth.ClientCredentials,
 		TokenEndpoint: "https://auth.corp.local/oauth2/token", ClientID: "ws-metrics-reader", Scopes: []string{"metrics.read"}}, wshttpauth.Material{ClientSecret: seed})
 	add("webhook-q", wshttpauth.Slot{Name: "webhook-q", TargetURL: "https://hooks.partner.example/", Method: wshttpauth.Query, Field: "api_key"},
 		wshttpauth.Material{Value: seed})
@@ -383,6 +392,9 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 		t.Fatalf("HTTP auth capture in Chromium: %v", err)
 	}
 
+	if configured, _, _, _ := account.OpenRouterUsageMeta(); !configured || account.OpenRouterKeyGeneration() != keyGeneration {
+		t.Error("linking or unlinking changed the Account key")
+	}
 	// What the owner typed, and what the forge issued, is what was stored.
 	slots, err := store.List()
 	if err != nil {
@@ -390,7 +402,10 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 	}
 	byName := map[string]wshttpauth.Slot{}
 	for _, s := range slots {
-		if s.ID != wshttpauth.LinkedOpenRouterID && s.ID != slotIDs["github"] {
+		if s.Linked {
+			t.Errorf("linked slot %s remains after deletion", s.ID)
+		}
+		if s.ID != slotIDs["github"] {
 			byName[s.Name] = s
 		}
 	}
