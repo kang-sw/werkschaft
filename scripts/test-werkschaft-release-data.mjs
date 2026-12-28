@@ -1862,6 +1862,25 @@ test('idle tour controls stay while the caption picker is in use', () => {
   assertHeld(view, 'picked from the keyboard');
 });
 
+test('idle tour controls release a canceled caption touch unless the picker has focus', () => {
+  const view = playingTour();
+  const cc = view.one('.tour-cc');
+  const cancel = () => cc.dispatch('pointercancel', { pointerType: 'touch', pointerId: 1 });
+  pointerDown(cc, 'touch');
+  assert.notEqual(view.document.activeElement, cc);
+  assertHeld(view, 'touch before focus');
+  cancel();
+  assertIdleHides(view, 'scroll started on the picker');
+
+  pointerMove(view.videos[0]);
+  pointerDown(cc, 'touch');
+  cc.focus();
+  cancel();
+  assertHeld(view, 'focused picker');
+  cc.blur();
+  assertIdleHides(view, 'picker left');
+});
+
 test('idle tour controls stay for keyboard focus but not for pointer focus', () => {
   const view = playingTour();
   const [video] = view.videos;
@@ -1899,10 +1918,10 @@ test('idle tour controls take the first touch before a tap can pause', () => {
   const [video] = view.videos;
   for (const drift of [false, true]) {
     assertIdleHides(view, 'playing');
-    // A finger that drifts reveals the bar before its click arrives.
     pointerDown(video, 'touch');
     if (drift) pointerMove(video, 'touch');
     video.dispatch('pointerup', { pointerType: 'touch', pointerId: 1 });
+    assert.equal(controlsHidden(view), true, 'the tap still targets the video until click');
     video.dispatch('click', { pointerType: 'touch', detail: 1 });
     assert.deepEqual([video.paused, controlsHidden(view)], [false, false], `first tap, drift ${drift}`);
     pointerPress(video, 'touch');

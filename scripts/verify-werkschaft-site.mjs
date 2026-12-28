@@ -928,6 +928,21 @@ async function idleRound({ page, name, touch, shot }, mode, cdp) {
 
   // Mouse: the click pauses. Touch: the first tap reveals, the second pauses.
   if (touch) {
+    // The browser can hit-test a tap again when synthesizing the mouse click.
+    for (const selector of ['.tour-play', '.tour-seek']) {
+      const tap = label(`first tap over hidden ${selector}`);
+      const [x, y, start] = await page.locator(selector).evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        // Aim far from the current position so an accidental seek fires input.
+        const fraction = node.type === 'range' ? (node.valueAsNumber < node.max / 2 ? 0.8 : 0.2) : 0.5;
+        return [box.left + box.width * fraction, box.top + box.height / 2, window.wsTour.length];
+      });
+      await page.touchscreen.tap(x, y);
+      await assertControls(page, tap, true);
+      assert.equal(await video.evaluate((node) => node.paused), false, tap);
+      assert.deepEqual(await page.evaluate((from) => window.wsTour.slice(from), start), ['click'], tap);
+      await assertIdleHides(page, tap);
+    }
     await tapVideo();
     await assertControls(page, label('first tap'), true);
     await until(page, label('first tap click'), () => window.wsTour.at(-1) === 'click');
@@ -990,7 +1005,8 @@ async function assertIdleControls(s) {
     }).observe(stage, { attributeFilter: ['class'], attributeOldValue: true });
     const video = document.querySelector('.tour-video');
     // Registered after the player's own listeners, so each entry is handled.
-    for (const type of ['play', 'pause', 'seeked', 'volumechange', 'click']) video.addEventListener(type, () => window.wsTour.push(type));
+    for (const type of ['play', 'pause', 'seeking', 'seeked', 'volumechange', 'click']) video.addEventListener(type, () => window.wsTour.push(type));
+    stage.querySelector('.tour-seek').addEventListener('input', () => window.wsTour.push('input'));
     // Slow playback keeps one cue on screen while the caption is measured.
     video.playbackRate = 0.0625;
   });

@@ -300,7 +300,10 @@
     on(video, 'ended', showControls);
     on(video, 'volumechange', activity);
     on(volume, 'input', activity);
-    on(stage, 'pointermove', activity);
+    on(stage, 'pointermove', function (event) {
+      if (revealTap && event.pointerType === 'touch') return;
+      activity();
+    });
     on(controls, 'focusin', activity);
     // Hiding can itself blur a pointer-focused control. Only keyboard focus
     // needs to restart the timer on its way out.
@@ -318,14 +321,19 @@
     }
     on(stage, 'pointerdown', function (event) {
       keyboard = false;
-      // A move can reveal the bar between touch-down and the synthesized click.
+      // Touch browsers can hit-test again for the synthesized mouse events.
+      // Keep the bar out of the way until the video receives the click.
       revealTap = touchOnHiddenVideo(event);
+      if (revealTap) return;
       if (event.target === seek || event.target === volume) dragging = event.pointerId;
       if (event.target === cc) picking = true;
       activity();
     });
     function release(event) {
-      if (event.type === 'pointercancel') revealTap = false;
+      if (event.type === 'pointercancel') {
+        revealTap = false;
+        if (picking && document.activeElement !== cc) endPick();
+      }
       if (dragging === null || (event.type !== 'blur' && event.pointerId !== dragging)) return;
       dragging = null;
       endSeek();
