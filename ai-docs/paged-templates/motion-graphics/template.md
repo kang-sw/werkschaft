@@ -82,7 +82,9 @@ for (const [i, step] of steps.entries()) {
 - Recompute custom text/position/style on every seek (earlier/repeated included). **Banned:** timers, randomness, cumulative simulation, document selector patches.
 
 ## Video
-TTS, subtitles, localized builds, offline MP4: read `video-pipeline.md` first (blocking/script timing through encode, video gates).
+TTS, subtitles, localized builds, offline MP4: `video-pipeline.md` (blocking/script timing through encode, video gates).
+- Voiced deck: pace steps 0.75–6.8s (~135 wpm draft script); SVG draws `pathLength="1"` + `stroke-dashoffset` 1→0; respect `visualSettleMs` (last meaningful entrance end, within step hold).
+- From scratch, read it before locking step blocking. Adding voice/localization/encode to an existing deck: read it then; this contract (`window.__mg` clock, safe area, CJK fonts, `capture=1`, `checkOverflow()`) avoids structural HTML rework, though localized copy may need reflow.
 
 ## Release gates (HTML deck)
 Rerun affected gates after any fix.
