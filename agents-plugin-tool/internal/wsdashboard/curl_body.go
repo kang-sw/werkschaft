@@ -344,7 +344,7 @@ func curlReadRange(ctx context.Context, input io.ReadSeeker, offset, length int6
 		return nil, err
 	}
 	data := make([]byte, length)
-	_, err := io.ReadFull(curlContextReader{ctx, input}, data)
+	_, err := io.ReadFull(io.LimitReader(curlContextReader{ctx, input}, length), data)
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, errors.New("HTTP input file changed during preparation")
 	}
