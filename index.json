@@ -672,19 +672,6 @@
     "261228-chore-browser-ci-first-release-overlap-measurement": {
       "registered_at": "2026-12-28T01:10:33Z"
     },
-    "261228-chore-ws-curl-http-auth-guide-and-compat-baseline": {
-      "registered_at": "2026-12-28T12:59:05Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:21:23Z",
-        "impl": {
-          "branch": "impl/develop/blame-goal-spout"
-        }
-      }
-    },
     "261228-feat-electron-browser-card-in-card-tab-bar": {
       "registered_at": "2026-12-28T05:39:29Z"
     },
