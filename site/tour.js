@@ -143,28 +143,19 @@
     }
   }
 
-  function captions(video, tracks, strip, cc, box, on) {
+  function captions(video, tracks, picker, cc, box, on) {
     var selected = tracks.find(function (node) { return node.default; }) || null;
     var native = false;
     var off = el('option');
-    strip.appendChild(el('span', 'tour-cc-lbl', 'CC'));
-    var choices = tracks.concat(null).map(function (node) {
-      var value = node ? node.srclang : 'off';
-      var option = node ? el('option', null, node.label) : off;
-      option.value = value;
-      var b = button('tour-cc-btn');
-      b.setAttribute('data-ttrack', value);
-      if (node) {
-        option.setAttribute('lang', value);
-        b.setAttribute('lang', value);
-        b.textContent = node.label;
-        if (node.track) on(node.track, 'cuechange', paint);
-      }
+    tracks.forEach(function (node) {
+      var option = el('option', null, node.label);
+      option.value = node.srclang;
+      option.setAttribute('lang', node.srclang);
+      if (node.track) on(node.track, 'cuechange', paint);
       cc.appendChild(option);
-      strip.appendChild(b);
-      on(b, 'click', function () { selected = node; sync(); });
-      return b;
     });
+    off.value = 'off';
+    cc.appendChild(off);
 
     function paint() {
       var cues = !native && selected && selected.track && selected.track.activeCues;
@@ -179,14 +170,11 @@
         if (node.track && node.track.mode !== mode) node.track.mode = mode;
       });
       cc.value = selected ? selected.srclang : 'off';
-      choices.forEach(function (b) {
-        b.setAttribute('aria-pressed', String(b.getAttribute('data-ttrack') === cc.value));
-      });
       if (selected) box.setAttribute('lang', selected.srclang);
       paint();
     }
 
-    strip.hidden = cc.hidden = !video.textTracks || !tracks.length;
+    picker.hidden = cc.hidden = !video.textTracks || !tracks.length;
     on(cc, 'change', function () {
       selected = tracks.find(function (node) { return node.srclang === cc.value; }) || null;
       sync();
@@ -208,15 +196,14 @@
       sync: sync,
       translate: function (t) {
         label(cc, t('tour.captions'));
-        strip.setAttribute('aria-label', t('tour.captions'));
-        off.textContent = choices[choices.length - 1].textContent = t('tour.off');
+        off.textContent = t('tour.off');
       }
     };
   }
 
   // One set of controls and listeners per source. A playable swap retains the
   // video node (and its volume), while detaching every old source callback.
-  function player(stage, switcher, video, entry, getT, fail) {
+  function player(stage, video, entry, getT, fail) {
     var cleanup = [];
     function on(target, type, fn) {
       target.addEventListener(type, fn);
@@ -241,9 +228,6 @@
       return video.appendChild(node);
     });
 
-    var strip = el('div', 'tour-cc-strip');
-    strip.setAttribute('role', 'group');
-    if (switcher) switcher.parentNode.appendChild(strip);
     var box = el('span', 'tour-caption-box');
     var controls = el('div', 'tour-controls');
     var seek = slider('tour-seek', 1);
@@ -253,11 +237,16 @@
     var volume = slider('tour-volume', 0.05);
     var time = el('span', 'tour-time');
     var cc = el('select', 'tour-cc');
+    // The visible tag keeps a truncated language name readable as a CC picker.
+    var picker = el('span', 'tour-cc-picker');
+    var tag = el('span', 'tour-cc-tag', 'CC');
+    tag.setAttribute('aria-hidden', 'true');
+    picker.replaceChildren(tag, cc);
     var fs = button('tour-fullscreen');
-    row.replaceChildren(play, mute, volume, time, cc, fs);
+    row.replaceChildren(play, mute, volume, time, picker, fs);
     controls.replaceChildren(seek, row);
     stage.replaceChildren(video, box, controls);
-    var subs = captions(video, tracks, strip, cc, box, on);
+    var subs = captions(video, tracks, picker, cc, box, on);
 
     function updateTime() {
       var duration = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -419,7 +408,6 @@
       },
       dispose: function () {
         cleanup.forEach(function (remove) { remove(); });
-        strip.remove();
         if (expanded()) toggleFullscreen();
         video.pause();
         tracks.forEach(function (node) { if (node.track) node.track.mode = 'disabled'; });
@@ -465,7 +453,7 @@
         stage.classList.add('is-video');
         mounted = entry;
         picked = entry.key;
-        active = player(stage, switcher, video, entry, getT, function () {
+        active = player(stage, video, entry, getT, function () {
           failed[entry.key] = true;
           renderStage();
         });
