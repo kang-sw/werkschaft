@@ -1,7 +1,0 @@
-{
-  "files": ["height-11-1754-795.webp", "height-window.json"],
-  "credit": "Mapterhorn. Produced using Copernicus WorldDEM-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA.",
-  "source": "https://tiles.mapterhorn.com/11/1754/795.webp",
-  "retrieved": "2026-12-27",
-  "changes": "The image is whole and unchanged. The window holds the red, green and blue bytes of 144 x 144 of its pixels, decoded once with dwebp, because Node cannot decode WebP."
-}
