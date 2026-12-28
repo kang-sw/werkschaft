@@ -868,7 +868,8 @@ try {
           await assertLanded(page, name, '#tour', layered);
           if (!media.tour.languages.some(publishedSrc)) await assertTourSwitcher(s, media);
           if (!layered) await shot('page', page, { fullPage: true });
-          return `${layered ? 'layered native scroll' : 'static stack'}, 3 hero actions, dark header, 4 tour placeholders`;
+          const published = media.tour.languages.filter(publishedSrc).length;
+          return `${layered ? 'layered native scroll' : 'static stack'}, 3 hero actions, dark header, ${published} published tours, ${media.tour.languages.length - published} tour placeholders`;
         });
       }
     }
@@ -946,7 +947,11 @@ try {
       const held = label === 'media-wheel' ? 'en' : 'cockpit';
       await serveMedia(page, held === 'en' ? publishedMedia : media);
       if (held === 'en') await gatePublished(page, publishedMedia, gates);
-      else await gateCockpit(page, gates);
+      else {
+        await gatePublished(page, media, gates);
+        for (const gate of gates.values()) gate.release();
+        await gateCockpit(page, gates);
+      }
       await openHeld(page, name, hash, gates.get(held), layered);
       await act(page, name);
       const before = await position(page);
@@ -958,6 +963,8 @@ try {
   await scenario('late-load-untouched', {}, async (s) => {
     const { page, name, gates, layered } = s;
     await serveMedia(page, media);
+    await gatePublished(page, media, gates);
+    for (const gate of gates.values()) gate.release();
     await gateCockpit(page, gates);
     await openHeld(page, name, '#tour', gates.get('cockpit'), layered);
     // Late content above the runway, without the browser's own scroll anchoring.

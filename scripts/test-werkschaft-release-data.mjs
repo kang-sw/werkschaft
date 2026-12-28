@@ -1261,21 +1261,23 @@ test('tour media manifest keeps four languages with pending or https sources', (
   const tour = shippedTour();
   assertTourConsumerRoundTrip(tour);
 
-  // A release-cut edit is validated in memory so this test remains green when
-  // media-data.js changes from pending placeholders to published URLs.
-  const source = readFileSync('site/media-data.js', 'utf8');
-  const publishedTour = shippedTour(source
+  assert.deepEqual(tour.languages.map((l) => [l.key, l.src]), ['en', 'ko', 'ja', 'zh-Hans']
+    .map((key) => [key, `${REPO_URL}/releases/download/v0.57.1/werkschaft-tour-${key}.mp4`]));
+
+  // Both release states are validated in memory: published sources can return
+  // to pending, and a release-cut edit publishes them again, without touching
+  // other assets.
+  const pendingSource = readFileSync('site/media-data.js', 'utf8').replace(/src: 'https:[^']+\.mp4'/g, 'src: null');
+  const pendingTour = shippedTour(pendingSource);
+  assertTourConsumerRoundTrip(pendingTour);
+  assert.deepEqual(pendingTour.languages.map((l) => l.src), [null, null, null, null]);
+  const publishedTour = shippedTour(pendingSource
     .replaceAll('src: null', `src: '${REPO_URL}/releases/download/v0.57.1/werkschaft-tour.mp4'`));
   const published = assertTourConsumerRoundTrip(publishedTour);
   assert.equal(published.languages.every((l) => l.src.startsWith('https://')), true);
   const assets = ({ languages }) => languages.map((l) => [l.poster, l.tracks]);
-  assert.deepEqual(assets(publishedTour), assets(tour));
-
-  // Published sources can return to pending without touching other assets.
-  const pendingTour = shippedTour(source.replace(/src: 'https:[^']+\.mp4'/g, 'src: null'));
-  assertTourConsumerRoundTrip(pendingTour);
-  assert.deepEqual(pendingTour.languages.map((l) => l.src), [null, null, null, null]);
   assert.deepEqual(assets(pendingTour), assets(tour));
+  assert.deepEqual(assets(publishedTour), assets(tour));
 
   // The manifest contract allows an unknown duration.
   for (const l of tour.languages) l.durationSec = null;
@@ -1344,6 +1346,7 @@ test('all ten tour captions are strict WebVTT within line and duration bounds', 
   const measured = { en: 299.867, ko: 339.833, ja: 374.600, 'zh-Hans': 321.600 };
   const results = {};
   for (const l of shippedTour().languages) {
+    assert.equal(l.durationSec, Math.round(measured[l.key]), `${l.key} durationSec`);
     for (const tr of l.tracks) {
       assert.ok(tr.srclang in bounds, `no line bound for ${tr.srclang}`);
       const durationSec = measured[l.key];
