@@ -73,8 +73,7 @@ func TestWerkCompactionCommitsAtBoundaryAndRestoresAuditCut(t *testing.T) {
 			if mode == "missing audit cut" {
 				h.opts.AuditSink = unavailableCutSink{sink}
 			}
-			fleet.start(h)
-			installWerkSummary(t, h.runner, pool)
+			fleet.start(h, func(r *Runner) { installWerkSummary(t, r, pool) })
 			id := spawnWerk(t, h, "read-only")
 			select {
 			case <-started:
@@ -210,12 +209,12 @@ func TestWerkCompactionUsesCachedModelWindow(t *testing.T) {
 			}
 			reg.Backend = backend
 			h.opts.Backends[BackendWerk] = reg
-			fleet.start(h)
 			var summaries atomic.Int32
-			installWerkSummary(t, h.runner, werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) {
+			pool := werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) {
 				summaries.Add(1)
 				return fixtureWorkerSummary, nil
-			}})
+			}}
+			fleet.start(h, func(r *Runner) { installWerkSummary(t, r, pool) })
 			id := spawnWerk(t, h, "read-only")
 			eventually(t, "first report", func() bool { return len(reports.list()) == 1 })
 			if hard {
@@ -271,8 +270,7 @@ func TestWerkCompactionResumeUsesSeparateDurableTurn(t *testing.T) {
 		werkMessage("resumed continuation"),
 		werkMessage("answer to real input"),
 	}}
-	h, fleet, reports := werkHarness(t, model)
-	installWerkFixtureSummary(t, h.runner)
+	h, fleet, reports := werkHarness(t, model, func(r *Runner) { installWerkFixtureSummary(t, r) })
 	id := spawnWerk(t, h, "read-only")
 	wstestutil.WaitSignal(t, "first turn did not start", started)
 	first := werkRecord(t, h, id)
