@@ -14,6 +14,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 43c28012df506fbd
 sage-review-completeness-reviewed: 43c28012df506fbd
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Stabilize `v0.57.1` Release-Gate CI, Cross-Platform Tests, and Shard Budgets
