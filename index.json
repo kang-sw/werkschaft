@@ -726,7 +726,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T05:55:40Z"
+        "touched_at": "2026-12-28T05:57:29Z",
+        "impl": {
+          "branch": "impl/develop/cramp-amino-anvil"
+        }
       }
     },
     "261228-feat-electron-browser-card-in-card-tab-bar": {
