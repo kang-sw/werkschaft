@@ -113,6 +113,42 @@ test('portable ZIP round-trips through updater reader and keeps shared installer
   require('../scripts/windows-version-info.cjs').verify(fs.readFileSync(path.join(unpacked, win.EXE)), '0.55.0-canary.3', 'desktop');
 });
 
+test('portable ZIP lists every shipped file recursively, itself included, and no installer entries', async t => {
+  const { root, tree, work } = assemble(t);
+  const outFile = path.join(work, 'portable.zip');
+  await win.buildPortable({ source: tree, work, outFile });
+  const extract = async name => {
+    const dir = path.join(root, name); fs.mkdirSync(dir);
+    await require('../electron/zip-reader.cjs').extractZip(fs.readFileSync(outFile), dir, { topLevel: 'Werkschaft' });
+    return fs.realpathSync.native(path.join(dir, 'Werkschaft'));
+  };
+  const installed = await extract('installed'), staged = await extract('staged');
+  const { files } = JSON.parse(fs.readFileSync(path.join(installed, 'resources', 'portable-owned.json'), 'utf8'));
+  const shipped = fs.readdirSync(installed, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+    .map(entry => path.relative(installed, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+  assert.deepEqual(files, shipped.sort());
+  for (const name of [win.EXE, 'locales/en-US.pak', 'resources/daemon/ws-mcp.exe', 'resources/bundle-type', 'resources/portable-owned.json'])
+    assert.ok(files.includes(name), name);
+  assert.ok(!files.includes('uninstall.exe'));
+  // The shipped tree is a valid install and a valid update of itself.
+  const { preflightPortable, checkIncoming } = require('../electron/portable-ownership.cjs');
+  const plan = await preflightPortable({ execPath: path.join(installed, win.EXE), userData: path.join(root, 'user') });
+  assert.deepEqual(await checkIncoming({ ...plan, staged }), files);
+  // Installers built from the shared tree carry no portable ownership.
+  assert.equal(fs.existsSync(path.join(tree, 'resources', 'portable-owned.json')), false);
+});
+
+test('portable packaging refuses files an update could not own', async t => {
+  for (const name of ['uninstall.exe', path.join('resources', 'portable-owned.json')]) {
+    const { tree, work } = assemble(t);
+    t.mock.restoreAll();
+    fs.writeFileSync(path.join(tree, name), 'x');
+    const outFile = path.join(work, 'portable.zip');
+    await assert.rejects(win.buildPortable({ source: tree, work, outFile }));
+    assert.equal(fs.existsSync(outFile), false);
+  }
+});
+
 // The one owned set both generated artifacts must describe for the tree
 // assemble() ships: current entries, the absent legacy daemon dir
 // (resources/locales ship currently), and the generated uninstaller.

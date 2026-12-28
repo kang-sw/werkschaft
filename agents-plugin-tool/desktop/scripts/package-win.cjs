@@ -13,6 +13,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const app = require('./package-app.cjs');
+const { OWNED } = require('../electron/portable-contract.cjs');
 
 const EXE = 'werkschaft-desktop.exe';
 const ELECTRON_EXE = 'electron.exe';
@@ -298,7 +299,9 @@ function buildMsi({ source, work, outFile, version, root = app.desktop, env = pr
 }
 
 // A separate copy keeps the installer source markerless. The updater reads
-// this ZIP with its own ordinary stored/deflate, non-ZIP64 reader.
+// this ZIP with its own ordinary stored/deflate, non-ZIP64 reader. The copy
+// also lists every shipped file, itself included, so an update moves only
+// those. The NSIS owned set is unsuitable: it names whole directories.
 async function buildPortable({ source, work, outFile }) {
   const parent = path.join(work, 'portable');
   const tree = path.join(parent, 'Werkschaft');
@@ -307,6 +310,11 @@ async function buildPortable({ source, work, outFile }) {
   if (fs.existsSync(path.join(tree, 'portable-data'))) throw new Error('Portable release must not contain portable-data');
   app.writeBundleType(path.join(tree, 'resources'), app.BUNDLE_TYPES.portable);
   const { walk, packZip } = require('./runtime-archive.cjs');
+  const ownership = require('../electron/portable-ownership.cjs');
+  const files = [...walk(tree).filter(item => !item.dir).map(item => item.rel), OWNED].sort();
+  const manifest = JSON.stringify({ version: 1, files }, null, 2) + '\n';
+  ownership.parseOwnership(manifest);
+  fs.writeFileSync(path.join(tree, ...OWNED.split('/')), manifest, { flag: 'wx' });
   const items = [{ rel: 'Werkschaft', dir: true }, ...walk(tree).map(item => ({ ...item, rel: `Werkschaft/${item.rel}` }))];
   const bytes = packZip(items);
   const extracted = path.join(work, 'portable-check');
@@ -317,6 +325,7 @@ async function buildPortable({ source, work, outFile }) {
     require('../electron/update-portable.cjs').validatePortableExe(fs.readFileSync(path.join(unpacked, EXE)));
     if (fs.readFileSync(path.join(unpacked, 'resources', 'bundle-type'), 'utf8') !== 'portable')
       throw new Error('Portable ZIP has no portable marker');
+    await ownership.checkStaged({ staged: unpacked });
     // Validate the round trip rather than trusting the ZIP writer.
     for (const item of walk(tree).filter(item => !item.dir))
       if (!fs.readFileSync(item.file).equals(fs.readFileSync(path.join(unpacked, item.rel))))
