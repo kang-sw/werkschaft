@@ -244,7 +244,18 @@ func runBarrier(n int, fn func(i int)) {
 	wg.Wait()
 }
 
+// widenLockTimeout raises the lock acquire budget for tests that queue many
+// writers on one config file: they assert no lost writes, not lock latency.
+// Callers must not run in parallel, as it mutates a package variable.
+func widenLockTimeout(t *testing.T) {
+	t.Helper()
+	previous := lockTimeout
+	lockTimeout = 60 * time.Second
+	t.Cleanup(func() { lockTimeout = previous })
+}
+
 func TestConcurrentAgentsTierSetNoLostWrites(t *testing.T) {
+	widenLockTimeout(t)
 	leaves := allTierLeaves()
 	for _, sc := range tierWriteScopes() {
 		t.Run(sc.name, func(t *testing.T) {
@@ -287,6 +298,7 @@ func TestConcurrentAgentsTierSetNoLostWrites(t *testing.T) {
 }
 
 func TestConcurrentAgentsTierUnsetNoLostWrites(t *testing.T) {
+	widenLockTimeout(t)
 	leaves := allTierLeaves()
 	for _, sc := range tierWriteScopes() {
 		t.Run(sc.name, func(t *testing.T) {
@@ -322,6 +334,7 @@ func TestConcurrentAgentsTierUnsetNoLostWrites(t *testing.T) {
 // case: an agents.tier write rewrites the whole file, so without the shared
 // lock it can drop a concurrent resolver override write, and vice versa.
 func TestConcurrentAgentsTierAndResolverWritesNoLostWrites(t *testing.T) {
+	widenLockTimeout(t)
 	leaves := allTierLeaves()
 	for _, sc := range tierWriteScopes() {
 		t.Run(sc.name, func(t *testing.T) {

@@ -508,6 +508,30 @@ func TestOpenRouterProbeDebounceAndDelayedPiRotation(t *testing.T) {
 	f.refreshAndWait(t, []openRouterSlotWant{{
 		fp: fp1, piSlots: []string{"a"}, balance: openRouterFloat(90), remaining: openRouterFloat(20),
 	}}, 0, 1)
+	// The probe counter advances on probe entry, so also require the probe state
+	// to settle before moving the clock.
+	waitSettled := func(condition string, wantCalls int) {
+		t.Helper()
+		wstestutil.Wait(t, condition, func() (bool, string) {
+			_, pc, _ := f.store.calls()
+			f.s.mu.Lock()
+			defer f.s.mu.Unlock()
+			var st *openRouterKeyState
+			if f.s.openRouterKeyed != nil {
+				st = f.s.openRouterKeyed.keys[fp1]
+			}
+			if st == nil {
+				return false, fmt.Sprintf("pi probes=%d, no key state", pc)
+			}
+			now := f.clock.Load()
+			return pc == wantCalls && !st.probing && st.lastProbe.UnixMilli() == now,
+				fmt.Sprintf("pi probes=%d/%d probing=%t lastProbe=%d now=%d", pc, wantCalls, st.probing, st.lastProbe.UnixMilli(), now)
+		})
+	}
+	waitSettled("first probe settled", 1)
+	if _, pc, _ := f.store.calls(); pc != 1 {
+		t.Fatalf("probes after first settle = %d, want 1", pc)
+	}
 
 	f.clock.Add(int64(time.Minute))
 	f.s.refreshOpenRouter()
@@ -516,10 +540,7 @@ func TestOpenRouterProbeDebounceAndDelayedPiRotation(t *testing.T) {
 	}
 	f.clock.Add(int64(10 * time.Minute))
 	f.s.refreshOpenRouter()
-	wstestutil.Wait(t, "probe after debounce", func() (bool, string) {
-		_, pc, _ := f.store.calls()
-		return pc == 2, "probe count did not advance"
-	})
+	waitSettled("probe after debounce settled", 2)
 
 	// Start a probe for fp1, rotate the credential while it is in flight, and
 	// verify the stale result is discarded instead of published.
