@@ -164,8 +164,8 @@ export function textMatch(s: Slot, query: unknown, methodLabel?: string): boolea
 
 /** visibleSlots keeps daemon order, filtered by segment and search. */
 export function visibleSlots(slots: readonly Slot[] | null | undefined, f: StoreFilter, query: unknown,
-  label?: (method: string) => string): Slot[] {
-  return (slots || []).filter((s) => filterMatch(s, f) && textMatch(s, query, label ? label(s.auth_method) : ""));
+  label?: (method: string, slot: Slot) => string): Slot[] {
+  return (slots || []).filter((s) => filterMatch(s, f) && textMatch(s, query, label ? label(s.auth_method, s) : ""));
 }
 
 function isPrivateHost(host: string): boolean {
@@ -266,7 +266,7 @@ export function requestSig(list: readonly Request[] | null | undefined): string 
 
 /** slotSig changes whenever anything a store row shows changes. */
 export function slotSig(list: readonly Slot[] | null | undefined): string {
-  return (list || []).map((s) => [s.id, s.slot, s.alias || "", s.target_url, s.allow_http_plaintext ? "1" : "", s.git_host || "",
+  return (list || []).map((s) => [s.id, s.slot, s.alias || "", s.target_url, s.allow_http_plaintext ? "1" : "", s.git_host || "", s.api_host || "",
     s.visibility || "", s.auth_method, s.field || "", s.prefix || "", (s.scopes || []).join(" "), s.expires_at || "",
     s.linked_provider || "", s.client_id || ""].join("\u0000")).join("\n");
 }
