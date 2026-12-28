@@ -87,6 +87,95 @@ never require eager preload of history.
 See [Frontend Authoring & Runtime Contract](frontend-authoring.md) for frontend
 scheduling, rendering, residency, lifecycle, and regression requirements.
 
+### CSS Selector and Compositor Rules
+
+- **Forbidden `:has()` forms.**
+  [`findForbiddenHas`](../../agents-plugin-tool/internal/wsdashboard/testdata/css-forbidden-has.cjs)
+  strips CSS comments and rejects three patterns on every `:has(...)` expression:
+  1. **Sibling combinators:** any top-level branch (comma-separated at
+     parenthesis/bracket depth 0) starting with `+` or `~` (for example,
+     `.a:has(+ .b)` or `.a:has(~ .b)`).
+  2. **`:empty` inside `:has()`:** any `:empty` token inside the `:has(...)`
+     body (for example, `.a:has(> .b:empty)` or `.a:has(> .b:not(:empty))`);
+     replace with explicit `[hidden]` or `data-*` state.
+  3. **High-ancestor subjects:** `:has(` attached to a compound selector (after
+     stripping `[...]` and `(...)` segments, and stepping outward through
+     enclosing functional pseudo-classes such as `:is(...)` when the current
+     branch contains no combinator) matching `:root`, `html`, `body`, `.dash`,
+     `.dbody`, `.dwrap`, or `.dgrid` (for example, `:root[data-x]:has(.b)`,
+     `body:has(.b)`, or `.dgrid:is(.live, :has(> #c))`).
+
+  **Valid local forms:** component-scoped `:has(...)` attached to a non-high-ancestor
+  subject, with no leading `+`/`~` branch and no `:empty` inside `:has(...)`,
+  such as `.dgrid.live > .bcol:has(> .r-board > .empty)` or
+  `.dgrid.live > .agisland[data-mode="compact"]:is(:hover, :has(> .agcompact:focus-visible))`.
+
+  **Guard scope:** enforced only where `findForbiddenHas` is called:
+  top-level `*.css` files (non-recursive) in `internal/wsdashboard/assets/` and
+  `internal/wswhiteboard/assets/` via
+  [`frontend-idle.test.js`](../../agents-plugin-tool/internal/wsdashboard/frontend-idle.test.js),
+  top-level `*.css` files in `internal/wsdashboard/assets/` via
+  [`css-layers.test.cjs`](../../agents-plugin-tool/internal/wsdashboard/testdata/css-layers.test.cjs),
+  and targeted stylesheet checks in
+  [`rail-horizontal-scroll.test.cjs`](../../agents-plugin-tool/internal/wsdashboard/testdata/rail-horizontal-scroll.test.cjs)
+  (`dashboard-rail.css`, `dashboard-rail-overlays.css`, `dashboard-rail-popovers.css`),
+  [`usage.test.js`](../../agents-plugin-tool/internal/wsdashboard/usage.test.js),
+  and
+  [`usage-slots.test.js`](../../agents-plugin-tool/internal/wsdashboard/usage-slots.test.js).
+  No broader enforcement applies outside those scoped guards.
+
+- **`backdrop-filter` allow-list.**
+  [`usage-render-perf.test.js`](../../agents-plugin-tool/internal/wsdashboard/usage-render-perf.test.js)
+  guards these assets (expanded via `readAssetSource` except
+  `dashboard-new-session.css`, which is read directly):
+  `dashboard-conversation.css`, `dashboard-composer.css`,
+  `dashboard-composer-input.css`, `dashboard-conv-trace.css`,
+  `dashboard-conv-turns.css`, `dashboard-ticketmap.css`, `dashboard.css`
+  (expanded via `dashboardStyleFiles` in `pages.go`), and
+  `dashboard-new-session.css`. `ws-view*.css` under
+  `internal/wswhiteboard/assets/` and other stylesheets not listed here are
+  outside this guard.
+
+  - **Sanctioned entries in `usage-render-perf.test.js`:**
+    - **Agent island (`.agisland`):** in `dashboard-composer.css`, at least one
+      `.dgrid .convo-shell > .agisland` rule must exist and its last match must
+      declare both `-webkit-backdrop-filter` and `backdrop-filter` as
+      `blur(14px) saturate(1.15)`, with no other `backdrop-filter:` declarations
+      in that file. In `dashboard.css`, allowed selectors are
+      `.dgrid .convo-shell > .agisland`,
+      `.dgrid .convo-shell > .agisland[data-mode="full"]`,
+      `.agisland[data-mode="full"].agp-has-run > .agcompact, .agisland[data-mode="full"]:not(.agp-has-run) > .agidle`,
+      `.agisland[data-mode="full"] > .agcompact, .agisland[data-mode="full"] > .agidle`,
+      `.agisland[data-mode="full"] > .agpop:not([hidden])`, `.agp-hd`, and
+      `.agfoot`.
+    - **Overview glass:** `.d-ov-scrim`, `.d-ov-panel`,
+      `.d-ov-panel[data-ov-gutter="side"]`, and `.d-ov-panel-bg` (stripped across
+      all files in the `usage-render-perf.test.js` loop).
+    - **Scenery glass (`248ac93332`):** the grouped rule
+      `.gal-plus[data-scenery] .gl-dock, .gal-plus[data-scenery] .gl-scenery-bar, .gal-plus[data-scenery].drop .gl-drop > span, .ws-scenery-plate`,
+      plus the matching pause/inactive/inert disable rule
+      (`.gal-plus[data-scenery-paused] .gl-dock, .gal-plus[data-scenery-paused] .gl-scenery-bar, .gal-plus:not([data-active]) .gl-dock, .gal-plus:not([data-active]) .gl-scenery-bar, .gal-plus[inert] .gl-dock, .gal-plus[inert] .gl-scenery-bar, :root[data-animation-paused] .gal-plus .gl-dock, :root[data-animation-paused] .gal-plus .gl-scenery-bar`
+      declaring `backdrop-filter: none; -webkit-backdrop-filter: none;`). Both
+      are stripped across all files in the loop.
+    - **Portal controls (`dashboard.css`):**
+      `.gal-plus[data-scenery-portal] > .gl-wrap > :is(.gl-dock, .gl-scenery-bar)`
+      is permitted only when setting `backdrop-filter: none;` /
+      `-webkit-backdrop-filter: none;` (disabling both filters).
+    - **Transient modal and drop scrims (`dashboard.css`):**
+      `.rail-drop-overlay` (strips only `blur(3px)` for `backdrop-filter` /
+      `-webkit-backdrop-filter`), `.lk-backdrop` (strips only `blur(2px)`), and
+      `.cq-back` (strips only `blur(2px)`).
+  - **Companion FAB guard (`css-layers.test.cjs`):** checks rules matching
+    `/\.ws-companion-narrow-entry\b/` across both
+    [`dashboard-companion.css`](../../agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion.css)
+    and
+    [`dashboard-companion-messenger-host.css`](../../agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-messenger-host.css)
+    (where `c2d7974a7e` moved the FAB rules), requiring an exact
+    `.ws-companion-narrow-entry` rule and forbidding `backdrop-filter:` on any
+    matching rule. Scoping the check to the FAB selector leaves the transient
+    `.ws-companion-recovery` pill in `dashboard-companion.css` (`blur(8px)`)
+    allowed.
+
 ## Storage Types
 
 Classify by how data grows and is read, not by owning feature.
