@@ -225,14 +225,18 @@ function active(side) {
     assert.equal(h.calls[0][2].x, x + (top ? BOX.x : 0));
     h.calls.length = 0;
   }
-  function cover(value) {
+  function cover(value, pending = 0) {
     h.frames();
     assert.deepEqual(h.calls, top ? [['cover', id, value]] :
       [['place', id, { x: 0, y: 0, w: 100, h: 50 }, value]]);
     h.calls.length = 0;
-    assert.equal(h.pending(), 0);
+    assert.equal(h.pending(), pending);
   }
   return { ...h, parent, anchor, win, id, move, moved, cover };
+}
+
+function keyframes(animationName, endTime) {
+  return { animationName, playState: 'running', effect: { getComputedTiming: () => ({ endTime }) } };
 }
 
 for (const side of ['top', 'owner']) {
@@ -268,6 +272,52 @@ for (const side of ['top', 'owner']) {
       h.moved(48);
       assert.equal(h.pending(), 0);
     }
+  });
+
+  test(side + ' a transparent xpeek rises over the card before animationend', () => {
+    const h = active(side), rise = keyframes('ibadge-rise', 140);
+    const edge = side === 'top' ? BOX.y + BOX.h : 50;
+    const pop = el({ className: 'xpeek', style: { opacity: '0' }, getAnimations: () => [rise],
+      box: { left: 20, right: 120, top: edge + 5, bottom: edge + 55 } });
+    h.change(pop, true);
+    h.frames();
+    assert.equal(h.calls.some(call => call.at(-1) === true), false);
+    h.calls.length = 0;
+    assert.equal(h.pending(), 1, 'already running when the overlay was attached');
+    pop.style.opacity = '0.5';
+    pop.box.top -= 10;
+    pop.box.bottom -= 10;
+    h.cover(true, 1);
+    rise.playState = 'finished';
+    pop.style.opacity = '1';
+    h.fireDoc('animationend', pop);
+    h.frames();
+    assert.equal(h.pending(), 0);
+    assert.equal(h.calls.some(call => call.at(-1) === false), false, 'still covered at rest');
+  });
+
+  test(side + ' ancestor keyframes track position through pause and cancellation', () => {
+    const h = active(side), slide = keyframes('slide', 200);
+    h.parent.getAnimations = () => [slide];
+    h.move(16); h.fireDoc('animationstart', h.parent);
+    h.moved(16);
+    h.move(32); h.moved(32);
+    slide.playState = 'paused';
+    h.move(48); h.moved(48);
+    assert.equal(h.pending(), 0, 'paused without an end event');
+    slide.playState = 'idle';
+    h.move(0); h.fireDoc('animationcancel', h.parent);
+    h.moved(0);
+    assert.equal(h.pending(), 0);
+  });
+
+  test(side + ' an infinite spinner cannot keep geometry running', () => {
+    const h = active(side), spin = keyframes('ws-step-rot', Infinity);
+    h.anchor.getAnimations = () => [spin];
+    h.fireDoc('animationstart', h.anchor);
+    h.frames();
+    assert.equal(h.pending(), 0);
+    assert.equal((h.docListeners.animationiteration || []).length, 0);
   });
 
   test(side + ' overlay insertion and removal change cover even without a resize', () => {
@@ -312,6 +362,7 @@ for (const side of ['top', 'owner']) {
     const h = active(side), other = el();
     h.mutate(other, 'style'); h.mutate(other); h.fireDoc('scroll', other);
     h.fireDoc('transitionstart', other);
+    for (const event of ['animationstart', 'animationend', 'animationcancel']) h.fireDoc(event, other);
     assert.equal(h.pending(), 0);
     h.frames();
     assert.deepEqual(h.calls, []);
@@ -320,7 +371,9 @@ for (const side of ['top', 'owner']) {
 
   test(side + ' hide cancels motion and observers, reveal remeasures, unload tears down', () => {
     const h = active(side);
-    h.move(10); h.fireWindow('resize');
+    const events = ['animationstart', 'animationend', 'animationcancel'];
+    assert.deepEqual(events.map(event => h.docListeners[event].length), [1, 1, 1]);
+    h.move(10); h.fireDoc('animationstart', h.parent);
     h.ctx.document.hidden = true;
     h.fireDoc('visibilitychange');
     assert.equal(h.pending(), 0);
@@ -328,6 +381,7 @@ for (const side of ['top', 'owner']) {
     assert.equal(h.ctx.wsDashboardScroll.size, 0);
     assert.deepEqual(h.calls, side === 'top' ? [['visible', h.id, false]] : [['place', h.id, null, false]]);
     h.calls.length = 0;
+    assert.deepEqual(events.map(event => h.docListeners[event].length), [0, 0, 0]);
     h.fireWindow('resize'); h.fireDoc('scroll'); h.mutate(h.parent);
     assert.equal(h.pending(), 0);
     h.ctx.document.hidden = false;

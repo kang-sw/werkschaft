@@ -37,9 +37,7 @@
 
 .wc-status { display: inline-grid; flex: none; width: 20px; height: 20px; place-items: center; color: var(--wb-muted-fg); }
 .wc-status[data-loading="true"] .li { display: none; }
-.wc-status[data-loading="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(transparent, var(--wb-primary)); mask: radial-gradient(transparent 46%, black 50%); animation: wc-loading .8s linear infinite; }
-@keyframes wc-loading { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .wc-status[data-loading="true"]::before { animation: none; } }
+.wc-status > .spin { width: 14px; height: 14px; color: var(--wb-primary); }
 
 .wc-context { position: fixed; z-index: calc(var(--z-modal, 70) + 1); width: max-content; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; scrollbar-width: thin; padding: 4px; border-radius: 10px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
 .wc-context, .wc-overflow { box-sizing: border-box; overscroll-behavior: contain; }

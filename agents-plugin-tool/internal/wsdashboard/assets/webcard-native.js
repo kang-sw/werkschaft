@@ -794,6 +794,7 @@
   function browserControls(o, v, badge, back, fwd, say, cancelNotice) {
     var c = v.c, zoom = c.zoom, a = o.actions, context = contextMenu(c, say);
     var panel = null, failedURL = "", retry, status = mk("span", "wc-status");
+    var spinner = mk("span", "spin");
     status.innerHTML = window.WsCards.icon("globe");
     badge.parentElement.insertBefore(status, badge);
     var bar = a && toolbar(o, c, badge, back, fwd, status);
@@ -856,8 +857,11 @@
       paint(v.loading);
     }
     function indicate() {
-      var on = String(!!(v.loading && c.visible));
-      if (status.getAttribute("data-loading") !== on) status.setAttribute("data-loading", on);
+      var on = !!(v.loading && c.visible);
+      if (status.getAttribute("data-loading") === String(on)) return;
+      status.setAttribute("data-loading", String(on));
+      if (on) status.appendChild(spinner);
+      else spinner.remove();
     }
     function place(box) {
       indicate();

@@ -1302,7 +1302,9 @@ const watching = h => menuListeners(h).concat((h.page.docListeners.pointerdown |
 test('one button reloads, stops and retries, and the globe turns into a spinner only for a page in view', () => {
   const n = native(), { reload } = n.c.w, status = n.find('wc-status');
   const shows = () => [reload.title, reload.getAttribute('aria-label'), status.getAttribute('data-loading')];
+  const spinning = () => !!status.querySelector('.spin');
   assert.match(status.innerHTML, /globe/);
+  assert.equal(spinning(), false);
   for (const [say, title, loading, op] of [
     [() => n.state({ loading: true }), 'js.web.native.stop', 'true', 'stop'],
     [() => n.state(), 'js.web.reload', 'false', 'reload'],
@@ -1311,6 +1313,7 @@ test('one button reloads, stops and retries, and the globe turns into a spinner 
   ]) {
     say();
     assert.deepEqual(shows(), [title, title, loading]);
+    assert.equal(spinning(), loading === 'true');
     click(reload);
     assert.deepEqual(n.sent(), [[op, n.id]]);
   }
@@ -1318,7 +1321,15 @@ test('one button reloads, stops and retries, and the globe turns into a spinner 
   n.slot.rects = [];
   n.t.resize(n.slot);
   n.t.settle();
-  assert.equal(status.getAttribute('data-loading'), 'false', 'nothing spins out of view');
+  assert.equal(status.getAttribute('data-loading'), 'false');
+  assert.equal(spinning(), false, 'nothing spins out of view');
+  n.slot.rects = [1];
+  n.t.resize(n.slot);
+  n.t.settle();
+  assert.equal(spinning(), true, 'still loading when it comes back into view');
+  n.state();
+  assert.equal(spinning(), false);
+  assert.match(status.innerHTML, /globe/);
   assert.equal(n.t.images.length, 0, 'no icon is fetched for the page');
 });
 

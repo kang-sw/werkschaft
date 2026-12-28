@@ -55,11 +55,14 @@
       });
       var next = new Set(nodes), moving = false;
       next.forEach(function (el) {
-        // A detach can swallow transitionend. Sample actual transitions
-        // on attachment or a transition event, never on ordinary scroll.
+        // A detach can swallow end events. Check actual motion on attachment
+        // and motion events, then only while a finite effect is running.
         if (moving || (!checkMotion && targets.has(el))) return;
         moving = el.getAnimations().some(function (a) {
-          return a.transitionProperty && a.playState === "running" && !a.pending;
+          if (a.playState !== "running" || a.pending || a.playbackRate === 0) return false;
+          // A rising .xpeek can first measure transparent. Recheck it as it
+          // moves, without following infinite indicators like .spin.
+          return a.transitionProperty || (a.animationName && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime));
         });
       });
       checkMotion = moving;
@@ -108,14 +111,15 @@
       "data-active", "data-gal-away", "data-gal-pull", "data-rail-collapsed", "data-docked", "data-pincol",
       "data-gal", "data-tab", "data-overview-preview", "data-stage-fill", "data-fscrolled", "data-mode"
     ] });
-    function transition(event) {
+    function motion(event) {
       if (!affected(event.target)) return;
       checkMotion = true;
       schedule();
     }
     function scroll(target) { if (target === doc || targets.has(target)) schedule(); }
-    var events = ["transitionrun", "transitionstart", "transitionend", "transitioncancel", "toggle"];
-    events.forEach(function (name) { doc.addEventListener(name, transition, true); });
+    var events = ["transitionrun", "transitionstart", "transitionend", "transitioncancel",
+      "animationstart", "animationend", "animationcancel", "toggle"];
+    events.forEach(function (name) { doc.addEventListener(name, motion, true); });
     window.wsDashboardScroll.add(scroll);
     window.addEventListener("resize", schedule);
     return {
@@ -125,7 +129,7 @@
         window.wsLayoutScheduler.cancelOwner(client);
         resize.disconnect();
         mutations.disconnect();
-        events.forEach(function (name) { doc.removeEventListener(name, transition, true); });
+        events.forEach(function (name) { doc.removeEventListener(name, motion, true); });
         window.wsDashboardScroll.delete(scroll);
         window.removeEventListener("resize", schedule);
       }
