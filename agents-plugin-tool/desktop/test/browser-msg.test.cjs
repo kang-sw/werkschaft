@@ -2,7 +2,7 @@
 // Ports of desktop/src/browser/{msg,batch,pool}.rs tests.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseRequest, MAX_ID, MAX_MESSAGE } = require('../electron/browser-msg.cjs');
+const { parseRequest, MAX_ID, MAX_MESSAGE, PAGE_ZOOM } = require('../electron/browser-msg.cjs');
 const { MAX_URL } = require('../electron/browser-guard.cjs');
 const { coalesce, visibilityChange, Pool, Slot, MAX_LIVE } = require('../electron/browser-batch.cjs');
 
@@ -71,6 +71,61 @@ test('malformed, unknown or oversized messages are dropped', () => {
   assert.equal(parseRequest('close', cyclic).reason, 'shape');
   const hostile = Object.defineProperty({ id: 'c1' }, 'boom', { enumerable: true, get() { throw new Error('x'); } });
   assert.equal(parseRequest('close', hostile).request, undefined, 'never throws');
+});
+
+test('browser.v2 operations parse to exactly their declared fields', () => {
+  const open = { op: 'open', id: 'c1', url: 'https://example.com/', bounds: B(), visible: true };
+  const cardKey = 'k'.repeat(MAX_ID);
+  for (const msg of [
+    { ...open, cardKey },
+    { ...open, cardKey, covered: true },
+    { op: 'setCover', id: 'c1', covered: false },
+    { op: 'snapshotReady', id: 'c1', gen: 1 },
+    { op: 'snapshotReady', id: 'c1', gen: Number.MAX_SAFE_INTEGER },
+    ...PAGE_ZOOM.map((zoomPercent) => ({ op: 'setPageZoom', id: 'c1', zoomPercent })),
+    { op: 'resetPageZoom', id: 'c1' }, { op: 'stop', id: 'c1' }, { op: 'hardReload', id: 'c1' },
+    ...['copy', 'cut', 'paste', 'focus'].map((action) => ({ op: 'edit', id: 'c1', action })),
+    { op: 'openExternal', id: 'c1', url: 'https://example.com/' },
+    { op: 'discard', cardKey },
+  ]) {
+    const r = parse(msg);
+    assert.deepEqual(r, msg);
+    assert.ok(Object.isFrozen(r), msg.op);
+  }
+});
+
+test('malformed browser.v2 messages are dropped', () => {
+  const open = { op: 'open', id: 'c1', url: 'https://example.com/', bounds: B() };
+  const longKey = 'k'.repeat(MAX_ID + 1);
+  const longUrl = `https://example.com/${'a'.repeat(MAX_URL)}`;
+  for (const [msg, reason] of [
+    [{ ...open, covered: false }, 'covered'],
+    [{ ...open, cardKey: 'k', covered: 1 }, 'covered'],
+    [{ ...open, cardKey: '' }, 'cardKey'],
+    [{ ...open, cardKey: longKey }, 'cardKey'],
+    [{ ...open, cardKey: 'a:b' }, 'cardKey'],
+    [{ ...open, cardKey: undefined }, 'cardKey'],
+    [{ op: 'navigate', id: 'c1', url: 'https://example.com/', cardKey: 'k' }, 'field'],
+    [{ op: 'setCover', id: 'c1' }, 'missing'],
+    [{ op: 'setCover', id: 'c1', covered: 'yes' }, 'covered'],
+    [{ op: 'snapshotReady', id: 'c1' }, 'missing'],
+    ...[0, -1, 1.5, '1', null, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]
+      .map((gen) => [{ op: 'snapshotReady', id: 'c1', gen }, 'gen']),
+    ...[0, 24, 101, 501, '100', null].map((zoomPercent) => [{ op: 'setPageZoom', id: 'c1', zoomPercent }, 'zoomPercent']),
+    [{ op: 'resetPageZoom', id: 'c1', zoomPercent: 100 }, 'field'],
+    [{ op: 'stop', id: 'a b' }, 'id'],
+    [{ op: 'hardReload' }, 'missing'],
+    [{ op: 'edit', id: 'c1', action: 'selectAll' }, 'action'],
+    [{ op: 'edit', id: 'c1' }, 'missing'],
+    [{ op: 'openExternal', id: 'c1' }, 'missing'],
+    [{ op: 'openExternal', id: 'c1', url: longUrl }, 'url'],
+    [{ op: 'openExternal', id: 'c1', url: 5 }, 'url'],
+    [{ op: 'discard' }, 'missing'],
+    [{ op: 'discard', cardKey: 'k', id: 'c1' }, 'field'],
+    [{ op: 'discard', cardKey: longKey }, 'cardKey'],
+  ]) {
+    assert.deepEqual(parseRequest(msg.op, msg), { reason }, JSON.stringify(msg).slice(0, 90));
+  }
 });
 
 // --- batch.rs -------------------------------------------------------------
