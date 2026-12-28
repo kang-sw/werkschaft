@@ -943,6 +943,42 @@ test('framed gallery weather unsubscribes while the shell pauses scenery and res
   ui.destroy(); assert.equal(live.size,0); delete global.localStorage;
 });
 
+test('framed gallery replays local weather after a pause when the feed delivers nothing',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], live=new Set();
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:k=>k==='ws.gallery.sceneryCity.v1'?'reykjavik':null,setItem(){}};
+  // A remote viewer: subscriptions never deliver.
+  global.window.WsWeatherFeed={subscribe(fn){live.add(fn); return ()=>live.delete(fn);}};
+  let receive, resync;
+  global.window.WsShellBridgeScenery={attach:(slot,r,a,s)=>{receive=r; resync=s; return {send:(...v)=>sends.push(v),drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const weather=()=>sends.filter(s=>s[0]==='weather').map(s=>s[1].weather);
+  const flush=()=>global.window.wsLayoutScheduler.flush();
+  const state={state:'ready',ready:true,contextLost:false,portalOwner:'board-gallery'};
+  const pause=yielded=>{receive({...state,yielded}); flush();};
+  host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click(); flush();
+  assert.equal(weather().length,1);
+  pause(false); assert.equal(weather().length,1,'an unchanged sync does not re-apply');
+
+  sends.length=0; pause(true); assert.equal(weather().length,0,'nothing is applied while paused');
+  pause(false); assert.equal(weather().length,1,'closing the overlay replays the local weather');
+  assert.equal(weather()[0].utcOffsetMin,0);
+
+  pause(true); sends.length=0;
+  root.setAttribute('data-rid','r2'); resync(); flush();
+  assert.equal(sends.find(s=>s[0]==='presentation')[1].rid,'r2');
+  assert.equal(weather().length,0,'a paused resync applies nothing');
+  pause(false); assert.equal(weather().length,1,'the switched session gets the local weather on release');
+  assert.equal(live.size,1);
+  ui.destroy(); delete global.localStorage;
+});
+
 test('framed city badge follows shell actions, persists city and weather and sends localized gallery weather',()=>{
   const L=load(), host=new El('div'), root=new El('html'), sends=[], store={};
   root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
