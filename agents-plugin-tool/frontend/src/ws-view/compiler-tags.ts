@@ -246,7 +246,7 @@ function compileEditorialTag(rt: CompilerRuntime, tag: string, el: Element): Com
     deepClip.className = "wsv-deep-clip";
     let deepBody = doc.createElement("div");
     deepBody.className = "wsv-deep-body";
-    rt.compileChildren(el, deepBody);
+    rt.compileChildren(el, deepBody, "prose");
     deepClip.appendChild(deepBody);
     deepPanel.appendChild(deepClip);
     rail.appendChild(deepPanel);
@@ -301,7 +301,7 @@ function compileLayoutTag(rt: CompilerRuntime, tag: string, el: Element): Compil
     let fBody = doc.createElement("div");
     fBody.className = "wsv-figure-body";
     rt.svgContextDepth++;
-    rt.compileChildren(el, fBody);
+    rt.compileChildren(el, fBody, "figure");
     rt.svgContextDepth--;
     fig.appendChild(fBody);
     let figCaption = el.getAttribute("caption");
@@ -436,7 +436,7 @@ function compileInteractiveTag(rt: CompilerRuntime, tag: string, el: Element): C
         panel.setAttribute("role", "tabpanel");
         panel.setAttribute("aria-labelledby", tabId);
         btn.setAttribute("aria-controls", panelId);
-        rt.compileChildren(tabSrc, panel);
+        rt.compileChildren(tabSrc, panel, "prose");
         wrap.appendChild(panel);
         inlinePanels.push(panel);
       }
@@ -484,7 +484,7 @@ function compileInteractiveTag(rt: CompilerRuntime, tag: string, el: Element): C
       card.appendChild(head);
     }
     let body = doc.createElement("div"); body.className = "wsv-card-body";
-    rt.compileChildren(el, body);
+    rt.compileChildren(el, body, "prose");
     if (body.childNodes.length) card.appendChild(body);
     return card;
   }
@@ -525,7 +525,7 @@ function compileInteractiveTag(rt: CompilerRuntime, tag: string, el: Element): C
   if (tag === "v:when") {
     let expr = el.getAttribute("expr") || "";
     let w = doc.createElement("div"); w.className = "wsv-when";
-    rt.compileChildren(el, w);
+    rt.compileChildren(el, w, "prose");
     watchers.push(function () { w.hidden = !evalExpr(expr, state); });
     return w;
   }
@@ -536,7 +536,7 @@ function compileInteractiveTag(rt: CompilerRuntime, tag: string, el: Element): C
     let inner = doc.createElement("div"); inner.className = "wsv-drawer-inner";
     let dt = null;
     if (el.getAttribute("title")) { dt = doc.createElement("div"); dt.className = "wsv-drawer-title"; dt.textContent = el.getAttribute("title"); inner.appendChild(dt); }
-    rt.compileChildren(el, inner); clip.appendChild(inner); dr.appendChild(clip);
+    rt.compileChildren(el, inner, "prose"); clip.appendChild(inner); dr.appendChild(clip);
     watchers.push(function () { dr.setAttribute("data-ws-open", evalExpr(drExpr, state) ? "true" : "false"); });
     dr.addEventListener("transitionend", function (ev) {
       if (ev.target === dr && global.wbPanelDiff && global.wbPanelDiff.relayout) {

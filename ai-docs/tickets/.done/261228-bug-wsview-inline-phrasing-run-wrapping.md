@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: d98c5959cb3a2927
 sage-review-completeness-reviewed: d98c5959cb3a2927
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Fix `<ws:view>` Inline Phrasing-Run Splitting in Column-Flex Prose Containers
@@ -108,6 +109,15 @@ Verified root cause (`develop@460a7bc3ffa2`):
   9. `(10051)`: in a `<v:figure>`, direct `<img>` and `<svg>` elements stay direct children of `.wsv-figure-body` while a neighbouring prose run is wrapped.
 - Add a targeted browser layout assertion (in `agents-plugin-tool/internal/wswhiteboard/testdata/ws-view.browser.cjs` or targeted `-tags browser -run` test) confirming `<ws:wref>` inside a `<v:compare><v:card>` shares the same line bounding-box vertical center as adjacent text and renders at intrinsic label width (not stretched to `24ch` / full card width), for both inline-only and mixed inline+block cards.
 - Check visually a card with several triggers and one with several badges, in dark and light themes.
+
+### Result (f66482dc61) - 2026-12-28
+
+- The compiler groups sanitized inline runs in the eight prose hosts. It preserves single spaces between inline siblings, keeps blocks and figure images direct, anchors popovers to the preceding element and places deleted snapshots beside the generated paragraph. The three remote-chat workaround rules were removed. Layout hosts, the view root and the two Mermaid node bodies retain their prior behavior.
+- Wrapped triggers and badges touched vertically in the first Chromium captures. A margin scoped to direct controls in generated paragraphs separated them in both final themes. This is a T0 change to compiled DOM and styling only.
+- On `wsl-build`, the frontend build produced 107 bundles. Package generation and `--check` passed. The focused compiler and chat suites passed 47/47. `npm run --prefix frontend verify` passed with 8,819 passes, 5 skips and no warnings. The remote checkout needed `site/remote` and the midwater mockup fixtures for the full suite.
+- Untagged Go checks passed for `wswhiteboard` (3,586 passes, 6 skips, including CSS and asset checks among the passes) and `frontendcontract` (213 passes). Both wait ratchets, Windows static guards and Linux and Windows `go vet ./...` passed with no baseline changes.
+- Headless `TestWSViewBrowser` passed with zero skips on ANGLE D3D12 (NVIDIA GeForce RTX 5080). In both themes the inline and mixed cards each measured 53.86 px for both actual and intrinsic chip width, with a 1.45 px center offset from neighboring text. The existing Mermaid fixtures logged 15 unresolved-target warnings. Each remote job emitted one SSH transport warning.
+- Four independent large read-only reviews of `fe417c187b..f66482dc61` recorded clean receipts with zero Critical or Important findings. Optional follow-ups are to consolidate the editorial append branches and add assertions for control spacing and fragment-to-popover anchoring.
 
 ## Verification
 
