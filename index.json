@@ -689,7 +689,14 @@
       "registered_at": "2026-12-28T05:39:29Z"
     },
     "261228-feat-home-in-app-streaming-intro-video": {
-      "registered_at": "2026-12-28T12:58:58Z"
+      "registered_at": "2026-12-28T12:58:58Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T14:00:02Z"
+      }
     },
     "261228-feat-http-auth-generic-interactive-oauth2": {
       "registered_at": "2026-12-28T12:59:11Z",
