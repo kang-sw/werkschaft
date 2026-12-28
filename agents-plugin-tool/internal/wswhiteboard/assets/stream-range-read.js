@@ -588,7 +588,7 @@
     if (label) {
       var rangeNode = fold.ownerDocument.createElement('span');
       rangeNode.className = 'wb-range-at';
-      if (n && isFinite(first.at) && first.at > 0 && isFinite(last.at) && last.at > 0 && first.stamp && last.stamp) {
+      if (first && isFinite(first.at) && first.at > 0 && isFinite(last.at) && last.at > 0 && first.stamp && last.stamp) {
         rangeNode.setAttribute('data-from-at', first.at);
         rangeNode.setAttribute('data-to-at', last.at);
         rangeNode.title = first.stamp + ' – ' + (first.stamp.slice(0, 10) === last.stamp.slice(0, 10) ? last.stamp.slice(11) : last.stamp);
