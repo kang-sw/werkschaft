@@ -691,7 +691,14 @@
       "registered_at": "2026-12-28T01:10:33Z"
     },
     "261228-chore-scenery-remove-unused-earth-code": {
-      "registered_at": "2026-12-28T12:33:14Z"
+      "registered_at": "2026-12-28T12:33:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T12:45:39Z"
+      }
     },
     "261228-feat-companion-werkschaft-self-knowledge-and-product-guide": {
       "registered_at": "2026-12-28T12:23:56Z"
