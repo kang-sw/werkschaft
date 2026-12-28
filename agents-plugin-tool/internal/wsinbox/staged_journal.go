@@ -3,7 +3,7 @@
 //
 //	staged-pending/<entry-id>.json           claimed, not yet delivered
 //	staged-pending/accepted/<entry-id>.json  the harness accepted the input
-//	staged-pending/off-fence.json            latest settled OFF of each topic
+//	staged-pending/fence.json                what was settled last for each topic
 //
 // Accept renames a marker and Discard removes it under its first name, so of
 // the two exactly one wins without a lock, as with every other entry claim in
@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,17 +28,25 @@ import (
 )
 
 const (
-	// maxStagedFences bounds the topics off-fence.json names one by one.
+	// maxStagedFences bounds the topics fence.json names one by one, and
+	// maxStagedTried the unsuccessful ONs it lists for each.
 	maxStagedFences = 256
+	maxStagedTried  = 8
 	// stagedListingLease is how long HasStagedActions trusts a listing no
 	// write in this process has touched.
 	stagedListingLease = 5 * time.Second
+
+	// Reason codes of the ONs a replay refuses by itself. The second is the
+	// code of the board's own store errors: an earlier replay already tried the
+	// ON, and no success is on record.
+	stagedSuperseded  = "superseded"
+	stagedUnconfirmed = "store"
 )
 
 func stagedPreparedDir(dir string) string { return filepath.Join(dir, "staged-pending") }
 func stagedAcceptedDir(dir string) string { return filepath.Join(stagedPreparedDir(dir), "accepted") }
 func stagedFencePath(dir string) string {
-	return filepath.Join(stagedPreparedDir(dir), "off-fence.json")
+	return filepath.Join(stagedPreparedDir(dir), "fence.json")
 }
 
 // PrepareStagedActions durably stores one marker for each claimed record that
@@ -208,48 +215,128 @@ type stagedMarker struct {
 	malformed bool
 }
 
-// stagedFence remembers the latest settled OFF of each topic after its marker
-// is gone. An older ON can still be delivered later, from the follow-up queue
-// or by a retried send, and must not undo it.
+// stagedFence remembers, after the markers are gone, what was settled for each
+// topic. An older ON can still be delivered later, from the follow-up queue or
+// by a retried send, and must neither undo a newer OFF nor replace the quote
+// of a newer ON. An entry delivered twice must not have its ON applied again.
+// The fence never holds back an OFF.
 type stagedFence struct {
-	// Off holds entry IDs by stagedKey.
-	Off map[string]string `json:"off,omitempty"`
-	// Floor stands in for every fence no longer named: it refuses each ON of
-	// an older entry, whatever its topic.
+	// Topics is keyed by stagedKey.
+	Topics map[string]topicFence `json:"topics,omitempty"`
+	// Floor stands in for every topic no longer named: it refuses each ON of
+	// this entry and older ones, whatever its topic.
 	Floor string `json:"floor,omitempty"`
+}
+
+// topicFence holds entry IDs.
+type topicFence struct {
+	// At is the newest settled OFF or successful ON.
+	At string `json:"at,omitempty"`
+	// Tried lists, oldest first, the ONs newer than At that were handed to the
+	// board without a recorded success. They refuse only themselves: an ON that
+	// failed supersedes nothing.
+	Tried []string `json:"tried,omitempty"`
+}
+
+func (t topicFence) newest() string {
+	if n := len(t.Tried); n > 0 {
+		return t.Tried[n-1]
+	}
+	return t.At
 }
 
 func stagedKey(a StagedAction) string { return a.Kind + " " + a.Topic }
 
-func (f *stagedFence) refuses(a StagedAction, id string) bool {
-	return *a.On && id < max(f.Floor, f.Off[stagedKey(a)])
+// refuses reports whether a of entry id must not reach the board, and the
+// reason to report. The reason is empty for an ON that already succeeded.
+func (f *stagedFence) refuses(a StagedAction, id string) (reason string, refused bool) {
+	t := f.Topics[stagedKey(a)]
+	switch {
+	case !*a.On:
+		return "", false
+	case id <= f.Floor || id < t.At:
+		return stagedSuperseded, true
+	case id == t.At:
+		return "", true
+	case slices.Contains(t.Tried, id):
+		return stagedUnconfirmed, true
+	}
+	return "", false
 }
 
-func (f *stagedFence) raise(key, id string) bool {
-	if id <= max(f.Floor, f.Off[key]) {
+// settle records a settled OFF or a successful ON and reports whether that
+// changed the fence.
+func (f *stagedFence) settle(key, id string) bool {
+	t := f.Topics[key]
+	if id <= max(f.Floor, t.At) {
 		return false
 	}
-	if f.Off == nil {
-		f.Off = map[string]string{}
-	}
-	f.Off[key] = id
-	if len(f.Off) > maxStagedFences {
-		oldest := key
-		for k, v := range f.Off {
-			if v < f.Off[oldest] {
-				oldest = k
-			}
-		}
-		f.Floor = max(f.Floor, f.Off[oldest])
-		delete(f.Off, oldest)
-	}
+	t.At = id
+	t.Tried = slices.DeleteFunc(t.Tried, func(tried string) bool { return tried <= id })
+	f.put(key, t)
 	return true
+}
+
+// try records an ON the board is about to get.
+func (f *stagedFence) try(key, id string) {
+	if id <= f.Floor {
+		return
+	}
+	t := f.Topics[key]
+	t.Tried = append(t.Tried, id)
+	slices.Sort(t.Tried)
+	if len(t.Tried) > maxStagedTried {
+		t.At, t.Tried = t.Tried[0], t.Tried[1:]
+	}
+	f.put(key, t)
+}
+
+func (f *stagedFence) put(key string, t topicFence) {
+	if f.Topics == nil {
+		f.Topics = map[string]topicFence{}
+	}
+	f.Topics[key] = t
+	if len(f.Topics) <= maxStagedFences {
+		return
+	}
+	oldest := key
+	for k, v := range f.Topics {
+		if v.newest() < f.Topics[oldest].newest() {
+			oldest = k
+		}
+	}
+	f.Floor = max(f.Floor, f.Topics[oldest].newest())
+	delete(f.Topics, oldest)
 }
 
 type stagedReplay struct {
 	dir   string
 	fence stagedFence
 	dirty bool // fence differs from its file
+}
+
+func (r *stagedReplay) flushFence() error {
+	if !r.dirty {
+		return nil
+	}
+	if err := writeStagedFile(r.dir, stagedFencePath(r.dir), r.fence); err != nil {
+		return err
+	}
+	r.dirty = false
+	return nil
+}
+
+// begin durably records the ONs of run before the board gets them. Recorded
+// only afterwards, an ON that failed could be tried again, and enable the
+// topic after the user was told it did not, whenever that write failed too.
+func (r *stagedReplay) begin(run StagedDelivery) error {
+	for _, a := range run.Actions {
+		if *a.On {
+			r.fence.try(stagedKey(a), run.EntryID)
+			r.dirty = true
+		}
+	}
+	return r.flushFence()
 }
 
 // ReplayStagedActions hands every accepted marker to apply, in entry order, and
@@ -262,21 +349,29 @@ type stagedReplay struct {
 // stays until it succeeds, fails for good, or a later action of its topic takes
 // over: an ON by succeeding, an OFF by succeeding or by waiting itself.
 //
-// An ON older than an accepted OFF of its topic is consumed without reaching
-// apply, even when that OFF was settled by an earlier replay.
+// Every accepted OFF reaches apply, even one older than an ON that already
+// succeeded. An ON is consumed without reaching apply, and reported as
+// "superseded", when it is older than an accepted OFF or a successful ON of its
+// topic, also one an earlier replay settled. An ON is handed over once: if a
+// crash or file error hid the result, the next replay reports it as "store"
+// instead of trying again.
+//
+// The result holds the failures apply returned and the refused ONs, by entry.
+// It is valid beside an error too. A later replay may report a failure again.
 //
 // After a file error or a failure that names no delivered action, nothing more
 // is settled, and only OFFs are still applied: a marker that cannot be read or
 // removed must neither delay a revocation nor let an ON through out of order.
-func ReplayStagedActions(dir string, apply func(StagedDelivery) []StagedActionFailure) error {
+func ReplayStagedActions(dir string, apply func(StagedDelivery) []StagedActionFailure) ([]StagedActionFailure, error) {
 	names, err := Names(stagedAcceptedDir(dir))
 	if err != nil || len(names) == 0 {
-		return err
+		return nil, err
 	}
 	r := &stagedReplay{dir: dir}
 	failed := r.readFence(Record{Name: names[len(names)-1]}.ID())
 	var markers []*stagedMarker
-	later := stagedFence{Off: maps.Clone(r.fence.Off), Floor: r.fence.Floor}
+	offs := map[string]string{} // newest accepted OFF by stagedKey
+	unreadable := ""            // newest malformed marker, which may have been an OFF
 	for _, name := range names {
 		m, err := readStagedMarker(filepath.Join(stagedAcceptedDir(dir), name), Record{Name: name}.ID())
 		if errors.Is(err, fs.ErrNotExist) {
@@ -287,27 +382,42 @@ func ReplayStagedActions(dir string, apply func(StagedDelivery) []StagedActionFa
 			continue
 		}
 		if m.malformed {
-			later.Floor = max(later.Floor, m.delivery.EntryID)
+			unreadable = max(unreadable, m.delivery.EntryID)
 		}
 		for _, a := range m.delivery.Actions {
 			if !*a.On {
-				later.raise(stagedKey(a), m.delivery.EntryID)
+				offs[stagedKey(a)] = max(offs[stagedKey(a)], m.delivery.EntryID)
 			}
 		}
 		markers = append(markers, m)
 	}
 
+	var failures []StagedActionFailure
 	var waiting []*stagedMarker // older markers that still hold a retrying OFF
 	for _, m := range markers {
 		run := m.delivery
 		run.Actions = slices.DeleteFunc(cloneStagedActions(m.delivery.Actions), func(a StagedAction) bool {
-			return later.refuses(a, run.EntryID) || *a.On && failed != nil
+			reason, refused := r.fence.refuses(a, run.EntryID)
+			if !refused && *a.On && run.EntryID < max(unreadable, offs[stagedKey(a)]) {
+				reason, refused = stagedSuperseded, true
+			}
+			if reason != "" {
+				failures = append(failures, StagedActionFailure{EntryID: run.EntryID, Topic: a.Topic, On: true, Reason: reason})
+			}
+			return refused || *a.On && failed != nil
 		})
+		if failed == nil {
+			if failed = r.begin(run); failed != nil {
+				run.Actions = slices.DeleteFunc(run.Actions, func(a StagedAction) bool { return *a.On })
+			}
+		}
 		var retry, replaces map[string]bool
 		if len(run.Actions) > 0 {
 			sent := run
 			sent.Actions = cloneStagedActions(run.Actions)
-			retry, replaces, err = stagedOutcome(run, apply(sent))
+			reported := apply(sent)
+			failures = append(failures, reported...)
+			retry, replaces, err = stagedOutcome(run, reported)
 			failed = errors.Join(failed, err)
 		}
 		if failed != nil {
@@ -324,11 +434,16 @@ func ReplayStagedActions(dir string, apply func(StagedDelivery) []StagedActionFa
 			continue
 		}
 		waiting = slices.DeleteFunc(waiting, func(old *stagedMarker) bool { return len(old.delivery.Actions) == 0 })
+		for _, a := range run.Actions {
+			if *a.On && replaces[stagedKey(a)] && r.fence.settle(stagedKey(a), run.EntryID) {
+				r.dirty = true
+			}
+		}
 		if failed = r.settle(m, func(a StagedAction) bool { return retry[stagedKey(a)] }); failed == nil && len(m.delivery.Actions) > 0 {
 			waiting = append(waiting, m)
 		}
 	}
-	return failed
+	return failures, failed
 }
 
 // stagedOutcome sorts the delivered actions by key: retry holds each OFF to
@@ -354,13 +469,14 @@ func stagedOutcome(d StagedDelivery, failures []StagedActionFailure) (retry, rep
 }
 
 // settle reduces a marker to the actions keep accepts, and removes its file
-// when none is left. Every OFF that leaves is fenced on disk first.
+// when none is left. Every OFF that leaves is fenced on disk first. An ON is
+// already in the fence, from begin and the caller.
 func (r *stagedReplay) settle(m *stagedMarker, keep func(StagedAction) bool) error {
 	var kept []StagedAction
 	for _, a := range m.delivery.Actions {
 		if keep(a) {
 			kept = append(kept, a)
-		} else if !*a.On && r.fence.raise(stagedKey(a), m.delivery.EntryID) {
+		} else if !*a.On && r.fence.settle(stagedKey(a), m.delivery.EntryID) {
 			r.dirty = true
 		}
 	}
@@ -371,11 +487,8 @@ func (r *stagedReplay) settle(m *stagedMarker, keep func(StagedAction) bool) err
 	if len(kept) > 0 && len(kept) == m.stored {
 		return nil
 	}
-	if r.dirty {
-		if err := writeStagedFile(r.dir, stagedFencePath(r.dir), r.fence); err != nil {
-			return err
-		}
-		r.dirty = false
+	if err := r.flushFence(); err != nil {
+		return err
 	}
 	if len(kept) > 0 {
 		next := m.delivery
@@ -396,7 +509,8 @@ func (r *stagedReplay) settle(m *stagedMarker, keep func(StagedAction) bool) err
 }
 
 // readFence loads the fence. One that does not parse is replaced by a floor at
-// newest, the newest accepted entry.
+// newest, the newest accepted entry: it no longer tells which of the accepted
+// ONs an earlier replay settled.
 func (r *stagedReplay) readFence(newest string) error {
 	raw, err := readFile(stagedFencePath(r.dir))
 	if errors.Is(err, fs.ErrNotExist) {
