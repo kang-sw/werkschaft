@@ -720,7 +720,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T13:20:45Z"
+        "touched_at": "2026-12-28T13:21:23Z",
+        "impl": {
+          "branch": "impl/develop/blame-goal-spout"
+        }
       }
     },
     "261228-feat-companion-werkschaft-self-knowledge-and-product-guide": {
