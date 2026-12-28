@@ -771,7 +771,14 @@
       "registered_at": "2026-12-28T12:58:58Z"
     },
     "261228-feat-http-auth-generic-interactive-oauth2": {
-      "registered_at": "2026-12-28T12:59:11Z"
+      "registered_at": "2026-12-28T12:59:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T13:45:20Z"
+      }
     },
     "261228-feat-site-tour-player-autohide-and-11-locale-cc": {
       "registered_at": "2026-12-28T12:26:46Z",
