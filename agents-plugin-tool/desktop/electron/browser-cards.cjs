@@ -23,6 +23,20 @@
 // webContents only when the window was focused before the hide (read first),
 // and never focuses the window itself (that activates the app on macOS).
 //
+// A card opened with a stable `cardKey` also speaks browser.v2; one opened
+// without it gets exactly the older behavior and state shapes, because its
+// dashboard cannot draw what replaces a hidden view. For a keyed card:
+//   - `covered` (an overlay of the dashboard stands over it) is temporary and
+//     apart from `visible`, so a covered card never idles. The view stays up
+//     until the slot has drawn a still of it (`snapshot`, answered by
+//     `snapshotReady`) or `COVER_TIMEOUT` passes.
+//   - `reveal` precedes every show and `shown` follows it once the view is up,
+//     so the slot keeps the still in between. `snapshot-cleared` drops a still
+//     whose page went away.
+//   - Every one of these events takes the next generation (`shown` repeats its
+//     reveal's), so the slot and main both ignore anything older.
+//   - The page zoom is the card's own (browser-zoom.cjs).
+//
 // Dropped from the Tauri port: the worker thread and main-thread dispatch
 // (Electron calls are main-thread and non-reentrant-safe), the settle timer
 // after history moves (Electron reports in-page navigations), the WebView2
@@ -32,6 +46,8 @@ const guard = require('./browser-guard.cjs');
 const crash = require('./crash-diagnostics.cjs');
 const { parseRequest } = require('./browser-msg.cjs');
 const { Slot, coalesce, visibilityChange, Pool } = require('./browser-batch.cjs');
+const { DEFAULT_ZOOM, zoomLevel, stepZoom, keyStep, WheelZoom, RetiredCards } = require('./browser-zoom.cjs');
+const { COVER_TIMEOUT, readPage, encodeJpeg, dataUrl } = require('./browser-snapshots.cjs');
 
 const PARTITION = 'persist:ws-browser';
 const MAX_TITLE = 200;
@@ -65,6 +81,8 @@ function slotOf(job) {
   if (r.op === 'setBounds') return Slot.bounds(r.id);
   if (r.op === 'setVisible') return Slot.visible(r.id, r.visible);
   if (r.op === 'open') return Slot.all();
+  // Names no live card, and moves none.
+  if (r.op === 'discard') return Slot.free();
   return Slot.fence(r.id);
 }
 
@@ -95,7 +113,7 @@ function toRectangle(rect) {
   };
 }
 
-/** Whether the dashboard wants the card on screen: shown, and sized. */
+/** Whether the dashboard wants the card on screen: shown, and sized. A cover does not count. */
 function asked(child) {
   return child.visible && usable(child.rect);
 }
@@ -151,6 +169,9 @@ class BrowserCards {
       : () => (this._dashboard && typeof this._dashboard.getURL === 'function' ? this._dashboard.getURL() : null);
     this._contentOffset = typeof o.contentOffset === 'function' ? o.contentOffset : () => ({ x: 0, y: 0 });
     this._pool = new Pool();
+    this._retired = new RetiredCards();
+    this._gen = 0;
+    this._built = 0;
     this._queue = [];
     this._epoch = 0;
     this._drainTimer = null;
@@ -190,23 +211,26 @@ class BrowserCards {
     try {
       this._epoch += 1;
       this._queue.length = 0;
-      let focused = null;
-      for (const [, child] of this._pool.drain()) {
-        // Read before the first close of a shown card.
-        if (child.shown === true && focused === null) focused = this._wasFocused();
-        this._retire(child, 'closed');
-      }
-      // Input returns to the dashboard once, and only if a shown card could have held it.
-      if (focused !== null) this._refocus(focused);
+      const children = this._pool.drain().map(([, child]) => child);
+      // Read before the first close; input returns to the dashboard once, and
+      // only if a shown card could have held it.
+      const focused = children.some((child) => child.shown === true && this._holdsFocus(child));
+      for (const child of children) this._retire(child, 'closed');
+      this._retired.clear();
+      this._refocus(focused);
       this._stopSweep();
     } catch (e) {
       this._log(`browser: closeAll failed: ${e && e.message}`);
     }
   }
 
-  /** Follows the dashboard's zoom factor for later placements (zoom.rs level; 1 = 100%). */
+  /**
+   * Follows the dashboard's zoom factor (zoom.rs level; 1 = 100%). Live cards
+   * move now: a slot whose CSS box did not change sends no new placement.
+   */
   setZoom(level) {
     this._zoom = Number.isFinite(level) && level > 0 ? level : null;
+    for (const [, child] of this._pool.entries()) this._move(child, child.bounds);
   }
 
   get _suppressed() { return this._suppressedReasons.size > 0; }
@@ -228,6 +252,46 @@ class BrowserCards {
       if (child.shown !== false) hidden = false;
     }
     return !suppress || hidden;
+  }
+
+  /**
+   * Starts reading every shown card's pixels, before this returns, for the
+   * window camera. One entry per card, bottom to top:
+   *   rect      its place from the dashboard view's top-left, in DIP
+   *   image     Promise of a NativeImage, or null when the read failed; it
+   *             never rejects, and the caller bounds the wait
+   *   fallback  the last still of the same page as a JPEG Buffer, or null
+   *   current() whether the card still shows the page that was read; ask before
+   *             using the image or the fallback
+   *   publish(image) puts the image (or, without a usable one, the last still)
+   *             in a keyed card's slot; call it right before suppressForCamera(true)
+   */
+  captureForCamera() {
+    const offset = this._offset();
+    return this._pool.entries()
+      .map(([, child]) => child)
+      .filter((child) => child.shown === true)
+      // Views join the window once, on top, so build order is paint order.
+      .sort((a, b) => a.order - b.order)
+      .map((child) => {
+        const at = toRectangle(child.rect);
+        const page = child.page;
+        const current = () => this._live(child) && child.page === page;
+        return {
+          rect: { x: at.x - offset.x, y: at.y - offset.y, width: at.width, height: at.height },
+          image: child.crashed ? Promise.resolve(null) : readPage(child.wc),
+          fallback: child.still,
+          current,
+          publish: (image) => {
+            if (child.key === null || !current()) return;
+            const jpeg = encodeJpeg(image) || child.still;
+            if (!jpeg) return;
+            this._still(child, jpeg);
+            // It also serves a cover that is waiting for its own still.
+            if (child.freeze) child.freeze.gen = child.gen;
+          },
+        };
+      });
   }
 
   /** Menu accelerators target the focused native view, including on macOS. */
@@ -302,6 +366,12 @@ class BrowserCards {
       case 'goForward':
       case 'reload': return this._step(r.id, r.op);
       case 'close': return this._close(r.id);
+      case 'setCover': return this._setCover(r.id, r.covered);
+      case 'snapshotReady': return this._snapshotReady(r.id, r.gen);
+      case 'setPageZoom': return this._setPageZoom(this._keyed(r.id), r.zoomPercent);
+      case 'resetPageZoom': return this._setPageZoom(this._keyed(r.id), DEFAULT_ZOOM);
+      case 'stop': return this._stop(r.id);
+      case 'discard': return this._retired.drop(r.cardKey);
       default: return undefined;
     }
   }
@@ -313,14 +383,19 @@ class BrowserCards {
     const parsed = guard.parse(r.url, this._pin());
     if (parsed.code) return this._say({ id, event: 'error', code: parsed.code });
     const href = parsed.url.href;
-    if (this._pool.contains(id)) {
+    const known = this._pool.peek(id);
+    if (known) {
       this._navigate(id, href);
+      // A view keeps the key it was built with; another card's cover is not its own.
+      if (known.key !== null && r.cardKey === known.key && r.covered !== undefined) known.covered = r.covered;
       this._setBounds(id, r.bounds);
       return this._setVisible(id, r.visible);
     }
     const ses = this._profile();
     if (!ses) return this._say({ id, event: 'error', code: 'profile_unavailable' });
     const rect = this._place(r.bounds);
+    const key = r.cardKey === undefined ? null : r.cardKey;
+    const kept = key === null ? undefined : this._retired.get(key);
     let child;
     try {
       const view = new this._View({ webPreferences: { ...WEB_PREFERENCES, session: ses } });
@@ -328,8 +403,24 @@ class BrowserCards {
         id, view, wc: view.webContents, url: href, title: '', loading: true,
         back: false, forward: false, rect, visible: r.visible, shown: null, idleSince: null,
         blockedNow: null, crashed: false, unresponsive: false,
+        bounds: r.bounds,
+        order: (this._built += 1),
+        // Counts the pages shown, so pixels read from one are never used for the next.
+        page: 0,
+        // browser.v2, all inert while key is null.
+        key,
+        covered: key !== null && r.covered === true,
+        zoomPercent: kept ? kept.zoomPercent : DEFAULT_ZOOM,
+        // The last generation told to the slot, and whether it holds a still.
+        gen: 0,
+        framed: false,
+        // The last still of this page (JPEG Buffer).
+        still: null,
+        // A cover waiting to hide the view: { gen, timer }, gen 0 before its still is sent.
+        freeze: null,
       };
       this._wire(child);
+      this._applyPageZoom(child);
       view.setBounds(toRectangle(rect));
       // Hidden until the first visibility is applied, so it never flashes.
       if (typeof view.setVisible === 'function') view.setVisible(false);
@@ -342,6 +433,7 @@ class BrowserCards {
     }
     // Built first: a failure left the pool, and its pages, as they were.
     const evicted = this._pool.insert(id, child);
+    if (key !== null) this._retired.drop(key);
     if (evicted) this._closeShown(evicted[1], 'evicted');
     this._applyVisibility(child);
     this._load(child, href);
@@ -357,14 +449,20 @@ class BrowserCards {
     child.unresponsive = false;
     child.url = href;
     child.loading = true;
+    this._pageGone(child);
     this._load(child, href);
     this._announce(child);
   }
 
   _setBounds(id, bounds) {
-    const rect = this._place(bounds);
     const child = this._pool.touch(id);
-    if (!child) return;
+    if (child) this._move(child, bounds);
+  }
+
+  /** Places the card at its slot's CSS box, under the dashboard's zoom of now. */
+  _move(child, bounds) {
+    const rect = this._place(bounds);
+    child.bounds = bounds;
     if (!sameRect(child.rect, rect)) {
       child.rect = rect;
       try {
@@ -383,8 +481,62 @@ class BrowserCards {
     // Only a card that was shown and now hides could have held input; the
     // window's focus is read before the hide.
     const hiding = child.shown === true && !asked(child);
-    const focused = hiding && this._wasFocused();
+    const focused = hiding && this._holdsFocus(child);
     if (this._applyVisibility(child) === false) this._refocus(focused);
+  }
+
+  /** The live card `id` names when it speaks browser.v2, without changing its place. */
+  _keyed(id) {
+    const child = this._pool.peek(id);
+    return child && child.key !== null ? child : undefined;
+  }
+
+  _live(child) {
+    return this._pool.peek(child.id) === child;
+  }
+
+  _setCover(id, covered) {
+    const child = this._keyed(id);
+    if (!child || child.covered === covered) return;
+    child.covered = covered;
+    // Usually hides later; a crashed page has no still to wait for.
+    const focused = child.shown === true && this._holdsFocus(child);
+    if (this._applyVisibility(child) === false) this._refocus(focused);
+  }
+
+  /** The slot has drawn a still: hide the view under it, if it is still the wanted one. */
+  _snapshotReady(id, gen) {
+    const child = this._keyed(id);
+    if (child && child.freeze && child.freeze.gen === gen && child.gen === gen) this._hideCovered(child);
+  }
+
+  _setPageZoom(child, percent) {
+    if (!child || child.crashed || child.zoomPercent === percent) return;
+    child.zoomPercent = percent;
+    this._applyPageZoom(child);
+    this._announce(child);
+  }
+
+  _stepPageZoom(child, step) {
+    this._setPageZoom(child, stepZoom(child.zoomPercent, step));
+  }
+
+  /** Puts the card's own zoom on its page, apart from every other card of the site. */
+  _applyPageZoom(child) {
+    if (child.key === null) return;
+    const wc = child.wc;
+    try {
+      if (typeof wc.getZoomMode !== 'function' || wc.getZoomMode() !== 'isolated') wc.setZoomMode('isolated');
+      const level = zoomLevel(child.zoomPercent);
+      if (typeof wc.getZoomLevel !== 'function' || Math.abs(wc.getZoomLevel() - level) > 0.001) wc.setZoomLevel(level);
+    } catch (e) {
+      this._log(`browser: page zoom failed: ${e && e.message}`);
+    }
+  }
+
+  _stop(id) {
+    const child = this._keyed(id);
+    if (child && !child.crashed) child.wc.stop();
   }
 
   _step(id, op) {
@@ -415,15 +567,20 @@ class BrowserCards {
   }
 
   _close(id) {
-    if (!this._pool.touch(id)) return;
-    this._closeShown(this._pool.remove(id), 'closed');
+    const child = this._pool.remove(id);
+    if (!child) {
+      // The user closed a card whose view was retired while the request came.
+      this._retired.dropId(id);
+      return;
+    }
+    this._closeShown(child, 'closed');
     if (!this._pool.size) this._stopSweep();
   }
 
   /** Retires one card, giving input back if it was shown and the window focused. */
   _closeShown(child, reason) {
     const wasShown = child.shown === true;
-    const focused = wasShown && this._wasFocused();
+    const focused = wasShown && this._holdsFocus(child);
     this._retire(child, reason);
     if (wasShown) this._refocus(focused);
   }
@@ -431,13 +588,53 @@ class BrowserCards {
   /**
    * Shows or hides the card as the dashboard asked, and starts or ends its
    * time off screen. The view is touched only when that changes; the shown
-   * state is recorded only once applied, so a failure is tried again.
+   * state is recorded only once applied, so a failure is tried again. A cover
+   * alone hides later, once the slot has its still (`_freeze`); every other
+   * reason hides now. Answers the change applied, or null.
    */
   _applyVisibility(child) {
     const want = asked(child);
     if (want) child.idleSince = null;
     else if (child.idleSince === null) child.idleSince = this._now();
-    const change = visibilityChange(child.shown, want && !this._suppressed);
+    if (want && !this._suppressed && !child.covered) return this._show(child);
+    if (!want) this._cancelFreeze(child);
+    else if (child.shown === true && !this._suppressed && !child.crashed) {
+      if (!child.freeze) {
+        this._freeze(child);
+        return null;
+      }
+      if (child.freeze.timer !== null) return null;
+    }
+    return this._hide(child);
+  }
+
+  _show(child) {
+    if (child.key === null) return this._setShown(child, true);
+    // A cover that ends before its hide tells the slot too: a still may be on its way there.
+    const cancelled = this._cancelFreeze(child);
+    if (child.shown === true && !cancelled && !child.framed) return null;
+    this._tellSlot(child, 'reveal');
+    const change = this._setShown(child, true);
+    if (child.shown === true) {
+      child.framed = false;
+      this._say({ id: child.id, event: 'shown', gen: child.gen });
+    }
+    return change;
+  }
+
+  _hide(child) {
+    const change = this._setShown(child, false);
+    const freeze = child.freeze;
+    if (freeze && child.shown === false) {
+      this._clearFreezeTimer(freeze);
+      // Without a still yet, the read already under way may fill the empty slot.
+      if (freeze.gen) child.freeze = null;
+    }
+    return change;
+  }
+
+  _setShown(child, want) {
+    const change = visibilityChange(child.shown, want);
     if (change === null) return null;
     try {
       child.view.setVisible(change);
@@ -449,18 +646,95 @@ class BrowserCards {
     return change;
   }
 
+  // --- covers ----------------------------------------------------------------
+
+  /** Reads a covered card's page, and hides its view once the slot drew it or time is up. */
+  _freeze(child) {
+    const freeze = { gen: 0, timer: null };
+    child.freeze = freeze;
+    freeze.timer = this._timers.setTimeout(() => {
+      freeze.timer = null;
+      if (child.freeze !== freeze) return;
+      // An older still of the same page beats an empty slot.
+      if (!child.framed && child.still) this._still(child, child.still);
+      this._hideCovered(child);
+    }, COVER_TIMEOUT);
+    readPage(child.wc).then((image) => {
+      if (child.freeze === freeze) this._frozen(child, freeze, image);
+    });
+  }
+
+  _frozen(child, freeze, image) {
+    const jpeg = encodeJpeg(image);
+    if (jpeg) this._still(child, jpeg);
+    else if (!child.framed && child.still) this._still(child, child.still);
+    if (child.shown === true && child.framed && freeze.timer !== null) {
+      freeze.gen = child.gen;
+      return;
+    }
+    // Hidden already, out of time, or nothing to wait for.
+    this._cancelFreeze(child);
+    if (child.shown === true) this._hideCovered(child);
+  }
+
+  /** Hides a covered card's view; input goes back only if that card held it. */
+  _hideCovered(child) {
+    const focused = child.shown === true && this._holdsFocus(child);
+    if (this._hide(child) === false) this._refocus(focused);
+  }
+
+  _cancelFreeze(child) {
+    const freeze = child.freeze;
+    if (!freeze) return false;
+    this._clearFreezeTimer(freeze);
+    child.freeze = null;
+    return true;
+  }
+
+  _clearFreezeTimer(freeze) {
+    if (freeze.timer !== null) this._timers.clearTimeout(freeze.timer);
+    freeze.timer = null;
+  }
+
+  /** Sends the slot a still of the card's page and keeps it as the last one. */
+  _still(child, jpeg) {
+    child.still = jpeg;
+    child.framed = true;
+    this._tellSlot(child, 'snapshot', { dataUrl: dataUrl(jpeg) });
+  }
+
+  _tellSlot(child, event, fields) {
+    this._gen += 1;
+    child.gen = this._gen;
+    this._say({ id: child.id, event, gen: child.gen, ...fields });
+  }
+
+  /** The page the card showed is going or gone: nothing read from it is used any more. */
+  _pageGone(child) {
+    child.page += 1;
+    if (child.key === null) return;
+    child.still = null;
+    this._cancelFreeze(child);
+    if (child.framed || child.covered) {
+      child.framed = false;
+      this._tellSlot(child, 'snapshot-cleared');
+    }
+    if (child.covered) this._hideCovered(child);
+  }
+
   // --- the card's page -----------------------------------------------------
 
   _wire(child) {
     const wc = child.wc;
     require('./companion-shortcut.cjs').attachCompanionShortcut(wc, this._dashboard);
-    const live = () => this._pool.peek(child.id) === child;
+    const live = () => this._live(child);
     const focusedLive = () => live() && !child.crashed && child.shown && typeof wc.isFocused === 'function' && wc.isFocused();
     require('./card-reload-shortcut.cjs').attachNativeCardReload(wc, {
       platform: this._platform,
       allowed: focusedLive,
     });
     this._onTraceInput?.(wc, focusedLive);
+    if (child.key !== null) this._wireZoom(child, focusedLive);
     if (this._attachLeaveGuard) {
       try { this._attachLeaveGuard(wc); } catch (e) { this._log(`browser: leave guard failed: ${e && e.message}`); }
     }
@@ -502,6 +776,7 @@ class BrowserCards {
       child.crashed = true;
       child.unresponsive = false;
       child.loading = false;
+      this._pageGone(child);
       this._incident('render-process-gone', child, crash.loss(details), true);
       this._say({ id: child.id, event: 'error', code: 'renderer-crashed' });
     });
@@ -522,17 +797,57 @@ class BrowserCards {
     };
     wc.on('did-start-loading', loading(true));
     wc.on('did-stop-loading', loading(false));
-    wc.on('did-navigate', () => live() && !child.crashed && this._refresh(child));
+    // Both ends of a navigation: pixels read between them are the old page's.
+    wc.on('did-start-navigation', (details, _url, inPlace, isMain) => {
+      const main = details && details.isMainFrame !== undefined ? details.isMainFrame : isMain;
+      const same = details && details.isSameDocument !== undefined ? details.isSameDocument : inPlace;
+      if (main && !same && live()) this._pageGone(child);
+    });
+    wc.on('did-navigate', () => {
+      if (!live() || child.crashed) return;
+      this._pageGone(child);
+      this._applyPageZoom(child);
+      this._refresh(child);
+    });
     wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
       if (isMainFrame !== false && live() && !child.crashed) this._refresh(child);
     });
     wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
-      if (isMainFrame !== false && code !== -3 && live() && !child.crashed) this._refresh(child);
+      if (isMainFrame === false || code === -3 || !live() || child.crashed) return;
+      // The engine's error page replaced the document without a did-navigate.
+      this._pageGone(child);
+      this._refresh(child);
     });
     wc.on('page-title-updated', (_event, title) => {
       if (!live() || child.crashed) return;
       child.title = guard.clip(typeof title === 'string' ? title : '', MAX_TITLE);
       this._refresh(child);
+    });
+  }
+
+  /**
+   * The zoom keys and Ctrl/Cmd+wheel of a card's own page. Cancelling the key
+   * here also keeps it from the menu accelerators, which zoom the dashboard.
+   */
+  _wireZoom(child, focused) {
+    const wc = child.wc;
+    const wheel = new WheelZoom(this._platform, this._now);
+    const reachable = () => this._live(child) && !child.crashed && child.shown === true;
+    wc.on('before-input-event', (event, input) => {
+      const step = keyStep(input, this._platform);
+      if (!step || !focused()) return;
+      event.preventDefault();
+      this._stepPageZoom(child, step);
+    });
+    wc.on('before-mouse-event', (event, input) => {
+      const zoom = reachable() ? wheel.mouse(input) : null;
+      if (!zoom) return;
+      event.preventDefault();
+      if (zoom.step) this._stepPageZoom(child, zoom.step);
+    });
+    wc.on('zoom-changed', (_event, direction) => {
+      const step = reachable() ? wheel.changed(direction) : null;
+      if (step) this._stepPageZoom(child, step);
     });
   }
 
@@ -600,11 +915,22 @@ class BrowserCards {
       loading: child.loading,
       canGoBack: child.back,
       canGoForward: child.forward,
+      ...(child.key === null ? {} : { zoomPercent: child.zoomPercent }),
     });
   }
 
-  /** Closes the card and tells its card; giving input back is the caller's. */
+  /**
+   * Closes the card and tells its card; giving input back is the caller's. A
+   * keyed card retired by the shell keeps its zoom for the next open; one the
+   * user closed keeps nothing.
+   */
   _retire(child, reason) {
+    this._cancelFreeze(child);
+    child.still = null;
+    if (child.key !== null) {
+      if (reason === 'closed') this._retired.drop(child.key);
+      else this._retired.put(child.key, { id: child.id, zoomPercent: child.zoomPercent });
+    }
     this._destroy(child);
     this._say({ id: child.id, event: 'closed', reason });
   }
@@ -669,14 +995,19 @@ class BrowserCards {
         zoom = 1;
       }
     }
-    let offset = { x: 0, y: 0 };
+    return place(bounds, zoom, this._offset());
+  }
+
+  /** Where the dashboard view starts in the window, in DIP. */
+  _offset() {
     try {
       const at = this._contentOffset();
       const x = Array.isArray(at) ? at[0] : at && at.x;
       const y = Array.isArray(at) ? at[1] : at && at.y;
-      offset = { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
-    } catch (e) { /* no offset */ }
-    return place(bounds, zoom, offset);
+      return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+    } catch (e) {
+      return { x: 0, y: 0 };
+    }
   }
 
   _gone() {
@@ -693,7 +1024,22 @@ class BrowserCards {
     }
   }
 
+  /**
+   * Whether hiding the card would take the keyboard from the window. A keyed
+   * card is asked itself, so hiding it never disturbs another card in use.
+   */
+  _holdsFocus(child) {
+    if (!this._wasFocused()) return false;
+    if (child.key === null || typeof child.wc.isFocused !== 'function') return true;
+    try {
+      return child.wc.isFocused() === true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /** Gives input back to the dashboard webContents, never focusing the window. */
+
   _refocus(focused) {
     if (!focused || this._gone()) return;
     try {
