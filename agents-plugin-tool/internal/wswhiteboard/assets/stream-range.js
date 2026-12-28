@@ -27,9 +27,15 @@
       var held = heldCopy(row, h);
       if (held) { arriveRow(row, held); return; }
       var key = row.getAttribute('data-row') || '';
-      var ids = rangeSystem(row) ? rowEntryIDs(row) : Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
+      var fold = rangeSystem(row), ids = fold ? rowEntryIDs(row) : Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
+      // An ask ahead of every entry in a fold has no owner to travel with.
+      // Only a fold that would fill this gap refuses it.
+      var orphan = !!fold && rangeEntries(fold).slice(0, 1).some(function (e) { return /^ask:/.test(e.getAttribute('data-entry')); });
       if (!ids.length) {
-        if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) { present.add(key); out.push(row); }
+        if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) {
+          if (orphan) { refused = 'orphan ask'; return; }
+          present.add(key); out.push(row);
+        }
         return;
       }
       // CreatedRows emits one numeric entry plus ask siblings for the same
@@ -46,6 +52,12 @@
       var keep = ids.filter(function (id) { return inside(id) || asks && /^ask:[1-9][0-9]*$/.test(id) && !present.has(id); });
       if (asks) ids = keep.slice();
       if (!keep.length) return;
+      if (orphan) { refused = 'orphan ask'; return; }
+      // A fold's ids name entries only, so held asks leave by node.
+      if (fold) rangeEntries(fold).forEach(function (e) {
+        var id = e.getAttribute('data-entry');
+        if (/^ask:/.test(id) && present.has(id)) e.remove();
+      });
       if (keep.length < ids.length) {
         var lo = ids.indexOf(keep[0]);
         if (!keep.every(function (id, i) { return ids[lo + i] === id; })) { refused = 'misplaced cut'; return; }
