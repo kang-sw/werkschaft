@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b28ebabec1122a51
 sage-review-completeness-reviewed: b28ebabec1122a51
 promoted: 2026-12-28
+completed: 2026-12-29
 ---
 
 # Fix Windows Portable Auto-Updater Helper Launch, Handshake, and Swap Safety
@@ -186,3 +187,30 @@ Grounded source boundaries:
 - Desktop test suite (`agents-plugin-tool/desktop` `npm test`, including real Windows spawn tests on ThinkPad).
 - If frontend/i18n files change: `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python3 scripts/generate-package-assets.py`, `go test -count=1 ./internal/wsi18n`.
 - ThinkPad Windows live packaged old-to-new portable update acceptance pass (default mode + `portable-data\` mode + unrelated user file survival + simulated failure notice visibility), with zero windowed Electron launched on the Home Mac.
+
+### Result (67fec4c1ca) - 2026-12-29
+
+The portable ZIP updater now validates recursive ownership before stopping the daemon, starts an attached PowerShell bootstrap and commits only after the matching helper is ready. The helper journals owned moves and preserves recovery instructions, unrelated files and uncertain backups. A connected daemon and ready dashboard must confirm the same attempt before cleanup. Portable transfers have the 1,800 s ceiling and unchanged 15 s idle watchdog. Explicit portable markers keep priority and legacy MSI detection requires a matching path.
+
+Three live findings changed the implementation. Electron omitted its direct Crashpad child from app metrics, so the pre-commit check verifies the exact parent, executable and leading Crashpad switch (337fde393a). The post-commit lock check still includes that child. A staged file missing at move time now fails before PowerShell can journal a null size (549342300e). The latest post-drain failure survives dashboard replacement until a user retries (0ffa4df642). Durable incidents still require dashboard acknowledgement. Native English and Korean reasons reuse the translated dashboard failure and download actions. The eleven locale tables match `develop` at `dce95fff05`.
+
+**Windows acceptance.** ThinkPad interactive session 1, Windows PowerShell 5.1.26100.10248, pinned Electron, disposable in-memory evaluation key pair and Windows-only signed manifests on `127.0.0.1:43137`. Each source came from a `COPYFILE_DISABLE=1` archive. The host verified both OIDs, the archives, the daemon binaries and metadata before packaging (`exec_thumb-bagginess-reseal`). Only the shell-revision salt differs in the disposable canary source. No production key or push was used.
+
+| Evaluation build | Source OID | Shell revision | Daemon SHA-256 | Portable ZIP SHA-256 |
+|---|---|---|---|---|
+| Installed 0.57.1-canary.1 | `584b8480b017190c19a7600952184d86d0860485` | `df774d577f85e359` | `90e373ca27727ec79ad71f6ee190902977c6725d69a0276702375add940892a1` | `4e7678f950170c19470e0e57db9e9e972bb988f148a2ae8203f03f59ca901b28` |
+| Offered 0.57.1 | `67fec4c1cacd680a755bbef8734b3a32bdd70b78` | `bd75262a860f5a61` | `dfb22226283201878867c2079896d818a0a037b2e2aecbb0524d53d3f7f5088e` | `ad1d4d49b929c5dcf9970d573273a1ed65de7dc4bff550f6ec69d2bd1e01a245` |
+
+Signed packaging and live checks passed (`exec_carry-deflation-hurry`, logs `exec_spending-designed-imperial`). All three metadata, manifest and ZIP request sets returned HTTP 200. The installed version and running daemon hash matched each build. The helper logged the recovery path before the first move. These are UTC times on 2026-12-28 from `helper.log` and `shell.log`.
+
+- Shared data, nonce `dcf2aaca33f7fd1f02962a666758e404`, helper 19916/134429463756555338. Update began 15:46:18, stable launched 15:46:24, dashboard healthy 15:46:29. Daemon 9596 became 16204.
+- Portable data, nonce `0699dbb73754d24c83a05d18a1d8391d`, helper 14776/134429464638254019. At 15:47:14 the installed-image Pi fixture (PID 10660) blocked commit. The dashboard showed its PID and the download action. Both processes remained alive. After the fixture exited, a separate process using `portable-data` survived retry. Update began 15:47:45, stable launched 15:47:51 and was healthy 15:47:56. Daemon 20052 became 11384.
+- Both successful updates matched ready, commit and health records on nonce, target, work, versions, PID and creation time. Previous files and staging were removed. User files at the root and under `resources`, `locales` and an unrelated `daemon` directory survived, as did the portable-data sentinel where applicable.
+- Explicit in-tree `WS_CACHE_HOME`, nonce `63f0428d572dc914435224721eb0259e`, helper 11820/134429465102031877. After matching ready and commit, the harness removed the final staged executable. The log recorded the missing file at 15:48:36 and restoration at 15:48:38. The helper relaunched the canary. Its next dashboard showed the failure and manual download action, with matching `failure.json`, retained recovery work and preserved user files. Canary daemon 5592 became 20004.
+- Confirmed removal of temporary folders, scheduled tasks, fixture processes and listeners on Windows and all three local archive folders (`exec_browsing-bash-cilantro`, `exec_unknowing-bobbed-icky`). Signing processes exited. The Home Mac ran headless checks only.
+
+**Verification.** The native Windows portable suite (`exec_amendable-pregnant-recite`) passed 73 of 74 tests, including all 12 Windows-only cases. File symlink creation needed privileges on Windows and passed on macOS. Desktop `npm test` on macOS (`exec_steam-arousal-grieving`) passed 1,598 of 1,614 with 16 skips. Frontend build produced 109 bundles (`exec_paternal-suds-impatient`). Frontend verify passed typecheck, 5,708 + 5,560 + 322 tests with six skips, `TestFrontendSourceContract` and `TestJSTestwaitRatchet`. Package asset generation and its check, `go test -count=1 ./internal/wsi18n`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, ticket verification and `git diff --check` passed. No new ratchet rows. Build and test warnings were zero except for two existing WiX ICE61 warnings from unchanged `installer/werkschaft.wxs:51` (one per package). The SSH client also reported one key-exchange warning per connection.
+
+**Compatibility.** T0 against v0.57.1, ledger Row 146 before Rows 147 and 149. Row 148 remains reserved and the next number is 150. Existing v0.57.1 and older portable installs require one manual ZIP replacement because their installed updater runs first. Without matching healthy confirmation and proven helper exit, a backup remains available for manual recovery.
+
+**Review.** Four independent read-only reviewers checked `dce95fff05258d98de465f59fbbed70f81c81d55..67fec4c1cacd680a755bbef8734b3a32bdd70b78` on `impl/develop/visa-used-tried`. Correctness, fit, tests and performance all passed at large tier with zero findings. All four same-daemon receipts matched this code commit. No review escalation was requested.
