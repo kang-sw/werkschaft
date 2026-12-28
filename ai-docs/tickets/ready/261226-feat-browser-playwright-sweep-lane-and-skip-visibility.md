@@ -1,6 +1,7 @@
 ---
 title: 브라우저·Playwright 로컬 스윕 전용 레인 신설, 스킵 가시화 및 GHA CI 단계적 도입
 related:
+  261228-chore-browser-ci-first-release-overlap-measurement: follow-up; (9929) first real release push overlap timing after Phase 3
   261214-epic-unified-ci-test-criteria-and-wait-ratchet: related only; wait-ratchet and flake burndown, separate from coverage gates
   261213-chore-wire-pure-node-dashboard-tests-into-verify: related only; overlapping test set, may retire Node-only wrappers that carry the browser tag
   261214-refactor-legacy-playwright-js-and-browser-subprocess-burndown: related only; owns browser subprocess timeout literals
