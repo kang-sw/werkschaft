@@ -182,6 +182,151 @@ test("any chapter opens from the TOC at any time and the user's pick wins over t
   assert.equal(qa(p, ".wob-toc-item[aria-current]").length, 1);
 });
 
+const introManifest = "/api/onboarding/intro/manifest";
+
+// Exercise the built player through the real controller. Keep the manifest
+// pending so each disposal can be observed at its AbortSignal.
+function introHome(overrides, search = "") {
+  const pending = [];
+  const p = page({
+    search,
+    files: ["workflow-mode-ui-classic.mjs", "onboarding-intro-classic.mjs", ...ONBOARDING_FILES],
+    build(doc, win) {
+      win.AbortController = AbortController;
+      const create = doc.createElement.bind(doc);
+      doc.createElement = (tag) => {
+        const node = create(tag);
+        node.append = (...children) => children.forEach((child) => node.appendChild(child));
+        node.replaceChildren = (...children) => { node.textContent = ""; node.append(...children); };
+        return node;
+      };
+      doc.body.appendChild(h(doc, "main#grid.dgrid", [landing(doc)]));
+    },
+    routes: routes({
+      [introManifest]: (_url, opts) => new Promise((resolve) => pending.push({ signal: opts.signal, resolve })),
+      ...overrides
+    })
+  });
+  return { p, pending };
+}
+
+test("Intro wins over late Home initialization, stays unnumbered and starts setup at step one", async () => {
+  let finish;
+  const { p, pending } = introHome({
+    "GET /api/config/snapshot": () => new Promise((resolve) => { finish = resolve; })
+  }, "?onboarding=1");
+  assert.equal(chapter(p), "harness");
+  assert.equal(reads(p, introManifest), 0);
+  const intro = q(p, ".wob-toc-intro");
+  assert.equal(intro.shownInTree(), true);
+  assert.equal(intro.nextSibling, q(p, ".wob-toc-groups"));
+  assert.equal(intro.hasAttribute("data-chapter"), false);
+  intro.click();
+  const loading = q(p, ".wob-body .wob-intro-loading");
+  assert.ok(loading);
+  intro.click();
+  assert.equal(pending.length, 1);
+  finish({ ...snap(), modes: [{ id: "wsflow" }], global_workflow_mode: { source_scope: "builtin" } });
+  await flush();
+  assert.equal(q(p, ".wob-intro-loading"), loading);
+  assert.equal(q(p, ".wob[data-intro]").getAttribute("data-view"), "hub");
+  assert.equal(chapter(p), null);
+  assert.equal(intro.getAttribute("aria-current"), "page");
+  assert.equal(qa(p, ".wob-toc-item[aria-current]").length, 0);
+  assert.deepEqual(qa(p, ".wob-toc-item").map((b) => b.getAttribute("data-chapter")), CHAPTER_IDS);
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.intro.crumb");
+  assert.equal(q(p, ".wob-foot").hidden, true);
+  assert.equal(q(p, ".wob-intro-note").shownInTree(), true);
+  q(p, ".wob-intro-foot .wob-primary").click();
+  assert.equal(chapter(p), "harness");
+  assert.equal(q(p, ".wob[data-intro]"), null);
+  assert.equal(intro.hasAttribute("aria-current"), false);
+  assert.equal(item(p, "harness").getAttribute("aria-current"), "step");
+  assert.equal(q(p, ".wob-intro-foot").hidden, true);
+  assert.equal(q(p, ".wob-foot").hidden, false);
+  assert.equal(pending[0].signal.aborted, true);
+  pending[0].resolve({ status: 503 });
+  await flush();
+  assert.equal(q(p, ".wob-intro"), null);
+  q(p, ".wob-next").click();
+  assert.equal(chapter(p), "workflow");
+});
+
+test("Intro survives mode and settings refreshes and releases its request and watcher on navigation", async () => {
+  let snapshot = snap();
+  const { p, pending } = introHome({ "GET /api/config/snapshot": () => snapshot });
+  await flush();
+  assert.equal(chapter(p), "vrm");
+  assert.equal(reads(p, introManifest), 0);
+  const controller = NS(p).controller();
+  const intro = q(p, ".wob-toc-intro");
+  intro.click();
+  const root = q(p, ".wob-intro");
+  assert.ok(root);
+  assert.equal(controller.watchers.length, 1);
+  snapshot = {
+    ...snap(), modes: [{ id: "vanilla", hidden_tutorial_chapters: ["worktree", "review-gates"] }],
+    global_workflow_mode: { configured_mode: "vanilla", source_scope: "global" }
+  };
+  await controller.revalidate();
+  await controller.settingsClosed();
+  assert.equal(item(p, "worktree"), null);
+  assert.equal(q(p, ".wob-intro"), root);
+  assert.equal(intro.getAttribute("aria-current"), "page");
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].signal.aborted, false);
+
+  item(p, "workflow").click();
+  assert.equal(chapter(p), "workflow");
+  assert.equal(pending[0].signal.aborted, true);
+  assert.equal(controller.watchers.length, 0);
+  intro.click();
+  NS(p).open("tour");
+  assert.equal(chapter(p), "vrm");
+  assert.equal(pending[1].signal.aborted, true);
+  intro.click();
+  q(p, ".wob-mode-switch").click();
+  assert.equal(q(p, ".wob").getAttribute("data-view"), "page0");
+  assert.equal(q(p, ".wob[data-intro]"), null);
+  assert.equal(pending[2].signal.aborted, true);
+  q(p, ".p0-back").click();
+  intro.click();
+  NS(p).unmount();
+  assert.equal(pending[3].signal.aborted, true);
+  assert.equal(q(p, ".wob-stage"), null);
+  assert.equal(p.doc.observers.length, 0);
+  assert.equal(p.doc.listenerCount("visibilitychange"), 0);
+});
+
+test("the Page 0 language seed completing after Intro opens cannot navigate to a setup step", async () => {
+  let finishSeed;
+  const snapshot = {
+    ...snap([{ key: SEEDED, value: false }]),
+    modes: [{ id: "wsflow" }], global_workflow_mode: { configured_mode: "wsflow", source_scope: "builtin" }
+  };
+  const { p, pending } = introHome({
+    "GET /api/config/snapshot": () => snapshot,
+    "POST /api/config/set": (_url, opts) => {
+      if (JSON.parse(opts.body).key === SEEDED) return new Promise((resolve) => { finishSeed = resolve; });
+      snapshot.global_workflow_mode.source_scope = "global";
+      return { ok: true };
+    }
+  });
+  await flush();
+  assert.equal(q(p, ".wob").getAttribute("data-view"), "page0");
+  assert.equal(q(p, ".wob-toc-intro").shownInTree(), false);
+  q(p, "[data-workflow-mode-card=wsflow]").click();
+  await flush();
+  assert.equal(q(p, ".wob-toc-intro").shownInTree(), true);
+  q(p, ".wob-toc-intro").click();
+  finishSeed({ ok: true });
+  await flush();
+  assert.ok(q(p, ".wob-intro-loading"));
+  assert.equal(pending[0].signal.aborted, false);
+  NS(p).unmount();
+});
+
 test("the shell showing the frame again and a storage change reread the config without moving the user", async () => {
   let snapshot = snap();
   const parent = parentWin();
