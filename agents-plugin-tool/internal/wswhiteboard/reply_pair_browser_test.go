@@ -151,11 +151,15 @@ func replyPairCrossTopicState(t *testing.T) (*State, replyPairCrossTopicIDs) {
 	}
 	apply(closedRest.String())
 	// Destination topic "design" has an early panel pushed behind 40 log batches
-	// into a history gap, plus a latest-batch loaded panel.
+	// and a tall filler panel into a history gap, plus a latest-batch loaded
+	// panel. Eager tail fill counts visible height only, and the log run folds
+	// to about one line, so the open filler alone must exceed WINDOW_PX (1000px)
+	// to keep the early panel inert until its chip is clicked.
 	apply(`<wb:topic name="design" label="Design"><wb:panel name="arch" title="Arch in gap">` + "### Arch\n\n- arch-gap-marker\n" + `</wb:panel></wb:topic>`)
 	for i := 1; i <= 40; i++ {
 		apply(logXML("design", fmt.Sprintf("design log %02d", i)))
 	}
+	apply(`<wb:topic name="design"><wb:panel name="filler" title="Tall filler">` + "### Filler\n\n" + strings.Repeat("- filler line\n", 100) + `</wb:panel></wb:topic>`)
 	apply(`<wb:topic name="design"><wb:panel name="spec" title="Loaded spec">` + "### Spec\n\n- spec-loaded-marker\n" + `</wb:panel></wb:topic>`)
 
 	var ids replyPairCrossTopicIDs
