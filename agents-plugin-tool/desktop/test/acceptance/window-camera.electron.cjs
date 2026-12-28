@@ -126,6 +126,7 @@ async function runElectron() {
   const paint = wc => js(wc, 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   function key(wc, mod = 'control', repeat = true, keyCode = 'A') {
     const modifiers = keyCode === 'Escape' ? [] : ['shift', mod];
+    if (keyCode === 'A') shortcutAt = Math.round(performance.now());
     wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
     if (repeat) wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...modifiers, 'isAutoRepeat'] });
     wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
@@ -239,6 +240,19 @@ async function runElectron() {
   let reads = 0;
   const captures = new Map();
   const inputs = new Map(), inputBaseline = new Map();
+  // Diagnostic only: the last navigations each window started, and when the
+  // last shortcut was pressed, on the performance.now() clock.
+  const navigations = new Map(), NAVIGATIONS_KEPT = 12;
+  let shortcutAt = null;
+  // Evidence never holds a query, fragment, foreign address or workspace path.
+  function navigationPath(value) {
+    try {
+      const url = new URL(value);
+      if (!/^https?:$/.test(url.protocol)) return url.protocol;
+      if (url.origin !== new URL(base).origin) return 'other-origin';
+      return url.pathname.replace(/^\/w\/.+/, '/w/[path]').slice(0, 80);
+    } catch { return 'unparsed'; }
+  }
   // Observe real IPC and real capturePage without changing arguments/results.
   // Tokens are used only to replay deliberately stale/cross-window replies.
   const prepared = [];
@@ -248,6 +262,14 @@ async function runElectron() {
     const target = win.webContents, original = target.capturePage.bind(target);
     nativeRead.set(target.id, original);
     inputs.set(target.id, []);
+    const started = [];
+    navigations.set(target.id, started);
+    // Electron passes a details object, older signatures positional arguments.
+    target.on('did-start-navigation', (first, url, inPage, mainFrame) => {
+      started.push({ at: Math.round(performance.now()), inPage: first?.isSameDocument ?? inPage,
+        mainFrame: first?.isMainFrame ?? mainFrame, path: navigationPath(first?.url ?? url) });
+      if (started.length > NAVIGATIONS_KEPT) started.shift();
+    });
     target.on('before-input-event', (_event, input) => inputs.get(target.id).push(input));
     target.capturePage = (...args) => {
       reads++;
@@ -307,6 +329,31 @@ async function runElectron() {
       return main.isFocused() && focused;
     });
     await paint(wc);
+  }
+  // Runs only once a check has failed, so a passing run sends no extra IPC.
+  // Element names, never values or text; paths as navigationPath() keeps them.
+  async function cameraDiagnostic() {
+    const native = tracked().map(win => ({ id: win.id, main: win === main, focused: win.isFocused(), visible: win.isVisible(),
+      contentsFocused: win.webContents.isFocused(), loading: win.webContents.isLoading(),
+      navigations: navigations.get(win.webContents.id) }));
+    let renderer;
+    try {
+      renderer = await deadline('camera diagnostic', () => wc.executeJavaScript(`(() => {
+        const name = e => e && { tag: e.tagName, id: (e.getAttribute('id') || '').slice(0, 40), cls: (e.getAttribute('class') || '').slice(0, 80),
+          search: e.hasAttribute('data-settings-search') };
+        const page = d => d ? { ready: d.readyState, focus: d.hasFocus(), active: name(d.activeElement) } : null;
+        const settings = document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')?.contentDocument;
+        return { shell: page(document), session: page(document.querySelector('iframe.sframe.on')?.contentDocument),
+          settings: page(settings), section: settings?.querySelector('[data-settings-section][aria-current="true"]')?.dataset.settingsSection,
+          camera: document.querySelector('#camera')?.getAttribute('data-camera-state'),
+          events: window.nativeEvents?.slice(-5).map(e => ({ type: e.type, reason: e.reason })) };
+      })()`), 2000);
+    } catch (error) { renderer = { error: error.message.slice(0, 200) }; }
+    return JSON.stringify({ now: Math.round(performance.now()), shortcutAt, native, renderer });
+  }
+  async function diagnosed(work) {
+    try { return await work(); }
+    catch (error) { throw new Error(error.message + '; camera=' + await cameraDiagnostic(), { cause: error }); }
   }
   async function clickMain(selector) {
     await focusMain();
@@ -524,13 +571,36 @@ async function runElectron() {
   const drawing = () => waitFor('draw mode', `!!document.querySelector('.wcam-layer[data-annotate-mode="draw"]')`);
   const receiver = `document.querySelector('iframe.sframe.on').contentDocument`;
   const capsules = receiver + ".querySelector('#ctext').wsc.snapshot().filter(r=>r.kind==='capture')";
+  const settingsFrame = `document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')`;
+  // A subframe navigation while the host collects cancels the capture, so the
+  // settings page must have finished booting. Its config request ends in the
+  // section header, or in an alert when this fixture has no config to give.
+  async function settingsReady() {
+    await diagnosed(() => until('settings workflow section settled', async () => !wc.isLoading() && await js(wc, `(() => {
+      const page = ${settingsFrame}?.contentDocument;
+      const search = page?.querySelector('[data-settings-search]');
+      return page?.readyState === 'complete' && !!search?.checkVisibility({ visibilityProperty: true }) &&
+        !!page.querySelector('[data-settings-section="workflow"][aria-current="true"]') &&
+        !!page.querySelector('[data-settings-content] > :is(.sec-head, [role="alert"])');
+    })()`)));
+  }
+  // On an in-use desktop a single request can lose: re-assert the window, its
+  // contents, the owning iframe and the element until all of them hold focus.
+  async function focusOpener(opener, name, focused) {
+    await diagnosed(() => until(name + ' opener focused', async () => {
+      if (main.isFocused() && await js(wc, focused)) return true;
+      if (!main.isFocused()) { app.focus({ steal: true }); main.focus(); }
+      wc.focus();
+      await js(wc, `(e => { e?.ownerDocument.defaultView.frameElement?.focus(); e?.focus(); })(${opener})`);
+      return false;
+    }));
+  }
   async function focusShortcut(opener, name) {
     await cleanCamera();
     await focusMain();
     await waitFor(name + ' opener ready', '!!' + opener);
-    await js(wc, opener + '.focus()');
     const focused = opener + ".matches(':focus') && document.hasFocus()";
-    await waitFor(name + ' opener focused', focused);
+    await focusOpener(opener, name, focused);
     assert.equal(await state(), 'idle');
     const start = (await events()).length;
     const before = reads;
@@ -772,8 +842,8 @@ async function runElectron() {
     assert.deepEqual(unknown, [], 'unexpected beforeunload veto source');
   }
   async function frozen(start) {
-    const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
-    assert.equal(ev.type, 'frozen', ev.reason);
+    const ev = await diagnosed(() => until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut')));
+    if (ev.type !== 'frozen') assert.fail(`expected frozen, got ${ev.type} (${ev.reason}); camera=${await cameraDiagnostic()}`);
     await until('outer modal ready', () => js(wc, `!!document.querySelector('dialog.wcam-layer:modal[data-ready]')`));
     const frame = await js(wc, `nativeEvents.slice(${start}).find(e=>e.type==='frozen').frame`);
     await checkViewport(frame);
@@ -837,8 +907,10 @@ async function runElectron() {
     pass('1.unsupported-target-rejected');
     await focusShortcut(receiver + ".querySelector('#ctext + .wsc-editor')", 'session');
     await focusShortcut("document.querySelector('#gear')", 'shell');
-    await js(wc, "wsOpenSettings('/settings')");
-    await focusShortcut("document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')?.contentDocument?.querySelector('[data-settings-search]')", 'settings');
+    // Account, the default section, shows no search box: open one that does.
+    await js(wc, "wsOpenSettings('/settings?section=workflow')");
+    await settingsReady();
+    await focusShortcut(settingsFrame + "?.contentDocument?.querySelector('[data-settings-search]')", 'settings');
     // Reload with the prior modal still open and require a fresh handshake.
     wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
     await decorate(wc);
