@@ -11,12 +11,12 @@ const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
   nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null, locale = 'en',
-  reloadProbe = false, openExternal = async () => {} } = {}) {
+  reloadProbe = false, openExternal = async () => {}, env = {}, bundleType = null, portableSweep = null } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
   const source = fs.readFileSync(file, 'utf8');
-  const windows = [], exits = [], logs = [], startup = [];
+  const windows = [], exits = [], logs = [], startup = [], order = [];
   const logWaiters = [];
   const pushLog = (message) => {
     logs.push(message);
@@ -45,7 +45,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   });
   const mainProcess = Object.assign(new EventEmitter(), {
     platform, resourcesPath: path.join(root, 'resources'), stderr: { write() {} },
-    execPath: path.join(root, 'werkschaft-desktop.exe'),
+    execPath: path.join(root, 'werkschaft-desktop.exe'), env,
     versions: { electron: '41.0.1', chrome: '146.0.0' },
   });
   const appPaths = new Map([['downloads', root]]);
@@ -61,7 +61,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       return { then(fn) { started = Promise.resolve().then(fn); return started; } };
     },
     isPackaged: true, getVersion: () => '1.0.0', getLocale: () => (typeof locale === 'function' ? locale() : locale),
-    exit: code => exits.push(code), isReady: () => true,
+    exit: code => exits.push(code), isReady: () => true, getAppMetrics: () => [{ pid: 4001, type: 'Browser' }, { pid: 4002, type: 'GPU' }],
     setAboutPanelOptions: options => aboutPanelCalls.push(options) });
   class Window extends FakeWindow {
     constructor(options) {
@@ -110,7 +110,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     constructor(options) { super(); this.options = options || {}; }
     pin = { url: PIN + '/', origin: PIN };
     pinned() { return this.pin; }
-    async connect() { return this.pin; }
+    async connect() { order.push('connect'); return this.pin; }
     async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
     nudgeWatch() { nudges.push(clock.now()); }
     startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
@@ -210,6 +210,21 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
         return startupSweep.runStartupSweep(options);
       } }
     : startupSweep;
+  // Opt-in: without a bundle type main.cjs has no updater at all.
+  class Updater extends EventEmitter {
+    constructor(options) { super(); this.options = options; this.bundleType = bundleType; this.incidents = []; }
+    available() { return true; }
+    menuLabel() { return 'Check for Updates…'; }
+    status() { return null; }
+    channel() { return { version: '1.0.0', canary: false }; }
+    reportIncident(incident) { this.incidents.push(incident); }
+    notices() { return []; }
+    start() {} stop() {}
+  }
+  if (bundleType) stubs['./shell-updater.cjs'] = { ShellUpdater: Updater };
+  if (portableSweep) stubs['./portable-sweep.cjs'] = {
+    startPortableMaintenance(options) { order.push('portable'); return portableSweep(options); },
+  };
   if (nativeBridges) stubs['./native-bridges.cjs'] = {
     installNativeBridges(options) {
       bridgeOptions = options;
@@ -224,12 +239,12 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     './devtools-shortcut.cjs', './card-reload-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
     './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
     './remote-lock-rescue.cjs', './i18n.cjs', './renderer-recovery.cjs', './about.cjs', './leave-guard.cjs',
-    './reload-overlay.cjs', './runtime-manager-helpers.cjs',
+    './reload-overlay.cjs', './runtime-manager-helpers.cjs', './portable-contract.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {
   state, menuAction, recover, waitForConnection, finalize,
-  runtime: () => runtime, pages: () => localPages, setConnect: fn => { connect = fn; },
+  runtime: () => runtime, updater: () => updater, pages: () => localPages, setConnect: fn => { connect = fn; },
 });`, {
     hooks,
     require(name) {
@@ -250,8 +265,8 @@ Object.assign(hooks, {
     syncDialogCalls, respondDialogSync: fn => { syncDialogResponder = fn; }, releaseDraftsCalls, releasedDocuments,
     draftReadyCalls, answerDrafts: fn => { draftAnswer = fn; }, cardInstances,
     draftStatusCalls, answerDraftStatus: fn => { draftStatusAnswer = fn; }, probeCalls, nudges, requestErrors,
-    bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
-    runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
+    bridgeOptions, clipboardTexts, aboutPanelCalls, openPathCalls, setOpenPathResult: value => { openPathResult = value; }, loadCalls, powerMonitor, restoreReasons, clock, startup, order, mainProcess, root,
+    runtime: hooks.runtime(), updater: hooks.updater(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
 
 const rendererLoss = { reason: 'crashed', exitCode: -9 };

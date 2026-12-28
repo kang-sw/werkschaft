@@ -3,18 +3,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const boardAssets = path.join(__dirname, '../../wsdashboard/assets');
 const {readAssetSource} = require('../../wsdashboard/testdata/asset-source.cjs');
+const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 (async () => {
  const browser = await chromium.launch({headless:true});
  try {
-  for (const width of [1000,420,245]) for (const decorated of [false,true]) for (const touch of [false,true]) {
+  for (const [width,active] of [[1000,false],[420,false],[245,false],[420,true]]) for (const decorated of [false,true]) for (const touch of [false,true]) {
    const page = await browser.newPage({viewport:{width:1000,height:800},hasTouch:touch,isMobile:touch});
+   applyDefaultTimeouts(page);
    await page.setContent(fs.readFileSync(process.argv[2],'utf8'));
    await page.evaluate(() => { window.wsT = k => k; document.documentElement.setAttribute('data-board-incarnation','1'); });
    await page.addScriptTag({content:fs.readFileSync(process.argv[3],'utf8')});
+   await page.locator(active ? '[data-topic="hover"]' : '[data-topic="active"]').first().evaluate(el => el.remove());
    const stamp = page.locator('button.wb-topic-rubber-stamp');
    assert.equal(await stamp.count(), 1);
-   assert.equal(await stamp.evaluate(b => b.hidden && getComputedStyle(b).display === 'none'), true, 'no composer registered');
+   assert.deepEqual(await stamp.evaluate(b => [b.hidden, b.disabled, getComputedStyle(b).display === 'none']),
+    [!active, active, !active], 'composer-less button follows SSR');
    if (decorated) {
     await page.addStyleTag({content: readAssetSource('wsdashboard', 'dashboard-board.css')});
     const unit = fs.readFileSync(path.join(boardAssets, 'cards-unit.js'), 'utf8');
@@ -35,7 +39,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
      build(sec, topics, docked, mk, licon, window.wsT);
      build(sec, topics, docked, mk, licon, window.wsT);
     }, {decorate, child, ibtn});
-    assert.equal(await page.locator('.wb-tbar-actions > button').count(), 7, 'five visible actions plus hidden stamp and minimize alternative; decoration is idempotent');
+    assert.equal(await page.locator('.wb-tbar-actions > button').count(), 7, 'five actions plus stamp and minimize alternative; decoration is idempotent');
     assert.equal(await page.locator('.d-min').isVisible(), false);
    }
    if (width < 1000) await page.evaluate(width => {
@@ -44,11 +48,36 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
    const head = page.locator('.tophead').first(), actions = head.locator('.wb-tbar-actions'), toggle = head.locator('.wb-tbar-toggle');
    await page.mouse.move(990,790);
    const height = (await head.boundingBox()).height;
-   assert.equal((await actions.boundingBox()).width,0);
+   const restingWidth = active ? 26 : 0;
+   assert.equal((await actions.boundingBox()).width,restingWidth);
+   let restingX;
+   if (active) {
+    const box = await stamp.boundingBox();
+    restingX = box.x;
+    assert.equal(box.width, 26);
+    assert.equal(box.x + box.width, (await toggle.boundingBox()).x);
+    assert(await actions.evaluate(el => [...el.children].filter(b => !b.matches('.wb-topic-rubber-stamp')).every(b =>
+      b.getBoundingClientRect().width === 0 && getComputedStyle(b).pointerEvents === 'none')));
+   }
    assert(await toggle.isVisible());
    async function expanded() {
     await page.waitForFunction(() => document.querySelector('.wb-tbar-actions').getBoundingClientRect().width > 30);
-    await actions.evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
+    await head.evaluate(el => Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)));
+    if (active) {
+     assert.equal(restingX - (await stamp.boundingBox()).x, 42);
+     assert(await actions.evaluate(el => {
+      const buttons = [...el.children].filter(b => getComputedStyle(b).display !== 'none');
+      return buttons.slice(-4).every((b,i) => b.matches(['.tnote-toggle','.wb-topic-rubber-stamp','.wb-topic-hold','.wb-topic-close'][i])) &&
+       buttons.every((b,i) => b.getBoundingClientRect().width >= 24 && getComputedStyle(b).pointerEvents === 'auto' &&
+        (!i || buttons[i-1].getBoundingClientRect().right < b.getBoundingClientRect().left));
+     }), 'all actions in order and reachable after the shift');
+     if (decorated) {
+      await head.evaluate(h => h.closest('.topic').setAttribute('data-max', ''));
+      assert.equal(await head.locator('.d-min').isVisible(), true);
+      assert.equal(await head.locator('.d-max, .tpin').evaluateAll(bs => bs.every(b => !b.getClientRects().length)), true);
+      await head.evaluate(h => h.closest('.topic').removeAttribute('data-max'));
+     }
+    }
     assert.equal((await head.boundingBox()).height,height);
     if (decorated && width >= 420) assert((await actions.boundingBox()).width >= 140);
     const geometry = await head.evaluate(h => {
@@ -80,7 +109,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
     await toggle.tap(); await expanded();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     await page.touchscreen.tap(990,790);
-    await page.waitForFunction(() => document.querySelector('.wb-tbar-actions').getBoundingClientRect().width === 0);
+    await page.waitForFunction(w => document.querySelector('.wb-tbar-actions').getBoundingClientRect().width === w, restingWidth);
     await toggle.tap(); await expanded();
 
    } else {

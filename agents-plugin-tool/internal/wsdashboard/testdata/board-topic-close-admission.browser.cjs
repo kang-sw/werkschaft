@@ -31,7 +31,10 @@ const [origin, output] = process.argv.slice(2);
       await topic.scrollIntoViewIfNeeded();
       if (mode === 'pinned') {
         await topic.locator('.tophead').hover();
-        await page.waitForFunction(() => getComputedStyle(document.querySelector('section.topic[data-topic="T01"] .wb-tbar-actions')).opacity === '1');
+        await page.waitForFunction(() => {
+          const b = document.querySelector('section.topic[data-topic="T01"] .tpin');
+          return b.getBoundingClientRect().width >= 24 && getComputedStyle(b).pointerEvents === 'auto';
+        });
         await topic.locator('.tpin').click();
         await page.waitForFunction(() => window.WsCards.isDocked(document.querySelector('section.topic[data-topic="T01"]')));
       }
@@ -45,7 +48,10 @@ const [origin, output] = process.argv.slice(2);
       response.catch(() => {});
       // Desktop hover exposes actions and hides the chevron before targeting X.
       await topic.locator('.tophead').hover();
-      await page.waitForFunction(() => getComputedStyle(document.querySelector('section.topic[data-topic="T01"] .wb-tbar-actions')).opacity === '1');
+      await page.waitForFunction(() => {
+        const b = document.querySelector('section.topic[data-topic="T01"] .wb-topic-close');
+        return b.getBoundingClientRect().width >= 24 && getComputedStyle(b).pointerEvents === 'auto';
+      });
       await topic.locator('button.wb-topic-close').click();
       console.log(mode + ': X clicked');
       await page.locator('.wb-topic-close-confirm').click();

@@ -30,7 +30,8 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
 	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", boardJSONModule: "createBoardJson", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", hudExecBadgesModule: "WsHudExecBadges =", hudCardModule: "WsHudCard =", cardScrollStoreModule: "WsCardScrollStore =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", contextBarModule: "mount", sessionUsageModalModule: "mount", railFolderDropModule: "mount", railSessionMigrateModule: "mount", railHistoryModule: "mount", claudeImportPickerModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
-		wsViewModule: "createView", wsViewClassicModule: "WsView", wsViewVegaLiteClassicModule: "__wbVegaLite",
+		onboardingIntroModule: "window.WsOnboardingIntro =",
+		wsViewModule:          "createView", wsViewClassicModule: "WsView", wsViewVegaLiteClassicModule: "__wbVegaLite",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -64,7 +65,7 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{companionStageModule, seedGeneratedModule} {
+	for _, name := range []string{companionStageModule, seedGeneratedModule, onboardingIntroModule} {
 		_, liveErr := generatedAssetFrom(root, name)
 		_, embeddedErr := generatedAssetFrom(nil, name)
 		if liveErr == nil || !strings.Contains(liveErr.Error(), name) {
@@ -84,12 +85,16 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 			t.Fatalf("dev module = %q, %v; want %q", got, err, body)
 		}
 	}
-	classic := []byte("window.WsTextFile = {};\n")
-	if err := writeLiveAsset(t, filepath.Join(genDir, "textfile-classic.mjs"), classic, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := generatedAssetFrom(root, "textfile-classic.mjs"); err != nil || !bytes.Equal(got, classic) {
-		t.Fatalf("classic dev asset: %q, %v", got, err)
+	for name, body := range map[string]string{
+		"textfile-classic.mjs": "window.WsTextFile = {};\n",
+		onboardingIntroModule:  "window.WsOnboardingIntro = {};\n",
+	} {
+		if err := writeLiveAsset(t, filepath.Join(genDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := generatedAssetFrom(root, name); err != nil || string(got) != body {
+			t.Fatalf("classic dev asset %s: %q, %v", name, got, err)
+		}
 	}
 	for _, name := range []string{"", "../dashboard.js", "sub/x.mjs", `sub\x.mjs`, "x.mjs:s", "x.js", "PLACEHOLDER", "x.mjs "} {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrInvalid) {

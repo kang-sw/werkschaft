@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 9fcb2f6ff93f05bb
 sage-review-completeness-reviewed: 9fcb2f6ff93f05bb
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Replace Whiteboard Topic Header Autonomy Capsule with Single Smooth-Shifting Rubber-Stamp Button
@@ -133,3 +134,22 @@ The confirmed (10217) and (10311) supersede 261228-feat-wb-topic-rubber-stamp-an
 - Targeted Playwright browser tests pass (with `NODE_PATH`, `WS_PLAYWRIGHT_MODULE`, `PLAYWRIGHT_BROWSERS_PATH`, `WS_REQUIRE_FRONTEND_BUILD=1`): `go test -tags browser -count=1 ./internal/wsdashboard -run '^Test(BoardRubberStamp|BoardTopicCloseAdmission|BoardPopupComposer)'` and `go test -tags browser -count=1 ./internal/wswhiteboard -run '^TestTopicHeaderHoverBrowser$'`. The latter Go wrapper supplies the fixture and script arguments required by `topic-header-hover.cjs`.
 - Run `node --test internal/wswhiteboard/testdata/pill-hold.test.cjs` explicitly; the current Node runner does not include it. Compare its whole-file outcome with base `19c19e267e40b4770adf45af4711684fe83adfa0`: affected hold/stamp checks must pass and no new failures are allowed; record unchanged unrelated fixture failures for `261213-chore-wire-pure-node-dashboard-tests-into-verify`. Require `node --test --test-name-pattern='^(holdOnly|stamp echoes)' internal/wswhiteboard/testdata/pill-hold.test.cjs` to pass.
 - The named browser suites cover committed, staged and held resting visibility, touch behavior and reduced-motion geometry as listed in Goal 3.
+
+### Result (dc84b256a3) - 2026-12-28
+
+The header now uses one stamp button between Note and Hold. Committed and pending states remain beside the chevron at rest. Close stays last in the tray. The title regains the capsule space. The 3px bar and 8% tint still follow committed state alone.
+
+- Reused the tray selector and animated sibling widths, gap and chevron width. The shift measures 42px at full width. A rendered sibling only accepts pointer input after the shift. Keyboard-visible focus keeps touch focus from moving the stamp before click. Reduced motion skips transitions.
+- SSR and disconnected composers expose committed ON as a disabled button with the active label. In-place echoes keep the live button, frames and pending pose. The inert overview header clone retains the same direct children. The hold tag still appends after the chevron and folded padding is unchanged.
+- Updated the legacy template and regenerated board JSON after the final CSS revision. A reopened popup waits for fresh microphone eligibility before measuring indent.
+- Frontend build produced 107 bundles with two size notices. Package generation and check passed. Frontend verify passed with 5,692 frontend tests, Node groups of 2,853 and 58 passes plus one TAP pass, three Chromium-only skips and zero warnings. Source and JS wait guards passed. Explicit pill-hold passed 17/17 on the unchanged base and candidate, including 2/2 filtered. The composer lifecycle fixture passed.
+- Whiteboard and localization passed 1,270 tests with six historical or fixture skips. Dashboard Go selection passed 132 tests, MCP passed four and static guards passed three. All four requested headless browser tests passed without skips, including live and standalone popup checks. Darwin arm64, Linux amd64 and Windows amd64 vet passed. The remote SSH transport issued one key exchange warning per invocation. The remote job without Node was superseded by local verification. No added wait baselines or additional CSS :has() occurrences.
+- Compared light and dark captures against the v3 stamp mockup. Retained icon states match. The capsule is intentionally absent under (10217). Used isolated fixtures with live-source off.
+
+#### Edition (a3a1e56340) - 2026-12-28
+
+Merged develop at 0555ed92de before review. Kept the migrated Node assertions for strip visibility and the stamp lifecycle checks. The composer refreshes chip visibility independently of the stamp button. The popup fixture now waits for voice eligibility on every live open after a late initial state interrupted simulated recording before Escape.
+
+- Local build produced 107 bundles. Both esbuild notices concern unchanged inputs for gallery-scenery.mjs (1.9 MB) and remote-chat.mjs (1.1 MB). The sole frontend change is the board JSON test golden.
+- Frontend verify passed with 5,698 frontend passes and 5,540 dashboard plus 322 whiteboard passes, including the composer and pill-hold suites. Six optional browser cases skipped in this Node lane. The nine frontend contract checks passed again after the fixture adjustment.
+- Local Go tests passed with 1,265 whiteboard and localization passes, six historical or fixture skips, 132 selected dashboard passes and nine MCP and static guard passes. All four requested headless browser tests passed without skips, including the isolated popup rerun for live and standalone.

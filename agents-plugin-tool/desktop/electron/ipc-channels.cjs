@@ -42,6 +42,10 @@ const DASHBOARD = Object.freeze({
   SPEECH_EVENT: 'ws:speech-event', // main -> page: event
   UPDATE: 'ws:update', // send command
   UPDATE_STATUS: 'ws:update-status', // main -> page: status
+  UPDATE_NOTICE_READY: 'ws:update-notice:ready', // send: this document has a status subscriber
+  UPDATE_NOTICE: 'ws:update-notice', // main -> subscribed page: { id, status }
+  UPDATE_NOTICE_ACK: 'ws:update-notice:ack', // send id: the subscriber has run
+  DASHBOARD_READY: 'ws:dashboard-ready', // send: the dashboard document has loaded
   RUNTIME_STATE: 'ws:runtime-update:state', // invoke -> RuntimeUpdateState
   RUNTIME_APPLY: 'ws:runtime-update:apply', // invoke -> { ok, error? }
   RUNTIME_DISMISS: 'ws:runtime-update:dismiss', // send

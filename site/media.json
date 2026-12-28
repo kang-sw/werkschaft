@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "fallbackUrl": "https://kang-sw.github.io/werkschaft/#tour",
+  "videos": [
+    {
+      "id": "product-tour",
+      "title": {
+        "en": "Product tour",
+        "ko": "제품 투어",
+        "ja": "製品ツアー",
+        "zh-Hans": "产品导览",
+        "zh-Hant": "產品導覽",
+        "es": "Recorrido por el producto",
+        "fr": "Visite du produit",
+        "de": "Produkttour",
+        "pt-BR": "Tour pelo produto",
+        "ru": "Обзор продукта",
+        "it": "Tour del prodotto"
+      },
+      "summary": {
+        "en": "How Werkschaft handles context and agents",
+        "ko": "Werkschaft가 컨텍스트와 에이전트를 다루는 방식",
+        "ja": "Werkschaft がコンテキストとエージェントを扱う仕組み",
+        "zh-Hans": "Werkschaft 如何处理上下文与智能体",
+        "zh-Hant": "Werkschaft 如何處理情境與代理程式",
+        "es": "Cómo gestiona Werkschaft el contexto y los agentes",
+        "fr": "Comment Werkschaft gère le contexte et les agents",
+        "de": "Wie Werkschaft mit Kontext und Agenten umgeht",
+        "pt-BR": "Como o Werkschaft lida com contexto e agentes",
+        "ru": "Как Werkschaft работает с контекстом и агентами",
+        "it": "Come Werkschaft gestisce contesto e agenti"
+      },
+      "defaultDub": "en",
+      "variants": {
+        "en": {
+          "durationSec": 300,
+          "poster": "posters/werkschaft-tour-en.jpg",
+          "media": {
+            "releaseTag": "v0.57.1",
+            "file": "werkschaft-tour-en.mp4",
+            "type": "video/mp4"
+          },
+          "captions": [
+            {
+              "srclang": "en",
+              "label": "English",
+              "src": "captions/werkschaft-tour-en-en.vtt"
+            },
+            {
+              "srclang": "ko",
+              "label": "한국어",
+              "src": "captions/werkschaft-tour-en-ko.vtt"
+            },
+            {
+              "srclang": "ja",
+              "label": "日本語",
+              "src": "captions/werkschaft-tour-en-ja.vtt"
+            },
+            {
+              "srclang": "zh-Hans",
+              "label": "简体中文",
+              "src": "captions/werkschaft-tour-en-zh-Hans.vtt"
+            },
+            {
+              "srclang": "zh-Hant",
+              "label": "繁體中文",
+              "src": "captions/werkschaft-tour-en-zh-Hant.vtt"
+            },
+            {
+              "srclang": "es",
+              "label": "Español",
+              "src": "captions/werkschaft-tour-en-es.vtt"
+            },
+            {
+              "srclang": "fr",
+              "label": "Français",
+              "src": "captions/werkschaft-tour-en-fr.vtt"
+            },
+            {
+              "srclang": "de",
+              "label": "Deutsch",
+              "src": "captions/werkschaft-tour-en-de.vtt"
+            },
+            {
+              "srclang": "pt-BR",
+              "label": "Português (Brasil)",
+              "src": "captions/werkschaft-tour-en-pt-BR.vtt"
+            },
+            {
+              "srclang": "ru",
+              "label": "Русский",
+              "src": "captions/werkschaft-tour-en-ru.vtt"
+            },
+            {
+              "srclang": "it",
+              "label": "Italiano",
+              "src": "captions/werkschaft-tour-en-it.vtt"
+            }
+          ]
+        },
+        "ko": {
+          "durationSec": 325,
+          "poster": "posters/werkschaft-tour-ko.jpg",
+          "media": {
+            "releaseTag": "v0.57.2",
+            "file": "werkschaft-tour-ko.mp4",
+            "type": "video/mp4"
+          },
+          "captions": [
+            {
+              "srclang": "ko",
+              "label": "한국어",
+              "src": "captions/werkschaft-tour-ko-ko.vtt"
+            },
+            {
+              "srclang": "en",
+              "label": "English",
+              "src": "captions/werkschaft-tour-ko-en.vtt"
+            }
+          ]
+        },
+        "ja": {
+          "durationSec": 375,
+          "poster": "posters/werkschaft-tour-ja.jpg",
+          "media": {
+            "releaseTag": "v0.57.1",
+            "file": "werkschaft-tour-ja.mp4",
+            "type": "video/mp4"
+          },
+          "captions": [
+            {
+              "srclang": "ja",
+              "label": "日本語",
+              "src": "captions/werkschaft-tour-ja-ja.vtt"
+            },
+            {
+              "srclang": "en",
+              "label": "English",
+              "src": "captions/werkschaft-tour-ja-en.vtt"
+            }
+          ]
+        },
+        "zh-Hans": {
+          "durationSec": 322,
+          "poster": "posters/werkschaft-tour-zh-Hans.jpg",
+          "media": {
+            "releaseTag": "v0.57.1",
+            "file": "werkschaft-tour-zh-Hans.mp4",
+            "type": "video/mp4"
+          },
+          "captions": [
+            {
+              "srclang": "zh-Hans",
+              "label": "简体中文",
+              "src": "captions/werkschaft-tour-zh-Hans-zh-Hans.vtt"
+            },
+            {
+              "srclang": "en",
+              "label": "English",
+              "src": "captions/werkschaft-tour-zh-Hans-en.vtt"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

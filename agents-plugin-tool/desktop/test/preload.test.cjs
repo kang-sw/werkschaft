@@ -565,6 +565,61 @@ test('update status: the initial phase, then pushed statuses', () => {
   assert.deepEqual({ ...h.exposed.werkschaftDesktop.update.channel() }, { version: '0.1.0', canary: false });
 });
 
+// ---- held update notices and the dashboard-ready report --------------------------
+
+const NOTICE = { id: 'a'.repeat(32), status: { state: 'apply-error', message: 'The last update failed.' } };
+const sentOn = (h, channel) => plain(h.sent.filter(([name]) => name === channel).map(([, payload]) => payload ?? null));
+
+test('a held update notice is acknowledged only after the subscriber has run', () => {
+  const h = load();
+  h.emit(DASHBOARD.UPDATE_NOTICE, NOTICE);
+  assert.deepEqual([sentOn(h, DASHBOARD.UPDATE_NOTICE_READY), sentOn(h, DASHBOARD.UPDATE_NOTICE_ACK)], [[], []], 'nobody listens yet');
+  const seen = [];
+  h.exposed.werkschaftDesktop.update.onStatus(status => {
+    assert.deepEqual(sentOn(h, DASHBOARD.UPDATE_NOTICE_ACK), [], 'not before the callback returned');
+    seen.push(status.state);
+  });
+  assert.deepEqual(sentOn(h, DASHBOARD.UPDATE_NOTICE_READY), [null]);
+  assert.deepEqual(seen, ['phase']);
+  h.emit(DASHBOARD.UPDATE_NOTICE, NOTICE);
+  assert.deepEqual(seen, ['phase', 'apply-error']);
+  assert.deepEqual(sentOn(h, DASHBOARD.UPDATE_NOTICE_ACK), [NOTICE.id]);
+  h.emit(DASHBOARD.UPDATE_NOTICE, NOTICE);
+  assert.deepEqual(seen, ['phase', 'apply-error'], 'a repeat is acknowledged, not shown again');
+  assert.deepEqual(sentOn(h, DASHBOARD.UPDATE_NOTICE_ACK), [NOTICE.id, NOTICE.id]);
+});
+
+test('a throwing subscriber, a login gate or a malformed notice is not acknowledged', () => {
+  const h = load();
+  let broken = false;
+  h.exposed.werkschaftDesktop.update.onStatus(() => { if (broken) throw new Error('page error'); });
+  broken = true;
+  h.emit(DASHBOARD.UPDATE_NOTICE, NOTICE);
+  broken = false;
+  for (const bad of [null, {}, { id: 7, status: {} }]) h.emit(DASHBOARD.UPDATE_NOTICE, bad);
+  h.document.documentElement.setAttribute('data-login-gate', '');
+  h.emit(DASHBOARD.UPDATE_NOTICE, NOTICE);
+  assert.deepEqual(sentOn(h, DASHBOARD.UPDATE_NOTICE_ACK), []);
+});
+
+test('only a loaded dashboard document reports itself ready', () => {
+  const html = () => element({ 'data-mode': 'shell', 'data-assets': 'abc' });
+  const h = load({ html: html() });
+  assert.deepEqual(sentOn(h, DASHBOARD.DASHBOARD_READY), [], 'not before the load event');
+  h.window.dispatchEvent({ type: 'load' });
+  assert.deepEqual(sentOn(h, DASHBOARD.DASHBOARD_READY), [null]);
+  for (const options of [{ html: element() }, { html: element({ 'data-mode': 'shell' }) }, { html: html(), route: '/s/x/fs/view' },
+    { html: html(), route: '/login' }, { html: html(), route: '/?login=abc' }, { html: html(), top: false }, { html: html(), origin: 'http://127.0.0.1:39418' }]) {
+    const other = load(options);
+    other.window.dispatchEvent({ type: 'load' });
+    assert.deepEqual(sentOn(other, DASHBOARD.DASHBOARD_READY), [], options.route || options.origin);
+  }
+  const gated = load({ html: html() });
+  gated.document.documentElement.setAttribute('data-login-gate', '');
+  gated.window.dispatchEvent({ type: 'load' });
+  assert.deepEqual(sentOn(gated, DASHBOARD.DASHBOARD_READY), []);
+});
+
 test('runtimeUpdate, login and daemon map onto their channels', async () => {
   const h = load({ invoke: (channel) => Promise.resolve(channel === DASHBOARD.LOGIN_COPY ? 'yes' : { channel }) });
   const desktop = h.exposed.werkschaftDesktop;

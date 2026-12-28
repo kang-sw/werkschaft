@@ -50,7 +50,7 @@ test('portable marker is distinct from legacy Windows installer detection', () =
   const reads = [];
   assert.equal(inst.detectBundleType({ platform: 'win32', execPath: 'E:\\Apps\\werkschaft-desktop.exe',
     fs: { readFileSync: file => { reads.push(file); return 'portable\n'; } },
-    registryKey() { assert.fail('marker avoids registry process'); } }), 'portable');
+    installDir() { assert.fail('marker avoids registry process'); } }), 'portable');
   assert.deepEqual(reads, ['E:\\Apps\\resources\\bundle-type']);
 });
 
@@ -71,45 +71,70 @@ test('bundle path and bundle type come from execPath', (t) => {
   const files = new Map();
   const winFs = { readFileSync: (f) => { if (files.has(f)) return files.get(f); throw new Error('ENOENT'); }, existsSync: (f) => files.has(f) };
   const winExe = 'C:\\Users\\u\\AppData\\Local\\Werkschaft\\werkschaft-desktop.exe';
-  const noKey = () => false;
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, registryKey: noKey }), null);
+  const noKey = () => null;
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, installDir: noKey }), null);
   files.set('C:\\Users\\u\\AppData\\Local\\Werkschaft\\uninstall.exe', '');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, registryKey: noKey }), 'nsis');
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, installDir: noKey }), 'nsis');
   files.set('C:\\Users\\u\\AppData\\Local\\Werkschaft\\resources\\bundle-type', 'msi');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, registryKey: noKey }), 'msi');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: 'C:\\x\\electron.exe', fs: winFs, registryKey: noKey }), null);
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, installDir: noKey }), 'msi');
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: 'C:\\x\\electron.exe', fs: winFs, installDir: noKey }), null);
   assert.equal(inst.detectBundleType({ platform: 'linux', execPath: '/usr/bin/werkschaft' }), null);
 });
 
-test('Windows without a marker or NSIS uninstaller is msi only when the Tauri MSI key exists', () => {
+test('Windows without a marker or NSIS uninstaller is msi only when the Tauri MSI recorded this directory', () => {
   const files = new Map();
   const winFs = { readFileSync: (f) => { if (files.has(f)) return files.get(f); throw new Error('ENOENT'); }, existsSync: (f) => files.has(f) };
   const exe = 'C:\\Program Files\\Werkschaft\\werkschaft-desktop.exe';
   const asked = [];
-  const probe = present => key => { asked.push(key); return present; };
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(true) }), 'msi');
+  const probe = recorded => key => { asked.push(key); return recorded; };
+  const detect = recorded => inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, installDir: probe(recorded) });
+  assert.equal(detect('C:\\Program Files\\Werkschaft\\'), 'msi');
   assert.deepEqual(asked, ['HKCU\\Software\\werkschaft\\Werkschaft']);
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(false) }), null);
+  for (const same of ['C:\\Program Files\\Werkschaft', 'c:\\PROGRAM FILES\\werkschaft\\', 'C:/Program Files/Werkschaft/']) {
+    assert.equal(detect(same), 'msi', same);
+  }
+  // A key left by another install, or one naming no directory, claims nothing.
+  for (const other of [null, '', 'D:\\Program Files\\Werkschaft\\', 'C:\\Program Files', 'C:\\Program Files\\Werkschaft\\app',
+    'C:\\Program Files\\Werkschaft2', '\\Program Files\\Werkschaft', 'Werkschaft']) {
+    assert.equal(detect(other), null, String(other));
+  }
   // A marker or the NSIS uninstaller decides first; the registry is not asked.
   asked.length = 0;
   files.set('C:\\Program Files\\Werkschaft\\Uninstall Werkschaft.exe', '');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(true) }), 'nsis');
+  assert.equal(detect('C:\\Program Files\\Werkschaft'), 'nsis');
   files.set('C:\\Program Files\\Werkschaft\\resources\\bundle-type', 'dev');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(true) }), null);
+  assert.equal(detect('C:\\Program Files\\Werkschaft'), null);
   assert.deepEqual(asked, []);
 });
 
-test('registryKeyExists runs reg query on a Windows host only', () => {
+test('a portable marker outranks an NSIS uninstaller and any MSI record', () => {
+  const dir = 'D:\\Tools\\Werkschaft';
+  const winFs = { readFileSync: () => 'portable\n', existsSync: () => true };
+  for (const recorded of [dir, 'C:\\Program Files\\Werkschaft', null]) {
+    assert.equal(inst.detectBundleType({ platform: 'win32', execPath: `${dir}\\werkschaft-desktop.exe`, fs: winFs,
+      installDir: () => recorded }), 'portable');
+  }
+});
+
+test('registryInstallDir reads the InstallDir value on a Windows host only', () => {
   const calls = [];
-  const ok = (file, args, options) => { calls.push({ file, args, options }); };
+  const recorded = 'D:\\프로그램\\Werkschaft\\';
+  const ok = (file, args, options) => {
+    calls.push({ file, args, options });
+    return `${Buffer.from(recorded, 'utf8').toString('base64')}\r\n`;
+  };
   const env = { SystemRoot: 'C:\\Windows' };
-  assert.equal(inst.registryKeyExists(inst.LEGACY_MSI_KEY, { execFileSync: ok, env, hostPlatform: 'win32' }), true);
-  assert.equal(calls[0].file, 'C:\\Windows\\System32\\reg.exe');
-  assert.deepEqual(calls[0].args, ['query', 'HKCU\\Software\\werkschaft\\Werkschaft']);
+  const read = (execFileSync, hostPlatform = 'win32') =>
+    inst.registryInstallDir(inst.LEGACY_MSI_KEY, { execFileSync, env, hostPlatform });
+  assert.equal(read(ok), recorded);
+  assert.equal(calls[0].file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.deepEqual(calls[0].args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
+  assert.ok(calls[0].args[3].includes("-LiteralPath 'HKCU:\\Software\\werkschaft\\Werkschaft' -Name InstallDir"));
   assert.equal(calls[0].options.windowsHide, true);
-  const missing = () => { throw Object.assign(new Error('exit 1'), { status: 1 }); };
-  assert.equal(inst.registryKeyExists(inst.LEGACY_MSI_KEY, { execFileSync: missing, env, hostPlatform: 'win32' }), false);
-  assert.equal(inst.registryKeyExists(inst.LEGACY_MSI_KEY, { execFileSync: ok, env, hostPlatform: 'darwin' }), false);
+  assert.equal(calls[0].options.timeout, 5000);
+  assert.equal(read(() => { throw Object.assign(new Error('exit 1'), { status: 1 }); }), null);
+  assert.equal(read(() => ''), null);
+  assert.equal(read(ok, 'darwin'), null);
   assert.equal(calls.length, 1);
 });
 

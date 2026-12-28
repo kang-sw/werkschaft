@@ -55,14 +55,23 @@ func vanillaManualParts(preferSubagent bool) []string {
 // the loader joins them. It is the LoadPartsFS transform for the alternate
 // (vanilla) manual load only: it first resolves ws:mode blocks in the
 // verified part body, before variable substitution, so caller-injected
-// text is never re-parsed for mode markers. It then replaces only the
-// named SW phrases, so edits to a shared part still appear in both manuals.
+// text is never re-parsed for mode markers. It then narrows named SW
+// phrases or sections, so edits elsewhere in a shared part still appear in
+// both manuals; guide-lookups is replaced whole to fit the vanilla size cap.
 func adaptVanillaManualPart(part, body string) (string, error) {
 	body, err := selectModeBlocks(body, vanillaManualVariant)
 	if err != nil {
 		return "", err
 	}
 	switch part {
+	case "guide-lookups":
+		// wsflow-guide:small owns the full GuideIndex, so vanilla carries only
+		// the self-help trigger, the non-SW capability scope and the live
+		// doc/config tools, without the GuideTopics stem list or worktrees.
+		body = "### Guide lookups\n\n" +
+			"Before claiming config/permission/UI/companion/workflow unsupported or improvising, " +
+			"ask `wsflow-guide:small` (`read-only`; name harness, reuse `mailbox.send`); " +
+			"`{{.McpNamespace}}/doc`, `{{.McpNamespace}}/config.list`, `{{.McpNamespace}}/config.get`.\n"
 	case "notes-and-agenda":
 		// Keep the heading and the agenda bullet; vanilla-notes carries
 		// the notes bullet in its mode-appropriate wording.

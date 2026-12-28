@@ -11,6 +11,8 @@ const U = require('../electron/shell-updater.cjs');
 const { ShellUpdater } = U;
 const { makeKey, release, manifest, fakeFetch, fakeTimers, targz, appEntries } = require('./update-fixtures.cjs');
 const { zipArchive, peExecutable, appImageBytes } = require('./e1-fakes.cjs');
+const { OWNED, PortableError } = require('../electron/portable-contract.cjs');
+const { translate } = require('../electron/i18n.cjs');
 
 const API = `${f.GITHUB_API}/repos/${f.REPO}/releases`;
 const NSIS = f.PLATFORMS.nsis;
@@ -522,32 +524,94 @@ test('shell updater drops invalid overflow diagnostic fields and extra data from
   }
 });
 
+// An installed portable app and a fake Windows. `helper` plays the bootstrap's
+// side of the handshake (see update-portable.test.cjs); time passes only while
+// the installer sleeps.
+const APP = [identity.WINDOWS_EXE, 'resources/bundle-type', OWNED];
+const HELPER = 5000, CREATED = '134115264000000001';
+const portableTree = (files, bodies = {}) => files.map(rel => [rel, bodies[rel] ??
+  (rel === OWNED ? JSON.stringify({ version: 1, files }) : rel.endsWith('bundle-type') ? 'portable' : rel)]);
+const portableZip = (files = APP, bodies = {}) => zipArchive(portableTree(files, { [identity.WINDOWS_EXE]: peExecutable(), ...bodies })
+  .map(([rel, body]) => ({ name: `Werkschaft/${rel}`, body })));
+
+function readyHelper(extra = {}) {
+  return ({ p, plan, publish, child }) => {
+    p.live.add(HELPER);
+    publish('helper.json', { nonce: plan.nonce, pid: HELPER, created: CREATED });
+    publish('ready.json', { nonce: plan.nonce, target: plan.target, outgoing: plan.outgoing, incoming: plan.incoming, work: plan.work,
+      pid: HELPER, created: CREATED, holders: [], problem: null, ...extra });
+    child.emit('exit', 0); child.emit('close');
+  };
+}
+
+async function portableApp(t, { helper = readyHelper(), bytes = portableZip(), extra = {}, download = true } = {}) {
+  const place = tmp(t), target = path.join(place, 'App');
+  for (const [rel, body] of portableTree(APP)) {
+    fs.mkdirSync(path.dirname(path.join(target, rel)), { recursive: true });
+    fs.writeFileSync(path.join(target, rel), body);
+  }
+  const p = { place, target, live: new Set([process.pid]), events: [], logs: [], settled: [], time: 1_000_000 };
+  // Bundle detection joins with Windows separators, also on a POSIX test host.
+  const native = file => (process.platform !== 'win32' && typeof file === 'string' ? file.replace(/\\/g, '/') : file);
+  const h = harness(t, { extra: {
+    fs: { ...fs, readFileSync: (file, ...args) => fs.readFileSync(native(file), ...args) },
+    bundleType: undefined, execPath: path.join(target, identity.WINDOWS_EXE), resourcesDir: path.join(target, 'resources'),
+    env: { WS_CACHE_HOME: path.join(place, 'cache'), SYSTEMROOT: 'C:\\Windows' }, log: line => p.logs.push(line),
+    discoverDaemon: async () => { p.events.push('drain'); return null; },
+    spawn: (file, args, opts) => {
+      p.events.push('helper');
+      h.record.spawns.push({ file, args, opts });
+      const child = Object.assign(new EventEmitter(), { pid: 6000, kill() { child.emit('exit', null); child.emit('close'); } });
+      const work = opts.env.WERKSCHAFT_PORTABLE_WORK;
+      setImmediate(() => helper({ p, child, work, plan: JSON.parse(fs.readFileSync(path.join(work, 'plan.json'), 'utf8')),
+        publish: (name, value) => fs.writeFileSync(path.join(work, name), JSON.stringify(value)) }));
+      return child;
+    },
+    portableIo: {
+      processKill: pid => { if (!p.live.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); },
+      clock: { now: () => p.time, sleep: ms => { p.time += ms; return new Promise(resolve => setImmediate(resolve)); } },
+    },
+    quit: () => { p.events.push('quit'); h.record.quits++; }, ...extra,
+  } });
+  publish(h.routes, h.key, '1.3.0', { platform: f.PLATFORMS.portable, bytes });
+  const up = h.make();
+  up.on('install-settled', event => p.settled.push(event));
+  await up.start(); t.after(() => up.stop());
+  assert.equal((await up.command('check')).state, 'available');
+  if (download) assert.equal((await up.command('download')).state, 'ready');
+  p.works = () => fs.readdirSync(place).filter(name => name.startsWith('.Werkschaft.'));
+  p.work = () => path.join(place, p.works()[0]);
+  p.assertOpen = () => {
+    assert.equal(h.record.quits, 0);
+    assert.deepEqual([up.installing, up.closing, up.state.busy], [false, false, false]);
+    assert.equal(fs.readFileSync(path.join(target, identity.WINDOWS_EXE), 'utf8'), identity.WINDOWS_EXE);
+  };
+  return Object.assign(p, { h, up });
+}
+
 test('portable/AppImage signed offers hand off to their own helper only after verified restart', async t => {
-  for (const bundleType of ['portable', 'appimage']) {
-    if (bundleType === 'appimage' && process.platform === 'win32') continue; // native POSIX install path
-    const root = tmp(t), installed = path.join(root, 'installed'); fs.mkdirSync(installed);
-    const portable = bundleType === 'portable';
-    const execPath = portable ? path.join(installed, identity.WINDOWS_EXE) : '/tmp/.mount_Werk/usr/bin/werkschaft-desktop';
-    const image = path.join(installed, 'Werkschaft.AppImage');
-    const resourcesDir = portable ? path.join(installed, 'resources') : path.join(root, 'mount', 'resources');
-    fs.mkdirSync(resourcesDir, { recursive: true }); fs.writeFileSync(path.join(resourcesDir, 'bundle-type'), bundleType);
-    fs.writeFileSync(portable ? execPath : image, 'old');
-    const translate = value => process.platform !== 'win32' ? value.replace(/\\/g, '/') : value;
-    const io = { ...fs, readFileSync: (file, ...args) => fs.readFileSync(translate(file), ...args),
-      promises: { ...fs.promises, mkdtemp: (prefix, ...args) => fs.promises.mkdtemp(translate(prefix), ...args) } };
-    const h = harness(t, { root, extra: { platform: portable ? 'win32' : 'linux', bundleType: undefined, arch: 'x64', execPath,
-      resourcesDir, env: { WS_CACHE_HOME: root, ...(portable ? {} : { APPIMAGE: image }) }, fs: io,
-      shellRevision: '0123456789abcdef' } });
-    const bytes = portable ? zipArchive([
-      { name: 'Werkschaft/werkschaft-desktop.exe', body: peExecutable() },
-      { name: 'Werkschaft/resources/bundle-type', body: 'portable' },
-    ]) : appImageBytes();
-    publish(h.routes, h.key, '1.3.0', { platform: f.PLATFORMS[bundleType], bytes });
-    h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = 'fedcba9876543210';
-    const up = h.make(); assert.equal(up.bundleType, bundleType);
+  const appImage = async () => {
+    const root = tmp(t), image = path.join(root, 'installed', 'Werkschaft.AppImage'), resourcesDir = path.join(root, 'mount', 'resources');
+    for (const dir of [path.dirname(image), resourcesDir]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(resourcesDir, 'bundle-type'), 'appimage');
+    fs.writeFileSync(image, 'old');
+    const h = harness(t, { root, extra: { platform: 'linux', bundleType: undefined, arch: 'x64', execPath: '/tmp/.mount_Werk/usr/bin/werkschaft-desktop',
+      resourcesDir, env: { WS_CACHE_HOME: root, APPIMAGE: image } } });
+    publish(h.routes, h.key, '1.3.0', { platform: f.PLATFORMS.appimage, bytes: appImageBytes() });
+    const up = h.make();
     await up.start(); t.after(() => up.stop());
     assert.equal((await up.command('check')).state, 'available');
     assert.equal((await up.command('download')).state, 'ready');
+    return { h, up, installed: image, before: 'old' };
+  };
+  const portable = async () => {
+    const a = await portableApp(t);
+    return { ...a, installed: path.join(a.target, identity.WINDOWS_EXE), before: identity.WINDOWS_EXE };
+  };
+  for (const [bundleType, install] of [['portable', portable], ['appimage', appImage]]) {
+    if (bundleType === 'appimage' && process.platform === 'win32') continue; // native POSIX install path
+    const { h, up, installed, before } = await install();
+    assert.equal(up.bundleType, bundleType);
     assert.equal(h.record.spawns.length, 0);
     const stage = fs.readFileSync(up.cache.stage);
     fs.writeFileSync(up.cache.stage, Buffer.alloc(stage.length, 5));
@@ -556,11 +620,12 @@ test('portable/AppImage signed offers hand off to their own helper only after ve
     assert.equal(h.record.quits, 0);
     fs.writeFileSync(up.cache.stage, stage);
     assert.equal(await up.command('restart'), null);
-    assert.equal(h.record.spawns.length, 1);
     assert.equal(h.record.quits, 1);
-    const call = h.record.spawns[0]; assert.equal(call.opts.detached, true);
-    assert.equal(portable ? call.file.endsWith('powershell.exe') : call.file === '/bin/sh', true);
-    assert.equal(fs.readFileSync(portable ? execPath : image, 'utf8'), 'old', 'installed file stays in place until process exits');
+    const [call, ...rest] = h.record.spawns;
+    assert.deepEqual(rest, []);
+    assert.equal(!!call.opts.detached, bundleType === 'appimage', 'the portable helper detaches itself after its handshake');
+    assert.ok(bundleType === 'portable' ? call.file.endsWith('powershell.exe') : call.file === '/bin/sh');
+    assert.equal(fs.readFileSync(installed, 'utf8'), before, 'installed file stays in place until process exits');
   }
 });
 
@@ -576,6 +641,176 @@ test('matching portable/AppImage revisions use runtime route with zero shell pay
     assert.deepEqual(targets, [{ action: 'stable', version: '1.3.0' }]);
     assert.equal(h.record.fetches.length, 2);
     assert.equal(h.record.spawns.length, 0);
+  }
+});
+
+test('a portable update quits only after its helper is ready and the update is committed', async t => {
+  const a = await portableApp(t, { extra: { args: ['--hidden'], updaterPids: () => [4001] } });
+  assert.equal(a.up.bundleType, 'portable');
+  assert.equal(await a.up.command('restart'), null);
+  assert.deepEqual(a.events, ['drain', 'helper', 'quit']);
+  const plan = JSON.parse(fs.readFileSync(path.join(a.work(), 'plan.json'), 'utf8'));
+  assert.deepEqual([plan.outgoing, plan.incoming, plan.arguments, plan.ignore], ['1.2.0', '1.3.0', '"--hidden"', [4001]]);
+  assert.ok(fs.existsSync(path.join(a.work(), 'commit.json')));
+  const [{ opts }] = a.h.record.spawns;
+  assert.ok(!opts.detached, 'the bootstrap answers before the app quits');
+  assert.deepEqual(a.settled, [{ failed: false, drainAttempted: true }]);
+});
+
+test('a folder that cannot be updated is refused before the download, in the user\'s language', async t => {
+  for (const locale of ['en', 'ko']) {
+    const a = await portableApp(t, { download: false, extra: { locale } });
+    fs.writeFileSync(path.join(a.target, 'uninstall.exe'), '');
+    const fetched = a.h.record.fetches.length;
+    const refused = await a.up.command('download');
+    const message = translate(locale, 'updater.portable.mixed');
+    assert.deepEqual([refused.state, refused.message, refused.downloadPage], ['apply-error', message, f.releasePage('1.3.0')]);
+    assert.equal(a.h.record.fetches.length, fetched, 'nothing was downloaded');
+    assert.deepEqual(a.events, []);
+    a.h.clock.now += U.MIN_CHECK_INTERVAL_MS;
+    a.up.ask = async () => true;
+    await a.up.menuCheck();
+    assert.deepEqual(a.h.record.tells, [{ kind: 'warning', title: translate(locale, 'updater.notAppliedTitle'), message }]);
+    a.assertOpen();
+  }
+});
+
+test('a mixed folder stays portable and still takes a daemon-only update', async t => {
+  const revision = '0123456789abcdef', targets = [];
+  const a = await portableApp(t, { download: false, extra: { shellRevision: revision,
+    runtimeUpdate: async target => { targets.push(target); return { status: 'installed' }; } } });
+  fs.writeFileSync(path.join(a.target, 'uninstall.exe'), '');
+  a.h.routes[f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST)].json.shellRevision = revision;
+  const up = a.h.make();
+  assert.equal(up.bundleType, 'portable');
+  await up.start(); t.after(() => up.stop());
+  assert.equal((await up.command('check')).state, 'runtime');
+  assert.deepEqual(targets, [{ action: 'stable', version: '1.3.0' }]);
+  assert.deepEqual([a.events, a.works()], [[], []]);
+});
+
+test('a portable package or folder that fails a check leaves the daemon running', async t => {
+  const cases = [
+    ['collision', { bytes: portableZip([...APP, 'notes.txt']) }, a => fs.writeFileSync(path.join(a.target, 'notes.txt'), 'mine')],
+    ['mixed', {}, a => fs.writeFileSync(path.join(a.target, 'uninstall.exe'), '')],
+    ['ownership', {}, a => fs.rmSync(path.join(a.target, OWNED))],
+    ['ownership', { bytes: portableZip(APP, { [OWNED]: '{}' }) }, () => {}],
+  ];
+  for (const [reason, options, arrange] of cases) {
+    const a = await portableApp(t, options);
+    arrange(a);
+    const message = await a.up.command('restart');
+    assert.equal(message, translate('en', `updater.portable.${reason}`));
+    assert.deepEqual(a.events, [], 'no drain and no helper');
+    assert.deepEqual(a.settled, [{ failed: true, drainAttempted: false }]);
+    assert.deepEqual(a.works(), []);
+    a.assertOpen();
+  }
+});
+
+test('a refused daemon drain drops the extracted portable update', async t => {
+  const events = [];
+  let released = 0;
+  const a = await portableApp(t, { extra: { releaseDrafts: () => { released++; }, discoverDaemon: async () => ({
+    version: '1.2.0', shutdown: async () => { events.push('shutdown'); assert.equal(a.works().length, 1, 'extracted first'); },
+    waitStopped: async () => false }) } });
+  assert.equal(await a.up.command('restart'), translate('en', 'updater.install.drainFailed'));
+  assert.deepEqual(events, ['shutdown']);
+  assert.deepEqual([a.events, a.works(), released], [[], [], 1]);
+  assert.deepEqual(a.settled, [{ failed: true, drainAttempted: true }]);
+  a.assertOpen();
+});
+
+test('a portable helper that never answers keeps the app open with a fixed reason', async t => {
+  const a = await portableApp(t, { helper: () => {} });
+  assert.equal(await a.up.command('restart'), translate('en', 'updater.portable.handshake'));
+  assert.deepEqual(a.events, ['drain', 'helper']);
+  assert.ok(fs.existsSync(path.join(a.work(), 'cancel.json')), 'a late helper finds the cancellation');
+  assert.ok(!fs.existsSync(path.join(a.work(), 'commit.json')));
+  const status = a.h.record.statuses.at(-1);
+  assert.equal(status.state, 'apply-error');
+  assert.ok(!JSON.stringify(status).includes(a.place), 'no local path reaches the page');
+  assert.ok(a.logs.some(line => line.includes('Timed out') && line.includes(a.work())), 'the log has the raw problem and the kept folder');
+  a.assertOpen();
+});
+
+test('a program that holds portable files is named in the user\'s language', async t => {
+  for (const locale of ['en', 'ko']) {
+    const a = await portableApp(t, { extra: { locale, updaterPids: () => [4001] }, helper: context => {
+      readyHelper({ holders: [{ pid: 4001, name: 'werkschaft-desktop' }, { pid: 4100, name: 'pi\u202e\r\nhost' }] })(context);
+      context.p.live.delete(HELPER);
+    } });
+    assert.equal(await a.up.command('restart'), translate(locale, 'updater.portable.blocked', { name: 'pi host', pid: 4100 }));
+    assert.deepEqual(a.works(), []);
+    a.assertOpen();
+  }
+});
+
+test('install error messages use fixed text and bound a foreign process name', () => {
+  const blocked = details => U.installErrorMessage(new PortableError('blocked', details));
+  assert.ok(blocked({ name: 'x'.repeat(500), pid: 7 }).startsWith(`${'x'.repeat(64)} (PID 7) `));
+  assert.ok(blocked({ name: '\u0000', pid: '7; rm' }).startsWith('? (PID ?) '));
+  for (const error of [new Error('SECRET'), new PortableError('failed', { problem: 'SECRET' }), new PortableError('constructor', { problem: 'SECRET' })]) {
+    assert.equal(U.installErrorMessage(error), translate('en', 'updater.install.failed'));
+  }
+});
+
+test('a portable update that cannot be committed is cancelled and the app stays open', async t => {
+  const a = await portableApp(t);
+  const installPackage = a.up.installPackage.bind(a.up);
+  a.up.installPackage = async (...args) => {
+    const restart = await installPackage(...args);
+    a.live.delete(HELPER); // The helper dies between its answer and the commit.
+    return restart;
+  };
+  assert.equal(await a.up.command('restart'), translate('en', 'updater.portable.handshake'));
+  assert.deepEqual(a.works(), []);
+  a.assertOpen();
+});
+
+test('quitting during a portable update cancels it without an error or a restart', async t => {
+  for (const during of ['drain', 'handoff']) {
+    let quitting = false;
+    const a = await portableApp(t, { extra: { exiting: () => quitting } });
+    const installPackage = a.up.installPackage.bind(a.up);
+    a.up.installPackage = async (...args) => {
+      if (during === 'drain') quitting = true;
+      const restart = await installPackage(...args);
+      quitting = true;
+      a.live.delete(HELPER);
+      return restart;
+    };
+    a.h.record.statuses.length = 0;
+    assert.equal(await a.up.command('restart'), null);
+    assert.deepEqual(a.events, during === 'drain' ? [] : ['drain', 'helper']);
+    assert.deepEqual(a.works(), []);
+    assert.ok(!a.h.record.statuses.some(status => status.state === 'apply-error'));
+    a.assertOpen();
+  }
+});
+
+test('an earlier update\'s incident is held once until a dashboard acknowledges it', t => {
+  const incident = { reason: 'interrupted', nonce: 'a'.repeat(32), outgoing: '1.2.0', incoming: '1.3.0',
+    work: 'D:\\.Werkschaft.x', backup: 'D:\\.Werkschaft.x\\old', log: 'SECRET.log' };
+  const h = harness(t);
+  const up = h.make({ bundleType: 'portable' });
+  let signalled = 0;
+  up.on('notice', () => { signalled++; });
+  up.reportIncident(incident);
+  up.reportIncident({ ...incident });
+  assert.equal(signalled, 1);
+  const message = translate('en', 'updater.incident.interrupted', incident);
+  for (const value of ['1.2.0', '1.3.0', incident.work, 'recover.cmd']) assert.ok(message.includes(value), value);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(up.notices(), [{ id: incident.nonce, status: { state: 'apply-error', version: '1.3.0', message,
+      downloadPage: f.releasePage('1.3.0'), phase: { phase: 'unchecked' } } }], 'reading does not acknowledge');
+  }
+  assert.deepEqual(h.record.statuses, [], 'an incident is not a status that only an open page sees');
+  assert.equal(up.acknowledgeNotice('other'), false);
+  assert.equal(up.acknowledgeNotice(incident.nonce), true);
+  assert.deepEqual(up.notices(), []);
+  for (const [key, extra] of [['failed', { reason: 'failed', work: null }], ['failedKept', { reason: 'failed' }], ['notStarted', { work: null }]]) {
+    assert.equal(up.incidentMessage({ ...incident, ...extra }), translate('en', `updater.incident.${key}`, incident), key);
   }
 });
 
@@ -657,5 +892,61 @@ test('restart aborts the install on a refused or stalled drain, and proceeds whe
       assert.equal(up.closing, false, name + ': cancellation state is preserved for a retry');
       assert.equal(up.state.busy, false, name);
     }
+  }
+});
+
+
+test('portable post-drain failures survive stale acknowledgements and reconnect until retry', async t => {
+  const { installNativeBridges } = require('../electron/native-bridges.cjs');
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  const { FakeIpcMain, FakeWebContents, FakeWindow, senderEvent } = require('./e1-fakes.cjs');
+  for (const locale of ['en', 'ko']) {
+    let retry = false, retryNotices;
+    const a = await portableApp(t, { extra: { locale,
+      draftReady: async () => {
+        if (retry) retryNotices = a.up.notices();
+        return !retry;
+      },
+    }, helper: context => {
+      readyHelper({ holders: [{ pid: 828, name: 'pi' }] })(context);
+      context.p.live.delete(HELPER);
+    } });
+    const origin = 'http://127.0.0.1:39417';
+    const contents = new FakeWebContents(origin + '/');
+    const ipcMain = new FakeIpcMain(), event = senderEvent(contents);
+    const bridges = installNativeBridges({ ipcMain, updater: a.up,
+      getMainWindow: () => new FakeWindow(contents),
+      isDashboardSender: incoming => incoming.sender === contents,
+      runtime: { pinned: () => ({ url: origin + '/', origin }) },
+    });
+    t.after(() => bridges.dispose());
+    if (locale === 'en') ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    const message = await a.up.command('restart');
+    assert.equal(message, translate(locale, 'updater.portable.blocked', { name: 'pi', pid: 828 }));
+    const held = a.up.notices();
+    assert.equal(held.length, 1);
+    assert.equal(held[0].status.message, message);
+    assert.equal(held[0].status.downloadPage, a.h.record.statuses.at(-1).downloadPage);
+    assert.ok(held[0].status.downloadPage.includes('1.3.0'));
+    if (locale === 'ko') {
+      assert.deepEqual(contents.sentOn(DASHBOARD.UPDATE_NOTICE), [], 'failure waits for a late subscriber');
+      ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    }
+    assert.deepEqual(contents.sentOn(DASHBOARD.UPDATE_NOTICE), held, 'subscribed document receives the failure');
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, event, held[0].id);
+    assert.deepEqual(a.up.notices(), held, 'old document cannot consume the session failure');
+    contents.emit('did-navigate', {}, origin + '/', 200);
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, event, held[0].id);
+    assert.equal(contents.sentOn(DASHBOARD.UPDATE_NOTICE).length, 1);
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    assert.deepEqual(contents.sentOn(DASHBOARD.UPDATE_NOTICE), [...held, ...held], 'replacement subscription replays it');
+    retry = true;
+    await a.up.command('restart');
+    assert.deepEqual(retryNotices, [], 'retry clears before async work');
+    assert.deepEqual(a.up.notices(), [], 'pre-drain retry failure does not resurrect old post-drain failure');
+    contents.emit('did-navigate', {}, origin + '/', 200);
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    assert.equal(contents.sentOn(DASHBOARD.UPDATE_NOTICE).length, 2, 'no replay after retry');
+    a.assertOpen();
   }
 });

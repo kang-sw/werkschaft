@@ -13,6 +13,8 @@ const path = require('node:path');
 const policy = require('../electron/main-policy.cjs');
 const nav = require('../electron/navigation.cjs');
 const devToolsShortcut = require('../electron/devtools-shortcut.cjs');
+const { BOOT_NONCE } = require('../electron/portable-contract.cjs');
+const { DASHBOARD: CHANNEL } = require('../electron/ipc-channels.cjs');
 
 const { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles, LEAVE_TITLE, leaveDialogs, unload } = require('./main-harness.cjs');
 const FILE_BASE = 'file:///opt/werkschaft/ui';
@@ -1671,6 +1673,109 @@ test('dashboard before-input-event routes plain CmdOrCtrl+R only for nested and 
 
     s.app.emit('will-quit');
   }
+});
+
+// ---- portable update maintenance ------------------------------------------------
+
+function portableMaintenance() {
+  const p = { calls: [], healthy: 0, stopped: 0 };
+  p.sweep = options => { p.calls.push(options); return { started: Promise.resolve(), healthy: () => { p.healthy++; }, stop: () => { p.stopped++; } }; };
+  return p;
+}
+
+async function portableStart(ctx, options = {}) {
+  const p = portableMaintenance();
+  const s = await startApp(ctx, { platform: 'win32', bundleType: 'portable', portableSweep: p.sweep, startupSweep: {}, ...options });
+  return Object.assign(p, { s, ready: (event = senderEvent(s.contents), payload) => s.ipcMain.deliver(CHANNEL.DASHBOARD_READY, event, payload) });
+}
+
+test('portable maintenance starts once, before the daemon connects, with the consumed boot nonce', async ctx => {
+  const env = { [BOOT_NONCE]: 'a'.repeat(32), KEEP: '1' };
+  const p = await portableStart(ctx, { env });
+  assert.deepEqual(env, { KEEP: '1' }, 'no child inherits the nonce');
+  assert.deepEqual(p.s.order.slice(0, 2), ['portable', 'connect']);
+  assert.equal(p.calls.length, 1);
+  const { execPath, userData, version, nonce, onIncident, log } = p.calls[0];
+  assert.deepEqual([execPath, userData, version, nonce], [p.s.mainProcess.execPath, p.s.updater.options.paths.userData, '1.0.0', 'a'.repeat(32)]);
+  assert.equal(p.s.updater.options.shellVersion, version, 'the version a later update records as outgoing');
+  assert.equal(typeof log, 'function');
+  const incident = { reason: 'failed', nonce: 'b'.repeat(32) };
+  onIncident(incident);
+  assert.deepEqual(p.s.updater.incidents, [incident]);
+  assert.equal(p.stopped, 0);
+  p.s.app.emit('will-quit');
+  assert.equal(p.stopped, 1);
+});
+
+test('only a Windows portable install runs portable maintenance, and its failure is not fatal', async ctx => {
+  for (const options of [{ bundleType: 'nsis' }, { platform: 'darwin' }, { platform: 'linux', bundleType: 'appimage' }]) {
+    const env = { [BOOT_NONCE]: 'a'.repeat(32) };
+    const p = await portableStart(ctx, { env, ...options });
+    p.ready();
+    assert.deepEqual([p.calls.length, p.healthy, env], [0, 0, {}], JSON.stringify(options));
+  }
+  const broken = await portableStart(ctx, { portableSweep: () => { throw new Error('sweepboom'); } });
+  assert.equal(broken.s.windows.length, 1);
+  assert.ok(broken.s.logs.some(line => String(line).includes('Portable update maintenance failed: sweepboom')));
+  broken.ready();
+});
+
+test('a portable update is confirmed only by the loaded dashboard of a connected daemon', async ctx => {
+  const p = await portableStart(ctx);
+  const { s } = p;
+  assert.equal(p.healthy, 0, 'a connection alone is not enough');
+  p.ready(senderEvent(new FakeWebContents(PIN + '/')));
+  p.ready(senderEvent(s.contents, { url: PIN + '/', parent: s.contents.mainFrame }));
+  p.ready(senderEvent(s.contents), {});
+  s.contents.navigate('http://127.0.0.1:39418/');
+  p.ready();
+  s.contents.navigate(nav.localView(nav.CONNECT_VIEW));
+  p.ready();
+  assert.equal(p.healthy, 0, 'foreign, nested and local pages do not count');
+  s.contents.navigate(PIN + '/');
+  p.ready();
+  assert.equal(p.healthy, 1);
+});
+
+test('an error answer, a load failure or a lost daemon does not confirm a portable update', async ctx => {
+  for (const [name, spoil] of [
+    ['5xx', s => s.contents.emit('did-navigate', {}, PIN + '/', 503)],
+    ['load failure', s => { s.hooks.state.main.loadFailed = true; }],
+    ['daemon', s => { s.runtime.pin = null; }],
+    ['reloading', s => { s.hooks.state.main.reloading = true; }],
+    ['quitting', s => { s.hooks.state.quitting = true; }],
+  ]) {
+    const p = await portableStart(ctx);
+    spoil(p.s);
+    p.ready();
+    assert.equal(p.healthy, 0, name);
+    p.s.hooks.state.quitting = false;
+  }
+});
+
+test('a dashboard that loads while the daemon reconnects confirms when the connection settles', async ctx => {
+  const p = await portableStart(ctx);
+  const { s } = p;
+  let connected;
+  s.runtime.recover = () => new Promise(resolve => { connected = resolve; });
+  const recovery = s.hooks.recover();
+  await tick();
+  p.ready();
+  assert.equal(p.healthy, 0);
+  connected({ url: PIN + '/', origin: PIN, keepDocument: true });
+  await recovery;
+  assert.equal(p.healthy, 1);
+  // A new document has to report again.
+  s.contents.emit('did-navigate', {}, PIN + '/', 200);
+  assert.equal(s.hooks.state.main.dashboardReady, false);
+});
+
+test('the updater gets Electron\'s own processes and learns that the app is quitting', async ctx => {
+  const { s } = await portableStart(ctx);
+  assert.deepEqual([...s.updater.options.updaterPids()], [4001, 4002]);
+  assert.equal(s.updater.options.exiting(), false);
+  s.hooks.state.quitting = true;
+  assert.equal(s.updater.options.exiting(), true);
 });
 
 // ---- daemon reload overlay ----------------------------------------------------

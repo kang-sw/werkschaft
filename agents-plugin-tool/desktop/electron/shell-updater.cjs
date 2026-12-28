@@ -12,6 +12,8 @@ const cache = require('./update-cache.cjs');
 const endpoint = require('./daemon-endpoint.cjs');
 const { comparePrecedence } = require('./daemon-version.cjs');
 const install = require('./update-install.cjs');
+const { preflightPortable } = require('./portable-ownership.cjs');
+const { PortableError } = require('./portable-contract.cjs');
 const { resolveLocale, translate } = require('./i18n.cjs');
 
 const { ACTIONS, Feed, actionLabel, isCanary, parseSemver, releasePage, platformFor } = feedModule;
@@ -171,6 +173,34 @@ function isDrainRefusal(answer) {
   return DRAIN_REFUSAL_KINDS.has(kind);
 }
 
+// The fixed sentence for each PortableError reason. What went wrong in detail
+// (`problem`, paths) goes to the local log only.
+const PORTABLE_ERROR_KEYS = new Map([
+  ['root', 'updater.portable.root'],
+  ['mixed', 'updater.portable.mixed'],
+  ['ownership', 'updater.portable.ownership'],
+  ['data', 'updater.portable.data'],
+  ['writable', 'updater.portable.writable'],
+  ['collision', 'updater.portable.collision'],
+  ['handshake', 'updater.portable.handshake'],
+  ['blocked', 'updater.portable.blocked'],
+  ['drain', 'updater.install.drainFailed'],
+]);
+
+// A process name comes from another program: one short printable line.
+const processName = name => String(name ?? '').replace(/\p{C}+/gu, ' ').trim().slice(0, 64) || '?';
+
+function installErrorMessage(error, locale = 'en') {
+  const key = (error instanceof PortableError && PORTABLE_ERROR_KEYS.get(error.reason)) || 'updater.install.failed';
+  const { name, pid } = (error instanceof PortableError && error.details) || {};
+  return translate(locale, key, { name: processName(name), pid: Number.isSafeInteger(pid) ? pid : '?' });
+}
+
+function installErrorLog(error) {
+  const { problem, path, kept } = (error instanceof PortableError && error.details) || {};
+  return [error.message, problem, path && `at ${path}`, kept && `kept ${kept}`].filter(Boolean).join('; ');
+}
+
 function failure(state, version, message) {
   return { state, version, message, downloadPage: releasePage(version) };
 }
@@ -182,6 +212,7 @@ class ShellUpdater extends EventEmitter {
     timers = { setTimeout, clearTimeout }, now = Date.now, pubkey = '', draftReady = async () => true,
     quit = () => {}, relaunch, releaseDrafts, waitForConnection = async () => {}, ask = async () => false, tell = async () => {}, locale = 'en',
     bundleType, resourcesDir = process.resourcesPath, evaluation = false, args = [], fs = nodeFs, tmpdir = nodeOs.tmpdir(),
+    updaterPids = () => [], exiting = () => false, portableIo = {},
     discoverDaemon = () => endpoint.discoverAt(endpoint.activeCacheRoot({ env, platform }), { fetch, timers, now }),
   } = {}) {
     super();
@@ -207,6 +238,14 @@ class ShellUpdater extends EventEmitter {
     this.args = args;
     this.fs = fs;
     this.tmpdir = tmpdir;
+    // Portable updates: the app's own processes, whether the app is already
+    // quitting, and test seams ({ processKill, clock }).
+    this.updaterPids = updaterPids;
+    this.exiting = exiting;
+    this.portableIo = portableIo;
+    this.incidents = new Map(); // attempt nonce -> incident no dashboard has shown yet
+    this.portableFailure = null; // latest post-drain failure, retained across documents until a user retries
+    this.portableFailureSerial = 0;
     this.bundleType = bundleType === undefined ? install.detectBundleType({ platform, execPath, resourcesDir, env, fs }) : bundleType;
     this.platform = platformFor(this.bundleType, platform, arch);
     // updates.rs: an empty updater pubkey means no updater at all.
@@ -248,6 +287,32 @@ class ShellUpdater extends EventEmitter {
   // changes arrive as 'status' events. null when this build has no updater.
   status() {
     return this.available() ? { state: 'phase', phase: this.phase() } : null;
+  }
+
+  // An earlier portable update that failed or was interrupted
+  // (portable-sweep.cjs onIncident), held until a dashboard has shown it.
+  // Durable state is the sweep's: it reports again at the next start.
+  reportIncident(incident) {
+    if (this.incidents.has(incident.nonce)) return;
+    this.incidents.set(incident.nonce, incident);
+    this.emit('notice');
+  }
+
+  // The held incidents as the page bridge's own apply-error status.
+  notices() {
+    const notices = [...this.incidents].map(([id, incident]) => ({ id, status: {
+      ...failure('apply-error', incident.incoming, this.incidentMessage(incident)), phase: this.phase() } }));
+    if (this.portableFailure) notices.push(this.portableFailure);
+    return notices;
+  }
+
+  // A retiring document may acknowledge just before reconnection replaces it.
+  // Session failures survive that acknowledgement; durable incidents keep their own lifecycle.
+  acknowledgeNotice(id) { return this.incidents.delete(id); }
+
+  incidentMessage({ reason, outgoing, incoming, work }) {
+    const key = reason === 'failed' ? (work ? 'failedKept' : 'failed') : (work ? 'interrupted' : 'notStarted');
+    return this.t(`updater.incident.${key}`, { outgoing, incoming, work });
   }
 
   resolvedLocale() { return resolveLocale(this.locale); }
@@ -331,6 +396,7 @@ class ShellUpdater extends EventEmitter {
     const waiting = state.selected && (state.selected.ready || state.selected.offer.action !== ACTIONS.STABLE);
     if (state.busy || (!manual && waiting) ||
         (state.lastCheck !== null && this.now() - state.lastCheck < MIN_CHECK_INTERVAL_MS)) return false;
+    if (manual) this.portableFailure = null;
     state.lastCheck = this.now();
     state.busy = true;
     return true;
@@ -412,12 +478,23 @@ class ShellUpdater extends EventEmitter {
           state.skipped !== selected.offer.version
           : false;
     if (!valid) return null;
+    this.portableFailure = null;
     state.busy = true;
     return selected.offer;
   }
 
   // Downloads, verifies and stages an offer; publishes and returns the outcome.
   async download(offer) {
+    if (this.bundleType === 'portable') {
+      // A folder that cannot be updated is refused before a large download.
+      try {
+        await preflightPortable({ ...this.portableInstall(), fs: this.fs });
+      } catch (error) {
+        this.log(`Shell update refused before download: ${installErrorLog(error)}`);
+        this.state.busy = false;
+        return this.publish(failure('apply-error', offer.version, installErrorMessage(error, this.resolvedLocale())));
+      }
+    }
     this.publish({ state: 'downloading', version: offer.version });
     let error = null;
     try {
@@ -509,16 +586,25 @@ class ShellUpdater extends EventEmitter {
     return { status: 'drained', version: daemon.version };
   }
 
-  async installPackage(offer, bytes) {
+  portableInstall() {
+    return { execPath: this.execPath, userData: this.paths.userData,
+      selectedData: [endpoint.activeCacheRoot({ env: this.env, platform: this.platformName })] };
+  }
+
+  // Returns the function to call immediately before quitting. When that can
+  // still be undone, it has a `cancel`. Only the portable installer calls
+  // `beforeHandoff`; the daemon is already stopped for the others.
+  async installPackage(offer, bytes, beforeHandoff) {
     const common = { bytes, fs: this.fs, spawn: this.spawn, tmpdir: this.tmpdir, log: this.log };
     if (this.bundleType === 'app') {
       const { bundle } = await install.installMac({ ...common, bundle: install.macBundlePath(this.execPath) });
       return () => (this.relaunch ? this.relaunch() : install.relaunchMac({ bundle, spawn: this.spawn }));
     }
     if (this.bundleType === 'portable') {
-      await install.installPortable({ ...common, execPath: this.execPath, env: this.env, args: this.args,
-        selectedData: [this.paths.userData, endpoint.activeCacheRoot({ env: this.env, platform: this.platformName })] });
-      return () => {};
+      const { commit, cancel } = await install.installPortable({ ...this.portableInstall(), ...this.portableIo, bytes, fs: this.fs,
+        spawn: this.spawn, env: this.env, args: this.args, outgoing: this.version, incoming: offer.version,
+        updaterPids: this.updaterPids, beforeHandoff });
+      return Object.assign(() => commit(), { cancel });
     }
     if (this.bundleType === 'appimage') {
       await install.installAppImage({ ...common, env: this.env, args: this.args });
@@ -535,7 +621,7 @@ class ShellUpdater extends EventEmitter {
     const owns = !this.closing;
     if (owns) this.closing = true;
     let message;
-    let drafted = false;
+    let drafted = false, cancelled = false, drainAttempted = false;
     if (!owns) {
       message = this.t('updater.install.windowClosing');
     } else {
@@ -544,43 +630,65 @@ class ShellUpdater extends EventEmitter {
         message = this.t('updater.install.draftSaveFailed');
       } else {
         this.installing = true;
-        let drainAttempted = false, applied = false;
+        let applied = false;
         try {
           await this.waitForConnection();
           const bytes = await this.stagedBytes(offer);
-          drainAttempted = true;
-          const drain = await this.preDrainDaemon(offer.version);
-          // A proven live daemon that refused or stalled the drain
-          // blocks the install: overwriting its files would lock or
-          // orphan it. Discovery-unavailable, newer, none and drained
-          // outcomes proceed; a preDrainDaemon override returning a
-          // legacy undefined keeps the drained path. Cancellation and
-          // draft release below are preserved on this abort.
-          if (drain && (drain.status === 'refused' || drain.status === 'stalled')) {
-            message = this.t('updater.install.drainFailed');
-          } else {
-            const restart = await this.installPackage(offer, bytes);
+          const portable = this.bundleType === 'portable';
+          // Quitting is the user's own answer: an update that is not
+          // committed yet must not start the app again.
+          const stay = () => { if (portable && this.exiting()) throw new PortableError('cancelled'); };
+          const drain = async () => {
+            stay();
+            drainAttempted = true;
+            const result = await this.preDrainDaemon(offer.version);
+            // A proven live daemon that refused or stalled the drain
+            // blocks the install: overwriting its files would lock or
+            // orphan it. Discovery-unavailable, newer, none and drained
+            // outcomes proceed; a preDrainDaemon override returning a
+            // legacy undefined keeps the drained path. Cancellation and
+            // draft release below are preserved on this abort.
+            if (result && (result.status === 'refused' || result.status === 'stalled')) throw new PortableError('drain');
+          };
+          // A portable update stops the daemon only after the extracted
+          // package has passed every check.
+          if (!portable) await drain();
+          const restart = await this.installPackage(offer, bytes, drain);
+          try {
+            stay();
             restart();
-            this.quit();
-            applied = true;
-            return null;
+          } catch (error) {
+            // Only a helper that can never apply this update lets the app stay.
+            if (restart.cancel && !(await restart.cancel())) this.log('Shell update helper files were kept for a later cleanup');
+            throw error;
           }
+          this.quit(); // nothing may be awaited after restart()
+          applied = true;
+          return null;
         } catch (error) {
-          this.log(`Shell update install failed: ${error.message}`);
-          message = this.t('updater.install.failed');
+          cancelled = error instanceof PortableError && error.reason === 'cancelled';
+          if (!cancelled) {
+            this.log(`Shell update install failed: ${installErrorLog(error)}`);
+            message = installErrorMessage(error, this.resolvedLocale());
+          }
         } finally {
           this.installing = false;
           this.emit('install-settled', { failed: !applied, drainAttempted });
         }
       }
     }
-    this.log(`Shell update not applied: ${message}`);
+    this.log(cancelled ? 'Shell update cancelled: Werkschaft is closing' : `Shell update not applied: ${message}`);
     if (owns) {
       if (drafted && this.releaseDrafts) { try { this.releaseDrafts({ requester }); } catch {} }
       this.closing = false;
     }
     this.state.busy = false;
-    this.publish(failure('apply-error', offer.version, message));
+    if (cancelled) return null;
+    const status = this.publish(failure('apply-error', offer.version, message));
+    if (this.bundleType === 'portable' && drainAttempted) {
+      this.portableFailure = { id: `portable-session:${++this.portableFailureSerial}`, status };
+      this.emit('notice');
+    }
     return message;
   }
 
@@ -624,6 +732,7 @@ class ShellUpdater extends EventEmitter {
         if (!offer) return this.tell('info', this.t('updater.busyTitle'), this.t('updater.busy'));
         const result = await this.download(offer);
         if (result.state === 'ready') return this.offerRestart();
+        if (result.state === 'apply-error') return this.tell('warning', this.t('updater.notAppliedTitle'), result.message);
         return this.tell('warning', this.t('updater.notDownloadedTitle'),
           normalizeDownloadErrorMessage(result.message, this.resolvedLocale()) || this.t('updater.downloadFallback'));
       }
@@ -653,5 +762,5 @@ class ShellUpdater extends EventEmitter {
 
 module.exports = {
   ShellUpdater, FIRST_CHECK_MS, INTERVAL_MS, MIN_CHECK_INTERVAL_MS, CHECK_LABEL, UNAVAILABLE, BUSY, menuLabel,
-  normalizeCheckErrorMessage, normalizeDownloadErrorMessage, isDrainRefusal,
+  normalizeCheckErrorMessage, normalizeDownloadErrorMessage, isDrainRefusal, installErrorMessage,
 };

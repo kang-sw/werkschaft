@@ -66,6 +66,10 @@ const CHANNELS = Object.freeze({
   SPEECH_EVENT: 'ws:speech-event',
   UPDATE: 'ws:update',
   UPDATE_STATUS: 'ws:update-status',
+  UPDATE_NOTICE_READY: 'ws:update-notice:ready',
+  UPDATE_NOTICE: 'ws:update-notice',
+  UPDATE_NOTICE_ACK: 'ws:update-notice:ack',
+  DASHBOARD_READY: 'ws:dashboard-ready',
   RUNTIME_STATE: 'ws:runtime-update:state',
   RUNTIME_APPLY: 'ws:runtime-update:apply',
   RUNTIME_DISMISS: 'ws:runtime-update:dismiss',
@@ -145,6 +149,18 @@ function installDesktop(init) {
     status = next;
     if (listener) listener(status);
   });
+  // Notices the main process holds until a subscriber has run without
+  // throwing. They are not a `status` that a later subscriber starts from.
+  const delivered = new Set();
+  ipcRenderer.on(CHANNELS.UPDATE_NOTICE, (_event, notice) => {
+    if (!listener || !isTop() || location.origin !== init.origin || loginGate()) return;
+    if (!notice || typeof notice.id !== 'string') return;
+    if (!delivered.has(notice.id)) {
+      try { listener(notice.status); } catch { return; }
+      delivered.add(notice.id);
+    }
+    ipcRenderer.send(CHANNELS.UPDATE_NOTICE_ACK, notice.id);
+  });
   const update = Object.freeze({
     channel: () => Object.freeze(channel),
     check: () => send('check'),
@@ -157,6 +173,7 @@ function installDesktop(init) {
       if (typeof callback !== 'function') return;
       listener = callback;
       callback(status);
+      ipcRenderer.send(CHANNELS.UPDATE_NOTICE_READY);
     },
   });
 
@@ -266,6 +283,21 @@ function installCapture() {
   try { document.dispatchEvent(new CustomEvent('ws-daemon-native-capture-ready')); } catch (e) {}
 }
 
+const DASHBOARD_PATH = /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/settings)$/;
+
+// Tells the main process that a real dashboard document has loaded, not the
+// login gate, a file preview or an error answer from the same origin.
+function installDashboardReady(origin) {
+  const report = () => {
+    const root = document.documentElement, url = new URL(location.href);
+    if (!isTop() || url.origin !== origin || loginGate() || url.searchParams.has('login')) return;
+    if (!root.getAttribute('data-mode') || !root.hasAttribute('data-assets') || !DASHBOARD_PATH.test(url.pathname)) return;
+    ipcRenderer.send(CHANNELS.DASHBOARD_READY);
+  };
+  if (document.readyState === 'complete') report();
+  else window.addEventListener('load', report, { once: true });
+}
+
 // Only the isolated preload vouches for the document after the login gate.
 // A same-origin file preview or other daemon response is not a dashboard.
 function installWindowCamera(init) {
@@ -278,7 +310,7 @@ function installWindowCamera(init) {
     if (!isTop() || location.origin !== init.origin || loginGate() || new URL(location.href).searchParams.has('login')) return false;
     if (studio) return location.pathname === '/companion/studio';
     return !!mode && root.hasAttribute('data-assets') &&
-      /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/settings)$/.test(location.pathname);
+      DASHBOARD_PATH.test(location.pathname);
   };
   if (!eligible()) return;
   const maxBytes = 2 * 1024 * 1024;
@@ -590,7 +622,7 @@ function installFrontendLog(origin) {
     const url = new URL(location.href);
     return isTop() && location.origin === origin && !loginGate() &&
       !url.searchParams.has('login') && url.searchParams.get('frame') !== '1' &&
-      /^(?:\/|\/s\/[a-z0-9]{1,64}|\/w\/.+|\/insights|\/settings)$/.test(url.pathname);
+      DASHBOARD_PATH.test(url.pathname);
   };
   if (!eligible()) return;
 
@@ -652,6 +684,7 @@ function installAll(init) {
   if (caps.features.includes('audio-duck.v1')) installAudioDuck();
   if (caps.features.includes('meeting-recording.v1')) installMeetingRecording();
   installTheme();
+  installDashboardReady(init.origin);
 }
 
 function installTitlebar() {

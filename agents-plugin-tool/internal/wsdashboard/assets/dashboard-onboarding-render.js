@@ -114,7 +114,9 @@
         if (tok !== self.token || self.stopped || saveGen !== self.modeGen) return { ok: true };
         self.apply(snaps[0], snaps[1]); self.syncModeUi(); self.showHub();
         return self.runAutoSeed(tok, saveGen).then(function () {
-          if (tok === self.token && !self.stopped && self.view === "hub" && saveGen === self.modeGen) self.go(initialChapter(self.facts, self.list), false);
+          if (!self.stale(tok, saveGen) && self.view === "hub" && !self.intro && self.index < 0) {
+            self.go(initialChapter(self.facts, self.list), false);
+          }
           return { ok: true };
         });
       });
@@ -163,6 +165,16 @@
     head.appendChild(badge);
     toc.appendChild(head);
 
+    var intro = button("wob-toc-intro", "", function () { self.openIntro(); });
+    intro.hidden = !window.WsOnboardingIntro;
+    intro.setAttribute("aria-label", t("js.onboarding.intro.crumb"));
+    intro.title = t("js.onboarding.intro.crumb");
+    var play = el("span", "wob-toc-n");
+    play.setAttribute("aria-hidden", "true");
+    intro.appendChild(play);
+    intro.appendChild(el("span", "wob-toc-text", t("js.onboarding.intro.toc")));
+    toc.appendChild(intro);
+
     var tocGroups = el("div", "wob-toc-groups");
     toc.appendChild(tocGroups);
     shell.appendChild(toc);
@@ -190,6 +202,12 @@
     foot.appendChild(el("span", "wob-foot-sp"));
     foot.appendChild(next);
     main.appendChild(foot);
+    var introFoot = el("div", "wob-foot wob-intro-foot");
+    introFoot.hidden = true;
+    introFoot.appendChild(el("span", "wob-intro-note", t("js.onboarding.intro.download_note")));
+    introFoot.appendChild(el("span", "wob-foot-sp"));
+    introFoot.appendChild(button("wob-btn wob-primary", t("js.onboarding.intro.start"), function () { self.go(0, true); }));
+    main.appendChild(introFoot);
     shell.appendChild(main);
     w.appendChild(shell);
 
@@ -202,6 +220,7 @@
 
     this.parts = {
       stage: stage, root: w, shell: shell, gateLoading: gateLoading, p0Host: p0Host,
+      intro: intro, introFoot: introFoot,
       toc: toc, tocGroups: tocGroups, badge: badge, main: main, topBar: topBar, modeBar: modeBar,
       crumb: crumb, body: body, foot: foot, back: back, settingsLink: settingsLink, next: next,
       rnSlot: rnSlot, rnBadgeSlot: rnBadgeSlot
@@ -239,6 +258,25 @@
     var w = el("p", "wob-loading", t("js.onboarding.harness.loading"));
     w.setAttribute("role", "status");
     parts.body.appendChild(w);
+  };
+  P.openIntro = function () {
+    var parts = this.parts;
+    if (!parts || this.view !== "hub" || this.intro) return;
+    this.disposeStep();
+    this.userMoved = true;
+    this.index = -1;
+    this.intro = true;
+    parts.root.removeAttribute("data-chapter");
+    parts.root.setAttribute("data-intro", "");
+    var current = parts.tocGroups.querySelector(".wob-toc-item[aria-current]");
+    if (current) current.removeAttribute("aria-current");
+    parts.intro.setAttribute("aria-current", "page");
+    parts.crumb.textContent = t("js.onboarding.intro.crumb");
+    parts.foot.hidden = true;
+    parts.introFoot.hidden = false;
+    if (this.rnApi) this.rnApi.setIntroSuppressed(true);
+    this.stepApi = window.WsOnboardingIntro.mount(this.ctx(), parts.body);
+    this.reveal();
   };
   P.go = function (i, user) {
     var parts = this.parts, list = this.list;
@@ -302,6 +340,13 @@
     var s = this.stepApi;
     this.stepApi = null;
     if (s && typeof s.dispose === "function") { try { s.dispose(); } catch (_) {} }
+    if (this.intro) {
+      this.intro = false;
+      this.parts.root.removeAttribute("data-intro");
+      this.parts.intro.removeAttribute("aria-current");
+      this.parts.introFoot.hidden = true;
+      if (this.rnApi) this.rnApi.setIntroSuppressed(false);
+    }
   };
   P.persist = function () {
     var self = this;
