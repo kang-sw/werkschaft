@@ -83,16 +83,34 @@ while (-not $test.HasExited -and -not [IO.File]::Exists($env:WS_TEST_RELEASE)) {
 $stream.Dispose()`;
 
 // Ends this test's helpers by exact identity, then the programs started from
-// its own temporary directory. Helpers go first: they start programs.
-const STOP = `$helpers = $env:WS_TEST_HELPERS -split ' '
-foreach ($process in [Diagnostics.Process]::GetProcesses()) {
-  try { if ($helpers -contains ([string]$process.Id + ':' + $process.StartTime.ToFileTimeUtc())) { $process.Kill(); $null = $process.WaitForExit(10000) } } catch { }
+// its own temporary directory. Helpers go first: they start programs. Only
+// those are opened, and one that does not end fails the run. The exit status
+// is explicit: -Command would otherwise take it from the last statement, even a
+// handled error. A program of another user has no ExecutablePath here.
+const STOP = `$ErrorActionPreference = 'Stop'
+$failed = @()
+function Find-Process($id) { try { [Diagnostics.Process]::GetProcessById([int]$id) } catch [ArgumentException] { } }
+function Stop-Found($process) {
+  $process.Kill()
+  if (-not $process.WaitForExit(10000)) { throw 'still running' }
 }
-foreach ($process in [Diagnostics.Process]::GetProcessesByName('werkschaft-desktop')) {
-  try {
-    if ($process.MainModule.FileName.StartsWith($env:WS_TEST_ROOT + '\\', [StringComparison]::OrdinalIgnoreCase)) { $process.Kill(); $null = $process.WaitForExit(10000) }
-  } catch { }
-}`;
+foreach ($helper in ($env:WS_TEST_HELPERS -split ' ' -ne '')) {
+  $id, $created = $helper -split ':'
+  $process = Find-Process $id
+  if ($null -eq $process) { continue }
+  try { if ([string]$process.StartTime.ToFileTimeUtc() -eq $created) { Stop-Found $process } }
+  catch { if (-not $process.WaitForExit(10000)) { $failed += 'helper ' + $helper + ': ' + $_ } }
+}
+$root = $env:WS_TEST_ROOT + '\\'
+foreach ($entry in @(Get-CimInstance Win32_Process -Filter "Name = 'werkschaft-desktop.exe'")) {
+  if (-not ([string]$entry.ExecutablePath).StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+  $process = Find-Process $entry.ProcessId
+  if ($null -eq $process) { continue }
+  try { Stop-Found $process }
+  catch { if (-not $process.WaitForExit(10000)) { $failed += 'program ' + $process.Id + ': ' + $_ } }
+}
+if ($failed.Count) { [Console]::Error.WriteLine($failed -join '; '); exit 1 }
+exit 0`;
 
 async function closed(child, what) {
   await waitUntil(`${what} to end`, () => child.done);
@@ -115,6 +133,10 @@ function world(t, { portableData = false } = {}) {
   const userData = portableData ? at(target, USER_DATA) : path.join(base, "user [3]'s data");
   const config = path.join(base, 'relaunch.json'), reports = path.join(base, 'reports');
   const children = [];
+  // PowerShell writes this cache below LOCALAPPDATA, or the working directory
+  // without one. Both may be inside the install, whose contents are asserted.
+  // Every process of this install inherits it, helpers and relaunches too.
+  const moduleCache = { PSModuleAnalysisCachePath: path.join(base, 'ModuleAnalysisCache') };
   fs.mkdirSync(root);
   const w = { root, target, userData, version: '1.0.0' };
   w.works = () => fs.readdirSync(root).filter(name => name.startsWith(WORK_PREFIX));
@@ -125,7 +147,7 @@ function world(t, { portableData = false } = {}) {
     const helpers = w.works().flatMap(name => {
       try { const { pid, created } = json(path.join(root, name, 'helper.json')); return [`${pid}:${created}`]; } catch { return []; }
     });
-    const stop = await runPowerShell(STOP, { limitMs: waitBudgetMs(), env: { ...process.env, WS_TEST_ROOT: base, WS_TEST_HELPERS: helpers.join(' ') } });
+    const stop = await runPowerShell(STOP, { limitMs: waitBudgetMs(), env: { ...process.env, ...moduleCache, WS_TEST_ROOT: base, WS_TEST_HELPERS: helpers.join(' ') } });
     for (const child of children) await waitUntil('a test process to end', () => child.done);
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 10 });
     assert.equal(stop.code, 0, stop.stderr);
@@ -138,8 +160,8 @@ function world(t, { portableData = false } = {}) {
   w.configure(false);
 
   function start(file, args, { cwd, env = {}, stdio }) {
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => ![BOOT_NONCE, 'WS_CACHE_HOME'].includes(name.toUpperCase())));
-    const child = spawn(file, args, { cwd, env: { ...inherited, ...env }, stdio, windowsHide: true });
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => ![BOOT_NONCE, 'WS_CACHE_HOME', 'PSMODULEANALYSISCACHEPATH'].includes(name.toUpperCase())));
+    const child = spawn(file, args, { cwd, env: { ...inherited, ...moduleCache, ...env }, stdio, windowsHide: true });
     Object.assign(child, { done: false, output: '', messages: [] });
     child.on('message', message => child.messages.push(message));
     child.stdout?.on('data', chunk => { child.output += chunk; });
@@ -202,7 +224,7 @@ function world(t, { portableData = false } = {}) {
     return w.report(version);
   };
   w.helperGone = identity => waitUntil('the helper to end', async () => {
-    const state = await probeProcess(identity);
+    const state = await probeProcess(identity, { env: { ...process.env, ...moduleCache } });
     return { ok: state === 'gone', detail: state };
   });
   w.assertInstalled = (version, extra) => assert.deepEqual(tree(target), install(version, extra));
