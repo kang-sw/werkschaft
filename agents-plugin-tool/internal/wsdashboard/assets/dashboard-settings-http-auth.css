@@ -112,15 +112,43 @@
 .hs-delegate[aria-checked="true"] { color: var(--wb-fg); }
 .hs-delegate[aria-checked="true"]::before { background: radial-gradient(circle at 20px 50%, var(--wb-primary-fg) 5px, transparent 6px), var(--wb-primary); }
 
+/* The dashed card is a place to add a link, outside the slot counts. */
+.hs-openrouter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 6px 0;
+  padding: 12px;
+  border: 1px dashed var(--wb-line);
+  border-radius: 10px;
+  color: var(--wb-muted-fg);
+}
+.hs-openrouter:focus, .hs-row[data-linked]:focus { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.hs-or-copy, .hs-or-action { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.hs-or-copy { flex: 1 1 250px; }
+.hs-or-copy strong { color: var(--wb-fg); font-size: 13px; }
+.hs-or-action { max-width: 100%; font-size: 12px; text-align: center; }
+.hs-openrouter .hs-btn { justify-content: center; min-width: 0; max-width: 100%; height: auto; min-height: 36px; padding: 7px 12px; white-space: normal; line-height: 1.4; }
+.hs-or-error { flex-basis: 100%; color: var(--wb-fail); }
+.hs-register {
+  --hs-fill: var(--wb-primary);
+  --hs-ready-ink: var(--wb-primary-fg);
+  user-select: none;
+  touch-action: manipulation;
+}
+.hs-register:enabled { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-primary); }
+.hs-register:disabled { color: var(--wb-muted-fg); }
+
 /* inline delete strip with the 1.5s hold-confirm bar */
 .hs-del { color: var(--wb-fail); font-weight: 600; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--wb-fail) 8%, var(--wb-card)); }
 .hs-del p { flex: 1 1 240px; margin: 0; font-size: 12.5px; }
 .hs-del .hs-del-err { flex-basis: 100%; color: var(--wb-fail); }
 .hs-hold.d-hold-btn { isolation: isolate; }
-.hs-hold.d-hold-btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 30%, transparent); transform: scaleX(0); transform-origin: left; pointer-events: none; }
+.hs-hold.d-hold-btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: color-mix(in srgb, var(--hs-fill, var(--wb-fail)) 30%, transparent); transform: scaleX(0); transform-origin: left; pointer-events: none; }
 .hs-hold.d-hold-active::before { animation: hs-hold-bar var(--d-hold-dur, 1500ms) linear forwards; }
-.hs-hold.d-hold-ready { background: var(--wb-fail); color: var(--wb-card); }
-.hs-hold.d-hold-ready::before { background: var(--wb-fail); transform: scaleX(1); animation: none; }
+.hs-hold.d-hold-ready { background: var(--hs-fill, var(--wb-fail)); color: var(--hs-ready-ink, var(--wb-card)); }
+.hs-hold.d-hold-ready::before { background: var(--hs-fill, var(--wb-fail)); transform: scaleX(1); animation: none; }
 @keyframes hs-hold-bar { to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) {
   .hs-hold.d-hold-active::before { animation: none; transform: scaleX(1); opacity: .45; }
