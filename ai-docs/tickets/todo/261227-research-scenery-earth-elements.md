@@ -244,7 +244,7 @@ Written: `261227-feat-scenery-earth-trees`. That ticket decides. The order of fo
 
 ### Open Questions
 
-- Does the light calculation hold in TypeScript (T2)? Not on one worker. On three workers the acceptance in `261228-feat-scenery-earth-land-light` decides.
+- Does the light calculation hold in TypeScript (T2)? Not on one worker. On three workers yes, see the Result of `261228-feat-scenery-earth-land-light` (at most 3.85 s, limit 5 s).
 - Does the kept picture fit into the memory limit? Phase 2 of the trees child measures it.
 - What do the towns lose without lanes, storeys and bridge structure outside Korea?
 - How do the times on the RTX 5080 translate to a Mac, a small computer or a phone?
