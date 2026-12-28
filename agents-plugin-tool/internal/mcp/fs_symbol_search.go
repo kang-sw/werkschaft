@@ -170,6 +170,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		Pattern: a.pattern, MatchIn: a.matchIn, Kinds: a.kinds,
 		Literal: a.literal, CaseInsensitive: a.insensitive,
 		Offset: a.offset, Limit: a.limit, Include: sc.include,
+		// A definition-name search lets the text tier read an exact-name
+		// pattern as a name in files the index did not fully serve.
+		ExactName: len(a.defKinds) > 0 && (a.matchIn == "" || a.matchIn == "name"),
 	}
 	// Scope narrows what the index and git read (SQL path predicate,
 	// literal pathspec); Include stays the protection and glob authority.
@@ -205,8 +208,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	// of incidental ones. The truncation leads ((9924)): it is why the
 	// completeness note is missing. Usage-only results never carry one.
 	var tier3 []string
-	if note := res.TruncationNoteFor(sc.display); note != "" {
-		tier3 = append(tier3, note)
+	truncationNote := res.TruncationNoteFor(sc.display)
+	if truncationNote != "" {
+		tier3 = append(tier3, truncationNote)
 	}
 	// (9123): a healthy index serves every indexed-language path, so the
 	// text tier reads only the rest; a degraded one keeps the full fallback.
@@ -221,7 +225,7 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	text := res.TextQuery(wscodeindex.Query{
 		Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
 		Include: sc.include, Scope: q.Scope, ScopeFile: q.ScopeFile,
-		OnBinaryExclusion: q.OnBinaryExclusion,
+		OnBinaryExclusion: q.OnBinaryExclusion, ExactName: q.ExactName,
 	}, a.respectIgnore)
 	narrowed := text.SkipIndexed
 	switch {
@@ -256,6 +260,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 		case counted:
 			page.TextCounted, page.TextCount = true, count
 			res.Rows = append(res.Rows, rows...)
+			// Read the rows before their paths are rewritten for display.
+			// These follow the notes that make a count a lower bound.
+			textNotes = append(textNotes, text.TextFallbackNotes(res.Rows, truncationNote != "")...)
 			res.NextOffset = fsSymbolTextNext(a.offset+defs, text.Offset, len(rows), count)
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)
