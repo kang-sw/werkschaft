@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "Слишком много незавершённых входов. Отмените один и повторите попытку.",
   "js.http_auth.modal.err.unavailable": "Демон недоступен.",
   "js.http_auth.modal.err.unknown": "Неожиданная ошибка ({0}).",
-  "js.http_auth.modal.field.authorize_endpoint": "URL авторизации (Authorization URL)",
+  "js.http_auth.modal.field.authorize_endpoint": "URL авторизации провайдера",
   "js.http_auth.modal.field.basic_note": "Имя пользователя и пароль хранятся вместе и отправляются как единые учётные данные Basic.",
   "js.http_auth.modal.field.cc_note": "Демон обменивает учётные данные клиента на токены доступа и обновляет их по мере необходимости.",
   "js.http_auth.modal.field.client_id": "ID клиента",

@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "Trop de connexions en cours. Annulez-en une et réessayez.",
   "js.http_auth.modal.err.unavailable": "Le daemon est indisponible.",
   "js.http_auth.modal.err.unknown": "Erreur inattendue ({0}).",
-  "js.http_auth.modal.field.authorize_endpoint": "URL d’autorisation (Authorization URL)",
+  "js.http_auth.modal.field.authorize_endpoint": "URL d’autorisation du fournisseur",
   "js.http_auth.modal.field.basic_note": "Le nom d’utilisateur et le mot de passe sont stockés ensemble et envoyés comme un seul identifiant Basic.",
   "js.http_auth.modal.field.cc_note": "Le daemon échange les identifiants client contre des jetons d’accès et les renouvelle au besoin.",
   "js.http_auth.modal.field.client_id": "ID client",

@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "進行中的登入過多。請取消一個後再試一次。",
   "js.http_auth.modal.err.unavailable": "常駐程式無法使用。",
   "js.http_auth.modal.err.unknown": "非預期的錯誤（{0}）。",
-  "js.http_auth.modal.field.authorize_endpoint": "授權 URL（Authorization URL）",
+  "js.http_auth.modal.field.authorize_endpoint": "提供者授權 URL",
   "js.http_auth.modal.field.basic_note": "使用者名稱和密碼會一併儲存，並作為單一 Basic 憑證傳送。",
   "js.http_auth.modal.field.cc_note": "常駐程式會以用戶端憑證換取存取權杖，並視需要重新整理。",
   "js.http_auth.modal.field.client_id": "用戶端 ID",

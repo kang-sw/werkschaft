@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "正在进行的登录过多。请取消一个后重试。",
   "js.http_auth.modal.err.unavailable": "守护进程不可用。",
   "js.http_auth.modal.err.unknown": "意外错误（{0}）。",
-  "js.http_auth.modal.field.authorize_endpoint": "授权 URL（Authorization URL）",
+  "js.http_auth.modal.field.authorize_endpoint": "提供方授权 URL",
   "js.http_auth.modal.field.basic_note": "用户名和密码会一起保存，并作为一个 Basic 凭据发送。",
   "js.http_auth.modal.field.cc_note": "守护进程用客户端凭据换取访问令牌，并按需刷新。",
   "js.http_auth.modal.field.client_id": "客户端 ID",

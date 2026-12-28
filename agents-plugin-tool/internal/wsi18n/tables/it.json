@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "Troppi accessi in corso. Annullane uno e riprova.",
   "js.http_auth.modal.err.unavailable": "Il daemon non è disponibile.",
   "js.http_auth.modal.err.unknown": "Errore imprevisto ({0}).",
-  "js.http_auth.modal.field.authorize_endpoint": "URL di autorizzazione (Authorization URL)",
+  "js.http_auth.modal.field.authorize_endpoint": "URL di autorizzazione del provider",
   "js.http_auth.modal.field.basic_note": "Nome utente e password vengono salvati insieme e inviati come un’unica credenziale Basic.",
   "js.http_auth.modal.field.cc_note": "Il daemon scambia le credenziali client con token di accesso e li rinnova quando serve.",
   "js.http_auth.modal.field.client_id": "ID client",

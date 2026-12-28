@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "Hay demasiados inicios de sesión en curso. Cancela uno e inténtalo de nuevo.",
   "js.http_auth.modal.err.unavailable": "El daemon no está disponible.",
   "js.http_auth.modal.err.unknown": "Error inesperado ({0}).",
-  "js.http_auth.modal.field.authorize_endpoint": "URL de autorización (Authorization URL)",
+  "js.http_auth.modal.field.authorize_endpoint": "URL de autorización del proveedor",
   "js.http_auth.modal.field.basic_note": "El nombre de usuario y la contraseña se guardan juntos y se envían como una sola credencial Basic.",
   "js.http_auth.modal.field.cc_note": "El daemon canjea las credenciales de cliente por tokens de acceso y los renueva cuando hace falta.",
   "js.http_auth.modal.field.client_id": "ID de cliente",

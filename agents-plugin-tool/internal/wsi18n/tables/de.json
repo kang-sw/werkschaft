@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "Zu viele laufende Anmeldungen. Brechen Sie eine ab und versuchen Sie es erneut.",
   "js.http_auth.modal.err.unavailable": "Der Daemon ist nicht verfügbar.",
   "js.http_auth.modal.err.unknown": "Unerwarteter Fehler ({0}).",
-  "js.http_auth.modal.field.authorize_endpoint": "Autorisierungs-URL (Authorization URL)",
+  "js.http_auth.modal.field.authorize_endpoint": "Autorisierungs-URL des Anbieters",
   "js.http_auth.modal.field.basic_note": "Benutzername und Passwort werden zusammen gespeichert und als eine Basic-Anmeldung gesendet.",
   "js.http_auth.modal.field.cc_note": "Der Daemon tauscht die Client-Zugangsdaten gegen Zugriffstoken und erneuert sie bei Bedarf.",
   "js.http_auth.modal.field.client_id": "Client-ID",

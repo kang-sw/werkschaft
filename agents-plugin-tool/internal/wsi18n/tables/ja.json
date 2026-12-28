@@ -9457,7 +9457,7 @@
   "js.http_auth.modal.err.too_many_flows": "進行中のサインインが多すぎます。1 件キャンセルしてからもう一度お試しください。",
   "js.http_auth.modal.err.unavailable": "デーモンを利用できません。",
   "js.http_auth.modal.err.unknown": "予期しないエラー ({0})。",
-  "js.http_auth.modal.field.authorize_endpoint": "認可 URL (Authorization URL)",
+  "js.http_auth.modal.field.authorize_endpoint": "プロバイダーの認可 URL",
   "js.http_auth.modal.field.basic_note": "ユーザー名とパスワードはまとめて保存され、1 つの Basic 認証情報として送信されます。",
   "js.http_auth.modal.field.cc_note": "デーモンがクライアント認証情報をアクセストークンに交換し、必要に応じて更新します。",
   "js.http_auth.modal.field.client_id": "クライアント ID",
