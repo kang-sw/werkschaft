@@ -101,9 +101,10 @@ class SkillDispatchContractsTest(unittest.TestCase):
         self.assertEqual(includes.splitlines(), [
             "  - wsflow-on-invoke", "  - user-preferences", "  - wsflow-asking-and-discussion",
             "  - explanations", "  - spawning-helpers", "  - wsflow-tiers", "  - tier-table",
-            "  - wsflow-lookups-and-artifacts", "  - notes-and-agenda", "  - alerts-and-peers",
-            "  - wsflow-git-and-worktree", "  - native-spawn-binding", "  - ticket-section",
-            "  - delegate-section", "  - run-section", "  - risk-rubric", "  - review-section",
+            "  - wsflow-lookups-and-artifacts", "  - guide-lookups", "  - notes-and-agenda",
+            "  - alerts-and-peers", "  - wsflow-git-and-worktree", "  - native-spawn-binding",
+            "  - ticket-section", "  - delegate-section", "  - run-section", "  - risk-rubric",
+            "  - review-section",
         ])
         for name in ("ticket", "delegate", "run", "review"):
             source = (RSRC_DIR / f"lead-{name}" / f"lead-{name}.md").read_text(encoding="utf-8")

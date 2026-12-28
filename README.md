@@ -99,7 +99,7 @@ The standalone Claude Code and Codex CLI plugins are deprecated; see
 
 Downloads come from the
 [GitHub Latest release](https://github.com/kang-sw/werkschaft/releases/latest)
-(currently `v0.56.2`). The desktop app is an Electron shell that bundles the
+(currently `v0.57.1`). The desktop app is an Electron shell that bundles the
 local `ws` daemon, the dashboard, and the `wsflow` workflow package, and it
 updates itself from GitHub Releases. Bring your existing AI CLI installations
 and subscriptions.
@@ -157,7 +157,7 @@ Build the native `ws-mcp` binary from `agents-plugin-tool/` (where `go.mod` live
 cd agents-plugin-tool
 node frontend/build.mjs --install
 python3 scripts/generate-package-assets.py
-version=0.57.0-dev
+version=0.57.1-dev
 go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
 ```
 
@@ -165,7 +165,7 @@ go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
 cd agents-plugin-tool
 node frontend/build.mjs --install
 python scripts/generate-package-assets.py
-$version = '0.57.0-dev'
+$version = '0.57.1-dev'
 go build -trimpath -ldflags "-s -w -X main.version=$version" ./cmd/ws-mcp
 ```
 

@@ -31,8 +31,8 @@ Deck built → review motion → script per step ID → pin/localize → TTS →
 - Join equal-format chapter WAVs sample-exactly; check seams, total samples/channel = total frames × 1600.
 - Gentle dynamics + peak guard → 2-pass `loudnorm` (pass-1 measurements + offset into pass 2): −16 LUFS integrated, TP ≤ −2 dBTP, 48 kHz; recheck duration.
 - AAC-LC ~192 kbps; re-measure decoded output; add headroom if overshoot.
-- SRT + VTT per language; language-tagged `mov_text` in MP4.
-- Cues: 1–2 lines; code points/line (`Array.from(line).length`) ≤ EN 45, KO/JA/zh-Hans 34 (aim shorter); no markup/entities; positive duration; no overlap; `end <= duration` after rounding.
+- SRT + VTT per language; English videos default to all 11 locale CC VTTs (`en, ko, ja, zh-Hans, zh-Hant, es, fr, de, pt-BR, ru, it`). New builds embed language-tagged `mov_text` in MP4; retroactive captions for existing published MP4s ship as web-only VTTs without remuxing.
+- Cues: 1–2 lines; code points/line (`Array.from(line).length`) ≤ 34 for `ko, ja, zh-Hans, zh-Hant` and ≤ 45 for `en, es, fr, de, pt-BR, ru, it` (aim shorter); no markup/entities; positive duration; no overlap; `end <= duration` after rounding.
 - VTT: begins `WEBVTT\n\n`; UTF-8 no BOM; LF only; blank line between cues; exactly one trailing LF.
 
 ### 5. Capture and encode

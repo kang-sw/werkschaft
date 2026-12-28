@@ -34,7 +34,10 @@ import (
 // (261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions), and its
 // -57-byte repair that replaces the `board_index` marker condition in the
 // shared asking and ticket exceptions with a deferral to the lead rubber-stamp
-// rule, since a direct lead has no board index.
+// rule, since a direct lead has no board index, and the +245-byte
+// guide-lookups.md part, which takes the guide self-help bullet out of
+// wsflow-lookups-and-artifacts.md and adds live doc/config discovery
+// (261228-feat-companion-werkschaft-self-knowledge-and-product-guide).
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -42,9 +45,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 52804, "359f0305410d21c160159cc8aa27fbce9857a06c3a4c0593b7e16f8fa8909092"},
-		{"codex", 53131, "84092ac04e91a924f582d006618c7bfaf43ecd89f5d19953ccdea83c3f7fb9f4"},
-		{"claude", 52997, "802837e2fba11c91d54fcb90fcdecf64d8092f18862e97876e06dd98414e99b6"},
+		{"", 53049, "b64132dcb8e431965d25ceaf0fbecc2dae66128d9e9eb8855aa42e9289f63b4a"},
+		{"codex", 53376, "35894ea5f74c25a51ed8d73b0a0e08263dc6fcb74b19ab3c88a67ce7a7d3d55a"},
+		{"claude", 53242, "2cc617ea717a61e908f3a4c78972369bca135402b5f6f41161b06f5596f67528"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {
