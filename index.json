@@ -662,7 +662,14 @@
       }
     },
     "261227-feat-scenery-earth-light": {
-      "registered_at": "2026-12-27T13:47:32Z"
+      "registered_at": "2026-12-27T13:47:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "docs/261228-drop-earth-landscape-tickets",
+        "phase": "closed",
+        "touched_at": "2026-12-28T13:41:25Z"
+      }
     },
     "261227-feat-scenery-earth-trees": {
       "registered_at": "2026-12-27T13:47:37Z"
