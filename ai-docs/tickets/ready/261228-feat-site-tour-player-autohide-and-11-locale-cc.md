@@ -162,3 +162,10 @@ Two related public-site tour video gaps were surfaced on `site/` (the Werkschaft
 - `scripts/test-werkschaft-release-data.mjs` passes cleanly (CI parity with `.github/workflows/pages.yml:123`).
 - `scripts/verify-werkschaft-site.mjs` passes (confirming desktop sticky stage non-clipping, mobile inline & fullscreen auto-hide, 11-locale CC switching, all controls inside the 360px stage, and at most two rendered caption lines for every new track).
 - Confirm `git diff` leaves `ai-docs/paged-templates/motion-graphics/template.md` untouched and all 17 VTTs pass privacy/bound checks.
+
+### Result (00380d474e) - 2026-12-28
+
+- `6b154a7ba3` and `ffe4ccca1b` add and refine seven web-only translations. Each preserves all 93 English cue intervals through `00:04:58.593`. The longest lines contain 22 code points in Traditional Chinese and at most 40 in the other six languages.
+- `a5b30630f0` keeps the four dub buttons above the player and provides one native CC selector below. At narrow widths the closed value uses an ellipsis while the options retain full native labels. The media data matches the base after removing the seven new track entries, including all published MP4 URLs. `00380d474e` documents the 11-locale default for English video builds and distinguishes new embedded subtitles from web-only additions. The diff for `template.md` is empty.
+- `c1f6faed06` updates the four-track assertions and adds rendered checks. Syntax checks and `git diff --check` passed. `node --test scripts/test-werkschaft-release-data.mjs` passed 63/63, including privacy and format checks covering 17 VTTs. Headless `node scripts/verify-werkschaft-site.mjs` passed 162/162 with ffmpeg/libvpx, no skips or warnings. All 976 English-video cues fit within two lines at 360px in both site languages. Controls stayed within the frame, all 11 locales and Off worked, and five font families were verified.
+- Compared desktop and compact `tour-playable-*-en-stage.png` and `tour-idle-*-en-inline-hidden.png` against the Stage 3 mockup at `7a45dbcfcd`. The frame, dub switcher and caption treatment match with the approved CC strip replacement and idle behavior per (10220).
