@@ -24,11 +24,15 @@ func composerFunc(t *testing.T, src, name string) string {
 	case "steerHeld":
 		siblings = []string{"composerCanSteer"}
 	case "sendMessageNow":
-		siblings = []string{"composerWindowSendError", "hasWindowCapture", "windowCaptureProtectionReady", "boundedCapture", "captureBlock", "captureSingleLine", "captureSegment"}
+		siblings = []string{"composerWindowSendError", "hasWindowCapture", "windowCaptureProtectionReady", "boundedCapture", "captureBlock", "captureSingleLine", "captureSegment", "validStagedActions"}
 	case "restoreHeld":
 		siblings = []string{"hasWindowCapture", "restoreWindowCaptureHeld", "windowCaptureProtectionReady"}
 	case "restoreHeldNow":
-		siblings = []string{"returnedWindowCaptureSlots", "returnedCaptureSlots"}
+		siblings = []string{"returnedWindowCaptureSlots", "returnedCaptureSlots", "returnedStagedActions"}
+	case "returnedStagedActions":
+		siblings = []string{"validStagedActions"}
+	case "validStagedActions":
+		siblings = []string{"stampTopicTitle"}
 	case "returnedWindowCaptureSlots":
 		siblings = []string{"returnedCaptureSlots"}
 	case "hasWindowCapture", "returnedCaptureSlots":
@@ -60,6 +64,7 @@ var restoring = false, draftDetached = false, draftLoaded = true, draftStore = n
 var preRouterEligible = typeof preRouterEligible !== "undefined" ? preRouterEligible : function () { return false; };
 var saveDraft = typeof saveDraft !== "undefined" ? saveDraft : function () {};
 var restoreHeld = typeof restoreHeld !== "undefined" ? restoreHeld : function () {};
+var stagedActions = typeof stagedActions !== "undefined" ? stagedActions : [];
 var boardOwn = typeof boardOwn !== "undefined" ? boardOwn : {};
 var imgTrash = typeof imgTrash !== "undefined" ? imgTrash : {};
 function inlineEditor() { return null; }
@@ -106,7 +111,7 @@ var bselections = [], mpend = null;
 function allNums() { var nums = {}; imgs.forEach(function (p) { nums[p.n] = true; }); return nums; }
 var answer = [true, { id: "20261122T000000.000000000Z-00000001" }];
 function post(route, body, done) { done(answer[0], answer[1]); }
-var ctext = { value: "", focus: function () {} }, imgs = [], imgSeq = 0, bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, chips = {}, interrupting = false, interruptedTurn = null, cmdSel = null;
+var ctext = { value: "", focus: function () {} }, imgs = [], imgSeq = 0, bmentions = [], closeRequests = [], stagedActions = [], wpicks = [], wconsoles = [], voiceInput = false, chips = {}, interrupting = false, interruptedTurn = null, cmdSel = null;
 var boardPopup = null, composerVoiceInput = false, voiceInputDismissed = false;
 function commitOpenMention() {}
 function recomputeVoiceInput() { voiceInput = !voiceInputDismissed && !!composerVoiceInput; }
