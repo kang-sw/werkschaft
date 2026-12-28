@@ -36,23 +36,16 @@ Approved interactive visual reference (v3): `ai-docs/assets/mockups/261228/wb-ru
     - Enable capsule: `[flat solid S2 + 3-ray lit spark | 자율 승인 ON] <topic title> [×]`
     - Disable capsule: `[tilted solid S3 + 2-prong unplugged mark | 수동 복귀] <topic title> [×]`
   - *Rejected:* Header icon Families A (corner mini-badges) and C (check/X seal), fixed single-pose S2/S3 without kinetic transition, active header pill-only or icon-tint-only without left bar, and composer capsule Layouts 1 (icon+title only) and 2 (inline status suffix without reusable badge slot).
-
-## Open Decision Queue
-
-Last ID: (9972)
-
-- (9968) [open] [announced] Standalone two-phase feature ticket placement (`todo/` -> `ready/`), stem `261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions`, Compatibility Tier **T0 Transparent** vs `v0.57.0` (records Compatibility Ledger Row `139`), with the approved v3 mockup tracked at `ai-docs/assets/mockups/261228/wb-rubber-stamp-toggle/` on this ticket's `impl/` branch.
-  - Citation: `ai-docs/manuals/release-compatibility.md` (T0 additive surfaces; `compat_row_floor=138` -> next free Row `139`), `lead-mockup` Step 3 (commit approved mockup text files explicitly by path), and Office PC standing boundary (keep local `develop` ff-only; ticket + mockup live on `impl/` branch).
-- (9969) [open] [technical] Two-phase split — **Phase 1**: reusable staged-composer-action -> delivery-time-commit substrate, `topic_rubber_stamp` T0 persistence, `board_index` marker, `LeadNudges`-only bounce-back, and canonical `wsflow/rsrc` playbook updates; **Phase 2**: whiteboard header toggle (`S3->S2` + Family B + active pill/3px bar), reusable Layout 3 composer capsule UI, drafts/restore/outbox/cancel-restore wiring, i18n, and visual/browser verification against the approved v3 mockup — over implementing backend delivery substrate and full dashboard/whiteboard UI in a single phase.
-  - Reason: Phase 2 builds directly on Phase 1's landed wire/inbox/delivery contract and allows focused independent verification of daemon concurrency/durability before UI wiring and visual sign-off.
-- (9970) [open] [technical] Dedicated `topic_rubber_stamp` SQLite side table keyed by `(topic_dir, loaded_at)` keeping `schema_version = 1` (deleted on `LoadArchive`/session clone so clones safely default to OFF; added to emptiness check and stale hygiene pruning; no FK to `entries` so older binaries' archive deletes never fail under `foreign_keys=ON`) — over adding a column to fixed-struct `topic_hygiene` or `TopicDoc`.
-  - Reason: `TopicDoc` is a fixed struct rewritten by older binaries (`board_db_write.go`) and `topic_hygiene` uses fixed-column `INSERT OR REPLACE`, so both would drop additions on older binaries; a dedicated side table matches `item_holds`/`topic_hygiene` T0 precedence while staying safe under `foreign_keys=ON`.
-- (9971) [open] [technical] Delivery-time durability & standing quote — write a durable pending-action marker file at `wsinbox.drain()` / `ClaimInputs` (post-steer filename, file I/O only, never written on Cancel/Interrupt; applied outside runner locks `c.mu`/`inboxMu`/`slot.mu` at pre-turn sites + startup/index replay; idempotent desired-state apply; board incarnation check; pre-router bypass; `useDirectoryQuiet` + `d.index.Reread`) and persist a standing attribution quote alongside the flag so later-turn / post-compaction `<wb:answer assumed="true">` writes remain auditable — over reusing the send-time answer journal.
-  - Reason: The send-time answer journal is written on HTTP Send and replayed asynchronously regardless of held/cancelled state, which would violate `(9956)` by mutating DB while a message is still held in the outbox.
-- (9972) [open] [policy] Promote `261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions` to `ready/` immediately after settling `(9968)`–`(9971)`?
-  - Options:
-    - `a` (recommended): Run local `ticket-handler` promotion to `ready/` immediately (Sage design+completeness gate) and hand off the promoted `ready/` ticket to Home Main for execution (`v0.57.2+`).
-    - `b`: Keep in `todo/` backlog for now.
+- **(9968) Ticket placement, compatibility tier, and tracked v3 mockup (2026-12-28, confirmed):** Standalone two-phase feature ticket placement (`todo/` -> `ready/`), stem `261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions`, Compatibility Tier **T0 Transparent** vs `v0.57.0` (Compatibility Ledger Row `139`), with the approved v3 mockup tracked at `ai-docs/assets/mockups/261228/wb-rubber-stamp-toggle/`.
+  - *Rejected:* Folding into an existing ticket, non-T0 compatibility tier, or leaving the approved v3 mockup untracked.
+- **(9969) Two-phase implementation split (2026-12-28, confirmed):** **Phase 1**: reusable staged-composer-action -> delivery-time-commit substrate, `topic_rubber_stamp` T0 persistence, `board_index` marker, `LeadNudges`-only bounce-back, and canonical `wsflow/rsrc` updates. **Phase 2**: whiteboard header toggle (`S3->S2` + Family B + active pill/3px bar), Layout 3 composer capsule UI, drafts/restore/outbox/cancel-restore wiring, i18n, and visual/browser verification against the approved v3 mockup.
+  - *Rejected:* Single-phase implementation combining backend durability substrate and full UI.
+- **(9970) Dedicated `topic_rubber_stamp` SQLite side table (2026-12-28, confirmed):** Dedicated `topic_rubber_stamp` SQLite side table keyed by `(topic_dir, loaded_at)` keeping `schema_version = 1` (deleted on `LoadArchive`/session clone so clones default OFF; included in emptiness check and stale hygiene pruning; no FK to `entries` so older binaries' archive deletes remain safe under `foreign_keys=ON`).
+  - *Rejected:* Adding a column to fixed-struct `TopicDoc` or fixed-column `topic_hygiene`.
+- **(9971) Delivery-time durability & standing quote (2026-12-28, confirmed):** Durable pending-action marker written at `wsinbox.drain()` / `ClaimInputs` (post-steer filename, file I/O only, never written on Cancel/Interrupt; applied outside runner locks `c.mu`/`inboxMu`/`slot.mu` at pre-turn sites + startup/index replay; idempotent desired-state apply; board incarnation check; pre-router bypass; `useDirectoryQuiet` + `d.index.Reread`) plus persisted standing attribution quote alongside the flag for later-turn / post-compaction `<wb:answer assumed="true">`.
+  - *Rejected:* Reusing the send-time answer journal.
+- **(9972) Immediate local promotion to `ready/` (2026-12-28, confirmed `a`):** Promote immediately to `ready/` locally on Office PC (`a`) via local `ticket-handler` promotion (Sage design+completeness gate) and hand off to Home Main for `v0.57.2+` execution.
+  - *Rejected:* Holding in `todo/` backlog (`b`).
 
 ## Constraints
 
