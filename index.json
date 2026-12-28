@@ -720,7 +720,14 @@
       "registered_at": "2026-12-28T05:39:29Z"
     },
     "261228-feat-http-auth-openrouter-list-card-ui": {
-      "registered_at": "2026-12-28T06:38:49Z"
+      "registered_at": "2026-12-28T06:38:49Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T06:56:46Z"
+      }
     },
     "261228-feat-scenery-earth-land-light": {
       "registered_at": "2026-12-27T15:40:52Z",
