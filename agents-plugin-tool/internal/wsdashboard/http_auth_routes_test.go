@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wshttpauth"
@@ -214,8 +215,7 @@ func TestHTTPAuthRouteAccessAndStrictBodies(t *testing.T) {
 	}
 
 	status, out := f.call(t, http.MethodGet, "slots", nil)
-	var slots []wshttpauth.Slot
-	if status != http.StatusOK || json.Unmarshal(out["slots"], &slots) != nil || len(slots) != 1 || slots[0].ID != wshttpauth.LinkedOpenRouterID {
+	if status != http.StatusOK || string(out["slots"]) != "[]" || string(out["linked_key_configured"]) != "false" {
 		t.Fatalf("slots: %d %s", status, out["slots"])
 	}
 	if status, out := f.call(t, http.MethodGet, "requests", nil); status != http.StatusOK || string(out["requests"]) != "[]" {
@@ -289,8 +289,8 @@ func TestHTTPAuthRouteSettingsCreateEditDelete(t *testing.T) {
 	f.expectError(t, "save", map[string]any{"nonce": f.register(t, "", edit.ID).Nonce, "slot_id": edit.ID, "profile": moved, "keep_secret": true},
 		http.StatusBadRequest, "secret_required")
 
-	// The linked provider slot is read-only.
-	f.expectError(t, "registrations", map[string]string{"slot_id": wshttpauth.LinkedOpenRouterID}, http.StatusForbidden, "read_only")
+	// The former built-in slot is an unknown ID.
+	f.expectError(t, "registrations", map[string]string{"slot_id": wshttpauth.LinkedOpenRouterID}, http.StatusNotFound, "slot_not_found")
 	f.expectError(t, "registrations", map[string]string{"slot_id": "slt_" + strings.Repeat("0", 32)}, http.StatusNotFound, "slot_not_found")
 
 	f.expectError(t, "delete", map[string]string{"slot_id": edit.ID, "nonce": staleDelete}, http.StatusConflict, "stale")
@@ -477,6 +477,187 @@ func TestHTTPAuthRouteRequestKeepsForgeMappingOnlyForSameTarget(t *testing.T) {
 	}
 	if got := mutate("https://other.example.test/v1"); got.TargetURL == target || got.GitHost != "" || got.APIHost != "" {
 		t.Fatalf("changed target = %+v", got)
+	}
+}
+
+// httpAuthRouteKey is an account key source that can be unconfigured.
+type httpAuthRouteKey struct {
+	curlTestSource
+	configured atomic.Bool
+	generation atomic.Uint64
+}
+
+func (s *httpAuthRouteKey) OpenRouterKeyGeneration() uint64 { return s.generation.Load() }
+func (s *httpAuthRouteKey) OpenRouterUsageMeta() (bool, string, bool, uint64) {
+	return s.configured.Load(), "", false, s.generation.Load()
+}
+
+// requireLinkedProvider checks one slot response's link marker.
+func requireLinkedProvider(t *testing.T, raw json.RawMessage, want string) {
+	t.Helper()
+	var slot map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &slot); err != nil {
+		t.Fatal(err)
+	}
+	if string(slot["linked_provider"]) != want || slot["provider_ref"] != nil {
+		t.Fatalf("slot response = %s, want linked_provider %q", raw, want)
+	}
+}
+
+func TestHTTPAuthRouteLinkedSlotLifecycle(t *testing.T) {
+	f := newHTTPAuthRouteFixture(t)
+	key := &httpAuthRouteKey{}
+	f.d.httpAuth.source = key
+	f.d.httpAuth.bindDelegation(&curlApprovalSettings{}, nil, nil)
+	profile := httpAuthRouteProfile("openrouter", "https://openrouter.ai/api")
+	profile.Alias, profile.Visibility = "openrouter", ""
+	create := func(kv ...any) map[string]any {
+		body := map[string]any{"nonce": f.register(t, "", "").Nonce, "profile": profile, "linked_provider": "openrouter"}
+		for i := 0; i < len(kv); i += 2 {
+			body[kv[i].(string)] = kv[i+1]
+		}
+		return body
+	}
+
+	// Creating a link needs the account key and carries nothing secret.
+	f.expectError(t, "save", create(), http.StatusConflict, "linked_key_missing")
+	key.configured.Store(true)
+	secret := map[string]string{"value": f.secret(t)}
+	f.expectError(t, "save", create("secret", secret), http.StatusBadRequest, "secret_conflict")
+	f.expectError(t, "save", create("oauth_flow_id", "flow"), http.StatusBadRequest, "secret_conflict")
+	f.expectError(t, "save", create("linked_provider", "openrouter_voice"), http.StatusBadRequest, "invalid_profile")
+	f.expectError(t, "save", create("linked_provider", ""), http.StatusBadRequest, "secret_required")
+	f.expectError(t, "save", create("profile", httpAuthRouteProfile("other", "https://api.example.test/")), http.StatusBadRequest, "invalid_profile")
+	for _, member := range []string{"linked_provider", "provider_ref"} {
+		f.expectError(t, "save", create("profile", map[string]string{"slot": "x", member: "openrouter"}), http.StatusBadRequest, "invalid_json")
+	}
+	id := requestHTTPAuth(t, f.d, httpAuthTestRecipe())
+	f.expectError(t, "save", create("nonce", f.register(t, id, "").Nonce, "request_id", id), http.StatusBadRequest, "linked_requires_settings")
+	if slots, err := f.store.List(); err != nil || len(slots) != 0 {
+		t.Fatalf("a refused link stored %v, %v", slots, err)
+	}
+
+	status, out := f.call(t, http.MethodPost, "save", create())
+	if status != http.StatusOK {
+		t.Fatalf("link: %d %s", status, httpAuthRouteCode(out))
+	}
+	requireLinkedProvider(t, out["slot"], `"openrouter"`)
+	var linked wshttpauth.Slot
+	if err := json.Unmarshal(out["slot"], &linked); err != nil || !strings.HasPrefix(linked.ID, "slt_") || linked.Visibility != wshttpauth.ExplicitGrant {
+		t.Fatalf("linked slot = %+v, %v", linked, err)
+	}
+	ordinary := f.save(t, map[string]any{"nonce": f.register(t, "", "").Nonce, "profile": httpAuthRouteProfile("api", "https://api.example.test/"), "secret": secret}).Slot
+
+	// The link stays editable and deletable without the account key.
+	key.configured.Store(false)
+	status, out = f.call(t, http.MethodGet, "slots", nil)
+	var views []json.RawMessage
+	if status != http.StatusOK || json.Unmarshal(out["slots"], &views) != nil || len(views) != 2 || string(out["linked_key_configured"]) != "false" {
+		t.Fatalf("slots: %d %v", status, out)
+	}
+	for _, view := range views {
+		want := ""
+		if strings.Contains(string(view), linked.ID) {
+			want = `"openrouter"`
+		}
+		requireLinkedProvider(t, view, want)
+	}
+	status, out = f.call(t, http.MethodPost, "registrations", map[string]string{"slot_id": linked.ID})
+	if status != http.StatusOK {
+		t.Fatalf("edit registration: %d %s", status, httpAuthRouteCode(out))
+	}
+	requireLinkedProvider(t, out["existing"], `"openrouter"`)
+	edit := func(slot wshttpauth.Slot, kv ...any) map[string]any {
+		return create(append([]any{"nonce", f.register(t, "", slot.ID).Nonce, "slot_id", slot.ID, "profile", slot, "linked_provider", ""}, kv...)...)
+	}
+	for _, target := range []string{"https://openrouter.ai/api/v1/models", "https://openrouter.ai/"} {
+		linked.TargetURL = target
+		if got := f.save(t, edit(linked)); got.Slot.TargetURL != target {
+			t.Fatalf("path edit = %+v", got.Slot)
+		}
+	}
+	if slot, _, generation, err := f.store.Lookup(linked.ID); err != nil || !slot.Linked || generation != 3 {
+		t.Fatalf("edited link: linked %v, generation %d, %v", slot.Linked, generation, err)
+	}
+	f.expectError(t, "save", edit(linked, "secret", secret), http.StatusForbidden, "read_only")
+	for _, change := range []func(*wshttpauth.Slot){
+		func(s *wshttpauth.Slot) { s.TargetURL = "https://evil.example.test/" },
+		func(s *wshttpauth.Slot) { s.TargetURL = "https://openrouter.ai:8443/" },
+		func(s *wshttpauth.Slot) { s.Method, s.Field = wshttpauth.Header, "X-Api-Key" },
+	} {
+		moved := linked
+		change(&moved)
+		f.expectError(t, "save", edit(moved, "keep_secret", true), http.StatusForbidden, "read_only")
+	}
+	f.expectError(t, "save", edit(ordinary, "linked_provider", "openrouter", "keep_secret", true), http.StatusForbidden, "read_only")
+
+	// A delegation nonce ends with the key it was minted for.
+	nonce := f.delegationNonce(t, linked.ID)
+	key.generation.Add(1)
+	f.expectError(t, "delegation", map[string]any{"slot_id": linked.ID, "delegable": true, "nonce": nonce}, http.StatusConflict, "stale")
+	f.delegate(t, linked.ID, true)
+
+	if status, out := f.call(t, http.MethodPost, "delete", map[string]string{"slot_id": linked.ID, "nonce": f.register(t, "", linked.ID).Nonce}); status != http.StatusOK {
+		t.Fatalf("delete: %d %s", status, httpAuthRouteCode(out))
+	}
+}
+
+// A request that names a linked slot cannot retarget it, and the owner is not
+// shown the slot but can still reject the request.
+func TestHTTPAuthRouteRequestCannotChangeALinkedSlot(t *testing.T) {
+	f := newHTTPAuthRouteFixture(t)
+	key := &httpAuthRouteKey{}
+	key.configured.Store(true)
+	f.d.httpAuth.source = key
+	linked := f.save(t, map[string]any{"nonce": f.register(t, "", "").Nonce, "linked_provider": "openrouter",
+		"profile": httpAuthRouteProfile("openrouter", "https://openrouter.ai/")}).Slot
+	recipe := httpAuthTestRecipe()
+	recipe.Slot, recipe.TargetSlotID = linked.Name, linked.ID
+	id := requestHTTPAuth(t, f.d, recipe)
+	if reg := f.register(t, id, ""); reg.Existing != nil || reg.Request == nil {
+		t.Fatalf("registration = %+v", reg)
+	}
+	for _, consent := range []map[string]any{
+		{"secret": map[string]string{"value": f.secret(t)}},
+		{"keep_secret": true, "confirm_secret_reuse": true},
+	} {
+		consent["nonce"], consent["request_id"], consent["confirm_mutation"], consent["profile"] = f.register(t, id, "").Nonce, id, true, wshttpauth.Slot{}
+		f.expectError(t, "save", consent, http.StatusForbidden, "read_only")
+	}
+	if slot, _, generation, err := f.store.Lookup(linked.ID); err != nil || !slot.Linked || generation != 1 || slot.TargetURL != linked.TargetURL {
+		t.Fatalf("linked slot after the refusal = %+v, %d, %v", slot, generation, err)
+	}
+	if status, out := f.call(t, http.MethodPost, "reject", map[string]string{"request_id": id, "nonce": f.register(t, id, "").Nonce}); status != http.StatusOK {
+		t.Fatalf("reject: %d %s", status, httpAuthRouteCode(out))
+	}
+}
+
+// httpAuthNoSecretStore reports one slot as stored without its secret.
+type httpAuthNoSecretStore struct {
+	*wshttpauth.Store
+	id string
+}
+
+func (s httpAuthNoSecretStore) Lookup(id string) (wshttpauth.Slot, wshttpauth.Material, uint64, error) {
+	slot, m, generation, err := s.Store.Lookup(id)
+	if err == nil && id == s.id {
+		return slot, wshttpauth.Material{}, generation, wshttpauth.ErrNoSecret
+	}
+	return slot, m, generation, err
+}
+
+func TestHTTPAuthRouteRepairsSlotWithoutSecret(t *testing.T) {
+	f := newHTTPAuthRouteFixture(t)
+	slot := f.save(t, map[string]any{"nonce": f.register(t, "", "").Nonce,
+		"profile": httpAuthRouteProfile("api", "https://api.example.test/"), "secret": map[string]string{"value": f.secret(t)}}).Slot
+	f.d.httpAuth.store = httpAuthNoSecretStore{Store: f.store, id: slot.ID}
+	reg := f.register(t, "", slot.ID)
+	if reg.Existing == nil || reg.Existing.ID != slot.ID {
+		t.Fatalf("registration = %+v", reg)
+	}
+	f.save(t, map[string]any{"nonce": reg.Nonce, "slot_id": slot.ID, "profile": slot, "secret": map[string]string{"value": f.secret(t)}})
+	if status, out := f.call(t, http.MethodPost, "delete", map[string]string{"slot_id": slot.ID, "nonce": f.register(t, "", slot.ID).Nonce}); status != http.StatusOK {
+		t.Fatalf("delete: %d %s", status, httpAuthRouteCode(out))
 	}
 }
 
