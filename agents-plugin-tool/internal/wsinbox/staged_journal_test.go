@@ -19,9 +19,17 @@ import (
 // stagedBoard stands in for the board: it applies desired states and fails the
 // topics named in fail with that reason.
 type stagedBoard struct {
-	on    map[string]bool
-	fail  map[string]string
-	calls []string // "<id second> <topic>=<on>" for every action it was handed
+	on       map[string]bool
+	fail     map[string]string
+	receipts map[string]string // entry ID of each topic's ON
+	offline  bool              // it cannot tell about receipts
+	calls    []string          // "<id second> <topic>=<on>" for every action it was handed
+	asked    []string          // "<id second> <topic>" for every receipt it was asked for
+}
+
+func (b *stagedBoard) verify(id string, a StagedAction) (committed, available bool) {
+	b.asked = append(b.asked, id[14:15]+" "+a.Topic)
+	return !b.offline && b.receipts[a.Topic] == id, !b.offline
 }
 
 func (b *stagedBoard) apply(d StagedDelivery) []StagedActionFailure {
@@ -33,6 +41,10 @@ func (b *stagedBoard) apply(d StagedDelivery) []StagedActionFailure {
 			continue
 		}
 		b.on[a.Topic] = *a.On
+		delete(b.receipts, a.Topic)
+		if *a.On {
+			b.receipts[a.Topic] = d.EntryID
+		}
 	}
 	return failures
 }
@@ -45,7 +57,30 @@ type stagedFixture struct {
 }
 
 func newStagedFixture(t *testing.T) *stagedFixture {
-	return &stagedFixture{T: t, dir: Dir(t.TempDir()), board: stagedBoard{on: map[string]bool{}, fail: map[string]string{}}}
+	return &stagedFixture{T: t, dir: Dir(t.TempDir()), board: stagedBoard{on: map[string]bool{}, fail: map[string]string{}, receipts: map[string]string{}}}
+}
+
+func (f *stagedFixture) replayWith(apply func(StagedDelivery) []StagedActionFailure) ([]StagedActionFailure, error) {
+	return ReplayStagedActionsWithReceipts(f.dir, apply, f.board.verify)
+}
+
+// crash runs a replay that dies once apply returned for entry n.
+func (f *stagedFixture) crash(n int, apply func(StagedDelivery) []StagedActionFailure) {
+	f.Helper()
+	died := false
+	func() {
+		defer func() { died = recover() != nil }()
+		_, _ = f.replayWith(func(d StagedDelivery) []StagedActionFailure {
+			failures := apply(d)
+			if d.EntryID == stagedID(n) {
+				panic("crash")
+			}
+			return failures
+		})
+	}()
+	if !died {
+		f.Fatalf("entry %d never reached the board", n)
+	}
 }
 
 // stagedID is the ID of an entry sent at second n, for n below 10.
@@ -78,7 +113,7 @@ func (f *stagedFixture) replay(calls ...string) {
 	f.Helper()
 	f.board.calls = nil
 	var err error
-	if f.failures, err = ReplayStagedActions(f.dir, f.board.apply); err != nil {
+	if f.failures, err = f.replayWith(f.board.apply); err != nil {
 		f.Fatal(err)
 	}
 	if !slices.Equal(f.board.calls, calls) {
@@ -156,7 +191,7 @@ func TestStagedActionJournalAppliesOnlyAccepted(t *testing.T) {
 		t.Fatalf("prepared after accept %q, %v", ids, err)
 	}
 	var got []StagedDelivery
-	if _, err := ReplayStagedActions(f.dir, func(d StagedDelivery) []StagedActionFailure {
+	if _, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
 		got = append(got, d)
 		return nil
 	}); err != nil {
@@ -280,7 +315,7 @@ func TestStagedActionJournalSupersedesWaitingOff(t *testing.T) {
 			f.wantWaiting(true)
 
 			f.accept(2, tc.next)
-			if _, err := ReplayStagedActions(f.dir, func(d StagedDelivery) []StagedActionFailure {
+			if _, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
 				f.board.fail = map[string]string{"A": "store"}
 				if d.EntryID == stagedID(2) {
 					f.board.fail = map[string]string{tc.next.Topic: tc.reason}
@@ -382,7 +417,7 @@ func TestStagedActionJournalLateOnKeepsNewerQuote(t *testing.T) {
 	replay := func(want ...StagedActionFailure) {
 		t.Helper()
 		var err error
-		if f.failures, err = ReplayStagedActions(f.dir, apply); err != nil {
+		if f.failures, err = f.replayWith(apply); err != nil {
 			t.Fatal(err)
 		}
 		f.wantFailures(want...)
@@ -479,7 +514,7 @@ func TestStagedActionJournalFenceIsBounded(t *testing.T) {
 
 	for name, record := range map[string]func(*stagedFence, string, string){
 		"settled": func(f *stagedFence, key, id string) { f.settle(key, id) },
-		"tried":   (*stagedFence).try,
+		"tried":   func(f *stagedFence, key, id string) { f.try(key, id, "") },
 	} {
 		var fence stagedFence
 		for n := range maxStagedFences + 2 {
@@ -496,7 +531,7 @@ func TestStagedActionJournalFenceIsBounded(t *testing.T) {
 	var fence stagedFence
 	key := stagedKey(on("A"))
 	for n := range maxStagedTried + 2 {
-		fence.try(key, id(2*n+2))
+		fence.try(key, id(2*n+2), "")
 	}
 	if got := fence.Topics[key]; len(got.Tried) != maxStagedTried || got.At != id(4) {
 		t.Fatalf("tried %q, at %q", got.Tried, got.At)
@@ -540,7 +575,7 @@ func TestStagedActionJournalFileErrorsFailClosed(t *testing.T) {
 	replayBlocked := func(f *stagedFixture, calls ...string) (restore func()) {
 		f.Helper()
 		f.board.calls = nil
-		_, err := ReplayStagedActions(f.dir, func(d StagedDelivery) []StagedActionFailure {
+		_, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
 			if d.EntryID == stagedID(1) {
 				restore = blockPath(f.T, f.acceptedPath(1))
 			}
@@ -604,7 +639,7 @@ func TestStagedActionJournalFileErrorsFailClosed(t *testing.T) {
 		// The refused ON cannot be removed, so the newer one must wait.
 		var restore func()
 		f.board.calls = nil
-		got, err := ReplayStagedActions(f.dir, func(d StagedDelivery) []StagedActionFailure {
+		got, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
 			if d.EntryID == stagedID(1) {
 				restore = blockPath(t, f.acceptedPath(2))
 			}
@@ -627,7 +662,7 @@ func TestStagedActionJournalFileErrorsFailClosed(t *testing.T) {
 		f.accept(3, off("C"))
 		// The waiting OFF writes nothing, so recording the ON is what fails.
 		var restore func()
-		_, err := ReplayStagedActions(f.dir, func(d StagedDelivery) []StagedActionFailure {
+		_, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
 			if d.EntryID == stagedID(1) {
 				restore = blockPath(t, stagedFencePath(f.dir))
 			}
@@ -649,7 +684,7 @@ func TestStagedActionJournalFileErrorsFailClosed(t *testing.T) {
 		restore := blockPath(t, stagedFencePath(f.dir))
 		for range 2 {
 			f.board.calls = nil
-			if _, err := ReplayStagedActions(f.dir, f.board.apply); err == nil || !slices.Equal(f.board.calls, []string{"1 A=false"}) {
+			if _, err := f.replayWith(f.board.apply); err == nil || !slices.Equal(f.board.calls, []string{"1 A=false"}) {
 				t.Fatalf("err %v, handed over %q", err, f.board.calls)
 			}
 		}
@@ -670,7 +705,7 @@ func TestStagedActionJournalRejectsForeignFailure(t *testing.T) {
 			f.accept(1, off("A"))
 			f.accept(2, on("B"))
 			calls := 0
-			if _, err := ReplayStagedActions(f.dir, func(StagedDelivery) []StagedActionFailure {
+			if _, err := f.replayWith(func(StagedDelivery) []StagedActionFailure {
 				calls++
 				return []StagedActionFailure{bad}
 			}); err == nil || calls != 1 {
@@ -799,5 +834,177 @@ func TestStagedActionJournalPlainMessagesCostNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(stagedPreparedDir(f.dir)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a plain message created the journal: %v", err)
+	}
+}
+
+func TestStagedActionJournalCommittedOnSurvivesCrash(t *testing.T) {
+	f := newStagedFixture(t)
+	f.accept(3, on("A"))
+	f.crash(3, f.board.apply)
+	if len(f.board.asked) != 0 {
+		t.Fatalf("a first replay asked for %q", f.board.asked)
+	}
+
+	// The committed ON is neither repeated nor reported, and it keeps out the
+	// older one that arrives with it.
+	f.accept(2, on("A"), on("B"))
+	f.replay("2 B=true")
+	f.wantFailures(refusedON(2, "A", "superseded"))
+	if !slices.Equal(f.board.asked, []string{"3 A"}) || f.board.receipts["A"] != stagedID(3) {
+		t.Fatalf("asked for %q, A was set by %q", f.board.asked, f.board.receipts["A"])
+	}
+	f.wantWaiting(false)
+
+	// A late OFF beside the marker of a crashed ON still revokes it.
+	f.accept(5, on("A"))
+	f.crash(5, f.board.apply)
+	f.accept(4, off("A"))
+	f.replay("4 A=false")
+	f.wantFailures()
+	f.accept(5, on("A"))
+	f.replay()
+	f.wantFailures()
+	f.wantOn(map[string]bool{"A": false, "B": true})
+}
+
+func TestStagedActionJournalCommittedOnReplacesWaitingOff(t *testing.T) {
+	for name, blocked := range map[string]bool{"crash": false, "crash and file error": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newStagedFixture(t)
+			f.board.fail = map[string]string{"A": "store", "B": "store"}
+			f.accept(1, off("A"), off("B"))
+			f.accept(2, on("A"))
+			f.crash(2, func(d StagedDelivery) []StagedActionFailure {
+				if d.EntryID == stagedID(2) {
+					delete(f.board.fail, "A")
+				}
+				return f.board.apply(d)
+			})
+			if blocked {
+				restore := blockPath(t, filepath.Join(stagedPreparedDir(f.dir), "replay.tmp"))
+				f.board.calls = nil
+				if _, err := f.replayWith(f.board.apply); err == nil || !slices.Equal(f.board.calls, []string{"1 B=false"}) {
+					t.Fatalf("err %v, handed over %q", err, f.board.calls)
+				}
+				restore()
+			}
+			// The OFF was waiting when the ON took over, so it is not a late one.
+			f.replay("1 B=false")
+			f.board.fail = nil
+			f.replay("1 B=false")
+			f.wantOn(map[string]bool{"A": true, "B": false})
+			f.wantWaiting(false)
+		})
+	}
+}
+
+func TestStagedActionJournalUncommittedOnStaysOff(t *testing.T) {
+	f := newStagedFixture(t)
+	f.accept(3, on("A"))
+	f.crash(3, func(StagedDelivery) []StagedActionFailure { return nil })
+	for range 2 {
+		f.replay()
+		f.wantFailures(refusedON(3, "A", "store"))
+		f.wantOn(map[string]bool{})
+		f.accept(3, on("A"))
+	}
+	// It failed for certain, so it supersedes nothing.
+	f.accept(2, on("A"))
+	f.replay("2 A=true")
+	f.wantFailures(refusedON(3, "A", "store"))
+}
+
+func TestStagedActionJournalUnconfirmedOn(t *testing.T) {
+	for name, together := range map[string]bool{"older ON in the same replay": true, "older ON later": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newStagedFixture(t)
+			f.accept(3, on("A"))
+			f.crash(3, f.board.apply)
+			f.board.offline = true
+			if together {
+				f.accept(2, on("A"))
+				f.replay()
+				f.wantFailures(refusedON(2, "A", "superseded"), refusedON(3, "A", "unconfirmed"))
+			} else {
+				f.replay()
+				f.wantFailures(refusedON(3, "A", "unconfirmed"))
+			}
+			f.wantWaiting(false)
+
+			// Consumed, it is not tried again and still keeps the older one out.
+			f.board.offline = false
+			f.accept(2, on("A"))
+			f.accept(3, on("A"))
+			f.replay()
+			f.wantFailures(refusedON(2, "A", "superseded"))
+			if got := f.board.receipts["A"]; got != stagedID(3) {
+				t.Fatalf("A was set by %q", got)
+			}
+			f.accept(1, off("A"))
+			f.replay("1 A=false")
+			f.accept(4, on("A"))
+			f.replay("4 A=true")
+			f.wantFailures()
+		})
+	}
+
+	t.Run("newer OFF", func(t *testing.T) {
+		f := newStagedFixture(t)
+		f.accept(1, on("A"))
+		f.crash(1, f.board.apply)
+		f.board.offline = true
+		f.accept(2, off("A"))
+		f.replay("2 A=false")
+		f.wantFailures(refusedON(1, "A", "superseded"))
+	})
+}
+
+func TestStagedActionJournalStartupKeepsLiveReplayFiles(t *testing.T) {
+	f := newStagedFixture(t)
+	f.accept(1, off("A"))
+
+	// Startup lists the directory between a replay's write and its rename.
+	if err := publishStagedFile(func(dir string) (*os.File, error) {
+		tmp, err := createReplayTemp(dir)
+		if err == nil {
+			_, err = PreparedStagedActionIDs(dir)
+		}
+		return tmp, err
+	}, f.dir, stagedFencePath(f.dir), stagedFence{Floor: stagedID(0)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// What a crashed replay left is overwritten by the next one.
+	left := filepath.Join(stagedPreparedDir(f.dir), "replay.tmp")
+	if err := os.WriteFile(left, []byte(strings.Repeat("x", 4096)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.replay("1 A=false")
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary file remains: %v", err)
+	}
+
+	stop, stopped := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				stopped <- nil
+				return
+			default:
+				if _, err := PreparedStagedActionIDs(f.dir); err != nil {
+					stopped <- err
+					return
+				}
+			}
+		}
+	}()
+	var failed error
+	for n := range 100 {
+		failed = errors.Join(failed, publishStagedFile(createReplayTemp, f.dir, stagedFencePath(f.dir), stagedFence{Floor: fmt.Sprint(n)}))
+	}
+	close(stop)
+	if err := errors.Join(failed, <-stopped); err != nil {
+		t.Fatal(err)
 	}
 }

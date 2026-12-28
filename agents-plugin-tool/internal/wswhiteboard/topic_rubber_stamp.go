@@ -19,7 +19,8 @@ import (
 const topicRubberStampDDL = `CREATE TABLE IF NOT EXISTS topic_rubber_stamp (
 		topic_dir TEXT PRIMARY KEY,
 		loaded_at TEXT NOT NULL,
-		quote TEXT NOT NULL
+		quote TEXT NOT NULL,
+		entry_id TEXT NOT NULL DEFAULT ''
 	)`
 
 // Reason codes of a StagedActionFailure. All but stagedStore are permanent.
@@ -34,12 +35,31 @@ const (
 // rubberStampAskClasses are the ask classes a rubber-stamp lets the lead settle.
 var rubberStampAskClasses = []string{ClassPolicy, ClassTechnical, ClassAnnounced}
 
-// rubberStampRow is one topic's stored ON state. offPending marks an accepted
-// OFF whose write failed: the row is still stored, but grants nothing until
-// that OFF is stored or a later ON replaces it. It lives only in memory.
+// rubberStampRow is one topic's stored ON state. entryID names the inbox entry
+// that turned it on last: the receipt HasStagedReceipt reads. offPending marks
+// an accepted OFF whose write failed: the row is still stored, but grants
+// nothing until that OFF is stored or a later ON replaces it. It lives only in
+// memory.
 type rubberStampRow struct {
 	quote      string
+	entryID    string
 	offPending bool
+}
+
+// HasStagedReceipt reports whether the board holds the ON of entryID for a's
+// topic in a's board incarnation, so that a replay can settle an ON whose
+// result a crash hid. Only the last ON of a topic has a receipt, and storing an
+// OFF removes it. It is unavailable, not absent, when the board cannot tell.
+func (b *BoardDB) HasStagedReceipt(entryID string, a wsinbox.StagedAction) (committed, available bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.state == nil {
+		return false, false
+	}
+	if entryID == "" || a.Kind != wsinbox.ActionTopicRubberStamp || a.On == nil || !*a.On || a.Incarnation != b.state.LoadedAt {
+		return false, true
+	}
+	return b.rubberStamps[b.topicDirs[b.state.resolveTopic(a.Topic)]].entryID == entryID, true
 }
 
 // ApplyStagedActions commits one accepted entry's actions as desired states,
@@ -102,7 +122,7 @@ func (b *BoardDB) applyRubberStampsLocked(d wsinbox.StagedDelivery, token string
 		return fmt.Errorf("whiteboard board DB unavailable")
 	}
 	dirs := make([]string, len(d.Actions))
-	want := map[string]string{} // quote by topic dir, "" for OFF
+	want := map[string]rubberStampRow{} // by topic dir, the zero row for OFF
 	for i, a := range d.Actions {
 		if reasons[i] != "" {
 			continue
@@ -117,11 +137,13 @@ func (b *BoardDB) applyRubberStampsLocked(d wsinbox.StagedDelivery, token string
 		case b.state.topicClosed(key):
 			reasons[i] = stagedClosed
 		default:
-			dirs[i], want[dir] = dir, ""
+			dirs[i], want[dir] = dir, rubberStampRow{}
 			if *a.On {
-				if want[dir] = d.Quote; d.Quote == "" {
-					want[dir] = a.RequestLine()
+				quote := d.Quote
+				if quote == "" {
+					quote = a.RequestLine()
 				}
+				want[dir] = rubberStampRow{quote: quote, entryID: d.EntryID}
 			}
 		}
 	}
@@ -129,10 +151,10 @@ func (b *BoardDB) applyRubberStampsLocked(d wsinbox.StagedDelivery, token string
 	// reports whether getting there needs a write.
 	changed := map[string]bool{}
 	writes := false
-	for dir, quote := range want {
-		row := b.rubberStamps[dir] // the zero row is OFF
-		if row.quote != quote || quote != "" && row.offPending {
-			changed[dir] = row.quote != quote
+	for dir, next := range want {
+		if row := b.rubberStamps[dir]; row != next {
+			row.offPending = false // never stored
+			changed[dir] = row != next
 			writes = writes || changed[dir]
 		}
 	}
@@ -162,7 +184,7 @@ func (b *BoardDB) applyRubberStampsLocked(d wsinbox.StagedDelivery, token string
 	marked := false
 	for dir := range changed {
 		row, stored := b.rubberStamps[dir]
-		if want[dir] == "" {
+		if want[dir].quote == "" {
 			delete(b.rubberStamps, dir)
 			marked = true
 			continue
@@ -170,7 +192,7 @@ func (b *BoardDB) applyRubberStampsLocked(d wsinbox.StagedDelivery, token string
 		if b.rubberStamps == nil {
 			b.rubberStamps = map[string]rubberStampRow{}
 		}
-		b.rubberStamps[dir] = rubberStampRow{quote: want[dir]}
+		b.rubberStamps[dir] = want[dir]
 		marked = marked || !stored || row.offPending
 	}
 	if marked {
@@ -179,9 +201,9 @@ func (b *BoardDB) applyRubberStampsLocked(d wsinbox.StagedDelivery, token string
 	return nil
 }
 
-// writeRubberStampsLocked stores the wanted quote of every topic changed marks
+// writeRubberStampsLocked stores the wanted row of every topic changed marks
 // for writing, in one transaction.
-func (b *BoardDB) writeRubberStampsLocked(want map[string]string, changed map[string]bool) error {
+func (b *BoardDB) writeRubberStampsLocked(want map[string]rubberStampRow, changed map[string]bool) error {
 	if err := b.hit("transaction-begin"); err != nil {
 		return err
 	}
@@ -194,10 +216,10 @@ func (b *BoardDB) writeRubberStampsLocked(want map[string]string, changed map[st
 		if !write {
 			continue
 		}
-		if want[dir] == "" {
+		if next := want[dir]; next.quote == "" {
 			_, err = tx.Exec(`DELETE FROM topic_rubber_stamp WHERE topic_dir=?`, dir)
 		} else {
-			_, err = tx.Exec(`INSERT OR REPLACE INTO topic_rubber_stamp(topic_dir,loaded_at,quote) VALUES(?,?,?)`, dir, b.state.LoadedAt, want[dir])
+			_, err = tx.Exec(`INSERT OR REPLACE INTO topic_rubber_stamp(topic_dir,loaded_at,quote,entry_id) VALUES(?,?,?,?)`, dir, b.state.LoadedAt, next.quote, next.entryID)
 		}
 		if err != nil {
 			return err
@@ -352,20 +374,20 @@ func (b *BoardDB) loadRubberStampsLocked() error {
 			open[dir] = false
 		}
 	}
-	rows, err := b.db.Query(`SELECT topic_dir,loaded_at,quote FROM topic_rubber_stamp`)
+	rows, err := b.db.Query(`SELECT topic_dir,loaded_at,quote,entry_id FROM topic_rubber_stamp`)
 	if err != nil {
 		return err
 	}
 	stamps := map[string]rubberStampRow{}
 	var stale []string
 	for rows.Next() {
-		var dir, loadedAt, quote string
-		if err := rows.Scan(&dir, &loadedAt, &quote); err != nil {
+		var dir, loadedAt, quote, entryID string
+		if err := rows.Scan(&dir, &loadedAt, &quote, &entryID); err != nil {
 			rows.Close()
 			return err
 		}
 		if open[dir] && loadedAt == b.state.LoadedAt && quote != "" {
-			stamps[dir] = rubberStampRow{quote: quote}
+			stamps[dir] = rubberStampRow{quote: quote, entryID: entryID}
 		} else {
 			stale = append(stale, dir)
 		}

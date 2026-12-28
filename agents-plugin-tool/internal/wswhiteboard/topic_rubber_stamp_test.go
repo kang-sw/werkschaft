@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -465,4 +466,165 @@ func TestRubberStampOlderBinary(t *testing.T) {
 	if fresh, err := empty.uncommitted(); err != nil || fresh {
 		t.Fatalf("board with a row: uncommitted %v, %v", fresh, err)
 	}
+}
+
+func TestRubberStampReceipt(t *testing.T) {
+	f := newStampBoard(t, "A", "B")
+	on := f.action("A", true)
+	deliver := func(id, quote string, a wsinbox.StagedAction) {
+		t.Helper()
+		if failures, err := f.ApplyStagedActions(wsinbox.StagedDelivery{EntryID: id, Quote: quote, Actions: []wsinbox.StagedAction{a}}); err != nil || len(failures) != 0 {
+			t.Fatalf("failures %+v, err %v", failures, err)
+		}
+	}
+	want := func(step, id string, a wsinbox.StagedAction, committed, available bool) {
+		t.Helper()
+		if c, ok := f.HasStagedReceipt(id, a); c != committed || ok != available {
+			t.Fatalf("%s: receipt %v, %v; want %v, %v", step, c, ok, committed, available)
+		}
+	}
+	want("never on", "1", on, false, true)
+	want("no entry", "", on, false, true)
+	deliver("1", "q", on)
+	want("on", "1", on, true, true)
+	want("other entry", "2", on, false, true)
+	want("other topic", "1", f.action("B", true), false, true)
+	want("unknown topic", "1", f.action("C", true), false, true)
+	want("OFF", "1", f.action("A", false), false, true)
+	other := on
+	other.Incarnation = "other"
+	want("other board", "1", other, false, true)
+
+	// Another entry with the same words takes the receipt, not the markers.
+	rev := f.rev()
+	f.transactions = 0
+	deliver("1", "q", on)
+	deliver("2", "q", on)
+	deliver("2", "q", on)
+	if f.transactions != 1 || f.rev() != rev {
+		t.Fatalf("%d transactions, marker revision moved %d", f.transactions, f.rev()-rev)
+	}
+	want("taken over", "1", on, false, true)
+	f.reopen(t)
+	want("reopened", "2", on, true, true)
+
+	// A write that fails leaves the receipt where it was.
+	f.fail = true
+	for _, a := range []wsinbox.StagedAction{on, f.action("A", false)} {
+		if failures, err := f.ApplyStagedActions(wsinbox.StagedDelivery{EntryID: "3", Quote: "q", Actions: []wsinbox.StagedAction{a}}); !errors.Is(err, errStampFault) || len(failures) != 1 || failures[0].Reason != "store" {
+			t.Fatalf("failures %+v, err %v", failures, err)
+		}
+	}
+	f.fail = false
+	want("failed ON", "3", on, false, true)
+	want("waiting OFF", "2", on, true, true)
+
+	deliver("4", "", f.action("A", false))
+	want("off", "2", on, false, true)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want("closed", "2", on, false, false)
+}
+
+// The journal and the board commit apart. These crash between the two.
+func TestRubberStampReplayAfterCrash(t *testing.T) {
+	id := func(n int) string { return fmt.Sprintf("20261228T00000%d.000000000Z-0000000%d", n, n) }
+	refused := func(n int, reason string) wsinbox.StagedActionFailure {
+		return wsinbox.StagedActionFailure{EntryID: id(n), Topic: "A", On: true, Reason: reason}
+	}
+	type fixture struct {
+		*stampBoard
+		accept func(n int, quote string, on bool)
+		crash  func()
+		replay func(want ...wsinbox.StagedActionFailure)
+	}
+	setup := func(t *testing.T) fixture {
+		b := newStampBoard(t, "A")
+		inbox := filepath.Join(filepath.Dir(b.dir), "inbox")
+		if err := os.MkdirAll(inbox, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		replay := func(crash bool) ([]wsinbox.StagedActionFailure, error) {
+			return wsinbox.ReplayStagedActionsWithReceipts(inbox, func(d wsinbox.StagedDelivery) []wsinbox.StagedActionFailure {
+				failures, _ := b.ApplyStagedActions(d)
+				if crash {
+					panic(errStampFault)
+				}
+				return failures
+			}, func(id string, a wsinbox.StagedAction) (bool, bool) { return b.HasStagedReceipt(id, a) })
+		}
+		return fixture{
+			stampBoard: b,
+			accept: func(n int, quote string, on bool) {
+				t.Helper()
+				rec := wsinbox.Record{Name: id(n) + ".json", Entry: wsinbox.Entry{Parts: []string{quote}, StagedActions: []wsinbox.StagedAction{b.action("A", on)}}}
+				if err := errors.Join(wsinbox.PrepareStagedActions(inbox, []wsinbox.Record{rec}), wsinbox.AcceptStagedActions(inbox, []string{id(n)})); err != nil {
+					t.Fatal(err)
+				}
+			},
+			crash: func() {
+				t.Helper()
+				defer func() {
+					if recover() != errStampFault {
+						t.Fatal("the replay did not crash")
+					}
+				}()
+				_, _ = replay(true)
+			},
+			replay: func(want ...wsinbox.StagedActionFailure) {
+				t.Helper()
+				b.transactions = 0
+				if got, err := replay(false); err != nil || !slices.Equal(got, want) {
+					t.Fatalf("replay returned %+v, %v; want %+v", got, err, want)
+				}
+			},
+		}
+	}
+	newer := map[string]string{"A": "newer"}
+
+	t.Run("after the commit", func(t *testing.T) {
+		f := setup(t)
+		f.accept(3, "newer", true)
+		f.crash()
+		f.reopen(t)
+		f.accept(2, "older", true)
+		f.replay(refused(2, "superseded"))
+		f.accept(3, "newer", true) // delivered twice
+		f.replay()
+		if f.transactions != 0 {
+			t.Fatal("a settled ON was written again")
+		}
+		f.want(t, "replayed", newer, "A")
+		f.accept(1, "", false)
+		f.replay()
+		f.want(t, "late OFF", map[string]string{})
+	})
+
+	t.Run("before the commit", func(t *testing.T) {
+		f := setup(t)
+		f.accept(3, "newer", true)
+		f.fail = true
+		f.crash()
+		f.fail = false
+		f.reopen(t)
+		f.replay(refused(3, "store"))
+		f.accept(3, "newer", true)
+		f.replay(refused(3, "store"))
+		f.want(t, "replayed", map[string]string{})
+	})
+
+	t.Run("board unavailable", func(t *testing.T) {
+		f := setup(t)
+		f.accept(3, "newer", true)
+		f.crash()
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.replay(refused(3, "unconfirmed"))
+		f.reopen(t)
+		f.accept(2, "older", true)
+		f.replay(refused(2, "superseded"))
+		f.want(t, "reopened", newer, "A")
+	})
 }
