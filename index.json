@@ -733,17 +733,7 @@
       }
     },
     "261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions": {
-      "registered_at": "2026-12-28T02:04:33Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T03:08:39Z",
-        "impl": {
-          "branch": "impl/develop/game-fifth-iron"
-        }
-      }
+      "registered_at": "2026-12-28T02:04:33Z"
     }
   }
 }
