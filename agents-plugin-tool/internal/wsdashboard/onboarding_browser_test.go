@@ -112,6 +112,9 @@ func TestOnboardingWizardBrowser(t *testing.T) {
 // ScratchCapture keeps account discovery and remote pricing refreshes off.
 // The browser intercepts Intro, including its same-origin proxy, before login.
 func TestOnboardingIntroBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
 	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_ONBOARDING_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
