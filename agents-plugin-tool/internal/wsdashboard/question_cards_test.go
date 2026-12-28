@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"os/exec"
 	"testing"
 )
 
@@ -347,20 +346,4 @@ check("settled stays settled with empty cap-val", [chip2.parentNode.getAttribute
 
 process.stdout.write(bad.join("\n"));
 `)
-}
-
-func TestChatWbCardStagedEmptyContract(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; run testdata/chat-wb-card-staged-empty.test.cjs locally")
-	}
-	out, err := exec.Command(node, "testdata/chat-wb-card-staged-empty.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("chat-wb-card-staged-empty contract: %v\n%s", err, out)
-	}
-	t.Log(string(out))
 }

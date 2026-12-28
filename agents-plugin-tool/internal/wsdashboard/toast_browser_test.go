@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -37,6 +38,24 @@ func runNode(t *testing.T, what, script string) {
 	if s := strings.TrimSpace(string(out)); s != "" {
 		t.Errorf("%s cases failed:\n%s", what, s)
 	}
+}
+
+// runNodeTestSuite runs one test file, relative to this package, under node --test.
+func runNodeTestSuite(t *testing.T, script string) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("node not installed; run node --test %s locally", script)
+	}
+	out, err := exec.Command(node, "--test", filepath.FromSlash(script)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s failed: %v\n%s", script, err, out)
+	}
+	t.Log(string(out))
 }
 
 // animationFrameHarness keeps writes deferred until the test advances a frame.

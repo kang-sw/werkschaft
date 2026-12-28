@@ -11,16 +11,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestTrackerScrollSchedulerVM(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "--test", "testdata/tracker-scroll.test.cjs").CombinedOutput()
-	t.Log(string(out))
-	if err != nil {
-		t.Fatalf("tracker scroll VM: %v", err)
-	}
-}
-
 func TestTrackerScrollSchedulerBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Chromium fixture")

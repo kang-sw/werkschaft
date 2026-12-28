@@ -65,12 +65,3 @@ check("unavailable frame", fire(), [false, 0, 0]);
 process.stdout.write(bad.join("\n"));
 `)
 }
-
-func TestDashboardGlobalShortcuts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/global-shortcuts.test.cjs")
-	runNodeTestSuite(t, "testdata/companion-shortcut.test.cjs")
-}

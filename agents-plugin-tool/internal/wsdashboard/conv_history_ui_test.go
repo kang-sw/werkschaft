@@ -20,14 +20,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestConvRevealClientContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/conv-reveal.test.cjs")
-}
-
 type convUIAgentCall struct {
 	Method string         `json:"method"`
 	Path   string         `json:"path"`

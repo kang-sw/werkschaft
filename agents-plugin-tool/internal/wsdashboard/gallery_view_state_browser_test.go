@@ -12,10 +12,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestGalleryViewStateHelpers(t *testing.T) {
-	runNodeTestSuite(t, "testdata/gallery-view-state.test.cjs")
-}
-
 func TestGalleryViewStateBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

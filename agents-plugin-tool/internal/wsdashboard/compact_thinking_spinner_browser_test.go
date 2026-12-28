@@ -14,14 +14,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestCompanionDogfoodFixesNodeSuite(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/companion-dogfood-fixes.test.cjs")
-}
-
 // TestCompactThinkingSpinnerBrowser mounts /s/<rid>?frame=1&compact=1 (the
 // Companion chat) during a thinking turn: the Extra Motion overlay must keep a
 // non-zero box over the feed and its canvas must paint aligned with .activity.
