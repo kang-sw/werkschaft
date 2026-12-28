@@ -40,7 +40,7 @@ func TestInfraReadProductGuides(t *testing.T) {
 	}
 
 	authoring := embeddedAuthoringGuide(t)
-	const stem = companionPackAuthoringGuideStem
+	const stem = "companion-pack-authoring-guide"
 	for _, name := range []string{stem, stem + ".md", "  " + stem + "\n", "\t" + stem + ".md "} {
 		if got, isErr := read(name); isErr || got != authoring {
 			t.Errorf("infra.read(%q): isErr=%v, %d bytes, want the %d embedded bytes", name, isErr, len(got), len(authoring))
@@ -200,7 +200,7 @@ func TestCompanionBrainSelfKnowledgeAccess(t *testing.T) {
 			t.Errorf("companion-work cannot freely call %s: %q", tool, refusal)
 		}
 	}
-	for _, stem := range append([]string{companionPackAuthoringGuideStem}, productGuideStems...) {
+	for _, stem := range append([]string{"companion-pack-authoring-guide"}, productGuideStems...) {
 		if body, isErr := invokeCompanionTestTool(t, s, "infra.read", map[string]any{"session_key": key, "name": stem}); isErr || strings.TrimSpace(body) == "" {
 			t.Errorf("companion-work infra.read(%s) = %q, isErr=%v", stem, body, isErr)
 		}
