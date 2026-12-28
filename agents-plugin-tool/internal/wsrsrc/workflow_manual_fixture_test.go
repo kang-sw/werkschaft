@@ -31,7 +31,10 @@ import (
 // (261226-chore-user-command-persistent-only-guidance-and-schema), and the
 // +2401-byte per-topic rubber-stamp rules and the matching exceptions to the
 // explicit-confirmation rules in the whiteboard, asking, and ticket sections
-// (261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions).
+// (261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions), and its
+// -57-byte repair that replaces the `board_index` marker condition in the
+// shared asking and ticket exceptions with a deferral to the lead rubber-stamp
+// rule, since a direct lead has no board index.
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -39,9 +42,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 52861, "c49ce8e7e3a80fcb1fe03ed077491d0924df937da58bb038b1b97b49497ddd11"},
-		{"codex", 53188, "a11b27f2a791f2c25927f3701553baa18d14ae87a05d7253a3fe09f0135a8e58"},
-		{"claude", 53054, "31de7c9cfb8fe0436de46ef41c8f06544447ec7278182773a1dfeb37260edf40"},
+		{"", 52804, "359f0305410d21c160159cc8aa27fbce9857a06c3a4c0593b7e16f8fa8909092"},
+		{"codex", 53131, "84092ac04e91a924f582d006618c7bfaf43ecd89f5d19953ccdea83c3f7fb9f4"},
+		{"claude", 52997, "802837e2fba11c91d54fcb90fcdecf64d8092f18862e97876e06dd98414e99b6"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {
