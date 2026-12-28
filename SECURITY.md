@@ -63,11 +63,11 @@ operating it. Network traffic happens only when you:
 - enable an optional external service, such as speech-to-text or web search;
 - check for or download updates, which contacts GitHub Releases for this
   repository;
-- open the Dashboard Home **Intro** view: the daemon proxies and caches the
+- open the Dashboard Home **Intro** view. The daemon proxies and caches the
   public manifest, poster images, and VTT caption files from
   `https://kang-sw.github.io/werkschaft/` (same-origin, no cookies or auth
-  headers forwarded), and the browser streams the selected MP4 directly from
-  GitHub Releases when you click Play; ordinary setup steps make no Intro
+  headers forwarded). The browser streams the selected MP4 directly from
+  GitHub Releases when you click Play. Ordinary setup steps make no Intro
   requests, and external links open only when you click them.
 
 ## Code Signing Policy
