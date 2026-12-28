@@ -318,7 +318,7 @@ func (s *daemonHandlerSwitcher) ServeHTTP(w http.ResponseWriter, r *http.Request
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusServiceUnavailable, s.status.snapshot(false))
+		s.writeUnready(w, r)
 		return
 	}
 	if full := s.full.Load(); full != nil {
@@ -349,7 +349,7 @@ func (s *daemonHandlerSwitcher) ServeHTTP(w http.ResponseWriter, r *http.Request
 	case ProxyHTTPPath:
 		s.holdMCPSession(w, r)
 	default:
-		writeJSON(w, http.StatusServiceUnavailable, s.status.snapshot(false))
+		s.writeUnready(w, r)
 	}
 }
 
