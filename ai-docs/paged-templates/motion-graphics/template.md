@@ -3,8 +3,8 @@
 ## Format and look source
 
 - Source: narrated motion-graphics reference. Light Swiss Editorial (mechanism) → dark Living UI Cockpit (action in working layout).
-- `template.html` (standalone) + this guide. Copy HTML; keep shared style/script; copy/remove whole sections; unique IDs.
-- Six sample pages = placeholders: replace bracketed labels, accessible descriptions, proportions, counters with approved material.
+- `template.html` (standalone) + this guide (keep alongside). Copy HTML; keep shared style/script; copy/remove whole sections; unique IDs.
+- Six sample pages = placeholder copy, illustrative geometry: replace bracketed labels, accessible descriptions, proportions, counters with approved material.
 - **Bundled assets** — None: all inline, installed system fonts, zero external requests.
 - Manifests, language variants, audio, subtitles, encodes live in the document build, not this folder.
 
@@ -29,7 +29,7 @@
 - Kind-scoped classes: `cv-`, `sm-`, `ct-`, `cl-`, `pd-`, `lu-`.
 - Layers, bottom up: `.mg-bg` `.mg-mid` `.mg-svg` `.mg-fg` `.mg-type` `.mg-fx`.
 - Camera: `--cam-x`/`--cam-y` (px), `--cam-z` (unitless); headings/rails outside `.mg-camera`; zoom inside clipped viewport (see cockpit).
-- CJK: `lang` on root and mixed runs. `:lang(ko|ja|zh)` → regional fonts, letter-spacing 0, line-height 1.45; `zh` covers `zh`, `zh-Hans`, `zh-CN` (Simplified stack). Mono falls back to regional sans (Hangul for Korean). Korean keeps words intact. Leave mask room for tall glyphs.
+- `lang` on root and mixed-language runs. CJK: `:lang(ko)`/`:lang(ja)`/`:lang(zh)` → regional fonts, letter-spacing 0, line-height 1.45; `zh` covers `zh`, `zh-Hans`, `zh-CN` (Simplified stack). Mono falls back to regional sans (Hangul for Korean). Korean keeps words intact. Leave mask room for tall glyphs.
 
 ## Presentation and print
 
@@ -45,7 +45,7 @@ URL: `?s=N&step=K&instant=1&capture=1`, any subset.
 | `s=N` | Page N (1-based), top-left fit; alone → last settled step |
 | `step=K` | Local step (0-based, clamped); page 1 if no `s` |
 | `instant=1` | Settled, zero transitions, ambient frozen; alone → page 1 final beat. Omit for video |
-| `capture=1` | No HUD, built-in captions, page numbers, autoplay; first beat if no page selector |
+| `capture=1` | Suppresses HUD, built-in captions, page numbers; no autoplay; first beat if no page selector |
 
 Print (base URL, after ready):
 - `@page { size: 1280px 720px; margin: 0; }`; CSS page size, background graphics on, browser headers/footers off; screen isolation/fit/presentation rules don't apply.
@@ -67,7 +67,7 @@ Print (base URL, after ready):
 
 | Member | Contract |
 |---|---|
-| `manifest()` | Fresh `{stepCount, totalMs, steps}`; step `{id, page, chapter, localStep, holdMs, startMs}`. Startup validates cue ranges, contiguity, one anchor/step, unique IDs, word timelines, DOM count, finite positive holds/total, increasing contiguous time ranges |
+| `manifest()` | Fresh `{stepCount, totalMs, steps}`; step `{id, page, chapter, localStep, holdMs, startMs}`. Startup validates cue ranges, contiguity, one anchor/step, unique IDs, word timelines, DOM count, finite positive holds/total, strictly increasing contiguous time ranges |
 | `goStep(i, {instant: true})` | Settled immediately. No options: preview plays once from 0; capture parks at 0 |
 | `seek(i, localMs)` | Stops playback; synchronous sample; ms clamped to hold; bad index/nonfinite throws |
 | `setTime(ms)` | Nominal deck clock; boundary → next step; clamped to first/last frame |
@@ -126,7 +126,7 @@ Block motion → review → script per step ID → pin/localize → TTS → sync
 - Frame `f` of step `i`: `seek(i, (f - startFrame) * 1000 / 30 * motionRate)`; last frame must reach `visualSettleMs` within nominal hold. `setTime`: nominal preview only.
 
 **5. Master and subtitles**
-- Join equal-format chapter WAVs sample-exactly; check seams, total samples = frame count.
+- Join equal-format chapter WAVs sample-exactly; check seams, total samples/channel = total frames × 1600.
 - Gentle dynamics + peak guard → 2-pass `loudnorm` (pass-1 measurements + offset into pass 2): −16 LUFS integrated, TP ≤ −2 dBTP, 48 kHz; recheck duration.
 - AAC-LC ~192 kbps; re-measure decoded output; add headroom if overshoot.
 - SRT + VTT per language; language-tagged `mov_text` in MP4.
@@ -154,7 +154,8 @@ Rerun affected gates after any fix.
 - [ ] Seek determinism: identical PNG bytes on repeat/out-of-order seeks (far jumps, typing, reflow, camera).
 - [ ] All languages: zero overflow, page/console errors, external requests.
 - [ ] Manifest totals; subtitle syntax/timing (both formats); captions on/off playback.
-- [ ] Probe delivered file: codec, profile, dimensions, frame count, color range/tags, chapter keyframes, audio format, language tracks, duration, integrated loudness, true peak.
+- [ ] Probe delivered file: codec, profile, dimensions, frame count, color range/tags, chapter keyframes, audio format, language tracks, duration.
+- [ ] Measure integrated loudness and true peak on delivered file.
 - [ ] Full A/V decode, errors fatal.
 - [ ] Human, frames: every step (entry, peak, settled), poster, CJK shapes, cut continuity, subtitle placement.
 - [ ] Human, audio: every take, chapter join, technical/brand pronunciation, full mix.
