@@ -1008,3 +1008,156 @@ func TestStagedActionJournalStartupKeepsLiveReplayFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// loopLink replaces path by a link to itself: a name that is listed but cannot
+// be read, whoever runs the test.
+func loopLink(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	if err := os.Rename(path, path+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, path); err != nil {
+		t.Skipf("no symbolic links: %v", err)
+	}
+	InvalidateNames()
+	return func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(path), os.Rename(path+".aside", path)); err != nil {
+			t.Fatal(err)
+		}
+		InvalidateNames()
+	}
+}
+
+func (f *stagedFixture) writeAccepted(n int, text string) {
+	f.Helper()
+	if err := errors.Join(makeStagedDirs(f.dir), os.WriteFile(f.acceptedPath(n), []byte(text), 0o600)); err != nil {
+		f.Fatal(err)
+	}
+	InvalidateNames()
+}
+
+// Only a marker nobody read leaves unknown what was asked for. A file error
+// that hides none of them does not.
+func TestStagedActionJournalReportsUnreadable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		block      func(*stagedFixture) (restore func())
+		calls      []string
+		unreadable bool
+	}{
+		"marker":  {func(f *stagedFixture) func() { return loopLink(f.T, f.acceptedPath(3)) }, []string{"2 B=false"}, true},
+		"listing": {func(f *stagedFixture) func() { return loopLink(f.T, stagedAcceptedDir(f.dir)) }, nil, true},
+		"fence":   {func(f *stagedFixture) func() { return blockPath(f.T, stagedFencePath(f.dir)) }, []string{"2 B=false", "3 A=false"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStagedFixture(t)
+			f.accept(1, on("A"))
+			f.accept(2, off("B"))
+			f.accept(3, off("A"))
+			restore := tc.block(f)
+			_, err := f.replayWith(f.board.apply)
+			if err == nil || errors.Is(err, ErrStagedUnreadable) != tc.unreadable || !slices.Equal(f.board.calls, tc.calls) {
+				t.Fatalf("err %v, handed over %q, want %q", err, f.board.calls, tc.calls)
+			}
+			restore()
+			f.replay("2 B=false", "3 A=false")
+			f.wantFailures(refusedON(1, "A", "superseded"))
+			f.wantWaiting(false)
+		})
+	}
+}
+
+func TestStagedActionJournalOpaqueMarker(t *testing.T) {
+	for name, text := range map[string]string{
+		"cut off":  `{"entryId":`,
+		"empty":    `{}`,
+		"no state": `{"actions":[{"kind":"topic_rubber_stamp","topic":"A"}]}`,
+		"no kind":  `{"actions":[{"topic":"A","on":false}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStagedFixture(t)
+			f.writeAccepted(2, text)
+			f.accept(3, on("B"))
+			keep := true
+			pass := func(want ...string) {
+				t.Helper()
+				f.board.calls = nil
+				failures, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
+					if len(d.Actions) > 0 {
+						return f.board.apply(d)
+					}
+					f.board.calls = append(f.board.calls, d.EntryID[14:15]+" opaque")
+					if keep {
+						return []StagedActionFailure{{EntryID: d.EntryID, Reason: "store", Retrying: true}}
+					}
+					return nil
+				})
+				if err != nil || len(failures) != 0 || !slices.Equal(f.board.calls, want) {
+					t.Fatalf("failures %+v, err %v, handed over %q, want %q", failures, err, f.board.calls, want)
+				}
+			}
+			// It is asked about last and holds back no newer ON.
+			pass("3 B=true", "2 opaque")
+			pass("2 opaque")
+			f.wantWaiting(true)
+			keep = false
+			pass("2 opaque")
+			f.wantWaiting(false)
+			pass()
+			// It may have been an OFF, so an older ON stays refused.
+			f.accept(1, on("C"))
+			f.replay()
+			f.wantFailures(refusedON(1, "C", "superseded"))
+		})
+	}
+
+	t.Run("only foreign kinds", func(t *testing.T) {
+		f := newStagedFixture(t)
+		f.writeAccepted(2, `{"actions":[{"kind":"later","topic":"A"}]}`)
+		if _, err := f.replayWith(func(d StagedDelivery) []StagedActionFailure {
+			t.Errorf("handed over %+v", d)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.wantWaiting(false)
+	})
+}
+
+func TestStagedActionJournalAcceptRetry(t *testing.T) {
+	accept := func(f *stagedFixture, failed bool, ids []string, want ...string) {
+		f.Helper()
+		if got, err := AcceptStagedActionsWithRetry(f.dir, ids); (err != nil) != failed || !slices.Equal(got, want) {
+			f.Fatalf("unresolved %q, err %v; want %q", got, err, want)
+		}
+	}
+	all := []string{stagedID(1), stagedID(2), stagedID(3)} // the last has no marker
+
+	t.Run("one move", func(t *testing.T) {
+		f := newStagedFixture(t)
+		f.prepare(1, off("A"))
+		f.prepare(2, off("B"))
+		restore := blockPath(t, f.acceptedPath(1))
+		accept(f, true, all, stagedID(1))
+		f.replay("2 B=false")
+		restore()
+		accept(f, false, []string{stagedID(1)})
+		f.replay("1 A=false")
+		accept(f, false, all)
+		f.replay()
+	})
+
+	t.Run("listing", func(t *testing.T) {
+		f := newStagedFixture(t)
+		f.prepare(1, off("A"))
+		restore := loopLink(t, stagedPreparedDir(f.dir))
+		accept(f, true, append(all, "x"), all...)
+		restore()
+		accept(f, false, all)
+		f.replay("1 A=false")
+	})
+
+	t.Run("invalid ID", func(t *testing.T) {
+		accept(newStagedFixture(t), true, []string{"x"})
+	})
+}

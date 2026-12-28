@@ -106,6 +106,7 @@ type BoardDB struct {
 	hygieneRev         uint64
 	rubberStamps       map[string]rubberStampRow // by topic dir
 	rubberStampRev     uint64                    // see topic_rubber_stamp.go
+	rubberStampsMasked bool                      // MaskRubberStamps
 	topicRevSeq        uint64
 	topicEntryRev      map[string]uint64
 	topicItemsRev      map[string]uint64

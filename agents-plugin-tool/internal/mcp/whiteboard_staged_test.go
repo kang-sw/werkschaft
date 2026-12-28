@@ -500,3 +500,187 @@ func (f *stagedStoreFixture) closeBoards(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func (f *stagedStoreFixture) acceptedPath(id string) string {
+	return filepath.Join(f.journalDir(), "accepted", id+".json")
+}
+
+// wantSettled checks that neither the journal nor memory holds anything more.
+func (f *stagedStoreFixture) wantSettled(t *testing.T) {
+	t.Helper()
+	f.boards.staged.mu.Lock()
+	kept := len(f.boards.staged.byID)
+	f.boards.staged.mu.Unlock()
+	if kept != 0 || wsinbox.HasStagedActions(f.inbox) {
+		t.Fatalf("%d sessions are kept, journal waits: %v", kept, wsinbox.HasStagedActions(f.inbox))
+	}
+}
+
+// wantUsable writes and reads the board, whose index must mark just the topics
+// with a quote the lead sees.
+func (f *stagedStoreFixture) wantUsable(t *testing.T, step string) {
+	t.Helper()
+	f.update(t, `<wb:topic name="alpha"><wb:log>`+step+`</wb:log></wb:topic>`)
+	f.withBoard(t, func(board *wswhiteboard.BoardDB) {
+		quotes := board.RubberStampQuotes()
+		topics := board.BoardIndex(nil).Topics
+		if len(topics) != 2 {
+			t.Fatalf("%s: index %+v", step, topics)
+		}
+		for _, topic := range topics {
+			if topic.RubberStamp != (quotes[topic.Topic] != "") {
+				t.Fatalf("%s: index marks %s %v beside quotes %q", step, topic.Topic, topic.RubberStamp, quotes)
+			}
+		}
+	})
+}
+
+// drain is an inbox pass of a session without a runner.
+func (f *stagedStoreFixture) drain(t *testing.T) {
+	t.Helper()
+	if out, isError := directDrain(t, f.s, f.key, nil); isError {
+		t.Fatalf("drain: %s", out)
+	}
+}
+
+// Nobody can tell what an unreadable marker asked for, so the lead sees no
+// stamp until it is read. The page keeps what is stored, and nothing is lost.
+func TestWhiteboardStagedUnreadableMarker(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		on     bool
+		quotes map[string]string
+		stored []string
+	}{
+		"OFF": {false, map[string]string{"beta": "ship it"}, []string{"beta"}},
+		"ON":  {true, map[string]string{"alpha": "newer", "beta": "ship it"}, []string{"alpha", "beta"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newParallelStagedStore(t, "alpha", "beta")
+			f.deliver(t, f.prepared(t, "ship it", f.stamp("alpha", true), f.stamp("beta", true)))
+			f.wantUsable(t, "before")
+			id := f.accepted(t, "newer", f.stamp("alpha", tc.on))
+			repair := displace(t, f.acceptedPath(id), func(path string) error {
+				if err := os.Symlink(path, path); err != nil {
+					t.Skipf("no symbolic links: %v", err)
+				}
+				return nil
+			})
+			f.pages.Store(0)
+			for _, step := range []string{"cold open", "second cold open"} {
+				f.evict(t)
+				f.want(t, step, nil, "alpha", "beta")
+				f.wantUsable(t, step)
+				f.drain(t)
+				f.want(t, step+", next pass", nil, "alpha", "beta")
+				f.wantFailures(t, step)
+			}
+			if pages := f.pages.Load(); pages != 0 {
+				t.Fatalf("the mask woke the page %d times", pages)
+			}
+			repair()
+			f.drain(t)
+			f.want(t, "repaired", tc.quotes, tc.stored...)
+			f.wantUsable(t, "repaired")
+			f.wantFailures(t, "repaired")
+			f.wantSettled(t)
+		})
+	}
+}
+
+// A marker that lost its content never becomes readable. It stops mattering
+// once every stamp it may have revoked was set again or is off.
+func TestWhiteboardStagedCorruptMarker(t *testing.T) {
+	t.Parallel()
+	f := newParallelStagedStore(t, "alpha", "beta")
+	f.deliver(t, f.prepared(t, "ship it", f.stamp("alpha", true), f.stamp("beta", true)))
+	id := f.accepted(t, "stop", f.stamp("alpha", false))
+	if err := os.WriteFile(f.acceptedPath(id), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.evict(t)
+	f.want(t, "cold open", nil, "alpha", "beta")
+	f.wantUsable(t, "cold open")
+	f.deliver(t, f.prepared(t, "again", f.stamp("alpha", true)))
+	f.want(t, "one set again", nil, "alpha", "beta")
+	f.deliver(t, f.prepared(t, "stop", f.stamp("beta", false)))
+	f.want(t, "other one off", map[string]string{"alpha": "again"}, "alpha")
+	f.wantUsable(t, "other one off")
+	f.wantFailures(t, "other one off")
+	f.wantSettled(t)
+}
+
+// A board that cannot store a known OFF withholds that topic alone.
+func TestWhiteboardStagedFailedWriteKeepsOthers(t *testing.T) {
+	t.Parallel()
+	f := newParallelStagedStore(t, "alpha", "beta")
+	f.deliver(t, f.prepared(t, "ship it", f.stamp("alpha", true), f.stamp("beta", true)))
+	id := f.accepted(t, "stop", f.stamp("alpha", false))
+	f.evict(t)
+	f.fail.Store(true)
+	f.want(t, "write fails", map[string]string{"beta": "ship it"}, "alpha", "beta")
+	f.wantFailures(t, "write fails", waitingOff(id, "alpha"))
+	f.fail.Store(false)
+	f.deliver(t)
+	f.want(t, "stored", map[string]string{"beta": "ship it"}, "beta")
+	f.wantSettled(t)
+}
+
+// A delivered entry whose marker cannot be moved is accepted by a later inbox
+// pass, once, without anyone naming it again.
+func TestWhiteboardStagedRetriesAcceptance(t *testing.T) {
+	t.Parallel()
+	f := newParallelStagedStore(t, "alpha", "beta")
+	f.deliver(t, f.prepared(t, "ship it", f.stamp("alpha", true)))
+	id := f.prepared(t, "swap", f.stamp("alpha", false), f.stamp("beta", true))
+	blocked := f.acceptedPath(id)
+	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.pages.Store(0)
+	if err := f.boards.DeliverStagedActions(f.reply, []string{id}, nil); err == nil {
+		t.Fatal("a marker that did not move reported success")
+	}
+	f.want(t, "not accepted", nil, "alpha")
+
+	// Neither the slot's end nor the session's drop loses the entry.
+	f.evict(t)
+	f.boards.staged.forget(f.reply)
+	f.want(t, "reopened", nil, "alpha")
+	f.wantUsable(t, "reopened")
+	f.drain(t)
+	f.want(t, "next pass", nil, "alpha")
+	if pages := f.pages.Load(); pages != 0 {
+		t.Fatalf("the page woke %d times before anything changed", pages)
+	}
+
+	if err := os.RemoveAll(blocked); err != nil {
+		t.Fatal(err)
+	}
+	wsinbox.InvalidateNames()
+	f.drain(t)
+	f.want(t, "accepted", map[string]string{"beta": "swap"}, "beta")
+	if pages := f.pages.Load(); pages != 1 {
+		t.Fatalf("the acceptance woke the page %d times", pages)
+	}
+	f.wantSettled(t)
+
+	f.deliver(t, f.prepared(t, "again", f.stamp("alpha", true)))
+	f.drain(t)
+	f.deliver(t, id)
+	f.want(t, "delivered twice", map[string]string{"alpha": "again", "beta": "swap"}, "alpha", "beta")
+}
+
+// The page shows which topics are on, not the words that set them.
+func TestWhiteboardStagedNewQuoteKeepsPage(t *testing.T) {
+	t.Parallel()
+	f := newParallelStagedStore(t, "alpha")
+	for _, quote := range []string{"ship it", "still fine"} {
+		f.deliver(t, f.prepared(t, quote, f.stamp("alpha", true)))
+		f.want(t, quote, map[string]string{"alpha": quote}, "alpha")
+	}
+	if pages := f.pages.Load(); pages != 1 {
+		t.Fatalf("the page woke %d times", pages)
+	}
+}

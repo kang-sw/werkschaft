@@ -139,25 +139,45 @@ func prepareStagedMarker(dir, name string, delivery StagedDelivery) error {
 // a prepared marker has nothing to apply, so repeating a call is safe. On an
 // error the other IDs are still accepted, so the caller replays all the same.
 func AcceptStagedActions(dir string, ids []string) error {
-	names, failed := preparedMarkers(dir, ids)
+	_, err := AcceptStagedActionsWithRetry(dir, ids)
+	return err
+}
+
+// AcceptStagedActionsWithRetry is AcceptStagedActions for a caller that repeats
+// the call itself. unresolved holds those of ids that may still have a prepared
+// marker: no replay sees their actions until a later call accepts them. It is
+// empty beside an error that a repeat cannot mend.
+func AcceptStagedActionsWithRetry(dir string, ids []string) (unresolved []string, err error) {
+	names, unlisted, failed := preparedMarkers(dir, ids)
 	if len(names) == 0 {
-		return failed
+		return markerIDs(unlisted), failed
 	}
 	accepted := stagedAcceptedDir(dir)
 	if err := os.MkdirAll(accepted, 0o700); err != nil {
-		return errors.Join(failed, err)
+		return markerIDs(names), errors.Join(failed, err)
 	}
+	var kept []string
 	for _, name := range names {
 		err := rename(filepath.Join(stagedPreparedDir(dir), name), filepath.Join(accepted, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // a discard or another accept took it first
 		}
-		if err == nil && runtime.GOOS == "windows" {
+		if err != nil {
+			kept = append(kept, name)
+		} else if runtime.GOOS == "windows" {
 			err = flushStagedFile(filepath.Join(accepted, name))
 		}
 		failed = errors.Join(failed, err)
 	}
-	return errors.Join(failed, syncInboxDir(accepted), syncInboxDir(stagedPreparedDir(dir)))
+	return markerIDs(kept), errors.Join(failed, syncInboxDir(accepted), syncInboxDir(stagedPreparedDir(dir)))
+}
+
+func markerIDs(names []string) []string {
+	var ids []string
+	for _, name := range names {
+		ids = append(ids, Record{Name: name}.ID())
+	}
+	return ids
 }
 
 // flushStagedFile makes an exclusive rename durable on Windows, where neither
@@ -174,7 +194,7 @@ func flushStagedFile(path string) error {
 // never be delivered. An accepted marker stays. The removal is not synced: a
 // marker a power loss brings back is still only prepared.
 func DiscardStagedActions(dir string, ids []string) error {
-	names, failed := preparedMarkers(dir, ids)
+	names, _, failed := preparedMarkers(dir, ids)
 	for _, name := range names {
 		if err := remove(filepath.Join(stagedPreparedDir(dir), name)); !errors.Is(err, fs.ErrNotExist) {
 			failed = errors.Join(failed, err)
@@ -184,11 +204,10 @@ func DiscardStagedActions(dir string, ids []string) error {
 }
 
 // preparedMarkers returns the marker names of those ids that have a prepared
-// marker. It costs one stat while the directory is unchanged, however many ids
-// the caller passes.
-func preparedMarkers(dir string, ids []string) ([]string, error) {
-	var names []string
-	var failed error
+// marker, or of all valid ones as unlisted when the directory cannot tell. It
+// costs one stat while the directory is unchanged, however many ids the caller
+// passes.
+func preparedMarkers(dir string, ids []string) (names, unlisted []string, failed error) {
 	for _, id := range ids {
 		if name, ok := NameForID(id); ok {
 			names = append(names, name)
@@ -197,16 +216,16 @@ func preparedMarkers(dir string, ids []string) ([]string, error) {
 		}
 	}
 	if len(names) == 0 {
-		return nil, failed
+		return nil, nil, failed
 	}
 	prepared, err := Names(stagedPreparedDir(dir))
 	if err != nil {
-		return nil, errors.Join(failed, err)
+		return nil, names, errors.Join(failed, err)
 	}
 	return slices.DeleteFunc(names, func(name string) bool {
 		_, found := slices.BinarySearch(prepared, name) // Names sorts its listing
 		return !found
-	}), failed
+	}), nil, failed
 }
 
 // PreparedStagedActionIDs lists, oldest first, the entries whose actions were
@@ -246,13 +265,20 @@ func HasStagedActions(dir string) bool {
 	return err != nil || len(names) > 0
 }
 
+// ErrStagedUnreadable marks a replay that could not read every accepted marker:
+// one it missed may revoke anything the board still holds.
+var ErrStagedUnreadable = errors.New("accepted staged actions cannot be read")
+
 // stagedMarker is one accepted marker. stored counts the actions in its file,
-// which may exceed those that decoded.
+// which may exceed those that decoded. A malformed one has none left to apply.
+// It is opaque when what it asked for is unknown, not just foreign to this
+// binary.
 type stagedMarker struct {
 	path      string
 	delivery  StagedDelivery
 	stored    int
 	malformed bool
+	opaque    bool
 }
 
 // stagedFence remembers, after the markers are gone, what was settled for each
@@ -529,6 +555,12 @@ func (r *stagedReplay) refuse(a StagedAction, id string) (reason string, refused
 // After a file error or a failure that names no delivered action, nothing more
 // is settled, and only OFFs are still applied: a marker that cannot be read or
 // removed must neither delay a revocation nor let an ON through out of order.
+// The error is ErrStagedUnreadable when an accepted marker could not be read.
+//
+// A marker whose content does not tell what it asked for may have been an OFF.
+// Once the others are settled, apply gets it as a delivery without actions. Any
+// failure it returns for that keeps the marker, and is not in the result;
+// without one the marker is dropped. It never holds back a newer ON.
 func ReplayStagedActionsWithReceipts(
 	dir string,
 	apply func(StagedDelivery) []StagedActionFailure,
@@ -552,6 +584,9 @@ func replayStaged(
 	verify func(entryID string, a StagedAction) (committed, available bool),
 ) (failures []StagedActionFailure, fenced bool, err error) {
 	names, err := Names(stagedAcceptedDir(dir))
+	if err != nil {
+		err = fmt.Errorf("%w: %w", ErrStagedUnreadable, err)
+	}
 	if failed == nil && len(lost.Topics) == 0 && (err != nil || len(names) == 0) {
 		return nil, false, err
 	}
@@ -578,7 +613,7 @@ func replayStaged(
 			continue
 		}
 		if err != nil {
-			failed = errors.Join(failed, err)
+			failed = errors.Join(failed, fmt.Errorf("%w: %w", ErrStagedUnreadable, err))
 			continue
 		}
 		if m.malformed {
@@ -601,8 +636,8 @@ func replayStaged(
 
 	var waiting []*stagedMarker // older markers that still hold a retrying OFF
 	for _, m := range markers {
-		if len(m.delivery.Actions) == 0 && !m.malformed {
-			continue // dropReplaced took its last action
+		if len(m.delivery.Actions) == 0 && !m.malformed || m.opaque {
+			continue // dropReplaced took its last action, or it comes last
 		}
 		run := m.delivery
 		run.Actions = slices.DeleteFunc(cloneStagedActions(m.delivery.Actions), func(a StagedAction) bool {
@@ -647,6 +682,11 @@ func replayStaged(
 		}
 		if failed = r.settle(m, func(a StagedAction) bool { return retry[stagedKey(a)] }); failed == nil && len(m.delivery.Actions) > 0 {
 			waiting = append(waiting, m)
+		}
+	}
+	for _, m := range markers {
+		if m.opaque && len(apply(StagedDelivery{EntryID: m.delivery.EntryID})) == 0 && failed == nil {
+			failed = r.settle(m, func(StagedAction) bool { return false })
 		}
 	}
 	return failures, fenced, failed
@@ -745,12 +785,16 @@ func readStagedMarker(path, id string) (*stagedMarker, error) {
 		m.delivery = StagedDelivery{}
 	}
 	m.stored = len(m.delivery.Actions)
+	foreign := m.stored > 0 && !slices.ContainsFunc(m.delivery.Actions, func(a StagedAction) bool {
+		return a.Kind == "" || a.Kind == ActionTopicRubberStamp
+	})
 	actions, invalid := validStagedActions(m.delivery.Actions)
 	if err = errors.Join(err, invalid); err != nil {
-		fmt.Fprintf(os.Stderr, "inbox: dropped invalid staged actions of entry %s: %v\n", id, err)
+		fmt.Fprintf(os.Stderr, "inbox: skipped invalid staged actions of entry %s: %v\n", id, err)
 	}
 	m.delivery.EntryID, m.delivery.Actions = id, actions
 	m.malformed = len(actions) == 0
+	m.opaque = m.malformed && !foreign
 	if utf8.RuneCountInString(m.delivery.Quote) > maxStagedQuoteRunes {
 		m.delivery.Quote = ""
 	}

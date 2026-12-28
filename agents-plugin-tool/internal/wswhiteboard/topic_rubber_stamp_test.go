@@ -628,3 +628,83 @@ func TestRubberStampReplayAfterCrash(t *testing.T) {
 		f.want(t, "reopened", newer, "A")
 	})
 }
+
+// The mask hides every stamp from the lead alone, in all three views at once.
+func TestRubberStampMask(t *testing.T) {
+	f := newStampBoard(t, "A", "B")
+	none := map[string]string{}
+	standing := map[string]string{"A": "standing"}
+	check := func(step string, quotes map[string]string, stored ...string) {
+		t.Helper()
+		f.want(t, step, quotes, stored...)
+		for view, idx := range map[string]BoardIndex{"base": f.BoardIndex(nil), "touched": f.BoardIndex(map[string]bool{"A": true})} {
+			for _, topic := range []string{"A", "B"} {
+				if got := indexTopic(t, idx, topic).RubberStamp; got != (quotes[topic] != "") {
+					t.Fatalf("%s: %s view marks %s %v", step, view, topic, got)
+				}
+			}
+		}
+		out := snoozeApply(t, f.BoardDB, snoozeIn("A", stampAsk(ClassTechnical)), hygieneBase)
+		if got := len(stampNudges(t, out, "standing")) != 0; got != (quotes["A"] != "") {
+			t.Fatalf("%s: nudged %v", step, got)
+		}
+	}
+	mask := func(masked bool, moved uint64) {
+		t.Helper()
+		rev := f.rev()
+		f.transactions = 0
+		f.MaskRubberStamps(masked)
+		f.MaskRubberStamps(masked)
+		if f.rev()-rev != moved || f.transactions != 0 {
+			t.Fatalf("mask %v: %d transactions, marker revision moved %d, want %d", masked, f.transactions, f.rev()-rev, moved)
+		}
+	}
+
+	mask(true, 0) // nothing was visible
+	mask(false, 0)
+	f.apply(t, "standing", f.action("A", true))
+	check("ON", standing, "A")
+	mask(true, 1)
+	check("masked", none, "A")
+	f.apply(t, "later", f.action("B", true))
+	check("ON under the mask", none, "A", "B")
+	mask(false, 1)
+	check("unmasked", map[string]string{"A": "standing", "B": "later"}, "A", "B")
+
+	// An OFF that waits for its write outlasts the mask.
+	f.failOff(t, "B")
+	mask(true, 1)
+	mask(false, 1)
+	check("OFF waiting", standing, "A", "B")
+	f.apply(t, "", f.action("B", false))
+
+	mask(true, 1)
+	f.reopen(t)
+	check("reopened", standing, "A")
+	f.failOff(t, "A")
+	mask(true, 0)
+}
+
+func TestRubberStampBefore(t *testing.T) {
+	f := newStampBoard(t, "A", "B")
+	want := func(step, entryID string, want bool) {
+		t.Helper()
+		if got := f.HasRubberStampBefore(entryID); got != want {
+			t.Fatalf("%s: a stamp before %q: %v", step, entryID, got)
+		}
+	}
+	want("no stamp", "z", false)
+	f.apply(t, "q", f.action("A", true)) // by "entry"
+	for range 2 {
+		want("older", "entrx", false)
+		want("same", "entry", false)
+		want("newer", "entrz", true)
+		f.reopen(t)
+	}
+	f.apply(t, "", f.action("A", false))
+	want("OFF", "z", false)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want("closed", "a", true)
+}

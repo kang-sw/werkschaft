@@ -24,8 +24,8 @@ var _ wsdashboard.StagedActionSource = (*DashboardSessionSource)(nil)
 const (
 	// stagedFailuresMax bounds the failures one session's page shows.
 	stagedFailuresMax = 16
-	// stagedInboxesMax bounds the sessions with kept state. One that still has
-	// to store a revocation is never dropped for it.
+	// stagedInboxesMax bounds the sessions with kept state. One that is pending
+	// is never dropped for it.
 	stagedInboxesMax = 256
 
 	// Reason codes beside the ones BoardDB.ApplyStagedActions reports.
@@ -46,15 +46,18 @@ type stagedBatch struct {
 // stagedInbox is the memory one session's replays share. It outlives the
 // session's board slot.
 type stagedInbox struct {
-	// mu serializes the replays and guards fallbacks. It is taken after
-	// whiteboardSlot.mu and before any board lock.
+	// mu serializes the replays and guards fallbacks and accepted. It is taken
+	// after whiteboardSlot.mu and before any board lock.
 	mu        sync.Mutex
 	fallbacks wsinbox.StagedFallbacks
+	// accepted holds, sorted, the delivered entries whose prepared marker could
+	// not be moved to the accepted ones yet. Every replay tries again.
+	accepted []string
 
 	// Guarded by stagedInboxes.mu.
 	users    int
 	used     uint64 // stagedInboxes.clock at the last use
-	pending  bool   // fallbacks.Pending after the last replay
+	pending  bool   // the last replay left what only this memory knows
 	retry    bool   // the last replay left something to repeat
 	failures []wsinbox.StagedActionFailure
 }
@@ -112,8 +115,7 @@ func (t *stagedInboxes) dropLocked(replyID string, in *stagedInbox) {
 	}
 }
 
-// forget drops a session that left the index, unless a revocation still has to
-// be stored.
+// forget drops a session that left the index, unless it is pending.
 func (t *stagedInboxes) forget(replyID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -140,10 +142,11 @@ func (t *stagedInboxes) needsRetry(replyID string) bool {
 
 // record publishes one replay's outcome and reports whether the shown failures
 // changed. settled holds, by topic, the newest entry whose action took effect:
-// it makes that topic's older failures moot. complete says the replay met no
-// error, so a retrying failure it did not repeat is over.
+// it makes that topic's older failures moot. complete says the replay saw every
+// accepted action and met no error, so a retrying failure it did not repeat is
+// over.
 func (t *stagedInboxes) record(in *stagedInbox, reported []wsinbox.StagedActionFailure, settled map[string]string, complete bool) bool {
-	pending := in.fallbacks.Pending()
+	pending := in.fallbacks.Pending() || len(in.accepted) > 0
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	next := slices.DeleteFunc(slices.Clone(in.failures), func(f wsinbox.StagedActionFailure) bool {
@@ -177,8 +180,9 @@ func (s *WhiteboardStores) SetStagedChanged(fn func(replyID string)) { s.stagedC
 // DeliverStagedActions applies the staged actions of messages the harness took
 // (wsagent.Options.StagedActions). accepted names the entries with a prepared
 // marker, unprepared holds the actions of those without one. It owns
-// unprepared from here on, also when it returns an error; repeating accepted is
-// harmless. With neither it only replays what an earlier call left. It returns
+// unprepared from here on, also when it returns an error; it keeps the entries
+// of accepted it could not mark, so repeating them is harmless but not needed.
+// With neither it only replays what an earlier call left. It returns
 // an error while such a replay is still needed that the journal cannot name.
 func (s *WhiteboardStores) DeliverStagedActions(replyID string, accepted []string, unprepared []wsinbox.StagedDelivery) error {
 	return s.deliverStaged("", replyID, accepted, unprepared)
@@ -236,6 +240,11 @@ func (s *WhiteboardStores) stagedInboxDir(replyID string) string {
 // journal against board. The caller holds the slot's lock, unless the stores
 // are closing. A nil board with a nil openErr is a session without a board.
 // moved reports whether the page shows something else now.
+//
+// While an accepted action exists whose content is unknown, the board withholds
+// every stamp from the lead: the action may be an OFF. Only a replay that saw
+// them all and met no error ends that. A failed board write is no reason, as
+// the board then knows which topics to withhold.
 func (s *WhiteboardStores) replayStaged(dir string, board *wswhiteboard.BoardDB, openErr error, batch *stagedBatch) (moved bool, err error) {
 	replyID := s.stagedReplyID(dir)
 	if replyID == "" {
@@ -248,13 +257,27 @@ func (s *WhiteboardStores) replayStaged(dir string, board *wswhiteboard.BoardDB,
 
 	inbox := s.stagedInboxDir(replyID)
 	before := rubberStampPrint(board)
+	accepted := in.accepted
 	var unprepared []wsinbox.StagedDelivery
 	if batch != nil {
-		err = wsinbox.AcceptStagedActions(inbox, batch.accepted)
+		accepted = slices.Concat(accepted, batch.accepted)
+		slices.Sort(accepted)
+		accepted = slices.Compact(accepted)
 		unprepared = batch.unprepared
 	}
+	in.accepted, err = wsinbox.AcceptStagedActionsWithRetry(inbox, accepted)
+	unknown := len(in.accepted) > 0
 	settled := map[string]string{}
 	apply := func(d wsinbox.StagedDelivery) []wsinbox.StagedActionFailure {
+		if len(d.Actions) == 0 {
+			// An unreadable marker matters while a stamp it may have revoked
+			// stands. The user ends that by setting such topics again.
+			if board == nil && openErr == nil || board != nil && !board.HasRubberStampBefore(d.EntryID) {
+				return nil
+			}
+			unknown = true
+			return []wsinbox.StagedActionFailure{{EntryID: d.EntryID, Reason: stagedReasonStore, Retrying: true}}
+		}
 		if board == nil {
 			return stagedUnavailable(d, openErr != nil)
 		}
@@ -276,7 +299,11 @@ func (s *WhiteboardStores) replayStaged(dir string, board *wswhiteboard.BoardDB,
 		return board.HasStagedReceipt(entryID, a)
 	}
 	failures, replayErr := in.fallbacks.Replay(inbox, unprepared, apply, verify)
-	moved = s.staged.record(in, failures, settled, replayErr == nil)
+	unknown = unknown || errors.Is(replayErr, wsinbox.ErrStagedUnreadable)
+	if board != nil && (unknown || replayErr == nil) {
+		board.MaskRubberStamps(unknown)
+	}
+	moved = s.staged.record(in, failures, settled, replayErr == nil && !unknown)
 	err = errors.Join(err, replayErr)
 	if in.fallbacks.Pending() {
 		err = errors.Join(err, errStagedPending)
@@ -313,7 +340,8 @@ func (s *WhiteboardStores) StagedFailures(replyID string) []wsinbox.StagedAction
 	return s.staged.failures(replyID)
 }
 
-// rubberStampPrint identifies the board's approval modes, "" when none is on.
+// rubberStampPrint identifies the approval modes the page shows, "" when none
+// is on. Quotes and what is withheld from the lead are not on the page.
 func rubberStampPrint(board *wswhiteboard.BoardDB) string {
 	if board == nil {
 		return ""
@@ -322,7 +350,7 @@ func rubberStampPrint(board *wswhiteboard.BoardDB) string {
 	if len(topics) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%q\x00%q", topics, board.RubberStampQuotes())
+	return fmt.Sprintf("%q", topics)
 }
 
 // stagedPrint folds into h what a replay changes on the session page without

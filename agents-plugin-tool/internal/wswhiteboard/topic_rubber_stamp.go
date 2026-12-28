@@ -62,6 +62,41 @@ func (b *BoardDB) HasStagedReceipt(entryID string, a wsinbox.StagedAction) (comm
 	return b.rubberStamps[b.topicDirs[b.state.resolveTopic(a.Topic)]].entryID == entryID, true
 }
 
+// MaskRubberStamps sets whether every stamp of the board is withheld from the
+// lead, because an accepted OFF may exist that nobody could read. The stored
+// rows and RubberStampTopics stay as they are. The mask lives only in memory.
+func (b *BoardDB) MaskRubberStamps(masked bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rubberStampsMasked == masked {
+		return
+	}
+	b.rubberStampsMasked = masked
+	for _, row := range b.rubberStamps {
+		if !row.offPending {
+			b.rubberStampRev++
+			return
+		}
+	}
+}
+
+// HasRubberStampBefore reports whether a stored ON is older than entryID, so
+// that an unreadable entry of that ID may have revoked it. A board that cannot
+// tell reports true.
+func (b *BoardDB) HasRubberStampBefore(entryID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.state == nil {
+		return true
+	}
+	for _, row := range b.rubberStamps {
+		if row.entryID < entryID {
+			return true
+		}
+	}
+	return false
+}
+
 // ApplyStagedActions commits one accepted entry's actions as desired states,
 // in order and in one transaction, and reports each action that did not apply.
 // A refused action does not hold back the others. An action that changes
@@ -232,10 +267,11 @@ func (b *BoardDB) writeRubberStampsLocked(want map[string]rubberStampRow, change
 }
 
 // rubberStampQuoteLocked returns the standing quote for a topic key, "" when
-// the topic is OFF or an accepted OFF still waits for its write.
+// the topic is OFF, an accepted OFF still waits for its write, or the board's
+// stamps are masked. Everything the lead sees of a stamp goes through it.
 func (b *BoardDB) rubberStampQuoteLocked(topic string) string {
 	row := b.rubberStamps[b.topicDirs[topic]]
-	if row.offPending {
+	if b.rubberStampsMasked || row.offPending {
 		return ""
 	}
 	return row.quote
@@ -247,7 +283,7 @@ func (b *BoardDB) rubberStampQuoteLocked(topic string) string {
 // check always waits for the user. Only LeadNudges and Info carry the lines:
 // an executor prints neither, and must not settle the ask itself.
 func (b *BoardDB) addRubberStampNudgeLocked(out *Outcome, env Env) {
-	if env.SkipLeadNudges || env.StatusAuthor != "" || len(b.rubberStamps) == 0 {
+	if env.SkipLeadNudges || env.StatusAuthor != "" || len(b.rubberStamps) == 0 || b.rubberStampsMasked {
 		return
 	}
 	var topics []string
@@ -279,12 +315,13 @@ func (b *BoardDB) addRubberStampNudgeLocked(out *Outcome, env Env) {
 }
 
 // RubberStampQuotes returns the standing quote of every topic the lead may act
-// on, by topic key: stored ON topics without an OFF waiting for its write.
+// on, by topic key: stored ON topics without an OFF waiting for its write, and
+// none while they are masked.
 func (b *BoardDB) RubberStampQuotes() map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := map[string]string{}
-	if len(b.rubberStamps) == 0 {
+	if len(b.rubberStamps) == 0 || b.rubberStampsMasked {
 		return out
 	}
 	for topic := range b.topicDirs {
@@ -296,7 +333,7 @@ func (b *BoardDB) RubberStampQuotes() map[string]string {
 }
 
 // RubberStampTopics returns the sorted keys of the topics stored as ON,
-// including one whose accepted OFF still waits for its write.
+// including one whose accepted OFF still waits for its write and masked ones.
 func (b *BoardDB) RubberStampTopics() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
