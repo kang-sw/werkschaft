@@ -684,6 +684,9 @@
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
       "registered_at": "2026-12-28T02:21:21Z"
     },
+    "261228-bug-hosted-ubuntu-browser-slow-hang-reds": {
+      "registered_at": "2026-12-28T02:21:32Z"
+    },
     "261228-bug-hosted-ubuntu-browser-state-lifecycle-reds": {
       "registered_at": "2026-12-28T02:21:27Z"
     },
