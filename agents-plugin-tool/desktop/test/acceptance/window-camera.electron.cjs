@@ -22,6 +22,7 @@ const ARM_ONLY = 'f32d55100d'; // last preload before instant capture
 const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const { deriveSecondaryCrop, compareSecondaryCrop } = require('./window-camera-geometry.cjs');
+const { browserPages, checkBrowserCards, checkLegacyPreload } = require('./browser-cards.electron.cjs');
 
 if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   console.log('SKIP real Electron acceptance: set WS_ELECTRON_ACCEPTANCE=1');
@@ -217,11 +218,23 @@ async function runElectron() {
   ipcMain.on(DASHBOARD.INIT, init);
   const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ url: base, origin: new URL(base).origin }) });
   let cards;
-  const bridges = installNativeBridges({ ipcMain, runtime, screen, clipboard, nativeImage, ClipboardItem, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
+  // What the page asks of the cards and what they answer, passed on unchanged
+  // as main.cjs does. The system browser is a recording stand-in.
+  const cardTraffic = new EventEmitter(), sentOut = [];
+  const cardBridge = { handle(op, fields) { cardTraffic.emit('request', op, fields); return cards.handle(op, fields); } };
+  const bridges = installNativeBridges({ ipcMain, runtime, cards: cardBridge, screen, clipboard, nativeImage, ClipboardItem, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
     isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)),
     isCaptureSender: e => policy.isAudioDuckFrame(details(e)) });
-  const makeCards = () => new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
-    onCameraInput: bridges.camera.cardInput, log: line => console.log('CARD', line) });
+  function makeCards() {
+    const dashboard = wc;
+    return new BrowserCards({ window: main, WebContentsView, session, dashboard, dashboardUrl: () => base,
+      onCameraInput: bridges.camera.cardInput, log: line => console.log('CARD', line),
+      emitState: payload => {
+        cardTraffic.emit('state', payload);
+        if (wc === dashboard && !dashboard.isDestroyed()) dashboard.send(DASHBOARD.BROWSER_STATE, payload);
+      },
+      openExternal: url => { sentOut.push(url); } });
+  }
   cards = makeCards();
   let reads = 0;
   const captures = new Map();
@@ -904,7 +917,8 @@ async function runElectron() {
     // The card uses the production class with the exact main.cjs callback.
     const cardURL = 'https://camera-card.invalid/';
     const partition = session.fromPartition('persist:ws-browser');
-    await partition.protocol.handle('https', () => new Response('<!doctype html><input id="card-focus" value="preload-less card">', { headers: { 'content-type': 'text/html' } }));
+    const pages = browserPages();
+    await partition.protocol.handle('https', request => pages.respond(request) || new Response('<!doctype html><input id="card-focus" value="preload-less card">', { headers: { 'content-type': 'text/html' } }));
     assert(cards.handle('open', { id: 'native-card', url: cardURL, visible: true, bounds: { x: 350, y: 150, w: 320, h: 170 } }));
     const card = await until('real card WebContentsView', () => main.contentView.children.find(v => v.webContents && v.webContents !== wc));
     await until('real card loaded', () => !card.webContents.isLoading() && card.webContents.getURL() === cardURL);
@@ -927,6 +941,16 @@ async function runElectron() {
     await until('card retired', () => cards.ids().length === 0);
     pass('3.browser-card-attached-forwarding', { behaviour: 'focused preload-less WebContentsView forwards to idle main; suppressed during review, restored after cancel' });
 
+    const cardContext = () => ({ main, wc, cards, pages, traffic: cardTraffic, external: sentOut,
+      js, until, paint, pixel, press, focusMain, cancelReview, step, pass, skipped, receiver,
+      savePng: (name, png) => fs.writeFileSync(path.join(out, name + '.png'), png),
+      async freeze() {
+        const from = (await events()).length;
+        key(wc);
+        return frozen(from);
+      } });
+    await checkBrowserCards(cardContext());
+
     // Exercise the real arm fallback using the unmodified historical
     // preload. Modern picker selections and idle shortcuts capture instantly.
     cards.closeAll();
@@ -939,6 +963,8 @@ async function runElectron() {
     await ready(); await installObserver(); registered(main);
     assert.equal(await js(wc, 'typeof wsWindowCamera.capture'), 'undefined');
     pass('2.legacy-arm-only-preload', { preload: ARM_ONLY });
+    await checkLegacyPreload(cardContext());
+    await focusMain();
     let before = reads;
     let start = await arm(main);
     const devWindow = new BrowserWindow({ show: true, width: 850, height: 600, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
