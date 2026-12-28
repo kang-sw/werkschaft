@@ -192,36 +192,6 @@
 }
 .tour-lang-tabs button:hover:not([aria-pressed="true"]) { color: var(--wb-fg); }
 
-.tour-cc-strip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--wb-mfg);
-  flex-wrap: wrap;
-}
-.tour-cc-lbl {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: rgba(231, 231, 228, 0.06);
-  color: var(--wb-fg);
-}
-.tour-cc-btn {
-  padding: 4px 9px;
-  border-radius: 7px;
-  font-size: 12px;
-  color: var(--wb-mfg);
-  border: 1px solid transparent;
-}
-.tour-cc-btn[aria-pressed="true"] {
-  background: rgba(122, 162, 255, 0.14);
-  border-color: rgba(122, 162, 255, 0.30);
-  color: #dce7ff;
-}
-.tour-cc-btn:hover:not([aria-pressed="true"]) { color: var(--wb-fg); }
-
 .tour-frame {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -312,6 +282,9 @@
 .tour-caption-box:lang(zh-Hans) {
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
 }
+.tour-caption-box:lang(zh-Hant) {
+  font-family: "PingFang TC", "Hiragino Sans CNS", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+}
 .tour-caption-box:lang(en) {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
 }
@@ -321,6 +294,22 @@
   padding: 4px 14px 10px;
   background: linear-gradient(to top, rgba(10, 12, 18, 0.94), rgba(10, 12, 18, 0.72) 75%, transparent);
   color: #eef1f7;
+}
+.tour-frame.is-controls-hidden .tour-controls {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.tour-frame.is-controls-hidden .tour-caption-box {
+  /* Keep a bottom inset even with the shorter mobile controls. */
+  transform: translateY(48px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-caption-box { transition: transform 180ms ease; }
+  .tour-controls { transition: opacity 180ms ease; }
+  .tour-frame.is-controls-hidden .tour-controls {
+    transition: opacity 180ms ease, visibility 0s linear 180ms;
+  }
 }
 .tour-ctrl-row {
   display: flex;
@@ -354,8 +343,27 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Fixed basis: the longest native name must not size the control row. */
+.tour-cc-picker {
+  position: relative;
+  display: flex;
+  flex: 0 1 172px;
+  min-width: 0;
+}
+.tour-cc-tag {
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font: 700 10px var(--font-mono);
+  color: #dce7ff;
+}
 .tour-cc {
-  padding-inline: 5px;
+  width: 100%;
+  min-width: 0;
+  padding-inline: 24px 2px;
+  text-overflow: ellipsis;
   cursor: pointer;
   border: 0;
   font: 600 12px var(--font-ui);
@@ -371,17 +379,16 @@
   .tour-frame.is-ph { aspect-ratio: auto; }
   .tour-bar-top { justify-content: center; }
   .tour-lang-tabs button { padding-inline: 8px; }
-  .tour-cc-strip { gap: 3px; }
-  .tour-cc-btn { padding-inline: 6px; }
   .tour-caption-box { max-width: 98%; font-size: clamp(12px, 3vw, 13.5px); line-height: 1.35; }
   /* Leave room for the longest authored lines plus both 1em insets. */
   .tour-caption-box:lang(ja) { font-size: clamp(10px, 2.77vw, 13.5px); }
   .tour-caption-box:lang(ko) { font-size: clamp(11px, 3.15vw, 13.5px); }
   .tour-controls { padding: 0 8px 6px; }
   .tour-ctrl-row { gap: 3px; }
-  .tour-volume { width: 56px; }
+  .tour-volume { width: 56px; flex: none; }
   .tour-time { font-size: 10.5px; }
-  .tour-cc { padding-inline: 2px; }
+  .tour-cc-tag { left: 5px; }
+  .tour-cc { padding-inline: 20px 0; font-size: 11px; }
 }
 
 /* ==========================================================================

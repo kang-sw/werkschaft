@@ -1,0 +1,332 @@
+WEBVTT
+
+00:00:00.204 --> 00:00:03.927
+Aus allem Bisherigen
+sagt das Modell ein Token voraus.
+
+00:00:04.407 --> 00:00:06.887
+Token. Token. Noch eins.
+
+00:00:07.367 --> 00:00:09.687
+Jedes Mal fließen gute Antworten,
+
+00:00:09.767 --> 00:00:12.327
+fehlgeschlagene Tool-Aufrufe,
+Geplauder
+
+00:00:12.407 --> 00:00:14.167
+in das nächste Token ein.
+
+00:00:14.647 --> 00:00:16.487
+Lange Eingaben kosten doppelt.
+
+00:00:16.887 --> 00:00:18.487
+Zuerst Genauigkeit.
+
+00:00:18.727 --> 00:00:21.527
+Zu viel Kontext trübt
+klare Entscheidungen.
+
+00:00:22.007 --> 00:00:22.967
+Dann Geld.
+
+00:00:23.447 --> 00:00:26.407
+Zehnfache Eingabe, zehnfacher Preis.
+
+00:00:26.647 --> 00:00:28.327
+Derselbe winzige Tool-Aufruf.
+
+00:00:28.727 --> 00:00:30.007
+Also räumen wir auf.
+
+00:00:30.407 --> 00:00:32.887
+Wichtiges zusammenfassen. Rest weg.
+
+00:00:33.367 --> 00:00:35.287
+Das ist Kontext-Kompaktierung.
+
+00:00:35.947 --> 00:00:37.340
+Natürlich ist sie verlustbehaftet.
+
+00:00:37.580 --> 00:00:40.860
+Hart erarbeitete Lehren, selbst
+wichtige Regeln, gehen verloren.
+
+00:00:41.340 --> 00:00:44.020
+Also schreibt man auf,
+was nicht vergessen werden darf.
+
+00:00:44.220 --> 00:00:46.140
+Direkt auf Platte,
+außerhalb des Chats.
+
+00:00:46.540 --> 00:00:48.780
+Nach jeder Kompaktierung neu geladen.
+
+00:00:49.439 --> 00:00:51.960
+Gefühlt alle zwei Wochen löst
+ein neues Spitzenmodell
+
+00:00:52.040 --> 00:00:55.640
+in Stunden, was vor wenigen Jahren
+noch undenkbar schien.
+
+00:00:55.680 --> 00:00:59.960
+Es beherrscht simple Tool-Aufrufe
+– Dateien listen, „OK“ ausgeben –
+
+00:01:00.600 --> 00:01:03.160
+und löst genauso gut
+ein Millennium-Problem.
+
+00:01:03.425 --> 00:01:05.720
+Beides kostet exakt denselben Preis.
+
+00:01:06.040 --> 00:01:07.800
+Es gibt auch andere Modelle.
+
+00:01:07.880 --> 00:01:09.960
+Sie variieren in Leistung und Preis.
+
+00:01:10.040 --> 00:01:12.680
+Marken beiseite. Vier Stufen reichen.
+
+00:01:12.840 --> 00:01:15.320
+Datei umbenennen?
+Das günstigste reicht.
+
+00:01:15.480 --> 00:01:18.360
+Null-Check fehlt?
+Eine Stufe höher reicht.
+
+00:01:18.440 --> 00:01:21.080
+Eine Race-Condition aufzuspüren
+erfordert deutlich mehr Denkarbeit.
+
+00:01:21.160 --> 00:01:24.680
+Eine Queue als lock-free beweisen?
+Da zahle ich für das Beste.
+
+00:01:24.760 --> 00:01:26.760
+Wähle für jede Aufgabe
+das passende Modell,
+
+00:01:26.840 --> 00:01:30.600
+und du schaffst dieselbe Arbeit
+zu einem Bruchteil der Kosten.
+
+00:01:31.242 --> 00:01:34.560
+Kontext kompaktieren.
+Regeln auf Platte speichern.
+
+00:01:35.040 --> 00:01:38.080
+Modell passend wählen. Klingt simpel.
+
+00:01:38.320 --> 00:01:41.680
+Bei ein, zwei Aufgaben sind
+Kompaktieren, Notizen
+
+00:01:41.760 --> 00:01:43.760
+und manuelle Modellwahl ganz einfach.
+
+00:01:44.320 --> 00:01:45.760
+Wenn sich Arbeit stapelt,
+
+00:01:45.960 --> 00:01:49.560
+wird das Verwalten aller Regeln
+und Kontexte schnell schwer.
+
+00:01:49.840 --> 00:01:52.560
+Und laufen Dutzende Aufgaben parallel,
+
+00:01:52.640 --> 00:01:55.440
+scheitert die manuelle Verwaltung.
+
+00:01:55.760 --> 00:01:59.920
+Gute Softwaretechnik sollte nicht
+an schnellen Reflexen hängen.
+
+00:02:00.040 --> 00:02:03.360
+Darum haben wir diese drei Routinen
+ins System eingebaut.
+
+00:02:03.480 --> 00:02:04.720
+Das ist Werkschaft.
+
+00:02:05.386 --> 00:02:07.413
+Nur drei Rollen musst du kennen:
+
+00:02:07.573 --> 00:02:10.653
+dich, deinen Lead
+und die Worker dahinter.
+
+00:02:10.933 --> 00:02:14.453
+Sag dem Lead einfach klar,
+was du bauen willst –
+
+00:02:14.493 --> 00:02:16.093
+wie im Gespräch unter Kollegen.
+
+00:02:16.373 --> 00:02:19.253
+Kompaktierung, Notizen, Aufteilung,
+
+00:02:19.333 --> 00:02:23.733
+unabhängige Prüfungen – all das
+erledigt der Lead im Hintergrund.
+
+00:02:23.853 --> 00:02:26.933
+Alles, was du tun musst,
+ist klar zu kommunizieren.
+
+00:02:27.600 --> 00:02:31.013
+Eines lohnt sich dennoch
+zu wissen: Fragen.
+
+00:02:31.293 --> 00:02:35.493
+Am wichtigsten ist, deine Ideen
+sauber auf den Punkt zu bringen.
+
+00:02:35.773 --> 00:02:40.813
+Es gibt drei Arten von Lead-Karten
+– plus eine Abschlussprüfung.
+
+00:02:41.053 --> 00:02:45.613
+„Ich ordne Äpfel als Obst ein“ –
+klare Fakten werden einfach notiert.
+
+00:02:46.013 --> 00:02:48.133
+Hundert Bäume fällen bis Freitag?
+
+00:02:48.333 --> 00:02:51.933
+Der Lead wählt die Motorsäge statt
+der Axt und dokumentiert warum.
+
+00:02:52.173 --> 00:02:54.333
+Erdbeeren oder Bananen aufs Parfait?
+
+00:02:54.653 --> 00:02:58.853
+Der Lead empfiehlt Erdbeeren,
+erklärt warum – und wartet ab.
+
+00:02:59.053 --> 00:03:01.213
+Geschmack und Prioritäten
+sind deine Sache.
+
+00:03:01.373 --> 00:03:03.413
+Heute nehmen wir mal Bananen.
+
+00:03:03.613 --> 00:03:07.213
+Und sobald die Arbeit fertig ist,
+kommt eine letzte Prüfkarte:
+
+00:03:07.253 --> 00:03:09.693
+„Hast du dein Parfait
+mit Bananen bekommen?“
+
+00:03:09.773 --> 00:03:13.533
+Du prüfst, ob du das Bestellte hast,
+bevor irgendetwas geschlossen wird.
+
+00:03:13.933 --> 00:03:16.213
+Super, du hast alles beantwortet.
+
+00:03:16.413 --> 00:03:18.653
+Der Lead arbeitete derweil weiter…
+
+00:03:18.733 --> 00:03:20.853
+…Moment, wo war diese Antwort noch?
+
+00:03:21.133 --> 00:03:25.493
+Achthundert Log-Zeilen rauf und
+runter zu scrollen nervt schnell.
+
+00:03:25.693 --> 00:03:27.973
+Dafür gibt es das Live-Whiteboard.
+
+00:03:28.173 --> 00:03:32.173
+Offene Fragen und Beschlüsse bleiben
+nach Thema beisammen,
+
+00:03:32.253 --> 00:03:34.093
+direkt neben einer
+laufenden Übersicht.
+
+00:03:34.413 --> 00:03:39.053
+Antworten auf einen Blick, ohne
+Scrollen – der Lead macht weiter.
+
+00:03:39.716 --> 00:03:43.027
+Noch im Kopf, die vier Stufen?
+Jedes Playbook verlangt
+
+00:03:43.187 --> 00:03:48.467
+small, medium, large oder xlarge –
+niemals ein festes Modell.
+
+00:03:48.947 --> 00:03:53.867
+Der Routing-Graph verbindet jede
+Stufe mit Claude, Codex und Gemini.
+
+00:03:54.067 --> 00:03:57.427
+Welches Modell klarer formuliert
+oder subtilere Bugs findet,
+
+00:03:57.747 --> 00:04:01.427
+wechselt alle paar Wochen – oder
+ein Kontingent wird knapp.
+
+00:04:01.667 --> 00:04:05.907
+Route einmal umstellen, und jedes
+Playbook übernimmt die Änderung.
+
+00:04:05.987 --> 00:04:11.187
+Ein Cockpit erfasst je Anbieter
+Nutzung, Cache-Hits und Quoten-Resets.
+
+00:04:11.307 --> 00:04:14.467
+Wir bauen Werkschaft mit Werkschaft
+– und protokollieren dabei
+
+00:04:14.587 --> 00:04:18.307
+82,7 Milliarden Tokens in 35 Tagen
+
+00:04:18.387 --> 00:04:21.427
+bei 95,3 % Cache-Trefferquote.
+
+00:04:22.105 --> 00:04:23.633
+Und innen steckt noch viel mehr –
+
+00:04:24.326 --> 00:04:26.113
+Ticket-Karten, Commit-Graphen,
+
+00:04:26.193 --> 00:04:28.833
+Live-Dateivorschau, Sperr-Zeitachsen,
+
+00:04:28.993 --> 00:04:31.953
+Tracker, Wikis, Terminals und mehr.
+
+00:04:32.193 --> 00:04:35.153
+Du musst dir weder Menüs noch
+Konfigurationsdateien merken.
+
+00:04:35.553 --> 00:04:38.673
+Der Agent kennt Werkschaft
+am besten – frag einfach:
+
+00:04:39.125 --> 00:04:42.813
+„Mach das Review für Docs leichter
+und zeig, was noch anpassbar ist.“
+
+00:04:44.915 --> 00:04:47.313
+Kompaktierung, Routing, Notizen,
+
+00:04:47.433 --> 00:04:50.033
+Follow-ups – das Cockpit
+erledigt die Routine.
+
+00:04:50.456 --> 00:04:52.593
+Du bleibst an der eigentlichen Arbeit.
+
+00:04:53.073 --> 00:04:58.593
+Werkschaft. Ein Multi-Agent-Cockpit,
+local-first, für Softwareentwickler.
