@@ -685,7 +685,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T05:07:38Z"
+        "touched_at": "2026-12-28T05:08:33Z",
+        "impl": {
+          "branch": "impl/develop/shown-lung-depth"
+        }
       }
     },
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
