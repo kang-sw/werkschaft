@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fa02164815d210a2
 sage-review-completeness-reviewed: fa02164815d210a2
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Public Site Tour Player Auto-Hide Playbar & 11-Locale CC Captions
@@ -169,3 +170,8 @@ Two related public-site tour video gaps were surfaced on `site/` (the Werkschaft
 - `a5b30630f0` keeps the four dub buttons above the player and provides one native CC selector below. At narrow widths the closed value uses an ellipsis while the options retain full native labels. The media data matches the base after removing the seven new track entries, including all published MP4 URLs. `00380d474e` documents the 11-locale default for English video builds and distinguishes new embedded subtitles from web-only additions. The diff for `template.md` is empty.
 - `c1f6faed06` updates the four-track assertions and adds rendered checks. Syntax checks and `git diff --check` passed. `node --test scripts/test-werkschaft-release-data.mjs` passed 63/63, including privacy and format checks covering 17 VTTs. Headless `node scripts/verify-werkschaft-site.mjs` passed 162/162 with ffmpeg/libvpx, no skips or warnings. All 976 English-video cues fit within two lines at 360px in both site languages. Controls stayed within the frame, all 11 locales and Off worked, and five font families were verified.
 - Compared desktop and compact `tour-playable-*-en-stage.png` and `tour-idle-*-en-inline-hidden.png` against the Stage 3 mockup at `7a45dbcfcd`. The frame, dub switcher and caption treatment match with the approved CC strip replacement and idle behavior per (10220).
+
+
+## Resolution (2026-12-28)
+
+Full review covered 392636a5dc..83d61fe88b. The first round found two touch issues. Commit 83d61fe88b keeps the first tap from activating hidden controls and restores idle hiding after a canceled touch on an unfocused CC picker. Chromium reproduced both issues before the fix and confirmed both fixes afterward. All 64 Node tests and 162 headless scenarios passed with no skips or warnings. Four independent large reviewers cleared the final candidate with no Critical or Important findings. At release cut, include a tap over the hidden Play and Seek controls in the iOS Safari check.
