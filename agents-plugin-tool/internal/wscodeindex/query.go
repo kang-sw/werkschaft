@@ -96,7 +96,7 @@ func runQuery(ctx context.Context, db *sql.DB, ref worktreeRef, q Query, rowCap 
 	if err := checkWorktree(ctx, conn, ref); err != nil {
 		return nil, err
 	}
-	pg := &pager{plan: plan, include: q.Include, rowCap: rowCap}
+	pg := &pager{plan: plan, include: q.Include, rowCap: rowCap, truncated: q.truncated}
 	if err := pg.run(ctx, conn, ref.id); err != nil {
 		return nil, err
 	}
@@ -480,6 +480,8 @@ type pager struct {
 	matched int
 	capped  bool
 	res     Result
+	// truncated holds the files whose matched lines res.matchedLines records.
+	truncated failedPaths
 	// fetched counts rows the ordered statements (FTS windows or scans) read
 	// and queries the ordered statements run; the probe never adds to them.
 	fetched, queries int
@@ -492,6 +494,18 @@ type pager struct {
 	// was never attempted): one of the probeFallback* reasons.
 	probeQueries, probeRows, hydrations int
 	probeFallback                       string
+}
+
+// match counts one matched row and returns its index in the result order. In
+// a truncated file it also records the row's line, on this page or not, so
+// that the text tier does not repeat it. An outline has no text tier.
+func (pg *pager) match(path string, line int) int {
+	idx := pg.matched
+	pg.matched++
+	if !pg.plan.outline {
+		addRowLine(&pg.res.matchedLines, pg.truncated, path, line)
+	}
+	return idx
 }
 
 // consume reads stmt's rows into the pager and returns how many it read.
@@ -536,8 +550,7 @@ func (pg *pager) consume(ctx context.Context, conn *sql.Conn, stmt queryStatemen
 		if !p.matches(name, qname, sig) {
 			continue
 		}
-		idx := pg.matched
-		pg.matched++
+		idx := pg.match(path, start)
 		if tier == tierConfirmed {
 			pg.res.Confirmed++
 			if p.exact != "" && (p.exactLeaf(string(name)) || p.exactLeaf(string(qname))) {
@@ -681,8 +694,7 @@ func (pg *pager) probe(ctx context.Context, conn *sql.Conn, worktreeID int64) (b
 		if !c.matched {
 			continue
 		}
-		idx := pg.matched
-		pg.matched++
+		idx := pg.match(c.path, c.start)
 		if c.tier == tierConfirmed {
 			pg.res.Confirmed++
 			if c.exact == 0 {

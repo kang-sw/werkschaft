@@ -92,6 +92,8 @@ test('acquire waits for the pack to apply; suspension releases subscription and 
   assert.equal(f.held, 0); apply(); await flush(); assert.equal(f.held, 1);
   f.manager.setActive(false); assert.equal(f.listeners.size, 0); assert.equal(f.held, 0);
   f.manager.setActive(true); await flush(); assert.equal(f.listeners.size, 1); assert.equal(f.held, 1); assert.equal(f.loads.length, 1);
+  f.manager.setOverlayYield(true); assert.equal(f.listeners.size, 0); assert.equal(f.held, 0);
+  f.manager.setOverlayYield(false); await flush(); assert.equal(f.listeners.size, 1); assert.equal(f.held, 1); assert.equal(f.loads.length, 1);
   f.manager.dispose(); assert.equal(f.held, 0);
 });
 test('generation guards discard transport results after removal, suspension and disposal', async () => {

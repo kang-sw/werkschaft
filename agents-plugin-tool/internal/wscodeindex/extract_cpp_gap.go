@@ -6,6 +6,10 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
+// cppMetaSpanOpen flags a gap candidate whose closing "}" was not found: its
+// End is the gap's last line, not the definition's.
+const cppMetaSpanOpen = "span_open"
+
 // cppGapStopWords end a declaration-shaped statement: a name that follows
 // them is a call, a jump target, or no definition.
 var cppGapStopWords = map[string]bool{
@@ -41,6 +45,16 @@ type cppGapPending struct {
 	waiting    bool // its body "{" has not been seen yet
 }
 
+// cppGapCond is an open preprocessor conditional. The first branch decides
+// the brace depth after "#endif", since branches may repeat a brace they
+// share one partner for.
+type cppGapCond struct {
+	entry int             // brace depth at the "#if"
+	split bool            // an "#else" or "#elif" ended the first branch
+	exit  int             // brace depth at the first branch's end
+	held  []cppGapPending // spans that resume at "#endif"
+}
+
 // cppGapScan recovers C/C++ definitions from the tokens of an ERROR gap as
 // Tier 2 candidates: "class|struct|union|enum Name ... {" types at any brace
 // depth, and C-style functions at brace depth 0 of the gap (relative to its
@@ -48,7 +62,8 @@ type cppGapPending struct {
 // optional "::", "~", or "operator", then "(...)", then "{", ":", or ";".
 // A name-less leading "MACRO(name)(...)" takes the macro's last argument
 // (STDMETHOD); a leading "decoration(...)" (__declspec, export macros with
-// arguments) is skipped.
+// arguments) is skipped. Braces are counted through the first branch of each
+// preprocessor conditional (directive).
 type cppGapScan struct {
 	x     *extractor
 	gap   *gotreesitter.Node
@@ -57,6 +72,7 @@ type cppGapScan struct {
 	depth int
 
 	dirRow int64 // the row of a preprocessor directive whose rest is skipped
+	conds  []cppGapCond
 
 	// statement prefix at depth 0
 	stmtSet   bool
@@ -108,8 +124,13 @@ func (x *extractor) cppGapCandidates(gap *gotreesitter.Node, s scope, mark int) 
 		typ := x.typ(cur)
 		if count := cur.ChildCount(); count > 0 {
 			switch typ {
-			case "preproc_def", "preproc_function_def", "preproc_include", "preproc_call":
+			case "preproc_def", "preproc_function_def", "preproc_include":
 				st.boundary()
+				continue
+			case "preproc_call":
+				// Recovery reads the "#else" or "#endif" of a split conditional
+				// as an unknown directive.
+				st.directive(x.name(x.field(cur, "directive")), cur.StartPoint().Row)
 				continue
 			case "string_literal", "char_literal", "raw_string_literal", "concatenated_string", "system_lib_string":
 				st.feed(cppTok{text: `"`, start: cur.StartByte(), row: cur.StartPoint().Row})
@@ -130,6 +151,9 @@ func (x *extractor) cppGapCandidates(gap *gotreesitter.Node, s scope, mark int) 
 		case !cur.IsNamed():
 			tok.text = typ
 			tok.name = isCIdentifier(typ)
+		case typ == "preproc_directive":
+			st.directive(x.name(cur), tok.row)
+			continue
 		case strings.HasPrefix(typ, "preproc_"):
 			st.boundary()
 			continue
@@ -151,13 +175,65 @@ func (st *cppGapScan) feed(t cppTok) {
 	}
 	st.dirRow = -1
 	if strings.HasPrefix(t.text, "#") {
-		st.boundary()
-		st.dirRow = int64(t.row)
+		st.directive(t.text, t.row)
 		return
 	}
 	st.typeKeyword(t)
 	st.function(t)
 	st.braces(t)
+}
+
+// directive ends the statement in progress, skips the rest of the row, and
+// tracks conditional branches. Every branch starts at the depth of its "#if".
+// Later branches count braces for themselves only: they cannot close a span
+// opened outside them, and "#endif" returns to the first branch's end. An
+// "#else", "#elif", or "#endif" whose "#if" lies outside the gap changes
+// nothing.
+func (st *cppGapScan) directive(text string, row uint32) {
+	st.boundary()
+	st.dirRow = int64(row)
+	name := strings.TrimSpace(strings.TrimPrefix(text, "#"))
+	switch name {
+	case "if", "ifdef", "ifndef":
+		st.conds = append(st.conds, cppGapCond{entry: st.depth})
+		return
+	case "else", "elif", "elifdef", "elifndef", "endif":
+	default:
+		return
+	}
+	top := len(st.conds) - 1
+	if top < 0 {
+		return
+	}
+	c := &st.conds[top]
+	if name != "endif" {
+		st.endBranch(c)
+		st.depth = c.entry
+		return
+	}
+	if c.split {
+		st.endBranch(c)
+		st.depth, st.pending = c.exit, c.held
+	}
+	st.conds = st.conds[:top]
+}
+
+// endBranch hands the branch's pending spans over to c, leaving none for the
+// next branch. The first branch keeps all of its spans. A later branch keeps
+// those whose body is open below the first branch's end, so that both headers
+// of a split definition close at the "}" they share; its other spans have no
+// "}" left to find.
+func (st *cppGapScan) endBranch(c *cppGapCond) {
+	if !c.split {
+		c.split, c.exit, c.held = true, st.depth, st.pending
+	} else {
+		for _, p := range st.pending {
+			if !p.waiting && p.depth < c.exit {
+				c.held = append(c.held, p)
+			}
+		}
+	}
+	st.pending = nil // c.held owns the backing array; braces filters in place
 }
 
 // boundary ends any statement and type header in progress.
@@ -189,7 +265,7 @@ func (st *cppGapScan) braces(t cppTok) {
 		for _, p := range st.pending {
 			if !p.waiting && p.depth == st.depth {
 				if sym := &st.x.out[p.idx]; int(t.row)+1 >= sym.Start {
-					sym.End = int(t.row) + 1
+					sym.End, sym.Meta = int(t.row)+1, nil
 				}
 				continue
 			}
@@ -472,7 +548,8 @@ func (st *cppGapScan) pushType() {
 }
 
 // emit records a candidate unless a structured definition emitted since mark
-// already covers it. open spans run to the matching "}" (or the gap's end).
+// already covers it. An open span is flagged cppMetaSpanOpen and runs to the
+// gap's end until its matching "}" clears both.
 func (st *cppGapScan) emit(kind, name string, from, row uint32, end cppTok, open bool) {
 	x := st.x
 	if name == "" || strings.HasSuffix(name, "::") || strings.HasSuffix(name, "~") {
@@ -486,15 +563,17 @@ func (st *cppGapScan) emit(kind, name string, from, row uint32, end cppTok, open
 		}
 	}
 	last := int(end.row) + 1
+	var meta map[string]any
 	if open {
 		last = max(lineEnd(st.gap), line)
+		meta = map[string]any{cppMetaSpanOpen: true}
 	}
 	idx := len(x.out)
 	x.add(Symbol{
 		Kind: kind, Name: leaf, QName: qualify(st.s.owner, name),
 		Sig:   x.sig("", from, end.start),
 		Start: line, End: max(last, line),
-		Tier: tierCandidate,
+		Tier: tierCandidate, Meta: meta,
 	})
 	if open && len(x.out) > idx {
 		st.pending = append(st.pending, cppGapPending{idx: idx, depth: st.depth, waiting: end.text == ":"})

@@ -40,6 +40,7 @@ func curlTransferPrepare(t *testing.T, d *Daemon, session CurlSession, req CurlR
 
 func TestCurlTransferPrepareIsInertAndRunsOnce(t *testing.T) {
 	e := newCurlManagedEnv(t)
+	e.store.link(wshttpauth.DefaultShared)
 	rec := &curlManagedRecorder{}
 	n := rec.network()
 	lookup := n.lookup
@@ -73,6 +74,9 @@ func TestCurlTransferRefusesEverySlotToNonLeads(t *testing.T) {
 	e := newCurlManagedEnv(t)
 	shared, explicit, _, aliased := httpAuthFixtureSlots(e.store, t)
 	e.slot(wshttpauth.Slot{ID: "slt_one", Name: "single", TargetURL: "https://single.example/"}, curlManagedValue(httpAuthSecret(t, "")))
+	linked := e.store.link(wshttpauth.DefaultShared)
+	linked.TargetURL = "https://openrouter.ai/api"
+	e.slot(linked, wshttpauth.Material{})
 	// Grants must not matter.
 	e.grants.set(explicit.ID, true)
 	e.grants.set(aliased.ID, true)
@@ -84,8 +88,10 @@ func TestCurlTransferRefusesEverySlotToNonLeads(t *testing.T) {
 		for _, req := range []CurlRequest{
 			{Domain: "openrouter", Path: "/api"},
 			{URL: "https://openrouter.ai/api"},
-			{URL: "https://openrouter.ai/api", Slot: wshttpauth.LinkedOpenRouterID},
+			{URL: "https://openrouter.ai/api", Slot: linked.ID},
 			{URL: "https://openrouter.ai:444/api"},
+			{URL: "https://openrouter.ai/outside"},
+			{URL: "https://openrouter/outside"},
 			{URL: "https://single.example/x"},
 			{URL: "https://single.example/x", Slot: "single"},
 			{URL: "https://api.example.com/v1/x"},
@@ -123,23 +129,24 @@ func TestCurlTransferRefusesEverySlotToNonLeads(t *testing.T) {
 
 func TestCurlTransferRevocation(t *testing.T) {
 	secret := httpAuthSecret(t, "")
-	slot := wshttpauth.Slot{ID: "slt_p", Name: "private", TargetURL: "https://api.example.com/v1", Visibility: wshttpauth.ExplicitGrant}
 	for _, linked := range []bool{false, true} {
+		slot := wshttpauth.Slot{ID: "slt_p", Name: "private", TargetURL: "https://api.example.com/", Visibility: wshttpauth.ExplicitGrant}
+		material := curlManagedValue(secret)
+		if linked {
+			slot, material = newHTTPAuthTestStore().link(wshttpauth.ExplicitGrant), wshttpauth.Material{}
+		}
 		for name, revoke := range map[string]func(*curlManagedEnv, *atomic.Bool){
 			"lead":    func(_ *curlManagedEnv, lead *atomic.Bool) { lead.Store(false) },
 			"session": func(e *curlManagedEnv, _ *atomic.Bool) { e.live.Store(false) },
 			"grant":   func(e *curlManagedEnv, _ *atomic.Bool) { e.grants.set(slot.ID, false) },
-			"edited":  func(e *curlManagedEnv, _ *atomic.Bool) { e.slot(slot, curlManagedValue(secret)) },
+			"edited":  func(e *curlManagedEnv, _ *atomic.Bool) { e.slot(slot, material) },
 			// A vanished slot must not fall back to an unauthenticated send.
 			"deleted": func(e *curlManagedEnv, _ *atomic.Bool) { e.store.remove(slot.ID) },
 		} {
-			if linked && name != "lead" && name != "session" {
-				continue
-			}
 			for _, streaming := range []bool{false, true} {
 				t.Run(name+"/linked="+strconv.FormatBool(linked)+"/streaming="+strconv.FormatBool(streaming), func(t *testing.T) {
 					e := newCurlManagedEnv(t)
-					e.slot(slot, curlManagedValue(secret))
+					e.slot(slot, material)
 					e.grants.set(slot.ID, true)
 					var lead atomic.Bool
 					lead.Store(true)
@@ -150,10 +157,7 @@ func TestCurlTransferRevocation(t *testing.T) {
 						resp.Body = io.NopCloser(&curlManagedRevokingReader{revoke: func() { revoke(e, &lead) }, data: "body"})
 						return resp, nil
 					})
-					req := CurlRequest{URL: "https://api.example.com/v1/x", OutputPath: "out.bin"}
-					if linked {
-						req.URL = "https://openrouter.ai/x"
-					}
+					req := CurlRequest{URL: slot.TargetURL + "x", OutputPath: "out.bin"}
 					transfer := curlTransferPrepare(t, curlTransferDaemon(e, rec.network()), e.session, req)
 					wantSent := 1
 					if !streaming {

@@ -35,6 +35,32 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   }));
  }
  async function snap(frame,name){if(shots)await frame.locator(".wsv-view").first().screenshot({path:path.join(shots,name+".png"),animations:"disabled"});}
+ for(const theme of ["dark","light"]){
+  const f=await open("phrasing",640,theme);
+  const cards=f.locator(".wsv-compare-grid .wsv-card-body");
+  assert.equal(await cards.nth(1).locator(":scope > ul").count(),1,"mixed card retains block sibling");
+  const layout=await cards.locator("a.wbref").evaluateAll(chips=>chips.map(chip=>{
+   const box=chip.getBoundingClientRect(), style=getComputedStyle(chip);
+   const range=document.createRange();
+   const center=rect=>rect.top+rect.height/2;
+   const offsets=[chip.previousSibling,chip.nextSibling].map(text=>{
+    range.selectNodeContents(text);
+    return center(range.getBoundingClientRect())-center(box);
+   });
+   range.selectNodeContents(chip.querySelector(".wbref-lbl"));
+   const intrinsic=range.getBoundingClientRect().width+chip.querySelector(".wbref-ico").getBoundingClientRect().width+
+    parseFloat(style.columnGap)+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight);
+   return {offsets,width:box.width,intrinsic};
+  }));
+  assert.equal(layout.length,2);
+  for(const {offsets,width,intrinsic} of layout){
+   assert(offsets.every(d=>Math.abs(d)<4),"chip shares text line "+JSON.stringify(offsets));
+   assert(intrinsic>0&&Math.abs(width-intrinsic)<2,"chip fits icon and label "+JSON.stringify({width,intrinsic}));
+  }
+  assert.deepEqual(errors,[]);
+  console.log("PHRASING",theme,JSON.stringify(layout));
+  await snap(f,"phrasing-"+theme);
+ }
  await require("./ws-view-auto-height.browser.cjs")({page,open,ready});
  for(const name of ["state","class","er","sequence","gantt","timeline","git","pie","mindmap","missing","declarations"]){
   const f=await open(name);await ready(f);const g=await geometry(f);
@@ -63,6 +89,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await f.locator('[data-wsv-target="'+ids[0]+'"]').dispatchEvent("click");await pause(300);
   assert.equal(await f.locator(".wsv-glass-popover:not([hidden])").count(),1,name+" pointer detail");
   assert.match(await f.locator(".wsv-glass-popover").textContent(),/Detail/);
+  assert.equal(await f.locator(".wsv-glass-popover .wsv-detail-body > b").count(),1,"native detail stays unwrapped");
   const computed=await f.locator('[data-wsv-target="'+ids[0]+'"]').evaluate(el=>{
    const shape=el.matches("rect,polygon,path,circle,ellipse")?el:el.querySelector("rect,polygon,path,circle,ellipse");
    return {active:el.classList.contains("wsv-node-active"),width:getComputedStyle(shape).strokeWidth,fill:(el.matches("rect,polygon,path,circle,ellipse")?[el]:Array.from(el.querySelectorAll("rect,polygon,path,circle,ellipse"))).some(e=>e.style.getPropertyPriority("fill")==="important"),dim:Array.from(document.querySelectorAll(".wsv-node-dim")).map(e=>getComputedStyle(e).opacity)};
@@ -111,6 +138,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(await shell.locator(".wsv-glass-popover,.wsv-side-sheet").count(),0,"flowchart embeds Tier 3 directly without popover or side-sheet");
   const tileA=shell.locator('.wsv-tile[data-node-id="A"]');
   const detail=tileA.locator(".wsv-tile-detail");
+  assert.equal(await detail.locator(":scope > .wbref").count(),5,"tile detail stays unwrapped");
   for(const surface of [f.locator(".wsv-card").first(),detail,f.locator(".wsv-beat").first()]){
    for(const id of ["item-123","p3","topic-706c616e","e12"]){
     const chip=surface.locator('[data-wb-nav="'+id+'"]');

@@ -36,7 +36,7 @@ const (
 	schemaVersion = 1
 	envelopeAAD   = "werkschaft/http-auth.json/v1"
 
-	// MaxSlots bounds the stored (non-linked) slots.
+	// MaxSlots bounds the stored slots.
 	MaxSlots       = 128
 	maxFileBytes   = 1 << 20
 	maxSecretBytes = 16 << 10
@@ -46,8 +46,12 @@ const (
 // Store errors. Messages name fields and fixed reasons, never secrets.
 var (
 	ErrNotFound = errors.New("wshttpauth: slot not found")
-	// ErrReadOnly refuses a mutation of the linked OpenRouter slot.
-	ErrReadOnly = errors.New("wshttpauth: linked slot is read-only; edit it under LLM provider credentials")
+	// ErrReadOnly refuses a secret for a linked slot, a change of its origin
+	// or method, and converting a slot to or from a linked one.
+	ErrReadOnly = errors.New("wshttpauth: a linked slot takes no secret of its own and keeps its scheme, host, port, and method; delete and recreate the slot to link, unlink, or retarget it")
+	// ErrNoSecret is a stored Bearer slot that holds no token and is not a
+	// linked slot, so it has nothing to send.
+	ErrNoSecret = fmt.Errorf("%w: a stored Bearer slot has no secret", ErrInvalid)
 	// ErrSecretRequired refuses an edit that changes the target, method, or
 	// injection without new secret material.
 	ErrSecretRequired = errors.New("wshttpauth: changing the target, method, or injection requires entering the secret again")
@@ -65,6 +69,12 @@ type entry struct {
 	slot       Slot
 	material   Material
 	generation uint64
+}
+
+// lacksSecret reports a Bearer entry without a token that is not linked. Save
+// never writes one; a sealed document could still hold it.
+func (e *entry) lacksSecret() bool {
+	return e.slot.Method == Bearer && !e.slot.Linked && e.material.Value.IsZero()
 }
 
 // Store is the daemon-owned HTTP auth store for one auth directory; a
@@ -120,16 +130,14 @@ func NewWithKeyring(authDir string, selfPort int, purge func(id string) error, k
 // Path returns the store file path.
 func (s *Store) Path() string { return s.path }
 
-// List returns every slot's metadata, the linked OpenRouter slot first,
-// then stored slots by target and name. It never returns secrets.
+// List returns every slot's metadata by target and name. It never returns
+// secrets.
 func (s *Store) List() ([]Slot, error) {
 	cur, err := s.current()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Slot, 0, len(cur)+1)
-	out = append(out, linkedOpenRouter())
-	return append(out, sortedSlots(cur)...), nil
+	return sortedSlots(cur), nil
 }
 
 func sortedSlots(cur map[string]*entry) []Slot {
@@ -151,12 +159,11 @@ func sortedSlots(cur map[string]*entry) []Slot {
 }
 
 // Lookup returns a slot's metadata, its secrets, and its generation (bumped
-// by every Save edit and Rotate). The linked OpenRouter slot returns zero
-// material and generation; its key is resolved through wscred.
+// by every Save edit and Rotate). A linked slot returns zero material; its
+// key is resolved through wscred. A Bearer slot that has no token and is not
+// linked fails with ErrNoSecret; its metadata and generation still come back,
+// so the owner can enter the secret again or delete it.
 func (s *Store) Lookup(id string) (Slot, Material, uint64, error) {
-	if id == LinkedOpenRouterID {
-		return linkedOpenRouter(), Material{}, 0, nil
-	}
 	cur, err := s.current()
 	if err != nil {
 		return Slot{}, Material{}, 0, err
@@ -164,6 +171,9 @@ func (s *Store) Lookup(id string) (Slot, Material, uint64, error) {
 	e := cur[id]
 	if e == nil {
 		return Slot{}, Material{}, 0, ErrNotFound
+	}
+	if e.lacksSecret() {
+		return e.slot.clone(), Material{}, e.generation, fmt.Errorf("%w: slot %q (%s); enter its secret again or delete it", ErrNoSecret, e.slot.Name, id)
 	}
 	return e.slot.clone(), e.material, e.generation, nil
 }
@@ -174,6 +184,12 @@ func (s *Store) Lookup(id string) (Slot, Material, uint64, error) {
 // method, injection, token endpoint, and client ID are unchanged; otherwise
 // it fails with ErrSecretRequired. An edit that changes nothing writes
 // nothing. It returns the saved, canonicalized slot.
+//
+// A create with Linked set and zero material stores a linked slot; its target
+// must be on the linked origin with the Bearer method. Editing a linked slot
+// keeps it linked whether or not the caller sets Linked, and may change its
+// path freely; a secret, another origin or method, or setting Linked on an
+// ordinary slot fails with ErrReadOnly.
 func (s *Store) Save(slot Slot, m Material) (Slot, error) {
 	return s.save(slot, m, nil)
 }
@@ -188,9 +204,6 @@ func (s *Store) SaveIfGeneration(slot Slot, m Material, generation uint64) (Slot
 }
 
 func (s *Store) save(slot Slot, m Material, expect *uint64) (Slot, error) {
-	if slot.ID == LinkedOpenRouterID || slot.ProviderRef != "" {
-		return Slot{}, ErrReadOnly
-	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	cur, err := s.current()
@@ -218,7 +231,12 @@ func (s *Store) save(slot Slot, m Material, expect *uint64) (Slot, error) {
 		if len(cur) >= MaxSlots {
 			return Slot{}, ErrFull
 		}
-		if m.IsZero() {
+		switch {
+		case cand.Linked && !m.IsZero():
+			return Slot{}, ErrReadOnly
+		case cand.Linked && !linkedShape(cand, m):
+			return Slot{}, invalid("linked_provider", "requires a bearer slot on "+linkedScheme+"://"+linkedHost)
+		case !cand.Linked && m.IsZero():
 			return Slot{}, ErrSecretRequired
 		}
 		if cand.ID, err = newID(cur); err != nil {
@@ -232,8 +250,16 @@ func (s *Store) save(slot Slot, m Material, expect *uint64) (Slot, error) {
 		if cand.Name != old.slot.Name {
 			return Slot{}, invalid("slot", "is immutable; delete and recreate the slot to rename it")
 		}
-		if m.IsZero() {
-			if protectedChanged(old.slot, cand) {
+		switch {
+		case old.slot.Linked:
+			if !linkedShape(cand, m) {
+				return Slot{}, ErrReadOnly
+			}
+			cand.Linked = true
+		case cand.Linked:
+			return Slot{}, ErrReadOnly
+		case m.IsZero():
+			if old.lacksSecret() || protectedChanged(old.slot, cand) {
 				return Slot{}, ErrSecretRequired
 			}
 			m = old.material
@@ -244,12 +270,13 @@ func (s *Store) save(slot Slot, m Material, expect *uint64) (Slot, error) {
 		}
 		gen = old.generation + 1
 	}
-	if err := validateMaterial(cand, m); err != nil {
-		return Slot{}, err
+	if !cand.Linked {
+		if err := validateMaterial(cand, m); err != nil {
+			return Slot{}, err
+		}
 	}
 	cand.ExpiresAt = cand.ExpiresAt.UTC()
-	others := append([]Slot{linkedOpenRouter()}, sortedSlots(cur)...)
-	if err := conflict(cand, others); err != nil {
+	if err := conflict(cand, sortedSlots(cur)); err != nil {
 		return Slot{}, err
 	}
 	next := copyEntries(cur)
@@ -275,9 +302,6 @@ func (s *Store) DeleteIfGeneration(id string, generation uint64) error {
 }
 
 func (s *Store) deleteSlot(id string, expect *uint64) error {
-	if id == LinkedOpenRouterID {
-		return ErrReadOnly
-	}
 	if s.purge == nil {
 		return errors.New("wshttpauth: no session grant purge is configured; refusing to delete")
 	}
@@ -312,13 +336,10 @@ func (s *Store) deleteSlot(id string, expect *uint64) error {
 }
 
 // Grantable reports whether id names a stored slot a session may be granted:
-// present, not the linked OpenRouter slot, and not being deleted. It takes
-// only the data lock (never the mutation lock), so a grant writer may call it
-// while Delete's purge waits for that writer.
+// present and not being deleted. It takes only the data lock (never the
+// mutation lock), so a grant writer may call it while Delete's purge waits
+// for that writer.
 func (s *Store) Grantable(id string) bool {
-	if id == LinkedOpenRouterID {
-		return false
-	}
 	if _, err := s.current(); err != nil {
 		return false
 	}
@@ -332,9 +353,6 @@ func (s *Store) Grantable(id string) bool {
 // current; otherwise it fails with ErrStale and changes nothing. A zero
 // expires means the token does not expire.
 func (s *Store) Rotate(id string, generation uint64, access, refresh wscred.Secret, expires time.Time) error {
-	if id == LinkedOpenRouterID {
-		return ErrReadOnly
-	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	cur, err := s.current()
@@ -544,10 +562,10 @@ func (s *Store) loadLocked() (map[string]*entry, error) {
 	}
 	out := make(map[string]*entry, len(doc.Slots))
 	for _, d := range doc.Slots {
-		if d.ID == "" || d.ID == LinkedOpenRouterID || d.ProviderRef != "" || d.Generation == 0 || out[d.ID] != nil {
+		if d.ID == "" || d.ID == LinkedOpenRouterID || d.Generation == 0 || out[d.ID] != nil {
 			return nil, s.malformed("holds an invalid or repeated slot")
 		}
-		out[d.ID] = &entry{
+		e := &entry{
 			slot: d.Slot.clone(),
 			material: Material{
 				Value: wscred.NewSecret(d.Secrets.Value), Username: wscred.NewSecret(d.Secrets.Username),
@@ -556,6 +574,8 @@ func (s *Store) loadLocked() (map[string]*entry, error) {
 			},
 			generation: d.Generation,
 		}
+		e.slot.Linked = linkedShape(e.slot, e.material)
+		out[d.ID] = e
 	}
 	return out, nil
 }

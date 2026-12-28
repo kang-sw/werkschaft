@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -142,8 +143,8 @@ func (g *httpAuthDelegation) report(what string, err error) {
 	fmt.Fprintf(g.log, "dashboard: HTTP auth delegation settings %s\n", what)
 }
 
-// httpAuthLinkedKey identifies the linked provider key, which the slot store
-// gives no generation. known is false when the source cannot tell.
+// httpAuthLinkedKey identifies the account key that linked slots send, which
+// changes without any change of the slots. known is false when the source cannot tell.
 type httpAuthLinkedKey struct {
 	known, configured bool
 	generation        uint64
@@ -163,12 +164,33 @@ func (a *HTTPAuth) linkedKey() httpAuthLinkedKey {
 	return key
 }
 
-// linkedKeyChanged ends the approvals of the linked provider slot after its
-// key material changed.
+// linkedKeyChanged ends the approvals of every linked slot after the key
+// material they send changed. An unreadable store has no slot to approve, and
+// each approval's policy compares the key itself.
 func (a *HTTPAuth) linkedKeyChanged() {
-	if a != nil {
-		a.delegation.changed(wshttpauth.LinkedOpenRouterID, nil)
+	if a == nil || a.store == nil {
+		return
 	}
+	slots, err := a.store.List()
+	if err != nil {
+		return
+	}
+	for _, s := range slots {
+		if s.Linked {
+			a.delegation.changed(s.ID, nil)
+		}
+	}
+}
+
+// ownerLookup is Lookup for the owner's writes and for metadata: a slot that
+// has no secret still comes back, so the owner can enter it again or delete
+// the slot.
+func (a *HTTPAuth) ownerLookup(id string) (wshttpauth.Slot, wshttpauth.Material, uint64, error) {
+	slot, m, generation, err := a.store.Lookup(id)
+	if errors.Is(err, wshttpauth.ErrNoSecret) {
+		err = nil
+	}
+	return slot, m, generation, err
 }
 
 // httpAuthPolicy is one slot's delegation policy when a request was prepared.
@@ -181,26 +203,33 @@ type httpAuthPolicy struct {
 	// Change is the slot's change marker: it moves on every setting change
 	// and owner edit, and never on a token refresh.
 	Change uint64
-	// LinkedGeneration is the linked provider key's generation, 0 for a
-	// stored slot, whose generation its pin carries.
+	// LinkedGeneration is the generation of the key a linked slot sends, 0
+	// for any other slot. The pin carries the slot's own generation.
 	LinkedGeneration uint64
 
-	a      *HTTPAuth
-	slotID string
-	linked httpAuthLinkedKey
+	a        *HTTPAuth
+	slotID   string
+	isLinked bool
+	linked   httpAuthLinkedKey
 }
 
 // policy snapshots slotID's delegation policy. It may read the metadata store
-// once, so call it when preparing a request and use current afterwards.
+// once, so call it when preparing a request and use current afterwards. The
+// policy of a slot that cannot be read is never current.
 func (a *HTTPAuth) policy(slotID string) httpAuthPolicy {
-	p := httpAuthPolicy{a: a, slotID: slotID, Unavailable: true}
-	if a == nil {
+	p := httpAuthPolicy{slotID: slotID, Unavailable: true}
+	if a == nil || a.store == nil {
 		return p
 	}
+	slot, _, _, err := a.ownerLookup(slotID)
+	if err != nil {
+		return p
+	}
+	p.a, p.isLinked = a, slot.Linked
 	a.delegation.load()
 	delegable, known, change := a.delegation.read(slotID)
 	p.Delegable, p.Unavailable, p.Change = delegable, !known, change
-	if slotID == wshttpauth.LinkedOpenRouterID {
+	if p.isLinked {
 		p.linked = a.linkedKey()
 		p.LinkedGeneration = p.linked.generation
 		p.Delegable = p.Delegable && p.linked.known
@@ -210,7 +239,7 @@ func (a *HTTPAuth) policy(slotID string) httpAuthPolicy {
 
 // current reports whether the policy still holds, from memory only: no setting
 // change, owner edit, or deletion since the snapshot, even one undone since,
-// and for the linked slot the same provider key. A delegable snapshot also
+// and for a linked slot the same key. A delegable snapshot also
 // ends while the settings are unreadable. Settings that become readable do not
 // end an unavailable snapshot: only the owner can have answered for it.
 // A stored slot's generation is left to its pin, which admits token refreshes.
@@ -222,10 +251,10 @@ func (p httpAuthPolicy) current() bool {
 	if change != p.Change || p.Delegable && !delegable {
 		return false
 	}
-	if p.slotID == wshttpauth.LinkedOpenRouterID {
-		return p.linked.known && p.a.linkedKey() == p.linked
+	if p.isLinked && (!p.linked.known || p.a.linkedKey() != p.linked) {
+		return false
 	}
-	return p.a.store != nil && p.a.store.Grantable(p.slotID)
+	return p.a.store.Grantable(p.slotID)
 }
 
 // httpAuthTrackedWriter ends a slot's approvals after each write that changed
@@ -306,17 +335,20 @@ func (a *HTTPAuth) dropDelegation(id string) {
 	g.mu.Unlock()
 }
 
-// delegationGeneration is the generation a delegation nonce binds: the stored
-// slot's, or the linked provider key's.
-func (a *HTTPAuth) delegationGeneration(id string) (uint64, error) {
-	if id == wshttpauth.LinkedOpenRouterID {
-		return a.linkedKey().generation, nil
-	}
-	_, _, generation, err := a.store.Lookup(id)
+// httpAuthSlotGeneration is what a delegation nonce binds: the slot's
+// generation and, for a linked slot, its key's.
+type httpAuthSlotGeneration struct{ slot, key uint64 }
+
+func (a *HTTPAuth) delegationGeneration(id string) (httpAuthSlotGeneration, error) {
+	slot, _, generation, err := a.ownerLookup(id)
 	if err != nil {
-		return 0, httpAuthStoreError(err)
+		return httpAuthSlotGeneration{}, httpAuthStoreError(err)
 	}
-	return generation, nil
+	out := httpAuthSlotGeneration{slot: generation}
+	if slot.Linked {
+		out.key = a.linkedKey().generation
+	}
+	return out, nil
 }
 
 func httpAuthDelegationUnavailable() error {
@@ -326,7 +358,7 @@ func httpAuthDelegationUnavailable() error {
 // setDelegable stores the owner's choice for id if neither the slot nor its
 // setting changed since generation and change were read. An unchanged choice
 // writes nothing.
-func (a *HTTPAuth) setDelegable(id string, delegable bool, generation, change uint64) error {
+func (a *HTTPAuth) setDelegable(id string, delegable bool, generation httpAuthSlotGeneration, change uint64) error {
 	g := &a.delegation
 	g.ioMu.Lock()
 	defer g.ioMu.Unlock()
@@ -400,7 +432,8 @@ func (d *Daemon) httpAuthDelegationNonce(w http.ResponseWriter, r *http.Request)
 	}
 	_, _, change := a.delegation.read(body.SlotID)
 	return d.mintHTTPAuthNonce(httpAuthNonceIntent{
-		Action: httpAuthNonceDelegation, SlotID: body.SlotID, Generation: generation, Change: change,
+		Action: httpAuthNonceDelegation, SlotID: body.SlotID, Change: change,
+		Generation: generation.slot, LinkedGeneration: generation.key,
 	})
 }
 
@@ -446,7 +479,8 @@ func (d *Daemon) httpAuthDelegationSet(w http.ResponseWriter, r *http.Request) (
 	if intent.SlotID != body.SlotID {
 		return nil, httpAuthFail(http.StatusForbidden, "invalid_nonce")
 	}
-	if err := a.setDelegable(body.SlotID, *body.Delegable, intent.Generation, intent.Change); err != nil {
+	generation := httpAuthSlotGeneration{slot: intent.Generation, key: intent.LinkedGeneration}
+	if err := a.setDelegable(body.SlotID, *body.Delegable, generation, intent.Change); err != nil {
 		return nil, err
 	}
 	return httpAuthDelegationResult{SlotID: body.SlotID, Delegable: *body.Delegable}, nil

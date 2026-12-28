@@ -1,0 +1,165 @@
+{
+  "chapter": "1-3",
+  "sourceSha256": "98e96c2e9d0a9fe37b970f0b0d0b7c4469577569f1a59be72fcc5c0d86927095",
+  "alignmentSha256": "cf9bc5accdc7e9655e2373b547c34bc501fc0d2887c064e361d42211492d2374",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s22.1",
+      "step": 22,
+      "spokenKo": "한 주 걸러 한 주꼴로 나오는 새 최상위 모델은",
+      "sourceStartMs": 382,
+      "sourceEndMs": 3779,
+      "startSample": 2903136,
+      "endSample": 3066192,
+      "startMs": 60482,
+      "endMs": 63879
+    },
+    {
+      "key": "s23.1",
+      "step": 23,
+      "spokenKo": "몇 년 전만 해도 상상도 못 하던 문제를 몇 시간 만에 풉니다.",
+      "sourceStartMs": 4007,
+      "sourceEndMs": 7783,
+      "startSample": 3077136,
+      "endSample": 3258384,
+      "startMs": 64107,
+      "endMs": 67883
+    },
+    {
+      "key": "s24.1",
+      "step": 24,
+      "spokenKo": "파일 목록을 뽑거나 ‘오케이’ 한 번 찍는 도구 호출도 참 잘하고,",
+      "sourceStartMs": 8736,
+      "sourceEndMs": 13489,
+      "startSample": 3304128,
+      "endSample": 3532272,
+      "startMs": 68836,
+      "endMs": 73589
+    },
+    {
+      "key": "s25.1",
+      "step": 25,
+      "spokenKo": "밀레니엄 난제도 그만큼 잘 풉니다.",
+      "sourceStartMs": 13701,
+      "sourceEndMs": 15593,
+      "startSample": 3542448,
+      "endSample": 3633264,
+      "startMs": 73801,
+      "endMs": 75693
+    },
+    {
+      "key": "s25.2",
+      "step": 25,
+      "spokenKo": "둘의 요금은 똑같죠.",
+      "sourceStartMs": 16435,
+      "sourceEndMs": 17719,
+      "startSample": 3673680,
+      "endSample": 3735312,
+      "startMs": 76535,
+      "endMs": 77819
+    },
+    {
+      "key": "s26.1",
+      "step": 26,
+      "spokenKo": "물론 다른 모델도 많습니다.",
+      "sourceStartMs": 18614,
+      "sourceEndMs": 20588,
+      "startSample": 3778272,
+      "endSample": 3873024,
+      "startMs": 78714,
+      "endMs": 80688
+    },
+    {
+      "key": "s27.1",
+      "step": 27,
+      "spokenKo": "역량도, 가격도 제각각이죠.",
+      "sourceStartMs": 20940,
+      "sourceEndMs": 22834,
+      "startSample": 3889920,
+      "endSample": 3980832,
+      "startMs": 81040,
+      "endMs": 82934
+    },
+    {
+      "key": "s28.1",
+      "step": 28,
+      "spokenKo": "브랜드는 잠시 떼고 보죠. 네 등급이면 충분합니다.",
+      "sourceStartMs": 23587,
+      "sourceEndMs": 27093,
+      "startSample": 4016976,
+      "endSample": 4185264,
+      "startMs": 83687,
+      "endMs": 87193
+    },
+    {
+      "key": "s29.1",
+      "step": 29,
+      "spokenKo": "파일 이름 바꾸기요? 제일 싼 모델이면 됩니다.",
+      "sourceStartMs": 27868,
+      "sourceEndMs": 30906,
+      "startSample": 4222464,
+      "endSample": 4368288,
+      "startMs": 87968,
+      "endMs": 91006
+    },
+    {
+      "key": "s30.1",
+      "step": 30,
+      "spokenKo": "널 체크가 하나 빠졌다고요? 한 단계만 올려도 넉넉하죠.",
+      "sourceStartMs": 31683,
+      "sourceEndMs": 35132,
+      "startSample": 4405584,
+      "endSample": 4571136,
+      "startMs": 91783,
+      "endMs": 95232
+    },
+    {
+      "key": "s31.1",
+      "step": 31,
+      "spokenKo": "경쟁 상태의 원인을 찾으려면 좀 더 깊이 따져야 합니다.",
+      "sourceStartMs": 35986,
+      "sourceEndMs": 39789,
+      "startSample": 4612128,
+      "endSample": 4794672,
+      "startMs": 96086,
+      "endMs": 99889
+    },
+    {
+      "key": "s32.1",
+      "step": 32,
+      "spokenKo": "큐가 락 프리임을 증명하라면요? 저라면 최상위 모델에 돈을 쓰겠습니다.",
+      "sourceStartMs": 40621,
+      "sourceEndMs": 45667,
+      "startSample": 4834608,
+      "endSample": 5076816,
+      "startMs": 100721,
+      "endMs": 105767
+    },
+    {
+      "key": "s33.1",
+      "step": 33,
+      "spokenKo": "모델만 적재적소에 배치해도,",
+      "sourceStartMs": 46546,
+      "sourceEndMs": 48793,
+      "startSample": 5119008,
+      "endSample": 5226864,
+      "startMs": 106646,
+      "endMs": 108893
+    },
+    {
+      "key": "s33.2",
+      "step": 33,
+      "spokenKo": "똑같은 일을 훨씬 적은 비용으로 해냅니다.",
+      "sourceStartMs": 48871,
+      "sourceEndMs": 51390,
+      "startSample": 5230608,
+      "endSample": 5351520,
+      "startMs": 108971,
+      "endMs": 111490
+    }
+  ]
+}

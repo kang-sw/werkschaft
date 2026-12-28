@@ -71,14 +71,6 @@
     // Only a row with no box (a host not laid out yet) waits for a resize.
     return row.getClientRects && row.getClientRects().length ? 0 : null;
   }
-  // A closed log fold counts at its expanded height, so folding never pulls
-  // more history into the window. foldOpen (write) opens the batch's closed,
-  // unmeasured folds; the caller's one read phase reads fullHeight; foldShut
-  // (write) closes them before anything paints. The cache key is each closed
-  // fold's identity, membership, and system toggle; the swallowed measuring
-  // toggles never reach hydrate, aria, or rail listeners. A width change
-  // (window resize, or a history's live column resizing) bumps foldEpoch, so
-  // heights cached at another width, even on rows back in a gap, re-measure.
 
   // Only a live owner request can drain without frames. A restored operation
   // carries loaded membership for refolding, but no longer owns that request.
@@ -89,8 +81,7 @@
     return !pagePaused() && measureSpent < MEASURE_BUDGET &&
       (measureStart === null || measureNow() - measureStart < MEASURE_MS);
   }
-  // Charge actual row reads, including closed lower bounds and pending rows.
-  // Speculative insertion and disclosure never guarantee a later read.
+  // Charge actual geometry reads, including pending rows.
   function beginMeasure() {
     if (!measureAvailable()) return false;
     if (measureStart === null) {
@@ -100,39 +91,6 @@
     measureSpent++;
     return true;
   }
-  var foldEpoch = 0;
-  function foldFresh(c, k) { return !!c && c.k === k && c.e === foldEpoch; }
-  function foldKey(row) {
-    var k = '';
-    row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { k += f.getAttribute('data-key') + '/' + f.childElementCount + f.className + ';'; });
-    return k;
-  }
-  function foldOpen(rows, opened, owner) {
-    for (var i = 0; i < rows.length; i++) {
-      if (!owner && !measureAvailable()) break;
-      var row = rows[i];
-      var k = row._wbFoldKey = foldKey(row);
-      if (!k || foldFresh(row._wbFullH, k)) continue;
-      row.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasure = true; f.open = true; opened.push(f); });
-    }
-  }
-  function foldShut(opened) { opened.forEach(function (f) { f.open = false; }); }
-  function fullHeight(row) {
-    var k = row._wbFoldKey, c = row._wbFullH;
-    if (!k) return readyHeight(row);
-    if (foldFresh(c, k)) return c.h;
-    var h = readyHeight(row);
-    if (h !== null) row._wbFullH = { k: k, h: h, e: foldEpoch };
-    return h;
-  }
-  window.addEventListener('resize', function () { foldEpoch++; }, { passive: true });
-  window.addEventListener('toggle', function (e) {
-    var f = e.target;
-    if (f && f._wbMeasureCopy) { e.stopImmediatePropagation(); return; }
-    if (!f || !f._wbMeasure) return;
-    if (!f.open) e.stopImmediatePropagation();
-    if (f.open || e.newState !== 'open') f._wbMeasure = false;
-  }, true);
   // Session-scoped slice state (helpers live in stream-navigation.js).
   var historyEpoch = 0, sliceHandles = new Set(), pausedSlices = [], activeWatches = new Set();
   var lastHeights = new Map(), initialOps = null, initialSnap = null;
@@ -259,7 +217,7 @@
       while (active.length) {
         rounds++;
         active = active.filter(function (item) { return historyOpLive(item.h, item.op); });
-        var slots = MEASURE_BUDGET - measureSpent, measured = [];
+        var slots = MEASURE_BUDGET - measureSpent;
         active.forEach(function (item) {
           var op = item.op, rows = item.rows = [], owner = ownerLoad(op);
           item.pending = op.row;
@@ -274,19 +232,16 @@
           if (!owner) slots -= rows.length;
           item.deferred = !limit || (!owner && !measureAvailable());
         });
-        // Keep one read phase per round. A slow layout may leave only a
-        // prefix measured, even after we have opened the entire batch.
-        try {
-          active.forEach(function (item) { foldOpen(item.rows, measured, ownerLoad(item.op)); });
-          active.forEach(function (item) {
-            item.heights = [];
-            for (var i = 0; i < item.rows.length; i++) {
-              if (!ownerLoad(item.op) && !beginMeasure()) { item.deferred = true; break; }
-              var row = item.rows[i], height = fullHeight(row);
-              item.heights.push(height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height);
-            }
-          });
-        } finally { foldShut(measured); }
+        // Read the visible rows together. A slow layout may leave only a
+        // prefix measured, with the rest returned to the gap below.
+        active.forEach(function (item) {
+          item.heights = [];
+          for (var i = 0; i < item.rows.length; i++) {
+            if (!ownerLoad(item.op) && !beginMeasure()) { item.deferred = true; break; }
+            var row = item.rows[i], height = readyHeight(row);
+            item.heights.push(height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height);
+          }
+        });
         active = active.filter(function (item) {
           var op = item.op, used = 0, waiting = false;
           while (used < item.heights.length && op.height < WINDOW_PX) {

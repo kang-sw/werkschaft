@@ -1,0 +1,242 @@
+{
+  "chapter": "2-3",
+  "sourceSha256": "47dac8d7ceaad045521bc0e63729bc9df8fc8293ae76594eb3601b200835136d",
+  "alignmentSha256": "8f2a0e3b62371ca468f690ec07f3fd6c3101668b8fedd0fd4de28b1b9c7bbd0f",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s48.1",
+      "step": 48,
+      "spokenKo": "다만 하나는 알아 두면 좋습니다. 바로 질문이죠.",
+      "sourceStartMs": 0,
+      "sourceEndMs": 3544,
+      "startSample": 8332800,
+      "endSample": 8502912,
+      "startMs": 173600,
+      "endMs": 177144
+    },
+    {
+      "key": "s49.1",
+      "step": 49,
+      "spokenKo": "중요한 건 여러분 머릿속 의도를 오해 없이 전하는 일이니까요.",
+      "sourceStartMs": 4348,
+      "sourceEndMs": 8661,
+      "startSample": 8541504,
+      "endSample": 8748528,
+      "startMs": 177948,
+      "endMs": 182261
+    },
+    {
+      "key": "s49.2",
+      "step": 49,
+      "spokenKo": "카드는 딱 세 종류, 그리고 마지막 확인 하나입니다.",
+      "sourceStartMs": 9362,
+      "sourceEndMs": 13047,
+      "startSample": 8782176,
+      "endSample": 8959056,
+      "startMs": 182962,
+      "endMs": 186647
+    },
+    {
+      "key": "s50.1",
+      "step": 50,
+      "spokenKo": "‘사과는 과일로 분류하겠습니다.’ 이렇게 뻔한 사실은 기록만 합니다.",
+      "sourceStartMs": 14133,
+      "sourceEndMs": 18599,
+      "startSample": 9011184,
+      "endSample": 9225552,
+      "startMs": 187733,
+      "endMs": 192199
+    },
+    {
+      "key": "s51.1",
+      "step": 51,
+      "spokenKo": "금요일까지 나무 백 그루요?",
+      "sourceStartMs": 19582,
+      "sourceEndMs": 21250,
+      "startSample": 9272736,
+      "endSample": 9352800,
+      "startMs": 193182,
+      "endMs": 194850
+    },
+    {
+      "key": "s51.2",
+      "step": 51,
+      "spokenKo": "리드가 도끼 대신 전기톱을 고르고 이유를 남깁니다.",
+      "sourceStartMs": 21941,
+      "sourceEndMs": 25351,
+      "startSample": 9385968,
+      "endSample": 9549648,
+      "startMs": 195541,
+      "endMs": 198951
+    },
+    {
+      "key": "s52.1",
+      "step": 52,
+      "spokenKo": "파르페엔 딸기일까요, 바나나일까요?",
+      "sourceStartMs": 26590,
+      "sourceEndMs": 28832,
+      "startSample": 9609120,
+      "endSample": 9716736,
+      "startMs": 200190,
+      "endMs": 202432
+    },
+    {
+      "key": "s52.2",
+      "step": 52,
+      "spokenKo": "리드는 이유를 들어 딸기를 추천하고, 답을 기다립니다.",
+      "sourceStartMs": 29738,
+      "sourceEndMs": 33180,
+      "startSample": 9760224,
+      "endSample": 9925440,
+      "startMs": 203338,
+      "endMs": 206780
+    },
+    {
+      "key": "s53.1",
+      "step": 53,
+      "spokenKo": "취향과 우선순위는 여러분 몫이죠.",
+      "sourceStartMs": 34120,
+      "sourceEndMs": 36377,
+      "startSample": 9970560,
+      "endSample": 10078896,
+      "startMs": 207720,
+      "endMs": 209977
+    },
+    {
+      "key": "s53.2",
+      "step": 53,
+      "spokenKo": "오늘은 바나나로 가 봅시다.",
+      "sourceStartMs": 37088,
+      "sourceEndMs": 38659,
+      "startSample": 10113024,
+      "endSample": 10188432,
+      "startMs": 210688,
+      "endMs": 212259
+    },
+    {
+      "key": "s54.1",
+      "step": 54,
+      "spokenKo": "일이 끝나면 마지막 확인 카드가 옵니다.",
+      "sourceStartMs": 39701,
+      "sourceEndMs": 42134,
+      "startSample": 10238448,
+      "endSample": 10355232,
+      "startMs": 213301,
+      "endMs": 215734
+    },
+    {
+      "key": "s54.2",
+      "step": 54,
+      "spokenKo": "‘바나나 올린 파르페, 잘 받으셨나요?’",
+      "sourceStartMs": 42965,
+      "sourceEndMs": 45214,
+      "startSample": 10395120,
+      "endSample": 10503072,
+      "startMs": 216565,
+      "endMs": 218814
+    },
+    {
+      "key": "s55.1",
+      "step": 55,
+      "spokenKo": "주문대로 나왔는지 여러분이 확인해야 비로소 끝납니다.",
+      "sourceStartMs": 46055,
+      "sourceEndMs": 49308,
+      "startSample": 10543440,
+      "endSample": 10699584,
+      "startMs": 219655,
+      "endMs": 222908
+    },
+    {
+      "key": "s56.1",
+      "step": 56,
+      "spokenKo": "좋아요, 질문엔 다 답했습니다.",
+      "sourceStartMs": 50559,
+      "sourceEndMs": 52602,
+      "startSample": 10759632,
+      "endSample": 10857696,
+      "startMs": 224159,
+      "endMs": 226202
+    },
+    {
+      "key": "s56.2",
+      "step": 56,
+      "spokenKo": "그사이에도 리드는 계속 일했고요.",
+      "sourceStartMs": 53318,
+      "sourceEndMs": 55478,
+      "startSample": 10892064,
+      "endSample": 10995744,
+      "startMs": 226918,
+      "endMs": 229078
+    },
+    {
+      "key": "s57.1",
+      "step": 57,
+      "spokenKo": "어, 그런데 아까 그 답이 어디 있었죠?",
+      "sourceStartMs": 56204,
+      "sourceEndMs": 58524,
+      "startSample": 11030592,
+      "endSample": 11141952,
+      "startMs": 229804,
+      "endMs": 232124
+    },
+    {
+      "key": "s57.2",
+      "step": 57,
+      "spokenKo": "로그 팔백 줄을 오르내리다 보면 금방 지칩니다.",
+      "sourceStartMs": 59329,
+      "sourceEndMs": 62790,
+      "startSample": 11180592,
+      "endSample": 11346720,
+      "startMs": 232929,
+      "endMs": 236390
+    },
+    {
+      "key": "s58.1",
+      "step": 58,
+      "spokenKo": "그래서 라이브 화이트보드가 있습니다.",
+      "sourceStartMs": 63422,
+      "sourceEndMs": 65786,
+      "startSample": 11377056,
+      "endSample": 11490528,
+      "startMs": 237022,
+      "endMs": 239386
+    },
+    {
+      "key": "s58.2",
+      "step": 58,
+      "spokenKo": "답할 질문과 합의한 결정이 주제별로 모이고,",
+      "sourceStartMs": 66592,
+      "sourceEndMs": 69797,
+      "startSample": 11529216,
+      "endSample": 11683056,
+      "startMs": 240192,
+      "endMs": 243397
+    },
+    {
+      "key": "s58.3",
+      "step": 58,
+      "spokenKo": "바로 옆에 요약이 붙습니다.",
+      "sourceStartMs": 70199,
+      "sourceEndMs": 71818,
+      "startSample": 11702352,
+      "endSample": 11780064,
+      "startMs": 243799,
+      "endMs": 245418
+    },
+    {
+      "key": "s59.1",
+      "step": 59,
+      "spokenKo": "스크롤 없이 한눈에 보고 답하면, 리드는 곧바로 일을 이어 갑니다.",
+      "sourceStartMs": 72413,
+      "sourceEndMs": 76680,
+      "startSample": 11808624,
+      "endSample": 12013440,
+      "startMs": 246013,
+      "endMs": 250280
+    }
+  ]
+}

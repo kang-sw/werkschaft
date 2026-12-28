@@ -561,11 +561,12 @@ list*)
     example/internal/wstrackerhost \\
     example/internal/wsdoc \\
     example/internal/wsfuture \\
-    example/internal/wsindex
+    example/internal/wsindex \\
+    example/internal/wsreview
   exit 0
   ;;
 *"-list ."*)
-  printf 'Test1\\nTest2\\nTest3\\nTest4\\nTest5\\nTest6\\n'
+  printf 'Test1\\nTest2\\nTest3\\nTest4\\nTest5\\nTest6\\nTest7\\nTest8\\n'
   exit 0
   ;;
 test*)
@@ -585,13 +586,14 @@ exit 2
         self.assertTrue(verify_lines[0].startswith("OK: full:"))
         self.assertTrue(verify_lines[1].startswith("OK: lite:"))
         for line in verify_lines:
-            self.assertIn("rest[1,1,1]", line)
-            self.assertIn("rest/3 and legacy rest/2 package partitions", line)
-            self.assertIn("wsagent/5", line)
+            self.assertIn("rest[1,1,1,1]", line)
+            self.assertIn("rest/4, rest/3 and legacy rest/2 package partitions", line)
+            for shards in ("mcp/8", "wsdashboard/3+6", "ws-mcp/3", "wsagent/7"):
+                self.assertIn(shards, line)
 
         list_out = self.run_raw(["all", "-list", "."], go_script)
         self.assertEqual(list_out.returncode, 0, list_out.stdout + list_out.stderr)
-        self.assertEqual(list_out.stdout.strip(), "Test1\nTest2\nTest3\nTest4\nTest5\nTest6")
+        self.assertEqual(list_out.stdout.strip(), "\n".join(f"Test{i}" for i in range(1, 9)))
         self.assertNotIn("log_dir=", list_out.stdout)
         self.assertNotIn("[ci-test-shard]", list_out.stdout)
 
@@ -605,16 +607,27 @@ list*)
     example/internal/wsdashboard \\
     example/internal/wsledger \\
     example/internal/wstrackerhost \\
+    example/internal/execjob \\
+    example/internal/holderhub \\
     example/internal/wsauditstore \\
     example/internal/wsdoc \\
+    example/internal/wsext \\
     example/internal/wsfuture \\
     example/internal/wsgit \\
     example/internal/wsholdergo \\
+    example/internal/wsi18n \\
     example/internal/wsindex \\
     example/internal/wsledger/child \\
     example/internal/wslive \\
+    example/internal/wslock \\
+    example/internal/wslockhistory \\
+    example/internal/wsmeta \\
+    example/internal/wsrationale \\
+    example/internal/wsrationalecache \\
     example/internal/wsremote \\
+    example/internal/wsremoterelay \\
     example/internal/wsreview \\
+    example/internal/wsrsrc \\
     example/internal/wstracker \\
     example/internal/wswhiteboard
   exit 0
@@ -633,27 +646,31 @@ exit 2
             return sorted({line[len("arg:"):] for line in out.stdout.splitlines()
                            if line.startswith("arg:example/")})
 
-        for bucket, want in {
-            0: ["example/internal/wsholdergo", "example/internal/wswhiteboard",
-                "example/internal/wsfuture"],
-            1: ["example/internal/wsdoc", "example/internal/wsgit",
-                "example/internal/wsremote", "example/internal/wsreview",
-                "example/internal/wsledger/child"],
-            2: ["example/internal/wsauditstore", "example/internal/wsindex",
-                "example/internal/wstracker", "example/internal/wslive"],
-        }.items():
-            self.assertEqual(selected("rest", str(bucket), "3"), sorted(want))
-
-        for bucket, want in {
-            0: ["example/internal/wsauditstore", "example/internal/wsindex",
-                "example/internal/wsgit", "example/internal/wslive",
-                "example/internal/wsdoc", "example/internal/wsledger/child"],
-            1: ["example/internal/wswhiteboard", "example/internal/wsremote",
-                "example/internal/wsreview", "example/internal/wsholdergo",
-                "example/internal/wsfuture", "example/internal/wstracker"],
-        }.items():
-            self.assertEqual(selected("rest", str(bucket), "2"), sorted(want))
-        self.assertEqual(selected("rest", "2", "4"), ["example/internal/wsledger/child"])
+        # Pinned packages first, then the unpinned ones, which follow the
+        # sorted round robin. All 20 pins of the 3-way and 4-way maps appear.
+        for buckets in (
+            ("wsauditstore wsgit wsindex wslive"
+             " execjob wsdoc wsfuture wsledger/child wslockhistory wsrationale wsremoterelay wstracker",
+             "wsholdergo wsremote wsreview wswhiteboard"
+             " holderhub wsext wsi18n wslock wsmeta wsrationalecache wsrsrc"),
+            ("holderhub wsholdergo wsi18n wsmeta wsrationalecache wswhiteboard"
+             " wsfuture",
+             "wsdoc wsgit wslock wslockhistory wsrationale wsremote wsreview"
+             " wsledger/child",
+             "execjob wsauditstore wsext wsindex wsremoterelay wsrsrc wstracker"
+             " wslive"),
+            ("wsext wsholdergo wsmeta wswhiteboard"
+             " wsfuture",
+             "wslock wsremoterelay wsreview wsrsrc wstracker"
+             " wsledger/child",
+             "holderhub wsauditstore wsdoc wslockhistory wsrationalecache wsremote"
+             " wslive",
+             "execjob wsgit wsi18n wsindex wsrationale"),
+        ):
+            for index, want in enumerate(buckets):
+                with self.subTest(count=len(buckets), index=index):
+                    self.assertEqual(selected("rest", str(index), str(len(buckets))),
+                                     sorted(f"example/internal/{name}" for name in want.split()))
 
     def test_playwright_skip_ci_opt_in(self):
         body = (
@@ -1481,8 +1498,8 @@ exec sleep 120''')
                 self.assertCode(out, code)
                 self.assertNotIn("browser skips:", out.stderr)
         self.fake("go", '''case "$*" in
-  list*) printf 'example/%s\\n' cmd/ws-mcp internal/{mcp,wsagent,wsdashboard,wsdoc,wsfuture,wsindex,wsledger,wstrackerhost} ;;
-  *) printf 'Test%s\\n' 1 2 3 4 5 6 ;;
+  list*) printf 'example/%s\\n' cmd/ws-mcp internal/{mcp,wsagent,wsdashboard,wsdoc,wsfuture,wsindex,wsledger,wsreview,wstrackerhost} ;;
+  *) printf 'Test%s\\n' 1 2 3 4 5 6 7 8 ;;
 esac
 ''')
         out = self.shard("verify")

@@ -123,6 +123,8 @@ const [base, updates] = process.argv.slice(2);
       // system focus, because a truly hidden tab or minimized window never does. Headless Chromium
       // always reports focus, so the stand-in for a real hide must drop focus along with visibility.
       document.hasFocus = () => !window.testHidden;
+      // A real window hide also blurs the window; rail.js clearWindowFocus listens for window blur.
+      window.dispatchEvent(new Event('blur'));
     });
     let finalAt;
     for (const query of ['?idle=1', '', '?idle=1']) {

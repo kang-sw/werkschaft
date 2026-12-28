@@ -265,6 +265,12 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
     else pointer = null;
   }
 
+  function syncDpr() {
+    const ratio = win.devicePixelRatio || 1;
+    if (ratio === sent.dpr) return;
+    const { width = 0, height = 0 } = presentation;
+    if (post({ type: 'resize', width, height, dpr: ratio })) sent.dpr = ratio;
+  }
   function syncPresentation() {
     if (!presentationSet) return;
     const previous = sent.presentation;
@@ -272,17 +278,15 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
     // hidden state must reach it. Withhold later edits until the last gate opens.
     const initialSuspend = !previous && !visible(presentation);
     if (!initialSuspend && (!active || hidden)) return;
-    if (previous && !visible(previous) && !visible(presentation)) return;
-    // Size travels with presentation. Only a DPR change needs a separate wake,
-    // and must precede the presentation that can trigger a static draw.
-    if (visible(presentation) && dpr !== sent.dpr) {
-      const { width = 0, height = 0 } = presentation;
-      if (post({ type: 'resize', width, height, dpr })) sent.dpr = dpr;
-    }
-    if (previous && presentation.visible === previous.visible && presentation.paused === previous.paused &&
-        presentation.width === previous.width && presentation.height === previous.height &&
-        presentation.theme === previous.theme && presentation.dragging === previous.dragging) return;
-    if (post({ type: 'presentation', presentation })) sent.presentation = presentation;
+    if (previous && !previous.visible && !presentation.visible) return;
+    // A DPR wake must precede a reduced-motion draw, but follow a pause so
+    // an old live presentation cannot draw before the explicit still request.
+    if (visible(presentation)) syncDpr();
+    const changed = !previous || presentation.visible !== previous.visible || presentation.paused !== previous.paused ||
+      presentation.width !== previous.width || presentation.height !== previous.height ||
+      presentation.theme !== previous.theme || presentation.dragging !== previous.dragging;
+    if (changed && post({ type: 'presentation', presentation })) sent.presentation = presentation;
+    if (presentation.visible && presentation.paused && active && !hidden) syncDpr();
   }
   function syncState(reason: string) {
     if (mode === 'worker') {
@@ -382,6 +386,12 @@ export function mountSceneryWorkerProxy(options: HostOptions, deps: SceneryWorke
       presentation = { ...presentation, ...value }; presentationSet = true;
       inner?.setPresentation(value);
       syncState('presentation');
+    },
+    repaintStill() {
+      if (mode === 'disposed' || !active || hidden || doc.hidden || !presentation.visible || !presentation.paused) return;
+      if (mode === 'main') { inner?.repaintStill(); return; }
+      syncDpr();
+      post({ type: 'repaint-still' });
     },
     setPointer(nx, ny) {
       if (mode === 'disposed') return;

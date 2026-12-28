@@ -179,7 +179,11 @@
     var b = fold.querySelector(':scope > .wb-ftools > .wb-fsys');
     if (!b) return;
     b.setAttribute('aria-expanded', on ? 'true' : 'false');
-    var label = on ? t("js.wb.fold.system.hide") : t("js.wb.fold.system", fold.querySelectorAll(':scope > .wb-entry.system').length);
+    var count = fold.getAttribute('data-stub') === '1' ? +fold.getAttribute('data-count') - +fold.getAttribute('data-log-count') :
+      Array.from(fold.querySelectorAll(':scope > .wb-entry.system')).filter(function (n) {
+        return !/^ask:/.test(n.getAttribute('data-entry'));
+      }).length;
+    var label = on ? t("js.wb.fold.system.hide") : t("js.wb.fold.system", count);
     if (label) b.textContent = label;
   }
   function folds(h) { return Array.from(h.querySelectorAll('.history-live details.wb-lfold')); }

@@ -2,10 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
-	"io"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,39 +80,6 @@ func (f *curlApprovalE2E) grant(t *testing.T, ids ...string) {
 	if _, err := f.runner.SetCurlSlotGrants(f.lead.id, ids); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// owner calls one of the isolated daemon's owner routes and returns its body.
-func (f *curlApprovalE2E) owner(t *testing.T, method, route string, body, out any) string {
-	t.Helper()
-	var payload io.Reader
-	if body != nil {
-		payload = strings.NewReader(curlE2EJSON(t, body))
-	}
-	req := httptest.NewRequest(method, "http://127.0.0.1/api/http-auth/"+route, payload)
-	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://127.0.0.1")
-	req.AddCookie(dashboardCookieForTest(t, f.daemon))
-	rec := httptest.NewRecorder()
-	f.daemon.Handler().ServeHTTP(rec, req)
-	text := rec.Body.String()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("%s: status %d: %s", route, rec.Code, text)
-	}
-	if out != nil {
-		if err := json.Unmarshal([]byte(text), out); err != nil {
-			t.Fatalf("%s: %v: %s", route, err, text)
-		}
-	}
-	return text
-}
-
-func (f *curlApprovalE2E) nonce(t *testing.T, route string, body any) string {
-	t.Helper()
-	var out struct{ Nonce string }
-	f.owner(t, http.MethodPost, route, body, &out)
-	return out.Nonce
 }
 
 func (f *curlApprovalE2E) delegate(t *testing.T, slotID string, on bool) {
@@ -338,21 +303,27 @@ func TestCurlApprovalOwnerQueue(t *testing.T) {
 	})
 }
 
-// The linked provider slot is shared, yet a subagent needs an approval for it
-// as well, and only the owner can hand that decision to the lead.
+// A linked slot asks for approvals like any explicit one: the lead decides only
+// once the owner both delegated the slot and granted it to the lead.
 func TestCurlApprovalLinkedProviderSlot(t *testing.T) {
 	f := newCurlApprovalE2E(t)
-	args := map[string]any{"domain": "openrouter", "path": "/api/v1/models"}
+	slot := f.linkOpenRouter(t)
 	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		f.grant(t)
+		f.delegate(t, slot.ID, false)
 		child := f.writer(t)
-		id := f.pending(t, child, via, args, true)
-		if cards, _ := f.queue(t); cards[id].Scope != wshttpauth.LinkedOpenRouterID {
-			t.Fatalf("card: %+v", cards[id])
+		for _, args := range curlE2EOpenRouterForms() {
+			id := f.pending(t, child, via, args, true)
+			if cards, _ := f.queue(t); cards[id].Scope != slot.ID {
+				t.Fatalf("card: %+v", cards[id])
+			}
+			f.ownerDecides(t, child, id, false)
 		}
-		f.ownerDecides(t, child, id, false)
-		f.delegate(t, wshttpauth.LinkedOpenRouterID, true)
+		args := curlE2EOpenRouterForms()[0]
+		f.delegate(t, slot.ID, true)
+		f.ownerDecides(t, child, f.pending(t, child, via, args, true), false)
+		f.grant(t, slot.ID)
 		f.leadDecides(t, via, child, f.pending(t, child, via, args, false), false)
-		f.delegate(t, wshttpauth.LinkedOpenRouterID, false)
 	})
 }
 

@@ -168,8 +168,8 @@ func TestWerkCompactionOverflowDeadlineStopsEveryStage(t *testing.T) {
 
 func TestWerkCompactionOverflowOffLoopSnapshot(t *testing.T) {
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("settled")}}
-	h, _, _ := werkHarness(t, model)
-	installWerkSummary(t, h.runner, werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) { return "", overflowFixtureError() }})
+	pool := werkSummaryPool{run: func(context.Context, EphemeralRequest) (string, error) { return "", overflowFixtureError() }}
+	h, _, _ := werkHarness(t, model, func(r *Runner) { installWerkSummary(t, r, pool) })
 	id := spawnWerk(t, h, "read-only")
 	if _, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t))); err != nil {
 		t.Fatal(err)
@@ -203,12 +203,11 @@ func TestWerkCompactionOverflowLandsOnDeterministicFallback(t *testing.T) {
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 		werkMessage("original answer"),
 	}}
-	h, _, _ := werkHarness(t, model)
 	pool := werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
 		pooled = append(pooled, req)
 		return "", overflowFixtureError()
 	}}
-	installWerkSummary(t, h.runner, pool)
+	h, _, _ := werkHarness(t, model, func(r *Runner) { installWerkSummary(t, r, pool) })
 	id := spawnWerk(t, h, "read-only")
 	if _, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t))); err != nil {
 		t.Fatal(err)

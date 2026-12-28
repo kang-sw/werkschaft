@@ -3,7 +3,7 @@
 // Behavior tests for Settings -> HTTP Auth Store
 // (assets/dashboard-settings-http-auth.js with the classic model
 // frontend/src/http-auth-requests-model.ts): filter counts and search, the
-// read-only linked OpenRouter row, trusted-only modal opens, the inline
+// linked OpenRouter row, trusted-only modal opens, the inline
 // 1.5s hold-confirm delete strip (trusted gesture, DOM exclusion, single-use
 // nonce then delete), failure reporting, refresh on ws:http-auth-changed, and
 // the per-slot approval delegation switch.
@@ -26,13 +26,15 @@ function slots() {
   return [
     { id: 's-gh', slot: 'default', target_url: 'https://api.github.com', git_host: 'github.com', visibility: 'default-shared', auth_method: 'oauth2_device', scopes: ['repo'], expires_at: '2026-12-26T00:30:00Z' },
     { id: 's-int', slot: 'ci', alias: 'jenkins', target_url: 'http://10.0.0.5:8080/api', allow_http_plaintext: true, visibility: 'explicit-grant', auth_method: 'header', field: 'X-Token', prefix: '' },
-    { id: 'provider:openrouter', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },
+    { id: 'slt_or', slot: 'openrouter', target_url: 'https://openrouter.ai/', visibility: 'explicit-grant', auth_method: 'bearer', linked_provider: 'openrouter' },
   ];
 }
 
 function harness(routes, extra) {
   const doc = makeDoc();
   const win = makeWin();
+  win.CustomEvent = CustomEvent;
+  win.dispatchEvent = event => win.emit(event.type, event.detail);
   win.WsHTTPAuthModal = Modal;
   win.document = doc;
   win.WsInfoTip = require('../../../frontend/src/lib/info-tooltip.ts').infoTip;
@@ -101,11 +103,11 @@ test('lists slots with filter counts, search, and row metadata', async () => {
   h.panel.open();
   await waitUntil('slots rendered', () => rows(h).length === 3);
   const n = (f) => h.q('[data-hs-filter="' + f + '"]').querySelector('.hs-n').textContent;
-  assert.deepEqual(['all', 'shared', 'explicit', 'oauth'].map(n), ['3', '2', '1', '1']);
+  assert.deepEqual(['all', 'shared', 'explicit', 'oauth'].map(n), ['3', '1', '2', '1']);
   assert.equal(h.q('[data-hs-filter="all"]').getAttribute('aria-checked'), 'true');
 
   click(h.q('[data-hs-filter="explicit"]'), false);
-  assert.deepEqual(rows(h), ['s-int']);
+  assert.deepEqual(rows(h), ['s-int', 'slt_or']);
   assert.equal(h.q('[data-hs-filter="explicit"]').getAttribute('aria-checked'), 'true');
   const row = h.q('[data-slot-id="s-int"]');
   assert.match(row.textContent, /http:\/\/10\.0\.0\.5:8080\/api/);
@@ -152,19 +154,47 @@ test('rows show the full target, the API host, and slots that share a scope', as
   for (const id of ['c', 'd']) assert.equal(row(id).querySelector('[data-hs-same]'), null, 'sibling paths do not share a scope');
 });
 
-test('linked OpenRouter row is read-only and links to Account', async () => {
-  const h = harness({ 'GET /slots': { data: { slots: slots() } } });
+test('linked OpenRouter offers Edit and trusted Account jumps, refreshing only the missing-key badge', async () => {
+  const h = harness({ 'GET /slots': [true, false].map(linked_key_configured => ({ data: { slots: slots(), linked_key_configured } })) });
   h.panel.open();
-  await waitUntil('slots rendered', () => rows(h).length === 3);
-  const row = h.q('[data-slot-id="provider:openrouter"]');
-  assert.ok(row.hasAttribute('data-linked'));
-  for (const k of ['edit', 'rotate', 'delete']) assert.equal(h.key(k + ':provider:openrouter').disabled, true, k + ' disabled');
-  assert.match(row.textContent, /Linked · no copy/);
-  const link = row.querySelector('[data-hs-account]');
-  assert.ok(link);
-  link.fire('click', ev(true));
-  assert.deepEqual(h.sections, [['account', 'pi']]);
-  assert.equal(h.opened.length, 0);
+  const row = () => h.q('[data-slot-id="slt_or"]');
+  await waitUntil('link rendered', () => !!row());
+  assert.ok(row().hasAttribute('data-linked'));
+  const linked = EN['js.http_auth.store.badge.linked'];
+  const missing = EN['js.http_auth.store.badge.linked_key_missing'];
+  assert.ok(row().textContent.includes(linked));
+  assert.ok(!row().textContent.includes(missing));
+  for (const target of [h.key('rotate:slt_or'), row().querySelector('[data-hs-account]')]) {
+    click(target, false);
+    click(target);
+  }
+  assert.deepEqual(h.sections, [['account', 'openrouter'], ['account', 'openrouter']]);
+  click(h.key('edit:slt_or'));
+  assert.deepEqual(h.opened, [{ slot_id: 'slt_or', entry: 'settings' }]);
+  h.panel.refresh();
+  await waitUntil('missing key shown', () => row().textContent.includes(missing));
+  assert.ok(row().textContent.includes(linked));
+  assert.equal(h.key('delete:slt_or').disabled, false);
+});
+
+test('deleting a link announces the removed slot and reloads the visible list once', async () => {
+  const h = harness({
+    'GET /slots': [slots(), slots().slice(0, 2)].map(list => ({ data: { slots: list, linked_key_configured: true } })),
+    'POST /registrations': { data: { nonce: 'unlink' } },
+    'POST /delete': { data: { ok: true } },
+  });
+  const changes = [];
+  h.win.addEventListener('ws:http-auth-changed', e => changes.push(e.detail));
+  h.panel.open();
+  await waitUntil('link rendered', () => rows(h).includes('slt_or'));
+  click(h.key('delete:slt_or'));
+  const { node, opts } = h.lastHold();
+  node.fire('pointerdown', ev(true));
+  opts.onConfirm(node, true);
+  await waitUntil('link removed', () => rows(h).length === 2);
+  assert.equal(h.count('GET', '/slots'), 2);
+  assert.deepEqual(h.calls.find(c => c.path === '/delete').body, { slot_id: 'slt_or', nonce: 'unlink' });
+  assert.deepEqual(changes.map(d => [d.action, d.slot.id, d.slot.linked_provider]), [['deleted', 'slt_or', 'openrouter']]);
 });
 
 test('modal opens only from trusted clicks with the right options', async () => {
@@ -249,7 +279,7 @@ test('cancel closes the strip and a failed delete reports inline', async () => {
   assert.equal(err.getAttribute('role'), 'alert');
   assert.match(err.textContent, /^Delete failed: /);
   assert.equal(h.key('hold:s-gh').disabled, false, 'hold re-enabled for a retry');
-  assert.deepEqual(rows(h), ['s-gh', 's-int', 'provider:openrouter']);
+  assert.deepEqual(rows(h), ['s-gh', 's-int', 'slt_or']);
 });
 
 test('reloads on ws:http-auth-changed only while open and highlights the saved slot', async () => {
@@ -295,7 +325,7 @@ async function openPanel(h) {
   assert.equal(rows(h).length, 3);
 }
 
-const ALL_OFF = () => ({ 's-gh': { delegable: false }, 's-int': { delegable: false }, 'provider:openrouter': { delegable: false } });
+const ALL_OFF = () => ({ 's-gh': { delegable: false }, 's-int': { delegable: false }, 'slt_or': { delegable: false } });
 const posted = (h) => h.calls.filter((c) => c.method === 'POST');
 
 test('a daemon without delegation metadata shows no switches', async () => {
@@ -307,24 +337,24 @@ test('a daemon without delegation metadata shows no switches', async () => {
 });
 
 test('linked and stored slots show their own switch state and fail closed without one', async () => {
-  const d = delegationDaemon({ 's-gh': { delegable: true }, 'provider:openrouter': { delegable: true, unavailable: true } });
+  const d = delegationDaemon({ 's-gh': { delegable: true }, 'slt_or': { delegable: true, unavailable: true } });
   const h = d.h;
   await openPanel(h);
   assert.equal(switches(h).length, 3);
   const state = (id) => [delegate(h, id).getAttribute('role'), delegate(h, id).getAttribute('aria-checked'), delegate(h, id).disabled];
   assert.deepEqual(state('s-gh'), ['switch', 'true', false]);
   assert.deepEqual(state('s-int'), ['switch', 'false', true], 'a missing entry is unavailable');
-  assert.deepEqual(state('provider:openrouter'), ['switch', 'false', true]);
+  assert.deepEqual(state('slt_or'), ['switch', 'false', true]);
   for (const wrap of h.root.querySelectorAll('.hs-delegation')) assert.equal(wrap.getAttribute('data-ws-dom-exclude'), '1');
   assert.equal(h.root.querySelectorAll('.hs-delegation').length, 3);
   delegate(h, 's-int').fire('click', ev(true));
-  delegate(h, 'provider:openrouter').fire('click', ev(true));
+  delegate(h, 'slt_or').fire('click', ev(true));
   delegate(h, 's-gh').fire('click', ev(false));
   assert.equal(posted(h).length, 0);
 });
 
 test('a trusted toggle posts nonce then setting and shows only what the daemon reads back', async () => {
-  for (const [id, from] of [['s-int', false], ['provider:openrouter', false], ['s-gh', true]]) {
+  for (const [id, from] of [['s-int', false], ['slt_or', false], ['s-gh', true]]) {
     let release;
     const initial = ALL_OFF();
     initial[id] = { delegable: from };

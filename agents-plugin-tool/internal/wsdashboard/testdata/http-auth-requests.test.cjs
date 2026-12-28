@@ -213,7 +213,8 @@ test('cards show the request age and the known harness, and age in place', async
 });
 
 test('Review opens the shared modal for the request only on trusted clicks; Later closes', async () => {
-  const h = harness({ 'GET /requests': { data: { requests: [req('a')] } } });
+  const request = req('a', { domain: 'openrouter.ai' }, { target_url: 'https://openrouter.ai/', slot: 'openrouter', alias: 'openrouter' });
+  const h = harness({ 'GET /requests': { data: { requests: [request] } } });
   await h.ctrl.start();
   h.ctrl.openQueue();
   await waitUntil('card drawn', () => cards(h).length === 1);

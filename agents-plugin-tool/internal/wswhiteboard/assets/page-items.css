@@ -297,7 +297,9 @@ button.closed-more { display: flex; margin: 0 auto 16px; }
 .wb-asks :is(.arow, .ckrow)[id^="item-"] .item-body:empty { padding: 0; }
 
 /* Open rows place the box over the first line and float the controls. */
-.wb-asks :is(.arow, .ckrow)[id^="item-"] { display: flow-root; position: relative; padding-right: 0; }
+/* Site trap: isolate the z-index:2 checkbox/actions below the sticky .tophead
+   (z-index:2); overlays mount outside the row. */
+.wb-asks :is(.arow, .ckrow)[id^="item-"] { display: flow-root; position: relative; z-index: 0; padding-right: 0; }
 .wb-asks :is(.arow, .ckrow)[id^="item-"] > label::before { display: none; }
 .wb-asks :is(.arow, .ckrow)[id^="item-"] > label > input { position: absolute; z-index: 2; top: 8px; left: 10px; margin: 0; }
 .wb-asks :is(.arow, .ckrow)[id^="item-"] .atext > .head { display: block; padding: 4px 8px 4px 32px; line-height: 22px; }

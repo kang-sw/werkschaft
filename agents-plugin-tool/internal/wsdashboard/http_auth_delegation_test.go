@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -146,6 +147,27 @@ func (f *httpAuthDelegationFixture) slot(t *testing.T, name string) wshttpauth.S
 		"profile": httpAuthRouteProfile(name, "https://"+name+".example.test/v1"), "secret": map[string]string{"value": f.secret(t)}}).Slot
 }
 
+// link creates one linked slot at path through the owner's form.
+func (f *httpAuthDelegationFixture) link(t *testing.T, name, path string) wshttpauth.Slot {
+	t.Helper()
+	profile := httpAuthRouteProfile(name, "https://openrouter.ai"+path)
+	profile.Alias = name
+	return f.save(t, map[string]any{"nonce": f.register(t, "", "").Nonce, "profile": profile, "linked_provider": "openrouter"}).Slot
+}
+
+// editLink saves slot, a stored linked slot.
+func (f *httpAuthDelegationFixture) editLink(t *testing.T, slot wshttpauth.Slot) {
+	t.Helper()
+	f.save(t, map[string]any{"nonce": f.register(t, "", slot.ID).Nonce, "slot_id": slot.ID, "profile": slot})
+}
+
+func (f *httpAuthDelegationFixture) remove(t *testing.T, slotID string) {
+	t.Helper()
+	if status, out := f.call(t, http.MethodPost, "delete", map[string]string{"slot_id": slotID, "nonce": f.register(t, "", slotID).Nonce}); status != http.StatusOK {
+		t.Fatalf("delete %s: %d %s", slotID, status, httpAuthRouteCode(out))
+	}
+}
+
 func (f *httpAuthRouteFixture) mint(t *testing.T, sub string, body any) string {
 	t.Helper()
 	status, out := f.call(t, http.MethodPost, sub, body)
@@ -202,7 +224,8 @@ const (
 func TestHTTPAuthDelegationDefaultsToggleAndNonces(t *testing.T) {
 	f := newHTTPAuthDelegationFixture(t)
 	a, b := f.slot(t, "alpha"), f.slot(t, "beta")
-	linked := wshttpauth.LinkedOpenRouterID
+	link := f.link(t, "openrouter", "/")
+	linked := link.ID
 	f.requireDelegation(t, map[string]string{linked: httpAuthDelegableOff, a.ID: httpAuthDelegableOff, b.ID: httpAuthDelegableOff})
 	if got := f.owner.ended(); len(got) != 0 {
 		t.Fatalf("creating slots ended approvals: %v", got)
@@ -244,22 +267,24 @@ func TestHTTPAuthDelegationDefaultsToggleAndNonces(t *testing.T) {
 	f.requireDelegation(t, map[string]string{linked: httpAuthDelegableOn, a.ID: httpAuthDelegableOn, b.ID: httpAuthDelegableOff})
 
 	// A nonce covers the slot and the setting the owner saw.
-	stale := map[string]func(){
-		"setting": func() { f.delegate(t, a.ID, false); f.delegate(t, a.ID, true) },
-		"slot": func() {
+	stale := map[string]struct {
+		id     string
+		change func()
+	}{
+		"setting": {a.ID, func() { f.delegate(t, a.ID, false); f.delegate(t, a.ID, true) }},
+		"slot": {a.ID, func() {
 			f.save(t, map[string]any{"nonce": f.register(t, "", a.ID).Nonce, "slot_id": a.ID, "profile": a, "secret": map[string]string{"value": f.secret(t)}})
-		},
+		}},
+		"linked slot": {linked, func() { link.TargetURL = "https://openrouter.ai/api"; f.editLink(t, link) }},
+		"linked key":  {linked, func() { f.source.key.Add(1) }},
 	}
-	for name, change := range stale {
-		nonce := f.delegationNonce(t, a.ID)
-		change()
-		if status, out := f.call(t, http.MethodPost, "delegation", set(a.ID, nonce)); status != http.StatusConflict || httpAuthRouteCode(out) != "stale" {
+	for name, tc := range stale {
+		nonce := f.delegationNonce(t, tc.id)
+		tc.change()
+		if status, out := f.call(t, http.MethodPost, "delegation", set(tc.id, nonce)); status != http.StatusConflict || httpAuthRouteCode(out) != "stale" {
 			t.Fatalf("nonce after a %s change: %d %s", name, status, httpAuthRouteCode(out))
 		}
 	}
-	nonce := f.delegationNonce(t, linked)
-	f.source.key.Add(1)
-	f.expectError(t, "delegation", set(linked, nonce), http.StatusConflict, "stale")
 }
 
 // The owner's writes answer only the dashboard page on this machine, and a
@@ -338,9 +363,7 @@ func TestHTTPAuthDelegationOwnerWritesEndApprovals(t *testing.T) {
 	}
 
 	last := a.policy(slot.ID)
-	if status, _ := f.call(t, http.MethodPost, "delete", map[string]string{"slot_id": slot.ID, "nonce": f.register(t, "", slot.ID).Nonce}); status != http.StatusOK {
-		t.Fatalf("delete: %d", status)
-	}
+	f.remove(t, slot.ID)
 	if got := f.owner.ended(); !slices.Equal(got, []string{slot.ID}) || last.current() {
 		t.Fatalf("delete ended %v, old policy current = %v", got, last.current())
 	}
@@ -352,16 +375,66 @@ func TestHTTPAuthDelegationOwnerWritesEndApprovals(t *testing.T) {
 	}
 }
 
+// A linked slot follows the same rules; its edits need no secret.
+func TestHTTPAuthDelegationLinkedOwnerWritesEndApprovals(t *testing.T) {
+	f := newHTTPAuthDelegationFixture(t)
+	a := f.d.httpAuth
+	linked, other := f.link(t, "openrouter", "/"), f.link(t, "second", "/api")
+	f.delegate(t, linked.ID, true)
+	f.owner.ended()
+	untouched, before := a.policy(other.ID), a.policy(linked.ID)
+	f.editLink(t, linked)
+	if got := f.owner.ended(); len(got) != 0 || !before.Delegable || !before.current() {
+		t.Fatalf("an unchanged save ended %v, policy = %+v", got, before)
+	}
+	linked.TargetURL = "https://openrouter.ai/api/v1"
+	f.editLink(t, linked)
+	last := a.policy(linked.ID)
+	if got := f.owner.ended(); !slices.Equal(got, []string{linked.ID}) || before.current() || !last.Delegable || !last.current() {
+		t.Fatalf("a path edit ended %v, old policy current = %v, new = %+v", got, before.current(), last)
+	}
+	f.remove(t, linked.ID)
+	if got := f.owner.ended(); !slices.Equal(got, []string{linked.ID}) || last.current() || !untouched.current() {
+		t.Fatalf("delete ended %v, old policy current = %v, other = %v", got, last.current(), untouched.current())
+	}
+}
+
+// A linked slot inherits neither the setting stored for the former built-in
+// slot nor that of a deleted link. The next deletion removes the stored row.
+func TestHTTPAuthDelegationLegacyRowIsNotInherited(t *testing.T) {
+	f := newHTTPAuthDelegationFixture(t)
+	const legacy = wshttpauth.LinkedOpenRouterID
+	if err := f.meta.SetHTTPAuthDelegable(context.Background(), legacy, true); err != nil {
+		t.Fatal(err)
+	}
+	first := f.link(t, "openrouter", "/")
+	f.requireDelegation(t, map[string]string{first.ID: httpAuthDelegableOff})
+	if p := f.d.httpAuth.policy(first.ID); p.Delegable || p.Unavailable {
+		t.Fatalf("linked policy = %+v", p)
+	}
+	f.expectError(t, "delegation-nonce", map[string]string{"slot_id": legacy}, http.StatusNotFound, "slot_not_found")
+	f.delegate(t, first.ID, true)
+	f.remove(t, first.ID)
+	if rows, err := f.meta.HTTPAuthDelegations(context.Background()); err != nil || len(rows) != 0 {
+		t.Fatalf("settings after delete = %v, %v", rows, err)
+	}
+	second := f.link(t, "openrouter", "/")
+	if second.ID == first.ID {
+		t.Fatal("a recreated link kept its ID")
+	}
+	f.requireDelegation(t, map[string]string{second.ID: httpAuthDelegableOff})
+}
+
 func TestHTTPAuthDelegationUnreadableSettingsFailClosed(t *testing.T) {
 	f := newHTTPAuthDelegationFixture(t)
 	a := f.d.httpAuth
-	slot := f.slot(t, "alpha")
+	slot, linked := f.slot(t, "alpha"), f.link(t, "openrouter", "/").ID
 	if err := f.meta.SetHTTPAuthDelegable(context.Background(), slot.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	const detail = "synthetic-store-detail"
 	f.faults.readErr = errors.New(detail)
-	gone := map[string]string{wshttpauth.LinkedOpenRouterID: httpAuthDelegableGone, slot.ID: httpAuthDelegableGone}
+	gone := map[string]string{linked: httpAuthDelegableGone, slot.ID: httpAuthDelegableGone}
 	f.requireDelegation(t, gone)
 	f.requireDelegation(t, gone)
 	f.expectError(t, "delegation-nonce", map[string]string{"slot_id": slot.ID}, http.StatusServiceUnavailable, "delegation_unavailable")
@@ -377,7 +450,7 @@ func TestHTTPAuthDelegationUnreadableSettingsFailClosed(t *testing.T) {
 	// Once readable, the stored choice is back. The outage snapshot stays valid,
 	// because only the owner can have answered it, until the owner edits.
 	f.faults.readErr = nil
-	f.requireDelegation(t, map[string]string{wshttpauth.LinkedOpenRouterID: httpAuthDelegableOff, slot.ID: httpAuthDelegableOn})
+	f.requireDelegation(t, map[string]string{linked: httpAuthDelegableOff, slot.ID: httpAuthDelegableOn})
 	if !during.current() || !a.policy(slot.ID).Delegable {
 		t.Fatal("recovery ended the owner's request or lost the setting")
 	}
@@ -409,11 +482,11 @@ func TestHTTPAuthDelegationUnreadableSettingsFailClosed(t *testing.T) {
 	}
 }
 
-// The linked key has no slot generation: its approvals follow the key material
-// and ignore a recheck of the same key.
+// The account key changes without its slots: the approvals of every linked slot
+// follow the key material and ignore a recheck of the same key.
 func TestHTTPAuthDelegationLinkedKeyRotation(t *testing.T) {
 	f := newHTTPAuthDelegationFixture(t)
-	a, linked := f.d.httpAuth, wshttpauth.LinkedOpenRouterID
+	a, linked, second := f.d.httpAuth, f.link(t, "openrouter", "/").ID, f.link(t, "second", "/api").ID
 	stored := f.slot(t, "alpha")
 	f.delegate(t, linked, true)
 	f.owner.ended()
@@ -435,7 +508,10 @@ func TestHTTPAuthDelegationLinkedKeyRotation(t *testing.T) {
 		t.Fatalf("policy after rotation = %+v", p)
 	}
 	f.d.notifyOpenRouterKeyChanged()
-	if got := f.owner.ended(); !slices.Equal(got, []string{linked}) || p.current() || !other.current() {
+	got, want := f.owner.ended(), []string{linked, second}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) || p.current() || !other.current() {
 		t.Fatalf("key change ended %v; linked current %v, stored current %v", got, p.current(), other.current())
 	}
 
@@ -447,31 +523,60 @@ func TestHTTPAuthDelegationLinkedKeyRotation(t *testing.T) {
 	}
 }
 
-// The account route ends linked approvals on new key material only.
+// The account route ends the approvals of every linked slot on new key material
+// only, and a removed key leaves the slots failing closed.
 func TestHTTPAuthDelegationAccountKeyRoute(t *testing.T) {
 	d := authFixture(t)
 	owner := &httpAuthOwnerHost{}
 	store := &openRouterKeyTestStore{Store: wscred.NewStore(filepath.Join(t.TempDir(), "auth", wscred.FileName))}
 	d.agents, d.credentials = owner, store
-	d.httpAuth = newHTTPAuth(newHTTPAuthTestStore(), store, 1, curlTestNetwork(), nil)
+	slots := newHTTPAuthTestStore()
+	linked := slots.link(wshttpauth.DefaultShared)
+	second := linked
+	second.ID, second.Name, second.Alias, second.TargetURL = "slt_linked_b", "second", "", "https://openrouter.ai/api"
+	slots.put(second, wshttpauth.Material{})
+	d.httpAuth = newHTTPAuth(slots, store, 1, curlTestNetwork(), nil)
 	d.httpAuth.bindDelegation(nil, owner, nil)
+	key := func() string {
+		t.Helper()
+		_, target, err := d.httpAuth.resolveSession(httpAuthURL(t, "https://openrouter.ai/v1"), "", httpAuthSession(&httpAuthGrants{}, nil))
+		if err != nil || target == nil {
+			t.Fatalf("resolve: %v %v", target, err)
+		}
+		cred, err := target.Credential(context.Background())
+		if configured := d.httpAuth.linkedKey().configured; configured != (err == nil) || err != nil && !strings.Contains(err.Error(), "Settings Account") {
+			t.Fatalf("credential with a configured key (%v): %v", configured, err)
+		}
+		return strings.TrimPrefix(cred.value, "Bearer ")
+	}
+	if key() != "" {
+		t.Fatal("a key before any was set")
+	}
 	for _, step := range []struct {
 		body string
-		ends int
+		ends bool
+		key  string
 	}{
-		{`{"op":"set","provider":"openrouter","key":"` + credFixtureKey + `"}`, 1},
-		{`{"op":"set","provider":"openrouter","key":"` + credFixtureKey + `"}`, 0},
-		{`{"op":"recheck","provider":"openrouter"}`, 0},
-		{`{"op":"set","provider":"openrouter_voice","key":"` + credFixtureKey2 + `"}`, 0},
-		{`{"op":"set","provider":"openrouter","key":"` + credFixtureKey2 + `"}`, 1},
-		{`{"op":"remove","provider":"openrouter"}`, 1},
+		{`{"op":"set","provider":"openrouter","key":"` + credFixtureKey + `"}`, true, credFixtureKey},
+		{`{"op":"set","provider":"openrouter","key":"` + credFixtureKey + `"}`, false, credFixtureKey},
+		{`{"op":"recheck","provider":"openrouter"}`, false, credFixtureKey},
+		{`{"op":"set","provider":"openrouter_voice","key":"` + credFixtureKey2 + `"}`, false, credFixtureKey},
+		{`{"op":"set","provider":"openrouter","key":"` + credFixtureKey2 + `"}`, true, credFixtureKey2},
+		{`{"op":"remove","provider":"openrouter"}`, true, ""},
 	} {
-		before := d.httpAuth.policy(wshttpauth.LinkedOpenRouterID)
+		before, beforeSecond := d.httpAuth.policy(linked.ID), d.httpAuth.policy(second.ID)
 		if w := requestAccount(t, d, http.MethodPost, "key", step.body); w.Code != http.StatusOK {
 			t.Fatalf("account key: %d", w.Code)
 		}
-		if got := owner.ended(); len(got) != step.ends || before.current() != (step.ends == 0) {
-			t.Fatalf("step %+v ended %v, old policy current = %v", step.ends, got, before.current())
+		var want []string
+		if step.ends {
+			want = []string{linked.ID, second.ID}
+		}
+		if got := owner.ended(); !slices.Equal(got, want) || before.current() == step.ends || beforeSecond.current() == step.ends {
+			t.Fatalf("ended %v, want %v; old policies current = %v %v", got, want, before.current(), beforeSecond.current())
+		}
+		if key() != step.key {
+			t.Fatal("the linked slot does not send the account's current key")
 		}
 	}
 }
@@ -508,7 +613,10 @@ type httpAuthDocV0570 struct {
 	} `json:"slots"`
 }
 
-func (f *httpAuthDelegationFixture) requireV0570Reads(t *testing.T, raw []byte, slotID string) {
+// requireV0570Reads decodes raw as v0.57.0 does. It must hold exactly the slots
+// of ids, whose value says whether the slot is linked: v0.57.0 refuses a store
+// with a provider reference, so a link shows only as a slot without a secret.
+func (f *httpAuthDelegationFixture) requireV0570Reads(t *testing.T, raw []byte, ids map[string]bool) {
 	t.Helper()
 	strict := func(data []byte, v any) {
 		t.Helper()
@@ -533,14 +641,24 @@ func (f *httpAuthDelegationFixture) requireV0570Reads(t *testing.T, raw []byte, 
 	}
 	var doc httpAuthDocV0570
 	strict(plain, &doc)
-	if len(doc.Slots) != 1 || doc.Slots[0].ID != slotID {
-		t.Fatalf("sealed slots = %d", len(doc.Slots))
+	if len(doc.Slots) != len(ids) || bytes.Contains(plain, []byte("provider_ref")) {
+		t.Fatalf("sealed slots = %d, or a provider reference was stored", len(doc.Slots))
+	}
+	for _, s := range doc.Slots {
+		linked, ok := ids[s.ID]
+		if !ok || reflect.ValueOf(s.Secrets).IsZero() != linked {
+			t.Fatalf("sealed slot %s: expected %v, linked %v, or its secrets do not match", s.ID, ok, linked)
+		}
+		if linked && (!strings.HasPrefix(s.TargetURL, "https://openrouter.ai/") || s.Method != wshttpauth.Bearer || s.Visibility != wshttpauth.ExplicitGrant || s.Generation == 0) {
+			t.Fatalf("sealed linked slot = %s %s %s, generation %d", s.TargetURL, s.Method, s.Visibility, s.Generation)
+		}
 	}
 }
 
 func TestHTTPAuthDelegationKeepsTheSealedStoreReadableByV0570(t *testing.T) {
 	f := newHTTPAuthDelegationFixture(t)
-	slot := f.slot(t, "alpha")
+	slot, linked := f.slot(t, "alpha"), f.link(t, "openrouter", "/")
+	ids := map[string]bool{slot.ID: false, linked.ID: true}
 	read := func() []byte {
 		t.Helper()
 		raw, err := os.ReadFile(f.store.Path())
@@ -551,15 +669,17 @@ func TestHTTPAuthDelegationKeepsTheSealedStoreReadableByV0570(t *testing.T) {
 	}
 	before := read()
 	f.delegate(t, slot.ID, true)
-	f.delegate(t, wshttpauth.LinkedOpenRouterID, true)
+	f.delegate(t, linked.ID, true)
 	after := read()
 	if !bytes.Equal(before, after) {
 		t.Fatal("a delegation change rewrote the sealed slot store")
 	}
-	f.requireV0570Reads(t, after, slot.ID)
+	f.requireV0570Reads(t, after, ids)
 	slot.Alias = "alphaalias"
 	f.save(t, map[string]any{"nonce": f.register(t, "", slot.ID).Nonce, "slot_id": slot.ID, "profile": slot, "keep_secret": true})
-	f.requireV0570Reads(t, read(), slot.ID)
+	linked.TargetURL = "https://openrouter.ai/api/v1"
+	f.editLink(t, linked)
+	f.requireV0570Reads(t, read(), ids)
 }
 
 // An agent's request reaches the owner without a delegation choice, and
@@ -574,14 +694,17 @@ func TestHTTPAuthDelegationIsNotProposable(t *testing.T) {
 	body := fmt.Sprintf(`{"nonce":%q,"profile":{"slot":"api","target_url":"https://api.example.test/v1","visibility":"explicit-grant","auth_method":"bearer","delegable":true},"secret":{"value":%q}}`,
 		f.register(t, "", "").Nonce, f.secret(t))
 	f.expectError(t, "save", body, http.StatusBadRequest, "invalid_json")
-	f.requireDelegation(t, map[string]string{wshttpauth.LinkedOpenRouterID: httpAuthDelegableOff})
+	f.requireDelegation(t, map[string]string{})
 }
 
 // The started daemon binds the settings to its metadata store and its runner.
 func TestHTTPAuthDelegationSurvivesARestart(t *testing.T) {
 	owner := &httpAuthOwnerHost{}
 	f := startPageFixture(t, func(o *DaemonOptions) { o.Agents = owner })
-	linked := wshttpauth.LinkedOpenRouterID
+	// Only the slots are in memory: the sealed store would use the host identity.
+	slots := newHTTPAuthTestStore()
+	linked := slots.link(wshttpauth.ExplicitGrant).ID
+	f.d.httpAuth.store = slots
 	routes := &httpAuthRouteFixture{pageFixture: f}
 	routes.requireDelegation(t, map[string]string{linked: httpAuthDelegableOff})
 	routes.delegate(t, linked, true)
@@ -590,5 +713,6 @@ func TestHTTPAuthDelegationSurvivesARestart(t *testing.T) {
 	}
 	f.d.Close()
 	f.d = restartHiringFixture(t, f, DaemonOptions{Agents: &httpAuthOwnerHost{}})
+	f.d.httpAuth.store = slots
 	routes.requireDelegation(t, map[string]string{linked: httpAuthDelegableOn})
 }

@@ -52,7 +52,7 @@ export interface CurlSlot {
   auth_method: string;
   allow_http_plaintext?: boolean;
   git_host?: string;
-  provider_ref?: string;
+  linked_provider?: string;
 }
 
 export type CurlSlotsStatus = "idle" | "loading" | "ready" | "error";
