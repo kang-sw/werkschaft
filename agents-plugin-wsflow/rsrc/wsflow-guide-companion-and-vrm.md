@@ -52,7 +52,7 @@ aliases of `dashboard.companion_level`.
 1. Open **Settings > Companion > Avatars & Packs** (`daemon.ui`
    `open_settings`, section `companion_avatars`, **Global** scope — pack
    management is read-only in non-global scopes).
-2. In **Add an avatar**, drag and drop a `.vrm` file onto the dropzone or click
+2. In **Add Avatar**, drag and drop a `.vrm` file onto the dropzone or click
    to browse (`POST /api/companion/packs/import-vrm`). The daemon validates the
    binary and automatically wraps it into a local VRM pack with a generated
    `pack.json` — no manual manifest or `.zip` packaging is required.
@@ -99,12 +99,9 @@ Limits are enforced on actual unpacked bytes:
 | Limit | Value |
 |---|---|
 | One `.vrm` model file | 32 MiB |
-| One `.vrma` animation file | 4 MiB |
-| One thumbnail (`.png` / `.webp`) | 2 MiB (max 4096 px width/height) |
 | One pack directory (total) | 40 MiB |
 | All installed local packs (total) | 128 MiB |
 | Installed local packs (count) | 32 |
-| Custom remote sources (`dashboard.companion_sources`) | 16 URLs |
 
 - **Re-uploading the same filename:** Settings direct upload derives a slug
   from the filename and appends `-2`, `-3`, ... whenever that pack ID already

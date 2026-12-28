@@ -20,7 +20,7 @@ Rig Studio, read `infra.read(name: "wsflow-guide-companion-and-vrm")`.
 | `/` | Home shell, session rail, onboarding/guide card, memos, usage, alerts | Hosts framed views, global rail, and modals |
 | `/s/<reply-id>` | Session workspace | Panels (`daemon.ui` `select_panel`): `convo` (`conversation`), `board`, `files`, `term` (`terminal`), `git`, `overview`, `ticketmap` |
 | `/w/<worktree>` | Worktree workspace view | Parallel mode and per-worktree session management |
-| `/settings` | Settings page or modal | Scope precedence: `builtin` -> `global` -> `repo` -> `project` -> `session`; machine-global panels ignore scope/filter chrome |
+| `/settings` | Settings page or modal | Scope precedence: `session` > `project` > `repo` > `global` > `builtin`; machine-global panels ignore scope/filter chrome |
 | `/insights` | Session and usage insights | Overview, background analysis jobs, and downloadable reports |
 | `/companion/studio` | Companion Rig Studio | Standalone VRM clip, pose, and state-machine authoring page |
 | `/tracker/<store>` | Tracker boards, wikis, and store support | Top-level lead and support conversation surfaces |
@@ -84,8 +84,8 @@ picker):
 - **Desktop App (Electron shell):**
   - Connects to the daemon on its verified `http://127.0.0.1:<port>/` loopback
     origin, starting or upgrading the bundled daemon automatically when a newer
-    SemVer version is installed. Menu actions include **Connection -> Retry**
-    (`Cmd+R` / `Ctrl+R`), **Connection -> Replace daemon (same core)**,
+    SemVer version is installed. Menu actions include **Connection -> Retry**,
+    **Connection -> Replace background service (same version)**,
     **Copy Browser Login Link to Clipboard**, and release DevTools
     (`Cmd+Option+I` on macOS, `Ctrl+Shift+I` on Windows, or `F12`).
   - **Two lifetimes:** closing the window hides to the system tray;
@@ -100,7 +100,8 @@ picker):
     (inspect current values and defaults with `config.get` / `config.list`).
     When `dashboard.lan_enabled` is off, the dashboard is loopback-only;
     enabling it exposes the dashboard on LAN interfaces behind a persistent
-    access token shown only on the local index page. Toggling takes effect at
+    access token shown only to a viewer on the same machine, in the
+    dashboard's Settings menu. Toggling takes effect at
     the next session start via graceful daemon replacement.
   - Remote Chat (`/api/remote/*`) pairs mobile/PWA viewers to eligible hosted
     sessions through the daemon's remote bridge. Host-sensitive surfaces
