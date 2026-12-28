@@ -62,6 +62,23 @@ type HeldView struct {
 	MailboxCtx mailboxContext
 }
 
+type heldStamp struct {
+	Topic, Incarnation string
+	On                 bool
+}
+
+// StampCapsules unwraps the optional decision for the template. A non-nil
+// pointer to false would otherwise select the enable badge as well.
+func (h HeldView) StampCapsules() []heldStamp {
+	var stamps []heldStamp
+	for _, action := range h.StagedActions {
+		if action.Kind == wsinbox.ActionTopicRubberStamp && action.On != nil && action.Topic != "" {
+			stamps = append(stamps, heldStamp{action.Topic, action.Incarnation, *action.On})
+		}
+	}
+	return stamps
+}
+
 // TextRefView is one inline <textref> attachment extracted from a user message.
 type TextRefView struct {
 	Num      int

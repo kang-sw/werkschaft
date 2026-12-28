@@ -526,7 +526,10 @@
     if (i < 0) return;
     outbox.splice(i, 1);
     clearTimeout(m.lingerTimer);
-    if (m.el && m.el.parentNode) m.el.parentNode.removeChild(m.el);
+    if (m.el && m.el.parentNode) {
+      m.el.parentNode.removeChild(m.el);
+      if (m.back?.stagedActions?.length) outboxSync.syncStamps?.();
+    }
     m.pics.forEach(function (p) { if (imgs.indexOf(p) < 0 && imgTrash[p.n] !== p) release(p); });
   }
   function outboxFail(res) {
@@ -643,7 +646,7 @@
   }
   function outboxSync() {
     var shown = outbox.filter(function (m) { return m.acked; });
-    if (!shown.length) return;
+    if (!shown.length) { outboxSync.syncStamps?.(); return; }
     var c = doc.querySelector("#r-convlive .clive"), kids = c ? Array.prototype.slice.call(c.children) : [];
     var user = lastUserEntry(), now = Date.now();
     var held = function (m) {
@@ -662,4 +665,5 @@
     shown = shown.filter(function (m) { return !m.cancel; });
     var at = kids.filter(function (k) { return k.classList.contains("sentdata"); })[0] || null;
     if (shown.some(function (m) { return m.el.parentNode !== c; })) shown.forEach(function (m) { c.insertBefore(m.el, at); });
+    outboxSync.syncStamps?.();
   }
