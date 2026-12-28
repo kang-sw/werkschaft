@@ -684,6 +684,9 @@
     "261228-bug-code-symbols-binary-skip-truncation-and-usage-cap": {
       "registered_at": "2026-12-28T00:22:53Z"
     },
+    "261228-bug-scenery-overlay-pause-and-layer-separation": {
+      "registered_at": "2026-12-28T00:42:08Z"
+    },
     "261228-feat-scenery-earth-land-light": {
       "registered_at": "2026-12-27T15:40:52Z",
       "lease": {
