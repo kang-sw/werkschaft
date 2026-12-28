@@ -418,7 +418,7 @@ func TestExtractParseBudgetPerLanguage(t *testing.T) {
 // are swept once re-extracted, while other languages' rows stay current.
 func TestStoreParserVersionCppRevision(t *testing.T) {
 	for lang, want := range map[string]string{
-		"c": parserVersionPrefix + "c+r4", "cpp": parserVersionPrefix + "cpp+r4", "go": parserVersionPrefix + "go+r3",
+		"c": parserVersionPrefix + "c+r4", "cpp": parserVersionPrefix + "cpp+r5", "go": parserVersionPrefix + "go+r3",
 	} {
 		if got := parserVersion(lang); got != want {
 			t.Errorf("parserVersion(%q) = %q, want %q", lang, got, want)

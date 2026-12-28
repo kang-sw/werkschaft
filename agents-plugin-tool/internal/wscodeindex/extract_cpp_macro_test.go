@@ -97,6 +97,21 @@ struct Box<T*> {
 			"type t1 9-13 Box | template <typename T> struct Box<T*> | map[template:true]",
 			"method t1 11-11 Box::Box | Box() | map[decl:true]",
 		}},
+		// The second macro makes recovery swallow the class's "}" into the
+		// first one's declaration, so the class parses as an ERROR node and the
+		// declarations in it have no owner. CWidget() ends at its own ";".
+		{"stray closing brace", `class CWidget {
+  CWidget();
+  DECLARE_X()
+protected:
+  DECLARE_MESSAGE_MAP()
+};
+int after();
+`, []string{
+			"type t2 1-6 CWidget | class CWidget",
+			"fn t2 2-2 CWidget | CWidget() | map[decl:true]",
+			"fn t2 7-7 after | int after() | map[decl:true]",
+		}},
 		{"maskable export macro", `class MY_API Foo {
   DECLARE_DYNAMIC(Foo);
   Foo();
@@ -123,6 +138,32 @@ IMPLEMENT_DYNAMIC(Foo, Base);
 `, []string{
 			"fn t1 2-2 next | int next(int v)",
 		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			syms, _ := extractFixture(t, "cpp", tc.src)
+			assertSymbols(t, syms, tc.want...)
+		})
+	}
+}
+
+// TestExtractCppRecoveryMacroBoundary pins that the stray-brace filter leaves
+// body-bearing macros alone. A macro with a brace body is a
+// function_definition and stays a row: its signature may be the only trace of
+// the declared name, and dropping the shape would also drop test blocks and
+// constructors with a lost owner.
+func TestExtractCppRecoveryMacroBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"interface macro", `DECLARE_INTERFACE_(IFoo, IUnknown) {
+  int reserved;
+};
+`, []string{"fn t1 1-3 DECLARE_INTERFACE_ | DECLARE_INTERFACE_(IFoo, IUnknown)"}},
+		{"test block", `TEST(Suite, Name) {
+  run();
+}
+`, []string{"fn t1 1-3 TEST | TEST(Suite, Name)"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			syms, _ := extractFixture(t, "cpp", tc.src)

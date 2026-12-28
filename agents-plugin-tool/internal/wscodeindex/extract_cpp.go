@@ -169,7 +169,7 @@ func (x *extractor) cppDeclaration(n, tmpl *gotreesitter.Node, s scope) {
 			continue
 		}
 		name := x.cppFunctionName(n.Child(i))
-		if name == "" || x.cppIsMacroCall(n, n.Child(i), name, s) {
+		if name == "" || x.cppIsMacroCall(n, n.Child(i), name, s) || x.cppIsRecoveryMacroCall(n, n.Child(i), name, s) {
 			continue
 		}
 		x.cppEmit(def{kind: x.cppFuncKind(name, s), name: name, node: n, decl: true}, tmpl, s)
@@ -192,6 +192,55 @@ func (x *extractor) cppIsMacroCall(n, declarator *gotreesitter.Node, name string
 	switch x.typ(x.field(declarator, "declarator")) {
 	case "identifier", "field_identifier":
 		return name != leafName(s.owner)
+	}
+	return false
+}
+
+// cppIsRecoveryMacroCall reports a macro call that error recovery read as a
+// declaration holding a stray "}", as when a semicolon-less macro before an
+// access specifier and another before the end of a class make the first one
+// swallow the class's "}". The class is then an ERROR node, so neither s.class
+// nor s.cleanClass can be required and the owner is empty. A real constructor
+// ends at its own ";" and holds no such brace.
+//
+// Body-bearing macros such as DECLARE_INTERFACE_(IFoo, IUnknown) { ... } are
+// function_definitions and stay as rows on purpose: their signature is often
+// the only trace of the declared name, and TEST(...) blocks and constructors
+// with a lost owner have the same shape.
+func (x *extractor) cppIsRecoveryMacroCall(n, declarator *gotreesitter.Node, name string, s scope) bool {
+	if x.lang != "cpp" || x.field(n, "type") != nil || x.typ(declarator) != "function_declarator" {
+		return false
+	}
+	switch x.typ(x.field(declarator, "declarator")) {
+	case "identifier", "field_identifier":
+		return name != leafName(s.owner) && x.cppHasStrayBrace(n)
+	}
+	return false
+}
+
+// cppHasStrayBrace reports a "}" below n, outside any body, that closes no "{"
+// of the node holding it.
+func (x *extractor) cppHasStrayBrace(n *gotreesitter.Node) bool {
+	open := 0
+	for i, count := 0, n.ChildCount(); i < count; i++ {
+		c := n.Child(i)
+		if c == nil || c.IsMissing() || n.FieldNameForChild(i, x.language) == "body" {
+			continue
+		}
+		switch x.typ(c) {
+		case "{":
+			open++
+		case "}":
+			if open == 0 {
+				return true
+			}
+			open--
+		case "compound_statement", "field_declaration_list":
+		default:
+			if x.cppHasStrayBrace(c) {
+				return true
+			}
+		}
 	}
 	return false
 }
