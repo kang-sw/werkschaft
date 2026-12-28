@@ -1748,6 +1748,8 @@ test('same-origin committed 5xx navigations reload after the daemon returns, whi
 
   for (const httpResponseCode of [200, -1]) {
     const s = await lostDaemon(ctx);
+    s.contents.emit('did-navigate', {}, PIN + '/', 503);
+    assert.equal(s.host.lastNavHttpError, true, '503 seeds a stale navigation error');
     s.contents.emit('did-navigate', {}, PIN + '/', httpResponseCode);
     assert.equal(s.host.lastNavHttpError, false, `${httpResponseCode} clears a navigation error`);
     assert.equal(s.host.loadFailed, false, `${httpResponseCode} leaves loadFailed clear`);
