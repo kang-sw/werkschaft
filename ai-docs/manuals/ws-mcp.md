@@ -87,7 +87,7 @@ schemas/inventory: MCP `tools/list`, `ws/doc`, `ws/runtime.read`,
 | `WS_MCP_RUNTIME_BINARY` | Exact repaired runtime binary path for async worker recovery. |
 | `WS_MCP_BOOTSTRAP_BINARY` / `_URL` / `_SHA256` | Seed a runtime from a local binary or URL (+ optional checksum). |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.57.0`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.57.1`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the release asset base URL (smoke tests). |
 | `WS_MCP_LAUNCHER_DEBUG` | `1` prints launcher diagnostics to stderr. |
 | `WS_CODESIGN_IDENTITY` | macOS dev builds: `codesign` identity applied before metadata; failure aborts. |
@@ -156,7 +156,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go dev defaults, release
 workflow and build script defaults, and selected
-documentation references. Development binaries such as `0.57.0-dev` satisfy the
+documentation references. Development binaries such as `0.57.2-dev` satisfy the
 plugin version the helper just set; other minors are stale.
 Authoritative range: `runtime.json.required_mcp`.
 
@@ -228,7 +228,7 @@ Level 2 (release/build changes):
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.57.0-dev
+scripts/build-release-assets.sh 0.57.2-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist && shasum -a 256 -c SHA256SUMS
 ```
