@@ -208,10 +208,18 @@
     flight.done = new Promise(function (resolve) { flight.resolve = resolve; });
     startFlight(h, fold, flight);
     foldStatus(fold, 'loading');
-    function current() {
+    function placed() {
       return rangeFlights.get(fold) === flight && fold.isConnected && h._wbRollingOwner === owner &&
         fold.closest('.wb-history') === h && fold.closest('.topic') === topic && fold.closest('.timeline-row') === row &&
-        isStub(fold) && binding === foldBinding(topic);
+        isStub(fold);
+    }
+    function current() { return placed() && binding === foldBinding(topic); }
+    // Only the topic hash or image stamp moved under a fold the reader still
+    // has open. No toggle will ask again, so that flight ends in a retry.
+    function outdated() {
+      if (!fold.open || !placed()) return false;
+      var was = JSON.parse(binding), now = JSON.parse(foldBinding(topic));
+      return [0, 1, 4, 5].every(function (i) { return was[i] === now[i]; }) && (was[2] !== now[2] || was[3] !== now[3]);
     }
     function wanted() { return current() && Array.from(flight.gates).some(function (gate) { return !gate || gate(); }); }
     function finish(ok, error) {
@@ -220,9 +228,10 @@
       foldStatus(fold, error ? 'error' : '');
       flight.resolve(ok);
     }
-    function failure() { finish(false, wanted()); }
+    function drop() { finish(false, outdated()); }
+    function failure() { finish(false, wanted() || outdated()); }
     function run() {
-      if (!wanted()) { finish(false); return; }
+      if (!wanted()) { drop(); return; }
       var members = missingParts(fold)[0];
       if (!members) { finish(true); return; }
       var first = members[0].id, last = members[members.length - 1].id;
@@ -232,7 +241,7 @@
       var read = flightRead(flight, query, owner + '\n' + binding);
       flight.transport.then(releaseFoldSlot);
       read.then(function (res) {
-        if (!wanted()) { finish(false); return; }
+        if (!wanted()) { drop(); return; }
         var live = document.documentElement.getAttribute('data-board-incarnation') || '';
         if (!res || res.topic !== name || res.incarnation !== live || !res.fold ||
             res.fold.first !== first || res.fold.last !== last || res.first_seq !== +first.slice(1) ||

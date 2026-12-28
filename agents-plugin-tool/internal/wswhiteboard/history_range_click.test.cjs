@@ -1193,26 +1193,57 @@ test('expand-all queues at most three reads, joins one flight per fold and keeps
   `);
 });
 
-test('session reset, detach, release and topic changes drop pending expansions without a failure', () => {
-  for (const mode of ['reset', 'release', 'detach', 'topic hash', 'board']) stubCase('stub-cancel-' + mode, `
+test('reset, release, detach, closing, moves and owner, topic or board changes drop pending expansions silently', () => {
+  for (const mode of ['reset', 'release', 'detach', 'closed', 'moved', 'owner', 'topic', 'board']) stubCase('stub-cancel-' + mode, `
   const mode=${JSON.stringify(mode)},spans=[[1,3],[11,14],[21,25],[31,36]];
   const h=await mount(spans.map(s=>stub(s)).join('')+row(100)),list=folds(h),answers=spans.map(s=>expansion(s));
   list.forEach(f=>disclose(f));
   must('three reads and one waiting',[asked().length,api.slots()],[3,[3,1]]);
+  // A new hash at the same time must not turn any of these into a retry.
+  topicOf('a').setAttribute('data-th','v2');
   if(mode==='reset')window.wbHistory.reset();
   if(mode==='release')window.wbHistory.releasePending(h);
   if(mode==='detach')h.remove();
-  if(mode==='topic hash')topicOf('a').setAttribute('data-th','v2');
+  // The toggle event trails the property, so the answer can land first.
+  if(mode==='closed')list.forEach(f=>{f.open=false;});
+  if(mode==='moved')list.forEach(f=>h.querySelector('.history-live').appendChild(f));
+  if(mode==='owner')h._wbRollingOwner='other';
+  if(mode==='topic')topicOf('a').setAttribute('data-topic','other');
   if(mode==='board')document.documentElement.setAttribute('data-board-incarnation','next');
   if(mode==='reset'||mode==='release')must('released at once',[list.map(f=>loadingOf(f)[0]),api.slots()],[[false,false,false,false],[3,0]]);
   for(let i=0;i<3;i++)await send(i,answers[i]);
   must('late answers mount nothing, fail nothing and start nothing',[list.map(mounted),list.map(loadingOf),asked().length,api.slots()],
     [[[],[],[],[]],[[false,false,false],[false,false,false],[false,false,false],[false,false,false]],3,[0,0]]);
-  if(mode!=='detach'){
+  if(mode==='reset'||mode==='release'||mode==='board'){
     toggled(list[0]);
     must('the live fold asks again',asked(3),[foldQuery(1,3)]);
     await send(3,expansion(spans[0]));
     must('and mounts',mounted(list[0]),['e1','e3']);
+  }
+  `);
+});
+
+test('a topic hash or image stamp change under open stubs ends running and queued reads in a retry', () => {
+  for (const mode of ['topic hash', 'image stamp']) stubCase('stub-outdated-' + mode, `
+  const mode=${JSON.stringify(mode)},spans=[[1,3],[11,14],[21,25],[31,36]];
+  const h=await mount(spans.map(s=>stub(s)).join('')+row(100)),list=folds(h);
+  const images=document.createElement('template');images.setAttribute('data-history-images','one');root.appendChild(images);
+  list.forEach(f=>disclose(f));
+  must('three reads and one waiting',[asked().length,api.slots()],[3,[3,1]]);
+  if(mode==='topic hash')topicOf('a').setAttribute('data-th','v2');
+  else images.setAttribute('data-history-images','two');
+  await send(0,expansion(spans[0]));
+  await send(1,null);
+  ranges[2].reject(Error('fixture reject'));await drain();
+  must('stale members are rejected and every open stub offers a retry',[list.map(mounted),list.map(f=>f.open),list.map(loadingOf),list.map(f=>!!f.querySelector('.wb-fold-retry'))],
+    [[[],[],[],[]],[true,true,true,true],[[false,false,true],[false,false,true],[false,false,true],[false,false,true]],[true,true,true,true]]);
+  must('the queued read never starts and nothing asks alone',[asked().length,api.slots(),await api.expand(list[0]),await api.expand(list[3]),asked().length],[3,[0,0],false,false,3]);
+  // The once running and the once queued fold both recover without closing.
+  for(const [n,i] of [[3,0],[4,3]]){
+    click(list[i].querySelector('.wb-fold-retry'));
+    must('retry asks the same span',asked(n),[foldQuery(...spans[i])]);
+    await send(n,expansion(spans[i]));
+    must('and mounts under the new binding',[mounted(list[i]),loadingOf(list[i]),list[i].open],[eids(spans[i]),[false,false,false],true]);
   }
   `);
 });
