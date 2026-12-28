@@ -364,16 +364,18 @@ func TestLiveTokenWerkWorkerCheckpoint(t *testing.T) {
 		h.runner.Close()
 		sink := openStoreSink(t, t.TempDir())
 		h.opts.AuditSink = sink
-		fleet.start(h)
-		s = newLiveSurface(h.runner)
 		prompts := make(chan string, 32)
-		installWerkSummary(t, h.runner, werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
+		pool := werkSummaryPool{run: func(_ context.Context, req EphemeralRequest) (string, error) {
 			prompts <- req.Prompt
 			if fails {
 				return "", errors.New("no summary model")
 			}
 			return s.summaryReply(), nil
-		}})
+		}}
+		fleet.start(h, func(r *Runner) {
+			s = newLiveSurface(r)
+			installWerkSummary(t, r, pool)
+		})
 		id := spawnWerk(t, h, "read-only")
 		eventually(t, "the worker's report", func() bool { return len(reports.list()) == 1 })
 		resume := false

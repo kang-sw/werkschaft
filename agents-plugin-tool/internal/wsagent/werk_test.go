@@ -159,22 +159,26 @@ func (f *werkFixture) serve(w http.ResponseWriter, req *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": result})
 }
 
-func (f *werkFixture) start(h *leadHarness) {
+func (f *werkFixture) start(h *leadHarness, beforeStart ...func(*Runner)) {
 	h.runner = NewRunner(h.opts)
 	h.runner.SetEndpoint(f.endpoint)
 	h.runner.ExpectExecJobs()
 	f.runner.Store(h.runner)
+	// Configure startup wiring before restored work can run.
+	for _, configure := range beforeStart {
+		configure(h.runner)
+	}
 	h.runner.Start(nil)
 	h.runner.BindExecJobs(h.execJobs)
 	h.t.Cleanup(h.runner.Close)
 }
 
-func werkHarness(t *testing.T, model *werkModel) (*leadHarness, *werkFixture, *reports) {
+func werkHarness(t *testing.T, model *werkModel, beforeStart ...func(*Runner)) (*leadHarness, *werkFixture, *reports) {
 	t.Helper()
-	return werkHarnessWithBackend(t, model, WerkBackend{})
+	return werkHarnessWithBackend(t, model, WerkBackend{}, beforeStart...)
 }
 
-func werkHarnessWithBackend(t *testing.T, model *werkModel, backend WerkBackend) (*leadHarness, *werkFixture, *reports) {
+func werkHarnessWithBackend(t *testing.T, model *werkModel, backend WerkBackend, beforeStart ...func(*Runner)) (*leadHarness, *werkFixture, *reports) {
 	t.Helper()
 	h := newLeadHarness(t)
 	got := &reports{}
@@ -200,7 +204,7 @@ func werkHarnessWithBackend(t *testing.T, model *werkModel, backend WerkBackend)
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
 	f.endpoint = server.URL
-	f.start(h)
+	f.start(h, beforeStart...)
 	return h, f, got
 }
 
