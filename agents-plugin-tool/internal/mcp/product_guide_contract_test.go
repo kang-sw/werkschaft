@@ -111,6 +111,13 @@ func TestGuideLookupsInWorkflowManual(t *testing.T) {
 				assertLacks(t, guideLookupsPart, lookup, "{{", "ai-docs", ".deps", "tickets.", "path.generate", "api.list", "rationale.query", "project_tree")
 
 				vanilla := mode == wsflowmode.ModeVanilla
+				// Vanilla drops the SW-only topics; wsflow keeps the full topic list.
+				assertContains(t, guideLookupsPart, lookup, "read-only", "mailbox.send")
+				if vanilla {
+					assertLacks(t, guideLookupsPart, lookup, "wsflow-guide-worktrees")
+				} else {
+					assertContains(t, guideLookupsPart, lookup, "wsflow-guide-worktrees")
+				}
 				if got := count["wsflow-lookups-and-artifacts"]; (got == 0) != vanilla || got > 1 {
 					t.Errorf("repository lookups part appears %d times in %s", got, mode)
 				}
