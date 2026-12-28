@@ -43,8 +43,12 @@ type WhiteboardStores struct {
 	// hygieneChanged reports a hold, snooze or dashboard-activity commit that
 	// left the board revision alone, so changed stays silent.
 	hygieneChanged func(replyID string)
-	onLoadArchive  func(dir string)
-	records        *SessionRecordCaches
+	// stagedChanged reports a staged-action replay that changed the session
+	// page without a new board revision.
+	stagedChanged func(replyID string)
+	staged        stagedInboxes
+	onLoadArchive func(dir string)
+	records       *SessionRecordCaches
 }
 
 type whiteboardSlot struct {
@@ -230,6 +234,15 @@ func (s *WhiteboardStores) useDirectoryQuiet(dir, root, key string, legacy legac
 }
 
 func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy legacyBoardReader, activity, notify bool, fn func(*whiteboardSlot) error) error {
+	return s.admit(dir, root, key, legacy, activity, notify, nil, fn)
+}
+
+// admit runs fn with the board's admission lock held, opening the board first
+// when none is held. A board just opened replays the session's accepted staged
+// actions before fn or any later caller sees it. staged, when set, is accepted
+// before that replay, so an old marker never runs ahead of a newer one, and is
+// replayed even when the board does not open.
+func (s *WhiteboardStores) admit(dir, root, key string, legacy legacyBoardReader, activity, notify bool, staged *stagedBatch, fn func(*whiteboardSlot) error) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -247,7 +260,7 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 	s.mu.Lock()
 	closed := s.closed
 	s.mu.Unlock()
-	var changed, hygieneOnly bool
+	var changed, hygieneOnly, stagedMoved bool
 	defer func() {
 		s.release(dir, slot, activity || changed)
 		slot.mu.Unlock()
@@ -257,30 +270,29 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 		if hygieneOnly && s.hygieneChanged != nil {
 			s.hygieneChanged(filepath.Base(dir))
 		}
+		if stagedMoved && s.stagedChanged != nil {
+			s.stagedChanged(filepath.Base(dir))
+		}
 	}()
 	if closed {
 		return errWhiteboardDraining
 	}
 	loaded := slot.board == nil
+	var openErr, stagedErr error
 	if loaded {
-		if err := s.ensureMigratedFromLegacy(dir, root); err != nil {
-			return err
+		changed, openErr = s.openSlot(slot, dir, root, legacy)
+	}
+	if staged != nil || loaded && slot.board != nil {
+		stagedMoved, stagedErr = s.replayStaged(dir, slot.board, openErr, staged)
+		if staged == nil {
+			// The board itself is usable, and a revocation that could not be
+			// stored is already in force in it.
+			s.logStaged(filepath.Base(dir), "replay", stagedErr)
+			stagedErr = nil
 		}
-		fromLegacy := false
-		if legacy != nil {
-			read := legacy
-			legacy = func() (*wswhiteboard.State, error) {
-				state, err := read()
-				fromLegacy = state != nil && err == nil
-				return state, err
-			}
-		}
-		board, err := wswhiteboard.OpenBoardDBLazy(dir, legacy, s.options)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		slot.board = board
-		changed = fromLegacy && board != nil
+	}
+	if openErr != nil {
+		return errors.Join(openErr, stagedErr)
 	}
 	revision, hygiene := slot.revisions()
 	slot.rev.Store(revision)
@@ -297,7 +309,34 @@ func (s *WhiteboardStores) useDirectoryNotify(dir, root, key string, legacy lega
 	}
 	changed = changed || slot.board != nil && after != revision
 	hygieneOnly = !changed && slot.board != nil && hygieneAfter != hygiene
+	if stagedErr != nil {
+		return errors.Join(stagedErr, err)
+	}
 	return err
+}
+
+// openSlot opens the board at dir into slot, whose lock the caller holds. A
+// missing board leaves the slot empty without an error. imported reports a
+// board taken over from legacy.
+func (s *WhiteboardStores) openSlot(slot *whiteboardSlot, dir, root string, legacy legacyBoardReader) (imported bool, err error) {
+	if err := s.ensureMigratedFromLegacy(dir, root); err != nil {
+		return false, err
+	}
+	fromLegacy := false
+	if legacy != nil {
+		read := legacy
+		legacy = func() (*wswhiteboard.State, error) {
+			state, err := read()
+			fromLegacy = state != nil && err == nil
+			return state, err
+		}
+	}
+	board, err := wswhiteboard.OpenBoardDBLazy(dir, legacy, s.options)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	slot.board = board
+	return fromLegacy && board != nil, nil
 }
 
 // revisions reads the held board's revision and hygiene revision, 0 for none.

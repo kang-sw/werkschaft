@@ -32,6 +32,9 @@ type QueryTopic struct {
 	// Snooze is the topic's exception from the stale-topic check in force:
 	// "pinned", its RFC 3339 UTC expiry, or "".
 	Snooze string `json:"snooze,omitempty"`
+	// RubberStampQuote is the user's standing quote while the topic is on
+	// rubber-stamp, else "".
+	RubberStampQuote string `json:"rubber_stamp_quote,omitempty"`
 	// Name is the topic's key; Stem repeats it for a stemmed topic and is
 	// "" for a stemless one. Label is the name the topic shows.
 	Name, Stem, Label string

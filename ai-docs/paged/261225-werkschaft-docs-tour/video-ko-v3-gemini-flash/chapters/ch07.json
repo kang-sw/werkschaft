@@ -1,0 +1,121 @@
+{
+  "chapter": "2-4",
+  "sourceSha256": "baffc01aad1cb7b36f04ce52df0d4d9b9a159894e9e52af7115add0d223940f3",
+  "alignmentSha256": "8431fe7bf799ece20274c295a6bfbaac00c9c0f0dd8e3022b9d545eb6a955f29",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s60.1",
+      "step": 60,
+      "spokenKo": "앞에서 본 네 등급, 기억하시죠? 플레이북은 모델 이름 대신",
+      "sourceStartMs": 0,
+      "sourceEndMs": 5147,
+      "startSample": 12043200,
+      "endSample": 12290256,
+      "startMs": 250900,
+      "endMs": 256047
+    },
+    {
+      "key": "s60.2",
+      "step": 60,
+      "spokenKo": "스몰, 미디엄, 라지, 엑스라지를 부릅니다.",
+      "sourceStartMs": 5507,
+      "sourceEndMs": 9375,
+      "startSample": 12307536,
+      "endSample": 12493200,
+      "startMs": 256407,
+      "endMs": 260275
+    },
+    {
+      "key": "s61.1",
+      "step": 61,
+      "spokenKo": "실시간 라우팅 그래프가 각 등급을 클로드, 코덱스, 제미나이로 이어 주죠.",
+      "sourceStartMs": 10105,
+      "sourceEndMs": 15939,
+      "startSample": 12528240,
+      "endSample": 12808272,
+      "startMs": 261005,
+      "endMs": 266839
+    },
+    {
+      "key": "s62.1",
+      "step": 62,
+      "spokenKo": "글을 더 잘 쓰는 모델도, 버그를 더 잘 잡는 모델도",
+      "sourceStartMs": 16595,
+      "sourceEndMs": 20134,
+      "startSample": 12839760,
+      "endSample": 13009632,
+      "startMs": 267495,
+      "endMs": 271034
+    },
+    {
+      "key": "s62.2",
+      "step": 62,
+      "spokenKo": "몇 주마다 바뀝니다. 한도가 바닥날 때도 있고요.",
+      "sourceStartMs": 20424,
+      "sourceEndMs": 23584,
+      "startSample": 13023552,
+      "endSample": 13175232,
+      "startMs": 271324,
+      "endMs": 274484
+    },
+    {
+      "key": "s63.1",
+      "step": 63,
+      "spokenKo": "그럴 땐 경로를 한 번만 바꾸세요. 모든 플레이북이 그대로 따라옵니다.",
+      "sourceStartMs": 24343,
+      "sourceEndMs": 29434,
+      "startSample": 13211664,
+      "endSample": 13456032,
+      "startMs": 275243,
+      "endMs": 280334
+    },
+    {
+      "key": "s64.1",
+      "step": 64,
+      "spokenKo": "콕핏 한 곳에서 서비스별 사용량과 캐시 적중률, 한도 초기화 시각까지 봅니다.",
+      "sourceStartMs": 30184,
+      "sourceEndMs": 35870,
+      "startSample": 13492032,
+      "endSample": 13764960,
+      "startMs": 281084,
+      "endMs": 286770
+    },
+    {
+      "key": "s65.1",
+      "step": 65,
+      "spokenKo": "저희도 베르크샤프트로 베르크샤프트를 만듭니다.",
+      "sourceStartMs": 36515,
+      "sourceEndMs": 39714,
+      "startSample": 13795920,
+      "endSample": 13949472,
+      "startMs": 287415,
+      "endMs": 290614
+    },
+    {
+      "key": "s65.2",
+      "step": 65,
+      "spokenKo": "삼십오 일간 토큰 팔백이십칠억 개,",
+      "sourceStartMs": 40294,
+      "sourceEndMs": 43185,
+      "startSample": 13977312,
+      "endSample": 14116080,
+      "startMs": 291194,
+      "endMs": 294085
+    },
+    {
+      "key": "s65.3",
+      "step": 65,
+      "spokenKo": "캐시 적중률은 구십오 점 삼 퍼센트였죠.",
+      "sourceStartMs": 43852,
+      "sourceEndMs": 46790,
+      "startSample": 14148096,
+      "endSample": 14289120,
+      "startMs": 294752,
+      "endMs": 297690
+    }
+  ]
+}

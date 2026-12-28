@@ -17,6 +17,8 @@ class El {
   set textContent(value) { if (this === strip) rebuilds++; this.childNodes = []; if (value) this.appendChild(text(value)); }
   get textContent() { return this.tagName === '#text' ? this.nodeValue : this.childNodes.map(n => n.textContent).join(''); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return k in this.attrs; }
   getAttribute(k) { return this.attrs[k] ?? null; }
   querySelectorAll(selector) {
     const matches = n => selector[0] === '.' ? (n.className || '').split(' ').includes(selector.slice(1)) : selector.slice(1, -1) in n.attrs;
@@ -81,6 +83,121 @@ assert.equal(strip.querySelector('[data-unchip]').getAttribute('data-unchip'), '
 assert.equal(strip.querySelector('[data-tchip]').getAttribute('data-tchip'), 'topic-1');
 assert.equal(context.chipList()[0].note, 'new', 'send/draft state stays synchronous');
 assert.equal(context.topicNotes()[0].value, 'new topic');
+// Exercise registration, head-only replacement, delivery and a session swap
+// with the real composer, session lifetime and empty-outbox paths.
+function testStampComposer() {
+  const root = new El(), marker = new El(), section = new El(), label = new El();
+  const field = new El('textarea'), chips = new El(), live = new El(), notices = [], held = [];
+  const document = Object.assign(new El(), doc, { activeElement: null,
+    removeEventListener(k, f) { if (this.listeners[k] === f) delete this.listeners[k]; } });
+  const nodes = { ctext: field, cchips: chips, composer: new El(), 'topic-61': section };
+  field.isConnected = chips.isConnected = true;
+  root.setAttribute('data-rid', 'r');
+  root.setAttribute('data-board-incarnation', '');
+  section.setAttribute('data-topic', 'a');
+  section.classList = { contains: () => false };
+  section.querySelector = s => s.endsWith('.tname') ? label : null;
+  label.textContent = 'A <topic>';
+  function header(committed) {
+    const b = new El('button');
+    b.setAttribute('data-stamp-committed', committed);
+    b.hidden = true;
+    b.matches = s => s === 'button.wb-topic-rubber-stamp';
+    b.closest = s => s === 'section.topic[data-topic]' ? section : null;
+    return b;
+  }
+  function failure(id, reason) {
+    const row = live.appendChild(new El());
+    row.setAttribute('data-stamp-failure', id);
+    row.setAttribute('data-stamp-topic', 'a');
+    row.setAttribute('data-stamp-reason', reason);
+    return row;
+  }
+  failure('initial', 'unconfirmed');
+  let button = header('off'), scans = 0, closed = 0;
+  const host = vm.createContext({ doc: document, root, TextEncoder, rid: 'r', boardIncarnation: '',
+    window: { WsToast: { show(message, opts) {
+      notices.push(message);
+      return { close() { closed++; opts.onClose(); } };
+    } } }, wsT: k => k, gIcon: () => new El('svg'), $: id => nodes[id],
+    q: (s, el) => s === '.held .rs-cap' ? held : el.querySelectorAll(s),
+    region: name => name === 'convlive' ? live : { querySelector: () => marker },
+    boardQ: () => { scans++; return [button]; }, inBoard: el => el === button,
+    boardAfterApply: [], outbox: [], hideComposer: false, cimgs: null, queueDraft() {}
+  });
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-session-scope.js') +
+    func('boardApplied') + func('outboxSync') + composer + func('topicNoteEntries'), host);
+  const click = (changes = {}) => document.listeners['wb-topic-rubber-stamp']({ target: button,
+    detail: { rid: 'r', incarnation: '', topic: 'a', on: true, ...changes } });
+  const pending = () => button.getAttribute('data-stamp-pending');
+  assert.equal(button.hidden, false);
+  assert.equal(button.title, 'js.wb.stamp.enable');
+  assert.deepEqual(notices, ['A <topic> · js.wb.stamp.unconfirmed']);
+  click({ rid: 'old' }); click({ incarnation: null }); click({ on: false });
+  assert.equal(host.stagedActions.length, 0);
+  const action = { kind: 'topic_rubber_stamp', topic: 'a', on: true };
+  const valid = host.validStagedActions([action, { ...action, on: false }, { ...action, on: 1 },
+    { ...action, incarnation: 'old' }, { ...action, topic: 'a\n' }, { ...action, kind: 'unknown' }]);
+  assert.deepEqual(Array.from(valid, a => a.on), [false]);
+  click();
+  assert.equal(pending(), 'staged-on');
+  assert.equal(button.getAttribute('data-stamp-committed'), 'off');
+  assert.equal(chips.querySelector('.rs-cap-topic').textContent, label.textContent);
+  assert.equal(chips.querySelector('[data-remove-action]').getAttribute('data-remove-action'), 'a');
+  const before = scans;
+  host.renderChips(); host.outboxSync();
+  assert.equal(scans, before);
+  button = header('off');
+  host.boardApplied();
+  assert.equal(pending(), 'staged-on');
+  click();
+  assert.equal(pending(), null);
+  assert.equal(chips.children.length, 0);
+  button = header('on');
+  document.listeners['wb-topic-rubber-stamp-sync']();
+  assert.equal(button.title, 'js.wb.stamp.disable');
+  marker.setAttribute('data-board-incarnation', 'new');
+  click({ on: false });
+  host.boardApplied();
+  assert.equal(button.hidden, true);
+  assert.equal(host.stagedActions.length, 0);
+  marker.removeAttribute('data-board-incarnation');
+  host.boardApplied();
+  click({ on: false });
+  assert.equal(pending(), 'staged-off');
+  const cap = host.stagedActionChip(host.stagedActions[0], false);
+  assert.equal(cap.querySelector('[data-remove-action]'), null);
+  cap.closest = () => live;
+  held.push(cap);
+  host.removeStagedAction('a');
+  host.outboxSync();
+  assert.equal(pending(), 'held-off');
+  click({ on: false });
+  assert.equal(host.stagedActions.length, 0);
+  assert.equal(notices.at(-1), 'js.wb.stamp.held');
+  cap.setAttribute('data-stamp-incarnation', 'old');
+  failure('later', 'superseded'); failure('later', 'internal reason');
+  failure('retry', 'store').setAttribute('data-stamp-retry', '');
+  host.outboxSync(); host.outboxSync();
+  assert.equal(pending(), null);
+  assert.deepEqual(notices.slice(2), ['A <topic> · js.wb.stamp.superseded\nA <topic> · js.wb.stamp.failed',
+    'A <topic> · js.wb.stamp.retry']);
+  click({ on: false });
+  host.sessionDispose();
+  assert.equal(closed, 4);
+  assert.equal(host.stagedActions.length, 0);
+  assert.equal(button.hidden, true);
+  assert.equal(document.listeners['wb-topic-rubber-stamp'], undefined);
+  host.hideComposer = true;
+  host.sessionRun(host.sessionBootHooks);
+  assert.equal(button.hidden, true);
+  host.hideComposer = false;
+  host.sessionRun(host.sessionBootHooks);
+  assert.equal(button.hidden, false);
+  assert.equal(pending(), null);
+  assert.equal(notices.length, 4);
+}
+testStampComposer();
 // Rules outside the grid read the mirrored layout, never a body :has()
 // scanning unrelated mutations.
 const css = readAssetSource('wsdashboard', 'dashboard.css');

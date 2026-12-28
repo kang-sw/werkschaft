@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // historicalExpiryIdle reports whether a settled open historical association
@@ -397,7 +398,9 @@ func (r *Runner) releaseHistoricalExpiryLocked(id string, ch chan struct{}) {
 func (r *Runner) persistHistoricalExpiredRecord(rec Record, now time.Time) (Record, bool) {
 	closed := rec
 	stampClosed(&closed, now)
+	staged := closed.undeliveredStagedIDs()
 	clearTransientQueues(&closed)
+	dropped := withoutStagedIDs(staged, closed.undeliveredStagedIDs())
 	closed.historicalAssociation = false
 	closed.retiredHistory = false
 	dir := wsdashboard.SessionDir(r.opts.Dir, closed.ReplyID)
@@ -405,6 +408,7 @@ func (r *Runner) persistHistoricalExpiredRecord(rec Record, now time.Time) (Reco
 		fmt.Fprintf(r.opts.Log, "agent %s: historical expiry record write: %v\n", closed.ReplyID, err)
 		return Record{}, false
 	}
+	r.discardUnclaimedStaged(closed.ReplyID, wsinbox.Dir(dir), dropped)
 	return closed, true
 }
 

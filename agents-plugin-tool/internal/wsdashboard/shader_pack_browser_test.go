@@ -65,6 +65,7 @@ func TestShaderPackBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := startCompanionRailFixture(t, backend, false, true)
+	bindGalleryShellServices(t, f.d)
 	dev := t.TempDir()
 	copyPack := func(source fs.FS, from, name string) string {
 		t.Helper()

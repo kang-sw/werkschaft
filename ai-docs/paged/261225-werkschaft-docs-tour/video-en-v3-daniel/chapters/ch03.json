@@ -1,0 +1,1614 @@
+{
+  "chapter": "1-3",
+  "sourceUnit": "seconds from original Daniel take",
+  "timelineUnit": "milliseconds from video start",
+  "timeScale": 1.0,
+  "words": [
+    {
+      "step": 22,
+      "text": "Every",
+      "spoken": "Every",
+      "sourceStart": 0.206,
+      "sourceEnd": 0.24,
+      "startMs": 49439,
+      "endMs": 49640,
+      "measuredOnsetMs": 39
+    },
+    {
+      "step": 22,
+      "text": "other",
+      "spoken": "other",
+      "sourceStart": 0.32,
+      "sourceEnd": 0.4,
+      "startMs": 49720,
+      "endMs": 49800
+    },
+    {
+      "step": 22,
+      "text": "week,",
+      "spoken": "week,",
+      "sourceStart": 0.48,
+      "sourceEnd": 0.68,
+      "startMs": 49880,
+      "endMs": 50080
+    },
+    {
+      "step": 22,
+      "text": "it",
+      "spoken": "it",
+      "sourceStart": 0.72,
+      "sourceEnd": 0.88,
+      "startMs": 50120,
+      "endMs": 50280
+    },
+    {
+      "step": 22,
+      "text": "seems,",
+      "spoken": "seems,",
+      "sourceStart": 0.92,
+      "sourceEnd": 1.36,
+      "startMs": 50320,
+      "endMs": 50760
+    },
+    {
+      "step": 22,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 1.4,
+      "sourceEnd": 1.44,
+      "startMs": 50800,
+      "endMs": 50840
+    },
+    {
+      "step": 22,
+      "text": "new",
+      "spoken": "new",
+      "sourceStart": 1.6,
+      "sourceEnd": 1.76,
+      "startMs": 51000,
+      "endMs": 51160
+    },
+    {
+      "step": 22,
+      "text": "frontier",
+      "spoken": "frontier",
+      "sourceStart": 1.84,
+      "sourceEnd": 2.24,
+      "startMs": 51240,
+      "endMs": 51640
+    },
+    {
+      "step": 22,
+      "text": "model",
+      "spoken": "model",
+      "sourceStart": 2.32,
+      "sourceEnd": 2.56,
+      "startMs": 51720,
+      "endMs": 51960
+    },
+    {
+      "step": 23,
+      "text": "solves",
+      "spoken": "solves",
+      "sourceStart": 2.64,
+      "sourceEnd": 2.88,
+      "startMs": 52040,
+      "endMs": 52280
+    },
+    {
+      "step": 23,
+      "text": "in",
+      "spoken": "in",
+      "sourceStart": 2.96,
+      "sourceEnd": 3.12,
+      "startMs": 52360,
+      "endMs": 52520
+    },
+    {
+      "step": 23,
+      "text": "hours",
+      "spoken": "hours",
+      "sourceStart": 3.2,
+      "sourceEnd": 3.6,
+      "startMs": 52600,
+      "endMs": 53000
+    },
+    {
+      "step": 23,
+      "text": "what",
+      "spoken": "what",
+      "sourceStart": 3.68,
+      "sourceEnd": 3.76,
+      "startMs": 53080,
+      "endMs": 53160
+    },
+    {
+      "step": 23,
+      "text": "seemed",
+      "spoken": "seemed",
+      "sourceStart": 3.84,
+      "sourceEnd": 4.08,
+      "startMs": 53240,
+      "endMs": 53480
+    },
+    {
+      "step": 23,
+      "text": "unthinkable",
+      "spoken": "unthinkable",
+      "sourceStart": 4.24,
+      "sourceEnd": 4.8,
+      "startMs": 53640,
+      "endMs": 54200
+    },
+    {
+      "step": 23,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 4.88,
+      "sourceEnd": 4.96,
+      "startMs": 54280,
+      "endMs": 54360
+    },
+    {
+      "step": 23,
+      "text": "few",
+      "spoken": "few",
+      "sourceStart": 5.04,
+      "sourceEnd": 5.12,
+      "startMs": 54440,
+      "endMs": 54520
+    },
+    {
+      "step": 23,
+      "text": "years",
+      "spoken": "years",
+      "sourceStart": 5.2,
+      "sourceEnd": 5.36,
+      "startMs": 54600,
+      "endMs": 54760
+    },
+    {
+      "step": 23,
+      "text": "ago.",
+      "spoken": "ago.",
+      "sourceStart": 5.44,
+      "sourceEnd": 6.24,
+      "startMs": 54840,
+      "endMs": 55640
+    },
+    {
+      "step": 24,
+      "text": "It’s",
+      "spoken": "It’s",
+      "sourceStart": 6.28,
+      "sourceEnd": 6.48,
+      "startMs": 55680,
+      "endMs": 55880
+    },
+    {
+      "step": 24,
+      "text": "great",
+      "spoken": "great",
+      "sourceStart": 6.64,
+      "sourceEnd": 6.8,
+      "startMs": 56040,
+      "endMs": 56200
+    },
+    {
+      "step": 24,
+      "text": "at",
+      "spoken": "at",
+      "sourceStart": 6.88,
+      "sourceEnd": 6.96,
+      "startMs": 56280,
+      "endMs": 56360
+    },
+    {
+      "step": 24,
+      "text": "emitting",
+      "spoken": "emitting",
+      "sourceStart": 7,
+      "sourceEnd": 7.28,
+      "startMs": 56400,
+      "endMs": 56680
+    },
+    {
+      "step": 24,
+      "text": "simple",
+      "spoken": "simple",
+      "sourceStart": 7.44,
+      "sourceEnd": 7.68,
+      "startMs": 56840,
+      "endMs": 57080
+    },
+    {
+      "step": 24,
+      "text": "tool",
+      "spoken": "tool",
+      "sourceStart": 7.84,
+      "sourceEnd": 8.08,
+      "startMs": 57240,
+      "endMs": 57480
+    },
+    {
+      "step": 24,
+      "text": "calls—listing",
+      "spoken": "calls listing",
+      "sourceStart": 8.16,
+      "sourceEnd": 9.2,
+      "startMs": 57560,
+      "endMs": 58600
+    },
+    {
+      "step": 24,
+      "text": "files,",
+      "spoken": "files,",
+      "sourceStart": 9.28,
+      "sourceEnd": 9.92,
+      "startMs": 58680,
+      "endMs": 59320
+    },
+    {
+      "step": 24,
+      "text": "printing",
+      "spoken": "printing",
+      "sourceStart": 10.08,
+      "sourceEnd": 10.24,
+      "startMs": 59480,
+      "endMs": 59640
+    },
+    {
+      "step": 24,
+      "text": "‘OK’—",
+      "spoken": "okay",
+      "sourceStart": 10.4,
+      "sourceEnd": 10.56,
+      "startMs": 59800,
+      "endMs": 59960
+    },
+    {
+      "step": 25,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 11.2,
+      "sourceEnd": 11.28,
+      "startMs": 60600,
+      "endMs": 60680
+    },
+    {
+      "step": 25,
+      "text": "just",
+      "spoken": "just",
+      "sourceStart": 11.36,
+      "sourceEnd": 11.52,
+      "startMs": 60760,
+      "endMs": 60920
+    },
+    {
+      "step": 25,
+      "text": "as",
+      "spoken": "as",
+      "sourceStart": 11.6,
+      "sourceEnd": 11.68,
+      "startMs": 61000,
+      "endMs": 61080
+    },
+    {
+      "step": 25,
+      "text": "good",
+      "spoken": "good",
+      "sourceStart": 11.76,
+      "sourceEnd": 11.92,
+      "startMs": 61160,
+      "endMs": 61320
+    },
+    {
+      "step": 25,
+      "text": "at",
+      "spoken": "at",
+      "sourceStart": 12,
+      "sourceEnd": 12.08,
+      "startMs": 61400,
+      "endMs": 61480
+    },
+    {
+      "step": 25,
+      "text": "solving",
+      "spoken": "solving",
+      "sourceStart": 12.187,
+      "sourceEnd": 12.4,
+      "startMs": 61587,
+      "endMs": 61800
+    },
+    {
+      "step": 25,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 12.44,
+      "sourceEnd": 12.48,
+      "startMs": 61840,
+      "endMs": 61880
+    },
+    {
+      "step": 25,
+      "text": "Millennium",
+      "spoken": "Millennium",
+      "sourceStart": 12.6,
+      "sourceEnd": 13.04,
+      "startMs": 62000,
+      "endMs": 62440
+    },
+    {
+      "step": 25,
+      "text": "Problem.",
+      "spoken": "Problem.",
+      "sourceStart": 13.12,
+      "sourceEnd": 13.76,
+      "startMs": 62520,
+      "endMs": 63160
+    },
+    {
+      "step": 25,
+      "text": "Both",
+      "spoken": "Both",
+      "sourceStart": 14.267,
+      "sourceEnd": 14.32,
+      "startMs": 63425,
+      "endMs": 63720,
+      "measuredOnsetMs": 14025
+    },
+    {
+      "step": 25,
+      "text": "cost",
+      "spoken": "cost",
+      "sourceStart": 14.4,
+      "sourceEnd": 14.64,
+      "startMs": 63800,
+      "endMs": 64040
+    },
+    {
+      "step": 25,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 14.68,
+      "sourceEnd": 14.72,
+      "startMs": 64080,
+      "endMs": 64120
+    },
+    {
+      "step": 25,
+      "text": "exact",
+      "spoken": "exact",
+      "sourceStart": 14.8,
+      "sourceEnd": 15.2,
+      "startMs": 64200,
+      "endMs": 64600
+    },
+    {
+      "step": 25,
+      "text": "same",
+      "spoken": "same",
+      "sourceStart": 15.28,
+      "sourceEnd": 15.44,
+      "startMs": 64680,
+      "endMs": 64840
+    },
+    {
+      "step": 25,
+      "text": "price.",
+      "spoken": "price.",
+      "sourceStart": 15.6,
+      "sourceEnd": 16.32,
+      "startMs": 65000,
+      "endMs": 65720
+    },
+    {
+      "step": 26,
+      "text": "Other",
+      "spoken": "Other",
+      "sourceStart": 16.64,
+      "sourceEnd": 16.8,
+      "startMs": 66040,
+      "endMs": 66200
+    },
+    {
+      "step": 26,
+      "text": "models",
+      "spoken": "models",
+      "sourceStart": 16.88,
+      "sourceEnd": 17.2,
+      "startMs": 66280,
+      "endMs": 66600
+    },
+    {
+      "step": 26,
+      "text": "are",
+      "spoken": "are",
+      "sourceStart": 17.28,
+      "sourceEnd": 17.44,
+      "startMs": 66680,
+      "endMs": 66840
+    },
+    {
+      "step": 26,
+      "text": "available.",
+      "spoken": "available.",
+      "sourceStart": 17.72,
+      "sourceEnd": 18.4,
+      "startMs": 67120,
+      "endMs": 67800
+    },
+    {
+      "step": 27,
+      "text": "They",
+      "spoken": "They",
+      "sourceStart": 18.48,
+      "sourceEnd": 18.56,
+      "startMs": 67880,
+      "endMs": 67960
+    },
+    {
+      "step": 27,
+      "text": "vary",
+      "spoken": "vary",
+      "sourceStart": 18.64,
+      "sourceEnd": 18.96,
+      "startMs": 68040,
+      "endMs": 68360
+    },
+    {
+      "step": 27,
+      "text": "in",
+      "spoken": "in",
+      "sourceStart": 19,
+      "sourceEnd": 19.04,
+      "startMs": 68400,
+      "endMs": 68440
+    },
+    {
+      "step": 27,
+      "text": "ability",
+      "spoken": "ability",
+      "sourceStart": 19.28,
+      "sourceEnd": 19.52,
+      "startMs": 68680,
+      "endMs": 68920
+    },
+    {
+      "step": 27,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 19.6,
+      "sourceEnd": 19.68,
+      "startMs": 69000,
+      "endMs": 69080
+    },
+    {
+      "step": 27,
+      "text": "price.",
+      "spoken": "price.",
+      "sourceStart": 19.92,
+      "sourceEnd": 20.56,
+      "startMs": 69320,
+      "endMs": 69960
+    },
+    {
+      "step": 28,
+      "text": "Set",
+      "spoken": "Set",
+      "sourceStart": 20.64,
+      "sourceEnd": 20.72,
+      "startMs": 70040,
+      "endMs": 70120
+    },
+    {
+      "step": 28,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 20.76,
+      "sourceEnd": 20.8,
+      "startMs": 70160,
+      "endMs": 70200
+    },
+    {
+      "step": 28,
+      "text": "brands",
+      "spoken": "brands",
+      "sourceStart": 20.88,
+      "sourceEnd": 21.12,
+      "startMs": 70280,
+      "endMs": 70520
+    },
+    {
+      "step": 28,
+      "text": "aside.",
+      "spoken": "aside.",
+      "sourceStart": 21.36,
+      "sourceEnd": 21.84,
+      "startMs": 70760,
+      "endMs": 71240
+    },
+    {
+      "step": 28,
+      "text": "Four",
+      "spoken": "Four",
+      "sourceStart": 21.92,
+      "sourceEnd": 22,
+      "startMs": 71320,
+      "endMs": 71400
+    },
+    {
+      "step": 28,
+      "text": "tiers",
+      "spoken": "tiers",
+      "sourceStart": 22.08,
+      "sourceEnd": 22.32,
+      "startMs": 71480,
+      "endMs": 71720
+    },
+    {
+      "step": 28,
+      "text": "will",
+      "spoken": "will",
+      "sourceStart": 22.4,
+      "sourceEnd": 22.56,
+      "startMs": 71800,
+      "endMs": 71960
+    },
+    {
+      "step": 28,
+      "text": "do.",
+      "spoken": "do.",
+      "sourceStart": 22.68,
+      "sourceEnd": 23.28,
+      "startMs": 72080,
+      "endMs": 72680
+    },
+    {
+      "step": 29,
+      "text": "Rename",
+      "spoken": "Rename",
+      "sourceStart": 23.44,
+      "sourceEnd": 23.6,
+      "startMs": 72840,
+      "endMs": 73000
+    },
+    {
+      "step": 29,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 23.68,
+      "sourceEnd": 23.76,
+      "startMs": 73080,
+      "endMs": 73160
+    },
+    {
+      "step": 29,
+      "text": "file?",
+      "spoken": "file?",
+      "sourceStart": 23.92,
+      "sourceEnd": 24.48,
+      "startMs": 73320,
+      "endMs": 73880
+    },
+    {
+      "step": 29,
+      "text": "The",
+      "spoken": "The",
+      "sourceStart": 24.52,
+      "sourceEnd": 24.56,
+      "startMs": 73920,
+      "endMs": 73960
+    },
+    {
+      "step": 29,
+      "text": "cheapest",
+      "spoken": "cheapest",
+      "sourceStart": 24.64,
+      "sourceEnd": 24.96,
+      "startMs": 74040,
+      "endMs": 74360
+    },
+    {
+      "step": 29,
+      "text": "will",
+      "spoken": "will",
+      "sourceStart": 25.04,
+      "sourceEnd": 25.12,
+      "startMs": 74440,
+      "endMs": 74520
+    },
+    {
+      "step": 29,
+      "text": "do.",
+      "spoken": "do.",
+      "sourceStart": 25.2,
+      "sourceEnd": 25.92,
+      "startMs": 74600,
+      "endMs": 75320
+    },
+    {
+      "step": 30,
+      "text": "Missing",
+      "spoken": "Missing",
+      "sourceStart": 26.08,
+      "sourceEnd": 26.24,
+      "startMs": 75480,
+      "endMs": 75640
+    },
+    {
+      "step": 30,
+      "text": "null",
+      "spoken": "null",
+      "sourceStart": 26.32,
+      "sourceEnd": 26.48,
+      "startMs": 75720,
+      "endMs": 75880
+    },
+    {
+      "step": 30,
+      "text": "check?",
+      "spoken": "check?",
+      "sourceStart": 26.56,
+      "sourceEnd": 27.2,
+      "startMs": 75960,
+      "endMs": 76600
+    },
+    {
+      "step": 30,
+      "text": "One",
+      "spoken": "One",
+      "sourceStart": 27.28,
+      "sourceEnd": 27.36,
+      "startMs": 76680,
+      "endMs": 76760
+    },
+    {
+      "step": 30,
+      "text": "tier",
+      "spoken": "tier",
+      "sourceStart": 27.44,
+      "sourceEnd": 27.6,
+      "startMs": 76840,
+      "endMs": 77000
+    },
+    {
+      "step": 30,
+      "text": "up",
+      "spoken": "up",
+      "sourceStart": 27.68,
+      "sourceEnd": 27.76,
+      "startMs": 77080,
+      "endMs": 77160
+    },
+    {
+      "step": 30,
+      "text": "is",
+      "spoken": "is",
+      "sourceStart": 27.84,
+      "sourceEnd": 27.92,
+      "startMs": 77240,
+      "endMs": 77320
+    },
+    {
+      "step": 30,
+      "text": "plenty.",
+      "spoken": "plenty.",
+      "sourceStart": 28,
+      "sourceEnd": 28.96,
+      "startMs": 77400,
+      "endMs": 78360
+    },
+    {
+      "step": 31,
+      "text": "Tracing",
+      "spoken": "Tracing",
+      "sourceStart": 29.04,
+      "sourceEnd": 29.36,
+      "startMs": 78440,
+      "endMs": 78760
+    },
+    {
+      "step": 31,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 29.44,
+      "sourceEnd": 29.52,
+      "startMs": 78840,
+      "endMs": 78920
+    },
+    {
+      "step": 31,
+      "text": "race",
+      "spoken": "race",
+      "sourceStart": 29.72,
+      "sourceEnd": 29.92,
+      "startMs": 79120,
+      "endMs": 79320
+    },
+    {
+      "step": 31,
+      "text": "takes",
+      "spoken": "takes",
+      "sourceStart": 30,
+      "sourceEnd": 30.24,
+      "startMs": 79400,
+      "endMs": 79640
+    },
+    {
+      "step": 31,
+      "text": "rather",
+      "spoken": "rather",
+      "sourceStart": 30.32,
+      "sourceEnd": 30.56,
+      "startMs": 79720,
+      "endMs": 79960
+    },
+    {
+      "step": 31,
+      "text": "more",
+      "spoken": "more",
+      "sourceStart": 30.68,
+      "sourceEnd": 30.8,
+      "startMs": 80080,
+      "endMs": 80200
+    },
+    {
+      "step": 31,
+      "text": "thought.",
+      "spoken": "thought.",
+      "sourceStart": 30.88,
+      "sourceEnd": 31.68,
+      "startMs": 80280,
+      "endMs": 81080
+    },
+    {
+      "step": 32,
+      "text": "Proving",
+      "spoken": "Proving",
+      "sourceStart": 31.76,
+      "sourceEnd": 32,
+      "startMs": 81160,
+      "endMs": 81400
+    },
+    {
+      "step": 32,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 32.08,
+      "sourceEnd": 32.16,
+      "startMs": 81480,
+      "endMs": 81560
+    },
+    {
+      "step": 32,
+      "text": "queue",
+      "spoken": "queue",
+      "sourceStart": 32.28,
+      "sourceEnd": 32.4,
+      "startMs": 81680,
+      "endMs": 81800
+    },
+    {
+      "step": 32,
+      "text": "is",
+      "spoken": "is",
+      "sourceStart": 32.48,
+      "sourceEnd": 32.56,
+      "startMs": 81880,
+      "endMs": 81960
+    },
+    {
+      "step": 32,
+      "text": "lock-free?",
+      "spoken": "lock-free?",
+      "sourceStart": 32.64,
+      "sourceEnd": 33.6,
+      "startMs": 82040,
+      "endMs": 83000
+    },
+    {
+      "step": 32,
+      "text": "I’d",
+      "spoken": "I’d",
+      "sourceStart": 33.64,
+      "sourceEnd": 33.84,
+      "startMs": 83040,
+      "endMs": 83240
+    },
+    {
+      "step": 32,
+      "text": "pay",
+      "spoken": "pay",
+      "sourceStart": 33.92,
+      "sourceEnd": 34,
+      "startMs": 83320,
+      "endMs": 83400
+    },
+    {
+      "step": 32,
+      "text": "for",
+      "spoken": "for",
+      "sourceStart": 34.04,
+      "sourceEnd": 34.08,
+      "startMs": 83440,
+      "endMs": 83480
+    },
+    {
+      "step": 32,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 34.16,
+      "sourceEnd": 34.24,
+      "startMs": 83560,
+      "endMs": 83640
+    },
+    {
+      "step": 32,
+      "text": "best.",
+      "spoken": "best.",
+      "sourceStart": 34.44,
+      "sourceEnd": 35.28,
+      "startMs": 83840,
+      "endMs": 84680
+    },
+    {
+      "step": 33,
+      "text": "Match",
+      "spoken": "Match",
+      "sourceStart": 35.36,
+      "sourceEnd": 35.6,
+      "startMs": 84760,
+      "endMs": 85000
+    },
+    {
+      "step": 33,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 35.68,
+      "sourceEnd": 35.76,
+      "startMs": 85080,
+      "endMs": 85160
+    },
+    {
+      "step": 33,
+      "text": "right",
+      "spoken": "right",
+      "sourceStart": 35.88,
+      "sourceEnd": 36,
+      "startMs": 85280,
+      "endMs": 85400
+    },
+    {
+      "step": 33,
+      "text": "model",
+      "spoken": "model",
+      "sourceStart": 36.12,
+      "sourceEnd": 36.24,
+      "startMs": 85520,
+      "endMs": 85640
+    },
+    {
+      "step": 33,
+      "text": "to",
+      "spoken": "to",
+      "sourceStart": 36.32,
+      "sourceEnd": 36.4,
+      "startMs": 85720,
+      "endMs": 85800
+    },
+    {
+      "step": 33,
+      "text": "each",
+      "spoken": "each",
+      "sourceStart": 36.48,
+      "sourceEnd": 36.64,
+      "startMs": 85880,
+      "endMs": 86040
+    },
+    {
+      "step": 33,
+      "text": "task,",
+      "spoken": "task,",
+      "sourceStart": 36.72,
+      "sourceEnd": 37.36,
+      "startMs": 86120,
+      "endMs": 86760
+    },
+    {
+      "step": 33,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 37.44,
+      "sourceEnd": 37.52,
+      "startMs": 86840,
+      "endMs": 86920
+    },
+    {
+      "step": 33,
+      "text": "you",
+      "spoken": "you",
+      "sourceStart": 37.56,
+      "sourceEnd": 37.6,
+      "startMs": 86960,
+      "endMs": 87000
+    },
+    {
+      "step": 33,
+      "text": "accomplish",
+      "spoken": "accomplish",
+      "sourceStart": 37.68,
+      "sourceEnd": 38.08,
+      "startMs": 87080,
+      "endMs": 87480
+    },
+    {
+      "step": 33,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 38.16,
+      "sourceEnd": 38.24,
+      "startMs": 87560,
+      "endMs": 87640
+    },
+    {
+      "step": 33,
+      "text": "exact",
+      "spoken": "exact",
+      "sourceStart": 38.32,
+      "sourceEnd": 38.72,
+      "startMs": 87720,
+      "endMs": 88120
+    },
+    {
+      "step": 33,
+      "text": "same",
+      "spoken": "same",
+      "sourceStart": 38.8,
+      "sourceEnd": 39.04,
+      "startMs": 88200,
+      "endMs": 88440
+    },
+    {
+      "step": 33,
+      "text": "work",
+      "spoken": "work",
+      "sourceStart": 39.12,
+      "sourceEnd": 39.6,
+      "startMs": 88520,
+      "endMs": 89000
+    },
+    {
+      "step": 33,
+      "text": "at",
+      "spoken": "at",
+      "sourceStart": 39.64,
+      "sourceEnd": 39.68,
+      "startMs": 89040,
+      "endMs": 89080
+    },
+    {
+      "step": 33,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 39.76,
+      "sourceEnd": 39.92,
+      "startMs": 89160,
+      "endMs": 89320
+    },
+    {
+      "step": 33,
+      "text": "fraction",
+      "spoken": "fraction",
+      "sourceStart": 40,
+      "sourceEnd": 40.32,
+      "startMs": 89400,
+      "endMs": 89720
+    },
+    {
+      "step": 33,
+      "text": "of",
+      "spoken": "of",
+      "sourceStart": 40.4,
+      "sourceEnd": 40.48,
+      "startMs": 89800,
+      "endMs": 89880
+    },
+    {
+      "step": 33,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 40.52,
+      "sourceEnd": 40.56,
+      "startMs": 89920,
+      "endMs": 89960
+    },
+    {
+      "step": 33,
+      "text": "cost.",
+      "spoken": "cost.",
+      "sourceStart": 40.64,
+      "sourceEnd": 41.28,
+      "startMs": 90040,
+      "endMs": 90600
+    }
+  ],
+  "sourceWords": [
+    {
+      "text": "Every",
+      "start": 0.206,
+      "end": 0.24
+    },
+    {
+      "text": "other",
+      "start": 0.32,
+      "end": 0.4
+    },
+    {
+      "text": "week,",
+      "start": 0.48,
+      "end": 0.68
+    },
+    {
+      "text": "it",
+      "start": 0.72,
+      "end": 0.88
+    },
+    {
+      "text": "seems,",
+      "start": 0.92,
+      "end": 1.36
+    },
+    {
+      "text": "a",
+      "start": 1.4,
+      "end": 1.44
+    },
+    {
+      "text": "new",
+      "start": 1.6,
+      "end": 1.76
+    },
+    {
+      "text": "frontier",
+      "start": 1.84,
+      "end": 2.24
+    },
+    {
+      "text": "model",
+      "start": 2.32,
+      "end": 2.56
+    },
+    {
+      "text": "solves",
+      "start": 2.64,
+      "end": 2.88
+    },
+    {
+      "text": "in",
+      "start": 2.96,
+      "end": 3.12
+    },
+    {
+      "text": "hours",
+      "start": 3.2,
+      "end": 3.6
+    },
+    {
+      "text": "what",
+      "start": 3.68,
+      "end": 3.76
+    },
+    {
+      "text": "seemed",
+      "start": 3.84,
+      "end": 4.08
+    },
+    {
+      "text": "unthinkable",
+      "start": 4.24,
+      "end": 4.8
+    },
+    {
+      "text": "a",
+      "start": 4.88,
+      "end": 4.96
+    },
+    {
+      "text": "few",
+      "start": 5.04,
+      "end": 5.12
+    },
+    {
+      "text": "years",
+      "start": 5.2,
+      "end": 5.36
+    },
+    {
+      "text": "ago.",
+      "start": 5.44,
+      "end": 6.24
+    },
+    {
+      "text": "It’s",
+      "start": 6.28,
+      "end": 6.48
+    },
+    {
+      "text": "great",
+      "start": 6.64,
+      "end": 6.8
+    },
+    {
+      "text": "at",
+      "start": 6.88,
+      "end": 6.96
+    },
+    {
+      "text": "emitting",
+      "start": 7,
+      "end": 7.28
+    },
+    {
+      "text": "simple",
+      "start": 7.44,
+      "end": 7.68
+    },
+    {
+      "text": "tool",
+      "start": 7.84,
+      "end": 8.08
+    },
+    {
+      "text": "calls",
+      "start": 8.16,
+      "end": 8.56
+    },
+    {
+      "text": "listing",
+      "start": 9.093,
+      "end": 9.2
+    },
+    {
+      "text": "files,",
+      "start": 9.28,
+      "end": 9.92
+    },
+    {
+      "text": "printing",
+      "start": 10.08,
+      "end": 10.24
+    },
+    {
+      "text": "okay",
+      "start": 10.4,
+      "end": 10.56
+    },
+    {
+      "text": "and",
+      "start": 11.2,
+      "end": 11.28
+    },
+    {
+      "text": "just",
+      "start": 11.36,
+      "end": 11.52
+    },
+    {
+      "text": "as",
+      "start": 11.6,
+      "end": 11.68
+    },
+    {
+      "text": "good",
+      "start": 11.76,
+      "end": 11.92
+    },
+    {
+      "text": "at",
+      "start": 12,
+      "end": 12.08
+    },
+    {
+      "text": "solving",
+      "start": 12.187,
+      "end": 12.4
+    },
+    {
+      "text": "a",
+      "start": 12.44,
+      "end": 12.48
+    },
+    {
+      "text": "Millennium",
+      "start": 12.6,
+      "end": 13.04
+    },
+    {
+      "text": "Problem.",
+      "start": 13.12,
+      "end": 13.76
+    },
+    {
+      "text": "Both",
+      "start": 14.267,
+      "end": 14.32
+    },
+    {
+      "text": "cost",
+      "start": 14.4,
+      "end": 14.64
+    },
+    {
+      "text": "the",
+      "start": 14.68,
+      "end": 14.72
+    },
+    {
+      "text": "exact",
+      "start": 14.8,
+      "end": 15.2
+    },
+    {
+      "text": "same",
+      "start": 15.28,
+      "end": 15.44
+    },
+    {
+      "text": "price.",
+      "start": 15.6,
+      "end": 16.32
+    },
+    {
+      "text": "Other",
+      "start": 16.64,
+      "end": 16.8
+    },
+    {
+      "text": "models",
+      "start": 16.88,
+      "end": 17.2
+    },
+    {
+      "text": "are",
+      "start": 17.28,
+      "end": 17.44
+    },
+    {
+      "text": "available.",
+      "start": 17.72,
+      "end": 18.4
+    },
+    {
+      "text": "They",
+      "start": 18.48,
+      "end": 18.56
+    },
+    {
+      "text": "vary",
+      "start": 18.64,
+      "end": 18.96
+    },
+    {
+      "text": "in",
+      "start": 19,
+      "end": 19.04
+    },
+    {
+      "text": "ability",
+      "start": 19.28,
+      "end": 19.52
+    },
+    {
+      "text": "and",
+      "start": 19.6,
+      "end": 19.68
+    },
+    {
+      "text": "price.",
+      "start": 19.92,
+      "end": 20.56
+    },
+    {
+      "text": "Set",
+      "start": 20.64,
+      "end": 20.72
+    },
+    {
+      "text": "the",
+      "start": 20.76,
+      "end": 20.8
+    },
+    {
+      "text": "brands",
+      "start": 20.88,
+      "end": 21.12
+    },
+    {
+      "text": "aside.",
+      "start": 21.36,
+      "end": 21.84
+    },
+    {
+      "text": "Four",
+      "start": 21.92,
+      "end": 22
+    },
+    {
+      "text": "tiers",
+      "start": 22.08,
+      "end": 22.32
+    },
+    {
+      "text": "will",
+      "start": 22.4,
+      "end": 22.56
+    },
+    {
+      "text": "do.",
+      "start": 22.68,
+      "end": 23.28
+    },
+    {
+      "text": "Rename",
+      "start": 23.44,
+      "end": 23.6
+    },
+    {
+      "text": "a",
+      "start": 23.68,
+      "end": 23.76
+    },
+    {
+      "text": "file?",
+      "start": 23.92,
+      "end": 24.48
+    },
+    {
+      "text": "The",
+      "start": 24.52,
+      "end": 24.56
+    },
+    {
+      "text": "cheapest",
+      "start": 24.64,
+      "end": 24.96
+    },
+    {
+      "text": "will",
+      "start": 25.04,
+      "end": 25.12
+    },
+    {
+      "text": "do.",
+      "start": 25.2,
+      "end": 25.92
+    },
+    {
+      "text": "Missing",
+      "start": 26.08,
+      "end": 26.24
+    },
+    {
+      "text": "null",
+      "start": 26.32,
+      "end": 26.48
+    },
+    {
+      "text": "check?",
+      "start": 26.56,
+      "end": 27.2
+    },
+    {
+      "text": "One",
+      "start": 27.28,
+      "end": 27.36
+    },
+    {
+      "text": "tier",
+      "start": 27.44,
+      "end": 27.6
+    },
+    {
+      "text": "up",
+      "start": 27.68,
+      "end": 27.76
+    },
+    {
+      "text": "is",
+      "start": 27.84,
+      "end": 27.92
+    },
+    {
+      "text": "plenty.",
+      "start": 28,
+      "end": 28.96
+    },
+    {
+      "text": "Tracing",
+      "start": 29.04,
+      "end": 29.36
+    },
+    {
+      "text": "a",
+      "start": 29.44,
+      "end": 29.52
+    },
+    {
+      "text": "race",
+      "start": 29.72,
+      "end": 29.92
+    },
+    {
+      "text": "takes",
+      "start": 30,
+      "end": 30.24
+    },
+    {
+      "text": "rather",
+      "start": 30.32,
+      "end": 30.56
+    },
+    {
+      "text": "more",
+      "start": 30.68,
+      "end": 30.8
+    },
+    {
+      "text": "thought.",
+      "start": 30.88,
+      "end": 31.68
+    },
+    {
+      "text": "Proving",
+      "start": 31.76,
+      "end": 32
+    },
+    {
+      "text": "a",
+      "start": 32.08,
+      "end": 32.16
+    },
+    {
+      "text": "queue",
+      "start": 32.28,
+      "end": 32.4
+    },
+    {
+      "text": "is",
+      "start": 32.48,
+      "end": 32.56
+    },
+    {
+      "text": "lock-free?",
+      "start": 32.64,
+      "end": 33.6
+    },
+    {
+      "text": "I’d",
+      "start": 33.64,
+      "end": 33.84
+    },
+    {
+      "text": "pay",
+      "start": 33.92,
+      "end": 34
+    },
+    {
+      "text": "for",
+      "start": 34.04,
+      "end": 34.08
+    },
+    {
+      "text": "the",
+      "start": 34.16,
+      "end": 34.24
+    },
+    {
+      "text": "best.",
+      "start": 34.44,
+      "end": 35.28
+    },
+    {
+      "text": "Match",
+      "start": 35.36,
+      "end": 35.6
+    },
+    {
+      "text": "the",
+      "start": 35.68,
+      "end": 35.76
+    },
+    {
+      "text": "right",
+      "start": 35.88,
+      "end": 36
+    },
+    {
+      "text": "model",
+      "start": 36.12,
+      "end": 36.24
+    },
+    {
+      "text": "to",
+      "start": 36.32,
+      "end": 36.4
+    },
+    {
+      "text": "each",
+      "start": 36.48,
+      "end": 36.64
+    },
+    {
+      "text": "task,",
+      "start": 36.72,
+      "end": 37.36
+    },
+    {
+      "text": "and",
+      "start": 37.44,
+      "end": 37.52
+    },
+    {
+      "text": "you",
+      "start": 37.56,
+      "end": 37.6
+    },
+    {
+      "text": "accomplish",
+      "start": 37.68,
+      "end": 38.08
+    },
+    {
+      "text": "the",
+      "start": 38.16,
+      "end": 38.24
+    },
+    {
+      "text": "exact",
+      "start": 38.32,
+      "end": 38.72
+    },
+    {
+      "text": "same",
+      "start": 38.8,
+      "end": 39.04
+    },
+    {
+      "text": "work",
+      "start": 39.12,
+      "end": 39.6
+    },
+    {
+      "text": "at",
+      "start": 39.64,
+      "end": 39.68
+    },
+    {
+      "text": "a",
+      "start": 39.76,
+      "end": 39.92
+    },
+    {
+      "text": "fraction",
+      "start": 40,
+      "end": 40.32
+    },
+    {
+      "text": "of",
+      "start": 40.4,
+      "end": 40.48
+    },
+    {
+      "text": "the",
+      "start": 40.52,
+      "end": 40.56
+    },
+    {
+      "text": "cost.",
+      "start": 40.64,
+      "end": 41.28
+    }
+  ],
+  "pauseEdits": []
+}

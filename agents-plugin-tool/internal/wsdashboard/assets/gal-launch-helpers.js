@@ -96,7 +96,7 @@
     formErr.setAttribute("role", "alert"); formErr.hidden = true;
 
     dock.appendChild(group);
-    var sc = isPlus ? attachSc(host, wrap, t, o, destroy, sceneryAction) : null;
+    var sc = isPlus ? attachSc(host, wrap, dock, t, o, destroy) : null;
     dock.appendChild(form);
     if (globalUI) dock.appendChild(filesForm);
     dock.appendChild(formErr);
@@ -321,20 +321,6 @@
     filesGo.addEventListener("click", submitFiles);
     bindKey(filesInput, submitFiles, function () { setFilesForm(false); if (filesBtn && !filesBtn.hidden) filesBtn.focus(); }, formErr);
 
-    function sceneryAction(m) {
-      var files = m.form === "files", targetInp = files ? filesInput : input;
-      if (m.action === "target") setTarget(m.target);
-      else if (m.action === "launch" || m.action === "form-open") {
-        var entry = els.find(function (x) {return x.tool.id === m.tool;});
-        if (entry && !entry.el.hidden && !entry.el.disabled) entry.el.click();
-      } else if (m.action === "form-input") targetInp.value = m.value || "";
-      else if (m.action === "form-submit") {
-        if (typeof m.value === "string") targetInp.value = m.value;
-        if (files) {if (!filesForm.hidden && !filesGo.disabled) submitFiles();}
-        else if (!form.hidden && !go.disabled) submitWeb();
-      } else if (m.action === "form-cancel") {if (files) setFilesForm(false); else setForm(false);}
-    }
-
     function syncTargetUI() {
       if (state.target === "global" && !state.writable) state.target = "session";
       wrap.setAttribute("data-target", state.target);
@@ -447,7 +433,6 @@
       return SCENERY_GROUNDS[0];
     } catch (_) { return value != null ? value : SCENERY_GROUNDS[0]; }
   }
-  // Button-only menu: the shell portal mirror forwards button clicks, never native selects.
   // The trigger carries data-scenery-menu=<menu>; each item carries data-menu=<section> and
   // data-<section>=<id>. spec = {name, label, wrap, trig, menu, sections:[{name, title, ids, text}]};
   // without spec this is the ground menu.
@@ -466,19 +451,24 @@
       s.ids.forEach(function (g) {
         var attrs = {role: "menuitemradio", "data-menu": s.name, "aria-checked": "false"}; attrs["data-" + s.name] = g;
         var b = mkBtn(doc, C + "item", s.text(g), attrs);
-        b.addEventListener("click", function () { onPick(g, s.name); });
+        b.addEventListener("click", function () { onPick(g, s.name); trig.focus({preventScroll:true}); });
         box.appendChild(b); items.push(b);
       });
     });
     el.appendChild(trig); el.appendChild(menu);
+    var shellDoc = null;
     function outside(e) { if (!el.contains(e.target)) setOpen(false); }
     function setOpen(v) {
       v = !!v; if (v === open) return; open = v;
       trig.setAttribute("aria-expanded", String(v)); menu.hidden = !v;
-      doc[v ? "addEventListener" : "removeEventListener"]("pointerdown", outside, true);
-      // One mark per document tells a mirrored copy (the shell portal) where focus belongs after this transition.
-      var prev = doc.querySelector && doc.querySelector("[data-scenery-focus]"); if (prev) prev.removeAttribute("data-scenery-focus");
-      (v ? items.find(function (b) { return b.getAttribute("aria-checked") === "true"; }) || items[0] : trig).setAttribute("data-scenery-focus", "");
+      var method = v ? "addEventListener" : "removeEventListener";
+      doc[method]("pointerdown", outside, true);
+      doc[method]("focusin", outside, true);
+      // A press on shell chrome never bubbles into the session document.
+      var win = doc.defaultView;
+      if (v && win && win.WsShellBridgeScenery) shellDoc = win.parent.document;
+      if (shellDoc) shellDoc[method]("pointerdown", outside, true);
+      if (!v) shellDoc = null;
     }
     // Idempotent: attribute writes would wake the launcher's MutationObserver.
     function setValue(g, section) {

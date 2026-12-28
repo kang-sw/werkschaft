@@ -211,7 +211,7 @@
       if (typeof textFiles !== "undefined") textFiles = [];
       if (typeof txtSeq !== "undefined") txtSeq = 0;
       binFiles = []; binSeq = 0; clearBinFileTrash();
-      chips = {}; chipOrder = []; bselections = []; bmentions = []; closeRequests = []; wpicks = []; wconsoles = [];
+      chips = {}; chipOrder = []; bselections = []; bmentions = []; closeRequests = []; stagedActions = []; wpicks = []; wconsoles = [];
       cmdSel = null; mentions = [];
       restoreDraft(d, active.images || [], new Set(active.mine || []), active.textFiles || [], new Set(active.textMine || []));
       // An installed version is not this renderer's own commit.
@@ -501,6 +501,8 @@
       open: open,
       tab: live ? grid.getAttribute("data-tab") || "" : ""
     };
+    // Absent when empty, so a draft without one still equals an older page's.
+    if (stagedActions.length) d.stagedActions = stagedActions.map(function (a) { return { kind: a.kind, topic: a.topic, on: a.on, title: a.title }; });
     if (typeof textFiles !== "undefined") {
       projectDraftFiles(d, textFiles.concat(binFiles));
       d.binSeq = binSeq;

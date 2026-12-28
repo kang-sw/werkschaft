@@ -211,7 +211,9 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await until(() => launch(page, 'term').isVisible(), 'cards on + before the drag');
         await page.locator('#bgal .gl-scenery-toggle').click();
         const dragPortal = tab.locator('#ws-scenery-portal');
+        const launcher = page.locator('#bgal .gal-plus[data-scenery-portal="1"]');
         await dragPortal.waitFor({state:'visible'});
+        await launcher.waitFor();
         const from = await grip(page.locator('section.topic[data-topic="alpha"] > .tophead > .tbar'));
         await tab.mouse.move(from.x, from.y);
         await tab.mouse.down();
@@ -219,11 +221,15 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await until(() => page.evaluate(() => document.documentElement.hasAttribute('data-bdrag')), 'drag running');
         const dim = await launch(page, 'term').evaluate(el => +getComputedStyle(el.closest('.gl-dock')).opacity);
         assert.ok(dim < 1, theme + ': cards step back while dragging');
-        const at = await center(dragPortal.locator('.gl-dock'));
+        const at = await center(launcher.locator('.gl-dock'));
         await tab.mouse.move(at.x, at.y, { steps: 8 });
-        await until(() => dragPortal.locator('.gl-drop').isVisible(), 'shell drop highlight over gallery dock');
-        for (const control of ['.gl-dock','.gl-scenery-bar']) assert.equal(await dragPortal.locator(control).evaluate(el => getComputedStyle(el).pointerEvents),'none');
-        assert.equal(await page.evaluate(() => document.querySelector('#bgal .gal-plus').classList.contains('drop')), true, 'the page lights as the drop target');
+        await launcher.locator('.gl-drop').waitFor();
+        assert.ok(await launcher.evaluate(el => el.classList.contains('drop')), 'the page lights as the drop target');
+        for (const control of ['.gl-dock','.gl-scenery-bar']) assert.equal(await launcher.locator(control).evaluate(el => getComputedStyle(el).pointerEvents),'none');
+        await tab.locator('#ws-scenery-portal.drop').waitFor();
+        for (const kind of ['dock', 'bar']) assert.ok(await dragPortal.locator('[data-plate="'+kind+'"]').evaluate(el =>
+          el.inert && getComputedStyle(el).pointerEvents === 'none' && +getComputedStyle(el).opacity < 1
+        ), kind + ' glass dims and leaves the drag to the frame');
         await tab.mouse.up();
         await until(async () => JSON.stringify(await leaves(page)) === '[["t:alpha"]]', theme + ': drop on the + page docks alpha');
         assert.deepEqual(errors, [], theme + ': no errors after the drop');
@@ -346,7 +352,7 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
 // Page-side GL hooks cannot see that context, so the runs that introspect GL
 // (context counting, synthetic context loss, an unavailable WebGL2) force the
 // main-thread renderer with the test-only __wsSceneryRenderMode override; the
-// worker runs assert the transfer, the mirrors and zero main-thread Scenery rAF.
+// worker runs assert the transfer, mirrored stats and zero main-thread Scenery rAF.
 const SCENERY_QUIESCE_WINDOW_MS = 250;
 async function sceneryQuiet(tab, label, render) {
   if (render === 'worker') await tab.waitForFunction(() => {
@@ -408,7 +414,8 @@ async function sceneryAcceptance(browser, done) {
     const errors = [], {tab, page} = await open(context, errors);
     await page.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), mode === 'light' ? 'light' : 'dark');
     await plusDot(page).click();
-    const localToggle = page.locator('#bgal .gal-plus .gl-scenery-toggle');
+    const launcher = page.locator('#bgal .gal-plus');
+    const localToggle = launcher.locator('.gl-scenery-toggle');
     assert.equal(await tab.evaluate(() => window.__contexts), 0);
     await localToggle.click();
     if (mode === 'unavailable') {
@@ -431,10 +438,14 @@ async function sceneryAcceptance(browser, done) {
       assert.equal(await page.evaluate(() => window.__contexts), 0, 'framed sessions create no context');
       assert.equal(await page.evaluate(() => window.__transfers), 0, 'framed sessions transfer no canvas');
       assert.equal(await page.locator('.gal-plus canvas').count(), 0);
-      for (const cls of ['gl-card','gl-scenery-pill']) assert.ok(await portal.locator('.'+cls).first().evaluate(el => {
+      await page.locator('#bgal .gal-plus[data-scenery-portal="1"]').waitFor();
+      for (const kind of ['dock','bar']) assert.ok(await portal.locator('.ws-scenery-plate[data-plate="'+kind+'"]').evaluate(el =>
+        el.inert && el.getAttribute('aria-hidden') === 'true' && el.getClientRects().length > 0 && getComputedStyle(el).backdropFilter.includes('blur')
+      ), 'inert shell glass behind the '+kind+' in '+mode);
+      for (const cls of ['gl-card','gl-scenery-pill']) assert.ok(await launcher.locator('.'+cls).first().evaluate(el => {
         const s = getComputedStyle(el), r = el.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && s.color !== s.backgroundColor && s.opacity !== '0';
-      }), 'readable shell surfaces in '+mode);
+      }), 'readable frame controls in '+mode);
       if (mode === 'reduced') {
         const original = await canvas.elementHandle();
         assert.ok(await original.isVisible(), 'reduced motion starts on a visible canvas');
@@ -453,10 +464,13 @@ async function sceneryAcceptance(browser, done) {
         await tab.waitForFunction(() => +document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.frames >= 3);
         assert.ok((await canvas.screenshot()).length > 10000, 'nonblank rendered scenery');
         const before = await canvas.getAttribute('data-scenery-seed');
-        await portal.locator('.gl-scenery-reseed').click();
-        await until(async () => await canvas.getAttribute('data-scenery-seed') !== before, 'portal reseed forwarded');
+        await launcher.locator('.gl-scenery-reseed').click();
+        await tab.waitForFunction(seed => {
+          const current = document.querySelector('#ws-scenery-portal canvas')?.dataset.scenerySeed;
+          return current && current !== seed;
+        }, before);
       }
-      await portal.locator('.gl-scenery-toggle').click();
+      await localToggle.click();
       await portal.waitFor({state:'hidden'});
       assert.equal(await canvas.count(), 1, 'OFF retains the shell canvas');
       await sceneryQuiet(tab, label + ' OFF', render);
@@ -517,7 +531,7 @@ async function sceneryAcceptance(browser, done) {
         done.push('Conversation and board hand over one persistent shell canvas (' + render + ')');
       }
       if (mode === 'dark') await page.locator('#conv-sys-group [data-tab-id="main"]').click();
-      await portal.locator('.gl-scenery-toggle').click(); await portal.waitFor({state:'hidden'});
+      await localToggle.click(); await portal.waitFor({state:'hidden'});
       await sceneryQuiet(tab, label + ' final OFF', render);
       const sceneryRaf = await tab.evaluate(() => window.__sceneryRaf);
       if (render === 'worker') assert.equal(sceneryRaf, 0, label + ': worker Scenery schedules zero main-thread rAF');

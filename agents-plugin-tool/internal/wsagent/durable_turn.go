@@ -109,6 +109,14 @@ func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput,
 		if idleNudge {
 			rec.IdleNudgeFiredEpoch = rec.CompactionEpoch + 1
 		}
+		var staged []string
+		if captured.journal == nil {
+			staged = consumedStagedIDs(rec.Queued, rest)
+		}
+		if reports {
+			staged = append(staged, rec.takeReports()...)
+		}
+		input.stagedIDs = newStagedIDList(staged)
 		rec.DurableTurn, rec.DurableInboxClaims = input, nil
 		if c.owned.isPersistent() {
 			// The live owner alone may submit this request. Keep the normal
@@ -129,9 +137,6 @@ func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput,
 		}
 		rec.checkpointBoardInputs(boardDeliveryIDs(c.wbInputs))
 		captured.consume(rec)
-		if reports {
-			rec.Reports = nil
-		}
 	}
 	committed, err := c.commitDurableRecordIf(func() bool {
 		return captured.current(&c.rec)
@@ -237,6 +242,7 @@ func (c *conv) submitDurableTurn(input *durableTurnInput) error {
 	// Admission can commit before submission fails. A durable retry reaches
 	// this same acceptance boundary with the captured input and callback.
 	c.acceptPendingNote()
+	c.noteStagedAccepted(input.stagedIDs.list()) // the caller flushes outside inputMu
 	if hooks, ok := c.r.opts.RemoteMail.(DurableRemoteMailHooks); ok {
 		if err := hooks.SubmittedInput(c.rec.ReplyID, input.ID); err != nil {
 			// Model input is already accepted. Do not turn an observer failure into
@@ -289,6 +295,7 @@ func (c *conv) resumeDurableTurn() {
 		defer release()
 		err = c.submitDurableTurn(c.rec.DurableTurn)
 	})
+	c.flushStaged()
 	if refused != "" {
 		c.refuseStart(checkoutReleasedRefusal(refused))
 		c.armIdle()

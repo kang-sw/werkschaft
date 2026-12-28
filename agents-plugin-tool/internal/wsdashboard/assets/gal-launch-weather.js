@@ -115,7 +115,8 @@
         var was = active, changed = handle !== mounted;
         active = !!value; handle = mounted;
         if (!active) { if (unsubscribe) { unsubscribe(); unsubscribe = null; } showHint(false); return; }
-        if (changed) apply();
+        // Going inactive drops the owner's weather, and a remote viewer's feed never delivers it again.
+        if (changed || !was) apply();
         if (!was && coordinator) unsubscribe = coordinator.subscribe(receive);
       },
       // A city/weather/season choice re-applies the last feed delivery; there is no timer.

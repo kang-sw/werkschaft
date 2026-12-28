@@ -269,31 +269,46 @@ async function recovery(page) {
   await remove(page, official); await waitPack(page);
 }
 
+async function openScenerySettings(page) {
+  await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
+  const settings = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
+  await settings.locator('[data-settings-section="scenery"]').click();
+  return settings;
+}
+async function closeSettings(page, settings) {
+  await settings.locator('[data-settings-close]').click();
+  await page.locator('#workflow-settings').waitFor({ state: 'hidden' });
+}
+
 async function settingsShadow(page, scene, folder) {
   await select(page, scene); if (scene === 'midwater') await waitPack(page);
   else await until(page, () => packQA.windows.at(-1)?.debugState()?.backend === '3d', null, 'Moraine uses 3D before override');
-  const settings = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
-  await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
-  await settings.locator('[data-settings-section="scenery"]').click();
+  // Settings pauses stage drawing. Confirm each write in the list before
+  // closing the dialog and waiting for the resumed renderer.
+  const settings = await openScenerySettings(page);
   const card = settings.locator('#settings-shader-dev-card');
+  const row = card.locator('.shader-dev-folder').filter({ hasText: folder });
   await card.locator('.shader-dev-path-input').fill(folder);
   await card.locator('.shader-dev-add-button').click();
+  await row.waitFor({ state: 'visible' });
+  await closeSettings(page, settings);
   await waitPack(page, scene, 'dev');
   assert.equal(await page.evaluate(() => packQA.windows.at(-1).debugState().backend), 'legacy');
   assert.equal(await page.evaluate(() => window.__packDocument), 'same-document');
-  await card.locator('.shader-dev-folder').filter({ hasText: folder }).locator('.shader-dev-remove').click();
+  const reopened = await openScenerySettings(page);
+  const saved = reopened.locator('#settings-shader-dev-card .shader-dev-folder').filter({ hasText: folder });
+  await saved.locator('.shader-dev-remove').click();
+  await saved.waitFor({ state: 'detached' });
+  await closeSettings(page, reopened);
   if (scene === 'midwater') await waitPack(page);
   else await until(page, () => packQA.windows.at(-1)?.debugState()?.backend === '3d' && !packQA.windows.at(-1)?.debugState()?.pack,
     null, 'Moraine removal restores 3D backend');
   assert.equal(await page.evaluate(() => window.__packDocument), 'same-document');
-  await settings.locator('[data-settings-close]').click();
   console.log('ok Settings Dev folder shadows ' + scene + ' and removal restores backend without navigation');
 }
 
 async function invalidSettingsPath(page) {
-  await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
-  const sf = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
-  await sf.locator('[data-settings-section="scenery"]').click();
+  const sf = await openScenerySettings(page);
   const card = sf.locator('#settings-shader-dev-card');
   const response = page.waitForResponse(r => r.url().endsWith('/api/scenery/packs/dev') && r.request().method() === 'POST');
   await card.locator('.shader-dev-path-input').fill(path.join(midwater, 'missing-folder'));
@@ -304,7 +319,7 @@ async function invalidSettingsPath(page) {
   await card.locator('.shader-dev-failure').waitFor({ state: 'visible' });
   assert.ok((await card.locator('.shader-dev-failure').textContent()).includes(body.error));
   invalidPathStep = false;
-  await sf.locator('[data-settings-close]').click();
+  await closeSettings(page, sf);
   console.log('ok invalid Settings path displays the real route error inline');
 }
 
@@ -312,7 +327,8 @@ async function galleryPack(page, render) {
   await register(page, gallery);
   const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#bgal .gal-dot.empty').click();
-  await frame.locator('#bgal .gal-plus .gl-scenery-toggle').click();
+  const toggle = frame.locator('#bgal .gal-plus .gl-scenery-toggle');
+  await toggle.click();
   await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack?.id === 'pasture',
     null, 'gallery-only pack mounted');
   const canvas = page.locator('#ws-scenery-portal canvas');
@@ -343,7 +359,8 @@ async function galleryPack(page, render) {
   await remove(page, gallery);
   await until(page, () => document.querySelector('#ws-scenery-portal canvas')?.__wsSceneryStats?.pack === null,
     null, 'gallery returns to legacy ground');
-  await page.locator('#ws-scenery-portal .gl-scenery-toggle').click();
+  await toggle.click();
+  await page.locator('#ws-scenery-portal').waitFor({ state: 'hidden' });
   console.log('ok gallery-only pasture fixture renders through renderFrame and removal restores legacy (' + render + ')');
 }
 

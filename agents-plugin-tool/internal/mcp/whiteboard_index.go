@@ -32,6 +32,7 @@ type boardIndexTopic struct {
 	Topic            string            `json:"topic"`
 	Title            string            `json:"title,omitempty"`
 	State            string            `json:"state"`
+	RubberStamp      bool              `json:"rubber_stamp,omitempty"`
 	Panels           []boardIndexPanel `json:"panels,omitempty"`
 	OpenItems        []boardIndexItem  `json:"open_items,omitempty"`
 	OmittedPanels    int               `json:"omitted_panels,omitempty"`
@@ -54,6 +55,7 @@ type boardIndexTopicSummary struct {
 	Topic            string `json:"topic"`
 	Title            string `json:"title,omitempty"`
 	State            string `json:"state"`
+	RubberStamp      bool   `json:"rubber_stamp,omitempty"`
 	OpenItemIDs      []int  `json:"open_item_ids,omitempty"`
 	HeldItemIDs      []int  `json:"held_item_ids,omitempty"`
 	OmittedOpenItems int    `json:"omitted_open_items,omitempty"`
@@ -69,6 +71,7 @@ type idxItem struct {
 // are store-carried omissions, budget drops are added per representation.
 type idxTopic struct {
 	stem, title, state string
+	stamped            bool
 	detailed           bool
 	panels             []idxPanel
 	items              []idxItem
@@ -89,7 +92,7 @@ func idxTopics(in []wswhiteboard.IndexTopic) []idxTopic {
 	out := make([]idxTopic, 0, len(in))
 	for _, t := range in {
 		nt := idxTopic{
-			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State),
+			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State), stamped: t.RubberStamp,
 			detailed: true, omitPanels: max(t.OmittedPanels, 0), omitItems: max(t.OmittedOpenItems, 0),
 		}
 		for _, p := range t.Panels {
@@ -251,9 +254,9 @@ func jsonIdxCodec() idxCodec {
 		},
 		identityCost: func(t idxTopic) int {
 			if t.detailed {
-				return elem(boardIndexTopic{Topic: t.stem, State: t.state}, "", false)
+				return elem(boardIndexTopic{Topic: t.stem, State: t.state, RubberStamp: t.stamped}, "", false)
 			}
-			return elem(boardIndexTopicSummary{Topic: t.stem, State: t.state}, "", false)
+			return elem(boardIndexTopicSummary{Topic: t.stem, State: t.state, RubberStamp: t.stamped}, "", false)
 		},
 		markerCost: func(t idxTopic) int {
 			n := frag(`,"omitted_open_items":%d`, t.totalItems())
@@ -322,7 +325,7 @@ func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *
 	for i, t := range plan.topics {
 		if t.detailed {
 			topic := boardIndexTopic{
-				Topic: t.stem, Title: plan.titles[i], State: t.state,
+				Topic: t.stem, Title: plan.titles[i], State: t.state, RubberStamp: t.stamped,
 				OmittedPanels:    t.totalPanels() - plan.keptPanel[i],
 				OmittedOpenItems: t.totalItems() - plan.keptItem[i],
 			}
@@ -335,7 +338,7 @@ func executeBoardIndex(index wswhiteboard.BoardIndex, touched map[string]bool) *
 			snap.Touched = append(snap.Touched, topic)
 		} else {
 			summary := boardIndexTopicSummary{
-				Topic: t.stem, Title: plan.titles[i], State: t.state,
+				Topic: t.stem, Title: plan.titles[i], State: t.state, RubberStamp: t.stamped,
 				OmittedOpenItems: t.totalItems() - plan.keptItem[i],
 			}
 			for _, it := range t.items[:plan.keptItem[i]] {
@@ -365,6 +368,9 @@ func renderIdxText(topics []idxTopic, omitted int, heading string, tail func(int
 		s := "- " + t.stem
 		if t.state != "" {
 			s += " [" + t.state + "]"
+		}
+		if t.stamped {
+			s += " [rubber-stamp]"
 		}
 		if markGroups {
 			if t.detailed {
@@ -479,7 +485,7 @@ func (idx *boardIndexSnapshot) text() string {
 	topics := make([]idxTopic, 0, len(idx.Touched)+len(idx.OtherOpen))
 	for _, t := range idx.Touched {
 		nt := idxTopic{
-			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State),
+			stem: idxLine(t.Topic), title: idxLine(t.Title), state: idxLine(t.State), stamped: t.RubberStamp,
 			detailed: true, omitPanels: max(t.OmittedPanels, 0), omitItems: max(t.OmittedOpenItems, 0),
 		}
 		for _, p := range t.Panels {
@@ -492,7 +498,7 @@ func (idx *boardIndexSnapshot) text() string {
 	}
 	for _, s := range idx.OtherOpen {
 		nt := idxTopic{
-			stem: idxLine(s.Topic), title: idxLine(s.Title), state: idxLine(s.State),
+			stem: idxLine(s.Topic), title: idxLine(s.Title), state: idxLine(s.State), stamped: s.RubberStamp,
 			omitItems: max(s.OmittedOpenItems, 0),
 		}
 		for _, id := range s.OpenItemIDs {

@@ -412,6 +412,7 @@
     return true;
   }
   function boardApplied() {
+    boardApplied.syncStamps?.();
     if (!boardAfterApply.length || window.WsOverview?.holding()) return;
     boardAfterApply.splice(0).forEach(function (job) {
       // The session reset clears the array before an old lifecycle callback

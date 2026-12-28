@@ -37,7 +37,7 @@ func (d *Daemon) recordRouterHTTPSkip(replyID, reason string) {
 }
 
 func (req messageRequest) boardLinks() bool {
-	return len(req.Chips)+len(req.Topics)+len(req.Mentions)+len(req.CloseRequests) != 0
+	return len(req.Chips)+len(req.Topics)+len(req.Mentions)+len(req.CloseRequests)+len(req.StagedActions) != 0
 }
 
 // directLead reports an explicit steer or Lead handoff: the user already
@@ -51,8 +51,10 @@ func (req messageRequest) directLead() bool {
 // leading / or ! the harness or composer runs) and a direct Lead choice.
 // Voice input is eligible like typed text: the voice wrapper is
 // synthesized later by Entry.Text().
+// A staged action must reach the Lead, so it is no candidate either. It is not
+// a directLead choice: a send to a busy Lead stays held, never a steer.
 func (req messageRequest) routeCandidate() bool {
-	if req.Command != "" || req.Args != "" || req.directLead() {
+	if req.Command != "" || req.Args != "" || len(req.StagedActions) != 0 || req.directLead() {
 		return false
 	}
 	text := strings.TrimSpace(req.Text)
@@ -63,7 +65,8 @@ func (req messageRequest) entry(operator bool) wsinbox.Entry {
 	return wsinbox.Entry{
 		Operator: operator, User: true, Parts: []string{req.Text}, Chips: req.Chips,
 		Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests,
-		Picks: req.Picks, Consoles: req.Consoles, UTCOffsetMinutes: req.UTCOffsetMinutes,
+		StagedActions: req.StagedActions,
+		Picks:         req.Picks, Consoles: req.Consoles, UTCOffsetMinutes: req.UTCOffsetMinutes,
 		WhiteboardFirst: req.WhiteboardFirst, VoiceInput: req.VoiceInput, Steer: req.Steer,
 	}
 }
@@ -166,6 +169,9 @@ func (d *Daemon) classifyMessage(ctx context.Context, s Session, replyID, dir st
 // A Lead verdict publishes with its commit-time steer decision; board input
 // otherwise requires explicit admission even when it has no answers.
 func (d *Daemon) commitPageMessage(dir, replyID string, req messageRequest, candidate *pageMessageRoute, now time.Time) (int, any) {
+	if len(req.StagedActions) != 0 {
+		candidate.target = nil // no verdict may route or steer a staged action
+	}
 	canSteer := d.canSteerInbox(replyID)
 	steer := req.Steer && canSteer
 	commit := candidate.staged.Commit

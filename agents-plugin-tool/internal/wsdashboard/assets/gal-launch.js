@@ -10,7 +10,7 @@
   function currentGround() { return groundChoice || (groundChoice = helpers.groundPreference(null)); }
   function currentPlace(wx) { return placeChoice || (placeChoice = {city:wx.placePreference("city"), weather:wx.placePreference("weather"), season:wx.placePreference("season")}); }
   var GA = ["inert", "hidden", "data-away", "data-session-hold"];
-  function attachSc(host, wrap, t, o, onEnd, runAction) {
+  function attachSc(host, wrap, dock, t, o, onEnd) {
     var on = false, dead = false, mo, gate, io, ro, gal, lease = null, watching = false, see = true, clips = null, hostWidth = null, barWidth = null, chipDirty = true, pendingActivate = false, resend = false, lastSnapshot = "", lastState = null;
     var manager, remote, C = "gl-scenery-", slotId = host.id || (o.idPrefix === "conv-launch" ? "conv-plus" : o.idPrefix || "board-gallery");
     // Callers may attach more than one anonymous launcher in a standalone document.
@@ -59,11 +59,17 @@
       }
       return {rect:rect, clip:{left:l, top:top, width:Math.max(0,right-l), height:Math.max(0,bottom-top)}};
     }
+    var yielded = false;
+    function syncWeather() {
+      if (weatherBridge) weatherBridge.sync(on && !yielded && awake() && !!lastState && lastState.visible, weatherHandle);
+    }
     function receive(s) {
       if (dead || !scheduler) return;
+      // Stop the feed immediately, even if the queued write is later cancelled.
+      if (yielded !== s.yielded) { yielded = s.yielded; syncWeather(); }
       function applyReceived() {
         if (dead) return;
-        var portal = remote && s.portalOwner === slotId && on;
+        var portal = remote && s.portalOwner === slotId && on && awake();
         if (portal) host.setAttribute("data-scenery-portal","1"); else host.removeAttribute("data-scenery-portal");
         ["seed","archetype"].forEach(function (k) { if (s[k] != null) host.setAttribute("data-scenery-"+k, s[k]); });
         if (on && (s.contextLost || s.yielded || !s.ready || !awake())) host.setAttribute("data-scenery-paused","");
@@ -82,12 +88,12 @@
       return t(names.city[c.city]) + (c.weather === "auto" ? "" : " · " + t(names.weather[c.weather])) + (c.season === "auto" ? "" : " · " + t(names.season[c.season]));
     }
     function placePicker() {
-      var c = currentPlace(weather), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), box = dock || bar;
+      var c = currentPlace(weather);
       var p = helpers.groundPicker(doc, t, slotId, pickPlace, {name:"city", label:t("js.pins.launch.scenery.city.pick"), wrap:C+"city", trig:C+"place", menu:C+"citymenu", sections:[
         {name:"city", title:t("js.pins.launch.scenery.city.heading"), ids:weather.CITY_IDS, text:id => t(weather.LABELS.city[id])},
         {name:"weather", title:t("js.pins.launch.scenery.weather.heading"), ids:weather.PRESET_IDS, text:id => t(weather.LABELS.weather[id])},
         {name:"season", title:t("js.pins.launch.scenery.season.heading"), ids:weather.SEASON_IDS, text:id => t(weather.LABELS.season[id])}]});
-      box.insertBefore(p.el, box.firstChild); showPlace(p, c);
+      dock.insertBefore(p.el, dock.firstChild); showPlace(p, c);
       return p;
     }
     function showPlace(p, c) { ["city","weather","season"].forEach(function (k) { p.setValue(c[k], k); }); p.setLabel(placeLabel()); }
@@ -107,18 +113,7 @@
     function ensureManager() {
       if (remote || manager) return;
       if (!o.loadScenery && has(root(),"data-frame") && W.parent && W.parent !== W && W.WsShellBridgeScenery) {
-        remote = W.WsShellBridgeScenery.attach(slotId, receive, function (m) {
-          if (m.action === "toggle") set(!on,true);
-          else if (m.action === "reseed") remote.send("reseed");
-          else if (m.action === "weather-hint") { var a = bar.querySelector(".gl-weather-hint"); if (a) a.click(); }
-          else if (m.action === "ground-menu") {
-            var pk = m.menu === "city" && place ? place : ground, other = pk === ground ? place : ground;
-            if (m.open === false && m.menu == null) { ground.setOpen(false); if (place) place.setOpen(false); }
-            else { var want = m.open == null ? !pk.isOpen() : !!m.open; if (other && want) other.setOpen(false); pk.setOpen(want); } // close first: the opened menu keeps the focus mark
-          } else if (m.action === "ground") { if (m.menu === "city" || m.menu === "weather" || m.menu === "season") pickPlace(m.ground, m.menu); else pickGround(m.ground); }
-          else runAction(m);
-          schedule();
-        }, function () {lastSnapshot = ""; resend = true; schedule();});
+        remote = W.WsShellBridgeScenery.attach(slotId, receive, function () {lastSnapshot = ""; resend = true; schedule();});
       } else {
         var factory = win("WsSceneryManager");
         if (!factory && typeof module !== "undefined" && module.exports) factory = require("./dashboard-scenery-manager.js");
@@ -132,8 +127,13 @@
     }};
     function apply(state, activate, chipAbove) {
       if (dead) return;
-      if (on && !state.visible) host.setAttribute("data-scenery-paused",""); else host.removeAttribute("data-scenery-paused");
-      if (chipAbove) host.setAttribute("data-chip-above",""); else host.removeAttribute("data-chip-above");
+      if (!state.visible) host.removeAttribute("data-scenery-portal");
+      if (on && (yielded || !state.visible)) host.setAttribute("data-scenery-paused",""); else host.removeAttribute("data-scenery-paused");
+      if (chipAbove !== has(host,"data-chip-above")) {
+        if (chipAbove) host.setAttribute("data-chip-above",""); else host.removeAttribute("data-chip-above");
+        // Chip placement can move the bar without resizing it.
+        if (remote) schedule();
+      }
       lastState = state; ground.setValue(state.groundId);
       var key = JSON.stringify(state);
       if (manager || remote) {
@@ -144,26 +144,31 @@
             options:{url:root().getAttribute("data-gallery-scenery-module") || "", loadScenery:o.loadScenery, t:t, groundId:state.groundId}});
         }
       }
-      if (weatherBridge) weatherBridge.sync(on && state.visible, weatherHandle);
-      // The shell drops its slots, weather included, before it asks for a new presentation.
+      syncWeather();
+      // Restore live weather after the shell asks for a new presentation.
       if (resend) { resend = false; if (weatherBridge) weatherBridge.refresh(); }
+    }
+    function plateRect(el, surface) {
+      var r = el.getBoundingClientRect();
+      return {left:r.left-surface.left, top:r.top-surface.top, width:r.width, height:r.height};
     }
     function measure() {
       if (dead || !awake()) return;
-      var g = geometry(), dock = wrap.querySelector && wrap.querySelector(".gl-dock"), drop = wrap.querySelector && wrap.querySelector(".gl-drop");
-      var web = wrap.querySelector && wrap.querySelector(".gl-form:not(.gl-files-form) .gl-in"), files = wrap.querySelector && wrap.querySelector(".gl-files-form .gl-in");
+      var g = geometry();
       var state = {slotId:slotId, rid:remote ? root().getAttribute("data-rid") || "" : "", on:on, visible: g.clip.width > 0 && g.clip.height > 0,
           rect:g.rect, clip:g.clip, theme:root().getAttribute("data-theme") || "dark",
           dragging:has(root(),"data-bdrag"), dropOver:!!(host.classList && host.classList.contains("drop")),
-          chipAbove:has(host,"data-chip-above"), launch:has(host,"data-launch"), dockHtml:dock && dock.outerHTML || "",
-          barHtml:bar.outerHTML || "", dropHtml:drop && drop.outerHTML || "", webValue:web && web.value || "", filesValue:files && files.value || "", groundId:currentGround()};
+          groundId:currentGround()};
+      if (remote) {
+        state.dockRect = plateRect(dock, g.rect);
+        state.barRect = plateRect(bar, g.rect);
+      }
       var above = has(host,"data-chip-above");
       if (chipDirty) {
         var w = hostWidth == null ? host.clientWidth : hostWidth, bw = barWidth == null ? bar.offsetWidth : barWidth;
         if (w && bw) above = w < 1200 || (w-Math.min(w-32,720))/2 < bw+28;
         chipDirty = false;
       }
-      state.chipAbove = above;
       var activate = pendingActivate; pendingActivate = false;
       scheduler.writePhase(function () {apply(state, activate, above);}, {owner:owner, key:"presentation"});
     }
@@ -181,7 +186,9 @@
     function sleep() {
       scheduler.cancelOwner(owner);
       scheduler.writePhase(function () {
-        apply(Object.assign({}, lastState, {slotId:slotId, rid:lastState ? lastState.rid : "", on:on, visible:false, groundId:currentGround()}), false, false);
+        var empty = {left:0, top:0, width:0, height:0};
+        apply(Object.assign({rect:empty, clip:empty, dockRect:empty, barRect:empty, theme:"dark", dragging:false, dropOver:false},
+          lastState, {slotId:slotId, rid:remote ? root().getAttribute("data-rid") || "" : "", on:on, visible:false, groundId:currentGround()}), false, false);
       }, {owner:owner, key:"presentation"});
     }
     function sync(activate) {
@@ -290,10 +297,12 @@
             if (entry.target === host && width !== hostWidth) { hostWidth = width; changed = true; }
             if (entry.target === bar && width !== barWidth) { barWidth = width; changed = true; }
           });
-          // Reattaching on wake reports each target once; unchanged sizes add no second measure.
+          // Remote plates also follow height-only dock and bar changes.
           if (changed) invalidate();
+          else if (remote) schedule();
         });
         lease.observe(ro,host); lease.observe(ro,bar);
+        if (remote) lease.observe(ro,dock);
       }
       if (W.IntersectionObserver) { see = false; io = new W.IntersectionObserver(function (es) {
         var e = es.find(x => x.target === host); if (e) see = !!e.isIntersecting; sync();

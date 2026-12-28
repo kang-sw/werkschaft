@@ -518,6 +518,7 @@ func clearTransientQueues(rec *Record) {
 
 func (r *Runner) retireExpiredAtStart(rec Record) bool {
 	now := r.opts.Now()
+	staged := rec.undeliveredStagedIDs()
 	stampClosed(&rec, now)
 	clearTransientQueues(&rec)
 	if !rec.Lead && rec.HolderID == "" {
@@ -530,6 +531,7 @@ func (r *Runner) retireExpiredAtStart(rec Record) bool {
 	}
 	_, _, _ = wsinbox.Interrupt(wsinbox.Dir(dir), now)
 	_ = wsinbox.DiscardClaims(wsinbox.Dir(dir))
+	r.discardClosedStaged(rec.ReplyID, wsinbox.Dir(dir), staged)
 	wslive.DropRing(wslive.RingDir(dir))
 	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, now)); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: expiry registration write: %v\n", rec.ReplyID, err)

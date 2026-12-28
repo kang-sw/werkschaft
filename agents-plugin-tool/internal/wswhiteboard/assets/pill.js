@@ -216,7 +216,8 @@
   // A hold flip re-renders its topic, and page.tmpl changes only the hold
   // markers there: the item's wb-held class, its toggle's pressed state and
   // labels, the topic bar's ask chips (hidden, count) and the section's
-  // data-th. holdOnly(prev, next) says two rendered topics differ in nothing
+  // data-th. A stamp change also keeps the button and its pending pose.
+  // holdOnly(prev, next) says two rendered topics differ in nothing
   // else, so the board swap keeps the live section (its frames stay mounted
   // and the free canvas keeps its layout) and adoptHolds takes the item
   // markers; the re-run of this script then redraws the chips.
@@ -224,6 +225,8 @@
     if (el.classList.contains("bpc-pill-slot") && name === "data-bpc-kind") return true;
     if (el.hasAttribute("data-bpc-trigger") && (name === "data-bpc-has-note" || name === "aria-expanded")) return true;
     if (name === "data-th") return el.matches("section.topic");
+    if (el.classList.contains("wb-stamp-active") && name === "hidden") return true;
+    if (el.classList.contains("wb-topic-rubber-stamp") && (name === "data-stamp-committed" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.classList.contains("wb-topic-hold") && (name === "disabled" || name === "data-hold-action" || name === "aria-pressed" || name === "title" || name === "aria-label")) return true;
     if (el.hasAttribute("data-tbar-ask") && (name === "hidden" || name === "title" || name === "aria-label" || name === "data-status-count")) return true;
     return el.hasAttribute("data-wb-hold") && (name === "aria-pressed" || name === "title" || name === "aria-label");
@@ -254,6 +257,17 @@
   }
   st.holdOnly = function (prev, next) { return !!(prev && next && prev.nodeType === 1 && holdSame(prev, next)); };
   st.adoptHolds = function (live, next) {
+    var stamp = live.querySelector(".wb-topic-rubber-stamp"), incoming = next.querySelector(".wb-topic-rubber-stamp");
+    if (stamp && incoming && stamp.getAttribute("data-stamp-committed") !== incoming.getAttribute("data-stamp-committed")) {
+      stamp.setAttribute("data-stamp-committed", incoming.getAttribute("data-stamp-committed"));
+      stamp.setAttribute("aria-pressed", incoming.getAttribute("aria-pressed"));
+      live.querySelector(".wb-stamp-active").hidden = next.querySelector(".wb-stamp-active").hidden;
+      // The composer owns the live label while a change is staged or queued.
+      if (!stamp.hasAttribute("data-stamp-pending")) {
+        stamp.title = incoming.title;
+        stamp.setAttribute("aria-label", incoming.getAttribute("aria-label"));
+      }
+    }
     var at = {};
     Array.prototype.forEach.call(live.querySelectorAll('[id^="item-"]'), function (el) { at[el.id] = el; });
     Array.prototype.forEach.call(next.querySelectorAll(".wb-hold-toggle[data-wb-hold]"), function (b) {

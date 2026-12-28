@@ -286,6 +286,7 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	c.prepareStaged(recs)
 	// Barrier-fresh seals this drain covers, snapshotted at the drain
 	// synchronization point above: admissions racing the drain keep a
 	// higher seal and stay owed.
@@ -315,10 +316,10 @@ func (c *conv) kickInput() {
 		}
 		if cmd := rec.Entry.Command; cmd != nil {
 			cmd := *cmd
-			queue = append(queue, QueuedInput{Command: &cmd, After: from, Operator: operator, InboxClaims: claims, inboxIDs: []string{rec.ID()}})
+			queue = append(queue, QueuedInput{Command: &cmd, After: from, Operator: operator, InboxClaims: claims, inboxIDs: []string{rec.ID()}, stagedIDs: stagedRecordIDs([]wsinbox.Record{rec})})
 		} else if text := strings.TrimSpace(rec.Entry.Text()); text != "" {
 			_, exec := rec.Entry.ExecNotice()
-			queue = append(queue, QueuedInput{Text: text, After: from, Operator: operator, Exec: exec, SystemNotice: rec.Entry.SystemNotice, inboxIDs: []string{rec.ID()}, WhiteboardFirst: rec.Entry.WhiteboardFirst, User: c.rec.Lead && userOriginEntry(rec.Entry), InboxClaims: claims})
+			queue = append(queue, QueuedInput{Text: text, After: from, Operator: operator, Exec: exec, SystemNotice: rec.Entry.SystemNotice, inboxIDs: []string{rec.ID()}, stagedIDs: stagedRecordIDs([]wsinbox.Record{rec}), WhiteboardFirst: rec.Entry.WhiteboardFirst, User: c.rec.Lead && userOriginEntry(rec.Entry), InboxClaims: claims})
 		} else if len(claims) > 0 {
 			_ = wsinbox.AcknowledgeClaims(c.inbox, claims)
 		}
@@ -506,6 +507,12 @@ func (c *conv) kickInput() {
 	// (admitInput).
 	previousInputs, previousWarning := c.wbInputs, c.wbWarning
 	c.prepareLeadWake(cmd)
+	staged := consumedStagedIDs(queue, rest)
+	if len(reports) > 0 {
+		c.mu.Lock()
+		staged = append(staged, c.rec.reportStagedIDs()...)
+		c.mu.Unlock()
+	}
 	refusedBy := c.admitInput(func() {
 		if c.rec.Lead && c.rec.BoardSidecarEnabled {
 			c.noteBoardSidecarInputs(inputs)
@@ -551,6 +558,12 @@ func (c *conv) kickInput() {
 			err = c.runCommand(*cmd)
 		}
 	})
+	if !durable && refusedBy == "" && err == nil {
+		// Ahead of the checkpoint that takes the text off the queue: a crash
+		// between them must not leave a delivered text with an unaccepted action.
+		c.noteStagedAccepted(staged)
+	}
+	c.flushStaged()
 	// A failed send never started this interaction. A committed durable
 	// turn, on the other hand, delivers the same input on retry.
 	if !committed && (refusedBy != "" || err != nil) && c.wbWarning != previousWarning {
@@ -605,7 +618,7 @@ func (c *conv) kickInput() {
 				rec.Mail = nil
 			}
 			if len(reports) > 0 {
-				rec.Reports = nil
+				rec.takeReports()
 				c.parkedReports = 0
 			}
 			c.setPromptBoundary(rec, startedAt, true)
@@ -744,7 +757,7 @@ func (c *conv) kickInput() {
 				rec.Mail = nil
 			}
 			if len(reports) > 0 {
-				rec.Reports = nil
+				rec.takeReports()
 				c.parkedReports = 0
 			}
 			if ordinary {

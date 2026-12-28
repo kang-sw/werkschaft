@@ -410,7 +410,7 @@
   // An entry never holds a capture draft: those live only in their own database.
   var UNLOAD_JOURNAL_PREFIX = "ws.dashboard.draft-unload.";
   var UNLOAD_JOURNAL_CAP = 50, UNLOAD_JOURNAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-  var UNLOAD_LISTS = ["capsules", "selections", "mentions", "chips", "bmentions", "closeRequests", "wpicks", "wconsoles",
+  var UNLOAD_LISTS = ["capsules", "selections", "mentions", "chips", "bmentions", "closeRequests", "stagedActions", "wpicks", "wconsoles",
     "refs", "textRefs", "textFiles", "lostTextFiles", "binFiles", "lostBinFiles", "lost"];
   // Normalized content of the saved draft this page last saw, of its last
   // clean commit, and of each of its commits still in flight.
@@ -603,7 +603,7 @@
           else if (typeof txtSeq !== "undefined") txtSeq = Math.max(txtSeq, f.n || 0);
         });
       });
-      if (typeof bmentions !== "undefined") { bmentions = []; closeRequests = []; wpicks = []; wconsoles = []; }
+      if (typeof bmentions !== "undefined") { bmentions = []; closeRequests = []; stagedActions = []; wpicks = []; wconsoles = []; }
       if (cmdSel) clearCommand();
       if (window.WsBoardNotes) window.WsBoardNotes.clear();
       composerVoiceInput = voiceInputDismissed = false;

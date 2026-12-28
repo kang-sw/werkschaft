@@ -119,7 +119,7 @@ const (
 
 var (
 	// ErrEmpty reports a send with no text, no chips, no topic notes, no
-	// mentions, no picks, no console blocks, and no images.
+	// mentions, no picks, no console blocks, no images, and no staged actions.
 	ErrEmpty = errors.New("empty message: no text and no answers")
 	// ErrGone reports that an entry is no longer held: a drain delivered it,
 	// or a cancel or steer already took it.
@@ -197,6 +197,10 @@ type Entry struct {
 	Mentions []Mention `json:"mentions,omitempty"`
 	// CloseRequests holds optional per-topic close requests, including empty reasons.
 	CloseRequests []CloseRequest `json:"closeRequests,omitempty"`
+	// StagedActions holds the board changes the user staged in the composer.
+	// They take effect only when the message is delivered (staged_action.go).
+	// Older binaries ignore the field (T0).
+	StagedActions []StagedAction `json:"stagedActions,omitempty"`
 	// Picks and Consoles hold the page elements the user picked in a web
 	// card and the console errors it attached (webpicks.go), in the order
 	// added.
@@ -371,10 +375,11 @@ func NameForID(id string) (string, bool) {
 
 // bodyText assembles the envelope's content: the answer block (AnswerBlock)
 // first, then mentions and close requests, then the picks (PickBlock) and the
-// console blocks (ConsoleBlock) as one paragraph each, then each part as its
-// own paragraph, then one ImageLine per image. A command entry's text is its
-// typed line (Command.Line), which a host that runs a bare "/name args"
-// message as the command takes as it is.
+// console blocks (ConsoleBlock) as one paragraph each, then the staged
+// actions' request lines, then each part as its own paragraph, then one
+// ImageLine per image. A command entry's text is its typed line
+// (Command.Line), which a host that runs a bare "/name args" message as the
+// command takes as it is.
 func (e Entry) bodyText() string {
 	if e.Command != nil {
 		return e.Command.Line()
@@ -393,6 +398,10 @@ func (e Entry) bodyText() string {
 		paras = append(paras, block)
 	}
 	if block := ConsoleBlock(e.Consoles); block != "" {
+		paras = append(paras, block)
+	}
+	// After every block the dashboard parses from the front of the body.
+	if block := stagedActionBlock(e.StagedActions); block != "" {
 		paras = append(paras, block)
 	}
 	for _, p := range e.Parts {

@@ -645,6 +645,9 @@
     backConsoles.forEach(function (c, i) { if (!usedConsole[i]) chip("mchip cchip", "console ×" + c.lines.length, "", c.url, c.url + "\n" + c.lines.join("\n")); });
     // dashboard.tmpl's held and userentry put the same badge first in .bub.
     if (back && back.voiceInput && typeof voiceBadge === "function") bub.appendChild(voiceBadge());
+    if (back.stagedActions?.length && m.body.boardIncarnation === boardIncarnation) {
+      validStagedActions(back.stagedActions).forEach(function (a) { chips.appendChild(stagedActionChip(a, false)); });
+    }
     if (chips.firstChild) bub.appendChild(chips);
     if (part && part.firstChild) bub.appendChild(part);
     var loosePics = m.pics.filter(function (p) { return !boundImage[p.n]; });

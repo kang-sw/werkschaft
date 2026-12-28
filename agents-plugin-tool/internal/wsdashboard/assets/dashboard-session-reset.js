@@ -133,7 +133,7 @@
     }
     if (typeof clearMentions === "function") clearMentions();
     if (typeof grow === "function") grow();
-    bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
+    bmentions = []; bselections = []; closeRequests = []; stagedActions = []; wpicks = []; wconsoles = [];
     chips = {}; chipOrder = [];
     resettingVoiceInput = true;
     if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reset();

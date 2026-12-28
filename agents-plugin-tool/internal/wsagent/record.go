@@ -266,6 +266,10 @@ type Record struct {
 	// BoardSidecarQueue is derived on write and consumed on read. Older
 	// writers preserve unknown top-level members but rebuild each QueuedInput.
 	BoardSidecarQueue json.RawMessage `json:"board_sidecar_queue,omitempty"`
+	// StagedInputs links the undelivered texts of this record to the inbox
+	// entries whose staged board actions wait for them (staged_inputs.go).
+	// Derived on write and consumed on read, as BoardSidecarQueue (T0).
+	StagedInputs json.RawMessage `json:"staged_inputs,omitempty"`
 	// Separate from the queue stamp so older queue writers preserve it.
 	BoardSidecarActive *boardActiveStamp `json:"board_sidecar_active,omitempty"`
 
@@ -360,6 +364,9 @@ type Record struct {
 	LastActiveAt string `json:"last_active_at,omitempty"`
 	// Reports holds unconsumed local steers and parked quota notices.
 	Reports []string `json:"reports,omitempty"`
+	// Links of Reports elements to staged entries. Use appendReports and
+	// takeReports to change both together.
+	stagedReports []stagedReport
 	// LastTurn keeps the send coverage and status read by older daemons
 	// when parking, expiring and rejoining workers.
 	LastTurn *lastTurn `json:"last_turn,omitempty"`

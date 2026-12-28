@@ -2,311 +2,589 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>[Document Title]</title>
-<meta name="viewport" content="width=1280">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Document title]</title>
 <style>
-/* ===== Swiss SVG Motion-Graphics — shared CSS (1280x720 slides) ===== */
+/* Motion graphics v3 · 1280 × 720 logical pixels */
 :root {
-  --paper: #F3F2EE;      /* light surface */
-  --card: #FFFEFB;       /* light raised plate */
-  --ink: #141B2D;        /* light-surface ink */
-  --ink-2: #3A4050;
-  --ink-3: #8B8476;      /* muted label */
-  --ink-4: #A39C8F;
-  --hair: rgba(20,27,45,.13);
-  --accent: #2563EB;     /* cobalt */
-  --ok: #059669;
-  --warn: #B45309;
-  --bad: #DC2626;
-  --night: #111318;      /* dark surface */
-  --night-1: #181C26;
-  --night-2: #1E2433;
-  --night-ink: #F8FAFC;
-  --night-ink-2: #94A3B8;
-  --night-ink-3: #64748B;
-  --night-hair: rgba(148,163,184,.17);
-  --night-accent: #60A5FA;
-  --night-ok: #34D399;
-  --night-warn: #F2BB4A;
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial,
-          "Noto Sans KR", "Noto Sans JP", "Noto Sans SC", "Apple SD Gothic Neo",
-          "Malgun Gothic", "Hiragino Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-  /* locale stacks (verified on macOS headless Chromium: no tofu) */
-  --sans-ko: "Apple SD Gothic Neo", AppleGothic, "Malgun Gothic", "Noto Sans KR", Inter, "SF Pro Display", system-ui, sans-serif;
-  --sans-ja: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", Inter, "SF Pro Display", system-ui, sans-serif;
-  --sans-zh: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Inter, "SF Pro Display", system-ui, sans-serif;
+  --paper: #f3f2ee;
+  --card: #fffefb;
+  --ink: #141b2d;
+  --muted: #555e6f;
+  --hair: rgb(20 27 45 / 16%);
+  --accent: #245ee7;
+  --night: #10131a;
+  --night-accent: #84baff;
+  --sans: Inter, system-ui, "Segoe UI", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas;
+  --ease: cubic-bezier(.2,.75,.2,1);
 }
-/* Locale-aware sans: keep these BEFORE class rules so .mono/.eyebrow (var(--mono)) still win. */
-:lang(ko) { --sans: var(--sans-ko); font-family: var(--sans-ko); }
-:lang(ja) { --sans: var(--sans-ja); font-family: var(--sans-ja); }
-:lang(zh) { --sans: var(--sans-zh); font-family: var(--sans-zh); }
-:lang(ko) .mono, :lang(ja) .mono, :lang(zh) .mono { font-family: var(--mono); }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body { background: #0B0E14; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
-
-/* ----- page block ----- */
+html, body, h1, h2, h3, p { margin: 0; padding: 0; }
+body { background: #080b11; font: 22px/1.5 var(--sans); }
 .page {
-  position: relative; width: 1280px; height: 720px; overflow: hidden;
-  margin: 0 auto 24px; background: var(--paper); color: var(--ink);
+  width: 1280px; height: 720px; position: relative; overflow: hidden; margin: 0 auto 24px;
+  background: var(--paper); color: var(--ink); isolation: isolate;
   print-color-adjust: exact; -webkit-print-color-adjust: exact;
 }
-.page.dark { background: var(--night); color: var(--night-ink); }
-.pgn { position: absolute; right: 56px; bottom: 36px; font: 600 10.5px/1 var(--mono); letter-spacing: .18em; color: var(--ink-3); }
-.dark .pgn { color: var(--night-ink-3); }
-
-/* ----- shared type ----- */
-.eyebrow { font: 600 11px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--ink-3); }
-.dark .eyebrow { color: var(--night-ink-2); }
-.hero { font: 600 96px/.98 var(--sans); letter-spacing: -.035em; margin: 0; }
-.h1 { font: 600 56px/1.04 var(--sans); letter-spacing: -.03em; margin: 0; }
-.h2 { font: 600 32px/1.15 var(--sans); letter-spacing: -.02em; margin: 0; }
-.lead { font: 400 20px/1.5 var(--sans); color: var(--ink-2); margin: 0; }
-.dark .lead { color: var(--night-ink-2); }
-.num { font: 600 72px/1 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.mono { font-family: var(--mono); }
+.dark {
+  --paper: var(--night); --card: #1b2130; --ink: #f5f8ff; --muted: #adb9cf;
+  --hair: rgb(191 213 255 / 19%); --accent: var(--night-accent);
+}
+h1, h2, h3, .mg-caption { text-wrap: balance; }
+h1, h2, h3 { font-weight: 600; line-height: 1.15; letter-spacing: -.035em; }
+h1 { font-size: 88px; }
+h2 { font-size: 52px; }
+h3 { font-size: 30px; }
+.mono, .rail, .pgn, .mg-hud {
+  font: 600 15px/1.5 var(--mono); letter-spacing: .07em; color: var(--muted);
+}
+:lang(ko) {
+  --sans: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+  word-break: keep-all;
+}
+:lang(ja) { --sans: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", "Noto Sans CJK JP", sans-serif; }
+:lang(zh) { --sans: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif; }
+:is(:lang(ko), :lang(ja), :lang(zh)) {
+  font-family: var(--sans); line-height: 1.45; letter-spacing: 0;
+}
+:is(.mono, .rail, .pgn, .mg-hud, .mono *, .rail *) { font-family: var(--mono), var(--sans); }
 .accent { color: var(--accent); }
-.dark .accent { color: var(--night-accent); }
-.rule { height: 1px; background: var(--hair); border: 0; margin: 0; }
-.dark .rule { background: var(--night-hair); }
-.mask-line { display: block; overflow: hidden; padding-bottom: .1em; margin-bottom: -.1em; }
-
-/* ----- chrome: top/bottom Swiss rails ----- */
-.rail-top { position: absolute; left: 56px; right: 56px; top: 36px; display: flex; justify-content: space-between; }
-.rail-bot { position: absolute; left: 56px; bottom: 36px; }
-
-/* ----- surfaces ----- */
-.plate { background: var(--card); box-shadow: inset 0 0 0 1px var(--hair), 0 30px 54px -36px rgba(48,38,22,.42); }
-.tonal { background: var(--night-1); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--night-hair), inset 0 1px 0 rgba(255,255,255,.04); }
-.tonal-2 { background: linear-gradient(180deg, var(--night-2), var(--night-1)); border-radius: 14px; box-shadow: inset 0 0 0 1px var(--night-hair); }
-.chip { display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 11px; border-radius: 999px; font: 500 12px/1 var(--mono); }
-.chip.light { color: var(--ink); box-shadow: inset 0 0 0 1px var(--hair); }
-.chip.night { color: #CBD5E1; box-shadow: inset 0 0 0 1px rgba(148,163,184,.22); }
-.chip.ok { color: var(--night-ok); background: rgba(16,185,129,.08); box-shadow: inset 0 0 0 1px rgba(52,211,153,.4); }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
-
-/* ----- motion hooks (static in print; screen-only gentle loops) ----- */
-@media screen {
-  .amb { animation: mg-float 4.2s ease-in-out infinite; }
-  .draw { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.num { font-size: 80px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rail, .pgn, .mg-caption, .mg-heading { position: absolute; }
+.rail { left: 64px; right: 64px; top: 52px; display: flex; justify-content: space-between; }
+.pgn { right: 64px; bottom: 52px; }
+.mg-heading { top: 104px; left: 64px; width: 1152px; }
+.mg-caption { bottom: 53px; left: 64px; width: 1040px; color: var(--muted); font-size: 19px; }
+.mg-hud {
+  position: fixed; z-index: 10; right: 12px; bottom: 8px; color: white;
+  background: #10131ae6; padding: 4px 10px; font-size: 12px; pointer-events: none;
 }
-@keyframes mg-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-
-/* ===== per-kind layout (prefixed) ===== */
-/* cover */
-.cv-title { position: absolute; left: 56px; top: 190px; width: 960px; }
-.cv-sub { position: absolute; left: 56px; top: 452px; width: 620px; }
-.cv-meta { position: absolute; left: 56px; bottom: 36px; display: flex; gap: 32px; }
-.cv-mark { position: absolute; right: 56px; top: 120px; width: 200px; height: 200px; }
-/* part divider */
-.pd-no { position: absolute; left: 56px; top: 150px; font: 600 220px/1 var(--sans); letter-spacing: -.05em; color: var(--accent); font-variant-numeric: tabular-nums; }
-.dark .pd-no { color: var(--night-accent); }
-.pd-title { position: absolute; left: 56px; top: 440px; width: 900px; }
-.pd-sub { position: absolute; left: 56px; top: 560px; width: 640px; }
-.pd-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; background: var(--accent); }
-.dark .pd-bar { background: var(--night-accent); }
-/* svg-motion-stage */
-.sm-head { position: absolute; left: 56px; top: 84px; width: 700px; }
-.sm-stage { position: absolute; left: 56px; top: 190px; width: 1168px; height: 400px; }
-.sm-stage svg { width: 100%; height: 100%; display: block; }
-.sm-cap { position: absolute; left: 56px; bottom: 56px; width: 900px; }
-/* living-ui-stage */
-.lu-head { position: absolute; left: 56px; top: 76px; width: 800px; }
-.lu-win { position: absolute; left: 56px; top: 170px; width: 1168px; height: 470px; overflow: hidden; }
-.lu-side { position: absolute; left: 0; top: 0; bottom: 0; width: 240px; padding: 22px 18px; border-right: 1px solid var(--night-hair); }
-.lu-side .item { height: 34px; display: flex; align-items: center; padding: 0 12px; border-radius: 8px; font: 500 13px/1 var(--sans); color: var(--night-ink-2); margin-bottom: 4px; }
-.lu-side .item.on { background: rgba(96,165,250,.12); color: var(--night-ink); box-shadow: inset 0 0 0 1px rgba(96,165,250,.35); }
-.lu-main { position: absolute; left: 240px; top: 0; right: 0; bottom: 0; padding: 26px 30px; }
-.lu-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 20px; }
-.lu-card { height: 150px; padding: 18px; position: relative; background: rgba(24,28,38,.78); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--night-hair); }
-.lu-card .v { position: absolute; left: 18px; bottom: 18px; font: 600 34px/1 var(--sans); letter-spacing: -.02em; }
-.lu-row { margin-top: 16px; height: 120px; padding: 18px; border-radius: 12px; background: rgba(24,28,38,.46); box-shadow: inset 0 0 0 1px rgba(148,163,184,.12); }
-/* comparison-telemetry */
-.ct-head { position: absolute; left: 56px; top: 84px; width: 900px; }
-.ct-col { position: absolute; top: 190px; width: 556px; height: 400px; padding: 32px; }
-.ct-col.l { left: 56px; } .ct-col.r { left: 668px; }
-.ct-col .num { margin: 22px 0 6px; }
-.ct-row { display: flex; justify-content: space-between; align-items: center; height: 40px; border-top: 1px solid var(--hair); font: 500 14px/1 var(--sans); color: var(--ink-2); }
-.ct-row b { font: 600 14px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
-.ct-bar { height: 6px; background: rgba(20,27,45,.08); margin-top: 18px; position: relative; }
-.ct-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); }
-.ct-col.r .ct-bar i { background: var(--accent); }
-/* closing */
-.cl-title { position: absolute; left: 0; right: 0; top: 230px; text-align: center; }
-.cl-sub { position: absolute; left: 0; right: 0; top: 400px; text-align: center; }
-.cl-cta { position: absolute; left: 50%; top: 490px; transform: translateX(-50%); height: 52px; padding: 0 28px; display: flex; align-items: center; gap: 12px; border-radius: 999px; background: var(--night-accent); color: #0B0E14; font: 600 16px/1 var(--sans); }
-.cl-lock { position: absolute; left: 0; right: 0; bottom: 56px; display: flex; justify-content: center; align-items: center; gap: 12px; }
-.cl-lock .mk { width: 22px; height: 22px; border-radius: 6px; background: var(--night-ink); }
-
-/* ----- screen: single-page isolation (?s=N), presentation ----- */
-@media screen {
-  body.single { background: transparent; }
-  body.single .page { display: none; margin: 0; }
-  body.single .page.is-single { display: block; position: absolute; left: 0; top: 0; }
-  body.presenting { background: #000; overflow: hidden; }
-  body.presenting .page { display: none; position: fixed; left: 50%; top: 50%; margin: 0; transform: translate(-50%, -50%) scale(var(--fit, 1)); }
-  body.presenting .page.is-current { display: block; }
+.mg-camera, .mg-bg, .mg-mid, .mg-svg, .mg-fg, .mg-type, .mg-fx { position: absolute; inset: 0; }
+.mg-camera {
+  --cam-x: 0px; --cam-y: 0px; --cam-z: 1;
+  transform: translate(var(--cam-x), var(--cam-y)) scale(var(--cam-z));
 }
+.mg-bg { z-index: 0; }
+.mg-bleed { position: absolute; inset: 0; overflow: hidden; }
+.mg-mid { z-index: 1; }
+.mg-svg { z-index: 2; }
+.mg-fg { z-index: 3; }
+.mg-type { z-index: 4; pointer-events: none; }
+.mg-fx { z-index: 5; pointer-events: none; }
+.plate { background: var(--card); box-shadow: inset 0 0 0 1px var(--hair); }
+.mask-line { display: block; overflow: hidden; padding-bottom: .06em; }
+.mask-line > span { display: block; }
+.mg-draw { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.mg-live { display: none; }
 
-/* ----- print / PDF ----- */
+/* Cover and closing share a registration mark. */
+.cv-title { position: absolute; left: 64px; top: 170px; width: 705px; }
+.cv-lead { position: absolute; left: 68px; top: 465px; width: 650px; }
+.cv-mark { position: absolute; right: 64px; top: 126px; width: 450px; }
+.cl-title { position: absolute; top: 205px; left: 80px; width: 1120px; text-align: center; font-size: 76px; }
+.cl-action { position: absolute; inset: 400px 0 auto; margin: auto; width: fit-content;
+  padding: 17px 42px; background: var(--accent); color: white; border-radius: 40px; font-weight: 600; }
+.cl-mark { position: absolute; top: 148px; left: 624px; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); }
+
+/* Mechanism, split comparison and chapter cut */
+.sm-stage { position: absolute; left: 64px; top: 210px; width: 1152px; height: 380px; }
+.sm-stage text { font-size: 19px; font-weight: 550; fill: var(--ink); }
+.sm-counter { position: absolute; left: 944px; top: 388px; text-align: right; width: 210px; }
+.ct-pair { position: absolute; inset: 212px 64px 104px; padding-bottom: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.ct-option { padding: 36px; }
+.ct-option svg { display: block; width: 100%; margin: 16px 0 26px; }
+.pd-band { position: absolute; inset: 0 auto 0 0; width: 20px; background: var(--accent); }
+.pd-title { position: absolute; top: 248px; left: 96px; width: 1088px; font-size: 86px; }
+.pd-lead { position: absolute; top: 418px; left: 100px; width: 990px; color: var(--muted); }
+
+/* Living UI. Final geometry is the base style, including in print. */
+.lu-viewport { position: absolute; inset: 0; overflow: clip; }
+.lu-stage { --cam-x: -8px; --cam-y: -6px; --cam-z: 1.05; }
+.lu-window {
+  position: absolute; inset: 198px 108px 140px; padding: 32px; border-radius: 20px;
+  display: grid; grid-template-columns: 1fr 0.68fr; gap: 24px;
+}
+.lu-main { min-width: 0; }
+.lu-detail { position: absolute; inset: 32px 32px 32px auto; width: 395px; }
+.lu-toolbar { display: flex; align-items: center; gap: 15px; margin-bottom: 24px; }
+.lu-action, .lu-chip { border-radius: 24px; font-size: 18px; padding: 8px 22px; white-space: nowrap; }
+.lu-action { background: var(--accent); color: var(--night); font-weight: 650; }
+.lu-chip { color: var(--accent); box-shadow: inset 0 0 0 1px currentColor; }
+.lu-input { background: var(--night); border-radius: 10px; padding: 18px 20px; min-height: 70px; }
+.lu-card, .lu-detail { padding: 24px; background: #272f42; border-radius: 12px; }
+.lu-card { margin-top: 22px; }
+.lu-card p, .lu-detail p { margin-top: 12px; }
+.lu-card p, .lu-detail p:not(.accent) { color: var(--muted); }
+.lu-detail svg { width: 100%; display: block; margin-top: 35px; }
+.lu-cursor { position: absolute; left: 210px; top: 254px; width: 36px; transform-origin: top left; }
+
+@keyframes mg-pop { from { opacity: 0; transform: scale(.78); } 70% { transform: scale(1.03); } }
+@keyframes mg-drop { from { opacity: 0; transform: translateY(-23px); } }
+@keyframes mg-rise { from { opacity: 0; transform: translateY(24px); } }
+@keyframes mg-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes mg-draw { from { stroke-dashoffset: 1; } }
+@keyframes mg-mask { from { transform: translateY(110%); } }
+@keyframes mg-float { 50% { transform: translateY(-7px); } }
+@keyframes lu-press {
+  0% { transform: translate(178px, 85px); }
+  55%, 90% { transform: scale(1); }
+  70% { transform: scale(.7); }
+}
+@keyframes lu-click { 55%, 90% { transform: scale(1); } 70% { transform: scale(.94); } }
+@keyframes lu-reflow { from { grid-template-columns: 1fr 0fr; } }
+@keyframes lu-focus { from { transform: translate(0, 0) scale(1); } }
+
+@media screen {
+  body.single, body.presenting { overflow: hidden; }
+  body.single .page, body.presenting .page, body.single .progress, body.presenting .progress,
+  body:not(.presenting) .mg-hud, body.capture :is(.mg-hud, .mg-caption, .pgn) { display: none; }
+  body.single .page.current, body.presenting .page.current {
+    display: block; position: fixed; margin: 0; left: 0; top: 0;
+    transform-origin: 0 0; transform: scale(var(--fit));
+  }
+  body.presenting .page.current {
+    left: 50%; top: 50%; transform: scale(var(--fit)) translate(-50%, -50%);
+  }
+  [data-step]:not(.is-on) { visibility: hidden; }
+  [data-until]:not(.is-on) { display: none; }
+  .mg-live { display: inline; }
+  .mg-final { display: none; }
+  .lu-stage:not(:has(.lu-detail.is-on)) { --cam-x: 0px; --cam-y: 0px; --cam-z: 1; }
+  .lu-window:not(:has(.lu-detail.is-on)) { grid-template-columns: 1fr 0fr; }
+
+  /* Keyframes have explicit start geometry, independent of the previously viewed beat. */
+  .is-enter.mg-pop { transform-box: fill-box; transform-origin: center; animation: mg-pop 550ms var(--ease) both; }
+  .is-enter.mg-drop { animation: mg-drop 500ms var(--ease) both; }
+  .is-enter.mg-rise { animation: mg-rise 600ms var(--ease) both; }
+  .is-enter.mg-wipe { animation: mg-wipe 800ms var(--ease) both; }
+  .is-enter.mg-draw { animation: mg-draw 950ms var(--ease) both; }
+  .is-enter.mask-line > span { animation: mg-mask 750ms var(--ease) both; }
+  .current .mg-float { animation: mg-float 3600ms ease-in-out infinite; }
+  .is-enter.lu-cursor { animation: lu-press 850ms var(--ease) both; }
+  .is-enter.lu-action { animation: lu-click 850ms var(--ease) both; }
+  .lu-stage:has(.lu-detail.is-enter) { animation: lu-focus 950ms var(--ease) both; }
+  .lu-window:has(.lu-detail.is-enter) { animation: lu-reflow 750ms var(--ease) both; }
+  .lu-detail p:not(.is-on) { display: none; }
+  .lu-detail.is-enter { animation: mg-rise 420ms 650ms var(--ease) both; }
+  .current, .current * { animation-play-state: paused !important; transition-duration: 0s !important; }
+  .instant, .instant * { animation: none !important; transition-duration: 0s !important; }
+}
 @page { size: 1280px 720px; margin: 0; }
 @media print {
   html, body { margin: 0; padding: 0; background: none; }
-  .page { margin: 0; box-shadow: none; box-sizing: border-box; overflow: hidden; break-after: page; page-break-after: always;
-          print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .page {
+    box-sizing: border-box; overflow: hidden; margin: 0; box-shadow: none;
+    break-after: page; page-break-after: always;
+  }
   .page:last-of-type { break-after: auto; page-break-after: auto; }
+  .page, .page * { animation: none !important; transition: none !important; }
+  .page [data-step] { opacity: 1; }
+  .page [data-until], .mg-hud, .mg-caption, .progress { display: none !important; }
 }
 </style>
 </head>
 <body>
 
-<!-- 1. cover -->
-<section class="page" data-kind="cover">
-  <div class="rail-top"><span class="eyebrow">[Series / Organization]</span><span class="eyebrow">[Edition · Date]</span></div>
-  <svg class="cv-mark" viewBox="0 0 200 200" aria-hidden="true">
-    <circle cx="100" cy="100" r="96" fill="none" stroke="#141B2D" stroke-opacity=".13"/>
-    <circle cx="100" cy="100" r="62" fill="none" stroke="#141B2D" stroke-opacity=".13"/>
-    <line x1="4" y1="100" x2="196" y2="100" stroke="#141B2D" stroke-opacity=".13"/>
-    <circle cx="162" cy="100" r="9" fill="#2563EB"/>
-  </svg>
-  <div class="cv-title"><h1 class="hero"><span class="mask-line">[Cover Title</span><span class="mask-line">Line Two]</span></h1></div>
-  <div class="cv-sub"><p class="lead">[One-sentence thesis that states what this document proves or proposes.]</p></div>
-  <div class="cv-meta"><span class="eyebrow">[Author]</span><span class="eyebrow">[Audience]</span><span class="eyebrow">[Version]</span></div>
-  <div class="pgn">01</div>
-</section>
-
-<!-- 2a. part-divider (light) -->
-<section class="page" data-kind="part-divider">
-  <div class="pd-bar"></div>
-  <div class="rail-top" style="left:96px"><span class="eyebrow">[Act / Part Label]</span><span class="eyebrow">[Section Range]</span></div>
-  <div class="pd-no" style="left:96px">01</div>
-  <div class="pd-title" style="left:96px"><h2 class="h1">[Chapter Title]</h2></div>
-  <div class="pd-sub" style="left:96px"><p class="lead">[One line describing what this chapter covers.]</p></div>
-  <div class="pgn">02</div>
-</section>
-
-<!-- 2b. part-divider (dark transition variant) -->
-<section class="page dark" data-kind="part-divider">
-  <div class="pd-bar"></div>
-  <div class="rail-top" style="left:96px"><span class="eyebrow">[Act / Part Label]</span><span class="eyebrow">[Section Range]</span></div>
-  <div class="pd-no" style="left:96px">02</div>
-  <div class="pd-title" style="left:96px"><h2 class="h1">[Chapter Title]</h2></div>
-  <div class="pd-sub" style="left:96px"><p class="lead">[One line describing what this chapter covers.]</p></div>
-  <div class="pgn">03</div>
-</section>
-
-<!-- 3. svg-motion-stage -->
-<section class="page" data-kind="svg-motion-stage">
-  <div class="rail-top"><span class="eyebrow">[Chapter Label]</span><span class="eyebrow">[Step 1 / N]</span></div>
-  <div class="sm-head"><h2 class="h2">[Stage Headline]</h2></div>
-  <div class="sm-stage plate">
-    <svg viewBox="0 0 1168 400" role="img" aria-label="[Stage Diagram]">
-      <g fill="none" stroke="#141B2D" stroke-opacity=".13">
-        <line x1="40" y1="200" x2="1128" y2="200"/>
-        <line x1="584" y1="30" x2="584" y2="370"/>
-      </g>
-      <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="11" letter-spacing="2" fill="#8B8476">
-        <text x="40" y="34">[AXIS LABEL]</text>
-        <text x="1128" y="34" text-anchor="end">[AXIS LABEL]</text>
-      </g>
-      <g stroke="#141B2D" stroke-width="1.5" fill="none">
-        <path class="draw" pathLength="1" d="M180 200 C 300 90, 440 90, 584 200 S 868 310, 988 200"/>
-      </g>
-      <g>
-        <circle cx="180" cy="200" r="22" fill="#141B2D"/>
-        <circle cx="584" cy="200" r="22" fill="#2563EB"/>
-        <circle class="amb" cx="988" cy="200" r="22" fill="#FFFEFB" stroke="#141B2D" stroke-width="1.5"/>
-      </g>
-      <g font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#141B2D" text-anchor="middle">
-        <text x="180" y="256">[Node A]</text>
-        <text x="584" y="256">[Node B]</text>
-        <text x="988" y="256">[Node C]</text>
-      </g>
-    </svg>
-  </div>
-  <div class="sm-cap"><p class="lead">[Kinetic caption: one sentence that narrates this beat.]</p></div>
-  <div class="pgn">04</div>
-</section>
-
-<!-- 4. living-ui-stage -->
-<section class="page dark" data-kind="living-ui-stage">
-  <div class="rail-top"><span class="eyebrow">[Chapter Label]</span><span class="eyebrow">[Step 1 / N]</span></div>
-  <div class="lu-head"><h2 class="h2">[UI Showcase Headline]</h2></div>
-  <div class="lu-win tonal-2">
-    <div class="lu-side">
-      <div class="eyebrow" style="margin-bottom:16px">[App Name]</div>
-      <div class="item on">[Nav Item Active]</div>
-      <div class="item">[Nav Item]</div>
-      <div class="item">[Nav Item]</div>
-      <div class="item">[Nav Item]</div>
+<!-- Act 1 · Light Swiss Editorial. One timed anchor (id + hold) per local step. -->
+<section class="page" data-kind="cover" data-chapter="opening" data-max-step="1" data-safe="48">
+  <div class="rail"><span>[Series]</span><span>[Edition]</span></div>
+  <div class="mg-camera">
+    <div class="mg-svg">
+      <svg class="cv-mark" viewBox="0 0 450 450" role="img" aria-label="[Cover motif]">
+        <g fill="none" stroke="var(--hair)">
+          <circle cx="225" cy="225" r="212"/><circle cx="225" cy="225" r="150"/>
+          <path d="M0 225H450 M225 0V450 M75 75L375 375"/>
+        </g>
+        <path class="mg-draw" data-step="0" pathLength="1" d="M75 375 Q225 375 225 225 T375 75"
+              fill="none" stroke="var(--ink)" stroke-width="2"/>
+        <circle class="mg-pop" data-step="0" cx="225" cy="225" r="45" fill="var(--ink)"/>
+        <g class="mg-float"><circle class="mg-pop" data-step="1" cx="375" cy="75" r="28" fill="var(--accent)"/></g>
+      </svg>
     </div>
-    <div class="lu-main">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <div class="h2" style="font-size:22px">[UI Panel Title]</div>
-        <span class="chip ok"><i class="dot"></i>[Status]</span>
-      </div>
-      <div class="lu-grid">
-        <div class="lu-card"><span class="eyebrow">[Metric Label]</span><div class="v">[00]</div></div>
-        <div class="lu-card"><span class="eyebrow">[Metric Label]</span><div class="v">[00]</div></div>
-        <div class="lu-card"><span class="eyebrow">[Metric Label]</span><div class="v">[00]</div></div>
-      </div>
-      <div class="lu-row"><span class="eyebrow">[List / Log Heading]</span>
-        <div style="display:flex;gap:8px;margin-top:16px"><span class="chip night">[tag]</span><span class="chip night">[tag]</span><span class="chip night">[tag]</span></div>
-      </div>
+    <div class="mg-type">
+      <h1 class="cv-title">
+        <span class="mask-line" data-step="0" id="cover-title" data-hold-ms="1800"><span>[Title line]</span></span>
+        <span class="mask-line accent" data-step="1" id="cover-idea" data-hold-ms="2400"><span>[Key idea]</span></span>
+      </h1>
+      <p class="cv-lead mg-rise" data-step="1">[One sentence introducing the central question.]</p>
     </div>
   </div>
-  <div class="pgn">05</div>
+  <p class="mg-caption">[Opening caption]</p>
 </section>
 
-<!-- 5. comparison-telemetry -->
-<section class="page" data-kind="comparison-telemetry">
-  <div class="rail-top"><span class="eyebrow">[Chapter Label]</span><span class="eyebrow">[Source / Period]</span></div>
-  <div class="ct-head"><h2 class="h2">[Comparison Headline]</h2></div>
-  <div class="ct-col l plate">
-    <span class="eyebrow">[Before / Option A]</span>
-    <div class="num">[00.0]<span class="mono" style="font-size:18px;color:var(--ink-3)"> [unit]</span></div>
-    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
-    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
-    <div class="ct-bar"><i style="width:60%"></i></div>
+<section class="page" data-kind="svg-motion-stage" data-chapter="mechanism" data-max-step="3" data-safe="48">
+  <div class="rail"><span>[Mechanism]</span><span>[Figure label]</span></div>
+  <h2 class="mg-heading">[How the parts connect]</h2>
+  <div class="mg-camera">
+    <div class="mg-mid"><div class="sm-stage plate"></div></div>
+    <div class="mg-svg">
+      <svg class="sm-stage" viewBox="0 0 1152 380" role="img" aria-label="[Inputs, junction and outputs]">
+        <!-- Node graph and normalized connector -->
+        <g class="mg-pop" data-step="0" id="graph-source" data-hold-ms="1200">
+          <circle cx="105" cy="166" r="29" fill="var(--ink)"/>
+          <text x="105" y="232" text-anchor="middle">[Source]</text>
+        </g>
+        <path class="mg-draw" data-step="1" id="graph-link" data-hold-ms="1600" pathLength="1"
+              d="M134 166 C205 166 226 72 306 72" fill="none" stroke="var(--ink)" stroke-width="2"/>
+        <g data-step="1" class="mg-drop" fill="var(--ink)">
+          <circle cx="316" cy="72" r="12"/><circle cx="316" cy="166" r="12"/><circle cx="316" cy="260" r="12"/>
+        </g>
+        <!-- Converge into a hub and fan back out -->
+        <g stroke="var(--accent)" stroke-width="2" fill="none">
+          <path class="mg-draw" data-step="2" id="graph-route" data-hold-ms="2100" pathLength="1"
+                d="M328 72 C434 72 446 166 566 166 S704 72 824 72"/>
+          <path class="mg-draw" data-step="2" pathLength="1" d="M328 166H824"/>
+          <path class="mg-draw" data-step="2" pathLength="1" d="M328 260 C434 260 446 166 566 166 S704 260 824 260"/>
+        </g>
+        <g data-step="2" fill="var(--accent)">
+          <circle cx="566" cy="166" r="34"/>
+          <circle cx="824" cy="72" r="12"/><circle cx="824" cy="166" r="12"/><circle cx="824" cy="260" r="12"/>
+          <text x="566" y="239" text-anchor="middle">[Junction]</text>
+        </g>
+        <!-- Axis, tick marks and proportional meter -->
+        <g class="mg-wipe" data-step="3" id="graph-meter" data-hold-ms="2200">
+          <path d="M80 310H1072 M80 310v16 M328 310v10 M576 310v16 M824 310v10 M1072 310v16"
+                fill="none" stroke="var(--muted)"/>
+          <rect x="80" y="303" width="744" height="7" fill="var(--accent)"/>
+          <text x="1072" y="142" text-anchor="end">[Output]</text>
+        </g>
+      </svg>
+    </div>
+    <div class="mg-fg">
+      <div class="sm-counter num accent" data-step="3"><span data-step="3" data-count="75"></span>%</div>
+    </div>
   </div>
-  <div class="ct-col r plate">
-    <span class="eyebrow accent">[After / Option B]</span>
-    <div class="num accent">[00.0]<span class="mono" style="font-size:18px;color:var(--ink-3)"> [unit]</span></div>
-    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
-    <div class="ct-row"><span>[Key Metric]</span><b>[00]</b></div>
-    <div class="ct-bar"><i style="width:30%"></i></div>
-  </div>
-  <div class="pgn">06</div>
+  <p class="mg-caption">[Explain the route in one sentence.]</p>
 </section>
 
-<!-- 6. closing-lockup -->
-<section class="page dark" data-kind="closing-lockup">
-  <div class="rail-top"><span class="eyebrow">[Closing Label]</span><span class="eyebrow">[Contact / URL]</span></div>
-  <div class="cl-title"><h2 class="hero" style="font-size:80px">[Closing Statement]</h2></div>
-  <div class="cl-sub"><p class="lead">[One-line takeaway or invitation.]</p></div>
-  <div class="cl-cta">[Call To Action] <span aria-hidden="true">→</span></div>
-  <div class="cl-lock"><span class="mk"></span><span class="eyebrow" style="color:var(--night-ink)">[Brand Name]</span></div>
-  <div class="pgn">07</div>
+<section class="page" data-kind="comparison-telemetry" data-chapter="comparison" data-max-step="1" data-safe="48">
+  <div class="rail"><span>[Comparison]</span><span>[Source and period]</span></div>
+  <h2 class="mg-heading">[One measure, two alternatives]</h2>
+  <div class="ct-pair">
+    <div class="ct-option plate mg-rise" data-step="0" id="compare-a" data-hold-ms="1800">
+      <h3>[Option A]</h3>
+      <p class="num">[Value A]</p>
+      <svg viewBox="0 0 480 16" role="img" aria-label="[First proportion]">
+        <rect width="480" height="16" fill="var(--hair)"/>
+        <rect class="mg-wipe" data-step="0" width="180" height="16" fill="var(--ink)"/>
+      </svg>
+      <p>[Baseline explanation]</p>
+    </div>
+    <div class="ct-option plate mg-drop" data-step="1" id="compare-b" data-hold-ms="2400">
+      <h3>[Option B]</h3>
+      <p class="num accent">[Value B]</p>
+      <svg viewBox="0 0 480 16" role="img" aria-label="[Second proportion]">
+        <rect width="480" height="16" fill="var(--hair)"/>
+        <rect class="mg-wipe" data-step="1" width="360" height="16" fill="var(--accent)"/>
+      </svg>
+      <p>[Change in the same units]</p>
+    </div>
+  </div>
+  <p class="mg-caption">[Interpret the difference.]</p>
 </section>
+
+<section class="page" data-kind="closing-lockup" data-chapter="invitation" data-max-step="1" data-safe="48">
+  <div class="rail"><span>[Takeaway]</span><span>[Destination]</span></div>
+  <div class="cl-mark mg-pop" data-step="0"></div>
+  <h2 class="cl-title mask-line" data-step="0" id="close-title" data-hold-ms="2200"><span>[Closing thought]</span></h2>
+  <div class="cl-action mg-rise" data-step="1" id="close-action" data-hold-ms="1900">[Next action] →</div>
+  <p class="mg-caption">[Invitation to the next chapter]</p>
+</section>
+
+<!-- Act 2 · Dark Living UI Cockpit. Cut directly to the next canvas. -->
+<section class="page dark" data-kind="part-divider" data-chapter="interface" data-max-step="0" data-safe="48">
+  <div class="mg-bg mg-bleed"><div class="pd-band" data-bleed></div></div>
+  <div class="rail"><span>[Act label]</span><span>[Chapter range]</span></div>
+  <h2 class="pd-title mask-line" id="part-title" data-step="0" data-hold-ms="2000"><span>[Chapter title]</span></h2>
+  <p class="pd-lead mg-rise" data-step="0">[Introduce the action the viewer will follow.]</p>
+</section>
+
+<section class="page dark" data-kind="living-ui-stage" data-chapter="interface" data-max-step="4" data-safe="48">
+  <div class="rail"><span>[Workspace]</span><span>[View label]</span></div>
+  <h2 class="mg-heading">[Follow one interaction]</h2>
+  <div class="lu-viewport">
+  <div class="mg-camera lu-stage">
+    <div class="mg-mid">
+      <div class="lu-window plate">
+        <div class="lu-main">
+          <div class="lu-toolbar">
+            <span class="lu-action" id="ui-press" data-step="0" data-hold-ms="1200">[Action]</span>
+            <span class="lu-chip mg-pop" data-step="2">[Status]</span>
+          </div>
+          <div class="lu-input">
+            <span class="mono" data-until="1">[Prompt]</span>
+            <span data-step="1" id="ui-type" data-hold-ms="2000"
+                  data-timeline='{"words":[{"text":"[First","atMs":100},{"text":" sample","atMs":470},{"text":" request]","atMs":920}]}'></span>
+          </div>
+          <div class="lu-card mg-rise" id="ui-result" data-step="2" data-hold-ms="1800">
+            <h3>[Result card]</h3>
+            <p>[Short summary]</p>
+          </div>
+        </div>
+        <div class="lu-detail" data-step="3" id="ui-focus" data-hold-ms="2100">
+          <h3>[Detail panel]</h3>
+          <p data-until="4">[Initial state]</p>
+          <p data-step="4" class="accent">[Final state]</p>
+          <svg viewBox="0 0 340 106" role="img" aria-label="[Result trace]">
+            <path d="M0 104H340" stroke="var(--hair)"/>
+            <path class="mg-draw" data-step="4" id="ui-trace" data-hold-ms="1700" pathLength="1"
+                  d="M4 86H74L120 44H188L216 74H238L282 14H336" fill="none" stroke="var(--accent)" stroke-width="2"/>
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div class="mg-fx">
+      <svg class="lu-cursor" data-step="0" data-until="1" viewBox="0 0 36 44" aria-hidden="true">
+        <path d="M2 2L32 25L19 26L13 40Z" fill="white" stroke="var(--night)" stroke-width="2"/>
+      </svg>
+    </div>
+  </div>
+  </div>
+  <p class="mg-caption">[Explain the visible result.]</p>
+</section>
+<div class="mg-hud mono"></div>
 
 <script>
-(function () {
-  var pages = Array.prototype.slice.call(document.querySelectorAll('.page'));
-  var s = parseInt(new URLSearchParams(location.search).get('s') || '', 10);
-  if (s >= 1 && s <= pages.length) { document.body.classList.add('single'); pages[s - 1].classList.add('is-single'); }
-  var cur = 0;
-  function fit() { document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1280, innerHeight / 720)); }
-  function show() { pages.forEach(function (p, i) { p.classList.toggle('is-current', i === cur); }); }
-  function present(on) { document.body.classList.toggle('presenting', on); if (on) { fit(); show(); } }
-  addEventListener('resize', fit);
-  addEventListener('keydown', function (e) {
-    var on = document.body.classList.contains('presenting');
-    if (e.key === 'f' || e.key === 'F' || (e.key === 'Enter' && !on)) present(true);
-    else if (e.key === 'Escape') present(false);
-    else if (on && (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ')) { cur = Math.min(cur + 1, pages.length - 1); show(); }
-    else if (on && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) { cur = Math.max(cur - 1, 0); show(); }
+(() => {
+  'use strict';
+  const all = (root, selector) => Array.from(root.querySelectorAll(selector));
+  const pages = all(document, '.page');
+  const hud = document.querySelector('.mg-hud');
+  const query = new URLSearchParams(location.search);
+  const capture = query.get('capture') === '1';
+  const instant = query.get('instant') === '1';
+  const steps = [];
+  let totalMs = 0;
+
+  function requireValid(ok, reason) {
+    if (!ok) throw new Error('Motion manifest: ' + reason);
+  }
+  const ids = all(document, '[id]').map(node => node.id);
+  requireValid(new Set(ids).size === ids.length, 'duplicate id');
+
+  const scenes = pages.map((page, index) => {
+    const { chapter, maxStep, safe } = page.dataset;
+    const max = Number(maxStep);
+    const first = steps.length;
+    const anchors = all(page, '[data-hold-ms]');
+    const cues = all(page, '[data-step], [data-until]');
+    requireValid(chapter && safe === '48' && maxStep && anchors.length === max + 1, 'page ' + (index + 1));
+    for (const cue of cues) {
+      const { step = '0', until = String(max + 1) } = cue.dataset;
+      requireValid(/^\d+$/.test(step) && /^\d+$/.test(until) && +step < +until &&
+        +step <= max && (!cue.hasAttribute('data-until') || +until <= max), 'cue on ' + chapter);
+    }
+    for (let localStep = 0; localStep <= max; localStep++) {
+      const anchor = anchors.find(node => node.dataset.step === String(localStep));
+      const holdMs = Number(anchor?.dataset.holdMs);
+      requireValid(anchor?.id && Number.isFinite(holdMs) && holdMs > 0, chapter + ' step ' + localStep);
+      steps.push({ id: anchor.id, page: index + 1, chapter, localStep, holdMs, startMs: totalMs });
+      totalMs += holdMs;
+    }
+    const pgn = document.createElement('span');
+    pgn.className = 'pgn';
+    pgn.textContent = String(index + 1).padStart(2, '0');
+    page.append(pgn);
+
+    // Keep a separate settled text run for print, including print media emulation.
+    const tracks = all(page, '[data-timeline], [data-count]').map(node => {
+      const start = Number(node.dataset.step);
+      const duration = steps[first + start]?.holdMs;
+      requireValid(duration, 'missing track step');
+      let sample;
+      if (node.hasAttribute('data-timeline')) {
+        const { words } = JSON.parse(node.dataset.timeline);
+        requireValid(Array.isArray(words) && words.length && words.every(({ text, atMs }, i) =>
+          typeof text === 'string' && Number.isFinite(atMs) && atMs >= 0 && atMs < duration &&
+          (!i || atMs >= words[i - 1].atMs)), 'word timeline');
+        sample = ms => words.filter(word => word.atMs <= ms).map(word => word.text).join('');
+      } else {
+        const value = node.dataset.count.trim();
+        const target = Number(value);
+        const decimals = value.split('.')[1]?.length ?? 0;
+        requireValid(/^-?\d+(\.\d+)?$/.test(value) && Number.isFinite(target) && decimals <= 100, 'counter');
+        const end = Math.min(950, duration);
+        sample = ms => ms >= end ? value : (target * (ms / end)).toFixed(decimals);
+      }
+      const live = document.createElement('span');
+      const final = document.createElement('span');
+      live.className = 'mg-live';
+      final.className = 'mg-final';
+      final.textContent = sample(duration);
+      node.replaceChildren(live, final);
+      return (step, ms) => {
+        const text = step < start ? '' : step === start ? sample(ms) : final.textContent;
+        if (live.textContent !== text) live.textContent = text;
+      };
+    });
+    return { page, first, max, cues, tracks };
   });
+  requireValid(steps.length && steps.length === all(document, '[data-hold-ms]').length, 'DOM count');
+  requireValid(Number.isFinite(totalMs) && steps.every((step, i) => {
+    const end = steps[i + 1]?.startMs ?? totalMs;
+    return end > step.startMs && step.startMs + step.holdMs === end;
+  }), 'nonfinite or discontinuous duration');
+
+  function manifest() {
+    return { steps: steps.map(step => ({ ...step })), stepCount: steps.length, totalMs };
+  }
+
+  function compose(scene, localStep, ms, settled) {
+    const { page, cues, tracks } = scene;
+    page.classList.toggle('instant', settled);
+    for (const cue of cues) {
+      const { step = 0, until = Infinity } = cue.dataset;
+      cue.classList.toggle('is-on', localStep >= +step && localStep < +until);
+      cue.classList.toggle('is-enter', !settled && localStep === +step);
+    }
+    for (const update of tracks) update(localStep, settled ? Infinity : ms);
+    if (!settled) {
+      const pageMs = steps[scene.first + localStep].startMs - steps[scene.first].startMs + ms;
+      for (const animation of page.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = animation.animationName === 'mg-float' ? pageMs : ms;
+      }
+    }
+  }
+
+  const body = document.body;
+  body.classList.toggle('capture', capture);
+  function fit() {
+    document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1280, innerHeight / 720));
+  }
+  fit();
+  addEventListener('resize', fit);
+  let current;
+  let frame;
+  function state() { return body.classList.contains('single') ? { ...current } : { overview: true, capture }; }
+  function render(i, ms, settled) {
+    const step = steps[i];
+    const scene = scenes[step.page - 1];
+    if (current && current.page !== step.page) pages[current.page - 1].classList.remove('current');
+    scene.page.classList.add('current');
+    body.classList.add('single');
+    compose(scene, step.localStep, ms, settled);
+    current = { step: i, ...step, localMs: ms, instant: settled, capture };
+    hud.textContent = step.page + ' / ' + pages.length + ' · ' + (step.localStep + 1) + ' / ' + (scene.max + 1);
+    return state();
+  }
+  function clamp(value, max) { return Math.min(max, Math.max(0, value)); }
+  function seek(i, localMs = 0) {
+    if (!Number.isInteger(i) || !steps[i] || !Number.isFinite(localMs)) throw new RangeError('Invalid frame');
+    cancelAnimationFrame(frame);
+    return render(i, instant ? steps[i].holdMs : clamp(localMs, steps[i].holdMs), instant);
+  }
+  function setTime(ms) {
+    if (!Number.isFinite(ms)) throw new RangeError('Invalid time');
+    const i = steps.findLastIndex(step => step.startMs <= Math.max(0, ms));
+    return seek(i, ms - steps[i].startMs);
+  }
+  function goStep(i, options = {}) {
+    if (!Number.isInteger(i) || !steps[i]) throw new RangeError('Invalid step');
+    cancelAnimationFrame(frame);
+    const end = steps[i].holdMs;
+    if (instant || options.instant) return render(i, end, true);
+    const initial = seek(i, 0);
+    if (!capture) {
+      const start = performance.now();
+      function tick(now) {
+        const ms = clamp(now - start, end);
+        render(i, ms, false);
+        if (ms < end) frame = requestAnimationFrame(tick);
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    return initial;
+  }
+
+  // Inspect only visible content. Convert screen rectangles back to logical pixels.
+  function checkOverflow() {
+    const errors = [];
+    for (const page of pages) {
+      const box = page.getBoundingClientRect();
+      if (!box.width) continue;
+      const scale = box.width / 1280;
+      const safe = Number(page.dataset.safe);
+      const layers = '.lu-viewport,.mg-bleed,.mg-camera,.mg-bg,.mg-mid,.mg-svg,.mg-fg,.mg-type,.mg-fx';
+      const inset = (rect, bounds) => Math.min(rect.left - bounds.left, rect.top - bounds.top,
+        bounds.right - rect.right, bounds.bottom - rect.bottom) / scale;
+      for (const node of [page, ...all(page, '*')]) {
+        if (node.closest('[data-bleed]')) continue;
+        const rect = node.getBoundingClientRect();
+        if ((!rect.width && !rect.height) || getComputedStyle(node).visibility === 'hidden') continue;
+        const label = node.id || node.getAttribute('class') || node.tagName;
+        const issue = reason => errors.push({ page: pages.indexOf(page) + 1, element: label, reason });
+        if (node instanceof HTMLElement && !node.matches('.lu-viewport, .mg-bleed, .mask-line.is-enter') &&
+            node.clientWidth && node.clientHeight &&
+            (node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1)) {
+          issue('scroll overflow');
+        }
+        if (node === page || node.matches(layers)) continue;
+        if (inset(rect, box) < safe - 0.5) issue('safe margin');
+        // A text run includes its tspans and can be cropped well inside the page.
+        if (node.matches('text') && node.ownerSVGElement &&
+            inset(rect, node.ownerSVGElement.getBoundingClientRect()) < -1) issue('SVG viewport');
+      }
+    }
+    return errors;
+  }
+
+  function overview() {
+    cancelAnimationFrame(frame);
+    current = undefined;
+    body.classList.remove('presenting', 'single');
+    for (const scene of scenes) {
+      scene.page.classList.remove('current');
+      compose(scene, scene.max, 0, true);
+    }
+  }
+  const pageNumber = Number(query.get('s'));
+  const selected = Number.isInteger(pageNumber) && pages[pageNumber - 1];
+  const scene = scenes[selected ? pageNumber - 1 : 0];
+  const local = Number(query.get('step'));
+  const first = scene.first + (Number.isInteger(local) ? clamp(local, scene.max) : 0);
+  const isolated = selected || capture || query.has('step') || instant;
+
+  function exitPresentation() {
+    body.classList.remove('presenting');
+    if (!isolated) overview();
+    if (document.fullscreenElement) document.exitFullscreen();
+  }
+  addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && body.classList.contains('presenting')) exitPresentation();
+  });
+  addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const key = event.key.toLowerCase();
+    const presenting = body.classList.contains('presenting');
+    if (key === 'f' || (!presenting && key === 'enter')) {
+      event.preventDefault();
+      body.classList.add('presenting');
+      if (key === 'f') document.documentElement.requestFullscreen?.().catch(() => {});
+      if (!presenting) goStep(current?.step ?? first);
+      return;
+    }
+    if (!presenting) return;
+    if (key === 'escape') return exitPresentation();
+    const last = steps.length - 1;
+    let target;
+    if (['enter', ' ', 'arrowright', 'arrowdown', 'pagedown'].includes(key)) target = current.step + 1;
+    else if (['arrowleft', 'arrowup', 'pageup'].includes(key)) target = current.step - 1;
+    else if (key === 'home') target = 0;
+    else if (key === 'end') target = last;
+    else return;
+    event.preventDefault();
+    target = clamp(target, last);
+    if (target !== current.step) goStep(target);
+  });
+
+  if (isolated) {
+    if (query.has('step') || (capture && !selected)) goStep(first);
+    else goStep(scene.first + scene.max, { instant: true });
+  } else overview();
+  const ready = document.fonts.ready.then(() => Promise.all(all(document, 'img').map(img => img.decode())));
+  window.__mg = { manifest, goStep, seek, setTime, checkOverflow, state, ready };
 })();
 </script>
 </body>

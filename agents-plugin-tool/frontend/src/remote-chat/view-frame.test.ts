@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { residencyLedgerFor } from "../lib/residency-ledger.ts";
 import { applyViewFallbacks } from "./view-fallbacks.ts";
 import {
-  VIEW_FRAME_CSP, VIEW_FRAME_MAX_HEIGHT, VIEW_FRAME_MAX_LIVE, VIEW_FRAME_MIN_HEIGHT, VIEW_FRAME_ROOT_MARGIN,
+  VIEW_FRAME_BASE_CSS, VIEW_FRAME_CSP, VIEW_FRAME_MAX_HEIGHT, VIEW_FRAME_MAX_LIVE, VIEW_FRAME_MIN_HEIGHT, VIEW_FRAME_ROOT_MARGIN,
   buildViewSrcdoc, createViewFrameHost, type ViewTheme,
 } from "./view-frame.ts";
 
@@ -20,6 +20,12 @@ function sourceJson(srcdoc: string): string {
   const start = srcdoc.indexOf(open) + open.length;
   return srcdoc.slice(start, srcdoc.indexOf("</script>", start));
 }
+
+test("chat leaves inline layout to the shared view compiler", () => {
+  assert.doesNotMatch(VIEW_FRAME_BASE_CSS, /\.(?:wsv-card-body|wsv-beat-prose-box)\b/);
+  assert.match(VIEW_FRAME_BASE_CSS, /\.wsv-kv-k/);
+  assert.match(VIEW_FRAME_BASE_CSS, /\.wsv-metric/);
+});
 
 test("srcdoc carries the strict CSP meta and never allow-same-origin", () => {
   const doc = buildViewSrcdoc("<ws:view><p>hi</p></ws:view>", { theme: "dark", assets: ASSETS });

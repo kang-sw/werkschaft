@@ -32,6 +32,9 @@ func queryHeaderParts(r QueryResult, t QueryTopic, body bool) []queryPart {
 	if sb.Len() > 0 {
 		parts = append(parts, queryPart{name: "state", text: sb.String()})
 	}
+	if t.RubberStampQuote != "" {
+		parts = append(parts, queryPart{name: "rubber-stamp quote", text: fmt.Sprintf("  rubber_stamp: on; standing quote: %q\n", t.RubberStampQuote)})
+	}
 	sb.Reset()
 	writeQueryRecap(&sb, t, r.references)
 	if sb.Len() > 0 {

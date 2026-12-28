@@ -169,6 +169,7 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 		return out, problems, false, err
 	}
 	out.recordSnoozes(snoozed)
+	b.addRubberStampNudgeLocked(&out, env)
 	if len(heldBefore) > 0 {
 		b.applyHoldOutcomeLocked(&out, heldBefore)
 	}
@@ -296,8 +297,9 @@ func (b *BoardDB) stampFreshLocked(work *State, beforeEntry int, afterApply func
 // Each hygiene write runs inside the same transaction and publishes its
 // in-memory mirror only after the commit. An unchanged board commits nothing,
 // so a hygiene write must accompany a work that differs from the board. A
-// topic closed in work loses its snooze here; a hygiene write builds on the
-// committed rows, so it must leave the row of a topic closed in work alone.
+// topic closed in work loses its snooze and rubber-stamp here; a hygiene write
+// builds on the committed rows, so it must leave the row of a topic closed in
+// work alone.
 func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool, hygiene ...hygieneWrite) error {
 	work.MetadataRevision = max(work.MetadataRevision, b.state.MetadataRevision)
 	if work.StaleNudgeRevision == "" {
@@ -348,7 +350,11 @@ func (b *BoardDB) commitLocked(work *State, bundles []MockupBundle, detach bool,
 	if err != nil {
 		return err
 	}
-	publishHygiene := append(make([]func(), 0, len(hygiene)+1), clearClosed)
+	clearStamps, err := b.clearRubberStampsLocked(tx, work, afterRows.Dirs)
+	if err != nil {
+		return err
+	}
+	publishHygiene := append(make([]func(), 0, len(hygiene)+2), clearClosed, clearStamps)
 	for _, write := range hygiene {
 		publish, err := write(tx, afterRows.Dirs)
 		if err != nil {

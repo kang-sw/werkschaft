@@ -283,6 +283,8 @@ export interface SceneryHostHandle {
   onShaderPackEvent(listener: (event: ShaderPackEngineEvent) => void): () => void;
   clearQuarantine(): void;
   setPresentation(state: SceneryPresentation): void;
+  /** Redraw a resized, visible paused scene once without advancing the animation. */
+  repaintStill(): void;
   setPointer(nx: number | null, ny: number | null): void;
   getInitStats(): SceneryInitStats;
   getStats(): SceneryHostStats;

@@ -51,6 +51,7 @@ func (c *conv) steer() {
 		defer c.endInboxDrain()
 	}
 	recs, _, _ := c.claimSteerInputs(take)
+	c.prepareStaged(recs)
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
 	if len(recs) == 0 {
@@ -119,6 +120,7 @@ func (c *conv) steer() {
 		c.noteGenuineSteer()
 	}
 	if !ctl.confirmSteer {
+		c.acceptStaged(stagedRecordIDs(recs))
 		ids := c.boardSteerIDs(recs)
 		err := c.update(func(rec *Record) {
 			if genuine {

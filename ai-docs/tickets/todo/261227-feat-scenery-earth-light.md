@@ -17,7 +17,7 @@ The eye stands still per place (319), so the heavy scene is drawn once and kept 
 
 That makes light the one part that has to stay alive for everything: ground, water, woods, houses, live plants and passing things. This ticket defines how light is kept in the picture, and renews it when the sun moves and clouds pass.
 
-**The light of the land itself is calculated in `261228-feat-scenery-earth-land-light` (trial T2), which has no result yet.** All times below for the land light come from the old WASM version.
+**The light of the land itself is calculated in `261228-feat-scenery-earth-land-light` (trial T2), on three TypeScript workers since (376)=b; its acceptance is open.** All times below for the land light come from the old WASM version.
 
 ## Decisions
 
@@ -42,7 +42,7 @@ That makes light the one part that has to stay alive for everything: ground, wat
 ## Constraints
 
 - Colours of the accepted pictures hold within 3 %.
-- The limits of the land light (5 s, 30 MiB) stand in `261228-feat-scenery-earth-land-light`. The epic's 200 MiB hold for everything together.
+- The limits of the land light (5 s, and 120 MiB of working memory only while it calculates, (376)=b) stand in `261228-feat-scenery-earth-land-light`. The epic's 200 MiB hold for everything together.
 - The kept picture's memory is an open number of the whole epic, not of this ticket alone. See the trees child. Extra bytes proposed here count there.
 - Whole frame at most 1.5 ms at 1652 x 960 on the RTX 5080 (limit of the trial), with cloud and movement on.
 - No step on the page thread longer than 7.9 ms. Work on the graphics card is cut into slices, so that a renewal is never seen as a stutter.
