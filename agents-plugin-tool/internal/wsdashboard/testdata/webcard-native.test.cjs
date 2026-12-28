@@ -24,7 +24,9 @@ test('a box moves up through the frame element into the top window and is cut to
 test('open makes the child at the translated place and ids are per frame', () => {
   const r = relay(), a = r.shell(), b = r.shell(300, 100);
   assert.equal(r.host.open(a, 'c1', 'https://example.com/', BOX, () => {}), true);
+  r.frames();
   assert.equal(r.host.open(b, 'c1', 'https://example.org/', BOX, () => {}), true);
+  r.frames();
   const [first, second] = r.calls.filter(c => c[0] === 'open');
   assert.deepEqual(first.slice(2), ['https://example.com/', { x: 210, y: 120, w: 300, h: 200 }, true]);
   assert.deepEqual(second.slice(2), ['https://example.org/', { x: 310, y: 120, w: 300, h: 200 }, true]);
@@ -35,15 +37,20 @@ test('open makes the child at the translated place and ids are per frame', () =>
 test('a null box opens the child hidden and a failed send leaves no entry', () => {
   const r = relay();
   r.host.open(r.shell(), 'c1', 'https://example.com/', null, () => {});
+  r.frames();
   assert.deepEqual(r.calls[0].slice(3), [{ x: 0, y: 0, w: 0, h: 0 }, false]);
   const f = relay({ send: false });
-  assert.equal(f.host.open(f.shell(), 'c1', 'https://example.com/', BOX, () => {}), false);
+  const failures = [];
+  f.host.open(f.shell(), 'c1', 'https://example.com/', BOX, ev => failures.push(ev.code));
+  f.frames();
+  assert.deepEqual(failures, ['create_failed']);
   assert.equal(f.host.count(), 0);
 });
 
 test('a popover, a dim, the rail, a modal and a dialog each hide the child and its return shows it', () => {
   const r = relay(), win = r.shell();
   r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
+  r.frames();
   const gid = r.calls[0][1];
   const cases = [
     ['data-fpopover', () => r.attrs.add('data-fpopover'), () => r.attrs.delete('data-fpopover')],
@@ -55,17 +62,21 @@ test('a popover, a dim, the rail, a modal and a dialog each hide the child and i
     r.calls.length = 0;
     on();
     r.host.place(win, 'c1', BOX);
+    r.frames();
     assert.deepEqual(r.calls, [['visible', gid, false]], name + ' hides');
     r.host.place(win, 'c1', BOX);
+    r.frames();
     assert.equal(r.calls.length, 1, name + ' hides once');
     off();
     r.calls.length = 0;
     r.host.place(win, 'c1', BOX);
+    r.frames();
     assert.deepEqual(r.calls, [['bounds', gid, { x: 210, y: 120, w: 300, h: 200 }], ['visible', gid, true]], name + ' shows at the place, then shows');
   }
   r.calls.length = 0;
   r.overlays.push(el({ hidden: true }), el({ rects: [] }));
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, [], 'an overlay that does not render covers nothing');
 });
 
@@ -76,49 +87,61 @@ test('a staged frame (visibility:hidden, not yet revealed) holds no visible chil
   const r = relay(), win = r.shell();
   win.frameElement.style.visibility = 'hidden';
   assert.equal(r.host.open(win, 'c1', 'https://example.com/', BOX, () => {}), true);
+  r.frames();
   const gid = r.calls[0][1];
   assert.deepEqual(r.calls[0].slice(3), [{ x: 0, y: 0, w: 0, h: 0 }, false], 'made hidden, never at a place over the page');
   r.calls.length = 0;
-  r.host.place(win, 'c1', BOX); // the card frame's own loop runs while staged
+  r.host.place(win, 'c1', BOX);
+  r.frames();
   r.host.place(win, 'c1', { ...BOX, w: 250 });
+  r.frames();
   assert.deepEqual(r.calls, [], 'a staged frame stays out of sight, however often it is placed');
   // The shell's staging hook says so explicitly; that changes nothing.
   r.host.frameShown(win, false);
+  r.frames();
   assert.deepEqual(r.calls, []);
   // shShow reveals the frame: the class changes, then the shell says so.
   win.frameElement.style.visibility = 'visible';
   r.host.frameShown(win, true);
+  r.frames();
   assert.deepEqual(r.calls.map(c => c[0] + ':' + c[1]), ['bounds:' + gid, 'visible:' + gid]);
-  // Without that word the frame's own loop still finds it shown.
+  // Without that word a new placement still finds it shown.
   const q = relay(), staged = q.shell();
   staged.frameElement.style.visibility = 'hidden';
   q.host.open(staged, 'c1', 'https://example.com/', BOX, () => {});
+  q.frames();
   q.calls.length = 0;
   staged.frameElement.style.visibility = 'visible';
   q.host.place(staged, 'c1', BOX);
+  q.frames();
   assert.deepEqual(q.calls.map(c => c[0]), ['bounds', 'visible']);
   // A frame that is not laid out at all (display:none) is as hidden.
   const g = relay(), gone = g.shell();
   gone.frameElement.rects = [];
   g.host.open(gone, 'c1', 'https://example.com/', BOX, () => {});
+  g.frames();
   assert.deepEqual(g.calls[0].slice(3), [{ x: 0, y: 0, w: 0, h: 0 }, false]);
 });
 
 test('a toast, a menu or a tooltip over the child hides it, one elsewhere does not, and its clearing shows it again', () => {
   const r = relay(), win = r.shell();
   r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
+  r.frames();
   const gid = r.calls[0][1];
   // The child stands at x 210..510, y 120..320 in the top window.
   const toast = el({ box: { left: 400, top: 280, right: 700, bottom: 340 } });
   r.calls.length = 0;
   r.floats.push(toast);
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, [['visible', gid, false]], 'an active toast over it hides it');
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.equal(r.calls.length, 1, 'hidden once');
   r.floats.length = 0;
   r.calls.length = 0;
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, [['bounds', gid, { x: 210, y: 120, w: 300, h: 200 }], ['visible', gid, true]], 'cleared: back at its place');
   // Away from the box, or not rendered, a float covers nothing.
   r.calls.length = 0;
@@ -128,32 +151,38 @@ test('a toast, a menu or a tooltip over the child hides it, one elsewhere does n
   r.floats.push(el({ box: { left: 400, top: 280, right: 700, bottom: 340 }, style: { visibility: 'hidden' } }));
   r.floats.push(el({ box: { left: 400, top: 280, right: 400, bottom: 340 } }));
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, []);
   // Touching the edge is not overlapping.
   r.floats.length = 0;
   r.floats.push(el({ box: { left: 510, top: 120, right: 600, bottom: 320 } }));
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, []);
   // A float that holds the frame itself (a panel the session lives in) is not over it.
   r.floats.length = 0;
   r.floats.push(el({ box: { left: 0, top: 0, right: 1400, bottom: 900 }, contains: x => x === win.frameElement }));
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, []);
   // A modal needs no overlap: it hides the child wherever it is.
   r.floats.length = 0;
   r.overlays.push(el({ box: { left: 1300, top: 800, right: 1390, bottom: 890 } }));
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.deepEqual(r.calls, [['visible', gid, false]]);
 });
 
-test('the relay watches the page only while a child exists and hides at once on a change', () => {
+test('the relay watches the page only while a child exists and hides on a scheduled change', () => {
   const r = relay(), win = r.shell();
   r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
+  r.frames();
   assert.equal(r.observers.length, 2);
   assert.ok(r.observers.every(o => o.live));
   r.calls.length = 0;
   r.attrs.add('data-fpopover');
-  r.observers[0].fn();
+  r.mutate(undefined, 'data-fpopover');
+  r.frames();
   assert.deepEqual(r.calls.map(c => c[0] + ':' + c[2]), ['visible:false']);
   r.host.close(win, 'c1');
   assert.ok(r.observers.every(o => !o.live), 'nothing is watched once the last child is gone');
@@ -163,14 +192,18 @@ test('a frame the shell hides takes its children out of sight until it is shown'
   const r = relay(), win = r.shell(), other = r.shell(10, 10);
   r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
   r.host.open(other, 'c1', 'https://example.org/', BOX, () => {});
+  r.frames();
   const [g1, g2] = r.calls.filter(c => c[0] === 'open').map(c => c[1]);
   r.calls.length = 0;
   r.host.frameShown(win, false);
+  r.frames();
   assert.deepEqual(r.calls, [['visible', g1, false]], 'only that frame\'s child');
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.equal(r.calls.length, 1, 'a hidden frame\'s place keeps it hidden');
   r.calls.length = 0;
   r.host.frameShown(win, true);
+  r.frames();
   assert.deepEqual(r.calls.map(c => c[0] + ':' + c[1]), ['bounds:' + g1, 'visible:' + g1]);
   assert.ok(!r.calls.some(c => c[1] === g2));
 });
@@ -180,18 +213,21 @@ test('release closes every child of a frame and only that frame\'s', () => {
   r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
   r.host.open(win, 'c2', 'https://example.com/2', BOX, () => {});
   r.host.open(other, 'c1', 'https://example.org/', BOX, () => {});
+  r.frames();
   const opens = r.calls.filter(c => c[0] === 'open').map(c => c[1]);
   r.calls.length = 0;
   r.host.release(win);
   assert.deepEqual(r.calls.map(c => c[0] + ':' + c[1]).sort(), ['close:' + opens[0], 'close:' + opens[1]].sort());
   assert.equal(r.host.count(), 1);
   r.host.place(win, 'c1', BOX);
+  r.frames();
   assert.equal(r.calls.length, 2, 'a released child is not placed again');
 });
 
 test('the native side\'s words reach the card under its own id and a closed child leaves', () => {
   const r = relay(), win = r.shell(), got = [];
   r.host.open(win, 'c1', 'https://example.com/', BOX, ev => got.push(plain(ev)));
+  r.frames();
   const gid = r.calls[0][1];
   r.emit({ id: gid, event: 'state', url: 'https://example.com/x', canGoBack: true });
   r.emit({ id: 'f9-zzz', event: 'state' });
@@ -201,6 +237,7 @@ test('the native side\'s words reach the card under its own id and a closed chil
   assert.equal(r.host.count(), 0);
   r.calls.length = 0;
   r.host.place(win, 'c1', BOX);
+  r.frames();
   r.host.reload(win, 'c1');
   assert.deepEqual(r.calls, []);
 });
@@ -222,10 +259,12 @@ test('a child is made once the card shows, never for a card out of view', () => 
   f.frames();
   assert.deepEqual(f.calls, [], 'a folded or off-page card holds no child');
   slot.rects = [1];
+  f.resize(slot);
   f.frames();
   assert.equal(f.calls.length, 1);
   assert.deepEqual(f.calls[0].slice(2), ['https://example.com/', { x: 0, y: 0, w: 100, h: 50 }]);
   slot.box = { left: 5, top: 6, right: 105, bottom: 56 };
+  f.mutate(slot, "style");
   f.frames();
   assert.deepEqual(f.calls[1].slice(2), [{ x: 5, y: 6, w: 100, h: 50 }]);
   assert.equal(c.opened(), true);
@@ -298,16 +337,19 @@ test('a toast, a menu, a tooltip or a floating dialog over the card hides the ch
   assert.equal(f.WN.measure(slot), null);
 });
 
-test('a toast hides the child through the loop and its clearing opens the place again', () => {
+test('a toast hides the child on insertion and its clearing opens the place again', () => {
   const f = frame(), slot = el(), c = f.WN.attach(slot, () => {});
   c.start('https://example.com/');
   f.frames();
   const id = f.calls[0][1];
   f.calls.length = 0;
-  f.floats.push(el({ box: { left: 10, top: 10, right: 90, bottom: 40 } }));
+  const toast = el({ attrs: { role: 'tooltip' }, box: { left: 10, top: 10, right: 90, bottom: 40 } });
+  f.floats.push(toast);
+  f.change(toast, true);
   f.frames();
   assert.deepEqual(f.calls, [['place', id, null]]);
   f.floats.length = 0;
+  f.change(toast, false);
   f.calls.length = 0;
   f.frames();
   assert.deepEqual(f.calls, [['place', id, { x: 0, y: 0, w: 100, h: 50 }]]);
@@ -339,6 +381,7 @@ test('a hidden session frame hides its children and a shown one places them agai
   f.frames();
   assert.deepEqual(f.calls, [], 'a hidden frame runs no loop');
   f.WN.frameHidden(false);
+  f.frames();
   assert.deepEqual(f.calls.map(x => [x[0], x[2]]), [['place', { x: 0, y: 0, w: 100, h: 50 }]]);
 });
 
@@ -354,6 +397,7 @@ test('an evicted child is not made again until the card asks, and then under a n
   f.frames(); f.frames();
   assert.deepEqual(f.calls, [], 'no thrash between cards over the three children');
   c.start('https://example.com/');
+  f.frames();
   assert.equal(f.calls[0][0], 'open');
   assert.notEqual(f.calls[0][1], id);
   assert.deepEqual(events, ['state', 'closed']);
@@ -372,6 +416,7 @@ test('a child closed for idleness opens again, at the page it had reached, when 
   f.frames();
   assert.deepEqual(f.calls, [], 'not while the card is out of view');
   slot.rects = [1];
+  f.resize(slot);
   f.frames();
   assert.equal(f.calls[0][0], 'open');
   assert.notEqual(f.calls[0][1], id, 'a new child, a new id');
@@ -387,7 +432,7 @@ test('a child closed for idleness opens again, at the page it had reached, when 
 });
 
 test('the frame listens to scroll, resize and unload only while a card holds a native view', () => {
-  const f = frame(), listeners = () => ['scroll', 'resize', 'pagehide'].map(t => (f.docListeners[t] || []).length + (f.windowListeners[t] || []).length);
+  const f = frame(), listeners = () => [f.ctx.wsDashboardScroll.size, ...['resize', 'pagehide'].map(t => (f.windowListeners[t] || []).length)];
   const a = f.WN.attach(el(), () => {}), b = f.WN.attach(el(), () => {});
   assert.deepEqual(listeners(), [0, 0, 0], 'attached, not started');
   a.start('https://example.com/');
@@ -418,6 +463,7 @@ test('a child that never came up is not retried, one that did keeps its place', 
   f.frames(); f.frames();
   assert.deepEqual(f.calls, []);
   c.start('https://example.com/');
+  f.frames();
   assert.equal(f.calls[0][0], 'open');
   f.host.cb({ event: 'state', url: 'https://example.com/' });
   f.host.cb({ event: 'error', code: 'private_address' });
@@ -593,6 +639,7 @@ test('closing the card, and reloading a card whose child was evicted', () => {
   u.host.cb({ id: first, event: 'closed', reason: 'evicted' });
   assert.equal(d.w.note.textContent, 'js.web.native.evicted');
   d.acts.find(a => a.icon === 'refresh-cw').run(d);
+  u.frames();
   assert.equal(u.calls.at(-1)[0], 'open');
   assert.notEqual(u.calls.at(-1)[1], first);
   assert.equal(d.w.note.textContent, '');
@@ -731,6 +778,7 @@ test('the top relay routes crash codes only to the owning frame and forgets reti
   const received = [];
   for (const win of [first, second]) {
     r.host.open(win, 'same', 'https://example.com/', BOX, event => received.push([win === first, plain(event)]));
+    r.frames();
   }
   const id = r.calls[0][1];
   const crash = { event: 'error', code: 'renderer-crashed' };
@@ -752,7 +800,9 @@ function meter(f) {
   f.ctx.getComputedStyle = e => (n.geom++, cs(e));
   f.ctx.requestAnimationFrame = fn => (n.frames++, rafs.push(fn), rq(fn));
   f.ctx.cancelAnimationFrame = id => (n.cancels++, cx(id));
-  f.ctx.ResizeObserver = class { constructor(fn) { this.fn = fn; this.live = 0; obs.push(this); } observe() { this.live++; } disconnect() { this.live = 0; } };
+  f.ctx.ResizeObserver = class extends f.ctx.ResizeObserver {
+    constructor(fn) { super(fn); obs.push(this); }
+  };
   return { n, rafs, track, zero() { n.frames = n.cancels = n.geom = 0; f.calls.length = 0; } };
 }
 
@@ -760,23 +810,26 @@ test('retired crashed card stops observer, frame, measure until Reload', () => {
   const t = card(), m = meter(t), c = t.api.open({ url: 'https://a.test/' }), O = m.n.obs, CR = 'renderer-crashed', eq = assert.deepEqual;
   t.frames();
   const id = t.calls[0][1], slot = c.body.children.at(-1);
-  eq([O.length, O[0].live], [1, 1]);
+  eq([O.length, O[0].targets.has(slot)], [1, true]);
   t.host.cb({ id, event: 'state', url: 'https://a.test/last' }); t.host.cb({ id, event: 'error', code: CR });
-  m.zero(); slot.box = { left: 10, top: 12, right: 110, bottom: 62 }; t.frames();
+  m.zero(); slot.box = { left: 10, top: 12, right: 110, bottom: 62 }; t.resize(slot); t.frames();
   assert.ok(m.n.geom > 0);
-  eq([t.calls, O[0].live], [[['place', id, { x: 10, y: 12, w: 100, h: 50 }]], 1]);
+  eq([t.calls, O[0].live], [[['place', id, { x: 10, y: 12, w: 100, h: 50 }]], true]);
+  t.resize(slot);
   const staleRaf = m.rafs.at(-1);
   m.zero(); t.host.cb({ id, event: 'closed', reason: 'idle' });
-  eq([O[0].live, t.pending(), m.n.cancels, c.w.ext.live()], [0, 0, 1, false]);
-  assert.ok(['scroll', 'resize', 'pagehide'].every(k => !(t.docListeners[k]?.length || t.windowListeners[k]?.length)));
+  eq([O[0].live, t.pending(), m.n.cancels, c.w.ext.live()], [false, 0, 1, false]);
+  eq(t.ctx.wsDashboardScroll.size, 0);
+  assert.ok(['resize', 'pagehide'].every(k => !(t.docListeners[k]?.length || t.windowListeners[k]?.length)));
   assert.equal(c.w.note.textContent, 'js.web.native.crashed');
   m.zero(); t.frames(); t.WN.revive(); t.WN.frameHidden(true); t.WN.frameHidden(false);
   t.fireDoc('visibilitychange'); t.fireDoc('ws-page-visibility'); O[0].fn(); staleRaf();
   eq([m.n.frames, m.n.geom, t.pending(), t.calls.length], [0, 0, 0, 0]);
   c.acts.find(a => a.icon === 'refresh-cw').run(c);
-  eq([O.length, O[1].live], [2, 1]); t.frames();
+  t.frames(); eq([O.length, O[1].targets.has(slot)], [2, true]);
   const opens = t.calls.filter(([op]) => op === 'open');
   eq([opens.length, opens[0][1] !== id, opens[0][2], c.w.note.hidden], [1, true, 'https://a.test/last', true]);
+  t.resize(slot); t.frames();
   assert.ok(t.calls.some(([op, cid]) => op === 'place' && cid === opens[0][1]));
   c.w.ext.reload(); assert.equal(O.length, 2);
 });
@@ -784,19 +837,22 @@ test('retired crashed card stops observer, frame, measure until Reload', () => {
 test('retired controller keeps peer frames and filters stale ids while hidden', () => {
   const f = frame(), m = meter(f), ev1 = [], O = m.n.obs, CR = 'renderer-crashed', eq = assert.deepEqual;
   const a = f.WN.attach(m.track(el()), e => ev1.push(e)), b = f.WN.attach(m.track(el()), () => {});
-  a.start('https://a.test/a'); const cbA = f.host.cb; b.start('https://a.test/b'); const cbB = f.host.cb;
-  f.frames();
+  a.start('https://a.test/a'); f.frames(); const cbA = f.host.cb;
+  b.start('https://a.test/b'); f.frames(); const cbB = f.host.cb;
   const [idA, idB] = f.calls.filter(([op]) => op === 'open').map(x => x[1]);
   cbA({ id: idA, event: 'error', code: CR }); cbA({ id: idA, event: 'closed', reason: 'idle' });
-  eq([O[0].live, O[1].live, f.pending()], [0, 1, 1]);
+  eq([O[0].live, f.pending()], [true, 1]);
   m.zero(); f.frames(); eq(f.calls.map(x => x[1]), [idB]);
+  eq([O[0].targets.has(a.slot), O[0].targets.has(b.slot)], [false, true]);
+  f.resize(b.slot); m.zero();
   cbB({ id: idB, event: 'error', code: CR }); cbB({ id: idB, event: 'closed', reason: 'evicted' });
-  eq([O[1].live, f.pending(), m.n.cancels], [0, 0, 1]);
+  eq([O[0].live, f.pending(), m.n.cancels], [false, 0, 1]);
   f.ctx.document.hidden = true; m.zero(); ev1.length = 0; a.reload(); a.reload();
-  eq([O.length, O[2].live, f.calls.length], [3, 1, 0]);
+  eq([O.length, f.pending(), f.calls.length], [1, 0, 0]);
   for (const ev of [{ event: 'state', url: 'https://a.test/s' }, { event: 'error', code: CR }, { event: 'closed', reason: 'evicted' }]) cbA({ id: idA, ...ev });
   eq(ev1, []);
-  f.ctx.document.hidden = false; f.frames();
+  f.ctx.document.hidden = false; f.fireDoc('visibilitychange'); f.frames();
+  eq([O.length, O[1].targets.has(a.slot)], [2, true]);
   const opens = f.calls.filter(([op]) => op === 'open');
   eq([opens.length, opens[0][1] !== idA, opens[0][2], a.opened()], [1, true, 'https://a.test/a', true]);
 });

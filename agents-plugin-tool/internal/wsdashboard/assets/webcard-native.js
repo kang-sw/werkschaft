@@ -1,7 +1,7 @@
 (function () {
   // The web card's isolated browser (window.WsWebNative), the desktop app's
   // answer for a page that is not on this machine: the card's body is the
-  // place of a native child webview (desktop/src/browser.rs) with a profile
+  // place of a native child view with a profile
   // of its own, never the dashboard's logins. webcard.js routes a card here
   // when its URL is http(s) off this machine and the app's bridge is there;
   // the native side decides what a child may open (https and http to public
@@ -11,7 +11,7 @@
   // a card's frame reaches it on window.top, and it adds the frame elements'
   // offsets. This module hands it the card body's box in this frame's own
   // viewport, cut to what shows, and null whenever the card is not in view
-  // or something of this page stands over it:
+  // or, on a legacy shell, something stands over it:
   //   - the card's gallery page, or the Main Board under a docked page, is
   //     inert, or the card is folded, scrolled or clipped out (clipping
   //     parents cut the box; nothing left hides the child), or not visible
@@ -34,7 +34,7 @@
   var FLOATS = ".wstoasts > *, [role=\"menu\"], [role=\"listbox\"], [role=\"tooltip\"], [role=\"dialog\"]";
   // The refusals about the link itself, not about a local or private place.
   var LINK_CODES = { invalid: 1, scheme: 1, credentials: 1, no_host: 1, too_long: 1 };
-  var seq = 0, live = [], hiddenFrame = false, raf = 0, rafGen = 0, wired = false;
+  var seq = 0, live = [], hiddenFrame = false, geometry = null, wired = false;
 
   function top() {
     try { return window.top.WsNativeBrowser || null; } catch (e) { return null; }
@@ -118,73 +118,71 @@
       return r.right > r.left && r.bottom > r.top && r.left < box.x + box.w && r.right > box.x && r.top < box.y + box.h && r.bottom > box.y;
     });
   }
-  // measure is the box of el to hand over, or null to keep the child away.
-  function measure(el) {
-    if (hiddenFrame || !shown() || !el.getClientRects().length) return null;
+  // Inert pages and folded or clipped slots really are hidden. A temporary
+  // cover keeps the clipped box, so it never starts the native idle timer.
+  function measure(el, keyed) {
+    if (hiddenFrame || !shown() || el.closest("[inert]") || !el.getClientRects().length) return null;
     var vis = window.getComputedStyle(el).visibility;
-    if (vis === "hidden" || vis === "collapse" || covered(el)) return null;
+    if (vis === "hidden" || vis === "collapse" || (!keyed && covered(el))) return null;
     var box = clip(el.getBoundingClientRect(), clipsOf(el));
-    return box && !floated(box, el) ? box : null;
+    return box && (keyed || !floated(box, el)) ? box : null;
   }
-
-  function cancelRaf() {
-    rafGen++;
-    if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
-    raf = 0;
+  function temporary(layers, el, box) {
+    return (root.hasAttribute("data-board-max") && !el.closest("[data-max]")) ||
+      (window.WsOverview && window.WsOverview.active()) ||
+      window.WsNativeGeometry.covers(layers, box, el);
   }
-  function loop() {
-    if (raf || hiddenFrame || !live.length) return;
-    var gen = ++rafGen;
-    raf = requestAnimationFrame(function () {
-      if (gen !== rafGen) return;
-      raf = 0;
-      live.slice().forEach(function (c) { c.sync(); });
-      loop();
-    });
+  var slots = {
+    anchors: function () { return live.map(function (c) { return c.slot; }); },
+    read: function (layers) {
+      var placements = live.map(function (c) {
+        var box = measure(c.slot, !!c.cardKey);
+        return { card: c, box: box, covered: !!(c.cardKey && box && temporary(layers, c.slot, box)) };
+      });
+      return function () {
+        placements.forEach(function (p) { p.card.place(p.box, p.covered); });
+      };
+    }
+  };
+  function suspend() {
+    if (geometry) geometry.stop();
+    geometry = null;
   }
-  function syncAll() { live.slice().forEach(function (c) { c.sync(); }); }
-  // revive places every child again and restarts the loop: the page's
-  // visibility changed (visibilitychange, ws-page-visibility) or the native
-  // shell nudged it after a Space switch (dashboard.js), when a frame
-  // WKWebView held back may have left the loop's frame pending.
   function revive() {
-    cancelRaf();
-    syncAll();
-    loop();
+    if (!live.length) return;
+    if (hiddenFrame || !shown()) {
+      suspend();
+      // Never wait for a frame in a hidden document.
+      live.slice().forEach(function (c) { c.place(null, false); });
+      return;
+    }
+    if (!geometry) geometry = window.WsNativeGeometry.watch(slots);
+    geometry.schedule();
   }
-  // A frame that unloads takes its children with it.
   function leave() {
     var t = top();
     live = [];
     unwire();
     if (t) t.release(window);
   }
-  // The listeners run only while a card holds a native view: wire on the
-  // first, unwire when the last goes.
   function wire() {
     if (wired) return;
     wired = true;
-    doc.addEventListener("scroll", syncAll, true);
     doc.addEventListener("visibilitychange", revive);
     doc.addEventListener("ws-page-visibility", revive);
-    window.addEventListener("resize", syncAll);
     window.addEventListener("pagehide", leave);
   }
   function unwire() {
-    cancelRaf();
+    suspend();
     if (!wired) return;
     wired = false;
-    doc.removeEventListener("scroll", syncAll, true);
     doc.removeEventListener("visibilitychange", revive);
     doc.removeEventListener("ws-page-visibility", revive);
-    window.removeEventListener("resize", syncAll);
     window.removeEventListener("pagehide", leave);
   }
-  // frameHidden is the shell's word that this frame is hidden or shown.
   function frameHidden(hidden) {
     hiddenFrame = !!hidden;
-    live.slice().forEach(function (c) { c.sync(); });
-    loop();
+    revive();
   }
 
   // attach binds a native child to slot, the element whose box it covers;
@@ -195,30 +193,21 @@
     if (!t || !t.ready()) return null;
     // c.id changes with every child: a late word of a closed one is not
     // taken for the new one's.
-    var c = { id: "", alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false }, ro = null, placing = false;
-    function unlive() {
-      var i = live.indexOf(c);
-      if (i >= 0) live.splice(i, 1);
-      if (!live.length) unwire();
-    }
+    // The key belongs to the controller across idle/LRU reopens. A new
+    // document in the same WindowProxy must never inherit a previous key.
+    var c = { id: "", slot: slot, cardKey: t.v2 && t.v2() ? window.crypto.randomUUID() : null,
+      alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false };
     function enlist() {
       if (live.indexOf(c) < 0) live.push(c);
-      placing = true;
       wire();
-      if (!ro && typeof ResizeObserver === "function") {
-        var obs = new ResizeObserver(function () {
-          if (placing && ro === obs) c.sync();
-        });
-        ro = obs;
-        obs.observe(slot);
-      }
+      revive();
     }
-    // Retire active placement and observation while keeping the controller
-    // alive so explicit start() or reload() can reopen the card.
     function park() {
-      placing = false;
-      if (ro) { ro.disconnect(); ro = null; }
-      unlive();
+      var i = live.indexOf(c);
+      if (i < 0) return;
+      live.splice(i, 1);
+      if (!live.length) unwire();
+      else revive();
     }
     function handler(ev) {
       if (!ev || (ev.id && ev.id !== c.id)) return;
@@ -234,7 +223,8 @@
         c.open = false;
         c.id = "";
         if (ev.reason === "evicted" || c.crashed) c.hold = true;
-        if (c.crashed && c.hold) park();
+        if (c.hold) park();
+        else revive();
       }
       if (ev.event === "error") {
         if (ev.code === "renderer-crashed") {
@@ -245,23 +235,25 @@
           // An error before the first state is the child that never came up.
           c.open = false;
           c.hold = true;
+          park();
         }
       }
       cb(ev);
     }
-    c.sync = function () {
-      if (!c.alive || !placing || (!c.open && c.hold)) return;
-      var box = measure(slot);
+    c.place = function (box, covered) {
+      if (!c.alive || (!c.open && c.hold)) return;
       if (!c.open) {
         if (!box) return;
         c.id = "c" + (++seq);
         c.confirmed = false;
-        c.open = t.open(window, c.id, c.url, box, handler);
-        if (!c.open) c.id = "";
+        c.open = c.cardKey ? t.open(window, c.id, c.url, box, handler, c.cardKey, covered) :
+          t.open(window, c.id, c.url, box, handler);
+        if (!c.open) { c.id = ""; park(); }
         c.hold = !c.open;
         return;
       }
-      t.place(window, c.id, box);
+      if (c.cardKey) t.place(window, c.id, box, covered);
+      else t.place(window, c.id, box);
     };
     // start shows url: the child moves to it, or is made once the card shows.
     c.start = function (url) {
@@ -272,8 +264,6 @@
       c.alive = true;
       enlist();
       if (c.open) t.navigate(window, c.id, url);
-      else c.sync();
-      loop();
     };
     c.opened = function () { return c.open; };
     c.back = function () { if (c.open && !c.crashed) t.goBack(window, c.id); };
@@ -284,7 +274,7 @@
       c.crashed = false;
       if (c.open) { enlist(); t.reload(window, c.id); return; }
       c.id = "";
-      if (c.url) { enlist(); c.sync(); loop(); }
+      if (c.url) enlist();
     };
     c.close = function () {
       if (c.open) t.close(window, c.id);

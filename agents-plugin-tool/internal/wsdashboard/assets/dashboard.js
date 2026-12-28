@@ -509,11 +509,18 @@
     // The board column's scroll state is its current card's key (anchor).
     if (id === "bcol") el.wbScrollOwner = true;
     if (paneObserver) paneObserver.observe(el);
-    el.addEventListener("scroll", function () {
+  });
+  // Share the pane intent adapter with native slots and the shell's iframe.
+  // Their clipping containers can scroll independently of the panes.
+  var dashboardScroll = window.wsDashboardScroll = new Set();
+  doc.addEventListener("scroll", function (event) {
+    var target = event.target, id = target.id;
+    if (PANES.indexOf(id) >= 0 && target === $(id)) {
       paneMoved[id] = true;
       wsReadPhase(notePanes, PANE_JOB);
-    }, { passive: true });
-  });
+    }
+    dashboardScroll.forEach(function (notify) { notify(target); });
+  }, { passive: true, capture: true });
   if (paneObserver && $("files")) paneObserver.observe($("files"));
   // Region messages that arrive in one frame (a warm switch's reconnect sends
   // every region that changed meanwhile) share the first one's snapshot: the

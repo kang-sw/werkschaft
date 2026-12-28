@@ -67,20 +67,29 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
 
 test('pane scroll bookkeeping uses observer visibility instead of geometry probes', () => {
   const frames = [], handlers = {}, order = []; let observer;
-  const pane = { id: 'r-tree', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
+  const pane = { id: 'r-tree', scrollTop: 80, getClientRects() { throw Error('visibility geometry forbidden'); } };
   const context = { PANES: ['r-tree'], window: { ResizeObserver: true },
     ResizeObserver: class { constructor(fn) { observer = fn; } observe() {} },
-    $(id) { return pane; }, doc: {}, cvOff() { return false; }, visible() { throw Error('live visibility probe forbidden'); },
+    $(id) { return pane; }, doc: { addEventListener(type, fn, options) {
+      assert.ok(options.passive && options.capture);
+      handlers[type] = fn;
+    } }, cvOff() { return false; }, visible() { throw Error('live visibility probe forbidden'); },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
   vm.createContext(context);
+  context.window.requestAnimationFrame = context.requestAnimationFrame;
+  context.window.cancelAnimationFrame = () => {};
+  vm.runInContext(readAssetSource('wsdashboard', 'wb/layout-phase.js'), context);
   vm.runInContext(section(dashboardHead(), '  var paneScroll =', '  // Restore after'), context);
   observer([{ target: pane, contentRect: { width: 300, height: 200 } }]);
-  handlers.scroll(); handlers.scroll(); assert.equal(frames.length, 1); frames.shift()();
+  handlers.scroll({ target: { id: pane.id } });
+  assert.equal(frames.length, 0, 'an unrelated scroller cannot dirty a pane');
+  handlers.scroll({ target: pane }); handlers.scroll({ target: pane }); assert.equal(frames.length, 1); frames.shift()();
   assert.equal(context.paneScroll['r-tree'], 80);
   assert.equal(context.scrollState()[0][1], 80);
+  frames.shift()(); // Release the frame’s shared scroll snapshot.
   observer([{ target: pane, contentRect: { width: 0, height: 0 } }]);
-  pane.scrollTop = 0; handlers.scroll(); frames.shift()();
+  pane.scrollTop = 0; handlers.scroll({ target: pane }); frames.shift()();
   assert.equal(context.paneScroll['r-tree'], 80);
   assert.equal(context.scrollState().length, 0);
 });
