@@ -700,19 +700,6 @@
     "261228-bug-hosted-ubuntu-browser-state-lifecycle-reds": {
       "registered_at": "2026-12-28T02:21:27Z"
     },
-    "261228-bug-v0571-ci-test-and-shard-stabilization": {
-      "registered_at": "2026-12-28T03:55:15Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T04:25:42Z",
-        "impl": {
-          "branch": "impl/develop/axis-stout-tweet"
-        }
-      }
-    },
     "261228-bug-wb-load-more-above-bundled-ask-refusal": {
       "registered_at": "2026-12-28T04:14:18Z"
     },
@@ -771,19 +758,6 @@
         "touched_at": "2026-12-28T03:09:09Z",
         "impl": {
           "branch": "impl/develop/corny-comma-those"
-        }
-      }
-    },
-    "261228-feat-ws-curl-openrouter-first-class-linked-slot": {
-      "registered_at": "2026-12-28T04:11:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T04:47:08Z",
-        "impl": {
-          "branch": "impl/develop/ice-tying-petal"
         }
       }
     }
