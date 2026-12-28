@@ -304,6 +304,9 @@ func (c *introCache) get(key string, now time.Time) ([]byte, bool) {
 }
 
 func (c *introCache) put(key string, body []byte, expires time.Time) {
+	// QueryUnescape can return an unescaped input unchanged, so clone the key
+	// before storing it to avoid retaining an oversized request query.
+	key = strings.Clone(key)
 	entry := &introCacheEntry{key: key, body: body, expires: expires}
 	c.mu.Lock()
 	defer c.mu.Unlock()

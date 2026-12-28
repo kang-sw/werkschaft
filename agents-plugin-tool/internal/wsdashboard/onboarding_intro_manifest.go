@@ -69,7 +69,8 @@ type introObject map[string]json.RawMessage
 
 func parseIntroObject(raw json.RawMessage) (introObject, bool) {
 	var o introObject
-	return o, json.Unmarshal(raw, &o) == nil && o != nil
+	err := json.Unmarshal(raw, &o)
+	return o, err == nil && o != nil
 }
 
 func (o introObject) str(name string) string {
@@ -90,7 +91,8 @@ func (o introObject) number(name string) float64 {
 
 func (o introObject) array(name string) ([]json.RawMessage, bool) {
 	var a []json.RawMessage
-	return a, json.Unmarshal(o[name], &a) == nil && a != nil
+	err := json.Unmarshal(o[name], &a)
+	return a, err == nil && a != nil
 }
 
 // localeMap requires an object of strings with a nonblank "en". Other blank
