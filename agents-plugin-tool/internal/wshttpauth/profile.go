@@ -19,27 +19,19 @@ const (
 	Device            = "oauth2_device"
 	PKCE              = "oauth2_pkce"
 
-	// ProviderOpenRouter is the provider_ref of the linked OpenRouter slot,
-	// whose key stays in credentials.json (wscred.ProviderOpenRouter).
+	// ProviderOpenRouter names the provider whose key a linked slot sends; the
+	// key stays in credentials.json (wscred.ProviderOpenRouter).
 	ProviderOpenRouter = string(wscred.ProviderOpenRouter)
-	// LinkedOpenRouterID is the linked OpenRouter slot's fixed ID. It never
-	// collides with a random slot ID ("slt_" + hex).
+	// LinkedOpenRouterID is the reserved ID of a former built-in slot. No slot
+	// has it, and a sealed document holding it is refused.
 	LinkedOpenRouterID = "provider:openrouter"
-)
 
-// linkedOpenRouter is the read-only default-shared slot surfacing the
-// OpenRouter provider key; it is synthesized, never persisted.
-func linkedOpenRouter() Slot {
-	return Slot{
-		ID:          LinkedOpenRouterID,
-		Name:        "default",
-		Alias:       "openrouter",
-		TargetURL:   "https://openrouter.ai/",
-		Visibility:  DefaultShared,
-		Method:      Bearer,
-		ProviderRef: ProviderOpenRouter,
-	}
-}
+	// linkedScheme, linkedHost and linkedPort are the only origin a linked
+	// slot may target.
+	linkedScheme = "https"
+	linkedHost   = "openrouter.ai"
+	linkedPort   = 443
+)
 
 // Slot is the non-secret portion of a profile. TargetURL binds the scheme,
 // host, effective port and path prefix. Only ID can identify a session grant.
@@ -59,7 +51,10 @@ type Slot struct {
 	ClientID           string    `json:"client_id,omitempty"`
 	Scopes             []string  `json:"scopes,omitempty"`
 	ExpiresAt          time.Time `json:"expires_at,omitempty"`
-	ProviderRef        string    `json:"provider_ref,omitempty"`
+	// Linked marks a slot that sends the account's OpenRouter key instead of
+	// a secret of its own. It is never serialized: a stored slot is linked
+	// exactly when linkedShape says so. On Save it only asks a create to link.
+	Linked bool `json:"-"`
 }
 
 // Material is for trusted writers and request injection only. Value holds
