@@ -681,19 +681,6 @@
     "261227-research-scenery-earth-elements": {
       "registered_at": "2026-12-27T10:00:45Z"
     },
-    "261228-bug-code-symbols-binary-skip-truncation-and-usage-cap": {
-      "registered_at": "2026-12-28T00:22:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T00:58:29Z",
-        "impl": {
-          "branch": "impl/develop/boned-musky-error"
-        }
-      }
-    },
     "261228-bug-scenery-overlay-pause-and-layer-separation": {
       "registered_at": "2026-12-28T00:42:08Z",
       "lease": {
@@ -722,6 +709,9 @@
           "branch": "impl/develop/bok-croak-bust"
         }
       }
+    },
+    "261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions": {
+      "registered_at": "2026-12-28T02:04:33Z"
     }
   }
 }
