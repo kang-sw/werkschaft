@@ -312,7 +312,7 @@ func (m *Manager) searchUsage(ctx context.Context, opts Options, q Query, respec
 	if u.ts.open == nil {
 		u.ts.open = os.Open
 	}
-	if err := runTextGrep(ctx, u.ts.root, opts.Env, tp, respectIgnore, q.Scope, u.list, func() bool { return len(u.paths) > 0 }); err != nil {
+	if err := runTextGrep(ctx, u.ts.root, opts.Env, tp, respectIgnore, q, u.list, func() bool { return len(u.paths) > 0 }); err != nil {
 		return UsageResult{}, err
 	}
 	sort.Strings(u.paths)

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -94,7 +95,9 @@ var ErrTextTimeLimit = errors.New("scan stopped at its time limit")
 // Start = End = the one-based line number. A non-positive q.Limit counts
 // without rows; a larger one is clamped to maxTextLimit. q.MatchIn and
 // q.Kinds are ignored. q.Scope narrows git's listing through a literal
-// pathspec, and q.SkipIndexed leaves out every Indexable regular file the
+// pathspec. Files with an extension in textBinaryExts are never listed, even
+// if they hold text, unless q.Scope is itself such a file; q.OnBinaryExclusion
+// reports that. q.SkipIndexed leaves out every Indexable regular file the
 // index would read (at most maxExtractSourceBytes), uncounted and unread,
 // except the failed files Result.TextQuery put in q. Those are read only
 // when git lists them, through the same Include and guards as any other.
@@ -136,7 +139,7 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	runCtx, stop := lim.start(ctx)
 	defer stop()
 	s.ctx = runCtx
-	err = runTextGrep(runCtx, s.root, opts.Env, tp, respectIgnore, q.Scope, s.consume, func() bool { return s.listed > 0 })
+	err = runTextGrep(runCtx, s.root, opts.Env, tp, respectIgnore, q, s.consume, func() bool { return s.listed > 0 })
 	if ctx.Err() != nil {
 		return nil, 0, fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
 	}
@@ -169,12 +172,16 @@ func (l textLimits) start(ctx context.Context) (_ context.Context, stop func()) 
 // (wrapping the context's cause), a malformed listing (errTextScan), or a
 // failed git run (textGitError). listed reports whether consume saw a file,
 // since git grep exits 1 when it lists none. A consume error of
-// wsgit.ErrStopStream stops the listing without an error. A non-empty scope
-// (a validated Query.Scope) narrows the listing to that file or directory.
-func runTextGrep(ctx context.Context, root string, env []string, tp textPattern, respectIgnore bool, scope string,
+// wsgit.ErrStopStream stops the listing without an error. A non-empty q.Scope
+// (already validated) narrows the listing to that file or directory, and
+// q.OnBinaryExclusion runs just before a git that excludes binaries starts.
+func runTextGrep(ctx context.Context, root string, env []string, tp textPattern, respectIgnore bool, q Query,
 	consume func(io.Reader) error, listed func() bool) error {
-	g := newCodeGit(root, env)
-	err := g.stream(ctx, nil, consume, textGrepArgs(tp, respectIgnore, scope)...)
+	g := newTextGrepGit(root, env)
+	if q.OnBinaryExclusion != nil && ctx.Err() == nil && excludesTextBinaries(q) {
+		q.OnBinaryExclusion()
+	}
+	err := g.stream(ctx, nil, consume, textGrepArgs(tp, respectIgnore, q)...)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
 	}
@@ -194,8 +201,49 @@ func runTextGrep(ctx context.Context, root string, env []string, tp textPattern,
 	return nil
 }
 
+// textBinaryExts are the lowercase extensions git grep leaves out of its
+// listing. Its -I must open a file to see that it is binary, which is slow for
+// large files and for scanned ones, so these are dropped by name. Extensions
+// that also name text formats (.obj, .ts, .svg, .xml, .json) stay out of it.
+var textBinaryExts = []string{
+	// Native binaries, debug data, and objects.
+	".dll", ".exe", ".lib", ".pdb", ".so", ".dylib", ".a", ".o", ".bin", ".wasm",
+	// Model weights.
+	".onnx", ".pt", ".pth", ".safetensors", ".gguf",
+	// Archives.
+	".zip", ".tar", ".gz", ".7z", ".rar",
+	// Media, documents, and fonts.
+	".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf", ".mp3", ".mp4", ".wav",
+	".ttf", ".otf", ".woff", ".woff2",
+}
+
+// excludesTextBinaries reports whether q's listing leaves out textBinaryExts:
+// always, unless q names one file with such an extension.
+func excludesTextBinaries(q Query) bool {
+	return q.Scope == "" || !q.ScopeFile || !slices.Contains(textBinaryExts, strings.ToLower(path.Ext(q.Scope)))
+}
+
+// gitPathspecVars change how git reads every pathspec of a run.
+var gitPathspecVars = map[string]bool{
+	"GIT_LITERAL_PATHSPECS": true, "GIT_GLOB_PATHSPECS": true,
+	"GIT_NOGLOB_PATHSPECS": true, "GIT_ICASE_PATHSPECS": true,
+}
+
+// newTextGrepGit is newCodeGit with git's default pathspec parsing, so that
+// textGrepArgs can give each pathspec its own magic. Other code-index runs
+// keep literal pathspecs.
+func newTextGrepGit(root string, env []string) *codeGit {
+	g := newCodeGit(root, env)
+	base := slices.DeleteFunc(g.runner.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return gitPathspecVars[strings.ToUpper(name)]
+	})
+	g.runner.Environ = func() []string { return base }
+	return g
+}
+
 // textGrepArgs returns runTextGrep's git argv after the global options.
-func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
+func textGrepArgs(tp textPattern, respectIgnore bool, q Query) []string {
 	args := []string{
 		"-c", "grep.fallbackToNoIndex=false", "-c", "grep.fullName=false",
 		"grep", "--untracked", "--no-recurse-submodules", "--no-textconv", "--no-color",
@@ -208,8 +256,8 @@ func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 		args = append(args, "-i")
 	}
 	// -e keeps a literal that starts with '-' an operand, several -e list a
-	// file holding any of them, and -- ends options (a bare -- when
-	// unscoped); -z output needs no unquoting.
+	// file holding any of them, and -- ends options; -z output needs no
+	// unquoting.
 	for _, lit := range tp.prefilter {
 		args = append(args, "-e", lit)
 	}
@@ -217,14 +265,22 @@ func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 		args = append(args, "-e", "")
 	}
 	args = append(args, "--")
-	if scope != "" {
-		// gitSafeEnv sets GIT_LITERAL_PATHSPECS=1, so the scope is matched
-		// literally (* ? [ and a leading ':' are plain runes, and no magic
-		// such as :(top) is parsed) and relative to the working directory,
-		// which is Root, the worktree's top level. git matches a pathspec as
-		// the whole path or a leading directory, so one spelling serves a
-		// file and a directory, and dir never matches dir2.
-		args = append(args, scope)
+	if q.Scope != "" {
+		// newTextGrepGit enables pathspec magic, and :(literal) turns it off
+		// again for the scope: * ? [ and a leading ':' are plain runes. It is
+		// relative to the working directory, which is Root, the worktree's
+		// top level. git matches a pathspec as the whole path or a leading
+		// directory, so one spelling serves a file and a directory, and dir
+		// never matches dir2.
+		args = append(args, ":(literal)"+q.Scope)
+	}
+	if excludesTextBinaries(q) {
+		// With no scope, git reads exclusions alone as everything else.
+		// * also crosses '/', so each rule covers every depth, and it must
+		// reach the end of the path, so a directory named x.bin stays in.
+		for _, ext := range textBinaryExts {
+			args = append(args, ":(exclude,icase)*"+ext)
+		}
 	}
 	return args
 }
