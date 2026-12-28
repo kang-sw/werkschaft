@@ -110,6 +110,15 @@ Establish for shell-document overlays the invariant that overlay yield may pause
     7. Non-overlay lifecycle transitions (scenery OFF, detached host, hidden route, swap-hold) still hide `#ws-scenery-portal`.
   - Targeted browser test `go test -tags browser -run TestSceneryPortalBrowser ./internal/wsdashboard` (shell-overlay behavior is covered by the unit tests; the overlay loop `#L213-L237` contains only session-frame overlays, so leave it unedited in this phase per (9946)). Report the result, but a pass is not required in Phase 1 (9952).
 
+### Result (43758a93ee) - 2026-12-28
+
+The gallery retains its painted canvas, glass, and slot ownership behind large shell overlays. Small popovers keep playing. Only frame dim reaches the shared companion pause signal. Phase 1 retains frame overlay hiding until the layer change. Resizing a paused scene or restoring its context requests a single zero-delta frame on the main thread or worker. The gallery suspends its weather subscription and retains one matching owner's payload across resize.
+
+- T0. The renderer owns restoration because DOM capture and worker reactivation arrive in different orders. The manager updates visibility after the worker proxy so a hidden display-scale change reaches the worker.
+- On `wsl-build`, 107 bundles built and checked, both TypeScript configurations passed, and `npm run --prefix frontend verify` passed with 8,808 tests passing and 5 skipped. All 134 focused tests ran and passed. Package generation and drift check, frontend contracts, both wait ratchets, Windows static guards, 24 dashboard tests including CSS collision and asset checks, and Linux and Windows vet passed. The integrated job reported three warnings, one SSH key exchange notice and two existing bundle size flags.
+- `TestGalleryLaunchSceneryManager` and `TestShellPostLayout` passed. The unchanged `TestSceneryPortalBrowser` ran without a skip and failed the 50 ms cold-init guard before the overlay loop. Sky render targets took 172.1 ms under ANGLE D3D12 on the NVIDIA RTX 5080. The same stage took 152.4 ms on the clean base. This is the Phase 1 reporting boundary under (9952). The browser job had the same three warnings.
+- Full review of `c7de42e477..79f4314306` found that viewers without a weather feed lost their place settings after switching scenery off and on or switching sessions during a pause. The bridge now reapplies those settings on reactivation. All four reviewers cleared `79f4314306..43758a93ee`. The repair passed 135 focused tests without skips, asset checks, and the frontend contracts including the JavaScript wait ratchet, with the same three warnings.
+
 ### Phase 2: Move #ws-scenery-portal below #frames and retire overlap/z-index workarounds
 
 Builds sequentially on Phase 1's landed pause/hide decoupling and large-overlay classification. Move `#ws-scenery-portal` beneath `#frames` in DOM/stacking order so CSS stacking order natively places every shell and frame popup above scenery without z-index fighting or overlap geometry.
