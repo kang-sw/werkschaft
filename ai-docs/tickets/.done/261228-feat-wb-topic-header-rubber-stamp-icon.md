@@ -7,6 +7,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 9fcb2f6ff93f05bb
 sage-review-completeness-reviewed: 9fcb2f6ff93f05bb
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Replace Whiteboard Topic Header Autonomy Capsule with Single Smooth-Shifting Rubber-Stamp Button
