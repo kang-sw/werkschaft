@@ -581,6 +581,9 @@ type steeredReport struct {
 	// AmbientID links an unconfirmed steer to its pending compactionAmbient
 	// delta (in-memory only).
 	AmbientID string `json:"-"`
+	// stagedIDs names the entries whose staged actions wait for Text. A lead
+	// steer links them on its Queued inputs instead.
+	stagedIDs []string
 }
 
 // requeued is the text a steer no run took goes to the next turn as: a
@@ -650,7 +653,7 @@ func (c *conv) steerWorker() {
 	}
 	text := partsText(parts)
 	genuine := steeredGenuine(recs)
-	s := steeredReport{Text: text, Mark: covered, InboxClaims: names, Senders: c.claimSenders(names)}
+	s := steeredReport{Text: text, Mark: covered, InboxClaims: names, Senders: c.claimSenders(names), stagedIDs: stagedRecordIDs(recs)}
 	if confirmed {
 		c.steerSeq++
 		s.Seq = c.steerSeq
@@ -701,7 +704,7 @@ func (c *conv) steerWorker() {
 			if genuine {
 				rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-1, 1, 0)
 			}
-			rec.Reports = append(rec.Reports, splitReportTexts(text)...)
+			rec.appendReports(splitReportTexts(text), s.stagedIDs)
 		})
 		c.finishSteerClaims(names, saved == nil)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a message: %v\n", c.rec.ReplyID, err)
@@ -763,7 +766,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 		// An ordinary report starts its turn, which carries any parked ones
 		// with it (reportsParked).
 		c.parkedReports = 0
-		c.update(func(rec *Record) { rec.Reports = append(rec.Reports, splitReportTexts(text)...) })
+		c.update(func(rec *Record) { rec.appendReports(splitReportTexts(text), nil) })
 		c.kick()
 		c.changed(false)
 		return
@@ -808,7 +811,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a message: %v\n", c.rec.ReplyID, err)
 	}
 	c.parkedReports = 0
-	c.update(func(rec *Record) { rec.Reports = append(rec.Reports, splitReportTexts(text)...) })
+	c.update(func(rec *Record) { rec.appendReports(splitReportTexts(text), nil) })
 	c.kick()
 	c.changed(false)
 }
@@ -1014,7 +1017,8 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 	}
 	var queued []QueuedInput
 	var mail []string
-	var reports, claims []string
+	var claims []string
+	var reports []steeredReport
 	for _, s := range entries {
 		switch {
 		case len(s.Queued) > 0:
@@ -1027,7 +1031,7 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 				c.holdSender("")
 			}
 		default:
-			reports = append(reports, splitReportTexts(s.requeued())...)
+			reports = append(reports, s)
 			claims = append(claims, s.InboxClaims...)
 		}
 	}
@@ -1057,8 +1061,8 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 		if len(mail) > 0 {
 			rec.Mail = append(rec.Mail, mail...)
 		}
-		if len(reports) > 0 {
-			rec.Reports = append(rec.Reports, reports...)
+		for _, s := range reports {
+			rec.appendReports(splitReportTexts(s.requeued()), s.stagedIDs)
 		}
 	})
 	c.finishSteerClaims(claims, err == nil)

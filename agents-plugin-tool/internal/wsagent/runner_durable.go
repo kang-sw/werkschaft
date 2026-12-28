@@ -249,6 +249,9 @@ type durableTurnInput struct {
 	ID       string `json:"id"`
 	Text     string `json:"text"`
 	Operator bool   `json:"operator,omitempty"`
+	// stagedIDs names the staged entries this prompt took off the queue and
+	// the reports, so a retry can still settle their actions.
+	stagedIDs *stagedIDList
 }
 
 // commitDurableRecord makes a private transition visible only after its

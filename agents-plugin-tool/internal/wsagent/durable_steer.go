@@ -21,6 +21,8 @@ type durableSteer struct {
 	// Board IDs travel in the top-level queue stamp, keyed by ID. Older
 	// record writers rebuild this nested struct and would lose new fields.
 	board *boardSteerStamp
+	// stagedIDs names the entries whose staged actions wait for this text.
+	stagedIDs *stagedIDList
 	// RAM-only receipt ownership. Retry submits the same journaled Text.
 	passive *passiveReservation
 }
@@ -95,6 +97,7 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		}
 		parts := recordParts(recs)
 		steer := c.directedSteer(partsText(parts), recs, covered)
+		steer.stagedIDs = newStagedIDList(stagedRecordIDs(recs))
 		if ids := c.boardSteerIDs(recs); len(ids) > 0 {
 			steer.board = &boardSteerStamp{IDs: ids, WhiteboardFirst: c.rec.WhiteboardOnly}
 		}
@@ -284,7 +287,6 @@ func requeueDurableSteers(rec *Record) {
 	if len(rec.DurableSteers) == 0 {
 		return
 	}
-	rec.Reports = slices.Clone(rec.Reports)
 	var queued []QueuedInput
 	for _, steer := range rec.DurableSteers {
 		text := steer.Text
@@ -302,17 +304,22 @@ func requeueDurableSteers(rec *Record) {
 			// Preserve its IDs through the ordinary queue and keep exec
 			// notices separate, as in the report fallback.
 			ids := steer.board.IDs
-			for _, part := range reportParts(parts) {
+			live := reportParts(parts)
+			linked := stagedPart(live)
+			for i, part := range live {
 				in := QueuedInput{Text: part.Text, Exec: part.Exec, After: rec.TurnMark}
 				if !part.Exec && len(ids) > 0 {
 					in.User, in.WhiteboardFirst = true, steer.board.WhiteboardFirst
 					in.boardInboxIDs, ids = ids, nil
 				}
+				if i == linked {
+					in.stagedIDs = steer.stagedIDs.list()
+				}
 				queued = append(queued, in)
 			}
 			continue
 		}
-		rec.Reports = append(rec.Reports, parts...)
+		rec.appendReports(parts, steer.stagedIDs.list())
 	}
 	if len(queued) > 0 {
 		rec.Queued = slices.Concat(rec.Queued, queued)
