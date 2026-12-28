@@ -624,7 +624,14 @@
       "registered_at": "2026-12-26T17:20:34Z"
     },
     "261227-bug-scenery-portal-browser-stays-visible-after-swap-hold": {
-      "registered_at": "2026-12-27T00:05:44Z"
+      "registered_at": "2026-12-27T00:05:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-28T03:15:07Z"
+      }
     },
     "261227-bug-wref-effectjump-closed-board-virtual-collapse": {
       "registered_at": "2026-12-27T07:17:56Z"
