@@ -18,6 +18,7 @@ test('constants match updates/feed.rs', () => {
   assert.equal(f.PAGES, 30);
   assert.equal(f.PAGE_SIZE, 10);
   assert.equal(f.DOWNLOAD_TIMEOUT_MS, 300_000);
+  assert.equal(f.PORTABLE_DOWNLOAD_TIMEOUT_MS, 1_800_000);
   assert.equal(f.releasePage('1.2.3'), 'https://github.com/kang-sw/werkschaft/releases/tag/v1.2.3');
 });
 
@@ -465,4 +466,124 @@ test('different or missing revisions retain signed shell offers, including stabl
   assert.throws(() => feed.restore({ action: 'stable', manifest: {
     ...manifest('2.0.0', Buffer.from('test'), TAURI_SIGNATURE), shellRevision: 'invalid',
   } }, '1.2.0'), /revision is invalid/);
+});
+
+// Timers on a hand-advanced clock, so a transfer can span many minutes.
+function virtualTimers() {
+  let now = 0, next = 1;
+  const pending = new Map();
+  return {
+    now: () => now,
+    setTimeout(fn, ms) { const id = next++; pending.set(id, { fn, at: now + ms }); return id; },
+    clearTimeout(id) { pending.delete(id); },
+    advance(ms) {
+      now += ms;
+      for (const [id, timer] of [...pending].sort((a, b) => a[1].at - b[1].at)) {
+        if (timer.at <= now && pending.delete(id)) timer.fn();
+      }
+    },
+  };
+}
+
+// A response body fed by hand. `pulled()` resolves once the feed is waiting for
+// the next chunk, by which time it has re-armed its read timeout.
+function handBody() {
+  let give = null, waiting = null;
+  const body = {
+    [Symbol.asyncIterator]: () => ({
+      next: () => new Promise((resolve) => { give = resolve; waiting?.(); waiting = null; }),
+      return: async () => ({ done: true }),
+    }),
+  };
+  const settle = (result) => { const resolve = give; give = null; resolve(result); };
+  return {
+    body,
+    pulled: () => give ? Promise.resolve() : new Promise((resolve) => { waiting = resolve; }),
+    push: () => settle({ done: false, value: Buffer.from('x') }),
+    end: () => settle({ done: true }),
+  };
+}
+
+// One transfer through a hand-fed body: `progressUntil(at)` delivers a chunk
+// every 14 s, inside the 15 s read timeout, then stops the clock at `at`.
+function transfer(platform, start) {
+  const timers = virtualTimers();
+  const hand = handBody();
+  let signal;
+  const feed = newFeed(async (url, options) => {
+    signal = options.signal;
+    return { status: 200, headers: { get: () => null }, body: hand.body };
+  }, { platform, timers });
+  const result = start(feed);
+  result.catch(() => {});
+  return {
+    ...hand, timers, result,
+    aborted: () => signal.aborted,
+    async progressUntil(at) {
+      await hand.pulled();
+      while (at - timers.now() >= 14_000) {
+        timers.advance(14_000);
+        assert.equal(signal.aborted, false, `aborted at ${timers.now()} ms`);
+        hand.push();
+        await hand.pulled();
+      }
+      timers.advance(at - timers.now());
+    },
+  };
+}
+
+const PORTABLE = f.platformFor('portable', 'win32', 'x64');
+const payload = (feed) => feed.download({ version: '1.2.3', size: () => 1024 });
+
+test('a progressing portable download passes 300 s and completes', async () => {
+  const run = transfer(PORTABLE, payload);
+  await run.progressUntil(1_799_999);
+  assert.equal(run.aborted(), false);
+  run.end();
+  assert.equal((await run.result).length, Math.floor(1_799_999 / 14_000));
+});
+
+test('a progressing portable download ends at 1800 s', async () => {
+  const run = transfer(PORTABLE, payload);
+  await run.progressUntil(1_799_999);
+  assert.equal(run.aborted(), false);
+  run.timers.advance(1);
+  assert.equal(run.aborted(), true);
+  await assert.rejects(run.result, /download was interrupted/);
+});
+
+test('a stalled portable download ends 15 s after its last chunk', async () => {
+  const run = transfer(PORTABLE, payload);
+  await run.progressUntil(420_000);
+  run.push();
+  await run.pulled();
+  run.timers.advance(14_999);
+  assert.equal(run.aborted(), false);
+  run.timers.advance(1);
+  assert.equal(run.aborted(), true);
+  await assert.rejects(run.result, /download was interrupted/);
+});
+
+test('every other shell format keeps the 300 s download ceiling', async () => {
+  const others = Object.values(f.PLATFORMS).filter(p => p !== f.PLATFORMS.portable);
+  assert.equal(others.length, 4);
+  for (const platform of others) {
+    const run = transfer(platform, payload);
+    await run.progressUntil(299_999);
+    assert.equal(run.aborted(), false, platform.target);
+    run.timers.advance(1);
+    assert.equal(run.aborted(), true, platform.target);
+    await assert.rejects(run.result, /download was interrupted/);
+  }
+});
+
+test('portable metadata keeps the 15 s total limit while progressing', async () => {
+  const run = transfer(PORTABLE, feed => feed.json(API));
+  await run.progressUntil(14_999);
+  run.push();
+  await run.pulled();
+  assert.equal(run.aborted(), false);
+  run.timers.advance(1);
+  assert.equal(run.aborted(), true);
+  await assert.rejects(run.result, /download was interrupted/);
 });

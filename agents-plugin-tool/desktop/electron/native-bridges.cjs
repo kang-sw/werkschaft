@@ -1,6 +1,7 @@
 'use strict';
 // The main-process side of every dashboard page bridge (DASHBOARD channels of
-// ipc-channels.cjs, all but ws:init which main.cjs answers). Each handler
+// ipc-channels.cjs, all but ws:init, breadcrumbs and ws:dashboard-ready, which
+// main.cjs answers). Each handler
 // re-checks the main pinned-origin top frame (tracked shell frames for
 // audio, recording, rect capture and camera responses), and validates the payload's shape and size
 // as the Rust bridges did. User activation for arm/capture/apply/replace is
@@ -318,12 +319,38 @@ function installNativeBridges(options = {}) {
     if (command && updater && typeof updater.command === 'function') return updater.command(command);
     return undefined;
   });
+  // Held update notices (ShellUpdater.notices) go only to the main dashboard
+  // document that subscribed to update statuses. One stays held until that
+  // same document confirms that its subscriber ran.
+  let noticeReader = null; // { contents, sent, forget }
+  const forgetNoticeReader = () => {
+    noticeReader?.contents.removeListener('did-navigate', noticeReader.forget);
+    noticeReader = null;
+  };
+  unsubscribe.push(forgetNoticeReader);
+  const sendNotices = () => {
+    if (!noticeReader || typeof updater?.notices !== 'function' || mainWindow()?.webContents !== noticeReader.contents) return;
+    for (const notice of updater.notices()) {
+      if (!noticeReader.sent.has(notice.id) && push(DASHBOARD.UPDATE_NOTICE, notice)) noticeReader.sent.add(notice.id);
+    }
+  };
+  on(DASHBOARD.UPDATE_NOTICE_READY, (event, payload) => {
+    if (payload !== undefined) return;
+    forgetNoticeReader();
+    noticeReader = { contents: event.sender, sent: new Set(), forget: forgetNoticeReader };
+    event.sender.on('did-navigate', forgetNoticeReader);
+    sendNotices();
+  });
+  on(DASHBOARD.UPDATE_NOTICE_ACK, (event, id) => {
+    if (typeof id === 'string' && noticeReader?.contents === event.sender && noticeReader.sent.has(id)) updater.acknowledgeNotice(id);
+  });
   on(DASHBOARD.RUNTIME_DISMISS, () => {
     if (runtime && typeof runtime.dismissPending === 'function') runtime.dismissPending();
   });
 
   // --- main -> page pushes -------------------------------------------------
   subscribe(updater, 'status', (status) => push(DASHBOARD.UPDATE_STATUS, status));
+  subscribe(updater, 'notice', sendNotices);
   subscribe(runtime, 'runtime-update', (state) => push(DASHBOARD.RUNTIME_CHANGED, state));
   if (speech && typeof speech.onEvent === 'function') {
     const off = speech.onEvent((event) => push(DASHBOARD.SPEECH_EVENT, event));

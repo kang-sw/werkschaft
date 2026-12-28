@@ -18,6 +18,9 @@ const PAGES = 30;
 const PAGE_SIZE = 10;
 const JSON_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 300_000;
+// The portable ZIP gets a longer ceiling so a slow but progressing transfer can
+// finish; the read timeout below still ends a stalled one.
+const PORTABLE_DOWNLOAD_TIMEOUT_MS = 1_800_000;
 // reqwest's read_timeout: the longest wait for the response or the next chunk.
 const READ_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
@@ -396,7 +399,8 @@ class Feed {
 
   async download(offer) {
     const bytes = await this.read(assetUrl(this.assets, `v${offer.version}`, this.platform.asset),
-      'application/octet-stream', offer.size(), DOWNLOAD_TIMEOUT_MS);
+      'application/octet-stream', offer.size(),
+      this.platform.target === PLATFORMS.portable.target ? PORTABLE_DOWNLOAD_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS);
     if (bytes == null) throw new Error('The update file is missing.');
     return bytes;
   }
@@ -414,7 +418,7 @@ function chunkReader(body) {
 
 module.exports = {
   REPO, GITHUB, GITHUB_API, EVALUATION, MANIFEST, MAX_JSON, MAX_PAYLOAD, PAGES, PAGE_SIZE,
-  JSON_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS, READ_TIMEOUT_MS, MAX_REDIRECTS, ACTIONS, PLATFORMS,
+  JSON_TIMEOUT_MS, DOWNLOAD_TIMEOUT_MS, PORTABLE_DOWNLOAD_TIMEOUT_MS, READ_TIMEOUT_MS, MAX_REDIRECTS, ACTIONS, PLATFORMS,
   platformFor, parseSemver, compareSemver, releaseVersion, isCanary, format, actionLabel, matches,
   assetUrl, releasePage, parseRelease, eligible, bestCanary, manifestEntry, Offer, Feed,
 };

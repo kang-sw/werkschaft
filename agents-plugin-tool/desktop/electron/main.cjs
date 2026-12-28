@@ -34,6 +34,7 @@ const { remoteLockRescueMessage } = require('./remote-lock-rescue.cjs');
 const { resolveLocale, translate } = require('./i18n.cjs');
 const about = require('./about.cjs');
 const { Choice, createUnresponsiveWatch } = require('./renderer-recovery.cjs');
+const { BOOT_NONCE } = require('./portable-contract.cjs');
 const { RELOAD_ORIGIN_DRAFT_TIMEOUT_MS } = require('./runtime-manager-helpers.cjs');
 
 // The OS locale, read lazily so a missing or throwing app.getLocale can
@@ -82,6 +83,7 @@ const state = {
 };
 let runtime = null;
 let updater = null;
+let portable = null; // portable-sweep.cjs, on Windows portable installs
 let exitCtl = null;
 let closeModule = null;
 let reloadOverlayModule = null;
@@ -198,6 +200,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
     overlay: null, reloading: false, reloadOrigin: null, pendingOriginTarget: null,
     navigatingFromOverlay: false, reloadSeq: 0, reloadResult: null, reloadFinishing: false,
     reloadRetry: null, reloadLeave: null, connectAfterLocal: false,
+    dashboardReady: false, // this document reported ws:dashboard-ready
   };
   // (7279)/(7347): a sustained hang asks the user; it never reloads by itself.
   host.watch = createUnresponsiveWatch({
@@ -517,6 +520,7 @@ function wireContents(window, isMainWindow) {
     // of the same URL. In-page and cancelled navigations keep the ring.
     state.main.breadcrumbs.reset();
     state.main.rendererGone = false;
+    state.main.dashboardReady = false;
     state.main.lastNavHttpError = httpResponseCode >= 500;
     // Only a non-error commit clears a load failure: Electron fires
     // did-finish-load for the committed error page right after did-fail-load,
@@ -594,6 +598,7 @@ function onSuspend() {
 function loadLocal(page) {
   const contents = mainContents();
   if (!contents) return;
+  state.main.dashboardReady = false;
   contents.loadURL(navigation.localView(page)).catch(() => {});
 }
 
@@ -692,6 +697,7 @@ function connect(intent, { reload = false } = {}) {
       return { ok: false, error: error && error.message ? error.message : String(error) };
     } finally {
       if (state.connecting === attempt) state.connecting = null;
+      confirmHealthy();
     }
   })();
   return attempt.promise;
@@ -747,6 +753,7 @@ function attach(result, { reload = false } = {}) {
     else setTitle(policy.TITLE);
     return;
   }
+  state.main.dashboardReady = false;
   state.pendingNotice = notice;
   setTitle(notice ? notice.title : policy.TITLE);
   if (sameDocument) {
@@ -762,6 +769,30 @@ function attach(result, { reload = false } = {}) {
     // decides about the rest.
     if (error && error.code !== 'ERR_ABORTED') log(`Could not load the dashboard: ${error.message}`);
   });
+}
+
+// A portable update keeps the previous version until the new one has a daemon
+// connection and a loaded dashboard at the same time. A connect or recovery
+// page, a failed load and a lost daemon do not count.
+function confirmHealthy() {
+  const host = state.main;
+  if (!portable || !host?.dashboardReady || state.connecting || host.reloading || host.lastNavHttpError ||
+      connectionBlocked() || !runtime?.pinned() || dashboardUnhealthy()) return;
+  portable.healthy();
+}
+
+// Before the daemon connects: a portable install confirms, reports and cleans
+// up the updates before this start.
+function startPortableMaintenance(nonce) {
+  if (PLATFORM !== 'win32' || updater?.bundleType !== 'portable') return;
+  try {
+    portable = optional('portable-sweep')?.startPortableMaintenance({
+      execPath: process.execPath, userData: paths.userData, version: app.getVersion(), nonce, log,
+      onIncident: (incident) => updater.reportIncident(incident),
+    }) || null;
+  } catch (error) {
+    log(`Portable update maintenance failed: ${error && error.message ? error.message : error}`);
+  }
 }
 
 function showFailure(error) {
@@ -907,6 +938,7 @@ async function settleReload(host, result) {
     // or failed to load, or committed a 5xx response, meanwhile is reloaded here.
     attach({ ...result, keepDocument: true }, { reload: host.loadFailed || host.rendererGone || host.lastNavHttpError });
     host.overlay?.hide();
+    confirmHealthy();
     return;
   }
   // state.pin stays on the old origin until the page really moves, so the
@@ -1482,6 +1514,9 @@ function installPermissions(ses) {
 }
 
 async function start() {
+  // Consumed before anything is launched, so no child inherits it.
+  const bootNonce = process.env[BOOT_NONCE];
+  delete process.env[BOOT_NONCE];
   const ses = session.defaultSession;
   const updaterSettings = packageUpdater();
   devTools = policy.devToolsAllowed();
@@ -1540,6 +1575,10 @@ async function start() {
       // app.relaunch queues the new copy for after quit, so it never meets
       // the old instance's single-instance lock (open -n can).
       relaunch: () => app.relaunch(),
+      // Chromium's processes only: they end with the app. A Pi child runs from
+      // the same executable but belongs to the daemon and is not listed.
+      updaterPids: () => app.getAppMetrics().map((metric) => metric.pid),
+      exiting: () => state.quitting || state.finalized,
       draftReady: (options) => (exitCtl ? exitCtl.draftReady(options) : Promise.resolve(true)),
       releaseDrafts: (options) => { if (exitCtl) exitCtl.releaseDrafts(options); },
       // Called once `installing` is set: the reload probe must not launch a
@@ -1605,6 +1644,16 @@ async function start() {
         onRendererIncident(event.sender, { event: 'fatal', view: 'main', id: event.sender.id, reason: 'fatal' });
       }
     } catch {} // Detached frames and malformed IPC cannot disrupt recovery.
+  });
+
+  ipcMain.on(DASHBOARD.DASHBOARD_READY, (event, payload) => {
+    try {
+      if (payload !== undefined || !isDashboardSender(event)) return;
+      state.main.dashboardReady = true;
+      confirmHealthy();
+    } catch (error) {
+      log(`Could not confirm the dashboard: ${error && error.message ? error.message : error}`);
+    }
   });
 
   // preload.cjs's synchronous handshake (the Tauri init scripts' gates).
@@ -1676,6 +1725,7 @@ async function start() {
   }
   if (updater) updater.on('menu-label', (label) => menus.relabelUpdate(label));
 
+  startPortableMaintenance(bootNonce);
   createMainWindow();
   if (localPages) { try { localPages.watch(); } catch {} }
   connect('connect').then(() => {
@@ -1724,6 +1774,7 @@ function finalize() {
   try { if (powerMonitor) powerMonitor.removeListener('suspend', onSuspend); } catch {}
   try { if (speech) speech.shutdown(); } catch {}
   try { if (zoom) zoom.finish(); } catch {}
+  try { if (portable) portable.stop(); } catch {}
   try { if (updater) updater.stop(); } catch {}
   try { if (runtime) { runtime.stopAutoFetch(); runtime.stopWatch(); } } catch {}
   try { if (bridges) bridges.dispose(); } catch {}

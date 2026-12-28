@@ -192,6 +192,35 @@ retained `werkschaft-tauri-update.json` feed to upgrade to Electron through
 the same app/NSIS/MSI handoff. Tauri browser profiles stay untouched, and
 browser-local state starts separately in Electron as described above.
 
+Windows portable builds run the updater from the installed copy, so portable
+installations on `v0.57.1` or earlier need a one-time manual ZIP replacement
+to move to the repaired updater. Later portable updates move only shipped files
+listed in `resources/portable-owned.json` into and out of a sibling
+`.Werkschaft.update-<nonce>\` folder, leaving `portable-data/` and any other
+unlisted user files untouched (including inside `resources\` and `locales\`).
+Before stopping the background service, preflight checks reject drive roots,
+unwritable or overly long paths, mixed folders containing `uninstall.exe`
+(keeping portable classification and daemon-only checks), missing or invalid
+ownership manifests, data roots overlapping shipped files, and incoming-name
+collisions with unlisted files. An attached PowerShell bootstrap launches the
+hidden swap helper and completes a two-way ready/commit handshake before exit;
+if the helper cannot start, times out, or another process holds an owned file,
+Werkschaft stays open and shows the failure or blocker name/PID with a manual
+download link. Persistent attempt/health records and `helper.log` live under
+`userData/portable-updates/<nonce>/`; failed or interrupted updates are
+reported on relaunch until resolved. The backup folder
+`.Werkschaft.update-<nonce>\previous\` (and any unproven, malformed, or foreign
+update folder) is retained until the new version confirms a healthy start
+(pinned daemon connection and loaded dashboard simultaneously) and the helper
+exits. If an interrupted update cannot start, close Werkschaft and run
+`recover.cmd` inside the kept `.Werkschaft.update-<nonce>\` folder (exact
+paths and steps are written at the top of `helper.log` before the first move);
+recovery replays `journal.jsonl` in reverse without overwriting unrecognized
+files and can be rerun safely. Downloads keep the 15-second idle watchdog
+(reset on each received chunk) and 15-second metadata timeout; Windows portable
+ZIP downloads use an 1800-second total payload ceiling, while all other shell
+formats keep the 300-second ceiling.
+
 On a disposable smoke host, point the signed evaluation builds at the
 downloaded dry-run artifacts with:
 
