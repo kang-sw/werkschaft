@@ -31,9 +31,69 @@ async function fixture(page, action) {
 }
 
 async function reveal(page) {
-  await page.locator(section + ' .tophead').hover();
-  await page.waitForFunction(selector =>
-    getComputedStyle(document.querySelector(selector + ' .wb-tbar-actions')).opacity === '1', section);
+  const head = page.locator(section + ' .tophead');
+  if (await page.evaluate(() => matchMedia('(hover: hover)').matches)) await head.hover();
+  else if (await head.locator('.wb-tbar-toggle').isVisible()) await head.locator('.wb-tbar-toggle').tap();
+  await page.waitForFunction(selector => {
+    const close = document.querySelector(selector + ' .wb-topic-close');
+    return close.getBoundingClientRect().width === 24 && getComputedStyle(close).pointerEvents === 'auto';
+  }, section);
+}
+
+async function resting(page) {
+  await page.mouse.move(0, 0);
+  await page.locator('#ctext + .wsc-editor').click();
+  await page.waitForFunction(selector => {
+    const b = document.querySelector(selector);
+    return b.parentElement.getBoundingClientRect().width === 26;
+  }, toggle);
+  const button = page.locator(toggle);
+  const box = await button.boundingBox();
+  assert.equal(box.width, 26);
+  assert.equal(box.x + box.width, (await page.locator(section + ' .wb-tbar-toggle').boundingBox()).x);
+  assert(await button.evaluate(b => {
+    const r = b.getBoundingClientRect();
+    return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
+      [...b.parentElement.children].every(el => el === b ||
+        (el.getBoundingClientRect().width === 0 && getComputedStyle(el).pointerEvents === 'none'));
+  }), 'only the resting stamp receives pointer input');
+  return box.x;
+}
+
+async function shift(page) {
+  const x = await resting(page);
+  const button = page.locator(toggle);
+  await reveal(page);
+  assert.equal(x - (await button.boundingBox()).x, 42);
+  assert.equal((await page.locator(section + ' .wb-tbar-toggle').boundingBox()).width, 0);
+  assert(await button.evaluate(b => b.parentNode.getAnimations({subtree: true}).length === 0), 'reduced motion');
+
+  await resting(page);
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  // Seek the real CSS transitions together, without relying on frame timing.
+  const middle = await button.evaluate(b => {
+    const head = b.closest('.tophead');
+    head.classList.add('wb-tbar-open');
+    const animations = head.getAnimations({subtree: true});
+    for (const a of animations) {
+      a.pause();
+      a.currentTime = a.effect.getComputedTiming().endTime / 2;
+    }
+    const mid = {
+      x: b.getBoundingClientRect().x,
+      // The hidden maximize/minimize alternative has no box or transition.
+      guarded: [...b.parentElement.children].every(el => el === b || getComputedStyle(el).display === 'none' ||
+        getComputedStyle(el).pointerEvents === 'none'),
+    };
+    for (const a of animations) a.finish();
+    return mid;
+  });
+  assert(middle.x < x && middle.x > x - 42, 'stamp travels through an intermediate position');
+  assert(middle.guarded, 'no sibling hit targets while shifting');
+  assert.equal(await button.evaluate(b => getComputedStyle(b.parentElement.lastElementChild).pointerEvents), 'auto');
+  await button.evaluate(b => b.closest('.tophead').classList.remove('wb-tbar-open'));
+  await resting(page);
+  await page.emulateMedia({reducedMotion: 'reduce'});
 }
 
 // Check committed cues separately from the requested pose, including during
@@ -51,7 +111,7 @@ async function pose(page, on, pending = '') {
     return {
       pressed: b.getAttribute('aria-pressed'),
       label: b.getAttribute('aria-label'),
-      pill: !bar.querySelector('.wb-stamp-active').hidden,
+      capsules: bar.querySelectorAll('.wb-stamp-active').length,
       accent: getComputedStyle(bar).boxShadow.includes('inset') && getComputedStyle(bar).boxShadow.includes('3px'),
       ring: getComputedStyle(b, '::after').borderTopStyle,
       angle: Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI),
@@ -61,13 +121,14 @@ async function pose(page, on, pending = '') {
   const held = pending.startsWith('held');
   assert.deepEqual(actual, {
     pressed: String(on), label: label(held ? 'held' : pending ? 'unstage' : on ? 'disable' : 'enable'),
-    pill: on, accent: on, ring: held ? 'dotted' : pending ? 'dashed' : 'none',
+    capsules: 0, accent: on, ring: held ? 'dotted' : pending ? 'dashed' : 'none',
     angle: (pending ? pending.endsWith('-on') : on) ? 0 : -18, glow: on && !pending,
   });
   const staged = page.locator('#cchips .rs-cap');
   const queued = page.locator('#r-convlive .held .rs-cap');
   assert.equal(await staged.count(), Number(!!pending && !held));
   assert.equal(await queued.count(), Number(held));
+  if (on || pending) await resting(page);
   if (!pending) return;
   const cap = held ? queued : staged;
   assert.equal(await cap.getAttribute('data-stamp-topic'), topic);
@@ -94,7 +155,7 @@ async function openSession(page, theme) {
   assert.equal(await closed.locator('.wb-topic-rubber-stamp').count(), 0);
 }
 
-async function exercise(page, theme, capture) {
+async function exercise(page, theme, capture, touch) {
   const token = await page.locator('html').getAttribute('data-board-incarnation');
   const action = on => ({kind: 'topic_rubber_stamp', topic, on});
   let writes = (await fixture(page, 'state')).transactions;
@@ -102,8 +163,14 @@ async function exercise(page, theme, capture) {
     assert.deepEqual(await fixture(page, 'state'), {on, held, transactions: writes, pending});
   }
   async function click(on) {
-    await reveal(page);
-    await page.locator(toggle).click();
+    if (touch) {
+      if (on && !await page.locator(toggle).getAttribute('data-stamp-pending')) await reveal(page);
+      else await resting(page);
+      await page.locator(toggle).tap();
+    } else {
+      await reveal(page);
+      await page.locator(toggle).click();
+    }
     assert.deepEqual(await page.evaluate(() => window.stampEvents.splice(0)),
       [{rid: 'stampbrowser', incarnation: token, topic, title, on}]);
   }
@@ -136,9 +203,14 @@ async function exercise(page, theme, capture) {
     assert.equal(await fixture(page, 'claim'), id);
     await check(!on);
     await pose(page, !on, on ? 'held-on' : 'held-off');
+    const previous = await page.locator(toggle).elementHandle();
     const patch = await fixture(page, fail ? 'fail' : 'accept');
     writes++;
-    if (!fail) assert.equal(patch.event, 'board-topics');
+    if (!fail) {
+      assert.equal(patch.event, 'board-topics');
+      assert(await previous.evaluate(b => b.isConnected), 'stamp echo retained the live header');
+    }
+    await previous.dispose();
     await check(fail ? !on : on, 0, fail && !on);
     await pose(page, fail ? !on : on);
     if (fail) {
@@ -150,6 +222,30 @@ async function exercise(page, theme, capture) {
   }
   async function notice(key) {
     await page.waitForFunction(text => window.stampNotices.some(s => s.includes(text)), label(key));
+  }
+  if (touch) {
+    assert(await page.evaluate(() => matchMedia('(hover: none)').matches));
+    await click(true);
+    await pose(page, false, 'staged-on');
+    await click(true);
+    await pose(page, false);
+    await check(false);
+    await click(true);
+    const id = await send(true);
+    await click(true);
+    await notice('held');
+    await check(false, 1);
+    await deliver(id, true);
+    await click(false);
+    await pose(page, true, 'staged-off');
+    await check(true);
+    await click(false);
+    await pose(page, true);
+    await check(true);
+    await click(false);
+    await deliver(await send(false), false);
+    console.log('touch: staged cancel, held notice and committed tap passed');
+    return;
   }
   console.log(theme, 'idle stage, remove, recover, reject and deliver');
   await pose(page, false);
@@ -196,6 +292,7 @@ async function exercise(page, theme, capture) {
   await pose(page, false, 'staged-on');
   await check(false);
   await deliver(await send(true), true);
+  await shift(page);
   await capture('committed-on');
   await click(false);
   await pose(page, true, 'staged-off');
@@ -285,8 +382,8 @@ async function comparison(context, page, theme) {
   const errors = [];
   let page;
   try {
-    for (const theme of ['dark', 'light']) {
-      const context = await browser.newContext({locale: 'ko-KR', colorScheme: theme, reducedMotion: 'reduce', viewport: {width: 1800, height: 1100}});
+    for (const [theme, touch] of [['dark', true], ['dark', false], ['light', false]]) {
+      const context = await browser.newContext({locale: 'ko-KR', hasTouch: touch, colorScheme: theme, reducedMotion: 'reduce', viewport: {width: 1800, height: 1100}});
       applyDefaultTimeouts(context);
       await context.route('**/*', route => {
         const url = route.request().url();
@@ -313,7 +410,7 @@ async function comparison(context, page, theme) {
           }
         }).observe(document, {childList: true, subtree: true});
       });
-      if (theme === 'dark') {
+      if (theme === 'dark' && !touch) {
         for (const mode of ['compact', 'saved']) {
           await page.goto(session + '?theme=dark&mode=' + mode);
           await page.waitForFunction(() => window.wbPill && document.querySelector('#r-board'));
@@ -322,7 +419,7 @@ async function comparison(context, page, theme) {
         }
       }
       await openSession(page, theme);
-      await exercise(page, theme, await comparison(context, page, theme));
+      await exercise(page, theme, touch ? null : await comparison(context, page, theme), touch);
       assert.deepEqual(errors, []);
       await context.close();
     }

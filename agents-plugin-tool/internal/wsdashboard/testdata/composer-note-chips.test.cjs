@@ -107,7 +107,8 @@ function testStampComposer() {
   function header(committed) {
     const b = new El('button');
     b.setAttribute('data-stamp-committed', committed);
-    b.hidden = true;
+    b.hidden = committed === 'off';
+    b.disabled = committed === 'on';
     b.matches = s => s === 'button.wb-topic-rubber-stamp';
     b.closest = s => s === 'section.topic[data-topic]' ? section : null;
     return b;
@@ -161,13 +162,25 @@ function testStampComposer() {
   assert.equal(pending(), null);
   assert.equal(chips.children.length, 0);
   assert.equal(chips.hidden, true, 'unstaging the only action closes the strip');
+  function readOnly() {
+    assert.equal(button.hidden, false);
+    assert.equal(button.disabled, true);
+    assert.equal(button.title, 'js.wb.stamp.active');
+    assert.equal(button.getAttribute('aria-label'), button.title);
+    assert.equal(pending(), null);
+  }
   button = header('on');
   document.listeners['wb-topic-rubber-stamp-sync']();
   assert.equal(button.title, 'js.wb.stamp.disable');
+  assert.equal(button.disabled, false);
+  field.isConnected = false;
+  host.boardApplied();
+  readOnly();
+  field.isConnected = true;
   marker.setAttribute('data-board-incarnation', 'new');
   click({ on: false });
   host.boardApplied();
-  assert.equal(button.hidden, true);
+  readOnly();
   assert.equal(host.stagedActions.length, 0);
   marker.removeAttribute('data-board-incarnation');
   host.boardApplied();
@@ -194,14 +207,16 @@ function testStampComposer() {
   host.sessionDispose();
   assert.equal(closed, 4);
   assert.equal(host.stagedActions.length, 0);
-  assert.equal(button.hidden, true);
+  readOnly();
   assert.equal(document.listeners['wb-topic-rubber-stamp'], undefined);
   host.hideComposer = true;
   host.sessionRun(host.sessionBootHooks);
-  assert.equal(button.hidden, true);
+  readOnly();
   host.hideComposer = false;
   host.sessionRun(host.sessionBootHooks);
   assert.equal(button.hidden, false);
+  assert.equal(button.disabled, false);
+  assert.equal(button.title, 'js.wb.stamp.disable');
   assert.equal(pending(), null);
   assert.equal(notices.length, 4);
 }

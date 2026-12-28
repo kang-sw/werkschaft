@@ -76,14 +76,17 @@
     }
     boardQ("section.topic[data-topic] button.wb-topic-rubber-stamp").forEach(function (button) {
       var section = button.closest("section.topic[data-topic]");
-      var hidden = !enabled || section.classList.contains("closed");
+      var committed = button.getAttribute("data-stamp-committed") === "on";
+      var hidden = section.classList.contains("closed") || (!enabled && !committed);
+      var disabled = !enabled && committed;
       var pose = hidden ? null : pending.get(section.getAttribute("data-topic")) || null;
       if (button.getAttribute("data-stamp-pending") !== pose) {
         if (pose) button.setAttribute("data-stamp-pending", pose);
         else button.removeAttribute("data-stamp-pending");
       }
       var label = pose ? (pose.startsWith("held") ? wsT("js.wb.stamp.held") : wsT("js.wb.stamp.unstage")) :
-        button.getAttribute("data-stamp-committed") === "on" ? wsT("js.wb.stamp.disable") : wsT("js.wb.stamp.enable");
+        disabled ? wsT("js.wb.stamp.active") : committed ? wsT("js.wb.stamp.disable") : wsT("js.wb.stamp.enable");
+      if (button.disabled !== disabled) button.disabled = disabled;
       if (button.title !== label) button.title = label;
       if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
       if (button.hidden !== hidden) button.hidden = hidden;
