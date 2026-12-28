@@ -391,7 +391,8 @@ for (const [locale, other] of [['en', 'ko'], ['ko', 'en']]) {
     };
     const frame = await draw({ locale });
     const one = placeholder(frame, rect), two = placeholder(await draw({ locale, scale: 2 }), rect, 2);
-    assert.ok(contrast(one.fill, one.ink) >= 3, 'the limit for large bold text, which the label is on a card with room for it');
+    const ratio = contrast(one.fill, one.ink);
+    assert.ok(ratio >= 4.5, `contrast ${ratio.toFixed(2)}:1, needs at least 4.5:1`);
     const size = ({ box }) => [box.x1 - box.x0 + 1, box.y1 - box.y0 + 1];
     assert.ok(size(one)[1] >= 9, `readable height, not ${size(one)[1]}`);
     assert.deepEqual(size(two), size(one).map((n) => 2 * n));

@@ -13,7 +13,7 @@
 // Opaque BGRA, the byte order of NativeImage bitmaps. Grays that stand out on
 // both dashboard themes.
 const FILL = Buffer.from([0xd6, 0xd3, 0xd1, 0xff]);
-const INK = Buffer.from([0x66, 0x60, 0x5c, 0xff]);
+const INK = Buffer.from([0x60, 0x5a, 0x56, 0xff]);
 /** Bitmap pixels of one glyph cell, per display scale. */
 const CELL = 2;
 
