@@ -1,11 +1,12 @@
 # Motion graphics v3
 ## Format and look source
 - Source: narrated motion-graphics reference. Light Swiss Editorial (mechanism) → dark Living UI Cockpit (action in working layout).
-- Bundled files: `template.html` (standalone), `template.md` (this guide, keep alongside), `video-pipeline.md` (video only). Copy HTML; keep shared style/script; copy/remove whole sections; unique IDs.
+- Bundled files: `template.html` (standalone), `template.md` (this guide, keep alongside), `video-pipeline.md` (video only; keep, not a stale asset). Copy HTML; keep shared style/script; copy/remove whole sections; unique IDs.
 - Six sample pages = placeholder copy, illustrative geometry: replace bracketed labels, accessible descriptions, proportions, counters with approved material.
 - **Bundled assets** — None: all inline, installed system fonts, zero external requests.
 
 ## Page kinds
+
 | `data-kind` | Surface | Use / motion |
 |---|---|---|
 | `cover` | Light | Masked hero line → connector → thesis |
@@ -18,7 +19,6 @@
 ## Geometry and tokens
 - `.page` 1280×720 px; `data-safe="48"` on each; rails 64px from sides; 48px margin clear on all sides, camera moves included. Page numbers follow DOM order.
 - Bleed: `<div class="mg-bg mg-bleed"><div data-bleed>…</div></div>`. Mark decoration only (whole subtree bounds-exempt, clipped by wrapper); no meaningful content inside; siblings and enclosing geometry stay gated.
-
 - Light → `.dark`: `--paper` #f3f2ee → `--night` #10131a; `--card` #fffefb → #1b2130; `--ink` #141b2d → #f5f8ff; `--accent` #245ee7 → `--night-accent` #84baff.
 - `--muted` supporting copy; `--hair` fine rules; `--sans` text; `--mono` labels; tabular counter digits; balanced headings/captions.
 - Kind-scoped classes: `cv-`, `sm-`, `ct-`, `cl-`, `pd-`, `lu-`.
@@ -33,6 +33,7 @@
 - **Esc**: to overview, re-entry from first beat; if opened isolated, stays on beat, re-entry replays it.
 
 URL: `?s=N&step=K&instant=1&capture=1`, any subset.
+
 | Flag | Effect |
 |---|---|
 | `s=N` | Page N (1-based), top-left fit; alone → last settled step |
@@ -62,6 +63,7 @@ Print (base URL, after ready):
 
 ## Engine API: `window.__mg`
 Await `window.__mg.ready` (fonts, image decode) first. Indices global 0-based unless "local"; page numbers 1-based.
+
 | Member | Contract |
 |---|---|
 | `manifest()` | Fresh `{stepCount, totalMs, steps}`; step `{id, page, chapter, localStep, holdMs, startMs}`. Startup validates cue ranges, contiguity, one anchor/step, unique IDs, word timelines, DOM count, finite positive holds/total, strictly increasing contiguous time ranges |
@@ -72,6 +74,7 @@ Await `window.__mg.ready` (fonts, image decode) first. Indices global 0-based un
 | `state()` | Manifest entry + `{step, localMs, instant, capture}`; pre-isolation `{overview: true, capture}` |
 
 Sweep (no instant mode; also inspect stills via `goStep(i, {instant: true})`):
+
 ```js
 const mg = window.__mg;
 await mg.ready;
@@ -84,6 +87,7 @@ for (const [i, step] of steps.entries()) {
   }
 }
 ```
+
 - Seek pauses `page.getAnimations({subtree: true})` and sets `currentTime` = beat-local ms; `mg-float` runs on ms since page entry (phase carries across beats); only preview uses wall time.
 - Custom reversible CSS animations: `animation-fill-mode: both` (or `forwards`), so `getAnimations()` still finds completed ones on backward seek.
 - Recompute custom text/position/style on every seek (earlier/repeated included). **Banned:** timers, randomness, cumulative simulation, document selector patches.
