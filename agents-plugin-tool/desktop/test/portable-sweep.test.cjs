@@ -86,6 +86,7 @@ function world(t, { outgoing = '1.0.0', incoming = '1.1.0' } = {}) {
       for (const rel of OLD) move(a.backup, target, rel);
       a.publish('failure.json', { reason: 'failed' });
     };
+    a.fail = () => a.publish('failure.json', { reason: 'failed' }); // before the first move
     a.launch = () => a.publish('launched.json');
     if (commit) {
       publish();
@@ -192,18 +193,19 @@ test('health is recorded while the helper lingers, and a later start removes the
   w.assertClean();
 });
 
+// The second pair is a canary that failed to return to an older stable.
+const LEAVING = [['1.0.0', '1.1.0', '1.1.0'], ['1.1.0-canary.2', '1.0.0', '1.0.0'], ['1.1.0-canary.2', '1.0.0', '0.9.0']];
+
 test('a failed update is reported on every start until its outgoing version is left for good', async t => {
-  // The second pair is a canary that failed to return to an older stable.
-  for (const [outgoing, incoming, left] of [['1.0.0', '1.1.0', '1.1.0'], ['1.1.0-canary.2', '1.0.0', '1.0.0'], ['1.1.0-canary.2', '1.0.0', '0.9.0']]) {
+  for (const [outgoing, incoming, left] of LEAVING) {
     const w = world(t, { outgoing, incoming }), a = await w.prepare();
-    a.swap();
-    a.undo();
+    a.fail();
     w.live.delete(HELPER);
     const expected = [{ reason: 'failed', nonce: a.nonce, outgoing, incoming, work: null, backup: null, log: a.log }];
     for (let start = 0; start < 2; start++) {
       await w.run(outgoing);
       assert.deepEqual(w.incidents, expected);
-      assert.ok(!fs.existsSync(a.work), 'staging is not needed once the old version is back');
+      assert.ok(!fs.existsSync(a.work), 'staging is not needed when no file was moved');
       assert.equal(fs.readFileSync(a.log, 'utf8'), 'recovery steps\r\n');
     }
     await w.run(left);
@@ -212,6 +214,140 @@ test('a failed update is reported on every start until its outgoing version is l
     await w.run(outgoing);
     assert.deepEqual(w.incidents, [], 'a discarded failure never comes back');
   }
+});
+
+test('a rolled back update keeps its work whole, also when only folders are left in its backup', async t => {
+  const shapes = {
+    folders: () => {},
+    empty: a => { fs.rmSync(a.backup, { recursive: true }); fs.mkdirSync(a.backup); },
+  };
+  for (const [label, arrange] of Object.entries(shapes)) {
+    for (const [outgoing, incoming, left] of LEAVING) {
+      const w = world(t, { outgoing, incoming }), a = await w.prepare();
+      a.swap();
+      a.undo();
+      arrange(a);
+      w.live.delete(HELPER);
+      const before = snapshot(w.root), work = snapshot(a.work);
+      for (let start = 0; start < 2; start++) {
+        await w.run(outgoing);
+        assert.deepEqual(w.incidents, [{ reason: 'failed', nonce: a.nonce, outgoing, incoming, work: a.work, backup: a.backup, log: a.log }], label);
+        assert.deepEqual(snapshot(w.root), before, label);
+      }
+      // Leaving discards the notice for good, but not the work, its log or its place.
+      for (const version of [left, left, outgoing]) {
+        w.logs.length = 0;
+        await w.run(version);
+        assert.deepEqual(w.incidents, [], `${label} ${version}`);
+        assert.deepEqual(snapshot(a.work), work, `${label} ${version}`);
+        assert.equal(fs.readFileSync(a.log, 'utf8'), 'recovery steps\r\n');
+        assert.ok(w.logs.some(line => line.includes(a.work) && line.includes(a.log)), `${label} ${version}: its place is logged`);
+      }
+      assert.ok(!fs.existsSync(path.join(a.records, 'attempt.json')));
+    }
+  }
+});
+
+test('a confirmed backup stays when a record that identifies it is missing or contradicts it', async t => {
+  const lose = name => a => fs.rmSync(path.join(a.work, name));
+  const cases = {
+    'no helper': lose('helper.json'),
+    'no commit': lose('commit.json'),
+    'no plan': lose('plan.json'),
+    'cancelled as well as committed': a => fs.writeFileSync(path.join(a.work, 'cancel.json'), JSON.stringify({ nonce: a.nonce })),
+    'a backup that is a link': a => {
+      fs.renameSync(a.backup, `${a.work}-moved`);
+      fs.symlinkSync(`${a.work}-moved`, a.backup, process.platform === 'win32' ? 'junction' : 'dir');
+    },
+  };
+  for (const [label, spoil] of Object.entries(cases)) {
+    const w = world(t), a = await w.updated();
+    a.publish('healthy.json');
+    spoil(a);
+    const before = snapshot(w.root);
+    for (const version of ['1.1.0', '1.0.0']) await (await w.run(version, a.nonce)).healthy();
+    assert.deepEqual(snapshot(w.root), before, label);
+    assert.ok(w.logs.some(line => line.includes(a.work)), `${label}: logged`);
+  }
+});
+
+test('a leftover health file is replaced only when this update wrote it', async t => {
+  const text = a => JSON.stringify(a.bound);
+  for (const [label, left] of Object.entries({ empty: () => '', torn: a => text(a).slice(0, 40), whole: text })) {
+    const w = world(t), a = await w.updated();
+    fs.writeFileSync(path.join(a.records, 'healthy.json.tmp'), left(a));
+    await (await w.run('1.1.0', a.nonce)).healthy();
+    w.assertClean(label);
+  }
+
+  const cases = {
+    'another file': (a, temp) => fs.writeFileSync(temp, 'mine'),
+    'a longer file': (a, temp) => fs.writeFileSync(temp, `${text(a)} `),
+    'a folder': (a, temp) => fs.mkdirSync(temp),
+    // Even one that would pass by its content.
+    'a link to a file': (a, temp, outside) => { fs.writeFileSync(outside, ''); fs.symlinkSync(outside, temp); },
+    'a link to nothing': (a, temp, outside) => fs.symlinkSync(outside, temp),
+  };
+  for (const [label, arrange] of Object.entries(cases)) {
+    const w = world(t), a = await w.updated(), temp = path.join(a.records, 'healthy.json.tmp');
+    const outside = path.join(w.root, 'outside');
+    try { arrange(a, temp, outside); } catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') continue; // file links need a privilege there
+      throw error;
+    }
+    const kind = fs.lstatSync(temp), found = fs.existsSync(outside), before = snapshot(a.work);
+    await (await w.run('1.1.0', a.nonce)).healthy();
+    assert.deepEqual(snapshot(a.work), before, `${label}: the backup stays`);
+    assert.equal(fs.lstatSync(temp).ino, kind.ino, label);
+    assert.equal(fs.lstatSync(temp).size, kind.size, label);
+    assert.equal(fs.existsSync(outside), found, `${label}: nothing is created through it`);
+    if (found) assert.equal(fs.readFileSync(outside, 'utf8'), '', label);
+    assert.ok(!fs.existsSync(path.join(a.records, 'healthy.json')), label);
+    assert.ok(w.logs.some(line => line.includes(temp)), `${label}: logged`);
+
+    // Nor is it deleted with the records of an update confirmed before.
+    a.publish('healthy.json');
+    await w.run('1.1.0');
+    assert.ok(!fs.existsSync(a.work), label);
+    assert.equal(fs.lstatSync(temp).ino, kind.ino, label);
+  }
+});
+
+test('attempts are read one after another, and the one that started this process does not wait', async t => {
+  const w = world(t), failed = [];
+  for (let count = 0; count < 4; count++) {
+    const a = await w.prepare();
+    a.fail();
+    failed.push(a);
+  }
+  const own = await w.updated();
+  let active = 0, most = 0, open;
+  const gate = new Promise(resolve => { open = resolve; });
+  const readFile = async (file, ...args) => {
+    if (String(file).includes(own.nonce)) return fs.promises.readFile(file, ...args);
+    most = Math.max(most, ++active);
+    try { await gate; return await fs.promises.readFile(file, ...args); } finally { active--; }
+  };
+  const gated = { fs: { ...fs, promises: { ...fs.promises, readFile } } };
+  const updated = w.start('1.1.0', own.nonce, gated);
+  await updated.healthy();
+  assert.ok(!fs.existsSync(own.work) && !fs.existsSync(own.records), 'confirmed and cleaned while the others are held');
+  assert.ok(failed.every(a => fs.existsSync(a.work)));
+  open();
+  await updated.started;
+  assert.equal(most, 1);
+  w.assertClean();
+
+  const many = world(t), nonces = [];
+  for (let count = 0; count < 4; count++) {
+    const a = await many.prepare();
+    a.fail();
+    nonces.push(a.nonce);
+  }
+  many.live.delete(HELPER);
+  await many.run('1.0.0', undefined, gated);
+  assert.equal(most, 1);
+  assert.deepEqual(many.incidents.map(value => value.nonce).sort(), nonces.sort(), 'each is reported once');
 });
 
 test('failure.json wins over launched.json and is told before the helper has ended', async t => {
@@ -226,7 +362,7 @@ test('failure.json wins over launched.json and is told before the helper has end
   };
   await w.run('1.0.0');
   assert.equal(w.incidents.length, 1);
-  assert.ok(!fs.existsSync(a.work));
+  assert.ok(fs.existsSync(at(a.staged, EXE)), 'the folder holds a backup');
 });
 
 test('a failure that still has files in its backup keeps everything and names the folder', async t => {
@@ -423,13 +559,15 @@ test('a reused process id is told apart with a bounded number of probes', async 
 test('a cleanup cut short anywhere is finished by the next start without a false notice', async t => {
   const scenarios = {
     confirmed: { version: '1.1.0', arrange: a => a.publish('healthy.json') },
-    discarded: { version: '1.1.0', arrange: a => a.undo() },
+    discarded: { version: '1.1.0', make: async w => { const a = await w.prepare(); w.live.delete(HELPER); return a; }, arrange: a => a.fail() },
+    'rolled back': { version: '1.1.0', arrange: a => a.undo(), kept: true },
   };
-  for (const [label, { version, arrange }] of Object.entries(scenarios)) {
+  for (const [label, { version, make = w => w.updated(), arrange, kept }] of Object.entries(scenarios)) {
     let cuts = 0;
     for (let cut = true; cut; cuts++) {
-      const w = world(t), a = await w.updated();
+      const w = world(t), a = await make(w);
       arrange(a);
+      const work = snapshot(a.work);
       cut = false;
       let left = cuts;
       const limited = Object.fromEntries(['unlink', 'rmdir', 'rename'].map(name => [name, async (...args) => {
@@ -441,9 +579,10 @@ test('a cleanup cut short anywhere is finished by the next start without a false
       // The version the failure was about must not see it once discarding began.
       await w.run(version);
       assert.deepEqual(w.incidents, [], `${label} ${cuts}`);
-      w.assertClean(`${label} ${cuts}`);
+      if (kept) assert.deepEqual(snapshot(a.work), work, `${label} ${cuts}`);
+      else w.assertClean(`${label} ${cuts}`);
     }
-    assert.ok(cuts > 10, `${label}: ${cuts} steps were cut`);
+    assert.ok(cuts > (kept ? 1 : 10), `${label}: ${cuts} steps were cut`);
   }
 });
 
@@ -470,8 +609,7 @@ test('other platforms, executables and unknown versions touch nothing, and callb
     assert.deepEqual(snapshot(w.root), before);
   }
   const failed = world(t), b = await failed.prepare();
-  b.swap();
-  b.undo();
+  b.fail();
   failed.live.delete(HELPER);
   const boom = () => { throw new Error('boom'); };
   await failed.run('1.0.0', undefined, { onIncident: boom, log: boom });

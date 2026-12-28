@@ -6,8 +6,10 @@
 // recover.cmd that the backup may be gone.
 //
 // Only files the attempt itself lists are deleted, only after its exact helper
-// has ended, and a backup only after healthy.json. Anything unknown, malformed,
-// contradictory or bound to another install stays as it is.
+// has ended. A work directory holding previous/, even an empty one, stays whole
+// unless healthy.json exists and every record that identifies it is there and
+// agrees. Anything unknown, malformed, contradictory or bound to another
+// install stays as it is.
 const nodeFs = require('node:fs');
 const path = require('node:path');
 const { WINDOWS_EXE } = require('./identity.cjs');
@@ -26,7 +28,8 @@ const MAX_PROBES = 4;
 // In deletion order: what identifies an attempt goes last.
 const WORK_FILES = ['recover.cmd', 'swap.ps1', 'ready.json', 'cancel.json.tmp', 'commit.json.tmp', 'cancel.json',
   'commit.json', 'helper.json', 'plan.json', 'attempt.json'];
-const RECORD_FILES = ['failure.json', 'launched.json', 'healthy.json.tmp', 'healthy.json', 'helper.log', 'attempt.json.tmp'];
+const HEALTHY_TEMP = 'healthy.json.tmp';
+const RECORD_FILES = ['failure.json', 'launched.json', HEALTHY_TEMP, 'healthy.json', 'helper.log', 'attempt.json.tmp'];
 const WORK_TEMP = /^(?:helper|ready)\.json\.\d{1,10}\.tmp$/;
 const RECORD_TEMP = /^(?:launched|failure)\.json\.\d{1,10}\.tmp$/;
 
@@ -51,7 +54,7 @@ function parentsOf(files) {
 //               reason  'failed': the previous version was put back;
 //                       'interrupted': it was not, or nobody knows
 //               work    the kept folder holding recover.cmd, or null
-//               backup  the previous version's files in it, or null
+//               backup  the previous version's folder in it, or null
 //               log     the helper's log; recovery steps are at its top
 //               At most once per attempt and start. There is nothing to
 //               acknowledge: it repeats on each start until the outgoing
@@ -66,7 +69,7 @@ function startPortableMaintenance({ execPath, userData, version, nonce, onIncide
   const fsp = fs.promises;
   const p = execPath.includes('\\') ? path.win32 : path;
   const reported = new Set(), noted = new Set(), queues = new Map();
-  let target = null, stopped = false, confirmed = false, probes = 0;
+  let target = null, stopped = false, confirmed = false, probes = 0, others = Promise.resolve();
 
   const report = message => { try { log(`Portable update: ${message}`); } catch {} };
   const note = (id, message) => { if (!noted.has(id + message)) { noted.add(id + message); report(`${id}: ${message}`); } };
@@ -102,7 +105,8 @@ function startPortableMaintenance({ execPath, userData, version, nonce, onIncide
     const inWork = name => load(paths.work, work, name), inRecords = name => load(paths.records, records, name);
 
     const recorded = await inRecords('attempt.json');
-    const draft = recorded ? null : await inRecords('attempt.json.tmp');
+    const draft = await inRecords('attempt.json.tmp');
+    if (recorded && draft && recorded.text !== draft.text) refuse('its two records differ');
     const copy = await inWork('attempt.json'), plan = await inWork('plan.json'), helper = await inWork('helper.json');
     const record = recorded || draft;
     if (record && copy && record.text !== copy.text) refuse('its two records differ');
@@ -135,18 +139,22 @@ function startPortableMaintenance({ execPath, userData, version, nonce, onIncide
       return true;
     };
     check(helper, 'helper.json', [], { nonce: id, pid: bound.pid, created: bound.created });
-    check(await inWork('cancel.json'), 'cancel.json', [], { nonce: id });
+    const cancelled = check(await inWork('cancel.json'), 'cancel.json', [], { nonce: id });
+    const committed = check(await inWork('commit.json'), 'commit.json');
     check(await inWork('ready.json'), 'ready.json', ['holders', 'problem']);
     const failure = await inRecords('failure.json');
     if (check(failure, 'failure.json', ['reason']) && failure.value.reason !== 'failed') refuse('unknown failure reason');
+    const previous = !!work?.has('previous');
     return {
-      id, paths, bound, oldFiles, newFiles, work: !!work, recorded: !!recorded, failure: !!failure,
-      committed: check(await inWork('commit.json'), 'commit.json'),
+      id, paths, bound, oldFiles, newFiles, work: !!work, recorded: !!recorded, failure: !!failure, committed, previous,
+      // The journal is not asked for: a cleanup deletes it first, and must be
+      // able to continue without it. These records go only after the backup.
+      proven: previous && !!copy && !!plan && !!helper && committed && !cancelled &&
+        (await fsp.lstat(paths.backup)).isDirectory(),
       launched: check(await inRecords('launched.json'), 'launched.json'),
       healthy: check(await inRecords('healthy.json'), 'healthy.json'),
       // The helper creates these before it moves the first file.
-      moved: !!work && (work.has('journal.jsonl') || work.has('previous')),
-      previous: !!work?.has('previous'),
+      moved: !!work && (work.has('journal.jsonl') || previous),
     };
   }
 
@@ -186,14 +194,6 @@ function startPortableMaintenance({ execPath, userData, version, nonce, onIncide
     return empty;
   }
 
-  // Whether a directory tree holds anything besides directories.
-  async function holdsFiles(dir) {
-    for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
-      if (!entry.isDirectory() || await holdsFiles(p.join(dir, entry.name))) return true;
-    }
-    return false;
-  }
-
   // Deletes the known files of one flat directory, unless it holds others.
   async function clear(dir, order, temp) {
     const names = await list(dir);
@@ -208,27 +208,56 @@ function startPortableMaintenance({ execPath, userData, version, nonce, onIncide
     return true;
   }
 
-  // True when the work directory is gone. The backup's files go only when
-  // `confirmed`; otherwise only its empty directories do.
-  async function removeWork(a, backupConfirmed) {
+  // True when the work directory is gone. All of it stays while it holds a
+  // backup that may still be needed.
+  async function removeWork(a) {
     if (!a.work) return true;
+    if (a.previous && !(a.recorded && a.launched && a.healthy && !a.failure && a.proven)) {
+      note(a.id, `kept ${a.paths.work}, which has a folder for ${a.bound.outgoing}; recovery steps are in ${a.paths.log}`);
+      return false;
+    }
     // Windows refuses this while the helper or recover.cmd has it open.
     try { await fsp.unlink(p.join(a.paths.work, 'journal.jsonl')); } catch (error) { if (!missing(error)) throw error; }
     const staged = a.newFiles.map(file => `Werkschaft/${file}`);
     const cleared = [
       await prune(p.dirname(a.paths.staged), new Set(staged), parentsOf(staged)),
-      await prune(a.paths.backup, new Set(backupConfirmed ? a.oldFiles : []), parentsOf(a.oldFiles)),
+      !a.previous || await prune(a.paths.backup, new Set(a.oldFiles), parentsOf(a.oldFiles)),
     ].every(Boolean) && await clear(a.paths.work, WORK_FILES, WORK_TEMP);
     if (!cleared && !stopped) note(a.id, `some files stay in ${a.paths.work}`);
     return cleared;
   }
 
-  // Renaming first ends the attempt in one step: a cleanup cut short after it
-  // can never look like an interrupted or failed update again.
-  async function removeRecords(a) {
+  // Ends the attempt in one step: from here on it can never look like an
+  // interrupted or failed update again, however little of it is deleted.
+  async function discard(a) {
+    if (!a.recorded) return;
     const file = p.join(a.paths.records, 'attempt.json');
-    if (a.recorded) await fsp.rename(file, `${file}.tmp`);
-    await clear(a.paths.records, RECORD_FILES, RECORD_TEMP);
+    await fsp.rename(file, `${file}.tmp`);
+    a.recorded = false;
+  }
+
+  // Only once the work directory is gone: recover.cmd needs these files, and
+  // the recovery steps are in helper.log.
+  async function removeRecords(a) {
+    await discard(a);
+    const foreign = await tempState(a) === 'foreign';
+    const cleared = await clear(a.paths.records, RECORD_FILES.filter(name => !foreign || name !== HEALTHY_TEMP), RECORD_TEMP);
+    if (!cleared && !stopped) note(a.id, `some files stay in ${a.paths.records}`);
+  }
+
+  // 'own' is what a confirm() that was cut short left behind: a plain file
+  // holding the beginning of exactly what it writes.
+  async function tempState(a) {
+    const file = p.join(a.paths.records, HEALTHY_TEMP), text = Buffer.from(JSON.stringify(a.bound));
+    try {
+      const stat = await fsp.lstat(file);
+      if (!stat.isFile() || stat.size > text.length) return 'foreign';
+      const found = await fsp.readFile(file);
+      return text.subarray(0, found.length).equals(found) ? 'own' : 'foreign';
+    } catch (error) {
+      if (missing(error)) return 'absent';
+      throw error;
+    }
   }
 
   // --- deciding ---
@@ -252,55 +281,73 @@ function startPortableMaintenance({ execPath, userData, version, nonce, onIncide
   }
 
   async function confirm(a) {
-    const file = p.join(a.paths.records, 'healthy.json');
-    const handle = await fsp.open(`${file}.tmp`, 'w');
+    const temp = p.join(a.paths.records, HEALTHY_TEMP), found = await tempState(a);
+    // Looked at first, because on Windows even an exclusive create goes through
+    // a link whose target does not exist.
+    if (found === 'foreign') throw new Error(`cannot confirm it: ${temp} is not its own`);
+    if (found === 'own') await fsp.unlink(temp);
+    const handle = await fsp.open(temp, 'wx');
     try { await handle.writeFile(JSON.stringify(a.bound), 'utf8'); await handle.sync(); } finally { await handle.close(); }
-    await fsp.rename(`${file}.tmp`, file);
+    await fsp.rename(temp, p.join(a.paths.records, 'healthy.json'));
+    a.healthy = true;
     note(a.id, `${a.bound.incoming} started normally`);
+  }
+
+  // Reads one attempt and does all that can be done about it now. Resolves to
+  // its helper's identity when that has to end first, else to nothing.
+  async function step(id, gone) {
+    if (stopped) return;
+    const a = await inspect(id);
+    if (!a || stopped) return;
+    const outgoingRuns = a.bound.outgoing === version;
+    // The helper starts the previous version last, so this can be told now.
+    if (a.recorded && a.failure && outgoingRuns) incident(a, 'failed', a.previous);
+
+    if (a.recorded && a.launched && !a.failure && !a.healthy && a.work) {
+      // Not written before launched.json: until then the helper may still
+      // roll back, and recover.cmd must keep working if that fails.
+      if (!confirmed || id !== nonce || a.bound.incoming !== version) {
+        return note(id, `${a.bound.outgoing} is kept in ${a.paths.backup} until ${a.bound.incoming} has started normally; recovery steps are in ${a.paths.log}`);
+      }
+      await confirm(a);
+    }
+    if (!gone) return a.bound;
+
+    if (!a.recorded) {
+      // With failure.json it is a discarded failure, not a lost record.
+      if (a.work && !a.failure && (a.committed || a.moved)) return note(id, `kept ${a.paths.work}: its record is missing`);
+      if (await removeWork(a)) await removeRecords(a);
+    } else if (a.failure) {
+      // First, so that nothing kept or in use can bring the notice back.
+      if (!outgoingRuns) await discard(a);
+      if (await removeWork(a) && !outgoingRuns) await removeRecords(a);
+    } else if (a.launched) {
+      if (await removeWork(a)) await removeRecords(a);
+    } else if (a.moved) {
+      incident(a, 'interrupted', true);
+    } else {
+      // It ended before the first move, so there is nothing to recover.
+      if (outgoingRuns) incident(a, 'interrupted', false);
+      if (await removeWork(a) && !outgoingRuns) await removeRecords(a);
+    }
+  }
+
+  // An attempt's records can be large, so attempts are read and cleaned one
+  // after another. Only the one that started this process never waits for them.
+  function inTurn(id, run) {
+    if (id === nonce) return run();
+    const result = others.then(run);
+    others = result.catch(() => {});
+    return result;
   }
 
   async function settle(id) {
     for (let gone = false; !stopped;) {
-      let a = await inspect(id);
-      if (!a || stopped) return;
-      const outgoingRuns = a.bound.outgoing === version;
-      const holds = a.failure && a.previous && await holdsFiles(a.paths.backup);
-      // The helper starts the previous version last, so this can be told now.
-      if (a.recorded && a.failure && outgoingRuns) incident(a, 'failed', holds);
-
-      if (a.recorded && a.launched && !a.failure && !a.healthy && a.work) {
-        // Not written before launched.json: until then the helper may still
-        // roll back, and recover.cmd must keep working if that fails.
-        if (!confirmed || id !== nonce || a.bound.incoming !== version) {
-          note(id, `${a.bound.outgoing} is kept in ${a.paths.backup} until ${a.bound.incoming} has started normally; recovery steps are in ${a.paths.log}`);
-          return;
-        }
-        await confirm(a);
-        a = { ...a, healthy: true };
-      }
-
-      if (!gone) {
-        gone = await helperGone(a.bound);
-        if (!gone) return note(id, 'its helper may still be running');
-        continue; // read again what the helper wrote last
-      }
-
-      if (!a.recorded) {
-        if (a.work && (a.committed || a.moved)) return note(id, `kept ${a.paths.work}: its record is missing`);
-        if (await removeWork(a, false)) await removeRecords(a);
-      } else if (a.failure) {
-        if (!holds) await removeWork(a, false);
-        if (!outgoingRuns) await removeRecords(a);
-      } else if (a.launched) {
-        if (await removeWork(a, a.healthy)) await removeRecords(a);
-      } else if (a.moved) {
-        incident(a, 'interrupted', true);
-      } else {
-        // It ended before the first move, so there is nothing to recover.
-        if (outgoingRuns) incident(a, 'interrupted', false);
-        if (await removeWork(a, false) && !outgoingRuns) await removeRecords(a);
-      }
-      return;
+      const helper = await inTurn(id, () => step(id, gone));
+      if (!helper) return;
+      // Waits outside its turn; the next step reads what the helper wrote last.
+      gone = await helperGone(helper);
+      if (!gone) return note(id, 'its helper may still be running');
     }
   }
 
