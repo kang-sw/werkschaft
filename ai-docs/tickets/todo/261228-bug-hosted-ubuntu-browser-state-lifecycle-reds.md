@@ -19,9 +19,9 @@ Two additional state/lifecycle rows from the same run already have an existing o
 - `TestPhase1ProgressiveLookBrowser` (`wsdashboard`, stream/warm-swap state): final shell rail marker never reaches `'rail burst 7'` within `30s`; board burst already `7`/rendered, pending `0` (`internal/wsdashboard/testdata/phase1-progressive-look.browser.cjs:169`).
 - `TestEphemeralAuditBrowser` (`wsdashboard`, navigation/warm-swap state): `page.goBack()` never restores root `data-rid='livesession'` within `30s`; precise navigation cause unknown (`internal/wsdashboard/testdata/ephemeral-audit.browser.cjs:484`).
 
-Note on earlier tally: the provisional summary line read `geometry/pointer 13; state/lifecycle 5; timeout/kill 3`, but row-by-row grouping of the 21 unlisted failures is 12 geometry/pointer (`261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds`), 6 state/lifecycle (4 owned here + 2 in `261227-research-browser-red-leftovers`), and 3 timeout/kill (2 in `261228-bug-hosted-ubuntu-browser-slow-hang-reds` + 1 excluded `TestTrackerDockingBrowser`).
+The 21 observed final failures (some are kills) break down as 12 geometry/pointer (`261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds`), 6 state/lifecycle (4 owned here + 2 in `261227-research-browser-red-leftovers`), and 3 timeout/kill (2 in `261228-bug-hosted-ubuntu-browser-slow-hang-reds` + 1 excluded `TestTrackerDockingBrowser`).
 
-Partial legs from the same run are distinct coverage failures and are not counted as part of the 21 proven assertion failures: `dash0` missing 21 (`OverlayBroker` active), `dash4` missing 6 (`VoiceChunked` active), and `dash13` missing 1 (`HarnessInstructionsUI` active).
+Partial legs from the same run are distinct coverage failures and are not counted as part of the 21 observed final failures (some are kills): `dash0` missing 21 (`OverlayBroker` active), `dash4` missing 6 (`VoiceChunked` active), and `dash13` missing 1 (`HarnessInstructionsUI` active).
 
 | Test | Package | Cluster | Observed mechanism / cause boundary | Evidence |
 |---|---|---|---|---|
@@ -43,7 +43,7 @@ Partial legs from the same run are distinct coverage failures and are not counte
 - Keep existing test assertions unchanged.
 - Remove each test's corresponding entry from `agents-plugin-tool/scripts/browser-allow-list.txt` only after both an isolated run and a same-host full shard PASS for that test; report the warnings total on completion.
 - Do not run tests, builds, or browsers on the Home Mac; execute verification on hosted Ubuntu CI or an authorized remote Linux lane.
-- Keep `261226-feat-browser-playwright-sweep-lane-and-skip-visibility` read-only. This `todo/` ticket needs no `ready/` promotion or Sage review while untriggered.
+- This `todo/` ticket needs no `ready/` promotion or Sage review while untriggered.
 
 ## Phases
 

@@ -454,11 +454,11 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   - **Matrix, cap, and budgets:** 20 Ubuntu legs (`ubuntu-24.04`,
     `fail-fast: false`): `wsdashboard 0 15`..`14 15`, `wswhiteboard 0 2`..`1 2`,
     `ws-mcp`, `mcp`, and `wsagent`. Initial `max-parallel: 4` (leaves 16 of 20
-    hosted concurrent slots for regular CI) is subject to calibration from
-    measured runs. Each leg checks out `needs.prep.outputs.checkout_sha`
+    hosted concurrent slots for regular CI) remains provisional; calibration is
+    pending standalone run `52207779806`. Each leg checks out `needs.prep.outputs.checkout_sha`
     (`fetch-depth: 0` for `ws-mcp`, `1` otherwise), passes
     `needs.prep.outputs.run_started_at` and `needs.prep.outputs.retry_deadline`
-    to `ci_retry.py deadline --job-minutes 24` (a leg starting past the cutoff
+    to `ci_retry.py deadline --job-minutes 35` (a leg starting past the cutoff
     gets its first attempt only), downloads
     `ws-mcp-browser-ci-generated-assets` without rebuilding the frontend,
     installs Playwright `1.65.2` with full Chromium (`install --with-deps
@@ -466,15 +466,16 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
     it only on `strategy.job-index == 0` when `cache-hit != 'true'`. Dashboard
     legs (`startsWith(matrix.args, 'wsdashboard ')`) run `npm ci --prefix
     frontend --no-audit --no-fund` for `esbuild`. Each leg runs `bash
-    scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 14m` with
+    scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 24m` with
     `scripts/browser-allow-list.txt`, setting `WS_ALLOW_PLAYWRIGHT_SKIP: "0"`
     explicitly (the `browser` lane also forces `0`, so missing Playwright fails
     loud), `WS_REQUIRE_FRONTEND_BUILD: "1"`, `CI_TEST_SHARD_PREPARED_ASSETS: "1"`,
     `WS_TEST_EMBEDDED_PACKAGES: "1"`, `GOTRACEBACK: all`, and
-    `WS_SHARD_DEADLINE_SEC: "960"`. Hosted budgets are separate from local
-    settings: `24m` job timeout, `8m` install timeout, `21m` `Run tests` step
-    timeout, and `WS_SHARD_DEADLINE_SEC: "960"`; listed tests run inside that
-    `21m` step and `24m` job cap. Logs (`ci-retry-logs/*.log` and
+    `WS_SHARD_DEADLINE_SEC: "1500"` (Go `-timeout 24m` = `1440s` plus the `60s`
+    watchdog fits `1500s`). Hosted budgets are separate from local
+    settings: `35m` job timeout, `8m` install timeout, `30m` `Run tests` step
+    timeout, and `WS_SHARD_DEADLINE_SEC: "1500"`; listed tests run inside that
+    `30m` step and `35m` job cap. Logs (`ci-retry-logs/*.log` and
     `ci-shard-logs/*.log`) upload on every outcome as
     `ws-mcp-ci-browser-${{ strategy.job-index }}` with 7-day retention. The four
     regular Go jobs in `ws-mcp-ci.yml` (`test`, `lite`, `long-ubuntu`,
@@ -570,7 +571,7 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
   past the cutoff get one attempt only). Without input (PR/tag triggers) the
   cutoff derives from the originating run start. A supplied value can only
   shorten. Go shards
-  also obey `WS_SHARD_DEADLINE_SEC` (`840` ordinary CI, `960` hosted `browser`,
+  also obey `WS_SHARD_DEADLINE_SEC` (`840` ordinary CI, `1500` hosted `browser`,
   `1320` `long`, `2400` review sweep) and the batch
   watchdog; earliest bound wins. Desktop (40m) and Tauri (50m) keep outer
   timeouts but retry only within the 30-minute window. The first attempt is not

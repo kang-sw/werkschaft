@@ -17,9 +17,9 @@ This ticket owns the 2 slow/hang rows below. Source paths are relative to `agent
 
 **Strict exclusion:** `TestTrackerDockingBrowser` (`internal/wsdashboard/tracker_docking_browser_test.go:27-32`) was killed `0.56s` into the test with no JS output immediately after the preceding long `TestSceneryPickerBrowser` run against the `leg4` `840s` batch deadline. That matches a nearly expired batch deadline with no independent Tracker assertion, so `TestTrackerDockingBrowser` is strictly excluded from this ticket and from `agents-plugin-tool/scripts/browser-allow-list.txt`; it must be reverified unlisted once the preceding test no longer exhausts the batch deadline.
 
-Note on earlier tally: the provisional summary line read `geometry/pointer 13; state/lifecycle 5; timeout/kill 3`, but row-by-row grouping of the 21 unlisted failures is 12 geometry/pointer (`261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds`), 6 state/lifecycle (4 new in `261228-bug-hosted-ubuntu-browser-state-lifecycle-reds` + 2 existing in `261227-research-browser-red-leftovers`), and 3 timeout/kill (2 owned here + 1 excluded `TestTrackerDockingBrowser`).
+The 21 observed final failures (some are kills) break down as 12 geometry/pointer (`261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds`), 6 state/lifecycle (4 new in `261228-bug-hosted-ubuntu-browser-state-lifecycle-reds` + 2 existing in `261227-research-browser-red-leftovers`), and 3 timeout/kill (2 owned here + 1 excluded `TestTrackerDockingBrowser`).
 
-Partial legs from the same run are distinct coverage failures and are not counted as part of the 21 proven assertion failures: `dash0` missing 21 (`OverlayBroker` active), `dash4` missing 6 (`VoiceChunked` active), and `dash13` missing 1 (`HarnessInstructionsUI` active).
+Partial legs from the same run are distinct coverage failures and are not counted as part of the 21 observed final failures (some are kills): `dash0` missing 21 (`OverlayBroker` active), `dash4` missing 6 (`VoiceChunked` active), and `dash13` missing 1 (`HarnessInstructionsUI` active).
 
 | Test | Package | Cluster | Observed mechanism / cause boundary | Evidence |
 |---|---|---|---|---|
@@ -39,7 +39,7 @@ Partial legs from the same run are distinct coverage failures and are not counte
 - Keep existing test assertions unchanged; do not mask hangs by raising batch or command deadlines blindly.
 - Remove each test's corresponding entry from `agents-plugin-tool/scripts/browser-allow-list.txt` only after both an isolated run and a same-host full shard PASS for that test; report the warnings total on completion. After `TestSceneryPickerBrowser` finishes within budget, reverify `TestTrackerDockingBrowser` unlisted on the full `leg4` shard.
 - Do not run tests, builds, or browsers on the Home Mac; execute verification on hosted Ubuntu CI or an authorized remote Linux lane.
-- Keep `261226-feat-browser-playwright-sweep-lane-and-skip-visibility` read-only. This `todo/` ticket needs no `ready/` promotion or Sage review while untriggered.
+- This `todo/` ticket needs no `ready/` promotion or Sage review while untriggered.
 
 ## Phases
 

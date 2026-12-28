@@ -15,11 +15,11 @@ Hosted Ubuntu browser run [`52199861274`](https://github.com/kang-sw/werkschaft/
 
 This ticket owns the 12 geometry and pointer rows from that run. Source paths below are relative to `agents-plugin-tool/`; fixture paths are under `internal/wsdashboard/testdata/` unless `internal/wswhiteboard/testdata/` is stated.
 
-Note on earlier tally: the provisional summary line read `geometry/pointer 13; state/lifecycle 5; timeout/kill 3`, but row-by-row grouping of the 21 unlisted failures is 12 geometry/pointer (this ticket), 6 state/lifecycle (4 new in `261228-bug-hosted-ubuntu-browser-state-lifecycle-reds` + 2 existing in `261227-research-browser-red-leftovers`), and 3 timeout/kill (2 in `261228-bug-hosted-ubuntu-browser-slow-hang-reds` + 1 excluded `TestTrackerDockingBrowser`).
+The 21 observed final failures (some are kills) break down as 12 geometry/pointer (this ticket), 6 state/lifecycle (4 new in `261228-bug-hosted-ubuntu-browser-state-lifecycle-reds` + 2 existing in `261227-research-browser-red-leftovers`), and 3 timeout/kill (2 in `261228-bug-hosted-ubuntu-browser-slow-hang-reds` + 1 excluded `TestTrackerDockingBrowser`).
 
 Correction to earlier narrative: `TestGalleryLaunchBrowser` is not allow-listed in `agents-plugin-tool/scripts/browser-allow-list.txt`; only `TestGalleryBrowser` and `TestGalleryViewStateBrowser` are listed there, so the 21-unlisted count is accurate.
 
-Partial legs from the same run are distinct coverage failures and are not counted as part of the 21 proven assertion failures: `dash0` missing 21 (`OverlayBroker` active), `dash4` missing 6 (`VoiceChunked` active), and `dash13` missing 1 (`HarnessInstructionsUI` active).
+Partial legs from the same run are distinct coverage failures and are not counted as part of the 21 observed final failures (some are kills): `dash0` missing 21 (`OverlayBroker` active), `dash4` missing 6 (`VoiceChunked` active), and `dash13` missing 1 (`HarnessInstructionsUI` active).
 
 | Test | Package | Cluster | Observed mechanism / cause boundary | Evidence |
 |---|---|---|---|---|
@@ -49,7 +49,7 @@ Partial legs from the same run are distinct coverage failures and are not counte
 - Keep existing test assertions unchanged; diagnose whether Ubuntu font metrics, viewport/container sizing, CSS rules, or pointer hit-testing cause each failure.
 - Remove each test's corresponding entry from `agents-plugin-tool/scripts/browser-allow-list.txt` only after both an isolated run and a same-host full shard PASS for that test; report the warnings total on completion.
 - Do not run tests, builds, or browsers on the Home Mac; execute verification on hosted Ubuntu CI or an authorized remote Linux lane.
-- Keep `261226-feat-browser-playwright-sweep-lane-and-skip-visibility` read-only. This `todo/` ticket needs no `ready/` promotion or Sage review while untriggered.
+- This `todo/` ticket needs no `ready/` promotion or Sage review while untriggered.
 
 ## Phases
 
