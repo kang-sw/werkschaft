@@ -3,7 +3,7 @@
   "use strict";
 
   function create({
-    el, button, append, svgIcon, request, showTiers, onChange, endpointSpec,
+    el, button, append, svgIcon, request, showTiers, selectSection, search, onChange, endpointSpec,
     openVoice, isVoiceOpenRouterShared, onStatusChange, onConfigSnapshot, onBinaryChange
   }) {
     const shared = window.WsSettingsAccountShared;
@@ -47,6 +47,54 @@
 
     let harnessGroup, runtimeGroup, pirpcGroup;
 
+    // Account shares its status and endpoints with other sections. Read slot
+    // metadata only while its own panel is mounted, once per open or change.
+    let watchingLinks = false, destroyed = false, linkGeneration = 0;
+    async function refreshLinks(event) {
+      if (!watchingLinks || !panel.isConnected || !nav.status?.loopback_peer) return;
+      const detail = event?.detail;
+      if (detail?.action === "rejected" || (detail?.slot && detail.slot.linked_provider !== "openrouter")) return;
+      const gen = ++linkGeneration;
+      runtimeGroup.setCurlLink(null);
+      let view;
+      try {
+        view = await request("/api/http-auth/slots");
+      } catch (_) {
+        return;
+      }
+      if (gen !== linkGeneration || !panel.isConnected ||
+          typeof view?.linked_key_configured !== "boolean" || !Array.isArray(view.slots)) return;
+      runtimeGroup.setCurlLink({
+        linked: view.slots.some(slot => slot?.linked_provider === "openrouter"),
+        configured: view.linked_key_configured
+      });
+    }
+
+    function watchLinks() {
+      if (destroyed || nav.error || !nav.status?.loopback_peer || !panel.isConnected) {
+        stopWatchingLinks();
+        return;
+      }
+      if (watchingLinks || !selectSection || typeof window.openHTTPAuthRegistration !== "function") return;
+      watchingLinks = true;
+      window.addEventListener("ws:http-auth-changed", refreshLinks);
+      search?.addEventListener("input", onSearch);
+      refreshLinks();
+    }
+
+    function onSearch() {
+      if (search.value.trim()) stopWatchingLinks();
+    }
+
+    function stopWatchingLinks() {
+      if (!watchingLinks) return;
+      watchingLinks = false;
+      linkGeneration++;
+      window.removeEventListener("ws:http-auth-changed", refreshLinks);
+      search?.removeEventListener("input", onSearch);
+      runtimeGroup.setCurlLink(null);
+    }
+
     function loadGlobalSnapshot(force) {
       force = !!force;
       if (!force && globalSnapshot) return Promise.resolve(globalSnapshot);
@@ -76,6 +124,7 @@
       nav.error = false;
       harnessGroup.applyStatus(before, result);
       runtimeGroup.applyStatus(before, result);
+      watchLinks();
       if (pirpcGroup) pirpcGroup.applyStatus(before, result);
       if (typeof onStatusChange === "function" &&
           (JSON.stringify(before?.voice_keys) !== JSON.stringify(result.voice_keys) ||
@@ -117,6 +166,7 @@
         nav.error = true;
       }).finally(() => {
         statusLoad = null;
+        watchLinks();
         providerNotice.replaceChildren();
         providerNotice.hidden = !nav.error;
         if (nav.error) {
@@ -155,7 +205,7 @@
       endpointKey: shared.endpointKey,
       accountRequest: shared.accountRequest,
       pending: shared.pending,
-      showTiers, openVoice, isVoiceOpenRouterShared, onStatusChange,
+      showTiers, openVoice, isVoiceOpenRouterShared, onStatusChange, selectSection, refreshLinks,
       applyExternalStatus, refreshStatus, loadEndpoints, onChange
     };
 
@@ -177,7 +227,10 @@
       attention,
       providerIssue,
       refreshStatus,
-      ensureEndpoints(force) { if (force || !nav.isLoaded) loadEndpoints(force); },
+      ensureEndpoints(force) {
+        watchLinks();
+        if (force || !nav.isLoaded) loadEndpoints(force);
+      },
       syncVoiceState() { runtimeGroup.updateOpenRouter(); },
       voiceDeps() {
         return {
@@ -195,6 +248,7 @@
         };
       },
       closeEditors() {
+        stopWatchingLinks();
         harnessGroup.closeEditors();
         runtimeGroup.closeEditors();
         if (pirpcGroup) pirpcGroup.closeEditors();
@@ -211,6 +265,8 @@
         runtimeGroup.focus(provider);
       },
       destroy() {
+        destroyed = true;
+        stopWatchingLinks();
         harnessGroup.destroy();
         runtimeGroup.destroy();
         if (pirpcGroup) pirpcGroup.destroy();
