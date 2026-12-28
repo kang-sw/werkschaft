@@ -679,7 +679,14 @@
       "registered_at": "2026-12-27T10:00:45Z"
     },
     "261228-bug-code-symbols-usage-anchors-truncation-dedup-and-cpp-spans": {
-      "registered_at": "2026-12-28T02:21:57Z"
+      "registered_at": "2026-12-28T02:21:57Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T05:07:38Z"
+      }
     },
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
       "registered_at": "2026-12-28T02:21:21Z"
