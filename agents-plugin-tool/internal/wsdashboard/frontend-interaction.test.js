@@ -5,12 +5,14 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 const wb = __dirname + '/../wswhiteboard/';
 const read = file => fs.readFileSync(file, 'utf8');
+// The document scheduler every page installs before its consumers.
+const scheduler = () => readAssetSource('wswhiteboard', 'layout-phase.js') + '\n';
 const dashboardHead = () => read(__dirname + '/assets/dashboard.js') + read(__dirname + '/assets/dashboard-layout-answers.js');
 function fixture(file, name) { return read(wb + file).split('const ' + name + ' = `')[1].split('`')[0]; }
 function section(source, start, end) { return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))); }
 
 test('pill IO/draft work coalesces and identical counts write nothing', () => {
-  const context = { console }; vm.createContext(context);
+  const context = { console, setTimeout }; vm.createContext(context);
   const model = fixture('pill_segments_test.go', 'pillSegPrelude');
   const instrumentation = `
 var writes=0;
@@ -18,7 +20,9 @@ Object.defineProperty(E.prototype,'textContent',{get:function(){return this._tex
 Object.defineProperty(E.prototype,'hidden',{get:function(){return !!this._hidden;},set:function(v){writes++;this._hidden=v;}});
 var setAttr=E.prototype.setAttribute;E.prototype.setAttribute=function(k,v){writes++;setAttr.call(this,k,v);};
 `;
-  vm.runInContext(model + instrumentation + readAssetSource('wswhiteboard', 'pill.js') + '\nfire([]); writes=0; window.wbPill.update();window.wbPill.update();window.wbPill.update();', context);
+  // Same assembly as pillWithScheduler in pill_segments_test.go.
+  vm.runInContext(model + instrumentation + 'window.requestAnimationFrame = requestAnimationFrame; window.cancelAnimationFrame = cancelAnimationFrame;\n' +
+    scheduler() + readAssetSource('wswhiteboard', 'pill.js') + '\nwindow.wsLayoutScheduler.flush();\nfire([]); while (frames.length) frame(); writes=0; window.wbPill.update();window.wbPill.update();window.wbPill.update();', context);
   assert.equal(context.frames.length, 1);
   assert.equal(context.writes, 0);
   vm.runInContext('frame();', context);
@@ -30,13 +34,16 @@ var setAttr=E.prototype.setAttribute;E.prototype.setAttribute=function(k,v){writ
 
 test('rail has no ghosts: nothing animates and no element is created', () => {
   const contract = read(wb + 'rail_motion_test.go');
-  const setup = contract.split('script := railPrelude + `')[1].split('` + string(data) + `')[0];
-  const assertions = contract.split('` + string(data) + `')[1].split('`')[0];
-  const context = { process: { stdout: { write(value) { assert.equal(value, ''); } } } };
+  const splice = '` + schedulerHarness(t) + string(data) + `';
+  const setup = contract.split('script := railPrelude + `')[1].split(splice)[0];
+  const assertions = contract.split(splice)[1].split('`')[0];
+  const context = { setTimeout, process: { stdout: { write(value) { assert.equal(value, ''); } } } };
   vm.createContext(context);
   const rail = read(wb + 'assets/rail.js');
-  assert.ok(!/\.animate\(|wb-rail-ghost|createElement/.test(rail), 'rail.js has no animation or element creation');
-  vm.runInContext(fixture('rail_offsets_test.go', 'railPrelude') + '\n' + setup + rail + assertions, context);
+  assert.ok(!/\.animate\(|wb-rail-ghost/.test(rail), 'rail.js has no animation or ghost');
+  assert.equal(rail.split('createElement').length - 1, 1, 'rail.js creates one kind of element');
+  assert.match(rail, /var stage = d\.createElement\('div'\);[^]*?stage\.inert = true;[^]*?visibility:hidden/, 'the hidden header-measurement stage');
+  vm.runInContext(fixture('rail_offsets_test.go', 'railPrelude') + '\n' + setup + scheduler() + rail + assertions, context);
   assert.equal(context.anims, 0);
   assert.equal(context.created, 0);
 });
@@ -51,11 +58,12 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
   const scroller = { style: style() }; let walks = 0;
   const context = { opt: {}, toolbar, board, maxed: null,
     doc: { scrollingElement: scroller, querySelectorAll() { return []; }, getElementById() { return board; }, addEventListener(type, fn) { handlers[type] = fn; } },
-    window: { addEventListener() {}, ResizeObserver: class { constructor(fn) { resize.push(fn); } observe() {} } },
-    scroller() { walks++; return scroller; }, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
+    window: { addEventListener() {}, ResizeObserver: class { constructor(fn) { resize.push(fn); } observe() {} },
+      requestAnimationFrame(fn) { frames.push(fn); return frames.length; }, cancelAnimationFrame() {} },
+    scroller() { walks++; return scroller; }, setTimeout
   };
   vm.createContext(context);
-  vm.runInContext(section(readAssetSource('wsdashboard', 'cards.js'), '  function floatToolbar()', '  function filterMark(') + '\nfloatToolbar();', context);
+  vm.runInContext(scheduler() + section(readAssetSource('wsdashboard', 'cards.js'), '  function floatToolbar()', '  function filterMark(') + '\nfloatToolbar();', context);
   assert.equal(frames.length, 1); frames.shift()();
   assert.ok(order.lastIndexOf('read') < order.indexOf('write'));
   order.length = 0;
@@ -68,13 +76,14 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
 test('pane scroll bookkeeping uses observer visibility instead of geometry probes', () => {
   const frames = [], handlers = {}, order = []; let observer;
   const pane = { id: 'r-tree', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
-  const context = { PANES: ['r-tree'], window: { ResizeObserver: true },
+  const raf = fn => { frames.push(fn); return frames.length; };
+  const context = { PANES: ['r-tree'], window: { ResizeObserver: true, requestAnimationFrame: raf, cancelAnimationFrame() {} }, setTimeout,
     ResizeObserver: class { constructor(fn) { observer = fn; } observe() {} },
     $(id) { return pane; }, doc: {}, cvOff() { return false; }, visible() { throw Error('live visibility probe forbidden'); },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
   vm.createContext(context);
-  vm.runInContext(section(dashboardHead(), '  var paneScroll =', '  // Restore after'), context);
+  vm.runInContext(scheduler() + section(dashboardHead(), '  var paneScroll =', '  // Restore after'), context);
   observer([{ target: pane, contentRect: { width: 300, height: 200 } }]);
   handlers.scroll(); handlers.scroll(); assert.equal(frames.length, 1); frames.shift()();
   assert.equal(context.paneScroll['r-tree'], 80);

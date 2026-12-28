@@ -41,7 +41,8 @@ function setup() {
   mk: (tag, cls, text) => new Element(tag, cls, text), gIcon: name => new Element('svg', name),
   wsT: key => key, toolLabel: x => x, WsRail: { approvalText: x => JSON.stringify(x) }, fmtTimes() {} };
   vm.createContext(ctx);
-  vm.runInContext(src.slice(src.indexOf('  function apChanged()'), src.indexOf('  // apCard builds')), ctx);
+  vm.runInContext(src.slice(src.indexOf('  function apChanged()'), src.indexOf('  // apCard builds')) +
+    src.slice(src.indexOf('  // apBody shows'), src.indexOf('  // leadDraw shows')), ctx);
   return { ctx, convo, entries, box, Element, counts: () => ({ mutations, events }) };
 }
 test('confirmed answer becomes an unboxed expandable trace and preserves linked audit nodes', () => {
@@ -126,6 +127,7 @@ test('document reconciliation fires only for keyed changes and batches answered 
   c.lead.cards = {};
   c.lead.st = { approvals: [], can_control: true };
   Object.assign(c, { leadChip() {}, composerSync() {}, harnessPopoverDraw() {}, rp: {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {},
+    authRefreshDraw() {}, workflowModeBannerDraw() {}, modelMetadataWarningDraw() {},
     leadGone: () => false, pinned: () => false, pinConvo() {},
     apCard() { return { el: new h.Element('div', 'apcard'), n: new h.Element('span') }; } });
   h.convo.classList = { toggle() {} };

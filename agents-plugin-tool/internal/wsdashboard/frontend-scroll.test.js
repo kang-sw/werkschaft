@@ -39,11 +39,12 @@ test('scrollState never snapshots #convo: its position belongs to ConvoScroll', 
 });
 
 test('conversation pagination keeps the reading position through ConvoScroll anchors, not pixels', () => {
-  const frames = [], calls = [], readPhases = [];
+  const frames = [], calls = [], readPhases = [], timers = [];
   const convo = { isConnected: true, scrollTop: 80, scrollHeight: 1000 };
   const context = { Map, convo, requestAnimationFrame(fn) { frames.push(fn); return 1; },
     wsReadPhase(fn) { readPhases.push(fn); },
-    window: { addEventListener() {} }, epoch: 1, histEpoch: 1, histBusy: true, histEnd: false, box: {}, opts: {}, prevOldestAt: '',
+    window: { addEventListener() {} }, epoch: 1, histEpoch: 1, histBusy: true, histEnd: false, histPromise: null, histBefore: '', box: {}, opts: {}, prevOldestAt: '',
+    sessionCurrent: () => () => true, setTimeout(fn) { timers.push(fn); return timers.length; },
     ConvoScroll: { captureAnchor() { calls.push('capture'); return { m: 'reading' }; }, restoreAnchor(tok, sync) { calls.push(['restore', tok.m, sync]); } },
     frag: html => html, mergeEntries() { calls.push('merge'); convo.scrollHeight += 1500; return []; },
     sweepOutImgs() {}, mermaid() {}, math() {}, emitAuditEvent() {}, nearTop() { calls.push('nearTop'); }, res: { before: 'e1' }
@@ -51,9 +52,10 @@ test('conversation pagination keeps the reading position through ConvoScroll anc
   vm.createContext(context);
   const convCore = readAssetSource('wsdashboard', 'dashboard-conversation.js');
   const conversation = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
+  const residencyLoad = conversation.match(/^    var residencyLoad = .*$/m)[0];
   const pagination = conversation.split('}).then(function (res) {')[1].split('    }, function () {')[0];
   const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));
-  vm.runInContext(firstEntry + '\n(function(){' + pagination + '})()', context);
+  vm.runInContext(firstEntry + '\n(function(){' + residencyLoad + pagination + '})()', context);
   assert.deepEqual(calls, ['capture', 'merge', ['restore', 'reading', true]]);
   assert.deepEqual(readPhases, [context.nearTop]);
   assert.equal(convo.scrollTop, 80, 'the page itself writes no scrollTop');
