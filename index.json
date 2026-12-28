@@ -697,7 +697,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T12:45:39Z"
+        "touched_at": "2026-12-28T12:46:31Z",
+        "impl": {
+          "branch": "impl/develop/quirk-aloe-lair"
+        }
       }
     },
     "261228-feat-companion-werkschaft-self-knowledge-and-product-guide": {
