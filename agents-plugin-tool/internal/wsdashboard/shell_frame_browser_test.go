@@ -100,6 +100,10 @@ function makeEl(tag, classes, attrs) {
     setAttribute: function (k, v) { a[k] = String(v); if (k === "id") el.id = String(v); },
     removeAttribute: function (k) { delete a[k]; },
     matches: function (sel) { return matchesSelector(el, sel); },
+    closest: function (sel) {
+      for (var node = el; node; node = node.parentNode) if (node.matches(sel)) return node;
+      return null;
+    },
     querySelectorAll: function (sel) {
       var out = [];
       (function walk(nodes) {
@@ -115,6 +119,7 @@ function makeEl(tag, classes, attrs) {
   return el;
 }
 function childOf(parent, el) { el.parentNode = parent; parent._children.push(el); return el; }
+var box = { left: 0, top: 0, right: 10, bottom: 10 };
 function fireAttr(el, name) {
   observers.slice().forEach(function (o) {
     if (o.disconnected) return;
@@ -245,17 +250,17 @@ listeners.hashchange.forEach(function (fn) { fn({}); });
 check("each way a hash route moves posts its hash", parentWin.hashes, ["#/store", "#/store/item", "#/back", "#/typed"]);
 function popover() { fromShell({ wsShell: "sync" }); return parentWin.layouts[parentWin.layouts.length - 1].popover; }
 var linkMenu = makeEl("div", ["lmenu"]);
-linkMenu._rects = [{}];
+linkMenu._rects = [box];
 var linkWrap = addOwner(linkMenu);
 check("a visible link menu lifts its frame above the shell header", popover(), true);
 check("a lifted page drops its background so the shell header and rail show beneath", "data-lifted" in rootAttrs, true);
 linkMenu._rects = [];
 setOwnerAttr(linkMenu, "hidden", "");
 check("a menu with no layout does not lift the frame", popover(), false);
-linkMenu._rects = [{}];
+linkMenu._rects = [box];
 setOwnerAttr(linkMenu, "hidden", null);
 var railPop = makeEl("div", ["rpop"]);
-railPop._rects = [{}];
+railPop._rects = [box];
 var railWrap = addOwner(railPop);
 check("a link menu and rail popover share the frame layer", popover(), true);
 linkMenu._rects = [];
@@ -265,7 +270,7 @@ setOwnerAttr(railPop, "hidden", "");
 check("closing the last popover restores the shell layer", popover(), false);
 check("closing the last popover restores the page background", "data-lifted" in rootAttrs, false);
 var hoverCard = makeEl("div", ["rpop", "shp"]);
-hoverCard._rects = [{}];
+hoverCard._rects = [box];
 var hoverWrap = addOwner(hoverCard);
 check("a visible read-only hover card does not lift the frame over the shell header and rail", popover(), false);
 check("a hover card keeps the page background", "data-lifted" in rootAttrs, false);
@@ -275,7 +280,7 @@ setOwnerAttr(railPop, "hidden", "");
 removeOwner(railWrap);
 removeOwner(hoverWrap);
 var drawer = makeEl("div", ["tk-drawer"], {open: ""});
-drawer._rects = [{}];
+drawer._rects = [box];
 var drawerWrap = addOwner(drawer);
 check("an open tracker drawer lifts its frame above the shell rail and header", popover(), true);
 check("an open tracker drawer drops the page background while lifted", "data-lifted" in rootAttrs, true);
