@@ -1,0 +1,294 @@
+name: ws-mcp Browser CI
+
+# Runs the browser-tagged Go tests with a real Chromium, on Ubuntu only. It is
+# independent of `ws-mcp CI`: the `ws-mcp CI verdict` job and the release checks
+# do not read it, so a red run here blocks no release. Known reds are excused by
+# agents-plugin-tool/scripts/browser-allow-list.txt.
+#
+# GitHub runs a schedule from the default branch only. A nightly run therefore
+# takes these steps, the matrix and the Playwright version from `main` and tests
+# the code at the head of `develop`, pinned once in prep.
+on:
+  push:
+    branches:
+      - main
+      - "release/*"
+  pull_request:
+    paths:
+      - ".github/workflows/ws-mcp-browser-ci.yml"
+      - "agents-plugin-tool/frontend/**"
+      - "agents-plugin-tool/internal/wsdashboard/**"
+      - "agents-plugin-tool/internal/wswhiteboard/**"
+      - "agents-plugin-tool/internal/wstestutil/**"
+      # Browser tests and their fixtures carry "browser" in the file name.
+      - "agents-plugin-tool/cmd/ws-mcp/**/*browser*"
+      - "agents-plugin-tool/internal/mcp/**/*browser*"
+      - "agents-plugin-tool/internal/wsagent/**/*browser*"
+      - "agents-plugin-tool/scripts/ci-test-shard.sh"
+      - "agents-plugin-tool/scripts/ci_retry.py"
+      - "agents-plugin-tool/scripts/ci_go_retry.py"
+      - "agents-plugin-tool/scripts/ci_browser_*"
+      - "agents-plugin-tool/scripts/browser-allow-list.txt"
+  schedule:
+    # 18:17 UTC, 03:17 KST.
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# A newer run replaces an older one on the same pull request or release branch.
+# Every other run has its own group, so it never cancels or waits for another.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))) && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+
+jobs:
+  # Fixes the commit, the generated assets and the retry window once per run.
+  # Every leg uses these outputs: a leg that waited for a slot neither resolves
+  # `develop` again nor restarts the retry clock.
+  prep:
+    name: prepare browser test assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      checkout_sha: ${{ steps.revision.outputs.checkout_sha }}
+      run_started_at: ${{ steps.run-start.outputs.started }}
+      retry_deadline: ${{ steps.retry.outputs.retry_deadline }}
+    defaults:
+      run:
+        working-directory: agents-plugin-tool
+        shell: bash
+    steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Read originating run start
+        id: run-start
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"
+
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'refs/heads/develop' || github.sha }}
+
+      - name: Export checkout SHA
+        id: revision
+        shell: bash
+        working-directory: .
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "checkout_sha=$sha" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 15
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: agents-plugin-tool/frontend/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: agents-plugin-tool/go.mod
+          cache-dependency-path: agents-plugin-tool/go.sum
+
+      # Build only: the regular CI's prep runs the frontend and package checks.
+      - name: Build the TypeScript frontend
+        run: python scripts/ci_retry.py run frontend-build -- node frontend/build.mjs --install
+
+      - name: Generate embedded workflow packages
+        run: |
+          python scripts/generate-package-assets.py
+          python scripts/generate-package-assets.py --check
+
+      # Both directories sit under agents-plugin-tool/internal, the artifact
+      # root the legs extract into. The embedded plugin manifest lives in a dot
+      # directory, hence include-hidden-files.
+      - name: Upload generated assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-browser-ci-generated-assets
+          path: |
+            agents-plugin-tool/internal/wsdashboard/assets/generated/
+            agents-plugin-tool/internal/wspackage/generated/
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-browser-ci-prep
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
+  browser:
+    name: go test (ubuntu-24.04, browser ${{ matrix.args }})
+    needs: prep
+    strategy:
+      fail-fast: false
+      # Hosted runners cap at 20 concurrent jobs; 4 here leaves 16 for the
+      # regular CI. A starting value, to be calibrated from measured runs. Late
+      # legs may start past the retry cutoff and then get one attempt only.
+      max-parallel: 4
+      matrix:
+        args:
+          - "wsdashboard 0 15"
+          - "wsdashboard 1 15"
+          - "wsdashboard 2 15"
+          - "wsdashboard 3 15"
+          - "wsdashboard 4 15"
+          - "wsdashboard 5 15"
+          - "wsdashboard 6 15"
+          - "wsdashboard 7 15"
+          - "wsdashboard 8 15"
+          - "wsdashboard 9 15"
+          - "wsdashboard 10 15"
+          - "wsdashboard 11 15"
+          - "wsdashboard 12 15"
+          - "wsdashboard 13 15"
+          - "wsdashboard 14 15"
+          - "wswhiteboard 0 2"
+          - "wswhiteboard 1 2"
+          - "ws-mcp"
+          - "mcp"
+          - "wsagent"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    defaults:
+      run:
+        working-directory: agents-plugin-tool
+        shell: bash
+    env:
+      PLAYWRIGHT_VERSION: "1.65.2"
+    steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prep.outputs.checkout_sha }}
+          # ws-mcp builds the pinned pre-cutover binary from Git history.
+          fetch-depth: ${{ matrix.args == 'ws-mcp' && '0' || '1' }}
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.prep.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.prep.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 24
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: agents-plugin-tool/go.mod
+          cache-dependency-path: agents-plugin-tool/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Download generated assets
+        uses: actions/download-artifact@v5
+        with:
+          name: ws-mcp-browser-ci-generated-assets
+          path: agents-plugin-tool/internal
+
+      # Playwright has its own prefix outside the checkout, so no test resolves
+      # it from the frontend's packages.
+      - name: Set Playwright paths
+        run: |
+          prefix="$RUNNER_TEMP/playwright"
+          {
+            echo "PLAYWRIGHT_PREFIX=$prefix"
+            echo "NODE_PATH=$prefix/node_modules"
+            echo "WS_PLAYWRIGHT_MODULE=$prefix/node_modules/playwright"
+            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers"
+            echo "npm_config_cache=$RUNNER_TEMP/playwright-npm-cache"
+          } >> "$GITHUB_ENV"
+
+      # Every leg restores the same key; only the first one saves it, so the
+      # legs do not each upload an identical browser cache.
+      - name: Restore Playwright cache
+        id: playwright-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/playwright-npm-cache
+            ${{ runner.temp }}/playwright-browsers
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      # `install chromium` brings the full build and the headless shell. It runs
+      # on a warm cache too, because the system packages are never cached.
+      - name: Install Playwright and Chromium
+        timeout-minutes: 8
+        run: |
+          python scripts/ci_retry.py run playwright-package -- npm install --prefix "$PLAYWRIGHT_PREFIX" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          python scripts/ci_retry.py run playwright-chromium -- node "$WS_PLAYWRIGHT_MODULE/cli.js" install --with-deps chromium
+
+      - name: Save Playwright cache
+        if: strategy.job-index == 0 && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/playwright-npm-cache
+            ${{ runner.temp }}/playwright-browsers
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
+
+      # Some dashboard tests bundle TypeScript with the frontend's esbuild. The
+      # bundles themselves come from prep.
+      - name: Install frontend packages
+        if: startsWith(matrix.args, 'wsdashboard ')
+        run: python scripts/ci_retry.py run frontend-packages -- npm ci --prefix frontend --no-audit --no-fund
+
+      - name: Run tests
+        timeout-minutes: 21
+        env:
+          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
+          WS_SHARD_DEADLINE_SEC: "960"
+          GOTRACEBACK: all
+          WS_TEST_EMBEDDED_PACKAGES: "1"
+          WS_REQUIRE_FRONTEND_BUILD: "1"
+          WS_ALLOW_PLAYWRIGHT_SKIP: "0"
+          CI_TEST_SHARD_PREPARED_ASSETS: "1"
+        run: bash scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 14m
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-browser-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+            ${{ runner.temp }}/ci-shard-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7

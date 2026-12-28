@@ -14,6 +14,9 @@ name: ws-mcp CI
 # The prep job builds and checks the frontend and the embedded workflow packages
 # once and hands the generated files to every Go test job as an artifact.
 #
+# Go jobs here skip tests that need Playwright and print the skip count. Those
+# tests run in ws-mcp-browser-ci.yml, which no job here or release check reads.
+#
 # Manual debug runs may pass `windows_shard` to select one Windows leg of
 # the heavy matrix. The lite, desktop, and opt-in long jobs keep their own
 # conditions. The `ws-mcp CI verdict` job is the run's single gate and the only
@@ -24,6 +27,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ws-mcp-ci.yml"
+      - ".github/workflows/ws-mcp-browser-ci.yml"
       - ".github/workflows/werkschaft-tauri-build.yml"
       - "agents-plugin-tool/**"
       - "scripts/dev.py"
@@ -525,152 +529,6 @@ jobs:
           retention-days: 7
 
 
-  # The browser-tagged tests with a real Chromium, on Ubuntu only. The other Go
-  # jobs keep skipping them and print the skip count. Known reds are excused by
-  # scripts/browser-allow-list.txt.
-  browser:
-    name: go test (ubuntu-24.04, browser ${{ matrix.args }})
-    needs: [test-matrix, prep]
-    strategy:
-      fail-fast: false
-      matrix:
-        args:
-          - "wsdashboard 0 15"
-          - "wsdashboard 1 15"
-          - "wsdashboard 2 15"
-          - "wsdashboard 3 15"
-          - "wsdashboard 4 15"
-          - "wsdashboard 5 15"
-          - "wsdashboard 6 15"
-          - "wsdashboard 7 15"
-          - "wsdashboard 8 15"
-          - "wsdashboard 9 15"
-          - "wsdashboard 10 15"
-          - "wsdashboard 11 15"
-          - "wsdashboard 12 15"
-          - "wsdashboard 13 15"
-          - "wsdashboard 14 15"
-          - "wswhiteboard 0 2"
-          - "wswhiteboard 1 2"
-          - "ws-mcp"
-          - "mcp"
-          - "wsagent"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 24
-    defaults:
-      run:
-        working-directory: agents-plugin-tool
-        shell: bash
-    env:
-      PLAYWRIGHT_VERSION: "1.65.2"
-    steps:
-      - name: Capture job start
-        shell: bash
-        working-directory: .
-        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Check out repository
-        uses: actions/checkout@v5
-        with:
-          # ws-mcp builds the pinned pre-cutover binary from Git history.
-          fetch-depth: ${{ matrix.args == 'ws-mcp' && '0' || '1' }}
-
-      - name: Set retry deadline
-        id: retry
-        shell: bash
-        working-directory: .
-        env:
-          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
-          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
-        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 24
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: agents-plugin-tool/go.mod
-          cache-dependency-path: agents-plugin-tool/go.sum
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-
-      - name: Download generated assets
-        uses: actions/download-artifact@v5
-        with:
-          name: ws-mcp-ci-generated-assets
-          path: agents-plugin-tool/internal
-
-      # Playwright has its own prefix outside the checkout, so no test resolves
-      # it from the frontend's packages.
-      - name: Set Playwright paths
-        run: |
-          prefix="$RUNNER_TEMP/playwright"
-          {
-            echo "PLAYWRIGHT_PREFIX=$prefix"
-            echo "NODE_PATH=$prefix/node_modules"
-            echo "WS_PLAYWRIGHT_MODULE=$prefix/node_modules/playwright"
-            echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/playwright-browsers"
-            echo "npm_config_cache=$RUNNER_TEMP/playwright-npm-cache"
-          } >> "$GITHUB_ENV"
-
-      # Every leg restores the same key; only the first one saves it, so the
-      # legs do not each upload an identical browser cache.
-      - name: Restore Playwright cache
-        id: playwright-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ${{ runner.temp }}/playwright-npm-cache
-            ${{ runner.temp }}/playwright-browsers
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.PLAYWRIGHT_VERSION }}
-
-      # `install chromium` brings the full build and the headless shell. It runs
-      # on a warm cache too, because the system packages are never cached.
-      - name: Install Playwright and Chromium
-        timeout-minutes: 8
-        run: |
-          python scripts/ci_retry.py run playwright-package -- npm install --prefix "$PLAYWRIGHT_PREFIX" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
-          python scripts/ci_retry.py run playwright-chromium -- node "$WS_PLAYWRIGHT_MODULE/cli.js" install --with-deps chromium
-
-      - name: Save Playwright cache
-        if: strategy.job-index == 0 && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ${{ runner.temp }}/playwright-npm-cache
-            ${{ runner.temp }}/playwright-browsers
-          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
-
-      # Some dashboard tests bundle TypeScript with the frontend's esbuild. The
-      # bundles themselves come from prep.
-      - name: Install frontend packages
-        if: startsWith(matrix.args, 'wsdashboard ')
-        run: python scripts/ci_retry.py run frontend-packages -- npm ci --prefix frontend --no-audit --no-fund
-
-      - name: Run tests
-        timeout-minutes: 21
-        env:
-          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
-          WS_SHARD_DEADLINE_SEC: "960"
-          GOTRACEBACK: all
-          WS_TEST_EMBEDDED_PACKAGES: "1"
-          WS_REQUIRE_FRONTEND_BUILD: "1"
-          CI_TEST_SHARD_PREPARED_ASSETS: "1"
-        run: bash scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 14m
-
-      - name: Upload retry logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ws-mcp-ci-browser-${{ strategy.job-index }}
-          path: |
-            ${{ runner.temp }}/ci-retry-logs/*.log
-            ${{ runner.temp }}/ci-shard-logs/*.log
-          if-no-files-found: ignore
-          overwrite: true
-          retention-days: 7
-
   # Whether the Werkschaft shell changed. A pull request runs on every
   # agents-plugin-tool/** change, so the desktop job needs its own condition.
   # Manual dispatch compares with main unless forced; unavailable comparisons
@@ -975,7 +833,7 @@ jobs:
   # test matrix is not the full matrix (a windows_shard debug dispatch) fails.
   verdict:
     name: ws-mcp CI verdict
-    needs: [test-matrix, prep, test, lite, browser, desktop-changes, desktop, long-ubuntu, long-windows]
+    needs: [test-matrix, prep, test, lite, desktop-changes, desktop, long-ubuntu, long-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
