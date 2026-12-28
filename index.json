@@ -701,7 +701,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T01:21:59Z"
+        "touched_at": "2026-12-28T01:23:54Z",
+        "impl": {
+          "branch": "impl/develop/depth-apple-afoot"
+        }
       }
     },
     "261228-chore-browser-ci-first-release-overlap-measurement": {
