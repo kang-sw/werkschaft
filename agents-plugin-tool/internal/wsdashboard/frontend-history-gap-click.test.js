@@ -53,7 +53,7 @@ test('four empty raw scans hold loading and preserve the renderable count in bot
   for(const up of [true,false]){
     const [h,g]=setup(0,4001,4);await drain();ranges=[];
     g.querySelector('.gap-label').textContent='⋯ 4';
-    const query=i=>'name=a&'+(up?'before='+(4001-800*i):'after='+800*i)+'&limit=50';
+    const query=i=>'name=a&'+(up?'before='+(4001-800*i):'after='+800*i)+'&limit=50&stubs=1';
     api.load(h,g,up?'up':'down');
     for(let i=0;i<4;i++){
       check('loading through scan '+i,g.getAttribute('data-loading'),'1');
@@ -98,11 +98,11 @@ test('busy explicit intent is last-click-wins and replays from updated cursors',
   var [h,g]=setup(0,100,99);await drain();
   api.page(h,g,true,50);api.load(h,g,'up');api.load(h,g,'down');
   ranges[0].resolve(answer(row(80),80,99,79));await drain();
-  check('queued down uses current gap',ranges.map(r=>r.query),['name=a&before=100&limit=50','name=a&after=0&limit=50']);
+  check('queued down uses current gap',ranges.map(r=>r.query),['name=a&before=100&limit=50&stubs=1','name=a&after=0&limit=50&stubs=1']);
   ranges[1].resolve(answer(row(1),1,1,78));await drain();
   api.load(h,g,'down');api.load(h,g,'down');api.load(h,g,'up');
   ranges[2].resolve(answer(row(2),2,2,77));await drain();
-  check('last up uses advanced before',ranges[3].query,'name=a&before=80&limit=50');
+  check('last up uses advanced before',ranges[3].query,'name=a&before=80&limit=50&stubs=1');
   ranges[3].resolve(null);await drain();check('idle after replay',api.busy(g),false);
   done();`);
 });
@@ -124,7 +124,7 @@ test('image-only stamp changes retry the identical query once; other identity ch
   runCase('images', `(async function(){
   var [h,g]=setup(0,100,99);await drain();api.stamp('one');api.load(h,g,'up');api.stamp('two');
   ranges[0].resolve(answer(row(80),80,99,79));await drain();
-  check('fresh retry same query',ranges.map(r=>r.query),['name=a&before=100&limit=50','name=a&before=100&limit=50']);
+  check('fresh retry same query',ranges.map(r=>r.query),['name=a&before=100&limit=50&stubs=1','name=a&before=100&limit=50&stubs=1']);
   ranges[1].resolve(answer(row(80),80,99,79));await drain();check('retried row applies',!!root.querySelector('[id="e80"]'),true);
   ranges=[];api.load(h,g,'up');api.stamp('three');ranges[0].resolve(answer(row(70),70,79,69));await drain();
   api.stamp('four');ranges[1].resolve(answer(row(70),70,79,69));await drain();
@@ -145,7 +145,7 @@ test('detached explicit pages re-query exact or containing live gaps only on the
     check(mode+' handoff count',ranges.length,handed?2:1);
     check(mode+' never applies old row',!!root.querySelector('[id="e80"]'),false);
     if(handed){
-      check(mode+' current query',ranges[1].query,'name=a&before='+(mode==='containing'?110:100)+'&limit=50');
+      check(mode+' current query',ranges[1].query,'name=a&before='+(mode==='containing'?110:100)+'&limit=50&stubs=1');
       ranges[1].resolve(answer(row(80),80,99,69));await drain();
       check(mode+' fresh applies',!!root.querySelector('[id="e80"]'),true);
     }
@@ -161,7 +161,7 @@ test('a click queued on an automatic flight hands off when an equivalent gap rep
   api.page(h,g,true,120);api.load(h,g,'down');
   root=templates(parse(lsec('a',10,100,89)));
   ranges[0].resolve(answer(row(80),80,99,69));await drain();
-  check('queued click re-queries the replacement',ranges.map(r=>r.query),['name=a&before=100&limit=120','name=a&after=10&limit=50']);
+  check('queued click re-queries the replacement',ranges.map(r=>r.query),['name=a&before=100&limit=120&stubs=1','name=a&after=10&limit=50&stubs=1']);
   check('old answer never applies',!!root.querySelector('[id="e80"]'),false);
   ranges[1].resolve(answer(row(11),11,11,78));await drain();
   check('replacement applies',!!root.querySelector('[id="e11"]'),true);
@@ -193,7 +193,7 @@ test('explicit and queued applies bypass a paused page, including an already par
   ranges[1].resolve(answer(row(1),1,1,78));await drain();check('queued explicit applied',!!root.querySelector('[id="e1"]'),true);check('explicit idle',api.busy(g),false);
   api.page(h,g,true,50);ranges[2].resolve(answer(row(70),70,79,68));await drain();
   check('automatic parked',[api.parked(),api.busy(g),!!root.querySelector('[id="e70"]')],[1,true,false]);
-  api.load(h,g,'up');await drain();check('busy click unparks apply',!!root.querySelector('[id="e70"]'),true);check('busy click replay current cursor',ranges[3].query,'name=a&before=70&limit=50');ranges[3].resolve(null);await drain();check('busy click idle',api.busy(g),false);
+  api.load(h,g,'up');await drain();check('busy click unparks apply',!!root.querySelector('[id="e70"]'),true);check('busy click replay current cursor',ranges[3].query,'name=a&before=70&limit=50&stubs=1');ranges[3].resolve(null);await drain();check('busy click idle',api.busy(g),false);
   // A click before an automatic answer arrives also forces its apply.
   api.page(h,g,true,50);api.load(h,g,'down');ranges[4].resolve(answer(row(60),60,69,58));await drain();check('auto in flight click applies',!!root.querySelector('[id="e60"]'),true);ranges[5].resolve(null);await drain();
   done();`);
@@ -319,7 +319,7 @@ test('two-sided gap misses choose the containing or nearest vertical button band
   var up=g.querySelector('[data-load="up"]'),down=g.querySelector('[data-load="down"]');down.hidden=false;g.setAttribute('data-gap-dir','both');
   up.getBoundingClientRect=function(){return {top:10,bottom:30};};down.getBoundingClientRect=function(){return {top:40,bottom:60};};
   for(var c of [[9,'up'],[10,'up'],[25,'up'],[30,'up'],[34,'up'],[36,'down'],[40,'down'],[55,'down'],[60,'down'],[61,'down']])check('band '+c[0],api.button(g,c[0]).getAttribute('data-load'),c[1]);
-  fire(g,'click',{target:g,clientY:61,bubbles:true});check('handler loads down',ranges[0].query,'name=a&after=0&limit=50');ranges[0].resolve(null);await drain();
+  fire(g,'click',{target:g,clientY:61,bubbles:true});check('handler loads down',ranges[0].query,'name=a&after=0&limit=50&stubs=1');ranges[0].resolve(null);await drain();
   down.hidden=true;check('single button fallback',api.button(g,500)===up,true);up.hidden=true;check('no buttons',api.button(g,20),null);
   done();`);
 });

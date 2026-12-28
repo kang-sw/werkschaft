@@ -49,7 +49,7 @@ test('a restored deferred topic materializes from tail=, then one clamped before
   requests[0].resolve([{name:'d',html:lsec('d',0,7,6,row(7)+row(8)+row(9))}]);await drain();
   var sec=topicOf('d');
   check('tail section materialized',!!sec,true);
-  check('one clamped before page',ranges.map(r=>r.query),['name=d&before=7&limit=50']);
+  check('one clamped before page',ranges.map(r=>r.query),['name=d&before=7&limit=50&stubs=1']);
   check('no whole-topic request',requests.length,1);
   ranges[0].resolve({topic:'d',rows_html:lrows(2,6),first_seq:2,last_seq:6,remaining:1,incarnation:'',revision:1});await drain();
   check('restored rows inserted',['e2','e6'].map(id=>!!root.querySelector('[id="'+id+'"]')),[true,true]);
@@ -67,7 +67,7 @@ test('restore limit is the missing entry count clamped to [50, 200]', () => {
     window.wbHistory.init(root);
     // A shown topic counts its missing entries (rows hold several), not rows.
     window.wbHistory.restore(root,[{key:'t',shown:shown,rows:shown?['e1']:rows,loaded:rows,entries:shown?rows:[],folds:[],pending:[],panels:[],systems:[]}]);await drain();
-    check('limit for '+missing+(shown?' shown':''),ranges.map(r=>r.query),['name=t&before=1000&limit='+limit]);
+    check('limit for '+missing+(shown?' shown':''),ranges.map(r=>r.query),['name=t&before=1000&limit='+limit+'&stubs=1']);
     check('no whole topic for '+missing,requests.length,0);
     ranges[0].resolve(null);await drain();
     check('failed page leaves the gap lazy',!!topicOf('t').querySelector('.history-gap[data-lazy]'),true);
@@ -79,7 +79,7 @@ test('visibility fill stops on the first page when visible rows cover the window
   runCase('fill', `(async function(){
   root=templates(parse(lsec('a',0,90,89)));
   window.wbHistory.init(root);await drain();
-  check('one fill page',ranges.map(r=>r.query),['name=a&before=90&limit=50']);
+  check('one fill page',ranges.map(r=>r.query),['name=a&before=90&limit=50&stubs=1']);
   check('no whole-topic fill',requests.length,0);
   ranges[0].resolve({topic:'a',rows_html:lrows(40,89),first_seq:40,last_seq:89,remaining:39,incarnation:'',revision:1});await drain();
   check('page rows inserted',!!root.querySelector('[id="e40"]'),true);
@@ -108,7 +108,7 @@ test('500 collapsed logs stop at four pages per binding and per click, then exha
   async function serve(index){
     const before=451-index*50, first=before-50;
     require('node:assert/strict').equal(ranges.length,index+1,'single advancing request '+index);
-    check('raw cursor '+index,ranges[index].query,'name=dense&before='+before+'&limit=50');
+    check('raw cursor '+index,ranges[index].query,'name=dense&before='+before+'&limit=50&stubs=1');
     ranges[index].resolve({topic:'dense',rows_html:logs(first,before-1),first_seq:first,last_seq:before-1,remaining:first-1});
     await drain();
   }
@@ -151,7 +151,7 @@ test('a page through a system run, then a target jump and palette: the cut fold 
   runCase('fold-chain', `(async function(){
   root=templates(parse(lsec('a',0,91,90)));
   window.wbHistory.init(root);await drain();
-  check('one fill page',ranges.map(r=>r.query),['name=a&before=91&limit=50']);
+  check('one fill page',ranges.map(r=>r.query),['name=a&before=91&limit=50&stubs=1']);
   ranges[0].resolve({topic:'a',rows_html:fold(40,70)+lrows(71,90),first_seq:40,last_seq:90,remaining:39,incarnation:'',revision:1});await drain();
   var sec=topicOf('a'),g=sec.querySelector('.history-gap');
   check('page narrowed the gap into the run',[g.getAttribute('data-before'),g.hasAttribute('data-lazy')],['40',true]);

@@ -27,6 +27,29 @@
     if (id[0] === 'p') return node.matches('.entry-panel') && node.closest('.wb-entry[data-panel="' + id + '"]') ? node : null;
     return node.closest('.topic') || root.nodeType === 11 ? node : null;
   }
+  // Cursors are board-wide. Use the server's ordered membership, never the
+  // distance between endpoints. Extra ask lines share their primary event.
+  function stubIDs(fold, attr) { return (fold.getAttribute(attr || 'data-entries') || '').split(' ').filter(Boolean); }
+  function isStub(fold) { return fold && fold.getAttribute('data-stub') === '1'; }
+  function primaryIDs(nodes) {
+    return Array.from(nodes, function (n) { return n.getAttribute('data-entry') || n.id; })
+      .filter(function (id) { return id && !/^ask:/.test(id); });
+  }
+  function rowEntryIDs(row) {
+    var fold = rangeSystem(row);
+    return isStub(fold) ? stubIDs(fold) : primaryIDs(row.querySelectorAll('.wb-entry'));
+  }
+  function foldBounds(fold) {
+    var ids = isStub(fold) ? stubIDs(fold) : primaryIDs(rangeEntries(fold));
+    ids = ids.filter(function (id) { return /^e[1-9][0-9]*$/.test(id); });
+    return ids.length ? { first: +ids[0].slice(1), last: +ids[ids.length - 1].slice(1) } : null;
+  }
+  function stubTarget(root, id) {
+    if (!valid(id)) return null;
+    return Array.from(root.querySelectorAll('details.system-run[data-stub="1"]')).find(function (fold) {
+      return !fold.closest('[data-wb-held]') && stubIDs(fold, id[0] === 'e' ? 'data-entries' : 'data-items').includes(id);
+    }) || null;
+  }
   // Every panel is a div.entry-panel: data-open, the body's hidden flag, and
   // aria-expanded on the header and chevron buttons move together. Its
   // synthetic toggle is queued like a native one, so every capture listener

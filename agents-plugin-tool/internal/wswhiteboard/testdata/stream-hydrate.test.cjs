@@ -378,7 +378,7 @@ test('cached lazy history fills to visible height on reveal and only a matching 
   watch.opt.onChange({visible:true});
   assert.equal(h.stat.reads, 0);
   h.stepFrame();
-  assert.deepEqual(queries, ['name=cached&before=3&limit=50']);
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50&stubs=1']);
   assert.equal(first.live.style.minHeight, '420px', 'the short lazy shell cannot replace the prior reservation');
   assert.ok(first.host.querySelector('[data-wb-history-placeholder]'));
   await h.drainMicrotasks();
@@ -411,13 +411,13 @@ test('cached lazy history fills to visible height on reveal and only a matching 
   assert.equal(restored.host._wbHistoryHeight, 78);
   assert.equal(restored.gap.hasAttribute('data-lazy'), true);
   assert.equal(h.rafQueue.size, 0);
-  assert.deepEqual(queries, ['name=cached&before=3&limit=50']);
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50&stubs=1']);
 
   const changed = segment('v2', 2, binding);
   history.restore(changed.topic, saved);
   assert.equal(changed.host._wbHistoryFilling, true);
   h.stepFrame();
-  assert.deepEqual(queries, ['name=cached&before=3&limit=50', 'name=cached&before=2&limit=50']);
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50&stubs=1', 'name=cached&before=2&limit=50&stubs=1']);
   assert.equal(h.requests.length, 0, 'bounded restores never hydrate the whole topic');
   history.reset();
   await h.drainMicrotasks();

@@ -201,7 +201,7 @@ test('a click counts only post-insert growth across merged folds on an already f
   ranges[0].resolve(answer(fold(161,200),151,200,150));await drain();
   ranges[1].resolve(answer(fold(111,150),101,150,100));await drain();
   ranges[2].resolve(answer(row(100),51,100,50));await drain();
-  check('stop at 35 + 965',ranges.map(r=>r.query),[201,151,101].map(n=>'name=a&before='+n+'&limit=50'));
+  check('stop at 35 + 965',ranges.map(r=>r.query),[201,151,101].map(n=>'name=a&before='+n+'&limit=50&stubs=1'));
   check('merged once',h.querySelectorAll('details').map(f=>f.querySelectorAll('.wb-entry').length),[80]);
   check('measured connected rows only',reads.every(r=>r[1]),true);
   check('post-insertion height reads',reads.filter(r=>r[2]==='post-write-read').map(r=>r[0]),['e161','e111','e100','e111']);
@@ -395,7 +395,7 @@ window.fetch=(url,opt)=>new Promise(resolve=>ranges.push({
 require('node:vm').runInNewContext(readAssetSource('wsdashboard','dashboard-board.js'),
   {window,rid,fetch:window.fetch,region:()=>null});
 function reads(){return ranges.map(r=>r.rev+' '+r.get);}
-function before(n,rev='v1'){return rev+' GET /s/livesession/topic?name=a&before='+n+'&limit=50';}
+function before(n,rev='v1'){return rev+' GET /s/livesession/topic?name=a&before='+n+'&limit=50&stubs=1';}
 function section(rev){
   const html='<section class="topic" data-topic="a" data-th="'+rev+'"><div class="tophead"></div>'+
     '<div class="topic-stream"><div class="wb-history" data-history="a"><div class="history-live">'+
@@ -679,7 +679,7 @@ for(const mode of ['explicit','queued click','stale board']){
       ranges[0].resolve(response);await settle();
       must('old flight released',flightState(h,g),[false,false,false,false]);
       must('old answer discarded',[entryIds(h).includes('e9'),entryIds(live)],[false,queued?['e1','e10']:['e10']]);
-      const next=queued?'v1 GET /s/livesession/topic?name=a&after=1&limit=50':before(10);
+      const next=queued?'v1 GET /s/livesession/topic?name=a&after=1&limit=50&stubs=1':before(10);
       must('only last user direction on same board',reads(),stale?[before(10)]:[before(10),next]);
       if(!stale){
         const n=queued?2:8;
@@ -884,7 +884,7 @@ test('palette mid-gap seek pages both sides with every exact row once',()=>{
     await reply(1,answer(lrows(1,3),1,3,0));await idle(sides[0]);
     var newer=api.page(h,sides[1],false,50,null,true);
     await reply(2,answer(lrows(6,9),6,9,0));await idle(sides[1]);
-    must('exclusive page cursors',ranges.slice(1).map(r=>r.query),['name=a&before=4&limit=50','name=a&after=5&limit=50']);
+    must('exclusive page cursors',ranges.slice(1).map(r=>r.query),['name=a&before=4&limit=50&stubs=1','name=a&after=5&limit=50&stubs=1']);
     must('exact rows',entryIds(h),Array.from({length:10},(_,i)=>'e'+(i+1)));
     must('no empty gaps',bounds(h),[]);
   `);

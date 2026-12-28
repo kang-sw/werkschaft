@@ -20,6 +20,8 @@
       gaps(h).forEach(syncGapAttrs);
       var first = h.querySelector('.history-live > .history-gap');
       h._wbGapShell = first ? shell(first) : null;
+      // A serialized open disclosure may have toggled while still inert.
+      h.querySelectorAll('details.wb-lfold[data-stub="1"][open]').forEach(function (fold) { expandFold(fold); });
       fresh.push(h);
     });
     // Cold binding owns its scrollers synchronously. A restored segment or
@@ -344,14 +346,24 @@
       var flight = rangeFlights.get(body);
       if (flight) flight.cancel();
     });
+    var fold = rangeSystem(row), stub = isStub(fold);
+    if (stub) cancelFold(fold);
     window.wbLatestLog?.cancel?.(row);
+    // The non-droppable row store only needs the shell and eager children.
+    // Expanded parts are recoverable from the droppable cache or their URLs.
+    var entries = Array.from(row.querySelectorAll('[data-entry]')).map(function (n) { return n.getAttribute('data-entry'); });
+    var ids = Array.from(row.querySelectorAll('[id]')).map(function (n) { return n.id; });
+    if (stub) {
+      entries = stubIDs(fold);
+      ids = Array.from(new Set(ids.concat(entries, stubIDs(fold, 'data-items'))));
+      foldMembers(fold).forEach(function (m) { if (m.part) m.nodes.forEach(function (n) { n.remove(); }); });
+    }
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;
     rowHTML.set(token, html, { owner: 'history-topic:' + topicKeyOf(h), bytes: html.length * 2 });
     var record = { key: key, cache: token, topic: topicKeyOf(h), height: height, owner: h._wbRollingOwner,
       loaded: saved ? !!saved.loaded : loadedRows.has(row), attrs: {},
-      entries: Array.from(row.querySelectorAll('[data-entry]')).map(function (n) { return n.getAttribute('data-entry'); }),
-      ids: Array.from(row.querySelectorAll('[id]')).map(function (n) { return n.id; }) };
+      entries: entries, ids: ids };
     ['data-cursor', 'data-from', 'data-to', 'data-count'].forEach(function (attr) {
       if (row.hasAttribute(attr)) record.attrs[attr] = row.getAttribute(attr);
     });
@@ -391,6 +403,8 @@
         var node = p;
         if (Array.isArray(p)) { node = spNew(p); goneH += node._wbSpan.h; goneN += node._wbSpan.n; batch.sp.add(node); }
         parent.insertBefore(node, at);
+        var fold = rangeSystem(node);
+        if (isStub(fold) && fold.open && !restoreFold(fold)) expandFold(fold);
       });
       if (keep) { s.t = keep; s.h = Math.max(0, s.h - goneH); s.n -= goneN; batch.sp.add(sp); } else sp.remove();
     }

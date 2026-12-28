@@ -15,6 +15,9 @@
     h.querySelectorAll('.timeline-row[data-row], .wb-entry[data-entry]').forEach(function (n) {
       present.add(n.getAttribute(n.matches('.timeline-row') ? 'data-row' : 'data-entry'));
     });
+    h.querySelectorAll('details.system-run[data-stub="1"]').forEach(function (fold) {
+      stubIDs(fold).forEach(function (id) { present.add(id); });
+    });
     function inside(id) {
       var m = /^e([1-9][0-9]*)$/.exec(id || '');
       return !!m && +m[1] > after && +m[1] < before && !present.has(id);
@@ -24,7 +27,7 @@
       var held = heldCopy(row, h);
       if (held) { arriveRow(row, held); return; }
       var key = row.getAttribute('data-row') || '';
-      var ids = Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
+      var ids = rangeSystem(row) ? rowEntryIDs(row) : Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
       if (!ids.length) {
         if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) { present.add(key); out.push(row); }
         return;
@@ -62,13 +65,20 @@
   // rangeCut copies fold row to its entries [lo, hi), or null when row is not
   // a system fold of exactly those entries.
   function rangeCut(row, ids, lo, hi) {
-    var fold = rangeSystem(row), entries = fold ? rangeEntries(fold) : [];
-    if (entries.length !== ids.length || entries.some(function (e, i) { return e.getAttribute('data-entry') !== ids[i]; })) return null;
-    function clock(e) { var t = e.querySelector('.entry-at'); return t ? (t.textContent || '').trim() : ''; }
-    var from = lo > 0 ? clock(entries[lo]) : row.getAttribute('data-from') || '';
-    var to = hi < ids.length ? clock(entries[hi - 1]) : row.getAttribute('data-to') || '';
-    var copy = row.cloneNode(true), cf = rangeSystem(copy);
-    rangeEntries(cf).forEach(function (e, i) { if (i < lo || i >= hi) e.remove(); });
+    var fold = rangeSystem(row), members = fold ? foldMembers(fold) : [];
+    if (members.length !== ids.length || members.some(function (m, i) { return m.id !== ids[i]; })) return null;
+    var from = lo > 0 ? members[lo].clock : row.getAttribute('data-from') || '';
+    var to = hi < ids.length ? members[hi - 1].clock : row.getAttribute('data-to') || '';
+    var copy = row.cloneNode(true), cf = rangeSystem(copy), kept = members.slice(lo, hi);
+    var keep = new Set(ids.slice(lo, hi));
+    entryGroups(rangeEntries(cf)).forEach(function (group) {
+      if (!keep.has(group.id)) group.nodes.forEach(function (e) { e.remove(); });
+    });
+    if (isStub(cf)) {
+      cf.removeAttribute('data-loading');
+      foldStatus(cf);
+      writeStub(cf, kept, from, to);
+    }
     if (lo > 0) {
       Array.from(copy.children).filter(function (n) { return n.matches('.owner-input'); }).forEach(function (n) { n.remove(); });
       cf.setAttribute('data-key', 'system:' + ids[lo]);
@@ -78,7 +88,7 @@
     copy.setAttribute('data-count', hi - lo);
     copy.setAttribute('data-from', from);
     copy.setAttribute('data-to', to);
-    rangeLabel(cf, from, to);
+    rangeLabel(cf, from, to, kept);
     return copy;
   }
   // The answer's rows, in order: every complete gap's payload and the live
@@ -365,7 +375,7 @@
   // One row from the gap's own cursor; the page's flight stays busy until it
   // settles. A failed or outdated answer keeps the gap: never lose rows.
   function rangeProbe(name, up, cursor) {
-    return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1';
+    return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1&stubs=1';
   }
   function rangeCheck(h, gap, up, name, explicit, flight) {
     // At the request ceiling leave the uncertain gap available for input.

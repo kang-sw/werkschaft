@@ -27,6 +27,9 @@
 .wb-ftools { display: flex; justify-content: center; margin: 2px 0; }
 .wb-fsys, .wb-fall { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--wb-primary); font: 600 11.5px/22px var(--wb-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer; }
 .wb-fsys:hover, .wb-fsys[aria-expanded="true"], .wb-fall:hover { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
+.wb-fold-status { display: block; margin: 2px auto; text-align: center; color: var(--wb-muted-fg); font: 12px/24px var(--wb-sans); }
+.wb-fold-retry { cursor: pointer; background: var(--wb-wash); color: var(--wb-primary); border: 0; border-radius: 6px; }
+.wb-fold-retry:hover, .wb-fold-retry:focus-visible { background: var(--wb-muted); }
 /* A range with logs shows its system events only on request. */
 .wb-lfold:has(> .wb-entry.agent):not(.wb-show-sys) > .wb-entry.system { display: none; }
 .history-live .wb-lfold[open] > .wb-entry { color: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-muted-fg)); }

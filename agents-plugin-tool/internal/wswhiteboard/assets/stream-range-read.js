@@ -233,7 +233,7 @@
       before = rangeCursor(gap, 'data-before');
       flight.applied = false;
       var images = imageStamp, state = rangeIdentity(gap);
-      var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + before : '&after=' + after) + '&limit=' + limit;
+      var query = 'name=' + encodeURIComponent(name) + (up ? '&before=' + before : '&after=' + after) + '&limit=' + limit + '&stubs=1';
       function read(retry) {
         budget.left--;
         return flightRead(flight, query, h._wbRollingOwner).then(function (res) {
@@ -409,7 +409,7 @@
   function rangeReset() {
     rangeBusy.forEach(function (node) { rangeFlights.get(node).cancel(); });
     rangeBusy.clear(); rangeFlights = new WeakMap();
-    tailBatch = null; tailInFlight.clear(); ranging.clear();
+    tailBatch = null; tailInFlight.clear(); ranging.clear(); foldCache.clear();
   }
   // unfilled holds, by history key, the snapshot a rehydrate is still
   // fetching for: a capture taken meanwhile (another update) merges it, so
@@ -468,26 +468,101 @@
     return i === kids.length - 1 && kids[i].matches('details.system-run') ? kids[i] : null;
   }
   function rangeEntries(fold) { return Array.from(fold.children).filter(function (n) { return n.matches('.wb-entry'); }); }
-  // The fold's bar, as the server renders it (page-fold.tmpl logrow): the
-  // js.wb.fold.count label, then for a Fold Bar B range the last folded
-  // log's preview or the empty-log note, and the system toggle.
-  function rangeLabel(fold, from, to) {
+  // A group's extra ask siblings travel with their one durable eN. A
+  // serialized segment is a server-issued span (possibly clipped at a gap
+  // edge). Eager groups in a mixed fold have no segment and never fetch.
+  function entryGroups(entries) {
+    var groups = [];
+    entries.forEach(function (n) {
+      var id = n.getAttribute('data-entry') || n.id;
+      if (groups.length && /^ask:/.test(id)) groups[groups.length - 1].nodes.push(n);
+      else groups.push({ id: id, nodes: [n] });
+    });
+    return groups;
+  }
+  function foldParts(fold) {
+    if (!isStub(fold)) return [];
+    var parts = fold.getAttribute('data-segments');
+    return parts === null ? [[fold.getAttribute('data-first'), fold.getAttribute('data-last')]] :
+      stubIDs(fold, 'data-segments').map(function (pair) { return pair.split(':'); });
+  }
+  function foldMembers(fold) {
+    var groups = entryGroups(rangeEntries(fold));
+    if (!isStub(fold)) return groups.map(function (g) {
+      var node = g.nodes[0], time = node.querySelector('.entry-at'), ms = time && +time.getAttribute('data-at');
+      var stamp = time && time.getAttribute('data-stamp') || '', shown = Date.parse(stamp.replace(' ', 'T') + 'Z');
+      g.clock = stamp.slice(11) || (time && time.textContent || '').trim();
+      g.at = ms; g.stamp = stamp;
+      g.log = node.matches('.agent');
+      g.items = [];
+      g.nodes.forEach(function (e) {
+        if (/^item-[1-9][0-9]*$/.test(e.id)) g.items.push(e.id);
+        e.querySelectorAll('[id^="item-"]').forEach(function (n) { g.items.push(n.id); });
+      });
+      g.route = ms > 0 && isFinite(shown) ? ms + '@' + (shown / 60000 - Math.floor(ms / 60000)) : '0';
+      if (g.log) g.route += 'l';
+      if (g.items.length) g.route += ':' + g.items.map(function (id) { return id.slice(5); }).join(',');
+      return g;
+    });
+    var mounted = new Map(groups.map(function (g) { return [g.id, g.nodes]; }));
+    var routes = stubIDs(fold, 'data-routes'), parts = foldParts(fold), i = 0, part, lastLog;
+    var members = stubIDs(fold).map(function (id, index) {
+      if (parts[i] && parts[i][0] === id) part = parts[i++];
+      var route = routes[index] || '0', fields = route.split(':'), log = fields[0].endsWith('l');
+      var at = fields[0].replace(/l$/, '').split('@'), ms = +at[0], offset = +at[1] || 0;
+      var stamp = ms > 0 ? new Date(ms + offset * 60000).toISOString().slice(0, 16).replace('T', ' ') : '';
+      var items = fields[1] ? fields[1].split(',').map(function (v) { return 'item-' + v; }) : [];
+      var g = { id: id, route: route, at: ms, stamp: stamp, clock: stamp.slice(11), log: log,
+        items: items, part: part, nodes: mounted.get(id) || [] };
+      if (log) lastLog = g;
+      if (part && part[1] === id) part = null;
+      return g;
+    });
+    if (lastLog) lastLog.preview = fold.getAttribute('data-preview');
+    return members;
+  }
+  function logPreview(log) {
+    if (!log) return '';
+    if (log.preview) return log.preview;
+    var text = log.nodes.length && log.nodes[0].querySelector('.entry-text');
+    return text ? rangeText(text) : '';
+  }
+  function writeStub(fold, members, from, to) {
+    var parts = [], current, items = [], logs = members.filter(function (m) { return m.log; });
+    members.forEach(function (m) {
+      if (m.part && current !== m.part) parts.push([m.id, m.id]);
+      if (m.part) parts[parts.length - 1][1] = m.id;
+      current = m.part;
+      items.push.apply(items, m.items);
+    });
+    fold.setAttribute('data-stub', '1');
+    fold.setAttribute('data-first', members[0].id);
+    fold.setAttribute('data-last', members[members.length - 1].id);
+    fold.setAttribute('data-count', members.length);
+    fold.setAttribute('data-log-count', logs.length);
+    fold.setAttribute('data-from', from);
+    fold.setAttribute('data-to', to);
+    fold.setAttribute('data-preview', logPreview(logs[logs.length - 1]));
+    fold.setAttribute('data-items', items.join(' '));
+    fold.setAttribute('data-entries', members.map(function (m) { return m.id; }).join(' '));
+    fold.setAttribute('data-routes', members.map(function (m) { return m.route; }).join(' '));
+    fold.setAttribute('data-segments', parts.map(function (p) { return p.join(':'); }).join(' '));
+  }
+  // Rebuild the same count, hover, preview and system toggle as node-fold.
+  function rangeLabel(fold, from, to, members) {
     var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
-    var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to, all = rangeEntries(fold), n = all.length;
+    var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to;
+    members = members || foldMembers(fold);
+    var n = members.length, first = members[0], last = members[n - 1];
     if (label) {
-      var first = all[0] && all[0].querySelector('.entry-at[data-at]');
-      var lastTime = n && all[n - 1].querySelector('.entry-at[data-at]');
-      var stampFrom = first && first.getAttribute('data-stamp') || '';
-      var stampTo = lastTime && lastTime.getAttribute('data-stamp') || '';
       var rangeNode = fold.ownerDocument.createElement('span');
       rangeNode.className = 'wb-range-at';
-      var fromAt = first && +first.getAttribute('data-at'), toAt = lastTime && +lastTime.getAttribute('data-at');
-      if (isFinite(fromAt) && fromAt > 0 && isFinite(toAt) && toAt > 0 && stampFrom && stampTo) {
-        rangeNode.setAttribute('data-from-at', first.getAttribute('data-at'));
-        rangeNode.setAttribute('data-to-at', lastTime.getAttribute('data-at'));
-        if (stampFrom && stampTo) rangeNode.title = stampFrom + ' – ' + (stampFrom.slice(0, 10) === stampTo.slice(0, 10) ? stampTo.slice(11) : stampTo);
+      if (n && isFinite(first.at) && first.at > 0 && isFinite(last.at) && last.at > 0 && first.stamp && last.stamp) {
+        rangeNode.setAttribute('data-from-at', first.at);
+        rangeNode.setAttribute('data-to-at', last.at);
+        rangeNode.title = first.stamp + ' – ' + (first.stamp.slice(0, 10) === last.stamp.slice(0, 10) ? last.stamp.slice(11) : last.stamp);
         if (T && window.wbAgoText) {
-          var now = Date.now(), a = window.wbAgoText(+first.getAttribute('data-at'), now), b = window.wbAgoText(+lastTime.getAttribute('data-at'), now);
+          var now = Date.now(), a = window.wbAgoText(first.at, now), b = window.wbAgoText(last.at, now);
           range = a === b ? a : a + '–' + b;
         }
       }
@@ -496,14 +571,17 @@
       label.appendChild(rangeNode);
     }
     if (!fold.matches('.wb-lfold')) return;
-    var logs = all.filter(function (e) { return e.matches('.agent'); }), last = logs.length && logs[logs.length - 1].querySelector('.entry-text');
+    var logs = members.filter(function (m) { return m.log; });
     var pv = head && head.querySelector('.wb-fpv'), tools = Array.from(fold.children).find(function (c) { return c.matches('.wb-ftools'); });
-    if (pv) { pv.textContent = last ? rangeText(last) : T ? T('js.wb.fold.empty') : ''; pv.classList.toggle('wb-fpv-none', !last); }
+    if (pv) {
+      pv.textContent = logs.length ? logPreview(logs[logs.length - 1]) || '…' : T ? T('js.wb.fold.empty') : '';
+      pv.classList.toggle('wb-fpv-none', !logs.length);
+    }
     if (!logs.length || logs.length === n) { if (tools) tools.remove(); return; }
     if (!tools) {
       tools = fold.ownerDocument.createElement('div'); tools.className = 'wb-ftools';
       tools.innerHTML = '<button type="button" class="wb-fsys" aria-expanded="false"></button>';
-      fold.insertBefore(tools, all[0]);
+      fold.insertBefore(tools, head.nextElementSibling);
     }
     if (window.wbFold) window.wbFold.sys(fold, fold.classList.contains('wb-show-sys'));
   }
@@ -522,10 +600,16 @@
     if (!a || !b || !ownsRangeRow(gap, a) || !ownsRangeRow(gap, b)) return false;
     var fa = rangeSystem(a), fb = rangeSystem(b);
     if (!fa || !fb || b.firstElementChild !== fb) return false;
+    var stub = isStub(fa) || isStub(fb);
+    // Preserve separately expandable server rows when a join would exceed
+    // one fold's resident member budget. Eager-only seams remain unchanged.
+    if (stub && +a.getAttribute('data-count') + +b.getAttribute('data-count') > 200) return false;
+    var members = foldMembers(fa).concat(foldMembers(fb));
     var keep = keepNewer ? b : a, fold = keepNewer ? fb : fa, open = fa.open || fb.open;
     if (fold.matches('.wb-lfold') && (fa.classList.contains('wb-show-sys') || fb.classList.contains('wb-show-sys'))) fold.classList.add('wb-show-sys');
     var count = (+a.getAttribute('data-count') || 1) + (+b.getAttribute('data-count') || 1);
     var from = a.getAttribute('data-from') || '', to = b.getAttribute('data-to') || '';
+    if (stub) cancelFold(keepNewer ? fa : fb);
     var moved = rangeEntries(keepNewer ? fa : fb);
     if (keepNewer) {
       var first = rangeEntries(fb)[0] || null;
@@ -539,7 +623,9 @@
     }
     keep.setAttribute('data-count', count);
     if (fold.open !== open) fold.open = open;
-    rangeLabel(fold, from, to);
+    if (stub) writeStub(fold, members, from, to);
+    rangeLabel(fold, from, to, members);
     (keepNewer ? a : b).remove();
+    if (stub && open && fold.isConnected) expandFold(fold);
     return true;
   }
