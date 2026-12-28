@@ -128,10 +128,11 @@ function tourClip() {
 }
 
 // One isolated page per scenario. `run` returns the summary printed with PASS.
-async function scenario(name, { viewport = SIZES.desktop, lang = 'en', motion = 'no-preference', os, js = true }, run) {
+async function scenario(name, { viewport = SIZES.desktop, lang = 'en', motion = 'no-preference', os, js = true, touch = false }, run) {
   if (!only.test(name)) return;
   // The light system preference proves that only the dark theme exists.
-  const context = await browser.newContext({ viewport, locale: lang, reducedMotion: motion, colorScheme: 'light', javaScriptEnabled: js });
+  const context = await browser.newContext({ viewport, locale: lang, reducedMotion: motion, colorScheme: 'light', javaScriptEnabled: js,
+    hasTouch: touch, isMobile: touch });
   applyDefaultTimeouts(context);
   const page = await context.newPage();
   const errors = [];
@@ -156,7 +157,7 @@ async function scenario(name, { viewport = SIZES.desktop, lang = 'en', motion = 
     await target.screenshot({ path, ...options });
   };
   try {
-    const summary = await run({ name, context, page, errors, gates, lang, viewport, layered, shot });
+    const summary = await run({ name, context, page, errors, gates, lang, viewport, layered, touch, shot });
     const overflow = await assertClean(page, errors, name, js);
     results.push({ name, summary, overflow });
     console.log(`PASS ${name}: ${summary}`);
@@ -575,7 +576,7 @@ const cueAt = (cues, second) => cues.find((cue) => cue.start <= second && second
 async function assertCaption(page, label, srclang, text) {
   await until(page, `${label} caption "${text}"`, ({ srclang, text }) => {
     const box = document.querySelector('.tour-caption-box');
-    return !box.hidden && box.lang === srclang && box.textContent === text;
+    return !box.hidden && box.lang === srclang && box.textContent === text && !box.getAnimations().length;
   }, { srclang, text });
   const look = await page.evaluate(() => {
     const box = document.querySelector('.tour-caption-box');
@@ -597,8 +598,8 @@ async function assertCaption(page, label, srclang, text) {
 
 const seekTo = (page, second) => page.locator('.tour-seek').fill(String(second));
 
-// Real playback of an ephemeral clip over ranged https responses.
-async function assertPlayback({ page, name, lang, layered, shot }) {
+// The English tour with an ephemeral clip over ranged https responses.
+async function openPlayable({ page, name, layered }) {
   const body = await tourClip();
   const served = [];
   const srcs = playableMedia.tour.languages.map((entry) => entry.src);
@@ -615,6 +616,12 @@ async function assertPlayback({ page, name, lang, layered, shot }) {
   // Start from English in either page language, for its four subtitle tracks.
   await page.locator('#tour-langs [data-tour-lang="en"]').click();
   await until(page, name + ' metadata', () => document.querySelector('.tour-video').readyState >= 1 && !document.querySelector('.tour-seek').disabled);
+  return served;
+}
+
+async function assertPlayback(s) {
+  const { page, name, lang, layered, shot } = s;
+  const served = await openPlayable(s);
   const cues = new Map();
   for (const entry of playableMedia.tour.languages) {
     for (const track of entry.tracks) cues.set(track.src, parseCues(await siteText(track.src)));
@@ -640,6 +647,8 @@ async function assertPlayback({ page, name, lang, layered, shot }) {
   await play.click();
   await until(page, name + ' cuechange captions during playback', (expected) => expected.every((text, i) => window.wsShown[i] === text), opening);
   assert.equal(await play.getAttribute('aria-label'), t['tour.pause'], name + ' pause label');
+  // The controls may have hidden while the opening cues played.
+  await page.locator('.tour-video').hover();
   await play.click();
   await until(page, name + ' paused', () => document.querySelector('.tour-video').paused);
 
@@ -661,6 +670,7 @@ async function assertPlayback({ page, name, lang, layered, shot }) {
       else await page.locator(`.tour-cc-strip [data-ttrack="${track.srclang}"]`).click();
       fonts.push(await assertCaption(page, `${name} ${second}s`, track.srclang, cueAt(track.cues, second)));
       if (second === middle) await shot('caption-' + track.srclang, page.locator('#tour-stage'));
+      if (second === middle && track.srclang === 'en') await shot('stage', page.locator('#tour'));
     }
   }
   assert.equal(new Set(fonts).size, 4, `${name} one font priority per language ${fonts}`);
@@ -726,6 +736,213 @@ async function assertPlayback({ page, name, lang, layered, shot }) {
   }
   assert.ok(served.length >= 4 && served.every((request) => request.status === 206 && request.range), `${name} ranged media ${JSON.stringify(served)}`);
   return `cuechange captions, 4 EN tracks + Off, seek ${middle}s/${last}s, volume, fullscreen, 4 videos; ${served.length} ranged 206 responses`;
+}
+
+const TOUR_IDLE_MS = 2500;
+// Page time is frozen while the idle controls are checked, so only runFor
+// lets the idle timer advance. Video playback and CSS transitions stay real.
+const freeze = (page) => page.clock.pauseAt(Date.now() + 3_600_000);
+
+// Shown means painted and pressable. Hidden means a press reaches the video.
+async function assertControls(page, label, shown) {
+  await until(page, `${label}: controls ${shown ? 'shown' : 'hidden'}`, (expected) => {
+    const stage = document.getElementById('tour-stage');
+    const controls = stage.querySelector('.tour-controls');
+    if (stage.getAnimations({ subtree: true }).length) return false;
+    const { visibility, opacity } = getComputedStyle(controls);
+    const box = controls.querySelector('.tour-play').getBoundingClientRect();
+    const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+    return expected ? visibility === 'visible' && opacity === '1' && controls.contains(hit)
+      : visibility === 'hidden' && opacity === '0' && hit === stage.querySelector('.tour-video');
+  }, shown);
+  assert.equal(await page.locator('.tour-play').isVisible(), shown, `${label}: play button visibility`);
+}
+// Hiding a focused control blurs it, which can bring the bar straight back, so
+// a brief hide counts as a failure too.
+async function assertStays(page, label, ms) {
+  const hides = () => page.evaluate(() => window.wsHides);
+  const before = await hides();
+  await page.clock.runFor(ms);
+  await assertControls(page, label, true);
+  assert.equal(await hides(), before, `${label}: never hidden`);
+}
+async function assertIdleHides(page, label) {
+  await assertControls(page, label, true);
+  await assertStays(page, `${label} before the idle time`, TOUR_IDLE_MS - 1);
+  await page.clock.runFor(1);
+  await assertControls(page, `${label} after the idle time`, false);
+}
+const assertHeld = (page, label) => assertStays(page, `${label} held`, TOUR_IDLE_MS * 10);
+
+// The caption box once a cue is drawn and its transition has ended.
+async function captionBox(page, label) {
+  await until(page, label + ' caption', () => {
+    const box = document.querySelector('.tour-caption-box');
+    return !box.hidden && !box.getAnimations().length;
+  });
+  return page.evaluate(() => {
+    const [box, stage, controls] = ['.tour-caption-box', '#tour-stage', '.tour-controls'].map((selector) => document.querySelector(selector).getBoundingClientRect());
+    return { bottom: box.bottom, top: box.top, stageTop: stage.top, stageBottom: stage.bottom, controlsTop: controls.top, text: document.querySelector('.tour-caption-box').textContent };
+  });
+}
+
+// One pass over every way to keep, lose and regain the controls. It starts and
+// ends with the video playing and the controls hidden.
+async function idleRound({ page, name, touch, shot }, mode, cdp) {
+  const label = (text) => `${name} ${mode} ${text}`;
+  const video = page.locator('.tour-video');
+  const press = (selector) => (touch ? page.locator(selector).tap() : page.locator(selector).click());
+  const center = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  // The upper part of the frame is clear of captions and controls.
+  const tapVideo = async () => {
+    const box = await video.boundingBox();
+    const at = [box.x + box.width / 2, box.y + box.height / 4];
+    await (touch ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+  };
+  const reveal = async () => {
+    if (touch) return tapVideo();
+    const box = await video.boundingBox();
+    await page.mouse.move(box.x + box.width / 3, box.y + box.height / 4);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 4);
+  };
+  const playing = (expected) => until(page, label(expected ? 'plays' : 'pauses'), (value) => window.wsTour.findLast((type) => ['play', 'pause'].includes(type)) === (value ? 'play' : 'pause')
+    && document.querySelector('.tour-video').paused === !value, expected);
+  const focused = () => page.evaluate(() => { const node = document.activeElement; return document.querySelector('.tour-controls').contains(node) ? node.className : ''; });
+
+  // Captions follow the bar down and come back up with it.
+  await reveal();
+  await assertControls(page, label('revealed'), true);
+  await playing(true);
+  const above = await captionBox(page, label('shown'));
+  await assertIdleHides(page, label('playing'));
+  const below = await captionBox(page, label('hidden'));
+  assert.ok(above.bottom <= above.controlsTop, `${label('caption clears the bar')} ${JSON.stringify(above)}`);
+  assert.ok(below.bottom > below.controlsTop && below.bottom < below.stageBottom && below.top >= below.stageTop, `${label('caption uses the freed area')} ${JSON.stringify(below)}`);
+  assert.equal(below.controlsTop, above.controlsTop, label('hiding keeps the layout'));
+  await shot(mode + '-hidden', page.locator('#tour-stage'));
+  await reveal();
+  await assertControls(page, label('revealed again'), true);
+  await playing(true);
+  assert.equal((await captionBox(page, label('shown again'))).bottom, above.bottom, label('caption returns'));
+
+  // Focus left behind by a pointer does not hold the bar.
+  const muted = await page.evaluate(() => document.querySelector('.tour-video').muted);
+  await press('.tour-mute');
+  await until(page, label('mute'), (before) => window.wsTour.at(-1) === 'volumechange' && document.querySelector('.tour-video').muted !== before, muted);
+  assert.equal(await focused(), 'tour-mute', label('pointer focus'));
+  await assertIdleHides(page, label('pointer focus'));
+
+  // Tab from the hidden state lands in the bar and holds it.
+  await page.keyboard.press('Tab');
+  assert.notEqual(await focused(), '', label('Tab reaches the hidden controls'));
+  await assertControls(page, label('Tab'), true);
+  await assertHeld(page, label('keyboard focus'));
+  for (let steps = 0; await focused(); steps++) {
+    assert.ok(steps < 7, label('Shift+Tab leaves the controls'));
+    await page.keyboard.press('Shift+Tab');
+  }
+  await assertIdleHides(page, label('keyboard focus left'));
+
+  // Mouse: the click pauses. Touch: the first tap reveals, the second pauses.
+  if (touch) {
+    await tapVideo();
+    await assertControls(page, label('first tap'), true);
+    await until(page, label('first tap click'), () => window.wsTour.at(-1) === 'click');
+    assert.equal(await video.evaluate((node) => node.paused), false, label('first tap keeps playing'));
+  }
+  await tapVideo();
+  await playing(false);
+  await assertHeld(page, label('paused'));
+  await tapVideo();
+  await playing(true);
+  await assertIdleHides(page, label('resumed'));
+
+  // A held slider, also after the video has caught up with it.
+  await reveal();
+  await assertControls(page, label('before dragging'), true);
+  const [x, y] = await center('.tour-seek');
+  const finger = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([px, py]) => ({ x: px, y: py })) });
+  const from = await page.evaluate(() => window.wsTour.length);
+  const caughtUp = () => until(page, label('seek'), (start) => window.wsTour.slice(start).at(-1) === 'seeked' && !document.querySelector('.tour-video').seeking, from);
+  if (touch) {
+    await finger('touchStart', [x, y]);
+    await finger('touchMove', [x + 40, y]);
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y);
+  }
+  await caughtUp();
+  await assertHeld(page, label('dragging'));
+  await (touch ? finger('touchEnd') : page.mouse.up());
+  await caughtUp();
+  await assertIdleHides(page, label('drag released'));
+
+  // The caption picker holds the bar until a choice is made.
+  await reveal();
+  await assertControls(page, label('before picking'), true);
+  await press('select.tour-cc');
+  assert.equal(await focused(), 'tour-cc', label('picker focus'));
+  await assertHeld(page, label('picker open'));
+  const next = await page.locator('select.tour-cc').inputValue() === 'en' ? 'ja' : 'en';
+  await page.locator('select.tour-cc').selectOption(next);
+  await assertIdleHides(page, label('caption picked'));
+  assert.equal(await page.locator('select.tour-cc').inputValue(), next, label('caption choice'));
+}
+
+async function assertIdleControls(s) {
+  const { page, context, name, layered, touch } = s;
+  await page.clock.install();
+  await openPlayable(s);
+  assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), touch, name + ' primary pointer');
+  const english = playableMedia.tour.languages[0];
+  const cues = await Promise.all(english.tracks.map(async (track) => parseCues(await siteText(track.src))));
+  const seconds = sharedCueSeconds(cues, english.durationSec);
+  await page.evaluate(() => {
+    window.wsTour = [];
+    window.wsHides = 0;
+    const stage = document.getElementById('tour-stage');
+    new MutationObserver((records) => {
+      if (stage.classList.contains('is-controls-hidden') || records.some((record) => record.oldValue.includes('is-controls-hidden'))) window.wsHides++;
+    }).observe(stage, { attributeFilter: ['class'], attributeOldValue: true });
+    const video = document.querySelector('.tour-video');
+    // Registered after the player's own listeners, so each entry is handled.
+    for (const type of ['play', 'pause', 'seeked', 'volumechange', 'click']) video.addEventListener(type, () => window.wsTour.push(type));
+    // Slow playback keeps one cue on screen while the caption is measured.
+    video.playbackRate = 0.0625;
+  });
+  await freeze(page);
+  await seekTo(page, seconds[Math.floor(seconds.length / 2)]);
+  await until(page, name + ' first seek', () => window.wsTour.at(-1) === 'seeked');
+  await assertHeld(page, name + ' before playback');
+  await (touch ? page.locator('.tour-play').tap() : page.locator('.tour-play').click());
+  await until(page, name + ' playing', () => window.wsTour.at(-1) === 'play');
+  await assertIdleHides(page, name + ' first play');
+
+  const cdp = touch ? await context.newCDPSession(page) : null;
+  await idleRound(s, 'inline', cdp);
+  const toggle = async (expanded) => {
+    const box = await page.locator('.tour-video').boundingBox();
+    const at = [box.x + box.width / 2, box.y + box.height / 4];
+    await (touch ? page.touchscreen.tap(...at) : page.mouse.move(...at));
+    await assertControls(page, `${name} fullscreen button`, true);
+    await (touch ? page.locator('.tour-fullscreen').tap() : page.locator('.tour-fullscreen').click());
+    await until(page, `${name} fullscreen ${expanded}`, (expected) => {
+      const { width, height } = document.getElementById('tour-stage').getBoundingClientRect();
+      return expected ? document.fullscreenElement?.id === 'tour-stage' && Math.abs(width - innerWidth) <= 1 && Math.abs(height - innerHeight) <= 1
+        : !document.fullscreenElement;
+    }, expanded);
+  };
+  await toggle(true);
+  await assertIdleHides(page, name + ' entered fullscreen');
+  await idleRound(s, 'fullscreen', cdp);
+  await toggle(false);
+  await page.clock.resume();
+  if (layered) await untilLayer(page, name + ' after fullscreen', 'tour');
+  return `inline and fullscreen: idle hide, caption shift, Tab, ${touch ? 'first and second tap' : 'mouse click'}, pause, drag and picker holds`;
 }
 
 const OS_FORMATS = { mac: ['macDmg'], win: ['winSetup', 'winMsi', 'winPortable'], lin: ['linuxAppImage'] };
@@ -1031,6 +1248,10 @@ try {
     for (const lang of LANGS) {
       await scenario(`tour-playable-${size}-${lang}`, { viewport, lang }, assertPlayback);
     }
+  }
+
+  for (const [size, touch] of [['desktop', false], ['compact', true]]) {
+    await scenario(`tour-idle-${size}-en`, { viewport: SIZES[size], touch }, assertIdleControls);
   }
 
   // A mixed manifest: real <video> markup, clean swaps, load-failure fallback.
