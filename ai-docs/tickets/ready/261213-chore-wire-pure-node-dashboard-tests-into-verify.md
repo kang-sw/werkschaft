@@ -231,6 +231,15 @@ Verification:
   - Placing a temporary vacuous `*.test.cjs` file with no `test()` calls or top-level assertions fails the vacuous-suite guard.
   - Running `test:node` with generated bundles absent fails loudly due to `WS_REQUIRE_FRONTEND_BUILD=1` rather than silently skipping companion suites.
 
+### Result (66b6a5a25b) - 2026-12-28
+
+- Replaced the stem manifest with root/testdata discovery and an independent recursive audit; exact live audit: 404 discovered, 401 runnable (391 dashboard + 10 whiteboard), sorted with no duplicates or extra paths, exactly three reasoned exclusions. draft-unload appears once; status-badges runs directly. Nineteen explicitly reviewed standalone scripts remain on TOP_LEVEL_SCRIPTS.
+- Runtime per-file Node results detect vacuity, including aliases, generated/helper registrations, uncalled test functions and all-skipped suites. node:test run() retains per-file process isolation and per-package working directories. Case-insensitive environment filtering removes Playwright activation and forces WS_REQUIRE_FRONTEND_BUILD=1. Seven runner regression tests now run in npm test.
+- All four real-tree negative probes fail as required and were restored: nested orphan, nonexistent exclusion, vacuous file with an uncalled test(), and absent generated bundles (539 failures). Runner/bundle hashes match after restoration.
+- At 66b6a5a25b on the loaded Mac: test:node exits 0 in 29 s (dashboard 5,422 tests, 5,419 pass and three expected Chromium skips; whiteboard 322/322 pass); verify exits 0 in 111 s (npm test 6,010 tests, 6,007 pass and three expected Chromium skips; contract passes). Zero warnings. package.json changes required node build.mjs --install to refresh the install stamp; regenerated bundles are byte-identical. Node 22.19 runner regressions also pass; Node 24 was not separately exercised.
+- Updated frontend-authoring.md and testing.md at 5946b428b0: discovery, exclusions, recursive audit/runtime vacuity, build precondition, direct status-badges and timing caps. Documentation check TestTestingManualRegistrationAndSummary passes (0.403 s); 11 relative links resolve and git diff --check is clean, zero warnings. Code/test/build inputs are unchanged since passing runner verification.
+- No Go wrapper retired in this phase. Review remains deferred to the cumulative candidate per lead. textfile_classic.test.js has an existing independent missing-build skip, but the unified missing-build run fails loudly overall; drawer-height retains Go-source fixtures.
+
 ### Phase 3: Retire Pure-Node-Only Go Test Wrappers and Reconcile Shard/Contract Tests
 
 Depends on Phase 2 green and landed `261226-feat-browser-playwright-sweep-lane-and-skip-visibility`.
