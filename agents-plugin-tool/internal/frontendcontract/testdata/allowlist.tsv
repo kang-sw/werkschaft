@@ -115,7 +115,6 @@ raf	internal/wsdashboard/assets/usage-token-view-c.js	window.WsUsage.mount.drawH
 raf	internal/wsdashboard/assets/usage-token-view-c.js	window2.WsUsage.mount.drawHeatmap	debt	Existing frame acquisition in window2.WsUsage.mount.drawHeatmap	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/usage-werk.js	window.WsUsage.mount.bindWerkChartHover.schedule	debt	Existing frame acquisition in window.WsUsage.mount.bindWerkChartHover.schedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/usage-werk.js	window2.WsUsage.mount.bindWerkChartHover.schedule	debt	Existing frame acquisition in window2.WsUsage.mount.bindWerkChartHover.schedule	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/webcard-native.js	loop	debt	Existing frame acquisition in loop	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/ws-input.js	attach.syncGrow	debt	Existing frame acquisition in attach.syncGrow	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/ws-input.js	attach.syncMarkdown	debt	Existing frame acquisition in attach.syncMarkdown	migrate this component to the document scheduler in follow-up work
 raf	internal/wswhiteboard/assets/board-popup-composer-lifecycle.js	BoardPopupComposer.prototype._syncTextAndGrow	debt	Existing frame acquisition in BoardPopupComposer.prototype._syncTextAndGrow	migrate this component to the document scheduler in follow-up work
@@ -217,7 +216,6 @@ scroll-listener	internal/wsdashboard/assets/overview.js	bindOverlayScroll	adapte
 scroll-listener	internal/wsdashboard/assets/preview-region.js	regionListen	debt	Existing raw scroll registration in regionListen	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/rail.js	hover	debt	Existing raw scroll registration in hover	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/tracker-mount.js	installTrackerLeases	adapter	Lease-managed capturing scroll adapters record intent and queue coalesced document scheduler jobs	permanent designated adapter
-scroll-listener	internal/wsdashboard/assets/webcard-native.js	wire	debt	Existing raw scroll registration in wire	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/board-popup-composer-ui.js	BoardPopupComposer.prototype._bindOpenListeners	debt	Existing raw scroll registration in BoardPopupComposer.prototype._bindOpenListeners	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/deps.js	(top)	debt	Existing raw scroll registration in (top)	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wswhiteboard/assets/pill-ui.js	setup	debt	Existing raw scroll registration in setup	migrate this component to the document scheduler in follow-up work

@@ -9,7 +9,7 @@
 // installNativeBridges({ ipcMain, isDashboardSender, getMainWindow, runtime,
 //   updater, cards, speech, audioDuck, Notification, clipboard, shell, dialog,
 //   nativeImage, ClipboardItem, app, platform, aumid, paths, log, timers,
-//   getWindows, getCards, screen, onTheme?, replaceDaemon?, now?, fs?, iconPath? })
+//   getWindows, getCards, screen, locale?, onTheme?, replaceDaemon?, now?, fs?, iconPath? })
 //   -> { dispose(), camera, speechTeardown(reason), audioDuckRestore(reason), notifier, capturer, dragger }
 
 const { DASHBOARD } = require('./ipc-channels.cjs');
@@ -70,6 +70,7 @@ function installNativeBridges(options = {}) {
     ipcMain, isDashboardSender, isAudioDuckSender = isDashboardSender, isCaptureSender = isDashboardSender, getMainWindow, runtime, updater, cards, speech, audioDuck,
     Notification, clipboard, app, dock = app?.dock, platform = process.platform, aumid, log, timers,
     nativeImage, ClipboardItem, onTheme, replaceDaemon, now, fs, iconPath, traceCapture,
+    locale = () => app?.getLocale?.(),
   } = options;
   if (!ipcMain || typeof isDashboardSender !== 'function') throw new TypeError('installNativeBridges needs ipcMain and isDashboardSender');
   const say = logger(log);
@@ -191,6 +192,7 @@ function installNativeBridges(options = {}) {
   const camera = createWindowCamera({
     mainWindow, pinned, platform, timers, screen: options.screen, getCards: options.getCards,
     getWindows: options.getWindows, isTracked: isCaptureSender, clipboard, nativeImage, ClipboardItem,
+    log, locale,
   });
   handle(DASHBOARD.CAMERA_LIST, () => [], camera.list);
   handle(DASHBOARD.CAMERA_ARM, false, camera.arm);

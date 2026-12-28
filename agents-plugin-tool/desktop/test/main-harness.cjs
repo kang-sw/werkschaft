@@ -11,7 +11,7 @@ const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
   nativeBridges = false, contentTracing = null, startupSweep = null, clock = new FakeClock(), dialogResponder: initialDialogResponder = null, locale = 'en',
-  reloadProbe = false } = {}) {
+  reloadProbe = false, openExternal = async () => {} } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
@@ -160,7 +160,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       showMessageBoxSync: (...args) => { syncDialogCalls.push(args); return syncDialogResponder(...args); },
     },
     clipboard: { writeText: p => clipboardTexts.push(p) },
-    shell: { openPath: async p => { openPathCalls.push(p); return openPathResult; }, openExternal: async () => {} }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+    shell: { openPath: async p => { openPathCalls.push(p); return openPathResult; }, openExternal }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
     crashReporter: { start(options) {
       startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
     } },

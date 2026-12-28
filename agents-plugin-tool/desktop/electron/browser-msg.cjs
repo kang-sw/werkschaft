@@ -17,9 +17,11 @@ const MAX_OFFSET = 100000;
 const MAX_EXTENT = 20000;
 const ID = /^[A-Za-z0-9_-]+$/;
 
+const PAGE_ZOOM = Object.freeze([25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]);
+
 /** Each operation's fields: allowed, and which of them are required. */
 const OPS = Object.freeze({
-  open: { allowed: ['id', 'url', 'bounds', 'visible'], required: ['id', 'url', 'bounds'] },
+  open: { allowed: ['id', 'url', 'bounds', 'visible', 'cardKey', 'covered'], required: ['id', 'url', 'bounds'] },
   navigate: { allowed: ['id', 'url'], required: ['id', 'url'] },
   setBounds: { allowed: ['id', 'bounds'], required: ['id', 'bounds'] },
   setVisible: { allowed: ['id', 'visible'], required: ['id', 'visible'] },
@@ -27,6 +29,17 @@ const OPS = Object.freeze({
   goForward: { allowed: ['id'], required: ['id'] },
   reload: { allowed: ['id'], required: ['id'] },
   close: { allowed: ['id'], required: ['id'] },
+  // browser.v2. Only a keyed open opts the child into these operations.
+  // Main owns the snapshot generation across both covers and camera freezes.
+  setCover: { allowed: ['id', 'covered'], required: ['id', 'covered'] },
+  snapshotReady: { allowed: ['id', 'gen'], required: ['id', 'gen'] },
+  setPageZoom: { allowed: ['id', 'zoomPercent'], required: ['id', 'zoomPercent'] },
+  resetPageZoom: { allowed: ['id'], required: ['id'] },
+  stop: { allowed: ['id'], required: ['id'] },
+  hardReload: { allowed: ['id'], required: ['id'] },
+  edit: { allowed: ['id', 'action'], required: ['id', 'action'] },
+  openExternal: { allowed: ['id', 'url'], required: ['id', 'url'] },
+  discard: { allowed: ['cardKey'], required: ['cardKey'] },
 });
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -58,7 +71,7 @@ function validId(id) {
 
 /**
  * Validates one bridge message. Returns `{ request }` — a frozen
- * `{ op, id, url?, bounds?, visible? }` — or `{ reason }` naming why it was
+ * operation with only its declared fields — or `{ reason }` naming why it was
  * dropped. Never throws.
  */
 function parseRequest(op, fields) {
@@ -84,8 +97,31 @@ function parseRequest(op, fields) {
     for (const key of spec.required) {
       if (!has(message, key)) return { reason: 'missing' };
     }
-    if (!validId(message.id)) return { reason: 'id' };
-    const request = { op, id: message.id };
+    const request = { op };
+    if (op !== 'discard') {
+      if (!validId(message.id)) return { reason: 'id' };
+      request.id = message.id;
+    }
+    if (has(message, 'cardKey')) {
+      if (!validId(message.cardKey)) return { reason: 'cardKey' };
+      request.cardKey = message.cardKey;
+    }
+    if (has(message, 'covered')) {
+      if (typeof message.covered !== 'boolean' || (op === 'open' && !request.cardKey)) return { reason: 'covered' };
+      request.covered = message.covered;
+    }
+    if (op === 'snapshotReady') {
+      if (!Number.isSafeInteger(message.gen) || message.gen < 1) return { reason: 'gen' };
+      request.gen = message.gen;
+    }
+    if (op === 'setPageZoom') {
+      if (!PAGE_ZOOM.includes(message.zoomPercent)) return { reason: 'zoomPercent' };
+      request.zoomPercent = message.zoomPercent;
+    }
+    if (op === 'edit') {
+      if (!['copy', 'cut', 'paste', 'focus'].includes(message.action)) return { reason: 'action' };
+      request.action = message.action;
+    }
     if (spec.allowed.includes('url')) {
       if (typeof message.url !== 'string' || Buffer.byteLength(message.url, 'utf8') > MAX_URL) {
         return { reason: 'url' };
@@ -108,4 +144,4 @@ function parseRequest(op, fields) {
   }
 }
 
-module.exports = { PREFIX, MAX_MESSAGE, MAX_ID, MAX_OFFSET, MAX_EXTENT, OPS, parseRequest };
+module.exports = { PREFIX, MAX_MESSAGE, MAX_ID, MAX_OFFSET, MAX_EXTENT, OPS, PAGE_ZOOM, parseRequest };

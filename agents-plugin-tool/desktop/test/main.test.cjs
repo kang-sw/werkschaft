@@ -149,7 +149,7 @@ test('caps: base features, speech only when loaded, frozen', () => {
   const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'darwin' });
   assert.deepEqual({ ...caps, features: [...caps.features] }, {
     shell: 'electron', platform: 'darwin', apiVersion: 1, shellVersion: '0.1.0',
-    features: ['folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1', 'capture.clipboard.v1', 'meeting-recording.v1'],
+    features: ['folder-drop.v1', 'browser.v1', 'browser.v2', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1', 'capture.rect.v1', 'capture.window.v1', 'capture.region-context.v1', 'capture.clipboard.v1', 'meeting-recording.v1'],
   });
   assert.ok(policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1, platform: 'linux' }).features.includes('titlebar.v1'));
   assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
@@ -528,6 +528,20 @@ test('local fonts checks stay pinned to the dashboard origin', () => {
   assert.equal(policy.permissionCheckAllowed({ permission: 'local-fonts', requestingOrigin: PIN, pin: PIN }), true);
   assert.equal(policy.permissionCheckAllowed({ permission: 'local-fonts', requestingOrigin: 'https://example.com', pin: PIN }), false);
   assert.equal(policy.permissionCheckAllowed({ permission: 'unknown', requestingOrigin: PIN, pin: PIN }), false);
+});
+
+test('external browser failures log neither the URL nor quoted shell errors', async ctx => {
+  const address = 'https://example.org/?q="synthetic-private"';
+  const privateError = 'private shell error "quoted"';
+  const s = await startApp(ctx, { openExternal: () => Promise.reject(new Error(privateError)) });
+
+  s.cardOptions.openExternal(address);
+  await s.waitForLog(message => message === 'Could not open external link');
+
+  const failure = s.logs.at(-1);
+  assert.equal(failure, 'Could not open external link');
+  assert.equal(s.logs.filter(message => message === failure).length, 1);
+  assert.doesNotMatch(failure, /synthetic-private|private shell error|quoted/);
 });
 
 test('audio duck teardown restores unconditionally at every main-process lifecycle boundary', async (ctx) => {
