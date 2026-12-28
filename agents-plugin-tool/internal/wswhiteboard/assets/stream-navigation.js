@@ -1,8 +1,13 @@
 // History target navigation, snapshot restore, initialization, and folding.
+  // An unopened stub is a location, never a landing. Keep the synchronous
+  // path for real elements, including already expanded members.
+  function targetIn(root, id) {
+    return find(root, id) || (/^(e|item-)/.test(id) ? stubTarget(root, id) : null);
+  }
   // opts.quiet (a re:#pN chip) materializes and flashes the target card
   // without unfolding it; every other landing opens the target panel.
   function materialize(root, id, beforeGeometry, opts) {
-    var node = find(root, id);
+    var node = targetIn(root, id);
     if (node) { if (beforeGeometry) beforeGeometry(node); return node; }
     var cached = null, tok = null;
     root.querySelectorAll('.wb-history-spacer').forEach(function (n) {
@@ -12,11 +17,11 @@
       var host = cached.closest('.wb-history');
       if (beforeGeometry) beforeGeometry(host);
       restoreTokens(host, cached, function (t) { return t === tok; }); admitted(host, true);
-      node = find(host, id);
+      node = targetIn(host, id);
       if (node) return node;
     }
     var deferred = deferredTemplates(root, false).find(function (t) {
-      return !!find(t.content, id) || gaps(t.content).some(function (g) { return !!find(payload(g), id); });
+      return !!targetIn(t.content, id) || gaps(t.content).some(function (g) { return !!targetIn(payload(g), id); });
     });
     if (deferred) {
       var fragment = deferred.content.cloneNode(true), topic = fragment.querySelector('.topic');
@@ -25,13 +30,13 @@
       deferred.remove(); init(topic); admitted(topic);
       return materialize(root, id, beforeGeometry, opts);
     }
-    var gap = gaps(root).find(function (g) { return !!find(payload(g), id); });
+    var gap = gaps(root).find(function (g) { return !!targetIn(payload(g), id); });
     if (!gap) return null;
     var h = gap.closest('.wb-history');
     if (beforeGeometry) beforeGeometry(h);
     init(h);
-    var target = find(payload(gap), id), row = target.closest('.timeline-row');
-    openTarget(target, opts);
+    var target = targetIn(payload(gap), id), row = target.closest('.timeline-row');
+    if (!isStub(target)) openTarget(target, opts);
     if (!row) return null;
     var kept = kit.keep(h);
     var prefix = split(gap, row);
@@ -44,7 +49,7 @@
       admitted(h);
     } else load(h, gap, 'down', prefix);
     kept.apply();
-    return find(h, id);
+    return targetIn(h, id);
   }
   function openTarget(node, opts) {
     var quiet = !!(opts && opts.quiet);
@@ -57,33 +62,62 @@
     if (fold && window.wbFold && !node.closest('.wb-entry.agent')) window.wbFold.sys(fold, true);
     if (!quiet && node.matches('.wb-entry.panel')) setPanelOpen(node.querySelector('.entry-panel'), true);
   }
+  // Keep the row mounted through the read. A successful transport alone
+  // cannot confirm an item or an entry, especially after a topic replacement.
+  function expandTarget(seek, fold, id, live) {
+    var topic = fold.closest('.topic'), binding = topic && foldBinding(topic);
+    seekHold(seek, fold);
+    function current() {
+      return live() && fold.isConnected && topic && fold.closest('.topic') === topic && foldBinding(topic) === binding;
+    }
+    return expandFold(fold, current, true).then(function (ok) {
+      return ok && current() ? find(fold, id) : null;
+    });
+  }
   function loadTarget(root, id, beforeGeometry, fetched, opts) {
     if (!valid(id)) return null;
-    var node = materialize(root || document, id, beforeGeometry, opts);
-    if (!node) {
-      // A target in history the page has not fetched yet resolves once its
-      // topic arrives; this call returns null, as for an unknown target.
-      var list = targets.get(id) || [], scope = root || document;
-      if (!fetched && (lazyIn(scope) || deferredPending(scope).length) && !list.some(function (t) { return t.root === scope; })) {
-        var t = { root: scope, epoch: historyEpoch, failures: fetchFailures };
-        var epoch = historyEpoch;
-        t.promise = hydrateTarget(scope, id).then(function () {
-          if (epoch !== historyEpoch) return null;
-          return resume(scope, function () {
-            var rest = (targets.get(id) || []).filter(function (x) { return x !== t; });
-            if (rest.length) targets.set(id, rest); else targets.delete(id);
-            if (scope.isConnected === false) return null;
-            // A concurrent prefetch may already have filled every placeholder.
-            // Resolve the actual target, not this response's fill count; a fill
-            // of some other content likewise does not prove the target exists.
-            return t.claimed ? (materialize(scope, id, beforeGeometry, opts) ? true : null) : loadTarget(scope, id, beforeGeometry, true, opts);
-          });
-        });
-        targets.set(id, list.concat([t]));
-      }
-      return null;
+    var scope = root || document, node = materialize(scope, id, beforeGeometry, opts);
+    // Dashboard callers try both names in the same turn. Avoid a whole
+    // topic read for the check alias of an exact settled item in a stub.
+    var item = id.replace(/^check-/, 'item-');
+    if (!node && item !== id) node = materialize(scope, item, beforeGeometry, opts);
+    if (node && !node.matches('details.system-run[data-stub="1"]')) return landTarget(node, opts);
+    if (scope.isConnected === false) return null;
+    if (!node && (fetched || !(lazyIn(scope) || deferredPending(scope).length))) return null;
+    var list = targets.get(id) || [];
+    if (list.some(function (t) { return t.root === scope; })) return null;
+    var t = { root: scope, epoch: historyEpoch, failures: fetchFailures }, board = rangeBoard();
+    function live() { return board === rangeBoard() && scope.isConnected !== false; }
+    function release() {
+      seekHold(t, null);
+      seeks.delete(t);
+      var rest = (targets.get(id) || []).filter(function (x) { return x !== t; });
+      if (rest.length) targets.set(id, rest); else targets.delete(id);
     }
-    return landTarget(node, opts);
+    function resolve(target) {
+      if (!target || !live()) return null;
+      if (!isStub(target)) return t.claimed ? true : landTarget(target, opts);
+      seeks.add(t);
+      return expandTarget(t, target, item, live).then(function (member) {
+        if (!member) { t.unknown = true; return null; }
+        return resume(scope, function () {
+          if (!live() || !member.isConnected || find(target, item) !== member) return null;
+          return t.claimed ? true : landTarget(member, opts);
+        }, true);
+      });
+    }
+    // A concurrent page can install the requested stub while the target
+    // lookup is outstanding. Re-check even when hydration filled nothing.
+    t.promise = (node ? resolve(node) : hydrateTarget(scope, id).then(function () {
+      if (!live()) return null;
+      return resume(scope, function () {
+        if (!live()) return null;
+        var target = materialize(scope, id, beforeGeometry, opts);
+        return resolve(target || (item !== id && materialize(scope, item, beforeGeometry, opts)));
+      });
+    })).finally(release);
+    targets.set(id, list.concat([t]));
+    return null;
   }
   // Disclose, flash and scroll to a mounted target.
   function landTarget(node, opts) {
@@ -144,6 +178,42 @@
     kit.jump(node, { centerVisible: true, alignTop: !!(options && options.alignTop) || node.matches('article.wb-entry.panel, .entry-panel, [data-panel]'), clearance: clearance, behavior: options && options.behavior || "instant" });
     return node;
   }
+  // Keep both system toggles in one keyed value so carried() can merge
+  // snapshots even when a second swap interrupts the first restore.
+  function foldState(fold) {
+    var key = fold.getAttribute('data-key');
+    if (!fold.matches('.system-run')) return [key, isPanelOpen(fold)];
+    var span = foldBounds(fold);
+    return [key || (span && 'system:e' + span.first), {
+      first: span && span.first, last: span && span.last, stub: isStub(fold),
+      open: fold.open, show: fold.classList.contains('wb-show-sys')
+    }];
+  }
+  function restoreSystems(h, folds) {
+    // A cut can split one saved range across several folds. A merge can
+    // cover several saved ranges, whose insertion order may reflect swaps.
+    var ranges = Array.from(folds.values()).filter(function (v) { return v && v.first; })
+      .sort(function (a, b) { return a.first - b.first; });
+    var changed = false;
+    h.querySelectorAll('details.system-run').forEach(function (fold) {
+      var state = folds.get(fold.getAttribute('data-key')), span = foldBounds(fold);
+      if (span) {
+        var oldest = ranges.find(function (r) { return r.first <= span.last && span.first <= r.last; });
+        if (oldest && (!state || !state.first || oldest.first < state.first)) state = oldest;
+      }
+      if (typeof state === 'boolean') { setPanelOpen(fold, state); return; }
+      if (!state) return;
+      if (window.wbFold && fold.matches('.wb-lfold')) window.wbFold.sys(fold, state.show);
+      if (state.open && isStub(fold) && !rangeFlights.has(fold)) {
+        var size = fold.children.length;
+        var restored = restoreFold(fold);
+        if (fold.children.length !== size) changed = true;
+        if (!restored) expandFold(fold);
+      }
+      setPanelOpen(fold, state.open);
+    });
+    return changed;
+  }
   function capture(root) {
     return histories(root).map(function (h) {
       var key = topicKeyOf(h), live = h.querySelector && h.querySelector('.history-live');
@@ -162,15 +232,14 @@
         // A deferred board patch can keep a focused fold's shell after
         // pruning its members. Its row still counts the admitted entries.
         entryCount: rows.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 0); }, 0),
-        entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
-        systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { var f = n.closest('.system-run'); return [n.id, (f.open ? 1 : 0) | (f.classList && f.classList.contains('wb-show-sys') ? 2 : 0)]; }),
+        entries: rows.flatMap(rowEntryIDs),
         loaded: rows.filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),
         pending: (h._wbHistoryPending || []).map(function (p) {
           var list = p.gap && payload(p.gap).children, next = list && (p.direction === 'up' ? list[list.length - 1] : list[0]);
           var before = p.fallback && payload(p.fallback).children, edge = before && before[before.length - 1];
           return { row: p.row && p.row.getAttribute('data-row'), next: next && next.getAttribute('data-row'), before: edge && edge.getAttribute('data-row'), direction: p.direction, height: p.height, loaded: !!p.loaded };
         }),
-        folds: Array.from(h.querySelectorAll('details[data-key], div.entry-panel[data-key]')).map(function (d) { return [d.getAttribute('data-key'), isPanelOpen(d)]; }) }, h);
+        folds: Array.from(h.querySelectorAll('details[data-key], details.system-run, div.entry-panel[data-key]'), foldState) }, h);
     });
   }
   // Restore membership before a host's DOM morph, without binding, mounting
@@ -189,7 +258,7 @@
     var batch = rollBatch();
     rollingRows(h).forEach(function (row) {
       if (isSpacer(row)) {
-        if (restoreTokens(h, row, function (t) { var r = rowRecords.get(t); return !!r && wanted.has(r.key); }, batch).length) changed = true;
+        if (restoreTokens(h, row, function (t) { var r = rowRecords.get(t); return !!r && (wanted.has(r.key) || r.entries.some(function (id) { return entries.has(id); })); }, batch).length) changed = true;
         return;
       }
       var record = evicted.get(row.getAttribute('data-row'));
@@ -198,7 +267,7 @@
     gaps(h).forEach(function (gap) {
       Array.from(payload(gap).children).forEach(function (row) {
         var record = evicted.get(row.getAttribute('data-row'));
-        if (!record && !wanted.has(row.getAttribute('data-row')) && !Array.from(row.querySelectorAll('.wb-entry')).some(function (n) { return entries.has(n.id); })) return;
+        if (!record && !wanted.has(row.getAttribute('data-row')) && !rowEntryIDs(row).some(function (id) { return entries.has(id); })) return;
         split(gap, row);
         take(gap, 'down'); changed = true;
         if (record) makeSpacer(h, row, record.height, record, batch);
@@ -293,22 +362,21 @@
       // history when the reader had loaded them, or saw the topic: a new
       // batch must not fold away the rows just read.
       var present = new Set(rowKeys(h));
-      if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).concat((saved.evicted || []).map(function (r) { return r.key; })).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
+      var keys = (saved.shown ? saved.rows : saved.loaded) || [];
+      // A matching first row key can hide a cut fold. The page's own replay
+      // clears rows and loaded, so it never starts a second restore.
+      if (h.querySelector('.history-gap[data-lazy]') && (keys.length || !bounded()) &&
+          (keys.concat((saved.evicted || []).map(function (r) { return r.key; })).some(function (k) { return !present.has(k); }) ||
+           bounded() && saved.shown && missingRangeUnits(h, saved))) rehydrate(root, saved);
       var folds = new Map(saved.folds || []);
+      if (restoreSystems(h, folds)) changed = true;
       h.querySelectorAll('details[data-key], div.entry-panel[data-key]').forEach(function (d) {
+        if (d.matches('.system-run')) return;
         var key = d.getAttribute('data-key');
         if (folds.has(key) && isPanelOpen(d) !== folds.get(key)) setPanelOpen(d, folds.get(key));
       });
       // Latest pN identity wins over obsolete latest-version entry keys.
       if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
-      var systems = new Map(saved.systems || []);
-      h.querySelectorAll('.system-run').forEach(function (fold) {
-        var entry = Array.from(fold.querySelectorAll('.wb-entry')).find(function (n) { return systems.has(n.id); });
-        if (!entry) return;
-        var v = systems.get(entry.id);
-        fold.open = !!(v & 1);
-        if (window.wbFold && fold.matches('.wb-lfold')) window.wbFold.sys(fold, !!(v & 2));
-      });
       if (changed) admitted(h);
       // Owner-loaded rows stay foldable across a swap; rows the initial
       // window admitted again (the new card's own fill) included.

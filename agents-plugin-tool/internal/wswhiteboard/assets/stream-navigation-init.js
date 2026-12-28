@@ -502,6 +502,8 @@
     resumeFrame = false;
     lastHeights.clear();
     unfilled.clear();
+    seeks.forEach(function (seek) { seek.row = null; });
+    seeks.clear();
     targets.clear();
     fetching.clear();
     namesInFlight.clear();

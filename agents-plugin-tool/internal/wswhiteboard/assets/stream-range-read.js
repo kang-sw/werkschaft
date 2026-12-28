@@ -286,8 +286,8 @@
      A failed or 404 answer leaves the lazy node as it was: no flow falls
      back to a whole-topic read. Restored range rows, like ▲ rows, are not
      auto-folded. */
-  function rangeAuto(h, gap, limit, after) {
-    var budget = { left: after ? 1 : RANGE_ASKS };
+  function rangeAuto(h, gap, limit, after, saved) {
+    var budget = { left: after ? 1 : RANGE_ASKS, saved: saved };
     if (!after && h._wbRangeAuto) {
       if (h._wbRangeSettled !== rangeBinding(h)) return false;
       budget.left = h._wbRangeLeft;
@@ -312,17 +312,38 @@
     h._wbHistoryFilling = false;
     if (!h._wbHistoryPending.length) { h._wbFillPending = false; clearPlaceholder(h, false); }
   }
+  function missingRangeUnits(h, saved) {
+    var rows = Array.from(h.querySelectorAll('.timeline-row'));
+    var present = new Set(evictedEntries(h));
+    rows.forEach(function (row) {
+      rowEntryIDs(row).forEach(function (id) { present.add(id); });
+      if (!saved.shown) present.add(row.getAttribute('data-row'));
+    });
+    var ids = (saved.shown ? saved.entries : saved.loaded) || [];
+    var missing = ids.filter(function (id) { return id && !present.has(id); });
+    if (!saved.shown) return missing.length;
+    // Count only actual missing IDs. Coalesce members of each saved stub
+    // into one request unit, even when part of that stub survived the swap.
+    var stubs = (saved.folds || []).map(function (f) { return f[1]; })
+      .filter(function (v) { return v && v.stub && v.first; })
+      .sort(function (a, b) { return a.first - b.first; });
+    var count = missing.length, at = 0, previous;
+    if (stubs.length) missing.filter(function (id) { return /^e[1-9][0-9]*$/.test(id); })
+      .map(function (id) { return +id.slice(1); }).sort(function (a, b) { return a - b; })
+      .forEach(function (seq) {
+        while (at < stubs.length && stubs[at].last < seq) at++;
+        if (at === stubs.length || seq < stubs[at].first) return;
+        if (previous === stubs[at]) count--;
+        previous = stubs[at];
+      });
+    // A pending keyed patch may have pruned eager members before capture.
+    return count + Math.max(0, (saved.entryCount || 0) - ids.length);
+  }
   function rangeRestore(root, saved) {
     var h = bounded() && histories(root || document).find(function (n) { return n.getAttribute('data-history') === saved.key; });
     if (!h) return false;
     var list = h.querySelectorAll('.history-live > .history-gap[data-lazy]'), gap = list[list.length - 1];
-    // A page's limit counts entries, so the reader's missing rows are counted
-    // in entries (a folded run is one row of many).
-    var sel = saved.shown ? '.wb-entry' : '.timeline-row', at = saved.shown ? 'id' : 'data-row';
-    var present = new Set(Array.from(h.querySelectorAll(sel)).map(function (n) { return n.getAttribute(at); }));
-    var keys = (saved.shown ? saved.entries : saved.loaded) || [];
-    var missing = keys.filter(function (k) { return k && !present.has(k); }).length;
-    if (saved.shown && saved.entryCount > keys.length) missing += saved.entryCount - keys.length;
+    var missing = missingRangeUnits(h, saved);
     if (!gap || !missing) return true;
     unfilled.set(saved.key, saved);
     var clear = function () { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); };
@@ -331,7 +352,7 @@
     if (!rangeAuto(h, gap, Math.min(200, Math.max(RANGE_PAGE, missing)), function (live) {
       clear();
       if (live) restore(h.closest('section.topic') || root, [Object.assign({}, saved, { rows: [], loaded: [], pending: [] })]);
-    })) clear();
+    }, saved)) clear();
     return true;
   }
   // tailNames mirrors fetchNames for tail= sections: names asked within one

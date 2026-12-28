@@ -474,13 +474,20 @@
   function seekPalette(owner, row, options) {
     options = options || {};
     var epoch = historyEpoch, signal = options.signal, seek = { row: null }, waited = false;
-    var ids = seekIds(row), at;
+    var ids = seekIds(row), at, targetID, board = rangeBoard();
+    var topic = owner && owner.getAttribute('data-topic'), revision = owner && owner.getAttribute('data-th');
     function live() {
-      return epoch === historyEpoch && !(signal && signal.aborted) && (!options.current || !!options.current()) && !!owner && owner.isConnected !== false;
+      return epoch === historyEpoch && !(signal && signal.aborted) && (!options.current || !!options.current()) &&
+        !!owner && owner.isConnected !== false && board === rangeBoard() && owner.getAttribute('data-th') === revision &&
+        owner.getAttribute('data-topic') === topic && (!row || !row.topic || row.topic === topic);
     }
     function locate() {
       var node = null;
-      ids.some(function (id) { return node = materialize(owner, id, null, { quiet: true }); });
+      ids.some(function (id) {
+        targetID = id;
+        node = materialize(owner, id, null, { quiet: true });
+        return !!node;
+      });
       if (node) seekHold(seek, node);
       return node;
     }
@@ -507,7 +514,7 @@
         if (!hit || !live()) return null;
         row = hit;
         ids = seekIds(row);
-        return locate();
+        return live() ? locate() : null;
       });
     }).then(function (node) {
       at = /^e([1-9][0-9]*)$/.exec(row.entry || '');
@@ -520,11 +527,20 @@
       waited = true;
       return hydrateTopic(owner, { immediate: true, current: live }).then(function () { return settle(locate); });
     }).then(function (node) {
+      // Expand only after locating the final seam, including a stub
+      // already mounted or restored from a spacer. A failed expansion
+      // keeps its retry affordance and never triggers a full topic read.
+      if (node && live() && isStub(node)) {
+        waited = true;
+        return expandTarget(seek, node, targetID, live);
+      }
       var body = node && live() && seekLazyBody(node), read = body && entryRead(body, live);
       if (read) waited = true;
       return read ? read.then(function () { return node.isConnected ? node : settle(locate); }) : node;
     }).then(function (node) {
-      return node ? settle(function () { return node.isConnected ? seekLand(node) : null; }) : null;
+      return node ? settle(function () {
+        return node.isConnected && !isStub(node) && !node.closest('[data-wb-held]') && node.closest('.topic') === owner ? seekLand(node) : null;
+      }) : null;
     }).then(function (node) { release(); return node || null; }, function (e) {
       release();
       console.warn('Palette seek failed', e);

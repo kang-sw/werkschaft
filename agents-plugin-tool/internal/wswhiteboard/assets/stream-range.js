@@ -172,7 +172,7 @@
       return pageCapture(h, gap, rows, explicit && flight);
     }
     function insert() {
-      var check = pageInsert(h, gap, up, res, rows, added);
+      var check = pageInsert(h, gap, up, res, rows, added, flight && flight.budget.saved);
       if (flight) {
         flight.applied = true;
         flight.spent = !gap.isConnected;
@@ -345,7 +345,7 @@
       .filter(Boolean);
     return writes.length ? function () { writes.forEach(function (write) { write(); }); } : null;
   }
-  function pageInsert(h, gap, up, res, rows, added) {
+  function pageInsert(h, gap, up, res, rows, added, saved) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
     var seam = up ? gap.nextElementSibling : gap.previousElementSibling;
     rows.forEach(function (row) {
@@ -364,6 +364,8 @@
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
       rangeCount(gap, Math.max(1, count));
     }
+    // Cache hits must contribute to this page's post-write anchor read.
+    if (saved && rows.length) restoreSystems(h, new Map(saved.folds || []));
     if (rows.length) admitted(h);
     return check;
   }
@@ -462,7 +464,7 @@
       if (cut) seekSplit(h, gap, seq, cut);
       return locate();
     }
-    return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE, place);
+    return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE + '&stubs=1', place);
   }
   // Renderable rows the history holds below gap. A held row whose
   // authoritative copy still sits in a lazy gap is in that gap's count.
@@ -484,7 +486,7 @@
     tpl.innerHTML = typeof res.rows_html === 'string' ? res.rows_html : '';
     var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
     if (!rows) { rangeWarn(h, gap, result.reason); return null; }
-    if (!rows.some(function (row) { return ids.some(function (id) { return !!row.querySelector('[id="' + id + '"]'); }); })) return null;
+    if (!rows.some(function (row) { return ids.some(function (id) { return !!row.querySelector('[id="' + id + '"]') || !!stubTarget(row, id); }); })) return null;
     var left = rows.reduce(function (sum, row) { return sum - (+row.getAttribute('data-count') || 1); }, +gap.getAttribute('data-count') || 0);
     var up = res.remaining > 0 && res.first_seq > after + 1, down = seq + 1 < before, newer = down ? Math.max(0, left) : 0;
     if (up && down) {

@@ -65,7 +65,7 @@
     list.forEach(function (t) { t.claimed = true; });
     return Promise.all(list.map(function (t) {
       return t.promise.then(function (found) {
-        if (t.epoch !== historyEpoch || t.failures !== fetchFailures) return 'unknown';
+        if (t.unknown || t.epoch !== historyEpoch || t.failures !== fetchFailures) return 'unknown';
         return found ? 'found' : 'absent';
       }, function () { return 'unknown'; });
     })).then(function (outcomes) {
@@ -229,7 +229,7 @@
       var query = 'name=' + encodeURIComponent(name) + '&fold=' + first + '&through=' + last +
         '&before=' + (+last.slice(1) + 1) + '&limit=200';
       foldRunning++;
-      var read = flightRead(flight, query, owner);
+      var read = flightRead(flight, query, owner + '\n' + binding);
       flight.transport.then(releaseFoldSlot);
       read.then(function (res) {
         if (!wanted()) { finish(false); return; }

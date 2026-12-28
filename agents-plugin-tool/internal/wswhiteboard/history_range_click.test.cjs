@@ -734,7 +734,7 @@ for(const panel of [true,false]) test('off-tail private '+(panel?'panel note':'a
     await reply(0,answer(panel?panelRow(70,'p1',false):itemRow(70,42),70,70,69));
     await pending;
     must('one lookup',lookups.length,1);
-    must('bounded cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+    must('bounded cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50&stubs=1']);
     must('visibleAfter',bounds(h),[[0,70,69],[70,100,29]]);
     must('focus',focused,[panel?'p1':'item-42']);
     must('released',[holds.size,api.seeks(),notices],[0,0,[]]);
@@ -796,7 +796,7 @@ for(const kind of ['board-item','board-answer']){
       var pending=pick({kind:'`+kind+`',id:'42',entry:'e70',settled:true,visibleAfter:30});
       await reply(0,answer(itemRow(70,42),70,70,69));
       must('transition target',(await pending).id,'item-42');
-      must('transition cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+      must('transition cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50&stubs=1']);
       must('land once',jumps,['item-42']);
       must('exclusive gaps',bounds(h),[[0,70,69],[70,100,29]]);
     `);
@@ -863,7 +863,7 @@ for(const kind of ['board-entry','board-panel']){
       await reply(1,{topic:'a',entry:'e70',body_html:'<strong>historical exact version</strong>',incarnation:''});
       var node=await pending;
       must('identity',node.id,'`+(kind==='board-panel'?'p1':'e70')+`');
-      must('exact reads',ranges.map(r=>r.query),['name=a&before=71&limit=50','name=a&entry=e70']);
+      must('exact reads',ranges.map(r=>r.query),['name=a&before=71&limit=50&stubs=1','name=a&entry=e70']);
       must('body installed',!!h.querySelector('[id="e70"] .entry-body[data-lazy]'),false);
       must('exact body content',h.querySelector('[id="e70"] .entry-body').textContent,'historical exact version');
       must('other version unchanged',h.querySelector('[id="e100"] .entry-body').textContent,'version 100');
