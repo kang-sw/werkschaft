@@ -999,3 +999,70 @@ test('gallery host follows the document overlay signal and resumes with one fram
   assert.equal(listeners.size, 0, 'host disposal releases the overlay subscription');
   set(true);
 });
+
+const paintedStill = { visible: true, paused: true, width: 800, height: 600 };
+async function restorable(asyncInit: boolean, live = true) {
+  const f = fixture(), queue = initQueue(), measured = measuredGL(f.options.glFactory());
+  let restored = 0, owner: (() => void) | undefined;
+  // Registered ahead of the renderer's listener, like the owner's capture hook on a DOM canvas.
+  f.canvas.addEventListener('webglcontextrestored', () => owner?.());
+  const h = mount({ ...f.options, glFactory: () => measured.gl, externalPresentation: true, asyncInit,
+    yieldTask: queue.yieldTask, onContextRestored: () => restored++ });
+  if (asyncInit) await queue.drain(() => h.isReady());
+  if (live) { h.setPresentation({ ...paintedStill, paused: false }); f.frame(0); }
+  return { f, h, get restored() { return restored; },
+    set owner(value: () => void) { owner = value; },
+    lose() { f.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true })); },
+    restore() { f.canvas.dispatchEvent(new Event('webglcontextrestored')); },
+    async settle() { if (asyncInit) await queue.flushPending(); },
+  };
+}
+
+test('an owner re-engaging in capture restores one still of a painted scene', async () => {
+  for (const asyncInit of [false, true]) for (const atLoss of [paintedStill, { visible: false }]) {
+    const r = await restorable(asyncInit), { f, h } = r;
+    h.setPresentation(atLoss);
+    r.lose();
+    h.setActive(false);
+    r.owner = () => { h.setPresentation(paintedStill); h.setActive(true); };
+    r.restore(); await r.settle();
+    assert.equal(h.isReady(), true); assert.equal(r.restored, 1);
+    assert.equal(f.draws, 2); assert.equal(f.pending.size, 0);
+    h.setPresentation({ visible: true, paused: false });
+    assert.equal(f.rafs.size, 1, 'resume needs no further restore work');
+    h.dispose();
+  }
+});
+
+test('a paused restore waits for reactivation and a visible document', async () => {
+  for (const asyncInit of [false, true]) for (const gate of ['owner', 'document'] as const) {
+    const r = await restorable(asyncInit), { f, h } = r;
+    const hold = (held: boolean) => {
+      if (gate === 'owner') h.setActive(!held);
+      else { f.doc.hidden = held; f.notify(); }
+    };
+    h.setPresentation(paintedStill);
+    r.lose(); hold(true);
+    r.restore(); await r.settle();
+    assert.equal(h.isReady(), false, gate); assert.equal(f.draws, 1); assert.equal(f.pending.size, 0);
+    hold(false); await r.settle();
+    assert.equal(h.isReady(), true, gate); assert.equal(r.restored, 1);
+    assert.equal(f.draws, 2); assert.equal(f.pending.size, 0);
+    h.dispose();
+  }
+});
+
+test('never-painted and invisible scenes do not restore a paused still', async () => {
+  for (const asyncInit of [false, true]) for (const cold of [true, false]) {
+    const r = await restorable(asyncInit, !cold), { f, h } = r;
+    const draws = cold ? 0 : 1;
+    h.setPresentation(cold ? paintedStill : { visible: false });
+    r.lose(); r.restore(); await r.settle();
+    h.repaintStill();
+    assert.equal(h.isReady(), false); assert.equal(r.restored, 0);
+    assert.equal(f.draws, draws); assert.equal(f.pending.size, 0);
+    h.setPresentation({ ...paintedStill, paused: false }); await r.settle();
+    assert.equal(h.isReady(), true); assert.equal(f.rafs.size, 1);
+    h.dispose();
+  }
+});

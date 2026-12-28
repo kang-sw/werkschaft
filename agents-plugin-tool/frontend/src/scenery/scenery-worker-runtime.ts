@@ -149,6 +149,7 @@ export function createSceneryWorkerRuntime(scope: SceneryWorkerScope, deps: Scen
           r?.setSize(command.width, command.height);
           return;
         case 'presentation': r?.setPresentation(command.presentation); return;
+        case 'repaint-still': r?.repaintStill(); return;
         case 'visibility': hidden = command.hidden; r?.wake(); return;
         case 'reduced-motion': r?.setReducedMotion(command.reduced); return;
         case 'active': r?.setActive(command.active); return;

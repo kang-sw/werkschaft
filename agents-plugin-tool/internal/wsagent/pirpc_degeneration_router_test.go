@@ -369,7 +369,21 @@ func TestRouterExploreDegenerationUnsafeRetrySuppressed(t *testing.T) {
 					f.answer(rid, map[string]any{"restored": true})
 				}
 			}
-			f.result(f.receipt, TurnFailed, "")
+			if strings.HasPrefix(mode, "revoked") {
+				// The revoked loop ends before or after it takes the retry result,
+				// so either the failed attempt or the loop's stop settles.
+				r, _ := wstestutil.WaitSignalOr(t, "private router receipt", nil, f.receipt)
+				failed := r.Status == TurnFailed && r.Error == degenerationAbortedError
+				stopped := r.Status == TurnInterrupted && r.Error == "router worker stopped"
+				if r.ID != f.c.id || r.Message != "" || !failed && !stopped {
+					t.Fatalf("revoked receipt = %+v, want the failed attempt or the router stop", r)
+				}
+				if n := f.restores.Load(); n != 1 {
+					t.Fatalf("revoked attempt restored %d times, want 1", n)
+				}
+			} else {
+				f.result(f.receipt, TurnFailed, "")
+			}
 			f.gone(f.receipt)
 			if f.prompts.Load() != 1 {
 				t.Fatal("unsafe retry reached SDK")

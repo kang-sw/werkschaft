@@ -99,7 +99,7 @@ export function createView(
     hydrateViewMath,
     sync,
     compileElement,
-    compileChildren: (srcParent, destParent) => compileChildren(rt, srcParent, destParent),
+    compileChildren: (srcParent, destParent, mode) => compileChildren(rt, srcParent, destParent, mode),
     compileEditorialChildren: (srcParent, destParent, useProseBox) => compileEditorialChildren(rt, srcParent, destParent, useProseBox),
     compileHtmlFragment: (htmlStr, destEl) => compileHtmlFragment(rt, htmlStr, destEl),
     bindInteractiveAttrs: (srcEl, outEl) => bindInteractiveAttrs(rt, srcEl, outEl),
@@ -131,7 +131,7 @@ export function createView(
         pX.addEventListener("click", function (ev) { ev.stopPropagation(); if (popKey) { state[popKey] = ""; sync(); } });
         pHead.appendChild(pT); pHead.appendChild(pX); pop.appendChild(pHead);
       }
-      let pBody = doc.createElement("div"); pBody.className = "wsv-popover-body"; rt.compileChildren(el, pBody); pop.appendChild(pBody);
+      let pBody = doc.createElement("div"); pBody.className = "wsv-popover-body"; rt.compileChildren(el, pBody, "prose"); pop.appendChild(pBody);
       pop.addEventListener("click", function (ev) { ev.stopPropagation(); });
       let entry = { el: pop, expr: popExpr, stateKey: popKey, anchorEl: prevSibling as Element | null, align: el.getAttribute("align") || "left" };
       popovers.push(entry); viewEl.appendChild(pop);
@@ -233,13 +233,15 @@ export function createView(
 
       if (it.k === "del") {
         let anchor = loc ? locatorMap!.get(loc) : null;
-        if (anchor && anchor.parentNode) {
+        // A removed block belongs beside the generated run, never inside it.
+        const reference = anchor?.closest("p.wsv-prose-run") || anchor;
+        if (anchor && reference?.parentNode) {
           resolvedItems.push({
             change: change,
             block: anchor,
-            insertHost: anchor.parentNode,
-            insertBefore: it.after ? null : anchor,
-            insertAfter: it.after ? anchor : null
+            insertHost: reference.parentNode,
+            insertBefore: it.after ? null : reference,
+            insertAfter: it.after ? reference : null
           });
         } else {
           let contKey = typeof it.cont === "string" ? it.cont : "";

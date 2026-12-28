@@ -19,6 +19,7 @@ function fakeInner() {
     onShaderPackEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     clearQuarantine() { calls.push(['clearQuarantine']); },
     setPresentation(value) { calls.push(['setPresentation', value]); },
+    repaintStill() { calls.push(['repaintStill']); },
     setPointer(nx, ny) { calls.push(['setPointer', nx, ny]); },
     getInitStats: () => ({ ready: true, failed: false, contextLost: false, parallelCompile: false, taskCount: 7, maxTaskMs: 0, totalInitMs: 0, stages: [] }),
     getStats: () => ({ frames: 99, fpsMode: 30, idle: false, seed: 5, archetype: 'inner', width: 1, height: 1, pack: null }),
@@ -653,4 +654,49 @@ test('the init stats copy keeps the ground fallback', () => {
   assert.deepEqual(f.proxy.getInitStats().groundFallback, groundFallback);
   assert.deepEqual((f.events[0]![1] as SceneryInitStats).groundFallback, groundFallback);
   f.proxy.dispose();
+});
+
+test('repaintStill is forwarded only for an engaged paused scene, after any new DPR', () => {
+  const f = fixture({ dpr: 1 });
+  const size = { visible: true, width: 400, height: 200 };
+  f.proxy.setPresentation(size);
+  const after = (action: () => void) => {
+    const from = f.worker.posted.length;
+    action();
+    return f.worker.messages().slice(from);
+  };
+  const repaint = () => f.proxy.repaintStill();
+  assert.deepEqual(after(repaint), [], 'live');
+  f.win.devicePixelRatio = 2;
+  assert.deepEqual(after(() => f.proxy.setPresentation({ visible: true, paused: true })), [
+    { type: 'presentation', presentation: { ...size, paused: true } },
+    { type: 'resize', width: 400, height: 200, dpr: 2 },
+  ], 'the pause precedes the resize');
+  assert.deepEqual(after(repaint), [{ type: 'repaint-still' }]);
+  f.win.devicePixelRatio = 3;
+  assert.deepEqual(after(repaint), [{ type: 'resize', width: 400, height: 200, dpr: 3 }, { type: 'repaint-still' }]);
+  f.doc.hidden = true;
+  assert.deepEqual(after(repaint), [], 'hidden before its event');
+  f.doc.hidden = false;
+  f.proxy.setActive(false);
+  assert.deepEqual(after(repaint), [], 'inactive');
+  f.proxy.setActive(true); f.proxy.setPresentation({ visible: false });
+  assert.deepEqual(after(repaint), [], 'invisible');
+  f.proxy.dispose();
+  assert.deepEqual(after(repaint), [], 'disposed');
+});
+
+test('a fallen-back proxy delegates repaintStill to the main renderer only while paused', () => {
+  const f = fixture();
+  f.worker.reply({ type: 'unsupported', reason: 'webgl2-unavailable' });
+  const calls = () => f.inners[0]!.calls.filter(call => call[0] === 'repaintStill').length;
+  f.proxy.setPresentation({ visible: true, width: 300, height: 150 });
+  f.proxy.repaintStill();
+  assert.equal(calls(), 0);
+  f.proxy.setPresentation({ visible: true, paused: true });
+  f.proxy.repaintStill();
+  assert.equal(calls(), 1);
+  f.proxy.dispose();
+  f.proxy.repaintStill();
+  assert.equal(calls(), 1);
 });

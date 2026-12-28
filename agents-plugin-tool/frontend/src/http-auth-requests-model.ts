@@ -23,7 +23,7 @@ export interface Slot {
   client_id?: string;
   scopes?: string[];
   expires_at?: string;
-  provider_ref?: string;
+  linked_provider?: string;
 }
 
 /** A missing delegation map means this daemon has no delegation controls. */
@@ -105,9 +105,6 @@ export interface Request {
 export type StoreFilter = "all" | "shared" | "explicit" | "oauth";
 export const FILTERS: StoreFilter[] = ["all", "shared", "explicit", "oauth"];
 
-/** The read-only slot that links the OpenRouter provider key (no copy). */
-export const LINKED_OPENROUTER_ID = "provider:openrouter";
-
 export interface TargetParts {
   scheme: string;
   host: string;
@@ -123,7 +120,7 @@ export interface MonoKind {
 export type RotateKind = "reauth" | "client_secret" | "secret";
 
 export function isLinked(s: Slot | null | undefined): boolean {
-  return !!s && (!!s.provider_ref || s.id === LINKED_OPENROUTER_ID);
+  return s?.linked_provider === "openrouter";
 }
 
 export function isOAuth(method: unknown): boolean {
@@ -179,7 +176,7 @@ function isPrivateHost(host: string): boolean {
 
 /** monoKind picks the row's two-letter mono tile. */
 export function monoKind(s: Slot): MonoKind {
-  if (s.provider_ref === "openrouter" || s.id === LINKED_OPENROUTER_ID) return { kind: "or", letter: "R" };
+  if (isLinked(s)) return { kind: "or", letter: "R" };
   const host = (targetParts(s.target_url)?.host || "") + " " + (s.git_host || "").toLowerCase();
   if (host.includes("github")) return { kind: "gh", letter: "GH" };
   if (host.includes("gitlab")) return { kind: "gl", letter: "GL" };
@@ -271,7 +268,7 @@ export function requestSig(list: readonly Request[] | null | undefined): string 
 export function slotSig(list: readonly Slot[] | null | undefined): string {
   return (list || []).map((s) => [s.id, s.slot, s.alias || "", s.target_url, s.allow_http_plaintext ? "1" : "", s.git_host || "",
     s.visibility || "", s.auth_method, s.field || "", s.prefix || "", (s.scopes || []).join(" "), s.expires_at || "",
-    s.provider_ref || "", s.client_id || ""].join("\u0000")).join("\n");
+    s.linked_provider || "", s.client_id || ""].join("\u0000")).join("\n");
 }
 
 /** errorCode reads a daemon {error: code} failure, mapping transport failures to stable codes. */

@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,15 +44,15 @@ func newHTTPAuthTestStore() *httpAuthTestStore {
 	return &httpAuthTestStore{slots: map[string]*httpAuthTestEntry{}}
 }
 
-// httpAuthLinkedSlot is the real store's synthesized OpenRouter slot, read
-// from an empty store (a missing file reads no keyring).
-func httpAuthLinkedSlot(t *testing.T) wshttpauth.Slot {
-	t.Helper()
-	slots, err := wshttpauth.New(filepath.Join(t.TempDir(), "auth"), 1, nil).List()
-	if err != nil || len(slots) != 1 || slots[0].ID != wshttpauth.LinkedOpenRouterID {
-		t.Fatalf("linked slot: %v", err)
-	}
-	return slots[0]
+// httpAuthTestLinkedID is the ordinary ID of the slot link stores.
+const httpAuthTestLinkedID = "slt_linked"
+
+// link stores the slot an owner's opt-in link creates: it covers all of
+// openrouter.ai, has the openrouter alias and holds no secret. Change the
+// returned slot and put it to store another one or an edit.
+func (s *httpAuthTestStore) link(visibility string) wshttpauth.Slot {
+	return s.put(wshttpauth.Slot{ID: httpAuthTestLinkedID, Name: "openrouter", Alias: "openrouter", TargetURL: "https://openrouter.ai/",
+		Visibility: visibility, Method: wshttpauth.Bearer, Linked: true}, wshttpauth.Material{})
 }
 
 // put stores slot (a fresh generation each call) and returns it.
@@ -85,29 +87,23 @@ func (s *httpAuthTestStore) List() ([]wshttpauth.Slot, error) {
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
-	out := []wshttpauth.Slot{{ID: wshttpauth.LinkedOpenRouterID, Name: "default", Alias: "openrouter", TargetURL: "https://openrouter.ai/",
-		Visibility: wshttpauth.DefaultShared, Method: wshttpauth.Bearer, ProviderRef: wshttpauth.ProviderOpenRouter}}
 	var stored []wshttpauth.Slot
 	for _, e := range s.slots {
 		stored = append(stored, e.slot)
 	}
 	sort.Slice(stored, func(i, j int) bool { return stored[i].ID < stored[j].ID })
-	return append(out, stored...), nil
+	return stored, nil
 }
 
 func (s *httpAuthTestStore) Lookup(id string) (wshttpauth.Slot, wshttpauth.Material, uint64, error) {
-	if id == wshttpauth.LinkedOpenRouterID {
-		slots, _ := s.List()
-		if len(slots) == 0 {
-			return wshttpauth.Slot{}, wshttpauth.Material{}, 0, wshttpauth.ErrNotFound
-		}
-		return slots[0], wshttpauth.Material{}, 0, nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.slots[id]
 	if e == nil {
 		return wshttpauth.Slot{}, wshttpauth.Material{}, 0, wshttpauth.ErrNotFound
+	}
+	if e.slot.Method == wshttpauth.Bearer && !e.slot.Linked && e.m.Value.IsZero() {
+		return e.slot, wshttpauth.Material{}, e.gen, wshttpauth.ErrNoSecret
 	}
 	return e.slot, e.m, e.gen, nil
 }
@@ -115,7 +111,7 @@ func (s *httpAuthTestStore) Lookup(id string) (wshttpauth.Slot, wshttpauth.Mater
 func (s *httpAuthTestStore) Grantable(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return id != wshttpauth.LinkedOpenRouterID && s.slots[id] != nil && s.deleting != id
+	return s.slots[id] != nil && s.deleting != id
 }
 
 func (s *httpAuthTestStore) Rotate(id string, generation uint64, access, refresh wscred.Secret, expires time.Time) error {
@@ -288,10 +284,11 @@ func TestHTTPAuthResolveScopeAndSelection(t *testing.T) {
 	wantErr("https://jira/other", "", "outside slot")
 	wantErr("https://jira/rest/api", "shared", "does not name the alias")
 
-	// The linked OpenRouter slot and its alias.
-	want("https://openrouter.ai/api/v1/chat/completions", "", wshttpauth.LinkedOpenRouterID)
+	// A linked OpenRouter slot and its alias.
+	linked := store.link(wshttpauth.DefaultShared)
+	want("https://openrouter.ai/api/v1/chat/completions", "", linked.ID)
 	u, target, err = resolve("https://openrouter/api/v1/models", "")
-	if err != nil || target == nil || target.Slot().ID != wshttpauth.LinkedOpenRouterID || u.Host != "openrouter.ai" {
+	if err != nil || target == nil || target.Slot().ID != linked.ID || u.Host != "openrouter.ai" {
 		t.Fatalf("linked alias: %v %v %v", u, target, err)
 	}
 	if _, _, err := resolve("http://openrouter.ai/api", ""); !errors.Is(err, errHTTPAuthDowngrade) {
@@ -465,8 +462,9 @@ func TestHTTPAuthInjectionAllMethods(t *testing.T) {
 		})
 	}
 
-	// The linked OpenRouter slot reads the provider key as an agent session
-	// for ws/curl and fails closed when it is unavailable.
+	// A linked OpenRouter slot reads the account key as an agent session for
+	// ws/curl and fails closed when it is unavailable.
+	store.link(wshttpauth.DefaultShared)
 	_, target, err := a.resolveSession(httpAuthURL(t, "https://openrouter.ai/api/v1/models"), "", httpAuthSession(&httpAuthGrants{}, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -545,7 +543,7 @@ func TestHTTPAuthDaemonWiring(t *testing.T) {
 		t.Fatal("store is not the daemon's auth directory file")
 	}
 	if runner.validator(wshttpauth.LinkedOpenRouterID) || runner.validator("slt_missing") {
-		t.Fatal("validator admitted a linked or missing slot")
+		t.Fatal("validator admitted a missing slot")
 	}
 	// Without a runner, Delete has no purge and refuses.
 	if err := newDaemonHTTPAuth(dir, 8123, nil, struct{}{}).store.(*wshttpauth.Store).Delete("slt_x"); err == nil {
@@ -555,8 +553,9 @@ func TestHTTPAuthDaemonWiring(t *testing.T) {
 	// The validator admits only present, explicit-grant, not-deleting slots.
 	mem := newHTTPAuthTestStore()
 	shared, explicit, _, _ := httpAuthFixtureSlots(mem, t)
+	linked := mem.link(wshttpauth.ExplicitGrant)
 	v := newHTTPAuth(mem, nil, 8123, curlTestNetwork(), nil).explicitGrantable
-	if !v(explicit.ID) || v(shared.ID) || v(wshttpauth.LinkedOpenRouterID) || v("slt_none") {
+	if !v(explicit.ID) || !v(linked.ID) || v(shared.ID) || v(wshttpauth.LinkedOpenRouterID) || v("slt_none") {
 		t.Fatal("validator tiers")
 	}
 	mem.setDeleting(explicit.ID)
@@ -571,6 +570,7 @@ func TestHTTPAuthDaemonWiring(t *testing.T) {
 
 func TestHTTPAuthLinkedProviderScope(t *testing.T) {
 	store := newHTTPAuthTestStore()
+	linked := store.link(wshttpauth.DefaultShared)
 	a := newHTTPAuth(store, nil, 8123, curlTestNetwork(), nil)
 	session := httpAuthSession(&httpAuthGrants{}, nil)
 	resolve := func(raw string) (*httpAuthTarget, error) {
@@ -582,14 +582,14 @@ func TestHTTPAuthLinkedProviderScope(t *testing.T) {
 	for _, raw := range []string{"https://openrouter.ai:444/api", "https://openrouter.ai:8443/", "https://OPENROUTER.AI:444/x"} {
 		target, err := resolve(raw)
 		if err == nil || target != nil || !strings.Contains(err.Error(), "requires HTTPS on port 443") ||
-			!strings.Contains(err.Error(), "[provider:openrouter]") {
+			!strings.Contains(err.Error(), `"openrouter" [slt_linked] at /`) {
 			t.Fatalf("%s: %v", raw, err)
 		}
 	}
 	if _, err := resolve("http://openrouter.ai/api"); !errors.Is(err, errHTTPAuthDowngrade) {
 		t.Fatalf("linked downgrade: %v", err)
 	}
-	if target, err := resolve("https://openrouter.ai:443/api"); err != nil || target == nil || target.Slot().ID != wshttpauth.LinkedOpenRouterID {
+	if target, err := resolve("https://openrouter.ai:443/api"); err != nil || target == nil || target.Slot().ID != linked.ID {
 		t.Fatalf("linked effective port: %v", err)
 	}
 	// A stored slot governing the other port is used instead.
@@ -606,13 +606,249 @@ func TestHTTPAuthLinkedProviderScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), `"default" [provider:openrouter]`) ||
+	if _, err := target.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), `"openrouter" [slt_linked]`) ||
 		!strings.Contains(err.Error(), "Settings Account") {
 		t.Fatalf("unconfigured linked slot: %v", err)
 	}
 	_, target, _ = newHTTPAuth(store, nil, 8123, curlTestNetwork(), nil).resolveSession(httpAuthURL(t, "https://openrouter.ai/api"), "", session)
-	if _, err := target.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), "[provider:openrouter]") {
+	if _, err := target.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), "[slt_linked]") {
 		t.Fatalf("missing provider source: %v", err)
+	}
+}
+
+// A path outside every linked slot is refused with the slots' own paths, and
+// follows an edit of the path in both directions.
+func TestHTTPAuthLinkedPathScope(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	a := newHTTPAuth(store, nil, 8123, curlTestNetwork(), nil)
+	linked := store.link(wshttpauth.DefaultShared)
+	resolve := func(raw string) error {
+		_, target, err := a.resolveSession(httpAuthURL(t, raw), "", httpAuthSession(&httpAuthGrants{}, nil))
+		if (target == nil) != (err != nil) {
+			t.Fatalf("%s passed through unmanaged", raw)
+		}
+		return err
+	}
+	linked.TargetURL = "https://openrouter.ai/api/v1/models"
+	store.put(linked, wshttpauth.Material{})
+	for _, raw := range []string{"https://openrouter.ai/api/v1/chat", "https://openrouter/api/v1/chat"} {
+		if err := resolve(raw); err == nil || !strings.Contains(err.Error(), "[slt_linked] at /api/v1/models") {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+	if err := resolve("https://openrouter.ai/api/v1/models/x"); err != nil {
+		t.Fatal(err)
+	}
+	linked.TargetURL = "https://openrouter.ai/api"
+	store.put(linked, wshttpauth.Material{})
+	if err := resolve("https://openrouter.ai/api/v1/chat"); err != nil {
+		t.Fatalf("widened path: %v", err)
+	}
+}
+
+// An ordinary slot the session lacks is never replaced by the account key,
+// and a linked slot needs its own grant.
+func TestHTTPAuthShadowingNeedsAGrant(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	source := &curlTestSource{secret: httpAuthSecret(t, "")}
+	a := newHTTPAuth(store, source, 8123, curlTestNetwork(), nil)
+	own := store.put(wshttpauth.Slot{ID: "slt_own", Name: "own", TargetURL: "https://openrouter.ai/", Visibility: wshttpauth.ExplicitGrant, Method: wshttpauth.Bearer},
+		wshttpauth.Material{Value: wscred.NewSecret(httpAuthSecret(t, ""))})
+	grants := &httpAuthGrants{}
+	resolve := func() (*httpAuthTarget, error) {
+		_, target, err := a.resolveSession(httpAuthURL(t, "https://openrouter.ai/api"), "", httpAuthSession(grants, nil))
+		return target, err
+	}
+	if target, err := resolve(); err == nil || target != nil || !strings.Contains(err.Error(), "not granted") || !strings.Contains(err.Error(), own.ID) {
+		t.Fatalf("ungranted ordinary slot: %v %v", target, err)
+	}
+	linked := store.link(wshttpauth.ExplicitGrant)
+	if target, err := resolve(); err == nil || target != nil || !strings.Contains(err.Error(), "not granted") {
+		t.Fatalf("ungranted linked slot: %v %v", target, err)
+	}
+	grants.set(own.ID, true)
+	if target, err := resolve(); err != nil || target.Slot().ID != own.ID {
+		t.Fatalf("granted ordinary slot: %v", err)
+	}
+	grants.set(own.ID, false)
+	grants.set(linked.ID, true)
+	if target, err := resolve(); err != nil || target.Slot().ID != linked.ID {
+		t.Fatalf("granted linked slot: %v", err)
+	}
+	if source.calls.Load() != 0 {
+		t.Fatal("resolving read the account key")
+	}
+}
+
+func TestHTTPAuthLinkedPinRevalidation(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	source := &curlTestSource{secret: httpAuthSecret(t, "")}
+	a := newHTTPAuth(store, source, 8123, curlTestNetwork(), nil)
+	for name, change := range map[string]func(wshttpauth.Slot, *httpAuthGrants){
+		"revoked":  func(s wshttpauth.Slot, g *httpAuthGrants) { g.set(s.ID, false) },
+		"edited":   func(s wshttpauth.Slot, _ *httpAuthGrants) { store.put(s, wshttpauth.Material{}) },
+		"deleting": func(s wshttpauth.Slot, _ *httpAuthGrants) { store.setDeleting(s.ID) },
+		"deleted":  func(s wshttpauth.Slot, _ *httpAuthGrants) { store.remove(s.ID) },
+	} {
+		store.setDeleting("")
+		linked, grants := store.link(wshttpauth.ExplicitGrant), &httpAuthGrants{}
+		grants.set(linked.ID, true)
+		_, target, err := a.resolveSession(httpAuthURL(t, "https://openrouter/api"), "", httpAuthSession(grants, nil))
+		if err != nil || target.authorize() != nil || curlManagedProvider(target.Slot()) != "openrouter" {
+			t.Fatalf("%s: resolve: %v", name, err)
+		}
+		change(linked, grants)
+		if target.authorize() == nil {
+			t.Fatalf("%s: the pin still holds", name)
+		}
+		if _, err := target.Credential(context.Background()); err == nil || source.calls.Load() != 0 {
+			t.Fatalf("%s: account key read under a dead pin: %v", name, err)
+		}
+	}
+}
+
+// Without a slot for it, the former built-in alias is refused before any DNS
+// lookup, in both request forms and for every kind of session. The real host
+// stays an ordinary target.
+func TestHTTPAuthOpenRouterUnregistered(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	var lookups, sent atomic.Int64
+	network := curlFakeNetwork(func(r *http.Request) (*http.Response, error) {
+		sent.Add(1)
+		return nil, errors.New("unreachable")
+	})
+	lookup := network.lookup
+	network.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		lookups.Add(1)
+		return lookup(ctx, host)
+	}
+	a := newHTTPAuth(store, &curlTestSource{}, 1, network, nil)
+	lead := httpAuthSession(&httpAuthGrants{}, nil)
+	child, asking := lead, lead
+	child.ManagedAllowed = func() bool { return false }
+	asking.ManagedAllowed = child.ManagedAllowed
+	asking.RequestApproval = func(CurlApproval) (CurlApprovalResult, error) {
+		t.Error("an approval was asked for")
+		return CurlApprovalResult{}, nil
+	}
+	for name, session := range map[string]CurlSession{"lead": lead, "child": child, "asking child": asking} {
+		for _, req := range []CurlRequest{
+			{Domain: "openrouter", Path: "/api/v1/models"}, {URL: "https://openrouter/api/v1/models"}, {URL: "http://OpenRouter:8080/x"},
+		} {
+			_, _, err := runCurlAuth(context.Background(), session, req, a, 1, network)
+			if err == nil || !strings.Contains(err.Error(), "Settings HTTP Auth") {
+				t.Fatalf("%s %+v: %v", name, req, err)
+			}
+		}
+		u, target, err := a.resolveSession(httpAuthURL(t, "https://openrouter.ai/api"), "", session)
+		if err != nil || target != nil || u.Host != "openrouter.ai" {
+			t.Fatalf("%s openrouter.ai: %v %v", name, target, err)
+		}
+	}
+	if lookups.Load() != 0 || sent.Load() != 0 {
+		t.Fatalf("refused requests made %d lookups and %d sends", lookups.Load(), sent.Load())
+	}
+	if !a.managedDestination(httpAuthURL(t, "https://OPENROUTER/x")) || a.managedDestination(httpAuthURL(t, "https://openrouter.ai/x")) {
+		t.Fatal("redirect refusal does not follow the alias rule")
+	}
+
+	// A slot that targets a host of that name makes it an ordinary host.
+	lan := store.put(wshttpauth.Slot{ID: "slt_lan", Name: "lan", TargetURL: "https://openrouter:8443/", Visibility: wshttpauth.DefaultShared, Method: wshttpauth.Bearer},
+		wshttpauth.Material{Value: wscred.NewSecret(httpAuthSecret(t, ""))})
+	if _, target, err := a.resolveSession(httpAuthURL(t, "https://openrouter:8443/x"), "", lead); err != nil || target == nil || target.Slot().ID != lan.ID {
+		t.Fatalf("slot on a host named openrouter: %v", err)
+	}
+}
+
+// A stored Bearer slot without a secret is refused by name to a lead that may
+// use it, and never described to any other session.
+func TestHTTPAuthResolveSlotWithoutSecret(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	shared, _, _, _ := httpAuthFixtureSlots(store, t)
+	a := newHTTPAuth(store, nil, 8123, curlTestNetwork(), nil)
+	empty := store.put(wshttpauth.Slot{ID: "slt_empty", Name: "empty", TargetURL: "https://empty.example/", Visibility: wshttpauth.DefaultShared, Method: wshttpauth.Bearer}, wshttpauth.Material{})
+	lead := httpAuthSession(&httpAuthGrants{}, nil)
+	child := lead
+	child.ManagedAllowed = func() bool { return false }
+	asking := child
+	asking.RequestApproval = func(CurlApproval) (CurlApprovalResult, error) { return CurlApprovalResult{}, nil }
+	resolve := func(raw string, session CurlSession) error {
+		_, _, err := a.resolveSession(httpAuthURL(t, raw), "", session)
+		return err
+	}
+	if err := resolve(empty.TargetURL, lead); err == nil || errors.Is(err, errHTTPAuthChanged) || !strings.Contains(err.Error(), `"empty" [slt_empty]`) {
+		t.Fatalf("lead: %v", err)
+	}
+	if err := resolve(empty.TargetURL, child); !errors.Is(err, errHTTPAuthLeadOnly) {
+		t.Fatalf("child: %v", err)
+	}
+	if err := resolve(empty.TargetURL, asking); !errors.Is(err, errHTTPAuthNoSingleSlot) {
+		t.Fatalf("asking child: %v", err)
+	}
+	if err := resolve(shared.TargetURL, lead); err != nil {
+		t.Fatalf("another slot: %v", err)
+	}
+}
+
+// An approval of a linked slot pins the slot and the account key separately.
+func TestHTTPAuthLinkedApprovalPinsSlotAndKey(t *testing.T) {
+	store := newHTTPAuthTestStore()
+	shared, _, _, _ := httpAuthFixtureSlots(store, t)
+	linked := store.link(wshttpauth.ExplicitGrant)
+	second := linked
+	second.ID, second.Name, second.Alias, second.TargetURL = "slt_linked_b", "second", "", "https://openrouter.ai/api/v1"
+	store.put(second, wshttpauth.Material{})
+	source, owner := &httpAuthKeySource{curlTestSource: &curlTestSource{}}, &httpAuthOwnerHost{}
+	a := newHTTPAuth(store, source, 1, curlTestNetwork(), nil)
+	// A setting stored for the former built-in slot is nobody's.
+	a.bindDelegation(&curlApprovalSettings{rows: map[string]bool{wshttpauth.LinkedOpenRouterID: true}}, owner, nil)
+	if p := a.policy(linked.ID); p.Delegable || p.Unavailable || !p.current() {
+		t.Fatalf("fresh policy = %+v", p)
+	}
+
+	session := httpAuthSession(&httpAuthGrants{}, nil)
+	session.ManagedAllowed = func() bool { return false }
+	session.RequestApproval = func(CurlApproval) (CurlApprovalResult, error) { return CurlApprovalResult{}, nil }
+	prepare := func() (httpAuthApprovalBinding, string) {
+		t.Helper()
+		x, err := prepareCurlTransfer(session, CurlRequest{Domain: "openrouter", Path: "/api"}, a, 1, a.network)
+		if err != nil || !x.needsApproval() {
+			t.Fatalf("prepare: %v", err)
+		}
+		digest := &curlDigest{sha256.New()}
+		x.digestRequest(digest)
+		return x.target.approval.binding, digest.sum()
+	}
+	for name, change := range map[string]func(){
+		"key":  func() { source.key.Add(1) },
+		"slot": func() { store.put(linked, wshttpauth.Material{}) },
+	} {
+		before, digest := prepare()
+		generation, err := a.delegationGeneration(linked.ID)
+		if err != nil || !before.current() {
+			t.Fatalf("%s: before: %v", name, err)
+		}
+		if _, same := prepare(); same != digest {
+			t.Fatalf("%s: an unchanged request has another digest", name)
+		}
+		change()
+		if _, after := prepare(); before.current() || after == digest {
+			t.Fatalf("%s change kept the approval", name)
+		}
+		if err := a.setDelegable(linked.ID, true, generation, 0); !errors.Is(err, wshttpauth.ErrStale) {
+			t.Fatalf("%s change kept the delegation nonce: %v", name, err)
+		}
+	}
+	// Verifying the same key again changes nothing.
+	before, _ := prepare()
+	source.meta.Add(1)
+	if !before.current() {
+		t.Fatal("a recheck ended the approval")
+	}
+	ordinary := a.policy(shared.ID)
+	a.linkedKeyChanged()
+	if got := owner.ended(); !slices.Equal(got, []string{linked.ID, second.ID}) || before.current() || !ordinary.current() {
+		t.Fatalf("a key change ended %v", got)
 	}
 }
 

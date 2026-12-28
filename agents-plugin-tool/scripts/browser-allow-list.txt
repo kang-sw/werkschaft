@@ -42,7 +42,6 @@ wsdashboard TestQuotaContinuationUIBrowser 261227-research-browser-red-leftovers
 wsdashboard TestRailRowMetaBrowser 261227-research-browser-red-leftovers
 wsdashboard TestRailWorktreeFoldBrowser 261227-bug-collapsed-rail-header-overflows-into-worktree-row
 wsdashboard TestReentryProfileBrowser 261227-research-browser-red-leftovers
-wsdashboard TestSceneryPortalBrowser 261227-bug-scenery-portal-browser-stays-visible-after-swap-hold
 wsdashboard TestSelectionNoteBrowser 261227-research-browser-red-leftovers
 wsdashboard TestSessionSwapBrowser 261227-research-browser-red-leftovers
 wsdashboard TestSessionSwapLoafBrowser 261227-research-browser-red-leftovers

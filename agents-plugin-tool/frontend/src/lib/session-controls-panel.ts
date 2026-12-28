@@ -119,7 +119,7 @@ export function curlSlotsFrom(data: unknown): CurlSlot[] | undefined {
     out.push({
       id: x.id, slot: x.slot, target_url: x.target_url,
       visibility: text(x.visibility) ?? "", auth_method: text(x.auth_method) ?? "",
-      alias: text(x.alias), git_host: text(x.git_host), provider_ref: text(x.provider_ref),
+      alias: text(x.alias), git_host: text(x.git_host), linked_provider: text(x.linked_provider),
       allow_http_plaintext: x.allow_http_plaintext === true,
     });
   }
@@ -129,7 +129,7 @@ export function curlSlotsFrom(data: unknown): CurlSlot[] | undefined {
 // An incomplete entry cannot identify a configured credential. Treat any
 // existing grant for it like a missing slot until the list is complete.
 function explicitSlot(x: CurlSlot) {
-  return x.visibility === "explicit-grant" && !x.provider_ref && !!x.slot.trim()
+  return x.visibility === "explicit-grant" && !!x.slot.trim()
     && !!x.target_url.trim() && !!x.auth_method.trim();
 }
 
@@ -780,6 +780,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
       const method = x ? curlMethods[x.auth_method] : undefined;
       const hints = x ? [
         method ? tr(method) : x.auth_method,
+        x.linked_provider ? tr("js.controls.curl_linked") : "",
         x.git_host ? tr("js.controls.curl_git_host", x.git_host) : "",
         x.alias ? tr("js.controls.curl_alias", x.alias) : "",
         x.allow_http_plaintext ? tr("js.controls.curl_http") : "",
@@ -803,7 +804,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     for (const x of shared) {
       const t = curlTarget(x);
       add(view.shared, "div", "curl-chip",
-        t.host + " · " + (x.provider_ref ? tr("js.controls.curl_linked") : x.slot));
+        t.host + " · " + (x.linked_provider ? tr("js.controls.curl_linked") : x.slot));
     }
     if (!shared.length && status === "ready") add(view.shared, "div", "curl-empty", tr("js.controls.curl_shared_none"));
 

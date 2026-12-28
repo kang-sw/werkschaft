@@ -52,7 +52,7 @@ export interface CompilerRuntime {
   hydrateViewMath(target?: Element): void;
   sync(): void;
   compileElement(el: Element, prevSibling: CompiledNode | null): CompiledNode | null;
-  compileChildren(srcParent: Node, destParent: Node): void;
+  compileChildren(srcParent: Node, destParent: Node, mode?: "prose" | "figure"): void;
   compileEditorialChildren(srcParent: Element, destParent: HTMLElement, useProseBox: boolean): void;
   compileHtmlFragment(htmlStr: string, destEl: HTMLElement): void;
   bindInteractiveAttrs(srcEl: Element, outEl: HTMLElement | SVGElement): boolean;
@@ -283,14 +283,57 @@ export function attachFollowingWhens(rt: CompilerRuntime, nodes: Node[], startId
   return { lastIndex, lastBuilt };
 }
 
-export function compileChildren(rt: CompilerRuntime, srcParent: Node, destParent: Node): void {
+const PHRASING_TAGS = new Set("a abbr b br button code del em i img kbd mark s samp small span strong sub sup time u var".split(" "));
+
+// Group sanitized output, not source tags. Keep the last real element as the
+// popover anchor even when an unknown tag expands to a fragment or nothing.
+function proseAppender(doc: Document, getHost: () => Node, figure = false) {
+  let run: HTMLParagraphElement | null = null;
+  let space = false;
+  return function append(node: Node, previous: CompiledNode | null): CompiledNode | null {
+    if (node.nodeType === 11) {
+      for (const child of Array.from(node.childNodes)) previous = append(child, previous);
+      return previous;
+    }
+    if (node.nodeType === 3 && !node.textContent?.trim()) {
+      space = true;
+      return previous;
+    }
+    const host = getHost();
+    if (node.nodeType === 1) {
+      const el = node as CompiledElement;
+      const tag = el.tagName.toLowerCase();
+      previous = el;
+      if (!PHRASING_TAGS.has(tag) || (figure && tag === "img") || el.getAttribute("data-ws-math") === "block") {
+        run = null;
+        host.appendChild(el);
+        return el;
+      }
+    }
+    // An editorial embed starts a fresh prose box on the next output.
+    if (!run || run.parentNode !== host) {
+      run = doc.createElement("p");
+      run.className = "wsv-prose-run";
+      host.appendChild(run);
+    } else if (space) {
+      run.appendChild(doc.createTextNode(" "));
+    }
+    space = false;
+    run.appendChild(node);
+    return previous;
+  };
+}
+
+export function compileChildren(rt: CompilerRuntime, srcParent: Node, destParent: Node, mode?: "prose" | "figure"): void {
   const { doc } = rt;
+  const appendProse = mode && proseAppender(doc, () => destParent, mode === "figure");
   let prevOut: CompiledNode | null = null;
   const nodes = Array.from(srcParent.childNodes);
   for (let i = 0; i < nodes.length; i++) {
     const child = nodes[i]!;
     if (child.nodeType === 3) {
-      if (child.textContent && (child.textContent.trim() || (srcParent as Element).closest?.("pre"))) destParent.appendChild(doc.createTextNode(child.textContent));
+      if (appendProse) appendProse(doc.createTextNode(child.textContent || ""), prevOut);
+      else if (child.textContent && (child.textContent.trim() || (srcParent as Element).closest?.("pre"))) destParent.appendChild(doc.createTextNode(child.textContent));
       else if (child.textContent && destParent.childNodes.length) destParent.appendChild(doc.createTextNode(" "));
       continue;
     }
@@ -298,8 +341,7 @@ export function compileChildren(rt: CompilerRuntime, srcParent: Node, destParent
     const childEl = child as Element;
     const built = rt.compileElement(childEl, prevOut);
     if (built && !built.__wsvPortaled) {
-      destParent.appendChild(built);
-      prevOut = built;
+      prevOut = appendProse ? appendProse(built, prevOut) : destParent.appendChild(built);
       if (childEl.tagName.toLowerCase() === "v:tabs" && built.nodeType === 1) {
         const attached = attachFollowingWhens(rt, nodes, i + 1, built as HTMLElement);
         if (attached.lastIndex > i) {
@@ -336,7 +378,6 @@ export function compileEditorialChildren(rt: CompilerRuntime, srcParent: Element
   let prevOut: CompiledNode | null = null;
 
   function targetProse() {
-    if (!useProseBox) return destParent;
     if (!proseBox) {
       proseBox = doc.createElement("div");
       proseBox.className = "wsv-beat-prose-box";
@@ -345,12 +386,12 @@ export function compileEditorialChildren(rt: CompilerRuntime, srcParent: Element
     return proseBox;
   }
 
+  const appendProse = useProseBox && proseAppender(doc, targetProse);
   for (let i = 0; i < nodes.length; i++) {
     let child = nodes[i]!;
     if (child.nodeType === 3) {
-      if (child.textContent && child.textContent.trim()) {
-        targetProse().appendChild(doc.createTextNode(child.textContent));
-      }
+      if (appendProse) appendProse(doc.createTextNode(child.textContent || ""), prevOut);
+      else if (child.textContent?.trim()) destParent.appendChild(doc.createTextNode(child.textContent));
       continue;
     }
     if (child.nodeType !== 1) continue;
@@ -368,15 +409,13 @@ export function compileEditorialChildren(rt: CompilerRuntime, srcParent: Element
           blk.className = "wsv-beat-block";
           if (leadEl && !leadEl.__wsvPortaled) blk.appendChild(leadEl);
           if (listEl && !listEl.__wsvPortaled) blk.appendChild(listEl);
-          targetProse().appendChild(blk);
-          prevOut = blk;
+          prevOut = appendProse ? appendProse(blk, prevOut) : destParent.appendChild(blk);
           i = nextIdx;
           continue;
         }
       }
       if (leadEl && !leadEl.__wsvPortaled) {
-        targetProse().appendChild(leadEl);
-        prevOut = leadEl;
+        prevOut = appendProse ? appendProse(leadEl, prevOut) : destParent.appendChild(leadEl);
       }
       continue;
     }
@@ -401,9 +440,7 @@ export function compileEditorialChildren(rt: CompilerRuntime, srcParent: Element
     let built = rt.compileElement(child as Element, prevOut);
     if (built && !built.__wsvPortaled) {
       if ((built as Element).tagName === "UL") (built as Element).classList.add("wsv-scannable-list");
-      let host = useProseBox ? targetProse() : destParent;
-      host.appendChild(built);
-      prevOut = built;
+      prevOut = appendProse ? appendProse(built, prevOut) : destParent.appendChild(built);
       if (childTag === "v:tabs" && built.nodeType === 1) {
         const attached = attachFollowingWhens(rt, nodes, i + 1, built as HTMLElement);
         if (attached.lastIndex > i) {

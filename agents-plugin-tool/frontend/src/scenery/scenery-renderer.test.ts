@@ -4,10 +4,11 @@ import { mountSceneryRenderer, nextReseedSeed, sceneryAttributes, sceneryState, 
 import type { SceneryRenderSurface, SceneryRendererHandle } from './scenery-renderer.ts';
 import { createGroundRegistry } from './ground-registry.ts';
 import { fakeGL } from './testing/sky-fixture.ts';
+import type { GroundFrameInput } from './types.ts';
 
 const clock = () => new Date(2024, 6, 15, 12);
 
-function fixture(options: { groundId?: string; external?: boolean; reduced?: boolean; gl?: boolean; overlayYield?: { current(): boolean; subscribe(listener: (yielded: boolean) => void): () => void } } = {}) {
+function fixture(options: { groundId?: string; external?: boolean; reduced?: boolean; gl?: boolean; now?: () => Date; overlayYield?: { current(): boolean; subscribe(listener: (yielded: boolean) => void): () => void } } = {}) {
   const canvas = Object.assign(new EventTarget(), { width: 0, height: 0 });
   const base = fakeGL();
   let losses = 0;
@@ -20,9 +21,11 @@ function fixture(options: { groundId?: string; external?: boolean; reduced?: boo
   let serial = 0, frames = 0, disposed = 0, attached = 0;
   const loops: boolean[] = [], attributes: { seed: string; archetype: string }[] = [], reasons: string[] = [];
   const env = { hidden: false, dpr: 1 };
+  const inputs: (GroundFrameInput & { elapsed: number; dt: number })[] = [];
   const registry = createGroundRegistry({ pasture: () => ({
     id: 'pasture', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0, dispose() {},
+    renderFrame(_camera, _sky, input) { inputs.push({ ...input! }); return { drawCalls: 0, grassInstances: 0 }; },
     render() { return { drawCalls: 0, grassInstances: 0 }; },
   }) });
   const surface: SceneryRenderSurface = {
@@ -41,8 +44,8 @@ function fixture(options: { groundId?: string; external?: boolean; reduced?: boo
     onLoopChange(looping) { loops.push(looping); },
     onFrame() { frames++; },
   };
-  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, groundId: options.groundId, now: clock, onFallback: reason => reasons.push(reason), overlayYield: options.overlayYield });
-  return { handle, canvas, env, rafs, timers, loops, attributes, reasons, glCalls: base.calls,
+  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, groundId: options.groundId, now: options.now ?? clock, onFallback: reason => reasons.push(reason), overlayYield: options.overlayYield });
+  return { handle, canvas, env, inputs, rafs, timers, loops, attributes, reasons, glCalls: base.calls,
     get frames() { return frames; }, get disposed() { return disposed; }, get attached() { return attached; }, get losses() { return losses; },
     frame(time: number) { const entries = [...rafs.values()]; rafs.clear(); for (const fn of entries) fn(time); },
     settle() { for (let i = 1; i <= 1000 && rafs.size; i++) this.frame(i * 200); assert.equal(rafs.size, 0); },
@@ -176,4 +179,76 @@ test('a known or absent ground id reports no fallback', () => {
     assert.equal(f.handle.getInitStats().groundFallback, undefined);
     f.handle.dispose();
   }
+});
+
+test('a paused resize or DPR change repaints one held still without animation, timers or cloud baking', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  let date = clock();
+  const f = fixture({ external: true, now: () => date });
+  const paused = { visible: true, paused: true };
+  const bakes = (from: number) => f.glCalls.slice(from).filter(call => call.name === 'bindFramebuffer' && call.args[1] !== null).length;
+  f.handle.setPresentation({ visible: true, width: 400, height: 200 });
+  const live = f.glCalls.length;
+  for (const time of [0, 100, 200]) f.frame(time);
+  assert.ok(bakes(live) > 0, 'control: live frames bake');
+  f.handle.setPresentation(paused);
+  assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+  const held = { input: f.inputs.at(-1)!, attributes: f.attributes.at(-1), seed: f.handle.getStats().seed, elapsed: f.handle.elapsedSeconds() };
+  date = new Date(2025, 0, 20, 2);
+  let draws = f.frames;
+  f.handle.repaintStill();
+  assert.equal(f.frames, draws, 'an unchanged size is already painted');
+
+  const still = (width: number, height: number) => {
+    const from = f.glCalls.length;
+    f.handle.repaintStill(); f.handle.repaintStill();
+    assert.equal(f.frames, ++draws, 'one draw per changed size');
+    assert.deepEqual([f.canvas.width, f.canvas.height], [width, height]);
+    assert.equal(bakes(from), 0);
+    const input = f.inputs.at(-1)!;
+    assert.deepEqual([input.dt, input.elapsed, input.seasonPhase], [0, held.elapsed, held.input.seasonPhase]);
+    assert.deepEqual(f.attributes.at(-1), held.attributes); assert.equal(f.handle.getStats().seed, held.seed);
+    assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0); assert.equal(f.handle.isLooping(), false);
+  };
+  f.handle.setPresentation({ ...paused, width: 500, height: 250 });
+  assert.equal(f.frames, draws, 'the size change alone does not draw');
+  still(500, 250);
+  f.env.dpr = 1.25;
+  still(625, 312);
+
+  f.handle.setPresentation({ visible: true, paused: false });
+  assert.equal(f.rafs.size, 1, 'resume schedules immediately');
+  f.frame(300);
+  assert.equal(f.frames, draws + 1); assert.notEqual(f.inputs.at(-1)!.seasonPhase, held.input.seasonPhase);
+  f.handle.dispose();
+});
+
+test('repaintStill leaves live, hidden, inactive, lost and never-painted scenes untouched', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const cold = fixture({ external: true });
+  cold.handle.setPresentation({ visible: true, paused: true, width: 400, height: 200 });
+  cold.handle.repaintStill();
+  assert.equal(cold.frames, 0); assert.equal(cold.rafs.size, 0); assert.equal(cold.timers.size, 0);
+  cold.handle.dispose();
+
+  const f = fixture({ external: true });
+  f.handle.setPresentation({ visible: true, width: 400, height: 200 }); f.frame(0);
+  const untouched = (label: string) => {
+    const calls = f.glCalls.length, draws = f.frames;
+    f.handle.repaintStill();
+    assert.equal(f.glCalls.length, calls, label); assert.equal(f.frames, draws, label);
+  };
+  f.env.dpr = 2;
+  untouched('live');
+  f.handle.setPresentation({ visible: true, paused: true, width: 500 });
+  f.env.hidden = true; untouched('hidden document'); f.env.hidden = false;
+  f.handle.setPresentation({ visible: false }); untouched('invisible');
+  f.handle.setPresentation({ visible: true, paused: true });
+  f.handle.setActive(false); untouched('inactive'); f.handle.setActive(true);
+  f.handle.setPresentation({ visible: true, paused: true, width: 0 }); untouched('empty size');
+  f.handle.setPresentation({ visible: true, paused: true, width: 500 });
+  f.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+  untouched('lost context');
+  assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+  f.handle.dispose();
 });

@@ -3,7 +3,7 @@
 // reaches for document, window or layout APIs itself.
 import { supportsHiResTier, selectInitialTier, evaluateTierCandidate, TIER_HOLD_MS } from './sky-tier.ts';
 import type { SkyTier } from './sky-profile.ts';
-import { InitCancelled, runInitAsync } from './init-tasks.ts';
+import { InitCancelled, runInitAsync, runInitSync } from './init-tasks.ts';
 import type { InitTasks, ParallelCompile } from './init-tasks.ts';
 import { GALLERY_DISPLAY } from './gallery-atmosphere.ts';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
@@ -36,7 +36,7 @@ export interface SceneryCanvasSurface {
 
 export interface SceneryRenderSurface {
   canvas: SceneryCanvasSurface;
-  /** Only the async DOM host slices sky previews and tier transitions. */
+  /** Only the async DOM host stages live tier transitions. */
   stageSky?: boolean;
   /** Acquired by the caller; null fails the mount with `webgl2-unavailable`. */
   gl: WebGL2RenderingContext | null;
@@ -144,7 +144,7 @@ export function nextReseedSeed(state: ScenerySceneState): number {
 export function mountSceneryRenderer(surface: SceneryRenderSurface, options: SceneryRendererOptions): SceneryRendererHandle {
   const canvas = surface.canvas, external = surface.external;
   const staged = !!surface.stageSky && !!options.asyncInit;
-  let presentationSet = false, restorePending = false;
+  let presentationSet = false, restorePending = false, restoreStill = false;
   let presentation: SceneryPresentation = { visible: false, width: 0, height: 0 };
   const now = options.now ?? (() => new Date());
   const raf = surface.raf, cancel = surface.cancelRaf;
@@ -179,6 +179,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   let override = options.weather == null ? null : { ...options.weather }, userSeed = options.initialUserSeed;
   let weatherDirty = true, weatherVersion = 0, appliedSeed: number | undefined;
   let frames = 0, elapsed = 0, previous: number | null = null, visibleBefore = false;
+  let drawnWidth = 0, drawnHeight = 0, drawnDpr = 0;
+  let drawnAt: Date | undefined;
   let rawW = external ? 0 : surface.initialSize?.width ?? 0, rawH = external ? 0 : surface.initialSize?.height ?? 0;
   let width = Math.max(1, rawW), height = Math.max(1, rawH);
   let hiResSupported = false, initialTierResolved = false;
@@ -235,7 +237,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (!sky || !ready || disposed || lost) { clearTierTimer(); return; }
     // A suspended build sleeps on the same event-driven gate as cold init.
     // Holds have no runnable work to retain and restart on the next reveal.
-    if (!runnable) { clearTierTimer(); return; }
+    if (!runnable || paused() || !active || external && presentationSet && !presentation.visible) { clearTierTimer(); return; }
     const dpr = surface.devicePixelRatio();
     if (staged ? !validSize(dpr) : rawW <= 0 || rawH <= 0) { cancelTier(); return; }
     const current = sky.getProfile().tier;
@@ -308,28 +310,33 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     pending = raf?.(tick) ?? null;
     if (pending !== null) setLooping(true);
   }
+  function paused() { return overlayYielded || external && !!presentation.paused; }
+  function stillAllowed() {
+    return external && presentation.visible && !!presentation.paused && frames > 0 &&
+      active && !disposed && !lost && !!gl && !surface.documentHidden() && validSize(surface.devicePixelRatio());
+  }
   function initAllowed() {
-    if (!active || disposed || lost || overlayYielded || !gl || surface.documentHidden()) return false;
-    if (external) return !presentationSet || presentation.visible && !presentation.paused && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
+    if (!active || disposed || lost || paused() || !gl || surface.documentHidden()) return false;
+    if (external) return !presentationSet || presentation.visible && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
     return surface.domAllowed?.() ?? true;
   }
+  function restoreAllowed() { return initAllowed() || restoreStill && stillAllowed(); }
   function visible() { return ready && initAllowed() && (!external || presentationSet) && (!staged || !gl!.isContextLost()); }
-  const initWaiters: { cancelled: () => boolean; resolve: () => void }[] = [];
+  const initWaiters: { allowed: () => boolean; cancelled: () => boolean; resolve: () => void }[] = [];
   function flushInitWaiters() {
-    const allowed = initAllowed();
     for (let i = initWaiters.length - 1; i >= 0; i--) {
       const waiter = initWaiters[i]!;
-      if (allowed || waiter.cancelled()) {
+      if (waiter.allowed() || waiter.cancelled()) {
         initWaiters.splice(i, 1); waiter.resolve();
       }
     }
   }
-  function state() { return sceneryState(now(), elapsed, override, userSeed); }
-  function taskHooks(cancelled: () => boolean, signal?: AbortSignal): InitTasks {
+  function state(date = paused() && drawnAt ? drawnAt : now()) { return sceneryState(date, elapsed, override, userSeed); }
+  function taskHooks(cancelled: () => boolean, signal?: AbortSignal, allowed = initAllowed): InitTasks {
     return {
       signal, yieldTask: options.yieldTask, cancelled,
       waitUntilResumed() {
-        return initAllowed() ? null : new Promise<void>(resolve => initWaiters.push({ cancelled, resolve }));
+        return allowed() ? null : new Promise<void>(resolve => initWaiters.push({ allowed, cancelled, resolve }));
       },
     };
   }
@@ -405,7 +412,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   }
   function initialize(restoring = false) {
     if (!gl || disposed) return;
-    if (!staged) hiResSupported = supportsHiResTier(gl);
+    const allowed = restoring ? restoreAllowed : initAllowed;
+    if (!options.asyncInit) hiResSupported = supportsHiResTier(gl);
     initialTierResolved = false;
     const context = gl, epoch = ++initEpoch, startedAt = performance.now();
     const current = stats = emptyStats();
@@ -413,7 +421,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     const controller = staged ? new AbortController() : undefined;
     const cancelled = () => disposed || lost || epoch !== initEpoch || (staged && context.isContextLost());
     const tasks: InitTasks = {
-      ...taskHooks(cancelled, controller?.signal),
+      ...taskHooks(cancelled, controller?.signal, allowed),
       onStage(stage) {
         if (cancelled()) return;
         current.stages.push(stage); current.taskCount++;
@@ -437,7 +445,11 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       packs.ensure(context, sky);
       scheduleTierCheck();
       attributes(s);
-      if (restoring) options.onContextRestored?.(getInitStats());
+      if (restoring) {
+        if (restoreStill) repaintStill();
+        restoreStill = false;
+        options.onContextRestored?.(getInitStats());
+      }
       if (staged && cancelled()) return;
       options.onReady?.(getInitStats());
       wake();
@@ -465,10 +477,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
         };
         try {
           await runInitAsync((function* () {
-            if (staged) {
-              hiResSupported = supportsHiResTier(context);
-              yield 'sky tier capabilities';
-            }
+            hiResSupported = supportsHiResTier(context);
+            yield 'sky tier capabilities';
             tasks.parallelCompile = context.getExtension('KHR_parallel_shader_compile') as ParallelCompile | null;
             current.parallelCompile = !!tasks.parallelCompile;
             yield 'parallel shader compile';
@@ -494,27 +504,19 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
           acquired();
           // Submit the offscreen preview before building terrain so Metal can
           // specialize the volume pipelines while the CPU generates the mesh.
-          if (staged) {
-            await runInitAsync(previewSteps(nextSky), tasks);
-            if (cancelled()) throw new InitCancelled();
-          } else {
-            const initial = state();
-            nextSky.applyWeatherState({...initial.weatherState, seed: initial.seed, archetype: initial.archetype});
-            nextSky.setRuntimeBlend(initial);
-            const previewStart = performance.now();
-            nextSky.stepBake(0, 0);
-            tasks.onStage?.({name: 'sky preview', ms: performance.now() - previewStart});
-          }
+          // Both surfaces need the initial bank after loss. A paused rebuild
+          // cannot rely on a live bake tick to produce it.
+          await runInitAsync(previewSteps(nextSky), tasks);
+          if (cancelled()) throw new InitCancelled();
           nextGround = registry.createAsync ? await registry.createAsync(groundId, context, factoryTasks) :
             await runInitAsync((function* () { return registry.create(groundId, context); })(), factoryTasks);
           acquired();
           // Ground construction and even the last stage callback can pause
           // publication or invalidate the preview. Keep both objects private.
-          if (!staged) { finish(nextSky, nextGround); return; }
           for (;;) {
             if (cancelled()) throw new InitCancelled();
             const latest = state();
-            if (initAllowed() && !weatherDirty && appliedSeed === latest.seed) {
+            if (allowed() && !weatherDirty && appliedSeed === latest.seed) {
               finish(nextSky, nextGround, latest);
               return;
             }
@@ -533,6 +535,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     } else {
       try {
         sky = createSkyBase(context, skyOptions(), tasks);
+        if (restoring && restoreStill && stillAllowed()) runInitSync(previewSteps(sky), tasks);
         const start = performance.now();
         ground = registry.create(groundId, context);
         tasks.onStage?.({ name: 'ground adapter', ms: performance.now() - start });
@@ -543,21 +546,32 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       }
     }
   }
-  function render(dt: number) {
+  function repaintStill() {
+    if (!ready || !stillAllowed()) return;
+    const ratio = surface.devicePixelRatio();
+    if (drawnWidth === width && drawnHeight === height && drawnDpr === ratio) return;
+    if (!gl || gl.isContextLost()) return;
+    render(0, true);
+  }
+  function render(dt: number, still = false) {
     if (!gl || !sky || !ground) return;
-    packDirty = false;
-    scheduleTierCheck(true);
+    if (!still) {
+      packDirty = false;
+      scheduleTierCheck(true);
+      drawnAt = now();
+    }
     const profile = sky.getProfile();
     const pack = packs.pack();
-    const dpr = Math.min(cappedDpr(surface.devicePixelRatio(), !!pack, profile.maxDpr),
+    const ratio = surface.devicePixelRatio();
+    const dpr = Math.min(cappedDpr(ratio, !!pack, profile.maxDpr),
       Math.sqrt(profile.maxBackingPixels / (width * height)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     elapsed += dt;
-    const s = state();
+    const s = state(drawnAt);
     updateWeather(sky, s);
-    sky.stepBake(dt, elapsed);
+    if (!still) sky.stepBake(dt, elapsed);
     if (dragging()) center();
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
@@ -579,6 +593,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     } else {
       ground.render(camera, sky); sky.drawSkyBackdrop(camera); sky.drawPrecipitation(camera, true);
     }
+    drawnWidth = width; drawnHeight = height; drawnDpr = ratio;
     frames++; attributes(s);
     surface.onFrame?.();
   }
@@ -612,9 +627,11 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
 
   function wake(force = false) {
     flushInitWaiters();
-    if (restorePending && initAllowed()) { restorePending = false; initialize(true); return; }
+    if (restorePending && restoreAllowed()) { restorePending = false; initialize(true); return; }
+    if (pendingInit && initAllowed()) { pendingInit = false; initialize(); return; }
     const v = visible();
     if (staged) scheduleTierCheck(v);
+    else if (!active || paused()) clearTierTimer();
     if (!v) stop();
     else if (reduced) {
       if (!visibleBefore || force || frames === 0) render(0);
@@ -644,12 +661,19 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       if (resized || themed) { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; }
       wake(resized || themed);
     },
+    repaintStill,
     setPointer,
     getInitStats,
     getStats,
     isReady: () => ready,
     isContextLost: () => lost,
-    setActive(value) { active = value; if (value) activity(); else wake(); },
+    setActive(value) {
+      active = value;
+      // The owner re-engages in capture on the DOM canvas, or by message
+      // after the worker has already reached its restore gate.
+      if (value && !ready && frames > 0 && presentation.paused) restoreStill = true;
+      if (value) activity(); else wake();
+    },
     reseed() { const next = nextReseedSeed(state()); reseedTo(next); return next; },
     reseedTo,
     applyWeatherState(payload) { if (disposed) return; override = payload === null ? null : { ...payload }; weatherDirty = true; attributes(); activity(); wake(true); },
@@ -689,9 +713,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
         stop();
         clearTierTimer();
         resetAmbientPause();
-      } else if (disposed) return;
-      else if (pendingInit) { pendingInit = false; initialize(); }
-      else wake(true);
+      } else if (!disposed) wake(true);
     });
     cleanup.push(() => { if (stopOverlayYield) { stopOverlayYield(); stopOverlayYield = null; } });
   }
@@ -699,7 +721,12 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   if (!gl) { fail('webgl2-unavailable'); return handle; }
   function listen(name: string, fn: (event: Event) => void) { canvas.addEventListener(name, fn); cleanup.push(() => canvas.removeEventListener(name, fn)); }
   listen('webglcontextlost', e => {
-    e.preventDefault(); lost = true; ready = false; visibleBefore = false; restorePending = false;
+    e.preventDefault();
+    // A new suspension during a normal rebuild still holds its work. Only
+    // recover a previously painted pause or an explicitly re-engaged owner.
+    restoreStill = frames > 0 && presentation.visible && !!presentation.paused;
+    drawnDpr = 0;
+    lost = true; ready = false; visibleBefore = false; restorePending = false;
     abortWork(); stop();
     packs.onContextLost(); ground?.onContextLost?.();
     // Release synthetic losses while their handles are still valid. Never
@@ -710,8 +737,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   listen('webglcontextrestored', () => {
     if (disposed) return;
     if (staged) abortWork();
-    clearResources(); lost = false;
-    if (!options.asyncInit && !initAllowed()) restorePending = true;
+    clearResources(); lost = false; pendingInit = false;
+    if (!options.asyncInit && !restoreAllowed()) restorePending = true;
     else initialize(true);
   });
   if (options.shaderPack) void packs.setShaderPack(options.shaderPack);

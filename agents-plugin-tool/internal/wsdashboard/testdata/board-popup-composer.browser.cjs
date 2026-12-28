@@ -179,7 +179,11 @@ async function verifyVoiceGeometry(page) {
 
       // Five triggers, Option C controls, direct switching and pending previews.
       await open(topic);
-      if (live) await verifyVoiceGeometry(page);
+      if (live) {
+        // Async /api/voice/capabilities must settle before the mic box is measured.
+        await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({ state: 'visible' });
+        await verifyVoiceGeometry(page);
+      }
       assert.equal(await pop.getAttribute('data-has-text'),'0');
       assert.equal(await page.locator('.bpc-close').isVisible(),true);
       assert.equal(await page.locator('.bpc-trash').evaluate(e=>getComputedStyle(e).pointerEvents),'none');

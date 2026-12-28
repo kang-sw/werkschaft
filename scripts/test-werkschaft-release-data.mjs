@@ -1261,13 +1261,22 @@ test('tour media manifest keeps four languages with pending or https sources', (
   const tour = shippedTour();
   assertTourConsumerRoundTrip(tour);
 
-  // A release-cut edit is validated in memory so this test remains green when
-  // media-data.js changes from pending placeholders to published URLs.
-  const publishedTour = shippedTour(readFileSync('site/media-data.js', 'utf8')
-    .replaceAll('src: null', `src: '${REPO_URL}/releases/download/v0.57.0/werkschaft-tour.mp4'`));
+  assert.deepEqual(tour.languages.map((l) => [l.key, l.src]), ['en', 'ko', 'ja', 'zh-Hans']
+    .map((key) => [key, `${REPO_URL}/releases/download/v0.57.1/werkschaft-tour-${key}.mp4`]));
+
+  // Both release states are validated in memory: published sources can return
+  // to pending, and a release-cut edit publishes them again, without touching
+  // other assets.
+  const pendingSource = readFileSync('site/media-data.js', 'utf8').replace(/src: 'https:[^']+\.mp4'/g, 'src: null');
+  const pendingTour = shippedTour(pendingSource);
+  assertTourConsumerRoundTrip(pendingTour);
+  assert.deepEqual(pendingTour.languages.map((l) => l.src), [null, null, null, null]);
+  const publishedTour = shippedTour(pendingSource
+    .replaceAll('src: null', `src: '${REPO_URL}/releases/download/v0.57.1/werkschaft-tour.mp4'`));
   const published = assertTourConsumerRoundTrip(publishedTour);
   assert.equal(published.languages.every((l) => l.src.startsWith('https://')), true);
   const assets = ({ languages }) => languages.map((l) => [l.poster, l.tracks]);
+  assert.deepEqual(assets(pendingTour), assets(tour));
   assert.deepEqual(assets(publishedTour), assets(tour));
 
   // The manifest contract allows an unknown duration.
@@ -1333,12 +1342,14 @@ function validateVtt(source, { maxLine, durationSec }) {
 
 test('all ten tour captions are strict WebVTT within line and duration bounds', () => {
   const bounds = { en: 45, ko: 34, ja: 34, 'zh-Hans': 34 };
+  // Measured MP4 lengths: the rounded manifest values may exceed them.
+  const measured = { en: 299.867, ko: 339.833, ja: 374.600, 'zh-Hans': 321.600 };
   const results = {};
   for (const l of shippedTour().languages) {
+    assert.equal(l.durationSec, Math.round(measured[l.key]), `${l.key} durationSec`);
     for (const tr of l.tracks) {
       assert.ok(tr.srclang in bounds, `no line bound for ${tr.srclang}`);
-      // The rounded manifest duration may exceed the measured English video.
-      const durationSec = l.key === 'en' ? 277.933 : l.durationSec;
+      const durationSec = measured[l.key];
       try {
         results[`${l.key}-${tr.srclang}`] = validateVtt(readFileSync(join('site', tr.src), 'utf8'), { maxLine: bounds[tr.srclang], durationSec });
       } catch (error) { assert.fail(`${tr.src}: ${error.message}`); }
@@ -1619,16 +1630,16 @@ test('tour controls drive playback, seeking and volume', () => {
   const [play, mute, seek, volume] = ['.tour-play', '.tour-mute', '.tour-seek', '.tour-volume'].map(view.one);
   assert.equal(video.hasAttribute('controls'), false);
   assert.equal(seek.disabled, true, 'no seeking before metadata');
-  assert.equal(view.one('.tour-time').textContent, '0:00 / 4:38');
-  video.duration = 277.933;
+  assert.equal(view.one('.tour-time').textContent, '0:00 / 5:00');
+  video.duration = 299.867;
   video.dispatch('loadedmetadata');
   assert.equal(seek.disabled, false);
   seek.value = 65;
   seek.dispatch('input');
   assert.equal(video.currentTime, 65);
   video.dispatch('timeupdate');
-  assert.equal(view.one('.tour-time').textContent, '1:05 / 4:38');
-  assert.equal(seek.getAttribute('aria-valuetext'), '1:05 / 4:38');
+  assert.equal(view.one('.tour-time').textContent, '1:05 / 5:00');
+  assert.equal(seek.getAttribute('aria-valuetext'), '1:05 / 5:00');
   for (const target of [play, video]) {
     target.click();
     assert.deepEqual([video.paused, play.getAttribute('aria-label')], [false, 'Pause']);

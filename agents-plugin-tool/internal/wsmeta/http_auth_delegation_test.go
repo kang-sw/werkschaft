@@ -73,7 +73,14 @@ func TestHTTPAuthDelegationStoreRoundTripAndReopen(t *testing.T) {
 	if got, err := s.HTTPAuthDelegations(ctx); err == nil || got != nil {
 		t.Fatalf("closed store answered %v, %v", got, err)
 	}
-	requireHTTPAuthDelegations(t, openHTTPAuthProposalStore(t, dir, false), want)
+	reopened := openHTTPAuthProposalStore(t, dir, false)
+	requireHTTPAuthDelegations(t, reopened, want)
+	// IDs are opaque: a row of the former built-in slot is removed like any other.
+	if err := reopened.DeleteHTTPAuthDelegations(ctx, []string{"provider:openrouter"}); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, "provider:openrouter")
+	requireHTTPAuthDelegations(t, reopened, want)
 }
 
 func TestHTTPAuthDelegationStoreBound(t *testing.T) {
