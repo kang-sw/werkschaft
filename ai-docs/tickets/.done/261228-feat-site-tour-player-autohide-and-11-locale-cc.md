@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: fa02164815d210a2
 sage-review-completeness-reviewed: fa02164815d210a2
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Public Site Tour Player Auto-Hide Playbar & 11-Locale CC Captions
@@ -135,6 +136,13 @@ Two related public-site tour video gaps were surfaced on `site/` (the Werkschaft
 - Targeted Playwright verification in `scripts/verify-werkschaft-site.mjs` passes (both inline mobile/desktop and container fullscreen), including Tab navigation after idle hide and keyboard-focus pinning.
 - Verify the iOS native-caption handoff branch with existing fake-DOM coverage; document its inline/native-fullscreen boundary at the fullscreen code branch and record the separate manual release-cut check in `### Result` per `(10224)` / prior `(4334)`. Live native iOS rendering is not claimed by the headless phase gate.
 
+### Result (5fbfbf70d4) - 2026-12-28
+
+- `eb0585d3b5` hides the inline and container-fullscreen bar after 2.5 seconds of idle playback. Captions move down 48px without reflow. Keyboard focus, pause, seeking and CC interaction keep the bar visible. The first touch reveals it. Swaps and failures clear timers and listeners.
+- `5fbfbf70d4` covers the timing boundary, focus modality, pointer and touch behavior, cleanup, and caption geometry. Syntax checks passed on both site scripts and both verifiers. `node --test scripts/test-werkschaft-release-data.mjs` passed 63/63. Headless `node scripts/verify-werkschaft-site.mjs '^tour-(idle|playable)-'` passed 12/12 with ffmpeg/libvpx across five viewport sizes. No warnings or skips.
+- Compared desktop and compact `tour-playable-*-en-stage.png` and `tour-idle-*-en-inline-hidden.png` against the Stage 3 mockup at `7a45dbcfcd`. The frame and caption treatment match, with the production controls and approved idle behavior. Phase 2 replaces the top CC strip.
+- The fake DOM verifies iOS caption handoff. At release cut, check on iOS Safari that inline auto-hide works, native fullscreen shows native controls and selected captions, and leaving fullscreen restores the overlay. Headless Chromium cannot verify native iOS rendering.
+
 ### Phase 2: Compact CC selector, 7 missing English tour VTTs, and `video-pipeline.md` 11-locale rule
 
 **Goals:**
@@ -155,3 +163,15 @@ Two related public-site tour video gaps were surfaced on `site/` (the Werkschaft
 - `scripts/test-werkschaft-release-data.mjs` passes cleanly (CI parity with `.github/workflows/pages.yml:123`).
 - `scripts/verify-werkschaft-site.mjs` passes (confirming desktop sticky stage non-clipping, mobile inline & fullscreen auto-hide, 11-locale CC switching, all controls inside the 360px stage, and at most two rendered caption lines for every new track).
 - Confirm `git diff` leaves `ai-docs/paged-templates/motion-graphics/template.md` untouched and all 17 VTTs pass privacy/bound checks.
+
+### Result (00380d474e) - 2026-12-28
+
+- `6b154a7ba3` and `ffe4ccca1b` add and refine seven web-only translations. Each preserves all 93 English cue intervals through `00:04:58.593`. The longest lines contain 22 code points in Traditional Chinese and at most 40 in the other six languages.
+- `a5b30630f0` keeps the four dub buttons above the player and provides one native CC selector below. At narrow widths the closed value uses an ellipsis while the options retain full native labels. The media data matches the base after removing the seven new track entries, including all published MP4 URLs. `00380d474e` documents the 11-locale default for English video builds and distinguishes new embedded subtitles from web-only additions. The diff for `template.md` is empty.
+- `c1f6faed06` updates the four-track assertions and adds rendered checks. Syntax checks and `git diff --check` passed. `node --test scripts/test-werkschaft-release-data.mjs` passed 63/63, including privacy and format checks covering 17 VTTs. Headless `node scripts/verify-werkschaft-site.mjs` passed 162/162 with ffmpeg/libvpx, no skips or warnings. All 976 English-video cues fit within two lines at 360px in both site languages. Controls stayed within the frame, all 11 locales and Off worked, and five font families were verified.
+- Compared desktop and compact `tour-playable-*-en-stage.png` and `tour-idle-*-en-inline-hidden.png` against the Stage 3 mockup at `7a45dbcfcd`. The frame, dub switcher and caption treatment match with the approved CC strip replacement and idle behavior per (10220).
+
+
+## Resolution (2026-12-28)
+
+Full review covered 392636a5dc..83d61fe88b. The first round found two touch issues. Commit 83d61fe88b keeps the first tap from activating hidden controls and restores idle hiding after a canceled touch on an unfocused CC picker. Chromium reproduced both issues before the fix and confirmed both fixes afterward. All 64 Node tests and 162 headless scenarios passed with no skips or warnings. Four independent large reviewers cleared the final candidate with no Critical or Important findings. At release cut, include a tap over the hidden Play and Seek controls in the iOS Safari check.

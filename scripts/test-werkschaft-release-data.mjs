@@ -97,7 +97,7 @@ class FakeTarget {
   dispatch(type, init = {}) {
     const event = { type, target: this, button: 0, defaultPrevented: false, stopped: false,
       preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...init };
-    const bubbles = ['click', 'auxclick', 'keydown', 'input', 'change'].includes(type);
+    const bubbles = ['click', 'auxclick', 'keydown', 'input', 'change', 'focusin', 'focusout'].includes(type) || type.startsWith('pointer');
     for (let node = this; node && !event.stopped; node = bubbles ? node.parentNode : null) {
       for (const { fn, once } of [...(node.#listeners.get(type) ?? [])]) {
         if (once) node.removeEventListener(type, fn);
@@ -189,7 +189,18 @@ class FakeElement extends FakeTarget {
     return { top, bottom: top + this.offsetHeight, height: this.offsetHeight, left: 0, width: 0 };
   }
   get hash() { return /#.*$/.exec(this.href)?.[0] ?? ''; }
-  focus() { this.ownerDocument.activeElement = this; }
+  // Only focusin and focusout bubble.
+  focus() {
+    if (this.ownerDocument.activeElement === this) return;
+    this.ownerDocument.activeElement?.blur();
+    this.ownerDocument.activeElement = this;
+    for (const type of ['focus', 'focusin']) this.dispatch(type);
+  }
+  blur() {
+    if (this.ownerDocument.activeElement !== this) return;
+    this.ownerDocument.activeElement = null;
+    for (const type of ['blur', 'focusout']) this.dispatch(type);
+  }
   select() { this.ownerDocument.selection = this.value; }
   click() { return this.disabled ? null : this.dispatch('click'); }
   get value() {
@@ -338,10 +349,11 @@ class FakeDocument extends FakeTarget {
   execCommand(command) { this.copies.push([command, this.selection]); return this.env.execCopy === true; }
 }
 
-function mediaMatches(query, { width, height, reduced }) {
+function mediaMatches(query, { width, height, reduced, coarse }) {
   return query.split(' and ').every((part) => {
-    const [, name, value] = /^\((min-width|min-height|prefers-reduced-motion): ([\w-]+)\)$/.exec(part) ?? assert.fail(`unsupported media ${part}`);
+    const [, name, value] = /^\((min-width|min-height|prefers-reduced-motion|pointer): ([\w-]+)\)$/.exec(part) ?? assert.fail(`unsupported media ${part}`);
     if (name === 'prefers-reduced-motion') return value === (reduced ? 'reduce' : 'no-preference');
+    if (name === 'pointer') return value === (coarse ? 'coarse' : 'fine');
     return (name === 'min-width' ? width : height) >= parseInt(value, 10);
   });
 }
@@ -366,6 +378,8 @@ function mountPage(page = 'index', { lang = 'en', os = 'win', data = {}, hash = 
     return Promise.resolve();
   }
   const timers = new Map();
+  let now = 0;
+  let lastTimer = 0;
   const frames = [];
   const queries = [];
   const window = Object.assign(new FakeTarget(), { document, scrollY, innerWidth: viewport.width, innerHeight: viewport.height,
@@ -384,7 +398,7 @@ function mountPage(page = 'index', { lang = 'en', os = 'win', data = {}, hash = 
     navigator: { language: lang, platform: { win: 'Win32', mac: 'MacIntel', lin: 'Linux x86_64' }[os], clipboard },
     localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     requestAnimationFrame: (fn) => frames.push(fn),
-    setTimeout: (fn, ms) => { timers.set(timers.size + 1, { fn, ms }); return timers.size; },
+    setTimeout: (fn, ms = 0) => { timers.set(++lastTimer, { fn, ms, at: now + ms }); return lastTimer; },
     clearTimeout: (id) => timers.delete(id) });
   const missing = [];
   for (const script of document.querySelectorAll('script')) {
@@ -405,6 +419,18 @@ function mountPage(page = 'index', { lang = 'en', os = 'win', data = {}, hash = 
     setLang: (key) => $(`lang-${key}`).click(),
     runFrames: () => { for (const fn of frames.splice(0)) fn(); },
     runTimers: () => { for (const [id, { fn }] of [...timers]) if (timers.delete(id)) fn(); },
+    // Fire due timers in order on a virtual clock, including any they schedule.
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const [due] = [...timers].filter(([, timer]) => timer.at <= end).sort(([, a], [, b]) => a.at - b.at);
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = end;
+    },
     resize(next) {
       Object.assign(window, { innerWidth: next.width, innerHeight: next.height });
       for (const list of queries) {
@@ -1257,6 +1283,12 @@ test('privacy and installer scans catch what they forbid', () => {
   for (const text of ['curl -fsSL https://x.test/i | sh', 'curl x | bash', './install.sh', 'ws-mcp setup']) assert.match(text, FORBIDDEN_INSTALL);
 });
 
+// Caption choices of the English video, in picker order with their native names.
+const EN_CC = { en: 'English', ko: '한국어', ja: '日本語', 'zh-Hans': '简体中文', 'zh-Hant': '繁體中文', es: 'Español', fr: 'Français',
+  de: 'Deutsch', 'pt-BR': 'Português (Brasil)', ru: 'Русский', it: 'Italiano' };
+// Track modes of the English video with one choice active; 'off' matches none.
+const enModes = (selected, mode = 'hidden') => Object.keys(EN_CC).map((srclang) => (srclang === selected ? mode : 'disabled'));
+
 test('tour media manifest keeps four languages with pending or https sources', () => {
   const tour = shippedTour();
   assertTourConsumerRoundTrip(tour);
@@ -1299,8 +1331,9 @@ test('tour manifest assets exist, are all referenced, and sources are pending or
     assert.deepEqual(l.tracks.filter((tr) => tr.default).map((tr) => tr.srclang), [l.key], `${l.key} default captions`);
   }
   assert.deepEqual(languages.map((l) => l.tracks.map((tr) => tr.srclang)),
-    [['en', 'ko', 'ja', 'zh-Hans'], ['ko', 'en'], ['ja', 'en'], ['zh-Hans', 'en']]);
-  assert.equal([...captions].filter((ref) => ref.endsWith('.vtt')).length, 10);
+    [Object.keys(EN_CC), ['ko', 'en'], ['ja', 'en'], ['zh-Hans', 'en']]);
+  for (const l of languages) for (const tr of l.tracks) assert.equal(tr.label, EN_CC[tr.srclang], `${l.key} ${tr.srclang} native label`);
+  assert.equal([...captions].filter((ref) => ref.endsWith('.vtt')).length, 17);
   assert.equal([...posters].filter((ref) => ref.endsWith('.jpg')).length, 4);
   for (const [dir, set] of [['captions', captions], ['posters', posters]]) {
     assert.deepEqual(readdirSync(join('site', dir)).map((name) => `./${dir}/${name}`).sort(), [...set].sort());
@@ -1340,8 +1373,8 @@ function validateVtt(source, { maxLine, durationSec }) {
   return { count: blocks.length, end: previousEnd };
 }
 
-test('all ten tour captions are strict WebVTT within line and duration bounds', () => {
-  const bounds = { en: 45, ko: 34, ja: 34, 'zh-Hans': 34 };
+test('all 17 tour captions are strict WebVTT within line and duration bounds', () => {
+  const bounds = { en: 45, ko: 34, ja: 34, 'zh-Hans': 34, 'zh-Hant': 34, es: 45, fr: 45, de: 45, 'pt-BR': 45, ru: 45, it: 45 };
   // Measured MP4 lengths: the rounded manifest values may exceed them.
   const measured = { en: 299.867, ko: 325.333, ja: 374.600, 'zh-Hans': 321.600 };
   const results = {};
@@ -1355,9 +1388,9 @@ test('all ten tour captions are strict WebVTT within line and duration bounds', 
       } catch (error) { assert.fail(`${tr.src}: ${error.message}`); }
     }
   }
-  assert.equal(Object.keys(results).length, 10);
+  assert.equal(Object.keys(results).length, 17);
   // All English-video subtitles run to the same final cue.
-  for (const srclang of ['ko', 'ja', 'zh-Hans']) assert.equal(results[`en-${srclang}`].end, results['en-en'].end, srclang);
+  for (const srclang of Object.keys(EN_CC)) assert.equal(results[`en-${srclang}`].end, results['en-en'].end, srclang);
 });
 
 test('tour caption validator rejects malformed input', () => {
@@ -1400,8 +1433,12 @@ test('tour captions use one padded high-contrast box with per-language fonts', (
   const over = '#' + [r, g, b].map((c) => Math.round(c * alpha + 255 * (1 - alpha)).toString(16).padStart(2, '0')).join('');
   assert.equal(box.color, '#fff');
   assert.ok(contrast('#ffffff', over) >= 7, over);
-  const fonts = { ko: /^"Apple SD Gothic Neo"/, ja: /^"Hiragino Sans"/, 'zh-Hans': /^"PingFang SC"/, en: /^-apple-system/ };
+  const fonts = { ko: /^"Apple SD Gothic Neo"/, ja: /^"Hiragino Sans"/, 'zh-Hans': /^"PingFang SC"/, 'zh-Hant': /^"PingFang TC"/, en: /^-apple-system/ };
   for (const [lang, first] of Object.entries(fonts)) assert.match(css(rules, `.tour-caption-box:lang(${lang})`)['font-family'], first);
+  // Every other caption language inherits the page font.
+  assert.equal(box['font-family'], undefined);
+  const families = rules.filter((rule) => rule.selector.includes('.tour-caption-box') && rule.declarations['font-family']);
+  assert.deepEqual(families.map((rule) => rule.selector).sort(), Object.keys(fonts).map((lang) => `.tour-caption-box:lang(${lang})`).sort());
 });
 
 // Published sources for every language except those listed as pending.
@@ -1416,45 +1453,43 @@ function mountTour({ pending = [], edit = () => {}, ...options } = {}) {
     language: (key) => page.$('tour-langs').children.find((b) => b.dataset.tourLang === key).click(),
     tracks: () => Object.fromEntries(page.document.videos[0].querySelectorAll('track').map((node) => [node.srclang, node.track])),
     modes: () => page.document.videos.at(-1).querySelectorAll('track').map((node) => node.track?.mode),
-    strips: () => page.document.querySelectorAll('.tour-cc-strip'),
+    pickers: () => page.document.querySelectorAll('.tour-cc'),
     caption: () => (one('.tour-caption-box').hidden ? null : one('.tour-caption-box').textContent),
     choose(value) { one('.tour-cc').value = value; one('.tour-cc').dispatch('change'); } };
 }
 
 test('tour captions draw the selected track in the overlay and stay hidden natively', () => {
   const view = mountTour();
-  const { en, ko, ja, 'zh-Hans': zh } = view.tracks();
+  const tracks = view.tracks();
+  const { en } = tracks;
   const box = view.one('.tour-caption-box');
-  const strip = view.strips()[0];
-  assert.deepEqual(view.one('.tour-cc').children.map((option) => option.value), ['en', 'ko', 'ja', 'zh-Hans', 'off']);
-  assert.equal(strip.parentNode, view.$('tour-langs').parentNode);
-  assert.deepEqual(view.modes(), ['hidden', 'disabled', 'disabled', 'disabled']);
+  // One picker in the control bar; the top bar only switches the dubbed video.
+  assert.equal(view.pickers().length, 1);
+  assert.ok(view.one('.tour-controls').contains(view.one('.tour-cc')));
+  assert.deepEqual(view.document.querySelector('.tour-bar-top').children, [view.$('tour-langs')]);
+  assert.deepEqual(view.$('tour-langs').children.map((node) => [node.localName, node.dataset.tourLang]), ['en', 'ko', 'ja', 'zh-Hans'].map((key) => ['button', key]));
+  assert.deepEqual(view.one('.tour-cc').children.map((option) => [option.value, option.textContent]), [...Object.entries(EN_CC), ['off', 'Off']]);
+  assert.deepEqual(view.modes(), enModes('en'));
   assert.equal(view.caption(), null, 'no empty box between cues');
   en.cue('Hello', 'again');
   assert.equal(view.caption(), 'Hello\nagain');
   en.cue();
   assert.equal(view.caption(), null);
 
-  const pressed = () => strip.querySelectorAll('[data-ttrack]').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.ttrack);
-  const byStrip = (value) => strip.querySelectorAll('[data-ttrack]').find((b) => b.dataset.ttrack === value).click();
-  // The select and the button strip are two views of one choice.
-  for (const choose of [view.choose, byStrip]) {
-    for (const [index, [value, track]] of [['ko', ko], ['ja', ja], ['zh-Hans', zh], ['en', en]].entries()) {
-      track.active = [{ text: value }];
-      choose(value);
-      assert.deepEqual(view.modes(), [3, 0, 1, 2].map((i) => (i === index ? 'hidden' : 'disabled')), value);
-      assert.deepEqual([view.caption(), box.getAttribute('lang'), view.one('.tour-cc').value], [value, value, value]);
-      assert.deepEqual(pressed(), [value]);
-    }
-    choose('off');
-    assert.deepEqual(view.modes(), ['disabled', 'disabled', 'disabled', 'disabled']);
-    assert.deepEqual([view.caption(), view.one('.tour-cc').value], [null, 'off']);
-    assert.deepEqual(pressed(), ['off']);
-    en.cue('late');
-    assert.equal(view.caption(), null, 'Off ignores a queued cue');
-    choose('en');
-    assert.equal(view.caption(), 'late');
+  // Ends on English, so every choice is a change.
+  for (const value of [...Object.keys(EN_CC).slice(1), 'en']) {
+    tracks[value].active = [{ text: value }];
+    view.choose(value);
+    assert.deepEqual(view.modes(), enModes(value), value);
+    assert.deepEqual([view.caption(), box.getAttribute('lang'), view.one('.tour-cc').value], [value, value, value]);
   }
+  view.choose('off');
+  assert.deepEqual(view.modes(), enModes('off'));
+  assert.deepEqual([view.caption(), view.one('.tour-cc').value], [null, 'off']);
+  en.cue('late');
+  assert.equal(view.caption(), null, 'Off ignores a queued cue');
+  view.choose('en');
+  assert.equal(view.caption(), 'late');
   // Browsers apply the default attribute themselves; the change event undoes it.
   en.mode = 'showing';
   view.videos[0].textTracks.dispatch('change');
@@ -1472,7 +1507,7 @@ test('tour player suppresses in-band tracks whenever they appear', () => {
     video.textTracks.push(late);
     target.dispatch(type);
     assert.equal(late.mode, 'disabled', type);
-    assert.deepEqual(view.modes(), ['hidden', 'disabled', 'disabled', 'disabled'], type);
+    assert.deepEqual(view.modes(), enModes('en'), type);
     assert.equal(view.caption(), null);
   }
 });
@@ -1496,7 +1531,7 @@ test('tour player without addtrack still disables in-band tracks after metadata'
 test('tour player works without text track support', () => {
   const view = mountTour({ textTracks: false });
   const [video] = view.videos;
-  assert.equal(view.strips()[0].hidden && view.one('.tour-cc').hidden, true);
+  assert.equal(view.one('.tour-cc-picker').hidden && view.one('.tour-cc').hidden, true);
   view.language('ko');
   video.dispatch('loadedmetadata');
   assert.equal(video.querySelectorAll('track').length, 2);
@@ -1507,11 +1542,10 @@ test('tour player works without text track support', () => {
 test('tour language swaps reuse one video and drop every old listener', () => {
   const view = mountTour();
   const [video] = view.videos;
-  const counts = () => [video.listenerCount(), video.textTracks.listenerCount(), view.document.listenerCount('fullscreenchange'),
-    view.document.listenerCount('webkitfullscreenchange')];
+  const counts = () => [video, video.textTracks, view.stage, view.document, view.window].map((target) => target.listenerCount());
   const initial = counts();
   assert.ok(initial.every((count) => count > 0));
-  for (const [key, srclangs] of [['ko', ['ko', 'en']], ['ja', ['ja', 'en']], ['zh-Hans', ['zh-Hans', 'en']], ['en', ['en', 'ko', 'ja', 'zh-Hans']]]) {
+  for (const [key, srclangs] of [['ko', ['ko', 'en']], ['ja', ['ja', 'en']], ['zh-Hans', ['zh-Hans', 'en']], ['en', Object.keys(EN_CC)]]) {
     const old = { tracks: Object.values(view.tracks()), select: view.one('.tour-cc'), box: view.one('.tour-caption-box') };
     old.tracks[0].cue('previous video');
     video.volume = 0.4;
@@ -1522,7 +1556,8 @@ test('tour language swaps reuse one video and drop every old listener', () => {
     assert.equal(video.querySelector('source').src, `https://media.test/${key}.mp4`);
     assert.deepEqual(Object.keys(view.tracks()), srclangs);
     assert.deepEqual(counts(), initial, `listeners after ${key}`);
-    assert.equal(view.strips().length, 1);
+    assert.equal(view.pickers().length, 1);
+    assert.deepEqual(view.one('.tour-cc').children.map((option) => option.value), [...srclangs, 'off']);
     assert.deepEqual(view.$('tour-langs').children.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.tourLang), [key]);
     // Events already queued for the old source reach nothing.
     const modes = view.modes();
@@ -1546,7 +1581,7 @@ test('tour player ignores late events after teardown', () => {
   assert.equal(video.isConnected, false);
   assert.equal(video.childElementCount, 0);
   assert.equal(video.listenerCount() + video.textTracks.listenerCount() + source.listenerCount(), 0);
-  assert.equal(view.strips().length, 0);
+  assert.equal(view.pickers().length, 0);
   assert.equal(view.stage.querySelector('a').href, LATEST);
   video.textTracks.push(late);
   video.dispatch('loadedmetadata');
@@ -1556,7 +1591,7 @@ test('tour player ignores late events after teardown', () => {
   view.language('en');
   assert.equal(view.videos.length, 2);
   assert.equal(view.stage.firstChild, view.videos[1]);
-  assert.deepEqual(view.modes(), ['hidden', 'disabled', 'disabled', 'disabled']);
+  assert.deepEqual(view.modes(), enModes('en'));
 });
 
 test('iOS native fullscreen hands captions to the native track and back', () => {
@@ -1567,7 +1602,7 @@ test('iOS native fullscreen hands captions to the native track and back', () => 
   assert.equal(button.hidden, false);
   en.cue('Hello');
   button.click();
-  assert.deepEqual(view.modes(), ['showing', 'disabled', 'disabled', 'disabled']);
+  assert.deepEqual(view.modes(), enModes('en', 'showing'));
   assert.equal(view.caption(), null, 'captions are never drawn twice');
   en.cue('Next');
   assert.equal(view.caption(), null);
@@ -1578,19 +1613,19 @@ test('iOS native fullscreen hands captions to the native track and back', () => 
   assert.equal(inBand.mode, 'disabled');
   assert.equal(en.mode, 'showing');
   video.dispatch('webkitendfullscreen');
-  assert.deepEqual(view.modes(), ['hidden', 'disabled', 'disabled', 'disabled']);
+  assert.deepEqual(view.modes(), enModes('en'));
   assert.equal(view.caption(), 'Next');
 
   view.choose('ja');
   button.click();
-  assert.deepEqual(view.modes(), ['disabled', 'disabled', 'showing', 'disabled']);
+  assert.deepEqual(view.modes(), enModes('ja', 'showing'));
   video.dispatch('webkitendfullscreen');
   assert.equal(ja.mode, 'hidden');
 
   view.choose('off');
   for (const type of ['webkitbeginfullscreen', 'webkitendfullscreen']) {
     video.dispatch(type);
-    assert.deepEqual(view.modes(), ['disabled', 'disabled', 'disabled', 'disabled'], `Off survives ${type}`);
+    assert.deepEqual(view.modes(), enModes('off'), `Off survives ${type}`);
     assert.equal(view.caption(), null);
   }
 });
@@ -1657,6 +1692,373 @@ test('tour controls drive playback, seeking and volume', () => {
   volume.dispatch('input');
   mute.click();
   assert.deepEqual([video.muted, video.volume], [false, 1], 'unmuting a zero volume is audible');
+});
+
+const TOUR_IDLE_MS = 2500;
+const controlsHidden = (view) => view.stage.classList.contains('is-controls-hidden');
+// Hiding makes the browser blur a control that still has focus.
+function elapse(view, ms) {
+  view.advance(ms);
+  const focused = view.document.activeElement;
+  if (controlsHidden(view) && focused && view.one('.tour-controls').contains(focused)) focused.blur();
+}
+function assertIdleHides(view, label) {
+  assert.equal(controlsHidden(view), false, `${label}: shown at first`);
+  elapse(view, TOUR_IDLE_MS - 1);
+  assert.equal(controlsHidden(view), false, `${label}: shown until the idle time`);
+  elapse(view, 1);
+  assert.equal(controlsHidden(view), true, `${label}: hidden after the idle time`);
+}
+function assertHeld(view, label) {
+  assert.equal(controlsHidden(view), false, `${label}: shown at first`);
+  elapse(view, TOUR_IDLE_MS * 10);
+  assert.equal(controlsHidden(view), false, `${label}: held`);
+}
+// Browser event order for one press. Touch moves focus only once the finger lifts.
+function pointerDown(node, pointerType = 'mouse') {
+  node.dispatch('pointerdown', { pointerType, pointerId: 1 });
+  if (pointerType === 'mouse') pointerFocus(node);
+}
+function pointerFocus(node) {
+  if (['button', 'input', 'select'].includes(node.localName)) node.focus();
+  else node.ownerDocument.activeElement?.blur();
+}
+function pointerPress(node, pointerType = 'mouse') {
+  pointerDown(node, pointerType);
+  node.dispatch('pointerup', { pointerType, pointerId: 1 });
+  if (pointerType === 'touch') pointerFocus(node);
+  node.dispatch('click', { pointerType, detail: 1 });
+}
+const pointerMove = (node, pointerType = 'mouse') => node.dispatch('pointermove', { pointerType, pointerId: 1 });
+const pressKey = (view, key) => (view.document.activeElement ?? view.document.body).dispatch('keydown', { key });
+function playingTour(options) {
+  const view = mountTour(options);
+  pointerPress(view.one('.tour-play'));
+  assert.equal(view.videos.at(-1).paused, false);
+  return view;
+}
+
+test('idle tour controls hide during playback and any activity brings them back', () => {
+  const rules = cssRules('site/landing.css');
+  const bar = css(rules, '.tour-frame.is-controls-hidden .tour-controls');
+  assert.deepEqual([bar.opacity, bar.visibility, bar['pointer-events'], bar.display], ['0', 'hidden', 'none', undefined]);
+  assert.match(css(rules, '.tour-frame.is-controls-hidden .tour-caption-box').transform, /^translateY\(\d+px\)$/);
+
+  const unplayed = mountTour();
+  assertHeld(unplayed, 'before playback');
+  const view = playingTour();
+  const [video] = view.videos;
+  const [mute, volume] = ['.tour-mute', '.tour-volume'].map(view.one);
+  assertIdleHides(view, 'play');
+  assert.equal(video.paused, false);
+  const activities = {
+    'pointer over the video': () => pointerMove(video),
+    'pointer over the bar': () => pointerMove(volume),
+    'key press': () => pressKey(view, 'Shift'),
+    'volume input': () => { volume.value = 0.5; volume.dispatch('input'); },
+    'volume change': () => { video.volume = 0.7; },
+    'button press': () => pointerPress(mute),
+  };
+  for (const [label, act] of Object.entries(activities)) {
+    act();
+    elapse(view, TOUR_IDLE_MS - 1);
+    act();
+    assertIdleHides(view, label);
+  }
+  assert.equal(view.timers.size, 0, 'one timer at most, and none once hidden');
+});
+
+test('idle tour controls stay while paused or ended', () => {
+  const view = playingTour();
+  const [video] = view.videos;
+  assertIdleHides(view, 'playing');
+  // A mouse has to move onto the video first, so its click still pauses.
+  pointerMove(video);
+  pointerPress(video);
+  assert.equal(video.paused, true);
+  assertHeld(view, 'paused');
+  pointerMove(video);
+  assertHeld(view, 'pointer over a paused video');
+  pointerPress(video);
+  assertIdleHides(view, 'resumed');
+  // Media keys and the end of the video pause it without any pointer.
+  video.pause();
+  assertHeld(view, 'paused elsewhere');
+  video.play();
+  assertIdleHides(view, 'resumed elsewhere');
+  video.ended = true;
+  video.dispatch('ended');
+  pointerMove(video);
+  assertHeld(view, 'ended');
+});
+
+test('idle tour controls stay during a seek or slider drag', () => {
+  const view = playingTour();
+  const [video] = view.videos;
+  const { body } = view.document;
+  const [seek, volume] = ['.tour-seek', '.tour-volume'].map(view.one);
+  video.duration = 299.867;
+  video.dispatch('loadedmetadata');
+  const seeked = () => { video.seeking = false; video.dispatch('seeked'); };
+  assertIdleHides(view, 'playing');
+  video.seeking = true;
+  video.dispatch('seeking');
+  pointerMove(video);
+  assertHeld(view, 'seeking');
+  seeked();
+  assertIdleHides(view, 'seeked');
+
+  const ends = {
+    release: (slider) => { body.dispatch('pointerup', { pointerId: 1 }); slider.dispatch('change'); },
+    cancel: () => body.dispatch('pointercancel', { pointerId: 1 }),
+    'window blur': () => view.window.dispatch('blur'),
+  };
+  for (const slider of [seek, volume]) {
+    for (const [end, finish] of Object.entries(ends)) {
+      const label = `${slider.className} ${end}`;
+      pointerMove(video);
+      pointerDown(slider);
+      assertHeld(view, `${label}: pressed without moving`);
+      slider.value = 0.5;
+      slider.dispatch('input');
+      seeked();
+      assertHeld(view, `${label}: the video caught up with the held slider`);
+      body.dispatch('pointerup', { pointerId: 2 });
+      assertHeld(view, `${label}: another pointer lifted`);
+      finish(slider);
+      assertIdleHides(view, label);
+    }
+  }
+});
+
+test('idle tour controls stay while the caption picker is in use', () => {
+  const view = playingTour();
+  const [video] = view.videos;
+  const cc = view.one('.tour-cc');
+  pointerPress(cc);
+  assertHeld(view, 'picker open');
+  view.choose('ko');
+  assert.equal(view.document.activeElement, cc);
+  assertIdleHides(view, 'picked, with focus left on the picker');
+  assert.deepEqual(view.modes(), enModes('ko'), 'hiding keeps the choice');
+  pointerMove(video);
+  pointerPress(cc);
+  assertHeld(view, 'picker open again');
+  view.choose('en');
+  assert.equal(view.document.activeElement, cc);
+  pointerPress(cc);
+  assertHeld(view, 'picker reopened while still focused');
+  cc.blur();
+  assertIdleHides(view, 'picker left without a choice');
+  // Assistive technology can move focus without a pointer or key event.
+  cc.focus();
+  assertHeld(view, 'picker focused directly');
+  cc.blur();
+  assertIdleHides(view, 'picker left again');
+  pressKey(view, 'Tab');
+  cc.focus();
+  assertHeld(view, 'picker focused from the keyboard');
+  view.choose('ja');
+  assertHeld(view, 'picked from the keyboard');
+});
+
+test('idle tour controls release a canceled caption touch unless the picker has focus', () => {
+  const view = playingTour();
+  const cc = view.one('.tour-cc');
+  const cancel = () => cc.dispatch('pointercancel', { pointerType: 'touch', pointerId: 1 });
+  pointerDown(cc, 'touch');
+  assert.notEqual(view.document.activeElement, cc);
+  assertHeld(view, 'touch before focus');
+  cancel();
+  assertIdleHides(view, 'scroll started on the picker');
+
+  pointerMove(view.videos[0]);
+  pointerDown(cc, 'touch');
+  cc.focus();
+  cancel();
+  assertHeld(view, 'focused picker');
+  cc.blur();
+  assertIdleHides(view, 'picker left');
+});
+
+test('idle tour controls stay for keyboard focus but not for pointer focus', () => {
+  const view = playingTour();
+  const [video] = view.videos;
+  const [play, mute, volume] = ['.tour-play', '.tour-mute', '.tour-volume'].map(view.one);
+  assert.equal(view.document.activeElement, play);
+  assertIdleHides(view, 'pointer focus');
+  // The bar must be focusable by the time Tab's default action runs.
+  pressKey(view, 'Tab');
+  assert.equal(controlsHidden(view), false, 'shown within the keydown event');
+  play.focus();
+  assertHeld(view, 'keyboard focus');
+  pressKey(view, 'Tab');
+  mute.focus();
+  assertHeld(view, 'focus moved within the bar');
+  pointerMove(video);
+  assertHeld(view, 'pointer moved during keyboard focus');
+  pressKey(view, 'Tab');
+  view.$('tour-langs').children[0].focus();
+  assertIdleHides(view, 'keyboard focus left the bar');
+  pressKey(view, 'Tab');
+  volume.focus();
+  assertHeld(view, 'keyboard focus again');
+  // A press elsewhere on the page only moves focus away.
+  volume.blur();
+  assertIdleHides(view, 'focus dropped outside the frame');
+  pressKey(view, 'Tab');
+  volume.focus();
+  pointerPress(mute);
+  assertIdleHides(view, 'a pointer press took over');
+});
+
+test('idle tour controls take the first touch before a tap can pause', () => {
+  const coarse = { width: 390, height: 844, reduced: false, coarse: true };
+  const view = playingTour({ viewport: coarse });
+  const [video] = view.videos;
+  for (const drift of [false, true]) {
+    assertIdleHides(view, 'playing');
+    pointerDown(video, 'touch');
+    if (drift) pointerMove(video, 'touch');
+    video.dispatch('pointerup', { pointerType: 'touch', pointerId: 1 });
+    assert.equal(controlsHidden(view), true, 'the tap still targets the video until click');
+    video.dispatch('click', { pointerType: 'touch', detail: 1 });
+    assert.deepEqual([video.paused, controlsHidden(view)], [false, false], `first tap, drift ${drift}`);
+    pointerPress(video, 'touch');
+    assert.equal(video.paused, true, 'second tap pauses');
+    assertHeld(view, 'paused by touch');
+    pointerPress(video, 'touch');
+    assert.equal(video.paused, false);
+  }
+  // A touch that turns into a scroll must not swallow the next click.
+  assertIdleHides(view, 'before a scroll');
+  pointerDown(video, 'touch');
+  video.dispatch('pointercancel', { pointerType: 'touch', pointerId: 1 });
+  video.dispatch('click', { pointerType: 'mouse', detail: 1 });
+  assert.equal(video.paused, true);
+
+  // Without a pointer type on the click, the primary pointer decides.
+  for (const [viewport, paused] of [[coarse, false], [DESKTOP, true]]) {
+    const legacy = playingTour({ viewport });
+    assertIdleHides(legacy, 'legacy click');
+    legacy.videos[0].dispatch('click', { detail: 1 });
+    assert.deepEqual([legacy.videos[0].paused, controlsHidden(legacy)], [paused, false]);
+  }
+});
+
+test('idle tour timer and holds end with their video when the language changes', () => {
+  const states = {
+    'timer running': (view) => elapse(view, TOUR_IDLE_MS - 1),
+    hidden: (view) => assertIdleHides(view, 'old video'),
+    'slider held': (view) => pointerDown(view.one('.tour-seek')),
+    'picker open': (view) => pointerPress(view.one('.tour-cc')),
+    'keyboard focus': (view) => { pressKey(view, 'Tab'); view.one('.tour-mute').focus(); },
+  };
+  for (const [label, enter] of Object.entries(states)) {
+    const view = playingTour();
+    const [video] = view.videos;
+    enter(view);
+    const old = { controls: view.one('.tour-controls'), cc: view.one('.tour-cc'), seek: view.one('.tour-seek') };
+    view.language('ko');
+    assert.deepEqual([view.videos.length, controlsHidden(view), view.timers.size], [1, false, 0], `${label}: swapped`);
+    // The browser delivers the old video's pause after the swap.
+    video.dispatch('pause');
+    assertHeld(view, `${label}: new video not started`);
+    pointerPress(view.one('.tour-play'));
+    elapse(view, TOUR_IDLE_MS - 1);
+    for (const [node, type] of [[old.controls, 'focusin'], [old.controls, 'focusout'], [old.cc, 'focus'], [old.cc, 'change'],
+      [old.seek, 'input'], [old.seek, 'change']]) node.dispatch(type);
+    assert.equal(controlsHidden(view), false, `${label}: no early hide`);
+    elapse(view, 1);
+    assert.equal(controlsHidden(view), true, `${label}: old controls cannot delay the new timer`);
+    view.setLang('ko');
+    assertIdleHides(view, `${label}: page language`);
+  }
+});
+
+test('idle tour timer and listeners end when a placeholder replaces a playing video', () => {
+  const targets = (view) => [view.stage, view.document, view.window].map((target) => target.listenerCount());
+  const bare = targets(mountTour({ pending: ['en', 'ko', 'ja', 'zh-Hans'] }));
+  const replace = {
+    'pending language': (view) => view.language('ko'),
+    'load failure': (view) => view.one('source').dispatch('error'),
+  };
+  for (const [label, act] of Object.entries(replace)) {
+    for (const hidden of [false, true]) {
+      const view = playingTour({ pending: ['ko'] });
+      const [video] = view.videos;
+      elapse(view, hidden ? TOUR_IDLE_MS : TOUR_IDLE_MS - 1);
+      assert.equal(controlsHidden(view), hidden);
+      act(view);
+      assert.deepEqual([view.stage.classList.contains('is-ph'), controlsHidden(view), view.timers.size, video.paused], [true, false, 0, true], label);
+      assert.deepEqual(targets(view), bare, `${label}: listeners`);
+      video.dispatch('play');
+      pointerMove(view.stage);
+      pressKey(view, 'Tab');
+      view.window.dispatch('blur');
+      assert.equal(view.timers.size, 0, `${label}: late events start no timer`);
+      view.language('ja');
+      pointerPress(view.one('.tour-play'));
+      assertIdleHides(view, `${label}: next video`);
+    }
+  }
+});
+
+test('idle tour controls also hide in container fullscreen', async () => {
+  const view = playingTour({ container: true });
+  const [video] = view.videos;
+  const button = view.one('.tour-fullscreen');
+  view.tracks().en.cue('Hello');
+  pointerPress(button);
+  await settle();
+  assert.equal(view.document.fullscreenElement, view.stage);
+  assertIdleHides(view, 'fullscreen');
+  assert.equal(view.caption(), 'Hello', 'captions stay without the bar');
+  pointerMove(video);
+  pointerPress(button);
+  await settle();
+  assert.equal(view.document.fullscreenElement, null);
+  assertIdleHides(view, 'inline again');
+  pointerMove(video);
+  pointerPress(button);
+  await settle();
+  assertIdleHides(view, 'fullscreen again');
+  view.one('source').dispatch('error');
+  await settle();
+  assert.deepEqual([view.document.fullscreenElement, controlsHidden(view), view.timers.size], [null, false, 0], 'a failure leaves fullscreen');
+});
+
+test('idle tour controls leave the native fullscreen caption handoff alone', () => {
+  const view = playingTour({ ios: true });
+  const [video] = view.videos;
+  const { en } = view.tracks();
+  const button = view.one('.tour-fullscreen');
+  en.cue('Hello');
+  const native = () => assert.deepEqual([view.modes(), view.caption()], [enModes('en', 'showing'), null]);
+  const overlay = (text) => assert.deepEqual([view.modes(), view.caption()], [enModes('en'), text]);
+  assertIdleHides(view, 'inline');
+  overlay('Hello');
+  pointerPress(video, 'touch');
+  pointerPress(button, 'touch');
+  native();
+  assertIdleHides(view, 'the page behind native fullscreen');
+  native();
+  en.cue('Next');
+  native();
+  video.dispatch('webkitendfullscreen');
+  overlay('Next');
+  assert.equal(video.paused, false);
+  pointerPress(video, 'touch');
+  assert.equal(video.paused, false, 'the first tap after native fullscreen only reveals');
+  overlay('Next');
+  assertIdleHides(view, 'inline again');
+  // The native controls can pause the video while the page bar is hidden.
+  video.dispatch('webkitbeginfullscreen');
+  native();
+  video.pause();
+  video.dispatch('webkitendfullscreen');
+  overlay('Next');
+  assertHeld(view, 'paused in native fullscreen');
 });
 
 test('switching the page language keeps the playing tour and its captions', () => {
