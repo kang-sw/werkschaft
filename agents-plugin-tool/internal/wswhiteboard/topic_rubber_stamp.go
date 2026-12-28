@@ -31,6 +31,9 @@ const (
 	stagedStore   = "store"
 )
 
+// rubberStampAskClasses are the ask classes a rubber-stamp lets the lead settle.
+var rubberStampAskClasses = []string{ClassPolicy, ClassTechnical, ClassAnnounced}
+
 // rubberStampRow is one topic's stored ON state. offPending marks an accepted
 // OFF whose write failed: the row is still stored, but grants nothing until
 // that OFF is stored or a later ON replaces it. It lives only in memory.
@@ -214,6 +217,43 @@ func (b *BoardDB) rubberStampQuoteLocked(topic string) string {
 		return ""
 	}
 	return row.quote
+}
+
+// addRubberStampNudgeLocked hands each new ask on a rubber-stamp topic back to
+// the lead, with the standing quote. It reads the committed board, so an ask
+// the batch also settled, or a stamp its close cleared, raises nothing. A
+// check always waits for the user. Only LeadNudges and Info carry the lines:
+// an executor prints neither, and must not settle the ask itself.
+func (b *BoardDB) addRubberStampNudgeLocked(out *Outcome, env Env) {
+	if env.SkipLeadNudges || env.StatusAuthor != "" || len(b.rubberStamps) == 0 {
+		return
+	}
+	var topics []string
+	asks := map[string][]string{}
+	for _, id := range out.IDs {
+		i := b.state.index(id)
+		if i < 0 {
+			continue
+		}
+		item := b.state.Items[i]
+		if item.Status != StatusOpen || !slices.Contains(rubberStampAskClasses, item.Class) || b.rubberStampQuoteLocked(item.Topic) == "" {
+			continue
+		}
+		if asks[item.Topic] == nil {
+			topics = append(topics, item.Topic)
+		}
+		asks[item.Topic] = append(asks[item.Topic], FormatID(id))
+	}
+	if len(topics) == 0 {
+		return
+	}
+	lines := make([]string, len(topics))
+	for i, topic := range topics {
+		lines[i] = fmt.Sprintf("Topic %q is on rubber-stamp, and %s now waits there. Settle it yourself if it is low-risk, as an assumed answer with the user's standing quote %q; leave release, destructive or irreversible, compatibility-breaking, approval-boundary and other risky decisions to the user.", topic, strings.Join(asks[topic], ", "), b.rubberStampQuoteLocked(topic))
+	}
+	out.LeadNudges = append(out.LeadNudges, lines...)
+	// First, because a host appends to the structural warnings Info ends with.
+	out.Info = joinInfo(strings.Join(lines, "\n"), out.Info)
 }
 
 // RubberStampQuotes returns the standing quote of every topic the lead may act

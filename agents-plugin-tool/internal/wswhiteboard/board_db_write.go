@@ -169,6 +169,7 @@ func (b *BoardDB) Apply(commands string, env Env, afterApply func(ctx ApplyInput
 		return out, problems, false, err
 	}
 	out.recordSnoozes(snoozed)
+	b.addRubberStampNudgeLocked(&out, env)
 	if len(heldBefore) > 0 {
 		b.applyHoldOutcomeLocked(&out, heldBefore)
 	}

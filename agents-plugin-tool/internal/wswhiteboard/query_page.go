@@ -29,6 +29,9 @@ type QueryOptions struct {
 	// Snoozes holds the topic exceptions in force, by topic key
 	// (BoardDB.ActiveSnoozes), for the topics the query lists.
 	Snoozes map[string]string
+	// RubberStamps holds the standing quotes in force, by topic key
+	// (BoardDB.RubberStampQuotes), for the open topics the query lists.
+	RubberStamps map[string]string
 }
 
 // QueryOutput is a formatted query result. Text never exceeds the result's
