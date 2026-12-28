@@ -69,7 +69,7 @@
     var sideSlot = slots && slots.sideSlot;
     var badgeSlot = slots && slots.badgeSlot;
     if (!stage || !sideSlot || !badgeSlot) {
-      return { dispose: function () {}, reload: function () { return Promise.resolve(); }, state: {} };
+      return { dispose: function () {}, setIntroSuppressed: function () {}, reload: function () { return Promise.resolve(); }, state: {} };
     }
 
     var state = {
@@ -79,6 +79,7 @@
       payload: null,
       selectedVersion: "",
       collapsed: true,
+      introSuppressed: false,
       popoverOpen: false,
       narrow: isNarrow(stage)
     };
@@ -135,9 +136,9 @@
         setPopoverOpen(false, false);
         return;
       }
-      state.narrow = isNarrow(stage);
-      if (pinBtn) pinBtn.hidden = state.narrow;
-      if (!state.narrow && !state.collapsed) {
+      var badgeOnly = state.narrow || state.introSuppressed;
+      if (pinBtn) pinBtn.hidden = badgeOnly;
+      if (!badgeOnly && !state.collapsed) {
         sideSlot.hidden = false;
         badgeSlot.hidden = true;
         setPopoverOpen(false, false);
@@ -147,7 +148,13 @@
         if (state.popoverOpen) positionPopover();
       }
     }
+    function setIntroSuppressed(on) {
+      state.introSuppressed = on;
+      setPopoverOpen(false, false);
+      syncMode();
+    }
     function setCollapsed(next) {
+      if (state.introSuppressed) return;
       state.collapsed = !!next;
       if (!state.collapsed) setPopoverOpen(false, false);
       syncMode();
@@ -181,7 +188,6 @@
           setCollapsed(false);
         });
         pin.setAttribute("data-wob-rn", "pin");
-        pin.hidden = state.narrow;
         pinBtn = pin;
         acts.appendChild(pin);
 
@@ -288,6 +294,7 @@
       popover.textContent = "";
       popover.appendChild(buildPanelContent(true));
       renderBadge();
+      state.narrow = isNarrow(stage);
       syncMode();
     }
 
@@ -316,6 +323,7 @@
 
     function onResize() {
       if (state.disposed) return;
+      state.narrow = isNarrow(stage);
       syncMode();
     }
     function onDocClick(e) {
@@ -362,6 +370,7 @@
     return {
       state: state,
       reload: reload,
+      setIntroSuppressed: setIntroSuppressed,
       dispose: function () {
         state.disposed = true;
         reqToken++;

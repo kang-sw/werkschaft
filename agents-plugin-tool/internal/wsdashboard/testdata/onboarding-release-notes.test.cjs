@@ -228,6 +228,68 @@ test("narrow viewport hides side card, shows badge, and hides Pin button", async
   assert.equal(q(p, '[data-wob-rn="popover"]').hidden, true);
 });
 
+test("Intro keeps the badge usable across reload and resize and restores the prior Pin choice", async () => {
+  const p = openHub({
+    width: 1180,
+    build(_doc, win) {
+      // Only the chapter lifecycle matters here. The controller suite mounts
+      // the built player with a pending manifest.
+      win.WsOnboardingIntro = {
+        mount(ctx, body) {
+          body.textContent = "";
+          const root = ctx.el("div", "wob-intro");
+          body.appendChild(root);
+          return { dispose() { root.remove(); } };
+        }
+      };
+    }
+  });
+  await flush();
+  const side = q(p, ".wob-rn-slot");
+  const badge = q(p, ".wob-rn-badge-slot");
+  const intro = q(p, ".wob-toc-intro");
+  const pin = () => q(p, '[data-wob-rn="pin"]');
+  const popover = q(p, '[data-wob-rn="popover"]');
+
+  intro.click();
+  q(p, '[data-wob-rn="badge"]').click();
+  assert.equal(popover.hidden, false);
+  assert.equal(pin().hidden, true);
+  pin().click();
+  assert.equal(side.hidden, true);
+  assert.equal(popover.hidden, false, "a programmatic Pin is ignored too");
+  q(p, '.wob-toc-item[data-chapter="workflow"]').click();
+  assert.equal(popover.hidden, true);
+  assert.equal(side.hidden, true, "an initially collapsed card stays collapsed");
+  assert.equal(pin().hidden, false);
+
+  q(p, '[data-wob-rn="badge"]').click();
+  pin().click();
+  assert.equal(side.hidden, false);
+  intro.click();
+  assert.equal(side.hidden, true);
+  assert.equal(badge.hidden, false);
+  p.doc.documentElement.setAttribute("data-lang", "ko");
+  p.observe();
+  await flush();
+  for (const width of [760, 1180]) {
+    p.win.innerWidth = width;
+    p.win.dispatchEvent({ type: "resize" });
+    assert.equal(side.hidden, true);
+    assert.equal(badge.hidden, false);
+    assert.equal(pin().hidden, true);
+  }
+  q(p, '[data-wob-rn="badge"]').click();
+  assert.equal(popover.hidden, false);
+  assert.match(popover.text(), /홈 튜토리얼 허브/);
+  q(p, ".wob-intro-foot .wob-primary").click();
+  assert.equal(popover.hidden, true);
+  assert.equal(side.hidden, false, "the pinned choice survives Intro");
+  assert.equal(badge.hidden, true);
+  p.win.WsOnboarding.unmount();
+  assert.equal(q(p, ".wob-rn-popover"), null);
+});
+
 test("reactive data-lang mutation reloads release notes independently of workflow.lang", async () => {
   const p = openHub({ width: 1180, lang: "en" });
   await flush();

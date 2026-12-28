@@ -90,6 +90,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(frontendDumpRoute, d.handleFrontendDump)
 	mux.HandleFunc(frontendErrorRoute, d.handleFrontendError)
 	mux.HandleFunc("/api/release-notes", d.handleReleaseNotes)
+	newIntroProxy(nil, introPagesBase, d.log).register(mux)
 	mux.HandleFunc("/api/about", d.handleAbout)
 	mux.HandleFunc("/api/about/notices", d.handleAboutNotices)
 	mux.HandleFunc("/api/conv/search", d.handleConvSearchHTTP)

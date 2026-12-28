@@ -204,6 +204,8 @@
     this.list = chapters();
     this.index = -1;
     this.view = "hub";
+    // Intro lives inside the hub, outside its indexed chapter list.
+    this.intro = false;
     this.stepApi = null;
     this.page0Api = null;
     this.rnApi = null;
@@ -314,7 +316,7 @@
       if (W && !self.userMoved && W.shouldShowPage0(r[0], self.facts.completed)) { self.showPage0(false); return; }
       if (self.view !== "hub") self.showHub();
       return self.runAutoSeed(token, gen).then(function () {
-        if (self.stale(token, gen) || self.view !== "hub") return;
+        if (self.stale(token, gen) || self.view !== "hub" || self.intro) return;
         if (self.stepApi && typeof self.stepApi.sync === "function") self.stepApi.sync();
         var want = initialChapter(self.facts, self.list);
         if ((!self.userMoved && want !== self.index) || self.index < 0) self.go(want, false);
@@ -381,7 +383,7 @@
   P.afterRefresh = function (prevId, redrawOpen) {
     var modeChanged = this.syncModeUi();
     if (this.view === "page0") { if (this.page0Api) this.page0Api.update(this.state.snapshot || this.state.projectSnapshot); return; }
-    if (this.view !== "hub") return;
+    if (this.view !== "hub" || this.intro) return;
     if (modeChanged) {
       var nextIdx = prevId ? chapterIndex(this.list, prevId) : this.index;
       this.go(nextIdx < 0 ? 0 : nextIdx, false);

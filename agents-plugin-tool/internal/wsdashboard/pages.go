@@ -272,6 +272,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-onboarding-routing.js",
 	"dashboard-onboarding-advanced.js",
 	"dashboard-onboarding-release-notes.js",
+	"onboarding-intro-classic.mjs",
 	"dashboard-onboarding.js",
 	"dashboard-onboarding-render.js",
 }
@@ -461,6 +462,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-onboarding.css",
 	"dashboard-onboarding-hub.css",
 	"dashboard-onboarding-release-notes.css",
+	"dashboard-onboarding-intro.css",
 	"dashboard-home-rail.css",
 	"dashboard-command-modal.css",
 	"dashboard-model-picker.css",
@@ -910,7 +912,7 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 	}
 	// Logical dashboard sources include this generated fragment as well as
 	// static files. Direct source readers must use the same embedded bytes.
-	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == workflowModeBannerModule || name == workflowModeUIModule || name == convMotionCoreModule || name == convDateSeparatorModule || name == sessionControlsModule || name == httpAuthModalModule || name == httpAuthRequestsModelModule {
+	if name == "lock-pool-classic.mjs" || name == authRefreshModule || name == workflowModeBannerModule || name == workflowModeUIModule || name == onboardingIntroModule || name == convMotionCoreModule || name == convDateSeparatorModule || name == sessionControlsModule || name == httpAuthModalModule || name == httpAuthRequestsModelModule {
 		raw, err := generatedAssetFrom(nil, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -977,6 +979,9 @@ const frontendRecoveryModule = "frontend-recovery-classic.mjs"
 // consumers in dashboardSettingsScriptFiles.
 const workflowModeUIModule = "workflow-mode-ui-classic.mjs"
 
+// onboardingIntroModule registers the player before Home builds its TOC.
+const onboardingIntroModule = "onboarding-intro-classic.mjs"
+
 func safeInlineScriptFragment(raw string) string {
 	script := strings.TrimSpace(normalizeInlineScript(raw))
 	if script == "" || strings.Contains(script, "]]>") ||
@@ -994,7 +999,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != cardOpenModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != httpAuthModalModule && name != httpAuthRequestsModelModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
+		if name != "lock-pool-classic.mjs" && name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != filesSortGroupModule && name != cardOpenModule && name != companionLauncherModule && name != hudExecBadgesModule && name != execHudModelModule && name != hudCardModule && name != cardScrollStoreModule && name != globalDockingModule && name != bundleBadgeModule && name != tierPinsModule && name != modelPickerModule && name != sessionHireModelModule && name != cronCapsuleModelModule && name != routerStackModule && name != authRefreshModule && name != workflowModeBannerModule && name != workflowModeUIModule && name != onboardingIntroModule && name != convMotionCoreModule && name != convDateSeparatorModule && name != sessionControlsModule && name != httpAuthModalModule && name != httpAuthRequestsModelModule && name != recoveryBannerModule && name != frontendRecoveryModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)

@@ -1340,6 +1340,89 @@ test('tour manifest assets exist, are all referenced, and sources are pending or
   }
 });
 
+// The shared JSON manifest is read by the app through the daemon proxy, so it
+// follows the stricter wire contract: bare relative asset paths, release
+// descriptors instead of MP4 URLs, and English title and summary.
+function shippedManifest() {
+  const source = readFileSync('site/media.json', 'utf8');
+  assertPrivate(source, 'media.json');
+  return JSON.parse(source);
+}
+const RELEASE_TAG = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const MP4_NAME = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/;
+const POSTER_PATH = /^posters\/(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpe?g|webp|png)$/;
+const CAPTION_PATH = /^captions\/(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*\.vtt$/;
+const nonEmpty = (value) => typeof value === 'string' && value.trim() !== '';
+function assertAsset(path, pattern, label) {
+  assert.match(path, pattern, label);
+  assert.ok(existsSync(join('site', path)) && statSync(join('site', path)).size > 0, `${label}: missing or empty ${path}`);
+}
+
+test('shared media manifest is schema version 1 with existing assets and safe release descriptors', () => {
+  const manifest = shippedManifest();
+  assert.equal(manifest.schemaVersion, 1);
+  // The app's external fallback is the Pages tour section.
+  assert.equal(manifest.fallbackUrl, 'https://kang-sw.github.io/werkschaft/#tour');
+  assert.ok(Array.isArray(manifest.videos) && manifest.videos.length > 0, 'videos');
+  assert.equal(new Set(manifest.videos.map((video) => video.id)).size, manifest.videos.length, 'duplicate video id');
+  for (const video of manifest.videos) {
+    assert.ok(nonEmpty(video.id), 'video id');
+    for (const field of ['title', 'summary']) {
+      // Every app locale is authored; the English caption list names the same set.
+      assert.deepEqual(Object.keys(video[field]).sort(), Object.keys(EN_CC).sort(), `${video.id} ${field} locales`);
+      for (const [locale, text] of Object.entries(video[field])) assert.ok(nonEmpty(text), `${video.id} ${field} ${locale}`);
+    }
+    assert.ok(Object.hasOwn(video.variants, video.defaultDub), `${video.id} defaultDub`);
+    for (const [dub, variant] of Object.entries(video.variants)) {
+      const label = `${video.id} ${dub}`;
+      assert.ok(Number.isFinite(variant.durationSec) && variant.durationSec > 0, `${label} durationSec`);
+      assertAsset(variant.poster, POSTER_PATH, `${label} poster`);
+      assert.match(variant.media.releaseTag, RELEASE_TAG, `${label} releaseTag`);
+      assert.match(variant.media.file, MP4_NAME, `${label} file`);
+      assert.equal(variant.media.type, 'video/mp4', `${label} type`);
+      assert.equal('src' in variant.media, false, `${label}: the daemon computes media.src`);
+      assert.ok(Array.isArray(variant.captions), `${label} captions`);
+      for (const caption of variant.captions) {
+        assert.ok(nonEmpty(caption.srclang) && nonEmpty(caption.label), `${label} caption names`);
+        assertAsset(caption.src, CAPTION_PATH, `${label} ${caption.srclang}`);
+      }
+    }
+  }
+});
+
+test('shared media manifest and the public tour player describe the same product tour', () => {
+  const video = shippedManifest().videos.find(({ id }) => id === 'product-tour');
+  assert.ok(video, 'product-tour');
+  const tour = shippedTour();
+  const sitePath = (path) => path.replace(/^\.\//, '');
+  const inventory = (tracks) => tracks.map(({ srclang, label, src }) => ({ srclang, label, src: sitePath(src) }));
+
+  assert.equal(video.defaultDub, tour.defaultLang);
+  assert.deepEqual(Object.keys(video.variants).sort(), tour.languages.map((l) => l.key).sort());
+  for (const l of tour.languages) {
+    const variant = video.variants[l.key];
+    assert.deepEqual({
+      src: `${REPO_URL}/releases/download/${variant.media.releaseTag}/${variant.media.file}`,
+      type: variant.media.type,
+      poster: variant.poster,
+      durationSec: variant.durationSec,
+      captions: inventory(variant.captions),
+    }, {
+      src: l.src,
+      type: l.type,
+      poster: sitePath(l.poster),
+      durationSec: l.durationSec,
+      captions: inventory(l.tracks),
+    }, `${l.key} drifted between media.json and media-data.js`);
+    // Switcher and track metadata that only the legacy shape carries.
+    assert.equal(l.htmlLang, l.key, `${l.key} htmlLang`);
+    assert.equal(l.label, EN_CC[l.key], `${l.key} switcher label`);
+    for (const tr of l.tracks) assert.equal(tr.kind, 'subtitles', `${l.key} ${tr.srclang} kind`);
+  }
+  // Deliberately different: the site's error card must not link to itself.
+  assert.equal(tour.fallbackUrl, `${REPO_URL}/releases/latest`);
+});
+
 // Strict subset of WebVTT the site ships: LF, no BOM, and cues only (no
 // identifiers, settings, STYLE or NOTE). The overlay prints cue text verbatim,
 // so markup and entities are rejected too.
