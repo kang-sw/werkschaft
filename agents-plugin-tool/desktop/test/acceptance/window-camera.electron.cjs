@@ -23,6 +23,7 @@ const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const { deriveSecondaryCrop, compareSecondaryCrop } = require('./window-camera-geometry.cjs');
 const { sessionComposer } = require('./window-camera-composer.cjs');
+const { heldNavigation } = require('./window-camera-navigation.cjs');
 const { browserPages, checkBrowserCards, checkLegacyPreload } = require('./browser-cards.electron.cjs');
 
 if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
@@ -1274,32 +1275,38 @@ async function runElectron() {
       pass('7.leave-guard-held-close-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => ({ title: d.title, message: d.message, buttons: d.buttons })) });
 
       await freshSecondary('leave-guard held-navigation');
-      const nav = secondary.webContents, navUrl = nav.getURL();
+      const nav = secondary.webContents, navUrl = nav.getURL(), navTo = base + '/s/livesession?leave=1';
+      // Each attempt keeps the page's own save of a changed draft in flight
+      // over the whole navigation, so the guard has a veto to make.
+      const navigation = heldNavigation({ js, until, url: contents => contents.getURL(),
+        dialogs: () => leaveDialogs.length, answers: () => leaveAnswers.length,
+        load: (_contents, destination) => deadline('leave-guard held-navigation load', () => secondary.loadURL(destination)) });
       await activateSession(nav, 'leave-guard held-navigation');
       mark = leaveDialogs.length;
-      await setComposer(nav, 'leave-guard nav stay text');
       await assertActivated(nav, 'leave-guard held-navigation stay');
       leaveAnswers.push(STAY);
-      let aborted = null;
-      await secondary.loadURL(base + '/s/livesession?leave=1').catch(error => { aborted = error; });
-      assert(aborted, 'Stay aborts the navigation');
-      assert.match(String(aborted.code || aborted.message), /ERR_ABORTED/);
+      const stayed = await navigation.attempt(nav, { label: 'leave-guard held-navigation stay',
+        text: 'leave-guard nav stay text', destination: navTo, leaves: false });
       assert.equal(leaveDialogs.length, mark + 1);
+      assert.equal(leaveDialogs[mark].windowId, secondary.id);
       assert.equal(nav.getURL(), navUrl, 'Stay left the URL unchanged');
       await until('leave-guard held-navigation interactive', () => interactive(nav));
       assert.equal(await js(nav, `${draftField}.value`), 'leave-guard nav stay text');
       await activateSession(nav, 'leave-guard held-navigation after stay');
-      await setComposer(nav, 'leave-guard nav leave text');
       await assertActivated(nav, 'leave-guard held-navigation leave');
       leaveAnswers.push(LEAVE);
-      await step('leave-guard held-navigation leave', () => secondary.loadURL(base + '/s/livesession?leave=1'));
+      const left = await navigation.attempt(nav, { label: 'leave-guard held-navigation leave',
+        text: 'leave-guard nav leave text', destination: navTo, leaves: true });
       assert.equal(leaveDialogs.length, mark + 2, 'Leave navigated after exactly one more dialog');
+      assert.equal(leaveDialogs[mark + 1].windowId, secondary.id);
       assert(nav.getURL().includes('leave=1'), 'Leave completed the navigation');
       assert.equal(leaveAnswers.length, 0);
-      pass('7.leave-guard-held-navigation-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => d.message) });
+      pass('7.leave-guard-held-navigation-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => d.message), stayed, left });
 
-      // Leave the shared session draft clean for later runs.
+      // Leave the shared session draft clean for later runs, after the new
+      // document restored what the old one could not save.
       await composer.ready(secondary, 'leave-guard navigated composer ready');
+      await sessionSaved(nav);
       await setComposer(nav, '');
       await sessionSaved(nav);
       assert.equal(await js(nav, `${draftField}.value`), '');
