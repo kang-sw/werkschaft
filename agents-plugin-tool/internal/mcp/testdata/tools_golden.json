@@ -6923,7 +6923,6 @@
       "additionalProperties": false,
       "properties": {
         "async": {
-          "description": "Detach at once.",
           "type": "boolean"
         },
         "body": {
@@ -6950,22 +6949,30 @@
           "type": "string"
         },
         "files": {
-          "description": "100 MiB raw; see ws/doc.",
           "items": {
             "properties": {
               "as": {
                 "enum": [
                   "multipart",
                   "data_url",
-                  "base64"
+                  "base64",
+                  "raw"
                 ],
                 "type": "string"
               },
               "field": {
                 "type": "string"
               },
+              "length": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "mime": {
                 "type": "string"
+              },
+              "offset": {
+                "minimum": 0,
+                "type": "integer"
               },
               "path": {
                 "type": "string"
