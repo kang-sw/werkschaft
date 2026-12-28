@@ -57,8 +57,20 @@ type curlTransfer struct {
 // is never nil; on error it carries only the metadata RunCurl audits.
 func prepareCurlTransfer(session CurlSession, req CurlRequest, auth *HTTPAuth, port int, network curlNetwork) (*curlTransfer, error) {
 	req.Headers, req.Files = maps.Clone(req.Headers), slices.Clone(req.Files)
+	for i := range req.Files {
+		file := &req.Files[i]
+		file.Offset, file.Length = curlCloneInt64(file.Offset), curlCloneInt64(file.Length)
+	}
 	x := &curlTransfer{session: session, req: req, auth: auth, port: port, network: network, redact: curlRedactor(req, "")}
 	return x, curlRedactError(x.pin(), x.redact)
+}
+
+func curlCloneInt64(v *int64) *int64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
 }
 
 func (x *curlTransfer) pin() error {
@@ -221,6 +233,28 @@ func (x *curlTransfer) takePayload(ctx context.Context, work CurlSession) (*curl
 	return p, nil
 }
 
+// curlCountRequest counts the body bytes sent, replays included. It leaves
+// http.NoBody bare: net/http knows an empty body only by that value and frames
+// any other zero-length one as a body of unknown size.
+func curlCountRequest(request *http.Request, sent *atomic.Int64) {
+	wrap := func(body io.ReadCloser) io.ReadCloser {
+		if body == nil || body == http.NoBody {
+			return body
+		}
+		return &curlCountReader{ReadCloser: body, count: sent}
+	}
+	request.Body = wrap(request.Body)
+	if replay := request.GetBody; replay != nil {
+		request.GetBody = func() (io.ReadCloser, error) {
+			body, err := replay()
+			if err != nil {
+				return nil, err
+			}
+			return wrap(body), nil
+		}
+	}
+}
+
 // run performs the transfer. Its deadline starts here, not at preparation.
 func (x *curlTransfer) run(ctx context.Context) (out CurlResponse, audit CurlAudit, err error) {
 	started := time.Now()
@@ -300,18 +334,7 @@ func (x *curlTransfer) run(ctx context.Context) (out CurlResponse, audit CurlAud
 		}
 		return out, audit, x.label(resolveErr)
 	}
-	if request.Body != nil {
-		request.Body = &curlCountReader{ReadCloser: request.Body, count: &sent}
-		if replay := request.GetBody; replay != nil {
-			request.GetBody = func() (io.ReadCloser, error) {
-				body, err := replay()
-				if err != nil {
-					return nil, err
-				}
-				return &curlCountReader{ReadCloser: body, count: &sent}, nil
-			}
-		}
-	}
+	curlCountRequest(request, &sent)
 	selectProxy := network.proxy
 	network.proxy = func(request *http.Request) (*url.URL, error) {
 		proxy, proxyErr := selectProxy(request)
