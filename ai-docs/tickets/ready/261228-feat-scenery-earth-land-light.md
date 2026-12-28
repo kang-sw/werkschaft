@@ -24,26 +24,34 @@ It was Phase 1 of `261227-feat-scenery-earth-light`. That ticket stays the owner
 ## Decisions
 
 - **Nothing is prepared before release, and no light is stored.** Every place is made after the user picks it.
-- **The three parts are reported apart:** sun shadow, open sky, bounce light. Open sky does not change with the sun.
+- **The three parts are reported apart:** sun shadow, open sky, bounce light. Open sky does not change with the sun. For the joint sky and bounce walk, measure sky alone in a separate diagnostic and label the difference as an estimate of bounce cost (372). Rejected: calling the anchor and rebuild timings sky and bounce.
 - **A later version on the graphics card must fit without a change of structure,** (85). The epic gives this duty to this child.
 - **Rust does not come back by itself.** If this fails, it is a question for the Owner together with (91), (93) and (95).
-- **Version A first.** Version A of the land light is used if it keeps 5 s, 30 MiB and 1 %. B and C are then not written. Phase 1 measures it (329). Rejected: writing B or C beside a version A that already keeps the limits.
+- **Port `t9ab` directly in TypeScript (329).** The former A, B, and C ladder is replaced by porting `t9ab` as the single method. Allow one tuning round. If only 5 s is missed, first enlarge the coarser RGB cache inside measured remaining headroom (at most part of the ~3.7 MiB spare after reserving all overhead). If 5 s alone is still missed after that tuning round, split sun across two browser workers (`L0/L1` and `L2/L3`) followed by one gather, keeping baseline one worker, combined memory including transfers at or under 30 MiB, and no `SharedArrayBuffer`. If two workers also miss 5 s or any other limit is missed, report and stop with no lower picture quality, no higher limit, and no automatic return to Rust.
 - **One call with typed arrays,** as in Phase 1 (332). Rejected: a special path for a later graphics card version.
-- **Every version meets the 1 % rule against the reference,** also B and C. A version that is fast enough but misses it is out (353). Rejected: a looser rule for the simpler versions.
+- **Every candidate passes the finished-picture gate against full `finish()` (353).** Fail the numeric check above the share limit. Fail the visual check on any connected area visible in the 8× difference except the strip named in (364), or any visible ring, checkerboard or pattern. Used light-cell counts serve only as diagnostic guides.
 - **A product module with its tests lands on develop,** without a caller and without any visible change. The caller comes with the next light phase (354). Rejected: a measurement alone.
-- **Inputs:** one small made-up test terrain in git, small enough for the test suite, plus the three large inputs by checksum with the command and commit that make them (355). Rejected: large files in git.
-- **The reference is `light_step()` at `8fd106cd24`,** the version made for speed, with smaller inputs. It holds only if the comparison in step 3 of Phase 1 shows no visible difference to the full calculation that lit the accepted pictures (356). Rejected: the full calculation as the reference from the start.
+- **Inputs and pinned hashes (355).** Keep one small made-up test terrain in git for the test suite. Record the three large inputs by verified manifests covering exact full inputs and outputs, including `w?.u8` and bare Mac `ywtown`, plus native `t9ab` output SHA256 hashes for `hl0.bin` to `hl3.bin`. Pin accepted TypeScript output hashes separately once measured, with no false cross-backend equality claim since native and WASM differ by 0, 4, and 1 bytes (max 1). No large files enter git.
+- **The reference is exact full `finish()` at `8fd106cd24` (356).** Run it in an isolated input tree with explicit effective suns and no parent `sun.txt`. Original `light_step()` failed step 3 visibly and stays as legacy evidence only, with no circular reference.
 - **The expected result of the small terrain** comes once from a copy of `light_step()` in which only the four grid sizes are changed, because the reference as it is cannot run on a small terrain (357). Rejected: values worked out by hand.
+  This records the historical `light_step()` fixture from `3697ab63c4`. See Phase 1 step 3 for the separate port test.
 - **Grid sizes and spacings are inputs of the call.** The ground child has not fixed its grids yet, and real places used other ones (358). Rejected: constants as in the reference.
-- **The 1 % counts light cells that the picture uses.** That needs no graphics card, so the Mac half can decide it (359). Rejected: pixels of a drawn picture.
+- **Compare finished matched pictures on one desktop GPU (359).** Draw both pictures in one run at one recorded drawing commit with the same switches, camera, scene, and graphics card, differing only in light files, near ground off, `1652x960`. Lead arranges drawings for the implementer on `wsl-build` with limiter using the scratch drawing tool outside `develop`. An offline numeric check compares the two picture files without GPU. Mac does not run the graphics test. CPU checks run apart from the graphics check. Keep visible-cell diagnostics and masks as guides only.
 - **Missing heights are never height 0 (363).** The call and its tests carry the epic's existing missing-data invariant, including the finite `HeightGrid.noData` sentinel. Rejected: treating a missing sample as zero-height terrain. Evidence: the epic, Technical decisions, Missing data is normal; `place.ts#L20-L33` on `cc98bb88f0`.
 
-- **The 1 % is a per-place share of used light cells (364).** Pool all four levels and count each used cell once when any output byte differs by more than 8. Rejected: pooling different places, counting bytes instead of cells, or counting unused support cells. This makes (359) checkable without a drawn picture.
+- **Per-place pixel share and visual review (364).** Pool the whole `1652x960` picture per place and count each pixel once when its largest absolute RGB channel difference against full `finish()` exceeds 8 of 255. Maximum nominal share is 0.05 % per place. The lead inspects the 8× amplified absolute RGB difference for visible areas and patterns (370), as required by (365)=a. Counts of adjacent pixels alone do not establish visibility. Until the separate town wall repair lands, expect one exempt strip of at most about 165 pixels in Yeongwol at `1652x960` (x 948–963, y 776–791) because the wall reads one ground point, count all its pixels in the share and fail every other visible connected area. Fail any visible ring, checkerboard or pattern. The accepted examples include a separate 29-pixel group in Yeongwol and a 35-pixel group over 3/255 in Donggang. Neither group sets a size threshold.
+
+- **Diagnostic source (369).** Preserve the pinned `t9ab` edits and generation recipe below. They identify the 8-direction fallback and the five channels supplied to the drawing. Rejected: using unmodified `light_step()` or the 16-direction `t8` fallback.
+- **Height packing (371).** Select one storage offset per place in whole 1/8 m steps and check the range before conversion. Rejected: applying the trial's fixed offset to every absolute elevation, which wraps heights above 5,191.875 m.
+- **Picture input checks (373).** Reject missing, unreadable or wrong-size images before calculating the fraction. Rejected: accepting comparisons with a different denominator.
+
+- **Preparation check (374).** Compare prepared heights and visibility weights with the native files before porting the walk. Rejected: relying only on the small fixture, which supplies weights.
+- **Curvature input (375).** Pass the effective curvature radius in metres alongside eye height and snow line. Rejected: hard-coding the residual radius used with the already curved trial grids.
 
 ## Constraints
 
-- At most 5 s in the slowest run, one worker, on the Mac and on the desktop.
-- Working memory at most 30 MiB, results not counted. Heights as 32-bit numbers take 18.3 MiB. The reference holds four more numbers per light cell for the sunlit ground, another 18.3 MiB (both calculated). A port with the same layout breaks the limit.
+- At most 5 s in the slowest run on the Mac and on the desktop. Baseline is one worker. If only 5 s is missed, first enlarge the coarser RGB cache within measured remaining headroom as the first timing fix in the single tuning round. Only if 5 s alone is still missed, split sun `L0/L1` and `L2/L3` across two browser workers followed by one gather and remeasure, counting combined memory including transfers at or under 30 MiB with no `SharedArrayBuffer`. If two workers also miss 5 s, report and stop with no lower picture quality, no higher limit, and no automatic return to Rust.
+- Working memory at most 30 MiB, results alone excluded. Caller height grids are reported apart. Every copy or conversion, each scratch array, transport buffer, and worker copy counts toward the combined concurrent peak. Older 18.3 MiB estimates applied only to the legacy fixed `light_step()` grids and do not carry over to real-place sizes. Measure real-size TypeScript working memory directly for `t9ab`.
 - No `SharedArrayBuffer`.
 - Hand-made scenes and the shared sky modules do not change.
 - No large file goes into git.
@@ -56,9 +64,9 @@ It was Phase 1 of `261227-feat-scenery-earth-light`. That ticket stays the owner
 
 ## Prior Art
 
-All paths are under `agents-plugin-tool/frontend/scratch-terrain/` on `scratch/real-earth`, read at `8fd106cd24`.
+All paths below sit under `agents-plugin-tool/frontend/scratch-terrain/` on `scratch/real-earth`, read at `8fd106cd24`. This section records legacy `light_step()` context only. Its comparison against full `finish()` visibly failed and is replaced by `t9ab` checked against full `finish()`.
 
-### The reference
+### Legacy `light_step()` context
 
 `light_step()` in `sim/main.rs#L490-L544`. For the browser, `simwasm/make.py` turns the same source into WASM, and `simwasm/run.mjs` runs it.
 
@@ -97,7 +105,7 @@ Cells without their own value have level-specific fallbacks: levels 2 and 3 inte
 - `kept*` and `use*` come only from the path of the invented world (`keep=1`, `sim/main.rs#L789-L790`).
 - Real places have finished heights in `d0.f32` to `d3.f32`: four grids of 2304 x 1248 cells at 24, 8, 4 and 2 m.
 - The accepted real pictures were lit by the full calculation (`direct=1`, `finish()`), not by `light_step()`. It took 11 to 13 s with all threads.
-- So a small script has to take samples from `d*` onto the four grids above and write `kept*`, `use*` and a new `meta.txt`. It does not exist yet. The reproducible input recipe records which source grid supplies each target grid, its sampling method and the resulting `u0` and `v0`; these fixture values do not replace the variable call inputs of (358).
+- Legacy steps 1 to 3 sampled `d*` onto those fixed grids to write `kept*`, `use*`, and `meta.txt`. Those historical outputs remain context only and do not replace the variable call inputs of (358) or the full `finish()` reference of (356).
 - The reference use weights come from `seen()` and `weight()` (`sim/main.rs#L474-L483`, `#L702-L712`, `#L789-L790`), with `a8=0.84`, `r16=11000` and `r8=8500` (`desk10.sh#L6`). The angular test uses `atan2(abs(u), v + 700)`, has no angular cutoff within 900 m, and gives level 2 another 0.03 radians. Visibility dilation and blur use grid-cell counts, not a fixed 220 m distance.
 
 ### The three large inputs
@@ -147,6 +155,9 @@ Checksum of a place, run in `realin/<name>`: `shasum -a 256 d?.f32 meta.txt | sh
 
 ## Prior Decisions
 
+- **Revision record (366).** Owner (365)=a, 2026-12-28 13:55 KST, supersedes the method and test in (329), (353), (356) and (359) from (361)=a (`2c0b0aed45`) and the counting rule in (364) from `7232592399`. The original step 3 showed visible rings and areas, invalidating the conditional `light_step()` reference. Port `t9ab` directly and compare finished pictures with full `finish()` at 0.05 % per place, with no visible area or pattern except the temporary Yeongwol wall strip. Count the strip in the share. The 5 s and 30 MiB limits stand.
+- (332), (354), (357), (358) and (363) stand. The lead added manifests under (355) while retaining the small terrain, large-input checksums, generation commands and commits.
+
 - 261227-epic-scenery-any-place-on-earth (2026-12-27, Cross-Child Decisions): "Preserve the ability to attach GPU acceleration to generation later without structural change" - bearing: constrains
 - 261227-epic-scenery-any-place-on-earth (2026-12-27, Cross-Child Decisions): "No Rust if T2 passes." - bearing: constrains
 
@@ -161,11 +172,11 @@ Checksum of a place, run in `realin/<name>`: `shasum -a 256 d?.f32 meta.txt | sh
 | scope.new_public_symbol | no | one exported call inside the frontend, in no bundle |
 | scope.new_type_contract | yes | inputs and result of the call, used later by the light and ground children; `place.ts#L20-L33` defines the existing height/noData boundary |
 | scope.test_surface | new-files | new TypeScript test beside the module |
-| complexity.reuse_points | confirmed | method of `sim/main.rs#L490-L544` at `8fd106cd24`; source read from Git in this sparse checkout |
+| complexity.reuse_points | confirmed | legacy `light_step()` and full `finish()` read at `8fd106cd24`, `tt.diag/t9.py#L81-L88` patches that source through T5a and T8. See the pinned diagnostic inputs in Evidence |
 | complexity.side_effect_risk | low | nothing calls it |
-| risk.correctness | high | port between languages, compared by number with the reference |
-| risk.fit | high | speed and memory in TypeScript unknown |
-| risk.test | moderate | the reference runs only on its fixed grids, large inputs are outside git |
+| risk.correctness | high | cross-language port verified by matched finished pictures against full `finish()`, native `t9ab` hashes, and separate TS hashes |
+| risk.fit | high | rebuilding coarser RGB costs time. Busy desktop Rust timings under Node WASM used prepared heights and weights. The 4.9 s worst run and 4.6 and 4.7 s slower medians exclude preparation. TypeScript browser worker timing and combined concurrent working memory remain unmeasured |
+| risk.test | moderate | large inputs stay outside git, cross-backend byte equality is not assumed (0, 4, 1 byte diffs, max 1), graphics check runs apart from CPU tests |
 | risk.security_or_contract | low | no network, no store, no setting |
 
 ## Phases
@@ -174,33 +185,200 @@ Checksum of a place, run in `realin/<name>`: `shasum -a 256 d?.f32 meta.txt | sh
 
 Waits for nothing.
 
-1. Write the script that samples a real place onto the grids of the reference. Reproduce the reference use weights from `seen()` and `weight()` with the parameters cited in Prior Art; the former 220 m and 48 degree description was approximate. Record the source-to-target sampling and grid origins in the input recipe.
-2. Run the reference on the three inputs, native and as WASM. Commit the small made-up terrain of (355) and its expected result from a copy of `light_step()` with only the four grid sizes changed, as (357) requires. Keep the copy and generation command reproducible.
-3. **Check the reference before anything is ported.** Run the full calculation (`direct=1 dirs=16`) on the same three places with the same sun and snow line. It writes `light0.bin` to `light3.bin` (bounce light and open sky, coded as in the reference) and the sun shadow as the fourth byte of `m0.bin` to `m3.bin`, on the grids of the real place. The full `finish()` reads `<dir>/../sun.txt` before the command-line sun and does not apply `up=` (`sim/main.rs#L898-L908`). Run it in an isolated input tree without that parent file and pass the effective sun vector explicitly, including the 10-degree sun for `valley30`, so both calculations use the same sun. Read the results at the centres of the light cells. Report the share of light cells that differ by more than 8 of 255, and show the light of both side by side. **Stop here and report** if one can see a difference, because then the reference itself is the question.
-4. **Version A,** plain port: 16 directions. One round of tuning. If it keeps all three limits (5 s, 30 MiB, 1 %), the answer is found, and B and C are not written.
-5. **Only if A misses a limit, version B:** 8 directions. No tuning.
-6. **Only if A misses a limit, version C:** open sky on a grid half as fine, bounce light by formula from the sunlit ground within 500 m. No tuning. Record C's direction count and formula. If both B and C pass, the implementer selects the shipped version from the recorded measurements and states the choice and reason in the Result.
+1. Reuse the original steps 1 to 3 recorded through `937c01a0db` and the subsequent comparison evidence below. Original step 3 showed visible rings and connected areas from legacy `light_step()` against full `finish()`. Do not repeat that legacy check or build a circular reference.
+2. Run and verify full `finish()` at `8fd106cd24` with `direct=1 dirs=16`, same snow line, isolated input tree without `../sun.txt`, reading `light0..3.bin` (RGB bounce and open sky) and the fourth byte of `m0..3.bin` (sun shadow). Pass effective `valley30` sun `-0.7318535671098685 0.17365223008053626 -0.6589652944553436` explicitly because `finish()` ignores `up=`. Verify exact manifests of full inputs and outputs including `w?.u8` and bare Mac `ywtown`, and record commands and commits in the input recipe. Preserve the original (357) expectation in `agents-plugin-tool/frontend/src/scenery/earth/fixtures/land-light.json` from `3697ab63c4` with the generation command in `agents-plugin-tool/frontend/land-light-trial/fixture.py` as a record of `light_step()`.
+3. Supply the three places' grids as variable call inputs under (358). The worker prepares the heights and visibility weights inside the timed call (367). Four height grids measure `2304x1248` at `24/8/4/2 m`, with the trial datum already subtracted in `real/prep.mjs#L155-L161` at `8fd106cd24`. Use the caller's effective radius `curve` (375) for both `seen()` and height packing. Pass uncorrected, unrounded heights to `seen()` because it applies the supplied curvature itself (`sample.py#L66`). The trial grids already include curvature, so take the residual radius `1e12` m from `meta.txt` (`real/prep.mjs#L161` and `#L188`). Absolute elevations need the full correction using the supplied radius. Apply the water-dependent correction before rounding to 1/8 m, as in `sample.py#L66-L75`. The 3,000 m packing offset fits these trial heights. For absolute `HeightGrid` elevations, separate `noData` first and use (371) so every valid rounded code lies in `0..65535`. Decode to the original height frame for all computations, including reads across levels and comparisons with the eye and snow line. Report an explicit error if the range cannot fit. Never clamp or wrap. Each light grid is half both axes (`1152x624` at `48/16/8/4 m`) with matching origin. Keep `seen()` and `weight()` parameters from Prior Art on the real levels, with `eyeY` from each `meta.txt` (`108.6707124710083` for `f1`, `268.0945167541504` for `valley30`, `330` for `ywtown`) and spare `45`.
+
+   **Small terrain.** For the same small terrain and four grid sizes in `land-light.json` under (355), commit a second expected result beside it in `land-light-t9ab.json`. Apply the T5a, T8 and T9 calculation edits described in Evidence to the unequal grids from `fixture.py`, preserving the fixture's `kept`, `use`, sun, yaw and snow line. Skip the equal-size real-grid substitution in `tt.diag/prepare.py#L48-L52`. Keep the independent native generator and reproducible command with the test. Never derive this expectation from the TypeScript port itself. Only this diagnostic fixture supplies prepared weights. Compare every output byte under the lead's rule (368) below.
+
+4. **Port `t9ab` in TypeScript, starting with preparation (lead detail (367)).** First implement and time preparation alone in a desktop browser worker for `f1`, `valley30` and `ywtown`. Measure the visibility prepass, weight generation, curvature correction and height packing. Outside the timer, check the same three places against the native outputs of `tt.diag/prepare.py` in `tt.run/diagnosis/t1/<place>/` (374). Compare decoded heights with `kept0..3.u16` (code divided by 8 minus 3,000 m) and weights with `use2.u8` and `use3.u8`. **Mail the lead the three timings and any differences before porting the walk.** Flag any place where preparation leaves clearly too little time for the walk. This early measurement is informational. The stop rule below remains unchanged.
+
+   **Walk.** Use `light=1 dirs=16 split=0 thinSun=1 halfDirs=1`, the options for `a` and `b` in `tt.diag/time9.py#L5-L6`. Leave `c` (`moreFit`) off. Keep direct sun for all output and support cells marked for sun. For unseen cells used only as bounce sources, compute sun on the quarter of the grid with both indices even. Fill the rest by bilinear interpolation, clamping at the last even cell. Trace sky and bounce at even/even anchors using actual heights of the hit level, 8 of 16 directions, alternating phase `0.25/0.75` of the 8-ray step on adjacent anchors, and deterministic hashed start length. Use `t8_weight` and `t8_fill` (`tt.diag/t8.rs#L79-L130`) for the other used cells. With height code `q = 0.125 m`, centre distance `d` and height spacing `dx`, multiply the three smooth fades for tangent-plane error, unit-normal difference and intervening height error. Their limits are `2q + 0.06d`, `0.16 + 2q/(3dx)` and `2q + 0.03d`. Each fade falls from 1 at half its limit to 0 at the limit. Check the quarter and three-quarter points, plus the midpoint on diagonals. If weights sum to less than `0.5`, trace once with **8** directions and `hash2(x, y, 9)` for both the phase and start-length factor (`tt.diag/t9.py#L42-L49`). Emit 5 output bytes per light cell (bounce red, green, blue, open sky, sun shadow), rounded to nearest byte.
+
+   **Drawing.** For drawing only, upsample all five channels on the matching level by bilinear interpolation with edge clamp and nearest-byte rounding, ties up. Throughout this ticket, differing light files means RGB and sky in `light0..3.bin` plus only byte four of each `m0..3.bin` texel for the candidate's sun shadow. Check all five projected bytes. The scratch helper `tt.diag/draw9.mjs#L92-L119` only writes `light*` and checks that the copied sun already matches. For TypeScript, write its projected sun into the candidate copy if it differs. All other data must stay identical.
+
+5. Allow one tuning round on `t9ab`. If only 5 s is missed, first enlarge the coarser RGB cache within measured remaining headroom (at most part of the ~3.7 MiB spare after reserving all overhead). Only if 5 s alone is still missed after tuning, split sun `L0/L1` and `L2/L3` across two browser workers followed by one gather and remeasure, keeping combined memory including transfers at or under 30 MiB with no `SharedArrayBuffer`. Stop if two workers also miss 5 s or if any other limit is missed, with no lower picture quality, no higher limit, and no automatic return to Rust.
+6. Run the offline numeric picture check on the two drawn picture files (TypeScript output against full `finish()`) without GPU, comparing raw integer counts (`count * 2000 > pixel count`) so it exits nonzero above 0.05 %, with a boundary test on 2,000 pixels. For acceptance, reject either file with a diagnostic and nonzero exit if missing, unreadable or other than `1652x960` (373). Exercise those errors and use the 2,000-pixel case only for the counting routine. One pixel at delta 9 and a second at delta 8 give exactly 0.05 % and pass. Raising the second to 9 gives 0.10 % and fails. Check that a changed output byte fails the hash test. Keep per-level used-cell numerators and denominators as guides only. Lead arranges drawings on `wsl-build` with limiter using the scratch drawing tool outside `develop`, drawing both pictures in one run at one recorded drawing commit with the same switches, camera, scene, and graphics card, near ground off, `1652x960`, differing only in light files.
 7. Put the calculation behind one call and prove the boundary with a second dummy backend in the test. Document its output for a missing-height cell and a missing sample during a horizon walk, and pin that behavior in the call-boundary tests under (363).
 
 The module goes to `agents-plugin-tool/frontend/src/scenery/earth/land-light.ts`, beside the place reader it will be fed from.
 
 **Verification**
 
-- The comparison of step 3, with its numbers and pictures.
-- The committed small terrain and expected result from step 2 pass as an automated module test using the same 1 % share and more-than-8-of-255 cell rule of (353) and (364).
-- Missing-height call-boundary checks: a finite `noData` sentinel is never treated as height 0, and valid zero and negative heights remain valid.
-- Three fresh starts per place, for every version that was made, in a worker of a headless browser. Report the middle and the slowest run, the three parts apart, and what else was running.
-- Share of cells that differ from the reference by more than 8 of 255, per place and version made. The limit is 1 %. Under (364), pool the picture-used cells of all four levels per place. Count a cell once if any of its five output bytes differs by more than 8. Derive and record the draw-use mask for levels 0 and 1 as well as 2 and 3 from the reference coverage and weight rules; exclude unused cells and cells computed only as horizon-walk support. Report each level's numerator and denominator as well as the pooled share.
-- Working memory per version made, with the measurement method and included allocations recorded; results remain excluded under Constraints.
-- Pictures of the light alone for the reference and every version made, all shown. Gullies and wall feet stay dark, and shade does not turn navy blue.
-- `npm run --prefix frontend verify` passes, and the built bundles are the same as before.
+- Reused evidence from the original steps 1 to 3 plus the full `finish()` input and output manifests including `w?.u8` and bare Mac `ywtown`.
+- Alongside the (363) boundary checks, run the automated module test on the small terrain in `land-light.json` and use only the independent expectation in `land-light-t9ab.json` to judge the port. The original expectation in `land-light.json` is historical because the methods differ in many light cells by design. **Lead detail (368), fixed before porting.** Print the number of differing bytes. Every byte must be within 1 of its independent native value. If any absolute difference exceeds 1, fail the test and report it to the lead. Never widen this limit. Cache equivalence and each backend's own hashes still require exact matches.
+- Missing-height call-boundary checks verify that a finite `noData` sentinel is never treated as height 0, and valid zero and negative heights remain valid. Test a place above 5,200 m, an unrepresentable height span with an explicit error, and unchanged decoded trial heights (371).
+- Test (375) with a finite radius that produces a measurable correction. At 7,400 m from the eye, a radius of 7,400,000 m lowers a dry 100 m sample by 3.7 m to 96.25 m after rounding to eighths. With water byte 255, the same packed height decodes to 100 m (`tt.diag/prepare.py#L115-L122`).
+- **Lead detail (367).** Record the preparation-only figures sent before the walk and the per-level height and weight difference counts (374). For acceptance the 5 s covers elapsed time from the caller's grids to the returned bytes, including visibility, weights, curvature, packing, all transfers, any helper worker, the walk and the gather. Report preparation separately within each total. Run the complete call afresh each time.
+- Three fresh worker starts per place for `t9ab` in a headless browser worker on desktop and in one small approved session on Mac. Keep baseline one worker, adding the `L0/L1` and `L2/L3` two-worker sun split with one gather if only 5 s is missed after cache enlargement in the single tuning round. Report the middle and slowest run, the three parts under (372), and what else was running. Time sun and the joint sky and bounce walk in the production run. Measure the same walk with sky alone in a diagnostic outside the timed run, within the approved session. Report joint time minus sky-only time as the incremental bounce estimate. Do not add the diagnostic to the 5 s or substitute it for a production run. CPU checks stay apart from the graphics check. No test asserts elapsed time.
+- Finished matched-picture gate per place under (353), (359), and (364) at `1652x960` on one desktop GPU. Draw both pictures in one run at one recorded drawing commit with the same switches, camera, scene, and graphics card, near ground off, differing only in light files. Lead arranges drawings for the implementer on `wsl-build` with limiter using the scratch drawing tool outside `develop`. Mac does not run the graphics test. Count each pixel once when its largest absolute RGB channel delta against full `finish()` exceeds 8 of 255. The offline numeric picture check compares two picture files without GPU using raw integer counts (`count * 2000 > pixel count`) and exits nonzero above 0.05 %, with a small boundary test covering `>8` and `=8`. Test the input errors in (373). Record the lead's review of the 8× amplified absolute RGB difference under (370). Fail any visible connected area except the strip named in (364), or any visible ring, checkerboard or pattern. Keep visible-cell diagnostics, masks, and per-level used-cell numerators and denominators as guides only.
+- Mandatory cache equivalence test covering all three places in TypeScript. Run the capped coarser RGB cache (default `0.5 MiB = 32,768 entries x 16 B`, and every cache size used including enlarged caches) against the same TypeScript holding full source arrays in a test-only diagnostic run outside production memory and time measurements, compare every `hl0..3` byte, and fail on any difference. The CI small fixture may force evictions, with no slack for quality.
+- Pin native `t9ab` output SHA256 hashes for `hl0.bin` to `hl3.bin` per place below. Pin accepted TypeScript output hashes separately once measured, and fail the automated regression test when an output differs from its own stored hash. Native and WASM differed by 0, 4, and 1 bytes (max 1). No large files enter git.
+- Working memory for `t9ab` in the browser worker with method and included allocations recorded, staying at or under 30 MiB combined concurrent peak with results alone excluded and caller height grids reported apart. Count every copy or conversion, each scratch array, transport buffer, and worker copy (including both workers and transport if two workers are measured).
+- Finished matched pictures covering full `finish()` and `t9ab` for all three places, noting gullies stay dark and shade does not turn navy blue. Record known limits of 17/540,450 full to `t5a`, 14/39 tiny dark components, and sub-4 m ground shadows. Wall sampling one ground point stays outside this ticket with no wall feet pass requirement.
+- `npm run --prefix frontend verify` passes, and built bundles stay identical with no caller added.
 
-**Condition of the Result, not of the start.** Both halves are jobs for the processor only. The desktop half can run at any time. The Mac half runs only after the lead's word, because the Owner works on that machine. The Result is complete only with the numbers of both.
+**Condition of the Result, not of the start.** Desktop runs processor and browser worker checks plus the one desktop GPU picture check, kept separate from CPU tests. Mac runs one small approved session of 3 worker starts per place only after lead approval, with no Mac graphics test. The Result completes only when both desktop and Mac measurements plus all three final picture checks pass.
 
-**Stop:** if no version keeps all three limits (5 s, 30 MiB and 1 %) on one computer, report and stop.
+**Stop.** If `t9ab` misses 30 MiB, the 0.05 % finished-picture share, or the visual check (except the strip named in (364)) after the single tuning round, or misses 5 s on both one worker (after cache enlargement) and the `L0/L1` and `L2/L3` two-worker sun split, report and stop with no lower picture quality, no higher limit, and no automatic return to Rust.
 
 ## Not in this ticket
 
-- The kept picture, contact light, time of day, moon, cloud shadow and the clock setting: `261227-feat-scenery-earth-light`.
-- Drawing the light on the ground: `261227-feat-scenery-earth-ground`.
+- The kept picture, contact light, time of day, moon, cloud shadow and the clock setting in `261227-feat-scenery-earth-light`.
+- Drawing the light on the ground in `261227-feat-scenery-earth-ground`.
+- Wall sampling light from one ground point, tracked as a separate drawing fault outside this ticket.
 - Shadows of houses and trees.
+
+## Evidence (native and scratch WASM `t9ab`)
+
+### Diagnostic source and inputs
+
+The implementation worktree holds the following files under `tt.diag/`, ignored by `.gitignore#L1`. Keep a verified copy with the trial evidence before recycling this checkout. Preserve the calculation edits needed to regenerate the small expectation with its generator. Keep large data out of Git.
+
+From the worktree root, supply `tt.land/sim/` from `8fd106cd24:agents-plugin-tool/frontend/scratch-terrain/sim` and the tracked `agents-plugin-tool/frontend/land-light-trial/` helpers through `937c01a0db`. Run `python3 -B tt.diag/t9.py` to assemble the native diagnostic source in `tt.run/diagnosis/src/t9/`. The patches use the body of `light_step()` as source. The exact picture reference remains unmodified full `finish()`. The chain is `prepare.patched_main` (real grid sizes), `sources.make()['t5a']` (read the actual hit level), `t8.make` (anchors and fit) and `t9.make` (switches). Run with `THREADS=1`, the same effective sun, `snowy` from the place and the step 4 flags.
+
+The preserved measurements are in `tt.logs/tt.run/diagnosis/quiet-t9ab.json`. The twelve `native t9` entries under `expected_sha256` match the native output table below. The local `tt.logs/tt.run/evidence/<place>.sha` and `<place>-full.sha` list the full inputs and outputs to check in step 2.
+
+SHA256 of the local diagnostic files, relative to the worktree root
+
+~~~text
+aad65858b8dc677325e4b203f3856ff2ab2c1909b120a91992a74ae8818a6cc8  tt.diag/prepare.py
+e6dd9e42fcc6a85a7088302c2b483c291aecee1df0e57dfcea4e5c7863bf14f1  tt.diag/sources.py
+dbff401b20aa24ade9c739e9dda42a86f43d7f4f65b81365c3d044d92fe8fdb4  tt.diag/t8.py
+41b9823b0d4abe4ee5b0a517daeed2ca9b0158de6b7b123592e09460eaef00b0  tt.diag/t8.rs
+1f36c190e1edb9896ade19d7f639be39c030a762426264d45c904f8345a9fd12  tt.diag/t9.py
+66a67e9f0a7a5a8df612044dd0d55c91f507ea61e753433345c2b51e12b5aa3c  tt.diag/t9.rs
+d128679ea874104feebd67b5f2c5bdf4cc4f61ed8a31b09eacb43b21bf3414be  tt.diag/draw9.mjs
+67c5081959aadb3d7d61d7e5e927c79cbd1ec981e47c76a8a271c321fc659e39  tt.diag/screen.mjs
+3db0ddb89f1b2488876690b076340e114044f3f04d7ae1986d11bb889091ed9e  tt.diag/areas.mjs
+b0204bcbb8a6ebc30bc0ad6fad7b2c91d5a9a3911119ab627f06b971a79dd855  tt.diag/quiet9.py
+d078780661adc87665a49a3f653d0edfac06c90a3b2f01f76046237cad659b41  tt.diag/ratios.py
+d0cd1c3bb2b28b52f86cd5f21e3bbb14b0732db03e4fdfb88f0f80418fec7410  tt.diag/time8.py
+48ebf657fbca3c4582ab309a06cf624070b686bc3b4f83111543c8f5f201ffa2  tt.diag/time9.py
+~~~
+
+### Timing conclusion
+
+On busy desktop WSL, excluding preparation, one thread running Rust as Node 25.9.0 WASM took `3.3/4.6/4.7 s` at the median and `4.9 s` at the slowest including retries. These runs started with `kept*` and `use*` already prepared (`tt.diag/prepare.py#L5-L10`, `tt.diag/ratios.py#L40-L43`, `tt.diag/quiet9.py#L68-L69` and `#L207-L235`). They omit the visibility prepass, weight generation, curvature adjustment and height packing. The 0.1 s gap to 5 s describes only the timed portion. One 375 s window ran 18 triples plus 11 retries, all overlapping foreign load (six browser processes at start, `chrome-headless`, `shard.test`, and Node), using lower outside CPU per elapsed second to pick repeats, with no second window. A prior busy run hit `5.2 s`. Browser TypeScript product time and combined concurrent working memory remain unmeasured.
+
+### Estimated TypeScript working arrays (unmeasured)
+
+Arithmetic and scratch sources only, baseline `26.3 MiB` arrays with about `3.7 MiB` spare before measured overhead. Sizes use `H = 2304x1248 = 2,875,392`, `L = 1152x624 = 718,848`, `4L = H`, and `MiB = 2^20 bytes`. Four caller height grids (`21.9375 MiB` `Uint16` or `43.875 MiB` `Float32` `HeightGrid`) and optional caller water input (`10.96875 MiB` bytes) are reported apart. Any copy or conversion including packing counts toward 30 MiB. Final 5-byte output (`5H = 13.71094 MiB`) is excluded and never used as scratch. Scratch WASM linear memory (`148 MiB`) is a separate quantity, distinct from the TS live working set. A naive sunlit RGB plus shadow layout (`16H = 43.875 MiB`) exceeds 30 MiB, and rays cross into coarser levels so old data cannot be dropped blindly.
+
+Reuse the same preallocated buffers across phases without relying on garbage collection.
+
+| Phase | Live arrays and lifetime | MiB |
+|---|---|---|
+| Visibility prepass (horizon) | Horizon table `2048x1600` `Float32` (L1 8 m spacing, `12.5 MiB`) plus one `Float32` visibility map `H` (`10.96875 MiB`) | `23.46875` |
+| Visibility prepass (dilation/blur) | Reuse horizon space for second visibility map (2 maps total) | `21.93750` |
+| Visibility prepass (end) | One `Float32` map (`10.96875`), two `H`-byte weights reusing second map space (`5.484375`), 2-bit flags for `4L` cells (`0.68555`) | `17.13867` |
+| Lighting peak (retained) | All `4L` sun scalars `Float32` (`10.96875`) and 2-bit flags (`0.68555`) | `11.65430` |
+| Lighting peak (active level) | RGB source `3xL` `Float32` (`8.22656`), packed height `Uint16` `H` (`5.48438`), validity bits (`0.34277`, preserves `noData`) | `14.05371` |
+| Lighting peak (rows and cache) | Two adjacent 576-entry anchor rows (10 `Float32` height, 2 slopes, 3 normals, RGB, sky plus validity byte, `47,232 bytes`, `0.04505 MiB`) and 32,768-entry cross-level cache (32-bit key plus 3 `Float32`, `0.5 MiB`) | `0.54505` |
+| Combined lighting array peak | Sum of retained, active, rows, and cache (`27,528,320 bytes`), leaving `3.74695 MiB` under 30 MiB for views, bookkeeping, and messages | `26.25305` |
+| Level fallback | Reuse spent active height space for two `L` `Float32` planes (`5.48438 MiB`), one channel at a time, preserving fractions until output rounding (L1 constant, L0 from L1, L2/L3 from previous) | reuses active |
+
+Coarser level hits rebuild source RGB on demand from retained unrounded sun and caller height samples quantized on read with validity, slope, and material, preserving even/even interpolation for unseen sources (trading arithmetic for space). Keep the active level plane for speed, allocate zero per-ray arrays, and write final bytes straight into returned buffers. A reusable pool of distinct `ArrayBuffer`s (workers can transfer only entire backing buffers) holds four `2H`-byte blocks, one `H`-byte block, validity `H/8`, flags `H/4` split by level, anchor rows, and cache. Horizon rows (`896/896/256`) fit in two `2H` blocks plus `H`, with the visibility map in the other two `2H` blocks. Actual live combined peak must be measured.
+
+Two-worker contingency (no shared memory, split sun only `L0/L1` and `L2/L3`, no arbitrary row split) keeps Worker 1 reading caller grids on demand for L2/L3 with no packed copy. Worker 2 needs only L0/L1 since rays stay or walk coarser. Transfer ownership (no clone) of L0/L1 packed `Uint16` grids plus validity bits (`11.65430 MiB`), assigned masks, and sun buffers. Live payload sums sun (`10.96875`), masks (`0.68555`), and helper heights/validity (`11.65430`) to `23.30859 MiB`, fitting the same blocks (two `2H` sun, two `2H` helper heights, `H` validity bitsets). Transfer back before single-worker gather reuses storage. Same `26.25305 MiB` array budget plus measured overhead applies. Duplicating caller grids or allocating two full arenas breaks 30 MiB. Count all buffer copies, both workers together, and all `postMessage` transport costs. This note makes no claim that two workers will meet 5 s.
+
+### Historical timings excluding preparation
+
+Measured native whole-process wall seconds and Node 25.9.0 WASM adapter total seconds (0.1 s resolution), 3 triples per backend per place, `ref` (old `light_step()`) then `t8` then `t9ab`, median `[min–max]`, paired ratio to `t8`, `t9ab` split `sun/anchors/rebuild`, and `light` only.
+
+- `f1` native (excludes preparation) `0.99 [0.96–1.00] -> 5.50 [5.43–5.55] -> 3.15 [3.14–3.19]` (`x0.575 t8`), split `0.94/1.15/0.93`, light `3.01 [3.01–3.05]`
+- `f1` wasm (excludes preparation) `1.10 [1.10–1.10] -> 5.70 [5.60–5.80] -> 3.30 [3.30–3.60]` (`x0.589 t8`), split `0.84/1.24/1.05`, light `3.14 [3.11–3.38]`
+- `valley30` native (excludes preparation) `1.73 [1.73–1.82] -> 7.33 [7.33–7.74] -> 4.54 [4.53–4.77]` (`x0.618 t8`), split `2.57/1.23/0.62`, light `4.41 [4.40–4.63]`
+- `valley30` wasm (excludes preparation) `1.80 [1.80–1.80] -> 7.50 [7.40–7.50] -> 4.60 [4.60–4.70]` (`x0.622 t8`), split `2.29/1.39/0.75`, light `4.43 [4.40–4.53]`
+- `ywtown` native (excludes preparation) `2.59 [2.57–2.66] -> 7.63 [7.42–7.71] -> 4.73 [4.62–4.84]` (`x0.622 t8`), split `2.39/1.29/0.91`, light `4.59 [4.49–4.71]`
+- `ywtown` wasm (excludes preparation) `2.70 [2.70–2.70] -> 7.50 [7.40–7.70] -> 4.70 [4.60–4.90]` (`x0.635 t8`), split `2.11/1.37/1.05`, light `4.53 [4.45–4.68]`
+
+Scratch WASM linear memory used 148 MiB. Native against WASM output diffs measured `0`, `4`, and `1` bytes out of `14,376,960` per place, max `1`.
+
+### Native scratch `t9ab` output SHA256
+
+~~~text
+dc3f659bd7e9d25c38a03c88510ac2dab5f73709582f9d0562e68cdf70e9f100  f1/hl0.bin
+d3f2cb9649f2082086fd1fd85734364e1f5dbd74b1e02a84cdfca024dab8bde1  f1/hl1.bin
+8645cbb583cee92b1106fa5d1ac71f721016fa7351739e3520942bfa138da126  f1/hl2.bin
+962935632d1532cb223c6806c93699cf1be2c68386235afc9fcf20f3d3ff238f  f1/hl3.bin
+22d9bbf80db3aa2d80c9e485a6f9842e76e779b2304030e0643f71c7ebbed9c7  valley30/hl0.bin
+432e1027a5b084597bef88a40ec36e0929b2ccc702f6c7e2697551d75f3f6bca  valley30/hl1.bin
+5bd969a1fc799af1c8555f8f6134456cf7867408c58c2943f288266d188566c1  valley30/hl2.bin
+df63bb8bd912a82427df0f9f5b6bfacf38f1def135f3485056da3904e8dccd67  valley30/hl3.bin
+2597e4a0d082c22f9c94b28911ca70c2b8f24873fc9670436e8b0e63891174c6  ywtown/hl0.bin
+c3b90114210a2ca44be8e694fd0a450bc80cb6b4e208ee25cc30d80f96db7cf5  ywtown/hl1.bin
+5c5e0c9bdd8fc8811f46aa7f4e368304b0a61864aafcbd07cb5a8650b6d33a9b  ywtown/hl2.bin
+35bd26b7a83ea7565f0cab7f94770312383e8ee628b4c4cef6b968af1e66a309  ywtown/hl3.bin
+~~~
+
+### Picture status and known limits
+
+| Place | Comparison | Share over 8/255 | Max delta | Visual 8x check | Status |
+|---|---|---|---|---|---|
+| `valley30` (Sils) | `ref` against full `finish()` | `0.226%` | not recorded | rings and connected areas | legacy failed |
+| `ywtown` | `ref` against full `finish()` | `0.168%` | not recorded | rings and connected areas | legacy failed |
+| `valley30` (Sils) | `t5` against full `finish()` | `0.005%` | not recorded | reference check only | prior diagnostic |
+| `ywtown` | `t5` against full `finish()` | `0.030%` | not recorded | reference check only | prior diagnostic |
+| `valley30` (Sils) | `t9ab` against full `finish()` (matched old sine, byte-identical baseline redraw) | `0.005%` (`t5a` also `0.005%`) | `26` (`t5a` also `26`) | over 3 grew `0.074%` to `0.125%`, no new connected area, ring or checkerboard, fine net common to both | passed Sils |
+| `f1` (Donggang) | Full `finish()` against `t9ab`, one browser and one run on `3290e4b4bf` with the preserved patch, `sine=1`, `near=0`, 44.0° sun, `1652x960`, RTX 5080 through D3D12 | `0.014%` | `67` | `0.046%` over 3, `11.26%` with any difference, mean shift about +0.01 of 255. No visible connected area, rings or pattern | passed |
+| `ywtown` (Yeongwol) | Full `finish()` redrawn in the same code state as `t9ab`, two runs with old sine, 22° sun | `0.030%` | `77` | `0.094%` over 3, `12.57%` with any difference. One connected strip of 165 pixels on the wall described below | passed with every pixel counted and the one known wall exception |
+
+Known limits carried into the ticket record include 17/540,450 L3 centers within 1 km in Yeongwol moving from full <=8 to >=247 (`full` to `t5a`, sun bytes identical in final projection), 14/39 tiny dark components of <=16 cells lost, and sub-4 m ground bump shadows partly lost (near ground draws its own small shadows).
+
+The Yeongwol wall at x 948–963, y 776–791 shows a 165-pixel connected strip. The next largest group has 29 pixels. All pixels count in the share. The wall shader carries the light of one ground point about 4 m in front of the building up the whole wall. Repair belongs to the separate town drawing fault. At L3 (1183, 411) full correctly shades ground at 57.341 m because terrain 2.2 m away rises to 61.031 m, 2.801 m above the sun ray. At ground level 63.54% of 192 samples in this patch were blocked, falling to 8.85% at 2 m and zero at 4 m. The shader extends a ground shadow up the wall. The nine contributing 4 m light centres miss the ground shadow. The wall cannot show which light is physically correct at wall height.
+
+### Drawing command, provenance, and historical hashes
+
+In Donggang the 225 separate groups over 3 lay along the hill’s shadow edge, on individual trees and on pale rock. The largest group contained 35 pixels in an 11 × 7 box. The limiter was on for the whole run. `tt.logs/light-1013/` holds both pictures, the 8× difference, log and card samples, with hashes in `tt.logs/light-1013-SHA256SUMS`. The two preparation warnings come from the comparison at `shoot.cjs` line 51. The drawing script links `fv.f32` and `s3.i16` in `out` and puts only metadata and sun in `realin`.
+
+~~~text
+307b2fddb55dda03616a66c11a5b5f44026e8bacdc9afc95bb21e88e0287ef28  lc_f1_full-K.png
+c5b322047f444f3369f5aa4db897ef922bf5e6e9aa7eff647608080f39ac37e3  lc_f1_t9-K.png
+~~~
+
+Drawing code sits on branch `scratch/real-earth` at commit `3290e4b4bf` (not pushed), checkout `/Users/kang-sw/.ws-worktrees/devenv/venus-naturist-morphine`, folder `agents-plugin-tool/frontend/scratch-terrain`. Committed files are `shoot.cjs`, `limiter.cjs`, `env.sh`, `views.json`, `whole-random.ts`, and `near-trees.ts`.
+
+Uncommitted dependencies sit in `/Users/kang-sw/.cache/ws@kang-sw-devenv/scratch/handclaspregroupjailerfrown/light-repro/` (original cache expires after 7 idle days). Preserved copies of all 4 dependencies and 7 earlier pictures sit at `/Users/kang-sw/.ws-worktrees/devenv/superbowl-easing-fanfare/tt.logs/{light-repro,light-0903,light-repro-SHA256SUMS}` with all 11 hashes verified. Most of the patch touches near ground (off here), untested whether the patch leaves these pictures unchanged.
+
+~~~text
+6f1f2228f069a9004f997e1780e630172940c74e5400e3175a0c92ec07deb31d  uncommitted-on-3290e4b4bf.patch (near-surface.ts, near-town.ts, real-ground.ts, ref-ground.ts, wild-near.ts)
+cb82c540515efa044404d0168ccdc4420870a3cfd248c0ada69d07ee7ac6afd8  desk-light.sh
+2266b550c712db6022f91c4c28ca330b72ce30407cf31d3db6c22fa878b30d05  gallery-scenery.mjs (locally built page bundle)
+ac0e936dccb234a9118666ec408e7e15f186d18b23a5bba15051adcc6d527d9a  scenery_world.wasm (placed in scratch-terrain/dumps/)
+~~~
+
+Command run on `wsl-build` via `exec.locked` with `sync_dirs` `agents-plugin-tool` (preceded by the `env.remote-build-wsl-profile` toolchain line, `PLAYWRIGHT_BROWSERS_PATH`, and `WS_PLAYWRIGHT_MODULE`). `env.sh` selects the RTX 5080 via D3D12 (`GPU=1`, renderer recorded in `log.txt`). `limiter.cjs` runs automatically on a real card (25 ms target piece, over 50 ms too long, pause 0.3 of piece length, stop 500 ms, 200 ms sampling into `card.csv`).
+
+~~~text
+cd agents-plugin-tool/frontend/scratch-terrain
+R=/home/sw/ws-build/earth-land-light-261228-937c01a0db.yq4KD4IO
+S=-0.53457,0.69466,-0.48133
+SET="ywtown_t9=$R/t9/ywtown f1_full=$R/full/f1=$S f1_t9=$R/t9/f1=$S" bash desk-light.sh
+~~~
+
+For a matched `f1` pair alone, pass `SET="f1_full=$R/full/f1=$S f1_t9=$R/t9/f1=$S"`. Entries follow `name=folder[=sun]` where `ywtown` reads its own `sun.txt` (`-0.68903 0.37461 -0.62041`, 22 degrees up). For future matched drawings, pass `SPEC="K:near=0"` to `desk-light.sh` to override the old `sine=1` default, with the same switches and both sides in one run. Historical inner command uses `sine=1` only to match older pictures drawn before `3290e4b4bf` switched the default to whole numbers, scale `2` produces `1652x960` from an `826x480` page, and `near=0` disables near ground.
+
+~~~text
+node shoot.cjs ../../internal/wsdashboard/assets/generated/gallery-scenery.mjs desk-light "K:near=0;sine=1" lc_ywtown_t9,lc_f1_full,lc_f1_t9 2
+~~~
+
+Separate from WSL rendering commands, the preserved readout-only historical diff helper sits at `tt.logs/tools/pic.cjs` (`sha256` `54938fe414667d5a8c1476d496dd31b1d9d41521c8ccdf21160e20761637eeef`). Run from the worktree root with Homebrew `ffmpeg` and `ffprobe`. Because it prints rounded shares, the new offline pass/fail check compares raw integer counts (`count * 2000 > pixel count`).
+
+~~~text
+node tt.logs/tools/pic.cjs diff A.png B.png out.png 8
+~~~
+
+Verified `meta.json` md5 values are `8efb77cad0aead561bdb97542c826005` for `t9/ywtown` and `cc1c0007d6db7c4290b3111a7394a729` for both `full/f1` and `t9/f1` (other inputs covered by `T9-SHA256SUMS`, not re-hashed by Lane 1). Outputs land at `desk-light/lc_<name>-K.png`, `log.txt`, and `card.csv`.
+
+Historical earlier pictures in `<scratch folder>/light-0903/` were drawn from an uncopied working copy before `limiter.cjs` and whole numbers were committed, so no commit or patch reproduces them exactly. The new Yeongwol full render matched the 08:53 full byte for byte (SHA256 `d52b49f4661d925c2fb3c98317802d65da27ddf5ba38449f0f4af64599e7d3a1`). Sils therefore retains its earlier result. Yeongwol used the same drawing state for full and final in separate runs. Both sides of future acceptance pairs must be drawn together. The archived `tt.logs/light-1017/` full PNG, log and card samples have hashes in `tt.logs/light-1017-SHA256SUMS`. The final PNG is `tt.logs/light-1013/lc_ywtown_t9-K.png` (SHA256 `2e825d4ba25fc9ddaa5de106e7a06120ce76ce7b7f019158263aa222d0e96d9f`). Use the `f1` matching pair only (one browser, one run, one code state) as the reproduction example.
+
+~~~text
+18955d47a887857b9051cae06049af79e55916bb535a9c24621a8f578beedd15  lc_valley30_full-K.png
+5f978ffe011366acca1115b84b4ee6c5d1d8b272a3a696a7cd08db4aabdf68bc  lc_valley30_ref-K.png
+b5e15451db4f70aeb9dddf9d7c6e810bcf86ac0dde2b251d1f13b927c1377c87  lc_valley30_t5-K.png
+129126839a2e3e8cfca9d8b4eda9c65ca9852877406d653e34643dd76b1597b5  lc_valley30_t9ab-K.png
+d52b49f4661d925c2fb3c98317802d65da27ddf5ba38449f0f4af64599e7d3a1  lc_ywtown_full-K.png
+816fc3dba38d39d96596d803630d637540db4394a6d8bceebd7afd233966823a  lc_ywtown_ref-K.png
+75003aa932898cc44f582377a6eb52cd1f9904a7c019a4701313f667a5e1eab8  lc_ywtown_t5-K.png
+~~~
