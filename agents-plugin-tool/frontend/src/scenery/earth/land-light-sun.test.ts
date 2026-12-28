@@ -112,7 +112,8 @@ test('the sun on the small terrain is that of the native reference', t => {
     });
   }
   t.diagnostic(`${differing} of ${compared} sun bytes differ from the native ones, by at most ${most}; ${stats.walked} walks`);
-  assert.ok(compared > 0 && most <= 1);
+  assert.ok(compared > 0);
+  assert.equal(differing, 0);
 });
 
 const equal: Levels<Shape> = [[90, 64, 24, -1080, -400], [90, 64, 8, -360, -130], [90, 64, 4, -180, -60], [90, 64, 2, -90, -30]];

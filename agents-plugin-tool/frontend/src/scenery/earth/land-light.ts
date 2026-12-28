@@ -7,6 +7,7 @@ import { shadeSun } from './land-light-sun.ts';
 import type { SunStats } from './land-light-sun.ts';
 import type { LandLightBackend, LandLightInput, LandLightResult } from './land-light-types.ts';
 
+export { landLightWorkers } from './land-light-workers.ts';
 export type { LandLightBackend, LandLightGrid, LandLightInput, LandLightResult, Levels } from './land-light-types.ts';
 
 export type LandLightStats = {
@@ -31,8 +32,8 @@ export type LandLightStats = {
  * before, the coarsest one that of the next. Where no level has any, the bytes
  * are 0, 0, 0, 230 and 255: no bounce, an open sky and full sun.
  *
- * Another backend, on a worker or on the graphics card, takes the same input and
- * gives the same kind of result.
+ * Another backend takes the same input and gives the same kind of result:
+ * landLightWorkers() with two helpers, byte for byte, or one on the graphics card.
  */
 export const landLight = async (input: LandLightInput, backend: LandLightBackend = onThisThread): Promise<LandLightResult> => backend(input);
 

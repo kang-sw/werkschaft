@@ -36,7 +36,7 @@ const patches = (prepared: PreparedLandLight) => prepared.use.forEach((use, i) =
   use.forEach((_, k) => { use[k] = k % nx < nx * 0.6 ? 255 : k % nx < nx * 0.7 ? 90 : 0; });
 });
 
-test('all bytes of the small terrain are within 1 of the native ones through the call', async t => {
+test('the sun bytes of the small terrain are the native ones and all others within 1 through the call', async t => {
   const { input, use, expected } = fixture();
   // The fixture brings its own use weights.
   const result = await landLight(input, async given => {
@@ -45,7 +45,7 @@ test('all bytes of the small terrain are within 1 of the native ones through the
     return lightPrepared(given, prepared).result;
   });
   assert.deepEqual(result.map(part => part.length), expected.map(part => part.length));
-  let most = 0;
+  let most = 0, suns = 0;
   for (const l of levels) {
     const differing = [0, 0, 0, 0, 0];
     result[l].forEach((value, k) => {
@@ -54,10 +54,12 @@ test('all bytes of the small terrain are within 1 of the native ones through the
       if (off > 1) t.diagnostic(`level ${l}, cell ${Math.floor(k / channels)}, channel ${k % channels}: ${value} instead of ${expected[l][k]}`);
       most = Math.max(most, off);
     });
+    suns += differing[4]!;
     t.diagnostic(`level ${l}: ${differing.join(', ')} of ${result[l].length / channels} cells differ by channel`);
   }
   t.diagnostic(`at most by ${most}`);
   assert.ok(most <= 1);
+  assert.equal(suns, 0);
 });
 
 test('the light does not depend on the number of kept sources', () => {

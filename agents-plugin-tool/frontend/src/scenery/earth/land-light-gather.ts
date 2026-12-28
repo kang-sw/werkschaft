@@ -43,12 +43,11 @@ export type Walk = {
   readonly site: Float32Array;
   readonly light: Float32Array;
 };
-/** What all levels share: the packed heights and the sources of one level at a time, bare heights and the cache for the others. */
-export type Gather = {
-  readonly prepared: PreparedLandLight;
+/** What the walks of all levels share. */
+export type WalkRoom = {
+  readonly top: number;
   readonly ground: SunlitGround;
-  readonly bare: readonly HeightView[];
-  readonly views: HeightView[];
+  readonly views: HeightView[]; // Those of `ground`, so a change shows in both.
   readonly cache: SourceCache;
   readonly rows: readonly [AnchorRow, AnchorRow];
   readonly across: Float32Array;
@@ -56,11 +55,19 @@ export type Gather = {
   readonly site: Float32Array;
   readonly light: Float32Array;
 };
+/** The room of one worker for all levels: the packed heights and the sources of one level at a time, bare heights and the cache for the others. */
+export type Gather = WalkRoom & { readonly prepared: PreparedLandLight; readonly bare: readonly HeightView[] };
 /** Light cells by the way they got their light. */
 export type GatherCounts = { anchors: number; fitted: number; walked: number };
 
-export function startGather(input: LandLightInput, prepared: PreparedLandLight, cells: Levels<LightCells>, { sun, direction }: ShadedSun, cacheEntries: number): Gather {
-  const bare = prepared.heights.map(heights => viewHeights(heights)), views = bare.slice(), ground = sunlitGround(views, cells, sun, direction, input.snowy);
+export function startGather(input: Pick<LandLightInput, 'snowy'>, prepared: PreparedLandLight, cells: Levels<LightCells>, shaded: Pick<ShadedSun, 'sun' | 'direction'>, cacheEntries: number): Gather {
+  const bare = prepared.heights.map(heights => viewHeights(heights));
+  return { prepared, bare, ...walkRoom(bare.slice(), cells, shaded, prepared.top, input.snowy, cacheEntries) };
+}
+
+/** The same without the storage of a preparation, for a helper whose views all have codes. */
+export function walkRoom(views: HeightView[], cells: readonly LightCells[], { sun, direction }: Pick<ShadedSun, 'sun' | 'direction'>, top: number, snowy: number, cacheEntries: number): WalkRoom {
+  const ground = sunlitGround(views, cells, sun, direction, snowy);
   const across = new Float32Array(2 * directions), ahead = new Float32Array(2 * directions), columns = Math.ceil(Math.max(...cells.map(own => own.nx)) / 2);
   for (let n = 0; n < 2 * directions; n++) {
     const angle = f(f(f(n % directions + (n < directions ? 0.25 : 0.75)) / directions) * turn);
@@ -68,8 +75,12 @@ export function startGather(input: LandLightInput, prepared: PreparedLandLight, 
     ahead[n] = Math.sin(angle);
   }
   const row = (): AnchorRow => ({ values: new Float32Array(anchorValues * columns), used: new Uint8Array(columns) });
-  return { prepared, ground, bare, views, cache: sourceCache(ground, cacheEntries), rows: [row(), row()], across, ahead, site: new Float32Array(siteValues), light: new Float32Array(4) };
+  return { top, ground, views, cache: sourceCache(ground, cacheEntries), rows: [row(), row()], across, ahead, site: new Float32Array(siteValues), light: new Float32Array(4) };
 }
+
+/** The arrays that walkRoom() makes. */
+export const roomArrays = ({ cache, rows, across, ahead, site, light }: WalkRoom): ArrayBufferView[] =>
+  [across, ahead, site, light, cache.light, cache.keys, ...rows.flatMap(({ values, used }) => [values, used])];
 
 /** Packs the heights of a level into the storage. The level opened before goes back to its bare heights. */
 export function openLevel({ prepared, bare, views }: Gather, l: number): void {
@@ -79,9 +90,9 @@ export function openLevel({ prepared, bare, views }: Gather, l: number): void {
 }
 
 /** The walks of the open level. */
-export function walkOf(gather: Gather, l: number, sources: Walk['sources']): Walk {
-  const { views, ground, cache, across, ahead, site, light, prepared } = gather, { cells } = ground;
-  return { level: l, views, cells, top: prepared.top, fits: fitLimits(views[l]!, cells[l]!), sources, cache, across, ahead, site, light };
+export function walkOf(room: WalkRoom, l: number, sources: Walk['sources']): Walk {
+  const { top, views, ground, cache, across, ahead, site, light } = room, { cells } = ground;
+  return { level: l, views, cells, top, fits: fitLimits(views[l]!, cells[l]!), sources, cache, across, ahead, site, light };
 }
 
 export type GatherSample = GatherCounts & {

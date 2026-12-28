@@ -9,7 +9,9 @@ const codesPerMetre = 8, lastCode = 65535;
 const usualOffset = 3000 * codesPerMetre;
 /** Share of the curvature a cell takes, by its water byte. */
 const dryness = Float32Array.from({ length: 256 }, (_, water) => f(1 - f(water / 255)));
-const noWater = new Uint8Array(0);
+const noWater = new Uint8Array(0), noValues = new Float32Array(0);
+/** Bytes of the tables that this module keeps. */
+export const heightTableBytes = dryness.byteLength;
 
 /** One grid of the caller with what turns its samples into codes. */
 export type LandLightHeights = {
@@ -43,6 +45,9 @@ export function landLightHeights(grid: LandLightGrid, curve: number): LandLightH
     acrossSquared: squares(grid.width, u0), aheadSquared: squares(grid.height, v0), diameter: f(2 * f(curve)), missing: 0, base: 0,
   };
 }
+
+/** The same level without the grid of the caller, for a reader that has the codes and, where samples are missing, the bits. */
+export const withoutSamples = (heights: LandLightHeights): LandLightHeights => ({ ...heights, samples: noValues, water: noWater, acrossSquared: noValues, aheadSquared: noValues });
 
 /** The middle of a cell on one axis, in metres. */
 export const centre = (start: number, dx: number, i: number): number => f(start + f(f(i + 0.5) * dx));

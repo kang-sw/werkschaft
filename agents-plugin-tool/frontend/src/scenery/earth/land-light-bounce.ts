@@ -10,6 +10,8 @@ import type { LocalSun } from './land-light-sun.ts';
 const f = Math.fround;
 const grass = Float32Array.of(0.075, 0.092, 0.045), rock = Float32Array.of(0.21, 0.19, 0.165), snow = Float32Array.of(0.7, 0.74, 0.8);
 const toRock = rock.map((value, c) => value - grass[c]!);
+/** Bytes of the tables that this module keeps. */
+export const sourceTableBytes = grass.byteLength + rock.byteLength + snow.byteLength + toRock.byteLength;
 const steepFrom = f(0.6), steepSpan = f(1 - steepFrom), snowBand = 150, slideOff = f(0.7);
 
 /** Smooth step from 0 at `from` to 1 at `from + span`. */

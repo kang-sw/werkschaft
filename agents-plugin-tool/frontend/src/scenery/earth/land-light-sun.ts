@@ -44,13 +44,25 @@ export function localSun({ sun, yaw, snowy }: Pick<LandLightInput, 'sun' | 'yaw'
  * Afterwards packLevel() may write its codes as usual.
  */
 export function shadeSun(input: LandLightInput, prepared: PreparedLandLight, cells: Levels<LightCells>): ShadedSun {
-  const direction = localSun(input), { arena, valid } = prepared.storage, start = performance.now();
+  const direction = localSun(input), start = performance.now(), { views, sun } = packForSun(prepared, cells);
+  const packed = performance.now(), walked = shadeSunLevels(views, cells, direction, prepared.top, sun, 0, 3);
+  return { sun, direction, stats: { packMs: packed - start, shadeMs: performance.now() - packed, walked } };
+}
+
+/**
+ * Packs all levels into the arena and lays out the room for the sun, both as
+ * shadeSun() needs them. `onPacked` gets the codes and bits of each level when
+ * they are there, because the next level writes over the bits.
+ */
+export function packForSun(prepared: PreparedLandLight, cells: Levels<LightCells>, onPacked?: (level: number, codes: Uint16Array, valid: Uint32Array) => void): { views: HeightView[]; sun: Levels<Float32Array> } {
+  const { arena, valid } = prepared.storage;
   let end = arena.byteLength, at = 0;
-  const views = prepared.heights.map(heights => {
+  const views = prepared.heights.map((heights, l) => {
     const count = heights.nx * heights.ny;
     end -= 2 * count;
     const codes = new Uint16Array(arena, end, count);
     packHeights(heights, codes, valid);
+    onPacked?.(l, codes, valid.subarray(0, Math.ceil(count / 32)));
     // The bits hold one level only. The grid of the caller tells what is missing.
     return viewHeights(heights, codes);
   });
@@ -60,8 +72,7 @@ export function shadeSun(input: LandLightInput, prepared: PreparedLandLight, cel
     sun[l] = new Float32Array(arena, at, nx * ny);
     at += 4 * nx * ny;
   }
-  const packed = performance.now(), walked = shadeSunLevels(views, cells, direction, prepared.top, sun, 0, 3);
-  return { sun: sun as unknown as Levels<Float32Array>, direction, stats: { packMs: packed - start, shadeMs: performance.now() - packed, walked } };
+  return { views, sun: sun as unknown as Levels<Float32Array> };
 }
 
 /**
