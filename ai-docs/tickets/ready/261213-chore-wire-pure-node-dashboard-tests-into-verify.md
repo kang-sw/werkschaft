@@ -191,6 +191,16 @@ Verification:
 - `frontend-idle.test.js` `:has()` check passes with 0 violations on unmodified `findForbiddenHas`; compact composer (including after session reset clearing `#cchips`) and `.hchips .achip.tchip` render identically with and without content/notes.
 - `npm run --prefix agents-plugin-tool/frontend verify` passes cleanly.
 
+### Result (ab46bd4e5d) - 2026-12-28
+
+- Re-measured 404 discovered files / 401 runnable (391 dashboard + 10 whiteboard), with 31 live red files rather than the historical 40. Repaired live harnesses and stale expectations with behavior-change provenance in each commit; all historical cases were included in the final live run, including suites already green upstream.
+- Replaced the original three forbidden selectors and five additional live violations authorized by the lead. The detector remains unchanged; initial/dynamic/reset composer rows, voice pin transfer, notes, capture overlays, Git badge breakpoints, and JavaScript-disabled standalone reports preserve layout. Headless comparisons matched 16 composer combinations plus notes and 460 additional states.
+- Owner decisions (10172)=a / (10161)=a / (4329) authorize retiring only the legacy combined 136,810-byte draft ceiling; every per-module <40,960-byte cap remains (27c8c360a4). No new ratchet baselines.
+- Fake-clock proof: host Date.now jumping 9 ms/read fails the original mounting-selection test and passes the repaired world; permanent tests cover clock control. History integration additionally bounds a finite drain by frames and asserts scheduler settlement instead of one scenario-wide VM guard (ab46bd4e5d).
+- Final integrated checks at ab46bd4e5d: dashboard 5,422 tests / 5,419 pass / 0 fail / 3 expected composer-usercmd VM-only skips in 21.535 s; whiteboard 322/322 pass in 7.721 s. All 401 runnable files executed. Existing test:node passes in 16.381 s; npm run verify passes in 99.813 s. All commands exit 0; 0 warnings. Logs: /tmp/node261213-p1green-*.log. Focused CSS collision, template, browser, typecheck and source-contract checks also passed.
+- Provenance corrections from live history: settings order 7ae4daeccd; rail flex and spacer b3d1078137; tracker spinner da725cc6dd; stepped LED e62fa319e3. Updated performance.md against the actual scoped guards; all 14 relative links resolve.
+- Review deferred to the cumulative Phase 1–3 candidate per lead instruction. A transient exec.locked HTTP transport failure recovered with one retry during the daemon graceful-reload window. Unrelated shell.js companion-entry comment drift remains untouched.
+
 ### Phase 2: Replace the Hard-Coded Allowlist with a Unified Glob Runner, Explicit Exclusion List, and Orphan Guard
 
 Depends on Phase 1 green.
