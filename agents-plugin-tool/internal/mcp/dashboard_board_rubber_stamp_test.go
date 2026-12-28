@@ -2,63 +2,38 @@ package mcp
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsdevassets"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
+	"golang.org/x/net/html"
 )
 
-var stampProbe = regexp.MustCompile(`data-stamp-probe="([^"]*)"`)
-
-// useStampProbeAssets serves the checkout's assets with a topic head that names
-// its topic while TopicView.RubberStamp is set, so these tests hold whatever
-// the real head draws for it.
-func useStampProbeAssets(t *testing.T) {
+// Observe the real committed control even when a page lacks a composer.
+func stampsShown(t *testing.T, markup string) []string {
 	t.Helper()
-	wsdevassets.Revert()
-	dir := wstestutil.CanonicalTempDir(t)
-	for _, assets := range wsdevassets.AssetDirs {
-		dst := filepath.Join(dir, assets)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.CopyFS(dst, os.DirFS(filepath.Join("..", "..", assets))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	page := filepath.Join(dir, "internal", "wswhiteboard", "assets", "page.tmpl")
-	raw, err := os.ReadFile(page)
+	root, err := html.Parse(strings.NewReader(markup))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const head = `{{define "node-head"}}<div class="tophead">`
-	if strings.Count(string(raw), head) != 1 {
-		t.Fatal("the topic head template moved")
-	}
-	probed := strings.Replace(string(raw), head, head+`{{if .RubberStamp}}<i data-stamp-probe="{{.Name}}"></i>{{end}}`, 1)
-	if err := os.WriteFile(page, []byte(probed), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	root, err := wsdevassets.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wsdevassets.Swap(root)
-	t.Cleanup(func() { wsdevassets.Revert() })
-}
-
-func stampsShown(html string) []string {
 	var out []string
-	for _, m := range stampProbe.FindAllStringSubmatch(html, -1) {
-		out = append(out, m[1])
+	var visit func(*html.Node, string)
+	visit = func(n *html.Node, topic string) {
+		for _, attr := range n.Attr {
+			if n.Data == "section" && attr.Key == "data-topic" {
+				topic = attr.Val
+			}
+			if n.Data == "button" && attr.Key == "data-stamp-committed" && attr.Val == "on" {
+				out = append(out, topic)
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			visit(child, topic)
+		}
 	}
+	visit(root, "")
 	slices.Sort(out)
 	return out
 }
@@ -73,7 +48,6 @@ type stampPages struct {
 
 func newStampPages(t *testing.T) *stampPages {
 	t.Helper()
-	useStampProbeAssets(t)
 	f := newStagedStoreFixture(t, newWhiteboardFixture(t), "alpha", "beta")
 	p := &stampPages{stagedStoreFixture: f, src: dashboardPageSource(t, nil, f.boards), reg: wsdashboard.Registration{ReplyID: f.reply, Project: f.root}}
 	for range 3 {
@@ -90,18 +64,18 @@ func newStampPages(t *testing.T) *stampPages {
 func (p *stampPages) check(t *testing.T, step string, want ...string) (patched []string) {
 	t.Helper()
 	page := readPageOK(t, p.src, p.reg)
-	if got := stampsShown(string(pageBoardHTML(page))); !slices.Equal(got, want) {
+	if got := stampsShown(t, string(pageBoardHTML(page))); !slices.Equal(got, want) {
 		t.Fatalf("%s: page shows %q, want %q", step, got, want)
 	}
 	jsonPage, ok, err := p.src.ReadPageBoardJSON(p.reg, "", nil)
 	if err != nil || !ok {
 		t.Fatalf("%s: board JSON ok=%v err=%v", step, ok, err)
 	}
-	if got := stampsShown(jsonPage.BoardProjection.AssembleBoardHTML()); !slices.Equal(got, want) {
+	if got := stampsShown(t, jsonPage.BoardProjection.AssembleBoardHTML()); !slices.Equal(got, want) {
 		t.Fatalf("%s: board JSON shows %q, want %q", step, got, want)
 	}
 	history := historyHTML(t, p.src, p.reg, "alpha", "beta")
-	if got := stampsShown(history["alpha"] + history["beta"]); !slices.Equal(got, want) {
+	if got := stampsShown(t, history["alpha"]+history["beta"]); !slices.Equal(got, want) {
 		t.Fatalf("%s: history shows %q, want %q", step, got, want)
 	}
 	_, _, record, ok, err := p.src.lookupRecord(p.reg)
@@ -202,7 +176,7 @@ func TestDashboardBoardRubberStampEndsWithClose(t *testing.T) {
 	p.check(t, "on", "alpha", "beta")
 	p.update(t, `<wb:topic name="alpha"><wb:close/></wb:topic>`)
 	p.check(t, "closed", "beta")
-	if html, ok := p.src.ReadClosedTopics(p.reg, "", 0, 1); !ok || len(stampsShown(string(html))) != 0 {
-		t.Fatalf("closed topics read=%v show %q", ok, stampsShown(string(html)))
+	if html, ok := p.src.ReadClosedTopics(p.reg, "", 0, 1); !ok || len(stampsShown(t, string(html))) != 0 {
+		t.Fatalf("closed topics read=%v show %q", ok, stampsShown(t, string(html)))
 	}
 }

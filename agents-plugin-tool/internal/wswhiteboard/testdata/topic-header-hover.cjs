@@ -12,6 +12,9 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
    await page.setContent(fs.readFileSync(process.argv[2],'utf8'));
    await page.evaluate(() => { window.wsT = k => k; document.documentElement.setAttribute('data-board-incarnation','1'); });
    await page.addScriptTag({content:fs.readFileSync(process.argv[3],'utf8')});
+   const stamp = page.locator('button.wb-topic-rubber-stamp');
+   assert.equal(await stamp.count(), 1);
+   assert.equal(await stamp.evaluate(b => b.hidden && getComputedStyle(b).display === 'none'), true, 'no composer registered');
    if (decorated) {
     await page.addStyleTag({content: readAssetSource('wsdashboard', 'dashboard-board.css')});
     const unit = fs.readFileSync(path.join(boardAssets, 'cards-unit.js'), 'utf8');
@@ -32,7 +35,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
      build(sec, topics, docked, mk, licon, window.wsT);
      build(sec, topics, docked, mk, licon, window.wsT);
     }, {decorate, child, ibtn});
-    assert.equal(await page.locator('.wb-tbar-actions > button').count(), 6, 'five visible actions plus hidden minimize alternative; decoration is idempotent');
+    assert.equal(await page.locator('.wb-tbar-actions > button').count(), 7, 'five visible actions plus hidden stamp and minimize alternative; decoration is idempotent');
     assert.equal(await page.locator('.d-min').isVisible(), false);
    }
    if (width < 1000) await page.evaluate(width => {

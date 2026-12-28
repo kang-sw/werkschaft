@@ -1,6 +1,8 @@
-// Delegated once: live topic swaps keep their close controls without rebinding.
+// Delegated once: live topic swaps keep their header controls without rebinding.
 ;(function () {
   var d = document;
+  // The composer may already be listening when a board mounts or rebinds.
+  d.dispatchEvent(new CustomEvent("wb-topic-rubber-stamp-sync", {}));
   if (d._wbTopicClose) return;
   d._wbTopicClose = true;
   var active = null, pending = Object.create(null);
@@ -32,6 +34,17 @@
       rid: root.getAttribute("data-rid") || root.getAttribute("data-wb-reply") || "",
       incarnation: root.getAttribute("data-board-incarnation")
     };
+  }
+  function requestStamp(button) {
+    var topic = button.closest("section.topic");
+    if (button.hidden || !topic || topic.classList.contains("closed")) return;
+    var id = identity(), name = topic.getAttribute("data-topic");
+    if (!id.rid || id.incarnation === null || !name) return;
+    var title = topic.querySelector(":scope > .tophead > .tbar .tname");
+    button.dispatchEvent(new CustomEvent("wb-topic-rubber-stamp", { bubbles: true, detail: {
+      rid: id.rid, incarnation: id.incarnation, topic: name, title: title && title.textContent || name,
+      on: button.getAttribute("data-stamp-committed") === "off"
+    } }));
   }
   function same(view) {
     var now = identity();
@@ -208,6 +221,8 @@
       return;
     }
     if (active && !active.pop.contains(event.target)) dismiss(false);
+    var stamp = event.target.closest && event.target.closest("button.wb-topic-rubber-stamp");
+    if (stamp) requestStamp(stamp);
   });
   d.addEventListener("keydown", function (event) {
     if ((event.key === "Enter" || event.key === " ") && standaloneFold(event)) return;
