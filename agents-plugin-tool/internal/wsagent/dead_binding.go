@@ -28,6 +28,7 @@ func stampClosed(rec *Record, now time.Time) {
 	rec.ClosedAt = now.UTC().Format(time.RFC3339)
 	rec.OpenGen++ // completion fence, as closeIf
 	rec.PendingCompaction, rec.UnansweredInputs = nil, nil
+	rec.PendingRestoreID = ""
 	// Genuine terminal close: finishActiveTurn clears the turn and settles
 	// the union segment here even when a wait was still running, so no
 	// closed row can leak an open segment. Exactly one increment, in
@@ -152,6 +153,7 @@ func (c *conv) closeDeadBindingWithAttempts(refusal *admissionRefusal, persistAt
 	c.mu.Unlock()
 	c.wmu.Unlock()
 	c.r.releaseGrantRemovalNotices(rec.ReplyID, c.dir, rec.OpenGen)
+	c.r.dropCurlJobs(rec.ReplyID, rec.OpenGen)
 	c.escalationProcessEnded()
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 

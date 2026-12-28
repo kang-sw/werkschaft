@@ -766,7 +766,18 @@ func (f *fakeHolders) set(fn func()) {
 
 // inputs lists the lines written to the holder's child whose "type" is
 // kind (every line for an empty kind), oldest first.
+//
+// Every writable turn carries the HTTP hint. It is dropped here so that
+// exact-input tests keep stating only their own subject; rawInputs keeps it.
 func (f *fakeHolders) inputs(id, kind string) []string {
+	out := f.rawInputs(id, kind)
+	for i := range out {
+		out[i] = withoutCurlAmbient(out[i])
+	}
+	return out
+}
+
+func (f *fakeHolders) rawInputs(id, kind string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	h := f.holders[id]
@@ -786,6 +797,23 @@ func (f *fakeHolders) inputs(id, kind string) []string {
 	return out
 }
 
+// withoutCurlAmbient removes the per-turn HTTP hint from turn text, plain or
+// inside a JSON line, and the ambient block when the hint was all it held.
+func withoutCurlAmbient(text string) string {
+	for _, hint := range []string{curlLeadAmbient, curlChildAmbient} {
+		for _, part := range []string{"\n\n" + ambientBlock(hint), ambientBlock(hint), "\n" + hint} {
+			var plain bytes.Buffer
+			enc := json.NewEncoder(&plain)
+			enc.SetEscapeHTML(false)
+			_ = enc.Encode(part)
+			for _, form := range []string{part, strings.Trim(jsonLine(part), `"`), strings.Trim(strings.TrimSpace(plain.String()), `"`)} {
+				text = strings.ReplaceAll(text, form, "")
+			}
+		}
+	}
+	return text
+}
+
 // acpInputs are the params of the ACP lines of method written to the
 // holder's child, oldest first.
 func (f *fakeHolders) acpInputs(id, method string) []json.RawMessage {
@@ -801,7 +829,7 @@ func (f *fakeHolders) acpInputs(id, method string) []json.RawMessage {
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
 		}
-		if json.Unmarshal([]byte(line), &d) == nil && d.Method == method {
+		if json.Unmarshal([]byte(withoutCurlAmbient(line)), &d) == nil && d.Method == method {
 			out = append(out, d.Params)
 		}
 	}

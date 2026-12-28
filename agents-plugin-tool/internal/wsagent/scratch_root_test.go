@@ -115,7 +115,7 @@ func scratchFixture(t *testing.T) (*Runner, *conv, Record, Profile, *StartSpec) 
 	t.Helper()
 	rec := Record{ReplyID: "scratchchild", Backend: BackendClaude, Root: wstestutil.CanonicalTempDir(t), Parent: &ParentRef{Kind: ParentLead, ReplyID: "scratchroot"}, WSKey: "own-child-key"}
 	r := &Runner{opts: Options{Config: wsconfig.Options{CacheHome: wstestutil.CanonicalTempDir(t)}, Backends: BuiltinBackendRegistrations(), Log: io.Discard}, mcpTokens: map[string]*mcpToken{}}
-	c := &conv{r: r, rec: rec}
+	c := &conv{r: r, rec: rec, dir: t.TempDir()}
 	p := Profile{WSTools: []string{"fs.read", "fs.write", "fs.edit"}}
 	spec := &StartSpec{MCPSession: &MCPSession{Token: "token"}, PermissionLevel: PermissionReadOnly}
 	r.mcpTokens["token"] = &mcpToken{id: rec.ReplyID, env: map[string]string{}, fileWrites: &wsfs.FileWriteSession{Authority: wsfs.AuthorityReadOnly, Root: rec.Root, Scratch: wsfs.ScratchBinding{CacheRoot: r.opts.Config.CacheHome, RootReplyID: "scratchroot", ReplyID: rec.ReplyID}}}

@@ -124,7 +124,7 @@ function attachTitleStrip({
   window, WebContentsView, ipcMain, Menu, platform = process.platform,
   isTitlebarSender = () => false, onMenu, onMinimize, onTraceInput, log, preload = PRELOAD, page = PAGE,
   timers = { setTimeout, clearTimeout }, now = Date.now, unresponsiveMs = UNRESPONSIVE_THRESHOLD_MS,
-  menuBarEffective = nativeMenuBarEffective({ platform, options: windowOptions({ platform }) }), onFallback,
+  menuBarEffective = nativeMenuBarEffective({ platform, options: windowOptions({ platform }) }), onFallback, onLayout,
 } = {}) {
   if (platform !== 'win32' && platform !== 'linux') return null;
   if (!window || !WebContentsView || !ipcMain) throw new TypeError('attachTitleStrip needs window, WebContentsView and ipcMain');
@@ -173,6 +173,11 @@ function attachTitleStrip({
     if (patch) send(STRIP_CHANNELS.STATE, patch);
   };
 
+  // The title row's height may have changed: whatever sits below re-reads topInset.
+  const notifyLayout = () => {
+    if (typeof onLayout === 'function') { try { onLayout(); } catch {} }
+  };
+
   // A hidden child can still contribute a native Windows drag region. Keep
   // the fallback detached until a document needs it, and remove it entirely
   // for unified chrome. The dashboard stays in the window's own webContents.
@@ -187,10 +192,13 @@ function attachTitleStrip({
         attached = false;
       }
     } catch (error) { say(`Could not update the title strip: ${error && error.message ? error.message : error}`); }
-    if (!attached) return;
-    let bounds;
-    try { bounds = window.getContentBounds(); } catch { return; }
-    try { view.setBounds({ x: 0, y: 0, width: Math.max(0, bounds.width), height: STRIP_HEIGHT }); } catch {}
+    if (attached) {
+      try {
+        const bounds = window.getContentBounds();
+        view.setBounds({ x: 0, y: 0, width: Math.max(0, bounds.width), height: STRIP_HEIGHT });
+      } catch {}
+    }
+    notifyLayout();
   }
 
   const titlebarState = () => {
@@ -213,6 +221,7 @@ function attachTitleStrip({
       }); } catch {}
     }
     if (unified) safeSend(dashboardContents(), 'ws:titlebar:state', value);
+    notifyLayout();
     return value;
   }
 
@@ -500,6 +509,15 @@ function attachTitleStrip({
     view,
     state,
     get failedOver() { return failedOver; },
+    // The title row's height in DIP: the fallback strip, or the page's own row.
+    get topInset() {
+      if (disposed) return 0;
+      if (attached) return STRIP_HEIGHT;
+      if (!unified || failedOver) return 0;
+      let zoom = 1;
+      try { zoom = dashboardContents().getZoomFactor() || 1; } catch {}
+      return Math.round(36 * zoom);
+    },
     layout,
     openMenu,
     syncTitlebar,

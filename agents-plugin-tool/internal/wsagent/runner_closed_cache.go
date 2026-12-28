@@ -62,7 +62,7 @@ func (s closedSummary) record() Record {
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
 		CompanionRole: s.companionRole, MiniOwnerReplyID: s.miniOwnerReplyID, HolderID: s.holderID, HostPID: s.hostPID,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, UserMessagePreRouter: st.UserMessagePreRouter, BoardSidecarEnabled: st.WhiteboardSidecar,
-		CurlAccess: st.CurlAccess, CurlSlotGrants: slices.Clone(st.CurlSlotGrants), ComputerUseAccess: st.ComputerUseAccess,
+		CurlSlotGrants: slices.Clone(st.CurlSlotGrants), ComputerUseAccess: st.ComputerUseAccess,
 		ComputerUseRemoteAccess: st.ComputerUseRemoteAccess, ComputerUseRemoteProfile: st.ComputerUseRemoteProfile, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActivityStartedAt: activityStartedAt, ActiveMs: st.ActiveMs, LastTurnStartedAt: st.LastTurnStartedAt,
@@ -513,6 +513,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 func clearTransientQueues(rec *Record) {
 	rec.Mail, rec.Queued, rec.Reports, rec.Steered = nil, nil, nil, nil
 	rec.QuotaContinuation, rec.PendingCompaction, rec.UnansweredInputs = nil, nil, nil
+	rec.PendingRestoreID = ""
 }
 
 func (r *Runner) retireExpiredAtStart(rec Record) bool {

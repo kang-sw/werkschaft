@@ -127,6 +127,7 @@ class BrowserCards {
    * @param {Function} [o.contentOffset] () => { x, y } of the dashboard view in the window (DIP)
    * @param {Function} [o.onRendererIncident] (contents, details) => void on card gone/unresponsive
    * @param {Function} [o.attachLeaveGuard] (contents) => void for each card page (will-prevent-unload)
+   * @param {Function} [o.onChildViewAdded] (view) => void after a card joined the window, above every sibling
    */
   constructor(o = {}) {
     this._window = o.window;
@@ -135,7 +136,8 @@ class BrowserCards {
     this._onTraceInput = o.onTraceInput;
     this._onRendererIncident = typeof o.onRendererIncident === 'function' ? o.onRendererIncident : null;
     this._attachLeaveGuard = typeof o.attachLeaveGuard === 'function' ? o.attachLeaveGuard : null;
-    this._suppressed = false;
+    this._onChildViewAdded = typeof o.onChildViewAdded === 'function' ? o.onChildViewAdded : null;
+    this._suppressedReasons = new Set();
     this._View = o.WebContentsView;
     this._sessionApi = o.session;
     this._emitState = typeof o.emitState === 'function' ? o.emitState : () => {};
@@ -207,10 +209,19 @@ class BrowserCards {
     this._zoom = Number.isFinite(level) && level > 0 ? level : null;
   }
 
-  // Keep the dashboard's desired visibility, placements and idle leases live
-  // while the frozen overlay owns input. Include cards opened during review.
+  get _suppressed() { return this._suppressedReasons.size > 0; }
+
   suppressForCamera(suppress) {
-    this._suppressed = suppress;
+    return this.setSuppressed('camera', !!suppress);
+  }
+
+  // Keep the dashboard's desired visibility, placements and idle leases live
+  // while an overlay (camera review, daemon reload) owns input; cards show
+  // again once no reason is left. Includes cards opened meanwhile. Answers
+  // false when a card could not be hidden.
+  setSuppressed(reason, suppress) {
+    if (suppress) this._suppressedReasons.add(reason);
+    else this._suppressedReasons.delete(reason);
     let hidden = true;
     for (const [, child] of this._pool.entries()) {
       this._applyVisibility(child);
@@ -323,6 +334,7 @@ class BrowserCards {
       // Hidden until the first visibility is applied, so it never flashes.
       if (typeof view.setVisible === 'function') view.setVisible(false);
       this._host().addChildView(view);
+      try { this._onChildViewAdded?.(view); } catch {}
     } catch (e) {
       this._log(`browser: could not create a card: ${e && e.message}`);
       if (child) this._destroy(child);

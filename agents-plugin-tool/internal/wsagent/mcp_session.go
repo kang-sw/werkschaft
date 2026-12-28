@@ -142,7 +142,6 @@ type mcpToken struct {
 	computerUseAccess  bool
 	// computerUseRemoteAccess is the launch's remote desktop-control snapshot.
 	computerUseRemoteAccess bool
-	curlAccess              bool
 	dashboardControlAccess  bool
 	// workflowMode is the lead launch's captured workflow-mode target
 	// for this token's process (markMCPWorkflowMode); "" unpinned.
@@ -929,7 +928,6 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.ConvHistoryAccess = t.convHistoryAccess
 	hello.ComputerUseAccess = t.computerUseAccess
 	hello.ComputerUseRemoteAccess = t.computerUseRemoteAccess
-	hello.CurlAccess = t.curlAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.WorkflowMode = t.workflowMode
 	hello.FileWrites = t.fileWrites

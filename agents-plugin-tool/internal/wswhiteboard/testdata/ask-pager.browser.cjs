@@ -170,7 +170,7 @@ async function checkRailOverlap(browser) {
   await p.evaluate(TOPIC => {
     document.querySelector('#bcol').classList.add('wb-rail');
     document.querySelector(TOPIC + ' > .tophead').insertAdjacentHTML('afterend',
-      '<details class="entry-panel" open><summary>Panel</summary><div class="entry-body" style="height:800px">Body</div></details>');
+      '<div class="entry-panel" data-open><button type="button" class="entry-panel-head" aria-expanded="true">Panel</button><span class="entry-panel-tools"><button type="button" class="pchev" aria-expanded="true"></button></span><div class="entry-body" style="height:800px">Body</div></div>');
   }, TOPIC);
   await scrollDoc(p, 180);
   const hit = () => p.evaluate(() => {

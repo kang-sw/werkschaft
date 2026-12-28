@@ -388,6 +388,10 @@ type conv struct {
 	// set by turnInput in the loop and acknowledged when that send succeeds.
 	passive     passiveInput
 	passiveTook []passiveTake
+	// restartDenialTook marks that the input being built carries the restart
+	// notice (request_approval_recovery.go); loop-owned, settled with
+	// passiveTook.
+	restartDenialTook bool
 	// companionLive is a companion-work Brain's live-context delivery state
 	// (companion_live.go); loop-owned, in memory only.
 	companionLive companionLiveState

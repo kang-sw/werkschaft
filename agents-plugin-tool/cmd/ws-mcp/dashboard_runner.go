@@ -107,6 +107,14 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		}
 		return r
 	}
+	restoreRender := func(backend, key string, cause wsagent.RestoreCause) mcp.HostedRender {
+		r := withConversation(render(backends[backend]), key)
+		r.Log = logw
+		if cause == wsagent.RestoreCompaction {
+			r.CompactionRestoreToken = runner.PendingCompactionRestoreID(key)
+		}
+		return r
+	}
 	var remote wsagent.RemoteMailHooks
 	wakeRefused, undeliverable, released := mcp.AgentWakeRefused(logw), mcp.AgentWakeUndeliverable(logw), mcp.AgentCheckoutReleased(logw)
 	if companion.remote != nil {
@@ -186,7 +194,6 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 				Conversation: rec.ReplyID, ConvHistoryAccess: rec.ConvHistoryAccess,
 				WorkflowMode:           mode,
 				DashboardControlAccess: rec.DashboardControlAccess,
-				CurlAccess:             rec.CurlAccess,
 				ComputerUseAccess:      rec.ComputerUseAccess, ExtChatAccess: rec.ExtChatAccess,
 				// The remote bit only counts with a bound profile (fail closed).
 				ComputerUseRemoteAccess: rec.ComputerUseRemoteAccess && rec.ComputerUseRemoteProfile != "",
@@ -219,13 +226,13 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 			return mcp.ClaudeNativeAutoAllowedTools(opts, backends[backend], key)
 		},
 		WorkerRestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild, allowed []string, permission wsagent.PermissionLevel, workerForwards bool) (string, error) {
-			return renderWorkerRestoreBundle(withConversation(render(backends[backend]), key), dir, key, cause, children, allowed, permission, workerForwards)
+			return renderWorkerRestoreBundle(restoreRender(backend, key, cause), dir, key, cause, children, allowed, permission, workerForwards)
 		},
 		LeadSessionState: func(backend, dir, key string) (wsagent.LeadStartState, error) {
 			return renderHostedLeadStartState(render(backends[backend]), dir, key)
 		},
 		RestoreBundle: func(backend, dir, key string, cause wsagent.RestoreCause, children []wsagent.AgentChild) (string, error) {
-			return renderHostedRestoreBundle(withConversation(render(backends[backend]), key), dir, key, cause, children)
+			return renderHostedRestoreBundle(restoreRender(backend, key, cause), dir, key, cause, children)
 		},
 		PlaybookCommands: hostedPlaybookCommands,
 		ExpandCommand: func(backend, dir, key, name string) (string, error) {

@@ -145,7 +145,7 @@ func openSessionDB(d sessionDirs, exclusive bool) (_ *sessionDB, retErr error) {
 				return nil, err
 			}
 		}
-		if err := upgradeSessionSidecarColumn(ctx, conn); err != nil {
+		if err := upgradeSessionColumns(ctx, conn); err != nil {
 			return nil, err
 		}
 		complete, err = readSessionImportComplete(ctx, conn)
@@ -188,65 +188,77 @@ func (db *sessionDB) invalidateSidecar(key string) {
 	}
 }
 
-// upgradeSessionSidecarColumn adds the nullable board_sidecar column to an
-// existing version-1 database. The read-only fast path avoids taking a write
-// transaction (BEGIN IMMEDIATE via _txlock=immediate) on every open once the
-// column already exists; a missing column is rechecked inside one idempotent
+// sessionAddedColumns lists, in creation order, the nullable columns added to
+// version-1 databases after their first release. Older binaries name their
+// columns explicitly, so an added column is invisible to them and the schema
+// version stays 1.
+var sessionAddedColumns = []struct{ name, alterSQL string }{
+	{"board_sidecar", `ALTER TABLE sessions ADD COLUMN board_sidecar BLOB`},
+	{"prepare_state", `ALTER TABLE sessions ADD COLUMN prepare_state BLOB`},
+}
+
+// upgradeSessionColumns adds any missing sessionAddedColumns to an existing
+// version-1 database. The read-only fast path avoids taking a write
+// transaction (BEGIN IMMEDIATE via _txlock=immediate) on every open once all
+// columns exist; missing columns are rechecked inside one idempotent
 // transaction before ALTER to cover a concurrent v1 upgrade race. The schema
 // version, import cursor and completion marker are left untouched.
-func upgradeSessionSidecarColumn(ctx context.Context, conn *sql.Conn) error {
-	found, err := hasSessionSidecarColumn(ctx, conn)
-	if err != nil {
+func upgradeSessionColumns(ctx context.Context, conn *sql.Conn) error {
+	missing, err := missingSessionColumns(ctx, conn)
+	if err != nil || len(missing) == 0 {
 		return err
-	}
-	if found {
-		return nil
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := ensureSessionSidecarColumn(ctx, tx, tx); err != nil {
+	if err := ensureSessionColumns(ctx, tx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func hasSessionSidecarColumn(ctx context.Context, q sessionDBQuerier) (bool, error) {
+// missingSessionColumns returns the ALTER statements for absent added columns.
+func missingSessionColumns(ctx context.Context, q sessionDBQuerier) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `PRAGMA table_info(sessions)`)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	found := false
+	present := make(map[string]bool)
 	for rows.Next() {
 		var cid, notnull, pk int
 		var name, typ string
 		var dflt sql.NullString
 		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
 			_ = rows.Close()
-			return false, err
+			return nil, err
 		}
-		if name == "board_sidecar" {
-			found = true
-		}
+		present[name] = true
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return false, err
+		return nil, err
 	}
-	return found, nil
+	var missing []string
+	for _, column := range sessionAddedColumns {
+		if !present[column.name] {
+			missing = append(missing, column.alterSQL)
+		}
+	}
+	return missing, nil
 }
 
-func ensureSessionSidecarColumn(ctx context.Context, q sessionDBQuerier, exec sessionDBExecer) error {
-	found, err := hasSessionSidecarColumn(ctx, q)
+func ensureSessionColumns(ctx context.Context, q sessionDBQuerier, exec sessionDBExecer) error {
+	missing, err := missingSessionColumns(ctx, q)
 	if err != nil {
 		return err
 	}
-	if found {
-		return nil
+	for _, alterSQL := range missing {
+		if _, err := exec.ExecContext(ctx, alterSQL); err != nil {
+			return err
+		}
 	}
-	_, err = exec.ExecContext(ctx, `ALTER TABLE sessions ADD COLUMN board_sidecar BLOB`)
-	return err
+	return nil
 }
 
 type sessionDBQuerier interface {
@@ -410,7 +422,7 @@ func initSessionSchema(ctx context.Context, conn *sql.Conn, legacyExists bool) (
 	}
 	var complete bool
 	if kind == sessionSchemaCurrent {
-		if err := ensureSessionSidecarColumn(ctx, tx, tx); err != nil {
+		if err := ensureSessionColumns(ctx, tx, tx); err != nil {
 			return false, err
 		}
 		complete, err = readSessionImportComplete(ctx, tx)

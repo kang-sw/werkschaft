@@ -5,7 +5,7 @@ declare namespace ws {
      * Inspect the resolved configuration path, overrides and read-only tuning-knob catalog. Check config.tune writers, field options, current values, harnesses and allowed/default scopes. Supply session_key to include session overrides and repo scope alongside project, global and builtin values.
      * @returnsGo mcp.configListView
      * @tier 2
-     * @brief Inspect resolved settings and tuning catalog before writing.
+     * @brief Inspect resolved settings and the tuning catalog.
      */
     function list(args: {
       /**

@@ -15,10 +15,10 @@ const [base, shot] = process.argv.slice(2);
     const page = await (await active.elementHandle()).contentFrame();
     const topic = page.locator('section.topic[data-topic="Shots"]');
     await topic.waitFor({ state: 'attached' });
-    await topic.evaluate(t => { t.querySelectorAll('details:not(.panel-versions)').forEach(d => { d.open = true; }); t.scrollIntoView({ block: 'start' }); });
+    await topic.evaluate(t => { t.querySelectorAll('details:not(.panel-versions)').forEach(d => { d.open = true; }); t.querySelectorAll('div.entry-panel').forEach(p => window.wbPanel.setOpen(p, true)); t.scrollIntoView({ block: 'start' }); });
     const frames = {
       body: topic.locator('.tdoc iframe.doc-frame:not(.doc-frame-next)'),
-      panel: topic.locator('details.entry-panel[id="p1"] > .entry-body > iframe.doc-frame:not(.doc-frame-next)')
+      panel: topic.locator('div.entry-panel[id="p1"] > .entry-body > iframe.doc-frame:not(.doc-frame-next)')
     };
     const results = {};
     for (const [name, el] of Object.entries(frames)) {

@@ -108,6 +108,8 @@ func (s *SessionMigrationStores) PublishCloneStores(ctx context.Context, dst wsa
 		return errors.New("clone agenda ownership changed")
 	}
 
+	// The source's prepare_state is not staged: the clone starts in a new
+	// context that holds none of the rules its ledger records as delivered.
 	attachments := wsinbox.AttachmentsDir(inbox)
 	created := false
 	return stage.Install(dst, func(name, path string) error {

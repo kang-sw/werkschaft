@@ -29,7 +29,6 @@ wsdashboard TestCompanionVrmBrowser 261227-research-browser-red-leftovers
 wsdashboard TestCompanionVrmPhase3MotionBrowser 261227-bug-companion-vrm-phase3-browser-locks-503
 wsdashboard TestComposerExecBrowser 261227-research-browser-red-leftovers
 wsdashboard TestDashboardLatencyBrowser 261227-research-browser-red-leftovers
-wsdashboard TestEphemeralAuditBrowser 261227-research-browser-red-leftovers
 wsdashboard TestExecCompletionRowBrowser 261227-bug-expired-exec-notice-keeps-view-output-button
 wsdashboard TestFileCardScrollBrowser 261227-bug-docked-preview-card-stays-scroll-hidden-after-boot
 wsdashboard TestFileCardThreeStateBrowser 261227-research-browser-red-leftovers

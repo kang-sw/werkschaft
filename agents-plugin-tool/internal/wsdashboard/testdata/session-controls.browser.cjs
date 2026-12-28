@@ -20,7 +20,7 @@ const LEVELS = ['read-only', 'workdir-write', 'full'];
 const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true,
-    whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true,
+    whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true,
     user_message_pre_router: true, workflow_mode: true, workflow_prefer_subagent: true,
     // Realistic remote support: os is omitempty, so one profile omits it.
     computer_use_remote_access: true,
@@ -199,11 +199,8 @@ async function workflowCase(frame, S, tap, holdMode) {
             delete S.state.computer_use_remote_profile;
           }
         }
-        for (const key of ['whiteboard_sidecar', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_access']) {
-          if (key in body) {
-            if (key === 'curl_access' && !body[key]) delete S.state.curl_access;
-            else S.state[key] = body[key];
-          }
+        for (const key of ['whiteboard_sidecar', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'curl_slot_grants']) {
+          if (key in body) S.state[key] = body[key];
         }
         return route.fulfill({ json: S.state });
       }
@@ -788,13 +785,17 @@ async function workflowCase(frame, S, tap, holdMode) {
     await waitChecked(frame, 'composer', 'computerUse', true);
     await waitChecked(page, 'rail', 'computerUse', true);
 
+    assert.equal(await rail.locator('[data-control="curlAccess"]').count(), 0);
+    const expandSlots = rail.locator('.d-sc-curl-expand');
+    await expandSlots.click();
     const curlResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings');
-    await rail.locator('[data-control="curlAccess"]').click();
-    assert.deepEqual((await curlResp).request().postDataJSON(), { curl_access: true });
-    await waitChecked(frame, 'composer', 'curlAccess', true);
-    await waitChecked(page, 'rail', 'curlAccess', true);
-    assert.equal(await composer.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
-    assert.equal(await rail.locator('[data-restart="curlAccess"]').count(), 0, 'curlAccess toggles live without restart');
+    await rail.locator('[data-curl-slot="immutable-0"]:enabled').click();
+    assert.deepEqual((await curlResp).request().postDataJSON(), { curl_slot_grants: ['immutable-0'] });
+    for (const surface of [composer, rail]) {
+      await surface.locator('[data-curl-slot="immutable-0"][aria-checked="true"]:enabled').waitFor({ state: 'attached' });
+      assert.equal(await surface.locator('[data-restart="curlSlotGrants"]').count(), 0);
+    }
+    await expandSlots.click();
     await checkCurlEscape(rail);
 
     const hireResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/hiring');
@@ -1149,7 +1150,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     await assertHiddenHonored(composer, 'composer short narrow');
     await assertPanelUnobstructed(composer, 'composer short narrow');
     const shortScroll = await composer.evaluate(el => {
-      const curlRow = el.querySelector('[data-control="curlAccess"]');
+      const curlRow = el.querySelector('.d-sc-curl');
       const hireRow = el.querySelector('[data-control="hiring"]');
       el.scrollTop = el.scrollHeight;
       const afterScrollTop = el.scrollTop;
@@ -1170,7 +1171,7 @@ async function workflowCase(frame, S, tap, holdMode) {
     });
     assert.ok(shortScroll.scrollHeight > shortScroll.clientHeight, `composer short narrow must scroll (${shortScroll.scrollHeight} <= ${shortScroll.clientHeight})`);
     assert.ok(shortScroll.afterScrollTop > 0, 'composer short narrow must scroll vertically');
-    assert.ok(shortScroll.curlHeight > 0, 'curlAccess stays rendered inside scrollable panel');
+    assert.ok(shortScroll.curlHeight > 0, 'the slot picker stays rendered inside scrollable panel');
     assert.ok(shortScroll.hireTop >= shortScroll.boxTop - 1 && shortScroll.hireBottom <= shortScroll.boxBottom + 1,
       `scrolling composer short narrow must bring hiring into view ${JSON.stringify(shortScroll)}`);
     // A wider narrow viewport puts the real footer above 360px; the count returns with positive geometry.
@@ -1387,7 +1388,6 @@ async function workflowCase(frame, S, tap, holdMode) {
     }, sentinel);
     assert.deepEqual(posts.slice(postsBeforeDraftClick), [sentinel], 'a draft change posts no live setting');
     const draft = modal.locator('[data-surface="new"]');
-    await draft.locator('[data-control="curlAccess"]:enabled').click();
     await checkCurlEscape(draft);
     await page.keyboard.press('Escape');
     await modal.waitFor({ state: 'hidden' });

@@ -188,7 +188,7 @@
   }
   function virtualCaptureOpen(s) {
     if (!s || !s.querySelectorAll) return [];
-    // A paired reply card is a div.entry-panel; the board's disclosure helper reads it.
+    // A panel is a div.entry-panel; the board's disclosure helper reads it.
     var h = s.querySelector(":scope > .tophead"), out = [], ls = s.querySelectorAll("details, div.entry-panel[data-key]");
     for (var i = 0; i < ls.length; i++) {
       var d = ls[i];

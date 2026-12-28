@@ -4,3 +4,16 @@ export { wmoToWeatherState, defaultDailySeed, SKY_ARCHETYPES, CONCRETE_ARCHETYPE
 export { createGroundRegistry, defaultGroundRegistry } from './scenery/ground-registry.ts';
 export type { GroundRegistry, AsyncGroundAdapterFactory } from './scenery/ground-registry.ts';
 export type * from './scenery/types.ts';
+export { startPlaceSearch } from './scenery/earth/client.ts';
+export type { PlaceSearch } from './scenery/earth/client.ts';
+export type { PlaceMessage } from './scenery/earth/search.ts';
+export { loadClimate } from './scenery/earth/climate-table.ts';
+export { seasonOf } from './scenery/earth/season.ts';
+export type { Climate, ClimateResult, ClimateTable } from './scenery/earth/climate.ts';
+export type { Season } from './scenery/earth/season.ts';
+export { climateOfPlace, coverAt } from './scenery/earth/climate-cover.ts';
+export type { Cover, Ground, LandColours, PlaceClimate, Surface } from './scenery/earth/climate-cover.ts';
+export type { Plants, Stands } from './scenery/earth/climate-plants.ts';
+export type { Water } from './scenery/earth/climate-water.ts';
+export type { Answer, Site } from './scenery/earth/cover.ts';
+export type { Palette } from './scenery/earth/climate-palette.ts';

@@ -31,6 +31,8 @@ type HTTPAuth struct {
 	network  curlNetwork
 	now      func() time.Time
 	tokens   httpAuthTokens
+	// delegation holds the owner's per-slot setting (http_auth_delegation.go).
+	delegation httpAuthDelegation
 }
 
 // httpAuthStore is the subset of *wshttpauth.Store the service reads; tests
@@ -101,6 +103,11 @@ var (
 	errHTTPAuthChanged     = errors.New("HTTP auth slot changed or was removed during the request; retry")
 	errHTTPAuthUnsafePath  = errors.New("HTTP auth managed hosts refuse paths with dot segments, empty segments, or encoded separators")
 	errHTTPAuthDowngrade   = errors.New("HTTP auth managed hosts require https unless the slot opts in to plaintext http")
+	// errHTTPAuthLeadOnly names no slot, so a refused session learns nothing
+	// about which slots exist or match.
+	errHTTPAuthLeadOnly = errors.New("stored HTTP auth credentials are available only to a top-level lead session; ask the lead to send this request")
+	// errHTTPAuthRerouted ends an unmanaged request whose target a slot now governs.
+	errHTTPAuthRerouted = errors.New("HTTP target became governed by an HTTP auth slot during the request; it was not rerouted")
 )
 
 // httpAuthLabel names a slot in errors: its name and immutable ID only.
@@ -151,19 +158,49 @@ func sessionUsable(granted func(string) bool) func(wshttpauth.Slot) bool {
 
 func trustedUsable(wshttpauth.Slot) bool { return true }
 
+func noneUsable(wshttpauth.Slot) bool { return false }
+
 // resolveSession is the ws/curl resolver. It returns the (alias-canonical)
 // request URL and the pinned slot, or a nil target when no slot governs u.
 // Slot usability, the requested selector, and every later re-check read the
-// session's live state; session.Authorize is re-run at every pin check.
+// session's live state; session.Authorize is re-run at every pin check. A
+// session without live managed access is refused every slot, default-shared
+// and linked ones included, whatever its grants say, unless it can ask for an
+// approval: then the pin stays unusable until one is consumed.
 func (a *HTTPAuth) resolveSession(u *url.URL, requested string, session CurlSession) (*url.URL, *httpAuthTarget, error) {
+	if !session.managedAllowed() {
+		if session.RequestApproval != nil {
+			return a.resolveApproval(u, requested, session)
+		}
+		if requested != "" {
+			// Refused before any lookup: the reply cannot confirm the selector.
+			return nil, nil, errHTTPAuthLeadOnly
+		}
+		out, err := a.resolveUnmanaged(u, errHTTPAuthLeadOnly)
+		return out, nil, err
+	}
 	out, t, err := a.resolve(u, requested, sessionUsable(session.Granted))
 	if t != nil {
-		t.live, t.granted, t.session = session.Authorize, session.Granted, true
+		t.live, t.granted, t.managed, t.session = session.Authorize, session.Granted, session.managedAllowed, true
 		if t.live == nil {
 			return nil, nil, errors.New("HTTP session authorization is unavailable")
 		}
 	}
 	return out, t, err
+}
+
+// resolveUnmanaged returns u only while no slot governs it. Refusals that
+// could describe a slot collapse into refusal.
+func (a *HTTPAuth) resolveUnmanaged(u *url.URL, refusal error) (*url.URL, error) {
+	out, t, err := a.resolve(u, "", noneUsable)
+	switch {
+	case err == nil && t == nil:
+		return out, nil
+	case errors.Is(err, errHTTPAuthUnavailable), errors.Is(err, errCurlTarget),
+		errors.Is(err, errHTTPAuthUnsafePath), errors.Is(err, errHTTPAuthDowngrade):
+		return nil, err
+	}
+	return nil, refusal
 }
 
 // resolve picks the slot governing u. Rules, all failing closed:
@@ -318,7 +355,8 @@ func httpAuthSameBinding(a, b wshttpauth.Slot) bool {
 }
 
 // httpAuthTarget is one request's pinned slot. Every authorize call re-reads
-// the store and, for a session, the live session gate and grant list.
+// the store and, for a session, live managed access, the session gate, and the
+// grant list.
 type httpAuthTarget struct {
 	a    *HTTPAuth
 	slot wshttpauth.Slot
@@ -327,6 +365,9 @@ type httpAuthTarget struct {
 	session bool
 	live    func() error
 	granted func(string) bool
+	managed func() bool
+	// approval replaces granted and managed for a session that had to ask.
+	approval *httpAuthApproval
 }
 
 // Slot returns the pinned slot's metadata (no secret).
@@ -343,7 +384,14 @@ func (t *httpAuthTarget) authorize() error { return t.check(false) }
 // check is authorize; advanced admits a newer generation with the same
 // binding (only before a rotatable token is read, see Credential).
 func (t *httpAuthTarget) check(advanced bool) error {
+	if t.approval != nil {
+		return t.checkApproved(advanced)
+	}
 	if t.session {
+		// Before the linked slot's early return: no slot is exempt.
+		if t.managed == nil || !t.managed() {
+			return errHTTPAuthLeadOnly
+		}
 		if t.live == nil || t.live() != nil {
 			return errors.New("HTTP access is no longer authorized")
 		}
@@ -351,18 +399,27 @@ func (t *httpAuthTarget) check(advanced bool) error {
 	if t.slot.ID == wshttpauth.LinkedOpenRouterID {
 		return nil
 	}
-	if !t.a.store.Grantable(t.slot.ID) {
-		return errHTTPAuthChanged
-	}
-	slot, _, gen, err := t.a.store.Lookup(t.slot.ID)
-	pinned := t.gen.Load()
-	if err != nil || !httpAuthSameBinding(slot, t.slot) || gen < pinned || (gen != pinned && !advanced) {
-		return errHTTPAuthChanged
+	slot, err := t.checkStored(advanced)
+	if err != nil {
+		return err
 	}
 	if t.session && !sessionUsable(t.granted)(slot) {
 		return httpAuthNotGranted([]wshttpauth.Slot{slot})
 	}
 	return nil
+}
+
+// checkStored compares the pin with the stored slot, which it returns.
+func (t *httpAuthTarget) checkStored(advanced bool) (wshttpauth.Slot, error) {
+	if !t.a.store.Grantable(t.slot.ID) {
+		return wshttpauth.Slot{}, errHTTPAuthChanged
+	}
+	slot, _, gen, err := t.a.store.Lookup(t.slot.ID)
+	pinned := t.gen.Load()
+	if err != nil || !httpAuthSameBinding(slot, t.slot) || gen < pinned || (gen != pinned && !advanced) {
+		return wshttpauth.Slot{}, errHTTPAuthChanged
+	}
+	return slot, nil
 }
 
 // CheckCaller refuses a caller header (any casing) or query parameter (any

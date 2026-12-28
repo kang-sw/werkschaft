@@ -248,7 +248,7 @@ func TestPanelVersionsKeepWriteOrderAndLinks(t *testing.T) {
 	wantAll(t, out, "PLAN-V1", "PLAN-V2", "PLAN-V3", "OTHER-V1",
 		`<article class="wb-entry panel historical" id="`+v1+`"`,
 		// The question it leads cannot reopen an earlier version.
-		`data-key="entry:`+v1+`:history"><summary>`,
+		`data-key="entry:`+v1+`:history"><button type="button" class="entry-panel-head" aria-expanded="false"`,
 		`<span class="pfname" title="Panel name">plan</span><span class="pfver old" title="Version 1 of 3">v1/3</span>`,
 		`<a class="pfnewer" href="#`+v3+`" title="Go to the newer version">→ v3 · 09:20</a><a class="mref pfexact" href="#`+v1+`" title="Link to this version (fixed)">#`+v1+`</a>`,
 		`Earlier version v1 · 09:00. <a href="#`+v3+`">Latest is v3 · 09:20 ↓</a></div>`,
@@ -272,7 +272,7 @@ func TestPanelRepostChangesHistoricalDisclosureKey(t *testing.T) {
 	wantAll(t, before, `data-key="entry:e3" id="p1"`)
 	st.Topics[0].Entries = append(st.Topics[0].Entries, Entry{ID: "e9", Kind: EntryPanel, PanelID: "p1", Recap: "new version", Text: "replacement", At: testNow.Format(time.RFC3339)})
 	after := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "r"}))
-	wantAll(t, after, `data-key="entry:e3:history"><summary`, `data-key="entry:e9" id="p1" open>`)
+	wantAll(t, after, `data-key="entry:e3:history"><button type="button" class="entry-panel-head" aria-expanded="false"`, `data-key="entry:e9" id="p1" data-open>`)
 	wantNone(t, after, `data-key="entry:e3"`)
 }
 
@@ -359,7 +359,7 @@ func TestStreamRenderMetadataChronologyAndSandbox(t *testing.T) {
 		}
 		previous = index
 	}
-	wantAll(t, board, `data-entry="e1" data-kind="system" data-entry-item="17"`, `<span class="lbl">2 events · `, `data-key="entry:e3:history"><summary`, `data-key="entry:e9" id="p1" open>`, `<span class="pfver old" title="Version 1 of 2">v1/2</span>`, `data-doc="entry:e3" data-doc-key="entry:e3" data-topic="t" data-entry="e3"`, `data-doc="topic:t/e3" data-doc-key="topic:t/e3" data-topic="t/e3"`)
+	wantAll(t, board, `data-entry="e1" data-kind="system" data-entry-item="17"`, `<span class="lbl">2 events · `, `data-key="entry:e3:history"><button type="button" class="entry-panel-head" aria-expanded="false"`, `data-key="entry:e9" id="p1" data-open>`, `<span class="pfver old" title="Version 1 of 2">v1/2</span>`, `data-doc="entry:e3" data-doc-key="entry:e3" data-topic="t" data-entry="e3"`, `data-doc="topic:t/e3" data-doc-key="topic:t/e3" data-topic="t/e3"`)
 	if strings.Count(board, `id="p1"`) != 1 || strings.Contains(board, `data-id="17"`) {
 		t.Fatal("panel target duplicated or event attribution became an answer control")
 	}

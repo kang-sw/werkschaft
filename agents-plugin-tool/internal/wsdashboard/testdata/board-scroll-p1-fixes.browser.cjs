@@ -448,7 +448,7 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
       const grip = cardIn.querySelector(':scope > .bc-grip');
       const body = cardIn.querySelector(':scope > .bc-body');
       const usable = parseFloat(bcol.style.getPropertyValue('--board-usable'));
-      const ep = document.createElement('details');
+      const ep = document.createElement('div');
       ep.className = 'entry-panel';
       ep.setAttribute('data-max', '');
       t4.appendChild(ep);

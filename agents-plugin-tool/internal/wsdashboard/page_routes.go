@@ -358,6 +358,14 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	switch rest {
+	case sceneryClimateTableName:
+		serveSceneryClimateTable(w, r)
+		return
+	case sceneryClimateNoticeName:
+		serveSceneryClimateNotice(w, r)
+		return
+	}
 	if strings.HasPrefix(rest, "board-audit-") {
 		if name, data := boardAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
@@ -408,6 +416,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "preview-region-capture-") {
 		if name, data := previewRegionAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "tasks-panel-") {
+		if name, data, err := tasksPanelAssetFor(wsdevassets.Current()); err == nil && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

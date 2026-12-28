@@ -416,10 +416,14 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		// reads also stay hidden because this worker is not a board explorer.
 		// transcript.* needs a conversation-bound connection and the
 		// daemon's transcript host; this launcher connection has neither.
+		// The curl tools need a live writable conversation; this worker is
+		// read-only and unbound.
 		// The deprecated batch tools stay callable but are hidden from
-		// discovery through 0.55.x.
+		// discovery through 0.55.x. prepare stays hidden while
+		// prepare.mode defaults to off.
 		for _, canonical := range wsagent.AgentWSTools {
 			if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "code.symbols" || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
+				canonical == "prepare" || canonical == "curl" || strings.HasPrefix(canonical, "curl.") ||
 				canonical == wsagent.AgentSpawnBatchTool || canonical == wsagent.AgentCollectionReleaseTool {
 				continue
 			}
@@ -466,13 +470,14 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 		return
 	}
 
-	for _, hidden := range []string{"whiteboard.read_referenced", "whiteboard_read_referenced", "whiteboard.explore", "whiteboard_explore", "transcript.search", "transcript_search", "transcript.read", "transcript_read"} {
+	for _, hidden := range []string{"prepare", "whiteboard.read_referenced", "whiteboard_read_referenced", "whiteboard.explore", "whiteboard_explore", "transcript.search", "transcript_search", "transcript.read", "transcript_read", "curl", "curl.result", "curl_result", "curl.list", "curl_list", "curl.stop", "curl_stop"} {
 		if _, listed := byName[hidden]; listed {
-			t.Fatalf("%s non-explorer worker without a transcript host listed %s", backend, hidden)
+			t.Fatalf("%s read-only, unbound, non-explorer worker listed %s", backend, hidden)
 		}
 	}
 	for _, canonical := range wsagent.AgentWSTools {
 		if strings.HasPrefix(canonical, "exec.") || strings.HasPrefix(canonical, "fs.") || canonical == "code.symbols" || strings.HasPrefix(canonical, "transcript.") || canonical == "whiteboard.read_referenced" ||
+			canonical == "prepare" || canonical == "curl" || strings.HasPrefix(canonical, "curl.") ||
 			canonical == wsagent.AgentSpawnBatchTool || canonical == wsagent.AgentCollectionReleaseTool {
 			continue
 		}

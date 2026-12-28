@@ -109,16 +109,6 @@ section.topic[data-topic] > .wb-treply { content-visibility: visible; contain: l
    Mobile retains its original insets; only wide sheets use the captured span. */
 .sheet-width { flex: none; }
 .sheet-width[hidden] { display: none !important; }
-details.entry-panel:not(.msg):not([data-max]) > summary:has(> .d-max) { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto; }
-details.entry-panel:not(.msg):not([data-max]) > summary > .d-max { grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel:not(.msg):not([data-max]) > summary:has(> .ppin):has(> .d-max) { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto auto; }
-details.entry-panel:not(.msg):not([data-max]) > summary > .ppin { display: inline-grid; grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel:not(.msg):not([data-max]) > summary:has(> .ppin) > .d-max { grid-column: 4; }
-details.entry-panel[data-max] > summary { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto; }
-details.entry-panel[data-max] > summary > .d-min { grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel[data-max] > summary:has(> .sheet-width:not([hidden])) { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto; }
-details.entry-panel[data-max] > summary > .sheet-width { grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel[data-max] > summary:has(> .sheet-width:not([hidden])) > .d-min { grid-column: 4; grid-row: 1; }
 .d-zoom-grp { display: inline-flex; align-items: center; gap: 1px; flex: none; }
 .d-zoom-btn { width: 22px; height: 22px; }
 .d-zoom-btn:disabled { opacity: .3; cursor: default; background: transparent; }
@@ -129,21 +119,6 @@ details.entry-panel[data-max] > summary:has(> .sheet-width:not([hidden])) > .d-m
 .d-zoom-grp[data-zoom-custom] .d-zoom-pct { color: var(--wb-fg); }
 .bc-acts > .d-zoom-grp .d-zoom-btn { width: 24px; height: 24px; }
 .bc-acts > .d-zoom-grp .d-zoom-pct { height: 24px; }
-details.entry-panel:not([open]):not([data-max]) > summary > .d-zoom-grp { display: none; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl]:not([data-zoom-pin]) > summary { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto auto; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl] > summary > .d-zoom-grp { grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl]:not([data-zoom-pin]) > summary > .d-max { grid-column: 4; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl][data-zoom-pin] > summary { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto auto auto; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl][data-zoom-pin] > summary > .ppin { grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl][data-zoom-pin] > summary > .d-zoom-grp { grid-column: 4; grid-row: 1; height: 22px; }
-details.entry-panel[open]:not(.msg):not([data-max])[data-zoom-ctrl][data-zoom-pin] > summary > .d-max { grid-column: 5; grid-row: 1; height: 22px; }
-details.entry-panel[data-max][data-zoom-ctrl] > summary { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto; }
-details.entry-panel[data-max][data-zoom-ctrl] > summary > .d-zoom-grp { display: inline-flex; grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel[data-max][data-zoom-ctrl] > summary > .d-min { grid-column: 4; grid-row: 1; }
-details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary { grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto auto auto; }
-details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .d-zoom-grp { display: inline-flex; grid-column: 3; grid-row: 1; height: 22px; }
-details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .sheet-width { grid-column: 4; grid-row: 1; height: 22px; }
-details.entry-panel[data-max][data-zoom-ctrl][data-has-sheet-width] > summary > .d-min { grid-column: 5; grid-row: 1; }
 .mockup-wrap[data-zoom] > iframe.doc-frame { width: 100%; height: 100%; zoom: var(--wb-zoom, 1); }
 /* A document frame never measured yet (no kept height) reserves a band in a
    shown panel, so the per-frame near gate (dashboard-frames.js frameOwnNear)
@@ -154,45 +129,38 @@ section.topic div.doc-frame[data-srcdoc]:not([style*="height"]) { min-height: va
 /* Maximized board topics and panels. */
 .tbar :is(.d-max, .d-min) { color: inherit; opacity: .45; }
 .tbar:hover :is(.d-max, .d-min), .tbar :is(.d-max, .d-min):focus-visible { opacity: .9; }
-.tbar > .wb-tbar-actions > .d-min, summary > .d-min { display: none; }
-section.topic[data-max], details.entry-panel[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: auto; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); }
+.tbar > .wb-tbar-actions > .d-min { display: none; }
+section.topic[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: auto; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); }
 section.topic[data-max] { background: var(--wb-card); }
-details.entry-panel[data-max] { background: var(--wb-bg); }
-section.topic[data-max] > .tophead, details.entry-panel[data-max] > summary { position: sticky; top: 0; z-index: 2; }
+section.topic[data-max] > .tophead { position: sticky; top: 0; z-index: 2; }
 section.topic.quiet[data-max] > .tophead > .tbar { border-top-left-radius: 0; border-top-right-radius: 0; }
-details.entry-panel[data-max] > summary { background: var(--wb-bg); cursor: default; }
-section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-max, section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .tpin, details.entry-panel[data-max] > summary > .d-max, details.entry-panel[data-max] > summary > .ppin { display: none; }
-section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-min, details.entry-panel[data-max] > summary > .d-min { display: inline-grid; }
-details.entry-panel[open][data-max] { display: flex; flex-direction: column; overflow: hidden; }
-details.entry-panel[open][data-max]::details-content { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-details.entry-panel[open][data-max] > summary { flex: 0 0 auto; }
-details.entry-panel[open][data-max] > :not(summary):not(.doc-body) { flex: 0 0 auto; }
-details.entry-panel[open][data-max] > .doc-body { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; border-left: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; overflow: hidden; }
-details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
-@media (max-width: 640px) { section.topic[data-max], details.entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
-/* Paired reply cards (div.entry-panel): the same panel actions sit in the
-   flex tools beside the header button, decorated in the same order (pin and
-   zoom before d-max). The same sheet holds the whole card: header row, the
-   reply band, notes, then the body filling the rest. */
-.wb-paired-b > .entry-panel > .entry-panel-tools > .d-max { display: inline-grid; height: 22px; }
-.wb-paired-b > .entry-panel:not(.msg) > .entry-panel-tools > .ppin { display: inline-grid; height: 22px; }
-.wb-paired-b > .entry-panel:not([data-max]) > .entry-panel-tools > .d-min { display: none; }
-.wb-paired-b > .entry-panel:not([data-open]):not([data-max]) > .entry-panel-tools > .d-zoom-grp { display: none; }
-.wb-paired-b > .entry-panel[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: hidden; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); background: var(--wb-bg); grid-template-rows: auto auto auto auto auto minmax(0, 1fr) auto; }
-.wb-paired-b > .entry-panel[data-max] > .entry-panel-head { cursor: default; }
-.wb-paired-b:not(.historical) > .entry-panel[data-max]:not(.msg):has(> .entry-panel-head:hover) > :is(.entry-panel-head, .entry-panel-tools, [data-panel-note-slot]) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
-.wb-paired-b > .entry-panel[data-max] > .entry-panel-head > .pchev, .wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > :is(.d-max, .ppin) { display: none; }
-.wb-paired-b > .entry-panel[data-max] > .entry-panel-tools { padding-right: 8px; }
-.wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > .d-min { display: inline-grid; height: 22px; }
-.wb-paired-b > .entry-panel[data-max] > .entry-panel-tools > .d-zoom-grp { display: inline-flex; }
-.wb-paired-b > .entry-panel[data-max] > [data-panel-note-slot] { grid-row: 2; }
-.wb-paired-b > .entry-panel[data-max] > .wb-pair-reply { grid-row: 3; }
-.wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body { grid-row: 6; min-height: 0; margin: 0; padding: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; overflow: hidden; }
-.wb-paired-b > .entry-panel[data-max] > .entry-body.doc-body[hidden] { display: none; }
-.wb-paired-b > .entry-panel[data-max] > .entry-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
-.wb-paired-b > .entry-panel[data-max] > .entry-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }
-.wb-paired-b > .entry-panel[data-max] > .pfprev { grid-row: 7; }
-@media (max-width: 640px) { .wb-paired-b > .entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
+section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-max, section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .tpin { display: none; }
+section.topic[data-max] > .tophead > .tbar > .wb-tbar-actions > .d-min { display: inline-grid; }
+@media (max-width: 640px) { section.topic[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
+/* Panel actions sit in the flex tools beside the header button (pin and zoom
+   before d-max). The maximized sheet holds the whole panel in rows: header,
+   note slot, a paired card's reply band, two spare rows for notes or the find
+   bar, the body filling the rest, then earlier versions. */
+.entry-panel > .entry-panel-tools > .d-max { display: inline-grid; height: 22px; }
+.entry-panel:not(.msg) > .entry-panel-tools > .ppin { display: inline-grid; height: 22px; }
+.entry-panel:not([data-max]) > .entry-panel-tools > .d-min { display: none; }
+.entry-panel:not([data-open]):not([data-max]) > .entry-panel-tools > .d-zoom-grp { display: none; }
+.entry-panel[data-max] { position: fixed; z-index: var(--z-modal, 70); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: hidden; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); background: var(--wb-bg); grid-template-rows: auto auto auto auto auto minmax(0, 1fr) auto; }
+:not(.historical) > .entry-panel[data-max]:not(.msg) > :is(.entry-panel-head:hover, .entry-panel-head:hover ~ :is(.entry-panel-tools, [data-panel-note-slot])) { background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.entry-panel[data-max] > .entry-panel-tools > :is(.d-max, .ppin) { display: none; }
+.entry-panel[data-max] > .entry-panel-tools > .d-min { display: inline-grid; height: 22px; }
+.entry-panel[data-max] > .entry-panel-tools > .d-zoom-grp { display: inline-flex; }
+.entry-panel[data-max] > .entry-panel-tools > .sheet-width { height: 22px; }
+.entry-panel[data-max] > [data-panel-note-slot] { grid-row: 2; }
+.entry-panel[data-max] > .wb-pair-reply { grid-row: 3; }
+.entry-panel[data-max] > .entry-body.doc-body { grid-row: 6; min-height: 0; margin: 0; padding: 0; border-radius: 0; background: transparent; display: flex; flex-direction: column; overflow: hidden; }
+/* A framed document scrolls inside its frame; plain prose scrolls here. */
+.entry-panel[data-max] > .entry-body.doc-body:not(.framed) { display: block; padding: 10px 14px 12px; overflow: auto; }
+.entry-panel[data-max] > .entry-body.doc-body[hidden] { display: none; }
+.entry-panel[data-max] > .entry-body > .mockup-wrap { flex: 1 1 0; height: 100%; min-height: 0; max-height: none; resize: none; border: 0; border-radius: 0; }
+.entry-panel[data-max] > .entry-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }
+.entry-panel[data-max] > .pfprev { grid-row: 7; }
+@media (max-width: 640px) { .entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 @media (prefers-reduced-motion: reduce) { .bcard.flash .bc-in { animation: none; } .bc-grip::after { transition: none; } }
 
 /* Overview translucent overlay & Quick Look styles live in dashboard-overview.css. */

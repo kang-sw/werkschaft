@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,18 @@ func TestPreviewTrackBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := startGalleryFixture(t, func(o *DaemonOptions) { o.Config, _ = workflowModeTestBackend(t) })
+	// All 35 scenarios share this daemon, and every page load sends one benign
+	// "ResizeObserver loop" report, which together exceed the 30/min
+	// /api/frontend-errors limit. Put each admission in a fresh window; the
+	// production limiter stays tested in frontend_error_route_test.go.
+	if f.d == nil {
+		t.Fatal("gallery fixture has no daemon")
+	}
+	baseTime := time.Now()
+	var tick atomic.Int64
+	f.d.frontendErrors.now = func() time.Time {
+		return baseTime.Add(time.Duration(tick.Add(1)) * (frontendErrorWindow + time.Second))
+	}
 	addLivePeer(t, f)
 	// The peer must stay live, with its conversation gallery, for the whole
 	// suite: a stale one is a page of another kind, which no swap reaches.

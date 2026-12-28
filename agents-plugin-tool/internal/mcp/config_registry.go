@@ -334,7 +334,7 @@ var prepareModeKey = declaredConfigKey{
 	Key:          wsconfig.ItemPrepareMode,
 	Type:         declaredTypeEnum,
 	Enum:         []string{"off", "shadow", "enforce"},
-	Description:  "How the prepare step runs: off (builtin) disables it, shadow runs it without applying its result, enforce applies its result. Session, project, or global scope; never the committed repo file. Defaults to project scope.",
+	Description:  "How the prepare step runs: off (builtin) disables it, shadow runs it without restricting any tool. Session, project, or global scope; never the committed repo file. Defaults to project scope.",
 	DefaultScope: wsconfig.ScopeProject,
 	Default:      "off",
 	DefaultValue: "off",

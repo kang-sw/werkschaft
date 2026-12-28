@@ -5,8 +5,8 @@
 // frontend/src/http-auth-requests-model.ts): restart recovery without a
 // toast, arrival toasts, badge counts, untrusted reason rendering, mutation
 // warnings, trusted-only Review/Reject, the reject nonce sequence with
-// pending and failure states, refresh triggers, and turning off on an older
-// daemon. Each test builds its own fake DOM, fetch router, and timer queue.
+// pending and failure states, refresh triggers, turning off on an older
+// daemon, and the separate single-use curl approval queue. Each test builds its own fake DOM, fetch router, and timer queue.
 'use strict';
 
 const test = require('node:test');
@@ -42,11 +42,13 @@ function harness(routes, extra) {
   top.appendChild(hire);
   const calls = [];
   const gates = [];
+  const inits = [];
   const fetch = async (url, init) => {
     const method = (init && init.method) || 'GET';
     const p = url.replace(/^\/api\/http-auth/, '');
     const body = init && init.body ? JSON.parse(init.body) : undefined;
     calls.push({ method, path: p, body });
+    inits.push(init || {});
     const handler = routes[method + ' ' + p];
     assert.ok(handler, 'unexpected request ' + method + ' ' + p);
     let r = typeof handler === 'function' ? handler(body) : Array.isArray(handler) ? handler.shift() : handler;
@@ -55,7 +57,7 @@ function harness(routes, extra) {
     const status = r.status || 200;
     return { ok: status < 300, status, json: async () => r.data };
   };
-  const { tr } = makeTr(EN);
+  const { tr } = makeTr((extra && extra.table) || EN);
   const opened = [];
   const timers = new Map();
   let nextTimer = 1;
@@ -80,7 +82,7 @@ function harness(routes, extra) {
   const count = (method, p) => calls.filter((c) => c.method === method && c.path === p).length;
   const intervals = () => [...timers.values()].filter((t) => t.kind === 'interval');
   const timeouts = () => [...timers.values()].filter((t) => t.kind === 'timeout');
-  return { clock, doc, win, ctrl, calls, gates, opened, timers, q, count, intervals, timeouts };
+  return { clock, doc, win, ctrl, calls, inits, gates, opened, timers, q, count, intervals, timeouts };
 }
 
 const click = (node, trusted = true) => {
@@ -356,5 +358,373 @@ test('non-local viewer without data-sysopen skips auto-start, start, load, liste
       assert.deepEqual(fetched, []);
       assert.deepEqual(timers, []);
     }
+  }
+});
+
+// --- single-use curl approvals ----------------------------------------------
+
+function approval(id, extra, facts) {
+  return Object.assign({
+    approval_id: id, requester: 'sub-' + id, label: 'child ' + id, kind: 'curl', scope: 's-1', digest: 'digest-' + id,
+    facts: Object.assign({
+      slot_id: 's-1', slot_name: 'ci', generation: 3, method: 'GET', target: 'https://api.example.com/a',
+      has_query: false, has_headers: false, body_bytes: 0, file_bytes: 0,
+    }, facts || {}),
+  }, extra || {});
+}
+
+// A mutable daemon queue: tests change what the next GET returns.
+function queue(approvals, requests) {
+  const state = { approvals, requests: requests || [] };
+  state.get = () => ({ data: { requests: state.requests.slice(), approvals: state.approvals.slice() } });
+  return state;
+}
+
+const approvalIDs = (h) => h.doc.body.querySelectorAll('.d-hq-approval').map((c) => c.getAttribute('data-approval-id'));
+const article = (h, id) => h.q('.d-hq-approval[data-approval-id="' + id + '"]');
+const action = (h, verb, id) => h.q('[data-hq-key="' + verb + ':' + id + '"]');
+const posts = (h) => h.calls.filter((c) => c.method === 'POST');
+// openQueue also reloads; wait for that read before changing the daemon queue.
+async function openSettled(h) {
+  const before = h.count('GET', '/requests');
+  h.ctrl.openQueue();
+  await waitUntil('queue reload settled', () => h.count('GET', '/requests') === before + 1 && !h.ctrl.state.loading);
+}
+// Everything a reader or a DOM scraper can see, including attribute values.
+const exposed = (h) => all(h.doc.body).map((n) => n.textContent + ' ' + Object.values(n.attrs).join(' ')).join('\n');
+
+test('approvals queue apart from proposals, survive polls, and leave when withdrawn', async () => {
+  const daemon = queue([approval('same')], [req('same')]);
+  const h = harness({ 'GET /requests': daemon.get });
+  await h.ctrl.start();
+  assert.equal(h.q('.d-hq-toast'), null, 'the first load never toasts');
+  assert.equal(h.q('#d-hq-badge').textContent, EN['js.http_auth.approval.badge'].replace('{0}', '2'));
+  await openSettled(h);
+  assert.deepEqual(approvalIDs(h), ['same']);
+  assert.deepEqual(cards(h), [null, 'same'], 'approvals come first and carry no proposal ID');
+  const card = article(h, 'same');
+  assert.equal(card.getAttribute('data-ws-dom-exclude'), '1');
+  assert.equal(card.querySelector('[data-hq-key="review:same"]'), null);
+  assert.equal(card.querySelector('[data-hq-key="reject:same"]'), null);
+  assert.equal(card.querySelector('.d-hq-who-id').textContent, 'sub-same');
+  assert.equal(card.querySelector('.d-hq-who-label').textContent, 'child same');
+  assert.equal(card.querySelector('.d-hq-digest').textContent, 'digest-same');
+
+  daemon.requests = [];
+  await h.ctrl.load();
+  assert.equal(article(h, 'same'), card, 'a proposal change keeps the approval card mounted');
+  assert.equal(h.q('[data-hq-id]'), null);
+  assert.equal(h.q('#d-hq-badge').textContent, EN['js.http_auth.approval.badge'].replace('{0}', '1'));
+
+  action(h, 'approve', 'same').focus();
+  daemon.approvals = [];
+  await h.ctrl.load();
+  assert.deepEqual(approvalIDs(h), []);
+  assert.equal(h.doc.activeElement, h.q('.d-hq-pop'), 'focus stays in the queue when its card is withdrawn');
+  assert.equal(h.q('#d-hq-badge').hidden, true);
+  assert.equal(h.q('.d-hq-note').textContent, EN['js.http_auth.requests.empty']);
+});
+
+test('a polled approval toasts, reviews only on a trusted click, and drops its toast when gone', async () => {
+  const daemon = queue([]);
+  const h = harness({ 'GET /requests': daemon.get });
+  await h.ctrl.start();
+  daemon.approvals = [approval('p1')];
+  h.intervals()[0].fn();
+  await waitUntil('arrival toast', () => !!h.q('.d-hq-toast'));
+  const toast = h.q('.d-hq-toast');
+  assert.equal(toast.getAttribute('data-hq-approval'), 'p1');
+  assert.equal(toast.getAttribute('data-hq-id'), null);
+  assert.equal(toast.getAttribute('data-ws-dom-exclude'), '1');
+  click(toast.querySelector('[data-hq-act="toast-review"]'), false);
+  assert.equal(h.q('.d-hq-pop'), null);
+  click(toast.querySelector('[data-hq-act="toast-review"]'));
+  assert.equal(h.doc.activeElement, article(h, 'p1'), 'the article is focused, not a decision button');
+  await waitUntil('reload settled', () => !h.ctrl.state.loading);
+  assert.equal(posts(h).length, 0, 'reviewing decides nothing');
+
+  daemon.approvals = [approval('p1'), approval('p2')];
+  await h.ctrl.load();
+  assert.equal(h.q('.d-hq-toast').getAttribute('data-hq-approval'), 'p2');
+  daemon.approvals = [approval('p1')];
+  await h.ctrl.load();
+  assert.equal(h.q('.d-hq-toast'), null);
+});
+
+test('a proposal store outage keeps approvals reachable and recovery does not re-toast', async () => {
+  const replies = {
+    up: { data: { requests: [req('r')], approvals: [] } },
+    degraded: { data: { requests: [], requests_unavailable: true, approvals: [approval('o')] } },
+    down: { status: 503, data: { error: 'requests_unavailable' } },
+  };
+  let mode = 'up';
+  const h = harness({
+    'GET /requests': () => replies[mode],
+    'POST /approval-nonce': { data: { nonce: 'n-o' } },
+    'POST /decide': () => { mode = 'down'; return { data: { ok: true } }; },
+  });
+  await h.ctrl.start();
+  mode = 'degraded';
+  await h.ctrl.load();
+  await openSettled(h);
+  assert.deepEqual(approvalIDs(h), ['o']);
+  assert.equal(h.q('.d-hq-note').hidden, false);
+  assert.equal(h.q('.d-hq-note').getAttribute('role'), 'alert');
+  click(action(h, 'approve', 'o'));
+  // The daemon answers 503 once the last approval has left the queue.
+  await waitUntil('outage without approvals', () => h.count('GET', '/requests') === 4 && !h.ctrl.state.loading);
+  assert.deepEqual(approvalIDs(h), []);
+  assert.equal(h.q('#d-hq-badge').hidden, true);
+  assert.equal(h.q('.d-hq-note').getAttribute('role'), 'alert');
+  assert.equal(h.intervals().length, 1, 'polling continues through the outage');
+
+  mode = 'up';
+  await h.ctrl.load();
+  assert.deepEqual(cards(h), ['r']);
+  assert.equal(h.q('.d-hq-toast'), null, 'an already seen proposal does not arrive again');
+});
+
+test('a 503 clears approvals the daemon no longer holds', async () => {
+  const h = harness({ 'GET /requests': [
+    { data: { requests: [], approvals: [approval('gone')] } },
+    { status: 503, data: { error: 'requests_unavailable' } },
+  ] });
+  await h.ctrl.start();
+  assert.equal(h.q('#d-hq-badge').hidden, false);
+  await h.ctrl.load();
+  assert.equal(h.ctrl.state.approvals.length, 0);
+  assert.equal(h.q('#d-hq-badge').hidden, true);
+});
+
+test('hostile approval data renders redacted, as text, or not at all', async () => {
+  const hostileID = 'h"]<img>';
+  const h = harness({ 'GET /requests': { data: { requests: [], approvals: [
+    approval(hostileID, { label: '<b>\u202Eboss\u2028</b>', justification: 'SECRET-justification' }, {
+      target: 'http://api.example.com/p?token=SECRET-query#SECRET-fragment',
+      headers: { Authorization: 'SECRET-header' }, has_headers: true, body_bytes: 7, file_bytes: 9, metadata_unavailable: true,
+    }),
+    approval('userinfo', {}, { target: 'https://u:SECRET-userinfo@api.example.com/' }),
+    approval('script', {}, { target: 'javascript:alert(1)' }),
+    approval('scope', { scope: 'other-slot' }),
+    approval('kind', { kind: 'exec' }),
+    approval('digest', { digest: '' }),
+    approval('size', {}, { body_bytes: -1 }),
+    approval('query', {}, { has_query: 'yes' }),
+    { approval_id: 'nofacts', kind: 'curl' },
+    null,
+  ] } } });
+  await h.ctrl.start();
+  await openSettled(h);
+  assert.deepEqual(approvalIDs(h), [hostileID]);
+  assert.equal(h.q('#d-hq-badge').textContent, EN['js.http_auth.approval.badge'].replace('{0}', '1'));
+  const card = h.q('.d-hq-approval');
+  const label = card.querySelector('.d-hq-who-label');
+  assert.equal(label.textContent, '<b>boss </b>');
+  assert.deepEqual(label.children.map((n) => n.nodeType), [3]);
+  assert.equal(card.querySelectorAll('img').length + card.querySelectorAll('b').length, 0);
+  assert.equal(card.querySelector('.d-hq-url').textContent, 'http://api.example.com/p');
+  assert.ok(card.textContent.includes(EN['js.http_auth.approval.query']));
+  assert.ok(card.textContent.includes(EN['js.http_auth.approval.headers']));
+  assert.ok(card.textContent.includes(EN['js.http_auth.requests.card.lan']));
+  assert.equal(card.querySelector('.d-hq-interrupted').textContent, EN['js.http_auth.delegation.unavailable']);
+  assert.doesNotMatch(exposed(h), /SECRET|javascript:/);
+});
+
+test('allow and deny each send one ID, its own nonce and nothing else', async () => {
+  const daemon = queue([approval('one'), approval('two')]);
+  const decided = [];
+  const h = harness({
+    'GET /requests': daemon.get,
+    'POST /approval-nonce': 'gate',
+    'POST /decide': (body) => {
+      decided.push(body);
+      daemon.approvals = daemon.approvals.filter((a) => a.approval_id !== body.approval_id);
+      return { data: { ok: true } };
+    },
+  });
+  await h.ctrl.start();
+  await openSettled(h);
+  for (const [verb, id] of [['approve', 'one'], ['deny', 'two']]) click(action(h, verb, id), false);
+  assert.equal(posts(h).length, 0, 'synthetic decisions send nothing');
+
+  const allow = action(h, 'approve', 'one');
+  allow.focus();
+  click(allow);
+  assert.equal(h.doc.activeElement, article(h, 'one'), 'focus moves off the button before it is disabled');
+  assert.equal(allow.disabled, true);
+  assert.equal(action(h, 'deny', 'one').disabled, true);
+  assert.equal(article(h, 'one').getAttribute('aria-busy'), 'true');
+  assert.equal(action(h, 'deny', 'two').disabled, false, 'other approvals stay actionable');
+  allow.fire('click', ev(true));
+  action(h, 'deny', 'one').fire('click', ev(true));
+  click(action(h, 'deny', 'two'));
+  await waitUntil('both nonces requested', () => h.gates.length === 2);
+  assert.equal(h.count('POST', '/approval-nonce'), 2);
+
+  h.gates[1]({ data: { nonce: 'nonce-two' } });
+  await waitUntil('second decided first', () => approvalIDs(h).join() === 'one');
+  assert.equal(action(h, 'approve', 'one').disabled, true, 'the first is still in flight');
+  h.gates[0]({ data: { nonce: 'nonce-one' } });
+  await waitUntil('both removed', () => approvalIDs(h).length === 0 && !h.ctrl.state.loading);
+  assert.deepEqual(decided, [
+    { approval_id: 'two', approve: false, nonce: 'nonce-two' },
+    { approval_id: 'one', approve: true, nonce: 'nonce-one' },
+  ]);
+  assert.deepEqual(posts(h).filter((c) => c.path === '/approval-nonce').map((c) => c.body),
+    [{ approval_id: 'one' }, { approval_id: 'two' }]);
+  h.calls.forEach((c, i) => {
+    assert.equal(h.inits[i].credentials, 'same-origin');
+    if (c.method === 'POST') assert.equal(h.inits[i].headers['Content-Type'], 'application/json');
+  });
+});
+
+test('a failed decision reports on its card and a retry mints a new nonce', async () => {
+  const failures = [
+    { nonce: { status: 403, data: { error: 'forbidden' } } },
+    { nonce: { data: {} } },
+    { nonce: { data: { nonce: 'spent' } }, decide: { status: 409, data: { error: 'stale' } } },
+    { nonce: { data: { nonce: 'lost' } }, decide: 'network' },
+  ];
+  for (const failure of failures) {
+    const daemon = queue([approval('f')]);
+    const nonces = [failure.nonce, { data: { nonce: 'fresh' } }];
+    const decides = (failure.decide ? [failure.decide] : []).concat({ data: { ok: true } });
+    const h = harness({ 'GET /requests': daemon.get, 'POST /approval-nonce': nonces, 'POST /decide': decides });
+    await h.ctrl.start();
+    await openSettled(h);
+    const err = article(h, 'f').querySelector('.d-hq-err');
+    assert.equal(err.hidden, true);
+    click(action(h, 'approve', 'f'));
+    await waitUntil('failure shown', () => !err.hidden && !h.ctrl.state.loading);
+    assert.equal(err.getAttribute('role'), 'alert');
+    assert.equal(err.textContent, EN['js.http_auth.approval.failed']);
+    assert.equal(h.count('POST', '/decide'), failure.decide ? 1 : 0, 'no decision without a nonce');
+    assert.equal(action(h, 'deny', 'f').disabled, false);
+    await h.ctrl.load();
+    assert.equal(err.hidden, false, 'the error survives a poll while the approval is pending');
+
+    click(action(h, 'deny', 'f'));
+    await waitUntil('retry accepted', () => h.count('POST', '/decide') === (failure.decide ? 2 : 1) && !h.ctrl.state.deciding.size);
+    assert.deepEqual(posts(h).at(-1).body, { approval_id: 'f', approve: false, nonce: 'fresh' });
+    h.ctrl.stop();
+  }
+});
+
+test('retained decision buttons do nothing once their card or queue is gone', async () => {
+  const stale = {
+    withdrawn: async (h, daemon) => { daemon.approvals = []; await h.ctrl.load(); },
+    closed: async (h) => h.ctrl.closeQueue(),
+    reopened: async (h) => { h.ctrl.closeQueue(); await openSettled(h); },
+    stopped: async (h) => h.ctrl.stop(),
+    hidden: async (h) => { h.doc.visibilityState = 'hidden'; h.doc.fire('visibilitychange'); },
+  };
+  for (const [name, makeStale] of Object.entries(stale)) {
+    const daemon = queue([approval('s')]);
+    const h = harness({ 'GET /requests': daemon.get });
+    await h.ctrl.start();
+    await openSettled(h);
+    const buttons = [action(h, 'approve', 's'), action(h, 'deny', 's')];
+    await makeStale(h, daemon);
+    for (const b of buttons) b.fire('click', ev(true));
+    assert.equal(posts(h).length, 0, name);
+    h.ctrl.stop();
+  }
+});
+
+test('a poll that began before a decision cannot bring the card back', async () => {
+  const daemon = queue([approval('late')]);
+  let hold = false;
+  const h = harness({
+    'GET /requests': () => (hold ? 'gate' : daemon.get()),
+    'POST /approval-nonce': { data: { nonce: 'n' } },
+    'POST /decide': { data: { ok: true } },
+  });
+  await h.ctrl.start();
+  await openSettled(h);
+  const old = daemon.get();
+  hold = true;
+  h.intervals()[0].fn();
+  await waitUntil('poll in flight', () => h.gates.length === 1);
+  click(action(h, 'approve', 'late'));
+  await waitUntil('decided', () => approvalIDs(h).length === 0);
+  hold = false;
+  daemon.approvals = [];
+  const before = h.count('GET', '/requests');
+  h.gates[0](old);
+  await waitUntil('follow-up read', () => h.count('GET', '/requests') === before + 1 && !h.ctrl.state.loading);
+  assert.deepEqual(approvalIDs(h), []);
+  assert.equal(h.q('#d-hq-badge').hidden, true);
+  assert.equal(h.q('.d-hq-toast'), null);
+});
+
+test('a daemon that drops the route removes approvals and the queue', async () => {
+  const h = harness({ 'GET /requests': [
+    { data: { requests: [], approvals: [approval('x')] } },
+    { data: { requests: [], approvals: [approval('x')] } },
+    { status: 403, data: { error: 'forbidden' } },
+  ] });
+  await h.ctrl.start();
+  await openSettled(h);
+  await h.ctrl.load();
+  assert.equal(h.q('.d-hq-pop'), null);
+  assert.equal(h.q('#d-hq-badge').hidden, true);
+  assert.equal(h.intervals().length, 0);
+});
+
+test('closing the queue refocuses the badge only while it is shown and attached', async () => {
+  const daemon = queue([approval('b')]);
+  const h = harness({ 'GET /requests': daemon.get });
+  await h.ctrl.start();
+  const badge = h.q('#d-hq-badge');
+  assert.equal(badge.isConnected, true);
+  const openByBadge = async () => {
+    const before = h.count('GET', '/requests');
+    click(badge);
+    await waitUntil('queue reload settled', () => h.count('GET', '/requests') === before + 1 && !h.ctrl.state.loading);
+  };
+  const close = () => click(h.q('.d-hq-pop-hd').querySelector('.d-hire-x'));
+
+  await openByBadge();
+  close();
+  assert.equal(h.doc.activeElement, badge);
+
+  await openByBadge();
+  daemon.approvals = [];
+  await h.ctrl.load();
+  close();
+  assert.notEqual(h.doc.activeElement, badge, 'a hidden badge is not focused');
+
+  daemon.approvals = [approval('b')];
+  await h.ctrl.load();
+  await openByBadge();
+  badge.parentNode.removeChild(badge);
+  assert.equal(badge.isConnected, false);
+  close();
+  assert.notEqual(h.doc.activeElement, badge, 'a removed badge is not focused');
+
+  await h.ctrl.load();
+  const next = h.q('#d-hq-badge');
+  assert.ok(next && next !== badge && next.isConnected, 'a removed badge is replaced');
+});
+
+test('the approval queue renders from every active locale table', async () => {
+  const dir = path.join(__dirname, '../../wsi18n/tables');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+  assert.equal(files.length, 11);
+  for (const file of files) {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const h = harness({
+      'GET /requests': { data: { requests: [], approvals: [approval('l', {}, { has_query: true, has_headers: true, body_bytes: 11, file_bytes: 22, metadata_unavailable: true })] } },
+      'POST /approval-nonce': { status: 500, data: {} },
+    }, { table });
+    await h.ctrl.start();
+    await openSettled(h);
+    click(action(h, 'approve', 'l'));
+    await waitUntil(file + ' failure shown', () => !article(h, 'l').querySelector('.d-hq-err').hidden);
+    assert.equal(action(h, 'approve', 'l').textContent, table['js.http_auth.approval.allow'], file);
+    assert.equal(action(h, 'deny', 'l').textContent, table['js.http_auth.approval.deny'], file);
+    assert.match(article(h, 'l').textContent, /11[^]*22/, file);
+    assert.doesNotMatch(exposed(h), /\{[0-9]+\}|undefined|js\.http_auth/, file);
+    h.ctrl.stop();
   }
 });

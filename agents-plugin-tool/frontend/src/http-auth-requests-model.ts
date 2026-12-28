@@ -1,7 +1,7 @@
 // Owner HTTP auth surfaces model: the Settings "HTTP Auth Store" list
 // (filters, counts, search, row kind, rotate wording, OAuth expiry) and the
-// lead secret request card queue (ordering, arrival detection, mutation
-// detection, reason snippets). Pure helpers with no DOM; the classic build
+// single-use curl approvals and lead secret requests (ordering, arrival
+// detection, mutation warnings, reason snippets). The classic build
 // (window.WsHTTPAuthModel) feeds dashboard-settings-http-auth.js and
 // dashboard-http-auth-requests.js. Nothing here ever sees secret material:
 // the daemon's slot and request metadata carry none.
@@ -24,6 +24,55 @@ export interface Slot {
   scopes?: string[];
   expires_at?: string;
   provider_ref?: string;
+}
+
+/** A missing delegation map means this daemon has no delegation controls. */
+export function delegationFor(map: Record<string, { delegable: boolean; unavailable?: boolean }> | undefined,
+  slotID: string): boolean | "unavailable" | null {
+  if (!map) return null;
+  const view = map[slotID];
+  return !view || view.unavailable || typeof view.delegable !== "boolean" ? "unavailable" : view.delegable;
+}
+
+interface CurlApproval {
+  approval_id: string;
+  requester: string;
+  label?: string;
+  kind: "curl";
+  scope: string;
+  digest: string;
+  facts: {
+    slot_id: string; slot_name: string; generation: number;
+    method: string; target: string; has_query: boolean; has_headers: boolean;
+    body_bytes: number; file_bytes: number; metadata_unavailable?: boolean;
+  };
+}
+
+// Keep only the redacted curl projection. Do not offer a decision for an
+// unknown capability, an inconsistent scope or an incomplete request.
+export function curlApprovals(raw: readonly CurlApproval[] | undefined): CurlApproval[] {
+  const out: CurlApproval[] = [];
+  const cards: readonly CurlApproval[] = Array.isArray(raw) ? raw : [];
+  for (const card of cards) {
+    const f = card?.facts;
+    if (card?.kind !== "curl" || !f || card.scope !== f.slot_id ||
+        ![card.approval_id, card.requester, card.digest, f.slot_id, f.slot_name, f.method, f.target]
+          .every(s => typeof s === "string" && s.length) ||
+        typeof f.has_query !== "boolean" || typeof f.has_headers !== "boolean" ||
+        ![f.generation, f.body_bytes, f.file_bytes].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+    const target = f.target.replace(/[?#].*$/s, "");
+    if (!/^https?:\/\/[^/@\s]+(?:\/|$)/i.test(target)) continue;
+    out.push({
+      approval_id: card.approval_id, requester: card.requester, label: requesterLabel(card.label, card.requester),
+      kind: card.kind, scope: card.scope, digest: card.digest,
+      facts: {
+        slot_id: f.slot_id, slot_name: f.slot_name, generation: f.generation,
+        method: f.method, target, has_query: f.has_query || target !== f.target, has_headers: f.has_headers,
+        body_bytes: f.body_bytes, file_bytes: f.file_bytes, metadata_unavailable: !!f.metadata_unavailable,
+      },
+    });
+  }
+  return out;
 }
 
 /** A lead's proposed recipe (metadata only; never a secret). */

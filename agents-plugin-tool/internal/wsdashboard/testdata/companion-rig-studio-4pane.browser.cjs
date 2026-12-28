@@ -381,11 +381,27 @@ async function checklist(page) {
       if(name.startsWith('studio.')) assert.equal(await chat.locator('.wstoast').count(),0);
       return a;
     }
-    for(const label of ['Focus seconds','Focus frame']) {
-      await action('studio.clip.focus',label);
-      await page.waitForFunction(() => window.WsRigStudio.getState().selectedKey==='legacy_wave' &&
-        Math.abs(window.WsRigStudio.getState().playTime-0.5)<0.01);
-      await page.locator('[data-deck-key="'+key+'"].rs-flash').waitFor();
+    // .rs-flash is removed on a timer and deck renders replace the rows, so
+    // record the flash as it happens, on the container that survives renders.
+    await page.evaluate(key => {
+      window.__wsDeckFlashed = false;
+      window.__wsDeckFlashObserver = new MutationObserver(records => {
+        if (records.some(r => r.target.dataset?.deckKey === key && r.target.classList.contains('rs-flash') &&
+          !/(^|\s)rs-flash(\s|$)/.test(r.oldValue || ''))) window.__wsDeckFlashed = true;
+      });
+      window.__wsDeckFlashObserver.observe(document.querySelector('#railScroll'),
+        { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+    }, key);
+    try {
+      for(const label of ['Focus seconds','Focus frame']) {
+        await page.evaluate(() => { window.__wsDeckFlashed = false; });
+        await action('studio.clip.focus',label);
+        await page.waitForFunction(() => window.__wsDeckFlashed &&
+          window.WsRigStudio.getState().selectedKey==='legacy_wave' &&
+          Math.abs(window.WsRigStudio.getState().playTime-0.5)<0.01);
+      }
+    } finally {
+      await page.evaluate(() => window.__wsDeckFlashObserver.disconnect());
     }
     await action('studio.bone.select','Select head');
     await page.waitForFunction(() => window.WsRigStudio.getState().mode==='look');

@@ -1,8 +1,9 @@
 // The dashboard document owns live views. Only DockSpec.data crosses the
 // existing custom panel data boundary. Panel ids identify persisted shells.
-export type DockKind = "ext-chat" | "ext-mail" | "tracker";
+export type DockKind = "ext-chat" | "ext-mail" | "tracker" | "tasks";
 export type DockSpec = { title?: string } & (
   | { kind: "ext-chat" | "ext-mail"; data: { drawer_id: string } & Record<string, unknown> }
+  | { kind: "tasks"; data: { host_id: "local" } }
   | { kind: "tracker"; data: { store_id: string } & Record<string, unknown> }
 );
 export type DockPanel = DockSpec & { id: string };
@@ -32,6 +33,8 @@ export interface DockMenuItem {
 
 export interface DockAdapter<H extends DockHandle> {
   icon?: string;
+  // A localized singleton label need not become a saved title.
+  pickerLabel?: string;
   // Read each time the card menu opens or its button is refreshed, and only
   // while the handle is docked. Must be cheap and free of side effects.
   menu?(handle: H): readonly DockMenuItem[];

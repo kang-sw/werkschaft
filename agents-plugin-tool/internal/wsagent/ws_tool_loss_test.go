@@ -79,7 +79,7 @@ func newLossFixture(t *testing.T, role string, stored bool, edit ...func(*leadHa
 					Content string `json:"content"`
 				} `json:"message"`
 			}
-			if json.Unmarshal([]byte(line), &d) == nil && d.Type == "user" && d.Message.Content == wantCont {
+			if json.Unmarshal([]byte(line), &d) == nil && d.Type == "user" && strings.HasPrefix(d.Message.Content, wantCont) {
 				f.continuations.Add(1)
 			}
 		}
@@ -233,7 +233,9 @@ func (f *lossFixture) requireNoContinuation() {
 		f.t.Fatalf("automatic continuation count = %d, want 0\nlog: %s", got, f.h.log)
 	}
 	for _, op := range f.h.holders.opList() {
-		if holder, ok := strings.CutPrefix(op, "launch "); ok && slices.Contains(f.h.userInputs(holder), wsToolLossContinuePrompt(f.role != "lead")) {
+		if holder, ok := strings.CutPrefix(op, "launch "); ok && slices.ContainsFunc(f.h.userInputs(holder), func(in string) bool {
+			return strings.HasPrefix(in, wsToolLossContinuePrompt(f.role != "lead"))
+		}) {
 			f.t.Fatalf("automatic continuation on %s\nlog: %s", holder, f.h.log)
 		}
 	}
@@ -319,6 +321,32 @@ func (f *lossFixture) boot() {
 	f.h.startAt(initToolsEndpoint)
 	f.t.Cleanup(f.h.holders.drain)
 	wait(f.t, "the holders to rejoin", f.h.runner.rejoined)
+}
+
+// restartedContinuationInput is the automatic prompt as a restarted daemon
+// first sends it: a worker's also carries its restart notice.
+func restartedContinuationInput(role string) string {
+	prompt := wsToolLossContinuePrompt(role != "lead")
+	if role == "lead" {
+		return prompt
+	}
+	return ambientWithDirective(prompt, restartApprovalDenial)
+}
+
+// waitForRestartedContinuation is waitForWSContinuation for a continuation
+// that a restarted daemon sends.
+func (f *lossFixture) waitForRestartedContinuation(prev string) string {
+	f.t.Helper()
+	var next string
+	wstestutil.Wait(f.t, "automatic continuation running on the replacement", func() (bool, string) {
+		rec := f.h.record(f.id)
+		next = rec.HolderID
+		ready := next != "" && next != prev && f.h.state(f.id).Status == StatusRunning &&
+			rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing
+		return ready, fmt.Sprintf("holder=%q entry=%+v log=%s", next, rec.WSToolLoss, f.h.log)
+	})
+	f.requireInputs(next, restartedContinuationInput(f.role))
+	return next
 }
 
 func forBothRoles(t *testing.T, run func(t *testing.T, role string)) {
@@ -438,12 +466,12 @@ func TestWSToolLossReplayOnly(t *testing.T) {
 					}
 					f.h.holders.out(f.holder, endLines("u1", "held result")...)
 				}
-				second := waitForWSContinuation(t, f.h, f.id, f.holder)
+				second := f.waitForRestartedContinuation(f.holder)
 				f.requireMails()
 				f.h.holders.out(second, startLines(role)...)
 				f.end(second, endLines("u2", "complete report")...)
 				f.requireMails("complete report")
-				f.requireInputs(second, wsToolLossContinuePrompt(role == "worker"))
+				f.requireInputs(second, restartedContinuationInput(role))
 				f.requireDone()
 			})
 		})
@@ -607,7 +635,7 @@ func TestWSToolLossBoundPerBoot(t *testing.T) {
 			f.h.sync(f.id, second)
 			f.reboot(func() { wsToolCall(f.h, second, "lost-again", true) })
 			f.h.holders.out(second, endLines("u2", "partial")...)
-			third := waitForWSContinuation(t, f.h, f.id, second)
+			third := f.waitForRestartedContinuation(second)
 			f.requireMails()
 			f.h.holders.out(third, startLines(role)...)
 			f.end(third, endLines("u3", "complete report")...)
@@ -793,6 +821,10 @@ func TestWSToolLossCrashBeforeContinuationSettles(t *testing.T) {
 						t.Fatalf("holder at the crash = %s", rec.HolderID)
 					}
 					next := rec.HolderID
+					sent := wsToolLossContinuePrompt(role == "worker")
+					if !tc.prompted {
+						sent = restartedContinuationInput(role)
+					}
 					if tc.prompted {
 						f.requireInputs(next, wsToolLossContinuePrompt(role == "worker"))
 						f.h.holders.out(next, startLines(role)...)
@@ -802,16 +834,15 @@ func TestWSToolLossCrashBeforeContinuationSettles(t *testing.T) {
 					}
 					f.boot()
 					if !tc.prompted {
-						if tc.replaced {
-							wstestutil.Wait(t, "the continuation", func() (bool, string) {
-								return f.stage(wsToolLossStageContinuing)(), f.h.log.String()
-							})
-						} else {
-							next = waitForWSContinuation(t, f.h, f.id, f.holder)
+						wstestutil.Wait(t, "the continuation", func() (bool, string) {
+							return f.stage(wsToolLossStageContinuing)(), f.h.log.String()
+						})
+						if !tc.replaced {
+							next = f.h.record(f.id).HolderID
 						}
 						f.h.holders.out(next, startLines(role)...)
 					}
-					f.requireInputs(next, wsToolLossContinuePrompt(role == "worker"))
+					f.requireInputs(next, sent)
 					if ended {
 						f.h.idle(f.id)
 						f.settled()
@@ -823,7 +854,7 @@ func TestWSToolLossCrashBeforeContinuationSettles(t *testing.T) {
 					// A worker that finished while no daemon ran sleeps by now,
 					// and its process took the inputs it got with it.
 					if !ended || role == "lead" {
-						f.requireInputs(next, wsToolLossContinuePrompt(role == "worker"))
+						f.requireInputs(next, sent)
 					}
 					if tc.prompted && strings.Contains(f.h.log.String(), "continued once") {
 						t.Fatalf("a second prompt went out\nlog: %s", f.h.log)

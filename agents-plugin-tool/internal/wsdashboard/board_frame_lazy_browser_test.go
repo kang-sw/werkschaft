@@ -85,7 +85,6 @@ El.prototype = {
 };
 function walk(root, out) { root.childNodes.forEach(function (c) { out.push(c); walk(c, out); }); return out; }
 var SEL = {
-  "details.entry-panel[data-max]": function (n) { return n.tagName === "DETAILS" && n.classList.contains("entry-panel") && n.hasAttribute("data-max"); },
   ".tophead": function (n) { return n.classList.contains("tophead"); },
   ":scope > .tophead": function (n) { return n.classList.contains("tophead"); },
   "div.doc-frame[data-srcdoc]": function (n) { return n.tagName === "DIV" && n.classList.contains("doc-frame") && n.hasAttribute("data-srcdoc"); },
@@ -96,11 +95,11 @@ var SEL = {
   "details": function (n) { return n.tagName === "DETAILS"; },
   "details[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key"); },
   ".entry-panel[data-max]": function (n) { return n.classList.contains("entry-panel") && n.hasAttribute("data-max"); },
-  "details, div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" || pairedFold(n); },
-  "details[data-key], div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key") || pairedFold(n); }
+  "details, div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" || panelFold(n); },
+  "details[data-key], div.entry-panel[data-key]": function (n) { return n.tagName === "DETAILS" && n.hasAttribute("data-key") || panelFold(n); }
 };
-// A paired reply card is a keyed div.entry-panel (wswhiteboard page-pair.tmpl).
-function pairedFold(n) { return n.tagName === "DIV" && n.classList.contains("entry-panel") && n.hasAttribute("data-key"); }
+// A panel is a keyed div.entry-panel (wswhiteboard page-pair.tmpl).
+function panelFold(n) { return n.tagName === "DIV" && n.classList.contains("entry-panel") && n.hasAttribute("data-key"); }
 function q(sel, root) {
   var m = SEL[sel];
   if (!m) throw new Error("selector not modelled: " + sel);
@@ -129,7 +128,16 @@ function mounted(p) {
     f.getAttribute("sandbox") === SANDBOX && !f.hasAttribute("data-sandbox") && f.setLive.sandbox === false && f.setLive.srcdoc === false && !f.blank;
 }
 function placeholder(p) { return el(p) === p && p.tagName === "DIV" && !p.hasAttribute("srcdoc"); }
-var window = {}, shHidden = false, mockupObserver = null;
+// panelDisclosure is stream.js's window.wbPanel: data-open, and a queued toggle.
+var panelDisclosure = {
+  isOpen: function (p) { return p.hasAttribute("data-open"); },
+  setOpen: function (p, on) {
+    if (p.hasAttribute("data-open") === on) return;
+    if (on) p.setAttribute("data-open", ""); else p.removeAttribute("data-open");
+    queue.push(function () { doc.dispatch("toggle", p); });
+  }
+};
+var window = { wbPanel: panelDisclosure }, shHidden = false, mockupObserver = null;
 function setTimeout() {}
 function requestAnimationFrame() {}
 `
@@ -169,7 +177,7 @@ var A = frame("topic:x"), B = frame("entry:e1"), C = frame("entry:e2"), D = fram
 B.setAttribute("data-entry", "e1"); B.setAttribute("data-relay", "/s/r/out?p=a"); B.setAttribute("style", "height: 40px");
 var tdoc = new El("details", { "class": "tdoc", "data-key": "doc:x" }, [new El("div", {}, [A])]);
 var versions = new El("details", { "class": "panel-versions", "data-key": "versions:e1" }, [new El("article", { id: "e2" }, [new El("details", { open: "" }, [C])])]);
-var stream = new El("div", { "class": "topic-stream" }, [new El("article", {}, [new El("details", { "class": "entry-panel", open: "" }, [B, versions])])]);
+var stream = new El("div", { "class": "topic-stream" }, [new El("article", {}, [new El("div", { "class": "entry-panel", "data-key": "entry:e1", "data-open": "" }, [B, versions])])]);
 var board = new El("div", { id: "r-board" }, [new El("section", { "class": "topic", "data-topic": "x" }, [tdoc, stream])]);
 var pins = new El("div", { "class": "pins" }, [new El("section", { "class": "topic", "data-topic": "pinned" }, [P])]);
 var inert = new El("template", {}, [D]);

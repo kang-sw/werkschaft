@@ -483,8 +483,9 @@ type SupportHarness struct {
 	// the UI disables remote control with a setup hint). Additive T0.
 	ComputerUseRemoteAccess   bool                   `json:"computer_use_remote_access,omitempty"`
 	ComputerUseRemoteProfiles []RemoteProfileSummary `json:"computer_use_remote_profiles,omitempty"`
-	// CurlAccess is the live top-level lead HTTP access opt-in.
-	CurlAccess bool `json:"curl_access,omitempty"`
+	// CurlSlots advertises create-time and live curl_slot_grants on top-level
+	// hosted leads. Additive T0.
+	CurlSlots bool `json:"curl_slots,omitempty"`
 	// HarnessSwitch advertises whether this harness can participate in
 	// cross-harness session switching (non-durable lead backend). Additive T0.
 	HarnessSwitch bool `json:"harness_switch,omitempty"`
@@ -516,7 +517,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.UserMessagePreRouter = h.Lead
 		h.WorkflowMode = h.Lead
 		h.WorkflowPreferSubagent = h.Lead
-		h.CurlAccess = h.Lead
+		h.CurlSlots = h.Lead
 		h.ComputerUseAccess = h.Lead
 		h.ComputerUseRemoteAccess = h.Lead
 		if h.Lead {

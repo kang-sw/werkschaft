@@ -22,6 +22,8 @@ func (r *Runner) BeginShutdown() {
 		r.cancelStart()
 	}
 	r.cancelSessionMigrationJobsForShutdown()
+	r.cancelCurlJobsForShutdown()
+	r.denyApprovalsForShutdown()
 }
 
 func (r *Runner) Close() {
@@ -33,6 +35,10 @@ func (r *Runner) Close() {
 		}
 	}()
 	r.once.Do(func() {
+		// Before any conversation ends: each canceled request and denied
+		// approval still owes its owner one notice.
+		r.finishCurlJobs()
+		r.finishApprovals()
 		r.closePlans.clear()
 		if r.escalations != nil {
 			r.escalations.Close()

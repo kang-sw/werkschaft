@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -97,7 +98,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 		}
 		return nil
 	}
-	if c.boardModeBusy() {
+	if c.boardRouteBusy() {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		return nil
 	}
@@ -106,7 +107,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 		return nil
 	}
 	idle := false
-	if !c.do(func() { idle = c.boardIdle() }) {
+	if !c.do(func() { idle = c.boardRouteIdle() }) {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardStale)
 		return nil
 	}
@@ -125,7 +126,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 	// is never answered directly; board-pre forwards the original record.
 	plain := request.explore() && len(request.Attachments) == 0
 	add := func(name, description string, readOnly bool) {
-		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record) func() {
+		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record, reason string) func() {
 			current, _ := routerRequest(record.Entry, true)
 			actual := current.Text
 			if !current.equal(request) || !plain && name != boardPre {
@@ -133,7 +134,7 @@ func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, tar
 				return nil
 			}
 			b := &boardRoute{lead: c, gen: lead.OpenGen, boardKey: lead.WSKey, sidecarKey: lead.BoardSidecarKey,
-				card: wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: actual, Route: name,
+				card: wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: actual, Route: name, RouteReason: reason,
 					Attachments: routerEntryAttachments(record.Entry)},
 				done: make(chan struct{})}
 			return u.admitBoard(b, record, readOnly)
@@ -160,15 +161,21 @@ func boardStructuredInput(entry wsinbox.Entry) bool {
 	return false
 }
 
-// Loop only. In particular do not treat a processless Lead with pending
-// input, compaction, quota retry or child work as idle.
-func (c *conv) boardIdle() bool {
-	return !c.routerRetry.Load() && c.canKick() && !c.hasPendingKick() && !c.boardModeBusy() && !c.switchBusy(c.record()) &&
+// boardRouteIdle runs only on the loop. In particular it does not treat a
+// processless Lead with pending input, compaction or quota retry as idle.
+//
+// The Lead's own bound exec jobs and descendants that cannot write the board
+// may keep running. An active descendant that may write it refuses the route.
+// This is an admission check only: a descendant that starts or wakes after the
+// pin does not cancel the admitted write. The shared executor reservation
+// still excludes every other executor until the route is released.
+func (c *conv) boardRouteIdle() bool {
+	return !c.routerRetry.Load() && c.canKick() && !c.hasPendingKick() && !c.boardRouteBusy() && !c.switchBusy(c.record()) &&
 		c.summaryPending == nil && c.compactPending == nil && !c.compactResume && !c.deferRecordPersist &&
 		!c.spawning && !c.hasQuotaContinuation() && c.modelWaitBackoffC == nil && !c.wrapHold &&
 		len(c.rec.Reports)+len(c.rec.DurableSteers)+len(c.rec.Steered)+len(c.rec.DurableInboxClaims) == 0 &&
 		len(c.inboxC)+len(c.mailC)+len(c.events) == 0 && !c.mailDebounce.armed.Load() && c.released() == "" &&
-		!c.hasActiveResidentChild(ParentRef{Kind: ParentLead, ReplyID: c.id})
+		!c.hasActiveBoardWriter()
 }
 
 // PageInput owns wmu. Never queue behind a loop step that may need wmu
@@ -179,7 +186,7 @@ func (b *boardRoute) pin() bool {
 	granted := make(chan bool, 1)
 	select {
 	case c.boardAdmission <- func() {
-		granted <- b.matches(c.record()) && c.boardIdle() && c.boardRoute.CompareAndSwap(nil, b)
+		granted <- b.matches(c.record()) && c.boardRouteIdle() && c.boardRoute.CompareAndSwap(nil, b)
 	}:
 		return <-granted
 	default:
@@ -187,9 +194,42 @@ func (b *boardRoute) pin() bool {
 	}
 }
 
+// The pin masks the Lead's inbox and refuses its kicks, so a report appended
+// meanwhile has no wake left of its own. Every release owes one, including a
+// declined admission. Queue it before done wakes the loop.
 func (b *boardRoute) unpin() {
 	b.lead.boardRoute.CompareAndSwap(b, nil)
+	b.lead.signalInbox()
 	close(b.done)
+}
+
+func (c *conv) hasActiveBoardWriter() bool {
+	return slices.ContainsFunc(c.residentDescendants(), (*conv).activeBoardWriter)
+}
+
+// activeBoardWriter reports whether a descendant may write its top-level
+// Lead's board now. Playbook and Role are display metadata: they only narrow
+// this refusal and never grant board access. A recorded playbook with another
+// role is a known non-writer, while a missing one stays unknown and refuses.
+//
+// It reads memory only, because the pin callback runs while PageInput owns
+// wmu. Mail that no drain has checked yet therefore counts as work.
+func (c *conv) activeBoardWriter() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.parkedOut {
+		return false
+	}
+	if c.rec.BoardSidecarRequest != "" {
+		return true
+	}
+	if strings.TrimSpace(c.rec.Playbook) != "" && !strings.EqualFold(strings.TrimSpace(c.rec.Role), "sublead") {
+		return false
+	}
+	// A turn can outlive its report, so check it apart from resident work.
+	return c.turn || c.starting || c.residentWorkLocked() || c.ownsLiveExec() || c.live.hasRunningNativeAgents() ||
+		c.rec.ActivityStartedAt != 0 ||
+		!c.wakeRefused && (c.held > 0 || len(c.inboxC) > 0 || c.mailSignal.Load() != c.mailChecked)
 }
 
 func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly bool) func() {
@@ -208,7 +248,7 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 		u.skipf(c.id, routerStageBoard, routerSkipBoardIneligible)
 		return nil
 	}
-	if c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
+	if c.boardRouteBusy() || r.boundBoardSidecarBusy(lead) {
 		u.skipf(c.id, routerStageBoard, routerSkipBoardBusy)
 		return nil
 	}

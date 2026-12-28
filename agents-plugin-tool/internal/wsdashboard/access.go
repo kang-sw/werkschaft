@@ -242,9 +242,10 @@ func (d *Daemon) accessGuard(next http.Handler) http.Handler {
 			d.refuseLogin(w, r, false)
 			return
 		}
-		// Metrics are local-only even before a LAN viewer authenticates. This
+		// Metrics, the task manager and startup status are local-only even
+		// before a LAN viewer authenticates. This
 		// denial is not an access exemption; local viewers still authenticate above.
-		if r.URL.Path == LockMetricsPath || r.URL.Path == SelfMetricsPath || r.URL.Path == ServerLatencyLogPath {
+		if r.URL.Path == LockMetricsPath || r.URL.Path == SelfMetricsPath || r.URL.Path == ServerLatencyLogPath || r.URL.Path == StartupStatusPath || r.URL.Path == TaskSnapshotPath {
 			w.Header().Set("Cache-Control", "no-store")
 			lockError(w, http.StatusForbidden, "forbidden", "")
 			return

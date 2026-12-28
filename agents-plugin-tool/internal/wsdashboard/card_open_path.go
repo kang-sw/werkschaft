@@ -25,7 +25,10 @@ var (
 // resolved through every symlink, "" for root itself. It is the whole check,
 // run when a request arrives and again right before each write to a page.
 func cardOpenTarget(root string, kind CardOpenKind, path string) (string, error) {
-	if !validEntrySyntax(path) || !utf8.ValidString(path) {
+	// These are validEntrySyntax's checks, but the device check waits for the
+	// root check below: on Windows it refuses a leading ".." as well, which is
+	// outside the root and not a protected name.
+	if len(path) > openTargetMax || strings.ContainsRune(path, 0) || networkPath(path) || !utf8.ValidString(path) {
 		return "", errCardPathDenied
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
@@ -39,6 +42,9 @@ func cardOpenTarget(root string, kind CardOpenKind, path string) (string, error)
 	}
 	if !ok {
 		return "", errCardPathOutside
+	}
+	if deviceElement(rel) {
+		return "", errCardPathDenied
 	}
 	if err := checkCardPath(root, kind, rel); err != nil {
 		return "", err

@@ -28,10 +28,25 @@ func sessionGCDispatchRequest(d *Daemon) *http.Request {
 	return r
 }
 
+// sessionGCDispatchIO returns the counted I/O since before at call sites in the
+// named wsdashboard files. Process-wide totals also move for goroutines left by
+// earlier tests.
+func sessionGCDispatchIO(before map[string]int64, files ...string) map[string]int64 {
+	changed := map[string]int64{}
+	for site, n := range wsstate.FileIOCounters() {
+		for _, file := range files {
+			if strings.HasPrefix(site, "file_io_site:wsdashboard/"+file+":") && n != before[site] {
+				changed[site] = n - before[site]
+			}
+		}
+	}
+	return changed
+}
+
 func TestSessionGCDispatchOwnedHint(t *testing.T) {
 	d := sessionGCDispatchDaemon(t)
 	now := time.Now()
-	before := wsstate.FileIOTotal()
+	before := wsstate.FileIOCounters()
 	for _, tc := range []struct {
 		daemon  *Daemon
 		dir     string
@@ -45,8 +60,8 @@ func TestSessionGCDispatchOwnedHint(t *testing.T) {
 			t.Fatalf("hint = (%d, %v), want (0, %v)", n, handled, tc.handled)
 		}
 	}
-	if delta := wsstate.FileIOTotal() - before; delta != 0 {
-		t.Fatalf("hint file operations = %d", delta)
+	if changed := sessionGCDispatchIO(before, "meta_routes.go"); len(changed) != 0 {
+		t.Fatalf("hint touched files: %v", changed)
 	}
 }
 
@@ -59,11 +74,18 @@ func TestSessionGCDispatchChildSkippedBeforeRegistrationRead(t *testing.T) {
 	if n := d.pruneRegistrationsInMeta(time.Now(), RegistryRetention); n != 0 {
 		t.Fatalf("pruned child: %d", n)
 	}
-	after := wsstate.FileIOCounters()
-	// Only the outer directory listing is needed. Even a cached registration
-	// read requires a counted stat; the authoritative read also opens the file.
-	if delta := after["file_io_total"] - before["file_io_total"]; delta != 1 || after["file_io_read_dir"]-before["file_io_read_dir"] != 1 {
-		t.Fatalf("child pass I/O: %v -> %v", before, after)
+	// Only the outer directory listing is needed. A registration read that
+	// misses the cache counts a stat or a file read in registry.go.
+	changed := sessionGCDispatchIO(before, "meta_routes.go", "registry.go")
+	var total, readDirs int64
+	for site, n := range changed {
+		total += n
+		if strings.HasSuffix(site, ":read_dir") {
+			readDirs += n
+		}
+	}
+	if total != 1 || readDirs != 1 {
+		t.Fatalf("child pass I/O: %v", changed)
 	}
 	if _, err := os.Stat(SessionDir(d.dir, "child")); err != nil {
 		t.Fatalf("child removed: %v", err)
@@ -140,7 +162,7 @@ func TestSessionGCDispatchCloseMetaDrains(t *testing.T) {
 		t.Fatal("closeMeta did not drain admitted work")
 	default:
 	}
-	before := wsstate.FileIOTotal()
+	before := wsstate.FileIOCounters()
 	if n := d.pruneSessionsTick(time.Now()); n != 0 {
 		t.Fatalf("draining tick pruned %d", n)
 	}
@@ -149,8 +171,8 @@ func TestSessionGCDispatchCloseMetaDrains(t *testing.T) {
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("draining endpoint status %d", res.Code)
 	}
-	if wsstate.FileIOTotal() != before {
-		t.Fatal("draining dispatch touched files")
+	if changed := sessionGCDispatchIO(before, "meta_routes.go"); len(changed) != 0 {
+		t.Fatalf("draining dispatch touched files: %v", changed)
 	}
 	release.Do(d.leaveMeta)
 	wstestutil.WaitSignal(t, "metadata drained", done)

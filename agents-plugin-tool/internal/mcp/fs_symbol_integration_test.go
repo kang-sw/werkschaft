@@ -415,6 +415,21 @@ func TestFSSymbolRowCapLowerBoundAndScopedExclusion(t *testing.T) {
 	}
 	// A longer name ranks after the short ones in the FTS order, past the cap.
 	mustWrite(t, fx.root, "small/t.go", "package small\n\ntype CapFnShapeOfTheScopedFixture struct{}\n\nfunc CapFnTargetWithALongerNameThatRanksLast() {}\n")
+	// The last path, past the cap in a scan's path order.
+	mustWrite(t, fx.root, "tail/five.go", `package tail
+
+type T struct{}
+
+func OpenStore() {}
+
+func (T) ServedAll() {}
+
+func TextQuery() {}
+
+func (T) RunQuery() {}
+
+func Annotate() {}
+`)
 	fsSymbolCommit(t, fx.root)
 
 	const re = `CapFn(Target|Shape)`
@@ -430,19 +445,33 @@ func TestFSSymbolRowCapLowerBoundAndScopedExclusion(t *testing.T) {
 		t.Fatalf("direct text cap note: %v %s", failed, text[:min(len(text), 1500)])
 	}
 
-	// The target sorts past the cap: the capped stream holds no matching
-	// definition, the note says counts are lower bounds, and the text tier
-	// still shows the line instead of a silent zero.
-	out = fsSymbolCall(t, fx, fsSymbolQ(re, "kind", "fn"))
-	if len(out.Notes) == 0 || !strings.HasPrefix(out.Notes[0], capNote) || out.Counts.Confirmed != 0 ||
-		!out.TextCounted || *out.Counts.Text != 2 {
-		t.Fatalf("target past the cap: %+v", out)
+	// The target sorts past the cap and no prefilter tells it apart: the
+	// capped stream holds no matching definition, the note says counts are
+	// lower bounds, and the full text tier still shows the line instead of a
+	// silent zero.
+	for _, tc := range []struct {
+		name, pattern string
+		text          int
+	}{
+		{"shared prefix", `CapFn[A-Z]`, 2},
+		{"short branch", `CapFnTarget|zz`, 1},
+		{"literal-free", `\w{30,}`, 1},
+	} {
+		out := fsSymbolCall(t, fx, fsSymbolQ(tc.pattern, "kind", "fn"))
+		if len(out.Notes) == 0 || !strings.HasPrefix(out.Notes[0], capNote) || out.Counts.Confirmed != 0 ||
+			!out.TextCounted || *out.Counts.Text != tc.text || !slices.Equal(fsSymbolTextFiles(out), []string{"small/t.go"}) ||
+			fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) {
+			t.Fatalf("%s: target past the cap: %+v", tc.name, out)
+		}
+		fsSymbolWantComplete(t, tc.name, out, "")
 	}
 	for _, tc := range []struct {
 		name string
 		args map[string]any
 		want string
 	}{
+		// Every alternative is looked up, so the big files are never read.
+		{"selective alternation", fsSymbolQ(re, "kind", "fn"), "CapFnTargetWithALongerNameThatRanksLast"},
 		// SQL kind filtering drops every function before the cap.
 		{"kind filter", fsSymbolQ(re, "kind", "type"), "CapFnShapeOfTheScopedFixture"},
 		// Include drops the big files without counting them.
@@ -453,6 +482,28 @@ func TestFSSymbolRowCapLowerBoundAndScopedExclusion(t *testing.T) {
 		if got := fsSymbolDefNames(out); !slices.Equal(got, []string{tc.want}) || out.Counts.Confirmed != 1 ||
 			!slices.Equal(out.Notes, []string{fsSymbolNoteTextNarrowed, fsSymbolNoteCompleteDefs}) {
 			t.Errorf("%s: defs %q counts %+v notes %q", tc.name, got, out.Counts, out.Notes)
+		}
+	}
+
+	// A five-way alternation past a cap's worth of unrelated functions is
+	// complete, with and without a glob, and pages exactly.
+	five := fsSymbolQ(`OpenStore|ServedAll|TextQuery|RunQuery|Annotate`, "kind", []any{"fn", "method"})
+	for _, glob := range []string{"", "*.go"} {
+		if glob != "" {
+			five["glob"] = glob
+		}
+		keys, pages := fsSymbolSweep(t, fx, five, 2)
+		if want := []string{
+			"t1 tail/five.go:11 T::RunQuery", "t1 tail/five.go:13 Annotate", "t1 tail/five.go:5 OpenStore",
+			"t1 tail/five.go:7 T::ServedAll", "t1 tail/five.go:9 TextQuery",
+		}; !slices.Equal(slices.Sorted(slices.Values(keys)), want) {
+			t.Fatalf("five-way glob %q: rows %q, want %q", glob, keys, want)
+		}
+		for i, p := range pages {
+			if p.Counts.Confirmed != 5 || p.TextCounted != (i == len(pages)-1) || !fsSymbolHasNote(p, fsSymbolNoteTextNarrowed) {
+				t.Fatalf("five-way glob %q page %d: %+v", glob, i, p)
+			}
+			fsSymbolWantComplete(t, "five-way", p, fsSymbolNoteCompleteDefs)
 		}
 	}
 }

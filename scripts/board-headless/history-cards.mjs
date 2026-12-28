@@ -24,11 +24,11 @@ const HISTORY_PAGE = () => {
       maxHeight: getComputedStyle(clip).maxHeight, overflow: getComputedStyle(h).overflowY,
       button: !h.querySelector('.history-older').hidden,
       latest: Array.from(live.children).filter((n) => n.matches('.wb-entry')).at(-1)?.id,
-      folds: Array.from(live.querySelectorAll('details[data-key]')).map((d) => [d.dataset.key, d.open]) };
+      folds: Array.from(live.querySelectorAll('details[data-key], div.entry-panel[data-key]')).map((d) => [d.dataset.key, d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open')]) };
   };
   bh.arrivalProbe = (id) => {
     const h = bh.history(), topic = h.closest('.topic'), head = topic.querySelector('.tophead'), s = bh.scroller();
-    const node = id && document.getElementById(id), control = node && (node.querySelector('summary') || node);
+    const node = id && document.getElementById(id), control = node && (node.querySelector(':scope > .entry-panel-head, summary') || node);
     const rect = (n) => n && n.getBoundingClientRect().toJSON();
     const cr = rect(control), x = cr && (cr.left + cr.right) / 2, y = cr && (cr.top + cr.bottom) / 2;
     let owner = cr && document.elementFromPoint(x, y), ancestry = [];
@@ -141,7 +141,8 @@ async function runHistoryCards({ page, kind, width, measure, stable, capture }) 
   // genuine visible inline/frame height arrivals are covered below.
   const older = await page.evaluate(() => {
     const entries = Array.from(window.__bh.history().querySelectorAll('.history-live > .wb-entry'));
-    entries[0].querySelector('details').open = true;
+    const d = entries[0].querySelector('details, .entry-panel');
+    if (d.tagName === 'DETAILS') d.open = true; else window.wbPanel.setOpen(d, true);
     return entries[0].id;
   });
   await sleep(150);

@@ -620,7 +620,7 @@
         box.addEventListener("click", function (e) {
           finishInteractionTarget(e.target);
           var pp = e.target.closest && e.target.closest(".ppin");
-          if (pp && pp.parentNode && (pp.parentNode.tagName === "SUMMARY" || pp.parentNode.classList.contains("entry-panel-tools"))) {
+          if (pp && pp.parentNode && pp.parentNode.classList.contains("entry-panel-tools")) {
             e.preventDefault();
             e.stopPropagation();
             var art = pp.closest && pp.closest(".wb-entry.panel[data-panel]");
@@ -805,4 +805,5 @@
     floatGlobal: globalDocking.floatGlobal,
     refreshGlobalMenu: globalDocking.refreshGlobalMenu
   });
+  if (globalDocking && window.installTasksDocking) window.installTasksDocking(window.WsCards, doc, wsT);
 })();

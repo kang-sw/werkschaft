@@ -104,7 +104,8 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
       }
       async function closePop() {
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => !document.querySelector('.rpop:not([hidden])'));
+        // Returning focus to the rail may show a separate .rpop tooltip.
+        await page.locator('.rpop:visible:has(.pmsec, .pmstate)').first().waitFor({ state: 'hidden' });
       }
       const checked = pop => pop.locator('.pmseg button[aria-checked="true"]').getAttribute('data-level');
       const step = async (label, fn) => {

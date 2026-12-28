@@ -29,7 +29,7 @@ function node(id,topic,history){return {hasAttribute:function(){return false;},i
 function topic(id){var n=node(id);n.tagName='SECTION';n.targets={};topics.push(n);return n;}
 var a=topic('topic-6161'),b=topic('topic-6262');
 var e=node('e7',a,true),p=node('p4',a,true),item=node('item-42',a);a.targets={'e7':e,'p4':p,'item-42':item};
-var crossPanel={tagName:'DETAILS',owned:true,open:false,parentNode:b,matches:function(s){return s==='.entry-panel';}};
+var crossPanel={tagName:'DIV',owned:true,open:false,parentNode:b,classList:{contains:function(c){return c==='entry-panel';}},matches:function(s){return s==='.entry-panel';}};
 var cross=node('e9',b,true);cross.parentNode=crossPanel;b.targets={'e9':cross};
 var selectionCollapsed=true;
 var window={WsCards:{unfoldTopic:function(n){reveals.push(n.id);},revealTopic:function(n,done){if(pendingReveal===true)pendingReveal=done;else done();}},

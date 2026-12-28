@@ -395,7 +395,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	readers.bindNudges(nudges, records, dir)
 	userCmdsReady := make(chan struct{})
 	execReady := make(chan struct{})
-	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
+	host = &proxyHost{sessionRecords: records, whiteboardSeen: mcp.NewWhiteboardSeen(agents), leadDelegationGate: mcp.NewLeadDelegationGate(agents), prepareRunner: mcp.NewPrepareRunner(), userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, doStates: doStates, rationaleCache: rationaleCache, rationaleCorpusCache: rationaleCorpusCache, codeIndex: codeIndex, mailLabels: labels.label, remote: remoteMail}
 	// Set before anything can serve: hosted servers copy the pointer.
 	pprofEnabled := wsdashboard.PprofEnabled(os.Getenv(wsdashboard.PprofEnv))
 	var profileCalls func() wsdashboard.ProfileCalls
@@ -499,9 +499,11 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		Log:               logw,
 		LogUnderLock:      logw.begin,
 		OnStartupProgress: progress.report,
-		Proxy:             host,
-		Pprof:             pprofEnabled,
-		ProfileCalls:      profileCalls,
+		// OnMetaReady opens the bridge below.
+		RemoteBridgeEnabled: true,
+		Proxy:               host,
+		Pprof:               pprofEnabled,
+		ProfileCalls:        profileCalls,
 		// User-curated, so beside the config file rather than in the cache.
 		WorkspacesFile:       wsdashboard.WorkspacesFilePath(configPath),
 		BoardExecutionActive: boards.ExecutionActiveForReplyID,
@@ -673,6 +675,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		closeTracker()
 		return fail(err)
 	}
+	progress.bindDaemon(daemon)
 	progress.report(wssplash.StageIndex)
 	postStartDone := make(chan struct{})
 	stopReadyBarrier := startStartupReadyBarrier(
@@ -970,17 +973,23 @@ func (a ephemeralCallLogAdapter) Get(id string) (wsdashboard.EphemeralCallDetail
 	if !ok {
 		return wsdashboard.EphemeralCallDetail{}, false
 	}
-	return wsdashboard.EphemeralCallDetail{
-		EphemeralCallSummary: adaptEphemeralSummary(src.EphemeralCallSummary),
-		SystemPrompt:         adaptEphemeralBody(src.SystemPrompt),
-		Prompt:               adaptEphemeralBody(src.Prompt),
-		Output:               adaptEphemeralBody(src.Output),
-		Error:                adaptEphemeralBody(src.Error),
-	}, true
+	return adaptEphemeralDetail(src), true
 }
 
 func (a ephemeralCallLogAdapter) Status() (rev uint64, on int, errCount int, wake <-chan struct{}) {
 	return a.log.Status()
+}
+
+func adaptEphemeralDetail(d wsagent.EphemeralCallDetail) wsdashboard.EphemeralCallDetail {
+	return wsdashboard.EphemeralCallDetail{
+		EphemeralCallSummary: adaptEphemeralSummary(d.EphemeralCallSummary),
+		SystemPrompt:         adaptEphemeralBody(d.SystemPrompt),
+		Prompt:               adaptEphemeralBody(d.Prompt),
+		Output:               adaptEphemeralBody(d.Output),
+		Error:                adaptEphemeralBody(d.Error),
+		// Get already returns a detached verdict.
+		RouterVerdict: d.RouterVerdict,
+	}
 }
 
 func adaptEphemeralSummary(c wsagent.EphemeralCallSummary) wsdashboard.EphemeralCallSummary {

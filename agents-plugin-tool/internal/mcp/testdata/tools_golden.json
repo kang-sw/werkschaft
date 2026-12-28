@@ -71,6 +71,35 @@
     "name": "do"
   },
   {
+    "description": "State what you are about to do and get the rules, tool signatures and notes that apply. Call it directly before starting a task or moving to its next step, then follow rules_verbatim. A BLOCK or REDIRECT status unlocks no tools; read situational_note. Text already delivered to this session is left out unless force_redeliver is true.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "force_redeliver": {
+          "description": "Send text again that this session already received.",
+          "type": "boolean"
+        },
+        "intent": {
+          "description": "What you are about to do, in one or two sentences.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key (auto-filled for hosted lead connections).",
+          "type": "string"
+        },
+        "step": {
+          "description": "Current workflow step, when one applies.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "intent"
+      ],
+      "type": "object"
+    },
+    "name": "prepare"
+  },
+  {
     "description": "Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.",
     "inputSchema": {
       "properties": {
@@ -6709,6 +6738,33 @@
     "name": "agent.revoke"
   },
   {
+    "description": "Answer one approval request from an agent working under you, such as a ws/curl request that needs a stored credential. Requires an open, writable top-level hosted lead session and its own session_key; subagents cannot answer. The request reaches you as a system notice with facts the daemon derived: check them against the work you delegated. approve true allows that exact request once; false is final. Unanswered requests go to the user. An approval_id that is unknown, expired, already answered or meant for another session is refused.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_id": {
+          "description": "From the approval request notice.",
+          "type": "string"
+        },
+        "approve": {
+          "description": "true allows this exact request once; false denies it.",
+          "type": "boolean"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_key",
+        "approval_id",
+        "approve"
+      ],
+      "type": "object"
+    },
+    "name": "agent.decide_approval"
+  },
+  {
     "description": "Run gotto-hando on this opted-in top-level lead's local or bound-SSH remote desktop; start with [\"--help\"] and batch GUI actions. Separate live local/remote toggles cancel calls on OFF; read-only leads and children are refused. Omit target when only one is ON, require it when both are ON; refused targets never fall back, and if a server rejects target as unknown do not retry without it (that hits local). No shell; args[0] is always \"local\". Remote runs via the remote user's GUI gotto-hando --bridge (-f files upload; in-sequence file refs resolve remotely). Never auto-replayed on disconnect/timeout: inspect read-only (qinfo/capture) first in case keys remain held. Keeps output and up to 4 PNGs; 300s default (540s max; shorter in ws/do).",
     "inputSchema": {
       "properties": {
@@ -6862,10 +6918,14 @@
     "name": "transcript.read"
   },
   {
-    "description": "Opted-in writable leads only. URL or domain+path. Managed auth and bounded files. See ws/doc.",
+    "description": "Writable hosted sessions. URL or domain+path. Slow requests detach. Stored auth slots: leads; subagents need approval. See ws/doc.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "async": {
+          "description": "Detach at once.",
+          "type": "boolean"
+        },
         "body": {
           "anyOf": [
             {
@@ -6883,7 +6943,6 @@
           "description": "UTF-8 or JSON."
         },
         "domain": {
-          "description": "HTTPS host or openrouter alias.",
           "type": "string"
         },
         "extract_base64_path": {
@@ -6931,7 +6990,6 @@
           "type": "object"
         },
         "method": {
-          "description": "Default GET.",
           "type": "string"
         },
         "output_path": {
@@ -6939,11 +6997,9 @@
           "type": "string"
         },
         "path": {
-          "description": "Verbatim domain path.",
           "type": "string"
         },
         "session_key": {
-          "description": "Caller role key.",
           "type": "string"
         },
         "slot": {
@@ -6951,19 +7007,80 @@
           "type": "string"
         },
         "timeout_sec": {
-          "description": "Seconds; 0/default 30.",
+          "description": "Seconds; 0/default 60.",
           "maximum": 300,
           "minimum": 0,
           "type": "number"
         },
         "url": {
-          "description": "HTTP(S); or domain+path.",
           "type": "string"
+        },
+        "wait_sec": {
+          "description": "Seconds to wait; default 15, 0 detaches.",
+          "maximum": 300,
+          "minimum": 0,
+          "type": "number"
         }
       },
       "type": "object"
     },
     "name": "curl"
+  },
+  {
+    "description": "Read one of this session's detached ws/curl requests. A running request returns state running. A finished one returns the full ws/curl response with its terminal state, and error when it failed. Reading neither removes the result nor extends its lifetime. An ID that is unknown, expired, evicted or from before a daemon restart is reported as lost, and nothing is sent again.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "curl_job_id": {
+          "description": "From ws/curl.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "curl_job_id"
+      ],
+      "type": "object"
+    },
+    "name": "curl.result"
+  },
+  {
+    "description": "List this session's running and still readable detached ws/curl requests, oldest first, as metadata without URLs, headers or bodies.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "curl.list"
+  },
+  {
+    "description": "Cancel one of this session's running ws/curl requests and return its resulting metadata. A request that finished first keeps its state. The server may already have acted on a stopped request. The state stays running when the transfer needs more than 10 seconds to end; its completion notice still follows.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "curl_job_id": {
+          "description": "From ws/curl.",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Caller role key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "curl_job_id"
+      ],
+      "type": "object"
+    },
+    "name": "curl.stop"
   },
   {
     "description": "Only for a read-only explorer answering a routed user request. Hands the request you are answering to your owning lead once, when it needs edits, decisions, execution or the lead's conversation context. The server attaches the user's original request; summary and note are optional context for the lead. status is sent on the first delivery, already_escalated on a repeat call (both with delivery_id), failed when the delivery could not be written, or unavailable when this request cannot be escalated. On failed or unavailable, answer the request yourself.",

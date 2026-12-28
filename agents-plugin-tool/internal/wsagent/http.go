@@ -235,8 +235,10 @@ type settingsRequest struct {
 	// ExtChatAccess is the desired external-chat plugin allowlist; nil leaves it unchanged.
 	ExtChatAccess *[]string `json:"ext_chat_access"`
 	// ComputerUseAccess toggles desktop control independently from permission intent.
-	ComputerUseAccess      *bool `json:"computer_use_access"`
-	CurlAccess             *bool `json:"curl_access"`
+	ComputerUseAccess *bool `json:"computer_use_access"`
+	// LegacyCurlAccess is decoded and ignored: older pages still send the
+	// removed per-session toggle.
+	LegacyCurlAccess       *bool `json:"curl_access"`
 	ConvHistoryAccess      *bool `json:"conv_history_access"`
 	DashboardControlAccess *bool `json:"dashboard_control_access"`
 	// ComputerUseRemoteAccess and ComputerUseRemoteProfile change the remote
@@ -261,16 +263,17 @@ type leadRequest struct {
 	TierBundle     string `json:"tier_bundle,omitempty"`
 	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	permissionRequest
-	Root                   string   `json:"root"`
-	Harness                string   `json:"harness"`
-	Provider               string   `json:"provider,omitempty"`
-	Model                  string   `json:"model"`
-	Effort                 string   `json:"effort"`
-	PermissionMode         string   `json:"permission_mode"`
-	PluginIsolation        string   `json:"plugin_isolation"`
-	ExtChatAccess          []string `json:"ext_chat_access"`
-	ComputerUseAccess      bool     `json:"computer_use_access"`
-	CurlAccess             bool     `json:"curl_access"`
+	Root              string   `json:"root"`
+	Harness           string   `json:"harness"`
+	Provider          string   `json:"provider,omitempty"`
+	Model             string   `json:"model"`
+	Effort            string   `json:"effort"`
+	PermissionMode    string   `json:"permission_mode"`
+	PluginIsolation   string   `json:"plugin_isolation"`
+	ExtChatAccess     []string `json:"ext_chat_access"`
+	ComputerUseAccess bool     `json:"computer_use_access"`
+	// LegacyCurlAccess is decoded and ignored (see settingsRequest).
+	LegacyCurlAccess       bool     `json:"curl_access"`
 	CurlSlotGrants         []string `json:"curl_slot_grants"`
 	ConvHistoryAccess      bool     `json:"conv_history_access"`
 	DashboardControlAccess bool     `json:"dashboard_control_access"`
@@ -413,7 +416,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
-		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlAccess: body.CurlAccess, CurlSlotGrants: slices.Clone(body.CurlSlotGrants), ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode, WorkflowPreferSubagent: preferSubagent}
+		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, CurlSlotGrants: slices.Clone(body.CurlSlotGrants), ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter, WorkflowMode: workflowMode, WorkflowPreferSubagent: preferSubagent}
 		if body.ComputerUseRemoteAccess != nil && *body.ComputerUseRemoteAccess {
 			opts.ComputerUseRemoteAccess = true
 			opts.ComputerUseRemoteProfile = *body.ComputerUseRemoteProfile
@@ -612,11 +615,6 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		if err == nil && r.IsChild(id) && (body.Model != nil || body.Effort != nil || body.DashboardControlAccess != nil) {
 			err = &requestError{status: http.StatusForbidden, msg: "child session model and effort are fixed at spawn"}
 		}
-		if err == nil && body.CurlAccess != nil {
-			if rec, ok := r.recordOf(id); ok && !rec.topLevelInteractiveLead() {
-				err = &requestError{status: http.StatusForbidden, msg: "curl_access applies to top-level lead sessions only"}
-			}
-		}
 		if err == nil && body.CurlSlotGrants != nil {
 			_, err = normalizeCurlSlotGrants(*body.CurlSlotGrants)
 			if rec, ok := r.recordOf(id); err == nil && ok && !rec.topLevelInteractiveLead() {
@@ -679,11 +677,6 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 						}
 					}
 				}
-				if body.CurlAccess != nil {
-					if err := c.setCurlAccess(*body.CurlAccess); err != nil {
-						return err
-					}
-				}
 				if body.CurlSlotGrants != nil {
 					if err := c.commitCurlSlotGrants(*body.CurlSlotGrants, true); err != nil {
 						return err
@@ -727,12 +720,6 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		if !decodeRejectingNull(w, req, &body, "computer_use_remote_access", "computer_use_remote_profile") {
 			return
 		}
-		if body.CurlAccess != nil {
-			if rec, ok := r.recordOf(id); ok && !rec.topLevelInteractiveLead() {
-				writeAnswer(w, 0, nil, &requestError{status: http.StatusForbidden, msg: "curl_access applies to top-level lead sessions only"})
-				return
-			}
-		}
 		if body.CurlSlotGrants != nil {
 			if rec, ok := r.recordOf(id); ok && !rec.topLevelInteractiveLead() {
 				writeAnswer(w, 0, nil, curlSlotGrantsRefusal())
@@ -758,7 +745,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			// Rotation owns a single settings transaction. Never commit
 			// unrelated changes before finding that the session is busy.
 			if body.Model != nil || body.Effort != nil || body.PermissionMode != nil || body.ExtChatAccess != nil ||
-				body.CurlAccess != nil || body.CurlSlotGrants != nil || body.ComputerUseAccess != nil || body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil ||
+				body.CurlSlotGrants != nil || body.ComputerUseAccess != nil || body.ComputerUseRemoteAccess != nil || body.ComputerUseRemoteProfile != nil ||
 				body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
 				writeAnswer(w, 0, nil, badRequest("change whiteboard_sidecar separately"))
 				return
@@ -848,9 +835,6 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && body.ExtChatAccess != nil {
 			st, err = r.SetExtChatAccess(id, *body.ExtChatAccess)
-		}
-		if err == nil && body.CurlAccess != nil {
-			st, err = r.SetCurlAccess(id, *body.CurlAccess)
 		}
 		if err == nil && body.CurlSlotGrants != nil {
 			// Prechecked above under the grant writers' lock still held here;

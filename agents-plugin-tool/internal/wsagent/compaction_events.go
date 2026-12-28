@@ -432,7 +432,18 @@ func (c *conv) compactionFallbackRestoreNote() string {
 	return fmt.Sprintf("<ws-restore cause=\"compaction\">\nYour ws session key is `%s`. Context was compacted. %s Keep using this same key.\n</ws-restore>\n", wscompact.EscapeFramingCloseTags(c.rec.WSKey), state)
 }
 
+// queueRestore installs the restore note for a new event. A compaction gets a
+// fresh restore identity, replacing any undelivered earlier one, because its
+// context no longer holds what the earlier restore or later tool calls added.
 func (c *conv) queueRestore(cause RestoreCause) {
+	if cause == RestoreCompaction && c.r != nil && c.r.opts.RestoreBundle != nil {
+		c.armRestoreID()
+	}
+	c.installRestoreNote(cause)
+}
+
+// installRestoreNote replaces the pending note without starting a new handoff.
+func (c *conv) installRestoreNote(cause RestoreCause) {
 	c.compactNoteStatic = ""
 	c.pendingCompactionBytes, c.deliveredCompactionBytes = 0, 0
 	marker := compactionRestoreMarker

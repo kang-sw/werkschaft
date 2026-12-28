@@ -205,3 +205,58 @@ func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
 		}
 	}
 }
+
+// The settings route stores a Project concrete model pin whether or not the
+// draft references it, and reports a guard refusal as a bad request, also when
+// Global cannot be read.
+func TestProjectTierPinSettingsSave(t *testing.T) {
+	d := authFixture(t)
+	d.config = settingsTestBackend(t)
+	opts := d.config.Options
+	root := settingsTestWorkspace(t, d)
+	opts.ProjectRoot = root
+	globalPath, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedGlobal := func(text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(globalPath), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(globalPath, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		wsconfig.InvalidatePath(globalPath)
+	}
+	stored := func() wsconfig.TierRoutingStored {
+		t.Helper()
+		got, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	save := func(value string, want int) {
+		t.Helper()
+		before := stored().Revision
+		body := `{"scope":"project","target":"` + settingsID("workspace", root) + `","key":"agent.tier_routing","value":` + value + `,"revision":"` + before + `"}`
+		got := settingsRequest(t, d, http.MethodPost, "/api/config/set", body, "http://127.0.0.1:43210")
+		if got.Code != want || (stored().Revision != before) != (want == http.StatusOK) {
+			t.Fatalf("save %s = %d %s, want %d", value, got.Code, got.Body, want)
+		}
+	}
+	const pin = `"ws-pin-a":{"harness":"claude","model":"one"}`
+	seedGlobal(`{"structured_overrides":{"agent.tier_routing":{"bundles":{"ws-pin-g":{"harness":"codex","model":"g"}}}}}`)
+	save(`{"bundles":{`+pin+`}}`, http.StatusOK)
+	save(`{"bundles":{`+pin+`,"ws-pin-g":{"harness":"codex","model":"g"}}}`, http.StatusBadRequest)
+	save(`{"bundles":{`+pin+`,"ws-pin-b":{"slots":{"small":{"harness":"codex","model":"m"}}}}}`, http.StatusBadRequest)
+
+	seedGlobal(`{"structured_overrides":{"agent.tier_routing":{"bundles":[]}}}`)
+	save(`{"bundles":{`+pin+`,"ws-pin-b":{"harness":"claude","model":"two"}}}`, http.StatusBadRequest)
+	save(`{"nodes":{"review":{"*":"ws-pin-a"}},"bundles":{`+pin+`}}`, http.StatusOK)
+	save(`{"nodes":{"review":{"*":"claude.*"}}}`, http.StatusOK)
+	if got := stored().Routing; len(got.Bundles) != 0 || got.Nodes["review"]["*"] != "claude.*" {
+		t.Fatalf("stored Project = %+v", got)
+	}
+}

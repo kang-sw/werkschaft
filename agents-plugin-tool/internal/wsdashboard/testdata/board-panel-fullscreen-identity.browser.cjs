@@ -44,10 +44,10 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
         assert.equal(await page.evaluate(() => window.WsWhiteboardViewer.diagramSource()), null);
         if (kind === 'sheet' || kind === 'diagram') {
           await page.evaluate(() => window.wbHistory.loadTarget(document.querySelector('#r-board'), 'e1'));
-          const panel = page.locator('details[data-key="entry:e1:history"]');
+          const panel = page.locator('div.entry-panel[data-key="entry:e1:history"]');
           await panel.locator('iframe').waitFor();
           await page.evaluate(() => {
-            const source = document.querySelector('details[data-key="entry:e1:history"] iframe');
+            const source = document.querySelector('div.entry-panel[data-key="entry:e1:history"] iframe');
             const row = source.closest('.timeline-row'), section = row.closest('section.topic');
             // The initial fill can win the explicit load. A released hold is
             // always an ordinary loaded row, using the production lifecycle.
@@ -69,7 +69,7 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
               onOut() { foldProbe.exits++; },
             });
           });
-          if (kind === 'sheet') await panel.locator('summary > .d-max').click();
+          if (kind === 'sheet') await panel.locator('.entry-panel-tools > .d-max').click();
           else {
             await panel.frameLocator('iframe').locator('[data-cam="zoom"]').first().evaluate(b => b.click());
             await overlay.locator(modal).contentFrame().getByText('OriginalPinnedDiagram', { exact: true }).first().waitFor();
@@ -86,7 +86,7 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           assert.equal(await page.evaluate(() => foldProbe.row.isConnected && foldProbe.row.parentElement.matches('.history-live') && !foldProbe.history._wbHistoryFoldRetry && !foldProbe.folded), true, 'protected exit does not fold or arm a retry');
           if (kind === 'sheet') {
             assert.equal(await panel.getAttribute('data-max'), '');
-            await panel.locator('summary > .d-min').evaluate(b => b.click());
+            await panel.locator('.entry-panel-tools > .d-min').evaluate(b => b.click());
           } else {
             await overlay.locator('.wsv-fullscreen-close').click();
             // Broker close crosses the shell boundary before the source hook.
@@ -125,7 +125,7 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
               [...foldProbe.section.querySelectorAll('template[data-history-gap]')].some(t => !!t.content.querySelector(sel)));
           });
         } else {
-          await page.locator('#p1 > summary > .d-max').evaluate(b => b.click());
+          await page.locator('#p1 > .entry-panel-tools > .d-max').evaluate(b => b.click());
           await page.evaluate(() => {
             window.pinned = window.WsCards.open('panel', { topic: 'identity-panel', panel: 'p2' });
             window.WsCards.move(pinned.el, { pin: true });
@@ -158,7 +158,7 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
             queries: identityProbe.queries, replacements: identityProbe.replacements })), { frame: true, source: true, sheet: true, sheetFrame: true, queries: [], replacements: 0 }, 'unrelated topic leaves the maximized sheet, modal and source untouched');
           // The ordinary viewed-sibling admission policy still applies while
           // another panel is maximized. End that independent sheet scenario.
-          await page.evaluate(() => identityProbe.sheet.querySelector('summary > .d-min').click());
+          await page.evaluate(() => identityProbe.sheet.querySelector('.entry-panel-tools > .d-min').click());
           const updated = await page.evaluate(html => {
             const t = document.createElement('template'); t.innerHTML = html;
             t.content.querySelector('section[data-topic="identity-panel"]').dataset.th = '502';

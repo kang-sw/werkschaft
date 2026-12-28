@@ -304,7 +304,7 @@ func TestLiveTokenCurlAnswerThroughDoAndExec(t *testing.T) {
 		result: wsdashboard.CurlResponse{Status: 200, StatusText: "OK", Body: body, Bytes: int64(len(body))},
 		audit:  wsdashboard.CurlAudit{Method: "GET", Host: "example.test", Path: "/clean", RespBytes: int64(len(body))},
 	}
-	reader := newTestRecordReader(wsagent.Record{ReplyID: s.conversation, Lead: true, Backend: wsagent.BackendCodex, CurlAccess: true})
+	reader := newTestRecordReader(wsagent.Record{ReplyID: s.conversation, Lead: true, Backend: wsagent.BackendCodex})
 	s.exec, s.recordReader, s.curlHost, s.curlAccessReader = func() *execjob.Hosted { return hosted }, reader, host, host
 	s.fileWrites = &wsfs.FileWriteSession{Root: s.root, Cwd: s.root, Authority: wsfs.AuthorityWorkdirWrite}
 	var mu sync.Mutex

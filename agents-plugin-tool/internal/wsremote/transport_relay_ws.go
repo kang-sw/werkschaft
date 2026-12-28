@@ -22,6 +22,7 @@ type RelayWSTransportOptions struct {
 	RelayURL, HostID, HostToken                           string
 	UseProtocolAuth                                       bool
 	AfterSeq                                              func() uint64
+	OnStateChange                                         func(ConnectionState)
 	PingInterval, PongTimeout, InitialBackoff, MaxBackoff time.Duration
 	HTTPClient                                            *http.Client
 	Logf                                                  func(string, ...any)
@@ -68,21 +69,30 @@ func NewRelayWSTransport(opts RelayWSTransportOptions) (*RelayWSTransport, error
 	return &RelayWSTransport{opts: opts, status: TransportStatus{State: ConnDisconnected, RelayURL: opts.RelayURL}, frames: make(chan TransportEvent, 1024), done: make(chan struct{})}, nil
 }
 
+func (t *RelayWSTransport) notifyState(state ConnectionState) {
+	if t.opts.OnStateChange != nil {
+		t.opts.OnStateChange(state)
+	}
+}
+
 func (t *RelayWSTransport) Connect(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.closed {
+		t.mu.Unlock()
 		return ErrClosed
 	}
 	if t.started {
+		t.mu.Unlock()
 		return nil
 	}
 	ctx, t.cancel = context.WithCancel(ctx)
 	t.started = true
 	t.status.State = ConnConnecting
+	t.mu.Unlock()
+	t.notifyState(ConnConnecting)
 	go t.supervise(ctx)
 	return nil
 }
@@ -98,6 +108,7 @@ func (t *RelayWSTransport) Health(ctx context.Context) (TransportHealth, error) 
 }
 
 func (t *RelayWSTransport) Close() error {
+	notifyDisconnected := false
 	t.mu.Lock()
 	if !t.closed {
 		t.closed = true
@@ -106,6 +117,7 @@ func (t *RelayWSTransport) Close() error {
 		}
 		if !t.started {
 			t.status.State = ConnDisconnected
+			notifyDisconnected = true
 			close(t.frames)
 			close(t.done)
 		}
@@ -113,6 +125,9 @@ func (t *RelayWSTransport) Close() error {
 	done := t.done
 	ws := t.ws
 	t.mu.Unlock()
+	if notifyDisconnected {
+		t.notifyState(ConnDisconnected)
+	}
 	closeRelaySocket(ws)
 	<-done
 	return nil
@@ -174,14 +189,19 @@ func (t *RelayWSTransport) supervise(ctx context.Context) {
 		t.ws = nil
 		t.status.State = ConnDisconnected
 		t.mu.Unlock()
+		t.notifyState(ConnDisconnected)
 		close(t.frames)
 		close(t.done)
 	}()
 	backoff := t.opts.InitialBackoff
 	for ctx.Err() == nil {
 		t.mu.Lock()
+		prev := t.status.State
 		t.status.State = ConnConnecting
 		t.mu.Unlock()
+		if prev != ConnConnecting {
+			t.notifyState(ConnConnecting)
+		}
 		ws, err := t.dial(ctx)
 		if err == nil {
 			ws.MaxPayloadBytes = wsremoterelay.MaxFrameBytes
@@ -195,6 +215,7 @@ func (t *RelayWSTransport) supervise(ctx context.Context) {
 			t.ws = ws
 			t.status.State, t.status.LastError, t.status.ConnectedAt = ConnConnected, "", connectedAt
 			t.mu.Unlock()
+			t.notifyState(ConnConnected)
 			if t.emit(ctx, TransportEvent{Kind: TransportEventConnected}) {
 				err = t.readSession(ctx, ws)
 			}
@@ -216,6 +237,7 @@ func (t *RelayWSTransport) supervise(ctx context.Context) {
 		t.mu.Lock()
 		t.status.State, t.status.LastError = ConnError, message
 		t.mu.Unlock()
+		t.notifyState(ConnError)
 		if !t.emit(ctx, TransportEvent{Kind: TransportEventDisconnected, ErrorMessage: message}) {
 			return
 		}

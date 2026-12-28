@@ -320,7 +320,7 @@ func TestServedBoardFramesEveryBodySeparately(t *testing.T) {
 	// it cannot end the attribute.
 	wantAll(t, string(regions.Board), `data-topic="say &#34;hi&#34; &amp; &lt;go&gt;"`)
 	// Migrated bodies use panel folds; the closed topic's recap is in its head.
-	wantAll(t, string(regions.Board), `<details class="entry-panel`, `<div class="tsub"><div class="trecap" data-entry=`)
+	wantAll(t, string(regions.Board), `<div class="entry-panel`, `<div class="tsub"><div class="trecap" data-entry=`)
 	wantNone(t, string(regions.Board), `data-key="doc:closed"`, "has-doc")
 }
 
@@ -333,12 +333,12 @@ func TestDashboardTopicBodyUsesWholeCardFold(t *testing.T) {
 		t.Fatal(err)
 	}
 	board := string(regions.Board)
-	wantAll(t, board, `<div class="topic-stream"><div class="wb-history"`, `<details class="entry-panel`)
+	wantAll(t, board, `<div class="topic-stream"><div class="wb-history"`, `<div class="entry-panel`)
 	wantNone(t, board, `<details class="tdoc"`, `data-key="doc:shared"`, "has-doc")
 	// Migrated sections have only panel folds. The page retains .has-doc
 	// CSS for unmigrated legacy views, so inspect the section's actual class.
 	page := render(t, view)
-	wantAll(t, page, `<details class="entry-panel`, `<section class="topic" id="`+topicAnchor("shared")+`" data-topic="shared"`)
+	wantAll(t, page, `<div class="entry-panel`, `<section class="topic" id="`+topicAnchor("shared")+`" data-topic="shared"`)
 	wantNone(t, markup(page), `class="tdoc"`)
 }
 

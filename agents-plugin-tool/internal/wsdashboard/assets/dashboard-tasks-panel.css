@@ -1,0 +1,92 @@
+/* The gallery and the drawer supply their own header and close action. */
+.gal-global-card[data-kind="tasks"] > .bc-in > .bc-hd {
+  flex: none;
+  min-height: 35px;
+  gap: 4px;
+  background: color-mix(in srgb, var(--wb-card) 50%, var(--wb-muted));
+}
+.gal-global-card[data-kind="tasks"] > .bc-in > .bc-hd > .bc-kind { display: none; }
+.gal-global-card[data-kind="tasks"] > .bc-in > .bc-hd > .bc-ic { color: var(--wb-primary); }
+.gal-global-card[data-kind="tasks"] > .bc-in > .bc-body { border-top: 0; }
+
+.tasks-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  overflow: auto;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+}
+/* Keep the list reachable even in a drawer shorter than the expanded graph. */
+.tasks-panel > .tasks-processes { min-height: 138px; }
+.tasks-message {
+  margin: auto;
+  padding: 16px;
+  max-width: 32ch;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--wb-muted-fg);
+  font: 12.5px/1.5 var(--wb-sans);
+}
+
+.tasks-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  color: var(--wb-muted-fg);
+}
+.tasks-status {
+  font: 500 11.5px/1.4 var(--wb-sans);
+  max-width: 14ch;
+  margin-inline-end: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tasks-status::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  margin-inline-end: 5px;
+  background: currentColor;
+}
+.tasks-status[data-state="live"]::before { background: var(--wb-ok); }
+.tasks-status[data-state="paused"], .tasks-status[data-state="paused"] + .tasks-pause,
+.tasks-status[data-state="stale"], .tasks-status[data-state="unsupported"] { color: var(--wb-warn-ink); }
+.tasks-status[data-state="failed"], .tasks-status[data-state="denied"] { color: var(--wb-fail); }
+
+.tasks-controls > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.tasks-controls > button:disabled { opacity: .45; cursor: default; }
+.tasks-controls > button:hover:not(:disabled) { background: var(--wb-wash); color: var(--wb-fg); }
+.tasks-controls > button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.tasks-controls svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tasks-pause svg { stroke-width: 2.6; }
+.tasks-controls[hidden], .tasks-controls > [hidden], .tasks-panel[hidden], .tasks-panel > [hidden] { display: none; }

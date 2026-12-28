@@ -276,7 +276,8 @@
 
     bundles.forEach(function (b) {
       const effective = M.findBundle(view, b.name);
-      const shadowed = project && !legacy && (!effective || effective.legacy_project);
+      // A valid Project pin that shadows this Global name is not legacy, but still shadows it.
+      const shadowed = project && !legacy && (!effective || effective.legacy_project || effective.shadows_global_bundle);
       const isMulti = Boolean(b.slots);
       const isEditing = Boolean(host.isBundleEditing && host.isBundleEditing(b.name, Boolean(legacy)));
       const rowDisabled = bundleDisabledHarness(view, b);

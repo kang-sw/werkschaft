@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "github.com/kang-sw/devenv/internal/wsfs"
+import (
+	"context"
+
+	"github.com/kang-sw/devenv/internal/wsfs"
+)
 
 // CurlSession comes from the authenticated MCP connection. Recheck access
 // before dispatch and before committing a download after a long transfer.
@@ -11,6 +15,29 @@ type CurlSession struct {
 	// grant for the immutable HTTP auth slot ID. It reads live state on every
 	// call; a nil func, blank ID, or unavailable session means not granted.
 	Granted func(slotID string) bool
+	// ManagedAllowed checks live top-level lead authority even for shared slots.
+	// A missing check permits only unmanaged requests.
+	ManagedAllowed func() bool
+	// RequestApproval is set only for a writable hosted child. Its presence
+	// permits preparing a request for review and confers no slot access.
+	RequestApproval func(CurlApproval) (CurlApprovalResult, error)
+}
+
+func (s CurlSession) managedAllowed() bool { return s.ManagedAllowed != nil && s.ManagedAllowed() }
+
+// CurlTransfer pins the target and its credential binding before detachment.
+// Check revalidates the pin without sending or reading a credential, and may
+// run beside Run. Run performs the single transfer; a second call is refused.
+// Its error matches context.DeadlineExceeded or context.Canceled when the
+// request deadline or the caller ended it.
+type CurlTransfer struct {
+	// Preflight, when present, must succeed with an authorization before
+	// admission. A pending result ends the call without creating a job. It runs
+	// once and reads the request's files; Run sends exactly what it prepared.
+	// Until it succeeds, and again after Release, Check and Run refuse.
+	Preflight func(context.Context) (CurlApprovalResult, error)
+	Check     func() error
+	Run       func(context.Context) (CurlResponse, CurlAudit, error)
 }
 
 // CurlRequest contains only caller-supplied HTTP and media options.

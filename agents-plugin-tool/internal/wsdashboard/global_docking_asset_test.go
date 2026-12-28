@@ -12,7 +12,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
-func TestGlobalDockingOptionalModule(t *testing.T) {
+func dockingModuleRoot(t *testing.T) (*wsdevassets.Root, string) {
+	t.Helper()
 	src := t.TempDir()
 	for _, dir := range wsdevassets.AssetDirs {
 		if err := os.MkdirAll(filepath.Join(src, dir), 0o755); err != nil {
@@ -27,6 +28,11 @@ func TestGlobalDockingOptionalModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return root, gen
+}
+
+func TestGlobalDockingOptionalModule(t *testing.T) {
+	root, gen := dockingModuleRoot(t)
 	_, missingErr := generatedAssetFrom(root, globalDockingModule)
 	assertMissingGeneratedModule(t, globalDockingModule, missingErr)
 	wsdevassets.Swap(root)

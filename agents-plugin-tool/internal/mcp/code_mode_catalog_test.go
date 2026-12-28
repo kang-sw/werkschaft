@@ -608,6 +608,19 @@ func renderedWhiteboardQueryVisible(text string) bool {
 	return strings.Contains(text, "namespace whiteboard {") && strings.Contains(text, "function query(")
 }
 
+// projectionFileIO is the file I/O total without the config directory watchers,
+// whose goroutines rescan after earlier writes at a time of their own.
+func projectionFileIO() int64 {
+	counters := wsstate.FileIOCounters()
+	total := counters["file_io_total"]
+	for name, n := range counters {
+		if strings.HasPrefix(name, "file_io_site:wsdirwatch/") {
+			total -= n
+		}
+	}
+	return total
+}
+
 func TestCodeModeCatalogWhiteboardPreparationAvoidsParentReads(t *testing.T) {
 	s, top := doTestServer(t)
 	enableCatalogMode(t, s, top)
@@ -626,7 +639,7 @@ func TestCodeModeCatalogWhiteboardPreparationAvoidsParentReads(t *testing.T) {
 		t.Fatal("prepared marked sublead catalog omitted whiteboard.query")
 	}
 
-	before := wsstate.FileIOCounters()["file_io_total"]
+	before := projectionFileIO()
 	for _, effective := range []bool{true, false, true} {
 		s.dashboardControlEffective = effective
 		_, _, surface := s.codeModeCatalog(marked, entry, found)
@@ -635,7 +648,7 @@ func TestCodeModeCatalogWhiteboardPreparationAvoidsParentReads(t *testing.T) {
 		}
 		previousSurface = surface
 	}
-	if operations := wsstate.FileIOCounters()["file_io_total"] - before; operations != 0 {
+	if operations := projectionFileIO() - before; operations != 0 {
 		t.Fatalf("prepared catalog surface transitions touched %d files (last surface %s)", operations, previousSurface)
 	}
 }

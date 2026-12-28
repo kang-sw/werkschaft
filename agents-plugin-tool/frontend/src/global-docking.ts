@@ -1,4 +1,5 @@
 import type { DockHandle, DockHost, DockKind, DockMenuItem, DockPanel, DockSpec, GlobalDocking } from "./lib/global-docking-contract.ts";
+import { installTasksDocking } from "./lib/tasks-docking.ts";
 import { installTrackerDocking } from "./lib/tracker-docking.ts";
 import { DockLifecycle } from "./lib/global-docking-lifecycle.ts";
 import { residencyLedgerFor } from "./lib/residency-ledger.ts";
@@ -493,7 +494,7 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
     try {
       const ready = () => targets.get(key) === target && writable();
       picker.register({
-        id, kind: spec.kind, label: spec.title || identity(spec), icon: adapter.icon,
+        id, kind: spec.kind, label: spec.title || adapter.pickerLabel || identity(spec), icon: adapter.icon,
         global: true, globalOnly: true, ready,
         async launch(ctx) {
           const focus = win.document.activeElement;
@@ -550,4 +551,5 @@ export function createGlobalDocking(win: Window, bridge: GlobalDockingBridge): G
 if (typeof window !== "undefined") {
   window.createGlobalDocking = createGlobalDocking;
   window.installTrackerDocking = installTrackerDocking;
+  window.installTasksDocking = installTasksDocking;
 }

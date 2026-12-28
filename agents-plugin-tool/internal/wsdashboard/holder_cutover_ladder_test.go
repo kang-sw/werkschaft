@@ -114,7 +114,7 @@ func ladderIntentAbsent(t *testing.T, dir string) {
 // targeted stop stalls because the original consumer never Acks. The
 // ladder must not demand that Ack, fabricate one, or fail closed: it
 // escalates to census-verified force-stop through the REAL
-// wsproctree.Census/ForceStop defaults backed only by the installed
+// cache-isolated census/force-stop defaults backed only by the installed
 // synthetic backend, proves zero survivors in the fake table, and
 // stages the dynamic 0.56 -> 0.57 crossing.
 func TestHolderCutoverLadderAckStallBackendZeroProof(t *testing.T) {
@@ -122,6 +122,12 @@ func TestHolderCutoverLadderAckStallBackendZeroProof(t *testing.T) {
 	writeTestMinorFloor(t, dir, "0.56\n")
 
 	backend := newLadderSyntheticBackend()
+	// The survivor runs from this cache root's staged binaries, so the
+	// cache-isolated scope attributes it to dir. An unmarked image would
+	// be spared on this non-default root.
+	survivor := backend.procs[424242]
+	survivor.Image, survivor.ImagePath = "ws-mcp-dashboard", filepath.Join(dir, "bin", "ws-mcp-dashboard")
+	backend.procs[424242] = survivor
 	restore := wsproctree.InstallCutoverBackend(backend)
 	t.Cleanup(restore)
 
@@ -129,8 +135,9 @@ func TestHolderCutoverLadderAckStallBackendZeroProof(t *testing.T) {
 	hooks := ladderRegressionHooks(c)
 	// Production census/force defaults, resolved against the synthetic
 	// backend installed above (test-only install, restored by Cleanup).
-	hooks.census = wsproctree.Census
-	hooks.forceStop = wsproctree.ForceStop
+	production := defaultHolderCutoverStartHooks()
+	hooks.census = production.census
+	hooks.forceStop = production.forceStop
 	hooks.stopPriorMinorHolders = func(context.Context, string) error {
 		c.stop++
 		return errors.New("synthetic Ack stall: original consumer never acked")

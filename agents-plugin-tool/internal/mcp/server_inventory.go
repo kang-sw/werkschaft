@@ -37,7 +37,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return name == curlTool || name == computerUseTool || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == computerUseTool || name == agentDecideApprovalTool || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -107,7 +107,8 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 	}
 	switch entry.companionRole {
 	case "":
-		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) {
+		// Only the lead itself answers approvals, never a session under it.
+		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || name == agentDecideApprovalTool && !entry.isTopLevelLead() {
 			return fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -127,7 +128,7 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 		}
 		return ""
 	case CompanionRoleWork:
-		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || name == sessionOpenCardTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) {
+		if (isCompanionTool(name) && !isCompanionMemoryTool(name)) || name == sessionCallUserTool || name == sessionOpenCardTool || name == agentDecideApprovalTool || name == httpAuthRequestSecretTool || sessionHireTool(name) || userCommandTool(name) {
 			return fmt.Sprintf("tool not available in companion-work %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
@@ -169,7 +170,7 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 		"route.resolve_implement", "playbook.read", "playbook.render",
 		"infra.read", "convention.read", "api.list", "project_tree",
 		"rationale.query", "review.marker", "review.stamp",
-		"path.generate", "path.write", "note.query", "compact", "session.children",
+		"path.generate", "path.write", "note.query", "compact", prepareTool, "session.children",
 		convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convBoardTool, convWorkspaceTool,
 		dashboardIntakeTool, dashboardInboxDrainTool:
 		return true
@@ -403,10 +404,17 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		if applyMarker && !access.visible(name) {
 			continue
 		}
+		if applyMarker && name == prepareTool && !s.prepareEnabled("") {
+			// callDiscoveryTools applies the same gate to its caller's key.
+			continue
+		}
 		if name == sessionCallUserTool && markerEntry.scope != "" && !markerEntry.isTopLevelLead() {
 			continue
 		}
 		if name == sessionOpenCardTool && !s.openCardListed("", markerEntry) {
+			continue
+		}
+		if name == agentDecideApprovalTool && (!s.openCardListed("", markerEntry) || s.agentApprovalAccessRefusal(name) != "") {
 			continue
 		}
 		if name == httpAuthRequestSecretTool && markerEntry.scope != "" && (!markerEntry.isTopLevelLead() || markerEntry.companionRole != "") {
@@ -430,7 +438,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// to companion-work, and (guide tools only) to companion-body.
 			continue
 		}
-		if name == curlTool && !s.curlToolsListed() {
+		if isCurlTool(name) && !s.curlToolsListed() {
 			continue
 		}
 		if name == computerUseTool && !s.computerUseToolsListed() {
@@ -522,6 +530,9 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 		if s.permissionRefusal(name, nil) != "" {
 			continue
 		}
+		if name == prepareTool && !s.prepareEnabled(key) {
+			continue
+		}
 		// A launch renderer has no authenticated connection or runner.
 		// Use the catalog projection for its call index only. Execution
 		// still requires boardExecuteAllowed on the real connection.
@@ -556,6 +567,7 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 // absent from direct discovery. ws/call keeps its direct discovery contract.
 func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bool) []map[string]any {
 	s.ensureCodeModeAuthority(key, entry, found)
+	s.prepareMode(key)
 	ck, sk := s.codeModeCapabilityKeys(key, entry, found)
 	return s.codeModeVisibleTools(key, entry, found, ck, sk)
 }
@@ -630,6 +642,9 @@ func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*suble
 			msg += "; this key is delegate-scoped; a lead-only tool needs the lead-scoped key a worker-role playbook.render spliced into your prompt."
 		}
 		return nil, msg
+	}
+	if isCurlTool(name) && s.curlKeyRefused(entry) {
+		return nil, name + ": permission denied: this session_key does not belong to the connected session"
 	}
 	if isNoteMutationTool(name) && !entry.isTopLevelLead() {
 		return nil, noteReadOnlyDenial(name)

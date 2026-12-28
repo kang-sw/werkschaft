@@ -236,15 +236,16 @@ func waitForWSBroken(t *testing.T, c *conv) {
 }
 
 // finishForWSRestart ends a turn that lost its ws tools and returns the
-// replacement holder, on which the one automatic continuation now runs.
-func finishForWSRestart(t *testing.T, h *leadHarness, id, holder string) string {
+// replacement holder, on which the one automatic continuation now runs as
+// input.
+func finishForWSRestart(t *testing.T, h *leadHarness, id, holder, input string) string {
 	t.Helper()
 	if h.holders.opCount("stop") != 0 || h.holders.opCount("launch") != 1 {
 		t.Fatalf("restart before idle: %v", h.holders.opList())
 	}
 	completeRecoveryWorker(t, h, BackendClaude, holder)
 	c := h.runner.conv(id)
-	next := waitForWSContinuation(t, h, id, holder)
+	next := waitForWSContinuationInput(t, h, id, holder, input)
 	var bounded bool
 	c.do(func() { bounded = c.mcpToolRestarted["ws"] })
 	if !bounded || h.holders.opCount("stop "+holder) != 1 || h.holders.opCount("launch") != 2 {
@@ -258,6 +259,13 @@ func finishForWSRestart(t *testing.T, h *leadHarness, id, holder string) string 
 // input may have reached it.
 func waitForWSContinuation(t *testing.T, h *leadHarness, id, holder string) string {
 	t.Helper()
+	return waitForWSContinuationInput(t, h, id, holder, wsToolLossContinuePrompt(!h.record(id).Lead))
+}
+
+// waitForWSContinuationInput is waitForWSContinuation for a continuation sent
+// as input.
+func waitForWSContinuationInput(t *testing.T, h *leadHarness, id, holder, input string) string {
+	t.Helper()
 	var next string
 	wstestutil.Wait(t, "automatic continuation running on the replacement", func() (bool, string) {
 		rec := h.record(id)
@@ -266,7 +274,7 @@ func waitForWSContinuation(t *testing.T, h *leadHarness, id, holder string) stri
 			rec.WSToolLoss != nil && rec.WSToolLoss.Stage == wsToolLossStageContinuing
 		return ready, fmt.Sprintf("holder=%q entry=%+v state=%+v ops=%v", next, rec.WSToolLoss, h.state(id), h.holders.opList())
 	})
-	if in := h.userInputs(next); len(in) != 1 || in[0] != wsToolLossContinuePrompt(!h.record(id).Lead) {
+	if in := h.userInputs(next); len(in) != 1 || in[0] != input {
 		t.Fatalf("inputs on the replacement = %q, want one automatic continuation", in)
 	}
 	return next
@@ -307,7 +315,7 @@ func TestClaudeMCPInitToolsRecovery(t *testing.T) {
 					return
 				}
 
-				second := finishForWSRestart(t, h, id, holder)
+				second := finishForWSRestart(t, h, id, holder, wsToolLossContinuePrompt(role != "lead"))
 				if mails := got.list(); len(mails) != 0 {
 					t.Fatalf("parent mail before the continued turn settled: %+v", mails)
 				}
@@ -450,7 +458,7 @@ func TestClaudeMCPInitLiveSuccessDuringCheck(t *testing.T) {
 			}
 			if tc.after {
 				waitForWSBroken(t, c)
-				finishForWSRestart(t, h, id, holder)
+				finishForWSRestart(t, h, id, holder, wsToolLossContinuePrompt(false))
 				return
 			}
 			if strings.Contains(h.log.String(), "mcp server ws did not reconnect") {
@@ -555,7 +563,7 @@ func TestClaudeMCPRejoinWaitMissRefresh(t *testing.T) {
 			wsToolCall(h, holder, "after-rejoin", true)
 			waitForWSBroken(t, c)
 			assertOneWSRefresh(t, h, holder)
-			finishForWSRestart(t, h, id, holder)
+			finishForWSRestart(t, h, id, holder, restartedContinuationInput(tc.role))
 		})
 	}
 }

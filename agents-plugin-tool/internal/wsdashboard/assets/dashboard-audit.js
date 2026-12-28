@@ -93,9 +93,10 @@
     }
   }
 
+  // The row pill is tilde-only and locale-neutral; the tooltip and the detail
+  // grid carry the localized estimate wording.
   function auFormatEstLabel(compact) {
-    var key = "js.audit.tok.est", text = typeof wsT === "function" ? wsT(key, compact) : key;
-    return text.indexOf(key) === 0 ? "~" + compact + " est." : text;
+    return "~" + compact;
   }
 
   function auGetHydrationState(sessionId) {

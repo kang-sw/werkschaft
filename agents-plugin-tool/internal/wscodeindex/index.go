@@ -56,11 +56,12 @@ const (
 
 // ServedAll reports whether r answered for every in-scope file the index
 // maps: Status "", no ParseFailures, no LowerBoundNote, and no
-// parse-failure note. Only then may a caller narrow the text fallback with
-// Query.SkipIndexed. SearchUsage parses its candidates on every search, so
-// its parse-failure note is exact; a refresh notes only the files it parsed
-// itself, since a failed blob is stored and never parsed again, and
-// ParseFailures keeps counting them. RecoverableErrors do not matter: those
+// parse-failure note. Only then may a caller call the answer complete; the
+// text fallback is narrowed by TextQuery, which allows parse failures.
+// SearchUsage parses its candidates on every search, so its parse-failure
+// note is exact; a refresh notes only the files it parsed itself, since a
+// failed blob is stored and never parsed again, and ParseFailures keeps
+// counting them. RecoverableErrors do not matter: those
 // files' extracted definitions are served.
 func (r Result) ServedAll() bool {
 	return r.Status == "" && r.ParseFailures == 0 && !slices.ContainsFunc(r.Notes, func(n string) bool {
@@ -154,11 +155,29 @@ type Query struct {
 	// file Indexable reports true that is small enough for the index to
 	// extract (maxExtractSourceBytes), so the text tier answers only files
 	// the index does not extract definitions from. It does not tell mapped
-	// from unmapped paths: a caller sets it only for a file set the index
-	// maps (never respectIgnore false) and only while Result.ServedAll
-	// holds. Other searches ignore it.
+	// from unmapped paths: a caller lets Result.TextQuery set it, together
+	// with the files that failed to parse, which are still searched. Other
+	// searches ignore it.
 	SkipIndexed bool
+	// failed is SkipIndexed's exception set, shared read-only.
+	failed failedPaths
 }
+
+// failedPaths is the exception set for a narrowed text scan. Once a snapshot
+// publishes it, all readers share it read-only. Overflow makes the whole set
+// unusable until the mapping has been recounted.
+type failedPaths struct {
+	paths    map[string]struct{}
+	bytes    int
+	overflow bool
+}
+
+// Bound both map overhead and retained path data per snapshot. A usage
+// search can contribute up to 200 candidate files on its own.
+const (
+	maxFailedPaths     = 256
+	maxFailedPathBytes = 64 << 10
+)
 
 // Symbol holds a body-elided declaration with an inclusive, one-based span.
 type Symbol struct {
@@ -185,6 +204,9 @@ type Result struct {
 	// whose definitions were still extracted. Both cover every mapped file,
 	// not just the query's scope, for as long as it stays mapped.
 	ParseFailures, RecoverableErrors int
+	// failed holds the paths ParseFailures counts, plus any added by
+	// WithUsageFailures. It is shared read-only with the snapshot.
+	failed failedPaths
 	// RefreshPending reports that Options.RefreshWait expired while a refresh
 	// goes on in the background: Status is partial, Notes has
 	// RefreshPartialNote, and there are no rows.

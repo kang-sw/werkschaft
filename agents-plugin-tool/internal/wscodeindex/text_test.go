@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,26 +118,26 @@ func TestSearchTextRE2Semantics(t *testing.T) {
 func TestTextPrefilter(t *testing.T) {
 	cases := []struct {
 		q          Query
-		prefilter  string
+		prefilter  []string
 		fold       bool
 		impossible bool
 	}{
-		{Query{Pattern: "CompactRange"}, "CompactRange", false, false},
-		{Query{Pattern: "kelvin", CaseInsensitive: true}, "ELVIN", true, false},
-		{Query{Pattern: "ab"}, "", false, false},
-		{Query{Pattern: "foo|bar"}, "", false, false},
-		{Query{Pattern: "(?i)ésk"}, "", false, false},
-		{Query{Pattern: "(?i)écoles"}, "COLE", true, false},
-		{Query{Pattern: "(?i)ÉCOLE"}, "COLE", true, false},
-		{Query{Pattern: "日本語x"}, "日本語x", false, false},
-		{Query{Pattern: "a\nbcd"}, "", false, true},
+		{Query{Pattern: "CompactRange"}, []string{"CompactRange"}, false, false},
+		{Query{Pattern: "kelvin", CaseInsensitive: true}, []string{"ELVIN"}, true, false},
+		{Query{Pattern: "ab"}, []string{"ab"}, false, false},
+		{Query{Pattern: "foo|bar"}, []string{"foo", "bar"}, false, false},
+		{Query{Pattern: "(?i)ésk"}, nil, false, false},
+		{Query{Pattern: "(?i)écoles"}, []string{"COLE"}, true, false},
+		{Query{Pattern: "(?i)ÉCOLE"}, []string{"COLE"}, true, false},
+		{Query{Pattern: "日本語x"}, []string{"日本語x"}, false, false},
+		{Query{Pattern: "a\nbcd"}, nil, false, true},
 	}
 	for _, tc := range cases {
 		tp, err := compileText(tc.q)
 		if err != nil {
 			t.Fatalf("%q: %v", tc.q.Pattern, err)
 		}
-		if tp.prefilter != tc.prefilter || tp.fold != tc.fold || tp.impossible != tc.impossible {
+		if !slices.Equal(tp.prefilter, tc.prefilter) || tp.fold != tc.fold || tp.impossible != tc.impossible {
 			t.Errorf("%q: prefilter=%q fold=%v impossible=%v, want %q %v %v",
 				tc.q.Pattern, tp.prefilter, tp.fold, tp.impossible, tc.prefilter, tc.fold, tc.impossible)
 		}

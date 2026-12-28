@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"time"
@@ -18,14 +19,18 @@ import (
 // wscodeindex.SearchUsage, then, when they do not fill the page, Tier 3
 // text hits from wscodeindex.SearchText in the same scope ((41)b).
 //
-// Tier 3 is gated per path ((9123)): while the index is healthy (status
-// "", no lower-bound or parse-failure note) and respect_gitignore holds, it
-// reads only in-scope files the index does not extract (SkipIndexed: other
-// languages and files over 2 MiB); otherwise it keeps the full text
+// Tier 3 is gated per path ((9123), (9787)): while the index is healthy
+// (status "", no lower-bound note, every file that failed to parse known by
+// path) and respect_gitignore holds, it reads only in-scope files the index
+// serves nothing for (Result.TextQuery: other languages, files over 2 MiB,
+// and files that failed to parse); otherwise it keeps the full text
 // fallback; an outline (empty pattern) never runs it. Whenever Tier 3 is
 // narrowed or skipped by that policy a note points to fs.grep for raw
-// text. The static text-mode tip also names fs.grep, but JSON replies carry
-// no tip, so the note is the pointer both formats share.
+// text. SearchText stops at wscodeindex.TextTimeLimit; the page then keeps
+// the rows and count found so far with fsSymbolNoteTextTimeLimit ((9789)).
+// The refresh wait and usage classification are not under that limit. The
+// static text-mode tip also names fs.grep, but JSON replies carry no tip, so
+// the note is the pointer both formats share.
 
 const (
 	fsSymbolNoteNoManager   = "code index is not available in this server process"
@@ -39,7 +44,7 @@ const (
 	// fsSymbolNoteOutline and fsSymbolNoteTextNarrowed are the (9123)
 	// fs.grep pointers of a skipped or narrowed text tier.
 	fsSymbolNoteOutline      = "outline lists definitions only, with no text tier; raw text: fs.grep"
-	fsSymbolNoteTextNarrowed = "text tier skips source files the code index parses (up to 2 MiB); raw text in them: fs.grep"
+	fsSymbolNoteTextNarrowed = "text tier skips source files the code index parsed (up to 2 MiB) but reads files that failed to parse; raw text in skipped files: fs.grep"
 
 	// Group B/C (usage and zone kinds) notes.
 	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
@@ -61,6 +66,11 @@ const (
 	fsSymbolNoteCompleteMixed            = "complete: matching definitions counted in indexed files and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
 	fsSymbolNoteCompleteMixedRecoverable = "complete: matching definitions counted in indexed files (some files had recoverable syntax errors) and all in-scope candidate files classified (syntactic AST match only, not semantic receiver resolution); raw text requires fs.grep"
 )
+
+// fsSymbolNoteTextTimeLimit replaces fsSymbolNoteTextPartial when the text
+// tier ran out of time. It must read correctly on an empty page too: the
+// requested offset may simply not have been reached (9805).
+var fsSymbolNoteTextTimeLimit = fmt.Sprintf("text search stopped at its %s time limit; text counts and rows are lower bounds, and more matches may follow even on an empty or last page; narrow pattern, path or glob", wscodeindex.TextTimeLimit)
 
 // The longest a code.symbols call waits for the index refresh before it
 // answers partial and leaves the refresh running. An outline has no text
@@ -168,13 +178,18 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	// (9123): a healthy index serves every indexed-language path, so the
 	// text tier reads only the rest; a degraded one keeps the full fallback.
 	// A stream cut short (a lower-bound note: the scoped row cap, or the
-	// usage candidate-file cap) did not serve every path either, nor did a
-	// reported parse failure, so either keeps the full fallback rather than
-	// answer a silent zero. Ignored files are never indexed, so
-	// respect_gitignore=false keeps it too (git's listing cannot tell an
-	// ignored path from an indexed one). SearchText itself keeps files too
-	// large for the index to extract.
-	narrowed := a.respectIgnore && res.ServedAll()
+	// usage candidate-file cap) did not serve every path either, so it keeps
+	// the full fallback rather than answer a silent zero. (9787): files that
+	// failed to parse are read as text beside the rest, and only more of them
+	// than the index tracks by path keep the full fallback. Ignored files are
+	// never indexed, so respect_gitignore=false keeps it too (git's listing
+	// cannot tell an ignored path from an indexed one). SearchText itself
+	// keeps files too large for the index to extract.
+	text := res.TextQuery(wscodeindex.Query{
+		Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
+		Include: sc.include, Scope: q.Scope, ScopeFile: q.ScopeFile,
+	}, a.respectIgnore)
+	narrowed := text.SkipIndexed
 	switch {
 	case a.outline:
 		// The index pages an outline itself (NextOffset zero at its end);
@@ -195,37 +210,23 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 			tier3 = append(tier3, fsSymbolNoteTextNarrowed)
 		}
 	default:
-		textOffset := max(0, a.offset-(res.Confirmed+res.Candidates))
+		text.Offset, text.Limit = max(0, a.offset-(res.Confirmed+res.Candidates)), a.limit-defs
 		rows, count, textErr := wscodeindex.SearchText(ctx,
 			wscodeindex.Options{Root: sc.root, Env: fsSymbolGitEnv(s.environ(), sc.root), OpenDirty: sc.openText},
-			wscodeindex.Query{
-				Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
-				Offset: textOffset, Limit: a.limit - defs, Include: sc.include,
-				Scope: q.Scope, ScopeFile: q.ScopeFile, SkipIndexed: narrowed,
-			}, a.respectIgnore)
+			text, a.respectIgnore)
 		if err := sc.err(); err != nil {
 			return "", err
 		}
+		counted, textNotes := fsSymbolTextOutcome(textErr, narrowed)
 		switch {
-		case textErr == nil, errors.Is(textErr, wscodeindex.ErrTextIncomplete):
+		case counted:
 			page.TextCounted, page.TextCount = true, count
 			res.Rows = append(res.Rows, rows...)
-			res.NextOffset = 0
-			if textOffset+len(rows) < count {
-				res.NextOffset = a.offset + defs + len(rows)
-			}
-			if textErr != nil {
-				tier3 = append(tier3, fsSymbolNoteTextPartial)
-			}
-			if narrowed {
-				tier3 = append(tier3, fsSymbolNoteTextNarrowed)
-			}
+			res.NextOffset = fsSymbolTextNext(a.offset+defs, text.Offset, len(rows), count)
 		case ctx.Err() != nil:
 			return "", context.Cause(ctx)
-		default:
-			// The error text can name paths; only the fact is reported.
-			tier3 = append(tier3, fsSymbolNoteTextFailed)
 		}
+		tier3 = append(tier3, textNotes...)
 		// Usage and zone kinds read the same widened file set as the text
 		// tier, so only definitions are left out by respect_gitignore=false.
 		if !a.respectIgnore {
@@ -252,6 +253,36 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	res.Notes = fsSymbolOrderNotes(res.Notes, tier3, notes)
 	page.Result = res
 	return formatFSSymbolPage(page, a.jsonFormat, lim)
+}
+
+// fsSymbolTextOutcome reports whether a SearchText that returned err has rows
+// and a count to show, and the text tier's notes in order: first the one
+// that makes the count a lower bound, whatever the page holds. The error text
+// can name paths, so a failure is reported only as a fact.
+func fsSymbolTextOutcome(err error, narrowed bool) (counted bool, notes []string) {
+	switch {
+	case err == nil:
+	case errors.Is(err, wscodeindex.ErrTextTimeLimit):
+		notes = append(notes, fsSymbolNoteTextTimeLimit)
+	case errors.Is(err, wscodeindex.ErrTextIncomplete):
+		notes = append(notes, fsSymbolNoteTextPartial)
+	default:
+		return false, []string{fsSymbolNoteTextFailed}
+	}
+	if narrowed {
+		notes = append(notes, fsSymbolNoteTextNarrowed)
+	}
+	return true, notes
+}
+
+// fsSymbolTextNext is the combined offset after a page whose text rows start
+// at combined offset start and text offset textOffset, or 0 when none of the
+// count matching lines follows them.
+func fsSymbolTextNext(start, textOffset, rows, count int) int {
+	if textOffset+rows < count {
+		return start + rows
+	}
+	return 0
 }
 
 // fsSymbolOrderNotes puts the index's lower-bound notes first (for usage
@@ -369,17 +400,15 @@ func (s *Server) fsSymbolUsage(ctx context.Context, sc *fsSymbolScope, settings 
 		extra = append(extra, wscodeindex.UsageNotePossibleCall)
 	}
 	useNotes := slices.DeleteFunc(slices.Clone(use.Notes), func(n string) bool { return n == wscodeindex.UsageNotePossibleCall })
-	return wscodeindex.Result{
-		Rows:       window,
-		Confirmed:  defs.Confirmed + use.Confirmed,
-		Exact:      defs.Exact,
-		Candidates: defs.Candidates + use.Candidates,
-		Status:     fsSymbolWorseStatus(defs.Status, use.Status),
-		Notes:      fsSymbolUnionNotes(defs.Notes, useNotes),
-
-		ParseFailures: defs.ParseFailures, RecoverableErrors: defs.RecoverableErrors,
-		RefreshPending: defs.RefreshPending, RefreshFailed: defs.RefreshFailed,
-	}, extra, !use.Incomplete, nil
+	// Start from defs: its exact count, parse counts, refresh state, and
+	// failed files carry over. Its paging does not: the window is paged here.
+	res = defs.WithUsageFailures(use)
+	res.Rows, res.NextOffset = window, 0
+	res.Confirmed += use.Confirmed
+	res.Candidates += use.Candidates
+	res.Status = fsSymbolWorseStatus(defs.Status, use.Status)
+	res.Notes = fsSymbolUnionNotes(defs.Notes, useNotes)
+	return res, extra, !use.Incomplete, nil
 }
 
 // fsSymbolUsageRows runs SearchUsage. Like fsSymbolDefinitions, anything

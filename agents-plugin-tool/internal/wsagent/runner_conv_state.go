@@ -165,7 +165,6 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.ExtChatAccessEffective = slices.Clone(c.rec.ExtChatAccess)
 	}
 	if c.rec.Lead && c.rec.Parent == nil {
-		st.CurlAccess = c.rec.topLevelInteractiveLead() && c.rec.CurlAccess
 		st.CurlSlotGrants = slices.Clone(c.rec.CurlSlotGrants)
 		st.ComputerUseAccess = c.rec.ComputerUseAccess
 		st.ComputerUseAccessEffective = c.rec.ComputerUseAccess
@@ -643,6 +642,7 @@ func (c *conv) release() {
 		rec.Mail = mail
 		rec.QuotaContinuation = nil
 		rec.PendingCompaction, rec.UnansweredInputs = nil, nil
+		rec.PendingRestoreID = ""
 		c.closed = true
 	})
 	c.syncHost(false)

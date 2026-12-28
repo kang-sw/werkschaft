@@ -69,9 +69,10 @@ func TestHTTPAuthKeysInEveryLocale(t *testing.T) {
 }
 
 // The texts the owner decides on (why GitHub.com device sign-in is off and
-// what to use instead, the plaintext and secret-redirect warnings, and the
-// grant and visibility consequences) are never left in English, and the
-// disabled hint keeps saying more than the bare "not configured" error.
+// what to use instead, the plaintext and secret-redirect warnings, the grant
+// and visibility consequences, and single-use approval and delegation
+// choices) are never left in English, and the disabled hint keeps saying more
+// than the bare "not configured" error.
 func TestHTTPAuthHintsAndWarningsInEveryLocale(t *testing.T) {
 	const hint = "js.http_auth.modal.forge.github_unconfigured"
 	keys := []string{
@@ -88,6 +89,16 @@ func TestHTTPAuthHintsAndWarningsInEveryLocale(t *testing.T) {
 		"js.http_auth.modal.done.grant_failed",
 		"js.controls.curl_collision_fix",
 		"js.controls.curl_new_slots",
+		"js.http_auth.approval.title",
+		"js.http_auth.approval.hint",
+		"js.http_auth.approval.label",
+		"js.http_auth.approval.allow",
+		"js.http_auth.approval.deny",
+		"js.http_auth.approval.failed",
+		"js.http_auth.delegation.label",
+		"js.http_auth.delegation.help",
+		"js.http_auth.delegation.failed",
+		"js.http_auth.delegation.unavailable",
 	}
 	en := Table(Default)
 	for _, lang := range Languages() {

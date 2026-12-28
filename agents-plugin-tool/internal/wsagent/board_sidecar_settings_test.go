@@ -503,3 +503,47 @@ func TestBoardSidecarBusyAdmission(t *testing.T) {
 		t.Fatalf("idle disable after busy turn: %+v, %v", st, err)
 	}
 }
+
+// A bound live exec job refuses the setting even though board routing may run
+// beside it.
+func TestBoardSidecarBusyAdmissionLiveExec(t *testing.T) {
+	h := permissionHarness(t)
+	h.opts.ReserveWhiteboardSidecarChange = allowBoardModeChange
+	h.start()
+	wstestutil.WaitSignal(t, "initial holder scan", h.runner.rejoined)
+	id := h.lead(BackendClaude, LeadOptions{WhiteboardSidecar: true}).ID
+	jobs := newFakeExecJobs()
+	jobs.set(id, 1)
+	h.runner.BindExecJobs(jobs)
+	h.quiesce(id)
+	if c := h.runner.resident(id); !c.boardModeBusy() || c.boardRouteBusy() {
+		t.Fatal("live job must block mode changes only")
+	}
+	busy := func() bool {
+		t.Helper()
+		return decodeState(t, h.route(localBrowser, http.MethodGet, "/agents/"+id, nil)).WhiteboardSidecarBusy
+	}
+	if !busy() {
+		t.Fatal("live job not projected as busy")
+	}
+	before := h.record(id)
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/settings", map[string]any{"whiteboard_sidecar": false})
+	if res.status != http.StatusConflict {
+		t.Fatalf("disable beside a live job = %d %s", res.status, res.body)
+	}
+	if _, err := h.runner.SetWhiteboardSidecar(id, false); !errors.Is(err, ErrConversationBusy) {
+		t.Fatalf("direct disable beside a live job = %v", err)
+	}
+	if after := h.record(id); string(mustJSON(t, before)) != string(mustJSON(t, after)) {
+		t.Fatal("busy rejection changed the record")
+	}
+	jobs.set(id, 0)
+	h.runner.ExecJobsChanged()
+	h.quiesce(id)
+	if busy() {
+		t.Fatal("finished job still projected as busy")
+	}
+	if st, err := h.runner.SetWhiteboardSidecar(id, false); err != nil || st.WhiteboardSidecar {
+		t.Fatalf("disable after the job ended: %+v, %v", st, err)
+	}
+}

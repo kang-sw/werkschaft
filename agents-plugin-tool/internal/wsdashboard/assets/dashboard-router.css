@@ -37,6 +37,9 @@
 
 .route-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: .01em; white-space: nowrap; background: color-mix(in srgb, var(--rc) 16%, var(--wb-card)); color: var(--rc); }
 .route-badge .i { width: 11px; height: 11px; flex: none; }
+.route-reason { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); }
+.ecard > .route-reason { padding: 6px 12px 0; }
+.ecard.is-collapsed > .route-reason { display: none; }
 
 .ecard-summary-text { flex: 1 1 0; min-width: 0; display: flex; align-items: baseline; gap: 7px; overflow: hidden; }
 .ecard-query { font-size: 12.5px; font-weight: 700; color: var(--wb-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }

@@ -58,13 +58,15 @@ function buildFixtureHtml(opts = {}) {
           '<button type="button" class="ibtn d-min" aria-label="Restore">⤡</button>' +
         '</div></header>' +
         '<div class="tbody">' +
-          '<details class="entry-panel" data-key="panel-' + i + '" open>' +
-            '<summary class="phead"><span class="ptitle">Panel ' + i + '</span>' +
+          '<div class="entry-panel" data-key="panel-' + i + '" data-open>' +
+            '<button type="button" class="entry-panel-head" aria-expanded="true"><span class="entry-recap">Panel ' + i + '</span></button>' +
+            '<span class="entry-panel-tools">' +
               '<button type="button" class="ibtn d-max" aria-label="Maximize panel">⤢</button>' +
               '<button type="button" class="ibtn d-min" aria-label="Restore panel">⤡</button>' +
-            '</summary>' +
-            '<div class="pbody">' + paras.join('') + '</div>' +
-          '</details>' +
+              '<button type="button" class="pchev" aria-expanded="true" aria-label="Fold panel">⌄</button>' +
+            '</span>' +
+            '<div class="doc-body entry-body">' + paras.join('') + '</div>' +
+          '</div>' +
           '<iframe class="doc-frame" style="height:40px" srcdoc="<html><body>frame ' + i + '</body></html>"></iframe>' +
         '</div>' +
       '</section>'
@@ -109,6 +111,12 @@ function buildScripts() {
       var doc = document;
       function $(id) { return doc.getElementById(id); }
       function region(name) { return doc.querySelector('[data-region="' + name + '"]'); }
+      // The whiteboard's panel disclosure (stream.js), which this harness does not load.
+      window.wbPanel = {
+        isOpen: function (p) { return p.hasAttribute('data-open'); },
+        setOpen: function (p, on) { p.toggleAttribute('data-open', !!on); }
+      };
+      function wbPanelApi() { return window.wbPanel; }
       function topicKey(n) { return n && n.getAttribute ? n.getAttribute('data-topic') : null; }
       function reducedMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
       var boardPending = {}, boardSnap = null, shHidden = false;
@@ -512,10 +520,10 @@ test('Part 4: assertSheetAboveScrim across #bcol & #bgal, wide & narrow, standal
       await page.click('#topic-0 > .tophead .d-min');
       await waitFrames(page, 3);
 
-      // #bcol details.entry-panel[data-max] + explicit data-has-panel-max lifecycle
+      // #bcol div.entry-panel[data-max] + explicit data-has-panel-max lifecycle
       // Set inline translate: 0px on .r-board beforehand (as gallery pull does) to verify :root[data-board-max] clears it!
       await page.evaluate(() => { document.querySelector('.r-board').style.translate = '0px'; });
-      await page.click('#topic-0 details.entry-panel .d-max');
+      await page.click('#topic-0 div.entry-panel .d-max');
       await waitFrames(page, 3);
       const hostFlagsOn = await page.evaluate(() => ({
         topic: document.getElementById('topic-0').hasAttribute('data-has-panel-max'),
@@ -523,8 +531,8 @@ test('Part 4: assertSheetAboveScrim across #bcol & #bgal, wide & narrow, standal
         boardTranslate: getComputedStyle(document.querySelector('.r-board')).translate
       }));
       assert.deepEqual(hostFlagsOn, { topic: true, body: true, boardTranslate: 'none' }, 'data-has-panel-max must be set on topic + body child and .r-board translate cleared');
-      await assertSheetAboveScrim(page, 'details.entry-panel[data-max]', 'wide #bcol details.entry-panel[data-max]');
-      await page.click('#topic-0 details.entry-panel .d-min');
+      await assertSheetAboveScrim(page, 'div.entry-panel[data-max]', 'wide #bcol div.entry-panel[data-max]');
+      await page.click('#topic-0 div.entry-panel .d-min');
       await page.evaluate(() => { document.querySelector('.r-board').style.translate = ''; });
       await waitFrames(page, 3);
       const hostFlagsOff = await page.evaluate(() => ({
@@ -607,9 +615,9 @@ test('Part 4: assertSheetAboveScrim across #bcol & #bgal, wide & narrow, standal
       await page.click('.bgal section.topic[data-topic="topic-1"] > .tophead .d-min', { timeout: 4000 });
       await waitFrames(page, 3);
 
-      await page.click('.bgal section.topic[data-topic="topic-1"] details.entry-panel .d-max', { timeout: 4000 });
+      await page.click('.bgal section.topic[data-topic="topic-1"] div.entry-panel .d-max', { timeout: 4000 });
       await waitFrames(page, 3);
-      await assertSheetAboveScrim(page, '.bgal details.entry-panel[data-max]', 'narrow .bgal details.entry-panel[data-max]');
+      await assertSheetAboveScrim(page, '.bgal div.entry-panel[data-max]', 'narrow .bgal div.entry-panel[data-max]');
       // Verify .wb-chg-hit pointer-events inside dimmed vs maximized .bgal
       const chgPE = await page.evaluate(() => {
         const gal = document.querySelector('.bgal');
@@ -628,7 +636,7 @@ test('Part 4: assertSheetAboveScrim across #bcol & #bgal, wide & narrow, standal
         return res;
       });
       assert.deepEqual(chgPE, { dimmed: 'none', maximized: 'auto' }, '.wb-chg-hit must be disabled in dimmed .bgal and enabled inside [data-max]');
-      await page.click('.bgal section.topic[data-topic="topic-1"] details.entry-panel .d-min', { timeout: 4000 });
+      await page.click('.bgal section.topic[data-topic="topic-1"] div.entry-panel .d-min', { timeout: 4000 });
       await waitFrames(page, 3);
     } finally {
       await ctx.close();
@@ -652,10 +660,10 @@ test('Part 4: assertSheetAboveScrim across #bcol & #bgal, wide & narrow, standal
       return { ctx: c, page: childFrame, frame };
     })();
     try {
-      await shellPage.click('#topic-0 details.entry-panel .d-max');
+      await shellPage.click('#topic-0 div.entry-panel .d-max');
       await waitFrames(shellPage, 3);
-      await assertSheetAboveScrim(shellPage, 'details.entry-panel[data-max]', 'shell iframe details.entry-panel[data-max]');
-      await shellPage.click('#topic-0 details.entry-panel .d-min');
+      await assertSheetAboveScrim(shellPage, 'div.entry-panel[data-max]', 'shell iframe div.entry-panel[data-max]');
+      await shellPage.click('#topic-0 div.entry-panel .d-min');
       await waitFrames(shellPage, 3);
       await shellPage.click('#topic-0 > .tophead .d-max');
       await waitFrames(shellPage, 3);

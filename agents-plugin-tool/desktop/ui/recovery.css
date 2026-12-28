@@ -175,6 +175,8 @@ body {
   font-size: 12px;
   margin-bottom: 7px;
 }
+.startup-progress .progress-head { flex-wrap: wrap; }
+.startup-progress .progress-meta { margin-left: auto; }
 .progress-label { font-weight: 600; }
 .progress-meta { color: var(--muted-fg); font-size: 11.5px; }
 .progress-track { height: 6px; width: 100%; border-radius: 999px; background: var(--muted); overflow: hidden; }

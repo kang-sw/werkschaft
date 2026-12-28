@@ -162,12 +162,12 @@ test('a complete fold cut at an SSR seam stays split there; a non-fold overlap i
 
 test('an earlier panel body opens through entry=, dropping a stale incarnation', () => {
   runCase('entry', `(async function(){
-  var panel='<div class="timeline-row" data-row="e3"><article class="wb-entry panel" data-entry="e3" id="e3"><details class="entry-panel"><summary></summary><div class="entry-body" data-lazy></div></details></article></div>';
+  var panel='<div class="timeline-row" data-row="e3"><article class="wb-entry panel" data-entry="e3" id="e3"><div class="entry-panel"><button class="entry-panel-head"></button><div class="entry-body" data-lazy hidden></div></div></article></div>';
   document.documentElement.setAttribute('data-board-incarnation','inc1');
   root=templates(parse('<section class="topic" data-topic="p"><div class="wb-history" data-history="p"><div class="history-live">'+panel+row(4)+'</div></div></section>'));
   window.wbHistory.init(root);await drain();
-  var d=root.querySelector('details.entry-panel'), body=d.querySelector('.entry-body');
-  d.open=true;document.on.toggle.forEach(fn=>fn({target:d}));
+  var d=root.querySelector('div.entry-panel'), body=d.querySelector('.entry-body');
+  d.setAttribute('data-open','');body.hidden=false;document.on.toggle.forEach(fn=>fn({target:d}));
   check('entry read',ranges.map(r=>r.query),['name=p&entry=e3']);
   check('no whole-topic read',requests.length,0);
   check('body loading',body.getAttribute('data-loading'),'1');

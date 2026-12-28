@@ -1261,7 +1261,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const pending = [], posts = [], store = new Map();
   const hs = [{
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true
+    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true
   }];
   const plugins = [{ plugin_id: 'plug-a', display_name: 'Plug A', status: 'ready' }];
   const env = makeEnv({
@@ -1275,7 +1275,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const click = k => { const r = row(k); assert.ok(r, 'panel row ' + k); r.events.click({ target: r, isTrusted: true }); };
   store.set('ws.dashboard.newSession', JSON.stringify({
     harness: 'claude', harnesses: {}, whiteboardOnly: true, whiteboardSidecar: true,
-    dashboardControl: true, convHistory: true, computerUse: true, curlAccess: true, extChat: ['plug-a']
+    dashboardControl: true, convHistory: true, computerUse: true, curlAccess: true, curlSlotGrants: ['gh:ci'], extChat: ['plug-a']
   }));
   env.p.open('root', 'name', env.btn);
   assert.equal(pending.length, 1);
@@ -1284,14 +1284,14 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   assert.equal(env.fetchCalls.filter(c => c.url === '/api/ext/chat/plugins').length, 1, 'discovers plugins on open');
   assert.equal(row('whiteboardOnly').getAttribute('aria-checked'), 'true');
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'mode preferences restore');
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
     assert.equal(row(key).getAttribute('aria-checked'), 'false', key + ' resets OFF on open');
   }
-  click('dashboardControl'); click('convHistory'); click('computerUse'); click('curlAccess');
+  click('dashboardControl'); click('convHistory'); click('computerUse');
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'true');
   assert.equal(row('convHistory').getAttribute('aria-checked'), 'true');
   assert.equal(row('computerUse').getAttribute('aria-checked'), 'true');
-  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal(env.controlsHost.querySelector('.d-sc-curl').hidden, false);
   click('extChat');
   const plugin = env.controlsHost.querySelector('[data-plugin-id="plug-a"]');
   assert.ok(plugin, 'plugin row appears');
@@ -1307,7 +1307,8 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const body = posts[0].body;
   assert.equal(body.dashboardControl, true);
   assert.equal(body.computerUseAccess, true);
-  assert.equal(body.curlAccess, true);
+  assert.equal('curlAccess' in body, false);
+  assert.deepEqual(Array.from(body.curlSlotGrants), []);
   assert.equal(body.whiteboardSidecar, true);
   assert.equal(body.convHistoryAccess, true);
   assert.deepEqual(JSON.parse(JSON.stringify(body.extChatAccess)), ['plug-a']);
@@ -1316,7 +1317,7 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   const saved = JSON.parse(store.get('ws.dashboard.newSession'));
   assert.equal(saved.whiteboardOnly, true);
   assert.equal(saved.whiteboardSidecar, true);
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess', 'extChat']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess', 'curlSlotGrants', 'extChat']) {
     assert.equal(key in saved, false, key + ' is never persisted');
   }
   env.p.open('root', 'name', env.btn);
@@ -1327,7 +1328,6 @@ test('new session resets high-impact grants, persists modes, discovers plugins, 
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'false');
   assert.equal(row('convHistory').getAttribute('aria-checked'), 'false');
   assert.equal(row('computerUse').getAttribute('aria-checked'), 'false');
-  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'false');
   click('extChat');
   assert.equal(env.controlsHost.querySelector('[data-plugin-id="plug-a"]').getAttribute('aria-checked'), 'false', 'chat grants reset on reopen');
   assert.equal(env.fetchCalls.filter(c => c.url === '/api/ext/chat/plugins').length, 3, 'discovery repeats per open and before an extChat preflight');
@@ -1337,7 +1337,7 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   const pending = [], posts = [];
   const hs = [{
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_access: false
+    approval_capabilities: {}, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_slots: false
   }];
   const env = makeEnv({
     supChoices: { harnesses: hs, tiers: [] },
@@ -1350,9 +1350,9 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   await settle();
   assert.equal(row('dashboardControl').disabled, true);
   assert.equal(row('computerUse').disabled, true);
-  assert.equal(row('curlAccess').disabled, true);
+  assert.equal(env.controlsHost.querySelector('.d-sc-curl').hidden, true);
   assert.equal(row('whiteboardSidecar').disabled, true);
-  for (const key of ['dashboardControl', 'computerUse', 'curlAccess', 'whiteboardSidecar']) {
+  for (const key of ['dashboardControl', 'computerUse', 'whiteboardSidecar']) {
     const r = row(key);
     r.events.click({ target: r, isTrusted: true });
     assert.equal(r.getAttribute('aria-checked'), 'false', key + ' refuses unsupported enable');
@@ -1365,7 +1365,7 @@ test('new session refuses unsupported grants and keeps the plain request fast', 
   assert.equal(body.whiteboardFirst, true);
   assert.equal(body.dashboardControl, false);
   assert.equal(body.computerUseAccess, false);
-  assert.equal(body.curlAccess, false);
+  assert.equal('curlAccess' in body, false);
   assert.equal(body.whiteboardSidecar, false);
   assert.deepEqual(JSON.parse(JSON.stringify(body.extChatAccess)), []);
 });
@@ -1374,9 +1374,9 @@ test('new session capability loss during confirmation clears grants and refuses 
   const pending = [], posts = [];
   const supported = {
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true
+    approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true
   };
-  const lost = { ...supported, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_access: false };
+  const lost = { ...supported, whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_slots: false };
   const env = makeEnv({
     supChoices: { harnesses: [supported], tiers: [] },
     tkFetch(path, opt, cb) { assert.equal(path, '/support/choices'); pending.push(cb); },
@@ -1389,10 +1389,10 @@ test('new session capability loss during confirmation clears grants and refuses 
   await settle();
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true', 'the sidecar defaults ON');
   // Uncheck and re-check the default so the sidecar is an explicit choice.
-  click('dashboardControl'); click('whiteboardSidecar'); click('whiteboardSidecar'); click('computerUse'); click('curlAccess');
+  click('dashboardControl'); click('whiteboardSidecar'); click('whiteboardSidecar'); click('computerUse');
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'true');
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'true');
-  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'true');
+  assert.equal(env.controlsHost.querySelector('.d-sc-curl').hidden, false);
   env.start.events.click({ target: env.start });
   assert.equal(posts.length, 0);
   assert.equal(pending.length, 1);
@@ -1403,9 +1403,8 @@ test('new session capability loss during confirmation clears grants and refuses 
   assert.equal(row('dashboardControl').getAttribute('aria-checked'), 'false');
   assert.equal(row('whiteboardSidecar').getAttribute('aria-checked'), 'false');
   assert.equal(row('computerUse').getAttribute('aria-checked'), 'false');
-  assert.equal(row('curlAccess').getAttribute('aria-checked'), 'false');
   assert.equal(row('dashboardControl').disabled, true);
-  assert.equal(row('curlAccess').disabled, true);
+  assert.equal(env.controlsHost.querySelector('.d-sc-curl').hidden, true);
 });
 
 test('new session binds remote desktop control to an offered SSH profile and launches the pair after preflight', async () => {
@@ -1413,7 +1412,7 @@ test('new session binds remote desktop control to an offered SSH profile and lau
   const profiles = [{ name: 'wsl-build', host: 'pc.lan', os: 'windows' }, { name: 'mac-mini', host: 'mini.lan' }];
   const hs = [{
     harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'],
-    approval_capabilities: {}, computer_use_access: true, curl_access: true,
+    approval_capabilities: {}, computer_use_access: true, curl_slots: true,
     computer_use_remote_access: true, computer_use_remote_profiles: profiles
   }];
   const env = makeEnv({
@@ -1498,13 +1497,16 @@ test('new session on an old daemon hides remote control and omits its launch fie
   assert.equal('computerUseRemoteProfile' in body, false);
 });
 
-test('Claude import is blocked while curlAccess is selected and keeps the selection', async () => {
+test('Claude import keeps selected HTTP auth slots and waits for their removal', async () => {
   const pending = [];
   const hs = [{
-    harness: 'claude', lead: true, available: true, approval_capabilities: {}, curl_access: true,
+    harness: 'claude', lead: true, available: true, approval_capabilities: {}, curl_slots: true,
     models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto']
   }];
   const env = makeEnv({
+    fetch: async url => ({ ok: true, json: async () => String(url) === '/api/http-auth/slots'
+      ? { slots: [{ id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' }] }
+      : { plugins: [] } }),
     wsT: s => s,
     tkFetch(path, opt, cb) { pending.push(cb); }
   });
@@ -1513,20 +1515,20 @@ test('Claude import is blocked while curlAccess is selected and keeps the select
   p.open('root', 'name', btn);
   pending.shift()(200, { harnesses: hs });
   await settle();
-  const curl = env.panelRow('curlAccess');
-  curl.events.click({ target: curl, isTrusted: true });
-  assert.equal(curl.attrs['aria-checked'], 'true');
+  assert.equal(env.controlsHost.querySelector('[data-control="curlAccess"]'), null);
+  const slot = () => env.controlsHost.querySelector('[data-curl-slot="gh:ci"]');
+  slot().dispatchEvent({ type: 'click', bubbles: true, isTrusted: true });
+  assert.equal(slot().attrs['aria-checked'], 'true');
 
   importBtn.events.click();
   assert.equal(docEvents.length, 0, 'blocked import dispatches no launch event');
-  assert.equal(env.panelRow('curlAccess').attrs['aria-checked'], 'true', 'blocked import retains curlAccess selection');
+  assert.equal(slot().attrs['aria-checked'], 'true', 'blocked import retains the selected grant');
   assert.equal(find(p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, 'js.controls.import_unsupported');
 
-  const curl2 = env.panelRow('curlAccess');
-  curl2.events.click({ target: curl2, isTrusted: true });
-  assert.equal(curl2.attrs['aria-checked'], 'false');
+  slot().dispatchEvent({ type: 'click', bubbles: true, isTrusted: true });
+  assert.equal(slot().attrs['aria-checked'], 'false');
   importBtn.events.click();
-  assert.equal(docEvents.length, 1, 'turning curlAccess off restores Claude import');
+  assert.equal(docEvents.length, 1, 'removing the last slot restores Claude import');
   assert.equal(docEvents[0].type, 'ws:claude-import-open');
 });
 

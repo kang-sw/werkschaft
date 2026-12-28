@@ -239,7 +239,7 @@ const frames = (page, n = 4) => page.evaluate(
     });
     await frames(page, 4);
     const prePanel = await snapshot('max-10');
-    await page.locator('#bcol section.topic[data-topic="max-10"] #p-mid > summary > .d-max').click();
+    await page.locator('#bcol section.topic[data-topic="max-10"] #p-mid > .entry-panel-tools > .d-max').click();
     await page.waitForFunction(() => document.querySelector('#p-mid').hasAttribute('data-max'));
     await page.evaluate(() => window.WsBoardAnchor.settle());
     await frames(page, 3);

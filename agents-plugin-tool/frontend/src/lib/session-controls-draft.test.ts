@@ -23,7 +23,7 @@ test('draft resets high-impact grants, seeds only mode preferences, and gates un
   const draft = createDraft({ whiteboardOnly: true, whiteboardSidecar: true });
   assert.equal(draft.state.whiteboardOnly, true);
   assert.equal(draft.state.whiteboardSidecar, false, 'sidecar waits for known capability');
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'curlAccess'] as const) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse'] as const) {
     assert.equal(draft.state[key], false, key + ' resets OFF on a new draft');
   }
   assert.deepEqual(draft.state.extChat, []);
@@ -36,20 +36,16 @@ test('draft resets high-impact grants, seeds only mode preferences, and gates un
   draft.change('dashboardControl', true);
   draft.change('whiteboardSidecar', true);
   draft.change('computerUse', true);
-  draft.change('curlAccess', true);
   assert.equal(draft.state.dashboardControl, false, 'unsupported dashboard grant is refused');
   assert.equal(draft.state.computerUse, false, 'unsupported computer grant is refused');
-  assert.equal(draft.state.curlAccess, false, 'unsupported curl grant is refused');
-  draft.update(harness({ whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true }), false, false);
+  draft.update(harness({ whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true }), false, false);
   draft.change('dashboardControl', true);
   draft.change('convHistory', true);
   draft.change('computerUse', true);
-  draft.change('curlAccess', true);
   draft.change('extChat', ['plug-a', 'plug-a']);
   assert.equal(draft.state.dashboardControl, true);
   assert.equal(draft.state.convHistory, true);
   assert.equal(draft.state.computerUse, true);
-  assert.equal(draft.state.curlAccess, true);
   assert.deepEqual(draft.state.extChat, ['plug-a', 'plug-a']);
   draft.change('hiring', true);
   assert.equal(draft.state.hiring, false, 'hiring is never toggled in the creation draft');
@@ -58,14 +54,11 @@ test('draft resets high-impact grants, seeds only mode preferences, and gates un
   assert.equal(draft.state.whiteboardSidecar, false, 'turning whiteboardOnly off clears sidecar');
   draft.change('whiteboardOnly', true);
   assert.equal(draft.state.whiteboardSidecar, true, 'turning whiteboardOnly on re-applies the default');
-  draft.update(harness({ whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_access: false }), false, false);
+  draft.update(harness({ whiteboard_sidecar: false, dashboard_control: false, computer_use_access: false, curl_slots: false }), false, false);
   assert.equal(draft.state.dashboardControl, false, 'confirmed loss clears dashboard');
   assert.equal(draft.state.computerUse, false, 'confirmed loss clears computer use');
-  assert.equal(draft.state.curlAccess, false, 'confirmed loss clears curl access');
   draft.change('dashboardControl', true);
   assert.equal(draft.state.dashboardControl, false, 'unsupported grant stays refused after loss');
-  draft.change('curlAccess', true);
-  assert.equal(draft.state.curlAccess, false, 'unsupported curl grant stays refused after loss');
   const busy = createDraft({ whiteboardOnly: true });
   busy.update(harness({ dashboard_control: true }), true, false);
   busy.change('dashboardControl', true);
@@ -79,22 +72,19 @@ test('draft resets high-impact grants, seeds only mode preferences, and gates un
 
 test('draft update reports confirmed capability loss while unknown support keeps intent', () => {
   const draft = createDraft({ whiteboardOnly: true });
-  const full = harness({ whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true });
+  const full = harness({ whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true });
   draft.update(full, false, false);
   draft.change('whiteboardSidecar', true);
   draft.change('dashboardControl', true);
   draft.change('computerUse', true);
-  draft.change('curlAccess', true);
   assert.equal(draft.update(undefined, false, false), false, 'unknown support is not a confirmed loss');
   assert.equal(draft.state.dashboardControl, true);
   assert.equal(draft.state.whiteboardSidecar, true);
   assert.equal(draft.state.computerUse, true);
-  assert.equal(draft.state.curlAccess, true);
   assert.equal(draft.update(harness({ dashboard_control: true }), false, false), true);
   assert.equal(draft.state.dashboardControl, true);
   assert.equal(draft.state.whiteboardSidecar, false, 'lost sidecar support clears the grant');
   assert.equal(draft.state.computerUse, false, 'lost computer support clears the grant');
-  assert.equal(draft.state.curlAccess, false, 'lost curl support clears the grant');
   assert.equal(draft.update(undefined, true, false), false, 'busy update leaves intent untouched');
   draft.change('dashboardControl', true);
   assert.equal(draft.state.dashboardControl, true);
@@ -102,21 +92,15 @@ test('draft update reports confirmed capability loss while unknown support keeps
 
 test('draft snapshot is immutable and needs a fresh check for native grants', () => {
   const draft = createDraft({ whiteboardOnly: true });
-  draft.update(harness({ whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true }), false, false);
+  draft.update(harness({ whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true }), false, false);
   assert.equal(draft.snapshot().needsCheck, true, 'a default sidecar check still needs a fresh check');
   draft.change('whiteboardSidecar', false);
   const plain = draft.snapshot();
   assert.equal(Object.isFrozen(plain), true);
   assert.equal(plain.needsCheck, false, 'whiteboardOnly alone keeps the plain fast path');
   assert.equal(plain.hiring, false);
-  assert.equal(plain.curlAccess, false);
-  assert.equal(draft.importBlocked(), false);
-
-  draft.change('curlAccess', true);
-  assert.equal(draft.importBlocked(), true, 'curlAccess blocks Claude import');
-  assert.equal(draft.snapshot().curlAccess, true);
-  assert.equal(draft.snapshot().needsCheck, true, 'curlAccess requires a fresh native check');
-  draft.change('curlAccess', false);
+  assert.equal('curlAccess' in plain, false);
+  assert.deepEqual(plain.curlSlotGrants, []);
   assert.equal(draft.importBlocked(), false);
 
   draft.change('extChat', ['plug-a']);
@@ -185,19 +169,16 @@ test('draft discovery fetches plugins, filters ids, aborts superseded reads, and
 
 test('draft validate enforces supported grants, plugin presence, and fresh metadata', () => {
   const draft = createDraft({ whiteboardOnly: true });
-  const modern = harness({ approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_access: true });
+  const modern = harness({ approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, curl_slots: true });
   draft.update(modern, false, false);
   (draft.state as { plugins: unknown }).plugins = [{ plugin_id: 'plug-a' }];
-  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [], hiring: false };
+  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, extChat: [], hiring: false };
   assert.equal(draft.validate(base, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, whiteboardSidecar: true }, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, whiteboardSidecar: true }, { ...modern, whiteboard_sidecar: false }, [], '', undefined), 'js.controls.changed');
   assert.equal(draft.validate({ ...base, whiteboardSidecar: true, whiteboardOnly: false }, modern, [], '', undefined), 'js.controls.changed');
   assert.equal(draft.validate({ ...base, dashboardControl: true }, { ...modern, dashboard_control: false }, [], '', undefined), 'js.controls.changed');
   assert.equal(draft.validate({ ...base, computerUse: true }, { ...modern, computer_use_access: false }, [], '', undefined), 'js.controls.changed');
-  assert.equal(draft.validate({ ...base, curlAccess: true }, modern, [], '', undefined), '');
-  assert.equal(draft.validate({ ...base, curlAccess: true }, { ...modern, curl_access: false }, [], '', undefined), 'js.controls.changed');
-  assert.equal(draft.validate({ ...base, curlAccess: true }, { ...modern, curl_access: undefined }, [], '', undefined), 'js.controls.changed');
   assert.equal(draft.validate({ ...base, extChat: ['plug-a'] }, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, extChat: ['missing'] }, modern, [], '', undefined), 'js.controls.changed');
 
@@ -215,10 +196,10 @@ test('draft validate enforces supported grants, plugin presence, and fresh metad
   const modernEmpty = harness({ approval_capabilities: {} });
   draft.update(modernEmpty, false, false);
   assert.equal(draft.validate(base, modernEmpty, [], 'Label', undefined), '');
-  for (const flag of [{ whiteboard_sidecar: true }, { computer_use_access: true }, { curl_access: true }]) {
+  for (const flag of [{ whiteboard_sidecar: true }, { computer_use_access: true }, { curl_slots: true }]) {
     const flagged = harness(flag);
     assert.equal(draft.validate(base, flagged, [], 'Label', undefined), '', JSON.stringify(flag) + ' authorizes label');
-    for (const falseFlag of [{ whiteboard_sidecar: false }, { computer_use_access: false }, { curl_access: false }]) {
+    for (const falseFlag of [{ whiteboard_sidecar: false }, { computer_use_access: false }, { curl_slots: false }]) {
       const old = harness(falseFlag);
       assert.equal(draft.validate(base, old, [], 'Label', undefined), 'js.controls.label_unsupported', JSON.stringify(falseFlag) + ' does not authorize label');
     }
@@ -253,7 +234,7 @@ test('support reports workflowModeSupported only for available leads advertising
 
 test('draft validate rejects explicit workflowMode when workflow_mode capability is absent or false', () => {
   const draft = createDraft({ whiteboardOnly: true });
-  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [], hiring: false };
+  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, extChat: [], hiring: false };
   const capable = harness({ workflow_mode: true });
   const disabled = harness({ workflow_mode: false });
   const absent = harness({});
@@ -442,7 +423,7 @@ test('preflight accepts a default sidecar the answer lost and settle drops it wi
 });
 
 test('sidecarSettings writes only Whiteboard-ON supported launches and never overwrites an explicit choice', () => {
-  const base = { whiteboardOnly: true, whiteboardSidecar: true, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [], hiring: false };
+  const base = { whiteboardOnly: true, whiteboardSidecar: true, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, extChat: [], hiring: false };
   const explicitOff = { whiteboardSidecar: false, whiteboardSidecarExplicit: true };
   const explicitOn = { whiteboardSidecar: true, whiteboardSidecarExplicit: true };
 
@@ -555,7 +536,7 @@ test('delegation touch survives reconnects and a confirmed capability loss is re
 
 test('draft validate refuses an explicit delegation without capability, separately from workflowMode', () => {
   const draft = createDraft({ whiteboardOnly: true });
-  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [], hiring: false };
+  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, extChat: [], hiring: false };
   const capable = harness({ workflow_prefer_subagent: true });
   for (const value of ['on', 'off'] as const) {
     assert.equal(draft.validate({ ...base, workflowPreferSubagent: value }, capable, [], '', undefined), '');
@@ -677,7 +658,7 @@ test('draft validate requires the remote pair against a fresh catalog', () => {
   draft.update(modern, false, false);
   const base = {
     whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false,
-    computerUse: false, computerUseRemote: false, curlAccess: false, extChat: [], hiring: false,
+    computerUse: false, computerUseRemote: false, extChat: [], hiring: false,
   };
   assert.equal(draft.validate(base, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, computerUseRemote: true, computerUseRemoteProfile: 'mac-mini' }, modern, [], '', undefined), '');
@@ -709,7 +690,7 @@ function slotFetch(answers: Array<() => Promise<Response>>) {
   return urls;
 }
 
-test('draft curl slot grants follow one fresh slot read, curl access, and support', async () => {
+test('draft curl slot grants require fresh metadata and lead slot support', async () => {
   const urls = slotFetch([() => Promise.resolve(jsonResponse(200, { slots: draftSlots }))]);
   const draft = createDraft({ whiteboardOnly: false });
   assert.deepEqual(draft.state.curlSlotGrants, [], 'a draft never seeds slot grants');
@@ -722,11 +703,11 @@ test('draft curl slot grants follow one fresh slot read, curl access, and suppor
   assert.deepEqual((draft.state.curlSlots ?? []).map(x => x.id), ['or', 'gh:ci']);
   assert.equal('secret' in (draft.state.curlSlots?.[1] ?? {}), false, 'secret-like fields are never retained');
 
-  const modern = harness({ approval_capabilities: {}, curl_access: true });
-  draft.update(modern, false, false);
+  const modern = harness({ approval_capabilities: {}, curl_slots: true });
+  draft.update(harness({ curl_access: true }), false, false);
   draft.change('curlSlotGrants', ['gh:ci']);
-  assert.deepEqual(draft.state.curlSlotGrants, [], 'no grant without curl access');
-  draft.change('curlAccess', true);
+  assert.deepEqual(draft.state.curlSlotGrants, [], 'the legacy toggle does not advertise slots');
+  draft.update(modern, false, false);
   draft.change('curlSlotGrants', ['or']);
   draft.change('curlSlotGrants', ['missing']);
   assert.deepEqual(draft.state.curlSlotGrants, [], 'default-shared and unlisted slots are refused');
@@ -735,18 +716,20 @@ test('draft curl slot grants follow one fresh slot read, curl access, and suppor
   assert.deepEqual([...draft.snapshot().curlSlotGrants], ['gh:ci']);
   assert.ok(Object.isFrozen(draft.snapshot().curlSlotGrants));
 
-  const base = { whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: true, extChat: [], hiring: false };
+  const base = { whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, extChat: [], hiring: false };
   assert.equal(draft.validate({ ...base, curlSlotGrants: ['gh:ci'] }, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, curlSlotGrants: ['or'] }, modern, [], '', undefined), 'js.controls.changed');
   assert.equal(draft.validate({ ...base, curlSlotGrants: ['gone'] }, modern, [], '', undefined), 'js.controls.changed');
-  assert.equal(draft.validate({ ...base, curlAccess: false, curlSlotGrants: ['gh:ci'] }, modern, [], '', undefined), 'js.controls.changed');
-
-  draft.change('curlAccess', false);
-  assert.deepEqual([...draft.snapshot().curlSlotGrants], [], 'a snapshot without curl access carries no grants');
-  draft.change('curlAccess', true);
-  draft.change('curlSlotGrants', ['gh:ci']);
-  draft.update(harness({ approval_capabilities: {}, curl_access: false }), false, false);
-  assert.equal(draft.state.curlAccess, false);
+  const snap = draft.snapshot();
+  assert.equal(snap.needsCheck, true);
+  assert.equal(draft.importBlocked(), true);
+  for (const h of [harness(), { ...modern, curl_slots: false }, { ...modern, lead: false }]) {
+    assert.equal(draft.validate(snap, h, [], '', undefined), 'js.controls.changed');
+  }
+  assert.equal(draft.update(undefined, false, false), false);
+  assert.deepEqual(draft.snapshot().curlSlotGrants, ['gh:ci'], 'unknown support preserves intent');
+  assert.equal(draft.update(harness({ curl_slots: false }), false, false), true);
+  assert.equal(draft.importBlocked(), false);
   assert.deepEqual(draft.state.curlSlotGrants, [], 'confirmed curl support loss clears grants');
   draft.destroy();
 });
@@ -757,16 +740,15 @@ test('draft curl slot read failure offers nothing and refuses launch grants', as
     () => Promise.resolve(jsonResponse(500, {})),
   ]);
   const draft = createDraft({ whiteboardOnly: false });
-  const modern = harness({ approval_capabilities: {}, curl_access: true });
+  const modern = harness({ approval_capabilities: {}, curl_slots: true });
   draft.update(modern, false, false);
   await draft.discover();
-  draft.change('curlAccess', true);
   draft.change('curlSlotGrants', ['gh:ci']);
   assert.deepEqual(draft.state.curlSlotGrants, ['gh:ci']);
   await draft.discover();
   assert.equal(draft.state.curlSlotsStatus, 'error');
   assert.deepEqual(draft.state.curlSlots, []);
-  const base = { whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, curlAccess: true, extChat: [], hiring: false };
+  const base = { whiteboardOnly: false, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, computerUseRemote: false, extChat: [], hiring: false };
   assert.equal(draft.validate({ ...base, curlSlotGrants: ['gh:ci'] }, modern, [], '', undefined), 'js.controls.changed', 'a failed re-read cannot authorize a grant');
   assert.equal(draft.validate({ ...base, curlSlotGrants: [] }, modern, [], '', undefined), '');
   draft.change('curlSlotGrants', []);

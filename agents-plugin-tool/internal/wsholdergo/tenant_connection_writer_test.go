@@ -45,12 +45,15 @@ func TestTenantConnectionSubscriptionsReleaseOnDetachAndExpiry(t *testing.T) {
 	f.clock.Advance(DefaultUnconsumedGrace)
 	wstestutil.WaitSignal(t, "unconsumed tenant expired", owner.Done())
 	tenantConnectionIdle(t, b.c)
-	f.s.mu.Lock()
-	if len(owner.children) != 0 || len(owner.tenantConnections.connections) != 0 ||
-		owner.tenantConnections.pending != 0 || len(b.c.subs) != 0 || len(b.c.order) != 0 {
-		t.Error("expiry retained subscription or quota ownership")
-	}
-	f.s.mu.Unlock()
+	// The client can read a reply before the writer releases its charge.
+	wstestutil.Wait(t, "expiry releases subscription and quota ownership", func() (bool, string) {
+		f.s.mu.Lock()
+		defer f.s.mu.Unlock()
+		children, members := len(owner.children), len(owner.tenantConnections.connections)
+		pending, subs, order := owner.tenantConnections.pending, len(b.c.subs), len(b.c.order)
+		return children == 0 && members == 0 && pending == 0 && subs == 0 && order == 0,
+			fmt.Sprintf("children=%d members=%d pending=%d subs=%d order=%d", children, members, pending, subs, order)
+	})
 	b.write(t, request{Op: "list", RequestID: 2})
 	b.reply(t, 2, true)
 }

@@ -230,7 +230,7 @@ func compileQuery(q Query) (*queryPlan, error) {
 	}
 	p.re = re
 	// regexp.Compile parses with syntax.Perl; the same tree yields the
-	// literals every match must contain.
+	// literal branches of which every match contains one.
 	tree, err := syntax.Parse(expr, syntax.Perl)
 	if err != nil {
 		return nil, fmt.Errorf("wscodeindex: pattern: %w", err)
@@ -238,117 +238,8 @@ func compileQuery(q Query) (*queryPlan, error) {
 	if tree.Op == syntax.OpLiteral {
 		p.exact, p.exactFold = string(tree.Rune), tree.Flags&syntax.FoldCase != 0
 	}
-	p.ftsMatch = ftsExpression(requiredLiterals(tree), p.matchIn)
+	p.ftsMatch = ftsExpression(requiredBranches(tree), p.matchIn)
 	return p, nil
-}
-
-// requiredLiterals returns substrings that every match of re contains, each
-// at least minTrigramRunes long and made only of runes the trigram index
-// folds no differently from RE2, so the prefilter never drops a match.
-func requiredLiterals(re *syntax.Regexp) []string {
-	var out []string
-	collectLiterals(re, &out)
-	return out
-}
-
-func collectLiterals(re *syntax.Regexp, out *[]string) {
-	switch re.Op {
-	case syntax.OpLiteral:
-		appendSafeRuns(re.Rune, re.Flags&syntax.FoldCase != 0, nil, out)
-	case syntax.OpCapture, syntax.OpPlus:
-		collectLiterals(re.Sub[0], out)
-	case syntax.OpRepeat:
-		if re.Min >= 1 {
-			collectLiterals(re.Sub[0], out)
-		}
-	case syntax.OpConcat:
-		// Adjacent literal nodes (which may differ in case folding) form one
-		// contiguous required run; any other node breaks it.
-		var run []rune
-		var fold []bool
-		for _, sub := range re.Sub {
-			if sub.Op == syntax.OpLiteral {
-				for _, r := range sub.Rune {
-					run = append(run, r)
-					fold = append(fold, sub.Flags&syntax.FoldCase != 0)
-				}
-				continue
-			}
-			appendSafeRuns(run, false, fold, out)
-			run, fold = run[:0], fold[:0]
-			collectLiterals(sub, out)
-		}
-		appendSafeRuns(run, false, fold, out)
-	}
-	// Alternation, optional and star nodes, classes, and assertions
-	// contribute nothing required.
-}
-
-// appendSafeRuns appends each maximal trigram-safe run of at least
-// minTrigramRunes runes. fold gives per-rune folding; when nil, foldAll
-// applies to every rune.
-func appendSafeRuns(runes []rune, foldAll bool, fold []bool, out *[]string) {
-	start := 0
-	flush := func(end int) {
-		if end-start >= minTrigramRunes {
-			*out = append(*out, string(runes[start:end]))
-		}
-	}
-	for i, r := range runes {
-		f := foldAll
-		if fold != nil {
-			f = fold[i]
-		}
-		if !trigramSafe(r, f) {
-			flush(i)
-			start = i + 1
-		}
-	}
-	flush(len(runes))
-}
-
-// trigramSafe reports whether the case-insensitive trigram index matches
-// every rune RE2 accepts for r. Without folding RE2 accepts r alone, and the
-// index folds identical text identically. With folding RE2 accepts r's whole
-// simple-fold orbit; the index folds ASCII exactly, so only caseless runes and
-// all-ASCII orbits qualify (k and s are excluded: their orbits include U+212A
-// KELVIN SIGN and U+017F LATIN SMALL LETTER LONG S). NUL and U+FFFD, which RE2
-// also matches against invalid UTF-8 bytes, are never safe.
-func trigramSafe(r rune, fold bool) bool {
-	if r == 0 || r == utf8.RuneError {
-		return false
-	}
-	if !fold {
-		return true
-	}
-	ascii := r < utf8.RuneSelf
-	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-		if f >= utf8.RuneSelf || !ascii {
-			return false
-		}
-	}
-	return true
-}
-
-// ftsExpression builds the FTS5 MATCH string requiring every literal as a
-// quoted trigram phrase in the columns matchIn searches. It returns "" when
-// there is nothing to require.
-func ftsExpression(literals []string, matchIn string) string {
-	if len(literals) == 0 {
-		return ""
-	}
-	phrases := make([]string, len(literals))
-	for i, lit := range literals {
-		phrases[i] = `"` + strings.ReplaceAll(lit, `"`, `""`) + `"`
-	}
-	expr := "(" + strings.Join(phrases, " AND ") + ")"
-	switch matchIn {
-	case matchInName:
-		return "{name qname} : " + expr
-	case matchInSignature:
-		return "sig : " + expr
-	}
-	return expr
 }
 
 type queryStatement struct {

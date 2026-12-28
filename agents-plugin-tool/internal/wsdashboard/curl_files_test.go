@@ -31,8 +31,9 @@ func curlFixture(t *testing.T) (CurlSession, string) {
 		t.Fatal(err)
 	}
 	return CurlSession{
-		Files:     &wsfs.FileWriteSession{Root: root, Authority: wsfs.AuthorityWorkdirWrite},
-		Authorize: func() error { return nil },
+		Files:          &wsfs.FileWriteSession{Root: root, Authority: wsfs.AuthorityWorkdirWrite},
+		Authorize:      func() error { return nil },
+		ManagedAllowed: func() bool { return true },
 	}, root
 }
 

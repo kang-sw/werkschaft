@@ -14,7 +14,7 @@ const card = (p, id) => p.evaluate(id => {
   const r = d.getBoundingClientRect();
   return {
     tag: d.tagName,
-    open: d.tagName === 'DETAILS' ? d.open : d.hasAttribute('data-open'),
+    open: window.wbPanel.isOpen(d),
     flash: d.classList.contains('flash'),
     inView: r.top >= 0 && r.top < innerHeight,
     topic: a.closest('section.topic')?.getAttribute('data-topic') || '',
@@ -40,7 +40,7 @@ async function clickChip(p, from, jump) {
     // 1a. Loaded destination panel in topic "design": fold it first, then click chip in "plan".
     await p.evaluate(id => {
       const d = document.getElementById(id).querySelector(':scope > .entry-panel');
-      d.open = false;
+      window.wbPanel.setOpen(d, false);
     }, ids.loadedPanel);
     assert.equal((await card(p, ids.loadedPanel)).open, false, 'loaded destination folded before click');
     await clearFlash(p);
@@ -54,7 +54,7 @@ async function clickChip(p, from, jump) {
     const gapServedOpen = await p.evaluate(id => {
       for (const t of document.querySelectorAll('template[data-history-gap]')) {
         const d = t.content.querySelector('[id="' + id + '"] .entry-panel');
-        if (d) return d.open;
+        if (d) return d.hasAttribute('data-open');
       }
       return null;
     }, ids.gapPanel);
@@ -77,7 +77,7 @@ async function clickChip(p, from, jump) {
           if (d) break;
         }
       }
-      return d ? d.open : 'missing:' + t.innerHTML.slice(0, 300);
+      return d ? d.hasAttribute('data-open') : 'missing:' + t.innerHTML.slice(0, 300);
     }, ids.closedPanel);
     assert.equal(deferredServedOpen, false, 'closed topic panel is served folded inside deferred template');
     await clearFlash(p);

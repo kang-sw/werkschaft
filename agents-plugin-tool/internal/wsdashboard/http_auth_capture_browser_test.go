@@ -28,13 +28,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// httpAuthCaptureAgents keeps each lead's curl access and slot grants in
+// httpAuthCaptureAgents keeps each lead's slot grants in
 // memory, so grants made in the browser are checked on the server side.
 type httpAuthCaptureAgents struct {
 	permUIStubAgents
 	mu     sync.Mutex
 	valid  func(string) bool
-	curl   map[string]bool
 	grants map[string][]string
 	purged []string
 }
@@ -65,7 +64,6 @@ func (a *httpAuthCaptureAgents) PurgeCurlSlot(slot string) error {
 func (a *httpAuthCaptureAgents) GrantCurlSlot(id, slot string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.curl[id] = true
 	if !slices.Contains(a.grants[id], slot) {
 		a.grants[id] = append(a.grants[id], slot)
 	}
@@ -75,7 +73,7 @@ func (a *httpAuthCaptureAgents) GrantCurlSlot(id, slot string) error {
 func (a *httpAuthCaptureAgents) state(id string) map[string]any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	st := map[string]any{
+	return map[string]any{
 		"id": id, "lead": true, "is_child": false, "backend": "claude", "model": "claude-opus-4-7", "effort": "high",
 		"permission_mode": "auto", "active_mode": "auto", "permission_level": "workdir-write",
 		"permission_source": "explicit", "permission_enforcement": "partial",
@@ -84,10 +82,6 @@ func (a *httpAuthCaptureAgents) state(id string) map[string]any {
 		"ext_chat_access": []string{}, "ext_chat_access_effective": []string{},
 		"curl_slot_grants": append([]string{}, a.grants[id]...),
 	}
-	if a.curl[id] {
-		st["curl_access"] = true
-	}
-	return st
 }
 
 func (a *httpAuthCaptureAgents) Handler() http.Handler {
@@ -101,8 +95,7 @@ func (a *httpAuthCaptureAgents) Handler() http.Handler {
 		case r.Method == http.MethodGet && sub == "":
 		case r.Method == http.MethodPost && sub == "settings":
 			var body struct {
-				CurlAccess *bool     `json:"curl_access"`
-				Grants     *[]string `json:"curl_slot_grants"`
+				Grants *[]string `json:"curl_slot_grants"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -120,9 +113,6 @@ func (a *httpAuthCaptureAgents) Handler() http.Handler {
 				}
 			}
 			a.mu.Lock()
-			if body.CurlAccess != nil {
-				a.curl[id] = *body.CurlAccess
-			}
 			if body.Grants != nil {
 				a.grants[id] = slices.Clone(*body.Grants)
 			}
@@ -172,7 +162,7 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agents := &httpAuthCaptureAgents{curl: map[string]bool{}, grants: map[string][]string{}}
+	agents := &httpAuthCaptureAgents{grants: map[string][]string{}}
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port, o.LAN, o.bindHost = 0, false, "127.0.0.1"
 		o.Agents = agents
@@ -344,7 +334,7 @@ func TestHTTPAuthCaptureBrowser(t *testing.T) {
 			}
 			agents.mu.Lock()
 			defer agents.mu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"slots": slots, "pending": pending, "grants": agents.grants, "curl": agents.curl, "purged": agents.purged})
+			writeJSON(w, http.StatusOK, map[string]any{"slots": slots, "pending": pending, "grants": agents.grants, "purged": agents.purged})
 		case "/request":
 			key := r.URL.Query().Get("key")
 			id, err := request(key)
