@@ -634,6 +634,7 @@ func (c *conv) steerWorker() {
 		return
 	}
 	recs, candidate, covered := c.claimSteerInputs(nil)
+	c.prepareStaged(recs)
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
 	names := steerClaimNames(recs)
@@ -716,6 +717,7 @@ func (c *conv) steerWorker() {
 		c.noteGenuineSteer()
 	}
 	if !confirmed {
+		c.acceptStaged(s.stagedIDs)
 		c.turnMark = max(c.turnMark, covered)
 		err = c.update(func(rec *Record) {
 			saveDrain(rec)
@@ -915,6 +917,8 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 // several distinct accepted steers can carry exactly the same text.
 func (c *conv) steerTakenAt(i int, quiet bool) {
 	s := c.steered[i]
+	// Ahead of the receipt write, which drops the link to these actions.
+	c.acceptStaged(s.allStagedIDs())
 	c.submittedRemoteMail(s.Mail)
 	mark := consumeSteerMark(s.Mark, i, func(j int) *uint64 { return &c.steered[j].Mark })
 	c.steered = slices.Delete(c.steered, i, i+1)

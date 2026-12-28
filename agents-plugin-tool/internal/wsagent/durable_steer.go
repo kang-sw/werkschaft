@@ -89,6 +89,7 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 			return
 		}
 		orderInboxClaims(recs)
+		c.prepareStaged(recs)
 		c.cutoverInstructionLeft(recs)
 		names := steerClaimNames(recs)
 		var queued []QueuedInput
@@ -252,6 +253,8 @@ func (c *conv) acceptDurableSteer(id string) {
 		return
 	}
 	steer := c.rec.DurableSteers[pos]
+	// Ahead of the receipt write, which drops the link to these actions.
+	c.acceptStaged(steer.stagedIDs.list())
 	var mark uint64
 	var ids, delivered []string
 	if steer.board != nil {

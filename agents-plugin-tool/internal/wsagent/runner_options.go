@@ -43,6 +43,15 @@ type Options struct {
 	// RemoteMail observes only trusted mail submitted to the active model turn.
 	RemoteMail RemoteMailHooks
 
+	// StagedActions applies the board changes the user staged with messages.
+	// accepted lists, in order, the inbox entry IDs whose text the harness just
+	// took: the callback accepts them (wsinbox.AcceptStagedActions) and replays
+	// the journal. accepted is nil when an inbox pass finds actions that an
+	// earlier replay left. An error repeats the call with the same IDs on the
+	// next inbox pass, so a repeated ID must be harmless. It runs on c.loop with
+	// no runner lock held and must not re-enter c.do. Nil only accepts.
+	StagedActions func(replyID string, accepted []string) error
+
 	// ParentHarness reads an external CLI lead's harness from the daemon's
 	// in-memory session index. It must not read session files.
 	ParentHarness func(replyID string) string
