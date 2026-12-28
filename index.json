@@ -715,7 +715,14 @@
       }
     },
     "261228-feat-wb-topic-header-rubber-stamp-icon": {
-      "registered_at": "2026-12-28T13:20:08Z"
+      "registered_at": "2026-12-28T13:20:08Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T14:04:44Z"
+      }
     },
     "261228-feat-ws-curl-raw-and-byte-range-upload": {
       "registered_at": "2026-12-28T12:59:22Z",
