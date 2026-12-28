@@ -695,7 +695,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T14:00:02Z"
+        "touched_at": "2026-12-28T14:01:01Z",
+        "impl": {
+          "branch": "impl/develop/stove-crank-coral"
+        }
       }
     },
     "261228-feat-http-auth-generic-interactive-oauth2": {
@@ -708,19 +711,6 @@
         "touched_at": "2026-12-28T13:46:55Z",
         "impl": {
           "branch": "impl/develop/sushi-dress-womb"
-        }
-      }
-    },
-    "261228-feat-site-tour-player-autohide-and-11-locale-cc": {
-      "registered_at": "2026-12-28T12:26:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T12:58:57Z",
-        "impl": {
-          "branch": "impl/develop/dish-remix-blast"
         }
       }
     },
