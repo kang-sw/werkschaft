@@ -416,6 +416,117 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   timeout — never read as zero). The counter stops after
   `WS_SHARD_SKIP_REPORT_TIMEOUT_SEC` (default 30) and never changes the exit
   code. A signal during the count itself ends the shard without this line.
+- **Hosted CI browser workflow.** Independent `.github/workflows/ws-mcp-browser-ci.yml`
+  (`ws-mcp Browser CI`), separate from `.github/workflows/ws-mcp-ci.yml`.
+  `ws-mcp CI verdict` and release checks do not read it, so a red run blocks no
+  release; known reds remain excused by `scripts/browser-allow-list.txt`. The
+  local browser lane above remains blocking step 7 of the review sweep.
+  - **Triggers and revision split:** `push` on `main` and `release/*`,
+    `workflow_dispatch` (no `retry_deadline` input), `schedule` (`17 18 * * *`,
+    18:17 UTC / 03:17 KST nightly), and `pull_request` on paths
+    `.github/workflows/ws-mcp-browser-ci.yml`,
+    `agents-plugin-tool/frontend/**`,
+    `agents-plugin-tool/internal/wsdashboard/**`,
+    `agents-plugin-tool/internal/wswhiteboard/**`,
+    `agents-plugin-tool/internal/wstestutil/**`,
+    `agents-plugin-tool/cmd/ws-mcp/**/*browser*`,
+    `agents-plugin-tool/internal/mcp/**/*browser*`,
+    `agents-plugin-tool/internal/wsagent/**/*browser*`,
+    `agents-plugin-tool/scripts/ci-test-shard.sh`,
+    `agents-plugin-tool/scripts/ci_retry.py`,
+    `agents-plugin-tool/scripts/ci_go_retry.py`,
+    `agents-plugin-tool/scripts/ci_browser_*`, and
+    `agents-plugin-tool/scripts/browser-allow-list.txt`. GitHub runs
+    `schedule` from the default branch only, so nightly runs take the workflow
+    steps, matrix, and Playwright version (`1.65.2`) from `main` against the
+    pinned `refs/heads/develop` code and assets SHA (non-schedule runs check
+    out `github.sha`). Check both revisions for drift when diagnosing nightly
+    failures.
+  - **Concurrency:** group keys on workflow, event, and ref, plus `latest`
+    (with `cancel-in-progress: true`) only for `pull_request` and `push` to
+    `release/*`, replacing older runs on the same PR or release branch. Every
+    other run (`main` push, nightly `schedule`, `workflow_dispatch`) uses
+    `github.run_id` with `cancel-in-progress: false`, so runs never cancel or
+    wait for one another.
+  - **Prep job:** `prepare browser test assets` (`ubuntu-latest`, `15m`
+    timeout) is build-only (`frontend/build.mjs --install` and
+    `generate-package-assets.py` + `--check`); frontend verify, package unit
+    tests, and notices stay in `ws-mcp-ci.yml`'s `prep`. It exports
+    `checkout_sha`, `run_started_at`, and `retry_deadline` once per run so
+    queued legs neither re-resolve `develop` nor restart their retry clock. It
+    uploads `ws-mcp-browser-ci-generated-assets` (3-day retention, hidden files
+    included) and retry logs as `ws-mcp-browser-ci-prep` (`if: always()`, 7-day
+    retention).
+  - **Matrix, cap, and budgets:** 20 Ubuntu legs (`ubuntu-24.04`,
+    `fail-fast: false`): `wsdashboard 0 15`..`14 15`, `wswhiteboard 0 2`..`1 2`,
+    `ws-mcp`, `mcp`, and `wsagent`. Interim `max-parallel: 2` (leaves 18 of 20
+    hosted concurrent slots for regular CI; `8ffe035893af`) is a conservative
+    provisional cap pending v0.57.1 stabilization and final measured calibration,
+    not a final calibrated cap. Standalone run `52207779806` (baseline `33m59s`
+    with `long_tests=true`, no browser) is overall RED even though both long
+    jobs passed (`total=0 short=0 playwright=0 other=0`), so the `<= 30m` final
+    overlap assessment waits for stabilization and is not proof of browser
+    contention. Interim browser run `52213081960` (cap `2`) finished `20/20`
+    green on attempt 2 after retry (`04:52:45Z`–`05:12:54Z`). Final hosted runs
+    on `bd9ecd9b5f8614c7fdb69708fa12b55c6e205a0a` (with zero new hosted rerun
+    under Home Main Option A; PR #13 closed `2026-12-28T08:18:41Z`, temp remote
+    branch deleted verified; evidence:
+    `/tmp/phase3-gha-evidence/final-browser-report.md` and
+    `/tmp/phase3-gha-evidence/final-regular-report.md`) ran under 3-way overlap
+    with release run `52238584451` (`06:20:34Z`–`07:09:52Z`, `2958s` overlap):
+    regular run `52236719524` failed in `43m02s` (`2582s` to verdict, `long`
+    jobs skipped, Ubuntu `internal/wsrsrc` `31` `TestCI*` PASS `0` SKIP; neither
+    a `<= 30m` pass nor zero Windows deadlines), and browser run `52236719526`
+    finished `16/20` pass, `4` fail (`2h03m25s`, all 20 skip summaries valid,
+    `partial=false`, missing `0`, `playwright=0`; active 69 allow-list entries
+    observed `12 PASS`, `57 excused red`, `0 skipped` — not all green). Of the 4
+    unlisted reds, `TestHiddenFrameHoldsItsUpdatesUntilShown` (leg 3) was fixed
+    upstream on `develop` by `0e7e45eaac97`, and the remaining 3
+    (`TestSceneryPortalBrowser` leg 5, `TestBgExecMonitorBrowser` leg 6,
+    `TestSessionUsageModalBrowser` leg 10) were added to
+    `scripts/browser-allow-list.txt` (`69 -> 72`, `9f3fbaa9b4`, Home Main
+    Option A `(9369)`).
+    Each leg checks out `needs.prep.outputs.checkout_sha`
+    (`fetch-depth: 0` for `ws-mcp`, `1` otherwise), passes
+    `needs.prep.outputs.run_started_at` and `needs.prep.outputs.retry_deadline`
+    to `ci_retry.py deadline --job-minutes 35` (a leg starting past the cutoff
+    gets its first attempt only), downloads
+    `ws-mcp-browser-ci-generated-assets` without rebuilding the frontend,
+    installs Playwright `1.65.2` with full Chromium (`install --with-deps
+    chromium`) under `runner.temp`, restores the cache on every leg, and saves
+    it only on `strategy.job-index == 0` when `cache-hit != 'true'`. Dashboard
+    legs (`startsWith(matrix.args, 'wsdashboard ')`) run `npm ci --prefix
+    frontend --no-audit --no-fund` for `esbuild`. Each leg runs `bash
+    scripts/ci-test-shard.sh browser ${{ matrix.args }} -timeout 24m` with
+    `scripts/browser-allow-list.txt`, setting `WS_ALLOW_PLAYWRIGHT_SKIP: "0"`
+    explicitly (the `browser` lane also forces `0`, so missing Playwright fails
+    loud), `WS_REQUIRE_FRONTEND_BUILD: "1"`, `CI_TEST_SHARD_PREPARED_ASSETS: "1"`,
+    `WS_TEST_EMBEDDED_PACKAGES: "1"`, `GOTRACEBACK: all`, and
+    `WS_SHARD_DEADLINE_SEC: "1500"` (Go `-timeout 24m` = `1440s` plus the `60s`
+    watchdog fits `1500s`). Hosted budgets are separate from local
+    settings: `35m` job timeout, `8m` install timeout, `30m` `Run tests` step
+    timeout, and `WS_SHARD_DEADLINE_SEC: "1500"`; listed tests run inside that
+    `30m` step and `35m` job cap. Logs (`ci-retry-logs/*.log` and
+    `ci-shard-logs/*.log`) upload on every outcome as
+    `ws-mcp-ci-browser-${{ strategy.job-index }}` with 7-day retention. The four
+    regular Go jobs in `ws-mcp-ci.yml` (`test`, `lite`, `long-ubuntu`,
+    `long-windows`) keep `WS_ALLOW_PLAYWRIGHT_SKIP: "1"` and print their skipped
+    browser counts.
+  - **Ownership:** the review-sweep lead owns checking each `ws-mcp Browser CI`
+    run, including nightly `schedule` runs, and filing or updating tracking
+    tickets for unresolved failures.
+  - **First real `release/*` overlap follow-up:** a follow-up ticket linked at
+    closure (`261228-chore-browser-ci-first-release-overlap-measurement`,
+    deferred `(9925)`/`(9929)`) tracks the first real `release/*` push with
+    overlapping browser and regular CI runs (real 2-way calibration;
+    `max-parallel: 2` remains provisional until measured there). The
+    review-sweep lead records both run IDs, the release SHA, the
+    `max-parallel` cap, and elapsed time from targeted preflight through the
+    regular `ws-mcp CI verdict`, checking the `<= 30m` cycle. Land any cap
+    adjustment on `develop` for the next release, keeping the current release
+    branch unchanged (`ai-docs/ship/ws.md` § Pre-Final-Gate CI); if no cap
+    fits, escalate to the Owner before changing the trigger. This is a
+    measurement follow-up, not a release gate, and does not hold ticket closure.
 
 ### CI test timeouts
 
@@ -491,9 +602,15 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
   `retry_deadline` inputs: `ws-mcp-ci.yml` (`workflow_dispatch`,
   `workflow_call`), `ws-canary.yml` (`workflow_dispatch`; forwards to CI and
   Tauri), `werkschaft-tauri-build.yml` (`workflow_call`); `ws-mcp-release.yml`
-  forwards its own to Tauri. Without input (PR/tag triggers) the cutoff derives
-  from the originating run start. A supplied value can only shorten. Go shards
-  also obey `WS_SHARD_DEADLINE_SEC` (`840` CI, `2400` review sweep) and the batch
+  forwards its own to Tauri. `ws-mcp-browser-ci.yml` `workflow_dispatch` has no
+  `retry_deadline` input; its `prep` job derives the cutoff from originating
+  `run_started_at + 30m` and passes `run_started_at` and `retry_deadline` to
+  every leg (so queued legs do not restart the retry clock, and legs starting
+  past the cutoff get one attempt only). Without input (PR/tag triggers) the
+  cutoff derives from the originating run start. A supplied value can only
+  shorten. Go shards
+  also obey `WS_SHARD_DEADLINE_SEC` (`840` ordinary CI, `1500` hosted `browser`,
+  `1320` `long`, `2400` review sweep) and the batch
   watchdog; earliest bound wins. Desktop (40m) and Tauri (50m) keep outer
   timeouts but retry only within the 30-minute window. The first attempt is not
   cut short; an attempt running at expiry is killed with its tree (exit `124`);
@@ -511,13 +628,15 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
 
   | Source | Location | Files | Artifact |
   |---|---|---|---|
-  | Go shard | `WS_SHARD_LOG_DIR` (`$RUNNER_TEMP/ci-shard-logs` in CI; set locally to keep) | `packages.log`, `shard.log`, batch logs, `*-retry-*.log`, `*.events.log`, `retry-summary.log` | `ci-shard-logs-<os>-<shard>` (`ci-shard-logs/*.log`) |
-  | `ci_retry.py` | `$RUNNER_TEMP/ci-retry-logs/` (system temp if unset) | `<label>-<id>-attempt-<n>.log`, on success `<label>-<id>-summary.log` | `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite-<leg>`, `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`, `ws-mcp-ci-long-windows`, and other workflows' equivalents |
+  | Go shard | `WS_SHARD_LOG_DIR` (`$RUNNER_TEMP/ci-shard-logs` in CI; set locally to keep) | `packages.log`, `shard.log`, batch logs, `*-retry-*.log`, `*.events.log`, `retry-summary.log` | `ci-shard-logs-<os>-<shard>` (`ci-shard-logs/*.log`); `ws-mcp-browser-ci.yml` bundles these into `ws-mcp-ci-browser-<job-index>` |
+  | Browser prep assets | `agents-plugin-tool/internal/{wsdashboard/assets,wspackage}/generated/` | generated frontend bundles and embedded workflow packages | `ws-mcp-browser-ci-generated-assets` (3-day retention) |
+  | `ci_retry.py` | `$RUNNER_TEMP/ci-retry-logs/` (system temp if unset) | `<label>-<id>-attempt-<n>.log`, on success `<label>-<id>-summary.log` | `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite-<leg>`, `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`, `ws-mcp-ci-long-windows`, `ws-mcp-browser-ci-prep` (`prep`), `ws-mcp-ci-browser-<job-index>` (browser legs; also includes `ci-shard-logs/*.log`), and other workflows' equivalents |
 
 - **Runner fixtures:** `scripts/test_ci_test_shard.py` and
   `scripts/test_ci_retry.py` run in lite via `ci_retry.py`;
-  `internal/wsrsrc/ci_contract_test.go` locks workflow wiring. Change scripts,
-  workflows, fixtures, and this section together.
+  `internal/wsrsrc/ci_contract_test.go` and
+  `internal/wsrsrc/ci_browser_contract_test.go` lock workflow wiring. Change
+  scripts, workflows, fixtures, and this section together.
 
 ### Heavy `-race` runs and macOS TSan flakes
 
@@ -647,7 +766,9 @@ tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
   `WS_ALLOW_PLAYWRIGHT_SKIP=1` (→ `t.Skip`). `ws-mcp-ci.yml` (`test`, `lite`,
   `long-ubuntu`, `long-windows`) sets it to `"1"`; `scripts/ci-test-shard.sh`
   exports `WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"` only when
-  `CI` is truthy, so local runs fail loud. Mixed Node suites
+  `CI` is truthy, so local runs fail loud. The independent
+  `ws-mcp-browser-ci.yml` `browser` job sets `WS_ALLOW_PLAYWRIGHT_SKIP: "0"`
+  explicitly and runs with Playwright and full Chromium. Mixed Node suites
   (`TestUserCommandClientSuites`) use `wstestutil.LookupPlaywright(t)`: same
   lookup/export/invalid-path failure, returns `("", false)` when unresolved so
   pure-Node VM cases still run.
@@ -669,10 +790,13 @@ tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
   `os.Getenv` of `WS_PLAYWRIGHT_MODULE`, `CODE_BLOCK_PLAYWRIGHT_MODULE`, or
   `WS_VIEWED_PERF_PLAYWRIGHT` and calls `Skip`/`Skipf`/`SkipNow`. JS-level
   `skip` gates are outside its reach. Full selectors include `browser` tests
-  without `-short`, but CI sets `WS_ALLOW_PLAYWRIGHT_SKIP=1` (skips when
-  Playwright is missing); `lite` passes `-short`, skipping `testing.Short()`
-  guards (review-sweep `lite` also sets `WS_ALLOW_PLAYWRIGHT_SKIP=1`). See the
-  skip summary under `## Commands and lanes`.
+  without `-short`, but the four CI jobs (`test`, `lite`, `long-ubuntu`,
+  `long-windows`) set `WS_ALLOW_PLAYWRIGHT_SKIP=1` (skips when Playwright is
+  missing), while `ws-mcp-browser-ci.yml` sets `WS_ALLOW_PLAYWRIGHT_SKIP: "0"`
+  explicitly and the `browser` lane also forces `0`. `lite` passes `-short`,
+  skipping `testing.Short()` guards
+  (review-sweep `lite` also sets `WS_ALLOW_PLAYWRIGHT_SKIP=1`). See the skip
+  summary under `## Commands and lanes`.
 
 ### Composite accumulation budget gate
 
