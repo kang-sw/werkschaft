@@ -190,6 +190,10 @@
     var topic = h.closest('.topic'), name = topic && topic.getAttribute('data-topic');
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before');
     if (!bounded() || !name || after < 0 || before <= after) return false;
+    // A session switch resets the stamp. Seed it from the mounted board
+    // before taking a cursor snapshot, since a swap refreshes images only
+    // after starting its restores. Later image edits still invalidate reads.
+    if (imageStamp === null) refreshImages(document);
     budget = budget || { left: explicit ? RANGE_ASKS : 1, pixels: 0 };
     if (rangeBusy.has(gap)) {
       if (explicit) {
@@ -316,7 +320,9 @@
     // in entries (a folded run is one row of many).
     var sel = saved.shown ? '.wb-entry' : '.timeline-row', at = saved.shown ? 'id' : 'data-row';
     var present = new Set(Array.from(h.querySelectorAll(sel)).map(function (n) { return n.getAttribute(at); }));
-    var missing = ((saved.shown ? saved.entries : saved.loaded) || []).filter(function (k) { return k && !present.has(k); }).length;
+    var keys = (saved.shown ? saved.entries : saved.loaded) || [];
+    var missing = keys.filter(function (k) { return k && !present.has(k); }).length;
+    if (saved.shown && saved.entryCount > keys.length) missing += saved.entryCount - keys.length;
     if (!gap || !missing) return true;
     unfilled.set(saved.key, saved);
     var clear = function () { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); };

@@ -159,6 +159,9 @@
         evicted: spacerRecords(h).map(function (r) {
           return { key: r.key, cache: r.cache, height: r.height, loaded: r.loaded };
         }),
+        // A deferred board patch can keep a focused fold's shell after
+        // pruning its members. Its row still counts the admitted entries.
+        entryCount: rows.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 0); }, 0),
         entries: Array.from(h.querySelectorAll('.wb-entry')).map(function (n) { return n.id; }),
         systems: Array.from(h.querySelectorAll('.system-run .wb-entry')).map(function (n) { var f = n.closest('.system-run'); return [n.id, (f.open ? 1 : 0) | (f.classList && f.classList.contains('wb-show-sys') ? 2 : 0)]; }),
         loaded: rows.filter(function (n) { return loadedRows.has(n); }).map(function (n) { return n.getAttribute('data-row'); }),

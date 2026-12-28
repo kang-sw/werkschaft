@@ -159,7 +159,7 @@
     // queued phases without waiting for a frame; without a scheduler they
     // run in order now.
     function capture() {
-      return pageCapture(h, gap, rows, explicit && flight && flight.budget);
+      return pageCapture(h, gap, rows, explicit && flight);
     }
     function insert() {
       var check = pageInsert(h, gap, up, res, rows, added);
@@ -256,11 +256,18 @@
   // it would also span every other writer of the same flush (a swap's or a
   // reading restore's scroll) and close by undoing them. The board batch
   // opens and closes around this page's settle instead (pageSettle).
-  function pageCapture(h, gap, rows, budget) {
+  function pageCapture(h, gap, rows, flight) {
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement, scroller = inspect && inspect.scroller;
     var b = window.WsBoardScroll, board = !!(scroller && b && b.owns && b.owns(scroller));
-    var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
-      (inspect.visible(gap) ? gap : null);
+    // A prepended fold can gain an owner header on the next page. Keep
+    // the reader's row for this click only, measuring its current position
+    // each time. A detached handoff carries the budget but not the node.
+    var budget = flight && flight.budget, anchor = flight && flight.anchor;
+    if (!anchor || anchor.parentElement !== parent || !inspect.visible(anchor)) {
+      anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); });
+      if (flight) flight.anchor = anchor;
+    }
+    if (!anchor && inspect.visible(gap)) anchor = gap;
     var growth;
     if (budget && budget.left && rows.length) {
       var edges = [gap.previousElementSibling, gap.nextElementSibling].filter(function (row) {
