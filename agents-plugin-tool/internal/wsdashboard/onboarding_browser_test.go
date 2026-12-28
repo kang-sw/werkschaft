@@ -108,6 +108,46 @@ func TestOnboardingWizardBrowser(t *testing.T) {
 	}
 }
 
+// TestOnboardingIntroBrowser serves the real Home iframe from a fresh dashboard.
+// ScratchCapture keeps account discovery and remote pricing refreshes off.
+// The browser intercepts Intro, including its same-origin proxy, before login.
+func TestOnboardingIntroBrowser(t *testing.T) {
+	wstestutil.RequirePlaywright(t)
+	shots := os.Getenv("WS_ONBOARDING_SHOTS")
+	if shots != "" && !filepath.IsAbs(shots) {
+		t.Fatal("WS_ONBOARDING_SHOTS must be absolute")
+	}
+	cache, config := t.TempDir(), t.TempDir()
+	t.Setenv("WS_CACHE_HOME", cache)
+	t.Setenv("WS_CONFIG_HOME", config)
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
+	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	sessions := mcp.NewDashboardSessionSource()
+	backend, err := mcp.DashboardConfigBackend("ws", wsconfig.Options{CacheHome: cache, ConfigHome: config}, sessions, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
+		Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir(), ScratchCapture: true,
+		Config: backend, Sessions: sessions, WorkspacesFile: filepath.Join(config, "workspaces.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	login, err := d.LoginLink("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/onboarding-intro.browser.cjs", login, shots).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium Home Intro: %v", err)
+	}
+}
+
 // TestOnboardingProjectDegradationBrowser verifies that Home onboarding with
 // zero workspaces registered issues no target-less /api/config/snapshot?scope=project
 // requests (zero 4xx errors) and disables Chapters 6 and 7 gracefully.
