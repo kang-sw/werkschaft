@@ -104,6 +104,8 @@ type BoardDB struct {
 	hygieneReceipts    map[string]hygieneReceipt  // by reply ID
 	topicHygiene       map[string]topicHygieneRow // by topic dir
 	hygieneRev         uint64
+	rubberStamps       map[string]rubberStampRow // by topic dir
+	rubberStampRev     uint64                    // see topic_rubber_stamp.go
 	topicRevSeq        uint64
 	topicEntryRev      map[string]uint64
 	topicItemsRev      map[string]uint64
@@ -210,6 +212,7 @@ var boardDBSchema = []string{
 	)`,
 	hygieneReceiptsDDL,
 	topicHygieneDDL,
+	topicRubberStampDDL,
 	`CREATE TABLE IF NOT EXISTS mockup_bundles (
 		entry_id TEXT PRIMARY KEY REFERENCES entries(entry_id) ON DELETE CASCADE,
 		root_file TEXT NOT NULL,
@@ -389,7 +392,7 @@ func boardDBOpenError(path string, err error, existing bool) error {
 // table openBoardDBHandle creates is empty.
 func (b *BoardDB) uncommitted() (bool, error) {
 	var n int
-	err := b.db.QueryRow(`SELECT (SELECT COUNT(*) FROM board_meta)+(SELECT COUNT(*) FROM topics)+(SELECT COUNT(*) FROM entries)+(SELECT COUNT(*) FROM panels)+(SELECT COUNT(*) FROM revision_receipts)+(SELECT COUNT(*) FROM load_floors)+(SELECT COUNT(*) FROM item_holds)+(SELECT COUNT(*) FROM mockup_bundles)`).Scan(&n)
+	err := b.db.QueryRow(`SELECT (SELECT COUNT(*) FROM board_meta)+(SELECT COUNT(*) FROM topics)+(SELECT COUNT(*) FROM entries)+(SELECT COUNT(*) FROM panels)+(SELECT COUNT(*) FROM revision_receipts)+(SELECT COUNT(*) FROM load_floors)+(SELECT COUNT(*) FROM item_holds)+(SELECT COUNT(*) FROM topic_rubber_stamp)+(SELECT COUNT(*) FROM mockup_bundles)`).Scan(&n)
 	return err == nil && n == 0, err
 }
 

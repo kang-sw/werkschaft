@@ -120,7 +120,7 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 		return backup, 0, err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"item_holds", "hygiene_receipts", "topic_hygiene", "mockup_bundles", "panels", "entries", "topics", "revision_receipts", "load_floors", "board_meta"} {
+	for _, table := range []string{"item_holds", "hygiene_receipts", "topic_hygiene", "topic_rubber_stamp", "mockup_bundles", "panels", "entries", "topics", "revision_receipts", "load_floors", "board_meta"} {
 		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 			return backup, 0, err
 		}
@@ -166,6 +166,10 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	b.holdRev++
 	b.hygieneReceipts, b.topicHygiene = nil, nil
 	b.hygieneRev++
+	if len(b.rubberStamps) > 0 {
+		b.rubberStamps = nil
+		b.rubberStampRev++
+	}
 	b.resetDisplayCachesLocked()
 	b.setMockupIndexLocked(rows, bundles)
 	b.armCheckpointLocked()
