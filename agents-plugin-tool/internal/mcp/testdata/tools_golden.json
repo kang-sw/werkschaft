@@ -7178,7 +7178,7 @@
           "type": "string"
         },
         "pattern": {
-          "description": "RE2 pattern; exact text if literal=true. Omit for an outline of path.",
+          "description": "RE2 pattern; exact text if literal=true. Omit for an outline of path. Usage and zone kinds match source lines.",
           "type": "string"
         },
         "respect_gitignore": {
