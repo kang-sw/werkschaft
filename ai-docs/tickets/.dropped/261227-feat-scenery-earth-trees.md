@@ -6,6 +6,7 @@ related:
   261227-feat-scenery-earth-climate: its Phase 2 gives kinds, shares, heights and season. Phase 1 here waits for it
   261227-feat-scenery-earth-ground: the ground the plants stand on
   261227-research-scenery-earth-elements: measured elements, test places
+dropped: 2026-12-28
 ---
 # Earth scenery: trees, far woods, near plants, and how still and moving parts fit
 
@@ -191,3 +192,10 @@ Last ID: (352)
 - Hedges, orchards and crops on plots: fields child. They use the kinds and the wind from here.
 - Garden and street trees: the town child places them with the kinds from here.
 - Stones, rock and grain of the near ground: ground child.
+
+
+## Resolution (2026-12-28)
+
+Dropped on 2026-12-28 with its epic `261227-epic-scenery-any-place-on-earth`: the Owner stopped the real-earth landscape work in Werkschaft and handed it over to another project, (395)=a. The epic's Resolution holds the decisions (394) to (397) and the state at the stop.
+
+No phase was landed on develop. The trial code for trees and near plants is part of the hand-over (local branch `scratch/real-earth`, 5b6d02dc52).

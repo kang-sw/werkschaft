@@ -7,6 +7,7 @@ related:
   261227-feat-scenery-earth-place-data: replaces the file reading of the scratch chain
   261227-feat-scenery-earth-light: calculates and renews the light, defines the kept picture
   261227-feat-scenery-earth-trees: ports woods, near trees and movement
+dropped: 2026-12-28
 ---
 # Earth scenery: elements, the 12-place test, and notes for later children
 
@@ -256,3 +257,10 @@ Written: `261227-feat-scenery-earth-trees`. That ticket decides. The order of fo
 - ESA WorldCover and the Swiss 2 m heights as product sources: not readable by a page, or only one country.
 - A prepared file for every place: any point must work.
 - Raw map data from public Overpass servers: not meant as the back end of an app.
+
+
+## Resolution (2026-12-28)
+
+Dropped on 2026-12-28 with its epic `261227-epic-scenery-any-place-on-earth`: the Owner stopped the real-earth landscape work in Werkschaft and handed it over to another project, (395)=a. The epic's Resolution holds the decisions (394) to (397) and the state at the stop.
+
+The measured values, the test places and the results went into the hand-over package. The findings above stay readable here as a record.

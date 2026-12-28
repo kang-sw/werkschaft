@@ -11,6 +11,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 0dbb3666a2cf1555
 sage-review-design-reviewed: 0dbb3666a2cf1555
 promoted: 2026-12-27
+dropped: 2026-12-28
 ---
 # Earth scenery: climate table, season by the real date, and cover of unmapped land
 
@@ -347,3 +348,10 @@ Leave this phase open after Phase 2. Start only after the integration lead has s
 Verification: the expected results of Phase 2 are renewed; the Korean places stay as accepted; check the integration lead’s second fresh sample with at least one place each in groups 4 and 6 for rules fitted to the first twelve. Compare the supplied Korean captures side by side with the accepted baseline, without drawing in this ticket.
 
 Not in this ticket: any drawing, plot sizes, field layout, seeded paddy selection and field appearance, the shapes of trees and houses.
+
+
+## Resolution (2026-12-28)
+
+Dropped on 2026-12-28 with its epic `261227-epic-scenery-any-place-on-earth`: the Owner stopped the real-earth landscape work in Werkschaft and handed it over to another project, (395)=a. The epic's Resolution holds the decisions (394) to (397) and the state at the stop.
+
+Phases 1 and 2 had landed (c54ab36912) and shipped in v0.57.1, but no screen used them. Their code was removed in `261228-chore-scenery-remove-unused-earth-code` (merge 5625fa109e), (396)=a. `climate.csv` and `README.md` in `agents-plugin-tool/frontend/earth-climate-v1/` stay, because the shipped notice links to them. Phase 3 was never started.

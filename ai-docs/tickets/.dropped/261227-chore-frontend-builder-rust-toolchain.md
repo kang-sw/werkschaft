@@ -5,6 +5,7 @@ related:
   261227-bug-launcher-hides-failed-frontend-build: prerequisite; splits out the launcher frontend-build-failure fix so it lands on develop ahead of the engine
   261225-epic-scenery-world-engine: epic of the scenery world engine, this is its child 11. It comes to develop with the art landing
   261227-refactor-scenery-world-direct-rustc-build: changes how the engine is compiled, on the art branch. Implements the build.mjs cargo/rustc PATH fallback (8542); its compare mode can be revisited for CI later (8544)
+dropped: 2026-12-28
 ---
 # Rust toolchain for every place that builds the frontend
 
@@ -153,3 +154,8 @@ Verification:
 - A machine without Rust: the build stops with the install command, and the daemon that was running stays usable.
 - A Rust build does not change the source fingerprint.
 - Cold launcher build with the Rust engine step is measured and recorded in the Result; `RUNTIME_BUILD_TIMEOUT` is raised if the measured cold build does not fit in 120 s.
+
+
+## Resolution (2026-12-28)
+
+Dropped on 2026-12-28. The Rust toolchain was needed only by the invented-world scenery engine (`261225-epic-scenery-world-engine`, on unmerged branches). The Owner stopped that line together with the real-earth landscape work, (395)=a and (397)=a, so nothing on develop needs Rust to build the frontend. Home Main confirmed the drop.

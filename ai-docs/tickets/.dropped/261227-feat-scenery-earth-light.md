@@ -8,6 +8,7 @@ related:
   261227-feat-scenery-earth-ground: Phase 2 here needs its mesh
   261227-feat-scenery-earth-trees: draws into the kept picture that Phase 2 here defines
   261227-research-scenery-earth-elements: the measured light elements and what must not get lost
+dropped: 2026-12-28
 ---
 # Earth scenery: one light for everything, time of day and cloud shadows
 
@@ -165,3 +166,10 @@ Last ID: (352)
 - Plants, their movement, the layers of the kept picture and passing things: trees child.
 - Lit windows and street lamps: town child. Phase 2 leaves room for light that does not come from the sky.
 - Mirrors in water: water child.
+
+
+## Resolution (2026-12-28)
+
+Dropped on 2026-12-28 with its epic `261227-epic-scenery-any-place-on-earth`: the Owner stopped the real-earth landscape work in Werkschaft and handed it over to another project, (395)=a. The epic's Resolution holds the decisions (394) to (397) and the state at the stop.
+
+No phase of this ticket was landed on develop. The land light child that had landed (`261228-feat-scenery-earth-land-light`) was removed again as unused code, (396)=a, in `261228-chore-scenery-remove-unused-earth-code`.

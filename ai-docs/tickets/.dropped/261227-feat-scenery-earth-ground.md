@@ -9,6 +9,7 @@ related:
   261227-feat-scenery-earth-light: Phase 2 here needs its Phase 2, the kept picture
   261227-feat-scenery-earth-trees: its Phase 2 holds the memory check that sets the ground's memory limit
   261227-research-scenery-earth-elements: the measured elements this ticket ports, with their costs and what was dropped on the way
+dropped: 2026-12-28
 ---
 # Earth scenery: ground, far then near
 
@@ -81,3 +82,10 @@ Waits for Phase 2 of `261227-feat-scenery-earth-climate`.
 Verification: the 12 places again, beside round 1, all shown to the Owner. No brown grass on the ice sheet (w10), no green or straw plain in the desert (w08), rock and scree on the dry mountains (w07, w09). Korea stays as accepted.
 
 Outside this ticket are detailed water and roads beyond the sketch and flat water surface, trees, near plants, fields and houses.
+
+
+## Resolution (2026-12-28)
+
+Dropped on 2026-12-28 with its epic `261227-epic-scenery-any-place-on-earth`: the Owner stopped the real-earth landscape work in Werkschaft and handed it over to another project, (395)=a. The epic's Resolution holds the decisions (394) to (397) and the state at the stop.
+
+No phase was landed on develop. The trial code for the ground is part of the hand-over (local branch `scratch/real-earth`, 5b6d02dc52).

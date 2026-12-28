@@ -4,6 +4,7 @@ related:
   261227-chore-frontend-builder-rust-toolchain: owned by Main, on develop. Main decides after T2
 sage-review-design: completed
 sage-review-design-reviewed: 45dac4ddc6b69a80
+dropped: 2026-12-28
 ---
 # Epic: Gallery scenery, pick any place on Earth and generate it
 
@@ -270,3 +271,23 @@ User-Agent: product name and version, no contact address. The services receive t
 - Done: a user can pick a land point anywhere. Check the defined missing-data outcomes outside coverage. Where covered, check a responsive sketch, soft replacement and cancellation. The finished place appears within the waiting limit of (314) on the Mac and on Windows; regional style and fixed-eye lighting checks pass, plants and water move, test things pass correctly in front of and behind the kept picture, the 12 random places and a second fresh draw were shown to the Owner and accepted; memory and frame time hold; credits are shown.
 - Dropped: W1 or the memory check of the trees child shows that the accepted look cannot be reached within a limit the Owner accepts.
 - Deferred: airports, harbours, mines and dams. Traffic, smoke and birds as content, (337)=a.
+
+
+## Resolution (2026-12-28)
+
+Dropped by Owner decision on 2026-12-28. Werkschaft stops its own real-earth landscape work. The research, code, test places, accepted pictures and open faults were handed over to another project of the Owner; its lead confirmed a checksum-equal copy of the whole package (1,324 files) at 22:38 KST.
+
+Owner decisions (whiteboard topic `scenery-handover-game`):
+
+- (394)=a, 21:17 KST: let waiting time give way instead of cities or free choice of place (any place on Earth, sketch first, final picture after a few minutes). Withdrawn five minutes later by (395).
+- (395)=a, 21:22 KST: stop here and hand everything over. Only the pictures in hand and the code merge were finished. The app gets no function to pick a place. Scenery already in the app stays as it is.
+- (396)=a, 21:31 KST: remove the landed Earth code that no screen uses. Done in `261228-chore-scenery-remove-unused-earth-code` (merge 5625fa109e). `agents-plugin-tool/frontend/earth-climate-v1/climate.csv` and `README.md` stay, because the notice shipped with v0.57.1 links to them.
+- (397)=a, 21:31 KST: the older invented world stops as well and was handed over with the rest. It never entered the app. Its branches are kept, nothing is merged.
+
+State at the stop:
+
+- Final code: 5b6d02dc52 on local branch `scratch/real-earth`, never merged or pushed. Older engine line: 694cefbebe on `impl/santa-shawl-said/art-integration`.
+- Proven: one city view was prepared and drawn from the handed-over package alone, in one start, in 9 min 54 s on a Linux PC with an RTX 5080 (map data fetched on a Mac).
+- Not proven: all steps in one start on one machine, drawing from the package on a Mac, moving pictures, the memory limit on a Mac.
+- Not settled: licence terms of some regional height sources and of the CRU climate table (its pages name different licences). Whoever ships a landscape from this work has to settle them first.
+- Open faults are listed in the package, not here.
