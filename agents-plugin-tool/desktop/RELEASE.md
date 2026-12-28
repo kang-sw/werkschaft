@@ -243,9 +243,13 @@ PE32+ image, that both executables carry release VERSIONINFO, that the app's
 version is right, and that every daemon file matches.
 It also checks the installers' file signatures (`MZ` for the NSIS installer,
 an OLE compound file for the MSI) and the size limit. Portable ZIP has one
-`Werkschaft/` tree, a `portable` marker and no `portable-data/`; it uses ordinary
-deflate ZIP and round-trips through the updater's non-ZIP64 reader. Its source
-is a separate copy, so NSIS/MSI still receive a markerless shared tree.
+`Werkschaft/` tree, a `portable` marker, a generated
+`resources/portable-owned.json` manifest (listing every shipped file
+recursively, itself and `resources/bundle-type` included, with no
+`uninstall.exe`), and no `portable-data/`; it uses ordinary deflate ZIP and
+round-trips through the updater's non-ZIP64 reader and staged ownership check.
+Its source is a separate copy, so NSIS/MSI still receive a markerless shared
+tree.
 
 Linux staging checks little-endian ELF64 EM_X86_64 binaries, executable modes
 and `bundle-type=appimage`. The builder validates the type-2 image header and
@@ -288,7 +292,28 @@ retaining icons, manifests and other PE resources.
   updater signatures authenticate the resulting payloads.
 - Portable defaults use the shared LOCALAPPDATA identity and USERPROFILE cache.
   An existing adjacent `portable-data/` opts into self-contained state; an
-  explicit `WS_CACHE_HOME` keeps precedence. Shell swaps retain those locations.
+  explicit `WS_CACHE_HOME` keeps precedence. Shell swaps retain those locations
+  and any unlisted user files in the folder (even inside `resources\` or
+  `locales\`). Because the installed copy runs the updater, portable installs
+  on `v0.57.1` or earlier require one manual ZIP replacement. Updates swap
+  only files listed in `resources/portable-owned.json` via a sibling
+  `.Werkschaft.update-<nonce>\` work directory and per-entry `journal.jsonl`,
+  preflighting drive roots, writability, Windows PowerShell 5.1 path-length
+  limits, mixed `uninstall.exe` folders (retaining portable classification and
+  daemon-only checks), manifest validity, data overlap, and incoming collisions
+  before daemon drain. Unmarked legacy MSI fallback in `detectBundleType()`
+  requires `HKCU\Software\werkschaft\Werkschaft` `InstallDir` to match the
+  running executable directory. An attached bootstrap starts `swap.ps1` with a
+  two-way ready/commit handshake before exit, aborting with blocker name/PID if
+  a non-updater process holds an owned file. Records and `helper.log` persist
+  under `userData/portable-updates/<nonce>/`; `previous\` stays until healthy
+  boot (pinned daemon connection and ready dashboard) and helper exit confirm
+  removal, and unproven/malformed/foreign work folders are kept. Before the
+  first move, `helper.log` records recovery steps and the `recover.cmd` path so
+  interrupted swaps remain recoverable by rerunning `recover.cmd` without a
+  bootable app. Windows portable payload downloads use an 1800-second total
+  ceiling alongside the existing 15-second idle watchdog and 15-second JSON
+  timeout; all other shell formats keep the 300-second total ceiling.
 - Linux uses `$XDG_DATA_HOME/dev.werkschaft.desktop`, falling back to
   `~/.local/share/dev.werkschaft.desktop`. AppImage swaps retain state outside
   the image and restore the previous image on failed handoff.
@@ -417,9 +442,16 @@ A same-core canary also exercises the MSI equal-core version replacement.
      test hosts.
 
 5. Extract portable ZIP on Windows, launch with shared defaults, then repeat
-   with an existing `portable-data/` and an explicit `WS_CACHE_HOME`. Update
-   while child images hold files open; verify eventual handoff, retained state,
-   failed-swap recovery and the versions of both executables.
+   with an existing `portable-data/` and an explicit `WS_CACHE_HOME`. Place
+   unrelated user files beside the app (including under `resources\` and
+   `locales\`) and verify they survive consecutive updates. Update while child
+   images hold owned files open; verify blocker name/PID refusal or eventual
+   handoff through the ready/commit handshake, retained state, mixed
+   `uninstall.exe` folder refusal, healthy-boot backup retention (removing
+   `previous\` only after daemon connection, ready dashboard, and helper exit),
+   `userData/portable-updates/<nonce>/helper.log` diagnostics, relaunch failure
+   notices, `recover.cmd` recovery from a non-bootable partial swap, and the
+   versions of both executables.
 6. Mount DMG, launch its app, copy to Applications, and exercise an app.tar.gz
    update. On Linux, launch AppImage under xvfb/headless or a desktop session,
    inspect mounted resource paths, and update the original `APPIMAGE` file.
