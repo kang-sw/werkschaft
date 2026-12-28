@@ -14,6 +14,9 @@ name: ws-mcp CI
 # The prep job builds and checks the frontend and the embedded workflow packages
 # once and hands the generated files to every Go test job as an artifact.
 #
+# Go jobs here skip tests that need Playwright and print the skip count. Those
+# tests run in ws-mcp-browser-ci.yml, which no job here or release check reads.
+#
 # Manual debug runs may pass `windows_shard` to select one Windows leg of
 # the heavy matrix. The lite, desktop, and opt-in long jobs keep their own
 # conditions. The `ws-mcp CI verdict` job is the run's single gate and the only
@@ -24,6 +27,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/ws-mcp-ci.yml"
+      - ".github/workflows/ws-mcp-browser-ci.yml"
       - ".github/workflows/werkschaft-tauri-build.yml"
       - "agents-plugin-tool/**"
       - "scripts/dev.py"
