@@ -15,13 +15,19 @@ import (
 // The links are independent of the board sidecar and of dashboard delivery
 // evidence (inboxIDs).
 
+// The size of the texts a record stores bounds its stamp, so a corrupt one is
+// refused before it is parsed and no count cuts a real link.
 const (
-	// maxStagedInputIDs bounds one record's stamp. IDs beyond it stay linked
-	// in memory only.
-	maxStagedInputIDs = 1024
-	// maxStagedInputBytes leaves room for a fingerprint, an owner ID and
-	// indentation around each inbox ID.
-	maxStagedInputBytes = 384 * maxStagedInputIDs
+	// stagedSpareBytes is allowed on top, for links without a text of their
+	// own: an older writer keeps the links of inputs it took, and a board
+	// executor's turn stores a short notice instead of its prompt.
+	stagedSpareBytes = 384 << 10
+	// stagedOwnerBytes holds one input's first ID with its position,
+	// fingerprint, owner ID and indentation.
+	stagedOwnerBytes = 384
+	// stagedTextBytes holds one more ID with its indentation. Each entry put
+	// its own request line into the text, so a text has more bytes than IDs.
+	stagedTextBytes = 64
 )
 
 // stagedIDList holds links behind a pointer, nil for none, so the durable
@@ -223,24 +229,57 @@ func (rec *Record) stagedSteerFingerprint(s durableSteer, ids []string) string {
 	return rec.stagedFingerprint("steer", s, ids)
 }
 
-// stagedInputs derives the stamp, or nil when nothing is linked. It marshals
-// only the stores that hold a link.
-func (rec *Record) stagedInputs() json.RawMessage {
-	var stamp stagedInputStamp
-	left := maxStagedInputIDs
-	take := func(ids []string) []string {
-		if len(ids) == 0 || left == 0 {
-			return nil
+// stagedInputLimit is the largest stamp the stored inputs can account for.
+func (rec *Record) stagedInputLimit() int {
+	limit := stagedSpareBytes
+	add := func(text string) { limit += stagedOwnerBytes + stagedTextBytes*len(text) }
+	if rec.DurableTurn != nil {
+		add(rec.DurableTurn.Text)
+	}
+	for _, s := range rec.DurableSteers {
+		add(s.Text)
+	}
+	for _, s := range rec.Steered {
+		add(s.Text)
+		for _, in := range s.Queued {
+			add(in.Text)
 		}
-		var out []string
-		for _, id := range ids {
-			if _, ok := wsinbox.NameForID(id); ok && left > 0 {
-				out = append(out, id)
-				left--
+	}
+	for _, in := range rec.Queued {
+		add(in.Text)
+	}
+	for _, text := range rec.Reports {
+		add(text)
+	}
+	return limit
+}
+
+// uniqueStagedIDs returns the well-formed IDs of one input without repeats, or
+// nil for none.
+func uniqueStagedIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	var out []string
+	var seen map[string]bool // most inputs hold one ID and need none
+	if len(ids) > 1 {
+		seen = make(map[string]bool, len(ids))
+	}
+	for _, id := range ids {
+		if _, ok := wsinbox.NameForID(id); ok && !seen[id] {
+			out = append(out, id)
+			if seen != nil {
+				seen[id] = true
 			}
 		}
-		return out
 	}
+	return out
+}
+
+// stagedInputs derives the stamp, or nil when nothing is linked. It marshals
+// only the stores that hold a link, and it never cuts a well-formed ID.
+func (rec *Record) stagedInputs() json.RawMessage {
+	var stamp stagedInputStamp
 	list := func(kind string, content any, links []stagedLink) *stagedList {
 		if len(links) == 0 {
 			return nil
@@ -248,12 +287,12 @@ func (rec *Record) stagedInputs() json.RawMessage {
 		return &stagedList{Links: links, Fingerprint: rec.stagedListFingerprint(kind, content, links)}
 	}
 	if t := rec.DurableTurn; t != nil {
-		if ids := take(t.stagedIDs.list()); ids != nil {
+		if ids := uniqueStagedIDs(t.stagedIDs.list()); ids != nil {
 			stamp.Turn = &stagedOwner{IDs: ids, Fingerprint: rec.stagedTurnFingerprint(ids)}
 		}
 	}
 	for _, s := range rec.DurableSteers {
-		if ids := take(s.stagedIDs.list()); ids != nil {
+		if ids := uniqueStagedIDs(s.stagedIDs.list()); ids != nil {
 			if stamp.Steers == nil {
 				stamp.Steers = make(map[string]stagedOwner)
 			}
@@ -262,7 +301,7 @@ func (rec *Record) stagedInputs() json.RawMessage {
 	}
 	var links []stagedLink
 	add := func(at, input int, ids []string) {
-		if ids := take(ids); ids != nil {
+		if ids := uniqueStagedIDs(ids); ids != nil {
 			links = append(links, stagedLink{At: at, Input: input, IDs: ids})
 		}
 	}
@@ -283,62 +322,36 @@ func (rec *Record) stagedInputs() json.RawMessage {
 		}
 	}
 	stamp.Reports = list("reports", rec.Reports, links)
-	if left == maxStagedInputIDs {
+	if stamp.Turn == nil && stamp.Steers == nil && stamp.Steered == nil && stamp.Queue == nil && stamp.Reports == nil {
 		return nil
 	}
 	raw, _ := json.Marshal(stamp)
 	return raw
 }
 
-func (stamp *stagedInputStamp) valid() bool {
-	left := maxStagedInputIDs
-	ok := func(ids []string) bool {
-		left -= len(ids)
-		return len(ids) > 0 && left >= 0 && validBoardIDs(ids)
-	}
-	if stamp.Turn != nil && !ok(stamp.Turn.IDs) {
-		return false
-	}
-	for _, s := range stamp.Steers {
-		if !ok(s.IDs) {
-			return false
-		}
-	}
-	for _, l := range []*stagedList{stamp.Steered, stamp.Queue, stamp.Reports} {
-		if l == nil {
-			continue
-		}
-		for _, link := range l.Links {
-			if !ok(link.IDs) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // restoreStagedInputs consumes the stamp. A malformed, oversized or stale one
-// drops links and never makes the record unreadable.
+// drops links and never makes the record unreadable. Fingerprints cover the IDs
+// as written; only the well-formed ones are linked.
 func (rec *Record) restoreStagedInputs() {
 	raw := rec.StagedInputs
 	rec.StagedInputs = nil
-	if len(raw) == 0 || len(raw) > maxStagedInputBytes {
+	if len(raw) == 0 || len(raw) > rec.stagedInputLimit() {
 		return
 	}
 	var stamp stagedInputStamp
-	if json.Unmarshal(raw, &stamp) != nil || !stamp.valid() {
+	if json.Unmarshal(raw, &stamp) != nil {
 		return
 	}
 	if s := stamp.Turn; s != nil && rec.DurableTurn != nil && rec.DurableTurn.ID != "" &&
 		s.Fingerprint == rec.stagedTurnFingerprint(s.IDs) {
-		rec.DurableTurn.stagedIDs = newStagedIDList(s.IDs)
+		rec.DurableTurn.stagedIDs = newStagedIDList(uniqueStagedIDs(s.IDs))
 	}
 	if len(stamp.Steers) > 0 {
 		for i := range rec.DurableSteers {
 			steer := &rec.DurableSteers[i]
 			if s, ok := stamp.Steers[steer.ID]; ok && steer.ID != "" &&
 				s.Fingerprint == rec.stagedSteerFingerprint(*steer, s.IDs) {
-				steer.stagedIDs = newStagedIDList(s.IDs)
+				steer.stagedIDs = newStagedIDList(uniqueStagedIDs(s.IDs))
 			}
 		}
 	}
@@ -353,19 +366,19 @@ func (rec *Record) restoreStagedInputs() {
 			continue
 		}
 		if l.Input == 0 {
-			rec.Steered[l.At].stagedIDs = l.IDs
+			rec.Steered[l.At].stagedIDs = uniqueStagedIDs(l.IDs)
 		} else {
-			rec.Steered[l.At].Queued[l.Input-1].stagedIDs = l.IDs
+			rec.Steered[l.At].Queued[l.Input-1].stagedIDs = uniqueStagedIDs(l.IDs)
 		}
 	}
 	for _, l := range links("queue", rec.Queued, stamp.Queue) {
 		if l.At >= 0 && l.At < len(rec.Queued) {
-			rec.Queued[l.At].stagedIDs = l.IDs
+			rec.Queued[l.At].stagedIDs = uniqueStagedIDs(l.IDs)
 		}
 	}
 	for _, l := range links("reports", rec.Reports, stamp.Reports) {
-		if l.At >= 0 && l.At < len(rec.Reports) {
-			rec.stagedReports = append(rec.stagedReports, stagedReport{At: l.At, Text: rec.Reports[l.At], IDs: l.IDs})
+		if ids := uniqueStagedIDs(l.IDs); ids != nil && l.At >= 0 && l.At < len(rec.Reports) {
+			rec.stagedReports = append(rec.stagedReports, stagedReport{At: l.At, Text: rec.Reports[l.At], IDs: ids})
 		}
 	}
 }

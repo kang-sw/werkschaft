@@ -178,7 +178,8 @@ func TestStagedInputsCorruptStamp(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := string(members["staged_inputs"])
-	many := make([]string, maxStagedInputIDs+1)
+	// Enough well-formed IDs to outgrow what this record's texts can justify.
+	many := make([]string, rec.stagedInputLimit()/len(stagedTestID(0)))
 	for i := range many {
 		many[i] = stagedTestID(i)
 	}
@@ -199,7 +200,7 @@ func TestStagedInputsCorruptStamp(t *testing.T) {
 		"too many":      string(tooMany),
 		"bad ID":        string(badID),
 		"outside":       string(outside),
-		"oversized":     `{"pad":"` + strings.Repeat("x", maxStagedInputBytes) + `",` + stamp[1:],
+		"oversized":     `{"pad":"` + strings.Repeat("x", rec.stagedInputLimit()) + `",` + stamp[1:],
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := maps.Clone(members)
@@ -217,18 +218,129 @@ func TestStagedInputsCorruptStamp(t *testing.T) {
 	checkStagedIDs(t, "forged ID", reopenedStagedIDs(t, changed), ids[1:])
 }
 
-func TestStagedInputsBoundedEncode(t *testing.T) {
-	rec := Record{ReplyID: "bounded", Backend: BackendClaude}
-	for i := range maxStagedInputIDs + 5 {
-		rec.Queued = append(rec.Queued, QueuedInput{Text: "x", stagedIDs: []string{stagedTestID(i)}})
+// Every store keeps all its links over a restart, however many there are. The
+// last entry is the one that revokes, so a cut tail would lose an OFF.
+func TestStagedInputsKeepEveryLink(t *testing.T) {
+	// Enough for the stamp to outgrow the fixed allowance in every store.
+	const n = 12000
+	ids, texts := make([]string, n), make([]string, n)
+	for i := range n {
+		ids[i], texts[i] = stagedTestID(i), "x"
 	}
-	rec.DurableTurn = &durableTurnInput{ID: "turn", stagedIDs: newStagedIDList([]string{"invalid"})}
-	if n := len(rec.stagedInputs()); n == 0 || n > maxStagedInputBytes {
-		t.Fatalf("stamp bytes = %d", n)
+	off := false
+	texts[n-1] = wsinbox.StagedAction{Kind: wsinbox.ActionTopicRubberStamp, Topic: "topic", On: &off}.RequestLine()
+	for name, fill := range map[string]func(*Record){
+		"turn": func(rec *Record) {
+			rec.DurableTurn = &durableTurnInput{ID: "turn", Text: strings.Join(texts, "\n"), stagedIDs: newStagedIDList(ids)}
+		},
+		"durable steers": func(rec *Record) {
+			for i, id := range ids {
+				rec.DurableSteers = append(rec.DurableSteers, durableSteer{ID: fmt.Sprintf("report-%032d", i), Text: texts[i], stagedIDs: newStagedIDList([]string{id})})
+			}
+		},
+		"confirmed steers": func(rec *Record) {
+			for i, id := range ids {
+				rec.Steered = append(rec.Steered, steeredReport{Text: texts[i], Seq: i + 1, stagedIDs: []string{id}})
+			}
+		},
+		"lead steer inputs": func(rec *Record) {
+			rec.Steered = []steeredReport{{Text: strings.Join(texts, "\n\n"), Seq: 1}}
+			for i, id := range ids {
+				rec.Steered[0].Queued = append(rec.Steered[0].Queued, QueuedInput{Text: texts[i], stagedIDs: []string{id}})
+			}
+		},
+		"queue": func(rec *Record) {
+			for i, id := range ids {
+				rec.Queued = append(rec.Queued, QueuedInput{Text: texts[i], stagedIDs: []string{id}})
+			}
+		},
+		"reports": func(rec *Record) {
+			rec.Reports = texts
+			for i, id := range ids {
+				rec.stagedReports = append(rec.stagedReports, stagedReport{At: i, Text: texts[i], IDs: []string{id}})
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := Record{ReplyID: "many", Backend: BackendClaude}
+			fill(&rec)
+			if size := len(rec.stagedInputs()); size <= stagedSpareBytes {
+				t.Fatalf("stamp of %d bytes fits the fixed allowance", size)
+			}
+			indented, err := json.MarshalIndent(rec, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for form, raw := range map[string]json.RawMessage{"compact": mustJSON(t, rec), "indented": indented} {
+				var got Record
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatal(err)
+				}
+				if kept := got.undeliveredStagedIDs(); !slices.Equal(kept, ids) {
+					t.Fatalf("%s: kept %d of %d links, last entry kept: %t", form, len(kept), n, slices.Contains(kept, ids[n-1]))
+				}
+			}
+		})
 	}
-	got := reopenedStagedIDs(t, rec)
-	if len(got) != maxStagedInputIDs || got[0] != stagedTestID(0) || got[len(got)-1] != stagedTestID(maxStagedInputIDs-1) {
-		t.Fatalf("kept %d IDs", len(got))
+}
+
+// Repeats and malformed IDs never reach the stamp, and never cost a valid ID.
+func TestStagedInputsUniqueIDsPerOwner(t *testing.T) {
+	a, b := stagedTestID(1), stagedTestID(2)
+	rec := Record{
+		ReplyID: "repeats", Backend: BackendClaude,
+		DurableTurn: &durableTurnInput{ID: "turn", Text: "same", stagedIDs: newStagedIDList([]string{a, "invalid", a, b})},
+		Queued: []QueuedInput{
+			{Text: "same", stagedIDs: []string{b, b}},
+			{Text: "same", stagedIDs: []string{"invalid"}},
+		},
+	}
+	check := func(where string, got Record) {
+		t.Helper()
+		checkStagedIDs(t, where+" turn", got.DurableTurn.stagedIDs.list(), []string{a, b})
+		checkStagedIDs(t, where+" queue", got.Queued[0].stagedIDs, []string{b})
+		checkStagedIDs(t, where+" invalid", got.Queued[1].stagedIDs, nil)
+	}
+	raw := string(rec.stagedInputs())
+	if strings.Count(raw, a) != 1 || strings.Count(raw, b) != 2 || strings.Contains(raw, "invalid") {
+		t.Fatalf("stamp = %s", raw)
+	}
+	check("written", stagedReopen(t, rec))
+
+	// A stamp that does hold them still links each valid ID once.
+	turn := rec.DurableTurn.stagedIDs.list()
+	links := []stagedLink{{IDs: rec.Queued[0].stagedIDs}, {At: 1, IDs: rec.Queued[1].stagedIDs}}
+	stamp := stagedInputStamp{
+		Turn:  &stagedOwner{IDs: turn, Fingerprint: rec.stagedTurnFingerprint(turn)},
+		Queue: &stagedList{Links: links, Fingerprint: rec.stagedListFingerprint("queue", rec.Queued, links)},
+	}
+	rec.StagedInputs = mustJSON(t, stamp)
+	rec.restoreStagedInputs()
+	check("read", rec)
+}
+
+// A stamp far larger than the inputs left beside it, as after an older writer
+// took a long queue, costs only the links whose input is gone. The same stamp on
+// an unrelated record links nothing.
+func TestStagedInputsUnrelatedStamp(t *testing.T) {
+	rec := Record{
+		ReplyID: "stale", Backend: BackendClaude,
+		DurableSteers: []durableSteer{{ID: "s", Text: "x", stagedIDs: newStagedIDList([]string{stagedTestID(0)})}},
+	}
+	for i := range 2000 {
+		rec.Queued = append(rec.Queued, QueuedInput{Text: "x", stagedIDs: []string{stagedTestID(i + 1)}})
+	}
+	raw := rec.stagedInputs()
+
+	taken := Record{ReplyID: "stale", Backend: BackendClaude, DurableSteers: []durableSteer{{ID: "s", Text: "x"}}, StagedInputs: raw}
+	taken.restoreStagedInputs()
+	checkStagedIDs(t, "queue taken", taken.undeliveredStagedIDs(), []string{stagedTestID(0)})
+
+	other := Record{ReplyID: "other", Backend: BackendClaude, DurableSteers: []durableSteer{{ID: "s", Text: "x"}}, Queued: []QueuedInput{{Text: "x"}}, StagedInputs: raw}
+	other.restoreStagedInputs()
+	checkStagedIDs(t, "other record", other.undeliveredStagedIDs(), nil)
+	if len(other.Queued) != 1 || other.StagedInputs != nil {
+		t.Fatalf("unrelated stamp changed the record: %+v", other)
 	}
 }
 
