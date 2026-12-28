@@ -437,6 +437,29 @@ test('native Windows: a failure at the last of many moves undoes them all and th
   assert.match(fs.readFileSync(attempt.paths.log, 'utf8'), /Update failed: /);
 });
 
+test('native Windows: a staged file that is gone at the last move is not journaled, and the old version returns', WINDOWS, async t => {
+  const w = world(t), app = w.run();
+  const original = fileId(at(w.target, EXE));
+  const attempt = await w.prepare(app, '1.1.0');
+  // Gone after every check, as when security software removes it.
+  fs.unlinkSync(at(attempt.paths.staged, LAST));
+  await w.commit(app);
+  const report = await w.report('1.0.0', attempt);
+  assert.equal(report.nonce, null);
+  assert.deepEqual(report.incidents, [incident('failed', attempt)]);
+  w.assertInstalled('1.0.0');
+  assert.equal(fileId(at(w.target, EXE)), original);
+  assert.deepEqual(journal(attempt), [...FILES['1.0.0'].map(rel => `out ${rel}`),
+    ...FILES['1.1.0'].slice(0, -1).map(rel => `in ${rel}`), 'mkdir resources/app/lib']);
+  const { [LAST]: gone, ...left } = application('1.1.0');
+  assert.deepEqual(tree(attempt.paths.staged), { ...treeOf(left), 'resources/app/lib/': 'directory' });
+  assert.deepEqual(json(path.join(attempt.paths.records, 'failure.json')), { ...attempt.binding, reason: 'failed' });
+  assert.ok(!fs.existsSync(path.join(attempt.paths.records, 'launched.json')));
+  const log = fs.readFileSync(attempt.paths.log, 'utf8');
+  assert.match(log, /Update failed: The file to move is missing: .*main\.cjs/);
+  assert.doesNotMatch(log, /Not restored: /);
+});
+
 for (const [state, stoppedAt] of [['that still starts', LAST], ['without a program', EXE]]) {
   test(`native Windows: recovery repairs an install ${state} after its helper was killed`, WINDOWS, async t => {
     const w = world(t), app = w.run();

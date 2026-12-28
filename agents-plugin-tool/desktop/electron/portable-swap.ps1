@@ -285,6 +285,8 @@ function Move-Owned([string]$op, [string]$relative) {
   if ($op -ceq 'out') { $fromRoot = $target; $toRoot = $backup } else { $fromRoot = $staged; $toRoot = $target }
   Add-Parents $toRoot $relative ($op -ceq 'in')
   $info = [IO.FileInfo]::new((Get-Full $fromRoot $relative))
+  # A missing file reads as size null, which undo could never verify.
+  if (-not $info.Exists) { throw ('The file to move is missing: ' + $info.FullName) }
   Add-Journal ([ordered]@{ op = $op; path = $relative; size = $info.Length; time = $info.LastWriteTimeUtc.Ticks.ToString($invariant) })
   Move-Plain $fromRoot $toRoot $relative
 }
