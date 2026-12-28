@@ -10,8 +10,9 @@
 // dashboard's session or cookies), no preload, sandboxed, no node, every
 // permission denied, downloads refused, and a navigation guard
 // (browser-guard.cjs) on every frame, redirect and popup. At most `MAX_LIVE`
-// exist; a card that stays off screen for `IDLE_TTL` is closed (its card
-// opens it again when shown), so a page nobody sees does not keep running.
+// exist; a card that stays off screen for `IDLE_TTL` (`KEYED_IDLE_TTL` with a
+// `cardKey`) is closed (its card opens it again when shown), so a page nobody
+// sees does not keep running.
 //
 // Requests are queued and drained in batches of at most `BATCH` on the next
 // timer turn, applying only each card's latest placement between structural
@@ -36,6 +37,14 @@
 //   - Every one of these events takes the next generation (`shown` repeats its
 //     reveal's), so the slot and main both ignore anything older.
 //   - The page zoom is the card's own (browser-zoom.cjs).
+//   - `load-failed` tells that the page could not load; the view stays hidden,
+//     whatever covers it, until a page commits. A `loading` state after it is a
+//     retry under way.
+//   - `context-menu` hands the dashboard what its own menu needs, `focus` tells
+//     that the user went into the card, and `focus-address` follows Ctrl/Cmd+L
+//     once the dashboard has the keyboard.
+//   - A card retired by the shell keeps its zoom and page history in memory
+//     (browser-history.cjs) for the next open under its key.
 //
 // Dropped from the Tauri port: the worker thread and main-thread dispatch
 // (Electron calls are main-thread and non-reentrant-safe), the settle timer
@@ -48,15 +57,23 @@ const { parseRequest } = require('./browser-msg.cjs');
 const { Slot, coalesce, visibilityChange, Pool } = require('./browser-batch.cjs');
 const { DEFAULT_ZOOM, zoomLevel, stepZoom, keyStep, WheelZoom, RetiredCards } = require('./browser-zoom.cjs');
 const { COVER_TIMEOUT, readPage, encodeJpeg, dataUrl } = require('./browser-snapshots.cjs');
+const { readHistory, restorable } = require('./browser-history.cjs');
+const { browserKey } = require('./browser-shortcuts.cjs');
 
 const PARTITION = 'persist:ws-browser';
 const MAX_TITLE = 200;
 /** How long a card may stay off screen before it is closed, in ms. */
 const IDLE_TTL = 60 * 1000;
+/** The same for a card opened with a `cardKey`, whose dashboard tells covers from hides. */
+const KEYED_IDLE_TTL = 15 * 60 * 1000;
 /** How often the idle cards are looked for, in ms. */
 const TICK = 5 * 1000;
 /** The most queued requests applied in one batch. */
 const BATCH = 256;
+const MAX_SELECTION = 1024;
+const MAX_DESCRIPTION = 200;
+/** How long an edit waits for the menu's cover to end, in ms. */
+const EDIT_WAIT = 1000;
 /** Invalid messages logged before the rest are dropped silently. */
 const MAX_LOGGED = 20;
 
@@ -81,7 +98,7 @@ function slotOf(job) {
   if (r.op === 'setBounds') return Slot.bounds(r.id);
   if (r.op === 'setVisible') return Slot.visible(r.id, r.visible);
   if (r.op === 'open') return Slot.all();
-  // Names no live card, and moves none.
+  // Names no card id; a live card it closes needs no placement kept.
   if (r.op === 'discard') return Slot.free();
   return Slot.fence(r.id);
 }
@@ -113,6 +130,18 @@ function toRectangle(rect) {
   };
 }
 
+/** The address the guard allows for `raw`, whole, or '' (never a shortened one). */
+function allowedHref(raw, pin) {
+  const { url } = guard.parse(raw, pin);
+  return url && url.href.length <= guard.MAX_URL ? url.href : '';
+}
+
+/** One line of page text, bounded: no control characters, no broken surrogates. */
+function plainText(value, limit) {
+  const text = typeof value === 'string' ? value.slice(0, limit * 2) : '';
+  return guard.clip(text.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').toWellFormed(), limit);
+}
+
 /** Whether the dashboard wants the card on screen: shown, and sized. A cover does not count. */
 function asked(child) {
   return child.visible && usable(child.rect);
@@ -135,7 +164,8 @@ class BrowserCards {
    * @param {Function} o.WebContentsView electron.WebContentsView
    * @param {object} o.session electron.session (`fromPartition`)
    * @param {Function} o.emitState (state) => void, forwarded to `__werkschaftBrowserState`
-   * @param {Function} [o.openExternal] accepted for the contract; popups load in the card (browser.rs parity)
+   * @param {Function} [o.openExternal] (url) => void, for a keyed card's link the user sends to the system
+   *   browser; popups load in the card (browser.rs parity)
    * @param {Function|object} [o.log]
    * @param {object} [o.timers] { setTimeout, clearTimeout, now? }
    * @param {Function} [o.now] ms clock; default timers.now or Date.now
@@ -170,6 +200,8 @@ class BrowserCards {
     this._contentOffset = typeof o.contentOffset === 'function' ? o.contentOffset : () => ({ x: 0, y: 0 });
     this._pool = new Pool();
     this._retired = new RetiredCards();
+    // The one edit waiting for its card to be uncovered: { child, action, at }.
+    this._edit = null;
     this._gen = 0;
     this._built = 0;
     this._queue = [];
@@ -308,7 +340,7 @@ class BrowserCards {
     return this._pool.ids();
   }
 
-  /** Closes the cards off screen for `IDLE_TTL` (also run every `TICK`). */
+  /** Closes the cards off screen for their time to live (also run every `TICK`). */
   sweep(now = this._now()) {
     const seen = this._windowShown();
     const idle = [];
@@ -318,7 +350,7 @@ class BrowserCards {
         continue;
       }
       if (child.idleSince === null) child.idleSince = now;
-      if (now - child.idleSince >= IDLE_TTL) idle.push(id);
+      if (now - child.idleSince >= (child.key === null ? IDLE_TTL : KEYED_IDLE_TTL)) idle.push(id);
     }
     for (const id of idle) {
       const child = this._pool.remove(id);
@@ -371,7 +403,10 @@ class BrowserCards {
       case 'setPageZoom': return this._setPageZoom(this._keyed(r.id), r.zoomPercent);
       case 'resetPageZoom': return this._setPageZoom(this._keyed(r.id), DEFAULT_ZOOM);
       case 'stop': return this._stop(r.id);
-      case 'discard': return this._retired.drop(r.cardKey);
+      case 'hardReload': return this._keyed(r.id) && this._step(r.id, r.op);
+      case 'edit': return this._requestEdit(this._keyed(r.id), r.action);
+      case 'openExternal': return this._sendOut(this._keyed(r.id), r.url);
+      case 'discard': return this._discard(r.cardKey);
       default: return undefined;
     }
   }
@@ -418,6 +453,8 @@ class BrowserCards {
         still: null,
         // A cover waiting to hide the view: { gen, timer }, gen 0 before its still is sent.
         freeze: null,
+        // The load that failed and has no page after it yet: { url, code, description, told }.
+        failed: null,
       };
       this._wire(child);
       this._applyPageZoom(child);
@@ -436,7 +473,9 @@ class BrowserCards {
     if (key !== null) this._retired.drop(key);
     if (evicted) this._closeShown(evicted[1], 'evicted');
     this._applyVisibility(child);
-    this._load(child, href);
+    const history = kept ? restorable(kept.history, href, this._pin()) : null;
+    if (history) this._restore(child, href, history);
+    else this._load(child, href);
     this._announce(child);
     this._ensureSweep();
     return undefined;
@@ -544,26 +583,51 @@ class BrowserCards {
     if (!child) return;
     const wc = child.wc;
     const history = wc.navigationHistory;
-    if (op === 'reload') {
+    if (op === 'reload' || op === 'hardReload') {
       const wasCrashed = child.crashed;
       child.crashed = false;
       child.unresponsive = false;
-      if (wasCrashed) {
-        child.loading = true;
-        if (typeof wc.getURL === 'function' && (!wc.getURL() || wc.getURL() === 'about:blank') && child.url) {
-          this._load(child, child.url);
-        } else {
-          wc.reload();
-        }
-        this._announce(child);
-      } else {
-        wc.reload();
-      }
+      if (wasCrashed) child.loading = true;
+      const lost = this._uncommitted(child, wasCrashed);
+      if (lost) this._load(child, lost);
+      else if (op === 'hardReload') wc.reloadIgnoringCache();
+      else wc.reload();
+      if (wasCrashed) this._announce(child);
       return;
     }
     if (child.crashed) return;
     if (op === 'goBack') (history && history.goBack ? history.goBack() : wc.goBack());
     else (history && history.goForward ? history.goForward() : wc.goForward());
+  }
+
+  /** The address a reload must load anew because the engine holds no entry for it, or ''. */
+  _uncommitted(child, wasCrashed) {
+    const at = typeof child.wc.getURL === 'function' ? child.wc.getURL() : null;
+    if (child.failed) return at === child.failed.url ? '' : allowedHref(child.failed.url, this._pin());
+    return wasCrashed && (at === '' || at === 'about:blank') ? child.url : '';
+  }
+
+  /** The user closed the card `key` names: nothing of it is kept, and no view of it stays. */
+  _discard(key) {
+    this._retired.drop(key);
+    for (const [id, child] of this._pool.entries()) if (child.key === key) this._close(id);
+  }
+
+  /** Opens a link of the card in the system browser, if the card itself might open it. */
+  _sendOut(child, raw) {
+    if (!child) return;
+    const { url, code } = guard.parse(raw, this._pin());
+    if (code) {
+      this._blocked(child, raw, code);
+      return;
+    }
+    // Never logged with the failure: an address can carry private parts.
+    const failed = () => this._log('browser: could not open a link externally');
+    try {
+      Promise.resolve(this._openExternal?.(url.href)).catch(failed);
+    } catch (e) {
+      failed();
+    }
   }
 
   _close(id) {
@@ -590,15 +654,21 @@ class BrowserCards {
    * time off screen. The view is touched only when that changes; the shown
    * state is recorded only once applied, so a failure is tried again. A cover
    * alone hides later, once the slot has its still (`_freeze`); every other
-   * reason hides now. Answers the change applied, or null.
+   * reason hides now. A failed load hides like that too, but the card is still
+   * wanted, so it does not idle. Answers the change applied, or null.
    */
   _applyVisibility(child) {
     const want = asked(child);
     if (want) child.idleSince = null;
     else if (child.idleSince === null) child.idleSince = this._now();
-    if (want && !this._suppressed && !child.covered) return this._show(child);
+    if (want && !this._suppressed && !child.covered && !child.failed) {
+      const change = this._show(child);
+      this._finishEdit(child);
+      return change;
+    }
+    if (!want || this._suppressed) this._dropEdit(child);
     if (!want) this._cancelFreeze(child);
-    else if (child.shown === true && !this._suppressed && !child.crashed) {
+    else if (child.shown === true && !this._suppressed && !child.crashed && !child.failed) {
       if (!child.freeze) {
         this._freeze(child);
         return null;
@@ -712,6 +782,7 @@ class BrowserCards {
   /** The page the card showed is going or gone: nothing read from it is used any more. */
   _pageGone(child) {
     child.page += 1;
+    this._dropEdit(child);
     if (child.key === null) return;
     child.still = null;
     this._cancelFreeze(child);
@@ -720,6 +791,64 @@ class BrowserCards {
       this._tellSlot(child, 'snapshot-cleared');
     }
     if (child.covered) this._hideCovered(child);
+  }
+
+  // --- failed loads ----------------------------------------------------------
+
+  /** The slot explains the failure in place of the engine's error page, which is never shown. */
+  _loadFailed(child, code, description, url) {
+    child.failed = {
+      // Whole or not at all: Retry and Open Externally use it.
+      url: typeof url === 'string' && url.length <= guard.MAX_URL ? url : '',
+      code: Number.isInteger(code) ? code : 0,
+      description: plainText(description, MAX_DESCRIPTION),
+      told: false,
+    };
+    child.loading = false;
+    this._refresh(child);
+    this._tellFailure(child);
+    const focused = child.shown === true && this._holdsFocus(child);
+    if (this._applyVisibility(child) === false) this._refocus(focused);
+  }
+
+  _tellFailure(child) {
+    const { url, code, description } = child.failed;
+    child.failed.told = true;
+    this._say({ id: child.id, event: 'load-failed', url, code, description });
+  }
+
+  // --- editing from the dashboard's menu ---------------------------------------
+
+  /**
+   * Gives the card the keyboard, then copies, cuts or pastes in it. The menu
+   * that asks covers the card, so the edit waits for that cover to end; it is
+   * dropped when the page goes, the card hides for another reason, another
+   * card takes over, or `EDIT_WAIT` passes.
+   */
+  _requestEdit(child, action) {
+    this._edit = null;
+    if (!child || child.crashed || child.failed || this._suppressed || !asked(child)) return;
+    this._edit = { child, action, at: this._now() };
+    if (!child.covered) this._finishEdit(child);
+  }
+
+  _finishEdit(child) {
+    const edit = this._edit;
+    if (!edit || edit.child !== child) return;
+    this._edit = null;
+    if (child.shown !== true || this._now() - edit.at > EDIT_WAIT) return;
+    // Focusing a page also raises its window on some platforms.
+    if (!this._wasFocused()) return;
+    try {
+      child.wc.focus();
+      if (edit.action !== 'focus') child.wc[edit.action]();
+    } catch (e) {
+      this._log(`browser: ${edit.action} failed: ${e && e.message}`);
+    }
+  }
+
+  _dropEdit(child) {
+    if (this._edit && this._edit.child === child) this._edit = null;
   }
 
   // --- the card's page -----------------------------------------------------
@@ -734,7 +863,12 @@ class BrowserCards {
       allowed: focusedLive,
     });
     this._onTraceInput?.(wc, focusedLive);
-    if (child.key !== null) this._wireZoom(child, focusedLive);
+    if (child.key !== null) {
+      this._wireZoom(child, focusedLive);
+      this._wireKeys(child, focusedLive);
+      this._wireMenu(child);
+    }
+    this._wireFocus(child);
     if (this._attachLeaveGuard) {
       try { this._attachLeaveGuard(wc); } catch (e) { this._log(`browser: leave guard failed: ${e && e.message}`); }
     }
@@ -794,6 +928,10 @@ class BrowserCards {
       if (!live() || child.crashed) return;
       child.loading = value;
       this._refresh(child);
+      if (!child.failed) return;
+      // A retry the user stopped ends with no failure of its own: tell the last one again.
+      if (value) child.failed.told = false;
+      else if (!child.failed.told) this._tellFailure(child);
     };
     wc.on('did-start-loading', loading(true));
     wc.on('did-stop-loading', loading(false));
@@ -808,15 +946,23 @@ class BrowserCards {
       this._pageGone(child);
       this._applyPageZoom(child);
       this._refresh(child);
+      if (!child.failed) return;
+      child.failed = null;
+      this._applyVisibility(child);
     });
     wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
-      if (isMainFrame !== false && live() && !child.crashed) this._refresh(child);
+      if (isMainFrame === false || !live() || child.crashed) return;
+      // The same document at another address may show something else entirely.
+      // Its origin, and so the guard's verdict, cannot have changed.
+      this._pageGone(child);
+      this._refresh(child);
     });
-    wc.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
+    wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       if (isMainFrame === false || code === -3 || !live() || child.crashed) return;
       // The engine's error page replaced the document without a did-navigate.
       this._pageGone(child);
-      this._refresh(child);
+      if (child.key === null) this._refresh(child);
+      else this._loadFailed(child, code, description, url);
     });
     wc.on('page-title-updated', (_event, title) => {
       if (!live() || child.crashed) return;
@@ -848,6 +994,66 @@ class BrowserCards {
     wc.on('zoom-changed', (_event, direction) => {
       const step = reachable() ? wheel.changed(direction) : null;
       if (step) this._stepPageZoom(child, step);
+    });
+  }
+
+  /** Ctrl/Cmd+L, Back and Forward; a held key acts once. */
+  _wireKeys(child, focused) {
+    child.wc.on('before-input-event', (event, input) => {
+      const key = browserKey(input, this._platform);
+      if (!key || !focused()) return;
+      event.preventDefault();
+      if (input.isAutoRepeat) return;
+      if (key !== 'address') {
+        this._step(child.id, key);
+        return;
+      }
+      this._edit = null;
+      // The dashboard's page can only focus its field once it has the keyboard.
+      this._refocus(true);
+      this._say({ id: child.id, event: 'focus-address' });
+    });
+  }
+
+  /** A right click: the dashboard draws the menu, from what it could not know itself. */
+  _wireMenu(child) {
+    child.wc.on('context-menu', (_event, params) => {
+      if (!params || !this._live(child) || child.crashed || child.shown !== true || child.covered) return;
+      const pin = this._pin();
+      const zoom = this._dashboardZoom();
+      const at = (value, extent) => (Number.isFinite(value) ? Math.min(Math.max(value / zoom, 0), extent) : 0);
+      this._refreshHistory(child);
+      this._say({
+        id: child.id,
+        event: 'context-menu',
+        // From the card's top-left, in the dashboard page's CSS pixels.
+        x: at(params.x, child.bounds.w),
+        y: at(params.y, child.bounds.h),
+        linkUrl: allowedHref(params.linkURL, pin),
+        pageUrl: allowedHref(params.pageURL, pin),
+        selectionText: plainText(params.selectionText, MAX_SELECTION),
+        isEditable: params.isEditable === true,
+        canGoBack: child.back,
+        canGoForward: child.forward,
+      });
+    });
+  }
+
+  /**
+   * Tells when the user goes into the card, which the dashboard page cannot
+   * see: by focus, and by a click in a card that already has it.
+   */
+  _wireFocus(child) {
+    const wc = child.wc;
+    const entered = () => {
+      if (!this._live(child) || child.crashed || child.shown !== true) return;
+      if (this._edit && this._edit.child !== child) this._edit = null;
+      if (child.key !== null) this._say({ id: child.id, event: 'focus' });
+    };
+    wc.on('focus', entered);
+    if (child.key === null) return;
+    wc.on('before-mouse-event', (_event, input) => {
+      if (input && input.type === 'mouseDown' && wc.isFocused()) entered();
     });
   }
 
@@ -891,19 +1097,50 @@ class BrowserCards {
     }
   }
 
+  /**
+   * Loads a new view from the history its card kept, instead of `href`, the
+   * active entry of it. A load that then fails reports itself like any other;
+   * only a history the engine refused before it began to load anything falls
+   * back to `href`.
+   */
+  _restore(child, href, history) {
+    const { page } = child;
+    const refused = () => {
+      if (!this._live(child) || child.page !== page) return;
+      // The message is not logged: it may quote the entry.
+      this._log('browser: a card history could not be restored');
+      const { url, code } = guard.parse(href, this._pin());
+      if (url) this._load(child, url.href);
+      else this._blocked(child, href, code);
+    };
+    try {
+      Promise.resolve(child.wc.navigationHistory.restore(history)).catch(refused);
+    } catch (e) {
+      refused();
+    }
+  }
+
   /** Reads the engine's own URL and history flags, then reports them. */
   _refresh(child) {
+    try {
+      const url = child.wc.getURL();
+      if (typeof url === 'string' && url) child.url = guard.clip(url, guard.MAX_URL);
+    } catch (e) {
+      this._log(`browser: state read failed: ${e && e.message}`);
+    }
+    this._refreshHistory(child);
+    this._announce(child);
+  }
+
+  _refreshHistory(child) {
     const wc = child.wc;
     try {
-      const url = wc.getURL();
-      if (typeof url === 'string' && url) child.url = guard.clip(url, guard.MAX_URL);
       const history = wc.navigationHistory;
       child.back = !!(history && history.canGoBack ? history.canGoBack() : wc.canGoBack && wc.canGoBack());
       child.forward = !!(history && history.canGoForward ? history.canGoForward() : wc.canGoForward && wc.canGoForward());
     } catch (e) {
-      this._log(`browser: state read failed: ${e && e.message}`);
+      this._log(`browser: history read failed: ${e && e.message}`);
     }
-    this._announce(child);
   }
 
   _announce(child) {
@@ -921,15 +1158,20 @@ class BrowserCards {
 
   /**
    * Closes the card and tells its card; giving input back is the caller's. A
-   * keyed card retired by the shell keeps its zoom for the next open; one the
-   * user closed keeps nothing.
+   * keyed card retired by the shell keeps its zoom and history for the next
+   * open; one the user closed keeps nothing.
    */
   _retire(child, reason) {
+    this._dropEdit(child);
     this._cancelFreeze(child);
     child.still = null;
     if (child.key !== null) {
       if (reason === 'closed') this._retired.drop(child.key);
-      else this._retired.put(child.key, { id: child.id, zoomPercent: child.zoomPercent });
+      else {
+        this._retired.put(child.key, {
+          id: child.id, zoomPercent: child.zoomPercent, history: readHistory(child.wc, this._pin()),
+        });
+      }
     }
     this._destroy(child);
     this._say({ id: child.id, event: 'closed', reason });
@@ -987,15 +1229,18 @@ class BrowserCards {
   }
 
   _place(bounds) {
-    let zoom = this._zoom;
-    if (zoom === null) {
-      try {
-        zoom = this._dashboard && this._dashboard.getZoomFactor ? this._dashboard.getZoomFactor() : 1;
-      } catch (e) {
-        zoom = 1;
-      }
+    return place(bounds, this._dashboardZoom(), this._offset());
+  }
+
+  /** The dashboard's zoom factor of now; 1 when it cannot be read. */
+  _dashboardZoom() {
+    if (this._zoom !== null) return this._zoom;
+    try {
+      const zoom = this._dashboard && this._dashboard.getZoomFactor ? this._dashboard.getZoomFactor() : 1;
+      return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+    } catch (e) {
+      return 1;
     }
-    return place(bounds, zoom, this._offset());
   }
 
   /** Where the dashboard view starts in the window, in DIP. */
@@ -1039,7 +1284,6 @@ class BrowserCards {
   }
 
   /** Gives input back to the dashboard webContents, never focusing the window. */
-
   _refocus(focused) {
     if (!focused || this._gone()) return;
     try {
@@ -1102,6 +1346,7 @@ module.exports = {
   BrowserCards,
   PARTITION,
   IDLE_TTL,
+  KEYED_IDLE_TTL,
   TICK,
   BATCH,
   MAX_TITLE,

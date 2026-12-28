@@ -51,12 +51,20 @@ class FakeWC extends EventEmitter {
     this.zoomMode = 'default';
     this.zoomLevel = 0;
     this.captures = [];
+    this.entries = [];
+    this.activeIndex = -1;
     this.navigationHistory = {
+      getAllEntries: () => this.entries, getActiveIndex: () => this.activeIndex,
+      restore: (history) => { this.ops.push(['restore', history]); return Promise.resolve(); },
       canGoBack: () => this.back, canGoForward: () => this.forward,
       goBack: () => this.ops.push(['goBack']), goForward: () => this.ops.push(['goForward']),
     };
   }
   isFocused() { return this.focused; }
+  focus() { this.ops.push(['focus']); this.focused = true; this.emit('focus'); }
+  copy() { this.ops.push(['copy']); }
+  cut() { this.ops.push(['cut']); }
+  paste() { this.ops.push(['paste']); }
   setZoomMode(mode) { this.ops.push(['zoomMode', mode]); this.zoomMode = mode; }
   getZoomMode() { return this.zoomMode; }
   setZoomLevel(level) { this.ops.push(['zoomLevel', level]); this.zoomLevel = level; }
@@ -69,6 +77,7 @@ class FakeWC extends EventEmitter {
   loadURL(url) { this.ops.push(['load', url]); this.url = url; return Promise.reject(new Error('ERR_ABORTED')); }
   getURL() { return this.url; }
   reload() { this.ops.push(['reload']); }
+  reloadIgnoringCache() { this.ops.push(['reloadIgnoringCache']); }
   close() { this.ops.push(['close']); this.destroyed = true; }
   isDestroyed() { return this.destroyed; }
   setWindowOpenHandler(fn) { this.openHandler = fn; }

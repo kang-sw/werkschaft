@@ -217,6 +217,7 @@ const PAGE_CHANGES = {
   'the start of a navigation': (t, wc) => mainNavigation(wc),
   'the start of a navigation (positional arguments)': (t, wc) => wc.emit('did-start-navigation', {}, 'https://example.org/', false, true),
   'a committed navigation': (t, wc) => wc.emit('did-navigate', {}, 'https://example.org/'),
+  'a move within the document': (t, wc) => wc.emit('did-navigate-in-page', {}, 'https://example.com/#part', true),
   'a failed load': (t, wc) => wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://example.org/', true),
   'a lost renderer': (t, wc) => wc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 }),
 };
@@ -236,6 +237,11 @@ for (const [name, change] of Object.entries(PAGE_CHANGES)) {
     assert.ok(cleared[0].gen > gen);
     assert.equal(v.visible, false);
     cover(t, 'a', false);
+    if (name === 'a failed load') {
+      assert.equal(v.visible, false, 'the error page of the engine is never shown');
+      v.webContents.emit('did-navigate', {}, 'https://example.org/');
+    }
+    assert.equal(v.visible, true);
     traced(t);
     cover(t, 'a');
     // A lost renderer has no page to read, so its cover may already be over.
@@ -273,7 +279,7 @@ test('moves that keep the page keep its still', async () => {
   const wc = v.webContents;
   mainNavigation(wc, true);
   wc.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
-  wc.emit('did-navigate-in-page', {}, 'https://example.com/#part', true);
+  wc.emit('did-navigate-in-page', {}, 'https://example.com/#part', false);
   wc.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://example.com/', true);
   wc.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://example.org/', false);
   assert.deepEqual(t.take().filter((s) => s.event !== 'state'), []);

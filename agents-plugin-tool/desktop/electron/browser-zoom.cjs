@@ -32,6 +32,12 @@ function commandOnly(platform, control, meta) {
   return platform === 'darwin' ? !!meta && !control : !!control && !meta;
 }
 
+/** Whether a key types `char`; its position only counts when an input method hides the character. */
+function typed(input, char, code) {
+  const key = typeof input.key === 'string' ? input.key.toLowerCase() : '';
+  return /^[\x20-\x7e]$/.test(key) ? key === char : input.code === code;
+}
+
 /**
  * The zoom step a `before-input-event` key asks for, or null. The typed
  * character decides; the key's position only counts when an input method hides
@@ -111,9 +117,9 @@ class WheelZoom {
 }
 
 /**
- * What cards closed for idleness or eviction keep, by their stable card key,
- * least recently retired first. Memory only; the user closing a card or the
- * dashboard page going drops it.
+ * What cards closed for idleness or eviction keep (zoom and page history), by
+ * their stable card key, least recently used first. Memory only; the user
+ * closing a card or the dashboard page going drops it.
  */
 class RetiredCards {
   constructor(limit = MAX_RETIRED) {
@@ -123,7 +129,12 @@ class RetiredCards {
 
   get size() { return this._cards.size; }
 
-  get(key) { return this._cards.get(key); }
+  /** Reading a card counts as using it. */
+  get(key) {
+    const state = this._cards.get(key);
+    if (state) this.put(key, state);
+    return state;
+  }
 
   /** `state.id` is the retired view's id, for a close that crossed the retirement. */
   put(key, state) {
@@ -142,5 +153,6 @@ class RetiredCards {
 }
 
 module.exports = {
-  DEFAULT_ZOOM, WHEEL_DEDUPE, PRECISE_NOTCH, MAX_RETIRED, zoomLevel, stepZoom, keyStep, WheelZoom, RetiredCards,
+  DEFAULT_ZOOM, WHEEL_DEDUPE, PRECISE_NOTCH, MAX_RETIRED, zoomLevel, stepZoom, commandOnly, typed, keyStep, WheelZoom,
+  RetiredCards,
 };
