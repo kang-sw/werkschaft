@@ -1736,6 +1736,44 @@ test('a daemon back on the same origin keeps the document and drops the overlay'
   assert.equal(s.mode(), 'reloading', 'the next loss is covered again');
 });
 
+test('same-origin committed 5xx navigations reload after the daemon returns, while non-errors clear the flag', async ctx => {
+  for (const httpResponseCode of [500, 503]) {
+    const s = await lostDaemon(ctx);
+    s.contents.emit('did-navigate', {}, PIN + '/', httpResponseCode);
+    assert.equal(s.host.lastNavHttpError, true, `${httpResponseCode} records a navigation error`);
+    assert.equal(s.host.loadFailed, false, `${httpResponseCode} leaves loadFailed clear`);
+    await s.ready({ url: PIN + '/', origin: PIN });
+    assert.equal(s.documentChanges().length, 1, `${httpResponseCode} reloads the committed error page`);
+  }
+
+  for (const httpResponseCode of [200, -1]) {
+    const s = await lostDaemon(ctx);
+    s.contents.emit('did-navigate', {}, PIN + '/', 503);
+    assert.equal(s.host.lastNavHttpError, true, '503 seeds a stale navigation error');
+    s.contents.emit('did-navigate', {}, PIN + '/', httpResponseCode);
+    assert.equal(s.host.lastNavHttpError, false, `${httpResponseCode} clears a navigation error`);
+    assert.equal(s.host.loadFailed, false, `${httpResponseCode} leaves loadFailed clear`);
+    await s.ready({ url: PIN + '/', origin: PIN });
+    assert.deepEqual(s.documentChanges(), [], `${httpResponseCode} keeps the committed document`);
+  }
+});
+
+test('a committed 5xx does not make the dashboard unhealthy or disable normal reload', async ctx => {
+  const overlay = await startApp(ctx, { reloadProbe: true });
+  overlay.contents.emit('did-navigate', {}, PIN + '/', 503);
+  assert.equal(overlay.hooks.state.main.lastNavHttpError, true);
+  assert.equal(overlay.hooks.state.main.loadFailed, false);
+  overlay.runtime.emit('lost', 'health');
+  assert.equal(overlay.hooks.state.main.overlay.isVisible(), true, 'startReload still owns the reconnect');
+
+  const shortcut = await startApp(ctx);
+  shortcut.contents.emit('did-navigate', {}, PIN + '/', 503);
+  shortcut.answerDrafts(async () => true);
+  shortcut.hooks.menuAction(MENU.RELOAD, shortcut.main);
+  await tick();
+  assert.deepEqual(shortcut.main.reloads, ['normal'], 'normal reload shortcut remains available');
+});
+
 test('a renderer that died under the overlay is reloaded once the daemon is back', async ctx => {
   const s = await lostDaemon(ctx);
   crashWindow(s.main);
