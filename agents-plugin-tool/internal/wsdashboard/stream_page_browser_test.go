@@ -307,7 +307,7 @@ function swap() {}
 function tlHold() {}
 function syncBadge() {}
 function banner(text) { log.push("banner:" + text); }
-var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], voiceInput = false, pendingDelivery = false;
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], stagedActions = [], voiceInput = false, pendingDelivery = false;
 function outboxUnsent() { return pendingDelivery; }
 function boardAnswers() { return false; }
 function topicNotes() { return []; }
@@ -446,7 +446,7 @@ function boardInputFull(html) { return { html: html }; }
 function boardInputPatch(base, ev) { return base ? { html: ev.hash } : null; }
 function entryInputFull(html) { return { html: html }; }
 function entryInputPatch(base, ev) { return base ? { html: ev.hash } : null; }
-var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], pendingDelivery = false;
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], stagedActions = [], pendingDelivery = false;
 function outboxUnsent() { return pendingDelivery; }
 function boardAnswers() { return false; }
 function topicNotes() { return []; }
@@ -589,7 +589,7 @@ function tlHold() {}
 function syncBadge() {}
 function modeChanged(m) { log.push("mode:" + m); }
 function banner(text) { log.push("banner:" + text); }
-var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], pendingDelivery = false;
+var ctext = { value: "" }, cmdSel = null, imgs = [], closeRequests = [], stagedActions = [], pendingDelivery = false;
 function outboxUnsent() { return pendingDelivery; }
 function boardAnswers() { return false; }
 function topicNotes() { return []; }

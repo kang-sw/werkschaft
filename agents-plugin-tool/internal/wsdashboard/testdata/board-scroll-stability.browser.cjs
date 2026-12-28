@@ -72,6 +72,7 @@ function bootstrap() {
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var resume = function () {}, bandBoard = function () {};
     // History residency is outside this board ownership fixture.
+    var rollingHosts = new Map();
     function trackRolling() {} function rollingSweep() {}
     function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; }, fillLater = function () {};
