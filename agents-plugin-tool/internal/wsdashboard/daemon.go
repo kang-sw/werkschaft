@@ -486,8 +486,6 @@ type Daemon struct {
 	companionSMMemory              companionStateMachineMemoryStore
 	smMemoryNow                    func() time.Time
 	sceneryPacks                   SceneryPackStore
-	sceneryPlaces                  *placeManager // nil when the place cache could not be opened
-	sceneryPlaceReads              placeReads
 	companionStudio                companionStudioState
 	companionStudioStopHook        atomic.Pointer[func(replyID string)]
 	companionStudioGuardedStopHook atomic.Pointer[func(string, func(func()))]

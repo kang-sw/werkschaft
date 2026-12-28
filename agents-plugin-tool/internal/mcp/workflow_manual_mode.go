@@ -25,8 +25,8 @@ func (s *Server) vanillaManual() bool {
 
 // vanillaManualParts is the ordered alternate include list for the lead
 // workflow manual in vanilla mode. Shared parts (user-preferences,
-// explanations, spawning-helpers, tier-table, alerts-and-peers, and the
-// native spawn binding last) keep their shipped text; vanilla-only parts
+// explanations, spawning-helpers, tier-table, guide-lookups, alerts-and-peers,
+// and the native spawn binding last) keep their shipped text; vanilla-only parts
 // replace the wsflow-only sections, and vanilla-delegation is included
 // only when workflow.prefer_subagent resolves on.
 func vanillaManualParts(preferSubagent bool) []string {
@@ -43,6 +43,7 @@ func vanillaManualParts(preferSubagent bool) []string {
 	return append(parts,
 		"vanilla-helpers",
 		"tier-table",
+		"guide-lookups",
 		"notes-and-agenda",
 		"vanilla-notes",
 		"alerts-and-peers",

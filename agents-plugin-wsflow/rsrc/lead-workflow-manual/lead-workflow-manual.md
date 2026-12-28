@@ -9,6 +9,7 @@ includes:
   - wsflow-tiers
   - tier-table
   - wsflow-lookups-and-artifacts
+  - guide-lookups
   - notes-and-agenda
   - alerts-and-peers
   - wsflow-git-and-worktree
