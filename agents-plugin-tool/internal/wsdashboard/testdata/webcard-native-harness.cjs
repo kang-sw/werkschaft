@@ -139,6 +139,7 @@ function frame({ bridge = true, wsCards = {}, topVisible, v2 = false } = {}) {
     place(win, id, box, ...args) { calls.push(['place', id, plain(box), ...args]); },
     navigate(win, id, url) { calls.push(['navigate', id, url]); }, goBack(win, id) { calls.push(['back', id]); },
     goForward(win, id) { calls.push(['forward', id]); }, reload(win, id) { calls.push(['reload', id]); },
+    discard(key) { calls.push(['discard', key]); },
     close(win, id) { calls.push(['close', id]); }, release() { calls.push(['release']); },
   };
   const document = {

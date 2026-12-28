@@ -10,3 +10,35 @@
 .wc-native .ibtn:disabled { opacity: .3; cursor: default; background: transparent; }
 .wc-native-slot { flex: 1 1 0; min-height: 0; width: 100%; background: var(--wb-card); }
 .wc-native-slot[hidden] { display: none; }
+.wc-native-slot:has(> .wc-snapshot) { position: relative; overflow: clip; }
+.wc-snapshot { position: absolute; display: block; max-width: none; max-height: none; pointer-events: none; user-select: none; }
+
+/* Keep zoom feedback and the stepper in the address row. A live native
+   surface would obscure them over the body, and covering it to zoom would
+   hide the result until the controls were dismissed. */
+.wc-bar:has(> .wc-zoom) { position: relative; container: wc-bar / inline-size; }
+.wc-zoom { display: flex; flex: none; align-items: center; gap: 6px; }
+.wc-zoom [hidden] { display: none; }
+.wc-zoom button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.wc-zoom button:disabled { opacity: .3; cursor: default; background: transparent; }
+.wc-more { font: 700 18px/1 var(--wb-sans); }
+.wc-more[aria-expanded="true"] { color: var(--wb-primary); background: var(--wb-muted); }
+.wc-bar .wc-url:has(+ .wc-zoom .wc-zoom-chip:not([hidden])) { padding-inline-end: 54px; }
+.wc-zoom-chip, .wc-zoom-value, .wc-zoom-badge { font: 700 11.5px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wc-zoom-chip { width: 46px; height: 20px; border: 0; padding: 0; margin-inline-start: -56px; border-radius: 999px; cursor: pointer; color: var(--wb-primary); background: var(--wb-card); }
+.wc-zoom-chip:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
+.wc-bar:has(.wc-zoom-badge:not([hidden])) .wc-mode { visibility: hidden; }
+.wc-zoom-badge { position: absolute; inset-inline-start: 8px; top: 50%; transform: translateY(-50%); padding: 5px 10px; border-radius: 999px; color: var(--wb-primary-fg); background: var(--wb-primary); box-shadow: var(--wb-shadow); pointer-events: none; }
+.wc-overflow { position: absolute; inset-inline-end: 36px; top: 50%; transform: translateY(-50%); z-index: 1; max-width: calc(100% - 40px); overflow: auto; scrollbar-width: thin; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
+.wc-zoom-stepper { display: flex; align-items: center; gap: 2px; width: max-content; padding: 3px; }
+.wc-zoom-stepper .ibtn { font: 16px/1 var(--wb-sans); }
+.wc-zoom-value { min-width: 38px; text-align: center; }
+.wc-zoom-reset { height: 22px; border: 0; border-radius: 6px; padding: 0 7px; cursor: pointer; font: 600 12px/1 var(--wb-sans); color: var(--wb-fg); background: var(--wb-muted); }
+.wc-zoom-reset:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted)); }
+@container wc-bar (max-width: 360px) {
+  .wc-mode { display: none; }
+}
+@container wc-bar (max-width: 180px) {
+  .wc-native { flex-shrink: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .wc-bar .wc-url { flex-basis: 16px; }
+}

@@ -85,6 +85,9 @@
       for (var i = 0; i < records.length; i++) {
         var rec = records[i], el = rec.target;
         if (rec.type === "childList") {
+          // A decoded still is absolutely positioned inside the slot. Its
+          // insertion/removal cannot move any anchor or introduce a layer.
+          if (el.matches(".wc-native-slot")) continue;
           if (targets.has(el)) dirty = true;
           if (Array.prototype.some.call(rec.addedNodes, containsLayer) ||
               Array.prototype.some.call(rec.removedNodes, containsLayer) || el.matches(".wstoasts")) {
@@ -165,6 +168,9 @@
   // to this window, then keeps what lies inside view ({w, h}). It returns
   // the box in whole px, or null when nothing of it is left.
   function translate(chain, box, view) {
+    return project(chain, box, view).bounds;
+  }
+  function project(chain, box, view) {
     var x = box.x, y = box.y, w = box.w, h = box.h;
     for (var i = 0; i < chain.length; i++) {
       var c = chain[i];
@@ -175,7 +181,14 @@
     }
     var l = Math.max(0, x), t = Math.max(0, y), r = Math.min(view.w, x + w), b = Math.min(view.h, y + h);
     l = Math.round(l); t = Math.round(t); r = Math.round(r); b = Math.round(b);
-    return r - l >= 1 && b - t >= 1 ? { x: l, y: t, w: r - l, h: b - t } : null;
+    if (!(r > l && b > t)) return { bounds: null };
+    // Undo the iframe offsets and scales for the image in the owner
+    // document. Window clipping can trim an already clipped slot again.
+    return {
+      bounds: { x: l, y: t, w: r - l, h: b - t },
+      local: { x: box.x + (l - x) * box.w / w, y: box.y + (t - y) * box.h / h,
+        w: (r - l) * box.w / w, h: (b - t) * box.h / h }
+    };
   }
   // chainOf measures the frame elements from win up to this window, or
   // returns null when one of them is not on screen (an iframe the shell has
@@ -201,9 +214,11 @@
     if (!e.box || frame(e.win).hidden || !shown() || (!e.cardKey && modal())) return null;
     var chain;
     try { chain = chainOf(e.win); } catch (x) { return null; }
-    var r = chain && translate(chain, e.box, { w: window.innerWidth, h: window.innerHeight });
+    var placement = chain && project(chain, e.box, { w: window.innerWidth, h: window.innerHeight });
+    var r = placement && placement.bounds;
     if (!r || (!e.cardKey && floated(r, chain.outer))) return null;
-    return { bounds: r, covered: !!e.cardKey && (e.covered || covers(layers, r, chain.outer)) };
+    placement.covered = !!e.cardKey && (e.covered || covers(layers, r, chain.outer));
+    return placement;
   }
   function key(r) { return r ? r.x + "," + r.y + "," + r.w + "," + r.h : ""; }
 
@@ -215,6 +230,7 @@
     var r = placement && placement.bounds, k = key(r), was = e.sent;
     var covered = !!(placement && placement.covered);
     e.sent = k;
+    if (e.cardKey && e.placed) e.placed(placement && placement.local);
     if (e.pending) {
       e.pending = false;
       e.sentCover = covered;
@@ -293,6 +309,10 @@
     window.removeEventListener("pagehide", leave);
   }
   function entry(win, id) { return entries.get("f" + frame(win).n + "-" + id) || null; }
+  function keyed(win, id) {
+    var e = entry(win, id);
+    return e && e.cardKey && !e.pending && v2() && bridge() ? e : null;
+  }
   function shut(e) {
     if (e.gone) return;
     e.gone = true;
@@ -313,11 +333,11 @@
     v2: v2,
     // Accept the intent now. The top document reads the iframe chain in
     // its own phase, so a failed bridge send is reported through cb.
-    open: function (win, id, url, box, cb, cardKey, covered) {
+    open: function (win, id, url, box, cb, cardKey, covered, placed) {
       if (!bridge()) return false;
       var gid = "f" + frame(win).n + "-" + id;
       var e = { gid: gid, win: win, id: id, cb: cb, box: box || null, sent: "", gone: false,
-        url: url, pending: true, cardKey: cardKey && v2() ? cardKey : null, covered: !!covered };
+        url: url, pending: true, cardKey: cardKey && v2() ? cardKey : null, covered: !!covered, placed: placed };
       entries.set(gid, e);
       listen();
       reapply();
@@ -338,6 +358,21 @@
     goBack: function (win, id) { var e = entry(win, id); if (e && bridge()) bridge().goBack(e.gid); },
     goForward: function (win, id) { var e = entry(win, id); if (e && bridge()) bridge().goForward(e.gid); },
     reload: function (win, id) { var e = entry(win, id); if (e && bridge()) bridge().reload(e.gid); },
+    snapshotReady: function (win, id, gen) {
+      var e = keyed(win, id);
+      if (e && e.sent) bridge().snapshotReady(e.gid, gen);
+    },
+    setPageZoom: function (win, id, percent) {
+      var e = keyed(win, id);
+      if (e) bridge().setPageZoom(e.gid, percent);
+    },
+    resetPageZoom: function (win, id) {
+      var e = keyed(win, id);
+      if (e) bridge().resetPageZoom(e.gid);
+    },
+    discard: function (cardKey) {
+      if (cardKey && v2() && bridge()) bridge().discard(cardKey);
+    },
     close: function (win, id) { var e = entry(win, id); if (e) shut(e); },
     // release closes every child of win: its page unloads, or the shell
     // drops the frame.

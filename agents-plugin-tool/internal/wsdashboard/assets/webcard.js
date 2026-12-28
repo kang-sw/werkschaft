@@ -195,7 +195,7 @@
     var w = card.w, here = w.cur && w.reg ? pageURL(w, w.cur) : card.data.url || card.data.path || "";
     var ext = !!(w.ext && w.ext.on);
     if (ext) here = w.ext.url || here;
-    if (doc.activeElement !== w.bar) w.bar.value = here;
+    if (!w.keepAddress && doc.activeElement !== w.bar) w.bar.value = here;
     w.frame.title = here;
     if (w.pick) {
       var off = wsT("js.web.unavailable");
@@ -229,6 +229,7 @@
   function register(card, t, again) {
     var w = card.w;
     if (!isActive(card)) return;
+    w.keepAddress = false;
     var turn = ++w.turn, want = t || card.data;
     if (card._global && (!want || !want.url)) {
       fail(card, wsT("js.web.failed", wsT("js.pins.launch.web.url_only")));
@@ -245,7 +246,7 @@
       paint(card);
       return;
     }
-    if (w.ext && w.ext.on) { w.ext.stop(); paint(card); }
+    if (w.ext && w.ext.on) { w.ext.stop(false); paint(card); }
     note(card, "");
     var payload = card._global ? { url: want.url } : (want.url ? { url: want.url } : { path: want.path });
     postFor(card, "web", payload, function (ok, v) {
@@ -443,10 +444,16 @@
     [bar, w.note, w.frame].forEach(function (n) { card.body.appendChild(n); });
     w.bar.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Enter") { e.preventDefault(); go(card); }
-      else if (e.key === "Escape") { e.preventDefault(); w.bar.blur(); paint(card); }
+      if (e.key === "Enter") { e.preventDefault(); w.keepAddress = false; go(card); }
+      else if (e.key === "Escape") { e.preventDefault(); w.keepAddress = false; w.bar.blur(); paint(card); }
     });
-    w.bar.addEventListener("blur", function () { paint(card); });
+    w.bar.addEventListener("blur", function (e) {
+      // Zoom moves focus off the input and repaints on every state reply.
+      // Leave an unfinished address and its selection intact across both.
+      var zoom = w.ext && w.ext.c && w.ext.c.zoom;
+      w.keepAddress = !!(zoom && zoom.ui.contains(e.relatedTarget) && w.bar.value !== w.ext.url);
+      paint(card);
+    });
     w.frame.addEventListener("load", function () { loaded(card); });
     // Pick and attach go to the composer: a page without one (or a global
     // panel surviving across session swaps) gets neither.
@@ -499,6 +506,7 @@
         note: function (text) { if (!w.dead) note(card, text); },
         saved: function (url) {
           if (w.dead || card.data.url === url) return;
+          w.keepAddress = false;
           card.data = { url: url };
           saveCard(card);
         },
@@ -509,19 +517,20 @@
     register(card);
   }
 
-  function stop(card) {
+  function stop(card, terminal) {
     var w = card.w;
     if (!w || w.dead) return;
     w.dead = true;
     w.turn++;
     w.want = w.ready = w.picking = w.armed = w.asked = false;
-    if (w.ext) w.ext.stop();
+    if (w.ext) w.ext.stop(terminal === true);
     w.frame.src = "about:blank";
   }
   cards.register(KIND, {
     base: BASE,
     open: build,
-    close: stop
+    close: function (card) { stop(card, true); },
+    dispose: stop
   });
 
   // --- the toolbar's web button and URL/path popover --------------------------------
@@ -632,11 +641,17 @@
     }
     return -1;
   }
+  // The gallery sets disposed both on panel removal and on pagehide.
+  // Capture unloading before its teardown runs, even for retired children
+  // whose geometry listeners have already stopped.
+  var unloading = false;
+  function globalPageHide(e) { if (!e.persisted) unloading = true; }
   function unmountGlobal(cardOrId) {
     var i = findGlobal(cardOrId);
     if (i < 0) return false;
     var card = globalCards.splice(i, 1)[0];
-    stop(card);
+    if (WN && !globalCards.length) window.removeEventListener("pagehide", globalPageHide, true);
+    stop(card, !unloading && card.disposed);
     if (card.body) card.body.textContent = "";
     return true;
   }
@@ -663,6 +678,7 @@
     if (card.id) unmountGlobal(card.id);
     card._global = true;
     card.data = { url: str(card.data && card.data.url).trim() };
+    if (WN && !globalCards.length) window.addEventListener("pagehide", globalPageHide, true);
     globalCards.push(card);
     build(card);
     return {
@@ -685,7 +701,7 @@
       sessionActive = false;
       closePop(false);
       if (ui.in) ui.in.value = "";
-      cards.list(KIND).forEach(stop);
+      cards.list(KIND).forEach(function (card) { stop(card, false); });
       hooks = {};
     },
     // mount adds the toolbar's web button. The page mounts the card

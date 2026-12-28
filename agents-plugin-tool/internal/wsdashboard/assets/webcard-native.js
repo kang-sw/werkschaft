@@ -120,11 +120,13 @@
   }
   // Inert pages and folded or clipped slots really are hidden. A temporary
   // cover keeps the clipped box, so it never starts the native idle timer.
-  function measure(el, keyed) {
+  function measure(el, keyed) { return placement(el, keyed, {}); }
+  function placement(el, keyed, p) {
     if (hiddenFrame || !shown() || el.closest("[inert]") || !el.getClientRects().length) return null;
     var vis = window.getComputedStyle(el).visibility;
     if (vis === "hidden" || vis === "collapse" || (!keyed && covered(el))) return null;
-    var box = clip(el.getBoundingClientRect(), clipsOf(el));
+    p.rect = el.getBoundingClientRect();
+    var box = clip(p.rect, clipsOf(el));
     return box && (keyed || !floated(box, el)) ? box : null;
   }
   function temporary(layers, el, box) {
@@ -136,11 +138,13 @@
     anchors: function () { return live.map(function (c) { return c.slot; }); },
     read: function (layers) {
       var placements = live.map(function (c) {
-        var box = measure(c.slot, !!c.cardKey);
-        return { card: c, box: box, covered: !!(c.cardKey && box && temporary(layers, c.slot, box)) };
+        var p = { card: c };
+        p.box = placement(c.slot, !!c.cardKey, p);
+        p.covered = !!(c.cardKey && p.box && temporary(layers, c.slot, p.box));
+        return p;
       });
       return function () {
-        placements.forEach(function (p) { p.card.place(p.box, p.covered); });
+        placements.forEach(function (p) { p.card.place(p.box, p.covered, p.rect); });
       };
     }
   };
@@ -161,6 +165,7 @@
   }
   function leave() {
     var t = top();
+    live.forEach(function (c) { c.suspend(); });
     live = [];
     unwire();
     if (t) t.release(window);
@@ -185,6 +190,91 @@
     revive();
   }
 
+  // The camera and covers share the main process's generation sequence.
+  // Decode away from the slot so a late or corrupt image cannot replace the
+  // last good one. Only a matching reveal/shown pair can retire that still.
+  function snapshots(c, t) {
+    var gen = 0, reveal = 0, timer = 0, picture = null, pending = null;
+    var rect = null, area = null, fitted = "";
+    function fit() {
+      if (!picture || !rect || !area) return;
+      // Percentages are relative to the slot, even during a scaled slide.
+      var w = rect.right - rect.left, h = rect.bottom - rect.top;
+      var css = "left:" + (area.x - rect.left) * 100 / w + "%;top:" + (area.y - rect.top) * 100 / h +
+        "%;width:" + area.w * 100 / w + "%;height:" + area.h * 100 / h + "%";
+      if (css !== fitted) picture.style.cssText = fitted = css;
+    }
+    function drop() {
+      if (!picture) return;
+      picture.remove();
+      picture.removeAttribute("src");
+      picture = null;
+      fitted = "";
+    }
+    function cancel() {
+      clearTimeout(timer);
+      timer = reveal = 0;
+      if (!pending) return;
+      window.wsLayoutScheduler.cancelOwner(c);
+      pending.removeAttribute("src");
+      pending = null;
+    }
+    function clear() { cancel(); drop(); }
+    function place(box, slotRect) {
+      if (slotRect) rect = slotRect;
+      area = box;
+      if (!box) {
+        if (reveal) drop();
+        cancel();
+      } else fit();
+    }
+    function decode(url, n) {
+      if (!area || hiddenFrame || !shown() || !c.slot.isConnected ||
+          typeof url !== "string" || !url.startsWith("data:image/jpeg;base64,")) return;
+      var img = pending = mk("img", "wc-snapshot");
+      img.alt = "";
+      img.draggable = false;
+      img.src = url;
+      img.decode().then(function () {
+        if (pending !== img) return;
+        window.wsWritePhase(function () {
+          if (pending !== img || gen !== n) return;
+          pending = null;
+          if (!area || !c.open || !c.alive || c.crashed || !shown() || hiddenFrame || !c.slot.isConnected) {
+            img.removeAttribute("src");
+            return;
+          }
+          drop();
+          picture = img;
+          fit();
+          c.slot.appendChild(img);
+          t.snapshotReady(window, c.id, n);
+        }, { owner: c, key: "snapshot", gen: n });
+      }, function () {
+        if (pending === img) cancel();
+      });
+    }
+    function take(ev) {
+      var n = ev.gen;
+      if (!Number.isSafeInteger(n) || n < 1) return;
+      if (ev.event === "shown") {
+        if (n === reveal) clear();
+        return;
+      }
+      if (n <= gen) return;
+      gen = n;
+      cancel();
+      if (ev.event === "snapshot-cleared") drop();
+      else if (ev.event === "snapshot") decode(ev.dataUrl, n);
+      else if (picture && !area) drop();
+      else if (picture) {
+        reveal = n;
+        timer = setTimeout(function () { if (reveal === n) clear(); }, 1000);
+      }
+    }
+    return { place: place, clear: clear, take: take };
+  }
+
   // attach binds a native child to slot, the element whose box it covers;
   // cb takes the child's events ({event: "state" | "blocked" | "error" |
   // "closed", ...}). It returns null without the bridge.
@@ -197,6 +287,16 @@
     // document in the same WindowProxy must never inherit a previous key.
     var c = { id: "", slot: slot, cardKey: t.v2 && t.v2() ? window.crypto.randomUUID() : null,
       alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false };
+    var still = c.cardKey && snapshots(c, t);
+    function placed(box, rect) {
+      still.place(box, rect);
+      c.visible = !!box;
+      if (!box && c.zoom) c.zoom.suspend();
+    }
+    c.suspend = function () {
+      if (still) still.clear();
+      if (c.zoom) c.zoom.enable(false);
+    };
     function enlist() {
       if (live.indexOf(c) < 0) live.push(c);
       wire();
@@ -210,17 +310,25 @@
       else revive();
     }
     function handler(ev) {
-      if (!ev || (ev.id && ev.id !== c.id)) return;
+      if (!c.alive || !ev || (ev.id && ev.id !== c.id)) return;
+      if (ev.event === "snapshot" || ev.event === "snapshot-cleared" || ev.event === "reveal" || ev.event === "shown") {
+        if (still && c.open && !c.crashed) still.take(ev);
+        return;
+      }
       if (c.crashed && ev.event !== "closed") return;
       if (ev.event === "state") {
+        if (still && ev.url && ev.url !== c.url) still.clear();
         c.confirmed = true;
+        c.retired = false;
         // A child closed for idleness opens again where the page had got to.
         if (typeof ev.url === "string" && external(ev.url)) c.url = ev.url;
       }
       // Evicted for another card's sake, or after a renderer crash: stay closed
       // until asked. Idle on a healthy card: open again whenever it shows.
       if (ev.event === "closed") {
+        c.suspend();
         c.open = false;
+        c.retired = ev.reason === "idle" || ev.reason === "evicted";
         c.id = "";
         if (ev.reason === "evicted" || c.crashed) c.hold = true;
         if (c.hold) park();
@@ -228,11 +336,13 @@
       }
       if (ev.event === "error") {
         if (ev.code === "renderer-crashed") {
+          c.suspend();
           c.crashed = true;
           c.hold = true;
           if (!c.open) park();
         } else if (!c.confirmed) {
           // An error before the first state is the child that never came up.
+          c.suspend();
           c.open = false;
           c.hold = true;
           park();
@@ -240,13 +350,14 @@
       }
       cb(ev);
     }
-    c.place = function (box, covered) {
+    c.place = function (box, covered, rect) {
       if (!c.alive || (!c.open && c.hold)) return;
+      if (still) placed(box, rect);
       if (!c.open) {
         if (!box) return;
         c.id = "c" + (++seq);
         c.confirmed = false;
-        c.open = c.cardKey ? t.open(window, c.id, c.url, box, handler, c.cardKey, covered) :
+        c.open = c.cardKey ? t.open(window, c.id, c.url, box, handler, c.cardKey, covered, placed) :
           t.open(window, c.id, c.url, box, handler);
         if (!c.open) { c.id = ""; park(); }
         c.hold = !c.open;
@@ -257,6 +368,7 @@
     };
     // start shows url: the child moves to it, or is made once the card shows.
     c.start = function (url) {
+      if (still) still.clear();
       c.url = url;
       c.hold = false;
       c.crashed = false;
@@ -276,13 +388,125 @@
       c.id = "";
       if (c.url) enlist();
     };
-    c.close = function () {
+    c.setPageZoom = function (percent) {
+      if (c.cardKey && c.open && !c.crashed) t.setPageZoom(window, c.id, percent);
+    };
+    c.resetPageZoom = function () {
+      if (c.cardKey && c.open && !c.crashed) t.resetPageZoom(window, c.id);
+    };
+    c.close = function (terminal) {
+      c.suspend();
       if (c.open) t.close(window, c.id);
+      // A live close already drops the key in main. An evicted child or
+      // pending reopen may have only a retired entry, with no live id.
+      if (terminal !== false && c.alive && c.cardKey && c.retired) t.discard(c.cardKey);
       c.open = c.alive = false;
       c.id = "";
       park();
     };
     return c;
+  }
+
+  // Mirrors browser-msg.cjs PAGE_ZOOM. The board's mockup zoom has a
+  // different ladder and changes the size of the document itself.
+  var PAGE_ZOOM = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
+  function zoomControls(o, c) {
+    var ui = mk("div", "wc-zoom"), level = 100, timer = 0;
+    var title = wsT("js.web.native.zoom"), resetTitle = wsT("js.web.native.zoom_reset_title");
+    var chip = button("wc-zoom-chip", "", resetTitle, c.resetPageZoom);
+    var more = button("ibtn wc-more", "⋯", wsT("js.web.native.more"), toggle);
+    var menu = mk("div", "wc-overflow");
+    var row = mk("div", "wc-zoom-stepper");
+    var out = button("ibtn d-zoom-btn wc-zoom-out", "−", wsT("js.web.native.zoom_out"), function () { change(-1); });
+    var value = mk("span", "wc-zoom-value", "100%");
+    var plus = button("ibtn d-zoom-btn wc-zoom-in", "", wsT("js.web.native.zoom_in"), function () { change(1); });
+    plus.innerHTML = window.WsCards.icon("plus");
+    var reset = button("wc-zoom-reset", wsT("js.web.native.zoom_reset"), resetTitle, c.resetPageZoom);
+    var flash = mk("span", "wc-zoom-badge");
+    menu.hidden = chip.hidden = flash.hidden = true;
+    more.disabled = true;
+    more.setAttribute("aria-haspopup", "dialog");
+    more.setAttribute("aria-expanded", "false");
+    menu.setAttribute("role", "dialog");
+    menu.setAttribute("aria-label", more.title);
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", title);
+    value.setAttribute("aria-live", "polite");
+    flash.setAttribute("aria-hidden", "true");
+    [out, value, plus, reset].forEach(function (n) { row.appendChild(n); });
+    menu.appendChild(row);
+    [chip, more, menu, flash].forEach(function (n) { ui.appendChild(n); });
+    o.row.insertBefore(ui, o.bar.nextSibling);
+
+    function button(cls, text, label, run) {
+      var b = mk("button", cls, text);
+      b.type = "button";
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", run);
+      return b;
+    }
+    function change(dir) {
+      var next = PAGE_ZOOM[PAGE_ZOOM.indexOf(level) + dir];
+      if (next) c.setPageZoom(next);
+    }
+    function outside(e) { if (!ui.contains(e.target)) dismiss(); }
+    function escape(e) {
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();
+      more.focus({ preventScroll: true });
+    }
+    function dismiss() {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      more.setAttribute("aria-expanded", "false");
+      doc.removeEventListener("pointerdown", outside, true);
+      doc.removeEventListener("focusin", outside, true);
+      doc.removeEventListener("keydown", escape, true);
+      window.removeEventListener("blur", dismiss);
+    }
+    function toggle() {
+      if (!menu.hidden) { dismiss(); return; }
+      menu.hidden = false;
+      more.setAttribute("aria-expanded", "true");
+      doc.addEventListener("pointerdown", outside, true);
+      doc.addEventListener("focusin", outside, true);
+      doc.addEventListener("keydown", escape, true);
+      window.addEventListener("blur", dismiss);
+      (out.disabled ? plus : out).focus({ preventScroll: true });
+    }
+    function suspend() {
+      dismiss();
+      clearTimeout(timer);
+      if (!flash.hidden) flash.hidden = true;
+    }
+    function enable(on) {
+      if (more.disabled !== !on) more.disabled = chip.disabled = !on;
+      if (!on) suspend();
+    }
+    function update(percent) {
+      if (more.disabled) enable(true);
+      var index = PAGE_ZOOM.indexOf(percent);
+      if (index < 0 || level === percent) return;
+      level = percent;
+      if (doc.activeElement === chip && percent === 100) more.focus({ preventScroll: true });
+      if ((doc.activeElement === plus && index === PAGE_ZOOM.length - 1) || (doc.activeElement === out && index === 0)) {
+        reset.focus({ preventScroll: true });
+      }
+      out.disabled = index === 0;
+      plus.disabled = index === PAGE_ZOOM.length - 1;
+      value.textContent = chip.textContent = percent + "%";
+      chip.hidden = percent === 100;
+      chip.setAttribute("aria-label", title + " " + chip.textContent + ", " + resetTitle);
+      if (!c.visible || hiddenFrame || !shown()) return;
+      clearTimeout(timer);
+      flash.textContent = chip.textContent;
+      flash.hidden = false;
+      timer = setTimeout(function () { flash.hidden = true; }, 1200);
+    }
+    return { ui: ui, suspend: suspend, enable: enable, update: update };
   }
 
   // view is the card's isolated-browser chrome and state: the mode badge,
@@ -325,6 +549,7 @@
     function taken(ev) {
       if (ev.event === "state") {
         v.crashed = false;
+        if (v.c.zoom) v.c.zoom.update(ev.zoomPercent);
         if (typeof ev.url === "string" && ev.url) {
           if (ev.url !== v.url && external(ev.url)) o.saved(ev.url);
           v.url = ev.url;
@@ -366,16 +591,20 @@
       slot.hidden = false;
       say("");
       if (!v.c) v.c = attach(slot, taken);
+      if (v.c && v.c.cardKey && !v.c.zoom) v.c.zoom = zoomControls(o, v.c);
       if (v.c) v.c.start(url);
       o.paint();
     };
     v.live = function () { return !!(v.c && v.c.opened()); };
     v.reload = function () { if (v.c) { v.crashed = false; say(""); v.c.reload(); } };
-    v.stop = function () {
+    v.stop = function (terminal) {
       v.on = false;
       v.crashed = false;
       clearTimeout(timer);
-      if (v.c) v.c.close();
+      if (v.c) {
+        v.c.close(terminal);
+        if (v.c.zoom) v.c.zoom.ui.remove();
+      }
       v.c = null;
       chrome.hidden = slot.hidden = true;
     };
