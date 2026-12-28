@@ -149,10 +149,11 @@ jobs:
     needs: prep
     strategy:
       fail-fast: false
-      # Hosted runners cap at 20 concurrent jobs; 4 here leaves 16 for the
-      # regular CI. A starting value, to be calibrated from measured runs. Late
-      # legs may start past the retry cutoff and then get one attempt only.
-      max-parallel: 4
+      # Hosted runners cap at 20 concurrent jobs; 2 here leaves 18 for the
+      # regular CI. This conservative provisional cap awaits v0.57.1
+      # stabilization and final calibration from measured runs. Late legs may
+      # start past the retry cutoff and then get one attempt only.
+      max-parallel: 2
       matrix:
         args:
           - "wsdashboard 0 15"

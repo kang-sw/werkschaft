@@ -545,7 +545,7 @@ func TestCIBrowserJob(t *testing.T) {
 
 	// The exact argument list: a gap or a duplicate would drop or repeat tests.
 	// The cap leaves hosted runners to the regular CI.
-	want := "    strategy:\n      fail-fast: false\n      max-parallel: 4\n      matrix:\n        args:\n"
+	want := "    strategy:\n      fail-fast: false\n      max-parallel: 2\n      matrix:\n        args:\n"
 	for _, split := range []struct {
 		pkg   string
 		count int
