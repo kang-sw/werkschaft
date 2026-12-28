@@ -9,6 +9,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 03c1377a87ad5e32
 sage-review-completeness-reviewed: 03c1377a87ad5e32
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Convert ws/curl OpenRouter Slot to First-Class Explicit-Grant Credential with Single-Key Account Link
@@ -116,6 +117,12 @@ Keep Phase descriptions aligned with the settled contracts in `(10015)`–`(1001
 - Add tests for `(10057)` (no DNS lookup or dial, and the Settings pointer in the message, for both request forms, lead and subagent), `(10058)` (refused with `request_id` or without an Account key), `(10060)` (widen, narrow, outside-path refusal) and the malformed empty Bearer slot in `(10054)`.
 - Also update tests that assume the synthesized slot: `wsdashboard/{curl_host_test,curl_transport_test}.go` and `wsmeta/http_auth_delegation_test.go`. Reuse `requireV0570Reads` (`wsdashboard/http_auth_delegation_test.go#L511`) for the `v0.57.0` fixture.
 
+### Result (65e4c73fb4) - 2026-12-28
+
+Removed the synthesized slot and gave owner-created Account links ordinary slot IDs and explicit-grant visibility by default. The sealed store retains the v0.57.0 schema. It derives the link from empty Bearer material on the locked OpenRouter origin. Both slot and Account generations bind approvals, and removing the key leaves matching links unavailable. Unregistered `openrouter` requests fail before DNS. The MCP description and generated tools changed, with identical wire golden output.
+
+On `wsl-build`, 182 store and credential tests, 231 focused dashboard, MCP and metadata tests, 32 toolgen tests and 19 Pi, Werk and related checks passed. Coverage included `requireV0570Reads`, shadowing, pre-DNS refusal, owner-side `target_slot_id` refusal and multi-slot rotation and removal. Eight approval, grant and key tests passed five times under the race detector. Linux and Windows `go vet ./...` passed.
+
 ### Phase 2: Settings Account & HTTP Auth Single-Key UX, i18n, and Release-Compatibility Record
 
 - Implement Settings HTTP Auth modal/list and Settings Account chip UI per settled `(10037)`, `(10055)`, `(10056)`, `(10058)` and `(10059)` across `frontend/src/lib/session-controls-panel.ts`, `frontend/src/lib/session-controls.ts`, `frontend/src/http-auth-modal.ts`, `frontend/src/http-auth-requests-model.ts`, `wsdashboard/assets/dashboard-settings-http-auth.js`, `wsdashboard/assets/dashboard-settings-account-runtime.js`, `wsdashboard/assets/dashboard-settings-account.js`, and `wsi18n/tables/*.json` (rebuild the frontend bundle via `node frontend/build.mjs --install`).
@@ -125,6 +132,14 @@ Keep Phase descriptions aligned with the settled contracts in `(10015)`–`(1001
 - Update frontend model/unit tests and targeted `wsdashboard` capture/browser test (`http_auth_capture_browser_test.go:393`).
 - Update `wsdashboard/testdata/{http-auth-settings,http-auth-modal,http-auth-requests,lead-popover}.test.cjs`, `frontend/src/lib/session-controls-{panel,live,draft}.test.ts` and `wsdashboard/frontend-settings-account-rework.test.js` where they pin linked-slot behavior.
 - Append one row in `ai-docs/manuals/release-compatibility.md`, using the next free number at merge time, and move its "Next new row number" pointer (`#L199`, 139 at this HEAD; rows 139–141 are reserved by parallel `v0.57.2` tickets, so use 142 if they are still unlanded but reserved). It supersedes the linked-slot parts of Rows 99, 131 and 136 and documents the `v0.57.1` security removal, `T0/T1` store compatibility, and the `v0.57.0` downgrade behavior stated in `(10053)`.
+
+### Result (369cf70953) - 2026-12-28
+
+Both Settings entry points open the same owner form. Linked slots have editable paths and ordinary Session Controls grants. Account status refreshes on open and on changes. All 11 locale tables were updated. The lead settled compatibility Row 139 and advanced the next row to 140 for v0.57.1. This supersedes the reservation note and the linked-slot portions of Rows 99, 131 and 136. The row documents T0/T1 data compatibility, the old built-in fallback on downgrade and the independent Voice credential.
+
+On `wsl-build`, 107 bundles built and package asset parity passed. `npm run --prefix frontend verify` passed with 8,814 JS tests passing and eight optional skips. Both wait ratchets, Windows static guards, CSS collision checks, frontend contracts, i18n, settings and manifest tests passed. `TestHTTPAuthCaptureBrowser` passed with no skips, including creation from Account, editing, grants, removal and unchanged Account key generation. The focused run included the standalone Account suite and passed 233 tests. Integrated verification reported eight warnings across three jobs, comprising three SSH notices, two unchanged bundle size flags per build and an empty toolgen filter followed by all 32 toolgen tests passing.
+
+Four independent large reviewers cleared correctness, fit, tests and performance for both phases at `802b494360..369cf70953` with zero Critical or Important findings. Minor notes covered Account chip CSS placement, repeated provider checks, standalone Account test selection and additional linked OAuth and key-status assertions.
 
 ## Verification
 
