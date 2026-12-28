@@ -4,12 +4,13 @@
 //	staged-pending/<entry-id>.json           claimed, not yet delivered
 //	staged-pending/accepted/<entry-id>.json  the harness accepted the input
 //	staged-pending/fence.json                what was settled last for each topic
-//	staged-pending/replay.tmp                the next fence or reduced marker
+//	staged-pending/replay.tmp                the next file a replay writes
 //
 // Accept renames a marker and Discard removes it under its first name, so of
 // the two exactly one wins without a lock, as with every other entry claim in
-// this package. Only accepted markers are ever applied. Entry IDs order the
-// actions: they start with the time of the send or steer.
+// this package. Only accepted markers are ever applied, and the OFFs that
+// StagedFallbacks holds while the journal cannot be written. Entry IDs order
+// the actions: they start with the time of the send or steer.
 package wsinbox
 
 import (
@@ -70,8 +71,19 @@ func createReplayTemp(dir string) (*os.File, error) {
 // AcceptStagedActions. One bad record does not hold back the rest: the error
 // joins what could not be stored.
 func PrepareStagedActions(dir string, records []Record) error {
-	var failed error
-	ready := false
+	_, err := PrepareStagedActionsWithFallback(dir, records)
+	return err
+}
+
+// PrepareStagedActionsWithFallback is PrepareStagedActions for a caller that
+// also returns the valid deliveries without a durable marker, in the order of
+// records and without their quotes. The caller keeps them in memory: once the
+// harness accepted their text it hands them to StagedFallbacks.Replay and leaves
+// their IDs out of AcceptStagedActions, and it forgets them when that text is
+// dropped. A leftover marker of such an entry counts for nothing.
+func PrepareStagedActionsWithFallback(dir string, records []Record) (unprepared []StagedDelivery, err error) {
+	var failed, noDir error
+	tried := false
 	for _, rec := range records {
 		if len(rec.Entry.StagedActions) == 0 {
 			continue
@@ -87,18 +99,27 @@ func PrepareStagedActions(dir string, records []Record) error {
 			continue
 		}
 		delivery.Actions = actions
-		if !ready {
-			if err := os.MkdirAll(stagedAcceptedDir(dir), 0o700); err != nil {
-				return errors.Join(failed, err)
-			}
-			if err := syncInboxDir(dir); err != nil {
-				return errors.Join(failed, err)
-			}
-			ready = true
+		if !tried {
+			tried, noDir = true, makeStagedDirs(dir)
+			failed = errors.Join(failed, noDir)
 		}
-		failed = errors.Join(failed, prepareStagedMarker(dir, rec.Name, delivery))
+		if noDir == nil {
+			if err = prepareStagedMarker(dir, rec.Name, delivery); err == nil {
+				continue
+			}
+			failed = errors.Join(failed, err)
+		}
+		delivery.Quote = ""
+		unprepared = append(unprepared, delivery)
 	}
-	return failed
+	return unprepared, failed
+}
+
+func makeStagedDirs(dir string) error {
+	if err := os.MkdirAll(stagedAcceptedDir(dir), 0o700); err != nil {
+		return err
+	}
+	return syncInboxDir(dir)
 }
 
 func prepareStagedMarker(dir, name string, delivery StagedDelivery) error {
@@ -316,6 +337,30 @@ func (f *stagedFence) try(key, id, replaces string) {
 	f.put(key, t)
 }
 
+// fail records an ON that will never reach the board and reports whether that
+// changed the fence. An attempted ON keeps the OFF it replaces.
+func (f *stagedFence) fail(key, id string) bool {
+	t := f.Topics[key]
+	if id <= max(f.Floor, t.At) || slices.Contains(t.Tried, id) {
+		return false
+	}
+	f.try(key, id, t.Replaces)
+	return true
+}
+
+// merge makes f refuse every ON o refuses and reports whether that changed f.
+func (f *stagedFence) merge(o stagedFence) bool {
+	changed := o.Floor > f.Floor
+	f.Floor = max(f.Floor, o.Floor)
+	for key, t := range o.Topics {
+		changed = f.settle(key, t.At) || changed
+		for _, id := range t.Tried {
+			changed = f.fail(key, id) || changed
+		}
+	}
+	return changed
+}
+
 func (f *stagedFence) put(key string, t topicFence) {
 	if f.Topics == nil {
 		f.Topics = map[string]topicFence{}
@@ -486,14 +531,45 @@ func ReplayStagedActionsWithReceipts(
 	apply func(StagedDelivery) []StagedActionFailure,
 	verify func(entryID string, a StagedAction) (committed, available bool),
 ) ([]StagedActionFailure, error) {
+	failures, _, err := replayStaged(dir, nil, stagedFence{}, nil, apply, verify)
+	return failures, err
+}
+
+// replayStaged is ReplayStagedActionsWithReceipts with what StagedFallbacks
+// still holds in memory. unstored are accepted OFFs without a durable marker,
+// and failed is the error that kept them from getting one: they are applied in
+// entry order, but nothing is settled. lost is merged into the fence before
+// anything is applied; fenced reports that the merged fence is on disk.
+func replayStaged(
+	dir string,
+	unstored []StagedDelivery,
+	lost stagedFence,
+	failed error,
+	apply func(StagedDelivery) []StagedActionFailure,
+	verify func(entryID string, a StagedAction) (committed, available bool),
+) (failures []StagedActionFailure, fenced bool, err error) {
 	names, err := Names(stagedAcceptedDir(dir))
-	if err != nil || len(names) == 0 {
-		return nil, err
+	if failed == nil && len(lost.Topics) == 0 && (err != nil || len(names) == 0) {
+		return nil, false, err
 	}
 	r := &stagedReplay{dir: dir, offs: map[string]string{}, unsure: map[string]bool{}}
-	failed := r.readFence(Record{Name: names[len(names)-1]}.ID())
+	newest := lost.Floor
+	for _, t := range lost.Topics {
+		newest = max(newest, t.newest())
+	}
+	if len(names) > 0 {
+		newest = max(newest, Record{Name: names[len(names)-1]}.ID())
+	}
+	failed = errors.Join(failed, err, r.readFence(newest))
+	r.dirty = r.fence.merge(lost) || r.dirty
 	var markers []*stagedMarker
+	for _, d := range unstored {
+		markers = append(markers, &stagedMarker{delivery: d})
+	}
 	for _, name := range names {
+		if slices.ContainsFunc(unstored, func(d StagedDelivery) bool { return d.EntryID+".json" == name }) {
+			continue // left by a store that failed halfway
+		}
 		m, err := readStagedMarker(filepath.Join(stagedAcceptedDir(dir), name), Record{Name: name}.ID())
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -505,16 +581,21 @@ func ReplayStagedActionsWithReceipts(
 		if m.malformed {
 			r.unreadable = max(r.unreadable, m.delivery.EntryID)
 		}
-		for _, a := range m.delivery.Actions {
-			if !*a.On {
-				r.offs[stagedKey(a)] = max(r.offs[stagedKey(a)], m.delivery.EntryID)
-			}
-		}
 		markers = append(markers, m)
 	}
+	slices.SortFunc(markers, func(a, b *stagedMarker) int {
+		return strings.Compare(a.delivery.EntryID, b.delivery.EntryID)
+	})
+	for _, m := range markers {
+		for _, a := range m.delivery.Actions {
+			if !*a.On {
+				r.offs[stagedKey(a)] = m.delivery.EntryID
+			}
+		}
+	}
 	failed = r.reconcile(markers, verify, failed)
+	fenced = failed == nil // reconcile flushed the fence
 
-	var failures []StagedActionFailure
 	var waiting []*stagedMarker // older markers that still hold a retrying OFF
 	for _, m := range markers {
 		if len(m.delivery.Actions) == 0 && !m.malformed {
@@ -565,7 +646,7 @@ func ReplayStagedActionsWithReceipts(
 			waiting = append(waiting, m)
 		}
 	}
-	return failures, failed
+	return failures, fenced, failed
 }
 
 // stagedOutcome sorts the delivered actions by key: retry holds each OFF to
