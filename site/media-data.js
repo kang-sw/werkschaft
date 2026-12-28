@@ -34,10 +34,10 @@ window.WS_MEDIA = {
         key: 'en',
         label: 'English',
         htmlLang: 'en',
-        src: null,
+        src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.1/werkschaft-tour-en.mp4',
         type: 'video/mp4',
         poster: './posters/werkschaft-tour-en.jpg',
-        durationSec: 278,
+        durationSec: 300,
         tracks: [
           { src: './captions/werkschaft-tour-en-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: true },
           { src: './captions/werkschaft-tour-en-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: false },
@@ -49,10 +49,10 @@ window.WS_MEDIA = {
         key: 'ko',
         label: '한국어',
         htmlLang: 'ko',
-        src: null,
+        src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.1/werkschaft-tour-ko.mp4',
         type: 'video/mp4',
         poster: './posters/werkschaft-tour-ko.jpg',
-        durationSec: 373,
+        durationSec: 340,
         tracks: [
           { src: './captions/werkschaft-tour-ko-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: true },
           { src: './captions/werkschaft-tour-ko-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }
@@ -62,10 +62,10 @@ window.WS_MEDIA = {
         key: 'ja',
         label: '日本語',
         htmlLang: 'ja',
-        src: null,
+        src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.1/werkschaft-tour-ja.mp4',
         type: 'video/mp4',
         poster: './posters/werkschaft-tour-ja.jpg',
-        durationSec: 359,
+        durationSec: 375,
         tracks: [
           { src: './captions/werkschaft-tour-ja-ja.vtt', srclang: 'ja', label: '日本語', kind: 'subtitles', default: true },
           { src: './captions/werkschaft-tour-ja-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }
@@ -75,10 +75,10 @@ window.WS_MEDIA = {
         key: 'zh-Hans',
         label: '简体中文',
         htmlLang: 'zh-Hans',
-        src: null,
+        src: 'https://github.com/kang-sw/werkschaft/releases/download/v0.57.1/werkschaft-tour-zh-Hans.mp4',
         type: 'video/mp4',
         poster: './posters/werkschaft-tour-zh-Hans.jpg',
-        durationSec: 329,
+        durationSec: 322,
         tracks: [
           { src: './captions/werkschaft-tour-zh-Hans-zh-Hans.vtt', srclang: 'zh-Hans', label: '简体中文', kind: 'subtitles', default: true },
           { src: './captions/werkschaft-tour-zh-Hans-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: false }
