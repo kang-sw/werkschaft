@@ -267,8 +267,8 @@ function stream() {
   const h = board();
   // Expose the private production records for the orphan and ordering checks.
   h.load('stream.js', asset('stream.js').replace('window.wbHistory = {', `
-    window.streamTest = { kit, activeWatches, rollingHosts, fillProbes, historyNotifications,
-      trackRolling, readRollingFill, admitted };
+    window.streamTest = { kit, activeWatches, rollingHosts, historyNotifications,
+      trackRolling, readRollingFill, fillBatch, admitted };
     window.wbHistory = {`));
   h.frame();
   return { ...h, history: h.win.wbHistory, ...h.win.streamTest };
@@ -385,41 +385,46 @@ test('view disposal keeps delegated WsBoardScroll ownership, even during adoptio
   assert.ok(col.wbScrollOwner && !col.wbViewOwner);
 });
 
-test('rolling reset sweeps only owned probe boxes and rejects stale staging on a rebound history', () => {
-  const h = stream(), { doc, col, history, rollingHosts, fillProbes } = h;
+test('rolling reset drops interrupted measurements and rejects stale resumes on a rebound host', () => {
+  const h = stream(), { doc, col, history, rollingHosts } = h;
   const unrelated = h.append(doc.body, '<div class="history-live" inert></div>');
-  const host = h.append(col, '<div class="wb-history"><div class="history-live"><div class="history-gap"></div>' +
-    '<div class="timeline-row"><details class="wb-lfold" data-key="1"></details></div></div></div>');
-  const live = host.firstElementChild;
-  let stale;
-  for (const orphan of [true, false]) {
+  const host = h.append(col, '<div class="wb-history"><div class="history-live">' +
+    '<div class="timeline-row"></div><div class="timeline-row"><details class="wb-lfold"></details></div></div></div>');
+  const live = host.firstElementChild, row = live.children[1];
+  let now = 0, stale;
+  h.win.performance.now = () => now;
+  doc.timeline = { currentTime: 0 };
+  row.getBoundingClientRect = () => {
+    assert.equal(live.querySelector('details').open, false);
+    now += 5; // One read spends the frame's 4 ms budget.
+    return { height: 35 };
+  };
+  for (const interrupt of [false, true]) {
     h.trackRolling(host);
     const rec = rollingHosts.get(host);
+    rec.deferred = true;
     host._wbHistoryPending = [];
     host._wbHistoryFilling = true;
     if (stale) {
       stale();
-      assert.equal(fillProbes.size, 0);
-      assert.ok(!rec.probe);
+      assert.equal(h.rafQueue.size, 0);
+      assert.ok(!rec.plan);
     }
+    doc.timeline.currentTime++;
     h.readRollingFill(host, live, rec);
-    const job = [...h.jobs].find(j => j.key === 'fold-probe');
+    const job = [...h.jobs].find(j => j.key === 'fill-resume');
     assert.equal(job.owner, host._wbRollingOwner);
-    h.flush('write');
-    const { box } = rec.probe;
-    assert.ok(fillProbes.has(box) && box.parentNode === doc.body);
-    assert.ok(box.querySelector('details').open && !live.querySelector('details').open);
-    if (orphan) {
-      rec.probe = null;
-      // Queue a second pass before reset, then deliver it after rebinding
-      // this same, still filling host with a different rolling record.
-      h.readRollingFill(host, live, rec);
-      stale = [...h.jobs].find(j => j.key === 'fold-probe').fn;
-      assert.notEqual(stale, job.fn);
+    assert.equal(rec.plan.interrupted.get(row), 35);
+    if (interrupt) {
+      h.fillBatch([host]);
+      assert.equal(host._wbFillBounds.get(row), 35);
+      assert.ok(h.rafQueue.size);
     }
+    stale = job.fn;
     history.reset(); history.reset();
-    assert.equal(h.jobs.size + h.rafQueue.size + rollingHosts.size + fillProbes.size, 0);
-    assert.ok(!box.parentNode && !rec.probe);
+    assert.ok(h.cancelled.includes(job.owner));
+    assert.equal(host._wbFillBounds, null);
+    assert.equal(h.jobs.size + h.rafQueue.size + rollingHosts.size, 0);
     assert.ok(live.isConnected && unrelated.isConnected);
   }
 });
@@ -442,4 +447,42 @@ test('reset cancels topic-only history publication and fences a late frame again
   h.stepFrame();
   assert.deepEqual(events, [['wbhistoryload', topic]]);
   assert.equal(historyNotifications.size, 0);
+});
+
+test('session reset releases a pending stub expansion and fences its late answer from the next session', async () => {
+  const h = stream(), { col, history, win, doc } = h, asked = [];
+  win.wbHistoryRange = query => new Promise(resolve => asked.push({ query, resolve }));
+  // stream.js binds the fold listeners on this fake document's capture list.
+  const body = n => `<article class="wb-entry system" id="e${n}" data-entry="e${n}"></article>`;
+  const answer = () => ({ topic: 'same', incarnation: '', fold: { first: 'e4', last: 'e9' }, first_seq: 4, last_seq: 9, rows_html: body(4) + body(9) });
+  const topic = h.append(col, '<section class="topic" data-topic="same"><div class="wb-history" data-history="same"><div class="history-live">' +
+    '<div class="timeline-row" data-row="e4" data-count="2"><details class="system-run wb-lfold" data-stub="1" data-key="system:e4" data-first="e4" data-last="e9" data-count="2" data-log-count="0" data-entries="e4 e9" data-routes="0 0" data-items="" data-preview=""><summary></summary></details></div>' +
+    '</div></div></section>');
+  const fold = topic.querySelector('details'), state = () => [fold.hasAttribute('data-loading'), !!fold.querySelector('.wb-fold-status'), fold.querySelectorAll('.wb-entry').length];
+  const toggle = open => { fold.open = open; h.dispatchDoc('toggle', { target: fold }); };
+  for (const [i, session] of ['A', 'B', 'A'].entries()) {
+    doc.documentElement.setAttribute('data-rid', session);
+    history.init(topic);
+    toggle(true);
+    assert.equal(asked.length, i + 1, 'one read per session');
+    assert.equal(asked[i].query, 'name=same&fold=e4&through=e9&before=10&limit=200');
+    assert.deepEqual(state(), [true, true, 0]);
+    history.reset(); history.reset();
+    assert.deepEqual(state(), [false, false, 0], 'reset clears loading without a failure');
+    assert.equal(h.jobs.size + h.rafQueue.size + h.rollingHosts.size, 0);
+    toggle(false);
+  }
+  // The last session starts its own read while the three old ones are late.
+  history.init(topic);
+  toggle(true);
+  for (const old of asked.slice(0, 3)) old.resolve(answer());
+  await h.drainMicrotasks();
+  assert.deepEqual(state(), [true, true, 0], 'old sessions never mount');
+  assert.equal(asked.length, 4, 'the late answers free the read slots');
+  asked[3].resolve(answer());
+  await h.drainMicrotasks();
+  assert.deepEqual(state(), [false, false, 2]);
+  assert.deepEqual(Array.from(fold.querySelectorAll('.wb-entry'), n => n.id), ['e4', 'e9']);
+  history.reset();
+  assert.equal(h.jobs.size + h.rafQueue.size, 0);
 });

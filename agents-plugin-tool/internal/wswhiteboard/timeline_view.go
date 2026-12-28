@@ -36,6 +36,7 @@ type timelineRow struct {
 	Created                              []timelineRow
 	Members                              []timelineRow
 	Ask, Answer, LatestAnswer            bool
+	Stub                                 bool // a fold row whose members load on demand
 	Clock, At                            string
 	Ms                                   int64
 	Stamp                                string
@@ -370,7 +371,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		all = append(all, timelineEntries(t.Older[i])...)
 	}
 	all = append(all, timelineEntries(t.Stream)...)
-	firstAsk, lastAnswer, comments, changed, createdAt := facts.FirstAsk, facts.LastAnswer, facts.Comments, facts.Changed, facts.CreatedAt
+	firstAsk, lastAnswer, comments, createdAt := facts.FirstAsk, facts.LastAnswer, facts.Comments, facts.CreatedAt
 	var rows []timelineRow
 	var asks []openAsk
 	// Converted items deliberately have no synthetic add event or clock; an
@@ -390,7 +391,6 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 		}
 		rows = append(rows, timelineRow{Key: "item-" + strconv.Itoa(id), Item: &iv, Ask: true, AnswerTarget: lastAnswer[id]})
 	}
-	seenBatch := map[int]bool{}
 	for _, e := range all {
 		// The unified stream already carries undated settled-item prefixes;
 		// the head rows above hold them (open items stack at the bottom).
@@ -398,37 +398,7 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 			continue
 		}
 		r := timelineRow{Key: e.ID, From: e.Clock, To: e.Clock, Page: EntryPage{Count: 1, Runs: []EntryRun{{Entry: e}}}}
-		if !seenBatch[e.Seq] && e.Seq > 0 && facts.FirstBatch[e.Seq] == e.ID {
-			seenBatch[e.Seq] = true
-			for _, input := range inputs[e.Seq] {
-				h := input
-				if !changed[e.Seq] {
-					h.Excerpt = ""
-				}
-				h.ChipIDs = nil
-				for _, id := range input.ChipIDs {
-					n, _ := strconv.Atoi(id)
-					if it, ok := byID[n]; ok {
-						h.ChipIDs = append(h.ChipIDs, id)
-						c := inputChip{ID: id}
-						if it.Status == StatusAnswered {
-							c.Answer = strings.TrimSpace(it.Answer)
-							if r := []rune(c.Answer); len(r) > 40 {
-								c.Answer = string(r[:40]) + "…"
-							}
-						}
-						h.Chips = append(h.Chips, c)
-					}
-				}
-				if h.Excerpt != "" || len(h.ChipIDs) > 0 {
-					if h.SentAt > 0 {
-						sent := time.UnixMilli(h.SentAt).In(loc)
-						h.Clock, h.Stamp = sent.Format("15:04"), sent.Format("2006-01-02 15:04")
-					}
-					r.Inputs = append(r.Inputs, h)
-				}
-			}
-		}
+		r.Inputs = visibleInputs(e.Entry, inputs[e.Seq], facts, byID, loc)
 		for _, id := range createdAt[e.ID] {
 			if firstAsk[id] == e.ID {
 				iv := timedItemView(byID[id], loc)
@@ -516,6 +486,44 @@ func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, 
 	return out, groups
 }
 
+// visibleInputs lists the owner-input headers shown above e: those of its
+// update, on that update's first row only. items holds the topic's items.
+func visibleInputs(e Entry, inputs []inputHeader, facts timelineFacts, items map[int]Item, loc *time.Location) []inputHeader {
+	if e.Seq <= 0 || facts.FirstBatch[e.Seq] != e.ID {
+		return nil
+	}
+	var out []inputHeader
+	for _, input := range inputs {
+		h := input
+		if !facts.Changed[e.Seq] {
+			h.Excerpt = ""
+		}
+		h.ChipIDs = nil
+		for _, id := range input.ChipIDs {
+			n, _ := strconv.Atoi(id)
+			if it, ok := items[n]; ok {
+				h.ChipIDs = append(h.ChipIDs, id)
+				c := inputChip{ID: id}
+				if it.Status == StatusAnswered {
+					c.Answer = strings.TrimSpace(it.Answer)
+					if r := []rune(c.Answer); len(r) > 40 {
+						c.Answer = string(r[:40]) + "…"
+					}
+				}
+				h.Chips = append(h.Chips, c)
+			}
+		}
+		if h.Excerpt != "" || len(h.ChipIDs) > 0 {
+			if h.SentAt > 0 {
+				sent := time.UnixMilli(h.SentAt).In(loc)
+				h.Clock, h.Stamp = sent.Format("15:04"), sent.Format("2006-01-02 15:04")
+			}
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 func timelineEntries(p EntryPage) []EntryView {
 	var out []EntryView
 	for _, run := range p.Runs {
@@ -539,7 +547,7 @@ func (r timelineData) EntryPage() entryPageData           { return r.Page.EntryP
 
 // FoldRow is a fold row's details.system-run data (page-fold.tmpl node-fold).
 func (r timelineData) FoldRow() rowData {
-	return rowData{StreamRow: StreamRow{Systems: r.timelineRow.Page.Runs[0].Systems, Members: r.Members}, Page: r.Page}
+	return rowData{StreamRow: StreamRow{Systems: r.timelineRow.Page.Runs[0].Systems, Members: r.Members}, Page: r.Page, Stub: r.Stub}
 }
 func (r timelineData) ItemData() itemData {
 	d := r.Page.ItemOf(*r.Item)

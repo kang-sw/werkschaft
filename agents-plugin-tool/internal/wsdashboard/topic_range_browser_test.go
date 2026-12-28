@@ -27,16 +27,28 @@ func (p *pageFake) ReadTopicRange(reg Registration, lang, name string, q TopicRa
 	if db == nil {
 		return TopicRange{}, false
 	}
-	rows, _, _, err := db.TopicRange(name, q.Cursor, q.Limit, q.Before)
-	if err != nil {
+	var rows *wswhiteboard.TopicRangeRows
+	var held []int
+	var err error
+	var marker *TopicRangeFold
+	switch {
+	case q.FoldFirst > 0:
+		rows, _, held, err = db.TopicFoldRange(name, q.FoldFirst, q.FoldLast)
+		marker = &TopicRangeFold{First: fmt.Sprint("e", q.FoldFirst), Last: fmt.Sprint("e", q.FoldLast)}
+	case q.Stubs:
+		rows, _, held, err = db.TopicRangeStubs(name, q.Cursor, q.Limit, q.Before)
+	default:
+		rows, _, held, err = db.TopicRange(name, q.Cursor, q.Limit, q.Before)
+	}
+	if err != nil || rows == nil {
 		return TopicRange{}, false
 	}
-	html, err := wswhiteboard.RenderRangeRows(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID}, lang)
+	html, err := wswhiteboard.RenderRangeRows(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, Held: held}, lang)
 	if err != nil {
 		return TopicRange{}, false
 	}
 	meta := rows.Metadata()
-	return TopicRange{Topic: name, RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
+	return TopicRange{Topic: name, RowsHTML: html, Fold: marker, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
 }
 
 func (p *pageFake) ReadTopicEntry(reg Registration, lang, name, entry string) (TopicEntry, bool) {
@@ -152,6 +164,55 @@ func rangeRegressionBoard(finding string, reloaded bool) *wswhiteboard.State {
 		}
 	}
 	return st
+}
+
+// TestTopicRangeFoldBrowser keeps the server's latest log eager. The
+// preceding page contains a full 200-member run, two small runs and enough
+// replies to put the 80-row rolling limit under pressure on the next click.
+func TestTopicRangeFoldBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Chromium fixture")
+	}
+	wstestutil.RequirePlaywright(t)
+	f := startPageFixture(t)
+	st := &wswhiteboard.State{Seq: 311, EntrySeq: 311, LoadedAt: "2026-12-06T00:00:00.000Z"}
+	doc := wswhiteboard.TopicDoc{Name: "range", Changed: 1}
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i := 1; i <= st.EntrySeq; i++ {
+		e := wswhiteboard.Entry{ID: fmt.Sprint("e", i), Kind: wswhiteboard.EntryAgent, Seq: i,
+			Text: fmt.Sprint("Range member ", i), At: start.Add(time.Duration(i) * time.Minute).Format(time.RFC3339)}
+		switch {
+		case i <= 100 || i == 301 || i == 306:
+			e.Role = wswhiteboard.EntryRoleReply
+		case i%2 == 0:
+			e.Kind = wswhiteboard.EntrySystem
+		}
+		doc.Entries = append(doc.Entries, e)
+	}
+	st.Topics = []wswhiteboard.TopicDoc{doc}
+	db, err := wswhiteboard.CreateBoardDB(t.TempDir(), st, wswhiteboard.BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	f.src.mu.Lock()
+	f.src.boards["boardsession"] = st
+	f.src.ranges = map[string]*wswhiteboard.BoardDB{"boardsession": db}
+	f.src.mu.Unlock()
+	f.src.setPage("boardsession", rangeTopicPage(t, st, st.LoadedAt))
+	f.d.index.Nudge("boardsession", f.project)
+	f.d.index.Settle()
+	for _, scenario := range []string{"retry", "jump", "restore", "budget"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, "node", "testdata/topic-range-fold.browser.cjs", f.base, scenario).CombinedOutput()
+			t.Log(string(out))
+			if err != nil {
+				t.Fatalf("Chromium fold %s: %v", scenario, err)
+			}
+		})
+	}
 }
 
 // TestTopicRangeGapBrowser drives explicit lazy-gap loads in Chromium against

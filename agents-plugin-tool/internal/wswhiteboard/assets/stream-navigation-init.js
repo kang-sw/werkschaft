@@ -8,8 +8,9 @@
         return;
       }
       h._wbHistoryBound = true;
-      // A failed or interrupted attempt also sets _wbRangeAuto on a live
-      // binding. Only an admitted page spends the restored binding's page.
+      // Only an admitted automatic page spends a restored binding's fill.
+      // Unused requests belong to the current live fill, never its snapshot.
+      h._wbRangeLeft = 0;
       h._wbRangeAuto = !!h._wbRangeSettled && h._wbRangeSettled === rangeBinding(h);
       if (!h._wbRangeAuto) h._wbRangeSettled = null;
       h._wbHistoryPending = [];
@@ -19,6 +20,8 @@
       gaps(h).forEach(syncGapAttrs);
       var first = h.querySelector('.history-live > .history-gap');
       h._wbGapShell = first ? shell(first) : null;
+      // A serialized open disclosure may have toggled while still inert.
+      h.querySelectorAll('details.wb-lfold[data-stub="1"][open]').forEach(function (fold) { expandFold(fold); });
       fresh.push(h);
     });
     // Cold binding owns its scrollers synchronously. A restored segment or
@@ -97,12 +100,14 @@
     });
     fresh.forEach(function (h) {
       if (typeof ResizeObserver !== 'undefined') {
-        var observer = new ResizeObserver(function (entries) {
+        var observer = new ResizeObserver(function () {
           if (h._wbHistoryObserver !== observer) return;
           if (h.isConnected === false) { releasePending(h); return; }
-          var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
-          if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
-          h._wbLiveW = w;
+          // Discard only unfinished geometry. A resize never re-cuts a
+          // settled window or starts another automatic fill.
+          h._wbFillBounds = null;
+          var rec = rollingHosts.get(h);
+          if (rec) rec.plan = null;
           queueRolling(h);
           if (!h._wbHistoryPending.length && !h._wbHistoryFilling) return;
           resume(h);
@@ -341,14 +346,24 @@
       var flight = rangeFlights.get(body);
       if (flight) flight.cancel();
     });
+    var fold = rangeSystem(row), stub = isStub(fold);
+    if (stub) cancelFold(fold);
     window.wbLatestLog?.cancel?.(row);
+    // The non-droppable row store only needs the shell and eager children.
+    // Expanded parts are recoverable from the droppable cache or their URLs.
+    var entries = Array.from(row.querySelectorAll('[data-entry]')).map(function (n) { return n.getAttribute('data-entry'); });
+    var ids = Array.from(row.querySelectorAll('[id]')).map(function (n) { return n.id; });
+    if (stub) {
+      entries = stubIDs(fold);
+      ids = Array.from(new Set(ids.concat(entries, stubIDs(fold, 'data-items'))));
+      foldMembers(fold).forEach(function (m) { if (m.part) m.nodes.forEach(function (n) { n.remove(); }); });
+    }
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;
     rowHTML.set(token, html, { owner: 'history-topic:' + topicKeyOf(h), bytes: html.length * 2 });
     var record = { key: key, cache: token, topic: topicKeyOf(h), height: height, owner: h._wbRollingOwner,
       loaded: saved ? !!saved.loaded : loadedRows.has(row), attrs: {},
-      entries: Array.from(row.querySelectorAll('[data-entry]')).map(function (n) { return n.getAttribute('data-entry'); }),
-      ids: Array.from(row.querySelectorAll('[id]')).map(function (n) { return n.id; }) };
+      entries: entries, ids: ids };
     ['data-cursor', 'data-from', 'data-to', 'data-count'].forEach(function (attr) {
       if (row.hasAttribute(attr)) record.attrs[attr] = row.getAttribute(attr);
     });
@@ -388,6 +403,8 @@
         var node = p;
         if (Array.isArray(p)) { node = spNew(p); goneH += node._wbSpan.h; goneN += node._wbSpan.n; batch.sp.add(node); }
         parent.insertBefore(node, at);
+        var fold = rangeSystem(node);
+        if (isStub(fold) && fold.open && !restoreFold(fold)) expandFold(fold);
       });
       if (keep) { s.t = keep; s.h = Math.max(0, s.h - goneH); s.n -= goneN; batch.sp.add(sp); } else sp.remove();
     }
@@ -485,6 +502,8 @@
     resumeFrame = false;
     lastHeights.clear();
     unfilled.clear();
+    seeks.forEach(function (seek) { seek.row = null; });
+    seeks.clear();
     targets.clear();
     fetching.clear();
     namesInFlight.clear();

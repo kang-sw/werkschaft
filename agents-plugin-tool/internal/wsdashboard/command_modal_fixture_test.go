@@ -632,13 +632,16 @@ func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 	// Item cards require immutable system transitions; an agent ItemID alone
 	// does not establish a canonical item row in the rendered history.
 	old.Entries = append(old.Entries,
+		wswhiteboard.Entry{ID: "e95", Kind: wswhiteboard.EntryAgent, Text: "Older fold start.", At: at, Seq: 1},
+		wswhiteboard.Entry{ID: "e96", Kind: wswhiteboard.EntryAgent, Text: "SiblingNeedle in the earlier fold.", At: at, Seq: 1},
+		wswhiteboard.Entry{ID: "e97", Kind: wswhiteboard.EntryAgent, Role: wswhiteboard.EntryRoleReply, Text: "Separate the two folds.", At: at, Seq: 1},
 		wswhiteboard.Entry{ID: "e98", Kind: wswhiteboard.EntrySystem, ItemID: 2542, Text: "Item {{2542}} added [policy]: item2542 Older archive decision", At: at, Seq: 1},
 		wswhiteboard.Entry{ID: "e99", Kind: wswhiteboard.EntrySystem, ItemID: 2542, Text: "Item {{2542}} answered [policy]: Preserved", At: at, Seq: 2},
 		wswhiteboard.Entry{ID: "e100", Kind: wswhiteboard.EntryPanel, PanelID: "p1", PanelName: "LegacyPanel", Recap: "LegacyPanel", Text: "LegacyPanel ancient panel context.", At: at, Seq: 3},
 		wswhiteboard.Entry{ID: "e101", Kind: wswhiteboard.EntryAgent, Recap: "AncientEntry", Text: "AncientEntry old lookup history.", At: at, Seq: 4})
 	// Leave item 2542 beyond both the served tail and automatic viewport fill.
 	for i := 0; i < 3*wswhiteboard.DisplayTail; i++ {
-		old.Entries = append(old.Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", 102+i), Kind: wswhiteboard.EntryAgent,
+		old.Entries = append(old.Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", 102+i), Kind: wswhiteboard.EntryAgent, Role: wswhiteboard.EntryRoleReply,
 			Text: fmt.Sprintf("Archive continuation %d.", i), At: at, Seq: 5 + i})
 	}
 	s.state.Topics = append(s.state.Topics, old)
@@ -756,8 +759,20 @@ func (s *commandModalBoardSource) ReadTopicRange(reg wsdashboard.Registration, l
 	if !s.owns(reg) {
 		return wsdashboard.TopicRange{}, false
 	}
-	rows, _, held, err := s.db.TopicRange(name, query.Cursor, query.Limit, query.Before)
-	if err != nil {
+	var rows *wswhiteboard.TopicRangeRows
+	var held []int
+	var err error
+	var marker *wsdashboard.TopicRangeFold
+	switch {
+	case query.FoldFirst > 0:
+		rows, _, held, err = s.db.TopicFoldRange(name, query.FoldFirst, query.FoldLast)
+		marker = &wsdashboard.TopicRangeFold{First: fmt.Sprint("e", query.FoldFirst), Last: fmt.Sprint("e", query.FoldLast)}
+	case query.Stubs:
+		rows, _, held, err = s.db.TopicRangeStubs(name, query.Cursor, query.Limit, query.Before)
+	default:
+		rows, _, held, err = s.db.TopicRange(name, query.Cursor, query.Limit, query.Before)
+	}
+	if err != nil || rows == nil {
 		return wsdashboard.TopicRange{}, false
 	}
 	html, err := wswhiteboard.RenderRangeRows(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, Held: held}, lang)
@@ -765,7 +780,7 @@ func (s *commandModalBoardSource) ReadTopicRange(reg wsdashboard.Registration, l
 		return wsdashboard.TopicRange{}, false
 	}
 	meta := rows.Metadata()
-	return wsdashboard.TopicRange{Topic: name, RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
+	return wsdashboard.TopicRange{Topic: name, RowsHTML: html, Fold: marker, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
 }
 func (s *commandModalBoardSource) ReadTopicTail(reg wsdashboard.Registration, lang string, names []string, limit int) ([]wswhiteboard.TopicFragment, bool) {
 	if !s.owns(reg) {
