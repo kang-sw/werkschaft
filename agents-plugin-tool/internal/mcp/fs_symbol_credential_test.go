@@ -161,6 +161,61 @@ func TestFSSymbolCredentialScanBudgetFailsTheCall(t *testing.T) {
 	}
 }
 
+// A usage search only counts files without a code grammar, unread. A hard link
+// to a native credential is told apart by its opened handle alone, so the count
+// must leave it out, as it leaves out nothing for an ordinary link.
+func TestFSSymbolUsageUnreadCountSkipsCredentialAlias(t *testing.T) {
+	// Not parallel: the credential deny set reads the process environment.
+	blobDir := fsSymbolGrammarBlobDir(t) // before the fixture replaces HOME
+	fx := newFSFixture(t, "codex")
+	fsSymbolInjectManager(t, fx, nil)
+	fsSymbolUseGoGrammar(t, fx, blobDir)
+	mustWrite(t, fx.root, "a.go", "package a\n\nfunc f() {\n\tHelloCall()\n}\n")
+	mustWrite(t, fx.root, "pub.txt", "HelloCall\n")
+	fsSymbolCommit(t, fx.root)
+
+	ssh := filepath.Join(os.Getenv("HOME"), ".ssh")
+	mustWrite(t, ssh, "id_test", "HelloCall private\n")
+	plain := t.TempDir()
+	mustWrite(t, plain, "plain.txt", "HelloCall plain\n")
+	alias := filepath.Join(fx.root, "alias.txt")
+	for _, tc := range []struct {
+		name, target string
+		unread       int
+		text         []string
+	}{
+		{"ordinary link", filepath.Join(plain, "plain.txt"), 2, []string{"alias.txt", "pub.txt"}},
+		{"credential link", filepath.Join(ssh, "id_test"), 1, []string{"pub.txt"}},
+	} {
+		if err := os.Link(tc.target, alias); err != nil {
+			t.Skipf("hard links unavailable: %v", err)
+		}
+		out := fsSymbolCall(t, fx, fsSymbolQ("HelloCall", "kind", "possible_call"))
+		if got := fsSymbolUsageLines(out); !slices.Equal(got, []string{"a.go:4 possible_call t1 HelloCall syntactic-call"}) {
+			t.Fatalf("%s: rows %q", tc.name, got)
+		}
+		if got := fsSymbolTextFiles(out); !slices.Equal(got, tc.text) || *out.Counts.Text != len(tc.text) {
+			t.Fatalf("%s: %d text matches in %q, want %q", tc.name, *out.Counts.Text, got, tc.text)
+		}
+		unread := -1
+		for _, n := range out.Notes {
+			if strings.Contains(n, "unreadable") {
+				t.Fatalf("%s: a note reveals a skipped file: %q", tc.name, n)
+			}
+			_, _ = fmt.Sscanf(n, "%d files not read", &unread)
+		}
+		if unread != tc.unread {
+			t.Fatalf("%s: %d files reported unread, want %d: %q", tc.name, unread, tc.unread, out.Notes)
+		}
+		if reply := fmt.Sprint(out); tc.unread == 1 && (strings.Contains(reply, "alias") || strings.Contains(reply, "private")) {
+			t.Fatalf("%s: protected file leaked: %s", tc.name, reply)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Usage and zone kinds classify live files through the caller's include
 // and guarded opener: a protected file, committed or dirty, under any
 // spelling of the credential base, yields no classified row, no text row,
