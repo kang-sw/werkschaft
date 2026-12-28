@@ -251,6 +251,125 @@ The module goes to `agents-plugin-tool/frontend/src/scenery/earth/land-light.ts`
 
 **Stop (380), (385).** Report the numbers to the lead and stop immediately if the combined working peak exceeds 120 MiB in any run on either machine. Stop and report if any fixed three-worker acceptance run exceeds 5 s in either lead-named quiet window. Earlier diagnostic timings are informational. Also report and stop if working memory is retained after worker termination, the 0.05 % share is exceeded or the visual check fails under (364). No fourth worker, higher limit or lower quality without the lead's approval. Rust and WASM remain excluded from the product calculation.
 
+### Result (2910ec35b9) - 2026-12-28
+
+All 18 cold starts and all three picture checks passed at `f6c5f3346b`. The slowest start took **3.849 s on Apple M3 Max** and **3.769 s on AMD Ryzen 7 9800X3D**. The calculation used **111.587 MiB** at peak on each machine and released its working buffers. These results cover these hosts and grids. The **180.142 MiB** simultaneous total with inputs and outputs is information for the ground phase. The epic still owns the whole-scene budget.
+
+`landLight(input, landLightWorkers(helperSource))` runs the TypeScript calculation in a primary worker with two helpers. The primary keeps the original grids, assigns work and computes strips itself. Helpers get copies of the data they read. The call rejects on helper failure and cleans up on both paths. A caller can supply another backend. No page calls this yet. The single-worker calculation at `04f88424bc` supplies the TypeScript pins. The only additions since the measured code are the offline picture tool at `b5f74b7024` and saved-output checks at `2910ec35b9`.
+
+#### Inputs and independent checks
+
+Reused the sampling, fixture and comparison through `937c01a0db`. The old `light_step()` picture failed. The independent picture reference here is full `finish()` at `8fd106cd24`. From its `agents-plugin-tool/frontend/scratch-terrain`, use the source and preparation command in “The three large inputs” after verifying the source's `SHA256SUMS`. Use bare Mac `ywtown`. Keep the following values in place order throughout.
+
+| Place | eyeY (m) | snowy (m) | Effective sun x, y, z |
+|---|---:|---:|---|
+| f1 | 108.6707124710083 | 3350 | −0.53457, 0.69466, −0.48133 |
+| valley30 | 268.0945167541504 | 650 | −0.7318535671098685, 0.17365223008053626, −0.6589652944553436 |
+| ywtown | 330 | 3350 | −0.68903, 0.37461, −0.62041 |
+
+For each place, `dir` is an isolated copy containing the prepared inputs, with no parent `sun.txt`. Use the three sun arguments directly, including the 10° Sils vector. `evidence` points to the preserved `tt.logs/tt.run/evidence` by absolute path. The following reproduces the reference check.
+
+~~~sh
+cargo build --release --locked --manifest-path sim/Cargo.toml
+test ! -e "$dir/../sun.txt"
+(cd "$dir" && sha256sum -c "$evidence/$place.sha")
+read -r sx sy sz < "$evidence/$place.sun"
+snowy=$(awk '$1 == "snowy" {print $2}' "$dir/meta.txt")
+THREADS=4 sim/target/release/terrain-sim "$dir" "$sx" "$sy" "$sz" direct=1 dirs=16 snowy="$snowy"
+(cd "$dir" && sha256sum -c "$evidence/$place-full.sha")
+~~~
+
+All 17 pinned files per place matched before projection, including four water grids, four height grids, metadata, four `light` files and four `m` files. Full drawing trees also matched, with 66, 42 and 53 files respectively. The SHA256 of each input and output manifest is recorded here so the checks survive copying the evidence.
+
+| Place | `<place>.sha` | `<place>-full.sha` |
+|---|---|---|
+| f1 | `9e219f4ea1eb844e4bb77ab7475995437c815cada9fd35b0e4e830413d7e70a0` | `2899db88abc4b4f29b4a8ee5bdbeab8cb1c8d8ed48c0e9302142db0cdcfd4f98` |
+| valley30 | `8391e0d00e5d688bd2596d17657bd6277834fcbab26bc1a8fbf22000a70c6a81` | `7786e08af8376ed26b4c274b34a46fa3a2a76d5e36e1852cbff6213c58b72631` |
+| ywtown | `752d5e15ebdb853e9208b78562c798858ccdba9d929c37aefd6db9a9d672fa46` | `15feba7d942de2d025819f831ec9562fd33d92c75c361fbc62e3415fd48ace32` |
+
+M denotes measured values and C denotes calculations. On the desktop before the walk, `e3106f3c7f` used the eye heights above, spare 45 and residual radius 1e12 m. Preparation took M 270 / 302 / 331 ms. Each place had 0 / 0 / 0 / 0 different decoded heights at L0–L3. L2 / L3 weight counts differing by one were 3 / 4, 4 / 7 and 8 / 8. None crossed used versus unused. The counts crossing 255 were 1 / 1 / 2. At `f2cea0f81f` all required sun samples matched on every level.
+
+The small native expectation from `fixture-t9ab.py` and `t9ab.patch` at `83a2eac704` reproduced twice and matched the separate scratch chain. The TypeScript call matched all 3,600 bytes, including sun. The historical fixture at `3697ab63c4` stays intact.
+
+#### Choice and equivalence
+
+The queue spreads uneven work. On the desktop the measured busy times for queued Yeongwol strips were M 2,923 / 2,937 / 2,976 ms per worker. Regrouping those strips by fixed 208-row bands gives C 1,879 / 3,229 / 3,727 ms. Leaving the primary idle would give the two helpers all that work. The primary computes between message turns. The queue uses 16 rows, up to three strips per helper. Eight rows increased message traffic. Reversing 24-row strips with the smaller cache showed no consistent gain. These comparisons informed the choice before either acceptance window.
+
+In desktop Chromium, first the one-worker output matched the TypeScript pins, then all 18 place and variant combinations matched byte for byte. They covered one worker with full sources, one with 32,768 or 16,384 cache entries, three with 8 or 16 rows at 32,768, and three in reverse order with 24 rows at 16,384. Evidence in `tt.product/fetched/tt.product/pc/tt.product/out/desktop-20261228T080615Z/evidence.json` includes earlier loaded diagnostics, excluded from acceptance under (385). Against native `t9ab` the counts were 8 / 6 / 0 out of 14,376,960 bytes per place, maxima 1 / 1 / 0 and zero different sun bytes. All acceptance runs repeated these results.
+
+#### Cold starts and memory
+
+The lead assigned the Mac window at 17:45 KST and the desktop window after Canyon at 17:57 KST. Both ran CPU-only headless Chromium 159.0.8154.6 with `bash tt.accept/src/job.sh`, `run.mjs` SHA256 `72802e701cfa3f42964d70aa1de228febb6d8f7ab42373ae3db058d82da252f5`. Each measurement launched a fresh browser with zero workers and observed three. The page timed from before constructing the primary through receipt of all bytes, including initial grid transfer, startup, preparation, copies, messages, sun, joint sky and bounce, and fill. The page transferred its grids just once to the primary for startup. After the timed result the same workers measured sky alone. C bounce subtracts that diagnostic wall time from the joint walk using unrounded values.
+
+- Apple M3 Max, `tt.accept/out/mac-20261228T084505Z/evidence.json`. M starting loads 2.79–3.17, other CPU use 0.87–1.91 cores, including system services and the dashboard.
+- AMD Ryzen 7 9800X3D on wsl-build, four cores, `tt.accept/fetched/tt.accept/pc/tt.accept/out/desktop-20261228T085728Z/evidence.json`. M starting loads 1.86–1.97. Other processor use was within 0.01 core of zero. The browser, Node, esbuild and host services ran with no competing job. No acceptance repeats on either host.
+
+| Host, place, start | M total ms | M prep | M sun | M joint | M sky alone | C bounce |
+|---|---:|---:|---:|---:|---:|---:|
+| Mac f1 1 | 2871.8 | 275.1 | 637.5 | 1892.4 | 1412.1 | 480.3 |
+| Mac f1 2 | 2887.1 | 288.8 | 637.4 | 1891.2 | 1400.8 | 490.4 |
+| Mac f1 3 | 2844.1 | 295.9 | 634.3 | 1846.4 | 1384.7 | 461.7 |
+| Mac valley30 1 | 3524.2 | 291.1 | 1553.3 | 1613.7 | 1277.9 | 335.8 |
+| Mac valley30 2 | 3580.4 | 294.2 | 1586.2 | 1634.3 | 1290.0 | 344.3 |
+| Mac valley30 3 | 3506.6 | 299.2 | 1540.5 | 1602.0 | 1275.2 | 326.7 |
+| Mac ywtown 1 | 3836.0 | 304.2 | 1504.1 | 1961.7 | 1529.2 | 432.5 |
+| Mac ywtown 2 | 3809.9 | 293.5 | 1520.6 | 1929.8 | 1526.7 | 403.2 |
+| Mac ywtown 3 | 3849.2 | 292.6 | 1527.4 | 1966.0 | 1487.4 | 478.5 |
+| Desktop f1 1 | 2856.6 | 300.6 | 530.5 | 1925.2 | 1620.2 | 305.0 |
+| Desktop f1 2 | 2877.9 | 294.4 | 522.5 | 1979.2 | 1582.2 | 397.1 |
+| Desktop f1 3 | 2954.1 | 345.6 | 516.3 | 2006.0 | 1593.6 | 412.4 |
+| Desktop valley30 1 | 3390.7 | 315.1 | 1269.1 | 1723.4 | 1500.7 | 222.7 |
+| Desktop valley30 2 | 3490.3 | 293.4 | 1342.0 | 1773.1 | 1523.7 | 249.5 |
+| Desktop valley30 3 | 3385.0 | 307.2 | 1268.8 | 1723.7 | 1508.1 | 215.6 |
+| Desktop ywtown 1 | 3635.8 | 299.7 | 1206.5 | 2049.2 | 1748.2 | 300.9 |
+| Desktop ywtown 2 | 3717.4 | 302.5 | 1224.1 | 2108.5 | 1696.3 | 412.2 |
+| Desktop ywtown 3 | 3769.0 | 325.6 | 1252.2 | 2111.0 | 1747.3 | 363.7 |
+
+On every start in all six rows below, M working buffers went from 0 to 117,007,368 bytes (111.587 MiB) at fill and back to 0 after termination. Phase accounting counted each backing buffer once across transfers and both copies while live. At peak the primary held 27,591,000 bytes, each helper 44,427,096, transport 552,960 and short rows 9,216. The caller grids were 57,507,840 bytes (54.844 MiB) and the returned arrays 14,376,960 (13.711 MiB). The later sky diagnostic reached 111.666 MiB of work.
+
+The harness ended both helpers after the diagnostic and checked the primary while alive. Chromium listed no buffers even for eight live input grids. After collection, subtracting the hashed grids, script and module tables from backing storage left 35 bytes in every run. Terminating the primary left zero workers. The readings below are independent observations, with the maximum of three readings per column in MiB. RSS gives renderer before, peak, after helpers and after primary. Heap and backing give page before, all four contexts at the sampled peak and page after. The page ends with grids and output.
+
+| Host and place | M middle / slowest ms | M renderer RSS | M JS heap used | M backing |
+|---|---:|---|---|---|
+| Mac f1 | 2871.8 / 2887.1 | 212.6 / 376.7 / 269.6 / 267.9 | 0.60 / 6.02 / 0.63 | 54.94 / 180.36 / 68.66 |
+| Mac valley30 | 3524.2 / 3580.4 | 212.5 / 376.6 / 268.9 / 267.2 | 0.60 / 5.19 / 0.63 | 54.94 / 180.37 / 68.66 |
+| Mac ywtown | 3836.0 / 3849.2 | 212.5 / 380.6 / 269.3 / 267.6 | 0.60 / 5.80 / 0.63 | 54.94 / 180.37 / 68.66 |
+| Desktop f1 | 2877.9 / 2954.1 | 223.2 / 380.5 / 264.7 / 260.3 | 0.60 / 5.12 / 0.63 | 54.94 / 180.37 / 68.66 |
+| Desktop valley30 | 3390.7 / 3490.3 | 223.1 / 380.9 / 264.5 / 260.5 | 0.60 / 5.86 / 0.63 | 54.94 / 180.36 / 68.66 |
+| Desktop ywtown | 3717.4 / 3769.0 | 222.6 / 379.8 / 264.3 / 260.2 | 0.60 / 6.06 / 0.63 | 54.94 / 180.36 / 68.66 |
+
+#### Matched pictures
+
+`tt.draw/scripts/project.sh` verified all 57,507,840 projected bytes per place on disk using integer interpolation checks. Only `light0..3.bin` and the sun component of `m0..3.bin` could change. The lead arranged one GPU run, `RUN=lc-2 bash tt.draw/scripts/draw.sh`, with all six pictures in one browser. Both sides used the same cameras, switches, scenes and sun, `SPEC=K:near=0`, scale 2, 1652 × 960. Rendering used `3290e4b4bf` and the preserved patch SHA256 `6f1f2228f069a9004f997e1780e630172940c74e5400e3175a0c92ec07deb31d`. The desktop reported ANGLE D3D12 on NVIDIA GeForce RTX 5080. The limiter's longest piece was 41 ms, maximum utilization 75% in 4,807 samples, with no display resets.
+
+M compares each TypeScript picture to its matching full picture. The denominator is 1,585,920. Groups use eight neighbors at maximum RGB delta above 8/255, with the wall reported separately.
+
+| Place | Pixels over 8 | Share | Max delta | Largest group outside wall |
+|---|---:|---:|---:|---|
+| Donggang | 216 | 0.013620% | 67 | 14 at x565–571 y429–433 |
+| Sils | 80 | 0.005044% | 26 | 21 at x1161–1175 y184–187 |
+| Yeongwol | 484 | 0.030519% | 77 | 16 each at x515–518 y508–513 and x1078–1083 y865–869 |
+
+The lead accepted all three at 17:47 KST after the 8× visual check. Side by side the gullies stay dark and shade keeps its color without a navy cast. No visible ring, checkerboard, pattern or other connected area appeared. The Yeongwol wall at x948–963 y776–791 accounts for 146 of the 484 pixels. They all count. At delta above 3 the wall group has 165 pixels. The wall carries one ground sample up the building and remains a separate drawing fault. Earlier limits still apply to the evidence below, including the 17/540,450 full-to-`t5a` changes, loss of 14/39 tiny dark components and partial loss of sub-4 m ground shadows.
+
+M used cells with a channel over 8 from the rounded same-level 2 × 2 full mean are diagnostic only.
+
+| Place | L0 | L1 | L2 | L3 |
+|---|---:|---:|---:|---:|
+| f1 | 3775/161838 | 8518/573796 | 1427/149046 | 8385/483541 |
+| valley30 | 57487/161838 | 139289/550384 | 47275/220350 | 28429/506343 |
+| ywtown | 20514/161838 | 33736/522828 | 12309/327944 | 16797/537552 |
+
+Local evidence includes `tt.draw/fetched-2/tt.draw/runs/lc-2/results/` for captures and stamps, `tt.draw/analysis-2/tt.draw/runs/lc-2/analysis/` for counts, 8× differences and 20× triptychs, and `tt.draw/fetched/tt.draw/data/ts/` for the paired manifests and used-cell breakdown. The independent 8× PNGs matched the tracked offline tool byte for byte. No large data or test bundles entered git.
+
+#### Verification
+
+- 81 focused tests passed on the Mac, covering the native fixture, alternate backend, missing and high terrain, water, curvature, packing errors, exact sun, worker scheduling, failures, input ownership and release.
+- On wsl-build, `npm run --prefix frontend verify` from `agents-plugin-tool` passed both typechecks, 8,729 tests and both Go frontend contracts. Eight optional tests skipped, zero failures and zero test warnings. All 107 bundles matched `86921c62d8` byte for byte, including the two with size flags. The separate temporary page check with `node build.mjs --check` bundled both worker sources in the outer page. Its only missing output was the intentionally unpublished trial page.
+- On wsl-build in `frontend/land-light-trial/picture`, `go test -v -count=1 main.go main_test.go`, formatting and build passed. The tests cover the exact 0.05% boundary, unreadable and wrong-sized input on either side and output safety. The tool passed every real pair.
+- On wsl-build in `frontend/land-light-trial`, both Node syntax checks and all eight `node --test check-output.test.mjs` cases passed, including a changed byte within tolerance rejected by its hash. `node check-output.mjs <native-t9ab> <typescript>` matched all 24 saved files to the separate pins. These offline checks cover the five trial files added after the frontend suite.
+- The first drawing attempt stopped before capturing any picture when Chromium trapped during the optional system query. The lead approved removing the query for the successful run. That run logged four Chromium warnings, ten nonfatal D-Bus errors and the two known Donggang file warnings described below. Each remote call also logged one SSH transport warning.
+
 ## Not in this ticket
 
 - The kept picture, contact light, time of day, moon, cloud shadow and the clock setting in `261227-feat-scenery-earth-light`.
