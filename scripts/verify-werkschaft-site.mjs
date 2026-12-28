@@ -324,7 +324,7 @@ async function tourState(page) {
   return page.evaluate(() => ({
     pressed: [...document.querySelectorAll('#tour-langs [aria-pressed="true"]')].map((node) => node.getAttribute('data-tour-lang')),
     videos: document.querySelectorAll('#tour-stage video').length,
-    controls: document.querySelectorAll('.tour-controls, .tour-cc-strip, .tour-caption-box').length,
+    controls: document.querySelectorAll('.tour-controls, .tour-cc, .tour-caption-box').length,
     placeholder: Boolean(document.querySelector('#tour-stage .tour-ph')),
     chip: document.querySelector('#tour-stage .tour-ph-chip')?.textContent || '',
     title: document.querySelector('#tour-stage .tour-ph-t')?.textContent || '',
@@ -586,14 +586,84 @@ async function assertCaption(page, label, srclang, text) {
       background: style.backgroundColor, font: style.fontFamily.split(',')[0],
       inside: rect.left >= stage.left && rect.right <= stage.right && rect.top >= stage.top && rect.bottom <= controls.top && rect.width > 0,
       modes: Object.fromEntries([...document.querySelectorAll('.tour-video track')].map((node) => [node.srclang, node.track.mode])),
-      selected: [document.querySelector('select.tour-cc').value, ...[...document.querySelectorAll('.tour-cc-strip [aria-pressed="true"]')].map((node) => node.dataset.ttrack)] };
+      selected: document.querySelector('select.tour-cc').value };
   });
   assert.ok(look.em.every((value) => Math.abs(value - 1) < 0.01), `${label} 1em inline padding ${look.em}`);
   assert.equal(look.background, 'rgba(10, 14, 24, 0.88)', label + ' caption box');
   assert.ok(look.inside, label + ' caption sits above the controls inside the stage');
-  assert.deepEqual(look.selected, [srclang, srclang], label + ' subtitle selection');
+  assert.equal(look.selected, srclang, label + ' subtitle selection');
   for (const [key, mode] of Object.entries(look.modes)) assert.equal(mode, key === srclang ? 'hidden' : 'disabled', `${label} ${key} track mode`);
   return look.font;
+}
+
+// The top bar only switches the dubbed video, and nothing of the player is cut
+// off: by the fixed-height sticky stage when layered, else by the page width.
+async function assertTourBar(page, name, layered) {
+  const bar = await page.evaluate((layered) => {
+    const box = (node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return { left, top, right, bottom }; };
+    const top = document.querySelector('.tour-bar-top');
+    const clip = layered ? box(document.getElementById('choreo-sticky')) : { left: 0, top: -Infinity, right: innerWidth, bottom: Infinity };
+    if (layered) clip.top = document.getElementById('site-hdr').getBoundingClientRect().bottom;
+    return { children: [...top.children].map((node) => node.id),
+      controls: [...top.querySelectorAll('button, select, input, a, [tabindex]')].map((node) => [node.localName, node.dataset.tourLang]),
+      pickers: [...document.querySelectorAll('#tour select')].map((node) => [node.className, Boolean(node.closest('.tour-controls'))]),
+      clipped: ['.tour-shell', '.tour-bar-top', '#tour-stage', '.tour-controls', '#tour-meta', ...[...top.querySelectorAll('button')].map((node) => `[data-tour-lang="${node.dataset.tourLang}"]`)]
+        .map((selector) => ({ selector, ...box(document.querySelector(selector)) }))
+        .filter((rect) => rect.left < clip.left - 0.5 || rect.right > clip.right + 0.5 || rect.top < clip.top - 0.5 || rect.bottom > clip.bottom + 0.5) };
+  }, layered);
+  assert.deepEqual(bar, { children: ['tour-langs'], controls: TOUR_KEYS.map((key) => ['button', key]), pickers: [['tour-cc', true]], clipped: [] }, name + ' tour bar');
+}
+
+// Every control stays inside the stage, in one row and without overlap.
+async function assertControlRow(page, label) {
+  const bad = await page.evaluate(() => {
+    const stage = document.getElementById('tour-stage').getBoundingClientRect();
+    const row = document.querySelector('.tour-ctrl-row');
+    const boxes = [...row.children, ...row.querySelectorAll('select'), document.querySelector('.tour-seek')]
+      .map((node) => ({ name: node.className, inRow: node.parentElement === row, box: node.getBoundingClientRect() }));
+    const found = boxes.filter(({ box }) => !box.width || !box.height || box.left < stage.left - 0.5 || box.right > stage.right + 0.5
+      || box.top < stage.top - 0.5 || box.bottom > stage.bottom + 0.5).map(({ name, box }) => `${name} leaves the stage: ${box.left}..${box.right} in ${stage.left}..${stage.right}`);
+    const inRow = boxes.filter((entry) => entry.inRow);
+    inRow.slice(1).forEach(({ name, box }, i) => { if (box.left < inRow[i].box.right - 0.5) found.push(`${name} overlaps ${inRow[i].name}`); });
+    if (row.scrollWidth > row.clientWidth) found.push(`row overflows: ${row.scrollWidth} > ${row.clientWidth}`);
+    return found;
+  });
+  assert.deepEqual(bad, [], label + ' control row');
+}
+
+// Renders every cue in a copy of the caption box beside the real one. The copy
+// is gone again before the page can paint or run any other script.
+async function assertTwoLineCues(page, name, tracks) {
+  const measure = (samples) => page.evaluate((samples) => {
+    const real = document.querySelector('.tour-caption-box');
+    const stage = document.getElementById('tour-stage').getBoundingClientRect();
+    const copy = real.cloneNode(false);
+    copy.hidden = false;
+    real.after(copy);
+    try {
+      return samples.map(({ srclang, text }) => {
+        copy.lang = srclang;
+        copy.textContent = text;
+        const style = getComputedStyle(copy);
+        const box = copy.getBoundingClientRect();
+        const height = box.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+        return { lines: Math.round(height / parseFloat(style.lineHeight) * 100) / 100,
+          overflow: copy.scrollWidth > copy.clientWidth || copy.scrollHeight > copy.clientHeight || box.left < stage.left || box.right > stage.right || box.top < stage.top };
+      });
+    } finally {
+      copy.remove();
+    }
+  }, samples);
+  // The measurement itself has to tell two lines from three.
+  assert.deepEqual((await measure(['a', 'a\nb', 'a\nb\nc'].map((text) => ({ srclang: 'en', text })))).map((look) => Math.round(look.lines)), [1, 2, 3], name + ' line measurement');
+  const samples = tracks.flatMap(({ srclang, cues }) => cues.map(({ text }, i) => ({ srclang, text, cue: i + 1 })));
+  const looks = await measure(samples);
+  const bad = samples.flatMap(({ srclang, cue, text }, i) => (looks[i].lines > 2.05 || looks[i].overflow
+    ? [`${srclang} cue ${cue}: ${looks[i].lines} lines${looks[i].overflow ? ', overflows' : ''}: ${JSON.stringify(text)}`] : []));
+  assert.equal(looks.length, samples.length);
+  assert.equal(bad.length, 0, `${name} captions over two lines or outside the box:\n${bad.join('\n')}`);
+  assert.equal(await page.locator('.tour-caption-box').count(), 1, name + ' measuring copy removed');
+  return samples.length;
 }
 
 const seekTo = (page, second) => page.locator('.tour-seek').fill(String(second));
@@ -613,14 +683,14 @@ async function openPlayable({ page, name, layered }) {
   await serveMedia(page, playableMedia);
   await page.goto(base + '/index.html#tour', { waitUntil: 'load' });
   await assertLanded(page, name, '#tour', layered);
-  // Start from English in either page language, for its four subtitle tracks.
+  // Start from English in either page language, for its 11 subtitle tracks.
   await page.locator('#tour-langs [data-tour-lang="en"]').click();
   await until(page, name + ' metadata', () => document.querySelector('.tour-video').readyState >= 1 && !document.querySelector('.tour-seek').disabled);
   return served;
 }
 
 async function assertPlayback(s) {
-  const { page, name, lang, layered, shot } = s;
+  const { page, name, lang, viewport, layered, shot } = s;
   const served = await openPlayable(s);
   const cues = new Map();
   for (const entry of playableMedia.tour.languages) {
@@ -632,6 +702,8 @@ async function assertPlayback(s) {
   const t = dict[lang];
   assert.deepEqual(await page.locator('.tour-cc option').evaluateAll((nodes) => nodes.map((node) => [node.value, node.textContent])),
     [...tracks.map((track) => [track.srclang, track.label]), ['off', t['tour.off']]], name + ' subtitle choices');
+  assert.equal(tracks.length, 11, name + ' English subtitle tracks');
+  await assertTourBar(page, name, layered);
 
   // Playing through the first two cues proves that real cuechange events draw the box.
   await page.evaluate(() => {
@@ -665,20 +737,28 @@ async function assertPlayback(s) {
     }, second);
     assert.equal(await page.locator('.tour-time').textContent(), `${clock(second)} / ${clock(english.durationSec)}`, name + ' time');
     for (const track of tracks) {
-      // Alternate the two equivalent controls.
-      if (second === middle) await page.locator('select.tour-cc').selectOption(track.srclang);
-      else await page.locator(`.tour-cc-strip [data-ttrack="${track.srclang}"]`).click();
+      await page.locator('select.tour-cc').selectOption(track.srclang);
       fonts.push(await assertCaption(page, `${name} ${second}s`, track.srclang, cueAt(track.cues, second)));
+      // Covers every native label, the longest one included.
+      if (second === middle) await assertControlRow(page, `${name} ${track.srclang}`);
       if (second === middle) await shot('caption-' + track.srclang, page.locator('#tour-stage'));
       if (second === middle && track.srclang === 'en') await shot('stage', page.locator('#tour'));
     }
   }
-  assert.equal(new Set(fonts).size, 4, `${name} one font priority per language ${fonts}`);
+  // Five caption fonts; the Latin and Cyrillic additions inherit the page font.
+  assert.equal(new Set(fonts).size, 5, `${name} caption font priorities ${fonts}`);
+  const fontOf = (srclang) => fonts[tracks.findIndex((track) => track.srclang === srclang)];
+  assert.equal(new Set(['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant'].map(fontOf)).size, 5, `${name} distinct caption fonts ${fonts}`);
+  const pageFont = await page.evaluate(() => getComputedStyle(document.getElementById('tour-stage')).fontFamily.split(',')[0]);
+  for (const srclang of ['es', 'fr', 'de', 'pt-BR', 'ru', 'it']) assert.equal(fontOf(srclang), pageFont, `${name} ${srclang} inherits the page font`);
+  // The narrowest supported screen decides whether authored lines fit.
+  const fitted = viewport.width === SIZES.compact.width ? await assertTwoLineCues(page, name, tracks) : 0;
   await page.locator('select.tour-cc').selectOption('off');
   await page.locator('.tour-caption-box').waitFor({ state: 'hidden' });
   assert.deepEqual(await page.evaluate(() => [[...document.querySelector('.tour-video').textTracks].map((track) => track.mode),
-    document.querySelector('.tour-cc-strip [aria-pressed="true"]').dataset.ttrack]), [['disabled', 'disabled', 'disabled', 'disabled'], 'off'], name + ' subtitles off');
-  await page.locator('.tour-cc-strip [data-ttrack="ja"]').click();
+    document.querySelector('select.tour-cc').value]), [tracks.map(() => 'disabled'), 'off'], name + ' subtitles off');
+  await assertControlRow(page, name + ' off');
+  await page.locator('select.tour-cc').selectOption('ja');
 
   // Volume and mute.
   const audio = () => page.evaluate(() => { const video = document.querySelector('.tour-video'); return [video.volume, video.muted, Number(document.querySelector('.tour-volume').value), document.querySelector('.tour-mute').getAttribute('aria-label')]; });
@@ -731,11 +811,11 @@ async function assertPlayback(s) {
     const [second] = sharedCueSeconds([cues.get(track.src)], english.durationSec);
     await seekTo(page, second);
     await assertCaption(page, `${name} ${entry.key} video`, track.srclang, cueAt(cues.get(track.src), second));
-    assert.deepEqual(await page.evaluate(() => [document.querySelector('.tour-video') === window.wsVideo, window.wsVideo.volume, document.querySelectorAll('.tour-cc-strip').length, document.querySelectorAll('select.tour-cc option').length]),
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('.tour-video') === window.wsVideo, window.wsVideo.volume, document.querySelectorAll('select.tour-cc').length, document.querySelectorAll('select.tour-cc option').length]),
       [true, 0.4, 1, entry.tracks.length + 1], `${name} ${entry.key} swap keeps one player and its volume`);
   }
   assert.ok(served.length >= 4 && served.every((request) => request.status === 206 && request.range), `${name} ranged media ${JSON.stringify(served)}`);
-  return `cuechange captions, 4 EN tracks + Off, seek ${middle}s/${last}s, volume, fullscreen, 4 videos; ${served.length} ranged 206 responses`;
+  return `cuechange captions, ${tracks.length} EN tracks + Off, ${fitted ? `${fitted} cues within two lines, ` : ''}seek ${middle}s/${last}s, volume, fullscreen, 4 videos; ${served.length} ranged 206 responses`;
 }
 
 const TOUR_IDLE_MS = 2500;
@@ -1032,7 +1112,7 @@ try {
     const languages = media.tour.languages;
     const captions = languages.flatMap((entry) => entry.tracks.map((track) => track.src));
     const posters = languages.map((entry) => entry.poster).filter(Boolean);
-    assert.deepEqual([new Set(captions).size, new Set(posters).size], [10, 4], 'tour asset counts');
+    assert.deepEqual([new Set(captions).size, new Set(posters).size], [17, 4], 'tour asset counts');
     for (const [paths, type] of [[captions, mime['.vtt']], [posters, mime['.jpg']]]) {
       for (const path of paths) {
         const response = await fetch(new URL(path, base + '/index.html'));
