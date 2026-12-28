@@ -627,7 +627,14 @@
       "registered_at": "2026-12-26T17:14:04Z"
     },
     "261227-chore-frontend-builder-rust-toolchain": {
-      "registered_at": "2026-12-26T15:16:20Z"
+      "registered_at": "2026-12-26T15:16:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "docs/261228-drop-earth-landscape-tickets",
+        "phase": "closed",
+        "touched_at": "2026-12-28T13:41:49Z"
+      }
     },
     "261227-chore-gallery-scenery-landed-scenes-follow-up": {
       "registered_at": "2026-12-27T05:28:42Z"
