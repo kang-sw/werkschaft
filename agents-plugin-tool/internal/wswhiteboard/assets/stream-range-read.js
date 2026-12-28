@@ -507,12 +507,16 @@
     return parts === null ? [[fold.getAttribute('data-first'), fold.getAttribute('data-last')]] :
       stubIDs(fold, 'data-segments').map(function (pair) { return pair.split(':'); });
   }
+  function entryTime(node) {
+    var time = node.querySelector('.entry-at'), stamp = time && time.getAttribute('data-stamp') || '';
+    return { at: time && +time.getAttribute('data-at'), stamp: stamp, clock: stamp.slice(11) || (time && time.textContent || '').trim() };
+  }
   function foldMembers(fold) {
     var groups = entryGroups(rangeEntries(fold));
     if (!isStub(fold)) return groups.map(function (g) {
-      var node = g.nodes[0], time = node.querySelector('.entry-at'), ms = time && +time.getAttribute('data-at');
-      var stamp = time && time.getAttribute('data-stamp') || '', shown = Date.parse(stamp.replace(' ', 'T') + 'Z');
-      g.clock = stamp.slice(11) || (time && time.textContent || '').trim();
+      var node = g.nodes[0], time = entryTime(node), ms = time.at, stamp = time.stamp;
+      var shown = Date.parse(stamp.replace(' ', 'T') + 'Z');
+      g.clock = time.clock;
       g.at = ms; g.stamp = stamp;
       g.log = node.matches('.agent');
       g.items = [];
@@ -574,7 +578,13 @@
     var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); }), T = window.wsT;
     var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to;
     members = members || foldMembers(fold);
-    var n = members.length, first = members[0], last = members[n - 1];
+    // The label counts events, as the server does. The range's end and the
+    // system toggle read every mounted sibling; an unmounted stub member is
+    // its own only sibling.
+    var n = members.filter(function (m) { return /^e[1-9][0-9]*$/.test(m.id); }).length;
+    var siblings = members.reduce(function (sum, m) { return sum + (m.nodes.length || 1); }, 0);
+    var first = members[0], tail = members[members.length - 1];
+    var last = tail && tail.nodes.length > 1 ? entryTime(tail.nodes[tail.nodes.length - 1]) : tail;
     if (label) {
       var rangeNode = fold.ownerDocument.createElement('span');
       rangeNode.className = 'wb-range-at';
@@ -598,7 +608,7 @@
       pv.textContent = logs.length ? logPreview(logs[logs.length - 1]) || '…' : T ? T('js.wb.fold.empty') : '';
       pv.classList.toggle('wb-fpv-none', !logs.length);
     }
-    if (!logs.length || logs.length === n) { if (tools) tools.remove(); return; }
+    if (!logs.length || logs.length === siblings) { if (tools) tools.remove(); return; }
     if (!tools) {
       tools = fold.ownerDocument.createElement('div'); tools.className = 'wb-ftools';
       tools.innerHTML = '<button type="button" class="wb-fsys" aria-expanded="false"></button>';
