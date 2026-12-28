@@ -1022,7 +1022,7 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 	var queued []QueuedInput
 	var mail []string
 	var claims []string
-	var reports []steeredReport
+	var reports reportBatch
 	for _, s := range entries {
 		switch {
 		case len(s.Queued) > 0:
@@ -1035,11 +1035,11 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 				c.holdSender("")
 			}
 		default:
-			reports = append(reports, s)
+			reports.add(splitReportTexts(s.requeued()), s.stagedIDs)
 			claims = append(claims, s.InboxClaims...)
 		}
 	}
-	if len(reports) > 0 {
+	if len(reports.parts) > 0 {
 		c.parkedReports = 0
 	}
 	err := c.update(func(rec *Record) {
@@ -1065,9 +1065,7 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 		if len(mail) > 0 {
 			rec.Mail = append(rec.Mail, mail...)
 		}
-		for _, s := range reports {
-			rec.appendReports(splitReportTexts(s.requeued()), s.stagedIDs)
-		}
+		rec.appendReportBatch(reports)
 	})
 	c.finishSteerClaims(claims, err == nil)
 }

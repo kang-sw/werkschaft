@@ -18,9 +18,10 @@ import (
 // stagedReports stands in for the daemon's callback: it accepts, and checks
 // that the runner holds none of the locks a board change could need.
 type stagedReports struct {
-	mu    sync.Mutex
-	calls [][]string
-	fail  []error // answers of the next calls, before the default nil
+	mu     sync.Mutex
+	calls  [][]string
+	handed []wsinbox.StagedDelivery // unprepared deliveries of all calls
+	fail   []error                  // answers of the next calls, before the default nil
 }
 
 func (s *stagedReports) list() [][]string {
@@ -29,8 +30,8 @@ func (s *stagedReports) list() [][]string {
 	return slices.Clone(s.calls)
 }
 
-func (s *stagedReports) callback(t *testing.T, conv func(replyID string) *conv) func(string, []string) error {
-	return func(replyID string, accepted []string) error {
+func (s *stagedReports) callback(t *testing.T, conv func(replyID string) *conv) func(string, []string, []wsinbox.StagedDelivery) error {
+	return func(replyID string, accepted []string, unprepared []wsinbox.StagedDelivery) error {
 		c := conv(replyID)
 		for name, mu := range map[string]*sync.Mutex{"mu": &c.mu, "wmu": &c.wmu, "inputMu": &c.inputMu} {
 			if !mu.TryLock() {
@@ -42,6 +43,7 @@ func (s *stagedReports) callback(t *testing.T, conv func(replyID string) *conv) 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, slices.Clone(accepted))
+		s.handed = append(s.handed, unprepared...)
 		if len(s.fail) > 0 {
 			err := s.fail[0]
 			s.fail = s.fail[1:]
@@ -63,6 +65,21 @@ func (s *stagedReports) check(t *testing.T, what string, want ...[]string) {
 	if got := s.list(); !slices.EqualFunc(got, want, slices.Equal[[]string]) {
 		t.Fatalf("%s: reported %v, want %v", what, got, want)
 	}
+}
+
+// checkHanded wants one complete unprepared delivery per ID over all calls.
+func (s *stagedReports) checkHanded(t *testing.T, what string, want ...string) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var got []string
+	for _, d := range s.handed {
+		got = append(got, d.EntryID)
+		if len(d.Actions) != 1 || d.Actions[0].Topic != "topic" || d.Actions[0].On == nil || !*d.Actions[0].On {
+			t.Fatalf("%s: handed over %+v", what, d)
+		}
+	}
+	checkStagedIDs(t, what+" handed over", got, want)
 }
 
 func acceptedStagedMarkers(t *testing.T, inbox string) []string {
@@ -151,12 +168,12 @@ func TestStagedDeliveryNativePrompt(t *testing.T) {
 		checkStagedMarkers(t, "during the write", c.inbox, []string{queued, reported, held}, nil)
 	}}
 	accept := c.r.opts.StagedActions
-	c.r.opts.StagedActions = func(replyID string, ids []string) error {
+	c.r.opts.StagedActions = func(replyID string, ids []string, unprepared []wsinbox.StagedDelivery) error {
 		stored := queuedMailSnapshot(t, c)
 		if got := stored.undeliveredStagedIDs(); !slices.Contains(got, queued) || !slices.Contains(got, held) {
 			t.Errorf("the text left the record before its actions were accepted: %v", got)
 		}
-		return accept(replyID, ids)
+		return accept(replyID, ids, unprepared)
 	}
 	c.kick()
 	if !c.turn {
@@ -388,7 +405,7 @@ func TestStagedDeliveryCapFenceDrops(t *testing.T) {
 
 // Closing at startup has no loop to discard the actions of the dropped text.
 func TestStagedDeliveryStartupClose(t *testing.T) {
-	for _, how := range []string{"expired", "dead binding"} {
+	for _, how := range []string{"expired", "dead binding", "historical"} {
 		t.Run(how, func(t *testing.T) {
 			c, _ := idleStagedWorker(t, ProcessExternal)
 			id := prepareStagedEntry(t, c, "queued")
@@ -400,11 +417,16 @@ func TestStagedDeliveryStartupClose(t *testing.T) {
 			}
 			checkStagedMarkers(t, "before", c.inbox, []string{id}, nil)
 			rec := c.record()
-			if how == "expired" {
+			switch how {
+			case "expired":
 				if !c.r.retireExpiredAtStart(rec) {
 					t.Fatal("startup retirement failed")
 				}
-			} else {
+			case "historical":
+				if !c.r.retireHistoricalExpiredAtStart(rec) {
+					t.Fatal("historical retirement failed")
+				}
+			default:
 				c.r.closeDeadAtStart(rec, deadCheckoutRefusal(rec.Root), resolvedAgentBinding{root: rec.Root, cwd: rec.Root})
 			}
 			checkStagedMarkers(t, "closed", c.inbox, nil, nil)
@@ -412,19 +434,11 @@ func TestStagedDeliveryStartupClose(t *testing.T) {
 	}
 }
 
-// Startup keeps the actions whose text can still be delivered, discards the
-// rest, and replays nothing by itself.
-func TestStagedDeliveryRecovery(t *testing.T) {
-	c, _ := idleStagedWorker(t, ProcessExternal)
-	reports := watchStagedReports(t, c)
-	accepted := prepareStagedEntry(t, c, "accepted")
-	if err := wsinbox.AcceptStagedActions(c.inbox, []string{accepted}); err != nil {
-		t.Fatal(err)
-	}
-	queued := prepareStagedEntry(t, c, "queued")
-	steered := prepareStagedEntry(t, c, "steered")
-	prepareStagedEntry(t, c, "orphan")
-	claimed := sendStagedSteer(t, c, "claimed", true)
+// claimStagedEntry leaves a prepared marker whose entry is still claimed. Call
+// it after every prepareStagedEntry, which takes over the claims it finds.
+func claimStagedEntry(t *testing.T, c *conv, text string) string {
+	t.Helper()
+	id := sendStagedSteer(t, c, text, true)
 	held, err := wsinbox.Held(c.inbox)
 	if err != nil {
 		t.Fatal(err)
@@ -436,12 +450,113 @@ func TestStagedDeliveryRecovery(t *testing.T) {
 	if err := wsinbox.PrepareStagedActions(c.inbox, recs); err != nil {
 		t.Fatal(err)
 	}
-	c.rec.Queued = []QueuedInput{{Text: "queued", stagedIDs: []string{queued}}}
-	c.steered = []steeredReport{{Text: "steered", stagedIDs: []string{steered}}}
+	return id
+}
+
+// A historical expiry discards exactly the actions of the text it drops, and
+// only once the closed record is stored.
+func TestStagedDeliveryHistoricalDrop(t *testing.T) {
+	c, _ := idleStagedWorker(t, ProcessExternal)
+	accepted := prepareStagedEntry(t, c, "accepted")
+	if err := wsinbox.AcceptStagedActions(c.inbox, []string{accepted}); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	var prepared []string
+	for _, text := range []string{"turn", "durable steer", "steered", "nested", "queued", "reported"} {
+		ids[text] = prepareStagedEntry(t, c, text)
+		prepared = append(prepared, ids[text])
+	}
+	claimed := claimStagedEntry(t, c, "claimed")
+	prepared = append(prepared, claimed)
+	rec := c.record()
+	rec.DurableTurn = &durableTurnInput{ID: "turn", Text: "turn", stagedIDs: newStagedIDList([]string{ids["turn"]})}
+	rec.DurableSteers = []durableSteer{
+		{ID: "steer", Text: "durable steer", stagedIDs: newStagedIDList([]string{ids["durable steer"]})},
+	}
+	rec.Steered = []steeredReport{{
+		Text: "steered", stagedIDs: []string{ids["steered"]},
+		Queued: []QueuedInput{{Text: "nested", stagedIDs: []string{ids["nested"]}}},
+	}}
+	// A queued text can also repeat an entry that another store keeps, or one
+	// whose actions already wait for their replay.
+	rec.Queued = []QueuedInput{
+		{Text: "queued", stagedIDs: []string{ids["queued"], ids["turn"], accepted}},
+		{Text: "claimed", stagedIDs: []string{claimed}},
+	}
+	rec.appendReports([]string{"reported"}, []string{ids["reported"]})
+
+	// A record file that cannot be replaced fails the write.
+	path := recordPath(c.dir)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if c.r.retireHistoricalExpiredAtStart(rec) {
+		t.Fatal("retired without a stored record")
+	}
+	checkStagedMarkers(t, "failed write", c.inbox, prepared, []string{accepted})
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+
+	if !c.r.retireHistoricalExpiredAtStart(rec) {
+		t.Fatal("historical retirement failed")
+	}
+	checkStagedMarkers(t, "retired", c.inbox, []string{ids["turn"], ids["durable steer"], claimed}, []string{accepted})
+}
+
+// Startup keeps the actions whose text can still be delivered from any store,
+// discards the rest, and replays nothing by itself.
+func TestStagedDeliveryRecovery(t *testing.T) {
+	c, _ := idleStagedWorker(t, ProcessExternal)
+	reports := watchStagedReports(t, c)
+	accepted := prepareStagedEntry(t, c, "accepted")
+	if err := wsinbox.AcceptStagedActions(c.inbox, []string{accepted}); err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	keep := func(text string) []string {
+		id := prepareStagedEntry(t, c, text)
+		kept = append(kept, id)
+		return []string{id}
+	}
+	rec := c.record()
+	rec.DurableTurn = &durableTurnInput{ID: "turn", Text: "turn", stagedIDs: newStagedIDList(keep("turn"))}
+	rec.DurableSteers = []durableSteer{
+		{ID: "s1", Text: "first steer", stagedIDs: newStagedIDList(keep("first steer"))},
+		{ID: "s2", Text: "second steer", stagedIDs: newStagedIDList(keep("second steer"))},
+	}
+	rec.Steered = []steeredReport{
+		{Text: "steered", Seq: 1, stagedIDs: keep("steered")},
+		{Text: "lead steer", Seq: 2, Queued: []QueuedInput{{Text: "nested", stagedIDs: keep("nested")}}},
+	}
+	// The crash came between the acceptance and the write that drops the text.
+	rec.Queued = []QueuedInput{
+		{Text: "accepted", stagedIDs: []string{accepted}}, {Text: "queued", stagedIDs: keep("queued")},
+	}
+	rec.appendReports([]string{"first report"}, keep("first report"))
+	rec.appendReports([]string{"plain report"}, nil)
+	rec.appendReports([]string{"second report"}, keep("second report"))
+	prepareStagedEntry(t, c, "orphan")
+	claimed := claimStagedEntry(t, c, "claimed")
+
+	c.rec = stagedReopen(t, rec)
+	c.steered = slices.Clone(c.rec.Steered)
 	c.recoverStaged()
 	c.settleStaged()
 	reports.check(t, "recovered")
-	checkStagedMarkers(t, "recovered", c.inbox, []string{queued, steered, claimed}, []string{accepted})
+	checkStagedMarkers(t, "recovered", c.inbox, append(slices.Clone(kept), claimed), []string{accepted})
+
+	// Text dropped later takes its prepared actions along, and nothing else.
+	c.rec = Record{ReplyID: rec.ReplyID, Backend: rec.Backend}
+	c.steered = nil
+	c.settleStaged()
+	reports.check(t, "dropped")
+	checkStagedMarkers(t, "dropped", c.inbox, []string{claimed}, []string{accepted})
+
 	// The first inbox pass asks for the replay that the crash prevented, until
 	// nothing waits for one.
 	c.retryStaged()
@@ -480,6 +595,43 @@ func TestStagedDeliveryWithoutCallback(t *testing.T) {
 	checkStagedMarkers(t, "sent", c.inbox, nil, []string{id})
 }
 
+// sendStagedFollowUp sends a staged message that waits for the turn's end.
+func sendStagedFollowUp(t *testing.T, c *conv, text string) string {
+	t.Helper()
+	on := true
+	name, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
+		Parts: []string{text}, User: true, SentAt: time.Now().UnixMilli(),
+		StagedActions: []wsinbox.StagedAction{{Kind: wsinbox.ActionTopicRubberStamp, Topic: "topic", On: &on}},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wsinbox.Record{Name: name}.ID()
+}
+
+// queueStagedFollowUp has the running loop move such a message to its queue.
+func queueStagedFollowUp(t *testing.T, c *conv, text string) string {
+	t.Helper()
+	id := sendStagedFollowUp(t, c, text)
+	c.doT(t, func(failf func(string, ...any)) {
+		held, err := wsinbox.Held(c.inbox)
+		if err != nil {
+			failf("held: %v", err)
+			return
+		}
+		recs, err := wsinbox.ClaimInputs(c.inbox, held)
+		if err != nil || len(recs) != 1 {
+			failf("claimed %d: %v", len(recs), err)
+			return
+		}
+		c.prepareStaged(recs)
+		c.update(func(rec *Record) {
+			rec.Queued = []QueuedInput{{Text: text, stagedIDs: stagedRecordIDs(recs)}}
+		})
+	})
+	return id
+}
+
 // The running loop delivers held staged input at the turn's end, repeats a
 // failed report on the next inbox signal, and discards on close.
 func TestStagedDeliveryLoop(t *testing.T) {
@@ -488,18 +640,7 @@ func TestStagedDeliveryLoop(t *testing.T) {
 	r, _, c := rotationWorkerWith(t, BackendCodex, wsconfig.CompactionModeWS, func(o *Options) {
 		o.StagedActions = reports.callback(t, func(id string) *conv { return r.conv(id) })
 	})
-	on := true
-	send := func(text string) string {
-		name, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
-			Parts: []string{text}, User: true, SentAt: time.Now().UnixMilli(),
-			StagedActions: []wsinbox.StagedAction{{Kind: wsinbox.ActionTopicRubberStamp, Topic: "topic", On: &on}},
-		}, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return wsinbox.Record{Name: name}.ID()
-	}
-	id := send("staged")
+	id := sendStagedFollowUp(t, c, "staged")
 	c.signalInbox()
 	c.doT(t, func(func(string, ...any)) {})
 	reports.check(t, "during the turn")
@@ -515,27 +656,312 @@ func TestStagedDeliveryLoop(t *testing.T) {
 	})
 	checkStagedMarkers(t, "delivered", c.inbox, nil, []string{id})
 
-	dropped := send("dropped")
-	c.doT(t, func(failf func(string, ...any)) {
-		held, err := wsinbox.Held(c.inbox)
-		if err != nil {
-			failf("held: %v", err)
-			return
-		}
-		recs, err := wsinbox.ClaimInputs(c.inbox, held)
-		if err != nil || len(recs) != 1 {
-			failf("claimed %d: %v", len(recs), err)
-			return
-		}
-		c.prepareStaged(recs)
-		c.update(func(rec *Record) {
-			rec.Queued = []QueuedInput{{Text: "dropped", stagedIDs: stagedRecordIDs(recs)}}
-		})
-	})
+	dropped := queueStagedFollowUp(t, c, "dropped")
 	checkStagedMarkers(t, "queued", c.inbox, []string{dropped}, []string{id})
 	if _, err := r.CloseConversation(c.id); err != nil {
 		t.Fatal(err)
 	}
 	wstestutil.WaitSignal(t, "the closed loop", c.done)
 	checkStagedMarkers(t, "closed", c.inbox, nil, []string{id})
+}
+
+// Reports that a refused prompt gives back stay in front of later ones, with
+// their links, and the retried prompt accepts them once.
+func TestStagedDeliveryInterruptedReports(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			c, p := idleStagedWorker(t, ProcessExternal)
+			reports := watchStagedReports(t, c)
+			first, second := prepareStagedEntry(t, c, "first"), prepareStagedEntry(t, c, "second")
+			third := prepareStagedEntry(t, c, "third")
+			if err := c.update(func(rec *Record) {
+				rec.appendReports([]string{"first"}, []string{first})
+				rec.appendReports([]string{"second"}, []string{second})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			p.rejectPrompt = true
+			c.kick()
+			c.steered = []steeredReport{{Text: "plain"}, {Text: "third", stagedIDs: []string{third}}}
+			c.requeueSteered()
+			c.settleStaged()
+			reports.check(t, "refused")
+			checkStagedMarkers(t, "refused", c.inbox, []string{first, second, third}, nil)
+			rec := queuedMailSnapshot(t, c)
+			if want := []string{"first", "second", "plain", "third"}; !slices.Equal(rec.Reports, want) {
+				t.Fatalf("reports = %q, want %q", rec.Reports, want)
+			}
+			if restart {
+				c.rec, c.staged = rec, stagedDelivery{}
+				c.recoverStaged()
+			}
+			p.rejectPrompt = false
+			c.proc = p
+			c.kick()
+			c.settleStaged()
+			reports.check(t, "retried", []string{first, second, third})
+			checkStagedMarkers(t, "retried", c.inbox, nil, []string{first, second, third})
+			checkStagedIDs(t, "left", c.rec.undeliveredStagedIDs(), nil)
+		})
+	}
+}
+
+// breakStagedJournal puts a file in the place of the journal's directory. The
+// returned func removes it again.
+func breakStagedJournal(t *testing.T, inbox string) (repair func()) {
+	t.Helper()
+	root := filepath.Join(inbox, "staged-pending")
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(root); err != nil {
+			t.Fatal(err)
+		}
+		wsinbox.InvalidateNames(root, filepath.Join(root, "accepted"))
+	}
+}
+
+// blockStagedMarker makes the marker of one entry unwritable: a link to itself
+// can be neither read nor replaced.
+func blockStagedMarker(t *testing.T, inbox, id string) string {
+	t.Helper()
+	root := filepath.Join(inbox, "staged-pending")
+	if err := os.MkdirAll(filepath.Join(root, "accepted"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name, _ := wsinbox.NameForID(id)
+	loop := filepath.Join(root, name)
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	wsinbox.InvalidateNames(root, filepath.Join(root, "accepted"))
+	return loop
+}
+
+func checkNoStagedOpen(t *testing.T, what string, c *conv) {
+	t.Helper()
+	if s := c.staged; len(s.open)+len(s.accepted)+len(s.unprepared) != 0 {
+		t.Fatalf("%s: still holds %+v", what, s)
+	}
+}
+
+// Without a journal the text is still sent, and its actions reach the callback
+// once, beside the accepted IDs. The callback owns them although it fails; only
+// the replay is asked for again, once per inbox pass until it succeeds.
+func TestStagedDeliveryOutagePrompt(t *testing.T) {
+	for _, kind := range []ProcessKind{ProcessExternal, ProcessDurable} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			c, p := idleStagedWorker(t, kind)
+			reports := watchStagedReports(t, c)
+			reports.fail = []error{errors.New("board busy"), errors.New("board busy")}
+			repair := breakStagedJournal(t, c.inbox)
+			id := sendStagedSteer(t, c, "staged", true)
+			c.kick()
+			c.settleStaged()
+			if p.prompt == "" {
+				t.Fatalf("the text was held back: %s", c.lastErr)
+			}
+			reports.check(t, "sent", nil)
+			reports.checkHanded(t, "sent", id)
+			repair()
+			if wsinbox.HasStagedActions(c.inbox) {
+				t.Fatal("the repaired journal is not empty")
+			}
+			c.retryStaged()
+			c.settleStaged()
+			reports.check(t, "second failure", nil, nil)
+			c.retryStaged()
+			c.settleStaged()
+			reports.check(t, "replayed", nil, nil, nil)
+			c.retryStaged()
+			c.settleStaged()
+			reports.check(t, "later passes", nil, nil, nil)
+			reports.checkHanded(t, "later passes", id)
+			checkNoStagedOpen(t, "later passes", c)
+		})
+	}
+}
+
+// The harness can ask for the same durable turn again after it took it. That
+// repeats no handover.
+func TestStagedDeliveryOutageResubmittedTurn(t *testing.T) {
+	c, p := idleStagedWorker(t, ProcessDurable)
+	reports := watchStagedReports(t, c)
+	repair := breakStagedJournal(t, c.inbox)
+	id := sendStagedSteer(t, c, "staged", true)
+	p.rejectPrompt = true
+	c.kick()
+	c.settleStaged()
+	reports.check(t, "refused")
+	repair()
+	p.rejectPrompt = false
+	for range 2 {
+		c.proc = p
+		p.prompt = ""
+		c.resumeDurableTurn()
+		c.settleStaged()
+		if p.prompt == "" {
+			t.Fatalf("the turn was not submitted: %s", c.lastErr)
+		}
+		reports.checkHanded(t, "submitted", id)
+	}
+	if err := c.update(func(rec *Record) { rec.DurableTurn = nil }); err != nil {
+		t.Fatal(err)
+	}
+	c.settleStaged()
+	if len(c.staged.handed) != 0 {
+		t.Fatalf("the settled turn is still remembered: %v", c.staged.handed)
+	}
+}
+
+// Only the entry whose marker failed is handed over. Its ID stays out of the
+// accepted ones.
+func TestStagedDeliveryOutageOneMarker(t *testing.T) {
+	for _, callback := range []bool{true, false} {
+		t.Run(fmt.Sprintf("callback=%v", callback), func(t *testing.T) {
+			c, p := idleStagedWorker(t, ProcessExternal)
+			reports := &stagedReports{}
+			if callback {
+				reports = watchStagedReports(t, c)
+			}
+			first := sendStagedSteer(t, c, "first", true)
+			bad := sendStagedSteer(t, c, "bad", true)
+			last := sendStagedSteer(t, c, "last", true)
+			loop := blockStagedMarker(t, c.inbox, bad)
+			c.kick()
+			c.settleStaged()
+			if p.prompt == "" {
+				t.Fatalf("the text was held back: %s", c.lastErr)
+			}
+			checkNoStagedOpen(t, "sent", c)
+			if callback {
+				reports.check(t, "sent", []string{first, last})
+				reports.checkHanded(t, "sent", bad)
+				if err := os.Remove(loop); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Without a callback nobody owns the failed one, so nothing of it may
+			// look prepared after a restart.
+			checkStagedMarkers(t, "sent", c.inbox, nil, []string{first, last})
+		})
+	}
+}
+
+// A refused prompt hands nothing over. Its retry does so once, and a drop
+// forgets the actions without a call.
+func TestStagedDeliveryOutageFailedSend(t *testing.T) {
+	for _, outcome := range []string{"retried", "dropped", "fenced"} {
+		t.Run(outcome, func(t *testing.T) {
+			c, p := idleStagedWorker(t, ProcessExternal)
+			reports := watchStagedReports(t, c)
+			repair := breakStagedJournal(t, c.inbox)
+			id := sendStagedSteer(t, c, "staged", true)
+			p.rejectPrompt = true
+			c.kick()
+			c.settleStaged()
+			reports.check(t, "refused")
+			if d := c.staged.open[id]; d == nil || d.EntryID != id {
+				t.Fatalf("the refused actions are gone: %+v", c.staged.open)
+			}
+			repair()
+			p.rejectPrompt = false
+			c.proc = p
+			if outcome == "dropped" {
+				c.dropHeld()
+			} else if outcome == "fenced" {
+				c.recordCapAbortFence()
+				c.kick()
+			} else {
+				c.kick()
+			}
+			c.settleStaged()
+			c.retryStaged()
+			checkNoStagedOpen(t, outcome, c)
+			if outcome == "retried" {
+				reports.check(t, outcome, nil)
+				reports.checkHanded(t, outcome, id)
+				return
+			}
+			reports.check(t, outcome)
+		})
+	}
+}
+
+// A steer hands its actions over on the same receipt that would accept them.
+func TestStagedDeliveryOutageSteer(t *testing.T) {
+	for _, owner := range []string{"lead", "worker"} {
+		for _, transport := range []string{"Werk", "confirmed", "plain"} {
+			t.Run(owner+"/"+transport, func(t *testing.T) {
+				c, p := newStagedSteerConv(t, owner, transport)
+				reports := watchStagedReports(t, c)
+				repair := breakStagedJournal(t, c.inbox)
+				id := sendStagedSteer(t, c, "staged", true)
+				c.steer()
+				c.settleStaged()
+				repair()
+				if len(p.attempts) != 1 {
+					t.Fatalf("steer writes = %d", len(p.attempts))
+				}
+				if transport != "plain" {
+					reports.check(t, "unconfirmed")
+				}
+				switch transport {
+				case "Werk":
+					steer := c.rec.DurableSteers[0].ID
+					c.acceptDurableSteer(steer)
+					c.acceptDurableSteer(steer)
+				case "confirmed":
+					c.steerTaken(c.steered[0].Text, false)
+				}
+				c.settleStaged()
+				c.retryStaged()
+				reports.check(t, "taken", nil)
+				reports.checkHanded(t, "taken", id)
+				checkNoStagedOpen(t, "taken", c)
+			})
+		}
+	}
+}
+
+func TestStagedDeliveryOutageWithoutCallback(t *testing.T) {
+	c, p := idleStagedWorker(t, ProcessExternal)
+	repair := breakStagedJournal(t, c.inbox)
+	sendStagedSteer(t, c, "staged", true)
+	c.kick()
+	c.settleStaged()
+	if p.prompt == "" {
+		t.Fatalf("the text was held back: %s", c.lastErr)
+	}
+	repair()
+	c.retryStaged()
+	checkNoStagedOpen(t, "sent", c)
+	checkStagedMarkers(t, "sent", c.inbox, nil, nil)
+}
+
+// Closing drops the text, and with it the actions kept in memory.
+func TestStagedDeliveryOutageClose(t *testing.T) {
+	reports := &stagedReports{}
+	var r *Runner
+	r, _, c := rotationWorkerWith(t, BackendCodex, wsconfig.CompactionModeWS, func(o *Options) {
+		o.StagedActions = reports.callback(t, func(id string) *conv { return r.conv(id) })
+	})
+	breakStagedJournal(t, c.inbox)
+	id := queueStagedFollowUp(t, c, "dropped")
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.staged.open[id] == nil {
+			failf("the actions are not kept: %+v", c.staged.open)
+		}
+	})
+	if _, err := r.CloseConversation(c.id); err != nil {
+		t.Fatal(err)
+	}
+	wstestutil.WaitSignal(t, "the closed loop", c.done)
+	reports.checkHanded(t, "closed")
+	checkNoStagedOpen(t, "closed", c)
 }

@@ -116,20 +116,58 @@ func stagedPart(parts []livePart) int {
 	return max(0, slices.IndexFunc(parts, func(p livePart) bool { return !p.Exec }))
 }
 
-// appendReports is the only way to add linked texts to Reports. It first drops
-// links whose element is gone, so clearing Reports elsewhere cannot hand an
-// old link to a new report with the same text. It never writes to a slice
-// another Record copy can see.
-func (rec *Record) appendReports(parts, ids []string) {
-	rec.pruneStagedReports()
-	at := len(rec.Reports)
-	rec.Reports = slices.Concat(rec.Reports, parts)
-	if len(parts) == 0 || len(ids) == 0 {
+// reportBatch collects texts with their links for one appendReportBatch.
+type reportBatch struct {
+	parts []string
+	links []stagedReport // At counts from the start of parts
+}
+
+// add takes the parts of one text, whose staged entries are ids.
+func (b *reportBatch) add(parts, ids []string) {
+	at := len(b.parts)
+	b.parts = append(b.parts, parts...)
+	b.link(at, ids)
+}
+
+// link gives ids to the text that starts at part at and ends the batch.
+func (b *reportBatch) link(at int, ids []string) {
+	if at == len(b.parts) || len(ids) == 0 {
 		return
 	}
-	at += stagedPart(reportParts(parts))
-	rec.stagedReports = append(slices.Clone(rec.stagedReports),
-		stagedReport{At: at, Text: rec.Reports[at], IDs: slices.Clone(ids)})
+	at += stagedPart(reportParts(b.parts[at:]))
+	b.links = append(b.links, stagedReport{At: at, Text: b.parts[at], IDs: slices.Clone(ids)})
+}
+
+// appendReports adds one text; use a reportBatch for several.
+func (rec *Record) appendReports(parts, ids []string) {
+	b := reportBatch{parts: parts}
+	b.link(0, ids)
+	rec.appendReportBatch(b)
+}
+
+// appendReportBatch is the only way to add linked texts to Reports. It also
+// drops links whose element is gone, so clearing Reports elsewhere cannot hand
+// an old link to a new report with the same text. It never writes to a slice
+// another Record copy can see.
+func (rec *Record) appendReportBatch(b reportBatch) {
+	if len(b.parts) == 0 {
+		return
+	}
+	var links []stagedReport
+	if n := len(rec.stagedReports) + len(b.links); n > 0 {
+		links = make([]stagedReport, 0, n)
+	}
+	for _, s := range rec.stagedReports {
+		if rec.linksReport(s) {
+			links = append(links, s)
+		}
+	}
+	for _, s := range b.links {
+		s.At += len(rec.Reports)
+		links = append(links, s)
+	}
+	rec.Reports = slices.Concat(rec.Reports, b.parts)
+	rec.stagedReports = links
 }
 
 // takeReports clears Reports with their links and returns the staged IDs.
@@ -141,16 +179,6 @@ func (rec *Record) takeReports() []string {
 
 func (rec *Record) linksReport(s stagedReport) bool {
 	return s.At >= 0 && s.At < len(rec.Reports) && rec.Reports[s.At] == s.Text
-}
-
-func (rec *Record) pruneStagedReports() {
-	var kept []stagedReport
-	for _, s := range rec.stagedReports {
-		if rec.linksReport(s) {
-			kept = append(kept, s)
-		}
-	}
-	rec.stagedReports = kept
 }
 
 // reportStagedIDs ignores links whose element is gone.
@@ -171,8 +199,16 @@ func consumedStagedIDs(queue, rest []QueuedInput) []string {
 	if len(ids) == 0 {
 		return nil
 	}
-	left := queuedStagedIDs(rest)
-	return slices.DeleteFunc(ids, func(id string) bool { return slices.Contains(left, id) })
+	return withoutStagedIDs(ids, queuedStagedIDs(rest))
+}
+
+// withoutStagedIDs removes drop from ids in place.
+func withoutStagedIDs(ids, drop []string) []string {
+	if len(ids) == 0 || len(drop) == 0 {
+		return ids
+	}
+	set := stagedIDSet(drop)
+	return slices.DeleteFunc(ids, func(id string) bool { return set[id] })
 }
 
 // undeliveredStagedIDs lists, without repeats, every staged entry whose text a
@@ -192,6 +228,9 @@ func (rec *Record) undeliveredStagedIDs() []string {
 	}
 	ids = append(ids, queuedStagedIDs(rec.Queued)...)
 	ids = append(ids, rec.reportStagedIDs()...)
+	if len(ids) < 2 {
+		return ids
+	}
 	seen := make(map[string]bool, len(ids))
 	return slices.DeleteFunc(ids, func(id string) bool {
 		again := seen[id]

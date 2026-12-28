@@ -291,6 +291,7 @@ func requeueDurableSteers(rec *Record) {
 		return
 	}
 	var queued []QueuedInput
+	var reports reportBatch
 	for _, steer := range rec.DurableSteers {
 		text := steer.Text
 		if steer.Clean != "" {
@@ -322,8 +323,9 @@ func requeueDurableSteers(rec *Record) {
 			}
 			continue
 		}
-		rec.appendReports(parts, steer.stagedIDs.list())
+		reports.add(parts, steer.stagedIDs.list())
 	}
+	rec.appendReportBatch(reports)
 	if len(queued) > 0 {
 		rec.Queued = slices.Concat(rec.Queued, queued)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -517,4 +518,145 @@ func TestStagedInputsWorkerRequeue(t *testing.T) {
 		t.Fatalf("reports=%v links=%+v", rec.Reports, rec.stagedReports)
 	}
 	checkStagedIDs(t, "requeued", rec.reportStagedIDs(), []string{id})
+}
+
+// noticeAndText returns the delivered envelopes of an exec notice and of a user
+// message behind it.
+func noticeAndText(t *testing.T, text string) []livePart {
+	t.Helper()
+	parts := recordParts([]wsinbox.Record{
+		{Name: "1.json", Entry: wsinbox.Entry{
+			Parts: []string{sampleExecNotice("exec_1", "go vet ./...", "ok")}, Steer: true,
+			EventID: "exec:exec_1:exit", SentAt: 1700000000000,
+		}},
+		{Name: "2.json", Entry: wsinbox.Entry{Parts: []string{text}, User: true, SentAt: 1700000000000}},
+	})
+	if len(parts) != 2 || !parts[0].Exec || parts[1].Exec {
+		t.Fatalf("parts = %+v, want a notice and a text", parts)
+	}
+	return parts
+}
+
+// One batch keeps the order, links each text's IDs to its first element that is
+// not an exec notice, drops stale links, and leaves other Record copies alone.
+func TestStagedInputsReportBatch(t *testing.T) {
+	notice := noticeAndText(t, "b")[0].Text
+	var rec Record
+	rec.appendReports([]string{"old"}, []string{stagedTestID(1)})
+	rec.appendReports([]string{"replaced"}, []string{stagedTestID(2)})
+	// Spare capacity would let an append write into the slices the copies share.
+	rec.Reports = slices.Grow(rec.Reports, 16)
+	rec.stagedReports = slices.Grow(rec.stagedReports, 16)
+	before, stale := rec, rec
+	stale.Reports = []string{"old", "other"}
+
+	ids := []string{stagedTestID(4), stagedTestID(5)}
+	var batch reportBatch
+	batch.add([]string{"a"}, []string{stagedTestID(3)})
+	batch.add([]string{notice, "b"}, ids)
+	batch.add([]string{"plain"}, nil)
+	batch.add(nil, []string{stagedTestID(6)})
+	ids[0] = "changed"
+	left, right := rec, rec
+	left.appendReportBatch(batch)
+	right.appendReports([]string{"c"}, []string{stagedTestID(7)})
+	stale.appendReportBatch(batch)
+
+	check := func(what string, rec Record, reports []string, at []int, ids ...string) {
+		t.Helper()
+		if !slices.Equal(rec.Reports, reports) {
+			t.Fatalf("%s: reports = %q, want %q", what, rec.Reports, reports)
+		}
+		var got []int
+		for _, s := range rec.stagedReports {
+			got = append(got, s.At)
+		}
+		if !slices.Equal(got, at) {
+			t.Fatalf("%s: linked elements = %v, want %v", what, got, at)
+		}
+		checkStagedIDs(t, what, rec.reportStagedIDs(), ids)
+	}
+	old := []string{"old", "replaced"}
+	check("batch", left, append(slices.Clone(old), "a", notice, "b", "plain"), []int{0, 1, 2, 4},
+		stagedTestID(1), stagedTestID(2), stagedTestID(3), stagedTestID(4), stagedTestID(5))
+	check("second copy", right, append(slices.Clone(old), "c"), []int{0, 1, 2},
+		stagedTestID(1), stagedTestID(2), stagedTestID(7))
+	check("stale link", stale, []string{"old", "other", "a", notice, "b", "plain"}, []int{0, 2, 4},
+		stagedTestID(1), stagedTestID(3), stagedTestID(4), stagedTestID(5))
+	for what, rec := range map[string]Record{"source": rec, "earlier copy": before} {
+		check(what, rec, old, []int{0, 1}, stagedTestID(1), stagedTestID(2))
+	}
+}
+
+// Many steers requeued at once give the same reports and links as one append
+// per steer, on the durable and on the native path.
+func TestStagedInputsRequeueMany(t *testing.T) {
+	const steers = 100
+	c, _ := newQueuedMailWorker(t, ProcessExternal, nil)
+	var want Record
+	want.appendReports([]string{"earlier"}, []string{stagedTestID(1)})
+	durable := want
+	if err := c.update(func(rec *Record) { rec.appendReports([]string{"earlier"}, []string{stagedTestID(1)}) }); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for i := range steers {
+		text := fmt.Sprintf("steer %d", i)
+		if i%3 == 0 {
+			text = partsText(noticeAndText(t, text))
+		}
+		var linked []string
+		if i%4 != 0 {
+			linked = []string{stagedTestID(2*i + 2), stagedTestID(2*i + 3)}
+			ids = append(ids, linked...)
+		}
+		durable.DurableSteers = append(durable.DurableSteers,
+			durableSteer{ID: fmt.Sprintf("s%d", i), Text: text, stagedIDs: newStagedIDList(linked)})
+		c.steered = append(c.steered, steeredReport{Text: text, stagedIDs: linked})
+		want.appendReports(splitReportTexts(text), linked)
+	}
+	if len(want.Reports) != 1+steers+34 {
+		t.Fatalf("reports = %d: the notices were not split off", len(want.Reports))
+	}
+	requeueDurableSteers(&durable)
+	c.requeueSteered()
+	for what, rec := range map[string]Record{"durable": durable, "native": c.record(), "stored": queuedMailSnapshot(t, c)} {
+		if !slices.Equal(rec.Reports, want.Reports) || !reflect.DeepEqual(rec.stagedReports, want.stagedReports) {
+			t.Fatalf("%s: %d reports with %d links, want %d with %d", what,
+				len(rec.Reports), len(rec.stagedReports), len(want.Reports), len(want.stagedReports))
+		}
+		checkStagedIDs(t, what, rec.undeliveredStagedIDs(), append([]string{stagedTestID(1)}, ids...))
+	}
+}
+
+func TestStagedInputsConsumed(t *testing.T) {
+	a, b, c, d := stagedTestID(1), stagedTestID(2), stagedTestID(3), stagedTestID(4)
+	queue := []QueuedInput{
+		{Text: "1", stagedIDs: []string{b, a}}, {Text: "2"},
+		{Text: "3", stagedIDs: []string{a, c}}, {Text: "4", stagedIDs: []string{d}},
+	}
+	rest := queue[3:]
+	consumed := consumedStagedIDs(queue, rest)
+	checkStagedIDs(t, "all", appendStagedIDs(nil, consumed), []string{b, a, c})
+	checkStagedIDs(t, "behind older ones", appendStagedIDs([]string{c}, consumed), []string{c, b, a})
+	checkStagedIDs(t, "queue", queuedStagedIDs(queue), []string{b, a, a, c, d})
+	checkStagedIDs(t, "nothing taken", consumedStagedIDs(rest, rest), nil)
+}
+
+// Conversations without staged actions pay nothing on the paths each loop step
+// and each input takes.
+func TestStagedInputsNoActionsNoAllocation(t *testing.T) {
+	c, _ := newQueuedMailWorker(t, ProcessExternal, nil)
+	c.r.opts.StagedActions = func(string, []string, []wsinbox.StagedDelivery) error { return nil }
+	c.staged.quiet = true
+	queue := []QueuedInput{{Text: "one"}, {Text: "two"}}
+	recs := []wsinbox.Record{{Name: "plain.json", Entry: wsinbox.Entry{Parts: []string{"plain"}}}}
+	if n := testing.AllocsPerRun(100, func() {
+		c.prepareStaged(recs)
+		c.acceptStaged(consumedStagedIDs(queue, queue[1:]))
+		c.retryStaged()
+		c.settleStaged()
+	}); n != 0 {
+		t.Fatalf("allocations = %v, want none", n)
+	}
 }
