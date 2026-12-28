@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { ORIGIN, DEMO, browserPages, traceEvent, hidOnAnswer, assertReveal, cardTools } = require('./acceptance/browser-cards.electron.cjs');
+const { ORIGIN, DEMO, browserPages, traceEvent, hidOnAnswer, assertReveal, cardTools, sendWheelNotch } = require('./acceptance/browser-cards.electron.cjs');
 
 test('the synthetic site answers only its own host', async () => {
   const pages = browserPages();
@@ -168,6 +168,36 @@ test('a failed query leaks no address, page text, input or source', async () => 
     assert.equal(lost.report.error, 'transport: ' + kind);
     clean(lost);
   }
+});
+
+test('an injected wheel notch is one zoom step in each direction', () => {
+  // The two phases Electron makes of one injected wheel, and Chromium's steps
+  // for their summed ticks, rounded with ties away from zero.
+  const sent = [];
+  const wc = { sendInputEvent: (event) => sent.push(event, { ...event, deltaX: 0, deltaY: 0 }) };
+  const rounded = (ticks) => Math.sign(ticks) * Math.round(Math.abs(ticks));
+  let ticks = 0;
+  const stepsOf = (phases) => phases.flatMap(({ wheelTicksY }) => {
+    const before = rounded(ticks);
+    ticks += wheelTicksY;
+    return rounded(ticks) === before ? [] : [rounded(ticks) - before];
+  });
+  for (const platform of ['win32', 'linux']) {
+    for (const sign of [1, -1]) {
+      sendWheelNotch(wc, sign, 'control', platform);
+      const phases = sent.splice(0);
+      assert.equal(phases[0].type, 'mouseWheel');
+      assert.equal(phases[0].deltaY, 120 * sign);
+      assert.deepEqual(phases[0].modifiers, ['control']);
+      assert.equal(phases[0].wheelTicksY + phases[1].wheelTicksY, sign, 'one tick across both phases');
+      assert.deepEqual(stepsOf(phases), [sign]);
+    }
+  }
+  ticks = 0;
+  assert.deepEqual(stepsOf([{ wheelTicksY: 1 }, { wheelTicksY: 1 }]), [1, 1], 'a whole tick a phase steps twice');
+  sendWheelNotch(wc, -1, 'meta', 'darwin');
+  assert.equal(sent[0].wheelTicksY, -1);
+  assert.deepEqual(sent[0].modifiers, ['meta']);
 });
 
 test('a stack keeps names and places of the page scripts only', async () => {

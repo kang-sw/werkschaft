@@ -247,6 +247,19 @@ function cardTools(ctx) {
   return { frame, cardOf, childOf, trace, since, query, paint, settled, open, address, click, focusCard, closeCards, dispose };
 }
 
+// One wheel notch for the pinned Electron 45.3.2 (Chromium 156.0.8078.100),
+// not offscreen. WebContents::SendInputEvent (Electron 45-x-y
+// shell/browser/api/electron_api_web_contents.cc) sends a mouseWheel as Began
+// and then a synthetic Ended that clears the delta but keeps the ticks.
+// WebContentsImpl::HandleWheelEvent (Chromium
+// content/browser/web_contents/web_contents_impl.cc) rounds the summed ticks,
+// ties away from zero, into zoom steps, so half a tick here is one step. macOS
+// gets no such zoom report and keeps the whole tick.
+function sendWheelNotch(wc, sign, mod, platform = process.platform) {
+  wc.sendInputEvent({ type: 'mouseWheel', x: 60, y: 90, deltaX: 0, deltaY: 120 * sign,
+    wheelTicksX: 0, wheelTicksY: platform === 'darwin' ? sign : sign / 2, canScroll: true, modifiers: [mod] });
+}
+
 // Runs the cleanup on every path; its own failure never hides the check's.
 async function withCleanup(work, cleanup) {
   let done = false;
@@ -534,8 +547,7 @@ async function checkBrowserCards(ctx) {
       const heard = () => sources['before-mouse-event'] + sources['zoom-changed'];
       // One notch, then enough frames for a second report of it to arrive.
       async function notch(sign) {
-        beta.wc.sendInputEvent({ type: 'mouseWheel', x: 60, y: 90, deltaX: 0, deltaY: 120 * sign,
-          wheelTicksX: 0, wheelTicksY: sign, canScroll: true, modifiers: [mod] });
+        sendWheelNotch(beta.wc, sign, mod);
         for (let i = 0; i < 20; i++) await paint(beta.wc);
       }
       try {
@@ -549,8 +561,16 @@ async function checkBrowserCards(ctx) {
           assert([90, 110].includes(first), `one notch is one step, got ${first} from ${JSON.stringify(sources)}`);
           const once = { ...sources };
           await notch(-1);
-          assert.equal(beta.zoomPercent, 100, 'the opposite notch undoes it');
-          pass('8.browser-card-isolated-zoom-wheel', { mod, first, sources: once,
+          const second = Object.fromEntries(Object.entries(sources).map(([name, count]) => [name, count - once[name]]));
+          const counts = JSON.stringify({ first: once, second });
+          assert.equal(beta.zoomPercent, 100, `the opposite notch undoes it, from ${counts}`);
+          // With Windows' zoom report as the only source, a second one is a second step.
+          for (const heardNow of [once, second]) {
+            if (process.platform === 'win32' && !heardNow['before-mouse-event']) {
+              assert.equal(heardNow['zoom-changed'], 1, `one report a notch, got ${counts}`);
+            }
+          }
+          pass('8.browser-card-isolated-zoom-wheel', { mod, first, sources: once, second,
             deduped: once['before-mouse-event'] > 0 && once['zoom-changed'] > 0 });
         }
       } finally {
@@ -636,4 +656,4 @@ async function checkLegacyPreload(ctx) {
   });
 }
 
-module.exports = { ORIGIN, DEMO, browserPages, traceEvent, hidOnAnswer, assertReveal, cardTools, checkBrowserCards, checkLegacyPreload };
+module.exports = { ORIGIN, DEMO, browserPages, traceEvent, hidOnAnswer, assertReveal, cardTools, sendWheelNotch, checkBrowserCards, checkLegacyPreload };
