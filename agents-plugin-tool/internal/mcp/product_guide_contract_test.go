@@ -107,16 +107,18 @@ func TestGuideLookupsInWorkflowManual(t *testing.T) {
 				if count[guideLookupsPart] != 1 {
 					t.Fatalf("%s appears %d times", guideLookupsPart, count[guideLookupsPart])
 				}
-				assertContains(t, guideLookupsPart, lookup, append([]string{"wsflow-guide:small", "/doc", "/config.list", "/config.get"}, productGuideStems...)...)
+				assertContains(t, guideLookupsPart, lookup, "wsflow-guide:small", "read-only", "mailbox.send", "/doc", "/config.list", "/config.get")
 				assertLacks(t, guideLookupsPart, lookup, "{{", "ai-docs", ".deps", "tickets.", "path.generate", "api.list", "rationale.query", "project_tree")
 
 				vanilla := mode == wsflowmode.ModeVanilla
-				// Vanilla drops the SW-only topics; wsflow keeps the full topic list.
-				assertContains(t, guideLookupsPart, lookup, "read-only", "mailbox.send")
+				// wsflow expands the full topic list. Vanilla leaves stem
+				// enumeration to wsflow-guide:small, whose prompt carries the
+				// GuideIndex, and states when and for which non-SW scope to ask.
 				if vanilla {
-					assertLacks(t, guideLookupsPart, lookup, "wsflow-guide-worktrees")
+					assertContains(t, guideLookupsPart, lookup, "unsupported", "config", "permission", "UI/companion", "workflow", "name harness")
+					assertLacks(t, guideLookupsPart, lookup, "worktree")
 				} else {
-					assertContains(t, guideLookupsPart, lookup, "wsflow-guide-worktrees")
+					assertContains(t, guideLookupsPart, lookup, append([]string{"wsflow-guide-worktrees"}, productGuideStems...)...)
 				}
 				if got := count["wsflow-lookups-and-artifacts"]; (got == 0) != vanilla || got > 1 {
 					t.Errorf("repository lookups part appears %d times in %s", got, mode)

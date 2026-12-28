@@ -65,12 +65,13 @@ func adaptVanillaManualPart(part, body string) (string, error) {
 	}
 	switch part {
 	case "guide-lookups":
-		// A compact body without the SW workflow topics; product guide stems
-		// are named directly instead of listing every guide topic.
+		// wsflow-guide:small owns the full GuideIndex, so vanilla carries only
+		// the self-help trigger, the non-SW capability scope and the live
+		// doc/config tools, without the GuideTopics stem list or worktrees.
 		body = "### Guide lookups\n\n" +
-			"Ask `wsflow-guide:small` (`read-only`; reuse via `mailbox.send`): " +
-			"`wsflow-guide-werkschaft-product`, `wsflow-guide-companion-and-vrm`. " +
-			"Live: `{{.McpNamespace}}/doc`, `{{.McpNamespace}}/config.list`, `{{.McpNamespace}}/config.get`.\n"
+			"Before claiming config/permission/UI/companion/workflow unsupported or improvising, " +
+			"ask `wsflow-guide:small` (`read-only`; name harness, reuse `mailbox.send`); " +
+			"`{{.McpNamespace}}/doc`, `{{.McpNamespace}}/config.list`, `{{.McpNamespace}}/config.get`.\n"
 	case "notes-and-agenda":
 		// Keep the heading and the agenda bullet; vanilla-notes carries
 		// the notes bullet in its mode-appropriate wording.
