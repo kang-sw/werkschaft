@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "language": "ko-KR",
+  "appliesTo": "voiceover-script.json steps[].ko -> steps[].spokenKo",
+  "rule": "Replace every key with its reading in one pass, longest key first. Leave all other text unchanged.",
+  "allowedSpokenPattern": "^[가-힣 ,.?‘’“”]+$",
+  "voiceoverScriptSha256": "d8476b6d54533b87a0e90c41d65af79ed14ecf961181aa3c9a265f9db3729ccc",
+  "tts": {
+    "model": "google/gemini-3.8-flash-tts",
+    "voice": "Aoede",
+    "responseFormat": "wav",
+    "instructions": "차분하고 또렷한 한국어 여성 내레이션으로 원문만 자연스러운 속도로 읽어 주세요."
+  },
+  "readings": {
+    "AI": "에이아이",
+    "OK": "오케이",
+    "Werkschaft": "베르크샤프트",
+    "Git": "깃",
+    "small": "스몰",
+    "medium": "미디엄",
+    "large": "라지",
+    "xlarge": "엑스라지",
+    "Claude": "클로드",
+    "Codex": "코덱스",
+    "Gemini": "제미나이",
+    "800줄": "팔백 줄",
+    "35일간": "삼십오 일간",
+    "827억 개": "팔백이십칠억 개",
+    "95.3%": "구십오 점 삼 퍼센트"
+  },
+  "usedInSteps": {
+    "AI": [
+      0
+    ],
+    "OK": [
+      24
+    ],
+    "Werkschaft": [
+      39,
+      65,
+      71,
+      75
+    ],
+    "Git": [
+      67
+    ],
+    "small": [
+      60
+    ],
+    "medium": [
+      60
+    ],
+    "large": [
+      60
+    ],
+    "xlarge": [
+      60
+    ],
+    "Claude": [
+      61
+    ],
+    "Codex": [
+      61
+    ],
+    "Gemini": [
+      61
+    ],
+    "800줄": [
+      57
+    ],
+    "35일간": [
+      65
+    ],
+    "827억 개": [
+      65
+    ],
+    "95.3%": [
+      65
+    ]
+  }
+}

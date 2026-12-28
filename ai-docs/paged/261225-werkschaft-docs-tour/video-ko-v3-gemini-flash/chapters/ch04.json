@@ -1,0 +1,132 @@
+{
+  "chapter": "2-1",
+  "sourceSha256": "ac03806a26883275135c1272718a8367847c1c6ead24243c58c70d0691ef5628",
+  "alignmentSha256": "5c9955b917a26c6b7c0890e89c75f08dc2a572cac7dcf5c9c41f76564b141589",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s34.1",
+      "step": 34,
+      "spokenKo": "컨텍스트는 압축하고, 지침은 파일에 남기고,",
+      "sourceStartMs": 0,
+      "sourceEndMs": 3603,
+      "startSample": 5404800,
+      "endSample": 5577744,
+      "startMs": 112600,
+      "endMs": 116203
+    },
+    {
+      "key": "s34.2",
+      "step": 34,
+      "spokenKo": "일에 맞는 모델을 고릅니다. 간단하죠.",
+      "sourceStartMs": 4099,
+      "sourceEndMs": 6840,
+      "startSample": 5601552,
+      "endSample": 5733120,
+      "startMs": 116699,
+      "endMs": 119440
+    },
+    {
+      "key": "s35.1",
+      "step": 35,
+      "spokenKo": "일이 한두 개라면 직접 압축하고, 적어 두고,",
+      "sourceStartMs": 7930,
+      "sourceEndMs": 11480,
+      "startSample": 5785440,
+      "endSample": 5955840,
+      "startMs": 120530,
+      "endMs": 124080
+    },
+    {
+      "key": "s35.2",
+      "step": 35,
+      "spokenKo": "모델을 골라도 별일 아닙니다.",
+      "sourceStartMs": 11680,
+      "sourceEndMs": 13376,
+      "startSample": 5965440,
+      "endSample": 6046848,
+      "startMs": 124280,
+      "endMs": 125976
+    },
+    {
+      "key": "s36.1",
+      "step": 36,
+      "spokenKo": "하지만 일이 쌓이면",
+      "sourceStartMs": 14279,
+      "sourceEndMs": 16132,
+      "startSample": 6090192,
+      "endSample": 6179136,
+      "startMs": 126879,
+      "endMs": 128732
+    },
+    {
+      "key": "s36.2",
+      "step": 36,
+      "spokenKo": "지침과 맥락을 챙기는 것만으로도 금세 버거워집니다.",
+      "sourceStartMs": 16231,
+      "sourceEndMs": 19893,
+      "startSample": 6183888,
+      "endSample": 6359664,
+      "startMs": 128831,
+      "endMs": 132493
+    },
+    {
+      "key": "s37.1",
+      "step": 37,
+      "spokenKo": "수십 개의 작업이 동시에 돌아가면,",
+      "sourceStartMs": 21073,
+      "sourceEndMs": 23308,
+      "startSample": 6416304,
+      "endSample": 6523584,
+      "startMs": 133673,
+      "endMs": 135908
+    },
+    {
+      "key": "s37.2",
+      "step": 37,
+      "spokenKo": "손으로 챙기는 방식은 결국 무너집니다.",
+      "sourceStartMs": 23564,
+      "sourceEndMs": 26008,
+      "startSample": 6535872,
+      "endSample": 6653184,
+      "startMs": 136164,
+      "endMs": 138608
+    },
+    {
+      "key": "s38.1",
+      "step": 38,
+      "spokenKo": "좋은 소프트웨어가 사람의 순발력에 달려 있어선 곤란하죠.",
+      "sourceStartMs": 26972,
+      "sourceEndMs": 31001,
+      "startSample": 6699456,
+      "endSample": 6892848,
+      "startMs": 139572,
+      "endMs": 143601
+    },
+    {
+      "key": "s39.1",
+      "step": 39,
+      "spokenKo": "그래서 세 가지 습관을 아예 시스템에 담았습니다.",
+      "sourceStartMs": 31831,
+      "sourceEndMs": 35274,
+      "startSample": 6932688,
+      "endSample": 7097952,
+      "startMs": 144431,
+      "endMs": 147874
+    },
+    {
+      "key": "s39.2",
+      "step": 39,
+      "spokenKo": "베르크샤프트입니다.",
+      "sourceStartMs": 35941,
+      "sourceEndMs": 37000,
+      "startSample": 7129968,
+      "endSample": 7180800,
+      "startMs": 148541,
+      "endMs": 149600
+    }
+  ]
+}

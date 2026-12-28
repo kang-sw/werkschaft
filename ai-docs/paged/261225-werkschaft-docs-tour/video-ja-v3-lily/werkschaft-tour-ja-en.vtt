@@ -1,0 +1,322 @@
+WEBVTT
+
+00:00:00.192 --> 00:00:04.257
+From everything so far,
+the model predicts one token.
+
+00:00:05.032 --> 00:00:08.257
+Token. Token. Again.
+
+00:00:08.982 --> 00:00:10.732
+Each time, useful replies,
+
+00:00:10.947 --> 00:00:13.347
+failed tool calls, idle chat,
+
+00:00:13.652 --> 00:00:15.512
+all feed the next token.
+
+00:00:16.247 --> 00:00:18.952
+Long inputs cost us twice.
+
+00:00:19.662 --> 00:00:21.287
+First, accuracy.
+
+00:00:21.287 --> 00:00:24.472
+Too much context can muddy clear choices.
+
+00:00:25.242 --> 00:00:27.047
+Then money.
+
+00:00:27.047 --> 00:00:29.742
+Ten times the input, ten times the charge.
+
+00:00:30.457 --> 00:00:33.077
+Same tiny tool call.
+
+00:00:33.812 --> 00:00:35.197
+So we tidy up.
+
+00:00:35.907 --> 00:00:38.277
+Summarise what matters. Bin the rest.
+
+00:00:38.857 --> 00:00:40.972
+That’s context compaction.
+
+00:00:41.863 --> 00:00:44.138
+It’s lossy, of course.
+
+00:00:44.893 --> 00:00:49.458
+Hard-won lessons,
+even vital rules, can disappear.
+
+00:00:50.053 --> 00:00:53.123
+So you write down
+what must not be forgotten.
+
+00:00:53.743 --> 00:00:56.148
+Right on disk, outside the chat.
+
+00:00:56.843 --> 00:00:59.373
+It reloads after every compaction.
+
+00:01:00.330 --> 00:01:04.255
+Every other week, it seems,
+a new frontier model
+
+00:01:04.550 --> 00:01:09.120
+solves in hours
+what seemed unthinkable a few years ago.
+
+00:01:09.850 --> 00:01:16.345
+It’s great at emitting simple
+tool calls—listing files, printing ‘OK’—
+
+00:01:16.730 --> 00:01:20.780
+and just as good at solving
+a Millennium Problem.
+
+00:01:20.780 --> 00:01:23.425
+Both cost the exact same price.
+
+00:01:24.295 --> 00:01:26.315
+Other models are available.
+
+00:01:27.025 --> 00:01:29.485
+They vary in ability and price.
+
+00:01:30.270 --> 00:01:33.275
+Set the brands aside. Four tiers will do.
+
+00:01:34.060 --> 00:01:37.555
+Rename a file? The cheapest will do.
+
+00:01:38.255 --> 00:01:41.590
+Missing null check? One tier up is plenty.
+
+00:01:42.335 --> 00:01:46.340
+Tracing a race takes rather more thought.
+
+00:01:47.135 --> 00:01:52.280
+Proving a queue is lock-free?
+I’d pay for the best.
+
+00:01:53.030 --> 00:01:55.420
+Match the right model to each task,
+
+00:01:55.420 --> 00:01:58.950
+and you accomplish the exact same work
+at a fraction of the cost.
+
+00:01:59.965 --> 00:02:04.620
+Compact the context.
+Save the rules to disk.
+
+00:02:04.620 --> 00:02:07.880
+Match the model to the job. Simple enough.
+
+00:02:08.505 --> 00:02:12.340
+With one or two tasks,
+compacting, taking notes,
+
+00:02:12.340 --> 00:02:14.145
+and picking models by hand is simple.
+
+00:02:14.860 --> 00:02:16.620
+As the work piles up,
+
+00:02:16.620 --> 00:02:21.360
+keeping every rule and context straight
+quickly gets heavy.
+
+00:02:22.030 --> 00:02:25.740
+And when dozens of tasks run in parallel,
+
+00:02:25.740 --> 00:02:27.480
+managing all of this by hand breaks down.
+
+00:02:28.230 --> 00:02:32.045
+Good engineering really shouldn’t
+depend on how quick your reflexes are.
+
+00:02:32.735 --> 00:02:36.540
+So we built those three habits
+into the system.
+
+00:02:36.540 --> 00:02:37.530
+Meet Werkschaft.
+
+00:02:38.392 --> 00:02:40.357
+Only three roles to know:
+
+00:02:41.067 --> 00:02:46.012
+you, your lead, and the workers behind it.
+
+00:02:46.752 --> 00:02:50.112
+You simply tell the lead
+what you want built—in plain English,
+
+00:02:50.617 --> 00:02:52.087
+as if talking to a colleague.
+
+00:02:52.892 --> 00:02:56.847
+Compaction, notes, splitting the work,
+
+00:02:56.847 --> 00:03:00.697
+independent checks—the lead
+handles all of that under the surface.
+
+00:03:01.352 --> 00:03:04.642
+All you have to do is
+have a clear conversation.
+
+00:03:05.602 --> 00:03:10.217
+There is one thing worth knowing,
+though: questions.
+
+00:03:10.902 --> 00:03:16.207
+What matters most is getting
+what’s in your head across cleanly.
+
+00:03:16.207 --> 00:03:21.192
+Every card the lead raises is
+one of three kinds—plus a final check.
+
+00:03:22.117 --> 00:03:27.547
+‘I’ll classify apples as fruit’—settled
+facts are simply recorded.
+
+00:03:28.467 --> 00:03:31.807
+A hundred trees to fell by Friday?
+
+00:03:31.807 --> 00:03:35.947
+The lead picks the chainsaw
+over the axe and logs why.
+
+00:03:36.867 --> 00:03:40.607
+Strawberries or bananas on your parfait?
+
+00:03:40.607 --> 00:03:44.407
+The lead recommends strawberries
+and explains why—then waits.
+
+00:03:45.322 --> 00:03:48.927
+Taste and priorities are yours.
+
+00:03:48.927 --> 00:03:50.277
+Today, let’s go with bananas.
+
+00:03:51.147 --> 00:03:55.247
+And once the work lands,
+one last check card arrives:
+
+00:03:55.247 --> 00:03:57.237
+‘Did you get your parfait
+with bananas on top?’
+
+00:03:58.047 --> 00:04:02.142
+You verify you got what you asked for
+before anything closes.
+
+00:04:03.107 --> 00:04:06.287
+Great—you answered the questions.
+
+00:04:06.287 --> 00:04:08.742
+Meanwhile the lead kept working…
+
+00:04:09.297 --> 00:04:12.847
+…and wait, where was that answer again?
+
+00:04:12.847 --> 00:04:17.217
+Scrolling up and down through
+eight hundred lines of logs gets old fast.
+
+00:04:17.917 --> 00:04:21.247
+That’s what the live Whiteboard is for.
+
+00:04:21.247 --> 00:04:25.407
+Open questions and agreed decisions
+stay together by topic,
+
+00:04:25.407 --> 00:04:27.787
+right beside a running summary.
+
+00:04:28.487 --> 00:04:33.202
+Answer at a glance—zero scrolling—and
+the lead keeps moving.
+
+00:04:34.140 --> 00:04:38.820
+Remember those four tiers?
+Every playbook asks for
+
+00:04:38.820 --> 00:04:45.165
+small, medium, large,
+or xlarge—never a hardcoded model.
+
+00:04:45.875 --> 00:04:52.435
+The live routing graph wires each tier
+across Claude, Codex, and Gemini.
+
+00:04:53.220 --> 00:04:57.220
+Which model writes clearer prose
+or catches subtler bugs
+
+00:04:57.220 --> 00:05:02.035
+shifts every few weeks—or
+a quota runs thin.
+
+00:05:02.775 --> 00:05:06.745
+Rewire a route once,
+and every playbook inherits the change.
+
+00:05:07.550 --> 00:05:14.760
+One cockpit tracks every provider’s usage,
+cache hits, and quota resets.
+
+00:05:15.515 --> 00:05:19.700
+We build Werkschaft
+with Werkschaft—logging
+
+00:05:19.700 --> 00:05:22.980
+82.7 billion tokens over 35 days
+
+00:05:22.980 --> 00:05:26.010
+at a 95.3% cache hit rate.
+
+00:05:27.032 --> 00:05:29.187
+And there’s much more inside—
+
+00:05:29.837 --> 00:05:32.237
+ticket maps, commit graphs,
+
+00:05:32.777 --> 00:05:35.747
+live file previews, lock timelines,
+
+00:05:36.237 --> 00:05:39.382
+trackers, wikis, terminals, and more.
+
+00:05:40.167 --> 00:05:42.957
+You don’t need to memorize
+menus or config files.
+
+00:05:43.582 --> 00:05:48.402
+The agent knows Werkschaft best—just ask:
+
+00:05:49.181 --> 00:05:53.317
+‘Make review lighter for docs,
+and show me what else I can tune.’
+
+00:05:55.595 --> 00:05:58.500
+Compaction, routing, notes,
+
+00:05:58.500 --> 00:06:02.400
+follow-ups—the cockpit
+handles the routine.
+
+00:06:02.970 --> 00:06:05.520
+You stay on the actual work.
+
+00:06:06.160 --> 00:06:13.000
+Werkschaft. A local-first, multi-agent
+cockpit for working software engineers.
+

@@ -1,0 +1,209 @@
+{
+  "chapter": "1-1",
+  "sourceSha256": "35e80cabaac5da1fe515ea1d65a348801c04e746b7518f8ab14886dc99d745b4",
+  "alignmentSha256": "b9b79d936626480278fb8cf50b13639f2c9a6432d928642ce3ada5004ef0ae7e",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s00.1",
+      "step": 0,
+      "spokenKo": "에이아이 모델이 지금까지의 내용으로 예측하는 건",
+      "sourceStartMs": 0,
+      "sourceEndMs": 3130,
+      "startSample": 8000,
+      "endSample": 158240,
+      "startMs": 167,
+      "endMs": 3297
+    },
+    {
+      "key": "s01.1",
+      "step": 1,
+      "spokenKo": "토큰 하나,",
+      "sourceStartMs": 3210,
+      "sourceEndMs": 4040,
+      "startSample": 162080,
+      "endSample": 201920,
+      "startMs": 3377,
+      "endMs": 4207
+    },
+    {
+      "key": "s02.1",
+      "step": 2,
+      "spokenKo": "토큰,",
+      "sourceStartMs": 4331,
+      "sourceEndMs": 4882,
+      "startSample": 215888,
+      "endSample": 242336,
+      "startMs": 4498,
+      "endMs": 5049
+    },
+    {
+      "key": "s03.1",
+      "step": 3,
+      "spokenKo": "토큰,",
+      "sourceStartMs": 5034,
+      "sourceEndMs": 5547,
+      "startSample": 249632,
+      "endSample": 274256,
+      "startMs": 5201,
+      "endMs": 5714
+    },
+    {
+      "key": "s04.1",
+      "step": 4,
+      "spokenKo": "또 토큰입니다.",
+      "sourceStartMs": 5736,
+      "sourceEndMs": 6519,
+      "startSample": 283328,
+      "endSample": 320912,
+      "startMs": 5903,
+      "endMs": 6686
+    },
+    {
+      "key": "s05.1",
+      "step": 5,
+      "spokenKo": "그때마다",
+      "sourceStartMs": 7498,
+      "sourceEndMs": 8431,
+      "startSample": 367904,
+      "endSample": 412688,
+      "startMs": 7665,
+      "endMs": 8598
+    },
+    {
+      "key": "s06.1",
+      "step": 6,
+      "spokenKo": "좋은 답변도,",
+      "sourceStartMs": 8512,
+      "sourceEndMs": 9780,
+      "startSample": 416576,
+      "endSample": 477440,
+      "startMs": 8679,
+      "endMs": 9947
+    },
+    {
+      "key": "s07.1",
+      "step": 7,
+      "spokenKo": "실패한 도구 호출도, 잡담도",
+      "sourceStartMs": 9851,
+      "sourceEndMs": 12167,
+      "startSample": 480848,
+      "endSample": 592016,
+      "startMs": 10018,
+      "endMs": 12334
+    },
+    {
+      "key": "s08.1",
+      "step": 8,
+      "spokenKo": "모두 다음 토큰의 입력이 됩니다.",
+      "sourceStartMs": 12563,
+      "sourceEndMs": 14171,
+      "startSample": 611024,
+      "endSample": 688208,
+      "startMs": 12730,
+      "endMs": 14338
+    },
+    {
+      "key": "s09.1",
+      "step": 9,
+      "spokenKo": "입력이 길어지면 두 가지가 문제입니다.",
+      "sourceStartMs": 15158,
+      "sourceEndMs": 17512,
+      "startSample": 735584,
+      "endSample": 848576,
+      "startMs": 15325,
+      "endMs": 17679
+    },
+    {
+      "key": "s10.1",
+      "step": 10,
+      "spokenKo": "먼저 정확도죠.",
+      "sourceStartMs": 18097,
+      "sourceEndMs": 19192,
+      "startSample": 876656,
+      "endSample": 929216,
+      "startMs": 18264,
+      "endMs": 19359
+    },
+    {
+      "key": "s10.2",
+      "step": 10,
+      "spokenKo": "따질 게 많아지면 뻔하던 답도 헷갈립니다.",
+      "sourceStartMs": 19864,
+      "sourceEndMs": 22557,
+      "startSample": 961472,
+      "endSample": 1090736,
+      "startMs": 20031,
+      "endMs": 22724
+    },
+    {
+      "key": "s11.1",
+      "step": 11,
+      "spokenKo": "다음은 비용입니다.",
+      "sourceStartMs": 23241,
+      "sourceEndMs": 24316,
+      "startSample": 1123568,
+      "endSample": 1175168,
+      "startMs": 23408,
+      "endMs": 24483
+    },
+    {
+      "key": "s11.2",
+      "step": 11,
+      "spokenKo": "입력이 열 배면 입력 요금도 열 배죠.",
+      "sourceStartMs": 25018,
+      "sourceEndMs": 27566,
+      "startSample": 1208864,
+      "endSample": 1331168,
+      "startMs": 25185,
+      "endMs": 27733
+    },
+    {
+      "key": "s12.1",
+      "step": 12,
+      "spokenKo": "똑같이 간단한 도구 호출 한 번에도요.",
+      "sourceStartMs": 28173,
+      "sourceEndMs": 30369,
+      "startSample": 1360304,
+      "endSample": 1465712,
+      "startMs": 28340,
+      "endMs": 30536
+    },
+    {
+      "key": "s13.1",
+      "step": 13,
+      "spokenKo": "그래서 컨텍스트를 정리합니다.",
+      "sourceStartMs": 31314,
+      "sourceEndMs": 33237,
+      "startSample": 1511072,
+      "endSample": 1603376,
+      "startMs": 31481,
+      "endMs": 33404
+    },
+    {
+      "key": "s14.1",
+      "step": 14,
+      "spokenKo": "필요한 내용만 추려 요약하고 나머지는 버립니다.",
+      "sourceStartMs": 33689,
+      "sourceEndMs": 36635,
+      "startSample": 1625072,
+      "endSample": 1766480,
+      "startMs": 33856,
+      "endMs": 36802
+    },
+    {
+      "key": "s15.1",
+      "step": 15,
+      "spokenKo": "이걸 컨텍스트 압축이라고 합니다.",
+      "sourceStartMs": 37197,
+      "sourceEndMs": 39370,
+      "startSample": 1793456,
+      "endSample": 1897760,
+      "startMs": 37364,
+      "endMs": 39537
+    }
+  ]
+}

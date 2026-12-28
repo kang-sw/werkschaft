@@ -1,0 +1,2450 @@
+{
+  "chapter": "2-3",
+  "sourceUnit": "seconds from original Daniel take",
+  "timelineUnit": "milliseconds from video start",
+  "timeScale": 1.0,
+  "words": [
+    {
+      "step": 48,
+      "text": "There",
+      "spoken": "There",
+      "sourceStart": 0,
+      "sourceEnd": 0.16,
+      "startMs": 147600,
+      "endMs": 147693,
+      "measuredOnsetMs": 67
+    },
+    {
+      "step": 48,
+      "text": "is",
+      "spoken": "is",
+      "sourceStart": 0.28,
+      "sourceEnd": 0.4,
+      "startMs": 147813,
+      "endMs": 147933
+    },
+    {
+      "step": 48,
+      "text": "one",
+      "spoken": "one",
+      "sourceStart": 0.48,
+      "sourceEnd": 0.64,
+      "startMs": 148013,
+      "endMs": 148173
+    },
+    {
+      "step": 48,
+      "text": "thing",
+      "spoken": "thing",
+      "sourceStart": 0.72,
+      "sourceEnd": 0.96,
+      "startMs": 148253,
+      "endMs": 148493
+    },
+    {
+      "step": 48,
+      "text": "worth",
+      "spoken": "worth",
+      "sourceStart": 1.08,
+      "sourceEnd": 1.2,
+      "startMs": 148613,
+      "endMs": 148733
+    },
+    {
+      "step": 48,
+      "text": "knowing,",
+      "spoken": "knowing,",
+      "sourceStart": 1.28,
+      "sourceEnd": 1.707,
+      "startMs": 148813,
+      "endMs": 149240
+    },
+    {
+      "step": 48,
+      "text": "though:",
+      "spoken": "though:",
+      "sourceStart": 1.813,
+      "sourceEnd": 2,
+      "startMs": 149346,
+      "endMs": 149533
+    },
+    {
+      "step": 48,
+      "text": "questions.",
+      "spoken": "questions.",
+      "sourceStart": 2.48,
+      "sourceEnd": 3.48,
+      "startMs": 150013,
+      "endMs": 151013
+    },
+    {
+      "step": 49,
+      "text": "What",
+      "spoken": "What",
+      "sourceStart": 3.76,
+      "sourceEnd": 3.92,
+      "startMs": 151293,
+      "endMs": 151453
+    },
+    {
+      "step": 49,
+      "text": "matters",
+      "spoken": "matters",
+      "sourceStart": 4,
+      "sourceEnd": 4.24,
+      "startMs": 151533,
+      "endMs": 151773
+    },
+    {
+      "step": 49,
+      "text": "most",
+      "spoken": "most",
+      "sourceStart": 4.4,
+      "sourceEnd": 4.8,
+      "startMs": 151933,
+      "endMs": 152333
+    },
+    {
+      "step": 49,
+      "text": "is",
+      "spoken": "is",
+      "sourceStart": 4.96,
+      "sourceEnd": 5.12,
+      "startMs": 152493,
+      "endMs": 152653
+    },
+    {
+      "step": 49,
+      "text": "getting",
+      "spoken": "getting",
+      "sourceStart": 5.2,
+      "sourceEnd": 5.44,
+      "startMs": 152733,
+      "endMs": 152973
+    },
+    {
+      "step": 49,
+      "text": "what’s",
+      "spoken": "what’s",
+      "sourceStart": 5.52,
+      "sourceEnd": 5.68,
+      "startMs": 153053,
+      "endMs": 153213
+    },
+    {
+      "step": 49,
+      "text": "in",
+      "spoken": "in",
+      "sourceStart": 5.76,
+      "sourceEnd": 5.84,
+      "startMs": 153293,
+      "endMs": 153373
+    },
+    {
+      "step": 49,
+      "text": "your",
+      "spoken": "your",
+      "sourceStart": 5.92,
+      "sourceEnd": 6.08,
+      "startMs": 153453,
+      "endMs": 153613
+    },
+    {
+      "step": 49,
+      "text": "head",
+      "spoken": "head",
+      "sourceStart": 6.24,
+      "sourceEnd": 6.48,
+      "startMs": 153773,
+      "endMs": 154013
+    },
+    {
+      "step": 49,
+      "text": "across",
+      "spoken": "across",
+      "sourceStart": 6.56,
+      "sourceEnd": 6.96,
+      "startMs": 154093,
+      "endMs": 154493
+    },
+    {
+      "step": 49,
+      "text": "cleanly.",
+      "spoken": "cleanly.",
+      "sourceStart": 7.04,
+      "sourceEnd": 7.96,
+      "startMs": 154573,
+      "endMs": 155493
+    },
+    {
+      "step": 49,
+      "text": "Every",
+      "spoken": "Every",
+      "sourceStart": 8.24,
+      "sourceEnd": 8.48,
+      "startMs": 155773,
+      "endMs": 156013
+    },
+    {
+      "step": 49,
+      "text": "card",
+      "spoken": "card",
+      "sourceStart": 8.56,
+      "sourceEnd": 8.8,
+      "startMs": 156093,
+      "endMs": 156333
+    },
+    {
+      "step": 49,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 8.84,
+      "sourceEnd": 8.88,
+      "startMs": 156373,
+      "endMs": 156413
+    },
+    {
+      "step": 49,
+      "text": "lead",
+      "spoken": "lead",
+      "sourceStart": 8.96,
+      "sourceEnd": 9.12,
+      "startMs": 156493,
+      "endMs": 156653
+    },
+    {
+      "step": 49,
+      "text": "raises",
+      "spoken": "raises",
+      "sourceStart": 9.2,
+      "sourceEnd": 9.68,
+      "startMs": 156733,
+      "endMs": 157213
+    },
+    {
+      "step": 49,
+      "text": "is",
+      "spoken": "is",
+      "sourceStart": 9.76,
+      "sourceEnd": 9.92,
+      "startMs": 157293,
+      "endMs": 157453
+    },
+    {
+      "step": 49,
+      "text": "one",
+      "spoken": "one",
+      "sourceStart": 9.96,
+      "sourceEnd": 10,
+      "startMs": 157493,
+      "endMs": 157533
+    },
+    {
+      "step": 49,
+      "text": "of",
+      "spoken": "of",
+      "sourceStart": 10.08,
+      "sourceEnd": 10.16,
+      "startMs": 157613,
+      "endMs": 157693
+    },
+    {
+      "step": 49,
+      "text": "three",
+      "spoken": "three",
+      "sourceStart": 10.32,
+      "sourceEnd": 10.56,
+      "startMs": 157853,
+      "endMs": 158093
+    },
+    {
+      "step": 49,
+      "text": "kinds—plus",
+      "spoken": "kinds plus",
+      "sourceStart": 10.72,
+      "sourceEnd": 11.92,
+      "startMs": 158253,
+      "endMs": 159453
+    },
+    {
+      "step": 49,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 12.08,
+      "sourceEnd": 12.16,
+      "startMs": 159613,
+      "endMs": 159693
+    },
+    {
+      "step": 49,
+      "text": "final",
+      "spoken": "final",
+      "sourceStart": 12.24,
+      "sourceEnd": 12.56,
+      "startMs": 159773,
+      "endMs": 160093
+    },
+    {
+      "step": 49,
+      "text": "check.",
+      "spoken": "check.",
+      "sourceStart": 12.72,
+      "sourceEnd": 13.28,
+      "startMs": 160253,
+      "endMs": 160813
+    },
+    {
+      "step": 50,
+      "text": "‘I’ll",
+      "spoken": "‘I’ll",
+      "sourceStart": 13.52,
+      "sourceEnd": 13.68,
+      "startMs": 161053,
+      "endMs": 161213
+    },
+    {
+      "step": 50,
+      "text": "classify",
+      "spoken": "classify",
+      "sourceStart": 13.76,
+      "sourceEnd": 14.24,
+      "startMs": 161293,
+      "endMs": 161773
+    },
+    {
+      "step": 50,
+      "text": "apples",
+      "spoken": "apples",
+      "sourceStart": 14.32,
+      "sourceEnd": 14.72,
+      "startMs": 161853,
+      "endMs": 162253
+    },
+    {
+      "step": 50,
+      "text": "as",
+      "spoken": "as",
+      "sourceStart": 14.8,
+      "sourceEnd": 14.96,
+      "startMs": 162333,
+      "endMs": 162493
+    },
+    {
+      "step": 50,
+      "text": "fruit’—settled",
+      "spoken": "fruit’ settled",
+      "sourceStart": 15.04,
+      "sourceEnd": 16.32,
+      "startMs": 162573,
+      "endMs": 163853
+    },
+    {
+      "step": 50,
+      "text": "facts",
+      "spoken": "facts",
+      "sourceStart": 16.4,
+      "sourceEnd": 16.8,
+      "startMs": 163933,
+      "endMs": 164333
+    },
+    {
+      "step": 50,
+      "text": "are",
+      "spoken": "are",
+      "sourceStart": 16.96,
+      "sourceEnd": 17.12,
+      "startMs": 164493,
+      "endMs": 164653
+    },
+    {
+      "step": 50,
+      "text": "simply",
+      "spoken": "simply",
+      "sourceStart": 17.2,
+      "sourceEnd": 17.44,
+      "startMs": 164733,
+      "endMs": 164973
+    },
+    {
+      "step": 50,
+      "text": "recorded.",
+      "spoken": "recorded.",
+      "sourceStart": 17.64,
+      "sourceEnd": 18.08,
+      "startMs": 165173,
+      "endMs": 165613
+    },
+    {
+      "step": 51,
+      "text": "A",
+      "spoken": "A",
+      "sourceStart": 18.48,
+      "sourceEnd": 18.56,
+      "startMs": 166013,
+      "endMs": 166093
+    },
+    {
+      "step": 51,
+      "text": "hundred",
+      "spoken": "hundred",
+      "sourceStart": 18.6,
+      "sourceEnd": 18.88,
+      "startMs": 166133,
+      "endMs": 166413
+    },
+    {
+      "step": 51,
+      "text": "trees",
+      "spoken": "trees",
+      "sourceStart": 18.96,
+      "sourceEnd": 19.28,
+      "startMs": 166493,
+      "endMs": 166813
+    },
+    {
+      "step": 51,
+      "text": "to",
+      "spoken": "to",
+      "sourceStart": 19.36,
+      "sourceEnd": 19.4,
+      "startMs": 166893,
+      "endMs": 166933
+    },
+    {
+      "step": 51,
+      "text": "fell",
+      "spoken": "fell",
+      "sourceStart": 19.44,
+      "sourceEnd": 19.68,
+      "startMs": 166973,
+      "endMs": 167213
+    },
+    {
+      "step": 51,
+      "text": "by",
+      "spoken": "by",
+      "sourceStart": 19.76,
+      "sourceEnd": 19.84,
+      "startMs": 167293,
+      "endMs": 167373
+    },
+    {
+      "step": 51,
+      "text": "Friday?",
+      "spoken": "Friday?",
+      "sourceStart": 19.92,
+      "sourceEnd": 20.6,
+      "startMs": 167453,
+      "endMs": 168133
+    },
+    {
+      "step": 51,
+      "text": "The",
+      "spoken": "The",
+      "sourceStart": 20.8,
+      "sourceEnd": 20.84,
+      "startMs": 168333,
+      "endMs": 168373
+    },
+    {
+      "step": 51,
+      "text": "lead",
+      "spoken": "lead",
+      "sourceStart": 20.88,
+      "sourceEnd": 21.12,
+      "startMs": 168413,
+      "endMs": 168653
+    },
+    {
+      "step": 51,
+      "text": "picks",
+      "spoken": "picks",
+      "sourceStart": 21.2,
+      "sourceEnd": 21.36,
+      "startMs": 168733,
+      "endMs": 168893
+    },
+    {
+      "step": 51,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 21.44,
+      "sourceEnd": 21.52,
+      "startMs": 168973,
+      "endMs": 169053
+    },
+    {
+      "step": 51,
+      "text": "chainsaw",
+      "spoken": "chainsaw",
+      "sourceStart": 21.6,
+      "sourceEnd": 22.16,
+      "startMs": 169133,
+      "endMs": 169693
+    },
+    {
+      "step": 51,
+      "text": "over",
+      "spoken": "over",
+      "sourceStart": 22.24,
+      "sourceEnd": 22.4,
+      "startMs": 169773,
+      "endMs": 169933
+    },
+    {
+      "step": 51,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 22.44,
+      "sourceEnd": 22.48,
+      "startMs": 169973,
+      "endMs": 170013
+    },
+    {
+      "step": 51,
+      "text": "axe",
+      "spoken": "axe",
+      "sourceStart": 22.64,
+      "sourceEnd": 22.96,
+      "startMs": 170173,
+      "endMs": 170493
+    },
+    {
+      "step": 51,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 23.12,
+      "sourceEnd": 23.28,
+      "startMs": 170653,
+      "endMs": 170813
+    },
+    {
+      "step": 51,
+      "text": "logs",
+      "spoken": "logs",
+      "sourceStart": 23.36,
+      "sourceEnd": 23.68,
+      "startMs": 170893,
+      "endMs": 171213
+    },
+    {
+      "step": 51,
+      "text": "why.",
+      "spoken": "why.",
+      "sourceStart": 23.76,
+      "sourceEnd": 24.4,
+      "startMs": 171293,
+      "endMs": 171933
+    },
+    {
+      "step": 52,
+      "text": "Strawberries",
+      "spoken": "Strawberries",
+      "sourceStart": 24.64,
+      "sourceEnd": 25.28,
+      "startMs": 172173,
+      "endMs": 172813
+    },
+    {
+      "step": 52,
+      "text": "or",
+      "spoken": "or",
+      "sourceStart": 25.32,
+      "sourceEnd": 25.36,
+      "startMs": 172853,
+      "endMs": 172893
+    },
+    {
+      "step": 52,
+      "text": "bananas",
+      "spoken": "bananas",
+      "sourceStart": 25.44,
+      "sourceEnd": 25.92,
+      "startMs": 172973,
+      "endMs": 173453
+    },
+    {
+      "step": 52,
+      "text": "on",
+      "spoken": "on",
+      "sourceStart": 25.96,
+      "sourceEnd": 26,
+      "startMs": 173493,
+      "endMs": 173533
+    },
+    {
+      "step": 52,
+      "text": "your",
+      "spoken": "your",
+      "sourceStart": 26.08,
+      "sourceEnd": 26.16,
+      "startMs": 173613,
+      "endMs": 173693
+    },
+    {
+      "step": 52,
+      "text": "parfait?",
+      "spoken": "parfait?",
+      "sourceStart": 26.24,
+      "sourceEnd": 26.8,
+      "startMs": 173773,
+      "endMs": 174333
+    },
+    {
+      "step": 52,
+      "text": "The",
+      "spoken": "The",
+      "sourceStart": 27.12,
+      "sourceEnd": 27.16,
+      "startMs": 174653,
+      "endMs": 174693
+    },
+    {
+      "step": 52,
+      "text": "lead",
+      "spoken": "lead",
+      "sourceStart": 27.2,
+      "sourceEnd": 27.44,
+      "startMs": 174733,
+      "endMs": 174973
+    },
+    {
+      "step": 52,
+      "text": "recommends",
+      "spoken": "recommends",
+      "sourceStart": 27.48,
+      "sourceEnd": 27.92,
+      "startMs": 175013,
+      "endMs": 175453
+    },
+    {
+      "step": 52,
+      "text": "strawberries",
+      "spoken": "strawberries",
+      "sourceStart": 28,
+      "sourceEnd": 28.56,
+      "startMs": 175533,
+      "endMs": 176093
+    },
+    {
+      "step": 52,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 28.72,
+      "sourceEnd": 28.8,
+      "startMs": 176253,
+      "endMs": 176333
+    },
+    {
+      "step": 52,
+      "text": "explains",
+      "spoken": "explains",
+      "sourceStart": 28.88,
+      "sourceEnd": 29.44,
+      "startMs": 176413,
+      "endMs": 176973
+    },
+    {
+      "step": 52,
+      "text": "why—then",
+      "spoken": "why then",
+      "sourceStart": 29.52,
+      "sourceEnd": 30.56,
+      "startMs": 177053,
+      "endMs": 178093
+    },
+    {
+      "step": 52,
+      "text": "waits.",
+      "spoken": "waits.",
+      "sourceStart": 30.64,
+      "sourceEnd": 31.32,
+      "startMs": 178173,
+      "endMs": 178853
+    },
+    {
+      "step": 53,
+      "text": "Taste",
+      "spoken": "Taste",
+      "sourceStart": 31.52,
+      "sourceEnd": 31.84,
+      "startMs": 179053,
+      "endMs": 179373
+    },
+    {
+      "step": 53,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 31.92,
+      "sourceEnd": 32,
+      "startMs": 179453,
+      "endMs": 179533
+    },
+    {
+      "step": 53,
+      "text": "priorities",
+      "spoken": "priorities",
+      "sourceStart": 32.08,
+      "sourceEnd": 32.72,
+      "startMs": 179613,
+      "endMs": 180253
+    },
+    {
+      "step": 53,
+      "text": "are",
+      "spoken": "are",
+      "sourceStart": 32.8,
+      "sourceEnd": 32.88,
+      "startMs": 180333,
+      "endMs": 180413
+    },
+    {
+      "step": 53,
+      "text": "yours.",
+      "spoken": "yours.",
+      "sourceStart": 33.04,
+      "sourceEnd": 33.68,
+      "startMs": 180573,
+      "endMs": 181213
+    },
+    {
+      "step": 53,
+      "text": "Today,",
+      "spoken": "Today,",
+      "sourceStart": 33.84,
+      "sourceEnd": 34.48,
+      "startMs": 181373,
+      "endMs": 182013
+    },
+    {
+      "step": 53,
+      "text": "let’s",
+      "spoken": "let’s",
+      "sourceStart": 34.56,
+      "sourceEnd": 34.72,
+      "startMs": 182093,
+      "endMs": 182253
+    },
+    {
+      "step": 53,
+      "text": "go",
+      "spoken": "go",
+      "sourceStart": 34.8,
+      "sourceEnd": 34.88,
+      "startMs": 182333,
+      "endMs": 182413
+    },
+    {
+      "step": 53,
+      "text": "with",
+      "spoken": "with",
+      "sourceStart": 34.92,
+      "sourceEnd": 34.96,
+      "startMs": 182453,
+      "endMs": 182493
+    },
+    {
+      "step": 53,
+      "text": "bananas.",
+      "spoken": "bananas.",
+      "sourceStart": 35.04,
+      "sourceEnd": 35.88,
+      "startMs": 182573,
+      "endMs": 183413
+    },
+    {
+      "step": 54,
+      "text": "And",
+      "spoken": "And",
+      "sourceStart": 36.08,
+      "sourceEnd": 36.16,
+      "startMs": 183613,
+      "endMs": 183693
+    },
+    {
+      "step": 54,
+      "text": "once",
+      "spoken": "once",
+      "sourceStart": 36.24,
+      "sourceEnd": 36.4,
+      "startMs": 183773,
+      "endMs": 183933
+    },
+    {
+      "step": 54,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 36.48,
+      "sourceEnd": 36.52,
+      "startMs": 184013,
+      "endMs": 184053
+    },
+    {
+      "step": 54,
+      "text": "work",
+      "spoken": "work",
+      "sourceStart": 36.56,
+      "sourceEnd": 36.72,
+      "startMs": 184093,
+      "endMs": 184253
+    },
+    {
+      "step": 54,
+      "text": "lands,",
+      "spoken": "lands,",
+      "sourceStart": 36.8,
+      "sourceEnd": 37.52,
+      "startMs": 184333,
+      "endMs": 185053
+    },
+    {
+      "step": 54,
+      "text": "one",
+      "spoken": "one",
+      "sourceStart": 37.6,
+      "sourceEnd": 37.84,
+      "startMs": 185133,
+      "endMs": 185373
+    },
+    {
+      "step": 54,
+      "text": "last",
+      "spoken": "last",
+      "sourceStart": 37.92,
+      "sourceEnd": 38.16,
+      "startMs": 185453,
+      "endMs": 185693
+    },
+    {
+      "step": 54,
+      "text": "check",
+      "spoken": "check",
+      "sourceStart": 38.24,
+      "sourceEnd": 38.48,
+      "startMs": 185773,
+      "endMs": 186013
+    },
+    {
+      "step": 54,
+      "text": "card",
+      "spoken": "card",
+      "sourceStart": 38.6,
+      "sourceEnd": 38.72,
+      "startMs": 186133,
+      "endMs": 186253
+    },
+    {
+      "step": 54,
+      "text": "arrives:",
+      "spoken": "arrives:",
+      "sourceStart": 38.8,
+      "sourceEnd": 39.68,
+      "startMs": 186333,
+      "endMs": 187213
+    },
+    {
+      "step": 54,
+      "text": "‘Did",
+      "spoken": "‘Did",
+      "sourceStart": 39.72,
+      "sourceEnd": 39.84,
+      "startMs": 187253,
+      "endMs": 187373
+    },
+    {
+      "step": 54,
+      "text": "you",
+      "spoken": "you",
+      "sourceStart": 39.92,
+      "sourceEnd": 39.96,
+      "startMs": 187453,
+      "endMs": 187493
+    },
+    {
+      "step": 54,
+      "text": "get",
+      "spoken": "get",
+      "sourceStart": 40,
+      "sourceEnd": 40.08,
+      "startMs": 187533,
+      "endMs": 187613
+    },
+    {
+      "step": 54,
+      "text": "your",
+      "spoken": "your",
+      "sourceStart": 40.16,
+      "sourceEnd": 40.24,
+      "startMs": 187693,
+      "endMs": 187773
+    },
+    {
+      "step": 54,
+      "text": "parfait",
+      "spoken": "parfait",
+      "sourceStart": 40.32,
+      "sourceEnd": 40.72,
+      "startMs": 187853,
+      "endMs": 188253
+    },
+    {
+      "step": 54,
+      "text": "with",
+      "spoken": "with",
+      "sourceStart": 40.8,
+      "sourceEnd": 40.88,
+      "startMs": 188333,
+      "endMs": 188413
+    },
+    {
+      "step": 54,
+      "text": "bananas",
+      "spoken": "bananas",
+      "sourceStart": 40.96,
+      "sourceEnd": 41.36,
+      "startMs": 188493,
+      "endMs": 188893
+    },
+    {
+      "step": 54,
+      "text": "on",
+      "spoken": "on",
+      "sourceStart": 41.44,
+      "sourceEnd": 41.52,
+      "startMs": 188973,
+      "endMs": 189053
+    },
+    {
+      "step": 54,
+      "text": "top?’",
+      "spoken": "top?’",
+      "sourceStart": 41.6,
+      "sourceEnd": 42.16,
+      "startMs": 189133,
+      "endMs": 189693
+    },
+    {
+      "step": 55,
+      "text": "You",
+      "spoken": "You",
+      "sourceStart": 42.24,
+      "sourceEnd": 42.4,
+      "startMs": 189773,
+      "endMs": 189933
+    },
+    {
+      "step": 55,
+      "text": "verify",
+      "spoken": "verify",
+      "sourceStart": 42.48,
+      "sourceEnd": 42.96,
+      "startMs": 190013,
+      "endMs": 190493
+    },
+    {
+      "step": 55,
+      "text": "you",
+      "spoken": "you",
+      "sourceStart": 43.04,
+      "sourceEnd": 43.12,
+      "startMs": 190573,
+      "endMs": 190653
+    },
+    {
+      "step": 55,
+      "text": "got",
+      "spoken": "got",
+      "sourceStart": 43.2,
+      "sourceEnd": 43.36,
+      "startMs": 190733,
+      "endMs": 190893
+    },
+    {
+      "step": 55,
+      "text": "what",
+      "spoken": "what",
+      "sourceStart": 43.44,
+      "sourceEnd": 43.52,
+      "startMs": 190973,
+      "endMs": 191053
+    },
+    {
+      "step": 55,
+      "text": "you",
+      "spoken": "you",
+      "sourceStart": 43.6,
+      "sourceEnd": 43.68,
+      "startMs": 191133,
+      "endMs": 191213
+    },
+    {
+      "step": 55,
+      "text": "asked",
+      "spoken": "asked",
+      "sourceStart": 43.76,
+      "sourceEnd": 44,
+      "startMs": 191293,
+      "endMs": 191533
+    },
+    {
+      "step": 55,
+      "text": "for",
+      "spoken": "for",
+      "sourceStart": 44.12,
+      "sourceEnd": 44.24,
+      "startMs": 191653,
+      "endMs": 191773
+    },
+    {
+      "step": 55,
+      "text": "before",
+      "spoken": "before",
+      "sourceStart": 44.48,
+      "sourceEnd": 44.88,
+      "startMs": 192013,
+      "endMs": 192413
+    },
+    {
+      "step": 55,
+      "text": "anything",
+      "spoken": "anything",
+      "sourceStart": 45.08,
+      "sourceEnd": 45.28,
+      "startMs": 192613,
+      "endMs": 192813
+    },
+    {
+      "step": 55,
+      "text": "closes.",
+      "spoken": "closes.",
+      "sourceStart": 45.36,
+      "sourceEnd": 46,
+      "startMs": 192893,
+      "endMs": 193533
+    },
+    {
+      "step": 56,
+      "text": "Great—you",
+      "spoken": "Great you",
+      "sourceStart": 46.4,
+      "sourceEnd": 47.36,
+      "startMs": 193933,
+      "endMs": 194893
+    },
+    {
+      "step": 56,
+      "text": "answered",
+      "spoken": "answered",
+      "sourceStart": 47.52,
+      "sourceEnd": 47.68,
+      "startMs": 195053,
+      "endMs": 195213
+    },
+    {
+      "step": 56,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 47.76,
+      "sourceEnd": 47.8,
+      "startMs": 195293,
+      "endMs": 195333
+    },
+    {
+      "step": 56,
+      "text": "questions.",
+      "spoken": "questions.",
+      "sourceStart": 47.84,
+      "sourceEnd": 48.68,
+      "startMs": 195373,
+      "endMs": 196213
+    },
+    {
+      "step": 56,
+      "text": "Meanwhile",
+      "spoken": "Meanwhile",
+      "sourceStart": 48.88,
+      "sourceEnd": 49.36,
+      "startMs": 196413,
+      "endMs": 196893
+    },
+    {
+      "step": 56,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 49.6,
+      "sourceEnd": 49.68,
+      "startMs": 197133,
+      "endMs": 197213
+    },
+    {
+      "step": 56,
+      "text": "lead",
+      "spoken": "lead",
+      "sourceStart": 49.76,
+      "sourceEnd": 50,
+      "startMs": 197293,
+      "endMs": 197533
+    },
+    {
+      "step": 56,
+      "text": "kept",
+      "spoken": "kept",
+      "sourceStart": 50.08,
+      "sourceEnd": 50.24,
+      "startMs": 197613,
+      "endMs": 197773
+    },
+    {
+      "step": 56,
+      "text": "working…",
+      "spoken": "working…",
+      "sourceStart": 50.32,
+      "sourceEnd": 51.12,
+      "startMs": 197853,
+      "endMs": 198653
+    },
+    {
+      "step": 57,
+      "text": "…and",
+      "spoken": "and",
+      "sourceStart": 51.2,
+      "sourceEnd": 51.28,
+      "startMs": 198733,
+      "endMs": 198813
+    },
+    {
+      "step": 57,
+      "text": "wait,",
+      "spoken": "wait,",
+      "sourceStart": 51.4,
+      "sourceEnd": 51.92,
+      "startMs": 198933,
+      "endMs": 199453
+    },
+    {
+      "step": 57,
+      "text": "where",
+      "spoken": "where",
+      "sourceStart": 52,
+      "sourceEnd": 52.08,
+      "startMs": 199533,
+      "endMs": 199613
+    },
+    {
+      "step": 57,
+      "text": "was",
+      "spoken": "was",
+      "sourceStart": 52.16,
+      "sourceEnd": 52.24,
+      "startMs": 199693,
+      "endMs": 199773
+    },
+    {
+      "step": 57,
+      "text": "that",
+      "spoken": "that",
+      "sourceStart": 52.32,
+      "sourceEnd": 52.4,
+      "startMs": 199853,
+      "endMs": 199933
+    },
+    {
+      "step": 57,
+      "text": "answer",
+      "spoken": "answer",
+      "sourceStart": 52.52,
+      "sourceEnd": 52.64,
+      "startMs": 200053,
+      "endMs": 200173
+    },
+    {
+      "step": 57,
+      "text": "again?",
+      "spoken": "again?",
+      "sourceStart": 52.72,
+      "sourceEnd": 53.32,
+      "startMs": 200253,
+      "endMs": 200853
+    },
+    {
+      "step": 57,
+      "text": "Scrolling",
+      "spoken": "Scrolling",
+      "sourceStart": 53.6,
+      "sourceEnd": 54,
+      "startMs": 201133,
+      "endMs": 201533
+    },
+    {
+      "step": 57,
+      "text": "up",
+      "spoken": "up",
+      "sourceStart": 54.08,
+      "sourceEnd": 54.16,
+      "startMs": 201613,
+      "endMs": 201693
+    },
+    {
+      "step": 57,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 54.2,
+      "sourceEnd": 54.24,
+      "startMs": 201733,
+      "endMs": 201773
+    },
+    {
+      "step": 57,
+      "text": "down",
+      "spoken": "down",
+      "sourceStart": 54.32,
+      "sourceEnd": 54.56,
+      "startMs": 201853,
+      "endMs": 202093
+    },
+    {
+      "step": 57,
+      "text": "through",
+      "spoken": "through",
+      "sourceStart": 54.64,
+      "sourceEnd": 54.88,
+      "startMs": 202173,
+      "endMs": 202413
+    },
+    {
+      "step": 57,
+      "text": "eight",
+      "spoken": "eight",
+      "sourceStart": 54.96,
+      "sourceEnd": 55.12,
+      "startMs": 202493,
+      "endMs": 202653
+    },
+    {
+      "step": 57,
+      "text": "hundred",
+      "spoken": "hundred",
+      "sourceStart": 55.2,
+      "sourceEnd": 55.44,
+      "startMs": 202733,
+      "endMs": 202973
+    },
+    {
+      "step": 57,
+      "text": "lines",
+      "spoken": "lines",
+      "sourceStart": 55.52,
+      "sourceEnd": 55.76,
+      "startMs": 203053,
+      "endMs": 203293
+    },
+    {
+      "step": 57,
+      "text": "of",
+      "spoken": "of",
+      "sourceStart": 55.84,
+      "sourceEnd": 55.92,
+      "startMs": 203373,
+      "endMs": 203453
+    },
+    {
+      "step": 57,
+      "text": "logs",
+      "spoken": "logs",
+      "sourceStart": 56,
+      "sourceEnd": 56.4,
+      "startMs": 203533,
+      "endMs": 203933
+    },
+    {
+      "step": 57,
+      "text": "gets",
+      "spoken": "gets",
+      "sourceStart": 56.48,
+      "sourceEnd": 56.72,
+      "startMs": 204013,
+      "endMs": 204253
+    },
+    {
+      "step": 57,
+      "text": "old",
+      "spoken": "old",
+      "sourceStart": 56.8,
+      "sourceEnd": 57.12,
+      "startMs": 204333,
+      "endMs": 204653
+    },
+    {
+      "step": 57,
+      "text": "fast.",
+      "spoken": "fast.",
+      "sourceStart": 57.28,
+      "sourceEnd": 57.96,
+      "startMs": 204813,
+      "endMs": 205493
+    },
+    {
+      "step": 58,
+      "text": "That’s",
+      "spoken": "That’s",
+      "sourceStart": 58.16,
+      "sourceEnd": 58.4,
+      "startMs": 205693,
+      "endMs": 205933
+    },
+    {
+      "step": 58,
+      "text": "what",
+      "spoken": "what",
+      "sourceStart": 58.48,
+      "sourceEnd": 58.56,
+      "startMs": 206013,
+      "endMs": 206093
+    },
+    {
+      "step": 58,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 58.64,
+      "sourceEnd": 58.72,
+      "startMs": 206173,
+      "endMs": 206253
+    },
+    {
+      "step": 58,
+      "text": "live",
+      "spoken": "live",
+      "sourceStart": 58.8,
+      "sourceEnd": 59.12,
+      "startMs": 206333,
+      "endMs": 206653
+    },
+    {
+      "step": 58,
+      "text": "Whiteboard",
+      "spoken": "Whiteboard",
+      "sourceStart": 59.2,
+      "sourceEnd": 59.68,
+      "startMs": 206733,
+      "endMs": 207213
+    },
+    {
+      "step": 58,
+      "text": "is",
+      "spoken": "is",
+      "sourceStart": 59.76,
+      "sourceEnd": 59.84,
+      "startMs": 207293,
+      "endMs": 207373
+    },
+    {
+      "step": 58,
+      "text": "for.",
+      "spoken": "for.",
+      "sourceStart": 59.92,
+      "sourceEnd": 60.44,
+      "startMs": 207453,
+      "endMs": 207973
+    },
+    {
+      "step": 58,
+      "text": "Open",
+      "spoken": "Open",
+      "sourceStart": 60.64,
+      "sourceEnd": 60.88,
+      "startMs": 208173,
+      "endMs": 208413
+    },
+    {
+      "step": 58,
+      "text": "questions",
+      "spoken": "questions",
+      "sourceStart": 60.96,
+      "sourceEnd": 61.52,
+      "startMs": 208493,
+      "endMs": 209053
+    },
+    {
+      "step": 58,
+      "text": "and",
+      "spoken": "and",
+      "sourceStart": 61.56,
+      "sourceEnd": 61.6,
+      "startMs": 209093,
+      "endMs": 209133
+    },
+    {
+      "step": 58,
+      "text": "agreed",
+      "spoken": "agreed",
+      "sourceStart": 61.68,
+      "sourceEnd": 62,
+      "startMs": 209213,
+      "endMs": 209533
+    },
+    {
+      "step": 58,
+      "text": "decisions",
+      "spoken": "decisions",
+      "sourceStart": 62.08,
+      "sourceEnd": 62.56,
+      "startMs": 209613,
+      "endMs": 210093
+    },
+    {
+      "step": 58,
+      "text": "stay",
+      "spoken": "stay",
+      "sourceStart": 62.88,
+      "sourceEnd": 63.12,
+      "startMs": 210413,
+      "endMs": 210653
+    },
+    {
+      "step": 58,
+      "text": "together",
+      "spoken": "together",
+      "sourceStart": 63.2,
+      "sourceEnd": 63.52,
+      "startMs": 210733,
+      "endMs": 211053
+    },
+    {
+      "step": 58,
+      "text": "by",
+      "spoken": "by",
+      "sourceStart": 63.6,
+      "sourceEnd": 63.76,
+      "startMs": 211133,
+      "endMs": 211293
+    },
+    {
+      "step": 58,
+      "text": "topic,",
+      "spoken": "topic,",
+      "sourceStart": 63.84,
+      "sourceEnd": 64.64,
+      "startMs": 211373,
+      "endMs": 212173
+    },
+    {
+      "step": 58,
+      "text": "right",
+      "spoken": "right",
+      "sourceStart": 64.72,
+      "sourceEnd": 64.88,
+      "startMs": 212253,
+      "endMs": 212413
+    },
+    {
+      "step": 58,
+      "text": "beside",
+      "spoken": "beside",
+      "sourceStart": 64.96,
+      "sourceEnd": 65.44,
+      "startMs": 212493,
+      "endMs": 212973
+    },
+    {
+      "step": 58,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 65.52,
+      "sourceEnd": 65.6,
+      "startMs": 213053,
+      "endMs": 213133
+    },
+    {
+      "step": 58,
+      "text": "running",
+      "spoken": "running",
+      "sourceStart": 65.68,
+      "sourceEnd": 65.92,
+      "startMs": 213213,
+      "endMs": 213453
+    },
+    {
+      "step": 58,
+      "text": "summary.",
+      "spoken": "summary.",
+      "sourceStart": 66.08,
+      "sourceEnd": 66.56,
+      "startMs": 213613,
+      "endMs": 214093
+    },
+    {
+      "step": 59,
+      "text": "Answer",
+      "spoken": "Answer",
+      "sourceStart": 66.88,
+      "sourceEnd": 67.2,
+      "startMs": 214413,
+      "endMs": 214733
+    },
+    {
+      "step": 59,
+      "text": "at",
+      "spoken": "at",
+      "sourceStart": 67.28,
+      "sourceEnd": 67.36,
+      "startMs": 214813,
+      "endMs": 214893
+    },
+    {
+      "step": 59,
+      "text": "a",
+      "spoken": "a",
+      "sourceStart": 67.387,
+      "sourceEnd": 67.413,
+      "startMs": 214920,
+      "endMs": 214946
+    },
+    {
+      "step": 59,
+      "text": "glance—zero",
+      "spoken": "glance zero",
+      "sourceStart": 67.44,
+      "sourceEnd": 68.8,
+      "startMs": 214973,
+      "endMs": 216333
+    },
+    {
+      "step": 59,
+      "text": "scrolling—and",
+      "spoken": "scrolling and",
+      "sourceStart": 68.96,
+      "sourceEnd": 69.84,
+      "startMs": 216493,
+      "endMs": 217373
+    },
+    {
+      "step": 59,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 69.92,
+      "sourceEnd": 69.96,
+      "startMs": 217453,
+      "endMs": 217493
+    },
+    {
+      "step": 59,
+      "text": "lead",
+      "spoken": "lead",
+      "sourceStart": 70,
+      "sourceEnd": 70.32,
+      "startMs": 217533,
+      "endMs": 217853
+    },
+    {
+      "step": 59,
+      "text": "keeps",
+      "spoken": "keeps",
+      "sourceStart": 70.56,
+      "sourceEnd": 70.8,
+      "startMs": 218093,
+      "endMs": 218333
+    },
+    {
+      "step": 59,
+      "text": "moving.",
+      "spoken": "moving.",
+      "sourceStart": 70.88,
+      "sourceEnd": 71.6,
+      "startMs": 218413,
+      "endMs": 219053
+    }
+  ],
+  "sourceWords": [
+    {
+      "text": "There",
+      "start": 0,
+      "end": 0.16
+    },
+    {
+      "text": "is",
+      "start": 0.28,
+      "end": 0.4
+    },
+    {
+      "text": "one",
+      "start": 0.48,
+      "end": 0.64
+    },
+    {
+      "text": "thing",
+      "start": 0.72,
+      "end": 0.96
+    },
+    {
+      "text": "worth",
+      "start": 1.08,
+      "end": 1.2
+    },
+    {
+      "text": "knowing,",
+      "start": 1.28,
+      "end": 1.707
+    },
+    {
+      "text": "though:",
+      "start": 1.813,
+      "end": 2
+    },
+    {
+      "text": "questions.",
+      "start": 2.48,
+      "end": 3.48
+    },
+    {
+      "text": "What",
+      "start": 3.76,
+      "end": 3.92
+    },
+    {
+      "text": "matters",
+      "start": 4,
+      "end": 4.24
+    },
+    {
+      "text": "most",
+      "start": 4.4,
+      "end": 4.8
+    },
+    {
+      "text": "is",
+      "start": 4.96,
+      "end": 5.12
+    },
+    {
+      "text": "getting",
+      "start": 5.2,
+      "end": 5.44
+    },
+    {
+      "text": "what’s",
+      "start": 5.52,
+      "end": 5.68
+    },
+    {
+      "text": "in",
+      "start": 5.76,
+      "end": 5.84
+    },
+    {
+      "text": "your",
+      "start": 5.92,
+      "end": 6.08
+    },
+    {
+      "text": "head",
+      "start": 6.24,
+      "end": 6.48
+    },
+    {
+      "text": "across",
+      "start": 6.56,
+      "end": 6.96
+    },
+    {
+      "text": "cleanly.",
+      "start": 7.04,
+      "end": 7.96
+    },
+    {
+      "text": "Every",
+      "start": 8.24,
+      "end": 8.48
+    },
+    {
+      "text": "card",
+      "start": 8.56,
+      "end": 8.8
+    },
+    {
+      "text": "the",
+      "start": 8.84,
+      "end": 8.88
+    },
+    {
+      "text": "lead",
+      "start": 8.96,
+      "end": 9.12
+    },
+    {
+      "text": "raises",
+      "start": 9.2,
+      "end": 9.68
+    },
+    {
+      "text": "is",
+      "start": 9.76,
+      "end": 9.92
+    },
+    {
+      "text": "one",
+      "start": 9.96,
+      "end": 10
+    },
+    {
+      "text": "of",
+      "start": 10.08,
+      "end": 10.16
+    },
+    {
+      "text": "three",
+      "start": 10.32,
+      "end": 10.56
+    },
+    {
+      "text": "kinds",
+      "start": 10.72,
+      "end": 11.2
+    },
+    {
+      "text": "plus",
+      "start": 11.787,
+      "end": 11.92
+    },
+    {
+      "text": "a",
+      "start": 12.08,
+      "end": 12.16
+    },
+    {
+      "text": "final",
+      "start": 12.24,
+      "end": 12.56
+    },
+    {
+      "text": "check.",
+      "start": 12.72,
+      "end": 13.28
+    },
+    {
+      "text": "‘I’ll",
+      "start": 13.52,
+      "end": 13.68
+    },
+    {
+      "text": "classify",
+      "start": 13.76,
+      "end": 14.24
+    },
+    {
+      "text": "apples",
+      "start": 14.32,
+      "end": 14.72
+    },
+    {
+      "text": "as",
+      "start": 14.8,
+      "end": 14.96
+    },
+    {
+      "text": "fruit’",
+      "start": 15.04,
+      "end": 15.44
+    },
+    {
+      "text": "settled",
+      "start": 16.08,
+      "end": 16.32
+    },
+    {
+      "text": "facts",
+      "start": 16.4,
+      "end": 16.8
+    },
+    {
+      "text": "are",
+      "start": 16.96,
+      "end": 17.12
+    },
+    {
+      "text": "simply",
+      "start": 17.2,
+      "end": 17.44
+    },
+    {
+      "text": "recorded.",
+      "start": 17.64,
+      "end": 18.08
+    },
+    {
+      "text": "A",
+      "start": 18.48,
+      "end": 18.56
+    },
+    {
+      "text": "hundred",
+      "start": 18.6,
+      "end": 18.88
+    },
+    {
+      "text": "trees",
+      "start": 18.96,
+      "end": 19.28
+    },
+    {
+      "text": "to",
+      "start": 19.36,
+      "end": 19.4
+    },
+    {
+      "text": "fell",
+      "start": 19.44,
+      "end": 19.68
+    },
+    {
+      "text": "by",
+      "start": 19.76,
+      "end": 19.84
+    },
+    {
+      "text": "Friday?",
+      "start": 19.92,
+      "end": 20.6
+    },
+    {
+      "text": "The",
+      "start": 20.8,
+      "end": 20.84
+    },
+    {
+      "text": "lead",
+      "start": 20.88,
+      "end": 21.12
+    },
+    {
+      "text": "picks",
+      "start": 21.2,
+      "end": 21.36
+    },
+    {
+      "text": "the",
+      "start": 21.44,
+      "end": 21.52
+    },
+    {
+      "text": "chainsaw",
+      "start": 21.6,
+      "end": 22.16
+    },
+    {
+      "text": "over",
+      "start": 22.24,
+      "end": 22.4
+    },
+    {
+      "text": "the",
+      "start": 22.44,
+      "end": 22.48
+    },
+    {
+      "text": "axe",
+      "start": 22.64,
+      "end": 22.96
+    },
+    {
+      "text": "and",
+      "start": 23.12,
+      "end": 23.28
+    },
+    {
+      "text": "logs",
+      "start": 23.36,
+      "end": 23.68
+    },
+    {
+      "text": "why.",
+      "start": 23.76,
+      "end": 24.4
+    },
+    {
+      "text": "Strawberries",
+      "start": 24.64,
+      "end": 25.28
+    },
+    {
+      "text": "or",
+      "start": 25.32,
+      "end": 25.36
+    },
+    {
+      "text": "bananas",
+      "start": 25.44,
+      "end": 25.92
+    },
+    {
+      "text": "on",
+      "start": 25.96,
+      "end": 26
+    },
+    {
+      "text": "your",
+      "start": 26.08,
+      "end": 26.16
+    },
+    {
+      "text": "parfait?",
+      "start": 26.24,
+      "end": 26.8
+    },
+    {
+      "text": "The",
+      "start": 27.12,
+      "end": 27.16
+    },
+    {
+      "text": "lead",
+      "start": 27.2,
+      "end": 27.44
+    },
+    {
+      "text": "recommends",
+      "start": 27.48,
+      "end": 27.92
+    },
+    {
+      "text": "strawberries",
+      "start": 28,
+      "end": 28.56
+    },
+    {
+      "text": "and",
+      "start": 28.72,
+      "end": 28.8
+    },
+    {
+      "text": "explains",
+      "start": 28.88,
+      "end": 29.44
+    },
+    {
+      "text": "why",
+      "start": 29.52,
+      "end": 29.92
+    },
+    {
+      "text": "then",
+      "start": 30.4,
+      "end": 30.56
+    },
+    {
+      "text": "waits.",
+      "start": 30.64,
+      "end": 31.32
+    },
+    {
+      "text": "Taste",
+      "start": 31.52,
+      "end": 31.84
+    },
+    {
+      "text": "and",
+      "start": 31.92,
+      "end": 32
+    },
+    {
+      "text": "priorities",
+      "start": 32.08,
+      "end": 32.72
+    },
+    {
+      "text": "are",
+      "start": 32.8,
+      "end": 32.88
+    },
+    {
+      "text": "yours.",
+      "start": 33.04,
+      "end": 33.68
+    },
+    {
+      "text": "Today,",
+      "start": 33.84,
+      "end": 34.48
+    },
+    {
+      "text": "let’s",
+      "start": 34.56,
+      "end": 34.72
+    },
+    {
+      "text": "go",
+      "start": 34.8,
+      "end": 34.88
+    },
+    {
+      "text": "with",
+      "start": 34.92,
+      "end": 34.96
+    },
+    {
+      "text": "bananas.",
+      "start": 35.04,
+      "end": 35.88
+    },
+    {
+      "text": "And",
+      "start": 36.08,
+      "end": 36.16
+    },
+    {
+      "text": "once",
+      "start": 36.24,
+      "end": 36.4
+    },
+    {
+      "text": "the",
+      "start": 36.48,
+      "end": 36.52
+    },
+    {
+      "text": "work",
+      "start": 36.56,
+      "end": 36.72
+    },
+    {
+      "text": "lands,",
+      "start": 36.8,
+      "end": 37.52
+    },
+    {
+      "text": "one",
+      "start": 37.6,
+      "end": 37.84
+    },
+    {
+      "text": "last",
+      "start": 37.92,
+      "end": 38.16
+    },
+    {
+      "text": "check",
+      "start": 38.24,
+      "end": 38.48
+    },
+    {
+      "text": "card",
+      "start": 38.6,
+      "end": 38.72
+    },
+    {
+      "text": "arrives:",
+      "start": 38.8,
+      "end": 39.68
+    },
+    {
+      "text": "‘Did",
+      "start": 39.72,
+      "end": 39.84
+    },
+    {
+      "text": "you",
+      "start": 39.92,
+      "end": 39.96
+    },
+    {
+      "text": "get",
+      "start": 40,
+      "end": 40.08
+    },
+    {
+      "text": "your",
+      "start": 40.16,
+      "end": 40.24
+    },
+    {
+      "text": "parfait",
+      "start": 40.32,
+      "end": 40.72
+    },
+    {
+      "text": "with",
+      "start": 40.8,
+      "end": 40.88
+    },
+    {
+      "text": "bananas",
+      "start": 40.96,
+      "end": 41.36
+    },
+    {
+      "text": "on",
+      "start": 41.44,
+      "end": 41.52
+    },
+    {
+      "text": "top?’",
+      "start": 41.6,
+      "end": 42.16
+    },
+    {
+      "text": "You",
+      "start": 42.24,
+      "end": 42.4
+    },
+    {
+      "text": "verify",
+      "start": 42.48,
+      "end": 42.96
+    },
+    {
+      "text": "you",
+      "start": 43.04,
+      "end": 43.12
+    },
+    {
+      "text": "got",
+      "start": 43.2,
+      "end": 43.36
+    },
+    {
+      "text": "what",
+      "start": 43.44,
+      "end": 43.52
+    },
+    {
+      "text": "you",
+      "start": 43.6,
+      "end": 43.68
+    },
+    {
+      "text": "asked",
+      "start": 43.76,
+      "end": 44
+    },
+    {
+      "text": "for",
+      "start": 44.12,
+      "end": 44.24
+    },
+    {
+      "text": "before",
+      "start": 44.48,
+      "end": 44.88
+    },
+    {
+      "text": "anything",
+      "start": 45.08,
+      "end": 45.28
+    },
+    {
+      "text": "closes.",
+      "start": 45.36,
+      "end": 46
+    },
+    {
+      "text": "Great",
+      "start": 46.4,
+      "end": 46.72
+    },
+    {
+      "text": "you",
+      "start": 47.2,
+      "end": 47.36
+    },
+    {
+      "text": "answered",
+      "start": 47.52,
+      "end": 47.68
+    },
+    {
+      "text": "the",
+      "start": 47.76,
+      "end": 47.8
+    },
+    {
+      "text": "questions.",
+      "start": 47.84,
+      "end": 48.68
+    },
+    {
+      "text": "Meanwhile",
+      "start": 48.88,
+      "end": 49.36
+    },
+    {
+      "text": "the",
+      "start": 49.6,
+      "end": 49.68
+    },
+    {
+      "text": "lead",
+      "start": 49.76,
+      "end": 50
+    },
+    {
+      "text": "kept",
+      "start": 50.08,
+      "end": 50.24
+    },
+    {
+      "text": "working…",
+      "start": 50.32,
+      "end": 51.12
+    },
+    {
+      "text": "and",
+      "start": 51.2,
+      "end": 51.28
+    },
+    {
+      "text": "wait,",
+      "start": 51.4,
+      "end": 51.92
+    },
+    {
+      "text": "where",
+      "start": 52,
+      "end": 52.08
+    },
+    {
+      "text": "was",
+      "start": 52.16,
+      "end": 52.24
+    },
+    {
+      "text": "that",
+      "start": 52.32,
+      "end": 52.4
+    },
+    {
+      "text": "answer",
+      "start": 52.52,
+      "end": 52.64
+    },
+    {
+      "text": "again?",
+      "start": 52.72,
+      "end": 53.32
+    },
+    {
+      "text": "Scrolling",
+      "start": 53.6,
+      "end": 54
+    },
+    {
+      "text": "up",
+      "start": 54.08,
+      "end": 54.16
+    },
+    {
+      "text": "and",
+      "start": 54.2,
+      "end": 54.24
+    },
+    {
+      "text": "down",
+      "start": 54.32,
+      "end": 54.56
+    },
+    {
+      "text": "through",
+      "start": 54.64,
+      "end": 54.88
+    },
+    {
+      "text": "eight",
+      "start": 54.96,
+      "end": 55.12
+    },
+    {
+      "text": "hundred",
+      "start": 55.2,
+      "end": 55.44
+    },
+    {
+      "text": "lines",
+      "start": 55.52,
+      "end": 55.76
+    },
+    {
+      "text": "of",
+      "start": 55.84,
+      "end": 55.92
+    },
+    {
+      "text": "logs",
+      "start": 56,
+      "end": 56.4
+    },
+    {
+      "text": "gets",
+      "start": 56.48,
+      "end": 56.72
+    },
+    {
+      "text": "old",
+      "start": 56.8,
+      "end": 57.12
+    },
+    {
+      "text": "fast.",
+      "start": 57.28,
+      "end": 57.96
+    },
+    {
+      "text": "That’s",
+      "start": 58.16,
+      "end": 58.4
+    },
+    {
+      "text": "what",
+      "start": 58.48,
+      "end": 58.56
+    },
+    {
+      "text": "the",
+      "start": 58.64,
+      "end": 58.72
+    },
+    {
+      "text": "live",
+      "start": 58.8,
+      "end": 59.12
+    },
+    {
+      "text": "Whiteboard",
+      "start": 59.2,
+      "end": 59.68
+    },
+    {
+      "text": "is",
+      "start": 59.76,
+      "end": 59.84
+    },
+    {
+      "text": "for.",
+      "start": 59.92,
+      "end": 60.44
+    },
+    {
+      "text": "Open",
+      "start": 60.64,
+      "end": 60.88
+    },
+    {
+      "text": "questions",
+      "start": 60.96,
+      "end": 61.52
+    },
+    {
+      "text": "and",
+      "start": 61.56,
+      "end": 61.6
+    },
+    {
+      "text": "agreed",
+      "start": 61.68,
+      "end": 62
+    },
+    {
+      "text": "decisions",
+      "start": 62.08,
+      "end": 62.56
+    },
+    {
+      "text": "stay",
+      "start": 62.88,
+      "end": 63.12
+    },
+    {
+      "text": "together",
+      "start": 63.2,
+      "end": 63.52
+    },
+    {
+      "text": "by",
+      "start": 63.6,
+      "end": 63.76
+    },
+    {
+      "text": "topic,",
+      "start": 63.84,
+      "end": 64.64
+    },
+    {
+      "text": "right",
+      "start": 64.72,
+      "end": 64.88
+    },
+    {
+      "text": "beside",
+      "start": 64.96,
+      "end": 65.44
+    },
+    {
+      "text": "a",
+      "start": 65.52,
+      "end": 65.6
+    },
+    {
+      "text": "running",
+      "start": 65.68,
+      "end": 65.92
+    },
+    {
+      "text": "summary.",
+      "start": 66.08,
+      "end": 66.56
+    },
+    {
+      "text": "Answer",
+      "start": 66.88,
+      "end": 67.2
+    },
+    {
+      "text": "at",
+      "start": 67.28,
+      "end": 67.36
+    },
+    {
+      "text": "a",
+      "start": 67.387,
+      "end": 67.413
+    },
+    {
+      "text": "glance",
+      "start": 67.44,
+      "end": 68
+    },
+    {
+      "text": "zero",
+      "start": 68.48,
+      "end": 68.8
+    },
+    {
+      "text": "scrolling",
+      "start": 68.96,
+      "end": 69.44
+    },
+    {
+      "text": "and",
+      "start": 69.813,
+      "end": 69.84
+    },
+    {
+      "text": "the",
+      "start": 69.92,
+      "end": 69.96
+    },
+    {
+      "text": "lead",
+      "start": 70,
+      "end": 70.32
+    },
+    {
+      "text": "keeps",
+      "start": 70.56,
+      "end": 70.8
+    },
+    {
+      "text": "moving.",
+      "start": 70.88,
+      "end": 71.6
+    }
+  ],
+  "pauseEdits": []
+}
