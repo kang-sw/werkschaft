@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -372,6 +373,86 @@ func TestCurlStructuredInputAndNestedSchema(t *testing.T) {
 		if h.calls != before {
 			t.Fatalf("invalid schema reached host: %v", args)
 		}
+	}
+}
+
+// A raw file's range keeps its presence: the host tells an omitted offset or
+// length from an explicit zero.
+func TestCurlRawRangeDecoding(t *testing.T) {
+	t.Parallel()
+	s, key, h, _ := curlTestServer(t, true)
+	num := func(v int64) *int64 { return &v }
+	for name, tc := range map[string]struct {
+		keys           map[string]any
+		offset, length *int64
+	}{
+		"omitted":     {nil, nil, nil},
+		"zero offset": {map[string]any{"offset": float64(0)}, num(0), nil},
+		"zero length": {map[string]any{"length": float64(0)}, nil, num(0)},
+		"zero both":   {map[string]any{"offset": float64(0), "length": float64(0)}, num(0), num(0)},
+		"slice":       {map[string]any{"offset": float64(1 << 40), "length": float64(7)}, num(1 << 40), num(7)},
+	} {
+		args := curlRawArgs(tc.keys)
+		for via, call := range curlRawCalls(t, s, key, args) {
+			h.request = wsdashboard.CurlRequest{}
+			if resp := call(); resp.Error != nil || responseIsError(resp) {
+				t.Fatalf("%s via %s: %s", name, via, doResponseText(resp))
+			}
+			want := []wsdashboard.CurlFile{{Path: "video.bin", As: "raw", MIME: "video/mp4", Offset: tc.offset, Length: tc.length}}
+			if !reflect.DeepEqual(h.request.Files, want) || h.request.Body != nil {
+				t.Fatalf("%s via %s: %+v", name, via, h.request)
+			}
+		}
+	}
+}
+
+// What the nested schema or the raw key guard refuses never reaches the host,
+// written as a literal or computed by a script.
+func TestCurlRawMalformedNeverReachesHost(t *testing.T) {
+	t.Parallel()
+	s, key, h, _ := curlTestServer(t, true)
+	cases := []map[string]any{
+		{"range": "0-1"}, {"Offset": float64(0)},
+		{"field": ""}, {"placeholder": ""}, {"field": "upload"}, {"placeholder": "TOKEN"},
+	}
+	for _, name := range []string{"offset", "length"} {
+		for _, value := range []any{float64(-1), 0.5, nil, "1", true, []any{}} {
+			cases = append(cases, map[string]any{name: value})
+		}
+	}
+	for _, keys := range cases {
+		for via, call := range curlRawCalls(t, s, key, curlRawArgs(keys)) {
+			curlAssertRefused(t, call())
+			if h.calls != 0 {
+				t.Fatalf("%v via %s reached the host", keys, via)
+			}
+		}
+	}
+}
+
+// curlRawArgs is a valid raw upload with keys added to its file entry.
+func curlRawArgs(keys map[string]any) map[string]any {
+	file := map[string]any{"path": "video.bin", "as": "raw", "mime": "video/mp4"}
+	maps.Copy(file, keys)
+	return map[string]any{"url": "https://example.test/", "method": "PUT", "files": []any{file}}
+}
+
+// curlRawCalls sends args directly, as a script literal, which is also checked
+// before the script runs, and as a value known only at run time.
+func curlRawCalls(t *testing.T, s *Server, key string, args map[string]any) map[string]func() response {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted, err := json.Marshal(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]func() response{
+		"direct":  func() response { return curlInvoke(t, s, key, args) },
+		"literal": func() response { return runDo(t, s, key, `return ws.curl(`+string(raw)+`);`) },
+		"dynamic": func() response { return runDo(t, s, key, `return ws.curl(JSON.parse(`+string(quoted)+`));`) },
 	}
 }
 

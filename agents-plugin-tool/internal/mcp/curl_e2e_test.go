@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -89,6 +90,7 @@ type curlE2EUpstream struct {
 	mu       sync.Mutex
 	hits     map[string]int
 	auth     map[string]string
+	last     map[string]curlE2EReceived
 	arrived  chan string
 	left     chan string
 	releases chan struct{}
@@ -96,10 +98,19 @@ type curlE2EUpstream struct {
 	big      string
 }
 
+// curlE2EReceived is one request as the server read it.
+type curlE2EReceived struct {
+	method   string
+	header   http.Header
+	length   int64
+	encoding []string
+	body     []byte
+}
+
 func newCurlE2EUpstream(t *testing.T) *curlE2EUpstream {
 	t.Helper()
 	u := &curlE2EUpstream{
-		hits: map[string]int{}, auth: map[string]string{},
+		hits: map[string]int{}, auth: map[string]string{}, last: map[string]curlE2EReceived{},
 		arrived: make(chan string, 32), left: make(chan string, 32), releases: make(chan struct{}, 32),
 		token: curlSyntheticSlot(t, "issued"), big: strings.Repeat("0123456789abcdef\n", 4<<10),
 	}
@@ -112,10 +123,11 @@ func newCurlE2EUpstream(t *testing.T) *curlE2EUpstream {
 }
 
 func (u *curlE2EUpstream) serve(w http.ResponseWriter, r *http.Request) {
-	_, _ = io.Copy(io.Discard, r.Body)
+	body, _ := io.ReadAll(r.Body)
 	u.mu.Lock()
 	u.hits[r.URL.Path]++
 	u.auth[r.URL.Path] = r.Header.Get("Authorization")
+	u.last[r.URL.Path] = curlE2EReceived{r.Method, r.Header.Clone(), r.ContentLength, r.TransferEncoding, body}
 	u.mu.Unlock()
 	w.Header().Set("X-Reply-Mark", u.token)
 	wait := func() bool {
@@ -154,6 +166,13 @@ func (u *curlE2EUpstream) count(path string) int {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.hits[path]
+}
+
+// received returns the last request that reached path.
+func (u *curlE2EUpstream) received(path string) curlE2EReceived {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.last[path]
 }
 
 func (u *curlE2EUpstream) total() int {
@@ -711,6 +730,111 @@ func TestCurlE2EExplicitAndBudgetDetach(t *testing.T) {
 		f.upstream.wait(t, "request arrival", f.upstream.arrived, "/hold/budget")
 		f.upstream.releases <- struct{}{}
 		lead.notice(t, id)
+	})
+}
+
+// A raw upload puts exactly the chosen bytes on the wire, beside the caller's
+// own Content-Range. An empty slice is a known-empty body.
+func TestCurlE2ERawRanges(t *testing.T) {
+	f := newCurlE2EFixture(t)
+	lead := f.lead(t)
+	data := make([]byte, 256) // every byte value, so not UTF-8
+	for i := range data {
+		data[i] = byte(i)
+	}
+	file := filepath.Join(f.root, "chunk.bin")
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		for name, tc := range map[string]struct {
+			keys         map[string]any
+			contentRange string
+			want         []byte
+		}{
+			"whole":  {nil, "bytes 0-255/256", data},
+			"middle": {map[string]any{"offset": 100, "length": 50}, "bytes 100-149/256", data[100:150]},
+			"tail":   {map[string]any{"offset": 200}, "bytes 200-255/256", data[200:]},
+			"empty":  {map[string]any{"offset": 10, "length": 0}, "bytes */256", nil},
+			"at end": {map[string]any{"offset": 256}, "bytes */256", nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				path := "/raw/" + via + "/" + strings.ReplaceAll(name, " ", "-")
+				entry := map[string]any{"path": file, "as": "raw", "mime": "video/mp4"}
+				maps.Copy(entry, tc.keys)
+				res := lead.ok(t, via, curlTool, map[string]any{"url": f.upstream.URL + path, "method": "PUT",
+					"headers": map[string]any{"Content-Range": tc.contentRange}, "files": []any{entry}})
+				if res.State != wsagent.CurlJobCompleted || res.Status != 200 || f.upstream.count(path) != 1 {
+					t.Fatalf("sent %d times: %+v", f.upstream.count(path), res)
+				}
+				got := f.upstream.received(path)
+				if got.method != "PUT" || !bytes.Equal(got.body, tc.want) || got.length != int64(len(tc.want)) || len(got.encoding) != 0 {
+					t.Fatalf("received %s of %d bytes, encoding %v: %x, want %x", got.method, got.length, got.encoding, got.body, tc.want)
+				}
+				if cr, ct := got.header.Get("Content-Range"), got.header.Get("Content-Type"); cr != tc.contentRange || ct != "video/mp4" {
+					t.Fatalf("received range %q and type %q", cr, ct)
+				}
+			})
+		}
+	})
+}
+
+// A range the file cannot fill, a range or a zero beside another mode, and a
+// raw upload with a second body or its own framing are refused unsent.
+func TestCurlE2ERawRefusalsSendNothing(t *testing.T) {
+	f := newCurlE2EFixture(t)
+	lead := f.lead(t)
+	file := filepath.Join(f.root, "chunk.bin")
+	if err := os.WriteFile(file, []byte("0123456789"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Each mode's plain request is accepted, so only the change is refused.
+	modes := map[string]struct{ entry, args map[string]any }{
+		"raw":       {},
+		"multipart": {entry: map[string]any{"field": "upload"}},
+		"base64":    {map[string]any{"placeholder": "TOKEN"}, map[string]any{"body": "TOKEN"}},
+		"data_url":  {map[string]any{"placeholder": "TOKEN"}, map[string]any{"body": "TOKEN"}},
+	}
+	request := func(as string, entry, args map[string]any) map[string]any {
+		item := map[string]any{"path": file, "as": as}
+		maps.Copy(item, modes[as].entry)
+		maps.Copy(item, entry)
+		out := map[string]any{"url": f.upstream.URL + "/raw/refusals", "method": "POST", "files": []any{item}}
+		maps.Copy(out, modes[as].args)
+		maps.Copy(out, args)
+		return out
+	}
+	refused := []map[string]any{
+		request("raw", map[string]any{"offset": 11}, nil),
+		request("raw", map[string]any{"offset": 11, "length": 0}, nil),
+		request("raw", map[string]any{"length": 11}, nil),
+		request("raw", map[string]any{"offset": 4, "length": 7}, nil),
+		request("raw", map[string]any{"field": ""}, nil),
+		request("raw", map[string]any{"placeholder": ""}, nil),
+		request("raw", nil, map[string]any{"body": ""}),
+		request("raw", nil, map[string]any{"files": []any{map[string]any{"path": file, "as": "raw"}, map[string]any{"path": file, "as": "raw"}}}),
+	}
+	for _, header := range []string{"Content-Length", "Transfer-Encoding", "Host"} {
+		refused = append(refused, request("raw", nil, map[string]any{"headers": map[string]any{header: "10"}}))
+	}
+	for as := range modes {
+		if as != "raw" {
+			refused = append(refused, request(as, map[string]any{"offset": 0}, nil), request(as, map[string]any{"length": 0}, nil))
+		}
+	}
+	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		for as := range modes {
+			if got := lead.ok(t, via, curlTool, request(as, nil, nil)); got.Status != 200 {
+				t.Fatalf("plain %s: %+v", as, got)
+			}
+		}
+		sent := f.upstream.total()
+		for _, args := range refused {
+			lead.refused(t, via, curlTool, args, "")
+			if n := f.upstream.total(); n != sent {
+				t.Fatalf("%v was sent", args)
+			}
+		}
 	})
 }
 
