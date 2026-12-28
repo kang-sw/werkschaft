@@ -37,7 +37,7 @@ function compactHarness({ compact = true, parent = true } = {}) {
     },
     fetch(url, init) { return new Promise(resolve => requests.push({ url, init, answer(ok, data) { resolve({ ok, text: async () => typeof data === "string" ? data : JSON.stringify(data) }); } })); },
     // Real restoreHeld runs against an empty board and a plain-text composer.
-    inlineRows: () => [], returnedWindowCaptureSlots: () => [],
+    inlineRows: () => [], returnedWindowCaptureSlots: () => [], stagedActions: [], boardIncarnation: null,
     imgs: [], imgSeq: 0, bmentions: [], bselections: [], chips: {}, chipOrder: [], cmdSel: null,
     closeRequests: [], wpicks: [], wconsoles: [], composerVoiceInput: false, voiceInputDismissed: false, voiceInput: false,
     MARKER: "\\[image:(\\d+)\\]", marker: n => "[image:" + n + "]", markerNums: text => Object.fromEntries([...text.matchAll(/\[image:(\d+)\]/g)].map(m => [m[1], true])),
@@ -52,7 +52,8 @@ function compactHarness({ compact = true, parent = true } = {}) {
   vm.runInContext(readAssetSource("wsdashboard", "dashboard-composer-status.js") + "\n" + asset("dashboard-harness-popover.js") + "\n" + readAssetSource("wsdashboard", "dashboard-leads.js"), c);
   vm.runInContext(functionSource("dashboard-composer-input.js", "post"), c);
   vm.runInContext(heldFilesSource(win), c);
-  for (const name of ["validMentions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);
+  vm.runInContext(functionSource("dashboard-composer.js", "validStagedActions"), c);
+  for (const name of ["validMentions", "returnedStagedActions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);
   Object.assign(c, { composerSync() {}, harnessPopoverDraw() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
   const send = (extra = {}) => messages.forEach(fn => fn({ origin: "http://localhost:1234", source: win.parent, data: { wsCompanionCompact: "interrupt" }, ...extra }));
   return { c, text, notices, posted, requests, leadRequests, resets, messages, send,

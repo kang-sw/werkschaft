@@ -532,6 +532,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     annotate.dispose();
     try { if (layer.open) layer.close(); } catch { /* ignore */ }
     try { layer.remove(); } catch { /* ignore */ }
+    doc.documentElement.removeAttribute("data-wcam-open");
     // On successful attach, let the shell focus the pinned session composer
     // instead of restoring focus back to the shell opener.
     if (reason !== "applied") {
@@ -615,6 +616,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   try {
     doc.body.appendChild(layer);
     layer.showModal();
+    doc.documentElement.setAttribute("data-wcam-open", "");
     layer.focus({ preventScroll: true });
     img.src = pngURL;
     render();

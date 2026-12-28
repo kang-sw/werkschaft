@@ -67,7 +67,8 @@
 .hchips:not(:last-child) { margin-bottom: 6px; }
 .hchips .achip { padding-right: 9px; }
 .hchips .achip.tchip { cursor: default; min-width: 0; max-width: 100%; box-sizing: border-box; }
-.hchips .achip.tchip:has(> .anote:not(:empty)) { flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 5px 9px; }
+/* Both chipset and outboxBubble put a title on topic chips only for a note. */
+.hchips .achip.tchip[title] { flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 5px 9px; }
 .hchips .achip.tchip > b { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .hchips .achip.tchip > .anote { max-width: none; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; color: var(--wb-fg); }
 .hchips .achip.tchip > .anote:empty { display: none; }

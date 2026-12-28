@@ -13,7 +13,9 @@ test('worktree parallel-mode toggle sits in the right-aligned heading action clu
   const tmpl = fs.readFileSync(path.join(assets, 'dashboard.tmpl'), 'utf8');
   const rficons = css.match(/\.rail \.wthd \.rficons \{([^}]*)\}/);
   assert.ok(rficons, 'heading fold icons have a dedicated rule');
-  assert.match(rficons[1], /margin-left\s*:\s*auto\b/, 'right-side heading cluster is flushed to the right edge');
+  assert.match(rficons[1], /margin-left\s*:\s*0\b/, 'the cluster adds no gap of its own');
+  assert.match(readAssetSource('wsdashboard', 'dashboard-rail-overlays.css'), /\.rail \.wthd \.d-wtspace \{[^}]*flex: 1 1 0;/, 'a growing spacer flushes the right-side heading cluster to the right edge');
+  assert.match(tmpl, /<span class="d-wtspace"><\/span>(?:(?!class="wthd)[^\n])*\{\{template "rficons" \.\}\}<button type="button" class="rpwt\b/, 'the spacer precedes the cluster in its heading');
   const rule = css.match(/\.rail \.wthd \.rpwt \{([^}]*)\}/);
   assert.ok(rule, 'worktree toggle has a dedicated heading rule');
   assert.doesNotMatch(rule[1], /:has\s*\(/, 'toggle rule does not add :has()');

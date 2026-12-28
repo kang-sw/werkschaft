@@ -295,36 +295,3 @@ process.stdout.write(bad.join("\n"));
 })();
 `)
 }
-
-// TestShellSwitchesFramesThroughItsGlue pins the shell's side of the frames
-// (dashboard.js's shell block): it takes the frame it loaded with by its
-// address's path and hash (a query such as a LAN token is not the page's),
-// trusts a message only from one of its frames on its own origin, shows a
-// page once its fresh frame loaded (pushState on a pick, none on popstate),
-// saves drafts before a destructive swap, retains the current page on
-// cancellation, and ignores removed frames. The same cases run directly with
-// node --test, without a daemon or a Go-built fixture.
-func TestShellSwitchesFramesThroughItsGlue(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNode(t, "shell lifecycle", `require("./testdata/shell-lifecycle.test.cjs")().then(() => {}, error => { throw error; });`)
-}
-
-// TestShellHotkeyForwarderLeavesSearchKeysToTerminals exercises the compiled
-// command owner through shell and frame transports: approved chords toggle once,
-// bare slash opens, editors retain slash, and terminals keep their native keys.
-func TestShellHotkeyForwarderLeavesSearchKeysToTerminals(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Node transport fixture")
-	}
-	raw, err := commandShortcutScript()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(raw) == 0 {
-		t.Skip("frontend build required")
-	}
-	runNodeTestSuite(t, "testdata/companion-shortcut.test.cjs")
-}

@@ -27,14 +27,15 @@ test("getCharacterBounds projects vrm.scene character meshes only (excluding sce
   const vrmObj = {
     meta: { metaVersion: "1" },
     scene: root,
-    humanoid: { getNormalizedBoneNode: name => (name === "head" ? head : name === "chest" ? chest : null) },
+    humanoid: { update() {}, getNormalizedBoneNode: name => (name === "head" ? head : name === "chest" ? chest : null) },
     expressionManager: {
+      update() {},
       presetExpressionMap: presets,
       customExpressionMap: {},
       expressions: Object.keys(presets).map(expressionName => ({ expressionName })),
       setValue() {}
     },
-    lookAt: { target: null },
+    lookAt: { target: null, update() {} },
     update() { root.updateMatrixWorld(true); }
   };
 

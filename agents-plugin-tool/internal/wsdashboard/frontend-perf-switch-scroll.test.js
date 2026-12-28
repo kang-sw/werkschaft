@@ -806,7 +806,7 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
   // Real shStaged/shUnstage + mountFramesPaced.
   const stageBlock = dashSrc.match(/\n  var shStaged = framed[\s\S]*?\n  \}\n/);
   assert.ok(stageBlock, 'dashboard.js shStaged/shUnstage block present');
-  const frameFuncs = ['frameShown', 'mountFrame', 'mountFrames', 'mountFramesPaced', 'mountSlice']
+  const frameFuncs = ['frameShown', 'frameUnband', 'mountFrame', 'mountFrames', 'mountFramesPaced', 'mountSlice']
     .map(n => extractFunc(framesSrc, n)).join('\n');
 
   const htmlRoot = makeEl('html');
@@ -1050,7 +1050,7 @@ test('terminal rgb() avoids DOM probe for hex/rgb colors, panel-diff layout() an
   assert.equal(domRow.classList.contains('attn'), true, 'rowInputAttentionRows triggers attention without reparsing HTML');
 
   // Execute real dashboard-rail.js boardScrolling(), railGate, railRelease(), and ws-board-scroll-idle wiring.
-  const railGateBlock = dashRailSrc.match(/\n  var rdrag = null, railSaving = 0, railMinGen = 0;[\s\S]*?\n  var railGate = [^\n]+\n/);
+  const railGateBlock = dashRailSrc.match(/\n  var rdrag = null, railRootKey = null, railSaving = 0, railMinGen = 0;[\s\S]*?\n  var railGate = [^\n]+\n/);
   const railReleaseBlock = dashRailSrc.match(/\n  function railRelease\(\) \{[\s\S]*?\n  function railEditing\(\) \{[^\n]+\}\n/);
   assert.ok(railGateBlock && railReleaseBlock, 'dashboard-rail.js boardScrolling/railGate/railRelease blocks present');
 

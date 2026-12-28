@@ -14,19 +14,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestCompanionChoiceContracts runs the node suites for the compact Companion
-// Brain choice on the shared harness card, the card's ordinary switch, and the
-// read-only Brain row in Settings.
-func TestCompanionChoiceContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "frontend-companion-choice.test.js")
-	runNodeTestSuite(t, "frontend-harness-switch.test.js")
-	runNodeTestSuite(t, "frontend-settings-companion-agents.test.js")
-}
-
 // companionChoiceShots is WS_COMPANION_CHOICE_SHOTS (absolute), else a
 // discarded directory so the captures still run.
 func companionChoiceShots(t *testing.T) string {

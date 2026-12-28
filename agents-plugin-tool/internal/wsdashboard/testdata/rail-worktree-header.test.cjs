@@ -43,7 +43,7 @@ test('all worktree labels share a bounded container separate from actions', () =
     assert.doesNotMatch(label, /<button|rficons/);
   }
   const container = rule('.rail .wthd .wt-label');
-  assert.match(container, /flex: 1 1 0;/);
+  assert.match(container, /flex: 0 1 auto;/);
   assert.match(container, /min-width: 0;/);
   assert.match(container, /overflow: hidden;/);
   assert.match(rule('.rail .rficons'), /flex: none;/);
@@ -51,10 +51,11 @@ test('all worktree labels share a bounded container separate from actions', () =
 
 test('branch keeps its intrinsic width until it alone fills the label container', () => {
   const branch = rule('.rail .wthd .br');
-  assert.match(branch, /flex: 0 0 auto;/);
+  // The folder shrinks 1000 times as fast, so it gives up its width first.
+  assert.match(branch, /flex: 0 1000 auto;/);
   assert.match(branch, /max-width: 100%;/);
   const folder = rule('.rail .wthd .wf');
-  assert.match(folder, /flex: 1 1 0;/);
+  assert.match(folder, /flex: 0 1000000 auto;/);
   for (const label of [branch, folder]) {
     assert.match(label, /min-width: 0;/);
     assert.match(label, /overflow: hidden;/);

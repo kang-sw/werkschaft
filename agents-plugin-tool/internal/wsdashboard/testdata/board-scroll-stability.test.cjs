@@ -106,7 +106,15 @@ function makeEl(tag, opts = {}) {
   return el;
 }
 
-function world(count, viewH = 800) {
+// Every world runs on this clock: the scheduler's 8ms read budget and the scroll
+// echo windows see only time a test adds. now moves by step on each read.
+function fakeClock(step = 0) {
+  const clock = { now: 0, step, reads: 0 };
+  clock.Date = { now() { clock.reads++; return clock.now += clock.step; } };
+  return clock;
+}
+
+function world(count, viewH = 800, clock = fakeClock()) {
   const root = makeEl('root'), html = makeEl('html'), body = makeEl('body');
   const bcol = makeEl('div', { attrs: { id: 'bcol' }, overflowY: 'auto', clientHeight: viewH });
   const board = makeEl('div', { attrs: { id: 'r-board' } });
@@ -146,7 +154,7 @@ function world(count, viewH = 800) {
     mermaid() {}, applySent() {}, wbBindBoard() {}, bindCapsuleNotes() {},
     WsCards: { toolbar: () => null, isDocked: () => false, decorate() {} },
     wbHistory: { capture: () => [], init() {}, restore() {} },
-    Date, Math, Set, Map, Array, Object, String, Number, Infinity, isNaN, parseFloat,
+    Date: clock.Date, Math, Set, Map, Array, Object, String, Number, Infinity, isNaN, parseFloat,
   };
   ctx.window = ctx;
   ctx.innerHeight = viewH;
@@ -161,7 +169,7 @@ function world(count, viewH = 800) {
     assert.ok(ro, 'card observed by cardRO');
     ro.cb([{ target: node, borderBoxSize: [{ blockSize: h }] }]);
   };
-  return { ctx, bcol, board, nodes, timers, rafs, ros, fire, fireMs, fireCardResize, flushMicrotasks() { while (microtasks.length) microtasks.shift()(); }, flushRaf() { while (microtasks.length) microtasks.shift()(); while (rafs.length) rafs.shift()(); } };
+  return { ctx, clock, bcol, board, nodes, timers, rafs, ros, fire, fireMs, fireCardResize, flushMicrotasks() { while (microtasks.length) microtasks.shift()(); }, flushRaf() { while (microtasks.length) microtasks.shift()(); while (rafs.length) rafs.shift()(); } };
 }
 
 // Free-canvas world landed on card i, scroller parked.
@@ -312,4 +320,4 @@ test('A: the shipped revealPanes restores #bcol only on hide->show, never on a r
   assert.equal(bcol.scrollTop, y + 90, 'the reading offset is back');
 });
 
-module.exports = { world, landed, makeEl };
+module.exports = { world, landed, makeEl, fakeClock };
