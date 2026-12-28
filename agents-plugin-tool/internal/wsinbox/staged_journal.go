@@ -203,7 +203,10 @@ func preparedMarkers(dir string, ids []string) ([]string, error) {
 	if err != nil {
 		return nil, errors.Join(failed, err)
 	}
-	return slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(prepared, name) }), failed
+	return slices.DeleteFunc(names, func(name string) bool {
+		_, found := slices.BinarySearch(prepared, name) // Names sorts its listing
+		return !found
+	}), failed
 }
 
 // PreparedStagedActionIDs lists, oldest first, the entries whose actions were
