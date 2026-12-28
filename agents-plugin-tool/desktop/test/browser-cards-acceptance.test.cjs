@@ -172,15 +172,17 @@ test('a failed query leaks no address, page text, input or source', async () => 
 
 test('an injected wheel notch is one zoom step in each direction', () => {
   // The two phases Electron makes of one injected wheel, and Chromium's steps
-  // for their summed ticks, rounded with ties away from zero.
+  // for their ticks: the sum rounds with ties away from zero, and each whole
+  // step is taken off it.
   const sent = [];
   const wc = { sendInputEvent: (event) => sent.push(event, { ...event, deltaX: 0, deltaY: 0 }) };
   const rounded = (ticks) => Math.sign(ticks) * Math.round(Math.abs(ticks));
-  let ticks = 0;
+  let residual = 0;
   const stepsOf = (phases) => phases.flatMap(({ wheelTicksY }) => {
-    const before = rounded(ticks);
-    ticks += wheelTicksY;
-    return rounded(ticks) === before ? [] : [rounded(ticks) - before];
+    residual += wheelTicksY;
+    const whole = rounded(residual);
+    residual -= whole;
+    return whole ? [whole] : [];
   });
   for (const platform of ['win32', 'linux']) {
     for (const sign of [1, -1]) {
@@ -191,9 +193,9 @@ test('an injected wheel notch is one zoom step in each direction', () => {
       assert.deepEqual(phases[0].modifiers, ['control']);
       assert.equal(phases[0].wheelTicksY + phases[1].wheelTicksY, sign, 'one tick across both phases');
       assert.deepEqual(stepsOf(phases), [sign]);
+      assert.equal(residual, 0, 'the notch leaves nothing for the next one');
     }
   }
-  ticks = 0;
   assert.deepEqual(stepsOf([{ wheelTicksY: 1 }, { wheelTicksY: 1 }]), [1, 1], 'a whole tick a phase steps twice');
   sendWheelNotch(wc, -1, 'meta', 'darwin');
   assert.equal(sent[0].wheelTicksY, -1);
