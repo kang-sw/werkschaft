@@ -260,8 +260,9 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   };
   vm.createContext(ctx);
   const mount = source.slice(source.indexOf('  function mountFrame('), source.indexOf('  function mountFrames('));
+  const unband = source.slice(source.indexOf('  function frameUnband('), source.indexOf('  function frameBand('));
   const unmount = source.slice(source.indexOf('  function unmountFrame('), source.indexOf("  // The board's scrollers"));
-  vm.runInContext(source.slice(0, source.indexOf('  // mountFrame replaces')) + mount + unmount, ctx);
+  vm.runInContext(source.slice(0, source.indexOf('  // mountFrame replaces')) + mount + unband + unmount, ctx);
   ctx.trackMockup(frame);
   const placeholder = ctx.unmountFrame(frame);
   assert.equal(current.tagName, 'DIV');

@@ -18,27 +18,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestCompanionVrmVariantsContracts runs the node contracts for the laptop
-// direction variants (shuffle bag, swap profiles, working deltas, slide limit).
-func TestCompanionVrmVariantsContracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/companion-vrm-variants.test.cjs")
-}
-
-// TestCompanionVrmPolish1778Contracts runs the node contracts for the (1778)
-// polish: phone_hold off-hand clearance, grounded desk phone, and livelier
-// typing/working shoulders + head.
-func TestCompanionVrmPolish1778Contracts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/companion-vrm-polish-1778.test.cjs")
-}
-
 // TestCompanionVrmLaptopVariantsBrowser checks rendered laptop chassis, session
 // accents, epoch-checked appearance commits and recall on VRM 0.x and 1.0.
 // WS_COMPANION_VARIANTS_QA_SHOTS optionally captures each chassis and evidence.

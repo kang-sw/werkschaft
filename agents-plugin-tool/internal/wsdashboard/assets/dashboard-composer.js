@@ -274,7 +274,10 @@
     edit.setPin(voiceInput ? makeVoiceChip(true) : null, clearVoiceInput);
     if (cchips) {
       var stray = cchips.querySelector && cchips.querySelector("[data-voice-input-chip]");
-      if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+      if (stray && stray.parentNode) {
+        stray.parentNode.removeChild(stray);
+        cchips.hidden = !cchips.firstChild;
+      }
     }
     return true;
   }
@@ -523,8 +526,7 @@
     if (!updateNoteChips()) renderChips();
     if (changedIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedIds, hints);
   }
-  // Typing changes note text, not the chip set. Keep the existing strip (and
-  // focused controls) intact; replacing its children also dirties :has() ancestors.
+  // Update note text in place to preserve focus and avoid rebuilding the strip.
   function updateNoteChips() {
     var edit = inlineEditor();
     if (syncVoicePin()) return true;
@@ -728,6 +730,7 @@
       el.appendChild(x);
       cchips.appendChild(el);
     });
+    cchips.hidden = !cchips.firstChild;
     if (focused != null) {
       focusCloseRequest(focused);
       var next = (win && win.WsCapsules && win.WsCapsules.fieldFor && win.WsCapsules.fieldFor(doc.activeElement)) || doc.activeElement;

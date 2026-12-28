@@ -84,7 +84,7 @@
   height: 12px;
   color: var(--wb-primary);
 }
-:root .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > b) {
+:root .dwrap > .top:not(.tch) .tph.tph-branch[data-gdiff] {
   padding-right: 6px;
   border-radius: 999px 0 0 999px;
 }
@@ -179,18 +179,12 @@
   .tph-gdiff .gd-new {
     display: none;
   }
-  .tph-gdiff:not(:has(> :not(.gd-add, .gd-del, .gd-ahead, .gd-behind, .gd-new))) {
+  .tph-branch[data-gdiff="wide"] + .tph-gdiff {
     display: none;
   }
-  /* Avoid nested :has() (invalid in CSS Selectors 4): restore the standalone
-     branch pill, then re-join only when a narrow-visible diff entry remains. */
-  :root .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > b) {
+  :root .dwrap > .top:not(.tch) .tph.tph-branch[data-gdiff="wide"] {
     padding-right: 9px;
     border-radius: 999px;
-  }
-  :root .dwrap > .top:not(.tch) .tph.tph-branch:has(+ .tph-gdiff > :not(.gd-add, .gd-del, .gd-ahead, .gd-behind, .gd-new)) {
-    padding-right: 6px;
-    border-radius: 999px 0 0 999px;
   }
 }
 .top.tu .tph-gdiff .gd-add,

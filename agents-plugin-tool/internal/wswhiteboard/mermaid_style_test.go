@@ -1,29 +1,9 @@
 package wswhiteboard
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
 )
-
-// TestMermaidInitNode runs the theme script against a fake DOM and mermaid:
-// Option C config, surface-aware drawing, theme and OS-scheme redraws, the
-// compact error card, and the lightbox allowlist.
-func TestMermaidInitNode(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; run testdata/mermaid-init.test.cjs locally")
-	}
-	out, err := exec.Command(node, "--test", "testdata/mermaid-init.test.cjs").CombinedOutput()
-	t.Log(string(out))
-	if err != nil {
-		t.Fatalf("mermaid init: %v", err)
-	}
-}
 
 // TestMermaidStyleContract pins the shipped look's structural fixes in the
 // embedded assets (the page and each topic-body frame inline them).

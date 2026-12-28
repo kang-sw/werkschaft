@@ -284,6 +284,28 @@ env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuar
 - `WS_REQUIRE_FRONTEND_BUILD=1`: a missing frontend build fails the tests that
   need it instead of skipping them, as in CI. Set it on standalone shard calls
   too, after `node frontend/build.mjs --install`.
+- **Routine frontend verification (`frontend/package.json`):** run
+  `node frontend/build.mjs --install` before `npm run --prefix frontend verify`
+  whenever `package.json`, `package-lock.json`, OS, or CPU changes
+  `.ws-install-stamp` (so `npm ci` refreshes `node_modules` and
+  `src/build.test.ts` passes). `verify` runs `typecheck`, `npm test` (including
+  `test-node-suites.test.mjs`, 7 tests), `npm run test:node`, and `contract`.
+  `frontend/test-node-suites.mjs` runs only pure-Node/VM suites (never
+  Chromium): it globs `*.test.js` / `*.test.cjs` in
+  `internal/{wsdashboard,wswhiteboard}` root + `testdata/` (404 discovered /
+  401 runnable snapshot at `66b6a5a25b`), applies 3 reasoned `EXCLUDED` entries
+  (`composer-bang.test.cjs`, `files-workspace-picker.test.cjs`,
+  `dogfood-browser.test.cjs`), runs an independent recursive orphan audit plus
+  stale `EXCLUDED` / `TOP_LEVEL_SCRIPTS` (19 scripts) checks, strips
+  `WS_PLAYWRIGHT_MODULE` and `WS_REQUIRE_FRONTEND_BUILD` case-insensitively
+  and forces `WS_REQUIRE_FRONTEND_BUILD=1` (missing bundles fail globally),
+  executes one process per file with package cwd via `node:test` `run()`, and
+  checks vacuity from runtime per-file results (not `-- --list`, which runs the
+  selection/orphan/stale audit once without executing suites). New suites need
+  no registration except reasoned `EXCLUDED` or `TOP_LEVEL_SCRIPTS` entries.
+  Loaded-Mac caps: `test:node` <= 60 s and `verify` <= 240 s (measured 29 s /
+  111 s at `66b6a5a25b`). See [frontend-authoring.md](frontend-authoring.md)
+  section 7.
 - Unset `WS_RSRC_DEV_CHECKOUT` keeps live dev-daemon overrides out of
   golden/playbook tests. `WS_SHARD_DEADLINE_SEC=2400` extends past the 840s CI
   shard default. `WS_ALLOW_PLAYWRIGHT_SKIP=1` lets local runs skip missing
@@ -357,6 +379,8 @@ env -u WS_MCP_NAMESPACE go test -tags 'heavy,timing' -count=1 -timeout 15m ./int
 
 Blocking step 7 of the review sweep above: a shard that exits nonzero blocks the
 clearing stamp. Fix a new red or give it an open ticket and an allow-list entry.
+This lane is separate from `npm run test:node` (which runs pure-Node/VM suites
+only and never spawns Chromium).
 From `agents-plugin-tool/`, one `ws/exec.locked` per shard, headless only:
 
 ```bash
@@ -370,7 +394,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   for tests outside the allow-list. On the Home Mac (2026-12-27) the slowest
   `wsdashboard` shard took about 1720 s for those tests and 1984 s in all.
 - **Allow-list:** `scripts/browser-allow-list.txt` excuses known reds, one
-  `<selector> <TestName> <ticket-stem>` per line. The ticket must be in
+  `<selector> <TestName> <ticket-stem>` per line (currently 71 entries:
+  70 `wsdashboard` + 1 `wswhiteboard`). The ticket must be in
   `ai-docs/tickets/` `idea`, `todo` or `ready`; a closed, dropped or missing
   ticket, a stem with files in two states, or a test name the package's lane
   does not have, fails the lane before any test. When you close a ticket named
@@ -384,8 +409,12 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   `timeout_sec`.
 - **Tests outside the list** fail the lane on a failure, panic, timeout, or
   missing result; `no verdict: <TestName>` names each one without a result.
-- **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. Excludes
-  `internal/wspiruntime`, `timing`-tagged files, and (named in output)
+- **Selection:** `heavy,browser` inventory minus `heavy`, no `-short`. After
+  retiring 196 duplicate pure-Node Go wrappers
+  (`261213-chore-wire-pure-node-dashboard-tests-into-verify`), the lane runs
+  Go-fixture, inline-JS `runNode`, and Chromium/Playwright wrappers
+  (`wsdashboard` 651, `wswhiteboard` 39, `ws-mcp` 2, `mcp` 1, `wsagent` 3).
+  Excludes `internal/wspiruntime`, `timing`-tagged files, and (named in output)
   `TestCompositeAccumulationBudgetBrowser`. Rejects `-run`, `-skip`, `-short`,
   `-args`, `-exec`, `-tags`; run one test via `go test` (`## Browser tests`).
 - **Preflight & env:** forces `WS_ALLOW_PLAYWRIGHT_SKIP=0` and
@@ -485,7 +514,8 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
     (`TestSceneryPortalBrowser` leg 5, `TestBgExecMonitorBrowser` leg 6,
     `TestSessionUsageModalBrowser` leg 10) were added to
     `scripts/browser-allow-list.txt` (`69 -> 72`, `9f3fbaa9b4`, Home Main
-    Option A `(9369)`).
+    Option A `(9369)`; subsequently reduced to `71` — `70` `wsdashboard` + `1`
+    `wswhiteboard` — when the duplicate pure-Node wrapper was retired).
     Each leg checks out `needs.prep.outputs.checkout_sha`
     (`fetch-depth: 0` for `ws-mcp`, `1` otherwise), passes
     `needs.prep.outputs.run_started_at` and `needs.prep.outputs.retry_deadline`
@@ -746,7 +776,15 @@ independent of filenames).
 
 The opt-in `browser` tag gates Playwright `*_browser_test.go` and Node-client
 tests in `internal/wsdashboard`, `internal/wswhiteboard`, `internal/mcp`, and
-`cmd/ws-mcp`; default `go test` runs none. Target one from the module root:
+`cmd/ws-mcp`; default `go test` runs none. Pure-Node/VM suites run in
+`npm run test:node` (inside `npm run verify`, executed in Ubuntu-only CI
+`prep` per decision `(8559)`) with `WS_PLAYWRIGHT_MODULE` stripped and no
+Chromium, rather than repeatedly via Go browser wrappers (196 duplicate
+pure-Node wrappers retired). Surviving `//go:build browser` wrappers retain
+Go-fixture, inline-JS `runNode`, and Playwright/Chromium suites (`*.browser.cjs`,
+`*_browser_test.go`, `files-workspace-picker.test.cjs` via `files_browser_test.go`,
+and the excluded browser-only `composer-bang.test.cjs` /
+`dogfood-browser.test.cjs`). Target one from the module root:
 `go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`
 (add `heavy,browser` when also `heavy`). Fixtures isolating `HOME` need
 `PLAYWRIGHT_BROWSERS_PATH`; export the absolute browser cache path if unset.

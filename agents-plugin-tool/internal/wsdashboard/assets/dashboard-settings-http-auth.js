@@ -67,9 +67,9 @@
     var list = put(root, el("div", "hs-list"));
     list.setAttribute("role", "list");
 
-    function methodLabel(method) {
+    function methodLabel(method, slot) {
       var H = win.WsHTTPAuthModal;
-      return H && typeof H.methodLabelKey === "function" ? tr(H.methodLabelKey(method)) : method;
+      return H && typeof H.methodLabelKey === "function" ? tr(H.methodLabelKey(method, slot)) : method;
     }
     function injection(s) {
       var H = win.WsHTTPAuthModal;
@@ -379,7 +379,7 @@
       put(l1, el("span", "hs-slot", tr("js.http_auth.store.slot", s.slot)));
       if (s.alias) put(l1, el("span", "hs-alias", tr("js.http_auth.store.alias", s.alias)));
       var l2 = put(main, el("div", "hs-l2"));
-      put(l2, el("span", "hs-meth", methodLabel(s.auth_method)));
+      put(l2, el("span", "hs-meth", methodLabel(s.auth_method, s)));
       var inj = injection(s);
       if (inj && !M.isOAuth(s.auth_method)) put(l2, el("code", "", inj));
       if (s.git_host) put(l2, el("span", "", tr("js.http_auth.store.git_host", s.git_host) + (s.api_host ? " → " + s.api_host : "")));

@@ -7,34 +7,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
 )
-
-// TestWideExplorerRouting covers page-owned split routing without a browser.
-func TestWideExplorerRouting(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; run testdata/wide-explorer.test.cjs locally")
-	}
-	if out, err := exec.Command(node, "--test", "testdata/wide-explorer.test.cjs").CombinedOutput(); err != nil {
-		t.Fatalf("wide explorer routing: %v\n%s", err, out)
-	}
-}
-
-func TestFilesExplorerDblclickOpen(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	runNodeTestSuite(t, "testdata/files-dblclick-open.test.cjs")
-}
 
 // TestFilesExplorerInstances executes the complete production explorer with
 // controlled promises; unlike helper extraction this covers closure ownership.

@@ -21,6 +21,9 @@ class FakeEl {
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, value);
   }
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
   append(...kids: FakeEl[]): void {
     for (const kid of kids) {
       kid.remove();
@@ -194,6 +197,32 @@ test("mount reattaches the same indicator across matching pending head and git s
   assert.equal(p.indicator(), indicator, "pending keeps the existing indicator node");
   assert.equal(indicator.children[0], firstPart, "pending does not rebuild indicator children");
   assert.equal(branch.nextElementSibling, indicator, "the indicator follows the replacement branch");
+  assert.equal(p.branch.getAttribute("data-gdiff"), null);
+  assert.equal(branch.getAttribute("data-gdiff"), "all");
+});
+
+test("branch joins only the widths that show its current diff, including after a head swap", (ctx) => {
+  const p = page({ "data-add": "2", "data-del": "1", "data-ahead": "3", "data-behind": "1", "data-untracked": "4" });
+  const destroy = mount(p.doc, t);
+  ctx.after(destroy);
+  assert.equal(p.branch.getAttribute("data-gdiff"), "wide");
+  for (const name of ["modified", "staged", "op", "conflicted"]) {
+    p.data.setAttribute("data-" + name, name === "op" ? "merging" : "1");
+    fire();
+    assert.equal(p.branch.getAttribute("data-gdiff"), "all", name);
+    p.data.removeAttribute("data-" + name);
+    fire();
+    assert.equal(p.branch.getAttribute("data-gdiff"), "wide", name);
+  }
+  const branch = el("span", { className: "tph tph-branch" });
+  p.head.replaceChildren(branch);
+  fire();
+  assert.equal(p.branch.getAttribute("data-gdiff"), null);
+  assert.equal(branch.getAttribute("data-gdiff"), "wide");
+  assert.equal(branch.nextElementSibling, p.indicator());
+  destroy();
+  assert.equal(branch.getAttribute("data-gdiff"), null);
+  assert.equal(p.indicator(), null);
 });
 
 test("mount replaces counts and rebinds an unchanged ok identity", (ctx) => {
@@ -229,6 +258,7 @@ test("mount clears every invalid carrier and never resurrects stale counts", (ct
     if (carrier) p.git.replaceChildren(carrier); else p.git.replaceChildren();
     fire();
     assert.equal(p.indicator(), null, "invalid carrier clears immediately");
+    assert.equal(p.branch.getAttribute("data-gdiff"), null);
     p.git.replaceChildren(el("span", { id: "gitdata" }, { "data-state": "pending", "data-worktree-key": "key-a" }));
     fire();
     assert.equal(p.indicator(), null, "a later pending carrier cannot resurrect cleared counts");

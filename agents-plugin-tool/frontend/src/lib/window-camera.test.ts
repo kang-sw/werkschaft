@@ -764,6 +764,8 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
     assert.equal(h.layer.getAttribute("data-annotate-mode"), "draw");
     assert.equal(h.closedReasons.length, 0);
 
+    assert.ok(h.doc.documentElement.hasAttribute("data-wcam-open"));
+
     // Export renders strokes anchored in source coordinates while crop shifted to (40, 40) natural
     clickEl(h.actionBtn("next"));
     await flush();
@@ -773,8 +775,32 @@ test("Adjust region restores move/resize keeping strokes anchored and follows De
 
     // Escape while attach is in-flight closes with cancel.
     keydown(h.view, "Escape");
+    assert.equal(h.doc.documentElement.hasAttribute("data-wcam-open"), false);
     assert.deepEqual(h.closedReasons, ["cancel"]);
   } finally { h.overlay.close("test-cleanup"); }
+});
+
+test("titlebar drag suppression follows the camera dialog independently of memo and command overlays", () => {
+  for (const exit of ["cancel", "close", "button", "decode", "reset"] as const) {
+    const h = createHarness({ setup: ({ doc }) => {
+      doc.documentElement.className = "rail-open";
+      doc.documentElement.setAttribute("data-cq-open", "1");
+    } });
+    const root = h.doc.documentElement;
+    assert.ok(h.layer.open && h.layer.hasAttribute("data-wcam-layer"));
+    assert.ok(root.hasAttribute("data-wcam-open"));
+    switch (exit) {
+      case "cancel": h.layer.dispatchEvent(new Event("cancel", { cancelable: true })); break;
+      case "close": h.layer.close(); h.layer.dispatchEvent(new Event("close")); break;
+      case "button": clickEl(h.closeBtn); break;
+      case "decode": h.img.dispatchEvent(new Event("error")); break;
+      case "reset": h.overlay.close("cancel"); break;
+    }
+    assert.equal(h.layer.open, false, exit);
+    assert.equal(root.hasAttribute("data-wcam-open"), false, exit);
+    assert.ok(root.hasClass("rail-open"));
+    assert.equal(root.getAttribute("data-cq-open"), "1");
+  }
 });
 
 test("close() removes .pv-rc-draw-canvas, .pv-rc-atoolbar, and all listeners", () => {

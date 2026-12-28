@@ -3,9 +3,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{{.MetaCSP}}">
 <title>{{.Doc.Title}}</title><style>{{.CSS}}</style></head>
-<body data-report-standalone="{{.Standalone}}" data-report-save-shareable="{{.SaveShareable}}" data-report-copied="{{.Copied}}" data-report-manual="{{.Manual}}"><nav class="d-ir-toolbar">
-<span>{{.Full}}</span><label><input id="d-report-shareable" type="checkbox" {{if .Shareable}}checked{{end}}> {{.Share}}</label>
-</nav>
+<body data-report-standalone="{{.Standalone}}" data-report-save-shareable="{{.SaveShareable}}" data-report-copied="{{.Copied}}" data-report-manual="{{.Manual}}">
+<span>{{.Full}}</span><wbr><input id="d-report-shareable" type="checkbox" {{if .Shareable}}checked{{end}}> <label for="d-report-shareable">{{.Share}}</label>
 <article class="d-ir-document">
 <header class="d-ir-header"><div><p>{{.Static}}</p><h1>{{.Doc.Title}}</h1><div class="d-ir-meta">
 <span>{{.Doc.ScopeLabel}}</span><span>{{.Range}}</span><time>{{.Created}}</time></div></div>

@@ -28,18 +28,20 @@
 //   - The scrim, modal, and every secret input carry data-ws-dom-exclude so
 //     daemon.dom observation and agent DOM snapshots never see them.
 //   - Secret values live only in their input elements. They are read once
-//     into the save request body, never stored in state, logged, or echoed,
-//     kept for a retry after a failed save, and cleared on close.
+//     into the request body, never stored in state, logged, or echoed.
+//     Save secrets survive a failed save. A generic client secret is cleared
+//     on dispatch of Start. All are cleared on close.
 //   - Each daemon nonce is single-use. Every retry mints a fresh nonce from
 //     POST /api/http-auth/registrations with the identical request_id/slot_id
 //     tuple; when the server's request or slot metadata changed meanwhile, the
 //     modal re-renders the new metadata and requires the owner to review and
 //     click again instead of sending.
 
+import { genericScopes, genericStartError } from "./lib/http-auth-generic.ts";
 import { requesterLabel } from "./http-auth-requests-model.ts";
 
 export type HTTPAuthMode = "user-new" | "user-edit" | "lead-new" | "lead-mutation";
-export type HTTPAuthMethodKey = "bearer" | "header" | "basic" | "query" | "oauth2_client_credentials" | "forge";
+export type HTTPAuthMethodKey = "bearer" | "header" | "basic" | "query" | "oauth2_client_credentials" | "forge" | "generic";
 export type ForgeProvider = "github" | "gitlab";
 
 export interface HTTPAuthSlot {
@@ -155,6 +157,8 @@ export interface HTTPAuthState {
   field: string;
   prefix: string;
   tokenEndpoint: string;
+  authorizeEndpoint: string;
+  extraAuthorizeParams: string;
   clientId: string;
   scopesText: string;
   httpOptin: boolean;
@@ -169,6 +173,7 @@ export interface HTTPAuthState {
     tab: "browser" | "pat";
     scopes: string[];
     clientId: string;
+    // One shared sign-in lifecycle for Forge and generic PKCE.
     flow: HTTPAuthFlowView | null;
     busy: boolean;
     error: string;
@@ -187,7 +192,7 @@ export const ALL_SCOPES: Record<ForgeProvider, string[]> = {
   github: ["repo", "read:org", "workflow", "gist"],
   gitlab: ["api", "read_user", "read_repository", "write_repository"],
 };
-export const METHOD_KEYS: HTTPAuthMethodKey[] = ["bearer", "header", "basic", "query", "oauth2_client_credentials", "forge"];
+export const METHOD_KEYS: HTTPAuthMethodKey[] = ["bearer", "header", "basic", "query", "oauth2_client_credentials", "forge", "generic"];
 const FORBIDDEN_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive", "proxy-connection", "cookie", "proxy-authorization"]);
 const TERMINAL_FLOW = new Set(["denied", "expired", "failed", "cancelled", "saved"]);
 
@@ -210,6 +215,13 @@ const ERROR_KEYS: Record<string, string> = {
   store_full: "js.http_auth.modal.err.store_full",
   conflict: "js.http_auth.modal.err.conflict",
   invalid_profile: "js.http_auth.modal.err.invalid_profile",
+  invalid_authorize_endpoint: "js.http_auth.modal.err.invalid_authorize_endpoint",
+  invalid_authorize_params: "js.http_auth.modal.err.invalid_authorize_params",
+  generic_secret: "js.http_auth.modal.err.generic_secret",
+  target_empty: "js.http_auth.modal.block.target_empty",
+  target_invalid: "js.http_auth.modal.block.target_invalid",
+  token_endpoint: "js.http_auth.modal.block.token_endpoint",
+  https_required: "js.http_auth.modal.generic.https",
   request_not_found: "js.http_auth.modal.err.request_not_found",
   request_settled: "js.http_auth.modal.err.request_settled",
   requests_unavailable: "js.http_auth.modal.err.requests_unavailable",
@@ -264,6 +276,7 @@ const METHOD_LABEL_KEYS: Record<string, string> = {
   query: "js.http_auth.modal.method.query",
   oauth2_client_credentials: "js.http_auth.modal.method.client_credentials",
   forge: "js.http_auth.modal.method.forge",
+  generic: "js.http_auth.modal.method.generic",
   oauth2_device: "js.http_auth.modal.method.device",
   oauth2_pkce: "js.http_auth.modal.method.pkce",
 };
@@ -274,6 +287,7 @@ const METHOD_SUB_KEYS: Record<string, string> = {
   query: "js.http_auth.modal.method.query_sub",
   oauth2_client_credentials: "js.http_auth.modal.method.client_credentials_sub",
   forge: "js.http_auth.modal.method.forge_sub",
+  generic: "js.http_auth.modal.method.generic_sub",
 };
 
 // ------------------------------------------------------------------ model
@@ -282,7 +296,14 @@ export function errorKey(code: string): string {
   return ERROR_KEYS[code] || "js.http_auth.modal.err.unknown";
 }
 
-export function methodLabelKey(method: string): string {
+type Binding = Pick<HTTPAuthSlot, "git_host" | "api_host">;
+
+function genericPKCE(method: string, slot?: Binding): boolean {
+  return method === "oauth2_pkce" && !!slot && !slot.git_host && !slot.api_host;
+}
+
+export function methodLabelKey(method: string, slot?: Binding): string {
+  if (genericPKCE(method, slot)) return METHOD_LABEL_KEYS.generic!;
   return METHOD_LABEL_KEYS[method] || "js.http_auth.modal.method.unknown";
 }
 
@@ -367,7 +388,8 @@ function forgeOfSlot(s: HTTPAuthSlot): ForgeProvider | null {
   return null;
 }
 
-export function methodKeyOf(s: { auth_method: string; git_host?: string; field?: string; target_url?: string }): HTTPAuthMethodKey {
+export function methodKeyOf(s: Binding & { auth_method: string; field?: string; target_url?: string }): HTTPAuthMethodKey {
+  if (genericPKCE(s.auth_method, s)) return "generic";
   if (isInteractive(s.auth_method)) return "forge";
   if (s.git_host && forgeOfSlot(s as HTTPAuthSlot)) return "forge";
   switch (s.auth_method) {
@@ -438,6 +460,8 @@ export function initialState(reg: HTTPAuthRegistration, opts: HTTPAuthOpenOption
     field: "",
     prefix: "",
     tokenEndpoint: "",
+    authorizeEndpoint: "",
+    extraAuthorizeParams: "",
     clientId: "",
     scopesText: "",
     httpOptin: false,
@@ -524,7 +548,7 @@ export function scopeChoices(config: HTTPAuthOAuthConfig | null, provider: Forge
 // App; when the daemon reports it unconfigured the browser path is disabled
 // and the PAT tab is the default.
 export function githubDeviceBlocked(st: HTTPAuthState): boolean {
-  return st.forge.provider === "github" && st.forge.host.trim() === "github.com" && !(st.config && st.config.github_com_device);
+  return st.method !== "generic" && st.forge.provider === "github" && st.forge.host.trim() === "github.com" && !(st.config && st.config.github_com_device);
 }
 
 export function isLead(st: HTTPAuthState): boolean {
@@ -539,9 +563,30 @@ export function interactiveEdit(st: HTTPAuthState): boolean {
   return st.mode === "user-edit" && !!st.existing && isInteractive(st.existing.auth_method);
 }
 
-// secretKinds lists the secret inputs the current method shows.
+function genericAllowed(s: HTTPAuthState): boolean {
+  if (s.entry !== "settings" || isLead(s) || s.tuple.request_id || s.linked) return false;
+  return s.existing ? genericPKCE(s.existing.auth_method, s.existing) : !s.tuple.slot_id;
+}
+
+function browserSignIn(s: HTTPAuthState): boolean {
+  return s.method === "generic" || forgeBrowser(s);
+}
+
+function signInLocked(s: HTTPAuthState): boolean {
+  return s.busy || s.forge.busy || !!s.forge.flow;
+}
+
+function genericBindingsChanged(s: HTTPAuthState): boolean {
+  const ex = s.existing;
+  return !!ex && (s.url !== ex.target_url || s.tokenEndpoint !== ex.token_endpoint || s.clientId !== ex.client_id);
+}
+
+const GENERIC_SECRET = "generic_client_secret";
+
+// secretKinds lists only secrets used at Save. Generic PKCE reads its
+// optional client secret exclusively at Start.
 export function secretKinds(st: HTTPAuthState): string[] {
-  if (st.linked || forgeBrowser(st)) return [];
+  if (st.linked || browserSignIn(st)) return [];
   switch (st.method) {
     case "basic":
       return ["username", "password"];
@@ -554,11 +599,13 @@ export function secretKinds(st: HTTPAuthState): string[] {
 
 // oauthSave: the save completes an authorized interactive sign-in flow.
 export function oauthSave(st: HTTPAuthState): boolean {
-  return forgeBrowser(st) && !!st.forge.flow && st.forge.flow.status === "authorized";
+  const flow = st.forge.flow;
+  return browserSignIn(st) && flow?.status === "authorized" &&
+    flow.provider === (st.method === "generic" ? "generic" : st.forge.provider);
 }
 
 export function needsNewSecret(st: HTTPAuthState): boolean {
-  if (st.linked || forgeBrowser(st)) return false;
+  if (st.linked || browserSignIn(st)) return false;
   if (st.mode === "user-new" || st.mode === "lead-new") return true;
   if (st.mode === "lead-mutation") return st.mut.choice === "new";
   return st.replaceSecret;
@@ -610,6 +657,12 @@ export function buildProfile(st: HTTPAuthState): HTTPAuthSlot {
       out.client_id = st.clientId.trim();
       if (splitScopes(st.scopesText).length) out.scopes = splitScopes(st.scopesText);
       break;
+    case "generic":
+      out.auth_method = "oauth2_pkce";
+      out.token_endpoint = st.tokenEndpoint;
+      out.client_id = st.clientId;
+      out.scopes = genericScopes(st.scopesText);
+      break;
     case "forge": {
       const map = forgeTarget(st.forge.provider, st.forge.host);
       out.git_host = st.forge.host.trim();
@@ -644,7 +697,7 @@ export function buildProfile(st: HTTPAuthState): HTTPAuthSlot {
     out.git_host = bound.git_host;
     out.api_host = bound.api_host;
   }
-  if (classifyTarget(out.target_url).code === "http_private" && st.httpOptin) out.allow_http_plaintext = true;
+  if (st.method !== "generic" && classifyTarget(out.target_url).code === "http_private" && st.httpOptin) out.allow_http_plaintext = true;
   if (st.mode === "user-edit" && st.existing && st.existing.id) out.id = st.existing.id;
   return out;
 }
@@ -671,6 +724,7 @@ export function blockers(st: HTTPAuthState, p: HTTPAuthSlot, filled: Record<stri
   if (st.method === "forge" && !forgeTarget(st.forge.provider, st.forge.host)) b.push(["js.http_auth.modal.block.git_host"]);
   else if (cls.code === "empty") b.push(["js.http_auth.modal.block.target_empty"]);
   else if (cls.code === "invalid") b.push(["js.http_auth.modal.block.target_invalid"]);
+  else if (st.method === "generic" && cls.code !== "https") b.push(["js.http_auth.modal.generic.https"]);
   else if (cls.code === "http_public") b.push(["js.http_auth.modal.block.https_required"]);
   else if (cls.code === "http_private" && !st.httpOptin) b.push(["js.http_auth.modal.block.optin"]);
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(p.slot)) b.push(["js.http_auth.modal.block.slot_name"]);
@@ -683,7 +737,13 @@ export function blockers(st: HTTPAuthState, p: HTTPAuthSlot, filled: Record<stri
     else if (!(tc.code === "https" || (tc.code === "http_private" && cls.code === "http_private" && st.httpOptin))) b.push(["js.http_auth.modal.block.token_endpoint_https"]);
     if (!p.client_id) b.push(["js.http_auth.modal.block.client_id"]);
   }
-  if (forgeBrowser(st) && !oauthSave(st) && (!interactiveEdit(st) || !!st.forge.flow)) b.push(["js.http_auth.modal.block.sign_in"]);
+  if (st.method === "generic" && (!genericAllowed(st) || genericBindingsChanged(st))) b.push(["js.http_auth.modal.err.locked_field"]);
+  if (browserSignIn(st) && !oauthSave(st)) {
+    // Only a pure metadata edit can keep the stored OAuth token.
+    const edited = st.method === "generic" && (st.authorizeEndpoint || st.extraAuthorizeParams || filled[GENERIC_SECRET] ||
+      genericScopes(st.scopesText).join(" ") !== (st.existing?.scopes || []).join(" "));
+    if (!interactiveEdit(st) || st.forge.flow || st.forge.busy || edited) b.push(["js.http_auth.modal.block.sign_in"]);
+  }
   if (needsNewSecret(st)) {
     for (const kind of secretKinds(st)) {
       if (kind === "password") continue;
@@ -957,16 +1017,19 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
   }
 
+  function abandonFlow(flow?: HTTPAuthFlowView | null) {
+    if (flow && (flow.status === "pending" || flow.status === "authorized")) {
+      // Best effort, including a Start response that arrived after close.
+      void api("POST", "/oauth/cancel", { flow_id: flow.flow_id });
+    }
+  }
+
   function close() {
     openSeq++;
     stopPoll();
     if (focusTimer !== null) env.clearTimeout(focusTimer);
     focusTimer = null;
-    const cur = st;
-    if (cur && cur.forge.flow && (cur.forge.flow.status === "pending" || cur.forge.flow.status === "authorized")) {
-      // Best effort: an abandoned sign-in should not keep its token waiting.
-      void api("POST", "/oauth/cancel", { flow_id: cur.forge.flow.flow_id });
-    }
+    abandonFlow(st?.forge.flow);
     wipeSecrets();
     unmount();
     els = {};
@@ -994,9 +1057,10 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const fp = fingerprint(r.data);
     if (fp !== cur.fingerprint) {
       const next = initialState(r.data, opts, cur.config);
-      if (next.linked) wipeSecrets();
+      stopPoll();
+      abandonFlow(cur.forge.flow);
+      if (next.linked || next.method !== cur.method || cur.method === "generic") wipeSecrets();
       next.error = errText("stale_review");
-      next.forge.flow = null;
       st = next;
       render();
       return false;
@@ -1115,7 +1179,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
 
   function secretInput(kind: string, labelKey: string, placeholder: string): HTMLElement {
     const s = st as HTTPAuthState;
-    if (!needsNewSecret(s) && (s.mode === "user-edit" || s.mode === "lead-mutation")) {
+    if (kind !== GENERIC_SECRET && !needsNewSecret(s) && (s.mode === "user-edit" || s.mode === "lead-mutation")) {
       return h("div", { class: "d-ha-field" },
         h("span", { class: "flbl" }, T(labelKey), h("span", { class: "d-ha-opt", text: T(s.mode === "lead-mutation" ? "js.http_auth.modal.secret.reused" : "js.http_auth.modal.secret.stored") })),
         h("div", { class: "d-ha-masked" }, h("code", null, "••••••••"),
@@ -1136,7 +1200,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       }) as HTMLInputElement;
       const el = inp;
       el.addEventListener("input", (e: Event) => {
-        if (!e || e.isTrusted !== true) {
+        if (!e || e.isTrusted !== true || el.readOnly) {
           // A value written by script is not owner-entered: drop it.
           el.value = "";
           secretTrusted[kind] = false;
@@ -1147,9 +1211,10 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       });
       secretEls[kind] = el;
     }
+    inp.readOnly = kind === GENERIC_SECRET && signInLocked(s);
     inp.setAttribute("aria-label", T(labelKey));
     inp.setAttribute("placeholder", placeholder);
-    const field = h("div", { class: "d-ha-field" }, h("label", null, T(labelKey), kind === "password" ? h("span", { class: "d-ha-opt", text: T("js.http_auth.modal.optional") }) : null));
+    const field = h("div", { class: "d-ha-field" }, h("label", null, T(labelKey), kind === "password" || kind === GENERIC_SECRET ? h("span", { class: "d-ha-opt", text: T("js.http_auth.modal.optional") }) : null));
     if (kind === "username") {
       field.appendChild(inp);
       return field;
@@ -1172,7 +1237,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   function textField(labelKey: string, value: string, set: (v: string) => void, o: { placeholder?: string; readOnly?: boolean; optKey?: string; ha?: string } = {}): HTMLElement {
     const inp = h("input", { class: "d-ha-inp mono", value, readOnly: !!o.readOnly, spellcheck: "false", "aria-label": T(labelKey), placeholder: o.placeholder || "", "data-ha": o.ha || null }) as HTMLInputElement;
     inp.addEventListener("input", (e: Event) => {
-      if (!e || e.isTrusted !== true) {
+      if (!e || e.isTrusted !== true || o.readOnly) {
         inp.value = value;
         return;
       }
@@ -1202,7 +1267,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   }
 
   // render rebuilds the modal structure. Cached secret inputs are re-used so
-  // owner-entered values survive method or tab switches within the modal.
+  // owner-entered values survive redraws within the same method.
   function render(refocus?: string) {
     const s = st;
     if (!s) return;
@@ -1238,14 +1303,16 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     } else if (s.mode === "user-new" || s.mode === "user-edit") {
       body.appendChild(slotSection(s));
     }
-    els.optin = h("div", { class: "d-ha-optin", hidden: true, role: "group" },
-      h("div", { class: "hd", text: T("js.http_auth.modal.optin.title") }),
-      h("p", { text: T("js.http_auth.modal.optin.body") }),
-      h("label", { class: "d-ha-chk" }, checkbox(s.httpOptin, (v) => {
-        s.httpOptin = v;
-        refresh();
-      }, "optin"), h("span", { text: T("js.http_auth.modal.optin.check") })));
-    body.appendChild(els.optin);
+    if (s.method !== "generic") {
+      els.optin = h("div", { class: "d-ha-optin", hidden: true, role: "group" },
+        h("div", { class: "hd", text: T("js.http_auth.modal.optin.title") }),
+        h("p", { text: T("js.http_auth.modal.optin.body") }),
+        h("label", { class: "d-ha-chk" }, checkbox(s.httpOptin, (v) => {
+          s.httpOptin = v;
+          refresh();
+        }, "optin"), h("span", { text: T("js.http_auth.modal.optin.check") })));
+      body.appendChild(els.optin);
+    }
     const credentials = methodSection(s);
     if (!s.linked) {
       els.fields = h("div", { class: "d-ha-fields" });
@@ -1278,7 +1345,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   function renderDone(s: HTTPAuthState, body: HTMLElement) {
     const d = s.done as HTTPAuthOutcome;
     const slot = d.slot;
-    body.appendChild(note("ok", [h("b", { text: T("js.http_auth.modal.done.saved") }), " ", slot ? slot.slot + " · " + slot.target_url + " · " + T(methodLabelKey(slot.auth_method)) : ""]));
+    body.appendChild(note("ok", [h("b", { text: T("js.http_auth.modal.done.saved") }), " ", slot ? slot.slot + " · " + slot.target_url + " · " + T(methodLabelKey(slot.auth_method, slot)) : ""]));
     if (d.grant_error) {
       els.grantError = note("warn", [h("b", { text: T("js.http_auth.modal.done.grant_failed") }), " ", errText(d.grant_error), " ", T("js.http_auth.modal.done.grant_manual")]);
       body.appendChild(els.grantError);
@@ -1339,7 +1406,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         }, { placeholder: "/", ha: "path" })
       : textField("js.http_auth.modal.target.url", s.url, (v) => {
           s.url = v;
-        }, { placeholder: "https://api.example.com/v1", ha: "url", readOnly: interactiveEdit(s) });
+        }, { placeholder: "https://api.example.com/v1", ha: "url", readOnly: interactiveEdit(s) || signInLocked(s) });
     els.url = url.lastChild as HTMLElement;
     return h("section", { class: "d-ha-sec" },
       h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.target.section") }), help(T("js.http_auth.modal.target.section"), T("js.http_auth.modal.target.hint"))),
@@ -1351,7 +1418,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         }, { placeholder: "default", readOnly: edit, optKey: edit ? "js.http_auth.modal.slot.immutable" : undefined, ha: "slot" }),
         textField("js.http_auth.modal.slot.alias", s.alias, (v) => {
           s.alias = v;
-        }, { placeholder: "github", optKey: "js.http_auth.modal.slot.alias_opt", ha: "alias" })));
+        }, { placeholder: s.method === "generic" ? "" : "github", optKey: "js.http_auth.modal.slot.alias_opt", ha: "alias" })));
   }
 
   function slotSection(s: HTTPAuthState): HTMLElement {
@@ -1374,20 +1441,29 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     const box = h("div", { class: "d-ha-methods", role: "radiogroup", "aria-label": T("js.http_auth.modal.method.section") });
     const lockedEdit = interactiveEdit(s);
-    for (const key of METHOD_KEYS) {
-      const leadForge = key === "forge" && isLead(s);
-      const disabled = leadForge || (lockedEdit && key !== "forge") || s.settled;
+    const methods = METHOD_KEYS.filter(key => key !== "generic" || genericAllowed(s));
+    for (const key of methods) {
+      const disabled = (key === "forge" && isLead(s)) || (lockedEdit && key !== s.method) || s.settled || signInLocked(s);
       box.appendChild(h("button", {
         class: "d-ha-method", type: "button", role: "radio", "aria-checked": String(s.method === key), disabled,
         "data-ha": "method-" + key,
         onclick: trusted(() => {
+          if (disabled || signInLocked(s) || key === s.method) return;
+          if (key === "generic" || s.method === "generic") {
+            wipeSecrets();
+            s.tokenEndpoint = s.clientId = s.scopesText = "";
+            s.authorizeEndpoint = s.extraAuthorizeParams = "";
+            s.httpOptin = false;
+            if (s.method === "forge" && s.slot === s.forge.provider) s.slot = "";
+          }
+          s.forge.error = s.error = "";
           s.method = key;
           if (key === "forge" && s.mode === "user-new" && !s.slot) s.slot = s.forge.provider;
           render();
         }),
       }, h("b", null, T(methodLabelKey(key)), isLead(s) && s.proposedMethod === key ? h("span", { class: "req", text: " · " + T("js.http_auth.modal.method.requested") }) : null)));
     }
-    const hints = METHOD_KEYS.map(key => T(methodLabelKey(key)) + " · " + T(METHOD_SUB_KEYS[key]!));
+    const hints = methods.map(key => T(methodLabelKey(key)) + " · " + T(METHOD_SUB_KEYS[key]!));
     if (isLead(s)) hints.push(T("js.http_auth.modal.method.forge_lead_disabled"));
     const label = T("js.http_auth.modal.method.section");
     return h("section", { class: "d-ha-sec d-ha-credentials" },
@@ -1442,6 +1518,9 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
         }, { placeholder: "read write", optKey: "js.http_auth.modal.field.scopes_opt", ha: "scopes" }));
         f.appendChild(note("", [T("js.http_auth.modal.field.cc_note")]));
         break;
+      case "generic":
+        if (genericAllowed(s)) buildGenericFields(s, f);
+        break;
       case "forge":
         buildForgeFields(s, f);
         break;
@@ -1451,10 +1530,38 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
   }
 
+  function buildGenericFields(s: HTTPAuthState, f: HTMLElement) {
+    const locked = signInLocked(s);
+    const fixed = locked || interactiveEdit(s);
+    f.appendChild(note("", [T("js.http_auth.modal.generic.https")]));
+    if (interactiveEdit(s)) f.appendChild(note("", [T("js.http_auth.modal.generic.relogin")]));
+    f.appendChild(textField("js.http_auth.modal.field.authorize_endpoint", s.authorizeEndpoint, v => {
+      s.authorizeEndpoint = v;
+    }, { ha: "authorize-endpoint", readOnly: locked }));
+    f.appendChild(textField("js.http_auth.modal.field.token_endpoint", s.tokenEndpoint, v => {
+      s.tokenEndpoint = v;
+    }, { ha: "token-endpoint", readOnly: fixed }));
+    f.appendChild(h("div", { class: "d-ha-grid2" },
+      textField("js.http_auth.modal.field.client_id", s.clientId, v => {
+        s.clientId = v;
+      }, { ha: "client-id", readOnly: fixed }),
+      secretInput(GENERIC_SECRET, "js.http_auth.modal.field.client_secret", "")));
+    f.appendChild(note("", [T("js.http_auth.modal.generic.secret_hint")]));
+    f.appendChild(textField("js.http_auth.modal.field.scopes", s.scopesText, v => {
+      s.scopesText = v;
+    }, { ha: "scopes", optKey: "js.http_auth.modal.field.scopes_opt", readOnly: locked }));
+    f.appendChild(textField("js.http_auth.modal.field.extra_authorize_params", s.extraAuthorizeParams, v => {
+      s.extraAuthorizeParams = v;
+    }, { ha: "extra-authorize-params", placeholder: "access_type=offline&prompt=consent", optKey: "js.http_auth.modal.optional", readOnly: locked }));
+    f.appendChild(note("", [T("js.http_auth.modal.generic.callback", s.config?.callback_url || s.forge.flow?.callback_url || "—")]));
+    els.flow = h("div", { class: "d-ha-flowbox" });
+    f.appendChild(els.flow);
+  }
+
   function buildForgeFields(s: HTTPAuthState, f: HTMLElement) {
     const o = s.forge;
     const edit = s.mode === "user-edit";
-    const busyFlow = !!o.flow && !TERMINAL_FLOW.has(o.flow.status);
+    const busyFlow = signInLocked(s);
     const prov = h("div", { class: "d-ha-seg", role: "radiogroup", "aria-label": T("js.http_auth.modal.forge.provider") },
       (["github", "gitlab"] as ForgeProvider[]).map((pv) => h("button", {
         type: "button", role: "radio", "aria-checked": String(o.provider === pv), disabled: edit || busyFlow, "data-ha": "provider-" + pv,
@@ -1520,7 +1627,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const scopeBox = h("div", { class: "d-ha-scopes" });
     for (const sc of scopeChoices(s.config, o.provider)) {
       scopeBox.appendChild(h("button", {
-        class: "d-ha-scope", type: "button", "aria-pressed": String(o.scopes.includes(sc)), disabled: !!o.flow && o.flow.status !== "cancelled", "data-ha": "scope-" + sc,
+        class: "d-ha-scope", type: "button", "aria-pressed": String(o.scopes.includes(sc)), disabled: busyFlow, "data-ha": "scope-" + sc,
         onclick: trusted(() => {
           o.scopes = o.scopes.includes(sc) ? o.scopes.filter((x) => x !== sc) : scopeChoices(s.config, o.provider).filter((x) => x === sc || o.scopes.includes(x));
           render();
@@ -1537,10 +1644,13 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     clear(box);
     const o = s.forge;
     const fl = o.flow;
+    const endpoint = fl && h("code", { "data-ha": "flow-endpoint", text: s.method === "generic"
+      ? T("js.http_auth.modal.generic.target", fl.target_url)
+      : T("js.http_auth.modal.flow.endpoint", fl.target_url, fl.api_host) });
     if (fl && fl.status === "authorized") {
       box.appendChild(h("div", { class: "d-ha-connected", role: "status" },
         h("b", { text: T("js.http_auth.modal.flow.authorized") }), h("span", { text: T("js.http_auth.modal.flow.scopes", fl.scopes.join(", ")) }),
-        h("code", { "data-ha": "flow-endpoint", text: T("js.http_auth.modal.flow.endpoint", fl.target_url, fl.api_host) }),
+        endpoint,
         h("span", { class: "d-ha-hint", text: T("js.http_auth.modal.flow.daemon_only") })));
       return;
     }
@@ -1548,7 +1658,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       const left = Math.max(0, Math.round((Date.parse(fl.expires_at) - env.now()) / 60000));
       const cancel = h("button", { class: "d-ha-btn sm d-ha-ghost", type: "button", "data-ha": "flow-cancel", onclick: trusted(() => void cancelFlow()), text: T("js.http_auth.modal.flow.cancel") });
       const status = h("div", { class: "d-ha-st" }, h("b", { text: T(fl.status === "saving" ? "js.http_auth.modal.flow.saving" : "js.http_auth.modal.flow.waiting") }), h("span", { text: T("js.http_auth.modal.flow.expires", left) }),
-        h("code", { "data-ha": "flow-endpoint", text: T("js.http_auth.modal.flow.endpoint", fl.target_url, fl.api_host) }));
+        endpoint);
       if (fl.user_code) {
         const uri = safeVerificationURI(fl.verification_uri);
         box.appendChild(h("div", { class: "d-ha-flow" },
@@ -1569,11 +1679,12 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     const again = interactiveEdit(s);
     box.appendChild(h("button", {
-      class: "d-ha-btn" + (again ? "" : " pri"), type: "button", disabled: o.busy || s.settled || githubDeviceBlocked(s), "data-ha": "flow-start",
+      class: "d-ha-btn" + (again ? "" : " pri"), type: "button", disabled: signInLocked(s) || s.settled || githubDeviceBlocked(s), "data-ha": "flow-start",
       onclick: trusted(() => void startFlow()),
-      text: T(again ? "js.http_auth.modal.flow.reauth" : o.provider === "github" ? "js.http_auth.modal.flow.start_device" : "js.http_auth.modal.flow.start_pkce"),
+      text: T(again ? "js.http_auth.modal.flow.reauth" : s.method === "generic" ? "js.http_auth.modal.flow.start_generic" :
+        o.provider === "github" ? "js.http_auth.modal.flow.start_device" : "js.http_auth.modal.flow.start_pkce"),
     }));
-    if (o.error) box.appendChild(h("div", { class: "d-ha-err", role: "alert", text: o.error }));
+    if (o.error && o.error !== s.error) box.appendChild(h("div", { class: "d-ha-err", role: "alert", text: o.error }));
   }
 
   function copyCode(code: string) {
@@ -1587,10 +1698,10 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
 
   async function startFlow() {
     const s = st;
-    if (!s || s.forge.busy) return;
+    if (!s || signInLocked(s) || s.settled || isLead(s) || !browserSignIn(s) || githubDeviceBlocked(s)) return;
     const o = s.forge;
     o.busy = true;
-    o.error = "";
+    s.error = o.error = "";
     render();
     if (!(await freshNonce()) || st !== s) {
       if (st === s) {
@@ -1599,15 +1710,48 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       }
       return;
     }
-    const body: Record<string, unknown> = { nonce: s.nonce, git_host: o.host.trim(), scopes: o.scopes.slice() };
+    const body: Record<string, unknown> = { nonce: s.nonce };
     if (s.tuple.slot_id) body.slot_id = s.tuple.slot_id;
-    if (!(o.provider === "github" && o.host.trim() === "github.com")) {
-      const cid = interactiveEdit(s) && s.existing ? s.existing.client_id || "" : o.clientId.trim();
-      if (cid) body.client_id = cid;
+    const generic = s.method === "generic";
+    if (generic) {
+      const secret = secretTrusted[GENERIC_SECRET] ? secretEls[GENERIC_SECRET]?.value || "" : "";
+      const code = !genericAllowed(s) || genericBindingsChanged(s) ? "locked_field" : genericStartError(s, secret);
+      if (code) {
+        o.busy = false;
+        o.error = errText(code);
+        render();
+        return;
+      }
+      body.provider = "generic";
+      body.target_url = s.url;
+      body.token_endpoint = s.tokenEndpoint;
+      body.authorize_endpoint = s.authorizeEndpoint;
+      body.client_id = s.clientId;
+      const scopes = genericScopes(s.scopesText);
+      if (scopes.length) body.scopes = scopes;
+      if (s.extraAuthorizeParams) body.extra_authorize_params = s.extraAuthorizeParams;
+      if (secret) body.client_secret = secret;
+    } else {
+      body.git_host = o.host.trim();
+      body.scopes = o.scopes.slice();
+      if (!(o.provider === "github" && o.host.trim() === "github.com")) {
+        const cid = interactiveEdit(s) && s.existing ? s.existing.client_id || "" : o.clientId.trim();
+        if (cid) body.client_id = cid;
+      }
     }
     s.nonceSpent = true;
-    const r = await api<HTTPAuthFlowView>("POST", o.provider === "github" ? "/oauth/device/start" : "/oauth/pkce/start", body);
-    if (st !== s) return;
+    const path = !generic && o.provider === "github" ? "/oauth/device/start" : "/oauth/pkce/start";
+    const pending = api<HTTPAuthFlowView>("POST", path, body);
+    if (generic) {
+      // api has serialized the request. Do not keep a secret for retries.
+      delete body.client_secret;
+      wipeSecrets();
+    }
+    const r = await pending;
+    if (st !== s) {
+      abandonFlow(r.data);
+      return;
+    }
     o.busy = false;
     if (!r.ok || !r.data) {
       o.error = errText(r.code);
@@ -1650,7 +1794,9 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const prev = s.forge.flow.status;
     s.forge.flow = r.data;
     if (TERMINAL_FLOW.has(r.data.status) && r.data.status !== "saved") {
-      s.forge.error = errText(r.data.error || r.data.status);
+      // A failed exchange reports the specific provider error on Save and
+      // only "save_failed" on the status route.
+      s.forge.error = r.data.error === "save_failed" && s.error ? s.error : errText(r.data.error || r.data.status);
       s.forge.flow = null;
       render();
       return;
@@ -1722,7 +1868,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const out: Record<string, boolean> = {};
     for (const k of Object.keys(secretEls)) {
       const el = secretEls[k];
-      out[k] = !!el && el.value !== "" && secretTrusted[k] === true;
+      out[k] = !!el && secretTrusted[k] === true && (k === GENERIC_SECRET || el.value !== "");
     }
     return out;
   }
@@ -1790,7 +1936,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const kv = h("div", { class: "d-ha-lock-kv" },
       h("span", { text: T("js.http_auth.modal.lock.slot") }), h("span", null, h("code", { text: p.slot || "—" }), p.alias ? [" · ", h("code", { text: p.alias })] : null),
       h("span", { text: T("js.http_auth.modal.lock.injection") }), h("code", { class: "inj", text: injectionText(p) }),
-      h("span", { text: T("js.http_auth.modal.lock.method") }), h("span", { text: T(methodLabelKey(p.auth_method)) }));
+      h("span", { text: T("js.http_auth.modal.lock.method") }), h("span", { text: T(methodLabelKey(p.auth_method, p)) }));
     if (p.git_host) append(kv, [h("span", { text: "git_host" }), h("span", null, h("code", { text: p.git_host }), " → ", h("code", { text: p.api_host || "?" }))]);
     if (p.token_endpoint) append(kv, [h("span", { text: T("js.http_auth.modal.lock.token_endpoint") }), h("code", { text: p.token_endpoint })]);
     append(kv, [h("span", { text: T("js.http_auth.modal.lock.visibility") }), h("span", { text: T(p.visibility === "default-shared" ? "js.http_auth.modal.vis.shared" : "js.http_auth.modal.vis.explicit") })]);
@@ -1802,15 +1948,15 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const policy = [T("js.http_auth.modal.guard.no_redirect"), T("js.http_auth.modal.guard.exact_scope"), T("js.http_auth.modal.guard.conflict")];
     if (isLead(s)) policy.push(T("js.http_auth.modal.lead_locked_hint"));
     head.appendChild(help(T("js.http_auth.modal.lock.aria"), policy.join("\n")));
-    if (cls.code === "http_private") guards.appendChild(h("span", { class: "d-ha-pill warn", text: T(s.httpOptin ? "js.http_auth.modal.guard.plaintext_ok" : "js.http_auth.modal.guard.plaintext") }));
+    if (s.method !== "generic" && cls.code === "http_private") guards.appendChild(h("span", { class: "d-ha-pill warn", text: T(s.httpOptin ? "js.http_auth.modal.guard.plaintext_ok" : "js.http_auth.modal.guard.plaintext") }));
     if (p.auth_method === "query") guards.appendChild(h("span", { class: "d-ha-pill pri", text: T("js.http_auth.modal.guard.query_mask") }));
     if (guards.firstChild) lock.appendChild(guards);
   }
 
   // diffCell shows method and visibility by their labels; diffRows compares
   // the raw values, so two labels that read alike still show as changed.
-  function diffCell(label: string, v: string): HTMLElement {
-    if (label === "js.http_auth.modal.diff.method" && v) return h("span", { text: T(methodLabelKey(v)) });
+  function diffCell(label: string, v: string, slot: HTTPAuthSlot): HTMLElement {
+    if (label === "js.http_auth.modal.diff.method" && v) return h("span", { text: T(methodLabelKey(v, slot)) });
     if (v === "default-shared" || v === "explicit-grant") {
       if (label === "js.http_auth.modal.diff.visibility") return h("span", { text: T(v === "default-shared" ? "js.http_auth.modal.vis.shared" : "js.http_auth.modal.vis.explicit") });
     }
@@ -1836,7 +1982,8 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       if (old !== now) rows.push({ label, old: old || "—", now: now || "—", changed: true });
     }
     change("js.http_auth.modal.field.client_id", ex.client_id || "", p.client_id || "");
-    const scopes = forgeBrowser(s) ? s.forge.flow?.scopes ?? s.forge.scopes : p.scopes;
+    const proposed = s.method === "generic" ? genericScopes(s.scopesText) : forgeBrowser(s) ? s.forge.scopes : p.scopes;
+    const scopes = s.forge.flow?.scopes ?? proposed;
     change("js.http_auth.modal.field.scopes", (ex.scopes || []).join(", "), (scopes || []).join(", "));
     if (needsNewSecret(s) || oauthSave(s)) {
       change("js.http_auth.modal.field.secret", T("js.http_auth.modal.secret.stored"), T("js.http_auth.modal.secret.replace"));
@@ -1847,7 +1994,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     for (const r of rows) {
       if (els.editDiff && !r.changed) continue;
-      append(tbl, [h("div", { class: "f", text: r.literal ? r.label : T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, diffCell(r.label, r.old)), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, diffCell(r.label, r.now))]);
+      append(tbl, [h("div", { class: "f", text: r.literal ? r.label : T(r.label) }), h("div", { class: r.changed ? "chg-old" : "same" }, diffCell(r.label, r.old, ex)), h("div", { class: r.changed ? "chg-new" : "same", "data-ha-changed": r.changed ? "1" : null }, diffCell(r.label, r.now, p))]);
     }
     const allowed = keepAllowed(s, p);
     if (els.keepLbl) {
@@ -1863,17 +2010,18 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
 
   async function save() {
     const s = st;
-    if (!s || s.busy || s.settled) return;
+    if (!s || s.busy || s.forge.busy || s.settled) return;
     const p0 = buildProfile(s);
     if (blockers(s, p0, filledSecrets()).length) return;
     s.busy = true;
     s.error = "";
-    refresh();
+    if (browserSignIn(s)) render();
+    else refresh();
     const fresh = await freshNonce();
     if (st !== s) return;
     if (!fresh) {
       s.busy = false;
-      refresh();
+      render();
       return;
     }
     const p = buildProfile(s);

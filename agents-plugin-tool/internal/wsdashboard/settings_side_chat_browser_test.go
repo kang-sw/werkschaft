@@ -13,10 +13,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestSettingsSideChatNode(t *testing.T) {
-	runNodeTestSuite(t, "testdata/settings-side-chat.test.cjs")
-}
-
 // TestSettingsSideChatBrowser runs the real shell and Settings in Chromium.
 // Only the compact Brain document is substituted: it records focus messages,
 // document identity, scroll and loads while the real controller moves it.
