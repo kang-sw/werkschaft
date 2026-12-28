@@ -675,19 +675,6 @@
         }
       }
     },
-    "261228-feat-wb-topic-header-rubber-stamp-icon": {
-      "registered_at": "2026-12-28T13:20:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T14:05:20Z",
-        "impl": {
-          "branch": "impl/develop/word-silt-mower"
-        }
-      }
-    },
     "261228-feat-ws-curl-raw-and-byte-range-upload": {
       "registered_at": "2026-12-28T12:59:22Z",
       "lease": {
