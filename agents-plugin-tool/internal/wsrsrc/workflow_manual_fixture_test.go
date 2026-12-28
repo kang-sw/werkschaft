@@ -28,7 +28,10 @@ import (
 // reverse-dependent close-notice clause
 // (261225-feat-ready-promotion-signal-and-wb-state-rules), and the +69-byte
 // alerts-and-peers.md User commands boundary moved out of ws:full-only
-// (261226-chore-user-command-persistent-only-guidance-and-schema).
+// (261226-chore-user-command-persistent-only-guidance-and-schema), and the
+// +2401-byte per-topic rubber-stamp rules and the matching exceptions to the
+// explicit-confirmation rules in the whiteboard, asking, and ticket sections
+// (261228-feat-wb-topic-rubber-stamp-and-staged-composer-actions).
 func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 	root := os.DirFS(shippedRsrcRoot())
 	cases := []struct {
@@ -36,9 +39,9 @@ func TestLegacyWorkflowManualAssembledBytesPinned(t *testing.T) {
 		length  int
 		digest  string
 	}{
-		{"", 50460, "bfb5a5e9cba74d00312d1ed1abbb5f0f5e91d3d5ac2a629c4b7d7c90bdfe8e5a"},
-		{"codex", 50787, "2f4b63a0a620f160dba23be06160af9edd053ac2c60ee7f3f4a9e3047f84961f"},
-		{"claude", 50653, "e222ace51b19345c6a35b34d8548096f86ac5777650505ff064239371da6e813"},
+		{"", 52861, "c49ce8e7e3a80fcb1fe03ed077491d0924df937da58bb038b1b97b49497ddd11"},
+		{"codex", 53188, "a11b27f2a791f2c25927f3701553baa18d14ae87a05d7253a3fe09f0135a8e58"},
+		{"claude", 53054, "31de7c9cfb8fe0436de46ef41c8f06544447ec7278182773a1dfeb37260edf40"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.harness, func(t *testing.T) {
