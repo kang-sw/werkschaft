@@ -19,6 +19,7 @@ function fakeInner() {
     onShaderPackEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     clearQuarantine() { calls.push(['clearQuarantine']); },
     setPresentation(value) { calls.push(['setPresentation', value]); },
+    repaintStill() { calls.push(['repaintStill']); },
     setPointer(nx, ny) { calls.push(['setPointer', nx, ny]); },
     getInitStats: () => ({ ready: true, failed: false, contextLost: false, parallelCompile: false, taskCount: 7, maxTaskMs: 0, totalInitMs: 0, stages: [] }),
     getStats: () => ({ frames: 99, fpsMode: 30, idle: false, seed: 5, archetype: 'inner', width: 1, height: 1, pack: null }),

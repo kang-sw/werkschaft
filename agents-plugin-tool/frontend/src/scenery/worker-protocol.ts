@@ -55,6 +55,7 @@ export type SceneryWorkerCommand =
   }
   | { type: 'resize'; width: number; height: number; dpr: number }
   | { type: 'presentation'; presentation: SceneryPresentation }
+  | { type: 'repaint-still' }
   | { type: 'visibility'; hidden: boolean }
   | { type: 'reduced-motion'; reduced: boolean }
   | { type: 'active'; active: boolean }
