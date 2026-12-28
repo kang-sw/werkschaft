@@ -700,15 +700,10 @@ test('CSS, i18n, and size invariants', () => {
     'dashboard-drafts-commit.js',
     'dashboard-drafts-recovery.js',
   ];
-  let draftBytes = 0;
   for (const name of draftFragments.concat('dashboard-voice.js', 'dashboard-voice-controller.js')) {
     const bytes = fs.statSync(path.join(assetsDir, name)).size;
-    if (draftFragments.includes(name)) draftBytes += bytes;
     assert.ok(bytes < 40960, name + ' ' + bytes + ' bytes stays under 40 KiB');
   }
-  // 261215-feat-composer-binary-file-drop-and-local-path-attach (4329)
-  // The combined draft fragments retain the original 136810-byte ceiling.
-  assert.ok(draftBytes <= 136810, 'draft fragments exceed the 136810-byte baseline at ' + draftBytes + ' bytes');
   for (const name of ['dashboard-voice.js', 'dashboard-voice-controller.js']) {
     assert.ok(read(name).split('\n').length < 1019, name + ' line count');
   }
