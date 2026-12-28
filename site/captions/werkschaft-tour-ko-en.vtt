@@ -1,321 +1,321 @@
 WEBVTT
 
-00:00:00.167 --> 00:00:04.207
+00:00:00.167 --> 00:00:04.487
 From everything so far,
 the model predicts one token.
 
-00:00:04.498 --> 00:00:06.686
+00:00:04.567 --> 00:00:08.087
 Token. Token. Again.
 
-00:00:07.665 --> 00:00:09.947
+00:00:08.167 --> 00:00:10.087
 Each time, useful replies,
 
-00:00:10.018 --> 00:00:12.334
+00:00:10.167 --> 00:00:12.727
 failed tool calls, idle chat,
 
-00:00:12.730 --> 00:00:14.338
+00:00:12.807 --> 00:00:15.527
 all feed the next token.
 
-00:00:15.325 --> 00:00:17.679
+00:00:15.607 --> 00:00:18.567
 Long inputs cost us twice.
 
-00:00:18.264 --> 00:00:19.359
+00:00:18.647 --> 00:00:20.327
 First, accuracy.
 
-00:00:20.031 --> 00:00:22.724
+00:00:20.407 --> 00:00:23.767
 Too much context can muddy clear choices.
 
-00:00:23.408 --> 00:00:24.483
+00:00:23.847 --> 00:00:25.607
 Then money.
 
-00:00:25.185 --> 00:00:27.733
+00:00:25.767 --> 00:00:28.887
 Ten times the input, ten times the charge.
 
-00:00:28.340 --> 00:00:30.536
+00:00:29.007 --> 00:00:32.007
 Same tiny tool call.
 
-00:00:31.481 --> 00:00:33.404
+00:00:32.087 --> 00:00:34.727
 So we tidy up.
 
-00:00:33.856 --> 00:00:36.802
+00:00:34.807 --> 00:00:38.487
 Summarise what matters. Bin the rest.
 
-00:00:37.364 --> 00:00:39.537
+00:00:38.567 --> 00:00:41.287
 That’s context compaction.
 
-00:00:40.167 --> 00:00:42.440
+00:00:41.967 --> 00:00:44.847
 It’s lossy, of course.
 
-00:00:43.073 --> 00:00:47.938
+00:00:44.927 --> 00:00:50.047
 Hard-won lessons,
 even vital rules, can disappear.
 
-00:00:48.786 --> 00:00:52.021
+00:00:50.087 --> 00:00:53.567
 So you write down
 what must not be forgotten.
 
-00:00:52.757 --> 00:00:55.748
+00:00:53.647 --> 00:00:56.927
 Right on disk, outside the chat.
 
-00:00:56.514 --> 00:00:59.457
+00:00:57.007 --> 00:00:59.834
 It reloads after every compaction.
 
-00:01:00.482 --> 00:01:03.879
+00:01:00.467 --> 00:01:03.827
 Every other week, it seems,
 a new frontier model
 
-00:01:04.107 --> 00:01:07.883
+00:01:03.907 --> 00:01:08.307
 solves in hours
 what seemed unthinkable a few years ago.
 
-00:01:08.836 --> 00:01:13.589
+00:01:08.387 --> 00:01:13.107
 It’s great at emitting simple
 tool calls—listing files, printing ‘OK’—
 
-00:01:13.801 --> 00:01:15.693
+00:01:13.187 --> 00:01:15.827
 and just as good at solving
 a Millennium Problem.
 
-00:01:16.535 --> 00:01:17.819
+00:01:15.907 --> 00:01:17.747
 Both cost the exact same price.
 
-00:01:18.714 --> 00:01:20.688
+00:01:17.867 --> 00:01:20.067
 Other models are available.
 
-00:01:21.040 --> 00:01:22.934
+00:01:20.147 --> 00:01:23.027
 They vary in ability and price.
 
-00:01:23.687 --> 00:01:27.193
+00:01:23.067 --> 00:01:27.187
 Set the brands aside. Four tiers will do.
 
-00:01:27.968 --> 00:01:31.006
+00:01:27.267 --> 00:01:30.707
 Rename a file? The cheapest will do.
 
-00:01:31.783 --> 00:01:35.232
+00:01:30.787 --> 00:01:35.187
 Missing null check? One tier up is plenty.
 
-00:01:36.086 --> 00:01:39.889
+00:01:35.347 --> 00:01:39.507
 Tracing a race takes rather more thought.
 
-00:01:40.721 --> 00:01:45.767
+00:01:39.587 --> 00:01:45.347
 Proving a queue is lock-free?
 I’d pay for the best.
 
-00:01:46.646 --> 00:01:48.893
+00:01:45.507 --> 00:01:47.587
 Match the right model to each task,
 
-00:01:48.971 --> 00:01:51.490
+00:01:47.667 --> 00:01:50.674
 and you accomplish the exact same work
 at a fraction of the cost.
 
-00:01:52.600 --> 00:01:56.203
+00:01:51.300 --> 00:01:55.060
 Compact the context.
 Save the rules to disk.
 
-00:01:56.699 --> 00:01:59.440
+00:01:55.140 --> 00:01:58.100
 Match the model to the job. Simple enough.
 
-00:02:00.530 --> 00:02:04.080
+00:01:58.180 --> 00:02:01.460
 With one or two tasks,
 compacting, taking notes,
 
-00:02:04.280 --> 00:02:05.976
+00:02:01.540 --> 00:02:03.700
 and picking models by hand is simple.
 
-00:02:06.879 --> 00:02:08.732
+00:02:03.780 --> 00:02:05.620
 As the work piles up,
 
-00:02:08.831 --> 00:02:12.493
+00:02:05.700 --> 00:02:09.780
 keeping every rule and context straight
 quickly gets heavy.
 
-00:02:13.673 --> 00:02:15.908
+00:02:09.860 --> 00:02:12.180
 And when dozens of tasks run in parallel,
 
-00:02:16.164 --> 00:02:18.608
+00:02:12.260 --> 00:02:15.380
 managing all of this by hand breaks down.
 
-00:02:19.572 --> 00:02:23.601
+00:02:15.460 --> 00:02:19.700
 Good engineering really shouldn’t
 depend on how quick your reflexes are.
 
-00:02:24.431 --> 00:02:27.874
+00:02:19.780 --> 00:02:23.620
 So we built those three habits
 into the system.
 
-00:02:28.541 --> 00:02:29.600
+00:02:23.700 --> 00:02:25.024
 Meet Werkschaft.
 
-00:02:30.241 --> 00:02:32.135
+00:02:25.667 --> 00:02:28.067
 Only three roles to know:
 
-00:02:32.681 --> 00:02:36.120
+00:02:28.147 --> 00:02:32.307
 you, your lead, and the workers behind it.
 
-00:02:37.163 --> 00:02:40.803
+00:02:32.387 --> 00:02:36.307
 You simply tell the lead
 what you want built—in plain English,
 
-00:02:41.145 --> 00:02:42.207
+00:02:36.467 --> 00:02:38.067
 as if talking to a colleague.
 
-00:02:43.190 --> 00:02:45.433
+00:02:38.227 --> 00:02:40.547
 Compaction, notes, splitting the work,
 
-00:02:45.751 --> 00:02:49.488
+00:02:40.627 --> 00:02:44.627
 independent checks—the lead
 handles all of that under the surface.
 
-00:02:50.237 --> 00:02:52.983
+00:02:44.787 --> 00:02:47.714
 All you have to do is
 have a clear conversation.
 
-00:02:53.600 --> 00:02:57.144
+00:02:48.333 --> 00:02:52.573
 There is one thing worth knowing,
 though: questions.
 
-00:02:57.948 --> 00:03:02.261
+00:02:52.653 --> 00:02:57.133
 What matters most is getting
 what’s in your head across cleanly.
 
-00:03:02.962 --> 00:03:06.647
+00:02:57.213 --> 00:03:01.533
 Every card the lead raises is
 one of three kinds—plus a final check.
 
-00:03:07.733 --> 00:03:12.199
+00:03:01.613 --> 00:03:06.653
 ‘I’ll classify apples as fruit’—settled
 facts are simply recorded.
 
-00:03:13.182 --> 00:03:14.850
+00:03:06.733 --> 00:03:09.053
 A hundred trees to fell by Friday?
 
-00:03:15.541 --> 00:03:18.951
+00:03:09.133 --> 00:03:13.133
 The lead picks the chainsaw
 over the axe and logs why.
 
-00:03:20.190 --> 00:03:22.432
+00:03:13.213 --> 00:03:16.253
 Strawberries or bananas on your parfait?
 
-00:03:23.338 --> 00:03:26.780
+00:03:16.333 --> 00:03:20.413
 The lead recommends strawberries
 and explains why—then waits.
 
-00:03:27.720 --> 00:03:29.977
+00:03:20.493 --> 00:03:23.213
 Taste and priorities are yours.
 
-00:03:30.688 --> 00:03:32.259
+00:03:23.293 --> 00:03:25.373
 Today, let’s go with bananas.
 
-00:03:33.301 --> 00:03:35.734
+00:03:25.453 --> 00:03:28.413
 And once the work lands,
 one last check card arrives:
 
-00:03:36.565 --> 00:03:38.814
+00:03:28.493 --> 00:03:31.213
 ‘Did you get your parfait
 with bananas on top?’
 
-00:03:39.655 --> 00:03:42.908
+00:03:31.293 --> 00:03:35.373
 You verify you got what you asked for
 before anything closes.
 
-00:03:44.159 --> 00:03:46.202
+00:03:35.453 --> 00:03:38.013
 Great—you answered the questions.
 
-00:03:46.918 --> 00:03:49.078
+00:03:38.093 --> 00:03:40.653
 Meanwhile the lead kept working…
 
-00:03:49.804 --> 00:03:52.124
+00:03:40.733 --> 00:03:44.173
 …and wait, where was that answer again?
 
-00:03:52.929 --> 00:03:56.390
+00:03:44.253 --> 00:03:47.853
 Scrolling up and down through
 eight hundred lines of logs gets old fast.
 
-00:03:57.022 --> 00:03:59.386
+00:03:47.933 --> 00:03:50.653
 That’s what the live Whiteboard is for.
 
-00:04:00.192 --> 00:04:03.397
+00:03:50.813 --> 00:03:54.173
 Open questions and agreed decisions
 stay together by topic,
 
-00:04:03.799 --> 00:04:05.418
+00:03:54.253 --> 00:03:56.573
 right beside a running summary.
 
-00:04:06.013 --> 00:04:10.280
+00:03:56.733 --> 00:04:01.163
 Answer at a glance—zero scrolling—and
 the lead keeps moving.
 
-00:04:10.900 --> 00:04:16.047
+00:04:01.800 --> 00:04:06.520
 Remember those four tiers?
 Every playbook asks for
 
-00:04:16.407 --> 00:04:20.275
+00:04:06.600 --> 00:04:10.520
 small, medium, large,
 or xlarge—never a hardcoded model.
 
-00:04:21.005 --> 00:04:26.839
+00:04:10.600 --> 00:04:16.520
 The live routing graph wires each tier
 across Claude, Codex, and Gemini.
 
-00:04:27.495 --> 00:04:31.034
+00:04:16.600 --> 00:04:20.280
 Which model writes clearer prose
 or catches subtler bugs
 
-00:04:31.324 --> 00:04:34.484
+00:04:20.400 --> 00:04:24.040
 shifts every few weeks—or
 a quota runs thin.
 
-00:04:35.243 --> 00:04:40.334
+00:04:24.120 --> 00:04:29.480
 Rewire a route once,
 and every playbook inherits the change.
 
-00:04:41.084 --> 00:04:46.770
+00:04:29.560 --> 00:04:35.560
 One cockpit tracks every provider’s usage,
 cache hits, and quota resets.
 
-00:04:47.415 --> 00:04:50.614
+00:04:35.640 --> 00:04:39.240
 We build Werkschaft
 with Werkschaft—logging
 
-00:04:51.194 --> 00:04:54.085
+00:04:39.320 --> 00:04:42.120
 82.7 billion tokens over 35 days
 
-00:04:54.752 --> 00:04:57.690
+00:04:42.200 --> 00:04:45.033
 at a 95.3% cache hit rate.
 
-00:04:58.333 --> 00:05:00.146
+00:04:45.667 --> 00:04:47.987
 And there’s much more inside—
 
-00:05:00.674 --> 00:05:02.273
+00:04:48.067 --> 00:04:49.987
 ticket maps, commit graphs,
 
-00:05:02.532 --> 00:05:05.143
+00:04:50.107 --> 00:04:52.867
 live file previews, lock timelines,
 
-00:05:05.403 --> 00:05:07.607
+00:04:52.907 --> 00:04:55.667
 trackers, wikis, terminals, and more.
 
-00:05:08.532 --> 00:05:10.978
+00:04:55.747 --> 00:04:58.547
 You don’t need to memorize
 menus or config files.
 
-00:05:11.558 --> 00:05:15.816
+00:04:58.587 --> 00:05:03.027
 The agent knows Werkschaft best—just ask:
 
-00:05:16.538 --> 00:05:20.966
+00:05:03.107 --> 00:05:07.667
 ‘Make review lighter for docs,
 and show me what else I can tune.’
 
-00:05:23.298 --> 00:05:25.698
+00:05:09.527 --> 00:05:11.847
 Compaction, routing, notes,
 
-00:05:25.878 --> 00:05:28.503
+00:05:11.927 --> 00:05:14.807
 follow-ups—the cockpit
 handles the routine.
 
-00:05:29.285 --> 00:05:31.794
+00:05:14.887 --> 00:05:17.847
 You stay on the actual work.
 
-00:05:32.591 --> 00:05:38.563
+00:05:17.927 --> 00:05:24.043
 Werkschaft. A local-first, multi-agent
 cockpit for working software engineers.
