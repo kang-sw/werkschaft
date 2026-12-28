@@ -694,7 +694,14 @@
       "registered_at": "2026-12-26T17:42:48Z"
     },
     "261227-research-scenery-earth-elements": {
-      "registered_at": "2026-12-27T10:00:45Z"
+      "registered_at": "2026-12-27T10:00:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "docs/261228-drop-earth-landscape-tickets",
+        "phase": "closed",
+        "touched_at": "2026-12-28T13:41:37Z"
+      }
     },
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
       "registered_at": "2026-12-28T02:21:21Z"
