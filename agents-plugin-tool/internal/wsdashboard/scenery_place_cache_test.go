@@ -269,8 +269,19 @@ func TestSceneryPlaceCacheLimits(t *testing.T) {
 	}
 	d.wantPlaces(t, places[3], places[2])
 	if err := d.publish(context.Background(), places[4].placeHeader, func(i int) ([]byte, error) {
-		if _, total := d.read(t); total > d.used || d.used > int64(limits.DiskBytes) {
+		files, total := d.read(t)
+		if total > d.used || d.used > int64(limits.DiskBytes) {
 			t.Errorf("%d bytes on disk and %d counted with an unfinished file, limit %d", total, d.used, limits.DiskBytes)
+		}
+		partBytes := total
+		for _, data := range files {
+			partBytes -= int64(len(data))
+		}
+		if partBytes <= 0 {
+			t.Errorf("unfinished file has %d bytes", partBytes)
+		}
+		if i == 0 {
+			t.Logf("unfinished .part bytes during publish: %d", partBytes)
 		}
 		return places[4].bodies[i], nil
 	}, placeTestGate); err != nil {
