@@ -1486,7 +1486,8 @@ test('failed workflow writes preserve confirmed values, map busy conflicts and r
 });
 
 const liveSlots = [
-  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', provider_ref: 'openrouter' },
+  { id: 'slt_or', slot: 'openrouter', target_url: 'https://openrouter.ai/', visibility: 'explicit-grant', auth_method: 'bearer', linked_provider: 'openrouter' },
+  { id: 'or', slot: 'default', target_url: 'https://openrouter.ai/api', visibility: 'default-shared', auth_method: 'bearer', linked_provider: 'openrouter' },
   { id: 'gh:ci', slot: 'ci', target_url: 'https://api.github.com/', visibility: 'explicit-grant', auth_method: 'bearer' },
   { id: 'gh:bot', slot: 'bot', target_url: 'https://api.github.com/repos', visibility: 'explicit-grant', auth_method: 'header' },
 ];
@@ -1534,13 +1535,19 @@ test('live curl slot grants read owner metadata and write only trusted, listed g
   await flush();
   assert.equal(postCalls(dom, '/agents/live-slots/settings').length, posts.length);
 
+  assert.equal(slot('slt_or').getAttribute('aria-checked'), 'false');
+  trustedClick(slot('slt_or'));
+  await flush();
+  assert.deepEqual(postCalls(dom, '/agents/live-slots/settings').at(-1).body, { curl_slot_grants: ['gh:bot', 'gh:ci', 'slt_or'] });
+  assert.equal(slot('slt_or').getAttribute('aria-checked'), 'true');
+
   // A refused write rolls back and re-reads the list.
   refuse = true;
   const before = slotReads(dom);
   trustedClick(slot('gh:ci'));
   await flush();
   posts = postCalls(dom, '/agents/live-slots/settings');
-  assert.deepEqual(posts[posts.length - 1].body, { curl_slot_grants: ['gh:bot'] });
+  assert.deepEqual(posts[posts.length - 1].body, { curl_slot_grants: ['gh:bot', 'slt_or'] });
   assert.equal(slot('gh:ci').getAttribute('aria-checked'), 'true', 'refused revoke rolls back');
   assert.ok(slotReads(dom) > before, 'a refused grant write re-reads the slot list');
   control.destroy();

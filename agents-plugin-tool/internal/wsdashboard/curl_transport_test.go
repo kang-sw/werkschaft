@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -222,6 +223,49 @@ func TestCurlNetworkRedirectPolicy(t *testing.T) {
 	_, _, err := runCurl(context.Background(), session, CurlRequest{URL: "http://example.test/"}, &curlTestSource{}, 1, n)
 	if err == nil || calls != 1 {
 		t.Fatalf("redirect authorization missed: %d %v", calls, err)
+	}
+}
+
+// Without a slot, an unmanaged redirect to the former built-in alias stops
+// before its name is looked up; the real host is an ordinary destination.
+func TestCurlNetworkRedirectWithoutAnOpenRouterSlot(t *testing.T) {
+	session, _ := curlFixture(t)
+	for destination, want := range map[string]string{
+		"https://openrouter/api": "example.test", "http://OpenRouter:8080/": "example.test",
+		"https://openrouter.ai/api": "example.test openrouter.ai",
+	} {
+		t.Run(destination, func(t *testing.T) {
+			var sent, lookups []string
+			n := curlFakeNetwork(func(r *http.Request) (*http.Response, error) {
+				sent = append(sent, r.URL.Hostname())
+				if len(sent) > 1 {
+					if r.Header.Get("Authorization") != "" {
+						t.Error("the redirect carried a credential")
+					}
+					return curlTestResponse(http.StatusOK, "{}"), nil
+				}
+				resp := curlTestResponse(http.StatusFound, "redirect")
+				resp.Header.Set("Location", destination)
+				return resp, nil
+			})
+			lookup := n.lookup
+			n.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+				if !slices.Contains(lookups, host) {
+					lookups = append(lookups, host)
+				}
+				return lookup(ctx, host)
+			}
+			source := &curlTestSource{secret: httpAuthSecret(t, "")}
+			auth := newHTTPAuth(newHTTPAuthTestStore(), source, 1, n, nil)
+			req := CurlRequest{URL: "https://example.test/", Headers: map[string]string{"Authorization": "Bearer caller"}}
+			out, _, err := runCurlAuth(context.Background(), session, req, auth, 1, n)
+			if followed := strings.Contains(want, " "); (err == nil) != followed || out.ManagedProvider != "" {
+				t.Fatalf("redirect: %v (provider %q)", err, out.ManagedProvider)
+			}
+			if strings.Join(sent, " ") != want || strings.Join(lookups, " ") != want || source.calls.Load() != 0 {
+				t.Fatalf("sent %v, looked up %v, account key reads %d", sent, lookups, source.calls.Load())
+			}
+		})
 	}
 }
 

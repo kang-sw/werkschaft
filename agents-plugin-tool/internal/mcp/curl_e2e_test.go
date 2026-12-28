@@ -215,6 +215,7 @@ type curlE2EFixture struct {
 	root, dir string
 	runner    *wsagent.Runner
 	daemon    *wsdashboard.Daemon
+	creds     *wscred.Store // the daemon's account keys
 	backend   *mcpResearchBackend
 	clock     *curlE2EClock
 	upstream  *curlE2EUpstream
@@ -254,6 +255,7 @@ func newCurlE2EFixture(t *testing.T, stage ...func(*wshttpauth.Store)) *curlE2EF
 	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
 	reg.Backend = executeLeadBackend{f.backend}
 	keys, home := NewAgentKeyStore(), t.TempDir()
+	f.creds = wscred.NewStore(filepath.Join(home, "credentials.json"))
 	f.runner = wsagent.NewRunner(wsagent.Options{
 		Dir: dir, ExplicitHome: home, Keys: keys, LeadKeys: keys, Holders: lifecycleHolders{}, Mail: NewLeadMailbox(dir),
 		Backends:  map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
@@ -263,7 +265,7 @@ func newCurlE2EFixture(t *testing.T, stage ...func(*wshttpauth.Store)) *curlE2EF
 		WSMCP:             func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
 	})
 	f.daemon, err = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: home, Agents: f.runner, ScratchCapture: true, PollInterval: time.Hour,
-		Credentials: wscred.NewStore(filepath.Join(home, "credentials.json"))})
+		Credentials: f.creds})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +275,78 @@ func newCurlE2EFixture(t *testing.T, stage ...func(*wshttpauth.Store)) *curlE2EF
 		t.Fatal(err)
 	}
 	return f
+}
+
+// owner calls one of the isolated daemon's owner routes and returns its body.
+func (f *curlE2EFixture) owner(t *testing.T, method, route string, body, out any) string {
+	t.Helper()
+	var payload io.Reader
+	if body != nil {
+		payload = strings.NewReader(curlE2EJSON(t, body))
+	}
+	req := httptest.NewRequest(method, "http://127.0.0.1/api/http-auth/"+route, payload)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1")
+	req.AddCookie(dashboardCookieForTest(t, f.daemon))
+	rec := httptest.NewRecorder()
+	f.daemon.Handler().ServeHTTP(rec, req)
+	text := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status %d: %s", route, rec.Code, text)
+	}
+	if out != nil {
+		if err := json.Unmarshal([]byte(text), out); err != nil {
+			t.Fatalf("%s: %v: %s", route, err, text)
+		}
+	}
+	return text
+}
+
+func (f *curlE2EFixture) nonce(t *testing.T, route string, body any) string {
+	t.Helper()
+	var out struct{ Nonce string }
+	f.owner(t, http.MethodPost, route, body, &out)
+	return out.Nonce
+}
+
+// storeAccountKey stores a synthetic OpenRouter account key.
+func (f *curlE2EFixture) storeAccountKey(t *testing.T) {
+	t.Helper()
+	if _, err := f.creds.Apply(wscred.Change{Op: wscred.OpSet, Provider: wscred.ProviderOpenRouter,
+		APIKey: wscred.NewSecret(curlSyntheticSlot(t, "account"))}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// linkOpenRouter links a slot to the account key, as the owner does in
+// Settings. Nothing may be sent with it: its host is public.
+func (f *curlE2EFixture) linkOpenRouter(t *testing.T) wshttpauth.Slot {
+	t.Helper()
+	f.storeAccountKey(t)
+	var out struct {
+		Slot struct {
+			wshttpauth.Slot
+			LinkedProvider string `json:"linked_provider"`
+		}
+	}
+	f.owner(t, http.MethodPost, "save", map[string]any{
+		"nonce": f.nonce(t, "registrations", map[string]any{}), "linked_provider": wshttpauth.ProviderOpenRouter,
+		"profile": wshttpauth.Slot{Name: "openrouter", Alias: "openrouter", TargetURL: "https://openrouter.ai/",
+			Visibility: wshttpauth.ExplicitGrant, Method: wshttpauth.Bearer},
+	}, &out)
+	if !strings.HasPrefix(out.Slot.ID, "slt_") || out.Slot.LinkedProvider != wshttpauth.ProviderOpenRouter {
+		t.Fatalf("linked slot: %+v", out.Slot)
+	}
+	return out.Slot.Slot
+}
+
+// curlE2EOpenRouterForms returns one request by the alias and by the real host.
+func curlE2EOpenRouterForms() []map[string]any {
+	return []map[string]any{
+		{"domain": "openrouter", "path": "/api/v1/models"},
+		{"url": "https://openrouter.ai/api/v1/models"},
+	}
 }
 
 // curlE2EConn is one conversation's MCP connection.
@@ -949,6 +1023,7 @@ func TestCurlE2EChildNetworkAndSlots(t *testing.T) {
 			ids[name] = slot.ID
 		}
 	})
+	linked := f.linkOpenRouter(t)
 	lead := f.fullLead(t)
 	child := f.child(t, lead, wsagent.PermissionFull)
 	curlE2EBothPaths(t, func(t *testing.T, via string) {
@@ -1046,10 +1121,38 @@ func TestCurlE2EChildNetworkAndSlots(t *testing.T) {
 			t.Fatalf("the lead's request carried authorization %t", sent != "")
 		}
 		curlAssertRefused(t, lead.invoke(via, curlTool, map[string]any{"url": slotted.URL + "/explicit/x"}))
+		for _, args := range curlE2EOpenRouterForms() {
+			lead.refused(t, via, curlTool, args, linked.ID)
+		}
 		if slotted.count("/shared/x")+slotted.count("/explicit/x") != 0 {
 			t.Fatal("a pending or refused request was sent")
 		}
 		curlE2ENoLeak(t, "audit", curlE2EJSON(t, f.audit.all()), secret)
+	})
+}
+
+// The openrouter alias is not built in. While no slot provides it, a stored
+// account key changes nothing: every request for it is refused with a pointer
+// to Settings, and leaves neither a job nor an approval.
+func TestCurlE2EUnregisteredOpenRouterAlias(t *testing.T) {
+	f := newCurlE2EFixture(t)
+	f.storeAccountKey(t)
+	lead := f.fullLead(t)
+	conns := map[string]*curlE2EConn{"lead": lead, "child": f.child(t, lead, wsagent.PermissionFull)}
+	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		for name, c := range conns {
+			for _, args := range []map[string]any{
+				{"domain": "openrouter", "path": "/api/v1/models"},
+				{"url": "https://openrouter/api/v1/models"},
+				{"url": "http://openrouter/api/v1/models", "async": true},
+			} {
+				text := c.refused(t, via, curlTool, args, "Settings HTTP Auth")
+				curlE2ENoLeak(t, name+" refusal", text, "curl_job_id", "approval_id")
+			}
+			if jobs := c.ok(t, via, curlListTool, nil).Jobs; len(jobs) != 0 {
+				t.Fatalf("%s: refused requests left jobs: %+v", name, jobs)
+			}
+		}
 	})
 }
 

@@ -1,0 +1,110 @@
+{
+  "chapter": "2-2",
+  "sourceSha256": "e33c46e0a32c07d37645dbf90677e4d8b884027726804d4a154aaacd7c0989c8",
+  "alignmentSha256": "bf0f80af96464772c85c78b6ae55e6e8847795e856d1cd068546fa4b651a5f03",
+  "timeScale": 1.0,
+  "sourceUnit": "chapter milliseconds before padding",
+  "timelineUnit": "absolute 48 kHz sample frames and milliseconds",
+  "pauseEdits": [],
+  "cues": [
+    {
+      "key": "s40.1",
+      "step": 40,
+      "spokenKo": "알아 둘 역할은 딱 셋입니다.",
+      "sourceStartMs": 8,
+      "sourceEndMs": 1902,
+      "startSample": 7211584,
+      "endSample": 7302496,
+      "startMs": 150241,
+      "endMs": 152135
+    },
+    {
+      "key": "s41.1",
+      "step": 41,
+      "spokenKo": "여러분,",
+      "sourceStartMs": 2448,
+      "sourceEndMs": 2972,
+      "startSample": 7328704,
+      "endSample": 7353856,
+      "startMs": 152681,
+      "endMs": 153205
+    },
+    {
+      "key": "s42.1",
+      "step": 42,
+      "spokenKo": "리드,",
+      "sourceStartMs": 3320,
+      "sourceEndMs": 3719,
+      "startSample": 7370560,
+      "endSample": 7389712,
+      "startMs": 153553,
+      "endMs": 153952
+    },
+    {
+      "key": "s43.1",
+      "step": 43,
+      "spokenKo": "그리고 뒤에서 일하는 워커죠.",
+      "sourceStartMs": 4088,
+      "sourceEndMs": 5887,
+      "startSample": 7407424,
+      "endSample": 7493776,
+      "startMs": 154321,
+      "endMs": 156120
+    },
+    {
+      "key": "s44.1",
+      "step": 44,
+      "spokenKo": "만들고 싶은 걸 평소 쓰는 말로 리드에게 이야기하세요.",
+      "sourceStartMs": 6930,
+      "sourceEndMs": 10570,
+      "startSample": 7543840,
+      "endSample": 7718560,
+      "startMs": 157163,
+      "endMs": 160803
+    },
+    {
+      "key": "s45.1",
+      "step": 45,
+      "spokenKo": "동료에게 말하듯이요.",
+      "sourceStartMs": 10912,
+      "sourceEndMs": 11974,
+      "startSample": 7734976,
+      "endSample": 7785952,
+      "startMs": 161145,
+      "endMs": 162207
+    },
+    {
+      "key": "s46.1",
+      "step": 46,
+      "spokenKo": "압축과 기록, 작업 분배,",
+      "sourceStartMs": 12957,
+      "sourceEndMs": 15200,
+      "startSample": 7833136,
+      "endSample": 7940800,
+      "startMs": 163190,
+      "endMs": 165433
+    },
+    {
+      "key": "s46.2",
+      "step": 46,
+      "spokenKo": "독립 검증까지 리드가 물밑에서 알아서 처리합니다.",
+      "sourceStartMs": 15518,
+      "sourceEndMs": 19255,
+      "startSample": 7956064,
+      "endSample": 8135440,
+      "startMs": 165751,
+      "endMs": 169488
+    },
+    {
+      "key": "s47.1",
+      "step": 47,
+      "spokenKo": "여러분은 우아하게 대화만 나누면 되죠.",
+      "sourceStartMs": 20004,
+      "sourceEndMs": 22750,
+      "startSample": 8171392,
+      "endSample": 8303200,
+      "startMs": 170237,
+      "endMs": 172983
+    }
+  ]
+}

@@ -27,7 +27,8 @@ import (
 // failure message is printed only after a leak check passed.
 
 // curlManagedEnv is a session with a live grant list and session gate over
-// an in-memory slot store and a linked OpenRouter source.
+// an in-memory slot store and an account OpenRouter key source. Tests that
+// need a linked slot store it themselves (httpAuthTestStore.link).
 type curlManagedEnv struct {
 	store   *httpAuthTestStore
 	grants  *httpAuthGrants
@@ -208,6 +209,8 @@ func TestCurlManagedFormsAndAliases(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString([]byte("bot:" + pass))
 	jira := e.slot(wshttpauth.Slot{ID: "slt_jira", Name: "jira", Alias: "jira", TargetURL: "https://jira.example.com/rest",
 		Visibility: wshttpauth.ExplicitGrant, Method: wshttpauth.Basic}, wshttpauth.Material{Username: wscred.NewSecret("bot"), Password: wscred.NewSecret(pass)})
+	linked := e.store.link(wshttpauth.ExplicitGrant)
+	e.grants.set(linked.ID, true)
 	rec := &curlManagedRecorder{}
 	n := rec.network()
 	secrets := []string{e.source.secret, pass, payload}
@@ -219,7 +222,7 @@ func TestCurlManagedFormsAndAliases(t *testing.T) {
 		{Domain: "openrouter.ai", Path: "/api/v1/models"},
 		{URL: "https://openrouter/api/v1/models"},
 		{URL: "https://OPENROUTER.AI:443/api/v1/models"},
-		{URL: "https://openrouter.ai/api/v1/models", Slot: wshttpauth.LinkedOpenRouterID},
+		{URL: "https://openrouter.ai/api/v1/models", Slot: linked.ID},
 	} {
 		before := rec.count()
 		out, audit, err := e.run(req, n)
@@ -253,12 +256,12 @@ func TestCurlManagedFormsAndAliases(t *testing.T) {
 		want string
 	}{
 		{CurlRequest{URL: "https://openrouter.ai:444/api/v1/models"}, "requires HTTPS on port 443"},
-		{CurlRequest{URL: "https://OPENROUTER.ai:444/"}, "[provider:openrouter]"},
+		{CurlRequest{URL: "https://OPENROUTER.ai:444/"}, "[slt_linked]"},
 		{CurlRequest{URL: "http://openrouter.ai/api/v1/models"}, "https"},
 		{CurlRequest{URL: "https://openrouter:8443/api/v1/models"}, ""},
 		{CurlRequest{URL: "http://jira/rest/x"}, ""},
 		{CurlRequest{URL: "https://jira/other"}, "outside slot"},
-		{CurlRequest{URL: "https://jira/rest/x", Slot: "default"}, ""},
+		{CurlRequest{URL: "https://jira/rest/x", Slot: "openrouter"}, ""},
 		{CurlRequest{URL: "https://openrouter.ai/api/v1/models", Slot: "jira"}, ""},
 		{CurlRequest{URL: "https://openrouter.ai/api/v1/models", Headers: map[string]string{"authorization": "Bearer " + pass}}, ""},
 	} {
@@ -278,8 +281,46 @@ func TestCurlManagedFormsAndAliases(t *testing.T) {
 	before := rec.count()
 	out, audit, err = e.run(CurlRequest{Domain: "openrouter", Path: "/api/v1/models"}, n)
 	curlManagedNoLeak(t, out, audit, err, secrets...)
-	if err == nil || rec.count() != before || !strings.Contains(err.Error(), `"default" [provider:openrouter]`) {
+	if err == nil || rec.count() != before || !strings.Contains(err.Error(), `"openrouter" [slt_linked]`) {
 		t.Fatalf("unavailable linked credential: %v", err)
+	}
+}
+
+// The account key never stands in for a stricter openrouter.ai slot, granted
+// or not, and the host's other paths stay ordinary without a linked slot.
+func TestCurlManagedStricterOpenRouterSlotNeverUsesTheAccountKey(t *testing.T) {
+	e := newCurlManagedEnv(t)
+	secret := httpAuthSecret(t, "")
+	own := e.slot(wshttpauth.Slot{ID: "slt_own", Name: "own", TargetURL: "https://openrouter.ai/api", Visibility: wshttpauth.ExplicitGrant}, curlManagedValue(secret))
+	rec := &curlManagedRecorder{}
+	n := rec.network()
+	forms := []CurlRequest{
+		{URL: "https://openrouter.ai/api/v1/models"},
+		{Domain: "openrouter.ai", Path: "/api/v1/models"},
+		{URL: "https://openrouter.ai/api/v1/models", Slot: own.ID},
+	}
+	for i, req := range forms {
+		out, audit, err := e.run(req, n)
+		curlManagedNoLeak(t, out, audit, err, secret, e.source.secret)
+		if err == nil || rec.count() != 0 || !strings.Contains(err.Error(), "not granted") || !strings.Contains(err.Error(), "[slt_own]") {
+			t.Fatalf("ungranted form %d: %v (sent %d)", i, err, rec.count())
+		}
+	}
+	e.grants.set(own.ID, true)
+	for i, req := range forms {
+		out, audit, err := e.run(req, n)
+		curlManagedNoLeak(t, out, audit, err, secret, e.source.secret)
+		if err != nil || rec.count() != i+1 || rec.last().Header.Get("Authorization") != "Bearer "+secret || out.ManagedProvider != "http_auth:"+own.ID {
+			t.Fatalf("granted form %d: %v (provider %q)", i, err, out.ManagedProvider)
+		}
+	}
+	out, audit, err := e.run(CurlRequest{URL: "https://openrouter.ai/docs"}, n)
+	curlManagedNoLeak(t, out, audit, err, secret, e.source.secret)
+	if err != nil || rec.last().Header.Get("Authorization") != "" || out.ManagedProvider != "" {
+		t.Fatalf("path without a slot: %v (provider %q)", err, out.ManagedProvider)
+	}
+	if e.source.calls.Load() != 0 {
+		t.Fatal("the account key was read without a linked slot")
 	}
 }
 
@@ -375,6 +416,7 @@ func TestCurlManagedCallerCollision(t *testing.T) {
 		TokenEndpoint: "https://cc.example/token", ClientID: "svc"}, wshttpauth.Material{ClientSecret: wscred.NewSecret(secret)})
 	rec := &curlManagedRecorder{}
 	n := rec.network()
+	e.store.link(wshttpauth.DefaultShared)
 	calls := e.source.calls.Load()
 
 	// A caller value at the injection point (any casing or query spelling,

@@ -142,7 +142,7 @@ test('cold boot and warm swap bind before the first real history init keep', () 
   c.doc.querySelectorAll = () => [];
   c.doc.getElementById = c.$;
   c.kit = c.viewKit(c);
-  const history = { isConnected: true, parentElement: w.board, querySelector: sel => sel.includes('history-gap') ? null : ({ getBoundingClientRect: () => ({ height: 100 }) }), addEventListener() {} };
+  const history = { isConnected: true, parentElement: w.board, querySelector: sel => sel.includes('history-gap') ? null : ({ getBoundingClientRect: () => ({ height: 100 }) }), querySelectorAll: () => [], addEventListener() {} };
   let calls = 0;
   const keep = c.kit.keep;
   c.kit.keep = (node, opt) => {

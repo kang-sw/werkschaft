@@ -105,7 +105,8 @@ func TestHostedCLIConfigRootAliases(t *testing.T) {
 
 func cliHello(t *testing.T) wsdashboard.ProxyHello {
 	t.Helper()
-	root := t.TempDir()
+	// Canonical, so Windows 8.3 short names match the resolved session roots.
+	root := wstestutil.CanonicalTempDir(t)
 	if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}

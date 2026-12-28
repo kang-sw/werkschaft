@@ -798,18 +798,91 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
   assert.ok(voiceModalIdx > 0 && voiceIdx > voiceModalIdx && voiceIdx < settingsIdx, "script_bundles.go must load dashboard-settings-voice-modal.js before dashboard-settings-voice.js and dashboard-settings.js");
 });
 
-test("dashboard-settings.js registers voice section, groups account+voice under account_auth, hides voice without module, and normalizes legacy ?section=account&provider=voice", () => {
+test("dashboard-settings.js registers voice section, groups Account, HTTP Auth and Voice under account_auth, hides voice without module, and normalizes legacy ?section=account&provider=voice", () => {
   const src = ["dashboard-settings-sections.js", "dashboard-settings-render.js", "dashboard-settings.js"].map(readAsset).join("\n;\n");
-  assert.match(src, /var sections = \[[^\]]*"account",\s*"voice"/);
+  assert.match(src, /var sections = \[[^\]]*"account",\s*"http_auth",\s*"voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section\.voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section_note\.voice"/);
   assert.match(src, /name === "voice" \? !!state\.voice/);
-  assert.match(readAsset("dashboard-settings-nav.js"), /id: "account-auth", label: "js\.settings\.nav\.account_auth", items: \[\["account"\], \["voice"\]\]/);
+  assert.match(readAsset("dashboard-settings-nav.js"), /id: "account-auth", label: "js\.settings\.nav\.account_auth", items: \[\["account"\], \["http_auth"\], \["voice"\]\]/);
 
   // Extract startup query parsing normalization logic contract
   assert.match(src, /if \(requestedSection === "account" && requestedProvider === "voice"\)\s*\{\s*requestedSection = "voice";\s*requestedProvider = "";\s*\}/);
   // Extract selectSection normalization contract
   assert.match(src, /if \(name === "account" && provider === "voice"\)\s*\{\s*name = "voice";\s*provider = "";\s*\}/);
+});
+
+test("Account OpenRouter chip follows key and link changes and opens only on trusted clicks", async () => {
+  let configured = false, slots = [], reads = 0;
+  const link = { id: "slt_or", linked_provider: "openrouter" };
+  const env = makeAccountEnv({
+    onFetch: async url => {
+      assert.equal(url, "/api/account/status");
+      return { ok: true, status: 200, json: async () => ({
+        loopback_peer: true, openrouter: { configured }, slots: {}, harness_auth: [], voice_keys: {}
+      }) };
+    }
+  });
+  const opened = [], sections = [];
+  env.win.openHTTPAuthRegistration = opts => opened.push({ ...opts });
+  const controller = env.win.WsSettingsAccount.create({
+    el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
+    showTiers() {}, onChange() {}, selectSection: name => sections.push(name),
+    endpointSpec: { label: "js.settings.key.agent.werk_endpoints.label", description: "js.settings.key.agent.werk_endpoints.description" },
+    request: async url => {
+      if (url === "/api/config/snapshot?scope=global") return { entries: [{ key: "agent.werk_endpoints", value: "{}" }] };
+      assert.equal(url, "/api/http-auth/slots");
+      reads++;
+      return { slots, linked_key_configured: configured };
+    }
+  });
+  env.doc.body.append(controller.panel);
+  await controller.refreshStatus();
+  controller.ensureEndpoints();
+  await flushAccount();
+  const chip = () => controller.panel.querySelector("[data-account-curl-chip]");
+  const trusted = () => chip().dispatchEvent({ type: "click", isTrusted: true });
+  const changed = action => env.win.dispatchEvent({ type: "ws:http-auth-changed", detail: { action, slot: link } });
+  assert.equal(chip().dataset.accountCurlChip, "unset");
+  assert.equal(chip().disabled, true);
+  trusted();
+  assert.equal(opened.length, 0);
+
+  configured = true;
+  await controller.refreshStatus();
+  assert.equal(chip().dataset.accountCurlChip, "create");
+  assert.equal(chip().getAttribute("data-ws-dom-exclude"), "1");
+  chip().click();
+  assert.equal(opened.length, 0);
+  trusted();
+  assert.deepEqual(opened, [{ entry: "settings", linked_provider: "openrouter" }]);
+  slots = [link];
+  changed("saved");
+  await flushAccount();
+  assert.equal(chip().dataset.accountCurlChip, "manage");
+  trusted();
+  configured = false;
+  await controller.refreshStatus();
+  assert.equal(chip().dataset.accountCurlChip, "missing");
+  trusted();
+  assert.deepEqual(sections, ["http_auth", "http_auth"]);
+  assert.equal(opened.length, 1);
+
+  slots = [];
+  changed("deleted");
+  await flushAccount();
+  assert.equal(chip().dataset.accountCurlChip, "unset");
+  assert.equal(reads, 5);
+  controller.closeEditors();
+  changed("saved");
+  assert.equal(reads, 5);
+  assert.equal(chip(), null);
+  controller.ensureEndpoints();
+  await flushAccount();
+  assert.equal(reads, 6);
+  controller.destroy();
+  changed("deleted");
+  assert.equal(reads, 6);
 });
 
 test("Account panel renders 2 purpose groups, inline slot rename validation + API call, disabled OpenAI consent when signed out, OpenRouter voice chip, and SSE rename preservation", async () => {

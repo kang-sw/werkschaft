@@ -1,0 +1,2123 @@
+{
+  "chapter": "2-1",
+  "sourceSha256": "219174de8a629f5c7e6f6e6786d15de99f719f44a7bf742b3671234e0282626c",
+  "sourceUnit": "Seconds from original Lily take",
+  "timelineUnit": "Milliseconds from film start",
+  "sourceSeconds": 37.84,
+  "timeScale": 1.0,
+  "voiceOffsetSamples": 5755200,
+  "pauseEdits": [],
+  "characters": [
+    {
+      "step": 34,
+      "text": "コ",
+      "sourceText": "コ",
+      "sourceStart": 0.0,
+      "sourceEnd": 0.24,
+      "startMs": 119900,
+      "endMs": 120140
+    },
+    {
+      "step": 34,
+      "text": "ン",
+      "sourceText": "ン",
+      "sourceStart": 0.24,
+      "sourceEnd": 0.32,
+      "startMs": 120140,
+      "endMs": 120220
+    },
+    {
+      "step": 34,
+      "text": "テ",
+      "sourceText": "テ",
+      "sourceStart": 0.32,
+      "sourceEnd": 0.4,
+      "startMs": 120220,
+      "endMs": 120300
+    },
+    {
+      "step": 34,
+      "text": "キ",
+      "sourceText": "キ",
+      "sourceStart": 0.4,
+      "sourceEnd": 0.56,
+      "startMs": 120300,
+      "endMs": 120460
+    },
+    {
+      "step": 34,
+      "text": "ス",
+      "sourceText": "ス",
+      "sourceStart": 0.56,
+      "sourceEnd": 0.72,
+      "startMs": 120460,
+      "endMs": 120620
+    },
+    {
+      "step": 34,
+      "text": "ト",
+      "sourceText": "ト",
+      "sourceStart": 0.72,
+      "sourceEnd": 0.88,
+      "startMs": 120620,
+      "endMs": 120780
+    },
+    {
+      "step": 34,
+      "text": "を",
+      "sourceText": "を",
+      "sourceStart": 0.88,
+      "sourceEnd": 0.96,
+      "startMs": 120780,
+      "endMs": 120860
+    },
+    {
+      "step": 34,
+      "text": "圧",
+      "sourceText": "圧",
+      "sourceStart": 0.96,
+      "sourceEnd": 1.12,
+      "startMs": 120860,
+      "endMs": 121020
+    },
+    {
+      "step": 34,
+      "text": "縮",
+      "sourceText": "縮",
+      "sourceStart": 1.12,
+      "sourceEnd": 1.44,
+      "startMs": 121020,
+      "endMs": 121340
+    },
+    {
+      "step": 34,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 1.44,
+      "sourceEnd": 1.56,
+      "startMs": 121340,
+      "endMs": 121460
+    },
+    {
+      "step": 34,
+      "text": "る",
+      "sourceText": "る",
+      "sourceStart": 1.56,
+      "sourceEnd": 1.68,
+      "startMs": 121460,
+      "endMs": 121580
+    },
+    {
+      "step": 34,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 1.68,
+      "sourceEnd": 2.4,
+      "startMs": 121580,
+      "endMs": 122300
+    },
+    {
+      "step": 34,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 2.4,
+      "sourceEnd": 2.56,
+      "startMs": 122300,
+      "endMs": 122460
+    },
+    {
+      "step": 34,
+      "text": "ー",
+      "sourceText": "ー",
+      "sourceStart": 2.56,
+      "sourceEnd": 2.68,
+      "startMs": 122460,
+      "endMs": 122580
+    },
+    {
+      "step": 34,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 2.68,
+      "sourceEnd": 2.8,
+      "startMs": 122580,
+      "endMs": 122700
+    },
+    {
+      "step": 34,
+      "text": "は",
+      "sourceText": "は",
+      "sourceStart": 2.8,
+      "sourceEnd": 3.04,
+      "startMs": 122700,
+      "endMs": 122940
+    },
+    {
+      "step": 34,
+      "text": "フ",
+      "sourceText": "フ",
+      "sourceStart": 3.04,
+      "sourceEnd": 3.14,
+      "startMs": 122940,
+      "endMs": 123040
+    },
+    {
+      "step": 34,
+      "text": "ァ",
+      "sourceText": "ァ",
+      "sourceStart": 3.14,
+      "sourceEnd": 3.24,
+      "startMs": 123040,
+      "endMs": 123140
+    },
+    {
+      "step": 34,
+      "text": "イ",
+      "sourceText": "イ",
+      "sourceStart": 3.24,
+      "sourceEnd": 3.34,
+      "startMs": 123140,
+      "endMs": 123240
+    },
+    {
+      "step": 34,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 3.34,
+      "sourceEnd": 3.44,
+      "startMs": 123240,
+      "endMs": 123340
+    },
+    {
+      "step": 34,
+      "text": "に",
+      "sourceText": "に",
+      "sourceStart": 3.44,
+      "sourceEnd": 3.68,
+      "startMs": 123340,
+      "endMs": 123580
+    },
+    {
+      "step": 34,
+      "text": "残",
+      "sourceText": "残",
+      "sourceStart": 3.68,
+      "sourceEnd": 3.84,
+      "startMs": 123580,
+      "endMs": 123740
+    },
+    {
+      "step": 34,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 3.84,
+      "sourceEnd": 4.0,
+      "startMs": 123740,
+      "endMs": 123900
+    },
+    {
+      "step": 34,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 4.0,
+      "sourceEnd": 4.72,
+      "startMs": 123900,
+      "endMs": 124620
+    },
+    {
+      "step": 34,
+      "text": "仕",
+      "sourceText": "仕",
+      "sourceStart": 4.72,
+      "sourceEnd": 4.88,
+      "startMs": 124620,
+      "endMs": 124780
+    },
+    {
+      "step": 34,
+      "text": "事",
+      "sourceText": "事",
+      "sourceStart": 4.88,
+      "sourceEnd": 5.12,
+      "startMs": 124780,
+      "endMs": 125020
+    },
+    {
+      "step": 34,
+      "text": "に",
+      "sourceText": "に",
+      "sourceStart": 5.12,
+      "sourceEnd": 5.28,
+      "startMs": 125020,
+      "endMs": 125180
+    },
+    {
+      "step": 34,
+      "text": "合",
+      "sourceText": "合",
+      "sourceStart": 5.28,
+      "sourceEnd": 5.4,
+      "startMs": 125180,
+      "endMs": 125300
+    },
+    {
+      "step": 34,
+      "text": "う",
+      "sourceText": "う",
+      "sourceStart": 5.4,
+      "sourceEnd": 5.52,
+      "startMs": 125300,
+      "endMs": 125420
+    },
+    {
+      "step": 34,
+      "text": "モ",
+      "sourceText": "モ",
+      "sourceStart": 5.52,
+      "sourceEnd": 5.627,
+      "startMs": 125420,
+      "endMs": 125527
+    },
+    {
+      "step": 34,
+      "text": "デ",
+      "sourceText": "デ",
+      "sourceStart": 5.627,
+      "sourceEnd": 5.733,
+      "startMs": 125527,
+      "endMs": 125633
+    },
+    {
+      "step": 34,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 5.733,
+      "sourceEnd": 5.84,
+      "startMs": 125633,
+      "endMs": 125740
+    },
+    {
+      "step": 34,
+      "text": "を",
+      "sourceText": "を",
+      "sourceStart": 5.84,
+      "sourceEnd": 6.0,
+      "startMs": 125740,
+      "endMs": 125900
+    },
+    {
+      "step": 34,
+      "text": "選",
+      "sourceText": "選",
+      "sourceStart": 6.0,
+      "sourceEnd": 6.16,
+      "startMs": 125900,
+      "endMs": 126060
+    },
+    {
+      "step": 34,
+      "text": "ぶ",
+      "sourceText": "ぶ",
+      "sourceStart": 6.16,
+      "sourceEnd": 6.32,
+      "startMs": 126060,
+      "endMs": 126220
+    },
+    {
+      "step": 34,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 6.32,
+      "sourceEnd": 6.96,
+      "startMs": 126220,
+      "endMs": 126860
+    },
+    {
+      "step": 34,
+      "text": "簡",
+      "sourceText": "簡",
+      "sourceStart": 6.96,
+      "sourceEnd": 7.16,
+      "startMs": 126860,
+      "endMs": 127060
+    },
+    {
+      "step": 34,
+      "text": "単",
+      "sourceText": "単",
+      "sourceStart": 7.16,
+      "sourceEnd": 7.36,
+      "startMs": 127060,
+      "endMs": 127260
+    },
+    {
+      "step": 34,
+      "text": "そ",
+      "sourceText": "そ",
+      "sourceStart": 7.36,
+      "sourceEnd": 7.44,
+      "startMs": 127260,
+      "endMs": 127340
+    },
+    {
+      "step": 34,
+      "text": "う",
+      "sourceText": "う",
+      "sourceStart": 7.44,
+      "sourceEnd": 7.52,
+      "startMs": 127340,
+      "endMs": 127420
+    },
+    {
+      "step": 34,
+      "text": "で",
+      "sourceText": "で",
+      "sourceStart": 7.52,
+      "sourceEnd": 7.653,
+      "startMs": 127420,
+      "endMs": 127553
+    },
+    {
+      "step": 34,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 7.653,
+      "sourceEnd": 7.787,
+      "startMs": 127553,
+      "endMs": 127687
+    },
+    {
+      "step": 34,
+      "text": "ね",
+      "sourceText": "ね",
+      "sourceStart": 7.787,
+      "sourceEnd": 7.92,
+      "startMs": 127687,
+      "endMs": 127820
+    },
+    {
+      "step": 34,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 7.92,
+      "sourceEnd": 8.8,
+      "startMs": 127820,
+      "endMs": 128700
+    },
+    {
+      "step": 35,
+      "text": "作",
+      "sourceText": "作",
+      "sourceStart": 8.8,
+      "sourceEnd": 8.88,
+      "startMs": 128700,
+      "endMs": 128780
+    },
+    {
+      "step": 35,
+      "text": "業",
+      "sourceText": "業",
+      "sourceStart": 8.88,
+      "sourceEnd": 9.12,
+      "startMs": 128780,
+      "endMs": 129020
+    },
+    {
+      "step": 35,
+      "text": "が",
+      "sourceText": "が",
+      "sourceStart": 9.12,
+      "sourceEnd": 9.28,
+      "startMs": 129020,
+      "endMs": 129180
+    },
+    {
+      "step": 35,
+      "text": "一",
+      "sourceText": "一",
+      "sourceStart": 9.28,
+      "sourceEnd": 9.44,
+      "startMs": 129180,
+      "endMs": 129340
+    },
+    {
+      "step": 35,
+      "text": "つ",
+      "sourceText": "つ",
+      "sourceStart": 9.44,
+      "sourceEnd": 9.6,
+      "startMs": 129340,
+      "endMs": 129500
+    },
+    {
+      "step": 35,
+      "text": "や",
+      "sourceText": "や",
+      "sourceStart": 9.6,
+      "sourceEnd": 9.76,
+      "startMs": 129500,
+      "endMs": 129660
+    },
+    {
+      "step": 35,
+      "text": "二",
+      "sourceText": "二",
+      "sourceStart": 9.76,
+      "sourceEnd": 9.92,
+      "startMs": 129660,
+      "endMs": 129820
+    },
+    {
+      "step": 35,
+      "text": "つ",
+      "sourceText": "つ",
+      "sourceStart": 9.92,
+      "sourceEnd": 10.08,
+      "startMs": 129820,
+      "endMs": 129980
+    },
+    {
+      "step": 35,
+      "text": "な",
+      "sourceText": "な",
+      "sourceStart": 10.08,
+      "sourceEnd": 10.36,
+      "startMs": 129980,
+      "endMs": 130260
+    },
+    {
+      "step": 35,
+      "text": "ら",
+      "sourceText": "ら",
+      "sourceStart": 10.36,
+      "sourceEnd": 10.64,
+      "startMs": 130260,
+      "endMs": 130540
+    },
+    {
+      "step": 35,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 10.64,
+      "sourceEnd": 10.8,
+      "startMs": 130540,
+      "endMs": 130700
+    },
+    {
+      "step": 35,
+      "text": "圧",
+      "sourceText": "圧",
+      "sourceStart": 10.8,
+      "sourceEnd": 11.04,
+      "startMs": 130700,
+      "endMs": 130940
+    },
+    {
+      "step": 35,
+      "text": "縮",
+      "sourceText": "縮",
+      "sourceStart": 11.04,
+      "sourceEnd": 11.2,
+      "startMs": 130940,
+      "endMs": 131100
+    },
+    {
+      "step": 35,
+      "text": "も",
+      "sourceText": "も",
+      "sourceStart": 11.2,
+      "sourceEnd": 11.52,
+      "startMs": 131100,
+      "endMs": 131420
+    },
+    {
+      "step": 35,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 11.52,
+      "sourceEnd": 11.6,
+      "startMs": 131420,
+      "endMs": 131500
+    },
+    {
+      "step": 35,
+      "text": "メ",
+      "sourceText": "メ",
+      "sourceStart": 11.6,
+      "sourceEnd": 11.76,
+      "startMs": 131500,
+      "endMs": 131660
+    },
+    {
+      "step": 35,
+      "text": "モ",
+      "sourceText": "モ",
+      "sourceStart": 11.76,
+      "sourceEnd": 11.92,
+      "startMs": 131660,
+      "endMs": 131820
+    },
+    {
+      "step": 35,
+      "text": "も",
+      "sourceText": "も",
+      "sourceStart": 11.92,
+      "sourceEnd": 12.24,
+      "startMs": 131820,
+      "endMs": 132140
+    },
+    {
+      "step": 35,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 12.24,
+      "sourceEnd": 12.44,
+      "startMs": 132140,
+      "endMs": 132340
+    },
+    {
+      "step": 35,
+      "text": "モ",
+      "sourceText": "モ",
+      "sourceStart": 12.44,
+      "sourceEnd": 12.507,
+      "startMs": 132340,
+      "endMs": 132407
+    },
+    {
+      "step": 35,
+      "text": "デ",
+      "sourceText": "デ",
+      "sourceStart": 12.507,
+      "sourceEnd": 12.573,
+      "startMs": 132407,
+      "endMs": 132473
+    },
+    {
+      "step": 35,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 12.573,
+      "sourceEnd": 12.64,
+      "startMs": 132473,
+      "endMs": 132540
+    },
+    {
+      "step": 35,
+      "text": "選",
+      "sourceText": "選",
+      "sourceStart": 12.64,
+      "sourceEnd": 12.8,
+      "startMs": 132540,
+      "endMs": 132700
+    },
+    {
+      "step": 35,
+      "text": "び",
+      "sourceText": "び",
+      "sourceStart": 12.8,
+      "sourceEnd": 12.96,
+      "startMs": 132700,
+      "endMs": 132860
+    },
+    {
+      "step": 35,
+      "text": "も",
+      "sourceText": "も",
+      "sourceStart": 12.96,
+      "sourceEnd": 13.2,
+      "startMs": 132860,
+      "endMs": 133100
+    },
+    {
+      "step": 35,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 13.2,
+      "sourceEnd": 13.28,
+      "startMs": 133100,
+      "endMs": 133180
+    },
+    {
+      "step": 35,
+      "text": "手",
+      "sourceText": "手",
+      "sourceStart": 13.28,
+      "sourceEnd": 13.44,
+      "startMs": 133180,
+      "endMs": 133340
+    },
+    {
+      "step": 35,
+      "text": "作",
+      "sourceText": "作",
+      "sourceStart": 13.44,
+      "sourceEnd": 13.52,
+      "startMs": 133340,
+      "endMs": 133420
+    },
+    {
+      "step": 35,
+      "text": "業",
+      "sourceText": "業",
+      "sourceStart": 13.52,
+      "sourceEnd": 13.68,
+      "startMs": 133420,
+      "endMs": 133580
+    },
+    {
+      "step": 35,
+      "text": "で",
+      "sourceText": "で",
+      "sourceStart": 13.68,
+      "sourceEnd": 13.76,
+      "startMs": 133580,
+      "endMs": 133660
+    },
+    {
+      "step": 35,
+      "text": "済",
+      "sourceText": "済",
+      "sourceStart": 13.76,
+      "sourceEnd": 13.92,
+      "startMs": 133660,
+      "endMs": 133820
+    },
+    {
+      "step": 35,
+      "text": "み",
+      "sourceText": "み",
+      "sourceStart": 13.92,
+      "sourceEnd": 14.0,
+      "startMs": 133820,
+      "endMs": 133900
+    },
+    {
+      "step": 35,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 14.0,
+      "sourceEnd": 14.12,
+      "startMs": 133900,
+      "endMs": 134020
+    },
+    {
+      "step": 35,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 14.12,
+      "sourceEnd": 14.24,
+      "startMs": 134020,
+      "endMs": 134140
+    },
+    {
+      "step": 35,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 14.24,
+      "sourceEnd": 15.12,
+      "startMs": 134140,
+      "endMs": 135020
+    },
+    {
+      "step": 36,
+      "text": "作",
+      "sourceText": "作",
+      "sourceStart": 15.12,
+      "sourceEnd": 15.2,
+      "startMs": 135020,
+      "endMs": 135100
+    },
+    {
+      "step": 36,
+      "text": "業",
+      "sourceText": "業",
+      "sourceStart": 15.2,
+      "sourceEnd": 15.44,
+      "startMs": 135100,
+      "endMs": 135340
+    },
+    {
+      "step": 36,
+      "text": "が",
+      "sourceText": "が",
+      "sourceStart": 15.44,
+      "sourceEnd": 15.52,
+      "startMs": 135340,
+      "endMs": 135420
+    },
+    {
+      "step": 36,
+      "text": "積",
+      "sourceText": "積",
+      "sourceStart": 15.52,
+      "sourceEnd": 15.6,
+      "startMs": 135420,
+      "endMs": 135500
+    },
+    {
+      "step": 36,
+      "text": "み",
+      "sourceText": "み",
+      "sourceStart": 15.6,
+      "sourceEnd": 15.84,
+      "startMs": 135500,
+      "endMs": 135740
+    },
+    {
+      "step": 36,
+      "text": "重",
+      "sourceText": "重",
+      "sourceStart": 15.84,
+      "sourceEnd": 16.0,
+      "startMs": 135740,
+      "endMs": 135900
+    },
+    {
+      "step": 36,
+      "text": "な",
+      "sourceText": "な",
+      "sourceStart": 16.0,
+      "sourceEnd": 16.12,
+      "startMs": 135900,
+      "endMs": 136020
+    },
+    {
+      "step": 36,
+      "text": "る",
+      "sourceText": "る",
+      "sourceStart": 16.12,
+      "sourceEnd": 16.24,
+      "startMs": 136020,
+      "endMs": 136140
+    },
+    {
+      "step": 36,
+      "text": "と",
+      "sourceText": "と",
+      "sourceStart": 16.24,
+      "sourceEnd": 16.64,
+      "startMs": 136140,
+      "endMs": 136540
+    },
+    {
+      "step": 36,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 16.64,
+      "sourceEnd": 16.72,
+      "startMs": 136540,
+      "endMs": 136620
+    },
+    {
+      "step": 36,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 16.72,
+      "sourceEnd": 16.853,
+      "startMs": 136620,
+      "endMs": 136753
+    },
+    {
+      "step": 36,
+      "text": "べ",
+      "sourceText": "べ",
+      "sourceStart": 16.853,
+      "sourceEnd": 16.987,
+      "startMs": 136753,
+      "endMs": 136887
+    },
+    {
+      "step": 36,
+      "text": "て",
+      "sourceText": "て",
+      "sourceStart": 16.987,
+      "sourceEnd": 17.12,
+      "startMs": 136887,
+      "endMs": 137020
+    },
+    {
+      "step": 36,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 17.12,
+      "sourceEnd": 17.28,
+      "startMs": 137020,
+      "endMs": 137180
+    },
+    {
+      "step": 36,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 17.28,
+      "sourceEnd": 17.36,
+      "startMs": 137180,
+      "endMs": 137260
+    },
+    {
+      "step": 36,
+      "text": "ー",
+      "sourceText": "ー",
+      "sourceStart": 17.36,
+      "sourceEnd": 17.48,
+      "startMs": 137260,
+      "endMs": 137380
+    },
+    {
+      "step": 36,
+      "text": "ル",
+      "sourceText": "ル",
+      "sourceStart": 17.48,
+      "sourceEnd": 17.6,
+      "startMs": 137380,
+      "endMs": 137500
+    },
+    {
+      "step": 36,
+      "text": "と",
+      "sourceText": "と",
+      "sourceStart": 17.6,
+      "sourceEnd": 17.84,
+      "startMs": 137500,
+      "endMs": 137740
+    },
+    {
+      "step": 36,
+      "text": "文",
+      "sourceText": "文",
+      "sourceStart": 17.84,
+      "sourceEnd": 18.08,
+      "startMs": 137740,
+      "endMs": 137980
+    },
+    {
+      "step": 36,
+      "text": "脈",
+      "sourceText": "脈",
+      "sourceStart": 18.08,
+      "sourceEnd": 18.24,
+      "startMs": 137980,
+      "endMs": 138140
+    },
+    {
+      "step": 36,
+      "text": "を",
+      "sourceText": "を",
+      "sourceStart": 18.24,
+      "sourceEnd": 18.48,
+      "startMs": 138140,
+      "endMs": 138380
+    },
+    {
+      "step": 36,
+      "text": "正",
+      "sourceText": "正",
+      "sourceStart": 18.48,
+      "sourceEnd": 18.64,
+      "startMs": 138380,
+      "endMs": 138540
+    },
+    {
+      "step": 36,
+      "text": "し",
+      "sourceText": "し",
+      "sourceStart": 18.64,
+      "sourceEnd": 18.76,
+      "startMs": 138540,
+      "endMs": 138660
+    },
+    {
+      "step": 36,
+      "text": "く",
+      "sourceText": "く",
+      "sourceStart": 18.76,
+      "sourceEnd": 18.88,
+      "startMs": 138660,
+      "endMs": 138780
+    },
+    {
+      "step": 36,
+      "text": "保",
+      "sourceText": "保",
+      "sourceStart": 18.88,
+      "sourceEnd": 19.12,
+      "startMs": 138780,
+      "endMs": 139020
+    },
+    {
+      "step": 36,
+      "text": "つ",
+      "sourceText": "つ",
+      "sourceStart": 19.12,
+      "sourceEnd": 19.2,
+      "startMs": 139020,
+      "endMs": 139100
+    },
+    {
+      "step": 36,
+      "text": "だ",
+      "sourceText": "だ",
+      "sourceStart": 19.2,
+      "sourceEnd": 19.32,
+      "startMs": 139100,
+      "endMs": 139220
+    },
+    {
+      "step": 36,
+      "text": "け",
+      "sourceText": "け",
+      "sourceStart": 19.32,
+      "sourceEnd": 19.44,
+      "startMs": 139220,
+      "endMs": 139340
+    },
+    {
+      "step": 36,
+      "text": "で",
+      "sourceText": "で",
+      "sourceStart": 19.44,
+      "sourceEnd": 19.68,
+      "startMs": 139340,
+      "endMs": 139580
+    },
+    {
+      "step": 36,
+      "text": "も",
+      "sourceText": "も",
+      "sourceStart": 19.68,
+      "sourceEnd": 19.92,
+      "startMs": 139580,
+      "endMs": 139820
+    },
+    {
+      "step": 36,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 19.92,
+      "sourceEnd": 20.0,
+      "startMs": 139820,
+      "endMs": 139900
+    },
+    {
+      "step": 36,
+      "text": "た",
+      "sourceText": "た",
+      "sourceStart": 20.0,
+      "sourceEnd": 20.16,
+      "startMs": 139900,
+      "endMs": 140060
+    },
+    {
+      "step": 36,
+      "text": "ち",
+      "sourceText": "ち",
+      "sourceStart": 20.16,
+      "sourceEnd": 20.32,
+      "startMs": 140060,
+      "endMs": 140220
+    },
+    {
+      "step": 36,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 20.32,
+      "sourceEnd": 20.48,
+      "startMs": 140220,
+      "endMs": 140380
+    },
+    {
+      "step": 36,
+      "text": "ち",
+      "sourceText": "ち",
+      "sourceStart": 20.48,
+      "sourceEnd": 20.72,
+      "startMs": 140380,
+      "endMs": 140620
+    },
+    {
+      "step": 36,
+      "text": "重",
+      "sourceText": "重",
+      "sourceStart": 20.72,
+      "sourceEnd": 20.8,
+      "startMs": 140620,
+      "endMs": 140700
+    },
+    {
+      "step": 36,
+      "text": "荷",
+      "sourceText": "荷",
+      "sourceStart": 20.8,
+      "sourceEnd": 20.96,
+      "startMs": 140700,
+      "endMs": 140860
+    },
+    {
+      "step": 36,
+      "text": "に",
+      "sourceText": "に",
+      "sourceStart": 20.96,
+      "sourceEnd": 21.056,
+      "startMs": 140860,
+      "endMs": 140956
+    },
+    {
+      "step": 36,
+      "text": "な",
+      "sourceText": "な",
+      "sourceStart": 21.056,
+      "sourceEnd": 21.152,
+      "startMs": 140956,
+      "endMs": 141052
+    },
+    {
+      "step": 36,
+      "text": "り",
+      "sourceText": "り",
+      "sourceStart": 21.152,
+      "sourceEnd": 21.248,
+      "startMs": 141052,
+      "endMs": 141148
+    },
+    {
+      "step": 36,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 21.248,
+      "sourceEnd": 21.344,
+      "startMs": 141148,
+      "endMs": 141244
+    },
+    {
+      "step": 36,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 21.344,
+      "sourceEnd": 21.44,
+      "startMs": 141244,
+      "endMs": 141340
+    },
+    {
+      "step": 36,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 21.44,
+      "sourceEnd": 22.24,
+      "startMs": 141340,
+      "endMs": 142140
+    },
+    {
+      "step": 37,
+      "text": "そ",
+      "sourceText": "そ",
+      "sourceStart": 22.24,
+      "sourceEnd": 22.427,
+      "startMs": 142140,
+      "endMs": 142327
+    },
+    {
+      "step": 37,
+      "text": "し",
+      "sourceText": "し",
+      "sourceStart": 22.427,
+      "sourceEnd": 22.613,
+      "startMs": 142327,
+      "endMs": 142513
+    },
+    {
+      "step": 37,
+      "text": "て",
+      "sourceText": "て",
+      "sourceStart": 22.613,
+      "sourceEnd": 22.8,
+      "startMs": 142513,
+      "endMs": 142700
+    },
+    {
+      "step": 37,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 22.8,
+      "sourceEnd": 22.88,
+      "startMs": 142700,
+      "endMs": 142780
+    },
+    {
+      "step": 37,
+      "text": "な",
+      "sourceText": "な",
+      "sourceStart": 22.88,
+      "sourceEnd": 23.0,
+      "startMs": 142780,
+      "endMs": 142900
+    },
+    {
+      "step": 37,
+      "text": "ん",
+      "sourceText": "ん",
+      "sourceStart": 23.0,
+      "sourceEnd": 23.12,
+      "startMs": 142900,
+      "endMs": 143020
+    },
+    {
+      "step": 37,
+      "text": "じ",
+      "sourceText": "じ",
+      "sourceStart": 23.12,
+      "sourceEnd": 23.2,
+      "startMs": 143020,
+      "endMs": 143100
+    },
+    {
+      "step": 37,
+      "text": "ゅ",
+      "sourceText": "ゅ",
+      "sourceStart": 23.2,
+      "sourceEnd": 23.28,
+      "startMs": 143100,
+      "endMs": 143180
+    },
+    {
+      "step": 37,
+      "text": "う",
+      "sourceText": "う",
+      "sourceStart": 23.28,
+      "sourceEnd": 23.36,
+      "startMs": 143180,
+      "endMs": 143260
+    },
+    {
+      "step": 37,
+      "text": "も",
+      "sourceText": "も",
+      "sourceStart": 23.36,
+      "sourceEnd": 23.52,
+      "startMs": 143260,
+      "endMs": 143420
+    },
+    {
+      "step": 37,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 23.52,
+      "sourceEnd": 23.68,
+      "startMs": 143420,
+      "endMs": 143580
+    },
+    {
+      "step": 37,
+      "text": "作",
+      "sourceText": "作",
+      "sourceStart": 23.68,
+      "sourceEnd": 23.84,
+      "startMs": 143580,
+      "endMs": 143740
+    },
+    {
+      "step": 37,
+      "text": "業",
+      "sourceText": "業",
+      "sourceStart": 23.84,
+      "sourceEnd": 24.0,
+      "startMs": 143740,
+      "endMs": 143900
+    },
+    {
+      "step": 37,
+      "text": "が",
+      "sourceText": "が",
+      "sourceStart": 24.0,
+      "sourceEnd": 24.16,
+      "startMs": 143900,
+      "endMs": 144060
+    },
+    {
+      "step": 37,
+      "text": "並",
+      "sourceText": "並",
+      "sourceStart": 24.16,
+      "sourceEnd": 24.4,
+      "startMs": 144060,
+      "endMs": 144300
+    },
+    {
+      "step": 37,
+      "text": "行",
+      "sourceText": "行",
+      "sourceStart": 24.4,
+      "sourceEnd": 24.56,
+      "startMs": 144300,
+      "endMs": 144460
+    },
+    {
+      "step": 37,
+      "text": "し",
+      "sourceText": "し",
+      "sourceStart": 24.56,
+      "sourceEnd": 24.68,
+      "startMs": 144460,
+      "endMs": 144580
+    },
+    {
+      "step": 37,
+      "text": "て",
+      "sourceText": "て",
+      "sourceStart": 24.68,
+      "sourceEnd": 24.8,
+      "startMs": 144580,
+      "endMs": 144700
+    },
+    {
+      "step": 37,
+      "text": "走",
+      "sourceText": "走",
+      "sourceStart": 24.8,
+      "sourceEnd": 24.96,
+      "startMs": 144700,
+      "endMs": 144860
+    },
+    {
+      "step": 37,
+      "text": "り",
+      "sourceText": "り",
+      "sourceStart": 24.96,
+      "sourceEnd": 25.12,
+      "startMs": 144860,
+      "endMs": 145020
+    },
+    {
+      "step": 37,
+      "text": "出",
+      "sourceText": "出",
+      "sourceStart": 25.12,
+      "sourceEnd": 25.24,
+      "startMs": 145020,
+      "endMs": 145140
+    },
+    {
+      "step": 37,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 25.24,
+      "sourceEnd": 25.36,
+      "startMs": 145140,
+      "endMs": 145260
+    },
+    {
+      "step": 37,
+      "text": "と",
+      "sourceText": "と",
+      "sourceStart": 25.36,
+      "sourceEnd": 25.76,
+      "startMs": 145260,
+      "endMs": 145660
+    },
+    {
+      "step": 37,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 25.76,
+      "sourceEnd": 25.84,
+      "startMs": 145660,
+      "endMs": 145740
+    },
+    {
+      "step": 37,
+      "text": "手",
+      "sourceText": "手",
+      "sourceStart": 25.84,
+      "sourceEnd": 26.0,
+      "startMs": 145740,
+      "endMs": 145900
+    },
+    {
+      "step": 37,
+      "text": "作",
+      "sourceText": "作",
+      "sourceStart": 26.0,
+      "sourceEnd": 26.16,
+      "startMs": 145900,
+      "endMs": 146060
+    },
+    {
+      "step": 37,
+      "text": "業",
+      "sourceText": "業",
+      "sourceStart": 26.16,
+      "sourceEnd": 26.32,
+      "startMs": 146060,
+      "endMs": 146220
+    },
+    {
+      "step": 37,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 26.32,
+      "sourceEnd": 26.56,
+      "startMs": 146220,
+      "endMs": 146460
+    },
+    {
+      "step": 37,
+      "text": "管",
+      "sourceText": "管",
+      "sourceStart": 26.56,
+      "sourceEnd": 26.68,
+      "startMs": 146460,
+      "endMs": 146580
+    },
+    {
+      "step": 37,
+      "text": "理",
+      "sourceText": "理",
+      "sourceStart": 26.68,
+      "sourceEnd": 26.8,
+      "startMs": 146580,
+      "endMs": 146700
+    },
+    {
+      "step": 37,
+      "text": "は",
+      "sourceText": "は",
+      "sourceStart": 26.8,
+      "sourceEnd": 26.96,
+      "startMs": 146700,
+      "endMs": 146860
+    },
+    {
+      "step": 37,
+      "text": "破",
+      "sourceText": "破",
+      "sourceStart": 26.96,
+      "sourceEnd": 27.04,
+      "startMs": 146860,
+      "endMs": 146940
+    },
+    {
+      "step": 37,
+      "text": "綻",
+      "sourceText": "綻",
+      "sourceStart": 27.04,
+      "sourceEnd": 27.28,
+      "startMs": 146940,
+      "endMs": 147180
+    },
+    {
+      "step": 37,
+      "text": "し",
+      "sourceText": "し",
+      "sourceStart": 27.28,
+      "sourceEnd": 27.387,
+      "startMs": 147180,
+      "endMs": 147287
+    },
+    {
+      "step": 37,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 27.387,
+      "sourceEnd": 27.493,
+      "startMs": 147287,
+      "endMs": 147393
+    },
+    {
+      "step": 37,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 27.493,
+      "sourceEnd": 27.6,
+      "startMs": 147393,
+      "endMs": 147500
+    },
+    {
+      "step": 37,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 27.6,
+      "sourceEnd": 28.48,
+      "startMs": 147500,
+      "endMs": 148380
+    },
+    {
+      "step": 38,
+      "text": "ソ",
+      "sourceText": "ソ",
+      "sourceStart": 28.48,
+      "sourceEnd": 28.587,
+      "startMs": 148380,
+      "endMs": 148487
+    },
+    {
+      "step": 38,
+      "text": "フ",
+      "sourceText": "フ",
+      "sourceStart": 28.587,
+      "sourceEnd": 28.693,
+      "startMs": 148487,
+      "endMs": 148593
+    },
+    {
+      "step": 38,
+      "text": "ト",
+      "sourceText": "ト",
+      "sourceStart": 28.693,
+      "sourceEnd": 28.8,
+      "startMs": 148593,
+      "endMs": 148700
+    },
+    {
+      "step": 38,
+      "text": "ウ",
+      "sourceText": "ウ",
+      "sourceStart": 28.8,
+      "sourceEnd": 28.88,
+      "startMs": 148700,
+      "endMs": 148780
+    },
+    {
+      "step": 38,
+      "text": "ェ",
+      "sourceText": "ェ",
+      "sourceStart": 28.88,
+      "sourceEnd": 28.96,
+      "startMs": 148780,
+      "endMs": 148860
+    },
+    {
+      "step": 38,
+      "text": "ア",
+      "sourceText": "ア",
+      "sourceStart": 28.96,
+      "sourceEnd": 29.12,
+      "startMs": 148860,
+      "endMs": 149020
+    },
+    {
+      "step": 38,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 29.12,
+      "sourceEnd": 29.2,
+      "startMs": 149020,
+      "endMs": 149100
+    },
+    {
+      "step": 38,
+      "text": "出",
+      "sourceText": "出",
+      "sourceStart": 29.2,
+      "sourceEnd": 29.32,
+      "startMs": 149100,
+      "endMs": 149220
+    },
+    {
+      "step": 38,
+      "text": "来",
+      "sourceText": "来",
+      "sourceStart": 29.32,
+      "sourceEnd": 29.44,
+      "startMs": 149220,
+      "endMs": 149340
+    },
+    {
+      "step": 38,
+      "text": "が",
+      "sourceText": "が",
+      "sourceStart": 29.44,
+      "sourceEnd": 29.76,
+      "startMs": 149340,
+      "endMs": 149660
+    },
+    {
+      "step": 38,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 29.76,
+      "sourceEnd": 29.92,
+      "startMs": 149660,
+      "endMs": 149820
+    },
+    {
+      "step": 38,
+      "text": "人",
+      "sourceText": "人",
+      "sourceStart": 29.92,
+      "sourceEnd": 30.12,
+      "startMs": 149820,
+      "endMs": 150020
+    },
+    {
+      "step": 38,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 30.12,
+      "sourceEnd": 30.32,
+      "startMs": 150020,
+      "endMs": 150220
+    },
+    {
+      "step": 38,
+      "text": "反",
+      "sourceText": "反",
+      "sourceStart": 30.32,
+      "sourceEnd": 30.52,
+      "startMs": 150220,
+      "endMs": 150420
+    },
+    {
+      "step": 38,
+      "text": "射",
+      "sourceText": "射",
+      "sourceStart": 30.52,
+      "sourceEnd": 30.72,
+      "startMs": 150420,
+      "endMs": 150620
+    },
+    {
+      "step": 38,
+      "text": "神",
+      "sourceText": "神",
+      "sourceStart": 30.72,
+      "sourceEnd": 30.8,
+      "startMs": 150620,
+      "endMs": 150700
+    },
+    {
+      "step": 38,
+      "text": "経",
+      "sourceText": "経",
+      "sourceStart": 30.8,
+      "sourceEnd": 30.96,
+      "startMs": 150700,
+      "endMs": 150860
+    },
+    {
+      "step": 38,
+      "text": "で",
+      "sourceText": "で",
+      "sourceStart": 30.96,
+      "sourceEnd": 31.12,
+      "startMs": 150860,
+      "endMs": 151020
+    },
+    {
+      "step": 38,
+      "text": "決",
+      "sourceText": "決",
+      "sourceStart": 31.12,
+      "sourceEnd": 31.2,
+      "startMs": 151020,
+      "endMs": 151100
+    },
+    {
+      "step": 38,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 31.2,
+      "sourceEnd": 31.307,
+      "startMs": 151100,
+      "endMs": 151207
+    },
+    {
+      "step": 38,
+      "text": "っ",
+      "sourceText": "っ",
+      "sourceStart": 31.307,
+      "sourceEnd": 31.413,
+      "startMs": 151207,
+      "endMs": 151313
+    },
+    {
+      "step": 38,
+      "text": "て",
+      "sourceText": "て",
+      "sourceStart": 31.413,
+      "sourceEnd": 31.52,
+      "startMs": 151313,
+      "endMs": 151420
+    },
+    {
+      "step": 38,
+      "text": "は",
+      "sourceText": "は",
+      "sourceStart": 31.52,
+      "sourceEnd": 31.68,
+      "startMs": 151420,
+      "endMs": 151580
+    },
+    {
+      "step": 38,
+      "text": "困",
+      "sourceText": "困",
+      "sourceStart": 31.68,
+      "sourceEnd": 31.84,
+      "startMs": 151580,
+      "endMs": 151740
+    },
+    {
+      "step": 38,
+      "text": "り",
+      "sourceText": "り",
+      "sourceStart": 31.84,
+      "sourceEnd": 31.947,
+      "startMs": 151740,
+      "endMs": 151847
+    },
+    {
+      "step": 38,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 31.947,
+      "sourceEnd": 32.053,
+      "startMs": 151847,
+      "endMs": 151953
+    },
+    {
+      "step": 38,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 32.053,
+      "sourceEnd": 32.16,
+      "startMs": 151953,
+      "endMs": 152060
+    },
+    {
+      "step": 38,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 32.16,
+      "sourceEnd": 32.96,
+      "startMs": 152060,
+      "endMs": 152860
+    },
+    {
+      "step": 39,
+      "text": "そ",
+      "sourceText": "そ",
+      "sourceStart": 32.96,
+      "sourceEnd": 33.173,
+      "startMs": 152860,
+      "endMs": 153073
+    },
+    {
+      "step": 39,
+      "text": "こ",
+      "sourceText": "こ",
+      "sourceStart": 33.173,
+      "sourceEnd": 33.387,
+      "startMs": 153073,
+      "endMs": 153287
+    },
+    {
+      "step": 39,
+      "text": "で",
+      "sourceText": "で",
+      "sourceStart": 33.387,
+      "sourceEnd": 33.6,
+      "startMs": 153287,
+      "endMs": 153500
+    },
+    {
+      "step": 39,
+      "text": "、",
+      "sourceText": "、",
+      "sourceStart": 33.6,
+      "sourceEnd": 33.8,
+      "startMs": 153500,
+      "endMs": 153700
+    },
+    {
+      "step": 39,
+      "text": "こ",
+      "sourceText": "こ",
+      "sourceStart": 33.8,
+      "sourceEnd": 33.9,
+      "startMs": 153700,
+      "endMs": 153800
+    },
+    {
+      "step": 39,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 33.9,
+      "sourceEnd": 34.0,
+      "startMs": 153800,
+      "endMs": 153900
+    },
+    {
+      "step": 39,
+      "text": "三",
+      "sourceText": "三",
+      "sourceStart": 34.0,
+      "sourceEnd": 34.16,
+      "startMs": 153900,
+      "endMs": 154060
+    },
+    {
+      "step": 39,
+      "text": "つ",
+      "sourceText": "つ",
+      "sourceStart": 34.16,
+      "sourceEnd": 34.32,
+      "startMs": 154060,
+      "endMs": 154220
+    },
+    {
+      "step": 39,
+      "text": "の",
+      "sourceText": "の",
+      "sourceStart": 34.32,
+      "sourceEnd": 34.48,
+      "startMs": 154220,
+      "endMs": 154380
+    },
+    {
+      "step": 39,
+      "text": "習",
+      "sourceText": "習",
+      "sourceStart": 34.48,
+      "sourceEnd": 34.72,
+      "startMs": 154380,
+      "endMs": 154620
+    },
+    {
+      "step": 39,
+      "text": "慣",
+      "sourceText": "慣",
+      "sourceStart": 34.72,
+      "sourceEnd": 34.96,
+      "startMs": 154620,
+      "endMs": 154860
+    },
+    {
+      "step": 39,
+      "text": "を",
+      "sourceText": "を",
+      "sourceStart": 34.96,
+      "sourceEnd": 35.04,
+      "startMs": 154860,
+      "endMs": 154940
+    },
+    {
+      "step": 39,
+      "text": "仕",
+      "sourceText": "仕",
+      "sourceStart": 35.04,
+      "sourceEnd": 35.12,
+      "startMs": 154940,
+      "endMs": 155020
+    },
+    {
+      "step": 39,
+      "text": "組",
+      "sourceText": "組",
+      "sourceStart": 35.12,
+      "sourceEnd": 35.2,
+      "startMs": 155020,
+      "endMs": 155100
+    },
+    {
+      "step": 39,
+      "text": "み",
+      "sourceText": "み",
+      "sourceStart": 35.2,
+      "sourceEnd": 35.36,
+      "startMs": 155100,
+      "endMs": 155260
+    },
+    {
+      "step": 39,
+      "text": "に",
+      "sourceText": "に",
+      "sourceStart": 35.36,
+      "sourceEnd": 35.44,
+      "startMs": 155260,
+      "endMs": 155340
+    },
+    {
+      "step": 39,
+      "text": "し",
+      "sourceText": "し",
+      "sourceStart": 35.44,
+      "sourceEnd": 35.72,
+      "startMs": 155340,
+      "endMs": 155620
+    },
+    {
+      "step": 39,
+      "text": "ま",
+      "sourceText": "ま",
+      "sourceStart": 35.72,
+      "sourceEnd": 36.0,
+      "startMs": 155620,
+      "endMs": 155900
+    },
+    {
+      "step": 39,
+      "text": "し",
+      "sourceText": "し",
+      "sourceStart": 36.0,
+      "sourceEnd": 36.28,
+      "startMs": 155900,
+      "endMs": 156180
+    },
+    {
+      "step": 39,
+      "text": "た",
+      "sourceText": "た",
+      "sourceStart": 36.28,
+      "sourceEnd": 36.56,
+      "startMs": 156180,
+      "endMs": 156460
+    },
+    {
+      "step": 39,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 36.56,
+      "sourceEnd": 36.64,
+      "startMs": 156460,
+      "endMs": 156540
+    },
+    {
+      "step": 39,
+      "text": "ヴ",
+      "sourceText": "ヴ",
+      "sourceStart": 36.64,
+      "sourceEnd": 36.72,
+      "startMs": 156540,
+      "endMs": 156620
+    },
+    {
+      "step": 39,
+      "text": "ェ",
+      "sourceText": "ェ",
+      "sourceStart": 36.72,
+      "sourceEnd": 36.8,
+      "startMs": 156620,
+      "endMs": 156700
+    },
+    {
+      "step": 39,
+      "text": "ル",
+      "sourceText": "る",
+      "sourceStart": 36.8,
+      "sourceEnd": 36.96,
+      "startMs": 156700,
+      "endMs": 156860
+    },
+    {
+      "step": 39,
+      "text": "ク",
+      "sourceText": "く",
+      "sourceStart": 36.96,
+      "sourceEnd": 37.04,
+      "startMs": 156860,
+      "endMs": 156940
+    },
+    {
+      "step": 39,
+      "text": "シ",
+      "sourceText": "し",
+      "sourceStart": 37.04,
+      "sourceEnd": 37.12,
+      "startMs": 156940,
+      "endMs": 157020
+    },
+    {
+      "step": 39,
+      "text": "ャ",
+      "sourceText": "ゃ",
+      "sourceStart": 37.12,
+      "sourceEnd": 37.2,
+      "startMs": 157020,
+      "endMs": 157100
+    },
+    {
+      "step": 39,
+      "text": "フ",
+      "sourceText": "ふ",
+      "sourceStart": 37.2,
+      "sourceEnd": 37.28,
+      "startMs": 157100,
+      "endMs": 157180
+    },
+    {
+      "step": 39,
+      "text": "ト",
+      "sourceText": "と",
+      "sourceStart": 37.28,
+      "sourceEnd": 37.36,
+      "startMs": 157180,
+      "endMs": 157260
+    },
+    {
+      "step": 39,
+      "text": "で",
+      "sourceText": "で",
+      "sourceStart": 37.36,
+      "sourceEnd": 37.52,
+      "startMs": 157260,
+      "endMs": 157420
+    },
+    {
+      "step": 39,
+      "text": "す",
+      "sourceText": "す",
+      "sourceStart": 37.52,
+      "sourceEnd": 37.68,
+      "startMs": 157420,
+      "endMs": 157580
+    },
+    {
+      "step": 39,
+      "text": "。",
+      "sourceText": "。",
+      "sourceStart": 37.68,
+      "sourceEnd": 37.92,
+      "startMs": 157580,
+      "endMs": 157740
+    }
+  ],
+  "steps": [
+    {
+      "step": 34,
+      "localStep": 0,
+      "chapter": "2-1",
+      "startFrame": 3592,
+      "sourceCharStart": 0,
+      "sourceCharEnd": 44,
+      "sourceApiStartMs": 0,
+      "sourceOnsetMs": 65,
+      "sourceEndMs": 7980,
+      "speechStartMs": 119965,
+      "speechEndMs": 127880,
+      "nominalHoldMs": 6800,
+      "visualSettleMs": 2600,
+      "motionRate": 1.0,
+      "ja": "コンテキストを圧縮する。ルールはファイルに残す。仕事に合うモデルを選ぶ。簡単そうですね。",
+      "spokenJa": "コンテキストを圧縮する。ルールはファイルに残す。仕事に合うモデルを選ぶ。簡単そうですね。",
+      "en": "Compact the context. Save the rules to disk. Match the model to the job. Simple enough.",
+      "ko": "컨텍스트는 압축하고, 지침은 파일에 남기고, 일에 맞는 모델을 고릅니다. 간단하죠.",
+      "endFrame": 3847,
+      "frameCount": 255,
+      "videoHoldMs": 8500.0
+    },
+    {
+      "step": 35,
+      "localStep": 1,
+      "chapter": "2-1",
+      "startFrame": 3847,
+      "sourceCharStart": 44,
+      "sourceCharEnd": 79,
+      "sourceApiStartMs": 8800,
+      "sourceOnsetMs": 8605,
+      "sourceEndMs": 14245,
+      "speechStartMs": 128505,
+      "speechEndMs": 134145,
+      "nominalHoldMs": 7600,
+      "visualSettleMs": 7600,
+      "motionRate": 1.204688,
+      "ja": "作業が一つや二つなら、圧縮も、メモも、モデル選びも、手作業で済みます。",
+      "spokenJa": "作業が一つや二つなら、圧縮も、メモも、モデル選びも、手作業で済みます。",
+      "en": "With one or two tasks, compacting, taking notes, and picking models by hand is simple.",
+      "ko": "일이 한두 개라면 직접 압축하고 메모하고 모델을 고르기도 쉽죠.",
+      "endFrame": 4040,
+      "frameCount": 193,
+      "videoHoldMs": 6433.333
+    },
+    {
+      "step": 36,
+      "localStep": 2,
+      "chapter": "2-1",
+      "startFrame": 4040,
+      "sourceCharStart": 79,
+      "sourceCharEnd": 122,
+      "sourceApiStartMs": 15120,
+      "sourceOnsetMs": 14960,
+      "sourceEndMs": 21460,
+      "speechStartMs": 134860,
+      "speechEndMs": 141360,
+      "nominalHoldMs": 7200,
+      "visualSettleMs": 7200,
+      "motionRate": 1.034434,
+      "ja": "作業が積み重なると、すべてのルールと文脈を正しく保つだけでも、たちまち重荷になります。",
+      "spokenJa": "作業が積み重なると、すべてのルールと文脈を正しく保つだけでも、たちまち重荷になります。",
+      "en": "As the work piles up, keeping every rule and context straight quickly gets heavy.",
+      "ko": "일이 쌓이면 지침과 맥락을 빠짐없이 챙기는 것만도 금세 버거워집니다.",
+      "endFrame": 4253,
+      "frameCount": 213,
+      "videoHoldMs": 7100.0
+    },
+    {
+      "step": 37,
+      "localStep": 3,
+      "chapter": "2-1",
+      "startFrame": 4253,
+      "sourceCharStart": 122,
+      "sourceCharEnd": 159,
+      "sourceApiStartMs": 22240,
+      "sourceOnsetMs": 22130,
+      "sourceEndMs": 27580,
+      "speechStartMs": 142030,
+      "speechEndMs": 147480,
+      "nominalHoldMs": 8400,
+      "visualSettleMs": 8400,
+      "motionRate": 1.343685,
+      "ja": "そして、何十もの作業が並行して走り出すと、手作業の管理は破綻します。",
+      "spokenJa": "そして、なんじゅうもの作業が並行して走り出すと、手作業の管理は破綻します。",
+      "en": "And when dozens of tasks run in parallel, managing all of this by hand breaks down.",
+      "ko": "수십 가지 일을 동시에 진행하면 더는 이 모든 걸 손으로 챙길 수 없죠.",
+      "endFrame": 4444,
+      "frameCount": 191,
+      "videoHoldMs": 6366.667
+    },
+    {
+      "step": 38,
+      "localStep": 4,
+      "chapter": "2-1",
+      "startFrame": 4444,
+      "sourceCharStart": 159,
+      "sourceCharEnd": 187,
+      "sourceApiStartMs": 28480,
+      "sourceOnsetMs": 28330,
+      "sourceEndMs": 32145,
+      "speechStartMs": 148230,
+      "speechEndMs": 152045,
+      "nominalHoldMs": 6400,
+      "visualSettleMs": 2600,
+      "motionRate": 1.0,
+      "ja": "ソフトウェアの出来が、人の反射神経で決まっては困ります。",
+      "spokenJa": "ソフトウェアの出来が、人の反射神経で決まっては困ります。",
+      "en": "Good engineering really shouldn’t depend on how quick your reflexes are.",
+      "ko": "좋은 소프트웨어를 만드는 일이 사람의 순발력에 달려 있어선 곤란하죠.",
+      "endFrame": 4577,
+      "frameCount": 133,
+      "videoHoldMs": 4433.333
+    },
+    {
+      "step": 39,
+      "localStep": 5,
+      "chapter": "2-1",
+      "startFrame": 4577,
+      "sourceCharStart": 187,
+      "sourceCharEnd": 219,
+      "sourceApiStartMs": 32960,
+      "sourceOnsetMs": 32835,
+      "sourceEndMs": 37630,
+      "speechStartMs": 152735,
+      "speechEndMs": 157530,
+      "nominalHoldMs": 7000,
+      "visualSettleMs": 3200,
+      "motionRate": 1.0,
+      "ja": "そこで、この三つの習慣を仕組みにしました。Werkschaftです。",
+      "spokenJa": "そこで、この三つの習慣を仕組みにしました。ヴェルクシャフトです。",
+      "en": "So we built those three habits into the system. Meet Werkschaft.",
+      "ko": "그래서 세 가지 습관을 아예 시스템에 담았습니다. Werkschaft입니다.",
+      "endFrame": 4746,
+      "frameCount": 169,
+      "videoHoldMs": 5633.333
+    }
+  ]
+}

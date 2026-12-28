@@ -148,7 +148,8 @@ func TestSceneryPlaceHTTPStuckReaders(t *testing.T) {
 	}()
 	wstestutil.WaitSignal(t, "the places to close", closed)
 	all.Wait()
-	if _, err := h.disk.dir.Stat(); !errors.Is(err, os.ErrClosed) {
+	// Close, not Stat: Windows Stat does not report os.ErrClosed.
+	if err := h.disk.dir.Close(); !errors.Is(err, os.ErrClosed) {
 		t.Errorf("the cache is still open (%v)", err)
 	}
 	h.get(target, 503)
@@ -194,7 +195,7 @@ func TestSceneryPlaceHTTPLifecycle(t *testing.T) {
 	}
 	closed := func(name string, m *placeManager) {
 		t.Helper()
-		if _, err := m.disk.dir.Stat(); !errors.Is(err, os.ErrClosed) {
+		if err := m.disk.dir.Close(); !errors.Is(err, os.ErrClosed) {
 			t.Errorf("%s left the cache open (%v)", name, err)
 		}
 	}

@@ -526,7 +526,14 @@ func TestPiRPCEffortRunnerSilentRevokedDuringRestore(t *testing.T) {
 	// it land: the attempt must not learn, change effort, or re-send.
 	f.c.silent.revoked.Store(true)
 	f.answerHeldRestore()
-	f.result(TurnFailed, "", errText)
+	// The revoked loop ends before or after it takes the restore result, so
+	// either the attempt's own failure or the loop's stop settles the receipt.
+	r, _ := wstestutil.WaitSignalOr(t, "private router receipt", nil, f.receipt)
+	failed := r.Status == TurnFailed && r.Error == errText
+	stopped := r.Status == TurnInterrupted && r.Error == "router worker stopped"
+	if !failed && !stopped {
+		t.Fatalf("revoked receipt = %+v, want the attempt's failure or the router stop", r)
+	}
 	if f.prompts.Load() != 1 || len(f.thinkingRequests()) != 0 {
 		t.Fatalf("revoked silent attempt proceeded: prompts=%d thinking=%v", f.prompts.Load(), f.thinkingRequests())
 	}

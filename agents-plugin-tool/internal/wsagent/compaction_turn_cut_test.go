@@ -563,8 +563,7 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 		}
 		return nil
 	}
-	fleet.start(h)
-	installWerkFixtureSummary(t, h.runner)
+	fleet.start(h, func(r *Runner) { installWerkFixtureSummary(t, r) })
 	id := spawnWerk(t, h, "read-only")
 	wstestutil.WaitSignal(t, "durable turn started", started)
 	first := werkRecord(t, h, id)

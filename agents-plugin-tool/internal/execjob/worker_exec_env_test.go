@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -95,7 +96,11 @@ func TestWorkerExecOverlayEnv(t *testing.T) {
 	})
 	t.Run("lead", func(t *testing.T) {
 		got := environMap(OverlayEnv([]string{"KEEP=1", "OVER=old"}, map[string]string{"OVER": "new"}))
-		if !maps.Equal(got, map[string]string{"KEEP": "1", "OVER": "new"}) {
+		want := map[string]string{"KEEP": "1", "OVER": "new"}
+		if runtime.GOOS == "windows" {
+			want["PYTHONUTF8"], want["PYTHONIOENCODING"] = "1", "utf-8"
+		}
+		if !maps.Equal(got, want) {
 			t.Error("a lead's exec environment changed")
 		}
 	})

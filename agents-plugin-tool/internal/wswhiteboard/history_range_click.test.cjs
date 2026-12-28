@@ -13,9 +13,14 @@ const region = fs.readFileSync(path.join(wb, 'stream_lazy_target_test.go'), 'utf
 const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
-  .replace('window.wbHistory = {', `window.rangeTest = {tracked:function(){return activeWatches.size;},seeks:function(){return seeks.size;},protected:seekProtected,progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
+  .replace('window.wbHistory = {', `window.rangeTest = {tracked:function(){return activeWatches.size;},seeks:function(){return seeks.size;},protected:seekProtected,progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}, expand:expandFold, spacer:makeSpacer, unroll:restoreTokens, evicted:evictedEntries, cachedRow:function(token){return rowHTML.get(token);}, slots:function(){return [foldRunning,foldQueue.size];}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
+// One fixture row fills the window in single-page scheduler and hold cases.
+const baseRect=E.prototype.getBoundingClientRect;
+E.prototype.getBoundingClientRect=function(){
+  return this.matches('.timeline-row')?{top:0,bottom:1000,height:1000}:baseRect.call(this);
+};
 var ranges=[];
 window.wbHistoryRange=function(query){return new Promise((resolve,reject)=>ranges.push({query:query,resolve:resolve,reject:reject}));};
 var keep=window.historyKit.keep;window.historyKit.keep=function(){var k=keep.apply(this,arguments);k.visible=function(){return false;};return k;};
@@ -179,6 +184,31 @@ function growingAnchor(h){var a=h.querySelector('[data-row="e10"]');
   a.getBoundingClientRect=function(){rec('read','rect');return {top:50+(h.querySelector('[id="e2"]')?30:0),bottom:70,height:20};};return a;}
 `;
 
+test('a click counts only post-insert growth across merged folds on an already full card', () => {
+  runCase('visible-growth', `(async function(){` + phasePrelude + `
+  const [h,g]=setup(0,201,200);await drain();
+  const reads=[],rect=E.prototype.getBoundingClientRect;
+  E.prototype.getBoundingClientRect=function(){
+    if(!this.matches('.timeline-row')||this.getAttribute('data-row')==='e201')return rect.call(this);
+    reads.push([this.getAttribute('data-row'),this.isConnected,lp.phase()]);
+    const height=this.querySelector('details')?35:965;
+    return {top:0,bottom:height,height};
+  };
+  const binding=h._wbRangeSettled;
+  api.load(h,g,'up');
+  // Raw seams include hidden entries. The second page adds no visible
+  // height when it merges into the first page's summary.
+  ranges[0].resolve(answer(fold(161,200),151,200,150));await drain();
+  ranges[1].resolve(answer(fold(111,150),101,150,100));await drain();
+  ranges[2].resolve(answer(row(100),51,100,50));await drain();
+  check('stop at 35 + 965',ranges.map(r=>r.query),[201,151,101].map(n=>'name=a&before='+n+'&limit=50&stubs=1'));
+  check('merged once',h.querySelectorAll('details').map(f=>f.querySelectorAll('.wb-entry').length),[80]);
+  check('measured connected rows only',reads.every(r=>r[1]),true);
+  check('post-insertion height reads',reads.filter(r=>r[2]==='post-write-read').map(r=>r[0]),['e161','e111','e100','e111']);
+  check('click leaves automatic latch alone',[h._wbRangeSettled,api.busy(g),g.getAttribute('data-before')],[binding,false,'51']);
+  done();`);
+});
+
 test('a growing mounted page settles keep, pin and row hold through scheduler phases', () => {
   runCase('phased-settle', `(async function(){` + phasePrelude + `
   var [h,g]=setup(0,10,9);await drain();
@@ -330,7 +360,11 @@ E.prototype.querySelector=function(s){
   if(s===':scope > .tophead')return this.children.find(c=>c.matches('.tophead'))||null;
   return query.call(this,s);
 };
-E.prototype.getBoundingClientRect=function(){return {top:0,bottom:24,height:24};};
+// The served tail stays short. Each fetched plain row covers a window.
+E.prototype.getBoundingClientRect=function(){
+  const height=this.matches('.timeline-row') && this.getAttribute('data-row')!=='e10' && !this.querySelector('details')?1000:24;
+  return {top:0,bottom:height,height};
+};
 const loading=[],setAttr=E.prototype.setAttribute;
 E.prototype.setAttribute=function(k,v){
   if(k==='data-loading'&&this.matches('.history-gap,.wb-history'))loading.push(this.className);
@@ -361,7 +395,7 @@ window.fetch=(url,opt)=>new Promise(resolve=>ranges.push({
 require('node:vm').runInNewContext(readAssetSource('wsdashboard','dashboard-board.js'),
   {window,rid,fetch:window.fetch,region:()=>null});
 function reads(){return ranges.map(r=>r.rev+' '+r.get);}
-function before(n,rev='v1'){return rev+' GET /s/livesession/topic?name=a&before='+n+'&limit=50';}
+function before(n,rev='v1'){return rev+' GET /s/livesession/topic?name=a&before='+n+'&limit=50&stubs=1';}
 function section(rev){
   const html='<section class="topic" data-topic="a" data-th="'+rev+'"><div class="tophead"></div>'+
     '<div class="topic-stream"><div class="wb-history" data-history="a"><div class="history-live">'+
@@ -503,18 +537,21 @@ test('a live gap merges adjacent admitted folds but a restored fold stays split 
     ranges[0].resolve(answer(fold(8,9),8,9,7));await settle();
     must('gap admits the first fold',[bounds(host()),foldsOf()],
       [[[0,8,7]],[['e8','2','c8','c9','system:e8','e8','',2]]]);
-    older(host());await settle();
-    must('next page uses the narrowed cursor',reads(),[before(10),before(8)]);
+    must('automatic continuation uses the narrowed cursor',reads(),[before(10),before(8)]);
     ranges[1].resolve(answer(fold(6,7),6,7,5));await settle();
     must('same live gap merges adjacent admitted folds',foldsOf(),
       [['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+    must('third page pending',reads(),[before(10),before(8),before(6)]);
     collapse();
+    ranges[2].resolve(answer(fold(4,5),4,5,3));await settle();
     const restored=await hydrate();
     must('restored fold and gap cursors',[bounds(restored),foldsOf(),reads()],
-      [[[0,6,5]],[['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]],[before(10),before(8)]]);
+      [[[0,6,5]],[['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]],[before(10),before(8),before(6)]]);
     older(restored);await settle();
-    must('explicit page after restore',reads(),[before(10),before(8),before(6)]);
-    ranges[2].resolve(answer(fold(4,5),4,5,3));await settle();
+    must('explicit page after restore',reads(),[before(10),before(8),before(6),before(6)]);
+    ranges[3].resolve(answer(fold(4,5),4,5,3));await settle();
+    must('click continues past the short fold',reads().at(-1),before(4));
+    ranges[4].resolve(null);await settle();
     must('restored fold stays split at the seam',foldsOf(),
       [['e4','2','c4','c5','system:e4','e4','',2],
        ['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
@@ -642,7 +679,7 @@ for(const mode of ['explicit','queued click','stale board']){
       ranges[0].resolve(response);await settle();
       must('old flight released',flightState(h,g),[false,false,false,false]);
       must('old answer discarded',[entryIds(h).includes('e9'),entryIds(live)],[false,queued?['e1','e10']:['e10']]);
-      const next=queued?'v1 GET /s/livesession/topic?name=a&after=1&limit=50':before(10);
+      const next=queued?'v1 GET /s/livesession/topic?name=a&after=1&limit=50&stubs=1':before(10);
       must('only last user direction on same board',reads(),stale?[before(10)]:[before(10),next]);
       if(!stale){
         const n=queued?2:8;
@@ -697,7 +734,7 @@ for(const panel of [true,false]) test('off-tail private '+(panel?'panel note':'a
     await reply(0,answer(panel?panelRow(70,'p1',false):itemRow(70,42),70,70,69));
     await pending;
     must('one lookup',lookups.length,1);
-    must('bounded cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+    must('bounded cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50&stubs=1']);
     must('visibleAfter',bounds(h),[[0,70,69],[70,100,29]]);
     must('focus',focused,[panel?'p1':'item-42']);
     must('released',[holds.size,api.seeks(),notices],[0,0,[]]);
@@ -759,7 +796,7 @@ for(const kind of ['board-item','board-answer']){
       var pending=pick({kind:'`+kind+`',id:'42',entry:'e70',settled:true,visibleAfter:30});
       await reply(0,answer(itemRow(70,42),70,70,69));
       must('transition target',(await pending).id,'item-42');
-      must('transition cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50']);
+      must('transition cursor',ranges.map(r=>r.query),['name=a&before=71&limit=50&stubs=1']);
       must('land once',jumps,['item-42']);
       must('exclusive gaps',bounds(h),[[0,70,69],[70,100,29]]);
     `);
@@ -826,7 +863,7 @@ for(const kind of ['board-entry','board-panel']){
       await reply(1,{topic:'a',entry:'e70',body_html:'<strong>historical exact version</strong>',incarnation:''});
       var node=await pending;
       must('identity',node.id,'`+(kind==='board-panel'?'p1':'e70')+`');
-      must('exact reads',ranges.map(r=>r.query),['name=a&before=71&limit=50','name=a&entry=e70']);
+      must('exact reads',ranges.map(r=>r.query),['name=a&before=71&limit=50&stubs=1','name=a&entry=e70']);
       must('body installed',!!h.querySelector('[id="e70"] .entry-body[data-lazy]'),false);
       must('exact body content',h.querySelector('[id="e70"] .entry-body').textContent,'historical exact version');
       must('other version unchanged',h.querySelector('[id="e100"] .entry-body').textContent,'version 100');
@@ -847,7 +884,7 @@ test('palette mid-gap seek pages both sides with every exact row once',()=>{
     await reply(1,answer(lrows(1,3),1,3,0));await idle(sides[0]);
     var newer=api.page(h,sides[1],false,50,null,true);
     await reply(2,answer(lrows(6,9),6,9,0));await idle(sides[1]);
-    must('exclusive page cursors',ranges.slice(1).map(r=>r.query),['name=a&before=4&limit=50','name=a&after=5&limit=50']);
+    must('exclusive page cursors',ranges.slice(1).map(r=>r.query),['name=a&before=4&limit=50&stubs=1','name=a&after=5&limit=50&stubs=1']);
     must('exact rows',entryIds(h),Array.from({length:10},(_,i)=>'e'+(i+1)));
     must('no empty gaps',bounds(h),[]);
   `);
@@ -911,3 +948,464 @@ for(const outcome of ['success','failure','abort']){
     `);
   });
 }
+
+// Fold stubs: the served bar without members (page-fold.tmpl node-fold), its
+// eager twin, and the bounded expansion answer. IDs are sparse on purpose:
+// cursors are board-wide, so no count may come from a sequence distance.
+const stubPrelude = palettePrelude + `
+const BASE=Date.UTC(2026,11,28,4,0,33,357), MINUTE=60000, OFFSET=540;
+window.wsT=(key,n)=>n===undefined?key:key+' '+n;
+window.historyKit.seen=()=>({visible:true});
+E.prototype.replaceWith=function(node){this.parent.insertBefore(node,this);this.remove();};
+function stampOf(n){return new Date(BASE+(n+OFFSET)*MINUTE).toISOString().slice(0,16).replace('T',' ');}
+function clockOf(n){return stampOf(n).slice(11);}
+function isLog(n,o){return (o.logs||[]).includes(n);}
+function itemsOf(n,o){return (o.items||{})[n]||[];}
+function routeOf(n,o){const items=itemsOf(n,o);return (BASE+n*MINUTE)+'@'+OFFSET+(isLog(n,o)?'l':'')+(items.length?':'+items.join(','):'');}
+function routesOf(ids,o){return ids.map(n=>routeOf(n,o||{})).join(' ');}
+function eids(ids){return ids.map(n=>'e'+n);}
+// The members of a fold, CreatedRows siblings behind their durable entry.
+function members(ids,o){o=o||{};return ids.map(n=>
+  '<article class="wb-entry '+(isLog(n,o)?'agent':'system')+'" data-entry="e'+n+'" id="e'+n+'"><time class="entry-at" data-at="'+(BASE+n*MINUTE)+'" data-stamp="'+stampOf(n)+'"></time>'+
+  (isLog(n,o)?'<div class="entry-text">log '+n+'</div>':'')+'</article>'+
+  itemsOf(n,o).map(i=>'<article class="wb-entry system timeline-ask" data-entry="ask:'+i+'" id="item-'+i+'"></article>').join('')).join('');}
+function bar(ids,o,stub){
+  o=o||{};
+  const a=ids[0],z=ids.at(-1),logs=ids.filter(n=>isLog(n,o)),from=clockOf(a),to=clockOf(z),preview=logs.length?'log '+logs.at(-1):'';
+  return '<div class="timeline-row" data-row="e'+a+'" data-count="'+ids.length+'" data-from="'+from+'" data-to="'+to+'">'+(o.owner?'<div class="owner-input"></div>':'')+
+    '<details class="system-run wb-lfold'+(o.show?' wb-show-sys':'')+'" data-key="system:e'+a+'" data-history-anchor="e'+a+'"'+
+    (stub?' data-stub="1" data-first="e'+a+'" data-last="e'+z+'" data-count="'+ids.length+'" data-log-count="'+logs.length+'" data-from="'+from+'" data-to="'+to+'" data-preview="'+preview+
+      '" data-items="'+ids.flatMap(n=>itemsOf(n,o)).map(i=>'item-'+i).join(' ')+'" data-entries="'+eids(ids).join(' ')+'" data-routes="'+routesOf(ids,o)+'"':'')+(o.open?' open':'')+'>'+
+    '<summary aria-expanded="false"><span class="wb-fbar"><span class="lbl">'+ids.length+'<span class="wb-range-at"></span></span><span class="wb-fl2"><span class="wb-fpv">'+preview+'</span></span></span></summary>'+
+    (logs.length&&logs.length<ids.length?'<div class="wb-ftools"><button type="button" class="wb-fsys" aria-expanded="false">js.wb.fold.system '+(ids.length-logs.length)+'</button></div>':'')+
+    (stub?'':members(ids,o))+'</details></div>';
+}
+function stub(ids,o){return bar(ids,o,true);}
+function eager(ids,o){return bar(ids,o,false);}
+function spread(first,count,step){return Array.from({length:count},(_,i)=>first+i*step);}
+function expansion(ids,o){return {...answer(members(ids,o),ids[0],ids.at(-1),0),fold:{first:'e'+ids[0],last:'e'+ids.at(-1)}};}
+function foldQuery(a,z){return 'name=a&fold=e'+a+'&through=e'+z+'&before='+(z+1)+'&limit=200';}
+function pageQuery(n,limit){return 'name=a&before='+n+'&limit='+(limit||50)+'&stubs=1';}
+function asked(from){return ranges.slice(from||0).map(r=>r.query);}
+function folds(h){return h.querySelectorAll('.history-live details.wb-lfold');}
+function foldRows(h){return h.querySelectorAll('.history-live > .timeline-row').filter(r=>r.querySelector('details.wb-lfold'));}
+function mounted(node){return node.querySelectorAll('.wb-entry').map(n=>n.getAttribute('data-entry'));}
+function toggled(f){document.on.toggle.forEach(fn=>fn({target:f}));}
+function disclose(f,open){f.open=open!==false;toggled(f);}
+function loadingOf(f){return [api.busy(f),f.hasAttribute('data-loading'),!!f.querySelector('.wb-fold-status')];}
+function attrs(f,names){return names.map(k=>f.getAttribute('data-'+k));}
+async function send(i,res){await reply(i,res);await drain();}
+async function mount(rows){root=templates(parse(full('a',rows)));window.wbHistory.init(root);await drain();ranges=[];return root.querySelector('.wb-history');}
+async function page(h,g,html,first,last,remaining,down){
+  const i=ranges.length;
+  must('page starts',api.page(h,g,!down,50),true);
+  ranges[i].resolve(answer(html,first,last,remaining));
+  await idle(g);await drain();
+}
+`;
+function stubCase(name, body) { runCase(name, '(async function(){' + stubPrelude + body + '\nnoFull();must("no warnings",warnings,[]);done();'); }
+
+test('sparse stub seams merge metadata only and expand each server span on its own', () => {
+  stubCase('stub-seam', `
+  const older={logs:[35],items:{31:[3]}},newer={logs:[64],items:{70:[7,8]}},both={logs:[35,64],items:{31:[3],70:[7,8]}},ids=[31,35,58,61,64,70];
+  let [h,g]=setup(0,100,40);await drain();
+  await page(h,g,stub([61,64,70],newer),61,99,60);
+  must('members leave the gap, not the sequence distance',bounds(h),[[0,61,37]]);
+  await page(h,g,stub([31,35,58],older),31,60,30);
+  must('gap after the merge',bounds(h),[[0,31,34]]);
+  const rows=foldRows(h),f=folds(h)[0];
+  must('one bar without members',[rows.length,mounted(f)],[1,[]]);
+  must('row metadata',attrs(rows[0],['row','count','from','to']),['e31','6',clockOf(31),clockOf(70)]);
+  must('fold metadata',attrs(f,['key','history-anchor','stub','first','last','count','log-count','from','to','preview','items']),
+    ['system:e31','e31','1','e31','e70','6','2',clockOf(31),clockOf(70),'log 64','item-3 item-7 item-8']);
+  must('exact sparse members and routes',attrs(f,['entries','routes','segments']),[eids(ids).join(' '),routesOf(ids,both),'e31:e58 e61:e70']);
+  must('summary',[f.querySelector('.lbl').textContent,f.querySelector('.wb-fpv').textContent,f.querySelector('.wb-fsys').textContent],
+    ['js.wb.fold.count 6'+clockOf(31)+'–'+clockOf(70),'log 64','js.wb.fold.system 4']);
+  const at=f.querySelector('.wb-range-at');
+  must('range hover',[at.getAttribute('data-from-at'),at.getAttribute('data-to-at'),at.title],[String(BASE+31*MINUTE),String(BASE+70*MINUTE),stampOf(31)+' – '+clockOf(70)]);
+  disclose(f);
+  must('only the older span first',asked(2),[foldQuery(31,58)]);
+  must('loading is visible and labelled',[loadingOf(f),f.querySelector('.wb-fold-status').getAttribute('role')],[[true,true,true],'status']);
+  await send(2,expansion([31,35,58],older));
+  must('then the newer span',asked(3),[foldQuery(61,70)]);
+  must('older members in place',mounted(f),['e31','ask:3','e35','e58']);
+  await send(3,expansion([61,64,70],newer));
+  must('every member once and in order',mounted(f),['e31','ask:3','e35','e58','e61','e64','e70','ask:7','ask:8']);
+  must('settled',[loadingOf(f),f.open,asked().length,attrs(rows[0],['count'])],[[false,false,false],true,4,['6']]);
+  disclose(f,false);disclose(f);await drain();
+  must('a mounted fold never asks again',asked().length,4);
+  `);
+});
+
+test('a page merging into an open stub below keeps its node and fetches only the new span', () => {
+  stubCase('stub-seam-down', `
+  root=templates(parse(full('a',row(1)+lgap(1,100,40)+row(100))));window.wbHistory.init(root);
+  const h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;await drain();ranges=[];
+  await page(h,g,stub([2,9]),2,20,60,true);
+  const f=folds(h)[0];
+  disclose(f);await send(1,expansion([2,9]));
+  await page(h,g,stub([30,41]),21,45,30,true);
+  must('older node survives open',[folds(h).length,folds(h)[0]===f,f.open],[1,true,true]);
+  must('separate spans',attrs(f,['key','entries','segments']),['system:e2','e2 e9 e30 e41','e2:e9 e30:e41']);
+  must('gap keeps member units',bounds(h),[[45,100,36]]);
+  must('only the new span is asked',asked(3),[foldQuery(30,41)]);
+  await send(3,expansion([30,41]));
+  must('new members follow the mounted ones',mounted(f),['e2','e9','e30','e41']);
+  `);
+});
+
+test('stub and eager members merge in both orders and only the stub span is fetched', () => {
+  for (const order of ['eager older', 'stub older']) stubCase('mixed-' + order, `
+  const older={logs:[35],items:{31:[3]}},newer={logs:[64],items:{70:[7]}},ids=[31,35,61,64,70],stubOlder=${order === 'stub older'};
+  const [h,g]=setup(0,100,40);await drain();
+  await page(h,g,(stubOlder?eager:stub)([61,64,70],newer),61,99,60);
+  const kept=mounted(h).length;
+  await page(h,g,(stubOlder?stub:eager)([31,35],older),31,60,30);
+  const f=folds(h)[0],eagerIds=stubOlder?['e61','e64','e70','ask:7']:['e31','ask:3','e35'];
+  must('one mixed fold keeps the eager members mounted',[folds(h).length,mounted(f)],[1,eagerIds]);
+  must('all five are routed, asks are not members',attrs(f,['count','log-count','entries','items','preview']),['5','2',eids(ids).join(' '),'item-3 item-7','log 64']);
+  must('eager routes equal the server tokens',f.getAttribute('data-routes'),routesOf(ids,{logs:[35,64],items:{31:[3],70:[7]}}));
+  must('only the stub part has a span',f.getAttribute('data-segments'),stubOlder?'e31:e35':'e61:e70');
+  must('gap count',bounds(h),[[0,31,35]]);
+  disclose(f);
+  must('one bounded request',asked(2),[stubOlder?foldQuery(31,35):foldQuery(61,70)]);
+  await send(2,stubOlder?expansion([31,35],older):expansion([61,64,70],newer));
+  must('members interleave in order',mounted(f),['e31','ask:3','e35','e61','e64','e70','ask:7']);
+  must('no request for eager members',[asked().length,loadingOf(f)],[3,[false,false,false]]);
+  `);
+});
+
+test('a stub seam merges up to 200 members and stays split past them', () => {
+  stubCase('stub-cap', `
+  const a=spread(1701,150,2),b=spread(1301,51,3),c=spread(701,149,4);
+  const [h,g]=setup(0,2001,900);await drain();
+  await page(h,g,stub(a),1701,2000,1700);
+  await page(h,g,stub(b),1301,1700,1300);
+  must('201 members stay two rows',foldRows(h).map(r=>attrs(r,['row','count'])),[['e1301','51'],['e1701','150']]);
+  must('the refused seam leaves both spans alone',folds(h).map(f=>attrs(f,['entries','segments'])),[[eids(b).join(' '),null],[eids(a).join(' '),null]]);
+  await page(h,g,stub(c),701,1300,700);
+  must('exactly 200 join',foldRows(h).map(r=>attrs(r,['row','count'])),[['e701','200'],['e1701','150']]);
+  must('its spans stay apart',folds(h)[0].getAttribute('data-segments'),'e701:e'+c.at(-1)+' e1301:e'+b.at(-1));
+  must('gap count',bounds(h),[[0,701,550]]);
+  // Eager neighbours count towards a stub's cap, but not towards their own.
+  for(const [older,newer,want] of [[stub,eager,['51','150']],[eager,stub,['51','150']],[eager,eager,['201']]]){
+    const [h,g]=setup(0,2001,900);await drain();
+    await page(h,g,newer(a),1701,2000,1700);await page(h,g,older(b),1301,1700,1300);
+    must('mixed seam',foldRows(h).map(r=>r.getAttribute('data-count')),want);
+  }
+  `);
+});
+
+test('a cut stub keeps exact sparse members, item routes and span, and never repeats held entries', () => {
+  stubCase('stub-cut', `
+  root=templates(parse(full('a',row(10)+lgap(10,90,20)+stub([83,90]))));window.wbHistory.init(root);
+  const h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;await drain();ranges=[];
+  // e5 and e8 lie before the gap, e83 is a member of the mounted stub.
+  const o={logs:[12,83],items:{8:[2],12:[4],77:[9],83:[11]}};
+  await page(h,g,stub([5,8,12,40,77,83],o),12,89,3);
+  const [f,served]=folds(h),part=[12,40,77];
+  must('cut row',attrs(foldRows(h)[0],['row','count','from','to']),['e12','3',clockOf(12),clockOf(77)]);
+  must('cut fold',attrs(f,['key','history-anchor','first','last','count','log-count','entries','items','segments']),
+    ['system:e12','e12','e12','e77','3','1','e12 e40 e77','item-4 item-9','e12:e77']);
+  must('cut routes',f.getAttribute('data-routes'),routesOf(part,o));
+  must('three members left the gap',bounds(h),[[10,12,17]]);
+  must('served stub untouched',attrs(served,['entries','segments']),['e83 e90',null]);
+  must('the preview left with its log',[f.getAttribute('data-preview'),f.querySelector('.wb-fpv').textContent],['','…']);
+  disclose(f);
+  must('the cut is asked by its own bounds',asked(1),[foldQuery(12,77)]);
+  await send(1,expansion(part,o));
+  must('members and recovered preview',[mounted(f),f.getAttribute('data-preview'),f.querySelector('.wb-fpv').textContent],[['e12','ask:4','e40','e77','ask:9'],'log 12','log 12']);
+  // A fully held stub adds nothing and takes nothing from the gap.
+  const [h2,g2]=setup(0,200,9,stub([20,50,90])+row(200));await drain();ranges=[];
+  await page(h2,g2,stub([50,90]),50,199,49);
+  must('fully held page',[folds(h2).length,bounds(h2)],[1,[[0,50,9]]]);
+  // A held entry between two missing ones cannot become one contiguous cut.
+  const [h3,g3]=setup(0,200,9,stub([50])+row(200));await drain();ranges=[];
+  await page(h3,g3,stub([40,50,60]),40,199,39);
+  must('middle overlap refused whole',[folds(h3).length,bounds(h3),warnings.length,warnings[0].includes('misplaced cut')],[1,[[0,200,9]],1,true]);
+  warnings=[];
+  `);
+});
+
+test('an expansion mounts nothing without its exact markers and members, and only a retry asks again', () => {
+  stubCase('stub-markers', `
+  const ids=[20,30,40],bad={
+    'missing fold':r=>{delete r.fold;}, 'null fold':r=>{r.fold=null;}, 'empty fold':r=>{r.fold={};},
+    'wrong first':r=>{r.fold.first='e30';}, 'wrong last':r=>{r.fold.last='e30';}, 'numeric markers':r=>{r.fold={first:20,last:40};},
+    'text first_seq':r=>{r.first_seq='20';}, 'narrow last_seq':r=>{r.last_seq=39;}, 'missing first_seq':r=>{delete r.first_seq;},
+    'other topic':r=>{r.topic='b';}, 'other incarnation':r=>{r.incarnation='other';}, 'missing incarnation':r=>{delete r.incarnation;},
+    'no html':r=>{delete r.rows_html;}, 'member short':r=>{r.rows_html=members([20,40]);}, 'member replaced':r=>{r.rows_html=members([20,31,40]);},
+    'members reordered':r=>{r.rows_html=members([30,20,40]);}, 'member repeated':r=>{r.rows_html=members([20,30,30,40]);},
+    'owner wrapper':r=>{r.rows_html='<div class="owner-input"></div>'+r.rows_html;}, 'row wrapper':r=>{r.rows_html=eager(ids);}
+  };
+  for(const [mode,spoil] of [...Object.entries(bad),['404',null]]){
+    api.reset();
+    const h=await mount(stub(ids)+row(100)),f=folds(h)[0];
+    disclose(f);
+    const res=expansion(ids);if(spoil)spoil(res);
+    await send(0,spoil?res:null);
+    const button=f.querySelector('.wb-fold-retry');
+    must(mode+' leaves the closed state recoverable',[mounted(f),api.busy(f),f.hasAttribute('data-loading'),!!button&&button.textContent,api.slots()],[[],false,false,'js.audit.err.retry',[0,0]]);
+    must(mode+' does not retry alone',[await api.expand(f),asked().length],[false,1]);
+    click(button);
+    must(mode+' retries the same span',asked(),[foldQuery(20,40),foldQuery(20,40)]);
+    await send(1,expansion(ids));
+    must(mode+' recovers',[mounted(f),loadingOf(f),f.open],[eids(ids),[false,false,false],true]);
+  }
+  // Closing drops the failure, so the next open is a fresh attempt.
+  api.reset();
+  const h=await mount(stub(ids)+row(100)),f=folds(h)[0];
+  disclose(f);await send(0,null);disclose(f,false);
+  must('closing clears the failure',f.querySelector('.wb-fold-status'),null);
+  disclose(f);must('reopening asks',asked().length,2);await send(1,expansion(ids));
+  must('reopened members',mounted(f),eids(ids));
+  `);
+});
+
+test('expand-all queues at most three reads, joins one flight per fold and keeps cancelled slots', () => {
+  stubCase('stub-queue', `
+  const spans=[[1,3],[11,14],[21,25],[31,36],[41,47]];
+  const h=await mount(spans.map(s=>stub(s)).join('')+row(100)),list=folds(h);
+  const all=document.createElement('button');all.className='wb-fall';h.appendChild(all);click(all);
+  must('expand-all opens every stub',list.map(f=>f.open),[true,true,true,true,true]);
+  list.forEach(toggled);
+  must('three run, two wait',[asked(),api.slots()],[spans.slice(0,3).map(s=>foldQuery(...s)),[3,2]]);
+  must('waiting folds show loading too',list.map(f=>f.getAttribute('data-loading')),['1','1','1','1','1']);
+  const first=api.expand(list[1]),second=api.expand(list[1]);toggled(list[1]);
+  must('one flight per fold',[first===second,asked().length],[true,3]);
+  disclose(list[0],false);disclose(list[4],false);
+  must('closing releases the nodes, not the running slot',[loadingOf(list[0]),loadingOf(list[4]),asked().length,api.slots()],[[false,false,false],[false,false,false],3,[3,1]]);
+  await send(0,expansion(spans[0]));
+  must('a late answer frees its slot and mounts nothing',[mounted(list[0]),asked(3),api.slots()],[[],[foldQuery(31,36)],[3,0]]);
+  await send(1,expansion(spans[1]));
+  must('joined callers share the result',[await first,mounted(list[1]),api.slots()],[true,['e11','e14'],[2,0]]);
+  // Reopening before the cancelled read settles asks anew.
+  disclose(list[3],false);disclose(list[3]);
+  must('a reopened fold owns a new read',[asked(4),api.slots()],[[foldQuery(31,36)],[3,0]]);
+  await send(3,expansion(spans[3]));
+  must('the cancelled answer is ignored',[mounted(list[3]),loadingOf(list[3])],[[],[true,true,true]]);
+  await send(4,expansion(spans[3]));
+  must('the live answer mounts',mounted(list[3]),['e31','e36']);
+  ranges[2].reject(Error('fixture reject'));await drain();
+  must('a rejected read frees its slot and offers a retry',[!!list[2].querySelector('.wb-fold-retry'),mounted(list[2]),api.slots()],[true,[],[0,0]]);
+  disclose(list[4]);await send(5,expansion(spans[4]));
+  must('the never-started fold still loads',[asked().length,mounted(list[4])],[6,['e41','e47']]);
+  `);
+});
+
+test('reset, release, detach, closing, moves and owner, topic or board changes drop pending expansions silently', () => {
+  for (const mode of ['reset', 'release', 'detach', 'closed', 'moved', 'owner', 'topic', 'board']) stubCase('stub-cancel-' + mode, `
+  const mode=${JSON.stringify(mode)},spans=[[1,3],[11,14],[21,25],[31,36]];
+  const h=await mount(spans.map(s=>stub(s)).join('')+row(100)),list=folds(h),answers=spans.map(s=>expansion(s));
+  list.forEach(f=>disclose(f));
+  must('three reads and one waiting',[asked().length,api.slots()],[3,[3,1]]);
+  // A new hash at the same time must not turn any of these into a retry.
+  topicOf('a').setAttribute('data-th','v2');
+  if(mode==='reset')window.wbHistory.reset();
+  if(mode==='release')window.wbHistory.releasePending(h);
+  if(mode==='detach')h.remove();
+  // The toggle event trails the property, so the answer can land first.
+  if(mode==='closed')list.forEach(f=>{f.open=false;});
+  if(mode==='moved')list.forEach(f=>h.querySelector('.history-live').appendChild(f));
+  if(mode==='owner')h._wbRollingOwner='other';
+  if(mode==='topic')topicOf('a').setAttribute('data-topic','other');
+  if(mode==='board')document.documentElement.setAttribute('data-board-incarnation','next');
+  if(mode==='reset'||mode==='release')must('released at once',[list.map(f=>loadingOf(f)[0]),api.slots()],[[false,false,false,false],[3,0]]);
+  for(let i=0;i<3;i++)await send(i,answers[i]);
+  must('late answers mount nothing, fail nothing and start nothing',[list.map(mounted),list.map(loadingOf),asked().length,api.slots()],
+    [[[],[],[],[]],[[false,false,false],[false,false,false],[false,false,false],[false,false,false]],3,[0,0]]);
+  if(mode==='reset'||mode==='release'||mode==='board'){
+    toggled(list[0]);
+    must('the live fold asks again',asked(3),[foldQuery(1,3)]);
+    await send(3,expansion(spans[0]));
+    must('and mounts',mounted(list[0]),['e1','e3']);
+  }
+  `);
+});
+
+test('a topic hash or image stamp change under open stubs ends running and queued reads in a retry', () => {
+  for (const mode of ['topic hash', 'image stamp']) stubCase('stub-outdated-' + mode, `
+  const mode=${JSON.stringify(mode)},spans=[[1,3],[11,14],[21,25],[31,36]];
+  const h=await mount(spans.map(s=>stub(s)).join('')+row(100)),list=folds(h);
+  const images=document.createElement('template');images.setAttribute('data-history-images','one');root.appendChild(images);
+  list.forEach(f=>disclose(f));
+  must('three reads and one waiting',[asked().length,api.slots()],[3,[3,1]]);
+  if(mode==='topic hash')topicOf('a').setAttribute('data-th','v2');
+  else images.setAttribute('data-history-images','two');
+  await send(0,expansion(spans[0]));
+  await send(1,null);
+  ranges[2].reject(Error('fixture reject'));await drain();
+  must('stale members are rejected and every open stub offers a retry',[list.map(mounted),list.map(f=>f.open),list.map(loadingOf),list.map(f=>!!f.querySelector('.wb-fold-retry'))],
+    [[[],[],[],[]],[true,true,true,true],[[false,false,true],[false,false,true],[false,false,true],[false,false,true]],[true,true,true,true]]);
+  must('the queued read never starts and nothing asks alone',[asked().length,api.slots(),await api.expand(list[0]),await api.expand(list[3]),asked().length],[3,[0,0],false,false,3]);
+  // The once running and the once queued fold both recover without closing.
+  for(const [n,i] of [[3,0],[4,3]]){
+    click(list[i].querySelector('.wb-fold-retry'));
+    must('retry asks the same span',asked(n),[foldQuery(...spans[i])]);
+    await send(n,expansion(spans[i]));
+    must('and mounts under the new binding',[mounted(list[i]),loadingOf(list[i]),list[i].open],[eids(spans[i]),[false,false,false],true]);
+  }
+  `);
+});
+
+test('the system toggle survives stub merges and matches mounted eager folds', () => {
+  stubCase('stub-show-sys', `
+  const o={logs:[35,64],items:{31:[3]}},ids=[31,35,61,64,70];
+  const button=f=>{const b=f.querySelector('.wb-fsys');return [f.classList.contains('wb-show-sys'),b.getAttribute('aria-expanded'),b.textContent];};
+  const [h,g]=setup(0,100,40);await drain();
+  await page(h,g,stub([61,64,70],o),61,99,60);
+  click(folds(h)[0].querySelector('.wb-fsys'));
+  must('stub toggle',button(folds(h)[0]),[true,'true','js.wb.fold.system.hide']);
+  await page(h,g,eager([31,35],o),31,60,30);
+  const f=folds(h)[0];
+  must('merge keeps the toggle',button(f),[true,'true','js.wb.fold.system.hide']);
+  click(f.querySelector('.wb-fsys'));
+  must('system count spans unmounted members, never asks',button(f),[false,'false','js.wb.fold.system 3']);
+  click(f.querySelector('.wb-fsys'));
+  disclose(f);await send(2,expansion([61,64,70],o));
+  must('expansion keeps the toggle',button(f),[true,'true','js.wb.fold.system.hide']);
+  const saved=window.wbHistory.capture(root);
+  must('one keyed state',saved[0].folds.find(v=>v[0]==='system:e31'),['system:e31',{first:31,last:70,stub:true,open:true,show:true}]);
+  // The live render serves the same run eagerly.
+  const twin=await mount(eager(ids,o)+row(100)),e=folds(twin)[0];
+  window.wbHistory.restore(root,saved);await drain();
+  must('eager twin takes the state without a read',[e.open,button(e),asked()],[true,[true,'true','js.wb.fold.system.hide'],[]]);
+  click(e.querySelector('.wb-fsys'));
+  must('eager and stub count the same system members',button(e),[false,'false','js.wb.fold.system 3']);
+  const back=window.wbHistory.capture(root);
+  must('eager state has the same span',back[0].folds.find(v=>v[0]==='system:e31'),['system:e31',{first:31,last:70,stub:false,open:true,show:false}]);
+  const next=await mount(stub(ids,o)+row(100)),s=folds(next)[0];
+  window.wbHistory.restore(root,back);
+  must('a stub twin opens and asks what the cache lacks',[s.open,button(s),asked()],[true,[false,'false','js.wb.fold.system 3'],[foldQuery(31,70)]]);
+  await send(0,expansion(ids,o));
+  must('members match the eager twin',mounted(s),mounted(e));
+  // An unchanged topic remounts them from its cache before the frame settles.
+  const again=await mount(stub(ids,o)+row(100));
+  window.wbHistory.restore(root,window.wbHistory.capture(root).map(v=>({...v,folds:back[0].folds})));
+  must('cached members need no read',[mounted(folds(again)[0]),asked()],[mounted(e),[]]);
+  const changed=await mount(stub(ids,o)+row(100));topicOf('a').setAttribute('data-th','v2');
+  disclose(folds(changed)[0]);
+  must('a changed topic never reuses them',[mounted(folds(changed)[0]),asked()],[[],[foldQuery(31,70)]]);
+  await send(0,null);
+  `);
+});
+
+test('eviction drops fetched members but keeps routes, eager members and a cache or bounded way back', () => {
+  stubCase('stub-evict', `
+  const o={logs:[64],items:{70:[7]}},order=['e31','e35','e61','e64','e70','ask:7'];
+  const [h,g]=setup(0,100,40);await drain();
+  await page(h,g,stub([61,64,70],o),61,99,60);await page(h,g,eager([31,35]),31,60,30);
+  const f=folds(h)[0],r=foldRows(h)[0];
+  disclose(f);await send(2,expansion([61,64,70],o));
+  must('expanded',mounted(f),order);
+  let sp=api.spacer(h,r,35);
+  must('spacer counts members',[!!sp,sp.getAttribute('data-count'),sp.getAttribute('data-row')],[true,'5','e31']);
+  const html=api.cachedRow(sp.getAttribute('data-wb-history-cache'));
+  must('only the eager part is serialized',eids([31,35,61,64,70]).concat('item-7').map(id=>html.includes('id="'+id+'"')),[true,true,false,false,false,false]);
+  must('every member stays known',api.evicted(h),['e31','e31','e35','e61','e64','e70']);
+  must('an item jump restores the row from its cache',[window.wbHistory.loadTarget(root,'item-7')?.id,mounted(folds(h)[0]),asked().length],['item-7',order,3]);
+  sp=api.spacer(h,foldRows(h)[0],35);api.reset();
+  api.unroll(h,sp);
+  must('without the cache it asks only the stub span',[mounted(folds(h)[0]),asked(3)],[['e31','e35'],[foldQuery(61,70)]]);
+  await send(3,expansion([61,64,70],o));
+  must('restored',mounted(folds(h)[0]),order);
+  // Evicting mid-flight cancels the read and stores no loading state.
+  api.reset();
+  const live=await mount(stub([20,30])+row(100)),pending=folds(live)[0];
+  disclose(pending);
+  sp=api.spacer(live,foldRows(live)[0],35);
+  must('pending read released',[loadingOf(pending),api.cachedRow(sp.getAttribute('data-wb-history-cache')).includes('data-loading')],[[false,false,false],false]);
+  await send(0,expansion([20,30]));
+  must('late answer stays out',[mounted(pending),mounted(live)],[[],['e100']]);
+  `);
+});
+
+test('held and sought stubs refuse eviction, and a held stub yields to its authoritative copy once', () => {
+  stubCase('stub-hold', `
+  const [h,g]=setup(0,100,40,stub([20,30])+row(100));await drain();ranges=[];
+  const r=foldRows(h)[0],f=folds(h)[0];
+  must('hold',[window.wbHistory.hold(r),api.spacer(h,r,35)],[true,null]);
+  await page(h,g,eager([20,30]),20,99,19);
+  must('the copy replaces the held stub in place',[folds(h).length,folds(h)[0]===f,mounted(h),bounds(h)],[1,false,['e20','e30','e100'],[[0,20,40]]]);
+  const live=await mount(stub([40,50])+row(100)),s=folds(live)[0];
+  must('a jump into a stub waits',window.wbHistory.loadTarget(root,'e50'),null);
+  must('the sought row cannot roll away',api.spacer(live,foldRows(live)[0],35),null);
+  await send(0,expansion([40,50]));
+  must('landed',[jumps.at(-1),s.open],['e50',true]);
+  must('released after landing',!!api.spacer(live,foldRows(live)[0],35),true);
+  `);
+});
+
+test('item, check and entry jumps expand the stub that routes them and never read the whole topic', () => {
+  stubCase('stub-jump', `
+  const o={logs:[64],items:{31:[3],70:[7]}};
+  for(const [id,member] of [['item-7','item-7'],['check-7','item-7'],['e64','e64'],['e70','e70']]){
+    api.reset();jumps.length=0;
+    const [h,g]=setup(0,100,40);await drain();ranges=[];
+    await page(h,g,stub([61,64,70],o),61,99,60);await page(h,g,stub([31,35],o),31,60,30);
+    must(id+' starts from the bar',[window.wbHistory.loadTarget(root,id),jumps],[null,[]]);
+    must(id+' asks bounded spans',asked(2),[foldQuery(31,35)]);
+    await send(2,expansion([31,35],o));await send(3,expansion([61,64,70],o));
+    must(id+' lands on the member',[jumps,folds(h)[0].open,folds(h)[0].classList.contains('wb-show-sys')],[[member],true,id!=='e64']);
+  }
+  // A failed expansion never lands. Its claimed outcome stays unknown.
+  api.reset();jumps.length=0;
+  const h=await mount(stub([61,64,70],o)+row(100)),f=folds(h)[0];
+  must('first try waits',window.wbHistory.loadTarget(root,'item-7'),null);
+  const outcome=window.wbHistory.target('item-7');
+  await send(0,null);
+  must('unknown, not absent',[await outcome,jumps,!!f.querySelector('.wb-fold-retry')],['unknown',[],true]);
+  must('an explicit second jump retries',[window.wbHistory.loadTarget(root,'item-7'),asked().length],[null,2]);
+  await send(1,expansion([61,64,70],o));
+  must('and lands',jumps,['item-7']);
+  `);
+});
+
+test('a restored page reopens cut and split stubs once, the oldest overlapping range deciding', () => {
+  stubCase('stub-restore', `
+  const state=(first,last,open,show)=>['system:e'+first,{first,last,stub:true,open,show}];
+  const shown=f=>[f.getAttribute('data-key'),f.open,f.classList.contains('wb-show-sys')];
+  async function restored(ids,states,html,first){
+    api.reset();
+    root=templates(parse(lsec('a',0,100,40,row(100))));ranges=[];
+    const entries=eids(ids.concat(100));
+    window.wbHistory.restore(root,[{key:'a',shown:true,rows:['e'+ids[0],'e100'],entries,entryCount:entries.length,loaded:[],folds:states,pending:[],panels:[]}]);
+    must('one bounded restore page',asked(),[pageQuery(100)]);
+    await send(0,answer(html,first,99,first-1));
+    return folds(root.querySelector('.wb-history'));
+  }
+  const ids=[31,35,58,61,64,70],o={logs:[35,64]};
+  // The page cut the older end: neither the key nor the first row matches.
+  let list=await restored(ids,[state(31,70,true,true)],stub([58,61,64,70],o),58);
+  must('older end cut',[list.map(shown),asked(1)],[[['system:e58',true,true]],[foldQuery(58,70)]]);
+  await send(1,expansion([58,61,64,70],o));
+  must('no second restore page',[mounted(list[0]),asked().length],[eids([58,61,64,70]),2]);
+  list=await restored(ids,[state(31,70,true,true)],stub([31,35],o)+row(58)+stub([61,64,70],o),31);
+  must('every split part reopens',[list.map(shown),asked(1)],[[['system:e31',true,true],['system:e61',true,true]],[foldQuery(31,35),foldQuery(61,70)]]);
+  await send(1,expansion([31,35],o));await send(2,expansion([61,64,70],o));
+  must('split members once',[list.map(mounted),asked().length],[[eids([31,35]),eids([61,64,70])],3]);
+  // Swap order put the newer range first in the snapshot.
+  list=await restored(ids,[state(61,70,true,true),state(31,58,false,false)],stub(ids,o),31);
+  must('oldest range wins a merge',[list.map(shown),asked().length],[[['system:e31',false,false]],1]);
+  list=await restored(ids,[state(61,70,true,true),state(31,58,false,false)],stub([58,61,64,70],o),58);
+  must('oldest range wins a cut merge',[list.map(shown),asked().length],[[['system:e58',false,false]],1]);
+  list=await restored(ids,[state(61,70,false,false),state(31,58,true,true)],stub(ids,o),31);
+  must('oldest open range wins too',[list.map(shown),asked(1)],[[['system:e31',true,true]],[foldQuery(31,70)]]);
+  await send(1,null);
+  // An eager page over the same range takes the state without a read.
+  list=await restored(ids,[state(31,70,true,true)],eager(ids,o),31);
+  must('eager page',[list.map(shown),asked().length],[[['system:e31',true,true]],1]);
+  // A second swap before the page lands carries the saved range on.
+  root=templates(parse(lsec('a',0,100,40,row(100))));ranges=[];api.reset();
+  window.wbHistory.restore(root,[{key:'a',shown:true,rows:['e31','e100'],entries:eids(ids.concat(100)),entryCount:7,loaded:[],folds:[state(31,70,true,true)],pending:[],panels:[]}]);
+  const carried=window.wbHistory.capture(root);
+  root=templates(parse(lsec('a',0,100,40,row(100))));
+  window.wbHistory.restore(root,carried);
+  must('interrupted restore asks for the new host',asked(),[pageQuery(100),pageQuery(100)]);
+  await send(0,answer(stub(ids,o),31,99,30));await send(1,answer(stub(ids,o),31,99,30));
+  list=folds(root.querySelector('.wb-history'));
+  must('carried state reopens once',[list.map(shown),asked(2)],[[['system:e31',true,true]],[foldQuery(31,70)]]);
+  await send(2,expansion(ids,o));
+  must('carried members',[mounted(list[0]),asked().length],[eids(ids),3]);
+  `);
+});

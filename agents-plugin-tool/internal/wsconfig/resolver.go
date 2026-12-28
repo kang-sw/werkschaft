@@ -11,7 +11,8 @@ import (
 )
 
 // lockTimeout is the maximum time to wait for a file lock before returning an error.
-const lockTimeout = 10 * time.Second
+// It is a variable only so lock-contention stress tests can widen it.
+var lockTimeout = 10 * time.Second
 
 // SetOptions controls a scoped set operation.
 type SetOptions struct {

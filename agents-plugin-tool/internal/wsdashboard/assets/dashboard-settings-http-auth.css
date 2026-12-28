@@ -1,9 +1,19 @@
 /* Settings → HTTP Auth Store (dashboard-settings-http-auth.js): header
    actions, envelope line, segment filter with counts, search, slot rows with
-   mono tile, badges and icon actions, the linked OpenRouter read-only note,
+   mono tile, badges and icon actions, the linked OpenRouter key shortcut,
    and the inline delete strip with its 1.5s hold-confirm bar. Borderless
    tonal surfaces on the canonical --wb-* tokens; hs- prefix keeps it apart
    from the shared modal's .d-ha-* classes. */
+
+.acc-chip-link[data-account-curl-chip]:disabled {
+  cursor: default;
+  color: var(--wb-muted-fg);
+  background: var(--wb-muted);
+}
+.acc-chip-link[data-account-curl-chip="missing"] {
+  color: var(--wb-warn-ink);
+  background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card));
+}
 
 .hs-store {
   --hs-well: color-mix(in srgb, var(--wb-bg) 78%, var(--wb-card));
@@ -18,6 +28,7 @@
 .hs-hd, .hs-acts, .hs-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .hs-hd { justify-content: space-between; gap: 12px; }
 .hs-acts { margin-inline-start: auto; }
+.hs-acts[hidden] { display: none; }
 .hs-tools { flex-basis: 100%; min-width: 0; }
 .hs-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 600 12.5px/1 var(--wb-sans); cursor: pointer; white-space: nowrap; position: relative; overflow: hidden; }
 .hs-btn:hover { background: color-mix(in srgb, var(--wb-fg) 10%, var(--wb-muted)); }
@@ -57,7 +68,7 @@
 }
 .hs-row:hover, .hs-row:focus-within { background: var(--wb-wash); }
 .hs-row.is-new { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); }
-.hs-access, .hs-conflict, .hs-readonly-note { display: inline-flex; align-items: center; gap: 4px; }
+.hs-access, .hs-conflict, .hs-linked-note { display: inline-flex; align-items: center; gap: 4px; }
 .hs-access { justify-self: end; }
 .hs-mono { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: 800 11px/1 var(--wb-mono); }
 .hs-mono[data-k="gh"] { background: color-mix(in srgb, var(--wb-fg) 14%, var(--wb-card)); }

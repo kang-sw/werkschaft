@@ -14,6 +14,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 43c28012df506fbd
 sage-review-completeness-reviewed: 43c28012df506fbd
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Stabilize `v0.57.1` Release-Gate CI, Cross-Platform Tests, and Shard Budgets
@@ -105,10 +106,26 @@ promoted: 2026-12-28
    - `agents-plugin-tool/internal/wsagent/cron_seams_test.go:94-101` (`TestDeliverCronSteersMidTurnAndDrainsWhenIdle`): replace single-shot `wsinbox.Drained` read with `wstestutil.Wait*` / `eventually` polling until an entry with `Entry.Cron != nil && Entry.Cron.ID == "cron-aa11" && Entry.Steer` is present.
    - `agents-plugin-tool/internal/wsconfig/resolver.go:14` & `scope_more_test.go:247,289,324` (`TestConcurrentAgentsTierAndResolverWritesNoLostWrites`): make `lockTimeout` a package `var` (keeping production default `10s`) and give the lock-contention stress tests (32 writers at `:324`, 16 writers at `:247` and `:289`) a wider acquire budget with `t.Cleanup` restore (size it from a native Windows run and record the value in the Result) while verifying `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` remain clean.
 
+### Result (3d097ae79533) - 2026-12-28
+
+- Landed Windows-safe fixture paths/environment and closed-directory assertions; unfinished cache entries use metadata size and must report positive bytes. Summary wiring now runs before Runner.Start through fixture hooks; cron drain and revoked router checks retain their causal/terminal contracts.
+- Fixed obsolete approval-notice retries by leaving a stage after failed delivery when it is no longer current. The caps test synchronizes both ancestor and retry waits; removing the product guard failed the control 3/3. Earlier missing-prompt failures were inferred from the run sequence: only the control failure text was retained, so the commit message's stronger attribution is not independently established.
+- Kept production config lock acquisition at 10s. The three serial stress tests restore a 60s test-only budget with cleanup. Native Windows measured Set project/global 2.40s/1.85s, Unset 2.57s/2.46s, mixed writers 3.81s/3.38s (package 16.667s); retained 60s for loaded CI headroom. Probe settling reads state under the mutex; no product debounce bypass reproduced, so product probe code is unchanged.
+- Verification: wsl-build targeted race count=10 passed all changed Phase 1 tests, plus CLI callers and static guards. The wsagent evidence consists of 14 tests in the first run and the repaired caps test in the second run, not one combined run. Config three-test race count=10 passed (90 including subtests, 146.308s). Common-code, conversion-record, wait and Windows guards passed; zero actual code warnings.
+- Native ThinkPad verification used archive OID 3d097ae79533c15cf0ff9a8a123e96c55ef22ce5 verified by git get-tar-commit-id, CGO_ENABLED=0 and isolated HOME/USERPROFILE/TEMP/TMP with real Go caches. Seven commands passed without skips or code warnings: scenery CacheLimits/HTTPLifecycle/HTTPStuckReaders; rail child propagation; worker overlay lead; remote mail both stale cases; all three config stress tests/both scopes; approval caps; Windows static guards. CacheLimits logged unfinished .part size 1283 bytes. All native temporary files/directories were removed and absence confirmed; lead notified and slot released.
+- Evidence: shared parent scratch phase1-windows-evidence.txt, phase1-wsagent-evidence/README.md and retained jobs, phase1-probe-config-evidence.txt, cache-positive-size-evidence.txt; local thinkpad-native.log under /tmp/ws-stabilization-extinct-cut-plow.
+- Decisions: compatibility T0, with no wire/store/manifest change. The base already contained cliHello canonicalization; remote_mail_test.go required no edit. Optional Minor coverage gap remains in the pre-existing immediate inside-debounce counter assertion; no product bypass was observed.
+
 ### Phase 2: Pre-Existing Browser Test Sync Fixes (S01 & S02)
 
 - `agents-plugin-tool/internal/wsdashboard/testdata/board-popup-composer.browser.cjs:182` (`TestBoardPopupComposerBrowser`, S01): inside the `if (live)` branch, add `await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({ state: 'visible' });` immediately before `verifyVoiceGeometry(page)` (the standalone pass keeps `data-no-voice="1"` and hides the mic, so an unconditional wait would hang) so async `/api/voice/capabilities` finishes before width measurement.
 - `agents-plugin-tool/internal/wsdashboard/testdata/rail-hover.browser.cjs:119-126` (`TestRailHoverUpdatesBrowser`, S02): add `window.dispatchEvent(new Event('blur'));` inside the fake-hide `evaluate` block so `clearWindowFocus` sets `suppressFocusUntilInput` like a real window hide without emitting hidden `visibilitychange` (clears both Mac S02 and hosted Ubuntu browser red).
+
+### Result (3d097ae79533) - 2026-12-28
+
+- Live composer waits for its visible microphone before geometry measurement; standalone mode keeps its hidden microphone contract. Rail fake-hide emits blur to follow the real focus-suppression lifecycle.
+- Verification: S01 TestBoardPopupComposerBrowser and S02 TestRailHoverUpdatesBrowser each passed count=5 on wsl-build and Home Mac, zero skips or code warnings. The Mac job used only default headless Chromium through the durable Playwright module, non-exclusive execution and isolated canonical HOME/TMPDIR, preserving real Go caches; no windowed browser or Electron ran. Required generated assets were built remotely and fetched before the Mac run.
+- Evidence: phase2-linux-evidence.txt in shared parent scratch and /tmp/ws-stabilization-extinct-cut-plow/mac-browser.log (172.494s). The fixture inputs were unchanged through the final reviewed code head; the browser log itself does not embed a commit ID.
 
 ### Phase 3: CI Workflow, Shard Expansion, Module Pre-Download, and Lockstep Contracts/Docs
 
@@ -131,6 +148,17 @@ promoted: 2026-12-28
     - bucket 3: `wsindex`, `execjob`, `wsgit`, `wsrationale`, `wsi18n`
     - These are the same 20 packages the 3-way map pins. Every other `rest` package keeps the sorted round-robin assignment (`i % 4`).
   - Update all lockstep pins in `scripts/ci-test-shard.sh` (`:43-45`, `:1360-1399` `rest4` verification, `:1401` `mcp:8, cmd/ws-mcp:3, wsagent:7`, `:1428`), `internal/wsrsrc/ci_contract_test.go` (`:109-111` / `:671` fake inventory `>= 8` names in both lanes, plus the round-robin expectations that shift with it at `:313-332`, `:355-371` and `:531-538`; `:288-309` & `:456-475` 4-way rest union/bucket tests; `:620` verify-output strings `rest/3 and legacy rest/2 package partitions` and `wsagent/5`; `:648` matrix list; `:662` options check), `scripts/test_ci_test_shard.py` (`:552-590` verify fixture, which has only 3 `rest` packages and 6 tests, so `rest/4`, `mcp/8` and `wsagent/7` would select nothing; `:588-590` output strings; `:656`, which pins the 2-way fallback for `rest 2 4`), the shard-count comment at `ws-mcp-ci.yml:281-295`, and `ai-docs/manuals/testing.md:293-295`.
+
+### Result (3d097ae79533) - 2026-12-28
+
+- Expanded Windows from 22 to 28 legs (mcp 8, wsagent 7, ws-mcp 3, rest 4, wsdashboard 6), preserving the retained rest/3 and legacy rest/2 maps and adding exact rest/4 pins. Ubuntu lite has four package-family legs under the unchanged lite job ID; extra checks run once on rest and artifacts are unique per leg.
+- Added five-minute retried module pre-download to test/lite and 360s discovery headroom only on the matrix test step. Kept 840s shard deadline, 18m step and 25m job caps, retry window and long jobs unchanged. Workflow, dispatch choices, shell/Python/Go contracts and testing manual agree.
+- Integrated wsl-build verification passed: full wsrsrc (120 pass, eight skips), full wstestutil (67 pass), JS wait ratchet, 91 Python shard tests, real-module full and lite shard verification (121 packages, 119 default, rest/4 counts 28/29/30/28, zero gaps/duplicates), 36 Werk caller tests and generate-package-assets.py --check. All required static guards passed and no ratchet baseline rows were added. Zero actual code warnings; three warning keyword matches were existing test names.
+- The eight wsrsrc skips were six jq-dependent release contracts and two opt-in manifest regeneration checks. Under the explicitly authorized narrow Mac exception, TestCIVerdict, TestCISelectorVerdictReleaseGate and TestCIReleaseLongSkipGate passed locally with /usr/bin/jq (three pass, zero skips, zero warnings, 1.822s). Three unchanged release-script jq tests remain unrun: CIReleaseTargetResolution, CIReleaseCIGateTagSHA and CIReleaseWerkschaftTagPublication. No jq was installed or downloaded on wsl-build.
+- Full independent pre-merge review: correctness, fit, test and performance, each fresh read-only large, cleared exact range 6cc1447b1c5e3a9b229c131ba9213f2fe2f3b255..3d097ae79533c15cf0ff9a8a123e96c55ef22ce5 with zero Critical/Important and clean same-daemon receipts. All four artifacts were inspected; none emitted escalation. Optional Minor notes: redundant probe diagnostic required by the plan, manual terminology for retained rest/3, pre-existing debounce assertion coverage, and the earlier commit's evidence attribution clarified in Phase 1 above.
+- Known limits: full post-merge GitHub Actions ws-mcp CI (long_tests=false, 28 Windows and four lite legs plus verdict), per-leg start delay/elapsed and any rc=124 cause classification remain Main-owned, explicitly accepted in the lead handoff. No hosted CI green verdict or proof that every leg fits 840s is claimed by this ticket result; Main must capture those timings and diagnose/rebalance within the approved pins if needed.
+- Evidence: phase3-ci-evidence.txt in shared parent scratch; /tmp/ws-stabilization-extinct-cut-plow/integration and mac-jq.log; four findings artifacts ending 43c11873, 95833430, da831f70 and 7ca909c3 under the clone review-paths store.
+- Dogfood surprise: parent exec.tail cannot read a child's session-scoped exec ID (job not found); children saved retained logs in shared scratch. An early asset-presence report reflected a placeholder; parent generated/fetched actual package and frontend assets before verification. Neither workaround changes shipped behavior. The local-only machine manual was absent from this pooled checkout and read from the primary clone.
 
 ## Verification
 

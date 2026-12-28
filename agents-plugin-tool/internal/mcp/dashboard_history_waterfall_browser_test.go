@@ -49,14 +49,13 @@ func (c *waterfallCounts) add(m *map[string]int, key string, n int) {
 	(*m)[key] += n
 }
 
-// The "fill" topic holds fillEntries entries in batches of fillRun: 30 does
-// not divide the 50-entry pages, so an automatic page cuts a system run;
-// whole batches keep the served tail's latest batch a whole run.
-// history-waterfall.browser.cjs mirrors both.
-const fillRun, fillEntries = 30, 1410
+// Each owner header starts a unit. A 50-unit page plus the live batch
+// fits the 800-raw restore scan, which cuts the next older run at a seam.
+// history-waterfall.browser.cjs mirrors both constants.
+const fillRun, fillEntries = 15, 1410
 
 // waterfallBoard is the measured session: open topics with long histories
-// (5,100 entries), 35 closed topics past the closed cap (2,100 entries) and
+// (5,110 entries), 35 closed topics past the closed cap (2,100 entries) and
 // earlier panel versions. "fill" holds folded system runs, so its served
 // tail is short and the bottom window reaches its lazy gap; "panels" ends
 // with three versions of p1: v1 behind its gap, v2 in the served tail.
@@ -98,8 +97,14 @@ func waterfallBoard() *wswhiteboard.State {
 	for j := 0; j < 1300; j++ {
 		// v2 and v3 share the latest batch, which the served tail anchors.
 		e := entry(doc, wswhiteboard.EntryAgent, fmt.Sprintf("panels agent line %d", j), 2000+min(j, 1298))
-		if version := map[int]int{1290: 1, 1298: 2, 1299: 3}[j]; version > 0 {
-			e.Kind, e.PanelID, e.PanelName, e.Recap = wswhiteboard.EntryPanel, "p1", "plan", fmt.Sprintf("Plan version %d", version)
+		// Keep enough distinct units behind the panel versions for ▲
+		// after automatic admission, even with folded logs.
+		if j%5 == 0 {
+			e.Role = wswhiteboard.EntryRoleReply
+		}
+		// The explicit page holds eager v1, the served tail lazy v2.
+		if version := map[int]int{1120: 1, 1298: 2, 1299: 3}[j]; version > 0 {
+			e.Kind, e.Role, e.PanelID, e.PanelName, e.Recap = wswhiteboard.EntryPanel, "", "p1", "plan", fmt.Sprintf("Plan version %d", version)
 			e.Text = fmt.Sprintf("plan-version-%d-needle payload", version)
 		}
 	}
@@ -110,8 +115,13 @@ func waterfallBoard() *wswhiteboard.State {
 		switch k {
 		case 0:
 			e.Inputs = []byte(fmt.Sprintf(`[{"inbox_id":"in-%d","sent_at":%d,"excerpt":"Owner note %d","chip_ids":[]}]`, block, start.UnixMilli()+int64(at)*60000-30000, block))
-		case 21:
+		case 7:
 			e.Kind, e.Text = wswhiteboard.EntryAgent, fmt.Sprintf("fill agent reply %d", j)
+		}
+		// Leave a visible reply to protect when the live update moves
+		// this batch behind the gap. Closed summaries stay unexpanded.
+		if j == fillEntries-1 {
+			e.Kind, e.Role, e.Text = wswhiteboard.EntryAgent, wswhiteboard.EntryRoleReply, "Visible tail reply"
 		}
 		if j == 7 {
 			e.Kind, e.Text = wswhiteboard.EntryAgent, "deep-history-needle in the oldest fill page"

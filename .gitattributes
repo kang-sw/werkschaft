@@ -76,3 +76,8 @@ agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 
 # Generated readable copy of the climate table (internal/wsdashboard/earth-climate-v1.bin.gz).
 agents-plugin-tool/frontend/earth-climate-v1/climate.csv linguist-generated=true -diff
+
+# Paged documents are generated review artifacts; exempt them from the size guard.
+/ai-docs/paged/** -ws-size-guard -ws-size-guard-bytes
+/ai-docs/paged/**/document.html linguist-generated=true
+/ai-docs/paged/**/narration-manifest.json linguist-generated=true

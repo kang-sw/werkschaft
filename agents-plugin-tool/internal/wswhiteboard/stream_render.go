@@ -36,10 +36,12 @@ func (p *pageData) EntryPageOf(entries EntryPage) entryPageData {
 	return entryPageData{Entries: entries, Page: p}
 }
 
-// rowData pairs a log run's row with the rendering page.
+// rowData pairs a log run's row with the rendering page. Stub renders a fold's
+// bar and routing metadata without its members.
 type rowData struct {
 	StreamRow
 	Page *pageData
+	Stub bool
 }
 
 func (p *pageData) RowOf(r StreamRow) rowData { return rowData{StreamRow: r, Page: p} }

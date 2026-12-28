@@ -31,8 +31,9 @@ func TestHistoryAutoFoldBrowser(t *testing.T) {
 	}
 	dir := t.TempDir()
 	st := &State{}
+	// Three 150-line pages leave enough history for two visible-height windows and a reload.
 	for _, topic := range []string{"a", "b"} {
-		for i := 1; i <= 150; i++ {
+			for i := 1; i <= 450; i++ {
 			mustApply(t, st, windowLine(topic, i))
 		}
 	}

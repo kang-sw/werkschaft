@@ -85,17 +85,28 @@ if [[ "$1" == list ]]; then
     example/internal/mcp \
     example/internal/wsagent \
     example/internal/wsdashboard \
+    example/internal/execjob \
+    example/internal/holderhub \
     example/internal/wsauditstore \
     example/internal/wsdoc \
+    example/internal/wsext \
     example/internal/wsfuture \
     example/internal/wsgit \
     example/internal/wsholdergo \
+    example/internal/wsi18n \
     example/internal/wsindex \
     example/internal/wsledger \
     example/internal/wsledger/child \
     example/internal/wslive \
+    example/internal/wslock \
+    example/internal/wslockhistory \
+    example/internal/wsmeta \
+    example/internal/wsrationale \
+    example/internal/wsrationalecache \
     example/internal/wsremote \
+    example/internal/wsremoterelay \
     example/internal/wsreview \
+    example/internal/wsrsrc \
     example/internal/wstracker \
     example/internal/wstrackerhost \
     example/internal/wswhiteboard
@@ -104,9 +115,10 @@ elif [[ "$1" == env ]]; then
 elif [[ "$2" == -tags=heavy && "$3" == -list ]]; then
   # Without the browser tag: ExampleZ, TestB and TestD are browser-only.
   if [[ "${FAIL_HEAVY_LIST:-}" == 1 ]]; then exit 42; fi
-  printf '%s\n' TestZZHeavy TestC TestA FuzzX
+  printf '%s\n' TestZZHeavy TestF TestC TestE TestA FuzzX
 elif [[ "$2" == -list || "${3:-}" == -list ]]; then
-  printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX
+  # Eight ordinary names: mcp's 8-way split must select a test in every shard.
+  printf '%s\n' TestD TestF TestB TestA TestE TestC ExampleZ FuzzX
   if [[ "$2" == -tags=heavy,browser ]]; then
     printf '%s\n' TestZZHeavy
     if [[ "${WITH_COMPOSITE:-}" == 1 ]]; then echo TestCompositeAccumulationBudgetBrowser; fi
@@ -178,10 +190,14 @@ fi
 	}
 
 	wantRest := []string{
-		"example/internal/wsauditstore", "example/internal/wsdoc", "example/internal/wsfuture",
-		"example/internal/wsgit", "example/internal/wsholdergo", "example/internal/wsindex",
-		"example/internal/wsledger/child", "example/internal/wslive", "example/internal/wsremote",
-		"example/internal/wsreview", "example/internal/wstracker", "example/internal/wswhiteboard",
+		"example/internal/execjob", "example/internal/holderhub", "example/internal/wsauditstore",
+		"example/internal/wsdoc", "example/internal/wsext", "example/internal/wsfuture",
+		"example/internal/wsgit", "example/internal/wsholdergo", "example/internal/wsi18n",
+		"example/internal/wsindex", "example/internal/wsledger/child", "example/internal/wslive",
+		"example/internal/wslock", "example/internal/wslockhistory", "example/internal/wsmeta",
+		"example/internal/wsrationale", "example/internal/wsrationalecache", "example/internal/wsremote",
+		"example/internal/wsremoterelay", "example/internal/wsreview", "example/internal/wsrsrc",
+		"example/internal/wstracker", "example/internal/wswhiteboard",
 	}
 	wantAll := append([]string{"example/cmd/ws-mcp", "example/internal/mcp", "example/internal/wsagent", "example/internal/wsdashboard"}, wantRest...)
 	sort.Strings(wantAll)
@@ -219,10 +235,12 @@ fi
 
 	// Lite composes with package selectors, preserving package membership and
 	// forwarding build/test flags. Bare selectors retain the full argument list.
+	// Indexed test shards here avoid TestZZHeavy, which only the full lane has.
 	for _, selector := range [][]string{
 		{"all"}, {"rest"}, {"rest", "0", "2"}, {"rest", "1", "2"}, {"mcp+wsagent+rest"},
 		{"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
-		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "0", "4"}, {"wsagent", "0", "5"}, {"wsdashboard", "1", "2"},
+		{"rest", "0", "4"}, {"rest", "1", "4"}, {"rest", "2", "4"}, {"rest", "3", "4"},
+		{"long"}, {"mcp"}, {"wsdashboard"}, {"ws-mcp"}, {"wsagent"}, {"mcp", "1", "4"}, {"wsagent", "0", "7"}, {"wsdashboard", "1", "2"},
 		{"wswhiteboard"}, {"wswhiteboard", "1", "2"},
 	} {
 		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
@@ -259,65 +277,55 @@ fi
 		}
 	}
 
-	// Legacy 2-way rest shards keep the old pin contract and cover every
-	// remaining (including future) package with zero gaps and zero duplicates.
-	restSeen := map[string]int{}
-	var restUnion []string
-	for i := 0; i < 2; i++ {
-		got := run("rest", string(rune('0'+i)), "2", "-list", ".")
-		pkgs := got[7:] // strip: test -count=1 -timeout 20m -tags=heavy,browser -list .
-		if len(pkgs) == 0 {
-			t.Fatalf("rest %d 2 selected no packages", i)
+	// Every rest map covers each package once, including the unpinned (future)
+	// ones that follow the sorted round robin. The buckets are exact: CI runs the
+	// 4-way map, and the 3-way and legacy 2-way maps keep their own pins.
+	for _, buckets := range [][]string{
+		{
+			"wsauditstore wsgit wsindex wslive" + " execjob wsdoc wsfuture wsledger/child wslockhistory wsrationale wsremoterelay wstracker",
+			"wsholdergo wsremote wsreview wswhiteboard" + " holderhub wsext wsi18n wslock wsmeta wsrationalecache wsrsrc",
+		},
+		{
+			"holderhub wsholdergo wsi18n wsmeta wsrationalecache wswhiteboard" + " wsfuture",
+			"wsdoc wsgit wslock wslockhistory wsrationale wsremote wsreview" + " wsledger/child",
+			"execjob wsauditstore wsext wsindex wsremoterelay wsrsrc wstracker" + " wslive",
+		},
+		{
+			"wsext wsholdergo wsmeta wswhiteboard" + " wsfuture",
+			"wslock wsremoterelay wsreview wsrsrc wstracker" + " wsledger/child",
+			"holderhub wsauditstore wsdoc wslockhistory wsrationalecache wsremote" + " wslive",
+			"execjob wsgit wsi18n wsindex wsrationale",
+		},
+	} {
+		count := strconv.Itoa(len(buckets))
+		var union []string
+		for i, bucket := range buckets {
+			var want []string
+			for _, name := range strings.Fields(bucket) {
+				want = append(want, "example/internal/"+name)
+			}
+			sort.Strings(want)
+			got := run("rest", strconv.Itoa(i), count, "-list", ".")[7:] // strip: test -count=1 -timeout 20m -tags=heavy,browser -list .
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("rest %d %s = %q, want %q", i, count, got, want)
+			}
+			union = append(union, got...)
 		}
-		for _, pkg := range pkgs {
-			restSeen[pkg]++
-			restUnion = append(restUnion, pkg)
-		}
-	}
-	sort.Strings(restUnion)
-	if !reflect.DeepEqual(restUnion, wantRest) {
-		t.Fatalf("rest 0..1 union = %q, want %q", restUnion, wantRest)
-	}
-	for pkg, n := range restSeen {
-		if n != 1 {
-			t.Fatalf("rest package %q appeared %d times, want 1", pkg, n)
-		}
-	}
-
-	// 3-way rest shards use the measured Windows pin map and cover every
-	// remaining (including future) package with zero gaps and zero duplicates.
-	rest3Seen := map[string]int{}
-	var rest3Union []string
-	for i := 0; i < 3; i++ {
-		got := run("rest", strconv.Itoa(i), "3", "-list", ".")
-		pkgs := got[7:]
-		if len(pkgs) == 0 {
-			t.Fatalf("rest %d 3 selected no packages", i)
-		}
-		for _, pkg := range pkgs {
-			rest3Seen[pkg]++
-			rest3Union = append(rest3Union, pkg)
-		}
-	}
-	sort.Strings(rest3Union)
-	if !reflect.DeepEqual(rest3Union, wantRest) {
-		t.Fatalf("rest 0..2 union = %q, want %q", rest3Union, wantRest)
-	}
-	for pkg, n := range rest3Seen {
-		if n != 1 {
-			t.Fatalf("rest 3-way package %q appeared %d times, want 1", pkg, n)
+		sort.Strings(union)
+		if !reflect.DeepEqual(union, wantRest) {
+			t.Fatalf("rest %s-way union = %q, want each once: %q", count, union, wantRest)
 		}
 	}
 
 	// Sorted top-level tests partition without overlap, including examples/fuzz.
-	for i, pattern := range []string{"^(ExampleZ|TestC)$", "^(FuzzX|TestD)$", "^(TestA|TestZZHeavy)$", "^(TestB)$"} {
+	for i, pattern := range []string{"^(ExampleZ|TestC|TestZZHeavy)$", "^(FuzzX|TestD)$", "^(TestA|TestE)$", "^(TestB|TestF)$"} {
 		index := string(rune('0' + i))
 		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/mcp"}
 		if got := run("mcp", index, "4", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("mcp %s = %q, want %q", index, got, want)
 		}
 	}
-	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
+	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestE|TestZZHeavy)$", "^(FuzzX|TestB|TestD|TestF)$"} {
 		index := string(rune('0' + i))
 		want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
 		if got := run("wsdashboard", index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
@@ -325,7 +333,7 @@ fi
 		}
 	}
 	for _, pkg := range []string{"./cmd/ws-mcp", "./internal/wsagent"} {
-		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
+		for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestE|TestZZHeavy)$", "^(FuzzX|TestB|TestD|TestF)$"} {
 			index := string(rune('0' + i))
 			want := []string{"test", "-count=1", "-timeout", "20m", "-tags=heavy,browser", "-run", pattern, "-list", ".", pkg}
 			selector := map[string]string{"./cmd/ws-mcp": "ws-mcp", "./internal/wsagent": "wsagent"}[pkg]
@@ -426,51 +434,6 @@ fi
 	if n := strings.Count(string(calls), "go <test "); n != 1 {
 		t.Fatalf("joined selector made %d go test calls: %s", n, calls)
 	}
-	// Legacy 2-way pins stay pinned to their original buckets.
-	for bucket, pins := range [][]string{
-		{"wsauditstore", "wsindex", "wsgit", "wslive"},
-		{"wswhiteboard", "wsremote", "wsreview", "wsholdergo"},
-	} {
-		pkgs := run("rest", string(rune('0'+bucket)), "2", "-list", ".")[7:]
-		for _, pin := range pins {
-			if !strings.Contains("\n"+strings.Join(pkgs, "\n")+"\n", "\nexample/internal/"+pin+"\n") {
-				t.Errorf("rest bucket %d missing pin %s", bucket, pin)
-			}
-		}
-	}
-	// In the legacy 2-way map, formerly pinned wsdoc and wstracker follow the
-	// unpinned sorted round robin.
-	for bucket, pkg := range []string{"wsdoc", "wstracker"} {
-		pkgs := run("rest", string(rune('0'+bucket)), "2", "-list", ".")[7:]
-		if !strings.Contains(strings.Join(pkgs, "\n"), "example/internal/"+pkg) {
-			t.Errorf("unpinned %s not in bucket %d", pkg, bucket)
-		}
-	}
-	// Measured 3-way pins spread the heaviest packages across all buckets,
-	// including the legacy-unpinned heavies wsdoc and wstracker.
-	for bucket, pins := range [][]string{
-		{"wsholdergo", "wswhiteboard"},
-		{"wsdoc", "wsgit", "wsremote", "wsreview"},
-		{"wsauditstore", "wsindex", "wstracker"},
-	} {
-		pkgs := run("rest", strconv.Itoa(bucket), "3", "-list", ".")[7:]
-		for _, pin := range pins {
-			if !strings.Contains("\n"+strings.Join(pkgs, "\n")+"\n", "\nexample/internal/"+pin+"\n") {
-				t.Errorf("rest 3-way bucket %d missing pin %s", bucket, pin)
-			}
-		}
-	}
-	for _, tt := range []struct {
-		bucket int
-		pkg    string
-	}{
-		{0, "wsfuture"}, {1, "wsledger/child"}, {2, "wslive"},
-	} {
-		pkgs := run("rest", strconv.Itoa(tt.bucket), "3", "-list", ".")[7:]
-		if !strings.Contains(strings.Join(pkgs, "\n"), "example/internal/"+tt.pkg) {
-			t.Errorf("unpinned %s not in 3-way bucket %d", tt.pkg, tt.bucket)
-		}
-	}
 	t.Run("prepared_assets", func(t *testing.T) {
 		t.Setenv("CI_TEST_SHARD_PREPARED_ASSETS", "1")
 		assets := []string{"internal/wspackage/generated/wsflow/runtime.json", "internal/wsdashboard/assets/generated/ws-view.mjs"}
@@ -528,14 +491,14 @@ fi
 	if err := os.MkdirAll(filepath.Join(root, "internal", "wsdashboard"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
+	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD|TestF)$ is 27 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
 		"build:-count=1", "build:-timeout", "build:8m", "build:-tags=heavy,browser", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
 		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
-		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
-		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
+		"ci-test-shard: ./internal/wsdashboard batch 2 (15 B regex)",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=8m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD|TestF)$",
 	}
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
@@ -617,7 +580,7 @@ fi
 		t.Fatalf("verify output = %q, want full and lite OK summaries", out)
 	} else {
 		for _, line := range out {
-			for _, want := range []string{"rest/3 and legacy rest/2 package partitions", "wsagent/5"} {
+			for _, want := range []string{"rest[5,6,7,5]", "rest/4, rest/3 and legacy rest/2 package partitions", "mcp/8", "wsdashboard/3+6", "ws-mcp/3", "wsagent/7"} {
 				if !strings.Contains(line, want) {
 					t.Errorf("verify output missing %q: %s", want, line)
 				}
@@ -645,7 +608,13 @@ fi
 	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
 		shards := []string{"mcp", "wsagent", "rest", "ws-mcp", "wsdashboard 0 3", "wsdashboard 1 3", "wsdashboard 2 3"}
 		if runner == "windows-latest" {
-			shards = []string{"mcp 0 6", "mcp 1 6", "mcp 2 6", "mcp 3 6", "mcp 4 6", "mcp 5 6", "ws-mcp 0 2", "ws-mcp 1 2", "wsagent 0 5", "wsagent 1 5", "wsagent 2 5", "wsagent 3 5", "wsagent 4 5", "wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6", "rest 0 3", "rest 1 3", "rest 2 3"}
+			shards = []string{
+				"mcp 0 8", "mcp 1 8", "mcp 2 8", "mcp 3 8", "mcp 4 8", "mcp 5 8", "mcp 6 8", "mcp 7 8",
+				"ws-mcp 0 3", "ws-mcp 1 3", "ws-mcp 2 3",
+				"wsagent 0 7", "wsagent 1 7", "wsagent 2 7", "wsagent 3 7", "wsagent 4 7", "wsagent 5 7", "wsagent 6 7",
+				"wsdashboard 0 6", "wsdashboard 1 6", "wsdashboard 2 6", "wsdashboard 3 6", "wsdashboard 4 6", "wsdashboard 5 6",
+				"rest 0 4", "rest 1 4", "rest 2 4", "rest 3 4",
+			}
 		}
 		for _, args := range shards {
 			f := strings.Fields(args)
@@ -659,16 +628,26 @@ fi
 	if !reflect.DeepEqual(gotMatrix, wantMatrix) {
 		t.Fatalf("ws-mcp-ci.yml full_matrix = %+v, want %+v", gotMatrix, wantMatrix)
 	}
-	for _, option := range []string{"wsagent-4", "rest-2"} {
-		if !strings.Contains(string(workflow), "- \""+option+"\"\n") {
-			t.Errorf("ws-mcp-ci.yml workflow_dispatch windows_shard options missing %q", option)
+	// The debug input offers exactly `all` and every Windows leg.
+	wantOptions := []string{"all"}
+	for _, entry := range wantMatrix {
+		if entry.OS == "windows-latest" {
+			wantOptions = append(wantOptions, entry.Shard)
 		}
+	}
+	dispatch := ciMappingEntry(t, string(workflow), 2, "workflow_dispatch")
+	var gotOptions []string
+	for _, m := range regexp.MustCompile(`(?m)^          - "([^"]+)"$`).FindAllStringSubmatch(ciMappingEntry(t, dispatch, 6, "windows_shard"), -1) {
+		gotOptions = append(gotOptions, m[1])
+	}
+	if !reflect.DeepEqual(gotOptions, wantOptions) {
+		t.Errorf("windows_shard options = %q, want %q", gotOptions, wantOptions)
 	}
 
 	// Expand whole packages and test-level selections into the same units as all.
 	// Counting units catches duplicated packages and overlapping -run selections;
 	// comparing inventories catches a package or test dropped by either OS.
-	names := []string{"ExampleZ", "FuzzX", "TestA", "TestB", "TestC", "TestD", "TestZZHeavy"}
+	names := []string{"ExampleZ", "FuzzX", "TestA", "TestB", "TestC", "TestD", "TestE", "TestF", "TestZZHeavy"}
 	units := func(argv []string) map[string]int {
 		t.Helper()
 		pattern := "."
@@ -708,17 +687,15 @@ fi
 		}
 	}
 
-	liteJob := ciWorkflowJobs(t, string(workflow))["lite"]
-	if strings.Contains(liteJob, "\n    if:") || !reflect.DeepEqual(ciJobNeeds(t, liteJob), []string{"prep", "test-matrix"}) {
-		t.Fatal("lite must run unconditionally after prep")
-	}
-	for _, want := range []string{
-		"name: go test (ubuntu-latest, lite)", "runs-on: ubuntu-latest", "WS_TEST_EMBEDDED_PACKAGES:", "WS_REQUIRE_FRONTEND_BUILD:",
-		"run: bash scripts/ci-test-shard.sh lite all", "go test -json -short -race",
-	} {
-		if !strings.Contains(liteJob, want) {
-			t.Errorf("lite job is missing %q", want)
+	// The lite legs cover `lite all` exactly once between them.
+	liteSeen := map[string]int{}
+	for _, leg := range ciLiteLegs(t, ciWorkflowJobs(t, string(workflow))["lite"]) {
+		for unit, n := range units(run("lite", leg[1], "-list", ".")) {
+			liteSeen[unit] += n
 		}
+	}
+	if want := units(run("lite", "all", "-list", ".")); !reflect.DeepEqual(liteSeen, want) {
+		t.Fatalf("lite coverage = %v, want lite all exactly once: %v", liteSeen, want)
 	}
 
 	if !strings.Contains(string(workflow), "fetch-depth: ${{ startsWith(matrix.shard, 'ws-mcp') && '0' || '1' }}") {
@@ -759,6 +736,69 @@ fi
 	cmd.Env = append(shardEnv(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := cmd.Run(); err == nil {
 		t.Fatal("failed package inventory must fail selection, not report a partial pass")
+	}
+}
+
+// ciLiteLegs returns each lite matrix entry as {lite, args}.
+func ciLiteLegs(t *testing.T, job string) [][2]string {
+	t.Helper()
+	_, include, ok := strings.Cut(ciMappingEntry(t, job, 4, "strategy"), "        include:\n")
+	if !ok {
+		t.Fatal("lite has no matrix include list")
+	}
+	entry := regexp.MustCompile(`^          - \{ lite: "([^"]+)", args: "([^"]+)" \}$`)
+	var legs [][2]string
+	for _, line := range strings.Split(strings.TrimRight(include, "\n"), "\n") {
+		m := entry.FindStringSubmatch(line)
+		if m == nil {
+			t.Fatalf("unexpected lite matrix line %q", line)
+		}
+		legs = append(legs, [2]string{m[1], m[2]})
+	}
+	return legs
+}
+
+// The verdict and release read the lite job by id, so its legs stay one
+// unconditional job; only the non-shard checks are limited to a single leg.
+func TestCILiteMatrixWiring(t *testing.T) {
+	job := ciWorkflowJobs(t, ciReadWorkflow(t, "ws-mcp-ci.yml"))["lite"]
+	if strings.Contains(job, "\n    if:") || !reflect.DeepEqual(ciJobNeeds(t, job), []string{"prep", "test-matrix"}) {
+		t.Fatal("lite must run unconditionally after prep")
+	}
+	want := [][2]string{{"mcp", "mcp"}, {"wsagent", "wsagent"}, {"wsdashboard", "wsdashboard"}, {"rest", "ws-mcp+rest"}}
+	if got := ciLiteLegs(t, job); !reflect.DeepEqual(got, want) {
+		t.Errorf("lite legs = %q, want %q", got, want)
+	}
+	for _, want := range []string{
+		"name: go test (ubuntu-latest, lite-${{ matrix.lite }})\n", "runs-on: ubuntu-latest\n", "      fail-fast: false\n",
+		"WS_TEST_EMBEDDED_PACKAGES:", "WS_REQUIRE_FRONTEND_BUILD:",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("lite job is missing %q", want)
+		}
+	}
+	shard := ciStepBlock(t, job, "Run lite tests")
+	for _, want := range []string{"run: bash scripts/ci-test-shard.sh lite ${{ matrix.args }}\n", "WS_SHARD_DEADLINE_SEC: \"840\"\n"} {
+		if !strings.Contains(shard, want) {
+			t.Errorf("lite shard step is missing %q", want)
+		}
+	}
+	const gate = "        if: matrix.lite == 'rest'\n"
+	extras := []string{
+		"Vet and test dev-tagged (wsdev) code", "Test wsflow package and release version contracts",
+		"Test daemon rebuild helper contracts", "Test CI retry runner fixtures", "Race-check in-memory routing and serialization",
+	}
+	for _, step := range extras {
+		if !strings.Contains(ciStepBlock(t, job, step), gate) {
+			t.Errorf("lite step %q must run on the rest leg only", step)
+		}
+	}
+	if n := strings.Count(job, gate); n != len(extras) {
+		t.Errorf("lite gates %d steps on the rest leg, want %d", n, len(extras))
+	}
+	// Legs share one run, so a fixed artifact name would overwrite logs.
+	if !strings.Contains(ciStepBlock(t, job, "Upload retry logs"), "          name: ws-mcp-ci-lite-${{ matrix.lite }}\n") {
+		t.Error("each lite leg needs its own retry artifact name")
 	}
 }
 
@@ -893,6 +933,7 @@ func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
 	runEnv := ciMappingEntry(t, run, 8, "env")
 	for _, want := range []string{
 		"          WS_SHARD_DEADLINE_SEC: \"840\"\n",
+		"          WS_SHARD_DISCOVERY_TIMEOUT_SEC: \"360\"\n",
 		"          GOTRACEBACK: all\n",
 		"          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs\n",
 	} {
@@ -902,6 +943,17 @@ func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
 	}
 	if ciMappingEntry(t, run, 8, "timeout-minutes") != "        timeout-minutes: 18\n" {
 		t.Error("matrix Run tests must keep its 18-minute timeout")
+	}
+	for id, shardStep := range map[string]string{"test": "Run tests", "lite": "Run lite tests"} {
+		download := ciStepBlock(t, jobs[id], "Download Go modules")
+		if ciMappingEntry(t, download, 8, "timeout-minutes") != "        timeout-minutes: 5\n" {
+			t.Errorf("%s module download must keep its 5-minute timeout", id)
+		}
+		setup := strings.Index(jobs[id], "      - name: Set up Go\n")
+		at := strings.Index(jobs[id], "      - name: Download Go modules\n")
+		if setup < 0 || at < setup || at > strings.Index(jobs[id], "      - name: "+shardStep+"\n") {
+			t.Errorf("%s must download Go modules after Go setup and before its shard", id)
+		}
 	}
 	dump := ciStepBlock(t, matrix, "Dump shard watchdog logs on failure")
 	if ciMappingEntry(t, dump, 8, "if") != "        if: failure() || cancelled()\n" ||
@@ -2700,6 +2752,8 @@ func TestCIRetryWorkflowCommands(t *testing.T) {
 	}{
 		{"ws-mcp-ci.yml", "prep", "Verify and build the TypeScript frontend", "python scripts/ci_retry.py run frontend-verify -- npm run --prefix frontend verify"},
 		{"ws-mcp-ci.yml", "prep", "Generate and verify embedded workflow packages", "python scripts/ci_retry.py run package-assets -- python -m unittest discover -s scripts -p test_generate_package_assets.py -v"},
+		{"ws-mcp-ci.yml", "test", "Download Go modules", "python scripts/ci_retry.py run go-mod-download -- go mod download"},
+		{"ws-mcp-ci.yml", "lite", "Download Go modules", "python scripts/ci_retry.py run go-mod-download -- go mod download"},
 		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v"},
 		{"ws-mcp-ci.yml", "lite", "Test wsflow package and release version contracts", "python scripts/ci_retry.py run version-contracts -- python -m unittest discover -s scripts -p 'test_*version.py' -v"},
 		{"ws-mcp-ci.yml", "lite", "Test daemon rebuild helper contracts", "python agents-plugin-tool/scripts/ci_retry.py run dev-contracts -- python -m unittest discover -s scripts -p 'test_dev*.py' -v"},

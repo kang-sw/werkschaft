@@ -291,8 +291,9 @@ env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuar
 - `lite mcp 0 2` / `1 2` split `internal/mcp`; `lite wsdashboard+ws-mcp+wsagent+rest`
   covers every other default package. Batches use `-timeout 8m` inside each
   shard's `2400s`. `verify_shards` checks package coverage and CI partitions
-  (`mcp` 6, `wsdashboard` 3 and 6, `ws-mcp` 2, `wsagent` 5), not the local
-  two-way `mcp` split.
+  (`mcp` 8, `wsdashboard` 3 and 6, `ws-mcp` 3, `wsagent` 7, and `rest` 4 while
+  preserving legacy `rest` 3 and `rest` 2 verification), not the local two-way
+  `mcp` split.
 - `wswhiteboard [I N]` selects `internal/wswhiteboard` alone (bare, `lite`,
   `browser`; no `+` unions). `rest` includes it, so never run both.
 - Step 6 runs selected `//go:build wsdev` tests, which no shard lane selects:
@@ -301,9 +302,14 @@ env -u WS_MCP_NAMESPACE go test -tags wsdev -count=1 -run '^TestExecGoTmpDirGuar
   Other wsdev-tagged tests (e.g. `internal/wsdashboard`) stay outside every
   lane. It is sweep-only; `scripts/ci-test-shard.sh` and CI stay unchanged.
 - One `ws/exec.locked` call per shard (`policy.exec-locked-discipline`). GitHub
-  Actions (`.github/workflows/ws-mcp-ci.yml`) runs `lite all`; changing that
-  requires `scripts/ci-test-shard.sh` and `internal/wsrsrc/ci_contract_test.go`
-  in lockstep.
+  Actions (`.github/workflows/ws-mcp-ci.yml`) keeps job id `lite` and splits it
+  into four Ubuntu `lite` matrix legs (`mcp`, `wsagent`, `wsdashboard`, and
+  `rest` running `ws-mcp+rest`), gating the extra checks (`wsdev`, Python
+  contracts, fixtures, and targeted `-race`) on `matrix.lite == 'rest'` and
+  uploading `ws-mcp-ci-lite-<leg>` per leg; the local review sweep stays on its
+  separate three gap-free `lite` shards above. Changing CI selectors requires
+  `scripts/ci-test-shard.sh` and `internal/wsrsrc/ci_contract_test.go` in
+  lockstep.
 - Build, frontend verify, asset generation, and the shard lanes are module-wide
   review evidence. Heavy/long `-race`, timing lanes, and Windows vet are
   release-gate, CI, or opt-in; routine worker `-race` scope is defined below.
@@ -421,8 +427,12 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
   `-timeout 8m`.
 - **Whole-package / single-batch `-timeout`:** `run_packages()` and single-batch
   `run_pkg_shard()` share `pkg_go_timeout()`: `20m` when `WS_SHARD_DEADLINE_SEC`
-  is unset/empty, else remaining `shard_deadline - 60s`, floored at `60s`. CI's
-  matrix `Run tests` step sets `WS_SHARD_DEADLINE_SEC=840` and
+  is unset/empty, else remaining `shard_deadline - 60s`, floored at `60s`. Both
+  `test` and `lite` pre-download modules in a `Download Go modules` step
+  (`timeout-minutes: 5`, `ci_retry.py run go-mod-download -- go mod download`).
+  CI's indexed matrix `Run tests` step (`timeout-minutes: 18`, job
+  `timeout-minutes: 25`, retry window `30m`) sets `WS_SHARD_DEADLINE_SEC=840`,
+  `WS_SHARD_DISCOVERY_TIMEOUT_SEC=360` (capped to remaining shard budget), and
   `GOTRACEBACK=all` (best-effort stacks); `supervise` enforces the absolute
   shard deadline. `Upload shard logs` (`if: always()`) uploads
   `ci-shard-logs/*.log` (`packages.log`, `shard.log`, batch logs).
@@ -502,7 +512,7 @@ and never add `TestTestwaitRatchet` baseline rows to absorb one.
   | Source | Location | Files | Artifact |
   |---|---|---|---|
   | Go shard | `WS_SHARD_LOG_DIR` (`$RUNNER_TEMP/ci-shard-logs` in CI; set locally to keep) | `packages.log`, `shard.log`, batch logs, `*-retry-*.log`, `*.events.log`, `retry-summary.log` | `ci-shard-logs-<os>-<shard>` (`ci-shard-logs/*.log`) |
-  | `ci_retry.py` | `$RUNNER_TEMP/ci-retry-logs/` (system temp if unset) | `<label>-<id>-attempt-<n>.log`, on success `<label>-<id>-summary.log` | `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite`, `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`, `ws-mcp-ci-long-windows`, and other workflows' equivalents |
+  | `ci_retry.py` | `$RUNNER_TEMP/ci-retry-logs/` (system temp if unset) | `<label>-<id>-attempt-<n>.log`, on success `<label>-<id>-summary.log` | `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite-<leg>`, `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`, `ws-mcp-ci-long-windows`, and other workflows' equivalents |
 
 - **Runner fixtures:** `scripts/test_ci_test_shard.py` and
   `scripts/test_ci_retry.py` run in lite via `ci_retry.py`;

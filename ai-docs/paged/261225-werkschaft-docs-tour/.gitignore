@@ -1,0 +1,27 @@
+# Commit text sources only. Media, backups, staging, previews and caches stay local.
+*.mp4
+*.mov
+*.m4v
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.f32le
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.avif
+*.pdf
+.backup-*
+release-v*-staging/
+video-*/
+!video-*-v3-*/
+preview/
+plan.md
+__pycache__/
+*.pyc
+.DS_Store
