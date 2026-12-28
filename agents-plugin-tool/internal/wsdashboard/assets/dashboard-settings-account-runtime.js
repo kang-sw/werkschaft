@@ -6,7 +6,7 @@
     const {
       el, button, append, svgIcon, t, h, nav, endpointSpec, endpointKey,
       accountRequest, pending, showTiers, openVoice, isVoiceOpenRouterShared, onStatusChange,
-      refreshStatus, loadEndpoints, onChange
+      refreshStatus, loadEndpoints, onChange, selectSection, refreshLinks
     } = ctx;
 
     const group = h.groupCard("2", t("js.settings.account.group_runtime_title"), t("js.settings.account.group_runtime_subtitle"));
@@ -335,6 +335,30 @@
     }
 
     /* ---------- OpenRouter API ---------- */
+    let curlLink = null;
+    const curlChip = button("acc-chip-link", "", event => {
+      if (!event.isTrusted || !curlChip.isConnected || curlChip.disabled || openRouterBusy || !curlLink) return;
+      if (curlLink.linked) selectSection("http_auth");
+      else if (curlLink.configured) window.openHTTPAuthRegistration({entry: "settings", linked_provider: "openrouter"});
+    });
+    curlChip.setAttribute("data-ws-dom-exclude", "1");
+
+    function setCurlLink(link) {
+      curlLink = link;
+      if (!link) {
+        curlChip.remove();
+        return;
+      }
+      const {linked, configured} = link;
+      curlChip.dataset.accountCurlChip = linked ? (configured ? "manage" : "missing") : (configured ? "create" : "unset");
+      curlChip.textContent = linked
+        ? t(configured ? "js.settings.account.openrouter_curl_manage" : "js.settings.account.openrouter_curl_missing")
+        : t(configured ? "js.settings.account.openrouter_curl_create" : "js.settings.account.openrouter_curl_unset");
+      curlChip.disabled = openRouterBusy || (!linked && !configured);
+      const row = openRouter.kids.querySelector(".acc-row-main") || openRouter.kids.querySelector(".acc-empty-row");
+      if (row) row.append(curlChip);
+    }
+
     function closeOpenRouterEditor() {
       if (!orForm) return;
       orForm.input.value = "";
@@ -403,6 +427,7 @@
         if (result.changed) window.WsSettingsCombobox?.invalidateChoices();
         if (editor && orForm === editor) closeOpenRouterEditor();
         nav.status.openrouter = result.status;
+        if (op !== "recheck") refreshLinks();
         if (typeof onStatusChange === "function") onStatusChange(nav.status);
         onChange();
       } catch (error) {
@@ -487,6 +512,7 @@
 
       if (orForm) kidNodes.push(orForm.form);
       openRouter.kids.replaceChildren(...kidNodes);
+      if (curlLink) setCurlLink(curlLink);
       if (openRouterBusy) openRouter.acts.querySelectorAll("button").forEach(c => { c.disabled = true; });
       if (openRouterError && !orForm) {
         notice = openRouterError;
@@ -731,7 +757,10 @@
       const previousAttempt = signIn;
       if (!openAIBusy && JSON.stringify(signIn) !== JSON.stringify(result.sign_in)) signIn = result.sign_in;
       if (pending(signIn)) schedulePoll();
-      if (JSON.stringify(before?.openrouter) !== JSON.stringify(result.openrouter)) updateOpenRouter();
+      if (JSON.stringify(before?.openrouter) !== JSON.stringify(result.openrouter)) {
+        if (before) refreshLinks();
+        updateOpenRouter();
+      }
       if (before?.openai_ready !== result.openai_ready || before?.loopback_peer !== result.loopback_peer ||
           previousAttempt !== signIn || JSON.stringify(before?.openai) !== JSON.stringify(result.openai) ||
           JSON.stringify(before?.openai_accounts) !== JSON.stringify(result.openai_accounts)) {
@@ -757,6 +786,7 @@
       element: group.root,
       applyStatus,
       updateOpenRouter,
+      setCurlLink,
       updateOpenAI,
       updateEndpoints,
       updateEndpointMasks,

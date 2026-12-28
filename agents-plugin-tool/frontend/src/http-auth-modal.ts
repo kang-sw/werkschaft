@@ -15,6 +15,7 @@
 //   forge       "github" | "gitlab": open on the Forge sign-in method
 //   git_host    forge host preset (e.g. "github.com", "gitlab.corp.example")
 //   target_url  target preset for a new Settings slot
+//   linked_provider  "openrouter": preselect the Account key on a new Settings slot
 //   rotate      open an edit with secret replacement already selected
 //   entry       "settings" | "forge" | "lead" source label
 //   onDone      called with the outcome after a save or reject
@@ -58,7 +59,7 @@ export interface HTTPAuthSlot {
   client_id?: string;
   scopes?: string[];
   expires_at?: string;
-  provider_ref?: string;
+  linked_provider?: string;
 }
 
 export interface HTTPAuthRecipe {
@@ -124,6 +125,7 @@ export interface HTTPAuthOpenOptions {
   git_host?: string;
   target_url?: string;
   rotate?: boolean;
+  linked_provider?: "openrouter";
   entry?: "settings" | "forge" | "lead";
   onDone?: (outcome: HTTPAuthOutcome) => void;
 }
@@ -146,6 +148,9 @@ export interface HTTPAuthState {
   fingerprint: string;
   request: HTTPAuthProposal | null;
   existing: HTTPAuthSlot | null;
+  linked: boolean;
+  linkedKeyConfigured?: boolean;
+  unlinkedDraft?: Pick<HTTPAuthState, "url" | "method" | "slot" | "alias" | "visibility" | "httpOptin">;
   url: string;
   slot: string;
   alias: string;
@@ -180,6 +185,7 @@ export interface HTTPAuthState {
 }
 
 export const API = "/api/http-auth";
+const OPENROUTER_ORIGIN = "https://openrouter.ai";
 export const DEFAULT_SCOPES: Record<ForgeProvider, string[]> = { github: ["repo", "read:org"], gitlab: ["api", "read_user"] };
 export const ALL_SCOPES: Record<ForgeProvider, string[]> = {
   github: ["repo", "read:org", "workflow", "gist"],
@@ -202,6 +208,8 @@ const ERROR_KEYS: Record<string, string> = {
   stale: "js.http_auth.modal.err.stale",
   slot_not_found: "js.http_auth.modal.err.slot_not_found",
   read_only: "js.http_auth.modal.err.read_only",
+  linked_key_missing: "js.http_auth.modal.err.linked_key_missing",
+  linked_requires_settings: "js.http_auth.modal.err.linked_requires_settings",
   secret_required: "js.http_auth.modal.err.secret_required",
   store_full: "js.http_auth.modal.err.store_full",
   conflict: "js.http_auth.modal.err.conflict",
@@ -396,7 +404,7 @@ function stripSlot(s: HTTPAuthSlot | null | undefined): Record<string, unknown> 
     id: s.id, slot: s.slot, alias: s.alias || "", target_url: s.target_url, allow_http_plaintext: !!s.allow_http_plaintext,
     git_host: s.git_host || "", api_host: s.api_host || "", visibility: s.visibility || "", auth_method: s.auth_method,
     field: s.field || "", prefix: s.prefix || "", token_endpoint: s.token_endpoint || "", client_id: s.client_id || "",
-    scopes: (s.scopes || []).join(" "),
+    scopes: (s.scopes || []).join(" "), linked_provider: s.linked_provider || "",
   };
 }
 
@@ -410,7 +418,28 @@ export function fingerprint(reg: { request?: HTTPAuthProposal | null; existing?:
   });
 }
 
-export function initialState(reg: HTTPAuthRegistration, opts: HTTPAuthOpenOptions, config: HTTPAuthOAuthConfig | null): HTTPAuthState {
+function canOfferLink(opts: HTTPAuthOpenOptions): boolean {
+  return !opts.request_id && !opts.slot_id && !opts.forge && (!opts.entry || opts.entry === "settings");
+}
+
+function selectLink(s: HTTPAuthState, enabled: boolean) {
+  if (enabled) {
+    const { url, method, slot, alias, visibility, httpOptin } = s;
+    s.unlinkedDraft = { url, method, slot, alias, visibility, httpOptin };
+    s.url = OPENROUTER_ORIGIN + "/";
+    s.method = "bearer";
+    s.slot = s.alias = "openrouter";
+    s.visibility = "explicit-grant";
+    s.httpOptin = false;
+  } else {
+    Object.assign(s, s.unlinkedDraft);
+    delete s.unlinkedDraft;
+  }
+  s.linked = enabled;
+}
+
+export function initialState(reg: HTTPAuthRegistration, opts: HTTPAuthOpenOptions, config: HTTPAuthOAuthConfig | null,
+  linkedKeyConfigured?: boolean): HTTPAuthState {
   const tuple: { request_id?: string; slot_id?: string } = {};
   if (opts.request_id) tuple.request_id = opts.request_id;
   if (opts.slot_id) tuple.slot_id = opts.slot_id;
@@ -425,6 +454,7 @@ export function initialState(reg: HTTPAuthRegistration, opts: HTTPAuthOpenOption
     fingerprint: fingerprint(reg),
     request,
     existing,
+    linked: false,
     url: "",
     slot: "",
     alias: "",
@@ -482,7 +512,8 @@ export function initialState(reg: HTTPAuthRegistration, opts: HTTPAuthOpenOption
     st.scopesText = (existing.scopes || []).join(" ");
     st.httpOptin = !!existing.allow_http_plaintext;
     st.visibility = existing.visibility === "default-shared" ? "default-shared" : "explicit-grant";
-    st.replaceSecret = !!opts.rotate && !isInteractive(existing.auth_method);
+    st.linked = existing.linked_provider === "openrouter";
+    st.replaceSecret = !st.linked && !!opts.rotate && !isInteractive(existing.auth_method);
     const provider = forgeOfSlot(existing);
     if (st.method === "forge" && provider) {
       st.forge.provider = provider;
@@ -500,6 +531,10 @@ export function initialState(reg: HTTPAuthRegistration, opts: HTTPAuthOpenOption
     st.slot = opts.forge === "github" ? "github" : "gitlab";
   } else {
     setForge("github", "github.com");
+  }
+  if (canOfferLink(opts) && !request) {
+    st.linkedKeyConfigured = linkedKeyConfigured;
+    if (linkedKeyConfigured && opts.linked_provider === "openrouter") selectLink(st, true);
   }
   return st;
 }
@@ -535,7 +570,7 @@ export function interactiveEdit(st: HTTPAuthState): boolean {
 
 // secretKinds lists the secret inputs the current method shows.
 export function secretKinds(st: HTTPAuthState): string[] {
-  if (forgeBrowser(st)) return [];
+  if (st.linked || forgeBrowser(st)) return [];
   switch (st.method) {
     case "basic":
       return ["username", "password"];
@@ -552,7 +587,7 @@ export function oauthSave(st: HTTPAuthState): boolean {
 }
 
 export function needsNewSecret(st: HTTPAuthState): boolean {
-  if (forgeBrowser(st)) return false;
+  if (st.linked || forgeBrowser(st)) return false;
   if (st.mode === "user-new" || st.mode === "lead-new") return true;
   if (st.mode === "lead-mutation") return st.mut.choice === "new";
   return st.replaceSecret;
@@ -580,7 +615,7 @@ export function buildProfile(st: HTTPAuthState): HTTPAuthSlot {
     const ex = st.existing;
     const p: HTTPAuthSlot = { ...ex, visibility: st.visibility };
     delete p.expires_at;
-    delete p.provider_ref;
+    delete p.linked_provider;
     if (alias) p.alias = alias;
     else delete p.alias;
     return p;
@@ -646,7 +681,7 @@ export function buildProfile(st: HTTPAuthState): HTTPAuthSlot {
 // protectedChanged: the store keeps a stored secret only when the
 // destination and injection are unchanged, so any change forces re-entry.
 export function protectedChanged(st: HTTPAuthState, p: HTTPAuthSlot): boolean {
-  if (st.mode !== "user-edit" || !st.existing) return false;
+  if (st.mode !== "user-edit" || !st.existing || st.linked) return false;
   const ex = st.existing;
   const norm = (v: string | undefined) => (v || "").trim();
   return norm(p.target_url) !== norm(ex.target_url) || p.auth_method !== ex.auth_method || norm(p.field) !== norm(ex.field) ||
@@ -659,6 +694,9 @@ export function blockers(st: HTTPAuthState, p: HTTPAuthSlot, filled: Record<stri
   const b: Array<[string, ...string[]]> = [];
   if (st.settled) b.push(["js.http_auth.modal.block.settled"]);
   const cls = classifyTarget(p.target_url);
+  if (st.linked && cls.ok && (cls.scheme !== "https" || cls.authority !== "openrouter.ai" || p.auth_method !== "bearer")) {
+    b.push(["js.http_auth.modal.err.read_only"]);
+  }
   if (st.method === "forge" && !forgeTarget(st.forge.provider, st.forge.host)) b.push(["js.http_auth.modal.block.git_host"]);
   else if (cls.code === "empty") b.push(["js.http_auth.modal.block.target_empty"]);
   else if (cls.code === "invalid") b.push(["js.http_auth.modal.block.target_invalid"]);
@@ -690,7 +728,7 @@ export function blockers(st: HTTPAuthState, p: HTTPAuthSlot, filled: Record<stri
 }
 
 export function keepAllowed(st: HTTPAuthState, p: HTTPAuthSlot): boolean {
-  return !!st.existing && st.existing.auth_method === p.auth_method;
+  return !st.linked && !!st.existing && st.existing.auth_method === p.auth_method;
 }
 
 // buildSaveBody assembles the POST /save body. Secret material comes from
@@ -699,6 +737,13 @@ export function buildSaveBody(st: HTTPAuthState, p: HTTPAuthSlot, secrets: Recor
   const body: Record<string, unknown> = { nonce: st.nonce };
   if (st.tuple.request_id) body.request_id = st.tuple.request_id;
   if (st.tuple.slot_id) body.slot_id = st.tuple.slot_id;
+  if (st.linked) {
+    body.profile = p;
+    if (st.mode === "user-new" && st.entry === "settings" && !st.tuple.request_id && !st.tuple.slot_id) {
+      body.linked_provider = "openrouter";
+    }
+    return body;
+  }
   if (oauthSave(st) && st.forge.flow) {
     const prof: Record<string, unknown> = { slot: p.slot, visibility: p.visibility };
     if (p.alias) prof.alias = p.alias;
@@ -912,11 +957,15 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     };
   }
 
-  function emit(outcome: HTTPAuthOutcome) {
+  function notifyChange(outcome: HTTPAuthOutcome) {
     const w = env.win;
     if (w && typeof w.dispatchEvent === "function" && typeof w.CustomEvent === "function") {
       w.dispatchEvent(new w.CustomEvent("ws:http-auth-changed", { detail: outcome }));
     }
+  }
+
+  function emit(outcome: HTTPAuthOutcome) {
+    notifyChange(outcome);
     if (opts.onDone) {
       try {
         opts.onDone(outcome);
@@ -976,7 +1025,8 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     const fp = fingerprint(r.data);
     if (fp !== cur.fingerprint) {
-      const next = initialState(r.data, opts, cur.config);
+      const next = initialState(r.data, opts, cur.config, cur.linkedKeyConfigured);
+      if (next.linked) wipeSecrets();
       next.error = errText("stale_review");
       next.forge.flow = null;
       st = next;
@@ -990,7 +1040,8 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
 
   async function open(o?: HTTPAuthOpenOptions): Promise<boolean> {
     const next = o || {};
-    if (st && root && !st.done && (st.tuple.request_id || "") === (next.request_id || "") && (st.tuple.slot_id || "") === (next.slot_id || "") && !next.forge) {
+    if (st && root && !st.done && !next.forge && opts.linked_provider === next.linked_provider &&
+        (st.tuple.request_id || "") === (next.request_id || "") && (st.tuple.slot_id || "") === (next.slot_id || "")) {
       // Re-entry for the same target keeps the in-progress review (and any
       // owner-entered secret) instead of minting a second form.
       focusModal();
@@ -1013,12 +1064,21 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       return true;
     }
     let config: HTTPAuthOAuthConfig | null = null;
+    let linkedKeyConfigured: boolean | undefined;
     if (!next.request_id) {
-      const c = await api<HTTPAuthOAuthConfig>("GET", "/oauth/config");
+      const [c, view] = await Promise.all([
+        api<HTTPAuthOAuthConfig>("GET", "/oauth/config"),
+        canOfferLink(next) ? api<{ linked_key_configured: boolean }>("GET", "/slots") : null,
+      ]);
       if (seq !== openSeq) return false;
       config = c.ok ? c.data : null;
+      if (typeof view?.data?.linked_key_configured === "boolean") linkedKeyConfigured = view.data.linked_key_configured;
+      if (view && next.linked_provider && linkedKeyConfigured !== true) {
+        renderFailure(view.code || "linked_key_missing");
+        return true;
+      }
     }
-    st = initialState(reg.data, next, config);
+    st = initialState(reg.data, next, config, linkedKeyConfigured);
     if (st.settled) st.error = errText("request_settled");
     render();
     return true;
@@ -1212,6 +1272,19 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     els.lock = h("section", { class: "d-ha-lock", "aria-label": T("js.http_auth.modal.lock.aria") });
     body.appendChild(els.lock);
+    if (s.linkedKeyConfigured !== undefined) {
+      const toggle = checkbox(s.linked, (enabled) => {
+        if (toggle.disabled) return;
+        wipeSecrets();
+        selectLink(s, enabled);
+        s.error = "";
+        render("link-openrouter");
+      }, "link-openrouter");
+      els.linkToggle = toggle;
+      body.appendChild(h("label", { class: "d-ha-chk" }, toggle,
+        h("span", { text: T("js.http_auth.modal.link_openrouter") }),
+        !s.linkedKeyConfigured ? h("span", { class: "d-ha-hint", text: errText("linked_key_missing") }) : null));
+    }
     if (lead && s.request) {
       body.appendChild(h("p", { class: "d-ha-reason" }, h("span", { class: "q", text: T("js.http_auth.modal.reason") }), h("span", { class: "txt", text: s.request.recipe.reason || "—" })));
     } else if (s.method !== "forge") {
@@ -1228,9 +1301,11 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       }, "optin"), h("span", { text: T("js.http_auth.modal.optin.check") })));
     body.appendChild(els.optin);
     const credentials = methodSection(s);
-    els.fields = h("div", { class: "d-ha-fields" });
-    buildFields(s, els.fields);
-    credentials.appendChild(els.fields);
+    if (!s.linked) {
+      els.fields = h("div", { class: "d-ha-fields" });
+      buildFields(s, els.fields);
+      credentials.appendChild(els.fields);
+    }
     body.appendChild(credentials);
     body.appendChild(visibilitySection(s));
     if (s.mode === "lead-mutation") body.appendChild(mutationSection(s));
@@ -1241,7 +1316,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     }
     modal.appendChild(body);
     modal.appendChild(footer(s));
-    modal.appendChild(h("div", { class: "d-ha-foot-trust", text: T("js.http_auth.modal.trust_footer") }));
+    modal.appendChild(h("div", { class: "d-ha-foot-trust", text: T(s.linked ? "js.http_auth.store.linked_note" : "js.http_auth.modal.trust_footer") }));
     mount(scrim);
   }
 
@@ -1311,13 +1386,19 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
 
   function targetSection(s: HTTPAuthState): HTMLElement {
     const edit = s.mode === "user-edit";
-    const url = textField("js.http_auth.modal.target.url", s.url, (v) => {
-      s.url = v;
-    }, { placeholder: "https://api.example.com/v1", ha: "url", readOnly: interactiveEdit(s) });
+    const url = s.linked
+      ? textField("js.http_auth.modal.target.path", s.url.slice(OPENROUTER_ORIGIN.length).replace(/^:443/, "") || "/", (v) => {
+          // Concatenate an absolute path. URL resolution would let //host replace the origin.
+          s.url = OPENROUTER_ORIGIN + (v.startsWith("/") ? v : "/" + v);
+        }, { placeholder: "/", ha: "path" })
+      : textField("js.http_auth.modal.target.url", s.url, (v) => {
+          s.url = v;
+        }, { placeholder: "https://api.example.com/v1", ha: "url", readOnly: interactiveEdit(s) });
     els.url = url.lastChild as HTMLElement;
     return h("section", { class: "d-ha-sec" },
       h("div", { class: "d-ha-sec-hd" }, h("span", { class: "lbl", text: T("js.http_auth.modal.target.section") }), help(T("js.http_auth.modal.target.section"), T("js.http_auth.modal.target.hint"))),
-      url,
+      s.linked ? h("div", { class: "d-ha-grid2" },
+        textField("js.http_auth.modal.target.url", OPENROUTER_ORIGIN, () => {}, { ha: "url", readOnly: true }), url) : url,
       h("div", { class: "d-ha-grid2" },
         textField("js.http_auth.modal.slot.name", s.slot, (v) => {
           s.slot = v;
@@ -1339,6 +1420,12 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
   }
 
   function methodSection(s: HTTPAuthState): HTMLElement {
+    if (s.linked) {
+      return h("section", { class: "d-ha-sec d-ha-credentials" },
+        h("div", { class: "d-ha-sec-hd" },
+          h("span", { class: "lbl", text: T(methodLabelKey("bearer")) }),
+          h("span", { class: "d-ha-pill pri", text: T("js.http_auth.store.badge.linked") })));
+    }
     const box = h("div", { class: "d-ha-methods", role: "radiogroup", "aria-label": T("js.http_auth.modal.method.section") });
     const lockedEdit = interactiveEdit(s);
     for (const key of METHOD_KEYS) {
@@ -1704,6 +1791,7 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
       els.err.textContent = s.error;
     }
     if (s.done) return;
+    if (els.linkToggle) (els.linkToggle as HTMLInputElement).disabled = s.busy || !s.linkedKeyConfigured || s.forge.busy || !!s.forge.flow;
     const p = buildProfile(s);
     if (protectedChanged(s, p) && !s.replaceSecret && !interactiveEdit(s)) {
       s.replaceSecret = true;
@@ -1852,7 +1940,12 @@ export function createHTTPAuthModal(env: HTTPAuthEnv): HTTPAuthController {
     const body = buildSaveBody(s, p, secrets);
     s.nonceSpent = true;
     const r = await api<{ slot: HTTPAuthSlot; granted?: boolean; grant_error?: string }>("POST", "/save", body);
-    if (st !== s) return;
+    if (st !== s) {
+      // Closing the form cannot cancel a committed link. Invalidate the
+      // visible Settings panel without invoking a newer form's callback.
+      if (s.linked && r.ok && r.data) notifyChange({ action: "saved", slot: r.data.slot });
+      return;
+    }
     s.busy = false;
     if (!r.ok || !r.data) {
       // Secrets stay in their inputs for a retry; the retry re-mints.
