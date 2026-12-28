@@ -222,6 +222,9 @@ type TopicView struct {
 	StateDiagnostic *StateDiagnostic
 	// Closed marks a topic the lead closed.
 	Closed bool
+	// RubberStamp marks an open topic the user put on rubber-stamp, as stored
+	// (ViewInput.RubberStamps). A closed topic never carries it.
+	RubberStamp bool
 	// UpdatedAt is the topic's latest change, the newest change time among
 	// its items, body, recap, and stream entries (logs, panels, and the
 	// system events of closes, reopens, item and content changes) (RFC 3339,

@@ -241,10 +241,11 @@ func closedOutsideLinkView(view wswhiteboard.View) wswhiteboard.View {
 // without its panels: a full layout under the served page's link rule.
 func servedViewInput(record sessionRecord, replyID string) wswhiteboard.ViewInput {
 	return wswhiteboard.ViewInput{
-		Layout:   wswhiteboard.LayoutFull,
-		ReplyID:  replyID,
-		Held:     record.boardHeld,
-		FileText: servedFileText(record.Root),
+		Layout:       wswhiteboard.LayoutFull,
+		ReplyID:      replyID,
+		Held:         record.boardHeld,
+		RubberStamps: record.boardStampedTopics,
+		FileText:     servedFileText(record.Root),
 		// The image's version (&v=, which the route ignores) changes the
 		// rendered page when the file changes, so an edited image reaches a
 		// page that already shows it: a frame remounts and relays it again.

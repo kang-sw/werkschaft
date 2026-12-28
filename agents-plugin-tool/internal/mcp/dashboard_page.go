@@ -323,6 +323,9 @@ func boardMemoBaseWithMarker(record sessionRecord, lang string, reasked map[int]
 	// here (not in boardMemoSharedBase) so the board memo and NonLiveFingerprint
 	// invalidate while untouched topics reuse their per-topic memo units.
 	fmt.Fprintf(h, "held\x00%v\x00", record.boardHeld)
+	// Rubber-stamp writes move no revision either. Each topic's own flag is in
+	// its topic revision, so the other topics still reuse their units.
+	fmt.Fprintf(h, "stamped\x00%q\x00", record.boardStampedTopics)
 	// Idle retention prunes mockup bundles without a board write, so the
 	// revision above does not move: fold which bundles remain so a refresh
 	// shows the "snapshot unavailable" fallback, not a frame that now 404s.
