@@ -72,8 +72,7 @@ export function shadeSun(input: LandLightInput, prepared: PreparedLandLight, cel
  * workers can share the levels. Returns the number of cells with a walk.
  */
 export function shadeSunLevels(views: readonly HeightView[], cells: readonly (LightCells | undefined)[], sun: LocalSun, top: number, out: readonly (Float32Array | undefined)[], first: number, last: number): number {
-  const across = Math.max(f(Math.sqrt(sun.su * sun.su + sun.sv * sun.sv)), f(1e-4));
-  const ray: Ray = { sun, du: f(sun.su / across), dv: f(sun.sv / across), perAcross: 1 / across, top };
+  const ray = rayTo(sun, top);
   let walked = 0;
   for (let l = last; l >= first; l--) {
     const own = cells[l], into = out[l];
@@ -83,20 +82,54 @@ export function shadeSunLevels(views: readonly HeightView[], cells: readonly (Li
   return walked;
 }
 
+/** Refuses rows that are no band of a level: the first one has to be even, the end even or that of the level. */
+export function checkRows({ ny }: LightCells, from: number, to: number): void {
+  const isEdge = (y: number) => Number.isInteger(y) && (y % 2 === 0 || y === ny);
+  if (!(isEdge(from) && isEdge(to) && from >= 0 && from < to && to <= ny)) throw new RangeError(`land light: ${from} to ${to} are no rows of a level with ${ny}`);
+}
+
+/**
+ * The sun of the rows `from` up to `to` of one level, as shadeSun() gives it.
+ * `out` holds these rows only, so a part of a whole level will do as well. The
+ * even cells of the row past them are walked too and put into `next`, which
+ * needs room for one row. `views` must hold every level from 0 to `l`. Returns
+ * the number of cells of the band with a walk.
+ */
+export function shadeSunRows(views: readonly HeightView[], l: number, cells: LightCells, sun: LocalSun, top: number, from: number, to: number, out: Float32Array, next: Float32Array): number {
+  const { nx, ny } = cells, ray = rayTo(sun, top);
+  checkRows(cells, from, to);
+  if (!views[l] || out.length < (to - from) * nx || next.length < nx) throw new RangeError(`land light: level ${l} lacks its heights or room for the sun of its rows`);
+  let walked = 0;
+  for (let y = from, at = 0; y < to; y++) for (let x = 0; x < nx; x++, at++) walked += shadeAt(views, l, cells, x, y, ray, out, at);
+  if (to < ny) for (let x = 0; x < nx; x += 2) shadeAt(views, l, cells, x, to, ray, next, x);
+  for (let y = from; y < to; y++) walked += fillRow(views, l, cells, y, ray, out, (y - from) * nx, y + 1 === to ? next : null);
+  return walked;
+}
+
 /** The sun and its direction over the ground. Heights along it rise by sy times the way, divided by the length across. */
 type Ray = { readonly sun: LocalSun; readonly du: number; readonly dv: number; readonly perAcross: number; readonly top: number };
+function rayTo(sun: LocalSun, top: number): Ray {
+  const across = Math.max(f(Math.sqrt(sun.su * sun.su + sun.sv * sun.sv)), f(1e-4));
+  return { sun, du: f(sun.su / across), dv: f(sun.sv / across), perAcross: 1 / across, top };
+}
 
 /** Every cell that needs its sun and, as sources of bounce, those at even column and row. */
 function shadeCells(views: readonly HeightView[], l: number, cells: LightCells, ray: Ray, out: Float32Array): number {
-  const { nx, ny } = cells, view = views[l]!;
+  const { nx, ny } = cells;
   let walked = 0;
   for (let y = 0, k = 0; y < ny; y++) for (let x = 0; x < nx; x++, k++) {
-    if (((x | y) & 1) !== 0 && (todoOf(cells, k) & needsSun) === 0) continue;
-    if (view.gaps && !hasGround(view, x, y)) { out[k] = NaN; continue; }
-    out[k] = shadeCell(views, l, cells, x, y, ray);
-    walked++;
+    walked += shadeAt(views, l, cells, x, y, ray, out, k);
   }
   return walked;
+}
+
+/** One of those cells, into out[at]. Leaves the others alone. Returns 1 for a walk, else 0. */
+function shadeAt(views: readonly HeightView[], l: number, cells: LightCells, x: number, y: number, ray: Ray, out: Float32Array, at: number): number {
+  if (((x | y) & 1) !== 0 && (todoOf(cells, y * cells.nx + x) & needsSun) === 0) return 0;
+  const view = views[l]!;
+  if (view.gaps && !hasGround(view, x, y)) { out[at] = NaN; return 0; }
+  out[at] = shadeCell(views, l, cells, x, y, ray);
+  return 1;
 }
 
 /**
@@ -105,26 +138,34 @@ function shadeCells(views: readonly HeightView[], l: number, cells: LightCells, 
  * with none left the cell gets its own walk. Returns how many did.
  */
 function fillBetween(views: readonly HeightView[], l: number, cells: LightCells, ray: Ray, out: Float32Array): number {
-  const { nx, ny } = cells, view = views[l]!;
+  const { nx, ny } = cells;
   let walked = 0;
   for (let y = 0; y < ny; y++) {
-    const odd = y & 1, row = y * nx, above = row - odd * nx, below = odd && y + 1 < ny ? row + nx : above;
-    for (let x = 1 - odd; x < nx; x += 2 - odd) {
-      const k = row + x;
-      if ((todoOf(cells, k) & needsSun) !== 0) continue;
-      if (view.gaps && !hasGround(view, x, y)) { out[k] = NaN; continue; }
-      const p = x & ~1, q = x & 1 && x + 1 < nx ? x + 1 : p;
-      const a = out[above + p]!, b = out[above + q]!, c = out[below + p]!, d = out[below + q]!;
-      const mean = odd ? f(f(f(a + b) + c) + d) * 0.25 : f(a + b) * 0.5;
-      if (mean === mean) { out[k] = mean; continue; }
-      let sum = 0, known = 0;
-      if (a === a) { sum += a; known++; }
-      if (b === b) { sum += b; known++; }
-      if (c === c) { sum += c; known++; }
-      if (d === d) { sum += d; known++; }
-      if (known > 0) out[k] = sum / known;
-      else { out[k] = shadeCell(views, l, cells, x, y, ray); walked++; }
-    }
+    walked += fillRow(views, l, cells, y, ray, out, y * nx, null);
+  }
+  return walked;
+}
+
+/** One row of them, which starts at out[row]. The row after it follows there too, unless `next` holds that one. */
+function fillRow(views: readonly HeightView[], l: number, cells: LightCells, y: number, ray: Ray, out: Float32Array, row: number, next: Float32Array | null): number {
+  const { nx, ny } = cells, view = views[l]!, first = y * nx, odd = y & 1, above = row - odd * nx, isBetween = odd !== 0 && y + 1 < ny;
+  const after = isBetween && next !== null ? next : out, below = !isBetween ? above : next !== null ? 0 : row + nx;
+  let walked = 0;
+  for (let x = 1 - odd; x < nx; x += 2 - odd) {
+    const k = row + x;
+    if ((todoOf(cells, first + x) & needsSun) !== 0) continue;
+    if (view.gaps && !hasGround(view, x, y)) { out[k] = NaN; continue; }
+    const p = x & ~1, q = x & 1 && x + 1 < nx ? x + 1 : p;
+    const a = out[above + p]!, b = out[above + q]!, c = after[below + p]!, d = after[below + q]!;
+    const mean = odd ? f(f(f(a + b) + c) + d) * 0.25 : f(a + b) * 0.5;
+    if (mean === mean) { out[k] = mean; continue; }
+    let sum = 0, known = 0;
+    if (a === a) { sum += a; known++; }
+    if (b === b) { sum += b; known++; }
+    if (c === c) { sum += c; known++; }
+    if (d === d) { sum += d; known++; }
+    if (known > 0) out[k] = sum / known;
+    else { out[k] = shadeCell(views, l, cells, x, y, ray); walked++; }
   }
   return walked;
 }

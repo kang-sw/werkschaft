@@ -5,6 +5,7 @@ import type { HeightView, LightCells } from './land-light-cells.ts';
 import { centre, heightCode } from './land-light-heights.ts';
 import { packLevel } from './land-light-prepare.ts';
 import type { PreparedLandLight } from './land-light-prepare.ts';
+import { checkRows } from './land-light-sun.ts';
 import type { ShadedSun } from './land-light-sun.ts';
 import type { LandLightInput, Levels } from './land-light-types.ts';
 
@@ -124,26 +125,48 @@ export function sampleGather(input: LandLightInput, prepared: PreparedLandLight,
   });
 }
 
-/** Walks the anchors of an even row, into the row and as bytes. */
-export function anchorRow(walk: Walk, y: number, row: AnchorRow, out: Uint8Array, counts: GatherCounts): void {
+/**
+ * The four gathered bytes of the rows `from` up to `to` of the level, of every
+ * cell that needs them. `out` holds these rows only, so a part of a whole level
+ * will do as well. The anchors of the row past them are walked too, but neither
+ * written nor counted. `rows` is overwritten.
+ */
+export function gatherRows(walk: Walk, from: number, to: number, rows: readonly [AnchorRow, AnchorRow], out: Uint8Array, counts: GatherCounts): void {
+  const cells = walk.cells[walk.level]!, { nx, ny } = cells, first = from * nx;
+  checkRows(cells, from, to);
+  if (out.length < channels * (to - from) * nx) throw new RangeError(`land light: level ${walk.level} lacks room for the light of its rows`);
+  let [above, below] = rows;
+  for (let y = from; y < to; y += 2) {
+    [above, below] = [below, above];
+    anchorRow(walk, y, below, out, counts, first);
+    if (y > from) betweenRow(walk, y - 1, above, below, out, counts, first);
+    betweenRow(walk, y, below, null, out, counts, first);
+  }
+  if ((to & 1) !== 0) return;
+  if (to < ny) anchorRow(walk, to, above, null, counts);
+  betweenRow(walk, to - 1, below, to < ny ? above : null, out, counts, first);
+}
+
+/** Walks the anchors of an even row, into the row and as bytes. `out` begins with light cell `first`. Null for anchors that others only look at. */
+export function anchorRow(walk: Walk, y: number, row: AnchorRow, out: Uint8Array | null, counts: GatherCounts, first = 0): void {
   const cells = walk.cells[walk.level]!, { nx } = cells, { values, used } = row;
   for (let x = 0; x < nx; x += 2) {
-    const k = y * nx + x, own = (todoOf(cells, k) & needsGather) !== 0, at = anchorValues * (x >> 1);
+    const cell = y * nx + x, k = cell - first, own = (todoOf(cells, cell) & needsGather) !== 0, at = anchorValues * (x >> 1);
     used[x >> 1] = own ? 1 : 0;
     if (!own) continue;
     readSite(walk, x, y, values, at);
     trace(walk, x, y, values, at, values, at + siteValues);
     encode(out, channels * k, values[at + 6]!, values[at + 7]!, values[at + 8]!, values[at + 9]!);
-    counts.anchors++;
+    if (out !== null) counts.anchors++;
   }
 }
 
-/** The cells of a row that are no anchors. `below` is null in an even row and past the last anchors. */
-export function betweenRow(walk: Walk, y: number, above: AnchorRow, below: AnchorRow | null, out: Uint8Array, counts: GatherCounts): void {
+/** The cells of a row that are no anchors. `below` is null in an even row and past the last anchors. `out` begins with light cell `first`. */
+export function betweenRow(walk: Walk, y: number, above: AnchorRow, below: AnchorRow | null, out: Uint8Array, counts: GatherCounts, first = 0): void {
   const { site, light, fits } = walk, cells = walk.cells[walk.level]!, { nx, dx } = cells, odd = y & 1, v = centre(cells.v0, dx, y);
   for (let x = 1 - odd; x < nx; x += 2 - odd) {
-    const k = y * nx + x;
-    if ((todoOf(cells, k) & needsGather) === 0) continue;
+    const cell = y * nx + x, k = cell - first;
+    if ((todoOf(cells, cell) & needsGather) === 0) continue;
     readSite(walk, x, y, site, 0);
     const u = centre(cells.u0, dx, x), side = x & 1;
     let sum = 0, red = 0, green = 0, blue = 0, sky = 0;
@@ -175,7 +198,8 @@ export function betweenRow(walk: Walk, y: number, above: AnchorRow, below: Ancho
 }
 
 const byteOf = (value: number): number => f(f(Math.min(Math.max(value, 0), 1) * 255) + 0.5) | 0;
-function encode(out: Uint8Array, at: number, red: number, green: number, blue: number, sky: number): void {
+function encode(out: Uint8Array | null, at: number, red: number, green: number, blue: number, sky: number): void {
+  if (out === null) return;
   out[at] = byteOf(f(Math.sqrt(red)));
   out[at + 1] = byteOf(f(Math.sqrt(green)));
   out[at + 2] = byteOf(f(Math.sqrt(blue)));
