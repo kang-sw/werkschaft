@@ -144,7 +144,7 @@
         return p;
       });
       return function () {
-        placements.forEach(function (p) { p.card.place(p.box, p.covered, p.rect); });
+        placements.forEach(function (p) { p.card.place(p.box, p.covered || !!p.card.context, p.rect); });
       };
     }
   };
@@ -221,7 +221,7 @@
     }
     function clear() { cancel(); drop(); }
     function place(box, slotRect) {
-      if (slotRect) rect = slotRect;
+      rect = slotRect;
       area = box;
       if (!box) {
         if (reveal) drop();
@@ -249,7 +249,7 @@
           fit();
           c.slot.appendChild(img);
           t.snapshotReady(window, c.id, n);
-        }, { owner: c, key: "snapshot", gen: n });
+        }, { owner: c, key: "snapshot" });
       }, function () {
         if (pending === img) cancel();
       });
@@ -259,7 +259,9 @@
       if (!Number.isSafeInteger(n) || n < 1) return;
       if (ev.event === "shown") {
         if (n === reveal) clear();
-        return;
+        // A failure may arrive after the last show. A duplicate shown
+        // must not dismiss the new failure panel.
+        return n > gen;
       }
       if (n <= gen) return;
       gen = n;
@@ -271,6 +273,7 @@
         reveal = n;
         timer = setTimeout(function () { if (reveal === n) clear(); }, 1000);
       }
+      return true;
     }
     return { place: place, clear: clear, take: take };
   }
@@ -288,14 +291,19 @@
     var c = { id: "", slot: slot, cardKey: t.v2 && t.v2() ? window.crypto.randomUUID() : null,
       alive: false, open: false, hold: false, crashed: false, url: "", confirmed: false };
     var still = c.cardKey && snapshots(c, t);
-    function placed(box, rect) {
-      still.place(box, rect);
+    var slotRect;
+    function placed(box, viewport) {
+      still.place(box, slotRect);
+      c.area = box;
+      c.viewport = viewport;
       c.visible = !!box;
       if (!box && c.zoom) c.zoom.suspend();
+      if (c.controls) c.controls.place(box);
     }
     c.suspend = function () {
       if (still) still.clear();
       if (c.zoom) c.zoom.enable(false);
+      if (c.controls) c.controls.suspend();
     };
     function enlist() {
       if (live.indexOf(c) < 0) live.push(c);
@@ -312,7 +320,10 @@
     function handler(ev) {
       if (!c.alive || !ev || (ev.id && ev.id !== c.id)) return;
       if (ev.event === "snapshot" || ev.event === "snapshot-cleared" || ev.event === "reveal" || ev.event === "shown") {
-        if (still && c.open && !c.crashed) still.take(ev);
+        if (still && c.open && !c.crashed && still.take(ev) && c.controls) {
+          if (ev.event === "snapshot-cleared") c.controls.dismiss();
+          if (ev.event === "reveal" || ev.event === "shown") c.controls.recovered();
+        }
         return;
       }
       if (c.crashed && ev.event !== "closed") return;
@@ -352,7 +363,12 @@
     }
     c.place = function (box, covered, rect) {
       if (!c.alive || (!c.open && c.hold)) return;
-      if (still) placed(box, rect);
+      if (still) {
+        // Only the relay knows the final clip. Never stretch an existing
+        // still to the owner's wider box between the two scheduler passes.
+        slotRect = rect;
+        if (!box) placed(null);
+      }
       if (!c.open) {
         if (!box) return;
         c.id = "c" + (++seq);
@@ -369,6 +385,7 @@
     // start shows url: the child moves to it, or is made once the card shows.
     c.start = function (url) {
       if (still) still.clear();
+      if (c.controls) c.controls.dismiss();
       c.url = url;
       c.hold = false;
       c.crashed = false;
@@ -380,11 +397,26 @@
     c.opened = function () { return c.open; };
     c.back = function () { if (c.open && !c.crashed) t.goBack(window, c.id); };
     c.forward = function () { if (c.open && !c.crashed) t.goForward(window, c.id); };
-    c.reload = function () {
+    c.stop = function () {
+      if (c.cardKey && c.open && !c.crashed) t.stop(window, c.id);
+    };
+    c.edit = function (action) {
+      if (c.cardKey && c.open && !c.crashed) t.edit(window, c.id, action);
+    };
+    c.openExternal = function (url) {
+      if (c.cardKey && c.open && external(url)) t.openExternal(window, c.id, url);
+    };
+    c.reload = function (hard) {
       if (!c.alive) return;
       c.hold = false;
       c.crashed = false;
-      if (c.open) { enlist(); t.reload(window, c.id); return; }
+      if (c.controls) c.controls.dismiss();
+      if (c.open) {
+        enlist();
+        if (c.cardKey && hard === true) t.hardReload(window, c.id);
+        else t.reload(window, c.id);
+        return;
+      }
       c.id = "";
       if (c.url) enlist();
     };
@@ -506,7 +538,372 @@
       flash.hidden = false;
       timer = setTimeout(function () { flash.hidden = true; }, 1200);
     }
-    return { ui: ui, suspend: suspend, enable: enable, update: update };
+    return { ui: ui, menu: menu, more: more, chip: chip, dismiss: dismiss,
+      suspend: suspend, enable: enable, update: update };
+  }
+
+  function actionButton(name, label, run) {
+    var b = mk("button", "wc-" + name, label);
+    b.type = "button";
+    b.addEventListener("click", run);
+    return b;
+  }
+
+  // Measure both rows independently. Count the actual button widths even
+  // when their parent is already overflowing. Remember the last width of
+  // each folded item so that unfolding never needs a visible trial layout.
+  function toolbar(o, c, badge, back, fwd, status) {
+    var a = o.actions, zoom = c.zoom, job = { owner: {}, key: "toolbar" };
+    var direct = a.reload.parentElement === o.row;
+    var acts = !direct && a.reload.parentElement, head = acts && acts.parentElement;
+    var observer = new ResizeObserver(schedule), active = false;
+    var widths = new Map(), extras = [a.att, a.pick, a.tab].filter(Boolean);
+    var barItems = [badge, fwd, back];
+    if (direct) barItems = extras.concat(barItems, a.reload);
+    var headItems = extras.concat(a.reload);
+    function width(el) {
+      var r = el.getBoundingClientRect();
+      return r.width || r.right - r.left || 0;
+    }
+    function cost(el) {
+      if (!el.hidden) widths.set(el, width(el));
+      return widths.get(el) || 0;
+    }
+    function px(value) { return parseFloat(value) || 0; }
+    function budget(row) {
+      var style = window.getComputedStyle(row);
+      return width(row) - px(style.paddingLeft) - px(style.paddingRight);
+    }
+    function gap(row) { return px(window.getComputedStyle(row).columnGap); }
+    function fit(items, available, space, clearance) {
+      // The very first layout can already be narrow. Measure every item
+      // before hiding any of them, including those below the cutoff.
+      var costs = items.map(cost), keep = items.length;
+      // Lower priority folds first. Unfold only with half a button's
+      // clearance, so small resizes either way cannot chatter.
+      for (var i = items.length - 1; i >= 0; i--) {
+        var item = items[i];
+        available -= costs[i] + space(item);
+        if (available < (item.hidden ? clearance : 0)) break;
+        keep = i;
+      }
+      return keep;
+    }
+    function fold(items, count) {
+      items.forEach(function (item, i) {
+        var hide = i < count;
+        if (item.hidden === hide) return;
+        if (hide && doc.activeElement === item) zoom.more.focus({ preventScroll: true });
+        item.hidden = hide;
+      });
+    }
+    function read() {
+      if (!active) return;
+      var rowGap = gap(o.row), navGap = gap(status.parentElement);
+      var moreWidth = width(zoom.more);
+      var bar = budget(o.row) - width(status) - moreWidth - 2 * rowGap;
+      var font = px(window.getComputedStyle(o.bar).fontSize) || 12;
+      bar -= font * 10 + (zoom.chip.hidden ? 0 : width(zoom.chip));
+      var barCount = fit(barItems, bar, function (item) { return item.parentElement === o.row ? rowGap : navGap; }, moreWidth / 2);
+      var headCount = 0;
+      if (head) {
+        var headGap = gap(head), actionGap = gap(acts);
+        var room = budget(head) - (px(window.getComputedStyle(head).fontSize) || font) * 8;
+        Array.prototype.forEach.call(head.children, function (node) {
+          if (node === acts || node.hidden || !node.getClientRects().length) return;
+          room -= headGap;
+          if (!node.matches(".bc-nm, .bc-sub")) room -= width(node);
+        });
+        headCount = fit(headItems, room + actionGap, function () { return actionGap; }, moreWidth / 2);
+      }
+      window.wsWritePhase(function () {
+        if (!active) return;
+        fold(barItems, barCount);
+        if (head) fold(headItems, headCount);
+        sync();
+      }, job);
+    }
+    function schedule() { if (active) window.wsReadPhase(read, job); }
+    function start() {
+      if (active) return;
+      active = true;
+      [o.row, status.parentElement, zoom.chip, zoom.more].forEach(function (el) { observer.observe(el); });
+      if (head) {
+        observer.observe(head);
+        Array.prototype.forEach.call(head.children, function (el) { observer.observe(el); });
+      }
+      schedule();
+    }
+    function suspend() {
+      active = false;
+      observer.disconnect();
+      window.wsLayoutScheduler.cancelOwner(job.owner);
+    }
+    function row(name, label, target) {
+      var b = actionButton(name, label, function () {
+        zoom.dismiss();
+        target.click();
+      });
+      zoom.menu.appendChild(b);
+      return b;
+    }
+    var previous = row("back", back.title, back);
+    var next = row("forward", fwd.title, fwd);
+    var refresh = row("reload", a.reload.title, a.reload);
+    var hard = actionButton("hard-reload", wsT("js.web.native.hard_reload"), function () {
+      zoom.dismiss();
+      c.reload(true);
+    });
+    zoom.menu.appendChild(hard);
+    var system = row("system", wsT("js.web.native.system"), a.tab);
+    // Pick and console attach remain unavailable on isolated pages.
+    var pick = a.pick && row("pick", wsT("js.web.pick"), a.pick);
+    var att = a.att && row("att", wsT("js.web.attach"), a.att);
+    function sync() {
+      [[back, previous], [fwd, next], [a.reload, refresh], [a.pick, pick], [a.att, att]].forEach(function (pair) {
+        var source = pair[0], item = pair[1];
+        if (!source) return;
+        if (doc.activeElement === item && (!source.hidden || source.disabled)) zoom.more.focus({ preventScroll: true });
+        if (item.hidden === source.hidden) item.hidden = !source.hidden;
+        if (item.disabled !== source.disabled) item.disabled = source.disabled;
+      });
+      if (refresh.textContent !== a.reload.title) refresh.textContent = a.reload.title;
+      if (system.disabled !== a.tab.disabled) system.disabled = a.tab.disabled;
+    }
+    function restore() {
+      suspend();
+      fold(barItems, 0);
+      if (head) fold(headItems, 0);
+    }
+    sync();
+    return { start: start, suspend: suspend, restore: restore, sync: sync, refresh: refresh };
+  }
+
+  // Native mouse coordinates start at the final, clipped child origin.
+  // The portal lives in the owner viewport, above even a maximized sheet.
+  function contextMenu(c, say) {
+    var job = { owner: {}, key: "context" }, menu, cursor, items;
+    function outside(e) { if (menu && !menu.contains(e.target)) dismiss(); }
+    function scroll(target) { if (target === doc || target.contains(c.slot)) dismiss(); }
+    function key(e) {
+      if (e.isComposing || !menu) return;
+      var i = items.indexOf(doc.activeElement);
+      if (e.key === "Escape") {
+        dismiss();
+        c.edit("focus");
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        if (e.key === "Home") i = 0;
+        else if (e.key === "End") i = items.length - 1;
+        else i = (i + items.length + (e.key === "ArrowUp" ? -1 : 1)) % items.length;
+        items[i].focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    function listen(on) {
+      var method = on ? "addEventListener" : "removeEventListener";
+      doc[method]("pointerdown", outside, true);
+      doc[method]("focusin", outside, true);
+      doc[method]("keydown", key, true);
+      window[method]("blur", dismiss);
+      if (window !== window.top) window.top.document[method]("pointerdown", outside, true);
+      if (on) window.wsDashboardScroll.add(scroll);
+      else window.wsDashboardScroll.delete(scroll);
+    }
+    function dismiss() {
+      if (!menu) return;
+      listen(false);
+      window.wsLayoutScheduler.cancelOwner(job.owner);
+      menu.remove();
+      menu = cursor = items = null;
+      c.context = false;
+      if (c.visible && geometry) geometry.schedule();
+    }
+    function position() {
+      if (!menu || !c.area) return;
+      var node = menu;
+      window.wsReadPhase(function () {
+        if (node !== menu || !c.area) return;
+        var r = node.getBoundingClientRect(), v = c.viewport;
+        var left = Math.max(0, v.left) + 4, top = Math.max(0, v.top) + 4;
+        var right = Math.min(window.innerWidth, v.right) - 4, bottom = Math.min(window.innerHeight, v.bottom) - 4;
+        var x = c.area.x + cursor.x * v.dx, y = c.area.y + cursor.y * v.dy;
+        var css = "max-width:" + Math.max(0, right - left) + "px;max-height:" + Math.max(0, bottom - top) +
+          "px;left:" + Math.max(left, Math.min(x, right - (r.right - r.left))) +
+          "px;top:" + Math.max(top, Math.min(y, bottom - (r.bottom - r.top))) + "px";
+        window.wsWritePhase(function () {
+          if (node !== menu || css === cursor.css) return;
+          cursor.css = css;
+          node.style.cssText = css;
+          if (!cursor.focused) {
+            cursor.focused = true;
+            items[0].focus({ preventScroll: true });
+          }
+        }, job);
+      }, job);
+    }
+    function show(ev) {
+      if (!c.visible || !Number.isFinite(ev.x) || !Number.isFinite(ev.y)) return;
+      dismiss();
+      var node = menu = mk("div", "wc-context");
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", wsT("js.web.native.menu"));
+      menu.style.cssText = "visibility:hidden;left:0;top:0";
+      cursor = { x: ev.x, y: ev.y };
+      items = [];
+      function add(name, label, run, disabled) {
+        var b = actionButton(name, label, function () {
+          if (menu !== node || b.disabled) return;
+          dismiss();
+          run();
+        });
+        b.setAttribute("role", "menuitem");
+        b.disabled = !!disabled;
+        if (!disabled) items.push(b);
+        menu.appendChild(b);
+      }
+      function copy(url) {
+        function failed() { if (c.alive && c.open && c.visible) say(wsT("js.web.native.copy_failed"), 6000); }
+        if (!window.navigator.clipboard) { failed(); return; }
+        window.navigator.clipboard.writeText(url).catch(failed);
+      }
+      add("back", wsT("js.web.native.back"), c.back, !ev.canGoBack);
+      add("forward", wsT("js.web.native.forward"), c.forward, !ev.canGoForward);
+      add("reload", wsT("js.web.reload"), c.reload);
+      add("copy", wsT("js.web.native.copy"), function () { c.edit("copy"); }, !ev.selectionText);
+      add("cut", wsT("js.web.native.cut"), function () { c.edit("cut"); }, !ev.selectionText || !ev.isEditable);
+      add("paste", wsT("js.web.native.paste"), function () { c.edit("paste"); }, !ev.isEditable);
+      // Main supplies guarded URLs and checks again on both open routes.
+      if (external(ev.linkUrl)) {
+        add("copy-link", wsT("js.web.native.copy_link"), function () { copy(ev.linkUrl); });
+        add("open-link", wsT("js.web.native.open_link"), function () { c.start(ev.linkUrl); });
+        add("open-link-system", wsT("js.web.native.open_link_system"), function () { c.openExternal(ev.linkUrl); });
+      }
+      add("copy-page", wsT("js.web.native.copy_page"), function () { copy(ev.pageUrl); }, !external(ev.pageUrl));
+      doc.body.appendChild(menu);
+      listen(true);
+      // Keep this view covered even when clamping puts the entire menu
+      // outside its box. Replacements share a single geometry pass.
+      c.context = true;
+      revive();
+      position();
+    }
+    return { show: show, dismiss: dismiss, position: position };
+  }
+
+  function browserControls(o, v, badge, back, fwd, say, cancelNotice) {
+    var c = v.c, zoom = c.zoom, a = o.actions, context = contextMenu(c, say);
+    var panel = null, failedURL = "", retry, status = mk("span", "wc-status");
+    status.innerHTML = window.WsCards.icon("globe");
+    badge.parentElement.insertBefore(status, badge);
+    var bar = a && toolbar(o, c, badge, back, fwd, status);
+    var label = "";
+    function hard(e) {
+      if (v.loading || panel || !c.open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      c.reload(true);
+    }
+    if (a) {
+      a.reload.addEventListener("contextmenu", hard);
+      bar.refresh.addEventListener("contextmenu", hard);
+    }
+    function paint(loading) {
+      v.loading = loading;
+      var title = loading ? wsT("js.web.native.stop") : panel ? wsT("js.web.native.retry") : wsT("js.web.reload");
+      if (title !== label) {
+        label = title;
+        indicate();
+        status.title = loading ? wsT("js.web.native.loading") : badge.textContent;
+        if (a) {
+          a.reload.title = title;
+          a.reload.setAttribute("aria-label", title);
+          a.reload.innerHTML = window.WsCards.icon(loading ? "x" : "refresh-cw");
+        }
+      }
+      if (panel && retry.disabled !== loading) retry.disabled = loading;
+      if (a) a.tab.disabled = !c.open || !!(panel && !failedURL);
+      if (bar) bar.sync();
+    }
+    function dismiss() {
+      context.dismiss();
+      zoom.dismiss();
+    }
+    function failure(ev) {
+      dismiss();
+      if (panel) panel.remove();
+      panel = mk("div", "wc-failure");
+      panel.setAttribute("role", "alert");
+      panel.appendChild(mk("strong", "", wsT("js.web.native.load_failed")));
+      panel.appendChild(mk("span", "", wsT("js.web.native.load_help")));
+      var detail = typeof ev.description === "string" ? ev.description.trim() : "";
+      if (Number.isInteger(ev.code) && ev.code) detail += (detail ? " " : "") + "(" + ev.code + ")";
+      if (detail) panel.appendChild(mk("code", "", detail));
+      failedURL = external(ev.url) ? ev.url : "";
+      retry = actionButton("retry", wsT("js.web.native.retry"), v.reload);
+      var system = actionButton("system", wsT("js.web.native.system"), v.system);
+      system.disabled = !failedURL;
+      panel.appendChild(retry);
+      panel.appendChild(system);
+      c.slot.appendChild(panel);
+      paint(false);
+    }
+    function recovered() {
+      if (!panel) return;
+      panel.remove();
+      panel = retry = null;
+      failedURL = "";
+      paint(v.loading);
+    }
+    function indicate() {
+      var on = String(!!(v.loading && c.visible));
+      if (status.getAttribute("data-loading") !== on) status.setAttribute("data-loading", on);
+    }
+    function place(box) {
+      indicate();
+      if (!box) {
+        cancelNotice();
+        context.dismiss();
+        if (bar) bar.suspend();
+      } else {
+        context.position();
+        if (bar && !c.crashed) bar.start();
+      }
+    }
+    function suspend() {
+      cancelNotice();
+      dismiss();
+      recovered();
+      paint(false);
+      if (bar) bar.restore();
+    }
+    function dispose() {
+      status.remove();
+      if (a) {
+        a.reload.removeEventListener("contextmenu", hard);
+        bar.refresh.removeEventListener("contextmenu", hard);
+      }
+    }
+    function state(ev, changed) {
+      if ((ev.loading && !v.loading) || changed) dismiss();
+      paint(ev.loading === true);
+      if (bar && c.visible) bar.start();
+    }
+    function take(ev) {
+      if (ev.event === "load-failed") failure(ev);
+      if (ev.event === "context-menu") {
+        zoom.dismiss();
+        context.show(ev);
+      }
+      if (ev.event === "focus" || ev.event === "focus-address") dismiss();
+      if (ev.event === "focus-address" && c.visible) {
+        o.bar.focus({ preventScroll: true });
+        o.bar.select();
+      }
+    }
+    paint(false);
+    return { place: place, suspend: suspend, dispose: dispose, dismiss: dismiss, recovered: recovered,
+      state: state, take: take, system: function () { c.openExternal(panel ? failedURL : v.url); } };
   }
 
   // view is the card's isolated-browser chrome and state: the mode badge,
@@ -514,7 +911,7 @@
   // o: row (the bar's row), bar (its input), body (the card's body), note(text),
   // saved(url) (the card's record follows the page), paint().
   function view(o) {
-    var v = { url: "", on: false, crashed: false, c: null };
+    var v = { url: "", on: false, crashed: false, loading: false, c: null };
     var chrome = mk("span", "wc-native");
     var badge = mk("span", "wc-mode", wsT("js.web.native.badge"));
     var back = step("chevron-left", wsT("js.web.native.back"), function () { if (v.c) v.c.back(); });
@@ -535,10 +932,18 @@
       b.addEventListener("click", run);
       return b;
     }
+    function cancelNotice() {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = 0;
+      o.note("");
+    }
     function say(text, ms) {
       clearTimeout(timer);
+      timer = 0;
+      if (ms && v.c && v.c.cardKey && !v.c.visible) text = "";
       o.note(text);
-      if (text && ms) timer = setTimeout(function () { o.note(""); }, ms);
+      if (text && ms) timer = setTimeout(function () { timer = 0; o.note(""); }, ms);
     }
     function failed(code) {
       if (code === "renderer-crashed") return wsT("js.web.native.crashed");
@@ -547,10 +952,14 @@
       return wsT("js.web.native.refused");
     }
     function taken(ev) {
+      var controls = v.c.controls;
+      if (controls) controls.take(ev);
+      if (controls && ev.event === "closed") o.paint();
       if (ev.event === "state") {
         v.crashed = false;
+        var changed = ev.url && ev.url !== v.url;
         if (v.c.zoom) v.c.zoom.update(ev.zoomPercent);
-        if (typeof ev.url === "string" && ev.url) {
+        if (typeof ev.url === "string" && ev.url && (!controls || external(ev.url))) {
           if (ev.url !== v.url && external(ev.url)) o.saved(ev.url);
           v.url = ev.url;
         }
@@ -558,6 +967,7 @@
         fwd.disabled = ev.canGoForward !== true;
         badge.title = typeof ev.title === "string" ? ev.title : "";
         o.paint();
+        if (controls) controls.state(ev, changed);
       } else if (ev.event === "blocked") {
         if (!v.crashed) say(wsT(LINK_CODES[ev.code] ? "js.web.native.blocked_link" : "js.web.native.blocked"), 6000);
       } else if (ev.event === "error") {
@@ -591,11 +1001,15 @@
       slot.hidden = false;
       say("");
       if (!v.c) v.c = attach(slot, taken);
-      if (v.c && v.c.cardKey && !v.c.zoom) v.c.zoom = zoomControls(o, v.c);
+      if (v.c && v.c.cardKey && !v.c.zoom) {
+        v.c.zoom = zoomControls(o, v.c);
+        v.c.controls = browserControls(o, v, badge, back, fwd, say, cancelNotice);
+      }
       if (v.c) v.c.start(url);
       o.paint();
     };
     v.live = function () { return !!(v.c && v.c.opened()); };
+    v.system = function () { if (v.c && v.c.controls) v.c.controls.system(); };
     v.reload = function () { if (v.c) { v.crashed = false; say(""); v.c.reload(); } };
     v.stop = function (terminal) {
       v.on = false;
@@ -603,6 +1017,7 @@
       clearTimeout(timer);
       if (v.c) {
         v.c.close(terminal);
+        if (v.c.controls) v.c.controls.dispose();
         if (v.c.zoom) v.c.zoom.ui.remove();
       }
       v.c = null;

@@ -208,7 +208,7 @@
       w.badge.hidden = !w.errors;
       w.badge.textContent = w.errors > 99 ? "99+" : String(w.errors);
     }
-    w.tab.disabled = !tabHref(card);
+    w.tab.disabled = ext && w.ext.c && w.ext.c.cardKey ? !w.ext.live() : !tabHref(card);
     w.tab.title = ext ? wsT("js.web.native.system") : wsT("js.web.tab");
     w.tab.setAttribute("aria-label", w.tab.title);
     head(card);
@@ -246,7 +246,9 @@
       paint(card);
       return;
     }
-    if (w.ext && w.ext.on) { w.ext.stop(false); paint(card); }
+    // A deliberate change of mode abandons this key even if the child
+    // already retired. Frame disposal still uses stop(card, false).
+    if (w.ext && w.ext.on) { w.ext.stop(true); paint(card); }
     note(card, "");
     var payload = card._global ? { url: want.url } : (want.url ? { url: want.url } : { path: want.path });
     postFor(card, "web", payload, function (ok, v) {
@@ -320,6 +322,11 @@
     else register(card, null, true);
     return true;
   }
+  function reloadButton(card) {
+    var ext = card.w.ext;
+    if (ext && ext.c && ext.c.cardKey && ext.loading) ext.c.stop();
+    else reload(card);
+  }
   function tabHref(card) {
     var w = card.w;
     if (w.reg && w.reg.kind === "static") return w.proxy && w.cur ? w.proxy + w.cur : "";
@@ -327,6 +334,8 @@
   }
   function openTab(card) {
     var href = tabHref(card);
+    var ext = card.w.ext;
+    if (ext && ext.c && ext.c.cardKey) { ext.system(); return; }
     if (href) window.open(href, "_blank", "noopener");
   }
   function togglePick(card) {
@@ -463,7 +472,7 @@
       acts.push({ icon: "square-mouse-pointer", title: wsT("js.web.pick"), cls: "wc-pick", run: togglePick });
       acts.push({ icon: "bug", title: wsT("js.web.attach"), cls: "wc-att", run: attach });
     }
-    acts.push({ icon: "refresh-cw", title: wsT("js.web.reload"), run: reload });
+    acts.push({ icon: "refresh-cw", title: wsT("js.web.reload"), run: reloadButton });
     acts.push({ icon: "external-link", title: wsT("js.web.tab"), cls: "wc-tab", run: openTab });
     var btns;
     if (typeof card.actions === "function") {
@@ -497,9 +506,11 @@
         send(card, { wsWeb: "pick", on: false });
       });
     }
+    w.reload = btns[btns.length - 2];
     w.tab = btns[btns.length - 1];
     if (WN) {
       w.ext = WN.view({
+        actions: { reload: w.reload, tab: w.tab, pick: w.pick, att: w.att },
         row: bar,
         bar: w.bar,
         body: card.body,

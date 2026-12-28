@@ -10,13 +10,12 @@
 .wc-native .ibtn:disabled { opacity: .3; cursor: default; background: transparent; }
 .wc-native-slot { flex: 1 1 0; min-height: 0; width: 100%; background: var(--wb-card); }
 .wc-native-slot[hidden] { display: none; }
-.wc-native-slot:has(> .wc-snapshot) { position: relative; overflow: clip; }
+.wc-native-slot:has(> :is(.wc-snapshot, .wc-failure)) { position: relative; z-index: 0; overflow: clip; }
 .wc-snapshot { position: absolute; display: block; max-width: none; max-height: none; pointer-events: none; user-select: none; }
 
-/* Keep zoom feedback and the stepper in the address row. A live native
-   surface would obscure them over the body, and covering it to zoom would
-   hide the result until the controls were dismissed. */
-.wc-bar:has(> .wc-zoom) { position: relative; container: wc-bar / inline-size; }
+/* Keep feedback in the address row. The open dialog below the row
+   participates in the same overlap test as other dashboard popovers. */
+.wc-bar:has(> .wc-zoom) { position: relative; z-index: 1; }
 .wc-zoom { display: flex; flex: none; align-items: center; gap: 6px; }
 .wc-zoom [hidden] { display: none; }
 .wc-zoom button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
@@ -29,16 +28,30 @@
 .wc-zoom-chip:hover { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
 .wc-bar:has(.wc-zoom-badge:not([hidden])) .wc-mode { visibility: hidden; }
 .wc-zoom-badge { position: absolute; inset-inline-start: 8px; top: 50%; transform: translateY(-50%); padding: 5px 10px; border-radius: 999px; color: var(--wb-primary-fg); background: var(--wb-primary); box-shadow: var(--wb-shadow); pointer-events: none; }
-.wc-overflow { position: absolute; inset-inline-end: 36px; top: 50%; transform: translateY(-50%); z-index: 1; max-width: calc(100% - 40px); overflow: auto; scrollbar-width: thin; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
+.wc-overflow { position: absolute; inset-inline-end: 6px; top: calc(100% - 2px); max-width: calc(100% - 12px); max-height: min(60vh, 100cqh - 44px); padding: 4px; overflow: auto; scrollbar-width: thin; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
 .wc-zoom-stepper { display: flex; align-items: center; gap: 2px; width: max-content; padding: 3px; }
 .wc-zoom-stepper .ibtn { font: 16px/1 var(--wb-sans); }
 .wc-zoom-value { min-width: 38px; text-align: center; }
 .wc-zoom-reset { height: 22px; border: 0; border-radius: 6px; padding: 0 7px; cursor: pointer; font: 600 12px/1 var(--wb-sans); color: var(--wb-fg); background: var(--wb-muted); }
 .wc-zoom-reset:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted)); }
-@container wc-bar (max-width: 360px) {
-  .wc-mode { display: none; }
-}
-@container wc-bar (max-width: 180px) {
-  .wc-native { flex-shrink: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .wc-bar .wc-url { flex-basis: 16px; }
-}
+
+.wc-status { display: inline-grid; flex: none; width: 20px; height: 20px; place-items: center; color: var(--wb-muted-fg); }
+.wc-status[data-loading="true"] .li { display: none; }
+.wc-status[data-loading="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(transparent, var(--wb-primary)); mask: radial-gradient(transparent 46%, black 50%); animation: wc-loading .8s linear infinite; }
+@keyframes wc-loading { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .wc-status[data-loading="true"]::before { animation: none; } }
+
+.wc-context { position: fixed; z-index: calc(var(--z-modal, 70) + 1); width: max-content; max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; scrollbar-width: thin; padding: 4px; border-radius: 10px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
+.wc-context, .wc-overflow { box-sizing: border-box; overscroll-behavior: contain; }
+.wc-context > button, .wc-overflow > button:not([hidden]) { display: block; width: 100%; padding: 6px 10px; text-align: start; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font: 13px/1.35 var(--wb-sans); overflow-wrap: anywhere; }
+:is(.wc-context, .wc-overflow) > button:enabled:is(:hover, :focus-visible) { background: var(--wb-muted); }
+.wc-context > button:disabled { color: var(--wb-muted-fg); opacity: .55; cursor: default; }
+.wc-context > button:focus-visible, .wc-failure button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+
+.wc-failure { position: absolute; inset: 0; z-index: 1; padding: 18px; background: var(--wb-muted); color: var(--wb-muted-fg); font: 13px/1.5 var(--wb-sans); overflow: auto; overflow-wrap: anywhere; }
+.wc-failure > strong { display: block; margin-bottom: 4px; color: var(--wb-fg); font-size: 14px; }
+.wc-failure > code { display: block; margin-top: 6px; font: 12px/1.5 var(--wb-mono); unicode-bidi: plaintext; }
+.wc-failure > button { margin: 12px 6px 0 0; padding: 6px 10px; border: 0; border-radius: 7px; background: var(--wb-card); color: var(--wb-fg); cursor: pointer; font: 600 12.5px/1.4 var(--wb-sans); }
+.wc-failure > .wc-retry { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.wc-failure > button:enabled:hover { box-shadow: var(--wb-shadow); }
+.wc-failure > button:disabled { opacity: .55; cursor: default; }

@@ -27,6 +27,7 @@ function el(over = {}) {
     get nextSibling() { const siblings = this.parentElement?.children || []; return siblings[siblings.indexOf(this) + 1] || null; },
     get isConnected() { for (let n = this; n; n = n.parentElement) if (n.isRoot) return true; return false; },
     addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); },
+    removeEventListener(t, fn) { drop(this.listeners, t, fn); },
     fire(t, ev = {}) { for (const fn of this.listeners[t] || []) fn(ev); },
     // Only elements the page's own code created know a document to focus in.
     focus() {

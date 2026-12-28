@@ -139,7 +139,12 @@
   var entries = new Map(), frames = new WeakMap(), nframe = 0, listening = false;
   var geometry = null, visWatch = false;
   var LEGACY_MODAL = 'dialog[open], [aria-modal="true"], [role="alertdialog"], .gal-overlay';
-  function v2() { return window.WsDesktopCaps.has("browser.v2"); }
+  // Older preloads can relay the new host's declaration but strip the key
+  // from open. The v2 preload ships all methods together.
+  function v2() {
+    var b = bridge();
+    return window.WsDesktopCaps.has("browser.v2") && !!b && typeof b.setCover === "function";
+  }
 
   function bridge() { return window.wsDaemonNativeBrowser || null; }
   function frame(win) {
@@ -186,6 +191,10 @@
     // document. Window clipping can trim an already clipped slot again.
     return {
       bounds: { x: l, y: t, w: r - l, h: b - t },
+      // CSS units per top-page pixel and the window edges in the owner.
+      viewport: { dx: box.w / w, dy: box.h / h,
+        left: box.x - x * box.w / w, right: box.x + (view.w - x) * box.w / w,
+        top: box.y - y * box.h / h, bottom: box.y + (view.h - y) * box.h / h },
       local: { x: box.x + (l - x) * box.w / w, y: box.y + (t - y) * box.h / h,
         w: (r - l) * box.w / w, h: (b - t) * box.h / h }
     };
@@ -230,7 +239,7 @@
     var r = placement && placement.bounds, k = key(r), was = e.sent;
     var covered = !!(placement && placement.covered);
     e.sent = k;
-    if (e.cardKey && e.placed) e.placed(placement && placement.local);
+    if (e.cardKey && e.placed) e.placed(placement && placement.local, placement && placement.viewport);
     if (e.pending) {
       e.pending = false;
       e.sentCover = covered;
@@ -288,6 +297,14 @@
     var e = entries.get(s.id);
     if (!e) return;
     if (s.event === "closed") { e.gone = true; entries.delete(s.id); }
+    // The click in a native view never bubbles into another document.
+    // Dismiss its peers without forwarding any page or selection metadata.
+    if (e.cardKey && (s.event === "focus" || s.event === "focus-address" || s.event === "context-menu")) {
+      entries.forEach(function (other) {
+        if (other === e || !other.cardKey || other.pending) return;
+        try { other.cb({ id: other.id, event: "focus" }); } catch (x) { /* unloading */ }
+      });
+    }
     var out = Object.assign({}, s, { id: e.id });
     try { e.cb(out); } catch (x) { /* the card's own failure */ }
     if (e.gone) unwatch();
@@ -318,6 +335,9 @@
     e.gone = true;
     entries.delete(e.gid);
     var b = bridge();
+    if (e.cardKey && e.placed) {
+      try { e.placed(null); } catch (x) { /* unloading */ }
+    }
     if (b && !e.pending) b.close(e.gid);
     unwatch();
   }
@@ -358,6 +378,22 @@
     goBack: function (win, id) { var e = entry(win, id); if (e && bridge()) bridge().goBack(e.gid); },
     goForward: function (win, id) { var e = entry(win, id); if (e && bridge()) bridge().goForward(e.gid); },
     reload: function (win, id) { var e = entry(win, id); if (e && bridge()) bridge().reload(e.gid); },
+    stop: function (win, id) {
+      var e = keyed(win, id);
+      if (e) bridge().stop(e.gid);
+    },
+    hardReload: function (win, id) {
+      var e = keyed(win, id);
+      if (e) bridge().hardReload(e.gid);
+    },
+    edit: function (win, id, action) {
+      var e = keyed(win, id);
+      if (e) bridge().edit(e.gid, action);
+    },
+    openExternal: function (win, id, url) {
+      var e = keyed(win, id);
+      if (e) bridge().openExternal(e.gid, url);
+    },
     snapshotReady: function (win, id, gen) {
       var e = keyed(win, id);
       if (e && e.sent) bridge().snapshotReady(e.gid, gen);
