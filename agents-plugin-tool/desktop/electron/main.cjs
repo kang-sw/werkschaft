@@ -357,7 +357,7 @@ function openSecondary(url) {
 function openExternal(url) {
   // Only what navigation classifies as Browser (http(s), no credentials).
   if (navigation.destination(url, state.pin) !== Destination.Browser) return;
-  shell.openExternal(String(url)).catch((error) => log(`Could not open ${url}: ${error && error.message ? error.message : error}`));
+  Promise.resolve().then(() => shell.openExternal(String(url))).catch(() => log('Could not open external link'));
 }
 
 function applyZoom(contents) {

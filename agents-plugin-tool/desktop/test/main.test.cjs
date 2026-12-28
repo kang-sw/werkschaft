@@ -530,6 +530,20 @@ test('local fonts checks stay pinned to the dashboard origin', () => {
   assert.equal(policy.permissionCheckAllowed({ permission: 'unknown', requestingOrigin: PIN, pin: PIN }), false);
 });
 
+test('external browser failures log neither the URL nor quoted shell errors', async ctx => {
+  const address = 'https://example.org/?q="synthetic-private"';
+  const privateError = 'private shell error "quoted"';
+  const s = await startApp(ctx, { openExternal: () => Promise.reject(new Error(privateError)) });
+
+  s.cardOptions.openExternal(address);
+  await s.waitForLog(message => message === 'Could not open external link');
+
+  const failure = s.logs.at(-1);
+  assert.equal(failure, 'Could not open external link');
+  assert.equal(s.logs.filter(message => message === failure).length, 1);
+  assert.doesNotMatch(failure, /synthetic-private|private shell error|quoted/);
+});
+
 test('audio duck teardown restores unconditionally at every main-process lifecycle boundary', async (ctx) => {
   const { DASHBOARD } = require('../electron/ipc-channels.cjs');
   const boundaries = [
