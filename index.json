@@ -726,7 +726,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T06:56:46Z"
+        "touched_at": "2026-12-28T06:57:17Z",
+        "impl": {
+          "branch": "impl/develop/lunar-kitty-groom"
+        }
       }
     },
     "261228-feat-scenery-earth-land-light": {
