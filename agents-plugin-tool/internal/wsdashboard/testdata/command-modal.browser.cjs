@@ -217,7 +217,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await input.press('Enter');
     await landed('OlderArchive', 'item-2542');
     const ranges = hydration(beforeSeek);
-    assert(ranges.includes(`/s/${cfg.leadA}/topic?name=OlderArchive&before=100&limit=50`),
+    assert(ranges.includes(`/s/${cfg.leadA}/topic?name=OlderArchive&before=100&limit=50&stubs=1`),
       'Enter seeks the settled transition e99');
     for (const path of ranges) {
       const url = new URL(path, cfg.base);
@@ -225,7 +225,27 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
       assert.deepEqual(url.searchParams.getAll('name'), ['OlderArchive']);
       assert(url.searchParams.has('before') || url.searchParams.has('after'), `bounded seek: ${path}`);
     }
+    const archive = `/s/${cfg.leadA}/topic?name=OlderArchive`;
+    assert.deepEqual(ranges.filter(path => path.includes('&fold=')), [archive + '&fold=e98&through=e99&before=100&limit=200'],
+      'the incoming page expands just the settled item fold');
     console.log('Settled item requests', ranges);
+
+    // The same page delivered a second, still closed fold. Selecting a
+    // server result inside it must use its exact bounds without a new page.
+    assert(await page.evaluate(() => {
+      const doc = window.WsShellHost.activeLead().win.document;
+      const stub = doc.querySelector('details[data-stub="1"][data-entries~="e96"]');
+      return stub && !stub.open && !stub.querySelector('.wb-entry');
+    }));
+    const beforeSibling = requests.length;
+    await open();
+    await query('@ SiblingNeedle', 'SiblingNeedle');
+    assert(requests.slice(beforeSibling).some(path => path.startsWith(`/s/${cfg.leadA}/board/search?`) &&
+      new URL(path, cfg.base).searchParams.get('q') === 'SiblingNeedle'));
+    assert.deepEqual(hydration(beforeSibling), []);
+    await result.locator('.cq-row .uc-body').first().click();
+    await landed('OlderArchive', 'e96');
+    assert.deepEqual(hydration(beforeSibling), [archive + '&fold=e95&through=e96&before=97&limit=200']);
     await open();
     console.log('PASS daemon quick and board history search without hydration, cold single-topic pick, focus and scroll, ID jumps');
 

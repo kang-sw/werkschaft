@@ -26,7 +26,11 @@ const SEL = 'section.topic[data-topic="range"]';
       const rec = { query: new URL(route.request().url()).search.slice(1) };
       requests.push(rec);
       const gate = hold;
-      const response = await route.fetch();
+      // These regressions exercise continuation across short eager
+      // pages on an older server. The other cases serve real stubs.
+      const url = new URL(route.request().url());
+      if (finding === 'F5' || finding === 'FOLD') url.searchParams.delete('stubs');
+      const response = await route.fetch({ url: url.href });
       rec.status = response.status();
       rec.body = await response.json();
       if (gate) { gate.fetched(rec); await gate.gate; }
@@ -65,12 +69,12 @@ const SEL = 'section.topic[data-topic="range"]';
       h.release();
       await settled();
       assert.notEqual(await gap.count() ? await gap.locator('.gap-label').textContent() : null, label, 'F1: one click crosses 220 hidden raw entries and changes the visible count');
-      assert.equal(await page.locator(SEL + ' .history-live .wb-entry[data-entry="e140"]').count(), 1, 'next renderable entry inserted once');
-      assert.equal(rec.query, 'name=range&before=361&limit=50');
+      assert.equal(await page.locator(SEL + ' .history-live details[data-stub="1"][data-entries~="e140"]').count(), 1, 'next renderable entry inserted once');
+      assert.equal(rec.query, 'name=range&before=361&limit=50&stubs=1');
       assert(requests.length <= 4, 'bounded per-click request count');
       assert.equal(rec.body.last_seq, 360, 'raw page retains the hidden suffix');
       for (let i = 1; i < requests.length; i++) {
-        assert.equal(requests[i].query, 'name=range&before=' + requests[i-1].body.first_seq + '&limit=50');
+        assert.equal(requests[i].query, 'name=range&before=' + requests[i-1].body.first_seq + '&limit=50&stubs=1');
       }
     } else if (finding === 'F2') {
       // Use eager markup from the real route to exercise local admission,
@@ -125,7 +129,7 @@ const SEL = 'section.topic[data-topic="range"]';
       const rec = await h.arrived;
       assert.equal(rec.body.incarnation, incarnation);
       h.release();
-      await page.waitForFunction(sel => !!document.querySelector(sel + ' .history-live .wb-entry[data-entry="e140"]'), SEL);
+      await page.waitForFunction(sel => !!document.querySelector(sel + ' .history-live details[data-stub="1"][data-entries~="e140"]'), SEL);
       // Opening the retained earlier panel version uses the actual entry=
       // route and BoardDB body renderer, after the same SSE load boundary.
       const entry = holdNext();
@@ -149,13 +153,13 @@ const SEL = 'section.topic[data-topic="range"]';
         window.wbHistory.restore(section, [{ key: 'range', rows: [], loaded: ['e1'], entries: [], folds: [] }]);
       }, SEL);
       const automatic = await h.arrived;
-      assert.equal(automatic.query, 'name=range&before=141&limit=50');
+      assert.equal(automatic.query, 'name=range&before=141&limit=50&stubs=1');
       assert.equal(await page.evaluate(sel => !!document.querySelector(sel + ' .wb-history')._wbRangeAuto, SEL), true, 'automatic page is held');
       await button().click();
       h.release();
       await settled();
       assert.equal(await page.locator(SEL + ' .history-gap').count(), 0);
-      assert.deepEqual(requests.map(r => r.query), [141, 91, 41].map(n => 'name=range&before=' + n + '&limit=50'),
+      assert.deepEqual(requests.map(r => r.query), [141, 91, 41].map(n => 'name=range&before=' + n + '&limit=50&stubs=1'),
         'F5: the queued click uses the restored cursor and exhausts the short pages');
     } else if (finding === 'F9') {
       for (const dir of ['up', 'down']) {
@@ -177,7 +181,7 @@ const SEL = 'section.topic[data-topic="range"]';
         const box = await gap.boundingBox(), h = holdNext();
         await tab.mouse.click(box.x + box.width / 2, dir === 'up' ? box.y + 1 : box.y + box.height - 1);
         const rec = await h.arrived;
-        assert.equal(rec.query, dir === 'up' ? 'name=range&before=181&limit=50' : 'name=range&after=141&limit=50', 'F9: border follows its vertical button band');
+        assert.equal(rec.query, dir === 'up' ? 'name=range&before=181&limit=50&stubs=1' : 'name=range&after=141&limit=50&stubs=1', 'F9: border follows its vertical button band');
         h.release();
         await page.waitForFunction(sel => !document.querySelector(sel + ' .history-gap[data-gap-dir="both"]'), SEL);
       }
@@ -198,7 +202,7 @@ const SEL = 'section.topic[data-topic="range"]';
       assert(requests.length > 1 && requests.length <= 4, 'short folded pages continue within the ceiling');
       let before = 141;
       for (const rec of requests) {
-        assert.equal(rec.query, 'name=range&before=' + before + '&limit=50');
+        assert.equal(rec.query, 'name=range&before=' + before + '&limit=50&stubs=1');
         assert(rec.body.first_seq < before);
         before = rec.body.first_seq;
       }

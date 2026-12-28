@@ -61,7 +61,10 @@ function snapshot({ html, sel }) {
       const rec = { query: url.search.slice(1), params: [...url.searchParams.keys()].sort().join(','), body: null };
       requests.push(rec);
       const gate = hold;
-      const response = await route.fetch();
+      // Model a pre-stub daemon that ignores the new flag. Keep the
+      // client's original query above to check opt-in on every request.
+      url.searchParams.delete('stubs');
+      const response = await route.fetch({ url: url.href });
       const text = await response.text();
       rec.status = response.status();
       try { rec.body = JSON.parse(text); } catch {}
@@ -147,7 +150,7 @@ function snapshot({ html, sel }) {
     let h = holdNext();
     await gapButton(0, 'up').click();
     let rec = await h.arrived;
-    assert.equal(rec.query, `name=${TOPIC}&before=141&limit=50`, 'up asks one page before the gap');
+    assert.equal(rec.query, `name=${TOPIC}&before=141&limit=50&stubs=1`, 'up asks one page before the gap');
     const oldGap = await page.evaluateHandle(sel => document.querySelector(sel + ' .history-gap'), SEL);
     await fetch(updates);
     const pending = page.locator('.wb-oq-top .oq-updates');
@@ -178,7 +181,7 @@ function snapshot({ html, sel }) {
     h = holdNext();
     await gapButton(0, 'up').click();
     rec = await h.arrived;
-    assert.equal(rec.query, `name=${TOPIC}&before=91&limit=50`);
+    assert.equal(rec.query, `name=${TOPIC}&before=91&limit=50&stubs=1`);
     const liveIncarnation = await page.evaluate(() => document.documentElement.getAttribute('data-board-incarnation'));
     assert.equal(rec.body.incarnation, liveIncarnation, 'range answers carry the live incarnation');
     await page.evaluate(() => document.documentElement.setAttribute('data-board-incarnation', 'replaced-board'));
@@ -205,8 +208,8 @@ function snapshot({ html, sel }) {
       const pages = requests.slice(start);
       assert(pages.length >= 1 && pages.length <= 4, 'bounded pages per click');
       for (const pageRead of pages) {
-        assert.equal(pageRead.query, `name=${TOPIC}&before=${before}&limit=50`, 'exclusive raw cursor');
-        assert.equal(pageRead.params, 'before,limit,name');
+        assert.equal(pageRead.query, `name=${TOPIC}&before=${before}&limit=50&stubs=1`, 'exclusive raw cursor');
+        assert.equal(pageRead.params, 'before,limit,name,stubs');
         const body = pageRead.body;
         const ids = await page.evaluate(html => {
           const t = document.createElement('template'); t.innerHTML = html;
@@ -247,8 +250,8 @@ function snapshot({ html, sel }) {
     const m0 = await anchor();
     h.release();
     await settled(); await frames(); await frames();
-    assert.equal(rec.query, `name=${TOPIC}&after=141&limit=50`, 'down asks after the gap cursor only');
-    assert.equal(rec.params, 'after,limit,name');
+    assert.equal(rec.query, `name=${TOPIC}&after=141&limit=50&stubs=1`, 'down asks after the gap cursor only');
+    assert.equal(rec.params, 'after,limit,name,stubs');
     const m1 = await anchorNow();
     assert(m0 && m1.top !== null && Math.abs(m1.top - m0.top) <= 1, `middle anchor ${m0 && m0.row} moved ${m0 && m1.top - m0.top}px (scroll ${m0 && m0.doc} -> ${m1.doc}; rows ${m1.rows})`);
     assert.deepEqual(await gaps(), [], 'every gap is gone');
