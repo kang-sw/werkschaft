@@ -682,7 +682,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T09:19:24Z"
+        "touched_at": "2026-12-28T09:21:01Z",
+        "impl": {
+          "branch": "impl/develop/pony-aloha-humid"
+        }
       }
     },
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
