@@ -9,6 +9,7 @@ sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: f32a9245e7d2cbd3
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Remove the unused Earth parts from the gallery scenery
