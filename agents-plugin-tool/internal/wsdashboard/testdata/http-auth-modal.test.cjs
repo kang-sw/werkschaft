@@ -116,7 +116,7 @@ function toggle(node, trusted = true) {
 // ------------------------------------------------------------ harness
 
 function harness(routes, extra) {
-  routes = { 'GET /oauth/config': { data: {} }, 'GET /slots': { data: { slots: [] } }, ...routes };
+  routes = { 'GET /oauth/config': { data: {} }, ...routes };
   const doc = makeDoc();
   const calls = [];
   const events = [];
@@ -468,86 +468,61 @@ const linkProfile = {
 };
 const linkedSlot = { ...linkProfile, id: 'slt_or', linked_provider: 'openrouter' };
 
-function linkForm(existing, configured = true) {
+function linkForm(existing) {
   return harness({
     'POST /registrations': regOnce(['n1'], { existing }),
-    'GET /slots': { data: { slots: [], linked_key_configured: configured } },
     'POST /save': body => ({ data: { slot: { ...linkedSlot, ...body.profile } } }),
   });
 }
 
-function assertLinkedForm(root) {
-  assert.equal(byHa(root, 'url').readOnly, true);
-  assert.equal(byHa(root, 'url').value, 'https://openrouter.ai');
-  assert.equal(byHa(root, 'path').readOnly, false);
-  assert.equal(all(root).some(n => n.hasAttribute('data-ha-secret') || n.type === 'password'), false);
-  assert.equal(all(root).some(n => n.classList.contains('d-ha-methods')), false);
-}
-
-test('Settings links only on a trusted opt-in, wipes the draft secret and keeps // in the path', async () => {
-  const h = linkForm();
-  await h.ctrl.open({ entry: 'settings' });
-  const secret = secretEl(h.root(), 'value');
-  type(secret, 'discard-me');
-  toggle(byHa(h.root(), 'link-openrouter'), false);
-  assert.equal(byHa(h.root(), 'link-openrouter').checked, false);
-  assert.equal(secret.value, 'discard-me');
-  toggle(byHa(h.root(), 'link-openrouter'));
-  assert.equal(secret.value, '');
-  assertLinkedForm(h.root());
-  assert.equal(byHa(h.root(), 'path').value, '/');
-  type(byHa(h.root(), 'path'), '//some-other-host');
-  click(byHa(h.root(), 'save'));
-  await waitUntil('link saved', () => !h.ctrl.isOpen());
-  assert.deepEqual(h.calls.find(c => c.path === '/save').body, {
-    nonce: 'n1', linked_provider: 'openrouter',
-    profile: { ...linkProfile, target_url: 'https://openrouter.ai//some-other-host' },
-  });
-  assert.equal(h.events[0].detail.slot.linked_provider, 'openrouter');
-  assertKnownKeys(h);
+test('Add Slot offers no OpenRouter link and ignores the obsolete linked_provider option', async () => {
+  for (const opts of [{ entry: 'settings' }, { entry: 'settings', linked_provider: 'openrouter' }]) {
+    const h = linkForm();
+    await h.ctrl.open(opts);
+    assert.equal(byHa(h.root(), 'link-openrouter'), null);
+    assert.equal(byHa(h.root(), 'url').value, '');
+    assert.equal(byHa(h.root(), 'url').readOnly, false);
+    type(byHa(h.root(), 'url'), 'https://openrouter.ai/');
+    type(byHa(h.root(), 'slot'), 'own-key');
+    type(secretEl(h.root(), 'value'), 'ordinary-value');
+    click(byHa(h.root(), 'save'));
+    await waitUntil('ordinary slot saved', () => !h.ctrl.isOpen());
+    const body = h.calls.find(c => c.path === '/save').body;
+    assert.equal(body.linked_provider, undefined);
+    assert.equal(body.profile.linked_provider, undefined);
+    assert.deepEqual(body.secret, { value: 'ordinary-value' });
+    assert.equal(h.count('GET', '/slots'), 0);
+    assertKnownKeys(h);
+  }
 });
 
-test('Account shortcut preselects the link but requires Save, and fails closed if the key disappeared', async () => {
-  const opts = { entry: 'settings', linked_provider: 'openrouter' };
-  const h = linkForm();
-  await h.ctrl.open(opts);
-  assert.equal(byHa(h.root(), 'link-openrouter').checked, true);
-  assertLinkedForm(h.root());
-  assert.equal(h.count('POST', '/save'), 0);
-  toggle(byHa(h.root(), 'link-openrouter'));
-  assert.ok(secretEl(h.root(), 'value'));
-  assert.equal(byHa(h.root(), 'url').value, '');
-  h.ctrl.close();
-
-  const missing = linkForm(null, false);
-  await missing.ctrl.open({ entry: 'settings' });
-  assert.equal(byHa(missing.root(), 'link-openrouter').disabled, true);
-  assert.ok(missing.root().textContent.includes('js.http_auth.modal.err.linked_key_missing'));
-  missing.ctrl.close();
-  await missing.ctrl.open(opts);
-  assert.equal(byHa(missing.root(), 'save'), null);
-  assert.ok(missing.root().textContent.includes('js.http_auth.modal.err.linked_key_missing'));
-  assert.equal(missing.count('POST', '/save'), 0);
-});
-
-test('editing a link permits widening its path without rotating or resending the link marker', async () => {
+test('editing a link stays secretless and permits widening its path and visibility without resending the link marker', async () => {
   const h = linkForm({ ...linkedSlot, target_url: 'https://openrouter.ai:443/api' });
   await h.ctrl.open({ entry: 'settings', slot_id: linkedSlot.id, rotate: true });
-  assertLinkedForm(h.root());
-  assert.equal(byHa(h.root(), 'link-openrouter'), null);
-  assert.equal(byHa(h.root(), 'path').value, '/api');
-  type(byHa(h.root(), 'path'), '/');
+  const r = h.root();
+  assert.equal(byHa(r, 'url').readOnly, true);
+  assert.equal(byHa(r, 'url').value, 'https://openrouter.ai');
+  assert.equal(byHa(r, 'path').readOnly, false);
+  assert.equal(all(r).some(n => n.hasAttribute('data-ha-secret') || n.type === 'password'), false);
+  assert.equal(all(r).some(n => n.classList.contains('d-ha-methods')), false);
+  assert.equal(byHa(r, 'link-openrouter'), null);
+  assert.equal(byHa(r, 'path').value, '/api');
+  type(byHa(r, 'path'), '//some-other-host');
+  click(byHa(h.root(), 'vis-default-shared'));
   click(byHa(h.root(), 'save'));
   await waitUntil('edited link saved', () => !h.ctrl.isOpen());
   assert.deepEqual(h.calls.find(c => c.path === '/save').body, {
-    nonce: 'n1', slot_id: linkedSlot.id, profile: { ...linkProfile, id: linkedSlot.id },
+    nonce: 'n1', slot_id: linkedSlot.id,
+    profile: { ...linkProfile, id: linkedSlot.id, target_url: 'https://openrouter.ai//some-other-host', visibility: 'default-shared' },
   });
+  assert.equal(h.events[0].detail.slot.linked_provider, 'openrouter');
+  assert.equal(h.count('GET', '/slots'), 0);
+  assertKnownKeys(h);
 });
 
-test('ordinary OpenRouter edits cannot become linked, even with shortcut options', async () => {
+test('ordinary OpenRouter edits cannot become linked', async () => {
   const h = linkForm({ ...linkProfile, id: 'ordinary' });
-  await h.ctrl.open({ entry: 'settings', slot_id: 'ordinary', linked_provider: 'openrouter', rotate: true });
-  assert.equal(byHa(h.root(), 'link-openrouter'), null);
+  await h.ctrl.open({ entry: 'settings', slot_id: 'ordinary', rotate: true });
   assert.equal(byHa(h.root(), 'url').readOnly, false);
   type(secretEl(h.root(), 'value'), 'ordinary-value');
   click(byHa(h.root(), 'save'));
@@ -556,6 +531,7 @@ test('ordinary OpenRouter edits cannot become linked, even with shortcut options
   assert.equal(body.linked_provider, undefined);
   assert.equal(body.profile.linked_provider, undefined);
   assert.deepEqual(body.secret, { value: 'ordinary-value' });
+  assert.equal(h.count('GET', '/slots'), 0);
 });
 
 test('settings: cancel wipes the typed secret and plaintext needs opt-in', async () => {
@@ -565,7 +541,6 @@ test('settings: cancel wipes the typed secret and plaintext needs opt-in', async
   });
   await h.ctrl.open({ entry: 'settings' });
   assert.deepEqual(h.calls[0].body, {});
-  assert.equal(byHa(h.root(), 'link-openrouter'), null, 'older daemon has no link capability');
   type(byHa(h.root(), 'url'), 'http://192.168.1.10/api');
   type(byHa(h.root(), 'slot'), 'nas');
   const secret = secretEl(h.root(), 'value');

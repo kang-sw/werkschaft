@@ -5,8 +5,8 @@
  * http-auth-modal-classic.mjs) to add, sign in with GitHub/GitLab, edit, or
  * rotate. Deletion is an inline strip with a 1.5s hold-confirm bar that only
  * fires from a trusted pointer or key gesture; it mints a single-use nonce
- * (POST registrations {slot_id}) and posts delete. Linked OpenRouter slots
- * use Account for key edits. Delegation is a separate owner setting.
+ * (POST registrations {slot_id}) and posts delete. The OpenRouter card
+ * links the Account key after a 1s hold. Key edits stay in Account.
  * Rules come from window.WsHTTPAuthModel
  * (frontend/src/http-auth-requests-model.ts); without it the section stays
  * hidden. Loaded before dashboard-settings.js. */
@@ -30,9 +30,11 @@
     var now = ctx.now || function () { return Date.now(); };
     var state = {
       filter: "all", query: "", slots: null, failure: "", notice: "", deleting: "", busy: "", delError: "",
-      linkedKeyConfigured: false, gen: 0, open: false, flash: "", delegation: null, toggling: false, toggleError: ""
+      linkedKeyConfigured: false, registering: "", registerError: "", focusOpenRouter: false,
+      gen: 0, visit: 0, open: false, loading: false, flash: "", delegation: null, toggling: false, toggleError: ""
     };
 
+    var disposeRegistration;
     var root = el("div", "hs-store");
     root.setAttribute("data-http-auth-store", "");
     var head = put(root, el("div", "hs-hd"));
@@ -75,7 +77,7 @@
     }
     function errText(code) {
       var H = win.WsHTTPAuthModal;
-      return H && typeof H.errorKey === "function" ? tr(H.errorKey(code)) : code;
+      return H && typeof H.errorKey === "function" ? tr(H.errorKey(code), code) : code;
     }
     function opener() {
       return ctx.opener || (typeof win.openHTTPAuthRegistration === "function" ? win.openHTTPAuthRegistration : null);
@@ -99,6 +101,7 @@
 
     function load() {
       var gen = ++state.gen;
+      state.loading = true;
       return fetchFn(API + "/slots", {headers: {"Accept": "application/json"}, credentials: "same-origin"}).then(function (res) {
         return res.json().catch(function () { return null; }).then(function (body) {
           if (gen !== state.gen) return;
@@ -112,13 +115,44 @@
             if (acts.hidden) state.slots = null;
             state.failure = M.errorCode(res.status, body);
           }
-          render();
+          finishLoad();
         });
       }, function () {
         if (gen !== state.gen) return;
         state.failure = "network";
-        render();
+        finishLoad();
       });
+    }
+
+    function finishLoad() {
+      state.loading = false;
+      // Only the latest read after the POST settles can unlock registration.
+      var readback = state.registering === "reading";
+      if (readback) {
+        state.registering = "";
+        if (state.failure && !state.registerError) state.slots = null;
+      }
+      var linked = state.slots && state.slots.some(M.isLinked);
+      if (linked) state.registerError = "";
+      render();
+      if (!state.failure && (state.focusOpenRouter || (readback && linked))) revealOpenRouter();
+    }
+
+    function revealOpenRouter() {
+      function target() {
+        return list.querySelector("[data-hs-openrouter]") || list.querySelector(".hs-row[data-linked]");
+      }
+      if (!target()) {
+        state.filter = "all";
+        search.value = state.query = "";
+        render();
+      }
+      if (state.focusOpenRouter) {
+        state.focusOpenRouter = false;
+        var node = target();
+        node.focus({preventScroll: true});
+        node.scrollIntoView({block: "nearest"});
+      }
     }
 
     function render() {
@@ -147,6 +181,7 @@
     function renderList() {
       var active = root.ownerDocument && root.ownerDocument.activeElement;
       var focusedKey = active && list.contains(active) ? active.getAttribute("data-hs-key") : "";
+      if (disposeRegistration) disposeRegistration();
       tips.dismiss(list);
       list.replaceChildren();
       if (!state.slots) {
@@ -155,14 +190,142 @@
       }
       showStatus(state.failure ? tr("js.http_auth.store.load_failed", errText(state.failure)) : state.toggleError || state.notice, !!(state.failure || state.toggleError));
       var rows = M.visibleSlots(state.slots, state.filter, state.query, methodLabel);
-      if (!rows.length) {
-        put(list, el("div", "hs-empty", tr(state.slots.length ? "js.http_auth.store.no_match" : "js.http_auth.store.empty")));
+      if (!state.slots.length && !state.query.trim()) {
+        put(list, el("div", "hs-empty", tr("js.http_auth.store.empty")));
       }
       rows.forEach(function (s) { list.append(slotRow(s)); });
+      if (!state.slots.some(M.isLinked)) appendOpenRouter();
+      if (!list.children.length) put(list, el("div", "hs-empty", tr("js.http_auth.store.no_match")));
       if (focusedKey) {
         var again = list.querySelector('[data-hs-key="' + cssEscape(focusedKey) + '"]');
         if (again) again.focus();
       }
+    }
+
+    function appendOpenRouter() {
+      var card = el("div", "hs-openrouter");
+      card.setAttribute("role", "listitem");
+      card.setAttribute("data-hs-openrouter", "");
+      card.setAttribute("data-ws-dom-exclude", "1");
+      card.tabIndex = -1;
+      var copy = put(card, el("div", "hs-or-copy"));
+      put(copy, el("strong", "", tr("js.http_auth.store.openrouter.title")));
+      var H = ctx.hold || win.WsHoldConfirm;
+      var available = H && typeof H.attach === "function";
+      var hold;
+      if (state.linkedKeyConfigured) {
+        put(copy, el("span", "", tr("js.http_auth.store.openrouter.description")));
+        var action = put(card, el("div", "hs-or-action"));
+        hold = put(action, ctx.button("hs-btn hs-hold hs-register", state.registering ?
+          tr("js.http_auth.store.openrouter.busy") : tr("js.http_auth.store.openrouter.register"), null));
+        hold.setAttribute("data-hs-register", "");
+        hold.setAttribute("data-ws-dom-exclude", "1");
+        hold.disabled = !!state.registering || !available;
+        var hint = put(action, el("span", "", available ? tr("js.http_auth.store.openrouter.hold") : tr("js.http_auth.store.unavailable")));
+        hint.id = "hs-openrouter-hint";
+        hold.setAttribute("aria-describedby", hint.id);
+      } else {
+        put(copy, el("span", "", tr("js.http_auth.store.openrouter.hint")));
+        var jump = put(card, ctx.button("hs-btn", tr("js.http_auth.store.openrouter.account"), function (e) {
+          if (e.isTrusted && state.open && list.contains(jump)) ctx.selectSection("account", "openrouter");
+        }));
+        jump.setAttribute("data-hs-account", "");
+        jump.disabled = !ctx.selectSection;
+      }
+      if (state.registerError) {
+        put(card, el("div", "hs-or-error", state.registerError)).setAttribute("role", "alert");
+      }
+      var query = state.query.trim().toLowerCase();
+      if (query && !("openrouter " + card.textContent.toLowerCase()).includes(query)) return;
+      put(list, card);
+      if (state.open && hold && !hold.disabled) attachRegistration(H, hold, card);
+    }
+
+    function attachRegistration(H, hold, card) {
+      var trusted = false, active = false, confirmed = false;
+      function canStart() {
+        return trusted && state.open && !state.registering && !hold.disabled && hold.isConnected && list.contains(hold);
+      }
+      function revoke() {
+        trusted = active = confirmed = false;
+        win.removeEventListener("pointerup", release, true);
+        win.removeEventListener("keyup", release, true);
+      }
+      // hold-confirm runs first in window capture. Consume its confirmation
+      // in the same release dispatch, where isTrusted is still available even
+      // for a synthetic keyup sent directly to window.
+      function release(e) {
+        if (!confirmed) return;
+        var valid = e.isTrusted && canStart();
+        revoke();
+        if (valid) {
+          hold.disabled = true;
+          hold.textContent = tr("js.http_auth.store.openrouter.busy");
+          registerOpenRouter();
+        }
+      }
+      ["pointerdown", "keydown"].forEach(function (type) {
+        hold.addEventListener(type, function (e) {
+          if (!e.isTrusted) revoke();
+          else if (!active) trusted = true;
+        }, true);
+      });
+      ["pointerup", "keyup", "click"].forEach(function (type) {
+        hold.addEventListener(type, function (e) { if (!e.isTrusted) revoke(); }, true);
+      });
+      var controller = H.attach(hold, {
+        mode: "bar", duration: 1000, canStart: canStart,
+        onStart: function () {
+          if (!canStart()) return;
+          active = true;
+          win.addEventListener("pointerup", release, true);
+          win.addEventListener("keyup", release, true);
+          state.registerError = "";
+          var error = card.querySelector(".hs-or-error");
+          if (error) card.removeChild(error);
+        },
+        onCancel: revoke,
+        onConfirm: function (node, held) {
+          confirmed = active && node === hold && held && canStart();
+          if (!confirmed) revoke();
+        }
+      });
+      disposeRegistration = function () {
+        revoke();
+        controller.destroy();
+        disposeRegistration = null;
+      };
+    }
+
+    function registerOpenRouter() {
+      var visit = state.visit;
+      state.registering = "posting";
+      post("registrations", {}).then(function (reg) {
+        if (typeof reg.nonce !== "string" || !reg.nonce) throw Object.assign(new Error("http_auth"), {code: "invalid_nonce"});
+        return post("save", {
+          nonce: reg.nonce, linked_provider: "openrouter",
+          profile: {
+            slot: "openrouter", alias: "openrouter", visibility: "explicit-grant",
+            auth_method: "bearer", target_url: "https://openrouter.ai/"
+          }
+        });
+      }).then(function (data) {
+        if (!data.slot || !data.slot.id || !M.isLinked(data.slot)) throw new Error("http_auth");
+        return data.slot;
+      }).then(function (slot) {
+        state.registering = state.open ? "reading" : "";
+        win.dispatchEvent(new win.CustomEvent("ws:http-auth-changed", {detail: {action: "saved", slot: slot}}));
+      }, function (err) {
+        state.registering = state.open ? "reading" : "";
+        if (!state.open) return;
+        if (state.visit === visit) {
+          state.registerError = err.code === "conflict" ? tr("js.http_auth.store.openrouter.conflict") :
+            tr("js.http_auth.store.openrouter.failed", errText(err.code || "unknown"));
+          renderList();
+        }
+        // The key may have disappeared, or the write may have landed despite a lost response.
+        return load();
+      });
     }
 
     function cssEscape(v) {
@@ -198,7 +361,10 @@
       var row = el("div", "hs-row" + (state.flash === s.id ? " is-new" : ""));
       row.setAttribute("role", "listitem");
       row.setAttribute("data-slot-id", s.id);
-      if (linked) row.setAttribute("data-linked", "");
+      if (linked) {
+        row.setAttribute("data-linked", "");
+        row.tabIndex = -1;
+      }
       var mono = put(row, el("span", "hs-mono", mk.letter));
       mono.setAttribute("data-k", mk.kind);
       mono.setAttribute("aria-hidden", "true");
@@ -411,6 +577,8 @@
       open: function () {
         if (!state.open) {
           state.open = true;
+          state.slots = null;
+          state.failure = "";
           state.notice = "";
           state.flash = "";
           win.addEventListener("ws:http-auth-changed", onChanged);
@@ -418,11 +586,21 @@
         render();
         return load();
       },
+      focus: function (target) {
+        if (!state.open || target !== "openrouter") return;
+        state.focusOpenRouter = true;
+        if (!state.loading && state.slots && !state.failure) revealOpenRouter();
+      },
       refresh: function () { return load(); },
       teardown: function () {
         if (!state.open) return;
         tips.dismiss(root);
         state.open = false;
+        state.visit++;
+        state.focusOpenRouter = false;
+        state.registerError = "";
+        if (state.registering === "reading") state.registering = "";
+        if (disposeRegistration) disposeRegistration();
         state.deleting = "";
         state.busy = "";
         state.gen++;

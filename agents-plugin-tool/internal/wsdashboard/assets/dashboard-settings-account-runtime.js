@@ -338,8 +338,7 @@
     let curlLink = null;
     const curlChip = button("acc-chip-link", "", event => {
       if (!event.isTrusted || !curlChip.isConnected || curlChip.disabled || openRouterBusy || !curlLink) return;
-      if (curlLink.linked) selectSection("http_auth");
-      else if (curlLink.configured) window.openHTTPAuthRegistration({entry: "settings", linked_provider: "openrouter"});
+      if (curlLink.linked || curlLink.configured) selectSection("http_auth", "openrouter");
     });
     curlChip.setAttribute("data-ws-dom-exclude", "1");
 

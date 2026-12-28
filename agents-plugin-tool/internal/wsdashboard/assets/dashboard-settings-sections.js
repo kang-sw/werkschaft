@@ -166,7 +166,7 @@
       return append(button("account-link", tr(label), action), svgIcon("l-chevron-right"));
     }
 
-    function selectSection(name, provider) {
+    function selectSection(name, provider) { // provider doubles as the HTTP Auth focus target
       if (name === "profiles") name = "execution";
       if (name === "account" && provider === "voice") { name = "voice"; provider = ""; }
       if (!sectionVisible(name)) return;
@@ -192,6 +192,7 @@
       content.scrollTop = 0;
       if (goingToAccount && provider && state.account) state.account.focus(provider);
       if (goingToVoice && provider && state.voice) state.voice.focus(provider);
+      if (name === "http_auth" && provider && state.httpAuthPanel) state.httpAuthPanel.focus(provider);
     }
 
     function showTierRouting() {
