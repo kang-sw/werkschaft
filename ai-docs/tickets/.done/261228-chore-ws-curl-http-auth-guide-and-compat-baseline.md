@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-completeness-reviewed: 752d9617af13469b
 sage-review-design-reviewed: 29f764f93d971ee4
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Augment `wsflow-guide` for `ws/curl` & `http_auth`, Clarify Tool Descriptions, and Reconcile `v0.57.1` Compatibility Baseline
