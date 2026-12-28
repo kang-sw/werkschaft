@@ -1,0 +1,124 @@
+/* Home Intro shares the chapter scroller and the setup card's tonal washes. */
+.wob[data-intro] .wob-body { container: introbody / size; }
+.wob-intro, .wob-intro-loading { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.wob-intro { min-height: 100%; container: intro / inline-size; }
+.wob-intro :is(button, select) { cursor: pointer; border: 0; font-family: inherit; }
+.wob-intro :is(button, input, select, .wob-intro-player):focus-visible {
+  outline: 2px solid var(--wb-primary); outline-offset: 1px;
+}
+.wob-intro-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.wob-intro-dubs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px; border-radius: 10px; background: var(--wob-wash); }
+.wob-intro-label { padding: 0 6px; font-size: 11px; font-weight: 700; color: var(--wb-muted-fg); }
+.wob-intro-dub { display: inline-flex; align-items: center; gap: 6px; border-radius: 7px; padding: 4px 9px;
+  max-width: 100%; overflow-wrap: anywhere; background: transparent; color: var(--wb-muted-fg); font-size: 12.5px; font-weight: 550; }
+.wob-intro-dub:hover, .wob-intro-card:hover { background: var(--wob-wash-hi); }
+.wob-intro-dub[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color: var(--wb-fg); }
+.wob-intro-duration, .wob-intro-badge, .wob-intro-time { font-family: var(--wb-mono, monospace); font-variant-numeric: tabular-nums; }
+.wob-intro-duration { font-size: 11px; opacity: .72; white-space: nowrap; }
+.wob-intro-auto-cc { padding: 3px 10px; border-radius: 999px; background: var(--wob-pri-wash); color: var(--wb-primary); font-size: 11.5px; font-weight: 650; }
+
+/* Reserve space for the strip only when there's another video to select. */
+.wob-intro-holder, .wob-intro-sk-frame { width: 100%; max-width: max(360px, calc((100cqh - 170px) * 16 / 9)); margin: 0 auto; }
+.wob-intro.no-strip .wob-intro-holder { max-width: max(360px, calc((100cqh - 56px) * 16 / 9)); }
+.wob-intro-player { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: clip;
+  background: #0b0c0f; box-shadow: var(--wb-shadow-hi); color: #eef1f7; container: introplayer / inline-size; }
+.wob-intro-player.is-expanded { position: fixed; inset: 0; z-index: var(--z-modal, 70); box-sizing: border-box;
+  margin: 0; padding: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  aspect-ratio: auto; border: 0; border-radius: 0; background: #000; }
+.wob-intro-player :is(video, .wob-intro-poster) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.wob-intro-poster { pointer-events: none; }
+.wob-intro-player video { cursor: pointer; }
+.wob-intro-player button { display: grid; place-items: center; padding: 0; color: inherit; }
+.wob-intro-player svg { width: 18px; height: 18px; }
+.wob-intro-player :is(button, input, select):focus-visible { outline-color: #a8c6ff; }
+.wob-intro-bigplay { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 58px; height: 58px;
+  border-radius: 50%; background: rgb(10 14 24 / .8); box-shadow: 0 6px 20px rgb(0 0 0 / .45); }
+.wob-intro-bigplay:hover { background: rgb(27 39 67 / .94); }
+.wob-intro-bigplay svg { width: 26px; height: 26px; }
+.wob-intro-caption { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); box-sizing: border-box;
+  width: max-content; max-width: 84%; padding: .32em 1em; border-radius: 6px; background: rgb(10 14 24 / .88);
+  font-size: clamp(11px, 2.7cqw, 24px); line-height: 1.42; font-weight: 500; text-align: center; white-space: pre-line;
+  overflow-wrap: anywhere; text-wrap: balance; pointer-events: none; }
+.wob-intro-controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 14px 8px;
+  background: linear-gradient(to top, rgb(10 12 18 / .94), rgb(10 12 18 / .72) 75%, transparent); color-scheme: dark; }
+@media (prefers-reduced-motion: no-preference) {
+  .wob-intro-controls { transition: opacity .25s ease, transform .25s ease; }
+  .wob-intro-caption { transition: transform .25s ease; }
+}
+.wob-intro-player.is-idle, .wob-intro-player.is-idle video { cursor: none; }
+.wob-intro-player.is-idle .wob-intro-controls { opacity: 0; transform: translateY(100%); pointer-events: none; }
+.wob-intro-player.is-idle .wob-intro-caption { transform: translate(-50%, 54px); }
+.wob-intro-controls input { display: block; margin: 0; padding: 0; height: 22px; min-width: 0; accent-color: #7aa2ff; cursor: pointer; }
+.wob-intro-seek { width: 100%; }
+.wob-intro-volume { width: 84px; }
+.wob-intro-row { display: flex; align-items: center; gap: 6px; }
+.wob-intro-row button { flex: none; width: 30px; height: 30px; border-radius: 7px; background: transparent; }
+.wob-intro-row button:hover { background: rgb(255 255 255 / .14); }
+.wob-intro-time { margin-right: auto; font-size: 11.5px; white-space: nowrap; }
+.wob-intro-cc { height: 28px; max-width: 150px; min-width: 0; padding: 0 5px; border-radius: 7px; background: #283044; color: #dce7ff; font-size: 12px; font-weight: 600; }
+@container introplayer (max-width: 460px) {
+  .wob-intro-controls .wob-intro-volume { display: none; }
+  .wob-intro-controls { padding: 2px 8px 4px; }
+  .wob-intro-row { gap: 3px; }
+  .wob-intro-time { font-size: 10.5px; }
+  .wob-intro-caption { bottom: 58px; max-width: 98%; line-height: 1.32; }
+  .wob-intro-player.is-idle .wob-intro-caption { transform: translate(-50%, 46px); }
+  .wob-intro-bigplay { width: 46px; height: 46px; }
+}
+@container introplayer (max-width: 280px) {
+  .wob-intro-row button { width: 24px; height: 24px; }
+  .wob-intro-time { font-size: 9px; }
+  .wob-intro-bigplay { top: 38%; width: 38px; height: 38px; }
+}
+
+.wob-intro-strip { flex: none; display: flex; gap: 10px; overflow-x: auto; padding: 3px 3px 6px; scroll-snap-type: x proximity; }
+.wob-intro-card { flex: 0 0 min(236px, 100%); scroll-snap-align: start; display: flex; gap: 9px; align-items: flex-start;
+  padding: 7px; border-radius: 10px; background: var(--wob-wash); color: var(--wb-fg); text-align: left; }
+.wob-intro-card[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); box-shadow: var(--wb-shadow); }
+.wob-intro-thumb { position: relative; flex: 0 0 90px; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; }
+.wob-intro-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.wob-intro-badge { position: absolute; right: 3px; bottom: 3px; padding: 0 4px; border-radius: 4px; background: rgb(0 0 0 / .72); color: #eef1f7; font-size: 10px; }
+.wob-intro-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; overflow-wrap: anywhere; }
+.wob-intro-title, .wob-intro-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wob-intro-title { font-size: 12.5px; font-weight: 700; line-height: 1.3; }
+.wob-intro-summary { font-size: 11px; line-height: 1.35; color: var(--wb-muted-fg); }
+
+.wob-intro-sk-tabs, .wob-intro-sk-frame, .wob-intro-sk-card { border-radius: 10px; background: var(--wob-wash-hi); }
+.wob-intro-sk-tabs { width: 60%; height: 30px; }
+.wob-intro-sk-frame { aspect-ratio: 16 / 9; display: grid; place-items: center; text-align: center; font-size: 13px; color: var(--wb-muted-fg); }
+.wob-intro-sk-row { display: flex; gap: 10px; }
+.wob-intro-sk-card { flex: 1; height: 66px; }
+.wob-intro-holder .wob-intro-sk-frame { max-width: none; }
+.wob-intro-holder :is(.wob-intro-sk-tabs, .wob-intro-sk-row) { display: none; }
+/* The setup button's label is long in some locales: wrap it inside the footer. */
+.wob-intro-foot .wob-primary { box-sizing: border-box; min-width: 0; max-width: 100%; padding-block: 8px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+.wob-intro-error { padding: 22px; border-radius: 14px; background: color-mix(in srgb, var(--wb-warn) 10%, transparent); }
+.wob-intro-error .wob-btn { box-sizing: border-box; max-width: 100%; white-space: normal; text-decoration: none; }
+/* Too narrow to overlay controls on the picture: put the caption and wrapped
+   controls below a 16:9 media box, which grows the player past its ratio. */
+@container introplayer (max-width: 200px) {
+  .wob-intro-player::before { content: ""; display: block; height: 56.25cqw; }
+  .wob-intro-player :is(video, .wob-intro-poster) { height: 56.25cqw; }
+  .wob-intro-bigplay { top: 28.125cqw; width: 32px; height: 32px; }
+  .wob-intro-bigplay svg { width: 18px; height: 18px; }
+  .wob-intro-caption, .wob-intro-player.is-idle .wob-intro-caption { position: static; transform: none;
+    width: auto; max-width: none; margin: 0; padding: 4px 6px; border-radius: 0; font-size: 11px; text-wrap: wrap; }
+  .wob-intro-controls { position: static; padding: 2px 4px 4px; }
+  .wob-intro-player.is-idle .wob-intro-controls { transform: none; }
+  .wob-intro-row { flex-wrap: wrap; gap: 3px; }
+  .wob-intro-row button { width: 28px; height: 28px; }
+  .wob-intro-full { margin-left: auto; }
+  .wob-intro-time { order: 1; flex: 1 0 100%; margin: 0; font-size: 10.5px; text-align: center; }
+  .wob-intro-cc { order: 2; flex: 1 0 100%; max-width: 100%; padding: 0; font-size: 11px; }
+}
+@container intro (max-width: 200px) {
+  .wob-intro-auto-cc { border-radius: 10px; }
+  /* Still a row: the next card peeks in to show that the strip scrolls. */
+  .wob-intro-card { flex-basis: 88%; flex-direction: column; align-items: stretch; }
+  .wob-intro-thumb { flex: none; }
+}
+@media (max-width: 760px) {
+  .wob[data-intro] .wob-body { container-type: normal; }
+  .wob-intro-holder, .wob-intro.no-strip .wob-intro-holder, .wob-intro-sk-frame { max-width: none; }
+}

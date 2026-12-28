@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 52fcde1189c97e4f
 sage-review-completeness-reviewed: 52fcde1189c97e4f
 promoted: 2026-12-28
+completed: 2026-12-29
 ---
 
 # Dashboard Home In-App Streaming Intro Video Page
@@ -222,3 +223,20 @@ The Owner approved the interactive mockup at `ai-docs/assets/mockups/261228/home
 - Targeted Go tests pass: `go test -count=1 ./internal/wsi18n` and `go test -count=1 ./internal/wsdashboard -run '^Test(HomeOnboarding|Onboarding|Landing|Shell|DashboardAssetSourceAssembly|CSSInfiniteAnimationBudget|WorkflowMode|WorkflowPreferSubagentWorkspaceSnapshot|Intro)'` (plus browser suite with `WS_PLAYWRIGHT_MODULE` / `PLAYWRIGHT_BROWSERS_PATH`).
 - Browser state checks in `(10247)` pass with locally mocked media and condition-based waits or deterministic clocks, including non-English CC/manual switching and shell/document visibility transitions.
 - Side-by-side visual capture comparison against `ai-docs/assets/mockups/261228/home-intro-video/index.html` documented in `### Result` with zero unapproved visual regressions.
+
+### Result (aded10609e) - 2026-12-29
+
+Home keeps its existing setup and workflow entry rules. Selecting Intro fetches the shared manifest and posters through the daemon. Only Play starts a direct Release MP4 request. The proxy validates and rewrites descriptors, refuses redirects and bounds its in-memory cache to 64 entries and 8 MiB. `SECURITY.md` documents both network boundaries. T0 Scenario Sheet row 147 covers the additive endpoints and manifest against `v0.57.1`. The merge of `d3e2e34294` preserves row 149, next number 150 and all incoming locale keys.
+
+The site parity test checks the existing tour projection against `site/media.json` while keeping the two intended fallback URLs distinct. Home uses the existing visibility watcher, preserves the Release Notes choice and disposes the player on navigation. It limits captions to the active dub's tracks and keeps the video strip horizontal even at narrow widths. All 36 Intro keys and placeholders match across 11 locales.
+
+**Verification on the merged branch**
+
+- `node --test scripts/test-werkschaft-release-data.mjs` passed 66/66 including all four dubs and 17 tracks.
+- The frontend build produced 109 bundles. The two size flags were for unchanged entries `gallery-scenery.mjs` and `remote-chat.mjs`. `npm run --prefix agents-plugin-tool/frontend verify` passed in 102.51 s with 5,711 unit, 5,560 dashboard and 322 whiteboard tests plus typecheck and contract checks. The three Chromium cases excluded by the pure Node runner passed separately. Package asset generation and `--check` passed.
+- The focused dashboard suite passed 45 top-level tests, localization passed 42 and test utilities passed 3. CSS collision and animation, script metadata, browser tags, Playwright resolution, Windows static guards and Go/JS wait ratchets passed. No new baselines, raw sleeps or `:has()` selectors. `GOMAXPROCS=2 go test -race -count=5 -run '^TestIntro' ./internal/wsdashboard` passed all 95 executions. `go vet ./...` passed for Darwin, Linux and Windows.
+- Headless `-tags browser` with required frontend assets and skips disabled passed 51/51 top-level tests. The offline iframe scenario recorded zero Intro requests on ordinary setup, one intercepted MP4 after Play, native fullscreen with focus return, visibility, keyboard, caption switching, retry, cancellation and Release Notes restoration. Tests used local media and no live Pages or Releases requests.
+
+**Visual comparison**
+
+Compared the six Korean `intro-{ready,loading,error}-{dark,light}.png` captures with the corresponding `reference-*` captures of `ai-docs/assets/mockups/261228/home-intro-video/index.html` side by side at 1440 × 920. All six matched the approved composition, controls, single-video strip suppression and collapsed Release Notes. The reference harness mapped `./assets/werkschaft-tour-{ko,en,ja,zh-Hans}.jpg` to the same filenames in `site/posters/`. The real shell retains its workflow controls, progress and version badge. Its shorter stage scales the skeleton and the selected dub determines the caption selector width. The German checks also covered 1024, 760 and 480 px. At 480 px the dock leaves just 116 px for the player. Intro controls, cards and setup text fit there. The existing shared workflow bar still clips below the desktop minimum.
