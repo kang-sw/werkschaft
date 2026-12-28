@@ -655,9 +655,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	phaseopenExtensions := wsstate.BeginStartupPhase()
 	d.openExtensions(logw)
 	phaseopenExtensions.Log(logw, "dashboard", "openExtensions")
-	phaseopenPlaces := wsstate.BeginStartupPhase()
-	d.openSceneryPlaces(opts.Version)
-	phaseopenPlaces.Log(logw, "dashboard", "openSceneryPlaces")
 	accepting := make(chan struct{})
 	// Bind runner/support/hiring hooks onto the single daemon-owned SQLite
 	// store before Agents.Start and before the full handler serves any request.
@@ -694,7 +691,6 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		if sh, ok := d.agents.(AgentShutdownHost); ok {
 			sh.BeginShutdown()
 		}
-		d.closeSceneryPlaces()
 		earlySrv.stop(d.drainProxy)
 		d.stopRationaleWarm()
 		if d.leadNudges != nil {
