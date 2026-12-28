@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: eb1943e6852cbe76
 sage-review-completeness-reviewed: eb1943e6852cbe76
 promoted: 2026-12-28
+completed: 2026-12-29
 ---
 
 # `ws/curl` Raw Binary (`as: "raw"`) and Byte-Range (`offset`/`length`) Chunked Upload
@@ -123,6 +124,15 @@ A lightweight additive `files[].as = "raw"` mode with optional `offset` and `len
 - From `agents-plugin-tool/`, targeted Go tests pass: `go test -count=1 ./internal/wsdashboard -run '^TestCurl'` and `go test -count=1 ./internal/mcp -run '^Test(Curl|ToolCatalog|ToolsGolden)'`.
 - Run the existing schema-budget gates: `go test -count=1 ./internal/mcp -run '^Test(ListedToolSchemasFitByteCap|AllToolSchemasFitByteCapRatchet)$'`.
 - Approval facts retain their existing shape per (10302); the dashboard/MCP approval tests above cover slice byte counts and range-bound digests.
+
+### Result (c6dff1dd9e) - 2026-12-29
+
+- `ws/curl` now accepts one raw file or an exact `offset`/`length` slice. The 100 MiB cap applies to the selected bytes, which are buffered once for replay. Out-of-bounds requests fail before sending. Explicit zero lengths and EOF retain known-empty framing, including replay. Raw content type follows caller header, file MIME, extension, then octet-stream.
+- The approval digest includes the effective range and bytes. `FileBytes` uses the slice length with the same facts shape. The T0 entry in compatibility Row 148 records fail-closed behavior against `v0.57.1`. Rows 146–147 remain reserved and 150 is next after the two forward merges.
+- Regenerated the MCP schema, tools golden and curl documentation hashes. Full help remains in `ws/doc`. Both schema gates passed with 1,435 bytes for `ws` and 1,439 for `wsflow` against the 1,450-byte cap. The caller manages `Content-Range` and resume state.
+- Local verification passed for `go build ./...`, package assets, 107 frontend bundles, 34 tool-generator tests, both static guards, 116 dashboard curl tests, 54 MCP curl/catalog/schema/return-shape tests, and focused race runs (50 dashboard and 37 MCP). The dashboard package passed 4,767 tests with 8 skips. The remaining MCP suite passed 3,868 with 11 skips. Go emitted no warnings. The frontend build and check each flagged the existing gallery and remote-chat bundle sizes.
+- Two MCP checks were run separately and also failed with all changed Go sources overlaid from `d3e2e34294be`. `TestVanillaWorkflowModeManualAndContext` exceeded 16,000 bytes on the base (16,386) and the candidate (16,372). `TestAlarmBoardSnapshotNoActivityIO` failed intermittently on the base (4 of 30) and the candidate (3 of 30). Both were reported to the lead outside this ticket.
+- Four independent read-only reviews at the large tier of `d3e2e34294be..c6dff1dd9e` found no Critical or Important issues. The lead owns the capability-guide follow-up after landing.
 
 ## Follow-ups
 
