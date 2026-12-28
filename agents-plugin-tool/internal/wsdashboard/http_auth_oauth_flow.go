@@ -11,6 +11,7 @@ import (
 	"errors"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,10 +35,11 @@ import (
 var githubOAuthAppClientID = ""
 
 // Interactive OAuth sign-in (Settings direct entry only). The owner's click
-// starts a flow; the daemon talks to the canonical forge endpoints itself, and
-// a token reaches the slot store only on the owner's nonce-bound Save. No
-// route returns or accepts an access, refresh, or device token, a code
-// verifier, or a provider error text.
+// starts a flow; the daemon talks to the canonical forge endpoints, or a
+// generic sign-in's owner-supplied token endpoint, itself, and a token
+// reaches the slot store only on the owner's nonce-bound Save. No route
+// returns or accepts an access, refresh, or device token, a code verifier, or
+// a provider error text, and none returns a client secret.
 const (
 	httpAuthOAuthCallbackPath = httpAuthRoutePrefix + "/oauth/callback"
 
@@ -84,9 +86,9 @@ var httpAuthOAuthScopes = map[string][]string{
 type httpAuthOAuthFlow struct {
 	id       string
 	method   string // wshttpauth.Device or wshttpauth.PKCE
-	provider string // wshttpauth.ForgeGitHub or ForgeGitLab
-	gitHost  string
-	target   string // canonical API target from wshttpauth.ForgeTarget
+	provider string // wshttpauth.ForgeGitHub, ForgeGitLab, or httpAuthOAuthGeneric
+	gitHost  string // empty, like apiHost and origin, for a generic flow
+	target   string // canonical API target
 	apiHost  string
 	clientID string
 	scopes   []string
@@ -96,6 +98,13 @@ type httpAuthOAuthFlow struct {
 	generation    uint64
 	tokenEndpoint string
 	origin        string // scheme://authority of the forge (never caller text)
+	// clientSecret is a generic flow's optional confidential client secret,
+	// held until the slot is saved.
+	clientSecret wscred.Secret
+	// authorizeEndpoint and authorizeParams (a generic flow's own query
+	// parameters) are the inputs startPKCE turns into authorizeURL.
+	authorizeEndpoint string
+	authorizeParams   url.Values
 
 	status  string
 	errCode string
@@ -195,7 +204,8 @@ func (m *httpAuthOAuthFlows) dropSecretsLocked(f *httpAuthOAuthFlow) {
 		f.cancel()
 	}
 	f.deviceCode, f.state, f.verifier, f.code = wscred.Secret{}, wscred.Secret{}, wscred.Secret{}, wscred.Secret{}
-	f.access, f.refresh, f.authorizeURL = wscred.Secret{}, wscred.Secret{}, ""
+	f.access, f.refresh, f.clientSecret = wscred.Secret{}, wscred.Secret{}, wscred.Secret{}
+	f.authorizeURL, f.authorizeEndpoint, f.authorizeParams = "", "", nil
 }
 
 // finishLocked moves f to a final status, drops its secrets, and keeps its
@@ -320,10 +330,10 @@ func (f *httpAuthOAuthFlow) view() httpAuthOAuthView {
 	return v
 }
 
-// httpAuthOAuthStartBody starts one sign-in. Nonce is a registration nonce
-// minted without request_id (lead requests never sign in) and for exactly
-// slot_id (empty for a new slot). The provider endpoints derive from git_host
-// alone.
+// httpAuthOAuthStartBody starts one forge sign-in. Nonce is a registration
+// nonce minted without request_id (lead requests never sign in) and for
+// exactly slot_id (empty for a new slot). The provider endpoints derive from
+// git_host alone.
 type httpAuthOAuthStartBody struct {
 	Nonce    string   `json:"nonce"`
 	SlotID   string   `json:"slot_id,omitempty"`
@@ -368,6 +378,7 @@ func (d *Daemon) httpAuthOAuthPlan(a *HTTPAuth, forge string, body httpAuthOAuth
 		f.method, f.tokenEndpoint = wshttpauth.Device, f.origin+"/login/oauth/access_token"
 	} else {
 		f.method, f.tokenEndpoint = wshttpauth.PKCE, f.origin+"/oauth/token"
+		f.authorizeEndpoint = f.origin + "/oauth/authorize"
 	}
 	if f.slotID != "" {
 		slot, _, gen, err := a.ownerLookup(f.slotID)
@@ -423,12 +434,14 @@ func httpAuthOAuthScopeList(forge string, scopes []string) ([]string, error) {
 }
 
 // httpAuthOAuthPost POSTs form to endpoint (an https URL built from a
-// canonical forge host) through the guarded curl network: the destination is
-// checked before dispatch and at every dial and proxy choice (the daemon's own
-// port is refused), no redirect is followed, alive is re-checked at dispatch
-// and dial, and the exchange and body are bounded. It returns the status and
-// the bounded body for the caller to parse; it never surfaces provider text.
-func httpAuthOAuthPost(ctx context.Context, a *HTTPAuth, endpoint string, form url.Values, alive func() error) (int, []byte, error) {
+// canonical forge host, or a validated generic token endpoint) through the
+// guarded curl network: the destination is checked before dispatch and at
+// every dial and proxy choice (the daemon's own port is refused), no redirect
+// is followed, alive is re-checked at dispatch and dial, and the exchange and
+// body are bounded. A clientSecret authenticates clientID with HTTP Basic. It
+// returns the status and the bounded body for the caller to parse; it never
+// surfaces provider text.
+func httpAuthOAuthPost(ctx context.Context, a *HTTPAuth, endpoint string, form url.Values, clientID string, clientSecret wscred.Secret, alive func() error) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, httpAuthTokenTimeout)
 	defer cancel()
 	u, err := url.Parse(endpoint)
@@ -448,6 +461,7 @@ func httpAuthOAuthPost(ctx context.Context, a *HTTPAuth, endpoint string, form u
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	setHTTPAuthClientBasic(req, clientID, clientSecret)
 	var received atomic.Int64
 	client, transport := network.client(a.selfPort, CurlSession{Authorize: alive}, true, &received)
 	defer transport.CloseIdleConnections()
@@ -584,7 +598,7 @@ func (m *httpAuthOAuthFlows) startDevice(ctx context.Context, a *HTTPAuth, f *ht
 		return httpAuthOAuthView{}, err
 	}
 	form := url.Values{"client_id": {f.clientID}, "scope": {strings.Join(f.scopes, " ")}}
-	status, raw, err := httpAuthOAuthPost(ctx, a, f.origin+"/login/device/code", form, m.alive(f, httpAuthOAuthPending))
+	status, raw, err := httpAuthOAuthPost(ctx, a, f.origin+"/login/device/code", form, f.clientID, wscred.Secret{}, m.alive(f, httpAuthOAuthPending))
 	if err != nil {
 		return httpAuthOAuthView{}, httpAuthFail(http.StatusBadGateway, "provider_unreachable")
 	}
@@ -631,8 +645,9 @@ func (m *httpAuthOAuthFlows) pollDevice(ctx context.Context, a *HTTPAuth, f *htt
 		wait = httpAuthOAuthSleep
 	}
 	m.mu.Lock()
+	clientID := f.clientID
 	interval, form := f.interval, url.Values{
-		"client_id": {f.clientID}, "device_code": {f.deviceCode.Reveal()}, "grant_type": {httpAuthOAuthDeviceGrant},
+		"client_id": {clientID}, "device_code": {f.deviceCode.Reveal()}, "grant_type": {httpAuthOAuthDeviceGrant},
 	}
 	m.mu.Unlock()
 	alive := m.alive(f, httpAuthOAuthPending)
@@ -648,7 +663,7 @@ func (m *httpAuthOAuthFlows) pollDevice(ctx context.Context, a *HTTPAuth, f *htt
 		if !live {
 			return
 		}
-		status, raw, err := httpAuthOAuthPost(ctx, a, f.tokenEndpoint, form, alive)
+		status, raw, err := httpAuthOAuthPost(ctx, a, f.tokenEndpoint, form, clientID, wscred.Secret{}, alive)
 		if ctx.Err() != nil {
 			return
 		}
@@ -701,9 +716,17 @@ func (m *httpAuthOAuthFlows) end(f *httpAuthOAuthFlow, from, status, code string
 }
 
 // startPKCE registers an authorization-code flow with an S256 challenge. It
-// makes no network call: the owner's browser opens the forge's sign-in page
-// through the authorize redirect, and the code arrives at the callback.
-func (m *httpAuthOAuthFlows) startPKCE(f *httpAuthOAuthFlow, callbackURL string) (httpAuthOAuthView, error) {
+// makes no network call: the owner's browser opens the provider's sign-in
+// page through the authorize redirect, and the code arrives at the callback.
+// A flow it refuses keeps no secret.
+func (m *httpAuthOAuthFlows) startPKCE(f *httpAuthOAuthFlow, callbackURL string) (_ httpAuthOAuthView, err error) {
+	defer func() {
+		if err != nil {
+			m.mu.Lock()
+			m.dropSecretsLocked(f)
+			m.mu.Unlock()
+		}
+	}()
 	id, ok1 := m.random(16)
 	state, ok2 := m.random(32)
 	verifierRaw := make([]byte, 32)
@@ -717,14 +740,19 @@ func (m *httpAuthOAuthFlows) startPKCE(f *httpAuthOAuthFlow, callbackURL string)
 	verifier := base64.RawURLEncoding.EncodeToString(verifierRaw)
 	clear(verifierRaw)
 	sum := sha256.Sum256([]byte(verifier))
-	q := url.Values{
-		"client_id": {f.clientID}, "redirect_uri": {callbackURL}, "response_type": {"code"},
-		"scope": {strings.Join(f.scopes, " ")}, "state": {state},
+	q := url.Values{}
+	maps.Copy(q, f.authorizeParams) // first, so a generated value always wins
+	maps.Copy(q, url.Values{
+		"client_id": {f.clientID}, "redirect_uri": {callbackURL}, "response_type": {"code"}, "state": {state},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
+	})
+	if len(f.scopes) > 0 {
+		q.Set("scope", strings.Join(f.scopes, " "))
 	}
 	f.id, f.status, f.callbackURL = "oaf_"+id, httpAuthOAuthPending, callbackURL
 	f.state, f.verifier = wscred.NewSecret(state), wscred.NewSecret(verifier)
-	f.authorizeURL = f.origin + "/oauth/authorize?" + q.Encode()
+	f.authorizeURL = f.authorizeEndpoint + "?" + q.Encode()
+	f.authorizeEndpoint, f.authorizeParams = "", nil
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, err := m.baseLocked(); err != nil {
@@ -828,20 +856,29 @@ func (m *httpAuthOAuthFlows) claim(id string, intent httpAuthNonceIntent) (*http
 }
 
 // exchangeCode trades a claimed PKCE flow's code for tokens (once; the code
-// is spent whatever the answer).
+// is spent whatever the answer). Tokens that arrive after close are dropped:
+// close already cleared the flow, its client secret included.
 func (m *httpAuthOAuthFlows) exchangeCode(ctx context.Context, a *HTTPAuth, f *httpAuthOAuthFlow) error {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return httpAuthFail(http.StatusServiceUnavailable, "http_auth_unavailable")
+	}
 	if f.method != wshttpauth.PKCE || f.code.IsZero() {
 		m.mu.Unlock()
 		return nil
 	}
 	form := url.Values{
 		"grant_type": {"authorization_code"}, "code": {f.code.Reveal()}, "redirect_uri": {f.callbackURL},
-		"client_id": {f.clientID}, "code_verifier": {f.verifier.Reveal()},
+		"code_verifier": {f.verifier.Reveal()},
+	}
+	clientID, clientSecret := f.clientID, f.clientSecret
+	if clientSecret.IsZero() {
+		form.Set("client_id", clientID)
 	}
 	f.code, f.verifier = wscred.Secret{}, wscred.Secret{}
 	m.mu.Unlock()
-	status, raw, err := httpAuthOAuthPost(ctx, a, f.tokenEndpoint, form, m.alive(f, httpAuthOAuthSaving))
+	status, raw, err := httpAuthOAuthPost(ctx, a, f.tokenEndpoint, form, clientID, clientSecret, m.alive(f, httpAuthOAuthSaving))
 	if err != nil {
 		return httpAuthFail(http.StatusBadGateway, "provider_unreachable")
 	}
@@ -857,17 +894,18 @@ func (m *httpAuthOAuthFlows) exchangeCode(ctx context.Context, a *HTTPAuth, f *h
 		return httpAuthFail(http.StatusBadGateway, "provider_response_invalid")
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return httpAuthFail(http.StatusServiceUnavailable, "http_auth_unavailable")
+	}
 	f.access, f.refresh, f.tokenExpires = access, refresh, expires
-	m.mu.Unlock()
 	return nil
 }
 
-// candidate builds the slot a claimed flow saves. The owner chooses only the
+// slotLocked builds the slot a claimed flow saves. The owner chooses only the
 // slot name, alias, and visibility; every other field comes from the flow,
 // and a different value the owner sent is refused.
-func (m *httpAuthOAuthFlows) candidate(f *httpAuthOAuthFlow, prof wshttpauth.Slot) (wshttpauth.Slot, wshttpauth.Material, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (f *httpAuthOAuthFlow) slotLocked(prof wshttpauth.Slot) (wshttpauth.Slot, error) {
 	c := wshttpauth.Slot{
 		ID: f.slotID, Name: prof.Name, Alias: prof.Alias, Visibility: prof.Visibility,
 		TargetURL: f.target, GitHost: f.gitHost, APIHost: f.apiHost, Method: f.method,
@@ -879,18 +917,37 @@ func (m *httpAuthOAuthFlows) candidate(f *httpAuthOAuthFlow, prof wshttpauth.Slo
 		locked(prof.APIHost, c.APIHost) || locked(prof.Method, c.Method) || locked(prof.TokenEndpoint, c.TokenEndpoint) ||
 		locked(prof.ClientID, c.ClientID) || prof.Field != "" || prof.Prefix != "" || prof.AllowHTTPPlaintext ||
 		prof.Linked || !prof.ExpiresAt.IsZero() || (len(prof.Scopes) > 0 && strings.Join(prof.Scopes, " ") != strings.Join(c.Scopes, " ")) {
-		return wshttpauth.Slot{}, wshttpauth.Material{}, httpAuthFail(http.StatusBadRequest, "locked_field")
+		return wshttpauth.Slot{}, httpAuthFail(http.StatusBadRequest, "locked_field")
+	}
+	return c, nil
+}
+
+// checkProfile refuses a profile slotLocked would refuse.
+func (m *httpAuthOAuthFlows) checkProfile(f *httpAuthOAuthFlow, prof wshttpauth.Slot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err := f.slotLocked(prof)
+	return err
+}
+
+// candidate is the slot and secrets a claimed flow with a grant saves.
+func (m *httpAuthOAuthFlows) candidate(f *httpAuthOAuthFlow, prof wshttpauth.Slot) (wshttpauth.Slot, wshttpauth.Material, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := f.slotLocked(prof)
+	if err != nil {
+		return wshttpauth.Slot{}, wshttpauth.Material{}, err
 	}
 	if f.access.IsZero() {
 		return wshttpauth.Slot{}, wshttpauth.Material{}, httpAuthFail(http.StatusConflict, "flow_not_authorized")
 	}
-	mat := wshttpauth.Material{AccessToken: f.access, RefreshToken: f.refresh}
+	mat := wshttpauth.Material{AccessToken: f.access, RefreshToken: f.refresh, ClientSecret: f.clientSecret}
 	return c, mat, nil
 }
 
 // settle ends a Save: a saved flow drops its grant; a refused save returns
-// the flow to authorized (keeping any exchanged token) so the owner can fix
-// the name and retry; an exchange failure ends it.
+// the flow to authorized (keeping its unspent code or exchanged token) so the
+// owner can fix the name and retry; an exchange failure or close ends it.
 func (m *httpAuthOAuthFlows) settle(f *httpAuthOAuthFlow, saved, retry bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -900,7 +957,7 @@ func (m *httpAuthOAuthFlows) settle(f *httpAuthOAuthFlow, saved, retry bool) {
 	switch {
 	case saved:
 		m.finishLocked(f, httpAuthOAuthSaved, "")
-	case retry && !f.access.IsZero() && m.clock().Before(f.expires):
+	case retry && !m.closed && !(f.access.IsZero() && f.code.IsZero()) && m.clock().Before(f.expires):
 		f.status = httpAuthOAuthAuthorized
 	default:
 		m.finishLocked(f, httpAuthOAuthFailed, "save_failed")
@@ -920,11 +977,23 @@ func (d *Daemon) httpAuthOAuthSave(ctx context.Context, writer httpAuthWriter, i
 	if err != nil {
 		return wshttpauth.Slot{}, err
 	}
+	prof := body.Profile
+	if f.provider == httpAuthOAuthGeneric {
+		// A generic flow's fixed fields are checked before its code is spent
+		// and its client secret sent.
+		err := httpAuthOAuthGenericSlot(a, f)
+		if err == nil {
+			err = m.checkProfile(f, prof)
+		}
+		if err != nil {
+			m.settle(f, false, true)
+			return wshttpauth.Slot{}, err
+		}
+	}
 	if err := m.exchangeCode(ctx, a, f); err != nil {
 		m.settle(f, false, false)
 		return wshttpauth.Slot{}, err
 	}
-	prof := body.Profile
 	if prof.Name == "" && f.slotID != "" {
 		if old, _, _, err := a.ownerLookup(f.slotID); err == nil {
 			prof.Name = old.Name
@@ -968,21 +1037,39 @@ func (d *Daemon) httpAuthOAuthCallbackURL() string {
 	return "http://127.0.0.1:" + strconv.Itoa(d.httpAuth.selfPort) + httpAuthOAuthCallbackPath
 }
 
+// httpAuthOAuthStart is the start route of one interactive method: the device
+// flow for GitHub, else PKCE for GitLab or a generic provider.
 func (d *Daemon) httpAuthOAuthStart(forge string) func(http.ResponseWriter, *http.Request) (any, error) {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var body httpAuthOAuthStartBody
-		if err := decodeHTTPAuthBody(w, r, &body); err != nil {
+		var generic *httpAuthOAuthGenericBody
+		var err error
+		if forge == wshttpauth.ForgeGitLab {
+			body, generic, err = decodeHTTPAuthPKCEStart(w, r)
+		} else {
+			err = decodeHTTPAuthBody(w, r, &body)
+		}
+		if err != nil {
 			return nil, err
+		}
+		nonce, slotID := body.Nonce, body.SlotID
+		if generic != nil {
+			nonce, slotID = generic.Nonce, generic.SlotID
 		}
 		a, err := d.httpAuthService()
 		if err != nil {
 			return nil, err
 		}
-		intent, err := d.consumeHTTPAuthNonce(body.Nonce, "", body.SlotID)
+		intent, err := d.consumeHTTPAuthNonce(nonce, "", slotID)
 		if err != nil {
 			return nil, err
 		}
-		f, err := d.httpAuthOAuthPlan(a, forge, body, intent)
+		var f *httpAuthOAuthFlow
+		if generic != nil {
+			f, err = httpAuthOAuthGenericPlan(a, generic, intent)
+		} else {
+			f, err = d.httpAuthOAuthPlan(a, forge, body, intent)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -136,6 +136,50 @@ test('lists slots with filter counts, search, and row metadata', async () => {
   assert.equal(h.q('.hs-empty').textContent, EN['js.http_auth.store.no_match']);
 });
 
+test('generic PKCE slots are labeled and searched as Generic OAuth2, never as GitLab, in every locale', async () => {
+  const pkce = { slot: 'x', visibility: 'explicit-grant', auth_method: 'oauth2_pkce', token_endpoint: 'https://id.example.test/token', client_id: 'app' };
+  const list = [
+    { ...pkce, id: 'gen', target_url: 'https://api.example.test/v1' },
+    { ...pkce, id: 'gl', target_url: 'https://code.corp.example/api/v4', git_host: 'code.corp.example', api_host: 'code.corp.example' },
+    // Half a binding is still a forge binding.
+    { ...pkce, id: 'half', target_url: 'https://half.example/api/v4', api_host: 'half.example' },
+  ];
+  const dir = path.join(__dirname, '../../wsi18n/tables');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+  assert.ok(files.length > 1);
+  for (const file of files) {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const generic = table['js.http_auth.modal.method.generic'];
+    const gitlab = table['js.http_auth.modal.method.pkce'];
+    assert.ok(generic && gitlab && generic !== gitlab, file);
+    const h = harness({ 'GET /slots': { data: { slots: list } } }, { table });
+    h.panel.open();
+    await waitUntil('slots rendered', () => rows(h).length === 3);
+    const label = (id) => h.q('[data-slot-id="' + id + '"]').querySelector('.hs-meth').textContent;
+    assert.deepEqual(['gen', 'gl', 'half'].map(label), [generic, gitlab, gitlab], file);
+    assert.equal(h.q('[data-hs-filter="oauth"]').querySelector('.hs-n').textContent, '3');
+    const search = h.q('[data-hs-search]');
+    for (const [query, want] of [[generic.toUpperCase(), ['gen']], [gitlab, ['gl', 'half']]]) {
+      search.value = query;
+      search.fire('input', ev(true));
+      assert.deepEqual(rows(h), want, file + ': ' + query);
+    }
+    h.panel.teardown();
+  }
+});
+
+test('a generic slot opens the shared modal for edit and sign-in again from trusted clicks only', async () => {
+  const slot = { id: 'gen', slot: 'x', target_url: 'https://api.example.test/v1', visibility: 'explicit-grant', auth_method: 'oauth2_pkce' };
+  const h = harness({ 'GET /slots': { data: { slots: [slot] } } });
+  h.panel.open();
+  await waitUntil('slot rendered', () => rows(h).length === 1);
+  assert.equal(h.key('rotate:gen').getAttribute('aria-label'), EN['js.http_auth.store.rotate.reauth']);
+  for (const key of ['edit:gen', 'rotate:gen']) click(h.key(key), false);
+  assert.deepEqual(h.opened, []);
+  for (const key of ['edit:gen', 'rotate:gen']) click(h.key(key));
+  assert.deepEqual(h.opened, [{ slot_id: 'gen', entry: 'settings' }, { slot_id: 'gen', entry: 'settings', rotate: true }]);
+});
+
 test('rows show the full target, the API host, and slots that share a scope', async () => {
   const list = [
     { id: 'a', slot: 'default', target_url: 'https://api.github.com/', git_host: 'github.com', api_host: 'api.github.com', visibility: 'explicit-grant', auth_method: 'bearer' },

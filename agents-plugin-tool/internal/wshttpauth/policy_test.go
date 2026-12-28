@@ -3,6 +3,7 @@ package wshttpauth
 import (
 	"errors"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -519,6 +520,139 @@ func TestPolicyValidateProposal(t *testing.T) {
 	} {
 		if got, err := ValidateProposal(slot, testSelfPort); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: ValidateProposal = %+v, %v; want ErrInvalid", name, got, err)
+		}
+	}
+}
+
+// genericPKCEInput is one ValidateGenericPKCE call.
+type genericPKCEInput struct {
+	target, token, clientID, secret string
+	scopes                          []string
+}
+
+func (in genericPKCEInput) validate() (Slot, error) {
+	return ValidateGenericPKCE(in.target, in.token, in.clientID, in.scopes, wscred.NewSecret(in.secret), testSelfPort)
+}
+
+func genericPKCEValid() genericPKCEInput {
+	return genericPKCEInput{target: "https://api.example/v1", token: "https://id.example/token", clientID: "app", scopes: []string{"read"}}
+}
+
+func TestPolicyGenericPKCECanonicalAndOwned(t *testing.T) {
+	scopes := []string{"https://scope.example/a.b", "x,y", "x,y"}
+	got, err := ValidateGenericPKCE("HTTPS://API.Example:443/v1/", "https://ID.Example:8443/oauth/token/", "app+id/1", scopes, wscred.NewSecret("syn secret:%"), testSelfPort)
+	want := Slot{TargetURL: "https://api.example/v1", Method: PKCE, TokenEndpoint: "https://id.example:8443/oauth/token/",
+		ClientID: "app+id/1", Scopes: []string{"https://scope.example/a.b", "x,y", "x,y"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("preflight = %+v, %v; want %+v", got, err, want)
+	}
+	// The result shares no scope storage with its caller.
+	scopes[0] = "changed"
+	if got.Scopes[0] != want.Scopes[0] {
+		t.Fatal("the result's scopes alias the caller's")
+	}
+
+	// Save accepts the canonical form and changes neither URL again.
+	saved := want
+	saved.Name = "generic"
+	if err := validateSlot(&saved, testSelfPort); err != nil || saved.TargetURL != want.TargetURL || saved.TokenEndpoint != want.TokenEndpoint {
+		t.Fatalf("Save form = %+v, %v", saved, err)
+	}
+
+	// No scopes and no secret is a complete public client.
+	public := genericPKCEValid()
+	public.scopes = nil
+	if got, err := public.validate(); err != nil || len(got.Scopes) != 0 {
+		t.Fatalf("public client without scopes = %+v, %v", got, err)
+	}
+}
+
+// Every refusal is ErrInvalid, returns no slot, and quotes no input.
+func TestPolicyGenericPKCEBoundaries(t *testing.T) {
+	const mark = "leakmark"
+	self := strconv.Itoa(testSelfPort)
+	pad := func(prefix string, n int) string { return prefix + strings.Repeat("a", n-len(prefix)) }
+	times := func(s string, n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = s
+		}
+		return out
+	}
+	// Within the raw limit, but each two-byte rune takes six escaped bytes.
+	grows := func(prefix string) string { return prefix + mark + strings.Repeat("\u00e9", maxURLBytes/4) }
+	type change = func(*genericPKCEInput)
+	scope := func(s string) change { return func(in *genericPKCEInput) { in.scopes = []string{"read", s} } }
+	target := func(s string) change { return func(in *genericPKCEInput) { in.target = s } }
+	token := func(s string) change { return func(in *genericPKCEInput) { in.token = s } }
+	client := func(s string) change { return func(in *genericPKCEInput) { in.clientID = s } }
+	secret := func(s string) change { return func(in *genericPKCEInput) { in.secret = s } }
+
+	for name, set := range map[string]change{
+		"target at the URL limit":  target(pad("https://api.example/", maxURLBytes)),
+		"token at the URL limit":   token(pad("https://id.example/", maxURLBytes)),
+		"loopback on another port": token("https://127.0.0.1:" + strconv.Itoa(testSelfPort+1) + "/token"),
+		"most scopes":              func(in *genericPKCEInput) { in.scopes = times("s", maxScopes) },
+		"longest scope":            scope(strings.Repeat("s", maxScopeBytes)),
+		"longest client ID":        client(strings.Repeat("c", maxIDBytes)),
+		"longest client secret":    secret(strings.Repeat("s", maxSecretBytes)),
+		"any printable secret":     secret(" s:%+\u00e9\\\""),
+	} {
+		in := genericPKCEValid()
+		set(&in)
+		if _, err := in.validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	for name, set := range map[string]change{
+		"no target":               target(""),
+		"http target":             target("http://" + mark + ".example/"),
+		"http loopback target":    target("http://127.0.0.1:3000/" + mark),
+		"http localhost target":   target("http://localhost:3000/" + mark),
+		"target userinfo":         target("https://" + mark + "@api.example/"),
+		"target query":            target("https://api.example/?" + mark),
+		"target empty fragment":   target("https://api.example/" + mark + "#"),
+		"target bad escape":       target("https://api.example/" + mark + "%zz"),
+		"target traversal":        target("https://api.example/" + mark + "/%2e%2e/x"),
+		"target on own port":      target("https://localhost:" + self + "/" + mark),
+		"target over the limit":   target(pad("https://api.example/"+mark, maxURLBytes+1)),
+		"target grows past limit": target(grows("https://api.example/")),
+		"no token endpoint":       token(""),
+		"http token":              token("http://" + mark + ".example/token"),
+		"http loopback token":     token("http://127.0.0.1:3000/" + mark),
+		"token userinfo":          token("https://" + mark + ":x@id.example/token"),
+		"token query":             token("https://id.example/token?" + mark),
+		"token fragment":          token("https://id.example/token#" + mark),
+		"token backslash":         token("https://id.example\\" + mark),
+		"token on own port":       token("https://127.0.0.1:" + self + "/" + mark),
+		"token over the limit":    token(pad("https://id.example/"+mark, maxURLBytes+1)),
+		"token grows past limit":  token(grows("https://id.example/")),
+		"no client ID":            client(""),
+		"client ID space":         client(mark + " x"),
+		"client ID colon":         client(mark + ":x"),
+		"client ID control":       client(mark + "\x7f"),
+		"client ID invalid utf8":  client(mark + "\xff"),
+		"client ID too long":      client(pad(mark, maxIDBytes+1)),
+		"too many scopes":         func(in *genericPKCEInput) { in.scopes = times(mark, maxScopes+1) },
+		"scope too long":          scope(pad(mark, maxScopeBytes+1)),
+		"empty scope":             scope(""),
+		"scope space":             scope(mark + " x"),
+		"scope quote":             scope(mark + `"`),
+		"scope backslash":         scope(mark + `\`),
+		"scope control":           scope(mark + "\t"),
+		"scope invalid utf8":      scope(mark + "\xff"),
+		"secret too long":         secret(pad(mark, maxSecretBytes+1)),
+		"secret control":          secret(mark + "\n"),
+		"secret invalid utf8":     secret(mark + "\xff"),
+	} {
+		in := genericPKCEValid()
+		set(&in)
+		got, err := in.validate()
+		if !errors.Is(err, ErrInvalid) || !reflect.DeepEqual(got, Slot{}) {
+			t.Errorf("%s: returned a slot %v, err %v; want ErrInvalid alone", name, !reflect.DeepEqual(got, Slot{}), err)
+		} else if strings.Contains(err.Error(), mark) {
+			t.Errorf("%s: the error quotes the input", name)
 		}
 	}
 }
