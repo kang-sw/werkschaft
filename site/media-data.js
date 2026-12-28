@@ -42,7 +42,14 @@ window.WS_MEDIA = {
           { src: './captions/werkschaft-tour-en-en.vtt', srclang: 'en', label: 'English', kind: 'subtitles', default: true },
           { src: './captions/werkschaft-tour-en-ko.vtt', srclang: 'ko', label: '한국어', kind: 'subtitles', default: false },
           { src: './captions/werkschaft-tour-en-ja.vtt', srclang: 'ja', label: '日本語', kind: 'subtitles', default: false },
-          { src: './captions/werkschaft-tour-en-zh-Hans.vtt', srclang: 'zh-Hans', label: '简体中文', kind: 'subtitles', default: false }
+          { src: './captions/werkschaft-tour-en-zh-Hans.vtt', srclang: 'zh-Hans', label: '简体中文', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-zh-Hant.vtt', srclang: 'zh-Hant', label: '繁體中文', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-es.vtt', srclang: 'es', label: 'Español', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-fr.vtt', srclang: 'fr', label: 'Français', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-de.vtt', srclang: 'de', label: 'Deutsch', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-pt-BR.vtt', srclang: 'pt-BR', label: 'Português (Brasil)', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-ru.vtt', srclang: 'ru', label: 'Русский', kind: 'subtitles', default: false },
+          { src: './captions/werkschaft-tour-en-it.vtt', srclang: 'it', label: 'Italiano', kind: 'subtitles', default: false }
         ]
       },
       {

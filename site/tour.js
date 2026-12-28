@@ -143,28 +143,19 @@
     }
   }
 
-  function captions(video, tracks, strip, cc, box, on) {
+  function captions(video, tracks, picker, cc, box, on) {
     var selected = tracks.find(function (node) { return node.default; }) || null;
     var native = false;
     var off = el('option');
-    strip.appendChild(el('span', 'tour-cc-lbl', 'CC'));
-    var choices = tracks.concat(null).map(function (node) {
-      var value = node ? node.srclang : 'off';
-      var option = node ? el('option', null, node.label) : off;
-      option.value = value;
-      var b = button('tour-cc-btn');
-      b.setAttribute('data-ttrack', value);
-      if (node) {
-        option.setAttribute('lang', value);
-        b.setAttribute('lang', value);
-        b.textContent = node.label;
-        if (node.track) on(node.track, 'cuechange', paint);
-      }
+    tracks.forEach(function (node) {
+      var option = el('option', null, node.label);
+      option.value = node.srclang;
+      option.setAttribute('lang', node.srclang);
+      if (node.track) on(node.track, 'cuechange', paint);
       cc.appendChild(option);
-      strip.appendChild(b);
-      on(b, 'click', function () { selected = node; sync(); });
-      return b;
     });
+    off.value = 'off';
+    cc.appendChild(off);
 
     function paint() {
       var cues = !native && selected && selected.track && selected.track.activeCues;
@@ -179,14 +170,11 @@
         if (node.track && node.track.mode !== mode) node.track.mode = mode;
       });
       cc.value = selected ? selected.srclang : 'off';
-      choices.forEach(function (b) {
-        b.setAttribute('aria-pressed', String(b.getAttribute('data-ttrack') === cc.value));
-      });
       if (selected) box.setAttribute('lang', selected.srclang);
       paint();
     }
 
-    strip.hidden = cc.hidden = !video.textTracks || !tracks.length;
+    picker.hidden = cc.hidden = !video.textTracks || !tracks.length;
     on(cc, 'change', function () {
       selected = tracks.find(function (node) { return node.srclang === cc.value; }) || null;
       sync();
@@ -208,15 +196,14 @@
       sync: sync,
       translate: function (t) {
         label(cc, t('tour.captions'));
-        strip.setAttribute('aria-label', t('tour.captions'));
-        off.textContent = choices[choices.length - 1].textContent = t('tour.off');
+        off.textContent = t('tour.off');
       }
     };
   }
 
   // One set of controls and listeners per source. A playable swap retains the
   // video node (and its volume), while detaching every old source callback.
-  function player(stage, switcher, video, entry, getT, fail) {
+  function player(stage, video, entry, getT, fail) {
     var cleanup = [];
     function on(target, type, fn) {
       target.addEventListener(type, fn);
@@ -241,9 +228,6 @@
       return video.appendChild(node);
     });
 
-    var strip = el('div', 'tour-cc-strip');
-    strip.setAttribute('role', 'group');
-    if (switcher) switcher.parentNode.appendChild(strip);
     var box = el('span', 'tour-caption-box');
     var controls = el('div', 'tour-controls');
     var seek = slider('tour-seek', 1);
@@ -253,11 +237,16 @@
     var volume = slider('tour-volume', 0.05);
     var time = el('span', 'tour-time');
     var cc = el('select', 'tour-cc');
+    // The visible tag keeps a truncated language name readable as a CC picker.
+    var picker = el('span', 'tour-cc-picker');
+    var tag = el('span', 'tour-cc-tag', 'CC');
+    tag.setAttribute('aria-hidden', 'true');
+    picker.replaceChildren(tag, cc);
     var fs = button('tour-fullscreen');
-    row.replaceChildren(play, mute, volume, time, cc, fs);
+    row.replaceChildren(play, mute, volume, time, picker, fs);
     controls.replaceChildren(seek, row);
     stage.replaceChildren(video, box, controls);
-    var subs = captions(video, tracks, strip, cc, box, on);
+    var subs = captions(video, tracks, picker, cc, box, on);
 
     function updateTime() {
       var duration = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
@@ -283,13 +272,98 @@
       if (!video.paused) video.pause();
       else video.play().catch(updatePlay);
     }
+
+    var idleTimer;
+    var keyboard = false;
+    var dragging = null;
+    var seeking = false;
+    var picking = false;
+    var revealTap = false;
+
+    function showControls() {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+      if (stage.classList.contains('is-controls-hidden')) stage.classList.remove('is-controls-hidden');
+    }
+    function activity() {
+      showControls();
+      if (video.paused || video.ended || seeking || video.seeking || dragging !== null || picking) return;
+      idleTimer = setTimeout(function () {
+        idleTimer = null;
+        if (video.paused || video.ended || (keyboard && controls.contains(document.activeElement))) return;
+        stage.classList.add('is-controls-hidden');
+      }, 2500);
+    }
+    cleanup.push(showControls);
+    on(video, 'play', activity);
+    on(video, 'pause', showControls);
+    on(video, 'ended', showControls);
+    on(video, 'volumechange', activity);
+    on(volume, 'input', activity);
+    on(stage, 'pointermove', function (event) {
+      if (revealTap && event.pointerType === 'touch') return;
+      activity();
+    });
+    on(controls, 'focusin', activity);
+    // Hiding can itself blur a pointer-focused control. Only keyboard focus
+    // needs to restart the timer on its way out.
+    on(controls, 'focusout', function () { if (keyboard) activity(); });
+    // Reveal before Tab's default action skips visibility:hidden controls.
+    on(document, 'keydown', function () {
+      keyboard = true;
+      revealTap = false;
+      activity();
+    });
+    function touchOnHiddenVideo(event) {
+      if (event.target !== video || !stage.classList.contains('is-controls-hidden')) return false;
+      return event.pointerType ? event.pointerType === 'touch' :
+        event.detail > 0 && window.matchMedia('(pointer: coarse)').matches;
+    }
+    on(stage, 'pointerdown', function (event) {
+      keyboard = false;
+      // Touch browsers can hit-test again for the synthesized mouse events.
+      // Keep the bar out of the way until the video receives the click.
+      revealTap = touchOnHiddenVideo(event);
+      if (revealTap) return;
+      if (event.target === seek || event.target === volume) dragging = event.pointerId;
+      if (event.target === cc) picking = true;
+      activity();
+    });
+    function release(event) {
+      if (event.type === 'pointercancel') {
+        revealTap = false;
+        if (picking && document.activeElement !== cc) endPick();
+      }
+      if (dragging === null || (event.type !== 'blur' && event.pointerId !== dragging)) return;
+      dragging = null;
+      endSeek();
+    }
+    on(document, 'pointerup', release);
+    on(document, 'pointercancel', release);
+    on(window, 'blur', release);
+    function startSeek() { seeking = true; activity(); }
+    function endSeek() { seeking = false; activity(); }
+    on(video, 'seeking', startSeek);
+    on(video, 'seeked', endSeek);
+    on(seek, 'input', startSeek);
+    on(seek, 'change', endSeek);
+    on(cc, 'focus', function () { picking = true; activity(); });
+    function endPick() { picking = false; activity(); }
+    on(cc, 'change', endPick);
+    on(cc, 'blur', function () { if (picking) endPick(); });
+    on(video, 'click', function (event) {
+      var reveal = revealTap || touchOnHiddenVideo(event);
+      revealTap = false;
+      activity();
+      if (!reveal) togglePlay();
+    });
+
     on(video, 'loadedmetadata', function () { subs.sync(); updateTime(); });
     on(video, 'durationchange', updateTime);
     on(video, 'timeupdate', updateTime);
     on(video, 'play', updatePlay);
     on(video, 'pause', updatePlay);
     on(video, 'volumechange', updateVolume);
-    on(video, 'click', togglePlay);
     on(play, 'click', togglePlay);
     on(seek, 'input', function () { video.currentTime = Number(seek.value); });
     on(mute, 'click', function () {
@@ -318,6 +392,8 @@
       try {
         if (expanded()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
         else if (request) await request.call(stage);
+        // iOS native fullscreen owns controls and captions. Our auto-hide
+        // applies inline and in container fullscreen only.
         else video.webkitEnterFullscreen();
       } catch (e) { updateFullscreen(); }
     }
@@ -333,13 +409,13 @@
         label(seek, t('tour.seek'));
         label(volume, t('tour.volume'));
         subs.translate(t);
+        activity();
         updatePlay();
         updateVolume();
         updateFullscreen();
       },
       dispose: function () {
         cleanup.forEach(function (remove) { remove(); });
-        strip.remove();
         if (expanded()) toggleFullscreen();
         video.pause();
         tracks.forEach(function (node) { if (node.track) node.track.mode = 'disabled'; });
@@ -385,7 +461,7 @@
         stage.classList.add('is-video');
         mounted = entry;
         picked = entry.key;
-        active = player(stage, switcher, video, entry, getT, function () {
+        active = player(stage, video, entry, getT, function () {
           failed[entry.key] = true;
           renderStage();
         });

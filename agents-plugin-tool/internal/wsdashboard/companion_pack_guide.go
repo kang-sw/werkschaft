@@ -22,6 +22,16 @@ const (
 	companionAuthoringMarketplaceSchemaRoute = "/api/companion/authoring/marketplace.schema.json"
 )
 
+// CompanionPackAuthoringGuide returns the embedded pack authoring guide, the
+// same bytes companionAuthoringGuideRoute serves.
+func CompanionPackAuthoringGuide() (string, error) {
+	data, err := companionAuthoringFS.ReadFile("assets/companion/authoring/guide.md")
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
 func (d *Daemon) registerCompanionAuthoringRoutes(mux *http.ServeMux) {
 	for _, doc := range []struct{ route, file, contentType string }{
 		{companionAuthoringGuideRoute, "guide.md", "text/markdown; charset=utf-8"},

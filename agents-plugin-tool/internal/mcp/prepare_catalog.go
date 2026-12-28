@@ -148,7 +148,7 @@ func prepareStepBundles() []PrepareStepBundle {
 		{
 			ID:          "code-lookup",
 			Description: "Look up code, documents, and past decisions, and store artifacts.",
-			RuleIDs:     []string{"wsflow-lookups-and-artifacts", "spawning-helpers"},
+			RuleIDs:     []string{"wsflow-lookups-and-artifacts", "guide-lookups", "spawning-helpers"},
 			UnlockTools: []string{"code.symbols", "rationale.query", "project_tree", "api.list", "path.generate"},
 		},
 		{

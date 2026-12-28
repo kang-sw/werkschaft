@@ -13,6 +13,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdoc"
 )
 
+// companionPackAuthoringGuideStem is the infra.read stem of the pack authoring
+// guide, which the dashboard package embeds instead of the rsrc tree.
+const companionPackAuthoringGuideStem = "companion-pack-authoring-guide"
+
 func (s *Server) callTool(ctx context.Context, req request) response {
 	if s.callTracker == nil {
 		return s.callToolInternal(ctx, req, dispatchOptions{})
@@ -791,6 +795,10 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolTextResponse(req.ID, text, err)
 	case "infra.read":
 		name, _ := params.Arguments["name"].(string)
+		if strings.TrimSuffix(strings.TrimSpace(name), ".md") == companionPackAuthoringGuideStem {
+			text, err := wsdashboard.CompanionPackAuthoringGuide()
+			return toolTextResponse(req.ID, text, err)
+		}
 		text, err := wsdoc.ReadInfraForPackage(name, s.getenv("WS_MCP_NAMESPACE"))
 		return toolTextResponse(req.ID, text, err)
 	case "convention.read":

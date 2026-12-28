@@ -32,6 +32,7 @@
     "lead-tune#on-tune-scalar-knob": ["config.tune", "reset"],
     "alerts-and-peers": ["mailbox.workspace_peers", "mailbox.send", "session.call_user"],
     "wsflow-lookups-and-artifacts": ["api.list", "path.generate"],
+    "guide-lookups": ["wsflow-guide", "config.list"],
     "ticket-worker#hard-invariants": ["git worktree add", ".done/", "worktree.acquire"],
     "ticket-worker#lifecycle": ["tickets.acquire", "route.resolve_implement", "git.commit"],
     "delegate-implementer#edit": ["worktree.acquire"],
@@ -221,7 +222,7 @@
           "id": "look-up-rationale", "delta": "shift",
           "intent": "Look up where the retry limit is set and the rationale behind it.",
           "step": "Search the code history.",
-          "intent_status": "ALLOW", "bundles": ["code-lookup"], "rules": ["wsflow-lookups-and-artifacts"],
+          "intent_status": "ALLOW", "bundles": ["code-lookup"], "rules": ["wsflow-lookups-and-artifacts", "guide-lookups"],
           "tools": ["rationale.query"]
         }
       ]
