@@ -58,7 +58,7 @@ function fixture({browser=false,portal=true,win=new El('window'),mount}={}) {
   const manager = create({window:win,document:doc,portal});
   function publish(slotId='board-gallery',patch={},extra={},hooks={}) {
     manager.setPresentation({rid:'r1',slotId,on:true,visible:true,rect:{left:30,top:80,width:600,height:400},
-      clip:{left:50,top:90,width:550,height:360},dockHtml:'',barHtml:'',dropHtml:'',theme:'dark', ...patch},
+      clip:{left:50,top:90,width:550,height:360},dockRect:{left:20,top:70,width:200,height:80},barRect:{left:0,top:10,width:80,height:32},theme:'dark', ...patch},
       {options:{loadScenery, ...extra},notify:s=>notices.push(s), ...hooks});
   }
   function resolveReady() {ready=true; options.onReady(handle.getInitStats());}
@@ -72,7 +72,7 @@ test('one context and mounted promise survive OFF/ON, swap, handover, hide and o
   assert.equal(f.manager.ensureMounted(),promise);
   assert.deepEqual(f.counts(),{mounts:1,imports:1,disposed:0});
   assert.equal(f.portal().hidden,false);
-  assert.equal(f.body.children[1],f.portal(),'portal follows #frames');
+  assert.equal(f.body.children[0],f.portal(),'portal precedes #frames');
   assert.deepEqual([f.portal().style.left,f.portal().style.top,f.portal().style.width,f.portal().style.height],['50px','90px','550px','360px']);
   f.publish('board-gallery',{on:false});
   assert.equal(f.portal().hidden,true); assert.equal(f.active.at(-1),false);
@@ -110,25 +110,6 @@ test('a ground change remounts once on a fresh canvas clone while the same groun
   f.resolveReady(); assert.equal(f.portal().hidden,false); assert.equal(f.manager.diagnostics().ready,true);
   f.publish('board-gallery',{},{groundId:'pasture'}); f.publish('board-gallery');
   assert.deepEqual(f.counts(),{mounts:2,imports:1,disposed:1},'repeated or absent ground ids keep the mounted renderer');
-  f.manager.dispose();
-});
-
-test('portal forwards ground and city picker buttons and Escape as session actions',async()=>{
-  const f=fixture(), actions=[];
-  f.publish('board-gallery',{},{},{action:a=>actions.push(a)}); await f.manager.ensureMounted(); f.resolveReady();
-  const portal=f.portal(), btn=(cls,attrs={})=>{const el=new El('button'); el.className=cls; Object.assign(el.attrs,attrs); el.closest=sel=>sel==='button, a'?el:sel==='.gl-scenery-ground, .gl-scenery-city'?el:null; el.matches=()=>false; return el;};
-  const fire=(name,target,e={})=>portal.listeners[name].forEach(fn=>fn({target,preventDefault(){},stopPropagation(){},...e}));
-  portal.contains=()=>true;
-  fire('click',btn('gl-scenery-pill gl-scenery-pick',{'data-scenery-menu':'ground'}));
-  fire('click',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'pasture'}));
-  fire('click',btn('gl-scenery-pill gl-scenery-place',{'data-scenery-menu':'city'}));
-  fire('click',btn('gl-scenery-item',{'data-menu':'city','data-city':'reykjavik'}));
-  fire('click',btn('gl-scenery-item',{'data-menu':'weather','data-weather':'snow'}));
-  fire('keydown',btn('gl-scenery-item',{'data-menu':'ground','data-ground':'alps'}),{key:'Escape'});
-  assert.deepEqual(actions.map(({action,menu,ground,open})=>({action,menu,ground,open})),[
-    {action:'ground-menu',menu:'ground',ground:undefined,open:undefined},{action:'ground',menu:'ground',ground:'pasture',open:undefined},
-    {action:'ground-menu',menu:'city',ground:undefined,open:undefined},{action:'ground',menu:'city',ground:'reykjavik',open:undefined},
-    {action:'ground',menu:'weather',ground:'snow',open:undefined},{action:'ground-menu',menu:undefined,ground:undefined,open:false}]);
   f.manager.dispose();
 });
 
@@ -317,24 +298,19 @@ test('lifecycle transitions still hide a paused portal',async()=>{
   }
 });
 
-test('releasing frame dim under an overlapping popover or toast never resumes playback in between',async()=>{
+test('releasing frame dim with a popover still open resumes playback',async()=>{
   const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
   f.win.WsSceneryManager=f.manager;
   const ent={f:{rid:'r1'}};
   const bridge=require('../assets/dashboard-scenery-manager.js').bindShell({
     window:f.win, document:f.doc, current:()=>ent, t:k=>k, send(){}
   });
-  for (const key of ['popoverOverlap','toastOverlap']) {
-    ent.dim=.5; ent[key]=true; bridge.yieldOverlay(ent);
-    const presented=f.presentations.length, activated=f.active.length;
-    ent.dim=0; bridge.yieldOverlay(ent);
-    assert.equal(f.portal().hidden,true,key);
-    assert.equal(f.win.wsOverlayYield.current(),false,'only the gallery stays held');
-    assert.equal(f.presentations.slice(presented).some(p=>p.visible && !p.paused),false,key);
-    assert.equal(f.active.slice(activated).includes(true),false,key);
-    ent[key]=false; bridge.yieldOverlay(ent);
-    assert.equal(f.portal().hidden,false,key); assert.equal(f.presentations.at(-1).paused,false,key);
-  }
+  ent.dim=.5; ent.popover=true; bridge.yieldOverlay(ent);
+  assert.equal(f.portal().hidden,false);
+  assert.equal(f.presentations.at(-1).paused,true);
+  ent.dim=0; bridge.yieldOverlay(ent);
+  assert.equal(f.win.wsOverlayYield.current(),false);
+  assert.equal(f.portal().hidden,false); assert.equal(f.presentations.at(-1).paused,false);
   bridge.dispose(); f.manager.dispose();
 });
 
@@ -376,7 +352,7 @@ test('genuine context loss keeps the ON presentation and restores without fallba
   f.manager.dispose();
 });
 
-test('drag state disables only portal controls; pointers never change rendering activation',async()=>{
+test('drag state dims the glass plates; pointers never change rendering activation',async()=>{
   const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
   const before=f.active.length;
   f.manager.setPointer(.4,-.2); f.win.fire('blur');
@@ -386,9 +362,8 @@ test('drag state disables only portal controls; pointers never change rendering 
   assert.equal(f.presentations.at(-1).dragging,true);
   f.manager.setDrag(false,'board-gallery','r1'); assert.equal(f.portal().hasAttribute('data-bdrag'),false);
   const css=fs.readFileSync(require.resolve('../assets/dashboard-gallery-launch.css'),'utf8');
-  assert.match(css,/#ws-scenery-portal, #ws-scenery-portal \.gl-wrap, #ws-scenery-portal \.gl-scenery-bg, #ws-scenery-portal \.gl-scenery-canvas, #ws-scenery-portal \.gl-drop \{ pointer-events: none; \}/);
-  assert.match(css,/#ws-scenery-portal \.gl-dock, #ws-scenery-portal \.gl-scenery-bar \{ pointer-events: auto; \}/);
-  assert.match(css,/#ws-scenery-portal\[data-bdrag\] \.gl-dock,[^}]*pointer-events: none/);
+  assert.match(css,/#ws-scenery-portal \{[^}]*pointer-events: none/);
+  assert.match(css,/#ws-scenery-portal\.drop \.ws-scenery-plate \{ opacity: \.45; \}/);
   f.manager.dispose();
 });
 
@@ -401,30 +376,19 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
   assert.equal(message({...pointer,payload:{nx:2,ny:0}}),null);
   assert.equal(message({...pointer,slotId:'../bad'}),null);
   assert.equal(message({...pointer,op:'dispose'}),null);
-  assert.ok(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'form-input',form:'web',value:'https://example.com'}}));
-  assert.equal(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'eval'}}),null);
-  const act=payload=>message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload});
-  assert.ok(act({action:'ground-menu'})); assert.ok(act({action:'ground-menu',open:false})); assert.ok(act({action:'ground',ground:'pasture'}));
-  assert.ok(act({action:'ground-menu',menu:'city'})); assert.ok(act({action:'ground',menu:'city',ground:'los-angeles'})); assert.ok(act({action:'ground',menu:'weather',ground:'storm'}));
-  assert.ok(act({action:'ground',menu:'season',ground:'spring'}));
-  for (const bad of [{action:'ground-menu',open:'false'},{action:'ground'},{action:'ground-menu',menu:'tool'},{action:'ground',menu:['city'],ground:'seoul'},{action:'ground',ground:['pasture']},{action:'ground',ground:'../x'},{action:'ground',ground:'a'.repeat(33)}])
-    assert.equal(act(bad),null,JSON.stringify(bad));
+  assert.equal(message({wsShell:'scenery-action',rid:'r1',slotId:'board-gallery',payload:{action:'toggle'}}),null);
   const rect={left:0,top:0,width:10,height:10}, present=extra=>message({wsShell:'scenery',rid:'r1',slotId:'board-gallery',op:'presentation',payload:{on:true,visible:true,rect,clip:rect,theme:'dark',
-    dockHtml:'',barHtml:'',dropHtml:'',webValue:'',filesValue:'',dragging:false,dropOver:false,chipAbove:false,launch:false,activate:false,...extra}});
+    dockRect:rect,barRect:rect,dragging:false,dropOver:false,activate:false,...extra}});
   assert.ok(present({})); assert.ok(present({groundId:'pasture'}));
   for (const groundId of [undefined,1,'Pasture','x/y']) assert.equal(present({groundId}),null,String(groundId));
-  assert.equal(message({wsShell:'layout',pincol:false,dim:0,toastOverlap:'true'}),null);
+  assert.equal(message({wsShell:'layout',pincol:false,dim:0,popover:'true'}),null);
   assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true}));
-  assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:false}));
-  assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:true}));
-  assert.equal(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:'true'}),null);
-  assert.equal(message({wsShell:'layout',pincol:false,dim:0,popover:true,popoverOverlap:1}),null);
 });
 
 test('shell presentation clips frame coordinates and ignores inactive, stale and swapping frames',()=>{
   const {bindShell}=require('../assets/dashboard-scenery-manager.js');
   const calls=[], sends=[], root={getAttribute:()=>'/s/scenery.mjs'}, doc={querySelector:()=>null};
-  const manager={setPresentation:(...v)=>calls.push(v),setOverlayYield:v=>calls.push(['yield',v])};
+  const manager={setPresentation:(...v)=>calls.push(v)};
   const window={WsSceneryManager:manager,innerWidth:900,innerHeight:700};
   const ent={f:{rid:'r1'},loaded:true,el:{getBoundingClientRect:()=>({left:10,top:20,right:810,bottom:620})}};
   doc.documentElement=root;
@@ -439,12 +403,10 @@ test('shell presentation clips frame coordinates and ignores inactive, stale and
   assert.equal(calls[0][1].options.groundId,undefined,'a frame without a ground choice keeps the default');
   bridge.message(ent,{...m,payload:{...m.payload,groundId:'pasture'}});
   assert.equal(calls[1][1].options.groundId,'pasture','the frame ground choice reaches the shell mount options');
-  calls.splice(1);
-  calls[0][1].action({action:'toggle'}); assert.equal(sends.at(-1)[1],'scenery-action');
-  ent.f.rid='next'; calls[0][1].action({action:'toggle'}); assert.equal(sends.length,1);
-  ent.dim=.5; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],true);
-  ent.dim=0; ent.toastOverlap=true; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],true);
-  ent.toastOverlap=false; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],false);
+  calls[0][1].notify({state:'ready'}); assert.equal(sends.at(-1)[1],'scenery-state');
+  ent.f.rid='next'; calls[0][1].notify({state:'ready'}); assert.equal(sends.length,1);
+  ent.dim=.5; bridge.yieldOverlay(ent); assert.equal(window.wsOverlayYield.current(),true);
+  ent.dim=0; bridge.yieldOverlay(ent); assert.equal(window.wsOverlayYield.current(),false);
 });
 
 test('shell accepts an unmeasured presentation as invisible and recovers on measurement',()=>{
@@ -722,29 +684,15 @@ test('shared overlay signal seeds once per document and honors root overview, hi
   const ent={f:{rid:'r1'}};
   const bridge=mod.bindShell({window:win,document:doc,current:()=>ent,t:k=>k,send(){}});
   assert.equal(win.wsOverlayYield,signal); assert.equal(observers.length,1);
-  // Non-overlapping iframe popover keeps wsOverlayYield false (no companion stage pause).
-  ent.popover=true; ent.popoverOverlap=false; bridge.yieldOverlay(ent);
-  assert.equal(signal.current(),false,'non-overlapping popover does not assert wsOverlayYield');
-  assert.equal(events.at(-1),false,'companion stage subscriber stays unpaused on non-overlapping popover');
-  ent.popoverOverlap=true; bridge.yieldOverlay(ent);
-  assert.equal(signal.current(),false,'overlapping popover affects only the gallery');
+  ent.popover=true; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),false,'a frame popover keeps the companion active');
   assert.equal(events.at(-1),false);
+  assert.equal(manager.diagnostics().portalYielded,false);
+  ent.popover=false; ent.dim=0.5; bridge.yieldOverlay(ent);
+  assert.equal(signal.current(),true);
   assert.equal(manager.diagnostics().portalYielded,true);
-  ent.popoverOverlap=false; bridge.yieldOverlay(ent);
-  assert.equal(signal.current(),false,'releasing overlap clears wsOverlayYield even while non-overlapping popover stays open');
-  // Legacy omitted popoverOverlap with popover:true fails safe to yielding.
-  delete ent.popoverOverlap; ent.popover=true; bridge.yieldOverlay(ent);
+  ent.dim=0; bridge.yieldOverlay(ent);
   assert.equal(signal.current(),false);
-  assert.equal(manager.diagnostics().portalYielded,true,'omitted popoverOverlap with popover:true hides the gallery');
-  ent.popover=false; bridge.yieldOverlay(ent);
-  assert.equal(signal.current(),false,'clearing legacy popover releases yield');
-  for (const key of ['dim','toastOverlap']) {
-    ent[key]=key==='dim' ? 0.5 : true; bridge.yieldOverlay(ent);
-    assert.equal(signal.current(),key==='dim',key);
-    assert.equal(manager.diagnostics().portalYielded,true,key);
-    ent[key]=key==='dim' ? 0 : false; bridge.yieldOverlay(ent);
-    assert.equal(signal.current(),false,key+' release');
-  }
   nodes=[overlay()]; hiddenAncestor=false; observers[0].emit();
   ent.dim=0.5; bridge.yieldOverlay(ent);
   nodes=[]; observers[0].emit();
@@ -756,7 +704,7 @@ test('shared overlay signal seeds once per document and honors root overview, hi
   signal.subscribe(()=>{}); assert.equal(observers.length,2,'later subscribe creates a fresh observer after disposal');
 });
 
-test('non-overlapping popover keeps portal live and companion unpaused while preserving data-fpopover and CSS stacking parity',async()=>{
+test('popover keeps portal live and companion unpaused while preserving data-fpopover and frame stacking',async()=>{
   const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
   f.win.WsSceneryManager=f.manager;
   const companionYields=[];
@@ -776,48 +724,31 @@ test('non-overlapping popover keeps portal live and companion unpaused while pre
   const shLayout=vm.runInNewContext(`(function(){${shLayoutMatch[0]}; return shLayout;})()`,{
     root, shScenery:bridge, railOpen:()=>{}
   });
-  // (a) Non-overlapping popover: data-fpopover active, portal visible/live, companion unpaused.
-  Object.assign(ent,{pincol:false,dim:0,popover:true,popoverOverlap:false,toastOverlap:false});
+  Object.assign(ent,{pincol:false,dim:0,popover:true});
   shLayout(ent);
   assert.equal(root.hasAttribute('data-fpopover'),true,'data-fpopover remains active for companion/WebContentsView protection');
-  assert.equal(f.portal().hidden,false,'portal stays visible for non-overlapping popover');
+  assert.equal(f.portal().hidden,false,'portal stays visible for popover');
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.manager.diagnostics().active,true);
   assert.equal(companionYields.at(-1),false,'companion stage window stays unpaused');
-  // (b) Overlapping popover hides only the portal.
-  ent.popoverOverlap=true;
-  shLayout(ent);
-  assert.equal(root.hasAttribute('data-fpopover'),true);
-  assert.equal(f.portal().hidden,true,'portal hides on overlapping popover');
-  assert.equal(f.manager.diagnostics().portalYielded,true);
-  assert.equal(companionYields.at(-1),false);
-  // (c) Return to non-overlapping popover: portal resumes immediately, data-fpopover stays active.
-  ent.popoverOverlap=false;
-  shLayout(ent);
-  assert.equal(root.hasAttribute('data-fpopover'),true);
-  assert.equal(f.portal().hidden,false,'portal resumes when overlapping popover closes');
-  assert.equal(companionYields.at(-1),false);
-  // (d) Dim modal alongside non-overlapping popover still hides portal and sets data-fdim.
   ent.dim=0.5;
   shLayout(ent);
   assert.equal(root.hasAttribute('data-fdim'),true);
-  assert.equal(f.portal().hidden,true,'modal dim always yields portal');
+  assert.equal(f.portal().hidden,false,'modal dim leaves the paused canvas visible');
+  assert.equal(f.manager.diagnostics().active,false);
   assert.equal(companionYields.at(-1),true);
-  ent.dim=0; ent.popover=false; ent.popoverOverlap=false;
+  ent.dim=0; ent.popover=false;
   shLayout(ent);
   assert.equal(root.hasAttribute('data-fpopover'),false);
   assert.equal(root.hasAttribute('data-fdim'),false);
   assert.equal(f.portal().hidden,false);
   assert.equal(companionYields.at(-1),false);
-  // (g) CSS stacking contract: portal follows #frames and lifts to exact var(--z-popovers)
-  // under :root[data-shell][data-fpopover], staying above lifted .frames when unyielded and
-  // display:none when hidden/yielded.
-  assert.equal(f.body.children[0],f.frames);
-  assert.equal(f.body.children[1],f.portal(),'#ws-scenery-portal is immediately after #frames in DOM order');
+  assert.equal(f.body.children[0],f.portal());
+  assert.equal(f.body.children[1],f.frames);
   const galCss=fs.readFileSync(require.resolve('../assets/dashboard-gallery-launch.css'),'utf8');
   const shellCss=fs.readFileSync(require.resolve('../assets/dashboard-shell.css'),'utf8');
   assert.match(shellCss,/:root\[data-shell\]\[data-fpopover\] \.frames \{ z-index: var\(--z-popovers\); \}/);
-  assert.match(galCss,/:root\[data-shell\]\[data-fpopover\] #ws-scenery-portal \{ z-index: var\(--z-popovers\); \}/);
+  assert.doesNotMatch(galCss,/\[data-fpopover\] #ws-scenery-portal/);
   assert.match(galCss,/#ws-scenery-portal\[hidden\] \{ display: none; \}/);
   unsub(); bridge.dispose(); f.manager.dispose();
 });

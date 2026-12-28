@@ -92,7 +92,7 @@ var WsSceneryShell = (function () {
       ensureObserver: attach,
       setShell: function (value) {
         value = !!value;
-        if (value === shellYielded) return;
+        if (value === shellYielded && observerAttached) return;
         shellYielded = value;
         notify();
       },
@@ -150,28 +150,18 @@ var WsSceneryShell = (function () {
         var clip = {left:left, top:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
         manager.setPresentation(Object.assign({},p,{rid:m.rid,slotId:m.slotId,rect:rect,clip:clip,visible:measured && p.visible && clip.width>0 && clip.height>0}), {
           options:{url:root.getAttribute("data-gallery-scenery-module"), t:wsT, reason:"session presentation", groundId:p.groundId},
-          notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});},
-          action:function (action) {if (ent === current() && ent.f.rid === m.rid && !ent.swapping) send(ent,"scenery-action",{rid:m.rid,slotId:m.slotId,payload:action});}
+          notify:function (state) {if (ent === current() && ent.f.rid === m.rid) send(ent,"scenery-state",{rid:m.rid,slotId:m.slotId,payload:state});}
         });
       } else if (m.op === "weather") manager.setWeatherState(p.weather,m.slotId,m.rid);
       else if (m.op === "pointer") {if (manager.getDiagnostics().activeSlot === m.slotId) manager.setPointer(p.nx,p.ny);}
       else if (m.op === "reseed") {if (manager.getDiagnostics().activeSlot === m.slotId) manager.reseed();}
       else if (m.op === "unregister") manager.unregister(m.rid,m.slotId);
       else if (m.op === "drag") {
-        // The next settled snapshot carries native drag state too. Hide controls
-        // immediately so a native drop keeps its original DataTransfer in the frame.
         manager.setDrag(p.dragging,m.slotId,m.rid);
       }
     }
     function shSceneryYield(ent) {
-      var popoverYield = ent && (typeof ent.popoverOverlap === "boolean" ? ent.popoverOverlap : ent.popover);
-      var dim = !!(ent && ent.dim > 0), covered = !!(dim || popoverYield || ent && ent.toastOverlap);
-      var manager = window.WsSceneryManager, canYield = manager && typeof manager.setOverlayYield === "function";
-      // Establish frame coverage before releasing a dim, so a remaining popup
-      // cannot briefly resume the gallery. Only dim reaches the companion.
-      if (canYield && covered) manager.setOverlayYield(true, true);
-      overlaySignal.setShell(dim);
-      if (canYield && !covered) manager.setOverlayYield(overlaySignal.current(), false);
+      overlaySignal.setShell(!!(ent && ent.dim > 0));
     }
     function onResize() {
       window.WsSceneryManager?.beginSwap();

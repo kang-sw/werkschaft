@@ -73,11 +73,11 @@
 :root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card { pointer-events: none; }
 :root[data-bdrag] .gal-plus .gl-scenery-bg, .gal-plus.drop .gl-scenery-bg { opacity: .35; }
 .gal-plus.drop .gl-drop { display: grid; outline: 1.6px dashed var(--wb-primary); outline-offset: -1px; background: radial-gradient(ellipse at 50% 46%, color-mix(in srgb, var(--wb-primary) 18%, transparent), color-mix(in srgb, var(--wb-primary) 5%, transparent) 72%); box-shadow: inset 0 0 60px color-mix(in srgb, var(--wb-primary) 22%, transparent); }
-/* Blur exists only on visible scenery; OFF/paused documents keep solid tonal surfaces. */
+/* The active scene supplies its glass even when a modal pauses the canvas. */
 .gal-plus[data-scenery] { --gl-glass: color-mix(in srgb, var(--wb-card) 72%, transparent); --gl-sub: color-mix(in srgb, var(--wb-fg) 78%, transparent); --gl-tile: color-mix(in srgb, var(--wb-fg) 6%, transparent); --gl-sheen: color-mix(in srgb, var(--wb-fg) 6%, transparent); --gl-rim: color-mix(in srgb, var(--wb-fg) 10%, transparent); --gl-edge: color-mix(in srgb, var(--wb-fg) 6%, transparent); --gl-ts: 0 1px 1px color-mix(in srgb, var(--wb-bg) 55%, transparent); --gl-shadow: var(--wb-shadow-hi); --gl-brightness: .78; }
 [data-theme="light"] .gal-plus[data-scenery] { --gl-glass: color-mix(in srgb, var(--wb-card) 76%, transparent); --gl-sub: color-mix(in srgb, var(--wb-fg) 82%, var(--wb-card)); --gl-tile: color-mix(in srgb, var(--wb-card) 46%, transparent); --gl-sheen: color-mix(in srgb, var(--wb-card) 42%, transparent); --gl-rim: color-mix(in srgb, var(--wb-card) 70%, transparent); --gl-edge: color-mix(in srgb, var(--wb-card) 38%, transparent); --gl-ts: 0 1px 0 color-mix(in srgb, var(--wb-card) 55%, transparent); --gl-shadow: var(--wb-shadow-hi); --gl-brightness: 1.04; }
 .gal-plus[data-scenery] > .gl-wrap { grid-template-rows: 1fr auto; align-items: end; }
-.gal-plus[data-scenery] .gl-dock, .gal-plus[data-scenery] .gl-scenery-bar, .gal-plus[data-scenery].drop .gl-drop > span { backdrop-filter: blur(22px) saturate(1.45) brightness(var(--gl-brightness)); -webkit-backdrop-filter: blur(22px) saturate(1.45) brightness(var(--gl-brightness)); }
+.gal-plus[data-scenery] .gl-dock, .gal-plus[data-scenery] .gl-scenery-bar, .gal-plus[data-scenery].drop .gl-drop > span, .ws-scenery-plate { backdrop-filter: blur(22px) saturate(1.45) brightness(var(--gl-brightness)); -webkit-backdrop-filter: blur(22px) saturate(1.45) brightness(var(--gl-brightness)); }
 .gal-plus[data-scenery-paused] .gl-dock, .gal-plus[data-scenery-paused] .gl-scenery-bar, .gal-plus:not([data-active]) .gl-dock, .gal-plus:not([data-active]) .gl-scenery-bar, .gal-plus[inert] .gl-dock, .gal-plus[inert] .gl-scenery-bar, :root[data-animation-paused] .gal-plus .gl-dock, :root[data-animation-paused] .gal-plus .gl-scenery-bar { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .gal-plus[data-scenery][data-chip-above] .gl-scenery-bar { position: static; grid-area: 1 / 1; justify-self: end; align-self: end; margin-bottom: 10px; margin-right: max(0px, calc((100cqw - 752px) / 2)); }
 @container gl-launch (max-width: 1199px) {
@@ -100,14 +100,23 @@
   .gal-plus .gl-card, .gal-plus .gl-d > span, .gal-plus .gl-plusb, .gal-plus .gl-dock, .gal-plus .gl-scenery-bg, .gal-plus .gl-scenery-bar, .gal-plus .gl-scenery-city, .gal-plus .gl-scenery-pick::after, .gal-plus .gl-scenery-place::after, .gal-plus .gl-scenery-pill, .gal-plus .gl-weather-hint, .gal-plus .gl-scenery-item { transition: none; }
 }
 
-/* Same-document glass above the frame; lifts to --z-popovers under data-fpopover when unyielded (disjoint iframe popovers), while overlapping popovers and modals hide the portal. */
+/* The frame owns every control. Only the current portal owner exposes the
+   shell canvas, including while dragging or showing the empty gallery. */
+:root[data-frame] .gal-plus[data-scenery][data-scenery-portal] { background: transparent; }
+.gal-plus[data-scenery-portal]:not(.gal-page) { transition-property: border-color, color; }
+.gal-plus[data-scenery-portal] > .gl-wrap > :is(.gl-dock, .gl-scenery-bar) {
+  background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; transition-property: opacity;
+}
+
+/* Canvas and glass share a document and a clipped surface below #frames. */
 #ws-scenery-portal { position: fixed; z-index: 0; overflow: hidden; pointer-events: none; contain: layout paint; }
-:root[data-shell][data-fpopover] #ws-scenery-portal { z-index: var(--z-popovers); }
 #ws-scenery-portal[hidden] { display: none; }
-#ws-scenery-portal .ws-scenery-surface { position: absolute; pointer-events: none; }
-#ws-scenery-portal, #ws-scenery-portal .gl-wrap, #ws-scenery-portal .gl-scenery-bg, #ws-scenery-portal .gl-scenery-canvas, #ws-scenery-portal .gl-drop { pointer-events: none; }
-#ws-scenery-portal .gl-dock, #ws-scenery-portal .gl-scenery-bar { pointer-events: auto; }
-#ws-scenery-portal[data-bdrag] .gl-dock, #ws-scenery-portal[data-bdrag] .gl-scenery-bar, #ws-scenery-portal.drop .gl-dock, #ws-scenery-portal.drop .gl-scenery-bar { pointer-events: none; opacity: .45; }
-#ws-scenery-portal[data-bdrag] .gl-drop { display: grid; }
-#ws-scenery-portal[data-bdrag] .gl-scenery-bg { opacity: .35; }
-.gal-plus[data-scenery-portal] > .gl-wrap > .gl-dock, .gal-plus[data-scenery-portal] > .gl-wrap > .gl-scenery-bar { visibility: hidden; pointer-events: none; }
+#ws-scenery-portal .ws-scenery-surface { position: absolute; overflow: clip; padding: 0; border: 0; background: var(--wb-bg); }
+.ws-scenery-plate {
+  position: absolute; z-index: 1; border-radius: 16px; pointer-events: none;
+  background: linear-gradient(180deg, var(--gl-sheen), transparent 46%), var(--gl-glass);
+  box-shadow: inset 0 1px 0 var(--gl-rim), inset 0 0 0 1px var(--gl-edge), var(--gl-shadow);
+}
+.ws-scenery-plate[data-plate="bar"] { border-radius: 999px; }
+#ws-scenery-portal.drop .ws-scenery-plate { opacity: .45; }
+#ws-scenery-portal.drop .gl-scenery-bg { opacity: .35; }
