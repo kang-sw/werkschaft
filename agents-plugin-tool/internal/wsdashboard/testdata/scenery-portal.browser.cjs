@@ -185,10 +185,20 @@ async function checkPackStatus(tab) {
   await tab.evaluate(() => {
     const pack = window.__pack, identity = {id:'pasture',layer:'dev',rev:1};
     pack.track(identity);
-    pack.event({type:'error',...identity,issues:[{file:'ground.glsl',line:1,message:'fixture'}]});
+    // Distinct lines at the overlay's issue cap, long enough to wrap, so the
+    // list has to scroll.
+    pack.event({type:'error',...identity,issues:Array.from({length:24},(_,i) =>
+      ({file:'ground.glsl',line:i+1,message:'fixture '+'long wrapping diagnostic '.repeat(8)}))});
   });
   const hide = status.locator('.ws-sp-error-hide');
   await hide.waitFor();
+  const list = status.locator('.ws-sp-error-list');
+  assert.ok(await list.evaluate(el => el.clientHeight>0 && el.scrollHeight>el.clientHeight && el.scrollTop===0),
+    'error list overflows and starts at the top');
+  const area = await list.boundingBox();
+  await tab.mouse.move(area.x+area.width/2,area.y+area.height/2);
+  await tab.mouse.wheel(0,200);
+  await tab.waitForFunction(() => window.__pack.element.querySelector('.ws-sp-error-list').scrollTop>0);
   const box = await hide.boundingBox(), point = {x:box.x+box.width/2,y:box.y+box.height/2};
   await hide.click();
   await status.waitFor({state:'hidden'});
