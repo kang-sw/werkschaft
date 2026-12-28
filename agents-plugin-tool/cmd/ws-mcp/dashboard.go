@@ -424,6 +424,12 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		}
 		nudges.Poke(filepath.Dir(dir), root, key)
 	})
+	// A staged action changes the page, never the board revision: no nudge.
+	boards.SetStagedChanged(func(replyID string) {
+		if d := host.live.Load(); d != nil {
+			d.Index().Reread(replyID)
+		}
+	})
 	// A store's support conversation runs in the store's clone, so an
 	// unregister ends it: right after the dashboard's own, and on the store
 	// watch's change for one another process ran (tk:unregister).

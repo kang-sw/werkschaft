@@ -81,8 +81,9 @@ func (src *DashboardSessionSource) readPageLangTiming(reg wsdashboard.Registrati
 	timing.End("mailbox", started, mailDesc)
 
 	page := wsdashboard.PageContent{
-		Contacts:   contacts,
-		MailBodies: mailBodies,
+		Contacts:             contacts,
+		MailBodies:           mailBodies,
+		StagedActionFailures: src.store.boards.StagedFailures(reg.ReplyID),
 	}
 	if record.boardDisplay == nil {
 		return page, true, nil

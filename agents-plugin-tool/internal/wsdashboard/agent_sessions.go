@@ -615,6 +615,15 @@ func (s agentSessions) RecordDashboardAnswer(reg Registration, id string, now ti
 	return nil
 }
 
+// ReplayStagedActions forwards to the configured source; an agent conversation
+// has no board.
+func (s agentSessions) ReplayStagedActions(reg Registration) error {
+	if source, ok := s.inner.(StagedActionSource); ok && !reg.Agent {
+		return source.ReplayStagedActions(reg)
+	}
+	return nil
+}
+
 // BoardItems forwards to the configured source (BoardItemsSource); an agent
 // conversation has no board.
 func (s agentSessions) BoardItems(reg Registration) (BoardItems, bool) {

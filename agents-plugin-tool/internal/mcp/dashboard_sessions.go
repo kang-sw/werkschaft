@@ -1027,7 +1027,8 @@ func (src *DashboardSessionSource) expireSessionForSweep(reg wsdashboard.Registr
 
 // ForgetSession drops what the source keeps of a session the daemon's index
 // dropped: its last fingerprint, its reply-key memo, its board renders, its
-// topic history memos, and its cached snapshot (wsdashboard.SessionForgetter).
+// topic history memos, its staged-action failures, and its cached snapshot
+// (wsdashboard.SessionForgetter).
 func (src *DashboardSessionSource) ForgetSession(replyID string) {
 	src.mu.Lock()
 	delete(src.prints, replyID)
@@ -1035,6 +1036,9 @@ func (src *DashboardSessionSource) ForgetSession(replyID string) {
 	src.mu.Unlock()
 	src.boards.forget(replyID)
 	src.history.forget(replyID)
+	if src.store != nil && src.store.boards != nil {
+		src.store.boards.staged.forget(replyID)
+	}
 	if dir, err := src.resolveStateDir(); err == nil {
 		src.snapshots.Forget(dir, replyID)
 	}
