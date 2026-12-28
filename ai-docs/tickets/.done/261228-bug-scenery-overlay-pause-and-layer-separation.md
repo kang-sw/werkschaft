@@ -10,6 +10,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: b8df92a3a0987be4
 sage-review-completeness-reviewed: b8df92a3a0987be4
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Decouple scenery overlay pause from portal hiding and move portal below #frames

@@ -2,6 +2,7 @@
 title: "스왑 홀드 뒤에도 시너리 포털 오버레이가 숨겨지지 않아 TestSceneryPortalBrowser가 시간 초과됨"
 related:
   261226-feat-browser-playwright-sweep-lane-and-skip-visibility: the browser sweep lane that observed this repeated failure and requires an open owner stem for its allow-list
+completed: 2026-12-28
 ---
 
 # Scenery portal overlay stays visible after swap hold in TestSceneryPortalBrowser
