@@ -263,3 +263,46 @@ test('real gallery revision quarantines on cost and renders again after Reload',
   }
   assert.equal(f.types().includes('failed'), false);
 });
+
+test('repaint-still redraws a resized paused scene once', t => {
+  t.mock.method(performance, 'now', () => 1000);
+  const f = fixture();
+  f.init();
+  const presentation = { visible: true, width: 400, height: 200 };
+  f.send({ type: 'presentation', presentation });
+  f.frame(0);
+  f.send({ type: 'presentation', presentation: { ...presentation, paused: true } });
+  const draws = f.inputs.length, width = f.canvas.width;
+  f.send({ type: 'resize', width: 400, height: 200, dpr: 2 });
+  assert.equal(f.inputs.length, draws);
+  f.send({ type: 'repaint-still' }); f.send({ type: 'repaint-still' });
+  assert.equal(f.inputs.length, draws + 1); assert.ok(f.canvas.width > width);
+  assert.equal(f.inputs.at(-1)!.dt, 0);
+  assert.equal(f.lastSnapshot()!.stats.frames, f.inputs.length); assert.equal(f.lastSnapshot()!.looping, false);
+  assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+  f.send({ type: 'dispose' });
+});
+
+test('a worker restore that precedes reactivation paints one still once re-engaged', async t => {
+  t.mock.method(performance, 'now', () => 1000);
+  for (const asyncInit of [false, true]) {
+    const f = fixture();
+    f.init({ options: { groundId: 'pasture', reduced: false, shaderPack: null, asyncInit } });
+    if (asyncInit) await waitUntil('cold init', () => !!f.last('ready'));
+    const presentation = { visible: true, width: 400, height: 200 };
+    f.send({ type: 'presentation', presentation });
+    f.frame(0);
+    f.send({ type: 'presentation', presentation: { ...presentation, paused: true } });
+    const draws = f.inputs.length;
+    f.canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    f.send({ type: 'active', active: false });
+    f.replies.length = 0;
+    f.canvas.dispatchEvent(new Event('webglcontextrestored'));
+    assert.deepEqual(f.types(), ['context-restoring']); assert.equal(f.inputs.length, draws);
+    f.send({ type: 'active', active: true });
+    if (asyncInit) await waitUntil('restored still', () => !!f.last('context-restored'));
+    assert.ok(f.last('context-restored')); assert.equal(f.inputs.length, draws + 1);
+    assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+    f.send({ type: 'dispose' });
+  }
+});
