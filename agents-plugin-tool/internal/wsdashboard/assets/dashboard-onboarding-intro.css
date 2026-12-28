@@ -90,6 +90,9 @@
 .wob-intro-sk-card { flex: 1; height: 66px; }
 .wob-intro-holder .wob-intro-sk-frame { max-width: none; }
 .wob-intro-holder :is(.wob-intro-sk-tabs, .wob-intro-sk-row) { display: none; }
+/* The setup button's label is long in some locales: wrap it inside the footer. */
+.wob-intro-foot .wob-primary { box-sizing: border-box; min-width: 0; max-width: 100%; padding-block: 8px;
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
 .wob-intro-error { padding: 22px; border-radius: 14px; background: color-mix(in srgb, var(--wb-warn) 10%, transparent); }
 .wob-intro-error .wob-btn { box-sizing: border-box; max-width: 100%; white-space: normal; text-decoration: none; }
 /* Too narrow to overlay controls on the picture: put the caption and wrapped
@@ -111,8 +114,8 @@
 }
 @container intro (max-width: 200px) {
   .wob-intro-auto-cc { border-radius: 10px; }
-  .wob-intro-strip { flex-direction: column; overflow-x: visible; }
-  .wob-intro-card { flex: none; flex-direction: column; align-items: stretch; }
+  /* Still a row: the next card peeks in to show that the strip scrolls. */
+  .wob-intro-card { flex-basis: 88%; flex-direction: column; align-items: stretch; }
   .wob-intro-thumb { flex: none; }
 }
 @media (max-width: 760px) {

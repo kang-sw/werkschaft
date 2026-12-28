@@ -443,10 +443,13 @@ async function compact(page, home) {
       width: frame.width, height: frame.height, mediaBottom: media.bottom - frame.top, boxes,
       // 18px leaves room for the native select arrow.
       ccRoom: cc.clientWidth - 18 - pen.measureText(cc.selectedOptions[0].text).width,
-      overflow: [intro, ...intro.querySelectorAll('*')].filter(el => !el.matches('.wob-intro-thumb *, select, option, svg *') &&
+      // The video strip is the only box meant to scroll sideways.
+      overflow: [intro, ...intro.querySelectorAll('*')].filter(el =>
+        !el.matches('.wob-intro-strip, .wob-intro-thumb *, select, option, svg *') &&
         el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.getAttribute('class')),
       cards: Array.from(intro.querySelectorAll('.wob-intro-card'), el => ({
-        top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom,
+        top: el.getBoundingClientRect().top, left: el.getBoundingClientRect().left,
+        right: el.getBoundingClientRect().right,
         info: el.querySelector('.wob-intro-info').clientWidth
       }))
     };
@@ -466,7 +469,35 @@ async function compact(page, home) {
     }
   }
   assert.ok(layout.cards.every(card => card.info >= 60), 'card text keeps a readable column');
-  assert.ok(layout.cards[1].top >= layout.cards[0].bottom, 'cards stack');
+  assert.ok(Math.abs(layout.cards[1].top - layout.cards[0].top) <= 0.5 &&
+    layout.cards[1].left >= layout.cards[0].right, 'cards sit side by side');
+  const reveal = await home.locator('.wob-intro-strip').evaluate(strip => {
+    const last = strip.lastElementChild;
+    const scrollable = strip.scrollWidth > strip.clientWidth + 1;
+    last.scrollIntoView({ block: 'center', inline: 'end' });
+    const s = strip.getBoundingClientRect(), r = last.getBoundingClientRect();
+    const result = {
+      scrollable, overflowX: getComputedStyle(strip).overflowX, scrolled: strip.scrollLeft,
+      inside: r.left >= s.left - 0.5 && r.right <= s.right + 0.5,
+      hit: last.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    };
+    strip.scrollLeft = 0;
+    return result;
+  });
+  assert.ok(reveal.scrollable && reveal.overflowX === 'auto' && reveal.scrolled > 0, 'the strip scrolls horizontally');
+  assert.ok(reveal.inside && reveal.hit, 'scrolling reveals the whole last card');
+  const setup = await home.locator('.wob-intro-foot').evaluate(foot => {
+    const button = foot.querySelector('.wob-primary');
+    const f = foot.getBoundingClientRect(), b = button.getBoundingClientRect();
+    return {
+      left: b.left - f.left, right: f.right - b.right, top: b.top - f.top, bottom: f.bottom - b.bottom,
+      spillX: button.scrollWidth - button.clientWidth, spillY: button.scrollHeight - button.clientHeight,
+      footWidth: foot.clientWidth, width: b.width, height: b.height
+    };
+  });
+  console.log('compact setup button', JSON.stringify(setup));
+  assert.ok(Math.min(setup.left, setup.right, setup.top, setup.bottom) >= -0.5, 'setup button stays in its footer');
+  assert.ok(setup.spillX <= 1 && setup.spillY <= 1, 'setup button text is not clipped');
   await expand(page, home);
   await capture(page, home, 'de-480');
   if (shots) {
