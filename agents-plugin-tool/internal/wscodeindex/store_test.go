@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -36,7 +37,7 @@ func seedBlob(t *testing.T, db *sql.DB, oid, lang string, syms ...Symbol) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := insertBlob(ctx, tx, oid, lang, syms, false); err != nil {
+	if err := insertBlob(ctx, tx, oid, lang, syms, false, false); err != nil {
 		t.Fatalf("insertBlob %s: %v", oid, err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -215,24 +216,24 @@ func TestStoreInsertBlobIdempotentCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := insertBlob(ctx, tx, "oid1", "go", first, true); err != nil {
+	if err := insertBlob(ctx, tx, "oid1", "go", first, true, false); err != nil {
 		t.Fatal(err)
 	}
 	// A repeat in the same transaction and a later one are no-ops.
-	if err := insertBlob(ctx, tx, "oid1", "go", first[:1], false); err != nil {
+	if err := insertBlob(ctx, tx, "oid1", "go", first[:1], false, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	seedBlob(t, db, "oid1", "go", first[:1]...)
-	var hasErr, t1, t2, t3 int
-	if err := db.QueryRow(`SELECT has_error, tier1, tier2, tier3 FROM blobs WHERE blob_oid = 'oid1' AND parser_version = ?`,
-		parserVersion("go")).Scan(&hasErr, &t1, &t2, &t3); err != nil {
+	var hasErr, t1, t2, t3, truncated int
+	if err := db.QueryRow(`SELECT has_error, tier1, tier2, tier3, truncated FROM blobs WHERE blob_oid = 'oid1' AND parser_version = ?`,
+		parserVersion("go")).Scan(&hasErr, &t1, &t2, &t3, &truncated); err != nil {
 		t.Fatal(err)
 	}
-	if hasErr != 1 || t1 != 2 || t2 != 1 || t3 != 0 {
-		t.Fatalf("blob row has_error=%d tier1=%d tier2=%d tier3=%d", hasErr, t1, t2, t3)
+	if hasErr != 1 || t1 != 2 || t2 != 1 || t3 != 0 || truncated != 0 {
+		t.Fatalf("blob row has_error=%d tier1=%d tier2=%d tier3=%d truncated=%d", hasErr, t1, t2, t3, truncated)
 	}
 	if n := countRows(t, db, `SELECT count(*) FROM symbols`); n != 3 {
 		t.Fatalf("symbols = %d, want 3", n)
@@ -250,7 +251,7 @@ func TestStoreInsertBlobIdempotentCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := insertBlob(ctx, tx, "bad", "go", []Symbol{sym(kindFn, "X", "X", "", 1, 1, 3)}, false); err == nil {
+	if err := insertBlob(ctx, tx, "bad", "go", []Symbol{sym(kindFn, "X", "X", "", 1, 1, 3)}, false, false); err == nil {
 		t.Fatal("insertBlob accepted tier 3")
 	}
 	_ = tx.Rollback()
@@ -496,11 +497,11 @@ func TestStoreBulkRefreshTruncatesWAL(t *testing.T) {
 func TestStoreParserVersionFieldsRevisionAndMetaRoundTrip(t *testing.T) {
 	t.Parallel()
 	for _, lang := range []string{"go", "typescript", "tsx", "javascript", "rust"} {
-		if got, want := parserVersion(lang), parserVersionPrefix+lang+"+r2"; got != want {
+		if got, want := parserVersion(lang), parserVersionPrefix+lang+"+r3"; got != want {
 			t.Errorf("parserVersion(%q) = %q, want %q", lang, got, want)
 		}
 	}
-	if got, want := parserVersion("python"), parserVersionPrefix+"python"; got != want {
+	if got, want := parserVersion("python"), parserVersionPrefix+"python+r2"; got != want {
 		t.Errorf("parserVersion(python) = %q, want %q", got, want)
 	}
 
@@ -518,5 +519,143 @@ func TestStoreParserVersionFieldsRevisionAndMetaRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, row.Meta) {
 		t.Fatalf("meta = %v, want %v", got, row.Meta)
+	}
+}
+
+// storeBlobsV057 is the blobs table as v0.57.0 creates it, and
+// insertBlobV057 the way that version writes to it.
+const (
+	storeBlobsV057 = `
+CREATE TABLE blobs (
+  blob_oid       TEXT NOT NULL,
+  parser_version TEXT NOT NULL,
+  lang           TEXT NOT NULL,
+  has_error      INTEGER NOT NULL DEFAULT 0,
+  tier1          INTEGER NOT NULL DEFAULT 0,
+  tier2          INTEGER NOT NULL DEFAULT 0,
+  tier3          INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (blob_oid, parser_version)
+)`
+	insertBlobV057 = `INSERT INTO blobs(blob_oid, parser_version, lang, has_error, tier1, tier2, tier3)
+VALUES (?, ?, ?, ?, ?, ?, 0) ON CONFLICT(blob_oid, parser_version) DO NOTHING`
+)
+
+// A schema version 1 store without blobs.truncated gains it exactly once,
+// however many processes open it at the same time, and the v0.57.0 process
+// that still holds it open keeps reading and writing.
+func TestStoreTruncatedColumnMigration(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", storeDSN(filepath.Join(dir, storeFileName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Close() })
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := old.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	columns := func(db *sql.DB) string {
+		t.Helper()
+		var names string
+		if err := db.QueryRow(`SELECT group_concat(name, ' ') FROM (SELECT name FROM pragma_table_info('blobs') ORDER BY cid)`).Scan(&names); err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	exec(storeBlobsV057)
+	exec(storeSchema) // the tables that did not change; blobs exists
+	exec(`INSERT INTO meta(key, value) VALUES ('schema_version', '1')`)
+	r2 := parserVersionPrefix + "go+r2"
+	exec(insertBlobV057, "before", r2, "go", 1, 2, 0)
+	if got := columns(old); strings.Contains(got, "truncated") {
+		t.Fatalf("the old store already has the column: %s", got)
+	}
+
+	const openers = 8
+	var (
+		wg    sync.WaitGroup
+		dbs   [openers]*sql.DB
+		errs  [openers]error
+		start = make(chan struct{})
+	)
+	for i := range openers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			dbs[i], errs[i] = openStore(ctx, dir)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for i, db := range dbs {
+		if errs[i] == nil {
+			t.Cleanup(func() { _ = db.Close() })
+		}
+	}
+	if err := errors.Join(errs[:]...); err != nil {
+		t.Fatalf("simultaneous opens: %v", err)
+	}
+	want := columns(openTestStore(t))
+	for i, db := range dbs {
+		if got := columns(db); got != want {
+			t.Fatalf("opener %d: columns %q, want those of a new store %q", i, got, want)
+		}
+	}
+	db, err := openStore(ctx, dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var version string
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if got := columns(db); got != want || version != "1" {
+		t.Fatalf("reopened: schema version %s, columns %q, want 1 and %q", version, got, want)
+	}
+
+	// The old process does not name the column: its rows count as whole.
+	exec(insertBlobV057, "after", r2, "go", 0, 1, 0)
+	var hasError bool
+	var tier1, tier2 int
+	if err := old.QueryRow(`SELECT has_error, tier1, tier2 FROM blobs WHERE blob_oid = 'before' AND parser_version = ?`, r2).
+		Scan(&hasError, &tier1, &tier2); err != nil || !hasError || tier1 != 2 {
+		t.Fatalf("old reader: has_error %v, tier1 %d, %v", hasError, tier1, err)
+	}
+	// The same bytes are extracted again under the new revision.
+	if err := db.QueryRow(blobExistsSQL, "before", parserVersion("go")).Scan(new(int)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a v0.57.0 blob counts as current: %v", err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := insertBlob(ctx, tx, "before", "go", nil, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		oid, version        string
+		hasError, truncated bool
+	}{
+		{"before", r2, true, false},
+		{"after", r2, false, false},
+		{"before", parserVersion("go"), false, true},
+	} {
+		var hasError, truncated bool
+		if err := db.QueryRow(`SELECT has_error, truncated FROM blobs WHERE blob_oid = ? AND parser_version = ?`,
+			row.oid, row.version).Scan(&hasError, &truncated); err != nil {
+			t.Fatal(err)
+		}
+		if hasError != row.hasError || truncated != row.truncated {
+			t.Errorf("%s %s: has_error %v, truncated %v; want %v, %v", row.oid, row.version, hasError, truncated, row.hasError, row.truncated)
+		}
 	}
 }

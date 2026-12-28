@@ -2,6 +2,7 @@ package wscodeindex
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -227,7 +228,12 @@ func TestFailedPathsOverflowUntilRecount(t *testing.T) {
 	files["bad.go"] = goNoSymbols + "// Needle\n"
 	repo := newGitRepo(t, files)
 	result := func(s *snapshot) Result {
-		return s.annotate(mustSearch(t, h.db, repo.root, Query{Pattern: "Needle"}), nil)
+		q := Query{Pattern: "Needle"}
+		res, err := s.annotate(context.Background(), mustSearch(t, h.db, repo.root, q), q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
 	}
 	check := func(what string, s *snapshot, failures int, overflow bool, want ...string) {
 		t.Helper()
@@ -273,7 +279,7 @@ func usageFailing(h *managerHarness, paths ...string) UsageResult {
 		paths: paths, threshold: 1, pending: map[string]map[string]int{},
 	}
 	for i, p := range paths {
-		u.merge(&usageItem{seq: i, idx: i, rel: p, failed: true})
+		u.merge(&usageItem{seq: i, rel: p, failed: true})
 	}
 	return u.result()
 }
@@ -318,4 +324,278 @@ func TestFailedPathsFromUsage(t *testing.T) {
 	}
 	rows, _ := failedText(t, repo, over, Query{Pattern: "Needle"})
 	assertStrings(t, "usage overflow", rows, "def.go", "doc.md", "healthy.go", "sub/both.go", "use.go")
+}
+
+// Truncated files stay in the narrowed text tier beside the failed ones, but
+// never stand in for a parse failure whose path is unknown.
+func TestTruncatedPathsTextQuery(t *testing.T) {
+	many := func(prefix string, n int) failedPaths {
+		var f failedPaths
+		for _, p := range numberedPaths(n, 8) {
+			f.add(prefix + p)
+		}
+		return f
+	}
+	for _, tc := range []struct {
+		name string
+		res  Result
+		want []string // nil keeps the full text scan
+	}{
+		{"truncated alone", Result{truncated: failedSet("cut.go")}, []string{"cut.go"}},
+		{"beside a failure", Result{ParseFailures: 1, failed: failedSet("bad.go"), truncated: failedSet("cut.go")}, []string{"bad.go", "cut.go"}},
+		{"failed and truncated", Result{ParseFailures: 1, failed: failedSet("bad.go"), truncated: failedSet("bad.go")}, []string{"bad.go"}},
+		{"unknown failure", Result{ParseFailures: 2, failed: failedSet("bad.go"), truncated: failedSet("cut.go")}, nil},
+		{"truncated overflow", Result{truncated: failedPaths{overflow: true}}, nil},
+		{"combined at the bound", Result{ParseFailures: 1, failed: failedSet("bad.go"), truncated: many("t", maxFailedPaths-1)},
+			append(sortedKeys(many("t", maxFailedPaths-1).paths), "bad.go")},
+		{"combined overflow", Result{ParseFailures: 1, failed: failedSet("bad.go"), truncated: many("t", maxFailedPaths)}, nil},
+	} {
+		q := tc.res.TextQuery(Query{Pattern: "x"}, true)
+		if q.SkipIndexed != (tc.want != nil) {
+			t.Errorf("%s: narrowed %v", tc.name, q.SkipIndexed)
+			continue
+		}
+		assertFailedSet(t, tc.name, q.failed, tc.want...)
+		if tc.res.ServedAll() || tc.res.TruncationNote() == "" {
+			t.Errorf("%s: the result claims to be complete", tc.name)
+		}
+	}
+}
+
+func TestTruncatedPathsScope(t *testing.T) {
+	s := &snapshot{truncatedPaths: failedSet("dir/a.go", "dir/sub/b.go", "dir2/c.go", "dir.go")}
+	all := sortedKeys(s.truncatedPaths.paths)
+	for _, tc := range []struct {
+		name    string
+		q       Query
+		visible []string // paths Include may be asked about
+	}{
+		{"worktree", Query{}, all},
+		{"directory", Query{Scope: "dir"}, []string{"dir/a.go", "dir/sub/b.go"}},
+		{"file", Query{Scope: "dir/a.go", ScopeFile: true}, []string{"dir/a.go"}},
+		{"file named as a directory", Query{Scope: "dir/a.go"}, nil},
+		{"directory named as a file", Query{Scope: "dir", ScopeFile: true}, nil},
+		{"healthy sibling", Query{Scope: "dir/ok"}, nil},
+	} {
+		res, err := s.annotate(context.Background(), Result{}, tc.q, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertFailedSet(t, tc.name, res.truncated, slices.Clone(tc.visible)...)
+		if res.ServedAll() != (len(tc.visible) == 0) {
+			t.Errorf("%s: served all %v", tc.name, res.ServedAll())
+		}
+		// A denied path leaves no trace in the result.
+		var asked []string
+		tc.q.Include = func(p string) bool { asked = append(asked, p); return false }
+		if res, err = s.annotate(context.Background(), Result{}, tc.q, nil); err != nil {
+			t.Fatal(err)
+		}
+		assertStrings(t, tc.name+" asked", asked, tc.visible...)
+		if !res.ServedAll() || res.TruncationNote() != "" || len(res.TextQuery(Query{}, true).failed.paths) != 0 {
+			t.Errorf("%s: a denied path shows in %+v", tc.name, res)
+		}
+	}
+	assertFailedSet(t, "snapshot", s.truncatedPaths, slices.Clone(all)...)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	asked := 0
+	_, err := s.annotate(ctx, Result{}, Query{Include: func(string) bool { asked++; cancel(); return true }}, nil)
+	if !errors.Is(err, context.Canceled) || asked != 1 {
+		t.Fatalf("canceled: err %v after %d paths", err, asked)
+	}
+
+	// An overflowed set names no path, so it counts against every scope.
+	over := &snapshot{truncatedPaths: failedPaths{overflow: true}}
+	res, err := over.annotate(context.Background(), Result{}, Query{Scope: "dir", Include: func(string) bool {
+		t.Error("Include asked about an unknown path")
+		return false
+	}}, nil)
+	if err != nil || !res.truncated.overflow || res.ServedAll() {
+		t.Fatalf("overflow: %+v, %v", res, err)
+	}
+}
+
+// seedTruncated stores src's blob as one whose extraction hit a bound, so a
+// refresh finds it and does not parse the file.
+func seedTruncated(t *testing.T, db *sql.DB, src string, hasError bool, syms ...Symbol) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := insertBlob(ctx, tx, gitBlobOID("sha1", []byte(src)), "go", syms, hasError, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The truncated paths an incremental refresh keeps always equal a full
+// recount, and only real parse errors reach the parse counts.
+func TestTruncatedPathsDeltaMatchesRecount(t *testing.T) {
+	clock := useFakeClock(t)
+	h := newSnapshotHarness(t, "go", "python")
+	const zero, whole = "package zero\n", "class Whole:\n  pass\n"
+	deep := nestedPythonClasses(maxExtractDepth) // parsed for real
+	seedTruncated(t, h.db, zero, false)
+	seedTruncated(t, h.db, goNoSymbols, true)
+	repo := newGitRepo(t, map[string]string{
+		"a.go": goFunc("Alpha"), "zero.go": zero, "bad.go": goNoSymbols, "deep.py": deep, "b.py": whole,
+	})
+	check := func(what string, s *snapshot, failures int, want ...string) {
+		t.Helper()
+		full := h.refresh(repo, nil)
+		for _, c := range []struct {
+			how string
+			s   *snapshot
+		}{{"kept", s}, {"recounted", full}} {
+			if c.s.parseFailed != failures || c.s.recoverableErrors != 0 || c.s.status != "" {
+				t.Fatalf("%s, %s: %d failed, %d recoverable, status %q; want %d failed", what, c.how,
+					c.s.parseFailed, c.s.recoverableErrors, c.s.status, failures)
+			}
+			assertFailedSet(t, what+", "+c.how, c.s.truncatedPaths, slices.Clone(want)...)
+		}
+	}
+	s := h.refresh(repo, nil)
+	check("full", s, 1, "bad.go", "deep.py", "zero.go")
+	check("warm", h.refresh(repo, s), 1, "bad.go", "deep.py", "zero.go")
+	first := s
+	for _, step := range []struct {
+		name     string
+		edit     func()
+		hints    []string // targeted when set, else git status
+		failures int
+		want     []string
+	}{
+		{"unrelated edit", func() { repo.write("a.go", goFunc("Beta")) }, []string{"a.go"}, 1, []string{"bad.go", "deep.py", "zero.go"}},
+		{"newly truncated", func() { repo.write("b.py", nestedPythonClasses(maxExtractDepth+1)) }, []string{"b.py"}, 1, []string{"b.py", "bad.go", "deep.py", "zero.go"}},
+		{"targeted repair", func() { repo.write("deep.py", whole) }, []string{"deep.py"}, 1, []string{"b.py", "bad.go", "zero.go"}},
+		{"copy of a stored blob", func() { repo.write("copy.py", deep) }, nil, 1, []string{"b.py", "bad.go", "copy.py", "zero.go"}},
+		{"untracked deletion", func() { repo.remove("copy.py") }, nil, 1, []string{"b.py", "bad.go", "zero.go"}},
+		{"tracked deletion", func() { repo.remove("bad.go") }, []string{"bad.go"}, 0, []string{"b.py", "zero.go"}},
+		{"back to the committed files", func() { repo.git("checkout", "--", ".") }, nil, 1, []string{"bad.go", "deep.py", "zero.go"}},
+	} {
+		step.edit()
+		if step.hints == nil {
+			clock.advance(2 * snapshotTTL)
+			s = h.refresh(repo, s)
+		} else {
+			s = h.hinted(repo, s, &gitProbeLog{}, hintPaths(step.hints...))
+		}
+		check(step.name, s, step.failures, step.want...)
+	}
+	assertFailedSet(t, "first snapshot", first.truncatedPaths, "bad.go", "deep.py", "zero.go")
+
+	// Past the bound only a recount names the paths again; the failed set and
+	// the counts are not affected.
+	extra := numberedPaths(maxFailedPaths, 8)
+	for _, p := range extra {
+		repo.write(p+".py", deep)
+	}
+	clock.advance(2 * snapshotTTL)
+	s = h.refresh(repo, s)
+	assertOverflow(t, "too many", s.truncatedPaths)
+	for _, p := range extra {
+		repo.remove(p + ".py")
+	}
+	clock.advance(2 * snapshotTTL)
+	s = h.refresh(repo, s)
+	assertOverflow(t, "repaired incrementally", s.truncatedPaths)
+	assertFailedSet(t, "failed set", s.failed, "bad.go")
+	check("recount", h.refresh(repo, s.invalidated()), 1, "bad.go", "deep.py", "zero.go")
+}
+
+// Both Search paths report a truncated file only to a query that covers it,
+// and the text tier then finds the definition the index left out.
+func TestTruncatedPathsInResults(t *testing.T) {
+	useFakeClock(t)
+	r := newBoundedRig(t, false)
+	cut := "package a\n\nfunc NeedleKept() {}\n\nfunc NeedleDropped() {}\n"
+	repo := newGitRepo(t, map[string]string{
+		"sub/cut.go": cut, "sub/ok.go": goFunc("NeedleSub"), "sub2/ok.go": goFunc("NeedleOther"), "doc.md": "Needle\n",
+	})
+	db, err := openStore(context.Background(), r.h.shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedTruncated(t, db, cut, false, sym(kindFn, "NeedleKept", "NeedleKept", "func NeedleKept()", 3, 3, tierConfirmed))
+
+	bounded, _ := r.boundedOpts(repo, os.Open)
+	for _, path := range []struct {
+		name string
+		opts Options
+	}{{"bounded", bounded}, {"synchronous", r.h.opts(repo)}} {
+		for _, tc := range []struct {
+			name     string
+			q        Query
+			reported bool
+			text     []string // files the text tier opens
+		}{
+			{"worktree", Query{}, true, []string{"doc.md", "sub/cut.go"}},
+			{"directory", Query{Scope: "sub"}, true, []string{"sub/cut.go"}},
+			{"file", Query{Scope: "sub/cut.go", ScopeFile: true}, true, []string{"sub/cut.go"}},
+			{"healthy file", Query{Scope: "sub/ok.go", ScopeFile: true}, false, nil},
+			{"healthy sibling", Query{Scope: "sub2"}, false, nil},
+			{"excluded", Query{Include: func(p string) bool { return p != "sub/cut.go" }}, false, []string{"doc.md"}},
+		} {
+			what := path.name + ", " + tc.name
+			tc.q.Pattern, tc.q.Limit = "Needle", 100
+			res, err := r.h.m.Search(context.Background(), path.opts, tc.q)
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if res.Status != "" || res.ParseFailures != 0 || res.RecoverableErrors != 0 {
+				t.Fatalf("%s: %+v", what, res)
+			}
+			merged := res.WithUsageFailures(UsageResult{})
+			if (res.TruncationNote() != "") != tc.reported || res.ServedAll() == tc.reported || merged.ServedAll() == tc.reported {
+				t.Errorf("%s: note %q, served all %v", what, res.TruncationNote(), res.ServedAll())
+			}
+			_, opened := failedText(t, repo, res, tc.q)
+			assertStrings(t, what+" text tier", opened, tc.text...)
+		}
+	}
+	rows, _, err := SearchText(context.Background(), textOpts(repo),
+		r.h.search(bounded, "NeedleDropped").TextQuery(Query{Pattern: "NeedleDropped", Limit: 10}, true), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, "dropped definition", textHits(rows), "sub/cut.go:5:func NeedleDropped() {}")
+}
+
+// producing is a usageRun over paths under an empty root, ready for produce.
+func producing(t *testing.T, ctx context.Context, paths ...string) *usageRun {
+	return &usageRun{
+		ctx: ctx, paths: paths,
+		ts: &textScan{ctx: ctx, root: t.TempDir(), dirs: map[string]bool{}},
+	}
+}
+
+func TestSearchUsageDeferredPathsKeepOrder(t *testing.T) {
+	// gone.go is read, and found missing, between the deferred paths.
+	u := producing(t, context.Background(), "a.md", "gone.go", "b.txt", "c.md")
+	results := make(chan *usageItem, 1)
+	if err := u.produce(nil, results, make(chan struct{}, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if final := <-results; !final.final {
+		t.Fatalf("not the final item: %+v", final)
+	}
+	assertStrings(t, "deferred", u.textPaths, "a.md", "b.txt", "c.md")
+}
+
+func TestSearchUsageCancelInDeferredPaths(t *testing.T) {
+	cause := errors.New("canceled by the test")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(cause)
+	u := producing(t, ctx, "a.md", "b.md")
+	err := u.produce(nil, make(chan *usageItem, 1), make(chan struct{}, 1))
+	if !errors.Is(err, cause) || len(u.textPaths) != 0 {
+		t.Fatalf("err %v, deferred %v", err, u.textPaths)
+	}
 }

@@ -20,14 +20,17 @@ import (
 // text hits from wscodeindex.SearchText in the same scope ((41)b).
 //
 // Tier 3 is gated per path ((9123), (9787)): while the index is healthy
-// (status "", no lower-bound note, every file that failed to parse known by
-// path) and respect_gitignore holds, it reads only in-scope files the index
-// serves nothing for (Result.TextQuery: other languages, files over 2 MiB,
-// and files that failed to parse); otherwise it keeps the full text
-// fallback; an outline (empty pattern) never runs it. Whenever Tier 3 is
-// narrowed or skipped by that policy a note points to fs.grep for raw
-// text. SearchText stops at wscodeindex.TextTimeLimit; the page then keeps
-// the rows and count found so far with fsSymbolNoteTextTimeLimit ((9789)).
+// (status "", no lower-bound note, every file that failed to parse or whose
+// extraction was truncated known by path) and respect_gitignore holds, it
+// reads only in-scope files the index does not fully serve (Result.TextQuery:
+// other languages, files over 2 MiB, and those known files); otherwise it
+// keeps the full text fallback; an outline (empty pattern) never runs it.
+// Whenever Tier 3 is narrowed or skipped by that policy a note points to
+// fs.grep for raw text. So does fsSymbolNoteBinaryExcluded, which a call
+// carries once when a usage or text listing ran without the binary
+// extensions ((9921)). SearchText stops at wscodeindex.TextTimeLimit; the page
+// then keeps the rows and count found so far with fsSymbolNoteTextTimeLimit
+// ((9789)).
 // The refresh wait and usage classification are not under that limit. The
 // static text-mode tip also names fs.grep, but JSON replies carry no tip, so
 // the note is the pointer both formats share.
@@ -44,7 +47,10 @@ const (
 	// fsSymbolNoteOutline and fsSymbolNoteTextNarrowed are the (9123)
 	// fs.grep pointers of a skipped or narrowed text tier.
 	fsSymbolNoteOutline      = "outline lists definitions only, with no text tier; raw text: fs.grep"
-	fsSymbolNoteTextNarrowed = "text tier skips source files the code index parsed (up to 2 MiB) but reads files that failed to parse; raw text in skipped files: fs.grep"
+	fsSymbolNoteTextNarrowed = "text tier skips indexed files up to 2 MiB except for parse failures and, in definition searches, files with truncated extraction. Use fs.grep for raw text"
+	// fsSymbolNoteBinaryExcluded states the listing policy, not that any
+	// such file exists.
+	fsSymbolNoteBinaryExcluded = "text and usage listings exclude common binary extensions such as .dll, .png and .zip. Use fs.grep for raw text in those files"
 
 	// Group B/C (usage and zone kinds) notes.
 	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
@@ -153,6 +159,10 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	if wscodeindex.LocalPath(sc.prefix) {
 		q.Scope, q.ScopeFile = sc.prefix, sc.file
 	}
+	// Both listings, SearchUsage's and SearchText's, report here before they
+	// return, so one note covers the call.
+	binaryExcluded := false
+	q.OnBinaryExclusion = func() { binaryExcluded = true }
 	usage := len(a.usageKinds) > 0
 	var res wscodeindex.Result
 	usageComplete := false
@@ -172,22 +182,28 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 
 	page := fsSymbolPage{Query: q, Usage: usage}
 	defs := len(res.Rows)
-	// tier3 holds the text tier's own completeness notices, which follow
-	// the index's lower-bound notes ahead of incidental ones.
+	// tier3 holds the truncation disclosure and the text tier's own
+	// completeness notices, which follow the index's lower-bound notes ahead
+	// of incidental ones. The truncation leads ((9924)): it is why the
+	// completeness note is missing. Usage-only results never carry one.
 	var tier3 []string
+	if note := res.TruncationNote(); note != "" {
+		tier3 = append(tier3, note)
+	}
 	// (9123): a healthy index serves every indexed-language path, so the
 	// text tier reads only the rest; a degraded one keeps the full fallback.
 	// A stream cut short (a lower-bound note: the scoped row cap, or the
 	// usage candidate-file cap) did not serve every path either, so it keeps
-	// the full fallback rather than answer a silent zero. (9787): files that
-	// failed to parse are read as text beside the rest, and only more of them
-	// than the index tracks by path keep the full fallback. Ignored files are
-	// never indexed, so respect_gitignore=false keeps it too (git's listing
-	// cannot tell an ignored path from an indexed one). SearchText itself
-	// keeps files too large for the index to extract.
+	// the full fallback rather than answer a silent zero. (9787), (9898): files
+	// that failed to parse or were truncated are read as text beside the rest,
+	// and only more of them than the index tracks by path keep the full
+	// fallback. Ignored files are never indexed, so respect_gitignore=false
+	// keeps it too (git's listing cannot tell an ignored path from an indexed
+	// one). SearchText itself keeps files too large for the index to extract.
 	text := res.TextQuery(wscodeindex.Query{
 		Pattern: a.pattern, Literal: a.literal, CaseInsensitive: a.insensitive,
 		Include: sc.include, Scope: q.Scope, ScopeFile: q.ScopeFile,
+		OnBinaryExclusion: q.OnBinaryExclusion,
 	}, a.respectIgnore)
 	narrowed := text.SkipIndexed
 	switch {
@@ -247,6 +263,9 @@ func (s *Server) codeSymbols(ctx context.Context, entry sessionEntry, grepRoot, 
 	if note := fsSymbolCompleteNote(res, usage, len(a.defKinds) > 0, usageComplete); note != "" {
 		tier3 = append(tier3, note)
 	}
+	if binaryExcluded {
+		tier3 = append(tier3, fsSymbolNoteBinaryExcluded)
+	}
 	for i := range res.Rows {
 		res.Rows[i].Path = sc.display(res.Rows[i].Path)
 	}
@@ -287,10 +306,10 @@ func fsSymbolTextNext(start, textOffset, rows, count int) int {
 
 // fsSymbolOrderNotes puts the index's lower-bound notes first (for usage
 // and zone kinds, index holds both the definition search's and SearchUsage's
-// notes), then the text tier's completeness notices, then this call's
-// settings and other incidental notes, then the index's remaining notes, so
-// bounded direct text, which drops later notes, keeps every note that
-// qualifies a count.
+// notes), then the truncation, text tier and listing notices, then this
+// call's settings and other incidental notes, then the index's remaining
+// notes, so bounded direct text, which drops later notes, keeps every note
+// that qualifies a count.
 func fsSymbolOrderNotes(index, tier3, incidental []string) []string {
 	out := make([]string, 0, len(index)+len(tier3)+len(incidental))
 	var rest []string

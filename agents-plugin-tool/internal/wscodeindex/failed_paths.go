@@ -1,13 +1,14 @@
 package wscodeindex
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strings"
 )
 
-// has reports whether rel may have failed to parse, so a narrowed text scan
-// must read it. An overflowed set no longer knows its paths and has them all.
+// has reports whether rel may be in f, so a narrowed text scan must read it.
+// An overflowed set no longer knows its paths and has them all.
 func (f failedPaths) has(rel string) bool {
 	if f.overflow {
 		return true
@@ -76,19 +77,47 @@ func (r Result) WithUsageFailures(use UsageResult) Result {
 	return r
 }
 
+// inScope returns the paths of f that q.Scope and q.Include admit, so the
+// answer to q reflects no file its caller may not see. Include runs only on
+// paths within the scope, in path order; ctx ending stops it with its cause.
+// f is returned as is when it is empty or has overflowed: it then names no
+// path, and any file may be affected.
+func (f failedPaths) inScope(ctx context.Context, q Query) (failedPaths, error) {
+	if f.overflow || len(f.paths) == 0 {
+		return f, nil
+	}
+	var out failedPaths
+	for _, p := range sortedKeys(f.paths) {
+		// The same selection as queryPlan.scopeFilter.
+		if q.Scope != "" && (q.ScopeFile && p != q.Scope || !q.ScopeFile && !strings.HasPrefix(p, q.Scope+"/")) {
+			continue
+		}
+		if err := context.Cause(ctx); err != nil {
+			return failedPaths{}, err
+		}
+		if q.Include == nil || q.Include(p) {
+			out.add(p)
+		}
+	}
+	return out, nil
+}
+
 // TextQuery returns q as the text tier behind r should run it. SkipIndexed is
-// set when r answered for every file the index maps except files known to
-// have failed to parse, which SearchText then still reads: Status "", no
-// LowerBoundNote, and a complete set of failed files. Otherwise, or when
-// respectIgnore is false (ignored files are never mapped), the whole scope
-// is searched. Unlike ServedAll it tolerates parse failures, so it says
-// nothing about completeness.
+// set when r answered for every file the index maps except known files that
+// failed to parse or whose extraction was truncated, which SearchText then
+// still reads: Status "", no LowerBoundNote, and a complete set of those
+// files within the failedPaths bounds. Otherwise, or when respectIgnore is
+// false (ignored files are never mapped), the whole scope is searched. Unlike
+// ServedAll it tolerates such files, so it says nothing about completeness.
 func (r Result) TextQuery(q Query, respectIgnore bool) Query {
 	q.SkipIndexed, q.failed = false, failedPaths{}
-	// ParseFailures beyond the known paths would be skipped silently.
+	// ParseFailures beyond the known paths would be skipped silently. Truncated
+	// paths join only after this check, so they cannot stand in for one.
 	if respectIgnore && r.Status == "" && !r.failed.overflow && r.ParseFailures <= len(r.failed.paths) &&
 		!slices.ContainsFunc(r.Notes, LowerBoundNote) {
-		q.SkipIndexed, q.failed = true, r.failed
+		if text := r.failed.union(r.truncated); !text.overflow {
+			q.SkipIndexed, q.failed = true, text
+		}
 	}
 	return q
 }

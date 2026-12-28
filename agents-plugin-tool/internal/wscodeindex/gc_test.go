@@ -153,7 +153,7 @@ func TestStoreSweepKeepsBlobMappedInSameTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := insertBlob(ctx, tx, "fresh", "go", []Symbol{sym(kindFn, "Fresh", "Fresh", "", 1, 1, tierConfirmed)}, false); err != nil {
+	if err := insertBlob(ctx, tx, "fresh", "go", []Symbol{sym(kindFn, "Fresh", "Fresh", "", 1, 1, tierConfirmed)}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(mapFileSQL, a, "fresh.go", "fresh", parserVersion("go"), 1); err != nil {

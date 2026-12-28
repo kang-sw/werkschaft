@@ -49,23 +49,50 @@ func scopeFixture() (files map[string]string, globName string) {
 
 func TestTextGrepArgsPathspec(t *testing.T) {
 	tp := textPattern{prefilter: []string{"hello"}}
-	bare := textGrepArgs(tp, true, "")
-	if bare[len(bare)-1] != "--" || slices.ContainsFunc(bare, func(a string) bool { return strings.HasPrefix(a, ":(") }) {
-		t.Fatalf("unscoped argv does not end with a bare --: %q", bare)
+	pathspecs := func(q Query) (options, specs []string) {
+		t.Helper()
+		args := textGrepArgs(tp, true, q)
+		i := slices.Index(args, "--")
+		if i < 0 {
+			t.Fatalf("argv has no --: %q", args)
+		}
+		return args[:i], args[i+1:]
 	}
-	scoped := textGrepArgs(tp, true, "g/[a]*?.txt")
-	n := len(scoped)
-	if n < 2 || scoped[n-2] != "--" || scoped[n-1] != "g/[a]*?.txt" {
-		t.Fatalf("scoped argv does not end with the scope pathspec: %q", scoped)
+	var excludes []string
+	for _, ext := range textBinaryExts {
+		excludes = append(excludes, ":(exclude,icase)*"+ext)
 	}
-	// The pathspec is literal only because every code-index git run sets
-	// GIT_LITERAL_PATHSPECS.
+	options, specs := pathspecs(Query{})
+	assertStrings(t, "unscoped pathspecs", specs, excludes...)
+	for _, scope := range []string{"dir", "g/[a]*?.txt", ":(top)x", ":!a(b)"} {
+		scopedOptions, specs := pathspecs(Query{Scope: scope, ScopeFile: true})
+		assertStrings(t, scope+" pathspecs", specs, append([]string{":(literal)" + scope}, excludes...)...)
+		assertStrings(t, scope+" options", scopedOptions, options...)
+	}
+	// Naming one binary file lists it; a directory of that name does not.
+	_, specs = pathspecs(Query{Scope: "lib/x.DLL", ScopeFile: true})
+	assertStrings(t, "binary file pathspecs", specs, ":(literal)lib/x.DLL")
+	_, specs = pathspecs(Query{Scope: "lib/x.DLL"})
+	assertStrings(t, "binary-named directory pathspecs", specs, append([]string{":(literal)lib/x.DLL"}, excludes...)...)
+
+	// Every other code-index git run still forces literal pathspecs.
 	if !slices.Contains(gitSafeEnv, "GIT_LITERAL_PATHSPECS=1") {
 		t.Fatalf("git runs no longer force literal pathspecs: %q", gitSafeEnv)
 	}
-	if !slices.Equal(scoped[:n-1], bare) {
-		t.Fatalf("scope changed other arguments: %q vs %q", scoped, bare)
+}
+
+// Only the listing's own runner drops the pathspec variables, whatever the
+// caller's environment sets; the rest of the safe environment stays.
+func TestTextGrepBinaryPathspecEnv(t *testing.T) {
+	env := []string{"KEEP=1", "GIT_DIR=elsewhere", "GIT_LITERAL_PATHSPECS=1", "GIT_GLOB_PATHSPECS=1",
+		"GIT_NOGLOB_PATHSPECS=1", "Git_Icase_Pathspecs=1"}
+	input := slices.Clone(env)
+	assertStrings(t, "listing environment", newTextGrepGit(t.TempDir(), env).runner.Environ(),
+		"KEEP=1", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+	if got := newCodeGit(t.TempDir(), env).runner.Environ(); !slices.Contains(got, "GIT_LITERAL_PATHSPECS=1") {
+		t.Fatalf("other git runs lost literal pathspecs: %q", got)
 	}
+	assertStrings(t, "caller environment", env, input...)
 }
 
 func TestSearchTextScopePathspec(t *testing.T) {
@@ -84,13 +111,16 @@ func TestSearchTextScopePathspec(t *testing.T) {
 		{globName, true, []string{globName}},
 	}
 	if runtime.GOOS != "windows" { // ':' is not a file name rune there
-		// A leading ':' is a plain rune, never pathspec magic.
-		repo.write(":magic.txt", "hello magic\n")
-		cases = append(cases, struct {
-			scope string
-			file  bool
-			want  []string
-		}{":magic.txt", true, []string{":magic.txt"}})
+		// A leading ':' is a plain rune, never pathspec magic, also when the
+		// name spells magic that would match other files.
+		for _, name := range []string{":magic.txt", ":(top)dir.txt", ":(exclude)dir", ":!a(*)?.txt"} {
+			repo.write(name, "hello magic\n")
+			cases = append(cases, struct {
+				scope string
+				file  bool
+				want  []string
+			}{name, true, []string{name}})
+		}
 	}
 	for _, tc := range cases {
 		log := &scopeIncludeLog{}

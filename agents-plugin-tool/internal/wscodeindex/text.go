@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -94,10 +95,13 @@ var ErrTextTimeLimit = errors.New("scan stopped at its time limit")
 // Start = End = the one-based line number. A non-positive q.Limit counts
 // without rows; a larger one is clamped to maxTextLimit. q.MatchIn and
 // q.Kinds are ignored. q.Scope narrows git's listing through a literal
-// pathspec, and q.SkipIndexed leaves out every Indexable regular file the
+// pathspec. Files with an extension in textBinaryExts are never listed, even
+// if they hold text, unless q.Scope is itself such a file; q.OnBinaryExclusion
+// reports that. q.SkipIndexed leaves out every Indexable regular file the
 // index would read (at most maxExtractSourceBytes), uncounted and unread,
-// except the failed files Result.TextQuery put in q. Those are read only
-// when git lists them, through the same Include and guards as any other.
+// except the failed or truncated files Result.TextQuery put in q. Those are
+// read only when git lists them, through the same Include and guards as any
+// other.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
 // collected so far, which are then lower bounds; it also wraps
@@ -136,7 +140,7 @@ func searchText(ctx context.Context, opts Options, q Query, respectIgnore bool, 
 	runCtx, stop := lim.start(ctx)
 	defer stop()
 	s.ctx = runCtx
-	err = runTextGrep(runCtx, s.root, opts.Env, tp, respectIgnore, q.Scope, s.consume, func() bool { return s.listed > 0 })
+	err = runTextGrep(runCtx, s.root, opts.Env, tp, respectIgnore, q, s.consume, func() bool { return s.listed > 0 })
 	if ctx.Err() != nil {
 		return nil, 0, fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
 	}
@@ -169,12 +173,16 @@ func (l textLimits) start(ctx context.Context) (_ context.Context, stop func()) 
 // (wrapping the context's cause), a malformed listing (errTextScan), or a
 // failed git run (textGitError). listed reports whether consume saw a file,
 // since git grep exits 1 when it lists none. A consume error of
-// wsgit.ErrStopStream stops the listing without an error. A non-empty scope
-// (a validated Query.Scope) narrows the listing to that file or directory.
-func runTextGrep(ctx context.Context, root string, env []string, tp textPattern, respectIgnore bool, scope string,
+// wsgit.ErrStopStream stops the listing without an error. A non-empty q.Scope
+// (already validated) narrows the listing to that file or directory, and
+// q.OnBinaryExclusion runs just before a git that excludes binaries starts.
+func runTextGrep(ctx context.Context, root string, env []string, tp textPattern, respectIgnore bool, q Query,
 	consume func(io.Reader) error, listed func() bool) error {
-	g := newCodeGit(root, env)
-	err := g.stream(ctx, nil, consume, textGrepArgs(tp, respectIgnore, scope)...)
+	g := newTextGrepGit(root, env)
+	if q.OnBinaryExclusion != nil && ctx.Err() == nil && excludesTextBinaries(q) {
+		q.OnBinaryExclusion()
+	}
+	err := g.stream(ctx, nil, consume, textGrepArgs(tp, respectIgnore, q)...)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("wscodeindex: text search: %w", context.Cause(ctx))
 	}
@@ -194,8 +202,49 @@ func runTextGrep(ctx context.Context, root string, env []string, tp textPattern,
 	return nil
 }
 
+// textBinaryExts are the lowercase extensions git grep leaves out of its
+// listing. Its -I must open a file to see that it is binary, which is slow for
+// large files and for scanned ones, so these are dropped by name. Extensions
+// that also name text formats (.obj, .ts, .svg, .xml, .json) stay out of it.
+var textBinaryExts = []string{
+	// Native binaries, debug data, and objects.
+	".dll", ".exe", ".lib", ".pdb", ".so", ".dylib", ".a", ".o", ".bin", ".wasm",
+	// Model weights.
+	".onnx", ".pt", ".pth", ".safetensors", ".gguf",
+	// Archives.
+	".zip", ".tar", ".gz", ".7z", ".rar",
+	// Media, documents, and fonts.
+	".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf", ".mp3", ".mp4", ".wav",
+	".ttf", ".otf", ".woff", ".woff2",
+}
+
+// excludesTextBinaries reports whether q's listing leaves out textBinaryExts:
+// always, unless q names one file with such an extension.
+func excludesTextBinaries(q Query) bool {
+	return q.Scope == "" || !q.ScopeFile || !slices.Contains(textBinaryExts, strings.ToLower(path.Ext(q.Scope)))
+}
+
+// gitPathspecVars change how git reads every pathspec of a run.
+var gitPathspecVars = map[string]bool{
+	"GIT_LITERAL_PATHSPECS": true, "GIT_GLOB_PATHSPECS": true,
+	"GIT_NOGLOB_PATHSPECS": true, "GIT_ICASE_PATHSPECS": true,
+}
+
+// newTextGrepGit is newCodeGit with git's default pathspec parsing, so that
+// textGrepArgs can give each pathspec its own magic. Other code-index runs
+// keep literal pathspecs.
+func newTextGrepGit(root string, env []string) *codeGit {
+	g := newCodeGit(root, env)
+	base := slices.DeleteFunc(g.runner.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return gitPathspecVars[strings.ToUpper(name)]
+	})
+	g.runner.Environ = func() []string { return base }
+	return g
+}
+
 // textGrepArgs returns runTextGrep's git argv after the global options.
-func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
+func textGrepArgs(tp textPattern, respectIgnore bool, q Query) []string {
 	args := []string{
 		"-c", "grep.fallbackToNoIndex=false", "-c", "grep.fullName=false",
 		"grep", "--untracked", "--no-recurse-submodules", "--no-textconv", "--no-color",
@@ -208,8 +257,8 @@ func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 		args = append(args, "-i")
 	}
 	// -e keeps a literal that starts with '-' an operand, several -e list a
-	// file holding any of them, and -- ends options (a bare -- when
-	// unscoped); -z output needs no unquoting.
+	// file holding any of them, and -- ends options; -z output needs no
+	// unquoting.
 	for _, lit := range tp.prefilter {
 		args = append(args, "-e", lit)
 	}
@@ -217,14 +266,22 @@ func textGrepArgs(tp textPattern, respectIgnore bool, scope string) []string {
 		args = append(args, "-e", "")
 	}
 	args = append(args, "--")
-	if scope != "" {
-		// gitSafeEnv sets GIT_LITERAL_PATHSPECS=1, so the scope is matched
-		// literally (* ? [ and a leading ':' are plain runes, and no magic
-		// such as :(top) is parsed) and relative to the working directory,
-		// which is Root, the worktree's top level. git matches a pathspec as
-		// the whole path or a leading directory, so one spelling serves a
-		// file and a directory, and dir never matches dir2.
-		args = append(args, scope)
+	if q.Scope != "" {
+		// newTextGrepGit enables pathspec magic, and :(literal) turns it off
+		// again for the scope: * ? [ and a leading ':' are plain runes. It is
+		// relative to the working directory, which is Root, the worktree's
+		// top level. git matches a pathspec as the whole path or a leading
+		// directory, so one spelling serves a file and a directory, and dir
+		// never matches dir2.
+		args = append(args, ":(literal)"+q.Scope)
+	}
+	if excludesTextBinaries(q) {
+		// With no scope, git reads exclusions alone as everything else.
+		// * also crosses '/', so each rule covers every depth, and it must
+		// reach the end of the path, so a directory named x.bin stays in.
+		for _, ext := range textBinaryExts {
+			args = append(args, ":(exclude,icase)*"+ext)
+		}
 	}
 	return args
 }
@@ -338,7 +395,8 @@ type textScan struct {
 	// skipIndexed leaves out every Indexable regular file of at most
 	// maxExtractSourceBytes, before any byte of it is read, as if Include
 	// excluded it. A larger one is never extracted, so the text tier keeps
-	// it, and one in failed has no symbols, so it is kept too.
+	// it, and the index lacks some or all symbols of one in failed (it failed
+	// to parse or its extraction was truncated), so that is kept too.
 	skipIndexed bool
 	failed      failedPaths
 	open        func(string) (*os.File, error)
@@ -348,19 +406,24 @@ type textScan struct {
 	// visit, when set, replaces scan for a file that passed every guard;
 	// SearchUsage reads files through the same guards with it.
 	visit func(rel string, f *os.File) error
+	// unread, when set, picks by path and size the files to count in
+	// unreadCount instead of reading. They pass the same guards, opening
+	// included, but no byte of them is read or held to lim.
+	unread func(rel string, size int64) bool
 
 	br   *bufio.Reader
 	line []byte          // reused buffer for a line longer than br's buffer
 	dirs map[string]bool // verified parent directories (true: real directory)
 
-	listed    int // files git listed
-	scanned   int64
-	count     int
-	rows      []Row
-	skipped   int // unreadable, denied, changed, or unsafe
-	oversize  int
-	budgetHit bool
-	timeHit   bool
+	listed      int // files git listed
+	scanned     int64
+	count       int
+	rows        []Row
+	skipped     int // unreadable, denied, changed, or unsafe
+	oversize    int
+	unreadCount int
+	budgetHit   bool
+	timeHit     bool
 }
 
 func (s *textScan) consume(r io.Reader) error {
@@ -412,13 +475,10 @@ func (s *textScan) file(rel string) error {
 	if s.skipIndexed && li.Size() <= maxExtractSourceBytes && Indexable(rel) && !s.failed.has(rel) {
 		return nil
 	}
-	if li.Size() > s.lim.fileBytes {
-		s.oversize++
-		return nil
-	}
-	if s.scanned+li.Size() > s.lim.scanBytes {
-		s.budgetHit = true
-		return wsgit.ErrStopStream
+	if s.unread == nil || !s.unread(rel, li.Size()) {
+		if ok, err := s.fits(li.Size()); !ok {
+			return err
+		}
 	}
 	f, err := s.open(abs)
 	if err != nil || f == nil {
@@ -433,10 +493,35 @@ func (s *textScan) file(rel string) error {
 		s.skipped++ // replaced between the check and the open
 		return nil
 	}
+	if s.unread != nil {
+		// The file can have grown or shrunk since the Lstat, so the size of
+		// the opened one decides.
+		if s.unread(rel, fi.Size()) {
+			s.unreadCount++
+			return nil
+		}
+		if ok, err := s.fits(fi.Size()); !ok {
+			return err
+		}
+	}
 	if s.visit != nil {
 		return s.visit(rel, f)
 	}
 	return s.scan(rel, f)
+}
+
+// fits holds a file of size bytes to the file bound, which skips it, and to
+// the scan budget, which stops the listing with the error it returns.
+func (s *textScan) fits(size int64) (bool, error) {
+	if size > s.lim.fileBytes {
+		s.oversize++
+		return false, nil
+	}
+	if s.scanned+size > s.lim.scanBytes {
+		s.budgetHit = true
+		return false, wsgit.ErrStopStream
+	}
+	return true, nil
 }
 
 // scan matches every line of f, stopping at the file bound or, keeping the

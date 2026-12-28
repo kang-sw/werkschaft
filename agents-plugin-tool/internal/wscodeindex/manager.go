@@ -336,7 +336,7 @@ func (m *Manager) searchLocked(ctx context.Context, c *cloneState, opts Options,
 		if err != nil {
 			return Result{}, err
 		}
-		return snap.annotate(res, loader.grammarNotes(opts)), nil
+		return snap.annotate(ctx, res, q, loader.grammarNotes(opts))
 	}
 }
 

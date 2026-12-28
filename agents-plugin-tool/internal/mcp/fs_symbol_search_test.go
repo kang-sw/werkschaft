@@ -583,6 +583,14 @@ func TestFSSymbolCompletenessAbsentWhenDegraded(t *testing.T) {
 		mustWrite(t, capped.root, fmt.Sprintf("f%03d.go", i), fmt.Sprintf("package a\n\nfunc f%d() { run(Hello) }\n", i))
 	}
 	fsSymbolCommit(t, capped.root)
+	// Exactly the cap in code files is no lower bound, whatever text follows.
+	atCap := fsSymbolGoFixture(t)
+	for i := range wscodeindex.UsageFileCap {
+		mustWrite(t, atCap.root, fmt.Sprintf("f%03d.go", i), fmt.Sprintf("package a\n\nfunc f%d() { run(Hello) }\n", i))
+	}
+	mustWrite(t, atCap.root, "a.md", "Hello\n")
+	mustWrite(t, atCap.root, "z.md", "Hello\n")
+	fsSymbolCommit(t, atCap.root)
 
 	early := fsSymbolGoFixture(t)
 	for i := range 4 {
@@ -605,4 +613,24 @@ func TestFSSymbolCompletenessAbsentWhenDegraded(t *testing.T) {
 		}
 		fsSymbolWantComplete(t, label, out, "")
 	}
+
+	// The file past the cap was never classified, so the text tier reads the
+	// whole scope and shows its line, the last after every classified row and
+	// the text line of every other file.
+	last := fmt.Sprintf("f%03d.go", wscodeindex.UsageFileCap)
+	out := fsSymbolCall(t, capped, fsSymbolQ("Hello", "kind", "possible_call", "offset", 2*wscodeindex.UsageFileCap))
+	if len(out.Notes) == 0 || !strings.HasPrefix(out.Notes[0], "candidate file cap ") || fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) {
+		t.Fatalf("file cap notes: %q", out.Notes)
+	}
+	classified := out.Counts.Confirmed + out.Counts.Candidates
+	if files := fsSymbolTextFiles(out); classified != wscodeindex.UsageFileCap || !out.TextCounted ||
+		*out.Counts.Text != wscodeindex.UsageFileCap+1 || len(out.Rows) != 1 || !slices.Equal(files, []string{last}) {
+		t.Fatalf("file cap: %d classified, text %d in %q, want %s", classified, *out.Counts.Text, files, last)
+	}
+	out = fsSymbolCall(t, atCap, fsSymbolQ("Hello", "kind", "possible_call", "offset", wscodeindex.UsageFileCap))
+	if slices.ContainsFunc(out.Notes, wscodeindex.LowerBoundNote) || !fsSymbolHasNote(out, fsSymbolNoteTextNarrowed) ||
+		!slices.Equal(fsSymbolTextFiles(out), []string{"a.md", "z.md"}) {
+		t.Fatalf("exactly the file cap: text files %q notes %q", fsSymbolTextFiles(out), out.Notes)
+	}
+	fsSymbolWantComplete(t, "exactly the file cap", out, "")
 }
