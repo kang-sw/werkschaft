@@ -729,6 +729,9 @@
     "261228-chore-browser-ci-first-release-overlap-measurement": {
       "registered_at": "2026-12-28T01:10:33Z"
     },
+    "261228-feat-electron-browser-card-compositing-zoom-and-ux": {
+      "registered_at": "2026-12-28T05:08:08Z"
+    },
     "261228-feat-scenery-earth-land-light": {
       "registered_at": "2026-12-27T15:40:52Z",
       "lease": {
