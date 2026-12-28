@@ -503,8 +503,9 @@ for (const warm of [false, true]) test((warm ? 'warm' : 'cold') + ' lifecycle/hi
   const w = createWorld(12), c = w.c, b = c.BoardScroll;
   const history = w.el('div', { cls: ['wb-history'] }), live = w.el('div', { cls: ['history-live'], offsetHeight: 80 });
   history.appendChild(live); w.nodes[0].appendChild(history);
+  let rollingQueued = 0;
   Object.assign(c, {
-    histories: () => [history], gaps: () => [], syncGapAttrs() {}, trackRolling() {}, rollingSweep() {}, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
+    histories: () => [history], gaps: () => [], syncGapAttrs() {}, trackRolling() {}, rollingSweep() {}, rollingHosts: new Map(), queueRolling() { rollingQueued++; }, panelState: null, initialOps: null, topicVisible() { return true; }, resume() {}, fillLater() {}, fill() {}, progressBatch() {}, arm() {},
     cardBoard: null, swapStep: (_op, f) => f(), bootingPanes: false, live: false, worktree: false, gmenu: null,
     boardRestoreReload: c.anchorInit, startDraftRecovery() {}, tlCount() {}, apScan() {}, hostedPage: false, handedPage: false,
     syncBadge() {}, ConvoScroll: { pinPhased() {} }, pinConvo() {}, restoreSessionView() {}, nearTop() {}, swapBoot: true,
@@ -521,6 +522,8 @@ for (const warm of [false, true]) test((warm ? 'warm' : 'cold') + ' lifecycle/hi
   assert.ok(keeps >= 1, 'real navigation init performs transaction keep via BoardScroll owner');
   assert.equal(w.stats.finalReads, 0);
   assert.equal(w.bcol.listeners.get('wheel').length, 1); assert.equal(w.bcol.wbScrollOwner, true); assert.equal(w.bcol.style.overflowAnchor, 'none');
+  w.resize(live);
+  assert.equal(rollingQueued, 1, 'history ResizeObserver delivery reaches the rolling scheduler stub');
 });
 
 test('new unmeasured off-window shells reach off-window state cleanly', () => {

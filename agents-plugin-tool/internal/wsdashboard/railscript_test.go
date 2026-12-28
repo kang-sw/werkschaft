@@ -770,12 +770,14 @@ var WsRail = window.WsRail, rid = "sess1", live = true, railStore = memStore();
 var shell = false, framed = false, mode = "live";
 var grid = new El("grid", { "data-tab": "convo" });
 var ctext = { value: "", selectionStart: 0, selectionEnd: 0, setSelectionRange: function (a, b) { this.selectionStart = a; this.selectionEnd = b; } };
-var mentions = [], mentionWas = "", imgs = [], imgSeq = 0, chips = {}, cchips = {}, items = {}, openState = {}, boardAnswers = {}, notes = [], bmentions = [], closeRequests = [], wpicks = [], wconsoles = [], voiceInput = false, composerVoiceInput = false, voiceInputDismissed = false;
+var mentions = [], mentionWas = "", imgs = [], imgSeq = 0, chips = {}, cchips = {}, items = {}, openState = {}, boardAnswers = {}, notes = [], bmentions = [], closeRequests = [], stagedActions = [], wpicks = [], wconsoles = [], voiceInput = false, composerVoiceInput = false, voiceInputDismissed = false;
 var ccmd = {}, cmdSel = null, bselections = [];
 function outboxUnsent() { return false; }
 function marker(n) { return "[Image #" + n + "]"; }
 function setCommand(name, args) { cmdSel = { name: name, args: typeof args === "string" ? args : null }; }
 function validMentions(l) { return Array.isArray(l) ? l.filter(function (m) { return m && m.topic && m.text; }) : []; }
+// These fixtures stage no board actions.
+function validStagedActions(l) { return l || []; }
 function validPicks(l) { return Array.isArray(l) ? l.filter(function (p) { return p && p.url && p.selector; }) : []; }
 function validConsoles(l) { return Array.isArray(l) ? l.filter(function (c) { return c && c.url && c.lines && c.lines.length; }) : []; }
 function renderChips() {}

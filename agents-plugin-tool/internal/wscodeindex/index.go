@@ -206,6 +206,10 @@ type Query struct {
 	// with failed or truncated files, which are still searched. Other
 	// searches ignore it.
 	SkipIndexed bool
+	// ExactName lets SearchText interpret an exact-name pattern as word-bounded
+	// text in Indexable files only when SkipIndexed is true. Definition callers
+	// set it for name matching; other searches and full fallback ignore it.
+	ExactName bool
 	// failed is SkipIndexed's exception set, shared read-only.
 	failed failedPaths
 	// truncated scopes the pager's bounded matched-line tracking.

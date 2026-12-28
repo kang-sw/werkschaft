@@ -7,7 +7,8 @@ import (
 )
 
 // TestStoreCppRevisionMigration indexes C and C++ files over the store a
-// v0.57.0 process left behind: each file is extracted once under +r4, its
+// v0.57.0 process left behind: each file is extracted once under its current
+// revision (+r4 for C, +r5 for C++), its
 // +r2 rows stay as they were for that process, and neither version's writes
 // disturb the other's.
 func TestStoreCppRevisionMigration(t *testing.T) {
@@ -19,27 +20,30 @@ func TestStoreCppRevisionMigration(t *testing.T) {
   }
 }
 ` + cppOverrunTail
-	for _, tc := range []truncationCase{
-		{
+	for _, tc := range []struct {
+		truncationCase
+		revision string
+	}{
+		{revision: "+r4", truncationCase: truncationCase{
 			lang: "c", oldVersion: parserVersionPrefix + "c+r2",
 			path: "src/a.c", src: broken,
 			healthy: "src/b.c", healthySrc: "int plain(int v) { return v; }\n",
-		},
-		{
+		}},
+		{revision: "+r5", truncationCase: truncationCase{
 			lang: "cpp", oldVersion: parserVersionPrefix + "cpp+r2",
 			path: "src/a.cpp", src: broken,
 			healthy: "src/b.cpp", healthySrc: "class Foo {\n  DECLARE_X();\n};\n",
-		},
+		}},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			current := parserVersion(tc.lang)
-			if want := parserVersionPrefix + tc.lang + "+r4"; current != want {
+			if want := parserVersionPrefix + tc.lang + tc.revision; current != want {
 				t.Fatalf("parser version %q, want %q", current, want)
 			}
 			useFakeClock(t)
 			h := newManagerHarness(t, managerConfig{}, tc.lang)
 			repo := newGitRepo(t, map[string]string{tc.path: tc.src, tc.healthy: tc.healthySrc})
-			seedStoreV057(t, h.shared, repo, tc)
+			seedStoreV057(t, h.shared, repo, tc.truncationCase)
 			old, err := sql.Open("sqlite", storeDSN(filepath.Join(h.shared, storeFileName)))
 			if err != nil {
 				t.Fatal(err)
@@ -82,7 +86,7 @@ func TestStoreCppRevisionMigration(t *testing.T) {
 					t.Fatalf("mapping %s back changed %d rows", path, n)
 				}
 			}
-			// The +r4 rows are still there, so only the mapping is redone.
+			// The current rows are still there, so only the mapping is redone.
 			again := newManagerHarness(t, managerConfig{}, tc.lang)
 			again.shared = h.shared
 			search("after the old process", again, 0)

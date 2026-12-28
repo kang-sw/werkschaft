@@ -193,7 +193,7 @@ function createMainWindow({ bounds = null, maximized = false, fullScreen = false
     window, contents: window.webContents, strip: null, cards: null,
     crashes: [], crashRecovery: null, reloadPending: false, guardPending: false,
     breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
-    unresponsive: false, rendererGone: false, loadFailed: false, userKill: false,
+    unresponsive: false, rendererGone: false, loadFailed: false, lastNavHttpError: false, userKill: false,
     // The in-window reload overlay (see "daemon reload overlay" below).
     overlay: null, reloading: false, reloadOrigin: null, pendingOriginTarget: null,
     navigatingFromOverlay: false, reloadSeq: 0, reloadResult: null, reloadFinishing: false,
@@ -357,7 +357,7 @@ function openSecondary(url) {
 function openExternal(url) {
   // Only what navigation classifies as Browser (http(s), no credentials).
   if (navigation.destination(url, state.pin) !== Destination.Browser) return;
-  shell.openExternal(String(url)).catch((error) => log(`Could not open ${url}: ${error && error.message ? error.message : error}`));
+  Promise.resolve().then(() => shell.openExternal(String(url))).catch(() => log('Could not open external link'));
 }
 
 function applyZoom(contents) {
@@ -511,12 +511,13 @@ function wireContents(window, isMainWindow) {
       clearCrashRecovery();
     }
   }
-  contents.on('did-navigate', (_event, url) => {
+  contents.on('did-navigate', (_event, url, httpResponseCode) => {
     if (!current()) return;
     // A committed replacement starts its own sequence, including reloads
     // of the same URL. In-page and cancelled navigations keep the ring.
     state.main.breadcrumbs.reset();
     state.main.rendererGone = false;
+    state.main.lastNavHttpError = httpResponseCode >= 500;
     // Only a non-error commit clears a load failure: Electron fires
     // did-finish-load for the committed error page right after did-fail-load,
     // but never did-navigate.
@@ -903,8 +904,8 @@ async function settleReload(host, result) {
   if (!prevOrigin || nextOrigin === prevOrigin) {
     clearReload(host);
     // The page's own boot-id reload keeps its drafts; only a page that died
-    // or failed to load meanwhile is reloaded here.
-    attach({ ...result, keepDocument: true }, { reload: host.loadFailed || host.rendererGone });
+    // or failed to load, or committed a 5xx response, meanwhile is reloaded here.
+    attach({ ...result, keepDocument: true }, { reload: host.loadFailed || host.rendererGone || host.lastNavHttpError });
     host.overlay?.hide();
     return;
   }

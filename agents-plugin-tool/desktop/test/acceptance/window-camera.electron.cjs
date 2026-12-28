@@ -22,6 +22,9 @@ const ARM_ONLY = 'f32d55100d'; // last preload before instant capture
 const OLD = '3de23e63b4';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const { deriveSecondaryCrop, compareSecondaryCrop } = require('./window-camera-geometry.cjs');
+const { sessionComposer } = require('./window-camera-composer.cjs');
+const { heldNavigation } = require('./window-camera-navigation.cjs');
+const { browserPages, checkBrowserCards, checkLegacyPreload } = require('./browser-cards.electron.cjs');
 
 if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   console.log('SKIP real Electron acceptance: set WS_ELECTRON_ACCEPTANCE=1');
@@ -125,6 +128,7 @@ async function runElectron() {
   const paint = wc => js(wc, 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   function key(wc, mod = 'control', repeat = true, keyCode = 'A') {
     const modifiers = keyCode === 'Escape' ? [] : ['shift', mod];
+    if (keyCode === 'A') shortcutAt = Math.round(performance.now());
     wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
     if (repeat) wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...modifiers, 'isAutoRepeat'] });
     wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
@@ -217,15 +221,40 @@ async function runElectron() {
   ipcMain.on(DASHBOARD.INIT, init);
   const runtime = Object.assign(new EventEmitter(), { pinned: () => ({ url: base, origin: new URL(base).origin }) });
   let cards;
-  const bridges = installNativeBridges({ ipcMain, runtime, screen, clipboard, nativeImage, ClipboardItem, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
+  // What the page asks of the cards and what they answer, passed on unchanged
+  // as main.cjs does. The system browser is a recording stand-in.
+  const cardTraffic = new EventEmitter(), sentOut = [];
+  const cardBridge = { handle(op, fields) { cardTraffic.emit('request', op, fields); return cards.handle(op, fields); } };
+  const bridges = installNativeBridges({ ipcMain, runtime, cards: cardBridge, screen, clipboard, nativeImage, ClipboardItem, getMainWindow: () => main, getWindows: tracked, getCards: () => cards,
     isDashboardSender: e => policy.isDashboardFrame(details(e)), isAudioDuckSender: e => policy.isAudioDuckFrame(details(e)),
     isCaptureSender: e => policy.isAudioDuckFrame(details(e)) });
-  const makeCards = () => new BrowserCards({ window: main, WebContentsView, session, dashboard: wc, dashboardUrl: () => base,
-    onCameraInput: bridges.camera.cardInput, log: line => console.log('CARD', line) });
+  function makeCards() {
+    const dashboard = wc;
+    return new BrowserCards({ window: main, WebContentsView, session, dashboard, dashboardUrl: () => base,
+      onCameraInput: bridges.camera.cardInput, log: line => console.log('CARD', line),
+      emitState: payload => {
+        cardTraffic.emit('state', payload);
+        if (wc === dashboard && !dashboard.isDestroyed()) dashboard.send(DASHBOARD.BROWSER_STATE, payload);
+      },
+      openExternal: url => { sentOut.push(url); } });
+  }
   cards = makeCards();
   let reads = 0;
   const captures = new Map();
   const inputs = new Map(), inputBaseline = new Map();
+  // Diagnostic only: the last navigations each window started, and when the
+  // last shortcut was pressed, on the performance.now() clock.
+  const navigations = new Map(), NAVIGATIONS_KEPT = 12;
+  let shortcutAt = null;
+  // Evidence never holds a query, fragment, foreign address or workspace path.
+  function navigationPath(value) {
+    try {
+      const url = new URL(value);
+      if (!/^https?:$/.test(url.protocol)) return url.protocol;
+      if (url.origin !== new URL(base).origin) return 'other-origin';
+      return url.pathname.replace(/^\/w\/.+/, '/w/[path]').slice(0, 80);
+    } catch { return 'unparsed'; }
+  }
   // Observe real IPC and real capturePage without changing arguments/results.
   // Tokens are used only to replay deliberately stale/cross-window replies.
   const prepared = [];
@@ -235,6 +264,14 @@ async function runElectron() {
     const target = win.webContents, original = target.capturePage.bind(target);
     nativeRead.set(target.id, original);
     inputs.set(target.id, []);
+    const started = [];
+    navigations.set(target.id, started);
+    // Electron passes a details object, older signatures positional arguments.
+    target.on('did-start-navigation', (first, url, inPage, mainFrame) => {
+      started.push({ at: Math.round(performance.now()), inPage: first?.isSameDocument ?? inPage,
+        mainFrame: first?.isMainFrame ?? mainFrame, path: navigationPath(first?.url ?? url) });
+      if (started.length > NAVIGATIONS_KEPT) started.shift();
+    });
     target.on('before-input-event', (_event, input) => inputs.get(target.id).push(input));
     target.capturePage = (...args) => {
       reads++;
@@ -294,6 +331,31 @@ async function runElectron() {
       return main.isFocused() && focused;
     });
     await paint(wc);
+  }
+  // Runs only once a check has failed, so a passing run sends no extra IPC.
+  // Element names, never values or text; paths as navigationPath() keeps them.
+  async function cameraDiagnostic() {
+    const native = tracked().map(win => ({ id: win.id, main: win === main, focused: win.isFocused(), visible: win.isVisible(),
+      contentsFocused: win.webContents.isFocused(), loading: win.webContents.isLoading(),
+      navigations: navigations.get(win.webContents.id) }));
+    let renderer;
+    try {
+      renderer = await deadline('camera diagnostic', () => wc.executeJavaScript(`(() => {
+        const name = e => e && { tag: e.tagName, id: (e.getAttribute('id') || '').slice(0, 40), cls: (e.getAttribute('class') || '').slice(0, 80),
+          search: e.hasAttribute('data-settings-search') };
+        const page = d => d ? { ready: d.readyState, focus: d.hasFocus(), active: name(d.activeElement) } : null;
+        const settings = document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')?.contentDocument;
+        return { shell: page(document), session: page(document.querySelector('iframe.sframe.on')?.contentDocument),
+          settings: page(settings), section: settings?.querySelector('[data-settings-section][aria-current="true"]')?.dataset.settingsSection,
+          camera: document.querySelector('#camera')?.getAttribute('data-camera-state'),
+          events: window.nativeEvents?.slice(-5).map(e => ({ type: e.type, reason: e.reason })) };
+      })()`), 2000);
+    } catch (error) { renderer = { error: error.message.slice(0, 200) }; }
+    return JSON.stringify({ now: Math.round(performance.now()), shortcutAt, native, renderer });
+  }
+  async function diagnosed(work) {
+    try { return await work(); }
+    catch (error) { throw new Error(error.message + '; camera=' + await cameraDiagnostic(), { cause: error }); }
   }
   async function clickMain(selector) {
     await focusMain();
@@ -511,13 +573,36 @@ async function runElectron() {
   const drawing = () => waitFor('draw mode', `!!document.querySelector('.wcam-layer[data-annotate-mode="draw"]')`);
   const receiver = `document.querySelector('iframe.sframe.on').contentDocument`;
   const capsules = receiver + ".querySelector('#ctext').wsc.snapshot().filter(r=>r.kind==='capture')";
+  const settingsFrame = `document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')`;
+  // A subframe navigation while the host collects cancels the capture, so the
+  // settings page must have finished booting. Its config request ends in the
+  // section header, or in an alert when this fixture has no config to give.
+  async function settingsReady() {
+    await diagnosed(() => until('settings workflow section settled', async () => !wc.isLoading() && await js(wc, `(() => {
+      const page = ${settingsFrame}?.contentDocument;
+      const search = page?.querySelector('[data-settings-search]');
+      return page?.readyState === 'complete' && !!search?.checkVisibility({ visibilityProperty: true }) &&
+        !!page.querySelector('[data-settings-section="workflow"][aria-current="true"]') &&
+        !!page.querySelector('[data-settings-content] > :is(.sec-head, [role="alert"])');
+    })()`)));
+  }
+  // On an in-use desktop a single request can lose: re-assert the window, its
+  // contents, the owning iframe and the element until all of them hold focus.
+  async function focusOpener(opener, name, focused) {
+    await diagnosed(() => until(name + ' opener focused', async () => {
+      if (main.isFocused() && await js(wc, focused)) return true;
+      if (!main.isFocused()) { app.focus({ steal: true }); main.focus(); }
+      wc.focus();
+      await js(wc, `(e => { e?.ownerDocument.defaultView.frameElement?.focus(); e?.focus(); })(${opener})`);
+      return false;
+    }));
+  }
   async function focusShortcut(opener, name) {
     await cleanCamera();
     await focusMain();
     await waitFor(name + ' opener ready', '!!' + opener);
-    await js(wc, opener + '.focus()');
     const focused = opener + ".matches(':focus') && document.hasFocus()";
-    await waitFor(name + ' opener focused', focused);
+    await focusOpener(opener, name, focused);
     assert.equal(await state(), 'idle');
     const start = (await events()).length;
     const before = reads;
@@ -759,8 +844,8 @@ async function runElectron() {
     assert.deepEqual(unknown, [], 'unexpected beforeunload veto source');
   }
   async function frozen(start) {
-    const ev = await until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut'));
-    assert.equal(ev.type, 'frozen', ev.reason);
+    const ev = await diagnosed(() => until('native frozen event', async () => (await events()).slice(start).find(e => e.type !== 'shortcut')));
+    if (ev.type !== 'frozen') assert.fail(`expected frozen, got ${ev.type} (${ev.reason}); camera=${await cameraDiagnostic()}`);
     await until('outer modal ready', () => js(wc, `!!document.querySelector('dialog.wcam-layer:modal[data-ready]')`));
     const frame = await js(wc, `nativeEvents.slice(${start}).find(e=>e.type==='frozen').frame`);
     await checkViewport(frame);
@@ -824,8 +909,10 @@ async function runElectron() {
     pass('1.unsupported-target-rejected');
     await focusShortcut(receiver + ".querySelector('#ctext + .wsc-editor')", 'session');
     await focusShortcut("document.querySelector('#gear')", 'shell');
-    await js(wc, "wsOpenSettings('/settings')");
-    await focusShortcut("document.querySelector('#workflow-settings:modal #workflow-settings-card > iframe')?.contentDocument?.querySelector('[data-settings-search]')", 'settings');
+    // Account, the default section, shows no search box: open one that does.
+    await js(wc, "wsOpenSettings('/settings?section=workflow')");
+    await settingsReady();
+    await focusShortcut(settingsFrame + "?.contentDocument?.querySelector('[data-settings-search]')", 'settings');
     // Reload with the prior modal still open and require a fresh handshake.
     wc.reload(); await once(wc, 'did-finish-load'); await ready(); await installObserver();
     await decorate(wc);
@@ -904,7 +991,8 @@ async function runElectron() {
     // The card uses the production class with the exact main.cjs callback.
     const cardURL = 'https://camera-card.invalid/';
     const partition = session.fromPartition('persist:ws-browser');
-    await partition.protocol.handle('https', () => new Response('<!doctype html><input id="card-focus" value="preload-less card">', { headers: { 'content-type': 'text/html' } }));
+    const pages = browserPages();
+    await partition.protocol.handle('https', request => pages.respond(request) || new Response('<!doctype html><input id="card-focus" value="preload-less card">', { headers: { 'content-type': 'text/html' } }));
     assert(cards.handle('open', { id: 'native-card', url: cardURL, visible: true, bounds: { x: 350, y: 150, w: 320, h: 170 } }));
     const card = await until('real card WebContentsView', () => main.contentView.children.find(v => v.webContents && v.webContents !== wc));
     await until('real card loaded', () => !card.webContents.isLoading() && card.webContents.getURL() === cardURL);
@@ -927,6 +1015,16 @@ async function runElectron() {
     await until('card retired', () => cards.ids().length === 0);
     pass('3.browser-card-attached-forwarding', { behaviour: 'focused preload-less WebContentsView forwards to idle main; suppressed during review, restored after cancel' });
 
+    const cardContext = () => ({ main, wc, cards, pages, traffic: cardTraffic, external: sentOut,
+      js, until, paint, pixel, press, focusMain, cancelReview, step, pass, skipped, receiver,
+      savePng: (name, png) => fs.writeFileSync(path.join(out, name + '.png'), png),
+      async freeze() {
+        const from = (await events()).length;
+        key(wc);
+        return frozen(from);
+      } });
+    await checkBrowserCards(cardContext());
+
     // Exercise the real arm fallback using the unmodified historical
     // preload. Modern picker selections and idle shortcuts capture instantly.
     cards.closeAll();
@@ -939,6 +1037,8 @@ async function runElectron() {
     await ready(); await installObserver(); registered(main);
     assert.equal(await js(wc, 'typeof wsWindowCamera.capture'), 'undefined');
     pass('2.legacy-arm-only-preload', { preload: ARM_ONLY });
+    await checkLegacyPreload(cardContext());
+    await focusMain();
     let before = reads;
     let start = await arm(main);
     const devWindow = new BrowserWindow({ show: true, width: 850, height: 600, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
@@ -1115,7 +1215,7 @@ async function runElectron() {
       await until(label + ' ready', async () => (await js(wc, 'wsWindowCamera.list()')).length === 2);
       registered(secondary);
       await step(label + ' decorate', () => decorate(secondary.webContents));
-      await until(label + ' composer ready', () => js(secondary.webContents, `!!${receiver}.querySelector('#grid:not([inert]) #ctext')`));
+      await composer.ready(secondary, label + ' composer ready');
       return secondary;
     }
     const interactive = target => js(target, `document.documentElement.inert===false && ${receiver}.documentElement.inert!==true`);
@@ -1125,17 +1225,9 @@ async function runElectron() {
     // the guard. The click queues a debounced draft save; it is settled
     // before the scenario sets its own content (with no input event).
     const activated = target => js(target, receiver + '.defaultView.navigator.userActivation.hasBeenActive');
+    const composer = sessionComposer({ js, until, activated, raise: win => { app.focus({ steal: true }); win.focus(); } });
     async function activateSession(target, label) {
-      const point = await js(target, `(()=>{const f=document.querySelector('iframe.sframe.on'),d=f.contentDocument;
-        const e=[d.querySelector('#ctext'),d.querySelector('#ctext + .wsc-editor')].find(x=>x&&x.getBoundingClientRect().width>0);
-        if(!e)return null;const o=f.getBoundingClientRect(),r=e.getBoundingClientRect();
-        return {x:o.x+f.clientLeft+r.x+r.width/2,y:o.y+f.clientTop+r.y+r.height/2}})()`);
-      assert(point, label + ': the session composer has a laid-out rect');
-      const zoom = target.getZoomFactor(), x = Math.round(point.x * zoom), y = Math.round(point.y * zoom);
-      target.sendInputEvent({ type: 'mouseMove', x, y });
-      target.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-      target.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
-      await until(label + ' session frame activated', () => activated(target));
+      await composer.activate(BrowserWindow.fromWebContents(target), label);
       await sessionSaved(target);
     }
     const assertActivated = async (target, label) =>
@@ -1183,32 +1275,38 @@ async function runElectron() {
       pass('7.leave-guard-held-close-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => ({ title: d.title, message: d.message, buttons: d.buttons })) });
 
       await freshSecondary('leave-guard held-navigation');
-      const nav = secondary.webContents, navUrl = nav.getURL();
+      const nav = secondary.webContents, navUrl = nav.getURL(), navTo = base + '/s/livesession?leave=1';
+      // Each attempt keeps the page's own save of a changed draft in flight
+      // over the whole navigation, so the guard has a veto to make.
+      const navigation = heldNavigation({ js, until, url: contents => contents.getURL(),
+        dialogs: () => leaveDialogs.length, answers: () => leaveAnswers.length,
+        load: (_contents, destination) => deadline('leave-guard held-navigation load', () => secondary.loadURL(destination)) });
       await activateSession(nav, 'leave-guard held-navigation');
       mark = leaveDialogs.length;
-      await setComposer(nav, 'leave-guard nav stay text');
       await assertActivated(nav, 'leave-guard held-navigation stay');
       leaveAnswers.push(STAY);
-      let aborted = null;
-      await secondary.loadURL(base + '/s/livesession?leave=1').catch(error => { aborted = error; });
-      assert(aborted, 'Stay aborts the navigation');
-      assert.match(String(aborted.code || aborted.message), /ERR_ABORTED/);
+      const stayed = await navigation.attempt(nav, { label: 'leave-guard held-navigation stay',
+        text: 'leave-guard nav stay text', destination: navTo, leaves: false });
       assert.equal(leaveDialogs.length, mark + 1);
+      assert.equal(leaveDialogs[mark].windowId, secondary.id);
       assert.equal(nav.getURL(), navUrl, 'Stay left the URL unchanged');
       await until('leave-guard held-navigation interactive', () => interactive(nav));
       assert.equal(await js(nav, `${draftField}.value`), 'leave-guard nav stay text');
       await activateSession(nav, 'leave-guard held-navigation after stay');
-      await setComposer(nav, 'leave-guard nav leave text');
       await assertActivated(nav, 'leave-guard held-navigation leave');
       leaveAnswers.push(LEAVE);
-      await step('leave-guard held-navigation leave', () => secondary.loadURL(base + '/s/livesession?leave=1'));
+      const left = await navigation.attempt(nav, { label: 'leave-guard held-navigation leave',
+        text: 'leave-guard nav leave text', destination: navTo, leaves: true });
       assert.equal(leaveDialogs.length, mark + 2, 'Leave navigated after exactly one more dialog');
+      assert.equal(leaveDialogs[mark + 1].windowId, secondary.id);
       assert(nav.getURL().includes('leave=1'), 'Leave completed the navigation');
       assert.equal(leaveAnswers.length, 0);
-      pass('7.leave-guard-held-navigation-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => d.message) });
+      pass('7.leave-guard-held-navigation-stay-then-leave', { dialogs: leaveDialogs.slice(mark).map(d => d.message), stayed, left });
 
-      // Leave the shared session draft clean for later runs.
-      await until('leave-guard navigated composer ready', () => js(nav, `!!${receiver}.querySelector('#grid:not([inert]) #ctext')`));
+      // Leave the shared session draft clean for later runs, after the new
+      // document restored what the old one could not save.
+      await composer.ready(secondary, 'leave-guard navigated composer ready');
+      await sessionSaved(nav);
       await setComposer(nav, '');
       await sessionSaved(nav);
       assert.equal(await js(nav, `${draftField}.value`), '');

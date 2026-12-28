@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>시작 가이드 · Intro 영상 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="mk-bar" aria-label="목업 조작">
+    <strong class="mk-name">MOCK · Intro 영상</strong>
+    <label>테마 <select id="mk-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <label>폭 <select id="mk-width"><option>1440</option><option>1280</option><option>960</option><option>600</option></select></label>
+    <label>상태 <select id="mk-state">
+      <option value="default">Default (Step 1 · 외부요청 0)</option>
+      <option value="loading">Intro Loading (매니페스트·포스터 로딩)</option>
+      <option value="ready">Intro Ready / Playing</option>
+      <option value="error">Timeout / Offline (재시도 + 외부 브라우저로 열기 폴백)</option>
+    </select></label>
+    <label>앱 언어 <select id="mk-locale"><option>ko</option><option>en</option><option>ja</option><option>zh-Hans</option><option>fr</option><option>de</option><option>zh-Hant</option></select></label>
+    <label>영상 수 <select id="mk-count"><option value="3">다중 영상 (향후 확장, 3개)</option><option value="1">단일 영상 (현재 실제 1개)</option></select></label>
+    <label title="영상이 1개뿐일 때 하단 띠">1개일 때 띠 <select id="mk-one"><option value="show">카드 1개 표시</option><option value="hide">숨김</option></select></label>
+    <label title="Intro를 보는 동안 새 소식 카드"><input type="checkbox" id="mk-rn"> Intro 중 새 소식 접기</label>
+    <span class="mk-net" id="mk-net" role="status"></span>
+  </header>
+
+  <div class="mk-stagearea" id="mk-area">
+    <div class="app" id="app">
+      <div class="app-top"><b>Werkschaft</b><span>홈</span></div>
+      <aside class="rail" aria-label="세션 목록 (배치 참고용)">
+        <p class="rail-lbl">세션</p>
+        <div class="rail-row"><i></i><span>werkschaft · main</span></div>
+        <div class="rail-row"><i></i><span>docs 정리</span></div>
+        <div class="rail-row"><i></i><span>리뷰 게이트 실험</span></div>
+      </aside>
+      <div class="landing">
+        <div class="wordmark">Werkschaft</div>
+        <div class="wob-stage" id="stage">
+          <section class="wob" aria-labelledby="wob-title">
+            <div class="wob-shell">
+              <nav class="wob-toc" aria-label="가이드 목차">
+                <div class="wob-toc-head">
+                  <div class="wob-toc-head-row">
+                    <span class="wob-kicker">Werkschaft에 오신 것을 환영합니다</span>
+                    <button type="button" class="rn-badge" id="rn-badge" hidden>새 소식</button>
+                  </div>
+                  <h2 class="wob-title" id="wob-title">시작 가이드</h2>
+                  <span class="wob-badge">3개 중 0개 완료</span>
+                </div>
+                <div class="wob-toc-intro" id="toc-intro"></div>
+                <div class="wob-toc-groups" id="toc-groups"></div>
+              </nav>
+              <div class="wob-main">
+                <div class="wob-top-bar"><p class="wob-crumb" id="crumb"></p></div>
+                <div class="wob-body" id="body"></div>
+                <div class="wob-foot" id="foot"></div>
+              </div>
+            </div>
+          </section>
+          <aside class="wob-rn-slot" id="rn-slot"></aside>
+        </div>
+      </div>
+      <div class="app-bottom"><span>데몬 연결됨 (모의)</span></div>
+      <div class="rn-pop" id="rn-pop" hidden></div>
+      <div class="toast" id="toast" role="status" hidden></div>
+    </div>
+  </div>
+
+  <script src="./captions.js"></script>
+  <script src="./fixtures.js"></script>
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

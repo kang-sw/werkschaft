@@ -9,6 +9,19 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
+const { fixedFont, COVERED } = require('./fixed-font.cjs');
+
+// The widths where a stage starts, and so which stages a case meets, follow from the
+// text widths. Host fonts would make them differ per machine: these fonts come with the test.
+// The cases below hold for these widths; much wider labels hide the camera shortcut sooner.
+const FONTS = { BarSans: fixedFont('BarSans', 440), BarMono: fixedFont('BarMono', 600) };
+// geometricPrecision keeps fractional advances where the platform would round them to whole pixels.
+const FONT_CSS = ':root { --wb-sans: BarSans; --wb-mono: BarMono; font-family: BarSans; } * { text-rendering: geometricPrecision; }';
+// A font the browser refuses rejects here, before anything is measured.
+const loadFonts = fonts => Promise.all(Object.entries(fonts).map(async ([name, base64]) => {
+  const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+  document.fonts.add(await new FontFace(name, bytes, { weight: '100 900' }).load());
+}));
 
 const meter = tag => `<span class="usage-meter"><span class="usage-wtag">${tag}</span><span class="qm"><i class="qm-track"></i></span><span class="usage-pct" aria-hidden="true">46%</span></span>`;
 const quota = '<span class="usage-harness"><span class="usage-mark">C</span>' + meter('5h') + meter('wk') + '</span>';
@@ -249,7 +262,11 @@ async function open(browser, opts) {
   const page = await browser.newPage();
   applyDefaultTimeouts(page);
   await page.setViewportSize({ width: opts.viewport || 1400, height: 400 });
-  await page.setContent(markup(opts));
+  const html = markup(opts);
+  assert.match(html, COVERED, 'the fixture fonts cover every character of the bar');
+  await page.setContent(html);
+  await page.addStyleTag({ content: FONT_CSS });
+  await page.evaluate(loadFonts, FONTS);
   for (const file of ['dashboard-shell.css', 'dashboard-ide-shell.css', 'dashboard-ide-shell-handles.css', 'usage.css', 'memo.css']) {
     await page.addStyleTag({ content: readAssetSource('wsdashboard', file) });
   }

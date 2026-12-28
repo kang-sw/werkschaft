@@ -627,6 +627,57 @@ test('the browser bridge sends { op, ...fields } and forwards states with an id'
   assert.deepEqual(plain(states), [{ id: 'c1', title: 'x' }]);
 });
 
+test('browser.v2 methods send messages the main-process parser accepts', () => {
+  const { parseRequest, OPS } = require('../electron/browser-msg.cjs');
+  const h = load();
+  const browser = h.exposed.wsDaemonNativeBrowser;
+  const bounds = { x: 1, y: 2, w: 3, h: 4 };
+  const url = 'https://example.com/';
+  const open = { op: 'open', id: 'c1', url, bounds, visible: true };
+  const cases = [
+    // Without a key the message is browser.v1's, whatever `covered` says.
+    [() => browser.open('c1', url, bounds), open],
+    [() => browser.open('c1', url, bounds, true, undefined, true), open],
+    [() => browser.open('c1', url, bounds, true, null, true), open],
+    [() => browser.open('c1', url, bounds, true, 's1:web-1'.replace(':', '_')),
+      { ...open, cardKey: 's1_web-1', covered: false }],
+    [() => browser.open('c1', url, bounds, false, 'k', true), { ...open, visible: false, cardKey: 'k', covered: true }],
+    [() => browser.navigate('c1', url), { op: 'navigate', id: 'c1', url }],
+    [() => browser.setCover('c1', 1), { op: 'setCover', id: 'c1', covered: true }],
+    [() => browser.setCover('c1', false), { op: 'setCover', id: 'c1', covered: false }],
+    [() => browser.snapshotReady('c1', 7), { op: 'snapshotReady', id: 'c1', gen: 7 }],
+    [() => browser.setPageZoom('c1', 125), { op: 'setPageZoom', id: 'c1', zoomPercent: 125 }],
+    [() => browser.resetPageZoom('c1'), { op: 'resetPageZoom', id: 'c1' }],
+    [() => browser.stop('c1'), { op: 'stop', id: 'c1' }],
+    [() => browser.hardReload('c1'), { op: 'hardReload', id: 'c1' }],
+    [() => browser.edit('c1', 'paste'), { op: 'edit', id: 'c1', action: 'paste' }],
+    [() => browser.openExternal('c1', url), { op: 'openExternal', id: 'c1', url }],
+    [() => browser.discard('k'), { op: 'discard', cardKey: 'k' }],
+  ];
+  const seen = new Set();
+  for (const [call, expected] of cases) {
+    assert.equal(call(), true, expected.op);
+    const [channel, payload] = h.sent.at(-1);
+    assert.equal(channel, DASHBOARD.BROWSER);
+    assert.deepEqual(plain(payload), expected);
+    const { request, reason } = parseRequest(expected.op, plain(payload));
+    assert.ok(request, `${expected.op}: ${reason}`);
+    seen.add(expected.op);
+  }
+  for (const op of ['open', 'setCover', 'snapshotReady', 'setPageZoom', 'resetPageZoom', 'stop', 'hardReload', 'edit', 'openExternal', 'discard']) {
+    assert.ok(seen.has(op) && OPS[op], op);
+  }
+  const states = [];
+  browser.onState((s) => states.push(s));
+  const events = [
+    { id: 'c1', event: 'state', zoomPercent: 100 },
+    { id: 'c1', event: 'snapshot', gen: 2, dataUrl: 'data:image/jpeg;base64,AA==' },
+    { id: 'c1', event: 'load-failed', url, code: -105, description: 'ERR_NAME_NOT_RESOLVED' },
+  ];
+  for (const event of events) h.emit(DASHBOARD.BROWSER_STATE, event);
+  assert.deepEqual(plain(states), events);
+});
+
 test('titlebar acknowledges layout before setting the attribute and requires activation', async () => {
   let acknowledge;
   const h = load({ init: { origin: ORIGIN, caps: { ...CAPS, platform: 'win32' } },

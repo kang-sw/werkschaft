@@ -197,6 +197,8 @@ module.exports = {
   'main.traceFailed': 'Perfetto trace capture failed. Check Diagnostics for the current recording status.',
   'main.traceRecording': 'Perfetto trace recording. Use Diagnostics or Ctrl+F9 to stop and save.',
   'main.tracePrefix': '[Perfetto trace {phase}] ',
+  // Drawn with the glyphs of window-camera-cards.cjs.
+  'camera.cardUnavailable': 'CARD ×',
   'splash.connectingTitle': 'Connecting to your dashboard…',
   'splash.connectingCopy': 'Waiting for the background service to become ready.',
   'splash.startingTitle': 'Starting your dashboard',

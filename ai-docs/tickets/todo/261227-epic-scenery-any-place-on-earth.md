@@ -18,7 +18,7 @@ The user picks a point on land. The app fetches map shapes and heights for it, a
 - Every day another place is shown, from those already on disk and a small set shipped with the app.
 - The entry is `자동` in the scene picker. The hand-made scenes stay.
 
-Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now the land light child (5a). Its first result: one TypeScript worker misses 5 s, so the Owner chose three workers with (376)=b. W1 is the test on 12 random places.
+Labels in this epic and its children: **measured**, **scaled** (calculated from a measured number), **guess** (nothing behind it). T1 is the light tree trial, which became the trial of the kept and moving picture (accepted, (325)=ok). T2 is the trial of the light calculation in TypeScript, now the land light child (5a). Its first result: one TypeScript worker misses 5 s, so the Owner chose three workers with (376)=b. T2 passed on 2026-12-28. W1 is the test on 12 random places.
 
 This epic replaces the epic of the invented world, (236)=a. The old tickets are not on develop. Read them on branch `impl/santa-shawl-said/gusto-spill-wife` at commit `62cde278ea`: the old epic `261225-epic-scenery-world-engine` and 17 more in `ai-docs/tickets/.dropped/`, and `261227-refactor-scenery-world-direct-rustc-build` in `ai-docs/tickets/todo/`. The last one stays open until T2. If T2 passes, no Rust is left and it is dropped.
 
@@ -63,7 +63,7 @@ Written:
 3. `261227-feat-scenery-earth-ground` - draw the terrain, water and road sketch first, then far and near ground. After 1. Phase 1 pictures need 5a, Phase 2 is drawn into the kept picture of 5 Phase 2, and Phase 3 needs 2 Phase 2.
 4. `261227-research-scenery-earth-elements` - the measured elements of the accepted pictures, the results of W1, and notes for the children below.
 5. `261227-feat-scenery-earth-light` - one light for kept and live parts, time of day, cloud shadow and their running cost. Phase 1 moved to 5a. Phase 2 waits for 5a and 3 Phase 1.
-   - 5a. `261228-feat-scenery-earth-land-light` - the light of the land in TypeScript (T2): port on three workers, comparison with the native reference and the finished picture, measurement. Waits for nothing.
+   - 5a. `261228-feat-scenery-earth-land-light` - the light of the land in TypeScript (T2): port on three workers, comparison with the native reference and the finished picture, measurement. Done, on develop at `75bc8080ea`. Nothing calls it yet.
 6. `261227-feat-scenery-earth-trees` - trees, far woods and near plants, the layers of the kept picture, wind, and things that pass. Phase 1 waits for 2 Phase 2, Phase 2 for 5 Phase 2. It holds the memory check of the whole epic.
 
 Not written yet, title only:
@@ -189,7 +189,7 @@ Measure from the last user action, including settling delay. Report the time to 
 | Fetch | about 10 s with three places at a time (measured in W1) | 4 s | 2 to 4 s for one place at 50 Mbit/s (estimate) |
 | Read and join | not listed apart in W1 | 1 s | |
 | Mountains, near ground | 1.4 to 1.7 s (measured) | 1.5 s | |
-| Light | 1.6 to 2.0 s in WASM (measured); 2.8 to 3.9 s in TypeScript on three workers (diagnostic on the Mac, one start per place), acceptance open | 5 s | T2, land light child (5a). At most 120 MiB of working memory while it runs, (376)=b |
+| Light | 1.6 to 2.0 s in WASM (measured); 2.8 to 3.8 s in TypeScript on three workers (measured, 18 cold starts on two fast computers, Apple M3 Max and Ryzen 7 9800X3D) | 5 s | T2, land light child (5a). At most 120 MiB of working memory while it runs, (376)=b |
 | Making the kept picture | 2.2 to 2.9 s on the RTX 5080 (measured), Mac unknown | none yet | needs all shapes first, so little of it can overlap |
 | Water, river bed | 5 s for the bed (measured) | 1 s | |
 | Tree map, placing | about 9 s and 0.6 to 1.6 s (measured) | 1 s | only the visible part |

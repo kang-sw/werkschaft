@@ -414,7 +414,12 @@ function installBrowser() {
   };
   const rect = (b) => ({ x: +b.x || 0, y: +b.y || 0, w: +b.w || 0, h: +b.h || 0 });
   const api = {
-    open: (id, url, bounds, visible = true) => send('open', { id, url, bounds: rect(bounds), visible: !!visible }),
+    // cardKey and covered are browser.v2: a call without a key keeps the exact
+    // browser.v1 message, which is all an older dashboard ever sends.
+    open: (id, url, bounds, visible = true, cardKey, covered = false) => send('open', {
+      id, url, bounds: rect(bounds), visible: !!visible,
+      ...(cardKey === undefined || cardKey === null ? {} : { cardKey, covered: !!covered }),
+    }),
     navigate: (id, url) => send('navigate', { id, url }),
     setBounds: (id, bounds) => send('setBounds', { id, bounds: rect(bounds) }),
     setVisible: (id, visible) => send('setVisible', { id, visible: !!visible }),
@@ -422,6 +427,16 @@ function installBrowser() {
     goForward: (id) => send('goForward', { id }),
     reload: (id) => send('reload', { id }),
     close: (id) => send('close', { id }),
+    // browser.v2. The main process validates every value (browser-msg.cjs).
+    setCover: (id, covered) => send('setCover', { id, covered: !!covered }),
+    snapshotReady: (id, gen) => send('snapshotReady', { id, gen }),
+    setPageZoom: (id, zoomPercent) => send('setPageZoom', { id, zoomPercent }),
+    resetPageZoom: (id) => send('resetPageZoom', { id }),
+    stop: (id) => send('stop', { id }),
+    hardReload: (id) => send('hardReload', { id }),
+    edit: (id, action) => send('edit', { id, action }),
+    openExternal: (id, url) => send('openExternal', { id, url }),
+    discard: (cardKey) => send('discard', { cardKey }),
     onState: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
