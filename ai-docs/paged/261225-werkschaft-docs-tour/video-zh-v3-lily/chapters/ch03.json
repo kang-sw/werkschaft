@@ -1,0 +1,3159 @@
+{
+  "chapter": "1-3",
+  "sourceUnit": "seconds from original Lily take",
+  "timelineUnit": "milliseconds from start, clamped to decoded audio",
+  "timeScale": 1.0,
+  "words": [
+    {
+      "step": 22,
+      "text": "好",
+      "sourceStart": 0,
+      "sourceEnd": 0.3,
+      "startMs": 51913,
+      "endMs": 52167,
+      "measuredOnsetMs": 46.0
+    },
+    {
+      "step": 22,
+      "text": "像",
+      "sourceStart": 0.3,
+      "sourceEnd": 0.4,
+      "startMs": 52167,
+      "endMs": 52267
+    },
+    {
+      "step": 22,
+      "text": "每",
+      "sourceStart": 0.4,
+      "sourceEnd": 0.6,
+      "startMs": 52267,
+      "endMs": 52467
+    },
+    {
+      "step": 22,
+      "text": "隔",
+      "sourceStart": 0.6,
+      "sourceEnd": 0.8,
+      "startMs": 52467,
+      "endMs": 52667
+    },
+    {
+      "step": 22,
+      "text": "两",
+      "sourceStart": 0.8,
+      "sourceEnd": 1.08,
+      "startMs": 52667,
+      "endMs": 52947
+    },
+    {
+      "step": 22,
+      "text": "周",
+      "sourceStart": 1.08,
+      "sourceEnd": 1.36,
+      "startMs": 52947,
+      "endMs": 53227
+    },
+    {
+      "step": 22,
+      "text": "，",
+      "sourceStart": 1.36,
+      "sourceEnd": 1.44,
+      "startMs": 53227,
+      "endMs": 53307
+    },
+    {
+      "step": 22,
+      "text": "就",
+      "sourceStart": 1.44,
+      "sourceEnd": 1.64,
+      "startMs": 53307,
+      "endMs": 53507
+    },
+    {
+      "step": 22,
+      "text": "有",
+      "sourceStart": 1.64,
+      "sourceEnd": 1.84,
+      "startMs": 53507,
+      "endMs": 53707
+    },
+    {
+      "step": 22,
+      "text": "新",
+      "sourceStart": 1.84,
+      "sourceEnd": 2.04,
+      "startMs": 53707,
+      "endMs": 53907
+    },
+    {
+      "step": 22,
+      "text": "的",
+      "sourceStart": 2.04,
+      "sourceEnd": 2.24,
+      "startMs": 53907,
+      "endMs": 54107
+    },
+    {
+      "step": 22,
+      "text": "顶",
+      "sourceStart": 2.24,
+      "sourceEnd": 2.4,
+      "startMs": 54107,
+      "endMs": 54267
+    },
+    {
+      "step": 22,
+      "text": "尖",
+      "sourceStart": 2.4,
+      "sourceEnd": 2.56,
+      "startMs": 54267,
+      "endMs": 54427
+    },
+    {
+      "step": 22,
+      "text": "模",
+      "sourceStart": 2.56,
+      "sourceEnd": 2.76,
+      "startMs": 54427,
+      "endMs": 54627
+    },
+    {
+      "step": 22,
+      "text": "型",
+      "sourceStart": 2.76,
+      "sourceEnd": 2.96,
+      "startMs": 54627,
+      "endMs": 54827
+    },
+    {
+      "step": 22,
+      "text": "问",
+      "sourceStart": 2.96,
+      "sourceEnd": 3.16,
+      "startMs": 54827,
+      "endMs": 55027
+    },
+    {
+      "step": 22,
+      "text": "世",
+      "sourceStart": 3.16,
+      "sourceEnd": 3.36,
+      "startMs": 55027,
+      "endMs": 55227
+    },
+    {
+      "step": 22,
+      "text": "。",
+      "sourceStart": 3.36,
+      "sourceEnd": 4,
+      "startMs": 55227,
+      "endMs": 55843
+    },
+    {
+      "step": 23,
+      "text": "几",
+      "sourceStart": 4,
+      "sourceEnd": 4.24,
+      "startMs": 55843,
+      "endMs": 56107,
+      "measuredOnsetMs": 3976.0
+    },
+    {
+      "step": 23,
+      "text": "年",
+      "sourceStart": 4.24,
+      "sourceEnd": 4.48,
+      "startMs": 56107,
+      "endMs": 56347
+    },
+    {
+      "step": 23,
+      "text": "前",
+      "sourceStart": 4.48,
+      "sourceEnd": 4.72,
+      "startMs": 56347,
+      "endMs": 56587
+    },
+    {
+      "step": 23,
+      "text": "想",
+      "sourceStart": 4.72,
+      "sourceEnd": 4.96,
+      "startMs": 56587,
+      "endMs": 56827
+    },
+    {
+      "step": 23,
+      "text": "都",
+      "sourceStart": 4.96,
+      "sourceEnd": 5.12,
+      "startMs": 56827,
+      "endMs": 56987
+    },
+    {
+      "step": 23,
+      "text": "不",
+      "sourceStart": 5.12,
+      "sourceEnd": 5.28,
+      "startMs": 56987,
+      "endMs": 57147
+    },
+    {
+      "step": 23,
+      "text": "敢",
+      "sourceStart": 5.28,
+      "sourceEnd": 5.44,
+      "startMs": 57147,
+      "endMs": 57307
+    },
+    {
+      "step": 23,
+      "text": "想",
+      "sourceStart": 5.44,
+      "sourceEnd": 5.6,
+      "startMs": 57307,
+      "endMs": 57467
+    },
+    {
+      "step": 23,
+      "text": "的",
+      "sourceStart": 5.6,
+      "sourceEnd": 5.68,
+      "startMs": 57467,
+      "endMs": 57547
+    },
+    {
+      "step": 23,
+      "text": "难",
+      "sourceStart": 5.68,
+      "sourceEnd": 6,
+      "startMs": 57547,
+      "endMs": 57867
+    },
+    {
+      "step": 23,
+      "text": "题",
+      "sourceStart": 6,
+      "sourceEnd": 6.32,
+      "startMs": 57867,
+      "endMs": 58187
+    },
+    {
+      "step": 23,
+      "text": "，",
+      "sourceStart": 6.32,
+      "sourceEnd": 6.4,
+      "startMs": 58187,
+      "endMs": 58267
+    },
+    {
+      "step": 23,
+      "text": "它",
+      "sourceStart": 6.4,
+      "sourceEnd": 6.64,
+      "startMs": 58267,
+      "endMs": 58507
+    },
+    {
+      "step": 23,
+      "text": "几",
+      "sourceStart": 6.64,
+      "sourceEnd": 6.8,
+      "startMs": 58507,
+      "endMs": 58667
+    },
+    {
+      "step": 23,
+      "text": "个",
+      "sourceStart": 6.8,
+      "sourceEnd": 6.96,
+      "startMs": 58667,
+      "endMs": 58827
+    },
+    {
+      "step": 23,
+      "text": "小",
+      "sourceStart": 6.96,
+      "sourceEnd": 7.16,
+      "startMs": 58827,
+      "endMs": 59027
+    },
+    {
+      "step": 23,
+      "text": "时",
+      "sourceStart": 7.16,
+      "sourceEnd": 7.36,
+      "startMs": 59027,
+      "endMs": 59227
+    },
+    {
+      "step": 23,
+      "text": "就",
+      "sourceStart": 7.36,
+      "sourceEnd": 7.52,
+      "startMs": 59227,
+      "endMs": 59387
+    },
+    {
+      "step": 23,
+      "text": "能",
+      "sourceStart": 7.52,
+      "sourceEnd": 7.68,
+      "startMs": 59387,
+      "endMs": 59547
+    },
+    {
+      "step": 23,
+      "text": "解",
+      "sourceStart": 7.68,
+      "sourceEnd": 7.88,
+      "startMs": 59547,
+      "endMs": 59747
+    },
+    {
+      "step": 23,
+      "text": "开",
+      "sourceStart": 7.88,
+      "sourceEnd": 8.08,
+      "startMs": 59747,
+      "endMs": 59947
+    },
+    {
+      "step": 23,
+      "text": "。",
+      "sourceStart": 8.08,
+      "sourceEnd": 8.72,
+      "startMs": 59947,
+      "endMs": 60583
+    },
+    {
+      "step": 24,
+      "text": "列",
+      "sourceStart": 8.72,
+      "sourceEnd": 8.88,
+      "startMs": 60583,
+      "endMs": 60747,
+      "measuredOnsetMs": 8716.0
+    },
+    {
+      "step": 24,
+      "text": "文",
+      "sourceStart": 8.88,
+      "sourceEnd": 9.2,
+      "startMs": 60747,
+      "endMs": 61067
+    },
+    {
+      "step": 24,
+      "text": "件",
+      "sourceStart": 9.2,
+      "sourceEnd": 9.52,
+      "startMs": 61067,
+      "endMs": 61387
+    },
+    {
+      "step": 24,
+      "text": "、",
+      "sourceStart": 9.52,
+      "sourceEnd": 9.6,
+      "startMs": 61387,
+      "endMs": 61467
+    },
+    {
+      "step": 24,
+      "text": "打",
+      "sourceStart": 9.6,
+      "sourceEnd": 9.76,
+      "startMs": 61467,
+      "endMs": 61627
+    },
+    {
+      "step": 24,
+      "text": "印",
+      "sourceStart": 9.76,
+      "sourceEnd": 9.92,
+      "startMs": 61627,
+      "endMs": 61787
+    },
+    {
+      "step": 24,
+      "text": "一",
+      "sourceStart": 9.92,
+      "sourceEnd": 10.16,
+      "startMs": 61787,
+      "endMs": 62027
+    },
+    {
+      "step": 24,
+      "text": "句",
+      "sourceStart": 10.16,
+      "sourceEnd": 10.4,
+      "startMs": 62027,
+      "endMs": 62267
+    },
+    {
+      "step": 24,
+      "text": "“",
+      "sourceStart": 10.4,
+      "sourceEnd": 10.48,
+      "startMs": 62267,
+      "endMs": 62347
+    },
+    {
+      "step": 24,
+      "text": "o",
+      "sourceStart": 10.48,
+      "sourceEnd": 10.58,
+      "startMs": 62347,
+      "endMs": 62447
+    },
+    {
+      "step": 24,
+      "text": "k",
+      "sourceStart": 10.58,
+      "sourceEnd": 10.68,
+      "startMs": 62447,
+      "endMs": 62547
+    },
+    {
+      "step": 24,
+      "text": "a",
+      "sourceStart": 10.68,
+      "sourceEnd": 10.78,
+      "startMs": 62547,
+      "endMs": 62647
+    },
+    {
+      "step": 24,
+      "text": "y",
+      "sourceStart": 10.78,
+      "sourceEnd": 10.88,
+      "startMs": 62647,
+      "endMs": 62747
+    },
+    {
+      "step": 24,
+      "text": "”",
+      "sourceStart": 10.88,
+      "sourceEnd": 11.12,
+      "startMs": 62747,
+      "endMs": 62987
+    },
+    {
+      "step": 24,
+      "text": "，",
+      "sourceStart": 11.12,
+      "sourceEnd": 11.36,
+      "startMs": 62987,
+      "endMs": 63227
+    },
+    {
+      "step": 24,
+      "text": "这",
+      "sourceStart": 11.36,
+      "sourceEnd": 11.56,
+      "startMs": 63227,
+      "endMs": 63427
+    },
+    {
+      "step": 24,
+      "text": "类",
+      "sourceStart": 11.56,
+      "sourceEnd": 11.76,
+      "startMs": 63427,
+      "endMs": 63627
+    },
+    {
+      "step": 24,
+      "text": "简",
+      "sourceStart": 11.76,
+      "sourceEnd": 11.92,
+      "startMs": 63627,
+      "endMs": 63787
+    },
+    {
+      "step": 24,
+      "text": "单",
+      "sourceStart": 11.92,
+      "sourceEnd": 12.08,
+      "startMs": 63787,
+      "endMs": 63947
+    },
+    {
+      "step": 24,
+      "text": "的",
+      "sourceStart": 12.08,
+      "sourceEnd": 12.24,
+      "startMs": 63947,
+      "endMs": 64107
+    },
+    {
+      "step": 24,
+      "text": "工",
+      "sourceStart": 12.24,
+      "sourceEnd": 12.4,
+      "startMs": 64107,
+      "endMs": 64267
+    },
+    {
+      "step": 24,
+      "text": "具",
+      "sourceStart": 12.4,
+      "sourceEnd": 12.56,
+      "startMs": 64267,
+      "endMs": 64427
+    },
+    {
+      "step": 24,
+      "text": "调",
+      "sourceStart": 12.56,
+      "sourceEnd": 12.8,
+      "startMs": 64427,
+      "endMs": 64667
+    },
+    {
+      "step": 24,
+      "text": "用",
+      "sourceStart": 12.8,
+      "sourceEnd": 13.2,
+      "startMs": 64667,
+      "endMs": 65067
+    },
+    {
+      "step": 24,
+      "text": "，",
+      "sourceStart": 13.2,
+      "sourceEnd": 13.32,
+      "startMs": 65067,
+      "endMs": 65187
+    },
+    {
+      "step": 24,
+      "text": "它",
+      "sourceStart": 13.32,
+      "sourceEnd": 13.44,
+      "startMs": 65187,
+      "endMs": 65307
+    },
+    {
+      "step": 24,
+      "text": "很",
+      "sourceStart": 13.44,
+      "sourceEnd": 13.68,
+      "startMs": 65307,
+      "endMs": 65547
+    },
+    {
+      "step": 24,
+      "text": "在",
+      "sourceStart": 13.68,
+      "sourceEnd": 13.92,
+      "startMs": 65547,
+      "endMs": 65787
+    },
+    {
+      "step": 24,
+      "text": "行",
+      "sourceStart": 13.92,
+      "sourceEnd": 14.16,
+      "startMs": 65787,
+      "endMs": 66027
+    },
+    {
+      "step": 24,
+      "text": "，",
+      "sourceStart": 14.16,
+      "sourceEnd": 14.56,
+      "startMs": 66027,
+      "endMs": 66409
+    },
+    {
+      "step": 25,
+      "text": "破",
+      "sourceStart": 14.56,
+      "sourceEnd": 14.8,
+      "startMs": 66409,
+      "endMs": 66667,
+      "measuredOnsetMs": 14542.0
+    },
+    {
+      "step": 25,
+      "text": "解",
+      "sourceStart": 14.8,
+      "sourceEnd": 15.04,
+      "startMs": 66667,
+      "endMs": 66907
+    },
+    {
+      "step": 25,
+      "text": "千",
+      "sourceStart": 15.04,
+      "sourceEnd": 15.2,
+      "startMs": 66907,
+      "endMs": 67067
+    },
+    {
+      "step": 25,
+      "text": "禧",
+      "sourceStart": 15.2,
+      "sourceEnd": 15.36,
+      "startMs": 67067,
+      "endMs": 67227
+    },
+    {
+      "step": 25,
+      "text": "年",
+      "sourceStart": 15.36,
+      "sourceEnd": 15.52,
+      "startMs": 67227,
+      "endMs": 67387
+    },
+    {
+      "step": 25,
+      "text": "难",
+      "sourceStart": 15.52,
+      "sourceEnd": 15.8,
+      "startMs": 67387,
+      "endMs": 67667
+    },
+    {
+      "step": 25,
+      "text": "题",
+      "sourceStart": 15.8,
+      "sourceEnd": 16.08,
+      "startMs": 67667,
+      "endMs": 67947
+    },
+    {
+      "step": 25,
+      "text": "，",
+      "sourceStart": 16.08,
+      "sourceEnd": 16.16,
+      "startMs": 67947,
+      "endMs": 68027
+    },
+    {
+      "step": 25,
+      "text": "它",
+      "sourceStart": 16.16,
+      "sourceEnd": 16.32,
+      "startMs": 68027,
+      "endMs": 68187
+    },
+    {
+      "step": 25,
+      "text": "也",
+      "sourceStart": 16.32,
+      "sourceEnd": 16.56,
+      "startMs": 68187,
+      "endMs": 68427
+    },
+    {
+      "step": 25,
+      "text": "一",
+      "sourceStart": 16.56,
+      "sourceEnd": 16.72,
+      "startMs": 68427,
+      "endMs": 68587
+    },
+    {
+      "step": 25,
+      "text": "样",
+      "sourceStart": 16.72,
+      "sourceEnd": 16.88,
+      "startMs": 68587,
+      "endMs": 68747
+    },
+    {
+      "step": 25,
+      "text": "拿",
+      "sourceStart": 16.88,
+      "sourceEnd": 17.12,
+      "startMs": 68747,
+      "endMs": 68987
+    },
+    {
+      "step": 25,
+      "text": "手",
+      "sourceStart": 17.12,
+      "sourceEnd": 17.28,
+      "startMs": 68987,
+      "endMs": 69147
+    },
+    {
+      "step": 25,
+      "text": "。",
+      "sourceStart": 17.28,
+      "sourceEnd": 17.92,
+      "startMs": 69147,
+      "endMs": 69748
+    },
+    {
+      "step": 25,
+      "text": "两",
+      "sourceStart": 17.92,
+      "sourceEnd": 18.08,
+      "startMs": 69748,
+      "endMs": 69947,
+      "measuredOnsetMs": 17881.0
+    },
+    {
+      "step": 25,
+      "text": "件",
+      "sourceStart": 18.08,
+      "sourceEnd": 18.4,
+      "startMs": 69947,
+      "endMs": 70267
+    },
+    {
+      "step": 25,
+      "text": "事",
+      "sourceStart": 18.4,
+      "sourceEnd": 18.72,
+      "startMs": 70267,
+      "endMs": 70587
+    },
+    {
+      "step": 25,
+      "text": "，",
+      "sourceStart": 18.72,
+      "sourceEnd": 18.8,
+      "startMs": 70587,
+      "endMs": 70667
+    },
+    {
+      "step": 25,
+      "text": "价",
+      "sourceStart": 18.8,
+      "sourceEnd": 19.04,
+      "startMs": 70667,
+      "endMs": 70907
+    },
+    {
+      "step": 25,
+      "text": "格",
+      "sourceStart": 19.04,
+      "sourceEnd": 19.28,
+      "startMs": 70907,
+      "endMs": 71147
+    },
+    {
+      "step": 25,
+      "text": "完",
+      "sourceStart": 19.28,
+      "sourceEnd": 19.52,
+      "startMs": 71147,
+      "endMs": 71387
+    },
+    {
+      "step": 25,
+      "text": "全",
+      "sourceStart": 19.52,
+      "sourceEnd": 19.76,
+      "startMs": 71387,
+      "endMs": 71627
+    },
+    {
+      "step": 25,
+      "text": "相",
+      "sourceStart": 19.76,
+      "sourceEnd": 19.96,
+      "startMs": 71627,
+      "endMs": 71827
+    },
+    {
+      "step": 25,
+      "text": "同",
+      "sourceStart": 19.96,
+      "sourceEnd": 20.16,
+      "startMs": 71827,
+      "endMs": 72027
+    },
+    {
+      "step": 25,
+      "text": "。",
+      "sourceStart": 20.16,
+      "sourceEnd": 20.88,
+      "startMs": 72027,
+      "endMs": 72743
+    },
+    {
+      "step": 26,
+      "text": "当",
+      "sourceStart": 20.88,
+      "sourceEnd": 21.16,
+      "startMs": 72743,
+      "endMs": 73027,
+      "measuredOnsetMs": 20876.0
+    },
+    {
+      "step": 26,
+      "text": "然",
+      "sourceStart": 21.16,
+      "sourceEnd": 21.44,
+      "startMs": 73027,
+      "endMs": 73307
+    },
+    {
+      "step": 26,
+      "text": "，",
+      "sourceStart": 21.44,
+      "sourceEnd": 21.6,
+      "startMs": 73307,
+      "endMs": 73467
+    },
+    {
+      "step": 26,
+      "text": "还",
+      "sourceStart": 21.6,
+      "sourceEnd": 21.68,
+      "startMs": 73467,
+      "endMs": 73547
+    },
+    {
+      "step": 26,
+      "text": "有",
+      "sourceStart": 21.68,
+      "sourceEnd": 21.76,
+      "startMs": 73547,
+      "endMs": 73627
+    },
+    {
+      "step": 26,
+      "text": "别",
+      "sourceStart": 21.76,
+      "sourceEnd": 21.88,
+      "startMs": 73627,
+      "endMs": 73747
+    },
+    {
+      "step": 26,
+      "text": "的",
+      "sourceStart": 21.88,
+      "sourceEnd": 22,
+      "startMs": 73747,
+      "endMs": 73867
+    },
+    {
+      "step": 26,
+      "text": "模",
+      "sourceStart": 22,
+      "sourceEnd": 22.2,
+      "startMs": 73867,
+      "endMs": 74067
+    },
+    {
+      "step": 26,
+      "text": "型",
+      "sourceStart": 22.2,
+      "sourceEnd": 22.4,
+      "startMs": 74067,
+      "endMs": 74267
+    },
+    {
+      "step": 26,
+      "text": "可",
+      "sourceStart": 22.4,
+      "sourceEnd": 22.64,
+      "startMs": 74267,
+      "endMs": 74507
+    },
+    {
+      "step": 26,
+      "text": "选",
+      "sourceStart": 22.64,
+      "sourceEnd": 22.8,
+      "startMs": 74507,
+      "endMs": 74667
+    },
+    {
+      "step": 26,
+      "text": "。",
+      "sourceStart": 22.8,
+      "sourceEnd": 23.44,
+      "startMs": 74667,
+      "endMs": 75247
+    },
+    {
+      "step": 27,
+      "text": "能",
+      "sourceStart": 23.44,
+      "sourceEnd": 23.64,
+      "startMs": 75247,
+      "endMs": 75507,
+      "measuredOnsetMs": 23380.0
+    },
+    {
+      "step": 27,
+      "text": "力",
+      "sourceStart": 23.64,
+      "sourceEnd": 23.84,
+      "startMs": 75507,
+      "endMs": 75707
+    },
+    {
+      "step": 27,
+      "text": "有",
+      "sourceStart": 23.84,
+      "sourceEnd": 24,
+      "startMs": 75707,
+      "endMs": 75867
+    },
+    {
+      "step": 27,
+      "text": "高",
+      "sourceStart": 24,
+      "sourceEnd": 24.32,
+      "startMs": 75867,
+      "endMs": 76187
+    },
+    {
+      "step": 27,
+      "text": "低",
+      "sourceStart": 24.32,
+      "sourceEnd": 24.64,
+      "startMs": 76187,
+      "endMs": 76507
+    },
+    {
+      "step": 27,
+      "text": "，",
+      "sourceStart": 24.64,
+      "sourceEnd": 24.72,
+      "startMs": 76507,
+      "endMs": 76587
+    },
+    {
+      "step": 27,
+      "text": "价",
+      "sourceStart": 24.72,
+      "sourceEnd": 24.96,
+      "startMs": 76587,
+      "endMs": 76827
+    },
+    {
+      "step": 27,
+      "text": "格",
+      "sourceStart": 24.96,
+      "sourceEnd": 25.2,
+      "startMs": 76827,
+      "endMs": 77067
+    },
+    {
+      "step": 27,
+      "text": "也",
+      "sourceStart": 25.2,
+      "sourceEnd": 25.36,
+      "startMs": 77067,
+      "endMs": 77227
+    },
+    {
+      "step": 27,
+      "text": "有",
+      "sourceStart": 25.36,
+      "sourceEnd": 25.52,
+      "startMs": 77227,
+      "endMs": 77387
+    },
+    {
+      "step": 27,
+      "text": "差",
+      "sourceStart": 25.52,
+      "sourceEnd": 25.72,
+      "startMs": 77387,
+      "endMs": 77587
+    },
+    {
+      "step": 27,
+      "text": "别",
+      "sourceStart": 25.72,
+      "sourceEnd": 25.92,
+      "startMs": 77587,
+      "endMs": 77787
+    },
+    {
+      "step": 27,
+      "text": "。",
+      "sourceStart": 25.92,
+      "sourceEnd": 26.48,
+      "startMs": 77787,
+      "endMs": 78322
+    },
+    {
+      "step": 28,
+      "text": "先",
+      "sourceStart": 26.48,
+      "sourceEnd": 26.72,
+      "startMs": 78322,
+      "endMs": 78587,
+      "measuredOnsetMs": 26455.0
+    },
+    {
+      "step": 28,
+      "text": "放",
+      "sourceStart": 26.72,
+      "sourceEnd": 26.88,
+      "startMs": 78587,
+      "endMs": 78747
+    },
+    {
+      "step": 28,
+      "text": "下",
+      "sourceStart": 26.88,
+      "sourceEnd": 27.04,
+      "startMs": 78747,
+      "endMs": 78907
+    },
+    {
+      "step": 28,
+      "text": "品",
+      "sourceStart": 27.04,
+      "sourceEnd": 27.32,
+      "startMs": 78907,
+      "endMs": 79187
+    },
+    {
+      "step": 28,
+      "text": "牌",
+      "sourceStart": 27.32,
+      "sourceEnd": 27.6,
+      "startMs": 79187,
+      "endMs": 79467
+    },
+    {
+      "step": 28,
+      "text": "，",
+      "sourceStart": 27.6,
+      "sourceEnd": 27.68,
+      "startMs": 79467,
+      "endMs": 79547
+    },
+    {
+      "step": 28,
+      "text": "按",
+      "sourceStart": 27.68,
+      "sourceEnd": 27.84,
+      "startMs": 79547,
+      "endMs": 79707
+    },
+    {
+      "step": 28,
+      "text": "能",
+      "sourceStart": 27.84,
+      "sourceEnd": 28.08,
+      "startMs": 79707,
+      "endMs": 79947
+    },
+    {
+      "step": 28,
+      "text": "力",
+      "sourceStart": 28.08,
+      "sourceEnd": 28.32,
+      "startMs": 79947,
+      "endMs": 80187
+    },
+    {
+      "step": 28,
+      "text": "分",
+      "sourceStart": 28.32,
+      "sourceEnd": 28.56,
+      "startMs": 80187,
+      "endMs": 80427
+    },
+    {
+      "step": 28,
+      "text": "四",
+      "sourceStart": 28.56,
+      "sourceEnd": 28.72,
+      "startMs": 80427,
+      "endMs": 80587
+    },
+    {
+      "step": 28,
+      "text": "档",
+      "sourceStart": 28.72,
+      "sourceEnd": 28.96,
+      "startMs": 80587,
+      "endMs": 80827
+    },
+    {
+      "step": 28,
+      "text": "就",
+      "sourceStart": 28.96,
+      "sourceEnd": 29.093,
+      "startMs": 80827,
+      "endMs": 80960
+    },
+    {
+      "step": 28,
+      "text": "够",
+      "sourceStart": 29.093,
+      "sourceEnd": 29.227,
+      "startMs": 80960,
+      "endMs": 81094
+    },
+    {
+      "step": 28,
+      "text": "了",
+      "sourceStart": 29.227,
+      "sourceEnd": 29.36,
+      "startMs": 81094,
+      "endMs": 81227
+    },
+    {
+      "step": 28,
+      "text": "。",
+      "sourceStart": 29.36,
+      "sourceEnd": 30,
+      "startMs": 81227,
+      "endMs": 81840
+    },
+    {
+      "step": 29,
+      "text": "给",
+      "sourceStart": 30,
+      "sourceEnd": 30.16,
+      "startMs": 81840,
+      "endMs": 82027,
+      "measuredOnsetMs": 29973.0
+    },
+    {
+      "step": 29,
+      "text": "文",
+      "sourceStart": 30.16,
+      "sourceEnd": 30.36,
+      "startMs": 82027,
+      "endMs": 82227
+    },
+    {
+      "step": 29,
+      "text": "件",
+      "sourceStart": 30.36,
+      "sourceEnd": 30.56,
+      "startMs": 82227,
+      "endMs": 82427
+    },
+    {
+      "step": 29,
+      "text": "改",
+      "sourceStart": 30.56,
+      "sourceEnd": 30.64,
+      "startMs": 82427,
+      "endMs": 82507
+    },
+    {
+      "step": 29,
+      "text": "个",
+      "sourceStart": 30.64,
+      "sourceEnd": 30.8,
+      "startMs": 82507,
+      "endMs": 82667
+    },
+    {
+      "step": 29,
+      "text": "名",
+      "sourceStart": 30.8,
+      "sourceEnd": 31.04,
+      "startMs": 82667,
+      "endMs": 82907
+    },
+    {
+      "step": 29,
+      "text": "？",
+      "sourceStart": 31.04,
+      "sourceEnd": 31.44,
+      "startMs": 82907,
+      "endMs": 83307
+    },
+    {
+      "step": 29,
+      "text": "最",
+      "sourceStart": 31.44,
+      "sourceEnd": 31.68,
+      "startMs": 83307,
+      "endMs": 83547
+    },
+    {
+      "step": 29,
+      "text": "便",
+      "sourceStart": 31.68,
+      "sourceEnd": 31.84,
+      "startMs": 83547,
+      "endMs": 83707
+    },
+    {
+      "step": 29,
+      "text": "宜",
+      "sourceStart": 31.84,
+      "sourceEnd": 32,
+      "startMs": 83707,
+      "endMs": 83867
+    },
+    {
+      "step": 29,
+      "text": "的",
+      "sourceStart": 32,
+      "sourceEnd": 32.08,
+      "startMs": 83867,
+      "endMs": 83947
+    },
+    {
+      "step": 29,
+      "text": "就",
+      "sourceStart": 32.08,
+      "sourceEnd": 32.28,
+      "startMs": 83947,
+      "endMs": 84147
+    },
+    {
+      "step": 29,
+      "text": "行",
+      "sourceStart": 32.28,
+      "sourceEnd": 32.48,
+      "startMs": 84147,
+      "endMs": 84347
+    },
+    {
+      "step": 29,
+      "text": "。",
+      "sourceStart": 32.48,
+      "sourceEnd": 33.04,
+      "startMs": 84347,
+      "endMs": 84881
+    },
+    {
+      "step": 30,
+      "text": "漏",
+      "sourceStart": 33.04,
+      "sourceEnd": 33.2,
+      "startMs": 84881,
+      "endMs": 85067,
+      "measuredOnsetMs": 33014.0
+    },
+    {
+      "step": 30,
+      "text": "了",
+      "sourceStart": 33.2,
+      "sourceEnd": 33.32,
+      "startMs": 85067,
+      "endMs": 85187
+    },
+    {
+      "step": 30,
+      "text": "个",
+      "sourceStart": 33.32,
+      "sourceEnd": 33.44,
+      "startMs": 85187,
+      "endMs": 85307
+    },
+    {
+      "step": 30,
+      "text": "空",
+      "sourceStart": 33.44,
+      "sourceEnd": 33.68,
+      "startMs": 85307,
+      "endMs": 85547
+    },
+    {
+      "step": 30,
+      "text": "值",
+      "sourceStart": 33.68,
+      "sourceEnd": 33.84,
+      "startMs": 85547,
+      "endMs": 85707
+    },
+    {
+      "step": 30,
+      "text": "检",
+      "sourceStart": 33.84,
+      "sourceEnd": 34.08,
+      "startMs": 85707,
+      "endMs": 85947
+    },
+    {
+      "step": 30,
+      "text": "查",
+      "sourceStart": 34.08,
+      "sourceEnd": 34.32,
+      "startMs": 85947,
+      "endMs": 86187
+    },
+    {
+      "step": 30,
+      "text": "？",
+      "sourceStart": 34.32,
+      "sourceEnd": 34.72,
+      "startMs": 86187,
+      "endMs": 86587
+    },
+    {
+      "step": 30,
+      "text": "高",
+      "sourceStart": 34.72,
+      "sourceEnd": 34.96,
+      "startMs": 86587,
+      "endMs": 86827
+    },
+    {
+      "step": 30,
+      "text": "一",
+      "sourceStart": 34.96,
+      "sourceEnd": 35.12,
+      "startMs": 86827,
+      "endMs": 86987
+    },
+    {
+      "step": 30,
+      "text": "档",
+      "sourceStart": 35.12,
+      "sourceEnd": 35.28,
+      "startMs": 86987,
+      "endMs": 87147
+    },
+    {
+      "step": 30,
+      "text": "就",
+      "sourceStart": 35.28,
+      "sourceEnd": 35.44,
+      "startMs": 87147,
+      "endMs": 87307
+    },
+    {
+      "step": 30,
+      "text": "够",
+      "sourceStart": 35.44,
+      "sourceEnd": 35.6,
+      "startMs": 87307,
+      "endMs": 87467
+    },
+    {
+      "step": 30,
+      "text": "了",
+      "sourceStart": 35.6,
+      "sourceEnd": 35.76,
+      "startMs": 87467,
+      "endMs": 87627
+    },
+    {
+      "step": 30,
+      "text": "。",
+      "sourceStart": 35.76,
+      "sourceEnd": 36.32,
+      "startMs": 87627,
+      "endMs": 88182
+    },
+    {
+      "step": 31,
+      "text": "要",
+      "sourceStart": 36.32,
+      "sourceEnd": 36.48,
+      "startMs": 88182,
+      "endMs": 88347,
+      "measuredOnsetMs": 36315.0
+    },
+    {
+      "step": 31,
+      "text": "查",
+      "sourceStart": 36.48,
+      "sourceEnd": 36.72,
+      "startMs": 88347,
+      "endMs": 88587
+    },
+    {
+      "step": 31,
+      "text": "清",
+      "sourceStart": 36.72,
+      "sourceEnd": 36.88,
+      "startMs": 88587,
+      "endMs": 88747
+    },
+    {
+      "step": 31,
+      "text": "竞",
+      "sourceStart": 36.88,
+      "sourceEnd": 37.12,
+      "startMs": 88747,
+      "endMs": 88987
+    },
+    {
+      "step": 31,
+      "text": "态",
+      "sourceStart": 37.12,
+      "sourceEnd": 37.28,
+      "startMs": 88987,
+      "endMs": 89147
+    },
+    {
+      "step": 31,
+      "text": "条",
+      "sourceStart": 37.28,
+      "sourceEnd": 37.48,
+      "startMs": 89147,
+      "endMs": 89347
+    },
+    {
+      "step": 31,
+      "text": "件",
+      "sourceStart": 37.48,
+      "sourceEnd": 37.68,
+      "startMs": 89347,
+      "endMs": 89547
+    },
+    {
+      "step": 31,
+      "text": "的",
+      "sourceStart": 37.68,
+      "sourceEnd": 37.76,
+      "startMs": 89547,
+      "endMs": 89627
+    },
+    {
+      "step": 31,
+      "text": "成",
+      "sourceStart": 37.76,
+      "sourceEnd": 38,
+      "startMs": 89627,
+      "endMs": 89867
+    },
+    {
+      "step": 31,
+      "text": "因",
+      "sourceStart": 38,
+      "sourceEnd": 38.32,
+      "startMs": 89867,
+      "endMs": 90187
+    },
+    {
+      "step": 31,
+      "text": "，",
+      "sourceStart": 38.32,
+      "sourceEnd": 38.4,
+      "startMs": 90187,
+      "endMs": 90267
+    },
+    {
+      "step": 31,
+      "text": "就",
+      "sourceStart": 38.4,
+      "sourceEnd": 38.48,
+      "startMs": 90267,
+      "endMs": 90347
+    },
+    {
+      "step": 31,
+      "text": "得",
+      "sourceStart": 38.48,
+      "sourceEnd": 38.68,
+      "startMs": 90347,
+      "endMs": 90547
+    },
+    {
+      "step": 31,
+      "text": "多",
+      "sourceStart": 38.68,
+      "sourceEnd": 38.88,
+      "startMs": 90547,
+      "endMs": 90747
+    },
+    {
+      "step": 31,
+      "text": "费",
+      "sourceStart": 38.88,
+      "sourceEnd": 39.04,
+      "startMs": 90747,
+      "endMs": 90907
+    },
+    {
+      "step": 31,
+      "text": "点",
+      "sourceStart": 39.04,
+      "sourceEnd": 39.2,
+      "startMs": 90907,
+      "endMs": 91067
+    },
+    {
+      "step": 31,
+      "text": "心",
+      "sourceStart": 39.2,
+      "sourceEnd": 39.44,
+      "startMs": 91067,
+      "endMs": 91307
+    },
+    {
+      "step": 31,
+      "text": "思",
+      "sourceStart": 39.44,
+      "sourceEnd": 39.68,
+      "startMs": 91307,
+      "endMs": 91547
+    },
+    {
+      "step": 31,
+      "text": "。",
+      "sourceStart": 39.68,
+      "sourceEnd": 40.24,
+      "startMs": 91547,
+      "endMs": 92089
+    },
+    {
+      "step": 32,
+      "text": "要",
+      "sourceStart": 40.24,
+      "sourceEnd": 40.4,
+      "startMs": 92089,
+      "endMs": 92267,
+      "measuredOnsetMs": 40222.0
+    },
+    {
+      "step": 32,
+      "text": "证",
+      "sourceStart": 40.4,
+      "sourceEnd": 40.56,
+      "startMs": 92267,
+      "endMs": 92427
+    },
+    {
+      "step": 32,
+      "text": "明",
+      "sourceStart": 40.56,
+      "sourceEnd": 40.72,
+      "startMs": 92427,
+      "endMs": 92587
+    },
+    {
+      "step": 32,
+      "text": "队",
+      "sourceStart": 40.72,
+      "sourceEnd": 40.88,
+      "startMs": 92587,
+      "endMs": 92747
+    },
+    {
+      "step": 32,
+      "text": "列",
+      "sourceStart": 40.88,
+      "sourceEnd": 41.04,
+      "startMs": 92747,
+      "endMs": 92907
+    },
+    {
+      "step": 32,
+      "text": "是",
+      "sourceStart": 41.04,
+      "sourceEnd": 41.2,
+      "startMs": 92907,
+      "endMs": 93067
+    },
+    {
+      "step": 32,
+      "text": "无",
+      "sourceStart": 41.2,
+      "sourceEnd": 41.44,
+      "startMs": 93067,
+      "endMs": 93307
+    },
+    {
+      "step": 32,
+      "text": "锁",
+      "sourceStart": 41.44,
+      "sourceEnd": 41.68,
+      "startMs": 93307,
+      "endMs": 93547
+    },
+    {
+      "step": 32,
+      "text": "的",
+      "sourceStart": 41.68,
+      "sourceEnd": 41.84,
+      "startMs": 93547,
+      "endMs": 93707
+    },
+    {
+      "step": 32,
+      "text": "？",
+      "sourceStart": 41.84,
+      "sourceEnd": 42.32,
+      "startMs": 93707,
+      "endMs": 94187
+    },
+    {
+      "step": 32,
+      "text": "这",
+      "sourceStart": 42.32,
+      "sourceEnd": 42.64,
+      "startMs": 94187,
+      "endMs": 94507
+    },
+    {
+      "step": 32,
+      "text": "钱",
+      "sourceStart": 42.64,
+      "sourceEnd": 43.04,
+      "startMs": 94507,
+      "endMs": 94907
+    },
+    {
+      "step": 32,
+      "text": "，",
+      "sourceStart": 43.04,
+      "sourceEnd": 43.12,
+      "startMs": 94907,
+      "endMs": 94987
+    },
+    {
+      "step": 32,
+      "text": "我",
+      "sourceStart": 43.12,
+      "sourceEnd": 43.2,
+      "startMs": 94987,
+      "endMs": 95067
+    },
+    {
+      "step": 32,
+      "text": "愿",
+      "sourceStart": 43.2,
+      "sourceEnd": 43.36,
+      "startMs": 95067,
+      "endMs": 95227
+    },
+    {
+      "step": 32,
+      "text": "意",
+      "sourceStart": 43.36,
+      "sourceEnd": 43.52,
+      "startMs": 95227,
+      "endMs": 95387
+    },
+    {
+      "step": 32,
+      "text": "花",
+      "sourceStart": 43.52,
+      "sourceEnd": 43.68,
+      "startMs": 95387,
+      "endMs": 95547
+    },
+    {
+      "step": 32,
+      "text": "在",
+      "sourceStart": 43.68,
+      "sourceEnd": 43.92,
+      "startMs": 95547,
+      "endMs": 95787
+    },
+    {
+      "step": 32,
+      "text": "最",
+      "sourceStart": 43.92,
+      "sourceEnd": 44.08,
+      "startMs": 95787,
+      "endMs": 95947
+    },
+    {
+      "step": 32,
+      "text": "好",
+      "sourceStart": 44.08,
+      "sourceEnd": 44.24,
+      "startMs": 95947,
+      "endMs": 96107
+    },
+    {
+      "step": 32,
+      "text": "的",
+      "sourceStart": 44.24,
+      "sourceEnd": 44.4,
+      "startMs": 96107,
+      "endMs": 96267
+    },
+    {
+      "step": 32,
+      "text": "模",
+      "sourceStart": 44.4,
+      "sourceEnd": 44.6,
+      "startMs": 96267,
+      "endMs": 96467
+    },
+    {
+      "step": 32,
+      "text": "型",
+      "sourceStart": 44.6,
+      "sourceEnd": 44.8,
+      "startMs": 96467,
+      "endMs": 96667
+    },
+    {
+      "step": 32,
+      "text": "上",
+      "sourceStart": 44.8,
+      "sourceEnd": 44.96,
+      "startMs": 96667,
+      "endMs": 96827
+    },
+    {
+      "step": 32,
+      "text": "。",
+      "sourceStart": 44.96,
+      "sourceEnd": 45.6,
+      "startMs": 96827,
+      "endMs": 97440
+    },
+    {
+      "step": 33,
+      "text": "给",
+      "sourceStart": 45.6,
+      "sourceEnd": 45.76,
+      "startMs": 97440,
+      "endMs": 97627,
+      "measuredOnsetMs": 45573.0
+    },
+    {
+      "step": 33,
+      "text": "每",
+      "sourceStart": 45.76,
+      "sourceEnd": 46,
+      "startMs": 97627,
+      "endMs": 97867
+    },
+    {
+      "step": 33,
+      "text": "项",
+      "sourceStart": 46,
+      "sourceEnd": 46.16,
+      "startMs": 97867,
+      "endMs": 98027
+    },
+    {
+      "step": 33,
+      "text": "任",
+      "sourceStart": 46.16,
+      "sourceEnd": 46.4,
+      "startMs": 98027,
+      "endMs": 98267
+    },
+    {
+      "step": 33,
+      "text": "务",
+      "sourceStart": 46.4,
+      "sourceEnd": 46.64,
+      "startMs": 98267,
+      "endMs": 98507
+    },
+    {
+      "step": 33,
+      "text": "配",
+      "sourceStart": 46.64,
+      "sourceEnd": 46.84,
+      "startMs": 98507,
+      "endMs": 98707
+    },
+    {
+      "step": 33,
+      "text": "上",
+      "sourceStart": 46.84,
+      "sourceEnd": 47.04,
+      "startMs": 98707,
+      "endMs": 98907
+    },
+    {
+      "step": 33,
+      "text": "合",
+      "sourceStart": 47.04,
+      "sourceEnd": 47.2,
+      "startMs": 98907,
+      "endMs": 99067
+    },
+    {
+      "step": 33,
+      "text": "适",
+      "sourceStart": 47.2,
+      "sourceEnd": 47.36,
+      "startMs": 99067,
+      "endMs": 99227
+    },
+    {
+      "step": 33,
+      "text": "的",
+      "sourceStart": 47.36,
+      "sourceEnd": 47.52,
+      "startMs": 99227,
+      "endMs": 99387
+    },
+    {
+      "step": 33,
+      "text": "模",
+      "sourceStart": 47.52,
+      "sourceEnd": 47.88,
+      "startMs": 99387,
+      "endMs": 99747
+    },
+    {
+      "step": 33,
+      "text": "型",
+      "sourceStart": 47.88,
+      "sourceEnd": 48.24,
+      "startMs": 99747,
+      "endMs": 100107
+    },
+    {
+      "step": 33,
+      "text": "，",
+      "sourceStart": 48.24,
+      "sourceEnd": 48.32,
+      "startMs": 100107,
+      "endMs": 100161
+    },
+    {
+      "step": 33,
+      "text": "同",
+      "sourceStart": 48.32,
+      "sourceEnd": 48.48,
+      "startMs": 100161,
+      "endMs": 100347,
+      "measuredOnsetMs": 48294.0
+    },
+    {
+      "step": 33,
+      "text": "样",
+      "sourceStart": 48.48,
+      "sourceEnd": 48.64,
+      "startMs": 100347,
+      "endMs": 100507
+    },
+    {
+      "step": 33,
+      "text": "的",
+      "sourceStart": 48.64,
+      "sourceEnd": 48.8,
+      "startMs": 100507,
+      "endMs": 100667
+    },
+    {
+      "step": 33,
+      "text": "工",
+      "sourceStart": 48.8,
+      "sourceEnd": 49.08,
+      "startMs": 100667,
+      "endMs": 100947
+    },
+    {
+      "step": 33,
+      "text": "作",
+      "sourceStart": 49.08,
+      "sourceEnd": 49.36,
+      "startMs": 100947,
+      "endMs": 101227
+    },
+    {
+      "step": 33,
+      "text": "，",
+      "sourceStart": 49.36,
+      "sourceEnd": 49.44,
+      "startMs": 101227,
+      "endMs": 101307
+    },
+    {
+      "step": 33,
+      "text": "只",
+      "sourceStart": 49.44,
+      "sourceEnd": 49.52,
+      "startMs": 101307,
+      "endMs": 101387
+    },
+    {
+      "step": 33,
+      "text": "花",
+      "sourceStart": 49.52,
+      "sourceEnd": 49.68,
+      "startMs": 101387,
+      "endMs": 101547
+    },
+    {
+      "step": 33,
+      "text": "一",
+      "sourceStart": 49.68,
+      "sourceEnd": 49.88,
+      "startMs": 101547,
+      "endMs": 101747
+    },
+    {
+      "step": 33,
+      "text": "小",
+      "sourceStart": 49.88,
+      "sourceEnd": 50.08,
+      "startMs": 101747,
+      "endMs": 101947
+    },
+    {
+      "step": 33,
+      "text": "部",
+      "sourceStart": 50.08,
+      "sourceEnd": 50.28,
+      "startMs": 101947,
+      "endMs": 102147
+    },
+    {
+      "step": 33,
+      "text": "分",
+      "sourceStart": 50.28,
+      "sourceEnd": 50.48,
+      "startMs": 102147,
+      "endMs": 102347
+    },
+    {
+      "step": 33,
+      "text": "钱",
+      "sourceStart": 50.48,
+      "sourceEnd": 50.64,
+      "startMs": 102347,
+      "endMs": 102507
+    },
+    {
+      "step": 33,
+      "text": "就",
+      "sourceStart": 50.64,
+      "sourceEnd": 50.8,
+      "startMs": 102507,
+      "endMs": 102667
+    },
+    {
+      "step": 33,
+      "text": "能",
+      "sourceStart": 50.8,
+      "sourceEnd": 50.96,
+      "startMs": 102667,
+      "endMs": 102827
+    },
+    {
+      "step": 33,
+      "text": "完",
+      "sourceStart": 50.96,
+      "sourceEnd": 51.16,
+      "startMs": 102827,
+      "endMs": 103027
+    },
+    {
+      "step": 33,
+      "text": "成",
+      "sourceStart": 51.16,
+      "sourceEnd": 51.36,
+      "startMs": 103027,
+      "endMs": 103227
+    },
+    {
+      "step": 33,
+      "text": "。",
+      "sourceStart": 51.36,
+      "sourceEnd": 51.68,
+      "startMs": 103227,
+      "endMs": 103467,
+      "clampedToSourceEnd": true
+    }
+  ],
+  "sourceCharacters": [
+    {
+      "text": "好",
+      "start": 0,
+      "end": 0.3
+    },
+    {
+      "text": "像",
+      "start": 0.3,
+      "end": 0.4
+    },
+    {
+      "text": "每",
+      "start": 0.4,
+      "end": 0.6
+    },
+    {
+      "text": "隔",
+      "start": 0.6,
+      "end": 0.8
+    },
+    {
+      "text": "两",
+      "start": 0.8,
+      "end": 1.08
+    },
+    {
+      "text": "周",
+      "start": 1.08,
+      "end": 1.36
+    },
+    {
+      "text": "，",
+      "start": 1.36,
+      "end": 1.44
+    },
+    {
+      "text": "就",
+      "start": 1.44,
+      "end": 1.64
+    },
+    {
+      "text": "有",
+      "start": 1.64,
+      "end": 1.84
+    },
+    {
+      "text": "新",
+      "start": 1.84,
+      "end": 2.04
+    },
+    {
+      "text": "的",
+      "start": 2.04,
+      "end": 2.24
+    },
+    {
+      "text": "顶",
+      "start": 2.24,
+      "end": 2.4
+    },
+    {
+      "text": "尖",
+      "start": 2.4,
+      "end": 2.56
+    },
+    {
+      "text": "模",
+      "start": 2.56,
+      "end": 2.76
+    },
+    {
+      "text": "型",
+      "start": 2.76,
+      "end": 2.96
+    },
+    {
+      "text": "问",
+      "start": 2.96,
+      "end": 3.16
+    },
+    {
+      "text": "世",
+      "start": 3.16,
+      "end": 3.36
+    },
+    {
+      "text": "。",
+      "start": 3.36,
+      "end": 4
+    },
+    {
+      "text": "几",
+      "start": 4,
+      "end": 4.24
+    },
+    {
+      "text": "年",
+      "start": 4.24,
+      "end": 4.48
+    },
+    {
+      "text": "前",
+      "start": 4.48,
+      "end": 4.72
+    },
+    {
+      "text": "想",
+      "start": 4.72,
+      "end": 4.96
+    },
+    {
+      "text": "都",
+      "start": 4.96,
+      "end": 5.12
+    },
+    {
+      "text": "不",
+      "start": 5.12,
+      "end": 5.28
+    },
+    {
+      "text": "敢",
+      "start": 5.28,
+      "end": 5.44
+    },
+    {
+      "text": "想",
+      "start": 5.44,
+      "end": 5.6
+    },
+    {
+      "text": "的",
+      "start": 5.6,
+      "end": 5.68
+    },
+    {
+      "text": "难",
+      "start": 5.68,
+      "end": 6
+    },
+    {
+      "text": "题",
+      "start": 6,
+      "end": 6.32
+    },
+    {
+      "text": "，",
+      "start": 6.32,
+      "end": 6.4
+    },
+    {
+      "text": "它",
+      "start": 6.4,
+      "end": 6.64
+    },
+    {
+      "text": "几",
+      "start": 6.64,
+      "end": 6.8
+    },
+    {
+      "text": "个",
+      "start": 6.8,
+      "end": 6.96
+    },
+    {
+      "text": "小",
+      "start": 6.96,
+      "end": 7.16
+    },
+    {
+      "text": "时",
+      "start": 7.16,
+      "end": 7.36
+    },
+    {
+      "text": "就",
+      "start": 7.36,
+      "end": 7.52
+    },
+    {
+      "text": "能",
+      "start": 7.52,
+      "end": 7.68
+    },
+    {
+      "text": "解",
+      "start": 7.68,
+      "end": 7.88
+    },
+    {
+      "text": "开",
+      "start": 7.88,
+      "end": 8.08
+    },
+    {
+      "text": "。",
+      "start": 8.08,
+      "end": 8.72
+    },
+    {
+      "text": "列",
+      "start": 8.72,
+      "end": 8.88
+    },
+    {
+      "text": "文",
+      "start": 8.88,
+      "end": 9.2
+    },
+    {
+      "text": "件",
+      "start": 9.2,
+      "end": 9.52
+    },
+    {
+      "text": "、",
+      "start": 9.52,
+      "end": 9.6
+    },
+    {
+      "text": "打",
+      "start": 9.6,
+      "end": 9.76
+    },
+    {
+      "text": "印",
+      "start": 9.76,
+      "end": 9.92
+    },
+    {
+      "text": "一",
+      "start": 9.92,
+      "end": 10.16
+    },
+    {
+      "text": "句",
+      "start": 10.16,
+      "end": 10.4
+    },
+    {
+      "text": "“",
+      "start": 10.4,
+      "end": 10.48
+    },
+    {
+      "text": "o",
+      "start": 10.48,
+      "end": 10.58
+    },
+    {
+      "text": "k",
+      "start": 10.58,
+      "end": 10.68
+    },
+    {
+      "text": "a",
+      "start": 10.68,
+      "end": 10.78
+    },
+    {
+      "text": "y",
+      "start": 10.78,
+      "end": 10.88
+    },
+    {
+      "text": "”",
+      "start": 10.88,
+      "end": 11.12
+    },
+    {
+      "text": "，",
+      "start": 11.12,
+      "end": 11.36
+    },
+    {
+      "text": "这",
+      "start": 11.36,
+      "end": 11.56
+    },
+    {
+      "text": "类",
+      "start": 11.56,
+      "end": 11.76
+    },
+    {
+      "text": "简",
+      "start": 11.76,
+      "end": 11.92
+    },
+    {
+      "text": "单",
+      "start": 11.92,
+      "end": 12.08
+    },
+    {
+      "text": "的",
+      "start": 12.08,
+      "end": 12.24
+    },
+    {
+      "text": "工",
+      "start": 12.24,
+      "end": 12.4
+    },
+    {
+      "text": "具",
+      "start": 12.4,
+      "end": 12.56
+    },
+    {
+      "text": "调",
+      "start": 12.56,
+      "end": 12.8
+    },
+    {
+      "text": "用",
+      "start": 12.8,
+      "end": 13.2
+    },
+    {
+      "text": "，",
+      "start": 13.2,
+      "end": 13.32
+    },
+    {
+      "text": "它",
+      "start": 13.32,
+      "end": 13.44
+    },
+    {
+      "text": "很",
+      "start": 13.44,
+      "end": 13.68
+    },
+    {
+      "text": "在",
+      "start": 13.68,
+      "end": 13.92
+    },
+    {
+      "text": "行",
+      "start": 13.92,
+      "end": 14.16
+    },
+    {
+      "text": "，",
+      "start": 14.16,
+      "end": 14.56
+    },
+    {
+      "text": "破",
+      "start": 14.56,
+      "end": 14.8
+    },
+    {
+      "text": "解",
+      "start": 14.8,
+      "end": 15.04
+    },
+    {
+      "text": "千",
+      "start": 15.04,
+      "end": 15.2
+    },
+    {
+      "text": "禧",
+      "start": 15.2,
+      "end": 15.36
+    },
+    {
+      "text": "年",
+      "start": 15.36,
+      "end": 15.52
+    },
+    {
+      "text": "难",
+      "start": 15.52,
+      "end": 15.8
+    },
+    {
+      "text": "题",
+      "start": 15.8,
+      "end": 16.08
+    },
+    {
+      "text": "，",
+      "start": 16.08,
+      "end": 16.16
+    },
+    {
+      "text": "它",
+      "start": 16.16,
+      "end": 16.32
+    },
+    {
+      "text": "也",
+      "start": 16.32,
+      "end": 16.56
+    },
+    {
+      "text": "一",
+      "start": 16.56,
+      "end": 16.72
+    },
+    {
+      "text": "样",
+      "start": 16.72,
+      "end": 16.88
+    },
+    {
+      "text": "拿",
+      "start": 16.88,
+      "end": 17.12
+    },
+    {
+      "text": "手",
+      "start": 17.12,
+      "end": 17.28
+    },
+    {
+      "text": "。",
+      "start": 17.28,
+      "end": 17.92
+    },
+    {
+      "text": "两",
+      "start": 17.92,
+      "end": 18.08
+    },
+    {
+      "text": "件",
+      "start": 18.08,
+      "end": 18.4
+    },
+    {
+      "text": "事",
+      "start": 18.4,
+      "end": 18.72
+    },
+    {
+      "text": "，",
+      "start": 18.72,
+      "end": 18.8
+    },
+    {
+      "text": "价",
+      "start": 18.8,
+      "end": 19.04
+    },
+    {
+      "text": "格",
+      "start": 19.04,
+      "end": 19.28
+    },
+    {
+      "text": "完",
+      "start": 19.28,
+      "end": 19.52
+    },
+    {
+      "text": "全",
+      "start": 19.52,
+      "end": 19.76
+    },
+    {
+      "text": "相",
+      "start": 19.76,
+      "end": 19.96
+    },
+    {
+      "text": "同",
+      "start": 19.96,
+      "end": 20.16
+    },
+    {
+      "text": "。",
+      "start": 20.16,
+      "end": 20.88
+    },
+    {
+      "text": "当",
+      "start": 20.88,
+      "end": 21.16
+    },
+    {
+      "text": "然",
+      "start": 21.16,
+      "end": 21.44
+    },
+    {
+      "text": "，",
+      "start": 21.44,
+      "end": 21.6
+    },
+    {
+      "text": "还",
+      "start": 21.6,
+      "end": 21.68
+    },
+    {
+      "text": "有",
+      "start": 21.68,
+      "end": 21.76
+    },
+    {
+      "text": "别",
+      "start": 21.76,
+      "end": 21.88
+    },
+    {
+      "text": "的",
+      "start": 21.88,
+      "end": 22
+    },
+    {
+      "text": "模",
+      "start": 22,
+      "end": 22.2
+    },
+    {
+      "text": "型",
+      "start": 22.2,
+      "end": 22.4
+    },
+    {
+      "text": "可",
+      "start": 22.4,
+      "end": 22.64
+    },
+    {
+      "text": "选",
+      "start": 22.64,
+      "end": 22.8
+    },
+    {
+      "text": "。",
+      "start": 22.8,
+      "end": 23.44
+    },
+    {
+      "text": "能",
+      "start": 23.44,
+      "end": 23.64
+    },
+    {
+      "text": "力",
+      "start": 23.64,
+      "end": 23.84
+    },
+    {
+      "text": "有",
+      "start": 23.84,
+      "end": 24
+    },
+    {
+      "text": "高",
+      "start": 24,
+      "end": 24.32
+    },
+    {
+      "text": "低",
+      "start": 24.32,
+      "end": 24.64
+    },
+    {
+      "text": "，",
+      "start": 24.64,
+      "end": 24.72
+    },
+    {
+      "text": "价",
+      "start": 24.72,
+      "end": 24.96
+    },
+    {
+      "text": "格",
+      "start": 24.96,
+      "end": 25.2
+    },
+    {
+      "text": "也",
+      "start": 25.2,
+      "end": 25.36
+    },
+    {
+      "text": "有",
+      "start": 25.36,
+      "end": 25.52
+    },
+    {
+      "text": "差",
+      "start": 25.52,
+      "end": 25.72
+    },
+    {
+      "text": "别",
+      "start": 25.72,
+      "end": 25.92
+    },
+    {
+      "text": "。",
+      "start": 25.92,
+      "end": 26.48
+    },
+    {
+      "text": "先",
+      "start": 26.48,
+      "end": 26.72
+    },
+    {
+      "text": "放",
+      "start": 26.72,
+      "end": 26.88
+    },
+    {
+      "text": "下",
+      "start": 26.88,
+      "end": 27.04
+    },
+    {
+      "text": "品",
+      "start": 27.04,
+      "end": 27.32
+    },
+    {
+      "text": "牌",
+      "start": 27.32,
+      "end": 27.6
+    },
+    {
+      "text": "，",
+      "start": 27.6,
+      "end": 27.68
+    },
+    {
+      "text": "按",
+      "start": 27.68,
+      "end": 27.84
+    },
+    {
+      "text": "能",
+      "start": 27.84,
+      "end": 28.08
+    },
+    {
+      "text": "力",
+      "start": 28.08,
+      "end": 28.32
+    },
+    {
+      "text": "分",
+      "start": 28.32,
+      "end": 28.56
+    },
+    {
+      "text": "四",
+      "start": 28.56,
+      "end": 28.72
+    },
+    {
+      "text": "档",
+      "start": 28.72,
+      "end": 28.96
+    },
+    {
+      "text": "就",
+      "start": 28.96,
+      "end": 29.093
+    },
+    {
+      "text": "够",
+      "start": 29.093,
+      "end": 29.227
+    },
+    {
+      "text": "了",
+      "start": 29.227,
+      "end": 29.36
+    },
+    {
+      "text": "。",
+      "start": 29.36,
+      "end": 30
+    },
+    {
+      "text": "给",
+      "start": 30,
+      "end": 30.16
+    },
+    {
+      "text": "文",
+      "start": 30.16,
+      "end": 30.36
+    },
+    {
+      "text": "件",
+      "start": 30.36,
+      "end": 30.56
+    },
+    {
+      "text": "改",
+      "start": 30.56,
+      "end": 30.64
+    },
+    {
+      "text": "个",
+      "start": 30.64,
+      "end": 30.8
+    },
+    {
+      "text": "名",
+      "start": 30.8,
+      "end": 31.04
+    },
+    {
+      "text": "？",
+      "start": 31.04,
+      "end": 31.44
+    },
+    {
+      "text": "最",
+      "start": 31.44,
+      "end": 31.68
+    },
+    {
+      "text": "便",
+      "start": 31.68,
+      "end": 31.84
+    },
+    {
+      "text": "宜",
+      "start": 31.84,
+      "end": 32
+    },
+    {
+      "text": "的",
+      "start": 32,
+      "end": 32.08
+    },
+    {
+      "text": "就",
+      "start": 32.08,
+      "end": 32.28
+    },
+    {
+      "text": "行",
+      "start": 32.28,
+      "end": 32.48
+    },
+    {
+      "text": "。",
+      "start": 32.48,
+      "end": 33.04
+    },
+    {
+      "text": "漏",
+      "start": 33.04,
+      "end": 33.2
+    },
+    {
+      "text": "了",
+      "start": 33.2,
+      "end": 33.32
+    },
+    {
+      "text": "个",
+      "start": 33.32,
+      "end": 33.44
+    },
+    {
+      "text": "空",
+      "start": 33.44,
+      "end": 33.68
+    },
+    {
+      "text": "值",
+      "start": 33.68,
+      "end": 33.84
+    },
+    {
+      "text": "检",
+      "start": 33.84,
+      "end": 34.08
+    },
+    {
+      "text": "查",
+      "start": 34.08,
+      "end": 34.32
+    },
+    {
+      "text": "？",
+      "start": 34.32,
+      "end": 34.72
+    },
+    {
+      "text": "高",
+      "start": 34.72,
+      "end": 34.96
+    },
+    {
+      "text": "一",
+      "start": 34.96,
+      "end": 35.12
+    },
+    {
+      "text": "档",
+      "start": 35.12,
+      "end": 35.28
+    },
+    {
+      "text": "就",
+      "start": 35.28,
+      "end": 35.44
+    },
+    {
+      "text": "够",
+      "start": 35.44,
+      "end": 35.6
+    },
+    {
+      "text": "了",
+      "start": 35.6,
+      "end": 35.76
+    },
+    {
+      "text": "。",
+      "start": 35.76,
+      "end": 36.32
+    },
+    {
+      "text": "要",
+      "start": 36.32,
+      "end": 36.48
+    },
+    {
+      "text": "查",
+      "start": 36.48,
+      "end": 36.72
+    },
+    {
+      "text": "清",
+      "start": 36.72,
+      "end": 36.88
+    },
+    {
+      "text": "竞",
+      "start": 36.88,
+      "end": 37.12
+    },
+    {
+      "text": "态",
+      "start": 37.12,
+      "end": 37.28
+    },
+    {
+      "text": "条",
+      "start": 37.28,
+      "end": 37.48
+    },
+    {
+      "text": "件",
+      "start": 37.48,
+      "end": 37.68
+    },
+    {
+      "text": "的",
+      "start": 37.68,
+      "end": 37.76
+    },
+    {
+      "text": "成",
+      "start": 37.76,
+      "end": 38
+    },
+    {
+      "text": "因",
+      "start": 38,
+      "end": 38.32
+    },
+    {
+      "text": "，",
+      "start": 38.32,
+      "end": 38.4
+    },
+    {
+      "text": "就",
+      "start": 38.4,
+      "end": 38.48
+    },
+    {
+      "text": "得",
+      "start": 38.48,
+      "end": 38.68
+    },
+    {
+      "text": "多",
+      "start": 38.68,
+      "end": 38.88
+    },
+    {
+      "text": "费",
+      "start": 38.88,
+      "end": 39.04
+    },
+    {
+      "text": "点",
+      "start": 39.04,
+      "end": 39.2
+    },
+    {
+      "text": "心",
+      "start": 39.2,
+      "end": 39.44
+    },
+    {
+      "text": "思",
+      "start": 39.44,
+      "end": 39.68
+    },
+    {
+      "text": "。",
+      "start": 39.68,
+      "end": 40.24
+    },
+    {
+      "text": "要",
+      "start": 40.24,
+      "end": 40.4
+    },
+    {
+      "text": "证",
+      "start": 40.4,
+      "end": 40.56
+    },
+    {
+      "text": "明",
+      "start": 40.56,
+      "end": 40.72
+    },
+    {
+      "text": "队",
+      "start": 40.72,
+      "end": 40.88
+    },
+    {
+      "text": "列",
+      "start": 40.88,
+      "end": 41.04
+    },
+    {
+      "text": "是",
+      "start": 41.04,
+      "end": 41.2
+    },
+    {
+      "text": "无",
+      "start": 41.2,
+      "end": 41.44
+    },
+    {
+      "text": "锁",
+      "start": 41.44,
+      "end": 41.68
+    },
+    {
+      "text": "的",
+      "start": 41.68,
+      "end": 41.84
+    },
+    {
+      "text": "？",
+      "start": 41.84,
+      "end": 42.32
+    },
+    {
+      "text": "这",
+      "start": 42.32,
+      "end": 42.64
+    },
+    {
+      "text": "钱",
+      "start": 42.64,
+      "end": 43.04
+    },
+    {
+      "text": "，",
+      "start": 43.04,
+      "end": 43.12
+    },
+    {
+      "text": "我",
+      "start": 43.12,
+      "end": 43.2
+    },
+    {
+      "text": "愿",
+      "start": 43.2,
+      "end": 43.36
+    },
+    {
+      "text": "意",
+      "start": 43.36,
+      "end": 43.52
+    },
+    {
+      "text": "花",
+      "start": 43.52,
+      "end": 43.68
+    },
+    {
+      "text": "在",
+      "start": 43.68,
+      "end": 43.92
+    },
+    {
+      "text": "最",
+      "start": 43.92,
+      "end": 44.08
+    },
+    {
+      "text": "好",
+      "start": 44.08,
+      "end": 44.24
+    },
+    {
+      "text": "的",
+      "start": 44.24,
+      "end": 44.4
+    },
+    {
+      "text": "模",
+      "start": 44.4,
+      "end": 44.6
+    },
+    {
+      "text": "型",
+      "start": 44.6,
+      "end": 44.8
+    },
+    {
+      "text": "上",
+      "start": 44.8,
+      "end": 44.96
+    },
+    {
+      "text": "。",
+      "start": 44.96,
+      "end": 45.6
+    },
+    {
+      "text": "给",
+      "start": 45.6,
+      "end": 45.76
+    },
+    {
+      "text": "每",
+      "start": 45.76,
+      "end": 46
+    },
+    {
+      "text": "项",
+      "start": 46,
+      "end": 46.16
+    },
+    {
+      "text": "任",
+      "start": 46.16,
+      "end": 46.4
+    },
+    {
+      "text": "务",
+      "start": 46.4,
+      "end": 46.64
+    },
+    {
+      "text": "配",
+      "start": 46.64,
+      "end": 46.84
+    },
+    {
+      "text": "上",
+      "start": 46.84,
+      "end": 47.04
+    },
+    {
+      "text": "合",
+      "start": 47.04,
+      "end": 47.2
+    },
+    {
+      "text": "适",
+      "start": 47.2,
+      "end": 47.36
+    },
+    {
+      "text": "的",
+      "start": 47.36,
+      "end": 47.52
+    },
+    {
+      "text": "模",
+      "start": 47.52,
+      "end": 47.88
+    },
+    {
+      "text": "型",
+      "start": 47.88,
+      "end": 48.24
+    },
+    {
+      "text": "，",
+      "start": 48.24,
+      "end": 48.32
+    },
+    {
+      "text": "同",
+      "start": 48.32,
+      "end": 48.48
+    },
+    {
+      "text": "样",
+      "start": 48.48,
+      "end": 48.64
+    },
+    {
+      "text": "的",
+      "start": 48.64,
+      "end": 48.8
+    },
+    {
+      "text": "工",
+      "start": 48.8,
+      "end": 49.08
+    },
+    {
+      "text": "作",
+      "start": 49.08,
+      "end": 49.36
+    },
+    {
+      "text": "，",
+      "start": 49.36,
+      "end": 49.44
+    },
+    {
+      "text": "只",
+      "start": 49.44,
+      "end": 49.52
+    },
+    {
+      "text": "花",
+      "start": 49.52,
+      "end": 49.68
+    },
+    {
+      "text": "一",
+      "start": 49.68,
+      "end": 49.88
+    },
+    {
+      "text": "小",
+      "start": 49.88,
+      "end": 50.08
+    },
+    {
+      "text": "部",
+      "start": 50.08,
+      "end": 50.28
+    },
+    {
+      "text": "分",
+      "start": 50.28,
+      "end": 50.48
+    },
+    {
+      "text": "钱",
+      "start": 50.48,
+      "end": 50.64
+    },
+    {
+      "text": "就",
+      "start": 50.64,
+      "end": 50.8
+    },
+    {
+      "text": "能",
+      "start": 50.8,
+      "end": 50.96
+    },
+    {
+      "text": "完",
+      "start": 50.96,
+      "end": 51.16
+    },
+    {
+      "text": "成",
+      "start": 51.16,
+      "end": 51.36
+    },
+    {
+      "text": "。",
+      "start": 51.36,
+      "end": 51.68
+    }
+  ],
+  "pauseEdits": []
+}

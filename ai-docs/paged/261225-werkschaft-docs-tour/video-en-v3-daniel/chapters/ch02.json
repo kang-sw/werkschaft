@@ -1,0 +1,446 @@
+{
+  "chapter": "1-2",
+  "sourceUnit": "seconds from original Daniel take",
+  "timelineUnit": "milliseconds from video start",
+  "timeScale": 1.0,
+  "words": [
+    {
+      "step": 16,
+      "text": "It’s",
+      "spoken": "It’s",
+      "sourceStart": 0.137,
+      "sourceEnd": 0.2,
+      "startMs": 35947,
+      "endMs": 36100,
+      "measuredOnsetMs": 47
+    },
+    {
+      "step": 16,
+      "text": "lossy,",
+      "spoken": "lossy,",
+      "sourceStart": 0.24,
+      "sourceEnd": 0.6,
+      "startMs": 36140,
+      "endMs": 36500
+    },
+    {
+      "step": 16,
+      "text": "of",
+      "spoken": "of",
+      "sourceStart": 0.64,
+      "sourceEnd": 0.8,
+      "startMs": 36540,
+      "endMs": 36700
+    },
+    {
+      "step": 16,
+      "text": "course.",
+      "spoken": "course.",
+      "sourceStart": 1,
+      "sourceEnd": 1.44,
+      "startMs": 36900,
+      "endMs": 37340
+    },
+    {
+      "step": 17,
+      "text": "Hard-won",
+      "spoken": "Hard-won",
+      "sourceStart": 1.68,
+      "sourceEnd": 2.08,
+      "startMs": 37580,
+      "endMs": 37980
+    },
+    {
+      "step": 17,
+      "text": "lessons,",
+      "spoken": "lessons,",
+      "sourceStart": 2.16,
+      "sourceEnd": 2.8,
+      "startMs": 38060,
+      "endMs": 38700
+    },
+    {
+      "step": 18,
+      "text": "even",
+      "spoken": "even",
+      "sourceStart": 2.92,
+      "sourceEnd": 3.04,
+      "startMs": 38820,
+      "endMs": 38940
+    },
+    {
+      "step": 18,
+      "text": "vital",
+      "spoken": "vital",
+      "sourceStart": 3.2,
+      "sourceEnd": 3.52,
+      "startMs": 39100,
+      "endMs": 39420
+    },
+    {
+      "step": 18,
+      "text": "rules,",
+      "spoken": "rules,",
+      "sourceStart": 3.68,
+      "sourceEnd": 4.133,
+      "startMs": 39580,
+      "endMs": 40033
+    },
+    {
+      "step": 18,
+      "text": "can",
+      "spoken": "can",
+      "sourceStart": 4.187,
+      "sourceEnd": 4.24,
+      "startMs": 40087,
+      "endMs": 40140
+    },
+    {
+      "step": 18,
+      "text": "disappear.",
+      "spoken": "disappear.",
+      "sourceStart": 4.32,
+      "sourceEnd": 4.96,
+      "startMs": 40220,
+      "endMs": 40860
+    },
+    {
+      "step": 19,
+      "text": "So",
+      "spoken": "So",
+      "sourceStart": 5.44,
+      "sourceEnd": 5.6,
+      "startMs": 41340,
+      "endMs": 41500
+    },
+    {
+      "step": 19,
+      "text": "you",
+      "spoken": "you",
+      "sourceStart": 5.84,
+      "sourceEnd": 5.92,
+      "startMs": 41740,
+      "endMs": 41820
+    },
+    {
+      "step": 19,
+      "text": "write",
+      "spoken": "write",
+      "sourceStart": 6.04,
+      "sourceEnd": 6.16,
+      "startMs": 41940,
+      "endMs": 42060
+    },
+    {
+      "step": 19,
+      "text": "down",
+      "spoken": "down",
+      "sourceStart": 6.24,
+      "sourceEnd": 6.4,
+      "startMs": 42140,
+      "endMs": 42300
+    },
+    {
+      "step": 19,
+      "text": "what",
+      "spoken": "what",
+      "sourceStart": 6.48,
+      "sourceEnd": 6.64,
+      "startMs": 42380,
+      "endMs": 42540
+    },
+    {
+      "step": 19,
+      "text": "must",
+      "spoken": "must",
+      "sourceStart": 6.76,
+      "sourceEnd": 6.88,
+      "startMs": 42660,
+      "endMs": 42780
+    },
+    {
+      "step": 19,
+      "text": "not",
+      "spoken": "not",
+      "sourceStart": 7.04,
+      "sourceEnd": 7.2,
+      "startMs": 42940,
+      "endMs": 43100
+    },
+    {
+      "step": 19,
+      "text": "be",
+      "spoken": "be",
+      "sourceStart": 7.28,
+      "sourceEnd": 7.36,
+      "startMs": 43180,
+      "endMs": 43260
+    },
+    {
+      "step": 19,
+      "text": "forgotten.",
+      "spoken": "forgotten.",
+      "sourceStart": 7.44,
+      "sourceEnd": 8.12,
+      "startMs": 43340,
+      "endMs": 44020
+    },
+    {
+      "step": 20,
+      "text": "Right",
+      "spoken": "Right",
+      "sourceStart": 8.32,
+      "sourceEnd": 8.48,
+      "startMs": 44220,
+      "endMs": 44380
+    },
+    {
+      "step": 20,
+      "text": "on",
+      "spoken": "on",
+      "sourceStart": 8.56,
+      "sourceEnd": 8.64,
+      "startMs": 44460,
+      "endMs": 44540
+    },
+    {
+      "step": 20,
+      "text": "disk,",
+      "spoken": "disk,",
+      "sourceStart": 8.8,
+      "sourceEnd": 9.12,
+      "startMs": 44700,
+      "endMs": 45020
+    },
+    {
+      "step": 20,
+      "text": "outside",
+      "spoken": "outside",
+      "sourceStart": 9.2,
+      "sourceEnd": 9.68,
+      "startMs": 45100,
+      "endMs": 45580
+    },
+    {
+      "step": 20,
+      "text": "the",
+      "spoken": "the",
+      "sourceStart": 9.72,
+      "sourceEnd": 9.76,
+      "startMs": 45620,
+      "endMs": 45660
+    },
+    {
+      "step": 20,
+      "text": "chat.",
+      "spoken": "chat.",
+      "sourceStart": 9.84,
+      "sourceEnd": 10.24,
+      "startMs": 45740,
+      "endMs": 46140
+    },
+    {
+      "step": 21,
+      "text": "It",
+      "spoken": "It",
+      "sourceStart": 10.64,
+      "sourceEnd": 10.72,
+      "startMs": 46540,
+      "endMs": 46620
+    },
+    {
+      "step": 21,
+      "text": "reloads",
+      "spoken": "reloads",
+      "sourceStart": 10.8,
+      "sourceEnd": 11.28,
+      "startMs": 46700,
+      "endMs": 47180
+    },
+    {
+      "step": 21,
+      "text": "after",
+      "spoken": "after",
+      "sourceStart": 11.36,
+      "sourceEnd": 11.6,
+      "startMs": 47260,
+      "endMs": 47500
+    },
+    {
+      "step": 21,
+      "text": "every",
+      "spoken": "every",
+      "sourceStart": 11.76,
+      "sourceEnd": 12,
+      "startMs": 47660,
+      "endMs": 47900
+    },
+    {
+      "step": 21,
+      "text": "compaction.",
+      "spoken": "compaction.",
+      "sourceStart": 12.12,
+      "sourceEnd": 12.96,
+      "startMs": 48020,
+      "endMs": 48780
+    }
+  ],
+  "sourceWords": [
+    {
+      "text": "It’s",
+      "start": 0.137,
+      "end": 0.2
+    },
+    {
+      "text": "lossy,",
+      "start": 0.24,
+      "end": 0.6
+    },
+    {
+      "text": "of",
+      "start": 0.64,
+      "end": 0.8
+    },
+    {
+      "text": "course.",
+      "start": 1,
+      "end": 1.44
+    },
+    {
+      "text": "Hard-won",
+      "start": 1.68,
+      "end": 2.08
+    },
+    {
+      "text": "lessons,",
+      "start": 2.16,
+      "end": 2.8
+    },
+    {
+      "text": "even",
+      "start": 2.92,
+      "end": 3.04
+    },
+    {
+      "text": "vital",
+      "start": 3.2,
+      "end": 3.52
+    },
+    {
+      "text": "rules,",
+      "start": 3.68,
+      "end": 4.133
+    },
+    {
+      "text": "can",
+      "start": 4.187,
+      "end": 4.24
+    },
+    {
+      "text": "disappear.",
+      "start": 4.32,
+      "end": 4.96
+    },
+    {
+      "text": "So",
+      "start": 5.44,
+      "end": 5.6
+    },
+    {
+      "text": "you",
+      "start": 5.84,
+      "end": 5.92
+    },
+    {
+      "text": "write",
+      "start": 6.04,
+      "end": 6.16
+    },
+    {
+      "text": "down",
+      "start": 6.24,
+      "end": 6.4
+    },
+    {
+      "text": "what",
+      "start": 6.48,
+      "end": 6.64
+    },
+    {
+      "text": "must",
+      "start": 6.76,
+      "end": 6.88
+    },
+    {
+      "text": "not",
+      "start": 7.04,
+      "end": 7.2
+    },
+    {
+      "text": "be",
+      "start": 7.28,
+      "end": 7.36
+    },
+    {
+      "text": "forgotten.",
+      "start": 7.44,
+      "end": 8.12
+    },
+    {
+      "text": "Right",
+      "start": 8.32,
+      "end": 8.48
+    },
+    {
+      "text": "on",
+      "start": 8.56,
+      "end": 8.64
+    },
+    {
+      "text": "disk,",
+      "start": 8.8,
+      "end": 9.12
+    },
+    {
+      "text": "outside",
+      "start": 9.2,
+      "end": 9.68
+    },
+    {
+      "text": "the",
+      "start": 9.72,
+      "end": 9.76
+    },
+    {
+      "text": "chat.",
+      "start": 9.84,
+      "end": 10.24
+    },
+    {
+      "text": "It",
+      "start": 10.64,
+      "end": 10.72
+    },
+    {
+      "text": "reloads",
+      "start": 10.8,
+      "end": 11.28
+    },
+    {
+      "text": "after",
+      "start": 11.36,
+      "end": 11.6
+    },
+    {
+      "text": "every",
+      "start": 11.76,
+      "end": 12
+    },
+    {
+      "text": "compaction.",
+      "start": 12.12,
+      "end": 12.96
+    }
+  ],
+  "pauseEdits": []
+}
