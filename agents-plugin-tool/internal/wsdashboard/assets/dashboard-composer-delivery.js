@@ -168,13 +168,19 @@
     var s = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
     return formatUcmdPreview(s);
   }
+  function outboxActionText(m) {
+    return (m.back.stagedActions || []).map(function (a) {
+      return (a.on ? wsT("js.wb.stamp.on") : wsT("js.wb.stamp.off")) + " · " + (a.title || a.topic);
+    }).join(" · ");
+  }
   // outboxRow is an unanswered send's place in the composer: its text on
-  // one line, or its image markers when it has no text, and its cancel.
+  // one line, or its image markers or staged actions when it has no text, and
+  // its cancel.
   function outboxRow(m) {
     var el = doc.createElement("div"), spin = animationSpinBlocks(), text = doc.createElement("span"), cancel = heldAct("cancel", "");
     el.className = "d-outbox-row";
     text.className = "d-outbox-text";
-    text.textContent = outboxText(m) || outboxAttachmentSummary(m);
+    text.textContent = outboxText(m) || outboxAttachmentSummary(m) || outboxActionText(m);
     el.appendChild(spin);
     el.appendChild(text);
     if (cancel) {
@@ -281,7 +287,7 @@
       text.className = "d-outbox-text";
       text.textContent = outboxText(m) || outboxAttachmentSummary(m) ||
         (m.back.chips || []).map(function (c) { return c.note || c.answer || c.id; }).join(" · ") ||
-        (m.back.topics || []).map(function (n) { return n.note || n.topic; }).join(" · ");
+        (m.back.topics || []).map(function (n) { return n.note || n.topic; }).join(" · ") || outboxActionText(m);
       row.append(title, text);
       function action(label, click) {
         var button = doc.createElement("button");

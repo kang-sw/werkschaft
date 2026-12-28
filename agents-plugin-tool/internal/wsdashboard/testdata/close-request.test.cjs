@@ -37,7 +37,7 @@ class El {
 }
 const ctext = new El('textarea'), cchips = new El(), board = new El(), pins = new El();
 const doc = { activeElement: null, querySelector: () => null, createElement: t => new El(t), createTextNode: s => { const n = new El(); n.textContent = s; return n; }, getElementById: id => id === 'ctext' ? ctext : null, addEventListener: (_, f) => { context.click = f; } };
-const context = vm.createContext({ auditUI: null, cancelComposerFlush() {}, pumpComposerFlush() {}, cexecSend: () => false, console, doc, document: doc, ctext, cchips, board, pins, galEl: pins, cvPages: null, topics: {}, maxed: null, window: {}, closeRequests: [], bmentions: [], bselections: [], mpend: null, cimgs: null, wpicks: [], wconsoles: [], voiceInput: false, restoring: false, draftStore: null, draftDetached: false, cmdSel: null, imgs: [], boardOwn: {}, posted: [], warns: [], draftSaves: 0 });
+const context = vm.createContext({ auditUI: null, cancelComposerFlush() {}, pumpComposerFlush() {}, cexecSend: () => false, console, doc, document: doc, ctext, cchips, board, pins, galEl: pins, cvPages: null, topics: {}, maxed: null, window: {}, closeRequests: [], stagedActions: [], TextEncoder, bmentions: [], bselections: [], mpend: null, cimgs: null, wpicks: [], wconsoles: [], voiceInput: false, restoring: false, draftStore: null, draftDetached: false, cmdSel: null, imgs: [], boardOwn: {}, posted: [], warns: [], draftSaves: 0 });
 const noop = () => {};
 Object.assign(context, {
   // Close-request fixtures isolate sends from the Computer Use picker.
@@ -68,7 +68,7 @@ vm.runInContext(decorateState[0], context);
 vm.runInContext(decorateBudget[0], context);
 vm.runInContext(fn(cards, 'cancelDecorateQueue'), context);
 vm.runInContext(fn(cards, 'decorateTopicNode'), context);
-vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'filtered', 'decorate'].map(n => fn(cards, n)).join('\n') + ['animationSpinBlocks', 'validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'returnedCaptureSlots', 'returnedWindowCaptureSlots', 'restoreWindowCaptureHeld', 'sendMessageNow', 'sendMessage', 'inlineRows', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
+vm.runInContext(docked[0] + ['mk', 'licon', 'ibtn', 'filtered', 'decorate'].map(n => fn(cards, n)).join('\n') + ['animationSpinBlocks', 'stampTopicTitle', 'validStagedActions', 'returnedStagedActions', 'composerHasDraft', 'cexecAttached', 'preRouterHasItems', 'preRouterBodyIsNonRouter', 'validCloseRequests', 'focusCloseRequest', 'addCloseRequest', 'removeCloseRequest', 'renderChips', 'renderSelectionChips', 'composerWindowSendError', 'hasWindowCapture', 'windowCaptureProtectionReady', 'boundedCapture', 'captureBlock', 'captureSingleLine', 'captureSegment', 'returnedCaptureSlots', 'returnedWindowCaptureSlots', 'restoreWindowCaptureHeld', 'sendMessageNow', 'sendMessage', 'inlineRows', 'restoreHeld', 'restoreHeldNow'].map(n => fn(dash, n)).join('\n') + outbox[0], context);
 context.persistOutbox = done => done(true);
 // Only the production delegated click block: the rest owns unrelated menus.
 vm.runInContext(dash.slice(dash.indexOf('  doc.addEventListener("click", function (e) {', dash.indexOf('// --- clicks:')), dash.indexOf('  // --- link actions:')), context);
@@ -125,6 +125,84 @@ context.addCloseRequest('draft'); context.closeRequests[0].reason = 'mine';
 context.restoreHeld([{ sentAt: 2, closeRequests: [{ topic: 'held', reason: 'newest' }, { topic: 'draft', reason: 'old' }] }, { sentAt: 1, closeRequests: [{ topic: 'held', reason: 'older' }] }]);
 assert.deepEqual(JSON.parse(JSON.stringify(context.closeRequests)), [{ topic: 'held', reason: 'newest', voiceInput: false }, { topic: 'draft', reason: 'mine' }]);
 assert.deepEqual(JSON.parse(JSON.stringify(context.validCloseRequests([null, { topic: 'bad\n', reason: '' }, { topic: 'x' }]))), []);
+// Staged topic actions: one lifecycle from the composer through a send and back.
+{
+  const plain = v => JSON.parse(JSON.stringify(v));
+  const act = (topic, on, title = topic) => ({ kind: 'topic_rubber_stamp', topic, on, title });
+  const decisions = () => Array.from(context.stagedActions, a => [a.topic, a.on, a.title]);
+  const replaced = () => context.warns.filter(w => w === 'js.send.fail:board-replaced').length;
+  const holds = dash.match(/\n  function holdsDraft\(\) \{[^\n]+\}\n/);
+  assert.ok(holds, 'holdsDraft');
+  vm.runInContext(holds[0], context);
+  const titles = { 'topic:live': 'Live title' };
+  Object.assign(context, {
+    wbTopicTarget: t => 'topic:' + t, boardAnswers: () => 0, outboxUnsent: () => false,
+    $: id => titles[id] ? { querySelector: () => ({ textContent: titles[id] }) } : null
+  });
+  context.closeRequests = []; context.warns.length = 0; ctext.value = '';
+  const gates = () => [context.composerHasDraft(), context.cexecAttached(), context.holdsDraft()];
+  assert.deepEqual(gates(), [false, false, false], 'control: an empty composer holds nothing');
+  context.sendMessage();
+  assert.equal(context.warns.at(-1), 'js.send.empty');
+
+  // An action alone is a sendable message. An empty board token still names a board.
+  for (const token of ['', '2026-12-28T00:00:00Z']) {
+    context.boardIncarnation = token;
+    context.stagedActions = [act('a', true, 'Local title'), act('b', false)];
+    assert.deepEqual(gates(), [true, true, true]);
+    context.sendMessage();
+    const body = plain(context.posted.at(-1).body);
+    assert.deepEqual(body.stagedActions, [{ kind: 'topic_rubber_stamp', topic: 'a', on: true }, { kind: 'topic_rubber_stamp', topic: 'b', on: false }], 'the title stays on the page');
+    assert.equal(body.boardIncarnation, token);
+    assert.equal(body.text, '');
+    assert.deepEqual(gates(), [false, false, false], 'a send takes its actions at once');
+    context.done(false, 'offline');
+    assert.deepEqual(decisions(), [['a', true, 'Local title'], ['b', false, 'b']], 'a failed send gives its actions back');
+    // A decision made while the send is unanswered is newer than the returned one.
+    context.sendMessage();
+    context.stagedActions = [act('b', true)];
+    context.done(false, 'offline');
+    assert.deepEqual(decisions(), [['a', true, 'Local title'], ['b', true, 'b']]);
+    context.sendMessage(); context.done(true, {});
+    assert.deepEqual(decisions(), []);
+  }
+  context.addCloseRequest('no action'); context.sendMessage();
+  assert.equal('stagedActions' in context.posted.at(-1).body, false, 'an ordinary send names no actions');
+  context.done(true, {});
+  assert.equal(context.preRouterBodyIsNonRouter({ text: 'ok', stagedActions: [act('a', true)] }), true);
+  assert.equal(context.preRouterBodyIsNonRouter({ text: 'ok', stagedActions: [] }), false);
+
+  // A failed send whose board was replaced meanwhile cannot reattach.
+  context.boardIncarnation = '';
+  context.stagedActions = [act('a', true)];
+  context.sendMessage();
+  context.boardIncarnation = 'other';
+  let seen = replaced();
+  context.done(false, 'offline');
+  assert.deepEqual(decisions(), []);
+  assert.equal(replaced(), seen + 1, 'the dropped decision is reported');
+
+  // The daemon's cancel answer names the board per action and no title.
+  const held = (topic, on, incarnation) => ({ kind: 'topic_rubber_stamp', topic, on, incarnation });
+  context.boardIncarnation = 'now';
+  context.stagedActions = [act('mine', true)];
+  context.restoreHeld([{ sentAt: 2, stagedActions: [held('live', false, 'now'), held('mine', false, 'now')] },
+    { sentAt: 1, stagedActions: [held('live', true, 'now')] }]);
+  assert.deepEqual(decisions(), [['live', false, 'Live title'], ['mine', true, 'mine']], 'newest send wins, the draft wins over it');
+  context.stagedActions = [];
+  seen = replaced();
+  context.restoreHeld([{ stagedActions: [held('live', true, 'old')] }]);
+  context.restoreHeld([{ stagedActions: [held('live', true)] }]);
+  assert.deepEqual(decisions(), [], 'a missing token is the empty board token, not this one');
+  assert.equal(replaced(), seen + 2);
+  context.boardIncarnation = '';
+  context.restoreHeld([{ stagedActions: [held('live', true)] }]);
+  assert.deepEqual(decisions(), [['live', true, 'Live title']]);
+  const kept = context.stagedActions;
+  context.restoreHeld([{ text: 'no actions' }]);
+  assert.equal(context.stagedActions, kept, 'an unrelated restore leaves the staged list alone');
+  context.stagedActions = []; ctext.value = '';
+}
 const css = readAssetSource('wsdashboard', 'dashboard.css');
 assert.doesNotMatch(css, /\.t-close-request/);
-console.log('close requests: no topic header action; retained legacy composer restore and send passed');
+console.log('close requests: no topic header action; retained legacy composer restore and send; staged topic actions passed');
