@@ -206,14 +206,13 @@ type usageLine struct {
 // serial reader through an optional parse worker to the in-order merger.
 type usageItem struct {
 	seq int
-	idx int // index in the sorted listing
 	rel string
 
 	// final marks the end of the listing; capHit and budgetHit say why it
 	// ended early.
 	final, capHit, budgetHit bool
 	// skipped, oversize and textOnly are the reader's running tallies when
-	// the item was emitted, covering every code path up to idx.
+	// the item was emitted, covering every code path read so far.
 	skipped, oversize, textOnly int
 
 	status  string // grammar status that left the file to text search
@@ -243,8 +242,8 @@ type usageRun struct {
 	loader    *grammarLoader
 	langs     map[string]*langState
 	ts        *textScan
-	paths     []string
-	textPaths []string   // the paths without a classifiable grammar, for countTextOnly
+	paths     []string   // the sorted listing; produce overwrites its visited prefix
+	textPaths []string   // that prefix: paths without a classifiable grammar, for countTextOnly
 	cur       *usageItem // set by visit for a matching file
 
 	// Merged state, in path order.
@@ -487,7 +486,8 @@ func (u *usageRun) pipeline() error {
 // never called concurrently) and emits one item per candidate, then a final
 // item. It leaves the paths without a grammar to countTextOnly untouched: the
 // reader runs ahead of the merger, so here it could open many of them after
-// the page filled.
+// the page filled. Those paths are compacted, in order, into the already
+// visited prefix of u.paths; produce owns both slices until pipeline joins it.
 func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}) error {
 	seq := 0
 	emit := func(it *usageItem, ch chan<- *usageItem) error {
@@ -501,11 +501,15 @@ func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}
 		it.skipped, it.oversize, it.textOnly = u.ts.skipped, u.ts.oversize, u.ts.unreadCount
 		return send(u.ctx, ch, it)
 	}
-	final := &usageItem{final: true, idx: len(u.paths)}
+	final := &usageItem{final: true}
 	candidates := 0
-	for i, rel := range u.paths {
+	u.textPaths = u.paths[:0] // never outgrows the entries already visited
+	for _, rel := range u.paths {
 		name := usageGrammar(rel)
 		if name == "" {
+			if u.ctx.Err() != nil {
+				return context.Cause(u.ctx) // no file() call checks it here
+			}
 			u.textPaths = append(u.textPaths, rel)
 			continue
 		}
@@ -527,7 +531,6 @@ func (u *usageRun) produce(jobs, results chan<- *usageItem, window chan struct{}
 			final.capHit = true
 			break
 		}
-		it.idx = i
 		if st := u.language(name); st.lang == nil {
 			it.status, it.grammar = st.status, name
 		} else {

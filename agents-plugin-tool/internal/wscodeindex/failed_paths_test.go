@@ -279,7 +279,7 @@ func usageFailing(h *managerHarness, paths ...string) UsageResult {
 		paths: paths, threshold: 1, pending: map[string]map[string]int{},
 	}
 	for i, p := range paths {
-		u.merge(&usageItem{seq: i, idx: i, rel: p, failed: true})
+		u.merge(&usageItem{seq: i, rel: p, failed: true})
 	}
 	return u.result()
 }
@@ -566,4 +566,36 @@ func TestTruncatedPathsInResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertStrings(t, "dropped definition", textHits(rows), "sub/cut.go:5:func NeedleDropped() {}")
+}
+
+// producing is a usageRun over paths under an empty root, ready for produce.
+func producing(t *testing.T, ctx context.Context, paths ...string) *usageRun {
+	return &usageRun{
+		ctx: ctx, paths: paths,
+		ts: &textScan{ctx: ctx, root: t.TempDir(), dirs: map[string]bool{}},
+	}
+}
+
+func TestSearchUsageDeferredPathsKeepOrder(t *testing.T) {
+	// gone.go is read, and found missing, between the deferred paths.
+	u := producing(t, context.Background(), "a.md", "gone.go", "b.txt", "c.md")
+	results := make(chan *usageItem, 1)
+	if err := u.produce(nil, results, make(chan struct{}, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if final := <-results; !final.final {
+		t.Fatalf("not the final item: %+v", final)
+	}
+	assertStrings(t, "deferred", u.textPaths, "a.md", "b.txt", "c.md")
+}
+
+func TestSearchUsageCancelInDeferredPaths(t *testing.T) {
+	cause := errors.New("canceled by the test")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(cause)
+	u := producing(t, ctx, "a.md", "b.md")
+	err := u.produce(nil, make(chan *usageItem, 1), make(chan struct{}, 1))
+	if !errors.Is(err, cause) || len(u.textPaths) != 0 {
+		t.Fatalf("err %v, deferred %v", err, u.textPaths)
+	}
 }
