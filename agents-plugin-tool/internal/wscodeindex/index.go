@@ -179,6 +179,17 @@ type Query struct {
 	SkipIndexed bool
 	// failed is SkipIndexed's exception set, shared read-only.
 	failed failedPaths
+	// truncated scopes the pager's bounded matched-line tracking.
+	truncated failedPaths
+	// textExcluded is an immutable, per-query AST/usage line set. SearchText
+	// applies it before counting or paging; other searches ignore it.
+	textExcluded map[rowLine]struct{}
+}
+
+// rowLine identifies one source line before text-tier counting and paging.
+type rowLine struct {
+	path string
+	line int
 }
 
 // failedPaths is the exception set for a narrowed text scan. Once a snapshot
@@ -229,6 +240,9 @@ type Result struct {
 	// Overflow is worktree-wide. Keep these separate from failed so they
 	// cannot mask an incomplete set of parse failures.
 	truncated failedPaths
+	// matchedLines holds at most RowCap matched AST/usage source lines from
+	// truncated files, including matches outside this result page.
+	matchedLines map[rowLine]struct{}
 	// RefreshPending reports that Options.RefreshWait expired while a refresh
 	// goes on in the background: Status is partial, Notes has
 	// RefreshPartialNote, and there are no rows.
