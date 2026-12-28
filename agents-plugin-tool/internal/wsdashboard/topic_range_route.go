@@ -14,9 +14,24 @@ import (
 // Limit caps renderable entries per page. Hidden raw rows are scanned within
 // the bounded per-request rangeScanBudget; first_seq, last_seq and remaining
 // still describe raw stored rows over the scanned span.
+//
+// Stubs opts in to fold stubs: a fold run then counts as one entry toward
+// Limit and arrives without its members. A positive FoldFirst instead asks for
+// the members of the stub FoldFirst..FoldLast; the source answers false when
+// the pair does not name one bounded fold run of the topic.
 type TopicRangeQuery struct {
-	Before        bool
-	Cursor, Limit int
+	Before              bool
+	Cursor, Limit       int
+	Stubs               bool
+	FoldFirst, FoldLast int
+}
+
+// TopicRangeFold marks an expansion answer with the bounds it holds. A client
+// mounts members only when both match its request, because an older server
+// ignores the fold parameters and answers with an ordinary page.
+type TopicRangeFold struct {
+	First string `json:"first"`
+	Last  string `json:"last"`
 }
 
 // TopicRange is an unthemed chronological row fragment. Remaining counts RAW
@@ -35,6 +50,8 @@ type TopicRange struct {
 	Remaining   int           `json:"remaining"`
 	Incarnation string        `json:"incarnation"`
 	Revision    int           `json:"revision"`
+	// Fold is present only on an expansion answer.
+	Fold *TopicRangeFold `json:"fold,omitempty"`
 }
 
 // TopicRangeSource is optional and independent of TopicHistorySource, so
@@ -50,7 +67,9 @@ func (d *Daemon) handleTopicRange(w http.ResponseWriter, r *http.Request, replyI
 	before, hasBefore := q["before"]
 	after, hasAfter := q["after"]
 	limits, hasLimit := q["limit"]
-	if !hasBefore && !hasAfter && !hasLimit {
+	stubs, hasStubs := q["stubs"]
+	hasFold := q.Has("fold") || q.Has("through")
+	if !hasBefore && !hasAfter && !hasLimit && !hasStubs && !hasFold {
 		return false
 	}
 	bad := func() bool { http.Error(w, "invalid topic range", http.StatusBadRequest); return true }
@@ -80,6 +99,18 @@ func (d *Daemon) handleTopicRange(w http.ResponseWriter, r *http.Request, replyI
 		}
 		limit = wswhiteboard.ClampDisplayLimit(limit)
 	}
+	query := TopicRangeQuery{Before: hasBefore, Cursor: cursor, Limit: limit, Stubs: hasStubs}
+	if hasStubs && (hasFold || len(stubs) != 1 || stubs[0] != "1") {
+		return bad()
+	}
+	if hasFold {
+		var valid bool
+		query.FoldFirst, query.FoldLast, valid = foldBounds(q["fold"], q["through"])
+		if !valid || !hasBefore || before[0] != strconv.Itoa(query.FoldLast+1) ||
+			!hasLimit || limits[0] != strconv.Itoa(wswhiteboard.RangeLimitMax) {
+			return bad()
+		}
+	}
 	src, ok := d.source.(TopicRangeSource)
 	var session Session
 	if ok && d.index != nil && ValidReplyID(replyID) {
@@ -90,16 +121,30 @@ func (d *Daemon) handleTopicRange(w http.ResponseWriter, r *http.Request, replyI
 	var out TopicRange
 	if ok {
 		lang, _ := requestLang(r)
-		out, ok = src.ReadTopicRange(session.Registration, lang, names[0], TopicRangeQuery{Before: hasBefore, Cursor: cursor, Limit: limit})
+		out, ok = src.ReadTopicRange(session.Registration, lang, names[0], query)
 	}
 	if !ok {
-		http.Error(w, "unknown session", http.StatusNotFound)
+		reason := "unknown session"
+		if hasFold {
+			reason = "unknown topic fold"
+		}
+		http.Error(w, reason, http.StatusNotFound)
 		return true
 	}
 	out.RowsHTML = wswhiteboard.ThemeFrames(out.RowsHTML, requestTheme(r))
 	raw, _ := json.Marshal(out)
 	serveRevalidatedJSON(w, r, raw)
 	return true
+}
+
+// foldBounds parses one expansion pair of eN entry IDs.
+func foldBounds(fold, through []string) (first, last int, ok bool) {
+	if len(fold) != 1 || len(through) != 1 || !topicEntryID.MatchString(fold[0]) || !topicEntryID.MatchString(through[0]) {
+		return 0, 0, false
+	}
+	first, errFirst := strconv.Atoi(fold[0][1:])
+	last, errLast := strconv.Atoi(through[0][1:])
+	return first, last, errFirst == nil && errLast == nil && first <= last
 }
 
 func (s agentSessions) ReadTopicRange(reg Registration, lang, name string, query TopicRangeQuery) (TopicRange, bool) {

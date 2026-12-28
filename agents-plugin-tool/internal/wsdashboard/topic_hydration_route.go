@@ -24,7 +24,8 @@ func (d *Daemon) handleTopicHydration(w http.ResponseWriter, r *http.Request, re
 	}
 	bad := func() bool { http.Error(w, "invalid topic hydration", http.StatusBadRequest); return true }
 	names := q["name"]
-	if tail && entry || len(names) == 0 || q.Has("target") || q.Has("before") || q.Has("after") || q.Has("limit") {
+	if tail && entry || len(names) == 0 || q.Has("target") || q.Has("before") || q.Has("after") || q.Has("limit") ||
+		q.Has("stubs") || q.Has("fold") || q.Has("through") {
 		return bad()
 	}
 	for _, name := range names {

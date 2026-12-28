@@ -228,7 +228,14 @@ func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot,
 	found := src.store.boards.peekHeld(record.Root, sessionKey, func(b *wswhiteboard.BoardDB) {
 		switch q.Mode {
 		case "range":
-			rows, record.boardRevision, record.boardHeld, err = b.TopicRange(names[0], q.Range.Cursor, q.Range.Limit, q.Range.Before)
+			switch {
+			case q.Range.FoldFirst > 0:
+				rows, record.boardRevision, record.boardHeld, err = b.TopicFoldRange(names[0], q.Range.FoldFirst, q.Range.FoldLast)
+			case q.Range.Stubs:
+				rows, record.boardRevision, record.boardHeld, err = b.TopicRangeStubs(names[0], q.Range.Cursor, q.Range.Limit, q.Range.Before)
+			default:
+				rows, record.boardRevision, record.boardHeld, err = b.TopicRange(names[0], q.Range.Cursor, q.Range.Limit, q.Range.Before)
+			}
 		case "entry":
 			rows, record.boardRevision, record.boardHeld, err = b.TopicEntryBody(names[0], q.Entry)
 		default:
@@ -297,7 +304,11 @@ func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot,
 		var value any
 		if q.Mode == "range" {
 			html, err = wswhiteboard.RenderRangeRowsFor(snap, rows, in, lang)
-			value = wsdashboard.TopicRange{Topic: names[0], RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}
+			answer := wsdashboard.TopicRange{Topic: names[0], RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}
+			if q.Range.FoldFirst > 0 {
+				answer.Fold = &wsdashboard.TopicRangeFold{First: fmt.Sprintf("e%d", q.Range.FoldFirst), Last: fmt.Sprintf("e%d", q.Range.FoldLast)}
+			}
+			value = answer
 		} else {
 			html, err = wswhiteboard.RenderEntryBodyFor(snap, rows, in, lang)
 			value = wsdashboard.TopicEntry{Topic: names[0], Entry: q.Entry, BodyHTML: html, Incarnation: meta.LoadedAt, Revision: meta.Seq}
