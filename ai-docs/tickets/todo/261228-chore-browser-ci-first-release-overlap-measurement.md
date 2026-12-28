@@ -19,11 +19,37 @@ ticket; this task measures the actual release cycle.
   and recording the result below. There are no open design decisions.
 - The interim browser matrix cap is `strategy.max-parallel: 2`
   (`8ffe035893af`, conservative provisional pending v0.57.1 stabilization and
-  final measured calibration; standalone run `52207779806` baseline `33m59s`
-  with `long_tests=true`, no browser, is red, so the `<= 30m` final overlap
-  assessment waits for stabilization and is not proof of browser contention).
-  Phase 3 records its final calibration and run IDs before this prerequisite
-  closes.
+  real 2-way release overlap calibration deferred per `(9925)`/`(9929)`).
+  Pre-landing reference evidence (no controlled 2-way release calibration yet):
+  - Standalone regular run `52207779806` (`0692c38cd9119bfb8658e1efa697211722b71833`,
+    `long_tests=true`, no browser): overall RED `33m59s` (`2039s`), both long
+    jobs PASS (`total=0 short=0 playwright=0 other=0`), Ubuntu `internal/wsrsrc`
+    `30` unique top-level `TestCI*` PASS `0` FAIL `0` SKIP.
+  - Interim browser run `52213081960` (`b5292ebe6899564c9548183b9109e0e78955ad62`,
+    cap `2`): `20/20` green on attempt 2 after retry (`04:52:45Z`–`05:12:54Z`).
+  - Final overlapping runs on `bd9ecd9b5f8614c7fdb69708fa12b55c6e205a0a`
+    (zero new hosted rerun per lead, Home Main Option A; PR #13 closed
+    `2026-12-28T08:18:41Z`, temp remote branch deleted verified; full evidence:
+    `/tmp/phase3-gha-evidence/final-browser-report.md` and
+    `/tmp/phase3-gha-evidence/final-regular-report.md`):
+    - Regular run `52236719524` (tested merge `88ac46cd0bd106dcc4148d0dc3456a105cd2a641`):
+      FAIL `43m02s` (`2582s` to verdict, `long` jobs skipped, Ubuntu
+      `internal/wsrsrc` `31` `TestCI*` PASS `0` SKIP) under 3-way overlap with
+      release `52238584451` (`60208b08d968863574000ebf7119045f79cc5710`,
+      `06:20:34Z`–`07:09:52Z`, `2958s` browser overlap) and browser
+      `52236719526`. Neither a `<= 30m` timing pass nor zero Windows deadlines;
+      cannot isolate browser vs release contention.
+    - Browser run `52236719526` (`06:06:30Z`–`08:09:55Z`, `7405s` / `2h03m25s`,
+      cap `2`): `16/20` pass, `4` fail (`legs 3, 5, 6, 10`; all 20 skip
+      summaries valid, `partial=false`, missing `0`, `playwright=0`; active 69
+      allow-list observations: `12 PASS`, `57 excused red`, `0 skipped` — not
+      all green). Leg 3 `TestHiddenFrameHoldsItsUpdatesUntilShown` fixed
+      upstream on `develop` by `0e7e45eaac979c050f324759783a46415eae2241`;
+      remaining 3 authorized allowances (`TestSceneryPortalBrowser` leg 5
+      `240.46s` SwiftShader kill after `3abe5e78e0`, `TestBgExecMonitorBrowser`
+      leg 6 `6.29s` `strictEqual` empty transient,
+      `TestSessionUsageModalBrowser` leg 10 `150.07s` kill) added at
+      `9f3fbaa9b4d996da128d88adad469f68c69c335e` (`69 -> 72`).
 - The 30-minute cycle includes targeted preflight, push and the regular
   `ws-mcp CI verdict`. Browser completion is independent and adds no release
   gate. This task does not hold the prerequisite ticket open.

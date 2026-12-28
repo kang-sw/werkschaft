@@ -463,8 +463,29 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
     hosted concurrent slots for regular CI; `8ffe035893af`) is a conservative
     provisional cap pending v0.57.1 stabilization and final measured calibration,
     not a final calibrated cap. Standalone run `52207779806` (baseline `33m59s`
-    with `long_tests=true`, no browser) is red, so the `<= 30m` final overlap
-    assessment waits for stabilization and is not proof of browser contention.
+    with `long_tests=true`, no browser) is overall RED even though both long
+    jobs passed (`total=0 short=0 playwright=0 other=0`), so the `<= 30m` final
+    overlap assessment waits for stabilization and is not proof of browser
+    contention. Interim browser run `52213081960` (cap `2`) finished `20/20`
+    green on attempt 2 after retry (`04:52:45Z`–`05:12:54Z`). Final hosted runs
+    on `bd9ecd9b5f8614c7fdb69708fa12b55c6e205a0a` (with zero new hosted rerun
+    under Home Main Option A; PR #13 closed `2026-12-28T08:18:41Z`, temp remote
+    branch deleted verified; evidence:
+    `/tmp/phase3-gha-evidence/final-browser-report.md` and
+    `/tmp/phase3-gha-evidence/final-regular-report.md`) ran under 3-way overlap
+    with release run `52238584451` (`06:20:34Z`–`07:09:52Z`, `2958s` overlap):
+    regular run `52236719524` failed in `43m02s` (`2582s` to verdict, `long`
+    jobs skipped, Ubuntu `internal/wsrsrc` `31` `TestCI*` PASS `0` SKIP; neither
+    a `<= 30m` pass nor zero Windows deadlines), and browser run `52236719526`
+    finished `16/20` pass, `4` fail (`2h03m25s`, all 20 skip summaries valid,
+    `partial=false`, missing `0`, `playwright=0`; active 69 allow-list entries
+    observed `12 PASS`, `57 excused red`, `0 skipped` — not all green). Of the 4
+    unlisted reds, `TestHiddenFrameHoldsItsUpdatesUntilShown` (leg 3) was fixed
+    upstream on `develop` by `0e7e45eaac97`, and the remaining 3
+    (`TestSceneryPortalBrowser` leg 5, `TestBgExecMonitorBrowser` leg 6,
+    `TestSessionUsageModalBrowser` leg 10) were added to
+    `scripts/browser-allow-list.txt` (`69 -> 72`, `9f3fbaa9b4`, Home Main
+    Option A `(9369)`).
     Each leg checks out `needs.prep.outputs.checkout_sha`
     (`fetch-depth: 0` for `ws-mcp`, `1` otherwise), passes
     `needs.prep.outputs.run_started_at` and `needs.prep.outputs.retry_deadline`
@@ -495,13 +516,16 @@ env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT -u GOTMPDIR WS_PLAYWRIGHT_MODULE
     run, including nightly `schedule` runs, and filing or updating tracking
     tickets for unresolved failures.
   - **First real `release/*` overlap follow-up:** a follow-up ticket linked at
-    closure tracks the first real `release/*` push with overlapping browser and
-    regular CI runs. The review-sweep lead records both run IDs, the release
-    SHA, the `max-parallel` cap, and elapsed time from targeted preflight
-    through the regular `ws-mcp CI verdict`, checking the `<= 30m` cycle. Land
-    any cap adjustment on `develop` for the next release, keeping the current
-    release branch unchanged (`ai-docs/ship/ws.md` § Pre-Final-Gate CI); if no
-    cap fits, escalate to the Owner before changing the trigger. This is a
+    closure (`261228-chore-browser-ci-first-release-overlap-measurement`,
+    deferred `(9925)`/`(9929)`) tracks the first real `release/*` push with
+    overlapping browser and regular CI runs (real 2-way calibration;
+    `max-parallel: 2` remains provisional until measured there). The
+    review-sweep lead records both run IDs, the release SHA, the
+    `max-parallel` cap, and elapsed time from targeted preflight through the
+    regular `ws-mcp CI verdict`, checking the `<= 30m` cycle. Land any cap
+    adjustment on `develop` for the next release, keeping the current release
+    branch unchanged (`ai-docs/ship/ws.md` § Pre-Final-Gate CI); if no cap
+    fits, escalate to the Owner before changing the trigger. This is a
     measurement follow-up, not a release gate, and does not hold ticket closure.
 
 ### CI test timeouts
