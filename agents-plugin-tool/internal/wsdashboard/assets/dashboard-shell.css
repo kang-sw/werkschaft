@@ -31,7 +31,6 @@
 /* Shader status follows the frame at the same level, below lifted frames. */
 #ws-scenery-status { position: fixed; inset: auto; z-index: 0; overflow: hidden; pointer-events: none; }
 #ws-scenery-status:has(> .ws-sp-overlay[hidden]) { display: none; }
-#ws-scenery-status :is(.ws-sp-error, .ws-sp-banner) { pointer-events: none; }
 #ws-scenery-status button { pointer-events: auto; }
 :root[data-shell] .dwrap { position: relative; z-index: var(--z-cards); pointer-events: none; }
 :root[data-shell][data-fpopover] .frames { z-index: var(--z-popovers); }
