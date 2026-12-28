@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -141,6 +142,8 @@ type SessionView struct {
 	Seq              int
 	BoardIncarnation string
 	BoardItemStates  map[string]BoardItemState
+	// StagedActionFailures is PageContent.StagedActionFailures.
+	StagedActionFailures []wsinbox.StagedActionFailure `json:",omitempty"`
 	// CountPolicy and CountAcks are the board's open items: policy and
 	// check items, then technical and announced ones.
 	CountPolicy, CountAcks int

@@ -271,3 +271,34 @@ func TestDocStaleClassReachesBothRenderPaths(t *testing.T) {
 		t.Error("the served page marks a fresh body stale")
 	}
 }
+
+// Only an open topic named in ViewInput.RubberStamps is on rubber-stamp, in
+// the full and the projected build alike.
+func TestTopicViewRubberStamp(t *testing.T) {
+	f := newStampBoard(t, "A", "B", "C")
+	projection, _, _ := f.DisplayProjection()
+	closed := f.State()
+	mustApply(t, closed, `<wb:topic name="C"><wb:close/></wb:topic>`)
+	for name, tc := range map[string]struct {
+		build  func(ViewInput) View
+		stamps []string
+		want   string
+	}{
+		"none":      {func(in ViewInput) View { return BuildView(f.State(), in) }, nil, ""},
+		"full":      {func(in ViewInput) View { return BuildView(f.State(), in) }, []string{"A", "C", "gone"}, "AC"},
+		"projected": {func(in ViewInput) View { return BuildProjectedView(projection, in) }, []string{"A", "C", "gone"}, "AC"},
+		"closed":    {func(in ViewInput) View { return BuildView(closed, in) }, []string{"A", "C"}, "A"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			view := tc.build(ViewInput{Layout: LayoutFull, ReplyID: "r", RubberStamps: tc.stamps})
+			if len(view.Topics) != 3 {
+				t.Fatalf("%d topics", len(view.Topics))
+			}
+			for _, topic := range view.Topics {
+				if topic.RubberStamp != strings.Contains(tc.want, topic.Name) {
+					t.Errorf("topic %s: RubberStamp = %v", topic.Name, topic.RubberStamp)
+				}
+			}
+		})
+	}
+}

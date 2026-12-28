@@ -111,12 +111,14 @@
   }
   // Only mechanical invariants skip the pre-router: commands (fields or a
   // leading / or !) and a direct Lead choice (explicit steer, direct_lead,
-  // or an Explore card handoff). Quoted markup, attachments and short
+  // or an Explore card handoff), and staged board actions, which only a Lead
+  // turn commits. Quoted markup, attachments and short
   // confirmations all reach the classifier.
   function preRouterBodyIsNonRouter(body) {
     if (!body || typeof body !== "object") return false;
     if (body.command || body.args) return true;
     if (body.steer === true || body.direct_lead === true || (typeof body.router_card_id === "string" && body.router_card_id)) return true;
+    if (preRouterHasItems(body.stagedActions)) return true;
     if (typeof body.text === "string") {
       var trimmed = body.text.trim();
       if (trimmed.charAt(0) === "/" || trimmed.charAt(0) === "!") return true;

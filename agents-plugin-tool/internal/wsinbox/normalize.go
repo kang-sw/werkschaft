@@ -44,7 +44,8 @@ func trimPart(p string, operator bool) string {
 // console block are validated and capped (normalizeWeb; they do not count
 // toward the text limit). Close requests dedupe by topic (last reason wins),
 // count as content even without a reason, and their reasons count toward the
-// text limit. A repeated image path is dropped with its
+// text limit. Staged actions are content too, one per topic
+// (normalizeStagedActions). A repeated image path is dropped with its
 // number. An image, a pick, and a console block count as content. Image
 // numbers are optional: ImageNums is empty or parallel to Images, a number is
 // unique and at most maxImageNum, and an image numbered 0 (or every image,
@@ -128,6 +129,9 @@ func Normalize(e Entry) (Entry, error) {
 		return Entry{}, fmt.Errorf("%w: text is longer than %d bytes", ErrInvalid, maxTextBytes)
 	}
 	var err error
+	if out.StagedActions, err = normalizeStagedActions(e.StagedActions); err != nil {
+		return Entry{}, err
+	}
 	if out.Picks, out.Consoles, err = normalizeWeb(e.Picks, e.Consoles); err != nil {
 		return Entry{}, err
 	}
@@ -223,7 +227,7 @@ func Normalize(e Entry) (Entry, error) {
 			}
 		}
 	}
-	if len(out.Parts) == 0 && len(out.Chips) == 0 && len(out.Topics) == 0 && len(out.Mentions) == 0 && len(out.CloseRequests) == 0 && len(out.Picks) == 0 && len(out.Consoles) == 0 && len(out.Images) == 0 {
+	if len(out.Parts) == 0 && len(out.Chips) == 0 && len(out.Topics) == 0 && len(out.Mentions) == 0 && len(out.CloseRequests) == 0 && len(out.StagedActions) == 0 && len(out.Picks) == 0 && len(out.Consoles) == 0 && len(out.Images) == 0 {
 		return Entry{}, ErrEmpty
 	}
 	return out, nil
@@ -246,8 +250,8 @@ func normalizeCommand(e Entry) (Entry, error) {
 			return Entry{}, fmt.Errorf("%w: a command carries no text", ErrInvalid)
 		}
 	}
-	if len(e.Chips) > 0 || len(e.Topics) > 0 || len(e.Mentions) > 0 || len(e.CloseRequests) > 0 || len(e.Picks) > 0 || len(e.Consoles) > 0 || len(e.Images) > 0 || e.Steer || e.Interrupt {
-		return Entry{}, fmt.Errorf("%w: a command carries no answers, mentions, close requests, picks, console blocks, or images", ErrInvalid)
+	if len(e.Chips) > 0 || len(e.Topics) > 0 || len(e.Mentions) > 0 || len(e.CloseRequests) > 0 || len(e.StagedActions) > 0 || len(e.Picks) > 0 || len(e.Consoles) > 0 || len(e.Images) > 0 || e.Steer || e.Interrupt {
+		return Entry{}, fmt.Errorf("%w: a command carries no answers, mentions, close requests, staged actions, picks, console blocks, or images", ErrInvalid)
 	}
 	return Entry{SchemaVersion: SchemaVersion, SentAt: e.SentAt, UTCOffsetMinutes: e.UTCOffsetMinutes, Operator: e.Operator, Command: &c}, nil
 }

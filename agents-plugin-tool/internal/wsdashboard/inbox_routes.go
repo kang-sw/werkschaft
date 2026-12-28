@@ -90,6 +90,10 @@ type messageRequest struct {
 	// Mentions are the board text the user selected and added, in order.
 	Mentions      []wsinbox.Mention      `json:"mentions"`
 	CloseRequests []wsinbox.CloseRequest `json:"closeRequests"`
+	// StagedActions are board changes that commit when the message is
+	// delivered. They need BoardIncarnation, which decodeMessage stamps on
+	// each one. T0: old daemons ignore them.
+	StagedActions []wsinbox.StagedAction `json:"stagedActions,omitempty"`
 	// Picks are the page elements picked in a web card, and Consoles the
 	// console errors attached from one, in order.
 	Picks    []wsinbox.Pick    `json:"picks"`
@@ -302,6 +306,29 @@ func (d *Daemon) lockBoardIncarnation(replyID string, token *string) (func(), bo
 	return source.LockBoardIncarnation(session.Registration, *token)
 }
 
+// steerIncarnation picks the token a steer of entries is admitted against, nil
+// when it needs none. An action keeps the token its send stored: the steer
+// must match it, so a page showing a newer board cannot move the action there,
+// and a request without a token is checked against the stored one.
+func steerIncarnation(token *string, entries ...wsinbox.Entry) (_ *string, consistent bool) {
+	linked := false
+	for _, e := range entries {
+		linked = linked || len(e.Chips)+len(e.Topics)+len(e.Mentions)+len(e.CloseRequests)+len(e.StagedActions) != 0
+		for _, a := range e.StagedActions {
+			if token == nil {
+				token = &a.Incarnation
+			}
+			if *token != a.Incarnation {
+				return nil, false
+			}
+		}
+	}
+	if !linked {
+		return nil, true
+	}
+	return token, true
+}
+
 // DashboardAnswerSource records a durable board revision after a successful
 // dashboard answer send. items and topics are the board item IDs and topic
 // names the send answered. Implementations must tolerate repeated inbox IDs.
@@ -416,6 +443,16 @@ func decodeMessage(raw []byte) (messageRequest, int, string) {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return req, http.StatusBadRequest, "malformed message"
 	}
+	if len(req.StagedActions) != 0 {
+		if req.BoardIncarnation == nil {
+			return req, http.StatusBadRequest, "staged actions need the boardIncarnation they were staged on"
+		}
+		// The send is admitted against this token, so it alone may name the
+		// board an action applies to.
+		for i := range req.StagedActions {
+			req.StagedActions[i].Incarnation = *req.BoardIncarnation
+		}
+	}
 	if req.attachmentCount() == 0 {
 		limit := inboxBodyLimit
 		if len(req.Picks) > 0 || len(req.Consoles) > 0 {
@@ -450,7 +487,7 @@ func (d *Daemon) sendCommand(dir, replyID string, req messageRequest, local bool
 	if !slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == req.Command }) {
 		return http.StatusBadRequest, fmt.Sprintf("/%s is not a command this session runs", req.Command)
 	}
-	entry := wsinbox.Entry{Operator: true, Parts: []string{req.Text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Command: &wsinbox.Command{Name: req.Command, Args: req.Args}, UTCOffsetMinutes: req.UTCOffsetMinutes}
+	entry := wsinbox.Entry{Operator: true, Parts: []string{req.Text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, StagedActions: req.StagedActions, Picks: req.Picks, Consoles: req.Consoles, Command: &wsinbox.Command{Name: req.Command, Args: req.Args}, UTCOffsetMinutes: req.UTCOffsetMinutes}
 	d.inboxMu.Lock()
 	name, _, err := wsinbox.Send(dir, entry, now)
 	d.inboxMu.Unlock()
@@ -509,7 +546,7 @@ func heldAnswer(dir string, entry wsinbox.Entry) map[string]any {
 	// A handoff restores only the user's own text, plus router_card_id for
 	// a resolved card so a re-send repeats the handoff.
 	parts, cardID := splitRouterHandoff(entry)
-	out := map[string]any{"text": strings.Join(parts, "\n\n"), "chips": chips, "topics": topics, "mentions": mentions, "closeRequests": append([]wsinbox.CloseRequest{}, entry.CloseRequests...), "picks": picks, "consoles": consoles, "images": images, "nums": nums, "sentAt": entry.SentAt}
+	out := map[string]any{"text": strings.Join(parts, "\n\n"), "chips": chips, "topics": topics, "mentions": mentions, "closeRequests": append([]wsinbox.CloseRequest{}, entry.CloseRequests...), "stagedActions": append([]wsinbox.StagedAction{}, entry.StagedActions...), "picks": picks, "consoles": consoles, "images": images, "nums": nums, "sentAt": entry.SentAt}
 	if entry.Command != nil {
 		out["command"] = *entry.Command
 	}
@@ -576,13 +613,17 @@ func (d *Daemon) inboxWrite(dir, replyID, route string, raw []byte, now time.Tim
 			return http.StatusConflict, "mid-turn steering is unsupported"
 		}
 		steered, err := wsinbox.SteerWithAdmission(dir, name, func(entry wsinbox.Entry) error {
-			if req.BoardIncarnation == nil || len(entry.Chips)+len(entry.Topics)+len(entry.Mentions)+len(entry.CloseRequests) == 0 {
+			token, consistent := steerIncarnation(req.BoardIncarnation, entry)
+			if !consistent {
+				return errBoardReplaced
+			}
+			if token == nil {
 				return nil
 			}
 			// Match send's inbox -> incarnation order and retain both locks
 			// through publication. Reuse Steer's existing entry read.
 			var admitted bool
-			unlock, admitted = d.lockBoardIncarnation(replyID, req.BoardIncarnation)
+			unlock, admitted = d.lockBoardIncarnation(replyID, token)
 			if !admitted {
 				return errBoardReplaced
 			}
@@ -618,21 +659,15 @@ func (d *Daemon) inboxWrite(dir, replyID, route string, raw []byte, now time.Tim
 			return http.StatusConflict, "mid-turn steering is unsupported"
 		}
 		remapped, err := wsinbox.SteerAllRemappedWithAdmission(dir, func(entries []wsinbox.Entry) error {
-			if req.BoardIncarnation == nil {
-				return nil
+			token, consistent := steerIncarnation(req.BoardIncarnation, entries...)
+			if !consistent {
+				return errBoardReplaced
 			}
-			hasBoardLinks := false
-			for _, entry := range entries {
-				if len(entry.Chips)+len(entry.Topics)+len(entry.Mentions)+len(entry.CloseRequests) != 0 {
-					hasBoardLinks = true
-					break
-				}
-			}
-			if !hasBoardLinks {
+			if token == nil {
 				return nil
 			}
 			var admitted bool
-			unlock, admitted = d.lockBoardIncarnation(replyID, req.BoardIncarnation)
+			unlock, admitted = d.lockBoardIncarnation(replyID, token)
 			if !admitted {
 				return errBoardReplaced
 			}

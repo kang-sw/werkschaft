@@ -15,6 +15,7 @@ func TestAnswerCheckNudgeInputPredicate(t *testing.T) {
 		{Parts: []string{text, "owner text"}},
 		{Parts: []string{text + " extra"}},
 		{Parts: []string{text}, Chips: []wsinbox.Chip{{ID: "1", Answer: "ok"}}},
+		{Parts: []string{text}, StagedActions: []wsinbox.StagedAction{{Kind: wsinbox.ActionTopicRubberStamp, Topic: "T"}}},
 		{Parts: []string{"Dashboard answer check: owner-authored literal"}},
 	} {
 		if IsAnswerCheckNudge(e) {

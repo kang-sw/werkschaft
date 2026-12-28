@@ -581,6 +581,9 @@ type steeredReport struct {
 	// AmbientID links an unconfirmed steer to its pending compactionAmbient
 	// delta (in-memory only).
 	AmbientID string `json:"-"`
+	// stagedIDs names the entries whose staged actions wait for Text. A lead
+	// steer links them on its Queued inputs instead.
+	stagedIDs []string
 }
 
 // requeued is the text a steer no run took goes to the next turn as: a
@@ -631,6 +634,7 @@ func (c *conv) steerWorker() {
 		return
 	}
 	recs, candidate, covered := c.claimSteerInputs(nil)
+	c.prepareStaged(recs)
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
 	names := steerClaimNames(recs)
@@ -650,7 +654,7 @@ func (c *conv) steerWorker() {
 	}
 	text := partsText(parts)
 	genuine := steeredGenuine(recs)
-	s := steeredReport{Text: text, Mark: covered, InboxClaims: names, Senders: c.claimSenders(names)}
+	s := steeredReport{Text: text, Mark: covered, InboxClaims: names, Senders: c.claimSenders(names), stagedIDs: stagedRecordIDs(recs)}
 	if confirmed {
 		c.steerSeq++
 		s.Seq = c.steerSeq
@@ -701,7 +705,7 @@ func (c *conv) steerWorker() {
 			if genuine {
 				rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-1, 1, 0)
 			}
-			rec.Reports = append(rec.Reports, splitReportTexts(text)...)
+			rec.appendReports(splitReportTexts(text), s.stagedIDs)
 		})
 		c.finishSteerClaims(names, saved == nil)
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a message: %v\n", c.rec.ReplyID, err)
@@ -713,6 +717,7 @@ func (c *conv) steerWorker() {
 		c.noteGenuineSteer()
 	}
 	if !confirmed {
+		c.acceptStaged(s.stagedIDs)
 		c.turnMark = max(c.turnMark, covered)
 		err = c.update(func(rec *Record) {
 			saveDrain(rec)
@@ -763,7 +768,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 		// An ordinary report starts its turn, which carries any parked ones
 		// with it (reportsParked).
 		c.parkedReports = 0
-		c.update(func(rec *Record) { rec.Reports = append(rec.Reports, splitReportTexts(text)...) })
+		c.update(func(rec *Record) { rec.appendReports(splitReportTexts(text), nil) })
 		c.kick()
 		c.changed(false)
 		return
@@ -808,7 +813,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a message: %v\n", c.rec.ReplyID, err)
 	}
 	c.parkedReports = 0
-	c.update(func(rec *Record) { rec.Reports = append(rec.Reports, splitReportTexts(text)...) })
+	c.update(func(rec *Record) { rec.appendReports(splitReportTexts(text), nil) })
 	c.kick()
 	c.changed(false)
 }
@@ -912,6 +917,8 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 // several distinct accepted steers can carry exactly the same text.
 func (c *conv) steerTakenAt(i int, quiet bool) {
 	s := c.steered[i]
+	// Ahead of the receipt write, which drops the link to these actions.
+	c.acceptStaged(s.allStagedIDs())
 	c.submittedRemoteMail(s.Mail)
 	mark := consumeSteerMark(s.Mark, i, func(j int) *uint64 { return &c.steered[j].Mark })
 	c.steered = slices.Delete(c.steered, i, i+1)
@@ -1014,7 +1021,8 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 	}
 	var queued []QueuedInput
 	var mail []string
-	var reports, claims []string
+	var claims []string
+	var reports reportBatch
 	for _, s := range entries {
 		switch {
 		case len(s.Queued) > 0:
@@ -1027,11 +1035,11 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 				c.holdSender("")
 			}
 		default:
-			reports = append(reports, splitReportTexts(s.requeued())...)
+			reports.add(splitReportTexts(s.requeued()), s.stagedIDs)
 			claims = append(claims, s.InboxClaims...)
 		}
 	}
-	if len(reports) > 0 {
+	if len(reports.parts) > 0 {
 		c.parkedReports = 0
 	}
 	err := c.update(func(rec *Record) {
@@ -1057,9 +1065,7 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 		if len(mail) > 0 {
 			rec.Mail = append(rec.Mail, mail...)
 		}
-		if len(reports) > 0 {
-			rec.Reports = append(rec.Reports, reports...)
-		}
+		rec.appendReportBatch(reports)
 	})
 	c.finishSteerClaims(claims, err == nil)
 }

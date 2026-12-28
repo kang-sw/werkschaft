@@ -171,6 +171,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
 		c.rec.Queued, c.rec.Reports = next.Queued, next.Reports
+		c.rec.stagedReports = next.stagedReports
 		if hadSteers {
 			c.parkedReports = 0
 		}

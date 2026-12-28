@@ -187,6 +187,9 @@ func (c *conv) applyCapAbortFence(pending []wsinbox.Record) bool {
 		}
 	}
 	c.checkedOrphanClaims = true
+	// Dropped text never applies its actions. The entries drained above were
+	// not prepared.
+	c.discardStaged(append(stagedRecordIDs(pending), queuedStagedIDs(c.rec.Queued)...))
 	mail := slices.Clone(c.rec.Mail)
 	for range mail {
 		c.capFenceDropped("mail", "", "")

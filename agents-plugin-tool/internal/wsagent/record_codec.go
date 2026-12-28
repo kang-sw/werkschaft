@@ -154,6 +154,7 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	*rec = Record(decoded)
 	rec.unknown = members
 	rec.restoreBoardSidecarQueue()
+	rec.restoreStagedInputs()
 	rec.validateBoardActive()
 	return nil
 }
@@ -163,6 +164,7 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 func (rec Record) MarshalJSON() ([]byte, error) {
 	type plain Record
 	rec.BoardSidecarQueue = rec.boardSidecarQueue()
+	rec.StagedInputs = rec.stagedInputs()
 	rec.validateBoardActive()
 	journal := rec.UnansweredInputs
 	rec.UnansweredInputs = nil

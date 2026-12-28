@@ -100,6 +100,8 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 		record.Whiteboard = nil
 		record.boardHeld = nil
 		record.boardSnoozes = nil
+		record.boardRubberStamps = nil
+		record.boardStampedTopics = nil
 		record.boardUnavailable = true
 		return nil
 	}
@@ -108,6 +110,8 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 		record.Whiteboard = nil
 		record.boardHeld = nil
 		record.boardSnoozes = nil
+		record.boardRubberStamps = nil
+		record.boardStampedTopics = nil
 		record.boardMockups = nil
 		if slot.board != nil {
 			switch mode {
@@ -126,8 +130,11 @@ func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw
 			case boardReadFull:
 				record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.SnapshotWithHolds()
 				record.boardSnoozes = slot.board.ActiveSnoozes(time.Now())
+				record.boardRubberStamps = slot.board.RubberStampQuotes()
 			}
 			record.boardInstance = slot.board.Instance()
+			// The slot lock keeps this list in step with the state read above.
+			record.boardStampedTopics = slot.board.RubberStampTopics()
 			record.boardMockups = slot.board.MockupIndex()
 			if raw != nil && record.Whiteboard != nil {
 				if slot.rawBoard == nil || slot.rawBoardRevision != record.boardRevision || slot.rawBoardMode != mode {
