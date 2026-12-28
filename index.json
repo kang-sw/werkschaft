@@ -691,7 +691,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T11:06:14Z"
+        "touched_at": "2026-12-28T11:07:50Z",
+        "impl": {
+          "branch": "impl/develop/lure-creme-afar"
+        }
       }
     },
     "261228-chore-browser-ci-first-release-overlap-measurement": {
