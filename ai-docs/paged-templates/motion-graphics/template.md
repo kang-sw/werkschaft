@@ -45,6 +45,13 @@ Print (base URL, after ready):
 - Settled state: final camera/panels; `data-until` expired gone; full counters/text; animations at base end styles; HUD/preview captions off.
 - Final page break `auto`; verify one PDF sheet/page; inspect typesetting.
 
+## Visual blocking
+- Continuous canvas, dense beats, visible action every step. Voiced deck: holds 0.75–6.8s, ~135 wpm draft script.
+- Connector lands before its label.
+- Act 1: flat SVG fills, hairlines, one accent/scene; `pathLength="1"` + `stroke-dashoffset` 1→0; trajectories from elapsed time; no clipart/heavy strokes.
+- Act 2: cursor press → words form request → layout changes; cut unrelated states; no blur/fake crossfade.
+- `visualSettleMs` = last meaningful entrance end (delays, typing, counters; not loops); keep within step hold.
+
 ## Clock authoring
 - Page: `data-chapter`, inclusive `data-max-step`. Local steps 0-based, contiguous; exactly one entering anchor/step (unique `id`, positive `data-hold-ms`); others may share `data-step`.
 - `data-step="N"` enters at N; `data-until="N"` exits at N (exclusive; after entry, same page). Omit start → visible initially; omit end → persists to print.
@@ -81,10 +88,8 @@ for (const [i, step] of steps.entries()) {
 - Custom reversible CSS animations: `animation-fill-mode: both` (or `forwards`), so `getAnimations()` still finds completed ones on backward seek.
 - Recompute custom text/position/style on every seek (earlier/repeated included). **Banned:** timers, randomness, cumulative simulation, document selector patches.
 
-## Video
-TTS, subtitles, localized builds, offline MP4: `video-pipeline.md` (blocking/script timing through encode, video gates).
-- Voiced deck: pace steps 0.75–6.8s (~135 wpm draft script); SVG draws `pathLength="1"` + `stroke-dashoffset` 1→0; respect `visualSettleMs` (last meaningful entrance end, within step hold).
-- From scratch, read it before locking step blocking. Adding voice/localization/encode to an existing deck: read it then; this contract (`window.__mg` clock, safe area, CJK fonts, `capture=1`, `checkOverflow()`) avoids structural HTML rework, though localized copy may need reflow.
+## Video (after the deck is built)
+Read `video-pipeline.md` ONLY then, for localization/pinning, TTS, `sync-manifest.json`, audio mastering, subtitles, offline capture/encode, video gates.
 
 ## Release gates (HTML deck)
 Rerun affected gates after any fix.
