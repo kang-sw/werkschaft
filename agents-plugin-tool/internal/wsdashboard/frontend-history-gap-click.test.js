@@ -323,3 +323,30 @@ test('two-sided gap misses choose the containing or nearest vertical button band
   down.hidden=true;check('single button fallback',api.button(g,500)===up,true);up.hidden=true;check('no buttons',api.button(g,20),null);
   done();`);
 });
+
+test('clicks through stub pages count members, not sequence distance, and join both sides of a spent gap', () => {
+  runCase('stub-members', `(async function(){
+  function stub(ids){
+    const a=ids[0],z=ids.at(-1),list=ids.map(n=>'e'+n).join(' ');
+    return '<div class="timeline-row" data-row="e'+a+'" data-count="'+ids.length+'" data-from="c'+a+'" data-to="c'+z+'"><details class="system-run wb-lfold" data-stub="1" data-key="system:e'+a+'" data-history-anchor="e'+a+
+      '" data-first="e'+a+'" data-last="e'+z+'" data-count="'+ids.length+'" data-log-count="0" data-from="c'+a+'" data-to="c'+z+'" data-preview="" data-items="" data-entries="'+list+'" data-routes="'+ids.map(()=>'0').join(' ')+
+      '"><summary><span class="rl"></span><span class="lbl"></span></summary></details></div>';
+  }
+  const [h,g]=setup(10,1000,50);await drain();ranges=[];
+  const gapState=()=>[g.getAttribute('data-after'),g.getAttribute('data-before'),g.getAttribute('data-count'),g.querySelector('.gap-label').textContent];
+  const meta=()=>h.querySelectorAll('details').map(f=>[f.getAttribute('data-entries'),f.closest('.timeline-row').getAttribute('data-count'),f.getAttribute('data-segments')]);
+  api.load(h,g,'up');
+  ranges[0].resolve(answer(stub([700,810,990]),700,999,600));await drain();
+  check('older click',[ranges[0].query,gapState()],['name=a&before=1000&limit=50&stubs=1',['10','700','47','⋯ 47']]);
+  api.load(h,g,'down');
+  ranges[1].resolve(answer(stub([11,400]),11,400,300));await drain();
+  check('newer click',[ranges[1].query,gapState()],['name=a&after=10&limit=50&stubs=1',['400','700','45','⋯ 45']]);
+  check('both sides wait apart',meta(),[['e11 e400','2',null],['e700 e810 e990','3',null]]);
+  // Hidden records spend the rest of the count. The gap goes with its cursor.
+  api.load(h,g,'up');
+  ranges[2].resolve(answer(stub([500,650]),500,699,0));await drain();
+  check('spent gap',[g.isConnected,ranges.length,api.busy(g),requests.length],[false,3,false,0]);
+  check('one bar, three server spans',meta(),[['e11 e400 e500 e650 e700 e810 e990','7','e11:e400 e500:e650 e700:e990']]);
+  check('no refusal',warnings,[]);
+  done();`);
+});

@@ -1,4 +1,4 @@
-const {test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRange, rowHtml} =
+const {test, assert, createHarness, defaultStreamBundle, readAssetSource, topicHtml, makeRowsRange, rowHtml} =
   require('../../wsdashboard/frontend-loaf-phase2-harness.cjs');
 function world() {
   return createHarness(defaultStreamBundle().replace('window.wbHistory = {',
@@ -423,4 +423,62 @@ test('cached lazy history fills to visible height on reveal and only a matching 
   await h.drainMicrotasks();
   assert.equal(h.rafQueue.size, 0);
   assert.equal(changed.host.hasAttribute('data-loading'), false);
+});
+
+// Fold stubs against the real residency ledger.
+function stubRow(ids) {
+  const a = ids[0], z = ids.at(-1);
+  return `<div class="timeline-row" data-row="e${a}" data-count="${ids.length}" data-h="35"><details class="system-run wb-lfold" data-stub="1" data-key="system:e${a}" data-history-anchor="e${a}" data-first="e${a}" data-last="e${z}" data-count="${ids.length}" data-log-count="0" data-preview="" data-items="" data-entries="${ids.map(n => 'e' + n).join(' ')}" data-routes="${ids.map(() => '0').join(' ')}"><summary><span class="lbl"></span></summary></details></div>`;
+}
+test('expanded stub members enter the connected budget and their row lease, and leave with the row', async () => {
+  const h = createHarness(readAssetSource('wswhiteboard', 'residency-ledger.js') + '\n' +
+    defaultStreamBundle().replace('window.wbHistory = {', 'window.phase4 = {makeSpacer}; window.wbHistory = {'));
+  const history = h.window.wbHistory, ledger = h.window.wsResidencyLedger, queries = [], ids = [20, 45, 90];
+  let answer;
+  h.window.wbHistoryRange = query => { queries.push(query); return new Promise(resolve => { answer = resolve; }); };
+  const board = h.mount(topicHtml('large', {noGap:true, anchor:201}).replace(rowHtml(201), stubRow(ids) + rowHtml(201)));
+  const host = board.querySelector('.wb-history'), row = host.querySelector('[data-row="e20"]'), fold = row.querySelector('details');
+  async function settle() {
+    let frames = 0;
+    do { h.stepFrame(); await h.drainMicrotasks(); assert.ok(++frames < 20, 'frames converge'); } while (h.rafQueue.size);
+  }
+  const nodes = () => ledger.surfaceItemNodes('whiteboard', host._wbRollingOwner);
+  history.init(board);
+  await settle();
+  const closed = nodes(), bar = ledger.countDomNodes(row);
+  assert.equal(closed, bar + ledger.countDomNodes(host.querySelector('[data-row="e201"]')), 'a stub costs its bar only');
+  fold.open = true;
+  h.dispatchDoc('toggle', {target:fold});
+  assert.deepEqual(queries, ['name=large&fold=e20&through=e90&before=91&limit=200']);
+  answer({topic:'large', incarnation:'', fold:{first:'e20', last:'e90'}, first_seq:20, last_seq:90,
+    rows_html:ids.map(n => `<article class="wb-entry system" id="e${n}" data-entry="e${n}"><p><b></b></p></article>`).join('')});
+  await settle();
+  assert.equal(fold.querySelectorAll('.wb-entry').length, 3);
+  assert.equal(nodes(), closed + 9, 'every mounted member node is counted');
+  assert.equal(host.querySelectorAll('.timeline-row').length, 2, 'an open fold is still one row');
+  ledger.configure({connectedNodes:closed + 9});
+  assert.equal(ledger.canAutoExpand('whiteboard'), true);
+  ledger.configure({connectedNodes:closed + 8});
+  assert.equal(ledger.canAutoExpand('whiteboard'), false, 'members alone can pause automatic history');
+  assert.equal(history.hold(row), true);
+  history.evictOffscreen(board, {offscreenTopic:true});
+  h.dispatchDoc('focusin', {target:fold});
+  await settle();
+  const lease = ledger.leasesFor(host._wbRollingOwner + ':e20');
+  assert.deepEqual(Array.from(lease, l => [l.reason, l.nodes]), [['nav-transaction', bar + 9]], 'the hold protects the expanded size');
+  assert.equal(h.window.phase4.makeSpacer(host, row, 35), null, 'a held row stays');
+  history.release(row);
+  // Leaving exhaustion wakes automatic history; settle that pass first.
+  ledger.resetLimits();
+  await settle();
+  // This DOM does not serialize. Mirror the mounted members into the string.
+  Object.defineProperty(row, 'outerHTML', {get:() => stubRow(ids).replace('</summary>', '</summary>' + Array.from(row.querySelectorAll('.wb-entry'), n => `<article id="${n.id}"></article>`).join(''))});
+  const spacer = h.window.phase4.makeSpacer(host, row, 35);
+  assert.equal(spacer.getAttribute('data-count'), '3', 'spacers count members');
+  assert.equal(row.querySelectorAll('.wb-entry').length, 0, 'fetched members never reach the permanent row store');
+  // An offscreen pass recounts the host without rolling the row back in.
+  history.evictOffscreen(board, {offscreenTopic:true});
+  await settle();
+  assert.equal(nodes(), closed - bar + 1, 'the row and its members left the connected budget');
+  assert.equal(queries.length, 1, 'eviction asks nothing');
 });

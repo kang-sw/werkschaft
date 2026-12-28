@@ -448,3 +448,41 @@ test('reset cancels topic-only history publication and fences a late frame again
   assert.deepEqual(events, [['wbhistoryload', topic]]);
   assert.equal(historyNotifications.size, 0);
 });
+
+test('session reset releases a pending stub expansion and fences its late answer from the next session', async () => {
+  const h = stream(), { col, history, win, doc } = h, asked = [];
+  win.wbHistoryRange = query => new Promise(resolve => asked.push({ query, resolve }));
+  // stream.js binds the fold listeners on this fake document's capture list.
+  const body = n => `<article class="wb-entry system" id="e${n}" data-entry="e${n}"></article>`;
+  const answer = () => ({ topic: 'same', incarnation: '', fold: { first: 'e4', last: 'e9' }, first_seq: 4, last_seq: 9, rows_html: body(4) + body(9) });
+  const topic = h.append(col, '<section class="topic" data-topic="same"><div class="wb-history" data-history="same"><div class="history-live">' +
+    '<div class="timeline-row" data-row="e4" data-count="2"><details class="system-run wb-lfold" data-stub="1" data-key="system:e4" data-first="e4" data-last="e9" data-count="2" data-log-count="0" data-entries="e4 e9" data-routes="0 0" data-items="" data-preview=""><summary></summary></details></div>' +
+    '</div></div></section>');
+  const fold = topic.querySelector('details'), state = () => [fold.hasAttribute('data-loading'), !!fold.querySelector('.wb-fold-status'), fold.querySelectorAll('.wb-entry').length];
+  const toggle = open => { fold.open = open; h.dispatchDoc('toggle', { target: fold }); };
+  for (const [i, session] of ['A', 'B', 'A'].entries()) {
+    doc.documentElement.setAttribute('data-rid', session);
+    history.init(topic);
+    toggle(true);
+    assert.equal(asked.length, i + 1, 'one read per session');
+    assert.equal(asked[i].query, 'name=same&fold=e4&through=e9&before=10&limit=200');
+    assert.deepEqual(state(), [true, true, 0]);
+    history.reset(); history.reset();
+    assert.deepEqual(state(), [false, false, 0], 'reset clears loading without a failure');
+    assert.equal(h.jobs.size + h.rafQueue.size + h.rollingHosts.size, 0);
+    toggle(false);
+  }
+  // The last session starts its own read while the three old ones are late.
+  history.init(topic);
+  toggle(true);
+  for (const old of asked.slice(0, 3)) old.resolve(answer());
+  await h.drainMicrotasks();
+  assert.deepEqual(state(), [true, true, 0], 'old sessions never mount');
+  assert.equal(asked.length, 4, 'the late answers free the read slots');
+  asked[3].resolve(answer());
+  await h.drainMicrotasks();
+  assert.deepEqual(state(), [false, false, 2]);
+  assert.deepEqual(Array.from(fold.querySelectorAll('.wb-entry'), n => n.id), ['e4', 'e9']);
+  history.reset();
+  assert.equal(h.jobs.size + h.rafQueue.size, 0);
+});

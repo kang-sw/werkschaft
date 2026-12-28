@@ -249,3 +249,75 @@ test('a host without bounded reads keeps the whole-topic fill', () => {
   requests[0].resolve([]);await drain();
   done();`);
 });
+
+// A served fold stub: exact sparse members, no mounted bodies.
+const stubFixture = `
+function spread(first,count,step){return Array.from({length:count},(_,i)=>first+i*step);}
+function eids(ids){return ids.map(n=>'e'+n);}
+function stub(ids){
+  const a=ids[0],z=ids.at(-1);
+  return '<div class="timeline-row" data-row="e'+a+'" data-count="'+ids.length+'" data-from="c'+a+'" data-to="c'+z+'"><details class="system-run wb-lfold" data-stub="1" data-key="system:e'+a+'" data-history-anchor="e'+a+
+    '" data-first="e'+a+'" data-last="e'+z+'" data-count="'+ids.length+'" data-log-count="0" data-from="c'+a+'" data-to="c'+z+'" data-preview="" data-items="" data-entries="'+eids(ids).join(' ')+'" data-routes="'+ids.map(()=>'0').join(' ')+
+    '"><summary><span class="rl"></span><span class="lbl"></span></summary></details></div>';
+}
+`;
+
+test('restore counts each saved stub once, however many of its members are missing', () => {
+  runCase('stub-units', `(async function(){` + stubFixture + `
+  const older=spread(301,60,3), newer=spread(601,60,3), plain=spread(1001,120,2), all=[...older,...newer,...plain,3000];
+  const saved=ids=>['system:e'+ids[0],{first:ids[0],last:ids.at(-1),stub:true,open:false,show:false}];
+  for(const [name,entries,folds,rows,extra,limit] of [
+    ['two stubs and 120 rows',all,[saved(older),saved(newer)],row(3000),0,122],
+    ['swap order does not matter',all,[saved(newer),saved(older)],row(3000),0,122],
+    // The newer half of one stub survived. Its missing half is still one unit.
+    ['a cut stub',all,[saved(older),saved(newer)],stub(newer.slice(30))+row(3000),0,122],
+    ['a whole surviving stub',all,[saved(older),saved(newer)],stub(newer)+row(3000),0,121],
+    ['an eager fold keeps member units',all,[saved(older),['system:e601',{...saved(newer)[1],stub:false}]],row(3000),0,181],
+    // A pruned keyed patch still reports its members by row count.
+    ['pruned members',all,[saved(older),saved(newer)],row(3000),5,127],
+    ['stubs alone stay at the floor',[...older,...newer,3000],[saved(older),saved(newer)],row(3000),0,50],
+    ['the ceiling still holds',[...older,...spread(4000,400,2),3000],[saved(older)],row(3000),0,200]
+  ]){
+    root=templates(parse(lsec('t',0,5000,4999,rows)));ranges=[];requests=[];
+    window.wbHistory.init(root);
+    window.wbHistory.restore(root,[{key:'t',shown:true,rows:eids([older[0],3000]),entries:eids(entries),entryCount:entries.length+extra,loaded:[],folds,pending:[],panels:[]}]);await drain();
+    check(name,ranges.map(r=>r.query),['name=t&before=5000&limit='+limit+'&stubs=1']);
+    ranges[0].resolve(null);await drain();
+    check(name+' asks nothing else',[ranges.length,requests.length],[1,0]);
+  }
+  // Everything present, in a stub: no page at all.
+  root=templates(parse(lsec('t',0,300,299,stub(older)+row(3000))));ranges=[];
+  window.wbHistory.init(root);await drain();ranges.forEach(r=>r.resolve(null));await drain();ranges=[];
+  window.wbHistory.restore(root,[{key:'t',shown:true,rows:eids([older[0],3000]),entries:eids([...older,3000]),entryCount:61,loaded:[],folds:[saved(older)],pending:[],panels:[]}]);await drain();
+  check('present stub members need no page',ranges.map(r=>r.query),[]);
+  done();`);
+});
+
+test('sparse stub pages keep the four-page ceiling and member counts, and never fetch closed members', () => {
+  runCase('stub-dense', `(async function(){` + stubFixture + `
+  window.setTimeout=setImmediate;window.clearTimeout=clearImmediate;
+  // Each page scans 800 raw records and serves one bar of 40 members.
+  const pageIds=i=>spread(7201-800*i,40,20);
+  root=templates(parse(lsec('dense',0,8001,400)));
+  const host=root.querySelector('.wb-history'), gap=host.querySelector('.history-gap'), rect=E.prototype.getBoundingClientRect;
+  E.prototype.getBoundingClientRect=function(){return this.matches('.timeline-row')?{top:0,bottom:35,height:35}:rect.call(this);};
+  async function serve(i){
+    const before=8001-800*i;
+    require('node:assert/strict').deepEqual([ranges.length,ranges[i].query],[i+1,'name=dense&before='+before+'&limit=50&stubs=1']);
+    ranges[i].resolve({topic:'dense',rows_html:stub(pageIds(i)),first_seq:before-800,last_seq:before-1,remaining:before-801});await drain();
+  }
+  const counts=()=>host.querySelectorAll('.timeline-row').filter(r=>r.querySelector('details')).map(r=>r.getAttribute('data-count'));
+  window.wbHistory.init(root);await drain();
+  for(let i=0;i<4;i++)await serve(i);
+  check('automatic ceiling',[ranges.length,host._wbHistoryFilling,gap.getAttribute('data-count'),gap.getAttribute('data-before'),counts()],[4,false,'240','4801',['160']]);
+  window.wbHistory.init(root);await drain();
+  check('no fifth automatic page',ranges.length,4);
+  click(gap.querySelector('[data-load="up"]'));
+  for(let i=4;i<8;i++)await serve(i);
+  check('click ceiling, split at 200 members',[ranges.length,gap.getAttribute('data-count'),gap.hasAttribute('data-loading'),counts()],[8,'80',false,['120','200']]);
+  const ids=host.querySelectorAll('details').flatMap(f=>f.getAttribute('data-entries').split(' '));
+  check('exact members in order',ids,[7,6,5,4,3,2,1,0].flatMap(i=>eids(pageIds(i))));
+  check('one span per page',host.querySelectorAll('details').map(f=>f.getAttribute('data-segments').split(' ').length),[3,5]);
+  check('closed members stay unmounted',[entryIds(host),requests.length],[['e8001'],0]);
+  done();`);
+});
