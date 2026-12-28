@@ -217,6 +217,15 @@ at 09:37 KST.
 - **(9929) [technical] Record release timing in a linked follow-up ticket.**
   This gives the review-sweep lead a place to record (9925) after closure.
   - Rejected: reopening the completed browser lane ticket for measurements.
+- **Home Main Option A closure exception (`2026-12-28T08:17Z`).** Finish Phase 3
+  ready-to-merge at `ce37e463da` with three newly authorized allow-list
+  entries (`9f3fbaa9b4`, `(9369)`, `69 -> 72`) and zero new hosted rerun.
+  Literal `20/20` green on final browser run `52236719526` and standalone
+  `<= 30m` regular CI criteria were not met; accepted disposition keeps
+  `max-parallel: 2` provisional and defers real 2-way release overlap
+  calibration (`(9925)`/`(9929)`) to
+  `261228-chore-browser-ci-first-release-overlap-measurement` (not a release
+  blocker). Compatibility: `T0` vs `v0.56.2`/`v0.57.0`.
 
 ## Constraints
 
@@ -627,3 +636,80 @@ any cap adjustment on `develop` for the next release, keeping the current
 release branch unchanged (`ai-docs/ship/ws.md`, Pre-Final-Gate CI). If no
 cap fits, escalate to the Owner before changing the trigger. This check
 does not hold ticket closure or add a release gate.
+
+### Result (ce37e463da) - 2026-12-28
+
+- **Disposition & compatibility:** Home Main (`2026-12-28T08:17Z`) approved
+  Option A to finish Phase 3 ready-to-merge with three authorized allow-list
+  additions and zero new hosted rerun. The literal final `20/20` browser green
+  and standalone `<= 30m` regular CI verification items were **not** met; the
+  accepted disposition keeps `strategy.max-parallel: 2` provisional and defers
+  real 2-way release overlap calibration (`(9925)`/`(9929)`) to
+  `ai-docs/tickets/todo/261228-chore-browser-ci-first-release-overlap-measurement.md`.
+  Future calibration is not a release blocker. Compatibility: `T0` vs
+  `v0.56.2`/`v0.57.0`.
+- **Code head & upstream merge:** `ce37e463da2cfc277e45f092f93f0904fea08940`
+  after forward-merging pinned `develop`
+  `fe5b547f3e3fffa8292cd1100e2aa2c4921d1e0e` (commit `4e964e5cdc`). Relative to
+  `fe5b547f3e`, `.github/workflows/ws-mcp-ci.yml` adds only `+4` non-execution
+  lines (three comment lines and the `.github/workflows/ws-mcp-browser-ci.yml`
+  `pull_request` path) and retains `develop`'s `wsdev-test` `-json` change.
+- **Hosted CI evidence:**
+  - Standalone regular run `52207779806`
+    (`0692c38cd9119bfb8658e1efa697211722b71833`, `long_tests=true`, no
+    browser): overall RED `33m59s` (`2039s`), both long jobs PASS with
+    `total=0 short=0 playwright=0 other=0`, Ubuntu `internal/wsrsrc` `30`
+    unique top-level `TestCI*` PASS `0` FAIL `0` SKIP.
+  - Interim browser run `52213081960`
+    (`b5292ebe6899564c9548183b9109e0e78955ad62`, cap `2`): attempt 1 had `17`
+    browser legs green + `3` red (`wsdashboard 6 15`, `7 15`, `9 15`; `18/21`
+    jobs incl. `prep` green); retrying only those `3` legs yielded `20/20`
+    browser legs (`21/21` jobs) green (`04:52:45Z`–`05:12:54Z`).
+  - Final regular run `52236719524`
+    (`bd9ecd9b5f8614c7fdb69708fa12b55c6e205a0a`, tested merge `88ac46cd0bd1`):
+    FAIL `43m02s` (`2582s` to verdict, `long` jobs skipped), Ubuntu
+    `internal/wsrsrc` `31` `TestCI*` PASS `0` SKIP, under 3-way overlap with
+    release `52238584451` (`06:20:34Z`–`07:09:52Z`, `2958s` browser overlap)
+    and browser `52236719526`. Explicit Windows `rc124` deadlines occurred in
+    `ws-mcp-2` and `wsdashboard-4`; this result claims neither a `<= 30m` pass
+    nor zero Windows deadlines. Upstream items `#1` curl, `#2` `wsdev` `-json`,
+    `#3` golden, and `#4` `HiddenFrame` are fixed on `develop`
+    (`0e7e45eaac979c050f324759783a46415eae2241` for `HiddenFrame`); `#5` Ubuntu
+    `mcp` `840s` deadline and `#6` Windows `DaemonServeLifecycle` opt-in
+    `false` `3m` wait remain reported upstream follow-ups.
+  - Final browser run `52236719526`
+    (`bd9ecd9b5f8614c7fdb69708fa12b55c6e205a0a`, cap `2`,
+    `2026-12-28T06:06:30Z`–`08:09:55Z`, `7405s` / `2h03m25s`): `16/20` green,
+    `4` fail (`legs 3, 5, 6, 10`); all `20` skip summaries valid
+    (`playwright=0`, `partial=false`, `missing=0`). Active `69` allow-list
+    observations: `12` passed, `57` excused red, `0` skipped (not all green).
+  - Required unlisted tests in `52236719526`: `TestTrackerDockingBrowser`
+    `32.13s` PASS unlisted (leg 4), `TestAutoPermissionUIBrowser` `20.72s` PASS
+    unlisted (leg 3), `TestDaemonReloadToastBrowser` `1.29s` PASS unlisted
+    (leg 9); `TestSceneryPortalBrowser` failed `240.46s` SwiftShader kill (leg
+    5, after `3abe5e78e0`) and was then allow-listed.
+- **Allow-list & cleanup:** Commit `9f3fbaa9b4d996da128d88adad469f68c69c335e`
+  added three Home Main Option A (`(9369)`) entries (`69 -> 72` active, no
+  hosted rerun after additions): `TestSceneryPortalBrowser` and
+  `TestSessionUsageModalBrowser` (`261228-bug-hosted-ubuntu-browser-slow-hang-reds`),
+  and `TestBgExecMonitorBrowser`
+  (`261228-bug-hosted-ubuntu-browser-state-lifecycle-reds`).
+  `TestHiddenFrameHoldsItsUpdatesUntilShown` (leg 3) stayed unlisted (fixed on
+  `develop` by `0e7e45eaac97`). PR #13 closed `2026-12-28T08:18:41Z`; temp
+  remote branch deletion verified.
+- **Local verification (`17:21`–`17:28` KST, non-exclusive `exec.locked`, all
+  PASS, `0` warnings, `jq` present):** `TestCI*` (`50.151s`), static guards
+  (`4.995s`), `go vet` on `internal/wsrsrc` (Darwin/Linux/Windows), Python
+  retry (`16` tests), shard fixtures (`90` non-watchdog + `1` watchdog, no
+  hang). `ws/tickets.verify` passed across 5 paths with 1 existing primary-ticket
+  `sage-completeness` freshness warning.
+- **Independent 4-lens fresh `:large` review** over
+  `0692c38cd9119bfb8658e1efa697211722b71833..ce37e463da2cfc277e45f092f93f0904fea08940`:
+  ALL CLEAN (`0` Critical / `0` Important; escalation: `none`; optional minors
+  deferred per lead preference). Findings under
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@872a58ea/review-paths/`:
+  correctness `b7e5f24e-01-findings.md`, fit `25a94c0b-01-findings.md`, test
+  `2676f272-01-findings.md`, performance `8c98011c-01-findings.md`.
+- **Follow-up:** `261228-chore-browser-ci-first-release-overlap-measurement`
+  (`max-parallel: 2` provisional; real 2-way release overlap calibration
+  deferred `(9925)`/`(9929)`, non-blocking).
