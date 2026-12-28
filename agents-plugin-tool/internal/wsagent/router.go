@@ -289,11 +289,12 @@ func routerInput(e wsinbox.Entry, allowBoard bool) (query string, explore bool) 
 // straight to the Lead and a promotion has SteeredFrom. VoiceInput alone
 // does not disqualify: the voice wrapper is synthesized later by
 // Entry.Text(). Only mechanical invariants remain: a leading command
-// prefix and the user text size cap. Attachments never disqualify; they
+// prefix, the user text size cap, and staged actions, which commit only on a
+// turn the Lead receives. Attachments never disqualify; they
 // travel as metadata (routerAttachments), never as bodies.
 func routerRequest(e wsinbox.Entry, allowBoard bool) (routerQuery, bool) {
 	if !e.User || e.Steer || e.Interrupt || e.Command != nil || e.Cron != nil || e.SystemNotice || e.EventID != "" ||
-		e.SteeredFrom != "" {
+		e.SteeredFrom != "" || len(e.StagedActions) != 0 {
 		return routerQuery{}, false
 	}
 	// Routing.Text precedes file block expansion. Without it, Parts is the

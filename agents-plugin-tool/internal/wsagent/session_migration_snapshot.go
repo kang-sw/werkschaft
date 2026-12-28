@@ -198,6 +198,7 @@ func cloneMigrationRecord(rec Record) Record {
 	out.Mail = slices.Clone(rec.Mail)
 	out.Queued = cloneMigrationQueued(rec.Queued)
 	out.BoardSidecarQueue = slices.Clone(rec.BoardSidecarQueue)
+	out.StagedInputs = slices.Clone(rec.StagedInputs)
 	if rec.BoardSidecarActive != nil {
 		active := *rec.BoardSidecarActive
 		active.IDs = slices.Clone(rec.BoardSidecarActive.IDs)
@@ -210,6 +211,7 @@ func cloneMigrationRecord(rec Record) Record {
 	out.DurableSteers = cloneMigrationDurableSteers(rec.DurableSteers)
 	if rec.DurableTurn != nil {
 		turn := *rec.DurableTurn
+		turn.stagedIDs = newStagedIDList(turn.stagedIDs.list())
 		out.DurableTurn = &turn
 	}
 	out.DurableInboxClaims = slices.Clone(rec.DurableInboxClaims)
@@ -218,6 +220,7 @@ func cloneMigrationRecord(rec Record) Record {
 		out.HarnessInstructionsApplied = &stamp
 	}
 	out.Reports = slices.Clone(rec.Reports)
+	out.stagedReports = cloneStagedReports(rec.stagedReports)
 	if rec.LastTurn != nil {
 		last := *rec.LastTurn
 		out.LastTurn = &last
@@ -249,6 +252,7 @@ func cloneMigrationQueued(in []QueuedInput) []QueuedInput {
 		out[i] = input
 		out[i].inboxIDs = slices.Clone(input.inboxIDs)
 		out[i].boardInboxIDs = slices.Clone(input.boardInboxIDs)
+		out[i].stagedIDs = slices.Clone(input.stagedIDs)
 		if input.Command != nil {
 			command := *input.Command
 			out[i].Command = &command
@@ -265,6 +269,7 @@ func cloneMigrationDurableSteers(in []durableSteer) []durableSteer {
 	out := make([]durableSteer, len(in))
 	for i, steer := range in {
 		out[i] = steer
+		out[i].stagedIDs = newStagedIDList(steer.stagedIDs.list())
 		if steer.board != nil {
 			board := *steer.board
 			board.IDs = slices.Clone(steer.board.IDs)
@@ -287,6 +292,7 @@ func cloneMigrationSteered(in []steeredReport) []steeredReport {
 		out[i].InboxClaims = slices.Clone(steer.InboxClaims)
 		out[i].Queued = cloneMigrationQueued(steer.Queued)
 		out[i].Senders = slices.Clone(steer.Senders)
+		out[i].stagedIDs = slices.Clone(steer.stagedIDs)
 	}
 	return out
 }

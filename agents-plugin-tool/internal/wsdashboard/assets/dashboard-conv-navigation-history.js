@@ -307,7 +307,7 @@
     var target = e && e.target;
     var chipsBar = typeof cchips !== "undefined" ? cchips : null;
     if (chipsBar && chipsBar.contains && chipsBar.contains(link)) {
-      if (target && target.closest && target.closest(".unchip, [data-unchip], [data-untchip], [data-unmchip], [data-unselection], [data-unwpick], [data-unwcon], [data-unclose-request], [data-unvoice-input], input, textarea, select")) return "";
+      if (target && target.closest && target.closest(".unchip, [data-unchip], [data-untchip], [data-unmchip], [data-unselection], [data-unwpick], [data-unwcon], [data-unclose-request], [data-remove-action], [data-unvoice-input], input, textarea, select")) return "";
       return "chip";
     }
     var field = typeof ctext !== "undefined" ? ctext : null;

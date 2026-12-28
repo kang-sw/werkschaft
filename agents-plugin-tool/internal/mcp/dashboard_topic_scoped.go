@@ -90,7 +90,8 @@ func (src *DashboardSessionSource) historyBoardRecord(reg wsdashboard.Registrati
 			capture := func(b *wswhiteboard.BoardDB) {
 				record = identity
 				record.boardInstance, record.boardRevision, record.boardHeld = b.Instance(), b.Revision(), b.HeldIDs()
-				board = topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld)
+				record.boardStampedTopics = b.RubberStampTopics()
+				board = topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld, record.boardStampedTopics)
 				ok = true
 			}
 			if src.store.boards.peekHeld(identity.Root, candidate, capture) {
@@ -174,8 +175,9 @@ func (src *DashboardSessionSource) readTopicRequest(reg wsdashboard.Registration
 		var err error
 		if !src.store.boards.peekHeld(record.Root, sessionKey, func(b *wswhiteboard.BoardDB) {
 			name, found, err = b.TargetTopic(q.Target)
+			record.boardStampedTopics = b.RubberStampTopics()
 			record.boardInstance, record.boardRevision, record.boardHeld = b.Instance(), b.Revision(), b.HeldIDs()
-			board = topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld)
+			board = topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld, record.boardStampedTopics)
 		}) || err != nil {
 			return nil, false
 		}
@@ -242,6 +244,7 @@ func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot,
 			projection, record.boardRevision, record.boardHeld, err = b.HistoryTopics(names, q.Tail)
 		}
 		record.boardInstance = b.Instance()
+		record.boardStampedTopics = b.RubberStampTopics()
 		record.boardMockups = b.MockupIndex()
 	})
 	if !found || err != nil || projection == nil && rows == nil {
@@ -253,7 +256,7 @@ func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot,
 	} else {
 		meta = rows.Metadata()
 	}
-	board := topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld)
+	board := topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld, record.boardStampedTopics)
 	tickets := &recordedTickets{status: func(stem string) (string, bool) { return src.ticketDirs.status(record.Root, stem) }, seen: map[string]ticketDep{}}
 	agents := src.boardAgents(reg.ReplyID)
 	in := servedViewInput(record, reg.ReplyID)

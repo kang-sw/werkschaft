@@ -171,7 +171,10 @@ func (c *conv) finishClose() {
 	}
 	if len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {
 		c.parkedReports = 0
-		c.update(func(rec *Record) { rec.Mail, rec.Reports = nil, nil })
+		c.update(func(rec *Record) {
+			rec.Mail = nil
+			rec.takeReports() // settleStaged discards their actions
+		})
 	}
 	c.heldSenders = nil
 	c.r.revokeToken(c.rec.ReplyID)

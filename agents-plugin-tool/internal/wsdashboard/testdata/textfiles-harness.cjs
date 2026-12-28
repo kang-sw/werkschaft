@@ -402,7 +402,7 @@ function buildFullFixture(opts) {
     mentions: [],
     bmentions: [],
     bselections: [],
-    closeRequests: [],
+    closeRequests: [], stagedActions: [], validStagedActions: x => x || [],
     wpicks: [],
     wconsoles: [],
     voiceInput: false,

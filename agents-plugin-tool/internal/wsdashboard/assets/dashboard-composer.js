@@ -13,6 +13,176 @@
   // New pushes retain their source, one memo, and image references together.
   // Drafts and requests serialize these views into the existing text field.
   var bselections = [];
+  // Board actions belong to this composer's frozen board incarnation. The
+  // empty string is a valid never-loaded board. A missing token is not.
+  var stagedActions = [], heldStamps = new Map(), stampRegistered = false;
+  function stampTopicTitle(topic, fallback) {
+    var section = $(wbTopicTarget(topic));
+    var label = section && section.querySelector(":scope > .tophead > .tbar .tname");
+    return label && label.textContent.trim() || fallback || topic;
+  }
+  function validStagedActions(list) {
+    if (!Array.isArray(list) || typeof boardIncarnation !== "string") return [];
+    var byTopic = new Map();
+    list.forEach(function (a) {
+      if (!a || a.kind !== "topic_rubber_stamp" || typeof a.on !== "boolean" || typeof a.topic !== "string") return;
+      if (a.incarnation !== undefined && a.incarnation !== boardIncarnation) return;
+      var topic = a.topic.trim();
+      if (!topic || /[\u0000-\u001f\u007f-\u009f]/.test(a.topic) || new TextEncoder().encode(topic).length > 200) return;
+      var title = stampTopicTitle(topic, typeof a.title === "string" && a.title.trim());
+      byTopic.set(topic, { kind: a.kind, topic: topic, on: a.on, title: title });
+    });
+    return Array.from(byTopic.values());
+  }
+  function stagedActionChip(action, editable) {
+    var cap = doc.createElement("span"), badge = doc.createElement("span"), title = doc.createElement("span");
+    cap.className = "rs-cap " + (action.on ? "is-enable" : "is-disable");
+    cap.setAttribute("data-stamp-topic", action.topic);
+    cap.setAttribute("data-stamp-on", String(action.on));
+    badge.className = "rs-cap-badge";
+    var icon = gIcon(action.on ? "stamp-spark" : "stamp-unplug");
+    icon.setAttribute("viewBox", "0 0 26 16");
+    badge.appendChild(icon);
+    badge.appendChild(doc.createTextNode(action.on ? wsT("js.wb.stamp.on") : wsT("js.wb.stamp.off")));
+    cap.appendChild(badge);
+    title.className = "rs-cap-topic";
+    title.textContent = title.title = action.title || action.topic;
+    cap.appendChild(title);
+    if (editable) {
+      var remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "unchip";
+      remove.setAttribute("data-remove-action", action.topic);
+      remove.title = wsT("js.wb.stamp.unstage");
+      remove.setAttribute("aria-label", remove.title + " · " + title.title);
+      remove.appendChild(gIcon("x"));
+      cap.appendChild(remove);
+    } else cap.setAttribute("data-stamp-incarnation", boardIncarnation);
+    return cap;
+  }
+  function stampComposerCurrent() {
+    if (!stampRegistered || !rid || rid !== root.getAttribute("data-rid") || hideComposer ||
+        !ctext.isConnected || !cchips.isConnected || typeof boardIncarnation !== "string" ||
+        boardIncarnation !== root.getAttribute("data-board-incarnation")) return false;
+    // JSON shell patches can replace the history marker without replacing the root.
+    var board = region("board"), marker = board && board.querySelector("template[data-history-images]");
+    return !marker || (marker.getAttribute("data-board-incarnation") || "") === boardIncarnation;
+  }
+  function syncStampButtons() {
+    var enabled = stampComposerCurrent(), pending = new Map();
+    if (enabled) {
+      heldStamps.forEach(function (on, topic) { pending.set(topic, on ? "held-on" : "held-off"); });
+      stagedActions.forEach(function (a) { pending.set(a.topic, a.on ? "staged-on" : "staged-off"); });
+    }
+    boardQ("section.topic[data-topic] button.wb-topic-rubber-stamp").forEach(function (button) {
+      var section = button.closest("section.topic[data-topic]");
+      var hidden = !enabled || section.classList.contains("closed");
+      var pose = hidden ? null : pending.get(section.getAttribute("data-topic")) || null;
+      if (button.getAttribute("data-stamp-pending") !== pose) {
+        if (pose) button.setAttribute("data-stamp-pending", pose);
+        else button.removeAttribute("data-stamp-pending");
+      }
+      var label = pose ? (pose.startsWith("held") ? wsT("js.wb.stamp.held") : wsT("js.wb.stamp.unstage")) :
+        button.getAttribute("data-stamp-committed") === "on" ? wsT("js.wb.stamp.disable") : wsT("js.wb.stamp.enable");
+      if (button.title !== label) button.title = label;
+      if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+      if (button.hidden !== hidden) button.hidden = hidden;
+    });
+  }
+  function removeStagedAction(topic) {
+    stagedActions = stagedActions.filter(function (a) { return a.topic !== topic; });
+    renderChips();
+    queueDraft();
+  }
+  function stageStamp(event) {
+    var v = event.detail, button = event.target;
+    if (!stampComposerCurrent() || !v || v.rid !== rid || v.incarnation !== boardIncarnation ||
+        !inBoard(button) || !button.matches("button.wb-topic-rubber-stamp") || button.hidden) return;
+    var section = button.closest("section.topic[data-topic]");
+    if (!section || section.classList.contains("closed") || section.getAttribute("data-topic") !== v.topic ||
+        v.on !== (button.getAttribute("data-stamp-committed") === "off")) return;
+    if (stagedActions.some(function (a) { return a.topic === v.topic; })) { removeStagedAction(v.topic); return; }
+    if (heldStamps.has(v.topic)) { stampNotice(wsT("js.wb.stamp.held")); return; }
+    var action = validStagedActions([{ kind: "topic_rubber_stamp", topic: v.topic, title: v.title, on: v.on }])[0];
+    if (!action) return;
+    stagedActions = stagedActions.concat(action);
+    renderChips();
+    queueDraft();
+  }
+  var stampNotices = new Set(), stampFailuresSeen = new Set();
+  function stampNotice(message) {
+    var notice = window.WsToast.show(message, { kind: "warn", onClose: function () { stampNotices.delete(notice); } });
+    stampNotices.add(notice);
+  }
+  function readStampLive() {
+    var live = region("convlive");
+    if (!live || !stampRegistered || !rid || root.getAttribute("data-rid") !== rid) return false;
+    var next = new Map(), failed = new Map();
+    q("[data-stamp-failure]", live).forEach(function (row) {
+      var id = row.getAttribute("data-stamp-failure");
+      if (!id) return;
+      var reason = row.getAttribute("data-stamp-reason");
+      var message = row.hasAttribute("data-stamp-retry") ? wsT("js.wb.stamp.retry") :
+        reason === "unconfirmed" ? wsT("js.wb.stamp.unconfirmed") :
+        reason === "superseded" ? wsT("js.wb.stamp.superseded") : wsT("js.wb.stamp.failed");
+      if (!failed.has(id)) failed.set(id, []);
+      failed.get(id).push(stampTopicTitle(row.getAttribute("data-stamp-topic")) + " · " + message);
+    });
+    failed.forEach(function (messages, id) {
+      var key = rid + "\n" + id;
+      if (stampFailuresSeen.has(key)) return;
+      stampFailuresSeen.add(key);
+      if (stampFailuresSeen.size > 128) stampFailuresSeen.delete(stampFailuresSeen.values().next().value);
+      stampNotice(messages.join("\n"));
+    });
+    q(".held .rs-cap", live).forEach(function (cap) {
+      if (cap.getAttribute("data-stamp-incarnation") !== boardIncarnation || failed.has(cap.closest(".held").getAttribute("data-entry"))) return;
+      var topic = cap.getAttribute("data-stamp-topic"), title = cap.querySelector(".rs-cap-topic");
+      var label = stampTopicTitle(topic, title.textContent);
+      if (title.textContent !== label) title.textContent = title.title = label;
+      next.set(topic, cap.getAttribute("data-stamp-on") === "true");
+    });
+    // Streaming text also swaps convlive. Leave the board alone unless a
+    // held decision actually appeared, changed or left.
+    if (next.size === heldStamps.size && Array.from(next).every(function (pair) { return heldStamps.get(pair[0]) === pair[1]; })) return false;
+    heldStamps = next;
+    return true;
+  }
+  function syncStampLive() {
+    if (readStampLive()) syncStampButtons();
+  }
+  function syncStampBoard() {
+    // Held bubbles may have arrived before the topic titles did.
+    if (heldStamps.size) readStampLive();
+    syncStampButtons();
+  }
+  function registerStampComposer() {
+    if (stampRegistered || !rid || hideComposer || !ctext.isConnected || !cchips.isConnected) return;
+    stampRegistered = true;
+    sessionOn(doc, "wb-topic-rubber-stamp", stageStamp);
+    sessionOn(doc, "wb-topic-rubber-stamp-sync", syncStampBoard);
+    boardApplied.syncStamps = syncStampBoard;
+    outboxSync.syncStamps = syncStampLive;
+    var rendered = stagedActions;
+    renderChips.staged = function () {
+      stagedActions.forEach(function (a) { cchips.appendChild(stagedActionChip(a, true)); });
+      if (rendered !== stagedActions) { rendered = stagedActions; syncStampButtons(); }
+    };
+    readStampLive();
+    syncStampButtons();
+    sessionScoped(function () {
+      stampRegistered = false;
+      boardApplied.syncStamps = outboxSync.syncStamps = renderChips.staged = null;
+      stagedActions = [];
+      heldStamps.clear();
+      stampNotices.forEach(function (notice) { notice.close(); });
+      syncStampButtons();
+    });
+  }
+  if (ctext && cchips && $("composer") && !hideComposer) {
+    onSessionBoot(registerStampComposer);
+    registerStampComposer();
+  }
   var closeRequests = [];
   function validCloseRequests(list) {
     var out = [];
@@ -459,6 +629,7 @@
       cchips.appendChild(el);
     });
     if (!inlineEditor()) renderSelectionChips();
+    renderChips.staged?.();
     closeRequests.forEach(function (r) {
       var el = doc.createElement("span"), b = doc.createElement("b"), input = doc.createElement("textarea"), x = doc.createElement("button");
       el.className = "achip close-request-chip";

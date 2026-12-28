@@ -2,10 +2,13 @@ package wswhiteboard
 
 import (
 	"html/template"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	xhtml "golang.org/x/net/html"
 )
 
 func TestTopicUserCloseHeaderAndAskCount(t *testing.T) {
@@ -65,6 +68,64 @@ func TestTopicUserCloseLocalizedAssets(t *testing.T) {
 	}
 	if got := wsi18n.T("en", "js.wb.topic.close.message"); got != "Close this topic? The agent will be notified on the next turn." {
 		t.Fatalf("English close copy = %q", got)
+	}
+}
+
+func TestTopicRubberStampHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		openAsk, committed, closed bool
+	}{
+		{"open", true, false, false},
+		{"zero", false, false, false},
+		{"committed", true, true, false},
+		{"committedZero", false, true, false},
+		{"closed", false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			topic := TopicView{Name: "topic", Label: "Design & code", RubberStamp: tc.committed, Closed: tc.closed}
+			if tc.openAsk {
+				topic.Policy = []ItemView{{}}
+			}
+			out := render(t, View{Layout: LayoutFull, Lang: "ko", Topics: []TopicView{topic}})
+			doc, err := xhtml.Parse(strings.NewReader(out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			buttons := askViewByClass(doc, "wb-topic-rubber-stamp")
+			pills := askViewByClass(doc, "wb-stamp-active")
+			if tc.closed {
+				if len(buttons)+len(pills) != 0 {
+					t.Fatal("closed topic exposed a stamp")
+				}
+				return
+			}
+			if len(buttons) != 1 || len(pills) != 1 {
+				t.Fatalf("got %d buttons, %d pills", len(buttons), len(pills))
+			}
+			b, pill := buttons[0], pills[0]
+			has := func(n *xhtml.Node, attr string) bool {
+				return slices.ContainsFunc(n.Attr, func(a xhtml.Attribute) bool { return a.Key == attr })
+			}
+			if b.Data != "button" || elementAttr(b, "type") != "button" || !has(b, "hidden") || has(b, "disabled") || has(b, "data-stamp-pending") {
+				t.Fatalf("expected a hidden, enabled native button without a pending action: %v", b.Attr)
+			}
+			if !askViewClass(b.Parent, "wb-tbar-actions") || b.PrevSibling == nil || !askViewClass(b.PrevSibling, "tnote-toggle") ||
+				b.NextSibling == nil || !askViewClass(b.NextSibling, "wb-topic-hold") {
+				t.Fatal("stamp must sit between note and hold")
+			}
+			state, title := "off", wsi18n.T("ko", "js.wb.stamp.enable")
+			if tc.committed {
+				state, title = "on", wsi18n.T("ko", "js.wb.stamp.disable")
+			}
+			if elementAttr(b, "data-stamp-committed") != state || elementAttr(b, "aria-pressed") != strconv.FormatBool(tc.committed) ||
+				elementAttr(b, "title") != title || elementAttr(b, "aria-label") != title {
+				t.Fatalf("wrong stamp state or label: %v", b.Attr)
+			}
+			if has(pill, "hidden") == tc.committed || askViewText(pill) != wsi18n.T("ko", "js.wb.stamp.active") {
+				t.Fatalf("wrong committed indicator: %v", pill.Attr)
+			}
+		})
 	}
 }
 

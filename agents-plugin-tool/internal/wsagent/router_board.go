@@ -92,6 +92,11 @@ func boardHousekeeping(query string) bool {
 
 func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, targets routerTargets) error {
 	r := c.r
+	if len(entry.StagedActions) != 0 {
+		// The executor must never take a staged action's turn from the Lead.
+		u.skipf(c.id, routerStageBoard, routerSkipBoardIneligible)
+		return nil
+	}
 	if !lead.WhiteboardOnly || !lead.BoardSidecarEnabled || r.isChildRecord(lead) {
 		if boardStructuredInput(entry) {
 			u.skipf(c.id, routerStageBoard, routerSkipBoardIneligible)

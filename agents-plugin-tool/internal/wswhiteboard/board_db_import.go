@@ -295,5 +295,8 @@ func (b *BoardDB) loadMode(full bool) error {
 	if err := b.loadHoldsLocked(); err != nil {
 		return err
 	}
-	return b.loadHygieneLocked()
+	if err := b.loadHygieneLocked(); err != nil {
+		return err
+	}
+	return b.loadRubberStampsLocked()
 }

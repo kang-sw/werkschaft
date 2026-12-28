@@ -47,6 +47,104 @@ function runCase(name, body) {
   assert.equal(r.status, 0, name + '\n' + r.stdout + r.stderr);
 }
 
+// Eager system folds whose events also asked: CreatedRows ask siblings sit
+// behind their durable entry and share its time.
+const bundlePrelude = `
+const BASE=Date.UTC(2026,11,28,4,0);
+function mm(n){return (n<10?'0':'')+n;}
+function timeOf(n){return '<time class="entry-at" data-at="'+(BASE+n*60000)+'" data-stamp="2026-12-28 04:'+mm(n)+'">04:'+mm(n)+'</time>';}
+function askOf(n,i){return '<article class="wb-entry system timeline-ask" data-entry="ask:'+i+'" id="item-'+i+'">'+timeOf(n)+'</article>';}
+function bfold(a,b,asks,orphan){var s='<div class="timeline-row" data-row="e'+a+'" data-count="'+(b-a+1)+'" data-from="04:'+mm(a)+'" data-to="04:'+mm(b)+'"><details class="system-run" data-key="system:e'+a+'" data-history-anchor="e'+a+'"><summary><span class="rl"></span><span class="lbl"></span></summary>'+(orphan?askOf(a,orphan):'');for(var i=a;i<=b;i++){s+='<article class="wb-entry system" data-entry="e'+i+'" id="e'+i+'">'+timeOf(i)+'</article>';((asks||{})[i]||[]).forEach(function(n){s+=askOf(i,n);});}return s+'</details></div>';}
+function liveFolds(h){return h.querySelectorAll('.history-live > .timeline-row').filter(r=>r.querySelector('details.system-run'));}
+function members(r){return r.querySelectorAll('.wb-entry').map(e=>e.getAttribute('data-entry'));}
+function summaryOf(r){var at=r.querySelector('.wb-range-at');return [r.getAttribute('data-row'),r.getAttribute('data-count'),r.getAttribute('data-from'),r.getAttribute('data-to'),r.querySelector('.lbl').textContent,at.getAttribute('data-from-at'),at.getAttribute('data-to-at'),at.title];}
+function expected(a,b){return ['e'+a,String(b-a+1),'04:'+mm(a),'04:'+mm(b),(b-a+1)+' · 04:'+mm(a)+'–04:'+mm(b),String(BASE+a*60000),String(BASE+b*60000),'2026-12-28 04:'+mm(a)+' – 04:'+mm(b)];}
+function same(label,got,want){require('node:assert/strict').deepEqual(got,want,label);}
+`;
+function bundleCase(name, body) { runCase(name, '(async function(){' + bundlePrelude + body + '\ndone();'); }
+
+test('a mid-fold bundled ask is admitted by a range click and by the gap hydration fallback', () => {
+  bundleCase('mid-fold', `
+  var rows=bfold(2,4,{3:[1,2]});
+  var [h,g]=setup(0,10,9);await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(rows,2,4,1));await drain();
+  same('click keeps the bundle',members(liveFolds(h)[0]),['e2','e3','ask:1','ask:2','e4']);
+  same('click counts events',[liveFolds(h)[0].getAttribute('data-count'),g.getAttribute('data-count'),requests.length,warnings],['3','6',0,[]]);
+  [h,g]=setup(0,10,9);await drain();
+  await api.hydrate(h.closest('.topic'),[{name:'a',html:full('a',rows+row(10))}],null,function(){},{immediate:true});await drain();
+  same('hydration fills the gap',[entryIds(h),g.hasAttribute('data-lazy'),warnings],[['e10','e2','e3','ask:1','ask:2','e4'],false,[]]);
+  `);
+});
+
+test('an end-of-fold bundled ask stays with its entry', () => {
+  bundleCase('end-of-fold', `
+  var [h,g]=setup(0,10,9);await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(bfold(2,4,{4:[1]}),2,4,1));await drain();
+  same('retained',[members(liveFolds(h)[0]),liveFolds(h)[0].getAttribute('data-count'),warnings],[['e2','e3','e4','ask:1'],'3',[]]);
+  `);
+});
+
+test('seam cuts move each bundled ask with its entry and count only events', () => {
+  bundleCase('seam cuts', `
+  var rows=bfold(2,6,{3:[1],4:[2],5:[3]});
+  // The older end is held: the cut keeps the newer part.
+  var [h,g]=setup(0,10,9,row(2)+row(3)+row(10));await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(rows,2,6,4));await drain();
+  var f=liveFolds(h)[0];
+  same('older boundary',[members(f),summaryOf(f),g.getAttribute('data-count'),warnings],[['e4','ask:2','e5','ask:3','e6'],expected(4,6),'6',[]]);
+  // The newer end is held: the cut keeps the older part.
+  ranges=[];
+  [h,g]=setup(0,10,9,row(5)+row(6)+row(10));await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(rows,2,6,4));await drain();
+  f=liveFolds(h)[0];
+  same('newer boundary',[members(f),summaryOf(f),g.getAttribute('data-count'),warnings],[['e2','e3','ask:1','e4','ask:2'],expected(2,4),'6',[]]);
+  `);
+});
+
+test('merged bundled folds label events and end at the last entry time', () => {
+  bundleCase('merge', `
+  var [h,g]=setup(0,10,9);await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(bfold(6,8,{8:[1]}),6,8,5));await drain();
+  api.load(h,g,'up');ranges[1].resolve(answer(bfold(3,5,{4:[2]}),3,5,2));await drain();
+  var folds=liveFolds(h);
+  same('merged',[folds.length,members(folds[0]),summaryOf(folds[0]),g.getAttribute('data-count'),warnings],[1,['e3','e4','ask:2','e5','e6','e7','e8','ask:1'],expected(3,8),'3',[]]);
+  `);
+});
+
+test('a bundled ask already on the page is not repeated by a multi-entry fold', () => {
+  bundleCase('dedup', `
+  var held='<article class="wb-entry" data-entry="ask:1"></article>';
+  var [h,g]=setup(0,10,9,held+row(10));await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(bfold(2,4,{3:[1,2]}),2,4,1));await drain();
+  same('uncut',[members(liveFolds(h)[0]),liveFolds(h)[0].getAttribute('data-count'),entryIds(h).filter(x=>x==='ask:1').length,warnings],[['e2','e3','ask:2','e4'],'3',1,[]]);
+  ranges=[];
+  [h,g]=setup(0,10,9,held+row(2)+row(10));await drain();
+  api.load(h,g,'up');ranges[0].resolve(answer(bfold(2,4,{3:[1,2]}),2,4,1));await drain();
+  same('cut',[members(liveFolds(h)[0]),liveFolds(h)[0].getAttribute('data-count'),entryIds(h).filter(x=>x==='ask:1').length,warnings],[['e3','ask:2','e4'],'2',1,[]]);
+  `);
+});
+
+test('an orphan leading ask refuses only a fold that would fill the gap', () => {
+  bundleCase('orphan', `
+  var [h,g]=setup(0,10,9);await drain();
+  api.page(h,g,true,50,null,true);ranges[0].resolve(answer(bfold(2,4,null,1),2,4,1));await drain();
+  same('refused',[warnings,entryIds(h),g.hasAttribute('data-lazy'),g.getAttribute('data-count')],[['History range refused a after=0 before=10 orphan ask'],['e10'],true,'9']);
+  warnings.length=0;
+  [h,g]=setup(0,5,4,row(10));await drain();
+  same('outside the gap',[api.fill(g,templates(parse(full('a',bfold(2,4,{3:[2]})+bfold(7,8,null,1)+row(10))))),entryIds(h),warnings],[1,['e10','e2','e3','ask:2','e4'],[]]);
+  `);
+});
+
+test('a palette seek cuts into a fold with a mid-fold bundled ask', () => {
+  paletteCase('bundled seek', bundlePrelude + `
+  var [h]=setup(0,10,9);
+  var pending=pick({kind:'board-entry',entry:'e3',visibleAfter:7});
+  await reply(0,answer(bfold(1,3,{2:[1]}),1,3,0));await pending;
+  must('bundle placed once',entryIds(h),['e1','e2','ask:1','e3','e10']);
+  must('newer side keeps the event count',[bounds(h),warnings],[[[3,10,6]],[]]);
+  `);
+});
+
 test('multi-ask turns load via a range page and a narrowed complete gap', () => {
   runCase('asks', `(async function(){
   var asks='<div class="timeline-row" data-row="e2" data-count="1"><article class="wb-entry system timeline-ask" data-entry="e2" id="e2"></article><article class="wb-entry system timeline-ask" data-entry="ask:1" id="item-1"></article><article class="wb-entry system timeline-ask" data-entry="ask:2" id="item-2"></article></div>';

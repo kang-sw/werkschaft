@@ -8,7 +8,7 @@ function fixture() {
   const c = vm.createContext({
     Promise, console, framed: true, compact: false, worktree: '', mode: 'live',
     rid: 'a', root: { getAttribute: () => 'session' },
-    ctext: { value: 'saved composer' }, cmdSel: null, imgs: [], closeRequests: [],
+    ctext: { value: 'saved composer' }, cmdSel: null, imgs: [], closeRequests: [], stagedActions: [],
     boardAnswers: () => false, topicNotes: () => [], outboxUnsent: () => false,
     draftUnsaved: false, history: { replaceState() {} }, fetch() { c.fetches++; },
     setTimeout(fn, ms) { timers.set(++seq, {fn, ms}); return seq; },

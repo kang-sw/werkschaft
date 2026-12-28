@@ -98,6 +98,10 @@ func (s *Server) handleDashboardInboxDrain(id json.RawMessage, args map[string]a
 	} else if drainErr != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, drainErr))
 	}
+	if !interruptOnly {
+		// The deferred commit runs once the response holds the claimed text.
+		defer s.prepareDrainedStaged(wsmailbox.ReplyID(key), dir, records)()
+	}
 
 	if wantsJSON(args) {
 		messages := make([]dashboardInboxMessage, 0, len(records))

@@ -14,9 +14,12 @@ type QueuedInput struct {
 	// can use the IDs recovered from the top-level queue stamp.
 	inboxIDs      []string
 	boardInboxIDs []string
-	Operator      bool             `json:"operator,omitempty"`
-	Text          string           `json:"text,omitempty"`
-	Command       *wsinbox.Command `json:"command,omitempty"`
+	// stagedIDs names the entries whose staged actions wait for this text.
+	// Record.StagedInputs carries them over a restart.
+	stagedIDs []string
+	Operator  bool             `json:"operator,omitempty"`
+	Text      string           `json:"text,omitempty"`
+	Command   *wsinbox.Command `json:"command,omitempty"`
 	// Exec marks an exec job's completion notice (Entry.ExecNotice): Text is
 	// its <ws:exec> envelope, which the live ring shows as a background_exit
 	// wake, not as the user's text. An older binary ignores the field and
@@ -190,6 +193,7 @@ func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool
 				Text:            text,
 				Operator:        lead && rec.Entry.Operator,
 				inboxIDs:        []string{rec.ID()},
+				stagedIDs:       stagedRecordIDs([]wsinbox.Record{rec}),
 				After:           from,
 				Exec:            exec,
 				SystemNotice:    rec.Entry.SystemNotice,

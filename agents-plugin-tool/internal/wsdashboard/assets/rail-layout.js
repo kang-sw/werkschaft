@@ -56,13 +56,14 @@
   // topic notes among them), chips the answer chips, bmentions the board
   // mentions ({topic, id?, text}), wpicks and wconsoles the web card's
   // picked elements ({url, selector, text}) and console blocks ({url,
-  // lines}), refs the images that
+  // lines}), stagedActions the unsent board actions ({kind, topic, on, title}),
+  // refs the images that
   // reference written attachment files ({ref, name, n}), lost the numbers
   // of the pasted images it could not keep, open the open details by key, and tab
   // the tab shown. emptyDraft reports one that holds nothing to restore.
   function emptyDraft(d) {
     if (!d || typeof d !== "object") return true;
-    return !d.captureTransfer && !d.text && !d.cmd && !(d.cancelReceipts && d.cancelReceipts.length) && !(d.chips && d.chips.length) && !(d.bmentions && d.bmentions.length) && !(d.closeRequests && d.closeRequests.length) &&
+    return !d.captureTransfer && !d.text && !d.cmd && !(d.cancelReceipts && d.cancelReceipts.length) && !(d.chips && d.chips.length) && !(d.bmentions && d.bmentions.length) && !(d.closeRequests && d.closeRequests.length) && !(d.stagedActions && d.stagedActions.length) &&
       !(d.wpicks && d.wpicks.length) && !(d.wconsoles && d.wconsoles.length) && !keys(d.answers).length && !(d.refs && d.refs.length) &&
       !(d.textRefs && d.textRefs.length) && !(d.textFiles && d.textFiles.length) && !(d.lostTextFiles && d.lostTextFiles.length) &&
       !(d.binFiles && d.binFiles.length) && !(d.lostBinFiles && d.lostBinFiles.length) && !(d.lost && d.lost.length) && !keys(d.open).length && (!d.tab || d.tab === "convo");

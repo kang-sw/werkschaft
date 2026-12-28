@@ -155,7 +155,7 @@
   }
   // cexecAttached reports whether the draft carries any composer state beyond
   // its plain text: images, binary files, answer chips, topic notes, board selections,
-  // mentions, picks, console references, close requests, a selected command, or
+  // mentions, picks, console references, close requests, staged actions, a selected command, or
   // an inline capsule. A command takes none of it; a regular send does.
   function cexecAttached() {
     try {
@@ -168,6 +168,7 @@
       if (typeof wpicks !== "undefined" && wpicks && wpicks.length) return true;
       if (typeof wconsoles !== "undefined" && wconsoles && wconsoles.length) return true;
       if (typeof closeRequests !== "undefined" && closeRequests && closeRequests.length) return true;
+      if (stagedActions.length) return true;
       if (typeof cmdSel !== "undefined" && cmdSel) return true;
       if (typeof inlineEditor === "function") {
         var edit = inlineEditor();

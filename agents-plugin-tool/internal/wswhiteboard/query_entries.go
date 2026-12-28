@@ -55,7 +55,11 @@ func QueryWithHoldsOptions(state *State, heldIDs []int, payload any, opts QueryO
 		return result, problems
 	}
 	for i := range result.Topics {
-		result.Topics[i].Snooze = opts.Snoozes[result.Topics[i].Name]
+		t := &result.Topics[i]
+		t.Snooze = opts.Snoozes[t.Name]
+		if !t.Closed {
+			t.RubberStampQuote = opts.RubberStamps[t.Name]
+		}
 	}
 	if len(heldIDs) == 0 {
 		return result, problems

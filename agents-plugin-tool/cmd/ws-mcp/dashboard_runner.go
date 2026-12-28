@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsflowmode"
 	"github.com/kang-sw/devenv/internal/wsfs"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
@@ -125,6 +126,10 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 	var boardRouter wsagent.BoardRouter
 	if boards != nil {
 		boardRouter = boards
+	}
+	var stagedActions func(replyID string, accepted []string, unprepared []wsinbox.StagedDelivery) error
+	if boards != nil {
+		stagedActions = boards.DeliverStagedActions
 	}
 	runner = wsagent.NewRunner(wsagent.Options{
 		BoardRouter: boardRouter,
@@ -245,6 +250,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		QuotaResetAtForSlot:     quotaResetAtForSlot,
 		QuotaAdmissionForSlot:   companion.quotaAdmissionForSlot,
 		WhiteboardRevision:      boards.Revision,
+		StagedActions:           stagedActions,
 		OnHired:                 onHired,
 		OnTokenUsage:            onTokenUsage,
 		OnCompanionTurnEnd:      companion.onTurnEnd,
