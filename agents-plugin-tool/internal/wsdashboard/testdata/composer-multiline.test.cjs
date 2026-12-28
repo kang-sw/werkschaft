@@ -558,7 +558,7 @@ test('template and CSS follow Variant B with footer attachment and sibling send 
   assert.match(dashboardTmpl, /<div class="cfoot">/);
   assert.doesNotMatch(dashboardTmpl, /data-cfoot-empty/);
   assert.match(dashboardTmpl, /<div class="cfoot-actions"><button type="button" class="cattach cattach-foot" id="cattach"/);
-  assert.match(dashboardTmpl, /<\/svg><\/button>\{\{if \.WhiteboardCapable\}\}<button type="button" class="d-sc-trigger" id="session-controls-trigger" data-wbonly="\{\{if \.WhiteboardOnly\}\}1\{\{else\}\}0\{\{end\}\}" aria-expanded="false" aria-haspopup="dialog"/);
+  assert.match(dashboardTmpl, /<\/svg><\/button>\{\{if or \.WhiteboardCapable \.PreRouterCapable\}\}<button type="button" class="d-sc-trigger" id="session-controls-trigger"\{\{if \.WhiteboardCapable\}\} data-wbonly="\{\{if \.WhiteboardOnly\}\}1\{\{else\}\}0\{\{end\}\}"\{\{end\}\} aria-expanded="false" aria-haspopup="dialog"/);
   assert.doesNotMatch(dashboardTmpl, /id="wbonly"/);
   assert.match(dashboardCSS, /\.csend\.is-multiline \{[^}]*width: 48px;[^}]*flex-direction: column;/);
   assert.match(dashboardCSS, /\.csend-revert \{[^}]*position: absolute;/);
