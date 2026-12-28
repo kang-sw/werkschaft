@@ -371,6 +371,31 @@ for (const empty of ['', ' \n\t ']) {
     assert.deepEqual(Array.from(c.queries), [], `${label}: cached toggle performs zero sweeps`);
     bodyChildObserver.fn([{addedNodes: [], removedNodes: [wrapper]}]); run('flush();');
   }
+  // Small layers opened as modal dialogs lift the frame without a dim, so
+  // scenery keeps playing under them.
+  for (const cls of ['wcam-layer', 'rpop']) {
+    const el = vmake('dialog', [cls], {open: ''});
+    el._modal = true;
+    el._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    bodyChildObserver.fn([{addedNodes: [el], removedNodes: []}]); run('flush();');
+    assert.equal(run('lastLayoutState.dim'), 0, `modal dialog.${cls} contributes no dim`);
+    assert.equal(run('lastLayoutState.popover'), true, `modal dialog.${cls} lifts`);
+    bodyChildObserver.fn([{addedNodes: [], removedNodes: [el]}]); run('flush();');
+  }
+  // Toasts are not overlay owners: nothing is measured or posted for them.
+  {
+    const toasts = vmake('div', [], {id: 'wstoasts'});
+    const toast = vmake('div', ['wstoast']);
+    toast._read = 'toast';
+    toast._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+    childOf(toasts, toast);
+    run('reads = []; posts = [];');
+    bodyChildObserver.fn([{addedNodes: [toasts], removedNodes: []}]);
+    assert.equal(c.frames.size, 0, 'a toast schedules no layout');
+    run('flush();');
+    assert.deepEqual(Array.from(c.posts), []);
+    assert.deepEqual(Array.from(c.reads), []);
+  }
   // .shp tooltip rpop never lifts and is never measured.
   {
     const shp = vmake('div', ['rpop', 'shp']);

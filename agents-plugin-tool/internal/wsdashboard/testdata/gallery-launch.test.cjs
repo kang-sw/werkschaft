@@ -870,6 +870,76 @@ test('framed launcher publishes through shell and handles inline forms in the fr
   ui.destroy(); assert.equal(dropped,true); delete global.localStorage;
 });
 
+test('framed launcher measures plates against its surface and releases the backdrop only when it cannot paint',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), sends=[], ros=[];
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root; global.document.hidden=false;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem(){}};
+  global.window.ResizeObserver=class {
+    constructor(fn){this.fn=fn; this.targets=[]; ros.push(this);}
+    observe(e){this.targets.push(e);} disconnect(){this.targets=[];}
+  };
+  let receive;
+  global.window.WsShellBridgeScenery={attach:(slot,r)=>{receive=r; return {send:(...v)=>sends.push(v),drop(){}};}};
+  const box=(left,top,width,height)=>()=>({left,top,width,height});
+  host.getBoundingClientRect=box(100,40,800,600);
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0];
+  const dock=find('gl-dock'), bar=find('gl-scenery-bar');
+  dock.getBoundingClientRect=box(130,500,740,120); bar.getBoundingClientRect=box(90,32,200,28);
+  const flush=()=>global.window.wsLayoutScheduler.flush();
+  find('gl-scenery-toggle').click(); flush();
+  const last=()=>sends.filter(s=>s[0]==='presentation').at(-1)[1];
+  assert.deepEqual(last().dockRect,{left:30,top:460,width:740,height:120});
+  assert.deepEqual(last().barRect,{left:-10,top:-8,width:200,height:28});
+  dock.getBoundingClientRect=box(130,460,740,160);
+  ros[0].fn([{target:dock}]); flush();
+  assert.deepEqual(last().dockRect,{left:30,top:420,width:740,height:160},'a height-only dock change moves its plate');
+
+  const state={state:'ready',ready:true,contextLost:false,yielded:false,portalOwner:'board-gallery'};
+  const show=patch=>{receive({...state,...patch}); flush();};
+  const owns=()=>host.hasAttribute('data-scenery-portal'), paused=()=>host.hasAttribute('data-scenery-paused');
+  show(); assert.equal(owns(),true); assert.equal(paused(),false);
+  show({yielded:true}); assert.equal(owns(),true,'a pause keeps the shell backdrop'); assert.equal(paused(),true);
+  assert.equal(dock.hidden,false); assert.equal(bar.hidden,false);
+  show({portalOwner:'conv-plus'}); assert.equal(owns(),false);
+  show(); assert.equal(owns(),true);
+  global.document.fire=El.prototype.fire;
+  global.document.hidden=true; global.document.fire('visibilitychange');
+  assert.equal(owns(),false); assert.equal(last().visible,false);
+  ui.destroy(); delete global.localStorage;
+});
+
+test('framed pickers close on a shell-document press and drop that listener',()=>{
+  const L=load(), host=new El('div'), root=new El('html');
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  const shell=new El('document');
+  for (const e of [global.window,global.document,shell]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={document:shell}; global.localStorage={getItem:()=>null,setItem(){}};
+  global.window.WsShellBridgeScenery={attach:()=>({send(){},drop(){}})};
+  global.document.defaultView=global.window;
+  const ui=L.attach({host,t:T,icon:()=>''});
+  const find=cls=>host.find(e=>e.className.split(' ').includes(cls))[0];
+  find('gl-scenery-toggle').click(); global.window.wsLayoutScheduler.flush();
+  const listening=()=>(shell.listeners.pointerdown || []).length;
+  for (const [trigger,menu] of [['gl-scenery-pick','gl-scenery-menu'],['gl-scenery-place','gl-scenery-citymenu']]) {
+    find(trigger).click(); assert.equal(find(menu).hidden,false); assert.equal(listening(),1);
+    shell.fire('pointerdown',{target:new El('button')});
+    assert.equal(find(menu).hidden,true,menu); assert.equal(listening(),0,menu);
+  }
+  ui.destroy(); delete global.localStorage;
+});
+
 test('framed ground picker persists the choice and publishes its ground id',()=>{
   const L=load(), host=new El('div'), root=new El('html'), sends=[], writes=[];
   root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');

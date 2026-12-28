@@ -18,6 +18,7 @@ class El {
   hasAttribute(k) {return k in this.attrs;}
   removeAttribute(k) {delete this.attrs[k];}
   appendChild(el) {if (el.parentNode) el.remove(); this.children.push(el); el.parentNode=this; return el;}
+  get nextSibling() {const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null;}
   insertBefore(el,before) {if (el.parentNode) el.remove(); const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i,0,el); el.parentNode=this;}
   remove() {if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this),1); this.parentNode=null;}
   cloneNode() {const el = new El(this.tagName); el.className = this.className; el.attrs = {...this.attrs}; return el;}
@@ -314,6 +315,58 @@ test('releasing frame dim with a popover still open resumes playback',async()=>{
   bridge.dispose(); f.manager.dispose();
 });
 
+test('shell portal holds inert glass plates and keeps pack status in its own layer after #frames',async()=>{
+  const f=fixture(), later=f.body.appendChild(new El()), status=new El();
+  f.win.WsShaderPackOverlay={create:()=>({element:status,track(){},source(){},event(){},dispose(){}})};
+  f.win.WsShaderPackFeed={resolve:()=>undefined,subscribe:()=>()=>{},load(){},acquire:()=>()=>{}};
+  f.handle.onShaderPackEvent=()=>()=>{};
+  f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  const portal=f.portal(), host=status.parentNode, surface=portal.children[0];
+  assert.equal(host.id,'ws-scenery-status'); assert.equal(host.className,'ws-scenery-overlay');
+  assert.deepEqual(f.body.children,[portal,f.frames,host,later]);
+  assert.equal(host.hasAttribute('inert'),false); assert.equal(host.hasAttribute('aria-hidden'),false);
+  assert.equal(host.hidden,false);
+  assert.equal(portal.hasAttribute('inert'),true); assert.equal(portal.getAttribute('aria-hidden'),'true');
+  const [dock,bar]=surface.children.filter(el=>el.className==='ws-scenery-plate');
+  assert.deepEqual([dock,bar].map(el=>[el.getAttribute('data-plate'),el.hasAttribute('inert'),el.getAttribute('aria-hidden'),el.children.length]),
+    [['dock',true,'true',0],['bar',true,'true',0]]);
+  const box=el=>[el.style.left,el.style.top,el.style.width,el.style.height];
+  assert.deepEqual(box(dock),['20px','70px','200px','80px']); assert.deepEqual(box(bar),['0px','10px','80px','32px']);
+  f.manager.setOverlayYield(true);
+  assert.equal(portal.hidden,false); assert.equal(dock.hidden,false); assert.equal(bar.hidden,false);
+  assert.equal(host.hidden,true,'pack buttons stay out of the way of a large overlay');
+  f.manager.setOverlayYield(false); assert.equal(host.hidden,false);
+  f.publish('board-gallery',{dockRect:{left:0,top:0,width:0,height:0}});
+  assert.equal(dock.hidden,true); assert.equal(bar.hidden,false);
+  f.publish('board-gallery',{on:false}); assert.equal(host.hidden,true);
+  f.manager.dispose();
+  assert.deepEqual(f.body.children,[f.frames,later]);
+});
+
+test('a DPR-only change under a large overlay repaints one still and releases its listener',async t=>{
+  const win=new El('window'), queries=[];
+  win.devicePixelRatio=1;
+  win.matchMedia=media=>{
+    const query=Object.assign(new El(),{media,matches:false}); queries.push(query); return query;
+  };
+  const watched=()=>queries.filter(q=>q.media.startsWith('(resolution') && q.listeners.change?.length).map(q=>q.media);
+  const f=fixture({win}); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  const still=t.mock.method(f.handle,'repaintStill').mock;
+  assert.deepEqual(watched(),[],'playback reads the ratio on its own frames');
+  f.manager.setOverlayYield(true);
+  assert.deepEqual(watched(),['(resolution: 1dppx)']);
+  const presented=f.presentations.length;
+  win.devicePixelRatio=2; queries.find(q=>q.media==='(resolution: 1dppx)').fire('change');
+  assert.equal(still.callCount(),1);
+  assert.deepEqual(watched(),['(resolution: 2dppx)']);
+  assert.equal(f.presentations.length,presented,'the layout size did not change');
+  assert.equal(f.portal().hidden,false); assert.equal(f.presentations.at(-1).paused,true);
+  f.manager.setOverlayYield(false); assert.deepEqual(watched(),[]);
+  f.manager.setOverlayYield(true); assert.deepEqual(watched(),['(resolution: 2dppx)']);
+  assert.equal(still.callCount(),1);
+  f.manager.dispose(); assert.deepEqual(watched(),[]);
+});
+
 test('cold mount waits for rAF and a subsequent macrotask, keeping the static fallback until ready',async()=>{
   const f=fixture({browser:true}); f.publish();
   const pending=f.manager.ensureMounted();
@@ -381,6 +434,14 @@ test('shell contract validates scenery payloads and rejects malformed coordinate
     dockRect:rect,barRect:rect,dragging:false,dropOver:false,activate:false,...extra}});
   assert.ok(present({})); assert.ok(present({groundId:'pasture'}));
   for (const groundId of [undefined,1,'Pasture','x/y']) assert.equal(present({groundId}),null,String(groundId));
+  // Plates sit in surface coordinates, so an origin may fall outside it.
+  for (const key of ['dockRect','barRect']) {
+    assert.ok(present({[key]:{left:-12,top:-30,width:0,height:0}}), key);
+    for (const bad of [undefined,null,[0,0,10,10],{left:0,top:0,width:10},{...rect,left:NaN},{...rect,top:'0'},
+      {...rect,width:-1},{...rect,height:Infinity},{...rect,left:-32769},{...rect,width:32769}]) {
+      assert.equal(present({[key]:bad}),null,key+' '+JSON.stringify(bad));
+    }
+  }
   assert.equal(message({wsShell:'layout',pincol:false,dim:0,popover:'true'}),null);
   assert.ok(message({wsShell:'layout',pincol:false,dim:0,popover:true}));
 });
@@ -750,5 +811,9 @@ test('popover keeps portal live and companion unpaused while preserving data-fpo
   assert.match(shellCss,/:root\[data-shell\]\[data-fpopover\] \.frames \{ z-index: var\(--z-popovers\); \}/);
   assert.doesNotMatch(galCss,/\[data-fpopover\] #ws-scenery-portal/);
   assert.match(galCss,/#ws-scenery-portal\[hidden\] \{ display: none; \}/);
+  assert.match(galCss,/:root\[data-frame\] \.gal-plus\[data-scenery\]\[data-scenery-portal\] \{ background: transparent; \}/);
+  assert.doesNotMatch(galCss,/\[data-scenery-portal\][^{}]*\{[^}]*(?:visibility: hidden|pointer-events: none)/,'the frame controls stay live over their plates');
+  assert.match(shellCss,/#ws-scenery-status \{[^}]*z-index: 0;[^}]*pointer-events: none/);
+  assert.match(shellCss,/#ws-scenery-status button \{ pointer-events: auto; \}/);
   unsub(); bridge.dispose(); f.manager.dispose();
 });
