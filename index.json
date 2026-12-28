@@ -626,67 +626,14 @@
     "261227-chore-dogfood-small-hints-batch": {
       "registered_at": "2026-12-26T17:14:04Z"
     },
-    "261227-chore-frontend-builder-rust-toolchain": {
-      "registered_at": "2026-12-26T15:16:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "docs/261228-drop-earth-landscape-tickets",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:41:49Z"
-      }
-    },
     "261227-chore-gallery-scenery-landed-scenes-follow-up": {
       "registered_at": "2026-12-27T05:28:42Z"
     },
     "261227-chore-whiteboard-hygiene-review-followups": {
       "registered_at": "2026-12-26T17:01:01Z"
     },
-    "261227-epic-scenery-any-place-on-earth": {
-      "registered_at": "2026-12-27T10:00:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "docs/261228-drop-earth-landscape-tickets",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:41:55Z"
-      }
-    },
     "261227-feat-review-handler-branch-size-split": {
       "registered_at": "2026-12-26T17:14:10Z"
-    },
-    "261227-feat-scenery-earth-climate": {
-      "registered_at": "2026-12-27T10:00:35Z"
-    },
-    "261227-feat-scenery-earth-ground": {
-      "registered_at": "2026-12-27T10:00:40Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "docs/261228-drop-earth-landscape-tickets",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:41:15Z"
-      }
-    },
-    "261227-feat-scenery-earth-light": {
-      "registered_at": "2026-12-27T13:47:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "docs/261228-drop-earth-landscape-tickets",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:41:25Z"
-      }
-    },
-    "261227-feat-scenery-earth-trees": {
-      "registered_at": "2026-12-27T13:47:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "docs/261228-drop-earth-landscape-tickets",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:41:31Z"
-      }
     },
     "261227-feat-ws-prepare-progressive-unlock-and-proactive-core": {
       "registered_at": "2026-12-27T02:59:59Z"
@@ -699,16 +646,6 @@
     },
     "261227-research-browser-red-leftovers": {
       "registered_at": "2026-12-26T17:42:48Z"
-    },
-    "261227-research-scenery-earth-elements": {
-      "registered_at": "2026-12-27T10:00:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "docs/261228-drop-earth-landscape-tickets",
-        "phase": "closed",
-        "touched_at": "2026-12-28T13:41:37Z"
-      }
     },
     "261228-bug-hosted-ubuntu-browser-geometry-and-pointer-reds": {
       "registered_at": "2026-12-28T02:21:21Z"
@@ -745,19 +682,6 @@
         "touched_at": "2026-12-28T13:21:23Z",
         "impl": {
           "branch": "impl/develop/blame-goal-spout"
-        }
-      }
-    },
-    "261228-feat-companion-werkschaft-self-knowledge-and-product-guide": {
-      "registered_at": "2026-12-28T12:23:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T12:50:14Z",
-        "impl": {
-          "branch": "impl/develop/duly-lily-oops"
         }
       }
     },
