@@ -283,13 +283,90 @@
       if (!video.paused) video.pause();
       else video.play().catch(updatePlay);
     }
+
+    var idleTimer;
+    var keyboard = false;
+    var dragging = null;
+    var seeking = false;
+    var picking = false;
+    var revealTap = false;
+
+    function showControls() {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+      if (stage.classList.contains('is-controls-hidden')) stage.classList.remove('is-controls-hidden');
+    }
+    function activity() {
+      showControls();
+      if (video.paused || video.ended || seeking || video.seeking || dragging !== null || picking) return;
+      idleTimer = setTimeout(function () {
+        idleTimer = null;
+        if (video.paused || video.ended || (keyboard && controls.contains(document.activeElement))) return;
+        stage.classList.add('is-controls-hidden');
+      }, 2500);
+    }
+    cleanup.push(showControls);
+    on(video, 'play', activity);
+    on(video, 'pause', showControls);
+    on(video, 'ended', showControls);
+    on(video, 'volumechange', activity);
+    on(volume, 'input', activity);
+    on(stage, 'pointermove', activity);
+    on(controls, 'focusin', activity);
+    // Hiding can itself blur a pointer-focused control. Only keyboard focus
+    // needs to restart the timer on its way out.
+    on(controls, 'focusout', function () { if (keyboard) activity(); });
+    // Reveal before Tab's default action skips visibility:hidden controls.
+    on(document, 'keydown', function () {
+      keyboard = true;
+      revealTap = false;
+      activity();
+    });
+    function touchOnHiddenVideo(event) {
+      if (event.target !== video || !stage.classList.contains('is-controls-hidden')) return false;
+      return event.pointerType ? event.pointerType === 'touch' :
+        event.detail > 0 && window.matchMedia('(pointer: coarse)').matches;
+    }
+    on(stage, 'pointerdown', function (event) {
+      keyboard = false;
+      // A move can reveal the bar between touch-down and the synthesized click.
+      revealTap = touchOnHiddenVideo(event);
+      if (event.target === seek || event.target === volume) dragging = event.pointerId;
+      if (event.target === cc) picking = true;
+      activity();
+    });
+    function release(event) {
+      if (event.type === 'pointercancel') revealTap = false;
+      if (dragging === null || (event.type !== 'blur' && event.pointerId !== dragging)) return;
+      dragging = null;
+      endSeek();
+    }
+    on(document, 'pointerup', release);
+    on(document, 'pointercancel', release);
+    on(window, 'blur', release);
+    function startSeek() { seeking = true; activity(); }
+    function endSeek() { seeking = false; activity(); }
+    on(video, 'seeking', startSeek);
+    on(video, 'seeked', endSeek);
+    on(seek, 'input', startSeek);
+    on(seek, 'change', endSeek);
+    on(cc, 'focus', function () { picking = true; activity(); });
+    function endPick() { picking = false; activity(); }
+    on(cc, 'change', endPick);
+    on(cc, 'blur', function () { if (picking) endPick(); });
+    on(video, 'click', function (event) {
+      var reveal = revealTap || touchOnHiddenVideo(event);
+      revealTap = false;
+      activity();
+      if (!reveal) togglePlay();
+    });
+
     on(video, 'loadedmetadata', function () { subs.sync(); updateTime(); });
     on(video, 'durationchange', updateTime);
     on(video, 'timeupdate', updateTime);
     on(video, 'play', updatePlay);
     on(video, 'pause', updatePlay);
     on(video, 'volumechange', updateVolume);
-    on(video, 'click', togglePlay);
     on(play, 'click', togglePlay);
     on(seek, 'input', function () { video.currentTime = Number(seek.value); });
     on(mute, 'click', function () {
@@ -318,6 +395,8 @@
       try {
         if (expanded()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
         else if (request) await request.call(stage);
+        // iOS native fullscreen owns controls and captions. Our auto-hide
+        // applies inline and in container fullscreen only.
         else video.webkitEnterFullscreen();
       } catch (e) { updateFullscreen(); }
     }
@@ -333,6 +412,7 @@
         label(seek, t('tour.seek'));
         label(volume, t('tour.volume'));
         subs.translate(t);
+        activity();
         updatePlay();
         updateVolume();
         updateFullscreen();

@@ -322,6 +322,22 @@
   background: linear-gradient(to top, rgba(10, 12, 18, 0.94), rgba(10, 12, 18, 0.72) 75%, transparent);
   color: #eef1f7;
 }
+.tour-frame.is-controls-hidden .tour-controls {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.tour-frame.is-controls-hidden .tour-caption-box {
+  /* Keep a bottom inset even with the shorter mobile controls. */
+  transform: translateY(48px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-caption-box { transition: transform 180ms ease; }
+  .tour-controls { transition: opacity 180ms ease; }
+  .tour-frame.is-controls-hidden .tour-controls {
+    transition: opacity 180ms ease, visibility 0s linear 180ms;
+  }
+}
 .tour-ctrl-row {
   display: flex;
   align-items: center;
