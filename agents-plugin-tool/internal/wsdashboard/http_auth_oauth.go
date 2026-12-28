@@ -280,10 +280,7 @@ func (a *HTTPAuth) tokenExchange(ctx context.Context, t *httpAuthTarget, slot ws
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	if !clientSecret.IsZero() {
-		// RFC 6749 §2.3.1: form-encode both parts of the Basic credential.
-		req.SetBasicAuth(url.QueryEscape(slot.ClientID), url.QueryEscape(clientSecret.Reveal()))
-	}
+	setHTTPAuthClientBasic(req, slot.ClientID, clientSecret)
 	var received atomic.Int64
 	client, transport := network.client(a.selfPort, CurlSession{Authorize: authorize}, true, &received)
 	defer transport.CloseIdleConnections()
@@ -332,6 +329,16 @@ func (a *HTTPAuth) tokenExchange(ctx context.Context, t *httpAuthTarget, slot ws
 		return httpAuthTokenResponse{}, err
 	}
 	return httpAuthTokenResponse{access: body.AccessToken, refresh: body.RefreshToken, life: life}, nil
+}
+
+// setHTTPAuthClientBasic authenticates a token request as a confidential
+// client (client_secret_basic); without a secret it leaves req unchanged.
+func setHTTPAuthClientBasic(req *http.Request, clientID string, secret wscred.Secret) {
+	if secret.IsZero() {
+		return
+	}
+	// RFC 6749 §2.3.1: form-encode both parts of the Basic credential.
+	req.SetBasicAuth(url.QueryEscape(clientID), url.QueryEscape(secret.Reveal()))
 }
 
 func httpAuthTokenText(s string) bool {
