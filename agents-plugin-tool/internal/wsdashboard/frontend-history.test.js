@@ -13,7 +13,10 @@ const setup = domPrelude + contract.split('` + historyDOMPrelude + `')[1].split(
 const regression = contract.split('` + string(asset) + `')[1].split('\n`')[0];
 const scheduler = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n';
 const asset = scheduler + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;');
-function run(source) { vm.runInNewContext(source, { console }, { timeout: 10000 }); }
+// The timeout guards one synchronous VM entry against a hang; it is not a budget
+// for a whole scenario, whose fake-DOM cost grows with rows and host load.
+const guard = { timeout: 10000 };
+function run(source) { vm.runInNewContext(source, { console }, guard); }
 
 test('history retains gap, pending-height, navigation, restore and auto-fold contracts', () => {
   run("var BOARD='',BODY_CLASS='';" + prelude + setup + asset.replace('h._wbHistoryFilling = true;\n      if (topicVisible(h, snap)) resume(h); else fillLater(h);', '') + regression);
@@ -44,7 +47,9 @@ test('watchBoard subscriptions defer visibility and scroller probes into one rea
 });
 
 test('27-topic initial history batches writes before reads and coalesces late resumes', () => {
-  run("var BOARD='',BODY_CLASS='';" + prelude + setup + `
+  const context = vm.createContext({ console });
+  const step = source => vm.runInContext(source, context, guard);
+  step("var BOARD='',BODY_CLASS='';" + prelude + setup + `
 var histories=[];for(var i=0;i<27;i++)histories.push(board(gap(rows(1,200,7),true)+row(201,20)));
 // A browser frame handle is truthy and cancellable, and the 4 ms measurement
 // budget reads a frozen clock, so only the 64-row budget bounds a round.
@@ -60,7 +65,14 @@ E.prototype.getBoundingClientRect=function(){reads++;if(dirty){flushes++;dirty=f
 flush();
 // Each topic's own tail read spends the same budget first: 27 + 32 + 5 = 64.
 check('round 1 shares 64 measured rows across topics',histories.map(function(h){return liveIDs(h).length;}),[33,6].concat(Array(25).fill(1)));
-while(frames.length)flush();
+`);
+  // At most a resume frame and a scheduler frame per 64-row round, plus two:
+  // a fill that never settles fails here instead of running into the guard.
+  const cap = 2 * Math.ceil(27 * 140 / 64) + 2;
+  for (let i = 0; i < cap && context.frames.length; i++) step('flush()');
+  step(`
+var queued=window.wsLayoutScheduler.pending();
+check('initial fill settles within its frame cap',[frames.length,queued.reads,queued.writes,queued.postReads,queued.trailingWrites,queued.frame],[0,0,0,0,0,false]);
 check('27 exact bottom windows',histories.map(function(h){return liveIDs(h).length;}),Array(27).fill(141));
 // Each global-budget round batches admission and anchor compensation.
 check('batch layout flushes bounded per 64-row round',flushes<=2*Math.ceil(27*140/64)+2,true);
