@@ -919,6 +919,30 @@ test('framed ground picker follows shell actions, persists the choice and publis
   ui.destroy(); delete global.localStorage;
 });
 
+test('framed gallery weather unsubscribes while the shell pauses scenery and resubscribes on close',()=>{
+  const L=load(), host=new El('div'), root=new El('html'), live=new Set();
+  root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');
+  global.document.documentElement=root;
+  host.className='gal-plus'; host.classList={contains:c=>c==='gal-plus'}; host.setAttribute('data-active','');
+  for (const e of [global.window,global.document]) {
+    e.listeners={}; e.addEventListener=El.prototype.addEventListener;
+    e.removeEventListener=function(k,fn){this.listeners[k]=(this.listeners[k] || []).filter(x=>x!==fn);};
+  }
+  global.window.parent={}; global.localStorage={getItem:()=>null,setItem(){}};
+  global.window.WsWeatherFeed={subscribe(fn){live.add(fn); return ()=>live.delete(fn);}};
+  let receive;
+  global.window.WsShellBridgeScenery={attach:(slot,r)=>{receive=r; return {send(){},drop(){}};}};
+  const ui=L.attach({host,t:T,icon:()=>''});
+  host.find(e=>e.className.includes('gl-scenery-toggle'))[0].click(); global.window.wsLayoutScheduler.flush();
+  assert.equal(live.size,1);
+  const state={state:'ready',ready:true,contextLost:false,portalOwner:'board-gallery'};
+  receive({...state,yielded:true}); assert.equal(live.size,0,'released before any queued write');
+  global.window.wsLayoutScheduler.flush(); assert.equal(live.size,0);
+  receive({...state,yielded:false}); assert.equal(live.size,1);
+  global.window.wsLayoutScheduler.flush();
+  ui.destroy(); assert.equal(live.size,0); delete global.localStorage;
+});
+
 test('framed city badge follows shell actions, persists city and weather and sends localized gallery weather',()=>{
   const L=load(), host=new El('div'), root=new El('html'), sends=[], store={};
   root.setAttribute('data-frame','1'); root.setAttribute('data-rid','r1');

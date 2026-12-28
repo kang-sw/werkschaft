@@ -62,7 +62,7 @@ function fixture({browser=false,portal=true,win=new El('window'),mount}={}) {
       {options:{loadScenery, ...extra},notify:s=>notices.push(s), ...hooks});
   }
   function resolveReady() {ready=true; options.onReady(handle.getInitStats());}
-  return {manager,doc,win,body,frames,raf,tasks,events,active,presentations,pointers,weather,notices,publish,resolveReady,
+  return {manager,handle,doc,win,body,frames,raf,tasks,events,active,presentations,pointers,weather,notices,publish,resolveReady,
     get options(){return options;}, counts:()=>({mounts,imports,disposed}), portal:()=>body.children.find(e=>e.id==='ws-scenery-portal')};
 }
 const flush = ()=>new Promise(resolve=>setImmediate(resolve));
@@ -195,7 +195,7 @@ async function shellFixture(t, render) {
     reduced(on) {win.matchMedia('(prefers-reduced-motion: reduce)').flip(on);},
     dragging(on) {manager.setDrag(on,'board-gallery','r1');},
   };
-  return {f, gates, move, shellMove, delivered, calls, pointer, presentation, scheduler,
+  return {f, handle, gates, move, shellMove, delivered, calls, pointer, presentation, scheduler,
     blur:()=>events.dispatchEvent(new Event('blur')), mutate:()=>mutate(f.frames)};
 }
 
@@ -236,8 +236,8 @@ for (const render of ['worker','main']) {
         mutate(); setGate(true);
         f.publish('board-gallery',{...patch,on:gate!=='off'});
         move(); shellMove(); manager.setPointer(.1,.2);
-        if (gate==='hidden' || gate==='dragging') blur();
-        else doc.fire('pointerleave');
+        if (gate!=='hidden' && gate!=='dragging') doc.fire('pointerleave');
+        if (gate==='hidden' || gate==='dragging' || gate==='overlay') blur();
       }
       if (gate==='overlay') {
         before.presentation++;
@@ -268,6 +268,75 @@ for (const render of ['worker','main']) {
     });
   }
 }
+
+for (const render of ['worker','main']) {
+  test(`${render} scenery paused in a hidden tab repaints one still after a DPR change on return`,async t=>{
+    const {f,handle,gates}=await shellFixture(t,render), {win}=f;
+    const still=t.mock.method(handle,'repaintStill').mock;
+    gates.overlay(true); gates.hidden(true);
+    win.devicePixelRatio=2;
+    assert.equal(still.callCount(),0);
+    const mark=win.worker?.posted.length;
+    gates.hidden(false);
+    assert.equal(still.callCount(),1);
+    if (win.worker) {
+      const sent=win.worker.posted.slice(mark).map(entry=>entry.message.type);
+      assert.equal(sent.filter(type=>type==='repaint-still').length,1);
+      assert.equal(sent.at(-1),'repaint-still','the worker is visible, resized and active before the still');
+    }
+  });
+}
+
+test('a paused resize swap restores the owner weather and never replays it to another owner',async t=>{
+  const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  const still=t.mock.method(f.handle,'repaintStill').mock;
+  const payload={utcOffsetMin:0,weather:'snow',season:'winter'};
+  f.manager.setWeatherState(payload,'board-gallery','r1');
+  f.manager.setOverlayYield(true); f.manager.beginSwap();
+  assert.equal(f.portal().hidden,true);
+  f.publish('board-gallery',{rect:{left:30,top:80,width:720,height:450}});
+  assert.equal(f.portal().hidden,false); assert.equal(f.weather.at(-1),payload);
+  assert.equal(still.callCount(),1,'the re-presented size gets one still');
+  for (const rid of ['r2','r1']) {
+    f.manager.beginSwap(); f.publish('board-gallery',{rid});
+    assert.equal(f.weather.at(-1),null,rid);
+  }
+  f.manager.dispose();
+});
+
+test('lifecycle transitions still hide a paused portal',async()=>{
+  for (const gate of ['off','detach','route','swap']) {
+    const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+    f.manager.setOverlayYield(true); assert.equal(f.portal().hidden,false,gate);
+    if (gate==='off') f.publish('board-gallery',{on:false});
+    if (gate==='detach') f.manager.unregister('r1','board-gallery');
+    if (gate==='route') f.publish('board-gallery',{visible:false});
+    if (gate==='swap') f.manager.beginSwap();
+    assert.equal(f.portal().hidden,true,gate); assert.equal(f.active.at(-1),false,gate);
+    f.manager.dispose();
+  }
+});
+
+test('releasing frame dim under an overlapping popover or toast never resumes playback in between',async()=>{
+  const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  f.win.WsSceneryManager=f.manager;
+  const ent={f:{rid:'r1'}};
+  const bridge=require('../assets/dashboard-scenery-manager.js').bindShell({
+    window:f.win, document:f.doc, current:()=>ent, t:k=>k, send(){}
+  });
+  for (const key of ['popoverOverlap','toastOverlap']) {
+    ent.dim=.5; ent[key]=true; bridge.yieldOverlay(ent);
+    const presented=f.presentations.length, activated=f.active.length;
+    ent.dim=0; bridge.yieldOverlay(ent);
+    assert.equal(f.portal().hidden,true,key);
+    assert.equal(f.win.wsOverlayYield.current(),false,'only the gallery stays held');
+    assert.equal(f.presentations.slice(presented).some(p=>p.visible && !p.paused),false,key);
+    assert.equal(f.active.slice(activated).includes(true),false,key);
+    ent[key]=false; bridge.yieldOverlay(ent);
+    assert.equal(f.portal().hidden,false,key); assert.equal(f.presentations.at(-1).paused,false,key);
+  }
+  bridge.dispose(); f.manager.dispose();
+});
 
 test('cold mount waits for rAF and a subsequent macrotask, keeping the static fallback until ready',async()=>{
   const f=fixture({browser:true}); f.publish();
@@ -438,7 +507,9 @@ test('passive rail hover cards and interactive popovers leave scenery playing wh
   function matchesClause(el, clause) {
     const parts=clause.trim().split(/\s+/);
     parts.forEach(part=>matchesSimple(el,part));
-    return parts.length === 1 && matchesSimple(el,parts[0]);
+    if (!matchesSimple(el,parts.pop())) return false;
+    for (const ancestor of el.ancestors || []) if (parts.length && matchesSimple(ancestor,parts.at(-1))) parts.pop();
+    return !parts.length;
   }
   f.doc.querySelectorAll = selector => cards.filter(el => selector.split(',').some(clause => matchesClause(el,clause)));
   f.doc.querySelector = selector => f.doc.querySelectorAll(selector)[0] || null;
@@ -468,6 +539,39 @@ test('passive rail hover cards and interactive popovers leave scenery playing wh
   cards=[]; bridge.yieldOverlay(ent);
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.portal().hidden,false);
+
+  // Drive the observer so the gallery and a companion-style subscriber share it.
+  let mutate;
+  f.win.MutationObserver = class {
+    constructor(callback) {mutate=()=>callback([{target:f.body}]);}
+    observe() {}
+  };
+  const companion=[];
+  f.win.wsOverlayYield.subscribe(value=>companion.push(value));
+  const node=(classes,extra={})=>({tag:'div',classes,...extra});
+  cards=[node(['rpop','usage-pop']),
+    ...['lmenu','lmenu-tooltip','tk-drawer','bgpop','xpeek','bpc-pop','icapsule-pop'].map(name=>node([name])),
+    node([],{id:'ec-add-popover'}), node(['wcam-layer'],{tag:'dialog',open:true,ariaModal:'true'})];
+  mutate();
+  assert.deepEqual(companion,[false],'small layers leave both consumers playing');
+  assert.equal(f.presentations.at(-1).paused,false);
+  assert.equal(f.portal().hidden,false);
+  const large=[node([],{tag:'dialog',open:true}), node([],{ariaModal:'true'}), node(['rc-drawer']), node(['rc-scrim']),
+    node(['rscrim'],{ancestors:[node(['rail-open'])]}), node(['d-ov-layer']), node([],{'data-overview':''})];
+  for (const overlay of large) {
+    const label=JSON.stringify(overlay);
+    cards=[overlay]; mutate();
+    assert.equal(companion.at(-1),true,label); assert.equal(f.presentations.at(-1).paused,true,label);
+    assert.equal(f.portal().hidden,false,label);
+    cards=[]; mutate();
+    assert.equal(companion.at(-1),false,label); assert.equal(f.presentations.at(-1).paused,false,label);
+  }
+  const changes=companion.length;
+  cards=large.slice(); mutate();
+  while (cards.length > 1) {cards.shift(); mutate(); assert.equal(f.presentations.at(-1).paused,true);}
+  cards=[]; mutate();
+  assert.deepEqual(companion.slice(changes),[true,false],'overlapping overlays hold until the final release');
+  assert.equal(f.presentations.at(-1).paused,false);
   f.manager.dispose();
 });
 
