@@ -29,6 +29,7 @@ function stubHandle(calls: string[]): SceneryHostHandle {
     onShaderPackEvent: () => () => {},
     clearQuarantine() {},
     setPresentation() {},
+    repaintStill() {},
     setPointer() {},
     getInitStats: () => null as never,
     getStats: () => null as never,

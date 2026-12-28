@@ -147,13 +147,14 @@ var wsSettingsChoiceLabels = {
   var voice = null;
   var voicePanel = null;
   var account = view.hasAttribute("data-settings-account") && accountSpec && window.WsSettingsAccount && window.WsSettingsAccount.create({
-    el, button, append, svgIcon, request, showTiers, endpointSpec: accountSpec,
+    el, button, append, svgIcon, request, showTiers, selectSection, search, endpointSpec: accountSpec,
     openVoice: function (provider) { selectSection("voice", provider); },
     isVoiceOpenRouterShared: function () {
       return !!(voice && typeof voice.isSharedOpenRouterKey === "function" && voice.isSharedOpenRouterKey());
     },
     onStatusChange: function () {
       if (voice) voice.render();
+      if (httpAuthPanel && httpAuthPanel.element.isConnected) httpAuthPanel.refresh();
     },
     onConfigSnapshot: function (cfg) {
       if (voice) {

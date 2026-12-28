@@ -71,13 +71,18 @@ on:
           - "mcp-3"
           - "mcp-4"
           - "mcp-5"
+          - "mcp-6"
+          - "mcp-7"
           - "ws-mcp-0"
           - "ws-mcp-1"
+          - "ws-mcp-2"
           - "wsagent-0"
           - "wsagent-1"
           - "wsagent-2"
           - "wsagent-3"
           - "wsagent-4"
+          - "wsagent-5"
+          - "wsagent-6"
           - "wsdashboard-0"
           - "wsdashboard-1"
           - "wsdashboard-2"
@@ -87,6 +92,7 @@ on:
           - "rest-0"
           - "rest-1"
           - "rest-2"
+          - "rest-3"
 
 permissions:
   contents: read
@@ -145,28 +151,34 @@ jobs:
             {"os":"ubuntu-latest","shard":"wsdashboard-0","args":"wsdashboard 0 3"},
             {"os":"ubuntu-latest","shard":"wsdashboard-1","args":"wsdashboard 1 3"},
             {"os":"ubuntu-latest","shard":"wsdashboard-2","args":"wsdashboard 2 3"},
-            {"os":"windows-latest","shard":"mcp-0","args":"mcp 0 6"},
-            {"os":"windows-latest","shard":"mcp-1","args":"mcp 1 6"},
-            {"os":"windows-latest","shard":"mcp-2","args":"mcp 2 6"},
-            {"os":"windows-latest","shard":"mcp-3","args":"mcp 3 6"},
-            {"os":"windows-latest","shard":"mcp-4","args":"mcp 4 6"},
-            {"os":"windows-latest","shard":"mcp-5","args":"mcp 5 6"},
-            {"os":"windows-latest","shard":"ws-mcp-0","args":"ws-mcp 0 2"},
-            {"os":"windows-latest","shard":"ws-mcp-1","args":"ws-mcp 1 2"},
-            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 5"},
-            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 5"},
-            {"os":"windows-latest","shard":"wsagent-2","args":"wsagent 2 5"},
-            {"os":"windows-latest","shard":"wsagent-3","args":"wsagent 3 5"},
-            {"os":"windows-latest","shard":"wsagent-4","args":"wsagent 4 5"},
+            {"os":"windows-latest","shard":"mcp-0","args":"mcp 0 8"},
+            {"os":"windows-latest","shard":"mcp-1","args":"mcp 1 8"},
+            {"os":"windows-latest","shard":"mcp-2","args":"mcp 2 8"},
+            {"os":"windows-latest","shard":"mcp-3","args":"mcp 3 8"},
+            {"os":"windows-latest","shard":"mcp-4","args":"mcp 4 8"},
+            {"os":"windows-latest","shard":"mcp-5","args":"mcp 5 8"},
+            {"os":"windows-latest","shard":"mcp-6","args":"mcp 6 8"},
+            {"os":"windows-latest","shard":"mcp-7","args":"mcp 7 8"},
+            {"os":"windows-latest","shard":"ws-mcp-0","args":"ws-mcp 0 3"},
+            {"os":"windows-latest","shard":"ws-mcp-1","args":"ws-mcp 1 3"},
+            {"os":"windows-latest","shard":"ws-mcp-2","args":"ws-mcp 2 3"},
+            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 7"},
+            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 7"},
+            {"os":"windows-latest","shard":"wsagent-2","args":"wsagent 2 7"},
+            {"os":"windows-latest","shard":"wsagent-3","args":"wsagent 3 7"},
+            {"os":"windows-latest","shard":"wsagent-4","args":"wsagent 4 7"},
+            {"os":"windows-latest","shard":"wsagent-5","args":"wsagent 5 7"},
+            {"os":"windows-latest","shard":"wsagent-6","args":"wsagent 6 7"},
             {"os":"windows-latest","shard":"wsdashboard-0","args":"wsdashboard 0 6"},
             {"os":"windows-latest","shard":"wsdashboard-1","args":"wsdashboard 1 6"},
             {"os":"windows-latest","shard":"wsdashboard-2","args":"wsdashboard 2 6"},
             {"os":"windows-latest","shard":"wsdashboard-3","args":"wsdashboard 3 6"},
             {"os":"windows-latest","shard":"wsdashboard-4","args":"wsdashboard 4 6"},
             {"os":"windows-latest","shard":"wsdashboard-5","args":"wsdashboard 5 6"},
-            {"os":"windows-latest","shard":"rest-0","args":"rest 0 3"},
-            {"os":"windows-latest","shard":"rest-1","args":"rest 1 3"},
-            {"os":"windows-latest","shard":"rest-2","args":"rest 2 3"}
+            {"os":"windows-latest","shard":"rest-0","args":"rest 0 4"},
+            {"os":"windows-latest","shard":"rest-1","args":"rest 1 4"},
+            {"os":"windows-latest","shard":"rest-2","args":"rest 2 4"},
+            {"os":"windows-latest","shard":"rest-3","args":"rest 3 4"}
           ]'
           if [ "$EVENT" != workflow_dispatch ] || [ -z "$WIN_SHARD" ] || [ "$WIN_SHARD" = all ]; then
             selected=$(printf '%s' "$full_matrix" | jq -c '{include: .}')
@@ -289,10 +301,10 @@ jobs:
       #   - Ubuntu runs whole internal/mcp, internal/wsagent, and `rest`
       #     in separate jobs. cmd/ws-mcp runs whole and internal/wsdashboard
       #     splits 3-way.
-      #   - Windows splits internal/mcp and internal/wsdashboard 6-way,
-      #     internal/wsagent 5-way, and cmd/ws-mcp 2-way and `rest` 3-way, with
+      #   - Windows runs 28 legs: internal/mcp 8-way, internal/wsagent 7-way,
+      #     internal/wsdashboard 6-way, cmd/ws-mcp 3-way and `rest` 4-way, with
       #     measured heavy-package pins spreading the slowest rest packages
-      #     across all three shards. Deterministic mod assignment places every
+      #     across all four shards. Deterministic mod assignment places every
       #     future package in exactly one `rest-*` shard.
       # On each OS, the union of its shards covers exactly `all`. Add the
       # opt-in long job for full coverage (agents-plugin-tool/scripts/ci-test-shard.sh).
@@ -344,6 +356,12 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      # A cold module cache downloads here, with retries, so a slow proxy
+      # cannot spend the shard budget.
+      - name: Download Go modules
+        timeout-minutes: 5
+        run: python scripts/ci_retry.py run go-mod-download -- go mod download
+
       # Node-client Go tests run node directly; prep already built the
       # frontend, so no npm install runs here.
       - name: Set up Node.js
@@ -362,6 +380,9 @@ jobs:
         env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
           WS_SHARD_DEADLINE_SEC: "840"
+          # Test discovery compiles the package cold on Windows; its default
+          # watchdog is shorter than that compile can take.
+          WS_SHARD_DISCOVERY_TIMEOUT_SEC: "360"
           GOTRACEBACK: all
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"
@@ -437,8 +458,18 @@ jobs:
           retention-days: 7
 
   lite:
-    name: go test (ubuntu-latest, lite)
+    name: go test (ubuntu-latest, lite-${{ matrix.lite }})
     needs: [test-matrix, prep]
+    # Four legs split `lite all` by whole-package selectors, so each gets its own
+    # shard budget. The `rest` leg also runs the job's non-shard checks once.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lite: "mcp", args: "mcp" }
+          - { lite: "wsagent", args: "wsagent" }
+          - { lite: "wsdashboard", args: "wsdashboard" }
+          - { lite: "rest", args: "ws-mcp+rest" }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -474,6 +505,10 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      - name: Download Go modules
+        timeout-minutes: 5
+        run: python scripts/ci_retry.py run go-mod-download -- go mod download
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -489,28 +524,33 @@ jobs:
         env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
           WS_SHARD_DEADLINE_SEC: "840"
-        run: bash scripts/ci-test-shard.sh lite all
+        run: bash scripts/ci-test-shard.sh lite ${{ matrix.args }}
 
       - name: Vet and test dev-tagged (wsdev) code
+        if: matrix.lite == 'rest'
         run: |
           python scripts/ci_retry.py run wsdev-vet -- go vet -tags wsdev ./...
           python scripts/ci_retry.py run wsdev-test -- go test -tags wsdev -count=1 -timeout 5m -run '^TestDevGo' ./internal/execjob ./internal/wsdashboard
 
       - name: Test wsflow package and release version contracts
+        if: matrix.lite == 'rest'
         run: |
           python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v
           python scripts/ci_retry.py run version-contracts -- python -m unittest discover -s scripts -p 'test_*version.py' -v
 
       - name: Test daemon rebuild helper contracts
+        if: matrix.lite == 'rest'
         working-directory: ${{ github.workspace }}
         run: python agents-plugin-tool/scripts/ci_retry.py run dev-contracts -- python -m unittest discover -s scripts -p 'test_dev*.py' -v
 
       - name: Test CI retry runner fixtures
+        if: matrix.lite == 'rest'
         run: |
           python scripts/ci_retry.py run shard-fixtures -- python -m unittest discover -s scripts -p test_ci_test_shard.py -v
           python scripts/ci_retry.py run retry-fixtures -- python -m unittest discover -s scripts -p test_ci_retry.py -v
 
       - name: Race-check in-memory routing and serialization
+        if: matrix.lite == 'rest'
         run: >-
           python scripts/ci_retry.py run lite-race -- go test -json -short -race -count=1 -timeout 7m
           ./internal/wsdashboard ./internal/wswhiteboard ./internal/wsagent ./internal/wslive
@@ -520,7 +560,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ws-mcp-ci-lite
+          name: ws-mcp-ci-lite-${{ matrix.lite }}
           path: |
             ${{ runner.temp }}/ci-retry-logs/*.log
             ${{ runner.temp }}/ci-shard-logs/*.log

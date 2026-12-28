@@ -528,11 +528,15 @@ func printable(s string, max int) bool {
 // client-credentials token endpoint, and ID as the optional existing slot the
 // proposal names for mutation. The owner alone supplies the client ID,
 // scopes, forge mapping, expiry, and plaintext consent, so a proposal
-// carrying any of them is refused. An http target is accepted only where the
-// owner could opt in. Interactive OAuth methods are refused. It consults no
-// stored slot, so its verdict never reveals whether a slot exists.
+// carrying any of them is refused, as is one asking for a linked slot. An
+// http target is accepted only where the owner could opt in. Interactive
+// OAuth methods are refused. It consults no stored slot, so its verdict never
+// reveals whether a slot exists.
 func ValidateProposal(slot Slot, selfPort int) (Slot, error) {
 	c := slot.clone()
+	if c.Linked {
+		return Slot{}, invalid("linked_provider", "cannot be proposed; only the owner links a slot")
+	}
 	if c.ID != "" && !validSlotID(c.ID) {
 		return Slot{}, invalid("target_slot_id", "must be a stored slot ID (slt_ followed by 32 lowercase hex digits)")
 	}
@@ -575,9 +579,6 @@ func validateSlot(slot *Slot, selfPort int) error { return validateSlotMeta(slot
 // validateSlotMeta is validateSlot; ownerFields requires the fields only
 // the owner supplies (an OAuth client ID).
 func validateSlotMeta(slot *Slot, selfPort int, ownerFields bool) error {
-	if slot.ProviderRef != "" {
-		return invalid("provider_ref", "is reserved for linked provider slots")
-	}
 	if !validName(slot.Name, maxNameBytes, "._-") {
 		return invalid("slot", "must be 1-64 lowercase letters, digits, '.', '_', or '-', starting with a letter or digit")
 	}
@@ -681,6 +682,17 @@ func validateOAuthFields(slot *Slot, selfPort int, ownerFields bool) error {
 		return invalid("expires_at", "does not apply to client_credentials (tokens stay in memory)")
 	}
 	return nil
+}
+
+// linkedShape reports whether slot with material m is a linked slot: a Bearer
+// slot on the linked origin, at any path, carrying no secret at all. Save
+// never stores another slot in this shape.
+func linkedShape(slot Slot, m Material) bool {
+	if slot.Method != Bearer || !m.IsZero() {
+		return false
+	}
+	s, err := parseScope("target_url", slot.TargetURL)
+	return err == nil && s.scheme == linkedScheme && s.host == linkedHost && s.port == linkedPort
 }
 
 // validateMaterial checks that material carries exactly the secrets slot's

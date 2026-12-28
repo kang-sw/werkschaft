@@ -309,9 +309,10 @@ func TestHTTPAuthRequestOpensReplyAndReturnsPending(t *testing.T) {
 	}
 }
 
-// Whether a lead may approve requests for a slot is the owner's setting. A
-// recipe that names it is refused whole, on every path, and changes nothing.
-func TestHTTPAuthRequestCannotProposeDelegation(t *testing.T) {
+// Whether a lead may approve requests for a slot, and whether a slot sends the
+// account key, are the owner's choices. A recipe that names one is refused
+// whole, on every path, and changes nothing.
+func TestHTTPAuthRequestCannotProposeOwnerChoices(t *testing.T) {
 	f := newCurlApprovalE2E(t)
 	slot := f.slots[curlApprovalPlain]
 	recipe := map[string]any{"target_url": slot.TargetURL, "slot": slot.Name, "target_slot_id": slot.ID, "auth_method": slot.Method, "reason": "read the example API"}
@@ -324,19 +325,21 @@ func TestHTTPAuthRequestCannotProposeDelegation(t *testing.T) {
 		return len(pending)
 	}
 	curlE2EBothPaths(t, func(t *testing.T, via string) {
-		for _, value := range []any{true, false, "true"} {
-			curlAssertRefused(t, f.lead.invoke(via, httpAuthRequestSecretTool, curlApprovalArgs(recipe, map[string]any{"delegable": value})))
+		for _, choice := range []map[string]any{{"delegable": true}, {"delegable": false}, {"delegable": "true"}, {"linked_provider": "openrouter"}, {"linked_provider": ""}} {
+			curlAssertRefused(t, f.lead.invoke(via, httpAuthRequestSecretTool, curlApprovalArgs(recipe, choice)))
 		}
 	})
 	t.Run("dynamic script arguments", func(t *testing.T) {
-		curlAssertRefused(t, f.lead.script("const more = {}; more[\"deleg\" + \"able\"] = true;\nreturn ws.http_auth.request_secret(Object.assign("+curlE2EJSON(t, recipe)+", more));"))
+		for _, more := range []string{`more["deleg" + "able"] = true;`, `more["linked_" + "provider"] = "openrouter";`} {
+			curlAssertRefused(t, f.lead.script("const more = {}; "+more+"\nreturn ws.http_auth.request_secret(Object.assign("+curlE2EJSON(t, recipe)+", more));"))
+		}
 	})
 	if n := proposed(t); n != 0 {
 		t.Fatalf("%d refused recipes were proposed", n)
 	}
 	f.pending(t, f.writer(t), curlE2EDirect, map[string]any{"url": f.slotted.URL + "/plain/x"}, true)
 
-	// Without that field the same recipe is admitted.
+	// Without those fields the same recipe is admitted.
 	if resp := f.lead.invoke(curlE2EDirect, httpAuthRequestSecretTool, recipe); resp.Error != nil || responseIsError(resp) {
 		t.Fatalf("plain recipe: %s", doResponseText(resp))
 	}

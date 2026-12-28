@@ -151,3 +151,41 @@ func TestPageSourceAssembly(t *testing.T) {
 		}
 	}
 }
+
+func TestAskRowsIsolateStickyTopicHeaderControls(t *testing.T) {
+	items, err := embeddedAsset("page-items.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sticky, err := embeddedAsset("page-sticky.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	row := embeddedCSSRuleBody(t, string(items), `.wb-asks :is(.arow, .ckrow)[id^="item-"]`)
+	if !strings.Contains(row, "position: relative;") || !strings.Contains(row, "z-index: 0;") {
+		t.Fatalf("ask-row rule does not isolate its stacking context: %q", row)
+	}
+	header := embeddedCSSRuleBody(t, string(sticky), ".wb-rail .topic > .tophead")
+	if !strings.Contains(header, "position: sticky;") || !strings.Contains(header, "z-index: 2;") {
+		t.Fatalf("sticky topic header rule changed stacking contract: %q", header)
+	}
+}
+
+func embeddedCSSRuleBody(t *testing.T, css, selector string) string {
+	t.Helper()
+	start := strings.Index(css, selector+" {")
+	if start < 0 {
+		t.Fatalf("CSS selector %q not found", selector)
+	}
+	open := strings.Index(css[start:], "{")
+	if open < 0 {
+		t.Fatalf("CSS selector %q has no rule body", selector)
+	}
+	open += start
+	close := strings.Index(css[open+1:], "}")
+	if close < 0 {
+		t.Fatalf("CSS selector %q has an unterminated rule body", selector)
+	}
+	return css[open+1 : open+1+close]
+}

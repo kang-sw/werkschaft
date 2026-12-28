@@ -382,7 +382,7 @@
           }
           break;
         case "scenery": if (on) shSceneryMessage(ent,m); break;
-        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; ent.popoverOverlap = typeof m.popoverOverlap === "boolean" ? m.popoverOverlap : ent.popover; ent.toastOverlap = m.toastOverlap === true; if (on) shLayout(ent); break;
+        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; if (on) shLayout(ent); break;
         case "scroll": ent.y = m.y; if (on) shScroll(ent); break;
         case "hash": if (on && location.pathname !== "/settings" && !shLeaving && shRestoring === null && location.hash !== m.hash) history.replaceState(history.state, "", ent.f.path + m.hash); ent.f.hash = m.hash; break;
         case "theme":

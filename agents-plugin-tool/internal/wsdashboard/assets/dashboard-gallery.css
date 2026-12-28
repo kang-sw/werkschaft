@@ -177,7 +177,7 @@
 :root[data-gal="narrow"] .bgal:not([hidden]) { position: fixed; z-index: 35; left: var(--gal-left, 0px); top: var(--gal-top, 0px); width: var(--gal-width, 100vw); height: var(--gal-height, 100vh); pointer-events: none; }
 :root[data-gal="narrow"] .bgal[data-away] { transform: translateX(-200vw); }
 :root[data-gal="narrow"] .bgal > .gal-rail, :root[data-gal="narrow"] .bgal:not([data-pos="-1"]) > .gal-viewport { pointer-events: auto; }
-:root[data-gal="narrow"] .bgal:not([data-pos="-1"]) > .gal-viewport { background: var(--wb-bg); }
+:root[data-gal="narrow"] .bgal:not([data-pos="-1"]) > .gal-viewport:not(:has(> .gal-plus[data-scenery-portal])) { background: var(--wb-bg); }
 :root[data-gal="narrow"] .dgrid > .bcol { padding-left: 42px; }
 /* While a docked page shows over it (data-gal-away, cards.js), the Main
    Board stands off the view as an inactive page does: its column's content

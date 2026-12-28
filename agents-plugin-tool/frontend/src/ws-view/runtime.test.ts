@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { waitUntil } from "../../../internal/wstestutil/js/testwait.mjs";
+import { applyViewFallbacks } from "../remote-chat/view-fallbacks.ts";
 import { bootstrapClassicViews } from "./bootstrap.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
 import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
@@ -423,6 +424,121 @@ test("raw code preserves an unadorned watcher-only span even without action desc
   view.state.open = "true"; view.sync();
   assert.equal(status.getAttribute("data-ws-active"), "true");
   assert.equal(status.isConnected, true);
+});
+
+// Resolved reference markup is the compiler input on the whiteboard.
+const refChip = '<a class="wbref" data-kind="q" href="#item-1" data-wb-nav="item-1" data-wb-topic="topic-61">' +
+  '<span class="wbref-ico"><svg></svg></span><span class="wbref-lbl">Plan</span></a>';
+
+test("compare cards wrap only phrasing runs and omit whitespace-only bodies", t => {
+  const { root } = fixture(t).mount(`<ws:view><v:compare>
+    <v:card>See ${refChip} today.</v:card>
+    <v:card>See ${refChip} today.<ul><li>Task</li></ul>
+      <v:kv k="Count" v="1"></v:kv> <p>Existing</p> After <v:em>task</v:em></v:card>
+    <v:card> <unknown></unknown> </v:card>
+  </v:compare></ws:view>`);
+  const bodies = root.querySelectorAll(".wsv-card-body");
+  assert.equal(bodies.length, 2);
+  for (const body of bodies) {
+    const run = body.firstChild!;
+    assert.equal(run.tagName, "P");
+    assert.equal(run.textContent, "See Plan today.");
+    assert.equal(requireNode(body, ".wbref").parentNode, run);
+  }
+  assert.equal(bodies[0]!.childNodes.length, 1);
+  const mixed = bodies[1]!;
+  assert.deepEqual(mixed.childNodes.map(n => n.tagName), ["P", "UL", "DIV", "P", "P"]);
+  assert.equal(mixed.children[2]!.className, "wsv-kv");
+  assert.equal(mixed.children[3]!.innerHTML, "Existing");
+  assert.equal(requireNode(mixed, ".wsv-em").parentNode, mixed.children[4]);
+});
+
+test("prose hosts wrap references while layout and attached tab containers retain direct operands", t => {
+  const prose = "See " + refChip;
+  const badge = "<v:badge>New</v:badge>";
+  const { root } = fixture(t).mount(`<ws:view>${badge}<v:row>${badge}</v:row><v:stack>${badge}</v:stack>
+    <v:deep>${prose}</v:deep><v:drawer when="open">${prose}</v:drawer>
+    <v:beat>${prose}<v:card>Embed</v:card>${prose}</v:beat>
+    <v:steps><v:step>${prose}   ${refChip}</v:step></v:steps>
+    <v:card><v:tabs state="tab"><v:tab value="a">${prose}</v:tab><v:tab value="b"></v:tab></v:tabs>
+    <v:when expr="tab == b">${prose}</v:when></v:card>
+    <v:figure><img src="photo">${prose}<svg><circle></circle></svg></v:figure>
+  </ws:view>`);
+  for (const parent of [root, requireNode(root, ".wsv-row"), requireNode(root, ".wsv-stack")]) {
+    assert.equal(parent.firstElementChild!.classList.contains("wsv-badge"), true);
+  }
+  assert.equal(root.querySelectorAll(".wsv-tabs > .wsv-tab").length, 2);
+  requireNode(root, ".wsv-tabs-when-panel > .wsv-when");
+  const boxes = root.querySelectorAll(".wsv-beat-prose-box");
+  assert.equal(boxes.length, 3);
+  for (const host of [...boxes, ...[".wsv-deep-body", ".wsv-drawer-inner", ".wsv-tab-panel", ".wsv-when", ".wsv-figure-body"].map(s => requireNode(root, s))]) {
+    const run = requireNode(host, "p");
+    assert.equal(run.parentNode, host);
+    assert.equal(requireNode(host, ".wbref").parentNode, run);
+    assert.equal(run.textContent, host === boxes[2] ? "See Plan Plan" : "See Plan");
+  }
+  const figure = requireNode(root, ".wsv-figure-body");
+  assert.deepEqual(figure.childNodes.map(n => n.tagName), ["IMG", "P", "SVG"]);
+  requireNode(figure, "svg > circle");
+});
+
+test("fragment children split at blocks and keep inline math and emphasis in flow", t => {
+  const { root } = fixture(t).mount(`<ws:view><v:card>Start <unknown><b>B</b> <i>I</i>
+    <dl><dt>Term</dt></dl> <hr> <span class="ws-math" data-ws-math="block">x</span>
+    <span class="ws-math" data-ws-math="inline">y</span></unknown> end</v:card></ws:view>`);
+  const body = requireNode(root, ".wsv-card-body");
+  assert.deepEqual(body.childNodes.map(n => n.tagName), ["P", "DL", "HR", "SPAN", "P"]);
+  assert.equal(body.firstChild!.innerHTML, "Start <b>B</b> <i>I</i>");
+  assert.equal(body.children[3]!.getAttribute("data-ws-math"), "block");
+  assert.equal(body.children[4]!.textContent, "y end");
+});
+
+test("a portaled popover stays anchored to its trigger without splitting prose", t => {
+  const { root, view } = fixture(t).mount(`<ws:view><v:card>Before <v:trigger ws-toggle="open">Show</v:trigger>
+    <v:popover when="open">See ${refChip}</v:popover>after</v:card></ws:view>`);
+  const body = requireNode(root, ".wsv-card-body");
+  assert.equal(body.childNodes.length, 1);
+  assert.equal(body.firstChild!.tagName, "P");
+  assert.equal(body.firstChild!.textContent, "Before Show after");
+  const popover = requireNode(root, ".wsv-popover");
+  assert.equal(popover.parentNode, root);
+  requireNode(requireNode(popover, ".wsv-popover-body > p"), ".wbref");
+  const trigger = requireNode(body, ".wsv-trigger");
+  trigger.getBoundingClientRect = () => ({ left: 90, top: 10, right: 120, bottom: 30, width: 30, height: 20 });
+  trigger.emit("click");
+  assert.equal(view.state.open, "true");
+  assert.equal(popover.style.left, "90px");
+});
+
+test("deleted cards insert beside the generated paragraph on either side of a trigger", t => {
+  const loc = "v:when[0]/v:trigger[0]";
+  const { target, root } = fixture(t).mount(
+    '<ws:view><v:when expr="open">Before <v:trigger>Go</v:trigger> after</v:when></ws:view>',
+    { items: [{ k: "del", loc, old: "Card" }, { k: "del", loc, after: true, old: "Card" }] }
+  );
+  const host = requireNode(root, ".wsv-when");
+  const run = requireNode(host, "p");
+  const items = (target.dom as MountTargetWithDiff).__wsvPanelDiff!.items;
+  assert.equal(items.length, 2);
+  for (const [i, item] of items.entries()) {
+    assert.equal(item.insertHost, host.dom);
+    assert.equal(item.insertBefore, i === 0 ? run.dom : null);
+    assert.equal(item.insertAfter, i === 1 ? run.dom : null);
+  }
+});
+
+test("remote chat fallbacks compile inline badges, code and terms in pure and mixed prose", t => {
+  const prose = 'See <v:badge>Live</v:badge> <code>id</code> <v:term label="Key">Definition</v:term>.';
+  const source = applyViewFallbacks(`<ws:view><v:card>${prose}</v:card><v:step>${prose}<v:chart>{}</v:chart></v:step></ws:view>`, "en");
+  const { root } = fixture(t).mount(source);
+  for (const selector of [".wsv-card-body", ".wsv-beat-prose-box"]) {
+    const host = requireNode(root, selector);
+    const run = host.firstChild!;
+    assert.equal(run.tagName, "P");
+    assert.equal(run.textContent, "See Live id Key.");
+    for (const child of [".wsv-badge", "code", ".wsv-term-chip"]) assert.equal(requireNode(run, child).parentNode, run);
+  }
+  requireNode(root, ".wsv-beat-prose-box > details");
 });
 
 test("compiler resolves diff anchors, headers, containers and root fallback in both script orders", async t => {

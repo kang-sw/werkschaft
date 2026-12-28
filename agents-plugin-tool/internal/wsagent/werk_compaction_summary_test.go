@@ -49,7 +49,6 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 			model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){
 				werkMessage("original answer"),
 			}}
-			h, _, _ := werkHarness(t, model)
 			pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
 				if calls.Add(1) == 1 {
 					first = req
@@ -73,9 +72,11 @@ func TestWerkPooledSummaryWiring(t *testing.T) {
 					return `{"current_work":"pooled unique checkpoint","next_step":"continue"}`, nil
 				}
 			}}
-			if mode != "unwired" {
-				installWerkSummary(t, h.runner, pool)
-			}
+			h, _, _ := werkHarness(t, model, func(r *Runner) {
+				if mode != "unwired" {
+					installWerkSummary(t, r, pool)
+				}
+			})
 			if mode == "self" {
 				cfg := wsconfig.NewResolver(h.runner.opts.Config, nil, nil, nil)
 				if err := cfg.Set(wsconfig.ItemCompactionSummaryMode, "self", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -202,13 +203,12 @@ func TestWerkPooledSummaryEphemeralGuard(t *testing.T) {
 
 func TestWerkPooledSummarySnapshotRefresh(t *testing.T) {
 	model := &werkModel{steps: []func(context.Context, werk.Request) (*werk.Response, error){werkMessage("settled")}}
-	h, _, _ := werkHarness(t, model)
 	var calls atomic.Int32
 	pool := werkSummaryPool{run: func(ctx context.Context, req EphemeralRequest) (string, error) {
 		calls.Add(1)
 		return `{"current_work":"ready"}`, nil
 	}}
-	installWerkSummary(t, h.runner, pool)
+	h, _, _ := werkHarness(t, model, func(r *Runner) { installWerkSummary(t, r, pool) })
 	setTierRouting(t, h.runner.opts.Config, `{"nodes":{"compaction-summary":{"*":"werk.small"}}}`)
 	id := spawnWerk(t, h, "read-only")
 	if _, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t))); err != nil {

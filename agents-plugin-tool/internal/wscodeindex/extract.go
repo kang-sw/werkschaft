@@ -68,24 +68,24 @@ var extractSkipGrammars = map[string]bool{
 // Tier 2 candidates. A C/C++ parse with errors is retried once with export
 // and calling-convention macros blanked (cppMaskedRetry); the retry's tree
 // replaces the first only when it has strictly fewer ERROR nodes. hasError
-// reports a parse error in the tree used, an early parse stop, or an
-// extraction bound that left the list incomplete. Panics in parsing,
-// traversal, or release become errors. The returned strings and maps never
-// alias data or parser memory.
-func extract(lang string, language *gotreesitter.Language, data []byte) (symbols []Symbol, hasError bool, err error) {
+// reports a parse error in the tree used or an early parse stop. truncated
+// reports that the symbol, depth, or node bound left the list incomplete,
+// which is no parse error. Panics in parsing, traversal, or release become
+// errors. The returned strings and maps never alias data or parser memory.
+func extract(lang string, language *gotreesitter.Language, data []byte) (symbols []Symbol, hasError, truncated bool, err error) {
 	if language == nil {
-		return nil, false, fmt.Errorf("extract %s: %w", lang, errExtractNoLang)
+		return nil, false, false, fmt.Errorf("extract %s: %w", lang, errExtractNoLang)
 	}
 	if len(data) > maxExtractSourceBytes {
-		return nil, false, fmt.Errorf("extract %s: %w (%d bytes)", lang, errExtractTooLarge, len(data))
+		return nil, false, false, fmt.Errorf("extract %s: %w (%d bytes)", lang, errExtractTooLarge, len(data))
 	}
 	if extractSkipGrammars[lang] {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	var tree *gotreesitter.Tree
 	defer func() {
 		if r := recover(); r != nil {
-			symbols, hasError, err = nil, true, fmt.Errorf("extract %s: panic: %v", lang, r)
+			symbols, hasError, truncated, err = nil, true, false, fmt.Errorf("extract %s: panic: %v", lang, r)
 		}
 	}()
 	// Runs before the recover above, so a release panic also becomes an error.
@@ -97,14 +97,14 @@ func extract(lang string, language *gotreesitter.Language, data []byte) (symbols
 	memory, timeout := extractParseBudget(lang, false)
 	tree, err = parseWithBudget(language, data, memory, timeout)
 	if err != nil {
-		return nil, true, fmt.Errorf("extract %s: parse: %w", lang, err)
+		return nil, true, false, fmt.Errorf("extract %s: parse: %w", lang, err)
 	}
 	if tree == nil {
-		return nil, true, fmt.Errorf("extract %s: parse returned no tree", lang)
+		return nil, true, false, fmt.Errorf("extract %s: parse returned no tree", lang)
 	}
 	root := tree.RootNode()
 	if root == nil {
-		return nil, true, fmt.Errorf("extract %s: parse returned no root", lang)
+		return nil, true, false, fmt.Errorf("extract %s: parse returned no root", lang)
 	}
 	stopped := tree.ParseStoppedEarly()
 	x := &extractor{lang: lang, language: language, src: data}
@@ -123,7 +123,7 @@ func extract(lang string, language *gotreesitter.Language, data []byte) (symbols
 			x.out[i].Tier = tierCandidate
 		}
 	}
-	return x.out, stopped || x.truncated || root.HasError() || root.IsError(), nil
+	return x.out, stopped || root.HasError() || root.IsError(), x.truncated, nil
 }
 
 // extractParseBudget returns the parser memory budget and backstop timeout

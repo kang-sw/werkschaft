@@ -221,12 +221,14 @@ func TestCurlApprovalPendingSendsNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newCurlApprovalEnv(t)
-			req := CurlRequest{URL: "https://openrouter.ai/api/v1/models"}
+			req := CurlRequest{URL: "https://api.example.com/v1/x"}
 			if slot.ID != "" {
 				e.slot(slot, curlManagedValue(httpAuthSecret(t, "")))
-				e.grants.set(slot.ID, true) // a child's own grants never count
-				req.URL = "https://api.example.com/v1/x"
+			} else {
+				slot = e.store.link(wshttpauth.ExplicitGrant)
+				req.URL = "https://openrouter.ai/api/v1/models"
 			}
+			e.grants.set(slot.ID, true) // a child's own grants never count
 			x := e.prepare(t, req)
 			if e.broker.asked() != 0 {
 				t.Fatal("preparation asked for an approval")
@@ -264,6 +266,7 @@ func TestCurlApprovalPendingSendsNothing(t *testing.T) {
 // Leads and ungoverned targets keep the ordinary path.
 func TestCurlApprovalOnlyForStoredSlotsOfAChild(t *testing.T) {
 	e := newCurlApprovalEnv(t)
+	e.store.link(wshttpauth.DefaultShared)
 	lead := e.session
 	lead.ManagedAllowed = func() bool { return true }
 	for _, tc := range []struct {
@@ -442,6 +445,7 @@ func TestCurlApprovalDigest(t *testing.T) {
 	e.delegate(t, slot.ID, false)
 	distinct("delegable off again", encoded())
 
+	e.store.link(wshttpauth.ExplicitGrant)
 	linked := CurlRequest{Domain: "openrouter", Path: "/api"}
 	distinct("linked", linked)
 	e.keys.meta.Add(1)
@@ -518,7 +522,7 @@ func TestCurlApprovalSendsThePreparedBytes(t *testing.T) {
 // Every change before consumption ends the request: the preflight refuses,
 // whether the change lands before the ask or while it is answered.
 func TestCurlApprovalChangeBeforeConsumption(t *testing.T) {
-	linked := wshttpauth.LinkedOpenRouterID
+	linked := httpAuthTestLinkedID
 	toggle := func(id string, values ...bool) func(*testing.T, *curlApprovalEnv) {
 		return func(t *testing.T, e *curlApprovalEnv) {
 			for _, on := range values {
@@ -542,6 +546,8 @@ func TestCurlApprovalChangeBeforeConsumption(t *testing.T) {
 		"linked off":      {"https://openrouter.ai/api", toggle(linked, false), false},
 		"linked off, on":  {"https://openrouter.ai/api", toggle(linked, false, true), false},
 		"linked key":      {"https://openrouter.ai/api", func(_ *testing.T, e *curlApprovalEnv) { e.keys.key.Add(1) }, false},
+		"linked edited":   {"https://openrouter.ai/api", func(_ *testing.T, e *curlApprovalEnv) { e.store.link(wshttpauth.ExplicitGrant) }, false},
+		"linked deleted":  {"https://openrouter.ai/api", func(_ *testing.T, e *curlApprovalEnv) { e.store.remove(linked) }, false},
 		"linked notice":   {"https://openrouter.ai/api", func(_ *testing.T, e *curlApprovalEnv) { e.d.notifyOpenRouterKeyChanged() }, false},
 	} {
 		for _, during := range []bool{false, true} {
@@ -552,6 +558,7 @@ func TestCurlApprovalChangeBeforeConsumption(t *testing.T) {
 			t.Run(name+stage, func(t *testing.T) {
 				e := newCurlApprovalEnv(t)
 				e.device(t)
+				e.store.link(wshttpauth.ExplicitGrant)
 				e.delegate(t, "slt_dev", true)
 				e.delegate(t, linked, true)
 				req := CurlRequest{URL: tc.url}
@@ -594,7 +601,7 @@ func TestCurlApprovalRevokedAfterConsumption(t *testing.T) {
 			slot := e.device(t)
 			id := slot.ID
 			if name == "linked" {
-				id = wshttpauth.LinkedOpenRouterID
+				id = e.store.link(wshttpauth.ExplicitGrant).ID
 			}
 			published := func() bool {
 				_, err := os.Stat(filepath.Join(e.root, "out.bin"))
@@ -729,6 +736,9 @@ func TestCurlApprovalTokenRefresh(t *testing.T) {
 func TestCurlApprovalAmbiguousSlotFailsClosed(t *testing.T) {
 	e := newCurlApprovalEnv(t)
 	shared, explicit, _, aliased := httpAuthFixtureSlots(e.store, t)
+	linked := e.store.link(wshttpauth.ExplicitGrant)
+	linked.TargetURL = "https://openrouter.ai/api"
+	e.slot(linked, wshttpauth.Material{})
 	for _, req := range []CurlRequest{
 		{URL: "https://api.example.com/v1/x"},
 		{URL: "https://api.example.com/v1/x", Slot: "missing"},
@@ -736,6 +746,8 @@ func TestCurlApprovalAmbiguousSlotFailsClosed(t *testing.T) {
 		{URL: "https://other.example/", Slot: shared.Name},
 		{URL: "https://jira/outside"},
 		{URL: "https://openrouter.ai:444/api"},
+		{URL: "https://openrouter.ai/outside"},
+		{URL: "https://openrouter/outside"},
 	} {
 		x, err := e.d.PrepareCurl(e.session, req)
 		if err == nil || x.Preflight != nil || err.Error() != errHTTPAuthNoSingleSlot.Error() {

@@ -128,7 +128,19 @@ func (d *placeTestDisk) read(t *testing.T) (map[string]string, int64) {
 	}
 	files, total := map[string]string{}, int64(0)
 	for _, entry := range entries {
-		data, err := os.ReadFile(filepath.Join(d.path, entry.Name()))
+		path := filepath.Join(d.path, entry.Name())
+		if filepath.Ext(path) == ".part" {
+			// Windows refuses to read a file the writer holds open, and its
+			// directory entry can report an old size.
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[entry.Name()] = ""
+			total += info.Size()
+			continue
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,8 +269,19 @@ func TestSceneryPlaceCacheLimits(t *testing.T) {
 	}
 	d.wantPlaces(t, places[3], places[2])
 	if err := d.publish(context.Background(), places[4].placeHeader, func(i int) ([]byte, error) {
-		if _, total := d.read(t); total > d.used || d.used > int64(limits.DiskBytes) {
+		files, total := d.read(t)
+		if total > d.used || d.used > int64(limits.DiskBytes) {
 			t.Errorf("%d bytes on disk and %d counted with an unfinished file, limit %d", total, d.used, limits.DiskBytes)
+		}
+		partBytes := total
+		for _, data := range files {
+			partBytes -= int64(len(data))
+		}
+		if partBytes <= 0 {
+			t.Errorf("unfinished file has %d bytes", partBytes)
+		}
+		if i == 0 {
+			t.Logf("unfinished .part bytes during publish: %d", partBytes)
 		}
 		return places[4].bodies[i], nil
 	}, placeTestGate); err != nil {

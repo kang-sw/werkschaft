@@ -480,7 +480,7 @@ func Annotate() {}
 	} {
 		out := fsSymbolCall(t, fx, tc.args)
 		if got := fsSymbolDefNames(out); !slices.Equal(got, []string{tc.want}) || out.Counts.Confirmed != 1 ||
-			!slices.Equal(out.Notes, []string{fsSymbolNoteTextNarrowed, fsSymbolNoteCompleteDefs}) {
+			!slices.Equal(out.Notes, []string{fsSymbolNoteTextNarrowed, fsSymbolNoteCompleteDefs, fsSymbolNoteBinaryExcluded}) {
 			t.Errorf("%s: defs %q counts %+v notes %q", tc.name, got, out.Counts, out.Notes)
 		}
 	}

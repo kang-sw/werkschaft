@@ -455,7 +455,7 @@ func TestPolicySameHost(t *testing.T) {
 }
 
 func TestPolicyAliasDoesNotShadowManagedHost(t *testing.T) {
-	linked := linkedOpenRouter()
+	linked := Slot{ID: "slt_l", Name: "openrouter", Alias: "openrouter", TargetURL: "https://openrouter.ai/", Method: Bearer, Linked: true}
 	other := Slot{ID: "slt_a", Name: "a", Alias: "jira", TargetURL: "https://intranet/"}
 	existing := []Slot{linked, other}
 	for _, cand := range []Slot{
@@ -502,7 +502,8 @@ func TestPolicyValidateProposal(t *testing.T) {
 		"plaintext opt-in": {Name: "dev", TargetURL: "http://127.0.0.1:3000/", Method: Bearer, AllowHTTPPlaintext: true},
 		"forge mapping":    {Name: "gh", TargetURL: "https://api.github.com/", Method: Bearer, GitHost: "github.com", APIHost: "api.github.com"},
 		"expiry":           {Name: "a", TargetURL: "https://api.example.com/", Method: Bearer, ExpiresAt: time.Unix(1, 0)},
-		"provider ref":     {Name: "a", TargetURL: "https://api.example.com/", Method: Bearer, ProviderRef: ProviderOpenRouter},
+		"linked":           {Name: "a", TargetURL: "https://openrouter.ai/", Method: Bearer, Linked: true},
+		"linked edit":      {ID: id, Name: "a", TargetURL: "https://openrouter.ai/", Method: Bearer, Linked: true},
 		"linked id":        {ID: LinkedOpenRouterID, Name: "default", TargetURL: "https://openrouter.ai/", Method: Bearer},
 		"malformed id":     {ID: "slt_XYZ", Name: "a", TargetURL: "https://api.example.com/", Method: Bearer},
 		"public http":      {Name: "a", TargetURL: "http://api.example.com/", Method: Bearer},

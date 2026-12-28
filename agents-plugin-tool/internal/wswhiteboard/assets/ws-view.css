@@ -222,6 +222,9 @@
 }
 .wsv-view p + p { margin-top: 6px; }
 
+/* Keep wrapped controls apart when inline flow replaces the column gap. */
+.wsv-prose-run > :is(.wsv-trigger, .wsv-badge) { margin: 2px 1px; }
+
 .wsv-view code {
   font-family: var(--wb-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   font-size: 0.88em;

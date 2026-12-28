@@ -41,6 +41,16 @@ func TestWSViewBrowser(t *testing.T) {
 		cases[id] = strings.TrimSpace(string(m[1]))
 	}
 	chips := `<ws:wref q="123">Question</ws:wref> <ws:wref p="3"/> <ws:wref topic="plan"/> <ws:wref e="12"/> <ws:wref q="999"/>`
+	cases["phrasing"] = `<ws:view>
+<v:compare>
+ <v:card title="Inline">See <ws:wref q="123">Plan</ws:wref> today.</v:card>
+ <v:card title="Mixed">See <ws:wref q="123">Plan</ws:wref> today.<ul><li>Next step</li></ul></v:card>
+</v:compare>
+<v:compare>
+ <v:card title="Actions"><v:trigger>Open report</v:trigger> <v:trigger>View details</v:trigger> <v:trigger>Compare</v:trigger> <v:trigger>Export</v:trigger></v:card>
+ <v:card title="Status"><v:badge tone="green">Ready</v:badge> <v:badge tone="blue">In progress</v:badge> <v:badge tone="amber">Needs review</v:badge> <v:badge>Draft</v:badge></v:card>
+</v:compare>
+</ws:view>`
 	cases["refs"] = "<ws:view>\n<v:card title=\"Links\">" + chips + `</v:card>
 <v:mermaid height="500">
 flowchart LR

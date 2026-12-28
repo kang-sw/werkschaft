@@ -33,8 +33,8 @@ const (
 // stored slot (SlotID set), or a new slot (both empty). Requester and Target
 // come from the trusted request record; Generation is the target slot's
 // generation when the nonce was minted (0 for a new or missing slot). A
-// delegation nonce binds SlotID at Generation and Change, and an approval
-// nonce binds ApprovalID.
+// delegation nonce binds SlotID at Generation, LinkedGeneration (a linked
+// slot's key generation) and Change, and an approval nonce binds ApprovalID.
 type httpAuthNonceIntent struct {
 	Action     httpAuthNonceAction
 	ApprovalID string
@@ -44,6 +44,8 @@ type httpAuthNonceIntent struct {
 	Requester  string
 	Target     string
 	Generation uint64
+
+	LinkedGeneration uint64
 }
 
 type httpAuthNonce struct {

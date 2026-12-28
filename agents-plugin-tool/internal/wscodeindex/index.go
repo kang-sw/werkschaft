@@ -55,18 +55,32 @@ const (
 )
 
 // ServedAll reports whether r answered for every in-scope file the index
-// maps: Status "", no ParseFailures, no LowerBoundNote, and no
-// parse-failure note. Only then may a caller call the answer complete; the
-// text fallback is narrowed by TextQuery, which allows parse failures.
+// maps. A nonempty status, parse failures, a lower-bound note or possible
+// in-scope truncation rules out completeness. TextQuery can still narrow
+// the fallback when the affected paths are known.
 // SearchUsage parses its candidates on every search, so its parse-failure
 // note is exact; a refresh notes only the files it parsed itself, since a
 // failed blob is stored and never parsed again, and ParseFailures keeps
 // counting them. RecoverableErrors do not matter: those
 // files' extracted definitions are served.
 func (r Result) ServedAll() bool {
-	return r.Status == "" && r.ParseFailures == 0 && !slices.ContainsFunc(r.Notes, func(n string) bool {
+	return r.Status == "" && r.ParseFailures == 0 && r.TruncationNote() == "" && !slices.ContainsFunc(r.Notes, func(n string) bool {
 		return LowerBoundNote(n) || parseFailureNote(n)
 	})
+}
+
+// TruncationNote is the disclosure for an incomplete definition extraction.
+// The caller places it alongside the text-tier notices so it survives the
+// direct reply's note budget. Neither case discloses a path.
+func (r Result) TruncationNote() string {
+	switch {
+	case r.truncated.overflow:
+		return "definition extraction was truncated and the path tracking limit was exceeded. In-scope definitions may be missing"
+	case len(r.truncated.paths) != 0:
+		return "definition extraction was truncated in this scope. Some definitions may be missing"
+	default:
+		return ""
+	}
 }
 
 // LocalPath reports whether rel is a clean, relative, slash-separated path
@@ -151,12 +165,16 @@ type Query struct {
 	// searches the whole worktree.
 	Scope     string
 	ScopeFile bool
+	// OnBinaryExclusion, if set, runs synchronously when SearchText or
+	// SearchUsage invokes git grep with binary extension exclusions. It
+	// reports the listing policy regardless of how many paths it excludes.
+	OnBinaryExclusion func()
 	// SkipIndexed, honored by SearchText only, leaves out every regular
 	// file Indexable reports true that is small enough for the index to
 	// extract (maxExtractSourceBytes), so the text tier answers only files
 	// the index does not extract definitions from. It does not tell mapped
 	// from unmapped paths: a caller lets Result.TextQuery set it, together
-	// with the files that failed to parse, which are still searched. Other
+	// with failed or truncated files, which are still searched. Other
 	// searches ignore it.
 	SkipIndexed bool
 	// failed is SkipIndexed's exception set, shared read-only.
@@ -207,6 +225,10 @@ type Result struct {
 	// failed holds the paths ParseFailures counts, plus any added by
 	// WithUsageFailures. It is shared read-only with the snapshot.
 	failed failedPaths
+	// truncated records in-scope definition extractions that hit a bound.
+	// Overflow is worktree-wide. Keep these separate from failed so they
+	// cannot mask an incomplete set of parse failures.
+	truncated failedPaths
 	// RefreshPending reports that Options.RefreshWait expired while a refresh
 	// goes on in the background: Status is partial, Notes has
 	// RefreshPartialNote, and there are no rows.

@@ -367,8 +367,7 @@ func TestWerkCompactHintReachesPassesAndCheckpoint(t *testing.T) {
 			h.runner.Close()
 			sink := openStoreSink(t, t.TempDir())
 			h.opts.AuditSink = sink
-			fleet.start(h)
-			installWerkSummary(t, h.runner, pool)
+			fleet.start(h, func(r *Runner) { installWerkSummary(t, r, pool) })
 			id := spawnWerk(t, h, "read-only")
 			if result, err := h.runner.Wait(context.Background(), id, time.Until(wstestutil.WaitDeadline(t))); err != nil || result.Status != TurnDone {
 				t.Fatalf("first turn=%+v %v", result, err)

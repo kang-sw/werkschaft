@@ -408,8 +408,8 @@ func TestCompactHintDurableHeldRecordRestartEmitsHint(t *testing.T) {
 	h.runner.Close()
 	sink := openStoreSink(t, t.TempDir())
 	h.opts.AuditSink = sink
-	fleet.start(h)
-	installWerkSummary(t, h.runner, pool)
+	wireSummary := func(r *Runner) { installWerkSummary(t, r, pool) }
+	fleet.start(h, wireSummary)
 	id := spawnWerk(t, h, "read-only")
 	waitCtx, waitCancel := wstestutil.WaitContext(t)
 	defer waitCancel()
@@ -433,8 +433,7 @@ func TestCompactHintDurableHeldRecordRestartEmitsHint(t *testing.T) {
 		c.compactPending, c.compactCutResume = nil, false
 	})
 	h.runner.Close()
-	fleet.start(h)
-	installWerkSummary(t, h.runner, pool)
+	fleet.start(h, wireSummary)
 	var req EphemeralRequest
 	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()

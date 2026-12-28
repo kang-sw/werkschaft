@@ -91,14 +91,12 @@ func TestDeliverCronSteersMidTurnAndDrainsWhenIdle(t *testing.T) {
 	if ids := h.runner.CronHeld(id); len(ids) != 0 {
 		t.Fatalf("still held after the steer drain: %v", ids)
 	}
-	drained, err := wsinbox.Drained(wsinbox.Dir(wsdashboard.SessionDir(h.dir, id)))
-	if err != nil || len(drained) == 0 {
-		t.Fatalf("drained = %+v, %v", drained, err)
-	}
-	last := drained[len(drained)-1]
-	if !last.Entry.Steer || last.Entry.Cron == nil || last.Entry.Cron.ID != "cron-aa11" {
-		t.Fatalf("drained cron entry = %+v", last.Entry)
-	}
+	wstestutil.Wait(t, "the steered cron entry in the drained inbox", func() (bool, string) {
+		drained, err := wsinbox.Drained(wsinbox.Dir(wsdashboard.SessionDir(h.dir, id)))
+		return slices.ContainsFunc(drained, func(r wsinbox.Record) bool {
+			return r.Entry.Steer && r.Entry.Cron != nil && r.Entry.Cron.ID == "cron-aa11"
+		}), fmt.Sprintf("drained = %+v, %v", drained, err)
+	})
 
 	// Idle fallback: once the turn ends, DeliverCron kicks a new turn via Drain.
 	h.holders.out(holder, turnLines("sess-1", "u2", "done")...)

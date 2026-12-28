@@ -152,6 +152,9 @@ type overlayEntry struct {
 //   - failed: the paths parseFailed counts, shared read-only with every
 //     result. Once it overflows it stays so through incremental refreshes,
 //     which cannot name the dropped paths, until a full one lists them.
+//   - truncatedPaths: the mapped files whose extraction hit a bound, kept and
+//     shared like failed but apart from it, since parseFailed does not count
+//     them. A result gets only those its own query admits (see annotate).
 type snapshot struct {
 	root, toplevel, commonDir string
 	gitDir, indexPath         string
@@ -175,7 +178,7 @@ type snapshot struct {
 	denied                    []string
 	parseFailed               int
 	recoverableErrors         int
-	failed                    failedPaths
+	failed, truncatedPaths    failedPaths
 }
 
 // headMarker is stored in worktrees.head_oid once a mapping is complete for
@@ -195,13 +198,20 @@ func (s *snapshot) invalidated() *snapshot {
 	return &c
 }
 
-// annotate completes a query's result with s's status, notes, parse counts,
-// and failed paths, and the request's own grammar notes.
-func (s *snapshot) annotate(res Result, grammarNotes []string) Result {
+// annotate completes q's result with s's status, notes, parse counts, and
+// failed paths, the truncated paths q.Scope and q.Include admit, and the
+// request's own grammar notes. It calls q.Include, so only the Search that
+// supplied q may call it; ctx ending returns its cause.
+func (s *snapshot) annotate(ctx context.Context, res Result, q Query, grammarNotes []string) (Result, error) {
+	truncated, err := s.truncatedPaths.inScope(ctx, q)
+	if err != nil {
+		return Result{}, err
+	}
+	res.truncated = truncated
 	res.Status = s.status
 	res.ParseFailures, res.RecoverableErrors, res.failed = s.parseFailed, s.recoverableErrors, s.failed
 	res.Notes = mergeNotes(s.notes, grammarNotes, res.Notes)
-	return res
+	return res, nil
 }
 
 // withHeadMetadata keeps a warm hit's HEAD metadata current: after a
@@ -412,7 +422,8 @@ func (r *refresher) snapshot(obs worktreeState, stamp fileStamp, checkedAt time.
 		head: info.head, objectFormat: info.objectFormat, index: stamp, checkedAt: checkedAt, config: cfg,
 		pending: r.pending, overlay: r.overlay, overlayComplete: !r.overlayDropped, needsFull: r.lost > 0,
 		retry:       len(r.dirtyPending) > 0 || r.readFailures > 0,
-		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors, failed: r.failed,
+		parseFailed: r.parseFailed, recoverableErrors: r.recoverableErrors,
+		failed: r.failed, truncatedPaths: r.truncatedPaths,
 	}
 	if r.deniedSeen > 0 {
 		for p, e := range r.overlay {
