@@ -682,7 +682,14 @@
       "registered_at": "2026-12-27T10:00:45Z"
     },
     "261228-bug-code-symbols-binary-skip-truncation-and-usage-cap": {
-      "registered_at": "2026-12-28T00:22:53Z"
+      "registered_at": "2026-12-28T00:22:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-28T00:57:27Z"
+      }
     },
     "261228-bug-scenery-overlay-pause-and-layer-separation": {
       "registered_at": "2026-12-28T00:42:08Z"
