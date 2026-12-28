@@ -38,9 +38,11 @@ async function open(browser, render, stored) {
   await tab.locator('iframe.sframe.on').waitFor();
   const page = await frameOf(tab);
   await page.waitForFunction(() => !!document.querySelector('#bgal .gal-dot.empty'));
-  await page.locator('#bgal .gal-dot.empty').evaluate(el => el.click());
+  await page.locator('#bgal .gal-dot.empty').click();
   await shown(tab);
-  return {context, tab, page, warnings, errors, portal:tab.locator('#ws-scenery-portal')};
+  const launcher = page.locator('#bgal .gal-plus');
+  await page.locator('#bgal .gal-plus[data-scenery-portal="1"]').waitFor();
+  return {context, tab, page, warnings, errors, launcher};
 }
 // Ready and drawn. The sky keeps refining for about 150 low-rate frames after this.
 async function shown(tab) {
@@ -128,8 +130,8 @@ async function keptAfterResize(tab, before, label) {
   return now;
 }
 async function choose(view, section, id) {
-  await view.portal.locator('.gl-scenery-place').click();
-  await view.portal.locator('.gl-scenery-citymenu:not([hidden]) [data-'+section+'="'+id+'"]').click();
+  await view.launcher.locator('.gl-scenery-place').click();
+  await view.launcher.locator('.gl-scenery-citymenu:not([hidden]) [data-'+section+'="'+id+'"]').click();
   await view.page.waitForFunction(() => document.querySelector('#bgal .gl-scenery-citymenu').hidden);
   assert.equal(await view.page.locator('#bgal [data-'+section+'][aria-checked="true"]').getAttribute('data-'+section), id);
 }
@@ -150,7 +152,7 @@ function seasonsFrom(city, now) {
   return [2, 3, 4].map(step => ['spring','summer','autumn','winter'][(own + step) % 4]);
 }
 async function pickers(browser, render) {
-  const view = await open(browser, render), {tab, page, portal} = view;
+  const view = await open(browser, render), {tab, page, launcher} = view;
   try {
     assert.equal(await page.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'), 'pasture');
     assert.equal(await page.evaluate(key => localStorage.getItem(key), GROUND_KEY), null);
@@ -160,14 +162,14 @@ async function pickers(browser, render) {
     const {day, night} = dayAndNight(new Date());
     await choose(view, 'city', day);
     await still(tab);
-    const labels = await portal.locator('.gl-scenery-menu, .gl-scenery-citymenu').evaluateAll(menus =>
+    const labels = await launcher.locator('.gl-scenery-menu, .gl-scenery-citymenu').evaluateAll(menus =>
       menus.flatMap(m => [...m.querySelectorAll('button')].map(b => b.textContent)));
     assert.equal(labels.length, 8 + wx.CITY_IDS.length + wx.PRESET_IDS.length + wx.SEASON_IDS.length, 'every picker entry is offered');
     assert.ok(labels.every(text => text && !text.startsWith('js.')), 'every entry is translated');
     for (const [name, trigger, menu] of [['grounds','.gl-scenery-pick','.gl-scenery-menu'],['places','.gl-scenery-place','.gl-scenery-citymenu']]) {
-      await portal.locator(trigger).click(); await portal.locator(menu+':not([hidden])').waitFor();
+      await launcher.locator(trigger).click(); await launcher.locator(menu+':not([hidden])').waitFor();
       await shoot(tab, render+'-picker-'+name);
-      await tab.keyboard.press('Escape'); await portal.locator(menu).waitFor({state:'hidden'});
+      await tab.keyboard.press('Escape'); await launcher.locator(menu).waitFor({state:'hidden'});
     }
     let last = await picture(tab); await shoot(tab, render+'-pasture-opening');
     await choose(view, 'weather', 'fog'); last = await changed(tab, last, render+' weather fog');
@@ -185,7 +187,7 @@ async function pickers(browser, render) {
   } finally { await view.context.close(); }
 }
 async function removedGround(browser, render) {
-  const view = await open(browser, render, 'meadow'), {tab, page, portal} = view;
+  const view = await open(browser, render, 'meadow'), {tab, page, launcher} = view;
   const named = () => view.warnings.filter(w => w.includes('meadow') && w.includes('pasture')).length;
   try {
     assert.equal(await page.locator('#bgal [data-ground][aria-checked="true"]').getAttribute('data-ground'), 'pasture');
@@ -194,8 +196,8 @@ async function removedGround(browser, render) {
     assert.equal(named(), 1, 'one diagnostic names both ids: '+JSON.stringify(view.warnings));
     await shoot(tab, render+'-stored-removed-ground');
     // An id received by the shell takes the renderer and manager path instead of the picker's.
-    await portal.locator('.gl-scenery-pick').click();
-    await portal.locator('.gl-scenery-menu:not([hidden]) [data-ground="thaw"]').click();
+    await launcher.locator('.gl-scenery-pick').click();
+    await launcher.locator('.gl-scenery-menu:not([hidden]) [data-ground="thaw"]').click();
     await tab.waitForFunction(() => WsSceneryManager.getDiagnostics().mountCount === 2); await shown(tab);
     await tab.evaluate(() => { void WsSceneryManager.ensureMounted({groundId:'meadow'}); });
     await tab.waitForFunction(() => WsSceneryManager.getDiagnostics().initStats.groundFallback && WsSceneryManager.getDiagnostics().ready);
