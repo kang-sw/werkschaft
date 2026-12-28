@@ -245,7 +245,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T08:57:30Z"
+        "touched_at": "2026-12-28T08:59:07Z",
+        "impl": {
+          "branch": "impl/develop/movie-bulb-oasis"
+        }
       }
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
