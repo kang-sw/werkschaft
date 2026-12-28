@@ -302,7 +302,7 @@ test('loaded membership never permits automatic measurements while hidden', () =
   assert.equal(w.host._wbHistoryPending[0],op);
 });
 
-for(const [cost,limit] of [[0,64],[2,2],[7,1]]) test('fill probes leave no second budget for a loaded pending row: '+cost, async()=>{
+for(const [cost,limit] of [[0,64],[2,2],[7,1]]) test('visible row reads leave no second budget for a loaded pending row: '+cost, async()=>{
   const h=world();let now=0,reads=0;
   h.window.performance.now=()=>now;
   const rows=makeRowsRange(1,100,20);
@@ -318,7 +318,7 @@ for(const [cost,limit] of [[0,64],[2,2],[7,1]]) test('fill probes leave no secon
     r.getBoundingClientRect=function(){reads++;now+=cost;return rect.call(this);};
   }
   h.window.phase4.fill([a]);
-  // Plain lower bounds stop at 1000px even when the count cap has room.
+  // Visible heights stop at 1000px even when the count cap has room.
   const consumed=reads;
   assert.equal(consumed,cost ? limit : 50);
   if(!cost) {
@@ -341,11 +341,11 @@ for(const [cost,limit] of [[0,64],[2,2],[7,1]]) test('fill probes leave no secon
   assert.equal(a._wbHistoryFilling,false);
 });
 
-test('cached lazy history fills once on reveal and only a matching admitted page suppresses a refill', async () => {
+test('cached lazy history fills to visible height on reveal and only a matching admitted page suppresses a refill', async () => {
   const h = createHarness(), history = h.window.wbHistory, queries = [];
   h.window.wbHistoryRange = query => {
     queries.push(query);
-    return {topic:'cached', rows_html:rowHtml(2, 400), first_seq:2, last_seq:2, remaining:1};
+    return {topic:'cached', rows_html:rowHtml(2, 980), first_seq:2, last_seq:2, remaining:1};
   };
   const prior = h.mount(topicHtml('cached', {noGap:true, anchor:3, anchorH:420}));
   history.init(prior);
@@ -397,7 +397,8 @@ test('cached lazy history fills once on reveal and only a matching admitted page
   assert.equal(first.gap.getAttribute('data-before'), '2');
   assert.deepEqual(h.stat.scrollJumps, [], 'page keeps the reserved height through settlement');
   const saved = history.capture(first.topic), binding = first.host._wbRangeSettled;
-  assert.ok(binding);
+  assert.equal(typeof binding, 'string');
+  assert.equal(first.host._wbRangeLeft, 0, 'the visible window ends this fill');
   assert.deepEqual(Array.from(saved[0].rows), ['e2', 'e3']);
 
   const restored = segment('v1', 2, binding);

@@ -68,6 +68,14 @@ function snapshot({ html, sel }) {
       if (gate) { gate.arrive(rec); await gate.gate; }
       await route.fulfill({ response, body: text });
     });
+    // Keep the served tail tall and make the first handed-off page
+    // cover one window. The next click crosses the remaining page seam.
+    await tab.addInitScript(sel => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(sel + ' .history-live > .timeline-row:last-child { min-height: 1000px }' +
+        sel + ' .timeline-row:has(#e140) { min-height: 1000px }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }, SEL);
     await tab.goto(base + '/s/boardsession');
     const host = tab.locator('iframe.sframe.on');
     await host.waitFor({ state: 'visible' });
@@ -180,8 +188,8 @@ function snapshot({ html, sel }) {
     assert.deepEqual(now.map(g => [g.lazy, g.after, g.before, g.count]), handed.map(g => [true, g.after, g.before, g.count]), 'other incarnation leaves gaps intact');
     await page.evaluate(v => document.documentElement.setAttribute('data-board-incarnation', v), liveIncarnation);
 
-    // 3. Walk the leading gap: one bounded page per click, anchored reader.
-    const seen = [];
+    // 3. Walk the leading gap: bounded multi-page click, anchored reader.
+    const seen = new Set();
     let before = 91, count = leadCount - 50, clicks = 0, responseFolds = handedFolds;
     while ((await gaps()).some(g => g.after === '0')) {
       assert(++clicks <= 5, 'leading gap ends');
@@ -194,26 +202,31 @@ function snapshot({ html, sel }) {
       h.release();
       await settled(); await frames(); await frames();
       const a1 = await anchorNow();
-      assert.equal(requests.length, start + 1, 'one request per click');
-      assert.equal(rec.query, `name=${TOPIC}&before=${before}&limit=50`, 'up asks before the gap cursor only');
-      assert.equal(rec.params, 'before,limit,name');
-      const body = rec.body;
-      const ids = await page.evaluate(html => {
-        const t = document.createElement('template'); t.innerHTML = html;
-        return { entries: [...t.content.querySelectorAll('.wb-entry[data-entry]')].map(e => +e.getAttribute('data-entry').slice(1)),
-          folds: t.content.querySelectorAll('details.system-run').length, sections: t.content.querySelectorAll('section').length };
-      }, body.rows_html);
-      assert(ids.entries.length > 0 && ids.entries.length <= 50, `slice holds at most one page (${ids.entries.length})`);
-      assert(ids.entries.every(n => n < before && n >= body.first_seq), 'slice rows only, never the full topic');
-      assert.equal(ids.sections, 0, 'rows, not topic sections');
-      responseFolds += ids.folds;
+      const pages = requests.slice(start);
+      assert(pages.length >= 1 && pages.length <= 4, 'bounded pages per click');
+      for (const pageRead of pages) {
+        assert.equal(pageRead.query, `name=${TOPIC}&before=${before}&limit=50`, 'exclusive raw cursor');
+        assert.equal(pageRead.params, 'before,limit,name');
+        const body = pageRead.body;
+        const ids = await page.evaluate(html => {
+          const t = document.createElement('template'); t.innerHTML = html;
+          return { entries: [...t.content.querySelectorAll('.wb-entry[data-entry]')].map(e => +e.getAttribute('data-entry').slice(1)),
+            folds: t.content.querySelectorAll('details.system-run').length, sections: t.content.querySelectorAll('section').length };
+        }, body.rows_html);
+        assert(ids.entries.length > 0 && ids.entries.length <= 50, 'bounded slice');
+        assert.equal(body.last_seq, before - 1, 'no skipped raw cursor');
+        assert(ids.entries.every(n => n < before && n >= body.first_seq && !seen.has(n)), 'disjoint slices');
+        assert.equal(ids.sections, 0, 'rows only');
+        ids.entries.forEach(n => seen.add(n));
+        responseFolds += ids.folds;
+        count -= ids.entries.length;
+        before = body.first_seq;
+      }
       assert(a0 && a1.top !== null && Math.abs(a1.top - a0.top) <= 1, `anchor ${a0 && a0.row} moved ${a0 && a1.top - a0.top}px (scroll ${a0 && a0.doc} -> ${a1.doc}; rows ${a1.rows})`);
       const all = await entryIds();
       assert.equal(new Set(all).size, all.length, 'no duplicate entries');
-      const inserted = ids.entries.filter(n => n < before).length;
-      seen.push(...ids.entries);
-      count -= inserted;
       const lead = (await gaps()).find(g => g.after === '0');
+      const body = pages.at(-1).body;
       if (lead) {
         assert.equal(lead.before, String(body.first_seq), 'gap cursor moves to first_seq');
         assert.equal(+lead.count, count, 'gap count drops by inserted entries');
@@ -221,10 +234,9 @@ function snapshot({ html, sel }) {
         assert.equal(lead.to, '', 'the moved edge clock is unknown');
         assert.equal(lead.range, '', 'no partial clock range is shown');
         assert.equal(lead.lazy, true);
-        before = body.first_seq;
       } else assert.equal(body.remaining, 0, 'gap ends with the topic start');
     }
-    assert.equal(clicks, 2, 'two more pages finish the leading gap after handoff');
+    assert.equal(clicks, 1, 'one click crosses both short pages after handoff');
     assert.equal(count, 0, 'every counted entry arrived');
 
     // 4. Down on the middle gap: after=<data-after>, rows past it dropped.
@@ -251,6 +263,6 @@ function snapshot({ html, sel }) {
     assert.equal(all.length, 186, 'every entry once');
     assert(requests.every(r => /(?:^|&)(?:before|after)=/.test(r.query)), 'no legacy whole-topic read: ' + requests.map(r => r.query).join(' | '));
     assert.deepEqual(errors, [], 'no page errors');
-    console.log(`${layout} ${theme}: ${requests.length} range reads, ${clicks} leading pages, ${responseFolds} leading page folds -> ${leadFolds} folds, scroll doc/#bcol ${m1.doc}, eager parity`);
+    console.log(`${layout} ${theme}: ${requests.length} range reads, ${clicks} leading clicks, ${responseFolds} leading page folds -> ${leadFolds} folds, scroll doc/#bcol ${m1.doc}, eager parity`);
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

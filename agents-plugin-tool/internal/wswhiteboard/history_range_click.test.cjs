@@ -16,6 +16,11 @@ const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAs
   .replace('window.wbHistory = {', `window.rangeTest = {tracked:function(){return activeWatches.size;},seeks:function(){return seeks.size;},protected:seekProtected,progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
+// One fixture row fills the window in single-page scheduler and hold cases.
+const baseRect=E.prototype.getBoundingClientRect;
+E.prototype.getBoundingClientRect=function(){
+  return this.matches('.timeline-row')?{top:0,bottom:1000,height:1000}:baseRect.call(this);
+};
 var ranges=[];
 window.wbHistoryRange=function(query){return new Promise((resolve,reject)=>ranges.push({query:query,resolve:resolve,reject:reject}));};
 var keep=window.historyKit.keep;window.historyKit.keep=function(){var k=keep.apply(this,arguments);k.visible=function(){return false;};return k;};
@@ -179,6 +184,31 @@ function growingAnchor(h){var a=h.querySelector('[data-row="e10"]');
   a.getBoundingClientRect=function(){rec('read','rect');return {top:50+(h.querySelector('[id="e2"]')?30:0),bottom:70,height:20};};return a;}
 `;
 
+test('a click counts only post-insert growth across merged folds on an already full card', () => {
+  runCase('visible-growth', `(async function(){` + phasePrelude + `
+  const [h,g]=setup(0,201,200);await drain();
+  const reads=[],rect=E.prototype.getBoundingClientRect;
+  E.prototype.getBoundingClientRect=function(){
+    if(!this.matches('.timeline-row')||this.getAttribute('data-row')==='e201')return rect.call(this);
+    reads.push([this.getAttribute('data-row'),this.isConnected,lp.phase()]);
+    const height=this.querySelector('details')?35:965;
+    return {top:0,bottom:height,height};
+  };
+  const binding=h._wbRangeSettled;
+  api.load(h,g,'up');
+  // Raw seams include hidden entries. The second page adds no visible
+  // height when it merges into the first page's summary.
+  ranges[0].resolve(answer(fold(161,200),151,200,150));await drain();
+  ranges[1].resolve(answer(fold(111,150),101,150,100));await drain();
+  ranges[2].resolve(answer(row(100),51,100,50));await drain();
+  check('stop at 35 + 965',ranges.map(r=>r.query),[201,151,101].map(n=>'name=a&before='+n+'&limit=50'));
+  check('merged once',h.querySelectorAll('details').map(f=>f.querySelectorAll('.wb-entry').length),[80]);
+  check('measured connected rows only',reads.every(r=>r[1]),true);
+  check('post-insertion height reads',reads.filter(r=>r[2]==='post-write-read').map(r=>r[0]),['e161','e111','e100','e111']);
+  check('click leaves automatic latch alone',[h._wbRangeSettled,api.busy(g),g.getAttribute('data-before')],[binding,false,'51']);
+  done();`);
+});
+
 test('a growing mounted page settles keep, pin and row hold through scheduler phases', () => {
   runCase('phased-settle', `(async function(){` + phasePrelude + `
   var [h,g]=setup(0,10,9);await drain();
@@ -330,7 +360,11 @@ E.prototype.querySelector=function(s){
   if(s===':scope > .tophead')return this.children.find(c=>c.matches('.tophead'))||null;
   return query.call(this,s);
 };
-E.prototype.getBoundingClientRect=function(){return {top:0,bottom:24,height:24};};
+// The served tail stays short. Each fetched plain row covers a window.
+E.prototype.getBoundingClientRect=function(){
+  const height=this.matches('.timeline-row') && this.getAttribute('data-row')!=='e10' && !this.querySelector('details')?1000:24;
+  return {top:0,bottom:height,height};
+};
 const loading=[],setAttr=E.prototype.setAttribute;
 E.prototype.setAttribute=function(k,v){
   if(k==='data-loading'&&this.matches('.history-gap,.wb-history'))loading.push(this.className);
@@ -503,18 +537,21 @@ test('a live gap merges adjacent admitted folds but a restored fold stays split 
     ranges[0].resolve(answer(fold(8,9),8,9,7));await settle();
     must('gap admits the first fold',[bounds(host()),foldsOf()],
       [[[0,8,7]],[['e8','2','c8','c9','system:e8','e8','',2]]]);
-    older(host());await settle();
-    must('next page uses the narrowed cursor',reads(),[before(10),before(8)]);
+    must('automatic continuation uses the narrowed cursor',reads(),[before(10),before(8)]);
     ranges[1].resolve(answer(fold(6,7),6,7,5));await settle();
     must('same live gap merges adjacent admitted folds',foldsOf(),
       [['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);
+    must('third page pending',reads(),[before(10),before(8),before(6)]);
     collapse();
+    ranges[2].resolve(answer(fold(4,5),4,5,3));await settle();
     const restored=await hydrate();
     must('restored fold and gap cursors',[bounds(restored),foldsOf(),reads()],
-      [[[0,6,5]],[['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]],[before(10),before(8)]]);
+      [[[0,6,5]],[['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]],[before(10),before(8),before(6)]]);
     older(restored);await settle();
-    must('explicit page after restore',reads(),[before(10),before(8),before(6)]);
-    ranges[2].resolve(answer(fold(4,5),4,5,3));await settle();
+    must('explicit page after restore',reads(),[before(10),before(8),before(6),before(6)]);
+    ranges[3].resolve(answer(fold(4,5),4,5,3));await settle();
+    must('click continues past the short fold',reads().at(-1),before(4));
+    ranges[4].resolve(null);await settle();
     must('restored fold stays split at the seam',foldsOf(),
       [['e4','2','c4','c5','system:e4','e4','',2],
        ['e6','4','c6','c9','system:e6','e6','4 · c6–c9',4]]);

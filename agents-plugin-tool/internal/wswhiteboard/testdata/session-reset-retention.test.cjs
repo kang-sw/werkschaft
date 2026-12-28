@@ -267,8 +267,8 @@ function stream() {
   const h = board();
   // Expose the private production records for the orphan and ordering checks.
   h.load('stream.js', asset('stream.js').replace('window.wbHistory = {', `
-    window.streamTest = { kit, activeWatches, rollingHosts, fillProbes, historyNotifications,
-      trackRolling, readRollingFill, admitted };
+    window.streamTest = { kit, activeWatches, rollingHosts, historyNotifications,
+      trackRolling, readRollingFill, fillBatch, admitted };
     window.wbHistory = {`));
   h.frame();
   return { ...h, history: h.win.wbHistory, ...h.win.streamTest };
@@ -385,41 +385,46 @@ test('view disposal keeps delegated WsBoardScroll ownership, even during adoptio
   assert.ok(col.wbScrollOwner && !col.wbViewOwner);
 });
 
-test('rolling reset sweeps only owned probe boxes and rejects stale staging on a rebound history', () => {
-  const h = stream(), { doc, col, history, rollingHosts, fillProbes } = h;
+test('rolling reset drops interrupted measurements and rejects stale resumes on a rebound host', () => {
+  const h = stream(), { doc, col, history, rollingHosts } = h;
   const unrelated = h.append(doc.body, '<div class="history-live" inert></div>');
-  const host = h.append(col, '<div class="wb-history"><div class="history-live"><div class="history-gap"></div>' +
-    '<div class="timeline-row"><details class="wb-lfold" data-key="1"></details></div></div></div>');
-  const live = host.firstElementChild;
-  let stale;
-  for (const orphan of [true, false]) {
+  const host = h.append(col, '<div class="wb-history"><div class="history-live">' +
+    '<div class="timeline-row"></div><div class="timeline-row"><details class="wb-lfold"></details></div></div></div>');
+  const live = host.firstElementChild, row = live.children[1];
+  let now = 0, stale;
+  h.win.performance.now = () => now;
+  doc.timeline = { currentTime: 0 };
+  row.getBoundingClientRect = () => {
+    assert.equal(live.querySelector('details').open, false);
+    now += 5; // One read spends the frame's 4 ms budget.
+    return { height: 35 };
+  };
+  for (const interrupt of [false, true]) {
     h.trackRolling(host);
     const rec = rollingHosts.get(host);
+    rec.deferred = true;
     host._wbHistoryPending = [];
     host._wbHistoryFilling = true;
     if (stale) {
       stale();
-      assert.equal(fillProbes.size, 0);
-      assert.ok(!rec.probe);
+      assert.equal(h.rafQueue.size, 0);
+      assert.ok(!rec.plan);
     }
+    doc.timeline.currentTime++;
     h.readRollingFill(host, live, rec);
-    const job = [...h.jobs].find(j => j.key === 'fold-probe');
+    const job = [...h.jobs].find(j => j.key === 'fill-resume');
     assert.equal(job.owner, host._wbRollingOwner);
-    h.flush('write');
-    const { box } = rec.probe;
-    assert.ok(fillProbes.has(box) && box.parentNode === doc.body);
-    assert.ok(box.querySelector('details').open && !live.querySelector('details').open);
-    if (orphan) {
-      rec.probe = null;
-      // Queue a second pass before reset, then deliver it after rebinding
-      // this same, still filling host with a different rolling record.
-      h.readRollingFill(host, live, rec);
-      stale = [...h.jobs].find(j => j.key === 'fold-probe').fn;
-      assert.notEqual(stale, job.fn);
+    assert.equal(rec.plan.interrupted.get(row), 35);
+    if (interrupt) {
+      h.fillBatch([host]);
+      assert.equal(host._wbFillBounds.get(row), 35);
+      assert.ok(h.rafQueue.size);
     }
+    stale = job.fn;
     history.reset(); history.reset();
-    assert.equal(h.jobs.size + h.rafQueue.size + rollingHosts.size + fillProbes.size, 0);
-    assert.ok(!box.parentNode && !rec.probe);
+    assert.ok(h.cancelled.includes(job.owner));
+    assert.equal(host._wbFillBounds, null);
+    assert.equal(h.jobs.size + h.rafQueue.size + rollingHosts.size, 0);
     assert.ok(live.isConnected && unrelated.isConnected);
   }
 });

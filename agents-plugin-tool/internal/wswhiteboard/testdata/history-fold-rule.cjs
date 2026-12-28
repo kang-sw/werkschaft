@@ -11,18 +11,14 @@ const [file, meta, shots] = process.argv.slice(2);
 const { labels, members } = JSON.parse(fs.readFileSync(meta, 'utf8'));
 const WINDOW = 1000;
 
-// The live history as a list of gaps and rows (key, label, height). A closed
-// log fold counts at its expanded height, as the window accounting does.
+// Measure visible boxes without touching disclosure state.
 // members: the server classes of a 1-line run row's members; shut: the row
 // holds a closed run fold (its members are one summary line).
 const parts = (p) => p.evaluate(([labels, members]) => {
   const shut = [...document.querySelectorAll('.history-live details.wb-lfold:not([open])')];
-  shut.forEach(f => { f.open = true; });
-  const out = [...document.querySelector('.history-live').children].map(n => n.matches('.history-gap')
+  return [...document.querySelector('.history-live').children].map(n => n.matches('.history-gap')
     ? { gap: true, count: +n.getAttribute('data-count') }
     : { key: n.getAttribute('data-row'), label: labels[n.getAttribute('data-row')] || '?', members: members[n.getAttribute('data-row')] || [], shut: shut.some(f => n.contains(f)), h: n.getBoundingClientRect().height });
-  shut.forEach(f => { f.open = false; });
-  return out;
 }, [labels, members]);
 const sum = (rows) => rows.reduce((s, r) => s + r.h, 0);
 
@@ -43,16 +39,18 @@ async function expand(p, index, what) {
     s = s || document.scrollingElement;
     s.scrollTop += g.getBoundingClientRect().top - innerHeight / 3;
     g.setAttribute('data-test-gap', '1');
+    window.__scroller = s;
     window.__a = g.nextElementSibling;
     return { key: window.__a.getAttribute('data-row') };
   }, index);
-  await p.waitForTimeout(300);
+  await p.waitForFunction(() => !window.wbHistory.keeping(window.__scroller));
   const y0 = await p.evaluate(() => window.__a.getBoundingClientRect().top);
   const rows0 = (await parts(p)).filter(r => !r.gap).map(r => r.key);
   await p.click('[data-test-gap] [data-load="up"]');
   await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   const d0 = await p.evaluate((y0) => window.__a.getBoundingClientRect().top - y0, y0);
-  await p.waitForTimeout(1700); // past the settle window
+  await p.waitForFunction(() => !window.wbHistory.pinning() && !window.wbHistory.keeping(window.__scroller)
+    && !document.querySelector('.wb-history')._wbHistoryPending.length);
   const d1 = await p.evaluate((y0) => window.__a.getBoundingClientRect().top - y0, y0);
   assert(Math.abs(d0) <= 1 && Math.abs(d1) <= 1, `${what}: anchor ${before.key} moved ${d0}px / ${d1}px`);
   const after = await parts(p), seen = new Set(rows0);
@@ -71,7 +69,20 @@ async function expand(p, index, what) {
     for (const scheme of ['dark', 'light']) {
       const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
       const p = await ctx.newPage();
-      await p.goto('file://' + file); await p.waitForTimeout(600);
+      // Four closed runs fit in a short card. Size the visible owner
+      // input headers so the newest two rows cross 1000px together and
+      // the earlier question run still needs a separate click.
+      await p.addInitScript(early => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync('.timeline-row > .owner-input { min-height: 500px }' +
+          '.timeline-row[data-row="' + early + '"] > .owner-input { min-height: 1000px }');
+        document.adoptedStyleSheets = [sheet];
+      }, Object.keys(labels).find(k => labels[k] === 'input' && members[k]?.includes('closed-ask') && !members[k]?.includes('open-ask')));
+      await p.goto('file://' + file);
+      await p.waitForFunction(() => {
+        const h = document.querySelector('.wb-history');
+        return h?._wbHistoryBound && !h._wbHistoryFilling && !h._wbHistoryPending.length;
+      });
       await p.evaluate(value => document.documentElement.setAttribute('data-theme', value), scheme);
       // Closed log folds keep the page short; room below lets the scroller
       // hold the anchor as rows load above it.
@@ -111,7 +122,7 @@ async function expand(p, index, what) {
       if (shots) {
         await p.evaluate(() => { document.activeElement && document.activeElement.blur(); });
         await p.mouse.move(0, 0);
-        await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(200);
+        await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForFunction(() => window.scrollY === 0);
         await p.screenshot({ path: `${shots}/expanded-${scheme}.png`, fullPage: true });
       }
       out[scheme] = { initial: { px, rows: bottom.length, lifted: lifted.map(r => r.label), gaps }, first, second };

@@ -75,7 +75,7 @@ test('restore limit is the missing entry count clamped to [50, 200]', () => {
   done();`);
 });
 
-test('visibility fill asks at most one before page per history and keeps the gap as an affordance', () => {
+test('visibility fill stops on the first page when visible rows cover the window', () => {
   runCase('fill', `(async function(){
   root=templates(parse(lsec('a',0,90,89)));
   window.wbHistory.init(root);await drain();
@@ -86,11 +86,47 @@ test('visibility fill asks at most one before page per history and keeps the gap
   var g=topicOf('a').querySelector('.history-gap');
   check('gap still lazy',g.hasAttribute('data-lazy'),true);
   check('gap cursor advanced',g.getAttribute('data-before'),'40');
-  // Another fill round of the same binding asks nothing more.
-  window.wbHistory.init(root);topicOf('a').querySelector('.wb-history')._wbHistoryFilling=true;
+  window.wbHistory.init(root);
   await drain();
   check('still one page',ranges.length,1);
   check('placeholder cleared',topicOf('a').querySelector('.wb-history').hasAttribute('data-loading'),false);
+  done();`);
+});
+
+test('500 collapsed logs stop at four pages per binding and per click, then exhaust in order', () => {
+  runCase('dense', `(async function(){
+  window.setTimeout=setImmediate;window.clearTimeout=clearImmediate;
+  function logs(a,b){return fold(a,b).replace('class="system-run"', 'class="system-run wb-lfold"').replaceAll('wb-entry system','wb-entry agent');}
+  root=templates(parse(lsec('dense',0,451,450,logs(451,500))));
+  const host=root.querySelector('.wb-history'), gap=host.querySelector('.history-gap');
+  const rect=E.prototype.getBoundingClientRect;
+  E.prototype.getBoundingClientRect=function(){
+    if(!this.matches('.timeline-row'))return rect.call(this);
+    const height=this.querySelector('details').open?1800:35;
+    return {top:0,bottom:height,height};
+  };
+  async function serve(index){
+    const before=451-index*50, first=before-50;
+    require('node:assert/strict').equal(ranges.length,index+1,'single advancing request '+index);
+    check('raw cursor '+index,ranges[index].query,'name=dense&before='+before+'&limit=50');
+    ranges[index].resolve({topic:'dense',rows_html:logs(first,before-1),first_seq:first,last_seq:before-1,remaining:first-1});
+    await drain();
+  }
+  window.wbHistory.init(root);await drain();
+  for(let i=0;i<4;i++)await serve(i);
+  const binding=host._wbRangeSettled;
+  check('automatic ceiling',[ranges.length,host._wbHistoryFilling,gap.getAttribute('data-count'),gap.hasAttribute('data-loading')],[4,false,'250',false]);
+  check('latched binding',!!binding,true);
+  check('first 200 entries join at their page seams',host.querySelectorAll('.timeline-row').map(r=>r.getAttribute('data-count')),['200','50']);
+  window.wbHistory.init(root);await drain();
+  check('re-init does not retry',ranges.length,4);
+  click(gap.querySelector('[data-load="up"]'));
+  for(let i=4;i<8;i++)await serve(i);
+  check('independent click ceiling',[ranges.length,gap.getAttribute('data-before'),gap.hasAttribute('data-loading'),host._wbRangeSettled],[8,'51',false,binding]);
+  click(gap.querySelector('[data-load="up"]'));await serve(8);
+  check('exhaustion',[ranges.length,gap.isConnected,requests.length],[9,false,0]);
+  check('every log once in order',entryIds(host),Array.from({length:500},(_,i)=>'e'+(i+1)));
+  check('folds stay shut',host.querySelectorAll('details').every(f=>!f.open),true);
   done();`);
 });
 

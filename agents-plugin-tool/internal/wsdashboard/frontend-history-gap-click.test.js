@@ -17,6 +17,11 @@ const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAs
   .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, resume:resume, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
+// Isolate single-response intent and failure cases from automatic continuation.
+const rect=E.prototype.getBoundingClientRect;
+E.prototype.getBoundingClientRect=function(){
+  return this.matches('.timeline-row')?{top:0,bottom:1000,height:1000}:rect.call(this);
+};
 var ranges=[];
 window.wbHistoryRange=function(query){return new Promise((resolve,reject)=>ranges.push({query:query,resolve:resolve,reject:reject}));};
 var keep=window.historyKit.keep;window.historyKit.keep=function(){var k=keep.apply(this,arguments);k.visible=function(){return false;};return k;};
@@ -43,21 +48,37 @@ function runCase(name, body) {
   assert.equal(r.status, 0, name + '\n' + r.stdout + r.stderr);
 }
 
-test('an empty explicit page re-asks only twice and holds loading through both', () => {
+test('four empty raw scans hold loading and preserve the renderable count in both directions', () => {
   runCase('empty-bound', `(async function(){
-  for(var up of [true,false]){
-    var [h,g]=setup(0,3000,4);await drain();ranges=[];
+  for(const up of [true,false]){
+    const [h,g]=setup(0,4001,4);await drain();ranges=[];
     g.querySelector('.gap-label').textContent='⋯ 4';
+    const query=i=>'name=a&'+(up?'before='+(4001-800*i):'after='+800*i)+'&limit=50';
     api.load(h,g,up?'up':'down');
-    check('loading starts',g.getAttribute('data-loading'),'1');
-    ranges[0].resolve(answer('',up?2200:1,up?2999:800,2200));await drain();
-    check('one re-ask',ranges.map(r=>r.query),up?['name=a&before=3000&limit=50','name=a&before=2200&limit=50']:['name=a&after=0&limit=50','name=a&after=800&limit=50']);
-    check('loading through re-ask',g.getAttribute('data-loading'),'1');
-    ranges[1].resolve(answer('',up?1400:801,up?2199:1600,1400));await drain();
-    check('exactly two',ranges.length,2);
-    check('advanced cursor',g.getAttribute(up?'data-before':'data-after'),up?'1400':'1600');
+    for(let i=0;i<4;i++){
+      check('loading through scan '+i,g.getAttribute('data-loading'),'1');
+      check('exclusive raw cursor',ranges[i].query,query(i));
+      const first=up?3201-i*800:1+i*800;
+      ranges[i].resolve(answer('',first,first+799,3200-800*i));await drain();
+    }
+    check('exactly four scans',ranges.length,4);
+    check('advanced cursor',g.getAttribute(up?'data-before':'data-after'),up?'801':'3200');
     check('idle lazy unchanged count',[api.busy(g),g.hasAttribute('data-loading'),g.hasAttribute('data-lazy'),g.getAttribute('data-count'),g.querySelector('.gap-label').textContent],[false,false,true,'4','⋯ 4']);
-    api.load(h,g,up?'up':'down');check('next click continues',ranges[2].query,up?'name=a&before=1400&limit=50':'name=a&after=1600&limit=50');ranges[2].resolve(null);await drain();
+    api.load(h,g,up?'up':'down');check('next click continues',ranges[4].query,query(4));ranges[4].resolve(null);await drain();
+  }
+  done();`);
+});
+
+test('a stale non-advancing page leaves the original cursor available for retry', () => {
+  runCase('stalled', `(async function(){
+  for(const up of [true,false]){
+    const [h,g]=setup(10,100,89);await drain();ranges=[];
+    api.load(h,g,up?'up':'down');
+    ranges[0].resolve(answer('',up?100:1,up?110:10,90));await drain();
+    check('no automatic retry',[ranges.length,api.busy(g),g.getAttribute('data-after'),g.getAttribute('data-before')],[1,false,'10','100']);
+    api.load(h,g,up?'up':'down');
+    check('same cursor',ranges[1].query,ranges[0].query);
+    ranges[1].resolve(null);await drain();
   }
   done();`);
 });
@@ -200,7 +221,7 @@ test('refused pages warn once and failed hydration leaves explicit gaps retryabl
   done();`);
 });
 
-test('one click reaches rows past hidden raw pages; automatic empty pages stay bounded', () => {
+test('one click reaches rows past hidden raw pages and a direct page call stays bounded', () => {
   runCase('hidden-follow', `(async function(){
   var [h,g]=setup(0,1602,2);await drain();api.load(h,g,'up');
   ranges[0].resolve(answer('',802,1601,801));await drain();
@@ -208,7 +229,7 @@ test('one click reaches rows past hidden raw pages; automatic empty pages stay b
   check('row reached and gap removed',[ranges.length,!!root.querySelector('[id="e1"]'),g.isConnected,api.busy(g),g.hasAttribute('data-loading')],[2,true,false,false,false]);
   [h,g]=setup(0,3000,2);await drain();ranges=[];api.page(h,g,true,50);
   ranges[0].resolve(answer('',2200,2999,2199));await drain();
-  check('automatic exactly one empty page',[ranges.length,g.getAttribute('data-before'),g.getAttribute('data-count'),api.busy(g)],[1,'2200','2',false]);
+  check('one direct page advances the raw cursor',[ranges.length,g.getAttribute('data-before'),g.getAttribute('data-count'),api.busy(g)],[1,'2200','2',false]);
   done();`);
 });
 
