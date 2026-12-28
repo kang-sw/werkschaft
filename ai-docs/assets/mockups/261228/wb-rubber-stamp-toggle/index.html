@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>화이트보드 자율 승인(Rubber-Stamp) 토글 · 컴포저 캡슐 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="mk-page">
+    <!-- Top Header & Theme Toggle -->
+    <header class="mk-topbar">
+      <div class="mk-title-wrap">
+        <h1 class="mk-title">
+          <span class="mk-eyebrow">FINAL MOCK · v3</span>
+          <span>화이트보드 자율 승인(Rubber-Stamp) 토글 &amp; 컴포저 캡슐</span>
+        </h1>
+        <p class="mk-sub">
+          오너 확정 조합: <strong>S3→S2 기울임·찍힘 솔리드 전환</strong> · <strong>B안 단일 도장</strong> · <strong>자율 승인 필 + 3px 좌측 바</strong> · <strong>3안 공통 캡슐 문법</strong>
+        </p>
+      </div>
+      <nav class="mk-top-actions" aria-label="섹션 이동">
+        <a class="mk-nav" href="#sec-glyphs">0. 도장 6종</a>
+        <a class="mk-nav" href="#sec-icons">1. 상태 3안</a>
+        <a class="mk-nav" href="#sec-capsules">2. 캡슐 3안</a>
+        <a class="mk-nav" href="#sec-sandbox">3. 샌드박스</a>
+        <button type="button" class="mk-theme-btn" id="theme-toggle" aria-label="다크·라이트 테마 전환"></button>
+      </nav>
+    </header>
+
+    <!-- Section 0: Kinetic S3->S2 Featured Demo + Reference S1..S6 -->
+    <section class="mk-sec" id="sec-glyphs">
+      <div class="mk-sec-head">
+        <h2 class="mk-sec-title">
+          <span class="mk-sec-num">0</span>
+          <span>도장 본체 시안 — S3→S2 전환 (오너 제안안) &amp; 참조 S1~S6</span>
+        </h2>
+        <p class="mk-sec-desc">OFF에서는 기울어진 솔리드(<strong>S3</strong>), ON에서는 불이 들어오며 바닥에 찍힌 솔리드(<strong>S2</strong>)로 물리적으로 전환됩니다. 아래 카드를 클릭해 S1~S6 참조 시안과도 비교할 수 있습니다.</p>
+      </div>
+      <div id="s0-mount"></div>
+    </section>
+
+    <!-- Section 1: Header Icon Variants A / B / C x 5 States -->
+    <section class="mk-sec" id="sec-icons">
+      <div class="mk-sec-head">
+        <h2 class="mk-sec-title">
+          <span class="mk-sec-num">1</span>
+          <span>토픽 카드 우상단 아이콘 3안 비교 (A / B / C) × 5가지 상태</span>
+          <span class="mk-live-pill" id="s1-glyph-badge">현재 도장: S3→S2</span>
+        </h2>
+        <p class="mk-sec-desc">확정안: <strong>B안(단일 도장 + 톤/테두리)</strong> + 활성 헤더 <strong>'자율 승인' 필 &amp; 3px 좌측 바</strong>. 버튼 순서는 편집 → 자율승인 → 보류 → 닫기.</p>
+      </div>
+      <div id="s1-mount"></div>
+    </section>
+
+    <!-- Section 2: Composer Capsule Layouts 1 / 2 / 3 -->
+    <section class="mk-sec" id="sec-capsules">
+      <div class="mk-sec-head">
+        <h2 class="mk-sec-title">
+          <span class="mk-sec-num">2</span>
+          <span>입력창(컴포저) 캡슐 디자인 3안 비교 (1안 / 2안 / 3안)</span>
+          <span class="mk-live-pill" id="s2-glyph-badge">현재 도장: S3→S2</span>
+        </h2>
+        <p class="mk-sec-desc">확정안: <strong>3안(배지 분리형 공통 문법)</strong> — 활성화는 <strong>찍힌 S2 + 3선 점등 스파크</strong>, 비활성화는 <strong>기울어진 S3 + 2핀 플러그 분리</strong>.</p>
+      </div>
+      <div id="s2-mount"></div>
+    </section>
+
+    <!-- Section 3: Interactive Click-Test Sandbox -->
+    <section class="mk-sec" id="sec-sandbox">
+      <div class="mk-sec-head">
+        <h2 class="mk-sec-title">
+          <span class="mk-sec-num">3</span>
+          <span>인터랙티브 클릭 테스트 샌드박스</span>
+        </h2>
+        <p class="mk-sec-desc"><code>mock-api.js</code>로 분리된 전달 시점 확정 레이어(<code>staged → held → committed-at-delivery</code>)를 직접 클릭해 테스트합니다.</p>
+      </div>
+
+      <!-- Live Controls -->
+      <div class="sb-controls" role="toolbar" aria-label="샌드박스 옵션">
+        <div class="sb-ctrl-group">
+          <span class="sb-ctrl-lbl">도장 본체</span>
+          <div class="seg" role="group" aria-label="도장 본체 시안 선택">
+            <button type="button" data-set-glyph="s3s2" aria-pressed="true">S3→S2</button>
+            <button type="button" data-set-glyph="s1" aria-pressed="false">S1</button>
+            <button type="button" data-set-glyph="s2" aria-pressed="false">S2</button>
+            <button type="button" data-set-glyph="s3" aria-pressed="false">S3</button>
+            <button type="button" data-set-glyph="s4" aria-pressed="false">S4</button>
+            <button type="button" data-set-glyph="s5" aria-pressed="false">S5</button>
+            <button type="button" data-set-glyph="s6" aria-pressed="false">S6</button>
+          </div>
+        </div>
+
+        <div class="sb-ctrl-group">
+          <span class="sb-ctrl-lbl">상태 표현</span>
+          <div class="seg" role="group" aria-label="헤더 아이콘 표현 방식 선택">
+            <button type="button" data-set-icon="a" aria-pressed="false">A안</button>
+            <button type="button" data-set-icon="b" aria-pressed="true">B안</button>
+            <button type="button" data-set-icon="c" aria-pressed="false">C안</button>
+          </div>
+        </div>
+
+        <div class="sb-ctrl-group">
+          <span class="sb-ctrl-lbl">캡슐</span>
+          <div class="seg" role="group" aria-label="컴포저 캡슐 레이아웃 선택">
+            <button type="button" data-set-layout="1" aria-pressed="false">1안</button>
+            <button type="button" data-set-layout="2" aria-pressed="false">2안</button>
+            <button type="button" data-set-layout="3" aria-pressed="true">3안</button>
+          </div>
+        </div>
+
+        <div class="sb-ctrl-group">
+          <span class="sb-ctrl-lbl">에이전트</span>
+          <div class="seg" role="group" aria-label="에이전트 상태 전환">
+            <button type="button" data-set-busy="0" aria-pressed="true">유휴 (즉시 전달)</button>
+            <button type="button" class="is-busy" data-set-busy="1" aria-pressed="false">작업 중 (보류 큐)</button>
+          </div>
+        </div>
+
+        <button type="button" class="sb-reset" id="sb-reset" title="샌드박스 초기화">
+          <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8"/>
+            <path d="M2.6 2.6v2.6h2.6"/>
+          </svg>
+          <span>초기화</span>
+        </button>
+      </div>
+
+      <!-- Quick Flow Hints -->
+      <div class="sb-guide">
+        <span><b>① 클릭</b> DB 미변경 · 캡슐 대기</span>
+        <span><b>② 재클릭 / ×</b> 취소 (pure no-op)</span>
+        <span><b>③ 본문 없이 전송</b> 캡슐 단독 전송 유효</span>
+        <span><b>④ 작업 중 전송</b> 보류 큐 적재 → <b>보류 취소</b>로 복원 또는 <b>전달 확정</b> 시 원자적 커밋</span>
+      </div>
+
+      <div id="sb-toast" class="sb-toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- Two Realistic Topic Cards -->
+      <div class="sb-topics" id="sb-topics"></div>
+
+      <!-- Held Outbox / Delivered Message Area -->
+      <div class="sb-stream" id="sb-stream"></div>
+
+      <!-- Live Interactive Bottom Composer -->
+      <div class="composer" id="sb-composer">
+        <div class="cchips" id="sb-cchips"></div>
+        <div class="crow">
+          <div class="cfield">
+            <textarea id="sb-input" rows="1" placeholder="추가 지시 입력 (비워둔 채 캡슐만 전송해도 됩니다 · Enter 전송)"></textarea>
+          </div>
+          <button type="button" class="csend" id="sb-send" title="전송" aria-label="전송">
+            <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z"/>
+              <path d="M7.6 9.1l5.9-6.3"/>
+            </svg>
+          </button>
+        </div>
+        <div class="cfoot-hint">
+          <span id="sb-send-hint">모드: <code>유휴</code> — 전송 시 턴 시작 직전 원자적 확정</span>
+          <span>Shift+Enter 줄바꿈</span>
+        </div>
+      </div>
+
+      <!-- Collapsible State Transition Log -->
+      <details class="sb-log">
+        <summary>
+          <span>전달 시점 확정 로그 (staged → held → committed-at-delivery)</span>
+          <span id="sb-log-count">1건</span>
+        </summary>
+        <div class="sb-log-list" id="sb-log-list"></div>
+      </details>
+    </section>
+  </main>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
