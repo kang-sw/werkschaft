@@ -1804,7 +1804,7 @@ test("tier routing is its own settings page with the graph editor above the expo
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = readSettingsSource();
-  assert.match(source, /var sections = \["account", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery",/);
+  assert.match(source, /var sections = \["account", "http_auth", "voice", "tiers", "tier_routing", "agents", "workflow", "execution", "compaction", "review", "prompts", "appearance", "scenery",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",

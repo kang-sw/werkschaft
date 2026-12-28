@@ -37,7 +37,7 @@ func TestHchipsTopicChipStacksAndWrapsNote(t *testing.T) {
 	traceCSS := mustAsset(t, "dashboard-conv-trace.css") + mustAsset(t, "dashboard-conv-trace-grid.css")
 	for _, want := range []string{
 		".hchips { display: flex; flex-wrap: wrap; align-items: flex-start;",
-		".hchips .achip.tchip:has(> .anote:not(:empty)) { flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 5px 9px; }",
+		".hchips .achip.tchip[title] { flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 5px 9px; }",
 		".hchips .achip.tchip > b { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }",
 		".hchips .achip.tchip > .anote { max-width: none; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; color: var(--wb-fg); }",
 		".hchips .achip.tchip > .anote:empty { display: none; }",

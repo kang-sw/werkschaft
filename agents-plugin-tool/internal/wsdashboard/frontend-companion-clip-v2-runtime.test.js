@@ -338,7 +338,7 @@ test("every bundled sentinel yields to pack VRMA and explicit overrides retain p
   }
 });
 
-test("failed and pending sentinel loads release the previous clip to procedural motion", engineReady, async () => {
+test("a pending sentinel load holds the previous clip and a failed one releases it to procedural motion", engineReady, async () => {
   const engine = await import(pathToFileURL(generated).href);
   const C = loadModules(async url => url.includes("/idle.clip2.json")
     ? response(200, raw("idle", [["bone", "head", 2, 0, 0]])) : response(404));
@@ -350,7 +350,7 @@ test("failed and pending sentinel loads release the previous clip to procedural 
   runtime.sync("", "idle");
   assert.equal(runtime.frame(.1, { anchor() {} }).length, 1);
   runtime.sync("", "sleepy");
-  assert.equal(runtime.frame(.1, { anchor() {} }).length, 0, "pending state uses procedural");
+  assert.equal(runtime.frame(.1, { anchor() {} }).length, 1, "pending state holds the previous base");
   await new Promise(resolve => setImmediate(resolve));
   runtime.sync("", "sleepy");
   assert.equal(runtime.frame(.1, { anchor() {} }).length, 0, "failed state uses procedural");

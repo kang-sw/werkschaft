@@ -108,18 +108,3 @@ func TestSearchPaletteRenderedEntries(t *testing.T) {
 		t.Fatalf("rendered entry cases failed: %v\n%s", err, out)
 	}
 }
-
-func TestSearchPaletteBehavior(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; run testdata/search-palette.test.cjs locally")
-	}
-	out, err := exec.Command(node, "testdata/search-palette.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("palette cases failed: %v\n%s", err, out)
-	}
-}

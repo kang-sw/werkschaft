@@ -19,6 +19,8 @@ function func(name) {
   const browser = await chromium.launch({ headless: true, ...(process.env.WS_CHROMIUM_EXECUTABLE ? { executablePath: process.env.WS_CHROMIUM_EXECUTABLE } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
     await page.route('**/*', route => route.abort());
     let css = readAssetSource('wswhiteboard', 'page.css') + readAssetSource('wsdashboard', 'dashboard.css');
     if (baseline) css = css.replace(['dashboard-rail.css', 'dashboard-rail-tree.css', 'dashboard-rail-overlays.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-rail-leads-compact.css', 'dashboard-gallery.css', 'dashboard-gallery-dock.css'].map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join(''), fs.readFileSync(path.join(baseline, 'dashboard-rail.css'), 'utf8'));
@@ -37,6 +39,7 @@ function func(name) {
       function region(n){return $('r-'+n);}
       function boardQ(s){return q(s,region('board'));}
       function setCheckNo(){}
+      var hideComposer=false, rid=''; function onSessionBoot(){}
       ` + composer.slice(0, composer.indexOf('  function renderSelectionChips()')) + func('topicNoteEntries') + func('topicNotes') + `
       function renderSelectionChips(){}
       const popup=BoardPopupComposer.shared({attachEditor:ta=>{
@@ -52,6 +55,7 @@ function func(name) {
       document.getElementById('item-note').onclick=e=>openNote('item:1',e.target);
 
     ` });
+    assert.deepEqual(pageErrors, []);
     await page.evaluate(() => document.getElementById('topic-note').click());
     await page.keyboard.type('warmup');
     await page.waitForTimeout(100);

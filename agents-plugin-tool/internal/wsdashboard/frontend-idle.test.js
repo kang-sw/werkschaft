@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
+const { findForbiddenHas } = require('./testdata/css-forbidden-has.cjs');
 
 const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
@@ -90,7 +91,11 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   assert.match(read(dashboard, 'dashboard-motion.css'), /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
   assert.doesNotMatch(base, /@keyframes dash-(?:spin|pulse)/);
   assert.match(read(dashboard, 'dashboard-motion.css'), /animation: ws-ring-chase/);
-  assert.doesNotMatch(rail, /sbn-breathe-soft|drop-shadow\(/);
+  assert.doesNotMatch(rail, /sbn-breathe-soft/);
+  // Badge glows are static. Check every stop, including multiline keyframes.
+  for (const [frames] of rail.matchAll(/@(?:-webkit-)?keyframes\s+[^{]+\{(?:[^{}]|\{[^{}]*\})*\}/g)) {
+    assert.doesNotMatch(frames, /drop-shadow\(/);
+  }
   assert.match(conversation, /ws-step-rot var\(--T6\) steps\(6, end\) infinite/);
   assert.match(read(dashboard, 'dashboard-motion.css'), /:root\[data-animation-paused\][^{]+\{\s*animation-play-state: paused/);
   assert.match(conversation, /\.composer \{ contain: layout style;/);
@@ -151,11 +156,16 @@ test('HUD node animations pause when hidden and disable under reduced motion', (
   assert.match(motion, /@media \(prefers-reduced-motion: reduce\)[\s\S]*animation-play-state: paused !important/);
 
   const voice = read(dashboard, 'dashboard-voice.css');
-  const pulse = read(whiteboard, 'page.css').match(/@keyframes ws-led-blink\s*\{[^}]+\}[^}]+\}/);
-  assert(pulse, 'missing shared stepped voice LED');
-  assert.doesNotMatch(pulse[0], /box-shadow|width|height|left|top|--[a-z]/, 'cvox-pulse animates only opacity/transform');
-  assert.match(voice, /:root\[data-animation-paused\]\s+\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation-play-state:\s*paused !important;\s*\}/);
-  assert.match(voice, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.cvox-cap\[data-state\]\s+\.cvox-dot\s*\{\s*animation:\s*none !important;\s*\}/);
+  const eq = motion.match(/@keyframes ws-eq8\s*\{(?:[^{}]|\{[^{}]*\})*\}/);
+  const spin = motion.match(/@keyframes ws-step-rot\s*\{(?:[^{}]|\{[^{}]*\})*\}/);
+  assert.ok(eq && spin, 'missing shared voice keyframes');
+  assert.doesNotMatch(eq[0] + spin[0], /box-shadow|width|height|left|top|--[a-z]/);
+  assert.equal((eq[0].match(/animation-timing-function:\s*step-end/g) || []).length, 8);
+  assert.match(spin[0], /transform:\s*rotate\(360deg\)/);
+  assert.match(voice, /\.cvox-cap\[data-state="recording"\] \.cvox-dot\s*\{[^}]*animation: ws-eq8 var\(--T8, 1s\) steps\(8, end\) infinite;/);
+  assert.match(voice, /\.cvox-cap\[data-state="transcribing"\] \.cvox-dot\s*\{[^}]*animation: ws-step-rot var\(--T8, 1s\) steps\(8, end\) infinite;/);
+  assert.match(voice, /:root\[data-animation-paused\] \.cvox-cap\[data-state\] \.cvox-dot,[^{}]*\{\s*animation-play-state:\s*paused !important;\s*\}/);
+  assert.match(voice, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.cvox-cap\[data-state="recording"\] \.cvox-dot,\s*\.cvox-cap\[data-state="transcribing"\] \.cvox-dot,[^{}]*\{\s*animation-play-state:\s*paused !important;\s*\}/);
 
   const ep = read(dashboard, 'dashboard-ephemeral.css');
   const epPulse = ep.match(/^@keyframes ep-pulse\b[\s\S]*?\n\}/m);
@@ -165,109 +175,6 @@ test('HUD node animations pause when hidden and disable under reduced motion', (
   assert.match(ep, /:root\[data-animation-paused\] \.ep-trigger\[data-state="on"\] \.ep-dot,\s*:root\[data-animation-paused\] \.ep-st\.ep-st-on::before,[\s\S]*?animation-play-state:\s*paused !important;/);
   assert.match(ep, /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.ep-trigger\[data-state="on"\] \.ep-dot,\s*\.ep-st\.ep-st-on::before[\s\S]*?animation:\s*none !important;/);
 });
-
-function findForbiddenHas(css, file) {
-  const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const violations = [];
-  const highAncestorRe = /(?:^|(?<![a-zA-Z0-9_-]))(:root|html|body|\.dash|\.dbody|\.dwrap|\.dgrid)(?![a-zA-Z0-9_-])/;
-  const stripBrackets = s => {
-    let out = '', depth = 0, open = '';
-    for (let i = 0; i < s.length; i++) {
-      const ch = s[i];
-      if (!depth && (ch === '[' || ch === '(')) { depth = 1; open = ch; continue; }
-      if (depth) {
-        if (ch === open) depth++;
-        else if ((open === '[' && ch === ']') || (open === '(' && ch === ')')) depth--;
-        continue;
-      }
-      out += ch;
-    }
-    return out;
-  };
-  const topBranches = body => {
-    const out = []; let depth = 0, start = 0;
-    for (let i = 0; i < body.length; i++) {
-      const ch = body[i];
-      if (ch === '(' || ch === '[') depth++;
-      else if (ch === ')' || ch === ']') depth--;
-      else if (depth === 0 && ch === ',') { out.push(body.slice(start, i)); start = i + 1; }
-    }
-    out.push(body.slice(start));
-    return out;
-  };
-  const compoundBefore = pos => {
-    let i = pos - 1;
-    const parts = [];
-    while (i >= 0) {
-      const ch = src[i];
-      if (ch === ')' || ch === ']') {
-        const close = ch, open = ch === ')' ? '(' : '[';
-        let depth = 1, end = i;
-        i--;
-        while (i >= 0 && depth > 0) {
-          if (src[i] === close) depth++;
-          else if (src[i] === open) depth--;
-          i--;
-        }
-        parts.unshift(src.slice(i + 1, end + 1));
-        continue;
-      }
-      if (ch === '(') {
-        i--;
-        while (i >= 0 && /[a-zA-Z0-9_-]/.test(src[i])) i--;
-        if (i >= 0 && src[i] === ':') i--;
-        continue;
-      }
-      if (/[\s,>+~{};]/.test(ch)) {
-        if (ch === ',' || /\s/.test(ch)) {
-          let j = i, depth = 0, foundOpen = -1;
-          while (j >= 0) {
-            const c = src[j];
-            if (c === ')' || c === ']') depth++;
-            else if (c === '(' || c === '[') {
-              if (depth === 0) { foundOpen = j; break; }
-              depth--;
-            } else if (depth === 0 && (c === '{' || c === '}' || c === ';')) break;
-            j--;
-          }
-          if (foundOpen >= 0 && src[foundOpen] === '(') {
-            const branch = src.slice(foundOpen + 1, pos);
-            const cur = topBranches(branch).at(-1).trim();
-            if (cur === '' || !/[\s>+~]/.test(cur)) { i = foundOpen; continue; }
-          }
-        }
-        break;
-      }
-      parts.unshift(ch);
-      i--;
-    }
-    return parts.join('');
-  };
-  const re = /:has\(/g;
-  let m;
-  while ((m = re.exec(src))) {
-    const start = m.index, bodyStart = start + 5;
-    let depth = 1, end = bodyStart;
-    while (end < src.length && depth > 0) {
-      if (src[end] === '(') depth++;
-      else if (src[end] === ')') depth--;
-      end++;
-    }
-    const body = src.slice(bodyStart, end - 1);
-    const expr = src.slice(start, end);
-    if (topBranches(body).some(b => /^\s*[+~]/.test(b))) {
-      violations.push(`${file}: sibling ${expr}`);
-    }
-    if (/:empty\b/.test(body)) {
-      violations.push(`${file}: :empty inside ${expr}`);
-    }
-    const compound = stripBrackets(compoundBefore(start));
-    if (highAncestorRe.test(compound)) {
-      violations.push(`${file}: high-ancestor ${compound}${expr}`);
-    }
-  }
-  return violations;
-}
 
 test('CSS avoids high-cost :has() selectors across dashboard and whiteboard assets', () => {
   // Verify the detector catches each forbidden class while permitting local component :has().

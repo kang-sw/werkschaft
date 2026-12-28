@@ -24,12 +24,12 @@ function element(owner) {
 test('animation period table matches CSS durations', () => {
   const { context } = animationContext();
   const motion = fs.readFileSync(path.join(__dirname, '../assets/dashboard-motion.css'), 'utf8');
-  assert.deepEqual(JSON.parse(JSON.stringify(context.ANIMATION_PERIOD_MS)), { thinking: 1000, tool: 1000, hbr: 1000, xring: 1000, spin: 750 });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.ANIMATION_PERIOD_MS)), { thinking: 1000, tool: 1000, hbr: 1000, xring: 1000, spin: 750, tracker: 1000 });
   assert.match(motion, /animation: ws-ring-chase var\(--T8\) steps\(8, end\) infinite/);
   assert.match(motion, /animation-delay: calc\(var\(--ws-phase, 0ms\) \+ var\(--T8\) \* -6 \/ 8\)/);
   assert.match(motion, /animation-delay: var\(--ws-phase, 0ms\)/);
-  assert.match(readAssetSource('wsdashboard', 'dashboard-composer.css'), /ws-led-blink var\(--Tslow\) step-end infinite/);
-
+  assert.match(readAssetSource('wsdashboard', 'dashboard-composer.css'), /\.tt-cmp \.d-now::before \{[^}]*animation: ws-wave8 var\(--T8\) steps\(8, end\) infinite;/);
+  assert.match(readAssetSource('wsdashboard', 'tracker.css'), /\.tk \.tk-job-spin \{[^}]*animation: ws-step-rot var\(--T8\) steps\(8, end\) infinite;/);
 });
 
 test('phase offsets are deterministic and bounded for each animation period', () => {

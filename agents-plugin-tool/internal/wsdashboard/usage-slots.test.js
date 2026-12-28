@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
+const { findForbiddenHas } = require('./testdata/css-forbidden-has.cjs');
 const { environment, flush, nodes, USAGE_SOURCE, groups } = require('./testdata/usage-quota-fixture.cjs');
 
 test('account rows hold-to-switch, collapsible sessions drawer, Group 2 Werk view + CLI-only setup row, and Manage accounts link work end to end', async () => {
@@ -482,7 +483,7 @@ test('agy multi-slot popover renders account blocks, switches by whole-block hol
   p2.close();
 });
 
-test('sessions drawer requires positive liveness (excluding legacy parked rows), preserves scrollTop on redraws, reveals confirmation row, and caps height without :has()', async () => {
+test('sessions drawer requires positive liveness (excluding legacy parked rows), preserves scrollTop on redraws, reveals confirmation row, and caps height without high-cost :has()', async () => {
   const at = Date.UTC(2026, 10, 30, 9, 0), reset5h = at + 3 * 3600000;
   const env = environment(at, 'en');
   env.set({
@@ -563,7 +564,7 @@ test('sessions drawer requires positive liveness (excluding legacy parked rows),
 
   const css = readAssetSource('wsdashboard', 'usage.css');
   assert.match(css, /\.up-sess-body\s*\{[^}]*max-height:\s*240px;[^}]*overflow-y:\s*auto;/);
-  assert.ok(!css.includes(':has('), 'usage.css must never use :has()');
+  assert.deepEqual(findForbiddenHas(css, 'usage.css'), []);
 });
 
 test('session placement defaults follow Werk until user choice persists across redraw and reopen', async () => {

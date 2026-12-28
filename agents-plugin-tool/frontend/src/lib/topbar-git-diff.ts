@@ -107,8 +107,22 @@ export function mount(doc: Document, t: Translate): () => void {
   el.className = "tph tph-gdiff";
   let key = "";
   let worktreeKey = "";
+  // The shell mirrors head.innerHTML, so keep the join on the pill itself.
+  // A matching pending read retains both the parts and their visibility.
+  let joined: Element | null = null;
+  let visibility = "wide";
+  const place = (branch: Element | null): void => {
+    if (joined !== branch) {
+      joined?.removeAttribute("data-gdiff");
+      joined = branch;
+    }
+    if (!branch) return;
+    if (branch.getAttribute("data-gdiff") !== visibility) branch.setAttribute("data-gdiff", visibility);
+    if (branch.nextElementSibling !== el) branch.after(el);
+  };
   const clear = (): void => {
     worktreeKey = "";
+    place(null);
     if (el.parentNode) el.remove();
   };
   const sync = (): void => {
@@ -124,7 +138,7 @@ export function mount(doc: Document, t: Translate): () => void {
         clear();
         return;
       }
-      if (branch.nextElementSibling !== el) branch.after(el);
+      place(branch);
       return;
     }
     const data = readGitData(carrier);
@@ -133,7 +147,8 @@ export function mount(doc: Document, t: Translate): () => void {
       clear();
       return;
     }
-    if (branch.nextElementSibling !== el) branch.after(el);
+    visibility = data.modified || data.staged || data.op || data.conflicted ? "all" : "wide";
+    place(branch);
     worktreeKey = carrierKey;
     const title = diffTitle(data, t);
     const next = parts.map(p => p.cls + "\u0000" + p.text).join("\u0001") + "\u0002" + title;
@@ -155,7 +170,7 @@ export function mount(doc: Document, t: Translate): () => void {
   sync();
   const destroy = (): void => {
     observer.disconnect();
-    el.remove();
+    clear();
     mounted.delete(doc);
   };
   mounted.set(doc, destroy);

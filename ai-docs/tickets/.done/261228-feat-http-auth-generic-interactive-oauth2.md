@@ -8,6 +8,7 @@ sage-review-completeness: completed
 sage-review-design-reviewed: 55e4a378f3cdd93c
 sage-review-completeness-reviewed: 55e4a378f3cdd93c
 promoted: 2026-12-28
+completed: 2026-12-28
 ---
 
 # Generic Interactive OAuth2 (PKCE + Optional `client_secret`) in Dashboard Settings HTTP Auth
@@ -161,3 +162,14 @@ Because `auth/http-auth.json` decodes both its outer envelope and sealed plainte
 - Add a confidential-client re-login verification case with a blank optional `client_secret`: surface provider refusal visibly instead of silently saving a broken slot; a failed exchange must leave the existing slot unchanged, and no stored secret may be sent to a changed or unguarded `token_endpoint`. This case does not select an implicit stored-secret reuse policy.
 - From `agents-plugin-tool/`, targeted Go tests pass: `go test -count=1 ./internal/wshttpauth ./internal/wsi18n` and `go test -count=1 ./internal/wsdashboard -run '^Test(HTTPAuth|OAuth|GitLab|Generic|ReadWithWordNavServesHTTPAuthModal)'`. The last alternative includes the existing reader asset test in `http_auth_modal_asset_test.go:18`; the original selector only matched the existing HTTPAuth-prefixed tests.
 - The frontend build/verify and generated-package parity commands above are run from the repository root; `npm run verify` includes `test:node`, whose existing suites cover `http-auth-{modal,requests,settings}.test.cjs` (`frontend/package.json:13`, `frontend/test-node-suites.mjs:32-33`).
+
+### Result (6ce1b63061) - 2026-12-28
+
+Settings now offers Generic OAuth2 for a new slot or a generic PKCE re-login. Sign-in validates all three HTTPS destinations and decoded query names before issuing the redirect. The authorization URL and the optional extra query string each have a 4 KiB limit. Repeated values within one source survive. A reserved key or a collision across sources rejects the request. The authorization URL and extra parameters stay in memory. Re-login locks the target, token endpoint and client ID at Start and again before exchange. Scopes remain editable. A blank secret selects a public client. Confidential clients use `client_secret_basic` for exchange and refresh. A failed exchange preserves the existing credential.
+
+Compatibility Row 149 records T1 display degradation against `v0.57.1`, with zero new sealed fields and T0 storage and refresh behavior. Rows 146–148 remain reserved. The baseline came from `develop` at `4c712e34bd`.
+
+- Both TypeScript projects and the 107-bundle build passed. Package generation and `--check` passed. Frontend verification passed 8,617 tests and the source contract, with six unrelated Chromium tests skipped by their opt-in gates.
+- Go passed 44 policy and store tests, 42 locale tests, 72 dashboard tests, 32 Settings and manifest checks, and both static guards. The focused OAuth race run passed 85 executions across five repetitions.
+- An isolated Go overlay with the `v0.57.1` HTTP Auth implementation read, refreshed, used, rotated and reopened newly saved public and confidential slots. A headless Chromium fixture checked Start and secret clearing at 1280, 390 and 360 pixels in English, Korean and German respectively. No live provider or daemon credentials were used.
+- Four independent read-only reviewers cleared `4c712e34bd..6ce1b63061` for correctness, fit, tests and performance in one full round.

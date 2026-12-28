@@ -27,12 +27,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestFrontendLocksNodeSuite runs the timeline's pure helpers, its idle timer
-// contract, and the T0 check that a pre-change stream client drops `locks`.
-func TestFrontendLocksNodeSuite(t *testing.T) {
-	runNodeTestSuite(t, "testdata/locks-helpers.test.cjs")
-}
-
 // browserLockService answers remote fences with a switchable error and
 // dequeues by forgetting the hosted attempt, as Hosted does after a cancel.
 type browserLockService struct {

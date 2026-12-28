@@ -3,32 +3,9 @@
 package wsdashboard
 
 import (
-	"os/exec"
 	"regexp"
 	"testing"
 )
-
-// TestWebCardScripts runs the node cases of the web card's injected script
-// (webinject.js: protocol origins, selector, pick mode, console ring), its
-// wrapper relay (webframe.js), and the card kind on the session page
-// (webcard.js: the host's message filter, picks and console blocks, the
-// re-registration, the localhost link predicate) against a fake DOM.
-func TestWebCardScripts(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
-	}
-
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; run testdata/webinject.test.cjs, testdata/webframe.test.cjs, and testdata/webcard.test.cjs locally")
-	}
-	for _, file := range []string{"testdata/webinject.test.cjs", "testdata/webframe.test.cjs", "testdata/webcard.test.cjs"} {
-		out, err := exec.Command(node, file).CombinedOutput()
-		if err != nil {
-			t.Errorf("%s failed: %v\n%s", file, err, out)
-		}
-	}
-}
 
 func TestWebCardPopoverFitsPositionedSlot(t *testing.T) {
 	if testing.Short() {

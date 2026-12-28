@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
 // TestReadWithWordNavServesHTTPAuthModal verifies that the shared HTTP auth
@@ -83,6 +85,30 @@ func TestHTTPAuthModalShipsInDashboardAndSettings(t *testing.T) {
 	for name, script := range map[string]string{"Script": string(assets.data.Script), "SettingsScript": string(assets.data.SettingsScript)} {
 		if !strings.Contains(script, string(raw)) {
 			t.Fatalf("%s missing the http auth modal classic build", name)
+		}
+	}
+
+	// The generic OAuth2 form ships in the same build: its field IDs, its start
+	// request, and strings that every Settings language table carries.
+	for _, token := range []string{`"method-"`, `"authorize-endpoint"`, `"extra-authorize-params"`, `"generic_client_secret"`,
+		`"/oauth/pkce/start"`, "authorize_endpoint", "extra_authorize_params"} {
+		if !bytes.Contains(raw, []byte(token)) {
+			t.Errorf("%s missing generic sign-in token %s", httpAuthModalModule, token)
+		}
+	}
+	keys := map[string]bool{"js.http_auth.modal.method.generic": true}
+	for _, m := range regexp.MustCompile(`"(js\.http_auth\.modal\.generic\.[a-z_]+)"`).FindAllSubmatch(raw, -1) {
+		keys[string(m[1])] = true
+	}
+	if len(keys) == 1 {
+		t.Errorf("%s names no generic sign-in strings", httpAuthModalModule)
+	}
+	for _, lang := range wsi18n.Languages() {
+		table := settingsClientTable(t, assets, lang.Code)
+		for key := range keys {
+			if table[key] == "" || table[key] == key {
+				t.Errorf("%s: Settings table missing %s", lang.Code, key)
+			}
 		}
 	}
 }

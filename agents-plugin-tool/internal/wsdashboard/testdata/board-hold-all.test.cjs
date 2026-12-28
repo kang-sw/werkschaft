@@ -123,7 +123,25 @@ function makeHarness(opts = {}) {
     get title() { return this.attrs.title || ''; }
     set title(v) { this.attrs.title = String(v); }
     get innerHTML() { return this._html; }
-    set innerHTML(v) { this._html = String(v); }
+    set innerHTML(v) {
+      this.textContent = '';
+      this._html = String(v);
+      // Production queries the nodes it writes as markup (the ask jump bar), so
+      // build them. Fixture text nodes fold into their parent's own text.
+      const open = [this];
+      for (const [, close, tag, attrs, self, text] of this._html.matchAll(/<(\/?)([a-z][\w-]*)((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>|([^<]+)/gi)) {
+        const parent = open[open.length - 1];
+        if (text !== undefined) { parent._text += text; continue; }
+        if (close) {
+          assert.equal(parent.tagName, tag.toUpperCase(), 'balanced fixture markup: ' + this._html);
+          open.pop();
+          continue;
+        }
+        const child = parent.appendChild(new El(tag, Object.fromEntries([...attrs.matchAll(/([\w:-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]))));
+        if (!self) open.push(child);
+      }
+      assert.equal(open.length, 1, 'closed fixture markup: ' + this._html);
+    }
     get textContent() {
       if (!this.children.length) return this._text;
       return this._text + this.children.map((c) => c.textContent).join('');
@@ -142,11 +160,14 @@ function makeHarness(opts = {}) {
     get offsetHeight() { layoutReads++; return 40; }
     get scrollWidth() { layoutReads++; return 200; }
     get clientWidth() { layoutReads++; return 200; }
+    get clientHeight() { layoutReads++; return 200; }
+    get clientTop() { layoutReads++; return 0; }
     getBoundingClientRect() { layoutReads++; return { top: 0, bottom: 200, left: 0, right: 400, width: 400, height: 200 }; }
     hasAttribute(k) { return k in this.attrs; }
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
     setAttribute(k, v) { this.attrs[k] = String(v); }
     removeAttribute(k) { delete this.attrs[k]; }
+    toggleAttribute(k, on = !this.hasAttribute(k)) { if (on) this.setAttribute(k, ''); else this.removeAttribute(k); return on; }
     matches(sel) { return sel.split(',').some((p) => matchSingle(this, p)); }
     appendChild(n) {
       if (!n) return n;
@@ -302,7 +323,8 @@ function makeHarness(opts = {}) {
     cancelAnimationFrame: () => {},
     wsReadPhase(fn) { readPhases.push(fn); return fn; },
     wsWritePhase(fn) { writePhases.push(fn); return fn; },
-    IntersectionObserver: function () { return { observe() {}, disconnect() {} }; },
+    IntersectionObserver: function () { return { observe() {}, unobserve() {}, disconnect() {} }; },
+    MutationObserver: function () { return { observe() {}, disconnect() {} }; },
     WsToast: { show(msg, toastOpts) { toasts.push({ msg, opts: toastOpts }); return { close() {} }; } },
     fetch(url, init) {
       return new Promise((resolve) => { fetches.push({ url, body: JSON.parse(init.body), resolve }); });
@@ -313,7 +335,7 @@ function makeHarness(opts = {}) {
 
   const ctx = vm.createContext({
     window: win, document: doc, Map, Set, Array, Promise, Math, String, Number, Boolean, Error, Object, JSON,
-    parseInt, encodeURIComponent, IntersectionObserver: win.IntersectionObserver,
+    parseInt, encodeURIComponent, IntersectionObserver: win.IntersectionObserver, MutationObserver: win.MutationObserver,
     fetch: (url, init) => url === '/api/gallery/global-panels' ? Promise.resolve({ok:true, json:() => Promise.resolve({panels:[]})}) : win.fetch(url, init),
     CustomEvent: function (t, o) { return Object.assign({ type: t }, o || {}); },
     Event: function (t, o) { return Object.assign({ type: t }, o || {}); },
@@ -579,6 +601,9 @@ test('gallery document scroll capture ignores unrelated targets and preserves va
     live: false,
     worktree: false,
     cardIdentity: 'cards',
+    desktopShell: () => false,
+    remountMockupFrame() {},
+    forceResyncBoard() {},
     region: () => h.board,
     $: (id) => id === 'bcol' ? col : null,
     wsReadPhase(fn) { reads.push(fn); return fn; },

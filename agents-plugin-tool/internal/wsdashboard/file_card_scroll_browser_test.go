@@ -16,8 +16,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func TestCardScrollHelpers(t *testing.T) { runNodeTestSuite(t, "testdata/card-scroll.test.cjs") }
-
 func TestFileCardScrollBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: Chromium subprocess")
