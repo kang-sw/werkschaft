@@ -421,6 +421,61 @@ async function korean(page, state) {
   state.pending = null;
 }
 
+// The shell around Home already clips at this width, so only Intro is measured.
+async function compact(page, home) {
+  await page.setViewportSize({ width: 480, height: 920 });
+  await settle(page, home);
+  const layout = await home.locator('.wob-intro').evaluate(intro => {
+    const player = intro.querySelector('.wob-intro-player');
+    const frame = player.getBoundingClientRect();
+    const media = player.querySelector('video').getBoundingClientRect();
+    const boxes = ['bigplay', 'seek', 'play', 'mute', 'time', 'cc', 'full'].map(name => {
+      const el = player.querySelector('.wob-intro-' + name);
+      el.scrollIntoView({ block: 'center' });
+      const r = el.getBoundingClientRect(), p = player.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { name, hit: el.contains(hit), x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height };
+    });
+    const cc = player.querySelector('.wob-intro-cc');
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = getComputedStyle(cc).font;
+    return {
+      width: frame.width, height: frame.height, mediaBottom: media.bottom - frame.top, boxes,
+      // 18px leaves room for the native select arrow.
+      ccRoom: cc.clientWidth - 18 - pen.measureText(cc.selectedOptions[0].text).width,
+      overflow: [intro, ...intro.querySelectorAll('*')].filter(el => !el.matches('.wob-intro-thumb *, select, option, svg *') &&
+        el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.getAttribute('class')),
+      cards: Array.from(intro.querySelectorAll('.wob-intro-card'), el => ({
+        top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom,
+        info: el.querySelector('.wob-intro-info').clientWidth
+      }))
+    };
+  });
+  console.log('compact Intro', JSON.stringify(layout));
+  assert.ok(layout.width <= 200, 'the narrow fallback is in range');
+  assert.deepEqual(layout.overflow, []);
+  assert.ok(layout.ccRoom >= 0, 'selected caption language is not clipped');
+  for (const [i, a] of layout.boxes.entries()) {
+    assert.ok(a.hit, a.name + ' is unobstructed');
+    assert.ok(a.w > 0 && a.x >= 0 && a.y >= 0 && a.x + a.w <= layout.width + 0.5 && a.y + a.h <= layout.height + 0.5,
+      a.name + ' fits the player');
+    if (a.name !== 'bigplay') assert.ok(a.y >= layout.mediaBottom - 0.5, a.name + ' sits below the media');
+    for (const b of layout.boxes.slice(i + 1)) {
+      assert.ok(a.x + a.w <= b.x + 0.5 || b.x + b.w <= a.x + 0.5 || a.y + a.h <= b.y + 0.5 || b.y + b.h <= a.y + 0.5,
+        a.name + ' does not overlap ' + b.name);
+    }
+  }
+  assert.ok(layout.cards.every(card => card.info >= 60), 'card text keeps a readable column');
+  assert.ok(layout.cards[1].top >= layout.cards[0].bottom, 'cards stack');
+  await expand(page, home);
+  await capture(page, home, 'de-480');
+  if (shots) {
+    await home.locator('.wob-intro-player').evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await settle(page, home);
+    await page.screenshot({ path: path.join(shots, 'intro-de-480-dashboard.png'), animations: 'disabled' });
+  }
+}
+
 async function german(page, state) {
   await page.context().addCookies([{ name: 'ws_dashboard_lang', value: 'de', url: origin }]);
   await page.reload();
@@ -442,7 +497,9 @@ async function german(page, state) {
       '.wob-intro-auto-cc, .wob-intro-foot .wob-primary, .wob-body, .dlanding').evaluateAll(els =>
       els.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.clientWidth, el.scrollWidth]));
     assert.deepEqual(overflow, [], 'German labels and controls fit at ' + width);
+    console.log('player width at', width, await home.locator('.wob-intro-player').evaluate(el => el.clientWidth));
   }
+  await compact(page, home);
   await page.setViewportSize({ width: 1440, height: 920 });
   await cc.selectOption('en');
   await selection(home, 'en', 'en');
@@ -490,7 +547,7 @@ async function german(page, state) {
       manifests: state.requests.filter(url => url === manifestPath).length,
       posters: state.requests.filter(url => url.includes('posters%2F')).length,
       captions: state.requests.filter(url => url.includes('captions%2F')).length,
-      mp4: movieRequests, siteAssets: [...assets.values()].filter(a => a.path).length, shots: shots ? 6 : 0
+      mp4: movieRequests, siteAssets: [...assets.values()].filter(a => a.path).length, shots: shots ? 9 : 0
     });
   } finally {
     await browser.close();
