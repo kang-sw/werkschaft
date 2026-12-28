@@ -718,19 +718,6 @@
     },
     "261228-feat-electron-browser-card-in-card-tab-bar": {
       "registered_at": "2026-12-28T05:39:29Z"
-    },
-    "261228-feat-scenery-earth-land-light": {
-      "registered_at": "2026-12-27T15:40:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-27T22:43:55Z",
-        "impl": {
-          "branch": "impl/develop/bok-croak-bust"
-        }
-      }
     }
   }
 }
