@@ -181,6 +181,28 @@ function Get-Holders([string[]]$files) {
   }
 }
 
+# Electron's crashpad child is absent from app.getAppMetrics(). Only PRECOMMIT
+# may disregard it; after commit its files must unlock like every other holder.
+function Test-ExpectedCrashpad([int]$id, [string]$exe, [hashtable]$inspected) {
+  if (-not $inspected.ContainsKey($id)) {
+    $entry = @{ process = $null; expected = $false }
+    $inspected[$id] = $entry
+    try {
+      # Retain the handle with the cached answer so Windows cannot reuse the id.
+      $entry.process = [Diagnostics.Process]::GetProcessById($id)
+      $null = $entry.process.Handle
+      $info = Get-CimInstance Win32_Process -Filter "ProcessId = $id" -Property ParentProcessId, ExecutablePath, CommandLine
+      if ($null -ne $info -and $info.ParentProcessId -eq $plan.parent -and
+          [StringComparer]::OrdinalIgnoreCase.Equals([string]$info.ExecutablePath, $exe)) {
+        $image = '(?i:' + [regex]::Escape($exe) + ')'
+        $pattern = '\A(?:"' + $image + '"|' + $image + ')[ \t]+(?:"--type=crashpad-handler"|--type=crashpad-handler)(?:[ \t]|\z)'
+        $entry.expected = [regex]::IsMatch([string]$info.CommandLine, $pattern)
+      }
+    } catch { } # Unknown identity stays blocked. Never log command lines.
+  }
+  $inspected[$id].expected
+}
+
 # Opening for exclusive write fails for every open handle and running program.
 function Test-Locked([string]$file) {
   if (-not [IO.File]::Exists($file)) { return $false }
@@ -385,10 +407,14 @@ try {
   $parent = [Diagnostics.Process]::GetProcessById([int]$plan.parent)
   $null = $parent.Handle
   $ignored = @($plan.ignore) + @([int]$plan.parent, $PID)
+  $inspected = @{}
+  $exe = [IO.Path]::GetFullPath((Get-Full $target $plan.exe))
   $deadline = [DateTime]::UtcNow.AddSeconds($plan.lockSeconds)
   while ($true) {
     if ([IO.File]::Exists($cancelFile)) { exit 0 }
-    $holders = @(Get-Holders $oldPaths | Where-Object { $ignored -notcontains $_.pid })
+    $holders = @(Get-Holders $oldPaths | Where-Object {
+      $ignored -notcontains $_.pid -and -not (Test-ExpectedCrashpad $_.pid $exe $inspected)
+    })
     if (-not $holders.Count -or [DateTime]::UtcNow -ge $deadline) { break }
     Start-Sleep -Milliseconds 500
   }

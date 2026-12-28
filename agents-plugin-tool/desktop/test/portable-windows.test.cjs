@@ -257,6 +257,62 @@ test('the late-ready barrier fits the helper that ships', () => {
   assert.throws(() => holdReady(held.replaceAll('$readyFile', '$other')), /no longer reports ready/);
 });
 
+test('native Windows: only the authenticated direct crashpad holder is expected before commit', WINDOWS, async () => {
+  const exe = "C:\\App [2]'s $y\\werkschaft-desktop.exe", parent = 1234;
+  const command = `"${exe}" --type=crashpad-handler --database=private`;
+  const known = { ParentProcessId: parent, ExecutablePath: exe, CommandLine: command };
+  const cases = [
+    { ...known, expected: true },
+    { ...known, CommandLine: `${exe} --type=crashpad-handler`, expected: true },
+    { ...known, CommandLine: `"${exe}" "--type=crashpad-handler" --database=private`, expected: true },
+    { ...known, ExecutablePath: exe.toUpperCase(), CommandLine: command.replace(exe, exe.toUpperCase()), expected: true },
+    { ...known, ParentProcessId: parent + 1, expected: false },
+    { ...known, ExecutablePath: `${exe}.other`, expected: false },
+    { ...known, CommandLine: `"${exe}.other" --type=crashpad-handler`, expected: false },
+    { ...known, CommandLine: `"${exe}" --type=renderer --type=crashpad-handler`, expected: false },
+    { ...known, CommandLine: `"${exe}" --type=crashpad-handler-other`, expected: false },
+    { ...known, CommandLine: `"${exe}" "--type=crashpad-handler extra"`, expected: false },
+    { ...known, CommandLine: `"${exe}" --TYPE=crashpad-handler`, expected: false },
+    { ...known, CommandLine: null, expected: false },
+    { ...known, ExecutablePath: null, expected: false },
+    { absent: true, expected: false },
+    { fail: true, expected: false },
+  ];
+  // Parse the shipped helper, then exercise its predicate with controlled CIM
+  // metadata and a real retained process handle. No helper or GUI is launched.
+  const script = `$ErrorActionPreference = 'Stop'
+$source = [IO.File]::ReadAllText($env:WS_TEST_SWAP)
+$tokens = $null; $errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors -join '; ') }
+$definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-ExpectedCrashpad' }, $true)
+if ($null -eq $definition) { throw 'Missing crashpad identification' }
+. ([ScriptBlock]::Create($definition.Extent.Text))
+$plan = @{ parent = 1234 }
+function Get-CimInstance($ClassName, $Filter, $Property) {
+  $script:loads++
+  if ($ClassName -ne 'Win32_Process' -or $Filter -ne "ProcessId = $PID") { throw 'Wrong process query' }
+  if ($script:sample.fail) { throw 'Identification unavailable' }
+  if (-not $script:sample.absent) { $script:sample }
+}
+$results = @(foreach ($sample in (ConvertFrom-Json $env:WS_TEST_CASES)) {
+  $script:loads = 0
+  $inspected = @{}
+  try {
+    $first = Test-ExpectedCrashpad $PID $env:WS_TEST_EXE $inspected
+    $second = Test-ExpectedCrashpad $PID $env:WS_TEST_EXE $inspected
+    @{ first = $first; second = $second; loads = $script:loads }
+  } finally {
+    foreach ($entry in $inspected.Values) { if ($entry.process) { $entry.process.Dispose() } }
+  }
+})
+ConvertTo-Json -InputObject $results -Compress`;
+  const result = await runPowerShell(script, { limitMs: waitBudgetMs(), env: { ...process.env,
+    WS_TEST_SWAP: require.resolve('../electron/portable-swap.ps1'), WS_TEST_EXE: exe, WS_TEST_CASES: JSON.stringify(cases) } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), cases.map(({ expected }) => ({ first: expected, second: expected, loads: 1 })));
+});
+
 test('native Windows: two updates in a row replace only owned files, and only the confirmed one gives up its backup', WINDOWS, async t => {
   const w = world(t);
   const original = fileId(at(w.target, EXE));
