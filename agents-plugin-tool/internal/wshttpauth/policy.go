@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wscred"
 )
 
 // Policy errors never quote a secret; field names and fixed reasons only.
@@ -557,6 +559,43 @@ func ValidateProposal(slot Slot, selfPort int) (Slot, error) {
 	}
 	c.AllowHTTPPlaintext = false
 	return c, nil
+}
+
+// ValidateGenericPKCE is the preflight of a generic interactive PKCE
+// sign-in, run before any token exists. It returns the canonical target, the
+// canonical token endpoint (its trailing slash kept), the PKCE method, the
+// client ID, and a copy of scopes. The optional client secret is checked and
+// not returned; the slot name is checked only by Save. Both URLs must be
+// https, without the plaintext opt-in Save allows.
+func ValidateGenericPKCE(targetURL, tokenEndpoint, clientID string, scopes []string, clientSecret wscred.Secret, selfPort int) (Slot, error) {
+	target, err := parseScope("target_url", targetURL)
+	if err != nil {
+		return Slot{}, err
+	}
+	if err := checkDestination("target_url", target, false, selfPort); err != nil {
+		return Slot{}, err
+	}
+	slot := Slot{
+		TargetURL:     target.String(),
+		Method:        PKCE,
+		TokenEndpoint: tokenEndpoint,
+		ClientID:      clientID,
+		Scopes:        append([]string(nil), scopes...),
+	}
+	if err := validateOAuthFields(&slot, selfPort, true); err != nil {
+		return Slot{}, err
+	}
+	// Escaping can lengthen a URL, and the stored form must pass again.
+	if _, err := parseScope("target_url", slot.TargetURL); err != nil {
+		return Slot{}, err
+	}
+	if _, err := parseScopeKeep("token_endpoint", slot.TokenEndpoint, true); err != nil {
+		return Slot{}, err
+	}
+	if !secretText(clientSecret.Reveal()) {
+		return Slot{}, invalid("client_secret", "must be at most 16 KiB of valid UTF-8 without control characters")
+	}
+	return slot, nil
 }
 
 // validSlotID reports whether id has the shape newID assigns.

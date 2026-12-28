@@ -2,7 +2,6 @@ package wswhiteboard
 
 import (
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -316,20 +315,5 @@ func assertStatusButton(t *testing.T, out, kind, label, glyph string, count int,
 	body = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(body, "")
 	if strings.TrimSpace(body) != glyph {
 		t.Errorf("%s glyph = %q, want %q", kind, body, glyph)
-	}
-}
-
-// Navigation and answer immutability are exercised by the shared Node fixture.
-func TestTopicStatusButtonsNavigateWithoutAnswers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Node fixture")
-	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed")
-	}
-	out, err := exec.Command(node, "--test", "--test-name-pattern=topic status", "testdata/status-badges.test.cjs").CombinedOutput()
-	if err != nil {
-		t.Fatalf("topic status navigation: %v\n%s", err, out)
 	}
 }

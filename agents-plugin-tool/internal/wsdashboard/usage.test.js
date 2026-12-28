@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
+const { findForbiddenHas } = require('./testdata/css-forbidden-has.cjs');
 const { environment, flush, groups, nodes } = require('./testdata/usage-quota-fixture.cjs');
 
 async function chartFixture({ history = 'ok', resetKnown = true, stale = false, percents = [10, 60], weekly = false, locale = 'en' } = {}) {
@@ -672,9 +673,9 @@ test('agy renders compact footer groups and nested Group 1 rows with disabled di
   pop.close();
 });
 
-test('usage styles use explicit state selectors', () => {
+test('usage styles avoid high-cost :has() selectors', () => {
   for (const name of ['usage.css', 'usage-werk.css', 'usage-token-views.css'])
-    assert.ok(!readAssetSource('wsdashboard', name).includes(':has('), name);
+    assert.deepEqual(findForbiddenHas(readAssetSource('wsdashboard', name), name), []);
 });
 
 test('Pi OpenRouter footer distinguishes the singleton, unified, equal-balance distinct and Pi-only keys', async () => {

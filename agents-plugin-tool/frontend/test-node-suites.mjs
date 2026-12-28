@@ -1,102 +1,181 @@
 // Run from frontend with npm run test:node. Append -- --list to audit the selection.
-import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+//
+// Every *.test.js and *.test.cjs file directly in a package or its testdata/ runs.
+// A new suite needs no registration here.
+import { readdirSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { run } from "node:test";
+import { spec } from "node:test/reporters";
+import { fileURLToPath } from "node:url";
 
-// Go-wrapped standalone suites only. Keep stems sorted, including the expansion
-// of ticketmap_model_test.go's ticketmap-* glob. Skip fixture-only
-// files-workspace-picker and browser-only composer-bang and dogfood-browser.
-const dashboard = `
-  activity-lease agents-island auto-permission-controls auxiliary-deferral
-  badge-navigation bg-exec-times bgal-width binfiles board-anchor board-cv-asks
-  board-dial-and-preview board-export-handoff board-exposure board-free-canvas
-  board-reading-store board-scalar-residency board-scroll-controller
-  board-scroll-ownership board-scroll-stability board-scroll-update-boundary
-  board-snap-deck-0512 board-stub board-typing-hotpath board-viewport-model
-  board-virtualize board-virtualize-r3 bundle-badge-surfaces capsules card-scroll
-  chat-wb-card-staged-empty clock-chip-containment close-request
-  companion-alert-away companion-directional-gaze companion-dogfood-fixes
-  companion-head-anchor companion-motion-pose-feedback companion-phone-typing-ik
-  companion-shortcut companion-visibility-lifecycle companion-vrm-badge
-  companion-vrm-elbow-framing companion-vrm-polish-1778 companion-vrm-variants
-  composer-alarm composer-attach-ref composer-autosize composer-inline
-  composer-md-ime-undo composer-note-chips composer-outbox-resilience composer-pending-nav
-  composer-scroll-follow composer-send-hold composer-sleep composer-ucmd-card composer-usercmd-compact
-  composer-usercmd-v2 confirmation conv-closed-batch conv-extra-motion
-  conv-live-call-graft conv-reveal conv-sumi-behavior conv-turn-auto-collapse
-  conv-turn-summary conversation-date-separator conversation-residency convo-scroll-lock convo-scroll-range
-  convo-scroll-rest daemon-guide daemon-guide-intro daemon-guide-steps dashboard-cron
-  desktop-caps diagram-sheet dogfood-bridges dogfood-handoff draft-merge draft-unload entries-floor
-  files-dblclick-open frame-cap frame-inline frontend-dump gallery-convo
-  gallery-convo-glue gallery-cursor gallery-frame-wheel gallery-launch gallery-nav
-  gallery-state gallery-tree gallery-view-state gallery-wheel git-graph-worktree-row
-  global-shortcuts hold-confirm holders-popup html-preview-zoom http-auth-modal http-auth-requests
-  http-auth-settings http-redaction jank-recorder
-  layout-phase lead-popover link-folder-preview loaf-hotfix loaf-phase4-assets
-  loaf-phase4-attribution locks-helpers login-gate notifications onboarding
-  onboarding-companion onboarding-release-notes onboarding-tour panel-freeze
-  permission-controls rail-forget-hold rail-header-menu rail-hold-dot
-  remote-chat-shortcut reply-split runtime-update scenery-manager scenery-manager-pack
-  search-palette session-load session-reentry-burst session-swap-audit-bootstrap-composer
-  session-swap-cancel-fallback session-swap-gate session-swap-layout session-swap-slicing
-  session-swap-voice-ticketmap-overlays session-switch-stale-hud session-view-anchors
-  settings-shader-dev settings-side-chat settings-transfer-hooks settings-workflow-mode shader-pack-feed
-  shader-pack-overlay shell-camera shell-camera-shortcut shell-lifecycle shell-post-layout
-  steer-outbox stream-reconnect-backoff stream-region-tasks subagent-close switch-hotfix
-  terminal-lifecycle textfiles textrefs ticketmap-date ticketmap-graph ticketmap-hier
-  ticketmap-state tier-routing-badges-ui tier-routing-bundle-ops tier-routing-model
-  tier-routing-scope-ui tier-routing-ui title-click-scroll-top titlebar tkdrawer-overlay
-  topic-close-admission topic-reply-bar topic-user-close tracker-scroll
-  update-failed-detail wbupdate-virtualstore-perf webcard webcard-native webframe webinject whiteboard-only
-  wide-explorer ws-input
-`;
+const PACKAGES = ["internal/wsdashboard", "internal/wswhiteboard"];
 
-// loaf-hotfix and stream-hydrate are wrapped by wsdashboard/frontend_node_suites_test.go.
-const batches = [
-  { pkg: "wsdashboard", names: dashboard },
-  { pkg: "wswhiteboard", names: "loaf-hotfix mermaid-init pill-layout stream-hydrate ws-view" },
-  { pkg: "wswhiteboard", names: "status-badges", pattern: "topic status" },
+// Path -> why npm run test:node cannot run it. Not a place to park failing suites.
+const EXCLUDED = {
+  "internal/wsdashboard/testdata/composer-bang.test.cjs":
+    "browser-only: every test needs Playwright and Chromium",
+  "internal/wsdashboard/testdata/files-workspace-picker.test.cjs":
+    "source fragment without entry points: TestFilesExplorerInstances embeds and runs it",
+  "internal/wswhiteboard/testdata/dogfood-browser.test.cjs":
+    "browser-only: every test needs Playwright and Chromium",
+};
+
+// Standalone scripts that check at top level and register no node:test tests.
+// Add one only after checking that running the file executes its assertions.
+const TOP_LEVEL_SCRIPTS = [
+  "internal/wsdashboard/testdata/agents-island.test.cjs",
+  "internal/wsdashboard/testdata/auto-permission-controls.test.cjs",
+  "internal/wsdashboard/testdata/badge-navigation.test.cjs",
+  "internal/wsdashboard/testdata/capsules.test.cjs",
+  "internal/wsdashboard/testdata/chat-wb-card-staged-empty.test.cjs",
+  "internal/wsdashboard/testdata/close-request.test.cjs",
+  "internal/wsdashboard/testdata/composer-autosize.test.cjs",
+  "internal/wsdashboard/testdata/composer-inline.test.cjs",
+  "internal/wsdashboard/testdata/composer-note-chips.test.cjs",
+  "internal/wsdashboard/testdata/composer-pending-nav.test.cjs",
+  "internal/wsdashboard/testdata/draft-merge.test.cjs",
+  "internal/wsdashboard/testdata/drawer-height.test.cjs",
+  "internal/wsdashboard/testdata/login-gate.test.cjs",
+  "internal/wsdashboard/testdata/notifications.test.cjs",
+  "internal/wsdashboard/testdata/permission-controls.test.cjs",
+  "internal/wsdashboard/testdata/rail-attention.test.cjs",
+  "internal/wsdashboard/testdata/shell-post-layout.test.cjs",
+  "internal/wsdashboard/testdata/worktree-detached.test.cjs",
+  "internal/wswhiteboard/testdata/pill-layout.test.cjs",
 ];
 
-const list = process.argv[2] === "--list";
-if (process.argv.length !== (list ? 3 : 2)) {
-  throw new Error("usage: node test-node-suites.mjs [--list]");
+const isSuite = name => /\.test\.c?js$/.test(name);
+const slashes = path => path.replaceAll("\\", "/");
+
+function discover(root, pkg) {
+  return [pkg, `${pkg}/testdata`].flatMap(dir =>
+    readdirSync(join(root, dir), { withFileTypes: true })
+      .filter(entry => entry.isFile() && isSuite(entry.name))
+      .map(entry => `${dir}/${entry.name}`));
 }
 
-// Keep composer-usercmd-compact's VM cases active without opting into Chromium.
-// Windows treats environment variable names case-insensitively.
-const env = { ...process.env };
-for (const key of Object.keys(env)) {
-  if (key.toUpperCase() === "WS_PLAYWRIGHT_MODULE") delete env[key];
+// Deliberately shares no directory list with discover, so that a suite placed
+// where discover does not look is an error instead of a silent omission.
+function walk(root, pkg) {
+  return readdirSync(join(root, pkg), { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory() && isSuite(entry.name))
+    .map(entry => slashes(relative(root, join(entry.parentPath, entry.name))));
 }
 
-const selected = [];
-for (const { pkg, names, pattern } of batches) {
-  const cwd = new URL(`../internal/${pkg}/`, import.meta.url);
-  if (!names.trim()) throw new Error(`No Node suites selected for ${pkg}`);
-  const files = names.trim().split(/\s+/).map(name => `testdata/${name}.test.cjs`);
-  for (const file of files) {
-    if (!statSync(new URL(file, cwd)).isFile()) throw new Error(`Expected suite file ${pkg}/${file}`);
-    selected.push(`internal/${pkg}/${file}`);
+function fail(problems) {
+  if (problems.length) throw new Error(`Node suite audit failed:\n  ${problems.join("\n  ")}`);
+}
+
+// Returns package -> sorted runnable paths.
+function select({ root, packages, excluded, topLevel }) {
+  const problems = [];
+  const present = new Set();
+  const runnable = new Set();
+  const selection = new Map();
+  for (const pkg of packages) {
+    const discovered = new Set(discover(root, pkg));
+    for (const path of walk(root, pkg)) {
+      present.add(path);
+      if (!discovered.has(path)) {
+        problems.push(`${path}: orphan; move it to ${pkg}/ or ${pkg}/testdata/ as a regular file`);
+      }
+    }
+    const files = [...discovered].filter(path => !Object.hasOwn(excluded, path)).sort();
+    if (!files.length) problems.push(`${pkg}: no runnable suites`);
+    for (const path of files) runnable.add(path);
+    selection.set(pkg, files);
   }
-  if (list) continue;
+  for (const [path, reason] of Object.entries(excluded)) {
+    if (!present.has(path)) problems.push(`${path}: stale EXCLUDED entry; no such suite`);
+    if (typeof reason !== "string" || !reason.trim()) problems.push(`${path}: EXCLUDED entry has no reason`);
+  }
+  for (const path of topLevel) {
+    if (!runnable.has(path)) problems.push(`${path}: stale TOP_LEVEL_SCRIPTS entry; no such runnable suite`);
+  }
+  fail(problems);
+  return selection;
+}
 
-  // Each file gets its own process, including scripts that assert at top level.
-  // badge-navigation and search-palette run without their optional Go fixtures.
-  const args = ["--test"];
-  if (pattern) args.push("--test-reporter=tap", `--test-name-pattern=${pattern}`);
-  console.log(`Running ${files.length} ${pkg} Node suites${pattern ? " matching " + pattern : ""}`);
-  const result = spawnSync(process.execPath, [...args, ...files], {
-    cwd, env, encoding: "utf8", stdio: ["inherit", pattern ? "pipe" : "inherit", "inherit"],
+// Runs one process per file, from the package directory. Returns whether all passed.
+async function runPackage(root, pkg, paths, topLevel) {
+  const cwd = join(root, pkg);
+  const files = paths.map(path => path.slice(pkg.length + 1));
+  const local = file => slashes(relative(cwd, file));
+  const counts = new Map();
+  const bare = new Set();
+  let total;
+
+  console.log(`Running ${files.length} ${pkg} Node suites`);
+  process.chdir(cwd);
+  const stream = run({ files, concurrency: true, isolation: "process" });
+  // A file that registers tests reports its own summary. One that registers none
+  // is reported as a single test named after the file. These are runtime facts, so
+  // aliased imports, generated tests and tests from a required helper all count,
+  // while a test() call inside a function nobody calls does not.
+  stream.on("test:summary", data => {
+    if (data.file) counts.set(local(data.file), data.counts);
+    else total = data;
   });
-  if (result.error) throw result.error;
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.signal) throw new Error(`${pkg} Node suites terminated by ${result.signal}`);
-  if (result.status !== 0) process.exit(result.status ?? 1);
-  // A filter matching no tests can still report success for the file itself.
-  if (pattern && !result.stdout.split("\n").some(line =>
-    line.startsWith("ok ") && line.includes(pattern) && !/ # (SKIP|TODO)/i.test(line)
-  )) {
-    throw new Error(`No passing ${pkg} test matched "${pattern}"`);
+  stream.on("test:pass", ({ name, file, nesting }) => {
+    if (nesting === 0 && file && local(file) === name) bare.add(name);
+  });
+  await pipeline(stream.compose(spec), process.stdout, { end: false });
+  if (!total) throw new Error(`${pkg}: the Node test runner reported no result`);
+
+  const problems = [];
+  for (const file of files) {
+    const path = `${pkg}/${file}`;
+    const count = counts.get(file);
+    const listed = topLevel.includes(path);
+    if (count?.tests && listed) {
+      problems.push(`${path}: registers tests; remove it from TOP_LEVEL_SCRIPTS`);
+    } else if (count && !(count.passed + count.failed + count.cancelled)) {
+      problems.push(`${path}: vacuous; ran no tests (${count.skipped} skipped, ${count.todo} todo)`);
+    } else if (!count && bare.has(file) && !listed) {
+      problems.push(`${path}: vacuous; registered no node:test tests and is not in TOP_LEVEL_SCRIPTS`);
+    } else if (!count && !bare.has(file) && total.success) {
+      problems.push(`${path}: selected but not reported by the Node test runner`);
+    }
+  }
+  fail(problems);
+  return total.success;
+}
+
+export async function main(args, {
+  root = fileURLToPath(new URL("..", import.meta.url)),
+  packages = PACKAGES,
+  excluded = EXCLUDED,
+  topLevel = TOP_LEVEL_SCRIPTS,
+} = {}) {
+  const list = args[0] === "--list";
+  if (args.length !== (list ? 1 : 0)) {
+    throw new Error("usage: node test-node-suites.mjs [--list]");
+  }
+  const selection = select({ root, packages, excluded, topLevel });
+  if (list) {
+    console.log([...selection.values()].flat().sort().join("\n"));
+    return;
+  }
+
+  // Suites inherit this environment. Without a Playwright module, mixed suites run
+  // only their VM cases. Requiring the frontend build makes suites fail instead of
+  // skip when generated bundles are missing. Windows ignores case in these names.
+  for (const key of Object.keys(process.env)) {
+    if (["WS_PLAYWRIGHT_MODULE", "WS_REQUIRE_FRONTEND_BUILD"].includes(key.toUpperCase())) {
+      delete process.env[key];
+    }
+  }
+  process.env.WS_REQUIRE_FRONTEND_BUILD = "1";
+
+  for (const [pkg, paths] of selection) {
+    if (!await runPackage(root, pkg, paths, topLevel)) {
+      process.exitCode = 1;
+      return;
+    }
   }
 }
-if (list) console.log(selected.sort().join("\n"));
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  await main(process.argv.slice(2));
+}

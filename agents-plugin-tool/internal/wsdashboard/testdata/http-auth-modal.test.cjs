@@ -4,8 +4,8 @@
 // (frontend/src/http-auth-modal.ts): trusted-event gating, DOM-exclusion of
 // sensitive controls, single-use nonces with identical-tuple re-mints, stale
 // re-review, confused-deputy mutation consent, reject/later handling,
-// grant_error, secret wiping, and the forge sign-in paths. Each test builds
-// its own fake DOM, fetch router, and captured timer queue.
+// grant_error, secret wiping, and the forge and generic OAuth2 sign-in paths.
+// Each test builds its own fake DOM, fetch router, and captured timer queue.
 'use strict';
 
 const test = require('node:test');
@@ -131,7 +131,7 @@ function harness(routes, extra) {
     calls.push({ method, path: p, body });
     const handler = routes[method + ' ' + p];
     assert.ok(handler, 'unexpected request ' + method + ' ' + p);
-    const r = typeof handler === 'function' ? handler(body, calls) : Array.isArray(handler) ? handler.shift() : handler;
+    const r = await (typeof handler === 'function' ? handler(body, calls) : Array.isArray(handler) ? handler.shift() : handler);
     const status = r.status || 200;
     return { ok: status < 300, status, json: async () => r.data };
   };
@@ -760,4 +760,490 @@ test('gitlab PKCE: client_id required, authorize opens in a new tab, cancel post
   assert.equal(h.ctrl.state().forge.flow, null);
   assert.equal(h.timers.filter((t) => t.ms === 2000).length, 0, 'poll stopped');
   h.ctrl.close();
+});
+
+// ------------------------------------------------------------ generic OAuth2
+
+const GENERIC = {
+  url: 'https://api.example.test/v1',
+  'authorize-endpoint': 'https://id.example.test/authorize',
+  'token-endpoint': 'https://id.example.test/token',
+  'client-id': 'app-1',
+};
+const GENERIC_SLOT = {
+  id: 'slt_gen', slot: 'video', target_url: GENERIC.url, visibility: 'explicit-grant', auth_method: 'oauth2_pkce',
+  token_endpoint: GENERIC['token-endpoint'], client_id: GENERIC['client-id'], scopes: ['read'],
+};
+const START = '/oauth/pkce/start';
+
+function genericFlow(over) {
+  return {
+    flow_id: 'g1', provider: 'generic', auth_method: 'oauth2_pkce', git_host: '', api_host: '', target_url: GENERIC.url, scopes: [],
+    status: 'pending', authorize_path: '/api/http-auth/oauth/authorize/g1', callback_url: 'http://127.0.0.1:9/cb', expires_at: '2026-12-26T00:10:00Z', ...over,
+  };
+}
+
+async function genericForm(routes, { existing, fields } = {}) {
+  const h = harness({ 'POST /registrations': regOnce(['n1', 'n2', 'n3', 'n4'], existing ? { existing } : {}), ...routes });
+  await h.ctrl.open(existing ? { entry: 'settings', slot_id: existing.id, rotate: true } : { entry: 'settings' });
+  if (!existing) {
+    click(byHa(h.root(), 'method-generic'));
+    type(byHa(h.root(), 'slot'), 'video');
+  }
+  fill(h, existing ? { 'authorize-endpoint': GENERIC['authorize-endpoint'], ...fields } : { ...GENERIC, ...fields });
+  return h;
+}
+
+function fill(h, fields) {
+  for (const [name, value] of Object.entries(fields)) {
+    type(name === 'secret' ? genericSecret(h) : byHa(h.root(), name), value);
+  }
+}
+
+const genericSecret = (h) => secretEl(h.root(), 'generic_client_secret');
+const starts = (h) => h.calls.filter((c) => c.path === START).map((c) => c.body);
+const alerts = (h) => all(h.root()).filter((n) => n.getAttribute && n.getAttribute('role') === 'alert' && !n.hidden).map((n) => n.textContent);
+const errorShown = (h, code) => alerts(h).includes(M.errorKey(code) + '|' + code);
+// Everything a page observer could read: text, attributes and input values.
+const domText = (root) => all(root).map((n) => [n.nodeType === 3 ? n.textContent : '', n.value, JSON.stringify(n.attrs)].join(' ')).join('\n');
+
+async function startGeneric(h) {
+  click(byHa(h.root(), 'flow-start'));
+  await waitUntil('start settled', () => !h.ctrl.state().forge.busy);
+}
+
+async function pollGeneric(h, pred) {
+  h.flushTimers((t) => t.ms === 2000);
+  await waitUntil('flow polled', () => pred(h.ctrl.state().forge));
+}
+
+test('generic classification needs PKCE without any forge host', () => {
+  const generic = 'js.http_auth.modal.method.generic';
+  const gitlab = 'js.http_auth.modal.method.pkce';
+  for (const [slot, label, key] of [
+    [{}, generic, 'generic'],
+    [{ git_host: '', api_host: '' }, generic, 'generic'],
+    [{ git_host: 'gitlab.com', api_host: 'gitlab.com' }, gitlab, 'forge'],
+    [{ git_host: 'gitlab.com' }, gitlab, 'forge'],
+    [{ api_host: 'gitlab.com' }, gitlab, 'forge'],
+  ]) {
+    assert.equal(M.methodLabelKey('oauth2_pkce', slot), label);
+    assert.equal(M.methodKeyOf({ auth_method: 'oauth2_pkce', ...slot }), key);
+  }
+  assert.equal(M.methodLabelKey('oauth2_pkce'), gitlab, 'no slot to classify');
+  assert.equal(M.methodLabelKey('oauth2_device', {}), 'js.http_auth.modal.method.device');
+  assert.equal(M.methodKeyOf({ auth_method: 'oauth2_client_credentials' }), 'oauth2_client_credentials');
+});
+
+test('generic sign-in: trusted start, callback polling and Save; the secret goes to Start only', async () => {
+  const SECRET = 'cs-SECRET-1';
+  const canonical = 'https://api.example.test/v1/canonical';
+  const flow = genericFlow({ target_url: canonical, scopes: ['read,write', 'openid'] });
+  const h = await genericForm({
+    ['POST ' + START]: { data: flow },
+    'GET /oauth/flows/g1': [{ data: flow }, { data: { ...flow, status: 'authorized' } }],
+    'POST /save': { data: { slot: { ...GENERIC_SLOT, target_url: canonical } } },
+  }, { fields: { alias: 'vid', scopes: ' read,write  openid ', 'extra-authorize-params': 'access_type=offline&prompt=consent' } });
+
+  const secret = genericSecret(h);
+  assert.equal(secret.type, 'password');
+  assert.equal(secret.getAttribute('data-ws-dom-exclude'), '1');
+  assert.equal(h.root().getAttribute('data-ws-dom-exclude'), '1');
+  type(secret, 'injected', false);
+  assert.equal(secret.value, '', 'a script-written secret is dropped');
+  type(secret, SECRET);
+  assert.ok(!JSON.stringify(h.ctrl.state()).includes(SECRET), 'state never holds the secret');
+  assert.equal(byHa(h.root(), 'save').disabled, true, 'Save waits for sign-in');
+
+  click(byHa(h.root(), 'flow-start'), false);
+  assert.equal(h.count('POST', START), 0, 'a synthetic Start sends nothing');
+  await startGeneric(h);
+  assert.deepEqual(starts(h), [{
+    nonce: 'n1', provider: 'generic', target_url: GENERIC.url, token_endpoint: GENERIC['token-endpoint'],
+    authorize_endpoint: GENERIC['authorize-endpoint'], client_id: 'app-1', scopes: ['read,write', 'openid'],
+    extra_authorize_params: 'access_type=offline&prompt=consent', client_secret: SECRET,
+  }]);
+  assert.equal(secret.value, '', 'cleared once dispatched');
+  assert.ok(!domText(h.root()).includes(SECRET));
+  assert.ok(!JSON.stringify(h.ctrl.state()).includes(SECRET));
+
+  // The pending flow owns its inputs: they are locked until it ends.
+  for (const name of [...Object.keys(GENERIC), 'scopes', 'extra-authorize-params']) {
+    const input = byHa(h.root(), name);
+    const before = input.value;
+    assert.equal(input.readOnly, true, name);
+    type(input, 'changed');
+    assert.equal(input.value, before, name);
+  }
+  assert.equal(genericSecret(h).readOnly, true);
+  assert.equal(byHa(h.root(), 'method-bearer').disabled, true);
+  click(byHa(h.root(), 'open-authorize'), false);
+  assert.equal(h.opened.length, 0);
+  click(byHa(h.root(), 'open-authorize'));
+  assert.deepEqual(h.opened, [{ url: flow.authorize_path, target: '_blank', features: 'noopener,noreferrer' }]);
+
+  await pollGeneric(h, () => h.count('GET', '/oauth/flows/g1') === 1 && h.timers.some((t) => t.ms === 2000));
+  assert.equal(byHa(h.root(), 'save').disabled, true, 'still pending');
+  await pollGeneric(h, (f) => f.flow.status === 'authorized');
+  assert.ok(byHa(h.root(), 'flow-endpoint').textContent.includes(canonical), 'the daemon\'s canonical target is shown');
+  assert.equal(h.timers.filter((t) => t.ms === 2000).length, 0, 'polling ends');
+
+  click(byHa(h.root(), 'save'), false);
+  assert.equal(h.count('POST', '/save'), 0);
+  click(byHa(h.root(), 'save'));
+  await waitUntil('saved', () => !h.ctrl.isOpen());
+  assert.deepEqual(h.calls.find((c) => c.path === '/save').body, {
+    nonce: 'n2', oauth_flow_id: 'g1', profile: { slot: 'video', alias: 'vid', visibility: 'explicit-grant' },
+  });
+  assert.equal(JSON.stringify(h.calls).split(SECRET).length, 2, 'the secret was sent exactly once');
+  assert.equal(h.events[0].detail.action, 'saved');
+  assert.ok(!JSON.stringify(h.events[0].detail).includes(SECRET));
+  assertKnownKeys(h);
+});
+
+test('generic Start refusals from the daemon are visible, keep the form and never keep the secret', async () => {
+  const codes = ['invalid_profile', 'invalid_authorize_endpoint', 'invalid_authorize_params', 'locked_field'];
+  for (const code of codes) {
+    const h = await genericForm({
+      ['POST ' + START]: [{ status: 400, data: { error: code } }, { data: genericFlow() }],
+    }, { fields: { secret: 'cs-REFUSED' } });
+    await startGeneric(h);
+    assert.ok(errorShown(h, code), code);
+    assert.notEqual(M.errorKey(code), 'js.http_auth.modal.err.unknown');
+    assert.equal(h.ctrl.state().forge.flow, null);
+    assert.equal(byHa(h.root(), 'authorize-endpoint').value, GENERIC['authorize-endpoint']);
+    assert.equal(genericSecret(h).value, '');
+    assert.equal(byHa(h.root(), 'save').disabled, true);
+
+    // Retried without a secret and optional fields: a public client.
+    await startGeneric(h);
+    assert.deepEqual(starts(h)[1], {
+      nonce: 'n2', provider: 'generic', target_url: GENERIC.url, token_endpoint: GENERIC['token-endpoint'],
+      authorize_endpoint: GENERIC['authorize-endpoint'], client_id: 'app-1',
+    });
+    assert.deepEqual(alerts(h), [], 'the earlier refusal is gone');
+    assertKnownKeys(h);
+    h.ctrl.close();
+  }
+});
+
+const RESERVED = ['client_id', 'redirect_uri', 'response_type', 'scope', 'state', 'code_challenge', 'code_challenge_method'];
+const withQuery = (query) => ({ 'authorize-endpoint': GENERIC['authorize-endpoint'] + '?' + query });
+const withExtra = (query) => ({ 'extra-authorize-params': query });
+const escapeFirst = (name) => '%' + name.charCodeAt(0).toString(16) + name.slice(1);
+const pad = (prefix, length) => prefix + 'a'.repeat(length - prefix.length);
+
+// Every case goes through the owner's Start click and must send no request.
+async function assertRefused(cases) {
+  for (const [fields, code] of cases) {
+    const what = JSON.stringify(fields).slice(0, 160);
+    const h = await genericForm({}, { fields });
+    await startGeneric(h);
+    assert.equal(h.count('POST', START), 0, what);
+    assert.ok(errorShown(h, code), what + ' shows ' + code + ', got ' + alerts(h));
+    assert.equal(h.ctrl.state().nonceSpent, false, what);
+    assertKnownKeys(h);
+    h.ctrl.close();
+  }
+}
+
+test('generic form refuses reserved, malformed and colliding authorize parameters in both sources', async () => {
+  const code = 'invalid_authorize_params';
+  const cases = [];
+  for (const source of [withQuery, withExtra]) {
+    for (const name of RESERVED) {
+      for (const query of [name + '=x', escapeFirst(name) + '=x', 'ok=1&' + name]) cases.push([source(query), code]);
+    }
+    for (const query of ['a=%', 'a=%4', 'a=%zz', '%zz=1', 'a=1;b=2', 'a=%FF', '%FF=1', 'a=%C3%28']) cases.push([source(query), code]);
+  }
+  for (const query of ['?a=1', 'a=b c', 'a=1#', 'a=\\', 'a=\n', 'a=\x00', 'a=\x7f', pad('a=', 4097)]) cases.push([withExtra(query), code]);
+  for (const [a, b] of [['a=1', 'a=2'], ['a=1', '%61=2'], ['a+b=1', 'a%20b=2'], ['x=1&a', 'y=1&a=']]) {
+    cases.push([{ ...withQuery(a), ...withExtra(b) }, code]);
+  }
+  await assertRefused(cases);
+});
+
+test('generic form refuses non-HTTPS and malformed destinations, client IDs, scopes and secrets', async () => {
+  const cases = [
+    [{ url: '' }, 'target_empty'],
+    [{ 'token-endpoint': '' }, 'token_endpoint'],
+    [{ url: 'http://api.example.test/v1' }, 'https_required'],
+    [{ url: 'http://127.0.0.1:8080/' }, 'https_required'],
+    [{ 'token-endpoint': 'http://id.example.test/token' }, 'https_required'],
+    [{ 'token-endpoint': 'http://localhost/token' }, 'https_required'],
+    [{ url: 'https://u:p@api.example.test/' }, 'target_invalid'],
+    [{ url: 'https://api.example.test/?q=1' }, 'target_invalid'],
+    [{ url: 'https://api.example.test/%zz' }, 'target_invalid'],
+    [{ 'token-endpoint': 'https://u@id.example.test/token' }, 'invalid_profile'],
+    [{ 'token-endpoint': 'https://id.example.test/token#' }, 'invalid_profile'],
+    [{ 'client-id': '' }, 'invalid_client_id'],
+    [{ scopes: 'a"b' }, 'invalid_scope'],
+    [{ scopes: 'a'.repeat(129) }, 'invalid_scope'],
+    [{ scopes: Array.from({ length: 33 }, (_, i) => 's' + i).join(' ') }, 'invalid_scope'],
+    [{ secret: 'cs\nx' }, 'generic_secret'],
+  ];
+  const base = GENERIC['authorize-endpoint'];
+  for (const endpoint of ['', '/authorize', 'http://id.example.test/authorize', 'http://localhost/authorize', 'https:///authorize',
+    'https://u:p@id.example.test/authorize', 'https://@id.example.test/authorize', base + '#', base + '#x', base + '?a=1#', base + '/%zz', base + '/%4',
+    base + '/a b', base + '\\x', base + '\n', base + '\x00', pad(base + '?a=', 4097)]) {
+    cases.push([{ 'authorize-endpoint': endpoint }, 'invalid_authorize_endpoint']);
+  }
+  await assertRefused(cases);
+});
+
+test('generic form sends accepted authorize parameters verbatim, including repeats', async () => {
+  const base = GENERIC['authorize-endpoint'];
+  const pairs = [
+    ['resource=a&resource=b', 'audience=x&audience=y'],
+    ['a+b=1', 'a%2Bb=2'],
+    ['State=1&nonce=2', 'SCOPE=1&response_mode=query'],
+    ['q=%ED%95%9C', 'access_type=offline&note=a+b%20c%3B'],
+    ['', pad('a=', 4096)],
+    [pad('a=', 4096 - base.length - 1), ''],
+  ];
+  for (const [query, extra] of pairs) {
+    const endpoint = query ? base + '?' + query : base;
+    const h = await genericForm({ ['POST ' + START]: { data: genericFlow() }, 'POST /oauth/cancel': { data: {} } },
+      { fields: { 'authorize-endpoint': endpoint, 'extra-authorize-params': extra } });
+    await startGeneric(h);
+    assert.deepEqual(alerts(h), []);
+    const [body] = starts(h);
+    assert.equal(body.authorize_endpoint, endpoint);
+    assert.equal(body.extra_authorize_params, extra || undefined);
+    h.ctrl.close();
+  }
+});
+
+test('switching methods carries no secret, client field or plaintext opt-in into or out of generic', async () => {
+  const h = harness({
+    'POST /registrations': regOnce(['n1'], {}),
+    ['POST ' + START]: { data: genericFlow() },
+    'POST /oauth/cancel': { data: {} },
+  });
+  await h.ctrl.open({ entry: 'settings', target_url: 'http://10.0.0.5/api' });
+  toggle(byHa(h.root(), 'optin'));
+  click(byHa(h.root(), 'method-oauth2_client_credentials'));
+  fill(h, { 'token-endpoint': 'https://old.example.test/token', 'client-id': 'old-client', scopes: 'old' });
+  const oldSecret = secretEl(h.root(), 'client_secret');
+  type(oldSecret, 'cc-OLD');
+
+  click(byHa(h.root(), 'method-generic'), false);
+  assert.equal(h.ctrl.state().method, 'oauth2_client_credentials', 'a synthetic switch is ignored');
+  click(byHa(h.root(), 'method-generic'));
+  assert.equal(oldSecret.value, '');
+  for (const name of ['token-endpoint', 'client-id', 'scopes', 'authorize-endpoint', 'extra-authorize-params']) assert.equal(byHa(h.root(), name).value, '', name);
+  assert.equal(genericSecret(h).value, '');
+  assert.equal(byHa(h.root(), 'optin'), null, 'no plaintext consent for generic');
+  assert.equal(M.buildProfile(h.ctrl.state()).allow_http_plaintext, undefined);
+  fill(h, { ...GENERIC, url: 'http://10.0.0.5/api' });
+  await startGeneric(h);
+  assert.ok(errorShown(h, 'https_required'), 'the earlier opt-in does not apply');
+
+  const typed = genericSecret(h);
+  type(typed, 'cs-TYPED');
+  click(byHa(h.root(), 'method-bearer'));
+  assert.equal(typed.value, '');
+  assert.equal(byHa(h.root(), 'optin').checked, false, 'plaintext needs a new opt-in');
+  assert.equal(secretEl(h.root(), 'value').value, '');
+  assert.equal(byHa(h.root(), 'save').disabled, true);
+  type(secretEl(h.root(), 'value'), 'tok-BEARER');
+  click(byHa(h.root(), 'method-generic'));
+  fill(h, GENERIC);
+  await startGeneric(h);
+  assert.equal(starts(h).length, 1);
+  assert.equal('client_secret' in starts(h)[0], false);
+  assert.ok(!/cc-OLD|cs-TYPED|tok-BEARER|old-client/.test(JSON.stringify(h.calls)));
+  h.ctrl.close();
+});
+
+test('generic re-login locks the stored bindings and re-collects scopes and authorize inputs', async () => {
+  const flow = genericFlow({ slot_id: GENERIC_SLOT.id, scopes: ['read', 'upload'] });
+  const h = await genericForm({
+    ['POST ' + START]: { data: flow },
+    'GET /oauth/flows/g1': { data: { ...flow, status: 'authorized' } },
+    'POST /save': { data: { slot: GENERIC_SLOT } },
+  }, { existing: GENERIC_SLOT, fields: { 'authorize-endpoint': '' } });
+  assert.deepEqual(h.calls[0].body, { slot_id: GENERIC_SLOT.id });
+  assert.equal(byHa(h.root(), 'method-generic').getAttribute('aria-checked'), 'true');
+  for (const key of M.METHOD_KEYS.filter((k) => k !== 'generic')) assert.equal(byHa(h.root(), 'method-' + key).disabled, true, key);
+  for (const [name, stored] of [['url', GENERIC.url], ['token-endpoint', GENERIC['token-endpoint']], ['client-id', 'app-1']]) {
+    const input = byHa(h.root(), name);
+    assert.deepEqual([input.value, input.readOnly], [stored, true], name);
+    type(input, 'https://evil.example/');
+    assert.equal(input.value, stored, name);
+  }
+  assert.equal(byHa(h.root(), 'optin'), null);
+  assert.equal(byHa(h.root(), 'save').disabled, false, 'metadata alone can be saved');
+
+  // Sign-in inputs never get dropped by a metadata-only Save.
+  for (const [name, value, reset] of [['scopes', 'read upload', 'read'], ['authorize-endpoint', GENERIC['authorize-endpoint'], ''], ['extra-authorize-params', 'a=1', '']]) {
+    type(byHa(h.root(), name), value);
+    assert.equal(byHa(h.root(), 'save').disabled, true, name);
+    type(byHa(h.root(), name), reset);
+    assert.equal(byHa(h.root(), 'save').disabled, false, name);
+  }
+  fill(h, { scopes: 'read upload', 'authorize-endpoint': GENERIC['authorize-endpoint'] });
+
+  // Opening the same slot again keeps the form in progress.
+  assert.equal(await h.ctrl.open({ entry: 'settings', slot_id: GENERIC_SLOT.id, rotate: true }), true);
+  assert.equal(h.count('POST', '/registrations'), 1);
+  assert.equal(byHa(h.root(), 'scopes').value, 'read upload');
+
+  await startGeneric(h);
+  assert.deepEqual(starts(h), [{
+    nonce: 'n1', slot_id: GENERIC_SLOT.id, provider: 'generic', target_url: GENERIC.url, token_endpoint: GENERIC['token-endpoint'],
+    authorize_endpoint: GENERIC['authorize-endpoint'], client_id: 'app-1', scopes: ['read', 'upload'],
+  }]);
+  await pollGeneric(h, (f) => f.flow.status === 'authorized');
+  click(byHa(h.root(), 'save'));
+  await waitUntil('saved', () => !h.ctrl.isOpen());
+  assert.deepEqual(h.calls.find((c) => c.path === '/save').body, {
+    nonce: 'n2', slot_id: GENERIC_SLOT.id, oauth_flow_id: 'g1', profile: { slot: 'video', visibility: 'explicit-grant' },
+  });
+
+  // The authorize endpoint is not stored, so a new form asks for it again.
+  await h.ctrl.open({ entry: 'settings', slot_id: GENERIC_SLOT.id, rotate: true });
+  assert.equal(byHa(h.root(), 'authorize-endpoint').value, '');
+  assert.equal(byHa(h.root(), 'scopes').value, 'read');
+  assertKnownKeys(h);
+  h.ctrl.close();
+});
+
+test('generic metadata edit keeps the stored credential; changed bindings never start or save', async () => {
+  const h = await genericForm({ 'POST /save': { data: { slot: GENERIC_SLOT } } }, { existing: GENERIC_SLOT, fields: { 'authorize-endpoint': '', alias: 'vid' } });
+  click(byHa(h.root(), 'save'));
+  await waitUntil('metadata saved', () => !h.ctrl.isOpen());
+  assert.deepEqual(h.calls.find((c) => c.path === '/save').body, {
+    nonce: 'n1', slot_id: GENERIC_SLOT.id, profile: { ...GENERIC_SLOT, alias: 'vid' }, keep_secret: true,
+  });
+
+  for (const field of ['url', 'tokenEndpoint', 'clientId']) {
+    const bad = await genericForm({}, { existing: GENERIC_SLOT });
+    bad.ctrl.state()[field] += 'x';
+    await startGeneric(bad);
+    assert.ok(errorShown(bad, 'locked_field'), field);
+    assert.equal(byHa(bad.root(), 'save').disabled, true, field);
+    assert.equal(bad.count('POST', START), 0, field);
+    bad.ctrl.close();
+  }
+});
+
+test('a confidential re-login without its secret shows the provider refusal and saves nothing', async () => {
+  const flow = genericFlow({ slot_id: GENERIC_SLOT.id, scopes: ['read'] });
+  const h = await genericForm({
+    ['POST ' + START]: { data: flow },
+    'GET /oauth/flows/g1': [{ data: { ...flow, status: 'authorized' } }, { data: { ...flow, status: 'failed', error: 'save_failed' } }],
+    'POST /save': { status: 502, data: { error: 'provider_refused' } },
+  }, { existing: GENERIC_SLOT });
+  assert.equal(genericSecret(h).value, '');
+  await startGeneric(h);
+  assert.equal('client_secret' in starts(h)[0], false, 'a stored secret is not implied');
+  await pollGeneric(h, (f) => f.flow.status === 'authorized');
+  click(byHa(h.root(), 'save'));
+  await waitUntil('failed flow cleared', () => !h.ctrl.state().busy && h.ctrl.state().forge.flow === null);
+  assert.equal(h.ctrl.isOpen(), true);
+  assert.deepEqual(alerts(h), [M.errorKey('provider_refused') + '|provider_refused']);
+  assert.deepEqual(h.events, [], 'nothing is announced as saved');
+  assert.equal(byHa(h.root(), 'save').disabled, true, 'the old credential is not saved as if signed in');
+  assert.equal(h.count('POST', '/save'), 1);
+  assert.equal(byHa(h.root(), 'flow-start').disabled, false, 'the owner can retry');
+  assert.equal(genericSecret(h).readOnly, false);
+  assertKnownKeys(h);
+  h.ctrl.close();
+});
+
+test('a provider denial during generic sign-in is visible and unlocks the form', async () => {
+  const h = await genericForm({
+    ['POST ' + START]: { data: genericFlow() },
+    'GET /oauth/flows/g1': { data: genericFlow({ status: 'denied', error: 'access_denied' }) },
+  });
+  await startGeneric(h);
+  await pollGeneric(h, (f) => f.flow === null);
+  assert.ok(errorShown(h, 'access_denied'));
+  assert.equal(byHa(h.root(), 'authorize-endpoint').readOnly, false);
+  assert.equal(byHa(h.root(), 'save').disabled, true);
+  h.ctrl.close();
+});
+
+test('a slot changed between generic attempts needs a new review and a new secret', async () => {
+  let mints = 0;
+  const h = await genericForm({
+    'POST /registrations': () => ({ data: { nonce: 'n' + ++mints, existing: mints === 1 ? GENERIC_SLOT : { ...GENERIC_SLOT, client_id: 'app-2' } } }),
+    ['POST ' + START]: { status: 503, data: { error: 'unavailable' } },
+  }, { existing: GENERIC_SLOT });
+  await startGeneric(h);
+  const typed = genericSecret(h);
+  type(typed, 'cs-REVIEW');
+  click(byHa(h.root(), 'flow-start'));
+  await waitUntil('re-review shown', () => errorShown(h, 'stale_review'));
+  assert.equal(h.count('POST', START), 1, 'nothing is sent to the changed binding');
+  assert.equal(typed.value, '');
+  assert.equal(genericSecret(h).value, '');
+  assert.equal(byHa(h.root(), 'client-id').value, 'app-2');
+  h.ctrl.close();
+});
+
+test('generic is offered for new Settings slots and generic edits only', async () => {
+  const offered = async (opts, reg) => {
+    const h = harness({ 'POST /registrations': regOnce(['n1'], reg) });
+    await h.ctrl.open(opts);
+    assert.ok(byHa(h.root(), 'save'), 'the form is shown');
+    const button = byHa(h.root(), 'method-generic');
+    const secret = genericSecret(h);
+    h.ctrl.close();
+    return { button: !!button, secret: !!secret };
+  };
+  const yes = { button: true, secret: false };
+  const no = { button: false, secret: false };
+  assert.deepEqual(await offered({ entry: 'settings' }, {}), yes);
+  assert.deepEqual(await offered({ entry: 'settings', forge: 'github' }, {}), yes);
+  assert.deepEqual(await offered({ entry: 'forge', forge: 'gitlab' }, {}), no);
+  for (const auth_method of ['bearer', 'oauth2_pkce']) {
+    const recipe = { ...LEAD_REQUEST.recipe, auth_method };
+    assert.deepEqual(await offered({ request_id: 'req-1' }, { request: { ...LEAD_REQUEST, recipe } }), no, 'lead ' + auth_method);
+    assert.deepEqual(await offered({ request_id: 'req-1', entry: 'settings' },
+      { request: { ...LEAD_REQUEST, recipe: { ...recipe, target_slot_id: GENERIC_SLOT.id } }, existing: GENERIC_SLOT }), no, 'lead mutation ' + auth_method);
+  }
+  const gitlab = { git_host: 'gitlab.com', api_host: 'gitlab.com', target_url: 'https://gitlab.com/api/v4' };
+  for (const existing of [
+    linkedSlot,
+    { ...GENERIC_SLOT, linked_provider: 'openrouter' },
+    { ...linkProfile, id: 'bearer' },
+    { ...GENERIC_SLOT, auth_method: 'oauth2_client_credentials' },
+    { ...GENERIC_SLOT, ...gitlab },
+    { ...GENERIC_SLOT, ...gitlab, auth_method: 'oauth2_device' },
+  ]) {
+    assert.deepEqual(await offered({ entry: 'settings', slot_id: existing.id }, { existing }), no, JSON.stringify(existing));
+  }
+  assert.deepEqual(await offered({ entry: 'settings', slot_id: 'gone' }, {}), no, 'an edit without its stored slot');
+});
+
+test('closing during a pending generic start wipes the secret and cancels the late flow only', async () => {
+  for (const reply of [{ data: genericFlow() }, { status: 400, data: { error: 'invalid_profile' } }]) {
+    const start = Promise.withResolvers();
+    const h = await genericForm({
+      ['POST ' + START]: () => start.promise,
+      'POST /oauth/cancel': { data: {} },
+    }, { fields: { secret: 'cs-CLOSE' } });
+    const secret = genericSecret(h);
+    click(byHa(h.root(), 'flow-start'));
+    await waitUntil('start sent', () => h.count('POST', START) === 1);
+    assert.equal(byHa(h.root(), 'flow-start').disabled, true, 'no second start');
+    assert.equal(byHa(h.root(), 'authorize-endpoint').readOnly, true);
+    assert.equal(secret.value, '');
+    click(byHa(h.root(), 'cancel'));
+    assert.equal(h.ctrl.isOpen(), false);
+    assert.equal(h.count('POST', '/oauth/cancel'), 0, 'the flow ID is not known yet');
+
+    // A form opened meanwhile must not adopt the late flow.
+    await h.ctrl.open({ entry: 'settings' });
+    start.resolve(reply);
+    if (reply.data.flow_id) await waitUntil('late flow cancelled', () => h.count('POST', '/oauth/cancel') === 1);
+    else await new Promise(setImmediate); // the reply only runs microtasks
+    assert.deepEqual(h.calls.filter((c) => c.path === '/oauth/cancel').map((c) => c.body), reply.data.flow_id ? [{ flow_id: 'g1' }] : []);
+    assert.equal(h.ctrl.state().forge.flow, null);
+    assert.deepEqual(alerts(h), []);
+    assert.equal(h.timers.filter((t) => t.ms === 2000).length, 0, 'the late flow is not polled');
+    h.ctrl.close();
+  }
 });

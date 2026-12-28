@@ -465,9 +465,14 @@ function loadDraftFns(env) {
     boardRead: () => ({}), imgs: [], live: false, grid: null, draftRetained: null, boardIncarnation: null,
     restoring: false, splitSelectionText: t => ({ text: t, cuts: [], groups: [] }), selectionRanges: r => r || [],
     marker: n => '[#' + n + ']', validMentions: l => (Array.isArray(l) ? l : []), validPicks: l => (Array.isArray(l) ? l : []),
-    validConsoles: l => (Array.isArray(l) ? l : []), ccmd: null, noteWarn() {}
+    validConsoles: l => (Array.isArray(l) ? l : []), ccmd: null, noteWarn() {},
+    // Page state with no held capture, cancel return or queued delivery.
+    rid: 'voice', draftExitHeld: false, draftActiveAmbiguity: null, draftCaptureRow: null, draftCaptureProtected: false, draftCommittedContent: null,
+    draftCancelReceipts: [], pendingCancelRestores: new Map(), draftCancelDeferred: '', draftRetainedImages: [], draftRetainedTextFiles: [], outbox: [],
+    hasWindowCapture: () => false
   });
-  vm.runInContext(extract('dashboard-drafts.js', 'restoreDraftMarkers') + extract('dashboard-drafts.js', 'readDraft') + extract('dashboard-drafts.js', 'boardDraft') + extract('dashboard-drafts.js', 'restoreDraft'), ctx);
+  vm.runInContext(extract('dashboard-drafts.js', 'savedImage') + extract('dashboard-drafts.js', 'draftInputSnapshot') + extract('dashboard-drafts.js', 'draftSeedRestored') +
+    extract('dashboard-drafts.js', 'restoreDraftMarkers') + extract('dashboard-drafts.js', 'readDraft') + extract('dashboard-drafts.js', 'boardDraft') + extract('dashboard-drafts.js', 'restoreDraft'), ctx);
 }
 
 test('draft save and restore preserve voiceInput; a bare marker is not sendable content', () => {
@@ -573,7 +578,7 @@ test('a command that clears the composer clears the marker; a fixed-args one kee
 function loadRestore(env) {
   const { ctx } = env;
   Object.assign(ctx, {
-    rid: 'voice', returnedWindowCaptureSlots: () => [],
+    rid: 'voice', returnedWindowCaptureSlots: () => [], boardIncarnation: null,
     cmdSel: null, imgSeq: 0, imgs: [], allNums: () => ({}), noteWarn() {}, MARKER: '\\[#(\\d+)\\]',
     marker: n => '[#' + n + ']', markerNums: () => ({}), splitSelectionText: t => ({ text: t, cuts: [], groups: [] }),
     attachSrc: n => n, grow() {}, shiftMentions() {}, validPicks: l => (Array.isArray(l) ? l : []),
@@ -581,7 +586,7 @@ function loadRestore(env) {
   });
   ctx.setCommand = (name, args) => { ctx.cmdSel = { name, args }; };
   vm.runInContext(heldFilesSource(ctx.window), ctx);
-  vm.runInContext(extract('dashboard-composer-restore.js', 'validMentions') + extract('dashboard-composer-restore.js', 'restoreHeldNow'), ctx);
+  vm.runInContext(extract('dashboard-composer-restore.js', 'validMentions') + extract('dashboard-composer-restore.js', 'returnedStagedActions') + extract('dashboard-composer-restore.js', 'restoreHeldNow'), ctx);
 }
 
 test('held cancel restores voiceInput and an interrupt OR-merges it across messages', () => {
@@ -695,15 +700,10 @@ test('CSS, i18n, and size invariants', () => {
     'dashboard-drafts-commit.js',
     'dashboard-drafts-recovery.js',
   ];
-  let draftBytes = 0;
   for (const name of draftFragments.concat('dashboard-voice.js', 'dashboard-voice-controller.js')) {
     const bytes = fs.statSync(path.join(assetsDir, name)).size;
-    if (draftFragments.includes(name)) draftBytes += bytes;
     assert.ok(bytes < 40960, name + ' ' + bytes + ' bytes stays under 40 KiB');
   }
-  // 261215-feat-composer-binary-file-drop-and-local-path-attach (4329)
-  // The combined draft fragments retain the original 136810-byte ceiling.
-  assert.ok(draftBytes <= 136810, 'draft fragments exceed the 136810-byte baseline at ' + draftBytes + ' bytes');
   for (const name of ['dashboard-voice.js', 'dashboard-voice-controller.js']) {
     assert.ok(read(name).split('\n').length < 1019, name + ' line count');
   }

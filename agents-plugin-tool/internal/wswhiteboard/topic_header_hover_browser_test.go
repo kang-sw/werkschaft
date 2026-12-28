@@ -18,13 +18,14 @@ func TestTopicHeaderHoverBrowser(t *testing.T) {
 	wstestutil.RequirePlaywright(t)
 	st := &State{}
 	mustApply(t, st, topicXML("hover", "body"))
+	mustApply(t, st, topicXML("active", "body"))
 	assets, err := PageAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "hover"}))
+	out := render(t, BuildView(st, ViewInput{Layout: LayoutFull, ReplyID: "hover", RubberStamps: []string{"active"}}))
 	fixture := filepath.Join(t.TempDir(), "header.html")
-	if err := os.WriteFile(fixture, []byte("<style>"+string(assets.CSS)+"</style>"+out), 0600); err != nil {
+	if err := os.WriteFile(fixture, []byte("<style>"+string(assets.CSS)+"</style>"+string(assets.Sprite)+out), 0600); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(t.TempDir(), "close.js")

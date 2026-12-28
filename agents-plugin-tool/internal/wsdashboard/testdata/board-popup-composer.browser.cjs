@@ -126,14 +126,16 @@ async function verifyVoiceGeometry(page) {
           const head = page.locator('.tophead').first();
           await head.hover();
           await page.waitForFunction(() => {
-            const actions = document.querySelector('.wb-tbar-actions');
-            return !actions || actions.getBoundingClientRect().width > 30;
+            const note = document.querySelector('.tnote-toggle');
+            return note && note.getBoundingClientRect().width >= 24 && getComputedStyle(note).pointerEvents === 'auto';
           });
-          await head.locator('.wb-tbar-actions').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished))).catch(() => {});
         }
         await page.locator(selector).first().click();
         await pop.waitFor({state:'visible'});
         assert.equal(await pop.count(), 1, 'one shared popup');
+        // A fresh voice handle reports its initial state asynchronously. Wait
+        // before measuring the mic or simulating a recording it could reset.
+        if (live) await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({state:'visible'});
       }
       async function close() {
         await page.locator('.bpc-close').click();
@@ -180,8 +182,6 @@ async function verifyVoiceGeometry(page) {
       // Five triggers, Option C controls, direct switching and pending previews.
       await open(topic);
       if (live) {
-        // Async /api/voice/capabilities must settle before the mic box is measured.
-        await page.locator('.bpc-pop[data-no-voice="0"] .bpc-mic').waitFor({ state: 'visible' });
         await verifyVoiceGeometry(page);
       }
       assert.equal(await pop.getAttribute('data-has-text'),'0');

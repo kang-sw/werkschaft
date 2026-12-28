@@ -139,7 +139,7 @@ function usageEnv({ now = Date.UTC(2026, 10, 15, 12, 0), withResizeObserver = fa
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the agent glass surface', () => {
+test('Bundle A Item 1: live dashboard overlays restrict backdrop-filter to sanctioned glass and scrims', () => {
   const convFiles = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'];
   const conv = convFiles.map(f => readAssetSource('wsdashboard', f)).join('');
   const ticketmap = readAssetSource('wsdashboard', 'dashboard-ticketmap.css');
@@ -150,8 +150,15 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
     .replace(/\.d-ov-panel\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-panel\[data-ov-gutter="side"\]\s*\{[^}]*\}/, '')
     .replace(/\.d-ov-panel-bg\s*\{[^}]*\}/, '')
-    .replace(/\.gal-plus\[data-scenery\] \.gl-dock, \.gal-plus\[data-scenery\] \.gl-scenery-bar, \.gal-plus\[data-scenery\]\.drop \.gl-drop > span\s*\{[^}]*\}/, '')
+    .replace(/\.gal-plus\[data-scenery\] \.gl-dock, \.gal-plus\[data-scenery\] \.gl-scenery-bar, \.gal-plus\[data-scenery\]\.drop \.gl-drop > span, \.ws-scenery-plate\s*\{[^}]*\}/, '')
     .replace(/\.gal-plus\[data-scenery-paused\] \.gl-dock, \.gal-plus\[data-scenery-paused\] \.gl-scenery-bar, \.gal-plus:not\(\[data-active\]\) \.gl-dock, \.gal-plus:not\(\[data-active\]\) \.gl-scenery-bar, \.gal-plus\[inert\] \.gl-dock, \.gal-plus\[inert\] \.gl-scenery-bar, :root\[data-animation-paused\] \.gal-plus \.gl-dock, :root\[data-animation-paused\] \.gal-plus \.gl-scenery-bar\s*\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none;\s*\}/, '');
+  const dashboardScrims = css => css
+    .replace(/^\.rail-drop-overlay\s*\{[^{}]*\}/m,
+      rule => rule.replace(/(?:-webkit-)?backdrop-filter:\s*blur\(3px\);/g, ''))
+    .replace(/^\.(?:lk-backdrop|cq-back)\s*\{[^{}]*\}/gm,
+      rule => rule.replace(/(?:-webkit-)?backdrop-filter:\s*blur\(2px\);/g, ''))
+    .replace(/^\.gal-plus\[data-scenery-portal\] > \.gl-wrap > :is\(\.gl-dock, \.gl-scenery-bar\)\s*\{[^{}]*\}/m,
+      rule => rule.replace(/(?:-webkit-)?backdrop-filter:\s*none;/g, ''));
   const agentGlass = css => css
     .replace(/\.dgrid \.convo-shell > \.agisland\s*\{[^}]*\}/g, '')
     .replace(/\.dgrid \.convo-shell > \.agisland\[data-mode="full"\]\s*\{[^}]*\}/, '')
@@ -176,7 +183,7 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter except the
       const withoutGlass = glassRules.reduce((acc, rule) => acc.replace(rule, ''), css);
       assert.doesNotMatch(withoutGlass, /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
     } else {
-      const scrubbed = name === 'dashboard.css' ? agentGlass(establishedGlass(css)) : establishedGlass(css);
+      const scrubbed = name === 'dashboard.css' ? agentGlass(dashboardScrims(establishedGlass(css))) : establishedGlass(css);
       assert.doesNotMatch(scrubbed, /backdrop-filter\s*:/, `${name} must not use unsanctioned backdrop-filter`);
     }
   }
@@ -230,6 +237,7 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
     railEl: { appendChild() {} },
     rp: { P: null, kind: '', ws: '', btn: null, placeClean: false },
     rpRow: mkPop(),
+    railVirtualRow: () => false,
     gmenu: popEl,
     rpKey: (k) => k + '-key',
     rpMake: () => mkPop(),

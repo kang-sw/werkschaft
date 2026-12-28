@@ -698,14 +698,15 @@ test("THREE.Box3 bust framing includes tall hair/ears with headroom, and gesture
       meta: { metaVersion },
       scene: root,
       bones,
-      humanoid: { getNormalizedBoneNode: name => bones.get(name) || null },
+      humanoid: { update() {}, getNormalizedBoneNode: name => bones.get(name) || null },
       expressionManager: {
+        update() {},
         presetExpressionMap: presets,
         customExpressionMap: {},
         expressions: Object.keys(presets).map(expressionName => ({ expressionName })),
         setValue: (k, v) => vals.set(k, v)
       },
-      lookAt: { target: null },
+      lookAt: { target: null, update() {} },
       update() { root.updateMatrixWorld(true); }
     };
   }

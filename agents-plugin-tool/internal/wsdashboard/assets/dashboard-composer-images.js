@@ -404,6 +404,7 @@
     if (typeof binFiles !== "undefined") {
       binFiles.forEach(function (it) { cimgs.appendChild(makeBinFileChip(it)); });
     }
+    cimgs.hidden = !cimgs.firstChild;
     if (typeof icapsuleActive !== "undefined" && icapsuleActive && !icapsuleActive.isConnected && typeof icapsuleClose === "function") {
       icapsuleClose(false);
     }

@@ -58,8 +58,8 @@ Run from `agents-plugin-tool/frontend/`:
 | --- | --- |
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
 | `npm run typecheck` | Typecheck browser modules and tests with their separate tsconfigs. |
-| `npm test` | Run `node --test "src/**/*.test.ts" "../internal/wstestutil/js/testwait.test.cjs" "../internal/wstestutil/js/testwait.test.mjs"`. |
-| `npm run test:node` | Run Go-wrapped standalone `internal/{wsdashboard,wswhiteboard}/testdata/*.test.cjs` suites listed in `test-node-suites.mjs` (`-- --list` prints the sorted selection without executing). |
+| `npm test` | Run `node --test "src/**/*.test.ts" "../internal/wstestutil/js/testwait.test.cjs" "../internal/wstestutil/js/testwait.test.mjs" test-node-suites.test.mjs` (`test-node-suites.test.mjs` holds 7 runner unit tests). |
+| `npm run test:node` | Run discovered `*.test.js` / `*.test.cjs` pure-Node suites under `internal/{wsdashboard,wswhiteboard}` (root + `testdata/`) via `test-node-suites.mjs`, enforcing orphan, stale-entry, and runtime vacuity guards without Chromium (`-- --list` runs the selection/orphan/stale audit once without executing suites). |
 | `npm run verify` | Run `typecheck`, `test`, `test:node`, and `contract` (`internal/frontendcontract`) in order. CI and release run it. |
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
@@ -210,9 +210,15 @@ the fast quantitative gates (~2–5 min):
 1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
    + Node-suite + contract gate (`npm run --prefix frontend verify`, which runs
    `typecheck`, `npm test` including
-   `internal/wstestutil/js/testwait.test.{cjs,mjs}`, `npm run test:node` via
-   `frontend/test-node-suites.mjs`, and `npm run contract` executing both
-   `TestFrontendSourceContract*` and `TestJSTestwaitRatchet` in that order).
+   `internal/wstestutil/js/testwait.test.{cjs,mjs}` and
+   `test-node-suites.test.mjs` [7 tests], `npm run test:node` via
+   `frontend/test-node-suites.mjs` with `WS_REQUIRE_FRONTEND_BUILD=1` forced so
+   missing generated bundles fail globally, and `npm run contract` executing
+   both `TestFrontendSourceContract*` and `TestJSTestwaitRatchet` in that
+   order). Run `node frontend/build.mjs --install` first whenever
+   `package.json`, `package-lock.json`, OS, or CPU changes `.ws-install-stamp`,
+   so `npm ci` refreshes `node_modules` (otherwise `src/build.test.ts` reports
+   `node_modules` out of sync).
 2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
 3. Static source contract gate. Step 1's `npm run --prefix frontend verify`
    already runs `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`, so do
@@ -224,20 +230,46 @@ the fast quantitative gates (~2–5 min):
 5. Live-source visual peek/look gate ([live-ui-workflow.md](live-ui-workflow.md))
    for visual or interactive changes.
 
-**Go-wrapped Node `testdata` suites (`npm run test:node`)**
-`frontend/test-node-suites.mjs` maintains the explicit sorted manifest of
-Go-wrapped standalone `internal/{wsdashboard,wswhiteboard}/testdata/*.test.cjs`
-suites (including `ticketmap-*` glob expansion). When adding, renaming, or
-removing a Go-wrapped standalone `*.test.cjs` suite, update
-`test-node-suites.mjs` in the same change and audit the selection with
-`npm run test:node -- --list`. For execution-mode exceptions,
-`test-node-suites.mjs` strips `WS_PLAYWRIGHT_MODULE` (case-insensitively) from
-the child environment so mixed suites (`composer-usercmd-compact.test.cjs`) run
-their pure Node/VM cases without launching Chromium. Browser-only suites
-(`composer-bang.test.cjs`, `dogfood-browser.test.cjs`) and fixture-only files
-(`files-workspace-picker.test.cjs`) are excluded.
-`wswhiteboard/testdata/status-badges.test.cjs` runs filtered by
-`--test-name-pattern="topic status"`.
+**Pure-Node dashboard & whiteboard suites (`npm run test:node`)**
+`frontend/test-node-suites.mjs` discovers every regular `*.test.js` and
+`*.test.cjs` file (so `*.browser.cjs` is ignored) directly inside
+`internal/wsdashboard`, `internal/wswhiteboard`, and each package's
+`testdata/` directory (snapshot at `66b6a5a25b`: 404 discovered — 393
+dashboard [163 root + 230 `testdata/`] and 11 whiteboard [1 root + 10
+`testdata/`]; 401 runnable). Future suites need no manual registration; add an
+entry only for a reasoned `EXCLUDED` file or a standalone `TOP_LEVEL_SCRIPTS`
+assert script. `wswhiteboard/testdata/status-badges.test.cjs` runs directly
+with no `--test-name-pattern` filter.
+
+- **Exclusions (`EXCLUDED`, 3 entries):**
+  - `internal/wsdashboard/testdata/composer-bang.test.cjs` — browser-only: every test needs Playwright and Chromium.
+  - `internal/wsdashboard/testdata/files-workspace-picker.test.cjs` — source fragment without entry points: `TestFilesExplorerInstances` embeds and runs it.
+  - `internal/wswhiteboard/testdata/dogfood-browser.test.cjs` — browser-only: every test needs Playwright and Chromium.
+- **Orphan, stale-entry, and runtime vacuity guards:** An independent recursive
+  `walk()` scans both package trees without sharing `discover()`'s directory
+  list, failing on any `*.test.js` / `*.test.cjs` orphan outside `<pkg>/` or
+  `<pkg>/testdata/` (or non-regular file), empty runnable packages, stale or
+  reason-less `EXCLUDED` entries, and stale `TOP_LEVEL_SCRIPTS` entries (19
+  standalone top-level-assert scripts with no `node:test` calls). `-- --list`
+  runs this audit once and prints each runnable path sorted and exactly once
+  without executing suites. Vacuity is assessed from runtime per-file
+  `node:test` `test:summary` counts and bare `test:pass` events (not `--list`
+  or source text): files registering tests (including via aliases, loops, or
+  required helpers) must not appear in `TOP_LEVEL_SCRIPTS`; files whose tests
+  are all skipped or todo fail; bare files registering no tests fail unless in
+  `TOP_LEVEL_SCRIPTS`; and selected files unreported on success fail.
+- **Isolation & child environment:** Runs via `node:test`
+  `run({ files, concurrency: true, isolation: "process" })` — one child process
+  per file with each package as `cwd` (keep isolation on; top-level scripts
+  rely on it). Strips `WS_PLAYWRIGHT_MODULE` and `WS_REQUIRE_FRONTEND_BUILD`
+  case-insensitively and forces `WS_REQUIRE_FRONTEND_BUILD=1`, so mixed suites
+  (such as `composer-usercmd-compact.test.cjs`) run only their VM cases without
+  Chromium and missing generated bundles fail globally instead of skipping.
+- **Precondition & budgets:** Run `node build.mjs --install` (from `frontend/`)
+  first whenever `package.json`, `package-lock.json`, OS, or CPU changes
+  `.ws-install-stamp` so `npm ci` refreshes `node_modules`. Loaded-Mac
+  wall-clock caps: `npm run test:node` <= 60 s and `npm run verify` <= 240 s
+  (measured 29 s / 111 s at `66b6a5a25b`).
 
 **Static source contract:** A fail-closed Go test (`go test ./internal/frontendcontract/...`)
 scans all three frontend trees in Section 1 without Node or Playwright. Reject

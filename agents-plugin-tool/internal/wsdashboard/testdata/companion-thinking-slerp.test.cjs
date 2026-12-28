@@ -7,7 +7,7 @@ const { pathToFileURL } = require("node:url");
 const { readAssetSource } = require("./asset-source.cjs");
 
 // Hotfix (1869)=a: passive thinking no longer lifts the arm for `coffee`, and the live
-// VRM follower damps mixer output as a shortest-arc quaternion (no +-90deg Y Euler flip).
+// VRM follower applies mixer output directly as a quaternion (no +-90deg Y Euler flip or lag).
 
 const ASSETS = path.join(__dirname, "..", "assets");
 const DEG = Math.PI / 180;
@@ -71,16 +71,14 @@ for (const vrm0 of [false, true]) {
         avatar.followPose(null, dt, build(from)); // first frame snaps
         assert.ok(angle(node("leftLowerArm").quaternion, from) < 1e-6);
         let prevDist = angle(node("leftLowerArm").quaternion, to);
-        let prevQ = node("leftLowerArm").quaternion.clone();
         for (let i = 0; i < 90; i++) {
           avatar.followPose(null, dt, build(to));
           const q = node("leftLowerArm").quaternion;
           const dist = angle(q, to);
           assert.ok(dist <= prevDist + 1e-9, `step ${i}: distance grew ${prevDist} -> ${dist}`);
-          assert.ok(angle(q, prevQ) < 5 * DEG, `step ${i}: jump ${angle(q, prevQ) / DEG}deg`);
+          assert.ok(dist < 1e-6, `step ${i}: node is ${dist / DEG}deg off the mixer target`);
           assert.ok(Math.abs(q.length() - 1) < 1e-6);
           prevDist = dist;
-          prevQ = q.clone();
         }
         assert.ok(prevDist < 0.5 * DEG);
         if (withClip) assert.ok(angle(node("rightUpperArm").quaternion, other) < 1e-6);
