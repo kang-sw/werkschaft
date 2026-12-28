@@ -47,6 +47,35 @@ func curlPut(t *testing.T, path, value string) {
 	}
 }
 
+func curlInt64(v int64) *int64 { return &v }
+
+// curlRawUploads sends path as is: whole, and as an empty slice, which must
+// pass the same checks although it reads nothing.
+func curlRawUploads(path string) []CurlRequest {
+	return []CurlRequest{
+		{Files: []CurlFile{{Path: path, As: "raw"}}},
+		{Files: []CurlFile{{Path: path, As: "raw", Length: curlInt64(0)}}},
+	}
+}
+
+// curlSparse makes a size-byte file of zeros with marks written at offsets.
+func curlSparse(t *testing.T, path string, size int64, marks map[int64]string) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := file.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	for at, mark := range marks {
+		if _, err := file.WriteAt([]byte(mark), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func curlSymlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
@@ -116,10 +145,10 @@ func TestCurlFileBoundaries(t *testing.T) {
 			if !strings.Contains(name, "..") {
 				curlPut(t, filepath.Join(root, name), "secret")
 			}
-			for _, req := range []CurlRequest{
-				{Body: "@file", Files: []CurlFile{{Path: name, As: "base64", Placeholder: "@file"}}},
-				{OutputPath: name},
-			} {
+			for _, req := range append(curlRawUploads(name),
+				CurlRequest{Body: "@file", Files: []CurlFile{{Path: name, As: "base64", Placeholder: "@file"}}},
+				CurlRequest{OutputPath: name},
+			) {
 				if _, err := prepareCurlPayload(context.Background(), session, req); err == nil {
 					t.Fatalf("protected path admitted: %s", name)
 				}
@@ -131,10 +160,10 @@ func TestCurlFileBoundaries(t *testing.T) {
 		s.Files.Authority = wsfs.AuthorityFull
 		subOutside := filepath.Join(filepath.Dir(subRoot), "outside")
 		curlPut(t, subOutside, "outside")
-		for _, req := range []CurlRequest{
-			{OutputPath: subOutside},
-			{Body: "@file", Files: []CurlFile{{Path: subOutside, As: "base64", Placeholder: "@file"}}},
-		} {
+		for _, req := range append(curlRawUploads(subOutside),
+			CurlRequest{OutputPath: subOutside},
+			CurlRequest{Body: "@file", Files: []CurlFile{{Path: subOutside, As: "base64", Placeholder: "@file"}}},
+		) {
 			if _, err := prepareCurlPayload(context.Background(), s, req); err == nil {
 				t.Fatal("full authority escaped the HTTP file boundary")
 			}
@@ -148,8 +177,10 @@ func TestCurlFileBoundaries(t *testing.T) {
 		link := filepath.Join(subRoot, "alias")
 		curlSymlink(t, subOutside, link)
 		t.Cleanup(func() { _ = os.Remove(link) })
-		if _, err := prepareCurlPayload(context.Background(), s, CurlRequest{OutputPath: link}); err == nil {
-			t.Fatal("outside symlink admitted")
+		for _, req := range append(curlRawUploads(link), CurlRequest{OutputPath: link}) {
+			if _, err := prepareCurlPayload(context.Background(), s, req); err == nil {
+				t.Fatal("outside symlink admitted")
+			}
 		}
 	})
 	t.Run("hardlink", func(t *testing.T) {
@@ -161,10 +192,10 @@ func TestCurlFileBoundaries(t *testing.T) {
 		if err := os.Link(creds, hardlink); err != nil {
 			t.Fatal(err)
 		}
-		for _, req := range []CurlRequest{
-			{OutputPath: hardlink},
-			{Body: "@file", Files: []CurlFile{{Path: hardlink, As: "base64", Placeholder: "@file"}}},
-		} {
+		for _, req := range append(curlRawUploads(hardlink),
+			CurlRequest{OutputPath: hardlink},
+			CurlRequest{Body: "@file", Files: []CurlFile{{Path: hardlink, As: "base64", Placeholder: "@file"}}},
+		) {
 			if _, err := prepareCurlPayload(context.Background(), s, req); err == nil {
 				t.Fatal("credential hardlink admitted")
 			}
@@ -185,6 +216,11 @@ func TestCurlFileGrantsAndScratch(t *testing.T) {
 		p := curlPrepare(t, session, CurlRequest{Body: "@file", Files: []CurlFile{{Path: path, As: "base64", Placeholder: "@file"}}})
 		if p.size == 0 {
 			t.Fatal("granted upload is empty")
+		}
+		for i, req := range curlRawUploads(path) {
+			if p := curlPrepare(t, session, req); (p.size == 0) != (i == 1) {
+				t.Fatalf("granted raw upload %d has %d bytes", i, p.size)
+			}
 		}
 	}
 	if _, err := prepareCurlPayload(context.Background(), session, CurlRequest{OutputPath: filepath.Join(readRoot, "out")}); err == nil {

@@ -390,6 +390,99 @@ func TestCurlApprovalExactRequest(t *testing.T) {
 	})
 }
 
+// An approval of a raw upload covers one range, even when another range holds
+// the same bytes. A refused upload asks for nothing, and only sizes are shown.
+func TestCurlApprovalRawRanges(t *testing.T) {
+	f := newCurlApprovalE2E(t)
+	block := curlSyntheticSlot(t, "block")
+	n := len(block)
+	file := filepath.Join(f.root, "chunks.bin")
+	if err := os.WriteFile(file, []byte(block+block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	curlE2EBothPaths(t, func(t *testing.T, via string) {
+		child := f.writer(t)
+		path := "/" + curlApprovalPlain + "/raw-" + via
+		upload := func(entry map[string]any, more ...map[string]any) map[string]any {
+			item := curlApprovalArgs(map[string]any{"path": file, "as": "raw", "mime": "video/mp4"}, entry)
+			return curlApprovalArgs(map[string]any{"url": f.slotted.URL + path, "method": "PUT", "files": []any{item}}, more...)
+		}
+		before, _ := f.queue(t)
+		for _, args := range []map[string]any{
+			upload(map[string]any{"offset": 2*n + 1}),
+			upload(map[string]any{"offset": n, "length": n + 1}),
+			upload(map[string]any{"offset": -1}),
+			upload(map[string]any{"field": ""}),
+			upload(map[string]any{"as": "multipart", "field": "upload", "offset": 0}),
+			upload(nil, map[string]any{"body": ""}),
+			upload(nil, map[string]any{"headers": map[string]any{"Content-Length": "1"}}),
+		} {
+			text := child.refused(t, via, curlTool, args, "")
+			curlE2ENoLeak(t, "refusal", text, "approval_id", block)
+			if cards, _ := f.queue(t); !maps.EqualFunc(cards, before, func(a, b wsdashboard.ApprovalCard) bool { return a.ID == b.ID }) {
+				t.Fatalf("%v asked for an approval: %+v", args, cards)
+			}
+		}
+		f.injected(t, path, 0)
+
+		// Only the offset differs: no Content-Range may tell the two apart.
+		first, second := upload(map[string]any{"offset": 0, "length": n}), upload(map[string]any{"offset": n, "length": n})
+		id := f.pending(t, child, via, first, true)
+		other := f.pending(t, child, via, second, true)
+		if other == id {
+			t.Fatal("two ranges share an approval")
+		}
+		cards, view := f.queue(t)
+		for _, card := range []wsdashboard.ApprovalCard{cards[id], cards[other]} {
+			var facts wsdashboard.CurlApprovalFacts
+			if err := json.Unmarshal(card.Facts, &facts); err != nil {
+				t.Fatal(err)
+			}
+			if facts.FileBytes != int64(n) || facts.BodyBytes != int64(n) {
+				t.Fatalf("facts: %+v, want %d bytes", facts, n)
+			}
+		}
+		if cards[id].Digest == cards[other].Digest {
+			t.Fatal("two ranges share a digest")
+		}
+
+		f.ownerDecides(t, child, id, true)
+		if again := f.pending(t, child, via, second, true); again != other {
+			t.Fatalf("the unapproved range became %s, was %s", again, other)
+		}
+		if got := child.ok(t, via, curlTool, first); got.State != wsagent.CurlJobCompleted || got.Status != 200 {
+			t.Fatalf("approved repeat: %+v", got)
+		}
+		f.injected(t, path, 1)
+		if got := f.slotted.received(path); got.method != "PUT" || string(got.body) != block || got.length != int64(n) {
+			t.Fatalf("received %s of %d bytes: %q", got.method, got.length, got.body)
+		}
+		if next := f.pending(t, child, via, first, true); next == id || next == other {
+			t.Fatal("the used approval was reopened")
+		}
+		f.injected(t, path, 1)
+
+		curlE2ENoLeak(t, "owner queue", view, block, f.secret)
+		curlE2ENoLeak(t, "inputs", strings.Join(child.proc.sent(), "\n"), block, f.secret)
+		curlE2ENoLeak(t, "audit", curlE2EJSON(t, f.audit.all()), block, f.secret)
+		sent := 0
+		for _, ev := range f.audit.curl() {
+			if ev.In != "" || ev.Out != "" {
+				t.Fatalf("audit row holds content: %+v", ev)
+			}
+			if ev.Meta["path"] == path && ev.Meta["status"] == 200 {
+				if ev.Meta["req_bytes"] != int64(n) {
+					t.Fatalf("audit row: %+v", ev.Meta)
+				}
+				sent++
+			}
+		}
+		if sent != 2 {
+			t.Fatalf("%d audit rows of the one sent request, want its call and result", sent)
+		}
+	})
+}
+
 // Whatever an approval relies on ends it when it changes, asked for or already
 // given. A repeat starts over with whoever may answer now.
 func TestCurlApprovalEndsWithItsBasis(t *testing.T) {

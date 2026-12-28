@@ -23,8 +23,9 @@ import (
 type curlPayload struct {
 	body        io.Reader
 	contentType string
+	boundary    bool // contentType carries the boundary of the form built here
 	size        int64
-	fileBytes   int64 // raw input files, before encoding
+	fileBytes   int64 // bytes read from input files, before encoding
 	session     CurlSession
 	req         CurlRequest
 	root        string
@@ -34,10 +35,11 @@ type curlPayload struct {
 
 func (p *curlPayload) close() { p.body = nil }
 
-// setContentType adds the generated type; a multipart one carries the boundary
-// and always wins over the caller's.
+// setContentType adds the payload's type. Only a form built here overrides the
+// caller's type, because its boundary is new; a raw file's type never does, even
+// when it is multipart/*.
 func (p *curlPayload) setContentType(header http.Header) {
-	if p.contentType != "" && (header.Get("Content-Type") == "" || strings.HasPrefix(p.contentType, "multipart/")) {
+	if p.contentType != "" && (p.boundary || header.Get("Content-Type") == "") {
 		header.Set("Content-Type", p.contentType)
 	}
 }
@@ -48,8 +50,8 @@ func prepareCurlPayload(ctx context.Context, session CurlSession, req CurlReques
 
 // buildCurlPayload is prepareCurlPayload that also feeds digest, when present,
 // with what determines the payload: the encoded body before substitution and,
-// in order, each file's descriptor, resolved path, media type and the bytes
-// read. The multipart boundary is random and stays out.
+// in order, each file's descriptor, resolved path, media type, raw byte range
+// and the bytes read. The multipart boundary is random and stays out.
 func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest, digest *curlDigest) (*curlPayload, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -89,7 +91,7 @@ func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest,
 		}
 	}
 
-	multipartMode := false
+	multipartMode, rawMode := false, false
 	placeholders := make(map[string]bool)
 	for _, file := range req.Files {
 		switch file.As {
@@ -106,8 +108,19 @@ func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest,
 				return nil, errors.New("file placeholders must be unique")
 			}
 			placeholders[file.Placeholder] = true
+		case "raw":
+			rawMode = true
+			if len(req.Files) != 1 || req.Body != nil || file.Field != "" || file.Placeholder != "" {
+				return nil, errors.New("a raw file must be the only file, without body, field or placeholder")
+			}
+			if file.Offset != nil && *file.Offset < 0 || file.Length != nil && *file.Length < 0 {
+				return nil, errors.New("raw file offset and length must not be negative")
+			}
 		default:
-			return nil, errors.New("file encoding must be multipart, data_url or base64")
+			return nil, errors.New("file encoding must be multipart, data_url, base64 or raw")
+		}
+		if file.As != "raw" && (file.Offset != nil || file.Length != nil) {
+			return nil, errors.New("file offset and length require raw encoding")
 		}
 		if file.MIME != "" {
 			if _, err := curlMediaType(file.MIME); err != nil {
@@ -183,11 +196,22 @@ func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest,
 			return nil, fmt.Errorf("open HTTP input file: %w", err)
 		}
 		before, statErr := input.Stat()
-		if statErr != nil || before.Size() > curlFileCap-rawTotal {
+		if statErr != nil || !rawMode && before.Size() > curlFileCap-rawTotal {
 			input.Close()
 			return nil, errors.New("HTTP input files exceed the 100 MiB raw cap or cannot be inspected")
 		}
-		data, readErr := io.ReadAll(io.LimitReader(curlContextReader{ctx, input}, curlFileCap-rawTotal+1))
+		var data []byte
+		var readErr error
+		var offset, length int64
+		if rawMode {
+			if offset, length, err = curlRawRange(entry, before.Size()); err != nil {
+				input.Close()
+				return nil, err
+			}
+			data, readErr = curlReadRange(ctx, input, offset, length)
+		} else {
+			data, readErr = io.ReadAll(io.LimitReader(curlContextReader{ctx, input}, curlFileCap-rawTotal+1))
+		}
 		after, verifyErr := input.Stat()
 		if verifyErr == nil && (!os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime())) {
 			verifyErr = errors.New("HTTP input file changed during preparation")
@@ -212,7 +236,9 @@ func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest,
 		mediaType := entry.MIME
 		if mediaType == "" {
 			mediaType = mime.TypeByExtension(strings.ToLower(filepath.Ext(target)))
-			if mediaType == "" {
+			if mediaType == "" && rawMode {
+				mediaType = "application/octet-stream" // a slice's first bytes say nothing about the file
+			} else if mediaType == "" {
 				mediaType = http.DetectContentType(data)
 			}
 		}
@@ -221,8 +247,14 @@ func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest,
 			return nil, err
 		}
 		digest.text(entry.As, entry.Field, entry.MIME, entry.Placeholder, entry.Path, target, mediaType)
+		if rawMode {
+			digest.numbers(uint64(offset), uint64(length))
+		}
 		digest.data(data)
-		if multipartMode {
+		if rawMode {
+			// The one file is the whole body; send its bytes without a copy.
+			p.body, p.size, contentType = bytes.NewReader(data), length, mediaType
+		} else if multipartMode {
 			name := filepath.Base(target)
 			if !curlHeaderText(name) {
 				return nil, errors.New("multipart filename contains control characters")
@@ -274,12 +306,49 @@ func buildCurlPayload(ctx context.Context, session CurlSession, req CurlRequest,
 			return nil, err
 		}
 	}
-	if req.Body != nil || len(req.Files) != 0 {
+	if !rawMode && (req.Body != nil || len(req.Files) != 0) {
 		p.body = bytes.NewReader(result.Bytes())
 		p.size = int64(result.Len())
 	}
-	p.contentType, p.fileBytes = contentType, rawTotal
+	p.contentType, p.boundary, p.fileBytes = contentType, form != nil, rawTotal
 	return p, nil
+}
+
+// curlRawRange returns the bytes of a size-byte file that a raw upload sends.
+// The caller has refused negative values. A range past the end is refused, not
+// shortened: the caller's Content-Range header may already declare it.
+func curlRawRange(file CurlFile, size int64) (offset, length int64, err error) {
+	if file.Offset != nil {
+		offset = *file.Offset
+	}
+	if offset > size {
+		return 0, 0, errors.New("raw file offset is past the end of the file")
+	}
+	length = size - offset
+	if file.Length != nil {
+		if *file.Length > length {
+			return 0, 0, errors.New("raw file offset and length reach past the end of the file")
+		}
+		length = *file.Length
+	}
+	if length > curlFileCap {
+		return 0, 0, errors.New("raw file range exceeds the 100 MiB cap; send a smaller length")
+	}
+	return offset, length, nil
+}
+
+// curlReadRange reads exactly length bytes from offset. The caller has bounded
+// length and compares the file's state before and after.
+func curlReadRange(ctx context.Context, input io.ReadSeeker, offset, length int64) ([]byte, error) {
+	if _, err := input.Seek(offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	data := make([]byte, length)
+	_, err := io.ReadFull(io.LimitReader(curlContextReader{ctx, input}, length), data)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, errors.New("HTTP input file changed during preparation")
+	}
+	return data, err
 }
 
 func curlHeaderText(s string) bool {

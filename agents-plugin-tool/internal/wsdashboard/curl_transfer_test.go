@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -348,5 +350,143 @@ func TestCurlTransferDeadline(t *testing.T) {
 	wstestutil.WaitSignal(t, "canceled transfer", done)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("cancel: %v", err)
+	}
+}
+
+// A server sees exactly the slice, framed by its length and never chunked, on
+// the first hop and on the replay after a redirect.
+func TestCurlTransferRawFraming(t *testing.T) {
+	type hop struct {
+		method, body, length, contentType, contentRange string
+		size                                            int64
+		encoding                                        []string
+	}
+	for name, tc := range map[string]struct {
+		req  CurlRequest
+		want string
+		kind string
+	}{
+		"whole":           {CurlRequest{Files: []CurlFile{{Path: "input.bin", As: "raw"}}}, "0123\x00\xff6789", "application/octet-stream"},
+		"slice":           {CurlRequest{Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: curlInt64(3), Length: curlInt64(4)}}}, "3\x00\xff6", "application/octet-stream"},
+		"zero length":     {CurlRequest{Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: curlInt64(3), Length: curlInt64(0)}}}, "", "application/octet-stream"},
+		"end of file":     {CurlRequest{Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: curlInt64(10)}}}, "", "application/octet-stream"},
+		"empty text body": {CurlRequest{Body: ""}, "", "text/plain; charset=utf-8"},
+	} {
+		for _, method := range []string{http.MethodPut, http.MethodPost} {
+			t.Run(name+"/"+method, func(t *testing.T) {
+				e := newCurlManagedEnv(t)
+				path := filepath.Join(e.root, "input.bin")
+				curlPut(t, path, "0123\x00\xff6789")
+				var mu sync.Mutex
+				var hops []hop
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					raw, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					mu.Lock()
+					hops = append(hops, hop{r.Method, string(raw), r.Header.Get("Content-Length"), r.Header.Get("Content-Type"), r.Header.Get("Content-Range"), r.ContentLength, r.TransferEncoding})
+					mu.Unlock()
+					if r.URL.Path == "/start" {
+						// The replay must not read the file again.
+						if err := os.WriteFile(path, []byte("swapped after the first hop"), 0o600); err != nil {
+							t.Error(err)
+						}
+						w.Header().Set("Location", "/end")
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					}
+				}))
+				defer server.Close()
+				req := tc.req
+				req.URL, req.Method, req.Headers = server.URL+"/start", method, map[string]string{"Content-Range": "bytes 3-6/10"}
+				out, audit, err := curlTransferPrepare(t, curlTransferDaemon(e, curlTestNetwork()), e.session, req).Run(context.Background())
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil || out.Status != http.StatusOK || len(hops) != 2 || audit.ReqBytes != int64(2*len(tc.want)) {
+					t.Fatalf("run: %v (status %d, hops %d, sent %d)", err, out.Status, len(hops), audit.ReqBytes)
+				}
+				for i, got := range hops {
+					if got.method != method || got.body != tc.want || got.size != int64(len(tc.want)) || got.length != strconv.Itoa(len(tc.want)) ||
+						len(got.encoding) != 0 || got.contentType != tc.kind || got.contentRange != "bytes 3-6/10" {
+						t.Fatalf("hop %d = %+v", i, got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Counting keeps the empty-body value net/http recognizes, and counts a
+// replayed body again.
+func TestCurlTransferRawBodyCounting(t *testing.T) {
+	newRequest := func(body io.Reader) *http.Request {
+		t.Helper()
+		r, err := http.NewRequest(http.MethodPut, "https://example.test/", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	var sent atomic.Int64
+	empty := newRequest(bytes.NewReader(nil))
+	curlCountRequest(empty, &sent)
+	replay, err := empty.GetBody()
+	if err != nil || empty.Body != http.NoBody || replay != http.NoBody || sent.Load() != 0 {
+		t.Fatalf("empty body = %T, replay %T, %v", empty.Body, replay, err)
+	}
+	none := newRequest(nil)
+	if curlCountRequest(none, &sent); none.Body != nil || none.GetBody != nil {
+		t.Fatalf("absent body = %T", none.Body)
+	}
+	full := newRequest(bytes.NewReader([]byte("slice")))
+	curlCountRequest(full, &sent)
+	body := full.Body
+	for i := int64(1); i <= 3; i++ {
+		raw, err := io.ReadAll(body)
+		if err != nil || string(raw) != "slice" || sent.Load() != 5*i {
+			t.Fatalf("pass %d read %q, counted %d, %v", i, raw, sent.Load(), err)
+		}
+		if body, err = full.GetBody(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failed := errors.New("no replay")
+	broken := newRequest(bytes.NewReader([]byte("slice")))
+	broken.GetBody = func() (io.ReadCloser, error) { return nil, failed }
+	curlCountRequest(broken, &sent)
+	if body, err := broken.GetBody(); body != nil || !errors.Is(err, failed) {
+		t.Fatalf("failed replay = %v, %v", body, err)
+	}
+}
+
+// The range is the one given at preparation, and a raw body leaves the framing
+// headers refused.
+func TestCurlTransferRawPreparation(t *testing.T) {
+	e := newCurlManagedEnv(t)
+	curlPut(t, filepath.Join(e.root, "input.bin"), "0123456789")
+	rec := &curlManagedRecorder{}
+	var body string
+	rec.setReply(func(r *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(r.Body)
+		body = string(raw)
+		return curlTestResponse(http.StatusOK, "{}"), err
+	})
+	d := curlTransferDaemon(e, rec.network())
+	offset, length := int64(2), int64(3)
+	req := CurlRequest{URL: "https://plain.example/", Method: http.MethodPut, Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: &offset, Length: &length}}}
+	transfer := curlTransferPrepare(t, d, e.session, req)
+	offset, length, req.Files[0].Path = 5, 1, "other.bin"
+	if _, _, err := transfer.Run(context.Background()); err != nil || body != "234" {
+		t.Fatalf("sent %q, %v", body, err)
+	}
+	req.Files[0].Path = "input.bin"
+	for _, name := range []string{"Host", "content-length", "Content-Length", "transfer-encoding"} {
+		req.Headers = map[string]string{name: "1"}
+		if _, err := d.PrepareCurl(e.session, req); err == nil {
+			t.Fatalf("raw request admitted a caller %s header", name)
+		}
+	}
+	if rec.count() != 1 {
+		t.Fatalf("sent %d requests", rec.count())
 	}
 }

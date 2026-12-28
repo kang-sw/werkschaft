@@ -529,3 +529,80 @@ func TestCurlHostResponseLocations(t *testing.T) {
 		}
 	}
 }
+
+// Every raw refusal reaches the caller in the builder's own words, says which
+// rule it broke, and sends nothing.
+func TestCurlHostRawActionableSafeErrors(t *testing.T) {
+	session, root := curlFixture(t)
+	curlPut(t, filepath.Join(root, "input.bin"), "0123456789")
+	curlSparse(t, filepath.Join(root, "large.bin"), curlFileCap+2, nil)
+	raw := func(offset, length *int64) CurlRequest {
+		return CurlRequest{Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: offset, Length: length}}}
+	}
+	form := CurlFile{Path: "input.bin", As: "multipart", Field: "f"}
+	whole := raw(nil, nil).Files[0]
+	withField, withPlaceholder := whole, whole
+	withField.Field, withPlaceholder.Placeholder = "f", "@f"
+	kinds := map[string][]CurlRequest{
+		"mode": {{Files: []CurlFile{{Path: "input.bin", As: "unknown"}}}, {Files: []CurlFile{{Path: "input.bin"}}}},
+		"exclusive": {
+			{Body: "", Files: []CurlFile{whole}},
+			{Body: map[string]any{"a": 1}, Files: []CurlFile{whole}},
+			{Files: []CurlFile{whole, whole}},
+			{Files: []CurlFile{whole, form}},
+			{Files: []CurlFile{form, whole}},
+			{Files: []CurlFile{withField}},
+			{Files: []CurlFile{withPlaceholder}},
+		},
+		"negative": {raw(curlInt64(-1), nil), raw(nil, curlInt64(-1)), raw(curlInt64(math.MinInt64), curlInt64(math.MaxInt64)), raw(curlInt64(11), curlInt64(-1))},
+		"offset":   {raw(curlInt64(11), nil), raw(curlInt64(11), curlInt64(0)), raw(curlInt64(math.MaxInt64), curlInt64(math.MaxInt64))},
+		"end":      {raw(nil, curlInt64(11)), raw(curlInt64(10), curlInt64(1)), raw(curlInt64(1), curlInt64(math.MaxInt64))},
+		"cap": {
+			{Files: []CurlFile{{Path: "large.bin", As: "raw"}}},
+			{Files: []CurlFile{{Path: "large.bin", As: "raw", Offset: curlInt64(1)}}},
+			{Files: []CurlFile{{Path: "large.bin", As: "raw", Length: curlInt64(curlFileCap + 1)}}},
+		},
+	}
+	// A range is refused in every other mode by its presence, zero included.
+	for _, valid := range []CurlRequest{
+		{Files: []CurlFile{form}},
+		{Body: "@f", Files: []CurlFile{{Path: "input.bin", As: "base64", Placeholder: "@f"}}},
+		{Body: "@f", Files: []CurlFile{{Path: "input.bin", As: "data_url", Placeholder: "@f"}}},
+	} {
+		curlPrepare(t, session, valid)
+		for _, v := range []int64{0, 1} {
+			offset, length := valid, valid
+			offset.Files, length.Files = []CurlFile{valid.Files[0]}, []CurlFile{valid.Files[0]}
+			offset.Files[0].Offset, length.Files[0].Length = curlInt64(v), curlInt64(v)
+			kinds["other mode"] = append(kinds["other mode"], offset, length)
+		}
+	}
+	var sent atomic.Int64
+	network := curlFakeNetwork(func(*http.Request) (*http.Response, error) {
+		sent.Add(1)
+		return curlTestResponse(200, "ok"), nil
+	})
+	seen := map[string]string{}
+	for kind, reqs := range kinds {
+		message := ""
+		for i, req := range reqs {
+			_, direct := prepareCurlPayload(context.Background(), session, req)
+			if direct == nil {
+				t.Fatalf("%s %d: admitted", kind, i)
+			}
+			req.URL, req.Method = "https://example.test/", http.MethodPut
+			_, audit, err := runCurl(context.Background(), session, req, &curlTestSource{}, 1, network)
+			if err == nil || err.Error() != direct.Error() || sent.Load() != 0 || audit.ReqBytes != 0 {
+				t.Fatalf("%s %d: %v, want %v (sent %d)", kind, i, err, direct, sent.Load())
+			}
+			if message != "" && message != err.Error() {
+				t.Fatalf("%s %d: %q is not the refusal %q of its kind", kind, i, err, message)
+			}
+			message = err.Error()
+		}
+		if other, ok := seen[message]; ok {
+			t.Fatalf("%s and %s share the refusal %q", kind, other, message)
+		}
+		seen[message] = kind
+	}
+}

@@ -820,3 +820,139 @@ func TestCurlApprovalRefusals(t *testing.T) {
 		t.Fatalf("released %d unusable grants, want 2", released)
 	}
 }
+
+// An approval covers one byte range, even when another holds equal bytes.
+func TestCurlApprovalRawRangeBindsTheDigest(t *testing.T) {
+	e := newCurlApprovalEnv(t)
+	slot := e.device(t)
+	curlPut(t, filepath.Join(e.root, "raw-name.bin"), strings.Repeat("raw-marker", 3))
+	request := func(offset, length *int64) CurlRequest {
+		return CurlRequest{URL: "https://api.example.com/v1/x", Method: http.MethodPut, Files: []CurlFile{{Path: "raw-name.bin", As: "raw", Offset: offset, Length: length}}}
+	}
+	seen := map[string]string{}
+	for name, tc := range map[string]struct {
+		bytes int64
+		same  []CurlRequest // spellings of one effective range
+	}{
+		"whole":        {30, []CurlRequest{request(nil, nil), request(curlInt64(0), nil), request(nil, curlInt64(30)), request(curlInt64(0), curlInt64(30))}},
+		"first":        {10, []CurlRequest{request(nil, curlInt64(10)), request(curlInt64(0), curlInt64(10))}},
+		"second":       {10, []CurlRequest{request(curlInt64(10), curlInt64(10))}},
+		"third":        {10, []CurlRequest{request(curlInt64(20), nil), request(curlInt64(20), curlInt64(10))}},
+		"shorter":      {9, []CurlRequest{request(curlInt64(10), curlInt64(9))}},
+		"empty start":  {0, []CurlRequest{request(nil, curlInt64(0)), request(curlInt64(0), curlInt64(0))}},
+		"empty middle": {0, []CurlRequest{request(curlInt64(10), curlInt64(0))}},
+		"empty end":    {0, []CurlRequest{request(curlInt64(30), nil), request(curlInt64(30), curlInt64(0))}},
+	} {
+		digest := ""
+		for i, req := range tc.same {
+			a := e.ask(t, req)
+			// The whole value: no path, content or range reaches the approver.
+			want := CurlApprovalFacts{SlotID: slot.ID, SlotName: slot.Name, Generation: 1, Method: http.MethodPut,
+				Target: "https://api.example.com/v1/x", BodyBytes: tc.bytes, FileBytes: tc.bytes}
+			if a.Facts != want {
+				t.Fatalf("%s %d: asked %+v", name, i, a.Facts)
+			}
+			if i > 0 && a.Digest != digest {
+				t.Fatalf("%s %d: an equal range has another digest", name, i)
+			}
+			digest = a.Digest
+		}
+		if other, ok := seen[digest]; ok {
+			t.Fatalf("%s has the digest of %s", name, other)
+		}
+		seen[digest] = name
+	}
+
+	e.broker.approved[e.ask(t, request(curlInt64(0), curlInt64(10))).Digest] = true
+	e.ask(t, request(curlInt64(10), curlInt64(10))) // stays pending
+	if e.rec.count() != 0 || e.source.calls.Load() != 0 {
+		t.Fatal("asking sent a request or read a credential")
+	}
+}
+
+// What the preflight read is what is sent, whatever becomes of the file.
+func TestCurlApprovalRawSendsThePreparedRange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		offset, length *int64
+		want           string
+	}{
+		"slice": {curlInt64(2), curlInt64(10), "raw-marker"},
+		"rest":  {curlInt64(2), nil, "raw-marker--"},
+		"empty": {curlInt64(14), nil, ""},
+	} {
+		for step, change := range map[string]func(path string) error{
+			"rewritten": func(path string) error { return os.WriteFile(path, []byte("swapped swapped"), 0o600) },
+			"grown":     func(path string) error { return os.WriteFile(path, []byte("--raw-marker--more"), 0o600) },
+			"removed":   os.Remove,
+		} {
+			t.Run(name+"/"+step, func(t *testing.T) {
+				e := newCurlApprovalEnv(t)
+				e.device(t)
+				path := filepath.Join(e.root, "raw-name.bin")
+				curlPut(t, path, "--raw-marker--")
+				body := "unset"
+				e.rec.setReply(func(r *http.Request) (*http.Response, error) {
+					if (r.Body == http.NoBody) != (tc.want == "") {
+						t.Errorf("body is %T", r.Body)
+					}
+					raw, err := io.ReadAll(r.Body)
+					body = string(raw)
+					return curlTestResponse(http.StatusOK, "{}"), err
+				})
+				x, _ := e.approve(t, CurlRequest{URL: "https://api.example.com/v1/x", Method: http.MethodPut,
+					Files: []CurlFile{{Path: "raw-name.bin", As: "raw", Offset: tc.offset, Length: tc.length}}})
+				if err := change(path); err != nil {
+					t.Fatal(err)
+				}
+				out, audit, err := x.Run(context.Background())
+				if err != nil || e.rec.count() != 1 || body != tc.want || audit.ReqBytes != int64(len(tc.want)) || e.rec.last().ContentLength != audit.ReqBytes {
+					t.Fatalf("sent %q (%d requests, %d bytes), %v", body, e.rec.count(), audit.ReqBytes, err)
+				}
+				for _, text := range curlManagedTexts(out, audit, err) {
+					if strings.Contains(text, "raw-") {
+						t.Fatalf("the result carries file content or its name: %q", text)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A raw request that could not be sent is never asked for.
+func TestCurlApprovalRawRefusals(t *testing.T) {
+	e := newCurlApprovalEnv(t)
+	e.device(t)
+	e.slot(wshttpauth.Slot{ID: "slt_ctype", Name: "ctype", TargetURL: "https://h.example/", Method: wshttpauth.Header, Field: "Content-Type"}, curlManagedValue(httpAuthSecret(t, "")))
+	curlPut(t, filepath.Join(e.root, "input.bin"), "0123456789")
+	curlPut(t, filepath.Join(e.root, "http-auth.json"), "{}")
+	curlSparse(t, filepath.Join(e.root, "large.bin"), curlFileCap+1, nil)
+	const url = "https://api.example.com/v1/x"
+	whole := []CurlFile{{Path: "input.bin", As: "raw"}}
+	for name, req := range map[string]CurlRequest{
+		"negative offset":    {URL: url, Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: curlInt64(-1)}}},
+		"offset past end":    {URL: url, Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: curlInt64(11)}}},
+		"length past end":    {URL: url, Files: []CurlFile{{Path: "input.bin", As: "raw", Offset: curlInt64(1), Length: curlInt64(10)}}},
+		"over the cap":       {URL: url, Files: []CurlFile{{Path: "large.bin", As: "raw"}}},
+		"beside a body":      {URL: url, Body: "", Files: whole},
+		"range elsewhere":    {URL: url, Files: []CurlFile{{Path: "input.bin", As: "multipart", Field: "f", Offset: curlInt64(0)}}},
+		"protected":          {URL: url, Files: []CurlFile{{Path: "http-auth.json", As: "raw", Length: curlInt64(0)}}},
+		"generated type":     {URL: "https://h.example/x", Files: whole},
+		"generated, by mime": {URL: "https://h.example/x", Files: []CurlFile{{Path: "input.bin", As: "raw", MIME: "video/mp4", Length: curlInt64(0)}}},
+	} {
+		req.Method = http.MethodPut
+		x := e.prepare(t, req)
+		if res, err := x.Preflight(context.Background()); err == nil || res.PendingID != "" || res.Granted != nil {
+			t.Fatalf("%s: preflight = %+v, %v", name, res, err)
+		}
+		e.requireUnsent(t, x)
+	}
+	// A caller value at the slot's injection point is refused before that.
+	for target, header := range map[string]string{url: "authorization", "https://h.example/x": "content-type"} {
+		if _, err := e.d.PrepareCurl(e.session, CurlRequest{URL: target, Method: http.MethodPut, Files: whole, Headers: map[string]string{header: "video/mp4"}}); err == nil {
+			t.Fatalf("prepared a caller %s header at the injection point", header)
+		}
+	}
+	if e.broker.asked() != 0 {
+		t.Fatal("asked for an unsendable request")
+	}
+}

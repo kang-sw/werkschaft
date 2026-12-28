@@ -211,6 +211,24 @@ func (s *Server) curlAuditHarness() string {
 	return "mcp"
 }
 
+// curlRawHasTokenKey reports a raw files entry that carries a field or
+// placeholder key, whatever its value.
+func curlRawHasTokenKey(args map[string]any) bool {
+	files, _ := args["files"].([]any)
+	for _, item := range files {
+		file, _ := item.(map[string]any)
+		if file["as"] != "raw" {
+			continue
+		}
+		_, field := file["field"]
+		_, placeholder := file["placeholder"]
+		if field || placeholder {
+			return true
+		}
+	}
+	return false
+}
+
 // curlCallInput is the request with the two options that steer only the wait.
 type curlCallInput struct {
 	wsdashboard.CurlRequest
@@ -239,6 +257,11 @@ func (s *Server) handleCurl(ctx context.Context, id json.RawMessage, args map[st
 	owner, why := s.curlCaller(curlTool, args)
 	if why != "" {
 		return refuse(why)
+	}
+	// Checked on the raw arguments: a decoded string cannot tell an empty
+	// field or placeholder from an omitted one.
+	if curlRawHasTokenKey(args) {
+		return refuse("curl: a raw file takes no field or placeholder")
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
