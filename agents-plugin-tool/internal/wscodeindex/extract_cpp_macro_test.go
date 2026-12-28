@@ -1,6 +1,11 @@
 package wscodeindex
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/odvcencio/gotreesitter"
+)
 
 // TestExtractCppClassMacroCalls pins which type-less class-body declarations
 // are definitions. Each fixture is one file, since an error in one class can
@@ -157,9 +162,9 @@ func TestExtractCppRecoveryMacroBoundary(t *testing.T) {
 		want      []string
 	}{
 		{"interface macro", `DECLARE_INTERFACE_(IFoo, IUnknown) {
-  int reserved;
+  STDMETHOD(Step)(THIS) PURE;
 };
-`, []string{"fn t1 1-3 DECLARE_INTERFACE_ | DECLARE_INTERFACE_(IFoo, IUnknown)"}},
+`, []string{"fn t2 1-3 DECLARE_INTERFACE_ | DECLARE_INTERFACE_(IFoo, IUnknown)"}},
 		{"test block", `TEST(Suite, Name) {
   run();
 }
@@ -205,5 +210,90 @@ func TestCppMacroCallNeedsCleanHeader(t *testing.T) {
 		if len(x.out) != tc.want {
 			t.Errorf("%s: %d rows, want %d:\n%s", tc.name, len(x.out), tc.want, symbolLines(x.out))
 		}
+	}
+}
+
+// TestCppHasStrayBrace pins which braces count as stray and where the search
+// stops. The trees are built by hand, since source text cannot choose how the
+// parser recovers.
+func TestCppHasStrayBrace(t *testing.T) {
+	language := fixtureLanguage(t, "cpp")
+	x := &extractor{lang: "cpp", language: language}
+	symbol := func(name string, named bool) gotreesitter.Symbol {
+		for i, n := range language.SymbolNames {
+			if n == name && language.SymbolMetadata[i].Named == named {
+				return gotreesitter.Symbol(i)
+			}
+		}
+		t.Fatalf("no symbol %q", name)
+		return 0
+	}
+	leaf := func(name string, named bool) *gotreesitter.Node {
+		return gotreesitter.NewLeafNode(symbol(name, named), named, 0, 1, gotreesitter.Point{}, gotreesitter.Point{Column: 1})
+	}
+	parent := func(sym gotreesitter.Symbol, children ...*gotreesitter.Node) *gotreesitter.Node {
+		return gotreesitter.NewParentNode(sym, true, children, nil, 0)
+	}
+	errNode := func(children ...*gotreesitter.Node) *gotreesitter.Node {
+		return parent(gotreesitter.Symbol(65535), children...)
+	}
+	decl := func(children ...*gotreesitter.Node) *gotreesitter.Node {
+		return parent(symbol("declaration", true), children...)
+	}
+	open := func() *gotreesitter.Node { return leaf("{", false) }
+	shut := func() *gotreesitter.Node { return leaf("}", false) }
+	nested := func(depth int) *gotreesitter.Node {
+		n := shut()
+		for range depth {
+			n = errNode(n)
+		}
+		return n
+	}
+	after := func(siblings int) *gotreesitter.Node {
+		children := make([]*gotreesitter.Node, siblings, siblings+1)
+		for i := range children {
+			children[i] = leaf("identifier", true)
+		}
+		return errNode(append(children, shut())...)
+	}
+	body := func() *gotreesitter.Node {
+		return parent(symbol("compound_statement", true), shut(), errNode(shut()))
+	}
+	for _, tc := range []struct {
+		name string
+		node *gotreesitter.Node
+		want bool
+	}{
+		{"stray in ERROR", decl(errNode(leaf("identifier", true), shut())), true},
+		{"stray in nested ERROR", decl(nested(2)), true},
+		{"direct stray beside an ERROR", decl(errNode(leaf("identifier", true)), shut()), true},
+		{"pair inside one ERROR", decl(errNode(open(), shut())), false},
+		{"pair across ERRORs", decl(errNode(open()), errNode(shut())), false},
+		{"pair from declaration to ERROR", decl(open(), errNode(shut())), false},
+		{"braces inside a body", decl(body(), errNode(leaf("identifier", true))), false},
+		{"clean declaration", decl(shut()), false},
+		{"at the depth bound", decl(nested(cppMaxRecoveryDepth)), true},
+		{"past the depth bound", decl(nested(cppMaxRecoveryDepth + 1)), false},
+		// The ERROR itself takes one unit of the node budget.
+		{"at the node bound", decl(after(cppMaxRecoveryNodes - 2)), true},
+		{"past the node bound", decl(after(cppMaxRecoveryNodes - 1)), false},
+	} {
+		if got := x.cppHasStrayBrace(tc.node); got != tc.want {
+			t.Errorf("%s: %v, want %v: %s", tc.name, got, tc.want, tc.node.SExpr(language))
+		}
+	}
+}
+
+// TestCppRecoveryMacroBoundarySignatureSearch pins why the interface macro row
+// is kept: a signature search for the interface name finds it.
+func TestCppRecoveryMacroBoundarySignatureSearch(t *testing.T) {
+	syms, _ := extractFixture(t, "cpp", "DECLARE_INTERFACE_(IFoo, IUnknown) {\n  STDMETHOD(Step)(THIS) PURE;\n};\n")
+	db := openTestStore(t)
+	wt := seedWorktree(t, db, "/w/a")
+	seedBlob(t, db, "o1", "cpp", syms...)
+	mapPath(t, db, wt, "i.h", "o1", "cpp", false)
+	res := mustSearch(t, db, "/w/a", Query{Pattern: "IFoo", MatchIn: matchInSignature})
+	if got := strings.Join(rowKeys(res.Rows), ", "); got != "i.h:1:DECLARE_INTERFACE_:2" {
+		t.Errorf("rows %q", got)
 	}
 }
