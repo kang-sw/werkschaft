@@ -149,3 +149,39 @@ A codebase audit following a downstream workflow dogfood report (`youtube-batch-
 - Fresh-reader & shipped-surface-boundary audit confirms zero `devenv`-only strings, zero ticket stems, and zero unshipped-feature claims in `agents-plugin-wsflow/rsrc/` and `internal/mcp/toolsot/`.
 - Compare the guide and `ws/curl` detail against (10257). Check direct lead access, a child requesting a shared slot or a slot granted to its lead, and refusal for a parentless session without managed access. Check that the guide describes lead-first routing and user fallback, and ties the single identical retry to the 90 seconds after approval. See `agents-plugin-tool/internal/wsdashboard/curl_approval_test.go#L216-L288` and `agents-plugin-tool/internal/wsagent/curl_access.go#L141-L155`.
 - Every updated `release-compatibility.md` row has its `v0.57.0`/`v0.57.1` ancestry check confirmed and recorded in `### Result`.
+
+### Result (3a12c586bd) - 2026-12-28
+
+- Updated the release baseline in `f1a6956528` and applied the corrected approval rules from `bdca9dad39` in `3a12c586bd`. No runtime gate, wire schema or ledger row was added or changed by the guide update.
+- The guide distinguishes a live refusal from discovery and version limits, explains jobs and file permissions, and separates policy-valid non-interactive proposals from Settings sign-in. Compared the guide and tool details with `wsagent/curl_access.go`, `wsagent/curl_approval.go`, `wsagent/request_approval.go` and `wsdashboard/curl_approval_test.go`. Children need one approval per stored-slot request, including shared slots and slots granted to the lead. Only eligible leads use slots directly. An ineligible parentless session has no approval route. The 90-second retry window starts on approval.
+- A fresh reader flagged unclear slot selection, decision delivery and expiry. The guide now describes the selector, lead decision and fallback, system notice and one identical retry. Audited shipped additions for repository-only identifiers, ticket stems and unsupported features. No stale `Curl access` wording remains in toolsot.
+
+#### Verification
+
+- `python3 scripts/generate-package-assets.py --regen-manifest` and `--check`, `go generate ./internal/mcp`, and both regeneration tests passed. Only the guide checksum, two `DocDescription` fields and their four JSON/text detail hashes changed in generated artifacts. `tools_golden.json` stayed byte-identical.
+- `python3 -m unittest discover agents-plugin-wsflow/tests` passed (280 passed, five platform or opt-in skips). `go test -count=1` passed for `wsrsrc` and `wsdoc` (475 top-level passes, two opt-in manifest writers and one unavailable Git fallback skipped). The focused MCP guide, catalog, schema-size, discovery, HTTP auth, playbook, description, manifest and doc checks passed (233 top-level passes plus both initially skipped TypeScript syntax tests rerun successfully with the frontend's `tsc` 7.0.2 on PATH). Both dashboard approval fixtures passed. `go vet ./internal/mcp` passed for Darwin, Linux and Windows. Zero warnings.
+- Ten focused auth, grant, OAuth and proposal tests passed across `wshttpauth`, `wsdashboard` and `wsagent`. `git diff --check` passed.
+
+#### Ancestry audit
+
+For each of the 62 rows marked at `709a45003c`, I ran `git merge-base --is-ancestor <commit> <tag>` separately against `v0.56.2`, `v0.57.0` (`a485216eb4`) and `v0.57.1` (`60208b08d9`, also `main`). Exit codes follow that order. Zero means the tag contains the commit. Row numbers refer to this branch.
+
+| First stable release | Exit codes | Row and introducing or integration commit |
+|---|---|---|
+| `v0.57.0` | 1 / 0 / 0 | 78 `4f97759405` · 79 `396a2dda23` · 83 `b34c1a7228` · 84 `9dbeeef8d5` · 85 `35a05f121c` |
+| `v0.57.0` | 1 / 0 / 0 | 86 `8f00d8b6f8` · 87 `83c4c62be9` · 88 `55076afdab` · 90 `47e5bc15dc` · 91 `c5b587b31c` |
+| `v0.57.0` | 1 / 0 / 0 | 92 `fd3f6f1d2e` · 93 `cf68f76cd1` · 94 `beca8f6f44` · 95 `5069b38c33` · 96 `effeaff5ee` |
+| `v0.57.0` | 1 / 0 / 0 | 97 `33335152c0` · 98 `2caed42b85` · 99 `0e5ff0bd27` · 100 `f4736fc204` · 101 `9900085dc1` |
+| `v0.57.0` | 1 / 0 / 0 | 102 `ec84e0e22c` · 103 `4b9a6e11d5` · 104 `4b9a6e11d5` · 105 `3a4dc37eb5` · 106 `bd8fd2dc3e` |
+| `v0.57.0` | 1 / 0 / 0 | 107 `fd64373af9` · 108 `185fc0a0d7` · 109 `83aad103bf` · 110 `d449254716` · 111 `e2ba257c88` |
+| `v0.57.0` | 1 / 0 / 0 | 112 `6509e5ef96` · 113 `640eb68441` · 114 `d4169fc8cf` · 115 `04ae986217` · 116 `9d8bfef6bb` |
+| `v0.57.0` | 1 / 0 / 0 | 117 `62d4a8c8e6` · 118 `e7ff68fdfb` · 119 `f5ade41063` · 120 `c52cfad9ed` · 121 `a00828d2eb` |
+| `v0.57.0` | 1 / 0 / 0 | 122 `2ce918fba4` · 123 `d8d0d544cc` · 125 `7b245edb6e` · 126 `78d3b5e328` · 129 `3301b447c9` |
+| `v0.57.1` | 1 / 1 / 0 | 127 `82b378187b` · 128 `58844b7380` · 130 `bcb5e5b27a` · 131 `8e37909779` · 132 `8087396f1f` |
+| `v0.57.1` | 1 / 1 / 0 | 133 `d842abdb2a` · 134 `43f19cea41` · 135 `44dcd09633` · 136 `a538df1c17` · 137 `39b5762558` |
+| `v0.57.1` | 1 / 1 / 0 | 138 `460a7bc3ff` · 139 `8a72dbbf32`, `89a54d5309`, `dd2c053a21` |
+| Unreleased | 1 / 1 / 1 | 140 `85ceffd113` · 141 `cd7fbdac12` · 142 `216b9a0890`, `6bc6d8a66c` · 143 `1d1d0b5be4`, `c43dbe0619`, `d90de96cce` · 144 `f4b7049b17` |
+
+- Removed 45 marks for `v0.57.0` and 12 for `v0.57.1`. Only Rows 140–144 retain the mark. All 93 row IDs remain in order and the archive cutoff stays at `v0.56.2`.
+- Matched release commits to their counterparts on `develop` by comparing `git diff <commit>^ <commit> -- agents-plugin-tool | git patch-id --stable`. For Rows 126 and 129, `8f3a97e42d` and `3cabc0e14f` returned 1 / 1 / 0 but the matching patches above shipped in `v0.57.0`. That tag's Row 127 describes today's Row 129. Today's Row 127 covers remote computer use. Rows 79 and 99 already existed in `v0.57.0` and gained supersession notes in `v0.57.1`.
+- For Row 139, `d86fe92d44`, `277a8fde19` and `19e0739ea5` on `develop` each returned 1 / 1 / 1. The matching release patches above shipped linked slots in `v0.57.1`. The subsequent list card (`c9bbb0d5d0`, 1 / 1 / 1) remains on `develop`.
