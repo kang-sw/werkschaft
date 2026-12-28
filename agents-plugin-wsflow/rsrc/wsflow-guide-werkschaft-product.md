@@ -27,9 +27,9 @@ Rig Studio, read `infra.read(name: "wsflow-guide-companion-and-vrm")`.
 | `/pwa/` | Mobile / LAN web app shell | Companion and Remote Chat entry point |
 | Task Manager modal | Live host CPU/memory and local process list | Read-only local-only snapshot via `GET /api/tasks/snapshot` |
 
-- **UI navigation tool (`daemon.ui`):** supports `navigate`, `focus_session`,
-  `open_settings`, `select_panel`, `click_ref`, and `fill_ref` (inspect live
-  tabs and refs first via `daemon.tabs` and `daemon.dom`).
+- **UI navigation (`daemon.ui`):** inspect live tabs and refs via
+  `daemon.tabs` and `daemon.dom` first; check `doc` for `daemon.ui` actions
+  and arguments.
 - **`open_settings` sections:** accepts every Effective UI Destination ID in
   the Settings table below, plus legacy alias `profiles` (redirects to
   `execution`).
@@ -96,19 +96,19 @@ picker):
     explicit `call_user` alerts (including while hidden in the tray). Signed
     installations offer stable/canary app update controls in `Settings > About`.
 - **Remote / LAN Access and Remote Chat:**
-  - Loopback-only by default (`dashboard.port`, default `29417`;
-    `dashboard.lan_enabled`, default `false`, global-only). Enabling
-    `dashboard.lan_enabled` exposes the dashboard on LAN interfaces behind a
-    persistent access token shown only on the local index page; toggling takes
-    effect at the next session start via graceful daemon replacement.
+  - Controlled by `dashboard.port` and global-only `dashboard.lan_enabled`
+    (inspect current values and defaults with `config.get` / `config.list`).
+    When `dashboard.lan_enabled` is off, the dashboard is loopback-only;
+    enabling it exposes the dashboard on LAN interfaces behind a persistent
+    access token shown only on the local index page. Toggling takes effect at
+    the next session start via graceful daemon replacement.
   - Remote Chat (`/api/remote/*`) pairs mobile/PWA viewers to eligible hosted
     sessions through the daemon's remote bridge. Host-sensitive surfaces
     (Task Manager, Extensions, HTTP Auth, clipboard, and dev routes) remain
     restricted to loopback viewers.
 - **Task Manager and Exec Locks:**
   - Read-only local process and host telemetry modal backed by
-    `GET /api/tasks/snapshot` (optional query flags `processes=0|1`,
-    `history=0|1`), alongside live lock-pool state and daemon metrics
+    `GET /api/tasks/snapshot`, alongside live lock-pool state and daemon metrics
     (`/api/locks`, `/api/locks/metrics`, `/api/self/metrics`).
 - **Extensions:**
   - Configured in `Settings > Extensions` (`extensions`, global-only) using

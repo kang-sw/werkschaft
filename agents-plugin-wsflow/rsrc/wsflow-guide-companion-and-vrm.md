@@ -37,12 +37,13 @@ aliases of `dashboard.companion_level`.
   `companion.motion`, `companion.speak`) are intentionally unavailable to the
   Brain; leave avatar expressions and motion to the stage.
 - **Stage Rules and Puppeteer (`dashboard.companion_director`, `dashboard.companion_body_tier`):**
-  - `rules` (default): built-in stage rules drive expressions, gestures, phone
-    posture, and reactions with zero extra model calls.
+  - `rules`: built-in stage rules drive expressions, gestures, phone posture,
+    and reactions with zero extra model calls.
   - `agent`: adds a lightweight Puppeteer for visual overrides and stage
     dialogue alongside the rules, rate-limited by
     `dashboard.companion_agent_cooldown_seconds` and
     `dashboard.companion_agent_hourly_cap`.
+  - Check current mode, limits, and defaults with `config.get` / `config.list`.
 
 ## Step-by-Step: Replacing or Adding a VRM Avatar Model
 
@@ -165,11 +166,12 @@ Studio is available for installed VRM packs (not builtin/non-VRM entries).
 Managed in **Settings > Companion > Soul & Memory** (`companion_soul`, Global
 scope):
 
-- **Soul identity (`dashboard.companion_soul`):** defaults to `default`,
-  auto-seeded from the active pack's starter persona on first use without
-  overwriting an existing Soul.
+- **Soul identity (`dashboard.companion_soul`):** auto-seeded from the active
+  pack's starter persona on first use without overwriting an existing Soul.
 - **Tabs:** **Soul** (`persona.md` with embedded official presets and an
   8,192-byte launch-prompt budget meter, `profile.md`, recent shards),
   **Approvals** (held memory writes awaiting confirmation), **Episodes**
-  (machine-local project summaries), and **Sync & Backup** (`dashboard.companion_soul_dir`,
-  default `~/.ws/companion-soul`, plus ZIP export and import).
+  (machine-local project summaries), and **Sync & Backup**
+  (`dashboard.companion_soul_dir`, plus ZIP export and import).
+- Check current Soul ID, directory path, and defaults with `config.get` /
+  `config.list`.
