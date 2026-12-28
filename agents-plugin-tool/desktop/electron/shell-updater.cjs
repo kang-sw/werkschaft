@@ -244,6 +244,8 @@ class ShellUpdater extends EventEmitter {
     this.exiting = exiting;
     this.portableIo = portableIo;
     this.incidents = new Map(); // attempt nonce -> incident no dashboard has shown yet
+    this.portableFailure = null; // latest post-drain failure, retained across documents until a user retries
+    this.portableFailureSerial = 0;
     this.bundleType = bundleType === undefined ? install.detectBundleType({ platform, execPath, resourcesDir, env, fs }) : bundleType;
     this.platform = platformFor(this.bundleType, platform, arch);
     // updates.rs: an empty updater pubkey means no updater at all.
@@ -298,10 +300,14 @@ class ShellUpdater extends EventEmitter {
 
   // The held incidents as the page bridge's own apply-error status.
   notices() {
-    return [...this.incidents].map(([id, incident]) => ({ id, status: {
+    const notices = [...this.incidents].map(([id, incident]) => ({ id, status: {
       ...failure('apply-error', incident.incoming, this.incidentMessage(incident)), phase: this.phase() } }));
+    if (this.portableFailure) notices.push(this.portableFailure);
+    return notices;
   }
 
+  // A retiring document may acknowledge just before reconnection replaces it.
+  // Session failures survive that acknowledgement; durable incidents keep their own lifecycle.
   acknowledgeNotice(id) { return this.incidents.delete(id); }
 
   incidentMessage({ reason, outgoing, incoming, work }) {
@@ -390,6 +396,7 @@ class ShellUpdater extends EventEmitter {
     const waiting = state.selected && (state.selected.ready || state.selected.offer.action !== ACTIONS.STABLE);
     if (state.busy || (!manual && waiting) ||
         (state.lastCheck !== null && this.now() - state.lastCheck < MIN_CHECK_INTERVAL_MS)) return false;
+    if (manual) this.portableFailure = null;
     state.lastCheck = this.now();
     state.busy = true;
     return true;
@@ -471,6 +478,7 @@ class ShellUpdater extends EventEmitter {
           state.skipped !== selected.offer.version
           : false;
     if (!valid) return null;
+    this.portableFailure = null;
     state.busy = true;
     return selected.offer;
   }
@@ -613,7 +621,7 @@ class ShellUpdater extends EventEmitter {
     const owns = !this.closing;
     if (owns) this.closing = true;
     let message;
-    let drafted = false, cancelled = false;
+    let drafted = false, cancelled = false, drainAttempted = false;
     if (!owns) {
       message = this.t('updater.install.windowClosing');
     } else {
@@ -622,7 +630,7 @@ class ShellUpdater extends EventEmitter {
         message = this.t('updater.install.draftSaveFailed');
       } else {
         this.installing = true;
-        let drainAttempted = false, applied = false;
+        let applied = false;
         try {
           await this.waitForConnection();
           const bytes = await this.stagedBytes(offer);
@@ -676,7 +684,11 @@ class ShellUpdater extends EventEmitter {
     }
     this.state.busy = false;
     if (cancelled) return null;
-    this.publish(failure('apply-error', offer.version, message));
+    const status = this.publish(failure('apply-error', offer.version, message));
+    if (this.bundleType === 'portable' && drainAttempted) {
+      this.portableFailure = { id: `portable-session:${++this.portableFailureSerial}`, status };
+      this.emit('notice');
+    }
     return message;
   }
 

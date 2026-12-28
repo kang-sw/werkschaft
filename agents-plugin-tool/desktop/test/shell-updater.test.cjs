@@ -894,3 +894,59 @@ test('restart aborts the install on a refused or stalled drain, and proceeds whe
     }
   }
 });
+
+
+test('portable post-drain failures survive stale acknowledgements and reconnect until retry', async t => {
+  const { installNativeBridges } = require('../electron/native-bridges.cjs');
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  const { FakeIpcMain, FakeWebContents, FakeWindow, senderEvent } = require('./e1-fakes.cjs');
+  for (const locale of ['en', 'ko']) {
+    let retry = false, retryNotices;
+    const a = await portableApp(t, { extra: { locale,
+      draftReady: async () => {
+        if (retry) retryNotices = a.up.notices();
+        return !retry;
+      },
+    }, helper: context => {
+      readyHelper({ holders: [{ pid: 828, name: 'pi' }] })(context);
+      context.p.live.delete(HELPER);
+    } });
+    const origin = 'http://127.0.0.1:39417';
+    const contents = new FakeWebContents(origin + '/');
+    const ipcMain = new FakeIpcMain(), event = senderEvent(contents);
+    const bridges = installNativeBridges({ ipcMain, updater: a.up,
+      getMainWindow: () => new FakeWindow(contents),
+      isDashboardSender: incoming => incoming.sender === contents,
+      runtime: { pinned: () => ({ url: origin + '/', origin }) },
+    });
+    t.after(() => bridges.dispose());
+    if (locale === 'en') ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    const message = await a.up.command('restart');
+    assert.equal(message, translate(locale, 'updater.portable.blocked', { name: 'pi', pid: 828 }));
+    const held = a.up.notices();
+    assert.equal(held.length, 1);
+    assert.equal(held[0].status.message, message);
+    assert.equal(held[0].status.downloadPage, a.h.record.statuses.at(-1).downloadPage);
+    assert.ok(held[0].status.downloadPage.includes('1.3.0'));
+    if (locale === 'ko') {
+      assert.deepEqual(contents.sentOn(DASHBOARD.UPDATE_NOTICE), [], 'failure waits for a late subscriber');
+      ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    }
+    assert.deepEqual(contents.sentOn(DASHBOARD.UPDATE_NOTICE), held, 'subscribed document receives the failure');
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, event, held[0].id);
+    assert.deepEqual(a.up.notices(), held, 'old document cannot consume the session failure');
+    contents.emit('did-navigate', {}, origin + '/', 200);
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_ACK, event, held[0].id);
+    assert.equal(contents.sentOn(DASHBOARD.UPDATE_NOTICE).length, 1);
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    assert.deepEqual(contents.sentOn(DASHBOARD.UPDATE_NOTICE), [...held, ...held], 'replacement subscription replays it');
+    retry = true;
+    await a.up.command('restart');
+    assert.deepEqual(retryNotices, [], 'retry clears before async work');
+    assert.deepEqual(a.up.notices(), [], 'pre-drain retry failure does not resurrect old post-drain failure');
+    contents.emit('did-navigate', {}, origin + '/', 200);
+    ipcMain.deliver(DASHBOARD.UPDATE_NOTICE_READY, event);
+    assert.equal(contents.sentOn(DASHBOARD.UPDATE_NOTICE).length, 2, 'no replay after retry');
+    a.assertOpen();
+  }
+});
