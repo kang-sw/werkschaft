@@ -735,9 +735,6 @@
     "261228-chore-browser-ci-first-release-overlap-measurement": {
       "registered_at": "2026-12-28T01:10:33Z"
     },
-    "261228-chore-scenery-remove-unused-earth-code": {
-      "registered_at": "2026-12-28T12:33:14Z"
-    },
     "261228-chore-ws-curl-http-auth-guide-and-compat-baseline": {
       "registered_at": "2026-12-28T12:59:05Z",
       "lease": {
@@ -777,7 +774,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-28T13:45:20Z"
+        "touched_at": "2026-12-28T13:46:55Z",
+        "impl": {
+          "branch": "impl/develop/sushi-dress-womb"
+        }
       }
     },
     "261228-feat-site-tour-player-autohide-and-11-locale-cc": {
