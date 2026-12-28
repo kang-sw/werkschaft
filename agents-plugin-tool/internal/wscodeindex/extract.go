@@ -174,7 +174,10 @@ type scope struct {
 	// guarded is inside a root-level C/C++ header-guard ERROR whose error
 	// alone does not demote its clean definitions.
 	guarded bool
-	depth   int
+	// cleanClass is directly inside a C++ class body whose header parsed
+	// without an error, so the owner's name can be trusted.
+	cleanClass bool
+	depth      int
 }
 
 func (s scope) child() scope {
@@ -183,7 +186,7 @@ func (s scope) child() scope {
 }
 
 func (s scope) member(owner string, class bool) scope {
-	s.owner, s.class = owner, class
+	s.owner, s.class, s.cleanClass = owner, class, false
 	s.depth++
 	return s
 }
