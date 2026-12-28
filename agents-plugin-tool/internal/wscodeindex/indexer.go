@@ -39,28 +39,30 @@ const (
 // worktree_files primary key, with its blob's parse outcome from the blobs
 // primary key.
 const readMappingSQL = `SELECT wf.blob_oid, wf.parser_version, wf.dirty,
-  COALESCE(b.has_error, 0), COALESCE(b.tier1, 0), COALESCE(b.tier2, 0)
+  COALESCE(b.has_error, 0), COALESCE(b.tier1, 0), COALESCE(b.tier2, 0), COALESCE(b.truncated, 0)
 FROM worktree_files wf LEFT JOIN blobs b ON b.blob_oid = wf.blob_oid AND b.parser_version = wf.parser_version
 WHERE wf.worktree_id = ? AND wf.path = ?`
 
-// blobOutcomeSQL reads one blob's parse outcome; no row means the blob is
+// blobOutcomeSQL reads one blob's outcome; no row means the blob is
 // not stored. Args: blob_oid, parser_version.
-const blobOutcomeSQL = `SELECT has_error, tier1, tier2 FROM blobs WHERE blob_oid = ? AND parser_version = ?`
+const blobOutcomeSQL = `SELECT has_error, tier1, tier2, truncated FROM blobs WHERE blob_oid = ? AND parser_version = ?`
 
-// blobErrorsFromSQL selects one worktree's mapped files whose blob had a
-// parse error. CROSS JOIN pins the worktree's mapping as the outer loop.
-// Args: worktree_id.
-const blobErrorsFromSQL = `
+// mappedBlobsFromSQL selects one worktree's mapped files with their blobs.
+// CROSS JOIN pins the worktree's mapping as the outer loop. Args: worktree_id.
+const mappedBlobsFromSQL = `
 FROM worktree_files wf CROSS JOIN blobs b ON b.blob_oid = wf.blob_oid AND b.parser_version = wf.parser_version
-WHERE wf.worktree_id = ? AND b.has_error = 1`
+WHERE wf.worktree_id = ?`
 
-// listBlobErrorsSQL lists those files: the path of one without any symbol,
-// NULL for one that kept some.
-const listBlobErrorsSQL = `SELECT CASE WHEN b.tier1 = 0 AND b.tier2 = 0 THEN wf.path END` + blobErrorsFromSQL
+// listBlobIssuesSQL lists the files whose blob had a parse error or was
+// truncated, each with its blob's outcome.
+const listBlobIssuesSQL = `SELECT wf.path, b.has_error, b.tier1, b.tier2, b.truncated` + mappedBlobsFromSQL +
+	` AND (b.has_error = 1 OR b.truncated = 1)`
 
-// countBlobErrorsSQL counts the same files, those without any symbol first.
+// countBlobErrorsSQL counts the files whose blob had a parse error, those
+// without any symbol first.
 // Tests check a refresh's counts against it.
-const countBlobErrorsSQL = `SELECT COALESCE(SUM(b.tier1 = 0 AND b.tier2 = 0), 0), COALESCE(SUM(b.tier1 > 0 OR b.tier2 > 0), 0)` + blobErrorsFromSQL
+const countBlobErrorsSQL = `SELECT COALESCE(SUM(b.tier1 = 0 AND b.tier2 = 0), 0), COALESCE(SUM(b.tier1 > 0 OR b.tier2 > 0), 0)` +
+	mappedBlobsFromSQL + ` AND b.has_error = 1`
 
 // blobErrState classifies a stored blob's parse outcome, a property of its
 // bytes and parser version.
@@ -82,12 +84,32 @@ func blobErrStateOf(hasError bool, tier1, tier2 int) blobErrState {
 	return blobErrRecoverable
 }
 
+// blobOutcome is what a stored blob says about its extraction. truncated
+// means that an extraction bound left definitions out. It is independent of
+// err: a truncated blob may have parsed cleanly, or have no symbols.
+type blobOutcome struct {
+	err       blobErrState
+	truncated bool
+}
+
+// scanBlobOutcome scans dest, then has_error, tier1, tier2, and truncated.
+func scanBlobOutcome(scan func(...any) error, dest ...any) (blobOutcome, error) {
+	var (
+		hasError, truncated bool
+		tier1, tier2        int
+	)
+	if err := scan(append(dest, &hasError, &tier1, &tier2, &truncated)...); err != nil {
+		return blobOutcome{}, err
+	}
+	return blobOutcome{err: blobErrStateOf(hasError, tier1, tier2), truncated: truncated}, nil
+}
+
 type mapping struct {
 	oid, version string
 	dirty        bool
-	// errState is the mapped blob's outcome. Only readMapping sets it; a
+	// outcome is the mapped blob's outcome. Only readMapping sets it; a
 	// full refresh counts outcomes in SQL instead.
-	errState blobErrState
+	outcome blobOutcome
 }
 
 // maps reports whether m already maps its path to this blob and dirtiness.
@@ -118,16 +140,17 @@ type parseResult struct {
 	failed    bool
 	symbols   []Symbol
 	hasError  bool
+	truncated bool
 	paths     []pathRef
-	errState  blobErrState // of an already stored blob
+	outcome   blobOutcome // of an already stored blob
 }
 
-// finalMap is a mapping finish writes. errState is the stored blob's
-// outcome, unless this refresh parsed the blob itself (see batchErr).
+// finalMap is a mapping finish writes. outcome is the stored blob's,
+// unless this refresh parsed the blob itself (see batchOutcome).
 type finalMap struct {
-	key      blobKey
-	path     pathRef
-	errState blobErrState
+	key     blobKey
+	path    pathRef
+	outcome blobOutcome
 }
 
 // refresher is the state of one refresh call. It is discarded afterwards,
@@ -187,14 +210,15 @@ type refresher struct {
 	// worktree by its blob's outcome, whichever refresh parsed it (see
 	// snapshot). A full refresh counts them in SQL; an incremental one adds
 	// the revisited paths' difference to the previous counts, from
-	// finalErrState (the outcome of each revisited path that ends up mapped)
-	// and batchErr (the stored outcome of each blob it parsed). Only the
+	// finalOutcome (the outcome of each revisited path that ends up mapped)
+	// and batchOutcome (the stored outcome of each blob it parsed). Only the
 	// writer goroutine touches the maps. failed holds the paths parseFailed
-	// counts, kept the same two ways.
+	// counts, and truncatedPaths those whose blob is truncated (unlike
+	// truncated, the bound on listed files), both kept the same two ways.
 	parseFailed, recoverableErrors int
-	failed                         failedPaths
-	finalErrState                  map[string]blobErrState
-	batchErr                       map[blobKey]blobErrState
+	failed, truncatedPaths         failedPaths
+	finalOutcome                   map[string]blobOutcome
+	batchOutcome                   map[blobKey]blobOutcome
 
 	phases refreshPhases
 
@@ -294,32 +318,36 @@ func (r *refresher) runFull(changes map[string]overlayAction, prevOverlay map[st
 	if err := r.apply(clean, changes, prevOverlay); err != nil {
 		return err
 	}
-	return r.recountErrors()
+	return r.recountOutcomes()
 }
 
-// recountErrors sets the worktree's parse-error counts and failed paths from
-// its whole mapping. Only this recovers a failed set that overflowed.
-func (r *refresher) recountErrors() error {
-	r.parseFailed, r.recoverableErrors, r.failed = 0, 0, failedPaths{}
-	rows, err := r.db.QueryContext(r.ctx, listBlobErrorsSQL, r.worktreeID)
+// recountOutcomes sets the worktree's parse-error counts and its failed and
+// truncated paths from its whole mapping. Only this recovers a set that
+// overflowed.
+func (r *refresher) recountOutcomes() error {
+	r.parseFailed, r.recoverableErrors = 0, 0
+	r.failed, r.truncatedPaths = failedPaths{}, failedPaths{}
+	rows, err := r.db.QueryContext(r.ctx, listBlobIssuesSQL, r.worktreeID)
 	if err != nil {
-		return fmt.Errorf("wscodeindex: count parse errors: %w", err)
+		return fmt.Errorf("wscodeindex: count blob outcomes: %w", err)
 	}
 	for rows.Next() {
-		var p sql.NullString
-		if err := rows.Scan(&p); err != nil {
+		var p string
+		o, err := scanBlobOutcome(rows.Scan, &p)
+		if err != nil {
 			rows.Close()
-			return fmt.Errorf("wscodeindex: count parse errors: %w", err)
+			return fmt.Errorf("wscodeindex: count blob outcomes: %w", err)
 		}
-		if !p.Valid {
-			r.recoverableErrors++
-			continue
+		r.countErrState(o.err, 1)
+		if o.err == blobErrNoSymbols {
+			r.failed.add(p)
 		}
-		r.parseFailed++
-		r.failed.add(p.String)
+		if o.truncated {
+			r.truncatedPaths.add(p)
+		}
 	}
 	if err := errors.Join(rows.Close(), rows.Err()); err != nil {
-		return fmt.Errorf("wscodeindex: count parse errors: %w", err)
+		return fmt.Errorf("wscodeindex: count blob outcomes: %w", err)
 	}
 	return nil
 }
@@ -384,28 +412,36 @@ func (r *refresher) runIncremental(changes map[string]overlayAction, previous *s
 	for name, n := range previous.pending {
 		r.pending[name] = n
 	}
-	r.finalErrState = map[string]blobErrState{}
-	r.batchErr = map[blobKey]blobErrState{}
+	r.finalOutcome = map[string]blobOutcome{}
+	r.batchOutcome = map[blobKey]blobOutcome{}
 	if err := r.apply(clean, changes, previous.overlay); err != nil {
 		return err
 	}
 	// Every path whose mapping may have changed was looked up into existing;
 	// all others, carried paths included, keep the outcome previous counted.
 	r.parseFailed, r.recoverableErrors = previous.parseFailed, previous.recoverableErrors
-	var repaired, failed []string
+	var repaired, failed, whole, truncated []string
 	for p, m := range r.existing {
-		r.countErrState(m.errState, -1)
-		if m.errState == blobErrNoSymbols && r.finalErrState[p] != blobErrNoSymbols {
+		final := r.finalOutcome[p] // zero when p is no longer mapped
+		r.countErrState(m.outcome.err, -1)
+		if m.outcome.err == blobErrNoSymbols && final.err != blobErrNoSymbols {
 			repaired = append(repaired, p)
 		}
+		if m.outcome.truncated && !final.truncated {
+			whole = append(whole, p)
+		}
 	}
-	for p, st := range r.finalErrState {
-		r.countErrState(st, 1)
-		if st == blobErrNoSymbols {
+	for p, o := range r.finalOutcome {
+		r.countErrState(o.err, 1)
+		if o.err == blobErrNoSymbols {
 			failed = append(failed, p)
+		}
+		if o.truncated {
+			truncated = append(truncated, p)
 		}
 	}
 	r.failed = previous.failed.update(repaired, failed)
+	r.truncatedPaths = previous.truncatedPaths.update(whole, truncated)
 	return nil
 }
 
@@ -419,30 +455,26 @@ func (r *refresher) countErrState(st blobErrState, n int) {
 }
 
 // markMapped records that p ends this refresh mapped to a blob with outcome
-// st. Only an incremental refresh keeps the outcome.
-func (r *refresher) markMapped(p string, st blobErrState) {
+// o. Only an incremental refresh keeps the outcome.
+func (r *refresher) markMapped(p string, o blobOutcome) {
 	r.mapped[p] = true
-	if r.finalErrState != nil {
-		r.finalErrState[p] = st
+	if r.finalOutcome != nil {
+		r.finalOutcome[p] = o
 	}
 }
 
 // readMapping reads one stored path with a statement prepared from
 // readMappingSQL.
 func readMapping(ctx context.Context, stmt *sql.Stmt, worktreeID int64, p string) (mapping, bool, error) {
-	var (
-		m            mapping
-		hasError     bool
-		tier1, tier2 int
-	)
-	err := stmt.QueryRowContext(ctx, worktreeID, p).Scan(&m.oid, &m.version, &m.dirty, &hasError, &tier1, &tier2)
+	var m mapping
+	outcome, err := scanBlobOutcome(stmt.QueryRowContext(ctx, worktreeID, p).Scan, &m.oid, &m.version, &m.dirty)
 	if errors.Is(err, sql.ErrNoRows) {
 		return mapping{}, false, nil
 	}
 	if err != nil {
 		return mapping{}, false, fmt.Errorf("wscodeindex: read mapping: %w", err)
 	}
-	m.errState = blobErrStateOf(hasError, tier1, tier2)
+	m.outcome = outcome
 	return m, true, nil
 }
 
@@ -462,18 +494,18 @@ func (r *refresher) apply(clean map[string]treeEntry, changes map[string]overlay
 		e := clean[p]
 		version := parserVersion(e.lang)
 		if old := r.existing[p]; old.maps(e.oid, version, false) {
-			r.markMapped(p, old.errState)
+			r.markMapped(p, old.outcome)
 			continue
 		}
 		key := blobKey{oid: e.oid, lang: e.lang}
 		if _, scheduled := missing[key]; !scheduled {
-			st, ok, err := r.blobExists(r.ctx, key)
+			o, ok, err := r.blobExists(r.ctx, key)
 			if err != nil {
 				return err
 			}
 			if ok {
-				r.markMapped(p, st)
-				r.finalMaps = append(r.finalMaps, finalMap{key: key, path: pathRef{path: p}, errState: st})
+				r.markMapped(p, o)
+				r.finalMaps = append(r.finalMaps, finalMap{key: key, path: pathRef{path: p}, outcome: o})
 				continue
 			}
 			order = append(order, key)
@@ -507,26 +539,22 @@ func (r *refresher) apply(clean map[string]treeEntry, changes map[string]overlay
 	return nil
 }
 
-// blobExists reports whether key's blob is stored, and its parse outcome.
-func (r *refresher) blobExists(ctx context.Context, key blobKey) (blobErrState, bool, error) {
+// blobExists reports whether key's blob is stored, and its outcome.
+func (r *refresher) blobExists(ctx context.Context, key blobKey) (blobOutcome, bool, error) {
 	return readBlobOutcome(ctx, r.exists, key)
 }
 
 // readBlobOutcome looks key's blob up with a statement prepared from
 // blobOutcomeSQL.
-func readBlobOutcome(ctx context.Context, stmt *sql.Stmt, key blobKey) (blobErrState, bool, error) {
-	var (
-		hasError     bool
-		tier1, tier2 int
-	)
-	err := stmt.QueryRowContext(ctx, key.oid, parserVersion(key.lang)).Scan(&hasError, &tier1, &tier2)
+func readBlobOutcome(ctx context.Context, stmt *sql.Stmt, key blobKey) (blobOutcome, bool, error) {
+	o, err := scanBlobOutcome(stmt.QueryRowContext(ctx, key.oid, parserVersion(key.lang)).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
-		return blobErrNone, false, nil
+		return blobOutcome{}, false, nil
 	}
 	if err != nil {
-		return blobErrNone, false, fmt.Errorf("wscodeindex: blob lookup: %w", err)
+		return blobOutcome{}, false, fmt.Errorf("wscodeindex: blob lookup: %w", err)
 	}
-	return blobErrStateOf(hasError, tier1, tier2), true, nil
+	return o, true, nil
 }
 
 // pipeline runs one serial producer (dirty reads, then git cat-file), a
@@ -573,12 +601,12 @@ func (r *refresher) pipeline(changes map[string]overlayAction, prevOverlay map[s
 		switch {
 		case res.unchanged:
 			for _, p := range res.paths {
-				r.markMapped(p.path, res.errState)
+				r.markMapped(p.path, res.outcome)
 			}
 		case !res.parsed:
 			for _, p := range res.paths {
-				r.markMapped(p.path, res.errState)
-				r.finalMaps = append(r.finalMaps, finalMap{key: res.key, path: p, errState: res.errState})
+				r.markMapped(p.path, res.outcome)
+				r.finalMaps = append(r.finalMaps, finalMap{key: res.key, path: p, outcome: res.outcome})
 			}
 		default:
 			batch = append(batch, res)
@@ -619,10 +647,10 @@ func (r *refresher) work(ctx context.Context, jobs <-chan parseJob, results chan
 		}
 		beforeParse(ctx, job.key.oid)
 		start := time.Now()
-		syms, hasError, err := extract(job.key.lang, job.lang, job.data)
+		syms, hasError, truncated, err := extract(job.key.lang, job.lang, job.data)
 		r.phases.observe(&r.phases.stats.Parse, start)
 		<-r.slots
-		res := parseResult{key: job.key, parsed: true, symbols: syms, hasError: hasError, paths: job.paths}
+		res := parseResult{key: job.key, parsed: true, symbols: syms, hasError: hasError, truncated: truncated, paths: job.paths}
 		if err != nil {
 			// The failure is a property of these bytes under this parser
 			// version; storing it keeps the blob from being parsed again.
@@ -754,16 +782,16 @@ func (r *refresher) readChanged(ctx context.Context, p string, action overlayAct
 	settle := func(oid string) (*parseResult, bool, error) {
 		key := blobKey{oid: oid, lang: lang}
 		if old := r.existing[p]; old.maps(oid, version, true) {
-			return &parseResult{key: key, unchanged: true, paths: ref, errState: old.errState}, true, nil
+			return &parseResult{key: key, unchanged: true, paths: ref, outcome: old.outcome}, true, nil
 		}
 		if scheduled[key] {
 			return &parseResult{key: key, paths: ref}, true, nil // mapped after its batch commits
 		}
-		st, ok, err := r.blobExists(ctx, key)
+		o, ok, err := r.blobExists(ctx, key)
 		if err != nil || !ok {
 			return nil, false, err
 		}
-		return &parseResult{key: key, paths: ref, errState: st}, true, nil
+		return &parseResult{key: key, paths: ref, outcome: o}, true, nil
 	}
 	if prev.mapped && prev.size == fi.Size() && prev.modNs == fi.ModTime().UnixNano() &&
 		prev.modNs < prev.hashedNs-int64(racyWindow) {
@@ -915,33 +943,33 @@ func (r *refresher) commitBatch(ctx context.Context, batch []parseResult) error 
 	}
 	defer mapStmt.Close()
 	var outcome *sql.Stmt
-	if r.batchErr != nil {
+	if r.batchOutcome != nil {
 		if outcome, err = tx.PrepareContext(ctx, blobOutcomeSQL); err != nil {
 			return fmt.Errorf("wscodeindex: write batch: %w", err)
 		}
 		defer outcome.Close()
 	}
 	for _, res := range batch {
-		if err := insertBlob(ctx, tx, res.key.oid, res.key.lang, res.symbols, res.hasError); err != nil {
+		if err := insertBlob(ctx, tx, res.key.oid, res.key.lang, res.symbols, res.hasError, res.truncated); err != nil {
 			return err
 		}
 		if res.failed {
 			r.parseFailures++
 		}
-		var st blobErrState
+		var o blobOutcome
 		if outcome != nil {
 			// Read the row back: another process may have stored the blob
 			// first, and insertBlob keeps its row.
-			if st, _, err = readBlobOutcome(ctx, outcome, res.key); err != nil {
+			if o, _, err = readBlobOutcome(ctx, outcome, res.key); err != nil {
 				return err
 			}
-			r.batchErr[res.key] = st
+			r.batchOutcome[res.key] = o
 		}
 		for _, p := range res.paths {
 			if _, err := mapStmt.ExecContext(ctx, r.worktreeID, p.path, res.key.oid, parserVersion(res.key.lang), boolInt(p.dirty)); err != nil {
 				return fmt.Errorf("wscodeindex: map %s: %w", p.path, err)
 			}
-			r.markMapped(p.path, st)
+			r.markMapped(p.path, o)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -989,8 +1017,8 @@ func (r *refresher) finish() error {
 	}
 	defer mapStmt.Close()
 	for _, m := range r.finalMaps {
-		if st, ok := r.batchErr[m.key]; ok {
-			r.markMapped(m.path.path, st)
+		if o, ok := r.batchOutcome[m.key]; ok {
+			r.markMapped(m.path.path, o)
 		}
 		version := parserVersion(m.key.lang)
 		res, err := mapStmt.ExecContext(r.ctx, r.worktreeID, m.path.path, m.key.oid, version, boolInt(m.path.dirty))
@@ -1007,7 +1035,7 @@ func (r *refresher) finish() error {
 			// mapping and re-index on the next refresh.
 			r.lost++
 			unmaps = append(unmaps, m.path.path)
-			delete(r.finalErrState, m.path.path)
+			delete(r.finalOutcome, m.path.path)
 		} else if err != nil {
 			return fmt.Errorf("wscodeindex: map %s: %w", m.path.path, err)
 		}

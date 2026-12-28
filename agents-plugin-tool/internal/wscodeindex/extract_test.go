@@ -29,7 +29,7 @@ func fixtureLanguage(t *testing.T, name string) *gotreesitter.Language {
 
 func extractFixture(t *testing.T, lang, src string) ([]Symbol, bool) {
 	t.Helper()
-	syms, hasError, err := extract(lang, fixtureLanguage(t, lang), []byte(src))
+	syms, hasError, _, err := extract(lang, fixtureLanguage(t, lang), []byte(src))
 	if err != nil {
 		t.Fatalf("extract %s: %v", lang, err)
 	}
@@ -603,28 +603,28 @@ func TestExtractSignatureElision(t *testing.T) {
 func TestExtractBoundsAndRecovery(t *testing.T) {
 	goLang := fixtureLanguage(t, "go")
 
-	if _, _, err := extract("go", nil, []byte("package p")); !errors.Is(err, errExtractNoLang) {
+	if _, _, _, err := extract("go", nil, []byte("package p")); !errors.Is(err, errExtractNoLang) {
 		t.Fatalf("nil language: err=%v", err)
 	}
-	if _, _, err := extract("go", goLang, make([]byte, maxExtractSourceBytes+1)); !errors.Is(err, errExtractTooLarge) {
+	if _, _, _, err := extract("go", goLang, make([]byte, maxExtractSourceBytes+1)); !errors.Is(err, errExtractTooLarge) {
 		t.Fatalf("oversized source: err=%v", err)
 	}
 
 	// A zero Language panics inside the library; the boundary turns that
 	// into an error.
-	syms, _, err := extract("go", &gotreesitter.Language{}, []byte("package p\nfunc F() {}\n"))
+	syms, _, _, err := extract("go", &gotreesitter.Language{}, []byte("package p\nfunc F() {}\n"))
 	if err == nil || syms != nil {
 		t.Fatalf("zero language: symbols=%v err=%v", syms, err)
 	}
 
-	jsonSyms, jsonErr, err := extract("json", fixtureLanguage(t, "json"), []byte(`{"a": 1}`))
+	jsonSyms, jsonErr, _, err := extract("json", fixtureLanguage(t, "json"), []byte(`{"a": 1}`))
 	if err != nil || jsonErr || jsonSyms != nil {
 		t.Fatalf("data grammar: symbols=%v hasError=%v err=%v", jsonSyms, jsonErr, err)
 	}
 
 	// Results own their strings: mutating the input afterwards changes nothing.
 	data := []byte("package p\n\n// Doc.\nfunc Owned(x int) error { return nil }\n")
-	syms, _, err = extract("go", goLang, data)
+	syms, _, _, err = extract("go", goLang, data)
 	if err != nil || len(syms) != 1 {
 		t.Fatalf("owned: symbols=%v err=%v", syms, err)
 	}
@@ -636,19 +636,24 @@ func TestExtractBoundsAndRecovery(t *testing.T) {
 	}
 }
 
-// TestExtractDepthBound nests Python classes past the traversal depth bound:
-// extraction stops descending, reports the result as incomplete, and keeps
-// the outer definitions.
-func TestExtractDepthBound(t *testing.T) {
+// nestedPythonClasses nests levels classes, C0 outermost.
+func nestedPythonClasses(levels int) string {
 	var sb strings.Builder
-	levels := maxExtractDepth
 	for i := 0; i < levels; i++ {
 		fmt.Fprintf(&sb, "%sclass C%d:\n", strings.Repeat(" ", i), i)
 	}
 	fmt.Fprintf(&sb, "%spass\n", strings.Repeat(" ", levels))
-	syms, hasError := extractFixture(t, "python", sb.String())
-	if !hasError {
-		t.Fatal("depth-bounded extraction did not report an incomplete result")
+	return sb.String()
+}
+
+// TestExtractDepthBound nests Python classes past the traversal depth bound:
+// extraction stops descending, reports the result as truncated rather than as
+// a parse error, and keeps the outer definitions.
+func TestExtractDepthBound(t *testing.T) {
+	levels := maxExtractDepth
+	syms, hasError, truncated, err := extract("python", fixtureLanguage(t, "python"), []byte(nestedPythonClasses(levels)))
+	if err != nil || hasError || !truncated {
+		t.Fatalf("depth-bounded extraction: hasError=%v truncated=%v err=%v", hasError, truncated, err)
 	}
 	if len(syms) == 0 || len(syms) >= levels || syms[0].QName != "C0" || syms[1].QName != "C0::C1" {
 		t.Fatalf("got %d symbols, first %v", len(syms), syms[:min(2, len(syms))])

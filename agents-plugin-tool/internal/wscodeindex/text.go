@@ -99,8 +99,9 @@ var ErrTextTimeLimit = errors.New("scan stopped at its time limit")
 // if they hold text, unless q.Scope is itself such a file; q.OnBinaryExclusion
 // reports that. q.SkipIndexed leaves out every Indexable regular file the
 // index would read (at most maxExtractSourceBytes), uncounted and unread,
-// except the failed files Result.TextQuery put in q. Those are read only
-// when git lists them, through the same Include and guards as any other.
+// except the failed or truncated files Result.TextQuery put in q. Those are
+// read only when git lists them, through the same Include and guards as any
+// other.
 //
 // An error wrapping ErrTextIncomplete comes with the rows and count
 // collected so far, which are then lower bounds; it also wraps

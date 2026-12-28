@@ -283,7 +283,8 @@ func (m *Manager) boundedQuery(ctx context.Context, s *boundedSearch, snap *snap
 	if err != nil {
 		return Result{}, boundedAnswered, err
 	}
-	return snap.annotate(res, m.grammarLoader().grammarNotes(s.opts)), boundedAnswered, nil
+	res, err = snap.annotate(ctx, res, s.q, m.grammarLoader().grammarNotes(s.opts))
+	return res, boundedAnswered, err
 }
 
 // startDetached returns root's in-flight detached refresh, or starts one

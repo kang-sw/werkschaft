@@ -37,20 +37,32 @@ const parserVersionPrefix = "gotreesitter@" + grammarModuleVersion + "+" + extra
 // yields different symbols for the same blob. A per-language revision
 // (parserRevisions) follows it, so one language's extractor change
 // re-extracts only that language's blobs.
-func parserVersion(lang string) string { return parserVersionPrefix + lang + parserRevisions[lang] }
+func parserVersion(lang string) string {
+	revision, ok := parserRevisions[lang]
+	if !ok {
+		revision = defaultParserRevision
+	}
+	return parserVersionPrefix + lang + revision
+}
 
-// parserRevisions is "+r<N>" for a language whose extraction changed since
-// generation 1 (the empty suffix) under the current extractorVersion. Bump a
-// language here instead of extractorVersion when no other language changed.
+// defaultParserRevision is the revision of every language without its own
+// entry in parserRevisions. Generation 1 was the empty suffix; +r2 records
+// blobs.truncated.
+const defaultParserRevision = "+r2"
+
+// parserRevisions is "+r<N>" for a language whose extraction changed more
+// often than defaultParserRevision under the current extractorVersion. Bump
+// a language here instead of extractorVersion when no other language changed.
 var parserRevisions = map[string]string{
-	"c":   "+r2", // dedicated C/C++ extractor
-	"cpp": "+r2",
-	// Type rows carry Meta["fields"].
-	"go":         "+r2",
-	"javascript": "+r2",
-	"rust":       "+r2",
-	"tsx":        "+r2",
-	"typescript": "+r2",
+	// +r2 was the dedicated C/C++ extractor, +r3 records blobs.truncated.
+	"c":   "+r3",
+	"cpp": "+r3",
+	// +r2 added Meta["fields"] to type rows, +r3 records blobs.truncated.
+	"go":         "+r3",
+	"javascript": "+r3",
+	"rust":       "+r3",
+	"tsx":        "+r3",
+	"typescript": "+r3",
 }
 
 const (
@@ -70,7 +82,9 @@ var errStoreNewerSchema = errors.New("code index was written by a newer ws versi
 // (blob_oid, parser_version); worktrees and worktree_files are the mutable
 // per-worktree snapshot that scopes every query. symbols_fts is an external
 // content trigram index kept in step by the insert and delete triggers;
-// symbols are never updated in place.
+// symbols are never updated in place. blobs.truncated (an extraction bound
+// left symbols out) joined schema version 1 later: addTruncatedColumn adds it
+// to older databases, and its default serves writers that do not name it.
 const storeSchema = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
@@ -84,6 +98,7 @@ CREATE TABLE IF NOT EXISTS blobs (
   tier1          INTEGER NOT NULL DEFAULT 0,
   tier2          INTEGER NOT NULL DEFAULT 0,
   tier3          INTEGER NOT NULL DEFAULT 0,
+  truncated      INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (blob_oid, parser_version)
 );
 CREATE TABLE IF NOT EXISTS symbols (
@@ -268,6 +283,9 @@ func initStore(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, storeSchema); err != nil {
 		return fmt.Errorf("wscodeindex: create schema: %w", err)
 	}
+	if err := addTruncatedColumn(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO NOTHING`,
 		strconv.Itoa(storeSchemaVersion)); err != nil {
 		return fmt.Errorf("wscodeindex: record schema version: %w", err)
@@ -275,12 +293,30 @@ func initStore(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
+// addTruncatedColumn adds blobs.truncated to a database created before it.
+// tx holds the write lock from its BEGIN (_txlock=immediate), so of several
+// processes opening the store at once one adds the column and the others,
+// which look only after it commits, find it.
+func addTruncatedColumn(ctx context.Context, tx *sql.Tx) error {
+	var found int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('blobs') WHERE name = 'truncated'`).Scan(&found); err != nil {
+		return fmt.Errorf("wscodeindex: read blob columns: %w", err)
+	}
+	if found > 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE blobs ADD COLUMN truncated INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("wscodeindex: add truncated column: %w", err)
+	}
+	return nil
+}
+
 // insertBlob records one parsed blob under parserVersion(lang) with its
-// symbols and tier counts, inside the caller's transaction. It is idempotent:
-// an existing (blob_oid, parser_version) row is left untouched and its
-// symbols are not inserted again. Tier 3 is a query-time text fallback and is
-// stored as 0.
-func insertBlob(ctx context.Context, tx *sql.Tx, oid, lang string, symbols []Symbol, hasError bool) error {
+// symbols, tier counts, and extract's two flags, inside the caller's
+// transaction. It is idempotent: an existing (blob_oid, parser_version) row
+// is left untouched and its symbols are not inserted again. Tier 3 is a
+// query-time text fallback and is stored as 0.
+func insertBlob(ctx context.Context, tx *sql.Tx, oid, lang string, symbols []Symbol, hasError, truncated bool) error {
 	if oid == "" || lang == "" {
 		return errors.New("wscodeindex: insert blob: empty blob oid or language")
 	}
@@ -296,9 +332,9 @@ func insertBlob(ctx context.Context, tx *sql.Tx, oid, lang string, symbols []Sym
 		}
 	}
 	version := parserVersion(lang)
-	res, err := tx.ExecContext(ctx, `INSERT INTO blobs(blob_oid, parser_version, lang, has_error, tier1, tier2, tier3)
-VALUES (?, ?, ?, ?, ?, ?, 0) ON CONFLICT(blob_oid, parser_version) DO NOTHING`,
-		oid, version, lang, boolInt(hasError), tier1, tier2)
+	res, err := tx.ExecContext(ctx, `INSERT INTO blobs(blob_oid, parser_version, lang, has_error, tier1, tier2, tier3, truncated)
+VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(blob_oid, parser_version) DO NOTHING`,
+		oid, version, lang, boolInt(hasError), tier1, tier2, boolInt(truncated))
 	if err != nil {
 		return fmt.Errorf("wscodeindex: insert blob %s: %w", oid, err)
 	}
