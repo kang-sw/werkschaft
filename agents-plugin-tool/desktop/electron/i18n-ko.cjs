@@ -109,7 +109,7 @@ module.exports = {
   'updater.portable.handshake': '업데이트 도우미가 시작되지 않았거나 응답하지 않아 업데이트를 설치하지 않았습니다. 보안 프로그램이 차단했을 수 있습니다. 다시 시도하거나 새 버전을 다운로드하세요.',
   'updater.portable.blocked': '{name}(PID {pid})이(가) Werkschaft 파일을 사용하고 있어 업데이트를 설치하지 않았습니다. 해당 프로그램을 종료한 뒤 다시 시도하거나 새 버전을 다운로드하세요.',
   'updater.incident.failed': '지난 v{incoming} 업데이트에 실패해 v{outgoing} 버전으로 되돌렸습니다. 다시 시도하거나 새 버전을 다운로드하세요.',
-  'updater.incident.failedKept': '지난 v{incoming} 업데이트에 실패해 v{outgoing} 버전으로 되돌렸습니다. 이전 파일 일부가 {work} 폴더에 남아 있습니다. 확인할 때까지 이 폴더를 보관하거나 새 버전을 다운로드하세요.',
+  'updater.incident.failedKept': '지난 v{incoming} 업데이트에 실패해 v{outgoing} 버전으로 되돌렸습니다. 업데이트 폴더를 {work}에 보관했습니다. 삭제하기 전에 내용을 확인하세요.',
   'updater.incident.interrupted': '지난 v{incoming} 업데이트가 중단되었고 v{outgoing} 파일은 보관되어 있습니다. 되돌리려면 Werkschaft를 닫고 {work} 폴더의 recover.cmd를 여세요. 새 버전을 직접 다운로드할 수도 있습니다.',
   'updater.incident.notStarted': '지난 v{incoming} 업데이트가 파일을 바꾸기 전에 중단되었습니다. 다시 시도하거나 새 버전을 다운로드하세요.',
   'updater.error.generic': '업데이트를 확인하지 못했습니다. 네트워크 연결을 확인하고 다시 시도하세요.',

@@ -109,7 +109,7 @@ module.exports = {
   'updater.portable.handshake': 'The update helper did not start or did not answer, so the update was not installed. Security software may have blocked it. Try again, or download the new version.',
   'updater.portable.blocked': '{name} (PID {pid}) is using Werkschaft files, so the update was not installed. Close it and try again, or download the new version.',
   'updater.incident.failed': 'The last update to v{incoming} failed, and v{outgoing} was put back. Try again, or download the new version.',
-  'updater.incident.failedKept': 'The last update to v{incoming} failed, and v{outgoing} was put back. Some of its files are still in {work}. Keep that folder until you have checked it, or download the new version.',
+  'updater.incident.failedKept': 'The last update to v{incoming} failed, and v{outgoing} was put back. The update folder was kept at {work}. Check its contents before removing it.',
   'updater.incident.interrupted': 'The last update to v{incoming} was interrupted, and the files of v{outgoing} were kept. To put them back, close Werkschaft and open recover.cmd in {work}. You can also download the new version.',
   'updater.incident.notStarted': 'The last update to v{incoming} stopped before it replaced any file. Try again, or download the new version.',
   'updater.error.generic': 'Could not check for updates. Check the network connection and try again.',
