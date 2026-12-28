@@ -701,17 +701,7 @@
       "registered_at": "2026-12-28T01:10:33Z"
     },
     "261228-chore-scenery-remove-unused-earth-code": {
-      "registered_at": "2026-12-28T12:33:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-28T12:46:31Z",
-        "impl": {
-          "branch": "impl/develop/quirk-aloe-lair"
-        }
-      }
+      "registered_at": "2026-12-28T12:33:14Z"
     },
     "261228-chore-ws-curl-http-auth-guide-and-compat-baseline": {
       "registered_at": "2026-12-28T12:59:05Z",
