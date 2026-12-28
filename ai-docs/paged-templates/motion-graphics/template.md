@@ -31,8 +31,13 @@ use installed system families. The sample makes no external requests.
 
 - Each `.page` is a fixed 1280 × 720 px landscape slide. Keep `data-safe="48"` on every
   page. Rails sit 64 px in from the sides. Reserve the outer 48 logical pixels on all
-  four sides even after camera movement. Only intentional decorative bleed gets
-  `data-bleed`. Page numbers are stamped in DOM order.
+  four sides even after camera movement. Page numbers are stamped in DOM order.
+- For intentional edge decoration, use a full-page clipping layer as on the divider,
+  e.g. `<div class="mg-bg mg-bleed"><div data-bleed>…</div></div>`. Put `data-bleed`
+  on the shape or decorative group only. The entire marked subtree is exempt from
+  bounds checks. The wrapper clips its excess before it reaches other layers.
+  Keep labels and meaningful content outside this group. Unmarked siblings and
+  enclosing page geometry still have to pass the gate.
 - Light tokens use `--paper` #f3f2ee, `--card` #fffefb, `--ink` #141b2d and `--accent`
   #245ee7. Dark pages remap the same names to `--night` #10131a, #1b2130, #f5f8ff and
   `--night-accent` #84baff. Use `--muted` for supporting copy and `--hair` for fine rules.
@@ -43,17 +48,24 @@ use installed system families. The sample makes no external requests.
   the cockpit's clipped viewport to confine the enlarged canvas.
 - Use `--sans` for text, `--mono` for labels and tabular numbers for counters. Headings
   and captions balance their lines. Set `lang` on the root and on mixed-language runs.
-  The `:lang(ko)`, `:lang(ja)` and `:lang(zh-Hans)` stacks choose regional fonts, reset
-  letter spacing to zero and use 1.45 line height. Korean keeps words intact and mono
-  labels include Hangul fallbacks. Give tall glyphs room in masks.
+  The `:lang(ko)`, `:lang(ja)` and `:lang(zh)` rules select regional fonts, reset letter
+  spacing to zero and use 1.45 line height. The Chinese rule covers `zh`, `zh-Hans`
+  and `zh-CN` with the Simplified Chinese stack. Mono labels fall back to the local
+  region's sans fonts, including Hangul for Korean. Korean keeps words intact.
+  Give tall glyphs room in masks.
 
 ## Presentation and print
 
 Open the base URL for a scrollable overview of all settled pages. Press **F** for
 fullscreen presentation or **Enter** to present in the window. Once presenting,
-**Enter**, **Space**, **→** and **↓** advance one beat, **←** and **↑** go back.
-Crossing a page boundary cuts immediately. **Esc** exits to the overview or isolated
-view. Presentation centers the canvas at `min(innerWidth / 1280, innerHeight / 720)`.
+**Enter**, **Space**, **→**, **↓** and **Page Down** advance one beat. **←**, **↑**
+and **Page Up** go back. **Home** and **End** select the first and last beats.
+Crossing a page boundary cuts immediately. Moving beyond either end holds the
+current beat. Outside presentation, scrolling keys retain their browser behavior.
+
+**Esc** returns to the overview, where re-entry starts at the first beat. If opened
+in isolation, **Esc** keeps the selected beat isolated and re-entry plays it from
+its start. Presentation centers the canvas at `min(innerWidth / 1280, innerHeight / 720)`.
 
 Use `?s=N&step=K&instant=1&capture=1` with any subset of these flags.
 
@@ -61,7 +73,7 @@ Use `?s=N&step=K&instant=1&capture=1` with any subset of these flags.
 |---|---|
 | `s=N` | One-based page, fitted at the top left. By itself shows its last settled step for page review. |
 | `step=K` | Zero-based local step on that page (first page if omitted `s`). Clamped to the page. |
-| `instant=1` | Force settled frames, zero transition durations and freeze ambient motion. Omit for video. |
+| `instant=1` | Force settled frames, zero transition durations and freeze ambient motion. `?instant=1` alone isolates page 1 at its settled final beat. Omit for video. |
 | `capture=1` | Suppress HUD, built-in captions and page numbers. No automatic playback. With no page selector start on the first beat. |
 
 Print from the base URL after readiness. Use `@page { size: 1280px 720px; margin: 0; }`,
@@ -86,7 +98,10 @@ inspect the typesetting. Keep the final page break set to auto.
    to avoid competing transforms. Use explicit starting keyframes for reflow and
    camera moves. The previous frame must never supply a transition's start value.
 4. For a counter set `data-count` on an empty span with its own `data-step`. Put units
-   outside. For typing, set `data-timeline` on an empty stepped span to JSON like
+   outside. Use plain decimal notation without grouping separators. The clock keeps
+   the authored number of decimal places during motion and restores the exact
+   target for settlement and print, including trailing zeros such as `2.40`.
+   For typing, set `data-timeline` on an empty stepped span to JSON like
    `{"words":[{"text":"[One","atMs":80},{"text":" phrase]","atMs":460}]}`.
    Times are ordered from zero up to, but excluding, the hold. Include spaces in
    the fragments where the language requires them. Each sample rebuilds the full
@@ -100,11 +115,11 @@ one-based page number is independent of the step index.
 
 | Member | Result |
 |---|---|
-| `manifest()` | Fresh `{stepCount, totalMs, steps}`. Each step has `id, page, chapter, localStep, holdMs, startMs`. Startup rejects invalid cue ranges, missing or duplicate anchors, duplicate IDs, bad holds, malformed timelines, count or total duration mismatches. |
+| `manifest()` | Fresh `{stepCount, totalMs, steps}`. Each step has `id, page, chapter, localStep, holdMs, startMs`. Startup checks cue ranges, contiguous steps, one anchor per step, unique IDs, valid word timelines, matching DOM count, positive finite holds and a finite total with strictly increasing, contiguous time ranges. |
 | `goStep(i, {instant: true})` | Return the settled state immediately. With options omitted, start at zero and play this beat once in preview, or park at zero in capture. |
 | `seek(i, localMs)` | Stop playback and synchronously sample a beat. Clamp milliseconds to its hold. Invalid indices or nonfinite times throw. |
 | `setTime(ms)` | Seek on the nominal deck clock. A boundary belongs to the next step. Clamp outside the deck to the first or last frame. |
-| `checkOverflow()` | Array of `{page, element, reason}` for visible scroll or safe-margin failures. Require `[]`. Inspect each page or step in turn. |
+| `checkOverflow()` | Array of `{page, element, reason}` for visible scroll, page safe-margin or SVG text viewport failures. Require `[]`. Inspect each page or step in turn. |
 | `state()` | Current manifest entry plus `step, localMs, instant, capture`, or `{overview: true, capture}` before isolation. |
 
 ```js
@@ -122,7 +137,11 @@ for (const [i, step] of steps.entries()) {
 
 Run the sweep without instant mode. Also inspect settled stills with `goStep` and
 `instant: true`. The clock pauses each animation returned by
-`page.getAnimations({subtree: true})` and sets `currentTime` to local milliseconds.
+`page.getAnimations({subtree: true})` and sets `currentTime` to beat-local milliseconds.
+The persistent `mg-float` loop uses elapsed milliseconds since page entry so its
+phase carries across beats. Give custom reversible CSS animations
+`animation-fill-mode: both` (or `forwards` if no backward fill is needed) so completed
+animations remain available to `getAnimations()` when seeking backward.
 Preview alone uses wall time to choose samples. Recompute any custom text, positions
 and styles on every seek, including earlier steps and repeated times. No timers,
 randomness, cumulative simulation or document selector patches belong in a scene.
@@ -160,7 +179,8 @@ and unintended names. Verify actual rendered fonts and glyph coverage on the cap
 host for **each language**. Inspect mixed mono labels, masks, punctuation and line
 breaks. Run the overflow sweep on entry, at intermediate frames and after settlement.
 The gate measures `scrollWidth` and `scrollHeight` against client boxes and checks
-active element bounds in logical pixels. Inspect collisions and intentional masks
+active element bounds in logical pixels. SVG text, including its spans, must also
+fit the owning SVG viewport. Inspect collisions and intentional masks
 visually as well. Rewrite or reflow failing copy and rerun the gate.
 
 ### 3. Record and align chapter takes
