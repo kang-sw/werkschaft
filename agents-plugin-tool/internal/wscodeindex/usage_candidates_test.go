@@ -71,7 +71,7 @@ func (h *managerHarness) guarded(repo *gitRepo, g *usageGuard) Options {
 func usageUnread(res UsageResult) int {
 	for _, note := range res.Notes {
 		var n int
-		if _, err := fmt.Sscanf(note, "%d files not read", &n); err == nil {
+		if got, err := fmt.Sscanf(note, "Files not read for classification (%d)", &n); got == 1 && err == nil {
 			return n
 		}
 	}

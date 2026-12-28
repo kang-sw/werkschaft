@@ -656,7 +656,7 @@ func (u *usageRun) result() UsageResult {
 			s, strings.Join(names, ", "), files))
 	}
 	if u.textOnly > 0 {
-		partial = append(partial, fmt.Sprintf("%d files not read (no classifiable code grammar, or over %d MiB) may hold matches; they are left to text search",
+		partial = append(partial, fmt.Sprintf("Files not read for classification (%d) may hold matches. They lack a code grammar or exceed %d MiB and are left to text search",
 			u.textOnly, maxExtractSourceBytes>>20))
 	}
 	if u.failed > 0 {

@@ -202,7 +202,10 @@ func TestFSSymbolUsageUnreadCountSkipsCredentialAlias(t *testing.T) {
 			if strings.Contains(n, "unreadable") {
 				t.Fatalf("%s: a note reveals a skipped file: %q", tc.name, n)
 			}
-			_, _ = fmt.Sscanf(n, "%d files not read", &unread)
+			var count int
+			if got, err := fmt.Sscanf(n, "Files not read for classification (%d)", &count); got == 1 && err == nil {
+				unread = count
+			}
 		}
 		if unread != tc.unread {
 			t.Fatalf("%s: %d files reported unread, want %d: %q", tc.name, unread, tc.unread, out.Notes)

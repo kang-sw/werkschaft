@@ -468,7 +468,7 @@ func TestSearchUsageGrammarUnavailable(t *testing.T) {
 	}
 	assertStrings(t, "offline notes", res.Notes,
 		"grammar offline for python: 2 candidate files left to text search",
-		"1 files not read (no classifiable code grammar, or over 2 MiB) may hold matches; they are left to text search",
+		"Files not read for classification (1) may hold matches. They lack a code grammar or exceed 2 MiB and are left to text search",
 		UsageNotePossibleCall)
 	if !res.Incomplete {
 		t.Fatal("offline grammar and text-only candidates reported complete")

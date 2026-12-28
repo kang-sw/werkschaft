@@ -47,10 +47,10 @@ const (
 	// fsSymbolNoteOutline and fsSymbolNoteTextNarrowed are the (9123)
 	// fs.grep pointers of a skipped or narrowed text tier.
 	fsSymbolNoteOutline      = "outline lists definitions only, with no text tier; raw text: fs.grep"
-	fsSymbolNoteTextNarrowed = "text tier skips source files the code index fully extracted (up to 2 MiB) but reads files that failed to parse or were truncated; raw text in skipped files: fs.grep"
+	fsSymbolNoteTextNarrowed = "text tier skips indexed files up to 2 MiB except for parse failures and, in definition searches, files with truncated extraction. Use fs.grep for raw text"
 	// fsSymbolNoteBinaryExcluded states the listing policy, not that any
 	// such file exists.
-	fsSymbolNoteBinaryExcluded = "files with common binary extensions (such as .dll, .png, .zip) are left out of text and usage search; raw text in them: fs.grep"
+	fsSymbolNoteBinaryExcluded = "text and usage listings exclude common binary extensions such as .dll, .png and .zip. Use fs.grep for raw text in those files"
 
 	// Group B/C (usage and zone kinds) notes.
 	fsSymbolNoteUsageErr        = "code index usage search failed; usage and zone kinds were not classified"
